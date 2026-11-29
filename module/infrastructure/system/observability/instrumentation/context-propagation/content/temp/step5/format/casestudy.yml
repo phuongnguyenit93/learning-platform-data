@@ -1,0 +1,1164 @@
+caseStudy:
+  - groupID: 1
+    groupName: "W3C Trace Context (traceparent, tracestate) và quản lý Sampling"
+    cases:
+      - index: 0
+        situation: "Một khách hàng thanh toán qua API gateway và ba microservice; log ở gateway có trace ID nhưng log ở dịch vụ giao hàng lại mang trace ID khác, khiến đội SRE không tái dựng được giao dịch xuyên suốt dù từng dịch vụ đều ghi log bình thường."
+        resolve: "Chuẩn hóa cùng một `TextMapPropagator` (ưu tiên `W3CTraceContextPropagator`) trên API gateway và cả ba microservice, kiểm tra tại từng ranh giới HTTP/messaging xem header `traceparent` có bị proxy/filter loại bỏ hoặc client/producer chưa được instrument hay không, và gắn MDC bridge đồng bộ `trace_id` từ OpenTelemetry Context."
+        knowledge: "Khi một chặng trong chuỗi gọi không truyền hoặc không trích xuất đúng `traceparent`, dịch vụ kế tiếp coi như bắt đầu giao dịch mới và sinh một `trace_id` hoàn toàn khác, làm đứt gãy liên kết log-trace đầu-cuối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng gửi HTTP request có header traceparent theo W3C tới service đối tác, nhưng phía đối tác dùng bộ propagator định dạng cũ; mỗi phía tạo một trace riêng và dashboard không thể nối hai đoạn xử lý."
+        resolve: "Cấu hình `CompositeTextMapPropagator` (hoặc cấu hình `otel.propagators=tracecontext,b3` trong OpenTelemetry Java) ở lớp giao tiếp với đối tác để vừa phát `traceparent` chuẩn W3C vừa đính kèm định dạng cũ (như `B3` hoặc `Jaeger`) trong giai đoạn chuyển tiếp cho tới khi đối tác nâng cấp sang W3C Trace Context."
+        knowledge: "Nếu bên gửi và bên nhận cấu hình `TextMapPropagator` không giao nhau về tên header và định dạng mã hóa, bước `extract` ở phía nhận không tìm thấy context hợp lệ và khởi tạo root trace mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một proxy bảo mật chỉ cho qua các HTTP header trong danh sách được phép và vô tình loại traceparent; backend tự tạo trace mới cho mọi request khiến toàn bộ span từ proxy đến service bị chia thành hai nhánh không liên kết."
+        resolve: "Bổ sung `traceparent` và `tracestate` (cùng `baggage` nếu được phép nội bộ) vào danh sách header cho phép (allowlist) trên reverse proxy/WAF/API gateway, đồng thời kiểm tra bằng `curl -v` hoặc integration test qua proxy để bảo đảm header đi qua nguyên vẹn."
+        knowledge: "Theo đặc tả W3C Trace Context, các thành phần trung gian chuyển tiếp request phải giữ nguyên `traceparent` (hoặc cập nhật `parent-id` bằng span ID của chính mình nếu tự tạo span). Khi gateway/WAF lọc bỏ `traceparent`, toàn bộ backend phía sau mất hoàn toàn ngữ cảnh nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hai dịch vụ cùng nhận traceparent nhưng bộ xử lý ở phía nhận bỏ qua span ID cha và dùng span mới làm root; biểu đồ trace có đầy đủ request nhưng các span không thể hiện đúng quan hệ gọi lồng nhau."
+        resolve: "Sửa lại phần tạo span thủ công ở phía nhận: trích xuất `Context` từ request thông qua `propagator.extract(Context.current(), carrier, getter)` rồi truyền `Context` đã trích xuất vào `.setParent(extractedContext)` (hoặc dùng `extractedContext.makeCurrent()` trước khi gọi `spanBuilder(...).startSpan()`), tuyệt đối không gọi `.setNoParent()` khi đã có parent hợp lệ."
+        knowledge: "Quan hệ cha-con trong cây span được xác định bởi `parentSpanId` lấy từ phần `parent-id` (16 ký tự hex) trong header `traceparent`. Nếu tạo span mới mà không gắn `Context` đã extract làm parent, span mới vẫn có thể sinh root độc lập hoặc mất cấu trúc cây gọi lồng nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một yêu cầu đi qua CDN rồi ingress tới ứng dụng Java; ingress tạo trace mới dù client đã cung cấp traceparent hợp lệ, khiến đội sản phẩm không liên kết được số liệu trải nghiệm đầu cuối với hành trình tại backend."
+        resolve: "Kiểm tra cấu hình propagation của CDN và Ingress controller (như NGINX Ingress `enable-opentelemetry` / `opentelemetry-trust-incoming-span: true`) để tin cậy và kế thừa `traceparent` từ client hợp lệ (trong phạm vi tin cậy cho phép hoặc nối bằng Span Link nếu client là trình duyệt công khai)."
+        knowledge: "Nhiều Ingress/CDN mặc định tắt tin cậy header `traceparent` từ ngoài để tránh giả mạo trace ID, dẫn tới ghi đè hoặc bỏ qua context từ tầng RUM/frontend và tách rời trace phía trình duyệt với trace phía backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng Java phục vụ cả browser và hệ thống nội bộ; request từ Internet có thể tự đặt traceparent với trace ID tùy ý, khiến đội bảo mật phải xác định giới hạn tin cậy khi tiếp nhận metadata quan sát từ bên ngoài."
+        resolve: "Áp dụng mô hình **biên tin cậy (trust boundary)**: ở cổng tiếp nhận từ Internet công cộng, không mặc nhiên nhận `traceparent` ngoài làm root nếu chưa xác thực, hoặc khởi tạo một `trace_id` nội bộ mới do gateway kiểm soát và gắn `traceparent` bên ngoài thành **Span Link** (hoặc chỉ giữ vào thuộc tính/log đã kiểm tra hợp lệ cho mục đích đối soát); còn giữa các dịch vụ nội bộ tin cậy thì tiếp tục propagate bình thường."
+        knowledge: "Header `traceparent` từ client không tin cậy có thể chứa trace ID trùng lặp cố ý (nhằm làm nhiễu log/sampling) hoặc ép cờ `sampled=01` để gây ngập hệ thống thu thập tracing (sampling amplification attack)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Trong quá trình nâng cấp thư viện tracing, một dịch vụ phát sinh traceparent với trace ID không đủ độ dài; dịch vụ nhận không chấp nhận giá trị đó và bắt đầu một trace mới dù HTTP request vẫn thành công."
+        resolve: "Kiểm tra và nâng cấp thư viện sinh trace ID ở dịch vụ phát sao cho xuất đúng định dạng W3C `version-traceId-parentId-traceFlags` với `trace-id` đúng 32 ký tự hex (16 byte, không toàn 0) và `parent-id` 16 ký tự hex (8 byte, không toàn 0), đồng thời kiểm thử đơn vị chuỗi `traceparent` phát ra."
+        knowledge: "Theo đặc tả W3C Trace Context, parser bắt buộc phải từ chối `traceparent` sai độ dài, chứa ký tự ngoài hệ hex chữ thường hoặc có `trace-id`/`parent-id` toàn số `0`, và bên nhận phải bỏ qua header lỗi đó để bắt đầu trace mới hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một cổng API nhận traceparent có span ID toàn số không nhưng vẫn đưa vào context làm cha; exporter ở dịch vụ tiếp theo từ chối quan hệ span và nhóm SRE phát hiện nhiều trace không hợp lệ."
+        resolve: "Sử dụng bộ `W3CTraceContextPropagator` chuẩn của OpenTelemetry (hoặc bổ sung bước validate từ chối `parent-id == 0000000000000000` và `trace-id == 00000000000000000000000000000000` trước khi gán `SpanContext`), thay thế bộ parser tự viết lỏng lẻo ở API gateway."
+        knowledge: "Đặc tả W3C quy định `trace-id` toàn `0` hoặc `parent-id` toàn `0` là không hợp lệ (`invalid SpanContext`). Đưa `SpanContext` lỗi vào làm cha khiến các exporter chuẩn (OTLP/Jaeger/Zipkin) loại bỏ span hoặc phá hỏng cấu trúc đồ thị trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một SDK trên thiết bị IoT gửi traceparent với version hoặc flags chưa được các thư viện Java cũ diễn giải nhất quán; các thiết bị vẫn gọi API thành công nhưng phần lớn trace bị tách giữa client và server."
+        resolve: "Nâng cấp OpenTelemetry Java SDK trên server lên phiên bản hỗ trợ xử lý version tương thích tiến (forward compatibility) theo đặc tả W3C, và đồng bộ SDK phía IoT phát đúng chuẩn version `00` cùng flags 2 ký tự hex (`00`/`01`) hợp lệ khi không cần tính năng mở rộng."
+        knowledge: "Đặc tả W3C Trace Context version `00` quy định quy tắc phân tích version mới hơn: phần đầu 4 trường phân tách bằng dấu `-` vẫn phải giữ nguyên ý nghĩa cơ bản để tương thích tiến; các thư viện cũ viết cứng kiểm tra `version == \"00\"` hoặc không xử lý cờ mở rộng sẽ loại bỏ toàn bộ header."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Nền tảng thanh toán muốn truyền thông tin nhà cung cấp qua tracestate; sau khi đi qua nhiều proxy, một số thành phần tự sửa hoặc loại tracestate, khiến hệ thống phân tích của nhà cung cấp mất dữ liệu phụ trợ dù traceparent còn nguyên."
+        resolve: "Cấu hình các proxy và dịch vụ trung gian sử dụng bộ propagator W3C chuẩn (giữ nguyên và chuyển tiếp `tracestate` khi gọi `inject`, chỉ cập nhật entry của chính vendor mình lên đầu danh sách nếu cần), và mở allowlist cho header `tracestate` qua mọi reverse proxy."
+        knowledge: "`tracestate` lưu danh sách các cặp `key=value` đặc thù theo từng hệ thống tracing/vendor. Nếu chỉ propagate `traceparent` hoặc tự viết lại header mà bỏ qua `tracestate`, dữ liệu trạng thái riêng của các vendor tham gia chuỗi gọi sẽ bị mất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một dịch vụ có hai vendor tracing cùng chèn thông tin vào tracestate; sau khi qua nhiều hop, giá trị ngày càng dài và một số bên trung gian bỏ phần thông tin cũ, gây khó khăn khi so sánh dữ liệu hai hệ quan sát."
+        resolve: "Giới hạn số lượng và độ dài khóa đưa vào `tracestate` tuân thủ ngưỡng tối đa của chuẩn W3C (tối đa 32 cặp list-member, tổng chiều dài giới hạn 512 ký tự theo khuyến nghị), đặt khóa quan trọng nhất lên đầu danh sách mỗi khi cập nhật để cơ chế cắt tỉa chuẩn không loại bỏ dữ liệu ưu tiên cao."
+        knowledge: "Chuẩn W3C Trace Context cho phép cắt bớt `tracestate` từ cuối danh sách (right-most entries) nếu vượt quá giới hạn 512 bytes hoặc 32 entries; vì vậy các vendor mới cập nhật phải đưa mục của mình lên đầu (left-most) và giữ payload tối giản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Ứng dụng Java chỉ truyền header traceparent sang upstream nhưng quên tracestate; hai bên vẫn chia sẻ trace ID nhưng quyết định và metadata riêng của bộ thu thập không được bảo toàn trong giao dịch liên dịch vụ."
+        resolve: "Dùng API `W3CTraceContextPropagator.getInstance().inject(Context.current(), carrier, setter)` thay vì tự lắp ghép chuỗi header `traceparent` thủ công bằng string format, để OpenTelemetry tự động tuần tự hóa cả `traceparent` lẫn `tracestate` vào mọi outbound carrier."
+        knowledge: "Tự nối chuỗi header `traceparent` bằng tay là phản mẫu (anti-pattern) vì thường bỏ sót `tracestate`, sai cờ `trace-flags` và dễ sai định dạng hex; `TextMapPropagator` đóng gói đồng bộ toàn bộ trạng thái W3C Trace Context."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một API được gọi từ client với cờ sampled trong traceparent không bật; nhóm vận hành mong mọi backend đều lưu span khi xảy ra lỗi và thắc mắc vì sao một số giao dịch có log liên kết nhưng không có trace hoàn chỉnh."
+        resolve: "Thay đổi chiến lược lấy mẫu: nếu muốn giữ 100% trace có lỗi mà không phải gửi toàn bộ trace thường, cấu hình **head sampling 100% ở các service** (`ParentBased(AlwaysOn)` hoặc điều chỉnh sampler nội bộ) kết hợp **Tail Sampling** tại OpenTelemetry Collector để lọc bỏ trace bình thường và giữ lại mọi trace có lỗi sau khi hoàn tất."
+        knowledge: "Khi client gửi `traceparent` với flag `00` (not sampled) và các service dùng `ParentBasedSampler` mặc định, mọi span con ở backend đều không được ghi nhận/export (`isRecording=false`), nhưng `trace_id` và `span_id` vẫn có thể tồn tại trong context để in ra log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Một hệ thống có head sampling tại ingress và tail sampling tại collector; request lỗi hiếm bị thiếu một số span vì các tầng dùng chính sách lấy mẫu khác nhau, khiến người trực không xác định được lỗi ở chặng nào."
+        resolve: "Đồng bộ kiến trúc sampling nhất quán: tắt head sampling drop ngẫu nhiên sớm ở ingress (hoặc chỉ giữ tỷ lệ tối thiểu nếu cực cần) để chuyển quyết định lọc về **một tầng tail-sampling tập trung tại Collector** (có bộ nhớ cân bằng tải theo `trace_id` để mọi span của cùng `trace_id` hội tụ về cùng một Collector instance trước khi quyết định giữ/bỏ)."
+        knowledge: "Tail sampling cần thu thập đầy đủ tất cả các span của cùng một `trace_id` về chung một Collector để kiểm tra điều kiện lỗi ở bất kỳ service nào. Nếu head sampling ở ingress hoặc một service giữa đường tự ý drop sớm, trace thu được ở Collector bị khuyết span."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Một request được retry ba lần qua HTTP client Java; cả ba attempt đều được gắn cùng trace nhưng không có cấu trúc span cho từng lần thử, khiến biểu đồ độ trễ không làm rõ attempt nào thất bại."
+        resolve: "Tạo một span con riêng cho mỗi lần thử gửi (attempt span) bên dưới một span logic tổng cho cả thao tác gọi (hoặc dùng instrumentation HTTP client hỗ trợ tạo span theo từng lần retry kèm thuộc tính `http.request.resend_count`), giúp nhìn rõ thời lượng và mã lỗi của từng attempt."
+        knowledge: "Nếu đặt interceptor tạo span nằm ngoài vòng lặp retry mà không tạo span con bên trong mỗi lần thử mạng, toàn bộ 3 attempt gộp chung thành một thanh span duy nhất che khuất thời gian backoff và nguyên nhân lỗi từng lần thử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        situation: "Nền tảng chuyển traffic qua hai gateway nối tiếp; mỗi gateway thêm span riêng nhưng cùng dùng một span ID trong header outbound do sao chép sai metadata, khiến trace bị lỗi quan hệ hoặc hiển thị các nhánh bất thường."
+        resolve: "Sửa cấu hình tracing tại từng gateway: mỗi gateway khi nhận `traceparent` phải tạo một **span mới** (với `span_id` mới duy nhất cho hop đó) và gọi `propagator.inject` từ context của span mới đó ra header `traceparent` outbound, tuyệt đối không sao chép thẳng chuỗi `traceparent` đầu vào ra đầu ra khi đã mở span ở gateway."
+        knowledge: "Mỗi hop tạo span mới phải sinh `span_id` ngẫu nhiên 8-byte riêng biệt; nếu gateway vừa phát span lên backend vừa giữ nguyên `parent-id` đầu vào truyền đi tiếp hoặc tái sử dụng `span_id` của gateway trước, cây quan hệ cha-con bị đè ID và tạo chu trình/nhánh sai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Propagation qua HTTP, gRPC, Frontend và ranh giới đa giao thức"
+    cases:
+      - index: 0
+        situation: "Ứng dụng thanh toán phát sinh outbound HTTP request trong một method đã có span active, nhưng HTTP client được khởi tạo không dùng instrumentation; backend vẫn tạo span server riêng và đường nối giữa hai service bị mất."
+        resolve: "Bọc HTTP client bằng thư viện OpenTelemetry instrumentation chính thức (ví dụ `OkHttpTelemetry`, `ApacheHttpClientTelemetry`, `SpringWebClientTelemetry` hoặc chạy với OpenTelemetry Java Agent), hoặc thủ công gọi `openTelemetry.getPropagators().getTextMapPropagator().inject(Context.current(), requestBuilder, setter)` trên mọi outbound request."
+        knowledge: "Tạo span active trong thread cục bộ không tự động chèn header `traceparent` vào gói tin HTTP gửi đi; việc tiêm ngữ cảnh đòi hỏi interceptor/instrumentation gắn trực tiếp vào từng thực thể HTTP client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một service REST được instrument tự động còn một service khác chỉ tạo span thủ công; khi chúng gọi nhau, hai service có trace ID khác nhau dù header traceparent hiện diện, làm đội SRE phải so sánh cách trích xuất và chèn context."
+        resolve: "Trên service dùng instrumentation thủ công, bổ sung bước `extract` từ inbound HTTP headers (`propagator.extract(Context.root(), headers, getter)`) làm parent khi khởi tạo server span và gọi `inject` khi gửi request outbound, đồng thời đảm bảo cả hai service dùng chung một cấu hình `TextMapPropagator` (W3C `tracecontext`)."
+        knowledge: "Auto-instrumentation tự động chạy `extract`/`inject` ở tầng framework HTTP, còn tracing thủ công bằng `Tracer.spanBuilder(...)` sẽ mặc nhiên tạo root span mới với `trace_id` mới nếu lập trình viên không chủ động truyền `Context` trích xuất từ carrier vào `.setParent(...)`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội vận hành đo trace toàn hệ thống bằng tên request HTTP nhưng nhiều request đã đi qua một reverse proxy thay đổi Host và path; span ở client và server có tên khác nhau khiến người xem nhầm là hai endpoint độc lập."
+        resolve: "Đặt tên span theo chuẩn OpenTelemetry Semantic Conventions (dùng `http.route` / mẫu route đã chuẩn hóa ở server, ví dụ `GET /orders/{id}` thay vì URL thô đã rewrite) và ghi nhận các thuộc tính bổ trợ như `url.path`, `http.target` hoặc header gốc (`X-Forwarded-Prefix`) để dễ đối chiếu client span với server span bất chấp proxy rewrite URL."
+        knowledge: "Trong cây trace phân tán, mối liên kết cha-con được giữ bằng `trace_id` và `parent_span_id`, còn tên span (`span.name`) ở client và server độc lập nhau; khi proxy cắt/thêm tiền tố đường dẫn (như `/api/v1`), tên span ở hai đầu sẽ khác nếu chỉ nhìn đường dẫn thô."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng dùng RestTemplate để gọi dịch vụ nội bộ và dùng thư viện HTTP riêng cho đối tác; chỉ các lời gọi qua RestTemplate có trace liên tục, trong khi các request của thư viện còn lại thành root span mới."
+        resolve: "Kiểm tra danh sách thư viện HTTP được hỗ trợ: nếu dùng Java Agent, cập nhật agent hoặc kiểm tra vì sao client riêng chưa được auto-instrument; nếu dùng SDK thủ công, cấu hình interceptor `inject` từ `Context.current()` cho thư viện HTTP riêng đó (hoặc chuyển sang dùng một client chuẩn được hỗ trợ như `WebClient`/`RestClient`/`OkHttp`)."
+        knowledge: "Mỗi HTTP client library (RestTemplate, WebClient, HttpURLConnection, Apache HttpClient, OkHttp, Java `java.net.http.HttpClient`) có cơ chế interceptor khác nhau; một thư viện tự viết hoặc không gắn hook sẽ bỏ qua bước tiêm `traceparent`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một endpoint Spring Boot tạo link tải file với HTTP redirect sang dịch vụ lưu trữ; trình duyệt thực hiện request mới tới domain khác và đội SRE nhận ra trace của bước tải không tự động thuộc cùng cây span phía backend."
+        resolve: "Ghi nhận rằng trình duyệt không tự sao chép header `traceparent` của response redirect sang request `GET` mới tới domain lưu trữ; nếu cần liên kết hành trình tải file về giao dịch gốc, gắn mã tương quan qua query/metadata (hoặc để frontend instrumented tạo span mới nối qua Span Link tới `trace_id` của thao tác tạo link, đồng thời tránh rò rỉ nội bộ ra bên thứ ba)."
+        knowledge: "Theo đặc tả HTTP và trình duyệt, response `302/307 Redirect` chỉ chuyển hướng `Location` và trình duyệt tự tạo một request độc lập mới không mang header `traceparent` trừ khi có JavaScript SDK chủ động can thiệp (vốn không chạy với luồng tải tệp trực tiếp của trình duyệt)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Hai dịch vụ trao đổi qua HTTP/2 với nhiều stream trên một kết nối TCP; nhóm phát triển gắn trace ID theo connection thay vì theo request, khiến các stream đồng thời bị nhập nhầm vào cùng một hành trình."
+        resolve: "Loại bỏ hoàn toàn việc lưu `trace_id` ở trạng thái cấp kết nối TCP/socket; thực hiện `extract` và `inject` `traceparent` trên **headers của từng HTTP/2 stream (từng request/response)** và gắn ngữ cảnh theo vòng đời từng stream xử lý."
+        knowledge: "HTTP/2 ghép kênh (multiplexing) nhiều request/response song song của các người dùng khác nhau trên một kết nối TCP duy nhất; do đó ngữ cảnh quan sát bắt buộc phải gắn với từng stream/request độc lập thay vì gắn vào kết nối vật lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một cổng API chuyển từ HTTP sang gRPC nhưng chỉ chuyển tiếp header tracing dưới tên được dùng cho HTTP; metadata gRPC ở server không chứa context và trace bị ngắt dù RPC trả kết quả chính xác."
+        resolve: "Sử dụng `OpenTelemetry` gRPC instrumentation (`GrpcTelemetry.create(openTelemetry).newClientInterceptor()` và `newServerInterceptor()`), hoặc ánh xạ đúng `traceparent`/`tracestate` qua `Metadata.Key.of(\"traceparent\", Metadata.ASCII_STRING_MARSHALLER)` vào gRPC `Metadata` thay vì cấu trúc HTTP header rời rạc."
+        knowledge: "gRPC truyền metadata qua HTTP/2 headers bằng lớp `io.grpc.Metadata` (khóa ASCII thường hoặc binary `-bin`). Nếu tầng chuyển đổi HTTP-to-gRPC chỉ đọc HTTP header mà không tiêm context vào gRPC `Metadata` (hoặc ngược lại), server gRPC nhận `Metadata` trống trace context."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một server gRPC nhận yêu cầu có deadline và trace context nhưng interceptor nghiệp vụ tạo span mới ngoài context đã trích xuất; span xử lý không có cha và báo cáo trace bỏ sót chặng chờ kết nối."
+        resolve: "Đảm bảo `GrpcTelemetry` server interceptor chạy **trước** (thứ tự ưu tiên ngoài cùng hơn) các interceptor nghiệp vụ tùy chỉnh trong chuỗi `ServerInterceptor`, và bên trong interceptor nghiệp vụ dùng `Context.current()` của OpenTelemetry (hoặc tích hợp gRPC `io.grpc.Context` thông qua `GrpcTelemetry` đã bridge) khi mở span con."
+        knowledge: "Thứ tự đăng ký `ServerInterceptor` quyết định cái nào chạy trước: nếu interceptor nghiệp vụ chạy trước khi OpenTelemetry interceptor thực hiện `extract` và `makeCurrent()`, mọi span tạo bên trong nó sẽ thiếu parent context từ client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một nhóm muốn liên kết log từ browser tới backend bằng trace ID do frontend gửi nhưng một phần request bị chặn bởi CORS trước khi tới API; log backend không có dữ liệu của sự cố và cách đánh giá trace bị lệch."
+        resolve: "Bổ sung `traceparent`, `tracestate` (và `baggage` nếu cần) vào header `Access-Control-Allow-Headers` trên API gateway/backend để preflight `OPTIONS` không chặn request từ browser, đồng thời tách riêng chỉ số lỗi mạng/CORS ở telemetry phía frontend (RUM) thay vì kỳ vọng log backend ghi được các request chưa từng vượt qua preflight."
+        knowledge: "Trình duyệt coi `traceparent` là custom header không đơn giản nên bắt buộc gửi preflight `OPTIONS` trước khi gửi request chính; nếu server không trả `Access-Control-Allow-Headers` chứa `traceparent`, trình duyệt chặn ngay request trên máy khách nên backend không nhận được request."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một trang web sử dụng fetch để gọi nhiều API song song, mỗi request mang traceparent của cùng thao tác người dùng; backend phát hiện các nhánh trace không ổn định khi frontend tạo context mới giữa những lệnh gọi bất đồng bộ."
+        resolve: "Trên frontend dùng OpenTelemetry Web SDK với `ZoneContextManager` (hoặc tạo một parent span tường minh cho thao tác UI người dùng và truyền rõ ràng `context.with(trace.setSpan(context.active(), actionSpan), () => Promise.all(...))` quanh mọi lệnh `fetch` song song) để tất cả API call thuộc cùng một root trace ổn định."
+        knowledge: "Trong JavaScript trình duyệt, ngữ cảnh bất đồng bộ qua `Promise`/`setTimeout` không tự động lưu giữ qua các microtask nếu thiếu `ContextManager` phù hợp (như Zone.js hoặc truyền context tường minh), khiến một số lệnh `fetch` mất parent span và tự tạo trace riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một hệ thống có gateway chấp nhận W3C Trace Context trong khi backend vẫn dùng B3; hai định dạng xuất hiện trong cùng request và nhóm SRE cần xác định quy tắc ưu tiên khi giá trị trace ID mâu thuẫn."
+        resolve: "Chuẩn hóa thứ tự ưu tiên trong `CompositeTextMapPropagator` (ví dụ đặt `W3CTraceContextPropagator` đứng sau cùng hoặc đứng trước tùy quy ước thư viện vì trong OpenTelemetry propagator chạy sau trong `extract` có thể ghi đè nếu cùng hỗ trợ, tốt nhất kiểm tra thứ tự thực tế của SDK và để gateway chỉ phát một chuẩn nhất quán nội bộ như W3C `traceparent`, hoặc xóa header B3 cũ từ ngoài trước khi gateway tiêm nội bộ)."
+        knowledge: "Khi cùng một request mang cả `traceparent` (W3C 32-hex) và `X-B3-TraceId` (16-hex hoặc 32-hex không khớp nhau), các propagator chạy tuần tự sẽ ghi đè lẫn nhau tùy thứ tự cấu hình, tạo sự bất nhất giữa log ở gateway và backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Nhóm vận hành triển khai propagation giữa Java và .NET, nhưng service Java chỉ trích xuất một bộ header riêng của thư viện cũ; trace bị tách ở ranh giới ngôn ngữ mặc dù cả hai bên đều gửi request thành công."
+        resolve: "Thay bộ propagator độc quyền cũ của service Java bằng chuẩn mở đa ngôn ngữ **W3C Trace Context** (`traceparent`, `tracestate`) vốn được cả OpenTelemetry Java và OpenTelemetry .NET (`Activity` mặc định dùng W3C từ .NET 5+) hỗ trợ sẵn đồng bộ."
+        knowledge: "Điểm mạnh cốt lõi của chuẩn W3C Trace Context là tính tương thích đa nền tảng (Java, .NET, Go, Node.js, Python); giữ định dạng header độc quyền của thư viện cũ phá vỡ khả năng liên thông qua ranh giới ngôn ngữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một doanh nghiệp cho phép client cung cấp traceparent nhưng không giới hạn độ dài hoặc ký tự header; request bất thường gây lỗi parser ở middleware trước khi vào ứng dụng, khiến nhóm phát triển phải đánh giá xử lý metadata không tin cậy."
+        resolve: "Áp đặt kiểm soát đầu vào ở tầng biên/proxy: giới hạn kích thước header HTTP chuẩn (trả `431` hoặc lọc bỏ header vượt chuẩn), chỉ truyền qua parser an toàn không ném unhandled exception khi gặp ký tự lạ (bỏ qua header sai định dạng và tạo trace mới theo đúng tinh thần fail-safe của observability)."
+        knowledge: "Observability metadata không bao giờ được phép làm hỏng luồng nghiệp vụ chính. Parser tracing phải có độ phức tạp O(n) giới hạn độ dài nghiêm ngặt và tự động fallback tạo context mới nếu header đầu vào không hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Ứng dụng đặt vé nhận traceparent từ đối tác và ghi nguyên cả chuỗi header vào log để chẩn đoán; lượng dữ liệu log tăng và đội bảo mật phải xác định thông tin nào thật sự cần lưu để tương quan."
+        resolve: "Không ghi nguyên văn chuỗi header `traceparent`/`tracestate` dài dòng vào log ứng dụng; chỉ trích xuất và ghi các trường cố định ngắn gọn là `trace_id` (32 hex) và `span_id` (16 hex) vào MDC/structured log JSON (kèm `trace_flags` nếu cần)."
+        knowledge: "Cặp `(trace_id, span_id)` đã đủ để định danh duy nhất hành trình và liên kết trực tiếp giữa log với span trong hệ thống truy vấn phân tán; lưu toàn bộ header thô (đặc biệt `tracestate` hay `baggage`) làm phình dung lượng log và tăng nguy cơ lộ thông tin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "OpenTelemetry Context, Scope Lifecycle, ThreadLocal và MDC"
+    cases:
+      - index: 0
+        situation: "Một server Java tạo span tại đầu request rồi dùng OpenTelemetry Context trong nhiều phương thức; một helper vô tình mở scope nhưng không đóng, làm request kế tiếp trên cùng thread thấy span của khách trước."
+        resolve: "Luôn mở `Scope` bằng khối `try (Scope scope = span.makeCurrent()) { ... }` (try-with-resources) ở mọi nơi gọi `makeCurrent()` hoặc `context.makeCurrent()`, và kiểm tra tĩnh bằng công cụ/linter hoặc bật chế độ debug strict context (`-Dio.opentelemetry.context.enableStrictContext=true` trong test) để bắt ngay mọi `Scope` bị rò rỉ chưa đóng."
+        knowledge: "Trên JVM, `Context.makeCurrent()` gắn context vào `ThreadLocalContextStorage` của thread hiện tại và trả về một `Scope` chứa tham chiếu tới context trước đó. Nếu không gọi `scope.close()`, thread quay về worker pool vẫn giữ nguyên context rò rỉ sang request sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống dùng ThreadLocal để giữ request ID nhưng không xóa giá trị sau khi xử lý; thread pool tái sử dụng worker cho tenant khác khiến log của hai khách có cùng ID và sai thông tin người dùng."
+        resolve: "Bọc toàn bộ vòng đời xử lý request trên worker thread trong khối `try { ... } finally { RequestContext.clear(); MDC.clear(); }` (hoặc lưu giá trị cũ để khôi phục lại trạng thái trước đó thay vì chỉ đặt mới), và viết integration test gửi tuần tự các request khác tenant trên thread pool 1 thread để xác minh không còn rò rỉ."
+        knowledge: "Thread pool tái sử dụng các thread lâu dài thay vì tạo mới cho mỗi request. Mọi biến `ThreadLocal` không được `remove()` trong khối `finally` sẽ tồn tại vĩnh viễn trên thread đó và truyền sang các tác vụ không liên quan kế tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong Spring Boot, một filter gán trace ID vào MDC khi nhận request nhưng exception xảy ra trước bước dọn dẹp; yêu cầu tiếp theo trên cùng thread kế thừa MDC cũ và bị liên kết nhầm với lỗi trước đó."
+        resolve: "Đặt lệnh `MDC.remove(...)` / `MDC.clear()` (hoặc `OncePerRequestFilter` với `try { filterChain.doFilter(...); } finally { ... }`) ở lớp filter ngoài cùng nhất, bảo đảm khối `finally` luôn chạy dù controller hay các filter bên trong ném bất kỳ `Exception`/`Error` nào."
+        knowledge: "Nếu đặt thao tác xóa MDC sau `filterChain.doFilter()` mà không dùng `try-finally`, bất kỳ ngoại lệ chưa bắt nào cũng làm luồng thoát khỏi phương thức filter sớm và bỏ qua bước dọn dẹp `ThreadLocal` của MDC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một đội nâng cấp OpenTelemetry Java và nghĩ MDC sẽ tự động chứa trace ID của span active; tracing vẫn có dữ liệu nhưng log JSON không có trace_id vì bridge giữa context tracing và logging chưa được kiểm tra."
+        resolve: "Kiểm tra và cấu hình đúng bridge đồng bộ OpenTelemetry Context sang MDC logging: nếu dùng Java Agent, xác nhận logging instrumentation tương thích (Logback/Log4j2); nếu dùng thư viện SDK/Spring Boot Starter, thêm dependency `opentelemetry-logback-mdc-1.0` (hoặc cấu hình `OpenTelemetryAppender` / Micrometer Tracing bridge) và kiểm tra pattern encoder xuất đúng tên trường `trace_id`, `span_id`."
+        knowledge: "OpenTelemetry `Context` (`ThreadLocalContextStorage`) và SLF4J `MDC` là hai vùng lưu trữ `ThreadLocal` hoàn toàn độc lập; chỉ khi có logging instrumentation/bridge đọc `Span.current().getSpanContext()` lúc ghi log hoặc lúc `makeCurrent()`, trường `trace_id` mới xuất hiện trong log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một service sử dụng thư viện logging đặt tên trường traceId còn hệ thống tập trung chờ trường trace_id; log vẫn được thu đầy đủ nhưng bộ lọc theo trace ID trả về một phần dữ liệu khi ghép nhiều ngôn ngữ."
+        resolve: "Chuẩn hóa tên khóa JSON log theo một quy ước thống nhất toàn hệ thống (khuyến nghị theo OpenTelemetry Log Data Model là `trace_id`, `span_id`, `trace_flags`), cấu hình lại Logback/Log4j2 JSON encoder hoặc mapping trên collector (Fluent Bit/OTel Collector) để chuẩn hóa trường cũ sang `trace_id`."
+        knowledge: "Khác biệt quy ước đặt tên giữa các hệ sinh thái (`traceId` của Spring Cloud Sleuth/Micrometer vs `trace_id` của OpenTelemetry/W3C) khiến truy vấn hợp nhất theo một tên trường duy nhất bị thiếu dữ liệu từ một nhóm dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng Java gắn userId và transactionId vào MDC nhưng không ghi cùng bộ giá trị trong OpenTelemetry Context; các span vẫn liên kết đúng với nhau còn log từ helper đồng bộ thiếu thông tin nghiệp vụ."
+        resolve: "Đưa các khóa nghiệp vụ cần lan truyền đồng bộ sang tầng async hoặc cần gắn vào log/span thông qua cơ chế thống nhất: lưu trong OpenTelemetry `Baggage` hoặc `Span` attributes (khi an toàn bảo mật) kết hợp bộ truyền ngữ cảnh đồng bộ cả `Context` lẫn `MDC`, hoặc truyền rõ đối tượng context nghiệp vụ vào helper đồng bộ."
+        knowledge: "Ghi thẳng vào SLF4J `MDC` chỉ tồn tại trong `ThreadLocal` của thư viện logging trên thread hiện tại, không nằm trong bất biến của OpenTelemetry `Context` nên sẽ không tự động đi theo các cơ chế chỉ propagate `io.opentelemetry.context.Context`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm phát triển sao chép toàn bộ MDC sang span attribute để dễ tìm kiếm; dữ liệu trace bắt đầu chứa mã khách hàng và token truy cập, khiến yêu cầu tương quan log với trace tạo nguy cơ lộ thông tin nhạy cảm."
+        resolve: "Áp dụng **allowlist** nghiêm ngặt thay cho sao chép toàn bộ MDC: chỉ cho phép ánh xạ một số trường định danh kỹ thuật an toàn (như `tenant_tier`, `request_type`), tuyệt đối không sao chép token, email, số thẻ hoặc PII sang span attribute/baggage, và bật bộ lọc che dữ liệu (redaction processor) ở OpenTelemetry Collector."
+        knowledge: "Trace backend thường có mức phân quyền truy cập rộng cho đội kỹ thuật và chính sách lưu trữ khác với kho bảo mật ứng dụng; đổ toàn bộ MDC vào span attribute biến hệ thống quan sát thành bề mặt rò rỉ dữ liệu nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một service giữ span hiện hành trong biến static để nhiều lớp code sử dụng; hai request đồng thời cập nhật cùng biến và log giao dịch của một khách xuất hiện dưới trace ID của khách khác."
+        resolve: "Xóa bỏ biến `static` lưu `Span` hoặc `Context`; thay bằng cơ chế truyền ngữ cảnh theo từng luồng thực thi qua `Context.current()` / `Span.current()` (sử dụng `try (Scope s = span.makeCurrent())`) hoặc truyền tường minh tham số `Context`/`Span` qua chữ ký phương thức nếu cần."
+        knowledge: "Biến `static` trong Java được dùng chung cho toàn bộ classloader/JVM chứ không cô lập theo từng request; mọi trạng thái gắn với request bắt buộc phải nằm trong `ThreadLocal` có scope vòng đời chặt chẽ hoặc đối tượng bất biến gắn với luồng xử lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một hàm xử lý lỗi mở span mới nhưng không khôi phục context của span trước khi trả về; các bước xử lý tiếp theo bị gắn thành con của span lỗi đã kết thúc và cây trace hiển thị thứ tự phi thực tế."
+        resolve: "Đảm bảo mỗi hàm tự quản lý span cục bộ đều mở `Scope` bằng `try (Scope s = errorSpan.makeCurrent()) { ... } finally { errorSpan.end(); }` để khi thoát khối `try`, `scope.close()` tự động khôi phục lại `Context` chứa span cha ban đầu."
+        knowledge: "Khi gọi `span.end()`, span chỉ được đánh dấu kết thúc về thời gian và gửi đi export, chứ **không** tự động gỡ bỏ nó khỏi `ThreadLocal` context hiện hành; nếu không đóng `Scope`, `Span.current()` vẫn trỏ vào span đã kết thúc đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một service Java đặt thao tác đóng OpenTelemetry scope sau các lệnh return thay vì trong finally; nhánh xử lý lỗi trả về sớm không dọn context, khiến request sau trên cùng thread có span active sai."
+        resolve: "Chuyển toàn bộ việc quản lý `Scope` sang cú pháp `try (Scope scope = span.makeCurrent()) { ... }` (hoặc `try { ... } finally { scope.close(); span.end(); }`) để Java compiler bảo đảm `close()` và `end()` luôn thực thi trên mọi nhánh `return` sớm hoặc `throw`."
+        knowledge: "Bất kỳ nhánh `return` sớm hoặc ngoại lệ nào xảy ra trước dòng `scope.close()` đặt thủ công đều bỏ qua bước khôi phục context, gây rò rỉ `Scope` và `Span` không được kết thúc (memory/span leak)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một ứng dụng tạo span thủ công trong một service và kết thúc span ngay trước khi gọi helper; helper vẫn lấy được tham chiếu context cũ nhưng các sự kiện ghi thêm không hiển thị như nhóm phát triển kỳ vọng."
+        resolve: "Giữ span mở bao trọn toàn bộ thời gian thực thi của cả helper (chỉ gọi `span.end()` ở khối `finally` sau khi helper hoàn tất), hoặc nếu helper chạy độc lập sau khi bước trước xong thì tạo cho helper một span con hoặc span mới riêng thay vì ghi `addEvent`/`setAttribute` vào span đã gọi `end()`."
+        knowledge: "Trong OpenTelemetry SDK, một `Span` sau khi gọi `end()` trở thành bất biến (no-op cho mọi thay đổi tiếp theo): mọi lệnh `setAttribute`, `addEvent` hay `recordException` gọi sau `span.end()` đều bị âm thầm bỏ qua."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một nhóm gắn thông tin xác thực người dùng vào context rồi truyền sang các lớp sâu của ứng dụng; khi token bị thay đổi trong request, các span mới phản ánh danh tính cũ, khiến đội kỹ thuật phải phân biệt context quan sát và trạng thái phân quyền."
+        resolve: "Tách bạch hoàn toàn hai khái niệm: dùng OpenTelemetry `Context`/`Baggage` chỉ cho dữ liệu quan sát/tương quan bất biến, còn thông tin xác thực, quyền hạn (`SecurityContext`, claims, token đã làm mới) phải đọc từ đối tượng trạng thái bảo mật chuyên biệt của request/Spring Security thay vì lưu trong trace context."
+        knowledge: "OpenTelemetry `Context` là cấu trúc dữ liệu bất biến (immutable) thiết kế cho propagation quan sát, không phải kho lưu trạng thái nghiệp vụ hay bảo mật có thể thay đổi giữa chừng và cần đồng bộ phân quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một hệ thống thanh toán chạy hàng nghìn request đồng thời trên thread pool chung; một interceptor dùng biến toàn cục để lưu baggage của request, khiến các giá trị tenant bị lẫn giữa nhiều giao dịch dù span ID vẫn đúng."
+        resolve: "Xóa biến toàn cục lưu baggage và thay bằng lưu trữ trực tiếp trong OpenTelemetry `Context` qua `Baggage.current().toBuilder().put(...).build().makeCurrent()` với `try (Scope ...)`, hoặc truyền `Context` bất biến sang các bước tiếp theo."
+        knowledge: "Trong OpenTelemetry, `Baggage` là một phần gắn liền bên trong `io.opentelemetry.context.Context` (cô lập theo từng request qua `ThreadLocal`/propagation). Dùng biến toàn cục tách rời phá vỡ tính cô lập theo request trong môi trường đa luồng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Truyền ngữ cảnh qua Executor, ThreadPool, CompletableFuture và Virtual Threads"
+    cases:
+      - index: 0
+        situation: "Một API chạy xử lý đồng bộ trước rồi gửi một tác vụ sang ExecutorService; log trước khi submit có trace ID nhưng log trong Runnable bị mất, khiến nhóm SRE không nối được bước tính phí với request ban đầu."
+        resolve: "Bọc `ExecutorService` bằng `Context.taskWrapping(executorService)` của OpenTelemetry (hoặc dùng `ContextPropagatingTaskDecorator` cho Spring `ThreadPoolTaskExecutor` kèm sao chép/khôi phục `MDC.getCopyOfContextMap()`), để context hiện tại được capture lúc submit và kích hoạt lại trên worker thread."
+        knowledge: "Các thread trong `ExecutorService` có bộ `ThreadLocal` riêng biệt với thread gọi `submit`/`execute`. Nếu không bọc task (hoặc executor) để truyền snapshot `Context` và `MDC` qua ranh giới thread, tác vụ con chạy với context trống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng Java dùng ThreadPoolExecutor và tự sao chép MDC vào worker; khi task kết thúc, MDC không được khôi phục, làm task của khách kế tiếp kế thừa trace ID và tenant của khách trước."
+        resolve: "Trong wrapper thực thi task trên worker thread, lưu `Map<String, String> previousMdc = MDC.getCopyOfContextMap()` trước khi `MDC.setContextMap(capturedMdc)`, rồi trong khối `finally` khôi phục lại `previousMdc` (hoặc gọi `MDC.clear()` nếu trước đó null) để đảm bảo worker thread sạch sau khi chạy xong."
+        knowledge: "Worker thread của `ThreadPoolExecutor` được tái sử dụng liên tục; chỉ chép MDC vào đầu task mà thiếu bước hoàn nguyên trạng thái cũ trong `finally` sẽ gây rò rỉ dữ liệu qua các task sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một service đặt Context.current() tại thời điểm tạo Runnable thay vì lúc submit; Runnable được lưu trong hàng đợi rồi chạy cho một request khác, khiến span parent được gắn theo một thao tác cũ."
+        resolve: "Capture `Context.current()` và tạo wrapper ngay tại thời điểm chuyển giao tác vụ thực tế (tức thời điểm gọi `executor.submit(...)` cho request hiện hành) thay vì lúc khởi tạo đối tượng `Runnable` tái sử dụng trước đó, đồng thời thiết kế task bất biến không lưu trạng thái xuyên nhiều request."
+        knowledge: "`Context.current()` lấy snapshot tại chính thời điểm lệnh đó được gọi trên thread; nếu gọi ở constructor của một `Runnable` được tạo sẵn hay dùng chung, nó sẽ trói chặt toàn bộ các lần chạy sau vào context cũ lúc tạo object."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một pipeline xử lý xuất hóa đơn wrap Executor bằng cơ chế truyền context nhưng sau đó vẫn tạo thread thủ công để ghi file; chỉ nhánh chạy trên executor có trace liên tục còn nhánh ghi file tạo trace mới."
+        resolve: "Loại bỏ việc gọi `new Thread(...).start()` trần trong mã ứng dụng; chuyển nhánh ghi file sang một `ExecutorService` đã được bọc `Context.taskWrapping(...)` + MDC propagation (hoặc truyền `Context.current().wrap(runnable)` trực tiếp vào hàm tạo thread nếu bắt buộc dùng thread riêng)."
+        knowledge: "Các thread tạo thủ công bằng `new Thread()` không đi qua decorator hay wrapper của `ExecutorService` và cũng không tự kế thừa `ThreadLocal` của OpenTelemetry; mọi ranh giới chuyển thread đều phải bọc tường minh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng dùng CompletableFuture.supplyAsync không truyền Executor rõ ràng; tác vụ chạy trên common pool và không có context của request HTTP, khiến log của bước kiểm tra kho thiếu trace ID."
+        resolve: "Luôn truyền tường minh một `Executor` đã được bọc truyền ngữ cảnh (`Context.taskWrapping(customExecutor)`) làm tham số thứ hai của `CompletableFuture.supplyAsync(supplier, wrappedExecutor)` và mọi phương thức `*Async(..., executor)`, thay vì để mặc định chạy trên `ForkJoinPool.commonPool()`."
+        knowledge: "Khi không chỉ định `Executor`, `CompletableFuture.supplyAsync`/`runAsync` đẩy tác vụ vào `ForkJoinPool.commonPool()` toàn cục của JVM, nơi không có context của request nếu không dùng Java agent hoặc wrapper toàn cục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một CompletableFuture có thenApply chạy trên thread hoàn tất stage trước, nhưng thenApplyAsync được đặt trên executor khác; trace có ở stage đầu và mất ở stage sau dù mã xử lý cùng một chuỗi tương lai."
+        resolve: "Truyền rõ `wrappedExecutor` vào `thenApplyAsync(fn, wrappedExecutor)` (hoặc bọc riêng `fn` bằng `context.wrapFunction(fn)`) cho mọi stage `*Async` chuyển sang executor khác, và đảm bảo stage đồng bộ `thenApply` cũng được liên kết đúng nếu thread hoàn tất trước đó không giữ context."
+        knowledge: "Trong `CompletableFuture`, toán tử không có hậu tố `Async` có thể chạy trên thread gọi hoặc thread hoàn tất stage trước, còn toán tử có hậu tố `Async` chuyển việc thực thi sang `Executor` mới (hoặc `commonPool`); nếu executor thứ hai không propagate context, ngữ cảnh bị rơi tại ranh giới stage."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm kỹ thuật tạo CompletableFuture trước khi request đi vào span xử lý, rồi đăng ký callback sau đó; callback chạy với context không như mong đợi vì thời điểm capture context chưa được xác định nhất quán."
+        resolve: "Xác định thống nhất quy ước capture context tại điểm **đăng ký callback** khi span mong muốn đang active (`Context captured = Context.current(); future.whenCompleteAsync((r, e) -> { try (Scope s = captured.makeCurrent()) { ... } }, executor);`) và bọc từng bước bất đồng bộ sau khi span xử lý đã được mở."
+        knowledge: "Trong lập trình tương lai (`CompletableFuture`), thời điểm tạo future và thời điểm đính kèm callback (`thenApply`/`whenComplete`) có thể diễn ra trong các context khác nhau; kết quả thực thi callback phụ thuộc trực tiếp vào nơi mà context được snapshot và áp vào thread chạy callback."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một dịch vụ thực hiện CompletableFuture.allOf cho ba lời gọi báo giá song song; một callback tổng hợp được kích hoạt bởi thread của một nhánh và log mang trace ID của nhánh đó thay vì request gốc."
+        resolve: "Capture `Context rootCtx = Context.current();` của request cha trước khi tách ba nhánh song song, sau đó bọc callback tổng hợp sau `CompletableFuture.allOf(...)` bằng `thenRunAsync(..., rootCtx.wrap(executor))` (hoặc `try (Scope s = rootCtx.makeCurrent())`) để bước tổng hợp luôn chạy dưới span/context của request gốc."
+        knowledge: "Với `CompletableFuture.allOf(f1, f2, f3).thenRun(callback)` (không `Async`), callback thường chạy ngay trên thread của nhánh hoàn thành **cuối cùng**; nếu thread đó vẫn đang giữ context/span con của nhánh báo giá cuối, bước tổng hợp sẽ bị gắn nhầm vào nhánh con đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một hệ thống gọi hai API bằng CompletableFuture, nhưng callback xử lý lỗi của nhánh thứ hai ghi log dưới trace ID của nhánh thứ nhất do wrapper của task bị tái sử dụng sai."
+        resolve: "Tạo mới instance wrapper/lambda cho mỗi lần bọc tác vụ và từng nhánh future (`context.wrap(...)`) gắn với `Context` riêng tại điểm phân nhánh; không dùng chung biến mutable giữ `Context` hay một task wrapper đã đóng gói sẵn cho nhiều future khác nhau."
+        knowledge: "Mỗi `Context` capture là bất biến theo một nhánh thực thi tại một thời điểm; tái sử dụng cùng một đối tượng wrapper qua nhiều lời gọi khiến các nhánh song song chia sẻ nhầm metadata của nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một dịch vụ lập báo cáo gửi hàng trăm task vào executor và dùng một context snapshot duy nhất được lấy từ request đầu tiên; nhiều yêu cầu chạy đồng thời làm tất cả task có cùng trace ID dù thuộc các khách khác nhau."
+        resolve: "Không lưu `Context` snapshot vào trường của service bean singleton hay biến dùng chung giữa nhiều request; luôn gọi `Context.current()` động bên trong từng luồng request đang xử lý ngay lúc chuẩn bị submit hàng trăm task của chính request đó."
+        knowledge: "Service bean trong Spring mặc định là singleton cho toàn JVM. Capture `Context.current()` một lần ở cấp bean sẽ trói mọi request về một trace ID cũ vĩnh viễn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Ứng dụng có timer tự động hủy CompletableFuture khi quá hạn nhưng callback cleanup được thực thi ở scheduler riêng; log về timeout không cùng trace ID với request đã tạo tác vụ, gây khó điều tra nguyên nhân."
+        resolve: "Capture `Context requestCtx = Context.current();` tại thời điểm lập lịch tác vụ timeout (ví dụ truyền qua `scheduledExecutor` đã bọc `Context.taskWrapping` hoặc bọc lambda cleanup với `try (Scope s = requestCtx.makeCurrent())`) để log timeout và sự kiện cleanup gắn đúng vào span/trace của request đã khởi tạo."
+        knowledge: "Các cơ chế timeout như `orTimeout`/`completeOnTimeout` hoặc `ScheduledExecutorService` chạy trên luồng hẹn giờ nội bộ tách rời (`Delayer` thread) vốn không mang `ThreadLocal` của request gốc nếu không bọc context lúc đặt lịch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một công việc bất đồng bộ được enqueue trong JVM và chạy sau khi HTTP response đã trả; đội phát triển kỳ vọng span con vẫn nằm trong thời gian span HTTP, nhưng biểu đồ có span xử lý bắt đầu sau khi parent đã kết thúc."
+        resolve: "Chấp nhận đây là biểu diễn đúng thực tế cho mô hình fire-and-forget (span nền bắt đầu sau khi HTTP span đóng) nếu vẫn nối cùng `trace_id`, hoặc tách thành một **root trace độc lập nối với HTTP span bằng Span Link** (`addLink(httpSpan.getSpanContext())`) để tránh kéo dài sai lệch tổng thời gian trace HTTP đồng bộ trên UI."
+        knowledge: "Khi tác vụ nền chạy lâu sau lúc HTTP response trả về, giữ quan hệ parent-child truyền thống làm span nền nằm lơ lửng ngoài ranh giới thời gian của HTTP parent span; `Span Link` mô hình hóa chính xác quan hệ nhân quả bất đồng bộ tách rời vòng đời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Hệ thống đẩy một task nền vào ScheduledExecutorService lúc nhận request và thực thi sau ba giờ; đội bảo mật nhận thấy baggage của phiên đăng nhập cũ vẫn đi cùng task dù người dùng đã đăng xuất."
+        resolve: "Không truyền nguyên `Baggage` phiên đăng nhập hay dữ liệu nhạy cảm vòng đời ngắn vào tác vụ trì hoãn nhiều giờ: tạo `Context` tối giản chỉ giữ `SpanContext` (hoặc tạo trace mới liên kết qua `Span Link` kèm ID công việc an toàn) và luôn kiểm tra lại trạng thái quyền hạn/phiên hiện tại trong DB khi task thực thi sau 3 giờ."
+        knowledge: "Snapshot `Context` sao chép toàn bộ `Baggage` tại thời điểm tạo ra và giữ bất biến trong hàng giờ cho tới khi task chạy, dễ làm thông tin phiên cũ tồn tại vượt quá thời gian đăng xuất của người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Một chương trình bảo trì định kỳ chạy theo cron không được kích hoạt bởi request bên ngoài; nhóm phát triển gắn nhầm trace của request gần nhất làm parent cho công việc mới và trace kéo dài bất hợp lý."
+        resolve: "Khởi tạo các tác vụ cron/scheduled độc lập dưới quyền `Context.root()` (dùng `.setNoParent()` nếu bắt đầu span thủ công) và xóa sạch mọi `MDC`/`ThreadLocal` còn sót trước khi chạy, bảo đảm mỗi lần chạy cron bắt đầu một root trace hoàn toàn mới."
+        knowledge: "Tác vụ định kỳ không có nguồn gốc từ một HTTP request cụ thể; gắn nhầm vào `Context` cũ (do rò rỉ `ThreadLocal` hoặc cache snapshot) làm trộn lẫn công việc bảo trì hệ thống vào trace của một người dùng ngẫu nhiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Một ứng dụng dùng virtual thread để xử lý request nhưng một thư viện quan sát tùy chỉnh giữ thông tin theo thread pool vật lý; sau chuyển đổi, correlation ID thỉnh thoảng thiếu hoặc sai, khiến nhóm cần xem lại giả định về thread identity."
+        resolve: "Loại bỏ các cấu trúc tự ánh xạ theo `Thread.currentThread().getId()`/`getName()` toàn cục hay giả định số lượng thread cố định; dùng chuẩn OpenTelemetry `Context` (`ThreadLocal` tương thích virtual thread với try-with-resources `Scope`, hoặc `ScopedValue` trên Java 21+ khi thư viện hỗ trợ) và xóa sạch ngay khi task kết thúc."
+        knowledge: "Virtual thread trong Java 21+ là thực thể nhẹ có thể unmount/remount trên các carrier platform thread khác nhau và có thể tạo mới hàng triệu lần; mọi thư viện lưu ngữ cảnh theo `carrier thread` hoặc `ThreadLocal` không đóng `Scope` đều dễ sai lệch hoặc rò rỉ bộ nhớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Kỹ thuật Wrapper bất đồng bộ, Spring @Async và tính đúng đắn của Instrumentation"
+    cases:
+      - index: 0
+        situation: "Đội phát triển dùng ThreadLocal cho trace context và nghĩ dữ liệu tự động đi sang thread con; sau khi tạo worker thread riêng, log của worker không chứa thông tin request và không liên kết với trace gốc."
+        resolve: "Không dùng `ThreadLocal` thuần túy (và tránh lạm dụng `InheritableThreadLocal` vì không hoạt động với thread pool tái sử dụng worker); thay bằng cơ chế capture snapshot `Context` + `MDC` lúc gửi tác vụ và bọc qua `ExecutorService` (`Context.taskWrapping`) hoặc decorator riêng cho mọi tác vụ bất đồng bộ."
+        knowledge: "`ThreadLocal` cô lập tuyệt đối theo từng thread và không tự động sao chép sang thread mới; ngay cả `InheritableThreadLocal` chỉ sao chép một lần lúc `new Thread()` chứ vô tác dụng với các thread đã tồn tại sẵn trong pool."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống chạy async task trên Executor do thư viện bên thứ ba quản lý; instrumentation hiện chỉ bao phủ executor trong ứng dụng nên log từ SDK đối tác không có MDC dù request đã có trace."
+        resolve: "Kiểm tra xem SDK đối tác có cho phép truyền vào `Executor` tùy chỉnh (nếu có thì truyền `Executor` đã bọc context của ứng dụng), hoặc dùng OpenTelemetry Java Agent (vốn instrument bytecode cho các `ExecutorService` và `ForkJoinPool` chuẩn JDK), hoặc cấu hình callback hook của SDK để khôi phục `Context`/`MDC` đã capture."
+        knowledge: "Wrapper thủ công ở tầng Spring/bean ứng dụng chỉ có tác dụng trên các executor do ứng dụng kiểm soát; executor nội bộ khởi tạo ẩn trong thư viện bên thứ ba sẽ bỏ qua decorator ứng dụng nếu không can thiệp ở mức bytecode hoặc constructor cấu hình SDK."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng tạo context snapshot chứa cả MDC và baggage rồi truyền cho nhiều task; sau một exception trong task đầu, một phần context không được khôi phục làm các task tiếp theo thấy metadata của khách hàng sai."
+        resolve: "Thiết kế lớp `ContextPropagatingWrapper` với cấu trúc lồng `try-finally` chặt chẽ: khôi phục cả `Scope` của OpenTelemetry (`try (Scope s = capturedCtx.makeCurrent())`) lẫn `MDC` cũ trong `finally` (luôn lưu `prevMdc = MDC.getCopyOfContextMap()` trước khi set, và restore/clear trong `finally` kể cả khi xảy ra `RuntimeException`/`Error`)."
+        knowledge: "Nếu thao tác khôi phục `MDC` hoặc đóng `Scope` không nằm trong `finally`, chỉ một ngoại lệ chưa xử lý trong task bất đồng bộ sẽ để lại context bẩn trên worker thread cho toàn bộ các task kế tiếp chạy trên chính worker đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một service dùng @Async trong Spring để gửi email sau khi lưu đơn; request HTTP có trace đầy đủ nhưng phương thức bất đồng bộ ghi root span mới vì cơ chế capture context không áp dụng cho executor đã cấu hình."
+        resolve: "Cấu hình `TaskDecorator` cho `ThreadPoolTaskExecutor` dùng bởi `@Async` (ví dụ `ContextPropagatingTaskDecorator` của Spring 6 / Micrometer Context Propagation hoặc custom `TaskDecorator` capture `Context.current()` + `MDC.getCopyOfContextMap()` và dọn dẹp trong `finally`), và chỉ định rõ bean `Executor` đó cho `@Async`."
+        knowledge: "Spring `@Async` mặc định chạy trên `SimpleAsyncTaskExecutor` hoặc `ThreadPoolTaskExecutor` cấu hình riêng vốn không tự truyền `ThreadLocal` của OpenTelemetry hay `MDC` nếu thiếu `TaskDecorator` hoặc Java Agent instrumentation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng Spring gọi trực tiếp phương thức @Async của chính bean thay vì qua proxy quản lý; thao tác chạy đồng bộ ngoài kỳ vọng và cấu trúc span khác với khi được gọi từ bean khác."
+        resolve: "Tách phương thức `@Async` sang một Spring service/component riêng biệt và inject để gọi từ bean ngoài (hoặc tự inject bean qua proxy nếu cần) thay vì tự gọi nội bộ `this.asyncMethod()`, để lời gọi đi qua Spring AOP proxy và `TaskDecorator` truyền context đúng thiết kế."
+        knowledge: "Spring `@Async` hoạt động dựa trên AOP proxy bao quanh bean. Khi gọi nội bộ `this.method()` trong cùng class (self-invocation), lời gọi đi thẳng vào đối tượng thật bỏ qua proxy nên chạy đồng bộ ngay trên thread gọi và không kích hoạt `TaskExecutor`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một dịch vụ đăng ký tài khoản tách bước tạo hồ sơ và gửi chào mừng vào hai luồng; một nhánh ghi correlation ID thông qua MDC, nhánh kia dùng trace ID của OpenTelemetry, khiến dashboard không có một khóa chung để điều tra."
+        resolve: "Thống nhất sử dụng `trace_id` của OpenTelemetry làm khóa tương quan chính xuyên suốt mọi nhánh (kể cả trong MDC của nhánh log qua OpenTelemetry logging bridge), và nếu cần mã nghiệp vụ bổ sung (`correlation_id`) thì đồng bộ gắn nó vào cả OpenTelemetry `Span` attribute/baggage lẫn `MDC` trên mọi luồng."
+        knowledge: "Dùng hai hệ thống định danh tách rời (`MDC correlationId` riêng và `OTel trace_id` riêng) mà không ánh xạ chéo khiến công cụ tìm kiếm log và tracing UI không thể liên kết dữ liệu giữa hai nhánh xử lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một API nhận nhiều request từ cùng người dùng trong một giây; đội phát triển dùng user ID làm trace ID để nối log và vô tình gộp các thao tác độc lập vào một hành trình lớn."
+        resolve: "Tuyệt đối không dùng `user_id` làm `trace_id`; sử dụng `trace_id` ngẫu nhiên 128-bit duy nhất do OpenTelemetry sinh ra cho từng giao dịch/request độc lập, còn `user_id` (đã kiểm soát quyền riêng tư/pseudonymization nếu cần) chỉ đặt làm một `attribute` hoặc trường log riêng để lọc nhóm."
+        knowledge: "`trace_id` định danh duy nhất cho một phiên thực thi phân tán đơn lẻ. Dùng định danh thực thể lặp lại như `user_id` làm `trace_id` phá vỡ cấu trúc cây span, trộn lẫn thời gian và tạo vòng lặp cha-con sai giữa các request đồng thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một hệ thống tính cước tạo nhiều span con nhưng chỉ truyền trace ID, không truyền span ID hiện hành khi đổi thread; những span ở task nền cùng trở thành con của root thay vì thể hiện đúng giai đoạn xử lý."
+        resolve: "Truyền toàn bộ đối tượng `io.opentelemetry.context.Context` (chứa `SpanContext` gồm cả `trace_id` và `span_id` của span đang active lúc gửi tác vụ) sang thread mới thay vì chỉ truyền chuỗi `trace_id` qua MDC, để span con ở thread mới kế thừa chính xác `parentSpanId` của giai đoạn gọi."
+        knowledge: "`trace_id` chỉ cho biết hai span thuộc cùng một trace tổng thể, còn `span_id` của span cha (`parentSpanId`) mới xác định vị trí phân cấp chính xác trong cây biểu đồ thác nước (waterfall)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một bộ thư viện truyền context cho executor chỉ wrap Runnable mà bỏ qua Callable; các task sử dụng submit với giá trị trả về mất span parent trong khi tác vụ fire-and-forget vẫn có trace liên tục."
+        resolve: "Cập nhật lớp wrapper `ExecutorService` để override và wrap cả các phương thức nhận `Callable<T>` (`submit(Callable<T>)`, `invokeAll(...)`, `invokeAny(...)`) bằng `Context.current().wrap(callable)` kèm sao chép/khôi phục `MDC`, hoặc dùng thẳng `Context.taskWrapping(executorService)` vốn hỗ trợ đầy đủ cả `Runnable` lẫn `Callable`."
+        knowledge: "Trong Java `ExecutorService`, `execute(Runnable)` nhận `Runnable` còn `submit(Callable<T>)` không luôn ủy quyền qua `execute(Runnable)` với đối tượng gốc trước khi bọc `FutureTask`; bỏ qua `Callable` khiến mọi lời gọi bất đồng bộ có trả về giá trị bị mất ngữ cảnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một ứng dụng tái sử dụng đối tượng Runnable giữa các request để giảm cấp phát; wrapper context giữ metadata từ lần submit đầu và làm những lần chạy sau liên kết nhầm với trace cũ."
+        resolve: "Không tái sử dụng các đối tượng `Runnable`/`Callable` đã bọc context qua nhiều request; giữ task wrapper là đối tượng nhẹ cấp phát mới cho mỗi lần `submit` (JVM Escape Analysis/TLAB xử lý rất nhanh) hoặc chỉ truyền dữ liệu thuần vào task và bọc bằng `Executor` decorator tại thời điểm `submit`."
+        knowledge: "Wrapper context gắn chặt snapshot `Context` của một request vào đối tượng tác vụ. Tái sử dụng một instance đã bọc có trạng thái gắn với request đầu sẽ gây lỗi chéo dữ liệu nghiêm trọng giữa các request."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Nhóm phát triển instrument executor hai lần bằng agent và wrapper thủ công; mỗi lần chạy task xuất hiện hai span gần giống nhau khiến latency trên dashboard bị đếm trùng và cây trace khó đọc."
+        resolve: "Loại bỏ wrapper tạo span thủ công dư thừa nếu OpenTelemetry Java Agent đã tự động instrument `ExecutorService` đó (hoặc tắt module executor instrumentation cụ thể của agent via `-Dotel.instrumentation.executors.enabled=false` nếu muốn giữ wrapper tùy chỉnh), tránh bật song song hai cơ chế tạo span giống nhau."
+        knowledge: "OpenTelemetry Java Agent thực hiện bytecode instrumentation trên các lớp executor chuẩn của JDK/Spring; nếu ứng dụng lại viết thêm interceptor/aspect tạo span riêng trên cùng ranh giới, mỗi tác vụ sẽ sinh cặp span lồng nhau dư thừa làm nhiễu thống kê."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Reactor Context, WebFlux và truyền ngữ cảnh qua các Operator bất đồng bộ"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng Spring WebFlux tạo span tại WebFilter rồi xử lý request qua publishOn sang scheduler khác; log ở đầu pipeline có trace ID nhưng log sau khi chuyển scheduler không còn MDC, khiến người trực tưởng request bị tách thành nhiều giao dịch."
+        resolve: "Kích hoạt **Micrometer Context Propagation** kết hợp `Hooks.enableAutomaticContextPropagation()` (trong Spring Boot 3+ dùng `spring.reactor.context-propagation=auto`) cùng `ThreadLocalAccessor` cho OpenTelemetry Context và MDC (hoặc dùng OpenTelemetry Java Agent với reactor instrumentation), để Reactor tự động khôi phục `Context`/`MDC` khi nhảy scheduler qua `publishOn`."
+        knowledge: "Trong lập trình reactive (Project Reactor), một chuỗi `Mono`/`Flux` chuyển qua nhiều thread event loop và scheduler khác nhau; các `ThreadLocal` như MDC không đi theo operator nếu không có cầu nối chuyển dữ liệu qua `Reactor Context` và khôi phục tại từng signal."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một service Reactor lưu correlation ID bằng ThreadLocal ngay trong controller; khi chuỗi Mono chuyển thread do thao tác I/O bất đồng bộ, các toán tử tiếp theo không đọc được giá trị dù Reactor Context vẫn đang giữ metadata."
+        resolve: "Thay việc đọc `ThreadLocal` trực tiếp trong các operator bằng truy xuất `Mono.deferContextual(ctx -> ...)` / `Flux.deferContextual(...)` hoặc kích hoạt `Hooks.enableAutomaticContextPropagation()` với `ContextRegistry` đã đăng ký `ThreadLocalAccessor` tương ứng để đồng bộ tự động hai chiều giữa Reactor `Context` và `ThreadLocal`."
+        knowledge: "Reactor `Context` đi xuyên suốt chuỗi operator bất chấp chuyển thread, còn `ThreadLocal` chỉ bám theo thread vật lý lúc chạy lệnh đồng bộ trong controller. Sau một thao tác I/O bất đồng bộ trả về trên thread khác, `ThreadLocal` trên thread mới không chứa giá trị cũ nếu không có bước bridge."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội phát triển dùng contextWrite để đưa tenant ID vào pipeline nhưng một toán tử đặt ở vị trí khác với phạm vi dự kiến; log trước và sau flatMap đọc được các giá trị khác nhau, làm việc phân tích truy cập sai tenant."
+        resolve: "Đặt `contextWrite(...)` ở vị trí **dưới cùng** (cuối chuỗi các operator cần đọc giá trị đó) hoặc ngay bên ngoài nhánh `flatMap` tương ứng theo đúng hướng lan truyền của Reactor, đồng thời kiểm chứng bằng unit test đọc `ContextView` tại mọi điểm trước và sau `flatMap`."
+        knowledge: "Trong Project Reactor, tín hiệu subscription chảy từ dưới lên trên (downstream -> upstream), nên `contextWrite` chỉ có hiệu lực đối với các toán tử nằm **phía trên** nó trong chuỗi khai báo, không ảnh hưởng tới các toán tử nằm bên dưới nó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng Reactor đăng ký một Publisher từ trước khi request đến và dùng chung cho nhiều subscriber; correlation ID của subscriber đầu bị giữ lại trong dữ liệu cache, khiến các subscriber khác nhận thông tin thuộc request cũ."
+        resolve: "Không dùng chung một hot/cached `Publisher` có gắn metadata riêng của subscriber đầu hoặc viết log/span bên trong phần chia sẻ dùng chung như thể của riêng một request; dùng `Mono.defer(...)` để tạo nguồn mới theo từng subscription hoặc tách riêng log/context theo từng `Subscriber` downstream sau điểm chia sẻ."
+        knowledge: "Reactor `Context` thuộc về từng `Subscription` riêng lẻ; tuy nhiên nếu một `Mono.cache()` hoặc `ConnectableFlux` thực thi phần tạo dữ liệu một lần theo subscription đầu tiên, mọi side-effect log/tracing bên trong phần tạo nguồn đó sẽ chạy với context của subscriber đầu tiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một API WebFlux sử dụng flatMap với độ song song cao để gọi 20 backend; một helper sao chép MDC dựa trên thread hiện tại thay vì context của từng signal, khiến log của các kết quả đồng thời bị lẫn trace ID."
+        resolve: "Loại bỏ helper đọc `MDC` từ thread hiện tại ở tầng reactive; dùng `Hooks.enableAutomaticContextPropagation()` chuẩn hoặc bọc việc ghi log bằng `Signal.getContextView()` (hoặc đọc dữ liệu từ `Mono.deferContextual` / `handle((val, sink) -> { ... })` kèm `sink.contextView()`) để khôi phục đúng context của từng luồng con song song."
+        knowledge: "Trong `flatMap` song song trên event loop (Netty I/O threads), các thread được chia sẻ xen kẽ giữa nhiều request và nhiều nhánh con; dựa vào `ThreadLocal` chưa được dọn và khôi phục theo từng signal `onNext`/`onError` chắc chắn gây lẫn ngữ cảnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nhóm thêm subscribeOn để chuyển việc đọc dữ liệu sang boundedElastic; span trong phần tạo dữ liệu được gắn vào trace mới trong khi span của HTTP request ban đầu vẫn đúng, khiến họ cần kiểm tra thời điểm gắn context vào subscription."
+        resolve: "Đảm bảo context của HTTP request đã được nạp vào Reactor `Context` trước lúc chuỗi tới điểm thực thi (ví dụ `WebFilter` hoặc `contextWrite` ở đầu chuỗi trước khi gọi HTTP/controller trả về `Mono` cho WebFlux subscribe), hoặc kích hoạt automatic context propagation của OpenTelemetry/Micrometer trước khi thực hiện `subscribeOn(Schedulers.boundedElastic())`."
+        knowledge: "`subscribeOn` điều hướng việc đăng ký và tạo nguồn (`source`) chạy trên scheduler đích ngay lúc subscription bắt đầu. Nếu `OpenTelemetry Context` chỉ nằm trên `ThreadLocal` mà chưa được đưa vào Reactor `Context` hoặc chưa bọc `Schedulers`, thread `boundedElastic` không nhận được parent span."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một dịch vụ Reactor thực hiện retryWhen sau khi lời gọi đối tác thất bại; các lần gọi lại chạy trên scheduler khác và span cho attempt thứ hai thiếu parent, khiến trace không thể hiện cùng một chuỗi retry."
+        resolve: "Bọc quá trình gọi đối tác bằng `Mono.deferContextual(...)` bên trong nhánh `retryWhen` và đảm bảo `Schedulers` (kể cả `Schedulers.parallel()` dùng cho backoff timer của `Retry.backoff`) có bật automatic context propagation (`Hooks.enableAutomaticContextPropagation()` hoặc OpenTelemetry Reactor instrumentation) để giữ nguyên parent context qua mỗi lần retry."
+        knowledge: "`Retry.backoff` chuyển phần chờ và đăng ký lại (`re-subscribe`) sang timer scheduler mặc định (`parallel`), cắt đứt `ThreadLocal` của luồng gốc nếu không có context propagation xuyên qua `Scheduler` và `Publisher`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một pipeline dùng delayElement để trì hoãn xử lý một giây; sau khi timer kích hoạt, log có request ID trống dù response HTTP vẫn trả đúng, khiến nhóm phát triển phải kiểm tra việc truyền MDC qua tín hiệu bất đồng bộ."
+        resolve: "Bật `Hooks.enableAutomaticContextPropagation()` kết hợp `MdcThreadLocalAccessor` (hoặc dùng `doOnEach` khôi phục tạm thời `MDC` từ `signal.getContextView()` cho đoạn log sau `delayElement` và xóa trong `finally`), vì `delayElement` chuyển signal sang timer thread của `Schedulers.parallel()`."
+        knowledge: "Toán tử `delayElement` tạm giữ phần tử và phát lại trên một timer thread thuộc `Schedulers.parallel()`. Dù `Reactor Context` vẫn được bảo toàn bên trong pipeline, `MDC` (vốn là `ThreadLocal`) trên timer thread mới sẽ trống nếu không có cơ chế tự động khôi phục từ Reactor Context."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một ứng dụng sử dụng Mono.deferContextual để đọc trace metadata nhưng helper thực thi trước khi subscription bắt đầu; một số span được tạo quá sớm và không gắn với context của subscriber thực tế."
+        resolve: "Đưa toàn bộ logic tạo span và đọc `ContextView` vào **bên trong** lambda của `Mono.deferContextual(ctxView -> ...)` (lúc subscribe) thay vì tạo span ở bước lắp ghép chuỗi reactive (assembly time), và đóng `Scope`/gọi `span.end()` ở các callback hoàn tất (`doFinally`/`doOnTerminate`)."
+        knowledge: "Trong Reactor có hai pha rõ rệt: assembly time (khi dựng đồ thị `Mono`/`Flux`) và subscription/execution time (khi `subscribe()` chạy). Reactor `Context` chỉ tồn tại ở pha subscription, nên tạo span ở assembly time luôn thiếu context của subscriber."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Nền tảng tạo một Mono chứa truy vấn database rồi gọi subscribe thủ công trong controller để chạy tác vụ nền; HTTP response kết thúc trước tác vụ, còn trace xử lý nền bị đứt và lỗi không được liên kết về request."
+        resolve: "Tránh gọi `.subscribe()` trôi nổi (fire-and-forget) không truyền context trong controller: nếu cần chạy nền tách khỏi HTTP response, phải truyền tường minh `contextWrite(Context.of(...))` (hoặc `contextCapture()` trước khi rời luồng request) và gắn `doOnError` ghi log/error lên span nền, hoặc đẩy tác vụ qua hàng đợi/executor có propagation chuẩn và liên kết bằng `Span Link`."
+        knowledge: "Gọi `.subscribe()` thủ công tách rời khỏi luồng `Mono` mà Spring WebFlux quản lý làm mất `Reactor Context` của HTTP server exchange; khi HTTP controller trả về, request span kết thúc và tác vụ nền không có kênh báo lỗi hay context liên kết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một service WebFlux gọi WebClient tới backend và thêm filter outbound tự gắn traceparent; agent tự động cũng thêm header, khiến request chứa nhiều giá trị không nhất quán và server nhận bắt đầu trace khác."
+        resolve: "Loại bỏ `ExchangeFilterFunction` tự chèn header `traceparent` thủ công trong `WebClient` nếu đang chạy kèm OpenTelemetry Java Agent (hoặc Micrometer/WebClient instrumentation chính thức), hoặc chỉ giữ duy nhất một nguồn cấu hình `WebClient` instrumentation thống nhất để không chèn trùng/ghi đè header."
+        knowledge: "Chèn header `traceparent` ở cả filter ứng dụng và instrumentation của agent tạo ra hai giá trị hoặc giá trị sai lệch so với span outbound thực sự mà agent mở, làm parser phía nhận bối rối hoặc bác bỏ header."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một ứng dụng dùng Reactor Context cho trace nhưng thư viện logging tùy chỉnh chỉ đọc MDC; trace xuất sang collector đầy đủ trong khi access log thiếu trace_id ở các đoạn reactive, khiến hai nguồn dữ liệu trông như không liên quan."
+        resolve: "Đăng ký `ThreadLocalAccessor` cho thư viện logging MDC (hoặc dùng `io.micrometer:context-propagation` cùng `Hooks.enableAutomaticContextPropagation()`) và cấu hình access log/reactor netty hook đọc `trace_id`/`span_id` từ `ContextView` hoặc OpenTelemetry `Span.fromContext(...)`."
+        knowledge: "OpenTelemetry Reactor instrumentation có thể duy trì `Context` qua các operator để xuất span đúng chuẩn, nhưng thư viện logging đồng bộ dựa vào `ThreadLocal` MDC vẫn cần bước khôi phục vào `MDC` tại mỗi ranh giới thực thi mới in được `trace_id`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một pipeline Reactor trộn Mono từ thư viện có instrumentation và Future từ SDK bên ngoài; context còn nguyên trong các toán tử Reactor nhưng mất khi callback Java của Future chạy trên thread riêng."
+        resolve: "Capture `Context` từ `Mono.deferContextual` trước khi chuyển sang `CompletableFuture` (`Mono.fromFuture(() -> ...)` hoặc `Mono.fromCompletionStage(...)`), và bọc executor/callback của `Future` bằng `Context.taskWrapping` / `capturedOtelCtx.makeCurrent()` để giữ liên tục khi rời thế giới Reactor sang `Future`."
+        knowledge: "Reactor instrumentation chỉ kiểm soát các toán tử và `Scheduler` của Reactor; khi gọi sang `CompletableFuture` của SDK ngoài tự quản lý thread pool riêng, Reactor `Context` không thể tự nhảy vào `CompletionStage` callbacks."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Ứng dụng WebFlux chuyển một đoạn xử lý blocking sang boundedElastic để tránh chặn event loop; helper trong đoạn này không được instrument và tạo root span mới mặc dù thuộc cùng request."
+        resolve: "Đảm bảo đoạn chuyển sang `boundedElastic` nằm trong chuỗi đã kích hoạt context propagation (`Hooks.enableAutomaticContextPropagation()` / OTel Reactor instrumentation) và bên trong lambda `Mono.fromCallable(...)` dùng `Span.current()` / `Context.current()` đã được khôi phục từ Reactor Context (hoặc lấy `Context` trực tiếp từ `Mono.deferContextual`) làm parent cho span con."
+        knowledge: "Khi chạy `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())`, nếu `Schedulers` chưa được wrap hoặc context chưa được khôi phục sang `ThreadLocal` của thread `boundedElastic`, helper gọi `Tracer.spanBuilder(...).startSpan()` sẽ thấy `Context.current()` là root trống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Các tình huống nâng cao trong Reactive Streaming, Caching và Bridge đồng bộ"
+    cases:
+      - index: 0
+        situation: "Một service dùng parallel scheduler để làm giàu sản phẩm từ nhiều nguồn; kết quả được nhập lại qua sequential nhưng log ở bước tổng hợp mang MDC của một nhánh thay vì request chung, khiến lịch sử xử lý bị lẫn."
+        resolve: "Capture `Context` của luồng gốc trước khi gọi `.parallel()`, mở span riêng cho mỗi rail song song hoặc khôi phục lại chính xác `Context` gốc tại điểm `.sequential()` (bằng `Hooks.enableAutomaticContextPropagation()` + `Mono.deferContextual` giữ đúng context cha cho bước tổng hợp)."
+        knowledge: "Khi các nhánh `ParallelFlux` hội tụ lại bằng `.sequential()`, luồng tổng hợp có thể chạy tiếp trên thread của một rail song song; nếu thiếu cơ chế phân tách context cha và nhánh con, thread đó mang theo `MDC`/span cục bộ của nhánh vừa chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng streaming trả Flux cho client trong hàng chục phút; khách ngắt kết nối và subscription bị hủy nhưng context snapshot gắn với subscriber không được giải phóng, làm bộ nhớ giữ metadata lâu hơn vòng đời request."
+        resolve: "Gắn thao tác dọn dẹp tài nguyên và kết thúc span/scope vào `doFinally(signalType -> ...)` (xử lý cả `SignalType.CANCEL` khi client ngắt kết nối) thay vì chỉ đặt trong `doOnComplete`/`doOnError`, đồng thời tránh giữ tham chiếu nặng trong `Reactor Context` suốt vòng đời streaming dài hạn."
+        knowledge: "Khi client đóng kết nối streaming giữa chừng, Reactor phát tín hiệu `CANCEL` chứ không phát `onComplete` hay `onError`. Mọi tài nguyên hay tham chiếu context gắn trong `Subscriber` không xử lý `doFinally` sẽ rò rỉ hoặc kéo dài tới lúc GC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một Mono được cache trong singleton để giảm truy vấn cấu hình, nhưng span tạo lúc truy vấn đầu được tái sử dụng trong những request sau; dashboard thể hiện mối quan hệ cha-con không phù hợp với các request độc lập."
+        resolve: "Đặt logic tạo span truy vấn cấu hình bên trong `Mono.deferContextual(...)` bao quanh bên ngoài phần lấy cache hoặc tách span tải cache khởi tạo riêng khỏi các request đọc sau đó (chỉ tạo span đọc cache con mới gắn với `Context` của từng request đến thay vì dùng `.cache()` trực tiếp trên `Mono` có chứa `Span`)."
+        knowledge: "`Mono.cache()` lưu lại kết quả phát ra từ lần subscribe đầu tiên. Nếu đoạn tạo nguồn bên trong có mở span và giữ context của request đầu, các request sau dùng lại kết quả cache sẽ vô tình tương tác với thông tin span cũ hoặc làm méo cây quan hệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm phát triển dùng share cho Flux sự kiện gửi đến nhiều người dùng; metadata một subscriber bị gắn vào luồng nguồn dùng chung, khiến log của người dùng khác có correlation ID không thuộc phiên của họ."
+        resolve: "Loại bỏ mọi metadata riêng của từng phiên (tenant, correlation ID, trace của một user) ra khỏi luồng nguồn dùng chung (hot `Flux.share()`/`Sinks.Many`), chỉ gắn/trích xuất ngữ cảnh riêng cho từng người dùng ở các toán tử downstream **sau** điểm `.share()` bằng `deferContextual` riêng trên từng subscription."
+        knowledge: "`Flux.share()` chuyển luồng thành multicast dùng chung một `Subscription` upstream; bất kỳ context hay side-effect nào áp dụng lên phía upstream của `.share()` sẽ gắn với subscriber đầu tiên kích hoạt luồng và lan sang tất cả subscriber khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một API WebFlux xử lý lỗi bằng onErrorResume và tạo Mono mới để trả fallback; span của bước fallback không liên kết đúng với request đầu, còn các log báo lỗi lại có trace ID đầy đủ."
+        resolve: "Dựng `Mono` fallback thông qua `Mono.deferContextual(ctxView -> ...)` bên trong `onErrorResume(ex -> ...)` để đảm bảo nhánh fallback kế thừa đúng `Reactor Context` (chứa parent `Span`/`Context`) của pipeline ban đầu, và bật `Hooks.enableAutomaticContextPropagation()` để giữ đồng bộ sang `MDC`."
+        knowledge: "Nếu tạo sẵn một `Mono` fallback hoặc gọi dịch vụ fallback trong hàm tạo span ngoài `Context` đang active của chuỗi gốc, nhánh `onErrorResume` có thể chạy trên một thread hoặc context mới làm mất liên kết cha-con với request ban đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một dịch vụ gửi sự kiện liên tục bằng Server-Sent Events qua Reactor; mỗi sự kiện được tạo từ tác vụ scheduler riêng và có log không chứa trace ID ban đầu, gây khó khăn khi kiểm toán sự kiện của một phiên kết nối dài."
+        resolve: "Lưu `SpanContext` khởi tạo kết nối SSE trong trạng thái của phiên (hoặc `Reactor Context` của `Flux` SSE) để gắn làm **Span Link** cho mỗi sự kiện phát ra (mở một span ngắn riêng cho từng message SSE đẩy đi có `addLink(sessionSpanContext)` và đặt `trace_id`/`session_id` vào MDC lúc phát sự kiện) thay vì kéo dài một span mở hàng giờ."
+        knowledge: "Phiên SSE có thể kéo dài hàng giờ trong khi các sự kiện rời rạc được phát từ một `Sinks` hoặc scheduler nền độc lập; tách span ngắn theo từng sự kiện liên kết qua `Span Link` giữ telemetry nhẹ, không rò rỉ bộ nhớ và vẫn kiểm toán đầy đủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một ứng dụng kết hợp Spring MVC controller với WebClient reactive rồi block để đợi kết quả; trace vẫn tồn tại trên luồng gọi đồng bộ nhưng span xử lý bất đồng bộ bên trong WebClient không được liên kết đúng do bridge instrumentation thiếu."
+        resolve: "Trong luồng đồng bộ gọi `webClient.get()...block()`, nạp `Context.current()` vào chuỗi reactive bằng `.contextWrite(ctx -> ...)` (hoặc kích hoạt `Hooks.enableAutomaticContextPropagation()` + `opentelemetry-spring-webflux` / `WebClientTelemetry` instrumentation chính thức) để `WebClient` nhận diện được parent span từ thread Spring MVC trước khi chuyển sang Netty event loop."
+        knowledge: "Khi gọi `.block()` từ thread Tomcat/MVC sang `WebClient` dùng Netty I/O threads, nếu thiếu cầu nối đưa `ThreadLocal` của OpenTelemetry sang `Reactor Context` trước lúc subscribe, span client HTTP bên trong Netty không tìm thấy span cha đang chạy trên thread MVC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một pipeline dùng contextCapture để đưa ThreadLocal vào Reactor Context nhưng có request chạy trên thread chứa MDC của request trước; trace của thao tác mới bị trộn metadata cũ khi đi vào chuỗi xử lý."
+        resolve: "Đảm bảo lớp filter/entry-point HTTP luôn xóa sạch `MDC.clear()` và đóng mọi `Scope` của OpenTelemetry trong `finally` ở cuối mỗi request trước đó, để không bao giờ còn `ThreadLocal` tồn dư trước khi `contextCapture()` chụp lại ngữ cảnh cho request mới."
+        knowledge: "`contextCapture()` chỉ sao chép trung thực mọi giá trị hiện đang có trong các `ThreadLocalAccessor` đã đăng ký trên thread gọi; nếu request trước làm bẩn `ThreadLocal`, `contextCapture()` sẽ đóng gói luôn dữ liệu rò rỉ đó vào Reactor `Context`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nhóm lập trình bật cơ chế khôi phục context tự động của Reactor nhưng đồng thời tự sao chép MDC ở từng toán tử; log đôi lúc nhận giá trị khác nhau theo thứ tự operator và việc nâng cấp thư viện làm hành vi thay đổi."
+        resolve: "Loại bỏ hoàn toàn mã sao chép MDC thủ công (`doOnEach`, `doOnNext` tự gọi `MDC.put/clear`) khi đã bật `Hooks.enableAutomaticContextPropagation()` (hoặc chỉ dùng một cơ chế thống nhất duy nhất của Micrometer Context Propagation / OTel Java Agent) để tránh hai lớp hook ghi đè lẫn nhau theo thứ tự assembly."
+        knowledge: "Kết hợp automatic context propagation toàn cục với các `doOnEach` tự sửa MDC tạo ra xung đột thứ tự thực thi trên `CoreSubscriber`, khiến hành vi thay đổi khó lường khi nâng cấp phiên bản Reactor."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Ứng dụng WebFlux có các operator điều phối nhiều nhánh qua zip; một nhánh tạo span thủ công với context mới, khiến span tổng hợp không có quan hệ đúng với toàn bộ dữ liệu đã tham gia kết quả."
+        resolve: "Tạo span thủ công ở từng nhánh trong `Mono.zip(m1, m2)` dựa trên `Context` cha chung của request (`Mono.deferContextual`) nhưng **không** ghi đè `Reactor Context` chung ở cấp cha bằng span nhánh con; đảm bảo kết hợp cuối cùng nhận kết quả chạy dưới `Context` gốc của request."
+        knowledge: "`Mono.zip` kết hợp kết quả từ nhiều `Publisher` độc lập chạy song song. Nếu một nhánh tự mở span mới mà làm lệch context hoặc không đóng scope đúng cách, bước `zip` tổng hợp sẽ mất ngữ cảnh chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một service Reactor triển khai timeout với fallback sang cache; callback timeout ở scheduler khác ghi log dưới trace ID rỗng, nên sự kiện fallback không được liên kết với request có độ trễ cao trên dashboard."
+        resolve: "Bật `Hooks.enableAutomaticContextPropagation()` và bọc phần fallback trong `timeout(Duration, Mono.deferContextual(ctx -> ...))` để khi `TimeoutException` kích hoạt trên timer scheduler, nhánh fallback vẫn thừa kế đầy đủ `Context` và `MDC` của request gốc để ghi log và mở span fallback nối đúng cây."
+        knowledge: "Toán tử `.timeout()` chuyển luồng sang `Schedulers.parallel()` khi hết hạn chờ; nếu nhánh fallback không được xây dựng qua `deferContextual` kèm automatic context propagation, callback timeout chạy với `ThreadLocal` trống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một ứng dụng dùng custom Scheduler do thư viện tạo và không nằm trong tập executor đã được instrument; log của request mất MDC chỉ khi một công việc được thực thi qua scheduler này."
+        resolve: "Bọc lại `ExecutorService` hoặc `Scheduler` tùy chỉnh bằng `Schedulers.fromExecutorService(Context.taskWrapping(rawExecutor))` (hoặc đăng ký `Schedulers.onScheduleHook(...)` dùng `ContextPropagating` / `ContextRegistry.captureAll()`) để mọi tác vụ đẩy lên custom scheduler đều nhận và khôi phục `Context`/`MDC` đúng chuẩn."
+        knowledge: "Các scheduler chuẩn của Reactor (`boundedElastic`, `parallel`) có thể được hook tự động, nhưng một `Scheduler` dựng từ thread pool riêng của thư viện ngoài sẽ bỏ qua instrumentation nếu không đăng ký `Schedulers.onScheduleHook` hoặc bọc executor gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một dịch vụ xử lý sự kiện HTTP theo chuỗi Reactor rồi ghi vào Kafka bằng producer callback; trace của phần HTTP đầy đủ nhưng callback xác nhận ghi Kafka mang context từ thread I/O dùng chung và không có quan hệ với request phát sinh."
+        resolve: "Capture `Context sentCtx = Context.current();` (hoặc lấy từ `Mono.deferContextual`) tại thời điểm gọi `kafkaProducer.send(record, callback)` và bọc `callback` trong `try (Scope s = sentCtx.makeCurrent()) { ... }` (hoặc dùng `KafkaTelemetry.create(openTelemetry).wrap(producer)` / `Reactor Kafka` instrumentation) để callback xác nhận Kafka chạy với đúng context của request gửi."
+        knowledge: "`KafkaProducer.send(..., Callback)` thực thi `onCompletion` bất đồng bộ trên **Kafka NetworkClient I/O thread** dùng chung cho toàn bộ producer chứ không phải thread của request HTTP hay Reactor scheduler."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Propagation qua Messaging (Kafka, RabbitMQ, JMS) và Outbox Pattern"
+    cases:
+      - index: 0
+        situation: "Nền tảng bán hàng xử lý POST tạo đơn và phát một Kafka message sau khi ghi dữ liệu; consumer nhận payload đầy đủ nhưng không có traceparent trong record headers, nên tác vụ giữ hàng tạo root span không liên kết với giao dịch tạo đơn."
+        resolve: "Bọc `KafkaProducer` và `KafkaConsumer` bằng `KafkaTelemetry` của OpenTelemetry (hoặc dùng Spring Kafka `observationEnabled=true` / Java Agent), hoặc thủ công gọi `propagator.inject(Context.current(), record.headers(), kafkaHeaderSetter)` trước khi `send` và `propagator.extract(...)` từ `record.headers()` khi consumer nhận record."
+        knowledge: "Khác với HTTP, Kafka không tự mang context trừ khi `traceparent` được tuần tự hóa thành byte array vào `org.apache.kafka.common.header.Headers` lúc publish và trích xuất lại ở phía consumer."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một đội phát triển thêm traceparent vào nội dung JSON của message nhưng consumer chỉ trích xuất context từ Kafka headers; hai service vẫn đọc được nghiệp vụ nhưng tracing không nối được producer và consumer."
+        resolve: "Thống nhất truyền `traceparent`, `tracestate` và `baggage` qua **Kafka record headers** bằng `TextMapPropagator` chuẩn thay vì nhúng vào JSON payload nghiệp vụ (hoặc nếu có lý do lịch sử bắt buộc nhúng JSON trong thời gian chuyển tiếp thì bổ sung extractor đọc từ đúng chỗ đó, rồi chuyển dần sang record headers chuẩn)."
+        knowledge: "Các thư viện OpenTelemetry chuẩn cho Kafka chỉ đọc/ghi từ `RecordHeaders` của Kafka message để tách biệt metadata hạ tầng quan sát khỏi schema dữ liệu nghiệp vụ (Protobuf/Avro/JSON)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ Java có Kafka producer được instrument tự động nhưng consumer do nhóm khác viết lại interceptor; tại topic trung gian, trace ID đổi và nhóm SRE không biết mất context ở bước xuất bản hay tiếp nhận."
+        resolve: "Kiểm tra trực tiếp byte headers của record trên topic trung gian (bằng `kafka-console-consumer --property print.headers=true` hoặc công cụ quan sát Kafka): nếu header `traceparent` có mặt đúng định dạng trên broker thì lỗi nằm ở bước `extract` của interceptor phía consumer (thiếu trích xuất hoặc ghi đè root span mới); nếu không có trên broker thì kiểm tra interceptor phía producer."
+        knowledge: "Kafka broker lưu nguyên vẹn `Headers` của record như một kênh trung gian kiểm chứng được; soi trực tiếp header tại topic cho phép cô lập ngay lỗi ở producer `inject` hay consumer `extract`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong một pipeline Kafka, cùng record được consumer retry ba lần do lỗi tạm thời; mỗi lần chạy tạo một trace mới mà không có liên kết tới lần xử lý đầu, khiến nhóm vận hành không tái dựng được lịch sử retry của message."
+        resolve: "Khi consumer thực hiện retry tại chỗ hoặc qua retry topic, giữ nguyên `traceparent` gốc trong header (hoặc trích xuất `SpanContext` của message gốc và lần thử trước làm **Span Link** cho span của lần retry mới kèm thuộc tính `messaging.retry.attempt`) để toàn bộ lịch sử thử lại liên kết rõ ràng."
+        knowledge: "Tạo trace độc lập ở mỗi lần retry làm mất ngữ cảnh nguồn phát ban đầu; dùng cùng parent `traceparent` (hoặc `Span Link` cho retry trì hoãn dài hạn) giúp kết nối xuyên suốt mọi lần thử lại với giao dịch khởi phát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống xử lý message qua Kafka, chuyển sang dead-letter topic sau năm lần thất bại; consumer của dead-letter topic không có thông tin về trace trước, khiến đội trực khó tìm request HTTP ban đầu gây lỗi dữ liệu."
+        resolve: "Bảo đảm cơ chế đẩy message sang Dead-Letter Topic (như Spring Kafka `DeadLetterPublishingRecoverer`) sao chép toàn bộ **record headers gốc** (bao gồm `traceparent`, `tracestate`) sang DLT record, đồng thời gắn thêm `Span Link` hoặc thuộc tính `original_trace_id` để consumer DLT và kỹ sư trực truy ngược ngay về request HTTP đầu tiên."
+        knowledge: "Nếu tạo mới `ProducerRecord` khi gửi vào DLT mà chỉ copy key và value (bỏ quên `record.headers()`), toàn bộ metadata tracing và correlation của thông điệp bị thất lạc trước khi tới bộ xử lý lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một message nằm trong queue sáu giờ trước khi consumer được mở rộng; trace producer đã kết thúc từ lâu nhưng đội sản phẩm muốn nhìn thấy thời gian đợi và xử lý trong cùng hành trình nghiệp vụ."
+        resolve: "Tách xử lý bất đồng bộ dài hạn thành một span/trace mới có gắn **Span Link** tới `SpanContext` lấy từ header message của producer, đồng thời tính và ghi nhận thuộc tính thời gian chờ trong queue (`messaging.queue.wait_ms = now - record.timestamp`) và dùng chung `trace_id` hoặc `business_correlation_id` để xem trọn vẹn hành trình mà không làm biểu đồ thác nước kéo dài ảo 6 giờ."
+        knowledge: "Nếu nối parent-child trực tiếp cho một queue đợi 6 tiếng, thanh thời gian của trace trên UI sẽ kéo dài 6 giờ làm bẹp và khó đọc các span xử lý chỉ dài vài mili-giây; `Span Link` và metric/attribute queue wait time mô hình hóa chuẩn xác hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một dịch vụ nhận một Kafka record rồi tạo mười message cho các downstream service; nhóm phát triển chỉ gán cùng span ID vào cả mười message khiến cây trace có các nhánh trùng danh tính và khó phân tích."
+        resolve: "Khi xử lý record gốc và phát 10 message đi, mở một **PRODUCER span riêng** (với `span_id` duy nhất cho mỗi lệnh `send`) hoặc tạo child span độc lập cho từng message gửi đi, rồi gọi `propagator.inject` từ context của từng producer span riêng biệt đó vào từng message thay vì đóng băng một `span_id` chung cho cả 10 message."
+        knowledge: "Mỗi thao tác gửi một message tới downstream tương ứng với một nhánh thực thi riêng và cần một `span_id` cha (`parent-id` trong `traceparent`) tương ứng với producer span tạo ra nó, nếu không cây trace sẽ gom lẫn 10 consumer dưới một node duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nền tảng xử lý lô 500 Kafka record trong một lần gọi consumer; các record có trace context từ nhiều người dùng khác nhau nhưng đoạn xử lý batch chỉ có một parent span, khiến log và trace không thể hiện đầy đủ nguồn của từng bản ghi."
+        resolve: "Theo quy chuẩn OpenTelemetry Messaging cho batch consumer: tạo một span `process` chung cho batch chứa danh sách **Span Links** trỏ tới `SpanContext` đã extract từ tất cả các record trong lô, và khi xử lý từng record bên trong vòng lặp thì mở một span con riêng gắn trực tiếp với `SpanContext` (hoặc `Span Link`) của đúng record đó trước khi ghi log."
+        knowledge: "Một batch span đơn chỉ có thể có tối đa một `parentSpanId` duy nhất theo cấu trúc cây, không thể làm con trực tiếp của 500 producer cùng lúc; `Span Links` là cơ chế chuẩn của OpenTelemetry để biểu diễn quan hệ N-to-1 (fan-in) trong xử lý lô."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một job tổng hợp nhận dữ liệu từ ba topic độc lập rồi tạo một kết quả; đội phát triển chọn trace của record đến cuối làm parent và bỏ qua hai nguồn còn lại, khiến trace không mô tả quan hệ nhiều đầu vào của tác vụ."
+        resolve: "Tạo một root span mới cho tác vụ tổng hợp (hoặc dùng `Span Links`) và gọi `.addLink(ctxTopic1)`, `.addLink(ctxTopic2)`, `.addLink(ctxTopic3)` gắn đầy đủ `SpanContext` trích xuất từ cả ba bản ghi đầu vào thay vì chọn thiên vị chỉ một record làm parent."
+        knowledge: "Khi một tác vụ tổng hợp hợp nhất nhiều sự kiện đầu vào độc lập (fan-in), mô hình cây parent-child đơn không đủ diễn tả; `Span Links` lưu danh sách đầy đủ mọi trace/span nguồn đã đóng góp vào kết quả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một ứng dụng dùng RabbitMQ để gửi thông báo và thiết lập trace context trong HTTP headers trước đó; khi publish message, các header không được đưa vào thuộc tính message nên consumer không liên kết với request xuất phát."
+        resolve: "Sử dụng OpenTelemetry RabbitMQ/Spring AMQP instrumentation (hoặc tự truyền `AMQP.BasicProperties.headers` qua `propagator.inject(Context.current(), headersMap, mapSetter)` khi gọi `channel.basicPublish` và `extract` từ `envelope`/`properties.getHeaders()` bên consumer)."
+        knowledge: "Trong giao thức AMQP (RabbitMQ), metadata truyền qua lại giữa producer và consumer nằm trong bảng `headers` của `BasicProperties` (hoặc `MessageProperties` của Spring AMQP), hoàn toàn tách biệt với `HttpServletRequest` headers."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một hệ thống RabbitMQ dùng cơ chế retry bằng republish sang hàng đợi mới; metadata tracing chỉ được gắn ở lần publish đầu, khiến những lần retry và message cuối trong dead-letter queue mất dấu hành trình trước đó."
+        resolve: "Khi republish sang retry queue hoặc DLX/DLQ, sao chép nguyên vẹn `BasicProperties.getHeaders()` hiện có (hoặc trích xuất `Context` cũ và tiêm lại `traceparent`/`tracestate`/`baggage` mới từ span republish hiện tại kèm `Span Link` tới lần thử trước) vào thông điệp mới phát đi."
+        knowledge: "Republish trong RabbitMQ tạo ra một message mới gửi vào exchange/queue khác; nếu code retry dựng lại `BasicProperties` từ đầu chỉ với payload mà không chép lại map `headers`, toàn bộ trace context bị xóa sạch sau lần thất bại đầu tiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một chương trình Java dùng JMS listener chạy trên thread pool của container; listener đặt MDC khi bắt đầu xử lý message nhưng không xóa khi hoàn tất, khiến message kế tiếp mang order ID và trace ID của message trước."
+        resolve: "Bọc toàn bộ thân hàm `onMessage(Message message)` của JMS listener (hoặc đăng ký AOP/interceptor bao quanh `@JmsListener`) trong khối `try { ... } finally { MDC.clear(); }` cùng `try (Scope s = extractedContext.makeCurrent())`, bảo đảm xóa sạch cả `MDC` lẫn OpenTelemetry `Scope` sau mỗi message."
+        knowledge: "Container JMS (`DefaultMessageListenerContainer` / MDB pool) tái sử dụng một tập worker thread cố định để xử lý liên tiếp nhiều message; mọi trạng thái `MDC`/`ThreadLocal` không dọn trong `finally` sẽ rò rỉ giữa các message."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một queue xử lý thanh toán có nhiều consumer chạy song song; một consumer gắn toàn bộ context vào biến static và các record đồng thời bị liên kết nhầm với giao dịch khác, dù offset và payload đều chính xác."
+        resolve: "Loại bỏ ngay biến `static` lưu trace context/MDC/order metadata; trích xuất `Context` từ header từng record và kích hoạt cô lập trên chính thread thực thi qua `try (Scope s = ctx.makeCurrent())` + `MDC` cục bộ cho từng message."
+        knowledge: "Biến `static` dùng chung trên toàn bộ JVM; khi nhiều consumer thread chạy song song cùng ghi đọc một trường tĩnh, race condition làm dữ liệu quan sát của các giao dịch đồng thời ghi đè lẫn nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Hệ thống order service phát message bằng transactional outbox sau khi transaction HTTP đã commit; worker outbox chạy phút sau và chỉ có order ID, khiến nhóm SRE cần xác định quan hệ nhân quả giữa request tạo đơn và hành động gửi sự kiện."
+        resolve: "Bổ sung một cột metadata (ví dụ `trace_context` / `traceparent` và `tracestate` tối giản, hoặc JSON headers) vào bảng `outbox` ngay trong cùng transaction HTTP lúc chèn bản ghi outbox (bằng cách gọi `propagator.inject(Context.current(), headersMap, setter)`), rồi khi outbox relay/Debezium đọc bảng đẩy sang Kafka thì trích xuất/gắn lại header đó (dùng làm parent hoặc `Span Link` cho worker outbox)."
+        knowledge: "Transactional outbox tách rời pha HTTP với pha phát message qua bảng cơ sở dữ liệu trung gian, làm đứt mất ranh giới `ThreadLocal` trong bộ nhớ. Lưu `traceparent` đã tuần tự hóa vào bản ghi outbox là cách chuẩn để nối liền quan hệ nhân quả qua lưu trữ bền vững."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Một ứng dụng có outbox dispatcher chạy định kỳ và xử lý hàng nghìn event từ nhiều giao dịch; nhóm phát triển truyền trace ID của lần gọi dispatcher làm cha cho mọi event, khiến nhiều chuỗi nghiệp vụ độc lập bị nhập lại."
+        resolve: "Để batch polling của outbox dispatcher chỉ tạo span điều phối ngắn hạn ở mức lô (hoặc gắn nhiều `Span Link`), còn khi phát từng event nghiệp vụ ra broker thì đọc `traceparent` đã lưu riêng theo từng dòng outbox để tạo producer span liên kết đúng với giao dịch gốc của riêng event đó."
+        knowledge: "Dispatcher định kỳ là tiến trình nền tổng hợp nhiều giao dịch không liên quan nhau; lấy `trace_id` của bản thân job dispatcher làm parent chung sẽ gộp hàng nghìn giao dịch khách hàng khác nhau thành một trace khổng lồ vô nghĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        situation: "Một nền tảng event-driven có producer tạo message từ cron job không có request cha; consumer giả định luôn phải có traceparent hợp lệ và từ chối xử lý message dù dữ liệu nghiệp vụ hoàn toàn đúng."
+        resolve: "Sửa lại logic consumer để `traceparent` luôn là dữ liệu tùy chọn (optional): nếu `propagator.extract(...)` không tìm thấy `SpanContext` hợp lệ (`!Span.fromContext(ctx).getSpanContext().isValid()`), consumer tự động tạo một **root span mới** và vẫn xử lý bình thường dữ liệu nghiệp vụ; đồng thời ở phía cron job producer cũng nên mở root span để phát `traceparent` đầy đủ."
+        knowledge: "Nguyên tắc thiết kế bất biến của observability là **không bao giờ làm hỏng luồng nghiệp vụ** khi thiếu hoặc lỗi metadata tracing. Thiếu `traceparent` chỉ có nghĩa là bắt đầu một root span mới ở phía nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Messaging đa Broker, Span Links, Re-drive và ranh giới Event-Driven"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ nhận message từ đối tác bên ngoài với traceparent do đối tác gửi; nhóm bảo mật không rõ có nên tin metadata bên ngoài để ghép trace nội bộ hay tạo ranh giới riêng cho sự kiện nhận vào."
+        resolve: "Áp dụng ranh giới tin cậy (trust boundary) như cổng API công khai: kiểm tra tính hợp lệ định dạng header đối tác gửi, không dùng thẳng `traceparent` ngoài làm root trace nội bộ (và loại bỏ hoàn toàn `baggage` ngoài nếu không có thỏa thuận/xác thực), thay vào đó mở một **root trace nội bộ mới** và gắn `SpanContext` của đối tác qua **Span Link** (kèm log `partner_trace_id` riêng đã giới hạn độ dài)."
+        knowledge: "Metadata từ bên thứ ba nằm ngoài tầm kiểm soát tin cậy: đối tác có thể gửi `trace_id` trùng lặp, cờ `sampled=01` quá mức hoặc chuỗi lỗi; tạo root trace nội bộ liên kết bằng `Span Link` vừa bảo toàn truy vết hợp tác vừa bảo vệ hạ tầng quan sát nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống tích hợp có Kafka Connect chuyển message giữa hai cluster nhưng chỉ giữ payload và một số header; record vẫn tới đúng đích trong khi các trace của consumer cluster thứ hai bị tách khỏi nguồn."
+        resolve: "Cấu hình Kafka Connect / MirrorMaker 2 giữ và chuyển tiếp toàn bộ headers (hoặc thêm `traceparent`, `tracestate` và `baggage` vào danh sách header được replicate trong cấu hình connector/SMT), đảm bảo kiểu dữ liệu header byte array không bị biến đổi."
+        knowledge: "Các pipeline tích hợp hoặc đồng bộ liên cụm mặc định đôi khi chỉ sao chép key/value hoặc lọc whitelist header; thiếu `traceparent` ở connector tạo ra ranh giới cắt đứt trace giữa hai cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ chuyển từ Kafka sang SQS để giảm vận hành; message attributes có giới hạn kích thước và cách ánh xạ khác Kafka headers, khiến một số trường trace context không còn tới được consumer Java."
+        resolve: "Sử dụng OpenTelemetry AWS SDK SQS instrumentation (hoặc ánh xạ chuẩn `traceparent`/`tracestate` vào `MessageSystemAttributes` / `AWSTraceHeader` hoặc tối đa 10 `MessageAttributes` của SQS), đồng thời cắt giảm kích thước `baggage` để không vượt giới hạn tổng kích thước và số lượng thuộc tính (tối đa 10 attributes) của AWS SQS."
+        knowledge: "AWS SQS giới hạn tối đa 10 custom `MessageAttributes` mỗi thông điệp và giới hạn tổng dung lượng 256 KB cho cả payload lẫn attributes; chuyển từ Kafka (hỗ trợ nhiều headers linh hoạt) sang SQS đòi hỏi tinh gọn baggage và đúng khóa attribute."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nền tảng xử lý một event và gửi tiếp message sang nhiều broker khác nhau; đội phát triển tự sao chép các header mà không kiểm tra quy ước đặt tên, khiến một nhánh giữ được traceparent còn nhánh kia chỉ giữ baggage."
+        resolve: "Không tự sao chép thủ công theo tên chuỗi cố định; sử dụng `CompositeTextMapPropagator` chuẩn của OpenTelemetry (`W3CTraceContextPropagator`, `W3CBaggagePropagator`) với `TextMapSetter`/`TextMapGetter` chuyên biệt cho từng broker SDK (Kafka, RabbitMQ, JMS, SQS) để mọi broker đều nhận đủ đồng bộ cả trace context lẫn baggage."
+        knowledge: "Mỗi broker có quy ước cấu trúc và phân biệt hoa/thường tên thuộc tính khác nhau (ví dụ JMS property không cho dấu gạch ngang `-` ở một số provider cũ, hoặc AMQP vs SQS attributes); dùng propagator + adapter theo từng broker đảm bảo tính nhất quán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dịch vụ đọc nhiều message song song và commit offset theo lô; log về một lần commit được gắn trace của message cuối cùng, khiến đội điều tra hiểu nhầm thao tác commit chỉ thuộc một giao dịch khách hàng."
+        resolve: "Thực hiện thao tác commit offset theo lô bên ngoài `Scope` của từng message riêng lẻ (sau khi khối `try (Scope s = ...)` của từng record đã đóng hoàn toàn), chạy dưới span/context cấp batch hoặc không gắn vào một `trace_id` khách hàng cụ thể (có thể gắn `Span Links` tới lô nếu cần)."
+        knowledge: "Commit offset cho cả partition/batch là thao tác hạ tầng thuộc về tập hợp nhiều message; nếu không đóng `Scope` sau khi xử lý xong record cuối cùng hoặc đặt lệnh commit bên trong context còn sót lại, commit log sẽ bị gắn nhầm cho một giao dịch đơn lẻ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một hệ thống gắn trace ID vào message key để tìm kiếm thuận tiện nhưng logic partition của Kafka phụ thuộc key; khi sửa key theo context tracing, thứ tự các sự kiện cùng đơn hàng thay đổi và nghiệp vụ xử lý sai."
+        resolve: "Khôi phục ngay `message key` về khóa nghiệp vụ (như `order_id`/`customer_id`) để bảo đảm thuật toán hash partition giữ đúng thứ tự sự kiện, và chỉ lưu `traceparent`/`trace_id` trong **Kafka record headers** (kèm trong body/log nếu cần tra cứu)."
+        knowledge: "Kafka sử dụng `record.key()` để tính `murmur2` hash chọn partition, quyết định trực tiếp tính bảo toàn thứ tự (ordering guarantee) của các sự kiện cùng khóa. Ghi đè key bằng `trace_id` ngẫu nhiên làm rải các sự kiện cùng đơn hàng ra nhiều partition khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một consumer tạo span mới mỗi lần retry xử lý message nhưng dùng lại span ID của lần đầu; backend tracing nhận những span trùng nhau và hiển thị kết quả không ổn định tùy lô export."
+        resolve: "Để SDK OpenTelemetry luôn sinh một `span_id` ngẫu nhiên 8-byte mới cho mỗi lần gọi `spanBuilder(...).startSpan()` ở mỗi attempt retry, chỉ chia sẻ chung `trace_id` (và `parent_span_id` hoặc `Span Link`) chứ tuyệt đối không gán lại `span_id` cũ."
+        knowledge: "Mỗi `span_id` trong cùng một `trace_id` phải là duy nhất trên toàn bộ quá trình thực thi. Gửi nhiều span có cùng `(trace_id, span_id)` khiến backend lưu trữ ghi đè, gộp sai thời gian hoặc loại bỏ dữ liệu trùng lặp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một hàng đợi có cơ chế tự động gia hạn thời gian giữ message khi worker còn chạy; callback gia hạn chạy trên timer thread và không giữ context của message, khiến log timeout không liên kết tới lần xử lý gốc."
+        resolve: "Capture `Context msgCtx = Context.current();` tại thời điểm worker bắt đầu xử lý message và đặt lịch tác vụ gia hạn (lease/visibility extension), rồi bọc callback gia hạn trên timer thread bằng `try (Scope s = msgCtx.makeCurrent())` (kèm đồng bộ MDC) để log lỗi gia hạn/timeout liên kết chính xác về lần xử lý gốc."
+        knowledge: "Timer thread gia hạn visibility timeout của queue nằm ngoài luồng xử lý chính của worker; thiếu snapshot `Context` lúc đăng ký lịch sẽ làm các log cảnh báo mất lease không có `trace_id`/`message_id`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một nền tảng gửi push notification sau khi nhận message từ đối tác; lỗi từ SDK push xuất hiện trong callback bất đồng bộ nhưng tracing chỉ bao phủ đến lúc submit yêu cầu gửi, khiến đoạn thất bại không hiện trong trace."
+        resolve: "Mở span đại diện cho thao tác gửi push notification ở bên ngoài hàm submit và **chỉ gọi `span.end()` bên trong callback hoàn tất (`onSuccess`/`onFailure`)**, đồng thời bọc callback bằng `try (Scope s = pushSpanCtx.makeCurrent())` để ghi `span.recordException(ex)`, đặt `StatusCode.ERROR` và log lỗi đầy đủ."
+        knowledge: "Với các SDK I/O bất đồng bộ dùng callback, thời điểm phương thức `sendAsync()` trả về chỉ là lúc yêu cầu vào hàng đợi chứ chưa thực thi xong. Kết thúc span ngay sau hàm submit bỏ sót hoàn toàn độ trễ thật và ngoại lệ xảy ra lúc thực thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một hệ thống dùng message re-drive từ dead-letter queue để xử lý lại dữ liệu cũ sau một tuần; toàn bộ event được gắn lại vào trace HTTP cũ không còn ý nghĩa về thời gian và nhóm trực cần phân biệt lần xử lý mới với sự kiện gốc."
+        resolve: "Khi re-drive message từ DLQ sau thời gian dài (hàng ngày/tuần), cấu hình quá trình re-drive tạo một **root trace mới** cho đợt xử lý lại và lấy `SpanContext` cũ từ header message gốc gắn làm **Span Link** (cộng thêm thuộc tính `redrive.original_trace_id` và `redrive.attempt`), giữ nguyên thời gian thực tế chính xác của cả lần cũ và lần mới."
+        knowledge: "Hầu hết backend tracing giới hạn khoảng thời gian lưu giữ và hiển thị một trace (ví dụ vài giờ đến vài ngày); ghép thêm span mới vào một `trace_id` đã cũ 1 tuần gây lệch trục thời gian, không tìm thấy parent span đã bị xóa, và làm sai lệch chỉ số độ trễ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một consumer nhận message từ hai phiên bản producer, một bên dùng W3C Trace Context và bên kia dùng header tùy biến; cùng nghiệp vụ nhưng trace chỉ nối được với một nửa nguồn phát, gây bất cân xứng số liệu."
+        resolve: "Cấu hình `CompositeTextMapPropagator` phía consumer gồm cả `W3CTraceContextPropagator` lẫn custom `TextMapPropagator` đọc định dạng header tùy biến của producer cũ trong thời gian chuyển tiếp (hoặc chuẩn hóa cả hai producer lên W3C `traceparent`), bảo đảm 100% thông điệp từ cả hai phiên bản đều được trích xuất context."
+        knowledge: "Giai đoạn nâng cấp không đồng bộ giữa các dịch vụ trong hệ thống phân tán đòi hỏi bên nhận phải hỗ trợ song song chuẩn cũ và chuẩn mới qua `CompositeTextMapPropagator` cho tới khi tất cả producer hoàn tất di chuyển."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Trong một pipeline stream processing, cùng một kết quả có thể được tạo từ nhiều record và nhiều thời điểm; hệ thống tracing tạo chuỗi parent-child tuyến tính khiến đội kiến trúc không diễn giải được quan hệ hợp nhất sự kiện."
+        resolve: "Thiết kế lại mô hình span cho các bước tổng hợp cửa sổ (windowed aggregation/join) trong stream processing: mở một span tổng hợp mới ở bước phát ra kết quả và dùng **Span Links** liên kết tới toàn bộ các `SpanContext` của những record đầu vào tham gia cửa sổ thay vì ép vào một chuỗi cha-con tuyến tính duy nhất."
+        knowledge: "Mô hình parent-child chỉ biểu diễn được cấu trúc cây (1 cha -> nhiều con), không thể mô tả đồ thị có hướng không chu trình dạng nhiều cha -> 1 con (DAG fan-in) của stream join/aggregation; `Span Links` được thiết kế riêng cho bài toán này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một ứng dụng nhận webhook từ Internet rồi chuyển thành message nội bộ; phần xử lý HTTP nhận trace context đúng nhưng message mới bỏ qua traceparent, khiến trace kết thúc trước giai đoạn xử lý nghiệp vụ chính."
+        resolve: "Kiểm tra bước chuyển đổi từ webhook controller sang message publisher: bảo đảm `Context` của span HTTP webhook (vốn được kích hoạt trên thread nhận webhook) được giữ nguyên hoặc truyền tường minh vào thao tác `publish` (và được `KafkaTelemetry`/`RabbitMQ` propagator `inject` vào headers của message nội bộ)."
+        knowledge: "Ranh giới chuyển giao từ đồng bộ (HTTP webhook handler) sang bất đồng bộ (message broker) rất dễ bị đứt nếu publisher chạy trên executor riêng chưa bọc context hoặc khởi tạo message không gắn instrumentation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Baggage, bảo mật dữ liệu, kiểm soát rò rỉ và giới hạn kích thước"
+    cases:
+      - index: 0
+        situation: "Một nền tảng giao hàng dùng baggage để mang mã region qua ba service; một service trung gian chỉ truyền traceparent và tracestate, khiến region biến mất ở service cuối dù trace ID vẫn được nối chính xác."
+        resolve: "Cấu hình `CompositeTextMapPropagator` gồm cả `W3CTraceContextPropagator` và `W3CBaggagePropagator` (ví dụ `otel.propagators=tracecontext,baggage`) trên tất cả các service kể cả service trung gian, đồng thời mở allowlist cho header `baggage` trên mọi reverse proxy và message header."
+        knowledge: "`W3CTraceContextPropagator` chỉ tuần tự hóa `traceparent` và `tracestate`; để lan truyền các cặp khóa-giá trị nghiệp vụ trong `Baggage`, mọi chặng trung gian bắt buộc phải kích hoạt song song `W3CBaggagePropagator`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng Java thêm customer_id, email và access token vào baggage để tiện truy vấn log; metadata này lan qua HTTP và message tới nhiều hệ thống ngoài quyền quản lý ban đầu, khiến bộ phận an ninh phát hiện nguy cơ rò rỉ dữ liệu."
+        resolve: "Gỡ bỏ ngay email, access token và PII khỏi `Baggage`; áp dụng danh sách allowlist nghiêm ngặt cho baggage (chỉ chứa định danh kỹ thuật vô hại như `region` hoặc `tenant_tier`), dùng `trace_id` để tra cứu dữ liệu chi tiết trong hệ thống lưu trữ nội bộ có phân quyền thay vì đẩy dữ liệu nhạy cảm đi khắp mạng."
+        knowledge: "Theo đặc tả W3C Baggage, toàn bộ nội dung baggage được truyền tự động qua tất cả request outbound (HTTP, gRPC, message broker) ở dạng bản rõ header, dễ vượt ngoài vùng kiểm soát bảo mật ban đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một doanh nghiệp chuyển tenant_id trong baggage từ gateway vào backend, nhưng không có quy tắc xác thực nguồn; client bên ngoài tự đặt giá trị tenant khác và ứng dụng vô tình coi nó là căn cứ phân quyền."
+        resolve: "Tuyệt đối không dùng `Baggage` để quyết định phân quyền (authorization) hay xác thực danh tính `tenant_id`; tại cổng biên tin cậy xóa/ghi đè mọi header `baggage` từ client bên ngoài gửi vào, và bắt buộc tầng ứng dụng đọc `tenant_id` từ JWT/session token đã được ký xác thực."
+        knowledge: "`Baggage` là metadata phục vụ quan sát không có chữ ký toàn vẹn hay xác thực; client tùy ý giả mạo header `baggage: tenant_id=victim` sẽ dẫn tới lỗ hổng leo thang đặc quyền nếu ứng dụng tin cậy nó như dữ liệu nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một service dùng baggage để truyền ngôn ngữ hiển thị của người dùng tới downstream; API phụ thuộc vào baggage bị mất ở một hop nên nội dung phản hồi chuyển sang ngôn ngữ mặc định dù trace vẫn đầy đủ."
+        resolve: "Chuyển các tham số cần thiết cho tính đúng đắn của logic nghiệp vụ (như ngôn ngữ hiển thị `Accept-Language` hoặc tham số định tuyến API) sang header/payload hợp đồng API chính thức thay vì đặt trong `Baggage`, vì lớp hạ tầng có quyền bỏ hoặc cắt bớt header quan sát mà không báo lỗi."
+        knowledge: "Baggage là kênh truyền ngữ cảnh quan sát có tính chất best-effort; nếu một hop chưa bật `W3CBaggagePropagator` hoặc cắt giảm header, ứng dụng phụ thuộc logic vào baggage sẽ sai lệch hành vi nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống có 30 thành phần cùng thêm khóa vào baggage cho từng request; HTTP header ngày càng lớn và gateway trả lỗi 431 với một số khách có lịch sử truy cập phức tạp."
+        resolve: "Giới hạn chặt chẽ số lượng khóa và tổng dung lượng byte tối đa được phép ghi vào `Baggage` ở mỗi dịch vụ (áp dụng quy chuẩn kiểm soát kích thước và xóa khóa không còn dùng), đồng thời loại bỏ dữ liệu tích lũy lịch sử dài dòng khỏi baggage để kích thước HTTP header luôn nhỏ hơn ngưỡng gateway (thường 4–8 KB)."
+        knowledge: "`W3C Baggage` tích lũy theo kiểu chỉ thêm/cập nhật dọc theo chuỗi gọi nhiều hop. Khi quá nhiều service chèn khóa dài, tổng độ dài các header HTTP vượt quá bộ đệm tối đa của reverse proxy/server dẫn tới lỗi `431 Request Header Fields Too Large`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng thu thập baggage từ request rồi tự động đưa mọi cặp key-value thành span attribute; cardinality tăng nhanh vì request ID và user ID khác nhau khiến chi phí hệ thống quan sát vượt ngân sách."
+        resolve: "Tắt cơ chế tự động sao chép toàn bộ `Baggage` vào `Span` attributes (hoặc chỉ cấu hình allowlist cho một vài khóa có độ phân tán thấp như `deployment.ring`, `tenant.tier`), giữ `request_id`/`user_id` trong log cấu trúc hoặc trace sampling có kiểm soát thay vì đưa vào nhãn metric/indexed span tags."
+        knowledge: "Đưa các khóa high-cardinality từ baggage thành thuộc tính lập chỉ mục hoặc nhãn metric từ span gây phình bộ nhớ TSDB và chi phí lưu trữ/index của backend quan sát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một microservice truyền baggage chứa cờ thử nghiệm qua các request HTTP ra nhà cung cấp bên ngoài; phía đối tác lưu các header vào log và nhóm tuân thủ phát hiện thông tin nội bộ đã vượt ranh giới tin cậy."
+        resolve: "Cấu hình bộ lọc outbound tại HTTP client / egress proxy (hoặc tùy biến `TextMapPropagator` cho các client gọi ra domain bên ngoài) để **loại bỏ hoàn toàn header `baggage`** (và `tracestate` nội bộ nếu cần) khi gửi request vượt khỏi ranh giới hạ tầng tin cậy sang nhà cung cấp thứ ba."
+        knowledge: "Propagator mặc định không phân biệt điểm cuối nội bộ với API đối tác bên ngoài; mọi outbound HTTP call dùng chung HTTP client instrumented sẽ tự động phát tán `baggage` ra Internet nếu không có quy tắc lọc theo đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một đội vận hành muốn giới hạn baggage chỉ còn region và loại khách hàng nhưng các service Java dùng nhiều propagator cấu hình khác nhau; ở một nhánh dữ liệu vẫn chứa trường nhạy cảm từng bị loại khỏi yêu cầu thiết kế."
+        resolve: "Chuẩn hóa một thư viện/starter cấu hình OpenTelemetry dùng chung toàn tổ chức, bọc `W3CBaggagePropagator` bằng một custom filtering propagator chỉ cho phép `inject` và `extract` đúng danh sách khóa trong allowlist (`region`, `customer_tier`) tại mọi ranh giới dịch vụ."
+        knowledge: "Quản trị baggage bằng quy ước miệng trên nhiều microservice sẽ thất bại khi mỗi đội dùng cấu hình propagator khác nhau; thực thi lọc theo allowlist ngay trong propagator dùng chung mới bảo đảm nhất quán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một ứng dụng khôi phục baggage trên thread worker nhưng không xóa sau khi xử lý; task của khách tiếp theo lấy mã tenant trước và ghi sai nhãn dữ liệu vào hệ thống phân tích."
+        resolve: "Thay việc gán rời rạc bằng dùng `Context` chứa `Baggage` kích hoạt qua `try (Scope scope = ctxWithBaggage.makeCurrent()) { ... }` (kết hợp dọn `MDC` trong `finally` nếu baggage được chiếu sang MDC), bảo đảm khi task kết thúc thì `Scope.close()` tự động hoàn nguyên baggage trước đó trên worker thread."
+        knowledge: "Trên JVM, `Baggage.current()` đọc từ `Context.current()` lưu trong `ThreadLocal`; bất kỳ `Scope` nào mở để gán baggage mới mà không đóng lại sẽ giữ nguyên dữ liệu tenant cũ trên worker thread cho các task sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Nền tảng sản phẩm đặt correlation ID tự sinh vào MDC và request header, đồng thời OpenTelemetry tạo trace ID riêng; người trực không biết nên dùng khóa nào khi tra log hoặc theo dõi một yêu cầu xuyên các dịch vụ."
+        resolve: "Hợp nhất một khóa tương quan chuẩn duy nhất: sử dụng `trace_id` của OpenTelemetry làm correlation ID xuyên suốt cho cả log, trace và phản hồi lỗi API (`X-Trace-Id` trả về client nếu cần hỗ trợ), loại bỏ dần correlation ID tự sinh trùng lặp (hoặc chỉ giữ nó làm alias đọc lúc chuyển tiếp rồi ghi thống nhất cả `trace_id` ở mọi log)."
+        knowledge: "Duy trì song song hai mã định danh độc lập (custom `X-Correlation-Id` và W3C `trace_id`) dẫn tới phân mảnh dữ liệu điều tra, nhất là khi một số thư viện/broker chỉ truyền tự động một trong hai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một dịch vụ API dùng baggage để giữ thông tin xác thực phiên vì muốn tránh gọi lại service tài khoản; khi người dùng bị thu hồi quyền, downstream vẫn dùng thông tin cũ trong các task chạy trễ, gây rủi ro kiểm soát truy cập."
+        resolve: "Chấm dứt việc lưu snapshot quyền hạn/phiên xác thực trong `Baggage`; sử dụng token ngắn hạn có kiểm tra thu hồi (hoặc kiểm tra trạng thái quyền hiện hành tại service tài khoản/cache có vô hiệu hóa tức thì) trong nghiệp vụ xử lý tại downstream, chỉ giữ `trace_id` trong context quan sát."
+        knowledge: "Baggage tạo ra bản sao tĩnh tại thời điểm request khởi phát và không thể thu hồi hay làm mới dọc theo chuỗi bất đồng bộ chạy trễ; sử dụng dữ liệu tĩnh đó cho phân quyền gây lỗ hổng TOCTOU (Time-of-Check to Time-of-Use)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một doanh nghiệp chia sẻ tracing với nhà cung cấp SaaS nhưng có yêu cầu xóa dữ liệu theo khu vực; một số baggage chứa mã định danh cá nhân được chuyển sang hệ thu thập ở khu vực khác ngoài hợp đồng."
+        resolve: "Cấm hoàn toàn việc đưa PII vào `Baggage` và span attribute; cấu hình OpenTelemetry Collector theo từng vùng địa lý (regional collector) áp dụng `redaction`/`attributes` processor xóa bỏ mọi trường nhạy cảm trước khi xuất telemetry ra nhà cung cấp SaaS, đồng thời định tuyến dữ liệu mỗi vùng về đúng endpoint lưu trữ khu vực hợp đồng."
+        knowledge: "Baggage được sao chép vào span attributes hoặc log của nhiều dịch vụ ở các vùng khác nhau có thể kéo theo dữ liệu cá nhân vượt qua biên giới dữ liệu quy định (data residency) khi telemetry được export tập trung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một backend nhận các header tracing không hợp lệ từ client và log toàn bộ nội dung trước khi kiểm tra; một request bất thường chứa chuỗi rất dài làm log phình lớn và ảnh hưởng khả năng điều tra sự cố thật."
+        resolve: "Thực thi kiểm tra độ dài và định dạng các header quan sát (`traceparent`, `tracestate`, `baggage`) tại reverse proxy hoặc lớp filter đầu vào trước khi ghi log; nếu vượt ngưỡng hoặc sai định dạng thì bỏ qua header đó (không in nguyên chuỗi thô vào log, chỉ tăng bộ đếm metric lỗi định dạng hoặc ghi tối đa một đoạn ngắn đã cắt cụt an toàn)."
+        knowledge: "Ghi nguyên văn header không tin cậy do client gửi vào log tạo bề mặt tấn công làm ngập ổ đĩa/chi phí log (log flooding/log injection) và làm lu mờ các bản ghi sự cố thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Một API đa tenant dùng tracer và MDC chung trong cùng JVM; sau khi tăng số thread pool, các log của khách A đôi khi hiển thị tenant B nhưng span network vẫn đúng, đặt ra yêu cầu kiểm thử cách làm sạch ngữ cảnh."
+        resolve: "Kiểm tra lại toàn bộ điểm thiết lập `MDC.put(\"tenant\", ...)` ở filter, interceptor và executor `TaskDecorator` để bảo đảm giá trị MDC cũ luôn được lưu lại và khôi phục/xóa sạch trong khối `finally` (ưu tiên cấu hình bridge đồng bộ trường tenant tự động từ `Context`/`Baggage` lúc ghi log hoặc đóng scope đúng chuẩn), kèm bài test tải đa luồng kiểm tra tính cô lập tenant trên thread pool."
+        knowledge: "Dù `SpanContext` trên mạng được truyền đúng nhờ đối tượng `Context` riêng biệt, `MDC` là `ThreadLocal` toàn cục của thư viện logging; nếu thiếu đồng bộ đóng vòng đời giữa `Scope` và `MDC.clear()`, lỗi rò rỉ MDC vẫn xuất hiện khi mật độ tái sử dụng thread pool tăng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Một ứng dụng quản lý hồ sơ y tế có baggage chứa loại hồ sơ nhạy cảm; instrumentation tự đưa các trường này sang message broker và log ở service phụ trợ, khiến đội bảo mật cần xác định chính sách lan truyền tối thiểu."
+        resolve: "Áp dụng nguyên tắc **tối thiểu dữ liệu lan truyền (least-privilege context propagation)**: loại bỏ mọi thông tin y tế/nghiệp vụ nhạy cảm (PHI/PII) khỏi `Baggage`, giới hạn baggage chỉ dùng cho siêu dữ liệu vận hành kỹ thuật vô danh, và kiểm soát chặt trường nào được xuất ra log tại các dịch vụ phụ trợ."
+        knowledge: "Tính tự động hóa của context propagation biến mọi thông tin đặt trong `Baggage` thành dữ liệu lan tỏa ngầm tới tất cả broker, log aggregator và service phụ trợ mà chủ sở hữu dữ liệu ban đầu không lường trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Tương quan Log-Trace, đồng bộ chính sách Export và tương thích Bridge"
+    cases:
+      - index: 0
+        situation: "Một tổ chức nhận yêu cầu hỗ trợ với trace ID được khách gửi trong ticket; trace đã bị xóa theo thời hạn lưu giữ nhưng log có correlation ID khác, khiến đội hỗ trợ không tìm lại được hành trình cần điều tra."
+        resolve: "Ghi thống nhất trường `trace_id` của OpenTelemetry vào mọi bản ghi log ứng dụng và phản hồi lỗi (thay vì giữ hai mã riêng), đồng thời căn chỉnh chính sách giữ lại log dài hơn hoặc hỗ trợ truy vấn log trực tiếp theo `trace_id` ngay cả khi span chi tiết trong tracing backend đã hết hạn lưu giữ (hoặc lưu giữ dài hơn cho trace có lỗi)."
+        knowledge: "Log thường có thời hạn lưu trữ dài và rẻ hơn trace chi tiết rất nhiều. Nếu log dùng `correlation_id` khác với `trace_id` trả cho người dùng, khi trace hết hạn lưu trữ thì bộ phận hỗ trợ mất hoàn toàn đường nối sang kho log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống có service ghi timestamp theo giờ địa phương và service khác ghi UTC; trace ID được truyền đúng nhưng đội SRE khó đối chiếu thứ tự log khi các span chạy song song trên nhiều máy."
+        resolve: "Chuẩn hóa cấu hình tất cả các service, container và agent log xuất timestamp theo múi giờ **UTC định dạng ISO-8601** (với hậu tố `Z` và độ chính xác mili-giây/micro-giây), kết hợp đồng bộ NTP trên các node và dựa vào `span_id` + quan hệ cha-con trong trace thay vì chỉ nhìn đồng hồ vật lý."
+        knowledge: "Trong hệ thống phân tán, lệch múi giờ và clock skew giữa các máy chủ làm thứ tự thời gian log thô sai lệch; chuẩn hóa UTC ISO-8601 giúp căn chỉnh trực quan khi kết hợp với cấu trúc nhân quả của `span_id`/`parent_span_id`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm quan sát thấy trace bị đứt sau lời gọi HTTP dù traceparent đã được truyền đầy đủ; exporter của service đích bị lỗi mạng và không xuất span, khiến đội điều tra phải phân biệt propagation với khả năng thu thập telemetry."
+        resolve: "Kiểm tra log của service đích theo `trace_id` từ client: nếu log ở service đích vẫn in đúng `trace_id` nhận vào thì propagation hoàn toàn đúng và sự cố nằm ở đường **export telemetry** (kiểm tra kết nối tới OTLP Collector, queue đầy, batch timeout hoặc lỗi TLS exporter trên service đích)."
+        knowledge: "Context propagation (truyền `traceparent` qua mạng và giữ `trace_id` trong bộ nhớ/log) và span export (gửi batch span đã hoàn tất tới Collector) là hai đường ống độc lập; lỗi ở đường ống export làm UI hiển thị trace bị cụt ngọn dù context vẫn đi xuyên suốt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một số request trong hệ thống có log trace_id hợp lệ nhưng không tìm thấy trong tracing UI; chính sách sampling và thời gian lưu trace không đồng nhất với thời hạn giữ log khiến bộ phận hỗ trợ nghi ngờ mất context."
+        resolve: "Kiểm tra cờ `trace_flags` (ví dụ thêm trường `trace_sampled` vào log MDC hoặc đối chiếu cấu hình sampler): giải thích rõ cho đội vận hành phân biệt giữa **request không được sample** (tạo log có `trace_id` bình thường nhưng không export span) với lỗi mất context, và cân nhắc bật tail sampling cho mọi request lỗi để luôn có trace khi điều tra."
+        knowledge: "Mọi request đi qua OpenTelemetry đều được cấp `trace_id` hợp lệ để gắn vào log, nhưng chỉ những trace có quyết định `RECORD_AND_SAMPLE` (và chưa hết hạn retention của trace store) mới xuất hiện trên tracing UI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng chạy trên một phần pod có Java agent và phần còn lại không có agent sau rollout; trace context được nối thành công ở pod mới nhưng bị thiếu span trong những đường gọi qua pod cũ."
+        resolve: "Hoàn tất rollout đồng bộ cấu hình gắn OpenTelemetry Java Agent (hoặc SDK instrumentation) cho toàn bộ replica của Deployment, đồng thời kiểm tra `Deployment` template / Pod admission mutating webhook để không còn pod nào khởi chạy thiếu agent instrumentation."
+        knowledge: "Nếu pod cũ không có instrumentation nằm ở giữa chuỗi gọi, nó không trích xuất/tiêm lại `traceparent` hoặc không tạo span cho chính nó, khiến chuỗi span bị thiếu chặng hoặc tách nhánh khi traffic cân bằng tải rơi vào pod cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nhóm nâng cấp OpenTelemetry SDK ở một service và đổi mặc định propagator; tracing liên tục ở môi trường staging nhưng bị chia đoạn khi qua service production chưa nâng cấp, dù ứng dụng vẫn thành công."
+        resolve: "Rà soát sự thay đổi cấu hình propagator giữa hai phiên bản SDK (xác minh cấu hình tường minh `otel.propagators=tracecontext,baggage` trong file cấu hình chung thay vì dựa vào giá trị mặc định của từng bản SDK), và tạm cấu hình `CompositeTextMapPropagator` nếu có khác biệt định dạng cho tới khi tất cả service dùng cùng chuẩn W3C."
+        knowledge: "Phụ thuộc vào cấu hình mặc định ngầm định của SDK giữa các phiên bản có thể gây lệch chuẩn `TextMapPropagator` khi triển khai nâng cấp từng phần trên production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nền tảng thanh toán dùng log truy vấn SQL để điều tra lỗi transaction, nhưng connection pool ghi log ở thread thực thi khác; MDC của HTTP request không đi tới thư viện logging kết nối và truy vấn khó được đối chiếu với trace."
+        resolve: "Bật JDBC/Datasource instrumentation của OpenTelemetry (ví dụ `JdbcTelemetry` hoặc Java Agent JDBC instrumentation để tạo span cho từng câu SQL ngay trong context active của thread gọi trước khi xuống pool) hoặc ghi trace ID/comment SQL (`sqlcommenter`) vào câu truy vấn, thay vì dựa vào log nội bộ phát từ background thread bảo trì của connection pool."
+        knowledge: "Thư viện connection pool (HikariCP) chạy các tác vụ kiểm tra kết nối, leak detection hoặc I/O nội bộ trên thread riêng không nằm trong luồng gọi request; sử dụng JDBC proxy/instrumentation hoặc `sqlcommenter` gắn ngữ cảnh ngay tại thời điểm mượn kết nối và thực thi query."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một hệ thống tự động truyền OpenTelemetry Context qua Executor nhưng không truyền SecurityContext của Spring; trace của tác vụ bất đồng bộ vẫn đúng trong khi bước truy cập dữ liệu báo thiếu quyền và người trực nhầm là lỗi propagation tracing."
+        resolve: "Dùng `DelegatingSecurityContextExecutorService` (hoặc `SecurityContext` `ThreadLocalAccessor` trong `ContextPropagatingTaskDecorator`) kết hợp cùng `Context.taskWrapping` của OpenTelemetry để truyền đồng thời cả ngữ cảnh quan sát (`Context`/`MDC`) lẫn ngữ cảnh bảo mật (`SecurityContextHolder`), tránh nhầm lẫn hai hệ `ThreadLocal` khác nhau."
+        knowledge: "OpenTelemetry `Context` chỉ mang dữ liệu quan sát (span, baggage), không bao gồm `SecurityContext` của Spring Security; hệ thống bất đồng bộ cần decorator lan truyền cả hai loại ngữ cảnh độc lập này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một dịch vụ sử dụng Micrometer observation cùng OpenTelemetry Java trực tiếp; hai cơ chế đều tạo span cho một request và đôi lúc đặt trace context khác nhau, khiến log và trace được gắn theo hai nguồn không đồng nhất."
+        resolve: "Hợp nhất một đường dẫn instrumentation duy nhất: trong Spring Boot 3+, cấu hình `micrometer-tracing-bridge-otel` nối `ObservationRegistry` vào đúng một `OpenTelemetry` SDK instance dùng chung, và loại bỏ việc tự khởi tạo một `GlobalOpenTelemetry` hoặc Java Agent trùng lặp bên cạnh bridge đó."
+        knowledge: "Chạy hai hệ thống quản lý context và `Tracer` độc lập trong cùng một JVM (ví dụ Micrometer tạo span riêng và OpenTelemetry SDK tự tạo tracer riêng) tạo ra hai `SpanContext` khác nhau cạnh tranh ghi vào `MDC` và header."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Kiểm thử Propagation, phát hiện rò rỉ dưới tải và chẩn đoán đầu-cuối"
+    cases:
+      - index: 0
+        situation: "Trong bài kiểm thử tải với 500 request song song, mọi response đúng nhưng một số log dùng trace ID của request bên cạnh; kiểm thử chức năng tuần tự trước đó không phát hiện vấn đề rò rỉ MDC qua thread pool."
+        resolve: "Thiết kế bài **concurrency & thread-reuse stress test** trong suite kiểm thử: gửi đồng thời hàng trăm request mang các `tenant_id`/`trace_id` phân biệt trên thread pool kích thước nhỏ (như 2–4 worker threads) và khẳng định trên toàn bộ log/span thu được rằng không bao giờ xuất hiện cặp `(request_id, trace_id)` hoặc `(tenant_id, trace_id)` sai lệch giữa các request."
+        knowledge: "Lỗi rò rỉ `ThreadLocal`/`MDC` chỉ bộc lộ rõ khi các request thực sự **chồng chéo và tái sử dụng cùng worker thread** ở mật độ cao; test tuần tự trên 1 request hoặc thread mới thường che giấu hoàn toàn lỗi này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm viết unit test cho CompletableFuture và chỉ kiểm tra kết quả trả về; sau thay đổi Executor, trace context không còn đi tới callback nhưng toàn bộ test vẫn PASS vì không kiểm tra thông tin quan sát."
+        resolve: "Bổ sung assertion kiểm tra quan sát vào unit test bất đồng bộ: khởi tạo `OpenTelemetrySdk` với `InMemorySpanExporter`, mở một parent span test, thực thi luồng `CompletableFuture` rồi xác nhận `span.getParentSpanId()` của callback span khớp đúng `parentSpan.getSpanContext().getSpanId()` và `MDC.get(\"trace_id\")` khớp trong callback."
+        knowledge: "Context propagation là thuộc tính phi chức năng không làm thay đổi giá trị trả về của nghiệp vụ; test chỉ assert kết quả trả về sẽ luôn bỏ sót lỗi đứt gãy telemetry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ có một bộ integration test gọi từ HTTP gateway qua Kafka rồi tới worker; nhóm thử nghiệm chỉ xác minh message được xử lý mà không kiểm tra traceparent ở từng ranh giới nên thay đổi interceptor làm trace đứt mà không có cảnh báo."
+        resolve: "Mở rộng integration test đa dịch vụ (Testcontainers với HTTP + Kafka + OpenTelemetry Collector/InMemorySpanExporter) để xác nhận toàn bộ span từ gateway, producer, consumer đến worker chia sẻ **cùng một `trace_id`**, đúng thứ tự `parent_span_id`, và header `traceparent` hiện diện trên record Kafka."
+        knowledge: "Kiểm thử tích hợp đầu-cuối phải kiểm chứng hợp đồng propagation tại mọi ranh giới giao thức (HTTP headers, Kafka RecordHeaders), không chỉ kiểm tra dữ liệu nghiệp vụ đầu ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng dùng OpenTelemetry in-memory exporter để kiểm thử span nhưng mỗi lần chạy các task kết thúc ở thời điểm khác nhau; kết quả test lúc có đủ span, lúc thiếu vì bước kiểm tra diễn ra trước callback bất đồng bộ."
+        resolve: "Đồng bộ hóa việc chờ tác vụ bất đồng bộ trong test (dùng `CompletableFuture.join()`, `CountDownLatch` hoặc `Awaitility.await()` đợi đủ điều kiện trước khi assert) kèm gọi `sdkTracerProvider.forceFlush()` trước khi đọc `inMemorySpanExporter.getFinishedSpanItems()`, và gọi `inMemorySpanExporter.reset()` ở bước `@BeforeEach`."
+        knowledge: "`InMemorySpanExporter` chỉ nhận được span sau khi `span.end()` đã chạy xong trên luồng nền và `SpanProcessor` (đặc biệt `BatchSpanProcessor`) đã đẩy dữ liệu ra; kiểm tra ngay khi hàm async vừa submit sẽ gây test chập chờn (flaky test)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm phát triển kiểm tra MDC ở cuối một request nhưng không gửi request kế tiếp trên cùng worker thread; lỗi giữ lại context của khách trước không được phát hiện cho tới khi production tăng mật độ truy cập."
+        resolve: "Viết test hồi quy kiểm tra rò rỉ thread pool với `Executors.newSingleThreadExecutor()` (ép 100% tái sử dụng đúng 1 thread): chạy request A có `Scope`/`MDC` (kể cả kịch bản ném exception), sau đó gửi request B không có context lên cùng thread đó và assert `Span.current()` là invalid (`Context.root()`) và `MDC.getCopyOfContextMap()` trống sạch."
+        knowledge: "Kiểm tra tái sử dụng cùng một worker thread sau cả luồng thành công lẫn luồng ném ngoại lệ là cách duy nhất chứng minh khối `finally` đã dọn sạch hoàn toàn `ThreadLocal`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một đội SRE nhận trace mất span ngay sau một hoạt động publishOn trong Reactor; họ có log thread name và context nhưng chưa có kiểm thử xác định context được capture khi nào, khiến nguyên nhân thay đổi theo mức tải."
+        resolve: "Sử dụng `StepVerifier` kèm ghi nhận `ContextView` và `Span.current()` tại từng chặng trước và sau `publishOn`/`subscribeOn` trong test với nhiều scheduler khác nhau, đồng thời bật `Hooks.enableAutomaticContextPropagation()` (hoặc `Schedulers.onScheduleHook`) và kiểm chứng `trace_id` + `parent_span_id` đồng nhất qua `StepVerifier.create(...).expectAccessibleContext()...`."
+        knowledge: "Trong Reactor, hành vi chuyển thread của `publishOn` phụ thuộc vào scheduler đích và trạng thái backpressure lúc tải cao; test với `StepVerifier` giúp cô lập chính xác toán tử nào làm mất đồng bộ giữa `Reactor Context` và `ThreadLocal`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một dịch vụ có webhook, HTTP API, cron job và Kafka consumer dùng chung thư viện trace propagation; đội kỹ thuật chỉ kiểm tra luồng HTTP nên những luồng tự khởi tạo không có quy tắc nhất quán về root span và liên kết sự kiện."
+        resolve: "Xây dựng checklist và bộ test chuẩn cho mọi loại **entry point** trong dịch vụ: (1) HTTP/gRPC API phải `extract` từ carrier (fallback root nếu không tin cậy), (2) Kafka consumer `extract` hoặc tạo `Span Link` cho batch/DLT, (3) Cron job/scheduler bắt buộc chạy từ `Context.root()` tạo root span mới và dọn sạch MDC sau khi chạy."
+        knowledge: "Mọi điểm nhập luồng thực thi vào JVM (HTTP servlet, WebFlux, Kafka listener, `@Scheduled`, webhook) đều có cơ chế quản lý thread và ranh giới context riêng; chỉ kiểm thử HTTP sẽ bỏ sót các entry point nền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một nền tảng dùng cùng một trace ID để tìm log ở năm service, nhưng baggage chứa mã giao dịch không được chuyển đầy đủ và mỗi service sinh local correlation ID riêng; đội hỗ trợ không biết khóa nào đáng tin cậy khi ghép dữ liệu."
+        resolve: "Xác lập `trace_id` của OpenTelemetry (được truyền chuẩn qua `traceparent` ở mọi hop và gắn vào MDC) làm khóa tương quan kỹ thuật đáng tin cậy nhất, và đối với mã giao dịch nghiệp vụ (`transaction_id`) thì truyền trực tiếp trong payload/contract API hoặc cột log nghiệp vụ tường minh thay vì phụ thuộc vào `Baggage` hoặc local ID tự sinh ở từng service."
+        knowledge: "`trace_id` nằm trong header cốt lõi `traceparent` với tỷ lệ truyền thành công cao nhất giữa các công cụ tiêu chuẩn, còn local correlation ID tự sinh ở từng service không có giá trị nối qua biên dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Trong một đợt sự cố, kỹ sư mở một trace có span dài 30 phút bao gồm cả job queue bị trì hoãn; log nghiệp vụ cho biết job đã được thực thi lại ba lần nhưng cấu trúc tracing không làm rõ ranh giới giữa những attempt."
+        resolve: "Tái cấu trúc span cho job bất đồng bộ và retry: tách phần chờ trong queue ra khỏi span xử lý bằng `Span Link` (ghi nhận thuộc tính `queue_wait_duration_ms`), và tạo một span riêng cho từng lần thực thi (`attempt=1`, `attempt=2`, `attempt=3`) kèm kết quả thành công/ngoại lệ của riêng attempt đó."
+        knowledge: "Gộp cả thời gian nằm chờ hàng đợi 30 phút và 3 lần retry vào chung một span đơn làm mất hoàn toàn thông tin chẩn đoán về thời gian thực thi thật của worker và nguyên nhân thất bại từng lần thử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một doanh nghiệp thiết lập giới hạn chi phí tracing bằng sampling cao tại ingress và thấp tại worker; các hành trình quan trọng có log đủ thông tin nhưng thiếu span xử lý nền, khiến nhóm SRE phải đánh giá hiệu quả quan sát khi trace context vẫn được truyền."
+        resolve: "Áp dụng `ParentBasedSampler` nhất quán ở cả worker để tôn trọng quyết định sampling từ ingress (thay vì lấy mẫu lại ngẫu nhiên thấp hơn ở worker làm đứt cụt đuôi trace đã chọn), và chuyển bài toán giảm chi phí về tail sampling tại Collector hoặc giảm tỷ lệ head sampling chung tại ingress thay vì drop lẻ tẻ ở các node con."
+        knowledge: "Nếu worker dùng `TraceIdRatioBased` độc lập thay vì `ParentBasedSampler`, nó tự động drop một tỷ lệ lớn các span con của những trace đã được ingress quyết định giữ lại, tạo ra các trace khuyết đuôi vô giá trị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Nhóm bảo mật thêm bài test gửi nhiều request xen kẽ với baggage giả mạo và malformed traceparent; hệ thống nghiệp vụ xử lý bình thường nhưng một số log bị ghi sai tenant và xuất hiện trace ID lấy từ request không được tin cậy."
+        resolve: "Cấu hình bộ lọc biên tin cậy (edge sanitization): ở gateway/filter đầu vào, xóa hoặc bác bỏ `baggage` và `traceparent` đến từ nguồn ngoài không tin cậy (hoặc chỉ giữ `traceparent` ngoài dưới dạng `Span Link` và dùng hoàn toàn `trace_id`/`tenant_id` nội bộ do backend/JWT cấp), sau đó đưa bài test bảo mật này vào bộ kiểm thử hồi quy tự động."
+        knowledge: "Phối hợp cả kiểm soát ranh giới tin cậy (không nhận định danh hay context giả từ Internet) lẫn test xen kẽ đa luồng là cách kiểm chứng toàn diện cả an ninh dữ liệu lẫn độ sạch `ThreadLocal`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một ứng dụng Java chuyển từ request-response đồng bộ sang mô hình event-driven; đội vận hành vẫn dùng cây span theo thời gian của HTTP để báo cáo độ trễ end-to-end, khiến thời gian chờ trong queue và đường retry không được giải thích đúng."
+        resolve: "Chuyển mô hình đo lường và quan sát sang kiến trúc event-driven: dùng **Span Links** nối các chặng qua broker/outbox, đo tách biệt các giai đoạn (`producer_latency`, `queue_dwell_time`, `consumer_attempt_duration`, `retry_count`) bằng metrics/attributes chuyên biệt và gắn cùng `business_correlation_id`/`trace_id` để báo cáo SLA đầu-cuối chính xác."
+        knowledge: "Biểu đồ waterfall dạng cây parent-child truyền thống giả định các lời gọi RPC đồng bộ lồng nhau theo thời gian; trong hệ thống event-driven bất đồng bộ có queue lag, fan-out/fan-in và retry, cần kết hợp `Span Links` và metrics theo từng giai đoạn xử lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []

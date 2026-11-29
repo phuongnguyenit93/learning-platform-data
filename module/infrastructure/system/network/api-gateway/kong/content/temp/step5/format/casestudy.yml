@@ -1,0 +1,546 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Cấu hình Service, Route và định tuyến cơ bản"
+    cases:
+      - index: 0
+        situation: "Một API thanh toán được khai báo thành Kong Service trỏ tới máy chủ HTTPS nhưng URL upstream bị cấu hình thành HTTP; sau lần deploy, các request qua gateway nhận 502 trong khi gọi trực tiếp máy chủ đích bằng HTTPS vẫn thành công."
+        resolve: "Cập nhật thuộc tính `protocol` của Kong Service thành `https` (hoặc sửa `url` sang `https://...` kèm cổng 443 tương ứng), kiểm tra chứng chỉ upstream nếu bật `tls_verify`, sau đó đồng bộ lại cấu hình qua decK/Admin API."
+        knowledge: "Khi Kong Service cấu hình `protocol: http` nhưng máy chủ backend chỉ nhận TLS/HTTPS, Kong gửi dữ liệu HTTP bản rõ vào cổng TLS nên backend ngắt bắt tay hoặc trả lỗi, khiến Kong phản hồi `502 Bad Gateway`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng có hai Route cùng nhận host api.example.test và các đường dẫn /orders với /orders/admin; sau khi thêm endpoint quản trị, request /orders/admin/users đôi lúc đi tới Service công khai không yêu cầu quyền quản trị như mong đợi."
+        resolve: "Kiểm tra quy tắc ưu tiên khớp của bộ định tuyến Kong, đặt độ ưu tiên cao hơn (`regex_priority` hoặc tách mẫu biểu thức rõ ràng trong `expressions` / `traditional_compatible`) cho Route `/orders/admin` và bảo đảm Route công khai `/orders` không dùng mẫu regex quá rộng nuốt luôn nhánh quản trị."
+        knowledge: "Kong quyết định Route thắng cuộc dựa trên số trường khớp và độ ưu tiên (`regex_priority`, độ dài đường dẫn tĩnh tùy router flavor); cấu hình mẫu khớp rộng hoặc trùng lấn không rõ thứ tự sẽ đẩy request quản trị sang Service công khai thiếu lớp bảo vệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm tạo Route nhận /api/v1 với strip_path bật nhưng backend vẫn kỳ vọng tiền tố /api/v1; mọi request từ khách hàng qua Kong trả 404 còn gọi trực tiếp backend theo URL đầy đủ vẫn trả dữ liệu."
+        resolve: "Tắt `strip_path: false` trên Kong Route (hoặc giữ `strip_path: true` và cấu hình `path: /api/v1` trên Kong Service) để giữ nguyên tiền tố `/api/v1` khi Kong chuyển tiếp request tới backend."
+        knowledge: "Thuộc tính `strip_path: true` (mặc định) làm Kong cắt bỏ phần đường dẫn đã khớp với Route trước khi ghép với `service.path` gửi lên upstream; nếu backend định tuyến theo đường dẫn đầy đủ chứa `/api/v1`, việc cắt tiền tố này gây lỗi `404`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Backend chọn tenant theo HTTP Host nhưng Route phía Kong không giữ nguyên host từ client; ứng dụng hoạt động khi gọi trực tiếp bằng tên miền khách hàng và trả trang mặc định khi request đi qua gateway."
+        resolve: "Bật thuộc tính `preserve_host: true` trên Kong Route để gateway giữ nguyên giá trị header `Host` gốc từ client khi chuyển tiếp yêu cầu sang backend."
+        knowledge: "Theo mặc định (`preserve_host: false`), Kong thay thế header `Host` của client bằng `service.host` trước khi gửi tới upstream, khiến các backend đa thuê bao phân định tenant qua tên miền rơi về trang mặc định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một Route sử dụng biểu thức đường dẫn dạng regex để tiếp nhận mã phiên bản, trong khi Route tĩnh cho /products tồn tại từ trước; sau thay đổi độ ưu tiên định tuyến, một số request sản phẩm đi vào Service dành cho phiên bản thử nghiệm."
+        resolve: "Rà soát và thu hẹp mẫu regex của Route phiên bản (neo đầu chính xác tiền tố mã phiên bản như `~/v[0-9]+/products` thay vì mẫu khớp lỏng), điều chỉnh lại `regex_priority` thấp hơn hoặc tách rõ không gian đường dẫn với Route tĩnh `/products` kèm bài test định tuyến tự động."
+        knowledge: "Trong router của Kong, Route regex và Route tĩnh được xếp thứ tự đánh giá theo `regex_priority` và mức độ đặc hiệu; biểu thức regex đặt độ ưu tiên cao hơn hoặc viết quá rộng có thể chiếm quyền khớp của các Route tĩnh có sẵn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "API chỉ cho phép GET tại Route nhưng ứng dụng di động gửi thêm HEAD và OPTIONS; màn hình đọc dữ liệu hoạt động còn kiểm tra kết nối và preflight của trình duyệt trả kết quả khác mong đợi."
+        resolve: "Bổ sung `HEAD` và `OPTIONS` vào trường `methods` của Kong Route (và cấu hình plugin CORS xử lý riêng `OPTIONS` preflight mà không yêu cầu thông tin đăng nhập) để hỗ trợ cả kiểm tra kết nối lẫn preflight của trình duyệt."
+        knowledge: "Khi `route.methods` được khai báo chỉ có `GET`, Kong chỉ khớp đúng phương thức `GET` và không tự động cho phép `HEAD` hay `OPTIONS`, dẫn tới các yêu cầu kiểm tra kết nối hoặc CORS preflight không vào đúng Route mong muốn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Hai Kong Service dùng chung cùng một backend nhưng Route /billing bị gán nhầm tới Service /inventory; kiểm tra đường đi trên gateway cho thấy request hợp lệ về xác thực nhưng phản hồi JSON thuộc nghiệp vụ khác."
+        resolve: "Cập nhật tham chiếu `service` của Route `/billing` trỏ về đúng Service `/billing` (đồng thời kiểm tra trường `path` trên từng Kong Service bảo đảm khớp đường dẫn nội bộ của nghiệp vụ tương ứng), sau đó chạy kiểm thử smoke test cho từng Route."
+        knowledge: "Trong Kong, `Route` quy định điều kiện khớp đầu vào và `Service` quy định đích upstream cùng tiền tố `path` chuyển tiếp; gán nhầm `Route` tới một `Service` khác có chung host backend làm request vượt qua xác thực nhưng bị đẩy sang endpoint nghiệp vụ sai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Chuẩn hóa đường dẫn, header, giao thức đặc thù và Host matching"
+    cases:
+      - index: 0
+        situation: "Ứng dụng nhận cả /users và /users/ từ thiết bị cũ; sau khi đưa Kong vào phía trước, một biến thể đường dẫn không khớp Route và chỉ nhóm thiết bị dùng dấu gạch chéo cuối mới báo 404."
+        resolve: "Khai báo tường minh cả hai biến thể trong `paths` của Route (ví dụ `['/users', '/users/']` hoặc regex `~/users/?$`), hoặc thêm quy tắc/plugin chuẩn hóa bỏ dấu gạch chéo cuối đồng nhất trước khi chuyển tiếp lên backend."
+        knowledge: "Quy tắc khớp đường dẫn trên Kong Route phân biệt giữa đường dẫn có và không có dấu gạch chéo cuối tùy chế độ khớp chính xác/biểu thức, nên một biến thể từ thiết bị cũ không được khai báo trong `paths` sẽ nhận `404 no Route matched`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một client gửi đường dẫn chứa ký tự được percent-encode để tra cứu tên tệp, còn backend và gateway diễn giải ký tự phân cách đường dẫn khác nhau; chỉ các tệp có ký tự đặc biệt gặp lỗi hoặc bị chuyển tới endpoint không mong đợi."
+        resolve: "Chuyển tham số tên tệp chứa ký tự đặc biệt sang query parameter (như `?filename=...`) hoặc dùng ID tệp chuẩn hóa thay vì nhúng chuỗi percent-encode vào path segment; đồng thời rà soát cấu hình chuẩn hóa URI giữa proxy Nginx/Kong và máy chủ backend để tránh giải mã lệch hai lần."
+        knowledge: "Gateway dựa trên Nginx có thể giải mã hoặc chuẩn hóa chuỗi percent-encode (đặc biệt `%2F` hay ký tự điều khiển) trước khi khớp Route và chuyển tiếp, tạo ra sự khác biệt về ranh giới phân đoạn đường dẫn so với cách backend tự giải mã URL gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Cổng API thêm Route yêu cầu header X-Api-Version để phân luồng v1 và v2; client cũ không gửi header nên đôi lúc rơi vào Route mặc định không tương thích với định dạng phản hồi mà ứng dụng đang đọc."
+        resolve: "Tạo hoặc giữ Route mặc định tương thích ngược cho `v1` khi vắng mặt header `X-Api-Version` (hoặc ép chính sách nâng cấp rõ ràng trả lỗi có hướng dẫn thay vì rơi vào Route `v2`), và bảo đảm mọi Route phiên bản mới đều yêu cầu rõ `headers: { X-Api-Version: ['v2'] }` để không bắt nhầm client cũ."
+        knowledge: "Kong đánh giá các điều kiện trên Route theo logic giao (AND); khi client cũ thiếu header `X-Api-Version`, nó trượt khỏi các Route gắn header và rơi vào Route dự phòng ít điều kiện nhất đang tồn tại trên cùng path/host."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một frontend HTTPS đi qua load balancer rồi tới Kong bằng HTTP nội bộ; plugin chuyển hướng HTTPS liên tục tạo vòng lặp vì thông tin giao thức ban đầu không được chuyển tiếp hoặc tin cậy đúng cách."
+        resolve: "Khai báo dải IP/CIDR của Load Balancer đứng trước vào `trusted_ips` trên Kong, bảo đảm Load Balancer gửi chính xác header `X-Forwarded-Proto: https`, và tắt chức năng chuyển hướng `https_redirect_status_code` tại Kong Route nếu việc ép chuyển hướng sang HTTPS đã được thực hiện ngay ở Load Balancer biên."
+        knowledge: "Kong chỉ tin cậy header `X-Forwarded-Proto` khi kết nối tới từ địa chỉ nằm trong `trusted_ips`; nếu không tin cậy Load Balancer, Kong hiểu kết nối đầu vào là HTTP thuần và liên tục trả mã `301`/`302` chuyển hướng sang HTTPS tạo vòng lặp vô tận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng chat dùng WebSocket qua Kong; HTTP handshake ban đầu thành công nhưng kết nối liên tục ngắt sau thời gian nhàn rỗi, trong khi giao tiếp trực tiếp tới backend giữ được lâu hơn."
+        resolve: "Tăng giá trị `read_timeout` và `write_timeout` trên Kong Service (kèm thiết lập timeout proxy Nginx phù hợp cho Route WebSocket) lớn hơn khoảng thời gian nhàn rỗi kỳ vọng, đồng thời triển khai khung heartbeat `ping`/`pong` định kỳ ở tầng ứng dụng/client ngắn hơn timeout của gateway."
+        knowledge: "Sau bước nâng cấp `101 Switching Protocols` sang WebSocket, Kong vẫn áp dụng bộ đếm `read_timeout` và `write_timeout` của Service (mặc định 60 giây) cho kết nối TCP; nếu không có lưu lượng hoặc frame ping/pong đi qua trong khoảng này, gateway sẽ ngắt kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một dịch vụ nội bộ dùng gRPC nhưng được cấu hình Route và Service theo giao thức HTTP thông thường; gRPC client báo lỗi giao thức khi gọi qua Kong dù health check HTTP của backend vẫn phản hồi thành công."
+        resolve: "Đổi cấu hình Kong Service sang `protocol: grpc` (hoặc `grpcs` nếu backend dùng TLS) và đặt `protocols: ['grpc', 'grpcs']` trên Kong Route, đồng thời bảo đảm cổng proxy Kong và kết nối trung gian hỗ trợ HTTP/2 (kèm ALPN nếu dùng TLS)."
+        knowledge: "gRPC đòi hỏi vận chuyển hoàn toàn qua HTTP/2 và giữ nguyên các HTTP/2 trailer frames mang trạng thái gRPC; khai báo Service/Route theo `http` (HTTP/1.1) làm proxy không xử lý đúng khung HTTP/2 dù endpoint health check HTTP/1.1 vẫn trả 200."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm tạo một Route chỉ cho miền admin.example.test nhưng DNS của miền công khai cũng trỏ về cùng gateway; khi client gửi Host khác dự kiến, API quản trị vẫn phản hồi do Route thay thế được khai báo quá rộng."
+        resolve: "Ràng buộc tường minh trường `hosts` trên mọi Route (tránh tạo Route thay thế bỏ trống `hosts` trỏ vào cùng Service quản trị), tách cổng/listener hoặc Load Balancer riêng cho `admin.example.test`, và gắn thêm plugin `ip-restriction` hoặc `acl` làm lớp bảo vệ độc lập cho Route quản trị."
+        knowledge: "Một Route không khai báo `hosts` sẽ khớp với mọi tên miền trỏ về IP của gateway; do đó chỉ dựa vào DNS mà để lọt một Route rộng không giới hạn `hosts` sẽ làm API quản trị vẫn truy cập được qua tên miền công khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Upstream, cân bằng tải, health check, timeout và TLS tới backend"
+    cases:
+      - index: 0
+        situation: "Đội vận hành muốn chuyển 10% traffic tới bản backend mới bằng Kong Upstream có hai Target theo trọng số; sau triển khai chỉ một số ít request thực sự tới phiên bản mới vì cơ chế chọn Target và dữ liệu đo không được đối chiếu."
+        resolve: "Kiểm tra cấu hình `algorithm`, `slots` và `hash_on` của Kong Upstream: đặt `algorithm: round-robin` (hoặc nếu dùng `consistent-hashing` thì kiểm tra giá trị `hash_on` phải phân bố đa dạng như IP/header user) với `slots` đủ lớn (ví dụ 1000–10000) để hai trọng số 90 và 10 chia đều, rồi đo lại trên lượng mẫu lớn qua nhiều worker Kong."
+        knowledge: "Kong phân phối tải dựa trên vòng `slots` theo tỷ lệ `weight` hoặc băm nhất quán (`consistent-hashing`); nếu `hash_on` băm theo một thuộc tính ít biến thiên (như IP của một proxy đứng trước) hoặc `slots` quá nhỏ, phân bổ thực tế sẽ lệch xa tỷ lệ 90/10."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một Target của Upstream liên tục trả lỗi 500 sau bản phát hành mới nhưng kiểm tra sức khỏe chỉ nhìn khả năng mở kết nối; Kong vẫn chuyển một phần traffic đến Target lỗi và tỷ lệ lỗi người dùng tăng."
+        resolve: "Chuyển cơ chế `active` và `passive` health checks của Upstream từ `tcp` sang `http`, trỏ `http_path` tới endpoint kiểm tra sức khỏe thực sự của ứng dụng và cấu hình `unhealthy.http_statuses` chứa `[500, 502, 503]` với ngưỡng `http_failures` nhỏ để loại nhanh Target lỗi."
+        knowledge: "Kiểm tra sức khỏe kiểu `tcp` chỉ xác minh cổng mạng chấp nhận kết nối TCP, hoàn toàn không phát hiện được ứng dụng đã khởi động nhưng trả mã HTTP `500` trên mọi request; chỉ health check tầng HTTP mới cô lập được Target lỗi logic ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Upstream sử dụng kiểm tra sức khỏe thụ động và tất cả Target bị đánh dấu không khỏe sau sự cố ngắn; khi backend phục hồi, gateway vẫn báo không có Target khả dụng cho tới khi trạng thái sức khỏe được xem xét."
+        resolve: "Kích hoạt thêm `active` health checks kết hợp cùng `passive` health checks trên Kong Upstream để các gói thăm dò chủ động tự phát hiện backend đã trả `200` trở lại và đưa Target về trạng thái `healthy` tự động (hoặc dùng Admin API đặt lại trạng thái healthy khi xử lý sự cố tức thời)."
+        knowledge: "Passive health checks chỉ quan sát kết quả từ lưu lượng người dùng thật; một khi tất cả Target đã bị đánh dấu `unhealthy`, Kong ngừng gửi traffic thật sang chúng nên passive check không còn nhận được phản hồi `200` để tự phục hồi trạng thái khỏe mạnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Kubernetes vừa scale backend từ 3 lên 12 pod nhưng Upstream qua tên DNS vẫn thấy tập địa chỉ cũ trong một khoảng thời gian; một phần request tiếp tục đến pod đã bị thu hồi và tạo lỗi kết nối rải rác."
+        resolve: "Giảm `dns_stale_ttl` trên Kong (tôn trọng TTL DNS ngắn) hoặc sử dụng Kong Ingress Controller đồng bộ trực tiếp danh sách IP Pod từ Kubernetes `Endpoints`/`EndpointSlices` vào Kong Upstream Target thay vì đi qua một bản ghi DNS Service có độ trễ cache, kết hợp bật passive health check nhanh."
+        knowledge: "Khi Upstream phân giải qua DNS thông thường, mỗi worker Kong giữ cache bản ghi DNS theo TTL và `dns_stale_ttl`; trong khoảng thời gian chưa làm mới đó, Kong tiếp tục gửi request vào các IP pod đã bị Kubernetes thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một API báo cáo có truy vấn mất 20 giây nhưng Service của Kong đặt read timeout ngắn; client nhận 504 trước khi backend hoàn tất, còn log backend ghi việc tạo báo cáo đã thành công."
+        resolve: "Nâng `read_timeout` trên Kong Service cho endpoint báo cáo lớn hơn thời gian chạy tối đa dự kiến (hoặc tốt hơn là chuyển tác vụ báo cáo 20 giây sang xử lý bất đồng bộ trả `202 Accepted` kèm endpoint kiểm tra trạng thái) và đảm bảo backend xử lý hủy request khi socket phía proxy đã đóng."
+        knowledge: "`read_timeout` quy định thời gian tối đa Kong chờ phản hồi từ upstream giữa hai lần đọc; khi quá ngưỡng, Kong đóng kết nối về phía client với mã `504 Gateway Timeout` nhưng tiến trình backend không tự động bị hủy nên vẫn chạy xong và ghi log thành công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng upload tệp lớn qua Kong có write timeout nhỏ hơn thời gian truyền từ gateway đến backend; chỉ các tệp dung lượng lớn qua đường truyền chậm bị gián đoạn dù backend còn dung lượng lưu trữ."
+        resolve: "Tăng `write_timeout` (và `read_timeout` tương xứng) trên Kong Service phục vụ upload tệp lớn để đủ cho tốc độ truyền chậm nhất hỗ trợ, hoặc chuyển sang kiến trúc client upload trực tiếp lên Object Storage qua pre-signed URL để giải phóng băng thông và kết nối cho Kong."
+        knowledge: "`write_timeout` kiểm soát thời gian chờ tối đa giữa hai lần ghi liên tiếp dữ liệu request từ Kong tới máy chủ upstream; payload lớn trên đường truyền chậm có thể vượt ngưỡng này và bị gateway ngắt kết nối giữa chừng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Kong được cấu hình retry khi upstream mất kết nối; với POST tạo đơn hàng không có cơ chế chống lặp, client nhận một lỗi tạm thời nhưng hệ thống xuất hiện hai đơn sau khi một Target đã xử lý request đầu."
+        resolve: "Đặt `retries: 0` trên Kong Service/Route cho các thao tác ghi không idempotent như `POST` tạo đơn hàng, hoặc bắt buộc bổ sung cơ chế khóa `Idempotency-Key` kiểm tra chống tạo lặp ở backend trước khi cho phép gateway tự động retry."
+        knowledge: "Nếu Target đầu tiên đã tiếp nhận request `POST` và tạo đơn hàng xong nhưng gặp lỗi mạng/timeout trước khi gửi phản hồi về Kong, cơ chế `retries` sẽ tự động gửi lại request sang Target tiếp theo và gây trùng lặp giao dịch khi thao tác không idempotent."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Service trong Kong kết nối TLS tới Upstream dùng chứng chỉ được cấp cho tên miền khác; khi bật xác thực chứng chỉ, gateway bắt đầu báo lỗi kết nối trong khi kiểm tra bằng trình duyệt vào đúng tên miền vẫn thành công."
+        resolve: "Cấu hình tên máy chủ đích trên Kong Service/Upstream trùng khớp với SAN trong chứng chỉ backend (hoặc cấp lại chứng chỉ upstream bổ sung SAN phù hợp), nạp đầy đủ chứng chỉ CA nội bộ vào `ca_certificates` của Kong và kiểm tra `tls_verify_depth`."
+        knowledge: "Khi bật `tls_verify: true` trên Kong Service, gateway xác minh đồng thời chuỗi tin cậy CA lẫn sự trùng khớp tên miền (hostname/SAN) giữa cấu hình đích của Service và chứng chỉ mà máy chủ upstream xuất trình lúc bắt tay TLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một Upstream sử dụng nhiều virtual host qua cùng IP và cần tên SNI chính xác; sau khi chuyển từ hostname sang địa chỉ IP ở cấu hình Kong Service, chỉ một backend trả chứng chỉ hoặc nội dung không đúng tenant."
+        resolve: "Giữ cấu hình hostname đúng (hoặc khai báo trường tên máy chủ SNI tường minh / dùng `preserve_host` kết hợp `host` tương ứng) trên Kong Service thay vì trỏ trực tiếp bằng địa chỉ IP trần, để Kong gửi đúng tiện ích mở rộng TLS SNI cho virtual host mục tiêu."
+        knowledge: "Theo chuẩn TLS, trường mở rộng `SNI` (Server Name Indication) chỉ được gửi kèm tên miền khi kết nối dựa vào hostname; trỏ thẳng bằng địa chỉ IP trần khiến Kong không gửi SNI và máy chủ web đa virtual host chỉ trả về chứng chỉ/site mặc định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Backend được triển khai lại và đóng các kết nối keep-alive cũ; các request đầu tiên trên kết nối tái sử dụng từ Kong gặp lỗi socket, sau đó request gửi trên kết nối mới lại thành công."
+        resolve: "Áp dụng graceful shutdown ở backend (đợi xử lý xong request hiện tại và gửi `Connection: close` trước khi đóng kết nối), đặt `upstream_keepalive_idle_timeout` trên Kong ngắn hơn idle timeout của backend, và chỉ giữ retry cho thao tác idempotent khi gặp lỗi socket đóng sớm."
+        knowledge: "Kong tái sử dụng các socket trong pool keep-alive tới upstream; nếu backend đóng kết nối idle âm thầm trong lúc triển khai lại, Kong chỉ phát hiện kết nối chết khi thử ghi request kế tiếp vào socket đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Health endpoint của backend luôn trả HTTP 200 dù phụ thuộc database đã ngừng hoạt động; Kong tiếp tục coi Target khỏe mạnh và chuyển yêu cầu nghiệp vụ vào dịch vụ liên tục trả lỗi."
+        resolve: "Sửa endpoint health check mà Kong dùng (`http_path` trỏ vào readiness check) để kiểm tra thực chất kết nối tới database và phụ thuộc cốt lõi (trả `503` khi DB sập), đồng thời bật `passive` health checks theo dõi lỗi `5xx` từ lưu lượng thật để cô lập nhanh node hỏng."
+        knowledge: "Active health check của Kong chỉ đánh giá sức khỏe Target dựa trên mã phản hồi HTTP từ `http_path`; một endpoint chỉ trả cứng `200 OK` mà không kiểm tra database sẽ làm Kong tiếp tục gửi traffic vào node mất khả năng phục vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Xác thực Consumer, phân quyền ACL/IP và bảo vệ Admin API"
+    cases:
+      - index: 0
+        situation: "Gateway đứng sau nhiều lớp reverse proxy; plugin giới hạn IP chặn người dùng hợp lệ nhưng cho phép một số IP không mong muốn vì cấu hình trusted proxy và X-Forwarded-For không phản ánh đúng đường mạng."
+        resolve: "Khai báo chính xác dải CIDR của mọi lớp reverse proxy tin cậy trong `trusted_ips` (cùng cấu hình `real_ip_header X-Forwarded-For` và `real_ip_recursive on`), đồng thời bảo đảm proxy biên ngoài cùng loại bỏ hoặc ghi đè header `X-Forwarded-For` giả mạo từ client trước khi chuyển vào nội bộ."
+        knowledge: "Kong chỉ lột bỏ các IP trung gian trong `X-Forwarded-For` nếu IP gửi kết nối nằm trong danh sách `trusted_ips`; cấu hình thiếu hoặc sai lớp proxy tin cậy làm `ip-restriction` đối chiếu nhầm IP của proxy trung gian hoặc IP giả mạo ở đầu chuỗi header."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một Route yêu cầu Key Authentication; client di động gửi khóa trong header sai tên sau đợt nâng cấp SDK và nhận 401, trong khi cùng khóa được dùng đúng tên header từ công cụ kiểm thử vẫn được chấp nhận."
+        resolve: "Sửa cấu hình SDK di động gửi API key đúng tên header mà `key-auth` kỳ vọng (mặc định `apikey` hoặc tên tùy chỉnh); nếu cần hỗ trợ song song các bản app đã phát hành lỗi, tạm thời thêm tên header mới vào danh sách `config.key_names` của plugin `key-auth` trong thời gian chuyển đổi."
+        knowledge: "Plugin `key-auth` chỉ trích xuất khóa từ các tên header hoặc query parameter được liệt kê trong `config.key_names`; gửi đúng giá trị khóa nhưng sai tên header vẫn không được nhận diện và bị trả về `401 Unauthorized`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm áp dụng plugin Key Authentication vào một Service dùng chung cho cả Route công khai và Route nội bộ; sau phát hành, endpoint public vốn không cần đăng nhập cũng đòi API key khiến ứng dụng bên thứ ba không truy cập được."
+        resolve: "Gỡ plugin `key-auth` khỏi phạm vi `Service` dùng chung và gắn riêng `key-auth` vào từng `Route` nội bộ cần bảo vệ (hoặc tách thành hai Kong Service riêng biệt cho nhóm API công khai và nhóm API cần xác thực)."
+        knowledge: "Plugin gắn ở cấp `Service` tự động áp dụng lên tất cả các `Route` thuộc Service đó; do đó gắn xác thực ở cấp Service sẽ chặn cả những Route công khai vốn không mang API key."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hai Consumer đại diện hai đối tác có quota và quyền truy cập khác nhau nhưng cùng dùng một credential được sao chép từ cấu hình thử nghiệm; hệ thống không phân biệt được partner thực sự trong dữ liệu giới hạn và nhật ký truy cập."
+        resolve: "Tạo `Consumer` riêng và sinh credential độc nhất cho từng đối tác trên môi trường production (thu hồi ngay credential dùng chung sao chép từ thử nghiệm), rồi gắn cấu hình `rate-limiting` và `acl` theo đúng từng Consumer riêng biệt."
+        knowledge: "Kong ánh xạ danh tính Consumer từ chính credential gửi trong request; chia sẻ cùng một credential làm mọi request của hai đối tác đều quy về một Consumer duy nhất trong bộ đếm quota, phân quyền ACL và log truy cập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "API xác thực JWT qua plugin của Kong; một nhóm client có đồng hồ hệ thống lệch nhiều phút và token của họ đôi lúc bị từ chối theo thời điểm hiệu lực dù chữ ký được tạo đúng."
+        resolve: "Đồng bộ thời gian hệ thống qua NTP cho máy chủ cấp JWT, client và các node Kong; thiết lập khoảng thời gian sống `exp` hợp lý (không quá sát) và cấu hình tham số dung sai lệch đồng hồ (nếu dùng `nbf`/`exp` ở phiên bản hỗ trợ `leeway`/tránh phát hành `nbf` quá khít thời điểm hiện tại của máy cấp phát)."
+        knowledge: "Plugin `jwt` của Kong kiểm tra cả chữ ký lẫn các claim thời gian `exp` và `nbf` đối chiếu với đồng hồ cục bộ của node Kong; khi đồng hồ giữa máy phát hành token và node gateway lệch nhau nhiều phút, token hợp lệ chữ ký vẫn bị từ chối với `401`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Dịch vụ vừa luân chuyển khóa ký JWT nhưng có nhiều phiên gateway chưa nhận cập nhật cấu hình; token mới hoạt động ở một nhóm request còn token cũ vẫn được một số phiên chấp nhận trong thời gian chuyển đổi."
+        resolve: "Thực hiện luân chuyển khóa JWT hai pha: thêm credential chứa khóa công khai mới (với `key`/`kid` mới) song song với khóa cũ trên `Consumer`, đợi xác nhận toàn bộ node gateway đã đồng bộ cấu hình mới rồi mới chuyển bên phát hành sang ký bằng khóa mới, và chỉ xóa khóa cũ sau khi mọi token cũ đã hết hạn."
+        knowledge: "Mỗi khóa JWT được định danh theo `iss`/`kid` để Kong chọn đúng public key xác minh; xóa khóa cũ hoặc phát hành token bằng khóa mới trước khi toàn bộ node gateway đồng bộ xong cấu hình gây lỗi `401` ngẫu nhiên tùy node tiếp nhận request."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm thu hồi API key của đối tác vi phạm nhưng hệ thống tích hợp vẫn gửi hàng nghìn request mang key cũ; các log và cảnh báo chưa phân biệt được lỗi chứng thực thông thường với hành vi sử dụng khóa đã bị thu hồi."
+        resolve: "Thay vì xóa mù khiến mất dấu vết đối tượng gọi, có thể gắn trạng thái chặn riêng cho Consumer đó qua ACL/request-termination (để log vẫn ghi rõ `consumer_id` khi chặn `403`), hoặc lưu hash không nhạy cảm của key đã thu hồi để đối chiếu cảnh báo trên SIEM theo tỷ lệ `401`/`403` bất thường."
+        knowledge: "Sau khi xóa hẳn credential khỏi `key-auth`, Kong không còn ánh xạ được request về `Consumer` nào nên log chỉ phản ánh lỗi `401` chung như sai khóa ngẫu nhiên, khiến hệ thống cảnh báo khó phân biệt hành vi spam khóa bị thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một API chỉ dành cho Consumer thuộc nhóm finance được bảo vệ bởi plugin ACL; sau khi chuyển người dùng sang nhóm mới, họ vẫn đăng nhập được nhưng nhận 403 ở endpoint báo cáo mà nhóm khác sử dụng bình thường."
+        resolve: "Cập nhật lại nhóm ACL gắn cho `Consumer` đó (hoặc bổ sung tên nhóm mới vào danh sách `config.allow` của plugin `acl` bảo vệ endpoint báo cáo) và đồng bộ quy trình cấp/đổi nhóm người dùng với danh sách ACL trên Kong."
+        knowledge: "Xác thực (authentication) và phân quyền (ACL) là hai bước tách biệt: Consumer đăng nhập hợp lệ vượt qua bước auth nhưng vẫn bị plugin `acl` trả về `403 Forbidden` nếu nhóm của Consumer không nằm trong `config.allow`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một endpoint yêu cầu đồng thời xác thực và giới hạn lưu lượng; thứ tự xử lý plugin cùng cấu hình nhận diện Consumer khiến các request thiếu thông tin xác thực bị ghi nhận vào quota chung không như đội vận hành mong đợi."
+        resolve: "Kiểm tra lại cấu hình `anonymous` trên plugin xác thực (tắt `anonymous` nếu endpoint không cho phép truy cập nặc danh để plugin auth trả `401` trước khi `rate-limiting` chạy), và đảm bảo plugin xác thực luôn có độ ưu tiên (`priority`) cao hơn `rate-limiting` với `limit_by: consumer`."
+        knowledge: "Kong chạy các plugin theo thứ tự giảm dần của `priority` (plugin auth luôn chạy trước `rate-limiting`); tuy nhiên nếu bật `anonymous` consumer trên plugin auth thì mọi request thiếu credential đều được gán thành tài khoản anonymous và đi tiếp vào tính chung một xô quota."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một cổng quản trị Kong Admin API vô tình được publish qua load balancer công cộng; công cụ kiểm tra bên ngoài phát hiện có thể đọc thông tin Service, Route và Plugin trong khi nhóm chỉ dự định mở Proxy API."
+        resolve: "Gỡ ngay cổng Admin API (8001/8444) khỏi Load Balancer công cộng, giới hạn `admin_listen` chỉ lắng nghe trên `127.0.0.1` hoặc mạng nội bộ/VPN quản trị, bật xác thực RBAC/mTLS (hoặc chặn qua proxy quản trị nội bộ), và rà soát luân chuyển mọi secret/credential có nguy cơ đã bị đọc qua Admin API."
+        knowledge: "Proxy API (`8000`/`8443`) phục vụ traffic người dùng còn Admin API (`8001`/`8444`) điều khiển toàn bộ cấu hình và secret plugin; bản Kong mã nguồn mở mặc định không bật xác thực trên Admin API nên lộ ra ngoài Internet gây rủi ro lộ dữ liệu và chiếm quyền điều khiển gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Giới hạn lưu lượng (Rate Limiting), xử lý burst và đa vùng"
+    cases:
+      - index: 0
+        situation: "Kong Proxy được đặt sau CDN và thiết bị cân bằng tải; plugin IP Restriction dùng sai thông tin client IP nên một dải địa chỉ được phép tại văn phòng vẫn bị chặn khi truy cập qua mạng di động."
+        resolve: "Khai báo đầy đủ dải IP của cả CDN lẫn thiết bị cân bằng tải vào `trusted_ips` của Kong, cấu hình `real_ip_header` khớp đúng header chứa IP gốc do CDN cung cấp (như `CF-Connecting-IP` hoặc `X-Forwarded-For` được CDN bảo vệ) và xác minh lại địa chỉ `client_ip` thực tế trong log Kong."
+        knowledge: "Plugin `ip-restriction` kiểm tra trên địa chỉ IP đã qua xử lý của `real_ip_header` và `trusted_ips`; nếu thiếu dải IP của CDN hoặc Load Balancer trong `trusted_ips`, Kong sẽ kiểm tra nhầm IP của edge CDN/LB thay vì IP thực của người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm áp dụng rate limiting với chiến lược đếm cục bộ trên bốn replica Kong; khi load balancer phân phối request qua nhiều replica, cùng một Consumer gửi được số request cao hơn quota dự kiến trên toàn hệ thống."
+        resolve: "Chuyển `config.policy` của plugin `rate-limiting` sang `redis` sử dụng một cụm Redis tập trung dùng chung cho tất cả 4 replica Kong (hoặc giảm ngưỡng cục bộ tương ứng với `quota / số_replica` nếu chấp nhận sai số tương đối khi cân bằng tải đều mà không muốn phụ thuộc Redis)."
+        knowledge: "Chính sách `policy: local` lưu bộ đếm trong bộ nhớ riêng của từng pod Kong; với 4 replica sau Load Balancer, mỗi replica đếm độc lập nên tổng lưu lượng một Consumer gửi được trước khi chạm `429` có thể lên tới gấp 4 lần ngưỡng cấu hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Gateway dùng Redis làm nơi lưu bộ đếm rate limit dùng chung; khi kết nối Redis chập chờn, độ trễ và hành vi cho phép hoặc từ chối request thay đổi theo cấu hình xử lý lỗi của plugin."
+        resolve: "Đặt `redis_timeout` ngắn hợp lý (ví dụ 200–500 ms) để tránh treo request khi Redis chậm, cấu hình tường minh `fault_tolerant: true` nếu ưu tiên giữ API hoạt động khi Redis lỗi (hoặc `false` nếu bắt buộc chặn cứng để bảo vệ backend), đồng thời triển khai Redis HA độ trễ thấp cùng cảnh báo lỗi kết nối Redis."
+        knowledge: "Với `policy: redis`, mỗi request kích hoạt đọc/tăng bộ đếm qua mạng tới Redis; thuộc tính `fault_tolerant` quyết định gateway sẽ bỏ qua giới hạn cho request đi tiếp (`true`) hay trả lỗi `500` (`false`) khi Redis mất kết nối hoặc timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội kinh doanh muốn giới hạn 100 request mỗi phút theo Consumer nhưng API khách dùng chung credential của một tích hợp trung gian; một khách hàng tạo tải lớn khiến các khách hàng khác bị 429 mặc dù họ không vượt quota cá nhân."
+        resolve: "Cấp `Consumer` và credential riêng cho từng khách hàng cuối thay vì dùng chung một tài khoản tích hợp; nếu không thể đổi credential ngay thì cấu hình `limit_by: header` dựa trên header định danh khách hàng đã được xác thực tin cậy ở biên (hoặc tách JWT claim theo từng khách hàng) để cô lập quota."
+        knowledge: "Với `limit_by: consumer`, Kong dùng chung một bộ đếm cho mọi request ánh xạ về cùng một `Consumer`; khi nhiều khách hàng dùng chung một API key trung gian, tải cao từ một khách hàng sẽ đốt hết hạn mức và gây lỗi `429` cho toàn bộ khách hàng còn lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "API giá cổ phiếu có traffic tăng từ 100 lên 6.000 request mỗi giây trong vài giây; khách hàng nhận nhiều 429 dù tổng request trung bình theo phút vẫn dưới mức dự báo và nhóm chưa đánh giá cửa sổ đếm với các đợt burst."
+        resolve: "Đo lường tỷ lệ tải đỉnh (peak-to-average) của đợt burst để thiết lập đồng thời giới hạn theo `second` phù hợp với khả năng chịu burst hoặc chuyển sang `rate-limiting-advanced` với `window_type: sliding` kết hợp `limit`/`window_size` phản ánh đúng ngưỡng chịu tải tức thời, thay vì chỉ tính theo trung bình phút."
+        knowledge: "Bộ đếm cửa sổ cố định theo phút hoặc đặt giới hạn `second` quá chặt sẽ từ chối ngay đợt burst 6.000 req/s trong vài giây đầu ngay cả khi giá trị trung bình cả phút vẫn nhỏ hơn hạn mức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng di động tự động retry tức thì tất cả phản hồi 429 từ Kong; trong chiến dịch ưu đãi, số lượng request gửi về gateway tăng nhiều lần dù không có thêm người dùng."
+        resolve: "Cập nhật logic retry phía ứng dụng di động: không retry tức thì khi nhận `429`, phải đợi theo header `Retry-After` / `X-RateLimit-Reset` kèm exponential backoff và jitter có giới hạn số lần thử; phía Kong bật trả header rate limit để client đọc đúng thời gian chờ và dùng lớp chặn WAF/CDN nếu phát hiện bão retry."
+        knowledge: "Mỗi lần client retry mù khi gặp `429` vẫn buộc Kong xử lý TLS, định tuyến, xác thực và truy vấn bộ đếm rate limit; retry tức thì không có backoff khuếch đại lưu lượng đầu vào thành retry storm làm quá tải gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một Route cho khách miễn phí và Route cho khách trả phí cùng dẫn đến một Service; plugin rate limiting đặt ở phạm vi Service khiến cả hai nhóm chịu cùng quota mặc dù hợp đồng yêu cầu giới hạn khác nhau."
+        resolve: "Gỡ plugin `rate-limiting` khỏi cấp `Service` và gắn hai cấu hình `rate-limiting` độc lập ở cấp từng `Route` (mức thấp cho Route miễn phí, mức cao cho Route trả phí), hoặc cấu hình plugin ở cấp `Consumer` nếu hai nhóm người dùng truy cập chung một đường dẫn Route."
+        knowledge: "Plugin đặt ở cấp `Service` áp dụng đồng nhất cho toàn bộ các `Route` gắn vào Service đó; để áp dụng hạn mức khác nhau giữa gói miễn phí và gói trả phí dùng chung backend, phải tách phạm vi cấu hình xuống từng `Route` hoặc từng `Consumer`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Hệ thống đa vùng triển khai Kong tại hai data center, mỗi nơi dùng bộ đếm rate limit riêng; cùng một API key gửi request ở cả hai vùng và vượt giới hạn toàn cầu mà không có cảnh báo phù hợp."
+        resolve: "Phân bổ hạn mức theo ngân sách từng vùng (ví dụ chia hạn mức theo tỷ lệ lưu lượng dự kiến ở mỗi DC hoặc đồng bộ ngưỡng động từ control plane) kết hợp cảnh báo tổng hợp lưu lượng theo Consumer trên Prometheus toàn cầu; tránh gọi đồng bộ một Redis xuyên DC trên đường dẫn nóng làm tăng độ trễ mọi request."
+        knowledge: "Mỗi cụm Kong với Redis cục bộ tại một data center chỉ đếm được lưu lượng đi qua DC đó; thiếu phân bổ ngân sách vùng hoặc giám sát tổng hợp đa vùng cho phép cùng một API key khai thác gấp đôi hạn mức khi gửi request tới cả hai DC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Plugin CORS, biến đổi request/response, phạm vi áp dụng và cache"
+    cases:
+      - index: 0
+        situation: "Frontend dùng cookie phiên để gọi API nhưng plugin CORS của Kong phản hồi origin wildcard cùng cấu hình cho phép credentials; trình duyệt từ chối phản hồi dù gọi API bằng công cụ không kiểm tra CORS vẫn thành công."
+        resolve: "Thay giá trị `origins: ['*']` trong plugin `cors` bằng danh sách tường minh các tên miền frontend hợp lệ (hoặc biểu thức regex chính xác cho các subdomain tin cậy) khi bật `credentials: true` để Kong trả về đúng origin cụ thể trong header `Access-Control-Allow-Origin`."
+        knowledge: "Đặc tả CORS của trình duyệt cấm hoàn toàn việc kết hợp `Access-Control-Allow-Origin: *` với `Access-Control-Allow-Credentials: true`; các công cụ như curl/Postman không thực thi chính sách bảo mật CORS của trình duyệt nên vẫn nhận dữ liệu bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Browser gửi OPTIONS preflight có header Authorization và Content-Type trước request POST; Route Kong không xử lý OPTIONS như mong đợi nên request nghiệp vụ chưa bao giờ được gửi tới backend dù POST trực tiếp qua terminal hoạt động."
+        resolve: "Thêm `OPTIONS` vào danh sách `methods` của Route, cấu hình plugin `cors` với `preflight_continue: false` và khai báo đầy đủ `Authorization`, `Content-Type` trong `config.headers`, đồng thời bảo đảm `OPTIONS` không bị plugin xác thực chặn trước khi plugin CORS trả lời `200`/`204`."
+        knowledge: "Trình duyệt luôn gửi yêu cầu `OPTIONS` preflight (không mang token `Authorization`) trước khi gửi `POST` có header đặc biệt; nếu Route chặn `OPTIONS` hoặc xác thực chạy chặn preflight trước khi plugin CORS kịp phản hồi, trình duyệt sẽ hủy request `POST` chính thức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một plugin Request Transformer thêm header nhận dạng user nhưng backend cũng tin header cùng tên do client có thể tự gửi; một người dùng gửi header giả qua gateway và ứng dụng nhận được danh tính không phù hợp với Consumer đã xác thực."
+        resolve: "Trong plugin `request-transformer`, cấu hình `remove.headers` trước (hoặc dùng `replace.headers` đảm bảo ghi đè tuyệt đối ngay cả khi client gửi sẵn header đó) để xóa sạch mọi header nhận dạng từ client trước khi gán giá trị Consumer đã xác thực từ Kong, và khóa đường truy cập trực tiếp vào backend bỏ qua Kong."
+        knowledge: "Lệnh `add.headers` của `request-transformer` chỉ chèn header nếu client chưa gửi sẵn header cùng tên; do đó nếu không `remove` hoặc `replace`, kẻ tấn công có thể tự gửi trước header danh tính giả để qua mặt lớp kiểm tra ở backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Backend trả chi tiết lỗi chứa đường dẫn nội bộ và dữ liệu kỹ thuật; plugin Response Transformer được thêm để chuẩn hóa phản hồi nhưng chỉ áp dụng cho một Route, nên endpoint khác vẫn lộ dữ liệu không mong muốn."
+        resolve: "Chuyển cấu hình chuẩn hóa/lọc thông tin nhạy cảm ở phản hồi lỗi lên phạm vi `Service` (hoặc `global`) thay vì gắn đơn lẻ trên một Route, đồng thời khắc phục tận gốc ở backend không xuất stack trace hay đường dẫn nội bộ ra HTTP response ở môi trường production."
+        knowledge: "Plugin gắn ở cấp `Route` chỉ chạy trên lưu lượng khớp đúng Route đó; áp dụng bộ lọc bảo vệ đầu ra ở phạm vi quá hẹp khiến các Route khác cùng Service vẫn trả nguyên chi tiết lỗi kỹ thuật ra ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm bật plugin ghi log ở phạm vi global để điều tra một API, nhưng mọi Service khác cũng bắt đầu ghi lượng lớn thông tin request; chi phí lưu trữ và độ trễ xử lý gateway tăng trên toàn cụm."
+        resolve: "Gỡ ngay plugin log ở phạm vi `global` (hoặc giữ ở global mức nhẹ không log body/header chi tiết) và gắn plugin log điều tra chỉ vào đúng `Service` hoặc `Route` cần gỡ lỗi với thời hạn tắt rõ ràng."
+        knowledge: "Plugin cấu hình ở phạm vi `global` (không gắn thực thể cụ thể) thực thi trên 100% lưu lượng của mọi API đi qua gateway, làm tăng đột biến chi phí tuần tự hóa, băng thông đẩy log và dung lượng lưu trữ toàn hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một Route khai báo plugin giới hạn lưu lượng với tham số khác plugin cùng loại trên Service; khi kiểm thử, quota thực tế khác dự đoán của người triển khai vì chưa xem xét quy tắc chọn cấu hình plugin theo phạm vi."
+        resolve: "Loại bỏ việc khai báo trùng lặp nhiều cấu hình cùng một plugin ở nhiều cấp chồng chéo; chỉ đặt cấu hình `rate-limiting` ở cấp cụ thể nhất mong muốn (ví dụ chỉ ở `Route` hoặc cặp `Consumer + Route`) và kiểm tra cấu hình thực thi cuối cùng qua Admin API/decK."
+        knowledge: "Kong không gộp hay cộng dồn cấu hình giữa các plugin cùng loại gắn ở các tầng khác nhau mà chọn duy nhất một bản ghi plugin có độ ưu tiên phạm vi cao nhất (ví dụ kết hợp `Consumer + Route` ưu tiên hơn `Route`, `Route` ưu tiên hơn `Service`, `Service` ưu tiên hơn `global`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội phát triển thêm plugin Request Size Limiting cho API upload ảnh; ảnh nhỏ hoạt động còn một số request multipart lớn bị từ chối tại Kong trước khi backend kịp ghi log ứng dụng."
+        resolve: "Tăng tham số `allowed_payload_size` (theo đúng `size_unit` megabytes/kilobytes/bytes) trên plugin `request-size-limiting` của Route upload ảnh để bao gồm kích thước tệp tối đa cộng thêm phần overhead của multipart headers/boundary, hoặc tách Route upload riêng có ngưỡng khác với các API JSON."
+        knowledge: "Plugin `request-size-limiting` kiểm tra kích thước payload ngay tại pha access của gateway trước khi chuyển request tới upstream (trả `413 Payload Too Large` nên backend không nhận được request); payload multipart luôn lớn hơn dung lượng tệp nhị phân gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "API sản phẩm sử dụng plugin cache tại gateway; sau khi nhân viên cập nhật giá trong backend, một nhóm khách hàng tiếp tục thấy giá cũ tới khi bản ghi cache hết hạn hoặc bị làm mới."
+        resolve: "Giảm `cache_ttl` về mức chấp nhận được hoặc tắt `proxy-cache` cho endpoint chứa dữ liệu giá biến động tức thời; nếu bắt buộc dùng cache ở gateway, tích hợp bước backend phát lệnh purge xóa bản ghi cache qua Kong Admin API (`DELETE /proxy-cache/{cache_key}`) ngay sau khi cập nhật giá."
+        knowledge: "Plugin `proxy-cache` phục vụ trực tiếp bản phản hồi đã lưu trên gateway mà không gọi tới backend trong suốt thời gian `cache_ttl`, nên mọi thay đổi dữ liệu trong backend không tự làm mất hiệu lực cache trên Kong nếu không có cơ chế purge chủ động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Quản lý cấu hình với decK, chế độ DB-less và Hybrid Control/Data Plane"
+    cases:
+      - index: 0
+        situation: "Một nhóm triển khai cấu hình Kong thủ công bằng Admin API và nhóm khác lưu file trạng thái qua decK; lần decK sync tiếp theo thay đổi hoặc xóa cấu hình vừa sửa thủ công khiến luồng API đột ngột lỗi."
+        resolve: "Áp dụng kỷ luật GitOps duy nhất: khóa quyền ghi trực tiếp vào Admin API đối với các môi trường đã quản lý bằng decK, thực hiện `deck gateway dump` để kéo và hợp nhất phần cấu hình hợp lệ vào tệp `kong.yaml` trên Git, sau đó kiểm tra `deck gateway diff` trước khi chạy `deck gateway sync`."
+        knowledge: "`deck gateway sync` đồng bộ trạng thái khai báo toàn phần: mọi đối tượng tạo thủ công trên Kong không xuất hiện trong tệp decK đầu vào đều bị xem là cấu hình lệch và bị xóa hoặc ghi đè."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong pull request thay đổi kong.yaml, decK diff cho thấy một số Route và Plugin sẽ bị xóa ngoài phạm vi công việc; tác giả chỉ định thêm một API mới nhưng file trạng thái không chứa toàn bộ các đối tượng đang được quản lý."
+        resolve: "Chạy `deck gateway dump` từ cluster (hoặc lấy đầy đủ tệp trạng thái chuẩn trên nhánh chính của repository), chèn thêm API mới vào tệp đầy đủ đó (hoặc dùng `--select-tag` nếu quản lý theo từng phân hệ riêng) và kiểm tra lại `deck gateway diff` chắc chắn không còn lệnh xóa ngoài ý muốn trước khi chạy `sync`."
+        knowledge: "Không có `--select-tag`, decK xem tệp `kong.yaml` truyền vào là định nghĩa toàn bộ trạng thái của workspace/cluster; nộp một tệp chỉ chứa riêng API mới sẽ dẫn tới lệnh xóa toàn bộ Route và Plugin hiện hữu khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội chia sẻ một cluster Kong cho nhiều nhóm và mỗi nhóm dùng decK để sync cấu hình của mình; thiếu ranh giới quản lý theo tag khiến lần sync của nhóm A tác động đến Route và Consumer của nhóm B."
+        resolve: "Quy định mỗi nhóm gắn một tag định danh cố định (ví dụ `team-a`, `team-b`) trên tất cả Service, Route, Consumer và Plugin thuộc quyền sở hữu và luôn chạy `deck gateway diff/sync --select-tag <team-tag>` trong pipeline riêng (hoặc tách thành các Workspace độc lập nếu dùng bản Enterprise / tách cluster riêng)."
+        knowledge: "Tham số `--select-tag` giới hạn phạm vi quản lý của decK chỉ so khớp và đồng bộ những đối tượng mang đúng tag chỉ định; thiếu `--select-tag` trên cluster dùng chung khiến mỗi nhóm vô tình xóa sạch cấu hình của nhóm kia."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Môi trường staging và production dùng cùng tệp trạng thái decK với giá trị hostname upstream cố định; sau deploy, Route trên production vô tình chuyển request tới backend staging chứa dữ liệu thử nghiệm."
+        resolve: "Tách biệt tham số theo môi trường: giữ mẫu cấu hình chung nhưng thay đổi giá trị `host`/upstream qua cơ chế biến môi trường (`deck file render` với tệp giá trị riêng cho staging và production), kết hợp chạy `deck gateway diff` và kiểm thử xác nhận đích upstream trước khi deploy production."
+        knowledge: "Tệp trạng thái decK lưu trực tiếp địa chỉ `service.host` hoặc `target`; dùng chung một tệp tĩnh không tham số hóa giữa staging và production dễ làm cấu hình môi trường thử nghiệm rò rỉ lên gateway sản xuất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một Consumer credential và thông tin kết nối plugin được đưa thẳng vào file cấu hình decK trong repository công khai nội bộ; khi phát hành cho nhóm khác, lịch sử Git vẫn chứa bí mật đã được dùng trên production."
+        resolve: "Xóa ngay thông tin bí mật bản rõ khỏi tệp decK, luân chuyển khẩn cấp toàn bộ credential/API key/secret đã lộ trong lịch sử Git, và tiêm giá trị bí mật động tại thời điểm chạy CI qua biến môi trường (`${{ env '...' }}` + `deck file render`) từ Secret Manager hoặc sử dụng Kong Vault reference (`{vault://...}`)."
+        knowledge: "Commit secret trực tiếp vào tệp cấu hình decK làm bí mật production tồn tại vĩnh viễn trong lịch sử Git cho bất kỳ ai có quyền đọc repository nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm bổ sung plugin mới vào declarative config của Kong chạy ở chế độ DB-less nhưng phiên gateway đang chạy không có plugin tương ứng; quá trình tải cấu hình bị từ chối và các API mới chưa xuất hiện."
+        resolve: "Cập nhật image/cấu hình runtime Kong (`KONG_PLUGINS` và gói mã nguồn custom plugin) và rollout các pod Kong mới trước khi áp dụng tệp declarative config chứa plugin mới, đồng thời kiểm chứng tệp cấu hình bằng `deck gateway validate` hoặc môi trường thử nghiệm dùng đúng image đích trong CI."
+        knowledge: "Ở chế độ DB-less, Kong kiểm tra toàn bộ schema declarative config dựa trên danh sách plugin đã được nạp lúc khởi động; chỉ cần một plugin trong tệp cấu hình không tồn tại trong runtime thì toàn bộ lần nạp `/config` sẽ bị từ chối và gateway giữ lại cấu hình cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội vận hành cố tạo Route mới bằng Admin API ghi cấu hình trong một gateway DB-less đang lấy cấu hình từ tệp khai báo; thao tác quản trị không có hiệu quả như cơ chế database-backed mà tài liệu triển khai cũ đang giả định."
+        resolve: "Ngừng dùng các API ghi từng thực thể (`/services`, `/routes`, `/plugins`) trên gateway DB-less; đưa thay đổi Route mới vào tệp khai báo tổng rồi đẩy toàn bộ cấu hình qua `POST /config` (hoặc chạy `deck gateway sync` phiên bản hỗ trợ đồng bộ qua `/config` lên DB-less)."
+        knowledge: "Trong chế độ DB-less, Kong không có cơ sở dữ liệu lưu cấu hình nên các endpoint CRUD từng đối tượng trên Admin API chuyển sang chỉ đọc (trả lỗi `405 Method Not Allowed`); trạng thái cấu hình chỉ có thể thay thế nguyên khối qua tệp khởi động hoặc endpoint `/config`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Hệ thống chạy Kong theo kiến trúc control plane và data plane; khi kết nối truyền cấu hình giữa hai phần bị gián đoạn, proxy tại data plane tiếp tục xử lý traffic nhưng thay đổi Route khẩn cấp không đến được các node."
+        resolve: "Khôi phục kết nối mạng tới cổng clustering (`8005`) giữa Data Plane và Control Plane (kiểm tra firewall, chứng chỉ `cluster_cert` còn hạn và DNS của Control Plane), giám sát trạng thái kết nối CP-DP qua endpoint `/clustering/data-planes` và metric cảnh báo mất đồng bộ trước khi thực hiện thay đổi Route khẩn cấp."
+        knowledge: "Trong kiến trúc Hybrid mode, Data Plane lưu bản sao cấu hình đã nhận trong bộ nhớ/LMDB cục bộ để tự phục vụ proxy ngay cả khi mất kết nối Control Plane, nhưng không thể nhận bất kỳ cập nhật cấu hình mới nào cho tới khi kênh clustering nối lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Trong đợt nâng cấp Kong, control plane và một số data plane dùng phiên bản plugin khác nhau; cấu hình mới được chấp nhận tại một nơi nhưng không đồng bộ hoặc hoạt động đúng trên tất cả data plane."
+        resolve: "Tuân thủ quy trình nâng cấp đồng bộ của Hybrid mode: nâng cấp Control Plane và toàn bộ Data Plane theo đúng ma trận tương thích (đồng bộ cùng phiên bản custom plugin và schema trên mọi node), chưa phát hành cấu hình plugin mới cho tới khi tất cả các Data Plane đã nâng cấp hoàn tất."
+        knowledge: "Control Plane kiểm tra schema trên phiên bản của chính mình rồi đẩy gói cấu hình xuống Data Plane; các Data Plane chạy phiên bản cũ hoặc thiếu plugin/trường schema mới sẽ từ chối gói cấu hình và tiếp tục chạy bản cũ gây phân mảnh hành vi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Tích hợp Kubernetes với Kong Ingress Controller"
+    cases:
+      - index: 0
+        situation: "Một backend được publish qua Kubernetes Ingress, nhưng Kong Ingress Controller không xử lý resource vì ingress class không khớp cấu hình controller; dịch vụ trong cluster hoạt động nhưng gateway ngoài cluster trả 404."
+        resolve: "Cập nhật `spec.ingressClassName` của tài nguyên `Ingress` khớp chính xác với tên `IngressClass` mà Kong Ingress Controller quản lý (mặc định `kong`), sau đó kiểm tra trường `ADDRESS` trên `kubectl get ingress` và log của controller để xác nhận Route đã được đồng bộ."
+        knowledge: "Kong Ingress Controller chỉ theo dõi và biên dịch các `Ingress` khớp với cấu hình `--ingress-class` của nó; sai tên class khiến controller bỏ qua tài nguyên đó và Kong trả `404` cho traffic từ ngoài cluster."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm khai báo Kubernetes Service trỏ tới pod backend và tạo Ingress qua Kong; sau khi đổi label của pod, Kubernetes Service không còn endpoint nhưng Ingress vẫn tồn tại, dẫn đến gateway không chuyển tiếp được request."
+        resolve: "Cập nhật `spec.selector` trên Kubernetes Service khớp với `metadata.labels` mới của Pod, xác nhận `kubectl get endpoints`/`endpointslices` đã hiển thị lại địa chỉ IP pod hợp lệ và kiểm tra Target trên Kong đã nhận trạng thái khỏe mạnh trở lại."
+        knowledge: "Kong Ingress Controller không định tuyến qua ClusterIP của kube-proxy mà đọc trực tiếp danh sách IP pod từ `Endpoints`/`EndpointSlices` của Kubernetes Service để điền vào Kong Upstream Targets; khi selector sai làm Endpoints rỗng, gateway không có Target nào để chuyển tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một Kubernetes Ingress tham chiếu KongPlugin qua annotation nhưng tên plugin hoặc namespace bị cấu hình sai; Route xuất hiện trên Kong nhưng quy tắc xác thực kỳ vọng chưa có hiệu lực."
+        resolve: "Sửa đúng tên trong annotation `konghq.com/plugins` trên Ingress/Service và đặt `KongPlugin` trong cùng namespace với tài nguyên tham chiếu (hoặc chuyển sang `KongClusterPlugin` nếu muốn dùng chung xuyên namespace), đồng thời theo dõi `kubectl describe ingress` (Events) và log KIC để phát hiện lỗi tham chiếu cấu hình."
+        knowledge: "Tài nguyên `KongPlugin` có phạm vi theo từng namespace (namespaced) còn `KongClusterPlugin` áp dụng toàn cluster; khai báo sai tên hoặc đặt khác namespace trong annotation khiến KIC không gắn được plugin xác thực lên Route."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Team bảo mật thay đổi Secret chứa credential của một KongConsumer trong Kubernetes; trong khoảng đồng bộ của controller, khóa cũ còn dùng được ở một số request và khóa mới vẫn bị từ chối ở request khác."
+        resolve: "Thực hiện luân chuyển Secret credential theo hai bước không gián đoạn: thêm Secret mới song song với Secret cũ trong mảng `credentials` của `KongConsumer`, chờ KIC xác nhận đã đồng bộ thành công xuống toàn bộ node gateway trước khi client dùng khóa mới, rồi mới gỡ bỏ Secret cũ."
+        knowledge: "Vòng lặp đồng bộ sự kiện Kubernetes của KIC (watch Secret -> dịch cấu hình -> đẩy xuống Kong proxy) có độ trễ nhất định; thay thế trực tiếp Secret duy nhất tạo ra trạng thái bất nhất tạm thời giữa các replica gateway và client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hai Ingress Kubernetes cùng khai báo host api.example.test và path /orders nhưng trỏ tới hai backend khác nhau; sau lần triển khai thứ hai, một số request đến phiên bản không mong muốn dù mỗi Ingress riêng đều hợp lệ về cú pháp."
+        resolve: "Loại bỏ việc khai báo trùng cặp `(host, path)` trên hai Ingress khác nhau: tách path/host riêng hoặc hợp nhất về một tài nguyên định tuyến duy nhất (hoặc dùng chính sách admission/CI linting kiểm tra xung đột Ingress trên toàn cluster trước khi apply)."
+        knowledge: "Kubernetes API Server cho phép nhiều Ingress độc lập khai báo cùng `host` và `path`, nhưng khi KIC biên dịch thành hai Kong Route có tiêu chí khớp y hệt nhau, thứ tự ưu tiên định tuyến trở nên bất định và dẫn nhầm traffic sang backend không mong muốn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm CI dùng decK để cập nhật Kong trong khi Kong Ingress Controller cũng liên tục reconcile tài nguyên Kubernetes lên cùng cluster; những Route được sửa thủ công bị đổi lại hoặc biến mất sau mỗi lần controller đồng bộ."
+        resolve: "Chọn một nguồn quản trị duy nhất: chuyển toàn bộ cấu hình gateway trong môi trường Kubernetes sang các CRD của KIC (hoặc nếu bắt buộc quản lý riêng một phần bằng decK, phân tách rõ qua Kong Workspace riêng hoặc cấu hình tag độc lập không chồng lấn với phạm vi reconcile của KIC)."
+        knowledge: "Kong Ingress Controller liên tục chạy vòng lặp đối chiếu giữ cấu hình trên Kong đồng bộ với trạng thái tài nguyên Kubernetes; mọi thay đổi qua decK hoặc Admin API nằm trong phạm vi KIC kiểm soát đều sẽ bị ghi đè hoặc xóa bỏ ở chu kỳ reconcile kế tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Kong Ingress Controller bị thu hẹp quyền xem Service và Secret trong một namespace sau thay đổi RBAC; các API đã có vẫn hoạt động nhưng những cập nhật credential và endpoint mới không được phản ánh trên gateway."
+        resolve: "Khôi phục quyền `get`, `list`, `watch` đối với `services`, `endpoints`/`endpointslices`, `secrets`, `ingresses` và các Kong CRD trong `Role`/`ClusterRole` cho ServiceAccount của KIC (hoặc giới hạn đúng phạm vi `--watch-namespace` được cấp quyền), và giám sát metric lỗi đồng bộ/RBAC của controller."
+        knowledge: "Kong Ingress Controller phụ thuộc vào quyền watch API Kubernetes để phát hiện thay đổi Endpoint pod và Secret credential; khi mất quyền RBAC ở một namespace, Kong giữ cấu hình cũ trong bộ nhớ nhưng ngừng cập nhật mọi thay đổi mới từ namespace đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Giám sát Prometheus, logging và chẩn đoán hiệu năng gateway"
+    cases:
+      - index: 0
+        situation: "Gateway đưa metrics ra Prometheus nhưng dashboard chỉ đếm tổng request; khi tỷ lệ 5xx tăng, đội trực vận hành không phân biệt được lỗi tạo tại Kong với phản hồi lỗi do backend trả về."
+        resolve: "Kích hoạt đầy đủ `status_code_metrics` và `latency_metrics` trong plugin `prometheus` của Kong, tách dashboard theo nhãn `source` của `kong_http_requests_total` (`source='service'` là lỗi từ backend, còn `source='exit'`/`kong` là lỗi do gateway sinh ra) và đối chiếu thêm `upstream_status` trong access log."
+        knowledge: "Plugin Prometheus của Kong cung cấp nhãn `source` giúp phân định rõ phản hồi lỗi do chính gateway tạo (như không có target khỏe mạnh, timeout, rate limit) với phản hồi lỗi chuyển tiếp nguyên bản từ dịch vụ backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một API có độ trễ p99 cao trong khi thời gian xử lý nghiệp vụ theo log ứng dụng vẫn thấp; dashboard thiếu số đo thời gian nhận request, chờ upstream và truyền phản hồi ở gateway để khoanh vùng điểm nghẽn."
+        resolve: "Theo dõi và vẽ biểu đồ phân rã 3 thành phần độ trễ trên Prometheus/log Kong: `kong_kong_latency_ms` (chi phí plugin và xử lý nội bộ Kong), `kong_upstream_latency_ms` (thời gian mạng + xử lý ở backend) và `kong_request_latency_ms` (tổng thời gian gồm cả đường truyền mạng chậm tới client), để xác định chính xác khâu phát sinh `p99`."
+        knowledge: "Log ứng dụng backend chỉ đo thời gian chạy bên trong dịch vụ, bỏ qua thời gian chạy plugin trên Kong, độ trễ mạng/hàng đợi kết nối giữa Kong và backend, cũng như thời gian truyền phản hồi chậm về phía client cuối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm mở nhãn metrics theo URL chứa mã đơn hàng riêng của từng request; số lượng chuỗi thời gian Prometheus tăng nhanh sau mỗi ngày dù lượng API thực tế chỉ có vài Route."
+        resolve: "Tắt ngay việc gắn URI thô chứa mã đơn hàng vào nhãn metric Prometheus; chỉ xuất metrics theo tập nhãn hữu hạn (`service`, `route`, `code`, `source`), còn URL đầy đủ cùng mã đơn hàng chỉ ghi ra hệ thống logging tập trung hoặc distributed tracing."
+        knowledge: "Mỗi giá trị tổ hợp nhãn mới trong Prometheus tạo ra một chuỗi thời gian (time series) mới trong bộ nhớ và TSDB; đưa các giá trị không giới hạn (high cardinality) như ID đơn hàng trong URL vào nhãn metric gây bùng nổ RAM và sập Prometheus."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một chuỗi request đi qua CDN, Kong và ba microservice không dùng cùng correlation ID; khi người dùng báo mất đơn hàng, đội vận hành không ghép được log gateway với log xử lý trong backend."
+        resolve: "Bật plugin `correlation-id` trên Kong (nhận tiếp header chuẩn từ CDN như `X-Request-Id` hoặc `traceparent` và tự sinh UUID nếu chưa có, kèm `echo_downstream: true`), đồng thời cấu hình ba microservice tiếp nhận và in đúng mã correlation ID này vào mọi dòng log và lời gọi kế tiếp."
+        knowledge: "Để truy vết giao dịch xuyên suốt CDN, gateway và nhiều microservice, mọi tầng phải bảo toàn và lan truyền cùng một mã định danh tương quan duy nhất trong HTTP header; thiếu liên kết này làm log ở từng tầng bị cô lập không thể đối chiếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trong đợt điều tra lỗi 401, gateway bật log toàn bộ request headers và ghi cả Authorization cùng API key vào hệ thống tập trung có nhiều người được xem; sau sự cố, nhóm phải đánh giá tác động của credential đã lưu."
+        resolve: "Tắt ngay việc ghi log toàn bộ header bản rõ, cấu hình bộ lọc/redaction xóa hoặc che giá trị `Authorization`, `apikey` và `Cookie` trước khi đẩy ra log tập trung, giới hạn quyền/xóa sạch các log cũ chứa bí mật và thực hiện luân chuyển khẩn cấp toàn bộ API key và token có nguy cơ đã lộ."
+        knowledge: "Log tập trung thường cho phép nhiều nhóm kỹ thuật truy cập phục vụ vận hành; lưu nguyên văn header xác thực (`Bearer` JWT, API key) vào log gây rò rỉ credential trực tiếp và kéo dài rủi ro chiếm quyền truy cập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Khách hàng nhận 504 từ Kong trong lúc backend đã xử lý thành công nghiệp vụ; hệ thống giám sát chỉ đếm phản hồi 5xx và không theo dõi trạng thái retry hoặc idempotency nên việc xử lý khiếu nại tạo thêm thao tác trùng."
+        resolve: "Gắn `Idempotency-Key` và `correlation ID` xuyên suốt từ client qua Kong tới backend để tra cứu chính xác trạng thái giao dịch khi xảy ra `504`, triển khai lưu vết kết quả theo `Idempotency-Key` ở backend giúp mọi thao tác retry (tự động hoặc hỗ trợ thủ công) không tạo giao dịch trùng lặp."
+        knowledge: "Mã `504 Gateway Timeout` chỉ nghĩa là Kong đã hết thời gian chờ phản hồi từ backend chứ không đảm bảo backend đã hủy bỏ giao dịch; thiếu khóa idempotency và log đối chiếu theo correlation ID khiến việc xử lý lại khiếu nại dễ gây trùng lặp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một cụm Kong nhận 10.000 request mỗi giây sau chiến dịch quảng cáo; CPU gateway tăng và số kết nối upstream đang mở chạm giới hạn trước khi backend đạt tải tối đa, nhưng biểu đồ hiện tại chỉ hiển thị CPU của backend."
+        resolve: "Bổ sung dashboard giám sát tài nguyên và thông lượng riêng của tầng Kong (`CPU/RAM` các pod Kong, `kong_nginx_connections_total`, `kong_kong_latency_ms`, kết nối Redis/plugin), sau đó scale ngang thêm replica Kong, tối ưu kích thước `upstream_keepalive_pool_size` và tinh gọn các plugin xử lý nặng trên đường dẫn nóng."
+        knowledge: "API Gateway xử lý 100% lưu lượng kết nối TLS, phân tích HTTP, chạy plugin và duy trì pool kết nối tới toàn bộ backend; chỉ theo dõi CPU của backend sẽ bỏ sót tình trạng bão hòa CPU hoặc cạn kết nối tại chính lớp gateway dưới tải cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []

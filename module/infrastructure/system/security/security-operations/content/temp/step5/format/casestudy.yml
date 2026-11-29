@@ -1,0 +1,462 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Kiểm kê tài sản, độ mới telemetry và gắn ngữ cảnh sở hữu"
+    cases:
+      - index: 0
+        situation: "Một tổ chức hợp nhất hai hệ thống CMDB sau sáp nhập nhưng hostname, cloud resource ID và owner không được chuẩn hóa; SOC không xác định được tài sản nào đang phát sinh cảnh báo."
+        resolve: "Xây dựng lược đồ định danh tài sản chuẩn hóa thống nhất (canonical asset schema) sử dụng khóa bất biến như cloud ARN/resource ID, UUID thiết bị hoặc FQDN chữ thường kèm định danh tenant/mạng; chạy quy trình đối soát hợp nhất hai CMDB kèm gán bắt buộc `owner_team`, `environment` và `criticality`, rồi đồng bộ bảng ánh xạ này vào tầng làm giàu (enrichment) của SIEM/SOAR để mọi cảnh báo đều gắn đúng chủ sở hữu."
+        knowledge: "Asset inventory là ngữ cảnh nền tảng của vận hành SOC: thiếu chuẩn hóa định danh sau sáp nhập khiến cảnh báo mất liên kết với chủ sở hữu và mức độ trọng yếu, kéo dài thời gian phân loại và dễ xử lý sai ưu tiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Máy chủ production mới được tạo tự động trong cloud nhưng chưa đăng ký vào asset inventory; hệ thống SIEM nhận log từ máy chủ mà không gắn được môi trường, chủ sở hữu hoặc mức độ quan trọng."
+        resolve: "Thiết lập cơ chế đồng bộ inventory tự động theo sự kiện trực tiếp từ cloud control plane và pipeline IaC, kết hợp chính sách ép buộc gắn nhãn (tag enforcement) chặn khởi tạo tài nguyên nếu thiếu tag `owner`, `env`, `service` và `criticality`; đồng thời cấu hình bảng tra cứu làm giàu của SIEM cập nhật liên tục để log từ máy chủ mới tự động mang đủ ngữ cảnh ngay từ lúc nạp."
+        knowledge: "Trong môi trường cloud co giãn tự động (autoscaling/IaC), inventory cập nhật thủ công luôn chậm hơn vòng đời máy chủ. Tự động hóa cập nhật theo sự kiện control plane bảo đảm SIEM luôn có ngữ cảnh chính xác cho mọi cảnh báo mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một endpoint EDR ngừng gửi telemetry sau khi agent bị gỡ trong đợt nâng cấp; dashboard vẫn hiển thị máy trạm ở trạng thái compliant vì không có kiểm tra độ mới của dữ liệu."
+        resolve: "Bổ sung chỉ số độ mới dữ liệu (telemetry freshness / heartbeat SLA) cho toàn bộ endpoint EDR: tự động chuyển trạng thái máy từ `compliant` sang `stale`/`offline` và phát cảnh báo cho đội IT/SOC nếu quá ngưỡng (ví dụ 24–72 giờ) không nhận telemetry mới; đồng thời bật cơ chế chống gỡ trái phép (tamper protection) trên agent và giám sát sự kiện dừng/gỡ dịch vụ bảo mật."
+        knowledge: "Đánh giá tuân thủ dựa vào kết quả kiểm tra cũ nhất gần đó mà bỏ qua kiểm tra độ tươi dữ liệu (staleness check) tạo ra vùng mù im lặng khi tác nhân bảo mật bị lỗi nâng cấp hoặc bị kẻ tấn công chủ động vô hiệu hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội SOC phát hiện nhiều địa chỉ IP public mới trong log firewall nhưng không thể xác định dịch vụ và nhóm chịu trách nhiệm do inventory không lưu quan hệ giữa IP, hostname và workload."
+        resolve: "Nâng cấp inventory thành mô hình đồ thị quan hệ tài sản nối từ `Public IP` → `Load Balancer/NAT` → `Hostname/DNS` → `Workload/Cluster` → `Owner Team`, thu thập tự động qua API của cloud, DNS và lớp biên; yêu cầu mọi thao tác cấp phát IP công khai mới phải đi qua quy trình đăng ký chủ sở hữu và đồng bộ tức thì vào hệ thống tra cứu của SOC."
+        knowledge: "Địa chỉ IP công khai trong hạ tầng cloud thường thay đổi động hoặc dùng chung cho nhiều dịch vụ qua reverse proxy/NAT. Lưu đầy đủ liên kết giữa tầng mạng, tầng tên miền và workload ứng dụng giúp SOC truy vết tức thì từ log biên về đúng nhóm phụ trách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một tài khoản dịch vụ cũ vẫn có quyền truy cập production sau khi ứng dụng bị decommission; quy trình kiểm kê tài sản chỉ theo dõi máy chủ mà không rà soát identity và credential liên quan."
+        resolve: "Mở rộng phạm vi kiểm kê tài sản bao gồm cả danh tính phi nhân sự (service accounts, IAM roles, API keys, chứng thư dịch vụ) gắn kết với ứng dụng chủ quản; bổ sung bước thu hồi 100% identity và credential liên quan vào quy trình ngừng vận hành ứng dụng (decommissioning checklist), kết hợp rà soát định kỳ tự động vô hiệu hóa các tài khoản dịch vụ không còn chủ sở hữu hoặc không phát sinh hoạt động."
+        knowledge: "Bề mặt tài sản cần quản trị trong SecOps không chỉ là máy chủ và mạng mà bao gồm cả danh tính và khóa xác thực. Tài khoản dịch vụ tồn dư sau khi tắt ứng dụng là điểm xâm nhập bền vững thường bị bỏ sót khỏi các đợt rà soát nhân sự thông thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thu thập log, chuẩn hóa thời gian, parser và bảo vệ pipeline SIEM"
+    cases:
+      - index: 0
+        situation: "Log từ firewall, hệ điều hành và cloud control plane dùng múi giờ khác nhau; khi điều tra một sự cố, thứ tự sự kiện bị sai lệch và timeline không thể đối chiếu chính xác."
+        resolve: "Triển khai đồng bộ thời gian NTP/chrony nghiêm ngặt trên toàn bộ máy chủ, thiết bị mạng và collector; chuẩn hóa tất cả nguồn log xuất dấu thời gian theo chuẩn ISO 8601 có múi giờ tường minh hoặc quy đổi thống nhất về UTC ngay tại tầng thu thập/ingest của SIEM, đồng thời tách rõ hai trường `event.created` (thời gian tại nguồn) và `event.ingested` (thời gian vào SIEM)."
+        knowledge: "Tái dựng dòng thời gian chính xác (timeline reconstruction) là cơ sở bắt buộc cho điều tra sự cố và luật correlation đa nguồn. Sai lệch múi giờ hoặc thiếu thông tin offset làm đảo lộn trật tự nguyên nhân–kết quả khi đối chiếu sự kiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một collector trung gian mất kết nối trong ba giờ; log được buffer tại một số nguồn nhưng nguồn khác loại bỏ sự kiện, khiến SIEM có khoảng trống không được cảnh báo."
+        resolve: "Cấu hình bộ đệm cục bộ bền vững trên đĩa (persistent disk-backed buffer) ở tầng agent/forwarder cho tất cả nguồn log trọng yếu để giữ dữ liệu khi collector mất kết nối, triển khai cụm collector dự phòng HA sau load balancer và thiết lập cảnh báo giám sát trạng thái collector (tắc hàng đợi, chỉ số rớt sự kiện, sụt giảm lưu lượng) nhằm cảnh báo ngay cho SOC khi phát sinh gián đoạn."
+        knowledge: "Độ tin cậy của SIEM phụ thuộc vào khả năng chống mất mát dữ liệu tại khâu thu thập. Thiếu persistent buffering hoặc thiếu giám sát rớt gói tin tại forwarder sẽ tạo ra khoảng trống telemetry ngay trong thời điểm hạ tầng gặp sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Pipeline log nhận cùng một sự kiện từ agent và syslog relay; thiếu cơ chế deduplication khiến số lần đăng nhập thất bại bị đếm gấp đôi và detection kích hoạt sai."
+        resolve: "Chuẩn hóa kiến trúc thu thập để mỗi loại log chỉ đi theo một tuyến thu thập chính thức duy nhất, đồng thời cài đặt cơ chế khử trùng lặp (deduplication) tại tầng ingest/ETL dựa trên mã định danh sự kiện duy nhất (hoặc hàm băm từ nguồn, dấu thời gian gốc và mã thông điệp) trước khi đưa dữ liệu vào bộ máy correlation của SIEM."
+        knowledge: "Log trùng lặp làm sai lệch hoàn toàn các quy tắc phát hiện đếm ngưỡng tần suất (threshold/aggregation detection), vừa gây tăng false positive cho SOC vừa làm lãng phí tài nguyên lưu trữ và hạn mức EPS của SIEM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nguồn log thay đổi schema sau khi nâng cấp agent; parser SIEM âm thầm bỏ trường username và source IP nên các rule phát hiện không còn đủ ngữ cảnh."
+        resolve: "Bổ sung bước kiểm thử hồi quy parser (parser regression test) trên log mẫu của phiên bản agent mới trước khi triển khai đại trà; trong pipeline SIEM, loại bỏ cơ chế âm thầm bỏ qua lỗi phân tích, thay bằng gắn cờ `parse_error`/chuyển vào dead-letter index kèm cảnh báo tự động khi tỷ lệ trường trọng yếu (`user.name`, `source.ip`) bị thiếu tăng bất thường."
+        knowledge: "Lỗi hỏng parser âm thầm (silent parser breakage) khiến tổng lượng log nạp vào SIEM vẫn bình thường nhưng toàn bộ các luật phát hiện phụ thuộc vào các trường đã chuẩn hóa bị vô hiệu hóa hoàn toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Log ứng dụng chứa access token và dữ liệu cá nhân; pipeline chuyển nguyên payload sang SIEM và nhân rộng phạm vi người có thể xem thông tin nhạy cảm."
+        resolve: "Ngăn chặn ngay tại nguồn bằng cách cấm ứng dụng ghi bí mật xác thực (`token`, `password`, `Authorization`) ra log, kết hợp bộ lọc che/ẩn hoặc băm (redaction/masking) tại tầng collector trước khi dữ liệu đi vào SIEM; áp dụng phân quyền RBAC chi tiết theo index và trường dữ liệu trên SIEM cho các trường PII thực sự cần thiết cho điều tra."
+        knowledge: "SIEM là kho dữ liệu tập trung được nhiều nhóm vận hành và bảo mật truy cập. Đẩy plaintext token hoặc PII thô vào SIEM biến hệ thống giám sát thành nguồn rò rỉ dữ liệu thứ cấp và vi phạm nguyên tắc bảo vệ bí mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội vận hành bật debug logging để điều tra lỗi production nhưng không đặt thời hạn tắt; lượng log tăng đột biến làm đầy storage và đẩy chi phí SIEM vượt ngân sách."
+        resolve: "Áp dụng chế độ debug log có thời hạn tự hoàn nguyên (time-boxed debug mode tự động tắt sau vài giờ), cấu hình định tuyến tại collector tách log debug ứng dụng sang kho lưu trữ tạm ngắn hạn thay vì đẩy vào tầng lưu trữ đắt tiền của SIEM, và bật cảnh báo đột biến lưu lượng log (ingestion spike alert) theo từng nguồn gửi."
+        knowledge: "Quản trị pipeline SIEM hiệu quả đòi hỏi phân tầng dữ liệu theo giá trị điều tra bảo mật. Đẩy tràn lan log gỡ lỗi ứng dụng làm cạn dung lượng lưu trữ, chậm truy vấn phân tích sự cố và tăng đột biến chi phí bản quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một nguồn log quan trọng ngừng gửi sự kiện nhưng không có cảnh báo ingestion lag hoặc heartbeat; SOC chỉ phát hiện thiếu dữ liệu khi điều tra sự cố đã xảy ra."
+        resolve: "Triển khai giám sát sức khỏe nguồn log (Log Source Health / Dead-Man's-Switch Monitoring) cho toàn bộ các nguồn cốt lõi (IdP, EDR, firewall, cloud audit, DB): theo dõi cả độ trễ nạp (ingestion lag) lẫn ngưỡng lưu lượng tối thiểu theo đường cơ sở của từng nguồn để phát cảnh báo ngay lập tức khi một nguồn ngừng gửi hoặc trễ bất thường."
+        knowledge: "Trong vận hành SOC, trạng thái 'không có cảnh báo' không đồng nghĩa hệ thống an toàn nếu đường ống thu thập log đã bị ngắt. Giám sát liên tục trạng thái hoạt động của từng nguồn telemetry là điều kiện bảo đảm độ phủ quan sát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "SIEM nhận log từ hàng nghìn endpoint nhưng một số thiết bị gửi sự kiện không có asset ID; analyst phải tra cứu thủ công và không thể ưu tiên theo criticality."
+        resolve: "Cấu hình agent tại endpoint đính kèm định danh thiết bị bất biến (UUID, cloud instance ID hoặc FQDN chuẩn hóa) trong mọi bản ghi log, kết hợp pipeline làm giàu ở tầng ingest SIEM tự động đối chiếu `host`/`ip` với CMDB để bổ sung `asset_id`, `owner` và `criticality` trước khi đánh giá luật phát hiện và xếp hàng cảnh báo."
+        knowledge: "Chuẩn hóa lược đồ sự kiện và làm giàu ngữ cảnh tài sản ngay lúc nạp dữ liệu (ingest-time enrichment) giúp hệ thống SOC phân biệt tức thì cùng một hành vi bất thường xảy ra trên máy thử nghiệm hay trên máy chủ lõi quan trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Detection engineering, tuning rule và kiểm soát false positive"
+    cases:
+      - index: 0
+        situation: "Một quy tắc detection phụ thuộc trường process command line nhưng chính sách thu thập endpoint không bật trường này trên máy chủ Linux; rule không bao giờ tạo cảnh báo."
+        resolve: "Xây dựng ma trận ánh xạ giữa từng detection rule với các trường telemetry bắt buộc theo từng hệ điều hành (Windows, Linux, macOS); bật chính sách thu thập đầy đủ trường command-line của tiến trình (`execve`/EDR telemetry) trên toàn bộ máy chủ Linux và chạy kiểm thử mô phỏng tấn công định kỳ xác nhận rule thực sự kích hoạt cảnh báo trên Linux."
+        knowledge: "Một detection rule chính xác về logic vẫn vô hiệu nếu thiếu trường dữ liệu đầu vào trên một nền tảng cụ thể. Detection Engineering phải gắn chặt kiểm soát cấu hình thu thập ở endpoint và kiểm thử đầu-cuối đa nền tảng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Rule phát hiện nhiều lần đăng nhập thất bại dùng ngưỡng cố định cho mọi hệ thống; máy chủ xác thực công khai tạo hàng nghìn cảnh báo hợp lệ trong khi tài khoản quản trị bị password spraying ở ngưỡng thấp hơn."
+        resolve: "Phân tách và tinh chỉnh luật phát hiện theo vai trò hệ thống và kỹ thuật tấn công: viết rule riêng cho Password Spraying (nhiều tài khoản khác nhau bị thử cùng ít mật khẩu từ một nguồn/ASN) với độ nhạy cao cho nhóm tài khoản đặc quyền, tách ngưỡng và bộ lọc cho cổng xác thực công khai lưu lượng lớn, và ưu tiên cảnh báo chuỗi thất bại kết thúc bằng một lần đăng nhập thành công."
+        knowledge: "Ngưỡng tĩnh dùng chung không phản ánh đúng đường cơ sở lưu lượng khác biệt giữa các hệ thống và dễ bị kỹ thuật password spraying 'low-and-slow' né tránh bằng cách giữ số lần thử trên mỗi tài khoản dưới ngưỡng khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một detection rule kết hợp nhiều sự kiện trong cửa sổ thời gian nhưng timestamp nguồn bị trễ; sự kiện đến sau cửa sổ khiến chuỗi hành vi tấn công không được ghép thành một alert."
+        resolve: "Cấu hình bộ máy correlation của SIEM đánh giá cửa sổ dựa trên `event.created` (thời điểm phát sinh tại nguồn) kết hợp độ trễ đệm (lookback/watermark window đủ rộng để bao phủ độ trễ nạp của các nguồn cloud/SaaS chậm nhất), đồng thời tối ưu và giám sát ingestion lag của từng nguồn log để thu hẹp độ trễ."
+        knowledge: "Các nguồn audit log cloud và SaaS thường có độ trễ phát hành vài phút đến vài chục phút. Nếu correlation chỉ tính theo thời gian nạp (`ingest time`) hoặc đặt cửa sổ quá hẹp, chuỗi sự kiện liên hoàn của kẻ tấn công sẽ bị tách rời và lọt khỏi cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Rule SIEM phát hiện đăng nhập từ quốc gia mới dựa trên GeoIP đơn lẻ; nhân viên đi công tác và người dùng VPN tạo nhiều false positive khiến analyst bỏ qua cảnh báo."
+        resolve: "Chuyển từ cảnh báo tín hiệu đơn sang tương quan đa tín hiệu (multi-signal risk detection): kết hợp GeoIP với trạng thái thiết bị được quản lý (managed device ID), dải IP VPN/corporate egress đã biết, kiểm tra tốc độ di chuyển bất khả thi có loại trừ VPN, trạng thái MFA và chuỗi hành vi bất thường sau đăng nhập (thêm MFA mới, cấp quyền mới, chuyển tiếp email) trước khi phát alert độ ưu tiên cao."
+        knowledge: "Phát hiện dựa trên một thuộc tính đơn lẻ như GeoIP có tỷ lệ nhiễu rất cao trong môi trường làm việc từ xa, dễ gây hiện tượng mỏi cảnh báo (alert fatigue). Kết hợp ngữ cảnh thiết bị, xác thực và hành vi hậu đăng nhập làm tăng mạnh độ chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một quy tắc phát hiện PowerShell bất thường được triển khai rộng nhưng không phân biệt script quản trị đã ký với lệnh mã hóa dữ liệu đáng ngờ; số cảnh báo tăng vượt khả năng xử lý."
+        resolve: "Tuning rule dựa trên ngữ cảnh thực thi đầy đủ thay vì chỉ tên công cụ: loại trừ có điều kiện hẹp các script quản trị đã ký bởi chứng thư nội bộ tin cậy chạy từ đường dẫn triển khai chuẩn và tiến trình cha hợp lệ (công cụ tự động hóa quản trị), đồng thời tăng trọng số cho các hành vi nguy hiểm như tham số mã hóa `-EncodedCommand`, tải mã từ Internet, tiến trình cha bất thường (ứng dụng văn phòng/web server gọi shell) hoặc chạy từ thư mục tạm."
+        knowledge: "Phát hiện kỹ thuật lạm dụng công cụ có sẵn của hệ thống (Living off the Land) đòi hỏi phân biệt ngữ cảnh cha–con của tiến trình, danh tính chạy và chữ ký mã để tách hoạt động quản trị hợp pháp khỏi hành vi xâm nhập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Detection engineering thay đổi logic correlation nhưng không chạy replay trên dữ liệu lịch sử; sau khi phát hành, rule bỏ sót một mẫu tấn công đã từng xuất hiện."
+        resolve: "Áp dụng quy trình Detection-as-Code (DaC) có kiểm thử tự động trong CI/CD: mọi thay đổi logic rule bắt buộc phải vượt qua bộ kiểm thử đơn vị (unit test với mẫu tấn công dương tính và mẫu nhiễu âm tính) và chạy hồi cứu (historical replay/backtesting) trên dữ liệu log lịch sử trước khi hợp nhất và phát hành, xác nhận rule vẫn phát hiện được các ca tấn công cũ đồng thời giảm nhiễu như kỳ vọng."
+        knowledge: "Luật phát hiện là một phần tử mã bảo mật cần quy trình kiểm thử hồi quy nghiêm ngặt tương tự phần mềm. Chỉnh sửa rule trực tiếp trên production mà không chạy backtesting rất dễ làm tụt độ phủ phát hiện một cách âm thầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một rule mới được đánh dấu enabled nhưng query tham chiếu sai index và không trả kết quả; không có test alert hoặc kiểm tra độ phủ để phát hiện rule không hoạt động."
+        resolve: "Triển khai kiểm tra tự động sau khi bật rule và kiểm chứng độ phủ liên tục: tích hợp bước kiểm tra tồn tại index/tên trường trong CI pipeline của Detection-as-Code, đồng thời thiết lập bài kiểm thử tổng hợp (synthetic detection validation / BAS) định kỳ tạo sự kiện mẫu trên môi trường kiểm soát để xác nhận chuỗi `Log -> Parser -> Index -> Rule -> Alert` hoạt động thông suốt."
+        knowledge: "Một rule ở trạng thái `enabled` nhưng truy vấn sai tên index hoặc tên trường (broken rule) tạo ra sự tự tin giả tạo cho SOC rằng mối đe dọa đã được kiểm soát trong khi thực tế không bao giờ phát sinh cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nhóm SOC điều chỉnh suppression để giảm alert lặp; điều kiện suppression quá rộng vô tình che cả cảnh báo từ tài khoản đặc quyền và tài sản trọng yếu."
+        resolve: "Thu hẹp khóa nhóm của quy tắc suppression theo ngữ cảnh chi tiết (`rule_id + host + user + process_hash`) với cửa sổ thời gian hợp lý, bắt buộc loại trừ nhóm tài khoản đặc quyền (Tier-0/admin) và tài sản `criticality: high` khỏi suppression rộng, đồng thời gắn thời hạn và lịch rà soát lại mọi quy tắc suppression/ngoại lệ đang bật."
+        knowledge: "Suppression chỉ dùng để gộp các cảnh báo lặp từ cùng một đối tượng và nguyên nhân trong khoảng thời gian ngắn. Khóa suppression quá rộng hoặc áp dụng lên tài sản trọng yếu sẽ vô tình che lấp một cuộc tấn công mới xảy ra song song."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Phân loại cảnh báo (Triage), đánh giá mức độ và điều tra ban đầu"
+    cases:
+      - index: 0
+        situation: "Một cảnh báo EDR về hành vi mã hóa hàng loạt file được gộp vào nhóm low severity vì hệ thống chỉ dựa vào độ phổ biến của hash mà không xét hành vi và mức nhạy cảm tài sản."
+        resolve: "Cập nhật chính sách chấm điểm độ nghiêm trọng trên EDR/SIEM theo hướng ưu tiên hành vi và mức nhạy cảm tài sản: mọi dấu hiệu hành vi đặc trưng của ransomware (đổi hàng loạt phần mở rộng/nội dung tệp, xóa bản sao lưu hệ thống, dừng dịch vụ sao lưu) phải tự động nâng lên `Critical/High` bất kể hash phổ biến hay mới xuất hiện, và nhân thêm trọng số nếu tác động lên máy chủ sản xuất."
+        knowledge: "Kẻ tấn công thường dùng tệp nhị phân mới chưa có danh tiếng hoặc lạm dụng công cụ hợp pháp khiến kiểm tra theo độ phổ biến hash mất tác dụng. Phân loại severity tin cậy phải đặt trọng tâm vào chuỗi hành vi thực thi và giá trị tài sản mục tiêu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "SIEM tạo hàng trăm alert cho cùng một chiến dịch phishing nhưng mỗi alert được xử lý như sự cố riêng; analyst không nhận ra quan hệ giữa người nhận, URL và hạ tầng gửi."
+        resolve: "Bật quy tắc gom nhóm cảnh báo thành sự cố (Alert Correlation / Incident Grouping) trong SIEM/SOAR dựa trên các thực thể liên kết chung (domain/IP gửi, tiêu đề chuẩn hóa, URL đích, hash tệp đính kèm) để tự động hợp nhất hàng trăm alert cùng chiến dịch vào một Incident duy nhất, giúp analyst xử lý tập trung danh sách người nhận, người đã tương tác và thực hiện containment đồng bộ trên toàn chiến dịch."
+        knowledge: "Xử lý từng cảnh báo đơn lẻ rời rạc làm lãng phí công sức triage lặp lại và che mất bức tranh toàn cảnh về phạm vi lây lan của một chiến dịch tấn công diện rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một cảnh báo đăng nhập bất thường được phân loại medium nhưng không có quy tắc escalation theo đặc quyền tài khoản, loại dữ liệu và dấu hiệu truy cập thành công."
+        resolve: "Thiết lập ma trận leo thang động (Dynamic Escalation Rules) trên SIEM/SOAR: tự động nâng cấp mức độ lên `High/Critical` và kích hoạt trực ca khẩn nếu cảnh báo đăng nhập bất thường xảy ra trên tài khoản đặc quyền, đăng nhập thành công (đặc biệt sau chuỗi thất bại hoặc kèm dấu hiệu vượt qua/làm mới MFA), truy cập hệ thống chứa dữ liệu nhạy cảm hoặc xuất phát từ hạ tầng ẩn danh đáng ngờ."
+        knowledge: "Cùng một kỹ thuật bất thường nhưng mức độ rủi ro thực tế thay đổi rất lớn tùy vào việc phiên đăng nhập có thành công hay không, đặc quyền của tài khoản đích và độ nhạy của dữ liệu mà tài khoản đó tiếp cận được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ca trực SOC nhận alert không có owner, runbook hoặc thông tin liên hệ đội hệ thống; thời gian xác định người chịu trách nhiệm kéo dài quá SLA."
+        resolve: "Áp đặt tiêu chuẩn sẵn sàng vận hành cho mọi rule phát hiện: mỗi cảnh báo sinh ra phải tự động được làm giàu từ CMDB với thông tin `asset_owner`, `service_name`, `oncall_channel` và đính kèm liên kết tới `runbook` xử lý tương ứng; duy trì danh bạ trực ca liên đội (cross-team on-call directory) để rút ngắn thời gian chuyển giao xuống dưới ngưỡng SLA."
+        knowledge: "Phần lớn độ trễ MTTR ở tầng Tier-1 đến từ việc analyst phải tự tìm xem máy chủ thuộc về ai và cần kiểm tra những gì. Đính kèm sẵn runbook và chủ sở hữu ngay trên alert giúp chuẩn hóa tốc độ và chất lượng phản ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Analyst đóng alert do không thấy hoạt động độc hại trong vài phút quan sát; dữ liệu endpoint và identity chưa được truy vấn nên quyết định đóng thiếu bằng chứng."
+        resolve: "Ban hành tiêu chuẩn đóng cảnh báo tối thiểu (Minimum Triage Evidence Checklist) trong SOP và yêu cầu nhập đủ bằng chứng trên ticket trước khi đóng: bắt buộc truy vấn chéo ít nhất 3 nguồn (nhật ký xác thực IdP/phiên, cây tiến trình & kết nối mạng từ EDR quanh mốc thời gian alert, và firewall/proxy egress logs); thực hiện kiểm tra ngẫu nhiên chất lượng đóng ticket (QA sampling) định kỳ."
+        knowledge: "Các chiến dịch tấn công hiện đại thường có giai đoạn trinh sát chậm hoặc trì hoãn thực thi payload để né ngưỡng quan sát tức thời. Đóng alert thiếu đối chiếu đa nguồn (endpoint + identity + network) là nguyên nhân hàng đầu dẫn tới bỏ sót xâm nhập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một vụ phishing bị nhiều người báo cáo nhưng quy trình triage không liên kết email, URL, attachment hash và sự kiện đăng nhập sau khi người dùng bấm liên kết."
+        resolve: "Chuẩn hóa Playbook Triage Phishing tự động hóa trên SOAR: trích xuất IoC (người gửi, kết quả SPF/DKIM/DMARC, URL đích cuối sau chuyển hướng, hash tệp đính kèm), tìm kiếm toàn bộ hộp thư nhận cùng mẫu email để thu hồi hàng loạt, đối chiếu proxy/DNS logs xác định người đã mở URL hoặc tải tệp, và truy vấn nhật ký IdP kiểm tra mọi phiên đăng nhập, đăng ký MFA mới hoặc rule chuyển tiếp email ngay sau thời điểm bấm link."
+        knowledge: "Rủi ro của phishing nằm ở chuỗi hành động hậu tương tác (đánh cắp phiên/mật khẩu, cấp quyền OAuth app hoặc thực thi tệp đính kèm). Triage toàn diện bắt buộc phải nối telemetry cổng email với web proxy, endpoint và nhật ký định danh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Alert về credential stuffing xuất hiện trên nhiều IP và nhiều tài khoản; analyst chỉ chặn từng IP nên chiến dịch tiếp tục qua proxy và tài khoản khác."
+        resolve: "Chuyển trọng tâm ứng phó từ chặn IP thủ công sang bảo vệ theo hành vi xác thực và mẫu yêu cầu: bật giới hạn tốc độ theo tài khoản và dấu vân tay client trên WAF/IdP, kích hoạt thử thách chống bot/adaptive MFA, kiểm tra ngay các tài khoản đã đăng nhập thành công trong chiến dịch để buộc đổi mật khẩu và thu hồi phiên, đồng thời chặn theo dấu vân tay yêu cầu (TLS/JA3/JA4, User-Agent dị thường) hoặc dải ASN proxy bất thường."
+        knowledge: "Credential stuffing hiện đại phân tán qua hàng nghìn proxy dân cư nên chặn từng IP riêng lẻ luôn bị vượt qua ngay lập tức. Biện pháp hiệu quả phải kết hợp kiểm soát chống tự động hóa ở điểm xác thực và xử lý kịp thời các tài khoản bị khớp mật khẩu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một máy chủ database gửi cảnh báo outbound bất thường vào ban đêm; SOC không có baseline theo vai trò workload nên không biết đây là backup định kỳ hay dấu hiệu exfiltration."
+        resolve: "Xây dựng đường cơ sở hành vi mạng (workload baseline) cho từng nhóm máy chủ trong CMDB (ví dụ DB server chỉ được phép kết nối outbound tới đích backup/replication đã phê duyệt trong khung giờ định sẵn); đối chiếu tức thì với đội DBA để ghi nhận lịch và đích backup hợp lệ vào sổ tri thức của SOC, đồng thời điều tra ngay tiến trình nguồn, tên miền/IP đích và tổng dung lượng truyền nếu nằm ngoài danh sách baseline."
+        knowledge: "Máy chủ cơ sở dữ liệu sản xuất có tập kết nối outbound rất hẹp và ổn định. Lưu giữ baseline theo vai trò workload giúp SOC phân biệt nhanh giữa tác vụ bảo trì định kỳ với dấu hiệu trích xuất dữ liệu trái phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Runbook ứng phó sự cố, Containment và Remediation"
+    cases:
+      - index: 0
+        situation: "Runbook ứng phó ransomware yêu cầu cô lập endpoint ngay nhưng không phân biệt máy trạm thông thường với máy chủ điều khiển sản xuất; thao tác tự động có thể làm gián đoạn dịch vụ trọng yếu."
+        resolve: "Phân cấp cơ chế Containment trong Runbook theo trường `criticality` và `asset_role` từ CMDB: cho phép SOAR tự động cô lập mạng tức thì đối với máy trạm hoặc workload ít trọng yếu, nhưng yêu cầu phê duyệt nhanh một chạm từ Incident Commander/System Owner (hoặc thực hiện cô lập chọn lọc theo tài khoản/cổng/tiến trình) đối với máy chủ điều khiển sản xuất cốt lõi (Tier-0/1) để cân bằng giữa ngăn lây lan và bảo toàn tính liên tục dịch vụ."
+        knowledge: "Hành động containment tự động không phân biệt độ trọng yếu của tài sản có thể biến một cảnh báo hoặc sự cố cục bộ thành sự cố gián đoạn toàn hệ thống sản xuất. Runbook trưởng thành luôn gắn mức tự động hóa với phân tầng rủi ro tài sản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong sự cố nghi ngờ tài khoản quản trị bị chiếm, đội trực thu hồi mọi phiên ngay lập tức nhưng không lưu token accessor, session metadata và bằng chứng cần thiết cho điều tra."
+        resolve: "Điều chỉnh trình tự trong Runbook ứng phó xâm phạm tài khoản: trước khi gọi lệnh thu hồi phiên, tự động thực thi bước chụp nhanh trạng thái phiên (active session ID, token accessor, IP nguồn, thiết bị, thời điểm cấp phát và nhật ký hành động gần nhất từ IdP/Vault/Cloud API) lưu vào kho bằng chứng bất biến, sau đó lập tức thu hồi toàn bộ phiên và xoay credential; tự động hóa chuỗi này qua SOAR để không làm chậm containment."
+        knowledge: "Thu hồi phiên hoặc xóa tài nguyên tức thời thường làm mất dữ liệu trạng thái tạm thời (volatile metadata), gây khó khăn cho việc xác định điểm xâm nhập và phạm vi tài nguyên mà kẻ tấn công đã chạm tới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một playbook tự động chặn địa chỉ IP theo threat intelligence; IP đó thuộc NAT của đối tác hợp lệ nên hành động containment gây gián đoạn kết nối nghiệp vụ."
+        resolve: "Tích hợp danh sách loại trừ an toàn (Critical Safe-List gồm IP NAT đối tác, CDN, dịch vụ hạ tầng lõi và gateway nội bộ) vào mọi playbook chặn tự động trên SOAR/firewall; chỉ cho phép tự động chặn đối với indicator đạt ngưỡng tin cậy cao, còn hiệu lực và không trùng safe-list (kèm thời hạn TTL tự gỡ), các trường hợp còn lại yêu cầu analyst kiểm chứng ngữ cảnh lưu lượng trước khi chặn."
+        knowledge: "Địa chỉ IP dùng chung (NAT đối tác, CDN, nhà mạng) thường xuất hiện trên threat intelligence feed do lưu lượng từ bên khác gây ra. Tự động chặn mà thiếu safe-list kiểm chứng dễ dẫn tới tự cắt đứt kết nối kinh doanh hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "EDR phát hiện tiến trình độc hại trên máy chủ nhưng hành động quarantine thất bại do agent mất kết nối; runbook không có bước xác minh trạng thái cô lập thay thế."
+        resolve: "Bổ sung bước xác minh kết quả containment (post-containment verification) và cơ chế cô lập dự phòng đa lớp vào runbook: nếu EDR không xác nhận cô lập thành công trong ngưỡng thời gian ngắn, tự động chuyển sang cô lập ở tầng mạng/hypervisor (áp security group/ACL chặn toàn bộ lưu lượng vào ra của IP/VM đó tại firewall hoặc cloud control plane), thu hồi credential/chứng thư của máy chủ và cảnh báo đội hạ tầng xử lý trực tiếp."
+        knowledge: "Kẻ tấn công thường tìm cách vô hiệu hóa hoặc ngắt kết nối EDR agent ngay khi phát hiện bị truy vết. Quy trình containment tin cậy luôn phải kiểm chứng trạng thái cô lập thực tế và có phương án dự phòng độc lập ở tầng mạng/hạ tầng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một cuộc điều tra phát hiện dữ liệu bị tải xuống từ object storage; đội phản ứng chỉ thu thập log ứng dụng mà không bảo toàn audit log cloud, IAM change và network flow."
+        resolve: "Cập nhật Runbook điều tra sự cố dữ liệu đám mây với danh mục bằng chứng bắt buộc theo từng lớp: thu thập và bảo toàn tức thì Cloud Control/Data Plane Audit Logs (`GetObject`, `ListBuckets`, đổi `BucketPolicy`), nhật ký IAM/`AssumeRole` xác định danh tính cấp phiên, và VPC Flow Logs/egress logs xác định địa chỉ nhận và lưu lượng xuất ra; sao lưu sang vùng bất biến ngay để tránh log bị xoay vòng ghi đè."
+        knowledge: "Khi kẻ tấn công sử dụng credential cloud bị lộ hoặc pre-signed URL, lưu lượng tải dữ liệu đi thẳng tới API lưu trữ cloud mà không đi qua ứng dụng. Chỉ đối chiếu đồng bộ cloud audit log, IAM log và network flow mới tái dựng đủ phạm vi rò rỉ dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Trong quá trình xử lý sự cố, nhiều nhóm cùng chỉnh firewall và thu hồi credential mà không có incident commander; thay đổi chồng chéo khiến phạm vi ảnh hưởng khó xác định."
+        resolve: "Thiết lập mô hình chỉ huy sự cố chuẩn (Incident Command System - ICS): chỉ định ngay một Incident Commander (IC) duy nhất làm đầu mối điều phối, duy trì phòng tác chiến và nhật ký hành động thời gian thực (action log); mọi thay đổi containment trên mạng, IAM hay máy chủ phải được IC điều phối, ghi nhận rõ người thực hiện và thời điểm để tránh xung đột thao tác hoặc xóa nhầm dấu vết điều tra."
+        knowledge: "Phản ứng sự cố đa đội thiếu cơ chế chỉ huy tập trung tạo ra hỗn loạn vận hành, làm chồng chéo thay đổi hạ tầng, khó xác định nguyên nhân gốc và dễ bỏ sót hoặc ghi đè bằng chứng số quan trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một sự cố được đánh dấu contained sau khi chặn IP ban đầu nhưng attacker vẫn duy trì persistence qua scheduled task và tài khoản dịch vụ khác."
+        resolve: "Phân tách chặt pha Containment ban đầu với pha Eradication toàn diện trước khi kết luận kiểm soát xong sự cố: runbook bắt buộc kiểm tra toàn bộ cơ chế bám trụ phổ biến (scheduled tasks/cron, dịch vụ hệ thống mới, startup script, khóa SSH, tài khoản dịch vụ/IAM key/OAuth app phát sinh mới) trên toàn bộ máy chủ cùng vùng tin cậy và tiếp tục giám sát chặt chẽ các kết nối C2 thay thế."
+        knowledge: "Kẻ tấn công hiếm khi giữ nguyên một điểm bám duy nhất sau khi xâm nhập. Chỉ chặn địa chỉ IP ban đầu mà chưa rà soát triệt để persistence trên máy chủ và hệ thống định danh sẽ để lại cửa sau cho đợt tấn công tiếp theo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nhóm ứng phó khôi phục máy chủ từ image sạch nhưng chưa xác minh điểm xâm nhập ban đầu và credential liên quan; hệ thống bị tái xâm nhập sau khi mở lại mạng."
+        resolve: "Áp dụng cổng kiểm tra trước khi phục hồi (Pre-Recovery Gate): chỉ cho phép đưa hệ thống dựng lại từ image sạch trở lại mạng sau khi đã (1) tìm ra và vá dứt điểm điểm xâm nhập gốc, (2) xoay mới toàn bộ mật khẩu, API token, khóa ký và chứng thư từng tồn tại hoặc truy cập được từ máy chủ cũ, và (3) bật cấu hình giám sát nâng cao trên máy chủ mới khôi phục."
+        knowledge: "Dựng lại hệ điều hành sạch không loại bỏ được lỗ hổng ứng dụng cũ hoặc bộ credential đã bị đánh cắp trước đó. Nếu không vá nguyên nhân gốc và xoay khóa toàn diện, kẻ tấn công sẽ lập tức tái xâm nhập ngay khi dịch vụ mở lại kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Threat Hunting và sử dụng Threat Intelligence"
+    cases:
+      - index: 0
+        situation: "Threat hunting phát hiện nhiều lần sử dụng công cụ quản trị từ xa ngoài khung giờ; nhóm chưa có giả thuyết cụ thể và truy vấn chỉ tìm tên tiến trình nên bỏ sót biến thể đổi tên."
+        resolve: "Chuẩn hóa chiến dịch Threat Hunting theo giả thuyết rõ ràng gắn với kỹ thuật MITRE ATT&CK (Remote Access Tools & Masquerading): thay vì tìm theo tên tệp tiến trình dễ bị đổi tên, thực hiện truy vấn theo các thuộc tính bền vững hơn như hash tệp gốc, chữ ký số nhà phát hành, tên gốc PE/metadata (`OriginalFileName`), đường dẫn chạy bất thường ngoài thư mục chuẩn và kết nối mạng tới hạ tầng điều khiển công cụ từ xa, đối chiếu với danh mục công cụ IT được phép."
+        knowledge: "Đổi tên tệp thực thi là kỹ thuật né tránh cơ bản nhất của kẻ tấn công. Săn tìm mối đe dọa hiệu quả phải chuyển lên các dấu hiệu ở tầng cao hơn của Pyramid of Pain (hash, chữ ký, hành vi mạng và TTP) thay vì dựa vào tên tiến trình tĩnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Analyst săn tìm hành vi lateral movement qua remote service nhưng log xác thực liên máy không được lưu đủ lâu; dữ liệu lịch sử không còn để kiểm tra chuỗi di chuyển."
+        resolve: "Điều chỉnh chính sách lưu giữ log (Log Retention Policy) dựa trên thời gian ẩn náu trung bình của kẻ tấn công: bảo đảm lưu trữ trực tuyến tối thiểu 90–180 ngày (và lưu kho lạnh dài hơn) đối với các nguồn telemetry điều tra cốt lõi như log xác thực liên máy (Kerberos/NTLM/SSH/IAM), tạo tiến trình và kết nối mạng nội bộ; tối ưu chi phí bằng cách lọc bỏ dữ liệu nhiễu thay vì cắt giảm thời gian lưu log xác thực."
+        knowledge: "Threat Hunting thường truy vết các hành vi xâm nhập đã diễn ra từ nhiều tuần trước khi có cảnh báo rõ ràng. Thời gian lưu log quá ngắn làm gãy chuỗi truy vết di chuyển ngang (lateral movement) và khiến không xác định được bệnh nhân số 0 (patient zero)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một chiến dịch exfiltration dùng DNS query có entropy cao; nhóm threat hunting chỉ tìm lưu lượng outbound lớn nên không phát hiện kênh truyền dữ liệu nhỏ nhưng kéo dài."
+        resolve: "Bổ sung giả thuyết săn tìm các kênh rò rỉ dữ liệu băng thông thấp kéo dài (low-and-slow exfiltration): phân tích nhật ký DNS tìm tên miền phụ có độ dài lớn bất thường, chỉ số entropy ký tự cao (Shannon entropy), tỷ lệ truy vấn bản ghi `TXT`/`NULL`/`CNAME` dị thường hoặc tần suất truy vấn đều đặn (beaconing) tới tên miền mới/hiếm gặp trong tổ chức, đồng thời tổng hợp lưu lượng tích lũy theo nhiều ngày thay vì chỉ lọc đỉnh băng thông."
+        knowledge: "Để tránh các ngưỡng cảnh báo dung lượng lớn, kẻ tấn công chia nhỏ dữ liệu mã hóa thành các gói tin nhỏ gửi chậm qua giao thức hợp lệ như DNS. Phát hiện dạng này đòi hỏi phân tích thống kê cấu trúc chuỗi truy vấn và tần suất kéo dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Threat intelligence feed cung cấp nhiều IP và domain hết hạn hoặc dùng chung CDN; SOC tự động chặn toàn bộ indicator mà không kiểm tra độ tin cậy, thời gian hiệu lực và ngữ cảnh."
+        resolve: "Thiết lập quy trình quản trị và chấm điểm Threat Intelligence (IoC lifecycle & curation): gán mức độ tin cậy, ngữ cảnh mối đe dọa và thời gian hết hạn (TTL/aging) cho từng indicator; loại trừ bắt buộc các IP/domain thuộc CDN lớn, nhà cung cấp cloud công cộng hoặc safe-list nội bộ khỏi danh sách chặn tự động ở tường lửa, chỉ dùng các IoC có độ tin cậy thấp để làm giàu cảnh báo hoặc tìm kiếm tương quan nhiều yếu tố."
+        knowledge: "Indicator tầng mạng như IP và domain thay đổi rất nhanh và thường được chia sẻ qua hạ tầng CDN/cloud. Chặn tự động mù quáng từ các feed chưa lọc dễ gây mất kết nối tới dịch vụ hợp pháp nhiều hơn là ngăn được kẻ tấn công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm hunting tìm dấu hiệu persistence trên endpoint nhưng không có inventory phần mềm và baseline startup service; các thay đổi hợp lệ bị nhầm là bất thường và ngược lại."
+        resolve: "Xây dựng cơ sở dữ liệu chuẩn (Approved Software Inventory & Golden Startup Baseline) cho từng nhóm máy trạm và máy chủ (gồm các dịch vụ khởi động, scheduled task, kernel module và phần mềm ký duyệt hợp lệ); trong các đợt hunting, áp dụng kỹ thuật phân tích tần suất hiếm gặp (stacking / Least Frequency of Occurrence) kết hợp đối chiếu loại trừ với baseline sạch để phát hiện nhanh cơ chế persistence lạ."
+        knowledge: "Hiệu quả của Threat Hunting phụ thuộc vào khả năng phân biệt 'những gì bình thường trong hạ tầng của mình'. Thiếu baseline dịch vụ khởi động và danh mục phần mềm được phép khiến quá trình săn tìm ngập trong cảnh báo nhiễu từ công cụ IT hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Quản lý lỗ hổng (Vulnerability Management) và ngoại lệ rủi ro"
+    cases:
+      - index: 0
+        situation: "Vulnerability scanner phát hiện lỗ hổng nghiêm trọng trên máy chủ public nhưng ticket được xếp hàng theo CVSS đơn thuần; không xét exploit đang bị khai thác và mức độ quan trọng của tài sản."
+        resolve: "Chuyển quy trình xếp lịch vá lỗi sang mô hình Risk-Based Vulnerability Management (RBVM): kết hợp điểm CVSS với bằng chứng khai thác thực tế (danh sách CISA KEV, điểm xác suất khai thác EPSS, mã exploit công khai), độ phơi bày mạng thực tế (Internet-facing vs. internal), trạng thái lớp bảo vệ bù đắp (WAF/ACL) và mức độ quan trọng của tài sản từ CMDB để rút ngắn SLA xử lý cho các lỗ hổng có khả năng bị khai thác cao trên bề mặt công khai."
+        knowledge: "Điểm CVSS chỉ đo lường tác động kỹ thuật lý thuyết mà không phản ánh liệu lỗ hổng đó có đang bị khai thác ngoài thực tế hay nằm trên hệ thống trọng yếu của doanh nghiệp hay không. Ưu tiên theo rủi ro ngữ cảnh giúp tối ưu nguồn lực vá lỗi hạn chế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một bản vá được đánh dấu hoàn tất sau khi cập nhật image chuẩn nhưng instance đang chạy và máy chủ ngoại lệ vẫn dùng phiên bản dễ bị tấn công."
+        resolve: "Quy định tiêu chuẩn hoàn tất khắc phục lỗ hổng (Definition of Done) dựa trên kết quả xác minh lại từ scanner/agent trên tất cả các instance đang chạy thực tế chứ không chỉ ở kho image; triển khai quy trình làm mới hạ tầng cuốn chiếu (immutable instance/pod refresh) để thay thế toàn bộ workload đang chạy bằng image đã vá, và tách luồng theo dõi riêng cho các máy chủ ngoại lệ."
+        knowledge: "Vá image gốc chỉ áp dụng cho các máy chủ khởi tạo mới sau đó; các máy chủ hoặc container chạy lâu dài (long-lived runtime) vẫn mang mã lỗi cũ trong bộ nhớ và hệ thống tệp cho tới khi được khởi tạo lại hoặc vá trực tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Quét lỗ hổng xác thực cần tài khoản đặc quyền nhưng credential scan hết hạn; báo cáo vẫn được xem là đầy đủ dù nhiều máy chủ không được kiểm tra cấu hình bên trong."
+        resolve: "Đưa chỉ số tỷ lệ xác thực quét thành công (`authenticated scan coverage`) thành chỉ tiêu chất lượng bắt buộc trên báo cáo lỗ hổng; cấu hình cảnh báo tức thì khi scanner đăng nhập thất bại trên bất kỳ máy chủ nào, kết nối scanner với kho quản lý đặc quyền (Vault/PAM) để cấp credential quét động ngắn hạn và phân tách rõ phạm vi thiếu xác thực trên báo cáo để không tạo cảm giác an toàn giả."
+        knowledge: "Quét mạng không xác thực chỉ nhìn thấy bề mặt cổng mở bên ngoài và bỏ sót phần lớn lỗ hổng thư viện phần mềm, cấu hình sai hệ điều hành và thiếu bản vá nội bộ. Báo cáo thiếu giám sát tỷ lệ xác thực sẽ đánh giá thấp nghiêm trọng rủi ro thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội quản lý lỗ hổng nhận hàng nghìn finding trùng từ nhiều scanner; không có quy trình deduplicate theo tài sản, package và CVE nên remediation bị phân tán."
+        resolve: "Sử dụng công cụ tổng hợp lỗ hổng tập trung thực hiện khử trùng lặp chuẩn hóa theo khóa `(normalized_asset_id, affected_package, cve_id)` và gom nhóm nhiều CVE được vá bởi cùng một bản nâng cấp package thành một ticket hành động duy nhất cho đội sở hữu; đồng bộ hai chiều trạng thái khắc phục giữa hệ thống ticket và các scanner nguồn."
+        knowledge: "Chạy nhiều lớp công cụ quét (network scanner, host agent, container image scanner, SCA) trên cùng tài sản sẽ tạo ra hàng loạt bản ghi trùng cho cùng một lỗi. Gom nhóm theo bản vá hành động (remediation-centric grouping) giảm nhiễu và đẩy nhanh tốc độ khắc phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một lỗ hổng bị đánh giá false positive dựa trên phiên bản package hiển thị; backport của nhà cung cấp chưa được xem xét và ticket bị đóng sai."
+        resolve: "Thiết lập quy trình kiểm chứng backport trước khi cho phép đánh dấu `false positive`: đối chiếu mã gói đầy đủ (kèm release suffix/commit bản vá) với bảng Security Advisory / OVAL feed chính thức của nhà phát hành hệ điều hành (Red Hat, Ubuntu, Debian, Alpine...), dùng scanner hỗ trợ đọc distro advisory và yêu cầu đính kèm liên kết bằng chứng advisory cụ thể vào ticket trước khi đóng."
+        knowledge: "Các hệ điều hành Linux doanh nghiệp thường giữ nguyên số hiệu phiên bản phần mềm gốc để bảo đảm tính tương thích nhưng vá ngược (backport) mã sửa lỗi bảo mật vào gói kèm hậu tố riêng. Nếu chỉ so sánh chuỗi phiên bản upstream thô sẽ dẫn đến đóng nhầm lỗ hổng thật hoặc báo nhầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm vận hành cần áp dụng biện pháp giảm thiểu tạm thời cho hệ thống không thể vá ngay; exception không có owner, thời hạn, compensating control hoặc lịch đánh giá lại."
+        resolve: "Chuẩn hóa quy trình cấp Ngoại lệ Lỗ hổng (Vulnerability Exception Workflow): mọi yêu cầu hoãn vá bắt buộc có phê duyệt từ chủ sở hữu tài sản và bộ phận bảo mật, khai báo chi tiết biện pháp kiểm soát bù đắp đang áp dụng (virtual patch trên WAF, chặn cổng/IP nguồn, tắt mô-đun lỗi, bật giám sát khai thác), gắn ngày hết hạn bắt buộc (30–90 ngày) và tự động mở lại ticket kiểm tra khi đến hạn."
+        knowledge: "Không phải lúc nào cũng có thể vá ngay hệ thống sản xuất quan trọng, nhưng một ngoại lệ thiếu thời hạn và thiếu kiểm soát bù đắp biến rủi ro tạm thời thành điểm yếu thường trực không được theo dõi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Đo lường hiệu quả SOC, chuẩn hóa ca trực và diễn tập vận hành"
+    cases:
+      - index: 0
+        situation: "Dashboard SOC báo MTTR giảm nhưng thời gian được tính từ lúc analyst nhận ticket đến lúc đóng, không tính thời gian phát hiện, xác minh và khôi phục dịch vụ."
+        resolve: "Chia tách rõ và đo lường trọn vẹn từng mốc thời gian trong chuỗi sự cố: MTTD (từ lúc hành vi xảy ra đến khi có alert), MTTT/MTTA (từ alert đến khi nhận và phân loại xong), MTTC (đến khi hoàn tất cô lập ngăn lây lan) và MTTR đầy đủ (đến khi hệ thống khôi phục an toàn hoàn toàn); báo cáo thêm các giá trị phân vị (P50/P90) thay vì chỉ trung bình cộng."
+        knowledge: "Chỉ số MTTR bị cắt ngắn phạm vi đo (chỉ tính thời gian thao tác trên ticket) che giấu độ trễ thật ở khâu phát hiện chậm (dwell time) và khôi phục kéo dài, làm đánh giá sai năng lực ứng phó thực tế của SOC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trung tâm SOC đo số lượng alert đã đóng mỗi ca; analyst ưu tiên đóng nhanh cảnh báo đơn giản trong khi incident nghiêm trọng chờ escalation quá lâu."
+        resolve: "Loại bỏ KPI đánh giá theo số lượng alert đóng thuần túy; thay bằng hệ thống chỉ số gắn với chất lượng và SLA rủi ro: tỷ lệ tuân thủ thời gian phản hồi/chuyển cấp cho cảnh báo `Critical/High`, độ chính xác phân loại (QA ticket audit & tỷ lệ tái mở ticket), thời gian cô lập sự cố thật (MTTC) và tỷ lệ cảnh báo nhiễu được tự động hóa/tuning giảm tải qua thời gian."
+        knowledge: "Đặt KPI theo số lượng ticket đóng thúc đẩy tâm lý chạy theo số lượng (chọn việc dễ, đóng vội thiếu điều tra) và làm chậm trễ xử lý các sự cố phức tạp nhưng có mức độ rủi ro cao nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Quy trình phân loại severity khác nhau giữa các ca trực; cùng một dấu hiệu xâm nhập tài khoản đặc quyền được ghi nhận là high ở ca này và medium ở ca khác."
+        resolve: "Ban hành ma trận tiêu chí Severity định lượng chuẩn hóa (dựa trên kỹ thuật tấn công, cấp đặc quyền tài khoản, mức độ trọng yếu của tài sản trong CMDB và bằng chứng thực thi thành công), cấu hình quy tắc tự động gán/gợi ý severity ngay trong SIEM/SOAR và tổ chức buổi rà soát hiệu chuẩn định kỳ (calibration review) đối chiếu mẫu ticket giữa các ca trực."
+        knowledge: "Phân loại mức độ nghiêm trọng theo cảm tính cá nhân dẫn đến sự bất nhất trong kích hoạt SLA và quy trình escalation giữa các ca trực. Tiêu chuẩn hóa định lượng kết hợp tự động làm giàu ngữ cảnh giúp loại bỏ độ lệch chủ quan."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm SOC thuê ngoài nhận log và xử lý alert nhưng hợp đồng không quy định thời gian escalation, quyền truy cập bằng chứng và trách nhiệm thông báo sự cố nghiêm trọng."
+        resolve: "Cập nhật hợp đồng và tài liệu vận hành với MSSP bằng ma trận RACI và SLA rõ ràng: quy định ngưỡng thời gian escalation tối đa theo từng mức severity (ví dụ <= 15 phút cho Critical), quy tắc phân quyền truy cập bằng chứng trên SIEM/EDR, phạm vi hành động containment nào MSSP được phép làm ngay so với hành động cần phê duyệt nội bộ, quy trình thông báo khẩn và diễn tập phối hợp định kỳ hai bên."
+        knowledge: "Thuê ngoài vận hành SOC chỉ chuyển giao công việc giám sát kỹ thuật, không chuyển giao trách nhiệm rủi ro cuối cùng của doanh nghiệp. Thiếu SLA, RACI và ranh giới quyền hạn rõ ràng khiến phản ứng sự cố nghiêm trọng bị ách tắc ngay ở bước chuyển giao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Playbook incident response được cập nhật sau sự cố nhưng bản runbook trong hệ thống trực ca vẫn là phiên bản cũ; analyst thực hiện bước đã lỗi thời trong lần cảnh báo tiếp theo."
+        resolve: "Quản trị Runbook-as-Code từ một nguồn duy nhất (Single Source of Truth trên kho phiên bản Git/nền tảng SOAR) tự động đồng bộ và nhúng liên kết trực tiếp vào từng alert; xóa bỏ các bản sao PDF/tài liệu rời cục bộ, hiển thị rõ số phiên bản và ngày cập nhật trên giao diện trực ca, kèm thông báo bắt buộc đọc xác nhận cho các ca trực mỗi khi playbook thay đổi."
+        knowledge: "Tồn tại nhiều phiên bản runbook phân tán khiến analyst thực thi hướng dẫn lỗi thời (như gọi sai người phụ trách hoặc dùng thao tác containment cũ) trong tình huống khẩn cấp đòi hỏi phản ứng tức thì."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một cuộc diễn tập tabletop thành công vì các bên thảo luận đúng quy trình, nhưng không có kiểm thử thực tế việc cô lập endpoint, thu hồi token và khôi phục backup."
+        resolve: "Kết hợp diễn tập lý thuyết (tabletop) với diễn tập kỹ thuật thực chiến định kỳ (Live-Fire / GameDay exercises) trong phạm vi kiểm soát: kiểm thử thực tế thao tác cô lập endpoint trên EDR/firewall, xác minh việc thu hồi token/session có cắt đứt phiên đang mở hay không, và tiến hành khôi phục thực tế bản backup để đo lường RTO/RPO cùng tính toàn vẹn dữ liệu."
+        knowledge: "Diễn tập tabletop chỉ kiểm tra sự phối hợp giao tiếp và giả định trên giấy; các điểm nghẽn kỹ thuật thực tế (lệnh cô lập lỗi, token vẫn sống trong cache, backup hỏng) chỉ được phát hiện khi thực hành vận hành thực sự."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Khả năng chịu tải SIEM, bảo toàn bằng chứng và cải tiến liên tục SecOps"
+    cases:
+      - index: 0
+        situation: "SIEM bị quá tải trong một đợt tấn công volumetric; pipeline ưu tiên log ứng dụng ít quan trọng và làm rơi sự kiện từ IAM cùng firewall vốn cần cho điều tra."
+        resolve: "Triển khai cơ chế phân tầng ưu tiên và giảm tải có chọn lọc (Priority Queuing & Selective Load Shedding) tại tầng thu thập SIEM: dành luồng nạp và hàng đợi ưu tiên cao nhất cho các nguồn telemetry bảo mật cốt lõi (IAM/IdP, Cloud Audit, Firewall, EDR), đồng thời cấu hình tự động cắt giảm mẫu (sampling) hoặc chuyển sang kho lưu trữ lạnh đối với log ứng dụng/debug/access khối lượng lớn khi xảy ra quá tải."
+        knowledge: "Các cuộc tấn công volumetric (như DDoS) thường được dùng làm màn khói hoặc gây bão log làm nghẽn pipeline SIEM. Nếu mọi nguồn log dùng chung một hàng đợi FIFO bình đẳng, log nhiễu sẽ đẩy mất các sự kiện IAM và firewall trọng yếu cho điều tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Credential của tài khoản tích hợp SIEM bị lộ; đội vận hành đổi mật khẩu nhưng chưa rà soát truy vấn đã chạy, export dữ liệu và quyền truy cập của token cũ."
+        resolve: "Xử lý lộ tài khoản SIEM như sự cố xâm phạm dữ liệu tập trung: thu hồi toàn bộ API token/session cũ gắn với tài khoản đó (không chỉ đổi mật khẩu), kiểm toán ngay nhật ký hoạt động nội bộ của chính SIEM để rà soát mọi truy vấn tìm kiếm, dữ liệu đã export, thay đổi cấu hình rule/alert hoặc xóa log trong thời gian phơi nhiễm, đồng thời siết chặt lại quyền tài khoản tích hợp theo phạm vi tối thiểu."
+        knowledge: "SIEM lưu trữ thông tin về kiến trúc mạng, tài khoản người dùng, lịch sử sự cố và đôi khi cả dữ liệu nhạy cảm của toàn doanh nghiệp. Đổi mật khẩu mà không rà soát lịch sử truy vấn và xuất dữ liệu từ tài khoản bị lộ sẽ bỏ sót nguy cơ đánh cắp thông tin trinh sát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một incident cần chia sẻ bằng chứng với pháp chế và nhà cung cấp; log chứa dữ liệu cá nhân và bí mật xác thực nhưng chưa có quy trình redaction, chain of custody và kiểm soát bản sao."
+        resolve: "Thiết lập quy trình quản lý và bàn giao bằng chứng chuẩn: (1) niêm phong bản bằng chứng gốc bất biến kèm mã băm SHA-256 và nhật ký Chain of Custody (ghi rõ người thu thập, thời gian, phương pháp, lịch sử bàn giao); (2) khi chia sẻ cho bên ngoài hoặc pháp chế cần lọc, tạo bản sao dẫn xuất đã che ẩn triệt để PII không liên quan và bí mật xác thực (redaction), truyền qua kênh mã hóa có kiểm soát quyền truy cập và thời hạn thu hồi."
+        knowledge: "Bằng chứng điều tra cần đồng thời bảo đảm tính toàn vẹn pháp lý (Chain of Custody) cho bản gốc và nguyên tắc tối thiểu hóa dữ liệu (redaction) cho các bản sao chia sẻ ra ngoài để tránh làm phát sinh vụ rò rỉ dữ liệu mới từ chính hồ sơ điều tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Sau khi đóng một incident, nhóm không thực hiện post-incident review hoặc cập nhật detection, runbook và asset owner; cùng kỹ thuật tấn công tái diễn ở hệ thống khác."
+        resolve: "Bắt buộc thực hiện Post-Incident Review (PIR) không đổ lỗi cho mọi sự cố từ mức Medium trở lên trước khi đóng hoàn toàn: xác định nguyên nhân gốc, điểm mù giám sát và nút thắt phản ứng, rồi giao các hành động cải tiến có hạn chót rõ ràng gồm cập nhật/viết mới detection rule cho kỹ thuật vừa gặp, hiệu chỉnh runbook, cập nhật owner CMDB và rà soát vá ngang toàn bộ các hệ thống tương đồng."
+        knowledge: "Vòng lặp cải tiến liên tục (SecOps feedback loop) biến bài học từ mỗi sự cố thành khả năng phòng ngừa và phát hiện tự động trên toàn hệ thống, ngăn chặn kẻ tấn công tái sử dụng cùng một kỹ thuật ở các phân hệ khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dịch vụ cloud thay đổi audit event schema và quyền mặc định; SIEM ingestion tiếp tục hoạt động nhưng các sự kiện thay đổi IAM policy không còn được parse vào detection."
+        resolve: "Giám sát tính toàn vẹn ngữ nghĩa của từng loại sự kiện bảo mật thay vì chỉ theo dõi tổng lưu lượng log: theo dõi thông báo thay đổi từ nhà cung cấp cloud, thiết lập cảnh báo sụt giảm bất thường theo từng loại sự kiện cụ thể (như số lượng sự kiện thay đổi IAM policy về 0 bất thường), và chạy kiểm thử định kỳ (canary test) tạo sự kiện thay đổi IAM giả lập trong môi trường kiểm soát để xác nhận parser và rule SIEM vẫn khớp chính xác."
+        knowledge: "Thay đổi cấu trúc sự kiện từ nhà cung cấp dịch vụ ngoài (upstream schema drift) dễ làm đứt gãy ngầm các detection rule quan trọng nhất trong khi chỉ số sức khỏe tổng thể của pipeline vẫn báo bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một tổ chức có SOC ở nhiều múi giờ; incident handover thiếu timeline, hành động đã thực hiện, giả thuyết còn mở và người liên hệ nên ca tiếp theo lặp lại điều tra."
+        resolve: "Áp dụng mẫu bàn giao ca trực chuẩn hóa (Structured Shift Handover) tích hợp ngay trong công cụ quản lý sự cố: mọi incident đang mở phải cập nhật đầy đủ dòng thời gian đã xác minh, các truy vấn/hành động containment đã thực thi, giả thuyết còn mở kèm bằng chứng cần kiểm tra tiếp và đầu mối liên hệ hệ thống đang phối hợp, kết hợp họp đồng bộ ngắn khi giao ca."
+        knowledge: "Vận hành SOC đa múi giờ (Follow-the-Sun) phụ thuộc vào chất lượng chuyển giao ngữ cảnh. Bàn giao có cấu trúc loại bỏ việc điều tra lặp lại, giữ liên tục nhịp độ phản ứng và tránh bỏ sót các đầu mối đang dở dang."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một detection rule có tỷ lệ false positive cao được tắt để giảm tải mà không có đánh giá rủi ro còn lại, owner chấp thuận hoặc thời hạn bật lại."
+        resolve: "Cấm tắt trực tiếp detection rule dài hạn không qua kiểm duyệt: nếu buộc phải tạm ngưng một rule gây nhiễu nghiêm trọng, phải tạo ticket ghi nhận rủi ro tồn dư (residual risk), có phê duyệt của Detection Owner/Security Lead, triển khai biện pháp phát hiện hoặc kiểm soát thay thế tạm thời và đặt hạn bắt buộc để tuning lại và bật lại rule."
+        knowledge: "Tắt rule phát hiện không kiểm soát tạo ra lỗ hổng độ phủ âm thầm trên ma trận phòng thủ (như MITRE ATT&CK coverage), khiến tổ chức lầm tưởng mình vẫn đang giám sát kỹ thuật tấn công đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một chiến dịch threat hunting phát hiện tài khoản service không có owner và đăng nhập từ nhiều workload; quy trình SecOps chưa có luồng chuyển finding sang IAM để thu hồi hoặc giới hạn quyền."
+        resolve: "Thiết lập luồng liên thông tự động từ SecOps/Threat Hunting sang IAM Governance: mọi phát hiện tài khoản mồ côi hoặc tài khoản dùng chung nhiều workload được mở ticket khắc phục kèm dữ liệu chứng minh workload nào đang dùng thực tế từ log; đội IAM thực hiện gán chủ sở hữu, tách riêng từng service account theo workload theo nguyên tắc đặc quyền tối thiểu và thu hồi/cách ly mềm tài khoản không xác định trước khi xóa."
+        knowledge: "Phát hiện từ Threat Hunting chỉ tạo ra giá trị bảo mật bền vững khi được khép vòng với quy trình khắc phục ở tầng quản trị danh tính và hạ tầng (IAM & Infrastructure Remediation Loop), thu hẹp bề mặt tấn công thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []

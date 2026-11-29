@@ -1,0 +1,477 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Vòng đời Process, Zombie/Orphan, Signal và PID Namespace"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng Java tạo process con bằng ProcessBuilder để chạy công cụ chuyển đổi tệp; process con bị treo nhưng luồng gọi waitFor() chặn vô thời hạn, làm cạn thread phục vụ request dù CPU của máy chủ thấp."
+        resolve: "Dùng `process.waitFor(timeout, TimeUnit)` thay cho `waitFor()` vô hạn, đọc/tiêu thụ đồng thời cả `stdout` và `stderr` (hoặc `inheritIO()` / `redirectErrorStream(true)` với luồng đọc riêng để tránh đầy pipe buffer làm process con treo), và gọi `destroyForcibly()` (kèm dọn `descendants()`) khi quá hạn; tách việc chạy công cụ ngoài khỏi thread pool phục vụ HTTP request."
+        knowledge: "`waitFor()` chặn luồng gọi cho tới khi process con kết thúc; nếu process con treo hoặc bị chặn do đầy bộ đệm pipe `stdout`/`stderr` chưa được đọc, các thread Java sẽ bị giữ cạn dần dù CPU vẫn thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một service Linux tạo process worker bằng fork() rồi gọi execve(); nhóm vận hành tưởng exec tạo PID mới, trong khi PID được giữ nguyên và chỉ image chương trình của process bị thay thế."
+        resolve: "Điều chỉnh logic giám sát, PID tracking và script vận hành theo đúng cơ chế POSIX: ghi nhận PID mới tại thời điểm `fork()` (hoặc theo dõi thay đổi tên lệnh/cmdline của cùng PID sau `execve()`), thay vì tìm kiếm một PID mới sinh sau lệnh `execve()`. Áp dụng khi kiểm tra vòng đời worker process trên Linux."
+        knowledge: "Trên Linux/Unix, `fork()` tạo ra một tiến trình con mang PID mới, còn `execve()` thay thế toàn bộ ảnh thực thi (code, data, stack) ngay trong chính tiến trình đó nên PID không thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Tiến trình cha tạo nhiều process con ngắn hạn nhưng không gọi wait() hoặc waitpid(); bảng process tích lũy zombie và giới hạn PID dần bị ảnh hưởng dù các process con đã kết thúc."
+        resolve: "Gọi `waitpid(-1, &status, WNOHANG)` trong vòng lặp bên trong signal handler `SIGCHLD` để thu dọn toàn bộ tiến trình con đã thoát (hoặc cấu hình `SIG_IGN`/`SA_NOCLDWAIT` nếu không cần exit code); trong Java luôn gọi `waitFor()` hoặc `onExit()` cho mọi `Process` đã tạo. Áp dụng để ngăn tích lũy zombie."
+        knowledge: "Khi process con kết thúc, kernel giải phóng bộ nhớ nhưng vẫn giữ mục nhập bảng tiến trình (trạng thái Zombie `Z`) chờ tiến trình cha đọc exit status qua `wait()`; tích lũy lâu dần làm cạn giới hạn PID."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một daemon cha thoát trước khi worker kết thúc; worker trở thành orphan và được tiến trình init hoặc subreaper nhận nuôi, khiến nhóm nhầm rằng process đã biến mất khỏi hệ thống."
+        resolve: "Theo dõi vòng đời dịch vụ theo `cgroup` (systemd unit / container cgroup) hoặc `PGID` thay vì chỉ dựa vào `PPID` gắn với tiến trình cha, và triển khai quy trình shutdown để tiến trình cha gửi tín hiệu dừng và `wait()` tất cả worker con trước khi thoát. Áp dụng khi quản lý daemon nhiều tiến trình."
+        knowledge: "Khi tiến trình cha thoát trước con, kernel chuyển quyền làm cha (reparent) các worker mồ côi (orphan) sang `PID 1` (`init`/`systemd`) hoặc tiến trình `subreaper` gần nhất để tiếp tục thu dọn khi chúng kết thúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một service nhận SIGTERM để dừng nhưng handler chỉ đặt cờ dừng ở thread chính; worker tiếp tục chạy và process không thoát trước thời hạn orchestrator gửi SIGKILL."
+        resolve: "Truyền tín hiệu dừng qua biến chia sẻ an toàn luồng (`AtomicBoolean`/`volatile`) hoặc kênh đánh thức (`interrupt()`, đóng socket/pipe/selector) tới tất cả worker threads, sau đó chờ toàn bộ non-daemon thread hoàn tất trong khoảng grace period trước khi thoát tiến trình. Áp dụng cho graceful shutdown dịch vụ đa luồng."
+        knowledge: "Trong ứng dụng đa luồng, `SIGTERM` chỉ được giao cho một thread xử lý; nếu chỉ đặt cờ cục bộ ở thread chính mà các worker thread vẫn đang chạy hoặc bị block I/O, tiến trình sẽ không tự thoát trước lúc bị `SIGKILL`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng Java khởi chạy process ngoài để gọi script; khi ứng dụng bị dừng, process con vẫn sống và tiếp tục giữ file hoặc cổng mạng do vòng đời process con không được quản lý."
+        resolve: "Đăng ký JVM `ShutdownHook` gọi `process.descendants().forEach(ProcessHandle::destroyForcibly)` và `process.destroyForcibly()`, đồng thời trên Linux cân nhắc đặt Cha và Con trong cùng cgroup/process group hoặc dùng `PR_SET_PDEATHSIG` để kernel tự hủy con khi cha tắt. Áp dụng khi ứng dụng Java gọi script/binary ngoài."
+        knowledge: "Tiến trình con sinh ra là một process độc lập ở mức hệ điều hành và kế thừa các file descriptor đang mở (nếu chưa đóng/đánh dấu `FD_CLOEXEC`); khi JVM dừng mà không hủy cây con, process con tiếp tục sống và giữ cổng/tệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một tiến trình Linux có nhiều thread nhưng đội trực dùng kill với PID lấy từ thread list; nhóm không hiểu quan hệ TGID/TID và gửi tín hiệu không như mong đợi."
+        resolve: "Dùng đúng `TGID` (hiển thị tại cột `PID` của `ps` mặc định không `-H`) khi gửi `kill` hoặc tín hiệu dừng cho toàn bộ tiến trình; chỉ dùng syscall chuyên biệt như `tgkill(tgid, tid, sig)` ở tầng native nếu thực sự cần nhắm vào một thread riêng biệt. Áp dụng khi chẩn đoán và thao tác tín hiệu trên Linux."
+        knowledge: "Trên Linux, mỗi thread là một task có `TID` riêng nhưng chia sẻ chung một `TGID` (chính là POSIX `PID`); gửi lệnh `kill` với `TID` của một thread phụ dễ gây nhầm lẫn đối tượng nhận hoặc hành vi xử lý tín hiệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Service chạy trong container có PID namespace riêng; PID thấy trong container khác PID trên host nên đội vận hành gửi signal nhầm tiến trình khi không đối chiếu namespace."
+        resolve: "Đối chiếu chính xác PID giữa container và host thông qua `NSpid` trong `/proc/<host_pid>/status` hoặc công cụ runtime (`docker top`, `crictl`), và ưu tiên gửi tín hiệu qua runtime (`kubectl exec`, `docker kill`) hoặc đúng PID namespace thay vì dùng PID bên trong container để `kill` trực tiếp trên host. Áp dụng cho vận hành container."
+        knowledge: "PID namespace cô lập bảng số hiệu tiến trình của container (tiến trình chính bên trong thường là PID 1 trong khi trên host là một số PID khác hoàn toàn), nên dùng số PID nội bộ container trên host sẽ bắn nhầm tiến trình khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Lập lịch CPU, Context Switch, Starvation và Trạng thái Thread"
+    cases:
+      - index: 0
+        situation: "Một chương trình Java dùng thread pool cố định nhưng mỗi tác vụ gọi dịch vụ bên ngoài và chờ I/O lâu; tất cả worker bị chiếm, queue request tăng dù CPU còn nhàn."
+        resolve: "Tách pool riêng cho tác vụ blocking I/O với số lượng thread phù hợp độ chờ mạng, chuyển sang mô hình non-blocking/reactive hoặc **Virtual Threads** (Java 21+) cho workload chờ I/O nhiều, và thiết lập timeout chặt chẽ cho mọi lời gọi mạng ngoài để tránh giữ kẹt worker vô thời hạn. Áp dụng khi pool nghẽn dù CPU còn nhàn."
+        knowledge: "Trong lúc thread thực hiện blocking I/O, OS đưa nó vào trạng thái ngủ chờ (không tốn CPU), nhưng slot worker trong `FixedThreadPool` vẫn bị giữ chặt khiến các yêu cầu mới phải xếp hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm tăng số thread của web server lên vài nghìn để xử lý đồng thời; context switching, stack memory và contention tăng khiến latency xấu hơn cấu hình ít thread."
+        resolve: "Giảm số lượng platform thread của web server về ngưỡng tối ưu xác định qua benchmark tải (kết hợp giới hạn hàng đợi/từ chối tải sớm để tạo backpressure), hoặc chuyển sang Virtual Threads / mô hình event-loop nếu cần độ đồng thời cao hàng nghìn kết nối mà không tăng kernel thread. Áp dụng khi thấy latency tăng tỷ lệ thuận với số thread."
+        knowledge: "Hàng nghìn OS thread tiêu tốn hàng GB bộ nhớ stack, tăng chi phí context switch và làm nguội L1/L2 CPU cache (cache thrashing), khiến thông lượng suy giảm sau điểm bão hòa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng CPU-bound tạo nhiều thread hơn số lõi CPU; các thread tranh CPU và liên tục chuyển ngữ cảnh, nhưng throughput không tăng theo số thread."
+        resolve: "Định cỡ pool cho tác vụ CPU-bound xấp xỉ số nhân khả dụng (`availableProcessors()` hoặc `N_cpu + 1`), và tách riêng hoàn toàn khỏi pool xử lý I/O để không tạo dư thừa luồng chạy song song. Áp dụng cho các pipeline tính toán nặng."
+        knowledge: "Tại một thời điểm, CPU chỉ thực thi song song được tối đa `N_cpu` luồng; tạo nhiều thread CPU-bound hơn số nhân buộc OS cắt lát thời gian (time-slicing) sinh thêm context switch mà không tăng năng lực tính toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Máy chủ có 32 lõi nhưng một thread xử lý hàng đợi nóng bị khóa trên một core; CPU tổng thể chỉ 10% trong khi một lõi đạt 100% và request chậm."
+        resolve: "Phá vỡ nút nghẽn tuần tự bằng cách phân mảnh (sharding) hàng đợi nóng theo khóa độc lập qua nhiều worker thread chạy trên nhiều nhân, gỡ bỏ giới hạn CPU affinity cứng trên một core nếu có, và tối ưu rút ngắn thao tác trong critical path của luồng nóng. Áp dụng khi 1 core 100% còn tổng CPU máy chủ thấp."
+        knowledge: "Theo định luật Amdahl, một tác vụ tuần tự khóa trên một thread/core duy nhất trên máy 32 lõi sẽ bão hòa 100% lõi đó trong khi tổng CPU toàn máy chỉ hiển thị vài phần trăm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Tiến trình có nhiều thread runnable nhưng ít thời gian CPU vì các process khác có mức ưu tiên cao hơn; nhóm nhầm starvation do scheduler với deadlock."
+        resolve: "Kiểm tra độ trễ hàng đợi bộ lập lịch qua `pidstat -w`, `/proc/schedstat` hoặc `runqlat` (eBPF/perf) để phân biệt với deadlock, sau đó điều chỉnh mức ưu tiên (`nice`), phân bổ lại CPU shares/quota của `cgroup` (`cpu.weight`) hoặc cô lập workload quan trọng khỏi các tiến trình ưu tiên cao tranh chấp CPU. Áp dụng khi thread `RUNNABLE` nhưng không chạy được."
+        knowledge: "Trạng thái `RUNNABLE` nghĩa là thread sẵn sàng chạy chứ không đảm bảo đang chiếm CPU; nếu các tiến trình ưu tiên cao hơn chiếm hết nhân CPU, thread vẫn bị đói tài nguyên (scheduler starvation) dù không hề bị deadlock."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một thread ưu tiên thấp giữ mutex trong khi thread ưu tiên cao chờ mutex và thread ưu tiên trung bình liên tục chạy; hệ thống thời gian thực gặp priority inversion và trễ deadline."
+        resolve: "Kích hoạt giao thức kế thừa ưu tiên (**Priority Inheritance** như `PTHREAD_PRIO_INHERIT` ở POSIX mutex trên hệ thống thời gian thực), giảm tối đa thời gian giữ khóa hoặc dùng cấu trúc dữ liệu không khóa (lock-free) để giao tiếp giữa luồng ưu tiên thấp và luồng ưu tiên cao. Áp dụng cho hệ thống yêu cầu deadline chặt."
+        knowledge: "Priority inversion xảy ra khi luồng ưu tiên trung bình chiếm CPU liên tục ngăn luồng ưu tiên thấp nhả mutex, gián tiếp chặn đứng luồng ưu tiên cao đang chờ mutex đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Windows service có thread bị treo khi chờ một mutex; Task Manager chỉ cho thấy process đang chạy và đội trực cần dùng Wait Chain hoặc Process Explorer để xác định quan hệ chờ."
+        resolve: "Sử dụng tính năng **Analyze Wait Chain** trong Resource Monitor (`resmon.exe`) hoặc dùng **Process Explorer** / WinDbg (`!locks`, `!analyze -hang`) để truy vết chính xác đồ thị luồng nào đang chờ mutex/handle do luồng nào giữ. Áp dụng khi chẩn đoán treo thread trên Windows service."
+        knowledge: "Task Manager chỉ hiển thị mức sử dụng tài nguyên tổng quát; API Wait Chain Traversal (WCT) của Windows duyệt các đối tượng đồng bộ kernel để phát hiện chuỗi phụ thuộc chờ hoặc vòng lặp deadlock."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Trên Linux, process hiển thị trạng thái D trong ps khi storage chậm; tín hiệu kết thúc thông thường không làm thread rời uninterruptible sleep cho tới khi lời gọi I/O trong kernel hoàn tất."
+        resolve: "Không lặp lại `kill -9` vô ích; hãy kiểm tra call stack trong kernel tại `/proc/<pid>/stack`, kiểm tra độ trễ/lỗi tầng lưu trữ (`iostat -xz`, `dmesg` tìm lỗi I/O/NFS) và khắc phục sự cố ở thiết bị lưu trữ/mount NFS để lời gọi I/O trong kernel hoàn tất hoặc timeout. Áp dụng khi tiến trình kẹt ở trạng thái `D`."
+        knowledge: "Trạng thái `D` (Uninterruptible Sleep) bảo vệ tính toàn vẹn của tiến trình khi đang chờ hoàn tất lời gọi I/O sâu trong driver/kernel; mọi signal kể cả `SIGKILL` đều bị giữ lại chờ tới khi thoát khỏi lời gọi kernel đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một dịch vụ có thời gian phản hồi tăng sau khi thêm nhiều thread; perf và pidstat cho thấy context switch cùng CPU migrations tăng mạnh dù lượng request giữ nguyên."
+        resolve: "Giảm số lượng thread hoạt động về mức cân đối với số lõi CPU, loại bỏ các thao tác ngủ/đánh thức ngắn tần suất cao gây chuyển ngữ cảnh tự nguyện quá mức, và cân nhắc pin/giữ cục bộ worker theo từng CPU/NUMA node nếu hợp lý sau khi đo kiểm. Áp dụng khi `pidstat`/`perf` báo tăng context switch và CPU migration."
+        knowledge: "Tăng số lượng thread quá mức làm tăng cả chuyển ngữ cảnh tự nguyện/bắt buộc lẫn di chuyển luồng qua lại giữa các nhân CPU, làm mất hiệu quả L1/L2 cache và tăng độ trễ xử lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Nhóm đo CPU usage ở cấp process và kết luận ứng dụng nhàn rỗi; một thread duy nhất bão hòa một core nhưng tổng mức dùng CPU vẫn thấp trên máy nhiều lõi."
+        resolve: "Giám sát CPU chi tiết tới từng thread (`top -H -p <pid>`, `pidstat -t -p <pid>`) kết hợp profiler (Java Flight Recorder, `async-profiler`, `perf`) để phát hiện ngay thread đơn lẻ đang ăn 100% một core (vòng lặp nóng, GC hoặc nút thắt đơn luồng). Áp dụng trên máy chủ nhiều lõi."
+        knowledge: "Số liệu CPU tổng hợp ở cấp tiến trình chia trung bình trên toàn bộ số nhân máy chủ sẽ làm lu mờ hiện tượng một thread đơn lẻ bị bão hòa 100% một nhân vật lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Race Condition, Volatile, Atomic, False Sharing và Lock Granularity"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng đa luồng tăng biến đếm chung bằng phép đọc rồi ghi thông thường; hai thread cập nhật đồng thời gây race condition, làm mất increment và khiến số giao dịch hoàn tất thấp hơn số request."
+        resolve: "Thay biến nguyên thủy dùng chung bằng `AtomicInteger` / `AtomicLong` (hoặc `LongAdder` cho bộ đếm tải cao), hoặc bảo vệ toàn bộ chuỗi đọc-sửa-ghi bằng khóa đồng bộ `synchronized` / `ReentrantLock` để bảo đảm tính nguyên tử. Áp dụng cho mọi bộ đếm chia sẻ giữa nhiều thread."
+        knowledge: "Thao tác `count++` thông thường gồm 3 bước tách rời (đọc -> tăng -> ghi); hai luồng thực thi xen kẽ sẽ ghi đè kết quả của nhau gây mất lượt cập nhật (lost update)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm đổi biến đếm dùng chung thành volatile trong Java và cho rằng thao tác ++ đã thread-safe; nhiều thread vẫn ghi đè cập nhật vì volatile không làm phép đọc-sửa-ghi trở thành atomic."
+        resolve: "Thay `volatile` bằng `AtomicInteger` / `AtomicLong` hoặc `LongAdder` cho mọi biến đếm cần thao tác `++`, chỉ giữ `volatile` cho các cờ trạng thái gán/đọc trực tiếp độc lập không phụ thuộc giá trị cũ. Áp dụng để khắc phục hiểu lầm phổ biến về `volatile` trong Java."
+        knowledge: "`volatile` chỉ đảm bảo memory visibility (mọi luồng đọc thấy giá trị ghi mới nhất từ bộ nhớ chính) và thứ tự lệnh, không đảm bảo tính nguyên tử (atomicity) cho phép đọc-sửa-ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một service dùng AtomicLong cho counter trên mọi request; khi tải rất cao, nhiều core tranh chấp cùng cache line và thao tác atomic trở thành điểm nóng hiệu năng."
+        resolve: "Chuyển từ `AtomicLong` sang **`LongAdder`** (hoặc `LongAccumulator`) cho các bộ đếm ghi đồng thời cường độ cao (như metrics/request counter), để phân tán cập nhật vào các ô `Cell` riêng và chỉ cộng dồn khi đọc `sum()`. Áp dụng khi CAS contention trên `AtomicLong` trở thành điểm nóng CPU."
+        knowledge: "`AtomicLong` cập nhật trên duy nhất một biến nhớ dùng chung bằng lệnh CAS phần cứng; khi nhiều core tranh chấp cùng lúc, giao thức nhất quán cache liên tục vô hiệu hóa cache line đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng dùng nhiều atomic counter nằm sát nhau trong bộ nhớ; các thread cập nhật biến khác nhau nhưng false sharing làm cache line liên tục chuyển giữa core và throughput giảm."
+        resolve: "Đặt khoảng đệm bộ nhớ (cache-line padding 64–128 bytes) giữa các biến atomic nóng nằm cạnh nhau trong đối tượng/mảng, hoặc dùng cấu trúc như `LongAdder` vốn đã tích hợp `@Contended` chống chia sẻ giả cho từng `Cell` nội bộ. Áp dụng cho bộ đếm hiệu năng cao trên hệ thống đa nhân."
+        knowledge: "Hai biến độc lập nằm chung trong một CPU cache line (thường 64 bytes) sẽ bị đẩy qua lại giữa các L1/L2 cache của các nhân khi hai thread ghi đồng thời (hiện tượng false sharing)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hai thread cùng truy cập HashMap không đồng bộ trong lúc một thread resize; cấu trúc dữ liệu bị hỏng hoặc trả kết quả bất thường do data race."
+        resolve: "Thay `HashMap` bằng **`ConcurrentHashMap`** khi nhiều thread cùng đọc và cập nhật đồng thời (hoặc dùng map bất biến khi chỉ đọc, hoặc khóa đồng bộ tường minh quanh toàn bộ thao tác truy cập). Áp dụng bắt buộc cho mọi cấu trúc bảng băm chia sẻ đa luồng."
+        knowledge: "`HashMap` không có cơ chế đồng bộ nội bộ; thao tác `resize()` đồng thời với `get()`/`put()` làm hỏng cấu trúc liên kết bucket gây lỗi dữ liệu, mất khóa hoặc treo vòng lặp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng Java khóa toàn bộ xử lý đơn hàng bằng synchronized trên một object dùng chung; thời gian giữ lock dài khiến các request độc lập phải xếp hàng."
+        resolve: "Thu nhỏ phạm vi khóa (**lock splitting / lock striping**): chuyển từ khóa thô toàn cục sang khóa theo từng `orderId` (như `ConcurrentHashMap.compute` theo key hoặc Striped Lock) và đưa các lời gọi I/O mạng/database chậm ra ngoài khối `synchronized`. Áp dụng để các đơn hàng độc lập chạy song song."
+        knowledge: "Giữ một khóa `synchronized` duy nhất bao trùm toàn bộ luồng nghiệp vụ dài biến xử lý đa luồng thành tuần tự, gây tích tụ hàng đợi thread ở trạng thái `BLOCKED`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm dùng ReentrantLock nhưng một nhánh exception không unlock trong finally; các thread sau chờ vô thời hạn dù thread giữ lock đã kết thúc phần xử lý nghiệp vụ."
+        resolve: "Luôn gọi `lock.lock()` ngay trước khối `try` và đặt `lock.unlock()` ở dòng đầu tiên trong khối `finally { lock.unlock(); }` để bảo đảm khóa luôn được giải phóng trong cả nhánh bình thường lẫn nhánh ném ngoại lệ. Áp dụng bắt buộc khi sử dụng `ReentrantLock`."
+        knowledge: "Không giống `synchronized` tự giải phóng monitor khi thoát khỏi khối lệnh, `ReentrantLock` đòi hỏi lập trình viên phải tự mở khóa tường minh qua `unlock()`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Deadlock, Livelock, Semaphore, Condition Wait và đồng bộ"
+    cases:
+      - index: 0
+        situation: "Một thread giữ lock A rồi chờ lock B, thread khác giữ B rồi chờ A; hai thread deadlock và thread dump cho thấy vòng chờ monitor không có tiến triển."
+        resolve: "Thiết lập quy ước **thứ tự khóa toàn cục (lock ordering)** (ví dụ luôn lấy lock có ID nhỏ hơn trước lock có ID lớn hơn), hoặc dùng `ReentrantLock.tryLock(timeout, unit)` kèm cơ chế nhả khóa cũ và thử lại khi quá hạn. Áp dụng để triệt tiêu deadlock vòng tròn."
+        knowledge: "Deadlock xảy ra khi hai luồng giữ một khóa và chờ khóa của nhau theo vòng tròn (circular wait); cố định một thứ tự lấy khóa chung phá vỡ hoàn toàn vòng chờ này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng dùng synchronized lồng nhau trong callback; callback gọi ngược sang component khác đang giữ khóa theo thứ tự ngược, tạo deadlock khó tái hiện."
+        resolve: "Áp dụng nguyên tắc **Open Call**: không gọi các phương thức callback bên ngoài (alien methods) hay listener khi vẫn đang giữ khóa `synchronized`; hãy thu thập bản sao dữ liệu an toàn rồi nhả khóa trước khi gọi callback. Áp dụng để tránh deadlock ẩn qua các lớp component."
+        knowledge: "Gọi ngược sang component khác trong lúc đang nắm giữ lock dễ tạo thành chuỗi khóa lồng nhau ngược thứ tự với luồng gọi từ component đó tới, sinh deadlock rất khó tái hiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một thread gọi Future.get() trong khi task cần chạy trên cùng thread pool để hoàn tất; toàn bộ worker bị chặn chờ task chưa có thread thực thi."
+        resolve: "Tách riêng `ExecutorService` cho tác vụ điều phối ngoài và tác vụ con bên trong, hoặc dùng phong cách kết hợp bất đồng bộ non-blocking (`CompletableFuture.thenCompose`/`thenCombine`) thay vì gọi `Future.get()` chặn luồng ngay trên cùng một pool hữu hạn. Áp dụng để tránh thread-pool starvation deadlock."
+        knowledge: "Nếu tất cả worker trong một thread pool hữu hạn đều đang đứng chặn tại `Future.get()` chờ các task con nằm trong hàng đợi của chính pool đó, sẽ không còn worker nào rảnh để chạy các task con."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng dùng CountDownLatch với số đếm khởi tạo lớn hơn số worker thực tế; một nhánh lỗi không gọi countDown và thread chính chờ mãi."
+        resolve: "Đảm bảo số đếm khởi tạo của `CountDownLatch` khớp đúng số task thực tế được submit (hoặc dùng `CompletableFuture.allOf` / `Phaser`), luôn đặt `latch.countDown()` bên trong khối `finally` của worker và dùng `latch.await(timeout, unit)` có giới hạn thời gian ở luồng chính. Áp dụng để không treo vô hạn khi worker lỗi."
+        knowledge: "`CountDownLatch.await()` chỉ mở khóa khi bộ đếm giảm về `0`; thiếu một lệnh `countDown()` trong nhánh lỗi hoặc đếm khởi tạo lớn hơn số worker làm luồng chờ bị treo vĩnh viễn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm dùng Semaphore để giới hạn số kết nối database nhưng một nhánh exception không release permit; permit cạn dần và request mới bị chặn dù connection đã được đóng."
+        resolve: "Luôn đặt `semaphore.release()` trong khối `finally` tương ứng với mỗi lần `acquire()` thành công (không đặt trong `try` nếu `acquire()` chưa thành công để tránh tăng nhầm số permit), và ưu tiên `tryAcquire(timeout, unit)` để từ chối sớm khi kết nối cạn kiệt. Áp dụng khi dùng `Semaphore` kiểm soát tài nguyên."
+        knowledge: "`Semaphore` quản lý số lượng giấy phép hữu hạn; rò rỉ một `release()` trong nhánh ngoại lệ làm cạn dần tổng số permit khả dụng theo thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng dùng ReadWriteLock cho dữ liệu cấu hình; writer cập nhật liên tục khiến reader bị đói và request đọc có latency cao bất thường."
+        resolve: "Khởi tạo `new ReentrantReadWriteLock(true)` (chế độ công bằng `fair`), hoặc chuyển sang dùng cấu trúc bất biến copy-on-write (`AtomicReference<Config>` thay thế tham chiếu mỗi khi ghi) hay `StampedLock` tối ưu cho kịch bản đọc rất nhiều ghi ít. Áp dụng để ngăn tình trạng writer làm đói các reader."
+        knowledge: "Chính sách mặc định hoặc ưu tiên writer có thể khiến luồng ghi cập nhật liên tục chiếm khóa và làm các luồng đọc chờ lâu bất thường (reader starvation)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một thread liên tục thử lock rồi nhả ngay khi thất bại; nhiều thread lặp lại hành động tương tự mà không có tiến triển, tạo livelock và tiêu tốn CPU."
+        resolve: "Bổ sung độ trễ ngẫu nhiên tăng dần (randomized exponential backoff như `LockSupport.parkNanos` với jitter) trước khi thử `tryLock()` lại, hoặc chuyển sang khóa chặn có hàng đợi công bằng (`ReentrantLock(true)`) khi mức độ tranh chấp cao. Áp dụng để giải quyết livelock đốt CPU."
+        knowledge: "Livelock xảy ra khi các luồng liên tục thay đổi trạng thái (lấy rồi nhả khóa ngay) để tránh xung đột với nhau nhưng không luồng nào tiến triển được, dẫn tới tiêu tốn 100% CPU vô ích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng dùng wait() trên object nhưng gọi notify() mà không giữ đúng monitor; chương trình ném IllegalMonitorStateException và cơ chế phối hợp producer-consumer bị lỗi."
+        resolve: "Luôn gọi `obj.wait()` và `obj.notifyAll()` bên trong khối `synchronized (obj) { ... }` khớp chính xác cùng đối tượng monitor `obj`, hoặc nâng cấp sang dùng các cấu trúc đồng bộ hiện đại an toàn hơn như `BlockingQueue`, `ReentrantLock` kèm `Condition`. Áp dụng để sửa `IllegalMonitorStateException`."
+        knowledge: "JVM bắt buộc luồng hiện hành phải là chủ sở hữu monitor của đối tượng trước khi gọi `wait()`/`notify()` để tránh race condition đánh mất tín hiệu đánh thức giữa kiểm tra điều kiện và vào trạng thái chờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một thread chờ condition bằng if thay vì while; spurious wakeup hoặc trạng thái bị thread khác thay đổi khiến nó tiếp tục xử lý dù điều kiện chưa đúng."
+        resolve: "Luôn bọc lời gọi chờ điều kiện trong vòng lặp `while (!conditionMet) { obj.wait(); }` (hoặc `while (!conditionMet) { condition.await(); }`) thay cho câu lệnh `if` một lần, để tái kiểm tra trạng thái thực tế ngay sau khi luồng được đánh thức. Áp dụng bắt buộc cho mọi mẫu wait/condition."
+        knowledge: "Hệ điều hành/JVM có thể đánh thức giả (**spurious wakeup**) hoặc luồng khác có thể tiêu thụ mất điều kiện trước khi luồng vừa thức kịp lấy lại khóa để tiếp tục chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Producer-consumer dùng queue không giới hạn; khi consumer chậm hơn producer, bộ nhớ tăng liên tục và cuối cùng JVM bị OOM dù thread không deadlock."
+        resolve: "Thay hàng đợi không giới hạn bằng **bounded queue** (như `ArrayBlockingQueue` hoặc `LinkedBlockingQueue(capacity)`), kết hợp cơ chế backpressure rõ ràng (chặn `put()` có timeout, `CallerRunsPolicy` hoặc trả lỗi quá tải `429`/`503` từ sớm) khi consumer xử lý chậm hơn producer. Áp dụng để bảo vệ JVM khỏi `OutOfMemoryError`."
+        knowledge: "Hàng đợi unbounded tích lũy toàn bộ phần chênh lệch lưu lượng giữa producer và consumer vào bộ nhớ heap, dẫn tới tràn bộ nhớ OOM ngay cả khi không có deadlock."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Giao tiếp liên tiến trình (IPC, Shared Memory) và chẩn đoán Linux/Windows/JVM"
+    cases:
+      - index: 0
+        situation: "Hai process dùng pipe như một kênh IPC để trao đổi dữ liệu; reader đóng đầu đọc nhưng writer tiếp tục ghi và nhận SIGPIPE hoặc EPIPE, làm tác vụ bị kết thúc ngoài dự kiến."
+        resolve: "Cấu hình bỏ qua tín hiệu `SIGPIPE` (`signal(SIGPIPE, SIG_IGN)` trên POSIX hoặc dùng cờ `MSG_NOSIGNAL` với socket) để syscall `write()` trả về mã lỗi `EPIPE` thay vì giết tiến trình, sau đó bắt lỗi `EPIPE`/`Broken pipe` ở code writer để đóng kênh và thu dọn sạch sẽ. Áp dụng cho mọi tiến trình giao tiếp qua pipe/socket."
+        knowledge: "Trên hệ thống Unix/Linux, hành động mặc định khi ghi vào pipe mà đầu đọc đã đóng là nhận tín hiệu `SIGPIPE` và chấm dứt ngay tiến trình ghi nếu không bắt hoặc bỏ qua tín hiệu này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng dùng Unix domain socket để giao tiếp process cùng máy nhưng quyền file socket quá rộng; process không thuộc nhóm được phép vẫn có thể kết nối tới dịch vụ nội bộ."
+        resolve: "Đặt quyền truy cập chặt chẽ cho tệp Unix domain socket (như `0660` hoặc `0600` chỉ cho phép đúng user/group dịch vụ kết hợp thư mục cha `0750`), và kiểm tra danh tính tiến trình kết nối ở phía server bằng `SO_PEERCRED` (lấy UID/GID/PID của client từ kernel). Áp dụng để bảo vệ dịch vụ IPC cục bộ."
+        knowledge: "Unix domain socket hiện diện như một tệp trên filesystem; quyền mở kết nối tới socket bị kiểm soát bởi quyền đọc/ghi POSIX của chính tệp socket và thư mục chứa nó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hai process dùng shared memory để trao đổi trạng thái nhưng không dùng semaphore hoặc cơ chế đồng bộ; reader thấy cấu trúc đang được writer cập nhật và đọc dữ liệu nửa chừng."
+        resolve: "Đồng bộ truy cập vùng nhớ chia sẻ bằng cơ chế liên tiến trình như **POSIX semaphore** (`sem_open`) hoặc mutex chia sẻ (`PTHREAD_PROCESS_SHARED`), hoặc áp dụng thuật toán đồng bộ không khóa chuẩn xác (seqlock/ring buffer có memory barrier) để reader chỉ đọc bản ghi nhất quán hoàn chỉnh. Áp dụng cho mọi IPC qua shared memory."
+        knowledge: "Bộ nhớ chia sẻ (`shm`/`mmap`) chỉ ánh xạ cùng các trang RAM vật lý vào không gian địa chỉ nhiều tiến trình mà không tự đảm bảo tính nguyên tử hay loại trừ lẫn nhau, gây đọc dữ liệu nửa chừng (torn read)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Service Java giao tiếp với process native qua stdin/stdout; log debug cũng ghi vào stdout làm lẫn với giao thức dữ liệu và parser phía Java đọc sai frame."
+        resolve: "Tách biệt hoàn toàn luồng dữ liệu và luồng chẩn đoán: chuyển toàn bộ log debug của process native sang `stderr` (hoặc file log riêng) để giữ `stdout` sạch sẽ cho giao thức IPC có framing rõ ràng (length-prefix hoặc JSON chuẩn), và không bật `redirectErrorStream(true)` khi Java đọc dữ liệu cấu trúc từ `stdout`. Áp dụng cho giao tiếp Java–native qua pipe."
+        knowledge: "`stdout` (`fd 1`) và `stderr` (`fd 2`) là hai luồng độc lập; in lẫn log văn bản vào `stdout` phá vỡ ranh giới khung tin nhắn khiến bộ parser đọc sai frame."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội vận hành điều tra CPU cao trên Linux chỉ dùng top theo process; cần chuyển sang pidstat, top -H và perf để xác định thread cụ thể đang tiêu thụ CPU."
+        resolve: "Dùng `top -H -p <pid>` hoặc `pidstat -t -p <pid> 1` để tìm `TID` tiêu thụ nhiều CPU nhất, đổi `TID` sang hệ thập lục phân đối chiếu với `nid=0x...` trong `jstack <pid>` (với Java), và dùng `perf top -p <pid>` hoặc `async-profiler` để xác định chính xác hàm nóng ở user space và kernel space. Áp dụng khi điều tra CPU cao trên Linux."
+        knowledge: "Lệnh `top` mặc định cộng gộp CPU của mọi luồng trong một PID; chỉ khi phân tách xuống cấp `TID` và đối chiếu stack trace mới định vị được luồng và đoạn code gây bão CPU."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một process Java có CPU thấp nhưng nhiều thread ở trạng thái BLOCKED; jstack cho thấy hàng trăm thread chờ cùng monitor và vấn đề nằm ở lock contention thay vì thiếu CPU."
+        resolve: "Thu thập nhiều `jstack` liên tiếp hoặc dùng **Java Flight Recorder (JFR)** kiểm tra sự kiện `JavaMonitorEnter` để tìm luồng đang nắm giữ monitor (`locked <0x...>`) và xem luồng đó đang chạy gì bên trong critical section (thường là chờ I/O), sau đó đưa thao tác chậm ra ngoài khóa `synchronized` và thu hẹp phạm vi khóa. Áp dụng khi nhiều thread ở trạng thái `BLOCKED`."
+        knowledge: "Khi hàng trăm thread xếp hàng chờ một monitor duy nhất, chúng rơi vào trạng thái ngủ chờ `futex` khiến CPU thấp dù dịch vụ bị tê liệt hoàn toàn do lock contention."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội vận hành dùng jstack nhưng chỉ xem thread RUNNABLE; nhiều thread RUNNABLE thực chất đang chờ native I/O hoặc bị kẹt trong lời gọi thư viện, cần kết hợp stack và OS metrics."
+        resolve: "Kết hợp phân tích đỉnh stack trong `jstack` (nhận diện `socketRead0`, `EPoll.wait`, JNI native call) với công cụ mức OS (`cat /proc/<pid>/task/<tid>/stack`, `pidstat -t`, `strace -f -p <tid>`, `ss`/`lsof`) để phân biệt luồng thực sự dùng CPU với luồng đang ngủ chờ I/O mạng/đĩa trong kernel. Áp dụng khi thấy nhiều thread `RUNNABLE` nhưng CPU thấp."
+        knowledge: "JVM gắn trạng thái `RUNNABLE` cho cả luồng đang thực thi lệnh Java lẫn luồng đang kẹt chờ trong syscall hoặc thư viện native I/O, nên không đồng nghĩa với việc luồng đang chạy trên CPU."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Windows service có CPU cao nhưng Task Manager chỉ hiển thị tổng process; nhóm cần dùng Process Explorer, Performance Monitor hoặc ETW/WPA để xác định thread và call stack nóng."
+        resolve: "Sử dụng **Process Explorer** (tab Threads + cấu hình Symbols xem Call Stack của thread có CPU cao) hoặc thu thập dấu vết **ETW (Windows Performance Recorder / Analyzer)** cùng PerfMon counter theo từng Thread để định vị chính xác luồng và hàm nóng gây tải CPU trên Windows service. Áp dụng khi Task Manager chỉ hiển thị tổng process."
+        knowledge: "Task Manager cơ bản không hiển thị phân bổ CPU và call stack theo từng thread; ETW lấy mẫu ngăn xếp ở cả kernel và user space với chi phí thấp để truy vết điểm nóng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một ứng dụng Windows có thread bị treo chờ COM call; Wait Chain Traversal chỉ ra chuỗi phụ thuộc nhưng nhóm lại chỉ tăng số thread khiến số lượng waiter nhiều hơn."
+        resolve: "Dựa vào đồ thị **Wait Chain Traversal** tìm đúng luồng gốc (root blocker) đang giữ khóa hoặc làm kẹt message pump của STA COM thread để xử lý lỗi tại luồng đó (cùng thiết lập timeout cho COM/RPC call), tuyệt đối không tăng thêm số lượng worker thread vốn chỉ làm phình danh sách waiter. Áp dụng khi gỡ treo COM trên Windows."
+        knowledge: "Tăng số lượng thread khi tài nguyên đích bị khóa ở một luồng đơn hoặc STA COM apartment không cải thiện tiến độ mà chỉ làm hàng đợi luồng chờ dài thêm và tốn tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Java thread pool có active count thấp nhưng queue length tăng; đội phát triển chỉ nhìn CPU và kết luận server còn dư năng lực trong khi worker bị block ở database hoặc network."
+        resolve: "Đo song song metric pool (`active_threads`, `queue_size`), thời gian chờ DB/network và lấy `jstack` kiểm tra nơi worker bị chặn; giải quyết nút thắt ở downstream DB/network (đặt timeout chặt, mở rộng capacity đích) và điều chỉnh kích thước pool hoặc chuyển sang Virtual Threads phù hợp workload I/O-bound. Áp dụng khi queue tăng dù CPU thấp."
+        knowledge: "Khi worker bị chặn chờ phản hồi mạng hoặc truy vấn DB chậm, CPU của ứng dụng giảm về mức thấp nhưng các slot thực thi vẫn bị giữ kín khiến hàng đợi request tăng nhanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Ứng dụng Java dùng synchronized trong đường xử lý request; Java Flight Recorder cho thấy monitor contention và thời gian blocked tăng sau khi một critical section bổ sung thao tác I/O."
+        resolve: "Loại bỏ hoàn toàn mọi thao tác I/O (truy vấn DB, gọi HTTP, ghi file) ra khỏi khối `synchronized`; chỉ thực hiện đọc/ghi bộ nhớ cực nhanh trong critical section hoặc thay bằng cấu trúc dữ liệu không khóa/phân mảnh (`ConcurrentHashMap`, `ReadWriteLock`). Áp dụng ngay khi JFR phát hiện thời gian blocked và monitor contention tăng vọt."
+        knowledge: "Thời gian chờ khóa tăng tỷ lệ thuận với thời lượng giữ khóa (định luật Amdahl); đưa I/O có độ trễ lớn vào vùng `synchronized` chặn hàng loạt request chạy song song."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Hiệu năng Thread Pool, Virtual Threads, ThreadLocal và đồng thời trong Java"
+    cases:
+      - index: 0
+        situation: "Nhóm chuyển một số tác vụ sang virtual threads nhưng vẫn dùng thư viện native hoặc synchronized dài hạn; khi pinning xảy ra, carrier threads bị chiếm và concurrency kỳ vọng không đạt."
+        resolve: "Truy tìm vị trí gây ghim luồng bằng `-Djdk.tracePinnedThreads=full` hoặc sự kiện `jdk.VirtualThreadPinned` trong JFR, thay thế các khối `synchronized` bao quanh thao tác I/O bằng **`ReentrantLock`** (hoặc nâng cấp lên JDK 24+ hỗ trợ unpin `synchronized`), và tách các lời gọi JNI blocking dài sang pool platform thread riêng. Áp dụng khi dùng Virtual Threads (Java 21+)."
+        knowledge: "Khi virtual thread thực hiện thao tác chặn bên trong `synchronized` hoặc lời gọi native JNI (trước JDK 24), nó bị ghim (pinned) vào carrier platform thread khiến carrier không thể phục vụ virtual thread khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng tạo virtual thread cho mỗi request nhưng dùng một connection pool nhỏ; các virtual thread chờ connection và số lượng thread lớn không làm tăng throughput của database."
+        resolve: "Tối ưu truy vấn, áp dụng batching/caching để giảm thời gian giữ kết nối database và mở rộng năng lực DB server (hoặc tăng kích thước connection pool trong giới hạn chịu tải thực tế của DB) kèm timeout ngắn lấy kết nối; hiểu rằng Virtual Threads không làm DB chạy nhanh hơn. Áp dụng khi kết hợp Virtual Threads với database pool nhỏ."
+        knowledge: "Virtual threads giúp mở rộng concurrency phía JVM mà không tốn OS thread, nhưng nếu hàng nghìn virtual thread cùng tranh chấp một connection pool nhỏ thì throughput vẫn bị chặn bởi số lượng kết nối DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một service Java dùng ForkJoinPool chung cho cả CPU-bound task và blocking I/O; tác vụ I/O chiếm worker khiến các phép tính song song khác bị đình trệ."
+        resolve: "Không chạy blocking I/O trên `ForkJoinPool.commonPool()` (tránh dùng `parallelStream()` hoặc `CompletableFuture.supplyAsync()` không chỉ định executor cho I/O); hãy truyền một `ExecutorService` riêng (như pool I/O hoặc `Executors.newVirtualThreadPerTaskExecutor()`) cho mọi tác vụ I/O để giữ `commonPool` thuần cho tính toán CPU."
+        knowledge: "`ForkJoinPool.commonPool()` có số lượng worker mặc định giới hạn theo số nhân CPU; để tác vụ I/O chặn các worker này (mà không dùng `ManagedBlocker`) sẽ làm đình trệ toàn bộ tác vụ tính toán dùng chung pool."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng sử dụng CompletableFuture rồi gọi join() trong thread xử lý request; chuỗi phụ thuộc tạo blocking và làm giảm hiệu quả của mô hình bất đồng bộ."
+        resolve: "Chuyển từ gọi `.join()`/`.get()` chặn trên request thread sang kết hợp chuỗi bất đồng bộ non-blocking (`thenApply`, `thenCompose`, `thenCombine`, `allOf`) và trả về `CompletableFuture` cho web framework hỗ trợ xử lý phản hồi bất đồng bộ (hoặc dùng Virtual Threads nếu theo mô hình đồng bộ đơn giản). Áp dụng để tối ưu hiệu quả bất đồng bộ."
+        knowledge: "Gọi `.join()` trên platform thread phục vụ HTTP buộc luồng đó dừng chờ kết quả hoàn tất tương đương gọi đồng bộ, làm mất lợi ích giải phóng worker thread của lập trình bất đồng bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Thread pool dùng hàng đợi unbounded để tránh từ chối request; khi downstream chậm, backlog tăng cho tới khi heap cạn và tiến trình bị OOM."
+        resolve: "Thay hàng đợi không giới hạn bằng **bounded queue** (`ArrayBlockingQueue` hoặc `LinkedBlockingQueue(capacity)`) phù hợp ngưỡng độ trễ SLA, kết hợp `RejectedExecutionHandler` (`AbortPolicy` trả HTTP 503/429 sớm) để tạo backpressure bảo vệ heap JVM khi downstream chậm. Áp dụng cho mọi `ThreadPoolExecutor` production."
+        knowledge: "Hàng đợi unbounded tích lũy không kiểm soát các đối tượng tác vụ vào RAM heap khi tốc độ đến lớn hơn tốc độ xử lý downstream, dẫn tới tăng GC và sập JVM vì `OutOfMemoryError`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "ExecutorService bị shutdown nhưng ứng dụng không chờ awaitTermination; process thoát khi tác vụ quan trọng chưa hoàn tất hoặc tác vụ bị interrupt giữa chừng."
+        resolve: "Triển khai quy trình tắt êm chuẩn hai bước: gọi `executor.shutdown()` để ngừng nhận task mới, sau đó chờ `executor.awaitTermination(timeout, TimeUnit.SECONDS)` cho task đang chạy/chờ hoàn tất trước khi gọi `executor.shutdownNow()` nếu quá hạn, gắn trong `ShutdownHook` và đồng bộ với `terminationGracePeriodSeconds`. Áp dụng cho mọi dịch vụ dùng `ExecutorService`."
+        knowledge: "`ExecutorService.shutdown()` trả về ngay lập tức mà không tự đợi các tác vụ hiện tại kết thúc; nếu luồng chính thoát ngay, tiến trình JVM có thể dừng ngang hoặc hủy mất công việc đang dở."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm dùng ThreadLocal lưu context request nhưng thread pool tái sử dụng worker; giá trị của request trước còn sót và bị đọc trong request kế tiếp."
+        resolve: "Luôn gọi `threadLocal.remove()` trong khối `finally` tại tầng Filter/Interceptor hoặc `TaskDecorator` bao ngoài cùng sau khi hoàn tất mỗi request/task, hoặc sử dụng **`ScopedValue`** trên Java 21+ tự động gắn phạm vi tồn tại theo khối mã thực thi. Áp dụng bắt buộc khi dùng `ThreadLocal` trên thread pool."
+        knowledge: "Worker thread trong pool được tái sử dụng qua nhiều request; `ThreadLocalMap` gắn với đối tượng `Thread` nên dữ liệu không được `remove()` sẽ tồn tại và rò rỉ sang request kế tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng dùng InheritableThreadLocal để truyền context nhưng thread được tạo từ pool trước khi request đến; context không được kế thừa như mong đợi và trace hoặc security context bị thiếu."
+        resolve: "Không dùng `InheritableThreadLocal` khi làm việc với thread pool; thay vào đó chụp rõ ngữ cảnh tại thời điểm submit và bọc tác vụ qua `TaskDecorator`/`Context.wrap` (OpenTelemetry/Micrometer Context Propagation) để nạp và dọn ngữ cảnh quanh từng lần chạy trên worker thread, hoặc dùng `ScopedValue` kèm `StructuredTaskScope`. Áp dụng cho truyền trace/security context."
+        knowledge: "`InheritableThreadLocal` chỉ sao chép giá trị một lần duy nhất lúc khởi tạo thread con mới (`new Thread()`); các worker thread trong pool đã tạo sẵn từ trước sẽ không tự nhận context của các request sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một thread bị interrupt khi đang sleep nhưng code bắt InterruptedException rồi bỏ qua; cơ chế hủy tác vụ không hoạt động và shutdown phải chờ worker hoàn tất ngoài ý muốn."
+        resolve: "Khi bắt `InterruptedException`, luôn khôi phục trạng thái gián đoạn bằng **`Thread.currentThread().interrupt()`** (trừ khi phương thức khai báo `throws InterruptedException` ném thẳng lên trên hoặc tại tầng ngoài cùng chủ động thoát vòng lặp ngay), và kiểm tra `!Thread.currentThread().isInterrupted()` trong vòng lặp công việc. Áp dụng để đảm bảo cơ chế hủy và shutdown hoạt động."
+        knowledge: "Khi `InterruptedException` được ném ra, JVM tự động xóa cờ interrupted về `false`; bắt và nuốt ngoại lệ mà không khôi phục cờ làm mất tín hiệu yêu cầu dừng ở các lớp gọi phía trên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Service dùng wait/notify cho hàng đợi công việc; notify đánh thức một thread không phù hợp trong khi các worker khác tiếp tục chờ và throughput giảm dưới tải."
+        resolve: "Thay thế `wait()`/`notify()` bằng `BlockingQueue` hoặc `ReentrantLock` tách riêng hai đối tượng `Condition` (`notEmpty` và `notFull`) để đánh thức đúng nhóm luồng cần thiết; nếu giữ mô hình monitor cơ bản với nhiều điều kiện chờ trên một khóa, phải dùng `notifyAll()` thay cho `notify()`. Áp dụng để tránh đánh thức nhầm và giảm throughput."
+        knowledge: "`notify()` chỉ đánh thức ngẫu nhiên một thread trong hàng chờ của monitor; nếu đánh thức nhầm luồng không thỏa điều kiện và luồng đó ngủ lại mà không báo tiếp, các luồng phù hợp khác sẽ tiếp tục bị treo chờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một ứng dụng có lock contention tăng sau khi thêm cache; cache hit cao nhưng cập nhật một cấu trúc đồng bộ toàn cục làm nhiều request chờ nhau."
+        resolve: "Thay thế cấu trúc cache khóa toàn cục (như `LinkedHashMap` bọc `synchronized`) bằng thư viện cache đồng thời phân mảnh/lock-free đọc như **Caffeine** (sử dụng đọc không khóa và ring buffer ghi theo lô giảm contention) hoặc phân chia cache thành nhiều shard độc lập theo hash của key. Áp dụng khi cache hit cao nhưng lock contention tăng."
+        knowledge: "Cấu trúc LRU đồng bộ toàn cục buộc cả thao tác đọc (cache hit) cũng phải lấy khóa độc quyền để cập nhật thứ tự truy cập, tạo điểm nghẽn tranh chấp khóa ở tải cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Nhóm dùng ConcurrentHashMap nhưng vẫn khóa toàn bộ map quanh mỗi thao tác; lợi ích đồng thời của cấu trúc bị vô hiệu hóa và contention vẫn cao."
+        resolve: "Xóa bỏ khối `synchronized` bọc ngoài toàn bộ `ConcurrentHashMap`; thay vào đó dùng các phương thức nguyên tử cấp bucket sẵn có của `ConcurrentHashMap` như `computeIfAbsent`, `compute`, `merge` và `putIfAbsent` để giữ tính đúng đắn mà các khóa khác nhau vẫn chạy song song. Áp dụng để tận dụng kiến trúc đồng thời của `ConcurrentHashMap`."
+        knowledge: "`ConcurrentHashMap` khóa tinh vi ở mức từng bucket/node (và đọc không khóa); bọc thêm `synchronized` bên ngoài toàn map đưa toàn bộ truy cập quay về tuần tự trên một khóa duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một hệ thống dùng AtomicReference để cập nhật cấu hình nhưng vòng compareAndSet retry không giới hạn khi nhiều thread ghi đồng thời; CPU tăng do contention và retry."
+        resolve: "Giảm xung đột ghi bằng cách gom cập nhật qua một luồng/hàng đợi chuyên trách (single-writer actor), dùng `LongAdder` nếu chỉ cần cộng dồn số đếm, hoặc chuyển sang dùng khóa chặn (`ReentrantLock`) kèm backoff khi mức độ tranh chấp ghi đồng thời quá cao khiến tỷ lệ thất bại CAS lớn. Áp dụng khi `compareAndSet` retry làm tăng vọt CPU."
+        knowledge: "Vòng lặp CAS không khóa (`compareAndSet` retry) hiệu quả khi xung đột thấp, nhưng khi nhiều thread ghi cùng lúc liên tục, tỷ lệ thất bại CAS cao biến thành vòng lặp đốt CPU và tranh chấp cache line."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Giới hạn tài nguyên OS (cgroup, pids.max, Handle), Affinity và NUMA"
+    cases:
+      - index: 0
+        situation: "Process Java trên Linux bị giới hạn bởi cgroup CPU quota; thread dump cho thấy nhiều thread RUNNABLE nhưng cgroup throttling khiến chúng không nhận đủ thời gian CPU."
+        resolve: "Kiểm tra mức độ bóp băng thông qua `/sys/fs/cgroup/cpu.stat` (`nr_throttled`, `throttled_time`); tinh chỉnh số lượng thread ứng dụng và GC (`-XX:ActiveProcessorCount`, `-XX:ParallelGCThreads`) khớp với CPU quota thực tế, giảm các đợt burst thread đồng loạt hoặc nới/loại bỏ CPU limit quá chật trên Kubernetes. Áp dụng khi thread `RUNNABLE` nhiều nhưng bị chậm do throttling."
+        knowledge: "Cơ chế CFS bandwidth control của Linux `cgroup` cấp phát CPU theo chu kỳ 100ms; khi nhiều thread tiêu thụ hết quota chỉ trong vài chục mili-giây đầu, kernel đóng băng toàn bộ tiến trình tới hết chu kỳ gây trễ đuôi lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng Windows có nhiều thread nhưng process affinity mask giới hạn vào hai logical processor; tổng CPU toàn máy thấp trong khi hai processor được phép chạy luôn bão hòa."
+        resolve: "Kiểm tra và mở rộng lại `ProcessorAffinity` (trong Task Manager -> Set Affinity, cấu hình dịch vụ hoặc API `SetProcessAffinityMask`) cho phép tiến trình sử dụng đầy đủ các logical processor hợp lệ của máy chủ thay vì bị ghim hẹp vào hai nhân. Áp dụng khi thấy bão hòa cục bộ hai nhân trong khi toàn máy còn rảnh."
+        knowledge: "Affinity mask giới hạn tập nhân CPU mà bộ lập lịch Windows được phép điều phối luồng của tiến trình lên chạy; khóa cứng vào 2 nhân làm lãng phí toàn bộ các lõi còn lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Service trên máy NUMA có thread chạy ở node CPU khác với node chứa memory; truy cập remote memory tăng latency khi nhóm thay đổi affinity mà không xét locality."
+        resolve: "Bật cấu hình nhận biết NUMA cho JVM (`-XX:+UseNUMA` để phân bổ vùng nhớ cục bộ theo từng node cho các thread), hoặc ghim hoàn chỉnh cả CPU và chính sách cấp phát bộ nhớ của tiến trình vào cùng một NUMA node (`numactl --cpunodebind=0 --membind=0`). Không chỉ chuyển CPU affinity mà bỏ quên locality của vùng RAM đã cấp phát."
+        knowledge: "Trên hệ thống NUMA, luồng chạy trên node 0 truy cập bộ nhớ nằm ở node 1 phải đi qua bus kết nối liên socket (remote memory access), làm tăng độ trễ và giảm băng thông bộ nhớ đáng kể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một tiến trình Linux tạo quá nhiều thread và chạm giới hạn số task của cgroup pids.max; pthread_create thất bại dù hệ thống còn RAM và CPU."
+        resolve: "Kiểm tra `pids.current` so với `pids.max` trong `/sys/fs/cgroup`, tìm và sửa lỗi rò rỉ tạo OS thread tự do (luôn dùng thread pool cố định/giới hạn hoặc chuyển sang Virtual Threads không ánh xạ 1:1 với OS task), đóng các pool tạm sau sử dụng và nâng giới hạn `pids.max` phù hợp cho workload hợp lệ. Áp dụng khi `pthread_create` báo lỗi dù còn RAM/CPU."
+        knowledge: "Trên Linux, mỗi OS thread là một kernel task tiêu thụ một đơn vị trong hạn mức `pids.max` của cgroup và `RLIMIT_NPROC`; vượt trần này khiến mọi lệnh tạo thread/process mới thất bại với `EAGAIN`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng Windows tạo quá nhiều handle và thread; tiến trình chạm giới hạn tài nguyên hoặc commit charge trong khi nhóm chỉ kiểm tra dung lượng ổ đĩa."
+        resolve: "Dùng **Process Explorer**, **Handle.exe** và Performance Monitor (`Handle Count`, `Thread Count`, `Committed Bytes` so với `Commit Limit`) để phát hiện rò rỉ handle (tệp, socket, registry, event chưa đóng) hoặc rò rỉ thread, sửa mã nguồn giải phóng tài nguyên trong `using`/`finally` và tăng RAM/pagefile nếu thiếu Commit Limit thực sự. Áp dụng cho chẩn đoán cạn tài nguyên Windows."
+        knowledge: "Mỗi thread và handle trên Windows tiêu tốn bộ nhớ kernel pool và **Commit Charge** (tổng RAM ảo cam kết trên RAM + pagefile); rò rỉ handle/thread làm cạn commit limit hoàn toàn độc lập với dung lượng trống trên ổ đĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội vận hành so sánh số thread giữa Linux và Windows như cùng một đại lượng; cách biểu diễn process, kernel thread và user thread khác nhau khiến kết luận về tải không chính xác."
+        resolve: "Chuẩn hóa đơn vị đo khi so sánh đa hệ điều hành: tách bạch user-space virtual threads/fibers khỏi kernel threads (`TID` trong `/proc/<pid>/task` trên Linux vs Thread/Handle objects trên Windows), và đánh giá tải thực tế thông qua run-queue length, tỷ lệ context switch, độ bão hòa CPU/core và latency thay vì đếm thô số lượng thread."
+        knowledge: "Linux dùng chung mô hình `task_struct` cho cả process và kernel thread, trong khi Windows quản lý riêng Process, Kernel Thread, IOCP Thread Pool và Fibers với chi phí cấp phát và lập lịch khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []

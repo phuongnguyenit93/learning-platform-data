@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Phối hợp thay đổi, Build chọn lọc và Kiểm thử"
+    questions:
+      - index: 0
+        question: "Một thay đổi API nội bộ buộc sửa đồng thời thư viện và ba dịch vụ. Lợi thế phối hợp nào của monorepo là phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phát hành cả ba dịch vụ tự động chỉ vì chúng cùng repository."
+            explanation: "Sai. Monorepo không đồng nghĩa với việc phát hành gộp tất cả dịch vụ mỗi lần thay đổi; mỗi dịch vụ vẫn có thể có chu kỳ phát hành riêng."
+          - id: "B"
+            answer: "Sửa mã liên quan trong một change set và chạy kiểm thử chung."
+            explanation: "Đúng. Monorepo cho phép thực hiện thay đổi nguyên tử (atomic change) trên cả thư viện và ba dịch vụ trong cùng một PR/commit, rồi chạy kiểm thử liên kết trước khi merge."
+          - id: "C"
+            answer: "Tách mọi thay đổi sang ba pull request không có liên kết."
+            explanation: "Sai. Tách rời ba PR không liên kết làm mất lợi thế phối hợp nguyên tử của monorepo và dễ gây lệch trạng thái build khi merge từng phần."
+          - id: "D"
+            answer: "Cho phép bỏ kiểm tra tương thích giữa thư viện và dịch vụ."
+            explanation: "Sai. Dù cùng nằm trong một repository, thư viện và các dịch vụ phụ thuộc vẫn bắt buộc phải chạy kiểm thử tương thích để tránh gãy build hoặc lỗi runtime."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Bốn dịch vụ có lịch phát hành và nhóm vận hành độc lập trong polyrepo. Cách tổ chức nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gộp một pipeline duy nhất để bắt buộc phát hành cùng lúc."
+            explanation: "Sai. Ép bốn dịch vụ độc lập phải đi qua một pipeline phát hành đồng loạt làm mất ưu điểm tự chủ và tăng độ trễ giao hàng của mô hình polyrepo."
+          - id: "B"
+            answer: "Bắt mọi repo chờ hoàn tất unit test của các repo không liên quan."
+            explanation: "Sai. Ràng buộc chờ kiểm thử của các repository không có phụ thuộc làm chậm vòng lặp phản hồi CI một cách không cần thiết."
+          - id: "C"
+            answer: "Dùng chung một version tag cho tất cả repository dịch vụ."
+            explanation: "Sai. Ép chung một version tag cho các dịch vụ có nhịp thay đổi khác nhau gây nhầm lẫn phiên bản và khó truy vết artifact."
+          - id: "D"
+            answer: "Thiết lập pipeline riêng, duy trì hợp đồng API giữa các repo."
+            explanation: "Đúng. Trong polyrepo, mỗi repository sở hữu pipeline CI/CD và chu kỳ phát hành riêng, đồng thời giữ tính ổn định tích hợp qua hợp đồng API (API contract) rõ ràng."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Trong monorepo, thư viện `core` vừa đổi và `api`, `worker` phụ thuộc vào nó. Chọn tập kiểm thử nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ kiểm thử `api` vì nó nhận lưu lượng bên ngoài."
+            explanation: "Sai. `worker` cũng phụ thuộc vào `core`; bỏ qua kiểm thử `worker` có thể để lọt lỗi xử lý nền hoặc lỗi biên dịch khi `core` thay đổi."
+          - id: "B"
+            answer: "Chỉ kiểm thử thư mục `core` do thay đổi nằm ở đó."
+            explanation: "Sai. Chỉ chạy test riêng trong `core` không phát hiện được thay đổi giao diện hàm hoặc hành vi làm hỏng các module phụ thuộc là `api` và `worker`."
+          - id: "C"
+            answer: "Kiểm thử `core` và các module phụ thuộc theo đồ thị build."
+            explanation: "Đúng. Công cụ build chọn lọc dựa trên đồ thị phụ thuộc sẽ chạy kiểm thử trên `core` và toàn bộ các module chịu ảnh hưởng trực tiếp hoặc gián tiếp (`api`, `worker`)."
+          - id: "D"
+            answer: "Kiểm thử các module không phụ thuộc để tránh cache cũ."
+            explanation: "Sai. Các module không phụ thuộc `core` không bị ảnh hưởng bởi thay đổi này; kiểm thử chúng thay cho `api` và `worker` vừa lãng phí vừa bỏ sót lỗi thực tế."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Build cache dùng lại kết quả biên dịch sai sau khi nâng compiler. Thành phần nào cần có trong cache key?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên nhánh và thời điểm pipeline được tạo."
+            explanation: "Sai. Thời điểm tạo pipeline làm cache mất hiệu lực liên tục mỗi lần chạy, còn tên nhánh không phản ánh sự thay đổi phiên bản compiler."
+          - id: "B"
+            answer: "Danh sách tác giả các commit trong repository."
+            explanation: "Sai. Danh sách tác giả commit không ảnh hưởng tới kết quả biên dịch nhị phân và không phát hiện được việc nâng cấp compiler."
+          - id: "C"
+            answer: "Mã nguồn, dependency và cấu hình toolchain liên quan."
+            explanation: "Đúng. Cache key đáng tin cậy phải băm đủ đầu vào ảnh hưởng tới output gồm nội dung mã nguồn, phiên bản dependency, cờ build và phiên bản compiler/toolchain."
+          - id: "D"
+            answer: "Tên module và tên workflow đang chạy trên CI."
+            explanation: "Sai. Tên module và tên workflow không thay đổi khi compiler được nâng cấp, nên vẫn dẫn tới lấy nhầm cache cũ."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Monorepo lớn mất nhiều giờ CI vì mọi PR đều chạy toàn bộ job. Điều chỉnh nào ít bỏ sót tác động?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ chạy unit test tại file vừa được chỉnh sửa."
+            explanation: "Sai. Chỉ test đúng file được sửa sẽ bỏ sót các module khác đang phụ thuộc vào file đó và có nguy cơ bị hỏng theo."
+          - id: "B"
+            answer: "Chạy job bị ảnh hưởng dựa trên đồ thị phụ thuộc."
+            explanation: "Đúng. Phân tích đồ thị phụ thuộc (affected graph) giúp xác định chính xác tập module bị tác động trực tiếp và gián tiếp để chạy đủ build/test liên quan mà không phải chạy toàn bộ repo."
+          - id: "C"
+            answer: "Bỏ integration test cho các module không sửa trực tiếp."
+            explanation: "Sai. Nếu một thư viện dùng chung thay đổi, integration test của module phụ thuộc (dù không sửa trực tiếp) vẫn có thể thất bại."
+          - id: "D"
+            answer: "Chỉ chạy CI đầy đủ trên bản release sau khi merge."
+            explanation: "Sai. Trì hoãn kiểm tra đầy đủ tới sau khi merge làm lỗi tích tụ trên nhánh chính và chặn luồng phát triển của nhiều đội."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Ranh giới mã nguồn, Phân quyền Review và Chia sẻ thư viện"
+    questions:
+      - index: 0
+        question: "Một module monorepo thường xuyên import thẳng lớp `internal` của module khác. Cách bảo vệ ranh giới nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho mọi module dùng trực tiếp `internal` để giảm mã lặp."
+            explanation: "Sai. Import tự do vào chi tiết `internal` tạo phụ thuộc chằng chịt (tight coupling), khiến bất kỳ tái cấu trúc nội bộ nào cũng phá vỡ các module khác."
+          - id: "B"
+            answer: "Định nghĩa API công khai và kiểm quy tắc phụ thuộc chéo."
+            explanation: "Đúng. Phơi bày bề mặt API công khai rõ ràng kết hợp kiểm tra quy tắc ranh giới tự động trong CI ngăn phụ thuộc trái phép vào phần `internal`."
+          - id: "C"
+            answer: "Yêu cầu các đội đặt tiền tố trong tên lớp nội bộ."
+            explanation: "Sai. Đặt quy ước tiền tố tên lớp chỉ mang tính nhắc nhở thủ công, không tự động chặn được hành vi import chéo trong trình biên dịch hoặc CI."
+          - id: "D"
+            answer: "Chỉ đặt mỗi module trong một thư mục có tên riêng."
+            explanation: "Sai. Tách thư mục đơn thuần không ngăn trình biên dịch hay lập trình viên import trực tiếp tệp từ thư mục của module khác."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Đội `payments` phải duyệt các thay đổi tại `services/payments/` trong monorepo. Cấu hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt tên nhóm vào README mà không cấu hình điều kiện bắt buộc merge."
+            explanation: "Sai. Ghi chú trong `README` không có hiệu lực cưỡng chế kỹ thuật trên hệ thống quản lý mã nguồn khi mở hoặc merge Pull Request."
+          - id: "B"
+            answer: "Cho phép người mở PR tự phê duyệt thay đổi của họ."
+            explanation: "Sai. Tự phê duyệt làm mất cơ chế kiểm tra chéo độc lập và không bảo đảm đội `payments` xem xét thay đổi trong phạm vi sở hữu của mình."
+          - id: "C"
+            answer: "Chỉ thêm nhãn `payments` sau khi mã đã được merge."
+            explanation: "Sai. Gắn nhãn sau khi merge chỉ mang tính phân loại hậu kiểm, không ngăn được thay đổi chưa được đội `payments` duyệt đi vào nhánh chính."
+          - id: "D"
+            answer: "Gán owner theo đường dẫn và bắt buộc review trước merge."
+            explanation: "Đúng. Khai báo quy tắc sở hữu theo đường dẫn (ví dụ qua `CODEOWNERS`) kết hợp bảo vệ nhánh yêu cầu code owner approval trước khi merge bảo đảm đúng đội kiểm soát thay đổi."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Hai dịch vụ ở polyrepo cùng dùng thư viện kiểm tra dữ liệu. Cách chia sẻ nào dễ truy vết phiên bản?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phát hành package có phiên bản, nâng phụ thuộc qua PR."
+            explanation: "Đúng. Đóng gói thư viện thành package gắn Semantic Versioning lên artifact registry và cập nhật thông qua PR/lockfile cho phép mỗi dịch vụ kiểm soát thời điểm nâng cấp và truy vết chính xác phiên bản đang dùng."
+          - id: "B"
+            answer: "Đọc trực tiếp nhánh `main` của repo thư viện lúc chạy."
+            explanation: "Sai. Kéo trực tiếp nhánh `main` di động khiến bản build không tái lập được và bất kỳ commit mới nào ở thư viện cũng có thể làm hỏng đột ngột dịch vụ."
+          - id: "C"
+            answer: "Sao chép mã thư viện vào từng repo khi có lỗi build."
+            explanation: "Sai. Copy mã thủ công vào từng repo làm mất lịch sử phiên bản dùng chung, gây phân mảnh và khó kiểm soát bản vá."
+          - id: "D"
+            answer: "Để từng dịch vụ tự sửa bản sao thư viện mà không đồng bộ."
+            explanation: "Sai. Mỗi dịch vụ tự sửa bản sao riêng sẽ tạo ra các biến thể khác nhau, không thể truy vết hay tái sử dụng bản sửa lỗi chung."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Phát hành độc lập, Tương thích API và Quản trị mã dùng chung"
+    questions:
+      - index: 0
+        question: "Monorepo chứa bốn dịch vụ nhưng mỗi đội cần phát hành một dịch vụ riêng. Thiết kế nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn tăng version và phát hành cả bốn sau mỗi commit."
+            explanation: "Sai. Phát hành lại cả những dịch vụ không đổi gây lãng phí tài nguyên, tăng rủi ro downtime và làm mất quyền tự chủ phát hành của từng đội."
+          - id: "B"
+            answer: "Tạo artifact và luồng release riêng cho từng dịch vụ."
+            explanation: "Đúng. Cấu hình pipeline build theo thay đổi từng đường dẫn để đóng gói artifact, gắn phiên bản và triển khai độc lập cho từng dịch vụ trong monorepo."
+          - id: "C"
+            answer: "Bắt mọi đội dùng một lịch deploy vì cùng Git history."
+            explanation: "Sai. Dùng chung lịch sử Git không bắt buộc phải triển khai chung một lịch; các đội vẫn cần quy trình release tách biệt theo từng dịch vụ."
+          - id: "D"
+            answer: "Chỉ phát hành khi tất cả dịch vụ cùng đổi source."
+            explanation: "Sai. Điều kiện này khiến các đội phải chờ nhau vô lý, triệt tiêu khả năng giao phần mềm nhanh và độc lập."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Hai dịch vụ ở polyrepo cần nâng API có thay đổi phá vỡ client cũ. Cách triển khai nào giảm gián đoạn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Duy trì tương thích chuyển tiếp, kiểm contract và chuyển dần."
+            explanation: "Đúng. Trong polyrepo, hai dịch vụ triển khai tách rời nên cần hỗ trợ song song phiên bản API cũ và mới, kiểm thử hợp đồng (contract testing) và chuyển dịch từng client sang bản mới trước khi gỡ bản cũ."
+          - id: "B"
+            answer: "Chỉ đổi tag repository mà giữ hợp đồng đang không khớp."
+            explanation: "Sai. Đổi tag repository không giải quyết việc định dạng request/response giữa provider và client đang không tương thích."
+          - id: "C"
+            answer: "Đồng thời xóa endpoint cũ mà không kiểm ứng dụng gọi tới."
+            explanation: "Sai. Xóa ngay endpoint cũ khi các repo client khác chưa nâng cấp sẽ gây lỗi diện rộng ngay khi triển khai."
+          - id: "D"
+            answer: "Triển khai provider phá vỡ API trước rồi sửa client sau khi lỗi xuất hiện."
+            explanation: "Sai. Để lỗi phát sinh ở production rồi mới sửa client gây gián đoạn trải nghiệm người dùng và vi phạm quy trình phát hành an toàn."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Các polyrepo đang sao chép cùng logic xác thực, khiến bản vá phân tán. Biện pháp quản trị nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tách thành package dùng chung có version và quy trình cập nhật."
+            explanation: "Đúng. Gom logic xác thực về một nguồn duy nhất, xuất bản thành package có phiên bản kèm quy trình cập nhật tự động giúp vá lỗi bảo mật tập trung và đồng bộ."
+          - id: "B"
+            answer: "Giữ bản sao ở mọi repo để mỗi đội sửa lỗi độc lập."
+            explanation: "Sai. Duy trì nhiều bản sao độc lập khiến lỗ hổng bảo mật ở logic xác thực dễ bị bỏ sót ở một số repository."
+          - id: "C"
+            answer: "Đồng bộ mã bằng thao tác copy thủ công khi có sự cố."
+            explanation: "Sai. Copy thủ công khi xảy ra sự cố rất dễ sai sót, thiếu kiểm thử nhất quán và phản ứng chậm."
+          - id: "D"
+            answer: "Chỉ ghi danh sách nơi dùng mã trong wiki rồi để nguyên."
+            explanation: "Sai. Liệt kê trên wiki không tự cập nhật mã nguồn hay giải quyết tình trạng phân tán bản vá giữa các polyrepo."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Chuyển đổi mô hình, Bảo mật CI và Đánh giá mở rộng"
+    questions:
+      - index: 0
+        question: "Đội chuyển nhiều polyrepo vào một monorepo và muốn tránh gián đoạn CI. Cách thực hiện nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển toàn bộ vào thư mục gốc, bỏ pipeline cũ ngay lập tức."
+            explanation: "Sai. Xóa bỏ pipeline cũ và dồn tất cả cùng lúc không có bước chuyển tiếp dễ làm đứt luồng build/deploy của các đội đang vận hành."
+          - id: "B"
+            answer: "Buộc các dịch vụ phát hành cùng lúc sau khi chuyển repository."
+            explanation: "Sai. Ép phát hành đồng thời làm tăng độ phức tạp và rủi ro sự cố không cần thiết trong giai đoạn chuyển đổi kho mã."
+          - id: "C"
+            answer: "Lập bản đồ owner, dependency, chuyển dần và kiểm chứng CI."
+            explanation: "Đúng. Lập danh sách chủ sở hữu, rà soát phụ thuộc và đường dẫn build, di chuyển từng phần đồng thời kiểm chứng pipeline CI mới chạy ổn định trước khi ngừng repo cũ giúp chuyển đổi an toàn."
+          - id: "D"
+            answer: "Xóa nhánh phát hành cũ trước khi kiểm đủ các workflow."
+            explanation: "Sai. Xóa nhánh phát hành cũ trước khi xác minh workflow mới khiến đội mất phương án dự phòng hoặc hoàn tác nếu quá trình di chuyển gặp lỗi."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Một phần monorepo chuẩn bị tách thành repo độc lập nhưng còn import trực tiếp code nội bộ. Bước nào ưu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ đổi URL repository mà không sửa phụ thuộc mã nguồn."
+            explanation: "Sai. Khi tách sang repository mới, các đường dẫn import tương đối nội bộ trong monorepo cũ sẽ bị gãy ngay lập tức."
+          - id: "B"
+            answer: "Copy mọi module phụ thuộc rồi giữ các bản sao vô thời hạn."
+            explanation: "Sai. Sao chép toàn bộ module phụ thuộc sang giữ vô thời hạn tạo nợ kỹ thuật và phân tán bản vá tương tự polyrepo sao chép mã."
+          - id: "C"
+            answer: "Xóa các kiểm thử liên module để tránh lỗi lúc tách repository."
+            explanation: "Sai. Xóa bài kiểm thử chỉ che giấu lỗi đứt gãy hợp đồng tích hợp sau khi tách repository."
+          - id: "D"
+            answer: "Tách ranh giới rõ, thay import chéo bằng API hoặc package."
+            explanation: "Đúng. Trước khi tách repository, cần loại bỏ phụ thuộc trực tiếp vào code nội bộ bằng cách định nghĩa ranh giới rõ ràng và chuyển sang giao tiếp qua API mạng hoặc package có phiên bản."
+        correctAnswerId: "D"
+      - index: 2
+        question: "CI monorepo chạy PR từ fork; job deploy giữ secret môi trường production. Kiểm soát nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấp secret production cho mọi PR để kiểm thử thống nhất."
+            explanation: "Sai. Mã nguồn từ fork là không tin cậy; cấp secret production cho job chạy trên PR có thể bị khai thác để đánh cắp thông tin xác thực."
+          - id: "B"
+            answer: "Chỉ dùng CODEOWNERS, vì nó chặn toàn bộ script độc hại."
+            explanation: "Sai. `CODEOWNERS` kiểm soát việc merge PR chứ không ngăn được workflow CI tự động chạy script sửa đổi trong PR trước khi được duyệt."
+          - id: "C"
+            answer: "Đưa secret vào file cấu hình chung để job nào cũng đọc."
+            explanation: "Sai. Lưu secret trong tệp cấu hình chung khiến cả mã nguồn không tin cậy lẫn mọi job không cần thiết đều đọc được bí mật."
+          - id: "D"
+            answer: "Giới hạn secret ở job tin cậy và kiểm nguồn thực thi."
+            explanation: "Đúng. Tách biệt ranh giới tin cậy: PR từ fork chỉ chạy kiểm thử không có secret và không có quyền ghi, còn secret production chỉ được cấp cho job deploy chạy trên nhánh bảo vệ hoặc sau khi xác nhận nguồn thực thi."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Cần quyết định giữ monorepo hay chuyển polyrepo khi tổ chức mở rộng. Dữ liệu nào có ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đếm tổng số commit trong repository hiện tại theo tháng."
+            explanation: "Sai. Số lượng commit thuần túy chỉ phản ánh tần suất ghi nhận thay đổi, không cho biết mức độ tắc nghẽn phối hợp hay chi phí bảo trì."
+          - id: "B"
+            answer: "So sánh kích thước thư mục `.git` giữa hai mô hình."
+            explanation: "Sai. Kích thước `.git` có thể tối ưu bằng shallow/partial clone hoặc sparse checkout, không phải thước đo chính về hiệu quả tổ chức đội ngũ và tốc độ giao phần mềm."
+          - id: "C"
+            answer: "Đo coupling, thời gian CI, lead time và ranh giới đội."
+            explanation: "Đúng. Đánh giá mức độ phụ thuộc chéo (coupling), thời gian phản hồi CI, thời gian đưa thay đổi ra production (lead time) và ranh giới sở hữu giữa các đội phản ánh trực tiếp sự đánh đổi giữa monorepo và polyrepo."
+          - id: "D"
+            answer: "Thống kê số lượng branch còn mở ở ngày tổng kết."
+            explanation: "Sai. Số lượng branch mở chỉ phản ánh thói quen dọn nhánh cục bộ hoặc PR tồn đọng nhất thời, không đủ cơ sở quyết định kiến trúc kho mã."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Hai sản phẩm phải có nhóm người được đọc mã nguồn hoàn toàn tách biệt. Chiến lược nào thuận lợi hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng repo riêng, áp quyền truy cập theo từng repository."
+            explanation: "Đúng. Git cấp quyền đọc ở mức repository; tách hai sản phẩm thành các repository riêng (polyrepo) cho phép thiết lập ranh giới kiểm soát truy cập đọc và clone triệt để, đơn giản."
+          - id: "B"
+            answer: "Dùng một monorepo và gán CODEOWNERS cho mỗi thư mục."
+            explanation: "Sai. `CODEOWNERS` chỉ chỉ định người duyệt PR, không hạn chế bất kỳ ai có quyền đọc repository clone và xem toàn bộ thư mục khác."
+          - id: "C"
+            answer: "Giữ monorepo và chỉ ẩn đường dẫn trên giao diện web."
+            explanation: "Sai. Che giấu trên UI không ngăn được người dùng `git clone` hoặc truy cập tệp qua Git CLI và API."
+          - id: "D"
+            answer: "Dùng một nhánh Git riêng trong cùng repo cho từng nhóm để phân quyền đọc."
+            explanation: "Sai. Trong cùng một repository Git tiêu chuẩn, người dùng có quyền đọc repo sẽ tải được các đối tượng hoặc nhánh chung; Git không thiết kế phân quyền đọc cô lập tuyệt đối theo từng nhánh."
+        correctAnswerId: "A"

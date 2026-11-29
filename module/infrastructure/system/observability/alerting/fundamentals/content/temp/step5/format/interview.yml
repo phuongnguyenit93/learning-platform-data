@@ -1,0 +1,961 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nền tảng Observability và Cảnh báo Có Ý nghĩa"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích sự khác nhau giữa monitoring, observability và alerting trong vận hành một hệ thống như thế nào?"
+        knowledge: "Cần phân biệt 3 khái niệm bổ trợ nhau: Monitoring theo dõi liên tục các chỉ số đã biết trước (known unknowns) xem có vượt ngưỡng không; Observability là khả năng suy luận trạng thái bên trong hệ thống qua tín hiệu đầu ra (metrics, logs, traces) để điều tra cả lỗi chưa từng lường trước (unknown unknowns); còn Alerting là lớp ra quyết định chuyển tín hiệu quan trọng thành thông báo hành động gửi tới người trực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một cảnh báo có ý nghĩa cần giúp người nhận đưa ra quyết định hoặc hành động gì?"
+        knowledge: "Cần bám sát nguyên tắc actionable alert trong SRE: một cảnh báo có ý nghĩa phải trả lời được 3 câu hỏi cho người nhận: 1) Cái gì đang hỏng và ảnh hưởng đến người dùng/nghiệp vụ ra sao; 2) Mức độ khẩn cấp để chọn phản ứng (xử lý ngay, tạo ticket hay theo dõi); 3) Nên bắt đầu kiểm tra và giảm thiểu rủi ro ở đâu qua ngữ cảnh, dashboard và runbook đi kèm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt sự kiện quan sát được, dấu hiệu bất thường và sự cố thực sự ảnh hưởng người dùng ra sao?"
+        knowledge: "Cần phân tầng mức độ từ dữ liệu thô tới tác động kinh doanh: sự kiện quan sát được là bản ghi rời rạc bình thường (deploy, restart, log); dấu hiệu bất thường là chỉ số lệch baseline nhưng có thể tự hồi phục hoặc chưa chạm ngưỡng dịch vụ (ví dụ CPU tăng nhưng latency vẫn đạt SLO); còn sự cố (incident) là tình trạng suy giảm trải nghiệm người dùng hoặc đe dọa trực tiếp SLO/SLA cần can thiệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xây dựng quy trình từ tín hiệu observability đến cảnh báo và phản ứng của người trực như thế nào?"
+        knowledge: "Cần nắm chu trình khép kín của hệ thống alerting: thu thập và chuẩn hóa tín hiệu (metrics/logs/traces/synthetic) -> đánh giá luật cảnh báo (evaluation window + pending) -> xử lý trung gian (deduplication, grouping, inhibition, silence, routing) -> phân phối theo kênh tương ứng mức nghiêm trọng -> người trực tiếp nhận, điều tra theo runbook/dashboard -> hậu kiểm để tinh chỉnh lại rule."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích vì sao không nên tạo cảnh báo cho mọi metric có thể thu thập?"
+        knowledge: "Cần hiểu hệ quả của việc cảnh báo mọi thứ: phần lớn metric phản ánh trạng thái nội bộ không gắn với tác động người dùng hoặc không có hành động khắc phục rõ ràng; cảnh báo quá mức làm bùng phát nhiễu, gây hội chứng mệt mỏi cảnh báo (alert fatigue), khiến kỹ sư trực quen tay bỏ qua cả những cảnh báo nghiêm trọng thật sự và làm tăng chi phí vận hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ chọn giữa metrics, logs, traces và synthetic checks làm nguồn phát hiện sự cố theo tiêu chí nào?"
+        knowledge: "Cần phân biệt thế mạnh từng loại tín hiệu khi phát hiện sự cố: metrics gọn nhẹ, tổng hợp nhanh theo chuỗi thời gian nên làm nguồn chính cho alert rule liên tục; logs phù hợp cảnh báo theo mẫu lỗi đặc thù hoặc sự kiện bảo mật nhưng tốn chi phí quét ở tải lớn; traces dùng khoanh vùng nguyên nhân chậm sau khi đã cảnh báo; còn synthetic checks phát hiện lỗi từ góc nhìn người dùng ngoài biên kể cả khi traffic thật bằng 0."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt cảnh báo về triệu chứng người dùng với cảnh báo về nguyên nhân kỹ thuật bằng ví dụ nào?"
+        knowledge: "Cần nắm triết lý symptom-based alerting (Google SRE): cảnh báo triệu chứng phản ánh trực tiếp trải nghiệm khách hàng bị hỏng (như API trả 5xx tăng, độ trễ checkout P99 vượt SLO) nên dùng để gọi on-call (page); còn cảnh báo nguyên nhân kỹ thuật (như CPU cao, disk 75%, một Pod restart nhưng chưa trễ SLA) là tín hiệu chẩn đoán phụ trợ hoặc cảnh báo sớm dạng ticket/dashboard."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ quyết định khi nào một tín hiệu cần cảnh báo ngay và khi nào chỉ nên hiển thị trên dashboard ra sao?"
+        knowledge: "Cần đối chiếu theo hai tiêu chí: tính khẩn cấp (đã hoặc sắp làm cạn error budget, mất dịch vụ hoặc mất dữ liệu nếu không xử lý sớm) và khả năng hành động của con người (có thao tác ứng phó rõ ràng); nếu một chỉ số chỉ mang tính xu hướng dài hạn, tự hồi phục được, hoặc chỉ dùng để điều tra ngữ cảnh sau khi có triệu chứng chính thì chỉ nên đặt trên dashboard."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác định trách nhiệm xử lý và người sở hữu trước khi đưa một cảnh báo mới vào vận hành như thế nào?"
+        knowledge: "Cần áp dụng nguyên tắc ownership ngay từ bước định nghĩa alert rule: mọi cảnh báo phải gắn rõ nhãn sở hữu (`team`, `service`, `owner`) ánh xạ tới lịch trực (on-call schedule) và kênh routing cụ thể, kèm runbook đã thống nhất với nhóm chịu trách nhiệm — tránh đưa vào production cảnh báo không rõ nhóm nào có thẩm quyền xử lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ đánh giá mối liên hệ giữa chất lượng cảnh báo, thời gian phát hiện và thời gian khắc phục sự cố ra sao?"
+        knowledge: "Cần liên hệ chất lượng cảnh báo với hai chỉ số vận hành MTTD (Mean Time To Detect) và MTTR (Mean Time To Resolve): cảnh báo nhạy và chính xác giúp rút ngắn MTTD mà không tạo nhiễu giả; cảnh báo giàu ngữ cảnh (đúng severity, có nhãn định vị service/cluster, liên kết runbook/dashboard/trace) giúp người trực không mất thời gian tìm nguyên nhân từ đầu, từ đó giảm mạnh MTTR."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ mô tả đặc điểm của một cảnh báo có thể hành động được và một cảnh báo chỉ tạo thêm nhiễu như thế nào?"
+        knowledge: "Cần đối chiếu hai thái cực: actionable alert gắn với tác động thực tế, tỷ lệ báo giả thấp, chỉ rõ đối tượng bị ảnh hưởng và dẫn tới bước khắc phục cụ thể; ngược lại noisy alert thường bắn liên tục rồi tự tắt (flapping), trùng lặp nhiều bản sao, không có hành động xử lý nào ngoài việc chờ hoặc silence, và khiến người trực bỏ qua."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xây dựng tiêu chí để biết người trực có đủ thông tin hành động mà không cần tìm hiểu lại từ đầu ra sao?"
+        knowledge: "Cần kiểm chứng tính tự cung cấp thông tin của thông báo: nhìn vào nội dung alert phải biết ngay dịch vụ/môi trường/vùng nào lỗi, giá trị đo hiện tại so với ngưỡng/SLO, mức độ nghiêm trọng, khoảng thời gian bắt đầu, kèm đường dẫn trực tiếp tới dashboard đã lọc đúng nhãn và runbook hướng dẫn xác nhận/giảm thiểu rủi ro."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thiết kế SLI, SLO, Error Budget và Tín hiệu Cảnh báo"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích SLI, SLO và SLA khác nhau về mục đích và đối tượng sử dụng như thế nào?"
+        knowledge: "Cần phân tách 3 khái niệm theo vai trò kỹ thuật và kinh doanh: SLI (Service Level Indicator) là thước đo định lượng phản ánh độ tin cậy dịch vụ (ví dụ tỷ lệ request thành công); SLO (Service Level Objective) là mục tiêu nội bộ kỹ thuật đặt trên SLI trong một cửa sổ thời gian để cân bằng phát hành tính năng và độ ổn định; SLA (Service Level Agreement) là hợp đồng pháp lý/tài chính với khách hàng có điều khoản bồi thường nếu vi phạm (thường nới lỏng hơn SLO)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn SLI phù hợp cho một API cần đáp ứng nhanh và trả kết quả chính xác như thế nào?"
+        knowledge: "Cần kết hợp nhiều SLI đại diện cho các chiều chất lượng của API tương tác: Availability SLI (tỷ lệ request hợp lệ trả về không lỗi server), Latency SLI (tỷ lệ request hoàn thành dưới ngưỡng thời gian mục tiêu tính từ histogram), và khi cần đảm bảo logic nghiệp vụ có thể bổ sung Correctness/Data Quality SLI (từ synthetic check hoặc kiểm tra tính toàn vẹn phản hồi)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt availability, latency, error rate và correctness khi đánh giá trải nghiệm người dùng ra sao?"
+        knowledge: "Cần phân biệt 4 khía cạnh trải nghiệm: Availability đo khả năng dịch vụ phục vụ được yêu cầu (good/valid requests); Error rate là phần bù lỗi trong tổng request; Latency đo tốc độ phản hồi (request nhanh vẫn có thể trả lỗi, và request thành công nhưng quá chậm cũng làm người dùng bỏ cuộc); Correctness kiểm tra dữ liệu trả về có đúng nghiệp vụ hay bị sai lệch/cũ dù HTTP vẫn trả 200 OK."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ chọn mẫu số và tử số cho SLI tỷ lệ request thành công để tránh làm sai lệch kết quả như thế nào?"
+        knowledge: "Cần áp dụng công thức chuẩn good_events / valid_events: loại bỏ khỏi cả tử số và mẫu số các request không hợp lệ hoặc không phản ánh chất lượng dịch vụ (như health check nội bộ, bot scan 404, hoặc lỗi client nhập sai 400/401 nếu không do hệ thống gây ra), đồng thời đo gần phía người dùng nhất có thể (API Gateway/Load Balancer) để không bỏ sót request bị từ chối trước khi vào app."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân loại các mã phản hồi HTTP được tính là lỗi trong SLI theo hợp đồng dịch vụ và ngữ cảnh request ra sao?"
+        knowledge: "Cần phân biệt theo trách nhiệm hệ thống thay vì gộp máy móc mọi mã khác 2xx: mã `5xx` (và timeout/ngắt kết nối ở LB) là lỗi hệ thống tính vào bad events; mã `4xx` thường là lỗi client nhưng các trường hợp đặc thù như `429` (do hệ thống quá tải), `401`/`403` bất thường do dịch vụ Auth hỏng hoặc `404` trên endpoint vốn phải tồn tại cần xem xét tính là lỗi dịch vụ tùy hợp đồng API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xây dựng SLI độ trễ từ histogram thay vì chỉ dựa vào giá trị trung bình như thế nào?"
+        knowledge: "Cần nắm nguyên lý histogram bucket (như `le` trong Prometheus): giá trị trung bình che giấu các request chậm ở đuôi phân phối và không cộng gộp chính xác giữa nhiều server; xây dựng SLI từ histogram cho phép tính tỷ lệ request nằm trong bucket đạt ngưỡng (ví dụ `<= 300ms`) hoặc ước lượng phân vị (`histogram_quantile` P95/P99) trên toàn cụm với độ chính xác phụ thuộc thiết kế ranh giới bucket."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đánh giá việc chọn percentile độ trễ có phản ánh đúng trải nghiệm của người dùng quan trọng hay không ra sao?"
+        knowledge: "Cần phân tích rủi ro của việc gộp chung phân vị toàn hệ thống: một lượng lớn request nhẹ (như `/health` hay GET cache) ở P50/P90 có thể che khuất độ trễ nghiêm trọng ở P99 của endpoint quan trọng (như `/checkout` hay `/login`), hoặc khách hàng lớn tạo ít request hơn lưu lượng nền; cần tách SLI/percentile theo từng nhóm route trọng yếu hoặc tier khách hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định khoảng thời gian đo SLO cho dịch vụ có lưu lượng biến động theo giờ và ngày như thế nào?"
+        knowledge: "Cần hiểu tác động của compliance window (thường 28 hoặc 30 ngày rolling window): cửa sổ đủ dài giúp bao phủ chu kỳ ngày/đêm và cuối tuần, tránh phản ứng thái quá trước biến động ngắn; đồng thời cần phân biệt cửa sổ tính SLO tổng thể (28-30 ngày) với cửa sổ trượt ngắn/dài dùng để kích hoạt cảnh báo tiêu thụ error budget theo thời gian thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ giải thích error budget biểu diễn phần sai lệch được chấp nhận so với SLO như thế nào?"
+        knowledge: "Cần nắm công thức nền tảng: Error Budget = 100% - SLO (ví dụ SLO 99.9% trong 30 ngày cho phép tối đa 0.1% request lỗi hoặc tương đương ~43.2 phút downtime); error budget biến độ tin cậy thành một tài nguyên hữu hạn dùng chung giữa đội phát triển và vận hành để quyết định tốc độ deploy, thử nghiệm tính năng mới hay đóng băng thay đổi khi budget gần cạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ tính và diễn giải tốc độ tiêu thụ error budget khi tỷ lệ lỗi đột ngột tăng như thế nào?"
+        knowledge: "Cần nắm khái niệm Burn Rate: Burn Rate = Tỷ lệ lỗi đo được / (1 - SLO). Burn rate bằng 1 nghĩa là nếu duy trì mức lỗi đó liên tục, error budget sẽ cạn đúng hết cửa sổ SLO (ví dụ 30 ngày); burn rate bằng 14.4 nghĩa là tiêu thụ hết 2% ngân sách 30 ngày chỉ trong 1 giờ, phản ánh mức độ khẩn cấp chuẩn hóa theo từng dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phân biệt một SLO vừa bị vi phạm với nguy cơ sớm cạn error budget để chọn hành động phù hợp ra sao?"
+        knowledge: "Cần phân biệt góc nhìn phản ứng sự cố (real-time) và quản trị rủi ro (dài hạn): cảnh báo burn rate cao phát hiện nguy cơ sự cố đang đốt ngân sách nhanh để on-call can thiệp ngăn chặn trước khi cạn error budget; còn khi tổng ngân sách cửa sổ 30 ngày đã cạn (SLO bị vi phạm), hành động tương ứng mang tính quản trị kỹ thuật như ưu tiên sửa nợ tin cậy, siết kiểm thử hoặc tạm dừng phát hành rủi ro cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ lựa chọn cảnh báo theo error-budget burn rate thay vì ngưỡng CPU khi mục tiêu là bảo vệ người dùng như thế nào?"
+        knowledge: "Cần hiểu ưu thế của Multi-window Multi-burn-rate Alerting: CPU cao chưa chắc làm hỏng API (nhiều khi hệ thống đang xử lý tải hiệu quả), còn ngưỡng lỗi tĩnh dễ báo động giả hoặc quá trễ; cảnh báo theo burn rate gắn trực tiếp với phần trăm error budget còn lại của SLO nên cùng một chính sách tự động co giãn phù hợp mức độ cam kết của từng dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ thiết kế cảnh báo burn rate kết hợp cửa sổ ngắn và dài để cân bằng tốc độ phát hiện với nhiễu ra sao?"
+        knowledge: "Cần nắm mô hình multi-window burn rate (Google SRE Workbook): kết hợp điều kiện AND giữa một cửa sổ dài (ví dụ 1h với burn rate 14.4 đốt 2% budget) để đánh giá mức độ nghiêm trọng và một cửa sổ ngắn (ví dụ 5m = 1/12 cửa sổ dài) để đảm bảo sự cố vẫn đang xảy ra lúc phát cảnh báo, giúp vừa phát hiện nhanh khi lỗi bùng phát vừa tắt alert nhanh ngay sau khi khắc phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ đánh giá tác động của việc đặt SLO quá chặt hoặc quá lỏng lên số lượng cảnh báo như thế nào?"
+        knowledge: "Cần phân tích hệ quả hai chiều: đặt SLO quá chặt (cao hơn nhu cầu thực tế của khách hàng hoặc năng lực kiến trúc) làm error budget quá nhỏ, khiến chỉ vài dao động nhỏ cũng kích hoạt burn-rate alert liên tục (gây alert fatigue); đặt SLO quá lỏng làm ngân sách quá lớn, che lấp suy giảm trải nghiệm thật của người dùng và khiến cảnh báo phát hiện sự cố quá chậm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ xác định dịch vụ ít request cần cách phát hiện lỗi nào để tránh mẫu SLI quá nhỏ gây dao động?"
+        knowledge: "Cần nhận diện bài toán mẫu thống kê nhỏ (low-traffic SLI): khi một dịch vụ chỉ có vài request mỗi phút, chỉ 1-2 lỗi cũng làm burn rate vọt lên rất cao gây báo giả; giải pháp là kết hợp kiểm tra số lượng sự kiện lỗi tối thiểu, kéo dài cửa sổ đánh giá, hoặc bổ sung synthetic monitoring (probing định kỳ với tần suất ổn định) để tạo dòng mẫu đều đặn cho SLI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ xử lý trường hợp không có lưu lượng trong khoảng đo SLI mà vẫn tránh hiểu nhầm là dịch vụ khỏe như thế nào?"
+        knowledge: "Cần nhận diện lỗi chia cho 0 (`0 / 0 = NaN`) trong biểu thức tỷ lệ khi lưu lượng bằng 0: nếu `NaN` làm biểu thức so sánh trả false, alert sẽ im lặng hoàn toàn dù nguyên nhân mất traffic là do Ingress/DNS/LB chết hẳn; cần kết hợp cảnh báo phát hiện sụt giảm traffic đột ngột và synthetic checks từ ngoài hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ phân biệt cảnh báo theo yêu cầu khách hàng với cảnh báo theo tài nguyên hạ tầng như thế nào?"
+        knowledge: "Cần phân biệt theo mục tiêu và mức độ ưu tiên: cảnh báo hướng khách hàng (SLI/SLO, synthetic endpoint, business KPI) phản ánh trực tiếp tác động bên ngoài và thường nhận mức độ nghiêm trọng cao (page); cảnh báo tài nguyên hạ tầng (CPU, RAM, disk, IOPS, node down) đóng vai trò phòng ngừa cạn kiệt dung lượng hoặc hỗ trợ khoanh vùng nguyên nhân gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ chọn tín hiệu golden signals hoặc RED và USE cho các loại dịch vụ khác nhau như thế nào?"
+        knowledge: "Cần nắm phạm vi áp dụng chuẩn của 3 bộ phương pháp: Four Golden Signals (Latency, Traffic, Errors, Saturation) dùng tổng quát cho hệ thống phân tán; RED (Rate, Errors, Duration) phù hợp nhất cho các dịch vụ xử lý request/API (microservices); còn USE (Utilization, Saturation, Errors) chuyên dùng để đo sức khỏe tài nguyên hạ tầng (CPU, RAM, Disk, Network, Connection pool)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ xác định những phụ thuộc quan trọng khiến một SLO cấp ứng dụng bị ảnh hưởng từ dịch vụ khác ra sao?"
+        knowledge: "Cần xây dựng bản đồ phụ thuộc (dependency graph) và phân tách critical path (đồng bộ trên luồng request chính) với non-critical path (bất đồng bộ hoặc có fallback/circuit breaker): tổng SLO của dịch vụ cha bị giới hạn bởi chuỗi phụ thuộc đồng bộ phía sau, nên cần đo SLI tại cả ranh giới gọi đi tới dependency để tránh đổ lỗi nhầm và tính đúng ngân sách lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ giải thích tại sao nhiều cảnh báo CPU cao không nhất thiết phản ánh mức độ ảnh hưởng đến người dùng?"
+        knowledge: "Cần hiểu CPU là chỉ số tiêu thụ tài nguyên (utilization), không phải chỉ số trải nghiệm (symptom): CPU 85-90% trong đợt tải batch nền, autoscale đang xử lý, hoặc tận dụng tốt tài nguyên mà latency/error rate vẫn đạt SLO không gây hại cho người dùng; các trường hợp quá tải thật sẽ thể hiện ở Saturation (run queue/throttling) và SLI Latency/Errors."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Thiết kế Ngưỡng, Biểu thức và Luật Cảnh báo"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn ngưỡng cảnh báo tĩnh cho tài nguyên có giới hạn rõ ràng bằng cách nào?"
+        knowledge: "Cần xác định loại tài nguyên phù hợp với static threshold: các tài nguyên có trần vật lý hoặc giới hạn cấu hình cứng (như dung lượng đĩa, số connection pool tối đa, số file descriptor, dung lượng bộ nhớ container, thời hạn chứng chỉ TLS), sau đó đặt ngưỡng dựa trên khoảng thời gian dự phòng cần thiết để can thiệp (headroom) trước khi chạm trần gây gián đoạn dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ sử dụng lịch sử metric để thiết lập ngưỡng theo hành vi bình thường và phát hiện sai lệch như thế nào?"
+        knowledge: "Cần hiểu cách phân tích chuỗi thời gian lịch sử (baseline): quan sát phân phối giá trị (P50, P95, P99) theo chu kỳ ngày/tuần để nắm biến động bình thường (cao điểm vs thấp điểm), loại trừ các đợt sự cố cũ để tránh làm méo baseline, và chọn ngưỡng nằm ngoài dải dao động bình thường đủ xa để giảm false positive."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ so sánh ngưỡng tĩnh, ngưỡng động và phát hiện bất thường theo lợi ích và rủi ro ra sao?"
+        knowledge: "Cần đánh giá đánh đổi của 3 cách tiếp cận: ngưỡng tĩnh đơn giản, minh bạch, dễ debug và ổn định nhất cho SLO/tài nguyên cứng nhưng kém thích nghi khi tải thay đổi mạnh; ngưỡng động (so với cùng kỳ tuần trước hoặc độ lệch chuẩn) xử lý tốt tải mùa vụ nhưng khó giải thích và có thể học theo lỗi kéo dài; phát hiện bất thường bằng ML dễ tạo nhiễu vì không phân biệt được bất thường vô hại với sự cố thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định các điều kiện kích hoạt cảnh báo sớm và cảnh báo nguy cấp cho dung lượng đĩa như thế nào?"
+        knowledge: "Cần áp dụng cảnh báo phân tầng (warning vs critical) kết hợp giữa mức phần trăm sử dụng và tốc độ lấp đầy: warning ở ngưỡng trung gian hoặc dự báo hết đĩa trong vài ngày (xử lý qua ticket trong giờ hành chính), còn critical khi gần cạn không gian hoặc dự báo đầy trong vài giờ tới (gửi page trước khi tiến trình ngừng ghi/hỏng dữ liệu), lưu ý theo dõi thêm cạn kiệt inode."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá tác động của khoảng lấy mẫu và cửa sổ tính toán đến độ trễ phát hiện cảnh báo ra sao?"
+        knowledge: "Cần hiểu chuỗi cộng dồn độ trễ từ lúc sự cố xảy ra tới khi cảnh báo firing: bao gồm `scrape_interval` (tần suất thu thập metric), `evaluation_interval` (tần suất chạy rule), độ dài cửa sổ hàm `rate`/`increase` (thường ít nhất 4 lần `scrape_interval` để đủ mẫu và mượt), cộng thêm thời gian `for` (pending) và `group_wait` — cửa sổ càng dài thì ít nhiễu nhưng phát hiện càng chậm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ chọn thời gian duy trì điều kiện trước khi firing để tránh cảnh báo do đột biến ngắn như thế nào?"
+        knowledge: "Cần nắm vai trò của mệnh đề `for` (pending duration) trong alert rule: buộc điều kiện lỗi phải liên tục đúng trong suốt khoảng `for` trước khi chuyển sang `firing`, giúp lọc bỏ các gai nhiễu nhất thời (GC pause, network blip, rollout Pod); lựa chọn `for` cần cân đối giữa chi phí báo giả và độ trễ phát hiện cho phép của mức độ nghiêm trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt trạng thái pending, firing và resolved trong vòng đời một cảnh báo như thế nào?"
+        knowledge: "Cần nắm máy trạng thái của alert rule evaluator: `inactive` (điều kiện sai) -> `pending` (điều kiện bắt đầu đúng nhưng chưa đủ thời gian `for`, chưa gửi thông báo) -> `firing` (điều kiện giữ đúng suốt khoảng `for`, gửi thông báo sang Alertmanager) -> `resolved` (điều kiện hết đúng hoặc hết hiệu lực, gửi thông báo phục hồi nếu cấu hình)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế điều kiện khôi phục hoặc hysteresis để giảm tình trạng cảnh báo bật tắt liên tục như thế nào?"
+        knowledge: "Cần hiểu nguyên nhân alert flapping (giá trị dao động quanh một ngưỡng đơn) và cách thiết kế hysteresis (deadband): tách ngưỡng kích hoạt cao hơn ngưỡng khôi phục (ví dụ bắn khi `> 85%` và chỉ tắt khi `< 75%`), kết hợp làm mượt bằng cửa sổ tính trung bình/`rate` dài hơn hoặc dùng `keep_firing_for` để tránh giải quyết giả khi chỉ giảm thoáng qua."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác định ngưỡng nào cần đánh giá theo tỷ lệ và ngưỡng nào cần giá trị tuyệt đối trong một hệ thống nhiều quy mô?"
+        knowledge: "Cần phân biệt theo khả năng co giãn của đại lượng: các chỉ số chất lượng giao dịch hoặc sử dụng tài nguyên co giãn (tỷ lệ lỗi %, CPU/RAM %) nên dùng tỷ lệ để nhất quán qua các môi trường lớn nhỏ; ngược lại các giới hạn cố định, dung lượng tối thiểu dự phòng (số GB đĩa trống trên ổ 10TB khác ổ 50GB) hoặc sàn số lỗi tối thiểu cần xét giá trị tuyệt đối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ thiết kế cảnh báo dung lượng còn lại dựa trên tốc độ tiêu thụ thay vì chỉ mức phần trăm như thế nào?"
+        knowledge: "Cần nắm cách dùng hàm hồi quy tuyến tính chuỗi thời gian (như `predict_linear` trong PromQL) hoặc tốc độ tăng trưởng `deriv`: dự báo thời điểm chạm trần 0 bytes trống dựa trên xu hướng vài giờ qua (ví dụ cảnh báo nếu dự kiến đầy trong vòng 4-24 giờ), giúp tránh báo giả ở ổ đĩa lớn 90% nhưng ổn định nhiều tháng và phát hiện sớm ổ đĩa bị log tràn nhanh dù mới 60%."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ nhận diện sai lệch metric do counter reset và tránh tạo cảnh báo giả khi tính rate ra sao?"
+        knowledge: "Cần hiểu đặc tính của kiểu Counter (chỉ tăng đơn điệu và quay về 0 khi tiến trình/Pod khởi động lại): không bao giờ lấy chênh lệch thô hay giá trị tuyệt đối trực tiếp vì counter reset tạo số âm hoặc sụt đột ngột; phải dùng các hàm nhận biết reset như `rate()`/`irate()`/`increase()` (lưu ý `rate` cần ít nhất 2 mẫu trong cửa sổ, và cẩn thận phép ngoại suy của `increase()` ở vùng thưa mẫu)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ phân biệt gauge, counter và histogram khi chọn phép tính cho luật cảnh báo như thế nào?"
+        knowledge: "Cần nắm đúng ngữ nghĩa phép toán cho từng kiểu metric: Counter (đếm tích lũy như `http_requests_total`) dùng `rate()`/`increase()` tính tốc độ biến thiên; Gauge (giá trị tức thời tăng giảm được như RAM, kết nối mở, queue depth) dùng trực tiếp hoặc `avg_over_time`/`deriv`; Histogram (phân bố qua bucket `_bucket`) dùng `histogram_quantile()` hoặc tỷ lệ đạt ngưỡng trên `_count` (nhớ `sum by (le)` trước khi tính quantile)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ kiểm tra vấn đề mẫu dữ liệu thiếu hoặc scrape thất bại trước khi kết luận metric trở về không như thế nào?"
+        knowledge: "Cần phân biệt giá trị thực `0` với trạng thái không có dữ liệu (`no data`/`stale`): khi target chết hoặc mạng scrape lỗi, series biến mất sau khoảng staleness (thường 5m trong Prometheus) nên không phải metric bằng `0`; kiểm tra biến trạng thái target `up == 0` và `absent()`/`absent_over_time()` để phát hiện mất mẫu trước khi kết luận dịch vụ rảnh hoặc hết lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ thiết kế cảnh báo về mất telemetry mà không coi việc thiếu dữ liệu là trạng thái bình thường ra sao?"
+        knowledge: "Cần hiểu vì sao biểu thức so sánh thông thường trả về rỗng (không firing) khi toàn bộ series biến mất: phải thiết kế luật riêng dùng `up == 0` (giám sát tiến trình scrape target), `absent()`/`absent_over_time()` cho các metric cốt lõi không được phép mất, hoặc cấu hình chính sách xử lý `NoData` (như chuyển sang `Alerting`/`Error` khi mất dữ liệu)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ phân biệt dịch vụ ngừng hoạt động với hệ thống thu thập metrics bị lỗi bằng những tín hiệu nào?"
+        knowledge: "Cần đối chiếu phạm vi ảnh hưởng trên nhiều target và các tầng độc lập: nếu chỉ một service có `up == 0` trong khi các target khác cùng node/cluster vẫn `up == 1` và synthetic check ngoài cũng báo lỗi, đó là dịch vụ ngừng hoạt động; nếu hàng loạt service cùng mất mẫu hoặc metric nội bộ của hệ thống thu thập (`scrape_samples_scraped`, rule evaluation failed) bất thường, đó là lỗi pipeline observability."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ kiểm thử biểu thức cảnh báo khi label hoặc series biến mất theo thời gian như thế nào?"
+        knowledge: "Cần kiểm chứng các trường hợp biên của phép toán vector matching trong biểu thức: khi một series con (ví dụ `status_code='500'`) chưa xuất hiện lúc khởi động hoặc biến mất, phép chia `errors / total` thiếu series có thể trả về rỗng và không firing; cần xử lý bằng `or vector(0)` hoặc tổng hợp theo tập nhãn ổn định và viết unit test kiểm tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ giải thích tại sao phép tổng hợp metrics sai nhãn có thể che giấu một vùng bị lỗi hoàn toàn?"
+        knowledge: "Cần nhận diện rủi ro của việc gom nhóm quá thô (over-aggregation): nếu tính `sum(errors) / sum(total)` toàn cầu bỏ qua nhãn `region`, `cluster` hoặc `availability_zone`, một vùng có lưu lượng nhỏ (ví dụ chiếm 2% traffic) dù chết 100% vẫn chỉ làm tỷ lệ lỗi toàn cục tăng 2% và nằm dưới ngưỡng SLO; luôn phải bảo toàn nhãn phân vùng lỗi (`by (service, region, cluster)`) ở tầng đánh giá cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ xác định chiều phân tách cảnh báo theo service, region, cluster và environment như thế nào?"
+        knowledge: "Cần cân bằng giữa khả năng cô lập phạm vi sự cố (blast radius) và tính gọn nhẹ của routing: giữ các nhãn định danh cố định có số lượng hữu hạn như `environment` (tách prod với staging), `region`/`cluster` (khoanh vùng hạ tầng độc lập) và `service`/`team` (gắn trách nhiệm sở hữu và SLO)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ cân nhắc cardinality của labels khi tạo cảnh báo có chứa user ID, request ID hoặc đường dẫn động ra sao?"
+        knowledge: "Cần nắm nguyên tắc chống bùng nổ cardinality: đưa giá trị không giới hạn như `user_id`, `request_id`, UUID hay URL path chứa ID vào nhãn metric/alert sẽ tạo hàng triệu time series làm tràn RAM/TSDB và sinh hàng nghìn alert riêng lẻ trong Alertmanager; thông tin chi tiết đó chỉ nên nằm trong log/trace hoặc template annotation (hoặc chuẩn hóa path)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ chọn mức độ phân nhóm metric để vừa phát hiện một instance lỗi vừa tránh tạo hàng trăm thông báo như thế nào?"
+        knowledge: "Cần phân tách hai tầng: tầng biểu thức alert rule gom theo mức dịch vụ/SLI (`by (service, cluster, env)`) cho triệu chứng người dùng (hoặc đếm số instance khỏe `count(up == 1) < N` thay vì bắn từng instance trừ khi thật cần thiết), còn tầng Alertmanager `group_by` gom các alert từ nhiều instance cùng dịch vụ/sự cố vào một thông báo duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Trong trường hợp nào lưu lượng quá thấp khiến tỷ lệ lỗi cao chưa đủ cơ sở để gửi page khẩn cấp?"
+        knowledge: "Cần nhận biết nghịch lý mẫu nhỏ (low-volume noise): ngoài giờ cao điểm hoặc ở dịch vụ nội bộ ít tải (chỉ có 1-2 request trong cửa sổ 5 phút), một lỗi mạng ngẫu nhiên hoặc thao tác sai khiến tỷ lệ lỗi nhảy lên 50-100%, nhưng số lượng người dùng bị ảnh hưởng quá nhỏ không tương xứng việc đánh thức on-call lúc nửa đêm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn sẽ kết hợp mức ảnh hưởng tuyệt đối với tỷ lệ lỗi để cảnh báo không bị méo ở tải thấp ra sao?"
+        knowledge: "Cần thiết kế điều kiện kết hợp (AND condition) trong biểu thức cảnh báo: đồng thời kiểm tra tỷ lệ lỗi vượt ngưỡng (`error_ratio > threshold`) VÀ lưu lượng hoặc số lượng request lỗi tối thiểu vượt sàn (`total_rps > min_rps` hoặc `error_count > min_errors`) trong cửa sổ đánh giá, đảm bảo vừa nhạy ở tải cao vừa miễn nhiễu ở tải cực thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        question: "Bạn sẽ xây dựng cảnh báo khi một queue backlog tăng nhanh dù tổng số job chưa vượt ngưỡng cứng như thế nào?"
+        knowledge: "Cần kết hợp theo dõi tốc độ biến thiên và cân bằng sản xuất-tiêu thụ: thay vì chỉ đặt ngưỡng cứng trên `queue_depth`, hãy đo tốc độ tăng backlog (`deriv(queue_depth[15m]) > 0`), so sánh tốc độ enqueue với dequeue, hoặc theo dõi độ tuổi của message cũ nhất chưa xử lý (oldest message age / consumer lag time) để phát hiện consumer bị treo sớm ngay cả khi tổng backlog còn nhỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 23
+        question: "Bạn sẽ thiết kế cảnh báo cho ứng dụng batch hoặc job chạy định kỳ khi không có dòng lưu lượng request liên tục như thế nào?"
+        knowledge: "Cần hiểu đặc thù vòng đời không liên tục của batch/CronJob: không dùng `rate()` trên dòng traffic đều mà xuất các metric trạng thái kết thúc (`job_last_success_timestamp`, `job_last_run_duration_seconds`, `job_exit_status`) qua Pushgateway hoặc kube-state-metrics, rồi cảnh báo dựa trên trạng thái thất bại của lần chạy gần nhất và độ trễ hoàn thành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 24
+        question: "Bạn sẽ xác định cách cảnh báo khi một job quan trọng không chạy đúng lịch mà hệ thống không phát sinh metric thất bại?"
+        knowledge: "Cần áp dụng kỹ thuật Dead Man's Switch / Heartbeat Timestamp: yêu cầu job cập nhật `last_success_timestamp` mỗi khi chạy xong thành công, sau đó đặt luật cảnh báo `time() - job_last_success_timestamp > expected_interval + grace_period` (kèm `absent()` nếu metric biến mất), giúp phát hiện chính xác các lỗi im lặng như CronJob bị kẹt lịch hay không được schedule."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 25
+        question: "Bạn sẽ lựa chọn cửa sổ thời gian đánh giá để tránh cảnh báo giả khi lưu lượng có tính mùa vụ như thế nào?"
+        knowledge: "Cần xử lý biến động theo giờ/ngày/cuối tuần (seasonality): tránh dùng ngưỡng tĩnh dựa trên mức tải trung bình ngày; có thể so sánh với chính khung giờ đó ngày/tuần trước (`offset 1d` / `offset 7d`), dùng tỷ lệ lỗi chuẩn hóa theo traffic thay vì số lỗi thô, hoặc điều chỉnh ngưỡng/sàn lưu lượng tối thiểu theo khung giờ bằng `hour()` / `day_of_week()`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 26
+        question: "Bạn sẽ phân tích lý do một thay đổi deployment làm metric đổi tên và khiến cảnh báo im lặng ra sao?"
+        knowledge: "Cần nhận diện lỗi silent alert drift: khi ứng dụng nâng cấp framework/exporter làm đổi tên metric hoặc đổi tên/giá trị label, biểu thức PromQL cũ trả về empty vector nên không bao giờ firing dù dịch vụ lỗi; cần kiểm tra `absent()` cho metric đầu vào SLO, test rule trên dữ liệu mới và chạy kiểm tra tương thích trong CI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 27
+        question: "Bạn sẽ kiểm soát phiên bản của alert rules cùng mã nguồn ứng dụng và dashboard như thế nào?"
+        knowledge: "Cần áp dụng mô hình Monitoring/Alerting as Code: lưu trữ toàn bộ alert rules, SLO specs và dashboard định dạng text (YAML/JSON/Jsonnet) trong Git cùng repo dịch vụ hoặc repo hạ tầng liên kết chặt chẽ, bắt buộc qua Pull Request review và CI unit test (như `promtool test rules`) trước khi triển khai tự động qua GitOps."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Cấu trúc Alert, Mức độ Nghiêm trọng và Pipeline Thông báo"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả vai trò của alert rule evaluator, alert manager và notification receiver trong một pipeline cảnh báo như thế nào?"
+        knowledge: "Cần nắm kiến trúc tách rời 3 tầng của pipeline alerting (ví dụ Prometheus + Alertmanager): Alert Rule Evaluator định kỳ chạy truy vấn trên dữ liệu telemetry để xác định điều kiện `pending`/`firing` và phát sinh sự kiện alert; Alertmanager nhận alert để thực hiện deduplication, grouping, inhibition, silence và routing; Notification Receiver là đích giao tiếp thực tế (PagerDuty, Slack, Opsgenie, Email, Webhook) gửi tới người trực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt trạng thái firing của luật cảnh báo với việc người trực đã nhận thông báo ra sao?"
+        knowledge: "Cần phân biệt hai sự kiện khác tầng: một alert chuyển sang `firing` ở tầng evaluator không đồng nghĩa người trực đã nhận được tin — giữa hai bước đó alert còn đi qua hàng đợi gửi, có thể bị chặn bởi silence, inhibition, mute time interval, rơi vào receiver sai, hoặc gặp lỗi mạng/rate-limit tới API của kênh thông báo bên ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế labels và annotations của một alert để phân tách định danh kỹ thuật với hướng dẫn xử lý như thế nào?"
+        knowledge: "Cần hiểu chức năng khác biệt trong Alertmanager: Labels (`alertname`, `severity`, `service`, `team`, `env`, `cluster`) là khóa định danh dùng để tạo fingerprint, deduplication, grouping, inhibition, silence và routing (ngắn gọn, ổn định, low-cardinality); còn Annotations (`summary`, `description`, `runbook_url`, `dashboard_url`) mang nội dung mô tả giàu ngữ cảnh cho con người đọc mà không ảnh hưởng đến định danh hay routing."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ quyết định những trường nào cần có trong tiêu đề và nội dung thông báo để người trực hiểu ngay mức ảnh hưởng?"
+        knowledge: "Cần thiết kế message template ngắn gọn ở tiêu đề và đầy đủ ở phần thân: tiêu đề nêu rõ `[Severity][Env] Service - Triệu chứng cốt lõi` (giúp đọc nhanh trên điện thoại/kênh chat); phần thân hiển thị phạm vi ảnh hưởng (region/cluster/instance), giá trị đo thực tế so với ngưỡng, số lượng alert con đang gộp trong nhóm, thời gian bắt đầu và các liên kết nhanh tới runbook, dashboard và silence."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đặt quy ước đặt tên alert sao cho ngắn gọn, nhất quán và không mô tả sai bản chất sự cố như thế nào?"
+        knowledge: "Cần đặt `alertname` theo quy ước thống nhất (ví dụ PascalCase `ServiceHighErrorBurnRate` hoặc `HostDiskFillingUp`), mô tả chính xác triệu chứng hoặc điều kiện kích hoạt thay vì suy đoán nguyên nhân gốc (tránh đặt tên `DatabaseDown` khi rule thực tế chỉ đo tỷ lệ 5xx của API tăng, dễ đánh lạc hướng người trực khi nguyên nhân là lỗi code)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ chọn các labels như team, service, severity và environment để hỗ trợ routing mà không tạo thông tin mâu thuẫn như thế nào?"
+        knowledge: "Cần chuẩn hóa schema nhãn toàn tổ chức (taxonomy): mỗi alert phải có tập nhãn bắt buộc nhất quán (`severity` theo cấp chuẩn, `team` khớp đúng danh sách routing receiver, `environment` phân tách `prod`/`staging`, `service`), kiểm tra tự động trong CI bằng schema linter để tránh lỗi chính tả (`sev` vs `severity`, `TeamA` vs `team-a`) hoặc ghi đè nhãn mâu thuẫn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế đường dẫn từ cảnh báo đến dashboard, trace, log và runbook để điều tra nhanh ra sao?"
+        knowledge: "Cần dùng Go template/biến nhãn trong `annotations` để sinh deep link có sẵn bộ lọc tham số (`?var-cluster={{ $labels.cluster }}&var-service={{ $labels.service }}&from=...`) dẫn thẳng tới đúng biểu đồ Grafana, truy vấn log/trace tại thời điểm sự cố và đúng trang runbook của alert đó, giúp cắt bỏ thao tác tìm kiếm thủ công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ sử dụng template trong annotations mà không vô tình đưa secret hoặc thông tin nhạy cảm vào thông báo như thế nào?"
+        knowledge: "Cần nhận diện rủi ro rò rỉ dữ liệu qua kênh chat/email/ticket (thường lưu lịch sử rộng và ít bảo mật hơn hệ thống nội bộ): kiểm soát chặt những biến được render từ `$labels`/`$value` để không xuất token, API key, email/SĐT khách hàng hay SQL payload chứa PII vào template thông báo (đặc biệt khi tạo alert từ log query)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt alert fingerprint, danh tính alert và notification được tạo từ nhiều alert như thế nào?"
+        knowledge: "Cần hiểu mô hình dữ liệu Alertmanager: mỗi alert instance được định danh duy nhất bằng fingerprint (hàm băm tập hợp cặp key-value của toàn bộ `labels`); trong khi một notification là gói tin được gửi ra receiver có thể chứa một hoặc nhiều alert instance có cùng khóa `group_by` (một notification có thể gom nhiều fingerprint lại cùng lúc)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ giải thích cơ chế deduplication giúp tránh gửi lặp lại cùng sự kiện qua nhiều nguồn như thế nào?"
+        knowledge: "Cần nắm cách Alertmanager khử trùng lặp khi chạy HA (nhiều Prometheus/evaluator cùng đánh giá một bộ rule và đẩy về cụm Alertmanager): vì các replica evaluator sinh ra alert có tập `labels` giống hệt nhau (cùng fingerprint), cụm Alertmanager chia sẻ trạng thái qua gossip protocol để gộp thành một alert duy nhất và chỉ gửi một thông báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ quyết định khi nào nên gửi lại thông báo cho alert vẫn đang firing mà chưa được giải quyết như thế nào?"
+        knowledge: "Cần cân nhắc khi thiết lập `repeat_interval`: nếu quá ngắn (ví dụ 15 phút cho mọi alert) sẽ gây spam lặp lại trong lúc kỹ sư đang xử lý; nên đặt dài hơn đáng kể cho cảnh báo mức thấp/ticket (nhiều giờ hoặc hàng ngày để nhắc việc tồn đọng) và phối hợp với hệ thống incident/paging (PagerDuty/Opsgenie tự quản lý acknowledgment và escalation thay vì để Alertmanager spam chat)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ chọn mức độ nghiêm trọng dựa trên ảnh hưởng người dùng, độ khẩn cấp và khả năng khôi phục như thế nào?"
+        knowledge: "Cần thiết kế ma trận phân loại `severity` (`critical`/`page`, `warning`/`ticket`, `info`): dựa trên 3 trục — mức độ ảnh hưởng thực tế tới người dùng/doanh thu (toàn phần hay một phần, có fallback tự động không), tốc độ cạn error budget / mất dữ liệu (đòi hỏi can thiệp trong vài phút hay vài giờ/ngày), và việc con người có thể tác động khôi phục được ngay hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ phân biệt page, ticket và thông báo chỉ để theo dõi theo mức độ cần can thiệp ra sao?"
+        knowledge: "Cần gắn mỗi mức độ với SLA phản ứng của con người: Page (gọi đánh thức on-call ngay lập tức 24/7) chỉ dành cho sự cố đang hoặc sắp gây gián đoạn nghiêm trọng cho người dùng; Ticket (tạo issue xử lý trong giờ làm việc) cho cảnh báo sớm, suy giảm nhỏ có dự phòng hoặc cạn tài nguyên dài ngày; Thông báo theo dõi (chat/dashboard) chỉ để tăng nhận thức tình huống mà không ép hành động ngay."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ thiết kế bảng tiêu chí severity cho một API thanh toán và một dịch vụ báo cáo nội bộ như thế nào?"
+        knowledge: "Cần đối chiếu theo tính chất nghiệp vụ (business criticality) của từng dịch vụ: API thanh toán hướng khách hàng có SLO khắt khe nên burn rate cao, lỗi 5xx hoặc latency tăng gây rớt giao dịch phải là `critical`/page 24/7; ngược lại dịch vụ báo cáo nội bộ chỉ dùng giờ hành chính có thể chịu trễ hàng giờ hoặc chạy lại batch thì cùng tỷ lệ lỗi hoặc trễ job chỉ nên ở mức `warning`/ticket giờ hành chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ xác định những điều kiện nào cần đánh thức on-call ngoài giờ thay vì chờ đến giờ làm việc?"
+        knowledge: "Cần áp dụng tiêu chuẩn nghiêm ngặt cho night-time paging: chỉ đánh thức on-call ngoài giờ khi đồng thời thỏa mãn — tác động thật tới khách hàng/SLO/an ninh/toàn vẹn dữ liệu đang diễn ra hoặc sắp xảy ra trước sáng hôm sau, và có hành động giảm thiểu khả thi ngay lúc đó (nếu không thể làm gì cho tới sáng hoặc là môi trường dev/staging thì không được page)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ kết hợp mức độ ảnh hưởng và phạm vi khách hàng bị tác động để ưu tiên xử lý nhiều cảnh báo cùng lúc như thế nào?"
+        knowledge: "Cần áp dụng nguyên tắc phân loại ưu tiên (triage matrix): xếp hạng ưu tiên cao nhất cho các cảnh báo ảnh hưởng trực tiếp luồng cốt lõi/nhiều khách hàng hoặc toàn vùng (ví dụ mất cổng đăng nhập/thanh toán production) trước các cảnh báo lỗi cục bộ, dịch vụ phụ có fallback hoặc cảnh báo tài nguyên phụ trợ đang không gây mất dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ xử lý thế nào khi một alert có severity cao nhưng người trực không được phép thực hiện hành động khắc phục?"
+        knowledge: "Cần nhận diện lỗ hổng vận hành (lệch giữa trách nhiệm và quyền hạn): nếu người nhận page không có quyền truy cập/deploy/rollback hoặc thiếu chuyên môn hệ thống liên quan, cảnh báo đó đang route sai người hoặc thiếu quy trình ủy quyền/runbook; cần route đúng tới team sở hữu dịch vụ, thiết lập escalation path tới nhóm có quyền (SRE/DBA/Cloud admin) hoặc cấp quyền khẩn cấp có kiểm soát (break-glass)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ phân biệt sự cố trên môi trường thử nghiệm với production trong luật cảnh báo và định tuyến như thế nào?"
+        knowledge: "Cần tách biệt hoàn toàn vòng đời thông báo theo nhãn `environment`: không gửi page/on-call cho môi trường dev/staging (route riêng vào kênh chat/ticket của team phát triển hoặc hạ mức severity), và tùy chọn ngưỡng/cửa sổ phù hợp để lỗi ở môi trường test không bao giờ làm nhiễu kênh sự cố production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Kênh Thông báo, Trách nhiệm Xử lý, Routing và Grouping"
+    questions:
+      - index: 0
+        question: "Bạn sẽ chọn kênh thông báo phù hợp giữa chat, email, ticket và paging dựa trên loại sự cố như thế nào?"
+        knowledge: "Cần ánh xạ kênh thông báo theo mức độ khẩn cấp và yêu cầu SLA phản hồi: Paging (SMS/Push/Call qua PagerDuty/Opsgenie) dành riêng cho sự cố `critical` cần hành động ngay 24/7; Ticket (Jira/Linear) cho cảnh báo `warning` cần xử lý có theo dõi trong giờ làm việc; Chat (Slack/Teams) cho nhận thức tình huống và phối hợp sự cố; Email cho báo cáo tổng hợp ít khẩn cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế chính sách escalation khi người trực không xác nhận cảnh báo trong thời gian yêu cầu như thế nào?"
+        knowledge: "Cần thiết lập cơ chế leo thang có thời hạn (escalation policy) ở hệ thống on-call: đặt ngưỡng thời gian chờ xác nhận (`acknowledge` timeout, ví dụ 5-10 phút với `critical`), nếu người trực chính không phản hồi thì tự động chuyển tiếp sang người trực dự phòng, rồi tới tech lead hoặc engineering manager để không sự cố nào bị bỏ rơi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm soát thay đổi lịch trực và chuyển giao trách nhiệm để cảnh báo không rơi vào khoảng trống ra sao?"
+        knowledge: "Cần kết hợp công cụ quản lý lịch trực tập trung và quy trình bàn giao ca: sử dụng lịch xoay vòng tự động có kiểm tra khoảng trống lịch (gap detection), áp dụng quy trình override có xác nhận khi đổi ca, và tổ chức bàn giao ngắn trạng thái các sự cố/silence/alert đang mở giữa ca cũ và ca mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định người hoặc nhóm sở hữu cuối cùng của một alert liên quan nhiều dịch vụ như thế nào?"
+        knowledge: "Cần phân định theo điểm phát sinh triệu chứng và RACI dịch vụ: alert gắn trên dịch vụ nào thì nhóm sở hữu của dịch vụ đó nhận trách nhiệm triage đầu tiên, xác định lỗi tại mã nguồn mình hay tại dependency phía sau để phối hợp hoặc chuyển tiếp (warm handoff) sang nhóm sở hữu dependency, tránh đẩy trách nhiệm qua lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế cơ chế xác nhận alert và liên kết với incident đang xử lý để tránh nhiều người phản ứng trùng lặp ra sao?"
+        knowledge: "Cần tích hợp trạng thái Acknowledge (ACK) và liên kết incident giữa công cụ paging/chat với quy trình ứng phó: khi một kỹ sư nhận ACK, hệ thống hiển thị rõ người đang phụ trách trên kênh chung và gắn nhiều cảnh báo liên quan vào cùng một incident ticket/kênh war-room để tránh nhiều người cùng thao tác chồng chéo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt notification delivery failed với tình trạng không có ai chịu trách nhiệm phản hồi như thế nào?"
+        knowledge: "Cần tách biệt lỗi hạ tầng gửi tin với lỗi quy trình con người: delivery failed thể hiện ở metric lỗi của Alertmanager (`alertmanager_notifications_failed_total`), HTTP 4xx/5xx khi gọi webhook/API kênh nhận (sai token, hết hạn, rate limit); còn không có người phản hồi là thông báo đã gửi thành công nhưng thiếu người trực trên lịch, rơi vào kênh không ai theo dõi, hoặc hết escalation mà không có ACK."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm tra tuyến routing cho severity và team trước khi phát hành alert rules mới ra sao?"
+        knowledge: "Cần kiểm chứng cấu hình routing tree trước khi merge: sử dụng công cụ kiểm tra định tuyến (như `amtool config routes test` truyền bộ labels giả lập `{team=..., severity=..., env=...}`) để xác nhận alert đi đúng nhánh receiver mong muốn, kết hợp kiểm tra schema nhãn bắt buộc trên rule mới để không lọt ra ngoài nhánh định tuyến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xây dựng cấu trúc routing tree để cảnh báo khẩn cấp được chuyển đúng nhóm và đúng kênh như thế nào?"
+        knowledge: "Cần nắm cơ chế duyệt cây định tuyến (route tree) của Alertmanager: nút gốc `route` đặt cấu hình mặc định và `group_by`, các nút con `routes` sắp xếp từ cụ thể đến tổng quát kết hợp `matchers` (`severity='critical'`, `team='payments'`), và hiểu rõ `continue: false` (dừng ở nhánh khớp đầu tiên) vs `continue: true` (đi tiếp sang các nhánh anh em khác)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt matching theo label và matching theo điều kiện phức hợp trong quy tắc routing ra sao?"
+        knowledge: "Cần phân biệt điều kiện đơn lẻ với điều kiện kết hợp (`matchers` dùng phép AND giữa nhiều biểu thức `=`, `!=`, regex `=~` hoặc `!~`): matching theo một nhãn đơn như `team='core'` dễ bảo trì nhưng thô, còn điều kiện phức hợp (`env='prod'`, `severity='critical'`, `service=~'pay-.*'`) giúp phân tuyến tinh gọn đúng kênh paging/chat."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xử lý cảnh báo thiếu label sở hữu để không bị rơi vào receiver mặc định không được theo dõi như thế nào?"
+        knowledge: "Cần phòng ngừa cả ở lúc viết rule và lúc định tuyến: 1) Áp dụng CI lint bắt buộc mọi alert rule phải khai báo nhãn `team`/`owner` và `severity` hợp lệ; 2) Thiết lập receiver fallback ở nút gốc Alertmanager trỏ về một kênh kiểm toán được platform team theo dõi thường xuyên (thay vì đẩy vào kênh chết không ai đọc) để phát hiện và sửa ngay rule thiếu nhãn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xác định khi nào một alert cần gửi nhiều receiver và làm sao tránh thông báo lặp không cần thiết?"
+        knowledge: "Cần dùng `continue: true` có chủ đích ở nhánh route chỉ khi thực sự có hai đối tượng hành động khác nhau (ví dụ vừa gửi PagerDuty cho on-call vừa đẩy sự kiện sang hệ thống audit/dashboard hoặc kênh thông báo ban điều hành khi có outage lớn); tránh bật `continue: true` bừa bãi khiến cùng một người nhận thông báo trùng ở nhiều kênh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ thiết kế chính sách routing cho sự cố chung của nhiều region nhưng chỉ một nhóm chịu trách nhiệm chính như thế nào?"
+        knowledge: "Cần tách biệt chiều định tuyến (routing) và chiều gom nhóm (grouping): định tuyến dựa trên nhãn sở hữu dịch vụ (`team`/`service`) để đưa về đúng một nhóm chịu trách nhiệm chính, đồng thời cân nhắc `group_by: ['alertname', 'service']` (không tách `region` ở khóa group nếu muốn gom toàn bộ các region bị ảnh hưởng cùng lúc vào một thông báo duy nhất thay vì gửi nhiều page rời rạc)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ mô tả grouping giúp giảm số thông báo nhưng không làm mất thông tin về các instance gặp sự cố ra sao?"
+        knowledge: "Cần hiểu cơ chế gộp gói của Alertmanager: thay vì gửi 50 thông báo riêng lẻ khi 50 Pod cùng sập, Alertmanager nhóm tất cả alert chung khóa `group_by` vào một notification duy nhất, đồng thời vẫn truyền toàn bộ danh sách `.Alerts` (kèm nhãn riêng của từng instance và giá trị `$value`) để template hiển thị tóm tắt số lượng hoặc liệt kê các instance lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ lựa chọn group_by dựa trên service, alertname, cluster và severity bằng những tiêu chí nào?"
+        knowledge: "Cần chọn khóa `group_by` tương ứng với đơn vị hành động xử lý sự cố (blast radius / triage unit): thường nhóm theo `['alertname', 'cluster', 'service']` (hoặc thêm `severity` nếu khác kênh) để tất cả các instance lỗi của cùng một sự cố trong một dịch vụ/cụm đi chung một luồng xử lý, tránh gom quá rộng làm lẫn dịch vụ khác team hoặc gom quá hẹp làm nổ thông báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ phân tích vì sao grouping theo instance ID có thể làm mất lợi ích gom cảnh báo trong đợt sự cố diện rộng?"
+        knowledge: "Cần nhận diện lỗi cấu hình `group_by` chứa nhãn có tính duy nhất cao như `instance`, `pod`, `host`: vì mỗi máy chủ/Pod mang một `instance` ID khác nhau, Alertmanager sẽ xếp mỗi Pod vào một nhóm riêng biệt và gửi N thông báo rời rạc khi cả cụm gặp sự cố — vô hiệu hóa hoàn toàn tác dụng chống alert storm của grouping."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ đánh giá rủi ro khi gom các alert độc lập vào cùng nhóm và khiến người trực khó xác định việc cần làm như thế nào?"
+        knowledge: "Cần nhận diện tác dụng phụ của over-grouping (như dùng `group_by: ['...']` gom tất cả hoặc chỉ theo `cluster` mà bỏ `service`/`alertname`): khi sự cố A của team 1 và sự cố B không liên quan của team 2 bị nhồi chung vào một thông báo lớn, tin nhắn dài khó đọc, dễ bỏ sót sự cố mới phát sinh bên trong nhóm và làm mơ hồ người chịu trách nhiệm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ phân biệt group_wait, group_interval và repeat_interval trong chính sách thông báo của Alertmanager như thế nào?"
+        knowledge: "Cần nắm chính xác 3 bộ đếm thời gian của Alertmanager trên mỗi group: `group_wait` (thời gian chờ từ lúc alert đầu tiên của một nhóm mới xuất hiện trước khi gửi thông báo đầu tiên để kịp gom alert anh em); `group_interval` (thời gian chờ tối thiểu trước khi gửi cập nhật khi có alert mới thêm vào hoặc đổi trạng thái trong nhóm đang tồn tại); `repeat_interval` (chu kỳ nhắc lại nếu nhóm vẫn đang firing không đổi)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ lựa chọn thời gian group_wait để chờ alert liên quan xuất hiện mà không trì hoãn phát hiện sự cố nghiêm trọng như thế nào?"
+        knowledge: "Cần cân chỉnh `group_wait` theo mức độ khẩn cấp của nhánh route: với kênh thông báo thường hoặc cảnh báo hạ tầng lan truyền nhiều node có thể đặt `30s`-`1m` để gom đủ thành phần bị ảnh hưởng; nhưng với tuyến `critical`/outage nghiêm trọng, nên đặt `group_wait` ngắn (`10s`-`30s`) để giữ độ trễ phát hiện thấp mà vẫn kịp gộp các metric lỗi bùng phát đồng thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ xác định số lần notification phát sinh khi nhiều instance lần lượt chuyển sang firing trong cùng một nhóm ra sao?"
+        knowledge: "Cần theo dõi tương tác giữa thời điểm firing của từng instance với `group_wait` và `group_interval`: các instance chuyển firing trong khoảng `group_wait` đầu tiên được gộp chung vào notification số 1; các instance firing muộn hơn được tích lũy và gửi gộp trong lần cập nhật tiếp theo cách lần gửi trước ít nhất `group_interval`, giúp hãm tần suất gửi thông báo khi sự cố lan dần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ thiết kế quy tắc thông báo resolved để người trực biết dịch vụ đã phục hồi mà không tạo thêm nhiễu như thế nào?"
+        knowledge: "Cần cân nhắc bật/tắt `send_resolved` theo đặc tính kênh và độ ổn định của rule: hữu ích trên kênh chat/incident tool (giúp đóng vòng đời sự cố và biết dịch vụ đã tự hồi phục), nhưng nên cân nhắc tắt hoặc kiểm soát chặt ở kênh paging SMS/email hoặc với các alert hay flapping để tránh đánh thức nửa đêm chỉ để báo đã hết lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Silence, Inhibition và Giảm Nhiễu Cảnh báo"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích silence khác việc xóa alert rule hoặc tắt nguồn thu thập dữ liệu như thế nào?"
+        knowledge: "Cần phân biệt cơ chế tạm ẩn thông báo ở tầng Alertmanager với việc mất giám sát: Silence chỉ chặn việc gửi notification cho các alert khớp nhãn matcher trong một khoảng thời gian xác định có chủ đích (evaluator vẫn chạy, metric vẫn thu thập và lịch sử firing vẫn quan sát được trên UI); ngược lại xóa rule hoặc tắt scrape làm mù hoàn toàn dữ liệu và có nguy cơ quên bật lại sau bảo trì."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tạo silence có phạm vi chính xác cho một maintenance window mà không che khuất lỗi của dịch vụ khác ra sao?"
+        knowledge: "Cần áp dụng nguyên tắc phạm vi hẹp nhất cho silence: chỉ định chính xác các nhãn nhận diện đối tượng bảo trì (như `env='prod'`, `cluster='eu-west'`, `service='billing'` hoặc `node='worker-03'`) và giữ thời hạn khớp đúng cửa sổ bảo trì dự kiến, tránh tạo silence rộng chỉ theo `alertname` hoặc toàn bộ `cluster`/`env`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ chọn nhãn matcher và thời hạn kết thúc silence để tránh vô tình tắt cảnh báo production quá rộng như thế nào?"
+        knowledge: "Cần lưu ý hai kiểm soát an toàn khi tạo silence: luôn dùng matcher chính xác (`=` thay vì regex `.*` quá rộng) gắn kèm `environment` và phạm vi dịch vụ/node cụ thể, đồng thời luôn đặt thời hạn kết thúc (`endsAt`) hữu hạn vừa đủ cho công việc bảo trì và ghi rõ `comment` lý do cùng người tạo (`createdBy`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm tra các silence đang tồn tại và người tạo chúng trước khi chẩn đoán vì sao không nhận được thông báo như thế nào?"
+        knowledge: "Cần kiểm tra trạng thái silence chủ động trên Alertmanager UI hoặc CLI (`amtool silence query`) để xem các silence đang active, danh sách matcher, trường `createdBy`, `comment` và thời điểm hết hạn `endsAt`, đồng thời đối chiếu danh sách alert bị đánh dấu `suppressedBy` trên giao diện Alertmanager."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá rủi ro của silence không có thời hạn hoặc được gia hạn liên tục thay vì xử lý nguyên nhân gốc ra sao?"
+        knowledge: "Cần nhận diện nợ che giấu lỗi (silence debt): gia hạn silence vô thời hạn biến một cảnh báo hỏng hoặc lỗi hạ tầng kéo dài thành điểm mù vĩnh viễn, tạo cảm giác an toàn giả tạo và khiến người trực bỏ lỡ khi sự cố leo thang nghiêm trọng hơn; mọi silence kéo dài bất thường phải chuyển thành đầu việc sửa rule hoặc khắc phục nguyên nhân gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ lên lịch maintenance và gắn đường dẫn thay đổi để người trực biết vì sao cảnh báo bị silence như thế nào?"
+        knowledge: "Cần chuẩn hóa quy trình Change Management gắn với Alerting: tạo silence tự động qua API/CI khi bắt đầu maintenance window với trường `comment` chứa link ticket thay đổi/bảo trì (CR/Jira) và tên người thực hiện, đồng thời thông báo lên kênh vận hành chung trước khi bảo trì để on-call nắm bối cảnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt silence, mute time interval và inhibition theo mục đích và điều kiện áp dụng ra sao?"
+        knowledge: "Cần phân tách 3 cơ chế chặn thông báo của Alertmanager: Silence là thao tác tạm thời có thời hạn bắt đầu/kết thúc cụ thể (dùng cho bảo trì có kế hoạch/đột xuất); Mute Time Interval (`mute_time_intervals`/`active_time_intervals`) là lịch lặp lại cố định theo khung giờ/ngày trong cấu hình route; Inhibition là luật tự động ẩn cảnh báo hệ quả dựa trên sự hiện diện của một cảnh báo nguyên nhân gốc đang firing."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ giải thích inhibition ngăn thông báo thứ cấp khi đã có cảnh báo nguyên nhân gốc như thế nào?"
+        knowledge: "Cần hiểu cơ chế suppression động theo quan hệ nhân quả trong Alertmanager (`inhibit_rules`): khi một cảnh báo nguồn có độ ưu tiên cao hơn (`source_matchers`, ví dụ `ClusterDown` hoặc `NodeNotReady`) đang ở trạng thái firing, Alertmanager tự động chặn không gửi thông báo cho các cảnh báo đích (`target_matchers`, ví dụ `PodCrashLooping`, `HighLatency` mức warning) có cùng phạm vi nhãn (`equal`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ thiết kế inhibition khi một cluster mất kết nối khiến hàng loạt service cùng báo lỗi như thế nào?"
+        knowledge: "Cần thiết kế `inhibit_rule` phân tầng hạ tầng -> ứng dụng: đặt `source_matchers` là cảnh báo mức cluster mất kết nối hoặc control plane/ingress sập (`alertname='ClusterUnreachable'`, `severity='critical'`), `target_matchers` là các cảnh báo phụ thuộc bên trong (`severity='warning'` hoặc dịch vụ con), và khai báo `equal: ['cluster', 'environment']` để chỉ ức chế cảnh báo thuộc đúng cluster đang sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xác định source alert, target alert và các labels cần bằng nhau để inhibition không chặn nhầm vùng khác ra sao?"
+        knowledge: "Cần nắm vai trò cốt lõi của danh sách nhãn `equal` trong `inhibit_rules`: nếu thiếu các nhãn phạm vi như `cluster`, `region`, `environment` hay `node` trong `equal`, một sự cố ở `staging` hoặc `region-a` có thể vô tình tắt toàn bộ cảnh báo của `prod` hoặc `region-b`; nguyên tắc là mọi nhãn xác định ranh giới cô lập giữa source và target phải nằm trong `equal`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phân tích trường hợp một alert vừa có thể là source vừa là target và ảnh hưởng đến quy tắc inhibition như thế nào?"
+        knowledge: "Cần nhận diện nguy cơ tự ức chế hoặc ức chế dây chuyền ngoài ý muốn: trong Alertmanager, một alert không tự ức chế chính nó, nhưng nếu cấu hình `source_matchers` và `target_matchers` giao nhau lỏng lẻo (như ức chế theo severity giữa cùng `alertname` hoặc dây chuyền A -> B -> C), cảnh báo cấp cao có thể vô tình bị ẩn bởi một cảnh báo khác; cần viết matcher tách bạch rõ ràng và kiểm thử kỹ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ phân biệt suppression có chủ đích với việc alert đã được giải quyết hoàn toàn như thế nào?"
+        knowledge: "Cần phân biệt hai trạng thái hoàn toàn khác biệt trên UI/API Alertmanager: alert bị suppressed (do `silenced` hoặc `inhibited`) vẫn đang ở trạng thái firing ở phía evaluator (lỗi vẫn đang tồn tại, chỉ bị ẩn notification), nên ngay khi hết silence hoặc source alert tắt thì thông báo có thể phát lại; còn resolved nghĩa là điều kiện lỗi đã thực sự biến mất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ kiểm tra vì sao một alert đang firing nhưng không tạo notification do silence, inhibition hay routing như thế nào?"
+        knowledge: "Cần thực hiện quy trình kiểm tra theo chuỗi pipeline từ evaluator ra ngoài: 1) Xác nhận alert có mặt trên Alertmanager (`amtool alert`/UI); 2) Kiểm tra trạng thái `inhibitedBy` hoặc `silencedBy`; 3) Nếu không bị chặn, dùng `amtool config routes test` đối chiếu nhãn thực tế với routing tree và `mute_time_intervals`; 4) Kiểm tra `alertmanager_notifications_failed_total` và log Alertmanager."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ lựa chọn cơ chế giảm nhiễu khi một node ngừng hoạt động làm hàng chục ứng dụng phát cảnh báo thứ cấp ra sao?"
+        knowledge: "Cần phối hợp đa lớp giảm nhiễu cho kịch bản mất node: 1) Ở lớp rule, ưu tiên cảnh báo theo triệu chứng tổng hợp của dịch vụ thay vì báo riêng từng Pod khi các replica khác vẫn gánh tải đạt SLO; 2) Ở Alertmanager, cấu hình `group_by` gom các alert cùng dịch vụ/node và dùng `inhibit_rules` lấy `NodeDown`/`NodeNotReady` (`equal: ['cluster', 'node']`) làm source ức chế cảnh báo thứ cấp trên các Pod thuộc node đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ đánh giá nguy cơ cấu hình inhibition quá rộng che mất sự cố độc lập xảy ra cùng lúc như thế nào?"
+        knowledge: "Cần cân nhắc đánh đổi giữa giảm nhiễu và nguy cơ điểm mù (false negative): nếu một `inhibit_rule` dùng `source` là lỗi phụ trợ phổ biến hoặc đặt `target_matchers` quá rộng (ức chế cả cảnh báo `critical` mất dữ liệu/thanh toán của dịch vụ khác), một sự cố nghiêm trọng độc lập trùng thời điểm sẽ bị che khuất; chỉ nên ức chế các cảnh báo có quan hệ nhân quả chắc chắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ thiết kế cơ chế tổng hợp cảnh báo theo nguyên nhân nhưng vẫn giữ đủ thông tin ảnh hưởng đến người dùng như thế nào?"
+        knowledge: "Cần kết hợp symptom-based paging với nguyên nhân gốc trong ngữ cảnh: giữ cảnh báo triệu chứng SLO ở tầng cao để thông báo đúng mức ảnh hưởng người dùng (và liên kết các cảnh báo phụ thuộc vào cùng một incident trên công cụ quản lý sự cố thay vì xóa bỏ thông tin), hoặc đính kèm link dashboard hạ tầng/dependency ngay trong annotation của cảnh báo triệu chứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ phân biệt alert storm, flapping alert và duplicate notification theo nguyên nhân và cách giảm nhiễu ra sao?"
+        knowledge: "Cần phân biệt 3 dạng nhiễu phổ biến: Alert storm (hàng loạt alert khác nhau cùng nổ từ một lỗi hạ tầng gốc -> giảm bằng symptom-based rules, `group_by`, `inhibit_rules`); Flapping alert (một alert bật/tắt liên tục quanh ngưỡng -> giảm bằng hysteresis, cửa sổ `rate` dài hơn, `for`/`keep_firing_for`); Duplicate notification (nhiều bản sao cùng một alert từ cụm HA hoặc routing trùng -> giảm bằng HA deduplication và `continue: false`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ chọn tiêu chí đo alert fatigue như số page mỗi ca trực, tỷ lệ cảnh báo không cần hành động và tỷ lệ bỏ qua như thế nào?"
+        knowledge: "Cần theo dõi định lượng sức khỏe hệ thống alerting qua các KPI cụ thể: số lượng page trung bình mỗi ca trực (và số lần bị đánh thức ngoài giờ), tỷ lệ cảnh báo có hành động khắc phục thực sự trên tổng số cảnh báo (actionable ratio), tỷ lệ alert tự resolved trong vài phút (dấu hiệu thiếu `for`/flapping), và tỷ lệ alert bị silence/ACK mà không có hành động xử lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ đánh giá tác động của hàng trăm alert không hữu ích đến khả năng phản ứng với sự cố thật như thế nào?"
+        knowledge: "Cần phân tích hệ quả tâm lý và vận hành của alert fatigue: kỹ sư trực bị quá tải nhận thức, mất niềm tin vào cảnh báo (hiệu ứng cậu bé chăn cừu), phản ứng chậm khi tìm tín hiệu thật trong biển thông báo rác (tăng MTTD/MTTR), dễ thao tác nhầm khi mệt mỏi và dẫn đến kiệt sức (burnout) trong đội ngũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ xử lý việc người trực thường xuyên silence một alert bằng cách phân tích dữ liệu nào?"
+        knowledge: "Cần xem thói quen silence lặp lại là tín hiệu lỗi thiết kế cảnh báo: thu thập thống kê tần suất silence theo `alertname`, đọc lý do trong `comment` của các silence, đối chiếu lịch sử firing tự tắt và postmortem để quyết định một trong ba hướng — điều chỉnh ngưỡng/cửa sổ `for`, hạ severity từ page xuống ticket/dashboard, hoặc xóa bỏ hoàn toàn rule vô nghĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn sẽ thiết kế quy trình rà soát alert rules định kỳ để loại bỏ cảnh báo không còn đại diện cho rủi ro thực tế ra sao?"
+        knowledge: "Cần thiết lập nhịp bảo trì alerting định kỳ (hàng tháng/hàng quý hoặc sau mỗi đợt thay đổi kiến trúc lớn): thống kê top các alert ồn nhất (top-N firing/silenced/non-actionable alerts), rà soát đối chiếu với SLO hiện tại, gỡ bỏ cảnh báo gắn với dịch vụ/metric đã ngừng hoạt động, và tinh chỉnh hoặc xóa các rule không tạo ra hành động nào trong nhiều chu kỳ trực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn sẽ chọn điều chỉnh threshold, tăng thời gian pending hay đổi severity cho một alert liên tục flapping theo tiêu chí nào?"
+        knowledge: "Cần chọn biện pháp dựa trên bản chất dao động và tác động thực tế: nếu chỉ là các gai ngắn vài chục giây không ảnh hưởng người dùng -> tăng `for` (pending) hoặc làm mượt cửa sổ `rate`; nếu giá trị ổn định ngay sát ngưỡng bình thường gây bật/tắt liên tục -> chỉnh threshold hoặc thêm hysteresis; nếu hiện tượng có thật nhưng không cần can thiệp gấp -> hạ severity từ `critical` (page) xuống `warning` (ticket) hoặc gỡ khỏi kênh trực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        question: "Bạn sẽ phân tích lịch sử sự cố để nhận biết alert phát hiện sớm và alert chỉ lặp lại triệu chứng ra sao?"
+        knowledge: "Cần lập dòng thời gian so sánh thời điểm từng alert firing trong các incident trước đây: phân loại những alert nổ đầu tiên, chính xác và dẫn thẳng tới xử lý (leading indicators) với những alert luôn nổ muộn sau khi sự cố đã được biết hoặc nổ hàng loạt ở mọi dịch vụ xung quanh (lagging/redundant alerts) để cắt giảm nhiễu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 23
+        question: "Bạn sẽ thiết kế cách liên kết nhiều alert trong cùng incident để người trực tập trung xử lý một nguyên nhân gốc ra sao?"
+        knowledge: "Cần kết hợp grouping ở Alertmanager với cơ chế gom nhóm sự cố (incident correlation) ở nền tảng quản lý sự cố: dùng nhãn chung (`service`, `cluster`, `incident_key`) để gộp các alert triệu chứng và nguyên nhân liên quan vào cùng một incident đang mở, giữ một kênh war-room/timeline duy nhất thay vì mở nhiều ticket rời rạc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 24
+        question: "Bạn sẽ lựa chọn tín hiệu canary hoặc synthetic check để phát hiện sự cố mà metrics nội bộ vẫn bình thường như thế nào?"
+        knowledge: "Cần nhận biết điểm mù của giám sát white-box nội bộ: khi DNS công khai lỗi, chứng chỉ TLS biên hết hạn, Firewall/LB chặn nhầm hoặc traffic thật bằng 0, metrics bên trong app vẫn xanh hoặc im lặng; cần triển khai black-box probing/synthetic checks (từ bên ngoài cluster gọi định kỳ qua các bước kiểm tra an toàn) để phát hiện đứt kết nối từ góc nhìn người dùng thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 25
+        question: "Bạn sẽ đặt tiêu chí đánh giá chất lượng cảnh báo sau mỗi incident và cập nhật rule như thế nào?"
+        knowledge: "Cần đưa phần đánh giá alerting vào mẫu Postmortem bắt buộc: kiểm tra 3 câu hỏi — 1) Cảnh báo có phát hiện sự cố sớm hơn khách hàng báo không (nếu không -> bổ sung SLI/synthetic rule); 2) Thông báo có rõ ràng, đúng severity và runbook hữu ích không (nếu không -> sửa annotation/runbook/routing); 3) Có alert nhiễu nào nổ kèm không cần thiết không (nếu có -> thêm inhibition/hạ ngưỡng hoặc xóa bỏ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Xây dựng và Vận hành Runbook Xử lý Sự cố"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả những thành phần bắt buộc của một runbook để người trực không biết sâu về dịch vụ vẫn có thể bắt đầu xử lý như thế nào?"
+        knowledge: "Cần thiết kế cấu trúc runbook chuẩn hóa và dễ quét nhanh lúc khẩn cấp: 1) Mô tả ngắn ý nghĩa alert và tác động tới người dùng; 2) Các bước xác nhận nhanh (triage) kèm link dashboard/log lọc sẵn; 3) Các nguyên nhân phổ biến và cách khoanh vùng; 4) Các bước giảm thiểu tác động tức thời (rollback, scale, failover, feature flag); 5) Tiêu chí và kênh escalation kèm danh sách liên hệ/phê duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xây dựng runbook cho cảnh báo tỷ lệ lỗi API tăng gồm bước xác nhận, khoanh vùng, giảm tác động và escalation ra sao?"
+        knowledge: "Cần tổ chức runbook theo luồng hành động tuần tự: Xác nhận (kiểm tra lỗi có thật trên dashboard SLI & synthetic check hay do metric nhiễu) -> Khoanh vùng (lỗi do bản deploy gần nhất, một endpoint cụ thể, một region hay dependency DB/bên thứ ba lỗi) -> Giảm tác động (rollback deploy, tắt feature flag, tăng replica hoặc chuyển hướng traffic) -> Escalation (gọi nhóm sở hữu dependency/DBA/IC nếu vượt quá thời gian xử lý hoặc ngoài thẩm quyền)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt phần chẩn đoán với thao tác giảm thiểu rủi ro trong runbook như thế nào?"
+        knowledge: "Cần ưu tiên ổn định dịch vụ trước, tìm nguyên nhân sâu sau (mitigate first, root-cause later): phần chẩn đoán là các câu lệnh/truy vấn chỉ đọc (read-only) nhằm xác định phạm vi và phân nhánh hướng xử lý nhanh; phần giảm thiểu rủi ro (mitigation) là các thao tác thay đổi trạng thái (rollback, drain traffic, bật circuit breaker, tăng pool/resource) để khôi phục SLO ngay lập tức trước khi phân tích chi tiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đặt điều kiện dừng hoặc xin phê duyệt trong runbook trước một hành động có thể gây mất dữ liệu như thế nào?"
+        knowledge: "Cần đánh dấu cảnh báo rủi ro cao (destructive actions) thật nổi bật trong runbook (như failover database ép buộc, xóa queue/cache, cắt dữ liệu hoặc restart cụm stateful): ghi rõ điều kiện tiên quyết bắt buộc kiểm tra trước khi chạy, nêu rõ tác động phụ có thể mất dữ liệu (RPO > 0), và đặt điểm dừng yêu cầu xác nhận hai người hoặc phê duyệt từ Incident Commander/DBA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế đường dẫn dashboard và câu truy vấn log trong runbook để chúng không phụ thuộc vào một instance cụ thể ra sao?"
+        knowledge: "Cần tham số hóa toàn bộ liên kết và truy vấn trong runbook: dùng biến động của dashboard/alert (`$cluster`, `$namespace`, `$service`, `$env`, khung thời gian tương đối `now-1h to now`) thay vì gắn cứng tên Pod/IP cụ thể vốn biến mất sau khi restart, và dùng bộ lọc theo tên dịch vụ/trace ID trong log query để runbook dùng được lâu dài cho mọi đợt sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ lựa chọn giữa tự động khắc phục và yêu cầu người trực quyết định dựa trên mức độ rủi ro nào?"
+        knowledge: "Cần phân loại mức độ tự động hóa (auto-remediation) dựa trên tính đảo ngược được và bán kính ảnh hưởng: các thao tác an toàn, lặp lại và dễ đảo ngược (auto-scaling, loại Pod lỗi khỏi LB, dọn file tạm chuẩn hóa) có thể tự động hóa; các thao tác rủi ro cao, khó đảo ngược hoặc cần phán đoán ngữ cảnh nghiệp vụ (failover DB, rollback kèm migration, đổi chính sách bảo mật) phải giữ con người quyết định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm soát nguy cơ vòng lặp tự động khởi động lại dịch vụ khi vấn đề gốc chưa được xử lý ra sao?"
+        knowledge: "Cần thiết kế cơ chế bảo vệ chống vòng lặp tự sửa (remediation loop): giới hạn số lần thử lại tối đa (circuit breaker/max retries) và áp dụng thời gian giãn cách (exponential backoff + cooldown) cho automation; nếu sau N lần restart/tự sửa mà lỗi vẫn tiếp diễn thì phải tự động dừng automation và gửi page khẩn cấp cho con người can thiệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ kiểm thử runbook trong môi trường thực hành để xác minh lệnh và quyền truy cập vẫn còn hợp lệ như thế nào?"
+        knowledge: "Cần kiểm chứng runbook định kỳ qua bài diễn tập thực hành (GameDay / Chaos Drill / Onboarding Shadowing): cho người trực chưa quen dịch vụ thực hiện theo đúng từng bước trong runbook ở môi trường staging/sandbox để phát hiện lệnh CLI lỗi thời, link dashboard chết, thiếu quyền RBAC/IAM hoặc giả định ngầm chưa được viết ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ tổ chức cập nhật runbook khi chủ sở hữu dịch vụ hoặc kiến trúc hệ thống thay đổi ra sao?"
+        knowledge: "Cần gắn vòng đời tài liệu runbook vào quy trình thay đổi kỹ thuật và phản hồi sau sự cố: lưu runbook dạng Markdown trong Git gần mã nguồn/alert rules để review cùng PR khi đổi kiến trúc, bắt buộc kiểm tra và cập nhật runbook trong danh sách công việc sau mỗi postmortem, đồng thời gắn ngày rà soát gần nhất/owner để phát hiện runbook lỗi thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Kiểm thử, Bảo mật và Độ Tin cậy Hệ thống Alerting"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xây dựng bài kiểm thử alert rule bằng dữ liệu giả lập để xác minh điều kiện pending, firing và resolved như thế nào?"
+        knowledge: "Cần áp dụng unit testing cho biểu thức cảnh báo (như `promtool test rules` trong Prometheus): định nghĩa chuỗi mẫu thời gian đầu vào (`input_series` theo từng bước `interval`), sau đó khai báo kỳ vọng chính xác ở các mốc `eval_time` về danh sách alert ở trạng thái `firing` (và kiểm tra thời điểm chưa đủ `for` là không firing, cũng như thời điểm giá trị hạ xuống là đã `resolved`) kèm đúng `exp_labels` và `exp_annotations`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm chứng biểu thức của alert rule trước các trường hợp mất series, counter reset và lưu lượng bằng không ra sao?"
+        knowledge: "Cần đưa các tình huống biên thành bộ test case bắt buộc cho mọi rule: 1) Giả lập chuỗi đếm quay về 0 giữa chừng (counter reset) để đảm bảo `rate()`/`increase()` không báo giả; 2) Giả lập toàn bộ hoặc một phần series biến mất để kiểm tra hành vi `absent()`/vector matching; 3) Giả lập traffic bằng 0 (`0/0`) để chắc chắn không sinh `NaN` làm che lỗi hoặc báo giả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ dùng replay dữ liệu lịch sử hoặc sự cố đã ghi nhận để đo alert rule có phát hiện đúng thời điểm như thế nào?"
+        knowledge: "Cần chạy backtesting (replay) biểu thức mới trên dữ liệu time-series lịch sử của các tháng trước hoặc khung giờ xảy ra sự cố cũ: đo thời điểm cảnh báo lẽ ra đã firing so với thời điểm sự cố thực tế bắt đầu (kiểm tra độ trễ phát hiện), đồng thời đếm số lần cảnh báo giả nổ ngoài các khung giờ sự cố đã biết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thử nghiệm quy tắc grouping, silence và inhibition mà không gửi page thật cho người đang trực như thế nào?"
+        knowledge: "Cần kiểm thử cấu hình Alertmanager tách biệt khỏi kênh paging thật: dùng `amtool config routes test` kiểm tra định tuyến tĩnh, chạy một instance Alertmanager staging/local với bộ receiver trỏ vào webhook giả lập hoặc kênh `#alerts-test`, hoặc đẩy alert thử nghiệm bằng `amtool alert add` để quan sát trực tiếp hành vi grouping, silence matcher và `inhibit_rules`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác minh thông báo đi đến đúng receiver và kênh gửi hoạt động trước khi đưa rule vào production ra sao?"
+        knowledge: "Cần kết hợp kiểm tra cấu hình và kiểm thử kết nối đầu-cuối: xác thực cú pháp qua `amtool check-config`, kiểm tra định tuyến bằng nhãn thực tế của rule mới, gửi một alert kiểm thử gắn nhãn môi trường test hoặc chú thích `[TEST]` tới đúng tích hợp Slack/PagerDuty để xác minh token, firewall egress và template hiển thị không lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế một phép thử hỗn loạn khi dịch vụ tắt đột ngột để đo thời gian phát hiện và thời gian gửi cảnh báo như thế nào?"
+        knowledge: "Cần thiết kế Chaos/GameDay test có đo đạc mốc thời gian (T0 -> T1 -> T2 -> T3): tại T0 chủ động tắt dịch vụ hoặc bơm lỗi HTTP 500 ở staging/canary -> ghi nhận T1 (evaluator chuyển `pending`), T2 (evaluator chuyển `firing` sau `for`), T3 (notification tới tay người nhận qua `group_wait`/receiver), từ đó đối chiếu tổng thời gian `T3 - T0` với ngân sách MTTD mục tiêu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ điều tra nguyên nhân alert rule hoạt động trong môi trường thử nghiệm nhưng không kích hoạt ở production bằng những bước nào?"
+        knowledge: "Cần rà soát các khác biệt giữa staging và production theo chuỗi: 1) Tên metric hoặc tên/giá trị label ở production có khác không (thiếu label trong `by (...)` hoặc phép chia vector matching lệch nhãn); 2) Ngưỡng sàn lưu lượng hay `scrape_interval`/`evaluation_interval` có khác không; 3) Rule đã được reload thành công và không lỗi đánh giá ở production chưa; 4) Alert đã firing nhưng bị silence/inhibition/routing/mute interval chặn lại không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thực hiện review thay đổi alert rules như code, bao gồm kiểm tra labels, owner, threshold và runbook ra sao?"
+        knowledge: "Cần xây dựng checklist và cổng kiểm tra tự động (CI gates) trên Pull Request: 1) Cú pháp và unit test (`promtool check rules`, `promtool test rules`); 2) Linter kiểm tra đủ `labels` bắt buộc (`team`, `severity`, `service`), `annotations` (`summary`, `runbook_url` hợp lệ) và không dùng nhãn high-cardinality; 3) Peer review về tính hợp lý của threshold, `for`, độ nhiễu và quyền sở hữu của team nhận alert."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xây dựng quy trình rollback khi thay đổi routing hoặc grouping khiến các cảnh báo quan trọng không đến người trực như thế nào?"
+        knowledge: "Cần chuẩn bị cơ chế hoàn nguyên nhanh cấu hình Alertmanager và rules: lưu cấu hình trong Git với lịch sử commit rõ ràng và kiểm tra hợp lệ trước khi apply; giữ kênh kiểm chứng heartbeat (Watchdog) chạy liên tục để phát hiện ngay khi đường truyền thông báo đứt sau deploy; khi có sự cố định tuyến, revert ngay commit trên Git/GitOps hoặc nạp lại bản config tốt gần nhất và xác minh lại `amtool check-config` + Watchdog."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ đánh giá hệ thống alerting có điểm lỗi đơn hay không và thiết kế tính sẵn sàng cho alert evaluator và notification manager ra sao?"
+        knowledge: "Cần loại bỏ Single Point of Failure ở từng tầng của pipeline alerting: chạy tối thiểu 2 replica độc lập cho Alert Evaluator (Prometheus cặp HA cùng scrape và đánh giá rule độc lập, đẩy về tất cả Alertmanager — không dùng Load Balancer phía trước Alertmanager); chạy cụm Alertmanager HA (từ 2-3 node kết nối gossip mesh đồng bộ state silence/notification); và dự phòng đường truyền mạng/backup paging channel."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phân biệt sự cố dịch vụ được giám sát với lỗi pipeline metrics hoặc hệ thống gửi thông báo bằng các cảnh báo tự giám sát như thế nào?"
+        knowledge: "Cần áp dụng nguyên tắc meta-monitoring (giám sát chính hệ thống giám sát): theo dõi metric nội bộ của Prometheus/evaluator (`prometheus_rule_group_duration_seconds`, `prometheus_rule_evaluation_failures_total`, `prometheus_notifications_dropped_total`), metric của Alertmanager (`alertmanager_notifications_failed_total`, `alertmanager_cluster_members`), và chạy một hệ thống giám sát độc lập bên ngoài (hoặc Dead Man's Switch) để cảnh báo khi chính pipeline monitoring chết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ kiểm tra nguy cơ gửi notification trùng từ nhiều replica cảnh báo và cách cấu hình deduplication ra sao?"
+        knowledge: "Cần kiểm tra cấu hình cụm HA của Alertmanager: đảm bảo các replica evaluator trỏ tới toàn bộ danh sách địa chỉ các node Alertmanager (không qua LB một node), các node Alertmanager kết nối được nhau qua cổng gossip cluster để đồng bộ trạng thái `nflog` và `silences`, và các replica evaluator dùng tập `labels` giống nhau (không gắn replica-specific `external_labels` gây tách fingerprint nếu cấu hình sai)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ thiết lập cảnh báo kiểm tra định kỳ về đường truyền notification để phát hiện tích hợp paging bị ngắt như thế nào?"
+        knowledge: "Cần triển khai Watchdog / Dead Man's Switch alert: một alert rule luôn ở trạng thái firing (`vector(1)`) gửi liên tục tới Alertmanager và định tuyến tới dịch vụ heartbeat bên ngoài (như Healthchecks.io, PagerDuty Dead Man's Snitch hoặc hệ thống monitor ở region khác); nếu bên ngoài không nhận được nhịp ping trong khoảng thời gian quy định, dịch vụ ngoài sẽ chủ động page báo đường ống alerting đã đứt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ quản lý secret của webhook, token tích hợp và quyền cấu hình alerting trong quy trình CI/CD như thế nào?"
+        knowledge: "Cần áp dụng nguyên tắc bảo mật secrets trong GitOps/CI: tuyệt đối không commit webhook URL (chứa token), PagerDuty routing key, SMTP password hay API token dạng plaintext vào Git; lưu trữ trong Secret Manager (Vault, AWS Secrets Manager, Kubernetes Secret mã hóa qua ExternalSecrets/SealedSecrets), chỉ inject lúc runtime (`*_file` trong Alertmanager config) và xoay vòng định kỳ theo quyền tối thiểu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ phân tích rủi ro đưa thông tin định danh khách hàng hoặc dữ liệu nhạy cảm vào labels và nội dung notification ra sao?"
+        knowledge: "Cần đánh giá rủi ro tuân thủ và rò rỉ dữ liệu (PII/PCI/GDPR): nhãn và annotation của alert được lưu lâu dài trong TSDB/Alertmanager API và phát tán tới nhiều kênh bên thứ ba (Slack, Email, Ticket tool) không đạt chuẩn bảo mật dữ liệu nhạy cảm; do đó phải cấm đưa tên/email/SĐT/số thẻ/token khách hàng vào `labels` hay `annotations`, chỉ truyền mã ẩn danh hoặc correlation ID."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ thiết kế phân quyền ai được tạo, sửa, silence hoặc vô hiệu hóa cảnh báo mức nguy cấp như thế nào?"
+        knowledge: "Cần phân tầng RBAC theo mức độ rủi ro của thao tác: mọi thay đổi cấu hình rule/routing mức `critical` bắt buộc qua Git PR review có phê duyệt của owner/SRE (khóa chỉnh sửa trực tiếp trên UI production); quyền tạo/sửa silence cho phép on-call thực hiện khi ứng phó sự cố nhưng giới hạn phạm vi/thời hạn và không cho phép tự ý xóa rule hay tắt Watchdog."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ ghi nhận audit log cho các thay đổi routing, silence và mức severity để phục vụ điều tra ra sao?"
+        knowledge: "Cần bảo đảm khả năng truy vết đầy đủ ai đã thay đổi gì và vào lúc nào: mọi thay đổi routing/rule/severity qua Git lưu vết commit/PR/approver và CI deploy log; còn thao tác silence trực tiếp qua UI/API (tạo, sửa, expire) cần đi qua proxy xác thực danh tính người dùng (OIDC/SSO) ghi audit log tập trung kèm trường `createdBy` và `comment` bắt buộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ xác định giới hạn chi phí và khả năng mở rộng khi số lượng series, alert rules và notification recipients tăng mạnh như thế nào?"
+        knowledge: "Cần đánh giá điểm nghẽn tài nguyên và chi phí ở 3 điểm: 1) Evaluator (RAM/CPU tăng theo số lượng series hoạt động và số rule quét cửa sổ dài — tối ưu bằng recording rules tính trước chỉ số nặng); 2) Alertmanager (RAM và lưu lượng gossip tăng khi số lượng alert active đồng thời lớn — tránh rule high-cardinality); 3) Kênh nhận ngoài (chi phí license theo user paging và rate-limit API của Slack/Webhook/Email)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ lựa chọn những chỉ số nào để giám sát độ trễ đánh giá rule, hàng đợi notification và tỷ lệ gửi thất bại?"
+        knowledge: "Cần theo dõi các chỉ số vận hành cốt lõi của chính engine alerting: Rule Evaluator (`prometheus_rule_group_duration_seconds` so với `evaluation_interval` để phát hiện rule chạy quá chậm bị trượt chu kỳ, `prometheus_rule_evaluation_failures_total`); Alertmanager (`alertmanager_notifications_total`, `alertmanager_notifications_failed_total`, độ trễ gửi `alertmanager_notification_latency_seconds` và trạng thái đồng bộ `alertmanager_cluster_members`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ chẩn đoán tình huống dashboard báo API lỗi nhưng alert không firing bằng cách kiểm tra chuỗi tín hiệu nào?"
+        knowledge: "Cần đối chiếu từng mắt xích giữa biểu đồ dashboard và luật cảnh báo: 1) So sánh chính xác câu truy vấn PromQL của panel dashboard với biểu thức `expr` của alert rule (kiểm tra khác biệt nhãn lọc, hàm `rate` vs `increase`, vector matching hay chia 0); 2) Kiểm tra trạng thái rule trong Evaluator UI (`inactive` vs `pending` chưa đủ `for` hay evaluation error); 3) Kiểm tra khoảng `evaluation_interval` và độ trễ ghi dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn sẽ điều tra tại sao alert đã firing trong hệ thống quan sát nhưng người trực không nhận được thông báo như thế nào?"
+        knowledge: "Cần lần theo đường đi từ Evaluator tới Receiver: 1) Kiểm tra evaluator có gửi được alert sang Alertmanager không (`prometheus_notifications_dropped_total`/lỗi URL Alertmanager); 2) Trên Alertmanager, kiểm tra alert có tồn tại và đang bị `silenced`, `inhibited`, hay nằm trong `mute_time_intervals` không; 3) Kiểm tra routing tree (`amtool config routes test`) xem có rơi vào receiver nhầm không; 4) Kiểm tra log Alertmanager, `alertmanager_notifications_failed_total` và lịch trực của công cụ paging."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn sẽ xử lý sự cố nhiều cảnh báo nguy cấp cùng xuất hiện nhưng một vài cảnh báo chỉ là hệ quả của một dependency lỗi ra sao?"
+        knowledge: "Cần kết hợp phản ứng tức thời và cải tiến hậu sự cố: lúc đang diễn ra sự cố, nhanh chóng xác định điểm chung trên bản đồ phụ thuộc/timeline (tìm dịch vụ gốc bị lỗi đầu tiên làm các dịch vụ cha báo lỗi theo), chỉ định một Incident Commander gom các luồng liên quan vào cùng một incident; sau sự cố bổ sung SLI tại ranh giới dependency, tối ưu circuit breaker/fallback và thêm `inhibit_rules` để giảm nhiễu lần sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        question: "Bạn sẽ xây dựng tiêu chí nghiệm thu về độ chính xác, khả năng hành động, độ trễ cảnh báo, đúng tuyến nhận và mức độ nhiễu trước khi vận hành như thế nào?"
+        knowledge: "Cần thiết lập Production Readiness Checklist định lượng cho hệ thống alerting: Độ chính xác (unit test + backtest qua dữ liệu lịch sử không sót sự cố, xử lý đúng NoData/counter reset); Khả năng hành động (100% alert gắn đủ `team`/`severity`/`runbook_url`/dashboard deep-link); Độ trễ cảnh báo (tổng `scrape + eval + for + group_wait` đạt ngưỡng SLA phát hiện); Đúng tuyến nhận (kiểm chứng `amtool` + smoke test từng kênh + HA + Watchdog); Mức độ nhiễu (giới hạn số page/ca trực và không flapping)."
+        answer: ""
+        readmeRelated:
+          anchorList: []

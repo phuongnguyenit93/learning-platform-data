@@ -1,0 +1,1180 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nền tảng Chính sách Lọc Telemetry và Điểm Thực thi"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích mục tiêu của telemetry filtering trong hệ thống quan sát gồm logs, metrics và traces như thế nào?"
+        knowledge: "Cần nắm hai mục tiêu song hành của telemetry filtering: 1) Cắt giảm nhiễu và tối ưu chi phí ingest/lưu trữ/băng thông mạng bằng cách loại bỏ tín hiệu lặp vô ích (`healthcheck`, `DEBUG` thừa, metric không dùng); 2) Tăng độ an toàn và tuân thủ bằng cách chặn dữ liệu nhạy cảm, môi trường thử nghiệm hoặc tín hiệu ngoài chính sách trước khi đi vào kho tập trung hay backend bên ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt lọc bỏ telemetry với che thông tin nhạy cảm, biến đổi dữ liệu và lấy mẫu theo những tiêu chí nào?"
+        knowledge: "Cần phân tách rõ 4 thao tác trên pipeline theo tác động lên bản ghi: `Filtering` quyết định giữ hay **drop toàn bộ** record/span/datapoint dựa trên điều kiện xác định; `Redaction/Masking` giữ lại record nhưng **xóa/che** một phần giá trị nhạy cảm; `Transformation` **sửa đổi/làm giàu/chuẩn hóa** trường hoặc tên nhãn; còn `Sampling` **chọn lọc theo tỷ lệ/quyết định toàn trace** để đại diện thống kê thay vì loại theo ngữ nghĩa cố định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định khi nào một bản ghi telemetry thật sự không cần thiết cho vận hành và có thể loại bỏ ra sao?"
+        knowledge: "Cần kiểm chứng dựa trên giá trị chẩn đoán, SLO và nghĩa vụ tuân thủ trước khi drop: một bản ghi chỉ thật sự dư thừa khi không phục vụ cảnh báo, không tham gia tính SLI/metric tổng hợp, không nằm trong danh mục audit/security bắt buộc, lặp lại trạng thái bình thường với tần suất cao (ví dụ `/healthz` 200 OK mỗi giây) và đã có phương án thay thế gọn hơn (như aggregate metric)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích vì sao giảm khối lượng telemetry không tự động đồng nghĩa với tăng chất lượng quan sát hệ thống?"
+        knowledge: "Cần hiểu sự đánh đổi giữa tỷ lệ cắt giảm và độ bao phủ ngữ cảnh: nếu lọc quá tay một cách mù quáng (drop bừa `INFO` chuyển trạng thái, xóa nhầm span cha hoặc loại bỏ lỗi hiếm gặp chỉ vì muốn giảm 80% dung lượng), hệ thống rẻ đi nhưng người trực bị mù thông tin lúc có sự cố mới (unknown unknowns), làm kéo dài thời gian khôi phục (MTTR)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân loại những nguồn telemetry có tỷ lệ nhiễu cao trước khi xây dựng chính sách lọc như thế nào?"
+        knowledge: "Cần đo lường phân bố dung lượng và giá trị trước khi đặt luật lọc (Noise Profiling): thống kê top nguồn phát sinh byte/record nhiều nhất theo `service.name`, `logger`, `route`, `span.name` và `metric.name`; phân nhóm các nguồn nhiễu điển hình như probe/healthcheck (`/health`, `/metrics`), keep-alive polling, thư viện bên thứ ba phát `DEBUG`/`INFO` dày đặc, span nội bộ quá vụn và metric runtime không ai truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ cân bằng mục tiêu giảm chi phí với khả năng phát hiện và điều tra sự cố chưa biết trước bằng cách nào?"
+        knowledge: "Cần áp dụng chiến lược lọc bảo toàn bất thường (Anomaly-Preserving Filtering): luôn giữ 100% tín hiệu lỗi (`ERROR`/`WARN`, HTTP `5xx`, span lỗi, chậm bất thường), giữ tóm tắt chuyển pha quan trọng và chỉ cắt giảm/lấy mẫu phần lưu lượng bình thường thành công lặp đi lặp lại; đồng thời bảo toàn các metrics RED/Golden Signals nền tảng để phát hiện ngay sự cố lạ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt chính sách thu thập dữ liệu tối thiểu với việc xóa dữ liệu đã đưa vào hệ thống lưu trữ ra sao?"
+        knowledge: "Cần phân tách hai tuyến phòng thủ ở hai giai đoạn khác nhau: thu thập tối thiểu (`Filtering/Redaction at Ingestion`) ngăn dữ liệu thừa hoặc nhạy cảm xâm nhập ngay từ đầu (tiết kiệm băng thông/ingest và triệt tiêu bản sao tồn dư); còn xóa dữ liệu ở backend (`Retention/TTL/Purge`) chỉ dọn dẹp dữ liệu đã trót lưu lại trên index/archive/snapshot sau một khoảng thời gian trễ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định người có thẩm quyền phê duyệt quy tắc lọc có thể loại bỏ bằng chứng vận hành quan trọng dựa trên những tiêu chí nào?"
+        knowledge: "Cần áp đặt kiểm soát phê duyệt dựa trên tác động liên chức năng: mọi quy tắc lọc liên quan tới `audit`/`security log` bắt buộc có phê duyệt của `Security/Compliance/DPO`; quy tắc cắt giảm log/metric/span phục vụ trực ca và SLO phải được `Service Owner` và `SRE` đồng ý sau khi đối chiếu danh sách dashboard và alert phụ thuộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ lập danh mục các tín hiệu bắt buộc phải giữ cho SLI, cảnh báo và kiểm toán trước khi bật filtering ra sao?"
+        knowledge: "Cần xây dựng 'Protected Telemetry Allowlist' (Danh sách tín hiệu bất khả xâm phạm) làm rào chắn trước khi lọc: trích xuất toàn bộ tên metric, nhãn và loại log/span đang được dùng trong recording rule, alert rule, hợp đồng SLO/error budget và danh mục kiểm toán tuân thủ; gắn quy tắc kiểm tra ngăn không cho bất kỳ filter rule nào drop các tín hiệu này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ mô tả đường đi của telemetry từ ứng dụng qua collector đến các backend để chọn đúng điểm áp dụng lọc như thế nào?"
+        knowledge: "Cần vẽ luồng truyền qua 4 trạm chính để đặt filter tối ưu: 1) SDK/Library trong tiến trình ứng dụng; 2) Local Node Agent (`DaemonSet`/`Sidecar` thu stdout/OTLP cục bộ); 3) Central Gateway Collector (tập trung tổng hợp, tail-sampling, routing); 4) Backend Ingest/Storage — chọn điểm đặt dựa trên việc ưu tiên giảm tải CPU ứng dụng, tiết kiệm băng thông mạng hay tập trung quản trị chính sách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phân biệt filtering tại SDK, agent, gateway collector và backend theo khả năng bảo vệ dữ liệu cùng chi phí ra sao?"
+        knowledge: "Cần so sánh 4 vị trí thực thi theo đánh đổi bảo mật và vận hành: lọc tại **SDK** tiết kiệm tối đa CPU/mạng và chặn nhạy cảm sớm nhất nhưng khó sửa nóng toàn hệ thống (phải build/deploy lại từng app); tại **Node Agent** giữ được dữ liệu nhạy cảm không rời khỏi host vật lý; tại **Gateway Collector** dễ quản trị tập trung, hỗ trợ điều kiện xuyên dịch vụ (`tail sampling`, routing đa đích); còn tại **Backend** là muộn nhất vì đã mất chi phí truyền tải và để lọt dữ liệu qua mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ quyết định loại bỏ telemetry càng gần nguồn càng tốt trong những trường hợp nào?"
+        knowledge: "Cần đẩy lọc sát về nguồn (SDK hoặc Node Agent) trong các kịch bản rủi ro cao hoặc nhiễu lớn rõ rệt: 1) Chứa secret/PII thô tuyệt đối không được phép truyền qua mạng hay đệm ở queue trung gian; 2) Nhiễu cực lớn cục bộ dễ đoán trước như `DEBUG`/`TRACE` log hoặc healthcheck tần suất cao; 3) Băng thông egress từ node/edge về gateway bị hạn chế hoặc tính phí đắt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ phân tích rủi ro khi dữ liệu nhạy cảm chỉ được lọc sau khi đã qua mạng hoặc queue của collector như thế nào?"
+        knowledge: "Cần nhận diện khoảng hở phơi nhiễm trung gian (`Intermediate Exposure Window`): nếu đợi tới Gateway Collector mới lọc thì dữ liệu nhạy cảm thô vẫn nằm trên stdout container log file tại node, được Node Agent đọc, đẩy qua mạng nội bộ, nằm trong disk buffer/persistent queue khi restart hoặc topic Kafka trung gian (làm tăng phạm vi phải bảo vệ và xử lý xóa khi gặp sự cố)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ xác định thông tin nào cần giữ lại sau khi lọc để vẫn điều tra được một request thất bại?"
+        knowledge: "Cần giữ lại 'bộ xương chẩn đoán tối thiểu' (Diagnostic Skeleton) cho mọi request lỗi: mã tương quan (`trace_id`, `span_id`, `request_id`), định danh nguồn (`service.name`, `pod`, `version`), ngữ cảnh đích (`method`, `route_template`, `status_code`), thông tin lỗi đã làm sạch (`error.type`, `error.code`, stack trace không chứa bí mật) và `duration_ms`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ đánh giá chính sách lọc có ảnh hưởng khác nhau đến người trực vận hành, nhóm bảo mật và kiểm toán như thế nào?"
+        knowledge: "Cần xem xét góc nhìn riêng của từng bên để tránh tối ưu cho nhóm này nhưng làm mù nhóm kia: SRE cần giữ đường latency/errors và dấu hiệu suy giảm hạ tầng; SecOps cần giữ các truy cập bất thường, `401`/`403`, auth failure và dấu hiệu quét (dù trả `404` lặp lại); Auditor cần giữ nguyên vẹn 100% sự kiện thay đổi cấu hình và giao dịch trọng yếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ phân biệt noise từ health check, debug log và request nghiệp vụ thành công bằng những đặc điểm nào?"
+        knowledge: "Cần nhận diện bản chất từng loại để chọn cách xử lý khác nhau: `health check` lặp định kỳ theo chu kỳ probe (`kube-probe`, `/healthz` trả 200 OK) ít giá trị trừ khi thất bại; `debug log` chứa chi tiết thực thi hàm nội bộ chỉ cần khi tái hiện lỗi; còn `request nghiệp vụ thành công` phản ánh tải thực tế và xác nhận hệ thống phục hồi, không nên drop mù quáng mà nên chuyển sang metric tổng hợp hoặc sampling."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ định nghĩa một chính sách lọc có mục đích, phạm vi, người sở hữu và tiêu chí rollback như thế nào?"
+        knowledge: "Cần chuẩn hóa đặc tả Policy Document cho mỗi rule lọc: nêu rõ `policy_id` và mục tiêu (giảm nhiễu hay sanitization), `scope` (`signal`, `service`, `env`), biểu thức điều kiện cụ thể, `policy_owner` chịu trách nhiệm, danh sách tín hiệu được bảo vệ không bị ảnh hưởng, bằng chứng test trước áp dụng, và `rollback_criteria` (ví dụ mất metric SLI, error log giảm bất thường hoặc CPU collector vượt ngưỡng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Phân loại Dữ liệu Nhạy cảm và Nguyên tắc Sanitization"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định dữ liệu nào bị coi là nhạy cảm khi xuất hiện trong log body, metric label hoặc span attribute?"
+        knowledge: "Cần rà soát toàn diện các phần tử gây lộ thông tin hoặc rủi ro tuân thủ trên cả 3 tín hiệu: bí mật xác thực (mật khẩu, Bearer JWT, API key, cookie phiên, private key), PII nhận diện cá nhân (`email`, `phone`, số CCCD, địa chỉ nhà, `user_id` liên kết trực tiếp), dữ liệu thanh toán/y tế (`PAN`, `CVV`, hồ sơ bệnh án) và dữ liệu độc quyền nhạy cảm nhúng trong URL, query string hoặc SQL literal."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân loại thông tin cá nhân, secret, dữ liệu nghiệp vụ nội bộ và thông tin hạ tầng trước khi lọc ra sao?"
+        knowledge: "Cần phân 4 nhóm theo quy tắc xử lý riêng biệt trước khi viết filter: `Secrets/Credentials` bắt buộc xóa tuyệt đối tại nguồn (`redact`/`drop`); `PII/PCI` hạn chế tối đa hoặc thay bằng mã giả HMAC/mask; `Dữ liệu nghiệp vụ nội bộ` giữ theo allowlist cần thiết cho vận hành và phân quyền xem chặt; còn `Thông tin hạ tầng` (`pod`, `node`, `service.name`) thường an toàn nhưng tránh để lộ IP riêng hoặc tham số khởi động chứa mật khẩu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích vì sao một trace ID hoặc user ID có thể tạo rủi ro nếu được xuất sang hệ thống ngoài phạm vi tin cậy?"
+        knowledge: "Cần phân biệt phạm vi rủi ro của hai định danh: `user_id` là định danh ổn định xuyên thời gian cho phép bên thứ ba (SaaS/đối tác) lập hồ sơ hành vi hoặc liên kết lại dữ liệu cá nhân nếu kết hợp nguồn khác; ngay cả `trace_id` dù ngẫu nhiên nhưng nếu lọt sang đối tác ngoài hoặc trình duyệt cùng với thuộc tính/baggage đi kèm cũng có thể làm lộ cấu trúc nội bộ hoặc cho phép truy vấn/tạo liên kết chéo trái phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế quy tắc hạn chế URL chứa token hoặc định danh người dùng xuất hiện trong log và span như thế nào?"
+        knowledge: "Cần áp dụng chuẩn hóa cấu trúc URL thay cho ghi nguyên chuỗi thô: thay thế đường dẫn chứa ID bằng `http.route` template (`/users/{id}/orders`), và đối với `url.full`/`url.query` thực hiện cắt bỏ hoặc thay thế giá trị của danh sách query param nhạy cảm (hoặc giữ duy nhất một `allowlist` tham số an toàn như `page`, `sort`), tránh rò rỉ `?token=...`, `?code=...` hay `?email=...` vào span/access log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt giá trị cần xóa hoàn toàn với giá trị có thể giữ lại sau masking hoặc pseudonymization ra sao?"
+        knowledge: "Cần căn cứ vào rủi ro khai thác và nhu cầu tương quan: mọi `secret`, `password`, `private key`, `session cookie` hay mã `CVV` phải bị **xóa hoàn toàn (`redaction`)** không giữ lại bất kỳ ký tự hay khả năng đối chiếu nào; các trường định danh phục vụ nối chuỗi sự kiện (`user_id`, `IP`) dùng **pseudonymization** (`keyed HMAC`), còn số thẻ hoặc SĐT cần CSKH đối chiếu 4 số cuối mới giữ dưới dạng **masking**."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đánh giá cách loại bỏ request body chứa thông tin nhạy cảm mà vẫn giữ được mã lỗi và thời gian xử lý như thế nào?"
+        knowledge: "Cần tách rời lớp metadata giao thức/kết quả ra khỏi phần payload thân thông điệp: ở mức SDK hoặc `transform`/`redaction` processor, xóa hoàn toàn `http.request.body` / trường `payload` (chỉ giữ lại `http.request.body.size` nếu cần phân tích kích thước), trong khi vẫn giữ nguyên toàn vẹn `http.response.status_code`, `error.code`, `error.type` và `duration` để điều tra hiệu năng và tỷ lệ lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định lúc nào nên chặn cả bản ghi log thay vì chỉ xóa một trường có dữ liệu nhạy cảm?"
+        knowledge: "Cần chọn giữa `drop record` (filter processor) và `delete/redact attribute` (transform/redaction processor) theo giá trị còn lại của bản ghi: nếu bản ghi đó chỉ sinh ra để debug payload thô (ví dụ log `Raw HTTP body dump` hoặc debug auth header) và sau khi xóa phần nhạy cảm thì không còn ý nghĩa gì -> **drop cả bản ghi**; ngược lại nếu là `error log`, `access log` hay `audit log` cần giữ dấu vết sự kiện -> chỉ **xóa/che trường nhạy cảm**."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phát hiện những trường dữ liệu nhạy cảm xuất hiện trong message tự do thay vì thuộc tính có cấu trúc như thế nào?"
+        knowledge: "Cần kết hợp quét nội dung phi cấu trúc (`body` văn bản tự do) chứ không chỉ kiểm tra tên key JSON: sử dụng rule khớp mẫu chữ ký định dạng (`Bearer [A-Za-z0-9._-]+`, JWT `eyJ...`, khóa AWS `AKIA...`, số thẻ 13–19 chữ số qua thuật toán Luhn, chuỗi email/URL chứa `password=`), kết hợp kiểm tra độ ngẫu nhiên (Shannon entropy) trên các chuỗi dài nghi là key bí mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân tích giới hạn của việc lọc bằng tên trường khi secret nằm trong stack trace hoặc exception message ra sao?"
+        knowledge: "Cần hiểu vì sao bộ lọc theo key (`delete_key(attributes, 'password')`) sẽ thất bại hoàn toàn trước thông điệp ngoại lệ: các thư viện JDBC, HTTP client hay JSON parser thường nhúng trực tiếp chuỗi kết nối có mật khẩu, URL chứa `?api_key=...` hoặc đoạn JSON payload lỗi vào giữa chuỗi văn bản của `exception.message` và `exception.stacktrace` — bắt buộc phải xử lý làm sạch chuỗi ở exception wrapper và regex pattern matching trong collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ chọn allowlist hay denylist cho các trường được phép xuất ra khỏi hệ thống theo mức rủi ro nào?"
+        knowledge: "Cần lựa chọn theo mức độ kiểm soát rủi ro và ranh giới tin cậy: **Allowlist** (mặc định chặn mọi attribute/header ngoại trừ các trường đã được thẩm định an toàn — như `redaction` processor `allow_all_keys: false` + `allowed_keys`) bắt buộc dùng khi xuất ra SaaS bên ngoài hoặc dữ liệu phân loại cao; **Denylist** chỉ chấp nhận ở mức bổ trợ hoặc môi trường nội bộ kiểm soát thấp vì dễ bỏ sót trường mới do dev đặt tên khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ thiết kế chính sách không đưa header Authorization, cookie phiên và API key vào telemetry bằng cách nào?"
+        knowledge: "Cần khóa chặt cả đầu vào ở instrumentation lẫn lớp bảo vệ ở collector: 1) Ở SDK/OTel HTTP instrumentation không cấu hình `capture_request_headers` cho các header xác thực (chỉ allowlist header kỹ thuật như `content-type`, `x-request-id`); 2) Ở Gateway Collector dùng `transform`/`redaction` processor xóa mọi thuộc tính `http.request.header.authorization`, `cookie`, `set-cookie`, `x-api-key` (không phân biệt hoa/thường) trước khi export."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xác định ngữ cảnh nào khiến địa chỉ IP, tên thiết bị hoặc định danh tenant cần được xử lý đặc biệt ra sao?"
+        knowledge: "Cần xem xét quy định áp dụng và điểm đến dữ liệu: `IP nguồn` và `device_id` theo GDPR có thể là dữ liệu cá nhân nên trên log chẩn đoán gửi ra ngoài cần che/rút gọn subnet (`/24` cho IPv4) hoặc HMAC theo khóa bí mật (chỉ giữ nguyên ở `security log` nội bộ có RBAC); còn `tenant_id`/`tenant_name` trong nền tảng dùng chung cần dùng mã nội bộ thay vì tên công ty thật để bảo vệ bí mật khách hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ kiểm thử resource attributes để phát hiện dữ liệu nhạy cảm còn sót lại sau filtering bằng cách nào?"
+        knowledge: "Cần lưu ý kiểm tra cả cấp độ `Resource` (không chỉ cấp record `Span`/`LogRecord`): các biến môi trường `process.command_args`, `process.command_line`, `k8s.pod.annotations` hay `host.name` trên `ResourceAttributes` có thể vô tình mang mật khẩu DB, token CLI hoặc thông tin nhạy cảm; cần cấu hình collector quét/lọc cả ngữ cảnh `resource` trong bộ test giả lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ xử lý các bản sao telemetry đã lọt qua pipeline trước khi một chính sách lọc mới được triển khai ra sao?"
+        knowledge: "Cần hiểu giới hạn hồi tố của filter processor (nó chỉ chặn dữ liệu mới đi qua kể từ lúc bật): đối với các bản ghi nhạy cảm đã trót đi vào Kafka buffer, hot index hay S3 archive trước đó, phải chạy song song quy trình khắc phục dữ liệu tồn dư — xoay vòng ngay secret nếu có, xóa khẩn cấp qua `delete_by_query`/purge index, làm sạch disk queue và đánh giá phạm vi truy cập trong audit log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Quản trị Tuân thủ, Ngoại lệ và Phê duyệt Chính sách Lọc"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt mục tiêu lọc ở đầu vào với nghĩa vụ retention hoặc deletion ở backend như thế nào?"
+        knowledge: "Cần hiểu vai trò bổ trợ nối tiếp nhau của hai giai đoạn: lọc đầu vào (`Filtering/Sanitization at Ingest`) quyết định **dữ liệu nào không được phép đi vào** kho lưu trữ ngay từ đầu (như nhiễu và secret/PII dư thừa); còn `Retention & Deletion` ở backend quản lý **vòng đời dữ liệu hợp lệ đã được phép thu thập** (lưu đủ thời hạn quy định rồi tự động hủy hoặc xóa theo DSAR)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ ghi nhận cơ sở phê duyệt và yêu cầu pháp lý áp dụng cho việc giữ hoặc bỏ một nhóm audit events ra sao?"
+        knowledge: "Cần gắn kết mọi quyết định giữ hay loại bỏ `audit events` với Ma trận Nghĩa vụ Tuân thủ: ghi rõ căn cứ pháp lý hoặc điều khoản chuẩn ngành (SOC 2, PCI-DSS, luật tài chính), phạm vi sự kiện bắt buộc phải lưu 100%, người đánh giá (`Legal/Compliance`), và chỉ cho phép lọc bỏ một luồng nếu có biên bản xác nhận rằng luồng đó không thuộc nghĩa vụ kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định những loại security log hoặc audit log không được loại bỏ chỉ vì có dung lượng lớn như thế nào?"
+        knowledge: "Cần đặt chính sách bảo vệ tuyệt đối (Zero-Drop for Compliance/Security): không bao giờ cắt giảm hay sample `audit log` thay đổi quyền, quản trị IAM, giao dịch tài chính hay `security log` xác thực/từ chối truy cập chỉ vì mục tiêu tiết kiệm hóa đơn; nếu dung lượng tăng vọt (ví dụ brute-force attack), chỉ xử lý ở tầng nén/lưu trữ lạnh hoặc tổng hợp phụ thêm chứ không drop sự kiện gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt dữ liệu được phép lọc với dữ liệu phải lưu theo cam kết hợp đồng hoặc nghĩa vụ kiểm toán ra sao?"
+        knowledge: "Cần phân loại mọi telemetry stream trước khi viết rule Collector: chỉ các luồng chẩn đoán kỹ thuật thuần túy (`DEBUG`, healthcheck probe `200`, metric nội bộ không dùng cho SLA/SLO, span thành công lặp lại) mới thuộc diện được phép lọc/sample; mọi dữ liệu phục vụ đối chiếu SLA hợp đồng khách hàng và dấu vết kiểm toán pháp lý đều phải được gắn cờ bảo vệ khỏi rule drop."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ mô tả cách lập ma trận loại telemetry, mục đích xử lý, quy tắc lọc và người phê duyệt như thế nào?"
+        knowledge: "Cần chuẩn hóa Bảng Quản trị Lọc Telemetry (Filtering Governance Matrix) gồm các cột liên kết chặt chẽ: `Signal & Source` -> `Processing Purpose & Legal/Ops Requirement` -> `Filter/Sanitization Rule (OTTL/Processor ID)` -> `Target Pipeline/Backend` -> `Owner` -> `Approver (SRE/SecOps/DPO)` -> `Last Reviewed Date`, lưu trong Git cùng cấu hình Collector để dễ kiểm tra đối chiếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế quy tắc lọc tách biệt môi trường development, staging và production theo những giới hạn nào?"
+        knowledge: "Cần điều chỉnh chính sách lọc khớp với rủi ro và mục đích từng môi trường nhưng không tạo lỗ hổng kiểm thử: trên **production** siết chặt lọc `DEBUG`/nhiễu và bắt buộc redact/allowlist PII tối đa; trên **staging** phải giữ nguyên toàn bộ rule sanitization/redaction giống production để kiểm chứng an toàn trước phát hành; trên **development** có thể nới `DEBUG` để lập trình nhưng vẫn cấm dùng dữ liệu thật và không trộn chung backend prod."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định khi nào một chính sách lọc áp dụng cho mọi dịch vụ và khi nào cần ngoại lệ theo workload ra sao?"
+        knowledge: "Cần phân tách tầng `Global Baseline Policy` (áp dụng cho 100% workload — ví dụ luôn xóa header `Authorization`/`Cookie`, chặn secret JWT/key, loại healthcheck `/healthz` 200 OK) và tầng `Workload-Specific Override/Exception` (chỉ cấp cho dịch vụ đặc thù — ví dụ giữ riêng debug log cho dịch vụ vừa nâng cấp phiên bản lớn hoặc giữ endpoint đặc biệt cho mục đích kiểm toán)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ kiểm soát một ngoại lệ cho phép giữ log chi tiết trong thời gian điều tra sự cố như thế nào?"
+        knowledge: "Cần áp đặt ranh giới chặt cho ngoại lệ gỡ lỗi (Scoped Temporary Exception): chỉ bật mở rộng cho đúng `service.name`/`pod` liên quan, gắn với ID ticket sự cố được phê duyệt, **vẫn giữ nguyên lớp redaction secret/PII** (chỉ nới lỏng bộ lọc `DEBUG`/volume, tuyệt đối không tắt lọc bí mật), và định tuyến vào index ngắn hạn riêng biệt để không làm ô nhiễm kho chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác định thời hạn và điều kiện thu hồi ngoại lệ filtering để tránh duy trì thu thập quá mức ra sao?"
+        knowledge: "Cần gắn cơ chế tự hết hạn (Time-Bounded Expiration) vào mọi ngoại lệ: đặt `expiry_date` mặc định ngắn (ví dụ 24–72 giờ cho debug incident, tối đa 30 ngày cho ngoại lệ chuyển đổi kỹ thuật), cấu hình nhắc việc tự động trên lịch/GitOps hoặc cảnh báo governance khi quá hạn để PR tự động revert quy tắc collector về trạng thái baseline chuẩn ngay sau khi đóng sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ tổ chức đánh giá tác động khi đội phát triển yêu cầu loại bỏ một loại log đang được dashboard hoặc cảnh báo sử dụng như thế nào?"
+        knowledge: "Cần thực hiện kiểm tra phụ thuộc ngược (Downstream Dependency Impact Analysis) trước khi merge rule lọc: tìm kiếm toàn bộ mã nguồn IaC/Git của alert rules, recording rules, dashboard Grafana/Kibana và log-based metrics xem có truy vấn nào tham chiếu tới trường/event sắp bị lọc không; thông báo cho các bên phụ thuộc chuyển sang metric thay thế hoặc cập nhật dashboard trước khi bật drop."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ kiểm tra các tuyến xuất dữ liệu khác nhau có dùng chung chính sách lọc hay cần cấu hình riêng như thế nào?"
+        knowledge: "Cần đối chiếu độ tin cậy và mục đích của từng backend đích (Destination-Aware Filtering): nhánh đẩy ra **SaaS observability bên ngoài** phải áp đặt lọc khắt khe nhất (allowlist, cắt hết PII/IP/URL nhạy cảm và sample bớt nhiễu tiết kiệm tiền); còn nhánh nội bộ đẩy vào **kho SIEM/Audit riêng** có RBAC chặt vẫn phải giữ đầy đủ sự kiện an ninh/kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xây dựng quy trình review thay đổi chính sách filtering bằng pull request và bằng chứng kiểm thử ra sao?"
+        knowledge: "Cần thiết lập quy trình GitOps có cổng kiểm tra tự động cho mọi thay đổi Collector config: mọi sửa đổi rule OTTL phải đi qua PR, tự động chạy validation cú pháp `otelcol validate` + bộ test mẫu khẳng định không mất tín hiệu bắt buộc và không lọt secret, đính kèm ước tính % giảm lưu lượng trên staging và đòi hỏi phê duyệt của `CODEOWNERS` (Platform/Security) trước khi merge."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ phân biệt quyết định lọc theo trường dữ liệu với quyết định lọc theo toàn bộ bản ghi hoặc tập dữ liệu ra sao?"
+        knowledge: "Cần hiểu hai cấp độ tác động khác nhau trên mô hình OTel: **lọc theo trường dữ liệu** (`delete_key`/redact attribute) giữ nguyên sự tồn tại của sự kiện (bảo toàn số lượng đếm log/span và chuỗi nhân quả trace) chỉ bỏ thuộc tính thừa/nhạy cảm; còn **lọc toàn bản ghi** (`filter` processor drop `log_record`/`span`/`datapoint`) loại bỏ hẳn thực thể đó khỏi dòng chảy và làm thay đổi trực tiếp tổng số lượng thống kê."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ xác định những yêu cầu về truy vết và tính toàn vẹn cần giữ nguyên khi xử lý telemetry phục vụ kiểm toán như thế nào?"
+        knowledge: "Cần bảo đảm pipeline không vô tình làm sai lệch giá trị pháp lý của bản ghi kiểm toán: không dùng bộ lọc sửa đổi hay chuẩn hóa lại làm thay đổi nội dung hành động/tác nhân gốc (nếu buộc che trường cực nhạy cảm phải ghi rõ dấu vết quy tắc che áp dụng), giữ nguyên `timestamp` gốc, chữ ký/hash toàn vẹn (nếu có) và bảo đảm kênh định tuyến audit không chịu `filter`/`sampling`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Kiến trúc OpenTelemetry Collector và Vị trí Filter Processor"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả vai trò của receiver, processor, exporter và service pipeline trong OpenTelemetry Collector như thế nào?"
+        knowledge: "Cần nắm kiến trúc luồng xử lý cốt lõi trong `otel-collector`: `receiver` tiếp nhận và giải mã telemetry (OTLP, Prometheus scrape, filelog) đưa vào định dạng nội bộ (`pdata`); `processor` biến đổi, lọc, làm sạch, giới hạn bộ nhớ hoặc gom lô dữ liệu; `exporter` mã hóa và gửi ra đích (Backend/Queue/SaaS); còn `service.pipelines` kết nối cụ thể các thành phần đó theo từng tín hiệu (`traces`, `metrics`, `logs`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn Collector chạy kiểu agent hay gateway để thực thi chính sách lọc theo yêu cầu nào?"
+        knowledge: "Cần phân công đúng vai trò cho hai mô hình triển khai Collector: chạy **Agent** (DaemonSet/Sidecar trên từng node) để thực thi lọc sớm dữ liệu nhạy cảm ngay tại host, thu filelog cục bộ và bổ sung `k8sattributes` trước khi dữ liệu ra mạng; chạy **Gateway** tập trung để xử lý các logic nặng hoặc cần nhìn toàn cục (`tail_sampling`, span-to-metrics, routing tới nhiều backend và cập nhật policy tập trung linh hoạt)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định vị trí filter processor trong pipeline khi còn có memory limiter, transform và batch processor ra sao?"
+        knowledge: "Cần tuân thủ thứ tự chuẩn trong `service.pipelines.<signal>.processors`: 1) `memory_limiter` bắt buộc đứng đầu tiên để chống OOM bằng backpressure sớm; 2) `filter` (nếu drop toàn bản ghi nhiễu) và `redaction`/`transform` đứng trước để giảm khối lượng dữ liệu và xóa PII sớm; 3) `batch` đứng gần cuối ngay trước exporter để gom lô phần dữ liệu sạch còn lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích vì sao thứ tự các processor ảnh hưởng đến hiệu quả giảm tải và khả năng bảo vệ dữ liệu như thế nào?"
+        knowledge: "Cần phân tích tương tác giữa thứ tự xử lý với CPU và rò rỉ dữ liệu: nếu đặt `batch` trước `filter` thì `batch` tốn RAM đệm cả dữ liệu rác và đôi khi tạo batch quá nhỏ sau khi lọc bị rơi hết; nếu đặt `transform` regex tốn CPU trước `filter` drop healthcheck thì lãng phí CPU cho bản ghi sắp vứt; đặc biệt nếu `spanmetrics`/`tail_sampling` chạy trước bước lọc nhạy cảm thì PII có thể lọt vào nhãn metric hoặc quyết định lấy mẫu sai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt filtering áp dụng cho traces, metrics và logs trong cấu hình service pipelines ra sao?"
+        knowledge: "Cần nắm cấu trúc phân tách theo tín hiệu trong `filter` processor và `service.pipelines`: trong cấu hình một `filter` processor có các khóa riêng biệt `traces:`, `metrics:` và `logs:` (chỉ định ngữ cảnh OTTL tương ứng như `span`/`spanevent`, `metric`/`datapoint`, `log_record`); mỗi pipeline trong `service.pipelines` sẽ chỉ thực thi đúng khối lọc thuộc loại tín hiệu của pipeline đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ tổ chức cấu hình filter processor khi các tín hiệu khác nhau cần chính sách loại bỏ khác nhau như thế nào?"
+        knowledge: "Cần đặt tên định danh rõ ràng cho từng instance của processor (ví dụ `filter/drop_healthcheck`, `filter/drop_debug_logs`, `filter/drop_unused_metrics`) trong phần `processors:`, rồi khai báo chọn lọc đúng processor cần thiết vào từng pipeline `traces`, `metrics`, `logs` (hoặc từng nhánh pipeline riêng như `logs/app` vs `logs/audit`), giúp cấu hình rành mạch và tránh áp nhầm rule."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định phiên bản và khả năng hỗ trợ của Collector trước khi dùng một kiểu điều kiện OTTL cụ thể như thế nào?"
+        knowledge: "Cần kiểm tra tài liệu `CHANGELOG` và mã nguồn đúng thẻ phiên bản (`v0.x.y`) của `opentelemetry-collector-contrib`: cú pháp OTTL và `filterprocessor` thay đổi rất nhanh giữa các bản (như chuyển từ `traces.span` sang hỗ trợ `spanevent`, bổ sung hàm mới `IsMatch`, `ParseJSON` hay đổi hành vi context inference); luôn đối chiếu phiên bản thực tế đang chạy và xác minh bằng `otelcol validate`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ kiểm tra filter processor có nằm trong bản phân phối Collector đang triển khai hay không bằng cách nào?"
+        knowledge: "Cần phân biệt hai bản phân phối chính thức của OpenTelemetry: bản `otelcol` (Core) rất tối giản và **không** có `filterprocessor` hay `transformprocessor` hay `redactionprocessor`; chúng nằm trong bản `otelcol-contrib` (hoặc bản custom build bằng OpenTelemetry Collector Builder - OCB); có thể kiểm tra nhanh bằng lệnh `otelcol components` trên container image đang chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ thiết kế cấu hình cho nhiều collector replica sao cho mọi instance dùng cùng một phiên bản quy tắc lọc như thế nào?"
+        knowledge: "Cần quản lý cấu hình tập trung bất biến (Immutable Config via GitOps): lưu file YAML Collector trong Git, đóng gói thành một Kubernetes `ConfigMap` gắn hash theo nội dung (qua Helm/Kustomize hoặc OpenTelemetry Operator) để mỗi khi quy tắc lọc thay đổi sẽ tự kích hoạt rolling restart đồng bộ toàn bộ replica, kết hợp nhãn `config_hash` trong metric giám sát để bảo đảm không replica nào chạy cấu hình cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ đánh giá ưu và nhược điểm khi lọc trước khi export sang nhiều backend so với lọc riêng từng nhánh pipeline ra sao?"
+        knowledge: "Cần cân nhắc hai mô hình phân nhánh: lọc chung một lần trước khi fan-out (`single pipeline -> multiple exporters`) tiết kiệm CPU đánh giá OTTL nhưng chỉ áp dụng được cho quy tắc chung phổ quát (xóa secret, xóa rác tuyệt đối); ngược lại tách nhánh pipeline riêng (`routingconnector` / `forward` connector -> `logs/internal`, `logs/saas`) tốn thêm chút tài nguyên xử lý nhưng cho phép lọc khắt khe cho SaaS mà vẫn giữ nguyên vẹn bản đầy đủ cho kho nội bộ/kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xử lý trường hợp một backend chỉ cần số liệu tổng hợp nhưng backend khác cần trace chi tiết như thế nào?"
+        knowledge: "Cần dùng kiến trúc `Connectors` (như `spanmetrics` connector) nối giữa các pipeline: nhận luồng trace vào pipeline `traces/in` (đã qua bước lọc nhiễu/redaction cơ bản), dùng `spanmetrics` connector sinh ra RED metrics đẩy sang pipeline `metrics/out` tới Prometheus, đồng thời chuyển tiếp nhánh trace (có thể thêm `tail_sampling`) qua pipeline `traces/out` tới backend tracing."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xác định khi nào nên nhân luồng telemetry qua nhiều pipeline và khi nào không nên vì nguy cơ tạo bản sao nhạy cảm?"
+        knowledge: "Cần cẩn trọng với cơ chế chia nhánh (fan-out / multi-pipeline cloning): chỉ nhân luồng khi mỗi đích thực sự phục vụ mục đích tách biệt hợp lệ (ví dụ tách kênh `audit` vào WORM storage riêng và kênh `app` vào kho tìm kiếm); tuyệt đối không nhân luồng dữ liệu thô chưa làm sạch sang các nhánh debug/thử nghiệm phụ vì mỗi bản sao tăng thêm rủi ro lộ PII và khó kiểm soát xóa hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ kiểm chứng việc cấu hình pipeline có thực sự kích hoạt filter processor thay vì chỉ khai báo processor mà không sử dụng như thế nào?"
+        knowledge: "Cần kiểm tra đồng bộ giữa mục khai báo `processors:` và danh sách thực thi trong `service.pipelines.<signal>.processors` (lỗi thường gặp nhất là viết rất kỹ block `filter/custom:` ở trên nhưng quên liệt kê tên nó vào `service.pipelines`): kiểm chứng bằng `otelcol validate`, xem log khởi động Collector liệt kê các thành phần đã load và kiểm tra metric nội bộ `otelcol_processor_accepted_*` / `dropped_*` tăng khi bơm mẫu test."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ mô tả ảnh hưởng của việc drop telemetry trong Collector đến dữ liệu mà downstream backend nhận được ra sao?"
+        knowledge: "Cần hiểu hệ quả trực tiếp khi Collector thực hiện `filter` drop: dữ liệu bị loại bỏ hoàn toàn ở lớp `pdata` ngay trong RAM của Collector và không bao giờ được serialize gửi tới exporter; điều này làm giảm dung lượng ingest và chỉ mục ở backend, nhưng đồng nghĩa mọi rule tìm kiếm, cảnh báo hoặc tương quan ở backend dựa trên các bản ghi đã drop đó sẽ không còn thấy chúng nữa (và không thể khôi phục hồi tố)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ đánh giá mức sử dụng CPU, bộ nhớ và độ trễ của Collector khi thêm các điều kiện lọc phức tạp như thế nào?"
+        knowledge: "Cần đo benchmark tải cho Collector trước khi đưa rule phức tạp lên production: so sánh `process_cpu_seconds_total`, `otelcol_process_memory_rss` và độ trễ pipeline trên staging dưới lưu lượng đỉnh khi bật/tắt rule; chú ý các hàm OTTL dùng regex phức tạp (`IsMatch`) hoặc `ParseJSON` chạy trên hàng trăm nghìn log/s sẽ tiêu tốn CPU mạnh hơn hẳn phép so sánh chính xác (`==`), dễ gây ùn hàng đợi (`queue_size` tăng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ lựa chọn những số liệu nào để đo và so sánh lưu lượng trước và sau filter processor?"
+        knowledge: "Cần theo dõi các chỉ số nội bộ (internal telemetry) của Collector ở cổng `:8888/metrics`: đối chiếu số bản ghi vào và ra qua `otelcol_receiver_accepted_log_records` (hoặc `_spans`, `_metric_points`) so với `otelcol_exporter_sent_*`, kết hợp metric riêng của processor (như `otelcol_processor_filter_logs_filtered` / `dropped` tùy phiên bản Collector hoặc thêm `count` connector đo trước và sau bước filter) cùng dung lượng byte thực gửi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Ngôn ngữ OTTL: Ngữ cảnh, Biểu thức và Logic Lọc"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt OTTL với một ngôn ngữ truy vấn log trong backend theo thời điểm đánh giá và mục đích sử dụng ra sao?"
+        knowledge: "Cần tách biệt giữa xử lý luồng tại pipeline và truy vấn sau lưu trữ: **OTTL** (OpenTelemetry Transformation Language) là ngôn ngữ đánh giá **từng bản ghi theo luồng (in-flight)** bên trong OpenTelemetry Collector lúc dữ liệu đang đi qua để lọc (`filter`) hoặc biến đổi (`transform`) trực tiếp trên cấu trúc OTel `pdata` trước khi lưu; ngược lại ngôn ngữ truy vấn backend (LogQL/KQL/PromQL) chỉ chạy **đọc dữ liệu lịch sử** sau khi đã index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ mô tả các thành phần cơ bản của một điều kiện OTTL dùng để quyết định giữ hay loại bỏ telemetry như thế nào?"
+        knowledge: "Cần nắm cấu trúc ngữ pháp chuẩn của một biểu thức điều kiện boolean trong `filterprocessor`: gồm **Đường dẫn ngữ cảnh (Context Path)** trỏ tới trường cần đọc (ví dụ `attributes[\"http.route\"]`, `severity_number`, `resource.attributes[\"service.name\"]`), **Toán tử hoặc Hàm OTTL** (`==`, `!=`, `<`, `not`, `IsMatch(...)`, `ContainsKey(...)`) và **Hằng giá trị kiểu tường minh** (`\"/health\"`, `9`, `true`) trả về `true`/`false`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích cách OTTL truy cập thuộc tính và dữ liệu trong context tương ứng của log, metric hoặc span như thế nào?"
+        knowledge: "Cần nắm mô hình phân cấp Context của OTTL tương ứng từng tín hiệu: mỗi tín hiệu đều chia sẻ `resource` (tài nguyên như `resource.attributes[...]`) và `instrumentation_scope`/`scope`, cộng thêm ngữ cảnh riêng: với **Traces** là `span` (`name`, `kind`, `status.code`, `attributes[...]`) và `spanevent`; với **Metrics** là `metric` (`name`, `type`, `unit`) và `datapoint` (`attributes[...]`, `value_int`); với **Logs** là `log_record` (`severity_number`, `severity_text`, `body`, `attributes[...]`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định sự khác nhau giữa điều kiện so sánh thuộc tính, kiểm tra sự tồn tại và so khớp chuỗi trong OTTL ra sao?"
+        knowledge: "Cần phân biệt 3 nhóm phép kiểm tra tránh nhầm lẫn ngữ nghĩa và hiệu năng: `so sánh giá trị` (`attributes[\"env\"] == \"dev\"`) kiểm tra bằng nhau chính xác (trả về false nếu khóa thiếu hoặc nil); `kiểm tra sự tồn tại` (`attributes[\"key\"] != nil` hoặc kiểm tra map không chứa key) tránh đánh đồng giá trị rỗng `\"\"` với việc không có khóa; còn `so khớp chuỗi/mẫu` (`IsMatch(...)`, `HasPrefix(...)`, `ContainsValue(...)`) dùng cho pattern nhưng tốn CPU hơn `==`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ viết ý tưởng điều kiện lọc một loại log dựa trên severity mà không loại nhầm log lỗi như thế nào?"
+        knowledge: "Cần áp dụng nguyên tắc giữ chặt các mức nghiêm trọng cao và khoanh phạm vi hẹp cho điều kiện drop: dùng ngưỡng số chuẩn `severity_number < SEVERITY_NUMBER_INFO` (hoặc `severity_number < 9`, hoặc `severity_text == \"DEBUG\" or severity_text == \"TRACE\"`) kèm điều kiện thu hẹp theo `resource.attributes[\"deployment.environment\"] == \"production\"` và loại trừ rõ các logger kiểm toán/bảo mật quan trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xây dựng điều kiện lọc request health check dựa trên route và trạng thái phản hồi bằng cách nào?"
+        knowledge: "Cần kết hợp đa điều kiện bắt buộc để chỉ drop probe khỏe mạnh: kiểm tra đồng thời `route`/`URL path` khớp chính xác endpoint probe (`attributes[\"http.route\"] == \"/healthz\"` hoặc `\"/actuator/health\"`), kết hợp trạng thái thành công (`attributes[\"http.response.status_code\"] == 200` và `status.code != STATUS_CODE_ERROR` với span), bảo đảm mọi lỗi `500`/`503` trên chính endpoint đó vẫn đi qua."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ lựa chọn cách kết hợp điều kiện AND và OR để chỉ loại bỏ những bản ghi thỏa đúng chính sách ra sao?"
+        knowledge: "Cần nắm thứ tự ưu tiên toán tử (`and` gắn kết chặt hơn `or` trong OTTL) và luôn **dùng dấu ngoặc đơn `(...)` tường minh** khi trộn `and` với `or`: ví dụ muốn drop `healthz` hoặc `readyz` nhưng chỉ khi `status == 200`, phải viết `(route == \"/healthz\" or route == \"/readyz\") and status == 200` — nếu thiếu ngoặc đơn thì toàn bộ `/healthz` bị drop bất kể status lỗi `500`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân tích hậu quả khi đảo nhầm logic giữ lại và loại bỏ trong một rule filtering như thế nào?"
+        knowledge: "Cần nhớ rõ ngữ nghĩa hành động của `filterprocessor` là **DROP-ON-MATCH** (bản ghi thỏa điều kiện trong danh sách `log_record`/`span`/`datapoint` sẽ bị **XÓA BỎ**, khác với `include`/allowlist ở một số processor cũ): nếu viết điều kiện mô tả thứ muốn giữ (ví dụ `severity_number >= 17` ERROR) vào danh sách drop của `filter`, kết quả thảm họa là toàn bộ ERROR log bị vứt sạch và chỉ giữ lại DEBUG/INFO rác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ thiết kế điều kiện kiểm tra giá trị thiếu hoặc nil để tránh lỗi khi một thuộc tính không tồn tại như thế nào?"
+        knowledge: "Cần chủ động phòng vệ trường `nil` trước khi truyền vào hàm thao tác chuỗi/ép kiểu: trong OTTL, nếu `attributes[\"foo\"]` không tồn tại thì nó trả về `nil`; một số hàm như `IsMatch(nil, ...)` hoặc `Concat` có thể không khớp hoặc lỗi tùy phiên bản nếu không kiểm tra `attributes[\"foo\"] != nil and IsMatch(attributes[\"foo\"], ...)` — tuyệt đối không giả định mọi bản ghi đều mang đủ trường như nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ đánh giá việc so khớp chính xác và so khớp bằng biểu thức chính quy theo hiệu năng và độ an toàn ra sao?"
+        knowledge: "Cần ưu tiên phép so sánh đơn giản theo thứ tự chi phí tăng dần: `==` (O(1)/so sánh byte cực nhanh và không có rủi ro khớp nhầm) -> `HasPrefix` / `HasSuffix` -> `IsMatch` (regex): regex vừa tốn CPU biên dịch/đối chiếu trên từng bản ghi khi lưu lượng lớn, vừa tiềm ẩn rủi ro khớp thừa nếu thiếu neo `^...$` hoặc dấu `\\.` bị viết thành `.`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ lựa chọn cách viết biểu thức chính quy tránh khớp quá rộng với các tên route hoặc loại sự kiện như thế nào?"
+        knowledge: "Cần áp dụng kỹ thuật viết regex an toàn nghiêm ngặt trong OTTL: luôn dùng ký tự neo đầu-cuối (`^/health(/live|/ready)?$` thay cho `/health` dễ khớp nhầm vào `/api/v1/health-insurance`), escape đúng dấu chấm (`^10\\.0\\.`), hạn chế `.*` tham lam dễ làm chậm matching và ghi chú rõ từng nhánh pattern kèm test case phản chứng (negative test cases) không được khớp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ phát hiện một điều kiện OTTL phụ thuộc kiểu dữ liệu sai khi so sánh số với chuỗi bằng cách nào?"
+        knowledge: "Cần nhận diện tính nghiêm ngặt về kiểu (strong typing) của OTTL trên dữ liệu `pdata`: trong OpenTelemetry, `http.response.status_code` từ HTTP instrumentation là số nguyên `int` (`200`), còn từ một số log parser text hoặc regex trích xuất ra lại là `string` (`\"200\"`); phép so sánh `attributes[\"status\"] == \"200\"` sẽ trả về `false` trước giá trị int `200` — phải kiểm tra schema `pdata` thực tế hoặc ép/chuẩn hóa kiểu trước khi lọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ giải thích vì sao cần xác định đúng context trước khi tham chiếu thuộc tính resource, scope hoặc record?"
+        knowledge: "Cần hiểu cấu trúc mô hình dữ liệu OTel (Resource -> Scope -> Record): `service.name`, `deployment.environment`, `k8s.namespace.name` nằm ở `resource.attributes[...]`, không nằm trong `attributes[...]` của `span`/`log_record`; nếu cấu hình rule ở context `log` mà viết `attributes[\"service.name\"]` thay vì `resource.attributes[\"service.name\"]`, điều kiện sẽ luôn đánh giá `nil` và không bao giờ kích hoạt (hoặc nếu lọc ở context `resource` thì một lần match sẽ drop cả batch theo resource)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ kiểm tra điều kiện theo service.name có tác động thế nào khi giá trị resource attribute không tồn tại ra sao?"
+        knowledge: "Cần đánh giá hành vi mặc định an toàn (fail-safe) khi thiếu `resource.attributes[\"service.name\"]` (thường xảy ra với log hạ tầng hoặc app cũ cấu hình thiếu SDK resource): nếu viết rule `resource.attributes[\"service.name\"] != \"audit-service\"` để drop toàn bộ dịch vụ khác, bản ghi thiếu `service.name` (`nil != \"audit-service\"` là `true`) sẽ bị **drop nhầm**; nên luôn kiểm tra tường minh `!= nil` hoặc lọc đích danh theo danh sách dịch vụ xác định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ kiểm chứng ngữ nghĩa kết hợp các biểu thức OTTL trên phiên bản processor đang dùng bằng cách nào?"
+        knowledge: "Cần nắm cách `filterprocessor` kết hợp nhiều phần tử trong một danh sách điều kiện: mặc định các điều kiện cùng danh sách (ví dụ các chuỗi nằm dưới `logs.log_record:`) được nối với nhau bằng logic **OR** (chỉ cần khớp **một** điều kiện trong list là bản ghi bị drop), còn muốn kết hợp **AND** phải viết trong cùng một biểu thức bằng từ khóa `and`; luôn kiểm chứng qua tài liệu đúng tag phiên bản và chạy unit/staging test với tổ hợp mẫu thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ lựa chọn cách tách nhiều rule nhỏ thay vì tạo một điều kiện dài khó kiểm thử theo tiêu chí nào?"
+        knowledge: "Cần cân bằng giữa khả năng bảo trì, đọc hiểu và tách bạch từng chính sách: tách thành từng câu lệnh điều kiện độc lập theo từng mục đích nghiệp vụ riêng (một rule riêng cho `/healthz`, một rule riêng cho `DEBUG` môi trường non-prod, một rule cho logger thư viện ồn ào), giúp dễ đặt comment giải thích, dễ bật/tắt hoặc rollback từng rule mà không làm vỡ logic của cả khối biểu thức dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ phân tích cách sắp xếp và đặt tên quy tắc giúp người vận hành giải thích vì sao telemetry bị drop ra sao?"
+        knowledge: "Cần thiết kế cấu trúc tự giải thích cho file cấu hình Collector: đặt tên processor theo ngữ nghĩa hành động (`filter/drop_k8s_probes`, `filter/drop_nonprod_debug`), gắn comment ngay trên từng biểu thức OTTL gồm `Policy ID`, `Owner`, `Reason` và `Ticket`, đồng thời sắp xếp các rule chi phí rẻ + tỷ lệ drop cao lên đầu để vừa giảm CPU đánh giá các rule phía sau vừa dễ truy nguyên khi điều tra thiếu dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Xử lý Lỗi OTTL và Kết hợp Transform / Redaction Processor"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả ảnh hưởng của cấu hình xử lý lỗi đánh giá điều kiện khi một biểu thức OTTL không thực thi được như thế nào?"
+        knowledge: "Cần hiểu các chế độ `error_mode` chuẩn trong OTel `filter`/`transform` processor: `ignore` bỏ qua lỗi của câu lệnh/bản ghi lỗi và cho bản ghi đi tiếp (nguy hiểm nếu đó là rule chặn dữ liệu nhạy cảm); `silent` tương tự nhưng không ghi log lỗi ra Collector (dễ che giấu cấu hình sai); còn `propagate` trả lỗi ngược về pipeline khiến cả batch đó thất bại/retry hoặc dừng xử lý tùy receiver."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định khi nào nên dừng xử lý do lỗi policy và khi nào chỉ ghi nhận lỗi rồi tiếp tục pipeline ra sao?"
+        knowledge: "Cần quyết định `error_mode` dựa trên bản chất rủi ro của rule: đối với quy tắc **giảm nhiễu tối ưu chi phí** (như drop debug/healthcheck), nên chọn `ignore` (kèm theo dõi log lỗi và metric cảnh báo) để một record dị dạng không làm tắc toàn bộ pipeline của hàng nghìn dịch vụ; ngược lại đối với quy tắc **sanitization/chặn bí mật bắt buộc** đi ra bên ngoài, cần chọn `propagate` (fail-closed) thay vì âm thầm để lọt bản ghi lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm tra cú pháp và khả năng tương thích của OTTL trước khi áp dụng cấu hình lên Collector đang phục vụ production như thế nào?"
+        knowledge: "Cần chạy kiểm tra đa bước trước rollout: bước 1 dùng `otelcol validate --config=...` trong CI với đúng Docker image Collector production để bắt lỗi cú pháp YAML, tên hàm OTTL hoặc ngữ cảnh không tồn tại ngay lúc khởi động; bước 2 chạy Collector với `filelog`/`otlp` đầu vào giả lập và `file`/`debug` exporter trong container test để xác minh thực thi thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế thử nghiệm OTTL với record đầy đủ, thiếu trường và giá trị sai kiểu để kiểm chứng hành vi như thế nào?"
+        knowledge: "Cần lập ma trận test edge-case cho mọi rule OTTL: tạo 4 nhóm payload đầu vào — 1) bản ghi khớp chuẩn; 2) bản ghi thiếu hẳn khóa thuộc tính cần kiểm tra (`nil`); 3) bản ghi có giá trị rỗng `\"\"` hoặc `null`; 4) bản ghi sai kiểu dữ liệu (ví dụ `status_code` là chuỗi `\"200\"` thay vì int `200`, hoặc chuỗi chứa ký tự Unicode/xuống dòng) — rồi xác minh cả kết quả lọc lẫn log lỗi `error_mode` của Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt điều kiện OTTL dùng để lọc toàn bản ghi với phép biến đổi một trường bằng processor phù hợp ra sao?"
+        knowledge: "Cần chọn đúng processor theo phạm vi tác động lên bản ghi: `filter` processor chỉ đánh giá điều kiện boolean để quyết định giữ hay **drop cả `span`/`log_record`/`metric`/`datapoint`**; trong khi `transform` processor thực thi các **statements gán/sửa/xóa** (`set(...)`, `delete_key(...)`, `replace_pattern(...)` kèm mệnh đề `where ...`) để chỉnh sửa nội dung bên trong mà vẫn giữ lại bản ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đánh giá khi nào phải dùng transform hoặc redaction processor thay vì filter processor để giữ bản ghi nhưng xóa dữ liệu nhạy cảm?"
+        knowledge: "Cần dùng `redaction` processor (khi cần enforce `allow_all_keys: false` + `allowed_keys` và `blocked_values` regex cho attributes nhanh gọn) hoặc `transform` processor (khi cần `replace_pattern` che mật khẩu trong `body`/chuỗi tự do, băm `SHA256`, hoặc cắt query string trong `url.full`) đối với các `error log`, `access log`, `span` cần bảo toàn để điều tra sự cố thay vì xóa sạch cả bản ghi bằng `filter`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế thứ tự transform và filter để đảm bảo dữ liệu nhạy cảm không rời khỏi vùng xử lý đáng tin cậy như thế nào?"
+        knowledge: "Cần sắp xếp thứ tự thực thi sao cho vừa tiết kiệm tài nguyên vừa không lọt dữ liệu: chạy `filter` loại bỏ rác/nhiễu chắc chắn vứt bỏ trước (giảm lượng bản ghi phải qua bước regex/hashing đắt đỏ), tiếp ngay sau đó chạy `redaction`/`transform` làm sạch toàn bộ bản ghi được giữ lại ngay trên Agent hoặc Gateway Collector **nội bộ** trước khi đi tới `tail_sampling`, `spanmetrics` hay bất kỳ external exporter nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác minh việc filter processor có hỗ trợ đúng loại ngữ cảnh telemetry mà rule đang tham chiếu bằng cách nào?"
+        knowledge: "Cần kiểm tra ánh xạ giữa tên khóa cấu hình trong `filterprocessor` và phạm vi OTTL được hỗ trợ ở phiên bản Collector đang dùng: ví dụ ở các bản gần đây phân tách rõ `traces.span` vs `traces.spanevent`, `metrics.metric` vs `metrics.datapoint`, `logs.log_record`; mỗi context chỉ truy cập được trường của chính nó cộng thêm `resource`/`scope` (ví dụ `filter/traces` dưới context `span` không truy cập được vào `spanevent` riêng lẻ để chỉ xóa event)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xây dựng cơ chế kiểm soát thay đổi rule OTTL để tránh dùng cú pháp khác nhau giữa các cụm Collector ra sao?"
+        knowledge: "Cần chuẩn hóa tập trung phiên bản và cấu hình qua mô hình Platform Engineering: khóa cố định một phiên bản Collector image thống nhất qua các môi trường (`dev -> staging -> prod`), dùng shared Helm/Kustomize templates hoặc thư viện snippet OTTL dùng chung được kiểm chứng tự động trong CI trước khi phân phối xuống tất cả các cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Chính sách Lọc Logs và Bảo toàn Ngữ cảnh Điều tra"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả cách lọc application log có severity DEBUG trong khi giữ ERROR và audit events quan trọng như thế nào?"
+        knowledge: "Cần kết hợp điều kiện mức độ với điều kiện bảo vệ ngữ nghĩa loại log: viết rule lọc các bản ghi có `severity_number < 9` (`TRACE`/`DEBUG`), nhưng bắt buộc loại trừ (dùng `and`) những bản ghi thuộc luồng kiểm toán/bảo mật (`attributes[\"log_category\"] != \"audit\" and attributes[\"log_category\"] != \"security\"`) và tôn trọng ngoại lệ debug tạm thời theo `service.name` nếu đang mở."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt severity text và severity number khi thiết kế điều kiện lọc log như thế nào?"
+        knowledge: "Cần nắm chuẩn OpenTelemetry Log Severity: `severity_text` dễ bị lệch định dạng giữa các thư viện/ngôn ngữ (`WARN` vs `WARNING`, `err` vs `ERROR`, chữ thường/chữ hoa); còn `severity_number` là thang số chuẩn `1..24` (`TRACE=1..4`, `DEBUG=5..8`, `INFO=9..12`, `WARN=13..16`, `ERROR=17..20`, `FATAL=21..24`) cho phép viết phép so sánh dải ngưỡng ổn định như `severity_number < 9` (lưu ý kiểm tra nguồn thiếu chuẩn hóa `severity_number == 0` để tránh drop nhầm)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định các trường hợp log INFO vẫn cần giữ vì chứa mốc nghiệp vụ quan trọng ra sao?"
+        knowledge: "Cần tránh quy tắc cực đoan drop toàn bộ mức `INFO`: rất nhiều sự kiện tối quan trọng được phát ở mức `INFO` như vòng đời khởi động/shutdown dịch vụ, chuyển trạng thái đơn hàng/thanh toán, sự kiện đăng nhập thành công (`security`), thay đổi cấu hình hoặc tổng kết kết quả batch job; chỉ nên lọc chọn lọc các `INFO` nhiễu định danh rõ (như log thư viện thừa hoặc polling probe)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế điều kiện loại bỏ log lặp lại từ health check mà không làm mất dấu hiệu dịch vụ bị lỗi như thế nào?"
+        knowledge: "Cần lọc theo cả bộ 3 tiêu chí nhận diện probe vô hại: đường dẫn đúng là endpoint sức khỏe (`/healthz`, `/readyz`, `/livez`, `/actuator/health`), đúng user-agent hoặc nguồn gọi probe nếu có (`kube-probe/...`), **và** kết quả phản hồi thành công (`status_code == 200` / `severity_number < 13`); mọi probe trả `503`/`500` hay log lỗi từ health indicator đều phải giữ nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ tránh loại bỏ log request thất bại khi cùng đường dẫn health check có status không thành công ra sao?"
+        knowledge: "Cần luôn gắn ràng buộc kết quả thành công vào biểu thức lọc route healthcheck: ví dụ `(attributes[\"http.route\"] == \"/health\" or attributes[\"url.path\"] == \"/health\") and attributes[\"http.response.status_code\"] == 200 and severity_number < 13`; nếu thiếu điều kiện kiểm tra status `== 200` và mức severity, các log `503 Service Unavailable` giải thích vì sao Pod bị K8s đánh dấu Unready/liveness fail sẽ bị mất sạch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ chọn điều kiện dựa trên logger name, service name và event type để lọc log chẩn đoán không cần thiết như thế nào?"
+        knowledge: "Cần ưu tiên lọc dựa trên các thuộc tính có cấu trúc ổn định thay vì chuỗi message tự do: dùng `resource.attributes[\"service.name\"]` để khoanh phạm vi dịch vụ, kết hợp `instrumentation_scope.name` / `attributes[\"logger.name\"]` (nhắm vào package thư viện ồn ào) và `attributes[\"event.name\"]` hoặc `severity_number`, bảo đảm không bao giờ đụng tới luồng `audit`/`security` hay `ERROR`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xử lý trường hợp log message thay đổi theo ngôn ngữ hoặc phiên bản ứng dụng khiến điều kiện theo chuỗi bị sai ra sao?"
+        knowledge: "Cần chuyển dịch tiêu chí lọc từ khớp chuỗi `body` sang thuộc tính chuẩn hóa ổn định (`event.name`, `error.code`, `logger.name`, `http.route`, `status_code`): khi ứng dụng thay đổi câu chữ log message hay đổi ngôn ngữ, chuỗi văn bản trong `body` dễ bị lệch làm rule `filter` ngừng hoạt động hoặc drop nhầm; nếu bắt buộc phải lọc theo `body` của legacy app, phải ràng buộc thêm `service.version` và test hồi quy khi release."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định nên lọc log từ thư viện quá nhiều chi tiết tại source hay tại Collector theo tác động vận hành nào?"
+        knowledge: "Cần ưu tiên cấu hình giảm mức logger ngay tại nguồn (`logback-spring.xml` / `logging.level.org.apache...=WARN`) khi biết trước thư viện phát quá nhiều nhiễu `DEBUG`/`INFO`: lọc tại nguồn giúp ứng dụng tránh tốn CPU serialize JSON, tránh nghẽn stdout/disk node và giảm tải cho node agent; chỉ dùng filter ở Collector như van an toàn tạm thời trong lúc chờ team dev release bản sửa cấu hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt lọc log thuộc ứng dụng với log bảo mật hoặc hạ tầng khi các nguồn dùng chung pipeline như thế nào?"
+        knowledge: "Cần gắn thẻ phân loại (`log_category` hoặc `resource.attributes`) ngay tại receiver/collector trước khi đi qua filter rule: mỗi biểu thức drop nhiễu ứng dụng bắt buộc phải kiểm tra phạm vi đúng nguồn (ví dụ khớp `resource.attributes[\"k8s.container.name\"]` không phải `kubelet`/`istio-proxy` và `attributes[\"log_category\"] == \"application\"`), hoặc tách thành các nhánh pipeline riêng bằng `routing` connector để tránh rule app xóa nhầm log hạ tầng/bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ thiết kế chính sách giữ log lỗi hiếm gặp ngay cả khi lưu lượng log tổng thể tăng đột biến ra sao?"
+        knowledge: "Cần tránh đặt rate-limit hoặc drop đồng đều theo tỷ lệ % lên toàn bộ luồng log khi xảy ra bão log: tách luồng ưu tiên hoặc cấu hình lọc có điều kiện để drop/deduplicate trước các thông điệp lặp lại dày đặc (`DEBUG`, `INFO`, một mã lỗi bão cụ thể sau khi giữ vài mẫu đầu), trong khi bảo đảm các dòng `ERROR`/`FATAL` và `error.code` hiếm gặp khác vẫn đi qua không bị cắt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ kiểm tra biến thể log có dữ liệu nhạy cảm trong body và attributes để tránh chỉ lọc một vị trí như thế nào?"
+        knowledge: "Cần rà soát đồng thời cả hai cấu trúc lưu trữ trong OTel `LogRecord`: nhiều ứng dụng vừa ghi đối tượng structured vào `attributes[...]` vừa ghi nguyên văn bản thông điệp hoặc JSON chuỗi hóa vào `body` (hoặc `body` là Map/kvlist); rule `redaction`/`transform` phải xử lý đồng bộ cả `attributes`, `resource.attributes` lẫn nội dung `body` (kể cả khi `body` là chuỗi text tự do)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ phân tích vì sao bỏ mọi log thành công có thể khiến không còn bằng chứng về thời gian phục hồi sau sự cố?"
+        knowledge: "Cần hiểu giá trị đối chứng của các mốc thành công có chọn lọc trong điều tra sự cố (recovery evidence): nếu drop sạch mọi log `INFO`/`200 OK` (kể cả mốc hoàn tất batch job, mốc kết nối lại DB thành công hay chuyển trạng thái đơn hàng sau retry), khi xảy ra sự cố kỹ sư chỉ thấy lỗ hổng im lặng và không chứng minh được dịch vụ đã phục hồi từ phút nào hoặc giao dịch retry có thành công cuối cùng không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ xác định cần giữ những mốc log nào để liên kết một request với trace ID sau khi đã lọc log nhiễu ra sao?"
+        knowledge: "Cần bảo toàn ít nhất các điểm neo ngữ cảnh tối thiểu mang `trace_id`/`span_id`: giữ toàn bộ `ERROR`/`WARN` log, giữ log đánh dấu chuyển trạng thái nghiệp vụ chính hoặc ranh giới bất đồng bộ (lúc đẩy/nhận message queue hoặc khởi chạy background job) và giữ access log biên cho request lỗi/chậm — giúp người trực luôn nhảy qua lại được giữa trace và log dù đã cắt 80% log trung gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ thử nghiệm lọc log khi một request phát sinh cả log DEBUG, INFO, WARN và ERROR như thế nào?"
+        knowledge: "Cần chạy bài kiểm thử chuỗi sự kiện cùng `trace_id` trên pipeline Collector: tạo một request giả lập phát sinh đủ 4 dòng log (`DEBUG` bước nội bộ, `INFO` chuyển trạng thái nghiệp vụ, `WARN` retry lần 1, `ERROR` thất bại cuối cùng); đẩy qua pipeline lọc và kiểm chứng đầu ra tại exporter chỉ loại bỏ đúng dòng `DEBUG` thừa, giữ nguyên `INFO`/`WARN`/`ERROR` cùng đầy đủ `trace_id`/`span_id`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ kiểm tra ảnh hưởng của việc loại bỏ log đến khả năng điều tra nguyên nhân exception không có trace đầy đủ ra sao?"
+        knowledge: "Cần đánh giá bài toán điều tra khi trace bị head/tail sampling drop mất: trong trường hợp không còn trace lưu lại cho một request bị lỗi bất ngờ, log ứng dụng là nguồn ngữ cảnh duy nhất còn sót lại; do đó nếu lọc bỏ các log `WARN` tiền đề (như kết nối chậm, fallback) ngay trước `ERROR` hoặc làm mất chuỗi `Caused by` trong exception log thì việc tìm nguyên nhân gốc sẽ bị đứt gãy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Chính sách Lọc Metrics, Cardinality và Tính toàn vẹn SLI"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả cách lọc metrics ít giá trị vận hành mà không làm mất tín hiệu trong SLI và SLO như thế nào?"
+        knowledge: "Cần áp dụng nguyên tắc phân tích giá trị sử dụng thực tế trước khi lọc: lập danh sách toàn bộ metric phục vụ SLO/burn rate, Golden Signals và alert rules đang hoạt động để đưa vào diện bảo vệ tuyệt đối; chỉ lọc bỏ các metric nội bộ dư thừa sinh tự động bởi framework/runtime không ai truy vấn hoặc có thể tính từ nguồn khác, kiểm chứng liên tục phép tính SLI không thay đổi trước và sau lọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ quyết định loại bỏ toàn bộ metric nào dựa trên mức sử dụng thực tế trong dashboard và alerting ra sao?"
+        knowledge: "Cần thực hiện kiểm toán sử dụng metric (`Metric Usage Audit`): quét toàn bộ định nghĩa dashboard Grafana, alert rules, recording rules và truy vấn API TSDB (metric query logs trong 60–90 ngày) để tìm danh sách `zero-usage metrics` (đặc biệt các metric chiếm nhiều active series nhất); xác nhận với service owner trước khi đưa tên metric đó vào `filter` processor."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định các metric tự phát sinh từ runtime hoặc thư viện đang tạo khối lượng series dư thừa như thế nào?"
+        knowledge: "Cần phân tích thống kê TSDB (`seriesCountByMetricName` trên Prometheus hoặc bảng cardinality theo `metric.name` trên OTel backend): thường các thư viện mặc định sinh hàng loạt chuỗi đắt đỏ ít dùng như metric từng pool/cache nhỏ, metric từng trạng thái thread/executor hoặc histogram quá nhiều bucket mặc định trên hàng trăm route nội bộ — dùng thông số active series để khoanh vùng đúng top thủ phạm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt loại bỏ metric family với loại bỏ datapoint theo bộ labels khi đánh giá hiệu quả filtering ra sao?"
+        knowledge: "Cần hiểu hai mức độ lọc metrics trong OTel `filterprocessor`: lọc ở ngữ cảnh **`metric`** (`name == \"unused_metric\"`) xóa sạch cả metric family đó khỏi mọi service; còn lọc ở ngữ cảnh **`datapoint`** (`metric.name == \"http_requests\" and attributes[\"http.route\"] == \"/metrics\"`) chỉ cắt bỏ đúng các chuỗi con nhiễu hoặc nhạy cảm trong một metric vẫn đang dùng — kiểm chứng hiệu quả bằng số `active time series` giảm thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá mức hỗ trợ của filter processor đối với điều kiện metric và datapoint theo phiên bản Collector như thế nào?"
+        knowledge: "Cần nắm sự phân tách ngữ cảnh `metrics.metric` và `metrics.datapoint` trong `filterprocessor` (OTel Collector Contrib): điều kiện ở `metric` chỉ nhìn thấy thuộc tính cấp `Metric`/`Resource`/`Scope` (tên, unit, type); muốn lọc theo label của một chuỗi cụ thể (`datapoint.attributes`) phải đặt trong khối `datapoint` (và chú ý khi mọi datapoint trong một metric bị drop hết thì metric rỗng đó cũng được dọn sạch)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế quy tắc lọc datapoint có label môi trường thử nghiệm trước khi đẩy lên backend production ra sao?"
+        knowledge: "Cần chặn ô nhiễm số liệu production bằng điều kiện đối chiếu nhãn môi trường (chú ý cả trường hợp thiếu nhãn): trong Collector của nhánh production, lọc bỏ các bản ghi/datapoint có `resource.attributes[\"deployment.environment\"]` thuộc danh sách thử nghiệm (`\"dev\"`, `\"test\"`, `\"local\"`, `\"staging\"`) hoặc tách hẳn endpoint collector theo môi trường thay vì tin hoàn toàn vào filter."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định những rủi ro khi loại bỏ metrics theo job hoặc instance mà không xem xét mô hình autoscaling như thế nào?"
+        knowledge: "Cần tránh lọc cứng theo tên `pod`/`instance` động hoặc loại nhầm các bản thể mới sinh bởi HPA/Rolling Update: nếu rule chỉ cho phép tên instance cũ cố định hoặc lọc theo mẫu tên Pod sai quy tắc đặt tên của Deployment/StatefulSet mới, khi hệ thống autoscale thêm Pod mới thì toàn bộ traffic trên các Pod mới sẽ biến mất khỏi dashboard và làm sai lệch phép tính tải thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân tích ảnh hưởng của việc lọc metric status theo nhãn đến phép tính tỷ lệ lỗi của cả dịch vụ ra sao?"
+        knowledge: "Cần hiểu tác động toán học lên công thức tỷ số (`error_rate = errors / total`): nếu bạn dùng filter ở `datapoint` để loại bỏ các datapoint `status='200'` (hoặc loại bỏ nhóm `4xx` nhất định) của metric `http_requests_total` nhằm tiết kiệm tiền, mẫu số `sum(rate(http_requests_total[5m]))` sẽ bị thu nhỏ sai lệch làm tỷ lệ lỗi `5xx / total` vọt tăng giả tạo — tuyệt đối không được lọc chọn lọc một phần `status` khỏi metric dùng làm mẫu số chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác định những dashboard và alert rule nào đang phụ thuộc vào metric dự kiến bị loại bỏ bằng cách nào?"
+        knowledge: "Cần quét toàn diện các nguồn tiêu thụ trước khi xóa metric: tìm kiếm chuỗi tên metric trong repo Git chứa Grafana JSON dashboards, Prometheus/Alertmanager YAML rules, Terraform SLO configs, ghi chú runbook và log truy vấn lịch sử của TSDB (Query Frontend / VictoriaMetrics / Prometheus query log) trong ít nhất 30 ngày để không bỏ sót cảnh báo định kỳ hàng tháng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ đánh giá khi nào loại bỏ một nhãn cardinality cao cần processor biến đổi nhãn thay vì loại bỏ cả metric ra sao?"
+        knowledge: "Cần chọn `transform` processor (`delete_key(attributes, ...)` hoặc `limit` / regex chuẩn hóa URL) hoặc `metricstransform` thay cho `filter` drop toàn bộ metric khi bản thân **tín hiệu đo đó vẫn quan trọng** (như `http_server_duration`), nhưng chỉ có một nhãn động bị lỗi instrumentation (như gắn thêm `user_id` hoặc `pod_ip`): giữ metric lại nhưng gỡ/chuẩn hóa nhãn xấu giúp bảo toàn số liệu mà vẫn cứu được TSDB (lưu ý cộng gộp đúng nếu xóa nhãn sau khi đếm ở SDK)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ thiết kế phép thử chứng minh giảm số time series sau filtering mà không làm mất dữ liệu các nhãn cần giữ như thế nào?"
+        knowledge: "Cần kiểm chứng đồng thời hai mặt trên staging (so sánh hai nhánh trước và sau `filterprocessor`): 1) Đếm tổng số `unique label sets` (active series) tại exporter chứng minh giảm đúng tỷ lệ mục tiêu; 2) Assert tồn tại đầy đủ tất cả tổ hợp nhãn thiết yếu (`service`, `route`, `status_class`, `region`) của các metric SLO và các nhãn còn giữ nguyên vẹn giá trị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xác định tác động của filtering đến histogram buckets, count và sum khi các thành phần được xử lý không nhất quán như thế nào?"
+        knowledge: "Cần nắm tính nguyên tử của một `Histogram` metric trong OTel/Prometheus: trong OTel một `Histogram` datapoint chứa đồng thời `bucket_counts`, `count` và `sum`; nhưng sau khi chuyển sang định dạng Prometheus (`_bucket`, `_count`, `_sum` thành 3 tên chuỗi tách biệt), nếu viết `metric_relabel_configs` hoặc filter xóa nhầm một số chuỗi `le` hoặc xóa `_count` mà giữ `_bucket` thì hàm `histogram_quantile()` và phép tính trung bình sẽ hoàn toàn hỏng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ lựa chọn điều kiện lọc một loại histogram không dùng đến mà vẫn giữ các histogram phục vụ latency SLI ra sao?"
+        knowledge: "Cần viết điều kiện định danh tường minh và chính xác từng tên metric (`metric.name == \"unused_internal_histogram\"` thay cho regex rộng `IsMatch(metric.name, \".*duration.*\")`), đồng thời đưa toàn bộ tên metric histogram phục vụ Latency SLI (`http_server_request_duration`) vào danh sách loại trừ/bảo vệ riêng và test đối chứng trước khi áp dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ phân tích ảnh hưởng của việc lọc các datapoint thiếu label so với quyết định giữ chúng để phát hiện lỗi instrumentation như thế nào?"
+        knowledge: "Cần cân nhắc giữa làm sạch dữ liệu và giữ tín hiệu lỗi code: nếu tự động `filter` drop im lặng mọi datapoint thiếu nhãn `route` hoặc `env`, dashboard trông có vẻ sạch nhưng đội ngũ sẽ hoàn toàn không hay biết rằng một phiên bản service mới vừa bị hỏng instrumentation làm mất traffic khỏi biểu đồ; tốt hơn là giữ lại (hoặc gắn giá trị mặc định `\"MISSING\"` bằng `transform`) kèm cảnh báo phát hiện lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ phân biệt tối ưu cardinality bằng thay đổi instrumentation và giải pháp lọc tạm thời trong Collector ra sao?"
+        knowledge: "Cần xác định rõ `filter` trong Collector chỉ là **van giảm áp khẩn cấp** (hotfix cứu TSDB khỏi OOM) vì ứng dụng nguồn vẫn tốn CPU/RAM tạo và giữ hàng nghìn `Meter` rò rỉ trong JVM/app registry trước khi gửi tới Collector; giải pháp bền vững bắt buộc phải sửa mã nguồn instrumentation (dùng `route_template`, khóa nhãn đóng, bỏ tag động) để cắt tận gốc cả tải trên app lẫn đường truyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ đánh giá độ lệch của báo cáo sau khi một số series thuộc region hoặc tenant đã bị loại bỏ như thế nào?"
+        knowledge: "Cần kiểm tra tác động lên tính đầy đủ mẫu số của các phép tổng hợp toàn cầu: nếu lọc bỏ số liệu của một môi trường/region thử nghiệm thì báo cáo production sạch và chính xác hơn; ngược lại nếu vô tình lọc bỏ một số `tenant` miễn phí hoặc một region nhỏ nhưng báo cáo vẫn ghi là 'Tổng lưu lượng và Availability toàn hệ thống' mà không ghi chú phạm vi đã lọc, kết quả kinh doanh và SLO sẽ bị thiên lệch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ thiết kế kiểm thử so sánh tổng request rate và error rate trước và sau filtering để phát hiện sai lệch ra sao?"
+        knowledge: "Cần thiết kế kiểm thử đối chứng song song (Shadow/Dual-Exporter Comparison trên staging hoặc canary): bơm cùng một luồng traffic test đi qua bản sao dữ liệu trước filter và sau filter, tính `sum(rate(http_requests_total[5m]))`, `error_ratio` và `P95 latency` ở cả hai đầu, khẳng định độ lệch trên các tuyến hợp lệ bằng `0%` (chỉ giảm đúng phần nhiễu dự kiến)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Chính sách Lọc Spans, Cấu trúc Trace và Tương tác với Sampling"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả những loại span thường tạo nhiều dữ liệu nhưng ít giá trị chẩn đoán trong hệ thống microservice như thế nào?"
+        knowledge: "Cần nhận diện các nguồn phát sinh span nhiễu phổ biến: request healthcheck/readiness (`/healthz`, `/metrics`), span nội bộ cấp phương thức quá mịn (`INTERNAL` span bọc từng hàm getter/mapper nhỏ chạy hàng nghìn lần/giây), DB ping/keepalive (`SELECT 1`), static file serving và polling queue rỗng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn các tiêu chí nào để loại bỏ span nội bộ nhiễu mà vẫn giữ cấu trúc trace có ý nghĩa?"
+        knowledge: "Cần ưu tiên giữ lại các span tại ranh giới giao tiếp (`SPAN_KIND_SERVER`, `CLIENT`, `PRODUCER`, `CONSUMER`) và toàn bộ span có lỗi (`status.code == STATUS_CODE_ERROR`); chỉ nhắm lọc bỏ `SPAN_KIND_INTERNAL` thuộc thư viện/hàm con quá vụn (hoặc probe) không thay đổi cấu trúc liên kết liên dịch vụ và kiểm tra không có span con quan trọng nào đang bám dưới nó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích việc drop một span ảnh hưởng đến quan hệ parent-child của các span còn được giữ như thế nào?"
+        knowledge: "Cần hiểu cấu trúc cây phân tán dựa trên `span_id` và `parent_span_id`: mỗi span chỉ lưu `parent_span_id` trỏ lên cha trực tiếp của nó; `filterprocessor` khi xóa một span không tự động viết lại `parent_span_id` của các span con bên dưới trỏ ngược lên span ông (grandparent), dẫn đến cây bị đứt gãy và các span con trở thành mồ côi (`broken/orphaned trace`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân tích tình huống giữ span con nhưng đã loại span cha khiến trace hiển thị không đầy đủ ra sao?"
+        knowledge: "Cần nhận diện hiện tượng UI trace hiển thị 'missing parent span / broken span tree': khi span cha trung gian (ví dụ API Gateway hoặc Controller span) bị filter drop mất trong khi các downstream `CLIENT`/`DB` span vẫn giữ lại, thời lượng tổng và điểm bắt đầu kết nối bị mất, các nhánh con nằm lơ lửng không ghép được đúng thứ tự phụ thuộc và gây hiểu lầm về điểm gốc phát sinh lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế chính sách bảo toàn error spans và các mốc quan trọng của request trước khi lọc các span khác như thế nào?"
+        knowledge: "Cần luôn cài điều kiện bảo vệ ở mọi rule lọc span: chỉ được phép drop khi `status.code != STATUS_CODE_ERROR` (và nếu kiểm tra HTTP status thì `http.response.status_code < 400` hoặc `200`), bảo toàn 100% các span biên dịch vụ (`SERVER`/`CLIENT`/`PRODUCER`/`CONSUMER`) cho yêu cầu nghiệp vụ chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt drop span theo thuộc tính với tail sampling theo trạng thái toàn trace về mức độ giữ ngữ cảnh ra sao?"
+        knowledge: "Cần đối chiếu hai cơ chế cắt giảm trace khác hẳn nhau: **drop từng span bằng `filter`** xóa một phần mắt xích dựa trên thuộc tính của riêng span đó nên dễ làm rách cấu trúc cây nếu drop nhầm span trung gian; ngược lại **`tail_sampling`** gom đủ mọi span có cùng `trace_id` trong một cửa sổ thời gian rồi quyết định giữ hoặc bỏ **nguyên cả cây trace hoàn chỉnh** (ví dụ giữ trọn trace nếu có ít nhất 1 span con báo lỗi hoặc P99 chậm)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ quyết định lọc span health check dựa trên route, kind và status mà không che khuất lỗi thật như thế nào?"
+        knowledge: "Cần kết hợp điều kiện chặt chẽ cho probe trên span: `(attributes[\"http.route\"] == \"/healthz\" or name == \"GET /healthz\") and kind == SPAN_KIND_SERVER and status.code != STATUS_CODE_ERROR and (attributes[\"http.response.status_code\"] == nil or attributes[\"http.response.status_code\"] < 400)`; nhờ giữ loại trừ status lỗi, mọi trace khi healthcheck thất bại (`500`/`503`/DB ping lỗi) vẫn còn nguyên để chẩn đoán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ đánh giá tác động của việc loại bỏ một loại database span đến khả năng tìm nút thắt latency ra sao?"
+        knowledge: "Cần kiểm tra vai trò của span DB trong giải phẫu thời gian phản hồi: nếu lọc bỏ các câu `SELECT` lặp lại hay DB pool acquire span chỉ để giảm số span, kỹ sư sẽ mất khả năng phân biệt trong cùng một `SERVER` span (mất 800ms) xem thời gian bị ngốn ở code CPU, gọi Redis hay truy vấn DB (chú ý ngoại lệ chỉ có thể lọc `SELECT 1` healthcheck ping nếu xác nhận tần suất quá cao)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt việc bỏ span với việc bỏ span event trong trường hợp event có thông tin lỗi quan trọng như thế nào?"
+        knowledge: "Cần phân biệt cấp độ `Span` và `SpanEvent` (như sự kiện `exception` được gắn qua `span.recordException(ex)`): bỏ nguyên cả **span** làm mất luôn thông số thời lượng và quan hệ gọi dịch vụ; còn nếu một span có quá nhiều **span event** nhiễu (ví dụ log nội bộ gắn thừa vào span events), có thể lọc riêng ở ngữ cảnh `spanevent` nhưng phải luôn loại trừ `name != \"exception\"` để không mất stack trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xác định phiên bản filter processor có hỗ trợ lọc ở mức span event và những điều kiện áp dụng như thế nào?"
+        knowledge: "Cần kiểm tra tài liệu `filterprocessor` đúng phiên bản Collector đang dùng: từ các bản OTel Collector Contrib hỗ trợ OTTL context phân tách, khối `traces:` có hai danh sách con là `span:` (đánh giá trên từng Span) và `spanevent:` (đánh giá trên từng `SpanEvent` nằm trong span để chỉ drop event thừa mà giữ lại span cha); cần kiểm chứng bằng test mẫu với config thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ thiết kế test kiểm tra số span và quan hệ parent-child trước và sau pipeline lọc như thế nào?"
+        knowledge: "Cần viết automated trace integrity test dùng đầu vào OTLP JSON có cấu trúc cây đầy đủ (Root Gateway -> Service A -> [Probe Span, Internal Span, DB Span]): sau khi chạy qua Collector pipeline, verify bằng script kiểm tra `span_count` khớp kỳ vọng và **mọi span còn lại (trừ root span) đều tìm thấy `parent_span_id` hợp lệ** trong tập span đầu ra (không có orphan span)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ kiểm tra tình huống trace chỉ còn một vài span và dễ bị diễn giải nhầm là request hoàn thành nhanh như thế nào?"
+        knowledge: "Cần phân biệt 'khoảng trống do filter drop span con' với 'không gọi downstream': nếu `SERVER` span cha kéo dài 2.000ms nhưng toàn bộ các span con gọi DB/HTTP bên trong đã bị drop mất, biểu đồ waterfall sẽ hiện một thanh dài 2.000ms trống trơn khiến người điều tra tưởng chính service đó bị treo CPU thay vì do downstream chậm; giải pháp là không drop từng span con nằm dưới trace đang được giữ hoặc đánh dấu bằng thuộc tính/tail sampling."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ đánh giá việc lọc span attributes khác với lọc span toàn phần về chất lượng chẩn đoán và bảo vệ dữ liệu ra sao?"
+        knowledge: "Cần ưu tiên **lọc/xóa từng attribute nhạy cảm** (bằng `transform`/`redaction` processor) thay vì drop cả span khi cấu trúc trace còn giá trị vận hành: giữ lại span giúp bảo toàn nguyên vẹn cây gọi dịch vụ, thời lượng latency và trạng thái lỗi, đồng thời xóa sạch `http.request.header.authorization`, `db.statement` chứa PII hoặc `url.query` nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ xử lý yêu cầu giảm số lượng span có lưu lượng cao mà không làm mất thông tin từ các trace lỗi như thế nào?"
+        knowledge: "Cần phối hợp `filter` nhẹ cho rác rõ ràng (như `/healthz` 200 OK) với **`tail_sampling` processor** trên tầng Gateway Collector: thiết lập nhiều chính sách song song trong `tail_sampling` gồm policy giữ 100% trace có `status_code == ERROR`, giữ 100% trace có độ trễ lớn hơn ngưỡng SLA (ví dụ `latency > 1000ms`), và chỉ lấy mẫu xác suất (ví dụ 1–5%) đối với trace bình thường thành công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ phân biệt head sampling tại ứng dụng, tail sampling trong collector và filtering theo từng record như thế nào?"
+        knowledge: "Cần phân tách rõ 3 cơ chế theo thời điểm và phạm vi quyết định: **Head sampling** quyết định ngẫu nhiên ngay tại span gốc khi request vừa bắt đầu (chưa biết lỗi hay chậm nhưng tiết kiệm nhất ngay từ SDK); **Tail sampling** đợi tập hợp đủ toàn bộ span của một `trace_id` tại Gateway Collector rồi mới giữ/bỏ trọn cây trace dựa trên kết quả cuối; **Filtering** drop từng span/record riêng lẻ ngay tức thì theo điều kiện tĩnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ thiết kế thứ tự filtering và sampling để giảm chi phí mà vẫn giữ dữ liệu cần cho quyết định lấy mẫu ra sao?"
+        knowledge: "Cần bố trí thứ tự tối ưu giữa 3 bước xử lý trên pipeline traces: 1) Chạy `filter` loại bỏ các trace probe/healthcheck `200 OK` chắc chắn không cần ngay đầu (tránh tốn RAM đệm trong tail sampler); 2) Chạy `redaction`/`transform` xóa bí mật nhưng giữ nguyên `status.code`, `duration`, `http.route`; 3) Chạy `tail_sampling` dựa trên các tín hiệu đã bảo toàn đó (và nhớ `spanmetrics` nếu đo RED chuẩn toàn lượng phải đứng **trước** `tail_sampling`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ phân tích nguy cơ áp dụng filter trước tail sampling khiến bộ lấy mẫu không còn thấy thuộc tính hoặc span báo lỗi như thế nào?"
+        knowledge: "Cần nhận diện tương tác nguy hiểm khi đặt `filter` hoặc `transform` xóa nhầm dữ liệu trước `tail_sampling`: nếu `filter` trước đó lỡ drop mất một span con bị `ERROR`, hoặc `transform` xóa mất attribute `tenant.tier`/`error.type` mà policy của `tail_sampling` dùng làm điều kiện (`string_attribute`, `status_code`), thì `tail_sampling` sẽ tưởng toàn bộ trace đó bình thường và vứt bỏ cả trace sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ xác định lúc nào cần giữ dấu vết lỗi hiếm gặp dù chính sách giảm khối lượng telemetry rất mạnh?"
+        knowledge: "Cần định nghĩa cơ chế bảo vệ đuôi bất thường (Outlier & Rare Error Preservation): kể cả khi cắt giảm 95% lưu lượng trace thông thường, luôn phải có quy tắc giữ 100% các trace chứa `STATUS_CODE_ERROR`, mã HTTP `5xx`, mã lỗi hiếm hoặc đường dẫn nghiệp vụ nhạy cảm cao (thanh toán/xác thực), tránh hiện tượng tail-sampling rate-limit hoặc filter tràn làm mất đúng sự cố nghiêm trọng ít xảy ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ so sánh chi phí của lọc tại ứng dụng với lọc tại gateway Collector khi lưu lượng trace rất lớn ra sao?"
+        knowledge: "Cần đối chiếu chi phí trên 2 tầng hạ tầng: lọc/tắt span rác ngay tại **ứng dụng (SDK Sampler)** cắt giảm ngay chi phí tạo span, memory allocation và toàn bộ băng thông mạng nội bộ gửi sang Collector; ngược lại lọc tại **Gateway Collector** vẫn tốn chi phí app tạo span + mạng truyền về Gateway và đòi hỏi cụm Gateway đủ RAM/CPU (đặc biệt nếu có `tail_sampling` phải route theo `trace_id` qua `loadbalancing` exporter), nhưng đổi lại cập nhật rule tức thời không cần sửa code."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ đánh giá tác động của việc giữ hoặc bỏ trace context khi một span bị lọc khỏi hệ thống xuất telemetry như thế nào?"
+        knowledge: "Cần phân biệt hai thao tác độc lập: lọc bỏ dữ liệu xuất (`Collector filterprocessor`) chỉ ngăn bản ghi span gửi tới backend tracing, **không** ảnh hưởng tới W3C `traceparent` header đang truyền giữa các dịch vụ lúc runtime; nhưng nếu bạn tắt/drop bằng `SDK Sampler` ở dịch vụ A (`sampled=00`), các dịch vụ B, C phía sau tôn trọng `ParentBasedSampler` cũng sẽ không sinh span xuất ra và các dòng log vẫn giữ `trace_id` nhưng không có trace tương ứng trên UI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Phối hợp Sanitization, Trust Boundary và Cơ chế Fail-Closed"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích vì sao filter processor không phải là cơ chế thay thế hoàn toàn cho bảo vệ dữ liệu tại nguồn?"
+        knowledge: "Cần hiểu nguyên tắc phòng thủ chiều sâu (`Defense-in-Depth`): `filterprocessor` chạy ở ngoài tiến trình ứng dụng — nếu ứng dụng vẫn ghi mật khẩu hoặc PII ra `stdout`, dữ liệu thô đó đã nằm trong container log file trên node, lộ qua `kubectl logs`, đi qua buffer agent và chỉ cần một cấu hình Collector sai hoặc crash là dữ liệu nhạy cảm thoát ra ngoài; do đó bắt buộc phải làm sạch ngay tại nguồn và coi Collector là lớp lưới an toàn thứ hai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế chính sách phối hợp filtering, redaction và transform để không gửi giá trị nhạy cảm đến exporter như thế nào?"
+        knowledge: "Cần thiết kế chuỗi xử lý nối tiếp chặt chẽ trong Collector trước mọi exporter: 1) `filter` drop ngay các bản ghi thuần debug/nhiễu không cần giữ; 2) `redaction` thực thi allowlist khóa thuộc tính và chặn regex secret/PII đã biết trên attributes; 3) `transform` (OTTL) xử lý tinh chỉnh nâng cao như cắt query string, băm HMAC/SHA256 định danh cần tương quan và lọc mẫu nhạy cảm trong `body` văn bản tự do."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định những thuộc tính nên được biến đổi hoặc hash trước khi lưu trữ thay vì drop toàn bộ record ra sao?"
+        knowledge: "Cần giữ lại ngữ cảnh vận hành khi chỉ có một vài thuộc tính nhạy cảm đi kèm dữ liệu chẩn đoán quý giá: thay vì vứt sạch cả bản ghi lỗi hay `access log`, hãy dùng `transform`/`redaction` để băm/giả danh các trường cần tương quan (như `user_id`, `client_ip` sang `SHA256` có khóa hoặc cắt subnet `/24`), rút gọn URL thành route template, và chỉ xóa trường mật khẩu/token."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân tích rủi ro khi một processor thêm thông tin nhạy cảm sau khi bước filtering đã chạy như thế nào?"
+        knowledge: "Cần kiểm tra toàn bộ trình tự làm giàu dữ liệu (`enrichment processors` như `k8sattributes`, `resourcedetection`, `transform`): nếu `k8sattributes` (trích xuất pod annotations tùy biến) hoặc một `transform` rule làm giàu được đặt **phía sau** bước `redaction`/`filter` trong danh sách `processors`, thông tin nhạy cảm mới thêm vào sẽ đi thẳng ra exporter mà không qua bộ lọc; quy tắc cứng là đặt toàn bộ `enrichment` **trước** bước `redaction` cuối cùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ chọn nơi thực hiện sanitization khi pipeline có nhánh xuất dữ liệu nội bộ và nhánh tới SaaS observability ra sao?"
+        knowledge: "Cần áp đặt sanitization theo ranh giới tin cậy thấp nhất trước khi vượt biên: thực hiện làm sạch bí mật bắt buộc (xóa secret/password/cookie) ở pipeline đầu vào chung cho mọi đích; sau đó dùng `routing`/`forward` connector tách riêng nhánh gửi ra **SaaS bên ngoài** để chạy thêm bước `redaction allowlist` cực chặt (xóa IP, tenant name, PII) ngay trên Gateway nội bộ trước khi rời VPC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ mô tả cách đánh giá trust boundary tại mỗi bước nhận, xử lý, buffer và export dữ liệu telemetry như thế nào?"
+        knowledge: "Cần kiểm tra ranh giới kiểm soát tại 4 điểm dọc pipeline: `Receive` (ai được đẩy vào OTLP receiver, có bật mTLS/auth chống giả mạo không), `Process` (bản ghi thô có nằm trong RAM/agent ngoài ý muốn trước bước redact không), `Buffer` (persistent queue trên disk/Kafka có lưu bản ghi chưa che và có mã hóa/TTL ngắn không), và `Export` (đích nhận có nằm ngoài VPC/quốc gia và có bị `debug`/`logging` exporter in ra stdout không)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phát hiện trường hợp log exporter hoặc debug mode của Collector in dữ liệu nhạy cảm trước khi lọc bằng phép thử nào?"
+        knowledge: "Cần kiểm tra cấu hình và log stdout của chính pod Collector: rà soát tuyệt đối không bật `debug` exporter với `verbosity: detailed` (hoặc `logging` exporter) trên nhánh trước redaction ở production; chạy test canary bơm secret giả trên staging và quét chính log stdout của container `otel-collector` xem có in bất kỳ nội dung payload/secret nào ra Kubernetes node logs hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế cơ chế bảo vệ secret trong cấu hình và log chẩn đoán khi thử nghiệm OTTL như thế nào?"
+        knowledge: "Cần giữ an toàn ngay cả trong các tập tin cấu hình và công cụ phát triển Collector: không hardcode API key/credential exporter trong YAML Git (luôn đọc từ biến môi trường / Kubernetes Secret / Vault qua `${env:...}`); khi thử nghiệm OTTL hay regex phát hiện secret, chỉ dùng dữ liệu tổng hợp giả (never real prod dumps) và không bật log lỗi OTTL in nguyên toàn bộ record body ra log hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác định chính sách nào phải fail closed khi một bước sanitization không còn hoạt động đúng như thế nào?"
+        knowledge: "Cần áp dụng chế độ `fail-closed` (`error_mode: propagate` và kiểm soát chặn export khi processor lỗi/thiếu) đối với mọi luồng dữ liệu có rủi ro tuân thủ cao (như nhánh đẩy ra SaaS bên ngoài hoặc luồng chứa PII/PCI đã biết cần redaction bắt buộc): thà tạm dừng gửi và kích hoạt hàng đợi/cảnh báo tại Gateway nội bộ còn hơn âm thầm đẩy dữ liệu thô chưa làm sạch ra bên ngoài tổ chức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ đánh giá sự đánh đổi giữa giữ khả dụng của telemetry pipeline và ngăn dữ liệu trái phép thoát ra khi processor bị lỗi ra sao?"
+        knowledge: "Cần phân tầng quyết định theo loại tín hiệu và đích đến (Fail-Open cho hiệu năng vs Fail-Closed cho bảo mật): đối với luồng nội bộ `audit log` không chứa secret thô hoặc rule giảm nhiễu chi phí (`drop healthcheck`), ưu tiên **tính khả dụng** (`error_mode: ignore`) để không đánh mất dữ liệu quan trọng nếu một biểu thức OTTL lỗi; ngược lại với bước **sanitization trước khi ra ngoài Internet/SaaS**, bắt buộc ưu tiên **ngăn rò rỉ (`fail-closed`)** và cảnh báo khẩn cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Kiểm thử Quy tắc Lọc và Dữ liệu Giả lập"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xây dựng bộ dữ liệu thử nghiệm đại diện gồm log, metric và trace với cả record hợp lệ lẫn dữ liệu nhạy cảm như thế nào?"
+        knowledge: "Cần tạo kho dữ liệu fixture chuẩn hóa (OTLP JSON/Protobuf) bao phủ đủ cả hai phía: các mẫu hợp lệ cần bảo toàn (`ERROR` log, `audit` event, `SLI` HTTP metrics, trace lỗi có quan hệ parent-child) và các mẫu cần loại/làm sạch (`DEBUG` thừa, `/healthz` 200 OK, canary secrets/PII trong header, body, nested JSON, query string, exception message)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế bảng input và expected output để kiểm thử từng điều kiện lọc một cách có thể lặp lại ra sao?"
+        knowledge: "Cần viết test theo cấu trúc bảng trường hợp xác định (Golden Test Cases / Table-Driven Tests): mỗi test case ghi rõ ID, rule mục tiêu, bản ghi OTLP đầu vào, trạng thái kỳ vọng (`DROPPED` hoặc `KEPT` kèm giá trị các trường sau redact/transform), được chạy tự động bằng script/CI với `otelcol` + `file` exporter so sánh JSON đầu ra với golden snapshot."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác minh một rule chỉ loại bỏ các bản ghi đúng đối tượng mà không làm mất dữ liệu ở service khác như thế nào?"
+        knowledge: "Cần đưa các mẫu đối chứng chéo dịch vụ (Cross-Service Negative Cases) vào bộ test: ví dụ rule nhắm drop `INFO` logger X của `checkout-service` thì phải tạo bản ghi y hệt từ `payment-service` và `audit-service` trong cùng batch đầu vào để assert rằng chỉ bản ghi của `checkout-service` bị xóa, 100% bản ghi của dịch vụ khác giữ nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm thử các trường hợp thuộc tính thiếu, giá trị rỗng, sai kiểu và Unicode trong điều kiện OTTL ra sao?"
+        knowledge: "Cần bổ sung các ca biên cấu trúc (Boundary & Malformed Input Tests) tránh lỗi runtime trong pipeline: bản ghi không có key thuộc tính (`nil`), giá trị chuỗi rỗng `\"\"`, kiểu dữ liệu lệch (`status_code: \"200\"` vs `200`), body là `kvlist`/map thay vì chuỗi, và văn bản tiếng Việt/Unicode/ký tự xuống dòng — khẳng định rule không crash (`error_mode`) và xử lý đúng chính sách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ tạo các trường hợp kiểm thử xung đột điều kiện để bảo đảm logic lọc có hành vi dễ dự đoán như thế nào?"
+        knowledge: "Cần kiểm chứng các bản ghi nằm ở giao điểm của nhiều quy tắc trái ngược nhau (Policy Conflict Cases): ví dụ một bản ghi vừa thuộc route `/healthz` (ứng viên bị drop) vừa có `status=503` hoặc `severity=ERROR` (bắt buộc giữ), hay vừa có `DEBUG` vừa mang tag `log_category=audit`; assert thứ tự ưu tiên giữ tín hiệu quan trọng luôn thắng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm tra việc các rule hoạt động đúng khi service thay đổi schema hoặc tên thuộc tính sau rollout ra sao?"
+        knowledge: "Cần liên kết kiểm thử Collector config với hợp đồng schema của ứng dụng (Contract/Semantic Convention Check): ví dụ khi nâng cấp OpenTelemetry Semantic Conventions (như chuyển `http.status_code` -> `http.response.status_code` hoặc `http.target` -> `url.path`), chạy thử payload của cả schema cũ và mới qua Collector để kiểm chứng rule hỗ trợ song song không bị trượt điều kiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xây dựng phép thử hồi quy khi nâng cấp OpenTelemetry Collector hoặc thay đổi cấu hình processor như thế nào?"
+        knowledge: "Cần thiết lập bộ Regression Test Suite chạy tự động trong CI trên container image mới trước khi nâng cấp Collector: kiểm tra `otelcol validate`, chạy toàn bộ golden test cases (`logs`, `metrics`, `traces`) so sánh kết quả xuất ra giữa phiên bản Collector cũ và mới, đồng thời kiểm tra log khởi động để phát hiện deprecation warning hoặc thay đổi hành vi hàm OTTL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ lựa chọn cách xác minh record bị drop mà không phải gửi dữ liệu nhạy cảm thật sang backend kiểm thử ra sao?"
+        knowledge: "Cần thực thi kiểm thử khép kín cục bộ hoàn toàn với dữ liệu giả lập (Local/Ephemeral Harness với Synthetic Canary Data): chạy một container Collector cô lập trong CI nhận dữ liệu canary giả (như `CANARY_SECRET_TOKEN`), xuất ra `fileexporter` cục bộ hoặc mock OTLP receiver trong bộ nhớ, đếm và khẳng định các mẫu bị drop đã biến mất hoàn toàn ngay tại container test trước khi xóa tệp tạm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ tổ chức kiểm tra trước và sau filtering bằng dữ liệu tổng hợp hoặc trace giả lập để tránh làm lộ dữ liệu thật như thế nào?"
+        knowledge: "Cần sử dụng bộ sinh dữ liệu tổng hợp (Synthetic Telemetry Generator như `telemetrygen` hoặc fixture generator tự động tạo span tree/log/metric giả bám sát phân phối production): đẩy qua hai cấu hình Collector (`baseline` không lọc vs `candidate` có lọc) trên môi trường test biệt lập để đo tỷ lệ giảm byte/series, cây parent-child và 0 rò rỉ dữ liệu khách hàng thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ định nghĩa tiêu chí chấp nhận về tỷ lệ dữ liệu bị loại, lỗi parsing và số record quan trọng bị mất như thế nào?"
+        knowledge: "Cần đặt ngưỡng Pass/Fail định lượng cho mọi PR chỉnh sửa filtering: `0` bản ghi quan trọng bị mất nhầm (`ERROR` log, `audit` events, `SLI` metrics, parent spans của trace lỗi), `0` chuỗi canary secret/PII lọt qua exporter, `0` lỗi parse OTTL (`otelcol validate` + runtime errors = 0), và tỷ lệ loại bỏ nhiễu thực tế khớp trong biên độ dự kiến kèm latency/CPU Collector trong ngưỡng cho phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Đo lường Chi phí, Giám sát Pipeline và Tác động Điều tra"
+    questions:
+      - index: 0
+        question: "Bạn sẽ đo khối lượng dữ liệu theo bytes, số record và time series trước và sau chính sách lọc ra sao?"
+        knowledge: "Cần đo đủ cả 3 đơn vị vì mỗi loại backend tính tiền theo chiều khác nhau: đo **số record** (`spans`, `log_records`, `metric_points`) qua internal metrics hoặc `count` connector trước/sau filter; đo **bytes** (payload nén/không nén qua exporter bytes hoặc kích thước gói tin egress); và đo **active time series** trên TSDB đối với metrics."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ quy đổi mức giảm telemetry thành tiết kiệm ingest, storage và truy vấn mà không bỏ qua chi phí tính toán filtering như thế nào?"
+        knowledge: "Cần tính bài toán ROI ròng (Net Cost Savings): lấy chi phí tiết kiệm được từ phí ingest/GB, lưu trữ nóng/lạnh, bản quyền theo host/series và tài nguyên quét truy vấn ở backend trừ đi chi phí CPU/RAM tăng thêm của các Pod OpenTelemetry Collector (do chạy OTTL regex, `redaction` và `tail_sampling`) để chứng minh filtering thực sự mang lại hiệu quả kinh tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đánh giá khi nào số record giảm nhiều nhưng hóa đơn observability không giảm tương ứng ra sao?"
+        knowledge: "Cần đối chiếu mô hình tính giá thực tế của nhà cung cấp observability với đặc điểm dữ liệu vừa cắt: ví dụ nếu vendor tính tiền theo **GB ingest** mà bạn lại drop hàng triệu dòng log ngắn (healthcheck 100 bytes) nhưng giữ nguyên các stack trace dài 20KB, hoặc vendor tính theo **active time series** mà bạn chỉ drop datapoint lẻ chứ không giảm số tổ hợp nhãn, hay tính **per-host** cố định thì hóa đơn gần như không đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt giảm cardinality metrics với giảm khối lượng log hoặc span khi đánh giá hiệu quả kinh tế như thế nào?"
+        knowledge: "Cần nắm khác biệt cơ chế chi phí giữa hai nhóm tín hiệu: với **logs và traces**, chi phí tỷ lệ thuận với **tổng khối lượng event/bytes** gửi vào (drop 50% event giảm trực tiếp ~50% ingest & storage); còn với **metrics**, giảm số datapoint hay tăng `scrape_interval` ít giảm RAM TSDB bằng việc cắt giảm số lượng **unique label combinations (active series)** bằng filter metric hoặc xóa nhãn động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế chỉ số theo dõi tỷ lệ telemetry bị lọc theo loại tín hiệu, service và policy mà không tạo nhãn cardinality cao ra sao?"
+        knowledge: "Cần gắn nhãn đóng ở mức tổng hợp cho telemetry giám sát việc lọc (ví dụ dùng `count` connector hoặc metric processor): chỉ dùng các nhãn hữu hạn như `signal` (`logs`/`metrics`/`traces`), `policy_id` (tên quy tắc cố định) và `service.name` (hoặc `namespace`); tuyệt đối không đưa `route`, `error_message` hay `trace_id` vào nhãn của metric đo số lượng đã drop."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm chứng việc metrics nội bộ của Collector phản ánh tăng giảm đầu vào và đầu ra theo kỳ vọng như thế nào?"
+        knowledge: "Cần kiểm tra cân bằng lưu lượng qua các chỉ số `:8888/metrics` của Collector: theo dõi `otelcol_receiver_accepted_*` (đầu vào), `otelcol_exporter_sent_*` + `otelcol_exporter_send_failed_*` (đầu ra) và metric drop/filtered của processor; trên test cô lập, bơm chính xác 100 log (60 nhiễu + 40 hợp lệ) và xác minh `accepted == 100`, `dropped == 60`, `sent == 40`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế dashboard giám sát lỗi của filter processor, throughput và tài nguyên Collector ra sao?"
+        knowledge: "Cần bố trí 4 nhóm panel giám sát sức khỏe pipeline trên cùng dashboard: 1) **Throughput & Drop Ratio** (`accepted` vs `sent` vs `dropped` theo signal); 2) **Lỗi xử lý** (OTTL evaluation errors, `exporter_send_failed`, `refused` bởi `memory_limiter`); 3) **Độ trễ & Backpressure** (độ sâu hàng đợi `exporter_queue_size` vs `queue_capacity`); 4) **Tài nguyên Collector** (CPU %, RSS memory vs limit, số goroutine)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định dấu hiệu cấu hình lọc quá mạnh khi lưu lượng đầu ra giảm bất thường sau deploy như thế nào?"
+        knowledge: "Cần theo dõi bước nhảy đột ngột (step drop) của tỷ lệ `sent / accepted` ngay tại mốc thời điểm deployment ConfigMap mới: nếu tổng đầu vào `receiver_accepted` từ ứng dụng vẫn giữ nguyên nhưng `exporter_sent` tụt sâu bất thường (ví dụ giảm 95% thay vì 30% dự kiến, hoặc `ERROR` log về 0 trên toàn cụm), đó là dấu hiệu chắc chắn vừa viết ngược hoặc khớp quá rộng biểu thức OTTL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt việc telemetry giảm do policy filtering với việc receiver, exporter hoặc ứng dụng ngừng gửi dữ liệu ra sao?"
+        knowledge: "Cần đối chiếu đồng thời 3 điểm đo dọc theo pipeline Collector: nếu `receiver_accepted` giảm về 0 -> sự cố ở **ứng dụng nguồn hoặc mạng vào receiver**; nếu `receiver_accepted` bình thường, `processor_dropped` tăng vọt -> do **rule filtering** cắt; còn nếu `receiver_accepted` bình thường, `dropped` ổn định nhưng `exporter_sent` giảm kèm `send_failed`/`queue_size` tăng -> lỗi **exporter/backend đích**."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xây dựng cảnh báo khi một loại telemetry bắt buộc đột nhiên biến mất sau cập nhật rule như thế nào?"
+        knowledge: "Cần thiết lập các alert bảo vệ (Guardrail Alerts / Canary Assertions): theo dõi sự vắng mặt bất thường (`absent()` hoặc tốc độ giảm > 90% so với đường nền) đối với các luồng bắt buộc như `audit` logs, `security` logs, metric SLI của dịch vụ trọng yếu hoặc tín hiệu `heartbeat` giả lập được bơm liên tục qua cùng pipeline để phát hiện trong vòng vài phút nếu rule mới lỡ drop nhầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ đánh giá tác động filtering lên độ trễ pipeline, backpressure và khả năng giữ dữ liệu trong giờ cao điểm ra sao?"
+        knowledge: "Cần thực hiện stress test với lưu lượng gấp 2–3 lần đỉnh thực tế để kiểm tra hiệu ứng dây chuyền: nếu điều kiện OTTL tốn quá nhiều CPU khiến `processor` xử lý chậm hơn tốc độ `receiver` nhận vào, bộ nhớ sẽ phình khiến `memory_limiter` kích hoạt `refused`, hàng đợi exporter đầy gây backpressure làm ứng dụng treo hoặc mất log/span mới — bắt buộc phải đơn giản hóa biểu thức hoặc scale thêm Collector replica."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xác định những giới hạn vận hành khi một điều kiện OTTL sử dụng regex tốn nhiều CPU trên log volume lớn như thế nào?"
+        knowledge: "Cần đo chi phí từng phép regex và đặt ngân sách xử lý (CPU Budget per Log Record): tránh backtracking phức tạp (ReDoS/catastrophic backtracking) trong regex, ưu tiên kiểm tra điều kiện rẻ trước bằng toán tử ngắn mạch `and` (ví dụ kiểm tra `severity_number < 13 and attributes[\"x\"] != nil and IsMatch(...)`), dùng `HasPrefix`/`ContainsValue` thay regex khi chỉ khớp chuỗi tĩnh, và theo dõi CPU/1k records khi tải tăng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ phân tích ảnh hưởng của filtering đến tỷ lệ truy tìm root cause trong các incident đã biết ra sao?"
+        knowledge: "Cần kiểm chứng trực tiếp bằng khung đánh giá hậu kiểm (Incident Root-Cause Coverage Audit): rà soát lại 10–20 sự cố nghiêm trọng gần nhất, đối chiếu những trường log, span và metric từng giúp kỹ sư tìm ra nguyên nhân gốc với danh sách dữ liệu còn lại sau khi áp chính sách lọc — nếu có trường hợp thiếu bằng chứng điều tra thì phải thu hẹp rule drop ngay."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ dùng replay những sự cố lịch sử để kiểm tra chính sách mới còn giữ đủ bằng chứng điều tra như thế nào?"
+        knowledge: "Cần lấy lại bản sao telemetry đã ẩn danh của các sự cố lịch sử thực tế (gồm đủ chuỗi span, log `WARN`/`ERROR`, access log và metrics tại khung giờ sự cố), phát lại qua Collector đang chạy cấu hình filtering mới trên staging, rồi kiểm tra xem runbook điều tra chuẩn vẫn dựng lại được đúng nguyên nhân gốc, điểm nghẽn latency và timeline sự cố hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ đánh giá việc mất trace spans có làm thay đổi kết luận về dịch vụ chậm nhất trong một request như thế nào?"
+        knowledge: "Cần kiểm tra tác động lên phân tích đường găng (Critical Path / Waterfall Analysis): nếu lọc mất span gọi downstream (`CLIENT` hoặc `DB` span) bên trong một `SERVER` span cha, toàn bộ thời gian chờ I/O bên ngoài đó bị gộp vào phần `self-time` của service cha — khiến người điều tra kết luận sai rằng service cha xử lý chậm thay vì nhận ra chính database hoặc đối tác bên dưới bị nghẽn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ kiểm chứng rằng các metrics được dùng cho SLO và alerting không bị thay đổi định nghĩa sau filtering ra sao?"
+        knowledge: "Cần chạy kiểm tra đối xứng song song công thức SLI và mọi alert rule trên tập dữ liệu trước và sau lọc: xác minh tử số (`good_events`), mẫu số (`valid_events`), bucket histogram ngưỡng SLO và chuỗi `burn_rate` đều cho giá trị khớp nhau 100%, không bị sai lệch do vô tình lọc mất một `status`, một `route` hợp lệ hay một thành phần bucket của histogram."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Triển khai An toàn, Rollback, Ứng phó Rò rỉ và Nghiệm thu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả cách triển khai thử nghiệm rule filtering cho một nhóm workload trước khi mở rộng toàn hệ thống như thế nào?"
+        knowledge: "Cần triển khai theo lộ trình tăng dần vòng ảnh hưởng (Progressive Rollout): bắt đầu trên staging -> bật thí điểm trên một Collector canary hoặc chỉ lọc phạm vi hẹp cho 1–2 dịch vụ không trọng yếu trên production (`resource.attributes[\"service.name\"] == \"pilot-svc\"`), theo dõi tỷ lệ drop, CPU Collector và toàn vẹn SLI/điều tra trong 24–48 giờ trước khi nhân rộng ra toàn cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lập kế hoạch canary cho Collector configuration và so sánh dữ liệu trước sau mà không xuất dữ liệu nhạy cảm sang nhánh không an toàn ra sao?"
+        knowledge: "Cần tách luồng một bản sao tỷ lệ nhỏ hoặc một Deployment Collector canary riêng bên trong cùng vùng tin cậy nội bộ: cả nhánh baseline và nhánh canary đều bắt buộc đi qua bước redaction secret/PII tối thiểu trước khi đẩy vào hai index/metric prefix riêng biệt để đối chiếu số lượng record, schema và sự hiện diện của `ERROR`/`SLI` mà không tạo bản sao thô mất an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế cơ chế rollback nhanh khi rule mới khiến log lỗi hoặc metrics thiết yếu không còn xuất hiện như thế nào?"
+        knowledge: "Cần chuẩn bị sẵn phương án khôi phục tức thì (Fast Revert via GitOps): tách rule mới thành từng block cấu hình độc lập (hoặc feature toggle theo tên processor trong `service.pipelines`) để khi alert mất dữ liệu kích hoạt có thể thực hiện `git revert` -> tự động sync lại ConfigMap cũ và rolling restart Collector chỉ trong 1–2 phút, khôi phục hoàn toàn luồng telemetry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định cách lưu phiên bản policy, người phê duyệt và kết quả thử nghiệm để phục vụ kiểm toán ra sao?"
+        knowledge: "Cần lưu vết toàn bộ lịch sử quản trị cấu hình trong Git + hệ thống CI/CD: mỗi bản phát hành cấu hình Collector phải gắn `Git tag/commit SHA`, liên kết `Change Ticket`, chữ ký phê duyệt PR của Platform/Security/DPO (CODEOWNERS), artifact báo cáo chạy `otelcol validate` + bộ test canary pass, lưu giữ bất biến làm bằng chứng kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ tổ chức thay đổi giữa các môi trường để xác nhận rule OTTL hoạt động trên đúng phiên bản Collector như thế nào?"
+        knowledge: "Cần áp dụng nguyên tắc đồng nhất phiên bản hạ tầng (`Artifact & Image Promotion`): dùng chính xác cùng một `image digest` của OpenTelemetry Collector Contrib từ `dev -> staging -> production`; mọi thay đổi rule OTTL phải vượt qua bài kiểm tra trên `staging` với chính image tag đó trước khi promote ConfigMap lên production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác minh tất cả Collector replica đã nhận đúng cấu hình filtering sau rolling deployment bằng cách nào?"
+        knowledge: "Cần kiểm chứng đồng bộ trạng thái cấu hình trên mọi Pod Collector (chống ConfigMap drift hoặc Pod cũ bị kẹt): dùng Kustomize/Helm hash suffix trên tên `ConfigMap` để ép Kubernetes khởi tạo lại toàn bộ Pod khi config đổi, kiểm tra `kubectl rollout status` hoàn tất, và truy vấn metric/endpoint health/config hash của từng replica để bảo đảm 100% replica chạy cùng một phiên bản cấu hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xử lý khi một nhánh pipeline áp dụng rule mới nhưng nhánh khác vẫn gửi dữ liệu chưa được làm sạch như thế nào?"
+        knowledge: "Cần rà soát toàn diện đồ thị `service.pipelines` và tất cả DaemonSet/Gateway/Sidecar xuất dữ liệu để vá lỗ hổng bất đối xứng: lập tức kiểm tra xem có đường dẫn `receiver -> exporter` thứ cấp nào bỏ qua processor sanitization chung không, đồng bộ áp dụng bộ processor sanitization chuẩn qua anchor/template YAML dùng chung cho mọi nhánh xuất, và bổ sung kiểm tra CI cấm exporter tồn tại trên pipeline thiếu bước sanitization."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định ai được quyền sửa chính sách filtering và ai có quyền phê duyệt ngoại lệ theo nguyên tắc phân tách nhiệm vụ ra sao?"
+        knowledge: "Cần áp đặt Separation of Duties (SoD) trên kho Git và hệ thống quản trị: kỹ sư ứng dụng hoặc Platform đề xuất PR sửa rule filtering, nhưng người giữ quyền merge chính thức phải là nhóm độc lập khác (`CODEOWNERS` gồm Platform + Security cho rule sanitization); riêng mọi ngoại lệ nới lỏng rule nhạy cảm hoặc tắt filter `audit` bắt buộc do Security/DPO phê duyệt chứ người sửa config không được tự duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ thiết kế audit trail cho thay đổi filter, transform và exporter để truy vết nguồn gốc một lần lộ dữ liệu như thế nào?"
+        knowledge: "Cần ghép nối dấu vết thay đổi đa tầng: lưu đầy đủ lịch sử Git commit/PR review cho các file YAML `filter`/`transform`/`exporter`, kết hợp Kubernetes API audit log ghi nhận mọi lệnh `UPDATE`/`PATCH` lên `ConfigMap`/`OpenTelemetryCollector` CRD và CI/CD deploy log — giúp truy ngược chính xác lúc mấy giờ, ai và commit nào đã làm thay đổi luồng lọc dẫn đến rò rỉ dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ lập quy trình phản ứng khi phát hiện quy tắc filtering đã không loại bỏ token bí mật trong một thời gian như thế nào?"
+        knowledge: "Cần kích hoạt ngay kịch bản ứng phó sự cố lộ secret qua telemetry (Leakage Playbook): 1) Xác định nguyên nhân regex/OTTL sót mẫu token và vá ngay ở cả app nguồn lẫn Collector (`filter`/`redaction`) để chặn phát sinh tiếp; 2) Thu hồi và xoay vòng ngay mọi token bị lộ; 3) Kiểm tra audit log truy cập xem ai đã đọc bản ghi chứa token; 4) Xóa khẩn cấp bản ghi vi phạm ở hot/warm/buffer/archive và báo cáo hậu kiểm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phối hợp chặn phát sinh, thu hồi secret và xử lý bản sao telemetry đã xuất đi trong tình huống rò rỉ ra sao?"
+        knowledge: "Cần điều phối song song 3 mũi nhọn không chờ nhau: mũi **Kỹ thuật pipeline** chặn phát sinh mới tại Collector + làm sạch persistent disk queue/Kafka buffer; mũi **An ninh** xoay vòng credential/key ngay lập tức và rà soát log sử dụng trái phép của credential đó; mũi **Dữ liệu đích** dùng API xóa khẩn cấp (`delete_by_query` + `forcemerge` nội bộ hoặc ticket xóa khẩn cấp với SaaS vendor) trên toàn bộ bản sao đã xuất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xác định những ràng buộc dữ liệu kiểm toán phải được giữ trước khi xóa telemetry nhạy cảm phát hiện sau sự cố như thế nào?"
+        knowledge: "Cần tách biệt giữa việc xóa giá trị bí mật bị lộ và việc bảo toàn chứng cứ điều tra/tuân thủ: trước khi purge các bản ghi log chứa secret/PII, bắt buộc xuất và bảo toàn audit log truy cập (ai đã xem/xuất dữ liệu trong thời gian rò rỉ), danh sách `trace_id`/index bị ảnh hưởng, ảnh chụp cấu hình OTTL lỗi và biên bản xác nhận xóa (tuyệt đối không chép giá trị secret thô vào hồ sơ bằng chứng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ kiểm tra lại rule khi dịch vụ bổ sung một route hoặc một loại event mới khiến điều kiện cũ không còn chính xác như thế nào?"
+        knowledge: "Cần tích hợp kiểm tra tương thích rule lọc vào vòng đời phát triển API/Event: bổ sung checklist trong PR của microservice khi thêm endpoint/event/schema mới, chạy staging test kiểm tra xem rule lọc cũ (đặc biệt các regex không neo đầu-cuối hoặc điều kiện theo tiền tố route) có vô tình drop route mới hay bỏ sót PII trong payload mới không, kết hợp cảnh báo schema drift tại Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ tổ chức rà soát định kỳ những quy tắc lọc không còn được sử dụng hoặc đang chặn dữ liệu quan trọng như thế nào?"
+        knowledge: "Cần thực hiện quy trình kiểm toán dọn dẹp quy tắc lọc định kỳ (Quarterly Filter Hygiene Review): đối chiếu danh sách rule OTTL đang chạy với bảng metric đếm `dropped_count` theo `policy_id` (gỡ bỏ rule không còn khớp dịch vụ đã ngừng hoạt động để giảm tải Collector), đồng thời kiểm tra lại các ngoại lệ đã hết hạn và đối soát một mẫu bản ghi bị drop xem có rule nào đang chặn nhầm tín hiệu hữu ích không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ thiết kế tiêu chí nghiệm thu cuối về tính đúng đắn của rule, bảo vệ dữ liệu, khả năng điều tra, SLO và chi phí trước khi bật filtering trên production như thế nào?"
+        knowledge: "Cần hoàn tất Go-Live Acceptance Checklist gồm 5 trụ cột đều đạt ngưỡng PASS trên staging & canary: 1) **Tính đúng đắn OTTL**: `otelcol validate` pass + 100% golden & edge-case tests đạt, 0 lỗi đánh giá runtime; 2) **Bảo vệ dữ liệu**: 0 canary secret/PII thoát qua exporter (kể cả trong nested JSON/exception), cơ chế fail-closed được kiểm chứng cho nhánh ngoài; 3) **Điều tra & Trace**: giữ trọn parent-child của trace lỗi và các log/WARN điều tra sự cố lịch sử; 4) **SLI/SLO & Tuân thủ**: 0 mất mát `audit`/`security` log và công thức SLI/burn rate khớp 100%; 5) **Chi phí & Vận hành**: giảm thực chất bytes/active series ròng sau khi trừ CPU Collector, có dashboard giám sát, alert mất dữ liệu và nút rollback GitOps sẵn sàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,88 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Khái niệm, Định danh & Tính bất biến của Artifact"
+    questions:
+      - index: 0
+        question: "Bạn hiểu artifact trong quy trình CI/CD là gì, và JAR, package cùng container image khác nhau ra sao về cách đóng gói, lưu trữ và sử dụng?"
+        knowledge: "Khái niệm build artifact trong nguyên lý build một lần, triển khai nhiều nơi (build once, deploy anywhere); phân biệt cấu trúc đóng gói và đơn vị lưu trữ của JAR/WAR (bytecode JVM và dependency kèm metadata MANIFEST/POM), language package (npm/PyPI/Maven gắn manifest phiên bản và cây phụ thuộc) với OCI container image (tập hợp layer bất biến, manifest và runtime config); cùng khác biệt về registry lưu trữ và ngữ cảnh tiêu thụ lúc runtime."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xây dựng quy ước định danh và đánh phiên bản cho artifact như thế nào để mỗi lần build truy xuất đúng một đầu ra cụ thể?"
+        knowledge: "Nguyên lý định danh duy nhất và đánh phiên bản xác định (deterministic versioning): cấu trúc tọa độ artifact (namespace/groupId, artifactId, version hoặc repository + tag + digest); chuẩn Semantic Versioning (MAJOR.MINOR.PATCH) kết hợp metadata build/commit SHA (hoặc pre-release suffix như SNAPSHOT/rc) để phân biệt bản thử nghiệm với bản phát hành; và vai trò của content-addressable digest (SHA-256) trong việc trỏ chính xác tuyệt đối tới một đầu ra duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Điều gì có thể xảy ra khi ghi đè một phiên bản đã công bố hoặc triển khai bằng tag `latest`, và bạn sẽ bảo đảm tính bất biến của artifact bằng cách nào?"
+        knowledge: "Rủi ro của mutable tags và ghi đè phiên bản (non-reproducible builds, sai lệch giữa các replica/node khi kéo cùng tag tại thời điểm khác nhau, cache nhiễm độc, mất khả năng rollback chính xác); nguyên lý artifact immutability gồm cấu hình immutable tag policy trên registry, tách riêng kho snapshot/mutable với release/immutable, và tham chiếu bản triển khai bằng digest bất biến thay cho floating tag."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Tổ chức Registry & Quy trình công bố"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tổ chức kho artifact và container registry ra sao để tách bản thử nghiệm với bản phát hành, phân quyền truy cập và hỗ trợ nhiều định dạng package?"
+        knowledge: "Kiến trúc kho lưu trữ đa định dạng (Hosted, Proxy/Cache và Virtual/Group repository): tách biệt repository theo vòng đời (dev/staging/release hoặc snapshot/promoted) để kiểm soát chất lượng trước khi tiêu thụ; mô hình phân quyền RBAC phân tách quyền ghi từ CI identity (OIDC/service token) với quyền chỉ đọc từ môi trường runtime; và quản trị cấu trúc namespace theo nhiều hệ sinh thái (Maven, npm, OCI)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Sau khi CI tạo ra artifact, bạn sẽ đặt những điều kiện kiểm tra và quy trình công bố nào để tránh phát hành đầu ra chưa đạt chất lượng hoặc upload dở dang?"
+        knowledge: "Cổng kiểm soát chất lượng (quality gates) và tính nguyên tử khi công bố (atomic publish): yêu cầu vượt qua kiểm thử tự động, quét lỗ hổng bảo mật/giấy phép và kiểm tra chữ ký trước bước publish; cơ chế tránh trạng thái nửa vời (staging repository đóng gói hoàn tất mới release hoặc upload blob trước khi commit OCI manifest); và kiểm soát chỉ CI tin cậy mới được quyền đẩy artifact lên registry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Xác minh toàn vẹn & Truy xuất nguồn gốc"
+    questions:
+      - index: 0
+        question: "Khi một deployment tải artifact về, bạn sẽ xác minh tính toàn vẹn, tính xác thực và đúng nội dung cần chạy như thế nào?"
+        knowledge: "Ba lớp kiểm chứng artifact trước khi thực thi: kiểm tra tính toàn vẹn (integrity) bằng đối chiếu checksum/SHA-256 digest để phát hiện hỏng hoặc sửa đổi nội dung; kiểm tra tính xác thực (authenticity) bằng chữ ký số (PGP, Sigstore/Cosign keyless hoặc KMS signing) gắn với identity của hệ thống build; và cơ chế thực thi chính sách tại điểm triển khai (admission controller hoặc verification hook) để chặn artifact chưa ký hoặc sai digest."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ ghi nhận và kiểm chứng thông tin nguồn gốc của artifact như thế nào để truy ra commit, job CI, môi trường build và bản phát hành liên quan?"
+        knowledge: "Nguyên lý Provenance và chuẩn SLSA (Supply-chain Levels for Software Artifacts): tạo bản chứng thực nguồn gốc (build provenance attestation) ghi nhận source repository, commit SHA, workflow/job ID, tham số build và builder identity ở định dạng chuẩn (in-toto); ký và gắn attestation cùng artifact trong registry (OCI referrers/attestation manifest) để kiểm chứng chuỗi cung ứng từ bản phát hành ngược về mã nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Quản lý SBOM & Xử lý lỗ hổng phụ thuộc"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tạo, gắn và lưu SBOM của một artifact ở đâu trong quy trình, và làm thế nào để bảo đảm SBOM luôn khớp với artifact tương ứng?"
+        knowledge: "Chuẩn hóa và vòng đời Software Bill of Materials (SBOM) theo định dạng SPDX hoặc CycloneDX: sinh SBOM tự động ngay tại bước đóng gói/sau build từ lockfile và lớp filesystem thực tế của artifact; gắn kết SBOM với artifact thông qua digest (lưu kèm dưới dạng OCI artifact/referrer hoặc signed attestation gắn với SHA-256 của image/package) thay vì lưu rời rạc theo tên/tag dễ trôi lệch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Giả sử một thành phần phụ thuộc có lỗ hổng mới được công bố, bạn sẽ dùng SBOM và dữ liệu artifact để tìm các bản phát hành bị ảnh hưởng và xử lý ra sao?"
+        knowledge: "Quy trình ứng phó sự cố chuỗi cung ứng bằng SBOM: truy vấn chỉ mục SBOM (dựa trên định danh chuẩn như PURL/CPE) đối chiếu với bản đồ môi trường đang chạy (deployment inventory theo digest) để khoanh vùng tức thì các dịch vụ/phiên bản bị ảnh hưởng mà không cần rebuild; đánh giá khả năng khai thác thực tế (VEX/reachability), ưu tiên vá lỗ hổng, tái build artifact mới có provenance sạch và xác minh triển khai thay thế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Phân phối, Chính sách lưu giữ & Promotion"
+    questions:
+      - index: 0
+        question: "Khi registry dùng cache hoặc mirror để phân phối container image tới nhiều môi trường, bạn sẽ kiểm soát điều gì để tránh tải sai phiên bản hoặc dùng dữ liệu cũ?"
+        knowledge: "Cơ chế vận hành pull-through cache và registry mirror cho OCI image: hiểu rõ tương tác giữa tag lookup, manifest resolution và content-addressable layer caching; các rủi ro dùng dữ liệu cũ khi tag mutable bị ghi đè hoặc TTL cache chưa hết hạn; biện pháp kiểm soát gồm kéo image theo immutable digest ở môi trường triển khai, đồng bộ có xác thực (replication verification) và thiết kế chính sách cache/imagePullPolicy phù hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xây dựng chính sách lưu giữ và dọn dẹp artifact thế nào để tiết kiệm dung lượng nhưng vẫn đáp ứng rollback, kiểm toán và khả năng tái triển khai?"
+        knowledge: "Nguyên tắc thiết kế Artifact Retention & Cleanup Policy: phân tầng thời gian lưu giữ theo vòng đời (xóa nhanh bản build PR/snapshot cũ, giữ có giới hạn bản staging, bảo vệ dài hạn bản đã promote lên production); cơ chế bảo vệ bắt buộc không xóa các artifact đang chạy trên cluster hoặc nằm trong cửa sổ rollback/compliance audit; và lưu ý dọn dẹp tham chiếu manifest trước khi chạy garbage collection thu hồi layer dùng chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế promotion từ staging sang production như thế nào để dùng chính artifact đã vượt qua kiểm thử, và sẽ điều tra ra sao nếu production chạy nội dung khác staging?"
+        knowledge: "Mẫu Artifact Promotion không build lại (promote-not-rebuild): thăng hạng chính artifact bất biến đã qua kiểm thử (chuyển quyền/tag/repository hoặc sao chép giữ nguyên digest từ staging sang production) kèm kiểm tra chữ ký và cổng phê duyệt; và phương pháp điều tra sai lệch giữa staging với production bằng cách so sánh image/package digest thực tế đang chạy, lịch sử promotion, cấu hình runtime/env tách biệt và cache tầng phân phối."
+        answer: ""
+        readmeRelated:
+          anchorList: []

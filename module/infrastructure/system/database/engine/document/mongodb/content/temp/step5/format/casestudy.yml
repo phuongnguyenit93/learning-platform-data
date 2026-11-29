@@ -1,0 +1,340 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Kiểu dữ liệu BSON và biểu diễn trường trong document"
+    cases:
+      - index: 0
+        situation: "Dịch vụ nhập dữ liệu khách hàng lưu trường _id của một phần document dưới dạng ObjectId và một phần dưới dạng chuỗi; sau khi hợp nhất hai nguồn, API tìm khách hàng theo ID chỉ trả kết quả cho một nhóm bản ghi dù giá trị hiển thị giống nhau."
+        resolve: "Chuẩn hóa trường `_id` về một kiểu BSON thống nhất (ưu tiên `ObjectId` hoặc một kiểu định danh duy nhất) bằng chiến lược di chuyển dữ liệu: chèn document mới đúng kiểu rồi xóa bản ghi cũ và đồng bộ pipeline nhập liệu. Trong giai đoạn chuyển tiếp khi chưa migrate xong, API tìm kiếm tạm thời cần truy vấn khớp cả giá trị `ObjectId` hợp lệ lẫn chuỗi tương ứng."
+        knowledge: "BSON phân biệt chặt chẽ kiểu dữ liệu khi so sánh và đánh index (`ObjectId('...')` không khớp với chuỗi `'...'`), đồng thời trường `_id` trong MongoDB là bất biến nên không thể sửa kiểu tại chỗ mà phải tạo lại document mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống thanh toán lưu số tiền trong BSON Double ở một collection nhưng đối soát bằng Decimal128 ở collection khác; khi tổng hợp hàng triệu giao dịch, một vài khoản chênh lệch nhỏ xuất hiện ở bước làm tròn tiền tệ."
+        resolve: "Chuẩn hóa toàn bộ trường tiền tệ sang kiểu `Decimal128` (hoặc lưu đơn vị tiền nhỏ nhất bằng số nguyên 64-bit) trên cả hai collection, áp dụng schema validation yêu cầu `bsonType: 'decimal'` cho dữ liệu ghi mới và chạy batch chuyển đổi dữ liệu lịch sử trước khi đối soát bằng `$sum`."
+        knowledge: "`BSON Double` sử dụng biểu diễn dấu phẩy động nhị phân IEEE 754 nên không biểu diễn chính xác nhiều phân số thập phân, tạo sai số làm tròn tích lũy qua hàng triệu phép tính; `Decimal128` lưu số thập phân cơ số 10 chính xác tới 34 chữ số có nghĩa cho nghiệp vụ tài chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng đặt lịch ghi thời điểm hẹn thành chuỗi có múi giờ địa phương thay vì BSON Date; khi chuyển sang giờ mùa hè ở thị trường quốc tế, báo cáo nhóm theo ngày và bộ lọc thời gian cho kết quả bất nhất."
+        resolve: "Chuyển trường thời gian sang kiểu `BSON Date` (lưu mốc UTC chuẩn) và tách tên múi giờ IANA (như `America/New_York`) vào một trường riêng nếu cần giữ ngữ cảnh địa phương của lịch hẹn. Khi lọc hoặc nhóm theo ngày ở múi giờ địa phương, dùng `$dateTrunc` hoặc `$dateToString` kèm tham số `timezone` hỗ trợ DST."
+        knowledge: "`BSON Date` lưu giá trị mili-giây UTC tuyệt đối (64-bit integer) nên phép so sánh khoảng thời gian và sắp xếp luôn nhất quán toàn cầu; lưu chuỗi kèm offset địa phương làm sai lệch sắp xếp từ điển khi đổi giờ mùa hè (DST) và không dùng được trực tiếp với toán tử thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Collection hồ sơ có trường phone vắng mặt ở tài liệu cũ, có giá trị null ở tài liệu mới và có chuỗi rỗng trong dữ liệu nhập khẩu; bộ lọc tìm người dùng chưa cung cấp số điện thoại đếm thiếu một số trường hợp."
+        resolve: "Thống nhất quy ước dữ liệu thiếu ở tầng ghi (không lưu trường hoặc lưu `null`, loại bỏ chuỗi rỗng `''` khi nhập dữ liệu) và chuẩn hóa lại các bản ghi cũ; trong khi chưa làm sạch xong dữ liệu lịch sử, cập nhật điều kiện lọc thành `{ phone: { $in: [ null, '' ] } }` để bao phủ cả trường vắng mặt, `null` và chuỗi rỗng."
+        knowledge: "Trong MongoDB, bộ lọc `{ phone: null }` khớp cả document chứa `phone: null` lẫn document không có trường `phone`, nhưng bỏ qua giá trị chuỗi rỗng `''`; ngược lại toán tử `{ phone: { $exists: false } }` chỉ bắt document thiếu trường mà không khớp `null`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thiết kế mô hình dữ liệu document, nhúng, tham chiếu và schema"
+    cases:
+      - index: 0
+        situation: "Nhóm thương mại điện tử cân nhắc nhúng địa chỉ giao hàng vào document đơn hàng hoặc tham chiếu tới document khách hàng; khách có thể đổi địa chỉ sau khi đặt, nhưng lịch sử đơn hàng phải giữ đúng địa chỉ tại thời điểm mua."
+        resolve: "Nhúng bản sao (point-in-time snapshot) địa chỉ giao hàng trực tiếp vào trong document đơn hàng tại thời điểm tạo đơn, đồng thời chỉ lưu thêm `customerId` tham chiếu về khách hàng nếu cần xem hồ sơ hiện tại. Cách này vừa bất biến lịch sử đơn hàng vừa đọc trọn vẹn đơn trong một truy vấn."
+        knowledge: "Dữ liệu ngữ cảnh gắn với thời điểm sự kiện cần bảo toàn bất biến khi thực thể gốc thay đổi là trường hợp ưu tiên nhúng trong mô hình document; ngược lại, tham chiếu tới hồ sơ khách hàng sẽ làm dữ liệu đơn hàng cũ bị đổi theo mỗi lần khách sửa địa chỉ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng diễn đàn nhúng toàn bộ bình luận vào mảng bên trong document bài viết; bài nổi tiếng có hàng chục nghìn bình luận và thao tác bổ sung bình luận bắt đầu thất bại khi kích thước document tiến gần giới hạn 16 MiB."
+        resolve: "Tách bình luận sang collection riêng (ví dụ `comments`) mang trường `postId` được đánh index để phân trang độc lập, kết hợp giữ bộ đếm `commentCount` (hoặc tối đa một tập nhỏ bình luận mới nhất theo Subset Pattern) trên document bài viết nếu giao diện cần hiển thị nhanh."
+        knowledge: "Mỗi document BSON có giới hạn kích thước cứng 16 MiB và mô hình mảng tăng trưởng không giới hạn (unbounded array) buộc storage engine liên tục cấp phát và viết lại toàn bộ document lớn khi thêm phần tử, gây phân mảnh và lỗi ghi khi vượt ngưỡng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội triển khai cho phép trường attributes của sản phẩm mang nhiều kiểu BSON tùy người bán; báo cáo giá trị khối lượng đôi khi nhận chuỗi, đôi khi nhận số, trong khi schema validation mới chặn một số bản ghi hợp lệ từ hệ thống cũ."
+        resolve: "Triển khai schema validation theo lộ trình an toàn: bật trước với `validationLevel: 'moderate'` và `validationAction: 'warn'` để cảnh báo sai lệch trên dữ liệu mới mà không làm hỏng bản ghi cũ khi cập nhật, chuẩn hóa `attributes` sang cấu trúc thống nhất (hoặc Attribute Pattern `{ k, v }` ép đúng kiểu cho từng khóa) rồi mới chuyển sang `error`."
+        knowledge: "Lưu trộn nhiều kiểu BSON trên cùng một đường dẫn trường làm phép so sánh, sắp xếp và tổng hợp mất nhất quán; tùy chọn `validationLevel: 'moderate'` chỉ áp dụng kiểm tra cho thao tác chèn mới và các document vốn đã hợp lệ, giúp chuyển đổi hệ thống cũ không bị gián đoạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hồ sơ người bán được sao chép tên và trạng thái sang từng document sản phẩm để tăng tốc đọc; khi tài khoản người bán bị khóa, hàng nghìn sản phẩm vẫn hiện trạng thái cũ trong vài phút."
+        resolve: "Giữ việc sao chép (Extended Reference) cho thông tin ít biến động như tên cửa hàng, nhưng kiểm tra trạng thái khóa tài khoản tại nguồn gốc (document người bán hoặc cache có vô hiệu hóa tức thì) ở các luồng nhạy cảm như đặt hàng và lọc hiển thị, kết hợp change stream cập nhật bất đồng bộ cho phần dữ liệu nhân bản."
+        knowledge: "Phi chuẩn hóa dữ liệu đánh đổi tính nhất quán tức thì để giảm số lượt nối bảng khi đọc; khi một thuộc tính có tần suất cập nhật ảnh hưởng hàng nghìn document con (fan-out write) và yêu cầu hiệu lực ngay lập tức như trạng thái khóa tài khoản, bản sao trễ sẽ tạo cửa sổ bất nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Collection đơn hàng chứa đồng thời hai phiên bản cấu trúc items do ứng dụng di động và máy chủ chưa cập nhật cùng lúc; một bản phát hành chỉ đọc schema mới khiến màn hình lịch sử đơn hàng lỗi với dữ liệu cũ."
+        resolve: "Áp dụng Schema Versioning Pattern: thêm trường `schemaVersion` vào document, phát hành mã ứng dụng hỗ trợ đọc cả schema cũ lẫn mới (tương thích ngược) trước khi bật ghi cấu trúc mới, sau đó chạy job nền chuyển đổi dần các document cũ sang phiên bản mới rồi mới dọn mã xử lý phiên bản cũ."
+        knowledge: "Vì MongoDB không ép buộc đồng nhất cấu trúc bảng cứng nhắc và hệ thống phân tán triển khai cuốn chiếu theo nhiều phiên bản client/server, một collection tất yếu chứa đồng thời nhiều dạng schema trong thời kỳ chuyển tiếp nếu không quản lý bằng phiên bản và đọc tương thích ngược."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Thao tác CRUD, tính nguyên tử và xử lý đồng thời"
+    cases:
+      - index: 0
+        situation: "Hai request mua cùng một sản phẩm cùng đọc tồn kho bằng 1 rồi mỗi request ghi lại số lượng còn lại; sau đợt giảm giá, hệ thống chấp nhận nhiều đơn hơn lượng tồn thực tế dù mỗi lệnh ghi trên một document đều thành công."
+        resolve: "Gộp bước kiểm tra điều kiện tồn kho và trừ số lượng vào một lệnh cập nhật nguyên tử duy nhất trên document: `updateOne({ _id: productId, stock: { $gte: qty } }, { $inc: { stock: -qty } })` (hoặc `findOneAndUpdate`), rồi kiểm tra `modifiedCount` để xác định giữ hàng thành công hay hết tồn."
+        knowledge: "MongoDB bảo đảm tính nguyên tử ở cấp từng document riêng lẻ, nhưng tách thao tác thành `find()` rồi `updateOne()` ở phía ứng dụng tạo ra race condition (lost update) khiến hai luồng đọc cùng giá trị cũ và ghi đè lẫn nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hai worker đồng thời upsert hồ sơ dựa vào email nhưng collection chưa có unique index thích hợp; sau chiến dịch đăng ký lớn, một số email có hai document khác _id và các hệ thống downstream nhận hai sự kiện tạo tài khoản."
+        resolve: "Làm sạch các bản ghi email trùng hiện có rồi tạo `unique index` trên trường `email`, thực hiện `updateOne({ email }, { $setOnInsert: ... }, { upsert: true })`, bắt lỗi `E11000` (duplicate key) để thử lại thao tác đọc/cập nhật, và chỉ phát sự kiện tạo tài khoản mới khi `upsertedId` khác null."
+        knowledge: "Thao tác `upsert` không có `unique index` không khóa được việc hai luồng đồng thời cùng không tìm thấy bản ghi rồi đều chèn document mới với `_id` riêng; chỉ có `unique index` ở storage engine mới bảo đảm duy nhất một document được tạo và buộc luồng thứ hai nhận lỗi trùng khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một API cập nhật tên sản phẩm gửi thao tác thay thế toàn bộ document bằng dữ liệu biểu mẫu chỉ gồm ba trường; sau triển khai, mô tả, thông số kỹ thuật và metadata do dịch vụ khác thêm trước đó biến mất."
+        resolve: "Chuyển từ `replaceOne` sang cập nhật cục bộ bằng `updateOne({ _id }, { $set: { name: ... } })` để chỉ sửa đúng các trường thuộc phạm vi API. Nếu nghiệp vụ bắt buộc thay thế toàn bộ document, phải đọc đầy đủ document hiện hành và dùng kiểm soát đồng thời lạc quan (optimistic concurrency với trường `version`) để tránh ghi đè mất dữ liệu."
+        knowledge: "Lệnh `replaceOne` thay thế hoàn toàn toàn bộ nội dung document hiện tại (chỉ giữ lại `_id`) bằng đối tượng mới truyền vào, làm xóa sạch các trường không có mặt trong payload; toán tử `$set` của `updateOne` chỉ cập nhật đúng các đường dẫn trường được chỉ định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Công cụ quản trị xóa các phiên đăng nhập hết hạn bằng bộ lọc thời gian nhưng quên giới hạn theo tenant; một khách hàng báo toàn bộ phiên của họ bị xóa đúng sau lần quản trị chạy tác vụ cho khách hàng khác."
+        resolve: "Bắt buộc đưa điều kiện `tenantId` vào bộ lọc của mọi câu lệnh `deleteMany` và `updateMany` thông qua lớp truy cập dữ liệu bắt buộc ngữ cảnh tenant, bổ sung kiểm thử đơn vị và cơ chế xác nhận phạm vi trước khi xóa hàng loạt; với dữ liệu phiên có hạn, ưu tiên dùng TTL index tự động xóa theo `expireAt`."
+        knowledge: "`deleteMany` thực thi ngay trên mọi document thỏa mãn bộ lọc trên toàn collection; trong mô hình dùng chung collection cho nhiều tenant, bỏ sót trường phân định `tenantId` ở thao tác ghi/xóa hàng loạt dẫn đến phá hủy dữ liệu chéo giữa các khách hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Job nhập danh mục dùng insertMany theo lô; giữa lô có document vi phạm unique index nên tiến trình báo lỗi, trong khi một phần document trước đó đã được ghi và lần chạy lại tạo thêm lỗi trùng."
+        resolve: "Chuyển sang dùng `bulkWrite` với `updateOne` kèm `$setOnInsert` và `upsert: true` (hoặc đặt `ordered: false` kết hợp xử lý lỗi từng mục `E11000` nếu chấp nhận bỏ qua bản ghi trùng); nếu nghiệp vụ yêu cầu tất cả thành công hoặc hủy toàn bộ lô, bọc lô nhỏ trong một multi-document transaction."
+        knowledge: "`insertMany` mặc định chạy với `ordered: true`, dừng ngay tại document lỗi đầu tiên nhưng không tự rollback các document đứng trước đã được ghi trong lô, khiến dữ liệu rơi vào trạng thái chèn một phần và không idempotent khi chạy lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một dịch vụ dùng thao tác thêm phần tử vào mảng yêu thích sau khi kiểm tra ở phía ứng dụng rằng sản phẩm chưa tồn tại; khi hai thiết bị gửi yêu cầu cùng lúc, mảng của một tài khoản xuất hiện hai mục giống nhau."
+        resolve: "Loại bỏ bước kiểm tra phía ứng dụng và dùng `$addToSet` trong `updateOne` đối với giá trị đơn giản; nếu phần tử là subdocument có trường thay đổi theo thời gian (như `addedAt`), lọc điều kiện `{ _id: userId, 'favorites.productId': { $ne: productId } }` kết hợp `$push` trong cùng một lệnh cập nhật nguyên tử."
+        knowledge: "Kiểm tra tồn tại ở ứng dụng rồi mới gửi `$push` chịu race condition khi hai yêu cầu song song đều đọc thấy mảng chưa có phần tử đó; thực hiện kiểm tra và chèn trong cùng một thao tác ghi cấp document (`$addToSet` hoặc điều kiện `$ne` + `$push`) mới bảo đảm tính duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Aggregation pipeline và xử lý dữ liệu tổng hợp"
+    cases:
+      - index: 0
+        situation: "Pipeline báo cáo giao dịch thực hiện lookup dữ liệu khách hàng rồi mới lọc trạng thái và thời gian giao dịch; dữ liệu tăng từ một lên ba mươi triệu document làm độ trễ báo cáo tăng mạnh dù báo cáo chỉ cần số liệu của một ngày."
+        resolve: "Đưa stage `$match` lọc trạng thái và khoảng thời gian giao dịch lên vị trí đầu tiên trước `$lookup`, tạo compound index khớp với điều kiện lọc đó và đặt `$project` thu gọn các trường cần thiết trước khi nối bảng."
+        knowledge: "Đặt `$match` trước `$lookup` cho phép MongoDB dùng index loại bỏ phần lớn trong 30 triệu document ngay từ đầu, chỉ thực hiện bước nối bảng `$lookup` tốn kém trên tập dữ liệu nhỏ của một ngày thay vì toàn bộ lịch sử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Pipeline doanh thu unwind hai mảng discount và shipment trong cùng một đơn hàng trước khi tính tổng; một số đơn có nhiều phần tử ở cả hai mảng khiến tổng tiền hiển thị lớn hơn giá trị thực của đơn."
+        resolve: "Không `$unwind` liên tiếp hai mảng độc lập trước khi tính tổng cấp đơn hàng; thay vào đó dùng `$sum` hoặc `$reduce` tính tổng trực tiếp trên từng mảng trong `$addFields`/`$project` (hoặc tách nhánh tổng hợp mảng qua `$facet`), giữ giá trị tiền đơn hàng cộng đúng một lần theo từng `_id` đơn."
+        knowledge: "Hai stage `$unwind` liên tiếp trên hai mảng cùng cấp tạo ra tích Đề-các có số bản ghi bằng tích độ dài hai mảng, làm các trường vô hướng của đơn hàng bị nhân bản tương ứng và thổi phồng kết quả `$sum`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Báo cáo nhóm theo mã sản phẩm và phút phát sinh sự kiện trên hàng chục triệu document; sau khi tăng số lượng mã sản phẩm, aggregation dùng nhiều bộ nhớ, xuất hiện lỗi giới hạn tài nguyên và có lần phải ghi dữ liệu tạm ra đĩa."
+        resolve: "Lọc hẹp khoảng thời gian đầu vào bằng `$match` có index, chuyển báo cáo tần suất cao sang tính cộng dồn định kỳ bằng On-Demand Materialized Views (`$merge` theo từng cửa sổ thời gian) hoặc lưu dạng pre-aggregated buckets; chỉ dùng `allowDiskUse: true` cho job phân tích chạy nền, không dùng để chống đỡ API người dùng."
+        knowledge: "Stage `$group` duy trì bảng băm trạng thái trong RAM với ngưỡng mặc định 100 MiB mỗi stage; khi cặp khóa `(productId, minute)` có độ phân biệt rất lớn trên hàng chục triệu bản ghi, bộ nhớ nhanh chóng cạn và việc tràn dữ liệu tạm ra đĩa (disk spill) làm suy giảm mạnh hiệu năng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trang tổng quan nhân sự dùng lookup từ collection nhân viên sang bảng chấm công có lịch sử nhiều năm; một phòng ban có ít nhân viên nhưng mỗi nhân viên có hàng trăm nghìn bản ghi nên kích thước dữ liệu trung gian tăng đột biến."
+        resolve: "Dùng cú pháp `$lookup` với `pipeline` con có `$match` (chỉ lấy kỳ chấm công cần báo cáo) kết hợp `$group` tổng hợp ngay số giờ/ngày công ở collection đích trước khi trả về cho mỗi nhân viên, hoặc tạo collection tổng hợp chấm công theo tháng."
+        knowledge: "`$lookup` thông thường gom toàn bộ document khớp từ collection đích vào một mảng bên trong document nguồn; khi quan hệ một-nhiều có hàng trăm nghìn bản ghi con, document trung gian phình vượt giới hạn 16 MiB BSON và gây lỗi quá tải bộ nhớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hệ thống đặt vé nhóm doanh thu theo ngày bằng biểu thức ngày tháng trong aggregation; các chi nhánh ở múi giờ khác nhau phản ánh doanh thu của ca đêm sang ngày khác so với báo cáo kế toán địa phương."
+        resolve: "Lưu múi giờ IANA của từng chi nhánh (hoặc nối từ thông tin chi nhánh) và truyền tham số `timezone` động vào `$dateTrunc` hoặc `$dateToString` trong pipeline; với báo cáo truy vấn thường xuyên, cân nhắc lưu kèm trường ngày kế toán địa phương lúc tạo giao dịch để đánh index trực tiếp."
+        knowledge: "Các toán tử trích xuất và cắt mốc ngày trong aggregation mặc định tính theo múi giờ UTC; giao dịch ca đêm ở các múi giờ lệch nhiều so với UTC sẽ rơi sang ngày UTC trước hoặc sau nếu không chỉ định `timezone` địa phương."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Chiến lược index và tối ưu kế hoạch thực thi truy vấn"
+    cases:
+      - index: 0
+        situation: "API tìm đơn hàng lọc theo tenantId và status rồi sắp xếp createdAt giảm dần; dù đã có từng index đơn lẻ, truy vấn của khách hàng lớn vẫn phải quét và sắp xếp nhiều bản ghi trước khi trả 20 đơn gần nhất."
+        resolve: "Tạo một compound index tuân theo quy tắc ESR (Equality - Sort - Range): `{ tenantId: 1, status: 1, createdAt: -1 }`, giúp MongoDB đi thẳng tới phần tử đầu của `tenantId` và `status` đã sắp sẵn theo `createdAt` giảm dần rồi dừng ngay sau 20 bản ghi."
+        knowledge: "Khi chỉ có các index đơn lẻ, MongoDB thường chỉ dùng một index rồi phải đọc nhiều bản ghi để lọc phần còn lại và thực hiện bước `SORT` chặn trong RAM trước khi `limit(20)`; compound index đặt trường so sánh bằng trước trường sắp xếp loại bỏ hoàn toàn bước sort."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một collection log có 95% bản ghi mang trạng thái success; nhóm thêm index riêng cho status để tăng tốc bảng điều khiển, nhưng truy vấn trên success vẫn đọc lượng dữ liệu rất lớn và thời gian phản hồi không cải thiện."
+        resolve: "Loại bỏ index đơn lẻ chỉ có `status` nếu bảng điều khiển lọc trên `success`, thay bằng compound index kết hợp trường lọc hẹp hơn (như `serviceId` hoặc `createdAt` đứng đầu theo phạm vi thời gian truy vấn), và nếu chỉ cần tìm nhanh 5% bản ghi lỗi thì dùng `partialFilterExpression` cho trạng thái lỗi."
+        knowledge: "Index trên trường có độ chọn lọc cực thấp (95% document mang cùng giá trị `success`) không giúp thu hẹp tập đọc; chi phí duyệt B-tree và đọc ngẫu nhiên gần hết bảng vẫn rất lớn và tiêu tốn vô ích RAM lẫn chi phí duy trì ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Collection sản phẩm lưu tags là mảng và tạo multikey index để tìm theo thẻ; người bán nhập hàng nghìn thẻ cho vài sản phẩm khiến kích thước index và chi phí cập nhật tăng bất thường."
+        resolve: "Đặt giới hạn số lượng phần tử mảng `tags` ở mức hợp lý qua validation ứng dụng và schema, tách phần thẻ mở rộng ít truy vấn ra ngoài trường đánh index hoặc chuyển nhu cầu tìm kiếm nhiều thẻ tự do sang công cụ search chuyên dụng thay vì giữ mảng hàng nghìn phần tử trong multikey index."
+        knowledge: "Multikey index sinh ra một mục chỉ mục riêng cho mỗi phần tử trong mảng; một document có hàng nghìn phần tử khiến chỉ một thao tác ghi/sửa trên document đó phải cập nhật hàng nghìn khóa B-tree và làm kích thước index tăng vọt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Chức năng tìm khuyến mại còn hiệu lực chỉ truy vấn document có active bằng true; collection tăng nhanh vì lưu nhiều chương trình hết hạn, và nhóm muốn đánh giá index có điều kiện khi một số document cũ không có trường active."
+        resolve: "Tạo `partial index` trên `{ active: 1 }` (hoặc kèm trường sắp xếp/thời gian) với `partialFilterExpression: { active: true }` thay cho sparse index, đồng thời đảm bảo mọi câu truy vấn khuyến mại hiệu lực luôn bao gồm điều kiện `active: true` để bộ tối ưu sử dụng được index này."
+        knowledge: "Partial index chỉ lập chỉ mục cho đúng tập con document thỏa mãn biểu thức lọc `partialFilterExpression` (`active: true`), giúp kích thước index rất nhỏ so với index toàn phần và chính xác hơn sparse index (vốn vẫn đánh index cả `active: false`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng tìm tên khách hàng không phân biệt chữ hoa, chữ thường và dấu theo quy tắc ngôn ngữ; truy vấn dùng collation khác collation của index hiện có nên kế hoạch thực thi chuyển sang quét nhiều document."
+        resolve: "Tạo index trên trường tên với tham số `collation` khớp chính xác `locale` và `strength` mà truy vấn sử dụng (hoặc cấu hình collation mặc định ở mức collection nếu toàn bộ truy vấn tuân theo cùng một quy tắc), sau đó kiểm tra lại bằng `explain()` để xác nhận xuất hiện `IXSCAN`."
+        knowledge: "MongoDB chỉ sử dụng index cho một truy vấn có chỉ định `collation` khi thông số `collation` của index trùng khớp hoàn toàn với của truy vấn; nếu lệch nhau, bộ tối ưu phải bỏ qua index và rơi về quét toàn bộ dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Collection mã xác minh đặt TTL index theo expireAt; một khách hàng vẫn đọc được document đã quá hạn vài chục giây, trong khi quy trình xác thực giả định document phải biến mất chính xác ở thời điểm hết hạn."
+        resolve: "Bổ sung điều kiện lọc `{ expireAt: { $gt: new Date() } }` trực tiếp trong câu lệnh truy vấn xác thực mã thay vì tin tưởng vào thời điểm xóa vật lý của TTL index, coi TTL index chỉ là cơ chế thu hồi dung lượng nền."
+        knowledge: "Tiến trình nền dọn TTL của MongoDB mặc định chạy định kỳ mỗi 60 giây một lần (và thời điểm hoàn tất còn tùy tải máy chủ), nên document đã quá `expireAt` vẫn tồn tại và có thể truy xuất được trong vài chục giây tới hơn một phút."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "API phân trang nhật ký dùng skip tăng theo số trang; trang đầu phản hồi nhanh nhưng khi người dùng mở trang rất xa, thời gian và số document phải duyệt tăng đáng kể dù mỗi trang chỉ có 50 mục."
+        resolve: "Chuyển từ phân trang offset (`skip`/`limit`) sang phân trang bằng con trỏ/keyset (seek pagination) dựa trên cặp trường duy nhất có index như `{ createdAt: -1, _id: -1 }`: lưu mốc phần tử cuối trang trước để lọc `$lt` cho trang kế tiếp kết hợp `limit(50)`; nếu UI bắt buộc nhảy số trang, giới hạn số trang tối đa cho phép."
+        knowledge: "Lệnh `skip(N)` buộc MongoDB duyệt qua toàn bộ `N` khóa hoặc document đầu tiên trước khi loại bỏ để lấy 50 mục tiếp theo, khiến chi phí quét tăng tuyến tính theo độ sâu trang dù số bản ghi trả về không đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Thanh tìm kiếm dùng biểu thức chính quy có tiền tố tùy ý trên trường description dài; khi số sản phẩm tăng, truy vấn tìm một từ nằm giữa câu thường quét gần hết collection dù đã tạo index thông thường."
+        resolve: "Nếu nhu cầu là tìm từ khóa trong mô tả, chuyển sang `text index` (`$text`) hoặc công cụ tìm kiếm chuyên dụng (Atlas Search / Elasticsearch) hỗ trợ tìm theo token và n-gram; chỉ dùng `$regex` với index B-tree cho mẫu neo đầu phân biệt hoa thường (`^prefix`)."
+        knowledge: "Cây B-tree của index thông thường sắp xếp chuỗi theo thứ tự từ trái sang phải nên chỉ thu hẹp phạm vi tìm kiếm khi regex neo đầu chuỗi và phân biệt hoa thường; biểu thức tìm từ nằm giữa chuỗi buộc động cơ truy vấn quét qua toàn bộ các khóa index hoặc toàn collection."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một truy vấn trên collection đơn hàng trước đây dùng IXSCAN nhưng sau khi dữ liệu một tenant tăng mạnh lại có độ trễ p99 cao; nhóm chỉ nhìn số lượng index mà chưa đối chiếu explain với số khóa và document thực tế đã xem xét."
+        resolve: "Chạy `explain('executionStats')` với đúng tham số của tenant lớn, đối chiếu `totalKeysExamined`, `totalDocsExamined` so với `nreturned` và kiểm tra có bước `FETCH` lọc dư hay `SORT` tốn bộ nhớ không; sau đó thiết kế lại compound index theo thứ tự ESR hoặc covered index để kéo tỷ lệ `examined/returned` sát 1:1."
+        knowledge: "Kế hoạch dùng `IXSCAN` không mặc nhiên bảo đảm truy vấn nhanh: khi dữ liệu nghiêng lệch ở một tenant lớn hoặc thứ tự trường index chưa tối ưu, MongoDB vẫn có thể phải quét hàng trăm nghìn khóa index và nạp rất nhiều document từ đĩa chỉ để lọc ra vài bản ghi phù hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Giao dịch đa tài liệu, replica set và change stream"
+    cases:
+      - index: 0
+        situation: "Nghiệp vụ chuyển điểm thưởng ghi lịch sử ở một collection và cập nhật số dư trong collection khác bằng transaction; khi mạng ngắt đúng lúc commit, phía ứng dụng nhận lỗi không rõ giao dịch đã được áp dụng hay chưa và có nguy cơ ghi lặp khi thử lại."
+        resolve: "Dùng vòng lặp xử lý giao dịch chuẩn của driver có tự động retry lỗi `UnknownTransactionCommitResult` và `TransientTransactionError`, đồng thời gắn một mã `transactionKey` duy nhất (có `unique index` trong collection lịch sử ngay bên trong cùng transaction) để chống ghi lặp ở mức dữ liệu nếu ứng dụng gửi lại yêu cầu mới."
+        knowledge: "Nếu kết nối rớt ngay lúc nhận kết quả `commitTransaction`, client không thể phân biệt lệnh commit đã hoàn tất trên primary hay chưa (`UnknownTransactionCommitResult`); thiếu khóa idempotency ở tầng lưu trữ sẽ dẫn tới cộng/trừ điểm hai lần khi thử lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một batch xử lý hàng chục nghìn document duy trì transaction mở trong nhiều phút để đảm bảo một lần ghi đồng bộ; trong lúc chạy, truy vấn khác chậm hơn và kích thước tài nguyên phục vụ các phiên bản dữ liệu tăng."
+        resolve: "Chia nhỏ batch thành nhiều lô nhỏ (vài trăm document mỗi lô) hoặc chuyển sang mẫu cập nhật từng phần kết hợp cờ trạng thái / Outbox để mỗi transaction chỉ kéo dài vài chục mili giây và luôn thấp hơn giới hạn `transactionLifetimeLimitSeconds` (mặc định 60 giây)."
+        knowledge: "Transaction mở quá lâu buộc WiredTiger giữ snapshot dữ liệu cũ trong bộ nhớ/history store để phục vụ cô lập đọc đa phiên bản (MVCC) và kéo dài khóa ghi, làm tăng áp lực cache, dung lượng phiên bản cũ và tỷ lệ xung đột `WriteConflict` cho các luồng khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Replica set gồm ba thành viên mất primary khi node chủ được bảo trì; trong khoảng bầu primary mới, các API ghi đồng loạt gặp lỗi trong khi tiến trình đọc ở một số dịch vụ vẫn phản hồi."
+        resolve: "Khi bảo trì theo kế hoạch, chạy `rs.stepDown()` chủ động chuyển giao primary trước khi tắt node để rút ngắn thời gian gián đoạn; ở tầng ứng dụng bật `retryWrites=true` và `retryReads=true`, cấu hình `serverSelectionTimeoutMS` hợp lý và tránh dùng `secondaryPreferred` cho dữ liệu cần nhất quán tức thời."
+        knowledge: "Mọi thao tác ghi trong replica set chỉ thực hiện được trên `primary`, nên trong vài giây bầu chọn primary mới khi node chủ rời cụm các lệnh ghi bị từ chối; ngược lại, các dịch vụ cấu hình đọc từ secondary vẫn đọc được dữ liệu (với rủi ro trễ sao chép)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một API xem lịch sử thanh toán đọc từ secondary để giảm tải primary; ngay sau khi khách hàng thanh toán thành công, màn hình có lúc vẫn hiển thị trạng thái chưa thanh toán do độ trễ sao chép."
+        resolve: "Chuyển `readPreference` của API xem lịch sử thanh toán ngay sau giao dịch về `primary` để bảo đảm nhất quán đọc-sau-khi-ghi (read-your-own-writes), hoặc dùng `ClientSession` có `causalConsistency` kết hợp `readConcern: majority` nếu vẫn muốn điều hướng đọc sang secondary."
+        knowledge: "Các node secondary nhân bản dữ liệu từ `oplog` của primary một cách bất đồng bộ nên luôn tồn tại độ trễ sao chép (replication lag); đọc từ secondary ngay sau khi ghi lên primary có thể đọc trúng trạng thái cũ trước khi bản ghi mới kịp đồng bộ tới secondary đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng yêu cầu write concern majority cho mọi thao tác quan trọng; khi kết nối mạng chia cắt một thành viên replica set, độ trễ và tỷ lệ lỗi ghi biến động dù một số node vẫn còn truy cập được."
+        resolve: "Đảm bảo kiến trúc cụm có đủ số node bỏ phiếu (ví dụ 3 node chịu được mất 1 node mà vẫn giữ đa số 2/3), đặt `wtimeoutMS` kèm cơ chế retry an toàn cho thao tác quan trọng, kiểm tra sức khỏe liên kết mạng giữa các zone và chỉ hạ xuống `w: 1` cho dữ liệu log/tạm không yêu cầu độ bền cao."
+        knowledge: "`writeConcern: majority` đòi hỏi đa số thành viên mang dữ liệu trong replica set xác nhận ghi thành công trước khi trả về client; khi một node bị chia cắt mạng, độ trễ phụ thuộc vào node đồng bộ chậm nhất trong nhóm đa số còn lại và lệnh ghi sẽ thất bại nếu cụm không còn giữ được đa số node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Dịch vụ đồng bộ dữ liệu dùng change stream nhưng chỉ lưu resume token trong RAM; sau lần triển khai lại kéo dài, consumer không tiếp tục được từ token cũ vì lịch sử oplog cần thiết không còn."
+        resolve: "Lưu bền vững `resumeToken` vào cơ sở dữ liệu hoặc lưu trữ ổn định sau khi xử lý xong mỗi sự kiện/lô (kèm xử lý idempotent), tăng cửa sổ lưu giữ `oplog` (`oplogMinRetentionHours` hoặc kích thước oplog) vượt thời gian bảo trì tối đa và chuẩn bị quy trình resync toàn phần khi gặp lỗi `ChangeStreamHistoryLost`."
+        knowledge: "Change stream đọc các sự kiện thay đổi trực tiếp từ `oplog` có dung lượng và thời gian lưu giới hạn; lưu `resumeToken` trong RAM làm mất dấu vị trí khi restart, và nếu thời gian gián đoạn vượt quá cửa sổ giữ oplog thì bản ghi cũ đã bị ghi đè khiến không thể nối lại stream từ token cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Phân mảnh dữ liệu (sharding) và lựa chọn shard key"
+    cases:
+      - index: 0
+        situation: "Cluster được shard theo trường thời điểm tạo tăng liên tục của các sự kiện IoT; dù tổng số shard và dung lượng đĩa còn dư, phần lớn thao tác insert mới dồn vào một vùng dữ liệu và một shard bị quá tải."
+        resolve: "Đổi sang shard key có tính phân tán ghi đều hơn (dùng `reshardCollection` trên phiên bản hỗ trợ hoặc migrate dữ liệu): ví dụ shard key ghép `{ deviceId: 1, createdAt: 1 }` hoặc `hashed` shard key trên trường có độ phân biệt cao để trải đều các lệnh chèn mới ra toàn bộ shard."
+        knowledge: "Shard key tăng đơn điệu (như `createdAt` hoặc `ObjectId` đơn lẻ dưới chế độ range sharding) luôn định tuyến mọi document mới vào đúng chunk trên cùng (`MaxKey`), tạo điểm nóng ghi trên một shard duy nhất dù các shard khác vẫn rảnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một API truy vấn đơn hàng trong cluster sharded chỉ truyền orderId, trong khi shard key là tenantId; dashboard ghi nhận nhiều truy vấn được gửi tới tất cả shard mỗi khi khách hàng mở lịch sử đơn hàng."
+        resolve: "Bổ sung `tenantId` (lấy từ phiên đăng nhập hoặc ngữ cảnh API) vào điều kiện lọc của truy vấn đơn hàng để `mongos` định tuyến chính xác tới một shard; nếu có luồng bắt buộc tra cứu chỉ bằng `orderId`, cân nhắc thiết kế lại shard key hoặc duy trì bảng ánh xạ nhẹ `orderId -> tenantId`."
+        knowledge: "Trong sharded cluster, `mongos` chỉ định tuyến đích danh tới một shard khi bộ lọc truy vấn chứa đầy đủ shard key (hoặc tiền tố của compound shard key); thiếu shard key buộc `mongos` thực hiện truy vấn phát tán (scatter-gather) tới mọi shard và hợp nhất kết quả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nền tảng đa thuê bao chọn tenantId làm shard key; một tenant lớn tạo phần lớn lưu lượng ghi nên các chunk của tenant đó tạo điểm nóng, dù các tenant nhỏ được phân bố trên nhiều shard."
+        resolve: "Thay `tenantId` đơn lẻ bằng compound shard key kết hợp thêm trường có độ phân biệt cao như `{ tenantId: 1, _id: 'hashed' }` hoặc `{ tenantId: 1, entityId: 1 }` để tách dữ liệu của tenant khổng lồ thành nhiều chunk và phân bổ đều qua các shard khác nhau."
+        knowledge: "Mọi document có cùng một giá trị shard key luôn phải nằm chung trong một chunk và một chunk chỉ đặt trên một shard tại một thời điểm; do đó shard key chỉ gồm `tenantId` không cho phép balancer chia nhỏ lưu lượng của một tenant lớn ra nhiều shard."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Tích hợp ứng dụng Java, bảo mật và chẩn đoán hiệu năng"
+    cases:
+      - index: 0
+        situation: "Dịch vụ Java khởi tạo MongoClient mới cho mỗi HTTP request thay vì dùng instance chia sẻ; trong giờ cao điểm, số kết nối mạng và luồng giám sát tăng nhanh, còn độ trễ request tăng dù truy vấn đơn lẻ không chậm."
+        resolve: "Khởi tạo `MongoClient` một lần duy nhất dưới dạng singleton bean chia sẻ cho toàn ứng dụng và chỉ đóng khi tắt dịch vụ, đồng thời cấu hình `maxPoolSize`, `minPoolSize` và `maxWaitTime` phù hợp trong `MongoClientSettings`."
+        knowledge: "`MongoClient` trong MongoDB Java Driver vốn an toàn đa luồng (thread-safe), tự duy trì connection pool và các luồng nền theo dõi topology cụm; tạo mới theo từng request lặp lại chi phí khám phá cụm, bắt tay TCP/TLS và tích tụ luồng giám sát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một API Java chuyển kết quả find thành luồng xuất CSV nhưng không đóng cursor khi người dùng ngắt tải; số cursor đang mở phía máy chủ tăng qua các đợt tải và tài nguyên dịch vụ suy giảm dần."
+        resolve: "Luôn bọc `MongoCursor` trong `try-with-resources` (hoặc gọi `cursor.close()` trong khối `finally` ngay khi luồng ghi HTTP gặp ngoại lệ ngắt kết nối) để driver phát lệnh `killCursors` sớm về server; kết hợp đặt `maxTimeMS` hoặc xuất báo cáo lớn bất đồng bộ thay vì giữ cursor dài theo tốc độ tải của client."
+        knowledge: "Máy chủ MongoDB giữ cursor mở và tài nguyên đọc liên quan cho tới khi duyệt hết, nhận lệnh `killCursors` từ `cursor.close()` hoặc hết thời gian timeout nhàn rỗi mặc định (10 phút); rò rỉ cursor khi client ngắt giữa chừng làm tích tụ áp lực bộ nhớ và tài nguyên đọc trên server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Dịch vụ Java gặp lỗi timeout khi chọn máy chủ MongoDB sau một đợt failover; log chỉ ghi timeout chung mà không phân biệt thời gian server selection, thời gian đợi connection pool và thời gian chạy truy vấn."
+        resolve: "Phân loại và ghi log tường minh từng lớp ngoại lệ của Java Driver (`MongoTimeoutException` ở pha server selection, ngoại lệ chờ hàng đợi connection pool, `MongoExecutionTimeoutException` cho `maxTimeMS`, `MongoSocketReadTimeoutException` cho socket read), kết hợp đăng ký `ServerMonitorListener` và `ConnectionPoolListener` để đo từng pha."
+        knowledge: "Yêu cầu từ Java Driver qua nhiều pha có timeout độc lập (`serverSelectionTimeoutMS`, `waitQueueTimeoutMS`, `connectTimeoutMS`, `socketTimeoutMS`, `maxTimeMS`); gộp chung thông báo lỗi che mất nguyên nhân thực sự là topology chưa bầu xong primary, cạn pool hay truy vấn chậm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một bản nâng cấp Java đổi kiểu dữ liệu trường total từ chuỗi sang Decimal128 trong MongoDB; lớp chuyển đổi đối tượng vẫn giả định kiểu cũ nên đọc một số document thất bại chỉ ở các đơn hàng mới."
+        resolve: "Cập nhật lớp POJO/Codec trong Java để đọc tương thích cả `String` cũ và `Decimal128` mới (viết custom `Codec` hoặc bộ chuyển đổi chuyển cả hai sang `BigDecimal`) trước khi triển khai ghi kiểu mới, sau đó chạy migration chuyển đổi các đơn hàng cũ sang `Decimal128` rồi mới loại bỏ mã đọc chuỗi."
+        knowledge: "Hệ thống `Codec` của MongoDB Java Driver kiểm tra chặt kiểu BSON khi giải mã sang trường Java; khi một collection chứa hỗn hợp dữ liệu `String` cũ và `Decimal128` mới trong quá trình tiến hóa schema, lớp ánh xạ đơn kiểu sẽ ném lỗi giải mã ngay trên các bản ghi khác kiểu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Sau khi luân chuyển chứng chỉ TLS cho MongoDB, các kết nối cũ tiếp tục hoạt động nhưng MongoClient trong một số pod không mở được kết nối mới; thông báo lỗi chưa cho biết chứng chỉ máy chủ hay trust store của ứng dụng gây ra sự cố."
+        resolve: "Kiểm tra chuỗi chứng chỉ thực tế máy chủ MongoDB đang trả về (như qua `openssl s_client`) đối chiếu với `TrustStore` của các pod bị lỗi, bảo đảm TrustStore đã chứa cả CA cũ và CA mới trước khi thay chứng chỉ và reload/restart cuốn chiếu các pod mang trust store cũ; đồng thời log đầy đủ chuỗi cause của `SSLHandshakeException`."
+        knowledge: "Xác minh chuỗi chứng chỉ TLS chỉ diễn ra khi `MongoClient` mở kết nối socket mới (các kết nối đã thiết lập vẫn giữ phiên TLS cũ cho đến khi đóng); nếu một số pod dùng TrustStore chưa cập nhật CA mới hoặc sai tên miền SAN trên chứng chỉ mới, chỉ các kết nối mới từ các pod đó bị từ chối lúc bắt tay TLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Tài khoản cơ sở dữ liệu của dịch vụ chỉ cần đọc danh mục nhưng đang có quyền quản trị rộng; trong một lần lỗi cấu hình, thao tác ghi ngoài ý muốn thành công và log truy cập không đủ dữ liệu để xác định phạm vi."
+        resolve: "Áp dụng nguyên tắc đặc quyền tối thiểu: cấp cho dịch vụ danh mục một tài khoản riêng chỉ có role `read` trên đúng database/collection cần thiết, tách biệt tài khoản quản trị/migration riêng và bật Audit Logging ở cấp MongoDB cho các thao tác ghi/xác thực quan trọng để truy vết đầy đủ."
+        knowledge: "Dùng tài khoản quyền quản trị cho ứng dụng đọc khiến lỗi cấu hình hay lỗi mã nguồn có thể sửa hoặc xóa dữ liệu ngoài phạm vi chức năng; phân tách role chặt chẽ kết hợp audit log cấp DB vừa chặn đứng thao tác trái thẩm quyền vừa bảo đảm khả năng điều tra sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Trong ngày hội giảm giá, biểu đồ MongoDB cho thấy số kết nối ổn định nhưng p99 của API tăng gấp nhiều lần, số document examined cao hơn số returned và hàng đợi chờ pool ở Java tăng; nhóm vận hành cần xác định vấn đề nằm ở truy vấn, index hay cấp phát kết nối."
+        resolve: "Khoanh vùng gốc rễ nằm ở truy vấn thiếu hoặc lệch index (`docsExamined >> nreturned`), không phải lỗi cấp phát kết nối; dùng `explain('executionStats')` và database profiler tìm truy vấn quét nhiều để bổ sung compound index tối ưu kết hợp đặt `maxTimeMS`, nhờ đó thời gian giữ kết nối giảm xuống và hàng đợi pool Java tự giải tỏa."
+        knowledge: "Số kết nối MongoDB ổn định chứng tỏ DB không từ chối tạo kết nối, trong khi `docsExamined >> nreturned` trực tiếp chỉ ra truy vấn phải quét quá nhiều document do thiếu/lệch index; thời gian xử lý truy vấn kéo dài làm các luồng Java giữ kết nối lâu hơn và gây dồn hàng đợi pool như hệ quả thứ phát."
+        answer: ""
+        readmeRelated:
+          anchorList: []

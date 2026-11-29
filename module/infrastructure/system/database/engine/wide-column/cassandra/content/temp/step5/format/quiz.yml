@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc phân tán và Thiết kế bảng theo truy vấn"
+    questions:
+      - index: 0
+        question: "Trong kiến trúc Cassandra, node nào có thể đóng vai trò coordinator khi nhận request?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Node nhận request có thể đảm nhận vai trò coordinator."
+            explanation: "Đúng vì Cassandra có kiến trúc ngang hàng (masterless/peer-to-peer): bất kỳ node nào tiếp nhận yêu cầu từ client đều trở thành coordinator cho request đó để định tuyến tới các replica sở hữu token."
+          - id: B
+            answer: "Chỉ seed node được làm coordinator cho mọi request."
+            explanation: "Sai vì seed node chỉ dùng làm điểm neo ban đầu để node mới khám phá cluster qua gossip khi khởi động, không độc quyền làm coordinator."
+          - id: C
+            answer: "Chỉ node giữ toàn bộ dữ liệu mới làm coordinator."
+            explanation: "Sai vì trong cluster phân tán mỗi node chỉ giữ một phần dữ liệu theo dải token; coordinator có thể chuyển tiếp yêu cầu tới các replica khác ngay cả khi bản thân nó không giữ bản sao của partition đó."
+          - id: D
+            answer: "Chỉ node đầu tiên của mỗi rack được nhận request."
+            explanation: "Sai vì không có khái niệm bầu node đầu tiên của rack làm cổng nhận request; client driver có thể gửi request tới bất kỳ node nào phù hợp (thường ưu tiên local DC/replica)."
+        correctAnswerId: A
+      - index: 1
+        question: "Yếu tố nào chủ yếu quyết định vị trí token của một partition trong Cassandra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giá trị của clustering key trên bản ghi được chọn."
+            explanation: "Sai vì clustering key chỉ quyết định thứ tự sắp xếp các hàng bên trong cùng một partition, không tham gia tính toán token đặt partition lên vòng."
+          - id: B
+            answer: "Thời điểm tạo keyspace và tên đầu tiên của bảng."
+            explanation: "Sai vì thời điểm tạo keyspace hay tên bảng không quyết định giá trị token; cùng một bảng phân bố nhiều partition rải khắp vòng token theo khóa phân vùng."
+          - id: C
+            answer: "Kích thước của các cột không thuộc primary key."
+            explanation: "Sai vì các cột dữ liệu thông thường không nằm trong hàm băm định vị partition."
+          - id: D
+            answer: "Token được tính qua hash của partition key."
+            explanation: "Đúng vì partitioner (mặc định Murmur3Partitioner) băm giá trị partition key thành một số nguyên token để xác định vị trí partition và các node replica trên token ring."
+        correctAnswerId: D
+      - index: 2
+        question: "Mục đích của virtual nodes (vnodes) trong Cassandra là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Buộc một node chỉ được sở hữu một partition dữ liệu."
+            explanation: "Sai vì một node luôn lưu trữ rất nhiều partition khác nhau; ngược lại vnodes chia nhỏ dải token thành nhiều đoạn phân tán đều."
+          - id: B
+            answer: "Sao chép mọi partition tới mọi node dù RF nhỏ hơn."
+            explanation: "Sai vì số bản sao của mỗi partition vẫn tuân theo Replication Factor (RF) của keyspace, vnodes không làm tăng RF."
+          - id: C
+            answer: "Tự mở thêm datacenter khi phân vùng đầy dữ liệu."
+            explanation: "Sai vì vnodes là cách gán nhiều dải token cho từng node vật lý, không tự động tạo datacenter hay cấp phát hạ tầng mới."
+          - id: D
+            answer: "Một node có thể nắm nhiều khoảng token trên vòng."
+            explanation: "Đúng vì thay vì mỗi node chỉ giữ một khoảng token lớn liên tục, vnodes chia vòng token thành nhiều dải nhỏ (num_tokens) gán xen kẽ cho từng node, giúp cân bằng tải dữ liệu và tăng tốc stream khi thêm/bớt node."
+        correctAnswerId: D
+      - index: 3
+        question: "Trong cluster nhiều datacenter, snitch giúp Cassandra làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn replica dựa trên thông tin datacenter và rack."
+            explanation: "Đúng vì snitch ánh xạ địa chỉ IP của từng node sang tên datacenter và rack tương ứng, giúp chiến lược nhân bản (như NetworkTopologyStrategy) đặt các bản sao trải đều qua các rack/DC và giúp coordinator ưu tiên đọc từ replica gần."
+          - id: B
+            answer: "Tính giá trị TTL cho từng cột được ghi vào bảng."
+            explanation: "Sai vì TTL do câu lệnh ghi (USING TTL) hoặc default_time_to_live của bảng quy định, không phải nhiệm vụ của snitch."
+          - id: C
+            answer: "Điều chỉnh RF trực tiếp mà không cần sửa keyspace."
+            explanation: "Sai vì Replication Factor luôn được khai báo trong định nghĩa keyspace; snitch chỉ cung cấp bản đồ vị trí vật lý/logic của các node."
+          - id: D
+            answer: "Tự xác định unique constraint cho mỗi partition key."
+            explanation: "Sai vì Cassandra không kiểm tra unique constraint truyền thống thông qua snitch; khóa chính tự ghi đè theo cùng primary key."
+        correctAnswerId: A
+      - index: 4
+        question: "Partition key và clustering key trong Cassandra khác nhau ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Partition key sắp xếp hàng; clustering chọn replica lưu."
+            explanation: "Sai vì hai vai trò bị đảo ngược: partition key mới là khóa quyết định node/replica lưu trữ, còn clustering key sắp xếp hàng bên trong partition."
+          - id: B
+            answer: "Partition key xác định TTL; clustering xác định RF."
+            explanation: "Sai vì TTL và RF là cấu hình vòng đời và nhân bản, không phải chức năng của partition key hay clustering key."
+          - id: C
+            answer: "Partition key phân phối, clustering sắp xếp hàng."
+            explanation: "Đúng vì partition key được băm để định tuyến dữ liệu tới đúng node/replica trong cluster, còn clustering key quy định thứ tự lưu trữ vật lý (tăng hoặc giảm dần) của các hàng bên trong cùng một partition."
+          - id: D
+            answer: "Cả hai chỉ tham gia thứ tự cột trong câu INSERT."
+            explanation: "Sai vì chúng quyết định trực tiếp kiến trúc phân mảnh, định vị replica và khả năng lọc/sắp xếp trong truy vấn CQL."
+        correctAnswerId: C
+      - index: 5
+        question: "Với `PRIMARY KEY ((tenant_id, day_bucket), ts)`, partition key là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ cột `tenant_id`, còn `day_bucket` là clustering."
+            explanation: "Sai vì cặp ngoặc đơn lồng nhau `(tenant_id, day_bucket)` ở vị trí đầu tiên định nghĩa composite partition key gồm cả hai cột này."
+          - id: B
+            answer: "Chỉ cột `ts`, còn cặp cột đầu là clustering."
+            explanation: "Sai vì `ts` nằm sau phần partition key nên `ts` là clustering column, không phải partition key."
+          - id: C
+            answer: "Partition key gồm `tenant_id` và `day_bucket`."
+            explanation: "Đúng vì trong cú pháp CQL `PRIMARY KEY ((k1, k2), c1)`, nhóm cột trong ngoặc kép đầu tiên `(tenant_id, day_bucket)` là composite partition key, còn `ts` là clustering key."
+          - id: D
+            answer: "Cả ba cột đều thuộc cùng một composite partition key."
+            explanation: "Sai vì `ts` nằm ngoài dấu ngoặc của phần đầu nên `ts` đóng vai trò clustering key để sắp xếp theo thời gian trong từng bucket của tenant."
+        correctAnswerId: C
+      - index: 6
+        question: "Với bảng `PRIMARY KEY (user_id, event_time)`, cách lọc nào phù hợp với khóa?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lọc riêng `event_time` rồi ORDER BY toàn cluster."
+            explanation: "Sai vì truy vấn không có `user_id` sẽ không định vị được partition, và CQL không hỗ trợ `ORDER BY` trên toàn bộ cluster."
+          - id: B
+            answer: "Lọc `user_id` rồi giới hạn khoảng `event_time`."
+            explanation: "Đúng vì cung cấp điều kiện bằng (hoặc IN) trên partition key `user_id` giúp định tuyến tới đúng một partition, sau đó lọc khoảng (`>=`, `<=`, `BETWEEN`) trên clustering key `event_time` tận dụng thứ tự đã sắp sẵn."
+          - id: C
+            answer: "Lọc riêng `event_time` không cần biết partition."
+            explanation: "Sai vì thiếu partition key `user_id` sẽ buộc quét toàn bộ các node trong cluster và bị CQL từ chối nếu không có secondary index hoặc `ALLOW FILTERING`."
+          - id: D
+            answer: "Lọc bảng bất kỳ theo `user_id` bằng JOIN tự động."
+            explanation: "Sai vì Cassandra không hỗ trợ phép JOIN tự động giữa các bảng."
+        correctAnswerId: B
+      - index: 7
+        question: "Vì sao Cassandra thường thiết kế bảng theo truy vấn ứng dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi truy vấn phức tạp đều được tối ưu bằng JOIN."
+            explanation: "Sai vì Cassandra không hỗ trợ JOIN ở tầng CQL nhằm bảo đảm hiệu năng dự đoán được ở quy mô phân tán."
+          - id: B
+            answer: "Mô hình chuẩn hóa 3NF luôn mang lại đọc nhanh nhất."
+            explanation: "Sai vì chuẩn hóa 3NF phân tách dữ liệu qua nhiều bảng đòi hỏi JOIN khi đọc, trái ngược với mô hình truy xuất theo partition của Cassandra."
+          - id: C
+            answer: "Mỗi đường truy vấn có thể cần bảng dữ liệu lặp riêng."
+            explanation: "Đúng vì Cassandra ưu tiên phi chuẩn hóa (denormalization): xuất phát từ các mẫu truy vấn đọc cần thiết, thiết kế mỗi bảng có partition key và clustering key khớp trực tiếp với một mẫu truy vấn để đọc gọn trên một partition."
+          - id: D
+            answer: "Mọi entity đều phải nằm trong một bảng duy nhất."
+            explanation: "Sai vì cùng một thực thể thường được nhân bản qua nhiều bảng chuyên biệt khác nhau tương ứng từng góc nhìn truy vấn (ví dụ tra cứu theo user và tra cứu theo email)."
+        correctAnswerId: C
+      - index: 8
+        question: "Cách nào thường giúp phân tán tải khi một partition nhận quá nhiều ghi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm bucket vào partition key và phân phối dữ liệu."
+            explanation: "Đúng vì kỹ thuật bucketing (ví dụ theo ngày/giờ hoặc shard bucket 0..N ghép vào composite partition key) chia tách một partition nóng khổng lồ thành nhiều partition nhỏ nằm trên các token/node khác nhau."
+          - id: B
+            answer: "Chỉ tăng RF mà giữ nguyên partition key đang nóng."
+            explanation: "Sai vì tăng RF chỉ tăng số bản sao phải nhận cùng lượt ghi nóng đó chứ không chia nhỏ partition."
+          - id: C
+            answer: "Chỉ thêm clustering key vào partition vốn đã nóng."
+            explanation: "Sai vì mọi hàng có cùng partition key vẫn dồn về cùng một tập node replica bất kể thêm bao nhiêu clustering key."
+          - id: D
+            answer: "Chỉ giảm cỡ trang của CQL SELECT đang thực thi."
+            explanation: "Sai vì thay đổi kích thước trang đọc (page size) chỉ ảnh hưởng phân lô kết quả SELECT, không giảm tải ghi tập trung vào partition nóng."
+        correctAnswerId: A
+      - index: 9
+        question: "Vấn đề phổ biến của partition quá lớn trong Cassandra là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhiều partition tự động bị JOIN trên một coordinator."
+            explanation: "Sai vì Cassandra không tự động JOIN các partition trên coordinator."
+          - id: B
+            answer: "Replica sẽ không thể nhận bất kỳ bản ghi mới nào."
+            explanation: "Sai vì Cassandra không chặn cứng ngay thao tác ghi ở một ngưỡng nhỏ, nhưng hiệu năng suy giảm mạnh và tăng áp lực bộ nhớ/GC."
+          - id: C
+            answer: "Partition lớn có thể làm chậm đọc và compaction."
+            explanation: "Đúng vì một partition khổng lồ (nhiều trăm MB hoặc hàng trăm nghìn/triệu dòng) làm tăng chi phí tìm kiếm, tốn RAM heap/GC khi đọc, làm chậm quá trình compaction và gây lệch dung lượng giữa các node."
+          - id: D
+            answer: "Clustering key bị đổi thành partition key ngẫu nhiên."
+            explanation: "Sai vì định nghĩa schema khóa của bảng không tự thay đổi theo kích thước dữ liệu."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "CQL, Truy vấn dữ liệu và Lightweight Transaction"
+    questions:
+      - index: 0
+        question: "Khi Cassandra không hỗ trợ JOIN tổng quát như RDBMS, thiết kế nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo foreign key để driver tự động thực hiện JOIN."
+            explanation: "Sai vì Cassandra không hỗ trợ khai báo ràng buộc foreign key hay JOIN tự động ở driver."
+          - id: B
+            answer: "Dùng `GROUP BY` nối các bảng theo partition key."
+            explanation: "Sai vì `GROUP BY` chỉ gom nhóm các dòng trong một bảng duy nhất theo tiền tố primary key, không nối nhiều bảng."
+          - id: C
+            answer: "Dùng `ORDER BY` ghép các bảng khác keyspace."
+            explanation: "Sai vì `ORDER BY` chỉ sắp xếp theo clustering column trong phạm vi một bảng và một partition."
+          - id: D
+            answer: "Tạo các bảng riêng cho nhu cầu tra cứu trong app."
+            explanation: "Đúng vì mô hình chuẩn trong Cassandra là phi chuẩn hóa dữ liệu sẵn thành các bảng theo từng truy vấn (hoặc tạo bảng tra cứu/lookup table) để ứng dụng đọc trực tiếp mà không cần JOIN."
+        correctAnswerId: D
+      - index: 1
+        question: "Vì sao cần cân nhắc trước khi dùng `ALLOW FILTERING` trong CQL?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn bảo đảm chỉ truy cập đúng một partition cụ thể."
+            explanation: "Sai vì `ALLOW FILTERING` thường xuất hiện khi truy vấn thiếu partition key hoặc lọc trên cột không thuộc tiền tố khóa, dẫn tới phân tán qua nhiều hoặc toàn bộ partition."
+          - id: B
+            answer: "Tự động tạo chỉ mục mới cho mỗi predicate sử dụng."
+            explanation: "Sai vì `ALLOW FILTERING` không tạo thêm index nào mà chỉ cho phép coordinator/replica đọc rộng ra rồi lọc thủ công."
+          - id: C
+            answer: "Có thể quét thêm dữ liệu rồi mới lọc ra kết quả."
+            explanation: "Đúng vì `ALLOW FILTERING` có thể buộc Cassandra quét toàn bộ các hàng trong một partition lớn hoặc quét trải khắp tất cả node trong cluster để lọc bỏ những dòng không khớp, gây tiêu tốn CPU/I/O và dễ timeout khi dữ liệu tăng."
+          - id: D
+            answer: "Luôn xử lý câu truy vấn ở replica gần client nhất."
+            explanation: "Sai vì truy vấn không có partition key phải gửi tới nhiều dải token trên nhiều node trong cluster để thu thập dữ liệu."
+        correctAnswerId: C
+      - index: 2
+        question: "Với khóa clustering `ts`, `ORDER BY ts DESC` trong CQL thường có phạm vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ sắp xếp bản ghi theo `ts` trong từng partition."
+            explanation: "Đúng vì các hàng trong Cassandra được sắp xếp vật lý theo clustering key bên trong từng partition; `ORDER BY` chỉ hợp lệ trên các cột clustering (theo thứ tự cùng chiều hoặc ngược chiều toàn bộ `CLUSTERING ORDER BY`) và sắp xếp trong phạm vi partition được truy vấn."
+          - id: B
+            answer: "Sắp xếp tất cả partition trên cluster theo token."
+            explanation: "Sai vì thứ tự sắp xếp toàn cục giữa các partition dựa trên giá trị băm token (chỉ hữu ích khi dùng hàm `token()`), không phải giá trị clustering `ts`."
+          - id: C
+            answer: "Sắp xếp các node vật lý theo địa chỉ mạng tăng dần."
+            explanation: "Sai vì `ORDER BY` sắp xếp dữ liệu hàng trả về theo clustering column, không liên quan đến IP của node."
+          - id: D
+            answer: "Sắp xếp mọi keyspace thành một kết quả toàn cluster."
+            explanation: "Sai vì một truy vấn CQL chỉ đọc trên một bảng xác định và không thực hiện global sort đa partition theo `ts`."
+        correctAnswerId: A
+      - index: 3
+        question: "Nếu CQL `INSERT` dùng primary key đã tồn tại, kết quả cơ bản là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn báo lỗi trùng khóa như unique constraint SQL."
+            explanation: "Sai vì mặc định CQL `INSERT` là thao tác upsert (không đọc trước khi ghi), chỉ kiểm tra tồn tại khi bạn thêm rõ mệnh đề `IF NOT EXISTS`."
+          - id: B
+            answer: "Luôn tạo hàng mới bên cạnh hàng có primary key cũ."
+            explanation: "Sai vì một primary key trong bảng xác định duy nhất một hàng logic; ghi đè với timestamp mới hơn sẽ thay thế giá trị của hàng đó."
+          - id: C
+            answer: "Luôn khóa tất cả replica để chạy transaction SQL."
+            explanation: "Sai vì ghi CQL thông thường hoạt động theo cơ chế last-write-wins dựa trên timestamp mà không khóa toàn bộ replica như SQL transaction."
+          - id: D
+            answer: "Ghi đè các cột được chỉ định theo khóa của hàng."
+            explanation: "Đúng vì trong Cassandra, `INSERT` (cũng như `UPDATE`) thực chất là upsert: nếu hàng có primary key đó đã tồn tại, các cột có mặt trong câu `INSERT` sẽ được cập nhật/ghi đè theo timestamp mới hơn."
+        correctAnswerId: D
+      - index: 4
+        question: "`USING TTL 3600` trong câu ghi CQL biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thời gian đợi coordinator phản hồi tối đa 3600 giây."
+            explanation: "Sai vì thời gian chờ phản hồi mạng/truy vấn là request timeout của driver/node, không phải `USING TTL`."
+          - id: B
+            answer: "Dữ liệu sẽ được nhân thành 3600 bản sao ở replica."
+            explanation: "Sai vì số lượng bản sao do Replication Factor quy định, còn 3600 là số giây tồn tại của dữ liệu."
+          - id: C
+            answer: "Kết nối client sẽ tự đóng sau khoảng 3600 giây."
+            explanation: "Sai vì TTL gắn với dữ liệu cột/ô được ghi trong Cassandra, không phải thời gian sống của TCP connection."
+          - id: D
+            answer: "Dữ liệu được ghi hết hạn sau khoảng 3600 giây."
+            explanation: "Đúng vì `USING TTL 3600` gán Time-To-Live là 3600 giây (1 giờ) cho các giá trị được ghi; sau thời hạn này dữ liệu tự động hết hạn, chuyển thành tombstone và sẽ bị dọn ở các lần compaction sau."
+        correctAnswerId: D
+      - index: 5
+        question: "Khi cần `INSERT ... IF NOT EXISTS` thực sự có điều kiện, Cassandra dùng cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng LWT qua đồng thuận, có thêm độ trễ."
+            explanation: "Đúng vì mệnh đề `IF NOT EXISTS` kích hoạt Lightweight Transaction (LWT) sử dụng giao thức đồng thuận Paxos (nhiều vòng trao đổi giữa các replica trước khi ghi), bảo đảm tính nguyên tử có điều kiện nhưng độ trễ cao hơn nhiều so với ghi thường."
+          - id: B
+            answer: "Ghi thường với consistency ONE và không kiểm tra."
+            explanation: "Sai vì ghi thường với ONE sẽ upsert trực tiếp mà không kiểm tra sự tồn tại của khóa."
+          - id: C
+            answer: "Dùng `ALLOW FILTERING` để khóa partition trước ghi."
+            explanation: "Sai vì `ALLOW FILTERING` là tùy chọn cho câu SELECT và không liên quan tới cơ chế khóa hay đồng thuận LWT."
+          - id: D
+            answer: "Tăng RF để đảm bảo mọi INSERT đều không bị trùng."
+            explanation: "Sai vì Replication Factor chỉ tăng số lượng bản sao dữ liệu, không tạo ra kiểm tra điều kiện duy nhất khi chèn."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "Replication, Mức nhất quán, Gossip và Xử lý lỗi"
+    questions:
+      - index: 0
+        question: "Replication factor trong Cassandra mô tả thông tin gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số bản sao mỗi partition theo cấu hình keyspace."
+            explanation: "Đúng vì Replication Factor (RF) được khai báo ở cấp keyspace để xác định tổng số node replica lưu giữ bản sao cho mỗi partition dữ liệu (ví dụ RF=3 nghĩa là mỗi partition có 3 bản sao)."
+          - id: B
+            answer: "Số connection mỗi client giữ đến các node replica."
+            explanation: "Sai vì số kết nối mạng của client do cấu hình connection pool trong Java Driver quản lý, không phải RF."
+          - id: C
+            answer: "Số lần retry được phép khi truy vấn vượt timeout."
+            explanation: "Sai vì số lần thử lại thuộc `RetryPolicy` của client driver."
+          - id: D
+            answer: "Số hàng tối đa được ghi trong một lần batch."
+            explanation: "Sai vì giới hạn kích thước batch thuộc cấu hình cảnh báo/chặn batch trên node (`batch_size_warn_threshold`/`fail_threshold`), không phải RF."
+        correctAnswerId: A
+      - index: 1
+        question: "Với nhiều datacenter, `NetworkTopologyStrategy` cho phép cấu hình gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một partition key riêng cho từng truy vấn vào cluster."
+            explanation: "Sai vì `NetworkTopologyStrategy` là chiến lược nhân bản (replication strategy) ở mức keyspace, không thiết lập partition key cho từng truy vấn."
+          - id: B
+            answer: "Độ dài TTL riêng cho từng rack của mỗi datacenter."
+            explanation: "Sai vì chiến lược nhân bản chỉ định vị số bản sao ở các datacenter chứ không cấu hình TTL theo rack."
+          - id: C
+            answer: "Cho phép khai báo RF riêng cho từng datacenter."
+            explanation: "Đúng vì `NetworkTopologyStrategy` cho phép chỉ định số replica độc lập cho mỗi datacenter (ví dụ `'dc1': 3, 'dc2': 2`) và kết hợp snitch để rải replica qua các rack khác nhau trong từng DC."
+          - id: D
+            answer: "Clustering order riêng cho những node đang offline."
+            explanation: "Sai vì clustering order thuộc định nghĩa bảng và đồng nhất trên toàn keyspace."
+        correctAnswerId: C
+      - index: 2
+        question: "Với RF bằng 3, `QUORUM` đòi tối thiểu bao nhiêu replica xác nhận?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ một replica của partition phản hồi thành công."
+            explanation: "Sai vì một replica phản hồi tương ứng mức consistency `ONE`, chưa đạt đa số (quorum) trên RF=3."
+          - id: B
+            answer: "Cần hai replica xác nhận request đã thành công."
+            explanation: "Đúng vì công thức tính quorum là `(RF / 2) + 1` (lấy phần nguyên): với `RF = 3`, `(3 / 2) + 1 = 2`, tức cần tối thiểu 2 trên 3 replica xác nhận."
+          - id: C
+            answer: "Cả ba replica của partition phải phản hồi thành công."
+            explanation: "Sai vì đòi hỏi cả 3/3 replica phản hồi là mức consistency `ALL`, không phải `QUORUM`."
+          - id: D
+            answer: "Mọi node trong toàn cluster phải phản hồi thành công."
+            explanation: "Sai vì thao tác trên một partition chỉ liên quan đến RF=3 replica giữ partition đó, không đòi hỏi mọi node khác trong cluster."
+        correctAnswerId: B
+      - index: 3
+        question: "Trong Cassandra nhiều DC, `LOCAL_QUORUM` yêu cầu điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đa số replica tính trên tất cả datacenter cùng lúc."
+            explanation: "Sai vì tính đa số trên tổng RF của tất cả các datacenter là hành vi của `QUORUM` toàn cục, dễ gây độ trễ mạng liên DC cao."
+          - id: B
+            answer: "Chờ đa số replica tại datacenter cục bộ phản hồi."
+            explanation: "Đúng vì `LOCAL_QUORUM` chỉ yêu cầu đạt mức quorum `(RF_local / 2) + 1` từ các replica nằm trong cùng datacenter với coordinator, tránh chờ round-trip qua WAN tới các DC từ xa."
+          - id: C
+            answer: "Đúng một replica trong từng datacenter phản hồi."
+            explanation: "Sai vì mức consistency `EACH_QUORUM` mới yêu cầu quorum tại từng datacenter; `LOCAL_QUORUM` chỉ kiểm tra trong local DC."
+          - id: D
+            answer: "Toàn bộ replica của partition trên mọi datacenter."
+            explanation: "Sai vì chờ toàn bộ replica trên mọi DC là mức `ALL`."
+        correctAnswerId: B
+      - index: 4
+        question: "Hệ quả cần cân nhắc khi đọc với consistency `ONE` là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đảm bảo phải đợi đa số replica trước khi trả dữ liệu."
+            explanation: "Sai vì đó là đặc điểm của `QUORUM` hoặc `LOCAL_QUORUM`; `ONE` chỉ cần một replica phản hồi."
+          - id: B
+            answer: "Chặn mọi writer để bản đọc luôn là snapshot mới."
+            explanation: "Sai vì đọc ở Cassandra không khóa/chặn các thao tác ghi đồng thời."
+          - id: C
+            answer: "Tự dùng lightweight transaction cho từng lệnh SELECT."
+            explanation: "Sai vì SELECT với `ONE` là đọc thông thường, không chạy giao thức Paxos (chỉ mức `SERIAL`/`LOCAL_SERIAL` mới dùng cho LWT)."
+          - id: D
+            answer: "Trả nhanh hơn nhưng có nguy cơ đọc replica còn cũ."
+            explanation: "Đúng vì chỉ chờ replica phản hồi nhanh nhất giúp độ trễ thấp và chịu lỗi tốt, nhưng nếu replica đó chưa kịp nhận bản ghi mới nhất (và đọc với `ONE` không luôn bảo đảm đọc được dữ liệu mới nhất trước khi read repair hoàn tất), kết quả trả về có thể bị cũ (stale read)."
+        correctAnswerId: D
+      - index: 5
+        question: "Lỗi `Unavailable` khi truy vấn Cassandra thường biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đủ replica nhưng tất cả phản hồi chậm hơn timeout."
+            explanation: "Sai vì khi có đủ replica sống nhưng chúng không kịp phản hồi trong thời gian quy định, lỗi phát sinh là `ReadTimeout` hoặc `WriteTimeout`, không phải `Unavailable`."
+          - id: B
+            answer: "Câu `IF NOT EXISTS` thất bại khi hàng đã tồn tại."
+            explanation: "Sai vì khi `IF NOT EXISTS` gặp hàng đã tồn tại, LWT vẫn thực thi thành công và trả cột `[applied] = false` chứ không ném lỗi `Unavailable`."
+          - id: C
+            answer: "Không đủ replica sống đáp ứng consistency yêu cầu."
+            explanation: "Đúng vì ngay trước khi gửi yêu cầu ra mạng, coordinator kiểm tra trạng thái sống (gossip) của các replica và phát hiện số node đang UP nhỏ hơn mức consistency yêu cầu (ví dụ cần `QUORUM` 2/3 nhưng chỉ còn 1 replica sống), nên từ chối ngay bằng `UnavailableException`."
+          - id: D
+            answer: "Java Driver nhận một cột thiếu trong bản ghi trả về."
+            explanation: "Sai vì nếu cột có giá trị null hoặc không tồn tại trong hàng, kết quả trả về vẫn hợp lệ ở phía ứng dụng chứ không gây `Unavailable`."
+        correctAnswerId: C
+      - index: 6
+        question: "Lỗi `ReadTimeout` trong Cassandra thường xuất hiện trong tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không có đủ replica đang sống ngay khi nhận yêu cầu."
+            explanation: "Sai vì thiếu replica sống ngay lúc tiếp nhận sẽ trả lỗi `Unavailable` ngay lập tức mà không chờ hết timeout."
+          - id: B
+            answer: "Không nhận kịp số phản hồi cần thiết cho lần đọc."
+            explanation: "Đúng vì khi có đủ replica sống nên coordinator đã gửi yêu cầu đọc đi, nhưng một hoặc nhiều replica (do quá tải, nhiều tombstone, GC pause hoặc mạng chậm) không phản hồi kịp trong khoảng `read_request_timeout` để đủ mức consistency yêu cầu."
+          - id: C
+            answer: "Truy vấn thiếu partition key nên bị lỗi cú pháp."
+            explanation: "Sai vì thiếu partition key không hợp lệ sẽ gây lỗi `InvalidQueryException` ngay lúc parse/validate truy vấn."
+          - id: D
+            answer: "Câu `IF` của một lightweight transaction là sai."
+            explanation: "Sai vì điều kiện `IF` không thỏa mãn chỉ trả về `[applied] = false`, không gây ra `ReadTimeout`."
+        correctAnswerId: B
+      - index: 7
+        question: "Cơ chế gossip của Cassandra chủ yếu phục vụ việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đồng bộ toàn bộ SSTable của mọi replica theo lịch."
+            explanation: "Sai vì đồng bộ dữ liệu lệch giữa các SSTable là nhiệm vụ của `nodetool repair` (dùng Merkle tree) và streaming, không truyền qua gossip."
+          - id: B
+            answer: "Lan truyền thông tin trạng thái node trong cluster."
+            explanation: "Đúng vì các node định kỳ trao đổi thông điệp gossip ngang hàng mỗi giây để cập nhật trạng thái sống/chết (phi accrual failure detector), phiên bản schema, tải và thông tin token/DC của mọi node trong cluster."
+          - id: C
+            answer: "Thay thế compaction để loại bỏ tombstone trên node."
+            explanation: "Sai vì việc gộp SSTable và dọn tombstone do compaction đảm nhiệm cục bộ trên từng node."
+          - id: D
+            answer: "Tự động tạo prepared statement từ query log."
+            explanation: "Sai vì prepared statement do client chủ động gửi lệnh prepare lên cluster chứ không sinh qua gossip."
+        correctAnswerId: B
+      - index: 8
+        question: "Hinted handoff trong Cassandra chủ yếu xử lý tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay thế hoàn toàn repair cho mọi replica lệch dữ liệu."
+            explanation: "Sai vì hint chỉ lưu tạm trong thời gian giới hạn (`max_hint_window`, mặc định 3 giờ) và nếu coordinator cũng gặp sự cố hay quá hạn thì hint bị bỏ, nên vẫn cần chạy repair định kỳ."
+          - id: B
+            answer: "Chặn mọi client ghi cho đến khi replica lỗi trở lại."
+            explanation: "Sai vì Cassandra ưu tiên tính sẵn sàng ghi (availability); miễn là đủ replica sống thỏa consistency thì ghi vẫn thành công và coordinator lưu hint cho replica vắng mặt."
+          - id: C
+            answer: "Giữ tạm ghi bị lỡ và chuyển lại khi replica hồi phục."
+            explanation: "Đúng vì khi một replica tạm thời không phản hồi trong lúc ghi (nhưng vẫn đủ consistency yêu cầu), coordinator lưu tạm bản ghi dưới dạng hint file trên đĩa và tự động gửi bù cho replica đó khi node quay lại."
+          - id: D
+            answer: "Khôi phục snapshot toàn bộ keyspace sau khi node lỗi."
+            explanation: "Sai vì khôi phục dữ liệu mất mát hoàn toàn trên đĩa cần dùng bản backup snapshot kết hợp repair, không phải hinted handoff."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "Đường ghi SSTable, Compaction, Repair và Vận hành"
+    questions:
+      - index: 0
+        question: "Đường ghi cơ bản của Cassandra đi qua những cấu phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ ghi trực tiếp SSTable, không cần log hay memtable."
+            explanation: "Sai vì ghi ngẫu nhiên trực tiếp xuống SSTable sẽ rất chậm; kiến trúc LSM-tree của Cassandra chuyển ghi thành ghi tuần tự vào commit log và bộ nhớ memtable."
+          - id: B
+            answer: "Chỉ ghi secondary index rồi tạo bản sao từ index."
+            explanation: "Sai vì dữ liệu chính vẫn đi theo đường ghi LSM-tree (commit log + memtable); secondary index cục bộ chỉ được cập nhật kèm theo nếu có."
+          - id: C
+            answer: "Ghi commit log và memtable, sau đó flush ra SSTable."
+            explanation: "Đúng vì khi nhận ghi, node append tuần tự vào CommitLog trên đĩa để bảo đảm durability và cập nhật vào Memtable trong RAM; khi memtable đầy (hoặc đến ngưỡng), dữ liệu được flush tuần tự ra tệp SSTable bất biến."
+          - id: D
+            answer: "Ghi toàn bộ vào cache client trước khi nhận ở node."
+            explanation: "Sai vì độ bền vững của lệnh ghi được xác nhận sau khi coordinator nhận phản hồi từ các replica theo consistency level, không nằm ở cache phía client."
+        correctAnswerId: C
+      - index: 1
+        question: "Tính chất quan trọng của SSTable trong Cassandra là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "SSTable bất biến; thay đổi được ghi thành file mới."
+            explanation: "Đúng vì SSTable (Sorted String Table) sau khi flush xuống đĩa là bất biến (immutable); mọi thao tác cập nhật hay xóa (tombstone) đều được ghi vào memtable rồi flush thành các SSTable mới, sau đó compaction mới gộp lại."
+          - id: B
+            answer: "SSTable được sửa tại chỗ mỗi khi giá trị cột thay đổi."
+            explanation: "Sai vì Cassandra không cập nhật tại chỗ (in-place update) trong SSTable để tối ưu hóa tốc độ ghi tuần tự."
+          - id: C
+            answer: "SSTable tự chuyển thành memtable khi query có WHERE."
+            explanation: "Sai vì đường dẫn đọc kết hợp kết quả từ memtable hiện tại và các SSTable liên quan (nhờ Bloom filter và partition index), không biến SSTable ngược lại thành memtable."
+          - id: D
+            answer: "SSTable được xóa ngay khi một hàng có tombstone."
+            explanation: "Sai vì tombstone cũng là một bản ghi được ghi vào SSTable mới; SSTable cũ chỉ bị xóa sau khi trải qua compaction và vượt qua `gc_grace_seconds`."
+        correctAnswerId: A
+      - index: 2
+        question: "Compaction của Cassandra có nhiệm vụ chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hợp nhất SSTable và dọn bản cũ khi điều kiện cho phép."
+            explanation: "Đúng vì compaction đọc nhiều SSTable, gộp các mảnh dữ liệu của cùng partition theo timestamp mới nhất, giảm số lượng file SSTable cần tra cứu khi đọc và loại bỏ dữ liệu bị ghi đè hoặc tombstone đã quá `gc_grace_seconds`."
+          - id: B
+            answer: "Tăng RF rồi gửi toàn bộ dữ liệu sang datacenter khác."
+            explanation: "Sai vì compaction là tiến trình nền diễn ra cục bộ trên từng node, không làm thay đổi RF hay đẩy dữ liệu sang DC khác."
+          - id: C
+            answer: "Tạo schema mới khi phát hiện cột xuất hiện trong hàng."
+            explanation: "Sai vì schema bảng trong Cassandra (CQL) được định nghĩa tường minh qua DDL chứ không tự sinh từ compaction."
+          - id: D
+            answer: "Thực thi lightweight transaction mà không cần network."
+            explanation: "Sai vì LWT sử dụng giao thức đồng thuận Paxos qua mạng giữa các replica, hoàn toàn tách biệt với compaction."
+        correctAnswerId: A
+      - index: 3
+        question: "Chiến lược TimeWindowCompactionStrategy thường hợp với dạng dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bảng cập nhật dữ liệu lịch sử tùy ý ở mọi thời điểm."
+            explanation: "Sai vì cập nhật hoặc xóa rải rác vào các cửa sổ thời gian cũ khiến dữ liệu bị phân mảnh qua nhiều cửa sổ và làm TWCS mất hiệu quả."
+          - id: B
+            answer: "Bảng luôn thay đổi nhiều cột cùng khóa giữa các cửa sổ."
+            explanation: "Sai vì khi dữ liệu bị sửa đổi thường xuyên ở các khoảng thời gian khác nhau, SizeTiered (STCS) hoặc Leveled (LCS) phù hợp hơn TWCS."
+          - id: C
+            answer: "Chuỗi thời gian ghi tuần tự, có vòng đời dữ liệu tương tự."
+            explanation: "Đúng vì TimeWindowCompactionStrategy (TWCS) gom các SSTable theo từng cửa sổ thời gian (time window) và chỉ compact trong cùng cửa sổ; rất tối ưu cho dữ liệu time-series chỉ ghi thêm (append-only) kết hợp TTL đồng nhất để có thể xóa trọn SSTable cũ khi hết hạn."
+          - id: D
+            answer: "Bảng dùng transaction nhiều partition thay cho time series."
+            explanation: "Sai vì TWCS được thiết kế chuyên biệt cho bài toán time-series và TTL, không phải cho mẫu giao dịch cập nhật nhiều partition."
+        correctAnswerId: C
+      - index: 4
+        question: "Vì sao nhiều tombstone có thể gây sự cố truy vấn Cassandra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tombstone tự được loại bỏ ngay tại lúc DELETE commit."
+            explanation: "Sai vì Cassandra đánh dấu xóa bằng cách ghi tombstone chứ không xóa ngay tại chỗ trong SSTable, nên dấu xóa vẫn tồn tại cho đến khi compaction hợp lệ sau `gc_grace_seconds`."
+          - id: B
+            answer: "Đọc phải xử lý nhiều dấu xóa, tăng độ trễ và timeout."
+            explanation: "Đúng vì khi quét một partition chứa hàng chục nghìn tombstone (do DELETE nhiều hoặc TTL hết hạn), node phải đọc qua toàn bộ tombstone để lọc bỏ trước khi tìm thấy dòng sống, gây tốn CPU/RAM, cảnh báo `tombstone_warn_threshold` hoặc lỗi `ReadFailure`/`ReadTimeout`."
+          - id: C
+            answer: "Tombstone không phát sinh khi TTL của ô đã hết hạn."
+            explanation: "Sai vì dữ liệu hết hạn TTL trong Cassandra cũng tạo ra tombstone giống như lệnh DELETE để đảm bảo đồng bộ xóa giữa các replica."
+          - id: D
+            answer: "Tombstone tự tạo index nên luôn làm SELECT nhanh hơn."
+            explanation: "Sai vì tombstone làm tăng số lượng ô phải quét qua trong quá trình đọc, khiến SELECT chậm đi đáng kể chứ không nhanh hơn."
+        correctAnswerId: B
+      - index: 5
+        question: "`gc_grace_seconds` cần được phối hợp với repair vì lý do nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ tombstone đủ lâu để tránh dữ liệu bị hồi sinh."
+            explanation: "Đúng vì nếu một replica từng bị down bỏ lỡ bản ghi xóa (tombstone) mà các node khác đã dọn mất tombstone trước khi chạy repair, lần repair hoặc đọc sau đó sẽ coi bản ghi cũ trên node kia là dữ liệu hợp lệ và làm dữ liệu đã xóa sống lại (zombie data); do đó cần chạy repair thành công trong chu kỳ ngắn hơn `gc_grace_seconds`."
+          - id: B
+            answer: "Cho phép giảm về 0 mà không cần đồng bộ các replica."
+            explanation: "Sai vì đặt `gc_grace_seconds = 0` trên bảng có RF > 1 rất nguy hiểm (dễ gây hồi sinh dữ liệu nếu bất kỳ replica nào lỡ bản ghi xóa)."
+          - id: C
+            answer: "Tự chuyển mọi tombstone thành giá trị NULL ngay tức thì."
+            explanation: "Sai vì `gc_grace_seconds` là thời gian tối thiểu Cassandra giữ tombstone trước khi compaction được phép xóa hẳn, không biến tombstone thành giá trị ngay lập tức."
+          - id: D
+            answer: "Buộc compaction xóa mọi dấu xóa dù node chưa đồng bộ."
+            explanation: "Sai vì ý nghĩa của `gc_grace_seconds` là trì hoãn việc xóa hẳn tombstone để các node có đủ thời gian chạy repair đồng bộ trước khi mất dấu xóa."
+        correctAnswerId: A
+      - index: 6
+        question: "`nodetool repair` thường được dùng để thực hiện nhiệm vụ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo index trên tất cả cột thiếu partition key."
+            explanation: "Sai vì `nodetool repair` là công cụ đồng bộ dữ liệu chống entropy (anti-entropy), không tạo secondary index."
+          - id: B
+            answer: "So sánh và sửa dữ liệu chênh lệch giữa replica."
+            explanation: "Đúng vì `nodetool repair` dùng cây băm Merkle tree giữa các replica giữ cùng dải token để phát hiện sự khác biệt (do node down quá hạn hint hoặc lỗi ghi một phần) và stream bù dữ liệu để đồng nhất các bản sao."
+          - id: C
+            answer: "Tự tăng RF và phân lại token mà không sửa cấu hình."
+            explanation: "Sai vì `nodetool repair` không tự thay đổi cấu hình Replication Factor của keyspace."
+          - id: D
+            answer: "Xóa mọi tombstone ngay cả khi node còn offline."
+            explanation: "Sai vì repair chỉ giúp các replica đồng bộ đầy đủ (bao gồm cả tombstone) khi node online, không xóa bỏ tombstone đang còn trong `gc_grace_seconds`."
+        correctAnswerId: B
+      - index: 7
+        question: "`nodetool status` giúp kỹ sư vận hành kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chi tiết truy vấn CQL hiện được Java Driver bind."
+            explanation: "Sai vì `nodetool status` hiển thị sức khỏe và phân bố vòng token của các node trong cluster, không theo dõi các câu CQL từ ứng dụng."
+          - id: B
+            answer: "Tốc độ mạng của từng thread trong ứng dụng Java."
+            explanation: "Sai vì lệnh này chạy ở phía cụm Cassandra, không đo lưu lượng mạng từng thread trong JVM ứng dụng."
+          - id: C
+            answer: "Nội dung backup snapshot của mỗi SSTable đã lưu."
+            explanation: "Sai vì kiểm tra danh sách snapshot dùng lệnh `nodetool listsnapshots`, còn `nodetool status` xem trạng thái các node."
+          - id: D
+            answer: "Xem node đang Up/Down và giai đoạn hoạt động."
+            explanation: "Đúng vì `nodetool status` liệt kê từng node theo datacenter cùng trạng thái kết nối (U=Up, D=Down), trạng thái vòng đời (N=Normal, L=Leaving, J=Joining, M=Moving), tải dung lượng, phần trăm sở hữu token và rack."
+        correctAnswerId: D
+      - index: 8
+        question: "`nodetool compactionstats` phù hợp để quan sát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quyền `GRANT` của từng tài khoản trên các keyspace."
+            explanation: "Sai vì `nodetool compactionstats` chỉ báo cáo tình trạng tiến trình compaction cục bộ trên node, không kiểm tra quyền CQL."
+          - id: B
+            answer: "Compaction đang chạy cùng số tác vụ còn chờ xử lý."
+            explanation: "Đúng vì `nodetool compactionstats` hiển thị tổng số tác vụ compaction đang tồn đọng (pending tasks) và chi tiết tiến độ (bytes hoàn thành/tổng bytes, phần trăm) của các tác vụ compaction/validation đang chạy trên node."
+          - id: C
+            answer: "Các hàng đang bị khóa bởi transaction SQL dài."
+            explanation: "Sai vì Cassandra không sử dụng row locks kiểu SQL transaction dài và `compactionstats` không hiển thị khóa hàng."
+          - id: D
+            answer: "Danh sách prepared statement trong mỗi Java session."
+            explanation: "Sai vì lệnh này thuộc tầng lưu trữ SSTable của node, không liệt kê prepared statement của client session."
+        correctAnswerId: B
+      - index: 9
+        question: "Snapshot của Cassandra chủ yếu hữu ích trong việc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chụp SSTable để dùng trong backup và restore."
+            explanation: "Đúng vì `nodetool snapshot` flush memtable và tạo hard link (rất nhanh, không tốn thêm dung lượng trùng cho dữ liệu chưa đổi) tới các tệp SSTable hiện hành tại một thời điểm để sao lưu ra ngoài hoặc phục hồi lại dữ liệu."
+          - id: B
+            answer: "Tự tạo replica online để thay thế quá trình repair."
+            explanation: "Sai vì snapshot là bản chụp tĩnh cục bộ trên đĩa phục vụ backup/restore, không thay thế việc đồng bộ trực tuyến giữa các replica qua repair."
+          - id: C
+            answer: "Giữ một transaction phân tán khóa mọi ghi client."
+            explanation: "Sai vì thao tác chụp snapshot không khóa luồng ghi client trên toàn cluster."
+          - id: D
+            answer: "Xóa hết tombstone bằng compaction trên toàn cluster."
+            explanation: "Sai vì snapshot chỉ giữ lại ảnh SSTable tại thời điểm chụp chứ không thực hiện compaction hay xóa tombstone."
+        correctAnswerId: A
+      - index: 10
+        question: "Khi latency p99 tăng cùng số timeout, nhóm tín hiệu nào nên đối chiếu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ thông lượng trung bình mà bỏ qua các lỗi đã đếm."
+            explanation: "Sai vì thông lượng trung bình có thể che lấp các đợt nghẽn đuôi (tail latency) và số lượng lỗi timeout đang tăng."
+          - id: B
+            answer: "Chỉ số bảng và số keyspace, không xem tốc độ truy vấn."
+            explanation: "Sai vì số lượng bảng hoặc keyspace tĩnh không giải thích được nguyên nhân gây chậm đột biến hay timeout dưới tải."
+          - id: C
+            answer: "Chỉ phiên bản Java mà không đo áp lực phía server."
+            explanation: "Sai vì phần lớn độ trễ p99 và timeout đến từ áp lực I/O, compaction, tombstone hoặc GC trên các node Cassandra chứ không chỉ do phiên bản Java."
+          - id: D
+            answer: "Xem p99, timeout, compaction backlog và tải node."
+            explanation: "Đúng vì đối chiếu đồng thời độ trễ p99, bộ đếm Read/WriteTimeout, hàng đợi compaction (pending compaction), thống kê tombstone đọc và tài nguyên node (CPU, disk I/O, GC pause) giúp khoanh vùng chính xác gốc rễ nghẽn."
+        correctAnswerId: D
+  - groupID: 5
+    groupName: "Tích hợp Cassandra với Java Driver"
+    questions:
+      - index: 0
+        question: "Trong Java Driver Cassandra, `CqlSession` nên được quản lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo mới sau mỗi row để tránh dùng lại cùng connection."
+            explanation: "Sai vì khởi tạo `CqlSession` rất tốn kém (khám phá topology cluster, mở pool kết nối tới các node, tải metadata schema), tạo mới liên tục sẽ làm sụp đổ hiệu năng."
+          - id: B
+            answer: "Tái sử dụng theo vòng đời ứng dụng rồi đóng khi dừng."
+            explanation: "Đúng vì `CqlSession` được thiết kế thread-safe, tự quản lý connection pool, heartbeat và metadata vòng token; nên khởi tạo một (hoặc ít) instance dùng chung suốt vòng đời ứng dụng và gọi `close()` khi shutdown."
+          - id: C
+            answer: "Chỉ mở sau khi câu CQL đã chạy hoàn thành ở server."
+            explanation: "Sai vì ứng dụng phải có `CqlSession` mở sẵn để gửi câu lệnh CQL lên cluster."
+          - id: D
+            answer: "Dùng chung một `Row` để thay cho mọi `CqlSession`."
+            explanation: "Sai vì `Row` chỉ đại diện cho một dòng dữ liệu trong `ResultSet` trả về từ truy vấn, không thể thay thế `CqlSession` để giao tiếp với cluster."
+        correctAnswerId: B
+      - index: 1
+        question: "Lợi ích của prepared statement và bind trong Cassandra Java Driver là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay đổi tự động partition key của mọi bảng đã tạo."
+            explanation: "Sai vì prepared statement chỉ tối ưu thực thi truy vấn và truyền tham số an toàn, không thay đổi định nghĩa khóa bảng."
+          - id: B
+            answer: "Tái sử dụng CQL và truyền giá trị dưới dạng tham số."
+            explanation: "Đúng vì `CqlSession.prepare()` gửi mẫu câu CQL một lần để cluster phân tích/lưu cache kế hoạch thực thi, sau đó các lần gọi chỉ cần bind tham số để gửi dữ liệu nhị phân gọn nhẹ, chống CQL injection và hỗ trợ định tuyến token-aware hiệu quả hơn."
+          - id: C
+            answer: "Bỏ qua kiểm tra consistency khi bind giá trị truy vấn."
+            explanation: "Sai vì mỗi `BoundStatement` vẫn thực thi theo consistency level cấu hình (hoặc mặc định của profile), không bỏ qua kiểm tra consistency."
+          - id: D
+            answer: "Tự sửa RF của keyspace sau lần prepare đầu tiên."
+            explanation: "Sai vì prepare chỉ biên dịch câu lệnh truy vấn, không liên quan tới việc thay đổi cấu hình keyspace."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi gọi `executeAsync()` qua Java Driver, ứng dụng nhận được khả năng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Buộc toàn bộ replica thực thi truy vấn trên một thread."
+            explanation: "Sai vì mô hình bất đồng bộ của `executeAsync()` giải phóng luồng gọi phía client, không ép buộc cách điều phối luồng nội bộ trên tất cả replica."
+          - id: B
+            answer: "Tự chuyển mọi SELECT thành lightweight transaction."
+            explanation: "Sai vì `executeAsync()` chỉ thay đổi cách nhận kết quả bất đồng bộ ở client, không biến câu SELECT thành LWT."
+          - id: C
+            answer: "Buộc kết quả toàn cluster được tải vào RAM trước khi trả."
+            explanation: "Sai vì `executeAsync()` trả về `CompletionStage<AsyncResultSet>` từng trang một (paging bất đồng bộ qua `fetchNextPage()`), tránh nạp toàn bộ tập kết quả lớn vào RAM."
+          - id: D
+            answer: "Nhận kết quả qua API bất đồng bộ, không chặn thread gọi."
+            explanation: "Đúng vì `executeAsync()` trả về `CompletionStage<AsyncResultSet>` ngay lập tức mà không block luồng hiện tại, giúp ứng dụng xử lý song song nhiều I/O hoặc kết hợp với mô hình reactive/non-blocking."
+        correctAnswerId: D
+      - index: 3
+        question: "Khi đọc nhiều hàng bằng Java Driver, phân trang kết quả giúp điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự phân tán partition nóng sang những token mới."
+            explanation: "Sai vì paging chỉ chia nhỏ lượng dữ liệu đọc trả về theo từng đợt, không thay đổi phân bố token của dữ liệu đã lưu."
+          - id: B
+            answer: "Tạo index trên mọi cột của bảng trước khi SELECT."
+            explanation: "Sai vì phân trang dựa trên paging state và cursor đọc tuần tự, không tạo thêm index."
+          - id: C
+            answer: "Làm tất cả SELECT có consistency SERIAL tự động."
+            explanation: "Sai vì kích thước trang (page size) không thay đổi mức consistency level của câu truy vấn."
+          - id: D
+            answer: "Chia kết quả thành trang để giảm tải bộ nhớ."
+            explanation: "Đúng vì phân trang tự động (hoặc truyền paging state) giới hạn số hàng mỗi lần truyền qua mạng và nạp vào heap (mặc định thường khoảng 5000 dòng/trang), giúp tránh tràn bộ nhớ (OOM) và giảm áp lực cho cả coordinator lẫn ứng dụng Java."
+        correctAnswerId: D

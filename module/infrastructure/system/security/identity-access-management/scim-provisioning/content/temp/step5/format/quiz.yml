@@ -1,0 +1,670 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc SCIM 2.0, vai trò và discovery endpoints"
+    questions:
+      - index: 0
+        question: "SCIM 2.0 chủ yếu giải quyết nhu cầu nào trong quản lý danh tính?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác thực tương tác người dùng khi đăng nhập vào ứng dụng."
+            explanation: "Sai vì xác thực tương tác khi đăng nhập thuộc phạm vi các giao thức như OIDC hoặc SAML, không phải mục tiêu chính của SCIM."
+          - id: "B"
+            answer: "Mã hóa dữ liệu danh tính giữa các hệ thống qua mạng."
+            explanation: "Sai vì SCIM không phải giao thức mã hóa truyền tải hay mã hóa dữ liệu; bảo mật đường truyền dựa vào lớp như TLS."
+          - id: "C"
+            answer: "Đồng bộ bản ghi DNS và địa chỉ máy chủ trong tổ chức."
+            explanation: "Sai vì SCIM quản lý tài nguyên danh tính (User, Group), không quản lý bản ghi DNS hay định tuyến mạng."
+          - id: "D"
+            answer: "Provision, cập nhật và thu hồi User/Group ở ứng dụng đích."
+            explanation: "Đúng vì SCIM 2.0 (RFC 7643/7644) chuẩn hóa việc tự động cấp phát, cập nhật thuộc tính và thu hồi User/Group giữa hệ thống nguồn và ứng dụng đích."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Trong mô hình SCIM phổ biến, Identity Provider và ứng dụng đích thường đảm nhiệm vai trò nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "IdP là SCIM client; ứng dụng đích là SCIM Service Provider."
+            explanation: "Đúng vì trong luồng outbound provisioning chuẩn, IdP đóng vai trò SCIM client gửi request, còn ứng dụng đích là SCIM Service Provider cung cấp API tài nguyên."
+          - id: "B"
+            answer: "IdP là Service Provider; ứng dụng đích chỉ gửi webhook về IdP."
+            explanation: "Sai vì vai trò bị đảo ngược; ứng dụng đích lưu và phục vụ User/Group API nên là Service Provider, không phải chỉ gửi webhook."
+          - id: "C"
+            answer: "Cả hai đều là client và không bên nào cung cấp resource endpoint."
+            explanation: "Sai vì mô hình SCIM theo kiến trúc client–server rõ ràng, trong đó Service Provider phải mở các endpoint như `/Users` và `/Groups`."
+          - id: "D"
+            answer: "IdP chỉ xác thực TLS; ứng dụng đích tự đọc cơ sở dữ liệu HR."
+            explanation: "Sai vì IdP thực hiện gọi SCIM API qua HTTPS để đồng bộ danh tính, không bắt buộc ứng dụng đích kết nối trực tiếp vào cơ sở dữ liệu HR."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khác biệt nào mô tả đúng SCIM Core Schema và SCIM Protocol?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Core Schema mô tả resource và attribute; Protocol quy định API và thao tác."
+            explanation: "Đúng vì Core Schema (RFC 7643) chuẩn hóa cấu trúc resource và metadata của attribute, còn Protocol (RFC 7644) quy định HTTP endpoint, phương thức, filter và mã lỗi."
+          - id: "B"
+            answer: "Core Schema định nghĩa HTTP status; Protocol định nghĩa thuộc tính User."
+            explanation: "Sai vì mô tả bị tráo đổi giữa hai đặc tả; HTTP status thuộc Protocol còn thuộc tính User nằm trong Core Schema."
+          - id: "C"
+            answer: "Core Schema chỉ dùng cho Group; Protocol chỉ dùng cho User."
+            explanation: "Sai vì cả Core Schema và Protocol đều áp dụng thống nhất cho User, Group lẫn các resource mở rộng khác."
+          - id: "D"
+            answer: "Core Schema quản lý token; Protocol quy định thuật toán mã hóa."
+            explanation: "Sai vì SCIM không quy định việc cấp phát token hay thuật toán mã hóa; các cơ chế này dựa trên chuẩn như OAuth 2.0 và TLS."
+        correctAnswerId: "A"
+      - index: 3
+        question: "ServiceProviderConfig endpoint giúp SCIM client khám phá điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Danh sách User hiện có và mật khẩu của từng tài khoản."
+            explanation: "Sai vì `/ServiceProviderConfig` chỉ trả về siêu dữ liệu cấu hình dịch vụ, không liệt kê User hay mật khẩu."
+          - id: "B"
+            answer: "Khả năng PATCH, Bulk, Filter, Sort và giới hạn liên quan."
+            explanation: "Đúng vì endpoint `/ServiceProviderConfig` công bố các tính năng hỗ trợ (như `patch`, `bulk`, `filter`, `sort`, `etag`) cùng giới hạn như `maxResults` hay `maxOperations`."
+          - id: "C"
+            answer: "Toàn bộ policy authorization được ứng dụng đích áp dụng."
+            explanation: "Sai vì endpoint này mô tả năng lực giao thức SCIM của Service Provider, không xuất toàn bộ chính sách phân quyền nội bộ."
+          - id: "D"
+            answer: "Lịch sử mọi thay đổi thuộc tính từ khi tenant được tạo."
+            explanation: "Sai vì `/ServiceProviderConfig` không phải nhật ký kiểm toán hay lịch sử thay đổi thuộc tính của tenant."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Hai endpoint /Schemas và /ResourceTypes phục vụ mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lấy danh sách phiên đăng nhập và token còn hiệu lực."
+            explanation: "Sai vì SCIM không quản lý phiên đăng nhập hay danh sách token hoạt động tại các endpoint discovery này."
+          - id: "B"
+            answer: "Cấp mới credential và xoay vòng secret cho SCIM client."
+            explanation: "Sai vì `/Schemas` và `/ResourceTypes` chỉ đọc để khám phá mô hình dữ liệu, không dùng để cấp hay xoay vòng credential."
+          - id: "C"
+            answer: "Khám phá schema và loại resource được hỗ trợ."
+            explanation: "Đúng vì `/ResourceTypes` liệt kê các loại tài nguyên và schema gắn kèm, còn `/Schemas` mô tả chi tiết từng attribute (kiểu dữ liệu, `mutability`, `uniqueness`, `returned`)."
+          - id: "D"
+            answer: "Liệt kê mọi thao tác Bulk đã hoàn tất trong tenant."
+            explanation: "Sai vì lịch sử hay trạng thái các thao tác Bulk không được lưu hay truy vấn qua `/Schemas` hoặc `/ResourceTypes`."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Schema User, Group và ánh xạ định danh"
+    questions:
+      - index: 0
+        question: "Trong SCIM User resource, id và externalId khác nhau thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cả hai đều do Service Provider tạo và không được client thay đổi."
+            explanation: "Sai vì chỉ `id` do Service Provider sinh và quản lý (`readOnly`), còn `externalId` do client cung cấp để ánh xạ định danh nguồn."
+          - id: "B"
+            answer: "id là email đăng nhập; externalId là mật khẩu đồng bộ từ HR."
+            explanation: "Sai vì `id` là định danh nội bộ bất biến tại Service Provider và `externalId` là khóa tham chiếu từ hệ thống nguồn, tuyệt đối không phải mật khẩu."
+          - id: "C"
+            answer: "externalId là khóa chính của database; id chỉ dùng để hiển thị."
+            explanation: "Sai vì ngược vai trò; `id` mới là định danh chính của resource tại Service Provider dùng trong URL `/Users/{id}`."
+          - id: "D"
+            answer: "Service Provider cấp id; client đặt externalId để đối chiếu."
+            explanation: "Đúng vì Service Provider cấp `id` duy nhất cho resource ở phía mình, còn client gửi `externalId` (như mã nhân sự từ HR/IdP) để đối chiếu liên hệ thống."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Một attribute được khai báo immutable trong schema có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Client có thể thay đổi giá trị ở mọi lần PATCH."
+            explanation: "Sai vì thuộc tính `immutable` không cho phép client ghi đè ở các lần cập nhật sau khi đã được thiết lập."
+          - id: "B"
+            answer: "Attribute luôn bị loại khỏi response của Service Provider."
+            explanation: "Sai vì `immutable` mô tả tính chất ghi (`mutability`), khác với `returned: never` vốn quy định việc ẩn giá trị khỏi response."
+          - id: "C"
+            answer: "Có thể đặt lúc tạo; sau đó không được cập nhật."
+            explanation: "Đúng vì theo RFC 7643, thuộc tính có `mutability: immutable` có thể được gán khi tạo resource (hoặc khởi tạo lần đầu nếu đang trống) nhưng không thể sửa đổi về sau."
+          - id: "D"
+            answer: "Attribute chỉ có thể được cập nhật bởi người dùng cuối."
+            explanation: "Sai vì ràng buộc `immutable` áp dụng thống nhất tại Service Provider bất kể tác nhân gửi yêu cầu cập nhật."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Group resource trong SCIM biểu diễn membership như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng chuỗi tên nhóm phân tách bằng dấu phẩy trong displayName."
+            explanation: "Sai vì `displayName` chỉ lưu tên hiển thị của Group, không dùng để mã hóa danh sách thành viên."
+          - id: "B"
+            answer: "Dùng một role duy nhất được nhúng trong thuộc tính userName."
+            explanation: "Sai vì `userName` là định danh của từng User, không dùng để nhúng thông tin nhóm hay vai trò."
+          - id: "C"
+            answer: "members là thuộc tính đa trị tham chiếu tới resource thành viên."
+            explanation: "Đúng vì Group dùng thuộc tính đa trị `members`, mỗi phần tử chứa tham chiếu tới thành viên như `value` (`id` của User/Group), `$ref` và `type`."
+          - id: "D"
+            answer: "Dùng danh sách email không cần định danh resource đích."
+            explanation: "Sai vì SCIM tham chiếu thành viên bằng `id` (và `$ref`) của resource trong Service Provider chứ không chỉ dựa vào danh sách email."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Quy tắc nào phù hợp với thuộc tính userName trong SCIM User?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "userName duy nhất tại Service Provider; caseExact quy định so khớp."
+            explanation: "Đúng vì `userName` phải là định danh duy nhất cho mỗi User trong phạm vi Service Provider/tenant, và cách so khớp phân biệt hoa thường phụ thuộc thuộc tính `caseExact` trong schema."
+          - id: "B"
+            answer: "userName bắt buộc là email và phải duy nhất trên toàn bộ Internet."
+            explanation: "Sai vì `userName` không bắt buộc có định dạng email và chỉ cần duy nhất trong phạm vi Service Provider tương ứng."
+          - id: "C"
+            answer: "userName do client tự chọn nhưng Service Provider không được kiểm tra trùng."
+            explanation: "Sai vì Service Provider phải kiểm tra tính duy nhất của `userName` và trả lỗi xung đột (HTTP 409) nếu trùng lặp."
+          - id: "D"
+            answer: "userName có thể trùng nếu hai User thuộc các Group khác nhau."
+            explanation: "Sai vì tính duy nhất của `userName` áp dụng trên toàn tập User của Service Provider/tenant, không tách riêng theo Group."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "User/Group API, PATCH và vô hiệu hóa tài khoản"
+    questions:
+      - index: 0
+        question: "Khi POST tạo User thành công, phản hồi SCIM thường cần cung cấp điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "HTTP 201, resource mới và Location phù hợp."
+            explanation: "Đúng vì theo RFC 7644, tạo resource thành công qua `POST /Users` trả về HTTP 201 Created, kèm representation của User (có `id` do server cấp) và header `Location`."
+          - id: "B"
+            answer: "Chỉ trả HTTP 200 và không gửi định danh resource vừa tạo."
+            explanation: "Sai vì `POST` tạo mới dùng mã 201 chứ không chỉ 200, và client cần `id` cùng `Location` để thực hiện GET/PATCH/DELETE về sau."
+          - id: "C"
+            answer: "Trả HTTP 204 và yêu cầu client tự sinh giá trị id."
+            explanation: "Sai vì 204 No Content không trả body, đồng thời `id` là thuộc tính `readOnly` do Service Provider sinh ra chứ không phải client."
+          - id: "D"
+            answer: "Trả HTTP 202 dù resource chưa được tạo hoặc lưu lại."
+            explanation: "Sai vì SCIM `POST /Users` chuẩn trả 201 sau khi tạo resource thành công thay vì 202 Accepted khi chưa lưu."
+        correctAnswerId: "A"
+      - index: 1
+        question: "PUT User khác PATCH User ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "PUT chỉ sửa attribute có trong body; PATCH thay toàn bộ resource."
+            explanation: "Sai vì mô tả bị đảo ngược hoàn toàn giữa `PUT` và `PATCH`."
+          - id: "B"
+            answer: "PUT chỉ dùng để thêm Group membership; PATCH chỉ dùng để xóa User."
+            explanation: "Sai vì cả `PUT` và `PATCH` đều hỗ trợ cập nhật trên cả `/Users/{id}` và `/Groups/{id}`, không phân chia theo loại resource."
+          - id: "C"
+            answer: "PUT thay resource; PATCH áp dụng operation chọn lọc."
+            explanation: "Đúng vì `PUT` thay thế toàn bộ các thuộc tính khả ghi của resource theo payload gửi lên (thuộc tính vắng mặt có thể bị xóa/đặt lại), còn `PATCH` chỉ áp dụng danh sách `Operations` chọn lọc."
+          - id: "D"
+            answer: "PUT không thể cập nhật User đã tồn tại; PATCH luôn tạo resource mới."
+            explanation: "Sai vì `PUT /Users/{id}` dùng để thay thế resource đã tồn tại, còn `POST /Users` mới dùng để tạo mới."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Cấu trúc SCIM PATCH request thường mô tả thay đổi bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng Operations gồm op, path và value khi cần."
+            explanation: "Đúng vì RFC 7644 quy định payload PATCH chứa mảng `Operations`, mỗi phần tử gồm `op` (`add`, `remove`, `replace`), `path` tùy chọn và `value` khi cần."
+          - id: "B"
+            answer: "Gửi nguyên resource mới cùng một cờ overwrite."
+            explanation: "Sai vì gửi toàn bộ resource mới là ngữ nghĩa của `PUT`, còn SCIM PATCH không dùng cờ `overwrite`."
+          - id: "C"
+            answer: "Dùng JSON Merge Patch với mọi quy tắc của HTTP PATCH."
+            explanation: "Sai vì SCIM định nghĩa định dạng `PatchOp` riêng theo RFC 7644 chứ không dùng chuẩn JSON Merge Patch (RFC 7396)."
+          - id: "D"
+            answer: "Dùng trường SQL update và danh sách cột cần ghi."
+            explanation: "Sai vì SCIM là giao thức REST/JSON độc lập tầng lưu trữ, không truyền tên cột hay câu lệnh SQL trong request."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Nếu một operation trong SCIM PATCH thất bại, Service Provider nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "PATCH atomic; không lưu thay đổi dở dang."
+            explanation: "Đúng vì theo RFC 7644, mỗi request PATCH phải mang tính atomic: nếu bất kỳ operation nào lỗi, toàn bộ thay đổi của request đó không được áp dụng."
+          - id: "B"
+            answer: "Áp dụng các operation trước đó rồi bỏ qua operation lỗi."
+            explanation: "Sai vì áp dụng dở dang sẽ gây lệch trạng thái dữ liệu giữa IdP và ứng dụng đích, vi phạm tính atomic của PATCH."
+          - id: "C"
+            answer: "Bỏ qua lỗi và trả thành công nếu operation cuối cùng hợp lệ."
+            explanation: "Sai vì Service Provider phải trả mã lỗi thích hợp và hủy toàn bộ PATCH request thay vì báo thành công giả."
+          - id: "D"
+            answer: "Chuyển PATCH thành PUT để xử lý phần còn lại."
+            explanation: "Sai vì không thể tự ý biến đổi ngữ nghĩa từ `PATCH` chọn lọc sang `PUT` thay thế toàn phần."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Muốn xóa một thành viên cụ thể khỏi Group mà giữ các thành viên khác, client nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "DELETE toàn bộ Group rồi tạo lại với danh sách còn lại."
+            explanation: "Sai vì xóa và tạo lại Group sẽ làm thay đổi `id`, mất metadata và gây gián đoạn quyền truy cập của toàn bộ thành viên còn lại."
+          - id: "B"
+            answer: "PATCH User với path displayName của Group."
+            explanation: "Sai vì membership được quản lý qua thuộc tính `members` trên `/Groups/{id}`, không xóa bằng cách chỉnh `displayName` trên User."
+          - id: "C"
+            answer: "PUT Group với members rỗng rồi thêm từng thành viên."
+            explanation: "Sai vì gửi `PUT` với `members` rỗng sẽ tạm thời tước quyền mọi thành viên và gây nhiều request dư thừa."
+          - id: "D"
+            answer: "PATCH Group remove theo path lọc member cần xóa."
+            explanation: "Đúng vì client gửi `PATCH /Groups/{id}` với `op: remove` và `path` lọc đúng thành viên (ví dụ `members[value eq '<userId>']`) để chỉ gỡ đúng đối tượng đó."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Ý nghĩa nào phân biệt active=false và DELETE trên User resource?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cả hai đều chỉ thay đổi mật khẩu và giữ nguyên resource."
+            explanation: "Sai vì cả hai đều kiểm soát trạng thái tồn tại hoặc hiệu lực truy cập của tài khoản, không chỉ đổi mật khẩu."
+          - id: "B"
+            answer: "active=false vô hiệu hóa; DELETE xóa resource."
+            explanation: "Đúng vì `active=false` vô hiệu hóa tài khoản (ngừng đăng nhập nhưng giữ lại bản ghi, định danh và dấu vết liên kết), còn `DELETE` gỡ bỏ hẳn resource khỏi Service Provider."
+          - id: "C"
+            answer: "DELETE chỉ ẩn User khỏi filter; active=false xóa vĩnh viễn bản ghi."
+            explanation: "Sai vì mô tả bị ngược; `DELETE` mới xóa tài nguyên còn `active=false` chỉ đặt trạng thái không hoạt động."
+          - id: "D"
+            answer: "active=false chỉ hợp lệ với Group, không áp dụng cho User."
+            explanation: "Sai vì `active` là thuộc tính boolean chuẩn của User schema trong RFC 7643, không dùng cho Group."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Filter, phân trang, projection và Bulk API"
+    questions:
+      - index: 0
+        question: "SCIM filter thường hỗ trợ dạng biểu thức nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có toán tử như eq, ne, co, sw, pr cùng biểu thức logic."
+            explanation: "Đúng vì SCIM filter (RFC 7644) hỗ trợ các toán tử so sánh như `eq`, `ne`, `co`, `sw`, `ew`, `pr`, `gt`, `ge`, `lt`, `le` kết hợp với toán tử logic `and`, `or`, `not` và nhóm ngoặc."
+          - id: "B"
+            answer: "Dùng cú pháp SQL đầy đủ gồm JOIN, SELECT và subquery."
+            explanation: "Sai vì SCIM không dùng cú pháp SQL hay cho phép `JOIN`, `SELECT`, subquery để tránh lộ cấu trúc lưu trữ và rủi ro truy vấn."
+          - id: "C"
+            answer: "Chỉ hỗ trợ so khớp chuỗi chính xác bằng dấu bằng."
+            explanation: "Sai vì SCIM filter hỗ trợ nhiều toán tử chuỗi, tồn tại (`pr`), so sánh thứ tự và biểu thức logic chứ không chỉ so khớp bằng."
+          - id: "D"
+            answer: "Chỉ nhận biểu thức regular expression do client tự định nghĩa."
+            explanation: "Sai vì đặc tả SCIM không quy định biểu thức chính quy (regex) tùy ý do client truyền vào filter."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Filter chứa dấu nháy hoặc ký tự đặc biệt cần được xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghép trực tiếp giá trị vào URL để Service Provider tự sửa cú pháp."
+            explanation: "Sai vì ghép chuỗi thô dễ làm gãy cú pháp filter (lỗi 400) hoặc gây lỗi filter injection khi dữ liệu chứa dấu ngoặc kép."
+          - id: "B"
+            answer: "Xóa mọi ký tự đặc biệt khỏi định danh trước khi gửi request."
+            explanation: "Sai vì xóa ký tự đặc biệt sẽ làm sai lệch giá trị định danh cần tìm (ví dụ email hoặc tên chứa dấu nháy đơn/kép) dẫn tới không khớp bản ghi."
+          - id: "C"
+            answer: "Escape giá trị theo filter syntax rồi URL-encode query parameter."
+            explanation: "Đúng vì cần escape ký tự đặc biệt trong chuỗi giá trị theo quy tắc JSON/SCIM filter trước, sau đó URL-encode toàn bộ tham số `filter` khi đưa vào query string."
+          - id: "D"
+            answer: "Mã hóa toàn bộ filter bằng Base64 thay cho cú pháp SCIM."
+            explanation: "Sai vì Service Provider chuẩn tuân theo RFC 7644 chỉ phân tích cú pháp filter dạng text đã URL-encode, không tự giải mã Base64."
+        correctAnswerId: "C"
+      - index: 2
+        question: "startIndex, count và totalResults có ý nghĩa nào trong pagination SCIM?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "startIndex là offset bắt đầu từ 0; count là tổng số resource trong tenant."
+            explanation: "Sai vì `startIndex` trong SCIM đánh số bắt đầu từ 1 (1-based index), và `count` là số phần tử trên một trang chứ không phải tổng số resource."
+          - id: "B"
+            answer: "startIndex là số trang; count là số trang còn lại; totalResults là page size."
+            explanation: "Sai vì `startIndex` là vị trí bản ghi đầu tiên được trả về (không phải số trang), còn `totalResults` là tổng số kết quả khớp truy vấn."
+          - id: "C"
+            answer: "startIndex từ 1; count là page size; totalResults là tổng kết quả."
+            explanation: "Đúng vì theo RFC 7644, `startIndex` là chỉ số 1-based của phần tử đầu trang, `count` là số lượng tối đa phần tử yêu cầu/trả về mỗi trang, và `totalResults` là tổng số bản ghi khớp."
+          - id: "D"
+            answer: "startIndex là id resource; count là số thuộc tính; totalResults là phiên bản schema."
+            explanation: "Sai vì cả ba trường đều là số nguyên phục vụ phân trang trong `ListResponse`, không biểu diễn `id` hay phiên bản schema."
+        correctAnswerId: "C"
+      - index: 3
+        question: "attributes và excludedAttributes được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay đổi schema của resource trước khi Service Provider lưu."
+            explanation: "Sai vì đây là query parameter dùng khi đọc/truy vấn dữ liệu, không làm thay đổi cấu trúc schema hay dữ liệu lưu trữ."
+          - id: "B"
+            answer: "Chọn thuộc tính làm khóa chính thay cho SCIM id."
+            explanation: "Sai vì SCIM luôn dùng `id` làm định danh tài nguyên duy nhất tại Service Provider; hai tham số này không thay đổi khóa chính."
+          - id: "C"
+            answer: "Chỉ định operation PATCH sẽ chạy trên từng attribute."
+            explanation: "Sai vì thao tác cập nhật PATCH dùng mảng `Operations` trong body chứ không dùng tham số projection trên URL."
+          - id: "D"
+            answer: "Chọn thuộc tính cần nhận hoặc loại khỏi response."
+            explanation: "Đúng vì `attributes` chỉ định danh sách thuộc tính cần trả về, còn `excludedAttributes` loại bỏ các thuộc tính không cần thiết khỏi response để giảm tải băng thông."
+        correctAnswerId: "D"
+      - index: 4
+        question: "bulkId trong SCIM Bulk request hỗ trợ tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã hóa định danh User để không lộ trong audit log."
+            explanation: "Sai vì `bulkId` là định danh tạm trong một payload Bulk, không phải cơ chế mã hóa để che giấu danh tính."
+          - id: "B"
+            answer: "Tham chiếu tạm tới resource được tạo trong cùng Bulk request."
+            explanation: "Đúng vì `bulkId` gắn nhãn tạm cho một resource được tạo trong Bulk request (ví dụ tạo User) để operation tiếp theo (như thêm vào Group) tham chiếu qua `bulkId:<gia-tri>` trước khi biết `id` thật."
+          - id: "C"
+            answer: "Đánh dấu toàn bộ Bulk request phải rollback nếu có lỗi."
+            explanation: "Sai vì `bulkId` dùng để tham chiếu chéo giữa các operation, không quy định chế độ rollback toàn cục."
+          - id: "D"
+            answer: "Thay thế id của mọi resource đã tồn tại trong Service Provider."
+            explanation: "Sai vì `bulkId` không ghi đè hay thay thế `id` cố định của các resource đã tồn tại trên Service Provider."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Nhận định nào đúng về tính atomic của SCIM Bulk request?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi operation luôn nằm trong một transaction và cùng commit hoặc rollback."
+            explanation: "Sai vì RFC 7644 không bắt buộc Bulk request phải nằm trong một transaction duy nhất; các operation được xử lý độc lập theo thứ tự."
+          - id: "B"
+            answer: "Bulk chỉ được phép chứa các operation đọc resource."
+            explanation: "Sai vì Bulk endpoint chủ yếu dùng cho các thao tác ghi hàng loạt (`POST`, `PUT`, `PATCH`, `DELETE`)."
+          - id: "C"
+            answer: "Bulk có thể thành công một phần; client xử lý từng operation."
+            explanation: "Đúng vì Bulk request không đảm bảo atomic toàn bộ; một số operation có thể thành công trong khi operation khác thất bại, nên client phải kiểm tra từng phần tử trong `Operations` của response."
+          - id: "D"
+            answer: "Service Provider luôn bỏ qua lỗi operation nếu request có bulkId."
+            explanation: "Sai vì mọi lỗi của từng operation đều được phản hồi riêng trong kết quả Bulk chứ không bị bỏ qua vì có `bulkId`."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Tham số failOnErrors trong Bulk request có tác dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giới hạn tổng số User mà tenant được phép tạo."
+            explanation: "Sai vì `failOnErrors` kiểm soát ngưỡng dừng xử lý của một Bulk request, không giới hạn hạn mức User của tenant."
+          - id: "B"
+            answer: "Đặt ngưỡng lỗi; vượt ngưỡng thì dừng xử lý Bulk."
+            explanation: "Đúng vì `failOnErrors` quy định số lượng lỗi cho phép trước khi Service Provider ngừng thực thi các operation còn lại trong cùng Bulk request."
+          - id: "C"
+            answer: "Yêu cầu rollback các operation đã thành công khi có lỗi đầu tiên."
+            explanation: "Sai vì khi chạm ngưỡng `failOnErrors`, Service Provider chỉ dừng chạy tiếp các operation sau đó chứ không tự động rollback các operation đã thành công trước đó."
+          - id: "D"
+            answer: "Đặt số lần client được phép retry cùng một Bulk request."
+            explanation: "Sai vì `failOnErrors` cấu hình hành vi xử lý trên server trong một lần gọi Bulk, không phải bộ đếm số lần client retry."
+        correctAnswerId: "B"
+  - groupID: 5
+    groupName: "Xử lý lỗi, xung đột và kiểm soát đồng thời"
+    questions:
+      - index: 0
+        question: "Một SCIM request bị từ chối do thuộc tính sai kiểu. Error response hữu ích nên chứa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ một trang HTML mô tả lỗi chung cho người dùng cuối."
+            explanation: "Sai vì SCIM là API giao tiếp máy–máy, trả về trang HTML chung sẽ làm client không phân tích được lỗi theo chuẩn."
+          - id: "B"
+            answer: "Nội dung resource đầy đủ cùng mọi credential đã gửi."
+            explanation: "Sai vì phản hồi lại credential hay toàn bộ dữ liệu nhạy cảm gây rủi ro lộ lọt thông tin."
+          - id: "C"
+            answer: "Stack trace nội bộ và câu lệnh truy vấn database."
+            explanation: "Sai vì trả stack trace hoặc câu lệnh DB nội bộ làm lộ chi tiết kiến trúc và tạo lỗ hổng bảo mật."
+          - id: "D"
+            answer: "SCIM Error gồm status, detail và scimType nếu có."
+            explanation: "Đúng vì theo RFC 7644, SCIM Error schema gồm `schemas`, `status` (ví dụ `400`), `scimType` (như `invalidValue` hoặc `invalidSyntax`) và `detail` mô tả rõ nguyên nhân."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Service Provider trả HTTP 409 với scimType uniqueness khi tạo User. Client nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Retry ngay cùng POST cho tới khi nhận HTTP 201."
+            explanation: "Sai vì lỗi 409 `uniqueness` là lỗi xung đột dữ liệu cố định chứ không phải lỗi mạng tạm thời; retry mù quáng vẫn thất bại."
+          - id: "B"
+            answer: "Đối chiếu userName/externalId với User hiện có."
+            explanation: "Đúng vì client cần truy vấn/đối chiếu tài khoản đã tồn tại qua `userName` hoặc `externalId` để liên kết đúng bản ghi và chuyển sang cập nhật (`PUT`/`PATCH`) nếu phù hợp."
+          - id: "C"
+            answer: "Tăng timeout vì lỗi uniqueness luôn là lỗi mạng tạm thời."
+            explanation: "Sai vì tăng timeout không giải quyết được xung đột trùng thuộc tính duy nhất trên Service Provider."
+          - id: "D"
+            answer: "Chuyển request thành DELETE để giải phóng userName."
+            explanation: "Sai vì tự ý xóa User hiện có có thể xóa nhầm tài khoản hợp lệ đang sử dụng và làm mất dữ liệu/quyền của người dùng."
+        correctAnswerId: "B"
+      - index: 2
+        question: "ETag và If-Match giúp bảo vệ cập nhật SCIM như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "If-Match so ETag; lệch phiên bản thì từ chối ghi đè."
+            explanation: "Đúng vì đây là cơ chế kiểm soát đồng thời lạc quan (optimistic concurrency): server gắn `ETag` (hoặc `meta.version`), client gửi `If-Match` khi cập nhật; nếu phiên bản đã đổi, server trả `412 Precondition Failed` để tránh ghi đè mất dữ liệu."
+          - id: "B"
+            answer: "Tự động mã hóa request body trước khi gửi tới endpoint."
+            explanation: "Sai vì `ETag` và `If-Match` là header kiểm tra phiên bản, không thực hiện mã hóa nội dung request."
+          - id: "C"
+            answer: "Đảm bảo mọi Bulk operation được commit như một transaction."
+            explanation: "Sai vì hai header này bảo vệ tính nhất quán khi cập nhật từng resource, không biến Bulk request thành transaction."
+          - id: "D"
+            answer: "Cấp một externalId mới mỗi khi client cập nhật thuộc tính."
+            explanation: "Sai vì `externalId` là mã đối chiếu ổn định do client đặt, không bị thay đổi theo mỗi lần cập nhật thuộc tính."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Vì sao phân trang bằng startIndex/count có thể bỏ sót hoặc lặp User khi dữ liệu đang thay đổi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dữ liệu đổi làm vị trí resource dịch giữa các trang."
+            explanation: "Đúng vì phân trang theo vị trí (offset) nhạy cảm với việc thêm hoặc xóa bản ghi giữa các lần gọi trang: bản ghi phía sau có thể dịch chuyển lên/xuống ranh giới trang, gây lặp hoặc sót."
+          - id: "B"
+            answer: "totalResults là số cố định và Service Provider không được cập nhật."
+            explanation: "Sai vì `totalResults` phản ánh tổng số bản ghi tại thời điểm truy vấn chứ không cố định vĩnh viễn."
+          - id: "C"
+            answer: "SCIM luôn khóa toàn bộ resource trong suốt mọi lần phân trang."
+            explanation: "Sai vì giao thức SCIM không khóa toàn bộ tập dữ liệu người dùng xuyên suốt các request phân trang rời rạc."
+          - id: "D"
+            answer: "count chỉ áp dụng cho Group, không áp dụng cho User."
+            explanation: "Sai vì `count` được dùng chung trong `ListResponse` cho cả `/Users` lẫn `/Groups`."
+        correctAnswerId: "A"
+  - groupID: 6
+    groupName: "Đồng bộ Joiner–Mover–Leaver và idempotency"
+    questions:
+      - index: 0
+        question: "Nhân viên mới có ngày bắt đầu trong tương lai. Cách provisioning nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấp quyền đầy đủ ngay khi HR tạo hồ sơ và bỏ qua ngày bắt đầu."
+            explanation: "Sai vì cấp quyền hoạt động trước ngày nhận việc vi phạm nguyên tắc tối thiểu đặc quyền và tạo rủi ro truy cập sớm."
+          - id: "B"
+            answer: "Không tạo định danh cho tới khi nhân viên tự đăng nhập lần đầu."
+            explanation: "Sai vì trì hoãn tạo tài khoản hoàn toàn dễ khiến ngày đầu đi làm nhân viên chưa có sẵn danh tính hoặc thiếu phân quyền chuẩn bị trước."
+          - id: "C"
+            answer: "Provision inactive trước; kích hoạt đúng ngày bắt đầu."
+            explanation: "Đúng vì tạo sẵn User ở trạng thái `active=false` giúp ánh xạ `id`/`externalId` và chuẩn bị tài nguyên trước, sau đó tự động kích hoạt (`active=true`) đúng ngày bắt đầu làm việc."
+          - id: "D"
+            answer: "Tạo tài khoản rồi xóa ngay, sau đó tạo lại vào ngày bắt đầu."
+            explanation: "Sai vì tạo rồi xóa và tạo lại gây lãng phí, thay đổi `id` mới và có thể gặp ràng buộc giữ lại dữ liệu hoặc trùng lặp."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi nhân viên chuyển phòng ban, connector nên cập nhật thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ thay department và luôn giữ mọi Group cũ."
+            explanation: "Sai vì giữ lại toàn bộ Group cũ sẽ gây tích lũy đặc quyền (privilege creep) từ vị trí trước đó."
+          - id: "B"
+            answer: "Tính lại Group từ nguồn chuẩn; gỡ membership do nguồn quản lý."
+            explanation: "Đúng vì cần tính lại tập Group đích theo vai trò/phòng ban mới từ nguồn chuẩn (HR/IdP), thêm Group mới và gỡ các Group cũ thuộc phạm vi quản lý của connector (tránh đụng Group quản trị cục bộ nếu ngoài phạm vi)."
+          - id: "C"
+            answer: "Xóa User rồi tạo tài khoản mới để tránh xung đột quyền."
+            explanation: "Sai vì xóa và tạo lại User khi chuyển bộ phận làm gián đoạn công việc, mất lịch sử dữ liệu và đổi `id` nội bộ."
+          - id: "D"
+            answer: "Chuyển mọi Group của nhân viên thành role quản trị tạm thời."
+            explanation: "Sai vì nâng quyền mọi Group thành quyền quản trị tạm thời gây rủi ro leo thang đặc quyền nghiêm trọng."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi nhận sự kiện Leaver, cách xử lý nào phản ánh đúng vòng đời và giới hạn SCIM?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ đổi email để người dùng không nhận được thông báo."
+            explanation: "Sai vì chỉ đổi email không ngăn được nhân sự cũ đăng nhập hay sử dụng phiên làm việc đang mở."
+          - id: "B"
+            answer: "Chọn active=false hoặc DELETE theo retention; session revoke riêng."
+            explanation: "Đúng vì tùy chính sách lưu giữ dữ liệu (retention) mà chọn vô hiệu hóa (`active=false`) hoặc xóa (`DELETE`), đồng thời lưu ý SCIM không chuẩn hóa thu hồi session nên phải tích hợp cơ chế hủy phiên/token (như OIDC/IdP/app API) riêng."
+          - id: "C"
+            answer: "Chỉ xóa Group membership và mặc định mọi session tự hết hiệu lực."
+            explanation: "Sai vì gỡ Group chỉ bỏ quyền theo nhóm chứ không khóa tài khoản User và SCIM không tự động hủy các phiên đăng nhập đang tồn tại."
+          - id: "D"
+            answer: "Giữ tài khoản active cho tới kỳ reconciliation hàng tháng."
+            explanation: "Sai vì trì hoãn khóa tài khoản đến kỳ đối soát hàng tháng tạo cửa sổ rủi ro rất lớn để nhân sự đã nghỉ tiếp tục truy cập."
+        correctAnswerId: "B"
+      - index: 3
+        question: "POST tạo User bị timeout nhưng server có thể đã lưu resource. Client nên làm gì trước khi gửi lại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gửi lại POST nhiều lần cho tới khi nhận response thành công."
+            explanation: "Sai vì `POST` không phải thao tác idempotent; gửi lại ngay dễ gây lỗi trùng lặp 409 hoặc tạo bản ghi trùng nếu server không kiểm tra trùng."
+          - id: "B"
+            answer: "Tạo externalId mới để tránh xung đột với request chưa rõ kết quả."
+            explanation: "Sai vì đổi `externalId` mới sẽ phá vỡ ánh xạ định danh với hệ thống nguồn và có thể tạo ra hai tài khoản cho cùng một người."
+          - id: "C"
+            answer: "Tra cứu User bằng externalId trước khi retry."
+            explanation: "Đúng vì client nên `GET /Users` lọc theo `externalId` (hoặc `userName`) để kiểm tra xem resource đã được tạo thành công hay chưa trước khi quyết định tạo mới hay đồng bộ tiếp bằng `PATCH`/`PUT`."
+          - id: "D"
+            answer: "Xóa toàn bộ User cùng userName để bảo đảm request có thể chạy lại."
+            explanation: "Sai vì xóa User trùng `userName` có thể xóa nhầm tài khoản hợp lệ đã có từ trước hoặc mất dữ liệu."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Nhận định nào đúng về idempotency trong SCIM?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "SCIM định nghĩa một Idempotency-Key bắt buộc cho mọi endpoint."
+            explanation: "Sai vì RFC 7644 không quy định header `Idempotency-Key` bắt buộc cho các endpoint SCIM."
+          - id: "B"
+            answer: "POST luôn idempotent nên client có thể retry mà không cần đối chiếu."
+            explanation: "Sai vì theo ngữ nghĩa HTTP và SCIM, `POST` không có tính idempotent mặc định khi tạo tài nguyên mới."
+          - id: "C"
+            answer: "PUT và PATCH luôn có cùng kết quả bất kể operation hoặc giá trị gửi."
+            explanation: "Sai vì cùng một `PATCH` (ví dụ `add` một phần tử) hoặc `PUT` thiếu thuộc tính có thể cho kết quả khác nhau nếu không kiểm soát đúng trạng thái đích."
+          - id: "D"
+            answer: "SCIM không có idempotency key chung; dùng externalId và reconcile."
+            explanation: "Đúng vì SCIM không có cơ chế idempotency key chuẩn hóa, nên connector phải đạt idempotency ở tầng ứng dụng bằng cách tra cứu/đối chiếu qua `externalId`, đối soát định kỳ (reconciliation) và kiểm tra trạng thái trước khi ghi."
+        correctAnswerId: "D"
+  - groupID: 7
+    groupName: "Độ tin cậy vận hành, bảo mật và kiểm toán SCIM"
+    questions:
+      - index: 0
+        question: "Client nhận HTTP 429 khi provision nhiều User. Cách retry nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ qua throttling và tăng concurrency để hoàn tất nhanh hơn."
+            explanation: "Sai vì tăng concurrency khi đang bị giới hạn lưu lượng (rate limit) sẽ làm quá tải nặng hơn và kéo dài tình trạng lỗi 429."
+          - id: "B"
+            answer: "Retry liên tục theo chu kỳ cố định để không bỏ lỡ request."
+            explanation: "Sai vì retry liên tục theo chu kỳ cố định dễ tạo hiệu ứng thundering herd, tiêu tốn hạn mức request của tenant."
+          - id: "C"
+            answer: "Chuyển request sang endpoint tenant khác để né giới hạn."
+            explanation: "Sai vì chuyển request sang endpoint của tenant khác gây sai lệch dữ liệu hoặc rò rỉ provisioning giữa các tenant."
+          - id: "D"
+            answer: "Tôn trọng Retry-After, backoff jitter và giới hạn concurrency."
+            explanation: "Đúng vì client phải đọc và tuân thủ header `Retry-After`, kết hợp exponential backoff có jitter và tiết chế concurrency để đồng bộ ổn định."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Biện pháp nào bảo vệ SCIM bearer token phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi token vào log để vận hành có thể kiểm tra khi lỗi."
+            explanation: "Sai vì ghi bearer token vào log khiến bất kỳ ai xem log đều có thể chiếm quyền quản trị API provisioning."
+          - id: "B"
+            answer: "Lưu token an toàn, giới hạn scope, dùng TLS và rotation."
+            explanation: "Đúng vì SCIM bearer token có đặc quyền cao nên cần lưu trong secret manager, giới hạn scope tối thiểu cho đúng tenant/endpoint, truyền qua HTTPS/TLS và xoay vòng (rotation) định kỳ."
+          - id: "C"
+            answer: "Dùng chung một token quản trị cho mọi tenant và mọi connector."
+            explanation: "Sai vì dùng chung một token cho mọi tenant phá vỡ ranh giới cô lập và làm mở rộng bán kính ảnh hưởng khi lộ token."
+          - id: "D"
+            answer: "Đặt token trong query string để proxy dễ chuyển tiếp."
+            explanation: "Sai vì đặt token trong query string dễ bị lộ qua log web server, proxy, lịch sử HTTP và header Referer."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Connector phục vụ nhiều tenant cần kiểm soát nào để tránh provisioning chéo?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng một mapping toàn cục và tự suy ra tenant từ email."
+            explanation: "Sai vì suy đoán tenant từ domain email dễ sai lệch khi có người dùng dùng email đối tác/phụ hoặc cấu hình đa miền phức tạp."
+          - id: "B"
+            answer: "Dùng cùng bearer token nhưng đổi tên Group theo tenant."
+            explanation: "Sai vì dùng chung một bearer token cho phép connector ghi nhầm dữ liệu sang tenant khác nếu sai tham số ngữ cảnh."
+          - id: "C"
+            answer: "Chỉ kiểm tra tenant khi tạo User, không cần kiểm tra khi PATCH."
+            explanation: "Sai vì mọi thao tác đọc, tạo, `PATCH`, `PUT`, `DELETE` đều phải kiểm tra ràng buộc tenant chứ không chỉ lúc tạo User."
+          - id: "D"
+            answer: "Cô lập base URL, credential, mapping và job theo từng tenant."
+            explanation: "Đúng vì phải tách biệt hoàn toàn cấu hình theo từng tenant gồm `base URL`, credential xác thực, bảng ánh xạ thuộc tính/nhóm và hàng đợi/job thực thi."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Nguyên tắc data minimization nên áp dụng với SCIM provisioning ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đồng bộ mọi trường HR để ứng dụng đích tự chọn trường cần dùng."
+            explanation: "Sai vì đẩy toàn bộ dữ liệu HR dư thừa làm tăng bề mặt rủi ro lộ thông tin cá nhân (PII) tại các ứng dụng đích không cần đến."
+          - id: "B"
+            answer: "Gửi trường cần thiết; che dữ liệu nhạy cảm trong log."
+            explanation: "Đúng vì chỉ đồng bộ đúng các thuộc tính cần thiết cho chức năng và phân quyền của ứng dụng đích, đồng thời ẩn/che (mask/redact) dữ liệu nhạy cảm và bí mật trong nhật ký."
+          - id: "C"
+            answer: "Sao chép cả hồ sơ cá nhân vào mọi ứng dụng để tránh thiếu thuộc tính."
+            explanation: "Sai vì sao chép toàn bộ hồ sơ cá nhân sang mọi ứng dụng vi phạm nguyên tắc tối thiểu hóa dữ liệu và quy định bảo vệ dữ liệu cá nhân."
+          - id: "D"
+            answer: "Lưu request body và bearer token lâu dài để phục vụ kiểm toán."
+            explanation: "Sai vì lưu trữ lâu dài bearer token và payload chứa đầy đủ PII trong log kiểm toán tạo rủi ro rò rỉ nghiêm trọng."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Audit trail cho provisioning cần ghi nhận điều gì để truy vết thay đổi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ ghi tổng số request thành công theo ngày."
+            explanation: "Sai vì số liệu tổng hợp theo ngày không cho biết tài khoản nào bị thay đổi, ai yêu cầu và thay đổi thuộc tính gì."
+          - id: "B"
+            answer: "Chỉ lưu HTTP status mà không lưu resource hoặc nguồn yêu cầu."
+            explanation: "Sai vì chỉ có mã HTTP status mà thiếu định danh resource và tác nhân thì không thể điều tra sự cố bảo mật."
+          - id: "C"
+            answer: "Chỉ lưu tên connector để tránh ghi nhận danh tính actor."
+            explanation: "Sai vì ẩn danh tính tác nhân (actor) hoặc nguồn kích hoạt khiến không thể quy trách nhiệm và kiểm toán tuân thủ."
+          - id: "D"
+            answer: "Actor, resource, thay đổi, thời điểm, kết quả và ID truy vết."
+            explanation: "Đúng vì nhật ký kiểm toán đầy đủ cần ghi rõ actor/nguồn kích hoạt, resource đích (`id`/`externalId`), tóm tắt thay đổi (đã che bí mật), dấu thời gian, kết quả (thành công/lỗi) và correlation/trace ID."
+        correctAnswerId: "D"

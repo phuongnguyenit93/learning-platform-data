@@ -1,0 +1,449 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan kiến trúc Jetty, chế độ triển khai và tương thích nền tảng"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt Eclipse Jetty với Java application server đầy đủ về phạm vi dịch vụ nền tảng được cung cấp như thế nào?"
+        knowledge: "Định vị kiến trúc của Eclipse Jetty: Jetty là một HTTP server, WebSocket engine và Servlet Container gọn nhẹ tập trung vào tầng giao vận web/HTTP/Servlet; khác với Java/Jakarta EE application server đầy đủ (như WildFly, Payara), Jetty không đóng gói sẵn toàn bộ dịch vụ doanh nghiệp như EJB, JTA/JTS, JMS hay JPA provider mà giữ footprint nhỏ, khởi động nhanh và cho phép bổ sung có chọn lọc qua module hoặc thư viện ứng dụng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn mô tả kiến trúc Jetty gồm Server, Connector, Handler và ServletContext liên kết với nhau ra sao?"
+        knowledge: "Chuỗi thành phần cốt lõi trong Jetty: `Server` là thực thể điều phối trung tâm sở hữu `ThreadPool` (mặc định `QueuedThreadPool`) và cây `Handler`; một hoặc nhiều `Connector` (`ServerConnector`) lắng nghe cổng mạng, dùng `ConnectionFactory` giải mã giao thức (HTTP/1.1, HTTP/2, TLS) rồi đẩy request vào `Handler` gốc của `Server`; từ đó `ContextHandler` / `ServletContextHandler` định tuyến theo context path/virtual host tới `ServletContext` để chạy Filter và Servlet."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn lựa chọn Jetty chạy độc lập hay nhúng trong ứng dụng dựa trên yêu cầu triển khai nào?"
+        knowledge: "Tiêu chí chọn Standalone (`JETTY_HOME`/`JETTY_BASE` deploy file `.war`) vs Embedded Jetty (đóng gói fat JAR/Spring Boot/tự khởi tạo `Server` trong `main`): Standalone phù hợp khi đội vận hành quản trị tập trung nhiều WAR trên cùng server, muốn tách biệt cấu hình hạ tầng (TLS, thread pool, JNDI) khỏi mã ứng dụng; Embedded phù hợp kiến trúc microservice/container bất biến nơi mỗi dịch vụ tự đóng gói runtime HTTP riêng, khởi động nhanh và quản lý toàn bộ qua code/CI."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn đánh giá lợi ích và giới hạn của embedded Jetty khi ứng dụng cần kiểm soát vòng đời HTTP server như thế nào?"
+        knowledge: "Đánh đổi của Embedded Jetty: lợi ích là toàn quyền lập trình cấu hình `Connector`, `Handler`, thứ tự khởi tạo/dừng (ví dụ mở cổng nhận traffic chỉ sau khi nạp xong cache/DB), đóng gói đơn giản thành một artifact duy nhất và dễ viết integration test in-process; giới hạn là đội phát triển tự chịu trách nhiệm quản lý cấu hình server, graceful shutdown, nâng cấp bảo mật Jetty trong artifact và mất cơ chế hot-deploy nhiều WAR độc lập."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn xác định phiên bản Jetty phù hợp với JDK, Servlet API và Jakarta EE namespace của ứng dụng ra sao?"
+        knowledge: "Ma trận tương thích giữa Jetty, JDK và Servlet specification: Jetty 9.4 hỗ trợ `javax.servlet` 3.1 (JDK 8+, đã EOL); Jetty 10 hỗ trợ `javax.servlet` 4.0 (Servlet 4 / EE 8 trên JDK 11+); Jetty 11 chuyển sang `jakarta.servlet` 5.0 (EE 9 trên JDK 11+); Jetty 12 (JDK 17+) tách lõi Server độc lập với tầng EE, cho phép chạy đồng thời các môi trường `ee8` (`javax`), `ee9`, `ee10` (`jakarta.servlet` 6.0) trên cùng một tiến trình."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn phân tích tác động chuyển từ javax.servlet sang jakarta.servlet khi nâng cấp Jetty như thế nào?"
+        knowledge: "Tác động phá vỡ tương thích nhị phân của cuộc chuyển dịch Jakarta EE (EE 8 -> EE 9/10): không chỉ mã nguồn ứng dụng phải đổi import từ `javax.servlet.*` sang `jakarta.servlet.*`, mà toàn bộ thư viện bên thứ ba phụ thuộc Servlet API (Spring, security filter, metrics, taglibs) cũng phải nâng cấp lên phiên bản tương thích Jakarta; nếu trộn lẫn jar `javax` và `jakarta` trong cùng WAR/classpath sẽ phát sinh `NoClassDefFoundError` hoặc `ClassCastException` lúc chạy."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn phân biệt các môi trường hoặc module hỗ trợ Jakarta EE của Jetty theo phiên bản như thế nào?"
+        knowledge: "Sự tiến hóa kiến trúc module EE giữa Jetty 10/11 và Jetty 12: ở Jetty 10/11, toàn bộ bản phân phối gắn cứng với một namespace (`javax` cho Jetty 10, `jakarta` cho Jetty 11); từ Jetty 12, phần lõi HTTP/Connector không phụ thuộc Servlet API mà hỗ trợ khái niệm Environment (`ee8`, `ee9`, `ee10`) kích hoạt theo từng context/deploy, giúp di chuyển từng ứng dụng WAR cũ (`ee8`) sang mới (`ee10`) trên cùng một máy chủ Jetty."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn xác định những dịch vụ như EJB hoặc JTA cần nền tảng bổ sung khi chạy ứng dụng trên Jetty ra sao?"
+        knowledge: "Bổ sung dịch vụ doanh nghiệp thiếu trong Jetty: khi ứng dụng cần giao dịch phân tán hai pha (JTA/XA), CDI, JPA hay messaging, cần nhúng thư viện độc lập vào ứng dụng (như Narayana/Atomikos cho JTA, Weld cho CDI, Hibernate cho JPA, HikariCP cho connection pool) hoặc kết hợp qua cấu hình JNDI (`jetty-jndi`/`plus` module) ở standalone; nếu ứng dụng phụ thuộc nặng vào EJB container hoặc quản trị app server đầy đủ thì nên cân nhắc chuyển sang Jakarta EE server."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn tổ chức cấu hình Jetty tách khỏi mã ứng dụng để cùng artifact chạy trên nhiều môi trường như thế nào?"
+        knowledge: "Mô hình tách cấu hình theo chế độ triển khai: với Standalone Jetty, giữ `JETTY_HOME` bất biến chứa binary gốc và đặt toàn bộ cấu hình riêng từng môi trường (`start.d/*.ini`, keystore, file XML context/datasource) vào thư mục `JETTY_BASE` riêng biệt; với Embedded Jetty, nạp tham số cổng, thread pool, timeout, TLS keystore và đường dẫn từ biến môi trường / ConfigMap / file YAML ngoài thay vì hardcode trong code Java."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn thiết kế vòng đời khởi động, dừng và giải phóng tài nguyên Jetty trong ứng dụng nhúng ra sao?"
+        knowledge: "Quản trị `LifeCycle` của đối tượng `Server` trong Embedded Jetty: khởi tạo hoàn chỉnh `ThreadPool`, `Connector` và cây `Handler` trước khi gọi `server.start()` (tách `server.join()` chỉ khi main thread cần giữ tiến trình sống); cấu hình `server.setStopAtShutdown(true)` hoặc đăng ký JVM shutdown hook kết hợp `setStopTimeout(...)` và `GracefulHandler`/`StatisticsHandler` để gọi `server.stop()` đóng socket, xả request dở và dừng thread pool sạch sẽ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Server, Handler tree và định tuyến Context"
+    questions:
+      - index: 0
+        question: "Bạn giải thích vai trò của Server và Handler tree trong việc định tuyến request tới thành phần xử lý như thế nào?"
+        knowledge: "Mô hình cây `Handler` phân cấp của Jetty: khi `Connector` nhận xong HTTP request, nó chuyển giao cho `Handler` gắn trên `Server`; các container handler (như `Handler.Sequence` / `HandlerList`, `ContextHandlerCollection`, hay `Handler.Wrapper` ở Jetty 12 / `HandlerCollection` ở bản cũ) duyệt tuần tự hoặc khớp theo prefix/virtual host để chuyển tiếp request xuống nhánh phù hợp cho đến khi có handler đánh dấu đã xử lý xong (hoặc trả 404 nếu không nhánh nào nhận)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn phân biệt Handler, ContextHandler, ServletContextHandler và WebAppContext theo trách nhiệm ra sao?"
+        knowledge: "Bốn cấp trừu tượng hóa xử lý tăng dần của Jetty: `Handler` là giao diện lõi cấp thấp xử lý trực tiếp request/response Jetty; `ContextHandler` bổ sung định tuyến theo context path, virtual host và ClassLoader riêng cho một ngữ cảnh; `ServletContextHandler` mở rộng thêm đặc tả Servlet nhẹ (đăng ký Servlet, Filter, Listener bằng code không cần quét WAR); `WebAppContext` là lớp đầy đủ nhất để deploy file WAR chuẩn có `web.xml`, quét annotation và `WebAppClassLoader` cô lập."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn lựa chọn Handler trực tiếp hay Servlet API cho một endpoint dựa trên nhu cầu tương thích và khả năng bảo trì như thế nào?"
+        knowledge: "Đánh đổi giữa Jetty Core `Handler` và chuẩn Servlet API: `Handler` trực tiếp (nhất là trên Jetty 12) loại bỏ chi phí tương thích đặc tả Servlet, kiểm soát trực tiếp async non-blocking I/O và `ByteBuffer`, phù hợp reverse proxy, static server hoặc micro-endpoint hiệu năng cực cao nhưng gắn chặt với API riêng của Jetty; Servlet API chuẩn (`HttpServlet`, `Filter`) bảo đảm tính di động giữa các container và tương thích sẵn với Spring MVC, security filter và thư viện Java web phổ biến."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn tổ chức nhiều context path và virtual host trên cùng một Jetty server như thế nào?"
+        knowledge: "Cấu hình đa ứng dụng trên một `Server`: gắn các `ContextHandler`/`WebAppContext` vào `ContextHandlerCollection` với `setContextPath(\"/api\")`, `setContextPath(\"/admin\")` (lưu ý thuật toán khớp prefix dài nhất) và cấu hình `setVirtualHosts(...)` (kèm khớp theo tên connector `@connectorName` nếu muốn cô lập riêng cổng nội bộ cho `/admin`). Trong standalone, cấu hình từng tệp XML mô tả context tương ứng trong thư mục `webapps/`."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn xác định thứ tự handler ảnh hưởng tới routing, authentication và xử lý lỗi như thế nào?"
+        knowledge: "Tầm quan trọng của thứ tự bọc (wrapping) và chuỗi duyệt trong cây `Handler`: các `Handler.Wrapper` cắt ngang vòng đời request (như `GracefulHandler`, `StatisticsHandler`, `GzipHandler`, `SecurityHandler`, `ErrorHandler`) phải bọc bên ngoài hoặc đứng trước handler đích để kiểm soát được toàn bộ request; đặt `ContextHandlerCollection` trước `DefaultHandler` giúp trả 404 đúng chuẩn khi không khớp context; nếu đảo thứ tự có thể khiến request đi thẳng tới endpoint mà bỏ qua xác thực hoặc nén dữ liệu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Connector, Thread Pool, Timeout và Graceful Shutdown"
+    questions:
+      - index: 0
+        question: "Bạn cấu hình Connector và ConnectionFactory để phục vụ HTTP/1.1, HTTP/2 hoặc giao thức khác ra sao?"
+        knowledge: "Mô hình xếp chồng `ConnectionFactory` trong `ServerConnector`: mỗi `ServerConnector` nhận một danh sách `ConnectionFactory` theo thứ tự đàm phán giao thức — ví dụ HTTP/1.1 thuần dùng `HttpConnectionFactory(httpConfig)`; HTTPS dùng `SslConnectionFactory` đứng trước `HttpConnectionFactory`; HTTP/2 qua TLS (`h2`) xếp `SslConnectionFactory` -> `ALPNServerConnectionFactory` -> `HTTP2ServerConnectionFactory` (kèm `HttpConnectionFactory` dự phòng cho client cũ); HTTP/2 không TLS dùng `HTTP2CServerConnectionFactory`."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn phân biệt acceptor thread với selector thread trong quá trình Jetty nhận và điều phối kết nối như thế nào?"
+        knowledge: "Phân công ba vai trò thread trong kiến trúc NIO của Jetty: Acceptor thread chỉ làm nhiệm vụ gọi `accept()` trên `ServerSocketChannel` để nhận kết nối TCP mới và đăng ký `SocketChannel` vào một `Selector`; Selector thread (`ManagedSelector`) chạy vòng lặp NIO `select()` phi chặn để phát hiện sự kiện sẵn sàng đọc/ghi của hàng nghìn socket rồi đẩy tác vụ xử lý request/HTTP sang `QueuedThreadPool` (worker thread) thực thi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn lựa chọn số acceptors và selectors dựa trên số CPU, số kết nối và workload ra sao?"
+        knowledge: "Nguyên tắc định cỡ `acceptors` và `selectors` trên `ServerConnector`: số `acceptors` chỉ cần rất ít (thường 1 hoặc tối đa 2–4 khi tốc độ tạo kết nối mới mỗi giây cực lớn, nếu nhiều hơn chỉ gây tranh chấp lock trên `accept()`); số `selectors` mặc định theo công thức tỷ lệ lõi CPU (khoảng `cores/2`, tối thiểu 1) — chỉ cần tăng nhẹ khi có hàng chục nghìn kết nối mở đồng thời (WebSocket/HTTP2 long-lived) để phân tán tải sự kiện NIO mà không vượt quá số core."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn đánh giá ảnh hưởng của QueuedThreadPool tới xử lý request và các tác vụ nội bộ của Jetty như thế nào?"
+        knowledge: "Rủi ro chia sẻ chung `QueuedThreadPool` trong Jetty: mặc định CẢ `acceptor`, `selector` lẫn các thread xử lý Servlet/Handler đều được lấy từ cùng một `QueuedThreadPool` của `Server` (và Jetty dành sẵn số thread tối thiểu cho acceptors/selectors qua cơ chế lease/reserved threads); nếu đặt `maxThreads` quá nhỏ so với tổng `acceptors + selectors + concurrent requests`, hoặc không cấu hình dự phòng, Jetty có thể kẹt ngay cả ở tầng nhận sự kiện mạng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn xác định dấu hiệu thread pool cạn hoặc queue tăng khi Jetty vẫn nhận được kết nối mới như thế nào?"
+        knowledge: "Hiện tượng TCP vẫn accept được nhưng HTTP request đứng yên: `Acceptor` và OS TCP backlog vẫn nhận kết nối mới bình thường, nhưng vì toàn bộ worker thread trong `QueuedThreadPool` đều đang `BUSY` (ví dụ bị chặn bởi DB/API chậm) nên request mới bị đẩy vào `queueSize` của `QueuedThreadPool` và nằm chờ không được xử lý; dấu hiệu rõ nhất là `threads == maxThreads`, `idleThreads == 0`, `queueSize` tăng vọt trong JMX/metrics và thread dump thấy hàng loạt `qtp*` thread kẹt tại cùng một điểm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn cấu hình giới hạn thread pool và queue để tránh một đợt tải lớn làm cạn tài nguyên máy chủ ra sao?"
+        knowledge: "Chặn tràn bộ nhớ và quá tải CPU với `QueuedThreadPool`: cấu hình `maxThreads` hợp lý (căn cứ vào CPU/RAM và concurrency hạ tầng DB cho phép — tránh đặt hàng nghìn thread gây tốn GB stack và thrashing); đặc biệt chú ý hàng đợi mặc định của `QueuedThreadPool` là không giới hạn (`Integer.MAX_VALUE`), nên trong hệ thống cần fail-fast phải truyền `BlockingArrayQueue` có giới hạn dung lượng (capacity) cụ thể để từ chối sớm tải vượt ngưỡng thay vì tích tụ request chết dần."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn phân biệt giới hạn số kết nối với giới hạn số request đang xử lý đồng thời trong Jetty như thế nào?"
+        knowledge: "Hai giới hạn hoàn toàn khác nhau trong mô hình Keep-Alive và HTTP/2: một kết nối TCP keep-alive có thể nhàn rỗi không chiếm bất kỳ worker thread nào giữa các request, trong khi một kết nối HTTP/2 có thể gửi hàng chục request đồng thời (tối đa `maxConcurrentStreams`); do đó `ConnectionLimit` (giới hạn tổng số TCP socket mở để bảo vệ file descriptor/RAM) cần tách biệt với `maxThreads` / `QoSFilter` (giới hạn số request đang thực thi đồng thời)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn cấu hình idle timeout và request timeout để giải phóng kết nối nhàn rỗi mà không cắt request hợp lệ ra sao?"
+        knowledge: "Tách biệt thời gian chờ nhàn rỗi ở tầng kết nối và thời gian xử lý nghiệp vụ: `ServerConnector.setIdleTimeout(ms)` (mặc định 30s) đóng socket khi không có hoạt động đọc/ghi nào trên dây mạng trong khoảng thời gian đó — cần đặt dài hơn một chút so với keep-alive timeout của reverse proxy phía trước (như NGINX/ALB) để tránh race condition đóng chéo gây lỗi 502, đồng thời dùng `AsyncContext.setTimeout` hoặc cơ chế timeout ứng dụng cho các tác vụ xử lý lâu mà kết nối vẫn hợp lệ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn lựa chọn giới hạn header size, request body size và form content size để bảo vệ server như thế nào?"
+        knowledge: "Phòng vệ chống tấn công tràn bộ nhớ ở tầng HTTP parser: trên `HttpConfiguration` cấu hình `setRequestHeaderSize` (thường 8 KB–16 KB) và `setResponseHeaderSize` để chặn header/cookie phình to (431/400); cho `application/x-www-form-urlencoded` đặt `maxFormContentSize` và `maxFormKeys` trên `ContextHandler`/`Server` chống hash-collision hoặc form khổng lồ; cho multipart/request body cấu hình `MultipartConfigElement` (`maxFileSize`, `maxRequestSize`) hoặc `SizeLimitHandler`."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn kiểm tra hành vi Jetty khi client gửi request chậm hoặc giữ kết nối mở quá lâu ra sao?"
+        knowledge: "Chống tấn công Slowloris (slow headers / slow body): cấu hình `HttpConfiguration.setMinRequestDataRate(...)` (từ Jetty 9.4+/10/11/12) để ép buộc tốc độ truyền byte tối thiểu (bytes/giây), tự động ngắt kết nối (408) nếu client nhỏ giọt dữ liệu nhằm kéo dài thời gian chiếm dụng socket/thread; kết hợp `idleTimeout` trên `ServerConnector` và `ConnectionLimit`, kiểm thử thực nghiệm bằng script gửi từng byte cách quãng giây."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn thiết kế xử lý graceful shutdown để ngừng nhận request mới và hoàn tất request đang chạy như thế nào?"
+        knowledge: "Cơ chế tắt mềm (Graceful Shutdown) chuẩn trên Jetty: gắn `GracefulHandler` (Jetty 12) hoặc `StatisticsHandler` (Jetty 9–11) bọc quanh `Handler` chính và đặt `server.setStopTimeout(ms)` phù hợp (nhỏ hơn `terminationGracePeriodSeconds` của Kubernetes). Khi gọi `server.stop()`, Jetty đóng acceptor ngừng nhận kết nối mới (trả 503 cho request mới trên kết nối đang mở hoặc đóng sau phản hồi), đợi các request đang xử lý hoàn tất tới hết `stopTimeout` rồi mới đóng cưỡng bức."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Triển khai WAR, WebAppClassLoader và vòng đời ứng dụng"
+    questions:
+      - index: 0
+        question: "Bạn mô tả cách triển khai WAR trên Jetty và các thành phần cần có để ứng dụng được khởi tạo như thế nào?"
+        knowledge: "Quy trình deploy gói WAR trên Jetty: bật module `deploy` và môi trường EE tương ứng (`ee10-deploy` / `ee10-webapp` ở Jetty 12), đặt file `.war` (hoặc thư mục giải nén) vào `JETTY_BASE/webapps/`; `DeploymentManager` qua `WebAppProvider` tạo `WebAppContext`, giải nén WAR vào thư mục tạm (`work`), tạo `WebAppClassLoader` từ `WEB-INF/classes` và `WEB-INF/lib/*.jar`, đọc `WEB-INF/web.xml` và quét annotation/`ServletContainerInitializer` trước khi khởi động `ServletContext`."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn phân biệt deploy WAR trong standalone Jetty với đăng ký WebAppContext trong ứng dụng nhúng ra sao?"
+        knowledge: "Khác biệt môi trường thực thi giữa WAR standalone và embedded `WebAppContext`: trong standalone, `DeploymentManager` quản lý vòng đời quét thư mục, hot-redeploy, giải nén WAR và cấp JNDI từ `JETTY_BASE`; trong ứng dụng nhúng, developer tạo `WebAppContext` bằng code (trỏ `setWar(...)`), dễ vướng lỗi thiếu cấu hình quét annotation (`Configuration` classes như `AnnotationConfiguration` trên classpath) hoặc xung đột giữa `AppClassLoader` của ứng dụng chính với `WebAppClassLoader`."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn kiểm tra nguyên nhân WAR không deploy do descriptor, annotation scan hoặc thiếu class như thế nào?"
+        knowledge: "Chẩn đoán lỗi khởi tạo WAR (`WebAppContext` ở trạng thái FAILED): kiểm tra log khởi động của Jetty tìm stack trace tại pha `Starting WebAppContext`; rà soát phiên bản schema trong `WEB-INF/web.xml` (ví dụ khai báo `javax` schema trên Jetty `ee10`), bật `metadata-complete=\"true\"` nếu annotation scan quét nhầm JAR hỏng bytecode Java mới hơn; kiểm tra thiếu module Jetty (như thiếu `jsp`, `annotations`, `jndi`) hoặc thiếu thư viện trong `WEB-INF/lib`."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn giải thích cách WebAppClassLoader cô lập thư viện ứng dụng với thư viện server như thế nào?"
+        knowledge: "Cơ chế phân cấp và bộ lọc lớp của `WebAppClassLoader`: mỗi ứng dụng WAR có một `WebAppClassLoader` riêng kế thừa từ server classloader nhưng mặc định đảo ngược quy tắc ủy quyền (webapp-first: ưu tiên tìm trong `WEB-INF/classes` và `WEB-INF/lib` trước khi hỏi parent) để nhiều WAR dùng các phiên bản thư viện khác nhau; đồng thời Jetty dùng danh sách `SystemClasses` / `ProtectedClasses` (trước đây gọi là `ServerClasses`) để buộc các class lõi Java/Servlet lấy từ parent và ẩn các class nội bộ của Jetty khỏi WAR."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn xác định nguyên nhân xung đột dependency hoặc NoSuchMethodError khi WAR chạy trên Jetty ra sao?"
+        knowledge: "Truy vết lỗi `NoSuchMethodError`, `NoSuchFieldError` hoặc `LinkageError` trong WAR: nguyên nhân thường do một thư viện tồn tại hai phiên bản khác nhau ở cả server classpath (`lib/ext` hoặc Jetty modules) lẫn `WEB-INF/lib` của WAR, hoặc một interface được nạp bởi parent classloader trong khi class triển khai nạp bởi `WebAppClassLoader` (gây `ClassCastException: X cannot be cast to X`). Kiểm tra bằng in ra nguồn gốc `.class` (`getProtectionDomain().getCodeSource().getLocation()`), bật debug log classloader của Jetty và loại bỏ dependency trùng (`provided` scope cho Servlet API)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn đánh giá ảnh hưởng của parent-first và webapp-first classloading tới khả năng tương thích thư viện như thế nào?"
+        knowledge: "Đánh đổi giữa hai chế độ nạp lớp (`setParentLoaderPriority(true/false)`): Webapp-first (`false`, mặc định chuẩn Servlet) cho phép WAR tự quyết định phiên bản thư viện (Jackson, Guava, Logback) độc lập với server nhưng dễ gặp lỗi `LinkageError` nếu trao đổi đối tượng dùng chung qua ranh giới server (như JDBC DataSource hoặc SLF4J đặt ở JNDI/server); Parent-first (`true`) chia sẻ nhất quán thư viện với server nhưng ép mọi WAR dùng đúng phiên bản thư viện mà server đang nạp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn kiểm tra classloader leak sau nhiều lần redeploy bằng thread, static reference và heap dump ra sao?"
+        knowledge: "Điều tra `OutOfMemoryError: Metaspace` khi hot-redeploy nhiều lần: sau khi undeploy WAR, chụp heap dump (`jmap`) và dùng Eclipse MAT truy vấn các thực thể `WebAppClassLoader` còn sống (lẽ ra phải bị GC thu hồi); truy vết `Path to GC Roots (exclude weak/soft)` để tìm thủ phạm giữ tham chiếu từ ngoài vào — phổ biến nhất là thread nền/Timer tạo bởi ứng dụng chưa tắt trong `contextDestroyed`, `ThreadLocal` trên worker thread `QueuedThreadPool` chưa `remove()`, JDBC driver tự đăng ký vào `DriverManager` của hệ thống, hoặc `ShutdownHook`."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn cấu hình context attributes, init parameters và environment entries để truyền cấu hình cho web application như thế nào?"
+        knowledge: "Ba cơ chế truyền cấu hình ngoài vào WAR trong Jetty: (1) Context Init Parameters (`web.xml <context-param>` hoặc ghi đè bằng file context XML `OverrideDescriptor` / `setInitParameter`) cho giá trị chuỗi đơn giản đọc qua `ServletContext.getInitParameter`; (2) Context Attributes (`setAttribute`) cho đối tượng Java chia sẻ trong embedded mode; (3) JNDI Environment Entries (`<env-entry>` và `Resource` khai báo qua `jetty-env.xml` hoặc `server.xml` khi bật module `plus`/`jndi`) để inject DataSource hay biến cấu hình tách rời khỏi WAR."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn tổ chức session và tài nguyên ứng dụng để tránh giữ tham chiếu tới classloader sau undeploy ra sao?"
+        knowledge: "Nguyên tắc dọn sạch tài nguyên trong `ServletContextListener.contextDestroyed()`: hủy đăng ký JDBC drivers được nạp bởi `WebAppClassLoader` khỏi `DriverManager`, tắt toàn bộ `ExecutorService`/`ScheduledExecutorService` và daemon thread do ứng dụng khởi tạo, đóng connection pool (HikariCP) và cache client, gọi `Introspector.flushCaches()`, không lưu class tùy biến của WAR vào cấu trúc static của server; và nếu lưu session qua restart, tách dữ liệu session bằng serialization an toàn hoặc shared store."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Servlet, Filter, Async I/O, Backpressure và HTTP/2"
+    questions:
+      - index: 0
+        question: "Bạn mô tả vòng đời Servlet, Filter và Listener trong ServletContext như thế nào?"
+        knowledge: "Thứ tự khởi tạo và hủy chuẩn Servlet Specification: khi `ServletContext` khởi động, `ServletContextListener.contextInitialized()` chạy đầu tiên -> tiếp theo các `Filter.init()` được gọi -> các `Servlet.init()` chạy (lúc startup nếu `loadOnStartup >= 0` hoặc lười ở request đầu tiên); trong lúc chạy mỗi request đi qua chuỗi `Filter.doFilter()` theo thứ tự khớp -> `Servlet.service()` (tái sử dụng nhiều thread trên một singleton instance Servlet nên không được giữ state không đồng bộ ở field); khi tắt, `Servlet.destroy()` -> `Filter.destroy()` -> `contextDestroyed()`."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn xác định thứ tự Filter mapping ảnh hưởng tới authentication, logging và xử lý request ra sao?"
+        knowledge: "Quy tắc sắp xếp chuỗi Filter trong Jetty/Servlet: container khớp các `<filter-mapping>` URL pattern trước rồi mới đến servlet-name mapping theo đúng thứ tự khai báo (hoặc `isMatchAfter` khi đăng ký lập trình); vì Filter chạy theo mô hình lồng nhau (trước `chain.doFilter` ở chiều vào, sau `chain.doFilter` ở chiều ra), bộ lọc xác thực/CORS/tracing/logging phải đặt đầu chuỗi (nhưng lưu ý đặt correlation/logging ngoài cùng để ghi nhận cả các lỗi 401/403 từ Security Filter)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn lựa chọn async servlet processing khi request phụ thuộc vào một tác vụ I/O kéo dài như thế nào?"
+        knowledge: "Giải phóng container thread với `AsyncContext` (`request.startAsync()`): khi endpoint phải chờ lời gọi HTTP/DB bất đồng bộ chậm hoặc đợi sự kiện đẩy (long-polling/SSE), giữ nguyên `QueuedThreadPool` thread chờ phản hồi sẽ nhanh chóng làm cạn pool; gọi `startAsync()` trả thread hiện tại của Jetty về pool ngay lập tức, chuyển tác vụ chờ sang cơ chế callback/CompletableFuture bất đồng bộ, và khi có kết quả mới gọi `asyncContext.dispatch()` hoặc ghi response rồi `asyncContext.complete()` (luôn đặt `setTimeout` + `AsyncListener` xử lý quá hạn/lỗi)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn phân biệt Servlet async API với non-blocking ReadListener và WriteListener về cách xử lý dữ liệu như thế nào?"
+        knowledge: "Hai cấp độ bất đồng bộ trong chuẩn Servlet 3.1+ trên Jetty: `AsyncContext` cơ bản chỉ tách rời vòng đời request khỏi container thread ban đầu, nhưng nếu bên trong vẫn gọi `InputStream.read()` hoặc `OutputStream.write()` truyền thống thì thao tác đọc/ghi dữ liệu vẫn là BLOCKING trên thread thực hiện nó; ngược lại `ServletInputStream.setReadListener` và `ServletOutputStream.setWriteListener` cho phép I/O hoàn toàn non-blocking theo sự kiện (`onDataAvailable`/`onWritePossible`, chỉ đọc/ghi khi `isReady() == true`), giúp truyền payload lớn mà không khóa bất kỳ thread nào."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn thiết kế streaming response để gửi dữ liệu lớn mà không buffer toàn bộ nội dung trong bộ nhớ ra sao?"
+        knowledge: "Kỹ thuật Streaming tiết kiệm RAM trên Jetty: đọc dữ liệu nguồn theo từng chunk nhỏ cố định (hoặc dùng `AsyncContent` / `Content.Sink` / `WriteListener`) ghi trực tiếp ra `ServletOutputStream` (hoặc `HttpOutput`) và kiểm soát kích thước buffer gửi của `HttpConfiguration.setOutputBufferSize(...)`; tuyệt đối không ghép toàn bộ tệp/JSON lớn vào `ByteArrayOutputStream`/`String` trong heap, và với tệp tĩnh hãy để `ResourceHandler`/`DefaultServlet` (hoặc `HttpOutput.sendContent(Resource)`) tận dụng NIO direct/memory-mapped buffer."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn xác định rủi ro blocking operation trong callback hoặc thread xử lý của Jetty như thế nào?"
+        knowledge: "Tác động của Blocking tùy loại thread trong Jetty: gọi thao tác chặn (JDBC, HTTP sync, sleep) trong `Selector` thread hoặc trong callback của non-blocking `ReadListener`/`WriteListener` (vốn có thể chạy trực tiếp trên selector/I/O thread tùy cấu hình) sẽ làm nghẽn toàn bộ việc đọc/ghi mạng của hàng nghìn kết nối khác; ngay cả trong `QueuedThreadPool` worker thread, blocking kéo dài làm giữ slot pool dẫn tới cạn `maxThreads` và tăng hàng đợi chờ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn kiểm soát backpressure khi producer tạo response nhanh hơn client có thể đọc như thế nào?"
+        knowledge: "Cơ chế Backpressure ở chiều ghi trong Jetty: khi client đọc chậm làm đầy TCP send buffer, `ServletOutputStream.isReady()` (trong chế độ `WriteListener`) trả về `false` hoặc lệnh `write()` chặn lại (ở chế độ blocking) cho tới khi socket có chỗ trống (`onWritePossible`); nếu ứng dụng dùng `WriteListener` hoặc Reactive Streams (`ReactiveStreams` adapter), bắt buộc phải dừng đọc thêm từ nguồn dữ liệu/DB khi `isReady() == false` (hoặc truyền demand `request(n)`), tuyệt đối không tiếp tục nhồi vào hàng đợi bộ nhớ vô hạn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn giải thích cách Jetty xử lý HTTP/2 multiplexing và tác động tới luồng request đồng thời như thế nào?"
+        knowledge: "Kiến trúc HTTP/2 (`HTTP2ServerConnectionFactory`) trong Jetty: trên một kết nối TCP duy nhất, nhiều HTTP/2 stream có thể gửi/nhận frame xen kẽ song song; `ManagedSelector` đọc frame trên socket, `HTTP2Session` phân tách theo `streamId` và điều phối từng stream như một request độc lập lên `QueuedThreadPool` để xử lý đồng thời; cần cấu hình `maxConcurrentStreams` hợp lý để tránh một client duy nhất mở quá nhiều stream chiếm hết worker thread pool, và lưu ý `flow control window` của HTTP/2 từng stream."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "TLS, Reverse Proxy, Forwarded Headers và xử lý HTTP errors"
+    questions:
+      - index: 0
+        question: "Bạn cấu hình TLS connector với keystore, truststore và chứng chỉ phù hợp cho HTTP server như thế nào?"
+        knowledge: "Thiết lập `SslContextFactory.Server` gắn với `SslConnectionFactory` trên `ServerConnector`: trỏ `setKeyStorePath` (PKCS12 `.p12` hoặc JKS) chứa khóa riêng + chuỗi chứng chỉ đầy đủ (server cert + intermediate CA), cấu hình mật khẩu keystore/key qua cấu hình bảo mật ngoài (hỗ trợ `Password` obfuscated hoặc env/secret), tùy chọn `setTrustStorePath` nếu cần xác thực client, và đặt `sniRequired`/`SNI` nếu phục vụ nhiều tên miền."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn phân biệt TLS termination tại reverse proxy với TLS trực tiếp tại Jetty về trách nhiệm bảo mật ra sao?"
+        knowledge: "Hai mô hình triển khai TLS: Terminate tại Reverse Proxy (NGINX, Envoy, ALB) giúp quản lý chứng chỉ tập trung, giảm tải CPU mật mã cho JVM và tận dụng WAF/rate-limit biên, nhưng đòi hỏi mạng nội bộ từ proxy tới Jetty phải được cô lập chặt (hoặc dùng thêm mTLS nội bộ); TLS trực tiếp tại Jetty (end-to-end TLS) bảo vệ dữ liệu xuyên suốt tới tận ứng dụng và bắt buộc nếu yêu cầu tuân thủ Zero-Trust hoặc mTLS trực tiếp tại ứng dụng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn xác định cách bật HTTP/2 cần ALPN và cấu hình TLS phù hợp theo phiên bản Jetty như thế nào?"
+        knowledge: "Yêu cầu giao thức cho HTTP/2 over TLS (`h2`): trình duyệt và hầu hết client chỉ chạy HTTP/2 qua TLS khi quá trình TLS handshake đàm phán thành công ALPN (`h2` trước `http/1.1`); trong Jetty, cần ghép chuỗi `SslConnectionFactory` -> `ALPNServerConnectionFactory` -> `HTTP2ServerConnectionFactory` -> `HttpConnectionFactory` (fallback); từ JDK 9+ (đặc biệt JDK 11/17+ dùng cho Jetty 10/11/12), ALPN đã được hỗ trợ sẵn trong JSSE chuẩn mà không cần `-Xbootclasspath` alpn-boot như thời JDK 8."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn kiểm tra lỗi handshake, certificate chain và hostname mismatch khi client không kết nối được ra sao?"
+        knowledge: "Quy trình cô lập lỗi kết nối TLS vào Jetty: chạy kiểm thử trực tiếp từ client bằng `openssl s_client -connect host:port -servername domain -alpn h2` để quan sát chuỗi chứng chỉ server trả về (thiếu intermediate CA sẽ làm client lỗi trust dù server có cert đúng), kiểm tra SAN khớp hostname, hạn sử dụng chứng chỉ và phiên bản TLS/cipher được chọn; đối chiếu thêm trên Jetty bằng bật log `org.eclipse.jetty.io.ssl` hoặc `-Djavax.net.debug=ssl:handshake`."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn thiết kế mutual TLS để xác thực client cho endpoint nội bộ trên Jetty như thế nào?"
+        knowledge: "Cấu hình xác thực client bằng chứng chỉ (mTLS) trên `SslContextFactory.Server`: cung cấp `TrustStore` chỉ chứa các CA tin cậy cấp chứng chỉ cho client nội bộ, đặt `setNeedClientAuth(true)` (bắt buộc mTLS cho mọi kết nối trên connector đó) hoặc `setWantClientAuth(true)` kết hợp kiểm tra ở `SslAuthenticator` / Servlet filter; nên tách riêng một `ServerConnector` cổng nội bộ cho mTLS để không ảnh hưởng cổng traffic công khai, và kiểm tra danh tính client qua thuộc tính `jakarta.servlet.request.X509Certificate`."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn cấu hình forwarded headers hoặc proxy customizer để ứng dụng nhận đúng scheme, host và client address phía sau load balancer ra sao?"
+        knowledge: "Khôi phục thông tin gốc của client phía sau proxy/LB: trên `HttpConfiguration` của Jetty, gắn `ForwardedRequestCustomizer` để đọc `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host` hoặc chuẩn `Forwarded` (RFC 7239) nhằm cập nhật `request.getScheme()`, `isSecure()`, `getServerName()` và `getRemoteAddr()` (quan trọng cho tạo redirect URL và session cookie `Secure`); nếu dùng L4 LB bật PROXY protocol thì xếp thêm `ProxyConnectionFactory` ở đầu `ServerConnector`."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn đánh giá rủi ro tin cậy header X-Forwarded-* từ client không nằm trong proxy tin cậy như thế nào?"
+        knowledge: "Lỗ hổng giả mạo IP và Redirect Hijacking: nếu bật `ForwardedRequestCustomizer` trên một cổng Jetty mà client bên ngoài có thể kết nối trực tiếp (hoặc proxy phía trước không ghi đè/xóa các header `X-Forwarded-*` có sẵn của client), kẻ tấn công có thể tự gửi `X-Forwarded-For: 127.0.0.1` để vượt qua bộ lọc IP hoặc `X-Forwarded-Host` để đầu độc link reset mật khẩu. Bắt buộc khóa firewall chỉ nhận traffic từ IP proxy tin cậy và cấu hình proxy xóa/ghi đè header đầu vào."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn phân tích lỗi 400, 404, 413, 429 và 5xx bằng access log cùng cấu hình Connector như thế nào?"
+        knowledge: "Liên kết mã lỗi HTTP với tầng phát sinh trong Jetty: `400 Bad Request` thường sinh ngay tại `HttpParser` của Connector trước khi vào Servlet (sai cú pháp HTTP, ký tự cấm ở URI/Host, vi phạm `HttpCompliance`); `404` do `ContextHandler` không khớp context path hoặc Servlet không khớp route; `413 Payload Too Large` do vượt `maxFormContentSize` hoặc giới hạn kích thước request; `429` từ lớp rate limit/`QoSFilter`; `500/502/503` đối chiếu giữa exception trong application log, trạng thái `GracefulHandler` (503 khi đang tắt) hoặc timeout."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 7
+    groupName: "Quản lý phiên (Session), Cookie và Cluster"
+    questions:
+      - index: 0
+        question: "Bạn giải thích session management trong Servlet Container và cách Jetty tạo, lưu và khôi phục HttpSession như thế nào?"
+        knowledge: "Kiến trúc quản lý phiên phân tầng của Jetty (`SessionHandler`, `SessionIdManager`, `SessionCache`, `SessionDataStore`): khi ứng dụng gọi `request.getSession(true)`, `SessionHandler` kiểm tra session ID từ cookie (mặc định `JSESSIONID`) hoặc URL rewriting; nếu chưa có thì `SessionIdManager` sinh ID ngẫu nhiên an toàn và trả `Set-Cookie`; dữ liệu thuộc tính (`SessionData`) được giữ trong `SessionCache` (RAM) để truy cập nhanh và đồng bộ xuống `SessionDataStore` (bộ nhớ, file, JDBC, Redis/Hazelcast) khi tạo/cập nhật/evict."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn lựa chọn session cookie name, path, Secure, HttpOnly và SameSite dựa trên mô hình truy cập nào?"
+        knowledge: "Cứng hóa cấu hình `SessionCookieConfig` / `SessionHandler`: đặt `HttpOnly=true` để chặn JavaScript đọc cookie (giảm thiểu XSS đánh cắp phiên); đặt `Secure=true` bắt buộc chỉ gửi qua HTTPS; chọn `SameSite=Lax` (mặc định hợp lý cho web app thông thường) hoặc `Strict` chống CSRF, chỉ dùng `None` (+ `Secure`) khi buộc phải nhúng cross-site; đổi tên cookie mặc định (tránh lộ stack `JSESSIONID`) và giới hạn `Path`/`Domain` hẹp nhất có thể."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn xác định session timeout và chính sách invalidation phù hợp với nghiệp vụ và bảo mật ra sao?"
+        knowledge: "Cân bằng bảo mật và trải nghiệm với `maxInactiveInterval`: đặt timeout ngắn (15–30 phút) cho ứng dụng nhạy cảm (tài chính/quản trị) để giảm cửa sổ chiếm phiên nếu người dùng rời máy, dài hơn cho ứng dụng ít rủi ro; bắt buộc gọi `session.invalidate()` khi đăng xuất hoặc thu hồi quyền và cấu hình `SessionHouseKeeper` / `scavengeInterval` trong Jetty để dọn định kỳ các session hết hạn khỏi RAM và `SessionDataStore`, tránh tràn bộ nhớ do hàng triệu bot tạo session."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn đánh giá các lựa chọn session persistence hoặc distributed session cho nhiều Jetty node như thế nào?"
+        knowledge: "Kiến trúc lưu phiên trong môi trường đa node: `NullSessionDataStore` (mặc định RAM cục bộ) mất sạch session khi node restart hoặc scale-in; `FileSessionDataStore` chỉ giúp giữ qua restart đơn node; với cụm nhiều Jetty node cần dùng `JDBCSessionDataStore` hoặc bộ nhớ chia sẻ nhanh (Redis/Hazelcast/Infinispan `SessionDataStore` hoặc Spring Session) kết hợp `DefaultSessionCache` (`SAVE_ON_EXIT` vs `SAVE_ON_CREATE`/lưu ngay khi kết thúc request) hoặc `NullSessionCache` nếu không muốn dữ liệu cũ giữa các node lệch nhau."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn phân biệt sticky session với session replication hoặc shared session store khi triển khai cluster ra sao?"
+        knowledge: "So sánh ba mô hình phân tán phiên: Sticky session (Load Balancer định tuyến cùng client về đúng một node dựa trên cookie) đơn giản và tận dụng cache RAM cục bộ nhưng vẫn mất session khi node đó chết trừ khi có store chung; Session replication sao chép toàn bộ thay đổi giữa mọi node gây tốn băng thông mạng O(N^2) khi cụm lớn; Shared session store (Redis/DB tập trung kết hợp worker ID trong `SessionIdManager` nếu có sticky phụ trợ) cho phép bất kỳ node nào phục vụ failover mượt mà nhưng thêm một hop mạng ở mỗi request."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn kiểm tra khả năng serialize session attributes và rủi ro khi các node chạy phiên bản ứng dụng khác nhau như thế nào?"
+        knowledge: "Rủi ro tương thích tuần tự hóa trong distributed session: mọi đối tượng lưu vào `HttpSession` khi dùng `SessionDataStore` ngoài phải triển khai `Serializable` (hoặc chuyển sang cấu trúc JSON/DTO phẳng gọn nhẹ); trong quá trình rolling update khi node cũ và node mới cùng đọc chung store, thay đổi tên trường hoặc `serialVersionUID` của class Java serialize sẽ gây `InvalidClassException` — nên ưu tiên lưu giá trị nguyên thủy/JSON có tương thích tiến lùi hoặc giữ `serialVersionUID` ổn định."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn xử lý session fixation và session hijacking bằng cấu hình cookie cùng quy trình xác thực như thế nào?"
+        knowledge: "Phòng chống chiếm đoạt phiên: chống Session Fixation bằng cách luôn gọi `request.changeSessionId()` (hoặc tạo session mới sau khi `invalidate` phiên cũ) NGAY KHI người dùng đăng nhập thành công hoặc thay đổi mức đặc quyền (các Authenticator chuẩn của Jetty tự hỗ trợ `renewSession`); chống Session Hijacking bằng bắt buộc HTTPS + `Secure` + `HttpOnly`, kiểm tra bất thường (như đổi token/revocation list), và không truyền `jsessionid` trên URL (`SessionTrackingMode.COOKIE` only)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 8
+    groupName: "WebSocket và kết nối hai chiều"
+    questions:
+      - index: 0
+        question: "Bạn giải thích WebSocket upgrade và cách Jetty quản lý kết nối hai chiều kéo dài như thế nào?"
+        knowledge: "Cơ chế nâng cấp giao thức HTTP -> WebSocket (RFC 6455) trên Jetty: kết nối bắt đầu bằng HTTP/1.1 `GET` chứa header `Upgrade: websocket` và `Sec-WebSocket-Key` (hoặc HTTP/2 `EXTENDED_CONNECT` RFC 8441); khi `WebSocketUpgradeFilter` / `WebSocketHandler` chấp nhận, Jetty trả HTTP 101 Switching Protocols và hoán đổi `Connection` của socket sang `WebSocketConnection`, cho phép truyền frame văn bản/nhị phân hai chiều song công hoàn toàn trên cùng socket kéo dài qua `Selector` NIO phi chặn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn lựa chọn WebSocket endpoint hoặc handler theo phiên bản Jetty và API đang sử dụng ra sao?"
+        knowledge: "Hai nhánh API WebSocket trên Jetty: (1) Chuẩn di động Jakarta/JSR-356 (`@ServerEndpoint` / `JakartaWebSocketServerContainerInitializer`) phù hợp khi muốn mã nguồn tương thích với nhiều Servlet container hoặc tích hợp Spring WebSocket; (2) Jetty Native WebSocket API (`JettyWebSocketServlet` / `WebSocketAdapter` / `Session.Listener` trên Jetty 12 Core) gọn nhẹ hơn, tích hợp sâu với cơ chế non-blocking và cấu hình trực tiếp `WebSocketCreator` không qua lớp bọc Servlet nếu dùng Jetty 12 Core."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn xác định giới hạn idle timeout, message size và số kết nối WebSocket để bảo vệ tài nguyên như thế nào?"
+        knowledge: "Tham số phòng vệ cho kết nối WebSocket dài hạn: trên `JettyWebSocketServletFactory` / `WebSocketComponents` / `Session` cấu hình `setIdleTimeout` (tự động đóng kết nối chết/im lặng quá lâu), `setMaxTextMessageSize` và `setMaxBinaryMessageSize` (hoặc `maxFrameSize` để chặn client gửi một frame khổng lồ gây OOM heap), kết hợp `ConnectionLimit` ở Connector và giới hạn số WebSocket mỗi user/tenant ở bước handshake upgrade."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn thiết kế heartbeat và xử lý reconnect cho WebSocket client khi node Jetty restart ra sao?"
+        knowledge: "Duy trì kết nối khỏe và phục hồi mượt khi rolling update: phía server/client gửi định kỳ frame điều khiển WebSocket `PING`/`PONG` với chu kỳ ngắn hơn `idleTimeout` của Jetty và Load Balancer trung gian để phát hiện sớm kết nối nửa mở (half-open); khi node Jetty thực hiện graceful shutdown, đóng WebSocket chủ động với close code chuẩn (`1001 Going Away`), còn client áp dụng cơ chế reconnect với Exponential Backoff + Jitter và đồng bộ lại trạng thái bị lỡ (qua sequence/offset)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn đánh giá ảnh hưởng của nhiều WebSocket session lâu dài tới memory, thread và connection capacity như thế nào?"
+        knowledge: "Tính toán chi phí khi giữ hàng chục nghìn kết nối WebSocket mở đồng thời: Jetty dùng NIO selector nên các WebSocket nhàn rỗi KHÔNG tiêu tốn worker thread từ `QueuedThreadPool`, nhưng mỗi kết nối vẫn giữ một `SocketChannel`, một `WebSocketSession` cùng buffer đọc/ghi (cộng thêm state TLS nếu có), tiêu tốn trực tiếp file descriptor (`ulimit -n`), kernel socket buffer và vài chục KB RAM mỗi kết nối; khi gửi broadcast hàng loạt cần cơ chế hàng đợi có giới hạn/drop cho client chậm tránh tràn RAM."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 9
+    groupName: "Bảo mật ứng dụng và hạ tầng Jetty"
+    questions:
+      - index: 0
+        question: "Bạn cấu hình authentication và authorization cho Servlet endpoint và WebSocket endpoint trên Jetty như thế nào?"
+        knowledge: "Bảo vệ tài nguyên bằng mô hình xác thực phù hợp: với Servlet endpoint có thể dùng cơ chế chuẩn `ConstraintSecurityHandler` kết hợp `LoginService` (hoặc phổ biến hơn trong ứng dụng hiện đại là `Filter` / Spring Security xác thực JWT/Session); với WebSocket, việc xác thực và kiểm tra quyền PHẢI thực hiện ngay tại pha HTTP Upgrade handshake (trong Filter, `SecurityHandler`, hoặc `WebSocketCreator.createWebSocket()`) để từ chối bằng HTTP 401/403 trước khi nâng cấp kết nối thành công."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn phân biệt constraint-based security, authenticator và security handler trong chuỗi xử lý request ra sao?"
+        knowledge: "Ba thành phần trong kiến trúc bảo mật tích hợp của Jetty: `SecurityHandler` (tiêu biểu `ConstraintSecurityHandler`) là `Handler.Wrapper` chặn request trước khi vào Servlet để đối chiếu URL/HTTP method với danh sách `ConstraintMapping` (vai trò `roles`, yêu cầu `confidential`/HTTPS); `Authenticator` (`Basic`, `Form`, `Digest`, `Ssl`) thực hiện giao thức thu thập thông tin xác thực từ request và trả thách thức 401/redirect login; `LoginService` xác minh thông tin đó với kho người dùng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn tổ chức tích hợp identity provider hoặc reverse proxy authentication với Jetty theo ranh giới tin cậy nào?"
+        knowledge: "Hai mô hình tích hợp xác thực tập trung: (1) OIDC/OAuth2 trực tiếp trong ứng dụng (Jetty/Spring Security tự xác minh chữ ký JWKS của JWT từ IdP); (2) Offload xác thực ra API Gateway/Reverse Proxy (Gateway xác thực người dùng rồi gắn header nội bộ hoặc JWT ký lại gửi xuống Jetty). Trong mô hình (2), ranh giới tin cậy đòi hỏi mạng cô lập chặt (mTLS hoặc NetworkPolicy) để client không thể gọi thẳng vào Jetty tự chèn header danh tính giả."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn bảo vệ management endpoint, JMX và console quản trị Jetty khỏi truy cập trái phép như thế nào?"
+        knowledge: "Khóa chặt bề mặt quản trị Jetty: tách riêng các endpoint nội bộ (`/metrics`, `/health`, `/actuator`) sang một `ServerConnector` nghe ở IP/cổng quản trị nội bộ (không expose qua Ingress công khai) kết hợp xác thực; với JMX (`jetty-jmx`), tuyệt đối không mở JMX remote RMI ra mạng công cộng mà không có TLS + xác thực mật khẩu chặt (ưu tiên chỉ gắn kết nối local `127.0.0.1` và truy cập qua SSH tunnel hoặc dùng Prometheus Java agent/Micrometer xuất metric thụ động); tắt directory listing trên `DefaultServlet`."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn xác định những cấu hình HTTP security headers cần áp dụng tại Jetty hoặc tầng proxy ra sao?"
+        knowledge: "Bộ bảo vệ HTTP headers và ẩn dấu vết máy chủ: tắt `HttpConfiguration.setSendServerVersion(false)` và `setSendXPoweredBy(false)` để không tiết lộ phiên bản Jetty trong response header; thiết lập (tại proxy hoặc qua Servlet Filter/HeaderHandler của Jetty) các header `Strict-Transport-Security` (HSTS), `X-Content-Type-Options: nosniff`, `X-Frame-Options` / `Content-Security-Policy` (`frame-ancestors`), `Referrer-Policy` và tùy chỉnh `ErrorHandler` không trả stack trace chi tiết ra client."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 10
+    groupName: "Quan sát hệ thống, Metrics, Logging và Health Check"
+    questions:
+      - index: 0
+        question: "Bạn theo dõi request rate, response status, latency và active connections để đánh giá sức khỏe Jetty như thế nào?"
+        knowledge: "Tổ hợp đo lường RED & Saturation cho Jetty: sử dụng `StatisticsHandler` (hoặc Micrometer metrics trong Spring Boot/ứng dụng nhúng) cùng `ConnectionStatistics` gắn lên `ServerConnector` để theo dõi số lượng và tốc độ request, phân bố mã trạng thái 2xx/4xx/5xx, phân vị độ trễ xử lý, số request đang chạy đồng thời (`requestsActive`), và số kết nối TCP đang mở (`connections` vs `connectionsMax`), kết hợp access log chuẩn hóa."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sử dụng JMX hoặc metrics integration để quan sát thread pool, connector và session statistics ra sao?"
+        knowledge: "Trích xuất chỉ số nội bộ Jetty: kích hoạt `MBeanContainer` gắn vào `Server` (để xuất MBeans của `QueuedThreadPool`, `ServerConnector`, `ManagedSelector`, `SessionHandler` qua JMX) hoặc tích hợp trực tiếp thư viện Micrometer (`JettyServerThreadPoolMetrics`, `JettyConnectionMetrics`, `JettySslHandshakeMetrics`); các chỉ số cần đọc gồm `threads`, `busyThreads`, `idleThreads`, `queueSize`, thời gian bắt tay TLS và `sessionsActive`/`sessionsCreated`."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn thiết kế access log có correlation ID mà không ghi cookie, token hoặc dữ liệu nhạy cảm như thế nào?"
+        knowledge: "Cấu hình `CustomRequestLog` (thay thế `NCSARequestLog` cũ) kết hợp `Slf4jRequestLogWriter`: dùng format string của `CustomRequestLog` ghi rõ IP thực (sau `ForwardedRequestCustomizer`), method, đường dẫn URI (tránh log query string nếu chứa token/PII hoặc redact trước), status, kích thước bytes, latency (`%D`/`%T`) và header định danh truy vết (`%{X-Correlation-ID}i` / `traceparent`), đồng thời tuyệt đối không in header `Authorization`, `Cookie` hay `Set-Cookie`."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn kết hợp log Jetty, application logs và distributed traces để điều tra một request chậm như thế nào?"
+        knowledge: "Tương quan đa tín hiệu cho một request cụ thể: lấy `trace_id` / `correlation_id` từ access log của Jetty (nơi ghi nhận tổng thời gian từ lúc Jetty nhận request tới lúc ghi xong response) để đối chiếu với biểu đồ span trong distributed trace; nếu phần thời gian trong ứng dụng (application log/trace) ngắn hơn nhiều so với tổng thời gian ở access log/client, phần chênh lệch nằm ở hàng đợi `QueuedThreadPool`, bước đọc body chậm từ client hoặc TLS handshake tại Connector."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn xác định nguyên nhân latency tăng do thread pool, downstream, TLS handshake hay client đọc chậm bằng số liệu nào?"
+        knowledge: "Phân tách bốn điểm nghẽn độ trễ qua số liệu quan sát: (1) Nghẽn thread pool khi `busyThreads == maxThreads` và `queueSize > 0`; (2) Nghẽn downstream khi worker thread nằm nhiều ở trạng thái chờ I/O mạng trong thread dump và span gọi DB/API ngoài chiếm phần lớn thời gian; (3) Nghẽn TLS handshake khi `JettySslHandshakeMetrics` tăng cao hoặc CPU cao ở crypto trên các kết nối ngắn; (4) Client đọc chậm khi thời gian ghi response (`%D` ở access log) kéo dài trong khi logic ứng dụng đã xử lý xong rất nhanh."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn kiểm tra heap, direct buffer, garbage collection và số lượng session khi bộ nhớ Jetty tăng liên tục như thế nào?"
+        knowledge: "Điều tra tăng RAM đa vùng trong JVM chạy Jetty: theo dõi tách biệt JVM Heap (`used` sau Full/Mixed GC qua `G1`/`ZGC`), Off-heap Direct ByteBuffer (`BufferPoolMXBean` `direct` — Jetty dùng `ArrayByteBufferPool` / `MappedByteBufferPool` cho I/O buffer và HTTP/2), `Metaspace` (dấu hiệu classloader leak khi deploy WAR), và số lượng `sessionsActive` trong `SessionHandler` (thủ phạm kinh điển gây đầy Old Gen nếu session giữ object lớn và không hết hạn kịp)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn phân biệt thread starvation với connection saturation khi request bắt đầu timeout như thế nào?"
+        knowledge: "Phân biệt hai trạng thái bão hòa khác nhau: Trong Connection Saturation, tổng kết nối mở chạm trần `ConnectionLimit` hoặc `ulimit -n` (accept bị từ chối/đứng ở TCP backlog) dù `QueuedThreadPool` vẫn còn nhiều idle thread nhàn rỗi (ví dụ hàng vạn kết nối HTTP keep-alive/WebSocket mở im lặng); Trong Thread Starvation, số kết nối mở vẫn chấp nhận được bình thường nhưng `busyThreads` chạm `maxThreads` và `queueSize` đầy ứ khiến request nằm chờ trong queue tới lúc timeout."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn xây dựng health check để phân biệt tiến trình Jetty đang sống với ứng dụng đã sẵn sàng nhận traffic ra sao?"
+        knowledge: "Thiết kế hai probe tách biệt cho Kubernetes/Load Balancer: Liveness probe kiểm tra nhẹ xem JVM và `QueuedThreadPool` có bị treo cứng hay không (tránh kiểm tra DB ngoài làm restart oan toàn cụm khi DB chập chờn); Readiness probe kiểm tra `Server.isStarted()` và trạng thái `GracefulHandler` không ở chế độ shutdown, các WAR/Servlet đã `init` xong, pool kết nối/phụ thuộc cốt lõi khỏe mạnh để chỉ định tuyến traffic vào node thực sự sẵn sàng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn lựa chọn các chỉ số và ngưỡng cảnh báo cho thread utilization, request latency, error rate và connection count như thế nào?"
+        knowledge: "Thiết lập cảnh báo hướng triệu chứng và bão hòa sớm: cảnh báo sớm (warning) khi `busyThreads / maxThreads > 75–80%` hoặc `queueSize > 0` duy trì nhiều phút; cảnh báo `connectionsActive / maxConnections (hoặc ulimit)` > 80%; cảnh báo phân vị `p95`/`p99` request latency vượt SLO và tỷ lệ lỗi `5xx` tăng đột biến (chứ không đợi đạt 100% sập mới báo), đồng thời tách riêng ngưỡng `4xx` để tránh nhiễu từ bot quét bên ngoài."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 11
+    groupName: "Kiểm thử tải, chẩn đoán sự cố và vận hành"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế load test để đánh giá throughput, p95/p99 latency và khả năng phục hồi sau burst trên Jetty như thế nào?"
+        knowledge: "Thiết kế bài kiểm tải chuẩn xác (k6, Gatling, wrk2): chạy giai đoạn warm-up đủ dài cho JVM JIT và connection pool ổn định trước khi ghi nhận số liệu; mô phỏng cả chế độ tải đều lẫn tải burst đột biến vượt ngưỡng sau đó hạ về bình thường để kiểm tra xem `QueuedThreadPool` queue, direct buffer và thời gian GC có xả sạch và p99 latency có hồi phục về mức nền hay bị kẹt kéo dài; đo bằng công cụ tránh coordinated omission."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn xác định nguyên nhân một Jetty server có CPU thấp nhưng response time cao bằng thread dump và access log như thế nào?"
+        knowledge: "Chẩn đoán bài toán kinh điển CPU thấp - Latency cao: lấy liên tiếp 3–5 thread dump cách nhau vài giây (`jstack`/`jcmd Thread.print`) và gom nhóm trạng thái các thread `qtp*`; nếu phần lớn `qtp*` ở trạng thái `BLOCKED` (chờ `synchronized` monitor) hoặc `WAITING`/`TIMED_WAITING` tại các lời gọi đồng bộ tới DB/HTTP downstream/pool kết nối (như HikariCP wait) thì đó là nghẽn khóa hoặc I/O chờ; đối chiếu timestamp và `%D` trong access log để xác nhận chính xác các endpoint gây kẹt."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn điều tra memory leak hoặc classloader leak sau nhiều lần deploy và undeploy như thế nào?"
+        knowledge: "Quy trình điều tra sau nhiều vòng hot-redeploy WAR: theo dõi biểu đồ `Metaspace`, Old Gen và số lượng `ClassLoader` qua JMX sau mỗi lần deploy + kích hoạt Full GC thử nghiệm; nếu lượng lớp nạp (`LoadedClassCount`) và Metaspace tăng bậc thang không giảm sau undeploy, thực hiện heap dump (`jcmd GC.heap_dump`), mở trên Eclipse MAT tìm các bản sao `WebAppClassLoader` có trạng thái đã dừng nhưng vẫn còn đường dẫn tới GC Roots (thread chưa tắt, `ThreadLocal`, static cache) để khắc phục trong `contextDestroyed`."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn phân tích lỗi connection reset hoặc client disconnect trong khi server đang ghi response như thế nào?"
+        knowledge: "Giải thích `org.eclipse.jetty.io.EofException` / `Broken pipe` / `Connection reset by peer`: xảy ra khi phía client (trình duyệt đóng tab, client timeout quá ngắn) hoặc reverse proxy/Load Balancer (vượt proxy timeout hoặc cắt keep-alive) đã đóng TCP socket trong lúc Jetty vẫn đang xử lý hoặc flush dữ liệu phản hồi. Cần phân biệt bình thường do client hủy giữa chừng với lỗi do lệch timeout giữa LB và Jetty (hoặc xử lý quá chậm vượt timeout của LB), đồng thời tránh log thành lỗi `ERROR` báo động giả trừ khi số lượng tăng đột biến."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn xây dựng quy trình nâng cấp Jetty và xác minh tương thích WAR, Servlet API, TLS và plugin sau nâng cấp ra sao?"
+        knowledge: "Lộ trình nâng cấp phiên bản Jetty an toàn: rà soát release notes về thay đổi namespace (`javax` -> `jakarta`), loại bỏ module/class cũ (như `HandlerCollection` -> `Handler.Sequence`, `NCSARequestLog` -> `CustomRequestLog` ở Jetty 12), và thay đổi mặc định bảo mật (`HttpCompliance` chặt hơn với header/URI, tắt TLS 1.0/1.1); kiểm thử toàn diện trên staging gồm deploy WAR/embedded khởi động sạch, chạy test TLS/ALPN/HTTP2, session, WebSocket và so sánh benchmark hiệu năng trước khi rollout canary."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn thiết kế runbook xác minh nguyên nhân gốc và hiệu quả khắc phục khi Jetty gặp lỗi deploy, timeout hoặc cạn tài nguyên như thế nào?"
+        knowledge: "Runbook ứng phó và nghiệm thu khắc phục trên Jetty: (1) Thu thập bằng chứng ban đầu theo triệu chứng (startup/deploy log cho lỗi WAR/classloader; JMX/metrics `QueuedThreadPool`, `ConnectionStatistics`, thread dump và access log cho lỗi timeout/cạn tài nguyên; `jcmd` heap/Metaspace/FD cho lỗi bộ nhớ); (2) Khoanh vùng tầng lỗi (OS/LB vs Connector/TLS vs ThreadPool/ClassLoader vs Downstream); (3) Sau khi áp dụng cấu hình sửa lỗi hoặc vá mã, xác minh hiệu quả bằng các chỉ số: zero deploy error, `queueSize` về 0, `busyThreads` ổn định dưới ngưỡng, `EofException`/5xx giảm về mức nền và vượt qua kiểm thử tải hồi quy."
+        answer: ""
+        readmeRelated: {anchorList: []}

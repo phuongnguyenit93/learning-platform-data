@@ -1,0 +1,480 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Event Loop, Scheduler và vòng đời tài nguyên dùng chung"
+    cases:
+      - index: 0
+        situation: "Một API Spring WebFlux gọi JDBC repository trực tiếp bên trong map trên Reactor Netty event loop; vài truy vấn chậm giữ các event loop thread và nhiều request HTTP không liên quan cùng bị trễ dù CPU tổng còn thấp."
+        resolve: "Chuyển lời gọi JDBC đồng bộ sang scheduler dành riêng cho blocking (`Schedulers.boundedElastic()`) bằng `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())` (hoặc chuyển sang R2DBC bất đồng bộ hoàn toàn), đồng thời kích hoạt BlockHound trong kiểm thử để phát hiện sớm mọi lệnh blocking trên thread `reactor-http-nio`."
+        knowledge: "Reactor Netty dùng số lượng nhỏ event loop thread (thường bằng số CPU core) để điều phối I/O không chặn cho hàng nghìn kết nối đồng thời. Khi một thread bị giữ bởi I/O đồng bộ như JDBC, toàn bộ socket gắn trên cùng event loop đó đều bị đình trệ dù CPU tổng vẫn nhàn rỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm chuyển lệnh block() sang đoạn sau publishOn nhưng lệnh blocking vẫn được thực thi trước khi đổi scheduler; ứng dụng tiếp tục chặn thread reactor-http-nio và phát cảnh báo blocking call."
+        resolve: "Loại bỏ hoàn toàn `.block()` khỏi chuỗi reactive chạy trên event loop và thay bằng các toán tử ghép nối bất đồng bộ như `flatMap` hoặc `zipWhen`; nếu buộc phải gọi hàm đồng bộ legacy, bọc toàn bộ lời gọi trong `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())` để tác vụ chạy trên worker thread ngay từ khi subscribe."
+        knowledge: "Toán tử `publishOn` chỉ chuyển thread thực thi cho các toán tử đứng phía sau nó theo chiều phát dữ liệu (`onNext`), còn phần khởi tạo dữ liệu phía trước hoặc lệnh `.block()` đặt trực tiếp trong biểu thức vẫn chạy ngay trên thread hiện tại là event loop `reactor-http-nio`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng gọi thư viện mã hóa đồng bộ tốn CPU trên event loop; khi payload lớn xuất hiện, event loop không kịp xử lý I/O dù không có thao tác network nào bị nghẽn."
+        resolve: "Đẩy tác vụ mã hóa hoặc xử lý CPU nặng ra khỏi event loop sang scheduler giới hạn theo số nhân CPU (như `Schedulers.parallel()` hoặc pool tính toán riêng) thông qua `publishOn`/`subscribeOn`, đồng thời xử lý payload lớn theo từng mảnh nhỏ hoặc tận dụng tăng tốc phần cứng thay vì chạy đồng bộ nguyên khối."
+        knowledge: "Event loop thread không chỉ nhạy cảm với blocking I/O mà còn bị nghẽn bởi tác vụ CPU-bound kéo dài. Vì mỗi event loop phục vụ tuần tự hàng loạt kết nối trên một luồng đơn, một phép mã hóa tốn nhiều mili-giây sẽ làm tăng độ trễ dây chuyền cho mọi kết nối khác trên cùng luồng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm đưa toàn bộ xử lý blocking sang boundedElastic nhưng tạo scheduler riêng không giới hạn và không dispose; số thread tăng dần khi tải cao và tiến trình tiêu thụ nhiều bộ nhớ."
+        resolve: "Tái sử dụng `Schedulers.boundedElastic()` mặc định (hoặc tạo `Schedulers.newBoundedElastic(threadCap, queuedTaskCap, name)` có trần số thread, giới hạn hàng đợi và thời gian sống rõ ràng), đồng thời gọi `dispose()` / `disposeLater()` trong pha shutdown của ứng dụng."
+        knowledge: "Scheduler không giới hạn tạo thêm thread mới liên tục khi tải tăng cao mà không có cơ chế điều tiết hàng đợi. Mỗi thread JVM tiêu tốn bộ nhớ stack riêng và làm tăng chi phí context switch của hệ điều hành, dẫn tới phình bộ nhớ và sụt giảm thông lượng tổng thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng dùng Reactor Netty global resources trong nhiều test integration; test tạo và dispose tài nguyên dùng chung không đúng vòng đời khiến test khác lỗi kết nối ngẫu nhiên."
+        resolve: "Trong các integration test cần vòng đời tách biệt, cấp phát `LoopResources` và `ConnectionProvider` riêng cho từng `HttpClient`/`HttpServer` kiểm thử rồi giải phóng sau test; nếu dùng tài nguyên toàn cục `HttpResources`, giữ nguyên vòng đời chung suốt JVM test suite và không dispose giữa các test."
+        knowledge: "`HttpResources` nắm giữ `LoopResources` và `ConnectionProvider` toàn cục dùng chung cho mọi Reactor Netty client/server mặc định trong JVM. Khi một test gọi dispose tài nguyên toàn cục không đúng lúc, các kết nối và event loop mà test khác đang sử dụng bị đóng đột ngột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một service tạo LoopResources mới cho mỗi WebClient thay vì tái sử dụng; số event loop group và thread tăng theo số client, gây overhead và khó kiểm soát shutdown."
+        resolve: "Dùng chung một `LoopResources` cấp ứng dụng (qua `HttpResources` mặc định hoặc chia sẻ một bean `ReactorResourceFactory` / `LoopResources` duy nhất) cho các `HttpClient`/`WebClient`, chỉ tách riêng `LoopResources` khi có nhu cầu cô lập tải hoặc cấu hình thread chuyên biệt."
+        knowledge: "Mỗi thực thể `LoopResources` khởi tạo một nhóm thread `EventLoopGroup` độc lập. Việc tạo mới `LoopResources` cho từng `WebClient` làm số lượng thread NIO nhân lên theo số client, gây lãng phí bộ nhớ, tăng cạnh tranh CPU và phức tạp hóa quá trình shutdown."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng gọi disposeLater cho ConnectionProvider dùng chung khi một bean bị đóng; các client khác đang chạy không lấy được connection mới sau khi một thành phần kết thúc vòng đời."
+        resolve: "Quản lý vòng đời `ConnectionProvider` dùng chung ở cấp container/ứng dụng (đóng sau cùng khi toàn bộ client đã ngừng), tuyệt đối không để một bean tiêu thụ đơn lẻ gọi `disposeLater()` trực tiếp trên pool chung; nếu thành phần nào cần vòng đời đóng mở độc lập thì cấp phát `ConnectionProvider` riêng."
+        knowledge: "`ConnectionProvider` quản lý tập pool kết nối TCP/HTTP dùng chung cho các client gắn với nó. Khi `disposeLater()` được gọi, trạng thái pool chuyển sang đã đóng, lập tức từ chối mọi yêu cầu lấy kết nối mới từ các thành phần khác vẫn đang vận hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "HttpServer, TcpServer, TcpClient và giao tiếp socket"
+    cases:
+      - index: 0
+        situation: "HttpServer được bind trên cổng cấu hình nhưng bind address chỉ là loopback trong container; health check nội bộ thành công còn traffic từ service khác nhận connection refused."
+        resolve: "Cấu hình tường minh địa chỉ bind là `0.0.0.0` qua `HttpServer.create().host(\"0.0.0.0\").port(port)` (hoặc địa chỉ giao diện mạng container thay cho `127.0.0.1`/`localhost`), sau đó kiểm tra lại socket lắng nghe thực tế bằng công cụ mạng bên trong container."
+        knowledge: "Địa chỉ loopback (`127.0.0.1`) chỉ tiếp nhận kết nối nội bộ trong cùng network namespace. Health check chạy bên trong chính container vẫn kết nối qua loopback thành công, nhưng lưu lượng từ service khác đi vào giao diện mạng bên ngoài của container sẽ bị nhân từ chối (`Connection refused`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một HttpServer xử lý request body lớn bằng cách gom toàn bộ thành byte array trước khi parse; nhiều request đồng thời làm heap tăng mạnh và GC pause kéo dài."
+        resolve: "Tránh gom toàn bộ thân request bằng `receive().aggregate().asByteArray()`; xử lý trực tiếp dữ liệu dạng stream (`Flux<ByteBuf>` / `DataBuffer`) qua parser streaming hoặc ghi tuần tự ra lưu trữ bất đồng bộ, đồng thời cấu hình giới hạn kích thước request tối đa."
+        knowledge: "Việc gom nguyên payload lớn thành một `byte[]` buộc JVM cấp phát vùng nhớ liên tục trên heap theo cấp số nhân với số request đồng thời. Cách làm này triệt tiêu ưu điểm streaming của Netty, tạo áp lực lớn lên Old Generation và gây các đợt dừng GC kéo dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "TCP server dùng receive().asString() để giả định mỗi lần nhận là một message hoàn chỉnh; TCP có thể chia một message qua nhiều buffer hoặc gộp nhiều message nên parser đọc sai ranh giới."
+        resolve: "Bổ sung Netty framing decoder vào pipeline kết nối qua `doOnConnection(conn -> conn.addHandlerLast(...))` như `LineBasedFrameDecoder`, `DelimiterBasedFrameDecoder` hoặc `LengthFieldBasedFrameDecoder` trước tầng đọc dữ liệu ứng dụng để tách chuẩn ranh giới từng thông điệp."
+        knowledge: "TCP truyền tải dữ liệu dưới dạng dòng byte liên tục (byte stream) chứ không bảo toàn ranh giới message của tầng ứng dụng. Một message có thể bị cắt qua nhiều lần đọc hoặc nhiều message bị gộp vào cùng một `ByteBuf` tùy thuộc kích thước gói tin và bộ đệm socket."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một TcpClient gửi các message JSON liên tiếp trên cùng socket nhưng không có length prefix hoặc delimiter framing; phía server không thể xác định điểm kết thúc của từng message."
+        resolve: "Thống nhất giao thức phân tách message hai đầu giữa `TcpClient` và server: chèn ký tự phân tách chuẩn (như `\\n` theo NDJSON) hoặc thêm header độ dài ở client kết hợp `LengthFieldPrepender` và `LengthFieldBasedFrameDecoder` tương ứng ở phía server."
+        knowledge: "Nếu gửi nối tiếp các chuỗi JSON trên cùng một socket TCP mà không có ký tự phân tách hoặc tiền tố độ dài (length prefix), phía server không có dấu hiệu ranh giới ở tầng truyền tải để cắt chính xác điểm kết thúc và điểm bắt đầu giữa các JSON liền kề."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "TCP client chỉ xử lý inbound receive stream mà không giám sát connection.onDispose; socket bị đóng từ xa nhưng ứng dụng giữ trạng thái session cũ và không reconnect đúng cách."
+        resolve: "Đăng ký lắng nghe sự kiện đóng kết nối qua `connection.onDispose(...)` (hoặc theo dõi `closeFuture` của channel) để dọn dẹp trạng thái session, hủy các subscription liên quan và kích hoạt cơ chế tái kết nối có kiểm soát (backoff + jitter)."
+        knowledge: "Luồng `inbound.receive()` phản ánh dữ liệu đọc vào chứ không bao phủ toàn bộ trạng thái kết nối khi socket bị ngắt đột ngột ở mức transport. `connection.onDispose()` cung cấp tín hiệu chắc chắn khi kết nối thực sự chấm dứt để ứng dụng làm sạch trạng thái và reconnect kịp thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng gọi outbound.send(Flux) nhưng không subscribe hoặc nối vào send().then(); dữ liệu không được ghi ra socket dù publisher đã được tạo."
+        resolve: "Luôn nối Publisher trả về từ `outbound.send(...)` vào chuỗi reactive của handler (ví dụ `return outbound.sendString(...).then(...)`), đảm bảo Reactor Netty nhận được subscription điều khiển quá trình đưa dữ liệu xuống channel và flush ra socket."
+        knowledge: "Theo đặc tả Reactive Streams, `Mono`/`Flux` hoạt động theo cơ chế lazy và không thực thi bất kỳ tác vụ I/O nào nếu không có Subscriber. Gọi `outbound.send(Flux)` mà không ghép vào chuỗi `Mono<Void>` trả về khiến tác vụ ghi không bao giờ được đăng ký lên `Channel`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một TCP client tái sử dụng Connection sau khi remote peer đóng socket; lần write tiếp theo thất bại với connection reset và logic retry không tạo connection mới."
+        resolve: "Kiểm tra `connection.isDisposed()` trước khi tái sử dụng hoặc quản lý kết nối qua `ConnectionProvider` kết hợp retry tạo kết nối mới từ `TcpClient.connect()` khi gặp lỗi đóng socket (`IOException`/channel closed), thay vì giữ và retry lại trên chính đối tượng `Connection` đã chết."
+        knowledge: "Mỗi `Connection` trong `TcpClient` gắn liền với một Netty `Channel` cụ thể. Khi remote peer đã đóng socket, channel chuyển sang trạng thái không hoạt động vĩnh viễn và không thể phục hồi bằng cách gửi lại dữ liệu trên cùng thực thể `Connection` đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "HTTP client gọi endpoint nội bộ qua DNS nhưng resolver cache giữ IP cũ sau khi service được thay pod; kết nối tiếp tục thất bại cho tới khi cache hết hạn."
+        resolve: "Giảm thời gian cache DNS trên `HttpClient` qua `.resolver(spec -> spec.cacheMaxTimeToLive(Duration.ofSeconds(10)).cacheMinTimeToLive(Duration.ZERO))` (hoặc dùng `RoundRobinDnsAddressResolverGroup` / endpoint Service ổn định), đồng thời đặt `maxLifeTime` trên `ConnectionProvider` để làm mới kết nối định kỳ."
+        knowledge: "`HttpClient` mặc định dùng trình phân giải DNS bất đồng bộ nội bộ của Netty với bộ nhớ đệm TTL riêng. Khi pod dịch vụ phía sau thay đổi IP nhanh hơn chu kỳ hết hạn cache DNS, các kết nối mới vẫn phân giải ra địa chỉ IP cũ không còn tồn tại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Connection Pool và quản lý vòng đời kết nối HTTP"
+    cases:
+      - index: 0
+        situation: "Reactor Netty HttpClient có nhiều request đồng thời nhưng maxConnections đặt quá thấp; pending acquire tăng, request chờ lấy connection và response timeout xuất hiện trước khi request được gửi."
+        resolve: "Nâng ngưỡng `maxConnections` trong `ConnectionProvider` tương xứng với lưu lượng đồng thời thực tế (ước tính theo tích RPS và thời gian phản hồi trung bình), đồng thời giám sát `pendingAcquireCount` và `acquireTime` để điều chỉnh kịp thời trước khi chạm trần."
+        knowledge: "Khi mọi slot kết nối trong `ConnectionProvider` đang bận ở mức `maxConnections`, request mới phải xếp hàng chờ ở trạng thái `pendingAcquire`. Thời gian chờ slot vẫn tiêu hao ngân sách thời gian của request nên dễ gây timeout trước khi gói tin kịp rời khỏi client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Pool đạt maxConnections trong khi backend vẫn khỏe; pendingAcquireTimeout quá ngắn làm request thất bại khi chờ slot dù connection hiện tại sẽ sớm được trả về."
+        resolve: "Tăng `pendingAcquireTimeout` (và cân chỉnh `pendingAcquireMaxCount`) đủ dài để chịu được các nhịp tăng tải ngắn hạn khi slot kết nối sắp được giải phóng về pool, nhưng vẫn giữ nhỏ hơn deadline tổng để ngắt kịp thời khi backend suy giảm kéo dài."
+        knowledge: "`pendingAcquireTimeout` giới hạn thời gian tối đa một yêu cầu được chờ để lấy kết nối từ pool. Nếu đặt quá ngắn so với độ trễ xử lý một request bình thường của upstream, client sẽ thất bại sớm vì `PoolAcquireTimeoutException` dù backend vẫn đang xử lý ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng tăng maxConnections rất cao để xóa pending acquire nhưng backend có giới hạn connection thấp; database proxy hoặc upstream bị quá tải và tỷ lệ 5xx tăng."
+        resolve: "Giới hạn `maxConnections` dựa trên ngưỡng chịu tải thực tế của upstream nhân với số instance client, kết hợp `pendingAcquireMaxCount` hữu hạn, rate limiting hoặc circuit breaker ở phía client thay vì mở rộng pool một cách vô hạn."
+        knowledge: "Tăng `maxConnections` quá cao làm mất vai trò điều tiết tải của connection pool. Hàng loạt kết nối mới được mở dồn dập đổ thẳng vào database proxy hoặc dịch vụ đích, vượt quá giới hạn xử lý của chúng và đẩy tỷ lệ lỗi 5xx tăng vọt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "ConnectionProvider dùng maxIdleTime dài hơn idle timeout của load balancer; pool tái sử dụng socket đã bị middlebox đóng và request đầu tiên trên connection stale thất bại."
+        resolve: "Cấu hình `maxIdleTime` trên `ConnectionProvider` ngắn hơn idle timeout của load balancer, firewall hoặc upstream một khoảng an toàn (thường nhỏ hơn ít nhất 10–30 giây), kết hợp `evictInBackground(Duration)` để chủ động đóng các kết nối nhàn rỗi trước khi middlebox ngắt âm thầm."
+        knowledge: "Load balancer hoặc NAT gateway thường âm thầm xóa phiên kết nối khi nhàn rỗi quá ngưỡng mà không báo kịp cho client. Khi pool tái sử dụng socket hết hạn này, request đầu tiên gửi qua đó sẽ gặp lỗi đặt lại kết nối (connection reset) hoặc treo timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Pool giữ connection quá lâu qua nhiều lần deploy backend; maxLifeTime chưa được cấu hình nên các socket cũ tiếp tục được tái sử dụng sau khi upstream thay đổi topology."
+        resolve: "Đặt `maxLifeTime(Duration)` hợp lý trên `ConnectionProvider` kết hợp `evictInBackground(...)` để buộc pool xoay vòng thay thế kết nối định kỳ sau một khoảng thời gian sống nhất định, giúp lưu lượng mới phân bổ lại tới các pod/instance mới sau deploy."
+        knowledge: "Kết nối HTTP keep-alive và HTTP/2 có thể tồn tại rất lâu nếu lưu lượng liên tục không rơi vào trạng thái idle. Thiếu `maxLifeTime` khiến socket ghim chặt vào các bản backend cũ, gây lệch tải và bỏ qua các node mới vừa được triển khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng tạo ConnectionProvider mới theo từng request để cấu hình timeout động; pool không được tái sử dụng, số socket và thread quản lý tăng mạnh."
+        resolve: "Khởi tạo duy nhất một `ConnectionProvider` dùng chung theo vòng đời ứng dụng để giữ kết nối keep-alive, còn cấu hình timeout linh hoạt theo từng request thì áp dụng qua bản dẫn xuất nhẹ của `HttpClient` (`responseTimeout(Duration)`) hoặc toán tử `.timeout(...)` trên Publisher trả về."
+        knowledge: "Mỗi `ConnectionProvider` tạo lập bảng quản lý pool và tác vụ thu hồi riêng; khởi tạo nó trên từng request làm mất hoàn toàn tái sử dụng socket/TLS (biến mọi lời gọi thành kết nối lạnh mới) và gây phình socket cùng thread quản lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "HttpClient dùng một ConnectionProvider cho nhiều host nhưng cấu hình giới hạn pool không phù hợp với tải lệch; một upstream chiếm slot và các host khác bị pending acquire."
+        resolve: "Sử dụng cấu hình theo từng host trong `ConnectionProvider` (`forHost(hostAddress, spec -> ...)`), hoặc tách riêng `ConnectionProvider` / `HttpClient` cho các nhóm upstream có mức tải và đặc tính độ trễ khác biệt để bảo đảm ngưỡng `maxConnections` và hàng đợi độc lập."
+        knowledge: "Mặc dù `ConnectionProvider` tổ chức pool theo địa chỉ đích, việc áp dụng một cấu hình đồng nhất hoặc chia sẻ giới hạn chung không phù hợp với phân bổ lưu lượng lệch giữa các host dễ khiến upstream tải nặng hoặc chậm chạm trần kết nối và ảnh hưởng tới việc điều phối slot cho các host khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Client nhận response headers nhưng không consume hoặc release response body khi nhánh xử lý lỗi; connection không được trả lại pool và pending acquire tăng theo thời gian."
+        resolve: "Luôn tiêu thụ hoặc giải phóng đầy đủ response body trên mọi nhánh thực thi kể cả nhánh xử lý lỗi HTTP 4xx/5xx (dùng `releaseBody()` hoặc `bodyToMono(Void.class)` trong `WebClient`, hoặc đọc hết `responseContent()` trong `HttpClient`), không bỏ dở Publisher body."
+        knowledge: "Trong Reactor Netty, kết nối HTTP chỉ quay trở về trạng thái rảnh trong `ConnectionProvider` sau khi toàn bộ stream body của phản hồi được tiêu thụ tới EOF hoặc kênh bị hủy tường minh. Nếu nhánh lỗi không consume body, kết nối tiếp tục bị giữ và làm cạn pool theo thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một WebClient filter đọc response body để log rồi trả tiếp response đã bị tiêu thụ; controller downstream nhận body rỗng hoặc lỗi decode vì publisher chỉ được tiêu thụ một lần."
+        resolve: "Tránh đọc trực tiếp `Flux<DataBuffer>` trong filter nếu muốn downstream vẫn giải mã được dữ liệu; khi cần kiểm tra nội dung phục vụ debug, sao chép có giới hạn dung lượng và tái dựng lại body qua `ClientResponse.mutate().body(...)` hoặc dùng `wiretap` có kiểm soát ở môi trường thử nghiệm."
+        knowledge: "Luồng body reactive trong Reactor Netty truyền dữ liệu theo cơ chế một lần tiêu thụ (single-use `ByteBuf` stream) để tránh giữ bản sao trên bộ nhớ. Sau khi filter subscribe để log, toàn bộ chunk đã bị đọc và giải phóng nên downstream chỉ nhận được luồng rỗng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Timeout, Cancellation và chiến lược Retry"
+    cases:
+      - index: 0
+        situation: "Ứng dụng đặt connectTimeout 2 giây nhưng không cấu hình responseTimeout; TCP connection thiết lập nhanh còn server xử lý chậm vô thời hạn và request treo lâu hơn SLA."
+        resolve: "Cấu hình đồng thời `ChannelOption.CONNECT_TIMEOUT_MILLIS` cho bước thiết lập TCP và `HttpClient.responseTimeout(Duration)` cho pha chờ phản hồi từ server sau khi gửi xong request, bám sát mức SLA của dịch vụ gọi tới."
+        knowledge: "`CONNECT_TIMEOUT_MILLIS` chỉ bảo vệ giai đoạn bắt tay TCP ban đầu. Khi socket đã kết nối thành công nhưng không có `responseTimeout`, `HttpClient` sẽ chờ vô thời hạn nếu phía server xử lý chậm bất thường hoặc bị treo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm cấu hình responseTimeout nhưng tưởng đây là deadline tổng cho toàn bộ chuỗi reactive; các bước chờ pool, DNS hoặc retry vẫn kéo dài vượt thời gian nghiệp vụ cho phép."
+        resolve: "Phân tách rõ ngân sách thời gian từng tầng: dùng `responseTimeout` cho mỗi lần chờ phản hồi mạng, `pendingAcquireTimeout` cho chờ pool, và bọc thêm toán tử `.timeout(totalDeadline)` ở bên ngoài toàn bộ chuỗi reactive (gồm cả retry) để khống chế SLA tổng thể."
+        knowledge: "`HttpClient.responseTimeout` chỉ đo thời gian từ lúc gửi xong request tới khi nhận phản hồi trên channel cho một lần thử. Nó không bao gồm thời gian chờ phân giải DNS, chờ slot trong connection pool, bắt tay TLS hay thời gian nghỉ giữa các lần retry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "HttpClient đặt ReadTimeoutHandler và WriteTimeoutHandler ở channel pipeline dùng chung connection pool; timeout handler còn sót sau một request có thể ảnh hưởng request tiếp theo trên connection tái sử dụng."
+        resolve: "Ưu tiên sử dụng API `HttpClient.responseTimeout(Duration)` để Reactor Netty tự động gắn và dọn sạch handler theo vòng đời từng request; nếu tự thêm handler vào pipeline qua `doOnRequest`, phải tháo bỏ tường minh trong `doAfterResponseSuccess` và `doOnResponseError`."
+        knowledge: "Connection pool tái sử dụng cùng một Netty `Channel` và `ChannelPipeline` qua nhiều HTTP request liên tiếp. Các `ReadTimeoutHandler` hoặc `WriteTimeoutHandler` gắn vĩnh viễn mà không gỡ sau khi hoàn tất giao dịch sẽ còn tồn tại và kích hoạt sai lên các request tiếp theo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "TCP client chỉ đặt connect timeout; sau khi kết nối thành công, peer ngừng gửi dữ liệu nhưng receive stream không có read timeout hoặc application-level deadline nên subscription treo."
+        resolve: "Gắn `ReadTimeoutHandler` hoặc `IdleStateHandler` vào pipeline của `TcpClient` thông qua `doOnConnected(conn -> conn.addHandlerLast(...))` để phát hiện peer im lặng quá lâu, kết hợp `.timeout(...)` ở chuỗi reactive cho hạn mức tổng của luồng dữ liệu."
+        knowledge: "Ở tầng TCP thuần túy không có ngữ nghĩa request-response, một kết nối đã thiết lập vẫn giữ trạng thái mở vô thời hạn nếu peer ngừng gửi mà không gửi FIN/RST. Chỉ đặt connect timeout không giúp phát hiện trạng thái treo đọc sau khi đã kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng dùng timeout trên Mono response nhưng không propagate cancellation tới công việc upstream; request đã hết hạn ở client nhưng server tiếp tục xử lý và giữ tài nguyên."
+        resolve: "Đảm bảo tín hiệu `cancel()` từ `.timeout()` được truyền xuyên suốt tới Publisher của Reactor Netty `HttpClient` (tránh ngắt chuỗi bằng `cache()`, `toFuture()` không propagate cancel hay subscribe tách biệt), giúp client đóng stream/kết nối và báo cho server dừng xử lý."
+        knowledge: "Trong Reactor, khi toán tử `.timeout()` hết hạn, tín hiệu `cancel()` đi ngược lên upstream làm Reactor Netty hủy request (gửi `RST_STREAM` trong HTTP/2 hoặc đóng kết nối HTTP/1.1). Phía server dựa vào tín hiệu ngắt kết nối này để dừng công việc đang xử lý và thu hồi tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "RetryWhen được cấu hình retry mọi lỗi kết nối cho POST tạo đơn hàng; response timeout xảy ra sau khi server đã commit đơn và retry tạo giao dịch trùng."
+        resolve: "Thu hẹp điều kiện `Retry.filter(...)` để chỉ tự động thử lại đối với các lỗi xảy ra trước khi request được truyền tới server (như lỗi kết nối mạng ban đầu hoặc `POST` có gắn **idempotency key** được server kiểm tra chống trùng), tránh retry mù quáng khi gặp `responseTimeout` trên thao tác tạo đơn."
+        knowledge: "Lỗi `responseTimeout` hoặc đọc chậm có thể xảy ra sau khi server đã nhận request và thực hiện ghi dữ liệu thành công nhưng phản hồi quay về bị trễ. Retry lại thao tác ghi không có tính idempotent (lũy đẳng) sẽ tạo ra các đơn hàng hoặc giao dịch bị nhân bản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm retry liên tục khi pool pending acquire timeout; retry tạo thêm request cạnh tranh cùng pool và khuếch đại nghẽn thay vì chờ tài nguyên phục hồi."
+        resolve: "Loại trừ các ngoại lệ cạn tài nguyên cục bộ (như `PoolAcquireTimeoutException`) khỏi danh sách lỗi được retry trong `Retry.filter(...)`, thay vào đó fail-fast, giảm tải qua circuit breaker hoặc áp dụng fallback hợp lý."
+        knowledge: "Lỗi hết thời gian chờ slot trong pool bắt nguồn từ sự quá tải ngay tại hàng đợi client, không phải sự cố nhất thời của đường truyền. Tiếp tục retry lúc này chỉ bơm thêm yêu cầu vào chính hàng đợi đang tắc của cùng pool và làm tình trạng nghẽn lan rộng nhanh hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Retry policy không có backoff hoặc jitter; khi upstream phục hồi, hàng nghìn client retry đồng thời tạo traffic spike và backend lại quá tải."
+        resolve: "Cấu hình `Retry.backoff(maxAttempts, firstBackoff).maxBackoff(max).jitter(0.5)` thay vì retry tức thời hoặc theo chu kỳ cố định, nhằm giãn cách thời gian chờ theo cấp số nhân và phân tán ngẫu nhiên thời điểm thử lại giữa các client."
+        knowledge: "Khi toàn bộ client retry đồng loạt không có backoff và jitter, thời điểm dịch vụ đích vừa hồi phục sẽ hứng chịu lượng lớn yêu cầu dồn vào cùng một khoảnh khắc (**thundering herd**), tiếp tục đánh sập hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "HttpClient không giới hạn thời gian toàn bộ chuỗi retry; mỗi attempt có timeout riêng nhưng tổng thời gian vượt deadline của API gọi tới."
+        resolve: "Đặt toán tử `.timeout(overallBudget)` bao bên ngoài toán tử `.retryWhen(...)` (hoặc kiểm tra thời gian còn lại trước khi thực hiện lượt retry mới) để bảo đảm tổng thời gian toàn chuỗi thử lại không bao giờ vượt quá deadline của API gọi tới."
+        knowledge: "Timeout cấu hình trên `HttpClient` chỉ giới hạn từng lần gọi đơn lẻ. Nếu cho phép 3–4 lượt retry cộng thêm thời gian backoff, tổng thời gian chờ của một request có thể lớn gấp nhiều lần SLA dù từng lần thử đều tuân thủ timeout riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Bảo mật TLS/mTLS và giao thức HTTP/2"
+    cases:
+      - index: 0
+        situation: "TLS handshake thất bại vì client tin CA khác với chứng chỉ server; đội vận hành chỉ tăng connect timeout dù lỗi xảy ra ở bước xác thực chứng chỉ."
+        resolve: "Kiểm tra chính xác stacktrace lỗi (`SSLHandshakeException` / `ValidatorException`) và cấu hình `TrustManagerFactory` chứa đúng CA gốc hoặc chuỗi chứng chỉ tin cậy của server vào `SslContextBuilder` trong `HttpClient.secure(...)`, thay vì tăng `connectTimeout`."
+        knowledge: "TCP `connectTimeout` chỉ chi phối quá trình bắt tay 3 bước trước khi TLS diễn ra. Khi CA không khớp, pha xác thực chứng chỉ trong bắt tay TLS sẽ bị từ chối ngay lập tức bất kể ngưỡng thời gian chờ kết nối TCP dài hay ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng cấu hình custom trust manager chấp nhận mọi certificate để xử lý lỗi môi trường; kết nối thành công nhưng mất xác thực danh tính server."
+        resolve: "Loại bỏ ngay `InsecureTrustManagerFactory` hoặc TrustManager bỏ qua kiểm tra chứng chỉ; nạp đúng chứng chỉ CA nội bộ (hoặc file PEM/TrustStore riêng) vào `SslContextBuilder` theo từng môi trường và chuẩn hóa quy trình cấp phát chứng chỉ tự động."
+        knowledge: "Vô hiệu hóa xác thực chứng chỉ làm client chấp nhận mọi máy chủ giả mạo trình ra bất kỳ chứng chỉ nào. Dù lưu lượng vẫn được mã hóa đối xứng, ứng dụng mất toàn bộ khả năng chống tấn công xen giữa (Man-in-the-Middle)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Reactor Netty HttpClient dùng SNI theo hostname mặc định nhưng request đi tới IP trực tiếp; server trả certificate cho domain khác và hostname verification thất bại."
+        resolve: "Truyền URL chứa đúng tên miền hợp lệ thay vì IP trực tiếp để Reactor Netty gửi đúng phần mở rộng SNI và đối chiếu hostname với trường SAN trong chứng chỉ; nếu kiến trúc bắt buộc nối qua IP, cấp chứng chỉ có SAN phù hợp hoặc tùy biến tên xác thực/SNI khớp hạ tầng hợp pháp thay vì tắt kiểm tra."
+        knowledge: "Trong TLS, client sử dụng tên miền làm giá trị **SNI (Server Name Indication)** giúp server chọn đúng chứng chỉ trả về, sau đó đối chiếu tên miền đó với danh sách **SAN** của chứng chỉ. Kết nối trực tiếp qua IP khiến SNI bị thiếu tên miền mục tiêu hoặc đối chiếu hostname bị lệch dẫn tới lỗi xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "TLS handshake timeout quá thấp đối với kết nối qua mạng liên vùng; request bị hủy trước khi bắt tay hoàn tất trong khi các kết nối nội vùng vẫn hoạt động."
+        resolve: "Tăng `handshakeTimeout` trong `HttpClient.secure(spec -> spec.sslContext(...).handshakeTimeout(Duration.ofSeconds(...)))` tương xứng độ trễ RTT liên vùng, kết hợp duy trì kết nối lâu dài trong pool và bật TLS session resumption để hạn chế tần suất bắt tay toàn phần."
+        knowledge: "Thiết lập phiên TLS đòi hỏi thêm 1–2 vòng RTT trao đổi bản tin xác thực sau khi hoàn tất TCP connect. Trên tuyến mạng liên vùng có RTT cao hoặc mất gói nhẹ, thời gian hoàn tất handshake tăng đáng kể khiến timeout quá thấp cắt đứt kết nối khi chưa xong bắt tay."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Chứng chỉ client mTLS được rotate nhưng Reactor Netty client giữ SSL context cũ; các kết nối mới bị upstream từ chối sau thời điểm rollover."
+        resolve: "Triển khai cơ chế reload chứng chỉ định kỳ bằng cách tái tạo `SslContext` mới và áp dụng vào `HttpClient` mới (hoặc xoay vòng cấu hình client theo sự kiện cập nhật file chứng chỉ), kết hợp đặt `maxLifeTime` trên pool để dần thay thế các kết nối mang phiên mTLS cũ."
+        knowledge: "Đối tượng Netty `SslContext` đọc cặp khóa và chứng chỉ từ đĩa vào bộ nhớ tại thời điểm khởi tạo và không tự theo dõi thay đổi trên hệ thống tệp. Khi chứng chỉ client mTLS được xoay vòng trên đĩa, kết nối mới vẫn trình bày chứng chỉ cũ nếu `SslContext` không được dựng lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "HTTP/2 client mở nhiều stream đồng thời trên một connection; giới hạn concurrent streams phía server đạt trần và các request mới phải chờ dù connection pool còn một socket khỏe."
+        resolve: "Đặt `maxConnections` và cấu hình HTTP/2 pool hợp lý (kiểm tra `http2Settings` và giới hạn `maxConcurrentStreams`) để khi một kết nối HTTP/2 chạm ngưỡng stream đồng thời tối đa do server công bố, pool có thể mở thêm socket mới phân tải thay vì dồn toàn bộ trên một kết nối."
+        knowledge: "HTTP/2 cho phép ghép nhiều request song song trên một socket TCP, nhưng bị chặn trần bởi tham số `SETTINGS_MAX_CONCURRENT_STREAMS` phía server (thường 100–128). Khi vượt trần đó trên một kết nối duy nhất, các stream mới phải xếp hàng chờ dù băng thông mạng chưa bão hòa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "HTTP/2 flow control window nhỏ đối với response streaming lớn; throughput giảm và các stream chờ window update trong khi ứng dụng tưởng network bandwidth là nút nghẽn."
+        resolve: "Điều chỉnh tăng kích thước initial window của luồng và kết nối HTTP/2 trong `http2Settings(spec -> spec.initialWindowSize(...))` cân xứng với tích băng thông – độ trễ (BDP) để tránh việc bên gửi phải tạm dừng truyền dữ liệu chờ khung `WINDOW_UPDATE`."
+        knowledge: "HTTP/2 thực thi kiểm soát luồng dựa trên tín dụng (credit-based flow control) độc lập với TCP window. Với đường truyền có RTT đáng kể và response streaming lớn, cửa sổ mặc định nhỏ khiến bên gửi dùng hết hạn mức rất nhanh và phải ngồi chờ gói `WINDOW_UPDATE` mới được gửi tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Server gửi GOAWAY khi graceful shutdown; client tiếp tục dùng connection cũ cho request mới và cần xử lý retry những stream chưa được xử lý theo semantics HTTP/2."
+        resolve: "Xử lý chuẩn xác sự kiện `GOAWAY` trên HTTP/2 client: dừng cấp phát stream mới vào kết nối đã nhận `GOAWAY`, mở kết nối mới thay thế, và cấu hình cơ chế retry cho các stream có ID lớn hơn `Last-Stream-ID` vì chúng được bảo đảm chưa hề được server xử lý."
+        knowledge: "Trong giao thức HTTP/2, server gửi khung `GOAWAY` kèm `Last-Stream-ID` khi shutdown mềm: mọi stream có ID nhỏ hơn hoặc bằng giá trị này có thể đã hoặc đang được xử lý hoàn tất trên socket cũ, còn các stream mới có ID lớn hơn chắc chắn bị từ chối và an toàn để gửi lại qua kết nối mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Backpressure, Streaming và quản lý bộ nhớ ByteBuf"
+    cases:
+      - index: 0
+        situation: "Ứng dụng nhận HTTP response streaming nhưng dùng collectList trước khi xử lý; backpressure bị vô hiệu ở tầng ứng dụng và toàn bộ dữ liệu được giữ trong heap."
+        resolve: "Giữ luồng xử lý ở dạng `Flux` và tiêu thụ từng phần tử/chunk theo dạng streaming (dùng `flatMap`/`concatMap` hoặc chuyển tiếp thẳng luồng ra ngoài), loại bỏ `collectList()` hoặc bổ sung cơ chế giới hạn số phần tử và phân trang nếu nghiệp vụ buộc phải gom nhóm."
+        knowledge: "Toán tử `collectList()` gửi yêu cầu `request(Long.MAX_VALUE)` ngay lập tức tới upstream để gom toàn bộ dữ liệu vào một `List` trên heap trước khi phát tiếp. Cách làm này phá vỡ cơ chế điều phối backpressure và đẩy mức tiêu thụ bộ nhớ tỷ lệ với toàn bộ độ dài luồng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Client gửi body từ Flux tốc độ cao nhưng nguồn không tôn trọng demand hoặc dùng unbounded buffer; outbound queue tăng và memory pressure xuất hiện khi network chậm."
+        resolve: "Thiết kế nguồn `Flux` đầu vào tôn trọng đúng `request(n)` (như `Flux.generate` hoặc `Flux.create` có chiến lược overflow phù hợp), tránh đẩy dữ liệu qua sink không giới hạn và cân chỉnh ngưỡng writeability/buffer ở tầng ứng dụng trước khi đưa xuống socket."
+        knowledge: "Netty tự điều chỉnh tốc độ kéo dữ liệu từ `Flux` gửi đi dựa trên trạng thái khả dụng của `ChannelOutboundBuffer`. Nếu publisher bỏ qua tín hiệu demand `request(n)` và liên tục đẩy phần tử vào hàng đợi nội bộ không giới hạn, bộ nhớ sẽ phình to ngay khi mạng gửi chậm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Server nhận upload theo streaming nhưng handler chuyển body sang blocking file write trên event loop; backpressure từ disk không được xử lý và các request khác bị chặn."
+        resolve: "Chuyển tác vụ ghi tệp upload sang I/O tệp bất đồng bộ (`AsynchronousFileChannel` / `DataBufferUtils.write`) hoặc đưa sang `Schedulers.boundedElastic()` thông qua `publishOn(..., prefetch)` kèm giải phóng buffer sau khi ghi xong để truyền áp lực ngược từ tốc độ đĩa về luồng đọc TCP."
+        knowledge: "Ghi tệp đồng bộ trên event loop vừa làm nghẽn toàn bộ các kết nối khác trên cùng thread, vừa chặn vòng lặp phản hồi trạng thái đọc của Netty. Khi tách sang luồng ghi bất đồng bộ hoặc scheduler cô lập có prefetch hữu hạn, tốc độ kéo gói tin từ socket sẽ tự động chậm lại theo tốc độ đĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một endpoint trả Flux dữ liệu vô hạn nhưng client hủy subscription; server không xử lý cancellation và tiếp tục tạo dữ liệu, giữ socket cùng tài nguyên sau khi consumer rời đi."
+        resolve: "Gắn chặt vòng đời nguồn dữ liệu vô hạn vào tín hiệu subscription qua `doOnCancel`, `doFinally` hoặc `Flux.using` / `Flux.generate` để đóng tài nguyên, dừng bộ đếm hay con trỏ đọc ngay khi client hủy kết nối hoặc ngắt stream."
+        knowledge: "Khi client hủy nhận dữ liệu hoặc ngắt kết nối TCP/HTTP2, Reactor Netty phát tín hiệu `cancel()` ngược về publisher phía server. Nếu nguồn dữ liệu chạy độc lập không lắng nghe tín hiệu hủy từ `Subscriber`, nó vẫn tiếp tục sinh dữ liệu gây rò rỉ CPU, bộ nhớ và tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng dùng onBackpressureBuffer với giới hạn không đặt; downstream chậm trong thời gian dài khiến buffer tăng cho tới khi tiến trình hết bộ nhớ."
+        resolve: "Luôn sử dụng dạng có tham số giới hạn cho `onBackpressureBuffer(maxSize, onOverflow, BufferOverflowStrategy)` tương ứng với ngưỡng bộ nhớ an toàn và định rõ hành vi khi tràn (hủy lỗi fail-fast, bỏ bản ghi cũ nhất hoặc giữ bản ghi mới nhất)."
+        knowledge: "`onBackpressureBuffer()` không tham số tạo hàng đợi đệm vô hạn trên heap. Nếu tốc độ xử lý của downstream chậm hơn nguồn phát kéo dài, toàn bộ phần tử chênh lệch bị tích tụ trong hàng đợi cho đến khi tiến trình văng `OutOfMemoryError`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm dùng onBackpressureDrop để bảo vệ bộ nhớ cho luồng sự kiện thanh toán; khi consumer chậm, một số event quan trọng bị loại mà không có metric hoặc cơ chế replay."
+        resolve: "Không dùng `onBackpressureDrop` trực tiếp cho các sự kiện thanh toán trọng yếu; hãy truyền backpressure ngược về message broker bền vững (như Kafka/RabbitMQ) hoặc kết hợp lưu tạm ra lưu trữ bền vững, đồng thời bổ sung metric đếm và cơ chế dead-letter/replay nếu bắt buộc phải xả tải biên."
+        knowledge: "`onBackpressureDrop` loại bỏ phần tử dư thừa ngay trong bộ nhớ khi downstream chưa phát đủ demand. Việc đánh rơi âm thầm không ghi metric hay log phục hồi đối với luồng sự kiện tài chính tạo ra sai lệch dữ liệu nghiệp vụ rất khó truy vết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "HttpServer nhận nhiều request body lớn cùng lúc; max chunk size và giới hạn buffer không phù hợp, dẫn tới pooled direct memory tăng dù heap usage không cao."
+        resolve: "Tinh chỉnh tham số bộ giải mã HTTP trên `HttpServer` (`httpRequestDecoder(spec -> spec.maxChunkSize(...).maxHeaderSize(...))`), thiết lập giới hạn kích thước body tối đa hợp lệ, xử lý streaming từng mảnh thay vì giữ nhiều chunk và cân chỉnh `-XX:MaxDirectMemorySize` theo mức đồng thời tối đa."
+        knowledge: "Reactor Netty dùng bộ cấp phát pool ngoài heap (`PooledByteBufAllocator`) đặt trên direct memory để đọc và chuyển tiếp buffer mạng tốc độ cao. Khi nhiều request kích thước lớn chạy song song hoặc bị giữ lại chờ xử lý, direct memory tăng mạnh dù heap JVM trông vẫn thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Reactor Netty phát hiện ByteBuf leak sau khi custom handler gọi retain nhưng không release ở nhánh exception; direct memory tăng dần và tiến trình cuối cùng gặp OutOfDirectMemoryError."
+        resolve: "Đảm bảo mọi thao tác tăng đếm tham chiếu bằng `retain()` đều đi kèm `ReferenceCountUtil.safeRelease(...)` trong khối `try-finally` hoặc callback `doOnDiscard`, đồng thời chạy kiểm thử với `-Dio.netty.leakDetection.level=PARANOID` để truy tìm chính xác điểm rò rỉ."
+        knowledge: "`ByteBuf` của Netty sử dụng cơ chế **reference counting** thủ công thay vì hoàn toàn dựa vào GC. Khi một nhánh ngoại lệ làm sót lệnh `release()` tương ứng với `retain()`, các buffer không bao giờ được hoàn trả về pool, dẫn tới rò rỉ dần và gây `OutOfDirectMemoryError`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một custom inbound handler giữ ByteBuf sau khi callback kết thúc nhưng không retain; buffer được giải phóng về pool và dữ liệu đọc sau đó bị hỏng hoặc gây lỗi reference count."
+        resolve: "Nếu handler cần giữ lại `ByteBuf` sau khi hàm callback kết thúc để xử lý bất đồng bộ, phải gọi `buf.retain()` ngay bên trong callback rồi `release()` khi hoàn tất; nếu không cần zero-copy, sao chép dữ liệu ra cấu trúc JVM độc lập trước khi callback trả về."
+        knowledge: "Reactor Netty mặc định tự động giải phóng `ByteBuf` ngay sau khi callback inbound chạy xong nếu reference count không được tăng thêm. Việc truy cập vào buffer đã được trả về pool làm dữ liệu bị ghi đè bởi kết nối khác hoặc phát sinh lỗi `IllegalReferenceCountException`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Ứng dụng chuyển ByteBuf sang byte[] cho mọi response nhỏ; allocation và copy tăng mạnh dưới tải cao, tạo áp lực GC dù Reactor Netty vốn dùng pooled buffers."
+        resolve: "Đọc và giải mã trực tiếp từ `ByteBuf` (dùng các hàm tiện ích của `ByteBufUtil` hoặc truyền `ByteBufInputStream` vào trình giải mã streaming) thay vì copy toàn bộ dữ liệu sang mảng `byte[]` trung gian cho mọi response nhỏ."
+        knowledge: "Chuyển đổi mọi `ByteBuf` sang `byte[]` tạo ra hàng loạt cấp phát và sao chép bộ nhớ trên heap JVM dưới tải cao. Việc này làm mất lợi ích dùng lại vùng nhớ từ pooled buffer của Netty và tăng mạnh tần suất chạy Young GC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Client tải file lớn bằng responseContent().aggregate(); toàn bộ nội dung được gom vào một buffer và request song song làm direct memory tăng đột biến."
+        resolve: "Thay thế `responseContent().aggregate()` bằng xử lý từng chunk trên luồng `Flux<ByteBuf>` từ `responseContent()`, ghi trực tiếp từng mảnh dữ liệu ra tệp tin hoặc bộ lưu trữ đích bất đồng bộ ngay khi nhận được."
+        knowledge: "Phép gọi `aggregate()` tích lũy toàn bộ dữ liệu tải về vào một buffer tổng hợp cho đến khi luồng kết thúc mới phát ra ngoài. Với nhiều lượt tải tệp lớn song song, khối lượng direct memory bị giữ đồng thời dễ vượt trần giới hạn của tiến trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Metrics, Logging, Tracing và truyền ngữ cảnh"
+    cases:
+      - index: 0
+        situation: "Metrics Reactor Netty được bật nhưng URI tag giữ path thực tế có order ID; số chuỗi thời gian tăng theo từng request và Prometheus cardinality bùng nổ."
+        resolve: "Cung cấp hàm chuẩn hóa đường dẫn trong cấu hình `.metrics(true, uri -> normalizeUri(uri))` để gộp các tham số động về mẫu route cố định (như `/orders/{id}`), hoặc dùng `MeterFilter` trong Micrometer để chuẩn hóa và giới hạn tổng số nhãn URI."
+        knowledge: "Mỗi giá trị khác nhau của tag `uri` tạo ra một chuỗi thời gian (metric time series) riêng biệt trong bộ nhớ ứng dụng và cơ sở dữ liệu Prometheus. Đưa giá trị định danh thay đổi theo từng request vào nhãn làm số lượng chuỗi bùng nổ (high cardinality) và gây quá tải bộ nhớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Dashboard chỉ xem connection pool active count mà không theo dõi pending acquire, idle, total connections và acquire time; tình trạng pool cạn chỉ được phát hiện khi request timeout."
+        resolve: "Bật đầy đủ metrics của `ConnectionProvider` (`ConnectionProvider.builder(...).metrics(true)`) và đưa đủ các chỉ số `pending_connections`, `idle_connections`, `total_connections`, `max_connections` cùng `acquire_time` (p95/p99) lên dashboard kèm ngưỡng cảnh báo sớm."
+        knowledge: "Chỉ số `active` đứng riêng lẻ không phản ánh áp lực hàng đợi sắp chạm ngưỡng nghẽn. Các chỉ số `pending_connections` và `acquire_time` giúp phát hiện sớm dấu hiệu bão hòa pool trước khi hiện tượng leo thang thành lỗi timeout diện rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Micrometer metrics ghi response status nhưng không phân biệt connection timeout, response timeout, TLS failure và pool acquire timeout; đội trực không xác định được giai đoạn lỗi."
+        resolve: "Phân loại rõ các giai đoạn lỗi trong observation/metrics của HTTP client (gắn tag hoặc counter riêng theo loại ngoại lệ như `PoolAcquireTimeoutException`, lỗi DNS, `ConnectTimeoutException`, lỗi TLS handshake và `ReadTimeoutException`/`responseTimeout`)."
+        knowledge: "Gộp chung các lỗi hạ tầng và giao vận vào trạng thái lỗi chung hoặc `HTTP 5xx` làm mất dấu nguyên nhân gốc khi trực sự cố: mỗi giai đoạn lỗi đòi hỏi hướng xử lý hoàn toàn khác nhau giữa cấu hình pool, hạ tầng mạng, chứng chỉ TLS và hiệu năng upstream."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Wiretap được bật ở mức DEBUG trong production để điều tra payload; log chứa authorization header và dữ liệu người dùng, đồng thời tăng CPU và I/O."
+        resolve: "Tắt `wiretap` ở cấu hình mặc định của môi trường production; chỉ kích hoạt tạm thời trên phạm vi hẹp ở môi trường staging/debug hoặc thông qua cấu hình log động có kèm cơ chế che giấu thông tin nhạy cảm (header xác thực, token, PII)."
+        knowledge: "`wiretap` gắn `LoggingHandler` trực tiếp lên tầng transport Netty để trích xuất và ghi log toàn bộ nội dung header lẫn payload dưới định dạng hex/text ngay trên luồng I/O, làm suy giảm hiệu năng đáng kể và rò rỉ dữ liệu bí mật vào hệ thống log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Reactor Netty access log chưa được cấu hình hoặc bị tắt ở một số server; đội trực không có thông tin request duration và status để đối chiếu với application traces."
+        resolve: "Bật access log cho `HttpServer` (`reactor.netty.http.server.accessLogEnabled=true` hoặc `.accessLog(true, AccessLogFactory...)`) với định dạng có cấu trúc gồm timestamp, phương thức, URI chuẩn hóa, status, duration và trace ID để đối chiếu xuyên suốt."
+        knowledge: "Access log ở tầng Reactor Netty ghi nhận đầy đủ cả các request bị ngắt sớm, lỗi tầng HTTP/TLS hoặc timeout trước khi tới được lớp controller ứng dụng, tạo dữ liệu đối chiếu tin cậy với hệ thống distributed tracing."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Context propagation từ Reactor Context sang MDC không được thiết lập; trace ID có trong controller nhưng log được ghi từ operator downstream thiếu correlation ID."
+        resolve: "Tích hợp thư viện `io.micrometer:context-propagation` và bật `Hooks.enableAutomaticContextPropagation()` (cùng `ThreadLocalAccessor` cho SLF4J MDC / tracing observation) để giá trị từ Reactor `Context` được tự động nạp vào và dọn khỏi `MDC` khi chuỗi chuyển thread."
+        knowledge: "Chuỗi xử lý reactive nhảy luân phiên giữa nhiều thread (event loop, worker scheduler) nên giá trị lưu trong `MDC` (vốn dựa trên `ThreadLocal`) không tự đi theo luồng dữ liệu nếu không có cơ chế đồng bộ tự động từ Reactor `Context`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng dùng ThreadLocal lưu user context trong reactive chain; event loop thread được tái sử dụng giữa nhiều request và dữ liệu context có thể rò sang request khác."
+        resolve: "Ngừng dùng `ThreadLocal` thủ công để lưu thông tin người dùng trong chuỗi reactive; thay bằng Reactor `Context` bất biến (`contextWrite` / `deferContextual`) và chỉ đồng bộ ra `MDC`/thread khi có thư viện context propagation tự động dọn dẹp theo từng tín hiệu."
+        knowledge: "Một event loop thread được dùng chung để phục vụ đan xen hàng trăm request đồng thời. Dữ liệu đặt trực tiếp vào `ThreadLocal` không được xóa sạch trước khi thread chuyển sang xử lý sự kiện của kết nối khác sẽ rò rỉ thông tin sang người dùng khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "HttpClient tạo nhiều connection nhưng DNS, connect và TLS handshake đều mất thời gian; nhóm chỉ đo tổng request duration và không tách phase để xác định nguồn latency."
+        resolve: "Kích hoạt metrics theo pha của `HttpClient` (`metrics(true, ...)` kết hợp `ChannelMetricsRecorder` / Micrometer instrumentation tách riêng thời gian DNS, `connect.time`, `tls.handshake.time`, `data.sent.time` và `data.received.time`) để khoanh vùng nguồn độ trễ."
+        knowledge: "Đo duy nhất tổng thời gian request trộn lẫn thời gian thiết lập kết nối mới (DNS, TCP, TLS) với thời gian xử lý của server đích. Việc tách riêng từng pha giúp xác định ngay độ trễ do chưa tái sử dụng được kết nối hay do nút cổ chai tại backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Connection pool metrics cho thấy active connections thấp nhưng pending acquire cao; một số connection bị giữ bởi response body chưa consume và không được trả về pool."
+        resolve: "Kiểm tra lại toàn bộ điểm tiêu thụ response của `HttpClient`/`WebClient` (nhất là nhánh lỗi và hủy sớm) để đảm bảo body luôn được đọc hết hoặc `releaseBody()`, đồng thời đối chiếu đầy đủ các metric `allocated`/`total`, `active`, `idle` và `pending_acquire` theo từng pool đích."
+        knowledge: "Khi response body chưa được tiêu thụ hoặc giải phóng đúng chu trình, kết nối vẫn bị giữ trạng thái bận/chưa sẵn sàng quay lại danh sách `idle` hợp lệ của pool, khiến số slot rảnh cạn dần và tạo ra hàng đợi `pendingAcquire` cao dù lưu lượng truyền tải thực tế trông có vẻ thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Shutdown tài nguyên và kiểm thử tải thực tế"
+    cases:
+      - index: 0
+        situation: "HttpServer bind thành công nhưng server không được dispose khi ứng dụng shutdown; test hoặc redeploy để lại port đang mở và lần khởi động sau gặp address already in use."
+        resolve: "Giữ tham chiếu `DisposableServer` trả về từ `bind()` / `bindNow()` và gọi `disposeNow(Duration)` một cách tường minh trong giai đoạn shutdown của ứng dụng hoặc block `@AfterEach` / `@AfterAll` của test để giải phóng cổng lắng nghe."
+        knowledge: "`HttpServer` mở socket lắng nghe trên hệ điều hành cùng các event loop non-daemon. Nếu ứng dụng hoặc test chạy lại trong cùng vòng đời JVM mà không gọi dispose server cũ, socket vẫn giữ cổng TCP đang mở và khiến lần bind tiếp theo gặp lỗi `Address already in use`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng dùng custom LoopResources nhưng không gọi disposeLater khi đóng context; event loop threads tồn tại sau shutdown và làm test JVM không kết thúc."
+        resolve: "Đảm bảo mọi `LoopResources` tùy chỉnh tự khởi tạo đều được gắn vào quy trình shutdown tập trung và gọi `disposeLater().block(timeout)` (hoặc `disposeNow()`) sau khi toàn bộ server và client phụ thuộc đã ngừng hoạt động."
+        knowledge: "Các thread trong `EventLoopGroup` mặc định là non-daemon nhằm giữ tiến trình máy chủ sống khi phục vụ mạng. Nếu `LoopResources` không được dispose lúc kết thúc context, các luồng này tiếp tục chờ sự kiện và ngăn JVM test thoát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Reactor Netty client và server cùng dùng global resources nhưng một bean gọi HttpResources.disposeLoopsAndConnections; các thành phần khác trong JVM đột ngột mất event loop và pool."
+        resolve: "Không bao giờ gọi `HttpResources.disposeLoopsAndConnections()` bên trong từng bean thành phần nghiệp vụ; chỉ đóng tài nguyên toàn cục ở bước tắt cuối cùng của cả tiến trình (như shutdown hook toàn cục), hoặc cấp phát tài nguyên riêng cho thành phần có vòng đời đóng mở độc lập."
+        knowledge: "`HttpResources` là vùng tài nguyên dùng chung duy nhất (event loop và connection pool mặc định) cho cả client lẫn server trong JVM. Gọi `disposeLoopsAndConnections()` từ một bean sẽ hủy toàn bộ kết nối và event loop mà các thành phần khác vẫn đang dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Load test chỉ gửi request nhỏ với response đã cache; production truyền file lớn và response streaming, nên kết quả benchmark không phát hiện direct memory, backpressure và socket pressure."
+        resolve: "Xây dựng kịch bản kiểm thử tải sát thực tế sản xuất: kết hợp payload lớn, response streaming dài, kịch bản consumer đọc chậm và độ đồng thời cao, đồng thời giám sát song song direct memory (`MaxDirectMemorySize`), JVM heap, connection pool và số lượng socket."
+        knowledge: "Benchmark chỉ gửi request nhỏ với phản hồi ngắn đã cache hoàn toàn bỏ qua cơ chế phân mảnh buffer, backpressure và giải phóng `ByteBuf`. Các lỗi tràn direct memory, nghẽn flow control hay cạn pool thường chỉ xuất hiện dưới lưu lượng streaming và kích thước payload thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []

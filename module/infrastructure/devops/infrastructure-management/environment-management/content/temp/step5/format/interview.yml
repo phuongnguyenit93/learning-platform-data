@@ -1,0 +1,85 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc cô lập, tính nhất quán và hạ tầng dưới dạng mã"
+    questions:
+      - index: 0
+        question: "Khi nhiều nhóm cùng sử dụng các môi trường development, testing, staging và production, bạn sẽ thiết kế ranh giới tài khoản cloud, mạng, namespace, quyền truy cập và quota như thế nào để hạn chế ảnh hưởng chéo khi xảy ra lỗi?"
+        knowledge: "Nguyên tắc phân vùng blast radius theo cấp độ tài khoản/project/subscription, phân tách mạng (VPC/VNet, subnet, security group/network policy) giữa các môi trường và nhóm. Cơ chế cô lập mức cụm bằng Kubernetes namespace kết hợp RBAC theo nguyên tắc đặc quyền tối thiểu (least privilege), OIDC/IAM boundary và ResourceQuota/LimitRange để ngăn tranh chấp tài nguyên (noisy neighbor)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ quyết định những thành phần nào của staging phải tương đồng với production và những thành phần nào có thể thu nhỏ để tiết kiệm chi phí, đồng thời kiểm chứng rằng khác biệt đó không làm sai lệch kết quả kiểm thử ra sao?"
+        knowledge: "Nguyên lý Dev/Prod parity theo Twelve-Factor App: phân biệt giữa cấu trúc và hành vi bắt buộc giữ tương đồng (kiến trúc dịch vụ, phiên bản runtime/DB engine, cấu hình mạng, IAM, luồng dữ liệu, cơ chế scale logic) với quy mô tài nguyên có thể thu gọn (số replica, kích thước instance, dung lượng lưu trữ). Phương pháp đánh giá rủi ro sai lệch kiểm thử bằng synthetic load/baseline comparison, fault injection và smoke verification sau thu nhỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Đối với hạ tầng được quản lý bằng Terraform, bạn sẽ tổ chức module, biến cấu hình, state và quy trình review plan như thế nào để tái tạo nhất quán từng môi trường và phát hiện configuration drift?"
+        knowledge: "Kiến trúc Terraform module tái sử dụng tách biệt phần logic dùng chung với lớp cấu hình theo môi trường (tfvars/environment directory), quản lý remote state cô lập kèm state locking để tránh xung đột đồng thời. Quy trình GitOps/CI chạy terraform plan bắt buộc trước khi apply, khóa phiên bản provider/module bằng lock file và chạy kiểm tra drift định kỳ (scheduled plan/drift detection) để phát hiện thay đổi ngoài luồng IaC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Quản lý cấu hình, secrets và dữ liệu thử nghiệm"
+    questions:
+      - index: 0
+        question: "Khi một ứng dụng cần cấu hình kết nối và secrets khác nhau giữa các môi trường, bạn sẽ thiết kế nguồn cấu hình, quyền đọc, luân chuyển bí mật và kiểm tra rò rỉ ra sao mà vẫn triển khai cùng một artifact?"
+        knowledge: "Nguyên tắc tách biệt code/artifact với config theo Twelve-Factor App: nạp cấu hình và secrets tại runtime qua environment variables, ConfigMap hoặc Secret Manager/Vault riêng theo từng môi trường. Kiểm soát truy cập dựa trên workload identity (IAM Role/IRSA, Service Account), cơ chế secret rotation tự động hoặc zero-downtime reload, cùng công cụ quét secret trong repo/CI (pre-commit/secret scanning) và masking log để chống rò rỉ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu cần dùng dữ liệu có đặc điểm gần giống production để kiểm thử, bạn sẽ lựa chọn dữ liệu tổng hợp hay dữ liệu đã khử định danh và xác minh chất lượng, quyền riêng tư cùng cơ chế làm mới dữ liệu như thế nào?"
+        knowledge: "Sự đánh đổi giữa synthetic data (an toàn pháp lý, dễ kiểm soát edge case nhưng có thể thiếu phân phối thực tế) và anonymized/pseudonymized production snapshot (giữ phân phối dữ liệu, kích thước và cardinality thực tế nhưng cần xử lý PII). Kỹ thuật data masking, tokenization, kiểm thử độ toàn vẹn khóa ngoại/ràng buộc schema, xác minh tuân thủ quyền riêng tư (không còn PII thô) và pipeline làm mới dữ liệu định kỳ tự động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Trong môi trường testing phải gọi dịch vụ thanh toán và email bên ngoài, bạn sẽ quyết định khi nào dùng sandbox, mock hoặc contract test và kiểm soát tác động phụ của các lời gọi thử nghiệm ra sao?"
+        knowledge: "Phân tầng chiến lược kiểm thử tích hợp bên thứ ba: mock/stub cho unit và integration test nhanh không phụ thuộc mạng; consumer-driven contract test (như Pact/schema validation) để xác minh giao ước API; sandbox chính thức của nhà cung cấp cho kiểm thử luồng end-to-end. Biện pháp chặn side-effect gồm cấu hình endpoint tách biệt, domain allowlist/egress control, webhook sink và chặn gửi email/giao dịch thật bằng feature flag hoặc test credentials."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Môi trường tạm thời, phát hành và kiểm soát thay đổi"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tạo môi trường preview tạm thời cho mỗi pull request như thế nào để cô lập tài nguyên, cấp quyền và dữ liệu phù hợp, tự động dọn dẹp sau khi đóng PR và tránh chi phí tích lũy?"
+        knowledge: "Mô hình Ephemeral/Preview Environment kích hoạt theo sự kiện vòng đời Pull Request (opened, synchronized, closed). Cơ chế đặt tên và cô lập tài nguyên theo PR ID (namespace, subdomain động, DB schema/seed dữ liệu tối giản, secret phạm vi hẹp), cùng workflow tự động teardown (destroy/delete namespace) khi merge/close và chính sách TTL reaper dọn dẹp tài nguyên mồ côi để kiểm soát chi phí."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi một bản build vượt qua testing và staging, bạn sẽ thiết kế quy trình chuyển cùng một artifact bất biến sang production, quản lý cấu hình theo môi trường và đặt quality gate như thế nào để bảo đảm khả năng truy vết?"
+        knowledge: "Nguyên lý Build Once, Deploy Many với immutable artifact (container image hoặc package định danh bằng cryptographic digest/SHA256 thay vì tag động như latest). Quy trình artifact promotion qua các giai đoạn, tiêm cấu hình riêng tại thời điểm triển khai, đặt quality gates (automated tests, security scan, SLO/canary check) và lưu metadata truy vết (commit SHA, build ID, SBOM, attestation)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu bản phát hành yêu cầu thay đổi schema cơ sở dữ liệu trong lúc các phiên bản ứng dụng cũ và mới cùng hoạt động, bạn sẽ lập kế hoạch migration, kiểm thử tương thích và phương án rollback xuyên các môi trường ra sao?"
+        knowledge: "Mẫu Expand-and-Contract (Parallel Change) cho zero-downtime database migration để bảo đảm tương thích ngược và xuôi giữa schema mới với hai phiên bản ứng dụng cùng chạy. Quy trình tách migration thành các bước không phá hủy trước khi dọn cột/bảng cũ, kiểm thử migration trên dữ liệu giống staging (bao gồm forward và compensating script), và đánh giá tính an toàn khi rollback ứng dụng mà không mất dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi một pipeline có nguy cơ triển khai nhầm vào production thay vì staging, bạn sẽ thiết kế nhận diện đích triển khai, protected environment, phân quyền phê duyệt và nhật ký thay đổi như thế nào để giảm rủi ro?"
+        knowledge: "Cơ chế kiểm soát triển khai an toàn trên CI/CD: tách biệt ngữ cảnh và định danh môi trường rõ ràng (dedicated runner, OIDC token gắn claim environment/branch), thiết lập Protected Environments chỉ cho phép nhánh/tag hợp lệ triển khai, yêu cầu manual approval (four-eyes principle/CODEOWNERS) cho production và lưu audit log bất biến ghi nhận người duyệt, commit, thời gian và thay đổi thực thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Khôi phục môi trường và tối ưu chi phí tài nguyên"
+    questions:
+      - index: 0
+        question: "Nếu môi trường staging bị hỏng cấu hình và mất dữ liệu sau một thử nghiệm, bạn sẽ khôi phục hạ tầng, dữ liệu và trạng thái ứng dụng bằng những nguồn có thể kiểm chứng nào, đồng thời đo lường thời gian khôi phục ra sao?"
+        knowledge: "Chiến lược khôi phục tái lập từ Single Source of Truth: hạ tầng từ mã IaC trên Git, cấu hình/trạng thái ứng dụng từ GitOps/immutable artifact registry và dữ liệu thử nghiệm từ snapshot sạch hoặc pipeline seed đã kiểm chứng. Cách xác định chỉ số RTO/RPO mục tiêu cho môi trường phi sản xuất, đo thời gian khôi phục thực tế qua diễn tập định kỳ (restore drill) và kiểm thử tính sẵn sàng sau phục hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết lập lịch tắt mở, thời hạn tồn tại, giới hạn tài nguyên, gắn nhãn chi phí và cảnh báo ngân sách cho môi trường không phải production như thế nào để tiết kiệm mà vẫn đáp ứng lịch kiểm thử và nhu cầu điều tra sự cố?"
+        knowledge: "Thực hành FinOps cho môi trường non-prod: áp dụng auto-scaling về 0 hoặc lịch bật/tắt ngoài giờ làm việc (scheduled scale-down/snooze) kèm cơ chế gia hạn hoặc bật nhanh khi cần kiểm thử và điều tra sự cố. Kết hợp TTL cho môi trường tạm, quota giới hạn kích thước tài nguyên, chuẩn hóa cost allocation tags (environment, team, owner, TTL) và thiết lập budget alert theo ngưỡng tiêu thụ bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,484 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Đóng gói JAR, WAR, quản lý Classpath và Dependency"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn hình thức phân phối JAR, WAR, archive hay container image dựa trên môi trường triển khai và trách nhiệm vận hành như thế nào?"
+        knowledge: "Tiêu chí chọn định dạng phân phối ứng dụng Java: JAR nhúng (embedded server) gọn nhẹ cho CLI/microservice tự chủ runtime; WAR phù hợp hạ tầng ứng dụng quản trị qua application server chia sẻ (Tomcat/WildFly); archive (tar.gz/zip) phù hợp cài đặt truyền thống lên VM có script/conf/systemd; container image đóng gói bất biến cả app lẫn JRE/OS dependencies cho nền tảng điều phối."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt executable JAR với thư viện JAR thông thường về cấu trúc và cách khởi chạy ra sao?"
+        knowledge: "Khác biệt giữa Library JAR và Executable JAR: Library JAR chỉ đóng gói các .class và tài nguyên để dự án khác khai báo trên classpath; Executable JAR bổ sung metadata khởi chạy trong META-INF/MANIFEST.MF (Main-Class, hoặc Spring Boot Launcher + BOOT-INF/lib chứa toàn bộ dependency) cho phép chạy trực tiếp bằng lệnh java -jar."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ giải thích vai trò của Main-Class trong manifest khi chạy ứng dụng bằng lệnh java -jar như thế nào?"
+        knowledge: "Cơ chế khởi chạy của java -jar: JVM đọc file META-INF/MANIFEST.MF bên trong tệp JAR để tìm thuộc tính Main-Class (chỉ định lớp chứa hàm public static void main(String[])); lưu ý khi dùng java -jar, JVM sẽ bỏ qua biến môi trường CLASSPATH và tham số -cp bên ngoài, chỉ dùng chính JAR đó và thuộc tính Class-Path trong manifest."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xác định khi nào cần khai báo Class-Path trong manifest và những giới hạn của cách tham chiếu dependency này ra sao?"
+        knowledge: "Sử dụng thuộc tính Class-Path trong MANIFEST.MF cho mô hình thin JAR tham chiếu tới các thư viện nằm cạnh nó ở đường dẫn tương đối trên đĩa (như lib/*.jar); giới hạn là đường dẫn cứng phụ thuộc bố cục thư mục triển khai, không hỗ trợ wildcard (*) trực tiếp trong manifest (phải liệt kê từng JAR) và dễ lỗi khi di chuyển JAR độc lập."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ phân biệt classpath và module path của Java Platform Module System khi đóng gói ứng dụng như thế nào?"
+        knowledge: "Phân biệt Classpath (-cp) và Module Path (-p / --module-path) từ Java 9+: Classpath nạp phẳng mọi lớp vào unnamed module bất kể trùng gói hay ẩn chi tiết nội bộ; Module Path nạp các module có module-info.java, kiểm tra đồ thị phụ thuộc rõ ràng, phát hiện sớm thiếu module hoặc split packages lúc khởi động và bắt buộc đóng gói chặt (strong encapsulation)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ xử lý xung đột phiên bản thư viện khi nhiều dependency cùng chứa một class hoặc resource như thế nào?"
+        knowledge: "Giải quyết xung đột phiên bản (dependency hell) lúc build và đóng gói: kiểm tra cây phụ thuộc (mvn dependency:tree / gradle dependencies), thống nhất một phiên bản tương thích qua dependencyManagement/BOM/resolutionStrategy, loại bỏ (exclude) transitive dependency cũ và dùng plugin kiểm tra trùng lớp (duplicate-finder/Enforcer) thay vì phó mặc may rủi lúc chạy."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ giải thích thứ tự classpath có thể ảnh hưởng đến class được nạp và cách chẩn đoán NoSuchMethodError ra sao?"
+        knowledge: "Nguyên nhân và cách gỡ NoSuchMethodError từ thứ tự classpath: khi hai JAR khác phiên bản của cùng một thư viện cùng nằm trên classpath, ClassLoader sẽ nạp bản đầu tiên xuất hiện; nếu bản cũ nạp trước thiếu phương thức mới mà code khác gọi tới sẽ văng NoSuchMethodError—kiểm tra bằng -verbose:class hoặc jcmd/ProtectionDomain.getCodeSource() để tìm đúng JAR đã nạp lớp đó."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ so sánh thin JAR, fat JAR và shaded JAR về kích thước, dependency và khả năng phân phối như thế nào?"
+        knowledge: "So sánh ba kiểu đóng gói JAR: Thin JAR siêu nhẹ chỉ chứa mã ứng dụng và cấu hình (phải phân phối kèm thư mục lib/ hoặc tận dụng cache layer tốt); Fat/Uber JAR (như Spring Boot) lồng các JAR con bên trong giúp phân phối một file duy nhất nhưng kích thước lớn; Shaded JAR (Maven Shade/Shadow) giải nén gộp toàn bộ .class vào một JAR phẳng và có thể relocate package để tránh đụng phiên bản."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ lựa chọn cách đóng gói dependency trong executable JAR để tránh xung đột tài nguyên và service loader ra sao?"
+        knowledge: "Xử lý đụng độ tài nguyên khi gộp executable JAR: trong Shaded JAR, các tệp trùng tên như META-INF/services/* (ServiceLoader SPI), reference.conf hay NOTICE sẽ bị ghi đè mất nếu không dùng transformer gộp nối (như ServicesResourceTransformer / mergeServiceFiles); hoặc dùng mô hình nested-JAR loader (Spring Boot) hay thin JAR giữ nguyên từng thư viện độc lập để bảo toàn nguyên vẹn META-INF."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ mô tả cách cấu trúc WAR và vai trò của WEB-INF, web.xml cùng thư viện ứng dụng như thế nào?"
+        knowledge: "Cấu trúc chuẩn của Web Application Archive (WAR): thư mục gốc chứa tài nguyên tĩnh công khai, còn thư mục bảo mật WEB-INF/ (không thể truy cập trực tiếp qua HTTP) chứa WEB-INF/classes/ (mã biên dịch và config app), WEB-INF/lib/ (các JAR dependency riêng của ứng dụng) và WEB-INF/web.xml (deployment descriptor khai báo servlet, filter, listener)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ phân biệt triển khai WAR lên servlet container với chạy executable JAR có embedded server ra sao?"
+        knowledge: "Đánh đổi giữa WAR trên external Servlet Container (Tomcat/Jetty) và Executable JAR có embedded server: WAR chia sẻ một JVM/container cho nhiều ứng dụng (tách đội phát triển và đội vận hành app server, nhưng dễ xung đột thư viện/JVM chung); Executable JAR gom server vào app để chạy độc lập mỗi service một tiến trình, tự chủ cấu hình port/thread và lý tưởng cho container/microservice."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 11
+        question: "Bạn sẽ xác định cách quản lý servlet API và dependency được container cung cấp để tránh đóng gói trùng lặp như thế nào?"
+        knowledge: "Quản lý dependency do container cung cấp (provided scope): các thư viện lõi như jakarta.servlet-api, JDBC driver dùng chung hay logging bridge của application server phải khai báo scope provided (Maven) hoặc compileOnly (Gradle) để vẫn có mặt lúc biên dịch nhưng không đóng gói vào WEB-INF/lib, tránh xung đột ClassLoader với thư viện của servlet container."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Bản phân phối Archive, cấu trúc Artifact và chẩn đoán lỗi đóng gói"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế bản phân phối dạng archive gồm bin, lib, conf và thư mục dữ liệu sao cho dễ cài đặt và nâng cấp như thế nào?"
+        knowledge: "Tổ chức chuẩn bản phân phối Archive (tar.gz/zip, như Gradle application plugin hoặc Maven Assembly): tách bin/ (launch scripts cho Linux/Windows), lib/ (JAR ứng dụng và các thư viện), conf/ (cấu hình mặc định); tách hẳn thư mục ghi dữ liệu (data/, logs/, work/) ra ngoài thư mục cài đặt (hoặc trỏ qua biến môi trường/symlink bản phát hành) để nâng cấp/rollback không ghi đè mất dữ liệu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt artifact dùng để triển khai với artifact dùng để tái sử dụng làm dependency trong dự án khác ra sao?"
+        knowledge: "Phân tách Artifact triển khai và Artifact thư viện: Executable/Boot Fat JAR chứa lớp khởi chạy đặc thù (BOOT-INF/classes) nên không thể import trực tiếp làm dependency thông thường; thư viện chia sẻ phải là JAR chuẩn gọn nhẹ có các lớp nằm trực tiếp ở root package kèm metadata POM/Module mô tả đúng transitive dependencies (có thể xuất cả hai bằng classifier riêng nếu cùng module)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ xác minh artifact có đầy đủ manifest, dependency và tài nguyên cần thiết trước khi phát hành như thế nào?"
+        knowledge: "Kiểm chứng chất lượng artifact trước release: kiểm tra cấu trúc nội dung JAR/WAR/archive (jar tf, unzip -p kiểm tra MANIFEST.MF có Main-Class, Implementation-Version), chạy smoke start artifact đóng gói thực tế trong môi trường sạch (không có thư mục target/hay IDE classpath) và chạy integration test trực tiếp trên artifact vừa build."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ thiết kế quy ước version và tên artifact để xác định rõ ứng dụng, phiên bản và biến thể build ra sao?"
+        knowledge: "Quy ước định danh Artifact rõ ràng và truy vết được: kết hợp tên dịch vụ, phiên bản theo Semantic Versioning (MAJOR.MINOR.PATCH, phân biệt bản thử nghiệm/SNAPSHOT hoặc release candidate), kèm classifier/metadata khi có biến thể nền tảng (như linux-x64 vs arm64) và nhúng build metadata (Git commit SHA, build timestamp) vào MANIFEST.MF hoặc actuator info."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ xử lý tài nguyên cấu hình hoặc file mặc định khi đóng gói để không ghi đè dữ liệu vận hành của môi trường đích như thế nào?"
+        knowledge: "Bảo vệ cấu hình vận hành khi nâng cấp gói đóng gói: đặt cấu hình mặc định an toàn trong JAR hoặc thư mục mẫu conf.example/, không đóng gói file cấu hình production thật hay bí mật vào trong artifact, và thiết lập quy trình cài đặt/deploy chỉ giữ nguyên hoặc hợp nhất file ngoài (externalized config) nằm tại /etc/<app> hoặc ConfigMap."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ giải thích layered executable JAR giúp tận dụng cache layer container và tác động của nó đến quy trình build ra sao?"
+        knowledge: "Cơ chế Layered Executable JAR (như Spring Boot layertools): phân tách nội dung JAR thành các lớp theo tần suất thay đổi tăng dần—dependencies (ít đổi nhất), spring-boot-loader, snapshot-dependencies, application classes (đổi thường xuyên nhất); khi giải nén từng lớp vào các COPY layer riêng trong Dockerfile, build lại code chỉ đẩy lại layer vài trăm KB cuối cùng thay vì cả chục MB thư viện."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ đánh giá rủi ro khi shading hoặc relocation package làm thay đổi reflection, service loader và metadata thư viện như thế nào?"
+        knowledge: "Rủi ro ẩn khi dùng Shade/Relocation package: việc đổi tên package bytecode có thể không cập nhật hết các chuỗi tên lớp viết cứng dùng cho Class.forName/reflection, tệp cấu hình XML/YAML, khóa cấu hình, tệp META-INF/services hoặc làm hỏng chữ ký số của các JAR bảo mật (như BouncyCastle JCE provider); luôn phải chạy kiểm thử chức năng đầy đủ trên artifact đã shade."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ phân biệt lệnh java -jar với lệnh java -cp khi cần truyền main class và dependency như thế nào?"
+        knowledge: "Khác biệt cú pháp và hành vi nạp lớp giữa java -jar và java -cp: lệnh java -jar <app.jar> đọc Main-Class từ manifest và hoàn toàn phớt lờ tham số -cp hoặc CLASSPATH; lệnh java -cp <classpath_list> <MainClass> cho phép chỉ định tường minh nhiều thư mục/JAR và chọn bất kỳ lớp chứa main() nào làm điểm vào (thường dùng cho thin JAR hoặc chạy tool phụ trong fat JAR)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ xác định nguyên nhân ứng dụng chạy được trong IDE nhưng lỗi ClassNotFoundException sau khi đóng gói ra sao?"
+        knowledge: "Khoanh vùng lỗi chạy được ở IDE nhưng ClassNotFoundException khi đóng gói: kiểm tra dependency vô tình để scope test hoặc provided/compileOnly nhưng lại dùng lúc runtime; kiểm tra file tài nguyên ngoài src/main/resources chưa được copy vào JAR; kiểm tra cấu hình plugin đóng gói (quên repackage tạo fat JAR hoặc thiếu Class-Path trên thin JAR) bằng cách soi nội dung JAR với jar tf."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ chẩn đoán lỗi NoClassDefFoundError hoặc LinkageError xuất hiện chỉ trong môi trường production bằng cách kiểm tra artifact và classpath như thế nào?"
+        knowledge: "Chẩn đoán NoClassDefFoundError / LinkageError chỉ gặp ở production: đối chiếu phiên bản JVM/OS giữa build và production, kiểm tra danh sách toàn bộ JAR thực tế nằm trong thư mục lib/ hoặc container layer (phát hiện thư viện cũ còn sót chưa dọn khi deploy đè, hai phiên bản JAR cùng tồn tại hoặc bản thiếu dependency phụ thuộc nền tảng), và bật -verbose:class để xem chính xác JAR nào nạp lớp gây xung đột."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Custom Runtime Image với jlink, jpackage và phụ thuộc nền tảng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích sự khác nhau giữa JDK, JRE và custom runtime image trong lựa chọn môi trường chạy ứng dụng ra sao?"
+        knowledge: "Phân biệt ba lựa chọn runtime: JDK chứa đầy đủ trình biên dịch và công cụ debug/chẩn đoán (nặng, bề mặt tấn công lớn); JRE chỉ gồm toàn bộ các module thực thi chuẩn để chạy app; Custom Runtime Image (tạo bởi jlink từ Java 9+) chỉ đóng gói đúng các module JDK mà ứng dụng thực sự dùng (kèm bộ java launcher tối giản), giảm mạnh dung lượng đĩa/image và thu hẹp bề mặt bảo mật."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ sử dụng jlink để tạo runtime image chỉ gồm các module Java cần thiết cho ứng dụng như thế nào?"
+        knowledge: "Quy trình tạo custom runtime bằng jlink: dùng jdeps (--print-module-deps --ignore-missing-deps) quét JAR ứng dụng và toàn bộ dependency để xác định chính xác tập module JDK cần thiết, sau đó chạy jlink --add-modules <danh_sach_module> --strip-debug --no-man-pages --no-header-files --compress=zip-6 --output <runtime_dir> để xuất ra thư mục runtime tối giản."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ xác định module cần đưa vào custom runtime khi ứng dụng sử dụng reflection, service loader hoặc thư viện native ra sao?"
+        knowledge: "Bổ sung module ẩn mà jdeps tĩnh dễ bỏ sót: jdeps chỉ phân tích tham chiếu bytecode tĩnh nên dễ thiếu các module nạp động qua reflection/ServiceLoader (như jdk.crypto.ec cho TLS/HTTPS, java.sql, java.instrument cho Java Agent, java.management cho JMX, jdk.zipfs hoặc các provider locale jdk.localedata); cần kiểm thử chạy thực tế các luồng TLS/chẩn đoán và thêm tường minh các module này vào --add-modules."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ đánh giá trade-off giữa runtime image nhỏ gọn với khả năng tương thích và thuận tiện khi vận hành như thế nào?"
+        knowledge: "Đánh đổi của Custom Runtime Image siêu gọn: giảm hàng trăm MB dung lượng image và loại bỏ module thừa nhưng nếu cắt thiếu module (như jdk.crypto.ec, java.naming, jdk.management) sẽ gây lỗi chỉ khi chạm nhánh tính năng đó lúc chạy; ngoài ra việc strip bỏ công cụ/debug symbols gây khó khăn nếu cần dùng jcmd/jfr trực tiếp trong container mà không có JDK/module chẩn đoán."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ phân biệt jlink và jpackage theo mục tiêu tạo runtime image và bộ cài ứng dụng ra sao?"
+        knowledge: "Phân biệt hai công cụ đóng gói JDK: jlink tạo ra một thư mục Java runtime image thu gọn (kèm tùy chọn launcher script); jpackage sử dụng kết quả runtime từ jlink (hoặc tự gọi jlink) kết hợp với JAR/tài nguyên ứng dụng để đóng gói thành ứng dụng gốc có file thực thi riêng (.exe/.app) và bộ cài đặt chuẩn của từng hệ điều hành (.msi/.exe, .dmg/.pkg, .deb/.rpm)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ đóng gói ứng dụng thành installer bằng jpackage cho các hệ điều hành khác nhau như thế nào?"
+        knowledge: "Quy trình đóng gói bộ cài đa nền tảng với jpackage: chạy lệnh jpackage trực tiếp trên từng hệ điều hành đích (Windows sinh .msi/.exe, macOS sinh .dmg/.pkg kèm ký mã/notarization, Linux sinh .deb/.rpm), chỉ định --input, --main-jar, --main-class, --runtime-image (từ jlink), biểu tượng, phiên bản và các --java-options mặc định cho ứng dụng desktop hoặc dịch vụ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ quản lý native library phụ thuộc hệ điều hành và kiến trúc CPU trong custom runtime hoặc installer ra sao?"
+        knowledge: "Quản trị thư viện native (.so/.dll/.dylib) theo OS và kiến trúc CPU (x86_64 vs aarch64): tách riêng hoặc lọc đúng JNI library theo nền tảng mục tiêu khi build (tránh đóng gói nhầm native của Windows vào Linux hoặc thiếu thư viện hệ thống như glibc/musl); thiết lập java.library.path hoặc cơ chế giải nén có kiểm tra OS/arch trong installer."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ xác định cách kiểm tra runtime image sau khi tạo để bảo đảm ứng dụng khởi động được trên máy không cài JDK như thế nào?"
+        knowledge: "Kiểm chứng tính tự chủ (self-contained) của runtime image: chạy ứng dụng bằng chính bin/java bên trong runtime image trên một máy/container sạch hoàn toàn không cài JDK/JRE và không đặt JAVA_HOME, kiểm tra đủ các kịch bản chạm HTTPS/TLS, kết nối DB, xử lý locale/charset và JMX/health check để bảo đảm không thiếu module ẩn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ thiết kế quy trình build riêng cho từng nền tảng khi artifact chứa native dependency hoặc installer đặc thù ra sao?"
+        knowledge: "Thiết kế ma trận build đa nền tảng trong CI/CD: vì jlink (khi không dùng cross-target JDK) và đặc biệt jpackage không hỗ trợ biên dịch chéo giữa Windows/macOS/Linux, phải dựng các runner/agent tương ứng cho từng cặp OS-Arch (linux-amd64, linux-arm64, windows-x64, macos-arm64) sử dụng JDK chuẩn cùng phiên bản cho từng nền tảng và gắn rõ classifier nền tảng vào tên artifact xuất xưởng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Cấu hình Classpath, Argument File và Launch Script đa nền tảng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ cấu hình classpath cho thư mục lib có nhiều JAR mà không phụ thuộc vào wildcard hoặc thứ tự không xác định như thế nào?"
+        knowledge: "Tránh rủi ro thứ tự liệt kê ngẫu nhiên của wildcard (lib/* phụ thuộc thứ tự inode của filesystem): sinh danh sách JAR tường minh theo thứ tự chữ cái (sorted) trong launch script lúc đóng gói hoặc truyền qua file danh sách tham số (@argfile), hoặc dùng một manifest-only pathing JAR/Spring Boot classpath index để bảo đảm thứ tự nạp lớp nhất quán tuyệt đối giữa mọi máy chủ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ sử dụng argument file của Java để quản lý danh sách classpath và JVM options dài như thế nào?"
+        knowledge: "Dùng Java @argfile (hỗ trợ từ Java 9+): đặt danh sách dài các -cp, -D system properties và -XX JVM flags vào một tệp văn bản (hỗ trợ dòng mới và comment #) rồi gọi java @/path/to/jvm.args -jar app.jar; giúp vượt qua giới hạn độ dài dòng lệnh của hệ điều hành (đặc biệt trên Windows cmd.exe 8191 ký tự) và dễ review dưới dạng file cấu hình."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ phân biệt JVM options, tên main class và application arguments để bảo đảm launcher truyền đúng tham số như thế nào?"
+        knowledge: "Thứ tự bắt buộc trên dòng lệnh java: java [JVM options (-Xms, -XX:..., -D..., -cp)] (-jar <file.jar> | <MainClass>) [application arguments]; mọi tham số đứng trước tên MainClass/-jar được JVM xử lý (đặt sai vị trí sau MainClass sẽ biến thành args[] của ứng dụng hoặc ngược lại làm JVM báo lỗi Unrecognized option)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ tổ chức launch script trên Linux và Windows để truyền đúng tham số, xử lý dấu cách và mã thoát như thế nào?"
+        knowledge: "Thực hành chuẩn viết launch script đa nền tảng: trên POSIX sh/bash dùng set -euo pipefail, luôn bọc biến đường dẫn và \"$@\" trong ngoặc kép để bảo toàn dấu cách, dùng exec java ... để thay thế shell process và giữ nguyên exit code; trên Windows batch dùng setlocal, \"%~dp0\", truyền %* cẩn thận (hoặc dùng PowerShell với @args và $LASTEXITCODE)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ thiết kế script khởi chạy không phụ thuộc vào thư mục làm việc hiện tại của người gọi như thế nào?"
+        knowledge: "Tách rời launch script khỏi PWD của người gọi: trên Linux tính đường dẫn tuyệt đối của thư mục chứa script (SCRIPT_DIR=$(cd \"$(dirname \"$0\")\" && pwd -P), xử lý thêm readlink nếu là symlink) để suy ra APP_HOME; trên Windows dùng %~dp0 (hoặc $PSScriptRoot trong PowerShell); mọi đường dẫn tới lib/ và conf/ mặc định đều neo từ APP_HOME thay vì đường dẫn tương đối."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ phân biệt JAVA_OPTS là quy ước của launch script với JDK_JAVA_OPTIONS và JAVA_TOOL_OPTIONS do JDK hỗ trợ như thế nào?"
+        knowledge: "Phân biệt ba biến môi trường JVM: JAVA_OPTS chỉ là quy ước phổ biến trong các shell script tự viết (như Tomcat/Gradle—nếu gọi trực tiếp lệnh java thì JVM bỏ qua); JDK_JAVA_OPTIONS (Java 9+) được chính trình launcher java tự động chèn thêm trước các tham số dòng lệnh (chỉ áp dụng cho java launcher); JAVA_TOOL_OPTIONS được mọi công cụ/ứng dụng dùng JVM TI/JNI tự động nạp kể cả jcmd/javac nên dễ gây tác dụng phụ ngoài ý muốn nếu đặt flags heap lớn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ xác định cách cấu hình heap size, GC và system properties theo từng môi trường mà không sửa artifact như thế nào?"
+        knowledge: "Tách tham số JVM theo từng môi trường mà giữ nguyên artifact bất biến: truyền -Xms/-Xmx, chọn GC (-XX:+UseG1GC / -XX:+UseZGC) và -D properties từ bên ngoài thông qua file môi trường systemd EnvironmentFile, biến JAVA_TOOL_OPTIONS / JDK_JAVA_OPTIONS, file @argfile ngoài hoặc manifest Kubernetes deployment thay vì đóng cứng vào build."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ xử lý khác biệt quoting và expansion biến môi trường giữa shell Linux, PowerShell và Windows batch khi chạy Java ra sao?"
+        knowledge: "Tránh bẫy quoting/expansion đa shell: Bash phân biệt ngoặc đơn (không mở rộng $VAR) và ngoặc kép (mở rộng $VAR, tách từ nếu thiếu ngoặc); Windows cmd.exe dùng %VAR% và không hiểu ngoặc đơn như chuỗi chữ; PowerShell có quy tắc phân tích dấu chấm/dấu phẩy (như -Dkey=a,b) dễ cắt thành mảng nếu không bọc ngoặc đúng—cách an toàn nhất là dùng mảng tham số trong script hoặc đưa danh sách dài vào @argfile."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Cấu hình ngoài, quản lý Secret và tinh chỉnh tham số JVM khi khởi chạy"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế file cấu hình ngoài artifact và quy tắc ưu tiên giữa default, environment variable và command-line arguments như thế nào?"
+        knowledge: "Phân tầng ưu tiên cấu hình ngoài (Externalized Configuration): giá trị mặc định an toàn đóng gói trong artifact (mức thấp nhất) -> file cấu hình ngoài (spring.config.additional-location hoặc thư mục conf/) -> biến môi trường hệ thống -> tham số dòng lệnh (--key=value hoặc -Dkey=value, ưu tiên cao nhất) để dễ ghi đè theo từng môi trường mà không sửa JAR."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ quản lý secret và credential cho ứng dụng Java mà không ghi chúng vào JAR, script hoặc process arguments ra sao?"
+        knowledge: "Bảo vệ Secret khi khởi chạy JVM: tuyệt đối không hardcode mật khẩu/API key trong JAR, Dockerfile hay tham số dòng lệnh -D (vì bất kỳ user nào chạy ps aux hoặc /proc/<PID>/cmdline đều đọc được); thay vào đó nạp qua tệp secret mount quyền 0400/0600 (Kubernetes Secret volume / Spring configtree), tích hợp trực tiếp Vault/Cloud KMS hoặc biến môi trường giới hạn quyền đọc."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ lựa chọn cách cung cấp truststore, keystore và certificate cho ứng dụng theo môi trường triển khai như thế nào?"
+        knowledge: "Cung cấp Keystore/Truststore theo môi trường: không đóng gói chứng chỉ TLS riêng hoặc khóa tư nhân production vào JAR; truyền đường dẫn tới file PKCS12/JKS/PEM gắn từ Secret/volume bên ngoài qua -Djavax.net.ssl.trustStore / SSL bundles (Spring Boot 3.1+), giữ tách biệt CA tin cậy chung và cert riêng của dịch vụ, đồng thời hỗ trợ xoay vòng cert không sửa artifact."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xác định working directory, log directory và thư mục ghi dữ liệu cần được tạo hoặc cấp quyền trước khi service khởi chạy ra sao?"
+        knowledge: "Chuẩn bị thư mục vận hành trước khi chạy service: tách thư mục cài đặt chỉ đọc (code/JAR thuộc root hoặc deploy user) khỏi thư mục cần quyền ghi của service user (logs/, tmp/ -Djava.io.tmpdir, data/, thư mục lưu heap dump -XX:HeapDumpPath); tạo sẵn và cấp quyền tối thiểu qua systemd StateDirectory/LogsDirectory hoặc init container/Volume."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ thiết kế launch script trả đúng exit code và chuyển tiếp signal đến JVM để supervisor quản lý vòng đời như thế nào?"
+        knowledge: "Đảm bảo Supervisor (systemd/Docker) điều khiển trực tiếp JVM: sử dụng lệnh exec java ... ở dòng cuối launch script để tiến trình JVM thay thế hoàn toàn shell process (nhận đúng PID của service), nhờ đó SIGTERM từ supervisor đi thẳng vào JVM kích hoạt shutdown hook và mã thoát của JVM được trả thẳng về supervisor."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ xác định các JVM flags nào nên được cấu hình rõ ràng và những flags nào nên để JVM tự điều chỉnh theo runtime như thế nào?"
+        knowledge: "Nguyên tắc tối giản JVM Flags: chỉ định rõ các cờ quan trọng theo mục tiêu vận hành (giới hạn Heap -XX:MaxRAMPercentage/-Xmx, chọn GC phù hợp như G1/ZGC, -XX:+HeapDumpOnOutOfMemoryError, -XX:ExitOnOutOfMemoryError hoặc logging -Xlog:gc*); tránh tự ý chốt cứng hàng loạt tham số vi mô nội bộ (NewRatio, SurvivorRatio, InlineSize) vốn đã được ergonomics của JDK hiện đại tự tối ưu theo tải."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ tính toán Xms và Xmx phù hợp với memory limit của container mà vẫn chừa chỗ cho native memory và thread stacks ra sao?"
+        knowledge: "Tính toán -Xmx/-Xms so với memory limit container: tổng RAM tiến trình JVM gồm Heap + Metaspace + (Số thread × -Xss) + CodeCache + DirectByteBuffers + GC/JNI native memory; vì vậy nên đặt MaxRAMPercentage khoảng 70-75% (hoặc tính trừ cụ thể phần off-heap) để tránh cgroup OOMKill; có thể đặt Xms=Xmx để ổn định heap từ đầu hoặc thấp hơn để giảm footprint lúc rỗi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ kiểm tra ứng dụng có nhận đúng JVM options sau khi chạy qua script, systemd hoặc container entrypoint như thế nào?"
+        knowledge: "Xác minh thực tế các JVM options đang áp dụng: dùng jcmd <PID> VM.flags và jcmd <PID> VM.command_line (hoặc VM.system_properties), bật cờ -XX:+PrintCommandLineFlags lúc khởi động, hoặc kiểm tra RuntimeMXBean.getInputArguments() qua JMX/Actuator thay vì chỉ đoán từ file script hay biến môi trường."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Vòng đời Service, Health Check, Signal và Xác minh Khởi chạy"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế startup timeout và graceful shutdown để ứng dụng hoàn tất khởi tạo và xử lý request đang chạy ra sao?"
+        knowledge: "Cân chỉnh thời gian khởi tạo và tắt an toàn: đo thực tế thời gian nạp Spring context/migration DB để đặt startup timeout đủ rộng tránh bị kill non lúc khởi động; đồng thời bật graceful shutdown (như server.shutdown=graceful kèm timeout-per-shutdown-phase nhỏ hơn TimeoutStopSec/terminationGracePeriodSeconds của supervisor) để hoàn tất các request đang xử lý trước khi đóng pool/DB."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ xác định readiness, liveness và startup health check khác nhau về mục tiêu và thời điểm kiểm tra như thế nào?"
+        knowledge: "Phân biệt ba loại kiểm tra sức khỏe dịch vụ: Startup check bảo vệ giai đoạn khởi tạo chậm lúc mới bật (chưa chạy liveness/readiness khi chưa xong); Readiness check quyết định instance có sẵn sàng nhận traffic từ load balancer chưa (có thể tạm fail khi quá tải hoặc đang shutdown); Liveness check phát hiện tiến trình bị deadlock/treo không tự phục hồi để orchestrator khởi động lại."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ phân biệt tiến trình JVM đang chạy với ứng dụng đã sẵn sàng nhận traffic bằng phép kiểm tra nào?"
+        knowledge: "Phân tách 'JVM process alive' với 'Application ready': kiểm tra PID hoặc mở port TCP chưa chứng minh ứng dụng đã xong khởi tạo bean, nạp cache hay kết nối database; phải dùng endpoint readiness chuyên biệt (như /actuator/health/readiness) trả HTTP 200 chỉ sau khi web server, migration và các phụ thuộc thiết yếu đã ở trạng thái sẵn sàng phục vụ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ thiết kế cơ chế xử lý SIGTERM, shutdown hook và thời hạn chờ trước khi supervisor gửi SIGKILL như thế nào?"
+        knowledge: "Chuỗi tắt an toàn khi nhận SIGTERM: JVM nhận tín hiệu trực tiếp (nhờ chạy làm PID 1/main process), đánh dấu readiness fail để LB ngừng đẩy request mới, chờ thời gian rút kết nối, kích hoạt Shutdown Hook của framework/ứng dụng (đóng HTTP server graceful, hoàn tất message đang xử lý, đóng pool DB/Kafka/file) và bảo đảm tổng thời gian này nhỏ hơn ngưỡng TimeoutStopSec/terminationGracePeriodSeconds trước khi supervisor gửi SIGKILL."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ xác định cách chạy ứng dụng Java dưới systemd với user, working directory, environment và restart policy phù hợp ra sao?"
+        knowledge: "Cấu hình chuẩn unit systemd cho dịch vụ Java: chạy dưới User/Group không đặc quyền riêng, thiết lập WorkingDirectory, đọc tham số qua EnvironmentFile, dùng ExecStart gọi đường dẫn tuyệt đối (kèm SuccessExitStatus=143 vì JVM thoát với mã 128+15=143 khi nhận SIGTERM), đặt Restart=on-failure kèm RestartSec và giới hạn LimitNOFILE phù hợp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ cấu hình Windows service wrapper hoặc service manager để quản lý JVM process và log như thế nào?"
+        knowledge: "Quản trị JVM dưới dạng Windows Service: vì binary java.exe không tự triển khai giao thức Service Control Manager (SCM) của Windows, cần dùng service wrapper (như WinSW, Apache Commons Daemon procrun hoặc jpackage service) để nhận lệnh Start/Stop chuyển thành tín hiệu dừng mềm cho JVM, cấu hình chạy dưới service account ít quyền, xoay vòng file stdout/stderr log và chính sách tự khởi động lại khi crash."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ thiết kế log startup để phân biệt lỗi nạp cấu hình, lỗi dependency, lỗi bind port và lỗi khởi tạo ứng dụng ra sao?"
+        knowledge: "Thiết kế cấu trúc log giai đoạn khởi động phục vụ gỡ lỗi nhanh: in rõ phiên bản build/profile kích hoạt ngay đầu khởi động, ghi log phân biệt rõ lỗi thiếu/sai tệp cấu hình (ConfigDataResourceNotFoundException), lỗi kết nối dependency ngoài (DB/Broker timeout), lỗi đụng cổng (PortInUseException/BindException) và lỗi khởi tạo bean/migration trước khi xuất thông báo 'Started application in X seconds'."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ xác minh cổng lắng nghe, health endpoint và truy vấn nghiệp vụ sau khi khởi chạy một bản phân phối mới như thế nào?"
+        knowledge: "Kiểm chứng sau khởi chạy bản phân phối mới: xác nhận tiến trình tồn tại và lắng nghe đúng cổng/interface (ss -tulpn / Get-NetTCPConnection), gọi kiểm tra HTTP 200 từ startup/readiness/liveness health endpoint (kèm xác minh version từ /info), và thực hiện một truy vấn nghiệp vụ đọc nhẹ (synthetic smoke check) qua đường dẫn thật để xác nhận kết nối DB/cache thông suốt."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 7
+    groupName: "Build tái lập, bảo mật chuỗi cung ứng và Artifact Pipeline"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tổ chức Maven hoặc Gradle build để khóa phiên bản plugin, dependency và toolchain nhằm tăng tính tái lập ra sao?"
+        knowledge: "Tăng tính tái lập cho Maven/Gradle build: sử dụng Maven Wrapper (mvnw) hoặc Gradle Wrapper (gradlew) cố định phiên bản công cụ build, khai báo rõ version mọi plugin trong pluginManagement (tránh SNAPSHOT hoặc dải phiên bản động như LATEST/1.+), dùng Java Toolchains cố định đúng phiên bản JDK biên dịch và khóa phiên bản thư viện qua BOM/lockfile."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt dependency declaration, dependency locking và dependency verification trong quy trình build Java như thế nào?"
+        knowledge: "Phân biệt ba lớp kiểm soát dependency: Declaration là danh sách thư viện trực tiếp mong muốn trong pom.xml/build.gradle; Dependency Locking (như gradle.lockfile) chốt cứng toàn bộ phiên bản transitive đã phân giải giúp các lần build sau không bị trôi sang bản mới; Dependency Verification (checksum/PGP verification trong Gradle verification-metadata.xml hoặc Maven plugin) đối chiếu mã băm/chữ ký từng JAR tải về để chống giả mạo kho lưu trữ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ cố định JDK, locale, timezone và các đầu vào môi trường để hai lần build cùng source tạo artifact nhất quán ra sao?"
+        knowledge: "Cố định biến số môi trường build: chạy build trong container/toolchain cùng bản phân phối và phiên bản JDK chính xác, thiết lập cố định encoding (UTF-8), locale (LC_ALL=C.UTF-8), múi giờ (TZ=UTC) và biến SOURCE_DATE_EPOCH (hoặc project.build.outputTimestamp trong Maven) để đầu ra biên dịch không phụ thuộc máy build."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xử lý timestamp trong archive, thứ tự file và metadata build để tạo JAR reproducible như thế nào?"
+        knowledge: "Tạo Reproducible JAR/ZIP Archive: vì định dạng ZIP/JAR mặc định lưu modification timestamp hiện tại, thứ tự file theo filesystem và quyền file ngẫu nhiên; cần bật cấu hình reproducible build (project.build.outputTimestamp trong Maven hoặc preserveFileTimestamps=false + reproducibleFileOrder=true trong Gradle) và loại bỏ biến build động (như giờ build hiện tại) khỏi MANIFEST.MF hoặc properties nhúng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ xác định nguyên nhân cùng một commit nhưng tạo ra artifact có checksum khác nhau bằng cách kiểm tra những đầu vào nào?"
+        knowledge: "Truy tìm nguyên nhân hai bản build cùng commit lệch checksum: giải nén đối chiếu từng tệp bên trong hai JAR bằng diff/zipinfo/diffoscope để xem khác biệt nằm ở timestamp các entry ZIP, thứ tự tệp trong JAR, metadata MANIFEST.MF (Build-Time/Built-By), khác biệt transitive dependency chưa khóa, hay khác phiên bản JDK/plugin biên dịch."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ thiết kế build pipeline tách compile, test, package và publish để có thể truy nguyên artifact đã phát hành như thế nào?"
+        knowledge: "Thiết kế CI pipeline truy nguyên được (traceability): phân tách rõ các chặng compile -> unit/integration test -> package artifact bất biến -> quét bảo mật/SBOM -> ký và publish lên Artifact Registry (Nexus/Artifactory) kèm provenance metadata gắn chặt artifact digest với commit SHA, URL pipeline build và người phê duyệt."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ sử dụng checksum, chữ ký số và artifact repository để xác minh tính toàn vẹn cùng nguồn gốc gói phát hành ra sao?"
+        knowledge: "Bảo toàn tính toàn vẹn và nguồn gốc artifact: lưu trữ tập trung trong Artifact Repository chỉ cho phép ghi một lần (immutable release repo), xuất bản kèm tệp SHA-256/SHA-512 checksum và chữ ký số (GPG/Cosign/Sigstore), và kiểm tra khớp checksum lẫn chữ ký trước khi giải nén hoặc triển khai lên môi trường chạy."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ quản lý SBOM và rà soát dependency dễ bị lỗ hổng trước khi phát hành artifact như thế nào?"
+        knowledge: "Quản trị lỗ hổng và SBOM trước release: tự động sinh Software Bill of Materials chuẩn CycloneDX hoặc SPDX từ build thực tế (Maven/Gradle plugin hoặc Syft) gắn kèm theo artifact, kết hợp công cụ quét CVE (OWASP Dependency-Check, Trivy, Grype) chặn pipeline theo chính sách mức độ nghiêm trọng và hỗ trợ truy tìm nhanh dịch vụ bị ảnh hưởng khi có lỗ hổng zero-day mới."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ phân biệt build artifact một lần rồi promote qua các môi trường với build lại riêng cho từng môi trường về tính nhất quán ra sao?"
+        knowledge: "Nguyên tắc 'Build Once, Deploy Anywhere' (Artifact Promotion): xây dựng và đóng gói một artifact duy nhất ở đầu pipeline rồi đẩy tuần tự qua dev -> staging -> production bằng cách thay đổi cấu hình ngoài; trái ngược với build lại cho từng môi trường vốn có nguy cơ thay đổi dependency, lệch mã biên dịch hoặc bỏ qua giá trị kiểm thử đã thực hiện trên staging."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 8
+    groupName: "Thiết kế Container Image Java và Dockerfile tối ưu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế container image Java bằng multi-stage build để tách môi trường biên dịch khỏi runtime như thế nào?"
+        knowledge: "Tối ưu Dockerfile bằng Multi-stage Build: stage 1 (builder) dùng JDK + Maven/Gradle để tải dependency, biên dịch, kiểm thử và giải nén layer/tạo custom runtime jlink; stage 2 (runtime) chỉ sao chép JAR hoặc các layer đã giải nén sang base image JRE/Distroless tối giản, loại bỏ hoàn toàn mã nguồn, compiler, build cache và công cụ thừa khỏi image cuối."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ lựa chọn base image JRE hoặc JDK theo yêu cầu kích thước, công cụ chẩn đoán và bề mặt tấn công ra sao?"
+        knowledge: "Tiêu chí chọn Base Image cho Java container: dùng image tối giản (Distroless Java, Alpine/Debian slim chỉ chứa JRE hoặc jlink runtime) ở production để giảm kích thước tải về và thu hẹp lỗ hổng CVE (bỏ shell/curl/package manager); chỉ dùng JDK đầy đủ hoặc gắn ephemeral debug container khi thực sự cần công cụ jcmd/jmap/jfr trực tiếp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ cố định base image bằng digest và quản lý cập nhật bản vá mà vẫn bảo đảm build có thể tái lập như thế nào?"
+        knowledge: "Cố định Base Image theo SHA256 Digest (FROM image:tag@sha256:...): tag như :21-jre-jammy có thể âm thầm trỏ tới bản build mới theo thời gian làm hỏng tính tái lập; ghim theo digest giúp mọi lần build dùng cùng một base layer chính xác, kết hợp công cụ tự động (Renovate/Dependabot) tạo PR cập nhật digest định kỳ khi có bản vá bảo mật OS/JDK."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ sắp xếp Dockerfile layers để tận dụng cache dependency mà không làm lộ secret trong build layer ra sao?"
+        knowledge: "Tối ưu Layer Cache và bảo mật lúc build: đặt các bước ít đổi lên trước (tải pom.xml/build.gradle và chạy dependency:go-offline trước khi COPY src/), tách layer dependencies trước application classes khi đóng gói runtime; đồng thời dùng BuildKit --mount=type=secret cho token kho Maven/Gradle riêng tư thay vì ARG/ENV/COPY vốn lưu vĩnh viễn trong lịch sử layer image."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ thiết kế container image chạy bằng non-root user và chỉ cấp quyền ghi cho các thư mục cần thiết như thế nào?"
+        knowledge: "Nguyên tắc đặc quyền tối thiểu trong Java Container: tạo user/group riêng không có quyền root (UID cố định, như 10001) và chuyển sang USER 10001 trong Dockerfile; đặt thư mục chứa JAR/runtime ở quyền chỉ đọc (root owned, read-only root filesystem nếu được) và chỉ cấp quyền ghi (hoặc mount emptyDir volume) cho /tmp và thư mục log/dump cần thiết."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ xác định ENTRYPOINT và CMD phù hợp để cho phép truyền tham số bổ sung mà vẫn giữ JVM là tiến trình chính ra sao?"
+        knowledge: "Phối hợp ENTRYPOINT và CMD theo chuẩn exec form: dùng ENTRYPOINT [\"java\", \"-jar\", \"/app/app.jar\"] (hoặc gọi script kết thúc bằng exec java) để cố định tiến trình chính JVM là PID 1, và dùng CMD cho các tham số ứng dụng mặc định có thể ghi đè linh hoạt từ lệnh docker run hoặc Kubernetes args mà không làm mất ENTRYPOINT."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ giải thích exec form và shell form trong Dockerfile ảnh hưởng đến PID 1 và signal handling như thế nào?"
+        knowledge: "Tác động của Exec Form vs Shell Form tới Signal Handling: exec form (ENTRYPOINT [\"java\", ...]) khởi chạy trực tiếp JVM làm PID 1, nhận trọn vẹn SIGTERM để chạy graceful shutdown; shell form (ENTRYPOINT java ...) tự bọc tiến trình qua /bin/sh -c làm PID 1 (sh thường không tự chuyển tiếp SIGTERM xuống tiến trình con Java), khiến container treo chờ hết grace period rồi bị SIGKILL đột ngột."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 9
+    groupName: "Vận hành Java Container, Probe, Tài nguyên và Log trên Kubernetes"
+    questions:
+      - index: 0
+        question: "Bạn sẽ cấu hình JVM container awareness để nhận biết CPU và memory limit của container như thế nào?"
+        knowledge: "Sử dụng Container Awareness trên JVM hiện đại (bật mặc định qua -XX:+UseContainerSupport): JVM tự đọc cgroup v1/v2 limits (memory.max, cpu.max) để suy ra số CPU khả dụng cho GC/JIT/ForkJoinPool và tính Heap qua -XX:MaxRAMPercentage (thay cho -Xmx cố định); lưu ý kiểm tra phiên bản JDK hỗ trợ đầy đủ cgroup v2 nếu node Kubernetes dùng nhân mới."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt Docker HEALTHCHECK với readiness và liveness probe của Kubernetes về mục đích và cách sử dụng ra sao?"
+        knowledge: "Phân biệt cơ chế health check ở Docker và Kubernetes: Docker HEALTHCHECK chạy lệnh kiểm tra cục bộ trong container runtime (Docker/Compose) chỉ đánh dấu trạng thái healthy/unhealthy (Kubernetes bỏ qua hoàn toàn HEALTHCHECK trong image); Kubernetes tách biệt readinessProbe (quyết định đưa pod vào Service endpoints nhận traffic) và livenessProbe (quyết định kubelet restart container nếu bị treo)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ thiết kế Kubernetes startup, readiness và liveness probes để không restart ứng dụng trong thời gian warm-up hợp lệ như thế nào?"
+        knowledge: "Phối hợp ba probe Kubernetes cho ứng dụng Java khởi động chậm: dùng startupProbe (failureThreshold × periodSeconds >= thời gian khởi động tối đa của JVM + Spring/DB migration) để tạm vô hiệu hóa liveness/readiness cho tới khi app lên xong; sau đó dùng readinessProbe kiểm tra khả năng phục vụ (tạm fail khi quá tải/shutdown) và livenessProbe nhẹ tránh gọi dependency ngoài gây restart dây chuyền."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ cấu hình resource requests và limits cho Java container dựa trên heap, native memory, CPU và tải thực tế ra sao?"
+        knowledge: "Định cỡ requests/limits Kubernetes cho JVM: đặt memory request = limit (Guaranteed QoS) cho dịch vụ quan trọng để tránh bị kubelet trục xuất (evict) khi node thiếu RAM, với limit lớn hơn tổng Heap + Metaspace + DirectBuffer + Thread stacks + native memory; với CPU đặt request đủ cho tải nền/khởi động (tránh CPU throttling kéo dài làm chậm JIT/GC), cân nhắc bỏ hoặc nới rộng CPU limit nếu không bị noisy neighbor."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ lựa chọn biến môi trường, ConfigMap và Secret để cung cấp cấu hình runtime trong Kubernetes như thế nào?"
+        knowledge: "Phân bổ cơ chế cấp cấu hình trong Kubernetes: biến môi trường cho các cờ đơn giản hoặc tham chiếu JVM (như JAVA_TOOL_OPTIONS); ConfigMap mount thành file cấu hình ngoài cho cấu trúc phức tạp (application.yaml, logback.xml) dễ quản lý nhiều trường và hỗ trợ cập nhật; Secret mount dưới dạng volume file (tmpfs quyền hạn chế) cho mật khẩu, API key và TLS keystore/truststore."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ xác định dữ liệu nào nên đặt trong image, volume hoặc external storage để hỗ trợ nâng cấp và rollback an toàn ra sao?"
+        knowledge: "Phân tách vòng đời dữ liệu khi container hóa Java: mã thực thi, thư viện và cấu hình mặc định bất biến đặt trong image; tệp tạm hoặc cache cục bộ có thể bỏ đi đặt ở emptyDir volume (với giới hạn sizeLimit); cấu hình môi trường/chứng chỉ đặt ở ConfigMap/Secret; dữ liệu nghiệp vụ bền vững và tệp upload người dùng bắt buộc đưa ra database hoặc external object/shared storage để container hoàn toàn stateless khi nâng cấp hay rollback."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ tổ chức log container qua stdout và stderr để hệ thống thu thập tập trung mà không cần ghi log vào layer của image như thế nào?"
+        knowledge: "Chiến lược logging chuẩn cho Container (Twelve-Factor App): cấu hình Logback/Log4j2 xuất log có cấu trúc (JSON) trực tiếp ra ConsoleAppender (stdout/stderr) để container runtime (containerd/CRI-O) ghi và xoay vòng ở mức node cho Fluent Bit/OTel Collector thu thập; tuyệt đối không ghi file log vào container writable layer khiến phình đĩa và mất log khi pod bị xóa."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 10
+    groupName: "Chiến lược phát hành, nâng cấp an toàn, Smoke Test và Rollback"
+    questions:
+      - index: 0
+        question: "Bạn sẽ quản lý image tag bất biến và tránh triển khai nhầm image mới khi cùng một tag bị ghi đè ra sao?"
+        knowledge: "Đảm bảo tính bất biến của Container Image: không sử dụng tag động (:latest, :dev) trên staging/production vì có thể bị ghi đè khiến hai pod chạy cùng một tag nhưng khác mã nguồn và cache cục bộ không kéo lại; luôn gắn tag duy nhất theo phiên bản + Git SHA (và triển khai bằng image@sha256:digest) kết hợp bật chế độ immutable tags trên container registry."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ thiết kế quy trình rolling update, canary hoặc blue-green để nâng cấp ứng dụng Java với thời gian gián đoạn thấp như thế nào?"
+        knowledge: "Chọn chiến lược triển khai ít gián đoạn cho ứng dụng Java: Rolling Update (chỉnh maxUnavailable=0, maxSurge>=1, chờ readinessProbe pass và preStop drain trước khi tắt pod cũ); Canary (điều hướng 1-5% traffic sang bản mới để kiểm chứng metric/JIT warm-up trước khi mở rộng); Blue-Green (dựng song song cụm mới, chạy smoke test hoàn chỉnh rồi chuyển traffic tức thì qua router/Service, giữ cụm cũ sẵn sàng cho instant rollback)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ xác định điều kiện rollback dựa trên startup failure, readiness, error rate và latency sau khi phát hành như thế nào?"
+        knowledge: "Tiêu chí kích hoạt Rollback tự động hoặc nhanh: theo dõi ngay sau rollout xem pod mới có bị CrashLoopBackOff/startupProbe fail, tỷ lệ readiness không đạt ngưỡng, tỷ lệ HTTP 5xx/exception tăng vọt hoặc độ trễ p95/p99 vượt SLO so với nhóm đối chứng không; thiết lập ngưỡng định lượng rõ ràng để quay lui ngay về bản ổn định trước khi toàn cụm bị thay thế."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ bảo đảm phiên bản ứng dụng cũ tương thích với schema dữ liệu trong giai đoạn triển khai nhiều phiên bản đồng thời ra sao?"
+        knowledge: "Kỹ thuật tương thích schema đa phiên bản (Expand-and-Contract Pattern): trong lúc rolling update hoặc canary, cả bản cũ (N-1) và bản mới (N) cùng đọc/ghi vào một database hoặc message broker; do đó bước migration ban đầu chỉ được mở rộng tương thích ngược (thêm cột nullable, giữ cột/endpoint cũ, hỗ trợ đọc cả định dạng cũ và mới), và chỉ xóa bỏ cấu trúc cũ ở pha sau khi bản N-1 đã dừng hoàn toàn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ thiết kế smoke test sau triển khai để xác nhận artifact, cấu hình, kết nối dependency và health endpoint hoạt động như thế nào?"
+        knowledge: "Thiết kế Post-Deployment Smoke Test gọn nhẹ nhưng đủ phủ: kiểm tra phiên bản/commit thực tế qua endpoint thông tin build, xác minh readiness/health check trả UP (bao gồm kết nối DB, Redis, broker), thực hiện một vài yêu cầu đọc/kiểm tra không làm hỏng dữ liệu thật (hoặc giao dịch test cô lập) qua đúng đường dẫn ingress/load balancer để xác nhận cấu hình mạng và secret."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 11
+    groupName: "Tình huống xử lý sự cố đóng gói, khởi chạy và triển khai thực tế"
+    questions:
+      - index: 0
+        question: "Nếu ứng dụng chạy được trên máy phát triển nhưng container báo ClassNotFoundException, bạn sẽ kiểm tra packaging, classpath và layer image như thế nào?"
+        knowledge: "Điều tra ClassNotFoundException chỉ xảy ra trong container: kiểm tra xem JAR đóng gói có thực sự là fat/executable JAR chứa đủ dependency không (jar tf hoặc kiểm tra BOOT-INF/lib); đối với multi-stage/layered build, kiểm tra lệnh COPY trong Dockerfile có bỏ sót thư mục lib/ hoặc copy sai đường dẫn layer không; kiểm tra lệnh chạy có dùng đúng -jar hoặc đủ -cp và không có dependency đặt nhầm scope test/provided."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Nếu container thoát ngay sau khi JVM nhận SIGTERM, bạn sẽ kiểm tra PID 1, exec form và shutdown hook ra sao?"
+        knowledge: "Phân tích trường hợp container chết ngay khi nhận SIGTERM (không graceful shutdown): kiểm tra PID của java trong container (ps aux—nếu PID 1 là /bin/sh -c do Dockerfile dùng shell form hoặc launch script thiếu từ khóa exec, shell có thể tắt hoặc không truyền signal đúng cách); kiểm tra xem framework/ứng dụng có đăng ký shutdown hook không, có cấu hình server.shutdown=graceful và preStop hook chờ rút kết nối không, hay tiến trình thoát nhanh với exit code 143 trước khi chờ xong request."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Nếu JVM bị OOMKilled dù Xmx thấp hơn memory limit, bạn sẽ tính đến metaspace, direct buffer, thread stack và native memory như thế nào?"
+        knowledge: "Giải mã JVM bị cgroup OOMKill (Exit 137) khi -Xmx vẫn nhỏ hơn memory limit: cộng kiểm toán toàn bộ tiêu thụ ngoài Heap gồm Metaspace (lớp nạp động), DirectByteBuffers (Netty/NIO off-heap), Thread Stacks (số thread đỉnh × -Xss), Code Cache, cấu trúc GC nội bộ và cấp phát C/JNI hoặc page cache/tmpfs; bật Native Memory Tracking (-XX:NativeMemoryTracking=summary) và kiểm tra cgroup memory.stat để hạ MaxRAMPercentage hoặc nâng limit."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Nếu bản build từ cùng commit tạo checksum khác nhau, bạn sẽ kiểm tra dependency, toolchain, timestamp và metadata archive theo thứ tự nào?"
+        knowledge: "Trình tự kiểm tra khi cùng commit sinh artifact khác checksum: (1) giải nén/so sánh nhị phân hai JAR bằng diffoscope hoặc zipinfo để xem tệp nào bên trong khác nhau; (2) kiểm tra timestamp và thứ tự entry trong ZIP (đã bật reproducible build chưa); (3) kiểm tra metadata động trong MANIFEST.MF hoặc git/build properties; (4) đối chiếu lockfile dependency xem có bản transitive/SNAPSHOT thay đổi không; (5) xác minh phiên bản JDK toolchain, locale và timezone môi trường build."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Nếu nâng cấp JAR khiến service khởi động được nhưng health check thất bại, bạn sẽ phân biệt lỗi cấu hình, dependency và startup timeout như thế nào?"
+        knowledge: "Phân biệt ba nguyên nhân health check fail khi tiến trình JVM đã chạy: xem log khởi động và kết quả chi tiết từ endpoint /actuator/health (hoặc readiness probe logs); nếu pod bị restart sớm trước khi spring context nạp xong kèm log dừng giữa chừng là startup timeout (cần tăng startupProbe); nếu app báo lỗi thiếu property/profile sai là lỗi cấu hình ngoài; nếu health báo DOWN ở thành phần db/redis/kafka là lỗi kết nối dependency hoặc thay đổi driver/credential."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Nếu cần phát hành một runtime Java nhỏ gọn cho môi trường không cài JDK, bạn sẽ quyết định giữa JRE image, jlink và jpackage theo tiêu chí nào?"
+        knowledge: "Chọn giữa JRE container image, jlink và jpackage cho máy đích không có JDK: nếu triển khai dạng container trên Linux, chọn JRE slim/Distroless image (đơn giản, chuẩn hóa) hoặc jlink custom runtime kết hợp Distroless base nếu cần tối ưu cực nhỏ kích thước image và bỏ module thừa; nếu phân phối cài đặt trực tiếp lên máy chủ/máy trạm Windows/macOS/Linux không dùng container, dùng jlink (tạo archive tự chạy) hoặc jpackage (tạo native installer/service chuẩn OS)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Nếu rollback phiên bản ứng dụng nhưng cấu hình hoặc schema đã thay đổi, bạn sẽ thiết kế tương thích ngược và quy trình phục hồi ra sao?"
+        knowledge: "Thiết kế khả năng Rollback an toàn khi có thay đổi config và schema: lưu phiên bản ConfigMap/Secret gắn cùng bản phát hành (hoặc giữ khóa cấu hình cũ song song để bản N-1 vẫn đọc được); áp dụng Expand-and-Contract cho DB migration (tuyệt đối không chạy lệnh phá hủy DROP/ALTER mất dữ liệu trước khi bản mới ổn định hoàn toàn), sao lưu snapshot DB trước khi chạy migration lớn và chuẩn bị kịch bản phục hồi tương thích ngược thay vì trông chờ down-migration xóa dữ liệu."
+        answer: ""
+        readmeRelated: {anchorList: []}

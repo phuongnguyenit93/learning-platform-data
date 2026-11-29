@@ -1,0 +1,664 @@
+quiz:
+  - groupID: 1
+    groupName: "Virtual Memory, Paging, TLB, Page Fault và Thrashing"
+    questions:
+      - index: 0
+        question: "Virtual memory mang lại lợi ích cốt lõi nào cho mỗi process?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "RAM vật lý được chia cố định riêng cho process."
+            explanation: "Sai vì virtual memory không chia cứng RAM theo vùng cố định mà cấp phát và ánh xạ linh hoạt các frame vật lý khi trang ảo được truy cập."
+          - id: "B"
+            answer: "Mọi process dùng chung địa chỉ ảo."
+            explanation: "Sai vì mỗi process có không gian địa chỉ ảo độc lập (page table riêng) để cách ly bộ nhớ; việc chia sẻ chỉ diễn ra có kiểm soát qua shared memory hoặc COW."
+          - id: "C"
+            answer: "Không gian địa chỉ riêng, ánh xạ khi cần."
+            explanation: "Đúng vì virtual memory cung cấp cho mỗi process một không gian địa chỉ ảo riêng biệt, liên tục về mặt logic và chỉ ánh xạ tới frame RAM vật lý (demand paging) khi thực sự chạm tới."
+          - id: "D"
+            answer: "Process luôn được cấp một vùng RAM vật lý liên tục."
+            explanation: "Sai vì ưu điểm lớn của paging trong virtual memory là một dải địa chỉ ảo liên tục có thể ánh xạ tới nhiều frame nằm rải rác trên RAM vật lý."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Trong cơ chế paging, page và frame khác nhau ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Page là RAM, frame là trang ảo."
+            explanation: "Sai vì hai khái niệm bị đảo ngược: page thuộc không gian địa chỉ ảo, còn frame thuộc bộ nhớ vật lý."
+          - id: "B"
+            answer: "Page và frame là hai tên gọi cho cùng đơn vị."
+            explanation: "Sai vì dù thường có kích thước bằng nhau (ví dụ 4 KiB), chúng nằm ở hai lớp khác nhau: page ở không gian ảo của process và frame ở RAM vật lý."
+          - id: "C"
+            answer: "Page là trang ảo; frame là khung RAM."
+            explanation: "Đúng vì hệ điều hành chia không gian địa chỉ ảo của process thành các page cố định và chia RAM vật lý thành các page frame tương ứng để MMU thực hiện ánh xạ."
+          - id: "D"
+            answer: "Page là vùng đĩa, frame là vùng trong file."
+            explanation: "Sai vì cả page (trang ảo) và frame (khung vật lý) đều là khái niệm tổ chức bộ nhớ; dữ liệu trên đĩa chỉ là nơi lưu dự phòng (backing store/swap) khi page chưa nằm trong frame."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Page table dùng để thực hiện chức năng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển địa chỉ file thành vị trí block trên đĩa."
+            explanation: "Sai vì việc ánh xạ offset trong file thành block trên thiết bị lưu trữ là nhiệm vụ của cấu trúc filesystem (như inode/extent tree), không phải page table."
+          - id: "B"
+            answer: "Lưu nội dung page đã bị ghi ra thiết bị swap."
+            explanation: "Sai vì page table chỉ lưu metadata ánh xạ (hoặc thông tin định vị swap entry khi present bit = 0) chứ không chứa nội dung dữ liệu của page."
+          - id: "C"
+            answer: "Ghi lịch sử page được CPU truy cập gần nhất."
+            explanation: "Sai vì theo dõi độ gần đây truy cập là phần việc phụ của chính sách page replacement (dùng bit accessed/dirty hoặc danh sách LRU), không phải mục đích chính của page table."
+          - id: "D"
+            answer: "Ánh xạ trang ảo sang frame và quyền truy cập."
+            explanation: "Đúng vì mỗi Page Table Entry (PTE) lưu số hiệu frame vật lý tương ứng cùng các cờ trạng thái và quyền (present, read/write, user/supervisor, NX/execute, dirty)."
+        correctAnswerId: "D"
+      - index: 3
+        question: "TLB giúp giảm chi phí nào khi truy cập bộ nhớ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tra cứu bản dịch địa chỉ ảo sang vật lý."
+            explanation: "Đúng vì Translation Lookaside Buffer (TLB) là bộ nhớ đệm phần cứng siêu nhanh trong MMU lưu các bản dịch PTE gần đây, giúp tránh phải thực hiện nhiều lần truy cập RAM để duyệt cây page table đa cấp."
+          - id: "B"
+            answer: "Đọc nội dung page từ thiết bị lưu trữ."
+            explanation: "Sai vì đọc dữ liệu từ đĩa vào RAM được tăng tốc bởi page cache trong RAM chứ không phải TLB."
+          - id: "C"
+            answer: "Chuyển dữ liệu giữa RAM và thiết bị bằng DMA."
+            explanation: "Sai vì DMA điều phối truyền dữ liệu giữa ngoại vi và RAM mà không cần CPU chép từng byte, không liên quan đến việc cache bản dịch địa chỉ trong TLB."
+          - id: "D"
+            answer: "Đồng bộ dữ liệu page cache xuống thiết bị."
+            explanation: "Sai vì ghi các dirty page trong page cache xuống đĩa do cơ chế write-back/pdflush và `fsync()` đảm nhiệm."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Điều gì thường xảy ra khi TLB miss nhưng page table có ánh xạ hợp lệ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Process bị dừng vì địa chỉ ảo không hợp lệ."
+            explanation: "Sai vì khi page table vẫn có ánh xạ hợp lệ thì truy cập hoàn toàn hợp pháp; lỗi dừng process (SIGSEGV) chỉ xảy ra nếu địa chỉ ảo không được cấp phát hoặc sai quyền."
+          - id: "B"
+            answer: "Hệ thống tạo frame mới và sao chép toàn bộ page."
+            explanation: "Sai vì frame vật lý đã có sẵn và đang chứa dữ liệu hợp lệ được trỏ bởi page table, chỉ thiếu bản dịch trong cache TLB."
+          - id: "C"
+            answer: "Kernel luôn đọc page từ swap vào RAM trước."
+            explanation: "Sai vì nếu ánh xạ trong page table hợp lệ (present bit = 1) thì page đã nằm sẵn trong RAM, không cần I/O từ swap."
+          - id: "D"
+            answer: "Tra page table rồi cập nhật bản dịch trong TLB."
+            explanation: "Đúng vì khi TLB miss, MMU (hardware page table walker hoặc kernel handler) sẽ duyệt page table trong bộ nhớ để lấy PTE hợp lệ rồi nạp lại cặp ánh xạ vào TLB để lệnh tiếp tục thực thi."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi một page fault hợp lệ do page chưa có trong RAM, hệ điều hành thường làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nạp hoặc tạo page, cập nhật ánh xạ rồi tiếp tục."
+            explanation: "Đúng vì với page fault hợp lệ (như demand allocation, đọc từ file/swap hoặc copy-on-write), kernel cấp frame trống, nạp hoặc khởi tạo nội dung (ví dụ zero-fill), cập nhật PTE và cho lệnh gây fault chạy lại."
+          - id: "B"
+            answer: "Chuyển toàn bộ working set sang vùng swap."
+            explanation: "Sai vì hệ điều hành đang cần đưa trang còn thiếu vào RAM để process chạy tiếp chứ không đẩy toàn bộ working set ra swap."
+          - id: "C"
+            answer: "Kết thúc process vì mọi page fault đều là lỗi truy cập."
+            explanation: "Sai vì phần lớn page fault (nhất là minor/soft fault khi khởi tạo heap hoặc COW) là cơ chế vận hành bình thường của demand paging, không phải lỗi segmentation fault."
+          - id: "D"
+            answer: "Xóa page table của process rồi khởi chạy lại."
+            explanation: "Sai vì kernel chỉ cập nhật mục PTE tương ứng và khôi phục thực thi đúng tại câu lệnh đang chờ chứ không hủy process."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Page fault major khác minor chủ yếu ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Major do truy cập vùng nhớ sai quyền."
+            explanation: "Sai vì truy cập vùng nhớ chưa ánh xạ hợp lệ hoặc sai quyền sẽ sinh lỗi bảo vệ bộ nhớ (SIGSEGV), không gọi là major page fault."
+          - id: "B"
+            answer: "Major thường cần đọc page từ thiết bị lưu trữ."
+            explanation: "Đúng vì major (hard) page fault xảy ra khi trang chưa có trong RAM và kernel phải phát sinh I/O đọc từ đĩa/swap/file về frame mới, còn minor (soft) fault chỉ cần nối lại ánh xạ tới trang đã có sẵn trong RAM (như page cache hoặc zero page)."
+          - id: "C"
+            answer: "Minor luôn phải đọc dữ liệu từ thiết bị lưu trữ."
+            explanation: "Sai vì minor page fault được xử lý hoàn toàn trong bộ nhớ RAM mà không cần chờ I/O từ đĩa."
+          - id: "D"
+            answer: "Minor làm process kết thúc ngay sau khi phát sinh."
+            explanation: "Sai vì minor page fault là sự kiện bình thường (ví dụ lần đầu ghi vào vùng heap vừa malloc/mmap hoặc chia sẻ thư viện đã nạp trong RAM)."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Copy-on-write trì hoãn việc sao chép page đến thời điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi page được đưa từ RAM sang swap."
+            explanation: "Sai vì cơ chế Copy-on-Write (COW) tối ưu việc chia sẻ bộ nhớ khi `fork()` hoặc ánh xạ `MAP_PRIVATE`, không chờ tới lúc swap out mới sao chép."
+          - id: "B"
+            answer: "Khi một bên ghi vào page đang được chia sẻ."
+            explanation: "Đúng vì ban đầu cả hai bên dùng chung frame vật lý với quyền read-only; ngay khi một bên thực hiện lệnh ghi sẽ kích hoạt page fault để kernel cấp frame mới, sao chép nội dung rồi mới cho phép ghi riêng."
+          - id: "C"
+            answer: "Khi TLB thay thế một bản dịch địa chỉ."
+            explanation: "Sai vì TLB eviction chỉ đẩy bản dịch ra khỏi cache phần cứng của MMU, không tạo bản sao dữ liệu của page."
+          - id: "D"
+            answer: "Ngay khi hai process cùng đọc một page."
+            explanation: "Sai vì khi cả hai chỉ đọc thì dữ liệu không đổi nên có thể tiếp tục dùng chung một frame vật lý mà không tốn RAM sao chép."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Thuật toán page replacement thường chọn page nào để thu hồi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Page ít có khả năng được dùng lại theo chính sách."
+            explanation: "Đúng vì mục tiêu của các thuật toán thay thế trang (như LRU, Clock/Second-Chance, Two-List Active/Inactive) là đẩy ra những page lạnh, ít có khả năng được truy cập lại sớm nhằm giảm thiểu tỷ lệ page fault về sau."
+          - id: "B"
+            answer: "Page vừa được truy cập gần nhất trong working set."
+            explanation: "Sai vì trang vừa truy cập gần nhất có xác suất cao sẽ tiếp tục được dùng (temporal locality); thu hồi nó sẽ lập tức gây page fault lại."
+          - id: "C"
+            answer: "Page có địa chỉ ảo lớn nhất trong process."
+            explanation: "Sai vì địa chỉ ảo lớn hay nhỏ không phản ánh tần suất hay mức độ nóng/lạnh khi truy cập bộ nhớ."
+          - id: "D"
+            answer: "Page mới được nạp gần nhất trong mọi trường hợp."
+            explanation: "Sai vì thu hồi page mới nạp nhất (LIFO) thường phá vỡ working set hiện tại và gây nhiều fault hơn cả FIFO hay LRU."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Thrashing mô tả tình trạng nào của hệ thống bộ nhớ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "CPU chờ I/O thiết bị trong phần lớn thời gian."
+            explanation: "Sai vì mô tả này chỉ nói chung về trạng thái I/O wait (có thể do đọc ghi file bình thường của database), chưa chỉ ra nguyên nhân vòng lặp swap/paging quá mức."
+          - id: "B"
+            answer: "Page cache chiếm RAM nhưng vẫn có thể thu hồi."
+            explanation: "Sai vì page cache tận dụng RAM rỗi và dễ dàng giải phóng hoàn toàn bình thường, không phải hiện tượng suy sụp hiệu năng thrashing."
+          - id: "C"
+            answer: "TLB miss tăng do bảng trang lớn hơn."
+            explanation: "Sai vì TLB miss chỉ gây tốn thêm vài chục chu kỳ CPU để duyệt page table trong RAM, không tạo ra tình trạng đĩa bị quá tải liên tục như thrashing."
+          - id: "D"
+            answer: "Paging liên tục làm giảm thời gian xử lý hữu ích."
+            explanation: "Đúng vì khi tổng working set của các process vượt quá RAM vật lý khả dụng, hệ điều hành liên tục swap in/out và nạp lại page vừa bị đẩy ra, khiến CPU bận xử lý page fault và chờ đĩa thay vì chạy code ứng dụng."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Page Cache, Anonymous/Mapped Memory, Swap, RSS và OOM"
+    questions:
+      - index: 0
+        question: "Page cache chủ yếu lưu loại dữ liệu nào trong RAM?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nội dung file để tăng tốc những lần đọc sau."
+            explanation: "Đúng vì page cache giữ các trang dữ liệu file đã đọc từ đĩa (hoặc chuẩn bị ghi xuống đĩa) trong RAM nhàn rỗi, giúp các lần đọc lại hoặc truy cập `mmap` phục vụ ngay từ bộ nhớ."
+          - id: "B"
+            answer: "Stack của thread đang chờ I/O hoàn tất."
+            explanation: "Sai vì stack của thread là vùng nhớ anonymous riêng của process, không nằm trong page cache dùng chung cho file I/O."
+          - id: "C"
+            answer: "Bản sao của mọi page anonymous trong swap."
+            explanation: "Sai vì swap cache chỉ tạm quản lý trạng thái chuyển tiếp của anonymous page đang swap, còn page cache chủ yếu phục vụ dữ liệu file-backed."
+          - id: "D"
+            answer: "Bản dịch địa chỉ ảo của mọi process."
+            explanation: "Sai vì bản dịch địa chỉ ảo nằm trong page table và được cache phần cứng bởi TLB, không lưu trong page cache."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Anonymous memory khác file-backed memory ở đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không gắn trực tiếp với nội dung của một file."
+            explanation: "Đúng vì anonymous memory (như heap, stack, vùng `mmap(MAP_ANONYMOUS)`) không có file gốc trên filesystem làm backing store; nếu bị thu hồi khỏi RAM thì buộc phải đẩy ra vùng swap."
+          - id: "B"
+            answer: "Luôn được chia sẻ giữa mọi process đang chạy."
+            explanation: "Sai vì vùng heap và stack thuộc anonymous memory thường là riêng tư của từng process (hoặc dùng COW sau `fork()`), không chia sẻ cho mọi process."
+          - id: "C"
+            answer: "Luôn nằm trong RAM và không thể bị swap."
+            explanation: "Sai vì chính anonymous memory (khi không bị `mlock`) là đối tượng cần đến swap space khi RAM thiếu, trong khi file-backed sạch có thể bỏ đi và đọc lại từ file."
+          - id: "D"
+            answer: "Chỉ được dùng để lưu mã lệnh thực thi."
+            explanation: "Sai vì mã lệnh thực thi của chương trình và thư viện động thường được ánh xạ từ file binary trên đĩa (file-backed, read-only), không phải anonymous memory."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Memory-mapped file cho phép ứng dụng thực hiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gắn file vào page table mà không cần quyền truy cập."
+            explanation: "Sai vì `mmap` vẫn đòi hỏi process phải mở được file descriptor với quyền đọc/ghi tương ứng mà hệ điều hành cho phép."
+          - id: "B"
+            answer: "Đọc toàn bộ file vào heap trước khi ánh xạ."
+            explanation: "Sai vì `mmap` chỉ tạo vùng địa chỉ ảo ánh xạ tới file và nạp từng page theo nhu cầu (demand paging) khi truy cập, tránh sao chép toàn bộ file vào heap."
+          - id: "C"
+            answer: "Truy cập file qua vùng địa chỉ ảo được ánh xạ."
+            explanation: "Đúng vì `mmap()` ánh xạ một phần hoặc toàn bộ file trực tiếp vào không gian địa chỉ ảo của process, cho phép đọc/ghi như thao tác con trỏ bộ nhớ thông qua page cache của kernel mà không cần gọi `read()`/`write()` từng lần."
+          - id: "D"
+            answer: "Ghi file trực tiếp mà không qua bất kỳ page nào."
+            explanation: "Sai vì mọi thao tác đọc ghi qua `mmap` đều đi qua cơ chế paging và các page trong page cache của kernel."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Swap được hệ điều hành dùng chủ yếu để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay thế page cache bằng vùng nhớ nhanh hơn."
+            explanation: "Sai vì swap nằm trên đĩa/SSD chậm hơn RAM rất nhiều và không dùng để thay thế page cache."
+          - id: "B"
+            answer: "Đưa các page anonymous ít hoạt động ra không gian lưu trữ phụ."
+            explanation: "Đúng vì khi áp lực bộ nhớ tăng, swap cho phép kernel đẩy các anonymous page lạnh (không gắn file) ra đĩa để nhường frame RAM cho working set nóng hoặc page cache."
+          - id: "C"
+            answer: "Tăng dung lượng RAM vật lý khả dụng của máy."
+            explanation: "Sai vì swap là bộ nhớ phụ trên thiết bị lưu trữ chứ không tạo thêm dung lượng RAM vật lý thực tế; lạm dụng swap vào working set nóng sẽ làm tụt hiệu năng nghiêm trọng."
+          - id: "D"
+            answer: "Giữ dữ liệu file đã đọc trong RAM để truy cập nhanh."
+            explanation: "Sai vì nhiệm vụ giữ nội dung file trong RAM là của page cache, không phải của swap."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi áp lực bộ nhớ nghiêm trọng và reclaim không đủ, OOM killer thường làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa toàn bộ file cache trước khi dừng hệ thống."
+            explanation: "Sai vì kernel đã thử thu hồi page cache và reclaim bộ nhớ trước khi kích hoạt OOM killer; OOM killer không dừng toàn hệ thống mà chỉ hy sinh process."
+          - id: "B"
+            answer: "Tự động tăng kích thước RAM vật lý cho máy."
+            explanation: "Sai vì hệ điều hành không thể tự sinh thêm RAM vật lý phần cứng khi bộ nhớ cạn kiệt."
+          - id: "C"
+            answer: "Chọn process để kết thúc nhằm giải phóng RAM."
+            explanation: "Đúng vì khi không thể cấp phát thêm bộ nhớ (hoặc cgroup chạm giới hạn cứng mà reclaim bất thành), Linux OOM killer tính điểm `oom_score` để chọn và gửi tín hiệu `SIGKILL` kết thúc một process nhằm cứu toàn hệ thống khỏi treo cứng."
+          - id: "D"
+            answer: "Chuyển mọi process sang trạng thái ngủ chờ."
+            explanation: "Sai vì đưa toàn bộ process đi ngủ không giải phóng được các trang RAM đã cấp phát và sẽ làm máy treo hoàn toàn."
+        correctAnswerId: "C"
+      - index: 5
+        question: "RSS của process biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không gian địa chỉ ảo đã reserve."
+            explanation: "Sai vì tổng không gian địa chỉ ảo đã đăng ký (bao gồm cả phần chưa chạm tới hoặc đã bị swap) được đo bằng VSZ/VSS (Virtual Memory Size), không phải RSS."
+          - id: "B"
+            answer: "Dung lượng tối đa heap mà runtime cho phép dùng."
+            explanation: "Sai vì giới hạn heap tối đa (như `-Xmx` của JVM) là cấu hình trần cấp phát của runtime, còn RSS phản ánh tổng bộ nhớ vật lý thực tế đang cư trú trong RAM (gồm heap, stack, code, thư viện chia sẻ)."
+          - id: "C"
+            answer: "Tổng dung lượng file mà process đã đọc từ đĩa."
+            explanation: "Sai vì RSS đo dung lượng RAM đang chiếm giữ tại thời điểm hiện tại, không phải tổng lưu lượng byte I/O tích lũy đã đọc từ đĩa."
+          - id: "D"
+            answer: "Dung lượng RAM vật lý hiện đang nạp cho process."
+            explanation: "Đúng vì Resident Set Size (RSS) cho biết tổng dung lượng các page (cả anonymous lẫn file-backed/shared pages đã chạm) của process hiện đang thực sự nằm trong frame RAM vật lý."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Vì sao bộ nhớ page cache có thể làm số liệu RAM trống thấp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Page cache luôn được tính vào RSS của mọi process."
+            explanation: "Sai vì page cache được kernel quản lý chung ở mức hệ thống (chỉ phần page file-backed thực sự đang được process ánh xạ mới tính vào RSS của process đó)."
+          - id: "B"
+            answer: "Kernel đã chuyển toàn bộ page cache sang swap."
+            explanation: "Sai vì các clean page trong page cache có sẵn bản gốc trên file nên khi thiếu RAM kernel chỉ cần bỏ (evict) chứ không đẩy ra swap."
+          - id: "C"
+            answer: "Kernel dùng RAM nhàn rỗi làm cache nhưng có thể thu hồi khi cần."
+            explanation: "Đúng vì hệ điều hành coi RAM bỏ không là lãng phí nên tận dụng làm page cache khiến chỉ số `free` thấp, nhưng `available` vẫn cao vì phần lớn cache sạch có thể được thu hồi ngay lập tức cho ứng dụng."
+          - id: "D"
+            answer: "Không thể thu hồi ngay cả khi thiếu RAM."
+            explanation: "Sai vì page cache là bộ nhớ có thể thu hồi (reclaimable); chỉ những dirty page chưa flush mới cần ghi xuống đĩa trước khi giải phóng frame."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "System Call, Buffering, Async I/O, Interrupt và DMA"
+    questions:
+      - index: 0
+        question: "System call read() thường yêu cầu kernel thực hiện việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo một thread để xử lý I/O bất đồng bộ."
+            explanation: "Sai vì `read()` là lời gọi hệ thống đồng bộ thông thường, không tự tạo thread mới trong ứng dụng."
+          - id: "B"
+            answer: "Đọc từ file descriptor vào buffer của caller."
+            explanation: "Đúng vì `read(fd, buf, count)` yêu cầu kernel đọc tối đa `count` byte từ file descriptor `fd` (có thể là file, pipe hoặc socket) rồi sao chép vào vùng nhớ `buf` trong user space của tiến trình gọi."
+          - id: "C"
+            answer: "Ánh xạ file vào không gian địa chỉ của process."
+            explanation: "Sai vì ánh xạ file vào không gian địa chỉ ảo là chức năng của system call `mmap()`, không phải `read()`."
+          - id: "D"
+            answer: "Ghi dữ liệu trong buffer xuống thiết bị lưu trữ."
+            explanation: "Sai vì hướng ghi dữ liệu từ buffer của caller vào file descriptor thuộc về system call `write()`."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Buffered file I/O thường tương tác với page cache ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dữ liệu file thường đi qua page cache kernel."
+            explanation: "Đúng vì ở chế độ mặc định (không bật `O_DIRECT`), `read()` đọc dữ liệu từ page cache (chỉ nạp từ đĩa nếu cache miss) và `write()` ghi vào các dirty page trong page cache rồi kernel mới flush bất đồng bộ xuống đĩa."
+          - id: "B"
+            answer: "Mọi file đều được đọc thẳng từ đĩa, bỏ cache."
+            explanation: "Sai vì cơ chế bỏ qua page cache là đặc điểm của Direct I/O (`O_DIRECT`), không phải buffered file I/O chuẩn."
+          - id: "C"
+            answer: "Page cache chỉ được dùng cho dữ liệu của socket."
+            explanation: "Sai vì socket dùng socket buffer riêng (`sk_buff`) trong network stack của kernel, còn page cache chủ yếu phục vụ file trên filesystem và block device."
+          - id: "D"
+            answer: "Ứng dụng phải tự quản lý page table cho file."
+            explanation: "Sai vì việc quản lý page cache, ánh xạ block và page table hoàn toàn do kernel đảm nhiệm thay cho ứng dụng."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Vì sao write() trả về thành công chưa chắc dữ liệu đã bền vững?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lệnh write chỉ cập nhật metadata mà không nhận dữ liệu."
+            explanation: "Sai vì `write()` đã nhận và sao chép dữ liệu từ buffer user space vào bộ nhớ của kernel rồi mới trả về."
+          - id: "B"
+            answer: "Kernel đã đồng bộ dữ liệu xuống thiết bị trước khi trả về."
+            explanation: "Sai vì `write()` thông thường dùng cơ chế write-back; muốn đồng bộ thực sự xuống lưu trữ vật lý phải dùng `fsync()`, `fdatasync()` hoặc cờ `O_SYNC`."
+          - id: "C"
+            answer: "Dữ liệu có thể mới nằm trong cache kernel."
+            explanation: "Đúng vì lời gọi `write()` trả về ngay sau khi kernel chép dữ liệu vào dirty page trong page cache; nếu máy mất điện hoặc kernel panic trước khi write-back flush xuống đĩa (và drive cache) thì dữ liệu có thể bị mất."
+          - id: "D"
+            answer: "write chỉ xác nhận file descriptor còn hợp lệ."
+            explanation: "Sai vì `write()` thực sự tiếp nhận dữ liệu vào kernel page cache (hoặc socket send buffer) và trả về số byte đã nhận."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Gọi fsync() trên file descriptor của tệp nhằm mục tiêu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ đồng bộ metadata của thư mục chứa tệp."
+            explanation: "Sai vì để bền vững tên tệp vừa tạo mới hoặc đổi tên trong thư mục thì phải gọi `fsync()` riêng lên file descriptor của chính thư mục đó, còn `fsync(file_fd)` đồng bộ nội dung và metadata của tệp."
+          - id: "B"
+            answer: "Chờ process hoàn tất toàn bộ thread đang chạy."
+            explanation: "Sai vì `fsync()` chỉ chặn luồng gọi cho đến khi thao tác ghi đĩa của file descriptor hoàn tất, không quản lý vòng đời các thread khác."
+          - id: "C"
+            answer: "Đồng bộ dữ liệu và metadata của tệp xuống storage."
+            explanation: "Đúng vì `fsync()` ép kernel flush toàn bộ các dirty page dữ liệu và siêu dữ liệu liên quan của tệp (như kích thước, inode timestamps) xuống thiết bị lưu trữ bền vững trước khi trả về."
+          - id: "D"
+            answer: "Đồng bộ các file descriptor khác của process."
+            explanation: "Sai vì `fsync(fd)` chỉ tác động lên tệp gắn với `fd` được truyền vào; muốn đồng bộ mọi tệp đang sửa đổi trên toàn hệ thống mới dùng `sync()`."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Điểm khác biệt chính của synchronous và asynchronous I/O là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Với async I/O, caller tiếp tục chạy trước khi thao tác hoàn tất."
+            explanation: "Đúng vì trong synchronous I/O, luồng gọi bị chặn cho tới khi thao tác đọc/ghi xong mới chạy tiếp, còn trong asynchronous I/O (như `io_uring` hoặc POSIX AIO), caller gửi yêu cầu xong là lấy lại quyền điều khiển ngay để xử lý việc khác và nhận thông báo khi hoàn thành."
+          - id: "B"
+            answer: "Sync luôn dùng DMA, còn async luôn dùng polling."
+            explanation: "Sai vì DMA và polling là cơ chế ở tầng phần cứng/driver, không phải ranh giới phân biệt mô hình lập trình sync và async I/O."
+          - id: "C"
+            answer: "Async chỉ dùng cho thiết bị hỗ trợ DMA."
+            explanation: "Sai vì mô hình async I/O ở tầng kernel/ứng dụng hoạt động độc lập với việc driver bên dưới dùng DMA hay cơ chế khác."
+          - id: "D"
+            answer: "Sync chỉ áp dụng cho file, async chỉ áp dụng cho socket."
+            explanation: "Sai vì cả file (ví dụ `io_uring`) lẫn socket đều có thể dùng mô hình đồng bộ hoặc bất đồng bộ."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Trong mô hình completion-based asynchronous I/O, ứng dụng thường nhận kết quả hoàn tất bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Qua lần gọi read() đồng bộ tiếp theo trên descriptor."
+            explanation: "Sai vì trong completion-based async I/O (như `io_uring`, IOCP), bản thân kernel đã thực hiện đọc/ghi vào buffer chỉ định sẵn rồi mới báo xong, không cần gọi lại `read()` đồng bộ."
+          - id: "B"
+            answer: "Qua completion event hoặc queue theo API."
+            explanation: "Đúng vì caller nộp yêu cầu vào submission queue/API và sau đó thu nhận kết quả (số byte đã truyền hoặc mã lỗi) từ completion queue (ví dụ CQE trong `io_uring`) hoặc callback hoàn tất."
+          - id: "C"
+            answer: "Qua lần kiểm tra thuộc tính file bằng fstat()."
+            explanation: "Sai vì `fstat()` chỉ trả về siêu dữ liệu tệp như kích thước và quyền hạn, không cung cấp kết quả hoàn tất của từng yêu cầu I/O bất đồng bộ."
+          - id: "D"
+            answer: "Qua giá trị trả về ngay khi gửi yêu cầu I/O."
+            explanation: "Sai vì giá trị trả về lúc nộp yêu cầu chỉ xác nhận yêu cầu đã được đưa vào hàng đợi xử lý hay chưa, chứ dữ liệu lúc đó chưa hoàn tất truyền tải."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Polling khác interrupt-driven I/O ở cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Polling chỉ hoạt động khi thiết bị hỗ trợ DMA."
+            explanation: "Sai vì CPU có thể kiểm tra trực tiếp thanh ghi trạng thái thiết bị (programmed I/O polling) ngay cả khi không dùng DMA, hoặc poll completion queue trong bộ nhớ."
+          - id: "B"
+            answer: "Polling luôn dùng ít CPU hơn interrupt trong mọi tải."
+            explanation: "Sai vì khi tải I/O thấp hoặc thiết bị chậm, polling liên tục đốt rất nhiều chu kỳ CPU vô ích; polling chỉ có lợi ở thiết bị IOPS cực cao (như NVMe tốc độ rất nhanh) để tránh chi phí xử lý ngắt."
+          - id: "C"
+            answer: "Interrupt yêu cầu CPU kiểm tra thiết bị theo chu kỳ cố định."
+            explanation: "Sai vì kiểm tra định kỳ theo vòng lặp là polling, còn interrupt hoạt động theo cơ chế thiết bị chủ động phát tín hiệu ngắt phần cứng khi xong việc."
+          - id: "D"
+            answer: "Polling tự kiểm tra; interrupt báo khi có sự kiện."
+            explanation: "Đúng vì ở polling, CPU chủ động hỏi lặp lại trạng thái sẵn sàng của thiết bị/hàng đợi; còn ở interrupt-driven I/O, CPU đi làm việc khác và chỉ xử lý khi thiết bị gửi ngắt báo đã hoàn tất hoặc có dữ liệu."
+        correctAnswerId: "D"
+      - index: 7
+        question: "DMA giúp giảm công việc nào cho CPU?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lập lịch thread chờ I/O hoàn tất."
+            explanation: "Sai vì bộ lập lịch (scheduler) của kernel vẫn do CPU thực thi để đánh thức thread khi nhận interrupt hoàn tất DMA."
+          - id: "B"
+            answer: "Quản lý quyền truy cập trong page table."
+            explanation: "Sai vì quản lý và kiểm tra quyền trong page table là nhiệm vụ của kernel và MMU/IOMMU, không phải công việc mà DMA thay thế CPU."
+          - id: "C"
+            answer: "Tính toán checksum của mọi dữ liệu được đọc."
+            explanation: "Sai vì DMA chỉ đảm nhiệm việc sao chép khối byte giữa thiết bị và RAM (trừ một số bộ điều khiển chuyên biệt hỗ trợ offload riêng)."
+          - id: "D"
+            answer: "Chuyển dữ liệu giữa thiết bị và RAM."
+            explanation: "Đúng vì Direct Memory Access (DMA) cho phép bộ điều khiển phần cứng truyền trực tiếp các khối dữ liệu lớn giữa thiết bị I/O (như SSD, NIC) và RAM mà không bắt CPU phải chép từng byte."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Thiết bị I/O, Direct I/O, Caching và Chỉ số Hiệu năng I/O"
+    questions:
+      - index: 0
+        question: "Block device khác character device theo cách truy cập nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Character device luôn hỗ trợ truy cập ngẫu nhiên theo block."
+            explanation: "Sai vì character device (như terminal, bàn phím, serial port) truyền nhận dữ liệu dạng luồng byte tuần tự và thường không hỗ trợ seek ngẫu nhiên theo block."
+          - id: "B"
+            answer: "Character device chỉ dùng để lưu trữ file lâu dài."
+            explanation: "Sai vì lưu trữ file hệ thống dài hạn là vai trò của block device (SSD, HDD, NVMe), không phải character device."
+          - id: "C"
+            answer: "Block device truy cập dữ liệu theo khối có địa chỉ."
+            explanation: "Đúng vì block device quản lý dữ liệu theo từng khối kích thước cố định (như 512B hoặc 4KiB) có địa chỉ LBA, hỗ trợ truy cập ngẫu nhiên (seek) và thường đi qua buffer/page cache."
+          - id: "D"
+            answer: "Block device chỉ truyền luồng byte tuần tự."
+            explanation: "Sai vì truyền luồng byte tuần tự không định địa chỉ khối là đặc trưng của character device."
+        correctAnswerId: "C"
+      - index: 1
+        question: "IOPS, throughput và latency mô tả ba khía cạnh nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số thao tác, lượng dữ liệu và độ trễ."
+            explanation: "Đúng vì IOPS đo số thao tác đọc/ghi hoàn thành mỗi giây, throughput (MB/s hoặc MiB/s) đo tổng lượng dữ liệu truyền mỗi giây (IOPS × kích thước block), còn latency đo thời gian phản hồi của từng thao tác."
+          - id: "B"
+            answer: "Số thread, tốc độ clock và thời gian khởi động máy."
+            explanation: "Sai vì đây là các thông số về CPU, đa luồng và khởi động hệ thống, không phải ba chỉ số đo năng lực I/O của thiết bị lưu trữ."
+          - id: "C"
+            answer: "Số process, dung lượng RAM và thời gian CPU rảnh."
+            explanation: "Sai vì các thông số này thuộc nhóm thống kê tiến trình và tài nguyên tính toán chung chứ không đo đặc tính I/O."
+          - id: "D"
+            answer: "Số page fault, tỷ lệ cache hit và kích thước swap."
+            explanation: "Sai vì nhóm này phản ánh hoạt động của bộ nhớ ảo và page cache chứ không phải bộ ba chỉ số hiệu năng thiết bị lưu trữ."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Queue depth quá cao có thể gây hệ quả nào khi thiết bị đã bão hòa?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giảm latency vì mọi yêu cầu được xử lý đồng thời."
+            explanation: "Sai vì khi thiết bị đã chạm ngưỡng bão hòa (100% utilization), phần cứng không xử lý thêm được mà các yêu cầu mới phải xếp hàng chờ lâu hơn."
+          - id: "B"
+            answer: "Tăng thời gian chờ khi throughput khó tăng thêm."
+            explanation: "Đúng vì theo định luật Little, khi thông lượng (throughput) của thiết bị đã đạt trần mà queue depth tiếp tục phình lên thì yêu cầu nằm trong hàng đợi lâu hơn, làm latency (đặc biệt là `await`) tăng vọt."
+          - id: "C"
+            answer: "Loại bỏ hoàn toàn thời gian seek của thiết bị."
+            explanation: "Sai vì tăng queue depth trên thiết bị đã bão hòa không thể triệt tiêu hoàn toàn độ trễ vật lý hoặc độ trễ xử lý controller của thiết bị."
+          - id: "D"
+            answer: "Giảm số I/O đang chờ xuống bằng không."
+            explanation: "Sai vì queue depth cao chính là biểu hiện của nhiều yêu cầu I/O đang tồn đọng chờ phục vụ chứ không phải bằng không."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Linux iowait thường phản ánh tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Process hiện tại dùng CPU để đọc file."
+            explanation: "Sai vì thời gian CPU thực sự chạy lệnh đọc/copy trong kernel được tính vào `%sys` (`system`), không phải `%iowait`."
+          - id: "B"
+            answer: "CPU idle khi có I/O đang chờ hoàn tất."
+            explanation: "Đúng vì `%iowait` là một phân loại của thời gian CPU nhàn rỗi (idle) trong lúc ít nhất một tác vụ trên CPU đó đang bị chặn chờ thao tác I/O (thường là đĩa hoặc NFS) hoàn thành."
+          - id: "C"
+            answer: "Thiết bị lưu trữ đã đạt mức throughput tối đa."
+            explanation: "Sai vì `%iowait` cao có thể xuất hiện ngay cả khi throughput đĩa thấp (do truy cập ngẫu nhiên nhỏ, đĩa lỗi/chậm hoặc chỉ có ít luồng chạy xen kẽ) và ngược lại `%iowait` có thể thấp nếu các CPU core khác đang bận tính toán."
+          - id: "D"
+            answer: "CPU đang xử lý dữ liệu file liên tục."
+            explanation: "Sai vì nếu CPU đang bận xử lý lệnh thì nó ở trạng thái user hoặc system, không tính là `iowait`."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Direct I/O thường có đặc điểm nào so với buffered I/O?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ hoạt động với file được ánh xạ bằng mmap."
+            explanation: "Sai vì Direct I/O dùng cờ `O_DIRECT` trong các lời gọi `open()`/`read()`/`write()`, hoàn toàn khác với cơ chế `mmap` vốn đi qua page cache."
+          - id: "B"
+            answer: "Bỏ qua filesystem và ghi trực tiếp lên block device."
+            explanation: "Sai vì `O_DIRECT` trên tệp thông thường vẫn đi qua filesystem để định vị block, kiểm tra kích thước/quyền và cấp phát extent, chỉ bỏ qua tầng page cache."
+          - id: "C"
+            answer: "Truy cập dữ liệu file trực tiếp, tránh page cache."
+            explanation: "Đúng vì Direct I/O (`O_DIRECT`) truyền dữ liệu trực tiếp giữa buffer căn chỉnh (aligned) của ứng dụng và thiết bị lưu trữ mà không lưu bản sao trong page cache kernel, thường được các hệ quản trị CSDL tự quản lý buffer pool riêng sử dụng."
+          - id: "D"
+            answer: "Tự động cache mọi block trong heap của process."
+            explanation: "Sai vì bản thân cờ `O_DIRECT` không tự tạo bộ nhớ đệm trong heap; ứng dụng muốn cache phải tự cài đặt và quản lý buffer pool riêng."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Read-ahead và write-back cache hỗ trợ I/O theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đọc lại dữ liệu cũ và ghi ngay mọi thay đổi đồng bộ."
+            explanation: "Sai vì read-ahead nạp trước các trang kế tiếp khi phát hiện đọc tuần tự chứ không đọc lại dữ liệu cũ, và write-back trì hoãn việc ghi chứ không ghi đồng bộ ngay lập tức."
+          - id: "B"
+            answer: "Đọc trước dữ liệu và trì hoãn một số lần ghi."
+            explanation: "Đúng vì read-ahead dự đoán truy cập tuần tự để nạp sẵn các page tiếp theo vào page cache giúp giảm stall chờ đĩa, còn write-back gom nhiều lần sửa đổi nhỏ trong RAM trước khi flush hàng loạt xuống thiết bị."
+          - id: "C"
+            answer: "Nạp trước page của file và flush mọi ghi ngay lập tức."
+            explanation: "Sai vì flush mọi thay đổi ngay lập tức xuống đĩa là hành vi của write-through hoặc `O_SYNC`, không phải write-back cache."
+          - id: "D"
+            answer: "Đọc page theo demand và ghi đồng bộ từng block."
+            explanation: "Sai vì cả hai vế đều trái ngược với mục tiêu tối ưu gom nhóm và dự đoán trước của read-ahead và write-back."
+        correctAnswerId: "B"
+  - groupID: 5
+    groupName: "Working Set, mmap và Chẩn đoán Nút thắt Tài nguyên"
+    questions:
+      - index: 0
+        question: "Working set giúp giải thích vấn đề nào khi cấp phát bộ nhớ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Danh sách system call trong một chu kỳ CPU."
+            explanation: "Sai vì working set là tập hợp các trang bộ nhớ mà process sử dụng, không phải danh sách lời gọi hệ thống."
+          - id: "B"
+            answer: "Các page được dùng trong cửa sổ thời gian gần đây."
+            explanation: "Đúng vì working set biểu thị tập các page nóng mà process cần chạm liên tục trong một cửa sổ thời gian hoạt động; nếu tổng working set vượt quá RAM vật lý sẽ phát sinh thrashing."
+          - id: "C"
+            answer: "Các page process đã truy cập kể từ khi khởi chạy."
+            explanation: "Sai vì các page đã dùng từ lâu nhưng không còn truy cập nữa không nằm trong working set hiện hành và có thể bị thu hồi an toàn."
+          - id: "D"
+            answer: "Các block dữ liệu đang nằm trong queue của thiết bị."
+            explanation: "Sai vì các block nằm trong hàng đợi đĩa thuộc tầng I/O scheduler/block layer, không phải khái niệm working set bộ nhớ của process."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi hệ thống swap in/out liên tục, dấu hiệu nào đáng lo ngại nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thiết bị có queue depth thấp và latency ổn định."
+            explanation: "Sai vì queue depth thấp và latency ổn định là trạng thái I/O khỏe mạnh, hoàn toàn không phải biểu hiện đáng lo khi swap liên tục."
+          - id: "B"
+            answer: "Page cache đang phục vụ tốt các lần đọc lặp lại."
+            explanation: "Sai vì nếu RAM dư dả cho page cache hoạt động tốt thì hệ thống không rơi vào tình trạng swap in/out liên tục."
+          - id: "C"
+            answer: "TLB hit tăng khi ứng dụng chạy nhiều thread."
+            explanation: "Sai vì TLB hit cao là dấu hiệu tích cực và không gây ra hoạt động swap in/out trên đĩa."
+          - id: "D"
+            answer: "Working set thiếu RAM, paging gây chậm kéo dài."
+            explanation: "Đúng vì swap in/out liên tục chứng tỏ RAM không đủ chứa working set đang hoạt động, khiến ứng dụng liên tục gặp major page fault và bị đình trệ bởi tốc độ đọc/ghi đĩa chậm hơn RAM hàng nghìn lần."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Hai ánh xạ mmap dùng chung và riêng khác nhau thế nào khi ghi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cả hai luôn ghi thay đổi trực tiếp vào file gốc."
+            explanation: "Sai vì ánh xạ `MAP_PRIVATE` cô lập các thay đổi của process thông qua Copy-on-Write nên không ghi ngược vào file gốc."
+          - id: "B"
+            answer: "Private chia sẻ mọi thay đổi, shared luôn tạo bản sao."
+            explanation: "Sai vì mô tả bị đảo ngược hoàn toàn: `MAP_SHARED` mới chia sẻ thay đổi giữa các process và phản ánh xuống file, còn `MAP_PRIVATE` mới tạo bản sao riêng khi ghi."
+          - id: "C"
+            answer: "Shared chỉ đọc, private luôn cấp phát toàn bộ file."
+            explanation: "Sai vì `MAP_SHARED` vẫn hỗ trợ đọc/ghi nếu mở quyền tương ứng và `MAP_PRIVATE` chỉ cấp phát trang mới theo nhu cầu khi ghi chứ không sao chép trước toàn bộ file."
+          - id: "D"
+            answer: "Shared phản ánh thay đổi; private dùng COW."
+            explanation: "Đúng vì `MAP_SHARED` chia sẻ cùng page trong page cache nên thay đổi hiển thị với process khác và được ghi xuống file, còn `MAP_PRIVATE` kích hoạt Copy-on-Write tạo anonymous page riêng cho process khi ghi."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Chỉ số nào giúp phân biệt áp lực bộ nhớ với memory leak trong ứng dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Heap sau GC, allocation rate và object còn được giữ."
+            explanation: "Đúng vì khi chỉ chịu áp lực tải (allocation rate cao), phần lớn đối tượng ngắn hạn được thu gom nên mức heap sau mỗi lần Full/Major GC vẫn giữ ổn định; ngược lại với memory leak, lượng live object còn được giữ sau GC tăng dần đều theo thời gian tới khi cạn bộ nhớ."
+          - id: "B"
+            answer: "Số lượng file mở kết hợp số gói mạng nhận được."
+            explanation: "Sai vì số file descriptor hoặc gói mạng không cho biết xu hướng tăng trưởng các đối tượng sống trong heap qua các chu kỳ GC."
+          - id: "C"
+            answer: "Tỷ lệ CPU idle kết hợp tốc độ đọc tuần tự."
+            explanation: "Sai vì hai chỉ số này phản ánh CPU và băng thông đọc đĩa, không phân biệt được rò rỉ tham chiếu trong bộ nhớ ứng dụng."
+          - id: "D"
+            answer: "Tổng số system call kết hợp số lần context switch."
+            explanation: "Sai vì tần suất syscall và context switch đo mức độ chuyển ngữ cảnh CPU/kernel, không phản ánh mức độ giữ đối tượng sau thu gom rác."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi nghi ngờ I/O là nút thắt, nên xem nhóm số liệu nào cùng nhau?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dung lượng swap, số user và thời gian khởi động."
+            explanation: "Sai vì số user đăng nhập hay uptime máy không giúp định lượng tình trạng nghẽn hàng đợi hay độ trễ của thiết bị lưu trữ."
+          - id: "B"
+            answer: "Heap used, số class và số lần TLB hit."
+            explanation: "Sai vì đây là các chỉ số thuộc bộ nhớ JVM/CPU MMU, không trực tiếp đo tải và độ trễ của hệ thống con I/O."
+          - id: "C"
+            answer: "Số thread, context switch và tỷ lệ cache hit CPU."
+            explanation: "Sai vì nhóm chỉ số này dùng để chẩn đoán tranh chấp CPU, lock contention hoặc độ hiệu quả của L1/L2/L3 cache chứ không phải nút thắt I/O thiết bị."
+          - id: "D"
+            answer: "Latency, throughput, queue depth và I/O wait."
+            explanation: "Đúng vì kết hợp `await`/latency, IOPS/throughput, `avgqu-sz`/queue depth (qua `iostat`) và `%iowait` giúp biết thiết bị đang bận ở mức nào, hàng đợi có đang dồn ứ không và CPU có đang phải chờ đĩa hoàn tất hay không."
+        correctAnswerId: "D"

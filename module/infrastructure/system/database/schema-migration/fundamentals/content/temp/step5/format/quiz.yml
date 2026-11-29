@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Nguyên lý migration có phiên bản và quản lý lịch sử"
+    questions:
+      - index: 0
+        question: "Lợi ích cốt lõi của migration có phiên bản so với sửa schema thủ công là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay đổi được lưu trong nhật ký ứng dụng và áp dụng khi đọc."
+            explanation: "Sai vì nhật ký ứng dụng chỉ dùng để theo dõi sự kiện chạy, không phải nơi lưu hay thực thi các thay đổi lược đồ cơ sở dữ liệu."
+          - id: B
+            answer: "Thay đổi được gộp vào backup và áp dụng khi cần phục hồi."
+            explanation: "Sai vì sao lưu dữ liệu dùng để phục hồi trạng thái cũ chứ không phải cơ chế quản lý tiến hóa schema theo từng phiên bản."
+          - id: C
+            answer: "Thay đổi được khai báo ở client và áp dụng mỗi khi đăng nhập."
+            explanation: "Sai vì chỉnh sửa DDL phải được quản lý tập trung và áp dụng có kiểm soát theo thứ tự phiên bản, không chạy lặp theo từng phiên đăng nhập client."
+          - id: D
+            answer: "Theo dõi thay đổi schema bằng các phiên bản trong mã nguồn."
+            explanation: "Đúng vì migration có phiên bản biến mỗi thay đổi schema thành tệp script đánh số tuần tự, review qua Git và áp dụng lặp lại nhất quán trên mọi môi trường."
+        correctAnswerId: D
+      - index: 1
+        question: "Vì sao lưu migration cùng repository của ứng dụng thường hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giúp tự đồng bộ cấu trúc DB mà không cần chạy công cụ deploy."
+            explanation: "Sai vì lưu trong Git chỉ giúp quản lý mã nguồn và phiên bản; vẫn cần công cụ migration (như Flyway/Liquibase) hoặc pipeline để áp dụng script lên DB."
+          - id: B
+            answer: "Giúp thay lệnh kiểm thử SQL bằng lịch sử commit của Git."
+            explanation: "Sai vì lịch sử commit Git chỉ theo dõi thay đổi tệp chứ không thay thế việc chạy kiểm thử SQL thực tế trên cơ sở dữ liệu."
+          - id: C
+            answer: "Giúp đối chiếu thay đổi schema với phiên bản mã ứng dụng."
+            explanation: "Đúng vì khi đặt chung một commit/PR, đội phát triển kiểm tra trực tiếp xem câu truy vấn mới của ứng dụng có khớp với cột/bảng vừa thay đổi ở migration tương ứng hay không."
+          - id: D
+            answer: "Giúp buộc mọi thay đổi dữ liệu phải chạy trong một transaction."
+            explanation: "Sai vì khả năng bọc trong transaction phụ thuộc vào từng câu DDL và hệ quản trị DB chứ không phụ thuộc vào nơi lưu trữ tệp trong Git."
+        correctAnswerId: C
+      - index: 2
+        question: "Bảng lịch sử migration của một công cụ thường phục vụ mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi nhận mọi truy vấn SELECT thực hiện trong phiên ứng dụng."
+            explanation: "Sai vì bảng lịch sử migration (như `flyway_schema_history` hay `DATABASECHANGELOG`) không ghi lại lưu lượng SELECT nghiệp vụ của ứng dụng."
+          - id: B
+            answer: "Ghi nhận tất cả khóa đang giữ bởi các transaction đang chạy."
+            explanation: "Sai vì thông tin khóa đang giữ nằm trong bảng hệ thống của DB (như `pg_locks`), không nằm trong bảng lịch sử migration."
+          - id: C
+            answer: "Ghi nhận toàn bộ nội dung từng hàng bị chỉnh sửa khi deploy."
+            explanation: "Sai vì bảng lịch sử chỉ lưu metadata của script đã chạy, không sao lưu từng bản ghi dữ liệu bị thay đổi."
+          - id: D
+            answer: "Ghi nhận phiên bản hoặc changeset đã được áp dụng trong DB."
+            explanation: "Đúng vì bảng lịch sử lưu ID/version, mô tả, checksum, thời điểm thực thi và trạng thái thành công/thất bại để công cụ biết chỉ cần chạy các migration mới chưa áp dụng."
+        correctAnswerId: D
+      - index: 3
+        question: "Vì sao không nên sửa nội dung migration đã được áp dụng ở production?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "File sửa khiến DB tự rollback các bảng đã tạo từ lần deploy trước."
+            explanation: "Sai vì công cụ migration không tự động rollback các bảng đã tạo trước đó chỉ vì bạn sửa file SQL trong mã nguồn."
+          - id: B
+            answer: "File sửa có thể lệch checksum và làm môi trường khác khó đối chiếu."
+            explanation: "Đúng vì migration đã chạy đã được lưu checksum trong bảng lịch sử; sửa lại file cũ gây lỗi validation sai lệch checksum trên production và khiến các môi trường tạo mới mang schema khác với môi trường đã chạy bản cũ."
+          - id: C
+            answer: "File sửa khiến ứng dụng mất mọi kết nối đến database đang vận hành."
+            explanation: "Sai vì lỗi lệch checksum làm bước chạy migration/deploy thất bại chứ không tự cắt các kết nối ứng dụng đang mở sẵn."
+          - id: D
+            answer: "File sửa buộc mọi record cũ nhận giá trị mới ở lần truy vấn tiếp."
+            explanation: "Sai vì bản thân file migration đã áp dụng sẽ không chạy lại tự động trên production khi lệch checksum."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi phát hiện thay đổi checksum của migration đã chạy, bước nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra nguyên nhân khác biệt trước khi quyết định cách xử lý."
+            explanation: "Đúng vì cần đối chiếu Git diff xem thay đổi là vô hại (như format/line-ending) hay sửa logic thực sự, kiểm tra trạng thái schema thực tế rồi mới quyết định tạo migration mới bù lại hay repair lịch sử."
+          - id: B
+            answer: "Xóa bảng lịch sử rồi để công cụ nhận toàn bộ script như mới."
+            explanation: "Sai vì xóa bảng lịch sử sẽ khiến công cụ cố chạy lại toàn bộ các file tạo bảng cũ từ V1 và gây lỗi trên dữ liệu production."
+          - id: C
+            answer: "Tự bỏ qua checksum nếu phiên bản ứng dụng hiện tại đã chạy được."
+            explanation: "Sai vì bỏ qua cảnh báo lệch checksum che giấu sự khác biệt schema giữa các môi trường và có thể gây vỡ ở lần nâng cấp sau."
+          - id: D
+            answer: "Chạy lại mọi migration từ đầu ngay trên database production."
+            explanation: "Sai vì chạy lại toàn bộ từ đầu có thể xóa hoặc hỏng dữ liệu production đang vận hành."
+        correctAnswerId: A
+      - index: 5
+        question: "Khi đưa Flyway vào database đã có schema nhưng chưa có lịch sử, baseline dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự tìm mọi khác biệt schema và viết script chuyển đổi."
+            explanation: "Sai vì `baseline` không tự động so sánh cấu trúc hay sinh mã SQL chuyển đổi."
+          - id: B
+            answer: "Hoàn tác các script đã chạy thủ công trước khi có Flyway."
+            explanation: "Sai vì `baseline` giữ nguyên toàn bộ cấu trúc và dữ liệu hiện hữu chứ không hoàn tác thao tác cũ."
+          - id: C
+            answer: "Đánh dấu điểm xuất phát để quản lý các migration tiếp theo."
+            explanation: "Đúng vì `flyway baseline` tạo bảng lịch sử và ghi một mốc phiên bản khởi đầu (mặc định version 1), báo cho Flyway bỏ qua các script có version nhỏ hơn hoặc bằng mốc baseline để chỉ chạy tiếp các version mới hơn."
+          - id: D
+            answer: "Tạo bản sao toàn bộ dữ liệu trước khi chạy migration mới."
+            explanation: "Sai vì sao lưu dữ liệu phải thực hiện bằng công cụ backup chuyên dụng của DB, không phải chức năng của lệnh `baseline`."
+        correctAnswerId: C
+      - index: 6
+        question: "Schema drift giữa staging và production thường biểu hiện như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cùng script tạo bảng được kiểm tra lại trên hai môi trường."
+            explanation: "Sai vì chạy cùng script kiểm soát chặt giúp đồng nhất lược đồ giữa các môi trường chứ không phải hiện tượng trôi lệch (drift)."
+          - id: B
+            answer: "Cùng phiên bản SQL được lưu nhất quán trong repository Git."
+            explanation: "Sai vì lưu nhất quán trong Git là thực hành tốt giúp ngăn ngừa drift, không phải biểu hiện của schema drift."
+          - id: C
+            answer: "Cùng danh sách quyền tối thiểu được cấp cho ứng dụng."
+            explanation: "Sai vì sự nhất quán về quyền hạn không phải định nghĩa của schema drift."
+          - id: D
+            answer: "Schema giữa các môi trường có thể lệch dù cùng phiên bản."
+            explanation: "Đúng vì schema drift xảy ra khi ai đó sửa tay trực tiếp trên staging/production (hoặc migration lỗi dở dang) làm cấu trúc thực tế khác nhau dù bảng lịch sử ghi cùng phiên bản."
+        correctAnswerId: D
+      - index: 7
+        question: "Khi hai nhánh cùng tạo migration version trùng nhau, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đối chiếu thứ tự triển khai và giải quyết xung đột phiên bản."
+            explanation: "Đúng vì cần kiểm tra xung đột logic giữa hai thay đổi, đánh lại số phiên bản (hoặc timestamp version) cho nhánh chưa merge theo thứ tự sau nhánh đã merge để lịch sử hợp lệ và duy nhất."
+          - id: B
+            answer: "Xóa lịch sử migration tại staging để hai file tự hợp nhất."
+            explanation: "Sai vì xóa bảng lịch sử không gộp được hai file có số version trùng nhau và còn làm hỏng trạng thái theo dõi trên staging."
+          - id: C
+            answer: "Giữ cả hai file cùng version để công cụ tự chọn script mới."
+            explanation: "Sai vì các công cụ như Flyway báo lỗi `Found more than one migration with version ...` khi phát hiện hai file versioned trùng số."
+          - id: D
+            answer: "Sửa bất kỳ file đã chạy trước đó để ghép cả hai thay đổi."
+            explanation: "Sai vì sửa file migration đã chạy ở môi trường chung sẽ gây lỗi sai lệch checksum."
+        correctAnswerId: A
+      - index: 8
+        question: "Vì sao cần phân biệt thứ tự migration và thứ tự deploy ứng dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phiên bản ứng dụng có thể yêu cầu schema đã mở rộng từ trước."
+            explanation: "Đúng vì nếu code mới đọc/ghi cột mới trước khi migration tạo cột chạy xong sẽ gây lỗi ngay lập tức; ngược lại xóa cột cũ phải đợi sau khi toàn bộ phiên bản code cũ đã ngừng chạy."
+          - id: B
+            answer: "Mỗi migration phải phụ thuộc vào thời điểm build frontend mới."
+            explanation: "Sai vì thứ tự triển khai DB phụ thuộc vào khả năng tương thích của dịch vụ backend/worker truy cập trực tiếp DB chứ không phải thời điểm build frontend."
+          - id: C
+            answer: "Thứ tự migration chỉ có ý nghĩa khi server DB bị dừng hoàn toàn."
+            explanation: "Sai vì mục tiêu thiết kế thứ tự migration và expand–contract chính là để triển khai trực tuyến không cần dừng DB."
+          - id: D
+            answer: "Schema luôn bắt buộc đổi sau khi toàn bộ ứng dụng đã nâng cấp."
+            explanation: "Sai vì các thay đổi bổ sung (expand) phải chạy trước khi bật ứng dụng mới, chỉ các bước dọn dẹp (contract) mới chạy sau."
+        correctAnswerId: A
+  - groupID: 2
+    groupName: "Thiết kế migration tương thích và chiến lược expand–contract"
+    questions:
+      - index: 0
+        question: "Đặc điểm nào giúp một data migration chạy lại an toàn sau gián đoạn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng giá trị mọi hàng theo số lần chạy để giữ tiến độ đã làm."
+            explanation: "Sai vì cộng dồn hoặc tăng giá trị mỗi lần chạy lại khiến dữ liệu bị biến đổi sai lệch sau nhiều lần thực thi (không idempotent)."
+          - id: B
+            answer: "Luôn cập nhật toàn bảng không lọc để nhất quán giữa các lần."
+            explanation: "Sai vì cập nhật mù toàn bảng vừa gây khóa và ghi log lớn, vừa dễ ghi đè dữ liệu mới được ứng dụng cập nhật hợp lệ."
+          - id: C
+            answer: "Chỉ ghi log số hàng thay đổi và không kiểm tra bản ghi đầu vào."
+            explanation: "Sai vì ghi log chỉ giúp quan sát chứ không ngăn bản thân phép biến đổi dữ liệu chạy trùng lặp trên các bản ghi đã xử lý."
+          - id: D
+            answer: "Chỉ xử lý bản ghi còn thiếu và tránh biến đổi lặp dữ liệu."
+            explanation: "Đúng vì tính lũy đẳng (idempotency) nhờ điều kiện lọc (như `WHERE new_col IS NULL`) đảm bảo chạy lại nhiều lần sau sự cố vẫn cho cùng một kết quả đúng mà không làm hỏng dữ liệu đã xử lý."
+        correctAnswerId: D
+      - index: 1
+        question: "Trong chiến lược expand–migrate–contract, bước expand thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khóa toàn bộ luồng ghi cho tới khi hợp nhất dữ liệu xong."
+            explanation: "Sai vì chiến lược expand–migrate–contract ra đời để tránh khóa luồng ghi và cho phép nâng cấp zero-downtime."
+          - id: B
+            answer: "Thêm cấu trúc mới tương thích trước khi bỏ cấu trúc cũ."
+            explanation: "Đúng vì ở pha expand, ta chỉ bổ sung cột/bảng/chỉ mục mới (ở trạng thái tương thích với code cũ, ví dụ nullable hoặc có default) mà vẫn giữ nguyên cấu trúc cũ để phiên bản cũ và mới cùng chạy song song."
+          - id: C
+            answer: "Xóa cấu trúc cũ ngay để bắt ứng dụng nâng cấp đồng thời."
+            explanation: "Sai vì xóa cấu trúc cũ ngay ở bước đầu là thay đổi phá vỡ tương thích (breaking change), làm hỏng toàn bộ instance ứng dụng cũ đang chạy."
+          - id: D
+            answer: "Đổi tên mọi bảng đang dùng trước khi thêm cấu trúc mới."
+            explanation: "Sai vì đổi tên bảng đang phục vụ traffic sẽ làm gãy ngay các truy vấn hiện tại của ứng dụng."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi thêm một cột mới vào bảng lớn đang phục vụ traffic, cách nào thường ít rủi ro?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi toàn bộ bảng sang tên khác rồi buộc request chuyển hướng."
+            explanation: "Sai vì đổi tên bảng đột ngột gây lỗi cho các câu SQL cũ và phát sinh chi phí điều phối không cần thiết khi chỉ cần thêm cột."
+          - id: B
+            answer: "Thêm cột nullable rồi điền dữ liệu và siết ràng buộc sau."
+            explanation: "Đúng vì thêm cột nullable (không cần viết lại toàn bộ các hàng cũ và tương thích với `INSERT` của code cũ không chỉ định cột mới) rồi backfill theo lô và siết `NOT NULL` sau giảm thiểu tối đa khóa bảng và lỗi deploy."
+          - id: C
+            answer: "Xóa bảng cũ rồi tạo bảng mới với cột cần bổ sung."
+            explanation: "Sai vì xóa bảng cũ sẽ làm mất toàn bộ dữ liệu hiện có trên production."
+          - id: D
+            answer: "Thêm cột NOT NULL chưa có dữ liệu và bắt mọi hàng điền ngay."
+            explanation: "Sai vì thêm cột `NOT NULL` không có giá trị mặc định sẽ thất bại trên bảng đã có dữ liệu và phá vỡ các lệnh `INSERT` từ phiên bản ứng dụng cũ chưa biết cột mới."
+        correctAnswerId: B
+      - index: 3
+        question: "Trước khi đặt NOT NULL cho cột đã tồn tại, cần xác minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không còn hàng có giá trị NULL và đường ghi mới đã phù hợp."
+            explanation: "Đúng vì lệnh thêm `NOT NULL` sẽ thất bại nếu còn bất kỳ hàng cũ nào chứa `NULL`, và ứng dụng sẽ gặp lỗi ghi nếu vẫn còn luồng code cũ chèn `NULL` vào cột đó."
+          - id: B
+            answer: "Mọi chỉ mục của bảng đã được xóa trước khi áp ràng buộc."
+            explanation: "Sai vì không cần và không nên xóa các chỉ mục đang phục vụ truy vấn trước khi đặt ràng buộc `NOT NULL`."
+          - id: C
+            answer: "Mọi transaction của ứng dụng phải dùng isolation cao nhất."
+            explanation: "Sai vì ràng buộc `NOT NULL` được kiểm tra ở mức hàng khi ghi/xác thực chứ không yêu cầu nâng isolation level lên `SERIALIZABLE`."
+          - id: D
+            answer: "Cột đó đã được đổi thành khóa chính trong mọi bảng liên quan."
+            explanation: "Sai vì rất nhiều cột thông thường cần `NOT NULL` (như `status`, `created_at`) mà không phải là khóa chính."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi cần đổi tên cột nhưng có hai phiên bản ứng dụng cùng chạy, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo view mới rồi xóa cột cũ dù bản ứng dụng cũ còn dùng."
+            explanation: "Sai vì nếu bản ứng dụng cũ vẫn truy vấn trực tiếp cột cũ trên bảng gốc thì xóa cột cũ sẽ gây lỗi ngay lập tức."
+          - id: B
+            answer: "Đổi tên cột ngay rồi yêu cầu mọi phiên bản cũ tự đọc tên mới."
+            explanation: "Sai vì mã nhị phân của phiên bản cũ đã biên dịch với tên cột cũ nên không thể tự thích nghi khi cột cũ biến mất."
+          - id: C
+            answer: "Duy trì truy cập cũ và mới rồi lần lượt chuyển ứng dụng."
+            explanation: "Đúng vì trong pha chuyển tiếp ta giữ cả cột cũ và cột mới (đồng bộ qua dual-write, trigger hoặc generated column/view tương thích), nâng cấp toàn bộ ứng dụng sang tên mới rồi mới xóa cột cũ."
+          - id: D
+            answer: "Chỉ sửa câu SQL trong code mới, giữ schema không thay đổi."
+            explanation: "Sai vì nếu không tạo cột tên mới trong schema thì code mới dùng tên mới sẽ bị lỗi ngay khi chạy."
+        correctAnswerId: C
+      - index: 5
+        question: "Thời điểm phù hợp để loại bỏ cột cũ trong quá trình contract là khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không còn phiên bản ứng dụng hoặc job phụ thuộc vào cột đó."
+            explanation: "Đúng vì pha contract chỉ an toàn sau khi toàn bộ dịch vụ, worker, job báo cáo/ETL đều đã chuyển sang cấu trúc mới và qua thời gian theo dõi ổn định không cần rollback về bản code cũ."
+          - id: B
+            answer: "Ngay khi migration thêm cột mới đã được commit thành công."
+            explanation: "Sai vì lúc vừa thêm cột mới thì dữ liệu chưa kịp backfill xong và các instance cũ vẫn đang đọc/ghi cột cũ."
+          - id: C
+            answer: "Ngay sau khi bảng được rebuild xong ở môi trường staging."
+            explanation: "Sai vì trạng thái ở staging không phản ánh các pod/job đang chạy phiên bản cũ trên production."
+          - id: D
+            answer: "Ngay sau khi một pod mới khởi động thành công trên production."
+            explanation: "Sai vì trong rolling deployment hoặc canary, các pod cũ vẫn đang chạy song song, và nếu pod mới lỗi cần rollback thì cột cũ vẫn phải còn."
+        correctAnswerId: A
+      - index: 6
+        question: "Mục tiêu của backward-compatible migration khi triển khai cuốn chiếu là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để mọi phiên bản ứng dụng dùng chung đúng một file nhị phân."
+            explanation: "Sai vì triển khai cuốn chiếu (rolling update) mặc nhiên có hai phiên bản mã nhị phân khác nhau (N và N+1) chạy song song trong thời gian chuyển giao."
+          - id: B
+            answer: "Để tránh hoàn toàn nhu cầu kiểm thử schema trên staging."
+            explanation: "Sai vì vẫn phải kiểm thử tính tương thích hai chiều giữa bản cũ và bản mới trên staging trước khi đưa lên production."
+          - id: C
+            answer: "Đảm bảo bản ứng dụng cũ và mới cùng chạy khi chuyển tiếp."
+            explanation: "Đúng vì trong rolling deploy, schema sau khi migrate phải tương thích với cả instance cũ chưa tắt lẫn instance mới vừa lên, giúp hệ thống không gián đoạn."
+          - id: D
+            answer: "Để tự động phục hồi dữ liệu đã xóa nếu phiên bản mới lỗi."
+            explanation: "Sai vì migration tương thích ngược tránh xóa cấu trúc đang dùng ngay từ đầu chứ không phải cơ chế khôi phục dữ liệu đã xóa."
+        correctAnswerId: C
+      - index: 7
+        question: "Vì sao rollback riêng mã ứng dụng có thể không đủ sau migration?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Rollback ứng dụng đồng nghĩa DB phải kết thúc mọi giao dịch mở."
+            explanation: "Sai vì khởi động lại ứng dụng phiên bản cũ sẽ ngắt kết nối của phiên bản mới, vấn đề chính là mã cũ có khớp với cấu trúc DB hiện tại hay không."
+          - id: B
+            answer: "Schema mới có thể đã xóa cấu trúc mà mã cũ còn phụ thuộc."
+            explanation: "Đúng vì nếu migration đã xóa cột, đổi tên bảng hoặc đổi kiểu dữ liệu không tương thích ngược, việc hạ cấp riêng mã ứng dụng sẽ khiến bản cũ lỗi hàng loạt vì không tìm thấy cấu trúc DB cũ."
+          - id: C
+            answer: "Schema mới luôn tự phục hồi về bản cũ mỗi khi deploy thất bại."
+            explanation: "Sai vì DB không tự động đảo ngược các migration đã commit khi ứng dụng rollback."
+          - id: D
+            answer: "Mã cũ luôn tương thích với mọi lần thay đổi tên cột hoặc bảng."
+            explanation: "Sai vì câu truy vấn SQL/ORM trong mã cũ tham chiếu trực tiếp tên cột và bảng cũ, sẽ báo lỗi ngay nếu schema đổi phá vỡ tương thích."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Chuyển đổi dữ liệu, backfill và ràng buộc"
+    questions:
+      - index: 0
+        question: "Khi backfill hàng triệu bản ghi, vì sao nên chia thành nhiều batch?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn thời gian giữ khóa, giao dịch và áp lực log."
+            explanation: "Đúng vì chia nhỏ batch (ví dụ 1.000–10.000 dòng mỗi transaction kèm khoảng nghỉ) giúp tránh giữ row lock lâu, tránh phình transaction log/WAL, giảm replication lag và cho phép tạm dừng/chạy tiếp dễ dàng."
+          - id: B
+            answer: "Đảm bảo các batch luôn hoàn thành trong một transaction duy nhất."
+            explanation: "Sai vì chia nhiều batch chính là để tách thành nhiều transaction ngắn độc lập thay vì gom vào một transaction khổng lồ."
+          - id: C
+            answer: "Tránh việc phải ghi nhận trạng thái và số hàng đã xử lý."
+            explanation: "Sai vì chạy theo batch càng cần theo dõi tiến độ/checkpoint để kiểm soát tốc độ và tiếp tục đúng vị trí nếu gián đoạn."
+          - id: D
+            answer: "Buộc mỗi batch tạo lại toàn bộ chỉ mục của bảng nguồn."
+            explanation: "Sai vì cập nhật dữ liệu trong batch chỉ cập nhật các mục index liên quan đến những hàng thay đổi chứ không xây lại toàn bộ index."
+        correctAnswerId: A
+      - index: 1
+        question: "Cơ chế resume nào thích hợp cho backfill có thể bị dừng giữa chừng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa dữ liệu đã chuyển rồi chạy lại toàn bộ bảng từ đầu."
+            explanation: "Sai vì làm mất toàn bộ công sức đã chạy trước đó và lặp lại tải nặng I/O/lock không cần thiết."
+          - id: B
+            answer: "Bỏ qua các batch có lỗi mà không lưu trạng thái lỗi."
+            explanation: "Sai vì bỏ qua im lặng sẽ để lại dữ liệu thiếu sót không nhất quán về sau."
+          - id: C
+            answer: "Tăng giá trị cột chuyển đổi sau mỗi lần chạy lại batch."
+            explanation: "Sai vì tự thay đổi giá trị sau mỗi lần chạy lại sẽ làm sai lệch dữ liệu gốc."
+          - id: D
+            answer: "Lưu checkpoint và cập nhật có điều kiện để chạy tiếp."
+            explanation: "Đúng vì lưu mốc khóa chính cuối cùng đã xử lý (checkpoint/cursor) kết hợp điều kiện chỉ cập nhật những hàng chưa chuyển đổi giúp quá trình backfill chạy tiếp chính xác và an toàn."
+        correctAnswerId: D
+      - index: 2
+        question: "Trong giai đoạn chuyển tiếp, khi ứng dụng vẫn ghi vào cột cũ, vấn đề nào cần giải quyết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy rollback dữ liệu sau mỗi yêu cầu ghi đến cột cũ."
+            explanation: "Sai vì rollback các giao dịch nghiệp vụ của người dùng sẽ làm mất dữ liệu hợp lệ của hệ thống."
+          - id: B
+            answer: "Chỉ chuyển dữ liệu cũ một lượt rồi bỏ qua mọi bản ghi mới."
+            explanation: "Sai vì nếu chỉ backfill một lần các bản ghi lịch sử mà bỏ qua dữ liệu phát sinh mới trong lúc chuyển tiếp thì cột mới sẽ bị thiếu/lệch ngay sau đó."
+          - id: C
+            answer: "Giữ dữ liệu mới đồng bộ trong suốt quá trình backfill."
+            explanation: "Đúng vì cần cơ chế đồng bộ liên tục cho các bản ghi mới/sửa đổi (như dual-write ở ứng dụng, trigger DB hoặc CDC) song song với việc backfill dữ liệu lịch sử để hai cột hội tụ đồng nhất."
+          - id: D
+            answer: "Giữ schema mới chỉ đọc cho đến khi xóa hẳn bảng cũ."
+            explanation: "Sai vì nếu cấu trúc mới chỉ đọc mà không đồng bộ dữ liệu ghi phát sinh thì không thể chuyển traffic đọc/ghi sang cấu trúc mới."
+        correctAnswerId: C
+      - index: 3
+        question: "Nếu thực hiện dual-write trong ứng dụng, nguy cơ quan trọng nào cần theo dõi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi yêu cầu ghi sẽ tự động giảm độ trễ cho truy vấn đọc."
+            explanation: "Sai vì ghi đồng thời vào hai nơi làm tăng công việc lúc ghi chứ không tự động tăng tốc truy vấn đọc."
+          - id: B
+            answer: "Mỗi lệnh ghi sẽ thay thế nhu cầu kiểm tra dữ liệu sau backfill."
+            explanation: "Sai vì vẫn cần chạy đối soát (reconciliation) giữa hai nguồn để phát hiện dữ liệu lệch trước khi cắt chuyển hoàn toàn."
+          - id: C
+            answer: "Hai nơi lưu luôn đồng bộ nguyên tử dù giao dịch khác database."
+            explanation: "Sai vì ghi vào hai database/kho lưu trữ khác nhau không mặc nhiên có tính nguyên tử (atomicity) trừ khi có cơ chế điều phối phân tán hoặc outbox."
+          - id: D
+            answer: "Hai nơi lưu có thể lệch khi một ghi thành công còn ghi kia lỗi."
+            explanation: "Đúng vì lỗi mạng, timeout hoặc crash giữa hai thao tác ghi (đặc biệt khi khác transaction/DB) dễ gây sai lệch dữ liệu âm thầm, đòi hỏi cơ chế retry, outbox hoặc job đối soát bù dữ liệu."
+        correctAnswerId: D
+      - index: 4
+        question: "Khi chuyển cột từ text sang kiểu số, cần kiểm tra trước điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi cột khác trong bảng đều có thể chuyển sang số cùng lúc."
+            explanation: "Sai vì mỗi cột mang kiểu dữ liệu và ngữ nghĩa riêng, không liên quan đến việc ép kiểu cột hiện tại."
+          - id: B
+            answer: "Kiểu cột mới tự sửa các giá trị sai mà không cần quy tắc."
+            explanation: "Sai vì DB sẽ ném lỗi chuyển kiểu khi gặp chuỗi không hợp lệ (như `'N/A'`, khoảng trắng, dấu phẩy tiền tệ) chứ không tự đoán quy tắc sửa."
+          - id: C
+            answer: "Dữ liệu hiện có có parse được và quy tắc xử lý giá trị lỗi."
+            explanation: "Đúng vì cần quét trước các bản ghi không parse được thành số (chuỗi rỗng, ký tự chữ, tràn phạm vi) và thống nhất quy tắc làm sạch/chuyển đổi (ví dụ chuyển sang NULL hoặc giá trị mặc định) trước khi đổi kiểu."
+          - id: D
+            answer: "Mọi truy vấn đọc sẽ bỏ qua các hàng chưa chuyển được kiểu."
+            explanation: "Sai vì thao tác `ALTER COLUMN TYPE` kiểm tra toàn bộ dữ liệu cột và sẽ thất bại toàn bộ câu lệnh nếu có hàng không hợp lệ."
+        correctAnswerId: C
+      - index: 5
+        question: "Trước khi tạo UNIQUE constraint trên dữ liệu đã có, cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển tất cả khóa về NULL rồi tạo ràng buộc mặc định."
+            explanation: "Sai vì gán toàn bộ khóa về NULL làm mất sạch giá trị định danh thực tế của dữ liệu."
+          - id: B
+            answer: "Phát hiện và xử lý khóa trùng theo quy tắc nghiệp vụ."
+            explanation: "Đúng vì câu lệnh tạo ràng buộc `UNIQUE` sẽ lỗi ngay nếu tồn tại bất kỳ cặp bản ghi nào trùng giá trị; cần truy vấn tìm trước các nhóm trùng (`GROUP BY ... HAVING COUNT(*) > 1`) và gộp/dọn theo nghiệp vụ."
+          - id: C
+            answer: "Chỉ tăng thời gian chờ khóa để câu lệnh luôn thành công."
+            explanation: "Sai vì vi phạm tính duy nhất là lỗi dữ liệu chứ không phải lỗi hết thời gian chờ khóa."
+          - id: D
+            answer: "Chỉ chạy migration nhiều lần để các hàng trùng tự mất."
+            explanation: "Sai vì chạy lại migration không làm thay đổi dữ liệu trùng đang có trong bảng."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Xử lý khóa DDL, timeout và chiến lược rollback"
+    questions:
+      - index: 0
+        question: "Khi tạo index trên bảng lớn đang ghi liên tục, điều gì cần tìm hiểu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng số session ghi để bỏ qua khóa của thao tác CREATE INDEX."
+            explanation: "Sai vì mở thêm session ghi không vượt qua được khóa bảng mà chỉ làm tăng số phiên bị treo xếp hàng chờ khóa."
+          - id: B
+            answer: "Giữ một transaction lớn để index nhất quán khi được tạo."
+            explanation: "Sai vì giữ transaction lớn kéo dài thời gian giữ khóa và tạo thêm áp lực cản trở truy vấn đồng thời (thậm chí một số DB như PostgreSQL không cho chạy `CREATE INDEX CONCURRENTLY` trong transaction block)."
+          - id: C
+            answer: "DB hỗ trợ cách xây dựng index giảm chặn ghi hay không."
+            explanation: "Đúng vì cần kiểm tra cơ chế của hệ DB đang dùng (như `CREATE INDEX CONCURRENTLY` ở PostgreSQL hay Online DDL `ALGORITHM=INPLACE, LOCK=NONE` ở MySQL) cùng giới hạn và chi phí I/O của nó."
+          - id: D
+            answer: "Tăng timeout phía ứng dụng để tránh bị chặn khi DDL chạy."
+            explanation: "Sai vì nếu `CREATE INDEX` lấy khóa chặn ghi thì tăng timeout chỉ khiến người dùng phải chờ treo lâu hơn thay vì giữ hệ thống phản hồi mượt."
+        correctAnswerId: C
+      - index: 1
+        question: "Vì sao thay đổi DDL có thể gây gián đoạn dù câu SQL rất ngắn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "DDL có thể cần khóa metadata và phải chờ giao dịch khác."
+            explanation: "Đúng vì các lệnh như `ALTER TABLE` thường xin khóa độc quyền ở mức bảng/metadata (MDL hoặc `AccessExclusiveLock`); nếu đang vướng một transaction đọc dài chưa commit, DDL phải xếp hàng chờ và đồng thời chặn toàn bộ các truy vấn mới xếp sau nó (lock queue pile-up)."
+          - id: B
+            answer: "DDL luôn được chạy trên snapshot không giữ bất kỳ loại khóa."
+            explanation: "Sai vì thay đổi định nghĩa bảng luôn cần khóa ở tầng metadata/catalog để đồng bộ hóa với các truy vấn đang chạy."
+          - id: C
+            answer: "DDL luôn bỏ qua transaction mở nên hoàn thành tức thì."
+            explanation: "Sai vì DDL không thể bỏ qua các transaction đang nắm khóa đọc/ghi trên cùng bảng mà phải đợi chúng kết thúc."
+          - id: D
+            answer: "DDL tự tăng tốc mọi truy vấn đang giữ khóa trên bảng."
+            explanation: "Sai vì DDL không làm các giao dịch đang giữ khóa chạy nhanh hơn, trái lại còn gây dồn ứ hàng chờ kết nối."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi lập phương án rollback DDL, yếu tố nào phải xác minh theo hệ DB cụ thể?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "DDL có hỗ trợ transaction và rollback tại thời điểm áp dụng."
+            explanation: "Đúng vì hành vi transactional DDL khác nhau theo từng hệ DB: PostgreSQL hỗ trợ rollback hầu hết DDL trong transaction khi lỗi, trong khi MySQL/Oracle thường gây implicit commit trước/sau DDL nên không tự rollback được khi file migration gãy giữa chừng."
+          - id: B
+            answer: "Mọi DDL đều rollback được miễn công cụ lưu đủ checksum."
+            explanation: "Sai vì checksum chỉ dùng để kiểm tra tính toàn vẹn tệp script chứ không cấp cho hệ DB khả năng transactional DDL."
+          - id: C
+            answer: "Mọi DDL đã commit có thể đảo ngược bằng một câu ALTER TABLE."
+            explanation: "Sai vì nhiều lệnh DDL như `DROP COLUMN`, `DROP TABLE` hay ép thu hẹp kiểu dữ liệu làm mất dữ liệu vĩnh viễn và không thể phục hồi chỉ bằng một câu `ALTER TABLE` ngược lại."
+          - id: D
+            answer: "Rollback mã ứng dụng đủ để DB tự trả về schema cũ."
+            explanation: "Sai vì quay lui mã ứng dụng hoàn toàn không thay đổi cấu trúc bảng trong cơ sở dữ liệu."
+        correctAnswerId: A
+      - index: 3
+        question: "Khi một migration vừa đổi schema vừa xử lý khối lượng dữ liệu lớn, cách tổ chức nào thường tốt hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ khóa bảng cho cả quá trình để application không đọc sai."
+            explanation: "Sai vì khóa bảng trong suốt thời gian xử lý hàng triệu dòng sẽ gây downtime kéo dài cho toàn bộ ứng dụng."
+          - id: B
+            answer: "Tách thay đổi schema ngắn khỏi backfill dài có tiến độ riêng."
+            explanation: "Đúng vì câu DDL đổi schema tương thích thường chạy rất nhanh (tính bằng mili giây), trong khi backfill dữ liệu chạy lâu cần chia batch, điều tiết tốc độ và giám sát tách biệt khỏi bước khóa schema."
+          - id: C
+            answer: "Xóa lịch sử migration trước khi chạy phần cập nhật dữ liệu."
+            explanation: "Sai vì xóa bảng lịch sử làm mất toàn bộ dấu vết các phiên bản schema đã áp dụng trước đó."
+          - id: D
+            answer: "Gộp mọi bước vào một giao dịch dài để dễ theo dõi bản ghi."
+            explanation: "Sai vì một giao dịch khổng lồ giữ khóa và transaction log rất lâu, dễ gây nghẽn toàn hệ thống và mất toàn bộ công sức nếu lỗi ở phút cuối."
+        correctAnswerId: B
+      - index: 4
+        question: "Vai trò của timeout khi chạy migration tại production là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn thời gian chờ để phát hiện bước có nguy cơ nghẽn."
+            explanation: "Đúng vì đặt `lock_timeout` và `statement_timeout` ngắn giúp lệnh DDL chủ động thất bại an toàn nếu bị kẹt chờ transaction khác quá lâu, tránh việc đứng chờ làm dồn ứ toàn bộ lưu lượng đọc/ghi phía sau."
+          - id: B
+            answer: "Đảm bảo schema có thể rollback sau mọi câu DDL đã commit."
+            explanation: "Sai vì timeout chỉ ngắt câu lệnh khi đang chạy/chờ quá hạn chứ không có tác dụng đảo ngược các DDL đã commit trước đó."
+          - id: C
+            answer: "Buộc DB dừng mọi transaction khác ngay khi migration bắt đầu."
+            explanation: "Sai vì timeout áp dụng lên chính phiên chạy migration để nó tự rút lui an toàn nếu kẹt khóa, không ép hủy các phiên nghiệp vụ khác."
+          - id: D
+            answer: "Đảm bảo mọi lệnh index creation sẽ chạy nhanh hơn bình thường."
+            explanation: "Sai vì timeout không tăng tốc độ xây dựng index mà chỉ đặt ngưỡng thời gian tối đa được phép chạy/chờ."
+        correctAnswerId: A
+      - index: 5
+        question: "Với migration phá hủy dữ liệu đã commit, rollback đáng tin cậy cần dựa vào gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ sửa checksum để công cụ chạy ngược những lệnh đã ghi."
+            explanation: "Sai vì sửa checksum không thể khôi phục dữ liệu đã bị `DROP` hoặc `DELETE` sau khi đã commit."
+          - id: B
+            answer: "Cần bản sao dữ liệu có thể khôi phục và đã thử restore."
+            explanation: "Đúng vì một khi dữ liệu đã bị xóa hoặc ghi đè vĩnh viễn và commit, chỉ có backup hoặc snapshot/PITR đã được kiểm thử phục hồi thành công mới khôi phục lại được dữ liệu."
+          - id: C
+            answer: "Chỉ một lệnh ALTER TABLE đảo ngược tên cột vừa bị xóa."
+            explanation: "Sai vì thêm lại cột cùng tên chỉ tạo ra cột mới rỗng (NULL), toàn bộ dữ liệu cũ của cột đó đã mất."
+          - id: D
+            answer: "Chỉ rollback ứng dụng để DB tự tái tạo các hàng đã mất."
+            explanation: "Sai vì quay lui mã ứng dụng không thể tái tạo các bản ghi đã bị xóa trong cơ sở dữ liệu."
+        correctAnswerId: B
+      - index: 6
+        question: "Vì sao backup cần được kiểm thử restore trước thay đổi lớn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Việc restore luôn nhanh hơn thời gian tạo bản sao của database."
+            explanation: "Sai vì quá trình restore (tải dữ liệu, dựng lại trang, phát lại log) thường chậm tương đương hoặc lâu hơn lúc backup."
+          - id: B
+            answer: "File backup tồn tại chưa chứng minh có thể phục hồi đúng hạn."
+            explanation: "Đúng vì tệp backup vẫn có thể bị hỏng dữ liệu, thiếu log phụ thuộc, thiếu khóa giải mã hoặc mất quá nhiều thời gian so với RTO; chỉ restore thử mới xác minh được khả năng cứu hộ thực tế."
+          - id: C
+            answer: "Backup thay thế được mọi bước kiểm thử compatibility của code."
+            explanation: "Sai vì backup là lưới an toàn cuối cùng khi thảm họa, không thay thế kiểm thử tương thích giữa ứng dụng và migration trước khi triển khai."
+          - id: D
+            answer: "Backup hợp lệ sẽ tự phát hiện mọi lỗi logic trong migration."
+            explanation: "Sai vì backup chỉ lưu trạng thái dữ liệu trước khi chạy migration, không phân tích được lỗi logic trong script migration."
+        correctAnswerId: B
+  - groupID: 5
+    groupName: "Flyway, Liquibase và kiểm thử triển khai trong CI/CD"
+    questions:
+      - index: 0
+        question: "Với Flyway, migration có phiên bản thường được đặt tên theo mẫu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "R<version>__<description>.sql, ví dụ R3__add_status.sql."
+            explanation: "Sai vì tiền tố `R` dành cho repeatable migration (không có số version, viết dạng `R__<description>.sql`)."
+          - id: B
+            answer: "V<version>_<description>.sql, ví dụ V3_add_status.sql."
+            explanation: "Sai vì thiếu dấu phân cách hai gạch dưới (`__`) giữa phần phiên bản và phần mô tả theo quy ước mặc định của Flyway."
+          - id: C
+            answer: "U<version>__<description>.sql, ví dụ U3__add_status.sql."
+            explanation: "Sai vì tiền tố `U` trong Flyway (bản thương mại Teams/Enterprise) dùng cho undo migration chứ không phải versioned migration chuẩn."
+          - id: D
+            answer: "V<version>__<description>.sql, ví dụ V3__add_status.sql."
+            explanation: "Đúng vì quy ước đặt tên mặc định của versioned migration trong Flyway gồm tiền tố `V`, số phiên bản, hai dấu gạch dưới `__`, phần mô tả và đuôi `.sql`."
+        correctAnswerId: D
+      - index: 1
+        question: "Khi nào Flyway repeatable migration thường được thực thi lại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi một bản ghi trong bảng lịch sử migration được truy vấn."
+            explanation: "Sai vì truy vấn bảng lịch sử chỉ để kiểm tra trạng thái, không kích hoạt chạy lại repeatable migration."
+          - id: B
+            answer: "Khi mỗi request ứng dụng khởi tạo một kết nối database mới."
+            explanation: "Sai vì Flyway chỉ thực thi migration khi chạy quy trình migrate chứ không chạy trên mỗi kết nối ứng dụng."
+          - id: C
+            answer: "Khi số hàng của bất kỳ bảng nào trong database thay đổi."
+            explanation: "Sai vì biến động dữ liệu trong bảng nghiệp vụ không kích hoạt lại script `R__...sql`."
+          - id: D
+            answer: "Khi nội dung migration đổi và checksum không còn khớp."
+            explanation: "Đúng vì repeatable migration (`R__...sql`, thường dùng cho view, stored procedure, function idempotent) luôn được Flyway tính lại checksum và chạy lại mỗi khi nội dung file thay đổi."
+        correctAnswerId: D
+      - index: 2
+        question: "Lệnh Flyway repair phù hợp với mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự tái tạo những hàng dữ liệu đã xóa bởi migration cũ."
+            explanation: "Sai vì `repair` chỉ thao tác trên bảng metadata `flyway_schema_history`, không khôi phục dữ liệu nghiệp vụ đã xóa."
+          - id: B
+            answer: "Tự chạy lại mọi migration đã áp dụng ở production."
+            explanation: "Sai vì `repair` không thực thi lại các script SQL tạo bảng/dữ liệu trên DB."
+          - id: C
+            answer: "Chỉnh metadata lịch sử sau khi sự cố đã được xử lý."
+            explanation: "Đúng vì `flyway repair` dùng để xóa bản ghi migration thất bại (khi DB không hỗ trợ transactional DDL và bạn đã dọn tay xong trạng thái dở dang) hoặc căn chỉnh lại checksum/mô tả trong bảng lịch sử cho khớp script hiện tại."
+          - id: D
+            answer: "Tự hoàn tác mọi câu DDL đã commit của migration vừa lỗi."
+            explanation: "Sai vì `repair` không tự sinh hay chạy lệnh đảo ngược các câu DDL đã commit; người vận hành phải tự dọn schema trước nếu cần."
+        correctAnswerId: C
+      - index: 3
+        question: "Liquibase phân biệt các changeset thông thường dựa vào gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ checksum SQL của thay đổi, không xét tác giả hay đường dẫn."
+            explanation: "Sai vì hai changeset khác nhau có thể có cùng nội dung SQL và checksum vẫn dùng để kiểm tra biến đổi sau khi chạy chứ không phải khóa định danh duy nhất."
+          - id: B
+            answer: "Chỉ id của changeset, không cần tên author hay đường dẫn."
+            explanation: "Sai vì trong thực tế hai thành viên ở hai file khác nhau hoàn toàn có thể đặt trùng số `id` ngắn, nên Liquibase kết hợp thêm `author` và đường dẫn file."
+          - id: C
+            answer: "Dựa trên id, author và vị trí changelog tương ứng."
+            explanation: "Đúng vì khóa định danh của mỗi changeset trong `DATABASECHANGELOG` là bộ ba `(id, author, filename/filepath)` (lưu ý `logicalFilePath` có thể dùng để cố định tên đường dẫn khi di chuyển tệp)."
+          - id: D
+            answer: "Chỉ tag phiên bản release và tên schema được thay đổi."
+            explanation: "Sai vì `tag` dùng để đánh dấu mốc rollback trong Liquibase, không phải khóa định danh từng changeset."
+        correctAnswerId: C
+      - index: 4
+        question: "Một changelog Liquibase chủ yếu mô tả điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tập SQL được công cụ suy diễn tự động từ schema hiện tại."
+            explanation: "Sai vì changelog là tệp khai báo nguồn do kỹ sư viết và quản lý trong mã nguồn (dạng XML, YAML, JSON hoặc SQL có chú thích) chứ không phải file tự sinh từ schema."
+          - id: B
+            answer: "Bảng ghi lại các lần chạy SQL để đối chiếu lịch sử deploy."
+            explanation: "Sai vì bảng ghi lịch sử chạy trong DB là `DATABASECHANGELOG`, còn file changelog là tệp định nghĩa các bước thay đổi."
+          - id: C
+            answer: "Danh sách toàn bộ đối tượng DB sẽ được backup định kỳ."
+            explanation: "Sai vì Liquibase quản lý tiến hóa schema/dữ liệu chứ không quản lý cấu hình lịch backup."
+          - id: D
+            answer: "Chuỗi changeset nhằm chuyển schema và dữ liệu có kiểm soát."
+            explanation: "Đúng vì changelog đóng vai trò sổ cái chứa danh sách tuần tự các `changeSet` (có thể tách nhỏ và `include` từ file master) để Liquibase áp dụng từng bước có kiểm tra lịch sử."
+        correctAnswerId: D
+      - index: 5
+        question: "Rollback trong Liquibase cần được đánh giá thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra hỗ trợ của từng change type hoặc khai báo rollback."
+            explanation: "Đúng vì Liquibase chỉ tự sinh lệnh rollback cho một số change có cấu trúc thuận nghịch (như `createTable`, `addColumn`), còn các thẻ như `sql`, `dropTable`, `update` bắt buộc phải khai báo tường minh khối `<rollback>` (hoặc phối hợp backup nếu mất dữ liệu)."
+          - id: B
+            answer: "Rollback chỉ tác động source code mà không thay database thực."
+            explanation: "Sai vì lệnh `liquibase rollback` thực thi SQL trực tiếp lên cơ sở dữ liệu để hoàn tác các changeset và xóa dấu vết trong `DATABASECHANGELOG`."
+          - id: C
+            answer: "Mọi câu SQL tự động có lệnh nghịch đảo tương ứng do Liquibase."
+            explanation: "Sai vì với câu SQL thuần (`<sql>`), Liquibase không tự phân tích để sinh câu lệnh nghịch đảo mà yêu cầu người viết tự cung cấp phần rollback."
+          - id: D
+            answer: "Mọi changeset đều có thể đảo ngược cả dữ liệu không cần backup."
+            explanation: "Sai vì những thay đổi phá hủy dữ liệu (như `dropColumn`, `delete`) không thể tự khôi phục dữ liệu đã mất nếu không có bản sao lưu."
+        correctAnswerId: A
+      - index: 6
+        question: "Trong Liquibase, precondition được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự đánh dấu mọi changeset hoàn tất ngay khi mở changelog."
+            explanation: "Sai vì việc đánh dấu đã chạy mà không thực thi phụ thuộc vào lựa chọn xử lý `onFail=\"MARK_RAN\"` khi precondition không đạt, chứ không tự động bỏ qua mọi changeset lúc mở changelog."
+          - id: B
+            answer: "Xác định checksum mới trước khi DB áp dụng các changeset."
+            explanation: "Sai vì checksum được tính từ nội dung định nghĩa của changeset, không phải nhiệm vụ của precondition."
+          - id: C
+            answer: "Bắt changeset chạy lại nếu schema khác trạng thái yêu cầu."
+            explanation: "Sai vì hành vi chạy lại khi thay đổi thuộc `runOnChange` hoặc `runAlways`, còn precondition dùng để kiểm tra điều kiện tiên quyết trước khi chạy."
+          - id: D
+            answer: "Kiểm tra trạng thái DB trước khi thực hiện thay đổi liên quan."
+            explanation: "Đúng vì precondition cho phép xác minh giả định trên DB (ví dụ bảng đã tồn tại chưa, đúng loại DBMS hay không, số dòng thỏa điều kiện) và quyết định dừng báo lỗi (`HALT`), bỏ qua (`CONTINUE`) hay đánh dấu đã chạy (`MARK_RAN`)."
+        correctAnswerId: D
+      - index: 7
+        question: "Khi cấu hình Liquibase contexts hoặc labels, mục đích chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự thực thi lại changeset khi tag release được thay đổi."
+            explanation: "Sai vì contexts/labels không điều khiển việc chạy lại changeset đã từng chạy khi tag release thay đổi."
+          - id: B
+            answer: "Chọn changeset theo môi trường và điều kiện triển khai."
+            explanation: "Đúng vì gán `context` hoặc `labels` (ví dụ `dev,test` cho dữ liệu mẫu, tránh chạy trên `prod`) giúp lọc chính xác những changeset nào được phép thực thi khi chạy ở từng môi trường hoặc pipeline."
+          - id: C
+            answer: "Tự đảo ngược changeset khi context hiện tại không còn khớp."
+            explanation: "Sai vì nếu context không khớp lúc chạy `update`, changeset đơn giản sẽ không được chọn chạy chứ không tự rollback."
+          - id: D
+            answer: "Tự sắp xếp changeset theo mức ưu tiên của môi trường."
+            explanation: "Sai vì thứ tự thực thi changeset vẫn tuân theo trình tự khai báo trong changelog chứ không sắp xếp lại theo độ ưu tiên của context."
+        correctAnswerId: B
+      - index: 8
+        question: "Kiểm thử migration trong CI nên bao gồm bước nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ xác nhận mã Java biên dịch khi không kết nối database."
+            explanation: "Sai vì biên dịch mã nguồn không kiểm tra được lỗi cú pháp SQL, xung đột khóa ngoại, lỗi chuyển kiểu hay tương thích với engine DB thật."
+          - id: B
+            answer: "Tạo schema từ đầu và nâng cấp từ phiên bản cũ bằng migration."
+            explanation: "Đúng vì chạy cả kịch bản dựng mới từ đầu (clean DB) lẫn kịch bản nâng cấp nối tiếp từ snapshot/phiên bản đang chạy ở production giúp phát hiện lỗi thứ tự, checksum, dữ liệu cũ và kiểm tra ứng dụng chạy trên DB thật."
+          - id: C
+            answer: "Chỉ đo độ trễ trang web mà bỏ qua schema và dữ liệu."
+            explanation: "Sai vì nếu không kiểm tra tính đúng đắn của migration và dữ liệu sau nâng cấp thì vẫn có thể đẩy lỗi phá vỡ schema lên production."
+          - id: D
+            answer: "Chỉ kiểm tra cú pháp JSON của file cấu hình ứng dụng."
+            explanation: "Sai vì kiểm tra JSON cấu hình không xác minh được tính hợp lệ của các script SQL/XML migration khi thực thi trên DB."
+        correctAnswerId: B
+      - index: 9
+        question: "Khi triển khai migration trong CI/CD, điều kiện nào giúp giảm rủi ro?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để mọi replica ứng dụng cùng tự đổi schema trong một thời điểm."
+            explanation: "Sai vì nhiều instance chạy migration cùng lúc có thể tranh chấp khóa bảng lịch sử hoặc chạy đè nhau nếu thiếu lock an toàn; hơn nữa làm chậm quá trình khởi động pod."
+          - id: B
+            answer: "Chạy migration mới trực tiếp trên production không cần thử trước."
+            explanation: "Sai vì bỏ qua bước kiểm thử trên CI/staging khiến mọi lỗi cú pháp, khóa dài hay dữ liệu không tương thích đánh thẳng vào người dùng thật."
+          - id: C
+            answer: "Đảm bảo một tiến trình áp dụng, kiểm tra kết quả và theo dõi lỗi."
+            explanation: "Đúng vì chạy migration qua một job/bước riêng biệt (có cơ chế khóa độc quyền của công cụ), kiểm tra trạng thái thành công trước khi rollout ứng dụng mới và theo dõi metric/error log sau triển khai giúp kiểm soát rủi ro tối đa."
+          - id: D
+            answer: "Tiếp tục deploy mã mới dù migration chưa hoàn thành thành công."
+            explanation: "Sai vì đẩy mã ứng dụng mới lên khi migration thất bại sẽ khiến code mới truy vấn vào các bảng/cột chưa tồn tại."
+        correctAnswerId: C

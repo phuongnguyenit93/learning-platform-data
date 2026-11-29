@@ -1,0 +1,877 @@
+quiz:
+  - groupID: 1
+    groupName: "Mô hình compute: Máy ảo, Container và Serverless"
+    questions:
+      - index: 0
+        question: "Với máy ảo IaaS, khách hàng thường trực tiếp chịu trách nhiệm cho công việc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cập nhật hypervisor trên máy chủ vật lý của nhà cung cấp."
+            explanation: "Sai. Hypervisor chạy trên phần cứng vật lý thuộc tầng hạ tầng do nhà cung cấp đám mây quản lý và cập nhật theo mô hình trách nhiệm chia sẻ."
+          - id: "B"
+            answer: "Cập nhật hệ điều hành khách và vá các gói phần mềm."
+            explanation: "Đúng. Với mô hình IaaS, nhà cung cấp quản lý hạ tầng vật lý và ảo hóa, còn khách hàng trực tiếp quản trị, cập nhật hệ điều hành khách và vá lỗi các gói phần mềm bên trong VM."
+          - id: "C"
+            answer: "Thay phần cứng lưu trữ khi linh kiện máy chủ bị hỏng."
+            explanation: "Sai. Bảo trì và thay thế phần cứng máy chủ hoặc thiết bị lưu trữ vật lý bị hỏng là trách nhiệm của nhà cung cấp dịch vụ cloud."
+          - id: "D"
+            answer: "Bảo trì switch và đường truyền trong trung tâm dữ liệu."
+            explanation: "Sai. Hạ tầng mạng vật lý trong trung tâm dữ liệu như switch và đường truyền do nhà cung cấp vận hành và bảo trì."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Điều gì xảy ra khi terminate VM, khác với stop thông thường?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Instance ngừng chạy nhưng vẫn có thể start lại bằng cùng ID."
+            explanation: "Sai. Hành vi giữ lại instance để có thể start lại với cùng ID mô tả trạng thái stop, không phải terminate."
+          - id: "B"
+            answer: "Instance ngừng chạy và được giữ để chạy lại theo lịch."
+            explanation: "Sai. Tạm dừng rồi khởi động lại theo lịch là cách dùng khi stop và start VM, còn terminate sẽ hủy hẳn instance."
+          - id: "C"
+            answer: "Instance kết thúc vòng đời và đĩa tạm có thể bị mất."
+            explanation: "Đúng. Terminate kết thúc hoàn toàn vòng đời của VM: tài nguyên tính toán được giải phóng vĩnh viễn và các đĩa tạm gắn với instance có thể bị xóa mất."
+          - id: "D"
+            answer: "Instance tạm ngừng và chi phí lưu trữ có thể còn phát sinh."
+            explanation: "Sai. Khi stop VM, instance tạm ngừng và có thể vẫn tính phí cho ổ đĩa bền vững gắn kèm; còn terminate giải phóng máy ảo và không giữ lại instance."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Phát biểu nào đúng về mức cô lập giữa container và VM?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Container chạy nhân hệ điều hành riêng biệt cho từng bản."
+            explanation: "Sai. Container thông thường dùng chung nhân (kernel) của hệ điều hành host thông qua cơ chế namespaces và cgroups chứ không chạy nhân riêng biệt cho từng container."
+          - id: "B"
+            answer: "VM chia sẻ trực tiếp kernel guest giữa các máy ảo khác nhau."
+            explanation: "Sai. Mỗi VM chạy một hệ điều hành khách (guest OS) với nhân độc lập trên tầng hypervisor, không chia sẻ trực tiếp kernel guest giữa các VM."
+          - id: "C"
+            answer: "Container thường chia sẻ kernel host, VM có guest OS riêng."
+            explanation: "Đúng. Container chia sẻ kernel của máy chủ host nên nhẹ và khởi động nhanh nhưng ranh giới cô lập yếu hơn; VM chạy guest OS riêng qua hypervisor nên cô lập mạnh hơn ở mức phần cứng ảo hóa."
+          - id: "D"
+            answer: "VM chạy không cần hypervisor còn container phụ thuộc hypervisor."
+            explanation: "Sai. Ngược lại, VM cần hypervisor để ảo hóa phần cứng cho guest OS, còn container chạy trực tiếp trên nhân của host thông qua container runtime."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi deploy cùng một image container nhiều lần, cách tham chiếu nào khóa chính xác bản build?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng tag latest để luôn chọn bản phát hành mới nhất."
+            explanation: "Sai. Tag latest có thể bị ghi đè khi có bản build mới được đẩy lên registry, khiến các lần triển khai khác nhau kéo về image khác nhau."
+          - id: "B"
+            answer: "Dùng tên repository không có tag và kéo image khi chạy."
+            explanation: "Sai. Tham chiếu repository không kèm tag sẽ mặc định trỏ tới latest và có thể thay đổi theo thời gian, không đảm bảo tính bất biến."
+          - id: "C"
+            answer: "Dùng tag theo môi trường rồi đổi đích mỗi lần phát hành."
+            explanation: "Sai. Tag theo tên môi trường là nhãn có thể gán lại sang bản build khác sau mỗi đợt phát hành, nên không khóa cứng nội dung image."
+          - id: "D"
+            answer: "Dùng mã băm digest bất biến của image khi triển khai."
+            explanation: "Đúng. Image digest là mã băm nội dung bất biến của manifest và các layer, đảm bảo mọi lần pull và triển khai đều dùng đúng một bản build duy nhất."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Đội muốn chạy container mà không quản trị node Kubernetes. Phương án nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự vận hành cluster Kubernetes trên các VM riêng biệt."
+            explanation: "Sai. Tự vận hành Kubernetes trên các VM riêng khiến đội ngũ vẫn phải tự quản lý control plane, worker node, vá lỗi OS và nâng cấp cụm."
+          - id: "B"
+            answer: "Cài container runtime thủ công lên từng máy ảo trong cụm."
+            explanation: "Sai. Cài container runtime thủ công lên từng VM đòi hỏi tự quản trị toàn bộ vòng đời máy ảo và điều phối container thủ công."
+          - id: "C"
+            answer: "Dùng dịch vụ container được quản lý ở mức workload."
+            explanation: "Đúng. Dịch vụ container được quản lý ở mức workload cho phép chỉ khai báo container, CPU, RAM và mạng mà không phải quản trị node hay hạ tầng máy chủ bên dưới."
+          - id: "D"
+            answer: "Dùng nhóm VM tự quản cùng script khởi chạy container ở mỗi node."
+            explanation: "Sai. Nhóm VM tự quản cùng script khởi chạy vẫn bắt buộc đội ngũ tự chăm sóc hệ điều hành, cập nhật runtime và đảm bảo tính sẵn sàng của từng node."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Kubernetes scheduler thường dựa vào thông số nào để xếp Pod lên node còn đủ tài nguyên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giá trị limits khai báo cho mọi container trong cluster."
+            explanation: "Sai. Limits là trần tài nguyên tối đa container được phép dùng khi chạy, không phải lượng tài nguyên mà scheduler dùng để đặt chỗ trên node."
+          - id: "B"
+            answer: "Tổng requests của container trong Pod so với node khả dụng."
+            explanation: "Đúng. Kubernetes scheduler tính tổng resource requests của tất cả container trong Pod và chọn node có tài nguyên khả dụng chưa cấp phát đủ đáp ứng mức requests đó."
+          - id: "C"
+            answer: "CPU usage đo được của Pod trong phút gần nhất theo toàn bộ node."
+            explanation: "Sai. Scheduler mặc định không dựa vào CPU usage tức thời đo được để lập lịch Pod, mà dựa vào mức tài nguyên đã đặt chỗ qua requests."
+          - id: "D"
+            answer: "Số replica mục tiêu khai báo trong Deployment của Pod."
+            explanation: "Sai. Số replica trong Deployment chỉ quyết định số lượng Pod cần tạo chứ không cho biết mỗi Pod cần bao nhiêu CPU hay RAM trên một node."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Trường hợp nào thể hiện đặc trưng của serverless functions rõ nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ứng dụng giữ tiến trình nền trên VM chạy cả ngày."
+            explanation: "Sai. Tiến trình nền chạy liên tục cả ngày trên VM thuộc mô hình máy chủ dài hạn, không phải mô hình thực thi ngắn hạn theo sự kiện của serverless functions."
+          - id: "B"
+            answer: "Một container được chạy thủ công qua SSH trên máy chủ."
+            explanation: "Sai. Chạy container thủ công qua SSH vẫn phải tự quản lý máy chủ và vòng đời tiến trình, trái ngược với mô hình serverless."
+          - id: "C"
+            answer: "Hàm được gọi theo event và tự mở rộng lượt thực thi."
+            explanation: "Đúng. Serverless functions được kích hoạt theo sự kiện hoặc request, nền tảng tự cấp phát và mở rộng số lượt thực thi theo tải đồng thời tính phí theo thời gian chạy thực tế."
+          - id: "D"
+            answer: "Ứng dụng được cài như service hệ thống trên máy ảo."
+            explanation: "Sai. Cài ứng dụng làm service hệ thống trên VM là mô hình vận hành truyền thống trên IaaS, vẫn phải tự cấu hình và duy trì máy ảo."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Muốn tạo thumbnail sau khi ảnh được tải lên object storage, trigger nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi hàm theo lịch cố định dù không có ảnh mới."
+            explanation: "Sai. Chạy theo lịch cố định gây trễ khi có ảnh mới và lãng phí lượt kiểm tra khi bucket không có thay đổi."
+          - id: "B"
+            answer: "Chạy hàm khi có login mới vào hệ thống quản trị."
+            explanation: "Sai. Sự kiện đăng nhập hệ thống quản trị không liên quan đến thời điểm người dùng tải ảnh mới lên lưu trữ."
+          - id: "C"
+            answer: "Gọi hàm theo sự kiện tạo object trong bucket nguồn."
+            explanation: "Đúng. Sự kiện tạo mới object trong bucket nguồn kích hoạt function ngay khi ảnh được tải lên xong, phù hợp cho xử lý bất đồng bộ theo sự kiện."
+          - id: "D"
+            answer: "Khởi động hàm khi thay đổi cấu hình mạng của VPC."
+            explanation: "Sai. Thay đổi cấu hình mạng VPC là sự kiện hạ tầng hi hữu, không phản ánh luồng dữ liệu ảnh được tải lên."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Một function có thời gian khởi động lạnh đáng kể. Cách nào thường giúp giảm cold start?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng số lần ghi log đồng bộ khi hàm vừa khởi động."
+            explanation: "Sai. Ghi nhiều log đồng bộ khi khởi tạo làm tăng thao tác I/O và kéo dài thêm thời gian khởi động lạnh."
+          - id: "B"
+            answer: "Tải tất cả thư viện tùy chọn trước khi xử lý request."
+            explanation: "Sai. Nạp sẵn toàn bộ thư viện không cần thiết khiến gói triển khai nặng hơn và tăng thời gian tải runtime, import module lúc cold start."
+          - id: "C"
+            answer: "Tạo kết nối mạng mới cho mỗi request ở mọi lượt gọi."
+            explanation: "Sai. Mở kết nối mạng mới trong mỗi lần gọi làm tăng độ trễ thiết lập kết nối thay vì tái sử dụng kết nối giữa các lượt ấm."
+          - id: "D"
+            answer: "Giảm phụ thuộc khởi tạo và dùng concurrency được giữ sẵn."
+            explanation: "Đúng. Tinh gọn mã khởi tạo, giảm thư viện phụ thuộc và giữ sẵn concurrency giúp duy trì môi trường thực thi đã khởi tạo, giảm tần suất và độ trễ cold start."
+        correctAnswerId: "D"
+      - index: 9
+        question: "Function chạm giới hạn số lượt thực thi đồng thời. Request tiếp theo có thể gặp điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hàm tự kéo dài timeout mặc định để xử lý thêm yêu cầu."
+            explanation: "Sai. Timeout của function là cấu hình thời gian chạy tối đa cho một lượt gọi và không tự kéo dài khi chạm ngưỡng concurrency."
+          - id: "B"
+            answer: "CPU mỗi lượt thực thi tự nhân đôi khi queue tăng lên."
+            explanation: "Sai. Nền tảng serverless không tự động nhân đôi CPU cho mỗi instance đang chạy để giải quyết khi đã chạm trần số lượt thực thi đồng thời."
+          - id: "C"
+            answer: "Thời gian thực thi mọi request tự giảm một nửa."
+            explanation: "Sai. Chạm giới hạn concurrency không làm thời gian xử lý của các request giảm đi một nửa; ngược lại có thể làm tăng độ trễ chờ hoặc trả lỗi."
+          - id: "D"
+            answer: "Lượt gọi vượt ngưỡng có thể bị throttling hoặc chờ."
+            explanation: "Đúng. Khi vượt giới hạn concurrency của hàm hoặc tài khoản, các lượt gọi mới không được cấp thêm instance thực thi ngay mà sẽ bị từ chối (throttling) hoặc xếp hàng chờ tùy loại trigger."
+        correctAnswerId: "D"
+      - index: 10
+        question: "Thiết bị IoT cần phản hồi tức thời ngay cả khi kết nối cloud gián đoạn. Thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đẩy mọi dữ liệu thô lên cloud rồi chờ kết quả."
+            explanation: "Sai. Gửi mọi dữ liệu thô lên cloud để xử lý sẽ khiến thiết bị mất khả năng phản hồi khi đường truyền gián đoạn và tăng độ trễ mạng."
+          - id: "B"
+            answer: "Xử lý tại edge và đồng bộ kết quả khi có mạng."
+            explanation: "Đúng. Xử lý ngay tại edge gần thiết bị cho độ trễ thấp và duy trì hoạt động khi mất kết nối WAN, sau đó đồng bộ dữ liệu tổng hợp hoặc trạng thái về cloud khi có mạng."
+          - id: "C"
+            answer: "Tăng số lần gửi request tới cloud khi mạng yếu."
+            explanation: "Sai. Gửi lặp lại nhiều request khi mạng yếu hoặc đứt không khắc phục được sự cố gián đoạn kết nối mà còn làm cạn tài nguyên thiết bị."
+          - id: "D"
+            answer: "Chuyển dữ liệu lên kho lưu trữ để xử lý cuối ngày."
+            explanation: "Sai. Đẩy dữ liệu lên kho lưu trữ để xử lý cuối ngày là mô hình batch có độ trễ cao, không đáp ứng yêu cầu phản hồi tức thời."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Tài nguyên tính toán, Lưu trữ, Mạng và Bảo mật"
+    questions:
+      - index: 0
+        question: "Một service liên tục bị OOM dù CPU trung bình thấp. Thay đổi sizing nào nên thử trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn instance có xung CPU cao hơn nhưng RAM cũ trong cùng họ máy."
+            explanation: "Sai. Tăng xung CPU nhưng giữ nguyên RAM không giải quyết việc tiến trình tiêu thụ vượt giới hạn bộ nhớ và vẫn gây lỗi OOM."
+          - id: "B"
+            answer: "Tăng số core và giữ nguyên mức RAM hiện tại."
+            explanation: "Sai. Tăng số core CPU khi CPU trung bình vốn đã thấp không cấp thêm bộ nhớ cho tiến trình, nên không xử lý được tình trạng thiếu RAM."
+          - id: "C"
+            answer: "Chọn instance có GPU mạnh hơn nhưng RAM tương đương."
+            explanation: "Sai. Thay sang GPU mạnh hơn nhưng giữ nguyên RAM hệ thống không tăng bộ nhớ chính cho ứng dụng CPU thông thường và làm tăng chi phí không cần thiết."
+          - id: "D"
+            answer: "Tăng RAM khả dụng và đo lại peak bộ nhớ thực tế."
+            explanation: "Đúng. OOM xảy ra khi ứng dụng vượt quá bộ nhớ khả dụng, nên tăng RAM (chẳng hạn chọn cấu hình thiên về bộ nhớ) và đo lại đỉnh tiêu thụ thực tế là hướng xử lý trực tiếp nhất."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi chọn GPU để suy luận mô hình lớn, thông số nào ảnh hưởng trực tiếp đến khả năng chứa mô hình?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tốc độ ghi tối đa của ổ đĩa tạm máy chủ."
+            explanation: "Sai. Tốc độ ghi của ổ đĩa tạm chỉ ảnh hưởng đến thao tác lưu tạm trên máy chủ chứ không quyết định khả năng nạp trọn bộ trọng số mô hình vào bộ nhớ GPU khi suy luận."
+          - id: "B"
+            answer: "Số lượng cổng mạng vật lý trên máy chủ chứa GPU."
+            explanation: "Sai. Số cổng mạng vật lý ảnh hưởng thông lượng truyền tải dữ liệu vào ra chứ không mở rộng dung lượng bộ nhớ trên card GPU."
+          - id: "C"
+            answer: "Dung lượng VRAM so với kích thước mô hình và batch."
+            explanation: "Đúng. Trọng số mô hình, bộ đệm ngữ cảnh và dữ liệu trung gian theo kích thước batch đều phải nằm trong bộ nhớ GPU (VRAM); nếu thiếu VRAM thì không thể nạp mô hình hoặc sẽ lỗi bộ nhớ khi chạy."
+          - id: "D"
+            answer: "Số luồng CPU logic được khai báo trong hệ điều hành."
+            explanation: "Sai. Số luồng CPU logic phục vụ điều phối và tiền xử lý trên host chứ không quyết định dung lượng bộ nhớ trên card GPU để chứa mô hình lớn."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Một cụm MPI trao đổi thông điệp thường xuyên giữa các node. Yếu tố nào quan trọng nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dung lượng object storage cao để lưu nhiều bản checkpoint."
+            explanation: "Sai. Object storage phù hợp để lưu checkpoint hoặc dữ liệu dài hạn, không thay thế được kênh truyền thông điệp tốc độ cao trực tiếp giữa các node MPI."
+          - id: "B"
+            answer: "Đường Internet băng thông lớn cho người dùng cuối."
+            explanation: "Sai. Băng thông Internet cho người dùng cuối không ảnh hưởng đến tốc độ đồng bộ và trao đổi dữ liệu nội bộ giữa các node tính toán trong cụm."
+          - id: "C"
+            answer: "Số lượng endpoint HTTP công khai của hệ thống điều phối."
+            explanation: "Sai. Số lượng endpoint HTTP công khai của lớp điều phối không liên quan đến hiệu năng giao tiếp liên node ở tầng mạng nội bộ của cụm MPI."
+          - id: "D"
+            answer: "Độ trễ liên node thấp và băng thông mạng ổn định."
+            explanation: "Đúng. Các tác vụ MPI đồng bộ và trao đổi dữ liệu liên tục giữa các node nên độ trễ liên node thấp và băng thông mạng nội bộ ổn định quyết định trực tiếp hiệu năng của cụm."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Dữ liệu database phải tiếp tục tồn tại khi thay máy ảo chạy ứng dụng. Phương án lưu trữ nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gắn volume block bền vững và quản lý hệ thống tập tin."
+            explanation: "Đúng. Block volume bền vững có vòng đời tách rời khỏi một VM cụ thể, cho phép tháo và gắn lại sang VM thay thế mà dữ liệu database trên hệ thống tập tin vẫn được bảo toàn."
+          - id: "B"
+            answer: "Gắn ephemeral disk và lưu trạng thái vào RAM khi chạy."
+            explanation: "Sai. Đĩa ephemeral gắn với máy chủ vật lý của VM và có thể mất khi terminate hoặc thay máy ảo, còn dữ liệu trong RAM sẽ mất hoàn toàn khi tắt máy."
+          - id: "C"
+            answer: "Đặt toàn bộ dữ liệu sản xuất trong lớp cache ngắn hạn."
+            explanation: "Sai. Cache ngắn hạn được thiết kế để tăng tốc truy cập tạm thời và có thể bị đẩy dữ liệu hoặc mất khi khởi động lại, không bảo đảm độ bền cho dữ liệu sản xuất."
+          - id: "D"
+            answer: "Đóng gói dữ liệu thường xuyên thay đổi vào image bất biến."
+            explanation: "Sai. Image là mẫu bất biến để đóng gói hệ điều hành và phần mềm; dữ liệu database biến động liên tục không thể đóng gói vào image mỗi khi cập nhật."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Cơ chế nào là một ví dụ điển hình của load balancing ở tầng ứng dụng L7?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dựa vào IP nguồn để chọn tuyến mạng mặc định."
+            explanation: "Sai. Định tuyến dựa trên địa chỉ IP là hoạt động ở tầng mạng (L3), không phân tích nội dung giao thức ứng dụng."
+          - id: "B"
+            answer: "Dựa vào địa chỉ MAC để chuyển frame giữa cổng."
+            explanation: "Sai. Chuyển tiếp frame dựa trên địa chỉ MAC thuộc tầng liên kết dữ liệu (L2) của thiết bị chuyển mạch."
+          - id: "C"
+            answer: "Dựa vào đường dẫn HTTP để chọn backend phù hợp."
+            explanation: "Đúng. Load balancer tầng 7 (L7) hiểu giao thức ứng dụng như HTTP/HTTPS, cho phép định tuyến theo đường dẫn URL, tên miền hoặc header tới nhóm backend tương ứng."
+          - id: "D"
+            answer: "Dựa vào cổng TCP để phân phối các kết nối mạng."
+            explanation: "Sai. Phân phối kết nối dựa vào địa chỉ IP và cổng TCP mà không đọc nội dung HTTP bên trong là cân bằng tải ở tầng vận chuyển (L4)."
+        correctAnswerId: "C"
+      - index: 5
+        question: "VM chỉ có IP private cần tải bản vá từ Internet mà không nhận kết nối vào. Cấu hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Định tuyến lưu lượng đi ra qua NAT gateway trong mạng."
+            explanation: "Đúng. NAT gateway cho phép các VM chỉ có IP private mở kết nối đi ra Internet để tải bản vá, đồng thời ngăn các kết nối chủ động từ bên ngoài Internet đi vào trực tiếp."
+          - id: "B"
+            answer: "Gán địa chỉ IP công khai trực tiếp cho mọi máy."
+            explanation: "Sai. Gán IP công khai trực tiếp cho mọi VM làm lộ bề mặt tấn công ra Internet và dễ tiếp nhận kết nối vào nếu firewall cấu hình chưa chặt."
+          - id: "C"
+            answer: "Mở cổng SSH inbound từ Internet tới mọi instance."
+            explanation: "Sai. Mở cổng SSH inbound từ Internet đi ngược lại yêu cầu không nhận kết nối vào và làm tăng nguy cơ bị tấn công từ bên ngoài."
+          - id: "D"
+            answer: "Dùng Internet gateway trực tiếp mà không có NAT hoặc proxy."
+            explanation: "Sai. VM chỉ có IP private không thể đi trực tiếp qua Internet gateway vì địa chỉ private không định tuyến được trên Internet công cộng nếu thiếu NAT hoặc proxy."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Khi cấu hình inbound firewall cho một dịch vụ, quy tắc nào thể hiện nguyên tắc ít quyền nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ mở cổng cần thiết từ đúng nhóm nguồn truy cập."
+            explanation: "Đúng. Nguyên tắc ít quyền nhất yêu cầu chỉ mở đúng giao thức, đúng cổng dịch vụ cần thiết và giới hạn chặt chẽ nguồn được phép truy cập ở mức tối thiểu."
+          - id: "B"
+            answer: "Cho phép mọi cổng từ Internet trong suốt giai đoạn kiểm thử."
+            explanation: "Sai. Mở toàn bộ cổng từ mọi địa chỉ Internet, dù chỉ trong giai đoạn kiểm thử, tạo bề mặt tấn công lớn và dễ bị quét, khai thác tự động."
+          - id: "C"
+            answer: "Mở toàn bộ dải cổng nội bộ giữa tất cả workload."
+            explanation: "Sai. Cho phép toàn bộ dải cổng giữa mọi workload trong mạng nội bộ làm tăng rủi ro tấn công lan truyền nếu một thành phần bị xâm nhập."
+          - id: "D"
+            answer: "Chỉ lọc lưu lượng đi ra và bỏ qua hướng vào."
+            explanation: "Sai. Chỉ lọc chiều đi ra mà bỏ qua kiểm soát chiều vào khiến các nguồn ngoài ý muốn có thể kết nối trực tiếp tới mọi cổng dịch vụ trên máy chủ."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Frontend được gọi API nội bộ nhưng không được truy cập database trực tiếp. Cấu hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho toàn bộ subnet giao tiếp lẫn nhau trên mọi port."
+            explanation: "Sai. Cho cả subnet giao tiếp tự do trên mọi port khiến frontend có thể kết nối thẳng tới database, phá vỡ nguyên tắc phân tầng bảo mật."
+          - id: "B"
+            answer: "Chỉ cho frontend tới API và API tới DB đúng cổng."
+            explanation: "Đúng. Áp dụng quy tắc tường lửa theo từng tầng: chỉ cho phép nhóm frontend gọi đúng cổng của API và chỉ cho phép nhóm API kết nối đúng cổng của database."
+          - id: "C"
+            answer: "Mở tất cả kết nối nội bộ rồi giới hạn ở load balancer."
+            explanation: "Sai. Load balancer chỉ đứng trên đường đi qua nó chứ không ngăn được frontend kết nối trực tiếp vào địa chỉ IP nội bộ của database nếu mạng vẫn mở thông suốt."
+          - id: "D"
+            answer: "Cấp IP công khai cho DB và dùng firewall ở client."
+            explanation: "Sai. Cấp IP công khai cho database làm tăng nguy cơ lộ dữ liệu ra Internet và đặt tường lửa ở phía client không bảo vệ được máy chủ database."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Nhóm hạ tầng cần giới hạn số VM mà từng dự án có thể tạo. Cơ chế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt quota theo dự án để giới hạn lượng instance tạo mới."
+            explanation: "Đúng. Thiết lập quota tài nguyên theo từng dự án giúp kiểm soát cứng số lượng VM tối đa được phép khởi tạo, ngăn vượt ngân sách hoặc chiếm dụng hết dung lượng dùng chung."
+          - id: "B"
+            answer: "Bật tự động tăng giới hạn mỗi khi đội dự án yêu cầu."
+            explanation: "Sai. Tự động tăng giới hạn mỗi khi có yêu cầu làm mất ý nghĩa kiểm soát hạn mức và dễ dẫn tới chi phí tăng vọt ngoài kế hoạch."
+          - id: "C"
+            answer: "Dùng nhãn tài nguyên để ngăn mọi thao tác tạo máy mới."
+            explanation: "Sai. Nhãn tài nguyên dùng để phân loại, tìm kiếm và phân bổ chi phí chứ tự thân không áp đặt hạn mức số lượng instance có thể tạo."
+          - id: "D"
+            answer: "Đặt alarm CPU để từ chối các lệnh tạo VM."
+            explanation: "Sai. Alarm CPU theo dõi mức tải của máy đang chạy để cảnh báo hoặc kích hoạt hành động vận hành, không phải cơ chế hạn mức số lượng VM được tạo theo dự án."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Ứng dụng cloud cần đọc object storage mà không lưu khóa truy cập dài hạn. Lựa chọn nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đóng gói API key dùng chung cùng image triển khai."
+            explanation: "Sai. Đóng gói API key dùng chung vào image khiến khóa bị lộ cho bất kỳ ai truy cập được image và rất khó thu hồi riêng cho từng ứng dụng."
+          - id: "B"
+            answer: "Gán workload identity với quyền đọc bucket cần thiết."
+            explanation: "Đúng. Gán workload identity cho phép nền tảng tự cấp chứng chỉ hoặc token ngắn hạn cho đúng workload với quyền chỉ đọc trên bucket cần thiết, loại bỏ việc lưu khóa tĩnh dài hạn."
+          - id: "C"
+            answer: "Chép khóa truy cập quản trị viên vào ổ boot VM."
+            explanation: "Sai. Lưu khóa quản trị viên trên ổ boot vừa thừa quyền nghiêm trọng vừa dễ bị lộ nếu ổ đĩa hoặc snapshot bị sao chép trái phép."
+          - id: "D"
+            answer: "Dùng tài khoản root rồi thay mật khẩu theo mỗi bản phát hành."
+            explanation: "Sai. Dùng tài khoản root cho ứng dụng chạy thường trực cực kỳ rủi ro vì có toàn quyền trên hệ thống, dù có đổi mật khẩu định kỳ."
+        correctAnswerId: "B"
+      - index: 10
+        question: "Cần xoay vòng khóa truy cập cho nhiều worker mà không build lại image. Thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu secret trong dịch vụ quản lý bí mật và cấp quyền theo workload."
+            explanation: "Đúng. Lưu secret tập trung trong dịch vụ quản lý bí mật và cấp quyền đọc qua workload identity cho phép xoay vòng khóa độc lập; worker lấy giá trị mới khi cần mà không phải build lại image."
+          - id: "B"
+            answer: "Chèn secret vào image mới và redeploy toàn bộ worker."
+            explanation: "Sai. Nhúng secret vào image buộc phải build lại và triển khai lại toàn bộ worker mỗi lần đổi khóa, đồng thời dễ lộ bí mật trong các layer image."
+          - id: "C"
+            answer: "Ghi secret vào file cấu hình rồi commit cùng mã nguồn."
+            explanation: "Sai. Commit secret vào kho mã nguồn là lỗi bảo mật nghiêm trọng vì bí mật tồn tại trong lịch sử commit và lan sang nhiều máy phát triển."
+          - id: "D"
+            answer: "Đặt secret vào biến môi trường trong Dockerfile dùng chung."
+            explanation: "Sai. Đặt cứng secret trong Dockerfile khiến bí mật gắn cố định với image và không thể xoay vòng nếu không build lại image mới."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Triển khai, Vận hành và Quan sát hệ thống"
+    questions:
+      - index: 0
+        question: "Khi tự động cấu hình máy ảo mới để chạy cùng một ứng dụng, đặc tính nào quan trọng nhất của script khởi tạo?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu toàn bộ cấu hình trực tiếp trong snapshot của máy ảo."
+            explanation: "Sai. Lưu cứng cấu hình cá biệt trong snapshot của một VM khiến khó tái tạo sạch và dễ tích tụ sai lệch cấu hình qua nhiều lần cập nhật."
+          - id: "B"
+            answer: "Gắn bước cài đặt với tên máy cố định của từng instance."
+            explanation: "Sai. Gắn script với tên máy cố định làm hỏng khả năng tự động mở rộng hoặc thay thế nhiều instance chạy song song."
+          - id: "C"
+            answer: "Yêu cầu vận hành viên xác nhận trước mỗi lần tự khởi động."
+            explanation: "Sai. Đòi hỏi xác nhận thủ công từ vận hành viên sẽ chặn đứng quy trình tự động khởi tạo và autoscaling."
+          - id: "D"
+            answer: "Thiết kế các bước cài đặt có thể thực thi lặp an toàn."
+            explanation: "Đúng. Tính lũy đẳng (idempotency) bảo đảm script có thể chạy lặp lại nhiều lần mà vẫn đưa máy ảo về đúng trạng thái cấu hình mong muốn mà không gây lỗi hay ghi trùng."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Để tạo VM nhất quán và giảm sai lệch giữa môi trường, nên quản lý image nền thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cập nhật thủ công image đang dùng trên từng máy riêng."
+            explanation: "Sai. Cập nhật thủ công trên từng máy riêng lẻ tạo ra sai lệch cấu hình (configuration drift) giữa các VM và giữa các môi trường."
+          - id: "B"
+            answer: "Dùng snapshot mỗi máy làm template cho lần deploy kế."
+            explanation: "Sai. Tạo template từ snapshot của máy đang chạy dễ mang theo trạng thái tạm, dữ liệu thừa hoặc thay đổi ngầm không kiểm soát được."
+          - id: "C"
+            answer: "Cài package khác nhau tùy kỹ sư vận hành từng ca."
+            explanation: "Sai. Mỗi kỹ sư tự cài các gói phần mềm khác nhau sẽ phá vỡ tính đồng nhất giữa các môi trường triển khai."
+          - id: "D"
+            answer: "Build image có phiên bản, kiểm thử rồi đưa vào sử dụng."
+            explanation: "Đúng. Build image tự động có gắn phiên bản rõ ràng và kiểm thử trước khi phát hành giúp mọi VM mới khởi tạo từ cùng một nền tảng đồng nhất, giảm sai lệch môi trường."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Một VM được quản lý bằng IaC bị sửa cấu hình thủ công. Cách xử lý bền vững nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ thay đổi trên máy và bỏ qua lần apply tiếp theo của pipeline."
+            explanation: "Sai. Bỏ qua lần apply tiếp theo khiến mã IaC và hạ tầng thực tế ngày càng lệch nhau, dễ gây sự cố ngoài ý muốn ở các lần triển khai sau."
+          - id: "B"
+            answer: "Đối chiếu drift rồi đưa trạng thái mong muốn vào mã cấu hình."
+            explanation: "Đúng. Cần đối chiếu sai lệch (drift) giữa thực tế và mã nguồn, sau đó cập nhật trạng thái mong muốn vào mã IaC và áp dụng lại có kiểm soát để giữ mã là nguồn chân lý duy nhất."
+          - id: "C"
+            answer: "Tạo bản sao máy vừa sửa để thay thế toàn bộ cluster."
+            explanation: "Sai. Nhân bản máy vừa sửa thủ công sẽ lan truyền cấu hình ngoài kiểm soát mã nguồn sang toàn bộ cluster."
+          - id: "D"
+            answer: "Tắt công cụ IaC để tránh cập nhật ngoài ý muốn."
+            explanation: "Sai. Tắt công cụ IaC làm mất khả năng quản lý hạ tầng bằng mã nguồn, kiểm soát thay đổi và tái tạo môi trường nhất quán."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Ngay sau deploy ứng dụng mới, bước nào xác nhận tối thiểu đường đi phục vụ hoạt động?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ dựa vào pipeline thành công mà không kiểm tra endpoint."
+            explanation: "Sai. Pipeline báo thành công chỉ cho biết bước triển khai đã chạy xong chứ không chứng minh ứng dụng đang nhận và xử lý đúng traffic thực tế."
+          - id: "B"
+            answer: "Gọi smoke test qua tuyến truy cập thật và kiểm tra phản hồi."
+            explanation: "Đúng. Chạy smoke test đi qua tuyến truy cập thực tế (DNS, load balancer, backend) và kiểm tra phản hồi giúp xác nhận đường đi phục vụ đầu-cuối đang hoạt động đúng."
+          - id: "C"
+            answer: "Kiểm tra số lượng tệp trong image vừa tải lên registry."
+            explanation: "Sai. Kiểm tra tệp trong image ở registry chỉ xác minh khâu đóng gói chứ không kiểm chứng ứng dụng có khởi động và phục vụ request được hay không."
+          - id: "D"
+            answer: "Đọc cấu hình IaC và so với nhánh mã nguồn phát hành."
+            explanation: "Sai. Đối chiếu file IaC với nhánh mã nguồn chỉ là kiểm tra tĩnh, không chứng minh tiến trình ứng dụng trên môi trường thật đang phản hồi đúng."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi cập nhật kernel cho cụm VM phục vụ web, cách nào giảm gián đoạn dịch vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Patch lần lượt từng node, drain lưu lượng và kiểm tra health."
+            explanation: "Đúng. Cập nhật cuốn chiếu từng node: rút kết nối đang phục vụ (drain), patch và reboot, rồi xác nhận health check đạt chuẩn trước khi sang node tiếp theo giúp cụm phục vụ liên tục không gián đoạn."
+          - id: "B"
+            answer: "Patch tất cả node đồng thời vào thời điểm ít người dùng."
+            explanation: "Sai. Patch và reboot đồng thời toàn bộ node sẽ làm dịch vụ ngừng hoạt động hoàn toàn trong thời gian máy khởi động lại."
+          - id: "C"
+            answer: "Tắt health check trong lúc reboot mọi node cùng lúc."
+            explanation: "Sai. Tắt health check khi reboot đồng loạt vừa gây sập toàn cụm vừa khiến load balancer tiếp tục đẩy request vào các node đang tắt."
+          - id: "D"
+            answer: "Gỡ load balancer và truy cập trực tiếp từng node đang patch qua IP public."
+            explanation: "Sai. Gỡ load balancer làm gián đoạn điểm truy cập chuẩn, mất cân bằng tải và phơi bày trực tiếp từng node ra IP công khai."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Một dịch vụ tăng độ trễ và CPU VM đạt 95%. Bước điều tra ưu tiên nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng số máy trước khi xem số liệu tải thực tế."
+            explanation: "Sai. Tăng số máy trước khi kiểm tra số liệu tải có thể không xử lý đúng nguyên nhân nếu điểm nghẽn nằm ở khóa database, vòng lặp lỗi hoặc dịch vụ phụ thuộc."
+          - id: "B"
+            answer: "Tắt log ứng dụng để giảm lưu lượng khi CPU cao."
+            explanation: "Sai. Tắt log khi đang xảy ra sự cố làm mất dấu vết chẩn đoán quan trọng, trong khi ghi log hiếm khi là nguyên nhân chính khiến CPU chạm 95%."
+          - id: "C"
+            answer: "Thay load balancer trước khi xác định điểm nghẽn dịch vụ."
+            explanation: "Sai. Thay load balancer là thao tác rủi ro và không có cơ sở khi chưa xác định được nút thắt nằm ở tầng cân bằng tải."
+          - id: "D"
+            answer: "Đối chiếu CPU, request rate và độ trễ theo cùng mốc thời gian."
+            explanation: "Đúng. Đối chiếu tương quan giữa CPU, lưu lượng request và độ trễ trên cùng mốc thời gian giúp phân biệt sự cố do tăng tải đột biến hay do suy giảm hiệu năng nội tại."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Chỉ số nào giúp theo dõi độ trễ ở nhóm request chậm của một API?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Độ trễ p95 của request theo endpoint và khoảng thời gian."
+            explanation: "Đúng. Phân vị p95 đo ngưỡng độ trễ của 5% request chậm nhất (tail latency) theo từng endpoint và khung thời gian, giúp phát hiện suy giảm trải nghiệm mà giá trị trung bình bỏ sót."
+          - id: "B"
+            answer: "Độ trễ trung bình của request theo endpoint và khoảng thời gian."
+            explanation: "Sai. Độ trễ trung bình dễ bị che lấp bởi đa số request nhanh, không phản ánh rõ tình trạng nhóm request chậm ở phần đuôi phân phối."
+          - id: "C"
+            answer: "Số request mỗi giây theo endpoint và khoảng thời gian."
+            explanation: "Sai. Số request mỗi giây đo thông lượng tải vào chứ không đo thời gian phản hồi của các request."
+          - id: "D"
+            answer: "Tỷ lệ request lỗi theo endpoint và khoảng thời gian."
+            explanation: "Sai. Tỷ lệ lỗi theo dõi các yêu cầu thất bại, không đo được những request vẫn thành công nhưng phản hồi chậm."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Khi thử tải, median latency gần như giữ nguyên nhưng p95 tăng mạnh. Diễn giải nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi request đều đã chậm hơn cùng một mức độ."
+            explanation: "Sai. Nếu mọi request đều chậm đi cùng một mức độ thì giá trị trung vị (median) cũng phải tăng tương ứng chứ không giữ nguyên."
+          - id: "B"
+            answer: "Tốc độ xử lý trung bình tăng đều ở mọi mức tải."
+            explanation: "Sai. Việc p95 tăng mạnh cho thấy phần đuôi độ trễ xấu đi rõ rệt khi tải tăng, trái ngược với nhận định tốc độ tăng đều."
+          - id: "C"
+            answer: "Hệ thống chắc chắn không có giới hạn kết nối mạng."
+            explanation: "Sai. Chỉ số p95 tăng vọt khi tải cao thường bắt nguồn từ nghẽn hàng đợi, tranh chấp khóa hoặc giới hạn kết nối chứ không chứng minh hệ thống không có giới hạn mạng."
+          - id: "D"
+            answer: "Nhóm request chậm chịu tác động lớn hơn khi tải cao."
+            explanation: "Đúng. Median gần như không đổi trong khi p95 tăng mạnh cho thấy đa số request vẫn xử lý nhanh, nhưng nhóm request ở phần đuôi (tail latency) bị ảnh hưởng nặng bởi xếp hàng hoặc tranh chấp tài nguyên khi tải tăng."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Load balancer tiếp tục chuyển request vào replica lỗi. Kiểm tra nào nên ưu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấu hình idle timeout của các kết nối từ client."
+            explanation: "Sai. Idle timeout chỉ kiểm soát thời gian đóng kết nối nhàn rỗi, không quyết định việc loại bỏ replica lỗi khỏi pool phân phối tải."
+          - id: "B"
+            answer: "Quy tắc sticky session và thuật toán chọn backend."
+            explanation: "Sai. Sticky session chỉ giữ phiên trên backend khỏe; khi health check đánh dấu đúng trạng thái lỗi thì load balancer phải ngừng điều hướng tới replica đó."
+          - id: "C"
+            answer: "Cấu hình health check, ngưỡng lỗi và trạng thái target."
+            explanation: "Đúng. Load balancer chỉ tách replica lỗi ra khỏi vòng phân phối dựa trên kết quả health check; cần kiểm tra ngay đường dẫn kiểm tra sức khỏe, ngưỡng lỗi liên tiếp và trạng thái target thực tế."
+          - id: "D"
+            answer: "Mức retry và timeout của request tới backend."
+            explanation: "Sai. Retry và timeout chỉ xử lý sau khi request đã gửi nhầm sang backend lỗi, không giải quyết nguyên nhân gốc khiến backend lỗi vẫn được nhận traffic."
+        correctAnswerId: "C"
+      - index: 9
+        question: "Tác vụ xử lý video mất vài phút và không cần trả kết quả ngay. Cách triển khai nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xử lý đồng bộ trong API và tăng timeout của request."
+            explanation: "Sai. Giữ kết nối đồng bộ hàng phút làm nghẽn luồng API, dễ rớt kết nối ở gateway/client và khó mở rộng quy mô xử lý độc lập."
+          - id: "B"
+            answer: "Đưa công việc vào hàng đợi và xử lý qua worker nền."
+            explanation: "Đúng. Đưa tác vụ nặng vào hàng đợi (queue) và để worker nền xử lý bất đồng bộ giúp API phản hồi nhanh trạng thái tiếp nhận, đồng thời dễ scale số worker theo lượng job."
+          - id: "C"
+            answer: "Đẩy tác vụ qua cron và chạy theo lịch mỗi giờ cố định."
+            explanation: "Sai. Chạy cron mỗi giờ gây độ trễ chờ không cần thiết khi hệ thống rảnh và dồn toàn bộ tải xử lý vào đầu giờ."
+          - id: "D"
+            answer: "Gửi lại request đến API liên tục cho đến khi xong."
+            explanation: "Sai. Gửi lặp lại request liên tục gây lãng phí tài nguyên mạng và dễ kích hoạt xử lý trùng lặp nếu API không khử trùng tốt."
+        correctAnswerId: "B"
+      - index: 10
+        question: "Dịch vụ nhận request tăng đột biến nhưng worker xử lý chậm. Thiết kế nào chống nghẽn tại đầu vào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng timeout HTTP để frontend giữ kết nối lâu hơn."
+            explanation: "Sai. Tăng timeout HTTP khiến tầng frontend phải giữ mở rất nhiều kết nối chờ, nhanh chóng làm cạn tài nguyên kết nối và gây lỗi dây chuyền."
+          - id: "B"
+            answer: "Cho API gọi trực tiếp worker bằng RPC đồng bộ."
+            explanation: "Sai. Gọi RPC đồng bộ trực tiếp tới worker chậm sẽ đẩy áp lực nghẽn ngược thẳng về API đầu vào khi lượng request tăng đột biến."
+          - id: "C"
+            answer: "Ghi job vào RAM cục bộ của một instance web."
+            explanation: "Sai. Lưu job trong RAM cục bộ khiến dữ liệu mất sạch nếu instance gặp sự cố hoặc restart và không thể phân tán công việc cho cụm worker."
+          - id: "D"
+            answer: "Đệm yêu cầu trong hàng đợi bền vững và scale worker."
+            explanation: "Đúng. Hàng đợi bền vững đóng vai trò bộ đệm hấp thụ xung tải đột biến để tầng đầu vào tiếp nhận nhanh, kết hợp mở rộng thêm worker xử lý dần lượng việc tồn đọng."
+        correctAnswerId: "D"
+      - index: 11
+        question: "Consumer nhận lại cùng một message do cơ chế at-least-once. Thiết kế nào tránh ghi trùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng timeout nhận message để giảm khả năng worker chạy lại khi mạng có lỗi."
+            explanation: "Sai. Tăng timeout có thể giảm bớt việc giao lại do xử lý lâu, nhưng không ngăn được việc gửi trùng khi có sự cố mạng hoặc worker khởi động lại giữa chừng."
+          - id: "B"
+            answer: "Dùng mã định danh giao dịch và kiểm tra trùng trước khi ghi."
+            explanation: "Đúng. Với cơ chế giao nhận ít nhất một lần (at-least-once), consumer cần xử lý lũy đẳng bằng cách gắn mã định danh giao dịch và kiểm tra hoặc ràng buộc duy nhất trước khi ghi dữ liệu."
+          - id: "C"
+            answer: "Đặt nhiều replica consumer cùng ghi vào bảng không có khóa."
+            explanation: "Sai. Nhiều consumer cùng ghi vào bảng không có ràng buộc khóa duy nhất càng làm tăng nguy cơ ghi trùng lặp bản ghi."
+          - id: "D"
+            answer: "Tắt retry trên consumer sau lần thất bại đầu tiên."
+            explanation: "Sai. Tắt retry sẽ làm mất dữ liệu ngay khi gặp lỗi tạm thời, làm giảm độ tin cậy của luồng xử lý."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Mở rộng tải, Tính sẵn sàng và Tối ưu chi phí"
+    questions:
+      - index: 0
+        question: "Ứng dụng web cần mở rộng nhiều replica mà vẫn giữ được phiên đăng nhập. Thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ tầng web stateless và chuyển phiên sang kho dùng chung."
+            explanation: "Đúng. Khi tầng web stateless và trạng thái phiên được lưu ở kho dùng chung (như Redis hoặc token có chữ ký), bất kỳ replica nào nhận request cũng xác thực được người dùng và hệ thống dễ dàng scale out."
+          - id: "B"
+            answer: "Gắn mỗi phiên vào ổ đĩa cục bộ trên web server đang phục vụ."
+            explanation: "Sai. Lưu phiên trên đĩa cục bộ khiến người dùng bị đăng xuất ngay khi request đi sang replica khác hoặc khi web server đó bị thay thế."
+          - id: "C"
+            answer: "Giữ mọi phiên trong RAM của máy nhận request đầu."
+            explanation: "Sai. Giữ phiên trong RAM của từng máy sẽ làm mất phiên khi replica restart hoặc scale in và bắt buộc phụ thuộc vào sticky session."
+          - id: "D"
+            answer: "Tăng số CPU của máy web duy nhất để phục vụ."
+            explanation: "Sai. Tăng CPU cho một máy duy nhất chỉ là mở rộng dọc, vẫn tồn tại điểm lỗi đơn lẻ và không giải quyết bài toán đồng bộ phiên giữa nhiều replica."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Service stateless chạm giới hạn CPU trên một VM. Muốn tăng cả khả dụng lẫn throughput, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng xung CPU trên máy hiện tại mà vẫn giữ một replica duy nhất."
+            explanation: "Sai. Tăng xung CPU trên một máy duy nhất chỉ nâng công suất tối đa tại một điểm và vẫn giữ nguyên điểm lỗi đơn lẻ khi VM gặp sự cố hoặc cần bảo trì."
+          - id: "B"
+            answer: "Tăng kích thước RAM trên máy duy nhất đang chạy."
+            explanation: "Sai. Tăng RAM khi ứng dụng đang nghẽn CPU không cải thiện tốc độ xử lý và không tăng mức độ sẵn sàng do vẫn chỉ có một replica."
+          - id: "C"
+            answer: "Tăng số replica sau load balancer với phân phối request."
+            explanation: "Đúng. Với service stateless, scale out nhiều replica đặt sau load balancer giúp chia sẻ tải để tăng tổng throughput đồng thời loại bỏ điểm lỗi đơn lẻ để nâng cao tính khả dụng."
+          - id: "D"
+            answer: "Tăng dung lượng đĩa tạm trên một instance duy nhất."
+            explanation: "Sai. Tăng dung lượng đĩa tạm không bổ sung năng lực CPU và cũng không tạo ra dự phòng nếu instance duy nhất ngừng chạy."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Autoscaling theo mức CPU mục tiêu thường phản ứng thế nào khi tải tăng bền vững?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giảm replica để giữ CPU cao và tiết kiệm chi phí."
+            explanation: "Sai. Giảm replica khi tải đang cao sẽ làm CPU các máy còn lại tăng vọt hơn nữa, dẫn tới quá tải và suy giảm dịch vụ."
+          - id: "B"
+            answer: "Tăng cấu hình RAM của mọi instance đang hoạt động."
+            explanation: "Sai. Autoscaling theo chiều ngang điều chỉnh số lượng replica chứ không tự động nâng cấu hình RAM của từng máy đang chạy."
+          - id: "C"
+            answer: "Dừng các node ít tải để cân lại CPU trung bình."
+            explanation: "Sai. Dừng bớt node khi tải tăng bền vững làm giảm tổng năng lực xử lý của cụm, trái ngược với mục tiêu đáp ứng tải tăng."
+          - id: "D"
+            answer: "Tăng số replica theo chính sách đến khi chỉ số ổn định."
+            explanation: "Đúng. Khi CPU trung bình vượt ngưỡng mục tiêu kéo dài, bộ điều khiển autoscaling sẽ tăng thêm số replica (trong giới hạn min/max) để chia tải cho tới khi chỉ số trở về quanh mức mục tiêu."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Kubernetes HPA báo không thể tính CPU utilization. Cần kiểm tra điều kiện nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "CPU limits đang đặt thấp hơn mức sử dụng đỉnh."
+            explanation: "Sai. HPA tính phần trăm sử dụng dựa trên CPU requests chứ không dùng limits; limits thấp gây bóp CPU (throttling) chứ không khiến HPA mất khả năng tính utilization."
+          - id: "B"
+            answer: "HPA đã cấu hình cooldown cho các đợt tăng replica."
+            explanation: "Sai. Tham số cooldown/stabilization window chỉ điều tiết tốc độ co giãn replica, không cản trở phép tính CPU utilization."
+          - id: "C"
+            answer: "Metrics khả dụng và requests CPU được khai báo trên container."
+            explanation: "Đúng. Để tính phần trăm CPU utilization, HPA bắt buộc phải thu thập được số liệu CPU từ metrics server và phải có giá trị CPU requests khai báo trên container để làm mẫu số tính tỷ lệ."
+          - id: "D"
+            answer: "Deployment đang có đủ số replica theo mức đặt ban đầu."
+            explanation: "Sai. Số replica hiện có không làm HPA không tính được utilization; nguyên nhân phổ biến nhất là thiếu metrics từ metrics server hoặc thiếu khai báo CPU requests."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Muốn tầng web stateless chịu được mất một availability zone, cách triển khai nào trực tiếp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy nhiều replica trong một zone và gắn cùng volume cho mọi node."
+            explanation: "Sai. Đặt toàn bộ replica trong một availability zone khiến tất cả cùng mất khả dụng nếu zone đó gặp sự cố hạ tầng diện rộng."
+          - id: "B"
+            answer: "Dùng máy ảo cấu hình lớn tại một zone duy nhất."
+            explanation: "Sai. Dùng một máy ảo duy nhất tại một zone tạo ra điểm lỗi đơn lẻ ở cả cấp máy chủ lẫn cấp availability zone."
+          - id: "C"
+            answer: "Phân bố replica sang nhiều zone và cân bằng tải giữa chúng."
+            explanation: "Đúng. Trải đều các replica qua nhiều availability zone độc lập và đặt sau load balancer có health check giúp lưu lượng tự chuyển sang các zone còn khỏe khi một zone mất kết nối."
+          - id: "D"
+            answer: "Tăng tần suất snapshot cho replica trong một zone."
+            explanation: "Sai. Snapshot chỉ giúp phục hồi dữ liệu sau sự cố chứ không duy trì việc phục vụ liên tục ngay khi một zone bị ngắt."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Khi đánh giá thiết kế compute, bằng chứng nào mạnh nhất cho khả năng chịu lỗi mất một availability zone?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sơ đồ có hai máy ảo đặt trong cùng một zone."
+            explanation: "Sai. Hai máy ảo đặt cùng một zone vẫn chung miền lỗi vật lý ở cấp zone, không chứng minh được khả năng chịu lỗi khi cả zone gặp sự cố."
+          - id: "B"
+            answer: "Kết quả diễn tập mất một zone và đo thời gian phục hồi."
+            explanation: "Đúng. Kết quả diễn tập thực tế mô phỏng mất một availability zone kèm số liệu đo thời gian chuyển đổi và tỷ lệ lỗi là bằng chứng xác thực nhất cho năng lực chịu lỗi của hệ thống."
+          - id: "C"
+            answer: "Bảng cấu hình máy ảo với RAM và CPU còn dư trong từng zone."
+            explanation: "Sai. Bảng thông số tài nguyên chỉ phản ánh dung lượng dự phòng trên lý thuyết chứ chưa kiểm chứng cơ chế health check, cân bằng tải và failover thực tế."
+          - id: "D"
+            answer: "Nhật ký deploy thành công nhiều lần trên một máy."
+            explanation: "Sai. Nhật ký deploy thành công trên một máy chỉ chứng minh quy trình phát hành chạy ổn, không liên quan tới khả năng chịu mất một availability zone."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Trong kế hoạch khôi phục thảm họa, RPO mô tả điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thời gian tối đa hệ thống được phép ngừng phục vụ."
+            explanation: "Sai. Thời gian tối đa hệ thống được phép ngừng phục vụ trước khi khôi phục là RTO (Recovery Time Objective), không phải RPO."
+          - id: "B"
+            answer: "Thời gian trung bình để phát hiện một lỗi nghiêm trọng."
+            explanation: "Sai. Thời gian trung bình để phát hiện sự cố là MTTD (Mean Time to Detect), không phải RPO."
+          - id: "C"
+            answer: "Khoảng thời gian dữ liệu được phép mất khi xảy ra sự cố."
+            explanation: "Đúng. RPO (Recovery Point Objective) định nghĩa khoảng thời gian dữ liệu tối đa có thể chấp nhận mất tính ngược từ thời điểm xảy ra sự cố, quyết định tần suất backup hoặc đồng bộ dữ liệu."
+          - id: "D"
+            answer: "Khoảng thời gian tối đa được giữ lại các bản sao lưu."
+            explanation: "Sai. Khoảng thời gian lưu giữ bản sao lưu là chính sách retention, không phải định nghĩa của RPO."
+        correctAnswerId: "C"
+      - index: 7
+        question: "RTO 30 phút của dịch vụ có ý nghĩa gì khi xảy ra sự cố?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thời gian khôi phục dịch vụ mục tiêu tối đa là 30 phút."
+            explanation: "Đúng. RTO (Recovery Time Objective) 30 phút nghĩa là mục tiêu tổng thời gian từ khi sự cố xảy ra cho tới khi khôi phục dịch vụ hoạt động lại không vượt quá 30 phút."
+          - id: "B"
+            answer: "Dữ liệu mất tối đa được phép là đúng 30 phút."
+            explanation: "Sai. Ngưỡng mất mát dữ liệu tối đa cho phép là RPO, không phải RTO."
+          - id: "C"
+            answer: "Khoảng cách giữa hai lần snapshot phải là 30 phút cho mọi dữ liệu."
+            explanation: "Sai. Chu kỳ chụp snapshot liên quan tới việc đáp ứng RPO chứ không phải định nghĩa của RTO."
+          - id: "D"
+            answer: "Tổng thời gian giữ backup bắt buộc là 30 phút."
+            explanation: "Sai. Thời gian giữ bản backup (retention) thường tính theo ngày, tuần hoặc tháng, không phải 30 phút hay ý nghĩa của RTO."
+        correctAnswerId: "A"
+      - index: 8
+        question: "SLO availability là 99,9% theo tháng. Error budget biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thời gian khôi phục tối đa dành cho mỗi sự cố của dịch vụ."
+            explanation: "Sai. Thời gian khôi phục tối đa cho mỗi sự cố là RTO, không phải error budget."
+          - id: "B"
+            answer: "Mức dữ liệu tối đa có thể mất sau một đợt phục hồi."
+            explanation: "Sai. Mức dữ liệu tối đa có thể mất thuộc khái niệm RPO trong khôi phục thảm họa."
+          - id: "C"
+            answer: "Khoảng thời gian trung bình giữa hai lần hệ thống gặp lỗi."
+            explanation: "Sai. Khoảng thời gian trung bình giữa hai lần hỏng hóc là MTBF, không phải error budget của SLO."
+          - id: "D"
+            answer: "Mức không đạt SLO còn cho phép trong kỳ đo."
+            explanation: "Đúng. Error budget là phần chênh lệch cho phép của SLO (ví dụ 0,1% còn lại với SLO 99,9% theo tháng), biểu thị lượng downtime hoặc tỷ lệ lỗi tối đa được phép trước khi phải siết thay đổi để bảo vệ độ ổn định."
+        correctAnswerId: "D"
+      - index: 9
+        question: "Database bị ghi nhầm lúc 14:05. Điều kiện nào giúp khôi phục dữ liệu gần thời điểm 14:04?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu một bản snapshot định kỳ vào đầu mỗi tháng."
+            explanation: "Sai. Snapshot đầu tháng chỉ khôi phục về mốc đầu tháng, làm mất toàn bộ giao dịch phát sinh từ đó đến 14:04."
+          - id: "B"
+            answer: "Có backup nền và nhật ký thay đổi liên tục để replay."
+            explanation: "Đúng. Khôi phục theo thời điểm (PITR) đòi hỏi một bản backup nền trước thời điểm sự cố kết hợp nhật ký thay đổi liên tục (như WAL/binlog) để phát lại các thay đổi tới sát mốc 14:04 trước khi bị ghi nhầm."
+          - id: "C"
+            answer: "Thêm nhiều replica đọc mà không lưu nhật ký giao dịch."
+            explanation: "Sai. Replica đọc sao chép thay đổi gần thời gian thực nên lỗi ghi nhầm lúc 14:05 cũng nhanh chóng đồng bộ sang replica nếu không lưu nhật ký giao dịch để khôi phục theo mốc thời gian."
+          - id: "D"
+            answer: "Tạo snapshot máy ảo tại thời điểm phát hành ứng dụng."
+            explanation: "Sai. Snapshot chụp lúc phát hành đã quá cũ và không có chuỗi nhật ký giao dịch liên tục để đưa dữ liệu về đúng thời điểm 14:04."
+        correctAnswerId: "B"
+      - index: 10
+        question: "Workload có tải nền ổn định suốt năm. Cách nào thường giúp giảm chi phí compute?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đăng ký gói cam kết dài hạn cho mức dung lượng duy trì."
+            explanation: "Đúng. Với phần tải nền ổn định chạy liên tục cả năm, đăng ký gói cam kết sử dụng dài hạn (Reserved Instances hoặc Savings Plans) giúp giảm đáng kể đơn giá compute so với giá on-demand."
+          - id: "B"
+            answer: "Chuyển workload sang dòng máy có bộ tăng tốc chuyên dụng."
+            explanation: "Sai. Chuyển workload thông thường sang máy gắn bộ tăng tốc chuyên dụng làm chi phí giờ chạy cao hơn nhiều nếu ứng dụng không khai thác phần cứng đó."
+          - id: "C"
+            answer: "Giữ máy chạy theo giá on-demand ở cấu hình dư thừa."
+            explanation: "Sai. Chạy giá on-demand kết hợp cấp phát dư thừa vừa chịu đơn giá cao nhất vừa lãng phí tài nguyên nhàn rỗi."
+          - id: "D"
+            answer: "Chạy cơ sở dữ liệu chính trên các instance có thể thu hồi."
+            explanation: "Sai. Instance có thể bị thu hồi (spot/preemptible) có thể bị ngắt bất ngờ, không phù hợp để chạy cơ sở dữ liệu chính đòi hỏi độ ổn định cao."
+        correctAnswerId: "A"
+      - index: 11
+        question: "Khi so sánh chi phí VM giữa hai cloud, cách nào cho kết quả công bằng hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "So sánh giá niêm yết của hai instance cùng tên gọi."
+            explanation: "Sai. Hai instance có tên gọi tương tự giữa các nhà cung cấp có thể khác biệt lớn về thế hệ CPU, RAM, băng thông và hiệu năng thực tế."
+          - id: "B"
+            answer: "Chuẩn hóa hiệu năng, vùng triển khai và chi phí mạng đi kèm."
+            explanation: "Đúng. So sánh công bằng cần quy đổi theo hiệu năng thực tế trên workload, đặt tại vùng triển khai tương đương và tính đủ các khoản phí đi kèm như băng thông mạng ra (egress), lưu trữ và IP."
+          - id: "C"
+            answer: "So sánh số vCPU mà bỏ qua thế hệ CPU sử dụng."
+            explanation: "Sai. Cùng số lượng vCPU nhưng khác thế hệ vi xử lý hoặc loại lõi chia sẻ hay chuyên dụng sẽ cho hiệu năng và chi phí rất khác nhau."
+          - id: "D"
+            answer: "So sánh phí giờ chạy mà bỏ qua lưu lượng mạng."
+            explanation: "Sai. Bỏ qua chi phí truyền dữ liệu mạng ra ngoài (egress) hoặc liên vùng có thể làm sai lệch đáng kể tổng chi phí vận hành thực tế."
+        correctAnswerId: "B"
+      - index: 12
+        question: "Công việc nào phù hợp nhất với VM interruptible có thể bị thu hồi bất ngờ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Batch job có checkpoint và có thể chạy lại an toàn."
+            explanation: "Đúng. VM interruptible (spot/preemptible) có giá thấp nhưng có thể bị thu hồi đột ngột; batch job lưu checkpoint định kỳ và chạy lại an toàn tận dụng tối đa lợi thế chi phí mà không mất kết quả."
+          - id: "B"
+            answer: "Database chính chỉ có một node ghi duy nhất trong vùng triển khai."
+            explanation: "Sai. Database chính đơn lẻ sẽ mất khả dụng toàn hệ thống và đối mặt rủi ro gián đoạn giao dịch nếu VM bị thu hồi bất ngờ."
+          - id: "C"
+            answer: "Phiên giao dịch trực tuyến không có chuyển đổi dự phòng."
+            explanation: "Sai. Phiên giao dịch trực tuyến không có failover sẽ bị ngắt đột ngột và làm lỗi yêu cầu người dùng khi instance bị thu hồi."
+          - id: "D"
+            answer: "Tác vụ điều khiển thời gian thực với deadline cứng."
+            explanation: "Sai. Tác vụ thời gian thực có deadline cứng đòi hỏi tài nguyên được bảo đảm liên tục, không chấp nhận bị thu hồi giữa chừng."
+        correctAnswerId: "A"
+      - index: 13
+        question: "Để tiết kiệm chi phí batch bằng VM spot, ứng dụng cần đặc tính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Worker tự checkpoint, nhận tín hiệu thu hồi và chạy lại được."
+            explanation: "Đúng. Để chạy tin cậy trên VM spot, worker cần lưu checkpoint định kỳ, xử lý tín hiệu cảnh báo thu hồi để dừng êm và hỗ trợ chạy lại phần việc còn lại trên máy mới."
+          - id: "B"
+            answer: "Mọi tác vụ chỉ được phép chạy trên một máy duy nhất."
+            explanation: "Sai. Ràng buộc mọi tác vụ chạy trên một máy duy nhất không tận dụng được nguồn VM spot đa dạng và làm toàn bộ batch dừng hẳn khi máy bị thu hồi."
+          - id: "C"
+            answer: "Toàn bộ dữ liệu tạm phải lưu ở RAM không đồng bộ."
+            explanation: "Sai. Dữ liệu tạm nằm trong RAM không đồng bộ ra ngoài sẽ mất sạch khi VM spot bị thu hồi đột ngột."
+          - id: "D"
+            answer: "Job phải giữ kết nối khách hàng liên tục trong nhiều giờ."
+            explanation: "Sai. Giữ kết nối dài hạn trực tiếp tới khách hàng sẽ bị đứt gãy ngay khi nhà cung cấp thu hồi VM spot."
+        correctAnswerId: "A"

@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Trạng thái mong muốn, Idempotency, Hội tụ và Inventory"
+    questions:
+      - index: 0
+        question: "Khi cổng dịch vụ bị sửa thủ công khác với khai báo, mục tiêu của quản lý trạng thái mong muốn là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ lưu lịch sử thay đổi để kiểm tra vào cuối tháng."
+            explanation: "Sai vì chỉ ghi nhận lịch sử để hậu kiểm cuối tháng không khắc phục được sai lệch cấu hình đang tồn tại trên hệ thống."
+          - id: "B"
+            answer: "Khôi phục toàn bộ máy từ bản sao lưu gần nhất."
+            explanation: "Sai vì khôi phục toàn bộ máy từ bản sao lưu là cách làm nặng nề, gây gián đoạn và làm mất cả các dữ liệu hợp lệ khác."
+          - id: "C"
+            answer: "Phát hiện sai lệch rồi đưa cổng về giá trị khai báo."
+            explanation: "Đúng vì mô hình trạng thái mong muốn (desired state) liên tục đối chiếu trạng thái thực tế với khai báo và tự điều chỉnh để đưa cấu hình về đúng chuẩn."
+          - id: "D"
+            answer: "Tạo ticket nhưng giữ nguyên cấu hình máy đang chạy."
+            explanation: "Sai vì chỉ tạo ticket mà giữ nguyên cấu hình sai khiến hệ thống tiếp tục vận hành lệch chuẩn và dễ phát sinh sự cố."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Chính sách đặt quyền file được chạy hai lần mà không có thay đổi bên ngoài. Điều gì thể hiện idempotency?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi lần chạy đều ghi lại file và cập nhật mốc thời gian sửa đổi."
+            explanation: "Sai vì ghi đè lại file và đổi mtime ở mỗi lần chạy dù quyền đã đúng là thao tác dư thừa, có thể kích hoạt tác vụ phụ thuộc không cần thiết."
+          - id: "B"
+            answer: "Lần thứ hai đổi quyền file theo thời điểm thực thi."
+            explanation: "Sai vì thay đổi quyền file theo thời điểm thực thi tạo ra kết quả không ổn định qua các lần chạy, trái ngược với tính lũy đẳng."
+          - id: "C"
+            answer: "Lần thứ hai bắt buộc khởi động lại dịch vụ liên quan."
+            explanation: "Sai vì khởi động lại dịch vụ ở lần chạy thứ hai khi không có thay đổi cấu hình gây gián đoạn dịch vụ vô ích."
+          - id: "D"
+            answer: "Lần thứ hai không tạo thay đổi khi trạng thái đã đạt."
+            explanation: "Đúng vì tính lũy đẳng (idempotency) đảm bảo chạy lặp lại cùng một chính sách khi trạng thái thực tế đã khớp khai báo sẽ không tạo thêm thay đổi."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Nhiều máy chủ ban đầu lệch cấu hình. Dấu hiệu nào cho thấy quá trình hội tụ hoạt động?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số host trong inventory tăng lên theo từng đợt chạy."
+            explanation: "Sai vì số lượng host trong inventory phản ánh quy mô hạ tầng được quản lý, không đo lường mức độ khớp cấu hình của từng máy."
+          - id: "B"
+            answer: "Số tác vụ được thực thi luôn giữ nguyên qua mọi lần chạy."
+            explanation: "Sai vì nếu hội tụ hoạt động, các máy đạt chuẩn rồi sẽ không cần áp thay đổi ở lần sau, nên số tác vụ thực sự tạo thay đổi phải giảm chứ không giữ nguyên."
+          - id: "C"
+            answer: "Sai lệch so với trạng thái mong muốn giảm dần về không."
+            explanation: "Đúng vì hội tụ (convergence) là quá trình đưa các máy đang lệch chuẩn tiến dần về trạng thái mong muốn cho đến khi không còn sai lệch."
+          - id: "D"
+            answer: "Thời gian chạy giảm dù cấu hình máy vẫn sai lệch."
+            explanation: "Sai vì giảm thời gian chạy nhưng cấu hình vẫn sai lệch cho thấy việc kiểm tra hoặc thực thi chưa đưa hệ thống về đúng trạng thái khai báo."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Nhóm có web và database ở cả staging lẫn production. Cách tổ chức inventory nào dễ kiểm soát nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phân nhóm host theo vai trò và môi trường triển khai."
+            explanation: "Đúng vì phân nhóm theo vai trò (web, database) kết hợp môi trường (staging, production) giúp nhắm đúng phạm vi áp dụng và tách biệt cấu hình rõ ràng."
+          - id: "B"
+            answer: "Đặt toàn bộ host trong một nhóm có cấu hình chung."
+            explanation: "Sai vì gộp mọi host vào một nhóm chung dễ làm cấu hình production và staging lẫn lộn, hoặc áp nhầm tác vụ database lên máy web."
+          - id: "C"
+            answer: "Dựa duy nhất vào thứ tự địa chỉ IP khi chạy tác vụ."
+            explanation: "Sai vì thứ tự địa chỉ IP dễ thay đổi khi mở rộng hoặc thay thế máy chủ, không phản ánh vai trò hay môi trường của dịch vụ."
+          - id: "D"
+            answer: "Chỉ ghi tên host rồi suy luận môi trường từ hostname."
+            explanation: "Sai vì suy luận môi trường từ chuỗi hostname rất mong manh khi quy ước đặt tên thay đổi hoặc có host ngoại lệ."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Tổ chức Biến, Template và Quản lý Bí mật"
+    questions:
+      - index: 0
+        question: "Timeout có giá trị mặc định và giá trị riêng từng môi trường. Cách quản lý biến nào tránh ghi đè khó đoán?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho biến cùng tên tự lấy giá trị từ host bất kỳ trong inventory."
+            explanation: "Sai vì lấy giá trị từ một host bất kỳ trong inventory tạo ra hành vi không xác định và phụ thuộc vào thứ tự duyệt host."
+          - id: "B"
+            answer: "Quy định thứ tự ưu tiên và kiểm tra giá trị hiệu lực."
+            explanation: "Đúng vì quy định rõ thứ tự ưu tiên biến (ví dụ mặc định < nhóm/môi trường < host) và kiểm tra giá trị hiệu lực giúp biết chắc giá trị nào được áp dụng."
+          - id: "C"
+            answer: "Đưa mọi giá trị vào một template không có biến."
+            explanation: "Sai vì loại bỏ biến và gộp mọi giá trị vào template cứng sẽ làm mất khả năng tái sử dụng và phải bảo trì nhiều bản sao."
+          - id: "D"
+            answer: "Chỉ giữ giá trị mặc định rồi sửa tay trên từng máy."
+            explanation: "Sai vì sửa tay trực tiếp trên từng máy gây lệch cấu hình ngoài kiểm soát và bị ghi đè lại trong lần chạy tự động tiếp theo."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Nhiều máy dùng chung cấu hình web server nhưng khác domain và cổng. Nên tạo file cấu hình thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sao chép file từ một host rồi sửa tay ở host kế tiếp."
+            explanation: "Sai vì sao chép và sửa tay trên từng host dễ gây sai sót, trùng lặp cấu hình và nhanh chóng mất đồng bộ khi cần cập nhật chung."
+          - id: "B"
+            answer: "Render cùng template bằng biến theo host và kiểm tra."
+            explanation: "Đúng vì dùng một template chung kết hợp biến theo từng host rồi kiểm tra kết quả render giúp tái sử dụng cấu trúc chuẩn mà vẫn tùy biến đúng domain và cổng."
+          - id: "C"
+            answer: "Ghi cố định domain và cổng vào một file chung."
+            explanation: "Sai vì ghi cứng domain và cổng vào một file chung không đáp ứng được yêu cầu khác biệt giữa các máy chủ."
+          - id: "D"
+            answer: "Lưu file cấu hình xuất từ production và phân phối nguyên vẹn."
+            explanation: "Sai vì dùng nguyên file xuất từ production sẽ áp đặt thông số của production lên các máy khác, gây xung đột domain hoặc cổng."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Tác vụ cấu hình cần mật khẩu database để chạy. Cách quản lý bí mật nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt mật khẩu trong inventory được commit vào Git."
+            explanation: "Sai vì lưu mật khẩu dạng rõ trong inventory và commit lên Git làm lộ bí mật cho bất kỳ ai có quyền đọc mã nguồn hoặc lịch sử Git."
+          - id: "B"
+            answer: "Ghi mật khẩu vào log để dễ đối soát từng lần chạy."
+            explanation: "Sai vì ghi mật khẩu vào log sẽ làm bí mật phát tán ra hệ thống thu thập log, nơi nhiều người và dịch vụ có thể đọc được."
+          - id: "C"
+            answer: "Đưa mật khẩu vào tên file template rồi xóa sau đó."
+            explanation: "Sai vì đưa mật khẩu vào tên file template làm bí mật lộ trong đường dẫn, lịch sử lệnh và log thực thi trước khi kịp xóa."
+          - id: "D"
+            answer: "Lấy từ kho bí mật, giới hạn quyền và tránh lộ log."
+            explanation: "Đúng vì lấy bí mật từ kho quản lý chuyên dụng, phân quyền truy cập tối thiểu và ẩn giá trị nhạy cảm khỏi log giúp bảo vệ thông tin xác thực."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Kiểm thử thay đổi, Phát hiện Drift và Áp dụng An toàn"
+    questions:
+      - index: 0
+        question: "Trước khi áp thay đổi firewall trên nhiều host, thao tác nào giúp đánh giá tác động mà chưa sửa máy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy chế độ kiểm tra và xem diff cấu hình dự kiến."
+            explanation: "Đúng vì chạy ở chế độ kiểm thử (check/dry-run) kèm diff cho phép xem trước chính xác các rule sẽ thêm, sửa hoặc xóa trước khi tác động thật lên hệ thống."
+          - id: "B"
+            answer: "Áp cấu hình production rồi mới xem thay đổi thực tế."
+            explanation: "Sai vì áp trực tiếp lên production rồi mới xem kết quả có thể khóa nhầm kết nối quản trị hoặc làm gián đoạn lưu lượng đang chạy."
+          - id: "C"
+            answer: "Chỉ xem thời gian chạy của lần triển khai trước."
+            explanation: "Sai vì thời gian chạy của lần triển khai trước không cho biết nội dung rule firewall sắp thay đổi hay mức độ rủi ro của đợt này."
+          - id: "D"
+            answer: "Xóa rule cũ trên một máy để kiểm tra cảnh báo."
+            explanation: "Sai vì xóa rule cũ trực tiếp trên một máy là thao tác phá hủy trạng thái thật và có thể gây mất an toàn hoặc gián đoạn dịch vụ."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Một quản trị viên sửa cấu hình trực tiếp trên host ngoài quy trình. Cách phát hiện drift nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "So sánh cấu hình hiện tại với trạng thái đã khai báo."
+            explanation: "Đúng vì phát hiện drift đòi hỏi đối chiếu trạng thái cấu hình đang chạy trên host với trạng thái mong muốn đã được khai báo trong mã nguồn."
+          - id: "B"
+            answer: "Chỉ kiểm tra host còn kết nối SSH được hay không."
+            explanation: "Sai vì khả năng kết nối SSH chỉ phản ánh tính sẵn sàng truy cập mạng, không cho biết nội dung file cấu hình hay dịch vụ có bị sửa tay hay không."
+          - id: "C"
+            answer: "Dựa vào số lần pipeline đã chạy trong ngày hôm đó."
+            explanation: "Sai vì số lần chạy pipeline trong ngày không thể phát hiện các thay đổi thủ công diễn ra trực tiếp trên máy ngoài pipeline."
+          - id: "D"
+            answer: "Xem dung lượng log mà không đối chiếu giá trị cấu hình."
+            explanation: "Sai vì dung lượng log không phản ánh giá trị cấu hình hiện tại đang hiệu lực trên hệ thống so với bản khai báo."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Thay đổi template dịch vụ cần reload, nhưng không muốn reload mỗi lần chạy. Cơ chế nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn reload dịch vụ ở đầu mỗi lần áp cấu hình để đơn giản hóa."
+            explanation: "Sai vì luôn reload ở đầu mỗi lần chạy sẽ gây tải lại cấu hình không cần thiết dù template không hề thay đổi, làm giảm tính lũy đẳng."
+          - id: "B"
+            answer: "Reload theo lịch ngay cả khi file không thay đổi."
+            explanation: "Sai vì reload định kỳ theo lịch bất chấp file có đổi hay không vẫn tạo thao tác thừa và không gắn với sự kiện thay đổi cấu hình."
+          - id: "C"
+            answer: "Chỉ kích hoạt reload khi file cấu hình thực sự đổi."
+            explanation: "Đúng vì cơ chế kích hoạt theo sự kiện (handler/notify) chỉ chạy reload khi bước render hoặc ghi file thực sự phát hiện nội dung thay đổi."
+          - id: "D"
+            answer: "Chờ người vận hành reload trong mọi trường hợp."
+            explanation: "Sai vì phụ thuộc vào thao tác reload thủ công của người vận hành dễ bị quên, chậm trễ và phá vỡ quy trình tự động hóa nhất quán."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi ghi cấu hình mới cho reverse proxy, cách nào tránh kích hoạt cấu hình sai cú pháp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi file tạm, kiểm tra cú pháp rồi thay thế và reload."
+            explanation: "Đúng vì ghi ra file tạm rồi chạy lệnh kiểm tra cú pháp trước khi thay thế nguyên tử và reload giúp chặn lỗi ngay trước khi ảnh hưởng tới tiến trình đang phục vụ."
+          - id: "B"
+            answer: "Ghi thẳng file đang chạy rồi sửa nếu dịch vụ lỗi."
+            explanation: "Sai vì ghi thẳng lên file đang chạy khiến dịch vụ có thể sập hoặc từ chối tải lại nếu cấu hình mới bị lỗi cú pháp."
+          - id: "C"
+            answer: "Bỏ qua kiểm tra cú pháp khi template render thành công."
+            explanation: "Sai vì template render thành công chỉ đảm bảo hết lỗi cú pháp của engine template, không đảm bảo file đầu ra hợp lệ với cú pháp của reverse proxy."
+          - id: "D"
+            answer: "Chỉ chạy test kết nối SSH trước khi ghi cấu hình mới."
+            explanation: "Sai vì kiểm tra kết nối SSH chỉ xác nhận truy cập được vào máy chủ chứ không kiểm chứng tính hợp lệ của file cấu hình dịch vụ."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Rollout, Bảo mật khóa, Cấu hình theo Môi trường và Truy vết"
+    questions:
+      - index: 0
+        question: "Đội phải đổi cấu hình cho cụm 80 máy có yêu cầu luôn còn máy phục vụ. Cách rollout nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Áp đồng thời toàn bộ cụm để rút ngắn thời gian sửa."
+            explanation: "Sai vì áp đồng loạt lên cả 80 máy sẽ khiến toàn cụm cùng chịu rủi ro gián đoạn nếu cấu hình có lỗi hoặc quá trình tải lại cần thời gian."
+          - id: "B"
+            answer: "Chỉ áp trên máy đầu rồi coi các máy còn lại tương tự."
+            explanation: "Sai vì chỉ áp một máy rồi mặc định các máy khác cũng ổn mà không triển khai tiếp sẽ làm cụm máy lệch cấu hình lẫn nhau."
+          - id: "C"
+            answer: "Khởi động lại toàn cụm trước khi phân phối cấu hình."
+            explanation: "Sai vì khởi động lại toàn cụm cùng lúc gây mất hoàn toàn năng lực phục vụ ngay trước khi cấu hình mới được phân phối."
+          - id: "D"
+            answer: "Áp theo từng lô, kiểm sức khỏe trước khi tiếp tục."
+            explanation: "Đúng vì triển khai cuốn chiếu theo từng lô (rolling/canary) và kiểm tra sức khỏe giữa các lô đảm bảo luôn đủ máy phục vụ và dừng kịp thời khi có lỗi."
+        correctAnswerId: "D"
+      - index: 1
+        question: "File private key được công cụ cấu hình phân phối lên máy. Thiết lập nào giảm nguy cơ lộ khóa?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt quyền đọc chung để mọi tiến trình dùng dễ dàng."
+            explanation: "Sai vì cấp quyền đọc rộng cho mọi người/tiến trình trên máy cho phép các tài khoản không liên quan đọc trộm private key."
+          - id: "B"
+            answer: "Chỉ dựa vào việc đường dẫn file không được công bố."
+            explanation: "Sai vì ẩn đường dẫn file (security by obscurity) không ngăn được người dùng hoặc tiến trình cục bộ tìm và đọc nếu quyền truy cập file vẫn lỏng lẻo."
+          - id: "C"
+            answer: "Đưa bản sao private key vào thư mục log của dịch vụ."
+            explanation: "Sai vì sao chép private key vào thư mục log làm tăng bề mặt lộ lọt cho các công cụ thu thập log và người có quyền xem log."
+          - id: "D"
+            answer: "Giới hạn chủ sở hữu và quyền đọc theo nhu cầu tối thiểu."
+            explanation: "Đúng vì áp dụng nguyên tắc đặc quyền tối thiểu (đúng chủ sở hữu dịch vụ và quyền đọc hạn chế như 0400/0600) ngăn chặn truy cập trái phép vào khóa."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Staging và production có khác biệt về endpoint nhưng cùng cấu trúc dịch vụ. Cách thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhân đôi mọi tác vụ cho từng môi trường để sửa và kiểm thử riêng."
+            explanation: "Sai vì nhân đôi toàn bộ tác vụ cho từng môi trường tạo ra mã lặp lại, dễ làm staging và production trôi lệch về logic vận hành."
+          - id: "B"
+            answer: "Giữ logic/template chung, tách dữ liệu theo môi trường."
+            explanation: "Đúng vì giữ chung phần logic và template còn tách riêng dữ liệu biến theo môi trường đảm bảo cấu trúc đồng nhất và giảm sai sót khi bảo trì."
+          - id: "C"
+            answer: "Dùng endpoint production cho cả hai để giảm cấu hình."
+            explanation: "Sai vì dùng endpoint production cho staging có thể khiến dữ liệu thử nghiệm ghi nhầm vào hệ thống production."
+          - id: "D"
+            answer: "Chỉ sửa endpoint sau triển khai bằng lệnh thủ công."
+            explanation: "Sai vì sửa thủ công endpoint sau triển khai gây mất tự động hóa, dễ quên và tạo drift ngay sau khi chạy xong."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Trước khi rollout chính sách tạo user mới, kiểm thử nào kiểm chứng tính lặp lại của automation?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ kiểm tra file cấu hình có định dạng hợp lệ trước lần chạy."
+            explanation: "Sai vì kiểm tra định dạng file cấu hình (lint/syntax) chỉ bắt lỗi cú pháp tĩnh, không kiểm chứng hành vi thực tế khi chạy lặp lại trên hệ thống."
+          - id: "B"
+            answer: "Áp hai lần ở môi trường thử, xác nhận lần hai không đổi."
+            explanation: "Đúng vì chạy áp dụng hai lần liên tiếp trên môi trường thử nghiệm là bài kiểm tra idempotency tiêu chuẩn để xác nhận lần thứ hai không còn thay đổi."
+          - id: "C"
+            answer: "Chỉ chạy một lần trên production rồi xem log."
+            explanation: "Sai vì chạy thẳng một lần trên production vừa mang rủi ro cao vừa không kiểm chứng được liệu lần chạy thứ hai có tạo thay đổi ngoài ý muốn hay không."
+          - id: "D"
+            answer: "Thay đổi danh sách user thủ công sau lần chạy đầu."
+            explanation: "Sai vì chỉnh sửa danh sách user bằng tay giữa hai lần chạy làm sai lệch điều kiện thử nghiệm, không chứng minh được tính lặp lại của chính sách."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Sau sự cố do thay đổi cấu hình, dữ liệu nào giúp truy vết và phục hồi đáng tin cậy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu mốc thời gian hoàn tất tác vụ gần nhất trên từng máy."
+            explanation: "Sai vì chỉ lưu mốc thời gian hoàn tất không cho biết nội dung cấu hình nào đã được áp dụng và phiên bản trước đó ra sao."
+          - id: "B"
+            answer: "Ghi nhận hostname của các máy phát sinh cảnh báo đầu tiên."
+            explanation: "Sai vì hostname của máy phát sinh cảnh báo đầu tiên chỉ xác định nơi triệu chứng xuất hiện, không đủ để khôi phục cấu hình cũ."
+          - id: "C"
+            answer: "Lưu phiên bản khai báo, diff, lần áp và kết quả kiểm."
+            explanation: "Đúng vì lưu phiên bản khai báo, bản diff thay đổi, lịch sử lần áp và kết quả kiểm tra cho phép xác định nguyên nhân gốc và rollback chính xác."
+          - id: "D"
+            answer: "Lưu ảnh chụp màn hình dashboard tại thời điểm triển khai."
+            explanation: "Sai vì ảnh chụp màn hình dashboard chỉ mang tính tham khảo trực quan tại một thời điểm, không chứa chi tiết cấu hình để tự động phục hồi."
+        correctAnswerId: "C"

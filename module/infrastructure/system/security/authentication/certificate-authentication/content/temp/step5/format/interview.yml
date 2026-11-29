@@ -1,0 +1,463 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan xác thực bằng chứng chỉ số và mô hình tin cậy"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích xác thực bằng chứng chỉ số chứng minh danh tính của một chủ thể dựa trên cơ chế mật mã bất đối xứng như thế nào?"
+        knowledge: "Cần nắm nguyên lý kết hợp hai yếu tố trong xác thực chứng chỉ số: chứng chỉ công khai gắn định danh chủ thể với khóa công khai thông qua chữ ký số của tổ chức phát hành tin cậy (CA), và chủ thể chứng minh quyền sở hữu danh tính đó bằng cách dùng khóa riêng tương ứng để ký lên một thử thách động từ bên xác thực."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt chứng chỉ số với cặp khóa công khai và khóa riêng về vai trò và nội dung thông tin ra sao?"
+        knowledge: "Cần phân biệt rõ cặp khóa mật mã (khóa công khai để xác minh chữ ký/mã hóa và khóa riêng bí mật để ký/giải mã) với chứng chỉ số (tệp dữ liệu có cấu trúc chứa khóa công khai, thông tin danh tính chủ thể, thời hạn, mục đích sử dụng và chữ ký của CA). Tự thân một cặp khóa không chứng minh được khóa công khai đó thuộc về ai nếu thiếu sự bảo chứng của chứng chỉ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ mô tả mối liên hệ giữa danh tính, khóa công khai và chữ ký của tổ chức cấp chứng chỉ trong một certificate như thế nào?"
+        knowledge: "Cần hiểu vai trò ràng buộc mật mã (cryptographic binding) của chữ ký CA trong chứng chỉ: CA băm toàn bộ phần thân chứng chỉ (gồm định danh chủ thể, khóa công khai, thời hạn, các phần mở rộng) và ký bằng khóa riêng của mình. Bất kỳ sửa đổi nào đối với danh tính hoặc khóa công khai đều làm chữ ký không hợp lệ, còn độ tin cậy của sự gắn kết phụ thuộc vào quy trình xác minh của CA trước khi ký."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ giải thích proof of possession chứng minh bên yêu cầu xác thực đang kiểm soát khóa riêng tương ứng ra sao?"
+        knowledge: "Cần hiểu khái niệm Proof of Possession (PoP): gửi chứng chỉ hay khóa công khai thôi là chưa đủ vì chứng chỉ là dữ liệu công khai ai cũng sao chép được. Trong giao thức xác thực, bên yêu cầu phải dùng khóa riêng tương ứng ký lên dữ liệu ngẫu nhiên/thử thách (nonce hoặc toàn bộ bản tin bắt tay phiên hiện tại) để bên kiểm tra dùng khóa công khai trong chứng chỉ xác minh quyền kiểm soát thực sự."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ phân biệt xác thực bằng chứng chỉ với xác thực bằng mật khẩu, OTP hoặc bearer token theo mô hình tin cậy nào?"
+        knowledge: "Cần so sánh mô hình tin cậy bí mật chia sẻ/token với mô hình PKI: mật khẩu và OTP dựa trên bí mật chia sẻ hoặc đồng bộ trực tiếp với máy chủ xác thực, bearer token trao quyền cho bất kỳ ai cầm token (không chứng minh quyền sở hữu khóa), còn xác thực bằng chứng chỉ dựa trên ủy thác tin cậy vào CA gốc và chữ ký bất đối xứng nên không cần gửi bí mật (khóa riêng) qua mạng khi xác thực."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ xác định khi nào chứng chỉ phù hợp làm yếu tố xác thực cho người dùng, thiết bị, dịch vụ hoặc workload như thế nào?"
+        knowledge: "Cần đánh giá bài toán theo đặc thù chủ thể và hạ tầng vận hành: chứng chỉ đặc biệt phù hợp cho giao tiếp máy-tới-máy (service-to-service, workload, API nội bộ) và thiết bị quản lý tập trung (IoT, laptop doanh nghiệp có TPM/MDM) vì dễ tự động hóa và không dùng mật khẩu tĩnh; với người dùng cuối cần cân nhắc trải nghiệm triển khai trên thiết bị cá nhân, quản lý khóa phần cứng/smart card và khả năng thu hồi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ phân biệt xác thực danh tính với quyết định phân quyền sau khi danh tính đã được xác minh ra sao?"
+        knowledge: "Cần tách bạch hai bước Authentication và Authorization: xác thực chứng chỉ chỉ trả lời câu hỏi \"chứng chỉ này hợp lệ, còn hiệu lực và đại diện cho chủ thể nào\"; sau khi trích xuất danh tính tin cậy từ chứng chỉ, hệ thống mới đối chiếu chính sách phân quyền (RBAC/ABAC, danh sách tài khoản, phạm vi dịch vụ) để quyết định chủ thể đó được phép truy cập tài nguyên hay thao tác nào."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ đánh giá mức độ bảo đảm của một phiên xác thực dựa trên độ tin cậy của quy trình cấp chứng chỉ và bảo vệ khóa như thế nào?"
+        knowledge: "Cần nắm nguyên tắc rằng độ mạnh của xác thực chứng chỉ không chỉ nằm ở độ dài khóa mà phụ thuộc vào chuỗi tin cậy vận hành: mức độ chặt chẽ khi thẩm định danh tính lúc cấp phát (RA/CA vetting), môi trường lưu giữ khóa riêng (HSM/TPM không thể xuất hay tệp phần mềm), thời hạn chứng chỉ và khả năng kiểm tra thu hồi theo thời gian thực."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Cấu trúc chứng chỉ X.509, các trường mở rộng và ánh xạ danh tính"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích chứng chỉ X.509 chứa những trường và phần mở rộng quan trọng nào cho quá trình xác thực?"
+        knowledge: "Cần nắm cấu trúc chuẩn X.509 v3 gồm các trường cơ bản (Version, Serial Number, Signature Algorithm, Issuer, Validity, Subject, Subject Public Key Info) và các trường mở rộng (Extensions như Subject Alternative Name, Key Usage, Extended Key Usage, Basic Constraints, Authority/Subject Key Identifier, CRL Distribution Points, Authority Information Access) cùng cờ critical quyết định bộ xác thực bắt buộc phải hiểu phần mở rộng đó."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt Subject, Issuer, Serial Number, Validity và Subject Alternative Name trong chứng chỉ ra sao?"
+        knowledge: "Cần hiểu vai trò từng trường trong định danh và kiểm tra: Issuer chỉ danh CA đã ký phát hành; Subject mô tả chủ thể theo cấu trúc Distinguished Name (DN); Serial Number là định danh duy nhất trong phạm vi một Issuer dùng để tra cứu thu hồi; Validity (NotBefore/NotAfter) xác định khung thời gian hiệu lực; và Subject Alternative Name (SAN) chứa danh sách định danh kỹ thuật chuẩn hóa (DNS, IP, URI, email, UPN)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ xác định vì sao Subject Alternative Name thường là căn cứ quan trọng để kiểm tra danh tính máy chủ hoặc chủ thể như thế nào?"
+        knowledge: "Cần hiểu sự dịch chuyển từ trường Common Name (CN) trong Subject sang Subject Alternative Name (SAN): CN vốn mang tính mô tả tự do, dễ nhập nhằng với tên hiển thị và chỉ chứa một giá trị, trong khi SAN hỗ trợ nhiều định danh có gắn kiểu rõ ràng (DNSName, IPAddress, URI, RFC822Name). Các chuẩn kiểm tra danh tính hiện đại bắt buộc đối chiếu trực tiếp với SAN và bỏ qua CN khi SAN hiện diện hoặc không tin cậy CN."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ phân tích vai trò của Key Usage và Extended Key Usage khi giới hạn mục đích sử dụng một chứng chỉ ra sao?"
+        knowledge: "Cần hiểu nguyên tắc tách biệt mục đích khóa thông qua hai phần mở rộng: Key Usage (KU) giới hạn thao tác mật mã cấp thấp của khóa (như Digital Signature, Key Encipherment, Key CertSign, CRL Sign), còn Extended Key Usage (EKU) giới hạn ngữ cảnh ứng dụng cấp cao (như Server Authentication, Client Authentication, Code Signing, Email Protection). Thiếu kiểm tra KU/EKU có thể khiến chứng chỉ ký mã hoặc chứng chỉ client bị lạm dụng đóng vai trò máy chủ hay ngược lại."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ giải thích Basic Constraints và cách thuộc tính CA xác định chứng chỉ có được phép ký chứng chỉ khác hay không như thế nào?"
+        knowledge: "Cần hiểu phần mở rộng Basic Constraints (thường đánh dấu critical) với hai thuộc tính cốt lõi: cờ cA (true/false) xác định chủ thể có phải là CA được phép ký phát hành chứng chỉ con hay chỉ là chứng chỉ đầu cuối (end-entity), và pathLenConstraint giới hạn số tầng CA trung gian tối đa bên dưới. Nếu bỏ qua Basic Constraints, một chứng chỉ end-entity bình thường có thể bị lợi dụng để ký giả mạo chứng chỉ con."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ đánh giá ảnh hưởng của Name Constraints và Certificate Policies đến phạm vi tin cậy trong PKI ra sao?"
+        knowledge: "Cần nắm cách kiểm soát rủi ro ủy quyền cho CA trung gian hoặc đối tác liên kết: Name Constraints giới hạn các không gian tên (DNS domain, IP range, email domain) mà một CA được phép phát hành chứng chỉ (permittedSubtrees/excludedSubtrees), còn Certificate Policies (qua OID) gắn mức đảm bảo và quy chế cấp phát vào chứng chỉ để bên xác thực lọc theo chính sách chấp nhận."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ phân biệt chứng chỉ dành cho server authentication, client authentication, code signing và document signing như thế nào?"
+        knowledge: "Cần phân biệt theo tổ hợp phần mở rộng EKU, Key Usage, loại định danh trong SAN/Subject và yêu cầu bảo vệ khóa: Server Auth dùng EKU id-kp-serverAuth với DNS/IP trong SAN; Client Auth dùng id-kp-clientAuth với định danh người dùng/thiết bị/service; Code Signing dùng id-kp-codeSigning cho toàn vẹn mã thực thi (thường kèm timestamping); Document Signing dùng EKU ký tài liệu và yêu cầu xác minh danh tính pháp lý cùng khóa bảo vệ chặt."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ xác định những thông tin nào trong chứng chỉ có thể dùng để ánh xạ sang danh tính nội bộ mà không gây nhầm lẫn ra sao?"
+        knowledge: "Cần nắm tiêu chí chọn khóa ánh xạ (identity mapping): trường được chọn phải bất biến, duy nhất trong phạm vi tin cậy và do CA xác minh nghiêm ngặt trước khi cấp (như định danh dịch vụ/SPIFFE ID trong SAN URI, UPN, mã thiết bị/nhân viên duy nhất, hoặc cặp Issuer + Serial/fingerprint khi gắn cứng). Tránh ánh xạ chỉ dựa vào trường dễ trùng hoặc thay đổi như Common Name hay tên hiển thị."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Hạ tầng PKI, chuỗi tin cậy, Trust Store và chính sách thuật toán"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả Public Key Infrastructure gồm những thành phần và vai trò nào trong vòng đời chứng chỉ như thế nào?"
+        knowledge: "Cần nắm kiến trúc tổng thể của PKI và sự phân tách trách nhiệm giữa các thành phần: Certificate Authority (CA) ký phát hành và thu hồi chứng chỉ; Registration Authority (RA) tiếp nhận yêu cầu và thẩm định danh tính; Validation/Status Responder (CRL/OCSP) cung cấp trạng thái thu hồi; Kho lưu trữ chứng chỉ/khóa (Repository/KMS/HSM); và các bên tham gia (Subscriber và Relying Party)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt Certificate Authority và Registration Authority trong quy trình xác minh, phê duyệt và cấp chứng chỉ ra sao?"
+        knowledge: "Cần hiểu nguyên tắc tách bạch nhiệm vụ giữa xác minh danh tính và ký mật mã: Registration Authority (RA) đóng vai trò cổng tiếp nhận CSR, xác thực quyền sở hữu tên miền/danh tính hoặc phê duyệt theo chính sách tổ chức; Certificate Authority (CA) chỉ thực hiện ký phát hành chứng chỉ dựa trên quyết định đã được RA xác thực, giúp giảm bề mặt tấn công trực tiếp vào khóa ký của CA."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ giải thích vai trò của root CA và intermediate CA trong việc tạo chuỗi tin cậy như thế nào?"
+        knowledge: "Cần hiểu mô hình phân cấp nhằm bảo vệ khóa tối thượng: Root CA tự ký, nằm cố định trong trust store và thường được giữ ngoại tuyến (offline) để giảm thiểu nguy cơ lộ khóa; Intermediate CA (Subordinate CA) được Root CA ký ủy quyền để trực tiếp cấp phát chứng chỉ hằng ngày theo từng mục đích hoặc môi trường, giúp dễ cô lập và thay thế nếu một nhánh trung gian gặp sự cố."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ đánh giá ưu nhược điểm của mô hình PKI phân cấp, bridge CA và trust federation theo môi trường triển khai ra sao?"
+        knowledge: "Cần so sánh ba mô hình liên kết tin cậy: PKI phân cấp (hierarchical) đơn giản, nhất quán từ một root chung nhưng đòi hỏi quyền quản trị tập trung; Bridge CA kết nối nhiều hệ PKI độc lập qua chứng chỉ chéo trung tâm nhưng làm phức tạp việc dựng đường dẫn, Name Constraints và thu hồi; Trust Federation (phân phối bundle trust anchor theo miền) linh hoạt cho liên thông nhiều tổ chức/cluster nhưng cần cơ chế cập nhật bundle đáng tin cậy."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ mô tả cách một bên xác thực xây dựng certificate chain từ chứng chỉ đầu cuối đến trust anchor như thế nào?"
+        knowledge: "Cần nắm quy trình Path Building và Path Validation (theo chuẩn X.509/RFC 5280): bắt đầu từ chứng chỉ lá (leaf), đối chiếu Issuer với Subject cùng Authority/Subject Key Identifier (AKI/SKI) để ghép nối qua các Intermediate CA cho tới một Trust Anchor nằm trong trust store cục bộ; sau đó xác minh từ gốc xuống lá chữ ký từng chặng, thời hạn hiệu lực, Basic Constraints, Key Usage và trạng thái thu hồi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ phân biệt certificate chain hợp lệ về chữ ký với chain được tin cậy theo trust store của hệ thống ra sao?"
+        knowledge: "Cần hiểu rằng một chuỗi chứng chỉ có thể khớp hoàn toàn về toán học chữ ký, thời hạn và định dạng X.509 nhưng vẫn không đáng tin cậy nếu chứng chỉ gốc đứng đầu chuỗi (trust anchor) không nằm trong trust store mà bên xác thực công nhận. Tính tin cậy là một quyết định chính sách dựa trên tập trust anchor cấu hình sẵn, không phải thuộc tính tự thân của chứng chỉ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ xác định điều kiện để một root certificate được chấp nhận làm trust anchor trong một miền quản trị như thế nào?"
+        knowledge: "Cần nắm các tiêu chuẩn thẩm định một Root CA trước khi đưa vào trust store: phạm vi sử dụng rõ ràng, quy chế vận hành (CP/CPS), bảo vệ khóa gốc trong HSM/offline đạt chuẩn kiểm toán, thuật toán mật mã mạnh, cơ chế công bố CRL/OCSP ổn định, và cân nhắc áp dụng giới hạn phạm vi (như Name Constraints hoặc tách trust store riêng cho từng miền ứng dụng)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ xử lý chứng chỉ intermediate bị thiếu hoặc chain không đầy đủ khi client xác thực peer bằng cách nào?"
+        knowledge: "Cần nắm nguyên nhân lỗi incomplete chain khi bên gửi chỉ truyền leaf certificate mà thiếu các intermediate CA cần thiết: chuẩn vận hành tốt là cấu hình máy chủ/peer gửi kèm đầy đủ chuỗi intermediate (trừ root) trong quá trình bắt tay. Ở phía xác thực, cần hiểu giới hạn của cơ chế bổ sung trung gian qua trường AIA (Authority Information Access - caIssuers) vì nhiều môi trường chặn truy vấn mạng ngoài hoặc không hỗ trợ tải động."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ phân tích tác động của cross-signed certificate và nhiều đường dẫn chain có thể xây dựng đến kết quả xác thực ra sao?"
+        knowledge: "Cần hiểu cách cross-signing tạo ra nhiều đường dẫn hợp lệ từ cùng một chứng chỉ lá về các root CA khác nhau (thường dùng khi chuyển tiếp từ root cũ sang root mới). Bộ dựng đường dẫn (path builder) của mỗi nền tảng có thể chọn đường dẫn ưu tiên khác nhau; nếu một đường dẫn gặp chứng chỉ trung gian hết hạn hoặc bị thu hồi trong khi đường dẫn còn lại hợp lệ, kết quả xác thực phụ thuộc vào việc bộ kiểm tra có thử đường dẫn thay thế (backtracking) hay không."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ quản lý trust store tập trung cho máy chủ, thiết bị và người dùng cuối theo chính sách nào?"
+        knowledge: "Cần vận dụng nguyên tắc quản trị cấu hình tin cậy theo nguyên lý tối thiểu: duy trì danh mục trust anchor chính thức có kiểm soát phiên bản, tự động phân phối và đồng bộ qua công cụ quản lý cấu hình hoặc MDM, chỉ cài đặt đúng CA phục vụ nghiệp vụ (loại bỏ CA không dùng hoặc đã thu hồi), và có quy trình kiểm kê, rà soát định kỳ đối với mọi thay đổi trust store."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ phân biệt trust store hệ điều hành, trust store ứng dụng và trust anchor do tổ chức tự quản lý như thế nào?"
+        knowledge: "Cần phân biệt phạm vi ảnh hưởng của ba loại kho tin cậy: trust store hệ điều hành chứa hàng trăm CA công cộng dùng chung cho toàn máy; trust store riêng của ứng dụng/runtime tách biệt khỏi hệ điều hành để kiểm soát chặt hơn; còn trust anchor do tổ chức tự quản lý (custom trust store cho mTLS/nội bộ) chỉ chứa duy nhất CA nội bộ hoặc CA đối tác cụ thể nhằm tránh việc bất kỳ CA công cộng nào cũng có thể ký chứng chỉ mạo danh vào hệ thống nội bộ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 11
+        question: "Bạn sẽ đánh giá rủi ro khi cài thêm root CA nội bộ vào trust store của nhiều thiết bị ra sao?"
+        knowledge: "Cần nhận thức rủi ro mở rộng bề mặt tin cậy khi cài Root CA nội bộ vào trust store toàn hệ thống của thiết bị người dùng: nếu khóa ký của CA nội bộ không được gắn Name Constraints chặt chẽ hoặc bị xâm phạm, kẻ tấn công có thể dùng nó ký chứng chỉ giả mạo cho bất kỳ tên miền Internet công khai nào để nghe lén (MitM). Ngoài ra còn phát sinh gánh nặng thu hồi và gỡ bỏ trên hàng loạt thiết bị khi hết hạn hoặc chuyển đổi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 12
+        question: "Bạn sẽ lựa chọn thuật toán chữ ký, kích thước khóa và loại khóa phù hợp với vòng đời chứng chỉ và yêu cầu an toàn như thế nào?"
+        knowledge: "Cần nắm nguyên lý tương ứng giữa độ bền mật mã (security strength) và thời gian tồn tại của chứng chỉ: ưu tiên thuật toán hiện đại (như ECDSA P-256/P-384, Ed25519 hoặc RSA >= 2048/3072 bit kèm hàm băm thuộc họ SHA-2) thay cho RSA nhỏ hoặc SHA-1; chứng chỉ Root/Intermediate CA có vòng đời nhiều năm cần kích thước khóa và sức mạnh cao hơn chứng chỉ leaf ngắn hạn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 13
+        question: "Bạn sẽ xác định cách loại bỏ thuật toán hoặc độ dài khóa yếu khỏi chính sách cấp và xác thực chứng chỉ ra sao?"
+        knowledge: "Cần áp dụng biện pháp kiểm soát đồng bộ ở cả hai đầu vòng đời: phía phát hành (CA policy/profile) chặn ký CSR sử dụng khóa yếu (RSA < 2048 bit, đường cong lỗi thời) hoặc thuật toán băm yếu (MD5, SHA-1); phía xác thực (Relying Party/TLS policy) cấu hình từ chối chứng chỉ có thuật toán chữ ký hoặc kích thước khóa dưới ngưỡng an toàn, kết hợp lộ trình quét và thay thế trước khi bật chế độ chặn cứng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Cấp phát, gia hạn, xoay vòng và kiểm kê vòng đời chứng chỉ"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả quy trình tạo khóa và CSR để yêu cầu cấp chứng chỉ mà không làm lộ khóa riêng như thế nào?"
+        knowledge: "Cần hiểu nguyên tắc \"khóa riêng sinh ở đâu thì ở yên tại đó\": thực thể yêu cầu tạo cặp khóa ngay trên thiết bị/hệ thống đích (hoặc trong HSM/TPM), dựng Certificate Signing Request (CSR) chứa khóa công khai và thông tin đề nghị, rồi ký CSR bằng khóa riêng đó (chứng minh PoP) trước khi gửi qua cho RA/CA. Tuyệt đối tránh để CA tạo khóa thay rồi truyền khóa riêng qua mạng nếu không có kênh bảo vệ chuyên biệt."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ xác minh danh tính người yêu cầu trước khi CA ký và phát hành chứng chỉ bằng những phương thức nào?"
+        knowledge: "Cần nắm các cơ chế xác minh danh tính (identity proofing) tương ứng từng loại chủ thể: với tên miền công cộng dùng thử thách kiểm soát tên miền (ACME HTTP-01/DNS-01); với dịch vụ/workload nội bộ dùng attestation nền tảng (chứng thực định danh từ cloud/orchestrator/TPM); với người dùng/thiết bị doanh nghiệp dùng xác thực mạnh qua hệ thống danh tính (SSO/MFA) hoặc chứng chỉ khởi tạo nhà sản xuất kết hợp quy trình MDM."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ phân biệt cấp chứng chỉ tự động với quy trình enrollment có phê duyệt thủ công theo mức độ rủi ro ra sao?"
+        knowledge: "Cần đánh giá đánh đổi giữa tốc độ vận hành và kiểm soát rủi ro: cấp phát tự động (qua ACME, EST, SCEP hoặc workload CA) phù hợp cho chứng chỉ thời hạn ngắn, số lượng lớn và dựa trên attestation tin cậy; quy trình có phê duyệt thủ công cần thiết cho chứng chỉ đặc quyền cao (Intermediate CA, code signing, tài khoản quản trị hoặc truy cập hệ thống trọng yếu) nhằm bảo đảm kiểm tra đa lớp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ thiết kế quy trình cấp chứng chỉ cho người dùng, thiết bị và dịch vụ có yêu cầu định danh khác nhau như thế nào?"
+        knowledge: "Cần phân tách hồ sơ cấp phát (certificate profile) theo từng nhóm chủ thể: chứng chỉ người dùng gắn định danh nhân sự/email và chính sách bảo vệ khóa trên smart card hoặc thiết bị cá nhân; chứng chỉ thiết bị gắn mã định danh phần cứng và tận dụng TPM; chứng chỉ dịch vụ/workload gắn định danh dịch vụ chuẩn hóa, thời hạn rất ngắn và cơ chế xoay vòng không gián đoạn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ xác định những thuộc tính nào được phép đưa vào CSR và cách ngăn người yêu cầu tự khai danh tính không được phê duyệt ra sao?"
+        knowledge: "Cần hiểu nguyên tắc không tin cậy dữ liệu tự khai trong CSR: người gửi CSR có thể chèn bất kỳ giá trị Subject, SAN, EKU hay cờ Basic Constraints (cA=true) nào vào yêu cầu. Do đó RA/CA phải áp dụng certificate template/profile cứng phía máy chủ: lọc bỏ phần mở rộng nhạy cảm từ CSR, ghi đè EKU/Basic Constraints theo mẫu đã duyệt, và chỉ chấp nhận giá trị SAN/Subject đã được xác minh thẩm quyền."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ quản lý thời hạn hiệu lực và thời điểm gia hạn để tránh chứng chỉ hết hạn khi hệ thống đang hoạt động như thế nào?"
+        knowledge: "Cần nắm quy tắc lập lịch gia hạn chủ động theo tỷ lệ vòng đời (ví dụ kích hoạt gia hạn khi chứng chỉ đã dùng 50%-70% thời hạn hiệu lực) thay vì chờ sát ngày hết hạn. Điều này tạo khoảng đệm thời gian đủ dài để phát hiện lỗi gia hạn, phân phối chứng chỉ mới và xử lý sự cố trước khi chứng chỉ cũ hết hiệu lực gây gián đoạn dịch vụ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ lựa chọn chứng chỉ thời hạn ngắn hay dài dựa trên khả năng tự động gia hạn, rủi ro khóa và yêu cầu vận hành ra sao?"
+        knowledge: "Cần cân nhắc hai thái cực: chứng chỉ thời hạn ngắn (vài giờ đến vài ngày) giảm mạnh cửa sổ rủi ro nếu lộ khóa và thậm chí giảm phụ thuộc vào CRL/OCSP, nhưng đòi hỏi hạ tầng cấp phát và tự động xoay vòng có độ sẵn sàng rất cao; chứng chỉ thời hạn dài dễ vận hành ở môi trường thủ công hoặc thiết bị ngắt mạng lâu ngày nhưng kéo dài rủi ro và tăng phụ thuộc vào cơ chế thu hồi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ thiết kế cơ chế tự động gia hạn và phân phối chứng chỉ mới đến các hệ thống phụ thuộc như thế nào?"
+        knowledge: "Cần hiểu mô hình tự động hóa vòng đời chứng chỉ khép kín (CLM/agent): agent trên node tự sinh khóa mới, thực hiện gia hạn qua giao thức chuẩn với CA, nhận chứng chỉ mới và kích hoạt nạp lại cấu hình không rớt kết nối (graceful reload) cho dịch vụ đang chạy, đồng thời đồng bộ thông tin chứng chỉ tới kho quản lý hoặc load balancer liên quan."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ xử lý việc gia hạn thất bại hoặc chứng chỉ mới chưa được triển khai đồng bộ trên toàn bộ node ra sao?"
+        knowledge: "Cần nắm chiến lược chịu lỗi khi triển khai chứng chỉ phân tán: dùng cơ chế retry có giới hạn kèm cảnh báo sớm ngay từ ngưỡng gia hạn đầu (ví dụ còn 30% thời hạn) để kịp can thiệp trước khi hết hạn; khi cập nhật nhiều node, bảo đảm quá trình chuyển đổi duy trì tính liên tục tin cậy (cùng trust chain được nhận diện và nạp lại an toàn) để không xảy ra trạng thái node mới và node cũ từ chối nhau."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ phân biệt gia hạn, cấp lại, thay khóa và thay đổi thuộc tính danh tính trong vòng đời chứng chỉ như thế nào?"
+        knowledge: "Cần phân biệt rõ các nghiệp vụ vòng đời: gia hạn (renewal) kéo dài thời hạn hiệu lực cho cùng danh tính (có thể giữ hoặc đổi khóa); thay khóa (rekey) tạo cặp khóa mới nhằm giảm thời gian phơi nhiễm mật mã của khóa cũ; cấp lại (reissue) phát hành chứng chỉ mới thay thế chứng chỉ bị mất/lỗi trong thời hạn còn lại; và thay đổi danh tính (modify) đòi hỏi thẩm định lại thông tin chủ thể và thường phải thu hồi chứng chỉ cũ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ xác định cách kiểm kê chứng chỉ đang hoạt động trên hạ tầng để tránh certificate sprawl ra sao?"
+        knowledge: "Cần hiểu rủi ro certificate sprawl (chứng chỉ phát tán không kiểm soát, không rõ chủ sở hữu hoặc CA cấp phát, dẫn tới hết hạn bất ngờ): cần kết hợp đối chiếu nhật ký cấp phát từ các CA với quét chủ động các cổng mạng/tài sản hạ tầng để lập danh mục tập trung (inventory) gắn rõ chủ sở hữu, dịch vụ sử dụng, CA phát hành và ngày hết hạn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Thu hồi chứng chỉ (CRL, OCSP) và ứng phó sự cố CA"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả quy trình thu hồi chứng chỉ khi khóa riêng bị lộ, thiết bị mất hoặc chủ thể không còn được phép truy cập như thế nào?"
+        knowledge: "Cần nắm quy trình thu hồi chuẩn: xác thực yêu cầu thu hồi từ chủ sở hữu hợp lệ hoặc bộ phận quản trị, ghi nhận mã lý do thu hồi phù hợp (như keyCompromise, cessationOfOperation, superseded), cập nhật ngay vào cơ sở dữ liệu trạng thái của CA để công bố qua CRL/OCSP, và đồng thời vô hiệu hóa danh tính/quyền truy cập liên quan ở tầng ứng dụng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt Certificate Revocation List và Online Certificate Status Protocol trong việc kiểm tra trạng thái chứng chỉ ra sao?"
+        knowledge: "Cần so sánh cơ chế hoạt động của hai phương thức: CRL là danh sách toàn bộ số serial đã bị thu hồi do CA ký định kỳ theo lô (dễ cache nhưng tệp có thể phình to và cập nhật chậm theo chu kỳ phát hành); OCSP là giao thức truy vấn trực tuyến theo từng serial nhận phản hồi thời gian thực có chữ ký của OCSP responder (nhanh và gọn hơn nhưng tạo phụ thuộc mạng vào máy chủ OCSP và làm lộ thông tin lịch sử truy cập của client nếu không dùng stapling)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ giải thích OCSP stapling giúp giảm truy vấn trạng thái trực tiếp đến CA và cải thiện quyền riêng tư như thế nào?"
+        knowledge: "Cần hiểu cơ chế OCSP stapling: thay vì mỗi client tự gửi truy vấn tới máy chủ OCSP của CA (gây độ trễ, điểm nghẽn tải và làm CA biết client đang kết nối tới máy chủ nào), chính máy chủ đích định kỳ lấy phản hồi OCSP có chữ ký kèm dấu thời gian từ CA và đính kèm (\"staple\") trực tiếp vào thông điệp bắt tay TLS để client tự kiểm chứng chữ ký CA."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ lựa chọn chính sách fail-open hay fail-closed khi không thể kiểm tra trạng thái thu hồi chứng chỉ dựa trên rủi ro nào?"
+        knowledge: "Cần hiểu bài toán đánh đổi giữa tính sẵn sàng (Availability) và tính bảo mật (Security) của revocation checking (soft-fail vs hard-fail): fail-open giúp hệ thống tiếp tục chạy khi mạng hoặc OCSP/CRL responder gặp sự cố nhưng mở khe hở cho kẻ tấn công cố tình chặn kết nối kiểm tra để dùng chứng chỉ đã thu hồi; fail-closed (kết hợp OCSP Must-Staple hoặc hạ tầng nội bộ tin cậy) bắt buộc cho hệ thống nhạy cảm cao nơi rủi ro chấp nhận chứng chỉ thu hồi nghiêm trọng hơn gián đoạn tạm thời."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ xử lý độ trễ cập nhật CRL hoặc OCSP khiến một chứng chỉ vừa bị thu hồi vẫn có thể được chấp nhận ra sao?"
+        knowledge: "Cần hiểu khoảng trễ (revocation propagation latency) giữa thời điểm thu hồi trên CA và thời điểm bên xác thực nhận biết trạng thái mới do chu kỳ ký CRL/OCSP và TTL của cache. Để thu hẹp khoảng hở này trong tình huống khẩn cấp, cần kết hợp giảm thời gian sống (validity/nextUpdate) của phản hồi trạng thái, đẩy cập nhật danh sách chặn trực tiếp ở lớp ứng dụng/gateway (deny-list tức thời) và sử dụng chứng chỉ thời hạn ngắn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ đánh giá tác động của cache trạng thái thu hồi đến khả năng phản ứng nhanh khi khóa bị xâm phạm như thế nào?"
+        knowledge: "Cần hiểu rằng nếu bộ xác thực hoặc CDN/proxy lưu cache CRL hoặc phản hồi OCSP quá lâu, chứng chỉ bị thu hồi vẫn được coi là hợp lệ cho tới khi cache hết hạn (nextUpdate). Do đó cần cân chỉnh thời gian cache đủ ngắn để đáp ứng SLA thu hồi khi có sự cố, hoặc có cơ chế xóa cache chủ động tại các điểm xác thực biên khi thu hồi khẩn cấp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ phân biệt chứng chỉ hết hạn với chứng chỉ bị thu hồi và cách mỗi trạng thái ảnh hưởng đến xác thực ra sao?"
+        knowledge: "Cần hiểu sự khác nhau về bản chất và cách kiểm tra: chứng chỉ hết hạn được xác định cục bộ ngay qua đồng hồ hệ thống so với trường NotAfter (không thể dùng sau thời điểm đó trừ trường hợp ký tài liệu/mã có timestamp hợp lệ trước khi hết hạn); chứng chỉ bị thu hồi là trường hợp bị vô hiệu hóa sớm trước NotAfter do sự cố hoặc thay đổi trạng thái, đòi hỏi phải tra cứu CRL/OCSP mới phát hiện được."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ thiết kế quy trình ứng phó khi CA hoặc intermediate CA bị xâm phạm và cần thay đổi trust chain như thế nào?"
+        knowledge: "Cần nắm các bước ứng phó sự cố ở cấp độ CA: cô lập và ngừng phát hành từ CA bị xâm phạm, thu hồi chứng chỉ Intermediate CA tại cấp cha (nếu là SubCA) hoặc loại bỏ Root CA khỏi trust store trên toàn hệ thống, thiết lập/chuyển sang CA sạch thay thế, cấp lại toàn bộ chứng chỉ đầu cuối thuộc nhánh bị ảnh hưởng và kiểm tra các chứng chỉ giả mạo có thể đã bị ký trong thời gian xâm phạm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Quản lý và bảo vệ khóa riêng (HSM, TPM, Keystore)"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn cách tạo, lưu trữ và sử dụng khóa riêng để giảm nguy cơ bị sao chép hoặc trích xuất như thế nào?"
+        knowledge: "Cần áp dụng nguyên tắc giữ khóa riêng ở vùng bảo vệ cô lập: sinh khóa trực tiếp bên trong phần cứng bảo mật hoặc môi trường cô lập, không lưu bản rõ trên đĩa hay trong mã nguồn/ảnh triển khai, tách biệt quyền đọc/sử dụng khỏi người dùng thông thường và hạn chế tối đa thao tác xuất khóa ra ngoài."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt khóa không thể xuất khỏi HSM, TPM, smart card và khóa được lưu trong software keystore về mức bảo vệ ra sao?"
+        knowledge: "Cần so sánh mô hình bảo vệ giữa phần cứng và phần mềm: HSM, TPM và smart card thực hiện thao tác ký ngay bên trong chip bảo mật chuyên dụng có cơ chế chống can thiệp vật lý và khóa không thể xuất ở dạng rõ; ngược lại, software keystore dù mã hóa bằng mật khẩu vẫn phải nạp khóa vào bộ nhớ hệ điều hành khi sử dụng nên có nguy cơ bị trích xuất nếu máy chủ bị chiếm quyền hoặc đọc RAM."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ xác định khi nào cần HSM hoặc thiết bị bảo vệ khóa phần cứng cho hoạt động ký và xác thực như thế nào?"
+        knowledge: "Cần đánh giá theo giá trị tài sản, phạm vi tin cậy và yêu cầu tuân thủ: khóa ký của Root CA và Intermediate CA (tác động toàn hệ thống PKI), khóa ký mã/phần mềm phát hành rộng rãi, khóa xác thực giao dịch tài chính hoặc hạ tầng trọng yếu cần bảo chứng chống sao chép đều bắt buộc hoặc ưu tiên dùng HSM/TPM/smart card đạt chuẩn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ quản lý quyền truy cập vào thao tác sử dụng khóa riêng theo danh tính, mục đích và nguyên tắc tối thiểu quyền ra sao?"
+        knowledge: "Cần thiết kế kiểm soát truy cập chặt chẽ quanh khóa riêng: phân tách vai trò quản trị kho khóa (quản lý vòng đời, cấu hình quyền) với tiến trình ứng dụng chỉ được phép gọi thao tác ký (sign/decrypt), gắn quyền theo từng định danh dịch vụ/tài khoản cụ thể thay vì dùng chung một khóa toàn hệ thống, và ghi nhận mọi lần sử dụng khóa."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ thiết kế quy trình backup và recovery khóa sao cho bảo đảm tính sẵn sàng mà không tạo thêm bản sao dễ bị lộ như thế nào?"
+        knowledge: "Cần nắm đánh đổi giữa dự phòng và bảo mật khóa: với khóa xác thực thông thường của dịch vụ/thiết bị có khả năng cấp mới tự động, ưu tiên không sao lưu khóa riêng mà cấp cặp khóa mới khi phục hồi; chỉ sao lưu khóa trọng yếu (như khóa CA hoặc khóa giải mã lưu trữ) dưới dạng mã hóa bọc khóa (key wrapping) trong môi trường HSM, áp dụng phân mảnh/đa chữ ký (M-of-N quorum) và kiểm soát truy cập vật lý nghiêm ngặt."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ lập kế hoạch xoay vòng khóa và chứng chỉ để hạn chế thời gian sử dụng một khóa khi có rủi ro như thế nào?"
+        knowledge: "Cần nắm nguyên lý key rotation (xoay vòng định kỳ tạo khóa mới thay vì chỉ gia hạn trên khóa cũ): lập lịch thay khóa theo chu kỳ phù hợp mức độ rủi ro của hệ thống, triển khai giai đoạn chuyển tiếp song song (hỗ trợ cả chứng chỉ/trust anchor cũ và mới trong thời gian cắt chuyển) để tránh rớt phiên kết nối và bảo đảm khả năng xoay vòng khẩn cấp bất kỳ lúc nào."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ xử lý thu hồi và thay thế khóa khi phát hiện private key đã bị sao chép hoặc sử dụng trái phép ra sao?"
+        knowledge: "Cần nắm quy trình phản ứng khi lộ khóa riêng: thu hồi ngay chứng chỉ gắn với khóa bị lộ kèm mã lý do keyCompromise, sinh cặp khóa mới hoàn toàn trên môi trường sạch (không tái sử dụng khóa cũ), cấp chứng chỉ mới, rà soát lại các điểm có thể đã bị cài cắm truy cập lâu dài và điều tra nhật ký để xác định các phiên/hành động trái phép đã xảy ra."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ phân biệt bảo vệ khóa riêng của CA với bảo vệ khóa riêng của người dùng hoặc thiết bị cuối như thế nào?"
+        knowledge: "Cần nhận thức sự chênh lệch về bán kính ảnh hưởng (blast radius): lộ khóa riêng người dùng/thiết bị chỉ mạo danh được một chủ thể đơn lẻ và xử lý bằng thu hồi chứng chỉ đó; lộ khóa riêng của CA cho phép kẻ tấn công tự ký chứng chỉ giả mạo bất kỳ chủ thể nào trong phạm vi tin cậy của CA, do đó khóa CA đòi hỏi HSM chuyên dụng, kiểm soát đa người (quorum), tách mạng hoặc giữ ngoại tuyến (với Root CA)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ xác định cách kiểm soát quyền xuất, nhập và sử dụng chứng chỉ trong kho khóa dùng chung ra sao?"
+        knowledge: "Cần hiểu rủi ro khi nhiều ứng dụng hoặc nhiều người dùng dùng chung một kho khóa (keystore): một thành phần bị xâm phạm có thể đọc hoặc dùng ké khóa của thành phần khác. Biện pháp kiểm soát gồm tách riêng kho khóa theo từng dịch vụ/danh tính, khóa cờ không cho xuất khóa riêng, bảo vệ khóa truy cập bằng mật khẩu/ACL riêng biệt theo tiến trình hệ điều hành và giám sát thao tác truy cập kho khóa."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 7
+    groupName: "TLS Client Authentication, Mutual TLS và ánh xạ danh tính"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích TLS client authentication sử dụng chứng chỉ để xác minh client trong quá trình handshake như thế nào?"
+        knowledge: "Cần nắm luồng bắt tay TLS có xác thực client: sau khi gửi thông điệp xác thực phía server, server gửi CertificateRequest kèm danh sách CA được chấp nhận; client gửi chuỗi chứng chỉ của mình trong thông điệp Certificate và gửi thông điệp CertificateVerify chứa chữ ký bằng khóa riêng của client lên bản tóm tắt (transcript hash) các thông điệp handshake trước đó để server xác minh."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ mô tả mutual TLS yêu cầu cả client và server chứng minh danh tính bằng chứng chỉ ra sao?"
+        knowledge: "Cần hiểu cơ chế xác thực hai chiều của Mutual TLS (mTLS): cả hai đầu kết nối đều xuất trình chứng chỉ hợp lệ theo chuỗi tin cậy của đối phương và ký chứng minh sở hữu khóa riêng ngay trong cùng phiên TLS handshake. Kết quả là thiết lập được kênh truyền vừa mã hóa, toàn vẹn, vừa xác thực lẫn nhau trước khi trao đổi bất kỳ dữ liệu ứng dụng nào."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ phân biệt xác thực server thông thường với mutual TLS về bên phải cung cấp và kiểm tra chứng chỉ như thế nào?"
+        knowledge: "Cần phân biệt rành mạch vai trò hai phía: trong TLS một chiều thông thường, chỉ server bắt buộc cung cấp chứng chỉ và client xác minh server (kiểm tra chain, hostname/SAN, thời hạn, revocation); trong mTLS, ngoài bước đó ra thì client cũng phải cung cấp client certificate và server thực hiện kiểm tra chain, EKU clientAuth, thời hạn, thu hồi và ánh xạ danh tính client."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xác định các bước server thực hiện để kiểm tra client certificate, chain, thời hạn và mục đích sử dụng ra sao?"
+        knowledge: "Cần nắm đầy đủ chuỗi kiểm tra bắt buộc ở phía server đối với chứng chỉ client: (1) xác minh chữ ký CertificateVerify khớp khóa công khai trong chứng chỉ lá; (2) dựng và kiểm tra chuỗi chứng chỉ về tới Trust Anchor tin cậy dành riêng cho client; (3) kiểm tra thời hạn hiệu lực NotBefore/NotAfter; (4) kiểm tra Basic Constraints, Key Usage (Digital Signature) và EKU có cho phép Client Authentication; (5) kiểm tra trạng thái thu hồi CRL/OCSP."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ giải thích chữ ký trong quá trình TLS handshake chứng minh client kiểm soát khóa riêng tương ứng như thế nào?"
+        knowledge: "Cần hiểu cơ chế cryptographic binding trong thông điệp CertificateVerify: chữ ký được tạo bằng khóa riêng của client trên toàn bộ lịch sử bắt tay (bao gồm các giá trị ngẫu nhiên ClientRandom/ServerRandom và tham số phiên hiện tại). Nhờ vậy chứng chỉ không thể bị kẻ nghe lén phát lại (replay) ở một kết nối khác vì mỗi kết nối có transcript hash duy nhất."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ xử lý trường hợp client có chứng chỉ hợp lệ nhưng server không ánh xạ được chứng chỉ đó sang tài khoản nội bộ ra sao?"
+        knowledge: "Cần vận dụng nguyên tắc phân tách tính hợp lệ PKI với quyền truy cập hệ thống (fail-closed): chứng chỉ được một CA tin cậy cấp chỉ chứng minh danh tính do CA công nhận, không đồng nghĩa mọi chứng chỉ từ CA đó đều có tài khoản hoặc quyền trong ứng dụng. Nếu không tìm thấy bản ghi tài khoản/dịch vụ khớp trong danh bạ nội bộ hoặc tài khoản đang bị khóa, server phải từ chối truy cập rõ ràng (401/403) và ghi nhận sự kiện audit."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ lựa chọn thuộc tính Subject, SAN hoặc định danh mở rộng làm khóa ánh xạ danh tính theo tiêu chí nào?"
+        knowledge: "Cần đánh giá theo tiêu chí tính duy nhất toàn cục trong miền tin cậy, tính bất biến theo thời gian, tính chuẩn hóa khi phân tích cú pháp và mức độ CA kiểm soát khi cấp phát: ưu tiên SAN có cấu trúc rõ ràng (như URI/SPIFFE ID, UPN hoặc định danh duy nhất) hoặc cặp Issuer + Serial/fingerprint với kịch bản gắn cố định, đồng thời bảo đảm cùng thuộc một nhánh CA được tin cậy."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ ngăn hai chứng chỉ khác nhau bị ánh xạ nhầm vào cùng một danh tính do tên hiển thị trùng lặp như thế nào?"
+        knowledge: "Cần nhận diện lỗ hổng nhầm lẫn danh tính (identity collision) nếu ánh xạ theo trường không duy nhất như Common Name (ví dụ hai nhân viên trùng họ tên hoặc hai CA khác nhau cùng cấp chứng chỉ có CN giống nhau). Cách ngăn ngừa là dùng định danh duy nhất kèm ngữ cảnh Issuer/CA (hoặc chính sách Name Constraints chặt chẽ) và kiểm tra ràng buộc duy nhất một-một trong kho ánh xạ danh tính."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 8
+    groupName: "Kiến trúc triển khai xác thực chứng chỉ và kiểm soát chính sách"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt xác thực chứng chỉ tại reverse proxy với xác thực trực tiếp tại dịch vụ backend ra sao?"
+        knowledge: "Cần so sánh mô hình kết thúc TLS tại biên (TLS termination ở reverse proxy/load balancer) với mô hình đầu-cuối (end-to-end mTLS tới backend): kết thúc tại proxy giúp tập trung quản lý trust store, kiểm tra thu hồi và giảm tải CPU cho backend nhưng tạo ra đoạn đường nội bộ phía sau proxy cần bảo vệ; xác thực tại backend giữ trọn chuỗi tin cậy đầu-cuối nhưng đòi hỏi đồng bộ cấu hình PKI và vòng đời trust store trên từng dịch vụ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ bảo đảm danh tính client đã được proxy xác minh không thể bị giả mạo khi chuyển tiếp tới backend như thế nào?"
+        knowledge: "Cần hiểu lỗ hổng header spoofing khi proxy chuyển tiếp thông tin chứng chỉ (như header chứa Subject/SAN/fingerprint) cho backend: kẻ tấn công có thể tự chèn các header đó ở request gửi vào hoặc gọi thẳng vào backend bỏ qua proxy. Để bảo vệ, proxy phải xóa/ghi đè mọi header danh tính đến từ phía ngoài, và kết nối giữa proxy với backend phải được xác thực chặt (như mạng cô lập kết hợp mTLS proxy-to-backend) để backend chỉ tin header xuất phát từ proxy hợp lệ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ thiết kế chính sách xác thực chứng chỉ cho API nội bộ, service-to-service và thiết bị IoT theo mức rủi ro nào?"
+        knowledge: "Cần tùy biến chính sách theo đặc thù từng môi trường: với API nội bộ/service-to-service ưu tiên mTLS tự động hóa toàn phần kèm chứng chỉ cực ngắn hạn (vài giờ-ngày) và danh tính workload chuẩn hóa; với thiết bị IoT cần tính đến tài nguyên phần cứng hạn chế, lưu khóa trong phần tử bảo mật (TPM/Secure Element), thời hạn dài hơn kèm cơ chế cấp phát/thu hồi khi thiết bị mất kết nối lâu ngày."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xác định khi nào cần kết hợp certificate authentication với MFA hoặc yếu tố xác thực bổ sung như thế nào?"
+        knowledge: "Cần đánh giá theo mức độ bảo vệ của khóa riêng và độ nhạy cảm thao tác: nếu chứng chỉ phần mềm nằm trên máy trạm thông thường (chỉ chứng minh \"thiết bị có tệp chứng chỉ\", không chắc đúng người dùng đang ngồi trước máy), với tác vụ quản trị hoặc dữ liệu nhạy cảm cần kết hợp thêm yếu tố xác thực người dùng (như PIN smart card/TPM, mật khẩu hoặc MFA/FIDO2) để đạt xác thực đa yếu tố thực sự."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ kiểm soát việc một chứng chỉ được sử dụng từ nhiều thiết bị hoặc nhiều vị trí đồng thời ra sao?"
+        knowledge: "Cần hiểu rằng nếu khóa riêng được sinh trong phần cứng không thể xuất (TPM/smart card/HSM), về vật lý chứng chỉ đó không thể chạy đồng thời trên nhiều máy; còn với chứng chỉ có thể sao chép hoặc cần kiểm soát phạm vi sử dụng, hệ thống phải gắn ràng buộc ngữ cảnh ở lớp chính sách (như đối chiếu định danh thiết bị/vùng mạng, giới hạn phiên đồng thời hoặc yêu cầu mỗi thiết bị có chứng chỉ riêng biệt)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ phát hiện dấu hiệu chứng chỉ bị sao chép khi cùng một danh tính xuất hiện từ các phiên hoặc thiết bị bất thường như thế nào?"
+        knowledge: "Cần vận dụng kỹ thuật giám sát hành vi và phát hiện bất thường (anomaly detection) dựa trên dữ liệu phiên xác thực: theo dõi serial/fingerprint chứng chỉ đi kèm IP nguồn, vị trí địa lý (impossible travel), đặc trưng thiết bị/TLS fingerprint và khung giờ truy cập. Nếu một chứng chỉ thiết bị/người dùng xuất hiện đồng thời từ hai nguồn mạng tách biệt hoặc lệch hồ sơ thiết bị quen thuộc, cần cảnh báo và kích hoạt kiểm tra/thu hồi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ xử lý thay đổi danh tính hoặc quyền của người dùng khi chứng chỉ cũ vẫn còn thời hạn hiệu lực ra sao?"
+        knowledge: "Cần hiểu sự bất đồng bộ giữa vòng đời chứng chỉ tĩnh và vòng đời quyền động: không nên nhúng trực tiếp danh sách quyền chi tiết hay vai trò biến động thường xuyên vào chứng chỉ. Chứng chỉ chỉ nên mang định danh cốt lõi bất biến, còn thông tin vai trò/trạng thái tài khoản phải tra cứu động tại thời điểm truy cập (và thu hồi chứng chỉ ngay lập tức nếu người dùng nghỉ việc hoặc đổi định danh)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ phân biệt xác thực ở tầng TLS với xác thực ở tầng ứng dụng khi cùng một kết nối mang nhiều loại danh tính như thế nào?"
+        knowledge: "Cần phân biệt danh tính kênh truyền (transport/machine identity từ mTLS, đại diện cho dịch vụ gọi hoặc thiết bị) với danh tính người dùng cuối ở tầng ứng dụng (ví dụ token phiên hoặc mã định danh người dùng trong request). Một kết nối an toàn thường dùng mTLS để xác thực tin cậy giữa các dịch vụ gọi nhau, đồng thời truyền ngữ cảnh danh tính người dùng qua cơ chế xác thực riêng ở tầng ứng dụng để áp quyền chính xác."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ thiết kế chính sách kiểm tra hostname, SAN, chain và revocation để tránh chấp nhận nhầm peer như thế nào?"
+        knowledge: "Cần áp dụng nguyên tắc phòng thủ chặt chẽ (strict verification policy): bắt buộc kích hoạt đồng thời cả xác minh chuỗi tin cậy về đúng trust store thu gọn theo ngữ cảnh, đối chiếu chính xác danh tính kỳ vọng trong SAN (không chỉ kiểm tra \"chứng chỉ hợp lệ từ CA công cộng là cho qua\"), xác minh EKU đúng chiều (serverAuth/clientAuth) và kiểm tra trạng thái thu hồi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ phân tích rủi ro khi bỏ qua lỗi certificate validation để khắc phục sự cố kết nối ra sao?"
+        knowledge: "Cần hiểu hậu quả nghiêm trọng của việc tắt kiểm tra chứng chỉ hoặc bỏ qua cảnh báo sai hostname/CA không tin cậy (thường xảy ra khi xử lý nhanh sự cố): thao tác này phá vỡ hoàn toàn bảo đảm xác thực của TLS/mTLS, cho phép bất kỳ kẻ tấn công trung gian (MitM) hoặc đối tượng cầm chứng chỉ tự ký nào giả mạo peer hợp lệ, nghe lén và sửa đổi dữ liệu mà hệ thống vẫn tưởng đang kết nối an toàn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 9
+    groupName: "Giám sát, Audit, Chẩn đoán sự cố và Kiểm thử vận hành"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định các cơ chế giám sát để phát hiện chứng chỉ sắp hết hạn, chain không hợp lệ hoặc trạng thái thu hồi không truy cập được như thế nào?"
+        knowledge: "Cần thiết lập hệ thống giám sát chủ động và đa tầng: theo dõi thời gian còn lại (time-to-expiry) của mọi chứng chỉ leaf, intermediate và root theo nhiều ngưỡng cảnh báo; kiểm thử định kỳ kết nối bắt tay thực tế để phát hiện sớm chain bị thiếu hoặc sai cấu hình; và giám sát độ sẵn sàng cùng độ trễ của hạ tầng CRL/OCSP responder."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ thiết kế audit log cho hoạt động cấp, gia hạn, sử dụng, thu hồi và thay đổi trust store với những trường nào?"
+        knowledge: "Cần bảo đảm tính truy vết đầy đủ (auditability) qua các trường chuẩn trong log: dấu thời gian đồng bộ (UTC), loại sự kiện (cấp, gia hạn, thu hồi, xác thực thành công/thất bại, sửa trust store), chủ thể yêu cầu/thực hiện, Serial Number và fingerprint của chứng chỉ, Issuer, lý do thu hồi (nếu có), địa chỉ nguồn và kết quả/mã lỗi kiểm tra."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ bảo vệ log xác thực chứng chỉ để hỗ trợ điều tra mà không ghi lộ khóa riêng hoặc dữ liệu nhạy cảm ra sao?"
+        knowledge: "Cần áp dụng nguyên tắc log chỉ ghi thông tin công khai và siêu dữ liệu định danh (Serial, Subject, Issuer, fingerprint chứng chỉ, mã lỗi) chứ tuyệt đối không ghi khóa riêng, mật khẩu mở keystore, tệp P12/PEM chứa private key hoặc toàn bộ header bí mật của người dùng. Đồng thời cần bảo vệ toàn vẹn và phân quyền đọc log (immutable/append-only) để phục vụ điều tra sự cố."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ kiểm tra tính đồng bộ thời gian giữa các hệ thống và ảnh hưởng của clock skew đến kiểm tra validity như thế nào?"
+        knowledge: "Cần hiểu rằng bước kiểm tra NotBefore và NotAfter của chứng chỉ cũng như thời hạn hiệu lực của CRL/OCSP response dựa trực tiếp vào đồng hồ hệ thống tại điểm xác thực. Nếu máy chủ hoặc thiết bị bị lệch giờ (clock skew) qua NTP lỗi, chứng chỉ vừa mới cấp có thể bị từ chối vì not-yet-valid, hoặc chứng chỉ hết hạn vẫn bị chấp nhận tạm thời; do đó cần giám sát đồng bộ thời gian chính xác trên toàn hạ tầng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ chẩn đoán lỗi xác thực do certificate expired, not-yet-valid, hostname mismatch hoặc EKU không phù hợp bằng cách nào?"
+        knowledge: "Cần biết cách đọc và đối chiếu thông tin thực tế của chứng chỉ được trình ra trong quá trình bắt tay với cấu hình của bên xác thực: kiểm tra khung Validity (NotBefore/NotAfter) so với giờ hệ thống hiện tại để bắt lỗi hết hạn/chưa có hiệu lực; đối chiếu danh sách SAN với tên miền/IP kết nối để phát hiện mismatch; và kiểm tra danh sách EKU/Key Usage xem có khớp vai trò server hay client đang yêu cầu không."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ phân biệt lỗi certificate chain, lỗi chữ ký, lỗi trust anchor và lỗi revocation khi điều tra handshake thất bại ra sao?"
+        knowledge: "Cần nắm dấu hiệu đặc trưng của từng nhóm lỗi trong chuỗi xác thực: lỗi trust anchor xảy ra khi chứng chỉ gốc hợp lệ nhưng không có trong trust store bên kiểm tra; lỗi chain (unknown/incomplete CA) xảy ra khi thiếu chứng chỉ trung gian nên không nối được tới gốc; lỗi chữ ký (bad signature/decrypt error) cho thấy chứng chỉ bị hỏng hoặc CertificateVerify sai khóa riêng; còn lỗi revocation chỉ rõ chứng chỉ đã bị thu hồi hoặc không liên hệ được CRL/OCSP ở chế độ fail-closed."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ kiểm tra tương thích giữa các bên khi thuật toán, cipher suite hoặc chính sách chứng chỉ không giao nhau như thế nào?"
+        knowledge: "Cần hiểu cơ chế thương lượng trong TLS handshake: client và server phải có điểm giao nhau về phiên bản giao thức, nhóm thuật toán chữ ký (signature_algorithms), loại khóa chứng chỉ (RSA/ECDSA) và cipher suite mà chính sách cả hai bên đều cho phép. Khi không tương thích, cần đối chiếu danh sách thuật toán hỗ trợ của hai bên (ví dụ bên gửi dùng ECDSA nhưng bên nhận chỉ bật chính sách RSA hoặc cấm thuật toán băm cũ)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ thiết kế bộ kiểm thử cho chứng chỉ hợp lệ, hết hạn, bị thu hồi, sai mục đích và chain không đầy đủ ra sao?"
+        knowledge: "Cần xây dựng ma trận kiểm thử dương tính và âm tính (positive/negative test cases) dùng bộ CA giả lập cô lập: xác nhận chấp nhận chứng chỉ đúng chuẩn và từ chối dứt khoát các trường hợp hết hạn, chưa tới hạn, sai SAN/hostname, sai EKU/Basic Constraints (như dùng leaf ký giả làm CA), bị thu hồi trên CRL/OCSP, ký bởi CA không tin cậy, hoặc thiếu intermediate khi không cho tải ngoài."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ kiểm thử quy trình thay khóa và gia hạn chứng chỉ mà không làm gián đoạn kết nối đang hoạt động như thế nào?"
+        knowledge: "Cần thiết kế bài kiểm thử chuyển tiếp (zero-downtime rotation testing) dưới tải liên tục: mô phỏng bước gia hạn và thay cặp khóa mới trong khi kết nối cũ đang tồn tại và kết nối mới liên tục được tạo, kiểm chứng quá trình nạp lại chứng chỉ không làm đứt phiên đang xử lý và các phiên mới sau đó sử dụng đúng chứng chỉ mới."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ diễn tập sự cố CA bị lộ khóa ký và xác định thứ tự thu hồi, thay trust anchor và cấp lại chứng chỉ ra sao?"
+        knowledge: "Cần xây dựng kịch bản diễn tập (tabletop/game day) kiểm chứng thứ tự thao tác an toàn để tránh tự khóa mình khỏi hệ thống: (1) chuẩn bị và phân phối trước trust anchor dự phòng/CA mới vào trust store của các hệ thống (giai đoạn trust song song); (2) chuyển dịch cấp lại chứng chỉ từ CA mới; (3) thu hồi và gỡ bỏ hoàn toàn CA bị xâm phạm khỏi trust store sau khi xác nhận không còn phụ thuộc."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ xây dựng tiêu chí nghiệm thu về xác minh danh tính, bảo vệ khóa, revocation, quản lý vòng đời, audit và khả năng phục hồi cho hệ thống certificate authentication như thế nào?"
+        knowledge: "Cần tổng hợp bộ tiêu chí nghiệm thu đo lường được bao phủ toàn bộ vòng đời xác thực chứng chỉ: (1) chính sách xác minh chặt chẽ (chain, SAN, EKU, thuật toán mạnh, ánh xạ danh tính duy nhất); (2) khóa riêng bảo vệ đúng chuẩn không lộ/không xuất trái phép; (3) cơ chế kiểm tra thu hồi và cảnh báo hết hạn hoạt động đúng SLA; (4) tự động hóa gia hạn/xoay vòng không gián đoạn; và (5) đầy đủ audit log cùng kịch bản diễn tập phục hồi khi sự cố CA."
+        answer: ""
+        readmeRelated: {anchorList: []}

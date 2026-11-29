@@ -1,0 +1,456 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Bản chất, Phạm vi Sử dụng và Threat Modeling của API Key"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích API key nhận diện client và kiểm soát quyền gọi API như thế nào, đồng thời nêu rõ những điều nó không chứng minh về danh tính người dùng?"
+        knowledge: "Nắm rõ bản chất của API key là định danh ứng dụng/project gọi API (client identification) kèm quyền hạn ở cấp dịch vụ; nó hoạt động như bearer credential gắn với ứng dụng hoặc tài khoản dịch vụ chứ không xác thực danh tính người dùng cuối cụ thể, không chứng minh phiên đăng nhập tương tác hay sự ủy quyền trực tiếp từ một user."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt API key với mật khẩu người dùng, session cookie, OAuth access token và client certificate theo mục đích xác thực ra sao?"
+        knowledge: "Phân biệt các cơ chế theo chủ thể, vòng đời và ngữ cảnh tin cậy: mật khẩu xác thực người dùng trực tiếp; session cookie duy trì trạng thái phiên trình duyệt; OAuth access token thể hiện ủy quyền có scope và thời hạn ngắn thay mặt user/client; client certificate (mTLS) xác thực mật mã hai chiều ở tầng TLS; còn API key định danh client/project tĩnh với chi phí tích hợp thấp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ xác định trường hợp nào API key phù hợp cho tích hợp máy-với-máy và trường hợp nào cần OAuth hoặc mTLS như thế nào?"
+        knowledge: "Áp dụng tiêu chí lựa chọn theo mô hình ủy quyền và mức rủi ro: API key phù hợp cho B2B server-to-server đơn giản, đo lường/billing hoặc truy cập tài nguyên chung của ứng dụng; dùng OAuth 2.0 (Authorization Code/Client Credentials) khi cần delegated access theo user, token ngắn hạn và scope động; dùng mTLS khi yêu cầu định danh thiết bị/service mạnh chống đánh cắp bearer token."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xây dựng threat model cho API key bằng cách xác định nơi tạo, lưu, truyền, sử dụng và những nơi khóa có thể bị lộ ra sao?"
+        knowledge: "Vận dụng phân tích vòng đời tài sản bí mật (secret lifecycle): lập bản đồ từ điểm sinh khóa, giao diện hiển thị, nơi lưu của client (repo, `.env`, mobile app, browser, secret vault), kênh truyền (URL, header, proxy, TLS termination), điểm xác minh/log/telemetry và đánh giá rủi ro khi khóa là bearer token dễ bị sao chép và dùng lại."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Thiết kế Định dạng, Entropy, Lưu trữ An toàn và Xác minh Key"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế định dạng API key có entropy đủ lớn, dễ nhận diện phiên bản và không để lộ thông tin bí mật trong phần định danh như thế nào?"
+        knowledge: "Nắm nguyên tắc cấu trúc key chuẩn hiện đại: kết hợp prefix nhận diện nhà cung cấp/môi trường (`ak_live_`), version/type tag, key ID công khai và phần secret có entropy cao (thường >= 128–256 bit) mã hóa Base64URL/Base62 (có thể kèm checksum phát hiện lộ trên Git), tuyệt đối không nhúng PII hay dữ liệu nhạy cảm vào phần định danh."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ lựa chọn khóa ngẫu nhiên opaque hay token có cấu trúc theo nhu cầu tra cứu, vận hành và thu hồi ra sao?"
+        knowledge: "So sánh đánh đổi giữa opaque key (ngẫu nhiên thuần túy, buộc tra cứu DB/cache nhưng thu hồi tức thời và dễ đổi metadata) và structured token (như JWT/PASETO tự chứa claims giảm tra cứu nhưng khó thu hồi ngay lập tức và tăng kích thước); hiểu rằng API key thường chọn opaque kèm prefix/keyID để dễ kiểm soát vòng đời."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ tạo API key bằng bộ sinh số ngẫu nhiên mật mã và kiểm soát chất lượng entropy như thế nào?"
+        knowledge: "Hiểu yêu cầu bắt buộc phải dùng CSPRNG của hệ điều hành/runtime (như `SecureRandom`, `crypto.randomBytes`, `secrets`) thay vì PRNG thông thường (`Math.random`, timestamp/UUID v1 dễ đoán), tạo đủ bit entropy độc lập và không tái sử dụng seed hay cắt bớt không gian khóa."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ thiết kế key identifier hoặc prefix để tra cứu bản ghi khóa mà không phải lưu toàn bộ secret dạng rõ ra sao?"
+        knowledge: "Nắm mô hình tách đôi `key_id` (lưu plaintext có index trong DB để truy vấn nhanh O(1)) và `secret` (chỉ lưu bản băm mật mã): khi client gửi `prefix_keyId_secret`, server tách `key_id` để tìm đúng bản ghi, sau đó băm phần `secret` để đối chiếu mà không cần duyệt hoặc băm lại toàn bảng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ hiển thị secret API key cho người dùng đúng một lần và xử lý trường hợp họ làm mất khóa như thế nào?"
+        knowledge: "Áp dụng mô hình write-only secret: chỉ trả về plaintext secret đúng một lần ngay tại thời điểm tạo (trước khi lưu bản hash vào DB), chỉ lưu lại vài ký tự prefix/suffix để hiển thị nhận diện trên UI; nếu người dùng làm mất, quy trình an toàn là thu hồi (revoke) khóa cũ và tạo khóa mới chứ không thể khôi phục."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ phân biệt API key công khai dùng để nhận diện ứng dụng với secret key có khả năng cấp quyền truy cập như thế nào?"
+        knowledge: "Phân tách rạch ròi vai trò publishable/public key (dùng ở frontend/mobile để định danh project, tính quota hoặc gắn cấu hình công khai, luôn đi kèm kiểm soát nguồn gốc/origin) với secret key (chứa đặc quyền gọi API nhạy cảm, chỉ được tồn tại ở backend/server tin cậy và không bao giờ phân phối cho client công khai)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ lưu API key trong cơ sở dữ liệu bằng hash hoặc HMAC có khóa thay vì lưu plaintext ra sao?"
+        knowledge: "Vận dụng nguyên tắc bảo vệ credential khi DB bị rò rỉ (read-only SQLi, lộ backup): lưu bản hash một chiều hoặc HMAC-SHA256 dùng server-side pepper của phần secret thay vì plaintext hay mã hóa đối xứng, giúp kẻ tấn công có được dữ liệu DB vẫn không thể tái sử dụng key trực tiếp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ lựa chọn thuật toán hash phù hợp cho secret API key có entropy cao và đánh giá vai trò của salt hoặc pepper như thế nào?"
+        knowledge: "Hiểu sự khác biệt với mật khẩu người dùng: secret API key có entropy >= 128 bit không thể brute-force từ điển, nên ưu tiên hàm băm nhanh như SHA-256/SHA-512 (hoặc HMAC-SHA256 với secret pepper lưu ở KMS/secret manager) để đạt độ trễ xác minh thấp ở gateway mà không cần KDF chậm như bcrypt/Argon2."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ xác minh API key bằng cách tra cứu identifier, tính hash và so sánh an toàn để hạn chế timing leak ra sao?"
+        knowledge: "Nắm quy trình xác minh chuẩn: phân tách `key_id` và `secret`, kiểm tra trạng thái/hạn dùng của bản ghi, tính hash/HMAC của secret nhận được và đối chiếu với giá trị lưu trữ bằng hàm constant-time comparison (như `MessageDigest.isEqual`, `crypto.timingSafeEqual`) để tránh side-channel timing attack."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ thiết kế schema lưu khóa gồm owner, trạng thái, scope, quota, thời hạn và metadata kiểm toán như thế nào?"
+        knowledge: "Thiết kế mô hình dữ liệu đầy đủ cho quản trị vòng đời: `key_id`, `secret_hash`, `display_hint`, `owner_id`/`tenant_id`/`service_account_id`, `environment`, `status`, danh sách `scopes`, `rate_limit_tier`/`quota_policy`, `created_at`, `expires_at`, `revoked_at`, `last_used_at` và `created_by` phục vụ truy vết."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ xác định cách phân biệt khóa đang hoạt động, chờ kích hoạt, hết hạn, bị thu hồi và bị khóa tạm thời ra sao?"
+        knowledge: "Xây dựng state machine rõ ràng cho vòng đời khóa (`pending_activation`, `active`, `suspended`, `expired`, `revoked`): kiểm tra điều kiện hợp lệ ở từng trạng thái (chỉ `active` trong khoảng `[not_before, expires_at)` mới được phép gọi API), phân biệt trạng thái tạm khóa có thể mở lại với thu hồi vĩnh viễn không thể đảo ngược."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Truyền tải An toàn, Chống Lộ Log và Lưu trữ Secret"
+    questions:
+      - index: 0
+        question: "Bạn sẽ truyền API key qua HTTP header theo chuẩn và tránh đặt secret trong URL query string như thế nào?"
+        knowledge: "Áp dụng chuẩn truyền credential qua HTTP header (`Authorization: Bearer ...` hoặc custom header chuyên biệt như `X-API-Key`) thay vì query parameter; hiểu lý do URL rất dễ bị ghi lại dạng plaintext trong access log của proxy/CDN, browser history, bookmark và `Referer` header."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ giải thích vì sao API key phải được bảo vệ bằng TLS và những rủi ro còn lại khi TLS đã được bật ra sao?"
+        knowledge: "Hiểu rằng TLS (HTTPS) mã hóa đường truyền chống nghe lén (MITM/sniffing) vì API key là bearer secret; tuy nhiên TLS không bảo vệ khóa tại các điểm đầu cuối sau khi giải mã (TLS termination tại CDN/proxy, reverse proxy access log, bộ nhớ ứng dụng, client lưu trữ kém an toàn hoặc bị lộ qua lỗi ứng dụng)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ xử lý trường hợp reverse proxy hoặc API gateway ghi lại header chứa API key vào access log như thế nào?"
+        knowledge: "Áp dụng cấu hình log redaction/masking tại tầng edge (Nginx, Envoy, API gateway, APM): loại trừ hoặc băm/che phần secret của header `Authorization`/`X-API-Key` trước khi ghi access log hoặc chuyển tiếp vào pipeline log tập trung, chỉ ghi nhận `key_id` hoặc `consumer_id` để phục vụ debug."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ ngăn API key xuất hiện trong browser history, analytics, referrer, crash report và thông báo lỗi ra sao?"
+        knowledge: "Phối hợp nhiều lớp phòng vệ chống rò rỉ gián tiếp: cấm truyền secret qua URL, thiết lập `Referrer-Policy: strict-origin-when-cross-origin` hoặc `no-referrer`, lọc sanitize header/env trong error handler và crash reporter (Sentry/APM), và không bao giờ phản hồi lại giá trị key trong HTTP error body."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ lựa chọn lưu API key ở secret manager, vault hoặc hệ thống quản lý cấu hình theo loại workload như thế nào?"
+        knowledge: "Phân biệt nơi lưu trữ tin cậy theo kiến trúc vận hành: dùng Secret Manager/Vault (AWS Secrets Manager, HashiCorp Vault, GCP Secret Manager) kèm mã hóa KMS, audit access và dynamic injection cho workload backend/serverless/container; không nhầm lẫn config store thông thường (không mã hóa/thiếu access audit) với secret store."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ đánh giá rủi ro lưu API key trong source code, file .env, container image hoặc CI build log ra sao?"
+        knowledge: "Nhận diện các vector rò rỉ phổ biến trong chuỗi phát triển: commit key vào lịch sử Git, đóng gói `.env` hoặc build-arg vào layer của container image (dễ đọc bằng `docker history`), in biến môi trường trong CI log; cần kết hợp `.gitignore`, runtime secret injection, secret scanning pre-commit/CI và thu hồi ngay nếu lỡ lộ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Cấp phát, Phân tách Môi trường, Scope và Phân quyền Tenant"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế cấp phát API key theo client, ứng dụng, môi trường và mục đích sử dụng như thế nào?"
+        knowledge: "Áp dụng nguyên tắc cô lập phạm vi cấp phát (1 app / 1 môi trường / 1 mục đích = 1 key riêng): không dùng chung một khóa cho nhiều hệ thống hoặc tác vụ khác nhau, giúp dễ đo lường lưu lượng từng tích hợp, giới hạn bán kính ảnh hưởng và thu hồi độc lập khi một tích hợp gặp sự cố."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt API key của developer cá nhân với key của service account trong quản lý quyền và trách nhiệm ra sao?"
+        knowledge: "Phân tách vòng đời danh tính: key của cá nhân gắn với tài khoản nhân viên (tự động thu hồi khi offboarding/đổi vai trò, phù hợp sandbox/dev), còn key production phải gắn với service account/application thuộc sở hữu nhóm/tổ chức để tránh gián đoạn dịch vụ hoặc thiếu trách nhiệm giải trình khi cá nhân nghỉ việc."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ giới hạn số lượng key được cấp cho một client và xây dựng quy trình phê duyệt key có quyền cao như thế nào?"
+        knowledge: "Thiết lập kiểm soát quản trị cấp phát: áp quota số lượng key active tối đa trên mỗi app/tenant (vẫn chừa slot cho rotation overlap), cảnh báo key nhàn rỗi, và yêu cầu workflow phê duyệt (approval + justification + thời hạn ngắn) đối với các scope nhạy cảm hoặc quyền ghi/quản trị."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ gắn API key với owner, tenant và môi trường để tránh dùng nhầm khóa staging cho production ra sao?"
+        knowledge: "Kết hợp kiểm soát cú pháp và xác minh ở tầng thực thi: dùng prefix môi trường rõ ràng (`test_`/`live_`), lưu trường `environment` và `tenant_id` bắt buộc trong metadata của key, và cấu hình gateway của từng môi trường từ chối thẳng mọi key không khớp môi trường đích."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ thiết kế scope API key theo resource và action thay vì cấp quyền truy cập toàn bộ API như thế nào?"
+        knowledge: "Vận dụng nguyên tắc least privilege qua permission scoping dạng `resource:action` (ví dụ `orders:read`, `invoices:write`) hoặc endpoint group: tránh cấp wildcard/full-access mặc định, tách rõ quyền đọc dữ liệu công khai, dữ liệu nhạy cảm và thao tác thay đổi trạng thái."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ phân biệt scope, role và quota trong chính sách sử dụng API key ra sao?"
+        knowledge: "Phân biệt ba chiều kiểm soát: `scope` xác định danh sách quyền/hành động tối đa mà key được phép thực hiện trên API; `role` nhóm các quyền theo vai trò tổ chức/ứng dụng; `quota` (và rate limit) kiểm soát sản lượng và tần suất tiêu thụ tài nguyên trong một khung thời gian."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ kiểm tra scope của API key tại gateway và service đích để tránh endpoint nhạy cảm chỉ dựa vào việc khóa hợp lệ như thế nào?"
+        knowledge: "Hiểu sự khác biệt giữa Authentication (key hợp lệ -> 401) và Authorization (key có đủ scope cho endpoint -> 403): áp dụng policy enforcement ở gateway cho kiểm tra thô theo route/scope, kết hợp kiểm tra scope/permission tại service đích theo mô hình fail-closed để không endpoint nào bỏ sót phân quyền."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ ngăn một API key đọc hoặc sửa tài nguyên thuộc tenant khác bằng cách kết hợp client identity và object-level authorization ra sao?"
+        knowledge: "Áp dụng phòng chống BOLA/IDOR ở tầng dữ liệu: lấy `tenant_id` đã xác thực từ bản ghi API key (không tin `tenant_id` do client truyền trong body/query) và buộc mọi truy vấn/thao tác trên đối tượng phải lọc theo `tenant_id` đó (row-level/object-level authorization)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ xác định cách áp dụng quyền chỉ đọc, quyền ghi và quyền quản trị cho các key khác nhau như thế nào?"
+        knowledge: "Phân tầng cấu hình key theo độ nhạy cảm: key chỉ đọc phục vụ đồng bộ/reporting với thời hạn dài hơn và quota đọc cao; key ghi dữ liệu giới hạn phạm vi resource và yêu cầu giám sát; key quản trị hạn chế tối đa việc cấp phát, TTL ngắn, kèm allowlist IP và xác thực bổ sung."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ xử lý một API key có nhiều scope nhưng một endpoint chỉ cho phép một tập con quyền cụ thể ra sao?"
+        knowledge: "Áp dụng cơ chế đánh giá giao quyền (intersection/least-privilege check): endpoint khai báo tập scope yêu cầu (`required_scopes`), hệ thống chỉ kiểm tra key có chứa đủ quyền cần thiết của endpoint đó hay không (từ chối nếu thiếu), đồng thời bảo đảm key không được thực thi tác vụ ngoài phạm vi tài nguyên gắn với nó."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Quota, Rate Limiting, HMAC Signing và Chống Replay"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế quota theo key, client, tenant và endpoint để kiểm soát mức tiêu thụ API như thế nào?"
+        knowledge: "Thiết kế phân cấp định mức nhiều tầng: áp dụng giới hạn ở mức `key_id` (chống một tích hợp bị lỗi lặp vô tận), tổng hợp ở mức `client`/`tenant` (bảo vệ gói cước và công bằng giữa các tenant) và đặt định mức riêng cho endpoint đắt đỏ hoặc nhạy cảm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt rate limit theo thời gian với quota tích lũy theo ngày hoặc tháng trong chính sách API key ra sao?"
+        knowledge: "Phân biệt mục tiêu kỹ thuật và nghiệp vụ: rate limit (req/giây hoặc req/phút) bảo vệ hệ thống khỏi burst traffic và DoS tức thời; còn quota tích lũy (lượt gọi/ngày hoặc tháng) phục vụ quản trị dung lượng theo gói dịch vụ (tier/billing) và ngăn khai thác dữ liệu kéo dài."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ chọn thuật toán token bucket hoặc sliding window cho rate limiting và giải thích cách xử lý request vượt ngưỡng như thế nào?"
+        knowledge: "Nắm đặc tính thuật toán: token bucket cho phép burst ngắn có kiểm soát theo tốc độ nạp đều, còn sliding window log/counter tránh hiện tượng tăng đột biến gấp đôi ở ranh giới cửa sổ cố định; request vượt ngưỡng cần bị từ chối sớm tại gateway bằng `429 Too Many Requests` trước khi chạm backend."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ triển khai rate limiting phân tán khi nhiều gateway replica cùng xác minh một API key như thế nào?"
+        knowledge: "Hiểu vấn đề đồng bộ trạng thái trên nhiều node: dùng kho lưu trữ tập trung tốc độ cao (như Redis với script Lua atomic hoặc Redis cell) để cập nhật bộ đếm dùng chung, kết hợp local caching/batching hoặc cơ chế fallback cục bộ khi store phân tán gặp độ trễ cao."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ lựa chọn phản hồi 429, Retry-After và thông tin quota còn lại để client tự điều chỉnh lưu lượng ra sao?"
+        knowledge: "Vận dụng chuẩn giao tiếp rate limit rõ ràng: trả HTTP `429 Too Many Requests` kèm header `Retry-After` (thời gian chờ cụ thể) và các header trạng thái như `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset` để client triển khai exponential backoff + jitter thay vì retry dồn dập."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ ngăn một client chia nhỏ lưu lượng qua nhiều API key để né quota tổng của tenant như thế nào?"
+        knowledge: "Áp dụng đếm định mức theo khóa tổng hợp (composite/hierarchical key): song song với bộ đếm theo `key_id`, mọi request đã xác thực đều cộng dồn vào bộ đếm ở mức `tenant_id` hoặc `organization_id`, đồng thời giới hạn số lượng key được phép tạo trên mỗi tenant."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ thiết kế giới hạn concurrency, payload size và chi phí xử lý cho key gọi endpoint nặng ra sao?"
+        knowledge: "Mở rộng kiểm soát vượt ra ngoài số lượng request (RPS): áp dụng max concurrent requests per key, giới hạn `Content-Length`/độ sâu payload, và tính trọng số chi phí (cost-based/weighted rate limiting) cho các endpoint tìm kiếm nặng, xuất file hoặc gọi AI/DB phức tạp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ lựa chọn API key hay HMAC request signing khi cần phát hiện nội dung request bị sửa đổi trên đường truyền như thế nào?"
+        knowledge: "Hiểu giới hạn của bearer API key thông thường (chỉ chứng minh người gửi giữ khóa, không bảo vệ tính toàn vẹn của method/path/body ngoài lớp TLS) so với HMAC request signing (client ký canonical request gồm method, URI, timestamp, body hash bằng secret key mà không gửi secret key qua mạng)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ phân biệt API key bearer với chữ ký HMAC có timestamp và nonce về khả năng chống giả mạo và replay ra sao?"
+        knowledge: "So sánh mô hình bảo mật: bearer key nếu bị chặn bắt hoặc lộ trong log sẽ cho phép kẻ tấn công tái sử dụng tùy ý cho mọi request; ngược lại, chữ ký HMAC gắn `timestamp` (cửa sổ hiệu lực ngắn) và `nonce` (chống dùng lại trong cửa sổ đó) ràng buộc mật mã với từng request cụ thể nên chống sửa đổi và chống replay."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ đánh giá rủi ro replay khi API key bị sao chép và thiết kế idempotency hoặc cơ chế chống replay cho thao tác nhạy cảm như thế nào?"
+        knowledge: "Phân biệt hai khía cạnh: với thao tác nhạy cảm (thanh toán, tạo giao dịch), dùng `Idempotency-Key` để tránh xử lý lặp cùng một lệnh do lỗi mạng, còn để chống replay độc hại khi bearer key có nguy cơ bị lộ, cần kết hợp request signing + timestamp/nonce, token ngắn hạn hoặc mTLS."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Xoay vòng (Rotation), Thu hồi (Revocation) và Chính sách Hiệu lực"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tổ chức xoay vòng API key định kỳ mà không làm gián đoạn client đang hoạt động ra sao?"
+        knowledge: "Áp dụng mô hình zero-downtime key rotation gồm 4 bước: cấp key mới song song với key cũ (hỗ trợ tối thiểu 2 active keys/client), thông báo và cập nhật secret tại client, theo dõi telemetry xác nhận lưu lượng chuyển hoàn toàn sang key mới, rồi mới thu hồi key cũ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ thiết kế giai đoạn overlap giữa key cũ và key mới cùng thời hạn kết thúc rõ ràng như thế nào?"
+        knowledge: "Xác định cấu hình grace period hợp lý (ví dụ vài giờ đến vài ngày tùy mức nhạy cảm và chu kỳ deploy của client): gán `expires_at` tự động cho key cũ ngay khi kích hoạt rotation, nhắc nhở owner trước hạn kết thúc và tự động chuyển key cũ sang trạng thái `expired`/`revoked` khi hết cửa sổ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ xác minh client đã chuyển sang key mới trước khi thu hồi key cũ bằng telemetry và báo cáo nào?"
+        knowledge: "Dựa vào dữ liệu sử dụng theo từng `key_id` (`last_used_at`, số lượng request theo thời gian, user-agent/IP nguồn): so sánh lưu lượng giữa `old_key_id` và `new_key_id`, chỉ thu hồi sớm khi `old_key_id` về 0 trong khoảng theo dõi an toàn hoặc phát cảnh báo nếu vẫn còn client gọi bằng key cũ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ phân biệt rotation chủ động, rotation theo sự kiện rò rỉ và thay thế key do thay đổi nhân sự như thế nào?"
+        knowledge: "Phân loại kịch bản vận hành: rotation định kỳ ưu tiên zero-downtime với overlap window dài; rotation do rò rỉ (compromised) yêu cầu thu hồi khẩn cấp ngay lập tức (không giữ overlap) dù có thể gây gián đoạn tạm thời; thay thế do đổi nhân sự kiểm tra lại phạm vi key cá nhân và chuyển quyền sở hữu sang service account."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ thu hồi API key tức thời trên nhiều gateway replica và service cache như thế nào?"
+        knowledge: "Kết hợp nguồn chân lý tập trung và cơ chế phát tán vô hiệu hóa cache (pub/sub invalidation như Redis Pub/Sub hoặc event bus, kết hợp revocation list/bloom filter hoặc TTL cache ngắn) để mọi gateway replica cập nhật trạng thái `revoked` gần như tức thời."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ xử lý độ trễ đồng bộ trạng thái thu hồi khi gateway cache kết quả xác minh API key ra sao?"
+        knowledge: "Đánh giá bài toán trade-off giữa hiệu năng cache và cửa sổ rủi ro (revocation propagation delay): đặt TTL đủ ngắn theo SLA bảo mật, lắng nghe sự kiện revoke để xóa cache chủ động, và với endpoint rủi ro cực cao có thể bypass cache hoặc kiểm tra revocation store tập trung trực tiếp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ thiết kế thời hạn hiệu lực và chính sách hết hạn cho key theo mức độ nhạy cảm của quyền được cấp như thế nào?"
+        knowledge: "Áp dụng nguyên tắc TTL tỷ lệ nghịch với đặc quyền: key quyền thấp/sandbox có thể có hạn dài hơn kèm nhắc gia hạn; key production/quyền ghi hoặc quyền quản trị bắt buộc có `expires_at` rõ ràng, chu kỳ rotation ngắn hơn và tự động hết hiệu lực nếu không hoạt động lâu ngày (stale key)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ lựa chọn khóa tạm thời, khóa dùng một lần hoặc key có giới hạn IP/network theo đặc điểm tích hợp nào?"
+        knowledge: "Lựa chọn biện pháp thu hẹp bề mặt sử dụng theo ngữ cảnh: khóa tạm thời (ephemeral/short-lived) cho job/CI hoặc onboarding; khóa dùng một lần cho quy trình kích hoạt/trao đổi ban đầu; IP allowlist/CIDR binding hoặc VPC endpoint cho tích hợp server-to-server có hạ tầng mạng cố định."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ xác định khi nào cần khóa khẩn cấp một client và cách giảm ảnh hưởng đến các client hợp lệ khác như thế nào?"
+        knowledge: "Xác định ngưỡng kích hoạt emergency suspension (phát hiện rò rỉ công khai, bất thường exfiltration, hoặc DDoS/lạm dụng vượt kiểm soát); cô lập theo đúng `key_id` hoặc `client_id` vi phạm, tránh chặn nhầm IP dùng chung của nhiều tenant hợp lệ (như NAT/cloud egress) và có quy trình mở khóa sau xác minh."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 7
+    groupName: "API Quản trị Key, Kết hợp User Auth và Bảo vệ trên Client/CI/K8s"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế API quản trị để tạo, xem metadata, xoay vòng và thu hồi key mà không bao giờ trả lại secret cũ ra sao?"
+        knowledge: "Thiết kế REST/RPC endpoints rõ ràng cho vòng đời key (`POST /keys` trả secret duy nhất một lần; `GET /keys` chỉ trả `key_id`, `display_hint`, `scopes`, `status`, `last_used_at`; `POST /keys/{id}/rotate`; `DELETE/POST revoke`), bảo đảm response của các API đọc/cập nhật sau đó không chứa `secret` hay `secret_hash`."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân quyền thao tác quản lý key để người dùng chỉ có thể quản lý key thuộc tổ chức hoặc ứng dụng của họ như thế nào?"
+        knowledge: "Áp dụng kiểm tra sở hữu và RBAC ở control plane: xác thực phiên người dùng (OAuth/OIDC/session), kiểm tra vai trò quản trị tổ chức/dự án, đối chiếu `key.tenant_id`/`app_id` với ngữ cảnh được phép của user và không cho phép user tự cấp key có scope cao hơn quyền của chính mình."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ bảo vệ endpoint cấp phát API key trước CSRF, privilege escalation và lạm dụng tạo khóa hàng loạt ra sao?"
+        knowledge: "Phối hợp bảo vệ đa lớp cho control plane API: yêu cầu CSRF token/`SameSite` (nếu dùng cookie session), kiểm tra chặt tập `scopes` yêu cầu nằm trong quyền hợp lệ của caller (chống privilege escalation), áp dụng rate limit và giới hạn tổng số key được phép tạo trên mỗi org/user."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ lựa chọn cơ chế xác thực bổ sung hoặc phê duyệt hai người cho việc cấp key có quyền quản trị như thế nào?"
+        knowledge: "Áp dụng step-up authentication (MFA/re-authentication gần thời điểm thao tác) và nguyên tắc four-eyes (maker-checker approval) đối với thao tác tạo, mở rộng scope hoặc xoay vòng các API key có đặc quyền cao/production."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ phân biệt key xác thực client với quyền của user cuối cùng khi một ứng dụng dùng chung API key phục vụ nhiều người dùng ra sao?"
+        knowledge: "Nhận diện rủi ro confused deputy khi một ứng dụng B2B/frontend dùng chung một API key để truy cập dữ liệu của nhiều user: API key chỉ đại diện cho ứng dụng (project/billing), không đủ để khẳng định user nào đang thao tác nên không thể thay thế user session/token khi quyết định phân quyền cấp người dùng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ kết hợp API key với OAuth hoặc user authentication để vừa nhận diện ứng dụng vừa phân quyền người dùng như thế nào?"
+        knowledge: "Áp dụng mô hình xác thực hai tầng hoặc tách biệt: dùng OAuth access token/JWT mang danh tính và quyền hạn user (`sub`, `scope`), kết hợp với API key (hoặc OAuth `client_id`/mTLS) để xác định ứng dụng gọi API nhằm áp dụng quota, billing và kiểm soát tích hợp ở mức ứng dụng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ đánh giá nguy cơ một API key bị nhúng trong ứng dụng mobile hoặc frontend JavaScript và cách giảm thiểu ra sao?"
+        knowledge: "Hiểu nguyên tắc bất biến trên client công khai: mọi secret nhúng trong SPA JS hay binary mobile đều có thể bị trích xuất qua DevTools/reverse engineering; biện pháp đúng là chuyển các lời gọi cần secret key qua Backend-for-Frontend (BFF) proxy, chỉ giữ key công khai ở client kèm giới hạn HTTP Referrer/App ID và quota chặt."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ ngăn key dùng trong CI/CD bị lộ qua log, artifact, biến môi trường hoặc cache build như thế nào?"
+        knowledge: "Áp dụng thực hành CI/CD secret hygiene: lưu key trong masked/protected CI secrets, hạn chế phạm vi theo branch/environment, ưu tiên OIDC federation lấy credential ngắn hạn thay cho API key tĩnh, tự động mask giá trị secret khỏi stdout/stderr log và không đưa secret vào cache/artifact build."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ bảo vệ API key trong Kubernetes bằng Secret, workload identity và quyền truy cập service account ra sao?"
+        knowledge: "Vận dụng kiểm soát bảo mật trên Kubernetes: bật encryption at rest cho etcd, hạn chế RBAC quyền đọc Secret theo namespace/ServiceAccount, mount secret qua CSI Secret Store driver từ external vault thay vì biến môi trường tĩnh dễ lộ trong pod spec/crash dump, và ưu tiên Workload Identity thay API key nội bộ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ quản lý API key khi service chạy trên nhiều cloud hoặc môi trường hybrid mà không sao chép secret thủ công như thế nào?"
+        knowledge: "Áp dụng quản trị tập trung và đồng bộ tự động: dùng Secret Manager/Vault trung tâm kết hợp External Secrets Operator hoặc workload identity federation (OIDC/IAM) để cấp phát và đồng bộ vòng đời key tự động qua API/GitOps có kiểm soát, tránh copy-paste thủ công và lệch trạng thái giữa các cloud."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 8
+    groupName: "Kiến trúc API Gateway, Ranh giới Tin cậy, Cache và Fail-Closed"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế API gateway để xác minh key, áp dụng scope, quota và chuyển metadata client tới backend một cách an toàn ra sao?"
+        knowledge: "Nắm luồng xử lý chuẩn tại edge gateway: trích xuất key từ header -> tra cứu & xác minh hash constant-time -> kiểm tra trạng thái/hạn dùng/IP -> kiểm tra scope route và quota/rate limit -> gắn ngữ cảnh đã xác thực (`client_id`, `tenant_id`, `scopes`) qua header nội bộ đã xác thực hoặc JWT nội bộ ký số trước khi forward."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ xác định backend có nên tự xác minh API key hay tin kết quả gateway dựa trên ranh giới mạng và mô hình đe dọa nào?"
+        knowledge: "Đánh giá kiến trúc theo mô hình zero-trust so với perimeter trust: nếu backend hoàn toàn cô lập và có xác thực gateway-to-backend (mTLS/JWT nội bộ), backend có thể tin metadata từ gateway để giảm lặp logic; nếu có nguy cơ lateral movement hoặc bypass gateway, backend cần tự xác minh chữ ký nội bộ hoặc token."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ ngăn client giả mạo header nội bộ như X-Consumer-ID hoặc X-API-Key-Owner khi gateway chuyển tiếp request như thế nào?"
+        knowledge: "Hiểu lỗ hổng header spoofing tại ranh giới gateway: gateway bắt buộc phải strip/overwrite mọi header tin cậy nội bộ (`X-Consumer-ID`, `X-Tenant-ID`, `X-Scopes`) từ request bên ngoài trước khi gắn giá trị đã xác minh, hoặc thay thế bằng internal signed token/JWT để backend kiểm chứng nguồn gốc."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xử lý trường hợp request đi thẳng đến backend bỏ qua gateway và vượt qua kiểm soát API key ra sao?"
+        knowledge: "Áp dụng kiểm soát mạng và xác thực service-to-service: đặt backend trong private subnet/network policy chỉ cho phép ingress từ gateway, bật mTLS bắt buộc giữa gateway và upstream service, hoặc yêu cầu backend kiểm tra gateway-signed assertion để request đi thẳng bị từ chối ở tầng kết nối lẫn tầng ứng dụng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ thiết kế cache xác minh API key để giảm tải database mà vẫn đáp ứng yêu cầu thu hồi nhanh như thế nào?"
+        knowledge: "Kết hợp cache hai cấp hoặc distributed cache (Redis + local in-memory cache ngắn) lưu metadata theo `key_id` và `secret_hash`: khi key bị revoke/đổi scope, control plane phát sự kiện invalidation tức thời tới các gateway node đồng thời giữ fallback TTL ngắn để tự phục hồi nếu mất gói tin invalidation."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ đánh giá tác động của cache TTL, negative caching và cache invalidation đến bảo mật key ra sao?"
+        knowledge: "Phân tích rủi ro của từng thông số cache: TTL dài kéo dài thời gian key bị lộ vẫn dùng được sau khi revoke; negative caching (cache kết quả key không tồn tại theo `key_id` với TTL rất ngắn) giúp chống brute-force/DB overload nhưng cần cẩn trọng không tạo điều kiện DoS làm gián đoạn key vừa mới cấp; invalidation phải đáng tin cậy."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ xử lý khi dịch vụ quản lý key hoặc database xác minh tạm thời không khả dụng theo nguyên tắc fail-open hay fail-closed như thế nào?"
+        knowledge: "Áp dụng mặc định `fail-closed` (trả `503 Service Unavailable`) cho xác minh xác thực/ủy quyền nhằm không bao giờ cho phép truy cập trái phép khi hệ thống kiểm tra gặp sự cố; cân nhắc kỹ thuật tăng tính sẵn sàng (read-replica, stale cache ngắn có kiểm soát nếu chính sách cho phép cho traffic đọc không nhạy cảm) thay vì fail-open."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ phân biệt lỗi key không hợp lệ, key hết hạn, key bị thu hồi và thiếu scope mà không tiết lộ quá nhiều thông tin cho client ra sao?"
+        knowledge: "Cân bằng giữa developer experience và chống dò quét (enumeration): dùng `401 Unauthorized` với thông điệp chung cho mọi trường hợp thiếu/sai/hết hạn/thu hồi key (tránh để kẻ tấn công phân biệt key tồn tại nhưng hết hạn với key chưa từng tồn tại), và dùng `403 Forbidden` khi key hợp lệ nhưng thiếu scope."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 9
+    groupName: "Audit Log, Phát hiện Bất thường và Ứng phó Sự cố Rò rỉ"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế audit log cho việc tạo, xem metadata, rotation, revoke và sử dụng API key như thế nào?"
+        knowledge: "Thiết kế cấu trúc immutable audit log tách riêng sự kiện quản trị (ai tạo/xem/rotate/revoke key nào, vào lúc nào, từ đâu, lý do) và sự kiện sử dụng (request kèm `key_id`, `tenant_id`, endpoint, status, latency), gắn correlation ID và bảo vệ log chống chỉnh sửa trái phép."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ ghi nhận last-used time, source IP, endpoint và client identity mà không ghi lại secret vào telemetry ra sao?"
+        knowledge: "Vận dụng nguyên tắc log hygiene: chỉ truyền và ghi `key_id` (hoặc prefix đã che) làm khóa định danh trong metric, trace và audit log; cập nhật `last_used_at` bất đồng bộ (batched/debounced) để tránh áp lực ghi DB ở mỗi request, và áp dụng bộ lọc scrubber chặn mọi chuỗi khớp định dạng secret key."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ phát hiện dấu hiệu key bị chia sẻ hoặc sử dụng từ vị trí, thiết bị hay mẫu lưu lượng bất thường như thế nào?"
+        knowledge: "Thiết lập phân tích hành vi theo `key_id`: theo dõi sự xuất hiện đồng thời từ nhiều ASN/dải IP địa lý khác thường (so với IP server cố định của client), thay đổi đột ngột `User-Agent`/SDK fingerprint, hoặc gọi vào khung giờ và nhóm endpoint ngoài hồ sơ sử dụng thông thường."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xây dựng cảnh báo khi một key đột ngột tăng request, gọi endpoint nhạy cảm hoặc phát sinh lỗi xác thực hàng loạt ra sao?"
+        knowledge: "Thiết kế quy tắc phát hiện và ngưỡng cảnh báo (threshold + anomaly detection): theo dõi spike lưu lượng bất thường, tỷ lệ lỗi `403` tăng cao (dấu hiệu dò scope từ một key bị lộ), hàng loạt `401` (dấu hiệu brute-force hoặc dùng nhầm key đã revoke) và kích hoạt cảnh báo tới đội vận hành lẫn owner."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ phân biệt key bị lộ với client hợp lệ tăng tải bằng cách kết hợp hành vi, lịch sử và ngữ cảnh mạng như thế nào?"
+        knowledge: "Áp dụng tương quan đa tín hiệu (multi-signal correlation) để giảm false positive: đối chiếu xem lưu lượng tăng có đến từ dải IP/ASN quen thuộc và theo đúng mô hình endpoint/User-Agent lịch sử của client hay xuất hiện từ nguồn mạng lạ, kèm lỗi `403`/dò tài nguyên của tenant khác."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ thiết kế quy trình ứng phó khi API key xuất hiện trong Git repository, ticket, chat hoặc log tập trung ra sao?"
+        knowledge: "Thực hiện playbook ứng phó sự cố lộ secret: xác nhận tính hợp lệ của key bị lộ -> thu hồi ngay lập tức (hoặc xoay khẩn cấp tùy mức độ rủi ro và liên hệ owner) -> điều tra phạm vi sử dụng trong khoảng thời gian bị lộ -> cấp khóa mới qua kênh an toàn -> dọn sạch bản sao và rà soát nguyên nhân gốc."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ xác định phạm vi ảnh hưởng của một key bị lộ bằng audit trail, request history và quan hệ giữa key với tenant như thế nào?"
+        knowledge: "Áp dụng kỹ thuật truy vết pháp chứng (forensic scoping): đối chiếu `scopes`, `tenant_id` và quyền dữ liệu của `key_id` bị lộ với toàn bộ request history kể từ thời điểm khóa có khả năng bị rò rỉ (ví dụ thời điểm commit Git), lọc các request từ IP lạ hoặc truy cập endpoint nhạy cảm để định lượng dữ liệu bị ảnh hưởng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ phối hợp thu hồi khóa, cấp khóa thay thế, rà soát truy cập và thông báo cho owner sau sự cố ra sao?"
+        knowledge: "Phối hợp quy trình liên phòng ban/khách hàng: ưu tiên chặn rủi ro bằng thu hồi khóa lộ, hỗ trợ owner tạo khóa thay thế với scope tối thiểu qua kênh tin cậy, gửi báo cáo phạm vi truy cập bất thường để owner kiểm tra dữ liệu phía họ và ghi nhận post-mortem cải tiến quy trình phòng ngừa."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ tìm và xóa các bản sao API key đã bị lộ khỏi log, artifact, backup hoặc hệ thống theo dõi theo quy trình nào?"
+        knowledge: "Nhận thức rằng xóa bản sao chỉ là bước vệ sinh bổ sung sau khi đã thu hồi key (vì bản sao trong Git/backup công khai có thể đã bị bot thu thập tức thì): chạy secret scanner quét toàn bộ repo/log/ticket/CI artifact, dùng công cụ viết lại lịch sử Git (nếu cần), xóa/ẩn đoạn log chứa secret và rà lại retention của backup."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 10
+    groupName: "Kiểm thử, Đo lường Vận hành, Migration và Quản trị Đầu cuối"
+    questions:
+      - index: 0
+        question: "Bạn sẽ kiểm thử API key authentication gồm key hợp lệ, sai, hết hạn, bị thu hồi, thiếu scope và vượt quota như thế nào?"
+        knowledge: "Xây dựng ma trận kiểm thử tự động tích hợp (API/gateway integration tests) bao phủ các trạng thái: thiếu header, định dạng sai, secret sai (`401`), key `pending`/`expired`/`revoked` (`401`), key hợp lệ nhưng thiếu scope (`403`), sai môi trường, vượt rate limit/quota (`429` kèm header chuẩn) và trường hợp hợp lệ (`200`)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ xây dựng kiểm thử bảo đảm key của tenant này không thể truy cập dữ liệu của tenant khác bằng cách nào?"
+        knowledge: "Thiết kế bài kiểm thử cách ly multi-tenant (cross-tenant authorization tests): dùng key hợp lệ của Tenant A gọi mọi endpoint đọc/ghi/xóa với ID tài nguyên thuộc Tenant B hoặc truyền giả mạo header/param `tenant_id=B`, khẳng định hệ thống từ chối (`403`/`404`) và không rò rỉ dữ liệu qua lỗi hoặc metadata."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ kiểm thử rotation và revoke trên nhiều gateway replica để xác nhận key cũ bị từ chối trong giới hạn thời gian nào?"
+        knowledge: "Thiết kế kiểm thử phân tán trên cụm multi-replica: làm nóng cache xác minh key ở tất cả gateway node -> thực hiện revoke/hết hạn overlap trên control plane -> liên tục gửi request tới từng replica và đo độ trễ thực tế (propagation SLA) cho tới khi 100% node trả `401`."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ kiểm tra timing behavior, cache và xử lý lỗi để giảm nguy cơ dò tìm key hợp lệ như thế nào?"
+        knowledge: "Kiểm chứng tính đồng nhất hành vi khi xác minh: đo phân phối thời gian phản hồi giữa `key_id` không tồn tại và `key_id` tồn tại nhưng sai secret (bảo đảm không lộ thông tin qua khác biệt lớn về latency hoặc thông báo lỗi), đồng thời kiểm tra negative caching và rate limit theo IP cho lỗi `401`."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ thiết kế kiểm thử tải cho xác minh key và rate limit để tìm điểm nghẽn khi số client tăng như thế nào?"
+        knowledge: "Xây dựng kịch bản load/stress test mô phỏng số lượng lớn `key_id` đồng thời (kiểm tra cache hit/miss ratio, chi phí hash, khóa tranh chấp trên Redis rate limiter và áp lực ghi `last_used_at`), đo P95/P99 latency của gateway khi xác minh key dưới tải cao."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ đo tỷ lệ xác thực thành công, key bị từ chối, quota exceeded và thời gian xác minh để đánh giá vận hành ra sao?"
+        knowledge: "Xác định các chỉ số SLI/SLO cốt lõi của hạ tầng xác thực: tỷ lệ `2xx` vs `401` (phân theo lý do nội bộ như expired/revoked/invalid) vs `403` vs `429`, độ trễ xác minh P95/P99 tại gateway, cache hit rate, số lượng key sắp hết hạn và tỷ lệ key không sử dụng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ xây dựng chính sách migration từ một API key dùng chung sang key riêng theo client và scope tối thiểu như thế nào?"
+        knowledge: "Lập lộ trình migration an toàn theo từng pha: kiểm kê các client đang dùng key cũ qua telemetry -> cấp key riêng với scope tối thiểu cho từng client/môi trường -> chạy song song trong giai đoạn chuyển tiếp và cảnh báo nếu còn traffic từ shared key -> đặt ngày sunset và thu hồi vĩnh viễn shared key."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ đề xuất vòng đời quản trị API key đầu cuối cho nền tảng đa tenant gồm cấp phát, lưu trữ, xác minh, quota, rotation, thu hồi và ứng phó rò rỉ như thế nào?"
+        knowledge: "Tổng hợp kiến trúc quản trị end-to-end: chuẩn định dạng có prefix/key_id + CSPRNG entropy, hiển thị 1 lần và lưu hash/HMAC, phân tách theo client/tenant/môi trường với scope tối thiểu, truyền qua TLS header + log redaction, xác minh tại gateway với cache + invalidation nhanh + fail-closed, rate limit/quota phân tầng, rotation zero-downtime, audit telemetry và playbook thu hồi sự cố."
+        answer: ""
+        readmeRelated: {anchorList: []}

@@ -1,0 +1,609 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Cache dữ liệu nóng, stampede, negative caching và phiên người dùng"
+    cases:
+      - index: 0
+        situation: "Trang thương mại điện tử dùng Redis để cache thông tin sản phẩm được hàng triệu khách truy cập, nhưng giá và tồn kho có thể đổi nhiều lần mỗi phút; đội kỹ thuật cần xác định cấu trúc khóa, TTL và cách làm mới dữ liệu sau cập nhật."
+        resolve: "Tách thông tin sản phẩm ít biến động (`prod:info:{id}`, TTL dài hơn) khỏi giá và tồn kho biến động nhanh (`prod:dyn:{id}` dạng Hash hoặc không cache tồn kho cứng mà đọc kèm TTL cực ngắn). Áp dụng mẫu Cache-Aside: khi DB cập nhật giá/tồn kho, phát sự kiện xóa khóa (`DEL` hoặc `UNLINK`) sau commit thay vì ghi đè mù từ nhiều dịch vụ để tránh race condition; kết hợp TTL ngắn làm lưới an toàn nếu mất sự kiện xóa. Không gộp chung mô tả tĩnh và tồn kho biến động liên tục vào một khóa JSON lớn."
+        knowledge: "Mẫu Cache-Aside (Lazy Loading) kết hợp Eventual Invalidation, phân tách dữ liệu theo tần suất biến động (hot/volatile vs. static splitting) và đánh đổi giữa tính nhất quán tức thời với độ trễ đọc khi chọn TTL ngắn hoặc đọc trực tiếp nguồn cho tồn kho."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng bán vé mở bán một sự kiện nổi tiếng khiến hàng chục nghìn yêu cầu đồng thời đọc cùng khóa vừa hết hạn; hệ thống cần giảm tình trạng dồn tải về cơ sở dữ liệu gốc mà vẫn trả thông tin ghế đủ mới."
+        resolve: "Ngăn cache stampede bằng cơ chế Single-Flight / Distributed Mutex trên Redis: chỉ một request giành được khóa tái tạo (`SET lock:event:{id} token NX PX 3000`) được phép truy vấn DB và nạp lại cache, các request còn lại chờ ngắn hoặc đọc bản stale cũ. Tối ưu hơn là áp dụng làm mới sớm theo xác suất (probabilistic early expiration) hoặc background refresh trước khi TTL vật lý kết thúc (`logical TTL` ngắn hơn `physical TTL`), giúp hàng chục nghìn client luôn nhận dữ liệu đủ mới mà DB chỉ chịu một truy vấn."
+        knowledge: "Hiện tượng Cache Stampede (thundering herd), khóa phân tán `SET NX PX` để khử trùng truy vấn tái tạo (singleflight / mutex lock), và chiến lược làm mới chủ động hoặc hết hạn sớm theo xác suất (probabilistic early expiration / stale-while-revalidate)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Website tra cứu mã vận đơn thường nhận yêu cầu cho mã không tồn tại, khiến mỗi lượt truy vấn đều chạm cơ sở dữ liệu chính; cần đánh giá cách cache kết quả không tìm thấy và giới hạn rủi ro lưu nhầm trạng thái âm."
+        resolve: "Chống cache penetration bằng hai lớp: (1) dùng Bloom Filter chứa tập mã vận đơn hợp lệ để chặn sớm các mã giả mạo trước khi chạm DB; (2) áp dụng Negative Caching lưu giá trị sentinel (ví dụ `__NULL__`) vào khóa `waybill:{code}` với TTL ngắn (30-60 giây) khi mã thật sự chưa tồn tại. Ngay khi một vận đơn mới được tạo hợp lệ trong hệ thống, phải chủ động xóa hoặc ghi đè khóa negative đó để tránh người dùng thấy lỗi không tìm thấy kéo dài."
+        knowledge: "Hiện tượng Cache Penetration, kỹ thuật Negative Caching (lưu giá trị rỗng có TTL ngắn), cấu trúc xác suất Bloom Filter giảm tải kiểm tra tồn tại và quy tắc vô hiệu hóa trạng thái âm khi dữ liệu mới phát sinh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nền tảng tin tức đặt TTL giống nhau cho hàng trăm nghìn trang chủ đề được cache vào đầu giờ, gây tăng đột biến truy vấn khi chúng hết hạn đồng loạt; nhóm vận hành cần thiết kế chiến lược hết hạn phù hợp với tải thực."
+        resolve: "Thêm nhiễu ngẫu nhiên vào TTL (TTL jitter, ví dụ `base_ttl + random(0, 300)` giây) khi nạp cache để phân tán thời điểm hết hạn đều theo thời gian, triệt tiêu hiện tượng Cache Avalanche. Với các trang chủ đề cực nóng, kết hợp cơ chế làm ấm chủ động (background warm-up) trước khi hết hạn hoặc phân nhóm TTL theo mức độ truy cập thực tế để tránh quét DB đồng loạt vào đầu mỗi giờ."
+        knowledge: "Hiện tượng Cache Avalanche (hết hạn đồng loạt), kỹ thuật TTL Jitter (thêm độ lệch ngẫu nhiên vào thời gian sống) và chiến lược làm ấm cache chủ động (proactive cache warming) nhằm san phẳng lưu lượng về cơ sở dữ liệu gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng đặt đồ ăn cho phép người dùng đăng nhập trên nhiều thiết bị và thu hồi riêng từng phiên khi mất máy; cần thiết kế khóa Redis cho phiên truy cập, thời hạn hết hạn và cách vô hiệu hóa nhanh mà không làm ảnh hưởng phiên còn lại."
+        resolve: "Lưu mỗi phiên thiết bị ở một khóa riêng `sess:{session_id}` (dạng Hash chứa `user_id`, `device_id`, `refresh_hash`, metadata) kèm TTL riêng của phiên đó, đồng thời duy trì tập chỉ mục `user:sessions:{user_id}` (Redis Set hoặc Sorted Set theo `expires_at`) chứa danh sách `session_id` đang hoạt động của người dùng. Khi mất một máy, chỉ `DEL sess:{lost_session_id}` và `SREM` khỏi tập của user mà không ảnh hưởng thiết bị khác; khi cần đăng xuất toàn bộ (đổi mật khẩu), duyệt `user:sessions:{user_id}` để xóa hàng loạt bằng `UNLINK`."
+        knowledge: "Thiết kế phiên đa thiết bị trên Redis với cấu trúc khóa 1-1 theo `session_id`, tập chỉ mục phụ theo `user_id` hỗ trợ thu hồi cục bộ lẫn thu hồi toàn bộ (selective vs. global revocation), và xóa không chặn bằng `UNLINK`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "OTP, giới hạn tốc độ, idempotency và bộ đếm đồng thời"
+    cases:
+      - index: 0
+        situation: "Hệ thống gửi mã OTP qua SMS chỉ cho phép mã có hiệu lực trong vài phút và giới hạn số lần nhập sai; nhóm phát triển phải thiết kế dữ liệu tạm thời và các thao tác đồng thời để mã không bị sử dụng quá một lần."
+        resolve: "Lưu OTP bằng Hash `otp:{purpose}:{phone}` với các trường `code_hash`, `attempts`, `max_attempts`, `used` và đặt `EXPIRE` đúng thời hạn hiệu lực (ví dụ 180 giây). Dùng Lua script thực hiện nguyên tử toàn bộ bước kiểm tra: từ chối nếu đã hết lượt sai hoặc `used == 1`, tăng `attempts` nếu nhập sai (`HINCRBY`), và xóa khóa (`DEL`) hoặc đặt `used = 1` ngay khi khớp mã đúng. Thực thi nguyên tử trong Lua bảo đảm hai request gửi đồng thời không thể cùng xác thực thành công một mã OTP."
+        knowledge: "Tính nguyên tử của Lua script trên luồng đơn Redis, thiết kế Hash chứa trạng thái kết hợp TTL cho vòng đời OTP (one-time consumption), và ngăn chặn race condition check-then-act khi xác thực đồng thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Cổng API công khai áp hạn mức khác nhau cho tài khoản miễn phí và trả phí, tính theo cửa sổ thời gian; nhiều gateway cùng xử lý yêu cầu nên bộ đếm Redis phải nhất quán và không cho vượt hạn mức trong lúc cao điểm."
+        resolve: "Dùng thuật toán Sliding Window Counter hoặc Token Bucket thực thi trọn vẹn bằng Lua script trên Redis tại khóa `rl:{tier}:{client_id}` (kèm tham số hạn mức theo gói miễn phí hoặc trả phí). Lua script đọc trạng thái hiện tại, kiểm tra ngưỡng hoặc trừ token và cập nhật TTL trong một bước nguyên tử trước khi trả kết quả, loại bỏ hoàn toàn lỗi vượt hạn mức do nhiều gateway cùng `GET` rồi `INCR` tách rời. Cần cấu hình timeout ngắn và phương án fallback an toàn ở gateway nếu Redis gián đoạn."
+        knowledge: "Các thuật toán Rate Limiting trên Redis (Fixed Window, Sliding Window Counter, Token Bucket), nguyên lý thực thi nguyên tử check-and-decrement bằng Lua script để nhiều API Gateway dùng chung bộ đếm nhất quán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng vé số trực tuyến cho phép một người nhận quà một lần mỗi ngày, trong khi yêu cầu trùng có thể đến qua nhiều máy chủ; nhóm thiết kế cần xác định định danh yêu cầu, thời hạn ghi nhớ và cơ chế chống nhận trùng."
+        resolve: "Dùng khóa theo ngày `reward:daily:{yyyyMMdd}:{user_id}` và lệnh nguyên tử `SET key request_id NX EX 86400` (hoặc số giây còn lại tới hết ngày theo múi giờ chuẩn nghiệp vụ). Máy chủ nào giành được `NX` mới tiến hành cấp quà; các yêu cầu trùng từ máy chủ khác sẽ bị từ chối ngay. Tuy nhiên, Redis chỉ đóng vai trò bộ lọc nhanh phía trước: DB giao dịch gốc vẫn phải giữ ràng buộc duy nhất `(user_id, reward_date)` để bảo chứng tuyệt đối nếu khóa Redis mất do failover hoặc eviction."
+        knowledge: "Thao tác nguyên tử `SET ... NX EX` làm khóa chống trùng theo cửa sổ ngày, chuẩn hóa múi giờ khi tính TTL, và nguyên tắc phòng vệ hai lớp (Redis fast guard + DB unique constraint) cho tính đúng đắn khuyến mãi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nền tảng thanh toán nhận nhiều lần callback cho một giao dịch khi cổng đối tác thử lại, nhưng chỉ được ghi nhận một kết quả xử lý; Redis được cân nhắc lưu khóa idempotency với TTL và đội kỹ thuật phải xử lý cả trường hợp tiến trình chết giữa chừng."
+        resolve: "Dùng máy trạng thái idempotency trên khóa `idem:pay:{tx_id}` lưu `IN_PROGRESS` kèm lease TTL ngắn (ví dụ `SET key IN_PROGRESS NX PX 30000`) trong lúc xử lý, và cập nhật thành `COMPLETED:{result_payload}` với TTL dài (24-72 giờ) sau khi ghi nhận giao dịch thành công ở DB. Nếu tiến trình chết giữa chừng, lease ngắn hết hạn cho phép lần callback retry tiếp theo tiếp quản lại; nếu đã `COMPLETED`, các callback lặp lại trả ngay kết quả đã lưu. DB thanh toán vẫn phải giữ khóa duy nhất trên `tx_id` để chống trùng khi hết TTL Redis."
+        knowledge: "Mẫu khóa Idempotency đa trạng thái (`IN_PROGRESS` lease vs. `COMPLETED` result cache), xử lý lỗi sập tiến trình giữa chừng bằng TTL thuê ngắn hạn, và tính bền vững nguồn sự thật ở tầng cơ sở dữ liệu giao dịch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hệ thống kiểm kê dùng một bộ đếm Redis để hiển thị tồn kho tức thời, trong khi đơn bị hủy và nhập hàng cũng diễn ra liên tục; cần xác định đâu là dữ liệu nguồn, cách áp dụng biến động và quy trình đối soát khi bộ đếm lệch."
+        resolve: "Xác định cơ sở dữ liệu quan hệ (sổ cái/tồn kho giao dịch) là nguồn sự thật (Source of Truth), còn bộ đếm Redis `inv:avail:{sku_id}` chỉ là hình chiếu phục vụ đọc nhanh hoặc giữ chỗ sơ bộ. Mọi biến động nhập, xuất, hủy đơn áp dụng vào Redis bằng `INCRBY`/`DECRBY` (hoặc Lua script kiểm tra `>= 0` khi giữ hàng) đi kèm mã sự kiện chống áp dụng trùng; định kỳ chạy tác vụ đối soát hoặc dùng luồng CDC/Outbox để đồng bộ lại giá trị `inv:avail:{sku_id}` từ số dư chuẩn trong DB khi phát hiện chênh lệch."
+        knowledge: "Phân biệt Source of Truth (DB giao dịch) với derived counter trên Redis, cập nhật gia tăng nguyên tử (`INCRBY`/`DECRBY`), chống áp dụng trùng biến động (idempotent delta) và quy trình đối soát định kỳ (reconciliation)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Redis Hash cho giỏ hàng, hồ sơ phiên và đồng bộ trạng thái"
+    cases:
+      - index: 0
+        situation: "Một chuỗi cửa hàng lưu giỏ hàng bằng Redis Hash để cập nhật từng mã sản phẩm, nhưng người mua có thể mở nhiều tab và sửa cùng một giỏ; nhóm phát triển cần xử lý ghi đè cạnh tranh, làm mới TTL và giữ lựa chọn trong lúc thanh toán."
+        resolve: "Lưu giỏ hàng dạng Hash `cart:{user_id}` với mỗi field là `sku_id` và giá trị là số lượng, cập nhật từng món bằng `HINCRBY` hoặc Lua script kiểm tra số lượng dương thay vì `HGETALL` -> sửa trên client -> `HSET` ghi đè toàn bộ. Thêm trường `_ver` trong Hash kiểm tra bằng Lua script (hoặc `WATCH`) nếu cần phát hiện xung đột giữa các tab và luôn làm mới `EXPIRE` trong cùng script. Khi bắt đầu thanh toán, tạo ảnh chụp bất biến `checkout:snap:{order_id}` (hoặc chuyển trạng thái đơn sang DB) để khách sửa giỏ ở tab khác không làm đổi đơn đang thanh toán."
+        knowledge: "Thao tác cục bộ từng trường trên Redis Hash (`HSET`, `HINCRBY`, `HDEL`), ngăn mất cập nhật (lost update) khi đa tab chỉnh sửa đồng thời bằng Lua CAS/atomic increment, làm mới TTL gắn với thao tác ghi, và đóng băng ảnh chụp giỏ hàng lúc checkout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hồ sơ phiên của nhân viên có nhiều thuộc tính như trạng thái, chi nhánh và quyền thao tác, được nhiều dịch vụ cập nhật độc lập; cần cân nhắc dùng Redis Hash, quy tắc đặt tên field và giới hạn dữ liệu để tránh ghi mất cập nhật."
+        resolve: "Dùng Redis Hash `staff:sess:{session_id}` cho phép mỗi dịch vụ chỉ cập nhật đúng tập field thuộc trách nhiệm của mình (`HSET key field1 val1`) mà không đọc-ghi đè lên các field của dịch vụ khác. Đặt quy ước đặt tên field phân cấp rõ ràng (như `auth:roles`, `branch:current_id`, `state:shift_status`), giữ payload gọn dưới ngưỡng `hash-max-listpack-entries`/`hash-max-listpack-value` để Redis dùng cấu trúc listpack tiết kiệm bộ nhớ, và tránh nhét danh sách quyền quá lớn khiến mỗi lần `HGETALL` gây tắc băng thông."
+        knowledge: "Tính độc lập cấp field của Redis Hash cho cập nhật đa dịch vụ không xung đột, quy ước đặt tên field theo miền (field namespacing), tối ưu biểu diễn nội bộ `listpack` trên Redis và tránh chống mẫu Big Key / Big Hash."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nền tảng giáo dục ghi tiến độ từng bài học của người dùng vào Redis để hiển thị nhanh, đồng thời hệ thống chính ghi kết quả hoàn thành vào cơ sở dữ liệu quan hệ; cần thiết kế thời điểm đồng bộ và phục hồi khi một trong hai bước thất bại."
+        resolve: "Ghi kết quả hoàn thành bài học vào cơ sở dữ liệu quan hệ (Source of Truth) trước bằng giao dịch ACID kèm bảng Transactional Outbox (hoặc CDC), rồi cập nhật Redis Hash `progress:{user_id}:{course_id}` sau khi DB commit thành công (kèm retry qua Outbox nếu bước ghi Redis thất bại). Tuyệt đối không ghi Redis trước khi commit DB nếu chưa có cơ chế bù trừ, tránh người dùng thấy đã hoàn thành khi DB rollback. Nếu Redis mất dữ liệu hoặc ghi sót, khi đọc cache miss sẽ tái nạp (rehydrate) toàn bộ Hash tiến độ từ bảng RDBMS và đặt lại TTL."
+        knowledge: "Chiến lược cập nhật song song DB + Cache an toàn (DB-first với Outbox/CDC tránh trạng thái ma khi DB rollback), cơ chế tự phục hồi qua Cache-Aside rehydration từ dữ liệu nguồn khi Redis thất bại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Redis Set cho trạng thái trực tuyến, lọc dữ liệu và chống trùng"
+    cases:
+      - index: 0
+        situation: "Ứng dụng chat cần biết người nào đang trực tuyến trên từng phòng với hàng nghìn kết nối mở rồi ngắt bất ngờ; Redis Set được đề xuất để lưu thành viên, nhưng đội kỹ thuật cần xử lý trạng thái quá hạn và nhiều kết nối của cùng người dùng."
+        resolve: "Không dùng Redis Set thuần (`SADD`/`SREM`) đơn giản vì khi một user mở hai tab rồi đóng một tab, `SREM` sẽ xóa nhầm user khỏi phòng, hoặc khi client rớt mạng không gửi disconnect, user bị kẹt mãi trong Set. Thay vào đó, dùng Sorted Set `room:online:{room_id}` lưu `member = user_id` (hoặc `user_id:conn_id`) với `score = heartbeat_expires_at`, định kỳ client gửi heartbeat cập nhật `ZADD` và server chạy `ZREMRANGEBYSCORE` dọn thành viên quá hạn; hoặc duy trì đếm kết nối theo `user_id` nếu cần gộp đa thiết bị. Cách này tự động loại bỏ kết nối chết mà không lệ thuộc sự kiện ngắt kết nối."
+        knowledge: "Hạn chế của Redis Set không hỗ trợ TTL cho từng phần tử (per-member TTL), cách dùng Sorted Set với score là mốc hết hạn kết hợp `ZREMRANGEBYSCORE` để xử lý heartbeat presence và bài toán đa kết nối (multi-connection counting)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trang tuyển dụng cho phép lọc ứng viên theo nhiều kỹ năng và điều kiện chứng chỉ, dữ liệu thay đổi theo từng đợt cập nhật hồ sơ; nhóm tìm kiếm cần đánh giá chi phí dùng phép giao và hợp của Redis Set để tạo bộ lọc nhanh."
+        resolve: "Dùng Redis Set làm chỉ mục đảo (`skill:{skill_id}` -> tập `candidate_id`) cho phép giao nhanh bằng `SINTER` khi kích thước tập vừa phải và độ phức tạp `O(N*M)` (tỷ lệ với tập nhỏ nhất `N` và số tập `M`) nằm trong ngưỡng cho phép. Tuy nhiên, nếu một kỹ năng phổ biến có hàng trăm nghìn ứng viên, `SINTER` trực tiếp trên luồng đơn Redis sẽ chặn các lệnh khác và tốn băng thông trả về; cần giới hạn hoặc chạy `SINTERSTORE` TTL ngắn trên bản replica đọc, hoặc chuyển bài toán lọc đa điều kiện phức tạp sang công cụ tìm kiếm chuyên dụng (Elasticsearch/OpenSearch/PostgreSQL GIN) và chỉ dùng Redis cache kết quả phổ biến."
+        knowledge: "Mô hình chỉ mục đảo (inverted index) bằng Redis Set, độ phức tạp tính toán của `SINTER`/`SUNION` và rủi ro nghẽn luồng đơn Redis khi thực hiện phép toán tập hợp trên tập dữ liệu kích thước lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nền tảng phát mã giảm giá cho hàng triệu người dùng và phải bảo đảm mỗi tài khoản chỉ nhận một mã duy nhất; nhiều tiến trình phát mã đồng thời nên cần chọn thao tác tập hợp và cách lưu dấu vết nhận thưởng có thể kiểm toán."
+        resolve: "Dùng `SADD` nguyên tử (trả về `1` nếu chưa tồn tại, `0` nếu đã nhận) kết hợp lấy mã từ List/Stream đã nạp sẵn (`LPOP`) trong cùng một Lua script để khóa quyền nhận ở mức tốc độ bộ nhớ. Ngay sau đó phát sự kiện hoặc ghi vào bảng DB có ràng buộc `UNIQUE(campaign_id, user_id)` làm bằng chứng kiểm toán lâu dài. Vì tập hàng triệu user trong một Set sẽ tạo thành Big Key, cần chia mảnh Set thành nhiều bucket (ví dụ `coupon:claimed:{camp}:{user_id % 1024}`) để giữ kích thước từng khóa nhỏ gọn và phân tán đều trên Redis Cluster."
+        knowledge: "Tính nguyên tử của `SADD` cho kiểm tra-và-chèn duy nhất (atomic check-and-add), kỹ thuật chia mảnh tập hợp (Set sharding) tránh Big Key, và phân tách lớp chặn nhanh trên Redis với lớp lưu vết kiểm toán bền vững trên DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm chống gian lận cần đánh dấu các thiết bị đã thấy trong một chiến dịch ngắn ngày và đối chiếu giữa các chiến dịch; thiết kế Redis Set phải cân đối tính chính xác, TTL và lượng bộ nhớ khi số định danh tăng rất nhanh."
+        resolve: "Phân tách theo mục tiêu nghiệp vụ: nếu cần biết chính xác tuyệt đối một `device_id` cụ thể có xuất hiện trong chiến dịch A hay B để chặn giao dịch, dùng Redis Set phân mảnh (`fraud:dev:{camp_id}:{shard}`) gắn TTL theo vòng đời chiến dịch (và chuyển về kho phân tích khi kết thúc); ngược lại, nếu chỉ cần đếm số lượng thiết bị duy nhất (cardinality) xuyên chiến dịch, dùng HyperLogLog (`PFADD`, `PFCOUNT`, `PFMERGE`) chỉ tốn tối đa ~12 KB cho mỗi chiến dịch dù có hàng chục triệu thiết bị. Có thể dùng Bloom Filter nếu chấp nhận tỷ lệ dương tính giả nhỏ để tiết kiệm RAM."
+        knowledge: "Đánh đổi giữa Redis Set (chính xác 100%, tốn `O(N)` bộ nhớ), Bloom Filter (kiểm tra thành viên xác suất, tiết kiệm RAM, có dương tính giả) và HyperLogLog (đếm số lượng phần tử duy nhất cố định 12 KB, không hỗ trợ kiểm tra từng phần tử)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Mạng xã hội có hàng triệu người theo dõi một tài khoản nổi tiếng, nhưng màn hình chỉ cần kiểm tra người dùng có theo dõi tài khoản đó hay không; nhóm dữ liệu phải đánh giá mô hình Redis Set và chi phí cập nhật một tập hợp quá lớn."
+        resolve: "Tuyệt đối không nhét hàng triệu `follower_id` vào một Redis Set `followers:{celeb_id}` vì tạo ra Big Key khổng lồ gây nghẽn mạng khi đồng bộ/failover và dễ làm lệch bộ nhớ trên một shard Redis Cluster. Thay vào đó, đảo chiều lưu trữ: lưu danh sách tài khoản mà mỗi người dùng đang theo dõi (`following:{user_id}`, thường chỉ vài trăm đến vài nghìn phần tử) và dùng `SISMEMBER following:{user_id} {celeb_id}` với độ phức tạp `O(1)`. Nếu một user cũng theo dõi quá nhiều, tiếp tục chia bucket hoặc cache cặp `(user_id, celeb_id)` theo nhu cầu truy cập."
+        knowledge: "Thiết kế hướng truy vấn trên Redis (query-driven modeling), tránh chống mẫu Big Key (celebrity problem / fan-out skew) bằng cách đảo chiều chỉ mục từ tập `followers` khổng lồ sang tập `following` nhỏ gọn kết hợp `SISMEMBER` `O(1)`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Sorted Set, bảng xếp hạng, vị trí địa lý và hàng đợi theo thời gian"
+    cases:
+      - index: 0
+        situation: "Trò chơi trực tuyến cập nhật điểm của hàng trăm nghìn người chơi và hiển thị bảng xếp hạng toàn cầu theo thời gian thực; Redis Sorted Set được cân nhắc để lấy thứ hạng, giải quyết điểm bằng nhau và chốt kết quả mỗi mùa."
+        resolve: "Dùng Redis Sorted Set `lb:season:{season_id}` với `ZADD` (hoặc `ZINCRBY`) cập nhật điểm `O(log N)` và `ZREVRANK`/`ZREVRANGE` lấy hạng. Để giải quyết trường hợp bằng điểm (người đạt điểm trước xếp trên), mã hóa phần thập phân nghịch đảo thời gian vào score trong giới hạn độ chính xác 53-bit mantissa của float64, hoặc tách phần sắp xếp phụ ở tầng ứng dụng cho nhóm đồng hạng. Cuối mùa, đóng băng kết quả bằng cách sao chép toàn bộ bảng xếp hạng về DB quan hệ làm chứng từ chính thức bất biến."
+        knowledge: "Cấu trúc dữ liệu Sorted Set (skiplist + hash table) với độ phức tạp `O(log N)`, giới hạn biểu diễn số thực dấu phẩy động 64-bit (53-bit integer precision) khi nhồi tie-breaker vào score, và chốt snapshot cuối mùa về DB gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nền tảng học ngoại ngữ có bảng xếp hạng theo lớp, tuần và quốc gia, người dùng có thể đổi lớp giữa kỳ; cần thiết kế khóa Sorted Set và quy tắc tính điểm để tránh trộn dữ liệu giữa các kỳ hoặc lớp cũ."
+        resolve: "Tách khóa Sorted Set rõ ràng theo chiều phân mảnh và chu kỳ thời gian: `lb:week:{yyyyWW}:class:{class_id}` và `lb:week:{yyyyWW}:country:{country_code}` kèm TTL dọn tự động sau khi hết tuần cộng khoảng lưu trữ tra cứu. Khi người dùng đổi lớp giữa kỳ, tùy quy chế nghiệp vụ mà xóa điểm khỏi lớp cũ (`ZREM`) hoặc giữ nguyên phần đã ghi ở lớp cũ và chỉ cộng điểm mới vào lớp mới, đồng thời duy trì một Hash nguồn `user:week_pts:{yyyyWW}:{user_id}` để tránh tính trùng hay sai tổng điểm khi chuyển lớp."
+        knowledge: "Thiết kế khóa Sorted Set theo phạm vi và cửa sổ thời gian (scoped & time-bucketed keys), nhất quán dữ liệu khi thành viên chuyển nhóm (membership migration semantics) và tự động thu hồi khóa chu kỳ cũ bằng TTL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng phát hiện xu hướng cần sắp xếp hashtag theo số lượt tương tác gần đây, nhưng các tương tác cũ phải giảm ảnh hưởng theo thời gian; đội phát triển cần xác định cách cập nhật điểm và loại bỏ dữ liệu không còn giá trị trong Redis."
+        resolve: "Áp dụng mô hình suy giảm theo thời gian bằng các cửa sổ nhỏ (ví dụ bucket 5 phút hoặc 1 giờ) rồi định kỳ gộp bằng `ZUNIONSTORE` với trọng số giảm dần theo tuổi của bucket, hoặc dùng công thức quy đổi điểm hàm mũ về một mốc thời gian cố định `T0` cộng trực tiếp qua `ZINCRBY` (nhân trọng số `exp((t - T0)/tau)`). Định kỳ cắt bỏ phần tử đuôi ít tương tác bằng `ZREMRANGEBYRANK` / `ZREMRANGEBYSCORE` (và đặt TTL cho từng bucket cũ) để loại bỏ hoàn toàn hashtag nguội lạnh khỏi RAM mà không cần quét toàn bộ tập."
+        knowledge: "Thuật toán tính điểm suy giảm theo thời gian (time-decay scoring) bằng bucket cửa sổ trượt cộng trọng số (`ZUNIONSTORE WEIGHTS`) hoặc quy đổi mốc chuẩn hàm mũ, kết hợp cắt tỉa phần tử đuôi (`ZREMRANGEBYRANK`) kiểm soát bộ nhớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống đặt lịch sửa xe ưu tiên công việc theo hạn xử lý và mức khẩn cấp, đồng thời cho phép thay đổi thứ tự trong lúc nhân viên nhận việc; nhóm kỹ thuật cần đánh giá cách dùng Sorted Set và bảo vệ việc phân công khỏi trùng lặp."
+        resolve: "Dùng Sorted Set `repair:queue:{garage_id}` với `score` tổng hợp mức khẩn cấp và thời hạn (số nhỏ hơn ưu tiên cao hơn). Khi nhân viên nhận việc, dùng lệnh nguyên tử `ZPOPMIN` hoặc Lua script đọc phần tử đầu, kiểm tra điều kiện và xóa khỏi hàng đợi ngay lập tức để không hai nhân viên nào nhận trùng một việc. Nếu quản lý thay đổi độ khẩn cấp trong lúc chờ, chạy Lua script chỉ `ZADD` cập nhật lại score khi công việc vẫn đang tồn tại trong Sorted Set (tránh hồi sinh công việc đã được nhận)."
+        knowledge: "Hàng đợi ưu tiên (priority queue) trên Redis Sorted Set, thao tác pop nguyên tử `ZPOPMIN` / Lua script tránh phân công trùng cho nhiều worker, và xử lý tranh chấp cập nhật điểm số trong lúc lấy việc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đơn vị giao hàng muốn hiển thị tài xế gần người đặt và thường xuyên cập nhật vị trí từ thiết bị di động; cần đánh giá các lệnh không gian của Redis, tần suất cập nhật và cách loại bỏ tọa độ đã cũ."
+        resolve: "Sử dụng nhóm lệnh không gian địa lý `GEOADD` và `GEOSEARCH` (dựa trên Sorted Set mã hóa tọa độ bằng Geohash 52-bit) tại khóa `drivers:geo:{city_id}`. Vì GEO set không hỗ trợ TTL cho từng thành viên, lưu kèm một Sorted Set phụ `drivers:heartbeat:{city_id}` ghi mốc `last_seen_at`; định kỳ dọn tài xế quá hạn bằng cách lấy danh sách quá hạn từ `drivers:heartbeat` và gọi `ZREM` trên cả hai khóa. Nếu tần suất GPS quá dày, lọc ở thiết bị hoặc gateway chỉ đẩy vào Redis khi xe di chuyển vượt ngưỡng hoặc mỗi 3-5 giây."
+        knowledge: "Mô hình dữ liệu Redis Geospatial (`GEOADD`, `GEOSEARCH` dựa trên Sorted Set + Geohash 52-bit), hạn chế không có per-member TTL và mẫu phối hợp Sorted Set heartbeat phụ để dọn dữ liệu vị trí cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng giao hàng theo dõi thời hạn giao của hàng triệu đơn và cần phát hiện đơn quá hạn theo từng phút; nhóm dữ liệu cân nhắc Sorted Set theo mốc thời gian nhưng phải tránh xử lý một đơn nhiều lần khi worker chạy song song."
+        resolve: "Lưu các đơn đang hoạt động vào Sorted Set phân mảnh theo bucket `orders:due:{shard_id}` với `score = due_timestamp` để mỗi phút worker quét khoảng `(-inf, now]` bằng Lua script: lấy lô nhỏ (`ZRANGE ... BYSCORE LIMIT 0 200`), xóa ngay khỏi Sorted Set (`ZREM`) hoặc chuyển sang hàng đợi xử lý trong cùng bước nguyên tử rồi mới phát sự kiện cảnh báo. Chia thành nhiều shard và giới hạn lô (`LIMIT`) giúp không tạo Big Key hàng triệu phần tử trên một nút và ngăn hai worker cùng xử lý một đơn quá hạn."
+        knowledge: "Hàng đợi trì hoãn/đến hạn (delayed/deadline queue) bằng Sorted Set, mẫu atomic claim-and-remove (`ZRANGEBYSCORE` + `ZREM` trong Lua script), và phân mảnh khóa (sharding) kết hợp giới hạn lô (`LIMIT`) để giữ độ trễ quét ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Khóa phân tán, điều phối tác vụ và hàng đợi công việc"
+    cases:
+      - index: 0
+        situation: "Dịch vụ đặt chỗ giữ ghế trong thời gian ngắn trước thanh toán, khách có thể mở hai phiên và đặt cùng ghế trong một giây; cần mô hình hóa khóa giữ chỗ, thời hạn, việc gia hạn và xử lý khi quá trình thanh toán kéo dài hơn TTL."
+        resolve: "Khi giữ ghế, thực thi `SET lock:seat:{event_id}:{seat_id} {hold_token} NX PX 300000` để bảo đảm chỉ một phiên chiếm được ghế và lưu `hold_token` gắn với phiên thanh toán. Nếu cần gia hạn khi khách sắp hết giờ, dùng Lua script chỉ `PEXPIRE` khi giá trị khóa vẫn khớp `hold_token` (không vượt trần giữ tối đa). Quan trọng nhất, nếu quá trình thanh toán kéo dài hơn TTL khiến khóa Redis hết hạn và người khác đặt mất ghế, tầng DB xác nhận đơn cuối cùng phải kiểm tra trạng thái ghế trước khi chốt vé và tự động hoàn tiền nếu ghế đã bán."
+        knowledge: "Khóa phân tán an toàn trên Redis (`SET NX PX` kèm owner token), gia hạn có kiểm tra quyền sở hữu (safe lock extension via Lua), và hiểu giới hạn của khóa Redis trước kịch bản thanh toán kéo dài (cần kiểm chứng cuối tại DB hoặc quy trình bồi hoàn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhiều máy chủ cùng thực hiện một tác vụ tổng hợp báo cáo theo giờ, Redis được chọn để phối hợp tránh chạy trùng; nhóm thiết kế phải giải quyết khóa hết hạn khi tác vụ chưa xong và ngăn tiến trình cũ ghi đè kết quả mới."
+        resolve: "Không chỉ dựa vào khóa `SET NX PX` vì tiến trình giữ khóa có thể bị tạm dừng (GC pause, nghẽn I/O) lâu hơn TTL, khiến server thứ hai lấy khóa mới rồi server cũ tỉnh dậy ghi đè kết quả. Giải pháp chuẩn là kết hợp fencing token (bộ đếm tăng dần `INCR fence:report:{job_id}` cấp mỗi lần giành khóa): mọi lệnh ghi kết quả cuối cùng xuống DB hoặc bộ nhớ lưu trữ phải kèm điều kiện `WHERE last_fence_token < current_token`. Đồng thời dùng watchdog gia hạn TTL định kỳ khi tiến trình còn sống và kiểm tra owner token qua Lua trước khi `DEL` khóa."
+        knowledge: "Vấn đề an toàn của khóa phân tán khi tiến trình bị đình trệ (process pause vs. TTL expiration), cơ chế Fencing Token (số thứ tự đơn điệu) chặn ghi đè từ tiến trình lỗi thời, và giải phóng khóa an toàn bằng Lua script kiểm tra owner token."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Dịch vụ gửi email marketing chạy nhiều worker, mỗi chiến dịch có giới hạn thông lượng theo nhà cung cấp và yêu cầu không gửi trùng; cần cân nhắc dữ liệu điều phối trong Redis với cơ chế hàng đợi và chứng cứ hoàn thành ở hệ thống gốc."
+        resolve: "Tách rõ vai trò: hệ thống gốc (DB) quản lý trạng thái từng người nhận (`PENDING`, `SENT`, `FAILED`) với ràng buộc chống gửi trùng (`UNIQUE(campaign_id, recipient_id)`); Redis đảm nhiệm điều phối hàng đợi (Redis Streams hoặc List) và bộ đếm giới hạn tốc độ theo nhà cung cấp (`rl:esp:{provider_id}`, token bucket qua Lua script). Trước khi gọi API nhà cung cấp, worker lấy token tốc độ trên Redis và khóa trạng thái gửi ngắn hạn; ngay sau khi nhà cung cấp trả về `message_id`, lưu ngay chứng cứ hoàn thành vào DB gốc rồi mới `XACK` thông điệp."
+        knowledge: "Phối hợp hàng đợi Redis với Rate Limiter theo nhà cung cấp, mô hình giao nhận ít nhất một lần (at-least-once delivery) kết hợp chốt chứng cứ idempotent tại DB gốc (deduplication / delivery receipt log)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Redis Streams, Pub/Sub và truyền thông sự kiện"
+    cases:
+      - index: 0
+        situation: "Nền tảng bán hàng phát sự kiện tạo đơn tới nhiều dịch vụ qua Redis Streams, trong đó một dịch vụ xử lý chậm và có thể khởi động lại; cần thiết kế consumer group, cơ chế xác nhận và cách tiếp tục các thông điệp chưa hoàn tất."
+        resolve: "Tạo cho mỗi dịch vụ một Consumer Group riêng (`XGROUP CREATE stream:orders svc_name $ MKSTREAM`) để mọi dịch vụ đều nhận bản sao sự kiện độc lập, còn các worker trong cùng dịch vụ chia tải qua `XREADGROUP GROUP svc_name worker_1 COUNT 10 BLOCK 2000 STREAMS stream:orders >`. Khi worker khởi động lại, trước khi đọc tin mới bằng `>`, phải đọc lại các thông điệp đang treo trong Pending Entries List (PEL) của chính nó (`STREAMS stream:orders 0`), hoặc dùng `XAUTOCLAIM` định kỳ tiếp quản thông điệp từ worker đã chết lâu, và chỉ gọi `XACK` sau khi xử lý xong."
+        knowledge: "Mô hình Consumer Group trong Redis Streams, bộ đệm Pending Entries List (PEL), cơ chế xác nhận `XACK`, khôi phục thông điệp chưa hoàn tất bằng `XREADGROUP ... 0` và chuyển giao quyền sở hữu thông điệp quá hạn bằng `XAUTOCLAIM`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống xử lý thanh toán nhận sự kiện từ Redis Streams, worker có thể chết sau khi ghi tiền nhưng trước khi xác nhận thông điệp; cần thiết kế chống xử lý trùng và truy vết sự kiện khi thông điệp được giao lại."
+        resolve: "Vì Redis Streams với `XREADGROUP` + `XACK` bảo đảm ngữ nghĩa at-least-once, worker chết sau khi ghi tiền nhưng trước `XACK` chắc chắn sẽ khiến thông điệp được giao lại. Do đó nghiệp vụ ghi tiền ở DB phải thiết kế idempotent: dùng chính `stream_entry_id` hoặc `business_event_id` làm khóa duy nhất trong bảng sổ cái/lịch sử xử lý (`UNIQUE(event_id)`) nằm trong cùng transaction ghi tiền. Khi thông điệp được giao lại, worker phát hiện `event_id` đã tồn tại trong DB thì bỏ qua bước ghi tiền, ghi log truy vết lần giao lại và thực hiện `XACK` ngay."
+        knowledge: "Ngữ nghĩa chuyển phát ít nhất một lần (at-least-once delivery) trong Redis Streams, thiết kế consumer bất biến/idempotent (idempotent consumer pattern) lưu `event_id` trong cùng giao dịch cơ sở dữ liệu nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng giao đồ ăn có luồng sự kiện từ đặt đơn, nhà hàng nhận và tài xế giao; một số sự kiện đến muộn so với thực tế, khiến trạng thái bị lùi; nhóm dữ liệu cần xác định định danh, thứ tự và cách cập nhật trạng thái từ Redis Streams."
+        resolve: "Không dựa vào thứ tự đến của thông điệp trên Stream làm chân lý duy nhất khi nhiều nguồn độc lập đẩy sự kiện. Mỗi sự kiện trong Redis Streams phải mang `order_id`, `event_time` và `state_rank` (hoặc `sequence_no` đơn điệu theo nguồn); khi consumer cập nhật trạng thái hiện tại của đơn hàng (trong Redis Hash hoặc DB), dùng điều kiện kiểm tra đơn điệu (Lua script hoặc `WHERE current_state_rank < new_state_rank`). Nếu sự kiện đến muộn có thứ bậc cũ hơn trạng thái hiện tại, vẫn ghi vào nhật ký lịch sử nhưng bỏ qua bước ghi đè trạng thái hiện tại."
+        knowledge: "Phân biệt thứ tự ghi vào Stream (ingestion order) với thứ tự nghiệp vụ thực tế (domain event order), cập nhật trạng thái đơn điệu (monotonic state transition) chống sự kiện đến muộn ghi đè lùi trạng thái."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội phân tích cần dùng lại toàn bộ sự kiện đặt hàng của một tuần từ Redis Streams để dựng lại số liệu, trong khi hệ thống phải giới hạn bộ nhớ; cần xác định chính sách giữ lịch sử và điểm chuyển dữ liệu sang kho lưu trữ dài hạn."
+        resolve: "Redis Streams giữ toàn bộ dữ liệu trong RAM nên không phù hợp lưu lịch sử nhiều tuần vô hạn; cần cấu hình cắt tỉa định kỳ bằng `XTRIM stream:orders MAXLEN ~ N` hoặc `MINID ~ <cutoff_ms>` (dùng `~` để cắt theo macro-node hiệu quả). Để bảo đảm đội phân tích không mất sự kiện trước khi bị `XTRIM`, thiết lập một Consumer Group chuyên trách archiver liên tục đọc từ Stream và đẩy theo lô sang kho lưu trữ dài hạn (như Object Storage/Parquet, Kafka hoặc Data Warehouse), đồng thời chỉ cho phép `XTRIM MINID` tiến qua mốc ID nhỏ nhất mà archiver đã `XACK`."
+        knowledge: "Cơ chế giới hạn bộ nhớ Redis Streams (`XADD/XTRIM` với `MAXLEN ~` và `MINID ~`), vai trò bộ nhớ nóng ngắn hạn của Redis Streams so với kho lưu trữ sự kiện dài hạn (cold archive), và đồng bộ ngưỡng cắt tỉa theo tiến độ consumer archiver."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Dịch vụ xử lý ảnh có hàng nghìn tác vụ thất bại tạm thời, cần thử lại có giới hạn rồi chuyển sang luồng kiểm tra thủ công; nhóm kỹ thuật phải thiết kế cách theo dõi số lần thử, tác vụ tồn đọng và quyền sở hữu thông điệp."
+        resolve: "Tận dụng lệnh `XPENDING` để kiểm tra `delivery_count` và thời gian nhàn rỗi (`idle_time`) của các thông điệp chưa `XACK` trong PEL, kết hợp `XAUTOCLAIM` để worker khác nhận lại tác vụ khi worker cũ treo. Nếu `delivery_count` vượt ngưỡng `max_retries` (ví dụ 5 lần), worker chủ động đẩy payload kèm thông tin lỗi vào một Stream riêng đóng vai trò Dead Letter Queue (`stream:img:dlq`) để kiểm tra thủ công, rồi gọi `XACK` giải phóng bản ghi khỏi PEL của luồng chính. Nếu cần độ trễ giữa các lần retry, đẩy sang Sorted Set trì hoãn trước khi đưa lại vào Stream."
+        knowledge: "Cơ chế theo dõi số lần giao nhận qua `XPENDING` (`delivery count`) và chuyển giao quyền sở hữu `XAUTOCLAIM`, mẫu Dead Letter Queue (DLQ) trong Redis Streams và chiến lược retry có giãn cách (backoff)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng chứng khoán phát cập nhật giá đến trình duyệt qua Redis Pub/Sub, nhưng người dùng rớt mạng trong vài giây vẫn muốn nhận phần cập nhật bị bỏ lỡ; nhóm kiến trúc cần đánh giá giới hạn phát tin tức thời và nhu cầu lưu lịch sử."
+        resolve: "Redis Pub/Sub hoạt động theo cơ chế fire-and-forget: tin nhắn không được lưu trữ, nên client rớt mạng vài giây sẽ mất hoàn toàn các gói tin phát trong lúc ngắt kết nối. Để khắc phục, giữ Pub/Sub nếu cần broadcast siêu nhẹ khi đang online nhưng lưu thêm lịch sử ngắn hạn vào Redis Streams (`XADD stream:quote:{symbol} MAXLEN ~ 1000 * ...`) với ID tuần tự; khi WebSocket trình duyệt kết nối lại, client gửi `last_event_id` đã nhận để server dùng `XRANGE` bù toàn bộ cập nhật bị lỡ trước khi tiếp tục nghe luồng trực tiếp."
+        knowledge: "Đặc tính fire-and-forget (không lưu trữ, không bù tin) của Redis Pub/Sub so với mô hình nhật ký có ID tuần tự (replayable log) của Redis Streams (`XRANGE`/`XREAD`) phục vụ bù dữ liệu khi mất kết nối ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một doanh nghiệp dùng Redis Streams để kết nối nhiều nhóm triển khai độc lập, mỗi nhóm cần nhận đầy đủ sự kiện nhưng các worker trong nhóm phải chia tải; cần thiết kế consumer group và cách khôi phục sau khi nhóm thêm hoặc bớt worker."
+        resolve: "Tạo một Consumer Group riêng biệt cho mỗi nhóm triển khai nghiệp vụ (ví dụ `grp_analytics`, `grp_notify`, `grp_crm`) cùng lắng nghe một Stream chung; mỗi nhóm tự duy trì `last_delivered_id` và PEL độc lập. Khi thêm worker mới vào một nhóm, chỉ cần đăng ký tên consumer mới trong `XREADGROUP ... >` là Redis tự động chia thông điệp mới; khi một worker bị gỡ bỏ hoặc sập, chạy `XAUTOCLAIM` để các worker còn lại thu hồi thông điệp tồn đọng trong PEL của worker cũ rồi gọi `XGROUP DELCONSUMER` dọn tên consumer chết để tránh rò rỉ metadata PEL."
+        knowledge: "Phân phối fan-out đa nhóm kết hợp cân bằng tải nội bộ nhóm (competing consumers) trong Redis Streams, quản lý vòng đời consumer (`XGROUP DELCONSUMER`) và thu hồi tồn đọng khi mở rộng/thu hẹp worker (`XAUTOCLAIM`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Hệ thống thông báo có nhiều nghìn kết nối WebSocket, mỗi tin nhắn chỉ cần phát cho các máy chủ đang giữ phiên của người nhận; nhóm phát triển cần chọn mô hình kênh Pub/Sub và xử lý trường hợp máy chủ nhận tin gián đoạn."
+        resolve: "Tránh tạo hàng triệu kênh Pub/Sub riêng cho từng người dùng nếu phần lớn kênh ít hoạt động hoặc gây phình bảng đăng ký kênh trên mọi node Redis Cluster (với Cluster nên dùng Sharded Pub/Sub `SSUBSCRIBE`/`SPUBLISH` từ Redis 7+ để tin nhắn không broadcast toàn cụm). Thiết kế bảng định tuyến ánh xạ `user_id -> gateway_server_id` (Redis Set/Hash có TTL) để dịch vụ gửi tin chỉ `PUBLISH`/`SPUBLISH` vào đúng kênh của `gateway_server_id` đang giữ kết nối WebSocket. Đồng thời lưu tin nhắn vào hộp thư bền vững (DB/Stream) để khi máy chủ WebSocket hoặc client gián đoạn kết nối lại có thể đồng bộ phần tin bị lỡ."
+        knowledge: "Thiết kế định tuyến Pub/Sub theo máy chủ gateway (server-targeted routing) thay vì kênh quá phân mảnh, Sharded Pub/Sub (`SPUBLISH`/`SSUBSCRIBE`) giảm chi phí broadcast trong Redis Cluster, và tách kênh thông báo tức thời với hộp thư lưu trữ bền vững."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Chiến lược vô hiệu hóa cache, thiết kế khóa và tiến hóa schema"
+    cases:
+      - index: 0
+        situation: "Ứng dụng kiểm tra trạng thái thanh toán dùng Redis làm cache trước cơ sở dữ liệu chính, nhưng giao dịch mới hoàn tất lại bị hiển thị đang chờ do bản cache cũ; cần thiết kế chiến lược vô hiệu hóa và thứ tự cập nhật qua nhiều dịch vụ."
+        resolve: "Xác định nguyên nhân phổ biến là race condition giữa luồng đọc nạp cache cũ và luồng ghi xóa cache (hoặc xóa cache trước khi DB commit). Giải pháp: (1) chỉ phát lệnh xóa khóa (`DEL`) hoặc cập nhật cache sau khi transaction DB đã commit thành công (`afterCommit` hoặc Outbox/CDC); (2) áp dụng xóa trễ hai lần (delayed double-delete) hoặc gắn `version` đơn điệu vào giá trị cache (Lua script chỉ cho phép ghi đè nếu `new_version > cached_version`); (3) với màn hình xác nhận thanh toán nhạy cảm, đọc thẳng từ DB chính hoặc bỏ qua cache ngay sau bước hoàn tất."
+        knowledge: "Các bất thường nhất quán giữa DB và Cache (stale read race condition), thứ tự Cache-Aside `update DB -> afterCommit delete cache`, cập nhật có điều kiện theo phiên bản (monotonic versioned write) và đường đọc bypass cho trạng thái quan trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống tra cứu chuyến bay cache kết quả tìm kiếm theo ngày, sân bay và hạng vé, nhưng hàng triệu tổ hợp truy vấn tạo lượng khóa lớn; cần quyết định cấu trúc khóa, mức tái sử dụng dữ liệu và thời điểm bỏ các kết quả ít truy cập."
+        resolve: "Chuẩn hóa khóa tìm kiếm theo dạng chính tắc (`flight:search:{origin}:{dest}:{date}:{cabin}`, sắp xếp tham số cố định) và tách dữ liệu bán tĩnh (lịch bay theo chặng-ngày) khỏi giá/chỗ trống biến động nhanh để tăng tỷ lệ tái sử dụng giữa nhiều truy vấn tương tự. Giới hạn bộ nhớ dành cho cache tìm kiếm bằng chính sách eviction `allkeys-lfu` (ưu tiên giữ tuyến bay nóng, loại bỏ tổ hợp hiếm) kết hợp TTL ngắn phù hợp độ tươi giá vé. Có thể nén payload giá trị ở tầng ứng dụng nếu kết quả tìm kiếm dài."
+        knowledge: "Chuẩn hóa khóa truy vấn (canonical cache key), tách lớp dữ liệu có tỷ lệ tái sử dụng cao (reusable sub-results), và chọn chính sách giải phóng bộ nhớ `allkeys-lfu` dựa trên tần suất truy cập cho không gian khóa tìm kiếm rộng lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trang báo điện tử có hàng trăm phiên bản bài viết theo ngôn ngữ, thiết bị và khu vực, mỗi lần biên tập cần xóa đúng cache liên quan; nhóm kỹ thuật phải thiết kế namespace khóa và cách tìm những khóa phụ thuộc cùng nội dung."
+        resolve: "Dùng kiến trúc khóa có phiên bản nội dung (Versioned Key / Generation Token): lưu một khóa gốc nhỏ `article:ver:{article_id}` chứa số phiên bản hiện tại (ví dụ `v42`), còn các khóa cache biến thể đặt tên là `article:v42:{article_id}:{lang}:{device}:{region}` với TTL cố định. Khi biên tập viên sửa bài viết, chỉ cần chạy một lệnh `INCR article:ver:{article_id}`: toàn bộ hàng trăm biến thể cũ lập tức trở thành khóa không còn được đọc và tự hết hạn theo TTL mà không cần dùng `KEYS`/`SCAN` hay duy trì danh sách xóa khổng lồ."
+        knowledge: "Kỹ thuật vô hiệu hóa hàng loạt O(1) bằng Khóa Phiên Bản (Versioned Cache Keys / Generation Tagging) kết hợp TTL tự dọn biến thể cũ, khắc phục nhược điểm cần quét khóa hoặc khóa phụ thuộc phức tạp của tag-based invalidation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống SaaS lưu dữ liệu tạm cho nhiều doanh nghiệp chung một Redis Cluster, nhưng một tenant có lưu lượng tăng mạnh có thể gây chậm tenant khác; cần đánh giá quy tắc đặt khóa, phân bố tải và mức cô lập phù hợp."
+        resolve: "Đặt tiền tố khóa bắt buộc theo tenant (`t:{tenant_id}:...`) giúp theo dõi dung lượng/lưu lượng từng tenant và hỗ trợ phân tán đều trên các shard Cluster (tránh dùng `{tenant_id}` hash tag chung cho toàn bộ khóa của một tenant khổng lồ vì sẽ dồn mọi tải của tenant đó vào đúng một node/slot). Để ngăn hàng xóm ồn ào (noisy neighbor), áp dụng giới hạn lưu lượng (rate limit/quota) và kích thước payload theo tenant ở tầng ứng dụng, hoặc tách các tenant VIP/lưu lượng quá lớn sang cụm Redis riêng nhằm bảo đảm cô lập vật lý."
+        knowledge: "Bài toán Noisy Neighbor trong môi trường Redis multi-tenant, tác động hai mặt của Hash Tag `{...}` trên Redis Cluster (giúp thao tác đa khóa nhưng dễ gây lệch tải slot), và chiến lược cô lập theo cấp độ (logical quota vs. dedicated cluster)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng thương mại dùng Redis String lưu JSON sản phẩm, nhưng nhiều phiên bản ứng dụng Java đọc ghi các phiên bản schema khác nhau trong một đợt phát hành; đội phát triển phải quản lý tương thích dữ liệu và chiến lược chuyển đổi khóa."
+        resolve: "Nhúng trường `schemaVersion` vào cấu trúc JSON và quy ước nguyên tắc tương thích tiến-lùi: ứng dụng mới chỉ thêm trường tùy chọn với giá trị mặc định, bỏ qua trường lạ khi deserialize (`ignoreUnknown = true`), và không đổi kiểu dữ liệu hay ý nghĩa của trường cũ trong lúc rollout song song. Khi cần thay đổi phá vỡ cấu trúc (breaking change), đổi tiền tố phiên bản ngay trong tên khóa (ví dụ từ `prod:v1:{id}` sang `prod:v2:{id}`) để bản cũ và bản mới chạy song song cô lập, rồi dọn khóa `v1` bằng TTL sau khi hoàn tất phát hành."
+        knowledge: "Quản trị tiến hóa lược đồ cache (cache schema evolution) trong triển khai rolling deployment: đọc dung sai (tolerant reader), tương thích ngược JSON và phân tách không gian tên khóa theo phiên bản (`key prefix versioning`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng Java dùng Redis Hash để ghi cấu hình khách hàng, song một giá trị được cập nhật bởi hai phiên bản service có tên trường khác nhau; cần định nghĩa hợp đồng dữ liệu và cách phát hiện thay đổi schema mà không mất thông tin."
+        resolve: "Định nghĩa hợp đồng dữ liệu tập trung (shared schema module hoặc JSON Schema registry) quy định danh sách tên field chuẩn, kiểu mã hóa và luật không tái sử dụng hay đổi tên field trực tiếp trong cùng một khóa Hash. Khi cần đổi tên field, thực hiện chuyển đổi theo giai đoạn (expand-and-contract): phiên bản mới ghi đồng thời cả field cũ và mới hoặc đọc ưu tiên field mới rồi fallback sang field cũ, kèm một trường siêu dữ liệu `_schema_ver` trong Hash để giám sát các khóa còn định dạng cũ và phát hiện sớm field ngoài hợp đồng."
+        knowledge: "Hợp đồng dữ liệu (data contract) cho cấu trúc linh hoạt Redis Hash, mẫu di trú lược đồ không gián đoạn Expand-and-Contract (dual-write / dual-read) và sử dụng trường siêu dữ liệu phiên bản (`_schema_ver`) để kiểm chứng tương thích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Tích hợp Java client, Spring Boot cache và xử lý retry"
+    cases:
+      - index: 0
+        situation: "Một hệ thống chạy Java với Lettuce xử lý nhiều lệnh Redis bất đồng bộ, nhưng khi lưu lượng tăng thì hàng chờ lệnh và thời gian phản hồi tăng; cần phân tích việc chia sẻ connection, mức đồng thời, timeout và backpressure."
+        resolve: "Lettuce mặc định chia sẻ một kết nối TCP duy nhất (multiplexed trên Netty event loop) cho mọi luồng, rất hiệu quả với lệnh nhỏ nhanh, nhưng khi lưu lượng quá lớn, payload to hoặc có lệnh chậm/blocking (`BLPOP`, Lua dài), hàng đợi lệnh trên kết nối dùng chung sẽ gây head-of-line blocking làm tăng độ trễ dây chuyền. Cần tách riêng connection cho các tác vụ blocking/PubSub, cân nhắc connection pool nếu workload có payload lớn hoặc đọc từ replica, cấu hình `commandTimeout` chặt chẽ, giới hạn `requestQueueSize` trong `ClientOptions` và áp dụng backpressure/từ chối sớm ở tầng ứng dụng thay vì để request chất đống gây OOM."
+        knowledge: "Kiến trúc I/O đơn kết nối ghép kênh (single multiplexed Netty connection) của Lettuce trong Java, hiện tượng head-of-line blocking khi trộn lệnh chậm/payload lớn, giới hạn hàng đợi nội bộ (`requestQueueSize`), `commandTimeout` và cơ chế backpressure."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Dịch vụ Spring Boot dùng Redis làm cache cho kết quả tìm tài khoản, nhưng hai phương thức có tham số gần giống nhau vô tình dùng chung một khóa; nhóm phát triển phải rà soát chiến lược tạo khóa, serialization và cách đo tỷ lệ cache hit."
+        resolve: "Trong Spring Cache (`@Cacheable`), không để key mặc định dựa trên tham số thô mà phải đặt `cacheNames` riêng biệt cho từng phương thức/miền nghiệp vụ và dùng `KeyGenerator` tùy biến (hoặc SpEL gồm tên phương thức + giá trị tham số chuẩn hóa) để loại bỏ va chạm khóa. Cấu hình `RedisCacheManager` với serializer thống nhất (ví dụ Jackson JSON an toàn thay cho `JdkSerializationRedisSerializer` mặc định cồng kềnh), đồng thời bật Micrometer metrics (`cache.gets` với tag `result=hit|miss` và `cache`) để theo dõi tỷ lệ cache hit chính xác theo từng phương thức."
+        knowledge: "Cơ chế sinh khóa trong Spring Cache Abstraction (`CacheManager`, `KeyGenerator`, `cacheNames`), nhược điểm của `JdkSerializationRedisSerializer` so với JSON/String serializer, và đo lường `cache.gets` hit/miss theo từng vùng cache qua Micrometer."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hệ thống Java giao dịch thanh toán gọi Redis qua mạng không ổn định và tự động thử lại khi timeout, dẫn tới một số bộ đếm tăng hai lần; cần xác định tác động của retry đối với lệnh có side effect và cơ chế ghi nhận yêu cầu duy nhất."
+        resolve: "Timeout ở client chỉ có nghĩa là không nhận được phản hồi kịp, trong khi Redis có thể đã thực thi xong lệnh đột biến như `INCR`, `HINCRBY` hoặc `LPUSH`; do đó tự động retry các lệnh không có tính idempotent ở mức giao thức sẽ làm tăng gấp đôi bộ đếm. Cần phân loại lệnh rõ ràng: chỉ cho phép tự động retry với lệnh đọc hoặc lệnh idempotent thuần túy (`GET`, `SET` giá trị cố định), còn với lệnh tăng bộ đếm phải tắt retry mù hoặc bọc bằng Lua script kèm `request_id` duy nhất (lưu tập `processed_req_ids` có TTL ngắn, nếu đã tồn tại thì bỏ qua cộng lại)."
+        knowledge: "Tính không bất biến (non-idempotency) của các lệnh đột biến như `INCR`/`LPUSH` khi xảy ra network timeout (partial failure), phân loại chính sách retry an toàn trên client và kỹ thuật bọc lệnh có side effect bằng khóa `request_id` idempotent trong Lua script."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Giao dịch MULTI/EXEC, WATCH, Lua script và pipelining"
+    cases:
+      - index: 0
+        situation: "Đội Java muốn thay thao tác đọc rồi ghi nhiều bước trên Redis bằng giao dịch MULTI/EXEC hoặc script, nhưng các điều kiện nghiệp vụ có thể thay đổi giữa các lệnh; cần đánh giá giới hạn atomicity và cách bảo vệ ràng buộc đồng thời."
+        resolve: "Cần hiểu đúng giới hạn của `MULTI/EXEC` trên Redis: nó chỉ xếp hàng các lệnh đã biết trước để chạy tuần tự không bị xen ngang, không hỗ trợ rollback khi có lỗi runtime bên trong và không thể đọc kết quả bước 1 để rẽ nhánh quyết định bước 2 ngay trong cùng khối `MULTI/EXEC`. Do đó, nếu cần đọc điều kiện nghiệp vụ (như kiểm tra `stock >= qty`) rồi mới trừ và ghi log, phải dùng Lua script (hoặc Redis Functions từ Redis 7) để toàn bộ logic đọc-kiểm tra-ghi thực thi nguyên tử trên một luồng đơn; nếu dùng `MULTI/EXEC` ở client thì phải kết hợp `WATCH` trên khóa điều kiện trước khi đọc."
+        knowledge: "Bản chất của `MULTI/EXEC` trong Redis (thực thi tuần tự cô lập, không rollback lỗi runtime, không hỗ trợ luồng điều khiển động từ kết quả đọc bên trong) so với tính nguyên tử kèm rẽ nhánh logic của Lua Script / Redis Functions."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hai dịch vụ cùng chỉnh số lượng trong giỏ hàng Redis, thao tác đọc rồi ghi khiến một bản cập nhật biến mất; nhóm phát triển phải đánh giá optimistic locking với WATCH, hành vi khi xung đột và chiến lược thử lại."
+        resolve: "Với Optimistic Locking bằng `WATCH`: client gọi `WATCH cart:{id}`, đọc giá trị hiện tại, tính số lượng mới rồi mở `MULTI` -> `HSET` -> `EXEC`. Nếu có dịch vụ khác sửa `cart:{id}` giữa `WATCH` và `EXEC`, Redis hủy giao dịch và `EXEC` trả về `nil`; ứng dụng bắt `nil` để chạy vòng lặp thử lại với backoff ngắn và giới hạn số lần thử. Tuy nhiên, nếu tranh chấp trên cùng giỏ rất cao hoặc chỉ cần cộng/trừ đơn thuần, nên thay thế bằng `HINCRBY` hoặc Lua script để tránh chi phí retry nhiều vòng mạng."
+        knowledge: "Cơ chế Optimistic Concurrency Control (OCC) bằng `WATCH`/`MULTI`/`EXEC`/`UNWATCH` trên Redis, hành vi trả về `nil` khi xảy ra xung đột khóa bị theo dõi, và thiết kế vòng lặp retry có giới hạn kèm jitter."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một luồng đặt hàng yêu cầu kiểm tra tồn, giữ số lượng và cập nhật bộ đếm trong cùng Redis instance với lưu lượng cao; nhóm kỹ thuật cân nhắc Lua script nhưng phải đánh giá thời gian chạy và ảnh hưởng tới các lệnh khác."
+        resolve: "Lua script thực thi nguyên tử trên luồng đơn chính của Redis, nghĩa là trong lúc script chạy, mọi request khác tới cùng shard đều bị chặn. Vì vậy script đặt hàng phải cực kỳ gọn nhẹ: không vòng lặp lớn trên tập dữ liệu không giới hạn, không gọi lệnh quét như `KEYS`/`HGETALL` trên khóa lớn, chỉ thao tác trên một vài khóa cố định với độ phức tạp `O(1)` để thời gian chạy dưới vài trăm micro giây. Trên Redis Cluster, toàn bộ khóa truyền vào `KEYS[]` của script phải nằm cùng một hash slot và cần giám sát `SLOWLOG` cùng `lua-time-limit`."
+        knowledge: "Mô hình thực thi đơn luồng (single-threaded command execution) của Redis đối với Lua Script/Functions, tác động chặn toàn cục (head-of-line blocking) khi script kéo dài, quy tắc truyền khóa `KEYS[]` / `ARGV[]` và ràng buộc cùng hash slot trong Cluster."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nền tảng ghi vài nghìn cập nhật Redis nhỏ cho một batch nhập hàng, khiến chi phí round trip chiếm phần lớn độ trễ; nhóm Java cần đánh giá pipelining, giới hạn kích thước batch và cách xử lý lỗi từng lệnh."
+        resolve: "Dùng Pipelining gộp nhiều lệnh Redis vào một lượt gửi qua TCP để triệt tiêu thời gian chờ mạng (RTT) giữa từng lệnh, giúp tăng thông lượng gấp nhiều lần. Không nhồi toàn bộ hàng nghìn lệnh vào một pipeline khổng lồ vì sẽ làm phình bộ nhớ đệm của Redis (`client-output-buffer-limit`) và chặn luồng chính quá lâu; nên chia batch khoảng 100-500 lệnh mỗi pipeline. Vì các lệnh trong pipeline chạy độc lập (không phải giao dịch nguyên tử), tầng Java phải duyệt danh sách kết quả trả về theo đúng thứ tự chỉ số để phát hiện từng lệnh lỗi và chỉ retry các lệnh thất bại có tính idempotent."
+        knowledge: "Cơ chế Pipelining giảm chi phí Round-Trip Time (RTT) mạng, khác biệt giữa Pipeline (không cô lập, không nguyên tử, gửi lô) với `MULTI/EXEC`, giới hạn kích thước batch tối ưu và xử lý lỗi từng phần (partial failure handling) trong kết quả lô."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng gửi nhiều thay đổi Redis và sau đó ghi vào cơ sở dữ liệu quan hệ trong một nghiệp vụ thanh toán; cần xác định ranh giới giao dịch giữa hai hệ thống và cách phục hồi khi chỉ một bên lưu thành công."
+        resolve: "Redis và RDBMS không chia sẻ giao dịch phân tán hai pha (2PC/XA) an toàn và hiệu năng cao, nên cần xác định RDBMS làm ranh giới giao dịch nguồn sự thật (commit DB trước) trong nghiệp vụ thanh toán. Nếu bắt buộc phải cập nhật trạng thái tạm trên Redis trước (ví dụ giữ hạn mức), phải áp dụng mẫu Saga / Bù trừ (Compensating Action) hoặc Transactional Outbox: nếu ghi DB thất bại thì hoàn tác khóa/bộ đếm trên Redis (đẩy vào hàng đợi phục hồi nếu hoàn tác lỗi mạng); ngược lại nếu DB thành công mà Redis lỗi cập nhật thì worker đọc Outbox/CDC đồng bộ bù vào Redis."
+        knowledge: "Giới hạn ranh giới giao dịch (transaction boundary) giữa Redis và RDBMS (không hỗ trợ 2PC nguyên bản), mẫu Outbox/CDC đảm bảo nhất quán cuối cùng (eventual consistency) và cơ chế bù trừ (compensating action) khi một hệ thống thất bại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Cơ chế TTL, hết hạn khóa và chính sách giải phóng bộ nhớ"
+    cases:
+      - index: 0
+        situation: "Hệ thống lưu trạng thái khóa tạm với TTL nhưng sau vài giờ nhận thấy nhiều khóa đã bị bỏ hết hạn vẫn chiếm bộ nhớ trong thống kê; nhóm vận hành phải hiểu cơ chế xóa theo thời gian và phân biệt khóa còn hiệu lực với bộ nhớ đã cấp phát."
+        resolve: "Redis giải phóng khóa hết hạn theo hai cơ chế: xóa thụ động (passive) khi client đọc trúng khóa hết hạn, và xóa chủ động (active) bằng cách lấy mẫu ngẫu nhiên một số ít khóa có TTL mỗi chu kỳ (`hz`) và lặp lại nếu tỷ lệ hết hạn cao. Do đó khóa ít được truy cập có thể nằm lại trong RAM một thời gian sau khi hết hạn; ngoài ra bộ cấp phát `jemalloc` có thể chưa trả trang RAM phân mảnh về hệ điều hành ngay nên `used_memory_rss` vẫn cao dù `used_memory` giảm. Cần theo dõi `expired_keys`, `mem_fragmentation_ratio` trong `INFO` và bật `activedefrag yes` nếu phân mảnh kéo dài."
+        knowledge: "Cơ chế hết hạn kép của Redis (Lazy/Passive expiration khi truy cập + Active probabilistic sampling), sự khác biệt giữa `used_memory` (dữ liệu logic) và `used_memory_rss` (bộ nhớ vật lý jemalloc giữ lại), cùng hiện tượng phân mảnh bộ nhớ (memory fragmentation)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Dịch vụ gia hạn phiên khi người dùng hoạt động, mỗi yêu cầu lại làm mới TTL và khiến một số phiên tồn tại nhiều tuần; nhóm bảo mật cần xác định tuổi thọ tối đa và trường hợp không được gia hạn dù còn hoạt động."
+        resolve: "Tách rõ idle timeout (thời gian không hoạt động, được làm mới qua `EXPIRE`) và absolute max lifetime (thời hạn tối đa tuyệt đối của phiên, không bao giờ gia hạn thêm). Lưu trường `abs_expires_at` ngay trong Redis Hash của phiên lúc đăng nhập; mỗi khi người dùng gửi yêu cầu mới, Lua script kiểm tra `now < abs_expires_at`: nếu chưa vượt quá thì đặt TTL mới bằng `min(idle_ttl, abs_expires_at - now)`, còn nếu đã quá hạn hoặc gặp sự kiện nhạy cảm (đổi mật khẩu, thu hồi quyền, nghi ngờ chiếm đoạt) thì xóa ngay phiên và bắt đăng nhập lại."
+        knowledge: "Phân biệt thời hạn không hoạt động (sliding/idle expiration) và tuổi thọ tối đa tuyệt đối (absolute session lifetime) trong bảo mật phiên, cách thực thi giới hạn trần TTL bằng Lua script khi gia hạn phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một chương trình khuyến mãi theo giờ địa phương cho phép nhận ưu đãi đến đúng nửa đêm, nhưng hệ thống chạy ở nhiều múi giờ và thời điểm đổi giờ có thể thay đổi; cần thiết kế thời điểm hết hạn Redis nhất quán với lịch nghiệp vụ."
+        resolve: "Không dùng TTL tương đối (`EX` tính nhẩm số giây trên server đặt tại múi giờ khác) vì dễ lệch khi máy chủ khác múi giờ hoặc rơi qua ngày đổi giờ mùa hè (DST). Thay vào đó, tính toán chính xác thời điểm nửa đêm theo múi giờ địa phương của chiến dịch/người dùng (quy đổi sang epoch giây/mili-giây UTC) rồi dùng lệnh `EXPIREAT` / `PEXPIREAT` để gắn mốc hết hạn tuyệt đối cho khóa Redis. Ngoài ra vẫn phải lưu và kiểm tra điều kiện hiệu lực ngay trong DB/payload để nếu có sự cố đồng hồ hay thay đổi lịch đột xuất hệ thống vẫn từ chối chính xác."
+        knowledge: "Phân biệt `EXPIRE` (TTL tương đối) với `EXPIREAT`/`PEXPIREAT` (mốc thời gian tuyệt đối theo Unix UTC timestamp), xử lý múi giờ và Daylight Saving Time (DST) bằng cách chuẩn hóa sang epoch UTC từ lớp nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng xử lý ảnh tạo khóa tạm cho kết quả trung gian, nhưng cấu hình eviction xóa cả dữ liệu phiên quan trọng khi bộ nhớ gần đầy; đội vận hành cần phân loại dữ liệu và lựa chọn chính sách bộ nhớ phù hợp với yêu cầu từng loại."
+        resolve: "Tuyệt đối không trộn dữ liệu quan trọng không thể mất (phiên người dùng, khóa phân tán, hàng đợi) vào chung Redis instance với dữ liệu cache tái tạo được khi bật `allkeys-*`. Giải pháp chuẩn là tách riêng hai Redis instance/cluster: instance chuyên cache đặt `maxmemory-policy allkeys-lru` hoặc `allkeys-lfu`, còn instance lưu phiên/trạng thái đặt `noeviction` (báo lỗi rõ ràng khi đầy thay vì tự ý xóa phiên) và cảnh báo sớm ở ngưỡng 70-80% RAM. Nếu tạm dùng chung, dùng `volatile-lru`/`volatile-lfu` và chỉ đặt TTL cho khóa tạm còn khóa quan trọng không đặt TTL."
+        knowledge: "Các chính sách giải phóng bộ nhớ Redis (`noeviction`, `allkeys-lru/lfu`, `volatile-lru/lfu`), rủi ro mất dữ liệu quan trọng khi trộn workload Cache và State Store trên cùng một `maxmemory`, và nguyên tắc phân tách cụm theo đặc tính bền vững dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Lưu bền RDB, AOF và kế hoạch phục hồi dữ liệu"
+    cases:
+      - index: 0
+        situation: "Redis dùng làm kho lưu trạng thái hàng đợi quan trọng trên một máy chủ, nhưng ổ đĩa đầy trước khi AOF được ghi xong khiến đội vận hành lo mất dữ liệu; cần so sánh lựa chọn lưu bền và kiểm tra khả năng phục hồi."
+        resolve: "Ở chế độ đơn máy, ngay cả bật AOF với `appendfsync always` (an toàn nhất nhưng chậm) hay `everysec` (mất tối đa ~1 giây khi mất điện) cũng thất bại nếu ổ đĩa đầy không thể ghi tiếp. Cần giám sát dung lượng đĩa chặt chẽ (chừa trống ít nhất gấp đôi dung lượng RAM Redis để chứa file RDB/AOF rewrite), bật kết hợp RDB + AOF (`aof-use-rdb-preamble yes`), thiết lập cảnh báo khi `aof_last_write_status != ok`, chuẩn bị công cụ `redis-check-aof --fix` khi tệp AOF bị cắt cụt cuối file, và kết hợp đối soát với hệ thống nguồn vì một node đơn lẻ luôn có rủi ro mất dữ liệu nếu hỏng đĩa vật lý."
+        knowledge: "So sánh chế độ lưu bền RDB (point-in-time snapshot) và AOF (`appendfsync always | everysec | no`), tính năng hỗn hợp RDB-preamble (`aof-use-rdb-preamble`), tác động khi đầy đĩa và giới hạn RPO của kiến trúc đơn node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nền tảng trò chơi ghi hàng trăm nghìn thay đổi điểm mỗi giây, việc tạo snapshot định kỳ làm tăng độ trễ và chiếm bộ nhớ; nhóm hạ tầng cần đánh giá RDB, AOF, tải đĩa và điểm mất dữ liệu chấp nhận được."
+        resolve: "Nguyên nhân tăng độ trễ và RAM khi chạy `BGSAVE` hoặc `BGREWRITEAOF` là cơ chế `fork()` tạo tiến trình con dùng Copy-on-Write (CoW): với tốc độ ghi hàng trăm nghìn lệnh/giây, các trang bộ nhớ bị sửa đổi nhanh chóng bị nhân bản, có thể làm RAM tăng gần gấp đôi và gây nghẽn `fork()` hoặc I/O đĩa. Giải pháp là tắt RDB/AOF trên primary chịu tải ghi nặng và chỉ bật lưu bền/snapshot trên replica chuyên dụng (cấu hình tránh replica đồng bộ lại dữ liệu rỗng nếu primary restart), dùng ổ NVMe IOPS cao, tắt Transparent Huge Pages (THP) ở Linux để giảm khuếch đại CoW, và chấp nhận RPO phù hợp nếu bảng điểm dựng lại được từ log trận đấu."
+        knowledge: "Cơ chế `fork()` và Copy-on-Write (CoW) khi Redis tạo snapshot RDB hoặc rewrite AOF, ảnh hưởng của Transparent Huge Pages (THP) lên khuếch đại bộ nhớ và độ trễ, và mẫu chuyển tải lưu bền sang node Replica (offloading persistence)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một Redis instance vừa phục vụ cache vừa lưu dữ liệu phiên, doanh nghiệp cần khởi động lại sau bảo trì nhưng không muốn mọi phiên biến mất; cần phân định dữ liệu có thể tái tạo, cấu hình lưu bền và kế hoạch khởi động lại."
+        resolve: "Thực hiện graceful shutdown (`SHUTDOWN SAVE` hoặc để tiến trình tắt có kiểm soát tạo snapshot RDB cuối trước khi dừng) để giữ nguyên các phiên đang hoạt động trên instance đơn lẻ, đồng thời bật lưu bền RDB/AOF cho dữ liệu phiên (và tốt nhất tách cache tái tạo được sang instance riêng sau bảo trì). Nếu đang chạy mô hình Primary-Replica hoặc Cluster có replica, thực hiện bảo trì cuốn chiếu (rolling restart): failover có kiểm soát sang replica đã đồng bộ hoàn toàn, bảo trì/khởi động lại node cũ và cho đồng bộ lại dữ liệu từ primary mới để tránh hoàn toàn downtime lẫn mất phiên."
+        knowledge: "Quy trình tắt/khởi động lại an toàn (`SHUTDOWN SAVE`), thứ tự nạp dữ liệu khi khởi động (AOF ưu tiên hơn RDB nếu cả hai đều bật) và chiến lược nâng cấp/bảo trì không gián đoạn bằng rolling failover trên kiến trúc Primary-Replica."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Máy chủ Redis có AOF tăng kích thước nhanh sau nhiều tuần cập nhật cùng một tập khóa, gây áp lực dung lượng và thời gian khởi động; nhóm vận hành cần đánh giá cơ chế rewrite, giám sát đĩa và kịch bản phục hồi."
+        resolve: "Bật cơ chế nén lịch sử tự động AOF Rewrite (`auto-aof-rewrite-percentage 100` và `auto-aof-rewrite-min-size`) hoặc chủ động chạy `BGREWRITEAOF` vào khung giờ thấp điểm để loại bỏ hàng triệu lệnh ghi đè cũ trên cùng khóa, chỉ giữ lại tập lệnh tối thiểu tạo ra trạng thái hiện tại. Kết hợp `aof-use-rdb-preamble yes` (và trên Redis 7+ tận dụng Multi-Part AOF tách base RDB + incremental AOF giúp giảm RAM CoW và tránh phình bộ đệm rewrite), theo dõi `aof_current_size` so với `aof_base_size` cùng dung lượng trống của đĩa, và định kỳ diễn tập nạp lại AOF trên staging để đo thời gian phục hồi (RTO)."
+        knowledge: "Cơ chế AOF Rewrite (`BGREWRITEAOF`), cấu trúc Multi-Part AOF trên Redis 7+ kết hợp RDB preamble rút ngắn thời gian nạp lại, các chỉ số giám sát kích thước AOF và đánh đổi giữa chi phí I/O rewrite với RTO khi khởi động lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Replication, Sentinel, Redis Cluster và mở rộng quy mô"
+    cases:
+      - index: 0
+        situation: "Hệ thống bán vé dùng Redis replication để đọc thông tin từ replica, nhưng khách vừa giữ chỗ trên primary lại thấy ghế trống khi truy cập máy chủ khác; cần xác định độ trễ sao chép và tác động đến đường đọc yêu cầu tính mới cao."
+        resolve: "Redis replication mặc định là bất đồng bộ (asynchronous) để giữ hiệu năng ghi cao, nên luôn tồn tại replication lag (từ vài mili-giây đến vài giây khi mạng nghẽn) khiến replica chưa có bản ghi mới nhất từ primary. Với các luồng đọc yêu cầu nhất quán đọc-lại-cái-vừa-ghi (read-your-own-writes) như kiểm tra ghế vừa đặt hoặc thanh toán, bắt buộc phải định tuyến đọc trực tiếp về Primary (chỉ dùng replica cho đọc thống kê hoặc danh mục chịu được trễ nhẹ), hoặc nếu muốn tăng độ chắc chắn khi ghi có thể cân nhắc `WAIT` (lưu ý `WAIT` chỉ chờ đồng bộ tới N replica chứ không biến Redis thành hệ thống đồng thuận mạnh)."
+        knowledge: "Bản chất bất đồng bộ của Redis Replication, hiện tượng replication lag gây đọc dữ liệu cũ (stale read / read-your-writes violation), phân loại luồng đọc theo mức độ nhất quán yêu cầu và ý nghĩa thực tế của lệnh `WAIT`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Doanh nghiệp triển khai Redis Sentinel để tự động thay primary khi mất kết nối, nhưng trong khoảng chuyển vai trò vẫn có yêu cầu ghi tới máy cũ; cần đánh giá nguy cơ mất ghi, ghi hai nơi và cách client phát hiện chuyển đổi."
+        resolve: "Trong khoảng thời gian ngắn trước khi Sentinel hoàn tất failover (hoặc khi primary cũ bị cô lập mạng nhưng chưa sập tiến trình), client cũ vẫn có thể ghi vào primary cũ; khi mạng thông lại, primary cũ bị hạ xuống làm replica và bị ghi đè xóa sạch các bản ghi mới đó. Để giảm thiểu tối đa rủi ro split-brain và mất ghi: cấu hình `min-replicas-to-write` và `min-replicas-max-lag` trên primary (tự từ chối lệnh ghi nếu primary bị cô lập khỏi đa số replica), triển khai số lẻ Sentinel (ít nhất 3 Sentinel độc lập), và dùng Java client tích hợp Sentinel (`Lettuce` topology refresh) chủ động phát hiện `READONLY` để chuyển kết nối ngay khi failover."
+        knowledge: "Rủi ro Split-Brain và mất dữ liệu ghi trong failover bất đồng bộ với Redis Sentinel, vai trò bảo vệ của `min-replicas-to-write` / `min-replicas-max-lag`, cơ chế bầu chọn quorum (ODOWN vs. SDOWN) và tự động cập nhật topology ở client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng SaaS cần chạy Redis ở nhiều vùng khả dụng, một vùng có thể mất hoàn toàn và yêu cầu khôi phục dịch vụ nhanh; nhóm kiến trúc phải xác định mục tiêu mất dữ liệu, chuyển vùng và phương án kiểm thử failover."
+        resolve: "Triển khai cấu trúc liên kết trải đều tối thiểu 3 Availability Zones (AZ): đặt Primary và các Replica ở các AZ khác nhau, đặt số lượng lẻ node Sentinel hoặc các node Master của Redis Cluster phân bổ qua 3 AZ để khi mất hẳn 1 AZ, 2 AZ còn lại vẫn giữ được đa số (quorum) bầu chọn primary mới tự động trong vài giây. Xác định rõ RPO (vài mili-giây đến 1 giây do sao chép bất đồng bộ; dữ liệu tài chính không chấp nhận mất phải neo ở DB đồng bộ trước), và định kỳ diễn tập chaos/failover trên môi trường kiểm thử để đo thời gian hội tụ thực tế của Java client."
+        knowledge: "Thiết kế High Availability đa vùng khả dụng (Multi-AZ deployment) bảo toàn quorum khi mất 1 AZ, đánh đổi giữa RPO/RTO với độ trễ ghi liên vùng (cross-AZ latency), và kiểm thử hỗn loạn (chaos/failover testing) xác minh client reconnect."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Redis Cluster lưu dữ liệu giỏ hàng bằng nhiều khóa liên quan, nhưng thao tác cần cập nhật nhiều khóa thuộc các hash slot khác nhau; đội kỹ thuật phải đánh giá quy tắc phân bố khóa và giới hạn thao tác nhiều khóa."
+        resolve: "Redis Cluster chia không gian thành 16.384 hash slots dựa trên `CRC16(key) % 16384`; mọi thao tác đa khóa (`MGET`, `MSET`, `MULTI/EXEC`, Lua script) sẽ bị từ chối với lỗi `CROSSSLOT` nếu các khóa nằm trên các slot khác nhau. Để giải quyết, dùng Hash Tag `{...}` cho các khóa thuộc cùng một đơn vị nghiệp vụ cần thao tác nguyên tử cùng nhau (ví dụ `cart:{user_123}:items` và `cart:{user_123}:meta` đều băm theo `user_123` nên luôn nằm chung slot/node). Lưu ý chỉ nhóm khóa theo phạm vi hẹp (một giỏ hàng/một user), tuyệt đối không dùng hash tag quá rộng gây lệch tải cụm."
+        knowledge: "Cơ chế phân mảnh 16.384 hash slots trong Redis Cluster (`CRC16`), lỗi `CROSSSLOT` trên thao tác đa khóa, cách dùng Hash Tag `{...}` ép các khóa liên quan về cùng slot và nguyên tắc tránh dồn quá nhiều khóa vào một tag chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nền tảng quảng cáo có một từ khóa cực kỳ phổ biến khiến một hash slot Redis Cluster quá tải dù dung lượng toàn cluster vẫn còn dư; nhóm vận hành cần nhận diện hot key và tìm cách phân tán lưu lượng mà vẫn bảo toàn phép tính."
+        resolve: "Khi một khóa đọc/ghi quá nóng dồn toàn bộ lưu lượng vào một shard Redis Cluster, khắc phục theo hai hướng tùy bản chất thao tác: (1) Nếu đọc nhiều (thông tin từ khóa/chiến dịch nóng), dùng local in-memory cache (Caffeine trên Java với TTL vài giây) hoặc bật Client-Side Caching (Redis Tracking) để hấp thụ phần lớn lượt đọc tại ứng dụng, hoặc nhân bản thành `key#1..key#N`; (2) Nếu ghi/đếm nhiều, áp dụng Key Splitting (Sharded Counter): chia thành `hot:kw:{id}:0` .. `hot:kw:{id}:15` (không dùng hash tag để các khóa con rải đều ra nhiều slot/node khác nhau), mỗi lượt tăng chọn ngẫu nhiên một shard và tầng đọc cộng tổng các khóa con."
+        knowledge: "Nhận diện và xử lý Hot Key trong Redis Cluster (`--hotkeys`), kỹ thuật Key Splitting (tách nhiều shard cho bộ đếm ghi nóng) và Local Cache / Client-Side Caching giảm tải cho hot read key."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Hệ thống phân tích trực tuyến tăng gấp ba lượng dữ liệu Redis trong dịp lễ, cần bổ sung node và di chuyển slot trong giờ cao điểm; nhóm hạ tầng phải đánh giá ảnh hưởng resharding đến độ trễ và khả năng retry của client."
+        resolve: "Quá trình resharding di chuyển slot giữa các node khiến trong lúc chuyển tiếp, các khóa đang di dời trả về phản hồi chuyển hướng `ASK` (tạm thời) hoặc `MOVED` (đã chuyển hẳn), đồng thời lệnh di chuyển khóa lớn (`MIGRATE`) có thể gây khựng độ trễ cục bộ trên node nguồn và đích. Để giảm tác động khi tăng tải: xử lý tách nhỏ Big Key trước khi reshard, thực hiện thêm node và di chuyển slot từng phần (ưu tiên ngoài giờ đỉnh nếu có thể), và bảo đảm Java client (Lettuce) đã bật adaptive topology refresh + hỗ trợ chuyển hướng `ASK`/`MOVED` kèm retry có giới hạn để không tạo bão kết nối."
+        knowledge: "Giao thức định tuyến lại trong Redis Cluster (`MOVED` vs. `ASK` redirection), cơ chế di chuyển khóa khi resharding và ảnh hưởng của Big Key, cấu hình tự động làm mới sơ đồ cụm (topology refresh) trên Redis client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Doanh nghiệp dùng Redis Cluster cho bảng xếp hạng theo tỉnh và toàn quốc, nhưng truy vấn gộp từ nhiều Sorted Set trên các shard trở nên phức tạp; cần thiết kế chiến lược tổng hợp điểm và phân vùng dữ liệu có thể mở rộng."
+        resolve: "Trong Redis Cluster, `ZUNIONSTORE` không thể gộp các Sorted Set nằm trên các hash slot/node khác nhau. Giải pháp thực tế là chọn một trong hai hướng: (1) Duy trì đồng thời Sorted Set riêng cho từng tỉnh (`lb:prov:{prov_id}`) và một Sorted Set tổng cho toàn quốc (`lb:national`), cập nhật song song khi ghi điểm (hoặc chỉ đồng bộ Top-K mỗi tỉnh lên bảng toàn quốc định kỳ để bảng toàn quốc không phình thành Big Key); (2) Nếu cần gộp động ở runtime từ nhiều shard, ứng dụng thực hiện scatter-gather lấy Top-N từ từng tỉnh qua pipeline song song rồi trộn (k-way merge) ở tầng ứng dụng."
+        knowledge: "Giới hạn của thao tác tập hợp đa khóa (`ZUNIONSTORE`) trên các node khác nhau của Redis Cluster, chiến lược duy trì bảng tổng hợp vật liệu hóa (materialized national leaderboard / top-K rollup) so với scatter-gather merge ở tầng ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 14
+    groupName: "Quản trị khóa, tối ưu bộ nhớ, serialization và chỉ mục phụ"
+    cases:
+      - index: 0
+        situation: "Ứng dụng thương mại có hàng triệu khóa Redis với tên không thống nhất, đội vận hành phải tìm khóa cũ để xóa khi một tính năng nghỉ hoạt động; cần thiết kế quy tắc đặt tên, phân phiên bản và cách duyệt khóa an toàn trên hệ thống đang chạy."
+        resolve: "Chuẩn hóa quy tắc đặt tên khóa phân cấp bằng dấu hai chấm `<domain>:<entity>:<version>:<id>[:<subkey>]` (ví dụ `promo:v2:coupon:12345`), gắn chặt với vòng đời phiên bản tính năng để định danh chính xác tiền tố cần dọn khi nghỉ tính năng. Để dọn khóa cũ trên hệ thống đang chạy, tuyệt đối không dùng `KEYS`, mà dùng `SCAN 0 MATCH promo:v1:* COUNT 500` lặp theo con trỏ với nhịp độ kiểm soát (thêm sleep nhẹ giữa các lô) trên replica hoặc node chính ngoài giờ cao điểm, kết hợp lệnh `UNLINK` (xóa bất đồng bộ trên luồng nền cho khóa lớn) thay cho `DEL`."
+        knowledge: "Quy ước đặt tên khóa phân cấp (hierarchical key naming & versioning), duyệt khóa không chặn bằng con trỏ `SCAN` (cùng đặc tính có thể trả trùng hoặc thiếu nhẹ khi tập khóa thay đổi), và giải phóng bộ nhớ bất đồng bộ bằng `UNLINK` tránh chặn luồng chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống giám sát đột nhiên chậm sau khi nhân viên chạy lệnh truy xuất toàn bộ khóa trong Redis production; nhóm vận hành cần nhận diện lệnh có khả năng chặn xử lý và quy trình điều tra khóa quy mô lớn."
+        resolve: "Lệnh `KEYS *` (cùng các lệnh `HGETALL`/`SMEMBERS`/`ZRANGE 0 -1` trên Big Key hoặc `FLUSHALL` không `ASYNC`) quét toàn bộ bảng băm từ điển trên luồng đơn chính, khiến Redis bị đóng băng hoàn toàn từ vài trăm mili-giây đến nhiều giây trên tập hàng triệu khóa, làm hàng loạt request timeout dây chuyền. Cần xử lý ngay bằng cách vô hiệu hóa/chặn các lệnh nguy hiểm qua Redis ACL (`ACL SETUSER ... -keys -flushall -flushdb`) cho tài khoản ứng dụng và vận hành; quy định quy trình điều tra khóa quy mô lớn chỉ sử dụng `SCAN` theo lô nhỏ hoặc phân tích ngoại tuyến bản dump RDB (bằng công cụ `rdb-tools`)."
+        knowledge: "Tác hại chặn luồng đơn (single-thread blocking) của `KEYS *` và các lệnh độ phức tạp `O(N)` trên Big Key, kiểm soát quyền lệnh qua Redis ACL (`ACL SETUSER`), và phân tích không gian khóa ngoại tuyến từ RDB snapshot."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng thống kê lượt xem nhận nhiều lần ghi cùng một khóa đếm đang là điểm nóng, trong khi dashboard chỉ cần số liệu gần đúng theo giây; nhóm thiết kế phải lựa chọn mức chính xác, cách gom cập nhật và chi phí đồng bộ."
+        resolve: "Thay vì gửi mỗi lượt xem thành một lệnh `INCR` trực tiếp tới một khóa Redis duy nhất gây nghẽn mạng và bão hòa một nhân CPU/slot, hãy áp dụng kỹ thuật ghi gom cục bộ (client-side write buffering / local aggregation): mỗi máy chủ ứng dụng tích lũy số lượt xem trong bộ nhớ cục bộ (`LongAdder` theo `item_id`) rồi định kỳ mỗi 1 giây đẩy tổng delta bằng một lệnh `INCRBY` (hoặc gộp nhiều khóa qua một pipeline). Cách này giảm số lệnh ghi vào Redis từ hàng chục nghìn lần/giây xuống chỉ vài lần/giây cho mỗi node ứng dụng mà vẫn đáp ứng độ tươi theo giây trên dashboard."
+        knowledge: "Mẫu gộp cập nhật cục bộ (local write batching / micro-batching) kết hợp `INCRBY`, đánh đổi độ chính xác tức thời ở mức mili-giây (chấp nhận mất tối đa 1 giây đếm nếu node app sập đột ngột) để giảm mạnh thông lượng ghi lên Redis."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trang quản lý danh mục muốn tìm sản phẩm theo nhiều thuộc tính bất kỳ trong Redis, nhưng Redis cốt lõi không có mô hình truy vấn quan hệ tổng quát; nhóm phát triển phải cân nhắc chỉ mục phụ, dữ liệu nguồn và chi phí cập nhật chỉ mục khi sản phẩm thay đổi."
+        resolve: "Redis cốt lõi là kho khóa-giá trị thuần túy không có bộ tối ưu truy vấn quan hệ; việc tự dựng chỉ mục phụ thủ công bằng hàng loạt Redis Set/Sorted Set (`idx:cat:{c}`, `idx:brand:{b}`, `idx:price`) đòi hỏi cập nhật đồng bộ nhiều khóa mỗi khi sửa sản phẩm (dễ lệch chỉ mục nếu lỗi giữa chừng) và `SINTER` chậm khi tập kết hợp lớn. Do đó: giữ RDBMS hoặc Search Engine (Elasticsearch/OpenSearch) làm nơi truy vấn lọc đa thuộc tính phức tạp và là dữ liệu nguồn; chỉ dùng Redis Search (RediSearch module) nếu muốn lọc đa chỉ mục ngay trong Redis với JSON/Hash, hoặc chỉ cache kết quả các bộ lọc phổ biến."
+        knowledge: "Hạn chế của Redis thuần với truy vấn đa thuộc tính tùy ý (ad-hoc multi-attribute queries), chi phí duy trì tính nhất quán của chỉ mục phụ thủ công (manual secondary index maintenance), và lựa chọn đúng giữa RDBMS/Search Engine chuyên dụng với RediSearch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Sản phẩm IoT gửi trạng thái ngắn vài giây một lần vào Redis, khiến số lượng khóa tăng rất nhanh và bộ nhớ cao hơn nhiều so với payload; đội kỹ thuật cần đánh giá cấu trúc Hash, cách gom khóa và ảnh hưởng của TTL đến từng thiết bị."
+        resolve: "Khi lưu hàng triệu khóa String rất nhỏ, chi phí metadata cho mỗi mục từ điển (`dictEntry` + `redisObject` + tên khóa + cấu trúc TTL) thường lớn hơn nhiều lần so với vài chục byte payload. Để tối ưu RAM, gom nhiều thiết bị vào các Redis Hash nhỏ (bucketization, ví dụ `iot:bucket:{device_id / 500}` với field là `device_id % 500`, giữ số field dưới `hash-max-listpack-entries` 512 và value nhỏ hơn `hash-max-listpack-value` 64 byte để Redis nén chặt bằng `listpack`). Tuy nhiên, trên Redis dưới 7.4 Hash không hỗ trợ TTL riêng cho từng field nên cần lưu kèm timestamp hoặc dọn định kỳ; từ Redis 7.4+ có thể dùng `HEXPIRE` để gắn TTL cho từng field thiết bị."
+        knowledge: "Chi phí bộ nhớ metadata per-key trong Redis (key overhead vs. payload), kỹ thuật Hash Bucketing kết hợp cấu trúc nén nội bộ `listpack`, và đánh đổi với cơ chế TTL từng field (`HEXPIRE` từ Redis 7.4+ vs. dọn thủ công)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một doanh nghiệp ghi dữ liệu từ Java vào Redis bằng các serializer khác nhau qua nhiều thế hệ ứng dụng, dẫn đến khóa đọc ra lỗi hoặc giá trị khó kiểm tra thủ công; nhóm phát triển cần thiết kế quy chuẩn mã hóa và kế hoạch chuyển đổi an toàn."
+        resolve: "Loại bỏ các serializer đặc thù ngôn ngữ hoặc phụ thuộc class nội bộ Java (như `JdkSerializationRedisSerializer`) và thống nhất quy chuẩn mã hóa đa nền tảng, dễ đọc/kiểm tra như JSON (UTF-8) hoặc Protobuf kèm version byte. Để chuyển đổi an toàn không downtime từ định dạng cũ sang mới: áp dụng dual-format reader (tầng đọc kiểm tra prefix/magic byte hoặc thử parse định dạng mới trước rồi fallback sang định dạng cũ) kết hợp ghi hoàn toàn bằng định dạng mới, hoặc dùng tiền tố khóa phiên bản `v2:` tách ly hoàn toàn các khóa cũ đến khi tự hết TTL."
+        knowledge: "Rủi ro phụ thuộc định dạng (tight coupling) của Java native serialization trong Redis, tiêu chuẩn hóa định dạng trao đổi (JSON / Protobuf), và chiến lược chuyển đổi an toàn bằng đọc song song (dual-read) hoặc phân phiên bản không gian tên khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 15
+    groupName: "Chẩn đoán độ trễ, đo lường hiệu năng và kiểm soát kết nối"
+    cases:
+      - index: 0
+        situation: "Dịch vụ Redis có độ trễ P99 tăng dù CPU trung bình thấp, đội kỹ thuật nghi ngờ lệnh xử lý lâu, mạng hoặc cơ chế lưu bền; cần xây dựng cách thu thập slow log, thống kê latency, độ dài lệnh và thời gian chờ client."
+        resolve: "Thực hiện chẩn đoán theo bốn tầng: (1) Kiểm tra `SLOWLOG GET` để phát hiện các lệnh chạy lâu trên luồng chính (như `KEYS`, Lua dài, hoặc đọc/xóa Big Key); (2) Bật và đọc `LATENCY DOCTOR` / `LATENCY HISTORY` để phân biệt nguyên nhân hệ thống như `fork` (RDB/AOF CoW), `aof-write`, hay `command`; (3) Dùng `redis-cli --bigkeys` / `--memkeys` (hoặc `MEMORY USAGE`) tìm khóa khổng lồ làm tắc băng thông và `INFO commandstats` xem phân bố lệnh nặng; (4) Đo cả thời gian chờ ở tầng client (connection pool cạn, hàng đợi Netty của Lettuce, GC pause trên JVM, hoặc trễ mạng) vì Redis chỉ đo thời gian thực thi bên trong nhân server."
+        knowledge: "Phân biệt độ trễ thực thi nội bộ Redis (`SLOWLOG`, `LATENCY MONITOR`) với độ trễ đầu-cuối (end-to-end client latency gồm mạng, serialization, GC và hàng đợi kết nối), cùng vai trò của `INFO commandstats` và `fork` latency spikes."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống leaderboard trả về hàng trăm nghìn thành viên mỗi lần tải toàn bộ bảng xếp hạng, gây tăng băng thông và thời gian xử lý; nhóm phát triển cần điều chỉnh kiểu truy vấn Sorted Set và chiến lược phân trang theo trải nghiệm người dùng."
+        resolve: "Cấm tuyệt đối truy vấn `ZREVRANGE key 0 -1` trên tập lớn vì vừa chiếm luồng chính `O(log N + M)` với `M` hàng trăm nghìn, vừa gây bùng nổ `client-output-buffer` và băng thông mạng. Sửa lại theo trải nghiệm người dùng: chỉ lấy Top-N cố định (ví dụ `ZREVRANGE key 0 99 WITHSCORES`) cho bảng vinh danh và dùng phân trang từng trang nhỏ (20-50 mục) khi cuộn thêm; với thứ hạng cá nhân, chỉ gọi `ZREVRANK` (`O(log N)`) và lấy dải hẹp lân cận quanh người dùng (`rank - 5` đến `rank + 5`). Nếu cần xuất toàn bộ bảng cuối mùa, dùng `ZSCAN` theo lô nhỏ trên replica."
+        knowledge: "Độ phức tạp `O(log N + M)` của `ZRANGE`/`ZREVRANGE` theo số phần tử trả về `M`, áp lực bộ đệm xuất (client output buffer) khi trả tập lớn, và tối ưu phân trang Top-N kết hợp truy vấn lân cận (around-me ranking)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một bộ phận vận hành theo dõi tỷ lệ cache hit nhưng báo cáo bị sai vì nhiều nhóm ứng dụng dùng chung Redis instance với thói quen đọc khác nhau; cần thiết kế cách đo theo nhóm khóa và phân biệt tải cache với tải nghiệp vụ khác."
+        resolve: "Các bộ đếm `keyspace_hits` và `keyspace_misses` trong `INFO stats` của Redis được tính gộp toàn cục cho cả instance (và đếm cả thao tác kiểm tra khóa phân tán hoặc rate limit vốn chủ ý miss), nên hoàn toàn sai lệch khi nhiều ứng dụng hoặc nhiều mục đích (cache + lock + session) dùng chung Redis. Cách xử lý đúng là đo tỷ lệ hit/miss ở tầng client/ứng dụng gắn nhãn theo tên cache hoặc tiền tố khóa (ví dụ Micrometer metrics `cache.gets` với tag `cache` và `result=hit|miss`), hoặc tách các workload khác bản chất sang những Redis instance riêng biệt để số liệu `INFO` phản ánh trung thực từng dịch vụ."
+        knowledge: "Giới hạn của bộ đếm `keyspace_hits`/`keyspace_misses` cấp instance trong `INFO stats`, sự nhiễu loạn khi trộn nhiều workload (cache vs. lock/session/rate-limit) và phương pháp đo lường phân tách theo miền ở tầng ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng Java có nhiều luồng gọi Redis đồng thời, kết nối chập chờn làm tăng số yêu cầu đang chờ và gây cạn tài nguyên máy chủ ứng dụng; nhóm phát triển phải xác định timeout, circuit breaker và giới hạn yêu cầu tồn đọng."
+        resolve: "Thiết lập ranh giới bảo vệ đa tầng trên Java client: (1) Đặt `connectTimeout` và `commandTimeout` ngắn, chặt chẽ (ví dụ 100-500 ms cho cache) để luồng ứng dụng không bị treo dài; (2) Giới hạn kích thước hàng đợi chờ nội bộ (`requestQueueSize` trong Lettuce `ClientOptions` hoặc `maxWaitMillis` trong pool) và cấu hình từ chối lệnh ngay khi mất kết nối (`REJECT_COMMANDS`) thay vì tích tụ vô hạn gây tràn heap; (3) Bọc gọi Redis qua Circuit Breaker (Resilience4j) để ngắt mạch nhanh (fail-fast) và chuyển về cơ chế dự phòng (fallback về DB có rate limit hoặc trả giá trị mặc định) cho tới khi kết nối Redis ổn định trở lại."
+        knowledge: "Kiểm soát tài nguyên client khi mạng suy giảm: cấu hình `commandTimeout`, giới hạn hàng đợi lệnh (`disconnectedBehavior` / `requestQueueSize`), và mẫu Circuit Breaker với Fail-Fast / Graceful Degradation bảo vệ ứng dụng Java khỏi lỗi dây chuyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đơn vị cung cấp API lưu refresh token có thể thu hồi trong Redis, nhưng yêu cầu xóa tài khoản cần xóa ngay mọi dữ liệu liên quan và vẫn giữ nhật ký phục vụ kiểm toán ở hệ thống riêng; cần xác định cách định danh, xóa khóa và đối soát thu hồi."
+        resolve: "Lưu mỗi refresh token dưới dạng khóa `rt:{token_id}` (chứa `user_id`, `device_id`, `expires_at` với TTL đúng hạn token) và duy trì tập chỉ mục `user:rt:{user_id}` (Redis Set/Sorted Set) chứa toàn bộ `token_id` đang hiệu lực của tài khoản đó. Khi có yêu cầu xóa tài khoản, ứng dụng trước tiên ghi sự kiện thu hồi/xóa có dấu thời gian và lý do vào hệ thống nhật ký kiểm toán bền vững bên ngoài (DB/WORM log), sau đó đọc `user:rt:{user_id}` trên Redis và dùng `UNLINK` xóa tức thời toàn bộ các khóa `rt:{token_id}` lẫn khóa chỉ mục `user:rt:{user_id}`."
+        knowledge: "Thiết kế khóa chỉ mục đảo phục vụ thu hồi và xóa dữ liệu cá nhân tức thời (immediate revocation & GDPR deletion) trên Redis, phân tách vòng đời dữ liệu phiên ngắn hạn với nhật ký kiểm toán bất biến ở hệ thống ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 16
+    groupName: "Bitmap, HyperLogLog, đồng bộ phân tán và phục hồi cụm"
+    cases:
+      - index: 0
+        situation: "Nền tảng trò chơi dùng Redis bitmap để thống kê người dùng đăng nhập theo ngày với định danh số nguyên, nhưng tập định danh không liên tục và tăng rất nhanh; đội dữ liệu phải đánh giá chi phí bộ nhớ và cách truy vấn tập hoạt động."
+        resolve: "Redis Bitmap (`SETBIT`/`GETBIT`/`BITCOUNT`/`BITOP`) lưu bit tại offset bằng đúng `user_id` trên một Redis String (tối đa 512 MB cho offset $2^{32}-1$). Nếu `user_id` thưa thớt hoặc tăng vọt lên hàng trăm triệu/hàng tỷ (như Snowflake ID hoặc ID có khoảng trống lớn), chỉ cần set một user có ID = 800 triệu sẽ ép Redis cấp phát ngay ~100 MB RAM toàn số 0 cho mỗi ngày. Khi ID thưa hoặc không liên tục, cần ánh xạ `user_id` sang một `dense_seq_id` liên tục trước khi dùng Bitmap, hoặc chuyển sang Roaring Bitmap / Redis Set (hay đẩy log về kho phân tích cột) thay vì Bitmap gốc của Redis."
+        knowledge: "Cách lưu trữ vật lý của Redis Bitmap trên String (offset tối đa $2^{32}-1$), bẫy cấp phát bộ nhớ thưa (sparse offset memory explosion) khi dùng ID không liên tục, và phương án thay thế bằng đánh số dày đặc (dense mapping) hoặc Roaring Bitmap."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trang báo mạng cần ước lượng số độc giả duy nhất trong ngày từ hàng chục triệu lượt truy cập mà không lưu toàn bộ danh tính trong Redis; nhóm phân tích cần quyết định khi nào phép đếm xấp xỉ chấp nhận được và cách đối soát sai số."
+        resolve: "Dùng HyperLogLog (`PFADD dau:{yyyyMMdd} {visitor_id}`, `PFCOUNT`) để đếm số độc giả duy nhất với chi phí bộ nhớ cố định tối đa 12 KB mỗi khóa và sai số chuẩn lý thuyết ~0,81%, có thể gộp liên nhiều ngày (`PFMERGE`) cực nhanh. Phương pháp này hoàn toàn phù hợp cho biểu đồ xu hướng lưu lượng và dashboard biên tập; ngược lại không chấp nhận được cho đối soát thanh toán quảng cáo (CPC/CPM) hay giới hạn truy cập chính xác vì HLL không trả về được danh sách từng phần tử. Định kỳ đối chiếu sai số bằng cách chạy `COUNT(DISTINCT visitor_id)` trên kho dữ liệu log thô cho một vài ngày mẫu."
+        knowledge: "Cấu trúc xác suất HyperLogLog trong Redis (`PFADD`, `PFCOUNT`, `PFMERGE`), bộ nhớ cố định 12 KB với sai số chuẩn ~0,81%, phạm vi ứng dụng cho phân tích xấp xỉ so với đếm chính xác phục vụ tài chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ dùng Redis Pub/Sub để phát lệnh vô hiệu hóa cache cho nhiều instance Java, nhưng một instance bị ngắt mạng trong lúc cập nhật vẫn giữ dữ liệu cũ; nhóm kiến trúc cần xác định quy tắc phục hồi và kiểm chứng đồng bộ sau kết nối lại."
+        resolve: "Bởi vì Redis Pub/Sub không lưu tin nhắn khi một instance Java tạm mất kết nối, ngay khi instance đó phát hiện sự kiện kết nối lại (reconnect event trên Lettuce Pub/Sub listener), nó bắt buộc phải xóa toàn bộ local cache của chính mình (local cache flush) vì không thể biết những khóa nào đã thay đổi trong lúc mất mạng. Để tăng tính tin cậy hơn nữa, đặt TTL tối đa ngắn cho mọi mục trong local cache (ví dụ 30-60 giây) làm lưới an toàn, hoặc thay Pub/Sub bằng Redis Streams nếu cần truy xuất lại đúng các khóa đã vô hiệu hóa."
+        knowledge: "Mô hình L1 (Local In-Memory) + L2 (Redis) Two-Level Cache, điểm mù mất tin nhắn của Pub/Sub khi client tái kết nối, quy tắc xóa sạch L1 khi reconnect (reconnect flush) và TTL ngắn phòng vệ trên L1."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Chuỗi bán lẻ muốn chuyển Redis sang cụm mới mà không làm mất giỏ hàng và phiên đang hoạt động, trong khi hai ứng dụng vẫn tiếp tục ghi dữ liệu; nhóm vận hành phải lập chiến lược di chuyển, kiểm tra tính nhất quán và phương án quay lui."
+        resolve: "Thực hiện chuyển cụm không gián đoạn qua 4 bước: (1) Đồng bộ nền dữ liệu lịch sử kết hợp luồng lệnh ghi sang cụm mới (dùng công cụ như RedisShake hỗ trợ đồng bộ RDB + PSync giữa hai cụm, hoặc bật dual-write từ ứng dụng với cụm cũ là nguồn đọc chính); (2) Chạy tác vụ kiểm tra đối chiếu mẫu khóa, giá trị và TTL còn lại giữa hai cụm; (3) Chuyển dần lưu lượng đọc sang cụm mới trước (canary), sau đó chuyển luồng ghi chính sang cụm mới (vẫn giữ đồng bộ ngược hoặc dual-write ngắn hạn để sẵn sàng quay lui tức thời); (4) Tắt cụm cũ sau khi xác nhận ổn định."
+        knowledge: "Chiến lược di trú Redis không gián đoạn (zero-downtime migration): sao chép nền RDB + luồng lệnh (PSync/RedisShake) hoặc Dual-Write kết hợp kiểm chứng đối soát dữ liệu (data consistency verification) và kế hoạch quay lui nhanh (rollback plan)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đơn vị bảo hiểm phải phục hồi Redis sau lỗi nghiêm trọng để tiếp tục xử lý tác vụ gần thời gian thực, đồng thời cần chứng minh những sự kiện đã được ghi nhận trước sự cố; nhóm hệ thống phải đánh giá backup, AOF/RDB và quy trình đối soát với hệ thống nguồn."
+        resolve: "Đánh giá rõ giới hạn của bản sao lưu: RDB chỉ khôi phục tới thời điểm snapshot gần nhất, còn AOF (`appendfsync everysec`) có thể mất tối đa ~1 giây dữ liệu cuối cùng trước khi sập phần cứng, và bản thân Redis không đóng vai trò bằng chứng pháp lý bất biến nếu chưa đồng bộ ra ngoài. Quy trình chuẩn là: (1) Khôi phục Redis từ bản backup RDB/AOF mới nhất lưu trên kho đối tượng độc lập; (2) Trước khi mở lại xử lý tác vụ, chạy công cụ đối soát và phát lại dữ liệu (reconciliation & replay) từ hệ thống nguồn bền vững (DB giao dịch / Kafka / Outbox log đã lưu mọi sự kiện phát sinh trước sự cố) để bù phần chênh lệch và chứng minh đầy đủ dấu vết sự kiện."
+        knowledge: "Kế hoạch khôi phục thảm họa (Disaster Recovery - RPO/RTO) cho Redis, giới hạn chứng minh pháp lý của bản lưu RDB/AOF đơn thuần, và quy trình đối soát/phát lại sự kiện từ kho nguồn bất biến (source-of-truth replay & reconciliation)."
+        answer: ""
+        readmeRelated:
+          anchorList: []

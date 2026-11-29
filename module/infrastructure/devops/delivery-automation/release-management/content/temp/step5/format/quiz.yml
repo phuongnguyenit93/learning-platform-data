@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Lập kế hoạch, phân loại thay đổi và tạo Release Candidate"
+    questions:
+      - index: 0
+        question: "Đợt phát hành gồm API, worker và migration DB có phụ thuộc. Trước khi chốt rollout, cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chốt thứ tự theo thời điểm merge các pull request."
+            explanation: "Sai: thứ tự merge PR chỉ phản ánh lúc hoàn thành code, không bảo đảm migration DB chạy trước khi API hoặc worker mới đọc ghi cấu trúc bảng mới."
+          - id: "B"
+            answer: "Triển khai mọi dịch vụ đồng thời theo từng runner CI."
+            explanation: "Sai: chạy đồng thời không kiểm soát thứ tự dễ khiến API hoặc worker khởi động trước khi schema DB kịp cập nhật, gây lỗi runtime."
+          - id: "C"
+            answer: "Lập thứ tự theo phụ thuộc và phân công owner rollout."
+            explanation: "Đúng: sắp xếp trình tự triển khai theo quan hệ phụ thuộc kỹ thuật (như migration trước rồi đến worker và API) cùng người phụ trách rõ ràng giúp giảm rủi ro gián đoạn."
+          - id: "D"
+            answer: "Chốt thứ tự theo lúc từng artifact được đóng gói."
+            explanation: "Sai: thời điểm build xong của artifact hoàn toàn độc lập với thứ tự phụ thuộc lúc triển khai trên môi trường chạy."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Trong dự án theo Semantic Versioning, việc xóa endpoint API công khai khiến client cũ lỗi cần tăng phiên bản nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng PATCH vì thay đổi chỉ ở định nghĩa của API."
+            explanation: "Sai: số PATCH chỉ dành cho các bản sửa lỗi tương thích ngược, không dùng cho thay đổi làm hỏng client hiện hữu."
+          - id: "B"
+            answer: "Tăng MINOR vì client có thể cập nhật khi cần."
+            explanation: "Sai: số MINOR dùng khi bổ sung tính năng mới mà vẫn giữ nguyên tương thích ngược với các client cũ."
+          - id: "C"
+            answer: "Giữ phiên bản vì không đổi cấu trúc artifact."
+            explanation: "Sai: giữ nguyên số phiên bản cho bản phát hành mới gây xung đột định danh và che giấu thay đổi phá vỡ hợp đồng API."
+          - id: "D"
+            answer: "Tăng MAJOR vì client cũ có thể mất tương thích."
+            explanation: "Đúng: theo quy tắc Semantic Versioning, mọi thay đổi phá vỡ tương thích ngược (breaking change) như xóa endpoint công khai đều phải tăng số MAJOR."
+        correctAnswerId: "D"
+      - index: 2
+        question: "RC-2 đã vượt qua kiểm thử staging. Cách đưa lên production nào giữ đúng gói đã kiểm thử?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Rebuild cùng commit trên runner triển khai production."
+            explanation: "Sai: việc biên dịch và đóng gói lại trên runner khác có thể sinh ra artifact khác biệt do cache, dependency ngoài hoặc biến môi trường build."
+          - id: "B"
+            answer: "Build lại từ nhánh release bằng toolchain mới nhất."
+            explanation: "Sai: thay đổi toolchain và build lại có thể tạo ra hành vi nhị phân khác với bản RC-2 đã được kiểm chứng trên staging."
+          - id: "C"
+            answer: "Dùng tag `latest` vừa xuất hiện trong artifact store."
+            explanation: "Sai: nhãn `latest` có thể bị ghi đè bởi một bản build khác không phải RC-2 đã qua kiểm thử staging."
+          - id: "D"
+            answer: "Promote artifact theo digest đã được kiểm chứng."
+            explanation: "Đúng: quảng bá chính artifact bất biến theo digest bảo đảm production chạy đúng từng byte đã được kiểm thử thành công ở staging."
+        correctAnswerId: "D"
+      - index: 3
+        question: "RC-2 đã qua UAT, nhưng cấu hình đóng gói phải chỉnh. Cách duy trì tính truy vết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi đè artifact RC-2 rồi giữ nguyên biên bản UAT."
+            explanation: "Sai: ghi đè lên RC-2 làm thay đổi nội dung thật trong khi biên bản UAT vẫn gắn tên RC-2 cũ, phá vỡ tính toàn vẹn và truy vết."
+          - id: "B"
+            answer: "Tạo RC-3 có định danh riêng và kiểm tra lại."
+            explanation: "Đúng: mọi chỉnh sửa dù ở cấu hình đóng gói đều tạo thành artifact mới, cần cấp định danh RC-3 riêng biệt và chạy lại kiểm thử xác nhận trước khi phát hành."
+          - id: "C"
+            answer: "Sửa manifest ở production sau khi go-live."
+            explanation: "Sai: chỉnh sửa thủ công trực tiếp trên production bỏ qua quy trình kiểm thử và gây lệch cấu hình giữa bản phát hành với mã nguồn."
+          - id: "D"
+            answer: "Đổi release note của RC-2 mà không sửa artifact."
+            explanation: "Sai: chỉ cập nhật văn bản release note không giải quyết thay đổi kỹ thuật cần thực hiện trong cấu hình đóng gói của artifact."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Kiểm soát chất lượng, phê duyệt và ghi nhận phát hành"
+    questions:
+      - index: 0
+        question: "Quality gate bắt buộc về hiệu năng của RC không đạt ngưỡng. Cách ra quyết định phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ trạng thái no-go, sửa lỗi và kiểm thử lại RC."
+            explanation: "Đúng: quality gate bắt buộc đóng vai trò chốt chặn chất lượng; khi không đạt phải giữ quyết định no-go, khắc phục nguyên nhân và kiểm chứng lại trên RC mới."
+          - id: "B"
+            answer: "Cho go-live nếu unit test còn đạt ngưỡng yêu cầu."
+            explanation: "Sai: unit test không phản ánh hiệu năng chịu tải toàn hệ thống, nên không thể thay thế quality gate hiệu năng đã quy định bắt buộc."
+          - id: "C"
+            answer: "Đổi ngưỡng sau khi xem kết quả để tiếp tục phát hành."
+            explanation: "Sai: hạ tiêu chuẩn sau khi thấy kết quả thất bại làm vô hiệu hóa ý nghĩa kiểm soát rủi ro của quality gate."
+          - id: "D"
+            answer: "Chỉ tắt alert hiệu năng trong giai đoạn rollout."
+            explanation: "Sai: tắt cảnh báo chỉ che giấu sự cố suy giảm hiệu năng khi người dùng thật truy cập chứ không giải quyết lỗi của bản RC."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Đợt release có thay đổi thanh toán phải được duyệt trước go-live. Phê duyệt nào truy vết được?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tin nhắn đồng ý chung trong kênh nhóm của sprint."
+            explanation: "Sai: tin nhắn trò chuyện rời rạc không liên kết chặt chẽ với mã RC cụ thể, không có bằng chứng kết quả gate và dễ trôi mất khi kiểm toán."
+          - id: "B"
+            answer: "Mẫu phê duyệt gắn với nhánh feature đang phát triển."
+            explanation: "Sai: nhánh feature có thể tiếp tục thay đổi trước khi hợp nhất và tạo RC, nên phê duyệt trên nhánh feature không xác thực đúng gói sẽ go-live."
+          - id: "C"
+            answer: "Bản duyệt gắn đúng RC, người duyệt và kết quả gate."
+            explanation: "Đúng: hồ sơ phê duyệt gắn định danh RC bất biến, danh tính người phê duyệt, thời điểm và kết quả các quality gate bảo đảm đầy đủ bằng chứng truy vết."
+          - id: "D"
+            answer: "Biên bản tổng kết từ lần phát hành gần nhất."
+            explanation: "Sai: biên bản của đợt phát hành trước không có giá trị phê duyệt cho tập thay đổi và rủi ro mới của bản thanh toán hiện tại."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Trong sự cố, cần biết chính xác mã và artifact đang chạy. Release record nên chứa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên nhánh, nhãn `latest` và thời gian bắt đầu deploy."
+            explanation: "Sai: tên nhánh và nhãn `latest` đều là tham chiếu động thay đổi theo thời gian, không xác định duy nhất phiên bản mã và gói nhị phân đang chạy."
+          - id: "B"
+            answer: "Tên người merge, version app và URL của trang pipeline."
+            explanation: "Sai: thiếu commit SHA và artifact digest thì vẫn không thể đối chiếu chính xác mã nguồn và nội dung tệp nhị phân thực tế đang chạy."
+          - id: "C"
+            answer: "Tên môi trường, mã ticket và thời điểm mở release."
+            explanation: "Sai: thông tin hành chính về ticket hay thời điểm mở release không trỏ tới đúng bản dựng kỹ thuật đã triển khai."
+          - id: "D"
+            answer: "Commit SHA, build ID, artifact digest và mốc triển khai."
+            explanation: "Đúng: bốn thông tin này nối liền từ mã nguồn (Commit SHA), quá trình dựng (build ID), gói nhị phân bất biến (digest) đến thời điểm áp dụng trên môi trường."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Phát hiện lỗ hổng nghiêm trọng sau code freeze. Cách xử lý hotfix trước ngày release?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Merge nhanh thay đổi rồi bỏ qua vòng kiểm thử RC."
+            explanation: "Sai: bỏ qua vòng kiểm thử RC sau khi sửa mã làm tăng nguy cơ phát sinh lỗi hồi quy nghiêm trọng ngay khi go-live."
+          - id: "B"
+            answer: "Ghi nhận ngoại lệ, đánh giá rủi ro và test lại RC."
+            explanation: "Đúng: mọi thay đổi sau code freeze phải đi qua quy trình ngoại lệ minh bạch, đánh giá tác động và kiểm thử đầy đủ lại trên RC mới trước khi phát hành."
+          - id: "C"
+            answer: "Chuyển thay đổi sang nhánh main sau lúc go-live."
+            explanation: "Sai: trì hoãn vá lỗ hổng nghiêm trọng sang sau go-live khiến hệ thống mang theo lỗ hổng đã biết lên môi trường production."
+          - id: "D"
+            answer: "Hạ mức nghiêm trọng để giữ nguyên release window."
+            explanation: "Sai: tự ý hạ mức nghiêm trọng để né quy trình xử lý lỗ hổng là che giấu rủi ro bảo mật, có thể gây hậu quả lớn khi vận hành."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Chiến lược rollout, tương thích thành phần và tính năng"
+    questions:
+      - index: 0
+        question: "Ứng dụng đã triển khai toàn cụm; muốn bật tính năng cho 5% tài khoản mà không deploy thêm. Cần dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ tăng số replica của phiên bản ứng dụng đang chạy."
+            explanation: "Sai: tăng số replica chỉ mở rộng năng lực xử lý chứ không điều khiển logic bật tắt tính năng theo tỷ lệ 5% tài khoản."
+          - id: "B"
+            answer: "Dùng feature flag có quy tắc nhắm nhóm tài khoản."
+            explanation: "Đúng: feature flag tách biệt thời điểm deploy mã với thời điểm phát hành tính năng, cho phép bật động cho 5% tài khoản theo rule mà không cần deploy lại."
+          - id: "C"
+            answer: "Tạo thêm release branch và yêu cầu client cập nhật."
+            explanation: "Sai: tạo nhánh phát hành riêng đòi hỏi build và triển khai bản mới, trái với yêu cầu không deploy thêm."
+          - id: "D"
+            answer: "Đổi tag image trong registry nhưng giữ workload cũ."
+            explanation: "Sai: chỉ đổi nhãn tag trên registry không làm thay đổi cấu hình hành vi của các workload đang chạy."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Canary nhận 10% traffic và các pod Ready. Khi nào nên mở rộng lên 50%?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi chỉ số canary đạt ngưỡng so với baseline."
+            explanation: "Đúng: quyết định nâng lưu lượng canary phải dựa trên so sánh các chỉ số sức khỏe thực tế như tỷ lệ lỗi, độ trễ và KPI nghiệp vụ so với nhóm baseline."
+          - id: "B"
+            answer: "Khi job triển khai đã hoàn thành trước hạn."
+            explanation: "Sai: tốc độ hoàn tất của job triển khai không phản ánh mức độ ổn định hay chất lượng phục vụ của phiên bản canary dưới lưu lượng thật."
+          - id: "C"
+            answer: "Khi pod canary đều Ready và không restart."
+            explanation: "Sai: pod ở trạng thái Ready và không restart chỉ chứng tỏ tiến trình sống và qua health check cơ bản, chưa chứng minh không tăng lỗi HTTP 5xx hay chậm phản hồi."
+          - id: "D"
+            answer: "Khi tag image trùng với tag đã dùng ở staging."
+            explanation: "Sai: trùng tên tag ở staging không bảo đảm hành vi canary an toàn dưới dữ liệu và tải thật của production."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Release thay đổi schema DB; để rollback ứng dụng trong thời gian chuyển đổi, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Áp dụng expand–contract, giữ schema tương thích tạm thời."
+            explanation: "Đúng: mẫu expand–contract bổ sung cấu trúc mới trước và giữ cột/bảng cũ tương thích với cả phiên bản ứng dụng cũ lẫn mới, giúp rollback ứng dụng an toàn trước khi bước contract dọn bỏ cấu trúc cũ."
+          - id: "B"
+            answer: "Xóa cột cũ trước rồi cập nhật app trong cùng pipeline."
+            explanation: "Sai: xóa cột cũ ngay khiến phiên bản ứng dụng trước đó bị lỗi truy vấn nếu cần rollback khẩn cấp."
+          - id: "C"
+            answer: "Chỉ giữ backup DB và triển khai schema phá tương thích."
+            explanation: "Sai: khôi phục từ backup DB khi rollback ứng dụng sẽ gây downtime và làm mất các giao dịch phát sinh sau thời điểm backup."
+          - id: "D"
+            answer: "Buộc mọi service dừng trước khi chạy migration phá tương thích."
+            explanation: "Sai: dừng toàn bộ dịch vụ gây gián đoạn hệ thống và vẫn không giúp rollback ứng dụng dễ dàng nếu schema đã bị sửa phá vỡ tương thích ngược."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Producer muốn đổi cấu trúc event khiến consumer cũ không đọc được. Kế hoạch nào giảm gián đoạn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Triển khai producer trước rồi yêu cầu consumer bắt kịp."
+            explanation: "Sai: nếu producer phát cấu trúc mới trước khi consumer kịp nâng cấp, consumer cũ sẽ lỗi phân tích sự kiện và làm rơi hoặc tắc nghẽn thông điệp."
+          - id: "B"
+            answer: "Đổi schema trong registry và chỉ cập nhật tag consumer."
+            explanation: "Sai: sửa schema trong registry hoặc đổi tag không làm mã nguồn consumer tự hiểu được định dạng sự kiện mới."
+          - id: "C"
+            answer: "Nâng consumer đọc cả hai dạng trước khi đổi producer."
+            explanation: "Đúng: triển khai consumer hỗ trợ song song cả định dạng cũ và mới trước giúp quá trình chuyển đổi producer diễn ra mượt mà không rơi thông điệp."
+          - id: "D"
+            answer: "Chặn event trong queue đến khi mọi service deploy xong."
+            explanation: "Sai: chặn luồng xử lý event gây tồn đọng dữ liệu và gián đoạn nghiệp vụ theo thời gian thực trên toàn hệ thống."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Xác minh sau triển khai, rollback và truyền thông phát hành"
+    questions:
+      - index: 0
+        question: "Nâng cấp thư viện dùng chung có thay đổi API làm client cũ lỗi. Release notes cần nêu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Danh sách commit nội bộ cùng kết quả từng job kiểm thử."
+            explanation: "Sai: danh sách commit nội bộ và log CI không cung cấp hướng dẫn cụ thể để các đội dùng thư viện sửa mã thích ứng."
+          - id: "B"
+            answer: "Thay đổi phá tương thích, cách migrate và phạm vi ảnh hưởng."
+            explanation: "Đúng: release notes cho bản nâng cấp có breaking change cần nêu rõ điểm thay đổi API, phạm vi ảnh hưởng và từng bước migrate để các đội tiêu thụ cập nhật đúng."
+          - id: "C"
+            answer: "Thời gian build của từng job và lịch nâng cấp runner."
+            explanation: "Sai: thông tin hạ tầng CI này không giúp người dùng thư viện hiểu hay khắc phục lỗi tương thích API."
+          - id: "D"
+            answer: "Dung lượng artifact và lịch xoá cache ở các môi trường."
+            explanation: "Sai: dung lượng tệp và chính sách dọn cache không liên quan đến hướng dẫn nâng cấp mã nguồn khi API thư viện thay đổi."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Sau deploy không có lỗi job nhưng khách hàng báo checkout chậm. Kiểm tra nào phát hiện vấn đề?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra artifact có giữ nguyên tên file cũ hay không."
+            explanation: "Sai: tên tệp artifact không phản ánh hiệu năng thực thi của luồng checkout sau khi đã triển khai."
+          - id: "B"
+            answer: "Chỉ đối chiếu trạng thái job deploy đã hoàn thành."
+            explanation: "Sai: job deploy hoàn thành chỉ xác nhận quá trình đẩy gói thành công, không đo lường độ trễ hay hành vi giao dịch thật của người dùng."
+          - id: "C"
+            answer: "Theo dõi latency giao dịch, lỗi và synthetic check."
+            explanation: "Đúng: xác minh sau triển khai thông qua giám sát độ trễ giao dịch nghiệp vụ, tỷ lệ lỗi và synthetic check mô phỏng luồng checkout sẽ phát hiện nhanh suy giảm hiệu năng."
+          - id: "D"
+            answer: "Đếm số commit kể từ mốc cắt nhánh release."
+            explanation: "Sai: số lượng commit chỉ cho biết quy mô thay đổi chứ không phát hiện được hiện tượng chậm ở luồng checkout trên môi trường chạy."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Đang rollout, tỷ lệ lỗi vượt ngưỡng rollback đã thống nhất. Quyết định nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dừng rollout, quay về artifact tốt và báo incident."
+            explanation: "Đúng: khi vượt ngưỡng rollback đã cam kết, cần lập tức dừng mở rộng, khôi phục về phiên bản ổn định trước đó để giảm tác động người dùng và mở incident điều tra nguyên nhân."
+          - id: "B"
+            answer: "Chờ đủ 100% traffic rồi mới so sánh chỉ số tổng."
+            explanation: "Sai: tiếp tục đẩy lên 100% lưu lượng khi đã vượt ngưỡng lỗi sẽ mở rộng sự cố sang toàn bộ khách hàng."
+          - id: "C"
+            answer: "Tăng số replica để bỏ qua kết quả cảnh báo."
+            explanation: "Sai: thêm replica không sửa được lỗi logic hoặc lỗi cấu hình trong bản phát hành mới và làm tăng thêm bản sao bị lỗi."
+          - id: "D"
+            answer: "Bỏ metric lỗi và giữ kế hoạch vì deploy đã xong."
+            explanation: "Sai: phớt lờ metric lỗi vi phạm kỷ luật an toàn phát hành và kéo dài thời gian gián đoạn cho người dùng cuối."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Phải hoãn bản phát hành do lỗi tích hợp chưa sửa xong. Thông báo nào hữu ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Công bố lại danh sách commit và số dòng bị thay đổi."
+            explanation: "Sai: danh sách commit và số dòng sửa không giúp các bên liên quan nắm được lý do hoãn, tác động nghiệp vụ hay khi nào có quyết định tiếp theo."
+          - id: "B"
+            answer: "Gửi log test đầy đủ kèm danh sách tất cả job CI."
+            explanation: "Sai: log kỹ thuật thô gây quá tải thông tin cho các bên liên quan thay vì tóm tắt rõ trạng thái blocker và kế hoạch xử lý."
+          - id: "C"
+            answer: "Chỉ nói release bị hoãn và chờ thông tin tiếp theo."
+            explanation: "Sai: thông báo mơ hồ thiếu nguyên nhân, người chịu trách nhiệm và mốc cập nhật kế tiếp khiến các đội phụ thuộc bị động."
+          - id: "D"
+            answer: "Nêu tác động, blocker, owner và mốc cập nhật kế tiếp."
+            explanation: "Đúng: thông báo đầy đủ bốn yếu tố tác động, điểm nghẽn đang chặn, người phụ trách và thời điểm cập nhật tiếp theo giúp toàn bộ đội ngũ phối hợp chủ động."
+        correctAnswerId: "D"

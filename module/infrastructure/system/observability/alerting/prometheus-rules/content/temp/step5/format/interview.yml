@@ -1,0 +1,1519 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nền tảng thiết kế cảnh báo và luồng đánh giá Prometheus"
+    questions:
+      - index: 0
+        question: "Bạn xác định mục tiêu của hệ thống cảnh báo dựa trên sự cố ảnh hưởng người dùng thay vì chỉ số kỹ thuật đơn lẻ như thế nào?"
+        knowledge: "Triết lý cảnh báo hướng người dùng (user-facing symptom alerting): đo lường trực tiếp khả năng phục vụ, độ trễ và tỷ lệ lỗi trên hành trình người dùng thay vì bật cảnh báo rời rạc theo CPU/RAM vốn chưa chắc gây gián đoạn trải nghiệm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt recording rule và alerting rule trong Prometheus theo mục đích và kết quả đánh giá ra sao?"
+        knowledge: "Phân biệt hai loại rule trong Prometheus: recording rule tính toán trước các biểu thức PromQL tốn kém và ghi thành chuỗi thời gian mới; alerting rule đánh giá điều kiện boolean theo chu kỳ, theo dõi thời gian duy trì (pending/for) và phát sinh trạng thái cảnh báo sang Alertmanager."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn giải thích hành trình từ metric được scrape đến rule evaluation, cảnh báo firing và thông báo cho người trực như thế nào?"
+        knowledge: "Luồng end-to-end của hệ thống cảnh báo Prometheus: Prometheus scrape metric từ target -> lưu TSDB -> đánh giá rule group theo evaluation_interval -> chuyển trạng thái pending sang firing khi vượt ngưỡng đủ lâu -> đẩy payload alert tới Alertmanager để nhóm, khử trùng lặp và gửi tới receiver."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn quyết định chỉ số nào xứng đáng tạo cảnh báo thay vì chỉ hiển thị trên dashboard dựa trên tiêu chí nào?"
+        knowledge: "Tiêu chí phân biệt tín hiệu cần cảnh báo và tín hiệu chỉ đặt trên dashboard: cảnh báo chỉ dành cho sự cố đòi hỏi hành động can thiệp kịp thời (actionable), thực sự đe dọa SLO/người dùng và có mức độ khẩn cấp rõ ràng; các chỉ số chẩn đoán nguyên nhân sâu hơn nên để ở dashboard."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt symptom-based alert với cause-based alert khi xây dựng chính sách giám sát dịch vụ ra sao?"
+        knowledge: "Đối chiếu symptom-based alert (cảnh báo triệu chứng như API lỗi 5xx cao, latency p99 vượt SLO—ít nhiễu và phản ánh tác động thật) với cause-based alert (nguyên nhân kỹ thuật như đĩa sắp đầy, chứng chỉ sắp hết hạn—hữu ích để phòng ngừa trước khi biến thành triệu chứng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định người chịu trách nhiệm phản ứng và hành động cần thiết trước khi tạo một alert như thế nào?"
+        knowledge: "Nguyên tắc sở hữu và khả năng hành động (ownership & actionability): mỗi alert trước khi tạo phải gắn rõ đội/người chịu trách nhiệm nhận tin, bước kiểm tra chẩn đoán ban đầu và hành động khắc phục cụ thể (runbook), tránh tạo alert mà người nhận không biết phải làm gì."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn chuyển yêu cầu SLO của một dịch vụ thành tín hiệu cảnh báo có thể hành động ra sao?"
+        knowledge: "Ánh xạ SLO sang tín hiệu cảnh báo: chuyển mục tiêu availability/latency thành SLI đo được bằng PromQL, xác định error budget và thiết lập cảnh báo theo tốc độ tiêu thụ ngân sách lỗi (burn rate) để phản ứng trước khi SLO bị vi phạm hoàn toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá sự khác nhau giữa một cảnh báo phục vụ xử lý ngay và một cảnh báo phục vụ cải thiện dài hạn như thế nào?"
+        knowledge: "Phân tầng độ khẩn cấp của cảnh báo: cảnh báo page (urgent, đánh thức người trực khi người dùng đang bị ảnh hưởng hoặc sắp cháy error budget) khác với cảnh báo ticket/log (non-urgent, thông báo xu hướng suy giảm chậm hoặc lỗi nhỏ để xử lý trong giờ làm việc)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn tổ chức quy trình từ phát hiện dấu hiệu bất thường đến xác nhận tác động và xử lý sự cố ra sao?"
+        knowledge: "Chu trình phản ứng sự cố gắn với observability: tín hiệu cảnh báo kích hoạt bước xác minh tác động trên dashboard SLI/SLO, khoanh vùng nguyên nhân qua metric hạ tầng/log/trace theo runbook, giảm thiểu tác động (mitigate) rồi mới điều tra gốc rễ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định những yếu tố nào khiến một cảnh báo hữu ích nhưng không gây quá nhiều gián đoạn cho đội vận hành?"
+        knowledge: "Các yếu tố tạo nên bộ cảnh báo chất lượng cao (high signal-to-noise ratio): tỷ lệ báo động giả thấp, thời gian chờ (for) hợp lý, nhóm sự cố liên quan gọn gàng, ngữ cảnh thông điệp đầy đủ và tránh đánh thức người trực cho lỗi tự phục hồi hoặc tác vụ bảo trì."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Mô hình dữ liệu Prometheus, loại metric và thiết kế nhãn"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt metric, time series, sample và label set khi viết PromQL như thế nào?"
+        knowledge: "Bốn khái niệm cốt lõi trong mô hình dữ liệu Prometheus: metric name (tên đại diện phép đo), label set (tập cặp key=value phân tách chiều dữ liệu), time series (một chuỗi duy nhất ứng với tổ hợp metric name + label set) và sample (giá trị float64 kèm timestamp mili-giây tại một thời điểm)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích cách Prometheus định danh một chuỗi thời gian bằng tên metric và tập nhãn ra sao?"
+        knowledge: "Cơ chế định danh duy nhất chuỗi thời gian: <metric_name>{label1=\"val1\", label2=\"val2\"}; chỉ cần thêm, bớt hoặc đổi giá trị một nhãn sẽ tạo ra một time series hoàn toàn mới trong TSDB và làm đứt đoạn chuỗi cũ trong quá trình tính toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định tác động của scrape interval đến độ trễ phát hiện và tính ổn định của một alert như thế nào?"
+        knowledge: "Ảnh hưởng của scrape_interval: khoảng thời gian giữa các lần thu thập quyết định độ phân giải dữ liệu tối đa; rate()/increase() đòi hỏi ít nhất 2 mẫu (thực tế thường >= 4x scrape_interval) nên scrape thưa làm tăng độ trễ phát hiện và độ nhạy với mất mẫu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt các metric type counter, gauge, histogram và summary khi chọn biểu thức cảnh báo ra sao?"
+        knowledge: "Bốn kiểu metric của Prometheus: Counter (chỉ tăng hoặc reset về 0 khi restart, dùng rate/increase), Gauge (tăng giảm tự do theo trạng thái tức thời), Histogram (đếm mẫu vào các bucket _bucket cộng thêm _sum/_count, tổng hợp được qua nhiều instance) và Summary (tính quantile sẵn ở client)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn metric counter để phát hiện tăng lỗi ứng dụng mà không suy diễn trực tiếp từ giá trị cộng dồn như thế nào?"
+        knowledge: "Cách khai thác Counter đúng đắn: giá trị thô của counter phụ thuộc thời gian chạy của tiến trình (uptime) và bị reset khi restart; luôn dùng rate() hoặc increase() trên khoảng thời gian cửa sổ để đo tốc độ tăng mỗi giây thay vì so sánh trực tiếp giá trị tích lũy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn quyết định nên dùng gauge hay counter cho một tín hiệu vận hành dựa trên hành vi cập nhật dữ liệu ra sao?"
+        knowledge: "Tiêu chí chọn Gauge hay Counter: dùng Counter cho sự kiện tích lũy (số request, số lỗi, tổng byte gửi) để không bỏ sót sự kiện giữa hai lần scrape; dùng Gauge cho đại lượng tức thời đo tại thời điểm lấy mẫu (bộ nhớ đang dùng, số kết nối đang mở, độ dài hàng đợi)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn giải thích histogram bucket và các chuỗi _sum, _count có thể hỗ trợ cảnh báo độ trễ như thế nào?"
+        knowledge: "Cấu trúc của Histogram (_bucket{le=\"...\"}, _sum, _count): các bucket cộng dồn (cumulative) cho phép đếm chính xác tỷ lệ request chậm hơn ngưỡng SLA, tính độ trễ trung bình (_sum/_count) và ước lượng phân vị (histogram_quantile) sau khi tổng hợp từ nhiều pod/instance."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá giới hạn của summary quantile khi muốn tổng hợp kết quả từ nhiều instance ra sao?"
+        knowledge: "Hạn chế của Summary quantile trong cảnh báo phân tán: các quantile (như p99) được tính cục bộ tại từng instance không thể cộng hoặc lấy trung bình hợp lệ về mặt toán học trên toàn cụm service; muốn tổng hợp nhiều instance phải dùng Histogram buckets."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định những nhãn nào nên giữ trên metric để có thể định tuyến cảnh báo đến đúng người chịu trách nhiệm?"
+        knowledge: "Thiết kế tập nhãn phục vụ định tuyến và khoanh vùng sự cố: giữ các nhãn có ý nghĩa vận hành và cardinality thấp như service, team, env, cluster, region, severity nhằm giúp Alertmanager định tuyến chính xác và người trực xác định ngay phạm vi ảnh hưởng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn nhận diện nguy cơ label cardinality tăng khi dùng user ID, URL động hoặc request ID ra sao?"
+        knowledge: "Rủi ro bùng nổ cardinality (High Cardinality Explosion): gắn giá trị không giới hạn (user_id, request_id, IP client, URL chứa ID động) vào label tạo hàng triệu time series trong TSDB, gây tràn RAM Prometheus, chậm query và quá tải đánh giá rule."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thiết kế quy ước tên metric, đơn vị và label để biểu thức PromQL dễ tái sử dụng như thế nào?"
+        knowledge: "Quy ước đặt tên metric và label chuẩn hóa (Prometheus naming best practices): dùng snake_case, hậu tố đơn vị cơ bản chuẩn (_seconds, _bytes, _total cho counter), tránh gắn tên đơn vị sai lệch hoặc lồng nhiều chiều biến động vào tên metric để biểu thức PromQL đồng nhất giữa các dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn phân biệt metric ứng dụng và metric hạ tầng khi xác định triệu chứng của một sự cố như thế nào?"
+        knowledge: "Phân tách metric ứng dụng (HTTP status, gRPC code, business transaction latency) với metric hạ tầng (CPU, disk I/O, OOMKilled, network drop): metric ứng dụng xác nhận triệu chứng ảnh hưởng người dùng, còn metric hạ tầng giải thích nguyên nhân tài nguyên bên dưới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn chọn bộ chỉ số request rate, error rate, duration và saturation để đánh giá sức khỏe một API ra sao?"
+        knowledge: "Mô hình kết hợp RED (Rate, Errors, Duration) cho luồng request API và USE (Utilization, Saturation, Errors) cho tài nguyên bên dưới để bao quát toàn diện sức khỏe dịch vụ từ góc nhìn người dùng tới giới hạn công suất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn thiết kế tín hiệu availability từ các request thành công và thất bại theo định nghĩa nghiệp vụ như thế nào?"
+        knowledge: "Định nghĩa Availability SLI từ tập request hợp lệ: phân tách rõ request thành công (2xx/3xx hoặc logic hợp lệ), request lỗi phía hệ thống (5xx/timeout) và quyết định có loại trừ các lỗi do client (4xx hợp lệ, bot, hủy kết nối) ra khỏi mẫu số theo quy ước nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn kiểm tra metric đã được scrape đủ ổn định trước khi tạo rule phụ thuộc vào nó bằng cách nào?"
+        knowledge: "Kiểm tra độ ổn định nguồn metric trước khi gắn alert: xác minh target xuất hiện đều trong biểu đồ up == 1, không có khoảng trống scrape gap lớn, giá trị counter/histogram đúng chuẩn đơn vị và cardinality nằm trong ngân sách TSDB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Thiết kế biểu thức PromQL cho quy tắc giám sát và cảnh báo"
+    questions:
+      - index: 0
+        question: "Bạn viết bộ lọc instant vector theo tên metric và label để chọn đúng dịch vụ cần giám sát như thế nào?"
+        knowledge: "Cú pháp bộ chọn instant vector trong PromQL: chỉ định <metric_name>{label=\"value\", ...} để lấy giá trị mẫu mới nhất tại thời điểm đánh giá cho từng time series khớp bộ lọc; chú ý phạm vi env/job/cluster để không lấy lẫn môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn bộ so khớp label bằng, khác, regex và phủ định regex mà tránh lấy nhầm chuỗi ra sao?"
+        knowledge: "Bốn toán tử so khớp label (=, !=, =~, !~): ưu tiên so khớp chính xác (=, !=) để tối ưu hiệu năng truy vấn TSDB; khi dùng regex (=~, !~) cần neo hoặc viết pattern chặt (Prometheus tự neo toàn chuỗi) và cẩn thận chuỗi rỗng khớp nhãn không tồn tại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt instant vector và range vector khi viết biểu thức cho điều kiện alert như thế nào?"
+        knowledge: "Phân biệt Instant Vector (một giá trị tại thời điểm hiện tại cho mỗi series—alerting rule bắt buộc biểu thức ngoài cùng phải trả về instant vector) với Range Vector (tập các mẫu trong khoảng thời gian [5m]—chỉ dùng làm đầu vào cho các hàm như rate, increase, *_over_time)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định khoảng thời gian quan sát phù hợp cho rate dựa trên scrape interval và mức dao động traffic ra sao?"
+        knowledge: "Quy tắc chọn cửa sổ thời gian [range] cho rate(): tối thiểu gấp 4 lần scrape_interval (để chịu được tối đa một lần mất mẫu mà vẫn còn >= 2 mẫu tính tốc độ), đồng thời cân bằng giữa độ nhạy bắt sự cố nhanh và khả năng làm mượt nhiễu dao động traffic."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sử dụng rate trên counter để đo tốc độ lỗi và diễn giải đơn vị kết quả như thế nào?"
+        knowledge: "Cách hoạt động và đơn vị của rate(metric[window]): tính tốc độ tăng trung bình mỗi giây (units/second) của counter trong khoảng cửa sổ và tự động bù cho các lần counter reset; cần chú ý đơn vị đầu ra luôn là trên giây (per-second) khi đặt ngưỡng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt rate, irate và increase trong cảnh báo tăng đột biến hoặc xu hướng kéo dài như thế nào?"
+        knowledge: "So sánh rate (tốc độ trung bình mỗi giây toàn cửa sổ, ổn định cho alert), irate (tốc độ tức thời dựa trên 2 mẫu cuối cùng, rất nhạy spike trên đồ thị nhưng dễ gây alert flapping) và increase (tổng lượng tăng trong cửa sổ—thực chất là rate * số giây, hữu ích khi cần ngưỡng số lượng sự kiện tuyệt đối)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn giải thích vì sao tính rate trước rồi mới sum thường cần thiết khi tổng hợp counter có reset ra sao?"
+        knowledge: "Thứ tự bắt buộc sum(rate(counter[5m])) thay vì rate(sum(counter[5m])): cộng các counter trước khi tính rate sẽ phá hủy thông tin counter reset của từng instance riêng lẻ (khi một pod restart về 0, tổng bị sụt giảm giả tạo), dẫn đến kết quả rate sai lệch nghiêm trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phát hiện trường hợp counter reset sau khi service khởi động lại và cách tránh kết luận sai như thế nào?"
+        knowledge: "Cơ chế xử lý counter reset trong PromQL: rate() và increase() tự phát hiện mẫu sau nhỏ hơn mẫu trước để cộng bù phần tăng; tuy nhiên nếu một instance biến mất hoàn toàn và tạo pod mới với label instance mới, sự liên tục kết thúc và ngoại suy có thể ước lượng hơi lệch ở hai đầu cửa sổ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá sai số của increase khi số mẫu ít và khoảng thời gian rất ngắn ra sao?"
+        knowledge: "Hiện tượng ngoại suy (extrapolation) của increase() và rate(): Prometheus ngoại suy từ khoảng thời gian giữa mẫu đầu và mẫu cuối nằm trong cửa sổ ra toàn bộ độ dài cửa sổ; khi số lượng mẫu ít (cửa sổ quá ngắn hoặc counter mới xuất hiện), increase() có thể trả về số lẻ thập phân (ví dụ 1.33 cho 1 lần tăng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế biểu thức tính tỷ lệ lỗi từ hai counter cùng tập nhãn như thế nào?"
+        knowledge: "Công thức tính tỷ lệ lỗi chuẩn trên hai counter có nhãn đồng bộ: sum by (service, ...) (rate(errors_total[5m])) / sum by (service, ...) (rate(requests_total[5m])); đảm bảo tập nhãn sau sum by khớp nhau hoàn toàn để vector matching hoạt động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xử lý mẫu số bằng không khi tính error ratio cho endpoint ít traffic ra sao?"
+        knowledge: "Xử lý chia cho 0 khi endpoint không có traffic (requests_total rate == 0): trong PromQL phép chia 0/0 trả về NaN (alerting rule không firing nhưng gây rác đồ thị) hoặc x/0 trả về +Inf; cần kẹp điều kiện mẫu số > 0 hoặc ngưỡng lưu lượng tối thiểu bằng toán tử and."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xác định ngưỡng traffic tối thiểu trước khi cảnh báo tỷ lệ lỗi cao như thế nào?"
+        knowledge: "Lọc nhiễu do mẫu số nhỏ (low-traffic noise): kết hợp biểu thức tỷ lệ lỗi với điều kiện traffic tối thiểu (ví dụ ... and sum by (service)(rate(requests_total[5m])) > 1) hoặc chuyển sang ngưỡng số lỗi tuyệt đối / burn-rate đa cửa sổ để tránh 1-2 request lỗi làm tỷ lệ nhảy lên 50-100%."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn phân biệt sum, avg, min, max và count khi tổng hợp metric nhiều instance theo yêu cầu gì?"
+        knowledge: "Chọn toán tử tổng hợp phù hợp ngữ nghĩa bài toán: sum cho thông lượng/lỗi cộng dồn, avg cho tải trung bình, max/min để bắt điểm cực trị (instance xấu nhất/tốt nhất) không bị làm phẳng, và count để đếm số lượng instance/target đang tồn tại hoặc thỏa điều kiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sử dụng sum by hoặc sum without để giữ đúng các nhãn cần thiết cho một cảnh báo ra sao?"
+        knowledge: "Phân biệt sum by (keep_labels) (chỉ giữ lại các nhãn liệt kê, an toàn trước việc nguồn thêm nhãn mới ngoài ý muốn) và sum without (drop_labels) (bỏ các nhãn chi tiết như pod/instance, giữ lại toàn bộ nhãn ngữ cảnh khác)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn phát hiện phép tổng hợp vô tình làm mất nhãn team hoặc service khiến Alertmanager định tuyến sai như thế nào?"
+        knowledge: "Lỗi mất nhãn định tuyến khi tổng hợp: nếu dùng sum() không có by/without hoặc by(...) bỏ sót nhãn team, service, env, namespace, kết quả alert gửi sang Alertmanager sẽ thiếu thông tin khớp route và rơi vào kênh mặc định (default receiver)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn lựa chọn phép so sánh PromQL với ngưỡng tĩnh cho metric gauge và kiểm tra đơn vị như thế nào?"
+        knowledge: "So sánh gauge với ngưỡng tĩnh (>, <, >=, <=, ==, !=): kiểm tra kỹ đơn vị metric (bytes vs MB, seconds vs ms, tỷ lệ 0..1 vs phần trăm 0..100) và cân nhắc ngưỡng tương đối theo công suất máy (như tỷ lệ % CPU/memory/connection pool) thay vì con số tuyệt đối khó tái sử dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn giải thích sự khác nhau giữa phép lọc của toán tử so sánh và kết quả khi dùng bool modifier ra sao?"
+        knowledge: "Hành vi mặc định của toán tử so sánh trong PromQL là lọc (chỉ giữ các series thỏa điều kiện kèm giá trị gốc, loại bỏ series không thỏa—cơ chế cốt lõi để alerting rule quyết định series nào firing); khi thêm modifier bool, kết quả luôn giữ mọi series và trả về 1 (true) hoặc 0 (false)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn kết hợp and, or và unless để lọc hoặc loại trừ các chuỗi cảnh báo như thế nào?"
+        knowledge: "Toán tử tập hợp logic trên instant vector: and (lấy các series ở vế trái có nhãn khớp với vế phải—rất hay dùng để kiểm tra điều kiện phụ như lưu lượng tối thiểu), or (bổ sung series từ vế phải nếu vế trái không có) và unless (loại trừ các series ở vế trái nếu có mặt ở vế phải, ví dụ loại trừ pod đang bảo trì)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn phân tích các phép toán giữa hai vector có label set khác nhau khi kết quả không xuất hiện như mong đợi ra sao?"
+        knowledge: "Nguyên nhân phép toán hai vector trả về rỗng (empty result): mặc định PromQL thực hiện one-to-one vector matching đòi hỏi toàn bộ tập nhãn hai vế phải giống hệt nhau; chỉ cần dư hoặc lệch một nhãn (như job, instance, pod, status) là hai vế không khớp được phần tử nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sử dụng on hoặc ignoring để làm rõ những label tham gia vector matching như thế nào?"
+        knowledge: "Sử dụng on(label_list) (chỉ định chính xác các nhãn dùng để ghép cặp) hoặc ignoring(label_list) (bỏ qua một số nhãn khác biệt như code hoặc pod) để kiểm soát tường minh tập nhãn tham gia phép toán giữa hai vector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn quyết định khi nào dùng group_left hoặc group_right để kết hợp dữ liệu nhiều-một trong PromQL ra sao?"
+        knowledge: "Phép ghép nhiều-một (many-to-one) với group_left / group_right: dùng khi một vế có độ chi tiết cao hơn (nhiều chuỗi cho mỗi khóa ghép) và vế kia đóng vai trò bảng tra cứu/metadata (như kube_pod_info hoặc ngưỡng cấu hình); group_left giữ mọi chuỗi ở vế trái và có thể chép thêm nhãn phụ từ vế phải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn phát hiện lỗi many-to-many matching và thiết kế lại biểu thức để bảo đảm tính duy nhất như thế nào?"
+        knowledge: "Lỗi many-to-many matching trong PromQL: xảy ra khi cả hai vế đều có nhiều hơn một series cho cùng khóa on/ignoring (ví dụ do scrape trùng target hoặc quên lọc job/namespace); cần tìm nhãn phân biệt bị thiếu, tổng hợp hoặc lọc bớt để bảo đảm vế \"một\" thực sự duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        question: "Bạn phân biệt metric từ hai job khác nhau cần join qua nhãn nào để tránh nhân số chuỗi ra sao?"
+        knowledge: "Phòng tránh nhân chéo (Cartesian explosion) khi join metric từ hai job/exporter khác nhau: luôn làm sạch nhãn đặc thù của job (như job, instance, endpoint) và join qua khóa định danh chung duy nhất (như pod, namespace, service, node) ở cả hai phía."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 23
+        question: "Bạn sử dụng label_replace trong tình huống cần chuẩn hóa label mà không sửa được exporter như thế nào?"
+        knowledge: "Ứng dụng hàm label_replace(v, dst_label, replacement, src_label, regex): trích xuất hoặc biến đổi giá trị từ một nhãn sẵn có sang nhãn mới ngay lúc truy vấn khi không thể can thiệp vào mã nguồn exporter hoặc cấu hình scrape relabeling."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 24
+        question: "Bạn cân nhắc chuẩn hóa nhãn ở instrumentation, relabeling hay PromQL theo ưu và nhược điểm nào?"
+        knowledge: "So sánh ba vị trí chuẩn hóa nhãn: Instrumentation (chuẩn ngay từ gốc, sạch nhất nhưng phải sửa/deploy lại app), Relabeling lúc scrape (tốt cho hạ tầng/kết hợp nhãn service discovery, giảm chi phí query nhưng không sửa lịch sử) và PromQL label_replace (linh hoạt tức thì nhưng tốn CPU mỗi lần đánh giá)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 25
+        question: "Bạn giải thích offset giúp so sánh trạng thái hiện tại với giai đoạn trước như thế nào?"
+        knowledge: "Toán tử offset (ví dụ metric[5m] offset 1d hoặc 1w): dịch chuyển cửa sổ truy vấn lùi về quá khứ để so sánh lưu lượng/lỗi hiện tại với cùng khung giờ hôm trước/tuần trước, hữu ích cho phát hiện sụt giảm traffic bất thường theo chu kỳ ngày."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 26
+        question: "Bạn lựa chọn các hàm avg_over_time, max_over_time hoặc min_over_time cho tín hiệu dao động nhanh như thế nào?"
+        knowledge: "Làm mượt hoặc bắt đỉnh tín hiệu gauge dao động nhanh bằng range functions: avg_over_time() lọc bỏ gai nhọn tức thời, max_over_time() bảo đảm không bỏ sót đỉnh ngắn hạn giữa các lần đánh giá, còn min_over_time() kiểm tra tình trạng kẹt ngưỡng cao liên tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 27
+        question: "Bạn dùng changes hoặc resets để phát hiện thay đổi trạng thái và counter reset theo mục tiêu nào?"
+        knowledge: "Phân biệt changes(v[range]) (đếm số lần giá trị gauge/trạng thái thay đổi trong cửa sổ—phát hiện flapping hoặc chuyển leader liên tục) và resets(v[range]) (chỉ đếm số lần counter giảm giá trị—phát hiện tiến trình restart hoặc tạo mới bộ đếm liên tục)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 28
+        question: "Bạn thiết kế cảnh báo khi metric gauge tăng liên tục thay vì chỉ vượt ngưỡng tại một thời điểm như thế nào?"
+        knowledge: "Phát hiện xu hướng tăng dần (memory leak, disk filling) thay vì ngưỡng tĩnh: dùng deriv() hoặc predict_linear(v[window], seconds) để ước lượng tốc độ tăng tuyến tính và dự báo thời điểm chạm trần trong tương lai gần, kết hợp điều kiện giá trị hiện tại đủ lớn tránh nhiễu lúc mới khởi động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 29
+        question: "Bạn đánh giá tác động của dùng subquery trong PromQL đến chi phí thực thi và độ chính xác của rule ra sao?"
+        knowledge: "Tác động của Subquery (metric[range:resolution]): đánh giá lồng một biểu thức instant theo từng bước resolution trong quá khứ; rất mạnh cho các biểu thức phức tạp nhưng chi phí CPU/bộ nhớ cao, cần ưu tiên recording rule nếu cần tính lại nhiều lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 30
+        question: "Bạn phân tích nguy cơ số lượng time series tăng mạnh khi dùng biểu thức PromQL có nhiều nhãn ra sao?"
+        knowledge: "Rủi ro nhân bản số lượng chuỗi khi giữ quá nhiều nhãn chi tiết trong rule (như method, path, status, instance): alert có thể kích hoạt hàng trăm bản ghi đồng thời cho một sự cố duy nhất, còn recording rule sẽ làm phình TSDB; cần tổng hợp đúng mức chi tiết cần hành động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 31
+        question: "Bạn kiểm tra một biểu thức PromQL trên dashboard trước khi triển khai rule bằng những tình huống nào?"
+        knowledge: "Quy trình kiểm chứng biểu thức PromQL trên UI/Grafana trước khi tạo rule: chạy dạng biểu đồ lịch sử (range query) qua các khung giờ cao điểm, thấp điểm và thời điểm từng có sự cố thật, kiểm tra số lượng series trả về, giá trị biên (0, NaN, missing) và thời gian thực thi query."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Xử lý dữ liệu thiếu, staleness và gián đoạn thu thập metric"
+    questions:
+      - index: 0
+        question: "Bạn xác định nguyên nhân một biểu thức trả về vector rỗng dù exporter đang chạy như thế nào?"
+        knowledge: "Nguyên nhân biểu thức trả về empty vector dù exporter vẫn chạy: chưa có request/sự kiện nào làm thư viện khởi tạo counter có label đó, sai tên metric hoặc bộ lọc label, relabeling drop mất chuỗi, khoảng thời gian rate() không đủ 2 mẫu, hoặc vector matching không khớp nhãn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt kết quả vector rỗng với chuỗi có giá trị bằng không trong ngữ nghĩa alerting ra sao?"
+        knowledge: "Ngữ nghĩa cảnh báo của Empty Vector vs giá trị 0: trong PromQL, series giá trị 0 vẫn tồn tại để tham gia phép toán (như 0 < ngưỡng hoặc phép chia có mẫu số), trong khi empty vector làm phép toán biến mất hoàn toàn—khiến điều kiện cảnh báo âm thầm không đánh giá hoặc không phát hiện mất dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế PromQL để không gửi cảnh báo sai khi một metric chỉ xuất hiện lúc có lỗi như thế nào?"
+        knowledge: "Xử lý metric lỗi chỉ xuất hiện khi có lỗi (lazily initialized counter): tránh giả định series lỗi luôn tồn tại để join trực tiếp với tổng request; nên khởi tạo trước các label tổ hợp bằng 0 trong app, hoặc dùng tổng request trừ request thành công, hoặc dùng vector matching với cẩn trọng nhãn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý sự khác nhau giữa metric counter chưa từng được tạo và metric counter có giá trị không bằng cách nào?"
+        knowledge: "Khác biệt giữa counter chưa từng khởi tạo (absent/no data) và counter đã khởi tạo giá trị 0: trước khi sự kiện đầu tiên xảy ra, counter không tồn tại trong TSDB nên rate() trả rỗng; sau lần restart hoặc khởi tạo tường minh bằng 0, chuỗi tồn tại và rate() trả về 0 ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá rủi ro khi áp dụng biểu thức or vector(0) mà làm mất các nhãn phục vụ định tuyến như thế nào?"
+        knowledge: "Rủi ro khi lạm dụng `or vector(0)` để vá dữ liệu thiếu: `vector(0)` không mang bất kỳ nhãn nào (empty label set {}), nên chuỗi 0 sinh ra sẽ thiếu toàn bộ nhãn service/team/env dẫn tới lỗi định tuyến Alertmanager hoặc sai kết quả vector matching ở biểu thức phía sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sử dụng absent hoặc absent_over_time để phát hiện mất metric có chủ đích như thế nào?"
+        knowledge: "Sử dụng absent(series{...}) và absent_over_time(series{...}[window]): trả về vector giá trị 1 mang các nhãn đẳng thức (=) trong bộ lọc khi không có chuỗi nào khớp; rất hữu ích để phát hiện metric quan trọng bị mất hoàn toàn, nhưng cần bộ lọc đủ hẹp tránh báo giả khi chưa có instance nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt việc target down với mất một metric cụ thể khi target vẫn được scrape thành công ra sao?"
+        knowledge: "Phân tách hai lớp lỗi quan sát: target down (up == 0, Prometheus không kết nối/scrape được target hoặc timeout) khác với target vẫn scrape thành công (up == 1) nhưng một metric nghiệp vụ cụ thể biến mất do lỗi code, thay đổi schema metric hoặc metric_relabel_configs."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kết hợp metric up với tín hiệu nghiệp vụ để nhận diện exporter hoặc ứng dụng không thể quan sát như thế nào?"
+        knowledge: "Phối hợp cảnh báo up == 0 với cảnh báo nghiệp vụ: luôn đặt alert riêng cho trạng thái scrape thất bại (TargetDown) theo job/service; nếu target down và bị tắt tiếng hoặc ức chế (inhibit), đội trực biết ngay vấn đề là mất khả năng quan sát/tiến trình chết chứ không nhầm với lỗi logic."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xử lý Prometheus không scrape được target do service discovery thay đổi bằng cách nào?"
+        knowledge: "Xử lý biến động target do Service Discovery (autoscaling, rolling deploy): khi pod cũ mất và pod mới lên, nhãn instance/pod thay đổi bình thường; alert mất target cần kiểm tra ở cấp độ tổng số target sẵn sàng của service hoặc dùng `up == 0` với thời gian `for` đủ dài để tránh nhiễu khi scale-down êm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phát hiện scrape thất bại liên tục mà không nhầm với lần restart ngắn bằng cách nào?"
+        knowledge: "Phân biệt scrape lỗi thật với restart ngắn hạn của pod/service: dùng `for` dài hơn vài lần scrape_interval (hoặc kết hợp `avg_over_time(up[5m]) < 0.5`) để bỏ qua 1-2 lần rớt scrape thoáng qua khi triển khai lại ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn giải thích tác động của staleness và chuỗi ngừng xuất hiện lên quá trình đánh giá alert ra sao?"
+        knowledge: "Cơ chế Staleness của Prometheus (mặc định đánh dấu stale sau 5 phút không còn xuất hiện trong scrape hoặc khi target biến mất khỏi SD): một khi series bị đánh dấu stale, truy vấn instant tại thời điểm đó không còn trả về series nữa, làm biểu thức alert đang firing ngừng khớp và chuyển sang resolved."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xác định nguy cơ cảnh báo tự biến mất khi chính metric cần giám sát biến mất như thế nào?"
+        knowledge: "Lỗ hổng tự giải quyết giả (False Auto-Resolution) khi metric đầu vào biến mất: nếu một instance quá tải đến mức không phản hồi nổi endpoint /metrics (scrape timeout), sau khoảng staleness metric CPU/latency biến mất khiến alert quá tải tự động báo resolved dù sự cố thực tế nặng hơn; cần alert TargetDown/Absent đi kèm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn phân biệt missing data, no traffic và normal traffic trong rule về tỷ lệ lỗi ra sao?"
+        knowledge: "Ba trạng thái cần tách bạch trong rule tỷ lệ lỗi: Normal Traffic (tổng request > 0, tỷ lệ lỗi thấp), No Traffic (target up == 1, tổng request rate == 0—không nên báo lỗi chia 0), và Missing Data (up == 0 hoặc absent metric—cần cảnh báo mất giám sát chứ không im lặng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn thiết kế cảnh báo cho dịch vụ xử lý batch vốn không phát sinh metric liên tục như thế nào?"
+        knowledge: "Giám sát Batch Job / CronJob ngắn hạn (không chạy liên tục để Prometheus scrape): không thể dùng scrape `up` thông thường; thường đẩy metric hoàn tất kèm timestamp thành công gần nhất qua Pushgateway (xử lý cẩn thận vòng đời xóa metric cũ) hoặc dùng metric exporter lưu trạng thái lần chạy cuối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn tránh kết luận job thất bại chỉ vì metric cuối cùng không được cập nhật đúng lúc ra sao?"
+        knowledge: "Tránh báo động giả cho job chạy dài hoặc lịch linh hoạt: xem xét thời gian tối đa dự kiến của một chu kỳ chạy (jitter/schedule interval + max duration), theo dõi trạng thái đang chạy hoặc kết hợp metric bắt đầu và kết thúc job thay vì chỉ nhìn khoảng trống cập nhật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn quyết định khi nào cần heartbeat metric hoặc thông tin thời điểm chạy cuối để giám sát job như thế nào?"
+        knowledge: "Mẫu thiết kế Heartbeat / Last-Success Timestamp cho job định kỳ: thay vì chỉ đếm số lần chạy (counter tăng lúc xong), ghi nhận gauge `job_last_success_timestamp_seconds` bằng epoch Unix tại thời điểm hoàn tất thành công để tính thời gian trôi qua bất kể job bị treo hay chưa chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn tính tuổi của lần xử lý gần nhất từ timestamp metric và phát hiện công việc bị treo ra sao?"
+        knowledge: "Tính tuổi dữ liệu/lần chạy cuối bằng `time() - job_last_success_timestamp_seconds > threshold`: công thức chuẩn xác giúp phát hiện cả trường hợp job thất bại lặp lại lẫn trường hợp scheduler bỏ quên không chạy job."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn kiểm tra nguồn dữ liệu thiếu do relabeling, exporter, mạng hay Prometheus bằng cách nào?"
+        knowledge: "Khoanh vùng nguyên nhân mất dữ liệu theo pipeline: kiểm tra endpoint `/metrics` trực tiếp từ exporter (lỗi app/exporter) -> kiểm tra mạng/firewall từ Prometheus tới target -> kiểm tra trang Targets & Service Discovery trên Prometheus UI (relabeling drop target) -> kiểm tra `metric_relabel_configs` và trạng thái TSDB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn xây dựng cảnh báo độc lập về tính sẵn sàng của pipeline quan sát để tránh điểm mù như thế nào?"
+        knowledge: "Giám sát chính hệ thống giám sát (Meta-monitoring & Dead Man's Switch): tạo rule luôn luôn firing (`vector(1)` với tên Watchdog) đẩy định kỳ qua Alertmanager tới dịch vụ ngoài (như Healthchecks/PagerDuty); nếu tín hiệu nhịp tim này ngừng tới, đội trực biết ngay Prometheus hoặc Alertmanager đã sập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn xác định thời gian chờ hợp lý trước khi cảnh báo thiếu dữ liệu khi scrape interval không cố định ra sao?"
+        knowledge: "Tính ngưỡng chờ cho alert thiếu dữ liệu khi scrape_interval không cố định hoặc không đồng bộ: lấy bội số của scrape_interval lớn nhất dự kiến cộng thêm khoảng staleness/jitter mạng và evaluation_interval để tránh cảnh báo sớm trong lúc scrape vừa trượt nhịp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn phân tích tình huống label của metric thay đổi sau deploy khiến rule cũ không còn kết quả như thế nào?"
+        knowledge: "Rủi ro đứt gãy rule sau khi đổi tên metric hoặc label khi deploy code mới (breaking observability change): cần kiểm tra hợp đồng metric trong CI/review, duy trì song song nhãn cũ-mới hoặc recording rule chuyển tiếp trong giai đoạn nâng cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn kiểm tra những nhãn mới hoặc mất đi có làm thay đổi identity của alert trong Prometheus ra sao?"
+        knowledge: "Tác động của thay đổi label lên Alert Identity (Fingerprint): danh tính một alert trong Prometheus/Alertmanager được xác định bằng tên alert cộng toàn bộ tập label của nó; thêm, xóa hoặc đổi giá trị một label sẽ đóng alert cũ (resolved) và mở một alert mới hoàn toàn, gây spam thông báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Tổ chức nhóm rule và thiết kế recording rule"
+    questions:
+      - index: 0
+        question: "Bạn tổ chức các rule group và file rule để tách dịch vụ, môi trường và loại tín hiệu như thế nào?"
+        knowledge: "Chiến lược phân tách rule file và rule group: tách theo domain/service, tầng tín hiệu (recording rules riêng hoặc đặt trước alerting rules, SLO rules tách khỏi infra rules) và môi trường để phân quyền ownership rõ ràng và dễ bảo trì."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt interval đánh giá nhóm rule với scrape interval và hệ quả đối với thời gian phát hiện ra sao?"
+        knowledge: "Mối quan hệ giữa scrape_interval và rule group evaluation interval: các rule trong một group chạy tuần tự theo evaluation_interval riêng; độ trễ phát hiện tối thiểu bao gồm scrape_interval + evaluation_interval (cộng thời gian `for`), và chạy evaluation nhanh hơn scrape không tạo thêm dữ liệu thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn chọn evaluation interval cho một nhóm rule dựa trên chi phí truy vấn và yêu cầu phản ứng như thế nào?"
+        knowledge: "Tiêu chí chọn evaluation_interval cho từng group: cảnh báo sự cố khẩn cấp (SLO burn rate, availability) cần chu kỳ ngắn (15s-30s); recording rule tổng hợp dài hạn hoặc cảnh báo tài nguyên tăng chậm (disk filling) dùng chu kỳ dài hơn (1m-5m) để tiết kiệm CPU."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá ảnh hưởng của nhiều rule tốn tài nguyên trong cùng nhóm lên lịch đánh giá ra sao?"
+        knowledge: "Cơ chế thực thi tuần tự trong một Rule Group: Prometheus chạy lần lượt từng rule từ trên xuống dưới trong cùng một group; nếu một vài rule truy vấn quá nặng hoặc quét cardinality cao làm tổng thời gian vượt evaluation_interval, toàn bộ group bị trễ chu kỳ (missed evaluation)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn giải thích cách Prometheus đánh giá recording rule theo chu kỳ và lưu kết quả thành time series mới như thế nào?"
+        knowledge: "Cơ chế hoạt động của Recording Rule: ở mỗi chu kỳ đánh giá, Prometheus chạy biểu thức `expr` và ghi kết quả (instant vector) trở lại vào TSDB dưới tên metric mới khai báo ở trường `record`, kèm theo nhãn gốc của vector kết quả và nhãn bổ sung trong `labels`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế tên recording rule theo mức tổng hợp, metric nguồn và phép tính để tránh hiểu nhầm ra sao?"
+        knowledge: "Quy ước đặt tên Recording Rule chuẩn Prometheus (`level:metric:operations`): ví dụ `job:http_requests_total:rate5m` hay `service:request_latency_seconds:histogram_quantile99`; cấu trúc `level:metric:operations` giúp người đọc biết ngay cấp độ tổng hợp, nguồn gốc và phép toán đã áp dụng để không tổng hợp sai lần hai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định lợi ích của recording rule khi nhiều alert và dashboard cùng dùng một phép tính đắt như thế nào?"
+        knowledge: "Lợi ích tối ưu hiệu năng và tính nhất quán của Recording Rule: tính sẵn các phép tổng hợp đắt (như rate trên hàng nghìn pod histogram buckets) một lần theo chu kỳ giúp mọi alerting rule và dashboard nhiều người xem đọc trực tiếp chuỗi nhẹ đã tổng hợp với tốc độ tức thì."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra recording rule có giữ đúng nhãn service, region và environment sau khi tổng hợp ra sao?"
+        knowledge: "Bảo toàn nhãn ngữ cảnh trong Recording Rule: luôn kiểm tra mệnh đề `by (...)` hoặc `without (...)` để giữ lại các nhãn định tuyến và phân tách phạm vi (như service, env, region, cluster, team) cho các tầng alert hoặc dashboard phía sau sử dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn dựa trên đặc điểm counter reset và mức tổng hợp nào để quyết định thứ tự tính rate trong recording rule?"
+        knowledge: "Quy tắc thứ tự tính toán trong Recording Rule: phải tính `rate()`/`increase()` trên từng chuỗi gốc trước khi tổng hợp `sum()` (tránh hỏng do counter reset), sau đó mới lưu bản ghi trung gian dạng tốc độ đã tổng hợp để các rule tiếp theo chia tỷ lệ hoặc tính quantile."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân biệt recording rule lưu rate với rule lưu tỷ lệ lỗi để tránh dùng sai đơn vị ra sao?"
+        knowledge: "Phân tách rõ recording rule lưu tốc độ tuyệt đối (rate, đơn vị req/s) với rule lưu tỷ lệ (ratio, đơn vị 0..1 không thứ nguyên): tuyệt đối không cộng hoặc lấy trung bình thô các tỷ lệ đã chia sẵn từ nhiều vùng có tải khác nhau (tránh sai số Simpson's paradox)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn tránh sử dụng trung bình của các tỷ lệ khi các nhóm có lưu lượng khác nhau như thế nào?"
+        knowledge: "Cách tránh lỗi trung bình của các tỷ lệ (average of ratios): muốn tính tỷ lệ lỗi chung của nhiều service/region, phải dùng recording rule lưu riêng tử số (tốc độ lỗi) và mẫu số (tốc độ tổng request), rồi mới `sum(errors) / sum(requests)` ở tầng tổng hợp cao hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn thiết kế chuỗi recording rule nhiều tầng mà vẫn bảo đảm dữ liệu đầu vào sẵn sàng ở mỗi lần đánh giá ra sao?"
+        knowledge: "Thiết kế chuỗi Recording Rule phân tầng (hierarchical recording rules): đặt các rule phụ thuộc nhau trong CÙNG một rule group theo đúng thứ tự từ dưới lên trên vì Prometheus đảm bảo đánh giá tuần tự từng rule trong group, giúp tầng sau đọc ngay được mẫu mới nhất của tầng trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn phân tích vấn đề dependency giữa các rule group có lịch đánh giá độc lập như thế nào?"
+        knowledge: "Rủi ro phụ thuộc chéo giữa các Rule Group khác nhau: các group chạy song song và độc lập về mặt thời gian; nếu group B phụ thuộc vào recording rule ở group A, chỉ số có thể bị trễ ngẫu nhiên một chu kỳ đánh giá hoặc tạm thiếu dữ liệu khi thứ tự thực thi lệch pha."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn đánh giá tác động của recording rule tạo ra quá nhiều chuỗi mới tới bộ nhớ và lưu trữ ra sao?"
+        knowledge: "Chi phí lưu trữ và RAM của Recording Rule: mỗi tổ hợp label xuất ra tạo thêm một active series mới trong TSDB; nếu recording rule giữ lại quá nhiều nhãn chi tiết (high cardinality) mà ít được dùng, nó sẽ nhân đôi áp lực bộ nhớ và dung lượng lưu trữ một cách lãng phí."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn đo lợi ích hiệu năng khi thay truy vấn trực tiếp bằng recording rule bằng cách nào?"
+        knowledge: "Đo lường hiệu quả tối ưu của Recording Rule: so sánh thời gian thực thi truy vấn (query duration p95/p99), lượng mẫu quét (`samples scanned`) trong Query Log/UI và metric nội bộ `prometheus_rule_group_duration_seconds` trước và sau khi tách biểu thức nặng sang recording rule."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn kiểm tra recording rule có tạo dữ liệu đúng khi một số instance biến mất giữa chừng ra sao?"
+        knowledge: "Xử lý biến động instance trong Recording Rule: khi một pod/instance biến mất, `sum(rate(...))` trên chuỗi còn lại tiếp tục xuất kết quả chính xác; tuy nhiên cần kiểm tra các phép toán khớp 2 vế để tránh một vế còn giữ dữ liệu stale trong khi vế kia đã biến mất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn quyết định nhãn nào phải loại bỏ khỏi bản ghi tổng hợp để không làm sai ý nghĩa chỉ số ra sao?"
+        knowledge: "Loại bỏ nhãn không hợp lệ ở tầng tổng hợp: khi tổng hợp từ nhiều pod/instance thành một chỉ số cấp service, bắt buộc bỏ `instance`, `pod`, `container`, `job` (nếu ghép nhiều job) để tránh tạo chuỗi trùng hoặc mang định danh của một thực thể đơn lẻ không còn đại diện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn quản lý thay đổi tên recording rule khi dashboard và alert cũ vẫn tham chiếu như thế nào?"
+        knowledge: "Quy trình di chuyển (migration) tên Recording Rule an toàn: không đổi tên đột ngột làm gãy toàn bộ dashboard và alert đang dùng; hãy tạo recording rule tên mới chạy song song trong giai đoạn chuyển tiếp, cập nhật hết dashboard/alert sang tên mới rồi mới xóa rule cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn kiểm tra tính tương thích của các recording rule với phiên bản Prometheus đang triển khai như thế nào?"
+        knowledge: "Kiểm tra tương thích phiên bản Prometheus cho rule: rà soát các hàm PromQL mới (như native histograms, hàm mới theo version), giới hạn ký tự UTF-8 trong tên metric/label và thay đổi hành vi cấu hình trước khi triển khai bằng `promtool` đúng phiên bản đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Cấu hình alerting rule, ngưỡng kích hoạt và thời gian chờ"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng alerting rule YAML với trường alert, expr, for, labels và annotations ra sao?"
+        knowledge: "Cấu trúc chuẩn của một Alerting Rule trong YAML: `alert` (tên cảnh báo PascalCase), `expr` (biểu thức PromQL trả về tập series vi phạm), `for` (thời lượng điều kiện phải đúng liên tục trước khi firing), `labels` (nhãn bổ sung để định tuyến) và `annotations` (thông điệp mô tả cho người đọc)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt trạng thái inactive, pending và firing của một alerting rule như thế nào?"
+        knowledge: "Ba trạng thái vòng đời của một Alert trong Prometheus: `Inactive` (biểu thức không trả về series đó), `Pending` (biểu thức bắt đầu trả về kết quả nhưng chưa đủ thời gian `for`—chưa gửi sang Alertmanager) và `Firing` (đã duy trì đúng liên tục hết `for`, gửi liên tục sang Alertmanager)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn giải thích ý nghĩa của trường for trong việc loại bỏ biến động ngắn hạn trước khi phát cảnh báo ra sao?"
+        knowledge: "Vai trò chống nhiễu của trường `for`: yêu cầu điều kiện lỗi tồn tại liên tục qua nhiều chu kỳ đánh giá thay vì phát nổ ngay ở lần chạm ngưỡng đầu tiên, giúp lọc bỏ gai nhọn nhất thời (transient spike) hoặc một lần chậm ngắn do GC/mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định quan hệ giữa thời gian for và evaluation interval để dự đoán độ trễ kích hoạt như thế nào?"
+        knowledge: "Tính toán độ trễ kích hoạt thực tế với `for` và `evaluation_interval`: ngay cả khi đặt `for: 0m`, alert vẫn mất tối đa `scrape_interval + evaluation_interval` để thấy lỗi; nếu `for` bằng 2m và evaluation mỗi 1m, alert chỉ chuyển sang firing ở lần đánh giá mà thời gian kể từ lần pending đầu tiên đạt >= 2m."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn thời gian for khác nhau cho lỗi availability, thiếu dữ liệu và tài nguyên đầy dần như thế nào?"
+        knowledge: "Chọn `for` theo bản chất sự cố: lỗi availability nghiêm trọng hoặc mất hoàn toàn service dùng `for` ngắn (1m-2m) để phản ứng nhanh; cảnh báo thiếu dữ liệu dùng `for` dài hơn vài lần scrape; cảnh báo xu hướng tài nguyên đầy dần dùng `for` dài (15m-1h) để chắc chắn là xu hướng bền vững."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân tích điều gì xảy ra nếu biểu thức alert trở thành false trong giai đoạn pending như thế nào?"
+        knowledge: "Hành vi khi điều kiện trở về false trong lúc `Pending`: Prometheus lập tức đưa alert đó về trạng thái `Inactive` và đặt lại bộ đếm thời gian `for` về 0; không có thông báo nào được gửi sang Alertmanager—nếu sau đó lỗi quay lại, quá trình đếm `for` bắt đầu lại từ đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm tra trạng thái của một alert khi metric hoặc label set biến mất giữa các lần đánh giá ra sao?"
+        knowledge: "Ảnh hưởng của việc metric hoặc label set biến mất giữa các chu kỳ đánh giá: nếu chỉ một nhãn đổi giá trị hoặc metric bị stale (vector rỗng), Prometheus coi điều kiện không còn đúng với alert identity cũ, dẫn đến xóa pending hoặc gửi resolved cho alert đang firing."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá khi nào cần giữ alert firing thêm một khoảng thời gian khi tín hiệu biến mất chốc lát như thế nào?"
+        knowledge: "Cơ chế giữ trạng thái firing khi tín hiệu mất thoáng qua (như tính năng `keep_firing_for` trong Prometheus mới hoặc hàm `max_over_time` / hysteresis): giúp ngăn alert tự resolve rồi firing lại liên tục khi metric chỉ bị thiếu 1-2 lần scrape hoặc dao động nhẹ quanh ngưỡng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế ngưỡng tĩnh dựa trên giới hạn tài nguyên thực thay vì chọn tùy ý ra sao?"
+        knowledge: "Thiết kế ngưỡng dựa trên giới hạn vật lý/SLO thực tế: căn cứ vào dung lượng tối đa của pool kết nối, IOPS đĩa, hạn mức RAM trước OOM hoặc error budget SLO kèm lịch sử baseline thay vì chọn con số cảm tính như luôn đặt 80% cho mọi hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sử dụng các ngưỡng warning và critical mà tránh tạo hai thông báo gây nhiễu cho cùng một sự cố như thế nào?"
+        knowledge: "Phối hợp ngưỡng `warning` và `critical` không gây nhiễu kép: phân tách vùng giá trị (ví dụ warning từ 80% đến <95% hoặc chặn bằng inhibition rule ở Alertmanager) sao cho khi sự cố leo thang lên critical, người trực không bị nhận song song cả hai thông báo cho cùng một tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định khi nào nên cảnh báo xu hướng cạn tài nguyên thay vì giá trị sử dụng cao hiện tại ra sao?"
+        knowledge: "Cảnh báo dựa trên tốc độ tiêu thụ (predictive alerting như `predict_linear`) thay vì ngưỡng sử dụng tĩnh: một ổ đĩa đầy 85% nhưng không tăng thêm không nguy hiểm bằng ổ đĩa mới 60% nhưng đang tăng 10% mỗi giờ và sẽ đầy hoàn toàn trước khi đội vận hành kịp can thiệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xây dựng cảnh báo dung lượng đĩa còn lại có tính đến tốc độ tăng và thời gian phản ứng như thế nào?"
+        knowledge: "Thiết kế alert dự báo cạn đĩa (`predict_linear(node_filesystem_avail_bytes[4h], 24*3600) < 0`): kết hợp cửa sổ lịch sử đủ dài để tránh nhiễu ghi file tạm, tính toán thời gian dự báo tương ứng thời gian phản ứng (lead time) và kèm điều kiện dung lượng trống hiện tại dưới ngưỡng nhất định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn phân biệt ngưỡng của latency trung bình và p95 hoặc p99 trong phát hiện trải nghiệm người dùng xấu ra sao?"
+        knowledge: "Hạn chế của latency trung bình (mean) so với p95/p99 trong cảnh báo trải nghiệm: giá trị trung bình dễ bị che mờ bởi đa số request nhanh (như hit cache), trong khi 5% hoặc 1% người dùng gặp lỗi chậm 10 giây vẫn bị ảnh hưởng nặng nề nhưng trung bình hầu như không nhúc nhích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn thiết kế alert từ histogram để cảnh báo tỷ lệ request vượt ngưỡng latency cụ thể như thế nào?"
+        knowledge: "Cảnh báo tỷ lệ request chậm trực tiếp từ Histogram buckets (không cần nội suy quantile): tính `1 - (rate(bucket{le=\"0.5\"}[5m]) / rate(count[5m]))` để biết chính xác tuyệt đối tỷ lệ phần trăm request vượt ngưỡng 500ms mà không chịu sai số của histogram_quantile."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sử dụng histogram_quantile để ước lượng phân vị latency và nêu những giới hạn cần kiểm chứng ra sao?"
+        knowledge: "Cách dùng `histogram_quantile(0.99, sum by (le, service) (rate(http_request_duration_seconds_bucket[5m])))` và các giới hạn: kết quả chỉ là ước lượng nội suy tuyến tính bên trong bucket chứa phân vị đó; nếu ranh giới bucket thiết kế quá thô ở vùng trễ cao, sai số ước lượng rất lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn xác định cách tổng hợp các chuỗi _bucket theo nhãn le trước khi tính histogram_quantile như thế nào?"
+        knowledge: "Quy tắc tổng hợp chuỗi `_bucket` trước khi tính `histogram_quantile`: bắt buộc phải giữ nhãn `le` trong mệnh đề `sum by (le, ...)` (và tính `rate()` trước `sum()`); thiếu nhãn `le` sẽ làm hàm `histogram_quantile` trả về lỗi hoặc kết quả NaN."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn đánh giá tác động của ít request và bucket phân bố thưa đến độ ổn định của latency alert ra sao?"
+        knowledge: "Nhiễu trên latency alert khi lưu lượng thấp hoặc bucket thưa: chỉ vài request chậm ngẫu nhiên (hoặc 1 request rơi vào bucket `+Inf`) có thể đẩy p99 nhảy vọt lên ngưỡng lớn nhất; cần lọc điều kiện số lượng request tối thiểu hoặc chuyển sang đếm tỷ lệ request vượt ngưỡng SLO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn định nghĩa cảnh báo saturation dựa trên queue depth hoặc backlog thay vì chỉ CPU như thế nào?"
+        knowledge: "Cảnh báo bão hòa (Saturation) dựa trên hàng đợi: theo dõi chiều dài queue chờ xử lý, số request chờ kết nối DB pool hoặc thời gian chờ trong queue vì đây là dấu hiệu trực tiếp báo hiệu công suất đã chạm trần trước khi CPU lên 100%."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn xây dựng rule phát hiện workload bị nghẽn dù CPU tổng thể chưa cao như thế nào?"
+        knowledge: "Phát hiện nghẽn không do CPU (như lock contention, DB chậm, thread pool exhaustion, cạn I/O): CPU tổng có thể chỉ 20-30% nhưng số goroutine/thread đang bị block hoặc số active connection chạm giới hạn tối đa khiến latency tăng vọt và request xếp hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn kiểm tra metric memory usage có bao gồm cache có thể thu hồi trước khi tạo cảnh báo như thế nào?"
+        knowledge: "Đo lường bộ nhớ khả dụng thực tế trên Linux/Container: phân biệt bộ nhớ tiến trình bắt buộc giữ (RSS / working set) với page cache/buffers có thể thu hồi ngay khi cần; trên Linux dùng `MemAvailable` và trên container dùng `container_memory_working_set_bytes` so với memory limit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn phân biệt cảnh báo số lần restart tăng với cảnh báo tiến trình không sẵn sàng ra sao?"
+        knowledge: "Phân biệt Restart Rate (`changes`/`increase` của restart count—phát hiện crashloop hoặc OOMKilled lặp đi lặp lại ngay cả khi pod kịp lên lại giữa hai lần scrape) với Readiness Failure (pod vẫn sống nhưng không phục vụ được lưu lượng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn xác định điều kiện cảnh báo flapping khi một dịch vụ liên tục chuyển trạng thái khỏe và lỗi như thế nào?"
+        knowledge: "Phát hiện dịch vụ Flapping: dùng `changes()` trên chuỗi trạng thái nhị phân (`up` hoặc `kube_pod_status_ready`) hoặc đếm số lần chuyển trạng thái `ALERTS` trong một cửa sổ thời gian để nhận biết sự cố dao động liên tục mà alert với `for` dài có thể bỏ qua."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        question: "Bạn xây dựng cảnh báo tỷ lệ lỗi theo từng endpoint mà không tạo quá nhiều alert instance như thế nào?"
+        knowledge: "Kiểm soát độ phân giải nhãn endpoint trong alert tỷ lệ lỗi: tránh giữ các path chứa ID động gây bùng nổ alert instance; chuẩn hóa route template (như `/orders/{id}`), nhóm theo nhóm API hoặc dịch vụ và tổng hợp ở cấp service cho alert page chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 23
+        question: "Bạn xử lý các endpoint ít truy cập để ngưỡng tỷ lệ lỗi không gây cảnh báo nhiễu ra sao?"
+        knowledge: "Chống nhiễu trên endpoint ít traffic: kết hợp ngưỡng tỷ lệ lỗi với ngưỡng tốc độ lỗi tuyệt đối tối thiểu (ví dụ error_ratio > 0.05 AND error_rate > 0.1) hoặc yêu cầu mẫu số đạt đủ kích thước mẫu trong cửa sổ đánh giá trước khi kích hoạt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 24
+        question: "Bạn tạo cảnh báo cho một dependency chậm bằng cách kết hợp latency và tỷ lệ timeout như thế nào?"
+        knowledge: "Giám sát suy giảm phụ thuộc (downstream dependency degradation): kết hợp dấu hiệu tăng độ trễ p95/p99 của các lời gọi đi (outbound client metrics) với tỷ lệ lỗi timeout/5xx trả về từ dependency đó để khoanh vùng nhanh lỗi do dịch vụ ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 25
+        question: "Bạn thiết kế rule theo tài nguyên của một instance và rule tổng thể theo service khác nhau như thế nào?"
+        knowledge: "Phân biệt scope Instance-level alert (hữu ích cho sự cố phần cứng/đĩa đầy/node kẹt cụ thể không thể tự thay thế) với Service-level alert (tổng hợp sức khỏe chung của toàn dịch vụ stateless khi mất một vài pod tự phục hồi không ảnh hưởng người dùng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 26
+        question: "Bạn xác định mức aggregation phù hợp để không giấu một instance xấu trong trung bình của toàn cụm ra sao?"
+        knowledge: "Nguy cơ che giấu lỗi cục bộ khi lấy trung bình toàn cụm (`avg` CPU hoặc latency toàn bộ 50 pod): 1-2 pod bị lỗi kẹt CPU hoặc mất kết nối DB sẽ bị trung bình cộng kéo phẳng; cần dùng phân vị cao (`max`, `quantile`), nhóm theo từng instance/AZ hoặc cảnh báo số lượng instance không khỏe."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Thiết kế label, annotation và thông tin hành động cho cảnh báo"
+    questions:
+      - index: 0
+        question: "Bạn sử dụng nhãn severity, team, service và environment theo quy ước nhất quán như thế nào?"
+        knowledge: "Chuẩn hóa bộ nhãn phân loại tối thiểu trên mọi alerting rule: `severity` (phân cấp mức phản ứng như page/critical/warning/ticket), `team` (đội sở hữu), `service` (tên dịch vụ) và `environment` (prod/staging) để bảo đảm cơ chế định tuyến tự động nhất quán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn quyết định những giá trị label nào phải giữ ổn định để Alertmanager nhóm và khử trùng lặp đúng ra sao?"
+        knowledge: "Tính ổn định của nhãn alert (Alert Grouping & Deduplication Key): chỉ giữ các nhãn tĩnh mô tả danh tính sự cố (alertname, service, env, cluster, severity) để Alertmanager khử trùng lặp và nhóm đúng; thay đổi nhãn giữa lúc sự cố đang diễn ra sẽ tạo alert mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá hậu quả của đưa giá trị metric thay đổi liên tục vào label alert như thế nào?"
+        knowledge: "Hậu quả khi đưa giá trị biến thiên liên tục (như phần trăm CPU, số ms latency, timestamp) vào `labels`: mỗi chu kỳ đánh giá giá trị đổi dù chỉ 0.01 sẽ tạo ra một bản ghi alert mới hoàn toàn và tự resolve bản ghi cũ, gây bão thông báo liên tục (alert storm) và phá vỡ tính năng `for`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế nhãn cluster, region và namespace để cảnh báo có đủ phạm vi xử lý ra sao?"
+        knowledge: "Nhãn xác định phạm vi hạ tầng (cluster, region, namespace, availability_zone): giúp người trực nhận diện tức thì bán kính ảnh hưởng (chỉ một namespace, một AZ hay toàn cụm production) và hỗ trợ Alertmanager chia nhóm hoặc ức chế theo phạm vi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xử lý xung đột label giữa kết quả PromQL, rule labels và external labels như thế nào?"
+        knowledge: "Thứ tự ưu tiên ghi đè nhãn trong Prometheus: nhãn định nghĩa trong `labels` của alerting rule ghi đè lên nhãn trùng tên trả về từ biểu thức `expr`; và `external_labels` của Prometheus server được gắn thêm sau cùng khi gửi ra Alertmanager (trừ khi đã tồn tại trên series)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn viết annotation summary mô tả vấn đề ngắn gọn nhưng đủ bối cảnh như thế nào?"
+        knowledge: "Thiết kế `summary` trong `annotations`: một dòng súc tích nêu rõ cái gì đang gặp vấn đề, ở đâu (tên service/cluster/instance qua template) và trạng thái ngắn gọn để đọc lướt qua Slack/PagerDuty/SMS hiểu ngay mức độ sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế annotation description có thông tin tài nguyên, mức độ ảnh hưởng và hành động kiểm tra như thế nào?"
+        knowledge: "Thiết kế `description` trong `annotations`: cung cấp đầy đủ ngữ cảnh kỹ thuật gồm giá trị đo được hiện tại so với ngưỡng, tác động dự kiến tới người dùng/SLO, phạm vi thành phần liên quan và gợi ý bước kiểm tra đầu tiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn dùng template trong annotations để hiển thị nhãn và giá trị đo mà không làm thay đổi danh tính alert ra sao?"
+        knowledge: "Dùng Go templating (`{{ $labels.service }}`, `{{ $value }}`) trong `annotations`: cho phép hiển thị động giá trị đo được và thông tin chi tiết thay đổi theo thời gian mà không làm thay đổi bộ nhãn định danh (fingerprint) của cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định đơn vị và cách định dạng giá trị trong thông điệp cảnh báo để người nhận không hiểu sai như thế nào?"
+        knowledge: "Định dạng giá trị và đơn vị rõ ràng trong thông điệp: dùng hàm chuẩn hóa của Prometheus template như `humanize`, `humanizePercentage`, `humanizeDuration`, hoặc `printf \"%.2f\"` kèm đơn vị tường minh (ms, %, MiB/s) để tránh hiểu nhầm 0.05 là 0.05% thay vì 5%."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn bổ sung đường dẫn dashboard, log, trace hoặc runbook trong annotation theo những tiêu chí nào?"
+        knowledge: "Bổ sung liên kết điều tra nhanh (`runbook_url`, `dashboard_url`) trong annotations: trỏ thẳng tới đúng bảng điều khiển (truyền sẵn biến cluster/service/time range qua URL query) và tài liệu xử lý tương ứng với alert đó nhằm giảm thời gian tìm kiếm lúc khẩn cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn đánh giá nguy cơ chứa dữ liệu bí mật hoặc thông tin cá nhân trong label và annotation ra sao?"
+        knowledge: "An toàn thông tin trong label và annotation: nội dung alert thường được đẩy ra Slack, email, hệ thống ticket hoặc bên thứ ba; tuyệt đối không nhúng thông tin định danh cá nhân (PII như email/SĐT user), payload chứa token, mật khẩu hay secret vào nhãn/thông báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn kiểm tra tính hữu ích của thông điệp khi một loạt alert cùng firing trên nhiều instance ra sao?"
+        knowledge: "Kiểm chứng khả năng đọc thông điệp khi nhiều alert firing cùng lúc (Multi-instance Firing): kiểm tra template thông báo của Alertmanager khi gom nhóm 50 pod cùng lỗi xem tin nhắn có bị cắt xén quá dài hay bị mất phần thông tin quan trọng như summary/runbook không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xác định alert nào có thể xử lý tự động và alert nào cần con người can thiệp theo tiêu chí nào?"
+        knowledge: "Tiêu chí tự động hóa phản ứng (Auto-remediation vs Human Intervention): các lỗi lặp lại đã rõ quy trình và có biên độ an toàn (xóa file log tạm, restart pod kẹt đơn lẻ, scale thêm node) có thể gắn webhook tự động; sự cố phức tạp đa nguyên nhân hoặc thay đổi cấu trúc dữ liệu cần con người quyết định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn phân biệt cảnh báo cần đánh thức người trực với cảnh báo chỉ cần tạo ticket như thế nào?"
+        knowledge: "Ranh giới giữa Page (đánh thức ngay 24/7) và Ticket (tạo việc xử lý giờ hành chính): chỉ page khi sự cố đang tác động trực tiếp người dùng hoặc error budget sắp cạn trong vài giờ; các cảnh báo phòng ngừa còn nhiều thời gian đệm (chứng chỉ còn 14 ngày, đĩa 7 ngày nữa đầy) chỉ nên tạo ticket."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn xác định thông tin cần có trong runbook liên kết từ alert để rút ngắn thời gian chẩn đoán ra sao?"
+        knowledge: "Nội dung cốt lõi của một Runbook hiệu quả: giải thích ý nghĩa cảnh báo và tác động kinh doanh, các lệnh/biểu đồ kiểm tra nhanh để xác nhận đúng lỗi, cách giảm nhẹ tác động khẩn cấp (mitigation như rollback/tắt feature/chuyển vùng), nguyên nhân thường gặp và đầu mối leo thang (escalation)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Tích hợp Alertmanager, định tuyến, nhóm và giảm nhiễu thông báo"
+    questions:
+      - index: 0
+        question: "Bạn giải thích luồng xử lý alert từ Prometheus sang Alertmanager và các receiver như thế nào?"
+        knowledge: "Luồng xử lý cảnh báo tại Alertmanager: Prometheus định kỳ gửi danh sách alert đang firing (và resolved) qua HTTP API tới tất cả Alertmanager instance; Alertmanager thực hiện khử trùng lặp (dedup), kiểm tra silence và inhibition, nhóm (grouping) theo cây route rồi gửi tới receiver (Slack, PagerDuty, Email, Webhook)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt vai trò đánh giá điều kiện của Prometheus với nhóm, định tuyến và gửi thông báo của Alertmanager ra sao?"
+        knowledge: "Phân tách trách nhiệm giữa Prometheus và Alertmanager: Prometheus chỉ làm nhiệm vụ đánh giá toán học trên chuỗi thời gian và xác định alert nào đang firing; Alertmanager hoàn toàn không chạy PromQL mà quản lý vòng đời thông báo (nhóm, ức chế, tạm tắt, định tuyến và gửi lặp)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế cấu trúc route của Alertmanager để phân phối alert theo team, environment và severity như thế nào?"
+        knowledge: "Thiết kế cây định tuyến (Route Tree) phân cấp trong Alertmanager: route gốc (root) chứa cấu hình mặc định, phân nhánh theo `environment` (tách prod với non-prod), rồi theo `team`/`service` và cuối cùng theo `severity` để chuyển page tới PagerDuty và warning tới kênh Slack của đội phụ trách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn dùng matcher trong Alertmanager để tránh cảnh báo production bị gửi tới nhóm phụ trách staging ra sao?"
+        knowledge: "Cơ chế Matcher và cờ `continue` trong Route: sử dụng matcher chặt chẽ (ví dụ `env = \"production\"`) để cô lập luồng thông báo chính; cẩn thận cấu hình `continue: false` (mặc định) để một alert sau khi khớp nhánh đúng không rơi tiếp xuống các nhánh khác hoặc kênh dự phòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn giải thích grouping của Alertmanager giảm số thông báo nhưng có thể che khuất chi tiết nào như thế nào?"
+        knowledge: "Đánh đổi của Grouping trong Alertmanager: gom hàng chục alert con cùng chung một sự cố thành một thông báo duy nhất giúp chống spam cực tốt, nhưng nếu gom quá rộng hoặc template chỉ in thông báo đầu tiên thì có thể che khuất danh sách cụ thể các instance hay dịch vụ đang lỗi bên trong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn group_by phù hợp để nhóm cùng sự cố mà không gom các hệ thống độc lập vào nhau ra sao?"
+        knowledge: "Chọn khóa `group_by` hợp lý: thường nhóm theo `['alertname', 'cluster', 'service']` hoặc `['cluster', 'namespace', 'severity']` để gộp các thực thể thuộc cùng một sự cố, tránh đặt `group_by: ['...']` gom bừa hoặc nhóm quá hẹp theo `instance` làm mất tác dụng gộp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết lập group_wait, group_interval và repeat_interval dựa trên yêu cầu phản ứng và tránh spam như thế nào?"
+        knowledge: "Ba tham số thời gian của Alertmanager: `group_wait` (chờ ngắn ~10s-30s để gom đủ các alert liên quan nổ cùng lúc trước khi gửi tin đầu), `group_interval` (thời gian chờ tối thiểu trước khi gửi cập nhật nếu có alert mới thêm vào nhóm) và `repeat_interval` (chu kỳ nhắc lại nếu sự cố kéo dài chưa xử lý)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra tác động của các interval Alertmanager tới thời điểm người trực nhận thông báo ra sao?"
+        knowledge: "Tính tổng độ trễ thông báo đầu-cuối (Notification Latency): cộng dồn scrape_interval + rule evaluation_interval + trường `for` của Prometheus + `group_wait` của Alertmanager + độ trễ gửi của kênh webhook/SMS để đảm bảo vẫn nằm trong SLA thời gian phát hiện sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt deduplication của Alertmanager với việc Prometheus tạo nhiều alert instance khác label như thế nào?"
+        knowledge: "Phân biệt Deduplication của Alertmanager (loại bỏ các bản gửi lặp lại của CÙNG một alert identity từ một hoặc nhiều Prometheus HA) với việc Prometheus tạo nhiều alert instance khác nhau do nhãn khác nhau (như `pod=a` và `pod=b`), vốn được xử lý bằng cơ chế Grouping."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn giải quyết cảnh báo trùng lặp từ hai Prometheus chạy HA bằng thiết kế external labels như thế nào?"
+        knowledge: "Cấu hình HA Prometheus gửi về Alertmanager: các replica Prometheus độc lập phải có `external_labels` giống nhau ở các nhãn ngữ cảnh (`cluster`, `env`) và chỉ khác nhau ở một nhãn định danh replica (nếu cần), đồng thời mọi Prometheus phải trỏ tới CÙNG một cụm Alertmanager (gossip mesh)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn đánh giá tác động của nhãn replica lên khả năng khử trùng lặp alert HA ra sao?"
+        knowledge: "Xung đột giữa nhãn replica và khả năng khử trùng lặp (Deduplication) của Alertmanager: nếu giữ nhãn `prometheus_replica` trong alert gửi sang Alertmanager, Alertmanager coi hai bản ghi từ replica-0 và replica-1 là hai alert khác nhau nên gửi thông báo gấp đôi; bắt buộc dùng `alert_relabel_configs` xóa nhãn replica trước khi gửi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn thiết kế inhibition khi service down làm phát sinh hàng loạt cảnh báo con như thế nào?"
+        knowledge: "Cấu hình `inhibit_rules` giảm bão cảnh báo dây chuyền: định nghĩa quy tắc khi một cảnh báo nguồn cấp cao đang firing (như `ClusterNodeDown` hay `ServiceCompletelyDown`), Alertmanager tự động chặn thông báo của các cảnh báo hệ quả (như `HighLatency`, `PodNotReady`) cùng đối tượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xác định những điều kiện equal labels cần có để inhibition không chặn nhầm cảnh báo độc lập ra sao?"
+        knowledge: "Vai trò của `equal` labels trong Inhibition Rule: bắt buộc liệt kê các nhãn chung (như `['cluster', 'namespace', 'service']` hoặc `['node']`) để cảnh báo gốc ở cụm/dịch vụ A không vô tình chặn nhầm cảnh báo của cụm/dịch vụ B hoàn toàn độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn phân biệt inhibition rule với silence khi muốn giảm thông báo có chủ đích như thế nào?"
+        knowledge: "Phân biệt Inhibition (quy tắc tự động tĩnh trong cấu hình dựa trên quan hệ nhân quả giữa các alert đang firing) với Silence (thao tác tạm tắt thông báo có thời hạn cụ thể do con người/API tạo ra cho một bộ matcher xác định khi bảo trì hoặc đã biết sự cố)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn tổ chức silence cho khung bảo trì mà không che mất các sự cố ngoài phạm vi ra sao?"
+        knowledge: "Thiết kế Silence an toàn cho bảo trì: thu hẹp phạm vi matcher sát nhất có thể (đúng `cluster`, `namespace`, `service` hoặc `instance` đang nâng cấp) thay vì tắt toàn bộ `severity` hay cả `env=production`, tránh che khuất sự cố thật ở các dịch vụ lân cận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn xác định thời hạn và người chịu trách nhiệm cho silence để tránh bị quên kéo dài như thế nào?"
+        knowledge: "Quản trị vòng đời Silence: luôn bắt buộc điền người tạo (`createdBy`), lý do/mã ticket bảo trì (`comment`), và đặt thời hạn kết thúc ngắn khớp khung giờ bảo trì (tránh tạo silence kéo dài hàng tháng biến thành điểm mù giám sát)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn kiểm tra vì sao alert đang firing trên Prometheus nhưng không có thông báo từ Alertmanager ra sao?"
+        knowledge: "Chẩn đoán khi Prometheus báo Firing nhưng không thấy thông báo: kiểm tra trang Alerts trên Alertmanager UI xem alert đã tới chưa (kèm kiểm tra `prometheus_notifications_errors_total`), xem alert có đang bị Silence hoặc Inhibit không, rồi kiểm tra cấu hình route matcher và log lỗi gửi receiver."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn phân biệt lỗi định tuyến receiver, suppression và lỗi kết nối webhook khi điều tra thông báo bị mất như thế nào?"
+        knowledge: "Phân biệt các điểm rơi thông báo trong Alertmanager: lỗi matcher/route (alert rơi vào receiver rỗng hoặc sai kênh), suppression (bị silence/inhibit—kiểm tra trạng thái suppressed trên UI/API), và lỗi giao tiếp ngoài (HTTP 4xx/5xx/timeout tới Slack/PagerDuty webhook ghi nhận qua metric `alertmanager_notifications_failed_total`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn quản lý receiver, webhook và secret của kênh thông báo sao cho an toàn như thế nào?"
+        knowledge: "Bảo mật thông tin cấu hình Receiver và Secret: không lưu trực tiếp API key, webhook URL nhạy cảm hay mật khẩu SMTP dạng plaintext trong Git; sử dụng file tham chiếu secret (`*_file` trong Alertmanager), quản lý qua Secret Manager/Vault và phân quyền chặt chẽ quyền tạo/sửa silence."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn thiết kế escalation khi cảnh báo nghiêm trọng chưa được xác nhận xử lý như thế nào?"
+        knowledge: "Thiết kế cơ chế Escalation khi cảnh báo nghiêm trọng bị bỏ qua: Alertmanager thuần túy chỉ gửi lặp lại theo `repeat_interval` chứ không tự theo dõi trạng thái Ack; thường tích hợp với nền tảng trực sự cố (PagerDuty, Opsgenie, Grafana OnCall) để leo thang lên người trực cấp 2 hoặc gửi đa kênh (SMS/Call) nếu chưa có xác nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn quyết định khi nào gửi thông báo resolved để hỗ trợ người trực mà không gây nhiễu ra sao?"
+        knowledge: "Cấu hình `send_resolved`: bật `send_resolved: true` cho các kênh theo dõi sự cố (PagerDuty/Opsgenie để tự đóng incident, hoặc Slack với tin rõ ràng) nhưng cân nhắc tắt cho các cảnh báo nhấp nháy hoặc kênh chỉ tạo ticket thủ công nếu thông báo resolved gây nhiễu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn kiểm tra Alertmanager tiếp nhận alert và khử trùng lặp ra sao khi Prometheus kết nối lại sau sự cố?"
+        knowledge: "Hành vi khi mạng giữa Prometheus và Alertmanager bị gián đoạn rồi nối lại: Prometheus giữ bộ đệm gửi lại trong thời gian ngắn; khi kết nối phục hồi, Prometheus đẩy lại trạng thái hiện tại, cụm Alertmanager đồng bộ trạng thái qua gossip (nflog) để tránh gửi trùng lại thông báo đã phát trước đó (trong ngưỡng timeout của Alertmanager)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        question: "Bạn xây dựng quy trình kiểm tra kênh cảnh báo định kỳ mà không tạo báo động giả trên production như thế nào?"
+        knowledge: "Kiểm thử định kỳ đường truyền thông báo (End-to-End Alerting Verification): dùng Watchdog/Heartbeat alert định tuyến riêng sang hệ thống giám sát ngoài, hoặc bắn test alert qua API Alertmanager với nhãn `severity=test` vào kênh kiểm thử riêng để xác nhận webhook hoạt động mà không đánh thức người trực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Theo dõi SLO, error budget và cảnh báo burn rate"
+    questions:
+      - index: 0
+        question: "Bạn định nghĩa SLI, SLO và error budget cho một API từ dữ liệu metric như thế nào?"
+        knowledge: "Mô hình ba khái niệm cốt lõi từ metric Prometheus: SLI (chỉ số đo chất lượng thực tế như tỷ lệ request tốt trên tổng request), SLO (ngưỡng mục tiêu cam kết trong một kỳ, ví dụ 99.9% trong 30 ngày) và Error Budget (phần trăm sai số tối đa được phép tiêu thụ = 100% - SLO, ví dụ 0.1%)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định mẫu số request hợp lệ trong SLI availability để loại trừ những trường hợp không thuộc trách nhiệm dịch vụ ra sao?"
+        knowledge: "Xác định mẫu số hợp lệ (Valid Events) trong Availability SLI: thống nhất lọc bỏ các request không đại diện cho lỗi hệ thống (như health check nội bộ, lỗi xác thực 401/403 hoặc 404 hợp lệ từ client, hoặc lưu lượng bị chặn hợp lệ bởi WAF) để tỷ lệ đo không bị sai lệch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xây dựng recording rule tính số request tốt và tổng request theo cùng phạm vi như thế nào?"
+        knowledge: "Thiết kế Recording Rule cho SLI (Good/Total Events): tạo riêng các chuỗi tỷ lệ lỗi hoặc số lượng tốt/tổng chuẩn hóa trên nhiều cửa sổ (5m, 30m, 1h, 6h, 3d) bằng cùng bộ lọc nhãn để các biểu thức burn-rate tính nhanh và nhất quán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn tính error budget còn lại trong một kỳ SLO dựa trên tổng số request và mức lỗi chấp nhận như thế nào?"
+        knowledge: "Tính toán Error Budget còn lại theo thời gian trượt (Rolling Window): dựa trên tỷ lệ lỗi đo được trong kỳ SLO (ví dụ 28 hoặc 30 ngày) so với `(1 - SLO)`; `1 - (error_rate_30d / (1 - SLO))` cho biết phần trăm ngân sách lỗi còn lại (âm nghĩa là đã cạn kiệt budget)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt cảnh báo vượt ngưỡng lỗi tĩnh với cảnh báo theo tốc độ tiêu thụ error budget ra sao?"
+        knowledge: "Ưu thế của Burn Rate Alerting so với ngưỡng lỗi tĩnh: ngưỡng tĩnh (ví dụ > 1% lỗi) không gắn với thời gian và mục tiêu SLO (1% lỗi trong 1 phút khác hoàn toàn 1% kéo dài 3 ngày); Burn Rate đo tốc độ đốt ngân sách lỗi tương đối so với tốc độ tiêu thụ đồng đều trong cả kỳ (burn rate = 1 nghĩa là hết đúng budget sau 30 ngày)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn giải thích ý nghĩa burn rate cao trong ngắn hạn so với burn rate thấp nhưng kéo dài như thế nào?"
+        knowledge: "Ý nghĩa vận hành của mức Burn Rate: burn rate cao (như 14.4x—đốt hết 2% budget tháng chỉ trong 1 giờ, hoặc 5% trong 2.5 giờ) phản ánh sự cố cấp tính cần page ngay; burn rate thấp hơn (như 1x-3x) phản ánh suy giảm mãn tính chỉ cần tạo ticket điều tra trước khi hết ngân sách cuối tháng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế cảnh báo multi-window multi-burn-rate cho sự cố lớn và suy giảm kéo dài ra sao?"
+        knowledge: "Kiến trúc Multi-Window Multi-Burn-Rate (chuẩn Google SRE): kết hợp nhiều cặp ngưỡng (ví dụ burn rate 14.4 ở cửa sổ 1h và 5m để page khẩn cấp, burn rate 6 ở 6h và 30m, burn rate 1 ở 3d và 6h để tạo ticket) giúp vừa phát hiện nhanh sự cố lớn vừa bắt được lỗi rỉ rả kéo dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lựa chọn các cửa sổ thời gian ngắn và dài để cân bằng tốc độ phát hiện với tín hiệu ổn định như thế nào?"
+        knowledge: "Vai trò của cặp Cửa sổ dài (Long Window) và Cửa sổ ngắn (Short Window, thường bằng 1/12 cửa sổ dài) nối bằng `and`: cửa sổ dài đảm bảo lượng error budget thực sự bị tiêu thụ đáng kể, còn cửa sổ ngắn đảm bảo sự cố VẪN đang diễn ra ở hiện tại để alert tự tắt nhanh ngay sau khi khắc phục (tăng độ chính xác reset)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá tác động của traffic thấp tới độ tin cậy của SLO error ratio và burn-rate alert ra sao?"
+        knowledge: "Điểm yếu của Burn-Rate Alert trên dịch vụ ít lưu lượng (Low-Traffic SLO): khi chỉ có vài request mỗi giờ, chỉ một lỗi đơn lẻ cũng tạo ra error ratio rất cao làm burn rate nhảy vượt ngưỡng; cần nới dài kỳ/cửa sổ, dùng ngưỡng lỗi tối thiểu hoặc chuyển sang đo lường bằng synthetic probe."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định cách xử lý thiếu metric trong cửa sổ SLO mà không mặc nhiên xem là dịch vụ khỏe mạnh như thế nào?"
+        knowledge: "Xử lý khoảng trống metric trong kỳ SLO: nếu dịch vụ sập hoàn toàn hoặc mất scrape khiến tỷ lệ lỗi không tính được (vector rỗng), nếu bỏ qua sẽ khiến dashboard báo 100% SLO đạt giả tạo; cần giám sát kèm tỷ lệ hiện diện dữ liệu/up hoặc xem khoảng mất dữ liệu có chủ đích là không đạt chuẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thiết kế rule cho latency SLO dựa trên tỷ lệ request đạt ngưỡng thay vì chỉ lấy trung bình ra sao?"
+        knowledge: "Thiết kế Latency SLO đúng chuẩn (Threshold-based proportion thay vì trung bình/quantile): tính tỷ lệ phần trăm request hoàn tất nhanh hơn ngưỡng mục tiêu (ví dụ 99% request < 300ms), nhờ đó dễ dàng cộng gộp tỷ lệ thành công qua nhiều vùng/endpoint và quy đổi trực tiếp sang error budget."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn giải thích cách dùng histogram bucket để tính tỷ lệ request nhanh hơn một ngưỡng latency ra sao?"
+        knowledge: "Cách tính tỷ lệ request đạt Latency SLO từ Histogram: chia `rate(http_request_duration_seconds_bucket{le=\"0.3\"}[window])` cho `rate(http_request_duration_seconds_count[window])`; đòi hỏi hệ thống phải cấu hình sẵn một ranh giới bucket `le` khớp đúng ngưỡng SLO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xử lý sự khác nhau giữa bucket latency của từng service và ngưỡng SLO chung trong hệ thống như thế nào?"
+        knowledge: "Xử lý lệch ranh giới bucket histogram với ngưỡng SLO: vì không thể cộng/trừ chính xác nếu thiếu ranh giới bucket khớp `le`, cần chuẩn hóa bộ buckets của dịch vụ khớp với các mốc SLO (0.1s, 0.3s, 0.5s, 1s...), hoặc chấp nhận chọn bucket gần nhất chặt hơn để đảm bảo an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn đánh giá khi nào cần một SLO tổng thể và khi nào cần SLO riêng theo vùng hoặc phân khúc người dùng ra sao?"
+        knowledge: "Phân cấp phạm vi SLO (Global vs Per-Region/Per-Tier): SLO tổng thể dùng cho báo cáo cam kết chung của sản phẩm, nhưng cần tách SLO riêng theo vùng địa lý hoặc phân khúc khách hàng VIP nếu một vùng nhỏ gặp sự cố nhưng bị lưu lượng lớn của vùng chính che lấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn kiểm tra việc gộp các region có thể che giấu một vùng vi phạm SLO như thế nào?"
+        knowledge: "Lỗi che giấu vi phạm cục bộ (Aggregation Masking): nếu khu vực A chiếm 5% tải nhưng lỗi 50%, tỷ lệ lỗi gộp toàn cầu chỉ tăng 2.5% và có thể chưa vượt SLO chung; cần giữ nhãn `region`/`tier` trong recording rule SLO để giám sát tách biệt từng phân khúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn liên kết alert SLO với dashboard error budget và chính sách dừng phát hành như thế nào?"
+        knowledge: "Gắn kết Error Budget với quy trình vận hành (Error Budget Policy): khi burn-rate alert nổ hoặc ngân sách lỗi còn lại âm, chính sách kích hoạt đóng băng triển khai tính năng mới (feature freeze) và chuyển toàn bộ nguồn lực sang ổn định hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn quyết định mức severity dựa trên mức tiêu thụ error budget và phạm vi ảnh hưởng ra sao?"
+        knowledge: "Ánh xạ mức độ nghiêm trọng (Severity) theo tốc độ đốt Error Budget: tốc độ đốt đe dọa cạn ngân sách trong vài giờ đến dưới 1 ngày gắn `severity=critical/page`; tốc độ đốt chậm hơn dự kiến cạn trong nhiều ngày gắn `severity=warning/ticket`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn so sánh tính phù hợp của alert SLO với alert về CPU hoặc memory đối với việc đánh thức người trực như thế nào?"
+        knowledge: "So sánh SLO Alert và Resource Alert (CPU/RAM) trong trực sự cố: SLO alert gắn trực tiếp với nỗi đau của người dùng cuối nên có tỷ lệ chính xác rất cao và ít đánh thức oan; cảnh báo CPU/RAM chỉ nên ở mức warning hoặc dùng để chẩn đoán nguyên nhân khi SLO alert đã nổ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn xác định tín hiệu nào cần cảnh báo trước khi SLO bị vi phạm nhưng vẫn hạn chế false positive ra sao?"
+        knowledge: "Cân bằng phát hiện sớm trước khi cạn ngân sách mà không gây báo động giả: kết hợp cảnh báo đốt ngân sách nhanh (ngắn hạn, nhạy) với các cảnh báo dự báo cạn tài nguyên (như đĩa/kết nối/chứng chỉ) có ngưỡng `for` đủ chắc chắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn kiểm chứng công thức SLO và recording rule trên dữ liệu mẫu bằng tính toán độc lập như thế nào?"
+        knowledge: "Kiểm chứng công thức SLO bằng dữ liệu mẫu đối chứng: tạo kịch bản test biết trước chính xác số request tốt, số request lỗi và tỷ lệ % thực tế (tính tay độc lập), rồi đối chiếu với kết quả đầu ra của recording rule và burn-rate rule trong `promtool`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Kiểm thử rule với promtool, backtesting và đánh giá hiệu năng"
+    questions:
+      - index: 0
+        question: "Bạn kiểm tra cú pháp file rule bằng promtool trước khi đưa vào repository như thế nào?"
+        knowledge: "Kiểm tra tĩnh với `promtool check rules <file.yml>`: xác thực cấu trúc YAML hợp lệ, kiểm tra đúng cú pháp PromQL của từng `expr`, kiểm tra định dạng trường `for`, tên nhãn hợp lệ và phát hiện lỗi cú pháp Go template trước khi commit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sử dụng promtool test rules để mô phỏng time series đầu vào và kỳ vọng của alert như thế nào?"
+        knowledge: "Mô hình Unit Test với `promtool test rules <test.yml>`: khai báo `input_series` (chuỗi dữ liệu mẫu giả lập theo step `interval`), `eval_time` tại các mốc kiểm tra, `exp_samples` (cho recording rule) và `exp_alerts` (khẳng định chính xác alert nào firing kèm labels/annotations)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế test fixture thể hiện một counter tăng đều và một counter reset để kiểm tra PromQL ra sao?"
+        knowledge: "Viết fixture `input_series` mô phỏng Counter tăng và Counter Reset: dùng cú pháp rút gọn của promtool như `10+10x5` (tăng đều) hoặc `100 120 0 20 40` (reset về 0 sau restart) để chứng minh biểu thức `rate()`/`sum()` tính toán chính xác không bị giá trị âm hay vọt ảo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm thử thời điểm alert chuyển pending sang firing khi dùng for bằng các mốc thời gian nào?"
+        knowledge: "Kiểm thử chuyển trạng thái `Pending` -> `Firing` qua `for`: đặt mẫu lỗi bắt đầu từ t=0, kiểm tra `exp_alerts` rỗng tại các mốc `eval_time` nhỏ hơn `for` (vì chưa firing), và kiểm tra alert xuất hiện đúng tại mốc `eval_time` >= thời điểm đạt đủ `for`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn tạo dữ liệu kiểm thử có một đợt lỗi ngắn hơn for để xác nhận alert không firing ra sao?"
+        knowledge: "Kiểm thử khả năng chống gai nhiễu ngắn (Negative Test Case): tạo chuỗi dữ liệu lỗi duy trì liên tục ngắn hơn thời gian `for` rồi trở về bình thường, xác nhận tại mọi mốc `eval_time` sau đó `exp_alerts` vẫn rỗng hoàn toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm tra biểu thức alert khi metric bằng không, không tồn tại hoặc chỉ xuất hiện một phần bằng cách nào?"
+        knowledge: "Kiểm thử các ca biên của vector (Zero, Missing, Partial): kiểm tra hành vi biểu thức khi mọi mẫu đều bằng 0, khi metric hoàn toàn vắng mặt từ đầu, hoặc khi chỉ có metric lỗi mà không có metric tổng (hoặc ngược lại) để đảm bảo không phát sinh cảnh báo sai hay chia cho 0."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn tổ chức các ca kiểm thử có thiếu scrape trong nhiều chu kỳ để phát hiện cảnh báo sai như thế nào?"
+        knowledge: "Mô phỏng mất scrape trong `promtool` bằng ký tự `_` (stale/missing sample) trong `values`: kiểm tra khoảng trống 1-2 lần scrape (nhiễu mạng ngắn) có bị báo động giả không, và kiểm tra mất liên tục nhiều chu kỳ có kích hoạt alert thiếu dữ liệu/TargetDown đúng kỳ vọng không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm chứng rule hoạt động khi label set thay đổi hoặc instance được thêm và loại bỏ ra sao?"
+        knowledge: "Kiểm thử biến động nhãn và vòng đời Pod/Instance: thiết lập fixture có chuỗi cũ dừng xuất hiện (`stale`) và chuỗi mới mang `instance`/`pod` mới xuất hiện để kiểm tra tổng hợp cụm vẫn liên tục mượt mà và không làm nhảy sai số rate hoặc nhân đôi cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn tạo fixture nhiều instance và nhiều region để kiểm tra tổng hợp theo label bằng cách nào?"
+        knowledge: "Kiểm thử tổng hợp đa chiều (Multi-instance / Multi-region Fixture): tạo nhiều series khác `instance` và `region`, cố ý làm lỗi chỉ ở một vùng hoặc một instance để xác minh hàm `sum by`/`max by` giữ đúng nhãn định tuyến và không bị trung bình hóa làm mất lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm tra logic warning và critical có ngưỡng rõ ràng và không tạo thông báo mâu thuẫn ra sao?"
+        knowledge: "Kiểm thử phân tách ngưỡng `warning` và `critical`: đưa vào chuỗi tăng dần vượt qua ngưỡng warning rồi vượt tiếp ngưỡng critical, kiểm tra trong test xem tại vùng critical chỉ có cảnh báo critical (nếu loại trừ trong PromQL) hay cả hai trạng thái khớp với thiết kế inhibition."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thiết kế bài kiểm thử khi một target down nhưng metric lỗi ứng dụng không còn xuất hiện như thế nào?"
+        knowledge: "Bài test kịch bản Target Down kết hợp mất metric ứng dụng: cho `up` chuyển từ `1` sang `0` đồng thời các metric request/error ngừng cập nhật (`_`), kiểm chứng rằng hệ thống vẫn giữ cảnh báo hạ tầng (`TargetDown`) hoạt động thay vì báo mọi thứ đều ổn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn kiểm thử trường hợp một service có lưu lượng bằng không để tránh cảnh báo tỷ lệ lỗi chia cho không ra sao?"
+        knowledge: "Kiểm thử kịch bản lưu lượng bằng 0 (Zero-traffic Test): đặt tổng request tăng 0 (`0x10`) và lỗi tăng 0 (`0x10`) trên một endpoint hoặc toàn service, khẳng định rule tỷ lệ lỗi không trả về kết quả dương tính giả hay NaN làm lỗi đánh giá."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xác định cách kiểm tra annotation template với những label có thể thiếu như thế nào?"
+        knowledge: "Kiểm thử template trong `annotations` khi thiếu nhãn: cấu hình test kiểm tra chính xác chuỗi `summary`/`description` sinh ra trong `exp_alerts`, đặc biệt khi một nhãn tùy chọn không tồn tại (tránh xuất hiện `<no value>` hoặc lỗi render template)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn kiểm tra giá trị recording rule bằng output series dự kiến trong unit test như thế nào?"
+        knowledge: "Kiểm thử Recording Rule với `promtool test rules`: sử dụng `promql_expr_test` trỏ tới tên metric mới do recording rule sinh ra hoặc đánh giá chuỗi recording rule trong `alert_rule_test` để xác nhận giá trị tính sẵn khớp đúng sai số cho phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn thiết kế bộ kiểm thử ngưỡng SLO burn rate với cả lỗi đột biến và suy giảm chậm như thế nào?"
+        knowledge: "Bộ test cho quy tắc SLO Burn Rate: xây dựng ít nhất hai kịch bản—lỗi bùng phát mạnh (ví dụ 10% lỗi trong 5-10 phút để kích hoạt page burn rate 14.4x) và lỗi nhẹ kéo dài (ví dụ 0.3% lỗi nhiều giờ kích hoạt ticket burn rate 1x-3x), cùng kịch bản hồi phục nhanh kiểm tra tốc độ tắt cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn dùng truy vấn PromQL trên dữ liệu lịch sử để dự đoán rule mới sẽ phát cảnh báo bao nhiêu lần ra sao?"
+        knowledge: "Kỹ thuật Backtesting trên dữ liệu lịch sử: chuyển biểu thức `expr` của alert mới (kèm điều kiện `> ngưỡng`) thành truy vấn range query quét qua TSDB 1-4 tuần quá khứ để đếm số lần biểu thức thỏa điều kiện, thời lượng kéo dài và đánh giá mức độ nhiễu trước khi bật thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn phân biệt backtesting rule với chạy thử nghiệm trên một nhóm service nhỏ như thế nào?"
+        knowledge: "So sánh Backtesting (rẻ, kiểm tra nhanh trên quá khứ nhưng không mô phỏng được đầy đủ cơ chế `for` phức tạp, Alertmanager grouping hay metric chưa thu thập) với Canary/Shadow Testing chạy thực trên một nhóm service nhỏ theo thời gian thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn đánh giá tính đại diện của dữ liệu test trước các chu kỳ traffic theo giờ hoặc theo ngày như thế nào?"
+        knowledge: "Đảm bảo tính đại diện của dữ liệu kiểm thử: kiểm thử không chỉ với tải phẳng ổn định mà phải bao phủ cả khung giờ thấp điểm ban đêm (ít mẫu), giờ cao điểm ban ngày, thời điểm deploy restart và giai đoạn traffic tăng đột ngột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn kiểm tra rule mới có làm tăng chi phí query và số time series khi đưa vào production ra sao?"
+        knowledge: "Đánh giá tác động hiệu năng rule mới trước và ngay khi lên Production: ước lượng số chuỗi đầu ra (cardinality), tránh quét regex quá rộng trên toàn TSDB, và theo dõi `prometheus_rule_evaluation_duration_seconds` cũng như mức sử dụng RAM/CPU của Prometheus."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn phát hiện những rule đánh giá chậm hoặc bỏ lỡ lần đánh giá dựa trên metric nội bộ Prometheus như thế nào?"
+        knowledge: "Giám sát sức khỏe bộ đánh giá rule bằng metric nội bộ Prometheus: theo dõi `prometheus_rule_group_last_duration_seconds` (so với `evaluation_interval`), `prometheus_rule_evaluation_failures_total` (lỗi chạy PromQL) và `prometheus_rule_group_iterations_missed_total` (bị lỡ chu kỳ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn theo dõi tổng số alert firing, pending và thời gian đánh giá để nhận biết thay đổi bất thường ra sao?"
+        knowledge: "Theo dõi biến động trạng thái cảnh báo toàn cụm: sử dụng chuỗi `ALERTS{alertstate=\"firing\" | \"pending\"}` và `ALERTS_FOR_STATE` để phát hiện bất thường ngay sau khi deploy rule mới (như số lượng alert pending/firing tăng vọt)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Quản lý vòng đời rule qua CI/CD và triển khai an toàn"
+    questions:
+      - index: 0
+        question: "Bạn quản lý rule file trong Git theo owner, dịch vụ và môi trường để giảm xung đột như thế nào?"
+        knowledge: "Tổ chức mã nguồn Rule trong Git (Monitoring-as-Code): chia thư mục rõ theo đội/service và môi trường, gắn tệp phân quyền `CODEOWNERS` để các nhóm tự quản lý rule của mình một cách độc lập và hạn chế merge conflict."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn tổ chức code review cho thay đổi PromQL, ngưỡng, for và labels theo checklist nào?"
+        knowledge: "Checklist Code Review cho thay đổi Alert Rule: kiểm tra mục tiêu hướng người dùng/actionability, tính đúng đắn PromQL (counter rate trước sum, chia cho 0), sự hợp lý của ngưỡng và `for`, đủ nhãn định tuyến (`severity`, `team`), không chứa biến động trong label, có runbook và có unit test kèm theo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xây dựng pipeline CI/CD để kiểm tra YAML, promtool và unit test trước khi deploy như thế nào?"
+        knowledge: "Thiết kế Pipeline CI/CD chuẩn cho Prometheus Rules: kiểm tra định dạng YAML (`yamllint`), chạy `promtool check rules` (kèm kiểm tra config Alertmanager bằng `amtool check-config`), chạy toàn bộ unit test `promtool test rules`, và chỉ cho phép merge/deploy khi mọi bước đều xanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra tương thích cú pháp rule với phiên bản Prometheus mục tiêu trong pipeline bằng cách nào?"
+        knowledge: "Đồng bộ phiên bản công cụ kiểm tra trong CI: ghim cố định phiên bản `promtool` (container image hoặc binary) trong pipeline CI khớp đúng với phiên bản Prometheus/Thanos/VictoriaMetrics đang chạy thực tế trên cụm để tránh sai lệch hỗ trợ hàm hoặc cú pháp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân tách cấu hình rule dùng chung với ngưỡng riêng từng môi trường mà tránh copy không kiểm soát ra sao?"
+        knowledge: "Quản lý cấu hình dùng chung và tham số riêng theo môi trường: tránh copy-paste thủ công nhiều bản rule dễ trôi lệch (config drift); nên tách phần logic/template chung với file tham số (values/thresholds) cho dev/staging/prod hoặc cho phép override ngưỡng có kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sử dụng template hoặc generator cho nhiều service mà vẫn cho phép xem diff rule thực tế như thế nào?"
+        knowledge: "Dùng Template/Generator (như Jsonnet/Mixins, Helm, Cue) đi kèm khả năng kiểm soát Diff: tự động sinh YAML chuẩn từ template nhưng chạy bước render diff trong Pull Request để người review nhìn thấy chính xác biểu thức PromQL, ngưỡng và nhãn thực tế sẽ được triển khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn quản lý thay đổi recording rule có ảnh hưởng tới alert và dashboard phụ thuộc như thế nào?"
+        knowledge: "Quản lý phụ thuộc khi sửa hoặc xóa Recording Rule: tìm kiếm toàn bộ tham chiếu trong các alert rule, dashboard (Grafana JSON/Git) và các rule khác; thực hiện chiến lược expand-and-contract (giữ song song rule cũ và mới trong thời gian chuyển đổi)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế release từng phần cho bộ rule mới trước khi áp dụng toàn bộ cluster ra sao?"
+        knowledge: "Triển khai từng phần (Progressive Rollout) cho bộ rule: áp dụng rule mới lên môi trường staging hoặc một cụm canary trước, theo dõi hành vi đánh giá và tải TSDB trước khi đồng bộ ra toàn bộ các cluster production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định cách thử rule ở chế độ không gửi thông báo tới người trực trước khi bật production như thế nào?"
+        knowledge: "Chạy thử nghiệm im lặng (Shadow / Silent Mode) trước khi bật Page: triển khai rule mới với nhãn `severity: info/shadow` hoặc định tuyến qua Alertmanager tới kênh Slack log thử nghiệm (hoặc `null` receiver và quan sát `ALERTS`) trong vài ngày để đo tần suất nổ thật mà không làm phiền người trực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm chứng một lần reload Prometheus đã nạp đủ rule mới và không giữ lại cấu hình lỗi ra sao?"
+        knowledge: "Xác minh cơ chế Reload an toàn của Prometheus: gửi tín hiệu `SIGHUP` hoặc `POST /-/reload` (hoặc qua Prometheus Operator config-reloader); Prometheus chỉ áp dụng cấu hình mới nếu toàn bộ hợp lệ (nếu lỗi sẽ giữ cấu hình cũ và tăng metric `prometheus_config_last_reload_successful == 0`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm tra kết quả reload và trạng thái rule qua UI hoặc API của Prometheus như thế nào?"
+        knowledge: "Kiểm tra sau Reload qua API/UI và Metric: truy vấn `/api/v1/rules` hoặc xem trang Status -> Rules trên UI để chắc chắn mọi group đều hiển thị `health: ok`, `lastError` rỗng và thời gian đánh giá bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn lập phương án rollback khi rule mới gây quá nhiều cảnh báo hoặc làm tăng tài nguyên Prometheus ra sao?"
+        knowledge: "Kế hoạch Rollback nhanh cho rule lỗi: vì rule được quản lý trong Git/GitOps, chỉ cần `git revert` commit gây lỗi và đẩy lại pipeline reload; nếu alert đang gây bão gấp, có thể tạo nhanh Silence tạm thời trên Alertmanager trong lúc đợi pipeline hoàn tất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn tổ chức lịch sử thay đổi ngưỡng và lý do điều chỉnh để tránh lặp lại lỗi cũ như thế nào?"
+        knowledge: "Lưu vết lịch sử điều chỉnh ngưỡng (Threshold Auditability): yêu cầu ghi rõ bối cảnh sự cố/ticket và số liệu căn cứ trong commit message hoặc comment YAML mỗi lần tăng/giảm ngưỡng để sau này đội ngũ hiểu lý do tại sao đặt con số đó và tránh lặp lại sai lầm cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn quản lý thay đổi Alertmanager route đồng bộ với label của rule Prometheus như thế nào?"
+        knowledge: "Quản lý thay đổi đồng bộ giữa Prometheus Rule Labels và Alertmanager Routes: đặt quy ước hợp đồng nhãn (schema contract) trong CI; nếu một rule đổi giá trị nhãn `team` hoặc thêm giá trị `severity` mới, kiểm tra bắt buộc bằng `amtool config routes test` để chắc chắn vẫn khớp đúng receiver."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn xử lý conflict khi nhiều nhóm cùng chỉnh một rule hoặc nhãn severity trong cùng đợt phát hành ra sao?"
+        knowledge: "Giải quyết xung đột chỉnh sửa đồng thời trên rule: tách nhỏ tệp rule theo từng dịch vụ/miền chức năng, chạy CI kiểm tra tính duy nhất của tên alert/recording rule toàn cục và thống nhất quy chuẩn phân hạng severity rõ ràng giữa các đội."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn xây dựng chính sách đặt tên alert ổn định để dashboard và automation không bị hỏng khi đổi rule như thế nào?"
+        knowledge: "Chính sách đặt tên Alert ổn định: tên `alert` thường được tham chiếu bởi automation, biểu đồ lịch sử sự cố và runbook; khi cải tiến biểu thức bên trong (ví dụ tối ưu PromQL), giữ nguyên tên `alert` (hoặc có quy trình deprecate rõ ràng) để không đứt gãy hệ thống liên kết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn thiết kế cách loại bỏ alert cũ sau khi chuyển sang rule SLO mới mà không tạo khoảng trống giám sát ra sao?"
+        knowledge: "Chuyển đổi êm từ Alert cũ sang SLO Alert mới: chạy song song hai bộ rule trong thời gian kiểm chứng (chuyển alert cũ sang mức non-page/ticket để đối chiếu), xác nhận SLO alert bắt được toàn bộ sự cố thật rồi mới gỡ bỏ alert cũ để không tạo khoảng trống giám sát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Giảm nhiễu cảnh báo, tối ưu vận hành và chẩn đoán sự cố rule"
+    questions:
+      - index: 0
+        question: "Bạn đo số lần cảnh báo gây nhiễu và thời gian phản ứng trước và sau thay đổi rule như thế nào?"
+        knowledge: "Đo lường hiệu quả cải tiến cảnh báo (Alert Quality Metrics): thống kê số lượng page/alert theo tuần, tỷ lệ false positive / unactionable alerts sau mỗi ca trực, thời gian trung bình ghi nhận (MTTA) và xử lý (MTTR) trước và sau khi tinh chỉnh bộ rule."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xây dựng quy trình rà soát alert không còn người sở hữu hoặc không có hành động xử lý như thế nào?"
+        knowledge: "Quy trình dọn dẹp cảnh báo chết/vô chủ (Alert Hygiene / Periodic Review): định kỳ rà soát các alert nổ nhiều lần nhưng luôn bị bỏ qua hoặc đóng ngay mà không có hành động, và các alert trỏ tới `team`/dịch vụ đã giải thể để cập nhật hoặc xóa bỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn cách giảm alert fatigue bằng điều chỉnh điều kiện, for, grouping và inhibition theo dữ liệu thực tế như thế nào?"
+        knowledge: "Bộ công cụ chống Alert Fatigue có hệ thống: phân tích lịch sử sự cố để xóa alert không hành động được, thay ngưỡng tĩnh bằng SLO burn-rate, tăng `for` hoặc dùng `avg_over_time` cho tín hiệu dao động, tối ưu Alertmanager grouping và bổ sung `inhibit_rules`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt false positive, false negative và alert không thể hành động khi đánh giá chất lượng rule ra sao?"
+        knowledge: "Phân loại ba lỗi chất lượng rule: False Positive (báo lỗi nhưng người dùng và hệ thống vẫn bình thường—gây chai lì cho người trực), False Negative (sự cố xảy ra nhưng rule không nổ—tạo điểm mù nguy hiểm) và Unactionable Alert (có bất thường nhưng không có việc gì có thể làm)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân tích vì sao cảnh báo CPU thường xuyên vượt ngưỡng nhưng không tương ứng suy giảm dịch vụ như thế nào?"
+        knowledge: "Lý giải cảnh báo CPU cao nhưng không ảnh hưởng dịch vụ: ứng dụng đa luồng tận dụng tối đa CPU để xử lý nhanh công việc hàng đợi hoặc chạy batch nền ưu tiên thấp (nice) mà không gây tăng latency API; giải pháp là hạ cấp alert CPU thành chỉ số chẩn đoán hoặc chuyển sang cảnh báo saturation/latency."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xử lý alert flapping do metric dao động gần ngưỡng bằng phương pháp nào?"
+        knowledge: "Khắc phục Alert Flapping (bật tắt liên tục quanh ngưỡng): sử dụng thời gian `for` dài hơn, làm mượt dữ liệu bằng `avg_over_time`, áp dụng cơ chế giữ firing ngắn (`keep_firing_for`) hoặc thiết kế điều kiện hysteresis (ngưỡng tắt thấp hơn ngưỡng bật)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định nguy cơ bỏ sót sự cố ngắn nhưng nghiêm trọng khi tăng thời gian for bằng cách nào?"
+        knowledge: "Đánh đổi khi tăng trường `for`: `for` quá dài giúp dập nhiễu tốt nhưng làm chậm thời gian phát hiện sự cố nghiêm trọng và có thể bỏ sót các đợt sập chập chờn ngắn lặp đi lặp lại; cần giải quyết bằng burn-rate đa cửa sổ hoặc đếm số lần vi phạm thay vì kéo dài `for` một cách máy móc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế cặp điều kiện bật và tắt có hysteresis hoặc chiến lược tương đương để giảm flapping ra sao?"
+        knowledge: "Kỹ thuật Hysteresis trong PromQL bằng cách kết hợp trạng thái `ALERTS` đang firing: `(metric > high_threshold) or (metric > low_threshold and on(label...) ALERTS{alertname=\"...\", alertstate=\"firing\"})` để ép tín hiệu phải tụt sâu xuống dưới ngưỡng an toàn mới được tắt cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phát hiện alert bắn hàng loạt vì mất nhãn tổng hợp sau khi refactor PromQL như thế nào?"
+        knowledge: "Chẩn đoán bão cảnh báo sau khi sửa PromQL: kiểm tra lại mệnh đề `by (...)` hoặc `without (...)` xem có vô tình giữ lại nhãn cardinality cao (như `pod`, `instance`, `path`, `status`) khiến biểu thức xuất ra hàng trăm chuỗi riêng biệt thay vì một chuỗi tổng hợp cấp service."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định nguyên nhân một alert hiển thị pending mãi dù metric trên dashboard có lúc vượt ngưỡng ra sao?"
+        knowledge: "Điều tra alert kẹt mãi ở trạng thái `Pending` không lên `Firing`: nguyên nhân điển hình là tín hiệu dao động đứt quãng (rớt xuống dưới ngưỡng dù chỉ 1 chu kỳ đánh giá làm reset bộ đếm `for`), hoặc có lỗi thiếu scrape/staleness ngắn xen giữa làm biểu thức mất kết quả tạm thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn điều tra lý do alert không firing dù biểu thức chạy thủ công trả ra giá trị vượt ngưỡng như thế nào?"
+        knowledge: "Lý do biểu thức chạy tay trả kết quả nhưng Alert Rule không firing: kiểm tra sự khác biệt múi giờ/thời điểm chạy tay so với lúc đánh giá thực, kiểm tra điều kiện `for` chưa đủ thời gian, kiểm tra nhãn `external_labels` hoặc lỗi `prometheus_rule_evaluation_failures_total` (như many-to-many matching đột xuất khi nhiều pod lên cùng lúc)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xác định vì sao alert bỗng resolved khi target ngừng xuất metric bằng cách nào?"
+        knowledge: "Xử lý tình huống alert bỗng chuyển sang `Resolved` ngay khi target chết: do target ngừng xuất metric, sau khoảng staleness (5m) Prometheus không còn mẫu để đánh giá biểu thức nên coi điều kiện không còn thỏa; cần dựa vào `up == 0` hoặc `absent` để báo mất target thay vì hiểu nhầm là đã phục hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn phân biệt lỗi recording rule không sinh dữ liệu với lỗi alert rule không khớp điều kiện ra sao?"
+        knowledge: "Khoanh vùng lỗi giữa Recording Rule và Alert Rule: truy vấn trực tiếp tên chuỗi của recording rule trên Prometheus UI (xem có dữ liệu mới nhất không và kiểm tra trạng thái group trong `/rules`) để tách biệt lỗi nằm ở tầng thu thập/recording rule hay ở logic điều kiện của alerting rule."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn điều tra một alert bị lặp lại liên tục sau khi label annotation hoặc label cấu hình bị thay đổi như thế nào?"
+        knowledge: "Nguyên nhân alert nổ lặp lại nhiều lần sau sửa cấu hình: thay đổi tập `labels` (hoặc tên metric/nhãn từ PromQL) làm đổi fingerprint của alert; nếu thay đổi nằm trong `annotations` thì không đổi danh tính alert, nhưng có thể kích hoạt gửi lại thông báo tùy cấu hình nhóm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn xác định tác động của thay đổi scrape interval và evaluation interval đến rule for trong quá trình nâng cấp ra sao?"
+        knowledge: "Rủi ro khi tăng `scrape_interval` hoặc `evaluation_interval` khi nâng cấp hệ thống: khoảng thời gian `[window]` trong `rate()` có thể không còn đủ 2 mẫu (trả về rỗng), và độ trễ để `for` chuyển sang firing thay đổi theo bội số của `evaluation_interval` mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn kiểm tra alert bị trễ vì truy vấn rule quá nặng hoặc Prometheus đang chịu tải bằng cách nào?"
+        knowledge: "Chẩn đoán cảnh báo đến chậm do quá tải Prometheus: kiểm tra `prometheus_rule_group_duration_seconds` vượt quá `interval`, số lượng `iterations_missed_total` tăng, hoặc hàng đợi ghi/CPU TSDB quá cao làm chậm quá trình đánh giá và gửi request sang Alertmanager."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn phân tích vì sao Alertmanager báo cùng sự cố từ nhiều replica Prometheus dù đã thiết lập HA ra sao?"
+        knowledge: "Điều tra Alertmanager báo trùng từ cặp Prometheus HA: kiểm tra hai Prometheus có trỏ chung một cụm Alertmanager đã kết nối gossip mesh thành công không (`alertmanager_cluster_members`), và kiểm tra `external_labels` xem nhãn phân biệt replica (như `prometheus_replica`) đã được xóa bằng `alert_relabel_configs` chưa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn xác định nơi bị mất thông báo khi alert có trạng thái firing nhưng không tới kênh trực như thế nào?"
+        knowledge: "Truy vết mất thông báo khi alert đã Firing trên Prometheus: kiểm tra `prometheus_notifications_dropped_total` / `errors_total` (kết nối tới Alertmanager) -> kiểm tra Alertmanager UI mục Alerts và Silences -> kiểm tra `amtool config routes test` (đúng receiver chưa) -> kiểm tra `alertmanager_notifications_failed_total` (lỗi kết nối/auth tới webhook ngoài)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn xử lý trường hợp silence vô tình chặn cảnh báo critical trong lúc bảo trì như thế nào?"
+        knowledge: "Phòng tránh Silence chặn nhầm cảnh báo Critical khi bảo trì: hạn chế dùng silence rộng, có thể thêm điều kiện loại trừ regex trong matcher (ví dụ `severity!=\"critical\"` nếu bảo trì chỉ cần tắt warning) hoặc giữ kiểm tra thủ công các dịch vụ lõi trong suốt cửa sổ bảo trì."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn thiết kế phép thử toàn tuyến từ metric giả lập tới thông báo và xác nhận xử lý ra sao?"
+        knowledge: "Kiểm thử toàn tuyến (End-to-End Alert Drill): tiêm lỗi giả lập hoặc metric tổng hợp vào môi trường kiểm thử (hoặc endpoint test chuyên biệt), theo dõi đủ chuỗi sự kiện từ lúc scrape -> pending -> firing -> Alertmanager nhận -> tin nhắn xuất hiện tại kênh trực và xác nhận nút Ack/Runbook hoạt động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn kiểm tra alert SLO không phát hiện sự cố vì request thất bại không còn được tính vào metric như thế nào?"
+        knowledge: "Phát hiện điểm mù SLO khi lỗi xảy ra trước tầng ghi nhận metric (như crash trước middleware, lỗi ở LB/DNS hoặc mất target): nếu ứng dụng sập không đếm được lỗi 5xx vào counter, tỷ lệ lỗi ứng dụng có thể nhìn như 0%; phải kết hợp giám sát ở lớp edge/LB và kiểm tra `up`/blackbox probe."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn lập runbook chẩn đoán khi rule về đầy đĩa firing nhưng hệ thống tệp được mount khác với dự kiến ra sao?"
+        knowledge: "Chẩn đoán sai lệch mount point trên rule đầy đĩa: kiểm tra nhãn `mountpoint`, `fstype` và `device` thực tế từ `node_filesystem_avail_bytes`; xác nhận rule không lọc nhầm phân vùng read-only (squashfs/tmpfs) hoặc bỏ sót phân vùng dữ liệu mới gắn (`/mnt/data`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        question: "Bạn phân biệt độ trễ tăng thực với tín hiệu thiếu ổn định do ít request hoặc histogram bucket thô như thế nào?"
+        knowledge: "Phân biệt tăng latency thật với nhiễu thống kê ở dịch vụ ít tải: đối chiếu biểu đồ `histogram_quantile` với biểu đồ tốc độ request (`_count` rate) và phân bố từng `_bucket` để thấy rõ độ trễ tăng là do toàn bộ phân phối dịch chuyển hay chỉ do mẫu quá ít nội suy vào bucket rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 23
+        question: "Bạn xác định những thông tin cần thu thập trước khi điều chỉnh một alert đã đánh thức người trực sai nhiều lần ra sao?"
+        knowledge: "Thông tin cần thu thập trước khi tinh chỉnh một alert nhiễu: lịch sử các lần firing trong 30 ngày qua, nguyên nhân gốc mỗi lần, giá trị metric thực tế lúc nổ vs lúc bình thường, phản hồi của người trực và xác nhận của chủ sở hữu dịch vụ về ngưỡng chấp nhận được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 24
+        question: "Bạn thiết kế quy trình xử lý sự cố quan sát khi cả Prometheus và Alertmanager đều không sẵn sàng như thế nào?"
+        knowledge: "Kế hoạch dự phòng khi cả hệ thống Prometheus và Alertmanager gặp sự cố (Monitoring the Monitor): dựa vào Dead Man's Switch bên ngoài báo mất tín hiệu tức thì, giám sát độc lập từ cloud provider/synthetic external checks, và giữ quyền truy cập trực tiếp vào log/CLI hạ tầng để chẩn đoán thủ công trong lúc khôi phục cụm giám sát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 25
+        question: "Bạn lựa chọn các chỉ tiêu nghiệm thu cho một bộ rule dựa trên tính đúng, độ trễ phát hiện, khả năng hành động và mức độ nhiễu ra sao?"
+        knowledge: "Bộ tiêu chí nghiệm thu toàn diện cho một bộ Prometheus Rules: độ chính xác (đã qua unit test `promtool` + backtesting), độ trễ phát hiện đáp ứng SLO, tính khả thi hành động (đủ ngữ cảnh, nhãn định tuyến đúng và có runbook), chi phí đánh giá trong giới hạn TSDB và tỷ lệ nhiễu (false positive) dưới ngưỡng mục tiêu."
+        answer: ""
+        readmeRelated:
+          anchorList: []

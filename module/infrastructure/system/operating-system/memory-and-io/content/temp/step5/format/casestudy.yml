@@ -1,0 +1,359 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Virtual Memory, Paging, Page Faults và Memory Mapping (mmap)"
+    cases:
+      - index: 0
+        situation: "Một tiến trình Java báo Virtual Size tăng lên 12 GB sau khi nạp thư viện native, nhưng RSS chỉ khoảng 1,4 GB và máy vẫn còn RAM; nhóm vận hành kết luận máy sắp hết bộ nhớ chỉ dựa trên vùng địa chỉ ảo đã reserve."
+        resolve: "Chuyển sang giám sát RSS (Resident Set Size), PSS (Proportional Set Size) và chỉ số `MemAvailable` của hệ thống kết hợp `/proc/<pid>/smaps` (xác nhận vùng nhớ của thư viện native chỉ là `mmap` hoặc `PROT_NONE` arena chưa commit vật lý), thay vì dùng VSZ làm ngưỡng cảnh báo hết RAM."
+        knowledge: "Virtual Size (VSZ) chỉ phản ánh tổng không gian địa chỉ ảo đã ánh xạ hoặc đặt chỗ (bao gồm file `mmap`, shared library, thread stack reservation và vùng chưa chạm), không tiêu tốn RAM vật lý cho tới khi tiến trình thực sự truy cập trang nhớ (demand paging)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một máy chủ có RAM còn trống nhưng ứng dụng tăng độ trễ sau khi số lần TLB miss tăng mạnh; nhóm cần phân biệt chi phí tra cứu địa chỉ với page fault phải đọc dữ liệu từ storage."
+        resolve: "Đo kiểm bằng `perf stat` (so sánh `dTLB-load-misses`, `page-faults` và `major-faults`): nếu `major-faults` thấp mà TLB miss cao, hãy tối ưu locality truy cập bộ nhớ hoặc cân nhắc sử dụng Huge Pages (`hugetlbfs` / `madvise` THP) phù hợp để giảm số mục ánh xạ trong bảng trang thay vì nâng cấp đĩa."
+        knowledge: "TLB (Translation Lookaside Buffer) là bộ nhớ đệm phần cứng cho bản đồ ánh xạ địa chỉ ảo sang vật lý; TLB miss buộc CPU thực hiện page-table walk nhiều cấp trong RAM (gây trễ chục chu kỳ CPU), khác hoàn toàn với major page fault vốn phải dừng tiến trình để đọc trang dữ liệu từ ổ đĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một workload khởi động lạnh có hàng triệu minor page faults nhưng rất ít major faults; dashboard chỉ hiển thị tổng page faults và đội trực cho rằng ổ đĩa đang nghẽn."
+        resolve: "Tách riêng metric `minflt` (minor page faults) và `majflt` (major page faults) trên dashboard giám sát (qua `sar -B`, `ps` hoặc `/proc/<pid>/stat`), đối chiếu với `iostat` để xác nhận không có I/O đĩa; có thể pre-touch bộ nhớ lúc khởi động (như JVM `-XX:+AlwaysPreTouch`) nếu muốn giảm jitter minor fault ở pha đầu."
+        knowledge: "Minor page fault xảy ra khi trang nhớ đã có sẵn trong RAM (hoặc cấp phát trang zero mới cho heap/stack, hay ánh xạ lại từ page cache) và chỉ cần cập nhật page table mà không hề chạm đĩa. Chỉ major page fault mới phát sinh I/O đọc từ storage hoặc swap."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một tiến trình đọc tập dữ liệu lớn lần đầu sau khi deploy; major page faults và thời gian đọc tăng cao, nhưng lần chạy thứ hai nhanh hơn rõ rệt do các trang đã nằm trong page cache."
+        resolve: "Thực hiện làm ấm bộ đệm (cache warm-up) trước khi đưa node vào nhận lưu lượng chính thức sau deploy (hoặc tách đọc nóng trước khi mở readiness probe), đồng thời dùng `posix_fadvise`/`madvise` phù hợp và chuẩn hóa điều kiện đo kiểm (xóa cache hoặc giữ ấm nhất quán) khi đánh giá hiệu năng."
+        knowledge: "Hệ điều hành Linux lưu giữ các khối tệp đã đọc trong RAM thông qua Page Cache; lần truy cập đầu tiên (cold cache) phải chịu major faults/I/O đĩa thật, còn các lần sau (warm cache) phục vụ trực tiếp từ RAM với tốc độ nhanh hơn hàng bậc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một chương trình fork nhiều worker rồi mỗi worker cập nhật một phần cấu trúc dữ liệu lớn; RSS của các worker tăng nhanh sau fork vì copy-on-write tạo bản sao khi ghi, dù ban đầu các trang được chia sẻ."
+        resolve: "Theo dõi PSS (Proportional Set Size) và `Private_Dirty` trong `/proc/<pid>/smaps_rollup` thay vì cộng dồn RSS từng worker, tránh các tiến trình con ghi đè vào cấu trúc dữ liệu chỉ đọc dùng chung (như tránh ghi lại refcount/GC metadata ngay sau `fork()`), hoặc dùng mô hình multi-threading / tách dữ liệu ghi sang vùng nhỏ riêng."
+        knowledge: "Cơ chế Copy-on-Write (CoW) cho phép cha và con chia sẻ chung các trang vật lý chỉ đọc sau `fork()`; ngay khi một tiến trình ghi dù chỉ 1 byte vào trang dùng chung, kernel kích hoạt page fault nhân bản toàn bộ trang 4KB đó thành trang `Private_Dirty` riêng của tiến trình ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng dùng mmap để đọc file dữ liệu 20 GB; RSS tăng dần theo số trang được truy cập nhưng nhóm hiểu nhầm toàn bộ kích thước mapping là lượng RAM đã chiếm ngay từ đầu."
+        resolve: "Phân tích tách bạch giữa `RssFile`/`Shared_Clean` với `RssAnon` trong `/proc/<pid>/status` và `smaps`: giải thích rằng `mmap` chỉ nạp từng trang 4KB theo nhu cầu truy cập vào Page Cache và phần trang file sạch (`clean file-backed pages`) hoàn toàn có thể được kernel thu hồi an toàn khi thiếu RAM."
+        knowledge: "File-backed `mmap` ánh xạ không gian địa chỉ ảo vào trực tiếp tệp trên đĩa qua Page Cache nhờ demand paging; các trang chỉ đọc chưa bị sửa đổi thuộc dạng `reclaimable` nên việc RSS tăng dần khi quét tệp 20 GB không đồng nghĩa ứng dụng đang rò rỉ bộ nhớ không giải phóng được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một tiến trình truy cập vùng mmap của file vừa bị truncate bởi tiến trình khác; ứng dụng nhận SIGBUS tại một địa chỉ hợp lệ trước đó và đội trực nhầm đây là lỗi truy cập con trỏ."
+        resolve: "Thiết lập cơ chế phối hợp ghi/cắt tệp an toàn (file locking `flock`/`fcntl`, viết sang tệp mới rồi atomic `rename` thay vì `ftruncate` trực tiếp tệp đang bị process khác `mmap`), hoặc chuyển sang dùng `read()`/`pread()` nếu tệp nguồn có thể bị cắt ngắn bất ngờ từ tiến trình ngoài."
+        knowledge: "Khác với `SIGSEGV` (truy cập địa chỉ ảo chưa ánh xạ hoặc sai quyền bảo vệ), tín hiệu `SIGBUS` trên vùng `mmap` xảy ra khi địa chỉ ảo vẫn hợp lệ nhưng phần offset tương ứng trên tệp vật lý không còn tồn tại do bị `truncate` (hoặc lỗi I/O phần cứng khi nạp trang)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Page Cache, Swap, Reclaim và Giới hạn Bộ nhớ (OOM & cgroup)"
+    cases:
+      - index: 0
+        situation: "Máy phân tích dữ liệu giữ working set lớn hơn RAM khả dụng; page reclaim và swap-in/swap-out liên tục khiến throughput giảm mạnh dù CPU utilization không cao."
+        resolve: "Thu nhỏ kích thước working set trong mỗi đợt xử lý (chia lô chunk/partition nhỏ vừa RAM), tối ưu cấu trúc dữ liệu giảm footprint hoặc nâng cấp RAM vật lý đủ chứa working set nóng; không cố tối ưu CPU vì tiến trình đang kẹt chờ đọc/ghi trang nhớ."
+        knowledge: "Khi working set nóng vượt quá RAM khả dụng, hệ điều hành rơi vào trạng thái thrashing: kernel liên tục thu hồi và nạp lại cùng tập trang nhớ từ đĩa/swap, khiến tiến trình chờ I/O phân trang triền miên và CPU rảnh nhưng thông lượng sụt thê thảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một máy chủ có RAM gần đầy nhưng phần lớn là page cache chứa dữ liệu có thể đọc lại từ file; nhóm trực định tăng RAM chỉ từ chỉ số free memory thấp mà chưa xem available memory và reclaim."
+        resolve: "Kiểm tra `MemAvailable` trong `/proc/meminfo` (hoặc cột `available` của lệnh `free -h`), đồng thời theo dõi `pgsteal`/`psi` áp lực bộ nhớ (`memory.pressure`) trước khi quyết định nâng cấp phần cứng; giải thích rằng page cache chiếm RAM trống là trạng thái khỏe mạnh của Linux."
+        knowledge: "Linux chủ động tận dụng RAM nhàn rỗi làm Page Cache để tăng tốc I/O tệp; vùng nhớ cache sạch có thể được thu hồi gần như tức thì cho ứng dụng khi cần, nên `MemFree` thấp không phản ánh thiếu RAM mà phải nhìn vào `MemAvailable` và áp lực reclaim."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ bị chậm sau khi kernel thu hồi page cache để cấp phát anonymous memory; số lần đọc đĩa tăng vì working set file nóng phải được nạp lại sau mỗi đợt reclaim."
+        resolve: "Giảm tiêu thụ anonymous memory của các tiến trình không thiết yếu (hoặc cô lập bằng cgroup `memory.min`/`memory.low` để bảo vệ ngưỡng page cache tối thiểu cho dịch vụ đọc file nóng), và điều chỉnh `vm.vfs_cache_pressure` / tách các workload chiếm RAM lớn sang node riêng."
+        knowledge: "Page cache và anonymous memory (heap/stack) cạnh tranh cùng bể RAM vật lý; dù thu hồi page cache không gây OOM, việc đánh mất các trang tệp nóng buộc ứng dụng phải trả giá bằng major faults và đọc lại từ storage (cache thrashing)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Swap được bật trên máy chủ cơ sở dữ liệu; khi áp lực bộ nhớ tăng, các trang ít dùng bị đẩy ra swap và truy cập lại tạo độ trễ đột biến dù swap usage tổng thể không quá lớn."
+        resolve: "Hạ `vm.swappiness` xuống mức thấp (ví dụ `1` thay vì tắt hẳn nếu muốn giữ biên an toàn cuối trước OOM, hoặc tắt swap trên node database chuyên dụng theo chuẩn khuyến nghị của DB), đồng thời giới hạn `shared_buffers`/heap DB vừa khít RAM khả dụng để tránh chạm áp lực đẩy trang ra swap."
+        knowledge: "Truy cập một trang đã bị đẩy ra swap gây ra major page fault có độ trễ lớn hơn hàng chục nghìn lần so với truy cập RAM; với cơ sở dữ liệu nhạy cảm độ trễ đuôi (p99), dù chỉ một phần nhỏ trang index/buffer pool bị swap-out cũng tạo ra spike giật cục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Máy chủ có swap-in và swap-out tăng liên tục trong giờ cao điểm; nhóm chỉ theo dõi phần trăm swap đã dùng nên bỏ qua tình trạng thrashing đang làm request p99 tăng."
+        resolve: "Bổ sung cảnh báo dựa trên tốc độ hoán trang (`pswpin/s` và `pswpout/s` từ `vmstat`/`sar -W`) và chỉ số áp lực PSI `some/full` của `memory` (`/proc/pressure/memory`), kết hợp giảm tải hoặc mở rộng RAM ngay khi lưu lượng swap I/O tăng liên tục."
+        knowledge: "Tỷ lệ phần trăm swap đang chiếm chỉ phản ánh dung lượng tĩnh những trang lạnh nằm trên đĩa (có thể hoàn toàn vô hại); chính tốc độ `swap-in`/`swap-out` theo thời gian thực mới cho biết hệ thống đang tích cực phân trang gây nghẽn độ trễ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng cấp phát bộ nhớ thành công nhờ memory overcommit nhưng chạm giới hạn vật lý khi chạm tới các trang đã cấp phát; OOM killer kết thúc một tiến trình quan trọng dù malloc trước đó không báo lỗi."
+        resolve: "Kiểm tra `dmesg -T` / `journalctl -k` để xem `oom_score` và thông số tiến trình bị chọn; điều chỉnh `oom_score_adj` bảo vệ tiến trình cốt lõi (như database/agent), đặt giới hạn `cgroup` hoặc tắt/siết overcommit (`vm.overcommit_memory=2` nếu workload yêu cầu thất bại sớm tại `malloc` thay vì OOM killer)."
+        knowledge: "Chế độ overcommit mặc định của Linux (`vm.overcommit_memory=0`) cho phép `malloc`/`mmap` cấp phát không gian địa chỉ ảo vượt quá RAM vật lý và chỉ cấp trang vật lý khi tiến trình chạm vào trang đó. Khi toàn bộ hệ thống thực sự hết RAM vật lý, kernel kích hoạt OOM Killer để thu hồi bộ nhớ bằng cách giết tiến trình có `oom_score` cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Container bị OOMKilled khi memory usage vượt memory.max của cgroup; node vẫn còn nhiều RAM và các workload khác khỏe mạnh, nhưng dashboard chỉ nhìn bộ nhớ toàn host."
+        resolve: "Chuyển trọng tâm giám sát sang các metric cấp cgroup/container (`container_memory_working_set_bytes`, `memory.current`, `memory.events` `oom_kill` trong cgroup v2), đối chiếu giới hạn `resources.limits.memory` với mức sử dụng thực tế (kể cả native memory và page cache của container) để chỉnh limit hoặc sửa leak."
+        knowledge: "Mỗi container chạy trong một `memory cgroup` độc lập có trần `memory.max` riêng; bộ nhớ bị giới hạn cục bộ bởi kernel ngay trên ranh giới cgroup đó và kích hoạt cgroup OOM killer bất kể host node vẫn còn dư hàng chục GB RAM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "RSS của tiến trình tăng đều qua nhiều giờ trong khi heap Java sau GC ổn định; nghi vấn chuyển sang native memory, direct buffers, thread stacks hoặc thư viện C thay vì kết luận heap leak."
+        resolve: "Bật Native Memory Tracking (`-XX:NativeMemoryTracking=summary/detail` với `jcmd <pid> VM.native_memory`), kiểm tra số lượng thread (`Thread` stacks), `BufferPoolMXBean` (Direct ByteBuffers), kết hợp đọc `/proc/<pid>/smaps` và profiler native (như `async-profiler` / `jemalloc`) để xác định chính xác vùng off-heap đang tăng."
+        knowledge: "RSS của tiến trình JVM bao gồm nhiều thành phần ngoài Java Heap (`-Xmx`): Metaspace, CodeCache, Thread stacks, Direct/Mapped ByteBuffers, cấu trúc nội bộ GC và bộ nhớ cấp phát bằng `malloc` từ thư viện JNI/C. Heap ổn định trong khi RSS tăng là dấu hiệu đặc trưng của rò rỉ bộ nhớ off-heap/native."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một container ghi file tạm dung lượng lớn; page cache của file được tính vào memory cgroup và làm container chạm giới hạn dù RSS của tiến trình ứng dụng gần như không đổi."
+        resolve: "Theo dõi tách biệt `anon` và `file` trong `memory.stat` của cgroup container; loại bỏ hoặc giới hạn dung lượng tệp tạm sinh bên trong container (dùng streaming xử lý hoặc `tmpfs` có kích thước kiểm soát / đẩy ra volume ngoài xử lý phân lô), hoặc nới `memory.max` tính đến phần đệm page cache khi ghi tệp lớn."
+        knowledge: "Trong Linux cgroup (đặc biệt cgroup v1/v2), các trang Page Cache sinh ra khi container đọc/ghi tệp được hạch toán trực tiếp vào `memory.current` của chính cgroup đó. Dù page cache thường được reclaim trước khi OOM, tốc độ ghi nhanh kèm dirty pages chưa kịp flush vẫn có thể đẩy cgroup tới trạng thái áp lực reclaim nặng hoặc OOM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Writeback, Persistence (fsync), NUMA, Huge Pages và Kernel Memory"
+    cases:
+      - index: 0
+        situation: "Máy chủ có lượng dirty pages tăng cao vì ứng dụng ghi file nhanh hơn tốc độ storage flush; sau đó các thread ghi bị chặn khi kernel phải writeback và latency tăng theo từng đợt."
+        resolve: "Theo dõi `Dirty` và `Writeback` trong `/proc/meminfo` (hoặc `nr_dirty` trong `/proc/vmstat`); hạ `vm.dirty_background_ratio`/`vm.dirty_background_bytes` để kernel bắt đầu xả nền sớm và mượt hơn, giữ `vm.dirty_ratio`/`dirty_bytes` phù hợp tránh dồn cục hàng GB trang bẩn trước khi ép chặn thread ghi (throttle), kết hợp nâng băng thông ghi của storage."
+        knowledge: "Khi tổng số dirty pages vượt ngưỡng `dirty_background_ratio`, luồng flusher chạy nền bắt đầu ghi ra đĩa không chặn; nhưng nếu ứng dụng ghi nhanh hơn đĩa và chạm trần `dirty_ratio`, kernel chuyển sang đồng bộ chặn trực tiếp các lệnh `write()` của ứng dụng (balance_dirty_pages) tạo ra các đợt nghẽn theo chu kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng gọi write thành công nhưng dữ liệu chưa bền vững trên thiết bị; mất điện trước fsync khiến phần dữ liệu cuối cùng không tồn tại sau khi máy khởi động lại."
+        resolve: "Gọi `fsync()` (hoặc `fdatasync()` cho dữ liệu thuần không cần cập nhật metadata không đổi kích thước) sau khi `write()` tại các điểm chốt giao dịch quan trọng, đồng thời `fsync()` trên directory chứa file nếu mới tạo/đổi tên file để bảo đảm bền vững metadata thư mục trước khi báo thành công cho client."
+        knowledge: "Lời gọi hệ thống `write()` mặc định chỉ sao chép dữ liệu từ buffer user-space vào Page Cache trong RAM của kernel và trả về thành công ngay lập tức. Dữ liệu chỉ thực sự được đẩy xuống tầng lưu trữ bền vững khi kernel flush định kỳ hoặc ứng dụng ép buộc qua `fsync()`/`fdatasync()`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Database có p99 commit tăng mạnh dù câu SQL chạy nhanh; trace cho thấy thời gian nằm ở fsync WAL và storage flush thay vì CPU xử lý truy vấn."
+        resolve: "Tách ổ đĩa/volume chuyên dụng có IOPS ghi thấp-trễ (NVMe enterprise có power-loss protection) cho thư mục WAL, bật cơ chế `group commit` (gom nhiều giao dịch commit chung một lần `fsync`), và kiểm tra cấu hình flush/write-cache của tầng ảo hóa để tránh biến `fsync` thành điểm nghẽn nối tiếp."
+        knowledge: "Để bảo đảm tính chất Durable (D trong ACID), mọi lệnh commit của database đều phải chờ `fsync` ghi WAL xuống đĩa bền vững hoàn tất; vì `fsync` là lời gọi I/O đồng bộ nối tiếp, độ trễ ghi vật lý của storage quyết định trực tiếp độ trễ đuôi p99 của thao tác commit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một workload chạy trên máy NUMA hai socket; tiến trình bị pin vào CPU node 0 nhưng phần lớn memory được cấp từ node 1, làm latency truy cập bộ nhớ tăng dù tổng RAM còn đủ."
+        resolve: "Kiểm tra phân bố bộ nhớ qua `numastat -p <pid>` và cấu hình chạy tiến trình với `numactl --cpunodebind=0 --membind=0` (hoặc `--interleave=all` nếu working set lớn hơn RAM một socket và không thể gói gọn trong một node), kết hợp để Kubernetes Topology Manager căn chỉnh CPU và memory trên cùng NUMA node."
+        knowledge: "Trong kiến trúc NUMA (Non-Uniform Memory Access), CPU truy cập RAM gắn trực tiếp vào socket của chính nó (local node) nhanh hơn đáng kể so với truy cập RAM gắn ở socket kia qua liên kết liên kết nối (remote node access), đặc biệt khi tiến trình chạm ngưỡng hết RAM cục bộ trên node 0."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Máy chủ bật Transparent Huge Pages ở chế độ always; độ trễ pause tăng khi kernel cố gắng compaction để tạo huge pages trong lúc workload cấp phát bộ nhớ liên tục."
+        resolve: "Chuyển cấu hình `/sys/kernel/mm/transparent_hugepage/enabled` sang `madvise` (hoặc `never` đối với các database nhạy cảm độ trễ như Redis, MongoDB, PostgreSQL theo khuyến nghị vận hành) và đặt `defrag` về `defer+madvise` hoặc `madvise` để tránh kernel chặn tiến trình chạy direct memory compaction đồng bộ."
+        knowledge: "Transparent Huge Pages (THP) ở chế độ `always` tự động cố gắng gộp các trang 4KB liên tiếp thành trang 2MB khi cấp phát; khi RAM bị phân mảnh, tiến trình phải dừng chờ kernel thực hiện dồn bộ nhớ (synchronous compaction) gây ra các khoảng khựng độ trễ (latency spikes) lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một tiến trình dùng mlock để khóa vùng nhớ nhạy cảm trong RAM; số trang không thể reclaim tăng và các tiến trình khác bắt đầu swap hoặc bị OOM dù tổng bộ nhớ cấp phát không tăng nhiều."
+        resolve: "Kiểm tra chỉ số `Mlocked` trong `/proc/meminfo` và `/proc/<pid>/status`; giới hạn chặt chẽ mức `RLIMIT_MEMLOCK` (`ulimit -l`) hoặc giảm kích thước vùng dữ liệu gọi `mlock()` chỉ giữ đúng khóa mật mã/bí mật nhỏ thay vì khóa cả buffer dữ liệu lớn, tránh làm mất vùng nhớ khả dụng cho kernel thu hồi."
+        knowledge: "Các trang đã khóa bằng `mlock()`/`mlockall()` được đánh dấu không thể đẩy ra swap hay thu hồi (unevictable); khi phần RAM bị ghim cứng tăng cao, bể bộ nhớ linh hoạt còn lại cho các tiến trình khác thu hẹp nhanh chóng và đẩy hệ thống sớm vào swap hoặc OOM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Container có memory.high đặt thấp hơn memory.max; khi vượt ngưỡng high, tiến trình bị chậm do reclaim và throttling trước khi xảy ra OOM, nhưng nhóm trực chỉ theo dõi trạng thái OOMKilled."
+        resolve: "Bổ sung giám sát metric `memory.events` trường `high` và PSI `memory.pressure` (`some`/`full`) của cgroup v2 trên dashboard container, đồng thời điều chỉnh `memory.high` hoặc tăng bộ nhớ cấp phát trước khi ứng dụng rơi vào trạng thái bị kìm hãm hiệu năng (throttling) kéo dài."
+        knowledge: "Trong cgroup v2, `memory.high` là ngưỡng mềm kích hoạt áp lực reclaim trực tiếp và làm chậm (throttle) quá trình cấp phát của container để tránh chạm `memory.max` bị OOMKill; vì pod không restart, lỗi chậm nghiêm trọng này bị bỏ sót nếu chỉ theo dõi số lần `OOMKilled`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một hệ thống có nhiều file nhỏ và số lượng slab objects tăng mạnh; RSS ứng dụng không đổi nhưng kernel memory tăng, làm host tiến gần giới hạn RAM và cần phân biệt slab reclaimable với unreclaimable."
+        resolve: "Kiểm tra `/proc/meminfo` (`Slab`, `SReclaimable`, `SUnreclaim`) và chạy `slabtop` để xác định loại cache kernel đang phình (như `dentry`/`inode_cache` có thể thu hồi được thuộc `SReclaimable`, hay cấu trúc socket/driver thuộc `SUnreclaim`); nếu `dentry` phình quá mức, xem xét dọn bớt triệu tệp nhỏ hoặc tinh chỉnh `vm.vfs_cache_pressure`."
+        knowledge: "Bộ nhớ nhân Linux (Kernel Slab Allocator) lưu trữ đối tượng hệ thống như `dentry`, `inode` và buffer mạng; trong đó `SReclaimable` có thể bị thu hồi khi thiếu RAM tương tự page cache, còn `SUnreclaim` chiếm dụng cứng RAM vật lý và có thể đẩy máy tới OOM dù RSS các tiến trình nhỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "System Call, Buffering, I/O Scheduling và Tắc nghẽn Storage"
+    cases:
+      - index: 0
+        situation: "Ứng dụng thực hiện hàng triệu lần đọc file nhỏ bằng system call riêng lẻ; CPU system time và context switches tăng, trong khi gom thao tác theo buffer lớn giúp giảm overhead mà không đổi lượng dữ liệu."
+        resolve: "Sử dụng lớp đệm đọc/ghi ở user-space (`BufferedInputStream`/`BufferedReader` trong Java, `stdio` buffer hoặc tự cấp buffer 64KB-1MB) hoặc dùng `readv`/`writev` (vectored I/O) để giảm mạnh tần suất chuyển đổi ngữ cảnh user/kernel mode cho mỗi khối dữ liệu nhỏ."
+        knowledge: "Mỗi lời gọi hệ thống (`read()`, `write()`) đều đòi hỏi chuyển đổi chế độ từ user-space sang kernel-space (syscall overhead, kiểm tra quyền, khóa VFS và chi phí giảm thiểu Spectre/Meltdown), nên hàng triệu syscall kích thước vài byte sẽ đốt cháy CPU system time dù lưu lượng byte thực tế nhỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một service ghi log bằng buffered I/O; write() trả về nhanh nhưng độ trễ xuất hiện muộn ở thread khác khi kernel flush dirty pages, khiến nhóm gán nhầm spike cho request đến đúng thời điểm flush."
+        resolve: "Tách việc ghi log hoặc I/O tệp nặng ra khỏi request thread bằng asynchronous appender / background writer thread, cấu hình `vm.dirty_background_bytes` xả nền đều đặn và thu thập cả biểu đồ `Dirty`/`Writeback` lẫn `iostat` để liên kết đúng spike với chu kỳ flush của kernel."
+        knowledge: "Buffered I/O tách rời thời điểm gọi `write()` khỏi thời điểm I/O vật lý diễn ra; khi tích tụ đủ dirty pages hoặc kích hoạt đồng bộ, chi phí ghi đĩa chậm đột ngột đổ dồn lên luồng vô tình chạm ngưỡng throttle hoặc thực hiện flush."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng gọi fsync sau từng bản ghi nhỏ để đảm bảo durability; số IOPS và p99 write latency tăng cao so với gom nhiều bản ghi rồi flush theo batch."
+        resolve: "Áp dụng kỹ thuật group commit / batching trước khi gọi `fsync()` (gom các bản ghi phát sinh trong một cửa sổ 1-10ms hoặc một lô kích thước cố định vào cùng một lần `write()` + `fsync()`), giảm số lần ép flush phần cứng theo đúng tỷ lệ kích thước lô mà vẫn giữ cam kết durability trước khi ACK."
+        knowledge: "Mỗi lệnh `fsync()` buộc ổ đĩa xả cache phần cứng (flush FUA/cache barrier) và tiêu tốn ít nhất một chu kỳ I/O vật lý hoàn chỉnh; thực hiện `fsync` trên từng bản ghi nhỏ làm trần IOPS của hệ thống bị khóa chặt bởi độ trễ đơn lẻ của thiết bị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một tiến trình dùng O_DIRECT để tránh page cache nhưng buffer và offset không đáp ứng yêu cầu alignment của filesystem; các lần đọc/ghi thất bại hoặc phải xử lý fallback, làm benchmark sai lệch."
+        resolve: "Cấp phát bộ nhớ đệm căn lề theo kích thước sector/block của thiết bị (thường 512B hoặc 4096B bằng `posix_memalign`/`aligned_alloc`) và bảo đảm cả `offset` trên tệp lẫn độ dài `size` truyền vào `read()`/`write()` là bội số của kích thước block vật lý khi mở tệp với `O_DIRECT`."
+        knowledge: "Cờ `O_DIRECT` bỏ qua Page Cache của kernel và thực hiện DMA trực tiếp giữa buffer user-space và bộ điều khiển lưu trữ; do yêu cầu DMA phần cứng, địa chỉ bộ nhớ, offset và kích thước truyền bắt buộc phải căn chỉnh đúng bội số logical block size nếu không syscall trả lỗi `EINVAL`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Benchmark đọc file lần đầu chậm hơn nhiều lần chạy sau; nhóm so sánh hai phiên bản ứng dụng mà không làm lạnh hoặc kiểm soát page cache nên kết luận sai về cải thiện hiệu năng."
+        resolve: "Chuẩn hóa kịch bản benchmark bằng cách phân tách rõ bài test Cold Cache (chạy `sync; echo 3 > /proc/sys/vm/drop_caches` trước mỗi lượt đo trên môi trường test cô lập hoặc dùng `O_DIRECT`) với bài test Warm Cache (warm-up trước khi đo), chạy lặp nhiều lần với thứ tự đảo ngẫu nhiên."
+        knowledge: "Chạy phiên bản A khi page cache đang lạnh và phiên bản B ngay sau đó trên cùng tệp dữ liệu khiến phiên bản B hưởng lợi hoàn toàn từ dữ liệu đã nằm sẵn trong RAM của Page Cache, tạo kết quả cải thiện hiệu năng giả tạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đọc file tuần tự đạt throughput cao nhờ readahead, nhưng workload chuyển sang truy cập ngẫu nhiên các block nhỏ và latency tăng; cấu hình readahead cũ không còn phù hợp mẫu truy cập."
+        resolve: "Gọi `posix_fadvise(..., POSIX_FADV_RANDOM)` (hoặc `madvise(..., MADV_RANDOM)` với `mmap`) trên file descriptor của workload truy cập ngẫu nhiên để tắt cơ chế đoán đọc trước quá mức, hoặc giảm `read_ahead_kb` trong `/sys/block/<dev>/queue/read_ahead_kb` cho thiết bị phục vụ random I/O."
+        knowledge: "Cơ chế kernel readahead tự động đọc trước thêm hàng trăm KB xung quanh khối đang truy cập; với mẫu random small I/O, dữ liệu đọc thừa không bao giờ được dùng tới nhưng lại chiếm băng thông thiết bị, làm tăng độ trễ hàng đợi và đẩy các trang nóng khác khỏi Page Cache."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một dịch vụ streaming file đạt băng thông gần giới hạn thiết bị nhưng số request nhỏ mỗi giây thấp; đội trực tăng queue depth mà chưa phân biệt giới hạn throughput với IOPS và latency."
+        resolve: "Đo bằng `iostat -xz 1` và `fio` để đối chiếu thông lượng hiện tại (`rkB/s + wkB/s`) với trần băng thông phần cứng của đĩa/NVMe/cloud EBS; khi băng thông đã chạm trần thì tăng queue depth chỉ làm tăng `await` (độ trễ xếp hàng) chứ không tăng thêm throughput, lúc này cần nén dữ liệu hoặc nâng cấp băng thông/RAID0/nhiều volume."
+        knowledge: "Thiết bị lưu trữ bị giới hạn đồng thời bởi hai trần độc lập: trần IOPS (số thao tác mỗi giây với block nhỏ) và trần Throughput (MB/s với block lớn). Khi đã bão hòa trần băng thông (bandwidth saturation), đẩy thêm I/O đồng thời chỉ làm phình hàng đợi và kéo dài độ trễ từng request."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Biểu đồ iowait tăng lên 35% trong lúc máy chậm; nhóm kết luận SSD hỏng, nhưng cần đối chiếu device utilization, await, queue depth và tiến trình đang chờ để xác định CPU idle chờ I/O hay storage thực sự bão hòa."
+        resolve: "Kiểm tra `iostat -xz 1` (`%util`, `r_await`, `w_await`, `aqu-sz`) kết hợp `iotop`/`pidstat -d` và PSI `io` (`/proc/pressure/io`): nếu `await` bình thường (vài trăm microsecond trên NVMe) và `%util` thấp thì CPU chỉ đang nhàn rỗi chờ I/O bình thường; ngược lại chỉ khi `await` và `aqu-sz` tăng vọt mới kết luận storage đang quá tải hoặc suy giảm phần cứng."
+        knowledge: "`%iowait` chỉ đo phần trăm thời gian CPU đang rảnh (idle) trong lúc có ít nhất một tác vụ đang chờ I/O đĩa chưa hoàn tất. Máy ít tải CPU hoàn toàn có thể có `%iowait` cao dù ổ đĩa hoạt động bình thường, và ngược lại một SSD NVMe đa hàng đợi có `%util=100%` chưa chắc đã hết năng lực song song."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Database ghi WAL và checkpoint cùng lúc; disk queue depth, await và write latency tăng, trong khi CPU còn thấp và query execution plan không thay đổi."
+        resolve: "Tách riêng volume vật lý cho WAL và data files để tránh cạnh tranh băng thông ghi tuần tự với ghi ngẫu nhiên, cấu hình `checkpoint_completion_target` (trên PostgreSQL) hoặc tốc độ xả checkpoint mượt hơn (pacing/throttling) để tránh dồn bão writeback cùng lúc với commit WAL."
+        knowledge: "Khi checkpoint xả lượng lớn dirty pages đồng thời với luồng ghi WAL đồng bộ (`fsync`), hàng đợi I/O của thiết bị (`aqu-sz`) bị lấp đầy bởi các block lớn từ checkpoint, đẩy `w_await` của các lệnh `fsync` WAL lên rất cao và làm chậm toàn bộ giao dịch ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một job backup đọc tuần tự hàng terabyte trên cùng volume với database; throughput tổng vẫn cao nhưng random read latency của database tăng mạnh do tranh chấp I/O."
+        resolve: "Cách ly I/O giữa job backup và database bằng `ionice -c 3` (Idle I/O class) / cgroup `io.weight` hoặc `io.max` giới hạn băng thông cho tiến trình backup, sử dụng BFQ/kyber I/O scheduler phù hợp nếu cần ưu tiên độ trễ, hoặc đọc backup từ bản replica/snapshot tách biệt khỏi volume production."
+        knowledge: "Tác vụ đọc tuần tự khối lớn (streaming backup) tạo dòng I/O liên tục chiếm dụng hàng đợi thiết bị và làm nguội Page Cache (cache pollution), khiến các yêu cầu đọc ngẫu nhiên nhạy cảm độ trễ của database bị xếp sau và chờ đợi lâu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Container bị giới hạn I/O bằng cgroup io.max; ứng dụng có thể ghi nhanh trong staging nhưng production bị throttling theo device, khiến latency tăng dù host storage chưa bão hòa."
+        resolve: "Kiểm tra cấu hình `io.max` (rbps, wbps, riops, wiops) trong `/sys/fs/cgroup/.../io.stat` và PSI `io.pressure` của container trên production; đối chiếu với tải ghi thực tế để nới giới hạn IOPS/BPS theo đúng thiết bị block (major:minor) hoặc chuyển file tạm/log lớn ra volume/tầng xử lý phù hợp."
+        knowledge: "Trong Linux cgroup v2, `io.max` áp trần cứng IOPS và bytes/giây theo từng thiết bị block cho riêng container đó; khi vượt trần, kernel kìm hãm (throttle) các yêu cầu I/O của container ngay cả khi ổ đĩa vật lý của host vẫn đang nhàn rỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "NVMe có nhiều hardware queues nhưng ứng dụng chỉ phát sinh một luồng I/O tuần tự với queue depth thấp; thiết bị chưa được khai thác hết và tăng CPU không cải thiện throughput."
+        resolve: "Tăng độ song song I/O ở phía ứng dụng bằng cách dùng nhiều luồng đọc/ghi song song hoặc chuyển sang I/O bất đồng bộ (`io_uring` / `libaio`) để duy trì `iodepth` đủ cao (ví dụ 16-64 yêu cầu in-flight) tận dụng các hardware submission/completion queues của NVMe."
+        knowledge: "Thiết bị NVMe hiện đại giao tiếp trực tiếp qua PCIe với hàng chục hàng đợi phần cứng song song và chỉ đạt throughput/IOPS tối đa ở Queue Depth cao. Một luồng đồng bộ nối tiếp luôn giữ Queue Depth = 1 nên bị nghẽn bởi độ trễ khứ hồi từng lệnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Filesystem, I/O Bất đồng bộ (Non-blocking/io_uring) và Chẩn đoán Đa tài nguyên"
+    cases:
+      - index: 0
+        situation: "Filesystem còn dung lượng trống nhưng ứng dụng không tạo được file mới vì inode đã cạn; nhóm trực chỉ xem df dung lượng và bỏ qua chỉ số inode usage."
+        resolve: "Kiểm tra mức sử dụng inode bằng `df -i`, xác định thư mục chứa hàng triệu tệp nhỏ dư thừa (như session/cache/tmp chưa dọn) để dọn dẹp hoặc gom nhóm lưu trữ (ví dụ đóng gói/lưu DB/object store), và bổ sung cảnh báo giám sát `node_filesystem_files_free` song song với dung lượng byte trống."
+        knowledge: "Trên các filesystem như ext4/xfs, mỗi tệp và thư mục tiêu tốn một cấu trúc siêu dữ liệu `inode`; khi số lượng tệp nhỏ quá lớn làm cạn bảng inode cấp phát sẵn, hệ điều hành trả lỗi `ENOSPC` (No space left on device) dù `df -h` vẫn báo còn trống hàng trăm GB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng không mở thêm được file dù RAM và disk còn dư; giới hạn file descriptors của process hoặc system đã chạm ngưỡng, gây EMFILE hoặc ENFILE."
+        resolve: "Kiểm tra số FD đang mở qua `ls /proc/<pid>/fd | wc -l` và `lsof -p <pid>`; sửa rò rỉ tài nguyên đóng file/socket (`try-with-resources`) nếu FD tăng dần không giảm, đồng thời nâng giới hạn `LimitNOFILE` (`RLIMIT_NOFILE`) cho service (`EMFILE`) và `fs.file-max` toàn hệ thống (`ENFILE`) nếu tải hợp lệ cần nhiều kết nối đồng thời."
+        knowledge: "Lỗi `EMFILE` xảy ra khi một tiến trình vượt quá trần file descriptor của riêng nó (`RLIMIT_NOFILE`), còn `ENFILE` xảy ra khi tổng số file mở trên toàn kernel vượt giới hạn `fs.file-max`; trong Linux cả file, pipe lẫn TCP socket đều dùng chung bảng file descriptor."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Service đọc dữ liệu từ NFS bị treo ở trạng thái D khi mạng tới storage chập chờn; CPU thấp và process không phản hồi tín hiệu thông thường vì đang chờ I/O không thể ngắt."
+        resolve: "Kiểm tra stack kernel của tiến trình treo qua `cat /proc/<pid>/stack` và trạng thái kết nối NFS; khôi phục mạng hoặc máy chủ NFS để các lệnh RPC hoàn tất, cân nhắc cấu hình mount NFS với tùy chọn `soft` hoặc `timeo`/`retrans` phù hợp (hoặc dùng `intr` trên kernel cũ/tách lưu trữ sang block/object storage có timeout rõ ràng ở user-space) để tránh treo cứng cả dịch vụ khi mạng lưu trữ lỗi."
+        knowledge: "Trạng thái `D` (Uninterruptible Sleep) xảy ra khi tiến trình đang đợi hoàn tất thao tác kernel/I/O (đặc biệt mount NFS kiểu `hard` mặc định); kernel không cho phép xử lý tín hiệu kể cả `SIGKILL` cho tới khi lời gọi I/O đó kết thúc hoặc hết timeout RPC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng ghi dữ liệu vào filesystem mạng; retransmission và RTT tăng trên kết nối storage làm I/O latency tăng dù thiết bị lưu trữ phía server vẫn còn công suất."
+        resolve: "Kiểm tra chất lượng mạng giữa compute node và storage server qua `ss -ti` (xem `retrans`, `rtt`), `ethtool -S` (packet drops/errors) và kiểm tra cấu hình MTU/jumbo frames, đồng thời bật đệm ghi bất đồng bộ cục bộ hoặc tách lưu trữ độ trễ nhạy cảm sang ổ đĩa cục bộ/block storage nội vùng."
+        knowledge: "Với network filesystem (NFS/SMB/CephFS), mọi thao tác I/O đồng bộ đều biến thành các vòng gọi RPC qua TCP/IP; chỉ một tỷ lệ nhỏ packet loss gây TCP retransmission timeout (RTO hàng trăm ms) sẽ khuếch đại độ trễ I/O ứng dụng lên gấp nhiều lần dù đĩa server còn nhàn rỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Filesystem báo lỗi I/O khi ghi dirty pages xuống thiết bị; write() ban đầu đã trả thành công nên lỗi chỉ xuất hiện ở lần fsync hoặc close sau đó."
+        resolve: "Luôn kiểm tra giá trị trả về (error code / exception) của cả `fsync()` và `close()` trong mã nguồn ghi tệp quan trọng (không nuốt ngoại lệ trong khối `finally` khi `close()`), xử lý cơ chế cảnh báo và retry/failover sang node lưu trữ khỏe mạnh khi gặp `EIO`, kết hợp giám sát lỗi phần cứng đĩa qua SMART/dmesg."
+        knowledge: "Vì `write()` chỉ chép dữ liệu vào Page Cache, các lỗi vật lý thiết bị (bad sector, mất kết nối SAN/EBS, lỗi writeback) xảy ra bất đồng bộ lúc kernel flush trang bẩn và chỉ được báo ngược về cho ứng dụng thông qua giá trị trả về của `fsync()` hoặc `close()`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Máy chủ có disk free thấp sau khi xóa file log lớn; dung lượng không được giải phóng vì tiến trình vẫn giữ file descriptor mở tới inode đã unlink."
+        resolve: "Tìm các tệp đã xóa nhưng vẫn còn giữ handle bằng `lsof +L1` (hoặc kiểm tra thư mục `/proc/<pid>/fd` trỏ tới `(deleted)`), gửi tín hiệu `SIGHUP`/`USR1` để tiến trình xoay vòng mở lại tệp log mới (hoặc restart tiến trình giữ FD) thay vì dùng `rm` trực tiếp trên tệp log đang ghi; nếu cần giải phóng khẩn cấp có thể `truncate -s 0` trước khi cấu hình logrotate chuẩn (`copytruncate` hoặc `postrotate` reload)."
+        knowledge: "Trên hệ thống tệp POSIX/Linux, lệnh `rm` chỉ gỡ bỏ liên kết tên tệp khỏi thư mục (`unlink`); các khối dữ liệu và inode trên đĩa chỉ thực sự được kernel giải phóng khi số lượng liên kết tên về 0 VÀ toàn bộ tiến trình đang mở file descriptor tới inode đó đã đóng lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một tiến trình xử lý hàng nghìn request nhỏ đồng bộ; mỗi request gọi read, write và fsync riêng, tạo nhiều syscall và chuyển user/kernel mode hơn phương án batching."
+        resolve: "Gom nhiều request vào một hàng đợi xử lý theo lô (batching) để thực hiện ít lệnh `read()`/`write()` kích thước lớn hơn và dùng chung một lần `fsync()` (group commit), hoặc sử dụng `io_uring` để gửi hàng loạt yêu cầu I/O qua bộ nhớ chia sẻ ring buffer mà chỉ cần rất ít hoặc không cần chuyển ngữ cảnh syscall."
+        knowledge: "Mỗi syscall đồng bộ phát sinh chi phí chuyển chế độ user-kernel và khóa tài nguyên nhân; batching ở tầng ứng dụng hoặc nộp nhiều tác vụ qua `io_uring` submission queue giúp khấu hao chi phí chuyển ngữ cảnh trên hàng trăm thao tác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng chuyển từ synchronous I/O sang non-blocking socket nhưng vẫn xử lý từng event tuần tự; một handler chậm chặn event loop và throughput không tăng dù socket không còn block theo cách cũ."
+        resolve: "Kiểm tra và tách mọi thao tác nặng CPU, gọi DB đồng bộ hay đọc file chậm ra khỏi event loop thread sang một worker thread pool riêng biệt (ví dụ Netty `EventExecutorGroup` hoặc `Schedulers.boundedElastic()` trong Reactor), giữ cho event loop chỉ làm nhiệm vụ I/O mạng nhanh gọn không chặn (non-blocking)."
+        knowledge: "Mô hình non-blocking I/O (`epoll`/event loop) chỉ cho phép một ít thread phục vụ hàng chục nghìn kết nối khi mỗi callback xử lý rất nhanh; nếu một handler thực hiện tính toán nặng hoặc gọi hàm blocking ngay trên event loop thread, toàn bộ các kết nối khác gắn vào loop đó đều bị đóng băng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Worker dùng asynchronous I/O để ghi nhiều file song song nhưng ứng dụng không giới hạn số yêu cầu đang chờ; completion ring đầy và backlog ở hàng đợi user-space tăng khi storage chậm hơn tốc độ producer."
+        resolve: "Áp đặt cơ chế giới hạn số lượng yêu cầu đang xử lý đồng thời (bounded in-flight limit / semaphore) và truyền áp lực ngược (backpressure) lên producer khi đạt trần in-flight hoặc completion queue bắt đầu trễ, tránh tích tụ hàng đợi vô hạn trong RAM."
+        knowledge: "Asynchronous I/O không tự động làm storage nhanh hơn hay miễn nhiễm với quá tải: nếu tốc độ nộp tác vụ (producer rate) vượt quá năng lực hoàn tất (drain rate) của đĩa mà thiếu backpressure, hàng đợi user-space và bộ đệm đang ghim cho I/O sẽ tăng vô hạn tới khi hết bộ nhớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một dịch vụ dùng io_uring để tăng throughput nhưng cấu hình buffer lifetime sai; ứng dụng tái sử dụng vùng nhớ trước khi completion được nhận và dữ liệu ghi ra file bị hỏng."
+        resolve: "Quản lý vòng đời bộ nhớ đệm theo cơ chế sở hữu an toàn (chỉ thu hồi, giải phóng hoặc ghi đè buffer sau khi đã đọc được sự kiện CQE tương ứng từ `io_uring` completion queue), kết hợp sử dụng `provided buffers` hoặc buffer pool có đánh dấu trạng thái in-flight rõ ràng và kiểm thử với AddressSanitizer/valgrind."
+        knowledge: "Với `io_uring`, kernel đọc hoặc ghi trực tiếp vào địa chỉ buffer user-space một cách bất đồng bộ sau khi lời gọi `submit` đã trả về. Nếu ứng dụng sửa đổi hoặc giải phóng vùng nhớ trước khi nhận Completion Queue Entry (CQE), điều kiện tranh chấp bộ nhớ sẽ làm hỏng dữ liệu hoặc gây lỗi bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Ứng dụng dùng memory-mapped I/O để xử lý file lớn; page faults và writeback tạo độ trễ bất thường, nhưng dashboard chỉ đo thời gian hàm xử lý và bỏ qua chi phí paging do truy cập mapping."
+        resolve: "Bổ sung đo lường độ trễ ở cấp request kết hợp theo dõi `majflt/s` của tiến trình (`pidstat -r`), `ps` / `/proc/<pid>/stat`, `vmstat` và `perf trace` để phát hiện các điểm khựng (stall) do major page fault hoặc writeback ngầm khi truy cập mảng `mmap`, hoặc dùng async/pre-read (`madvise(MADV_WILLNEED)`) tách pha nạp trang ra khỏi luồng xử lý chính."
+        knowledge: "Truy cập vùng nhớ `mmap` trông giống như đọc/ghi con trỏ RAM thông thường ở tầng mã nguồn nên không phát sinh lời gọi `read()`/`write()` rõ rệt để profiler I/O thông thường bắt được; tuy nhiên bên dưới kernel có thể tạm dừng luồng hàng mili giây để thực hiện major fault hoặc throttle dirty page writeback."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Máy chủ có CPU utilization thấp, I/O wait thấp nhưng request vẫn chậm; thread dump cho thấy worker chờ lock trong ứng dụng, chứng minh không phải mọi hiện tượng latency cao đều do bộ nhớ hoặc storage."
+        resolve: "Phân tích thread dump (`jstack`/`jcmd Thread.print`) và công cụ profiling hỗ trợ trạng thái chờ (như `async-profiler` wall-clock/lock profiling hoặc off-CPU eBPF flamegraph) để xác định chính xác mutex/synchronized lock gây tranh chấp, sau đó thu hẹp vùng khóa (critical section) hoặc thay bằng cấu trúc dữ liệu không khóa/phân mảnh."
+        knowledge: "CPU thấp và `iowait` thấp loại trừ được nghẽn tính toán CPU lẫn nghẽn đĩa, chỉ ra rằng các luồng đang bị chặn ở các trạng thái đồng bộ hóa user-space (contention lock, chờ connection pool, chờ RPC mạng). Chẩn đoán hiệu năng luôn phải đối chiếu tài nguyên hệ điều hành với off-CPU profile của ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một đội tăng RAM để chữa OOM nhưng không xem cgroup memory events; container vẫn bị kill vì memory limit cố định và file cache cùng anonymous memory tiếp tục cạnh tranh trong cùng giới hạn."
+        resolve: "Kiểm tra `memory.events` (`high`, `max`, `oom`, `oom_kill`) và `memory.stat` (`anon`, `file`) trong cgroup của container, tăng `resources.limits.memory` trên manifest Kubernetes/Docker (chứ không chỉ tăng RAM vật lý của host node) song song với tối ưu footprint hoặc hạn chế ghi tệp đệm lớn bên trong container."
+        knowledge: "Tăng RAM vật lý của máy chủ không tự động nâng trần `memory.max` trong cấu hình cgroup của container; mọi thành phần gồm anonymous memory và page cache phát sinh trong container vẫn tiếp tục cạnh tranh trong đúng giới hạn cgroup cũ cho tới khi chạm ngưỡng OOMKilled."
+        answer: ""
+        readmeRelated:
+          anchorList: []

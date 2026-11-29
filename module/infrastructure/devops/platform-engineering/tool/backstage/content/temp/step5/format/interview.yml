@@ -1,0 +1,85 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc cổng thông tin và quản lý Software Catalog"
+    questions:
+      - index: 0
+        question: "Khi một doanh nghiệp muốn xây dựng cổng thông tin lập trình viên bằng Backstage thay cho nhiều trang công cụ rời rạc, bạn sẽ phân định vai trò của frontend, backend, plugin, Software Catalog, Software Templates và TechDocs như thế nào để thiết kế trải nghiệm tự phục vụ có thể mở rộng?"
+        knowledge: "Cần nắm kiến trúc mô-đun của Backstage gồm frontend app (React SPA dựng giao diện từ các plugin UI), backend app (cung cấp API, xác thực, lưu trữ và xử lý nền) cùng hệ sinh thái plugin mở rộng chức năng. Đồng thời hiểu ranh giới ba trụ cột cốt lõi: Software Catalog quản lý thực thể và quyền sở hữu, Software Templates (Scaffolder) chuẩn hóa khởi tạo tự phục vụ, và TechDocs tập trung tài liệu kỹ thuật gắn với từng thực thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một tổ chức có microservice, thư viện dùng chung, API và hệ thống nghiệp vụ liên quan với nhau; bạn sẽ mô hình hóa các thực thể Component, API, System, Resource, Group và User trong Software Catalog ra sao để phản ánh quan hệ phụ thuộc và trách nhiệm sở hữu?"
+        knowledge: "Cần hiểu System Model trong Backstage Software Catalog và vai trò của từng thực thể (`System`, `Component`, `API`, `Resource`, `Group`, `User`). Phải biết cách biểu diễn quan hệ phụ thuộc (`providesApis`, `consumesApis`, `dependsOn`, `partOf`, `subcomponentOf`) và trách nhiệm sở hữu (`owner`) trong `catalog-info.yaml` bằng entity reference chuẩn, tránh nhầm lẫn giữa ranh giới sở hữu của nhóm với cấu trúc phân cấp kỹ thuật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi metadata trong các tệp catalog-info.yaml của nhiều repository được đưa vào Backstage, bạn sẽ thiết kế cơ chế đăng ký, phát hiện tự động, làm mới và xử lý thực thể trùng hoặc không còn tồn tại như thế nào để Catalog không trở nên lỗi thời?"
+        knowledge: "Cần nắm vòng đời thu thập dữ liệu của Catalog Engine: đăng ký `Location` thủ công hoặc tự động phát hiện qua Entity Provider (như GitHub/GitLab discovery), cơ chế xử lý định kỳ và làm mới theo sự kiện/webhook. Đồng thời hiểu quy tắc định danh duy nhất của thực thể (`kind`, `namespace`, `name`), cách phát hiện xung đột trùng lặp và xử lý thực thể không còn tồn tại ở nguồn gốc (unregister/dọn dẹp thực thể mồ côi)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Một nhóm phát triển đã chuyển quyền sở hữu dịch vụ nhưng trang Catalog vẫn hiển thị nhóm cũ; bạn sẽ truy vết sự khác biệt giữa metadata khai báo, quan hệ owner trong Catalog và nguồn dữ liệu tổ chức như thế nào trước khi sửa và phòng ngừa tái diễn?"
+        knowledge: "Cần nắm cơ chế đồng bộ `spec.owner` trong `catalog-info.yaml` với các thực thể `Group`/`User` được nhập từ Org Entity Provider (như LDAP, Okta, GitHub Teams). Khi hiển thị sai lệch, cần biết cách kiểm tra trạng thái xử lý, cảnh báo tham chiếu lỗi (`relations`/processing errors) trên thực thể, đối chiếu lịch đồng bộ nguồn tổ chức, kiểm tra độ trễ làm mới và rà soát quy trình cập nhật `CODEOWNERS` cùng bước kiểm tra metadata trong PR."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Danh tính, phân quyền và tự phục vụ với Software Templates"
+    questions:
+      - index: 0
+        question: "Doanh nghiệp sử dụng nhà cung cấp danh tính OIDC và muốn đăng nhập Backstage bằng tài khoản công ty; bạn sẽ thiết kế sign-in resolver, ánh xạ danh tính tới User/Group trong Catalog và phân quyền theo nguyên tắc tối thiểu như thế nào để tránh gán sai tài khoản hoặc truy cập trái phép?"
+        knowledge: "Cần hiểu luồng xác thực của Backstage: OIDC Auth Provider xác minh danh tính từ IdP, sau đó `signInResolver` phát hành Backstage token gắn với entity reference của `User` và danh sách ownership `Group` trong Catalog. Để phòng ngừa gán nhầm hoặc vượt quyền, cần nắm nguyên tắc đối khớp thuộc tính định danh tin cậy, xử lý trường hợp user chưa có trong Catalog và tích hợp Permission Framework theo RBAC tối thiểu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một Software Template cần tạo repository dịch vụ mới, cấu hình CI và đăng ký thực thể vào Catalog; bạn sẽ thiết kế tham số đầu vào, bước thực thi Scaffolder, điều kiện xác thực và cơ chế xử lý khi một bước thất bại như thế nào để người dùng có thể tạo dịch vụ một cách đáng tin cậy?"
+        knowledge: "Cần hiểu cấu trúc Software Template trong Backstage Scaffolder: `spec.parameters` (JSON Schema định nghĩa form và kiểm tra đầu vào), `spec.steps` (chuỗi action như sinh mã từ mẫu, tạo repository, đăng ký Catalog) và `spec.output`. Phải nắm cách kiểm chứng dữ liệu ở cả giao diện lẫn backend action, điều kiện rẽ nhánh `if` cho từng bước và thiết kế xử lý lỗi giữa chừng nhằm tránh để lại tài nguyên dở dang."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi nhiều nhóm xây dựng custom Scaffolder action có khả năng truy cập Git và tài nguyên hạ tầng, bạn sẽ kiểm soát secret, phạm vi quyền của action, dữ liệu đầu vào và quá trình phê duyệt như thế nào để tránh template bị lợi dụng thực hiện thao tác ngoài ý muốn?"
+        knowledge: "Cần nhận thức rủi ro đặc quyền khi custom Scaffolder action sử dụng token Git hoặc quyền hạ tầng cao hơn quyền của người gọi template. Phải vận dụng nguyên tắc tách biệt secret ở cấu hình backend (không truyền hoặc in lộ qua `parameters` và task log), kiểm tra và làm sạch dữ liệu đầu vào, thu hẹp phạm vi quyền của token/action, kết hợp Permission Framework và cơ chế phê duyệt (như Pull Request) trước khi tác động hạ tầng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "TechDocs, phát triển plugin và tích hợp công cụ DevOps"
+    questions:
+      - index: 0
+        question: "Một nhóm muốn xuất bản tài liệu kỹ thuật ngay từ repository của dịch vụ, bạn sẽ triển khai TechDocs theo cách docs-as-code, lựa chọn nơi build và lưu trữ nội dung đã sinh, đồng thời quản lý cập nhật và quyền truy cập tài liệu như thế nào?"
+        knowledge: "Cần nắm mô hình docs-as-code của TechDocs sử dụng MkDocs (`mkdocs.yml`) và annotation `backstage.io/techdocs-ref` trong `catalog-info.yaml`. Quan trọng là phân biệt kiến trúc build `local` (backend tự dựng khi có truy cập) với `external` (CI của từng repo build bằng `techdocs-cli` và đẩy lên object storage như S3/GCS) để chọn phương án an toàn khi mở rộng, cùng cơ chế làm mới tài liệu và kiểm soát quyền truy cập theo Catalog."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi phát triển một plugin Backstage hiển thị trạng thái pipeline và lần triển khai gần nhất, bạn sẽ phân chia phần frontend và backend, tổ chức kết nối API của công cụ DevOps, xử lý lỗi mạng và kiểm soát quyền dữ liệu như thế nào?"
+        knowledge: "Cần hiểu mô hình phân tách frontend plugin (React UI giao tiếp qua `discoveryApi` và `fetchApi`) với backend plugin hoặc proxy/BFF trong Backstage để giữ secret và token công cụ DevOps ở phía máy chủ. Phải nắm nguyên tắc xử lý lỗi mạng (timeout, retry có kiểm soát, hiển thị trạng thái lỗi cục bộ không làm hỏng trang thực thể), chuẩn hóa dữ liệu trả về và áp đặt kiểm tra quyền truy cập dữ liệu ở backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Một trang chi tiết Component phải tổng hợp thông tin từ Catalog, Git, CI/CD và công cụ giám sát nhưng thường tải chậm hoặc hiển thị trạng thái không đồng nhất; bạn sẽ thiết kế cơ chế truy xuất, cache, xử lý giới hạn API và quan sát lỗi tích hợp như thế nào?"
+        knowledge: "Cần nhận diện nguyên nhân chậm và thiếu nhất quán khi trang Component phụ thuộc nhiều API ngoài: độ trễ tổng hợp, giới hạn tốc độ (rate limit) và độ trễ đồng bộ giữa các nguồn. Cần vận dụng kỹ thuật gom/điều phối truy vấn qua backend kèm lớp cache có TTL hợp lý, tải bất đồng bộ độc lập theo từng widget, chiến lược backoff khi gặp rate limit và thu thập log/metrics/trace để quan sát lỗi tích hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Triển khai production, vận hành và nâng cấp Backstage"
+    questions:
+      - index: 0
+        question: "Khi triển khai Backstage cho hàng trăm nhóm phát triển, bạn sẽ thiết kế cơ sở dữ liệu backend, vùng lưu trữ TechDocs, quản lý cấu hình và secret, khả năng mở rộng, sao lưu cùng giám sát ra sao để portal duy trì độ tin cậy trong production?"
+        knowledge: "Cần nắm các thành phần lưu trữ và vận hành cốt lõi của Backstage trên production: PostgreSQL dùng chung cho Catalog, Scaffolder và Search; object storage lưu TechDocs; cùng cấu hình `app-config.yaml` phân tách theo môi trường và nạp secret động thay vì lưu cứng. Để đạt độ tin cậy cho hàng trăm nhóm, cần hiểu cách chạy nhiều replica backend không trạng thái, tách tác vụ nền nặng, thiết lập sao lưu DB/storage và theo dõi qua healthcheck, metrics, log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một doanh nghiệp cần nâng cấp Backstage và các plugin do nội bộ phát triển mà không làm gián đoạn việc đăng nhập, tra cứu Catalog hoặc tạo dịch vụ; bạn sẽ đánh giá tương thích phiên bản, kiểm thử các luồng chính, lập kế hoạch phát hành và rollback như thế nào?"
+        knowledge: "Cần nắm cơ chế quản lý phiên bản của Backstage (`backstage.json`, chuỗi nâng cấp các gói `@backstage/*` và nguy cơ thay đổi API ảnh hưởng plugin nội bộ). Quá trình nâng cấp an toàn đòi hỏi rà soát changelog, kiểm tra biên dịch/kiểu của plugin tùy biến, thử nghiệm đầy đủ luồng đăng nhập, Catalog và Scaffolder trên staging có dữ liệu tương đồng, áp dụng migration cơ sở dữ liệu tương thích ngược và chuẩn bị kế hoạch rollback cả ứng dụng lẫn dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []

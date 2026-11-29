@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Proxy thuận, proxy ngược và chuyển tiếp L4/L7"
+    questions:
+      - index: 0
+        question: "Forward proxy thường được đặt ở đâu trong đường đi của request?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữa client và Internet để thay client gọi server đích."
+            explanation: "Đúng vì forward proxy đứng ở phía mạng client (mạng nội bộ công ty hoặc máy khách), nhận yêu cầu ra ngoài của client rồi đại diện client kết nối tới máy chủ đích trên Internet."
+          - id: B
+            answer: "Trước nhóm backend, thay server tiếp nhận request từ client."
+            explanation: "Sai vì proxy đứng trước nhóm máy chủ backend để tiếp nhận lưu lượng từ Internet thay mặt server là reverse proxy, không phải forward proxy."
+          - id: C
+            answer: "Ngay trong database, thay backend xử lý các truy vấn SQL."
+            explanation: "Sai vì forward proxy làm việc ở tầng truyền tải mạng/HTTP thay mặt client, không xử lý truy vấn SQL trong database."
+          - id: D
+            answer: "Trong bộ cân bằng tải, thay DNS phân giải tên miền public."
+            explanation: "Sai vì forward proxy không thay thế hệ thống DNS công khai trong việc phân giải tên miền."
+        correctAnswerId: A
+      - index: 1
+        question: "Reverse proxy thường đại diện cho phía nào trong kiến trúc web?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phía database, cung cấp transaction cho nhiều ứng dụng."
+            explanation: "Sai vì quản lý transaction dữ liệu là trách nhiệm của hệ quản trị cơ sở dữ liệu chứ không phải reverse proxy."
+          - id: B
+            answer: "Phía client, áp chính sách truy cập Internet theo người dùng."
+            explanation: "Sai vì đại diện phía client để lọc/kiểm soát truy cập Internet là vai trò của forward proxy."
+          - id: C
+            answer: "Phía DNS, phát hành bản ghi địa chỉ cho từng browser."
+            explanation: "Sai vì phát hành bản ghi tên miền là chức năng của authoritative DNS server."
+          - id: D
+            answer: "Phía server, nhận request rồi chuyển tới backend phù hợp."
+            explanation: "Đúng vì reverse proxy đứng trước các máy chủ ứng dụng nội bộ, tiếp nhận kết nối từ client bên ngoài, ẩn cấu trúc hạ tầng phía sau và chuyển tiếp request tới backend thích hợp."
+        correctAnswerId: D
+      - index: 2
+        question: "Một explicit HTTP proxy thường yêu cầu client cấu hình gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khóa TLS riêng của mọi website mà client định kết nối."
+            explanation: "Sai vì client không bao giờ sở hữu private key TLS của các website đích bên ngoài."
+          - id: B
+            answer: "Port của từng service backend đang đứng sau reverse proxy."
+            explanation: "Sai vì client của forward proxy chỉ cần kết nối tới địa chỉ và cổng của chính proxy đó, không cần biết cấu trúc port nội bộ của backend đích."
+          - id: C
+            answer: "Địa chỉ proxy mà client sẽ gửi request cần chuyển tiếp."
+            explanation: "Đúng vì explicit proxy đòi hỏi trình duyệt, hệ điều hành hoặc ứng dụng (qua biến môi trường `HTTP_PROXY`/`HTTPS_PROXY` hoặc tệp PAC) khai báo rõ host và port của proxy để gửi yêu cầu tới đó."
+          - id: D
+            answer: "Địa chỉ IP backend nội bộ thay cho DNS của tên miền public."
+            explanation: "Sai vì khi dùng explicit HTTP proxy, client gửi tên miền đích trực tiếp cho proxy để proxy tự phân giải và kết nối."
+        correctAnswerId: C
+      - index: 3
+        question: "Transparent proxy khác explicit proxy chủ yếu ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Traffic chỉ được chuyển nếu client chỉ định proxy trong browser."
+            explanation: "Sai vì việc bắt buộc cấu hình proxy trên trình duyệt hoặc client là đặc điểm của explicit proxy."
+          - id: B
+            answer: "Traffic được mã hóa TLS từ đầu tới cuối bởi proxy mặc định."
+            explanation: "Sai vì transparent proxy can thiệp trên đường truyền ở tầng mạng (IP/TCP), bản thân cơ chế định tuyến trong suốt không tự động biến lưu lượng thường thành TLS."
+          - id: C
+            answer: "Traffic chỉ đi tới backend khi request có header Proxy-Authorization."
+            explanation: "Sai vì header `Proxy-Authorization` dùng cho explicit proxy yêu cầu xác thực client, còn transparent proxy không dựa vào cấu hình proxy ở client."
+          - id: D
+            answer: "Traffic được chuyển qua proxy mà client không chủ động khai báo."
+            explanation: "Đúng vì transparent proxy hoạt động nhờ router/gateway mạng dùng iptables, NAT hoặc WCCP tự động chuyển hướng lưu lượng cổng 80/443 đi qua proxy mà thiết bị client không cần cấu hình gì."
+        correctAnswerId: D
+      - index: 4
+        question: "Với HTTPS qua HTTP forward proxy bằng CONNECT, hành vi cơ bản là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Proxy buộc client gửi toàn bộ TLS payload trong URI."
+            explanation: "Sai vì yêu cầu `CONNECT host:port` chỉ gửi tên máy chủ và cổng đích để mở đường hầm TCP chứ không nhét dữ liệu TLS vào URI."
+          - id: B
+            answer: "Proxy tự giải mã mọi HTTPS body khi client gọi CONNECT."
+            explanation: "Sai vì ở phương thức `CONNECT` tiêu chuẩn, proxy chỉ chuyển tiếp byte TCP thô qua tunnel mà không có khóa riêng để giải mã TLS (trừ trường hợp cấu hình TLS inspection có cài chứng chỉ CA tin cậy lên client)."
+          - id: C
+            answer: "Proxy đổi HTTPS thành HTTP rồi trả chứng chỉ của đích."
+            explanation: "Sai vì nếu hạ cấp sang HTTP thì phiên TLS với client không thể hoàn tất và không dùng chứng chỉ của đích để bắt tay được."
+          - id: D
+            answer: "Proxy tạo TCP tunnel để client trao đổi TLS với đích."
+            explanation: "Đúng vì khi nhận `CONNECT example.com:443`, proxy mở kết nối TCP tới đích, trả `200 Connection Established` rồi chuyển tiếp nguyên vẹn luồng byte để client tự bắt tay TLS end-to-end với server đích."
+        correctAnswerId: D
+      - index: 5
+        question: "Một proxy TCP layer 4 thông thường có thể định tuyến theo thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Địa chỉ IP và cổng kết nối, không cần đọc HTTP path."
+            explanation: "Đúng vì proxy L4 chỉ làm việc trên kết nối TCP (5-tuple gồm IP nguồn/đích, port nguồn/đích, giao thức) và chuyển tiếp luồng byte mà không giải mã hay phân tích thông điệp HTTP tầng 7."
+          - id: B
+            answer: "JWT claim của người dùng trong header Authorization."
+            explanation: "Sai vì đọc header `Authorization` và giải mã JWT đòi hỏi proxy tầng 7 (L7) có khả năng chấm dứt TLS và phân tích HTTP."
+          - id: C
+            answer: "Cookie ứng dụng dùng xác định trang tài nguyên đang gọi."
+            explanation: "Sai vì HTTP Cookie nằm bên trong payload tầng ứng dụng L7, proxy TCP L4 thuần túy không đọc được."
+          - id: D
+            answer: "HTTP path và query được phân tích từ request GET."
+            explanation: "Sai vì phân tích URL path và query string là tính năng của HTTP proxy ở tầng 7."
+        correctAnswerId: A
+      - index: 6
+        question: "Muốn chuyển /api/orders đến orders service và /api/users đến users service, cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Proxy TCP chỉ quan sát cổng đích mà không phân tích HTTP."
+            explanation: "Sai vì proxy TCP tầng 4 không nhìn thấy đường dẫn `/api/orders` hay `/api/users` bên trong request HTTP (đặc biệt khi chạy qua HTTPS)."
+          - id: B
+            answer: "DNS resolver phân tích URI để chuyển riêng từng HTTP path."
+            explanation: "Sai vì DNS chỉ phân giải tên miền (`api.example.com`) thành IP chứ không bao giờ nhận hay phân tích phần URI path phía sau."
+          - id: C
+            answer: "Proxy HTTP có khả năng khớp route theo đường dẫn request."
+            explanation: "Đúng vì cần reverse proxy tầng 7 (L7) đọc được dòng request HTTP (và kết thúc TLS nếu dùng HTTPS) để định tuyến theo tiền tố path tới từng upstream service tương ứng."
+          - id: D
+            answer: "Firewall chỉ kiểm tra TCP handshake ở đầu mỗi kết nối."
+            explanation: "Sai vì kiểm tra TCP handshake chỉ lọc ở tầng 3/4 theo IP và cổng chứ không tách được các path HTTP khác nhau trên cùng một cổng."
+        correctAnswerId: C
+      - index: 7
+        question: "Đặt reverse proxy ở rìa hệ thống có lợi ích kiến trúc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tập trung xử lý giao dịch phân tán thay cho ứng dụng."
+            explanation: "Sai vì điều phối giao dịch phân tán giữa các dữ liệu nghiệp vụ là bài toán ở tầng ứng dụng/dịch vụ, không phải chức năng của reverse proxy."
+          - id: B
+            answer: "Tập trung logic tính giá đơn hàng thay cho từng backend."
+            explanation: "Sai vì nhồi logic nghiệp vụ đặc thù vào reverse proxy làm mờ ranh giới trách nhiệm và khó bảo trì dịch vụ."
+          - id: C
+            answer: "Tập trung ghi dữ liệu nghiệp vụ vào database của mọi service."
+            explanation: "Sai vì reverse proxy chỉ trung chuyển lưu lượng mạng/HTTP chứ không truy cập trực tiếp database nghiệp vụ."
+          - id: D
+            answer: "Tập trung TLS, kiểm soát truy cập và routing vào backend."
+            explanation: "Đúng vì reverse proxy ở biên hợp nhất việc quản lý chứng chỉ TLS, xác thực/giới hạn tốc độ, nén/cache và điều hướng request vào các dịch vụ backend nội bộ nằm ở vùng mạng riêng."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Header chuyển tiếp, PROXY protocol và ranh giới tin cậy"
+    questions:
+      - index: 0
+        question: "Trong TLS handshake, SNI có vai trò nào tại reverse proxy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ tên máy chủ cần chọn certificate trước khi đọc HTTP."
+            explanation: "Đúng vì SNI (Server Name Indication) nằm trong thông điệp `ClientHello` của TLS handshake, giúp proxy biết client muốn kết nối tới domain nào để xuất trình đúng chứng chỉ TLS trước khi kênh mã hóa được thiết lập và đọc được HTTP header `Host`."
+          - id: B
+            answer: "Cho biết access token đã được browser xác thực thành công."
+            explanation: "Sai vì access token nằm ở lớp HTTP phía sau khi bắt tay TLS kết thúc, không phải thông tin trong phần mở rộng SNI."
+          - id: C
+            answer: "Cho biết khóa cache chính xác của body từng response."
+            explanation: "Sai vì SNI chỉ mang hostname phục vụ chọn chứng chỉ TLS, không chứa khóa cache hay đường dẫn tài nguyên."
+          - id: D
+            answer: "Cho biết giá trị path để proxy định tuyến theo route REST."
+            explanation: "Sai vì URL path nằm trong HTTP request sau khi phiên TLS đã mã hóa xong, SNI chỉ chứa tên miền."
+        correctAnswerId: A
+      - index: 1
+        question: "Header Host trong HTTP thường được reverse proxy sử dụng thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đối chiếu khóa bí mật của client để xác thực JWT."
+            explanation: "Sai vì chữ ký JWT được xác thực bằng khóa công khai/bí mật trong cấu hình xác thực, không liên quan đến header `Host`."
+          - id: B
+            answer: "Đối chiếu trạng thái ổ đĩa để chọn instance ít tải."
+            explanation: "Sai vì `Host` chỉ mang tên miền/cổng đích mà client gọi, không chứa số liệu tài nguyên hệ thống của backend."
+          - id: C
+            answer: "Đối chiếu cổng TCP nguồn để xác định quyền người dùng."
+            explanation: "Sai vì header `Host` là tên miền dịch vụ được gọi chứ không phải cổng nguồn hay thông tin phân quyền."
+          - id: D
+            answer: "Dùng Host để chọn virtual host hay upstream route."
+            explanation: "Đúng vì nhiều website hoặc API thường trỏ về cùng một IP của reverse proxy; proxy đọc header `Host` (hoặc `:authority` trong HTTP/2) để khớp virtual host và chuyển tới đúng cụm backend."
+        correctAnswerId: D
+      - index: 2
+        question: "Vì sao backend không nên tin mọi X-Forwarded-For từ Internet?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Header đó luôn được kernel TCP kiểm tra tính xác thực."
+            explanation: "Sai vì `X-Forwarded-For` là một HTTP header văn bản thuần ở tầng ứng dụng, kernel TCP không kiểm tra hay xác thực nội dung bên trong."
+          - id: B
+            answer: "Client có thể giả X-Forwarded-For nếu proxy không lọc header."
+            explanation: "Đúng vì bất kỳ client nào gửi request trực tiếp (hoặc qua proxy không xóa/ghi đè header cũ) đều có thể tự điền `X-Forwarded-For: 127.0.0.1` để qua mặt kiểm tra IP whitelist hoặc né rate limit."
+          - id: C
+            answer: "Header đó luôn được TLS ký độc lập với request gốc."
+            explanation: "Sai vì TLS bảo vệ toàn bộ luồng dữ liệu trên đường truyền khỏi bên thứ ba chứ không ký chứng thực nguồn gốc do client tự bịa trong HTTP header."
+          - id: D
+            answer: "Header đó chỉ chứa địa chỉ IP của proxy gần backend nhất."
+            explanation: "Sai vì `X-Forwarded-For` tích lũy danh sách các IP nối tiếp nhau theo chuỗi truyền qua các proxy."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi có nhiều proxy nối tiếp, cách xác định IP client nào đáng tin hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn IP cuối cùng và xem đó luôn là người dùng cuối."
+            explanation: "Sai vì phần tử cuối cùng do reverse proxy gần backend nhất thêm vào thường là IP của proxy đứng ngay trước nó chứ không phải IP người dùng cuối."
+          - id: B
+            answer: "Chỉ tin các hop proxy đã cấu hình và xử lý chuỗi IP đúng."
+            explanation: "Đúng vì bằng cách cấu hình rõ dải IP của các trusted proxies (CDN, Load Balancer) và đọc ngược từ phải sang trái để bóc bỏ các hop tin cậy, backend lấy được IP đầu tiên không thuộc trusted proxy (chính là IP kết nối vào biên hệ thống mà client không thể giả mạo)."
+          - id: C
+            answer: "Chọn IP riêng đầu tiên, bỏ qua các hop còn lại trong chuỗi."
+            explanation: "Sai vì địa chỉ IP riêng (như `10.x` hay `192.168.x`) có thể do chính client giả mạo ở đầu chuỗi `X-Forwarded-For`."
+          - id: D
+            answer: "Chọn IP đầu tiên trong header do bất kỳ client nào gửi."
+            explanation: "Sai vì phần tử đầu tiên bên trái rất dễ bị client chèn giá trị giả từ đầu trước khi request đi vào hệ thống proxy."
+        correctAnswerId: B
+      - index: 4
+        question: "Header X-Forwarded-Proto thường chuyển tiếp thông tin gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Scheme gốc như https để backend dựng URL và redirect."
+            explanation: "Đúng vì sau khi proxy thực hiện TLS termination và gọi backend bằng HTTP nội bộ, `X-Forwarded-Proto: https` cho backend biết client ban đầu kết nối qua HTTPS để tạo link tuyệt đối, cookie `Secure` và redirect chính xác."
+          - id: B
+            answer: "Phiên bản TLS mà browser đang dùng trong handshake."
+            explanation: "Sai vì `X-Forwarded-Proto` chỉ ghi giao thức ứng dụng (`http` hoặc `https`), không ghi phiên bản TLS như TLS 1.2 hay 1.3."
+          - id: C
+            answer: "Chuỗi các địa chỉ IP từng đi qua của request hiện tại."
+            explanation: "Sai vì chuỗi IP từng đi qua nằm trong `X-Forwarded-For` (hoặc tham số `for` của `Forwarded`)."
+          - id: D
+            answer: "Phương thức HTTP ban đầu như GET, POST hoặc DELETE."
+            explanation: "Sai vì phương thức HTTP được giữ nguyên trên request line gửi tới backend, không chuyển qua `X-Forwarded-Proto`."
+        correctAnswerId: A
+      - index: 5
+        question: "Header Forwarded chuẩn HTTP hỗ trợ nhóm tham số nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thông tin for, by, host và proto qua các proxy trung gian."
+            explanation: "Đúng vì RFC 7239 chuẩn hóa header `Forwarded` thay thế cho các header không chính thức `X-Forwarded-*` bằng các cặp khóa-giá trị có cấu trúc: `for` (IP client), `by` (giao diện proxy), `host` và `proto`."
+          - id: B
+            answer: "Thông tin Retry-After, RateLimit và các mã trạng thái HTTP."
+            explanation: "Sai vì đây là các response header về giới hạn tốc độ và trạng thái trả về, không thuộc đặc tả của `Forwarded`."
+          - id: C
+            answer: "Thông tin ETag, Vary, Age và Cache-Control của response."
+            explanation: "Sai vì các header này thuộc cơ chế kiểm soát caching HTTP, không phải tham số chuyển tiếp proxy."
+          - id: D
+            answer: "Thông tin Cookie, Set-Cookie, SameSite và HttpOnly của user."
+            explanation: "Sai vì đây là cơ chế quản lý trạng thái phiên cookie ở trình duyệt."
+        correctAnswerId: A
+      - index: 6
+        question: "PROXY protocol hữu ích khi proxy TCP cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển chứng chỉ client thành HTTP Authorization header."
+            explanation: "Sai vì PROXY protocol hoạt động ở tầng kết nối TCP trước khi đọc dữ liệu ứng dụng (hoặc TLS), không chèn HTTP header."
+          - id: B
+            answer: "Truyền địa chỉ nguồn gốc tới backend có hỗ trợ giao thức."
+            explanation: "Đúng vì khi proxy L4 (như HAProxy/NLB) chuyển tiếp kết nối TCP hoặc TLS passthrough mà không thể chèn HTTP `X-Forwarded-For`, PROXY protocol v1/v2 gắn thêm phần đầu nhỏ ngay đầu luồng TCP chứa IP/port gốc của client để backend đọc được."
+          - id: C
+            answer: "Mã hóa lại mọi frame TCP trước khi gửi đến máy chủ đích."
+            explanation: "Sai vì PROXY protocol chỉ gắn phần header metadata kết nối lúc mở socket chứ không thực hiện mã hóa lưu lượng."
+          - id: D
+            answer: "Thay TCP payload bằng JSON có thể xử lý tại reverse proxy."
+            explanation: "Sai vì PROXY protocol giữ nguyên toàn vẹn dữ liệu tầng ứng dụng phía sau phần header giao thức, không biến đổi payload sang JSON."
+        correctAnswerId: B
+      - index: 7
+        question: "Trong HTTP/1.1, proxy cần chú ý nhóm header hop-by-hop nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Host và Content-Type dùng mô tả request gửi upstream."
+            explanation: "Sai vì `Host` và `Content-Type` là các header end-to-end mô tả tài nguyên và định dạng dữ liệu cần chuyển qua proxy tới máy chủ đích."
+          - id: B
+            answer: "Connection cùng những trường được liệt kê trong đó."
+            explanation: "Đúng vì theo RFC 9110/7230, các header hop-by-hop (như `Connection`, `Keep-Alive`, `Proxy-Connection`, `TE`, `Trailer`, `Transfer-Encoding`, `Upgrade` và mọi tên header được liệt kê trong giá trị của `Connection`) chỉ có ý nghĩa cho một chặng kết nối đơn lẻ nên proxy phải gỡ bỏ trước khi chuyển tiếp (tránh lỗ hổng request smuggling hoặc lột bỏ nhầm header nếu lạm dụng `Connection`)."
+          - id: C
+            answer: "Accept và User-Agent dùng thể hiện đặc điểm của client."
+            explanation: "Sai vì `Accept` và `User-Agent` là header end-to-end phản ánh năng lực và định danh client tới backend."
+          - id: D
+            answer: "ETag và Last-Modified dùng kiểm tra cache có điều kiện."
+            explanation: "Sai vì `ETag` và `Last-Modified` là các header xác thực bộ đệm end-to-end của tài nguyên."
+        correctAnswerId: B
+      - index: 8
+        question: "Header Via trên request/response giúp thể hiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Những certificate được dùng qua các TLS handshake."
+            explanation: "Sai vì `Via` chỉ ghi tên/bí danh và phiên bản giao thức HTTP của các proxy trung gian, không chứa thông tin chứng chỉ TLS."
+          - id: B
+            answer: "Những tài nguyên đã được client đọc từ browser cache."
+            explanation: "Sai vì cache hit cục bộ trong trình duyệt không tạo thêm thông tin đi qua các proxy trung gian vào header `Via`."
+          - id: C
+            answer: "Những proxy trung gian đã chuyển tiếp thông điệp HTTP."
+            explanation: "Đúng vì mỗi proxy HTTP khi chuyển tiếp request hoặc response có thể nối thêm định danh của mình kèm phiên bản giao thức (ví dụ `1.1 edge-proxy`) vào header `Via`, giúp lần vết chuỗi proxy và phát hiện vòng lặp chuyển tiếp."
+          - id: D
+            answer: "Những tài khoản đã qua bước kiểm tra quyền tại proxy."
+            explanation: "Sai vì `Via` không mang thông tin danh tính tài khoản người dùng hay kết quả kiểm tra phân quyền."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "TLS termination, mTLS và cân bằng tải"
+    questions:
+      - index: 0
+        question: "TLS termination tại reverse proxy có nghĩa cơ bản nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Proxy chuyển mọi request HTTPS thành TCP không có kiểm soát."
+            explanation: "Sai vì chuyển nguyên gói TLS ở tầng TCP mà không giải mã là TLS passthrough, còn TLS termination chủ động giải mã để kiểm soát ở tầng HTTP."
+          - id: B
+            answer: "Proxy kết thúc TLS từ client rồi xử lý request phía trong."
+            explanation: "Đúng vì reverse proxy giữ chứng chỉ TLS, thực hiện bắt tay và giải mã phiên TLS của client tại biên, nhờ đó đọc được thông tin HTTP để định tuyến, lọc bảo mật, ghi log rồi chuyển tiếp tới backend."
+          - id: C
+            answer: "Proxy tự cấp chứng chỉ mới cho từng backend không cần cấu hình."
+            explanation: "Sai vì TLS termination giải mã phiên phía client với chứng chỉ đã cấu hình trên proxy chứ không tự phát hành chứng chỉ cho các backend."
+          - id: D
+            answer: "Proxy luôn giữ TLS end-to-end mà không nhìn thấy HTTP."
+            explanation: "Sai vì không nhìn thấy HTTP bên trong là hành vi của TLS passthrough, trái ngược với TLS termination."
+        correctAnswerId: B
+      - index: 1
+        question: "Nếu muốn mã hóa cả đoạn proxy đến backend sau TLS termination, cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ bật HTTPS từ client tới proxy là đủ mã hóa toàn tuyến."
+            explanation: "Sai vì sau khi giải mã ở proxy, kết nối nội bộ sang backend vẫn chạy văn bản rõ nếu không bật TLS trên chặng upstream."
+          - id: B
+            answer: "Thêm X-Forwarded-Proto: https để mã hóa lưu lượng nội bộ."
+            explanation: "Sai vì `X-Forwarded-Proto` chỉ là một HTTP header thông báo thông tin cho backend, hoàn toàn không mã hóa gói tin trên mạng nội bộ."
+          - id: C
+            answer: "Bật nén gzip cho body để tránh lộ dữ liệu trên đường truyền."
+            explanation: "Sai vì nén dữ liệu không phải là mã hóa bảo mật và bất kỳ ai bắt gói tin đều giải nén lại được dễ dàng."
+          - id: D
+            answer: "Thiết lập TLS riêng từ proxy tới upstream và xác minh đích."
+            explanation: "Đúng vì mô hình TLS re-encryption (bridging) đòi hỏi proxy mở một phiên TLS mới tới upstream và xác minh chứng chỉ/SAN của backend (qua CA nội bộ tin cậy) để bảo vệ lưu lượng trong mạng nội bộ."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi proxy dùng mTLS để gọi backend, certificate phía proxy làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đảm bảo các HTTP header đã được ứng dụng ký bằng JWT."
+            explanation: "Sai vì chứng chỉ mTLS là xác thực ở tầng kết nối TLS, không dùng để ký xác nhận các HTTP header thành JWT."
+          - id: B
+            answer: "Chứng minh danh tính proxy với upstream qua certificate."
+            explanation: "Đúng vì trong mTLS hướng upstream, backend đóng vai trò máy chủ TLS yêu cầu proxy xuất trình client certificate hợp lệ do CA tin cậy cấp, qua đó chắc chắn kết nối đến đúng từ proxy được ủy quyền chứ không phải dịch vụ lạ trong mạng."
+          - id: C
+            answer: "Thay thế chứng chỉ server để backend không phải chứng minh gì."
+            explanation: "Sai vì trong mTLS cả hai chiều đều xuất trình và xác minh chứng chỉ lẫn nhau (backend vẫn giữ server certificate để proxy kiểm tra)."
+          - id: D
+            answer: "Buộc tất cả request có quyền ghi mọi tài nguyên nghiệp vụ."
+            explanation: "Sai vì mTLS chỉ xác thực danh tính của proxy ở tầng truyền tải, không mặc nhiên cấp toàn quyền ghi dữ liệu nghiệp vụ cho mọi request người dùng."
+        correctAnswerId: B
+      - index: 3
+        question: "Vì sao proxy cần xác minh chứng chỉ TLS của upstream?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để bỏ qua bước kiểm tra token đăng nhập tại ứng dụng."
+            explanation: "Sai vì xác minh chứng chỉ máy chủ upstream giúp bảo vệ kênh kết nối nội bộ, không thay thế bước xác thực người dùng ở ứng dụng."
+          - id: B
+            answer: "Tránh kết nối nhầm máy chủ hoặc bị giả mạo giữa đường."
+            explanation: "Đúng vì nếu tắt xác minh chứng chỉ upstream (`ssl_verify off` / `insecure_skip_verify`), kẻ tấn công trong mạng hoặc cấu hình định tuyến nhầm có thể giả mạo backend bằng chứng chỉ tự ký để chặn đọc hoặc sửa đổi dữ liệu."
+          - id: C
+            answer: "Để tự bảo đảm HTTP response không có lỗi nghiệp vụ."
+            explanation: "Sai vì TLS chỉ bảo đảm danh tính máy chủ đích và tính toàn vẹn đường truyền, không kiểm tra tính đúng đắn nghiệp vụ của HTTP response."
+          - id: D
+            answer: "Để chọn backend có CPU thấp nhất trước khi gửi request."
+            explanation: "Sai vì chọn backend theo tải là vai trò của thuật toán cân bằng tải, không liên quan đến xác minh chứng chỉ TLS."
+        correctAnswerId: B
+      - index: 4
+        question: "Round-robin khi cân bằng tải qua reverse proxy thường hoạt động thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn chọn upstream có ít kết nối còn đang hoạt động nhất."
+            explanation: "Sai vì chọn backend giữ ít kết nối đang mở nhất là thuật toán least-connections."
+          - id: B
+            answer: "Luôn chọn upstream có độ trễ quan sát được nhỏ nhất."
+            explanation: "Sai vì chọn backend có thời gian phản hồi nhanh nhất là thuật toán least-response-time."
+          - id: C
+            answer: "Chọn upstream theo hash của cookie để giữ sticky session."
+            explanation: "Sai vì định tuyến cố định theo hash của cookie là sticky/hash balancing chứ không phải round-robin."
+          - id: D
+            answer: "Phân phối request lần lượt tới các backend khả dụng."
+            explanation: "Đúng vì round-robin đi lần lượt theo danh sách các backend khỏe mạnh trong upstream pool (hoặc theo tỷ lệ trọng số cấu hình nếu dùng weighted round-robin)."
+        correctAnswerId: D
+      - index: 5
+        question: "Least-connections balancing ưu tiên upstream có đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Địa chỉ IP đứng đầu trong danh sách được DNS trả về."
+            explanation: "Sai vì luôn lấy IP đầu tiên sẽ dồn toàn bộ tải vào một backend duy nhất, đi ngược mục đích cân bằng tải."
+          - id: B
+            answer: "Số yêu cầu từ hôm qua ít hơn theo lịch sử access log."
+            explanation: "Sai vì cân bằng tải cần phản ánh tải đồng thời ngay lúc định tuyến chứ không dựa vào thống kê lịch sử ngày hôm trước."
+          - id: C
+            answer: "Thời gian khởi động gần nhất trong các instance backend."
+            explanation: "Sai vì thời gian khởi động tiến trình không quyết định thứ tự chọn của thuật toán least-connections."
+          - id: D
+            answer: "Chọn upstream có ít kết nối hoạt động theo bộ đếm hiện tại."
+            explanation: "Đúng vì proxy theo dõi số kết nối/request đang in-flight tới từng backend và điều hướng request mới về instance có số lượng thấp nhất, giúp tránh dồn request mới vào node đang bị kẹt các tác vụ chậm."
+        correctAnswerId: D
+      - index: 6
+        question: "Một health check chủ động tại proxy thường thực hiện gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi probe định kỳ tới backend để kiểm tra khả năng phục vụ."
+            explanation: "Đúng vì active health check chủ động gửi các request kiểm tra (HTTP `/healthz` hoặc TCP handshake) theo chu kỳ cố định để sớm phát hiện node chết hoặc chưa sẵn sàng ngay cả khi chưa có traffic người dùng đi qua."
+          - id: B
+            answer: "Chỉ kiểm tra DNS một lần khi process proxy khởi động."
+            explanation: "Sai vì giải tên miền một lần lúc khởi động không phát hiện được backend bị treo hoặc chết sau đó trong quá trình vận hành."
+          - id: C
+            answer: "Chỉ đánh giá tuổi của TLS certificate trước mỗi deploy."
+            explanation: "Sai vì kiểm tra hạn chứng chỉ là giám sát bảo mật định kỳ, không kiểm tra được tiến trình ứng dụng backend còn sống hay không."
+          - id: D
+            answer: "Chỉ dựa vào lỗi từ request người dùng mà không gửi probe."
+            explanation: "Sai vì chỉ quan sát lỗi từ request thực tế là cơ chế passive health check, không phải active health check."
+        correctAnswerId: A
+      - index: 7
+        question: "Passive health check khác active health check chủ yếu ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi probe đều đặn đến endpoint readiness của upstream."
+            explanation: "Sai vì gửi probe định kỳ tới endpoint readiness là định nghĩa của active health check."
+          - id: B
+            answer: "Dựa vào lỗi của request thực tế thay vì chỉ gửi probe định kỳ."
+            explanation: "Đúng vì passive health check (outlier detection) theo dõi trực tiếp kết quả của lưu lượng thực (như liên tiếp gặp connection refused, timeout hoặc HTTP 5xx) để tạm cô lập upstream lỗi mà không tốn thêm lưu lượng probe."
+          - id: C
+            answer: "Đánh giá tiến trình backend bằng cách đọc trực tiếp bộ nhớ."
+            explanation: "Sai vì proxy giao tiếp với upstream qua mạng chứ không đọc trực tiếp vùng nhớ tiến trình của máy chủ backend."
+          - id: D
+            answer: "Phát hiện lỗi chỉ từ thay đổi DNS trước khi có request."
+            explanation: "Sai vì passive health check phản ứng dựa trên kết quả xử lý request thực tế tới các upstream đã biết."
+        correctAnswerId: B
+      - index: 8
+        question: "Khi toàn bộ upstream của một route không khỏe, phản hồi nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "409 Conflict để biểu thị xung đột phiên bản của tài nguyên."
+            explanation: "Sai vì `409 Conflict` báo lỗi xung đột trạng thái dữ liệu ở tầng nghiệp vụ backend."
+          - id: B
+            answer: "401 Unauthorized để buộc client gửi lại access token."
+            explanation: "Sai vì `401` dùng khi client thiếu hoặc sai thông tin xác thực chứ không phải khi toàn bộ backend bị sập."
+          - id: C
+            answer: "503 Service Unavailable để báo không có backend phục vụ."
+            explanation: "Đúng vì khi upstream pool không còn instance nào khả dụng (no healthy upstream), proxy trả `503 Service Unavailable` (có thể kèm `Retry-After`) để báo tình trạng gián đoạn tạm thời phía dịch vụ."
+          - id: D
+            answer: "404 Not Found để nói rằng URI chưa tồn tại trên hệ thống."
+            explanation: "Sai vì route vẫn tồn tại trong cấu hình proxy, việc trả `404` sẽ gây hiểu nhầm cho client và công cụ giám sát."
+        correctAnswerId: C
+      - index: 9
+        question: "Sticky session trong load balancing có nhược điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giúp mọi backend tự trở thành stateless mà không cần store."
+            explanation: "Sai vì sticky session thường được dùng để né bài toán chia sẻ trạng thái ở các ứng dụng stateful cũ, không biến backend thành stateless."
+          - id: B
+            answer: "Loại bỏ nhu cầu health check cho các instance trong pool."
+            explanation: "Sai vì vẫn cần health check để chuyển client sang node khác ngay khi node đang giữ phiên gặp sự cố."
+          - id: C
+            answer: "Có thể gây mất cân bằng tải giữa các backend cùng pool."
+            explanation: "Đúng vì các client nặng hoặc tập người dùng sau cùng NAT/cookie bị ghim lâu dài vào một số ít backend (hotspotting), đồng thời gây gián đoạn phiên cục bộ khi node đó restart hoặc scale."
+          - id: D
+            answer: "Luôn giữ trạng thái phiên còn nguyên khi instance đó hỏng."
+            explanation: "Sai vì nếu dữ liệu session chỉ nằm trong bộ nhớ cục bộ của instance bị hỏng thì trạng thái phiên đó sẽ mất khi chuyển sang node dự phòng."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "Caching tại reverse proxy và kiểm soát hợp lệ"
+    questions:
+      - index: 0
+        question: "Khi cache response tại reverse proxy, cache key cần xét gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ IP client vì response không thay đổi giữa các endpoint."
+            explanation: "Sai vì các endpoint khác nhau trả dữ liệu khác nhau, còn việc đưa IP client vào cache key lại làm phân mảnh cache không cần thiết cho nội dung công khai."
+          - id: B
+            answer: "Host, path, query cùng các biến thể theo header cần thiết."
+            explanation: "Đúng vì cache key phải phân biệt được đúng tài nguyên (`Host`, path, query string chuẩn hóa) và các biến thể hợp lệ theo `Vary` (như `Accept-Encoding`, ngôn ngữ hoặc phiên bản) để không trả nhầm nội dung."
+          - id: C
+            answer: "Chỉ địa chỉ IP upstream vì mọi URI ở đó chung dữ liệu."
+            explanation: "Sai vì một máy chủ upstream phục vụ hàng trăm URI và tham số khác nhau với nội dung hoàn toàn khác nhau."
+          - id: D
+            answer: "Chỉ dung lượng response vì body cùng kích thước là tương đương."
+            explanation: "Sai vì proxy phải tra cứu cache trước khi gọi upstream nên chưa có dung lượng response, và hai trang khác nhau hoàn toàn có thể trùng số byte."
+        correctAnswerId: B
+      - index: 1
+        question: "Tác dụng của Vary: Accept-Encoding đối với shared proxy cache là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt TTL bắt buộc cho response dựa trên độ dài header."
+            explanation: "Sai vì thời gian sống của bản cache do `Cache-Control: max-age` hoặc `Expires` quy định, không phải header `Vary`."
+          - id: B
+            answer: "Gộp mọi response gzip và identity thành cùng một cache entry."
+            explanation: "Sai vì gộp chung sẽ làm proxy gửi nhầm dữ liệu nén `gzip` cho client chỉ đọc được văn bản thuần (hoặc ngược lại)."
+          - id: C
+            answer: "Phân biệt response theo giá trị Accept-Encoding của request."
+            explanation: "Đúng vì `Vary: Accept-Encoding` báo cho shared proxy lưu tách biệt các bản cache theo phương thức nén mà client hỗ trợ (ví dụ bản `br`, bản `gzip` và bản không nén) để trả đúng định dạng cho từng client."
+          - id: D
+            answer: "Xóa mọi cache entry khi client chuyển sang dùng HTTP/2."
+            explanation: "Sai vì `Vary: Accept-Encoding` không xóa cache khi phiên bản giao thức HTTP thay đổi."
+        correctAnswerId: C
+      - index: 2
+        question: "Vì sao không nên shared-cache response cá nhân hóa tùy tiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Response cá nhân hóa luôn không có header Content-Type."
+            explanation: "Sai vì mọi phản hồi API/HTML cá nhân hóa hợp lệ đều có `Content-Type` như `application/json` hay `text/html`."
+          - id: B
+            answer: "Response cá nhân hóa không thể có ETag hay Last-Modified."
+            explanation: "Sai vì dữ liệu cá nhân hóa hoàn toàn có thể gắn `ETag` để trình duyệt người dùng tự cache (`Cache-Control: private`) và kiểm tra lại."
+          - id: C
+            answer: "Dữ liệu riêng có thể bị trả nhầm cho người dùng khác."
+            explanation: "Đúng vì shared cache trên reverse proxy/CDN phục vụ chung nhiều người dùng; nếu lưu phản hồi chứa thông tin riêng mà cache key không tách theo người dùng (hoặc quên đặt `Cache-Control: private` / `no-store`), người dùng B có thể nhận nhầm dữ liệu nhạy cảm của người dùng A (web cache deception/poisoning)."
+          - id: D
+            answer: "Dữ liệu riêng luôn bị TLS biến thành response không lưu được."
+            explanation: "Sai vì sau khi proxy thực hiện TLS termination, proxy nhìn thấy toàn bộ response HTTP rõ và vẫn có thể lưu nhầm vào bộ nhớ đệm nếu cấu hình header sai."
+        correctAnswerId: C
+      - index: 3
+        question: "Cache-Control: no-cache và no-store khác nhau theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "no-cache cần revalidate, còn no-store không cho lưu response."
+            explanation: "Đúng vì `no-cache` vẫn cho phép lưu bản sao trong cache nhưng bắt buộc phải xác thực lại (revalidate qua `ETag`/`Last-Modified`) với máy chủ gốc trước mỗi lần sử dụng, còn `no-store` cấm hoàn toàn việc lưu trữ response ở cả đĩa lẫn bộ nhớ đệm (dùng cho dữ liệu nhạy cảm)."
+          - id: B
+            answer: "no-cache cấm lưu; no-store cho dùng lại đến hết max-age."
+            explanation: "Sai vì mô tả này đảo ngược hoàn toàn ý nghĩa giữa `no-cache` và `no-store`."
+          - id: C
+            answer: "no-cache chỉ cho browser; no-store chỉ cho shared proxy."
+            explanation: "Sai vì cả hai chỉ thị đều áp dụng cho cả browser cache và shared proxy cache (chỉ thị phân biệt phạm vi là `private` và `public`)."
+          - id: D
+            answer: "no-cache bắt dùng HTTPS; no-store yêu cầu HTTP/1.1."
+            explanation: "Sai vì các chỉ thị `Cache-Control` điều khiển hành vi lưu đệm HTTP, không quy định giao thức HTTPS hay phiên bản HTTP."
+        correctAnswerId: A
+      - index: 4
+        question: "Với cache TTL đồng loạt hết hạn, proxy có thể gặp vấn đề gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đường TLS giữa proxy và backend tự ngắt ở thời điểm TTL."
+            explanation: "Sai vì TTL của mục cache chỉ điều khiển độ tươi của dữ liệu lưu đệm, không đóng kết nối TLS keep-alive tới backend."
+          - id: B
+            answer: "Nhiều request cùng miss và dồn tải tái tạo về backend."
+            explanation: "Đúng vì hiện tượng cache stampede (thundering herd) xảy ra khi hàng loạt request đồng thời thấy entry hết hạn và cùng xuyên qua proxy đánh thẳng xuống backend, nên thường cần kỹ thuật request coalescing (proxy cache lock), jitter TTL hoặc `stale-while-revalidate`."
+          - id: C
+            answer: "Toàn bộ HTTP request được proxy tự chuyển thành TCP tunnel."
+            explanation: "Sai vì hết hạn cache chỉ kích hoạt gọi lại upstream qua HTTP bình thường chứ không chuyển sang TCP tunnel."
+          - id: D
+            answer: "Header Host bị xóa trên mọi request khi entry hết hạn."
+            explanation: "Sai vì proxy vẫn giữ hoặc truyền đúng header `Host` cấu hình khi gọi lại backend."
+        correctAnswerId: B
+  - groupID: 5
+    groupName: "Xử lý lỗi, streaming, chẩn đoán độ trễ và bảo mật proxy"
+    questions:
+      - index: 0
+        question: "Nếu proxy trả 502 Bad Gateway, giả thuyết nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Upstream gửi phản hồi lỗi định dạng hoặc reset."
+            explanation: "Đúng vì `502 Bad Gateway` phát sinh khi proxy đóng vai trung gian không nhận được phản hồi hợp lệ từ upstream (ví dụ upstream sập giữa chừng đóng socket, kết nối bị từ chối hoặc trả thông điệp HTTP hỏng cú pháp)."
+          - id: B
+            answer: "Proxy đã xác thực user nhưng từ chối quyền tài nguyên."
+            explanation: "Sai vì từ chối quyền truy cập của user hợp lệ trả về `403 Forbidden`."
+          - id: C
+            answer: "Proxy thấy cache hợp lệ nên không phải gọi upstream."
+            explanation: "Sai vì khi cache hit hợp lệ, proxy trả `200 OK` (hoặc `304 Not Modified`) ngay từ cache chứ không trả `502`."
+          - id: D
+            answer: "Proxy chặn client vì vượt hạn mức request theo phút."
+            explanation: "Sai vì vượt ngưỡng tần suất request trả về `429 Too Many Requests`."
+        correctAnswerId: A
+      - index: 1
+        question: "Mã 504 Gateway Timeout thường gợi ý tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Proxy không tìm thấy route tương ứng với host và path."
+            explanation: "Sai vì không tìm thấy route khớp thường trả về `404 Not Found`."
+          - id: B
+            answer: "Client gửi request sai cú pháp header hoặc nội dung."
+            explanation: "Sai vì lỗi cú pháp từ phía client trả về `400 Bad Request`."
+          - id: C
+            answer: "Proxy không nhận phản hồi upstream trong thời hạn chờ cấu hình."
+            explanation: "Đúng vì `504 Gateway Timeout` báo hiệu proxy đã kết nối hoặc gửi request tới upstream nhưng backend xử lý quá chậm vượt quá ngưỡng read/response timeout của proxy."
+          - id: D
+            answer: "Client chưa cung cấp chứng chỉ mTLS theo chính sách."
+            explanation: "Sai vì thiếu hoặc sai chứng chỉ client khi bắt tay TLS sẽ thất bại ở tầng TLS hoặc trả `401`/`403`/`496`, không phải `504`."
+        correctAnswerId: C
+      - index: 2
+        question: "Phân biệt connect timeout với read timeout của proxy như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Connect chờ ghi log; read chờ load cấu hình DNS."
+            explanation: "Sai vì hai thông số timeout này kiểm soát các pha giao tiếp mạng tới upstream chứ không phải thao tác ghi log hay nạp cấu hình."
+          - id: B
+            answer: "Connect chờ xử lý SQL; read chờ client nhận cache hit."
+            explanation: "Sai vì proxy không chạy truy vấn SQL trực tiếp và cache hit không phải pha read timeout từ upstream."
+          - id: C
+            answer: "Connect chờ thiết lập TCP; read chờ upstream gửi dữ liệu."
+            explanation: "Đúng vì `connect timeout` giới hạn thời gian hoàn tất bắt tay TCP với upstream (thường ngắn, vài giây để nhanh chóng chuyển sang node khác nếu node chết), còn `read timeout` giới hạn thời gian chờ giữa các lần đọc byte phản hồi sau khi đã gửi request."
+          - id: D
+            answer: "Connect chờ xác thực JWT; read chờ tra cứu route."
+            explanation: "Sai vì xác thực JWT và tra route là xử lý cục bộ/chính sách trên proxy, không phải `connect`/`read timeout` tới upstream."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi proxy cân nhắc retry POST sau lỗi mạng, điều gì quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Request có thể đã ghi thành công; retry cần idempotency."
+            explanation: "Đúng vì khi lỗi xảy ra lúc chờ phản hồi (sau khi gói tin đã gửi đi), backend có thể đã xử lý xong giao dịch; retry tự động `POST` không có `Idempotency-Key` hoặc cơ chế chống trùng dễ tạo giao dịch kép."
+          - id: B
+            answer: "Lỗi mạng luôn đồng nghĩa backend chưa từng nhận request."
+            explanation: "Sai vì kết nối có thể bị đứt ở chiều trả response về sau khi backend đã thực thi xong yêu cầu."
+          - id: C
+            answer: "Proxy tự rollback transaction nghiệp vụ sau mọi lần retry."
+            explanation: "Sai vì proxy HTTP nằm ngoài ranh giới database của backend nên không thể rollback transaction đã commit."
+          - id: D
+            answer: "POST luôn idempotent nên có thể retry không giới hạn."
+            explanation: "Sai vì theo chuẩn HTTP, `POST` vốn là phương thức không idempotent (khác với `GET`, `HEAD`, `PUT`, `DELETE`)."
+        correctAnswerId: A
+      - index: 4
+        question: "Với WebSocket qua HTTP/1.1 reverse proxy, cần lưu ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xử lý đúng Upgrade handshake và giữ kết nối hai chiều."
+            explanation: "Đúng vì WebSocket bắt đầu bằng HTTP/1.1 với các header hop-by-hop `Upgrade: websocket` và `Connection: Upgrade`; proxy phải chuyển tiếp đúng hai header này để nhận `101 Switching Protocols` rồi chuyển sang đường truyền song công dài hạn với idle timeout phù hợp."
+          - id: B
+            answer: "Chuyển toàn bộ WebSocket frame thành HTTP GET riêng biệt."
+            explanation: "Sai vì sau khi nâng cấp giao thức, kết nối mang các frame nhị phân/văn bản WebSocket hai chiều chứ không chuyển đổi ngược thành các request HTTP GET."
+          - id: C
+            answer: "Buộc proxy cache mỗi frame như một response HTTP độc lập."
+            explanation: "Sai vì WebSocket là luồng thông điệp thời gian thực hai chiều trên cùng kết nối đã nâng cấp, không áp dụng HTTP response caching cho từng frame."
+          - id: D
+            answer: "Đóng upstream sau 101 Switching Protocols thành công."
+            explanation: "Sai vì `101 Switching Protocols` mới là điểm bắt đầu thiết lập đường hầm WebSocket; nếu đóng kết nối upstream lúc này thì phiên WebSocket sẽ đứt ngay lập tức."
+        correctAnswerId: A
+      - index: 5
+        question: "Với Server-Sent Events qua reverse proxy, cấu hình nào đáng xem xét?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Buộc đổi SSE sang WebSocket trước khi phục vụ client."
+            explanation: "Sai vì SSE (`text/event-stream`) hoạt động chuẩn trên HTTP thông thường bằng EventSource của trình duyệt, không cần và không tự đổi sang WebSocket."
+          - id: B
+            answer: "Luôn gom hết event rồi trả một body khi request kết thúc."
+            explanation: "Sai vì SSE là kết nối streaming dài hạn đẩy từng sự kiện tức thời; nếu gom hết mới trả thì client không nhận được cập nhật thời gian thực."
+          - id: C
+            answer: "Tránh buffering làm chậm các event truyền trực tiếp."
+            explanation: "Đúng vì mặc định nhiều reverse proxy bật `proxy_buffering` để gom dữ liệu trước khi đẩy ra client chậm; với SSE cần tắt response buffering (và đặt timeout phù hợp) để từng sự kiện được đẩy thẳng về client ngay khi backend phát ra."
+          - id: D
+            answer: "Bật cache chung mọi stream theo IP của upstream."
+            explanation: "Sai vì luồng SSE chứa dữ liệu sự kiện liên tục (thường theo người dùng/phiên), bật cache chung sẽ làm treo hoặc trả sai luồng sự kiện."
+        correctAnswerId: C
+      - index: 6
+        question: "Nếu thời gian phản hồi qua proxy cao nhưng backend xử lý nhanh, nên kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ thời gian biên dịch mã nguồn của ứng dụng backend."
+            explanation: "Sai vì ứng dụng backend đã chạy sẵn và số liệu đo được cho thấy backend xử lý nhanh."
+          - id: B
+            answer: "Chỉ bộ nhớ browser mà không kiểm tra các chặng mạng."
+            explanation: "Sai vì bỏ qua phân tích từng chặng mạng và proxy sẽ không phát hiện được điểm nghẽn thực sự ở giữa."
+          - id: C
+            answer: "Chỉ số lượng bảng trong database của dịch vụ backend."
+            explanation: "Sai vì nếu database chậm thì thời gian xử lý đo tại backend cũng đã phải cao theo."
+          - id: D
+            answer: "Kiểm tra độ trễ DNS, TCP, TLS, queue và buffering tại proxy."
+            explanation: "Đúng vì độ trễ cộng thêm ở lớp ngoài thường đến từ phân giải DNS upstream, thiếu connection pooling (phải TCP/TLS handshake lại liên tục), hàng đợi worker của proxy đầy hoặc proxy buffering payload lớn."
+        correctAnswerId: D
+      - index: 7
+        question: "Biện pháp nào giảm nguy cơ forward proxy bị lạm dụng như open proxy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho mọi địa chỉ Internet dùng proxy để dễ chia sẻ băng thông."
+            explanation: "Sai vì mở proxy công khai cho bất kỳ IP nào sử dụng chính là định nghĩa của open proxy, dễ bị lợi dụng ẩn danh tấn công hoặc gửi spam."
+          - id: B
+            answer: "Cho phép CONNECT đến mọi cổng mà không xác minh chính sách."
+            explanation: "Sai vì cho phép `CONNECT` tới mọi cổng (như SMTP 25, SSH 22 hoặc dịch vụ nội bộ 127.0.0.1/metadata cloud 169.254.169.254) tạo ra lỗ hổng SSRF và lạm dụng hạ tầng."
+          - id: C
+            answer: "Tắt access log để không lưu dấu truy cập của các client."
+            explanation: "Sai vì tắt access log khiến đội vận hành mất khả năng phát hiện và điều tra khi proxy bị lạm dụng."
+          - id: D
+            answer: "Xác thực, áp ACL đích và hạn chế client được phép sử dụng."
+            explanation: "Đúng vì forward proxy chỉ nên chấp nhận kết nối từ dải mạng/danh tính đã xác thực (`Proxy-Authorization` hoặc mTLS/ACL nguồn) kết hợp danh sách cho phép domain/port đích và chặn truy cập ngược vào dải IP nội bộ/metadata."
+        correctAnswerId: D

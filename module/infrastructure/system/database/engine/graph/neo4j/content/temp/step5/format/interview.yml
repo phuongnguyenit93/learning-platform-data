@@ -1,0 +1,433 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Mô hình hóa dữ liệu Property Graph và thiết kế đồ thị Neo4j"
+    questions:
+      - index: 0
+        question: "Trong những bài toán nào mô hình dữ liệu đồ thị của Neo4j phù hợp hơn mô hình quan hệ truyền thống, và bạn sẽ xác định sự phù hợp đó như thế nào?"
+        knowledge: "Cần hiểu sự khác biệt về cơ chế truy vấn liên kết giữa index-free adjacency (duyệt trực tiếp con trỏ quan hệ O(1) theo từng bước nối) của Neo4j và phép JOIN qua chỉ mục của RDBMS khi số bước nối tăng (multi-hop traversal, đường đi độ sâu biến thiên, phát hiện gian lận, gợi ý, cây phụ thuộc). Đồng thời cần tiêu chí đánh giá dựa trên mẫu truy vấn trọng tâm (traversal-heavy hay tabular aggregation), tần suất biến đổi cấu trúc liên kết và độ phức tạp quan hệ nhiều-nhiều."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Property graph trong Neo4j được cấu thành từ node, relationship, label, relationship type và property như thế nào?"
+        knowledge: "Cần nắm vai trò và ràng buộc cấu trúc của từng thành phần trong Labeled Property Graph: `node` biểu diễn thực thể và có thể mang không hoặc nhiều `label` để phân nhóm; `relationship` luôn có hướng, nối hai node (hoặc tự nối chính nó) và mang đúng một `relationship type` để định nghĩa ngữ nghĩa liên kết; còn `property` là cặp khóa-giá trị gắn trực tiếp trên cả node lẫn relationship."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi chuyển nghiệp vụ có nhiều thực thể liên kết sang Neo4j, bạn phân biệt node với relationship dựa trên tiêu chí nào?"
+        knowledge: "Cần nắm nguyên tắc chuyển đổi từ mô hình quan hệ/nghiệp vụ sang đồ thị: thực thể độc lập có danh tính riêng, vòng đời riêng hoặc tham gia liên kết với nhiều loại đối tượng khác (thường tương ứng danh từ chính hoặc bảng trung gian có bậc liên kết lớn hơn 2) nên là `node`; trong khi mối liên hệ động từ nhị phân kết nối trực tiếp hai thực thể và chủ yếu phục vụ định hướng duyệt nên là `relationship`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Hướng của relationship ảnh hưởng như thế nào đến ý nghĩa dữ liệu và cách viết truy vấn Cypher?"
+        knowledge: "Cần phân biệt hai khía cạnh của hướng trong Neo4j: ở mức lưu trữ, mọi relationship bắt buộc có hướng đi từ node nguồn tới node đích để thể hiện ngữ nghĩa bất đối xứng (như `FOLLOWS`, `PARENT_OF`); ở mức truy vấn Cypher, có thể chỉ định hướng rõ ràng `(a)-[:TYPE]->(b)` hoặc bỏ qua hướng `(a)-[:TYPE]-(b)` để duyệt cả hai chiều với chi phí tương đương, vì vậy chọn hướng chuẩn giúp đọc mô hình rõ ràng mà không khóa chặt chiều duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn chọn biểu diễn một thông tin dưới dạng property của relationship hay một node riêng dựa trên tiêu chí nào?"
+        knowledge: "Cần vận dụng tiêu chí tách thực thể trung gian (reification): chỉ giữ thông tin là `property` trên `relationship` khi nó mô tả thuộc tính đơn giản của chính liên kết nhị phân đó (như `weight`, `since`, `role`) và không cần nối tiếp sang thực thể thứ ba; ngược lại, nếu thông tin đó cần liên kết với nhiều node khác, có vòng đời độc lập, hoặc cần truy vấn và đánh chỉ mục trực tiếp với tần suất cao thì nên tách thành `node` trung gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sử dụng nhiều label trên cùng một node trong những trường hợp nào, và việc đó ảnh hưởng thế nào đến truy vấn?"
+        knowledge: "Cần hiểu cơ chế multi-label như phân loại đa chiều hoặc vai trò chồng lấp (ví dụ một node vừa mang `:Person` vừa mang `:Customer` hoặc `:Verified`): giúp thu hẹp tập ứng viên khi lọc `MATCH (n:Customer)` và tận dụng index gắn theo từng label riêng. Tuy nhiên cần cân nhắc việc chia quá nhiều label nhỏ hoặc kết hợp nhiều label trong một mẫu truy vấn làm bộ tối ưu chỉ chọn một label index dẫn đầu rồi kiểm tra phần còn lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn mô hình hóa quan hệ nhiều-nhiều có thuộc tính và lịch sử thay đổi trong Neo4j như thế nào?"
+        knowledge: "Cần phân biệt hai hướng tiếp cận: dùng nhiều `relationship` trực tiếp (kèm `property` thời gian hiệu lực hoặc tách `relationship type` cho trạng thái hiện tại với lịch sử) khi chỉ nối hai thực thể, so với mô hình hóa sự kiện/phiên bản thành `node` trung gian (event/state node hoặc chuỗi liên kết theo thời gian) khi mỗi lần thay đổi liên quan tới tác nhân thứ ba, chứng từ, hay cần tra cứu chuỗi lịch sử mà không duyệt qua toàn bộ cạnh cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Những dấu hiệu nào cho thấy mô hình đồ thị có nguy cơ tạo supernode, và bạn xử lý nguy cơ đó ra sao?"
+        knowledge: "Cần nhận diện `supernode` (dense node) qua sự lệch phân bố bậc (degree) cực lớn trên một node dùng chung (như node quốc gia, danh mục gốc, sự kiện hệ thống) khiến mọi phép duyệt đi qua nó phải quét hàng trăm nghìn đến hàng triệu relationship. Các hướng xử lý gồm: tách node theo phân vùng thời gian/nhóm (bucketing hoặc fan-out trung gian), chuyên biệt hóa `relationship type` theo ngữ cảnh truy vấn, đảo chiều tiếp cận từ node ít bậc hơn, hoặc dùng thuộc tính/chỉ mục thay cho cạnh nếu không cần duyệt đồ thị qua node đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Khi nào bạn chấp nhận lặp lại một thuộc tính trên nhiều node để tăng tốc truy vấn, và đánh đổi của lựa chọn đó là gì?"
+        knowledge: "Cần nắm kỹ thuật phi chuẩn hóa (denormalization) trong đồ thị: sao chép sẵn thuộc tính hay lọc/hiển thị (như `tenantId`, tên hiển thị hoặc giá trị tổng hợp) lên node hoặc relationship liền kề để tránh thêm bước duyệt (hop) trong đường truy vấn nóng. Đánh đổi là tăng dung lượng lưu trữ và phát sinh trách nhiệm đồng bộ dữ liệu tại nhiều điểm khi giá trị gốc thay đổi, dễ lệch nhất quán nếu thiếu cơ chế cập nhật đồng bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xây dựng quy tắc đặt tên label, relationship type và property để mô hình đồ thị dễ bảo trì như thế nào?"
+        knowledge: "Cần vận dụng chuẩn đặt tên nhất quán và rõ ngữ nghĩa đồ thị: `Label` viết `PascalCase` theo danh từ số ít (`User`, `Order`), `RELATIONSHIP_TYPE` viết `UPPER_SNAKE_CASE` theo động từ rõ hướng (`PLACED`, `BELONGS_TO`), `property` viết `camelCase` rõ đơn vị và tránh trùng nghĩa mơ hồ, cùng nguyên tắc tránh nhồi dữ liệu biến thiên (như ID hay ngày tháng) vào tên label hoặc relationship type gây phình schema."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm tra tính toàn vẹn của mối liên kết và các quy tắc nghiệp vụ trong dữ liệu đồ thị bằng cách nào?"
+        knowledge: "Cần phân biệt giới hạn của ràng buộc mức schema trong Neo4j (chủ yếu kiểm tra tính duy nhất, tồn tại thuộc tính và kiểu thuộc tính, không có foreign key hay ràng buộc số lượng cạnh tối thiểu như RDBMS) với các lớp kiểm soát bổ sung: dùng constraint cho định danh, viết truy vấn Cypher kiểm toán định kỳ (tìm node mồ côi, vi phạm bậc quan hệ, chu trình bất hợp lệ) và thực thi bất biến nghiệp vụ tại tầng ứng dụng hoặc transaction."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Truy vấn đọc, duyệt đường đi và xử lý kết quả bằng Cypher"
+    questions:
+      - index: 0
+        question: "Bạn giải thích cách MATCH và WHERE phối hợp để tìm các node và relationship phù hợp trong Cypher như thế nào?"
+        knowledge: "Cần hiểu `MATCH` mô tả mẫu đồ thị (graph pattern) cần đối khớp về cấu trúc node, label và relationship, còn `WHERE` lọc trên tập kết quả của mẫu đó bằng biểu thức thuộc tính, điều kiện logic, kiểm tra tồn tại mẫu con (`EXISTS { ... }`) hoặc loại trừ; lưu ý `WHERE` gắn chặt với mệnh đề `MATCH`/`OPTIONAL MATCH`/`WITH` liền trước chứ không đứng độc lập cho toàn câu truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sử dụng OPTIONAL MATCH trong tình huống nào, và các giá trị null ảnh hưởng thế nào đến kết quả?"
+        knowledge: "Cần hiểu `OPTIONAL MATCH` tương đương phép `LEFT OUTER JOIN` trong SQL: giữ lại các dòng đã khớp trước đó ngay cả khi mẫu tùy chọn không tồn tại, và gán `null` cho các biến mới trong phần không khớp. Cần nắm cách `null` lan truyền trong biểu thức, hàm tổng hợp (`count(x)` bỏ qua `null` còn `count(*)` đếm cả dòng có `null`, `collect(x)` bỏ qua `null`) và rủi ro đặt `WHERE` sau `MATCH` làm mất tác dụng giữ dòng `null` nếu không đặt `WHERE` đúng phạm vi `OPTIONAL MATCH`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "WITH thay đổi phạm vi biến và luồng xử lý của một câu truy vấn Cypher như thế nào?"
+        knowledge: "Cần nắm vai trò đường ống (piping) của `WITH` trong Cypher: `WITH` phân tách truy vấn thành các bước tuần tự, chỉ chuyển tiếp những biến được liệt kê tường minh sang phần sau (các biến không liệt kê sẽ bị loại khỏi scope), đồng thời là ranh giới bắt buộc để áp dụng `ORDER BY`, `SKIP`, `LIMIT`, `WHERE` sau tổng hợp, hoặc gom nhóm (aggregation) trước khi tiếp tục `MATCH` mở rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt kết quả trả về theo node, relationship và path trong Cypher như thế nào?"
+        knowledge: "Cần phân biệt cấu trúc dữ liệu và chi phí truyền tải của ba kiểu trả về: trả về `node` hoặc `relationship` nguyên khối mang theo định danh, label/type và toàn bộ property của phần tử đó; trả về `path` (`p = (a)-[*]->(b)`) chứa toàn bộ chuỗi node và relationship dọc đường đi (phù hợp trực quan hóa hoặc kiểm tra tuyến đường); còn nếu chỉ cần dữ liệu cho API, chiếu (projection) riêng các trường cần thiết giúp giảm đáng kể I/O và bộ nhớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn viết truy vấn tìm các node ở độ sâu nhiều bước và kiểm soát giới hạn chiều dài đường đi như thế nào?"
+        knowledge: "Cần nắm cú pháp mẫu đường đi độ dài biến thiên (variable-length pattern như `-[:TYPE*1..4]->` hoặc Quantified Path Patterns ở các phiên bản Neo4j mới) và tầm quan trọng của việc luôn đặt cận trên cho số bước (`*..N`) thay vì mở rộng vô hạn `*`, kết hợp lọc loại quan hệ, hướng duyệt và điều kiện dừng sớm để ngăn độ phức tạp tăng theo cấp số nhân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xử lý các chu trình, các đường đi trùng lặp và sự bùng nổ số đường đi khi duyệt đồ thị ra sao?"
+        knowledge: "Cần hiểu cơ chế mặc định `RELATIONSHIP_ISOMORPHISM` của Cypher (không đi lại cùng một relationship trong cùng một path nhưng vẫn có thể đi qua lại cùng một node trong chu trình), dẫn đến bùng nổ tổ hợp số path khi đồ thị dày. Do đó cần biết cách dùng `DISTINCT` trên node đích, giới hạn độ sâu, dùng ràng buộc không lặp node trên path hoặc chuyển sang tìm đường ngắn nhất thay vì liệt kê mọi đường đi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn cách tìm đường đi ngắn nhất theo yêu cầu nghiệp vụ và đặc điểm cấu trúc đồ thị như thế nào?"
+        knowledge: "Cần phân biệt bài toán đường đi ngắn nhất không trọng số (số bước ít nhất qua `shortestPath` / `allShortestPaths` hoặc `SHORTEST` trong Cypher hiện đại) với bài toán có trọng số (chi phí trên cạnh như khoảng cách, thời gian, giá tiền vốn đòi hỏi thuật toán như Dijkstra thông qua APOC/Graph Data Science hoặc xử lý phù hợp), đồng thời cân nhắc vị trí đặt điều kiện lọc trên node/cạnh trung gian vì `WHERE` bên ngoài có thể lọc sai sau khi chọn đường ngắn nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn dùng aggregation, DISTINCT và phép đếm trong Cypher như thế nào để tránh kết quả bị nhân bản bởi nhiều đường nối?"
+        knowledge: "Cần nắm nguyên nhân sinh tích Đề-các (Cartesian product) hoặc nhân bản dòng khi một câu `MATCH` đi qua nhiều nhánh song song (ví dụ khớp đồng thời hai tập quan hệ khác nhau), làm phình số lượng trong `count()` hay `sum()`. Cần biết cách cô lập từng nhánh bằng `WITH` kết hợp `DISTINCT` hoặc `collect`, dùng `count(DISTINCT x)`, hoặc chuyển sang subquery `CALL { ... }` / `COUNT { ... }` để đếm độc lập mà không làm nhân bản tập kết quả chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "UNWIND giúp biến danh sách dữ liệu thành các dòng xử lý trong Cypher như thế nào?"
+        knowledge: "Cần hiểu cơ chế trải phẳng của `UNWIND`: chuyển một danh sách (list parameter từ ứng dụng, mảng property hoặc kết quả của `collect()`) thành từng dòng riêng biệt để áp dụng các bước `MATCH`, `MERGE`, `CREATE` hay lọc tuần tự trên mỗi phần tử; đồng thời lưu ý hành vi đặc biệt khi danh sách rỗng `[]` (sẽ tạo ra 0 dòng và làm ngắt các bước phía sau nếu không xử lý trước)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế truy vấn phân trang và sắp xếp kết quả có thứ tự ổn định trong đồ thị như thế nào?"
+        knowledge: "Cần nắm nguyên tắc phân trang ổn định: chỉ dùng `SKIP`/`LIMIT` kết hợp `ORDER BY` với khóa sắp xếp đơn trị (deterministic tie-breaker như thêm định danh duy nhất ngoài trường thời gian hoặc điểm số) để tránh nhảy hay lặp bản ghi khi có giá trị trùng hoặc dữ liệu thay đổi, hiểu chi phí `SKIP` lớn vẫn phải tính phần tử trước đó, và cân nhắc keyset/cursor pagination cho tập dữ liệu lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Ghi dữ liệu, MERGE an toàn và quản lý transaction trong Cypher"
+    questions:
+      - index: 0
+        question: "Vì sao nên truyền tham số thay vì nối chuỗi giá trị vào Cypher, và bạn áp dụng nguyên tắc đó như thế nào?"
+        knowledge: "Cần nắm hai lợi ích cốt lõi của parameterized query (`$param`): ngăn chặn lỗ hổng Cypher injection do tách biệt cấu trúc lệnh và dữ liệu, đồng thời giúp Neo4j tái sử dụng execution plan đã biên dịch trong plan cache thay vì phải parse và tối ưu lại mỗi truy vấn. Ngoài ra cần biết giới hạn của tham số trong Cypher (áp dụng cho giá trị biểu thức/property, không dùng tham số trực tiếp cho tên `Label` hay `Relationship Type` theo cú pháp tĩnh thông thường)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "CREATE và MERGE khác nhau thế nào về ngữ nghĩa tạo dữ liệu, và bạn chọn thao tác nào cho từng tình huống?"
+        knowledge: "Cần phân biệt `CREATE` luôn tạo mới node/relationship bất kể dữ liệu đã tồn tại hay chưa (tốn ít chi phí kiểm tra trước, phù hợp cho log/sự kiện mới hoàn toàn hoặc khi chắc chắn chưa có), còn `MERGE` hoạt động theo ngữ nghĩa `MATCH` hoặc `CREATE` toàn bộ mẫu được chỉ định kết hợp `ON CREATE SET` và `ON MATCH SET` (phù hợp đảm bảo tính lũy đẳng khi đồng bộ hoặc tạo thực thể tham chiếu)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xây dựng thao tác MERGE an toàn trước dữ liệu trùng lặp và nhiều yêu cầu đồng thời như thế nào?"
+        knowledge: "Cần hiểu hai cạm bẫy kinh điển của `MERGE`: thứ nhất, `MERGE` khớp toàn bộ mẫu nên đặt cả thuộc tính phụ hoặc viết gộp `MERGE (a)-[r]->(b)` một lượt có thể tạo bản sao mới nếu chỉ thiếu một cạnh hoặc khác một thuộc tính (cần tách `MERGE` từng node chỉ theo khóa định danh rồi mới `MERGE` relationship); thứ hai, dưới đồng thời cao, `MERGE` không tự chống race condition nếu thiếu `UNIQUE` constraint (hoặc `NODE KEY`) trên label và thuộc tính khóa để Neo4j khóa ở cấp ràng buộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý cập nhật hoặc xóa các node đang có relationship như thế nào để tránh mất liên kết ngoài ý muốn?"
+        knowledge: "Cần nắm hành vi bảo vệ mặc định của Neo4j khi `DELETE` một node vẫn còn relationship (sẽ báo lỗi để tránh dangling relationship) so với `DETACH DELETE` (xóa luôn mọi relationship nối vào node đó). Do đó cần phân biệt khi nào nên dùng xóa mềm (soft delete bằng label hoặc trạng thái), khi nào chỉ xóa relationship hoặc chuyển giao liên kết sang node khác trước khi `DELETE`, và kiểm soát phạm vi `DETACH DELETE` để không vô tình xóa nhầm cả chuỗi dữ liệu liên quan."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn quản lý transaction khi một thay đổi nghiệp vụ phải cập nhật nhiều node và relationship như thế nào?"
+        knowledge: "Cần hiểu tính chất ACID của transaction trong Neo4j: toàn bộ cập nhật trên nhiều node và relationship phải nằm chung trong một transaction duy nhất để đảm bảo nguyên tử (all-or-nothing), tránh trạng thái nửa vời khi lỗi giữa chừng. Cần thiết kế giữ transaction gọn nhẹ (không gọi I/O bên ngoài trong khi giữ lock), sắp xếp thứ tự cập nhật nhất quán để giảm deadlock và phân tách rõ transaction đọc với ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn điều tra tranh chấp khóa hoặc giao dịch kéo dài khi nhiều tiến trình cùng sửa một phần đồ thị như thế nào?"
+        knowledge: "Cần nắm cơ chế khóa ghi (write locks) ở mức node/relationship và khóa bổ sung khi tạo relationship trong Neo4j: các giao dịch sửa cùng một node (đặc biệt supernode) sẽ chờ khóa hoặc gặp `DeadlockDetectedException` nếu khóa ngược thứ tự. Khi điều tra, cần kiểm tra danh sách transaction đang chạy và khóa đang giữ (`SHOW TRANSACTIONS` hoặc log `debug.log`/`query.log`), xác định giao dịch mở lâu chưa commit và chuẩn hóa thứ tự khóa hoặc tách nhỏ phạm vi ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Index, Constraint và tối ưu hiệu năng truy vấn Cypher"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn những property nào để tạo index dựa trên mẫu truy vấn và phân bố dữ liệu?"
+        knowledge: "Cần phân biệt vai trò của index trong Neo4j: index chỉ dùng để tìm điểm xuất phát (anchor/starting nodes hoặc relationships) nhanh chóng cho `MATCH`/`MERGE` mà không cần quét toàn bộ label/type, sau đó việc duyệt sang bước kế tiếp dựa vào index-free adjacency. Do đó cần ưu tiên tạo index trên các property thường nằm trong điều kiện tìm điểm bắt đầu (`=`, `IN`, khoảng giá trị, prefix), có độ chọn lọc (selectivity) cao và cân đối chi phí ghi khi thêm quá nhiều index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Các loại index phù hợp cho tra cứu chính xác, tìm kiếm văn bản và lọc dữ liệu khác nhau ở những điểm nào?"
+        knowledge: "Cần phân biệt các loại index trong Neo4j: `RANGE` index (mặc định đa dụng cho so sánh bằng, khoảng giá trị `<`, `>`, `STARTS WITH`, `IS NOT NULL` và sắp xếp), `TEXT` index (tối ưu cho tìm kiếm chuỗi chứa `CONTAINS`/`ENDS WITH`), `FULLTEXT` index (dựa trên Lucene hỗ trợ tìm kiếm toàn văn, tokenization, fuzzy và nhiều thuộc tính/label), `POINT` index (dữ liệu không gian địa lý) và `LOOKUP` index (token lookup tìm theo label/relationship type)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Constraint có thể hỗ trợ tính hợp lệ và tính duy nhất của dữ liệu đồ thị như thế nào?"
+        knowledge: "Cần hiểu các nhóm constraint trong Neo4j (gồm uniqueness constraint, property existence constraint, `NODE KEY` / `RELATIONSHIP KEY`, và property type constraint): chúng vừa thực thi quy tắc toàn vẹn dữ liệu ngay ở tầng cơ sở dữ liệu khi ghi hoặc import, vừa tự động tạo chỉ mục backing index tương ứng cho uniqueness/key để tăng tốc tra cứu và bảo vệ `MERGE` đồng thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Những yêu cầu nghiệp vụ nào khiến bạn chọn unique constraint hoặc node key để bảo vệ thao tác ghi?"
+        knowledge: "Cần phân biệt hai mức bảo vệ: dùng `UNIQUENESS` constraint khi chỉ cần đảm bảo giá trị của một (hoặc tổ hợp) property nếu có mặt là không được trùng (cho phép thiếu property nếu không kèm ràng buộc tồn tại), còn dùng `NODE KEY` khi nghiệp vụ đòi hỏi thuộc tính định danh vừa bắt buộc phải tồn tại (`NOT NULL`) vừa phải duy nhất trên mọi node có label đó — đặc biệt cần thiết cho khóa chính nghiệp vụ đa trường hoặc chạy `MERGE` an toàn dưới tải đồng thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sử dụng EXPLAIN và PROFILE để đọc kế hoạch thực thi Cypher và nhận diện bước tốn tài nguyên như thế nào?"
+        knowledge: "Cần phân biệt `EXPLAIN` (chỉ dự đoán execution plan và ước lượng rows mà không thực thi thật, an toàn cho truy vấn ghi) với `PROFILE` (chạy thực tế truy vấn và thống kê chính xác `DbHits`, `Rows`, bộ nhớ sử dụng và cache hits tại từng operator). Khi đọc plan từ dưới lên trên, cần chú ý các operator đắt đỏ như `NodeByLabelScan`, `AllNodesScan`, `CartesianProduct`, `Expand(All)` phình dòng và bước `Eager` làm tăng tiêu thụ bộ nhớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Chỉ số cardinality và số lượng dòng trung gian trong query plan có thể giải thích một truy vấn chậm như thế nào?"
+        knowledge: "Cần hiểu cách luồng dòng (row cardinality) truyền qua các operator trong Cypher execution plan: mỗi bước `Expand` nhân số dòng đầu vào với bậc liên kết trung bình; nếu planner chọn điểm xuất phát có cardinality lớn (như quét label trước thay vì dùng index chọn lọc cao) hoặc sinh ra tích Đề-các trung gian, số lượng `Rows` và `DbHits` bùng nổ ở giữa kế hoạch rồi mới bị lọc ở cuối, gây chậm truy vấn dù kết quả cuối cùng chỉ vài dòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thay đổi thứ tự lọc, mẫu MATCH hoặc cách kết hợp đường đi để giảm khối lượng duyệt như thế nào?"
+        knowledge: "Cần nắm các kỹ thuật viết lại Cypher theo hướng thu hẹp tập trung gian sớm (filter early / anchor small): bắt đầu `MATCH` từ node có độ chọn lọc cao nhất (dựa trên unique index), tách rời hoặc nối tiếp bằng `WITH` để giữ đúng luồng giảm dòng thay vì ghép nhiều mẫu độc lập gây `CartesianProduct`, đẩy điều kiện `WHERE` vào sớm ngay sau node/relationship liên quan hoặc dùng subquery `EXISTS`/`COUNT` khi chỉ cần kiểm tra tồn tại thay vì mở rộng toàn bộ đường đi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi một truy vấn mở rộng quá nhiều quan hệ từ node có bậc cao, bạn tối ưu nó theo những hướng nào?"
+        knowledge: "Cần vận dụng cả kỹ thuật truy vấn và thiết kế mô hình để xử lý điểm nghẽn bậc cao (high-degree node): đảo chiều duyệt bắt đầu từ phía node ít cạnh hơn rồi kiểm tra giao với node bậc cao, chỉ định rõ `relationship type` và hướng cụ thể để Neo4j lọc nhanh theo cấu trúc lưu trữ bậc, dùng `LIMIT` sớm hoặc lọc bằng `EXISTS`/index nếu không cần duyệt hết cạnh, và tách nhỏ/chuyên biệt hóa `relationship type` nếu nút thắt mang tính hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt thời gian chậm do truy vấn, thiếu index, khóa giao dịch và hạ tầng bằng những bằng chứng nào?"
+        knowledge: "Cần biết đối chiếu từng loại bằng chứng chuyên biệt: thiếu index thể hiện qua `NodeByLabelScan`/`AllNodesScan` trong `EXPLAIN`/`PROFILE`; thuật toán truy vấn kém thể hiện qua `DbHits` và `Rows` trung gian cao bất thường trong `PROFILE` dù cache hit tốt; tranh chấp khóa giao dịch thể hiện qua thời gian chờ trong `query.log` lớn hơn nhiều so với thời gian CPU/DB hits thực thi hoặc thấy giao dịch chờ khóa qua `SHOW TRANSACTIONS`; còn nghẽn hạ tầng thể hiện qua tỷ lệ `page cache hit ratio` thấp, I/O đĩa bão hòa hay pause GC dài trong log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn đánh giá tác động của ORDER BY, DISTINCT, aggregation và phép ghép mẫu lên bộ nhớ truy vấn như thế nào?"
+        knowledge: "Cần phân biệt các toán tử xử lý dạng luồng (streaming/lazy) với các toán tử tích tụ (eager/blocking) như `ORDER BY` (khi không tận dụng được thứ tự index), `DISTINCT`, `collect()`/aggregation và `Eager`: các bước này phải giữ toàn bộ tập dòng trung gian trong bộ nhớ giao dịch trước khi phát ra dòng đầu tiên, dễ gây tràn bộ nhớ truy vấn hoặc ép GC nặng nếu đặt sau bước mở rộng làm phình số dòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm chứng rằng một thay đổi index hoặc viết lại Cypher thực sự cải thiện hiệu suất trên dữ liệu đại diện như thế nào?"
+        knowledge: "Cần áp dụng quy trình kiểm chứng định lượng trên tập dữ liệu có quy mô và phân bố bậc tương đương production (không thử trên vài trăm node giả): so sánh `PROFILE` trước và sau (giảm `DbHits`, bỏ `Scan`, giảm `Rows` trung gian và bộ nhớ đỉnh), kiểm tra cả trạng thái cache ấm và lạnh, kết hợp đo độ trễ phân vị (p50/p95/p99) dưới tải đồng thời để đảm bảo cải thiện truy vấn này không làm suy giảm tốc độ ghi hay truy vấn khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Chiến lược nhập dữ liệu lớn và kiểm chứng toàn vẹn"
+    questions:
+      - index: 0
+        question: "Bạn cân nhắc lựa chọn LOAD CSV, ứng dụng tự ghi dữ liệu hay công cụ import ngoại tuyến theo quy mô và trạng thái hệ thống như thế nào?"
+        knowledge: "Cần nắm giới hạn phù hợp của từng công cụ nạp dữ liệu Neo4j: `neo4j-admin database import` (chạy offline trên DB mới/trống) cho tốc độ cao nhất với hàng chục triệu đến hàng tỷ node/relationship vì ghi trực tiếp vào cấu trúc store; `LOAD CSV` (kết hợp batch transactions) phù hợp nạp trực tuyến quy mô nhỏ-trung bình qua Cypher trực tiếp từ file; còn driver ứng dụng (batch `UNWIND`) phù hợp luồng dữ liệu liên tục, chuyển đổi nghiệp vụ phức tạp hoặc nạp tăng dần trên hệ thống đang chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lập kế hoạch nhập dữ liệu từ các bảng quan hệ sang node và relationship để giữ đúng định danh và liên kết như thế nào?"
+        knowledge: "Cần hiểu quy trình chuẩn hóa hai pha khi chuyển từ RDBMS sang đồ thị: trích xuất bảng thực thể để tạo `node` trước (giữ khóa chính nguồn làm thuộc tính định danh có index/constraint riêng chứ không dựa vào internal Neo4j ID), sau đó mới trích xuất khóa ngoại hoặc bảng trung gian để tra cứu hai đầu node qua khóa định danh đã lập chỉ mục và tạo `relationship`, kết hợp chuyển các trường phân loại phù hợp thành `label` hoặc `property`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn chuẩn hóa encoding, kiểu dữ liệu, giá trị null và khóa định danh của dữ liệu nguồn trước khi nhập như thế nào?"
+        knowledge: "Cần nắm các lỗi dữ liệu thường gặp khi import vào Neo4j (vì property graph nhạy cảm với kiểu dữ liệu và không ép kiểu tự động như bảng SQL): thống nhất bảng mã UTF-8 và thoát ký tự đặc biệt trong CSV/JSON, ép kiểu số/boolean/datetime rõ ràng (tránh mọi giá trị bị lưu thành chuỗi), loại bỏ hoặc xử lý tường minh chuỗi rỗng/`null` (vì Neo4j không lưu property mang giá trị `null`), và làm sạch khoảng trắng hay trùng lặp ở cột khóa định danh trước khi nạp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế quy trình nhập dữ liệu chạy lại an toàn và không tạo node hoặc relationship trùng lặp như thế nào?"
+        knowledge: "Cần thiết kế pipeline mang tính lũy đẳng (idempotent): tạo sẵn `UNIQUE` constraint hoặc `NODE KEY` trên khóa định danh nguồn, tách riêng bước `MERGE` node theo khóa duy nhất (dùng `ON CREATE`/`ON MATCH` để cập nhật thuộc tính) trước bước `MATCH` hai đầu kết hợp `MERGE` relationship, và tránh sinh định danh ngẫu nhiên ở mỗi lần chạy lại để có thể chạy tiếp an toàn sau lỗi giữa chừng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn chia lô và kiểm soát transaction khi nhập dữ liệu số lượng lớn để tránh quá tải tài nguyên như thế nào?"
+        knowledge: "Cần hiểu lý do không được đưa hàng trăm nghìn thay đổi vào một transaction duy nhất (do Neo4j giữ toàn bộ trạng thái thay đổi và khóa của transaction trong bộ nhớ trước khi commit, dễ gây tràn heap): cần chia nhỏ theo lô (batch size khoảng vài nghìn đến vài chục nghìn dòng tùy kích thước bản ghi) bằng `CALL { ... } IN TRANSACTIONS OF N ROWS` hoặc batch `UNWIND` ở client, theo dõi heap/page cache và tránh ghi song song vào cùng một supernode để giảm tranh chấp khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn so sánh số lượng bản ghi, relationship và các quy tắc toàn vẹn sau import để phát hiện sai lệch như thế nào?"
+        knowledge: "Cần xây dựng bộ kiểm tra đối soát (reconciliation) sau khi import: so sánh tổng số node theo từng `Label` và tổng số `Relationship` theo từng loại với số bản ghi hợp lệ từ nguồn RDBMS, kiểm tra mẫu ngẫu nhiên hoặc tổng kiểm trên thuộc tính quan trọng, rà soát node mồ côi hoặc mối nối bị rơi do thiếu khóa ngoại, và kiểm tra trạng thái hoạt động (`ONLINE`) của toàn bộ constraint và index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn tổ chức tạo constraint và index trước hoặc sau đợt nhập dữ liệu lớn dựa trên mục tiêu gì?"
+        knowledge: "Cần phân biệt hai giai đoạn theo công cụ và mục tiêu: khi nạp trực tuyến qua Cypher (`LOAD CSV` hoặc `UNWIND` với `MERGE`), bắt buộc tạo index/constraint trên khóa tra cứu trước khi nạp để bước `MERGE`/`MATCH` không phải quét toàn bảng (`O(N^2)`), còn các index phụ chỉ phục vụ truy vấn đọc có thể tạo sau để giảm chi phí ghi; ngược lại, khi dùng `neo4j-admin database import` ngoại tuyến trên dữ liệu đã làm sạch, tạo index/constraint sau khi dựng store xong sẽ nhanh hơn rất nhiều."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Tích hợp Neo4j Java Driver và quản lý kết nối ứng dụng"
+    questions:
+      - index: 0
+        question: "Vòng đời Driver, Session, Transaction và Result của Neo4j Java Driver nên được tổ chức trong ứng dụng như thế nào?"
+        knowledge: "Cần phân biệt phạm vi sống và tính thread-safe của từng thành phần trong `org.neo4j.driver`: đối tượng `Driver` là thread-safe, quản lý connection pool ngầm và nên được khởi tạo một lần dùng chung suốt vòng đời ứng dụng (singleton); `Session` nhẹ, không thread-safe, đại diện cho luồng ngữ cảnh nhân quả ngắn hạn và chỉ nên mở theo từng thao tác hoặc request; `Transaction` gắn chặt với một `Session` và kết thúc cùng commit/rollback; còn `Result` là luồng con trỏ phải được tiêu thụ hoàn toàn trước khi đóng `Transaction` và `Session`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sử dụng session và transaction trong Java Driver để bảo đảm đóng tài nguyên và xử lý lỗi ra sao?"
+        knowledge: "Cần nắm cách quản lý tài nguyên an toàn bằng `try-with-resources` cho `Session` (và đóng `Driver` khi ứng dụng dừng), ưu tiên sử dụng `executeRead` / `executeWrite` với transaction function thay vì tự quản lý thủ công để driver tự động commit khi thành công, rollback khi có ngoại lệ và giải phóng kết nối về pool; đồng thời tiêu thụ xong `Result` (như `.list()` hoặc `.single()`) bên trong khối transaction trước khi trả dữ liệu ra ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt cơ chế thực thi truy vấn tự động với transaction do ứng dụng quản lý trong Java Driver như thế nào?"
+        knowledge: "Cần phân biệt `Session.run` (auto-commit transaction: đơn giản cho một câu lệnh đơn lẻ nhưng không tự động retry khi gặp lỗi tạm thời hay chuyển node cluster, không gom nhiều câu lệnh chung một ranh giới nguyên tử) với transaction function (`session.executeRead(...)` / `session.executeWrite(...)`) và unmanaged explicit transaction (`session.beginTransaction()`): trong đó transaction function được khuyến nghị vì hỗ trợ định tuyến đọc/ghi cluster, gom nhiều truy vấn trong một đơn vị nguyên tử và có cơ chế retry tự động cho lỗi tạm thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế xử lý retry cho lỗi tạm thời mà vẫn tránh ghi dữ liệu trùng hoặc lặp tác dụng phụ như thế nào?"
+        knowledge: "Cần hiểu điều kiện hoạt động của cơ chế retry trong `executeRead`/`executeWrite` đối với `TransientException` (như deadlock, chuyển leader): toàn bộ callback của transaction function có thể được driver chạy lại nhiều lần từ đầu nếu giao dịch bị rollback tạm thời. Vì vậy mã bên trong callback phải thuần túy và lũy đẳng với Neo4j (dùng `MERGE` đúng cách thay cho `CREATE` thuần nếu có rủi ro), không sửa đổi trạng thái chia sẻ bên ngoài hoặc gọi API thanh toán/gửi thông báo có tác dụng phụ không thể thu hồi ngay trong thân callback."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bookmark và cơ chế định tuyến đọc ghi của Neo4j Driver hỗ trợ tính nhất quán trong hệ thống nhiều máy chủ ra sao?"
+        knowledge: "Cần nắm hai cơ chế cốt lõi trong cụm Neo4j Cluster: giao thức `neo4j://` sử dụng routing table để gửi transaction `WRITE` (`executeWrite`) tới leader và phân tải `READ` (`executeRead`) tới các follower/read replica; và `Bookmark` (causal chaining) do session sau khi ghi trả về, truyền vào session đọc kế tiếp để đảm bảo replica đọc đã áp dụng tối thiểu giao dịch vừa ghi (read-your-own-writes consistency) trước khi trả kết quả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn chọn truy vấn đồng bộ hay bất đồng bộ khi tích hợp Java Driver dựa trên những yêu cầu tải và luồng xử lý nào?"
+        knowledge: "Cần đối chiếu kiến trúc thực thi của ứng dụng: dùng API đồng bộ (`Session` chặn luồng) khi ứng dụng chạy trên mô hình thread-per-request truyền thống hoặc kết hợp Virtual Threads vì mã nguồn đơn giản và dễ gỡ lỗi; chuyển sang `AsyncSession` (`CompletableFuture`) hoặc `ReactiveSession` (Project Reactor / Spring WebFlux) khi ứng dụng hoàn toàn non-blocking cần thông lượng I/O cao với ít luồng hoặc cần streaming lượng kết quả lớn có kiểm soát áp lực ngược (backpressure)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Tích hợp Spring Data Neo4j, ánh xạ Entity và Repository"
+    questions:
+      - index: 0
+        question: "Bạn ánh xạ node và relationship sang các entity trong Spring Data Neo4j như thế nào?"
+        knowledge: "Cần nắm mô hình OGM (Object Graph Mapping) của Spring Data Neo4j (SDN): lớp Java đánh dấu `@Node` tương ứng với một node và label trong Neo4j, thuộc tính cơ bản ánh xạ tới property (`@Property`), định danh qua `@Id` (cùng `@GeneratedValue` nếu cần), và các quan hệ được khai báo thông qua trường tham chiếu hoặc collection gắn annotation `@Relationship(type = ..., direction = ...)` để SDN tự động sinh câu truy vấn đọc/ghi cây đối tượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sử dụng @Node, @Relationship và thực thể chứa thuộc tính relationship trong Spring Data Neo4j khi nào?"
+        knowledge: "Cần phân biệt hai cách ánh xạ quan hệ trong SDN: đặt `@Relationship` trực tiếp lên trường trỏ tới `@Node` đích khi relationship chỉ mang ý nghĩa liên kết không có thuộc tính riêng; còn khi relationship có thêm thuộc tính nghiệp vụ (như vai trò, ngày tham gia, trọng số), phải tạo một lớp riêng gắn `@RelationshipProperties` (với `@RelationshipId` và `@TargetNode`) rồi khai báo trường kiểu lớp đó kèm `@Relationship` trên `@Node` nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn chiến lược định danh entity để cập nhật đúng node và tránh tạo bản ghi trùng trong Spring Data Neo4j như thế nào?"
+        knowledge: "Cần hiểu cách SDN quyết định thao tác tạo mới hay cập nhật khi gọi `save()` dựa trên giá trị trường `@Id` và cơ chế `@Version`/`Persistable`: nếu dùng khóa nghiệp vụ tự gán (assigned ID kết hợp `UNIQUE` constraint trong DB) mà không dùng `@Version` hoặc `Persistable.isNew()`, SDN có thể nhận diện nhầm trạng thái mới/cũ hoặc thực hiện kiểm tra dư thừa; phân biệt điều này với ID tự sinh (`UUIDStringGenerator` hoặc internal ID), đồng thời lưu ý hành vi đồng bộ toàn bộ tập quan hệ khi lưu lại aggregate."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế repository, derived query và truy vấn Cypher tùy chỉnh cho các nghiệp vụ duyệt đồ thị phức tạp như thế nào?"
+        knowledge: "Cần phân tầng lựa chọn phương thức truy vấn trong `Neo4jRepository`: tận dụng derived query cho các tìm kiếm đơn giản theo thuộc tính trực tiếp trên một node; sử dụng `@Query` với Cypher viết tay (hoặc `Neo4jClient`) cho các bài toán duyệt nhiều bước (multi-hop), tính đường đi, tổng hợp đồ thị hoặc lọc sâu trên relationship properties để kiểm soát chính xác query plan và tránh truy vấn tự sinh quá sâu hoặc nặng của SDN."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Ranh giới @Transactional trong Spring Data Neo4j ảnh hưởng thế nào đến tính nhất quán và thời gian giữ transaction?"
+        knowledge: "Cần hiểu cơ chế `Neo4jTransactionManager` (và đồng bộ session/bookmark của SDN): phương thức gắn `@Transactional` gom nhiều thao tác repository/`Neo4jClient` vào một transaction duy nhất để đảm bảo tính nguyên tử và chọn đúng chế độ định tuyến đọc/ghi qua `readOnly = true`; nếu đặt `@Transactional` bao trùm cả logic gọi API ngoài hoặc xử lý nặng, kết nối và khóa giao dịch trong Neo4j sẽ bị giữ lâu không cần thiết, còn thiếu `@Transactional` sẽ khiến mỗi lời gọi repository chạy thành các auto-commit transaction rời rạc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phát hiện và xử lý việc nạp thừa dữ liệu liên kết hoặc thực hiện quá nhiều truy vấn khi ánh xạ đối tượng ra sao?"
+        knowledge: "Cần nhận diện đặc tính ánh xạ sâu theo đồ thị kết nối của SDN (có thể truy xuất qua nhiều cấp `@Relationship` dẫn đến kéo theo mảng lớn đồ thị nếu các entity liên kết vòng qua lại) cũng như vấn đề N+1 query khi gọi truy vấn lồng nhau trong vòng lặp. Cách xử lý gồm: bật log Cypher của SDN (`org.springframework.data.neo4j.cypher`) để soi số lượng và độ sâu truy vấn sinh ra, dùng DTO/interface projection chỉ lấy trường cần thiết, hoặc viết `@Query` tùy chỉnh trả về đúng phần đồ thị giới hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn giữa thao tác qua repository và truy vấn Cypher trực tiếp theo tiêu chí gì?"
+        knowledge: "Cần cân nhắc giữa năng suất phát triển với khả năng kiểm soát hiệu năng và ngữ nghĩa cập nhật: dùng `Neo4jRepository` cho CRUD chuẩn trên aggregate rõ ranh giới và ánh xạ entity gọn; ưu tiên Cypher trực tiếp qua `@Query` hoặc `Neo4jClient` khi cần cập nhật cục bộ một property/relationship (tránh việc `save()` của repository đọc/ghi lại toàn bộ đồ thị con), xử lý batch với `UNWIND`, hoặc thực hiện thuật toán duyệt đồ thị phức tạp cần tối ưu `PROFILE`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Bảo mật, giám sát, mở rộng và vận hành Neo4j Production"
+    questions:
+      - index: 0
+        question: "Bạn triển khai xác thực, phân quyền và bảo vệ kết nối mã hóa giữa ứng dụng với Neo4j như thế nào?"
+        knowledge: "Cần nắm các lớp bảo mật cốt lõi của Neo4j production: bật xác thực và quản lý tài khoản theo nguyên tắc tối thiểu đặc quyền bằng RBAC (Role-Based Access Control), ép mã hóa đường truyền Bolt bằng TLS (`neo4j+s://` hoặc `bolt+s://` kèm chứng chỉ tin cậy) để chống nghe lén/MITM, cô lập mạng qua firewall/VPC và không để lộ cổng HTTP/Bolt ra mạng công cộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giám sát những metric nào về query latency, transaction, connection, bộ nhớ, page cache và lưu trữ của Neo4j?"
+        knowledge: "Cần xác định bộ chỉ số sức khỏe đặc trưng của Neo4j (qua Prometheus endpoint/JMX/Metrics): độ trễ và số lượng truy vấn đang chạy, số transaction đang mở/committed/rolled back và khóa giao dịch, trạng thái Bolt connection pool và số luồng xử lý, tỷ lệ `page cache hit ratio` và page faults (then chốt với hiệu năng đọc đồ thị), mức sử dụng JVM heap và thời gian pause GC, cùng dung lượng đĩa cho store files và transaction logs."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân bổ heap, page cache và tài nguyên máy chủ dựa trên kích thước dữ liệu cùng đặc điểm truy vấn như thế nào?"
+        knowledge: "Cần hiểu kiến trúc bộ nhớ hai vùng của Neo4j: `page cache` (off-heap) dùng để ánh xạ toàn bộ node/relationship/property store và index vào RAM nhằm tránh đọc đĩa ngẫu nhiên khi duyệt đồ thị; còn `JVM heap` dùng cho trạng thái truy vấn đang chạy, sắp xếp, tổng hợp, transaction và kết nối. Nguyên tắc cấu hình là ưu tiên cấp `page cache` đủ chứa phần đồ thị nóng (lý tưởng toàn bộ store + index), giữ `heap` vừa đủ cho tải truy vấn đồng thời (tránh quá lớn gây GC pause dài) và chừa RAM dự phòng cho hệ điều hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn chẩn đoán tình huống truy vấn đồ thị đột ngột chậm sau khi dữ liệu và số relationship tăng nhanh như thế nào?"
+        knowledge: "Cần nắm các nguyên nhân phổ biến khi dữ liệu đồ thị vượt ngưỡng kích thước cũ: tập dữ liệu và index phình vượt quá `page cache` dẫn đến tăng vọt disk I/O (page faults), xuất hiện nút bậc cao (supernode) khiến bước `Expand` tăng đột biến số dòng trung gian, thống kê index/planner thay đổi dẫn tới chọn sai kế hoạch thực thi, hoặc thiếu index/giới hạn độ sâu khiến truy vấn trượt sang quét toàn bộ label. Quy trình chẩn đoán kết hợp kiểm tra `page cache hit ratio`, chạy `PROFILE` trên dữ liệu mới và đối chiếu slow query log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xây dựng kế hoạch backup, kiểm tra khả năng restore và phục hồi dữ liệu đồ thị sau sự cố như thế nào?"
+        knowledge: "Cần phân biệt sao lưu nóng/gia tăng (`neo4j-admin database backup` hỗ trợ full/incremental không dừng dịch vụ ở bản Enterprise) với dump ngoại tuyến (`neo4j-admin database dump` yêu cầu dừng DB ở bản Community), kèm theo chiến lược lưu trữ tách vùng và chính sách giữ transaction logs. Quan trọng nhất là định kỳ diễn tập `restore` sang môi trường kiểm thử và chạy kiểm tra tính nhất quán (`neo4j-admin database check`) để bảo đảm bản sao lưu thực sự phục hồi được trong mục tiêu RTO/RPO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá tác động của replication, routing và failover lên độ sẵn sàng cùng độ nhất quán của ứng dụng Neo4j như thế nào?"
+        knowledge: "Cần nắm kiến trúc cụm Neo4j (Causal/Autonomous Clustering dựa trên giao thức đồng thuận Raft): cụm gồm các server tham gia đồng thuận (chỉ một Leader nhận lệnh ghi, đòi hỏi đa số quorum để duy trì khả năng ghi khi có node sự cố) và các thành viên đọc/secondary để mở rộng thông lượng đọc. Khi đánh giá ứng dụng, cần xét thời gian gián đoạn ngắn khi bầu Leader mới lúc failover, lỗi tạm thời cho driver retry, và việc dùng `Bookmark` để tránh đọc dữ liệu trễ (stale read) trên replica."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn chuẩn bị những bước nào để nâng cấp Neo4j hoặc thay đổi schema mà vẫn kiểm soát được tương thích với Driver và ứng dụng?"
+        knowledge: "Cần nắm lộ trình nâng cấp an toàn cho hệ thống đồ thị: kiểm tra ma trận tương thích giữa phiên bản Neo4j Server, giao thức Bolt, Neo4j Java Driver và Spring Data Neo4j; đọc kỹ danh sách cú pháp Cypher bị loại bỏ (deprecated/removed) và thay đổi hành vi index/constraint; chạy kiểm thử trên bản sao dữ liệu thật kèm backup trước khi nâng cấp; và áp dụng chiến lược expand-and-contract (tạo index/label/property mới song song trước khi bỏ cấu trúc cũ) cho thay đổi schema không gián đoạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn tổ chức cảnh báo, log truy vấn chậm và quy trình điều tra sự cố Neo4j trong môi trường production như thế nào?"
+        knowledge: "Cần thiết lập cơ chế quan sát chủ động gồm: bật `query.log` với ngưỡng thời gian thực thi chậm phù hợp (ghi kèm planning/waiting/CPU time và kiểm soát thông tin nhạy cảm), theo dõi `debug.log` về GC pause/cluster events, đặt cảnh báo theo baseline cho query latency p95/p99, `page cache hit ratio` tụt giảm, heap pressure và transaction kéo dài; khi có sự cố thì cô lập câu lệnh gây nghẽn qua `SHOW TRANSACTIONS`, đọc kế hoạch thực thi, kiểm tra tài nguyên máy chủ rồi xử lý bằng dừng truy vấn treo (`TERMINATE TRANSACTION`), thêm index hoặc điều chỉnh ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá giới hạn mở rộng theo chiều dọc và chiều ngang của hệ thống Neo4j dựa trên khối lượng dữ liệu và mẫu truy vấn như thế nào?"
+        knowledge: "Cần hiểu đặc thù mở rộng của cơ sở dữ liệu đồ thị: khác với cơ sở dữ liệu bảng dễ shard ngang, việc duyệt liên kết nhiều bước đòi hỏi tính cục bộ dữ liệu cao (giảm network hop giữa các mảnh), nên Neo4j trước tiên ưu tiên scale-up (tăng RAM cho page cache, CPU, NVMe SSD) và scale-out cho tải đọc qua read replicas; còn tải ghi tập trung qua một Leader của mỗi database, đòi hỏi phân tách hợp lý thành nhiều database độc lập hoặc Neo4j Fabric khi dữ liệu vượt khả năng một máy chủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế bài kiểm thử tải thực tế nào để đo hiệu quả của mô hình đồ thị, truy vấn Cypher và cấu hình Neo4j trước khi đưa vào production?"
+        knowledge: "Cần xây dựng bài load test phản ánh đúng đặc tính đồ thị thật: tạo dữ liệu giả lập bảo toàn phân phối bậc (kể cả tỷ lệ supernode) và quy mô gần production thay vì đồ thị đồng đều nhỏ; mô phỏng đúng tỷ lệ đọc/ghi và luồng traversal đồng thời kèm tham số đa dạng (tránh hit 100% một vài node nóng); đo song song độ trễ đầu-cuối, thông lượng, trạng thái driver pool, `page cache hit ratio`, lock contention và GC pause qua kiểm thử ramp-up lẫn soak test kéo dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []

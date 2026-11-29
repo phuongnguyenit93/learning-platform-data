@@ -1,0 +1,356 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Kiểm kê dữ liệu, quyền sở hữu và gắn nhãn phân loại"
+    cases:
+      - index: 0
+        situation: "Một doanh nghiệp triển khai nhiều nền tảng SaaS và kho object theo từng phòng ban, nhưng không có danh mục tập trung; một cuộc điều tra phát hiện bảng tính chứa thông tin khách hàng nằm trong thư mục chia sẻ cá nhân mà bộ phận an ninh chưa từng kiểm kê."
+        resolve: "Triển khai chương trình khám phá và kiểm kê dữ liệu tự động (data discovery/CSPM/DLP) trên toàn bộ nền tảng SaaS, kho object và công cụ cộng tác để lập danh mục dữ liệu tập trung (data catalog) gắn owner; đồng thời di chuyển dữ liệu khách hàng ra khỏi thư mục cá nhân vào kho chuẩn có kiểm soát truy cập và hạn chế chia sẻ tệp nhạy cảm ngoài vùng quản trị."
+        knowledge: "Không thể bảo vệ dữ liệu mà tổ chức không biết nó tồn tại ở đâu (shadow data). Kiểm kê tập trung là bước tiên quyết trong vòng đời bảo vệ dữ liệu nhằm nhận diện phạm vi tài sản, gán trách nhiệm sở hữu và áp dụng chính sách bảo mật tương xứng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một data lake tiếp nhận dữ liệu từ ứng dụng, đối tác và thiết bị IoT; metadata nguồn cùng owner bị mất trong pipeline ingest nên nhóm phân tích không biết tập dữ liệu nào chứa thông tin cá nhân hoặc bí mật kinh doanh."
+        resolve: "Bắt buộc chuẩn hóa hợp đồng dữ liệu (data contract) tại cổng ingest: mọi luồng nhập vào data lake phải kèm siêu dữ liệu bắt buộc (`sourceSystem`, `dataOwner`, `classification`, `purpose`, `retention`) và từ chối hoặc đưa vào vùng cách ly (quarantine) các tập dữ liệu thiếu metadata."
+        knowledge: "Khi siêu dữ liệu nguồn gốc và phân loại bị tách rời khỏi dữ liệu thô lúc ingest, data lake nhanh chóng biến thành 'data swamp', làm mất khả năng truy vết chủ sở hữu và áp dụng chính sách kiểm soát truy cập tự động ở các lớp xử lý sau."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Công cụ tự động gắn nhãn dữ liệu đánh dấu một số trường định danh là Public do confidence thấp, trong khi chủ sở hữu dữ liệu phân loại chúng là Confidential; các hệ thống downstream đã áp dụng nhãn sai."
+        resolve: "Thiết lập nguyên tắc kết hợp nhãn theo mức bảo vệ cao nhất (most-restrictive wins) và ngưỡng tin cậy cho công cụ tự động: nhãn do data owner xác nhận luôn ưu tiên cao hơn gợi ý tự động, còn kết quả auto-tagging có confidence thấp phải chuyển vào hàng đợi phê duyệt hoặc mặc định gắn mức nhạy cảm trung gian thay vì Public."
+        knowledge: "Công cụ phân loại tự động có tỷ lệ âm tính giả theo ngữ cảnh dữ liệu; nếu cho phép nhãn tự động độ tin cậy thấp hạ cấp nhãn thủ công của chủ sở hữu sẽ vi phạm nguyên tắc mặc định an toàn (fail-safe) và gây rò rỉ dữ liệu ra ngoài."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một file CSV được xuất từ hệ thống có nhãn Restricted nhưng khi tải lên kho cộng tác nhãn bị mất, khiến người dùng ngoài nhóm được phép có thể xem và chia sẻ file."
+        resolve: "Áp dụng cơ chế bảo vệ gắn liền với tệp hoặc kho lưu trữ đích (như nhãn DLP/MIP, mã hóa theo nhóm quyền hoặc kế thừa phân loại theo vùng chứa) và cấu hình chính sách ngăn xuất hoặc tải dữ liệu `Restricted` lên kho cộng tác chung không hỗ trợ kế thừa nhãn và kiểm soát quyền tương ứng."
+        knowledge: "Nhãn phân loại chỉ nằm trong metadata của hệ thống nguồn sẽ biến mất khi dữ liệu rời khỏi hệ thống qua tệp xuất như CSV. Bảo vệ dữ liệu bền vững đòi hỏi gắn chính sách bảo vệ trực tiếp theo tài liệu hoặc chặn xuất sang kênh kém tin cậy."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Một bảng chứa mã bưu chính và ngày sinh không được xem là nhạy cảm riêng lẻ, nhưng khi kết hợp với dữ liệu công khai có thể nhận diện một cá nhân cụ thể; chính sách phân loại hiện chỉ đánh giá từng cột riêng."
+        resolve: "Bổ sung quy tắc đánh giá tổ hợp thuộc tính (quasi-identifier aggregation rule) vào tiêu chuẩn phân loại: khi một bảng hoặc view chứa đồng thời nhiều quasi-identifiers (như mã bưu chính, ngày sinh, giới tính) đủ khả năng tái định danh, tự động nâng nhãn tập dữ liệu lên mức dữ liệu cá nhân/Confidential và áp dụng biện pháp che giấu hoặc tổng quát hóa."
+        knowledge: "Các thuộc tính tưởng chừng vô hại khi đứng riêng lẻ gọi là quasi-identifiers; sự kết hợp của chỉ vài quasi-identifiers có thể định danh duy nhất phần lớn cá nhân khi đối chiếu chéo với nguồn dữ liệu công khai (linkage attack)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        situation: "Một pipeline làm giàu hồ sơ khách hàng bằng dữ liệu vị trí và lịch sử giao dịch nhưng không kích hoạt đánh giá lại classification label, khiến tập dữ liệu kết hợp vẫn mang nhãn thấp của nguồn ban đầu."
+        resolve: "Tích hợp bước tính toán lại nhãn phân loại (classification propagation) vào mọi pipeline ETL/ELT mỗi khi xảy ra phép join hoặc làm giàu dữ liệu (data enrichment): tập dữ liệu đầu ra mặc định kế thừa nhãn cao nhất của các nguồn đầu vào và kích hoạt rà soát lại khi tạo hồ sơ tổ hợp mới."
+        knowledge: "Độ nhạy cảm của dữ liệu mang tính cộng hưởng và tích lũy qua các phép biến đổi: ghép các tập dữ liệu có độ nhạy trung bình thường tạo ra hồ sơ hành vi có mức rủi ro cao hơn hẳn từng nguồn riêng lẻ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        situation: "Một hệ thống cũ lưu dữ liệu nhạy cảm nhưng không còn data owner sau khi tái cơ cấu tổ chức; các nhóm vận hành tiếp tục cấp quyền truy cập dựa trên giả định từ nhiều năm trước."
+        resolve: "Thực hiện rà soát gán lại data owner bắt buộc theo cấu trúc tổ chức mới (liên kết với vai trò quản lý bộ phận thay vì cá nhân cụ thể để tránh đứt gãy khi nhân sự đổi việc), tiến hành tái chứng nhận quyền truy cập (access recertification) và tạm dừng cấp quyền mới cho đến khi có owner xác nhận."
+        knowledge: "Data owner là đầu mối chịu trách nhiệm quyết định phân loại, phê duyệt quyền truy cập và thời hạn lưu trữ; dữ liệu thiếu chủ sở hữu dẫn đến tích lũy đặc quyền dư thừa (privilege creep) và thiếu người chịu trách nhiệm khi xảy ra sự cố."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        situation: "Hai nguồn dữ liệu cùng được hợp nhất nhưng một nguồn gắn nhãn Internal và nguồn kia gắn nhãn Restricted; quy tắc ưu tiên nhãn không được định nghĩa nên kết quả phân loại thay đổi theo thứ tự ingest."
+        resolve: "Định nghĩa quy tắc kế thừa nhãn tất định (deterministic high-water mark rule) trong bộ máy phân loại: khi hợp nhất nhiều nguồn, nhãn kết quả luôn lấy mức độ nhạy cao nhất (`Restricted > Confidential > Internal > Public`), hoàn toàn độc lập với thứ tự xử lý hoặc ingest."
+        knowledge: "Nguyên tắc 'high-water mark' trong kiểm soát luồng thông tin bảo đảm tính đơn điệu an toàn: kết hợp dữ liệu không bao giờ được làm giảm mức bảo mật của thành phần nhạy cảm nhất, và kết quả phân loại phải nhất quán trước mọi thứ tự thực thi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+
+  - groupID: 2
+    groupName: "Tối thiểu hóa thu thập, lược đồ và hiển thị dữ liệu"
+    cases:
+      - index: 0
+        situation: "Một form đăng ký yêu cầu ngày sinh đầy đủ, địa chỉ nhà và số điện thoại phụ dù dịch vụ chỉ cần xác minh người dùng đủ tuổi; nhóm sản phẩm chưa có bằng chứng cho nhu cầu của từng trường."
+        resolve: "Thiết kế lại biểu mẫu và API đăng ký để chỉ thu thập đúng trường tối thiểu cần thiết cho mục đích xác minh đủ tuổi (ví dụ xác nhận ngưỡng tuổi hoặc xóa ngay dữ liệu giấy tờ sau khi xác minh xong, loại bỏ địa chỉ nhà và số điện thoại phụ nếu chưa phát sinh dịch vụ liên quan); yêu cầu tài liệu hóa mục đích rõ ràng cho từng trường bắt buộc."
+        knowledge: "Nguyên tắc tối thiểu hóa dữ liệu (data minimization) yêu cầu chỉ thu thập dữ liệu phù hợp, liên quan và giới hạn ở mức thực sự cần thiết cho mục đích đã xác định. Mọi trường dư thừa đều làm tăng chi phí bảo vệ, nghĩa vụ tuân thủ và thiệt hại khi bị rò rỉ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một ứng dụng theo dõi hành vi thu thập vị trí chính xác liên tục dù tính năng chỉ cần biết người dùng có ở trong một khu vực rộng hay không; dữ liệu được giữ vô thời hạn cho mục đích có thể hữu ích sau này."
+        resolve: "Giảm độ chi tiết dữ liệu ngay tại nguồn thu thập (collection-time coarsening): chuyển đổi tọa độ chính xác sang mã vùng/thành phố rộng ngay trên thiết bị hoặc trước khi lưu trữ, chỉ lấy vị trí khi tính năng cần thay vì theo dõi nền liên tục và đặt thời hạn xóa tự động ngắn hạn."
+        knowledge: "Dữ liệu vị trí chính xác liên tục tiết lộ thói quen sinh hoạt, nơi ở và danh tính người dùng rất nhạy cảm. Thu thập ở độ hạt thô (coarse granularity) và loại bỏ thói quen giữ dữ liệu 'phòng khi hữu ích' giúp giảm mạnh bề mặt rủi ro quyền riêng tư."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một SDK analytics mặc định ghi email, device identifier và nội dung màn hình vào telemetry; đội sản phẩm không nhận ra dữ liệu cá nhân được gửi tới nhà cung cấp phân tích bên ngoài."
+        resolve: "Cấu hình chặt chế độ bảo mật của SDK trước khi tích hợp: tắt tự động ghi nội dung màn hình, loại bỏ hoàn toàn email và PII khỏi payload telemetry bằng allowlist trường được phép gửi, và thực hiện kiểm tra luồng dữ liệu gửi ra bên thứ ba (outbound data audit) trong quy trình kiểm thử."
+        knowledge: "Các SDK phân tích bên thứ ba thường bật sẵn cơ chế thu thập rộng mặc định để tối đa hóa dữ liệu sản phẩm, vô tình biến kênh telemetry thành đường rò rỉ PII và bí mật người dùng ra ngoài ranh giới kiểm soát của tổ chức."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một thay đổi schema bổ sung nhiều thuộc tính hồ sơ để phục vụ chiến dịch marketing nhưng không có bước review mục đích, tính cần thiết hoặc tác động tới phân loại dữ liệu trước khi phát hành."
+        resolve: "Bổ sung cổng kiểm soát quyền riêng tư vào quy trình thay đổi schema (schema-change privacy gate trong CI/CD hoặc quy trình phê duyệt thiết kế): mọi thay đổi thêm cột hoặc trường dữ liệu mới phải khai báo `dataOwner`, `classification`, `purpose` và `retention` trước khi được hợp nhất và triển khai."
+        knowledge: "Áp dụng 'Privacy by Design' ở tầng phát triển đòi hỏi đưa kiểm soát phân loại và tối thiểu hóa vào chính vòng đời phát triển phần mềm (SDLC), thay vì để schema phình to tự phát rồi mới đi kiểm toán bổ sung về sau."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Một API trả toàn bộ entity khách hàng gồm số định danh, địa chỉ và ghi chú nội bộ trong khi client chỉ cần tên hiển thị và trạng thái tài khoản; các ứng dụng tiêu thụ tự chọn bỏ qua field nhạy cảm."
+        resolve: "Chuyển sang nguyên tắc server-side projection và response schema tối giản theo từng endpoint/use-case: máy chủ chỉ truy vấn và trả về đúng các trường cần thiết (`displayName`, `accountStatus`), tuyệt đối không trả toàn bộ entity chứa số định danh hay ghi chú nội bộ để client tự lọc."
+        knowledge: "Ẩn dữ liệu ở phía client không phải biện pháp bảo mật vì toàn bộ payload vẫn đi qua mạng và đọc được qua proxy, DevTools hoặc gọi API trực tiếp (lỗ hổng Excessive Data Exposure). Tối thiểu hóa dữ liệu phải được thực thi ở tầng máy chủ trước khi phản hồi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        situation: "Một dashboard vận hành hiển thị dữ liệu chi tiết theo từng khách hàng cho mọi nhân viên hỗ trợ dù phần lớn tác vụ chỉ cần số liệu tổng hợp theo ngày và khu vực."
+        resolve: "Tách dashboard thành hai tầng: mặc định chỉ hiển thị số liệu tổng hợp (aggregated metrics theo ngày và khu vực) cho đa số nhân viên vận hành, và chỉ mở quyền truy vấn chi tiết từng khách hàng khi có ngữ cảnh tác vụ cụ thể (như mã ticket đang mở) kèm masking trường nhạy cảm và ghi audit log."
+        knowledge: "Hiển thị dữ liệu chi tiết mặc định cho toàn bộ nhân sự vận hành vi phạm nguyên tắc cần-biết (need-to-know) và tối thiểu hóa hiển thị. Cung cấp số liệu tổng hợp đáp ứng nhu cầu giám sát chung mà vẫn cô lập rủi ro truy cập trái phép hoặc rò rỉ nội bộ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+
+  - groupID: 3
+    groupName: "Giới hạn mục đích sử dụng, đồng ý và chia sẻ bên thứ ba"
+    cases:
+      - index: 0
+        situation: "Một nhóm phân tích muốn tái sử dụng dữ liệu thu thập cho chăm sóc khách hàng để huấn luyện mô hình dự đoán hành vi, nhưng mục đích mới chưa được đánh giá về tính tương thích và giới hạn sử dụng."
+        resolve: "Chặn sử dụng trực tiếp tập dữ liệu chăm sóc khách hàng cho huấn luyện mô hình cho đến khi hoàn tất đánh giá tính tương thích mục đích (purpose compatibility assessment), kiểm tra cơ sở pháp lý/đồng ý của người dùng, và áp dụng ẩn danh hóa hoặc tách biệt tập dữ liệu huấn luyện tối thiểu nếu được phê duyệt."
+        knowledge: "Nguyên tắc giới hạn mục đích (purpose limitation) quy định dữ liệu thu thập cho một mục đích cụ thể (như hỗ trợ kỹ thuật) không được tự ý tái sử dụng cho mục đích khác không tương thích (như phân tích dự đoán hành vi) nếu thiếu cơ sở hợp pháp hoặc sự đồng ý minh bạch."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Người dùng rút lại sự đồng ý cho một mục đích marketing nhưng dữ liệu của họ vẫn còn trong hệ thống chiến dịch, bản sao CRM và danh sách xuất định kỳ do quy trình đồng bộ không truyền trạng thái thay đổi."
+        resolve: "Thiết kế kiến trúc quản lý đồng ý tập trung (Consent Management) phát sự kiện thu hồi đồng bộ tới toàn bộ hệ thống hạ nguồn (CRM, nền tảng chiến dịch, kho phân tích và danh sách xuất định kỳ), kèm bước kiểm tra trạng thái đồng ý mới nhất (suppression check) ngay trước thời điểm gửi chiến dịch hoặc xuất dữ liệu."
+        knowledge: "Trạng thái đồng ý của người dùng là dữ liệu động có hiệu lực xuyên suốt vòng đời: nếu thay đổi đồng ý chỉ cập nhật ở một bảng gốc mà không lan truyền tới các bản sao và quy trình xuất, tổ chức sẽ tiếp tục xử lý dữ liệu trái phép sau khi người dùng đã rút quyền."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một nhà cung cấp nhận dữ liệu khách hàng để gửi thông báo rồi chuyển tiếp một phần cho subprocessor khác mà tổ chức không có danh sách bên nhận hoặc điều kiện xóa tương ứng."
+        resolve: "Bổ sung điều khoản hợp đồng xử lý dữ liệu (DPA) bắt buộc nhà cung cấp chỉ được sử dụng subprocessor nằm trong danh sách phê duyệt trước, thông báo khi thay đổi, ràng buộc nghĩa vụ bảo vệ và xóa dữ liệu tương đương xuống chuỗi subprocessor, đồng thời rà soát định kỳ danh sách bên nhận thực tế."
+        knowledge: "Trách nhiệm bảo vệ và tối thiểu hóa dữ liệu không chấm dứt khi dữ liệu rời sang nhà cung cấp bên thứ ba; chuỗi subprocessor không được kiểm soát tạo ra điểm mù trong bản đồ luồng dữ liệu và cản trở hoàn toàn việc thực thi yêu cầu xóa dữ liệu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một tập dữ liệu được chuyển sang khu vực địa lý khác để giảm chi phí lưu trữ nhưng metadata về nơi xử lý và các hạn chế chia sẻ theo hợp đồng không đi theo dữ liệu."
+        resolve: "Gắn thuộc tính định vị dữ liệu (`dataResidency`, `allowedRegions`, `contractRestrictions`) vào chính metadata của tập dữ liệu và cấu hình chính sách hạ tầng (region lock / policy-as-code) để chặn sao chép hoặc di chuyển dữ liệu ra ngoài khu vực địa lý được phép."
+        knowledge: "Di chuyển dữ liệu xuyên biên giới chịu sự chi phối của quy định lưu trú dữ liệu (data residency) và cam kết hợp đồng với khách hàng; khi metadata hạn chế không đi kèm dữ liệu, quyết định tối ưu chi phí hạ tầng rất dễ vi phạm tuân thủ pháp lý."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Một đối tác yêu cầu bản dump toàn bộ bảng khách hàng để đối soát trong khi chỉ cần mã giao dịch và trạng thái; hợp đồng chia sẻ không giới hạn trường dữ liệu hoặc thời hạn lưu bản sao."
+        resolve: "Từ chối cung cấp bản dump toàn bộ bảng khách hàng; thay bằng API hoặc tệp xuất tối giản chỉ chứa đúng `transactionId`, `timestamp` và `status` (hoặc token đối soát ẩn danh), ký thỏa thuận chia sẻ dữ liệu quy định rõ mục đích duy nhất, cấm sao lưu thứ cấp và đặt thời hạn tự động xóa bản sao phía đối tác."
+        knowledge: "Chia sẻ dữ liệu với bên ngoài phải tuân thủ cả tối thiểu hóa trường dữ liệu lẫn giới hạn thời hạn giữ bản sao: chuyển giao toàn bộ hồ sơ cá nhân chỉ để đối soát giao dịch làm mở rộng không cần thiết bán kính ảnh hưởng nếu đối tác gặp sự cố an ninh."
+        answer: ""
+        readmeRelated: {anchorList: []}
+
+  - groupID: 4
+    groupName: "Thời hạn lưu trữ và xóa dữ liệu xuyên suốt hệ thống"
+    cases:
+      - index: 0
+        situation: "Một tổ chức chưa xác định retention period cho từng loại dữ liệu nên bản ghi khách hàng, log, export và cache đều tồn tại nhiều năm sau khi mục đích nghiệp vụ kết thúc."
+        resolve: "Thiết lập bảng lịch trình lưu trữ dữ liệu (retention schedule) gắn theo từng loại dữ liệu và mục đích nghiệp vụ (dữ liệu giao dịch, log kỹ thuật, tệp xuất tạm, cache), sau đó tự động hóa cơ chế hết hạn TTL và job xóa theo lịch ở từng lớp lưu trữ."
+        knowledge: "Dữ liệu không có thời hạn lưu trữ rõ ràng sẽ tích tụ vô hạn (data hoarding), làm tăng chi phí lưu trữ, giảm hiệu năng hệ thống và phóng đại thiệt hại khi xảy ra rò rỉ vì dữ liệu cũ nhiều năm vẫn còn nguyên giá trị bị đánh cắp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một yêu cầu xóa dữ liệu cá nhân đã hoàn tất ở database chính nhưng dữ liệu vẫn còn trong replica, search index, cache và kho báo cáo; hệ thống chỉ ghi nhận thành công từ một dịch vụ."
+        resolve: "Thiết kế quy trình xóa dữ liệu dạng điều phối phân tán (orchestrated deletion) qua hàng đợi sự kiện tin cậy: phát lệnh xóa theo `subjectId` tới tất cả các hệ thống phụ thuộc (replica, search index, cache, data warehouse, object storage), theo dõi xác nhận từ từng kho và chỉ đánh dấu hoàn tất khi mọi thành phần đã xóa xong."
+        knowledge: "Trong kiến trúc hiện đại, một bản ghi dữ liệu được nhân bản sang nhiều hệ thống đọc, tìm kiếm và phân tích khác nhau. Xóa cục bộ chỉ ở database chính tạo ra trạng thái xóa nửa vời, khiến dữ liệu đã xóa vẫn xuất hiện qua tìm kiếm, báo cáo hoặc bộ nhớ đệm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một backup bất biến không thể chỉnh sửa trước thời hạn lưu giữ, và khi được restore để khôi phục thảm họa, các bản ghi đã có yêu cầu xóa trước đó xuất hiện trở lại trong môi trường hoạt động."
+        resolve: "Duy trì một danh sách xóa bền vững độc lập (tombstone / deletion log chỉ lưu định danh hash và mốc thời gian xóa, không giữ PII gốc) bên ngoài bản backup thông thường; trong quy trình khôi phục thảm họa (DR restore), chạy bước lọc áp dụng lại danh sách tombstone trước khi mở hệ thống phục vụ lưu lượng thật."
+        knowledge: "Bản sao lưu bất biến (immutable backup) là cần thiết để chống ransomware và mất dữ liệu, nhưng lại xung đột với quyền được xóa nếu khôi phục nguyên trạng quá khứ (data resurrection). Tách bảng tombstone gọn nhẹ giúp dung hòa cả tính bất biến của backup lẫn tuân thủ xóa dữ liệu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một legal hold được áp dụng cho toàn bộ tài khoản lưu trữ thay vì tập hồ sơ liên quan, khiến dữ liệu của nhiều cá nhân tiếp tục được giữ dù không thuộc phạm vi điều tra."
+        resolve: "Thu hẹp phạm vi legal hold về đúng mức đối tượng, hồ sơ hoặc vụ việc cụ thể (object-level/matter-scoped hold bằng tag hoặc vùng cô lập riêng) thay vì đóng băng toàn bộ tài khoản lưu trữ, và thiết lập rà soát định kỳ để gỡ bỏ hold ngay khi vụ việc kết thúc."
+        knowledge: "Legal hold tạm thời ghi đè lịch trình xóa bình thường vì nghĩa vụ pháp lý; tuy nhiên áp dụng quá rộng lên toàn bộ kho lưu trữ làm vô hiệu hóa chính sách retention cho hàng loạt dữ liệu không liên quan và tạo gánh nặng rủi ro dữ liệu quá hạn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Một job xóa dữ liệu báo trạng thái completed dù một số partition và object storage bucket bị timeout; không có đối soát độc lập để phát hiện các bản sao còn sót."
+        resolve: "Bắt buộc kiểm tra kết quả từng phân vùng/bucket trong job xóa (chỉ ghi `completed` khi 100% shard xác nhận thành công, tự động retry với backoff hoặc chuyển sang dead-letter queue cho phần lỗi), kết hợp chạy tác vụ đối soát độc lập (post-deletion verification) truy vấn đếm bản ghi quá hạn còn sót để cảnh báo."
+        knowledge: "Lỗi im lặng (silent partial failure) trong các tác vụ xóa phân tán là nguyên nhân phổ biến khiến tổ chức tin rằng mình tuân thủ retention trong khi dữ liệu hết hạn vẫn tồn đọng hàng tháng. Quy trình xóa cần cơ chế xác minh khép kín (closed-loop verification)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        situation: "Một yêu cầu truy cập và xóa dữ liệu chỉ cung cấp email hiện tại, trong khi hồ sơ cũ được lưu dưới alias, số điện thoại và mã khách hàng khác nhau ở các hệ thống; quy trình tìm kiếm bỏ sót một phần dữ liệu."
+        resolve: "Xây dựng đồ thị liên kết định danh (identity resolution mapping) nối toàn bộ mã khách hàng nội bộ, email hiện tại, alias cũ và số điện thoại qua các hệ thống kế thừa; khi nhận yêu cầu DSAR (truy cập hoặc xóa), phân giải danh sách đầy đủ các định danh liên quan (sau khi xác minh chủ thể hợp lệ) trước khi quét các kho dữ liệu."
+        knowledge: "Dữ liệu người dùng qua nhiều năm thường phân mảnh theo các định danh thay đổi (đổi email, hợp nhất tài khoản, hệ thống cũ); nếu quy trình tìm kiếm chỉ tra cứu theo một khóa đơn lẻ, tổ chức sẽ bỏ sót một phần hồ sơ khi thực hiện quyền truy cập hoặc xóa dữ liệu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+
+  - groupID: 5
+    groupName: "Bảo vệ dữ liệu kiểm thử, che giấu và ẩn danh hóa"
+    cases:
+      - index: 0
+        situation: "Một nhóm QA sao chép production database sang môi trường kiểm thử để tái hiện lỗi hiếm, nhưng bản dump chứa dữ liệu liên hệ thật và được nhiều nhà thầu truy cập."
+        resolve: "Cấm tuyệt đối sao chép dữ liệu production thô sang môi trường phát triển/kiểm thử; sử dụng dữ liệu tổng hợp (synthetic data) hoặc xây dựng pipeline tự động trích xuất và che giấu toàn bộ PII/bí mật ngay trong vùng production trước khi đưa bản đã làm sạch sang môi trường QA, kèm kiểm soát chặt quyền truy cập của nhà thầu."
+        knowledge: "Môi trường QA/staging thường có lớp bảo vệ hạ tầng, giám sát và phân quyền lỏng lẻo hơn nhiều so với production. Mang dữ liệu khách hàng thật sang QA làm mở rộng đột biến bề mặt tấn công cho dữ liệu thật."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Dữ liệu kiểm thử được masking bằng cách thay từng giá trị độc lập, làm hỏng quan hệ khóa ngoại và phân bố dữ liệu; nhóm phát triển sau đó xin dùng lại bản production để kiểm thử tích hợp."
+        resolve: "Áp dụng kỹ thuật masking bảo toàn định dạng và toàn vẹn tham chiếu (deterministic/format-preserving masking với khóa bí mật nhất quán theo từng lần tạo môi trường test, kết hợp sinh dữ liệu tổng hợp giữ phân phối thống kê) để môi trường QA vừa chạy ổn định kiểm thử tích hợp vừa không chứa dữ liệu thật."
+        knowledge: "Nếu giải pháp masking làm hỏng cấu trúc khóa ngoại hoặc phân phối dữ liệu khiến hệ thống test không dùng được, đội ngũ kỹ thuật sẽ có xu hướng lách quy trình để quay lại dùng dữ liệu thật (security usability failure). Bảo toàn tính toàn vẹn dữ liệu giả lập là điều kiện để tối thiểu hóa thành công."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một bộ dữ liệu đã masking vẫn giữ nguyên ngày sinh, mã vùng và thời điểm giao dịch hiếm, khiến một người có thể được nhận diện khi kết hợp với nguồn dữ liệu công khai."
+        resolve: "Không chỉ che các định danh trực tiếp (tên, email, số giấy tờ) mà phải xử lý cả các quasi-identifiers khi tạo bộ dữ liệu phân tích/kiểm thử: tổng quát hóa ngày sinh thành năm sinh hoặc nhóm tuổi, làm thô mã vùng địa lý và làm tròn thời điểm giao dịch (kết hợp kiểm tra ngưỡng k-anonymity) để tránh tái định danh."
+        knowledge: "Che giấu dữ liệu yếu (naive masking) chỉ xóa cột định danh trực tiếp nhưng giữ nguyên tổ hợp thuộc tính nhân khẩu học và dấu thời gian đặc trưng vẫn cho phép tái định danh cá nhân thông qua đối chiếu chéo với nguồn dữ liệu bên ngoài."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Nhóm hỗ trợ cần xem một phần số tài khoản để đối chiếu nhưng giao diện chỉ có chế độ hiển thị toàn bộ hoặc che toàn bộ; nhân viên thường tải file đầy đủ về máy để xử lý."
+        resolve: "Triển khai cơ chế che giấu động theo vai trò và tác vụ (dynamic partial masking, ví dụ chỉ hiển thị 4 số cuối tài khoản khi đối chiếu thông thường), chặn tải xuất tệp hàng loạt trên giao diện hỗ trợ và chỉ mở xem đầy đủ tạm thời khi có phê duyệt hoặc ticket hợp lệ kèm audit log."
+        knowledge: "Thiết kế quyền truy cập kiểu 'tất cả hoặc không có gì' tạo ma sát vận hành lớn và thúc đẩy hành vi tải dữ liệu ra ngoài kiểm soát (shadow exports). Che giấu một phần vừa đủ phục vụ nghiệp vụ đối soát là cách hiệu quả để giảm rủi ro lộ thông tin."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Một tokenization service tạo token ổn định cho cùng số định danh nhưng bảng ánh xạ token được cấp quyền đọc rộng, khiến nhiều nhóm có thể khôi phục dữ liệu gốc ngoài mục đích."
+        resolve: "Cô lập hoàn toàn kho bảng ánh xạ của dịch vụ tokenization (token vault) về mặt mạng, xác thực và phân quyền: chỉ cho phép các dịch vụ được phê duyệt tường minh gọi API giải mã token (detokenization) theo từng mục đích cụ thể kèm giới hạn tốc độ và ghi audit log, tuyệt đối không cấp quyền đọc trực tiếp bảng ánh xạ cho các nhóm phân tích hay vận hành chung."
+        knowledge: "Tokenization chỉ bảo vệ dữ liệu khỏi các hệ thống hạ nguồn khi ranh giới giải mã được kiểm soát chặt chẽ tại token vault. Nếu bảng ánh xạ bị mở quyền đọc rộng, token ổn định mất tác dụng bảo vệ và trở thành định danh dễ đảo ngược."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        situation: "Khóa dùng để tái liên kết dữ liệu pseudonymized bị lưu chung với tập dữ liệu đã thay thế định danh; một sự cố quyền truy cập làm cả dữ liệu và khóa ánh xạ cùng bị lộ."
+        resolve: "Tách biệt hoàn toàn tập dữ liệu đã giả danh (pseudonymized dataset) khỏi khóa hoặc bảng ánh xạ tái liên kết (re-identification key/lookup table): đặt khóa ở tài khoản/kho riêng với kiểm soát truy cập độc lập và bảo vệ bằng KMS, không bao giờ cấp cùng một nhóm hoặc cùng kết nối quyền đọc cả hai bên."
+        knowledge: "Pseudonymization là quá trình có thể đảo ngược: dữ liệu giả danh vẫn được coi là dữ liệu cá nhân và chỉ phát huy tác dụng giảm rủi ro khi thông tin bổ sung dùng để tái định danh được lưu tách biệt dưới các biện pháp kỹ thuật và tổ chức chặt chẽ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        situation: "Một tập dữ liệu được gọi là anonymized sau khi xóa tên và email, nhưng vẫn giữ nghề nghiệp hiếm, khu vực nhỏ và ngày tham gia chính xác; một bên nhận đã liên kết được nhiều bản ghi với cá nhân."
+        resolve: "Đánh giá rủi ro tái định danh chính thức trước khi công bố dữ liệu là ẩn danh: áp dụng các kỹ thuật tổng quát hóa (generalization), nhiễu có kiểm soát hoặc cắt bỏ ngoại lệ (outlier suppression) đối với nghề nghiệp hiếm, đơn vị địa lý nhỏ và ngày chính xác để đạt chuẩn k-anonymity/l-diversity hoặc differential privacy, thay vì chỉ xóa cột định danh trực tiếp."
+        knowledge: "Xóa tên và email chỉ là de-identification sơ bộ (gần với pseudonymization) chứ chưa phải anonymization thực sự. Nếu một bên nhận vẫn có thể phân biệt và liên kết cá nhân từ tổ hợp thuộc tính hiếm, tập dữ liệu đó vẫn phải chịu toàn bộ ràng buộc bảo vệ như dữ liệu cá nhân."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        situation: "Một báo cáo tổng hợp hiển thị kết quả cho nhóm chỉ có hai người, khiến người xem suy ra thuộc tính của một cá nhân dù dữ liệu đã bỏ định danh trực tiếp."
+        resolve: "Áp dụng ngưỡng ẩn ô nhóm nhỏ (small-cell suppression, ví dụ không hiển thị kết quả khi nhóm có ít hơn `k` cá nhân như `k < 5` hoặc `k < 10`) và che bổ sung các ô phụ liên quan (secondary suppression) để tránh tính ngược từ tổng hàng hoặc tổng cột."
+        knowledge: "Báo cáo thống kê tổng hợp trên nhóm kích thước quá nhỏ (low-cardinality bucket) dễ bị suy diễn ngược thuộc tính cá nhân (singling out / attribute disclosure), đặc biệt khi người xem biết trước một cá nhân thuộc nhóm đó."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        situation: "Một dashboard cho phép chạy nhiều truy vấn tổng hợp với bộ lọc gần giống nhau; người dùng so sánh chênh lệch kết quả để suy ra giá trị của một cá nhân trong nhóm nhỏ."
+        resolve: "Chống tấn công suy diễn sai phân (differencing attack) bằng cách kết hợp nhiều lớp: áp đặt kích thước nhóm tối thiểu ở cả kết quả lẫn phần bổ sung, giới hạn tần suất và độ tương đồng truy vấn, lượng tử hóa bộ lọc hoặc áp dụng cơ chế nhiễu vi phân (differential privacy) cho các báo cáo tự phục vụ."
+        knowledge: "Ngay cả khi từng truy vấn đơn lẻ đều thỏa mãn ngưỡng nhóm tối thiểu, kẻ tấn công có thể chạy hai truy vấn chỉ sai khác đúng một người rồi lấy hiệu hai tổng để trích xuất chính xác thông tin của cá nhân đơn lẻ đó."
+        answer: ""
+        readmeRelated: {anchorList: []}
+
+  - groupID: 6
+    groupName: "Kiểm soát log, dấu vết kỹ thuật, bản xuất và bản sao dữ liệu"
+    cases:
+      - index: 0
+        situation: "Log ứng dụng ghi nguyên query string chứa email và số hồ sơ, sau đó được sao chép sang hệ thống log tập trung có nhiều nhóm vận hành được cấp quyền đọc."
+        resolve: "Cấm truyền email, số hồ sơ hoặc PII qua URL query string (chuyển sang request body hoặc dùng định danh nội bộ không nhạy cảm), đồng thời cấu hình bộ lọc redaction tại web server/reverse proxy và log collector để cắt bỏ hoặc che mọi tham số nhạy cảm trước khi đẩy về hệ thống log tập trung."
+        knowledge: "URL query string mặc định được ghi lại nguyên văn bởi hầu hết web server, load balancer và proxy cache. Đưa dữ liệu cá nhân vào query string kết hợp với log tập trung đọc rộng tạo ra kênh rò rỉ dữ liệu âm thầm ngoài kiểm soát phân quyền của ứng dụng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Distributed trace tự động thu thập toàn bộ request header và body attribute, khiến access token, email và dữ liệu biểu mẫu xuất hiện trong trace backend."
+        resolve: "Tắt tính năng tự động ghi full request/response body và headers nhạy cảm trong agent/collector tracing; thiết lập danh sách redaction cho `Authorization`, `Cookie`, các trường PII trong span attributes và đặt cơ chế kiểm tra làm sạch (scrubbing pipeline) tại collector trước khi lưu vào trace backend."
+        knowledge: "Công cụ quan sát hiện đại (distributed tracing/APM) thu thập dữ liệu rất sâu để gỡ lỗi; nếu không áp dụng tối thiểu hóa và redaction ngay ở tầng thu thập, trace backend sẽ trở thành kho chứa bản sao đầy đủ của bí mật xác thực và dữ liệu người dùng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một exception message chứa số định danh và nội dung request được gửi tới dịch vụ theo dõi lỗi bên ngoài; nhóm phát triển không có quy tắc redaction trước khi export."
+        resolve: "Cài đặt hook làm sạch dữ liệu (scrubber) ngay trên SDK gửi lỗi để loại bỏ hoàn toàn số định danh, email, token và nội dung request body trước khi dữ liệu rời khỏi hệ thống; chỉ đính kèm mã tương quan (`requestId`, `errorCode`) và thông điệp lỗi chung không chứa dữ liệu người dùng."
+        knowledge: "Gửi stack trace kèm biến ngữ cảnh và request payload ra dịch vụ theo dõi lỗi bên thứ ba làm chuyển giao dữ liệu nhạy cảm ra ngoài ranh giới tin cậy mà không qua quy trình phân loại, đồng ý hay ký kết xử lý dữ liệu phù hợp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Crash dump và heap dump được tạo khi xử lý sự cố có thể chứa token, thông tin cá nhân và nội dung giao dịch, nhưng file được lưu trong thư mục chia sẻ mà không có retention hoặc access review."
+        resolve: "Chuyển cấu hình lưu crash/heap dump vào phân vùng cô lập được mã hóa chỉ dành riêng cho nhân sự xử lý sự cố được ủy quyền, áp đặt thời hạn xóa tự động cực ngắn (ví dụ 24–72 giờ sau khi phân tích xong) và tắt sinh dump tự động trên các dịch vụ không cần thiết."
+        knowledge: "Memory dump chụp toàn bộ trạng thái RAM tại thời điểm sự cố, nghĩa là chứa cả khóa giải mã ngắn hạn, session token và plaintext vừa xử lý. Lưu dump ở thư mục chia sẻ thiếu kiểm soát tương đương với mở khóa toàn bộ dữ liệu đang xử lý của hệ thống."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Nhân viên xuất CSV chứa hồ sơ khách hàng để gửi qua email cho đối tác, trong khi kênh chia sẻ được phê duyệt chỉ hỗ trợ tập con đã masking và có thời hạn."
+        resolve: "Tắt tính năng xuất tệp CSV không kiểm soát cho nhân viên thông thường (hoặc chặn gửi tệp đính kèm nhạy cảm qua email bằng chính sách DLP), đồng thời cung cấp quy trình xuất tự phục vụ qua kênh chia sẻ được phê duyệt tự động áp dụng masking đúng trường hợp đồng, mã hóa và tự hết hạn liên kết."
+        knowledge: "Email là kênh truyền không kiểm soát được bản sao sau khi gửi (không thể thu hồi hay giới hạn người nhận tiếp theo). Khi kênh được phê duyệt quá bất tiện hoặc thiếu quy trình chuẩn, người dùng sẽ tìm cách lách qua export thủ công (shadow data sharing)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        situation: "Một bản sao dữ liệu production được đồng bộ tự động vào laptop của nhà phân tích qua thư mục cloud cá nhân; chính sách endpoint không phát hiện dữ liệu nhạy cảm rời khỏi vùng kiểm soát."
+        resolve: "Ngăn chặn tải dữ liệu production trực tiếp xuống thiết bị cá nhân bằng cách buộc phân tích dữ liệu qua môi trường clean-room/VDI không cho phép tải cục bộ, kết hợp chính sách DLP trên endpoint để phát hiện và chặn đồng bộ lên dịch vụ cloud cá nhân cùng giới hạn quyền export hàng loạt."
+        knowledge: "Một bản sao dữ liệu rời khỏi vùng quản lý sang thiết bị đầu cuối và dịch vụ lưu trữ cá nhân sẽ thoát khỏi mọi kiểm soát truy cập, mã hóa quản trị và lịch trình xóa của doanh nghiệp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        situation: "Môi trường staging có cùng quyền truy cập với production và chứa dữ liệu thật đã masking một phần; tài khoản của nhà cung cấp vẫn hoạt động sau khi hợp đồng hỗ trợ kết thúc."
+        resolve: "Tách biệt hoàn toàn mô hình phân quyền giữa staging và production, thay thế dữ liệu bán che giấu trên staging bằng dữ liệu tổng hợp hoặc đã làm sạch triệt để toàn bộ liên kết cá nhân, và tự động hóa quy trình thu hồi tài khoản nhà cung cấp ngay khi kết thúc thời hạn hợp đồng."
+        knowledge: "Cấp quyền ngang hàng giữa môi trường không phải production và production kết hợp với bỏ sót thu hồi tài khoản bên ngoài (orphan vendor accounts) tạo con đường xâm nhập ít được giám sát nhưng vẫn thu được dữ liệu thật."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        situation: "Một nhà cung cấp SaaS xác nhận đã xóa dữ liệu khỏi tenant chính nhưng không cung cấp bằng chứng về backup, log, subprocessor và các bản export mà họ đã tạo."
+        resolve: "Bổ sung yêu cầu trong hợp đồng và đánh giá nhà cung cấp (vendor assurance): buộc SaaS cung cấp chứng nhận/bằng chứng xóa bao phủ toàn bộ phạm vi (tenant chính, lịch hết hạn backup bất biến, log liên quan, danh sách subprocessor đã thực thi xóa và bản xuất lưu trữ) cùng cam kết SLA thời hạn tối đa hoàn tất xóa."
+        knowledge: "Xác nhận xóa chỉ ở giao diện tenant chính của nhà cung cấp không bảo đảm dữ liệu đã biến mất khỏi hệ sinh thái lưu trữ của họ; quản trị bên thứ ba đòi hỏi xác minh trọn vẹn vòng đời dữ liệu tại tất cả các điểm sao lưu và xử lý phụ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+
+  - groupID: 7
+    groupName: "Quản trị dòng dữ liệu, di chuyển dữ liệu và thực thi vòng đời lưu trữ"
+    cases:
+      - index: 0
+        situation: "Data lineage chỉ ghi nhận bảng nguồn và bảng đích, không lưu transformation hoặc danh sách người nhận; khi phát hiện rò rỉ, tổ chức không thể xác định các báo cáo chứa trường nhạy cảm."
+        resolve: "Mở rộng hệ thống data lineage sang mức cột (column-level lineage) ghi nhận rõ các phép biến đổi, làm giàu, hợp nhất và danh sách các dashboard, tệp xuất, API hoặc bên nhận hạ nguồn tiêu thụ từng trường nhạy cảm để có thể truy vết tác động tức thì khi xảy ra sự cố."
+        knowledge: "Lineage ở mức bảng thô không đủ để trả lời trường PII nào đã đi vào báo cáo hoặc bảng đích nào sau khi qua nhiều bước ETL. Column-level lineage là công cụ thiết yếu để lan truyền phân loại và khoanh vùng phạm vi điều tra rò rỉ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một dự án migration chuyển dữ liệu sang kho mới nhưng không chuyển classification label, purpose tag và retention metadata; dữ liệu Restricted được nhập vào vùng mặc định Internal."
+        resolve: "Bắt buộc đóng gói siêu dữ liệu phân loại, mục đích và retention như một phần không thể tách rời của kế hoạch di trú dữ liệu (metadata-first migration), chặn hoàn toàn thao tác chuyển dữ liệu sang kho mới nếu chưa ánh xạ nhãn sang schema đích và đặt mặc định fail-safe tối đa thay vì hạ xuống Internal."
+        knowledge: "Di chuyển hạ tầng lưu trữ thường chỉ tập trung vào tính toàn vẹn byte dữ liệu mà bỏ quên siêu dữ liệu quản trị (governance metadata), dẫn đến hạ cấp ngầm mức bảo vệ (silent classification downgrade) trên kho mới."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một nhóm muốn đưa lịch sử hỗ trợ khách hàng vào tập dữ liệu huấn luyện AI; bản ghi chứa thông tin sức khỏe, tài chính và nội dung riêng tư không được phân loại hoặc loại bỏ trước ingest."
+        resolve: "Xây dựng cổng tiền xử lý làm sạch bắt buộc (PII/PHI/PCI scrubbing & classification gate) trước khi đưa bất kỳ dữ liệu phi cấu trúc nào vào kho huấn luyện AI; loại bỏ hoặc thay thế thực thể nhạy cảm, lọc bỏ các phân loại bị cấm huấn luyện theo chính sách và chỉ dùng dữ liệu đã qua kiểm duyệt mục đích."
+        knowledge: "Dữ liệu phi cấu trúc như lịch sử hỗ trợ thường chứa thông tin nhạy cảm ngoài dự kiến (sức khỏe, tài chính, bí mật cá nhân). Đưa thẳng vào huấn luyện mô hình AI tạo ra rủi ro mô hình ghi nhớ và làm lộ lại dữ liệu huấn luyện trong đầu ra (data extraction attack)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một retention policy được cấu hình theo ngày tạo bản ghi nhưng dữ liệu được sao chép sang kho khác với timestamp mới, khiến thời hạn lưu giữ bị kéo dài sau mỗi lần migration."
+        resolve: "Tách riêng trường nghiệp vụ bất biến `originalCreatedAt` (hoặc `retentionAnchorDate` / `expiresAt` cố định) khỏi timestamp kỹ thuật `insertedAt` của hệ thống lưu trữ đích, và bảo tồn nguyên giá trị mốc tính retention qua mọi lần sao chép hay di trú dữ liệu."
+        knowledge: "Dựa vào timestamp chèn dữ liệu của cơ sở dữ liệu đích để tính thời hạn lưu trữ khiến mỗi lần di trú hoặc khôi phục lại vô tình gia hạn thêm một chu kỳ lưu trữ mới, phá vỡ cam kết vòng đời dữ liệu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Job retention chạy thành công theo lịch nhưng không có metric về số bản ghi đã xóa, số lỗi theo partition hoặc tuổi dữ liệu còn tồn tại; các lỗi âm thầm kéo dài nhiều tháng."
+        resolve: "Trang bị bộ chỉ số quan sát (observability metrics) cho mọi job retention: theo dõi số bản ghi đủ điều kiện xóa, số bản ghi xóa thành công, lỗi chi tiết theo từng partition và cảnh báo tự động ngay khi tuổi dữ liệu cũ nhất vượt quá ngưỡng retention cho phép."
+        knowledge: "Một tác vụ xóa chỉ báo 'thành công' về mặt tiến trình cron nhưng bỏ qua lỗi cục bộ hoặc không đo tồn đọng thực tế tạo ra điểm mù vận hành kéo dài. Giám sát tuổi dữ liệu còn tồn tại (max data age metric) là thước đo trực tiếp nhất của tuân thủ retention."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        situation: "Một hệ thống cho phép người dùng tải dữ liệu đã hết hạn từ kho archive vì quyền truy cập không kiểm tra retention state, dù giao diện chính đã ẩn bản ghi."
+        resolve: "Thực thi kiểm tra trạng thái vòng đời (`retentionState != EXPIRED` và không thuộc legal hold hợp lệ) ngay trong bộ quy tắc truy cập của kho archive cũng như ẩn trên UI, đồng thời tách dữ liệu chờ hủy thực tế vào vùng cách ly chỉ dành cho tiến trình dọn dẹp hệ thống."
+        knowledge: "Ẩn dữ liệu hết hạn ở giao diện người dùng mà không khóa quyền truy cập ở API/kho archive là lỗi bảo mật dựa vào che giấu (security by obscurity). Quyền truy cập dữ liệu phải bị thu hồi ngay tại thời điểm hết hạn mục đích, trước cả khi tiến trình xóa vật lý hoàn tất."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        situation: "Một quy trình xóa dùng cryptographic erasure nhưng data encryption key được backup và tái sử dụng cho nhiều tập dữ liệu; việc hủy một khóa có thể ảnh hưởng ngoài phạm vi dự kiến."
+        resolve: "Đảm bảo mỗi tập dữ liệu hoặc từng chủ thể dữ liệu (tenant/user) có chu kỳ xóa độc lập phải sử dụng Data Encryption Key riêng biệt (key-per-scope isolation) không sao lưu chung vào bản backup vĩnh viễn không thể hủy, nhờ đó việc xóa khóa chỉ hủy quyền đọc đúng phạm vi mục tiêu."
+        knowledge: "Cryptographic erasure (xóa dữ liệu bằng cách hủy khóa giải mã) chỉ chính xác và an toàn khi phạm vi khóa khớp 1-1 với phạm vi dữ liệu cần xóa; dùng chung một khóa cho nhiều tập dữ liệu hoặc giữ bản sao khóa trong backup làm phá vỡ tính chọn lọc lẫn tính triệt để của việc xóa."
+        answer: ""
+        readmeRelated: {anchorList: []}
+
+  - groupID: 8
+    groupName: "Kiểm toán tuân thủ, đánh giá tác động và ứng phó rò rỉ vòng đời"
+    cases:
+      - index: 0
+        situation: "Một tổ chức ghi audit log chi tiết mọi lần đọc dữ liệu để đáp ứng điều tra, nhưng log audit lại chứa nguyên giá trị nhạy cảm và được lưu lâu hơn dữ liệu nghiệp vụ."
+        resolve: "Chuẩn hóa cấu trúc audit log chỉ ghi nhận sự kiện và ngữ cảnh truy cập (`who`, `when`, `action`, `objectId/recordHash`, `reasonCode`), loại bỏ hoàn toàn giá trị nhạy cảm thực tế (before/after plaintext values của PII/bí mật) khỏi log kiểm toán và đặt retention cho audit log riêng biệt theo yêu cầu pháp lý."
+        knowledge: "Ghi nguyên giá trị dữ liệu nhạy cảm vào audit log biến chính nhật ký bảo mật thành một bản sao dữ liệu có độ rủi ro cao và kéo dài vòng đời tồn tại của dữ liệu cá nhân vượt quá thời hạn lưu trữ của dữ liệu nghiệp vụ gốc."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một tính năng phát hiện gian lận cần dữ liệu chi tiết trong thời gian ngắn, nhưng nhóm vận hành muốn giữ toàn bộ bản ghi vô thời hạn để phục vụ phân tích tương lai; chưa có cơ chế tách mục đích và thời hạn."
+        resolve: "Tách luồng dữ liệu thành hai kho theo mục đích: giữ dữ liệu giao dịch chi tiết ở kho chống gian lận với retention ngắn hạn nghiêm ngặt (ví dụ 30–90 ngày), đồng thời trích xuất tập đặc trưng đã tổng hợp/ẩn danh hóa hoàn toàn sang kho phân tích dài hạn sau khi loại bỏ mọi yếu tố định danh."
+        knowledge: "Một kho dữ liệu không thể phục vụ hai mục đích có yêu cầu bảo mật và thời hạn trái ngược mà vẫn giữ nguyên độ chi tiết thô. Tách biệt mục đích (purpose separation) kết hợp chuyển đổi sang dạng ẩn danh cho phân tích dài hạn giúp cân bằng giữa giá trị dữ liệu và tối thiểu hóa."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một DPIA được thực hiện trước khi ra mắt tính năng nhưng thiết kế sau đó bổ sung nguồn dữ liệu, bên nhận và mục đích mới mà không kích hoạt đánh giá lại."
+        resolve: "Gắn điều kiện kích hoạt đánh giá lại DPIA (DPIA re-assessment trigger) vào quy trình quản lý thay đổi kiến trúc và sản phẩm: bất kỳ thay đổi nào bổ sung nguồn dữ liệu nhạy cảm mới, đối tác/bên nhận mới, chuyển vùng lưu trữ hoặc mục đích xử lý mới đều phải cập nhật DPIA trước khi phát hành."
+        knowledge: "DPIA (Data Protection Impact Assessment) không phải thủ tục một lần lúc ra mắt mà là quy trình đánh giá rủi ro sống gắn liền với sự tiến hóa của hệ thống; thay đổi phạm vi dữ liệu hoặc luồng chia sẻ làm mất hiệu lực của đánh giá rủi ro ban đầu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một chính sách classification và minimization được mô tả trong tài liệu nhưng không có kiểm tra trong schema review hoặc pipeline, nên các trường nhạy cảm mới liên tục được thêm mà không có owner hay purpose tag."
+        resolve: "Chuyển hóa chính sách thành kiểm soát tự động trong kỹ thuật (policy-as-code): tích hợp linter/check vào CI/CD để từ chối migration hoặc API schema mới nếu thiếu khai báo `owner`, `classification`, `purpose` và `retention`, kết hợp quét định kỳ cấu trúc dữ liệu thực tế đối chiếu với danh mục đã phê duyệt."
+        knowledge: "Chính sách bảo mật chỉ nằm trên văn bản mà thiếu điểm chốt kỹ thuật (enforcement gates) sẽ nhanh chóng bị bỏ qua dưới áp lực tiến độ phát hành sản phẩm. Tự động hóa kiểm tra tuân thủ ngay trong pipeline giúp phát hiện vi phạm sớm với chi phí thấp nhất."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Một sự cố rò rỉ xuất phát từ bản export cũ trong thư mục cộng tác; tổ chức không biết ai đã tải file, bản sao nào còn tồn tại và bên nhận nào cần được thông báo hoặc yêu cầu xóa."
+        resolve: "Thiết lập cơ chế quản trị bản xuất dữ liệu (export governance): gắn metadata truy vết vào tệp xuất, bắt buộc lưu qua kho có audit log lượt tải xuống và tự động hết hạn quyền chia sẻ, đồng thời thực thi quy trình ứng phó sự cố rà soát audit log và lineage để khoanh vùng bên nhận, yêu cầu xác nhận xóa bản sao và thông báo cho các chủ thể bị ảnh hưởng theo quy định."
+        knowledge: "Không có truy vết xuất dữ liệu (export auditability) và vòng đời tự hủy cho tệp cộng tác làm tổ chức mất hoàn toàn khả năng đánh giá phạm vi thiệt hại (blast radius assessment) khi sự cố xảy ra, kéo dài thời gian xử lý và tăng rủi ro pháp lý."
+        answer: ""
+        readmeRelated: {anchorList: []}

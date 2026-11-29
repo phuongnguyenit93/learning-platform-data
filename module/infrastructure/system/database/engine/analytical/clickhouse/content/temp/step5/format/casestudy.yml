@@ -1,0 +1,342 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Kiến trúc MergeTree, Khóa sắp xếp và Phân vùng"
+    cases:
+      - index: 0
+        situation: "Một sàn thương mại điện tử ghi 900 triệu sự kiện xem sản phẩm mỗi ngày vào PostgreSQL; dashboard doanh thu và hành vi theo giờ mất hơn 40 giây trong giờ cao điểm, trong khi bộ phận kinh doanh yêu cầu truy vấn dưới 5 giây và giữ dữ liệu 18 tháng, nên nhóm dữ liệu cần đánh giá cách đưa khối lượng phân tích này sang ClickHouse."
+        resolve: "Tách tải phân tích sang ClickHouse theo mô hình CQRS/ETL: giữ PostgreSQL cho giao dịch OLTP, đẩy luồng sự kiện theo lô hoặc qua Kafka sang bảng họ `MergeTree` trong ClickHouse, phân vùng theo tháng (`toYYYYMM(event_time)`), đặt khóa sắp xếp phù hợp mẫu lọc của dashboard, kết hợp `Materialized View` tiền tổng hợp theo giờ và thiết lập `TTL` 18 tháng tự động chuyển tầng lạnh hoặc xóa dữ liệu cũ. Áp dụng khi báo cáo đọc tổng hợp trên tập lớn và chấp nhận độ trễ đồng bộ vài giây."
+        knowledge: "ClickHouse lưu dữ liệu dạng cột (columnar storage) và nén độc lập từng cột trong các `part` bất biến của `MergeTree`, nên truy vấn phân tích chỉ đọc đúng cột cần thiết và tận dụng vectorized execution cùng sparse primary index để đạt độ trễ dưới vài giây trên hàng trăm tỷ dòng, khác với B-tree theo dòng của PostgreSQL vốn tối ưu cho giao dịch từng bản ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống phân tích đa khách hàng có 600 doanh nghiệp và bảng sự kiện 2 tỷ dòng; phần lớn truy vấn lọc theo mã khách hàng, khoảng ngày và loại sự kiện, nhưng nhóm kỹ thuật chưa thống nhất khóa sắp xếp của bảng MergeTree vì mỗi thứ tự cột dẫn đến hiệu năng khác nhau."
+        resolve: "Đặt cột lọc đẳng thức có độ chọn lọc cao và xuất hiện thường xuyên nhất trong `WHERE` lên đầu `ORDER BY`, ưu tiên `(tenant_id, event_type, toDate(event_time), event_time)` nếu hầu hết truy vấn lọc theo cả khách hàng lẫn loại sự kiện, hoặc `(tenant_id, toStartOfDay(event_time), event_type, event_time)` nếu khoảng ngày hẹp và thường lọc nhiều loại sự kiện cùng lúc. Kiểm chứng bằng `EXPLAIN indexes = 1` để đối chiếu số `granule` bị đọc trước khi chốt lược đồ."
+        knowledge: "Primary index của `MergeTree` là sparse index lưu một mốc (mark) cho mỗi `granule` (mặc định 8.192 dòng) theo thứ tự từ điển của `ORDER BY`; tìm kiếm nhị phân chỉ cắt tỉa hiệu quả nhất ở các cột dẫn đầu (prefix columns) hoặc khi cột đứng trước có ít giá trị phân biệt, đồng thời thứ tự `ORDER BY` quyết định trực tiếp tỷ lệ nén cột nhờ gom các giá trị giống nhau nằm liền kề."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nền tảng quảng cáo tạo 300 triệu lượt hiển thị mỗi ngày và đang chia partition theo mã chiến dịch; khi số chiến dịch tăng mạnh, việc quản lý partition và các part trở nên tốn kém, đòi hỏi thiết kế lại chiến lược phân vùng theo nhu cầu truy vấn và vòng đời dữ liệu."
+        resolve: "Loại bỏ `campaign_id` khỏi `PARTITION BY` và chuyển sang phân vùng theo thời gian có độ hạt thô vừa phải như `toYYYYMM(event_time)` hoặc `toYYYYMMDD(event_time)` tùy mức độ giữ/xóa dữ liệu, đồng thời chuyển `campaign_id` vào `ORDER BY` (ví dụ `(campaign_id, event_time)` hoặc `(toDate(event_time), campaign_id)`) để phục vụ lọc nhanh. Dựng bảng mới với cấu trúc chuẩn, nạp chuyển dữ liệu lịch sử theo lô và hoán đổi bảng qua `EXCHANGE TABLES` để chấm dứt bùng nổ `part`."
+        knowledge: "`PARTITION BY` trong ClickHouse tách bảng thành các thư mục `part` vật lý độc lập, và mỗi lô `INSERT` sẽ tạo ít nhất một `part` cho mỗi `partition` xuất hiện trong lô; phân vùng theo cột có cardinality cao như `campaign_id` làm số `part` tăng vọt, gây nghẽn merge, quá tải metadata và dễ chạm giới hạn `parts_to_throw_insert`, trong khi `PARTITION BY` vốn phục vụ quản trị vòng đời (`DROP PARTITION`, `TTL`) và cắt tỉa phân vùng thô theo thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhà máy theo dõi 20.000 cảm biến gửi số đo mỗi 10 giây; người vận hành thường xem xu hướng theo dây chuyền, thiết bị và thời gian, nhưng truy vấn quét quá nhiều dữ liệu vì cách sắp xếp và phân vùng bảng hiện tại không phù hợp."
+        resolve: "Phân vùng bảng theo tháng (`PARTITION BY toYYYYMM(ts)`) để kiểm soát số lượng `part`, đồng thời đặt `ORDER BY (line_id, device_id, ts)` (hoặc `(line_id, toStartOfHour(ts), device_id, ts)` nếu hay tổng hợp toàn dây chuyền trong khoảng ngắn) để gom dữ liệu từng thiết bị vào các `granule` liên tiếp. Với dashboard xem tổng quan dài ngày, bổ sung `Materialized View` tiền tổng hợp theo phút/giờ để tránh quét hàng tỷ bản ghi thô 10 giây."
+        knowledge: "Nếu đặt cột thời gian `ts` đứng đầu `ORDER BY`, số đo của 20.000 cảm biến ở mỗi chu kỳ 10 giây sẽ nằm xen kẽ nhau, buộc truy vấn của một thiết bị phải quét gần như toàn bộ dữ liệu trong khoảng thời gian; đưa `line_id` và `device_id` lên trước `ts` giúp sparse index định vị chính xác cụm `granule` của thiết bị mục tiêu và cải thiện mạnh tỷ lệ nén chuỗi số đo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Quản lý Part, Khử trùng lặp và Mutation"
+    cases:
+      - index: 0
+        situation: "Ứng dụng giao hàng đẩy từng sự kiện GPS riêng lẻ vào ClickHouse, tạo hàng chục nghìn part nhỏ trong giờ cao điểm và làm hàng đợi merge tăng liên tục; nhóm vận hành phải xác định nguyên nhân từ nhịp ghi và cách tổ chức nạp dữ liệu."
+        resolve: "Ngừng `INSERT` đồng bộ từng bản ghi đơn lẻ từ ứng dụng; gom lô (micro-batching) phía producer hoặc tầng thu thập (ví dụ 10.000–100.000 dòng hoặc mỗi 1–5 giây một lần ghi), hoặc bật `async_insert = 1` kết hợp tinh chỉnh `async_insert_max_data_size` và `wait_for_async_insert` để ClickHouse tự gom các ghi nhỏ trong bộ đệm thành ít `part` lớn hơn. Theo dõi `system.parts` và `system.merges` để đảm bảo tốc độ tạo `part` mới thấp hơn tốc độ merge nền."
+        knowledge: "Mỗi lệnh `INSERT` đồng bộ vào `MergeTree` sinh ra ít nhất một thư mục `part` mới cho mỗi `partition` có mặt trong gói dữ liệu; nhịp ghi từng dòng tần suất cao tạo ra hàng chục nghìn `part` nhỏ làm tăng vọt chi phí I/O, tiêu tốn tài nguyên tiến trình merge nền (`background_pool`) và nếu vượt ngưỡng `parts_to_delay_insert` / `parts_to_throw_insert` sẽ khiến hệ thống làm chậm hoặc từ chối ghi mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống CDC chuyển thay đổi đơn hàng từ MySQL sang ClickHouse qua hàng đợi và có thể gửi lại cùng một bản ghi sau lỗi mạng; báo cáo đếm đơn bị trùng, buộc nhóm phân tích xác định quy tắc nhận diện phiên bản và tính duy nhất của dữ liệu."
+        resolve: "Dùng `ReplacingMergeTree(version_col)` (hoặc `ReplicatedReplacingMergeTree`) với `ORDER BY (order_id)` làm khóa định danh duy nhất của đơn hàng, trong đó `version_col` là giá trị tăng đơn điệu từ nguồn CDC như số thứ tự binlog/LSN hoặc timestamp cập nhật kết hợp sequence; bổ sung cột cờ xóa mềm `is_deleted` nếu cần xử lý bản ghi bị `DELETE` ở nguồn. Khi báo cáo cần số đếm chính xác tức thời trước khi merge chạy xong, truy vấn qua `FINAL` trên phạm vi hẹp hoặc nhóm theo `order_id` bằng `argMax`."
+        knowledge: "ClickHouse không kiểm tra ràng buộc khóa duy nhất (unique key) tại thời điểm `INSERT` để giữ thông lượng nạp tuần tự cao; `ReplacingMergeTree` khử trùng lặp bất đồng bộ trong lúc merge các `part` thuộc cùng `partition` dựa trên khóa `ORDER BY`, chỉ giữ lại dòng có giá trị `version_col` cao nhất (hoặc dòng xuất hiện sau cùng nếu không khai báo cột phiên bản)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nền tảng thuê bao lưu nhiều phiên bản trạng thái khách hàng trong ReplacingMergeTree; dashboard cần số người đang hoạt động chính xác ngay sau khi ghi nhưng các bản ghi cũ vẫn có thể xuất hiện trước lúc merge hoàn tất, gây tranh luận về cách truy vấn và độ trễ nhất quán."
+        resolve: "Sử dụng `SELECT ... FROM table FINAL` kết hợp điều kiện lọc sớm (và thiết lập `do_not_merge_across_partitions_select_final = 1` nếu khóa duy nhất nằm gọn trong một partition) hoặc truy vấn `argMax(status, version_col)` theo `customer_id` khi độ trễ tức thời là bắt buộc trên tập dữ liệu vừa phải. Nếu bảng quá lớn và dashboard tải dày đặc khiến `FINAL` quá tải CPU/RAM, hãy tách trạng thái hiện hành sang kho OLTP/key-value hoặc giảm tần suất làm mới bằng bảng snapshot định kỳ."
+        knowledge: "Vì `ReplacingMergeTree` chỉ gộp các bản ghi trùng khóa khi merge nền diễn ra, dữ liệu mới ghi nằm ở các `part` tách biệt vẫn chứa cả phiên bản cũ khi chạy `SELECT` thường; từ khóa `FINAL` buộc ClickHouse thực hiện bước loại trùng trên bộ nhớ ngay lúc đọc để trả về kết quả nhất quán, đánh đổi bằng chi phí CPU, RAM và giảm mức độ song song hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một công ty bán lẻ cần loại bỏ dữ liệu cá nhân của khách hàng theo yêu cầu xóa trên bảng sự kiện hàng tỷ dòng; các lệnh cập nhật và xóa hàng loạt có nguy cơ làm chậm ingest, nên nhóm quản trị phải xây dựng quy trình xử lý yêu cầu mà vẫn đáp ứng thời hạn."
+        resolve: "Không phát từng lệnh `ALTER TABLE ... DELETE` cho từng khách hàng; gom các yêu cầu xóa theo lô định kỳ (hàng giờ hoặc hàng ngày) vào một điều kiện `WHERE user_id IN (...)` duy nhất, ưu tiên dùng `lightweight delete` (`DELETE FROM ... WHERE ...`) để đánh dấu ẩn nhanh bằng cột `_row_exists` mà không viết lại toàn bộ dữ liệu ngay lập tức, đồng thời dùng `TTL` hoặc `DROP PARTITION` cho dữ liệu quá hạn lưu giữ. Theo dõi `system.mutations` và giữ tỷ lệ mutation hợp lý để không tranh chấp I/O với luồng ingest."
+        knowledge: "Mutation truyền thống (`ALTER TABLE ... DELETE/UPDATE`) trong `MergeTree` hoạt động bất đồng bộ và phải đọc rồi viết lại toàn bộ cột của mọi `part` bị ảnh hưởng, gây áp lực I/O và nghẽn hàng đợi merge nếu chạy liên tục; `lightweight delete` giảm tác động tức thì bằng cách ghi mặt nạ đánh dấu dòng đã xóa và chỉ thu hồi dung lượng vật lý trong các đợt merge tự nhiên sau đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Kiểu dữ liệu, JSON, Tiền tệ và Múi giờ"
+    cases:
+      - index: 0
+        situation: "Dịch vụ phân tích clickstream nhận thuộc tính sự kiện thay đổi liên tục giữa các phiên bản ứng dụng; dữ liệu JSON chứa nhiều trường tùy chọn khiến báo cáo khó ổn định lược đồ và phát sinh chi phí đọc cao khi truy vấn thuộc tính phổ biến."
+        resolve: "Áp dụng lược đồ lai (hybrid schema): tách các thuộc tính phổ biến dùng thường xuyên trong bộ lọc, nhóm và nối thành cột tường minh với kiểu dữ liệu chặt chẽ, còn nhóm thuộc tính tùy biến ít truy vấn giữ trong cột `Map(String, String)` hoặc kiểu `JSON` (trên phiên bản hỗ trợ subcolumn). Khi một thuộc tính phụ trở thành trọng yếu, dùng `ALTER TABLE ... ADD COLUMN ... MATERIALIZED JSONExtract...` hoặc cập nhật pipeline để xuất riêng ra cột mà không làm gián đoạn luồng cũ."
+        knowledge: "Lưu toàn bộ payload vào một cột `String` JSON buộc ClickHouse đọc toàn bộ chuỗi lớn và phân tích cú pháp ở mỗi dòng khi truy vấn chỉ một trường nhỏ, làm mất lợi thế lưu trữ hướng cột; tách cột tường minh giúp chỉ đọc đúng cột cần dùng, đạt tỷ lệ nén cao hơn và cho phép đưa vào `ORDER BY` hoặc data skipping index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống quản lý kho ghi hàng trăm triệu dòng với các trường tên quốc gia, kênh bán và trạng thái có rất ít giá trị khác nhau; kích thước cột chuỗi tăng nhanh và đội dữ liệu cần cân nhắc kiểu lưu trữ thích hợp trước khi mở rộng dữ liệu."
+        resolve: "Chuyển các cột chuỗi có số lượng giá trị phân biệt thấp (dưới vài chục nghìn giá trị như quốc gia, kênh bán, trạng thái) sang kiểu `LowCardinality(String)` (hoặc `Enum8`/`Enum16` nếu danh sách giá trị cố định và cần kiểm soát ràng buộc đầu vào). Áp dụng thay đổi cột qua `ALTER TABLE ... MODIFY COLUMN` hoặc trên bảng mới rồi kiểm tra dung lượng trong `system.columns`; tránh áp dụng `LowCardinality` cho các cột nhiều giá trị duy nhất như mã vận đơn."
+        knowledge: "`LowCardinality(String)` ánh xạ các chuỗi lặp lại sang bảng từ điển địa phương (dictionary encoding) kèm mảng chỉ số nguyên nhỏ gọn trong từng phần dữ liệu, giúp giảm mạnh dung lượng lưu trữ trên đĩa, tiết kiệm bộ nhớ khi đọc và tăng tốc các phép so sánh hay `GROUP BY` vì ClickHouse xử lý trực tiếp trên mã số nguyên thay vì chuỗi byte."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Bộ phận tài chính tổng hợp 80 triệu giao dịch đa tiền tệ mỗi tháng và phát hiện chênh lệch nhỏ giữa doanh thu trong ClickHouse với sổ cái; nguyên nhân nghi ngờ là biểu diễn số thập phân, làm tròn và quy tắc quy đổi trong chuỗi nạp dữ liệu."
+        resolve: "Chuyển toàn bộ cột tiền tệ và tỷ giá từ `Float32`/`Float64` sang `Decimal(P, S)` phù hợp (như `Decimal(18, 4)` hoặc `Decimal128(6)`) hoặc số nguyên biểu diễn đơn vị tiền tệ nhỏ nhất (`Int64`), lưu đồng thời số tiền gốc, mã tiền tệ gốc và tỷ giá chuẩn tại thời điểm ghi nhận giao dịch. Thống nhất quy tắc làm tròn theo chuẩn kế toán sổ cái và chỉ thực hiện làm tròn hiển thị sau bước cộng dồn/quy đổi cuối cùng thay vì làm tròn sớm ở từng bước trung gian."
+        knowledge: "Kiểu số dấu phẩy động nhị phân (`Float32`/`Float64` theo IEEE 754) không biểu diễn chính xác nhiều giá trị thập phân như `0.1`, nên khi cộng song song hàng chục triệu dòng sẽ tích lũy sai số làm tròn phụ thuộc thứ tự thực thi; `Decimal(P, S)` lưu số nguyên theo cơ số 10 cố định giúp phép cộng trừ chính xác tuyệt đối và kiểm soát rõ quy tắc tràn số."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhà vận hành ứng dụng toàn cầu lưu thời điểm thanh toán từ nhiều múi giờ, trong khi dashboard theo ngày địa phương của từng thị trường có số liệu lệch ở ranh giới nửa đêm; nhóm phân tích phải làm rõ cách lưu thời gian và cách nhóm theo lịch địa phương."
+        resolve: "Chuẩn hóa lưu toàn bộ thời điểm thanh toán dưới dạng `DateTime('UTC')` hoặc `DateTime64(3, 'UTC')` làm gốc thời gian duy nhất (kèm cột `market_timezone` nếu một bảng chứa nhiều thị trường), đảm bảo pipeline phân tích chuỗi thời gian đầu vào có xử lý offset múi giờ nguồn chính xác. Khi tổng hợp theo ngày địa phương của từng thị trường, dùng `toDate(toTimeZone(paid_at, market_timezone))` hoặc `toStartOfDay(paid_at, 'Asia/Ho_Chi_Minh')` trong `GROUP BY` thay vì `toDate(paid_at)` mặc định."
+        knowledge: "`DateTime` trong ClickHouse lưu giá trị vật lý dạng Unix timestamp (số giây theo UTC) và chỉ dùng tham số múi giờ khi định dạng hiển thị hoặc tính toán các hàm lịch như `toDate`, `toStartOfDay`; nếu server, client hoặc pipeline nạp diễn giải chuỗi thời gian thiếu offset theo múi giờ cục bộ khác nhau, ranh giới nửa đêm sẽ bị dịch chuyển gây lệch doanh thu giữa các ngày."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Materialized View và Tổng hợp tăng dần"
+    cases:
+      - index: 0
+        situation: "Dashboard bán hàng cần doanh thu theo cửa hàng cập nhật trong vài giây từ bảng hóa đơn hàng tỷ dòng, nhưng truy vấn tổng hợp trực tiếp tiêu tốn CPU mỗi khi tải trang; nhóm cần thiết kế luồng tổng hợp tăng dần với materialized view."
+        resolve: "Tạo bảng đích tổng hợp dùng `SummingMergeTree` (hoặc `AggregatingMergeTree` nếu cần các hàm phi cộng tính như `uniq`/`quantile` thông qua `-State`/`-Merge`) với `ORDER BY (store_id, day)` cùng một `MATERIALIZED VIEW ... TO target_table` lắng nghe bảng hóa đơn gốc. Dashboard chỉ truy vấn bảng tổng hợp nhỏ gọn bằng `sum()` hoặc hàm `-Merge` tương ứng để đảm bảo cập nhật sau vài giây ghi mới mà không quét lại bảng tỷ dòng."
+        knowledge: "`Incremental Materialized View` trong ClickHouse hoạt động như một trigger lúc ghi (insert-time trigger): chỉ tính toán trên từng lô dữ liệu vừa được `INSERT` vào bảng nguồn và đẩy kết quả trung gian vào bảng đích, nơi `SummingMergeTree`/`AggregatingMergeTree` tự động gộp các trạng thái cùng khóa `ORDER BY` trong các lần merge nền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một materialized view tổng hợp số đơn được triển khai sau khi bảng nguồn đã có sáu tháng lịch sử; dashboard chỉ hiển thị số liệu từ ngày triển khai, khiến nhóm dữ liệu phải xây dựng kế hoạch nạp bù lịch sử mà không đếm trùng dữ liệu đang đến."
+        resolve: "Chốt một mốc thời gian ranh giới an toàn `T_cutoff` (thường là đầu ngày hoặc đầu tháng sau thời điểm `Materialized View` đã bật và bắt đầu ghi ổn định, với điều kiện không có dữ liệu trễ ghi lùi trước `T_cutoff`), sau đó chạy lệnh `INSERT INTO target_table SELECT ... FROM source_table WHERE event_time < T_cutoff GROUP BY ...` chia nhỏ theo từng ngày/tháng để tránh quá tải RAM. Cuối cùng đối chiếu tổng số đơn theo ngày giữa bảng nguồn và bảng đích quanh ranh giới `T_cutoff` để xác nhận không sót và không trùng."
+        knowledge: "`Materialized View` tăng dần chỉ xử lý các khối dữ liệu mới được `INSERT` sau khi view được tạo và hoàn toàn không tự quét dữ liệu lịch sử đã nằm sẵn trong bảng nguồn; chọn điểm cắt theo mốc bất biến (partition đã đóng hoặc trước giờ bật view khi không có ghi muộn) giúp tách biệt sạch phần việc của backfill và phần việc của trigger MV."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Sự kiện chuyển đổi quảng cáo có thể đến trễ ba ngày và đôi khi bị sửa giá trị; báo cáo tổng hợp theo ngày qua materialized view liên tục sai khác với hệ thống nguồn, đặt ra bài toán xử lý sự kiện đến muộn và điều chỉnh kết quả."
+        resolve: "Với sự kiện đến trễ nhưng chỉ thêm mới (append-only), `Incremental MV` nhóm theo `toDate(conversion_time)` vẫn xử lý đúng; tuy nhiên khi có bản ghi bị sửa giá trị, phải ngừng đẩy trực tiếp bản ghi sửa đè vào `Incremental MV` thuần và chuyển sang một trong hai cách: (1) phát sinh cặp bản ghi bù trừ delta (giá trị âm cũ, dương mới) vào pipeline, hoặc (2) lưu bảng chi tiết chuẩn hóa bằng `ReplacingMergeTree` rồi dùng `Refreshable Materialized View` (hoặc job tính lại theo lịch) để tính lại cửa sổ 3–4 ngày gần nhất và thay thế phân vùng đích bằng `REPLACE PARTITION`."
+        knowledge: "`Incremental Materialized View` chỉ nhìn thấy lô `INSERT` hiện tại mà không biết bản ghi đó là mới hay sửa đổi bản ghi đã tồn tại trong `ReplacingMergeTree`, vì vậy nó luôn cộng thêm giá trị mới thay vì trừ giá trị cũ, gây sai lệch tích lũy khi nguồn có cơ chế cập nhật lại sự kiện trong cửa sổ vài ngày."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống báo cáo doanh số lưu các bản ghi điều chỉnh và hoàn tiền sau ngày chốt; nhóm tài chính muốn dùng bảng tổng cộng theo khóa nhưng lo số liệu bị cộng hai lần khi cùng một hóa đơn được gửi lại từ pipeline."
+        resolve: "Không đẩy thẳng dòng dữ liệu thô từ pipeline có thể phát lại (at-least-once) vào `SummingMergeTree`; thay vào đó khử trùng lặp trước ở bảng chi tiết (`ReplacingMergeTree` theo `invoice_id` + `adjustment_id` hoặc đảm bảo khối `INSERT` idempotent hoàn toàn cùng `insert_deduplication_token`), rồi mới tổng hợp sang bảng tài chính theo chu kỳ bằng `Refreshable MV` hoặc `REPLACE PARTITION`. Các khoản hoàn tiền/điều chỉnh cần biểu diễn thành bút toán delta bất biến có mã giao dịch duy nhất."
+        knowledge: "`SummingMergeTree` thực hiện phép cộng đại số thuần túy các cột số theo khóa `ORDER BY` và không lưu dấu vết định danh từng hóa đơn đã cộng, do đó nếu cùng một hóa đơn được pipeline gửi lại thành hai lần ghi khác gói dữ liệu (khác hash deduplication), số tiền sẽ bị cộng gấp đôi vĩnh viễn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "SQL Tổng hợp phân tích, JOIN và Cửa sổ thời gian"
+    cases:
+      - index: 0
+        situation: "Sản phẩm mạng xã hội phải đếm người dùng duy nhất trên 1,5 tỷ sự kiện mỗi ngày; báo cáo chiến dịch cần phản hồi tức thì nhưng phòng kiểm toán đòi số tuyệt đối chính xác, nên nhóm dữ liệu cần quyết định tiêu chí đánh đổi giữa phép đếm chính xác và phép ước lượng."
+        resolve: "Tách riêng hai lớp truy vấn theo nhu cầu thực tế: dashboard chiến dịch thời gian thực dùng `uniq` hoặc `uniqCombined64` (tốt nhất lưu sẵn `AggregateFunction(uniqCombined64, UInt64)` trong bảng tổng hợp theo ngày/chiến dịch) để đạt độ trễ dưới giây với sai số dưới ~1%; còn báo cáo kiểm toán chạy theo lô định kỳ dùng `uniqExact` trên từng phân vùng hợp lý, hoặc chuyển định danh sang số nguyên dùng `groupBitmap` (`RoaringBitmap`) để vừa đếm chính xác 100% vừa lưu trạng thái cộng dồn được."
+        knowledge: "`uniqExact` phải dựng bảng băm chứa toàn bộ tập giá trị duy nhất trong RAM nên tốn bộ nhớ tuyến tính và dễ tràn `max_memory_usage` trên 1,5 tỷ sự kiện/ngày; ngược lại các hàm xấp xỉ như `uniqCombined` dùng cấu trúc HyperLogLog/Adaptive Sampling kích thước cố định rất nhỏ, còn `groupBitmap` nén hiệu quả tập số nguyên duy nhất theo từng khối bit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nền tảng giám sát API cần hiển thị độ trễ phân vị 95 và 99 trên hàng tỷ request theo mỗi dịch vụ; dashboard bị nghẽn vào giờ cao điểm, khiến đội SRE phải xem xét cách tổng hợp phân vị theo cửa sổ thời gian mà vẫn có sai số chấp nhận được."
+        resolve: "Ngừng chạy `quantileExact` trên dữ liệu request thô khi mở dashboard; thiết kế bảng `AggregatingMergeTree` tiền tổng hợp theo cửa sổ 1 phút qua `Materialized View`, lưu trạng thái phân vị bằng `AggregateFunction(quantileTDigest(0.95), Float64)` (hoặc `quantileDDSketch` / `quantileTiming` tùy đặc điểm dải độ trễ và biên độ sai số), sau đó dashboard truy vấn bằng `quantileTDigestMerge(0.95)(state)` để gộp linh hoạt lên cửa sổ 5 phút, 1 giờ hoặc 1 ngày."
+        knowledge: "Phân vị chính xác (`quantileExact`) không có tính chất kết hợp (không thể lấy p95 của từng phút rồi tính trung bình hay p95 lại để ra p95 của cả ngày) và đòi hỏi giữ mọi điểm mẫu trong RAM; các cấu trúc sketch như `quantileTDigest` và `quantileDDSketch` tóm tắt phân phối dữ liệu thành trạng thái gọn nhẹ có thể gộp (`-State`/`-Merge`) nhiều bậc thời gian với tốc độ cao và sai số được kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội tăng trưởng xây báo cáo phễu đăng ký gồm các bước truy cập, đăng ký, xác minh và thanh toán trên nhiều ngày; cùng một người có thể phát sinh nhiều sự kiện lặp, nên họ cần xác định quy tắc thứ tự bước và cách truy vấn số người hoàn thành phễu."
+        resolve: "Sử dụng hàm chuyên dụng `windowFunnel(window_seconds)(timestamp, cond1, cond2, cond3, cond4)` nhóm theo `user_id` trong phạm vi ngày cần đo, chọn chế độ phù hợp như `'strict_deduplication'` hoặc `'strict_order'` tùy định nghĩa nghiệp vụ về sự kiện lặp giữa các bước (ví dụ bỏ qua lần bấm lặp lại cùng bước hoặc reset khi nhảy ngược), đồng thời lọc trước tập sự kiện thuộc 4 bước và đưa `user_id` vào `ORDER BY` để tối ưu gom nhóm."
+        knowledge: "Tự nối nhiều bảng (`SELF JOIN`) để dò chuỗi thời gian phễu trên hàng tỷ dòng gây phình dữ liệu trung gian và quá tải bộ nhớ; `windowFunnel` của ClickHouse quét một lượt danh sách sự kiện của từng `user_id` và chạy máy trạng thái theo thứ tự thời gian ngay trong RAM để xác định mức bước xa nhất đạt được nhanh hơn nhiều bậc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội marketing muốn đối chiếu chi phí chiến dịch từ bảng danh mục nhỏ với vài tỷ sự kiện quảng cáo; truy vấn JOIN thường vượt ngân sách bộ nhớ, buộc nhóm tối ưu hóa phải rà soát kích thước bảng, điều kiện nối và cách chuẩn bị dữ liệu."
+        resolve: "Đặt bảng sự kiện tỷ dòng ở bên trái và bảng danh mục chiến dịch nhỏ ở bên phải trong `LEFT JOIN`, chỉ chọn đúng cột/dòng cần thiết ở bảng phải thông qua subquery, hoặc tốt nhất chuyển bảng danh mục chiến dịch thành `Dictionary` của ClickHouse để tra cứu bằng `dictGet` không cần `JOIN`. Trên cụm `Distributed`, phải dùng `GLOBAL JOIN` (nếu không dùng Dictionary) hoặc cấu hình `join_algorithm = 'grace_hash'` / `'partial_merge'` khi bảng phải lớn vượt RAM."
+        knowledge: "Với thuật toán `hash` join mặc định, ClickHouse nạp toàn bộ bảng bên phải vào bảng băm trong RAM của từng node thực thi trước khi quét luồng dữ liệu từ bảng bên trái; đặt nhầm bảng lớn ở bên phải, thiếu lọc cột trước khi nối hoặc dùng `JOIN` thường trên bảng `Distributed` sẽ làm tiêu tốn bộ nhớ đột biến và nhanh chóng vượt `max_memory_usage`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống phát hiện gian lận cần phân tích chuỗi giao dịch theo từng tài khoản trong cửa sổ 30 phút; truy vấn SQL cửa sổ chạy tốt trên dữ liệu mẫu nhưng chậm bất thường trên tập dữ liệu thực tế có tài khoản phát sinh hàng triệu giao dịch."
+        resolve: "Xử lý hiện tượng lệch dữ liệu (data skew) theo `account_id`: sắp xếp bảng nguồn theo `(account_id, tx_time)` để tận dụng đọc có thứ tự (`optimize_read_in_order`), lọc thu hẹp tập dữ liệu thời gian trước khi vào hàm cửa sổ (chỉ cộng thêm đúng 30 phút đệm trước mốc bắt đầu), hoặc thay hàm cửa sổ `RANGE BETWEEN` nặng nề bằng phép tổng hợp trước theo từng bucket 1 phút rồi cộng trượt 30 bucket, đồng thời tách luồng xử lý riêng cho nhóm tài khoản siêu lớn/bot."
+        knowledge: "Hàm cửa sổ `OVER (PARTITION BY account_id ORDER BY tx_time RANGE BETWEEN ...)` buộc ClickHouse gom toàn bộ giao dịch của một `account_id` vào một luồng xử lý đơn lẻ để duyệt cửa sổ trượt trong RAM; tài khoản phát sinh hàng triệu dòng tạo nút cổ chai đơn luồng và đẩy mức sử dụng bộ nhớ lên cao bất thường so với tập mẫu phân bố đều."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Chỉ mục bỏ qua dữ liệu, Projection và Loại trừ phân vùng"
+    cases:
+      - index: 0
+        situation: "Kho nhật ký có trường mã lỗi hiếm gặp và người trực sự cố thường truy vấn đúng mã lỗi trên dữ liệu 90 ngày; dù bảng MergeTree có khóa sắp xếp theo thời gian, mỗi lần tìm một mã cụ thể vẫn phải đọc lượng lớn granule, khiến đội ngũ cân nhắc chỉ mục bỏ qua dữ liệu."
+        resolve: "Thêm Data Skipping Index dạng `bloom_filter` (hoặc `set(max_rows)` nếu số mã lỗi duy nhất trong mỗi khối rất ít, hoặc `ngrambf_v1` nếu tìm theo chuỗi con) trên cột `error_code` với `GRANULARITY` hợp lý (ví dụ `1`–`4`), chạy `ALTER TABLE ... MATERIALIZE INDEX` cho dữ liệu 90 ngày hiện có và xác nhận hiệu quả cắt tỉa qua `EXPLAIN indexes = 1`. Lưu ý chỉ mục bỏ qua dữ liệu chỉ phát huy tác dụng nếu mã lỗi hiếm thật sự vắng mặt ở đa số khối granule."
+        knowledge: "Do `error_code` không nằm ở phần đầu `ORDER BY`, primary index theo thời gian không thể loại trừ các granule khi lọc theo mã lỗi; Skipping Index lưu cấu trúc tóm tắt gọn (như Bloom filter) cho từng nhóm N `granule`, cho phép ClickHouse kiểm tra trước và bỏ qua không giải nén dữ liệu cột ở những khối chắc chắn không chứa mã lỗi cần tìm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Sàn đặt vé phục vụ hai dạng truy vấn thường xuyên: doanh thu theo ngày và tra cứu lịch sử đặt vé theo mã khách; một cách sắp xếp bảng chỉ tăng tốc được một nhóm, nên kiến trúc sư cần đánh giá projection hoặc tổ chức bảng phục vụ nhiều đường truy cập."
+        resolve: "Giữ `ORDER BY` chính phục vụ mẫu truy vấn nặng hoặc phổ biến nhất (ví dụ `(customer_id, created_at)` hoặc `(toDate(created_at), booking_id)`), sau đó thêm một `PROJECTION` cho chiều truy vấn còn lại (ví dụ `PROJECTION proj_daily_revenue (SELECT toDate(created_at), sum(amount) GROUP BY toDate(created_at))` hoặc `PROJECTION proj_by_customer (SELECT ... ORDER BY customer_id, created_at)`) kèm chạy `MATERIALIZE PROJECTION` cho dữ liệu cũ. So sánh chi phí nhân đôi lưu trữ/I/O merge với giải pháp tách bảng qua `Materialized View` nếu chỉ cần lưu một tập cột nhỏ."
+        knowledge: "`PROJECTION` là các phần dữ liệu phụ nằm đồng bộ bên trong từng `part` của bảng `MergeTree`, tự động được cập nhật khi ghi, hợp nhất khi merge và xóa cùng `partition`/`mutation`; nhờ vậy bộ tối ưu hóa truy vấn tự động chọn bản sắp xếp hoặc tiền tổng hợp nhanh nhất cho từng mẫu SQL mà không bắt ứng dụng phải đổi tên bảng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Bảng thống kê ứng dụng được partition theo tháng nhưng báo cáo lọc ngày qua phép biến đổi trường thời gian và vẫn quét nhiều phần dữ liệu; nhóm BI cần tìm hiểu vì sao điều kiện lọc không tận dụng được khả năng loại trừ partition."
+        resolve: "Sửa biểu thức lọc trong báo cáo để so sánh trực tiếp cột gốc của khóa phân vùng với khoảng thời gian cụ thể (`event_time >= '2026-03-01 00:00:00' AND event_time < '2026-04-01 00:00:00'`) thay vì bọc cột trong hàm chuyển chuỗi hoặc phép toán không đơn điệu (như `formatDateTime(event_time, '%Y-%m') = '2026-03'` hay `toString(event_time) LIKE '2026-03%'`). Kiểm tra lại trường `Selected parts` trong `EXPLAIN indexes = 1` để chắc chắn chỉ những phân vùng tháng liên quan được đọc."
+        knowledge: "ClickHouse thực hiện loại trừ phân vùng (partition pruning) bằng phân tích cận min/max trên biểu thức `PARTITION BY` dựa vào điều kiện `WHERE`; khi điều kiện lọc biến đổi cột phân vùng qua hàm định dạng chuỗi hoặc phép tính không bảo toàn tính đơn điệu, bộ phân tích chỉ mục không suy luận được dải giá trị nên buộc phải mở và quét tất cả các `part` hiện có."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Nạp dữ liệu Streaming, Chống lặp, Tiến hóa Schema và Mô hình ghi"
+    cases:
+      - index: 0
+        situation: "Đường ống Kafka nhận 150.000 sự kiện mỗi giây trong đợt khuyến mãi nhưng ClickHouse không tiêu thụ kịp, làm độ trễ báo cáo vượt 15 phút; nhóm streaming phải xác định điểm nghẽn ở consumer, batch, chuyển đổi và tài nguyên ghi."
+        resolve: "Đo kiểm từng chặng: nếu dùng `Kafka` table engine tích hợp, tăng `kafka_num_consumers` tương ứng số Kafka partition và tài nguyên CPU, tăng `kafka_max_block_size` (ví dụ 65.536–524.288 dòng) cùng `kafka_flush_interval_ms` để giảm số lần flush tạo `part` nhỏ; nếu logic biến đổi/parse JSON nặng hoặc có nhiều `Materialized View` nối đuôi, chuyển sang consumer ngoài (như Vector, Kafka Connect hoặc service riêng) để giải mã song song và ghi lô lớn vào bảng đích, đồng thời theo dõi I/O đĩa và tốc độ merge nền."
+        knowledge: "ClickHouse đạt thông lượng nạp cực cao khi nhận ít lô dữ liệu kích thước lớn và ít bước chuyển đổi phức tạp trong luồng ghi đồng bộ; thiết lập `kafka_max_block_size` quá nhỏ, thiếu số lượng consumer song song theo số partition Kafka, hoặc nhồi nhiều phép parse JSON nặng vào `Materialized View` sẽ tạo nút nghẽn CPU/merge làm độ trễ tiêu thụ tích tụ nhanh chóng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ thu thập sự kiện triển khai cơ chế retry khi mất kết nối và đôi khi nhận phản hồi lỗi sau khi dữ liệu đã được ghi thành công; bản ghi bị nạp lặp khi thử lại, nên nhóm ingest phải xây dựng cách theo dõi và kiểm soát việc phát lại lô dữ liệu."
+        resolve: "Bật và khai thác cơ chế chống lặp cấp khối (block deduplication): giữ nguyên hoàn toàn nội dung, thứ tự dòng và gán `insert_deduplication_token` định danh duy nhất cho mỗi lô từ dịch vụ ingest khi thử lại (trên `ReplicatedMergeTree`, hoặc bật `non_replicated_deduplication_window` nếu dùng bảng đơn), tuyệt đối không đóng gói lại các dòng lỗi thành lô kích thước khác khi retry. Với trường hợp phát lại sự cố vượt quá cửa sổ deduplication của Keeper, lưu kèm `batch_id` để đối soát và xử lý thay thế phân vùng hoặc dùng `ReplacingMergeTree` cho khóa bản ghi."
+        knowledge: "Khi ghi vào `ReplicatedMergeTree`, ClickHouse tính mã băm của từng block dữ liệu (hoặc dùng `insert_deduplication_token` nếu cung cấp) và lưu vào nhật ký Keeper theo kích thước cửa sổ (`replicated_deduplication_window`); nếu một lô giống hệt được gửi lại trong phạm vi cửa sổ này sau lỗi timeout mạng, ClickHouse tự động nhận diện trùng lặp và bỏ qua ghi lần hai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng di động bổ sung hai thuộc tính mới vào sự kiện người dùng trong lúc dashboard cũ vẫn đang chạy; thay đổi schema trên bảng ClickHouse nhiều terabyte cần được triển khai sao cho dữ liệu cũ, dữ liệu mới và truy vấn hiện hữu cùng hoạt động."
+        resolve: "Thực hiện `ALTER TABLE ... ADD COLUMN IF NOT EXISTS new_col Type DEFAULT ...` theo thứ tự triển khai tương thích ngược: mở rộng bảng ClickHouse trước (gán giá trị `DEFAULT` hoặc kiểu `Nullable` phù hợp), kiểm tra các `Materialized View` và truy vấn hiện hữu không dùng `SELECT *` cứng thứ tự cột, sau đó mới phát hành phiên bản ứng dụng gửi hai thuộc tính mới. Thao tác thêm cột trên `MergeTree` hoàn tất gần như ngay lập tức mà không ảnh hưởng dữ liệu cũ."
+        knowledge: "Trong lưu trữ cột của `MergeTree`, mỗi `part` tự lưu siêu dữ liệu danh sách cột tại thời điểm được ghi; khi chạy `ALTER TABLE ADD COLUMN`, ClickHouse chỉ cập nhật metadata của bảng chứ không viết lại hàng terabyte các `part` cũ trên đĩa, và sẽ tự điền giá trị `DEFAULT` (hoặc giá trị mặc định của kiểu dữ liệu) khi có truy vấn đọc các cột mới từ `part` cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm sản phẩm muốn thay đổi trạng thái từng đơn hàng hàng nghìn lần mỗi giây như với cơ sở dữ liệu giao dịch; hệ thống phân tích dùng ClickHouse xuất hiện backlog mutation và độ trễ đọc, buộc kiến trúc sư đánh giá lại mô hình ghi và nơi lưu trạng thái hiện hành."
+        resolve: "Loại bỏ hoàn toàn mô hình bắn `ALTER TABLE ... UPDATE` từng trạng thái vào ClickHouse; giữ trạng thái giao dịch hiện hành (nơi cập nhật tại chỗ hàng nghìn lần/giây) ở hệ quản trị OLTP như PostgreSQL/MySQL hoặc Redis, còn ClickHouse chỉ nhận luồng sự kiện thay đổi trạng thái dạng append-only theo lô (`order_status_history` kèm `updated_at`/`version`). Khi cần phân tích trạng thái cuối của từng đơn trong ClickHouse, dùng `ReplacingMergeTree` kết hợp `argMax` hoặc truy vấn `FINAL` có điều kiện lọc hẹp."
+        knowledge: "ClickHouse không sử dụng khóa dòng hay cập nhật tại chỗ kiểu B-tree OLTP mà thiết kế cho ghi nối tiếp theo lô trên các `part` bất biến; mỗi `ALTER TABLE UPDATE` kích hoạt một mutation bất đồng bộ phải đọc và viết lại toàn bộ dữ liệu các `part` bị chạm tới, do đó tần suất cập nhật cao làm nghẽn hoàn toàn hàng đợi merge và kéo tụt hiệu năng đọc ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Phân mảnh, Nhân bản, Keeper và Sẵn sàng cao"
+    cases:
+      - index: 0
+        situation: "Nền tảng thương mại quốc tế có sáu máy ClickHouse và dự định phân ba shard, mỗi shard hai replica; báo cáo toàn cầu phải truy vấn hàng chục tỷ dòng nhưng đội kỹ thuật chưa xác định được quy tắc chia shard phù hợp với đặc điểm dữ liệu và mức độ lệch tải."
+        resolve: "Đánh giá phân phối dữ liệu và mẫu truy vấn trước khi chọn `sharding_key` trên bảng `Distributed`: tránh dùng cột phân phối lệch mạnh (như `country_code`) khiến một shard đầy đĩa trước các shard khác; chọn `sipHash64(user_id)` hoặc `sipHash64(order_id)` nếu truy vấn thường lọc/nhóm hoặc `JOIN` theo thực thể đó (giúp định tuyến đúng shard và gom dữ liệu cùng đối tượng), hoặc chọn `rand()` nếu mọi truy vấn đều tổng hợp toàn cầu theo thời gian và cần cân bằng đĩa tuyệt đối giữa 3 shard. Bố trí 2 replica của cùng một shard nằm trên hai máy và hai vùng lỗi (rack/AZ) khác nhau."
+        knowledge: "`sharding_key` quyết định shard đích cho từng dòng khi ghi qua bảng `Distributed`; khóa băm phân tán đều giúp cân bằng dung lượng đĩa và song song hóa CPU tối đa cho truy vấn quét toàn cụm, trong khi khóa theo định danh thực thể giúp tối ưu truy vấn lọc hẹp và `JOIN` cục bộ trên shard nhưng dễ gây lệch tải nếu tồn tại thực thể có lưu lượng đột biến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Sau khi triển khai bảng Distributed trên cụm ClickHouse, tổng doanh thu của một số báo cáo cao gấp đôi báo cáo từ từng shard; đội dữ liệu cần kiểm tra ánh xạ bảng local, cấu hình phân phối và đường đi của dữ liệu ghi."
+        resolve: "Kiểm tra cấu hình `<remote_servers>` của cluster và DDL bảng `Distributed`: xác nhận hai replica cùng shard được khai báo chung trong một thẻ `<shard>` chứ không tách thành 2 `<shard>` riêng biệt, đồng thời kiểm tra tham số `<internal_replication>true</internal_replication>` bắt buộc phải bật khi bảng cục bộ dùng `ReplicatedMergeTree` (tránh trường hợp `Distributed` tự ghi vào cả hai replica rồi Keeper lại nhân bản đúp hoặc đọc đúp). Kiểm tra lại luồng ingest xem có vừa ghi qua `Distributed` vừa ghi thẳng hai lần vào hai replica không, sau đó làm sạch dữ liệu trùng."
+        knowledge: "Khi `internal_replication = true`, bảng `Distributed` chỉ ghi dữ liệu vào một replica khỏe mạnh của mỗi shard để `ClickHouse Keeper` điều phối nhân bản sang replica còn lại một cách chính xác; nếu đặt `internal_replication = false` cho `ReplicatedMergeTree` hoặc cấu hình nhầm các replica thành các shard độc lập, truy vấn qua `Distributed` sẽ cộng dồn dữ liệu lặp lại dẫn đến tổng doanh thu bị nhân đôi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Cụm phân tích giao dịch có hai replica và dashboard đôi khi hiển thị số đơn khác nhau khi chuyển giữa các replica ngay sau ingest; đội vận hành cần xác định độ trễ đồng bộ và yêu cầu nhất quán có thể đáp ứng."
+        resolve: "Theo dõi độ trễ nhân bản thực tế qua `system.replicas` (`absolute_delay`, `queue_size`), tối ưu mạng và năng lực merge để giữ độ trễ đồng bộ dưới vài trăm mili-giây đến vài giây. Nếu dashboard yêu cầu đọc nhất quán ngay sau khi ghi (read-your-writes), bật `select_sequential_consistency = 1` ở các truy vấn quan trọng (lưu ý rủi ro lỗi nếu cụm mất quorum) hoặc thiết lập `load_balancing` ưu tiên một replica cố định cho nhóm báo cáo nhạy cảm thay vì luân phiên ngẫu nhiên hai replica ngay lúc vừa nạp dữ liệu."
+        knowledge: "Nhân bản của ClickHouse hoạt động theo mô hình đa chủ bất đồng bộ qua nhật ký `ClickHouse Keeper`: lệnh `INSERT` trả về thành công ngay khi replica tiếp nhận ghi xong dữ liệu cục bộ và đăng ký metadata lên Keeper, còn replica kia tải `part` sang sau nên luôn có cửa sổ trễ đồng bộ; `select_sequential_consistency = 1` buộc replica kiểm tra xem đã đồng bộ kịp trạng thái hợp lệ mới nhất trên Keeper chưa trước khi phục vụ truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong một đợt bảo trì mạng, dịch vụ điều phối ClickHouse Keeper mất liên lạc với một phần các node và thao tác bảng replicated bị gián đoạn; nhóm hạ tầng cần chuẩn bị cách quan sát, cô lập sự cố và phục hồi hoạt động an toàn."
+        resolve: "Kiểm tra nhanh trạng thái leader và quorum của `ClickHouse Keeper` qua các lệnh giám sát (`mntr`, `stat`, `ruok`) cùng bảng `system.zookeeper_connection` trên các node ClickHouse: nếu Keeper vẫn còn đa số node sống (quorum), chỉ tập trung khôi phục kết nối mạng hoặc khởi động lại đúng node Keeper bị cô lập, tránh thao tác cưỡng bức lên toàn cụm; với các bảng chuyển sang chế độ `readonly` do mất kết nối Keeper tạm thời, đợi mạng thông để tự phục hồi hoặc kiểm tra `system.replication_queue` và dùng `SYSTEM RESTART REPLICA` nếu bảng còn kẹt hàng đợi. Luôn vận hành tối thiểu 3 node Keeper độc lập và không bảo trì cùng lúc quá một node."
+        knowledge: "`ClickHouse Keeper` dùng thuật toán đồng thuận Raft đòi hỏi đa số `quorum = floor(N/2) + 1` node hoạt động để bầu leader và cấp phép thay đổi metadata; khi mất quorum hoặc node ClickHouse mất liên lạc với Keeper, `ReplicatedMergeTree` chủ động khóa ghi (`readonly`) nhằm ngăn hiện tượng phân mảnh dữ liệu (split-brain) giữa các replica."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Công ty vận hành ClickHouse tại hai trung tâm dữ liệu, trong đó trung tâm chính có thể mất kết nối nhiều giờ; bộ phận quản trị yêu cầu xác định mục tiêu mất dữ liệu và thời gian phục hồi cho báo cáo trước khi lựa chọn kiến trúc dự phòng."
+        resolve: "Làm rõ mục tiêu RPO và RTO với khối nghiệp vụ trước khi chốt hạ tầng: nếu cần tự động chuyển đổi không mất dữ liệu (RPO ≈ 0, RTO vài phút) khi sập hẳn một DC, bắt buộc bổ sung vị trí thứ ba (witness/DC thứ 3) để đặt node Keeper thứ 3 giữ quorum đa số; nếu chỉ có đúng 2 DC và đường truyền liên DC có thể đứt hàng giờ, thiết kế hai cụm ClickHouse độc lập ở hai DC đồng bộ dữ liệu bất đồng bộ qua Kafka MirrorMaker/dual-write hoặc sao lưu tăng dần sang Object Storage đa vùng, chấp nhận RPO bằng độ trễ đồng bộ và RTO theo quy trình chuyển luồng đọc."
+        knowledge: "Trong hệ thống đồng thuận phân tán dùng Raft như `ClickHouse Keeper`, không thể vừa đạt failover tự động không mất dữ liệu (RPO=0) vừa chịu lỗi đứt hoàn toàn một DC nếu chỉ có 2 DC ngang hàng, vì khi một DC mất kết nối thì bên còn lại không đủ quorum toàn cục (hoặc nếu ép quorum lệch về DC chính thì DC phụ cũng không thể tự nâng cấp thành cụm ghi độc lập mà không có rủi ro split-brain)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Sao lưu, Lưu trữ đa tầng TTL và Nén dữ liệu"
+    cases:
+      - index: 0
+        situation: "Nền tảng thanh toán lưu dữ liệu phân tích quan trọng trên ClickHouse và đã sao lưu hàng đêm sang kho đối tượng; trong một buổi diễn tập cần phục hồi bảng 12 TB ở môi trường khác, nhưng nhóm chưa kiểm chứng tính đầy đủ của bản sao lưu và khả năng khôi phục đúng cấu trúc."
+        resolve: "Thiết lập lịch diễn tập khôi phục định kỳ sang môi trường staging bằng lệnh `RESTORE TABLE ... FROM S3(...)` (hoặc `clickhouse-backup`) có tận dụng sao lưu tăng dần (`BASE BACKUP`) để đo chính xác thời gian khôi phục 12 TB theo thực tế băng thông mạng và I/O; kiểm tra tính đầy đủ sau restore bằng cách đối chiếu DDL bảng, `Materialized View`, `Dictionary`, số lượng dòng và tổng checksum/số tiền theo từng `partition` tháng so với cụm nguồn. Lưu ý khôi phục bảng dữ liệu đích trước khi tạo lại các view phụ thuộc."
+        knowledge: "Sao lưu gốc của ClickHouse sử dụng cơ chế `ALTER TABLE ... FREEZE` tạo hard-link snapshot tức thời của các `part` bất biến rồi đẩy lên kho đối tượng mà không chặn ghi; tuy nhiên một bản sao lưu chỉ được xác nhận dùng được cho DR khi kiểm chứng thực tế quá trình `RESTORE` cả siêu dữ liệu DDL, thứ tự phụ thuộc đối tượng và thông lượng tải về 12 TB đáp ứng đúng RTO cam kết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Kho dữ liệu hành vi phải giữ 30 ngày gần nhất để truy vấn nhanh, dữ liệu 31 đến 365 ngày để tra cứu ít thường xuyên và loại bỏ dữ liệu sau một năm; nhóm hạ tầng cần thiết kế TTL và các tầng lưu trữ phù hợp với chi phí và SLA."
+        resolve: "Khai báo `storage_policy` đa tầng trong cấu hình server gồm volume `hot` (SSD/NVMe cục bộ cho dữ liệu mới) và volume `cold` (S3/Object Storage hoặc HDD dung lượng lớn kèm local cache cho metadata/khối hay đọc), đồng thời định nghĩa luật `TTL` trực tiếp trên bảng: `TTL event_time + INTERVAL 30 DAY TO VOLUME 'cold', event_time + INTERVAL 365 DAY DELETE` kết hợp `PARTITION BY toYYYYMM(event_time)` (hoặc `toYYYYMMDD`) và thiết lập `ttl_only_drop_parts = 1` để gỡ cả `part` hết hạn không tốn I/O viết lại. Giám sát phân bố `disk_name` trên `system.parts` để xác nhận dữ liệu chuyển tầng đúng hạn."
+        knowledge: "`TTL` tích hợp trong `MergeTree` tự động hóa hoàn toàn vòng đời dữ liệu từ tầng nóng sang tầng lạnh và xóa bỏ khi quá hạn thông qua tiến trình nền; đặc biệt khi kết hợp với phân vùng ngày/tháng và `ttl_only_drop_parts = 1`, thao tác xóa dữ liệu 1 năm tuổi chỉ là gỡ bỏ thư mục `part` vật lý nhanh gọn thay vì chạy mutation xóa từng dòng tốn kém."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Chi phí lưu trữ nhật ký tại doanh nghiệp tăng nhanh khi dữ liệu đạt hàng trăm terabyte; đội kỹ thuật muốn thử codec nén khác nhau cho cột thời gian, định danh và số đo nhưng cần cân nhắc tác động đến CPU và tốc độ truy vấn."
+        resolve: "Áp dụng codec chuyên biệt theo phân phối dữ liệu của từng nhóm cột và đo kiểm trên tập mẫu thực tế trước khi chạy `MODIFY COLUMN`: dùng `CODEC(Delta, ZSTD(1))` hoặc `CODEC(DoubleDelta, ZSTD(1))` cho cột thời gian tăng dần đều, `CODEC(Gorilla, ZSTD(1))` cho số đo thực biến thiên liên tục, `CODEC(ZSTD(1..3))` cho trường thông điệp log dài lặp cấu trúc, và giữ `LZ4` (hoặc `ZSTD(1)`) cho cột định danh ngẫu nhiên hay cột đọc lọc liên tục. Theo dõi tỷ lệ `data_compressed_bytes / data_uncompressed_bytes` trong `system.columns` song song với CPU truy vấn và thông lượng ghi."
+        knowledge: "ClickHouse cho phép kết hợp bộ tiền mã hóa (như `Delta`, `DoubleDelta`, `Gorilla`, `T64`) để giảm độ lớn sai phân bit giữa các giá trị liên tiếp theo thứ tự `ORDER BY`, sau đó mới nén bằng thuật toán tổng quát (`LZ4` rất nhẹ CPU và giải nén siêu nhanh phù hợp cột nóng; `ZSTD` nén chặt hơn nhiều giúp tiết kiệm hàng chục phần trăm dung lượng lưu trữ nhưng tiêu tốn thêm CPU khi nén và giải nén)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Quản trị tài nguyên, Chẩn đoán hiệu năng và Bảo mật đa thuê bao"
+    cases:
+      - index: 0
+        situation: "Một truy vấn phân tích chi tiêu nhóm theo hàng chục triệu định danh người mua rồi sắp xếp toàn bộ kết quả, khiến ClickHouse vượt giới hạn bộ nhớ; nhóm BI phải thiết kế lại cách tính và giới hạn tài nguyên cho báo cáo."
+        resolve: "Rà soát lại nhu cầu báo cáo để chuyển sang truy vấn Top-N (`ORDER BY total_spend DESC LIMIT 1000`) thay vì xuất toàn bộ hàng chục triệu nhóm, lọc sớm phạm vi ngày/khách hàng trước `GROUP BY`, và bật tràn tạm ra đĩa an toàn bằng `max_bytes_before_external_group_by` cùng `max_bytes_before_external_sort` (đặt khoảng một nửa `max_memory_usage`). Có thể giảm `max_threads` cho truy vấn nặng bộ nhớ này để hạn chế số bảng băm song song trong RAM, hoặc tính trước bảng tổng hợp ngày/tháng nếu báo cáo chạy thường xuyên."
+        knowledge: "Trong ClickHouse, `GROUP BY` với hàng chục triệu khóa phân biệt khiến mỗi luồng xử lý tạo bảng băm khổng lồ trong RAM trước khi gộp, và `ORDER BY` không kèm `LIMIT` nhỏ buộc phải giữ rồi sắp xếp toàn bộ kết quả cuối trong bộ nhớ; thiếu ngưỡng tràn ra đĩa (`external_group_by`/`external_sort`) hoặc để `max_threads` quá cao sẽ làm truy vấn nhanh chóng chạm `max_memory_usage`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong giờ làm việc, 200 dashboard cùng chạy các truy vấn phức tạp trên cụm dùng chung với pipeline ingest; truy vấn ưu tiên thấp chiếm tài nguyên khiến các báo cáo quan trọng trễ SLA, đặt ra bài toán quản lý đồng thời và tài nguyên theo nhóm người dùng."
+        resolve: "Phân nhóm người dùng qua `SETTINGS PROFILE` và `QUOTA`: giới hạn `max_concurrent_queries_for_user`, `max_threads`, `max_memory_usage`, `max_execution_time` và mức `priority` cho nhóm dashboard ưu tiên thấp; tách riêng profile không bị bóp quá mức cho pipeline ingest và báo cáo SLA cao. Về kiến trúc, bật `query_cache` cho các widget dashboard lặp lại giống nhau và cân nhắc định tuyến truy vấn BI nặng sang replica đọc chuyên biệt (dedicated read replica) để tách hẳn khỏi node chính xử lý ingest."
+        knowledge: "Theo mặc định, một truy vấn ClickHouse cố gắng chiếm tối đa số nhân CPU và băng thông bộ nhớ khả dụng để đạt độ trễ thấp nhất; khi hàng trăm truy vấn cùng chạy chung với pipeline ghi mà thiếu cô lập `settings profile`, giới hạn đồng thời hay tách replica đọc, chúng sẽ tranh chấp CPU, RAM và OS page cache khiến SLA của cả báo cáo lẫn nạp dữ liệu đều suy giảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Truy vấn top sản phẩm chạy dưới hai giây vào buổi sáng nhưng tăng lên 30 giây vào buổi tối dù SQL không đổi; kỹ sư cần đọc số liệu hệ thống và hồ sơ thực thi để xác định tải, lượng dữ liệu đọc và hoạt động merge liên quan."
+        resolve: "Đối chiếu các bản ghi của cùng `normalized_query_hash` ở hai khung giờ trong `system.query_log`: so sánh `query_duration_ms`, `read_rows`, `read_bytes`, `memory_usage` và các `ProfileEvents` như `SelectedParts`, `SelectedMarks`, `OSReadBytes`, `DiskReadElapsedMicroseconds`, `UserTimeMicroseconds` để biết chậm do tăng dữ liệu đọc/mất OS page cache hay do chờ CPU/I/O. Kết hợp kiểm tra `system.part_log`, `system.merges` và `system.asynchronous_metric_log` tại khung giờ tối để xác nhận xem lượng `part` chưa merge cuối ngày có tăng vọt hay đang có hoạt động merge/ingest dày đặc tranh chấp I/O."
+        knowledge: "`system.query_log` lưu hồ sơ tài nguyên chi tiết của từng truy vấn kèm `ProfileEvents`, giúp phân tách rõ thời gian chạy tăng lên do phải đọc nhiều `part`/`granule` hơn, do trang dữ liệu bị đẩy khỏi OS page cache phải đọc lại từ đĩa, hay do tranh chấp CPU và băng thông I/O với các tiến trình merge nền và truy vấn đồng thời vào giờ cao điểm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Cụm ClickHouse nhiều khách hàng sử dụng chung bảng sự kiện và mỗi nhóm phân tích chỉ được xem bản ghi của tổ chức mình; trước khi mở quyền truy cập trực tiếp, đội bảo mật phải xác định chính sách lọc hàng và quyền trên bảng, view và dữ liệu nhạy cảm."
+        resolve: "Thiết lập kiểm soát truy cập RBAC gốc trên ClickHouse: tạo `ROW POLICY` trên bảng sự kiện áp dụng riêng cho từng role tổ chức (ví dụ `CREATE ROW POLICY pol_orgA ON events FOR SELECT USING org_id = 'orgA' TO role_orgA`, kèm chính sách hạn chế mặc định cho role khác để tránh rò rỉ), giới hạn quyền xem ở mức cột (`GRANT SELECT(non_pii_cols) ON ...`) hoặc cung cấp `VIEW` với `SQL SECURITY DEFINER` che giấu/băm các cột nhạy cảm (PII). Kiểm thử trực tiếp từng tài khoản với `SHOW GRANTS` và truy vấn mẫu trước khi cấp quyền cho người dùng cuối."
+        knowledge: "`ROW POLICY` của ClickHouse tự động chèn bộ lọc bắt buộc theo từng role vào mọi truy vấn `SELECT` chạm tới bảng mục tiêu ở tầng engine mà người dùng không thể tự vô hiệu hóa, kết hợp cùng `column-level GRANT` và view bảo mật giúp đảm bảo cô lập dữ liệu đa thuê bao an toàn trên một bảng vật lý dùng chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Chất lượng dữ liệu, Đối soát, Lấy mẫu và Mở rộng dung lượng"
+    cases:
+      - index: 0
+        situation: "Pipeline phân tích đơn hàng đôi khi nhận chuỗi ngày không hợp lệ và mã sản phẩm rỗng từ đối tác; nhóm dữ liệu cần thiết kế cách phát hiện lỗi chuyển kiểu, cách ly dữ liệu bẩn và đối soát số bản ghi được nạp để tránh thiếu số liệu im lặng."
+        resolve: "Thiết kế tầng staging hoặc bảng đệm nhận dữ liệu thô dạng chuỗi trước khi phân nhánh bằng `Materialized View`: sử dụng các hàm kiểm tra an toàn như `parseDateTime64BestEffortOrNull` / `toDateOrNull` và kiểm tra `product_id != ''` để đưa dòng hợp lệ vào bảng đơn hàng sạch, đồng thời đẩy dòng lỗi sang bảng cách ly (`dead_letter_orders`) lưu kèm payload thô và lý do lỗi. Ở khâu ingest định dạng CSV/JSON, kiểm soát `input_format_allow_errors_num` ở mức chặt thay vì bỏ qua vô hạn và lưu tổng số dòng nhận/sạch/lỗi theo từng lô vào bảng đối soát."
+        knowledge: "Dùng các hàm ép kiểu trả về giá trị 0 (`toDateOrZero`) hoặc nới lỏng ngưỡng bỏ qua lỗi định dạng khiến ClickHouse âm thầm biến ngày sai thành `1970-01-01` hay vứt bỏ dòng bẩn mà không báo động, gây thất thoát số liệu âm thầm; mô hình tách luồng staging kết hợp bảng dead-letter và hàm `*OrNull` giúp bảo toàn 100% dấu vết dữ liệu nhận vào để đối soát và khắc phục với đối tác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội kinh doanh đối chiếu tổng số giao dịch theo giờ giữa hệ thống nguồn và ClickHouse, phát hiện chênh lệch chỉ xuất hiện khi dữ liệu được nạp lại sau sự cố; nhóm vận hành cần thiết lập tiêu chí đối soát và truy vết lô bị thiếu hoặc bị nhân đôi."
+        resolve: "Bắt buộc gắn cặp siêu dữ liệu bất biến `ingest_batch_id` (định danh lô từ nguồn) và `source_event_time` cho mọi dòng dữ liệu nạp vào ClickHouse, đồng thời lưu bảng nhật ký kiểm đếm theo lô (`batch_manifest`) ở nguồn. Định kỳ và ngay sau mỗi đợt replay sự cố, chạy truy vấn đối soát theo `(hour_bucket, ingest_batch_id)` so `count()` và `sum(amount)` với `batch_manifest` để chỉ ra chính xác lô nào thiếu hoặc chạy đúp; khi phát lại dữ liệu cho một khung giờ hỏng, cô lập xử lý theo phân vùng sạch hoặc `ReplacingMergeTree`/deduplication token ổn định thay vì ghi chồng trực tiếp."
+        knowledge: "Nếu chỉ so sánh tổng số dòng theo giờ, hai sai sót trái dấu (thiếu một lô và lặp một lô khác) có thể triệt tiêu nhau hoặc không cho biết nguyên nhân cụ thể nằm ở lần chạy nào; gắn định danh `ingest_batch_id` cho phép truy vết ở mức đơn vị nạp nhỏ nhất và đảm bảo thao tác nạp lại có tính idempotent."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhà cung cấp nội dung muốn hiển thị lượt xem theo khu vực trong dưới ba giây trên dữ liệu 24 tháng, nhưng các khu vực nhỏ vẫn bị chậm vì quét toàn bộ người dùng; nhóm dữ liệu cần đánh giá lấy mẫu theo từng loại báo cáo và yêu cầu chính xác."
+        resolve: "Khai báo `SAMPLE BY intHash32(user_id)` (bắt buộc cột/biểu thức này phải nằm trong `ORDER BY`, ví dụ `ORDER BY (region, intHash32(user_id), event_time)`) để dùng `SAMPLE 0.1` cho các truy vấn khám phá xu hướng trên khu vực lớn khi chấp nhận ước lượng (nhân kết quả với `1 / sample_factor`); tuyệt đối không dùng `SAMPLE` cho các khu vực nhỏ hoặc báo cáo tài chính/đối soát vì sai số thống kê quá lớn. Để đáp ứng SLA dưới 3 giây và chính xác 100% cho mọi khu vực trên dữ liệu 24 tháng, giải pháp tối ưu là tạo `Materialized View` tiền tổng hợp theo `(region, day)`."
+        knowledge: "Mệnh đề `SAMPLE k` của ClickHouse chỉ đọc một phần `granule` tương ứng tỷ lệ `k` theo dải giá trị băm trong `ORDER BY`, giúp giảm tuyến tính I/O và CPU; tuy nhiên độ chính xác của ước lượng phụ thuộc vào kích thước mẫu tuyệt đối (sai số tương đối tăng mạnh ở các khu vực nhỏ ít người dùng), trong khi tiền tổng hợp theo khu vực và ngày thu gọn bảng 24 tháng xuống vài chục nghìn dòng cho độ chính xác tuyệt đối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong giai đoạn lưu lượng cao, một node ClickHouse gần hết dung lượng ổ đĩa trong khi các node khác còn nhiều chỗ trống; đội vận hành cần xác định tác động của phân phối shard, các part đang merge và chính sách lưu trữ trước khi mở rộng cụm."
+        resolve: "Kiểm tra ngay nguyên nhân gây đầy đĩa cục bộ: rà soát `sharding_key` xem có khóa nóng dồn về một shard không, kiểm tra `system.parts` (`active = 0`, `detached` parts) và `system.merges` xem có `part` lớn đang merge kẹt hoặc không đủ dung lượng trống tạm thời để hoàn tất merge không, đồng thời kiểm tra kích thước các bảng log hệ thống (`system.query_log`, `system.part_log`, `system.metric_log`) để áp dụng `TTL` dọn bớt. Trước mắt có thể gắn thêm disk/object storage vào `storage_policy` để giải tỏa áp lực merge ngay, và về dài hạn điều chỉnh `sharding_key` cân bằng hơn trước khi thêm shard mới (hoặc thực hiện reshard/chuyển dữ liệu thủ công nếu cần cân lại dữ liệu cũ)."
+        knowledge: "ClickHouse không tự động tái phân phối (rebalance) dữ liệu lịch sử khi thêm node/shard mới vào cụm; hơn nữa tiến trình merge cần dung lượng trống tạm thời ít nhất bằng kích thước `part` đích mới tạo ra, nên khi đĩa một node gần đầy, các đợt merge lớn sẽ liên tục thất bại vì hết chỗ, kéo theo số `part` nhỏ tăng vọt và khiến node nhanh chóng bị khóa ghi hoàn toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []

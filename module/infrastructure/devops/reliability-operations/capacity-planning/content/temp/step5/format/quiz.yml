@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Dự báo tải, mô hình hóa và kiểm thử năng lực"
+    questions:
+      - index: 0
+        question: "Traffic API có đỉnh gấp ba mức trung bình ngày và dự kiến tăng trưởng 20%. Cơ sở nào hợp lý nhất để lập kế hoạch năng lực?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng tải trung bình ngày tăng 20% làm mốc cấp máy chủ thường trực."
+            explanation: "Sai vì lập kế hoạch theo mức trung bình ngày sẽ làm hệ thống thiếu hụt nghiêm trọng công suất khi traffic đạt đỉnh gấp ba lần."
+          - id: B
+            answer: "Giữ công suất hiện có vì đa số thời gian vẫn còn CPU rảnh."
+            explanation: "Sai vì CPU nhàn rỗi ngoài giờ cao điểm không đảm bảo hệ thống chịu được đỉnh tải cộng thêm mức tăng trưởng 20% sắp tới."
+          - id: C
+            answer: "Dùng đỉnh dự báo có tăng trưởng, kiểm tra SLO và headroom."
+            explanation: "Đúng vì năng lực phải đáp ứng được đỉnh tải đã nhân hệ số tăng trưởng, đồng thời kiểm chứng hiệu năng theo SLO và giữ phần dư an toàn (headroom) cho biến động."
+          - id: D
+            answer: "Chọn mức p50 của các giờ làm việc để loại tải đột biến."
+            explanation: "Sai vì p50 phản ánh mức trung vị thông thường, bỏ qua nửa trên của phân phối tải và gây quá tải vào các khung giờ cao điểm."
+        correctAnswerId: C
+      - index: 1
+        question: "Theo định luật Little, hệ thống nhận trung bình 80 request/s và thời gian phản hồi trung bình 0,25 giây ở trạng thái ổn định. Số request đồng thời trung bình là bao nhiêu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "80 request, bằng số request nhận trong một giây."
+            explanation: "Sai vì 80 request/s là tốc độ đến (throughput), không phải số request đang được xử lý đồng thời tại một thời điểm (concurrency)."
+          - id: B
+            answer: "320 request, tính bằng 80 chia cho 0,25."
+            explanation: "Sai vì công thức định luật Little là L = λ × W (tốc độ đến nhân thời gian lưu), không phải phép chia λ / W."
+          - id: C
+            answer: "200 request, tính bằng 80 nhân với 2,5."
+            explanation: "Sai vì đã nhân nhầm thời gian phản hồi 0,25 giây thành 2,5 giây, dẫn đến kết quả gấp 10 lần giá trị thực tế."
+          - id: D
+            answer: "20 request, tính bằng 80 request/s nhân với 0,25 giây."
+            explanation: "Đúng vì theo định luật Little (L = λ × W) ở trạng thái ổn định, số request đồng thời trung bình bằng 80 request/s × 0,25 s = 20 request."
+        correctAnswerId: D
+      - index: 2
+        question: "Load test giữ 100 virtual user; khi ứng dụng chậm, mỗi user gửi ít request nên tải chào vào giảm. Thiết kế thử nghiệm nào phát hiện quá tải tốt hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ closed-loop và tăng timeout HTTP client để mô phỏng mạng chậm."
+            explanation: "Sai vì mô hình closed-loop vẫn bị hiệu ứng coordinated omission: khi server chậm, user ảo đợi phản hồi nên tốc độ gửi tải tự giảm theo, che lấp tình trạng quá tải."
+          - id: B
+            answer: "Dùng open-loop theo arrival rate và đo p99 cùng tỷ lệ lỗi."
+            explanation: "Đúng vì bài test open-loop giữ tốc độ sinh request (arrival rate) độc lập với độ trễ phản hồi của hệ thống, giúp bộc lộ chính xác hiện tượng dồn hàng đợi qua p99 latency và tỷ lệ lỗi."
+          - id: C
+            answer: "Chỉ đo throughput thành công, bỏ các request timeout."
+            explanation: "Sai vì loại bỏ request timeout làm sai lệch số liệu, che giấu hoàn toàn việc hệ thống đang sụp đổ hoặc rơi vào bão hòa."
+          - id: D
+            answer: "Giảm số virtual user để request hoàn tất nhanh hơn."
+            explanation: "Sai vì giảm tải kiểm thử không giúp phát hiện ngưỡng quá tải thực tế của hệ thống khi gặp lưu lượng cao."
+        correctAnswerId: B
+      - index: 3
+        question: "Traffic tăng 30% sau launch, p99 vẫn đạt SLO nhưng cluster gần node quota khi cao điểm. Bước lập kế hoạch tiếp theo là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ dự báo cũ vì độ trễ chưa vượt ngưỡng SLO."
+            explanation: "Sai vì khi sát trần node quota thì chỉ cần thêm một đợt tăng tải nhỏ là pod mới không thể lập lịch, dẫn đến vi phạm SLO đột ngột."
+          - id: B
+            answer: "Giảm lượng log phát sinh để CPU hiện có được phân bổ cho request."
+            explanation: "Sai vì cắt giảm log chỉ tiết kiệm một phần nhỏ CPU và làm mất dữ liệu quan sát, không giải quyết được trần node quota khi traffic đã tăng 30%."
+          - id: C
+            answer: "Chỉ tăng maxReplicas dù node quota vẫn giữ nguyên."
+            explanation: "Sai vì tăng maxReplicas khi node quota đã chạm trần chỉ khiến các pod mới rơi vào trạng thái Pending chứ không tạo thêm năng lực xử lý."
+          - id: D
+            answer: "Cập nhật dự báo, kiểm thử giới hạn và kế hoạch quota."
+            explanation: "Đúng vì cần đưa mức tăng trưởng thực tế 30% vào mô hình dự báo mới, kiểm thử lại ngưỡng giới hạn hệ thống và điều chỉnh hạn mức quota/năng lực cụm kịp thời."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Phân tích nút thắt hiệu năng và bão hòa tài nguyên"
+    questions:
+      - index: 0
+        question: "API stateless đạt CPU 95% và p99 latency tăng khi nhiều người truy cập; DB và mạng còn dư. Hành động nào nhắm đúng nút thắt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng replica ứng dụng và kiểm tra phân phối tải qua pod."
+            explanation: "Đúng vì ứng dụng stateless đang bão hòa CPU (95%) trong khi DB và mạng còn dư; mở rộng theo chiều ngang (thêm replica) và kiểm tra cân bằng tải sẽ giải tỏa trực tiếp nút thắt CPU."
+          - id: B
+            answer: "Mở rộng pool kết nối DB để mỗi pod gửi thêm truy vấn song song."
+            explanation: "Sai vì DB không phải điểm nghẽn; tăng connection pool trên các pod đang nghẽn CPU không giảm được tải tính toán mà còn tăng bộ nhớ và ngữ cảnh chuyển đổi."
+          - id: C
+            answer: "Tăng timeout client để request có thêm thời gian xử lý."
+            explanation: "Sai vì kéo dài timeout không bổ sung năng lực CPU, ngược lại giữ kết nối mở lâu hơn khiến hàng đợi và độ trễ p99 tiếp tục tăng."
+          - id: D
+            answer: "Tăng độ sâu hàng đợi vào API mà không thêm CPU."
+            explanation: "Sai vì tăng queue depth chỉ làm request xếp hàng chờ lâu hơn, khiến độ trễ đuôi (p99) xấu đi mà thông lượng xử lý CPU vẫn giữ nguyên."
+        correctAnswerId: A
+      - index: 1
+        question: "CPU API thấp nhưng truy vấn p99 cao, database IOPS gần trần và I/O wait tăng. Hướng điều tra nào nên ưu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Rà slow query, chỉ mục và giới hạn I/O của database."
+            explanation: "Đúng vì IOPS gần trần và I/O wait cao chỉ ra nút thắt nằm ở lưu trữ của database; tối ưu truy vấn chậm, bổ sung index hoặc nâng cấp thông lượng IOPS giải quyết đúng gốc rễ."
+          - id: B
+            answer: "Thêm API replica để dồn truy vấn qua nhiều kết nối database."
+            explanation: "Sai vì CPU API đang thấp và DB đã nghẽn I/O; tăng thêm API replica sẽ đẩy nhiều truy vấn hơn vào DB đang quá tải đĩa và làm độ trễ tăng vọt."
+          - id: C
+            answer: "Tăng thread pool API dù DB đang chờ đọc ghi đĩa."
+            explanation: "Sai vì tăng thread pool ở tầng API chỉ làm nhiều luồng nằm chờ I/O từ database hơn chứ không tăng tốc độ đọc ghi đĩa."
+          - id: D
+            answer: "Nâng timeout API để giảm số request bị trả lỗi."
+            explanation: "Sai vì nâng timeout chỉ trì hoãn lỗi mà không làm giảm I/O wait hay giải quyết tình trạng bão hòa IOPS ở database."
+        correctAnswerId: A
+      - index: 2
+        question: "Throughput database giảm, CPU còn dư nhưng số transaction chờ lock tăng mạnh. Biện pháp nào nhắm đúng nút thắt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng pool kết nối để cho nhiều giao dịch cùng đợi và tranh chấp khóa."
+            explanation: "Sai vì tăng số kết nối đồng thời sẽ tạo thêm nhiều transaction tranh chấp cùng bản ghi/bảng, làm hàng đợi lock kéo dài và throughput giảm sâu hơn."
+          - id: B
+            answer: "Nhân bản nhiều API pod để đẩy thêm truy vấn tới DB."
+            explanation: "Sai vì đẩy thêm lưu lượng đồng thời vào một database đang nghẽn lock contention chỉ làm tăng số lượng giao dịch bị block."
+          - id: C
+            answer: "Giảm tranh chấp khóa bằng tối ưu giao dịch và truy vấn."
+            explanation: "Đúng vì khi CPU còn dư nhưng lock wait tăng mạnh thì nút thắt nằm ở tranh chấp đồng thời (lock contention); rút ngắn thời gian giữ khóa, chia nhỏ transaction và tối ưu truy vấn/index giúp giải phóng khóa nhanh."
+          - id: D
+            answer: "Chỉ nâng CPU quota cho DB mà không xem wait event."
+            explanation: "Sai vì CPU vẫn đang dư nên cấp thêm CPU không thể đẩy nhanh các giao dịch đang bị treo chờ nhả lock."
+        correctAnswerId: C
+      - index: 3
+        question: "Trong soak test với lưu lượng ổn định, RSS của pod tăng dần tới OOMKilled sau nhiều giờ. Hướng xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng memory limit ngay rồi ngừng mọi bài soak test."
+            explanation: "Sai vì tăng memory limit chỉ kéo dài thời gian trước khi pod bị OOMKilled chứ không xử lý nguyên nhân rò rỉ bộ nhớ, còn ngừng soak test sẽ che khuất lỗi."
+          - id: B
+            answer: "Profile bộ nhớ, xác định leak rồi chạy lại bài soak test."
+            explanation: "Đúng vì RSS tăng đều theo thời gian dưới tải ổn định là dấu hiệu điển hình của memory leak; cần lấy heap/memory profile để tìm điểm rò rỉ, sửa lỗi và chạy lại soak test để xác nhận đường RSS đã phẳng."
+          - id: C
+            answer: "Thêm replicas rồi bỏ theo dõi lượng nhớ mỗi process."
+            explanation: "Sai vì thêm replica không ngăn từng process rò rỉ bộ nhớ dẫn tới OOMKilled theo thời gian, còn bỏ theo dõi sẽ mất cảnh báo sớm."
+          - id: D
+            answer: "Giảm tần suất health probe để pod không bị khởi động."
+            explanation: "Sai vì OOMKilled do kernel/cgroup thu hồi bộ nhớ khi vượt giới hạn chứ không phải do health probe, nên chỉnh probe không giải quyết được vấn đề."
+        correctAnswerId: B
+      - index: 4
+        question: "Queue nhận liên tục 900 message/s và worker xử lý bền vững 700 message/s, không mất message. Backlog tăng hoặc giảm thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giảm 200 message mỗi giây khi tải không đổi."
+            explanation: "Sai vì tốc độ xử lý (700/s) nhỏ hơn tốc độ nhận vào (900/s), nên số message tồn đọng không thể giảm."
+          - id: B
+            answer: "Giữ nguyên số message vì worker chạy liên tục."
+            explanation: "Sai vì backlog chỉ giữ nguyên khi tốc độ xử lý cân bằng với tốc độ nhận vào (900 message/s)."
+          - id: C
+            answer: "Tăng 200 message mỗi giây do lượng nhận vượt lượng xử lý."
+            explanation: "Đúng vì tốc độ tích lũy backlog bằng tốc độ đến trừ tốc độ xử lý: 900 - 700 = 200 message mỗi giây."
+          - id: D
+            answer: "Tăng 900 message mỗi giây vì đó là lượng nhận vào."
+            explanation: "Sai vì mỗi giây worker vẫn tiêu thụ được 700 message, nên lượng tồn đọng ròng tăng thêm chỉ là phần chênh lệch 200 message/s."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Hoạch định năng lực Kubernetes"
+    questions:
+      - index: 0
+        question: "Pod Kubernetes đặt CPU request 500m và CPU limit 1000m. Nhận định nào đúng về hai giá trị này?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Scheduler dùng CPU limit để xếp pod; request chỉ phục vụ giám sát tải."
+            explanation: "Sai vì kube-scheduler dựa vào CPU request để kiểm tra phần tài nguyên còn trống trên node khi lập lịch, không dùng CPU limit."
+          - id: B
+            answer: "Scheduler dùng request để xếp pod; limit giới hạn CPU lúc chạy."
+            explanation: "Đúng vì CPU request (500m) xác định mức tài nguyên tối thiểu được đảm bảo khi scheduler chọn node, còn CPU limit (1000m) là trần cgroup giới hạn mức CPU tối đa container được dùng khi chạy."
+          - id: C
+            answer: "Scheduler dùng CPU thực đo để xếp pod; request bị bỏ qua."
+            explanation: "Sai vì bộ lập lịch mặc định tính tổng requests của các pod đã gắn lên node, không dựa trên CPU usage tức thời để bảo đảm cam kết tài nguyên."
+          - id: D
+            answer: "HPA chỉ dựa vào CPU limit; request không tác động kết quả."
+            explanation: "Sai vì HPA tính phần trăm CPU utilization dựa trên mức dùng thực tế chia cho CPU request, chứ không chia cho CPU limit."
+        correctAnswerId: B
+      - index: 1
+        question: "HPA dựa trên CPU utilization so với CPU request. Nếu request quá thấp so với mức dùng thông thường, hiện tượng nào có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Utilization báo cao khiến HPA mở rộng replica sớm."
+            explanation: "Đúng vì tỷ lệ CPU của HPA được tính bằng (mức dùng thực tế / CPU request); mẫu số request quá nhỏ làm tỷ lệ phần trăm bị thổi phồng vượt ngưỡng target và kích hoạt scale-out sớm hơn nhu cầu thật."
+          - id: B
+            answer: "Utilization báo thấp khiến HPA thu nhỏ replica sớm."
+            explanation: "Sai vì mẫu số request nhỏ làm giá trị utilization tăng cao chứ không giảm thấp, nên HPA sẽ scale-out chứ không scale-in."
+          - id: C
+            answer: "HPA bỏ qua request và chỉ tính theo CPU limit."
+            explanation: "Sai vì HPA theo chuẩn Kubernetes tính utilization theo request của container, không tính theo limit."
+          - id: D
+            answer: "Scheduler tự nâng request khi lưu lượng đạt đỉnh."
+            explanation: "Sai vì kube-scheduler không tự động thay đổi CPU request của pod đang chạy khi lưu lượng tăng."
+        correctAnswerId: A
+      - index: 2
+        question: "HPA đã tăng replica nhưng pod mới Pending do node thiếu CPU allocatable; quota không chặn. Cần tăng năng lực ở lớp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng maxReplicas của HPA để tạo thêm nhiều pod chờ được lập lịch."
+            explanation: "Sai vì HPA đã tạo thêm pod nhưng không có node đủ CPU allocatable để chứa; tăng maxReplicas chỉ sinh thêm pod bị kẹt ở trạng thái Pending."
+          - id: B
+            answer: "Nâng CPU limit của pod để node có thêm CPU rảnh."
+            explanation: "Sai vì CPU limit chỉ đặt trần tiêu thụ tối đa lúc chạy, không tăng lượng CPU vật lý allocatable của node và cũng không làm giảm CPU request khi lập lịch."
+          - id: C
+            answer: "Bổ sung node bằng cluster autoscaler hoặc mở rộng cụm."
+            explanation: "Đúng vì nút thắt đang ở lớp hạ tầng node (thiếu CPU allocatable để scheduler xếp pod mới), nên cần mở rộng số lượng hoặc kích thước node qua Cluster Autoscaler hoặc node pool."
+          - id: D
+            answer: "Giảm readiness probe để Scheduler xếp pod sớm hơn."
+            explanation: "Sai vì readiness probe kiểm tra trạng thái sẵn sàng nhận traffic sau khi container đã chạy trên node, không liên quan đến quyết định lập lịch ban đầu của Scheduler."
+        correctAnswerId: C
+      - index: 3
+        question: "Pod Kubernetes yêu cầu CPU 2000m nhưng p95 usage 300m, không throttling và SLO còn dư. Để giảm lãng phí node, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ request 2000m, đồng thời tăng số node để dự phòng cho tải thấp."
+            explanation: "Sai vì giữ request 2000m trong khi thực tế dùng p95 chỉ 300m khóa chặt dung lượng ảo trên node và gây lãng phí chi phí, tăng thêm node càng làm dư thừa nghiêm trọng."
+          - id: B
+            answer: "Đặt CPU limit 300m ngay vì đó là mức dùng ở p95."
+            explanation: "Sai vì đặt CPU limit bằng đúng p95 (300m) sẽ gây CPU throttling đối với 5% đỉnh tải còn lại hoặc khi ứng dụng khởi động, ảnh hưởng độ trễ p99."
+          - id: C
+            answer: "Tắt HPA nhằm tránh thêm replica vào giờ cao điểm."
+            explanation: "Sai vì tắt HPA làm mất khả năng tự co giãn khi tải thực tăng cao, trong khi nguyên nhân lãng phí nằm ở việc đặt request quá lớn so với mức dùng thực."
+          - id: D
+            answer: "Rightsize request theo tải kiểm chứng, chừa biên an toàn."
+            explanation: "Đúng vì điều chỉnh CPU request xuống sát mức dùng thực tế đã kiểm chứng (như p95/p99 kèm biên an toàn hợp lý) giải phóng CPU allocatable bị đặt dư trên node mà vẫn giữ vững SLO."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Tính dự phòng, độ tin cậy và tối ưu chi phí cloud"
+    questions:
+      - index: 0
+        question: "Một instance xử lý bền vững 200 request/s trong SLO. Cần phục vụ 600 request/s ngay cả khi hỏng một instance; số instance tối thiểu là bao nhiêu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "4 instance, để ba instance còn lại phục vụ đủ tải."
+            explanation: "Đúng vì tải 600 request/s cần tối thiểu 600 / 200 = 3 instance hoạt động; áp dụng dự phòng N+1 để chịu hỏng 1 instance thì cần tổng cộng 3 + 1 = 4 instance."
+          - id: B
+            answer: "3 instance, vì tổng công suất khi đủ máy là 600."
+            explanation: "Sai vì với 3 instance, nếu 1 instance gặp sự cố thì 2 instance còn lại chỉ đáp ứng tối đa 400 request/s, vi phạm yêu cầu chịu lỗi 600 request/s."
+          - id: C
+            answer: "5 instance, vì phải dự phòng hai máy hỏng cùng một thời điểm."
+            explanation: "Sai vì đề bài chỉ yêu cầu chịu được khi hỏng một instance (mô hình N+1), nên 4 instance là mức tối thiểu cần thiết chứ không phải N+2 (5 instance)."
+          - id: D
+            answer: "6 instance, vì cần giữ dự phòng ba máy ngay cả khi tải ổn định."
+            explanation: "Sai vì 6 instance tương đương mô hình 2N (gấp đôi toàn bộ công suất), vượt mức tối thiểu theo yêu cầu chịu hỏng 1 instance."
+        correctAnswerId: A
+      - index: 1
+        question: "Hai AZ active-active chia đều traffic; hệ thống phải chịu mất một AZ ở giờ cao điểm mà vẫn đạt SLO. Cần thiết kế theo điều kiện nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tổng năng lực hai AZ đủ đỉnh khi chúng cùng hoạt động."
+            explanation: "Sai vì nếu tổng năng lực hai AZ chỉ vừa đủ đỉnh tải (mỗi AZ gánh 50%), khi một AZ sập thì AZ còn lại sẽ quá tải 100% và vi phạm SLO."
+          - id: B
+            answer: "Năng lực AZ còn lại đủ đỉnh tải theo giới hạn SLO."
+            explanation: "Đúng vì khi một trong hai AZ gặp sự cố vào giờ cao điểm, toàn bộ traffic đỉnh sẽ đổ dồn sang AZ còn lại, nên mỗi AZ riêng lẻ phải có đủ năng lực (hoặc autoscale kịp trong ngân sách lỗi) để gánh trọn đỉnh tải đạt SLO."
+          - id: C
+            answer: "Mỗi AZ chỉ cần đủ mức tải trung bình của ngày."
+            explanation: "Sai vì yêu cầu đặt ra là chịu mất một AZ ngay ở giờ cao điểm, không phải ở mức tải trung bình."
+          - id: D
+            answer: "Tổng CPU request ngang mức CPU đã dùng khi bình thường."
+            explanation: "Sai vì đặt tổng CPU request vừa khít mức dùng bình thường không tạo được dư địa dự phòng cho cả giờ cao điểm lẫn kịch bản mất một AZ."
+        correctAnswerId: B
+      - index: 2
+        question: "Dịch vụ cloud có tải nền ổn định và đỉnh ngắn một đến hai giờ mỗi ngày. Kế hoạch nào giữ SLO với chi phí hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mua và chạy công suất cố định theo đỉnh cao nhất."
+            explanation: "Sai vì duy trì công suất ở mức đỉnh suốt 24 giờ cho một khung cao điểm chỉ 1–2 giờ gây lãng phí lớn chi phí hạ tầng cho 22–23 giờ còn lại."
+          - id: B
+            answer: "Dùng toàn bộ spot instance cho cả thành phần tối quan trọng."
+            explanation: "Sai vì spot instance có thể bị nhà cung cấp thu hồi bất ngờ, nếu dùng cho toàn bộ thành phần trọng yếu sẽ gây gián đoạn và phá vỡ SLO."
+          - id: C
+            answer: "Giảm công suất nền dưới nhu cầu rồi phụ thuộc vào retry."
+            explanation: "Sai vì thiếu công suất nền dẫn đến lỗi và độ trễ cao liên tục, còn retry chỉ khuếch đại tải (retry storm) làm hệ thống càng quá tải."
+          - id: D
+            answer: "Giữ capacity nền theo tải thường trực, autoscale cho các đỉnh."
+            explanation: "Đúng vì cam kết công suất nền (như Reserved/Savings Plan) cho phần tải ổn định giúp tối ưu đơn giá, kết hợp autoscaling mở rộng theo nhu cầu trong 1–2 giờ cao điểm vừa đảm bảo SLO vừa tiết kiệm chi phí."
+        correctAnswerId: D

@@ -1,0 +1,433 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Đặc quyền tối thiểu (Least Privilege) và phân tách nhiệm vụ"
+    questions:
+      - index: 0
+        question: "Anh/chị giải thích các nguyên tắc secure design và cách chúng ảnh hưởng tới quyết định kiến trúc của một hệ thống như thế nào?"
+        knowledge: "Hệ thống nguyên lý thiết kế an toàn nền tảng (Saltzer & Schroeder và OWASP Security Principles: Least Privilege, Secure by Default, Defense in Depth, Fail Securely, Complete Mediation, Economy of Mechanism, Separation of Duties); vai trò định hướng đánh đổi kiến trúc sớm thay vì vá lỗi muộn (tách vùng tin cậy, cô lập thành phần, mặc định từ chối và giảm bề mặt tin cậy)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Anh/chị áp dụng nguyên tắc least privilege để xác định quyền tối thiểu cho người dùng, dịch vụ và workload ra sao?"
+        knowledge: "Phương pháp xác định quyền theo mô hình nhu cầu tối thiểu: xuất phát từ trạng thái zero-permission (default deny), ánh xạ từng tác nhân (người dùng, API client, workload/container) tới đúng tài nguyên, hành động (`read`/`write`/`admin`) và phạm vi môi trường thực sự cần để thực hiện chức năng, tránh dùng wildcard hay role quản trị mặc định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một thành phần cần quyền truy cập nhiều tài nguyên, anh/chị xác định phạm vi quyền thực sự cần thiết bằng cách nào?"
+        knowledge: "Phân tích ranh giới chức năng và ma trận truy cập (Access Matrix): phân rã tác vụ của thành phần thành các luồng gọi cụ thể, tách riêng quyền theo từng tài nguyên đích và loại thao tác (ví dụ chỉ đọc bảng A, chỉ ghi hàng đợi B), sử dụng nhật ký truy cập ở môi trường kiểm thử để cắt bỏ quyền thừa và xem xét tách microservice nếu một thành phần gom quá nhiều đặc quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Anh/chị thiết kế quy trình cấp, rà soát và thu hồi quyền để đặc quyền không tồn tại lâu hơn nhu cầu như thế nào?"
+        knowledge: "Quản trị vòng đời quyền truy cập (Access Lifecycle Governance): cấp quyền dựa trên yêu cầu có justification và phê duyệt của chủ sở hữu tài nguyên, ưu tiên quyền tạm thời Just-in-Time (JIT) có TTL tự hết hạn cho tác vụ đặc quyền, kết hợp tái chứng nhận định kỳ (access review) và thu hồi tự động khi thay đổi vai trò hoặc ngừng dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Những rủi ro nào phát sinh khi tài khoản quản trị, tài khoản dịch vụ và tài khoản vận hành dùng chung một danh tính?"
+        knowledge: "Hệ quả phá vỡ tính giải trình và cô lập đặc quyền: mất khả năng quy trách nhiệm cho con người hay dịch vụ cụ thể trong audit log, mở rộng bán kính thiệt hại (một workload bị RCE sẽ chiếm luôn quyền quản trị toàn hạ tầng), khó áp dụng MFA tương tác cho tài khoản chạy tự động và không thể thu hồi riêng từng chủ thể khi có sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Anh/chị áp dụng separation of duties cho các thao tác nhạy cảm như phê duyệt, triển khai và quản trị khóa ra sao?"
+        knowledge: "Nguyên tắc Separation of Duties (SoD) nhằm ngăn một cá nhân tự thực hiện trọn vẹn chuỗi hành động rủi ro cao: tách người viết mã khỏi người phê duyệt/triển khai lên production, tách người tạo bí mật/quản trị policy khỏi người đọc dữ liệu giải mã hoặc sử dụng khóa, và yêu cầu cơ chế kiểm tra chéo (dual control/quorum) cho thao tác phá hủy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Trong tình huống khẩn cấp, anh/chị thiết kế quyền break-glass thế nào để vừa hỗ trợ phục hồi vừa bảo đảm khả năng kiểm toán?"
+        knowledge: "Thiết kế cơ chế Break-Glass an toàn: tài khoản/vai trò khẩn cấp mặc định ở trạng thái khóa hoặc yêu cầu quy trình mở khóa nhiều bên/JIT gắn với mã sự cố, có thời hạn hiệu lực ngắn tự thu hồi, kích hoạt cảnh báo thời gian thực tới đội bảo mật, ghi nhật ký bất biến mọi thao tác và bắt buộc rà soát hậu kiểm cùng xoay vòng credential sau sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Mặc định an toàn (Secure by Default)"
+    questions:
+      - index: 0
+        question: "Anh/chị xác định những cấu hình nào cần được xem là secure by default khi một dịch vụ hoặc sản phẩm mới được triển khai?"
+        knowledge: "Tiêu chuẩn thiết lập trạng thái khởi đầu an toàn (Fail-Safe Defaults / Secure by Default): từ chối truy cập mặc định (default deny), mã hóa đường truyền và dữ liệu lưu trữ mặc định, yêu cầu xác thực mạnh/MFA, vô hiệu hóa tài khoản mẫu và tính năng debug, đặt giới hạn kích thước yêu cầu/rate limit và gắn header bảo mật chuẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào để bảo đảm tính năng, cổng mạng, API và quyền truy cập không cần thiết ở trạng thái mặc định đều bị tắt?"
+        knowledge: "Cơ chế cưỡng chế trạng thái tối thiểu mặc định từ khâu thiết kế và phân phối: sử dụng golden image/template IaC chuẩn hóa (chỉ mở đúng cổng/dịch vụ được khai báo), cấu hình allowlist thay cho blocklist ở tường lửa và API router, dùng feature flag tắt mặc định các mô-đun tùy chọn và kiểm tra tự động bằng policy-as-code trước khi deploy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một tính năng bảo mật làm giảm tiện dụng, anh/chị đánh giá lựa chọn mặc định và cơ chế opt-in như thế nào?"
+        knowledge: "Nguyên tắc Psychological Acceptability kết hợp Secure Defaults: giữ mức bảo vệ an toàn làm mặc định (đặc biệt cho kiểm soát chống lộ dữ liệu/xác thực), không để người dùng tự tắt bảo mật chỉ vì bất tiện; nếu có nhu cầu giảm ma sát cho ngữ cảnh rủi ro thấp thì thiết kế cơ chế opt-in có kiểm soát, cảnh báo rủi ro rõ ràng, giới hạn phạm vi và tối ưu UX cho luồng an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Anh/chị thiết kế quy trình onboarding để môi trường mới không vô tình khởi chạy với mật khẩu mặc định hoặc cấu hình công khai ra sao?"
+        knowledge: "Loại bỏ mật khẩu mặc định và phơi lộ ngoài ý muốn khi khởi tạo môi trường: bắt buộc sinh credential ngẫu nhiên duy nhất qua Secret Manager hoặc ép đổi mật khẩu ngay lần đầu đăng nhập, cấu hình network/storage mặc định là private (block public access ở cấp tổ chức), và tích hợp cổng kiểm tra tự động (pre-flight guardrails) chặn triển khai nếu phát hiện cấu hình mặc định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Xử lý lỗi an toàn (Fail Securely)"
+    questions:
+      - index: 0
+        question: "Nguyên tắc fail securely được áp dụng thế nào khi xác thực, phân quyền hoặc kiểm tra chính sách gặp lỗi?"
+        knowledge: "Ngữ nghĩa Fail Securely (Fail Closed) trong luồng kiểm soát truy cập: mọi ngoại lệ kỹ thuật (timeout kết nối IdP, lỗi parse token, thiếu trường claim, lỗi đánh giá policy hoặc ngoại lệ chưa xử lý) phải mặc định dẫn tới kết quả từ chối (`deny`/`401`/`403`) chứ không rơi xuống nhánh cho phép mặc định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Trong trường hợp dịch vụ kiểm tra quyền không khả dụng, anh/chị quyết định fail closed hay hành vi dự phòng nào dựa trên tiêu chí gì?"
+        knowledge: "Đánh đổi giữa tính bảo mật (Fail Closed) và tính sẵn sàng (Fail Open / Degraded Mode): đánh giá mức độ nhạy cảm của thao tác (thay đổi dữ liệu, giao dịch tài chính, tác vụ quản trị bắt buộc fail closed); chỉ cân nhắc hành vi dự phòng (như dùng policy cache cục bộ có TTL cực ngắn hoặc chế độ chỉ đọc hạn chế) cho dữ liệu rủi ro thấp khi có đánh giá rủi ro và cảnh báo tức thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị xử lý lỗi nội bộ và thông báo cho người dùng như thế nào để không làm lộ dữ liệu, secret hoặc chi tiết kiến trúc?"
+        knowledge: "Phân tách thông báo lỗi bên ngoài và nhật ký điều tra nội bộ: chỉ trả về thông điệp lỗi chung, chuẩn hóa kèm `correlation_id` cho client (tránh stack trace, truy vấn SQL, đường dẫn file, phiên bản thư viện hay cấu hình secret), đồng thời ghi chi tiết kỹ thuật đã được lọc nhạy cảm (redacted) vào hệ thống log nội bộ để kỹ sư truy vết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Làm thế nào bảo đảm lỗi một thành phần không khiến hệ thống bỏ qua bước kiểm tra bảo mật ở thành phần kế tiếp?"
+        knowledge: "Ngăn chặn chuỗi lỗi gây bypass kiểm soát (Fail-Open Chaining): thiết kế mỗi lớp xác thực/phân quyền độc lập và tự kiểm chứng đầu vào thay vì tin mặc định cờ kết quả từ lớp trước, cấu hình proxy/gateway không chuyển tiếp request nếu plugin kiểm tra gặp lỗi, và viết test âm tính (chaos/fault-injection tests) cho kịch bản thành phần phụ thuộc bị lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Phòng vệ chiều sâu (Defense in Depth) và Complete Mediation"
+    questions:
+      - index: 0
+        question: "Anh/chị áp dụng defense in depth cho một luồng truy cập dữ liệu nhạy cảm qua nhiều lớp hệ thống như thế nào?"
+        knowledge: "Thiết kế bảo vệ nhiều lớp đồng tâm cho luồng dữ liệu nhạy cảm: lớp mạng biên (WAF, DDoS, TLS), lớp cổng dịch vụ (xác thực token, rate limit), lớp ứng dụng (kiểm tra quyền ở mức đối tượng/hành động và validate dữ liệu), lớp dữ liệu (mã hóa trường nhạy cảm, phân quyền DB/RLS) và lớp giám sát phát hiện bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những lớp kiểm soát nào nên độc lập để một lỗi đơn lẻ không làm mất toàn bộ khả năng bảo vệ?"
+        knowledge: "Nguyên tắc đa dạng và độc lập giữa các lớp phòng vệ: tránh dùng cùng một giả định tin cậy hoặc cùng một cơ chế duy nhất cho mọi lớp; ví dụ kết hợp kiểm soát mạng (mTLS/network policy) độc lập với kiểm soát danh tính ứng dụng (JWT/RBAC) và kiểm soát ở tầng lưu trữ (mã hóa KMS + IAM DB), để khi tầng ứng dụng có lỗ hổng thì tầng mạng và dữ liệu vẫn kìm hãm khai thác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị đánh giá khi nào nhiều lớp kiểm soát đang bổ trợ nhau và khi nào chúng chỉ lặp lại cùng một điểm yếu?"
+        knowledge: "Phân tích chế độ lỗi chung (Common-Mode Failure): hai lớp kiểm soát chỉ bổ trợ thực sự khi chúng hoạt động trên các ngữ cảnh hoặc cơ chế khác nhau (ví dụ WAF + phân quyền ở business logic); ngược lại, hai lớp dùng chung một bộ phân tích URL/JSON, cùng tin cậy một header do client gửi hoặc cùng phụ thuộc một danh tính quản trị duy nhất sẽ sụp đổ đồng thời trước một kỹ thuật bypass."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Nguyên tắc complete mediation ảnh hưởng ra sao tới việc kiểm tra quyền trên mỗi request và mỗi lần truy cập tài nguyên?"
+        knowledge: "Nguyên lý Complete Mediation: mọi yêu cầu truy cập tài nguyên đều phải được kiểm tra tính xác thực và quyền hạn tại thời điểm truy cập chứ không chỉ kiểm tra một lần lúc đăng nhập hoặc lúc mở phiên; đòi hỏi thận trọng với cache quyền quá lâu, kiểm tra lại quyền ngay ở tầng dữ liệu/object và xác minh hiệu lực trạng thái thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị phát hiện và xử lý các đường truy cập có thể bỏ qua gateway, proxy hoặc lớp kiểm soát trung tâm như thế nào?"
+        knowledge: "Ngăn chặn lỗ hổng bypass điểm kiểm soát trung tâm (Direct-to-Origin / Side-Channel Access): ép buộc mạng nội bộ chỉ cho phép service nhận lưu lượng từ gateway/proxy (network policy + mTLS xác thực danh tính gateway), kiểm tra chéo danh sách public IP/DNS và cấu hình dịch vụ để loại bỏ endpoint mở trực tiếp, đồng thời vẫn duy trì xác thực/phân quyền ngay tại dịch vụ đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Xác định và thực thi Ranh giới tin cậy (Trust Boundary)"
+    questions:
+      - index: 0
+        question: "Anh/chị xác định trust boundary giữa người dùng, thiết bị, ứng dụng, dịch vụ nội bộ và nhà cung cấp ra sao?"
+        knowledge: "Kỹ thuật định vị Trust Boundary trong kiến trúc: xác định mọi điểm chuyển giao dữ liệu hoặc quyền kiểm soát giữa các thực thể có mức đặc quyền, chủ sở hữu hoặc môi trường thực thi khác nhau (trình duyệt/thiết bị người dùng -> edge/gateway, edge -> dịch vụ lõi, dịch vụ A -> dịch vụ B khác mức nhạy cảm, hệ thống nội bộ -> SaaS/webhook bên thứ ba)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những dấu hiệu nào cho thấy một ranh giới tin cậy trong sơ đồ kiến trúc chưa được thực thi bằng cơ chế kỹ thuật?"
+        knowledge: "Các dấu hiệu 'ranh giới giấy' (Unenforced Trust Boundary): dịch vụ sau ranh giới tin hoàn toàn header/ID/role từ phía trước mà không xác minh chữ ký hay danh tính nguồn gọi, các vùng mạng có mức nhạy cảm khác nhau nhưng không có firewall/mTLS chặn ở giữa, dùng chung cơ sở dữ liệu hoặc dùng chung một service account quyền rộng xuyên qua ranh giới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Làm thế nào xác định dữ liệu hoặc lệnh nào cần được xem là không tin cậy khi đi qua nhiều thành phần?"
+        knowledge: "Nguyên tắc xử lý dữ liệu xuyên ranh giới: mọi dữ liệu đến từ bên ngoài ranh giới tin cậy hiện tại (input người dùng, tham số URL, header HTTP, webhook đối tác, tệp tải lên, thậm chí dữ liệu đọc từ DB/hàng đợi do thành phần kém tin cậy hơn ghi vào) đều phải xem là untrusted cho tới khi được xác thực nguồn gốc và validate theo schema/ngữ cảnh tại điểm tiếp nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Anh/chị thiết kế kiểm soát cho giao tiếp giữa các service để xác minh danh tính, quyền và ngữ cảnh của từng bên như thế nào?"
+        knowledge: "Kiến trúc Zero Trust cho giao tiếp service-to-service: xác thực danh tính hai đầu bằng mTLS hoặc token có chữ ký (mang `iss`, `aud` riêng của dịch vụ đích), phân quyền theo dịch vụ gọi và hành động cụ thể, và truyền ngữ cảnh người dùng cuối bằng token delegation/exchange có kiểm chứng thay vì tin tiêu đề `X-User-Id` thô."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Giảm bề mặt tấn công, Threat Modeling và tính đơn giản thiết kế"
+    questions:
+      - index: 0
+        question: "Anh/chị giảm attack surface bằng cách loại bỏ endpoint, giao thức, dịch vụ và chức năng không cần thiết ra sao?"
+        knowledge: "Nguyên tắc tối thiểu hóa bề mặt tấn công (Attack Surface Reduction): kiểm kê toàn bộ điểm vào mạng, API endpoint, cổng dịch vụ, gói phần mềm trong container image và tính năng ứng dụng; gỡ bỏ hoặc vô hiệu hóa hoàn toàn thành phần không sử dụng (dùng minimal/distroless image, tắt HTTP method thừa, đóng cổng không cần thiết) để thu hẹp diện tích có thể bị khai thác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi một thành phần cũ không thể loại bỏ ngay, anh/chị thiết kế biện pháp cô lập và giới hạn khả năng truy cập như thế nào?"
+        knowledge: "Chiến lược kiểm soát bù đắp và bao bọc thành phần legacy: đặt thành phần cũ trong vùng mạng cô lập riêng với egress/ingress chặt chẽ, đặt reverse proxy hoặc API gateway hiện đại phía trước để gánh xác thực/MFA/rate limit/WAF, hạ đặc quyền tài khoản chạy dịch vụ, tăng cường giám sát bất thường và gắn lộ trình thay thế có thời hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị đánh giá tác động của các cổng quản trị, debug endpoint và giao diện hỗ trợ tới bề mặt tấn công ra sao?"
+        knowledge: "Rủi ro khuếch đại đặc quyền từ các giao diện quản trị và chẩn đoán (`/admin`, `/metrics`, `/actuator`, console DB, SSH/RDP): thường chứa thông tin nội bộ nhạy cảm hoặc chức năng thay đổi trạng thái hệ thống; nguyên tắc bắt buộc là tách khỏi mặt phẳng công khai, vô hiệu hóa debug endpoint ở production và chỉ mở quản trị qua mạng nội bộ/bastion có MFA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Những tiêu chí nào giúp lựa chọn giữa việc đóng một điểm vào, giới hạn nguồn truy cập hoặc bổ sung lớp bảo vệ?"
+        knowledge: "Cây quyết định xử lý điểm phơi nhiễm theo mức độ cần thiết nghiệp vụ: (1) nếu không có nhu cầu nghiệp vụ rõ ràng thì đóng/gỡ bỏ hoàn toàn; (2) nếu chỉ phục vụ nội bộ hoặc đối tác cố định thì đóng public access và giới hạn nguồn qua VPN/private link/mTLS/IP allowlist; (3) nếu buộc phải mở công khai thì áp dụng nhiều lớp bảo vệ (xác thực mạnh, WAF, rate limit, kiểm thử định kỳ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị tổ chức threat modeling để tìm các đường tấn công và kiểm chứng giả định kiến trúc vào thời điểm nào?"
+        knowledge: "Thực hành Threat Modeling liên tục theo vòng đời phát triển: thực hiện sớm ngay giai đoạn thiết kế kiến trúc trước khi viết code (nhằm thay đổi thiết kế với chi phí thấp), áp dụng khung phân tích có hệ thống (4 câu hỏi: xây gì, có thể hỏng ở đâu, xử lý ra sao, kiểm chứng đủ tốt chưa; kết hợp DFD và STRIDE) cho mọi tính năng mới hoặc thay đổi lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Làm thế nào để threat model được cập nhật khi luồng dữ liệu, thành phần, quyền hoặc nhà cung cấp thay đổi?"
+        knowledge: "Biến Threat Model thành tài liệu sống (Threat Model as Code / Living Artifact): lưu sơ đồ và giả định cùng mã nguồn trong Git, gắn kích hoạt rà soát cập nhật threat model vào quy trình thay đổi kiến trúc/PR nhạy cảm (thêm tích hợp bên thứ ba, thay đổi mô hình xác thực/phân quyền, mở endpoint mới) thay vì làm một lần rồi bỏ quên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Anh/chị đánh giá rủi ro của một điểm lỗi đơn lẻ trong kiến trúc bảo mật và khả năng kẻ tấn công vượt qua nhiều lớp kiểm soát như thế nào?"
+        knowledge: "Phân tích chuỗi tấn công (Attack Tree / Attack Path Analysis) và Single Point of Failure trong bảo mật: rà soát xem liệu việc chiếm một thành phần trung tâm (như IdP, CI/CD runner, API gateway, kho secret) có cho phép vượt qua toàn bộ các lớp bảo vệ còn lại không, và thiết kế cô lập phân mảnh để ngăn hiệu ứng domino."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Nguyên tắc economy of mechanism giúp giảm lỗi bảo mật trong thiết kế phức tạp ra sao?"
+        knowledge: "Nguyên lý Economy of Mechanism (giữ thiết kế cơ chế bảo mật đơn giản và nhỏ gọn nhất có thể): độ phức tạp là kẻ thù của bảo mật vì làm tăng số nhánh logic khó kiểm thử, tạo khe hở tương tác ngoài ý muốn giữa các quy tắc và dễ cấu hình sai khi vận hành; ưu tiên dùng cơ chế chuẩn hóa đơn giản, ít ngoại lệ thay vì tự xây luồng kiểm soát rắc rối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Khi có nhiều cách triển khai một kiểm soát, anh/chị cân nhắc tính đơn giản, khả năng kiểm chứng và nguy cơ cấu hình sai như thế nào?"
+        knowledge: "Tiêu chí lựa chọn phương án kiểm soát bền vững: ưu tiên giải pháp có mặc định an toàn sẵn (pit of success), mô hình quyền hạn dễ đọc và dễ viết unit/integration test kiểm chứng tự động, ít tham số thủ công dễ cấu hình nhầm khi vận hành và tách biệt rõ trách nhiệm giữa hạ tầng nền tảng với mã ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Bảo vệ dữ liệu và mật mã theo thiết kế"
+    questions:
+      - index: 0
+        question: "Anh/chị áp dụng secure-by-design cho việc lựa chọn giao thức, thuật toán và cơ chế quản lý khóa ra sao?"
+        knowledge: "Nguyên tắc ứng dụng mật mã an toàn theo thiết kế: tuyệt đối không tự sáng tạo thuật toán mật mã; chọn giao thức và thuật toán chuẩn hiện hành đã được thẩm định (TLS 1.2+/1.3, AEAD như AES-GCM/ChaCha20-Poly1305, hàm băm mật khẩu Argon2id), tách biệt quản lý khóa qua KMS/HSM và thiết kế crypto-agility để xoay vòng/nâng cấp thuật toán dễ dàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào để bảo vệ dữ liệu nhạy cảm trong quá trình truyền, lưu trữ, xử lý và xóa theo đúng mục đích sử dụng?"
+        knowledge: "Bảo vệ toàn vòng đời dữ liệu (Data Lifecycle Security): Data in Transit (TLS/mTLS bắt buộc), Data at Rest (mã hóa lưu trữ + mã hóa cấp trường/envelope encryption cho dữ liệu đặc biệt nhạy cảm), Data in Use (kiểm soát quyền bộ nhớ, hạn chế sao chép ra cache/file tạm) và Secure Disposal (xóa đúng hạn lưu giữ hoặc cryptographic erasure)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị xác định ranh giới giữa dữ liệu công khai, nội bộ, mật và dữ liệu cần kiểm soát đặc biệt như thế nào?"
+        knowledge: "Khung phân loại dữ liệu (Data Classification) làm cơ sở áp kiểm soát kỹ thuật: định nghĩa rõ từng cấp độ (Public, Internal, Confidential, Restricted/PII/PCI) dựa trên tác động pháp lý, tài chính và uy tín nếu lộ lọt; gắn nhãn phân loại vào lược đồ dữ liệu/lưu trữ để tự động áp dụng mức mã hóa, quyền truy cập, masking và thời hạn lưu giữ tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Những quyết định thiết kế nào giúp giảm lượng dữ liệu nhạy cảm được thu thập và thời gian dữ liệu được lưu giữ?"
+        knowledge: "Áp dụng Data Minimization ngay ở cấp kiến trúc dữ liệu: chỉ thu thập đúng trường thông tin bắt buộc cho nghiệp vụ, thay dữ liệu gốc nhạy cảm bằng token/mã tham chiếu (tokenization/pseudonymization), không đồng bộ PII sang môi trường dev/staging hoặc kho phân tích nếu chưa ẩn danh hóa, và đặt chính sách TTL tự động xóa/lưu trữ ẩn danh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị thiết kế logging và observability để hỗ trợ điều tra nhưng không làm lộ secret hoặc thông tin cá nhân ra sao?"
+        knowledge: "Thiết kế Observability an toàn (Privacy-aware Logging): chuẩn hóa danh sách trường được phép ghi và bộ lọc redaction/masking tự động cho secret, token, mật khẩu và PII ở logger/gateway/collector; dùng `user_id` hoặc mã băm ẩn danh cùng `correlation_id` để truy vết sự cố thay cho tên/email/số thẻ thô, và phân quyền chặt kho log tập trung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Thiết kế xác thực, phân quyền và cách ly Tenant"
+    questions:
+      - index: 0
+        question: "Anh/chị áp dụng secure defaults cho xác thực, quản lý phiên và phục hồi tài khoản như thế nào?"
+        knowledge: "Các thiết lập mặc định an toàn cho danh tính và phiên: mật khẩu băm bằng thuật toán kháng brute-force (Argon2/bcrypt), bắt buộc MFA (ưu tiên FIDO2/TOTP) cho tài khoản đặc quyền, tạo session ID ngẫu nhiên mới sau đăng nhập, gắn thuộc tính cookie `HttpOnly`/`Secure`/`SameSite`, giới hạn thời gian phiên/token và áp dụng rate limit + thông báo trung lập khi khôi phục tài khoản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào để tránh thiết kế một cơ chế xác thực mạnh nhưng lại có đường khôi phục hoặc hỗ trợ yếu hơn?"
+        knowledge: "Nguyên tắc Weakest Link trong chuỗi xác thực: quy trình quên mật khẩu, liên kết tài khoản (account linking), đặt lại MFA qua email/SMS hoặc bộ phận help desk thường là đường vòng vượt qua xác thực chính; cần đánh giá tương đương bảo mật cho mọi luồng khôi phục (xác minh đa kênh, recovery code dùng một lần, không gửi mật khẩu cũ, audit thao tác hỗ trợ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị thiết kế authorization để kiểm tra quyền theo chủ thể, tài nguyên, hành động và ngữ cảnh như thế nào?"
+        knowledge: "Mô hình kiểm soát truy cập toàn diện (RBAC kết hợp ABAC/ReBAC): tách Policy Enforcement Point (PEP tại API/gateway/service) và Policy Decision Point (PDP) để đánh giá đồng thời 4 yếu tố: chủ thể (ai đang gọi), tài nguyên cụ thể (object ID/ownership chống IDOR/BOLA), hành động (read/write/approve) và ngữ cảnh (tenant, thời gian, trạng thái thiết bị/rủi ro)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Những rủi ro nào xuất hiện khi ứng dụng tin vào vai trò hoặc thuộc tính do client tự gửi lên?"
+        knowledge: "Vi phạm ranh giới tin cậy phía client (Client-Side Trust Vulnerability): kẻ tấn công có thể sửa trực tiếp cookie không ký, tham số hidden field, payload JSON (`role: admin`, `tenant_id`, `user_id`), hoặc HTTP header giả mạo để leo thang đặc quyền hay truy cập chéo tài khoản; mọi danh tính, vai trò và tenant context phải được trích xuất từ token đã xác thực chữ ký hoặc phiên phía server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị phân tách tenant và ngăn truy cập chéo dữ liệu ngay trong kiến trúc thay vì chỉ dựa vào giao diện như thế nào?"
+        knowledge: "Kiến trúc cô lập đa tenant (Multi-Tenant Isolation by Design): lấy `tenant_id` từ danh tính đã xác thực ở tầng backend thay vì tham số request, áp đặt bộ lọc `tenant_id` bắt buộc ở tầng truy cập dữ liệu (hoặc Row-Level Security ở DB / tách schema/DB vật lý), cô lập khóa mã hóa/cache theo tenant và viết test tự động kiểm tra truy cập chéo tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Phân đoạn, khả năng chống chịu và Privacy by Design"
+    questions:
+      - index: 0
+        question: "Anh/chị lựa chọn network segmentation và ranh giới vùng tin cậy dựa trên luồng nghiệp vụ và mức nhạy cảm ra sao?"
+        knowledge: "Ánh xạ kiến trúc nghiệp vụ sang phân đoạn mạng: tách biệt vùng công khai (DMZ/edge), vùng ứng dụng nghiệp vụ, vùng lưu trữ dữ liệu mật, vùng quản trị và vùng kết nối đối tác dựa trên hướng khởi tạo luồng dữ liệu và độ nhạy cảm tài sản; áp đặt kiểm soát biên và quy tắc default-deny giữa các vùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào để một dịch vụ chỉ được phép giao tiếp với các dependency đã xác định thay vì toàn bộ mạng nội bộ?"
+        knowledge: "Kiểm soát giao tiếp Đông-Tây theo mô hình Zero Trust (Microsegmentation): khai báo danh sách dependency tường minh cho từng dịch vụ thông qua Kubernetes NetworkPolicy/security group hoặc service mesh AuthorizationPolicy dựa trên danh tính workload (mTLS/SPIFFE), kết hợp default-deny cả chiều ingress lẫn egress để chặn lateral movement và C2."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị thiết kế bảo vệ cho hệ thống khi một máy chủ, container hoặc workload bị chiếm quyền như thế nào?"
+        knowledge: "Thiết kế giả định bị xâm phạm (Assume Breach Containment): chạy workload với quyền tối thiểu (non-root user, read-only root filesystem, drop capabilities), cô lập namespace/sandbox, giới hạn quyền IAM của workload chỉ chạm đúng tài nguyên của nó, chặn di chuyển ngang bằng microsegmentation và phát hiện hành vi bất thường qua runtime security/EDR."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Nguyên tắc resilience ảnh hưởng ra sao tới thiết kế rate limiting, isolation, circuit breaker và phục hồi sau sự cố?"
+        knowledge: "Giao thoa giữa Bảo mật và Độ chống chịu (Security & Resilience): bảo vệ tính sẵn sàng (chữ A trong CIA) bằng rate limiting/quota chống lạm dụng tài nguyên và DDoS, mô hình bulkhead cô lập vùng lỗi để một tenant/dịch vụ quá tải không kéo sập toàn hệ thống, circuit breaker chặn hiệu ứng retry storm và cơ chế phục hồi sạch từ hạ tầng bất biến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị cân nhắc tác động bảo mật khi một cơ chế dự phòng hoặc failover chuyển sang chế độ vận hành suy giảm như thế nào?"
+        knowledge: "An ninh trong chế độ vận hành suy giảm (Degraded Mode Security): kẻ tấn công có thể cố tình gây lỗi để ép hệ thống chuyển sang nhánh failover yếu hơn; do đó chế độ dự phòng vẫn phải giữ nguyên các kiểm soát cốt lõi (xác thực, phân quyền fail-closed cho thao tác nhạy cảm, mã hóa và audit log), không tự động hạ cấp sang bỏ qua kiểm tra bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Làm thế nào bảo đảm backup, restore và disaster recovery không vô tình mở lại quyền truy cập hoặc cấu hình không an toàn?"
+        knowledge: "Bảo mật quy trình Sao lưu và Khôi phục (Secure Backup & DR): kiểm soát quyền truy cập và mã hóa bản backup tương đương hệ thống production, đảm bảo môi trường DR áp dụng cùng baseline bảo mật và firewall rule; sau khi khôi phục từ snapshot cũ, bắt buộc đồng bộ lại danh sách thu hồi token/secret/tài khoản bị khóa phát sinh sau thời điểm snapshot (tránh zombie access)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Anh/chị áp dụng privacy by design và data minimization trong các quyết định kiến trúc có xử lý dữ liệu cá nhân ra sao?"
+        knowledge: "Tích hợp Privacy by Design vào thiết kế kỹ thuật: thu thập tối thiểu theo mục đích rõ ràng, tách biệt dữ liệu định danh (PII) khỏi dữ liệu nghiệp vụ/phân tích bằng pseudonymization, hỗ trợ quyền xóa/xuất dữ liệu của chủ thể ngay trong mô hình dữ liệu và log, bảo vệ mặc định quyền riêng tư trên giao diện và chia sẻ bên thứ ba."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Những cân nhắc nào giúp thiết kế giao diện và quy trình bảo mật dễ hiểu để người dùng không tìm cách né tránh kiểm soát?"
+        knowledge: "Nguyên tắc Psychological Acceptability / Usable Security: kiểm soát rườm rà hoặc thông báo lỗi mơ hồ sẽ đẩy người dùng và lập trình viên tự tạo đường vòng nguy hiểm (shadow IT, tắt kiểm tra, dùng chung mật khẩu); cần tối ưu trải nghiệm cho lựa chọn an toàn (SSO/passkey, đường dẫn tự phục vụ chuẩn hóa, guardrail rõ ràng) để làm đúng là cách dễ nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Anh/chị đánh giá nguy cơ một kiểm soát bảo mật bị vô hiệu hóa bởi thao tác vận hành hoặc quy trình hỗ trợ như thế nào?"
+        knowledge: "Phân tích yếu tố con người và quy trình vận hành (Operational Bypass Risk): rà soát các tình huống kỹ sư trực sự cố tắt WAF/chuyển fail-open/gắn quyền admin rộng để xử lý nhanh rồi quên bật lại, hoặc nhân viên CSKH có công cụ vượt qua xác thực khách hàng; kiểm soát bằng TTL tự động khôi phục, cảnh báo drift tức thời và phân tách quyền hỗ trợ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Đánh giá kiến trúc bảo mật, kiểm chứng và cải tiến liên tục"
+    questions:
+      - index: 0
+        question: "Làm thế nào để tài liệu kiến trúc thể hiện rõ giả định, trust boundary, luồng dữ liệu và trách nhiệm của từng thành phần?"
+        knowledge: "Chuẩn hóa đặc tả kiến trúc bảo mật (Security Architecture Documentation / RFC): kết hợp sơ đồ DFD đánh dấu rõ các trust boundary và giao thức/cơ chế xác thực tại mỗi cạnh, bảng liệt kê các giả định tin cậy (trust assumptions — điều kiện nào phải đúng để kiến trúc an toàn) và ma trận phân công kiểm soát giữa hạ tầng nền tảng với từng dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Anh/chị tổ chức security architecture review trước khi triển khai thay đổi lớn dựa trên tiêu chí và bằng chứng nào?"
+        knowledge: "Quy trình Security Architecture Review (SAR) dựa trên rủi ro: xác định ngưỡng kích hoạt review (thay đổi luồng auth/payment, lưu trữ PII mới, mở dịch vụ ra Internet, tích hợp bên thứ ba), kiểm tra đối chiếu với checklist nguyên tắc secure design cùng threat model, yêu cầu bằng chứng thiết kế cụ thể và cấp quyết định phê duyệt/điều kiện trước khi xây dựng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Những trường hợp nào cần yêu cầu đánh giá độc lập hoặc phê duyệt ngoại lệ trước khi chấp nhận một quyết định thiết kế?"
+        knowledge: "Ngưỡng quản trị ngoại lệ (Security Exception & Independent Sign-off): bắt buộc đánh giá độc lập và phê duyệt chính thức từ cấp quản lý rủi ro/bảo mật khi thiết kế đi ngược nguyên tắc cốt lõi (không thể áp dụng least privilege, phải mở ngoại lệ fail-open, giữ hệ thống legacy thiếu MFA/mã hóa hoặc thay đổi mô hình cô lập dữ liệu nhạy cảm)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Anh/chị ghi nhận và theo dõi các trade-off bảo mật khi yêu cầu khả dụng, hiệu năng hoặc chi phí giới hạn lựa chọn kiến trúc như thế nào?"
+        knowledge: "Quản trị minh bạch các đánh đổi kiến trúc (ADR - Architecture Decision Records & Risk Register): ghi rõ phương án đã chọn, giả định bảo mật bị nới lỏng vì ràng buộc hiệu năng/chi phí, mức độ rủi ro tồn dư, các kiểm soát bù đắp đi kèm và ngày tái rà soát để tránh nợ bảo mật bị chìm vào quên lãng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Làm thế nào để kiểm chứng một nguyên tắc secure design đã được hiện thực hóa trong cấu hình và hành vi chạy thực tế?"
+        knowledge: "Thu hẹp khoảng cách giữa thiết kế trên giấy và thực thi thực tế (Design-to-Implementation Verification): ánh xạ từng yêu cầu thiết kế sang kiểm thử tự động trong CI/CD (policy-as-code kiểm tra IaC, test tích hợp kiểm tra quyền và xử lý lỗi), rà soát cấu hình runtime thực tế (CSPM/cluster audit) và kiểm thử xâm nhập xác nhận kiểm soát hoạt động đúng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Anh/chị chọn test case nào để phát hiện việc bypass kiểm soát, leo thang đặc quyền hoặc truy cập ngoài trust boundary?"
+        knowledge: "Thiết kế bộ kiểm thử bảo mật phủ cả ca âm tính (Security Negative Testing): kiểm tra IDOR/BOLA (truy cập tài nguyên của user/tenant khác bằng token hợp lệ), leo thang dọc (tài khoản thường gọi endpoint quản trị hoặc tự sửa trường `role`), giả mạo token/header tin cậy, gọi thẳng dịch vụ sau bỏ qua gateway và ép lỗi dependency để xác minh fail-closed."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Những chỉ số nào giúp đánh giá bề mặt tấn công và mức độ tuân thủ secure design theo thời gian?"
+        knowledge: "Hệ thống chỉ số đo lường hiệu quả thiết kế an toàn: số lượng endpoint/tài sản phơi lộ công khai không qua kiểm soát chuẩn, tỷ lệ dịch vụ áp dụng mTLS/least privilege đạt chuẩn, tỷ lệ thay đổi lớn hoàn thành Threat Modeling và SAR đúng hạn, số lượng ngoại lệ bảo mật quá hạn và mật độ phát hiện lỗ hổng kiến trúc từ pentest/incident."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Anh/chị phát hiện configuration drift làm suy yếu secure defaults hoặc least privilege trong môi trường vận hành như thế nào?"
+        knowledge: "Phát hiện và ngăn chặn sai lệch cấu hình (Configuration Drift Detection): quản lý hạ tầng và chính sách theo hướng khai báo (IaC/GitOps), chạy công cụ quét tuân thủ liên tục (CSPM/policy engine) đối chiếu trạng thái runtime với baseline an toàn, chặn chỉnh sửa thủ công trực tiếp trên production và tự động cảnh báo hoặc hoàn tác khi phát hiện rule mở rộng trái phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Khi một thư viện, dịch vụ nền tảng hoặc nhà cung cấp thay đổi, anh/chị đánh giá tác động tới giả định bảo mật của kiến trúc ra sao?"
+        knowledge: "Đánh giá lại giả định tin cậy khi phụ thuộc thay đổi (Supply Chain & Assumption Drift): rà soát liệu phiên bản/nhà cung cấp mới có thay đổi mặc định an toàn (ví dụ đổi hành vi fail-closed thành fail-open, mở rộng quyền IAM, thay đổi nơi lưu trữ dữ liệu hay mô hình xác thực), cập nhật lại threat model và chạy lại bộ test kiểm chứng ranh giới tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Anh/chị tích hợp yêu cầu secure design vào tiêu chí hoàn thành công việc và quy trình phê duyệt thay đổi như thế nào?"
+        knowledge: "Nhúng Secure Design vào quy trình kỹ thuật (Paved Road & Definition of Done): đưa các bước threat model nhẹ, kiểm tra phân quyền, xử lý lỗi an toàn và kiểm thử âm tính vào Definition of Done của đội phát triển; gắn cổng kiểm tra tự động trong CI/CD và cung cấp mẫu kiến trúc/component đã làm cứng sẵn để đội ngũ dùng đúng mặc định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Làm thế nào để các nhóm sản phẩm, phát triển, vận hành và bảo mật cùng chịu trách nhiệm về quyết định thiết kế an toàn?"
+        knowledge: "Mô hình chia sẻ trách nhiệm (Shared Responsibility / Security Champions): tránh dồn toàn bộ kiểm tra về đội bảo mật ở cuối quy trình; đội sản phẩm cân nhắc rủi ro dữ liệu khi định nghĩa tính năng, đội phát triển sở hữu tính đúng đắn của logic phân quyền/lỗi, đội nền tảng cung cấp guardrail mặc định an toàn, và đội bảo mật hỗ trợ mẫu chuẩn cùng phản biện kiến trúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Anh/chị xử lý một ngoại lệ thiết kế đã được chấp thuận nhưng rủi ro và bối cảnh hệ thống thay đổi như thế nào?"
+        knowledge: "Quản trị vòng đời ngoại lệ bảo mật (Time-Bound Exception Re-evaluation): mọi ngoại lệ đều phải gắn ngày hết hạn và điều kiện kích hoạt đánh giá lại (như dữ liệu tăng độ nhạy cảm, hệ thống mở thêm ra Internet, xuất hiện exploit mới hoặc thay đổi quy định tuân thủ); khi điều kiện thay đổi, thu hồi ngoại lệ và lập kế hoạch khắc phục bắt buộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Những bài học nào từ incident hoặc penetration test nên dẫn tới thay đổi nguyên tắc, mẫu kiến trúc hoặc guardrail dùng chung?"
+        knowledge: "Vòng lặp phản hồi mang tính hệ thống (Systemic Learning from Incidents/Pentests): phân tích nguyên nhân gốc rễ (blameless postmortem) không chỉ để vá một lỗi cụ thể mà xác định lỗ hổng ở giả định kiến trúc hoặc mặc định nền tảng; chuyển hóa thành template cấu hình an toàn mới, policy-as-code chặn tái diễn trên toàn tổ chức và cập nhật tiêu chuẩn review."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Anh/chị đánh giá khi nào một hệ thống cần tái thiết kế thay vì tiếp tục bổ sung các biện pháp vá lỗi cục bộ như thế nào?"
+        knowledge: "Tiêu chí nhận diện nợ kiến trúc bảo mật tới hạn: số lượng ngoại lệ và lớp kiểm soát chắp vá tăng nhanh làm hệ thống quá phức tạp (vi phạm economy of mechanism), thiếu ranh giới tin cậy nội tại dẫn đến một lỗi nhỏ lặp lại nhiều lần ở nhiều điểm (như không cô lập được tenant hay xác thực phân mảnh), và chi phí bảo trì vá lỗi vượt chi phí tái cấu trúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Anh/chị chứng minh với lãnh đạo rằng các nguyên tắc secure design đang giảm rủi ro thực tế chứ không chỉ được ghi trong tiêu chuẩn ra sao?"
+        knowledge: "Đo lường và báo cáo giá trị giảm thiểu rủi ro (Outcome-driven Security Metrics): liên kết việc áp dụng secure design với kết quả đo được như giảm tỷ lệ lỗ hổng kiến trúc nghiêm trọng phát hiện ở pentest/production, thu hẹp bán kính ảnh hưởng sự cố, tăng tỷ lệ dịch vụ đạt chuẩn mặc định an toàn qua kiểm tra tự động và giảm chi phí sửa lỗi muộn."
+        answer: ""
+        readmeRelated:
+          anchorList: []

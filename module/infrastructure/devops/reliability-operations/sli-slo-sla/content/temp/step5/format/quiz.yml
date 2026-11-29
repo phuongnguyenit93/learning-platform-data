@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Phân biệt SLI/SLO/SLA, xác định tập hợp lệ và tính ngân sách lỗi"
+    questions:
+      - index: 0
+        question: "Nhóm đặt mục tiêu 99,95% giao dịch thành công trong 28 ngày và ghi trong hợp đồng mức bảo đảm 99,5% kèm bồi thường; cách phân loại nào chính xác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cả hai là SLI vì đều sử dụng tỷ lệ thành công làm phép đo dịch vụ."
+            explanation: "Sai vì SLI (Service Level Indicator) là đại lượng đo lường thực tế (như tỷ lệ giao dịch thành công), không phải các ngưỡng mục tiêu hay cam kết hợp đồng."
+          - id: "B"
+            answer: "Mục tiêu 99,95% là SLO, còn cam kết có điều khoản hợp đồng là SLA."
+            explanation: "Đúng vì SLO (Service Level Objective) là mục tiêu vận hành nội bộ (99,95% trong 28 ngày), còn SLA (Service Level Agreement) là cam kết pháp lý/hợp đồng với khách hàng (99,5%) kèm điều khoản hệ quả hoặc bồi thường khi vi phạm."
+          - id: "C"
+            answer: "Mục tiêu 99,95% là SLA, còn mức bồi thường được gọi là SLO."
+            explanation: "Sai vì bị đảo ngược khái niệm: mức mục tiêu nội bộ 99,95% mới là SLO, còn thỏa thuận hợp đồng có mức bảo đảm và bồi thường là SLA."
+          - id: "D"
+            answer: "Cả hai là SLA vì đều dùng cùng dữ liệu để theo dõi chất lượng dịch vụ."
+            explanation: "Sai vì dùng chung một nguồn dữ liệu SLI không biến mục tiêu nội bộ thành SLA; SLA bắt buộc phải gắn với cam kết hợp đồng bên ngoài."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Để đo độ khả dụng API thanh toán, nhóm đã xác định tập yêu cầu hợp lệ và coi lỗi nhập liệu của client là ngoài phạm vi; SLI nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tỷ lệ yêu cầu hợp lệ xử lý thành công trên tổng yêu cầu hợp lệ nhận được."
+            explanation: "Đúng vì SLI theo định nghĩa chuẩn bằng số sự kiện tốt (yêu cầu hợp lệ xử lý thành công) chia cho tổng số sự kiện hợp lệ, giúp loại trừ nhiễu từ lỗi nhập liệu ngoài phạm vi."
+          - id: "B"
+            answer: "Tỷ lệ HTTP 2xx trên mọi request, kể cả yêu cầu sai định dạng từ client."
+            explanation: "Sai vì gộp cả các yêu cầu sai định dạng từ client (4xx) vào phép đo sẽ làm sai lệch chất lượng vận hành thực tế của API thanh toán."
+          - id: "C"
+            answer: "Tỷ lệ phút máy chủ không khởi động lại trong tổng thời gian đo được."
+            explanation: "Sai vì thời gian máy chủ không khởi động lại chỉ đo uptime tiến trình, không phản ánh việc API có xử lý được giao dịch thanh toán thành công hay gặp lỗi logic/kết nối."
+          - id: "D"
+            answer: "Tỷ lệ request đã tới backend, bỏ qua timeout phát sinh tại proxy."
+            explanation: "Sai vì bỏ qua các yêu cầu bị timeout ngay tại lớp proxy khiến SLI bị tô hồng, che mất các lỗi mà người dùng thực sự gặp phải."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Dịch vụ tìm kiếm đặt SLO 99% yêu cầu hợp lệ phản hồi thành công trong 300 ms; phương pháp đo nào bám sát mục tiêu này nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Theo dõi độ trễ trung bình dưới 300 ms trong từng giờ vận hành."
+            explanation: "Sai vì độ trễ trung bình dễ che giấu phần đuôi phân phối (tail latency); nhiều yêu cầu chậm hơn 300 ms vẫn có thể cho ra trung bình dưới 300 ms."
+          - id: "B"
+            answer: "Theo dõi p95 của mỗi pod dưới 300 ms tại thời điểm cuối kỳ."
+            explanation: "Sai vì đo p95 trên từng pod riêng lẻ không phản ánh 99% toàn dịch vụ (do lưu lượng giữa các pod khác nhau) và chỉ xem tại cuối kỳ không theo dõi được toàn bộ cửa sổ SLO."
+          - id: "C"
+            answer: "Theo dõi tỷ lệ HTTP thành công trên 99% và tách riêng thời gian phản hồi."
+            explanation: "Sai vì nếu tách riêng hai tỷ lệ, một yêu cầu thất bại nhanh (HTTP 500 trong 5 ms) vẫn có thể làm đẹp chỉ số độ trễ, không bảo đảm yêu cầu vừa thành công vừa dưới 300 ms."
+          - id: "D"
+            answer: "Đếm tỷ lệ yêu cầu hợp lệ vừa thành công vừa hoàn tất trong 300 ms."
+            explanation: "Đúng vì định nghĩa sự kiện tốt là yêu cầu hợp lệ đồng thời đáp ứng hai điều kiện thành công và thời gian phản hồi trong 300 ms phản ánh chính xác trực tiếp SLO đặt ra."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Trong 30 ngày có đúng 2.000.000 yêu cầu hợp lệ, SLO độ khả dụng là 99,9%; ngân sách lỗi cho phép tối đa bao nhiêu yêu cầu không đạt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tối đa 200 yêu cầu không đạt trong tập hai triệu yêu cầu hợp lệ."
+            explanation: "Sai vì 200 yêu cầu trên 2.000.000 tương ứng tỷ lệ lỗi 0,01% (tức SLO 99,99%), chặt hơn gấp mười lần so với SLO 99,9%."
+          - id: "B"
+            answer: "Tối đa 2.000 yêu cầu không đạt trong tập hai triệu yêu cầu hợp lệ."
+            explanation: "Đúng vì với SLO 99,9%, tỷ lệ lỗi cho phép tối đa là 100% - 99,9% = 0,1%; tính trên 2.000.000 yêu cầu hợp lệ thì error budget tối đa là 2.000.000 x 0,001 = 2.000 yêu cầu."
+          - id: "C"
+            answer: "Tối đa 20.000 yêu cầu không đạt trong tập hai triệu yêu cầu hợp lệ."
+            explanation: "Sai vì 20.000 yêu cầu trên 2.000.000 tương ứng tỷ lệ lỗi 1% (SLO 99%), vượt gấp mười lần ngân sách lỗi của SLO 99,9%."
+          - id: "D"
+            answer: "Tối đa 200.000 yêu cầu không đạt trong tập hai triệu yêu cầu hợp lệ."
+            explanation: "Sai vì 200.000 yêu cầu trên 2.000.000 tương ứng tỷ lệ lỗi 10% (SLO 90%), sai lệch rất lớn so với mục tiêu 99,9%."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Cửa sổ đánh giá, burn rate, đa chỉ tiêu và tổng hợp phân vị"
+    questions:
+      - index: 0
+        question: "Một SLO được đánh giá theo cửa sổ trượt 28 ngày và cập nhật mỗi giờ; cách hiểu nào đúng về phạm vi dữ liệu được đánh giá?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi giờ tính lại trên 28 ngày liền trước, không đợi tới cuối tháng."
+            explanation: "Đúng vì cửa sổ trượt (rolling window) 28 ngày cập nhật mỗi giờ sẽ luôn xét dữ liệu trong đúng 28 ngày gần nhất tính tới thời điểm hiện tại, phản ánh liên tục sự thay đổi độ tin cậy."
+          - id: "B"
+            answer: "Mỗi giờ kiểm tra cùng một khoảng 28 ngày cố định đã chọn đầu tháng."
+            explanation: "Sai vì khoảng cố định từ đầu tháng là đặc trưng của cửa sổ lịch (calendar window), không phải cửa sổ trượt (rolling window)."
+          - id: "C"
+            answer: "Tính SLO riêng từng ngày rồi lấy trung bình không trọng số của 28 ngày."
+            explanation: "Sai vì lấy trung bình không trọng số theo từng ngày làm sai lệch SLI khi lưu lượng mỗi ngày khác nhau; phép đo chuẩn phải cộng dồn tổng sự kiện tốt và tổng sự kiện hợp lệ trong cả 28 ngày."
+          - id: "D"
+            answer: "Đến cuối ngày thứ 28 mới tính, sau đó dùng kết quả ấy cho cả tháng."
+            explanation: "Sai vì chờ hết ngày thứ 28 mới tính khiến đội vận hành bị mù thông tin suốt kỳ và không thể cảnh báo tiêu hao error budget kịp thời."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Đội vận hành thấy burn rate của SLO đạt mức 8 trong 15 phút; phát biểu nào diễn giải đúng ý nghĩa của chỉ số này?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ngân sách lỗi đang tiêu hao nhanh gấp tám lần tốc độ cho phép theo SLO."
+            explanation: "Đúng vì burn rate là tỷ lệ giữa tốc độ tiêu hao error budget hiện tại và tốc độ tiêu hao đều cho phép để vừa hết ngân sách đúng cuối cửa sổ; burn rate = 8 nghĩa là đang đốt nhanh gấp 8 lần mức chuẩn."
+          - id: "B"
+            answer: "Thông lượng hiện tại đang cao gấp tám lần thông lượng mục tiêu của hệ thống."
+            explanation: "Sai vì burn rate đo tốc độ tiêu thụ ngân sách lỗi (error budget), không đo thông lượng (throughput/RPS) của hệ thống."
+          - id: "C"
+            answer: "Số yêu cầu thất bại đã bằng tám phần trăm của toàn bộ yêu cầu trong kỳ."
+            explanation: "Sai vì burn rate bằng 8 là hệ số tốc độ tiêu hao tương đối so với tốc độ cho phép của SLO, không phải tỷ lệ phần trăm yêu cầu lỗi tuyệt đối."
+          - id: "D"
+            answer: "Ngân sách lỗi còn lại chỉ đủ cho tám phút hoạt động ở tải hiện tại."
+            explanation: "Sai vì burn rate không có đơn vị là phút; thời gian cạn ngân sách phụ thuộc vào kích thước cửa sổ SLO và lượng ngân sách còn lại (ví dụ cửa sổ 28 ngày thì burn rate 8 sẽ đốt hết 100% ngân sách trong 28 ngày / 8 = 3,5 ngày)."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Một API có tỷ lệ thành công 99,99% nhưng người dùng thường chờ hơn 5 giây; cấu trúc mục tiêu nào phản ánh trải nghiệm đúng hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ SLO thành công vì thời gian phản hồi không thuộc chất lượng dịch vụ."
+            explanation: "Sai vì với hệ thống tương tác người dùng, độ trễ vượt quá ngưỡng chấp nhận (hơn 5 giây) làm trải nghiệm bị suy giảm nghiêm trọng dù HTTP vẫn trả về thành công."
+          - id: "B"
+            answer: "Thay SLO thành công bằng CPU utilization để phát hiện bão hòa sớm hơn."
+            explanation: "Sai vì CPU utilization là chỉ số tài nguyên hạ tầng nội bộ chứ không phải SLI đo trải nghiệm người dùng; hệ thống có thể chậm do khóa DB hoặc phụ thuộc ngoài dù CPU thấp."
+          - id: "C"
+            answer: "Theo dõi độ trễ trung bình và bỏ SLO thành công để giảm số chỉ tiêu."
+            explanation: "Sai vì bỏ SLO thành công sẽ khiến hệ thống mất kiểm soát tỷ lệ lỗi, còn độ trễ trung bình không đại diện tốt cho trải nghiệm phần đuôi."
+          - id: "D"
+            answer: "Dùng SLI/SLO riêng cho kết quả thành công và tỷ lệ phản hồi đúng hạn."
+            explanation: "Đúng vì tách riêng SLI/SLO cho tính đúng đắn (availability/success rate) và độ trễ (latency threshold) giúp đo lường và cân bằng cả hai chiều chất lượng dịch vụ."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Dịch vụ có nhiều pod với lưu lượng khác nhau; để tính p99 toàn dịch vụ từ Prometheus histogram, cách kết hợp nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tính trung bình số học p99 của từng pod, rồi dùng làm p99 chung cho mọi request."
+            explanation: "Sai vì phân vị (percentile) không có tính cộng/trung bình tuyến tính; lấy trung bình số học p99 của các pod sẽ sai lệch nặng khi tải giữa các pod không đều."
+          - id: "B"
+            answer: "Gộp tốc độ bucket histogram tương thích qua các pod rồi ước lượng p99."
+            explanation: "Đúng vì các bucket đếm tích lũy trong Prometheus histogram có tính cộng được; gộp `sum by (le) (rate(...))` trên các pod có cùng ranh giới bucket trước rồi mới dùng `histogram_quantile(0.99, ...)` cho ước lượng p99 toàn dịch vụ chính xác hơn."
+          - id: "C"
+            answer: "Lấy giá trị p99 lớn nhất của các pod để đại diện cho mọi request."
+            explanation: "Sai vì một pod nhận ít lưu lượng gặp sự cố cục bộ có thể có p99 rất cao nhưng chỉ ảnh hưởng tỷ lệ nhỏ request, không đại diện cho p99 toàn dịch vụ."
+          - id: "D"
+            answer: "Cộng p99 từng pod rồi chia cho tổng số request trong cửa sổ đo."
+            explanation: "Sai vì phép cộng p99 từng pod rồi chia cho tổng request là sai về mặt toán học của phân vị và cho ra kết quả không có ý nghĩa vật lý."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Đo lường bất đồng bộ, điểm đo edge và cảnh báo burn rate"
+    questions:
+      - index: 0
+        question: "Hệ thống xử lý đơn hàng bất đồng bộ yêu cầu 99% sự kiện hợp lệ hoàn tất trong 60 giây; SLI nào phản ánh chính xác yêu cầu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tỷ lệ sự kiện được broker xác nhận tiếp nhận mà chưa cần xử lý xong."
+            explanation: "Sai vì broker nhận vào hàng đợi mới chỉ là bước tiếp nhận ban đầu; đơn hàng vẫn có thể bị kẹt trong queue hoặc lỗi ở consumer nên chưa phản ánh trải nghiệm hoàn tất trong 60 giây."
+          - id: "B"
+            answer: "Tỷ lệ sự kiện hợp lệ hoàn tất xử lý trong 60 giây kể từ khi nhận."
+            explanation: "Đúng vì SLI đầu-cuối đo tỷ lệ sự kiện hợp lệ hoàn thành xử lý đúng đích trong ngưỡng 60 giây kể từ lúc hệ thống tiếp nhận bám sát đúng cam kết nghiệp vụ của luồng bất đồng bộ."
+          - id: "C"
+            answer: "Tỷ lệ consumer còn kết nối broker trên tổng consumer đăng ký trong kỳ."
+            explanation: "Sai vì consumer vẫn kết nối tới broker không bảo đảm chúng xử lý kịp thông điệp trong 60 giây hoặc không bị lỗi logic khi xử lý."
+          - id: "D"
+            answer: "Độ sâu trung bình của queue trong giờ cao điểm so với giới hạn cấu hình."
+            explanation: "Sai vì độ sâu hàng đợi (queue depth) là chỉ số tình trạng trung gian, không cho biết chính xác bao nhiêu phần trăm sự kiện đã vượt quá thời hạn 60 giây."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi backend treo, load balancer trả 504 cho client nhưng metric từ ứng dụng không ghi nhận các request đó; bạn nên cải thiện SLI ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tính tỷ lệ lỗi dựa trên 5xx do ứng dụng xuất ra, giữ nguyên mẫu số."
+            explanation: "Sai vì chỉ tính 5xx từ ứng dụng sẽ bỏ sót toàn bộ lỗi 504 xảy ra tại load balancer khi backend treo, làm số liệu khả dụng cao giả tạo."
+          - id: "B"
+            answer: "Đo request đã vào handler để tránh nhiễu do hệ thống mạng trung gian."
+            explanation: "Sai vì đo tại handler bên trong backend hoàn toàn mù trước các request bị rơi, từ chối kết nối hoặc timeout trước khi chạm tới handler."
+          - id: "C"
+            answer: "Lấy số pod bị restart trong kỳ để suy ra tỷ lệ request có trải nghiệm lỗi."
+            explanation: "Sai vì số lần restart pod là sự kiện hạ tầng gián tiếp, không đo được chính xác có bao nhiêu request của người dùng gặp lỗi trong lúc backend treo."
+          - id: "D"
+            answer: "Đo tại edge cả timeout và lỗi upstream, đối chiếu với kết quả phía client."
+            explanation: "Đúng vì đo tại lớp biên (edge/load balancer) ghi nhận được cả lỗi 502/504 và timeout upstream mà backend không kịp log, đồng thời đối chiếu với đo lường phía client (synthetic/RUM) giúp bao quát trải nghiệm thực tế."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Trong một cửa sổ SLO 30 ngày, dịch vụ đã tiêu hao 2% tổng error budget chỉ trong 1 giờ; burn rate trung bình của giờ đó gần bằng bao nhiêu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khoảng 0,6 lần nhịp tiêu hao error budget được phép trong cả kỳ."
+            explanation: "Sai vì 0,6 lần sẽ tiêu hao ít hơn tốc độ chuẩn (chỉ mất khoảng 0,083% ngân sách mỗi giờ trên cửa sổ 30 ngày), không thể đạt 2% trong 1 giờ."
+          - id: "B"
+            answer: "Khoảng 7,2 lần nhịp tiêu hao error budget được phép trong cả kỳ."
+            explanation: "Sai vì 7,2 lần chỉ tiêu hao khoảng 1% ngân sách trong 1 giờ của cửa sổ 30 ngày (720 giờ), bằng một nửa mức 2% đã tiêu hao."
+          - id: "C"
+            answer: "Khoảng 14,4 lần nhịp tiêu hao error budget được phép trong cả kỳ."
+            explanation: "Đúng vì cửa sổ 30 ngày có 30 x 24 = 720 giờ; tốc độ tiêu hao chuẩn là 100% / 720 mỗi giờ, nên đốt 2% tổng error budget trong 1 giờ tương ứng burn rate = 2% / (100% / 720) = 0,02 x 720 = 14,4 lần."
+          - id: "D"
+            answer: "Khoảng 72 lần nhịp tiêu hao error budget được phép trong cả kỳ."
+            explanation: "Sai vì burn rate 72 lần sẽ tiêu hao tới 72 / 720 = 10% tổng error budget trong 1 giờ, cao gấp năm lần mức 2%."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Đội trực muốn phát hiện việc tiêu hao error budget quá nhanh nhưng tránh báo động do vài request lỗi lẻ tẻ; chính sách cảnh báo nào hợp lý hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Báo động khi CPU vượt ngưỡng trong 5 phút dù SLI chưa suy giảm."
+            explanation: "Sai vì CPU cao không đồng nghĩa người dùng đang gặp lỗi hay suy giảm SLI; cảnh báo theo tài nguyên hạ tầng dễ gây nhiễu (alert fatigue) và không gắn trực tiếp với SLO."
+          - id: "B"
+            answer: "Báo động theo số lỗi tuyệt đối mà không xét lưu lượng, ngân sách hoặc chu kỳ đo."
+            explanation: "Sai vì ngưỡng lỗi tuyệt đối (ví dụ 10 lỗi) sẽ quá nhạy khi lưu lượng lớn và quá trễ khi lưu lượng nhỏ, không phản ánh tốc độ cạn ngân sách lỗi."
+          - id: "C"
+            answer: "Kết hợp burn rate ở cửa sổ ngắn và dài với điều kiện tiêu hao budget."
+            explanation: "Đúng vì mô hình cảnh báo đa cửa sổ (multi-window, multi-burn-rate) yêu cầu burn rate cao ở cả cửa sổ dài (ví dụ 1 giờ) và cửa sổ ngắn (ví dụ 5 phút) giúp phát hiện nhanh sự cố thực mà tự tắt nhiễu khi lỗi chỉ thoáng qua."
+          - id: "D"
+            answer: "Báo động sau khi cửa sổ SLO khép lại để loại bỏ nhiễu ngắn hạn."
+            explanation: "Sai vì chờ đến khi cửa sổ SLO đóng lại mới cảnh báo thì lỗi đã ảnh hưởng người dùng suốt cả kỳ và error budget đã cạn từ lâu."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Quản trị error budget, canary, thiết lập SLO và SLI đầu-cuối"
+    questions:
+      - index: 0
+        question: "Error budget của SLO đã cạn nhưng nhóm muốn tiếp tục phát hành tính năng rủi ro cao; quyết định nào phù hợp chính sách quản trị độ tin cậy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạm hạn chế release rủi ro, ưu tiên độ tin cậy và xét ngoại lệ có kiểm soát."
+            explanation: "Đúng vì nguyên tắc cốt lõi của error budget là khi ngân sách lỗi đã hết, đội ngũ cần tạm dừng hoặc siết chặt các đợt phát hành rủi ro cao để tập trung cải thiện độ tin cậy, hoặc chỉ cho phép ngoại lệ qua cơ chế duyệt rõ ràng."
+          - id: "B"
+            answer: "Tiếp tục rollout theo kế hoạch miễn là chưa vi phạm mức cam kết trong SLA."
+            explanation: "Sai vì SLA là ngưỡng hợp đồng pháp lý thấp hơn SLO; đợi đến sát ngưỡng SLA mới phanh lại thì trải nghiệm người dùng đã tệ nghiêm trọng và rủi ro phạt hợp đồng rất cao."
+          - id: "C"
+            answer: "Đổi sang SLI trong một tuần gần nhất để có thêm ngân sách cho đợt phát hành."
+            explanation: "Sai vì thay đổi định nghĩa SLI hoặc thu hẹp cửa sổ đo chỉ để làm đẹp số liệu là thao tác né tránh vấn đề, làm mất ý nghĩa của quản trị độ tin cậy."
+          - id: "D"
+            answer: "Đặt lại mốc bắt đầu cửa sổ SLO để đánh giá tính năng mới một cách độc lập."
+            explanation: "Sai vì tự ý đặt lại (reset) cửa sổ SLO nhằm xóa lịch sử tiêu hao error budget sẽ che giấu sự bất ổn của hệ thống trước đó."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Canary 5% lưu lượng của phiên bản mới có tỷ lệ lỗi cao hơn bản ổn định nhưng SLO 30 ngày vẫn đang đạt; hành động phù hợp nhất là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tiếp tục rollout vì mức SLO tổng thể chưa bị vượt ngưỡng trong 30 ngày."
+            explanation: "Sai vì SLO 30 ngày có quán tính lớn; một phiên bản canary mới lỗi cao có thể chưa kịp làm tụt SLO 30 ngày ngay lập tức nhưng sẽ gây sự cố diện rộng nếu tiếp tục mở 100% lưu lượng."
+          - id: "B"
+            answer: "Đẩy nhanh rollout để hai phiên bản không phải chạy đồng thời quá lâu."
+            explanation: "Sai vì đẩy nhanh rollout khi canary đang có tỷ lệ lỗi cao sẽ nhân rộng lỗi từ 5% lên toàn bộ người dùng thay vì cô lập và chặn sớm."
+          - id: "C"
+            answer: "Đối chiếu SLI theo phiên bản, tạm rollout hoặc rollback theo ngưỡng canary."
+            explanation: "Đúng vì khi triển khai canary, cần so sánh SLI riêng giữa phiên bản mới và phiên bản ổn định (baseline); nếu phiên bản mới vi phạm ngưỡng canary phải dừng mở rộng hoặc rollback ngay để bảo vệ SLO chung."
+          - id: "D"
+            answer: "Theo dõi CPU của phiên bản mới rồi quyết định vì lỗi có thể do tài nguyên."
+            explanation: "Sai vì CPU bình thường không loại trừ lỗi logic, lỗi cấu hình hoặc lỗi phụ thuộc ở phiên bản mới; quyết định rollout phải dựa trên SLI chất lượng phục vụ."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi xác lập SLO cho một dịch vụ mới, nhóm được đề xuất đặt 100% độ khả dụng dù chi phí vận hành có hạn; cách lựa chọn nào có cơ sở?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn 100% vì tất cả dịch vụ production cần loại bỏ mọi ngân sách lỗi."
+            explanation: "Sai vì độ khả dụng 100% gần như bất khả thi về mặt kỹ thuật (do lỗi mạng, phần cứng, nâng cấp) và khiến error budget bằng 0, làm tê liệt mọi hoạt động phát hành thay đổi."
+          - id: "B"
+            answer: "Chọn bằng đúng SLA vì SLO nội bộ không nên khác mức đã ký với khách hàng."
+            explanation: "Sai vì SLO nội bộ cần nghiêm ngặt hơn SLA một khoảng đệm an toàn để đội kỹ thuật kịp phát hiện và xử lý trước khi vi phạm hợp đồng SLA."
+          - id: "C"
+            answer: "Chọn theo kết quả của một lần kiểm thử tải ở môi trường staging."
+            explanation: "Sai vì bài kiểm thử tải ngắn hạn trong staging không phản ánh các biến động lưu lượng, dữ liệu và lỗi dài hạn trên môi trường production."
+          - id: "D"
+            answer: "Chọn từ nhu cầu người dùng, baseline đo được và chi phí tăng độ tin cậy."
+            explanation: "Đúng vì SLO hiệu quả phải cân bằng giữa kỳ vọng/nhu cầu thực tế của người dùng, dữ liệu đo lường nền (baseline) hiện có và chi phí kỹ thuật/vận hành để đạt thêm từng nấc độ tin cậy."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Hành trình đặt hàng đi qua nhiều dịch vụ và một bước xử lý bất đồng bộ; SLI nào tốt nhất để đo độ tin cậy mà khách hàng cảm nhận?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lấy trung bình số học SLO của mọi dịch vụ trong chuỗi xử lý đơn hàng."
+            explanation: "Sai vì trung bình số học SLO của các thành phần không phản ánh xác suất hoàn tất cả chuỗi nối tiếp và bỏ qua độ trễ cộng dồn hay lỗi đồng bộ ở bước bất đồng bộ."
+          - id: "B"
+            answer: "Dùng uptime cơ sở dữ liệu vì đa số các bước cần ghi dữ liệu giao dịch."
+            explanation: "Sai vì database uptime chỉ đo một thành phần hạ tầng; đơn hàng vẫn có thể thất bại do lỗi message queue, timeout giữa các service hoặc sai dữ liệu ở worker."
+          - id: "C"
+            answer: "Đo tỷ lệ đơn hàng hoàn tất đúng, đủ và đúng hạn từ đầu đến cuối."
+            explanation: "Đúng vì SLI đầu-cuối (end-to-end) đo tỷ lệ đơn hàng hoàn tất đầy đủ, chính xác và đúng hạn xuyên suốt các dịch vụ đồng bộ lẫn bất đồng bộ phản ánh trực tiếp kết quả mà khách hàng cảm nhận."
+          - id: "D"
+            answer: "Dùng tỷ lệ container đang hoạt động trên tổng container của hệ thống."
+            explanation: "Sai vì container vẫn chạy bình thường nhưng quy trình nghiệp vụ đặt hàng vẫn có thể bị nghẽn hàng đợi hoặc lỗi xử lý logic."
+        correctAnswerId: "C"

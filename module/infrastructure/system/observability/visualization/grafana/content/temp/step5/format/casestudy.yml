@@ -1,0 +1,1296 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Cấu hình Datasource, UID, bảo mật kết nối và liên kết tín hiệu cơ bản"
+    cases:
+      - index: 0
+        situation: "Một đội SRE tạo dashboard Grafana cho nền tảng thương mại điện tử nhưng chỉ có biểu đồ CPU và memory; trong sự cố thanh toán, các panel đều xanh dù khách hàng không thể hoàn tất đơn."
+        resolve: "Bổ sung các panel triệu chứng hướng người dùng theo mô hình RED/USE và chỉ số nghiệp vụ ở hàng đầu dashboard (tỷ lệ lỗi HTTP/gRPC, request rate, latency p95/p99, tỷ lệ thanh toán thành công, độ sâu hàng đợi) bên cạnh CPU/memory hạ tầng. Áp dụng để phát hiện ngay lỗi dịch vụ dù tài nguyên máy chủ vẫn bình thường."
+        knowledge: "Chỉ số CPU và memory phản ánh trạng thái phần cứng/container chứ không phản ánh được các lỗi logic nghiệp vụ, nghẽn kết nối đối tác hay deadlock ở tầng ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Dashboard tổng quan hiển thị request rate, error rate và latency nhưng mỗi panel lấy dữ liệu từ một nguồn khác nhau với bộ lọc thời gian khác nhau; người trực kết luận các tín hiệu không cùng thời điểm."
+        resolve: "Loại bỏ các thiết lập `Time shift` hoặc `Relative time` ghi đè cục bộ trên từng panel tổng quan để mọi panel đồng bộ dùng chung bộ chọn thời gian toàn cục (`$__from`, `$__to`); nếu panel so sánh kỳ trước có chủ đích, phải ghi chú rõ trên tiêu đề panel. Áp dụng để đối chiếu nhân quả cùng thời điểm."
+        knowledge: "Cài đặt ghi đè thời gian riêng trên panel khiến các biểu đồ hiển thị lệch khung thời gian so với bộ lọc chung của dashboard, dẫn đến kết luận sai lệch khi điều tra sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm vận hành dùng một dashboard duy nhất cho dev, staging và production; không có biến environment nên người trực thường nhìn nhầm số liệu staging khi xử lý sự cố production."
+        resolve: "Khai báo biến template bắt buộc `$env` / `$environment` trên dashboard (trích từ `label_values(..., env)` hoặc biến datasource theo môi trường), đưa bộ lọc `env=\"$env\"` vào tất cả query của panel và hiển thị `${env}` trên tiêu đề dashboard. Áp dụng cho mọi dashboard dùng chung đa môi trường."
+        knowledge: "Không phân tách bằng biến môi trường khiến dữ liệu dev, staging và production trộn lẫn hoặc làm người trực xem nhầm số liệu môi trường thử nghiệm khi xử lý sự cố thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dashboard được chia sẻ qua link trực tiếp nhưng phụ thuộc datasource UID chỉ tồn tại ở máy tác giả; người khác mở dashboard thấy panel báo datasource not found."
+        resolve: "Cấu hình `uid` cố định, tường minh trong file YAML provisioning cho mọi datasource dùng chung (ví dụ `uid: prom-prod`), hoặc dùng biến kiểu `Datasource` trong dashboard JSON thay cho tham chiếu UID sinh ngẫu nhiên ở máy tác giả trước khi chia sẻ. Áp dụng để dashboard chạy nhất quán trên mọi môi trường."
+        knowledge: "Grafana liên kết panel với datasource thông qua trường `uid` bên trong JSON; UID sinh tự động trên từng máy sẽ khác nhau và gây lỗi `Datasource not found` khi chia sẻ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Grafana có datasource Prometheus mới nhưng dashboard cũ vẫn tham chiếu datasource theo tên cũ; sau khi đổi tên, nhiều panel chuyển sang trạng thái No data dù Prometheus vẫn hoạt động."
+        resolve: "Khi tái tạo hoặc đổi tên hiển thị datasource, giữ nguyên giá trị `uid` cũ trong cấu hình provisioning (hoặc cập nhật đồng loạt dashboard JSON tham chiếu sang `uid` chuẩn mới thông qua pipeline Dashboard-as-Code) thay vì phụ thuộc vào tên hiển thị. Áp dụng khi chuẩn hóa tên datasource."
+        knowledge: "Các panel gắn theo định danh nguồn cũ sẽ báo `No data` hoặc lỗi thiếu datasource nếu tên/UID tham chiếu không khớp với danh sách datasource đang hoạt động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội nền tảng cấu hình hai datasource Prometheus cho hai cluster nhưng UID bị hoán đổi trong provisioning; dashboard production bắt đầu hiển thị metrics từ cluster thử nghiệm."
+        resolve: "Hoán đổi lại đúng cặp `uid` và `url` trong file YAML provisioning khớp với từng cluster, thêm bước kiểm tra tự động trong CI đối chiếu ánh xạ `uid <-> name <-> url` và tách biệt credential theo từng cụm trước khi triển khai. Áp dụng ngay khi phát hiện lệch dữ liệu giữa hai cụm."
+        knowledge: "Grafana định tuyến truy vấn dựa hoàn toàn vào `uid` của datasource mà không kiểm tra tên hiển thị UI; hoán đổi UID làm toàn bộ dashboard production truy vấn âm thầm sang cluster thử nghiệm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Datasource Prometheus yêu cầu TLS với CA nội bộ nhưng Grafana container chưa có trust bundle; kiểm tra kết nối thất bại dù curl từ máy quản trị truy cập được endpoint."
+        resolve: "Mount chứng chỉ CA nội bộ (từ Kubernetes ConfigMap/Secret) vào container Grafana và khai báo `tlsAuthWithCACert: true` cùng `tlsCACert` (hoặc cập nhật trust bundle của hệ điều hành container) trong cấu hình YAML provisioning datasource. Áp dụng khi backend dùng TLS tự ký hoặc CA nội bộ."
+        knowledge: "Ở chế độ kết nối `Server (proxy)`, chính tiến trình Grafana thực hiện bắt tay TLS tới endpoint; thiếu CA nội bộ trong trust store của container sẽ làm kiểm tra kết nối thất bại dù máy ngoài truy cập được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Grafana kết nối Prometheus bằng service account có quyền quản trị thay vì quyền query chỉ đọc; khi credential bị lộ, phạm vi ảnh hưởng vượt nhu cầu xem dashboard."
+        resolve: "Cấp tài khoản/token dành riêng cho Grafana với quyền tối thiểu chỉ đọc (`read-only` query API) trên Prometheus thay vì tài khoản quản trị, đồng thời xoay vòng ngay credential quản trị đã gắn trước đó. Áp dụng cho bảo mật kết nối mọi datasource."
+        knowledge: "Sử dụng tài khoản đặc quyền cao cho kết nối đọc dashboard mở rộng bán kính thiệt hại nếu secret bị lộ hoặc bị khai thác qua truy vấn API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một datasource Loki được thêm với URL gateway nội bộ nhưng Grafana chạy ở namespace khác và không có network route; Explore không tìm được log trong khi Loki backend vẫn healthy."
+        resolve: "Cấu hình URL datasource Loki dùng FQDN Kubernetes đầy đủ (`http://loki-gateway.<namespace>.svc.cluster.local:3100`), bổ sung quy tắc `NetworkPolicy` cho phép pod Grafana kết nối tới namespace của Loki và kiểm tra kết nối từ chính bên trong pod Grafana. Áp dụng khi Grafana và Loki nằm khác namespace."
+        knowledge: "Kết nối `Server (default)` đi từ pod Grafana tới dịch vụ đích; khác namespace hoặc thiếu NetworkPolicy khiến lưu lượng từ Grafana bị chặn dù backend Loki vẫn khỏe."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Datasource Tempo hoạt động trong Explore nhưng trace-to-logs link không chạy vì datasource Loki chưa khai báo liên kết tương ứng; người trực phải sao chép trace ID thủ công."
+        resolve: "Khai báo khối `tracesToLogsV2` trong phần `jsonData` của Tempo datasource, trỏ `datasourceUid` sang UID của Loki, ánh xạ các tag (`service.name`, `k8s.pod.name`) về label Loki tương ứng và bật `filterByTraceID: true` khớp tên trường `trace_id` trong log. Áp dụng để kích hoạt nhảy trực tiếp từ span sang log."
+        knowledge: "Liên kết `Trace-to-logs` trong Grafana cần cấu hình ánh xạ tường minh giữa Tempo datasource và Loki datasource cùng quy tắc chuyển đổi tên trường định danh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Đội cấu hình datasource Mixed để so sánh Prometheus và Loki; một panel nhận query từ datasource mặc định khác với dự kiến và trả kết quả không cùng khoảng thời gian."
+        resolve: "Chỉ định tường minh datasource đích cho từng dòng query bên trong panel đang chọn `-- Mixed --` (không để dòng query nào dùng ngầm `default`), và đồng nhất công thức thời gian `$__from`/`$__to` của cả Prometheus lẫn Loki. Áp dụng khi kết hợp đa nguồn trên cùng một panel."
+        knowledge: "Datasource `-- Mixed --` cho phép mỗi truy vấn gọi một nguồn riêng; nếu một truy vấn không khai báo nguồn cụ thể, nó có thể rơi về datasource mặc định sai lệch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Grafana datasource dùng proxy access nhưng reverse proxy bỏ qua header xác thực; người dùng đăng nhập Grafana được nhưng các truy vấn backend nhận 401."
+        resolve: "Kiểm tra cấu hình xác thực phù hợp trên Grafana datasource: bật `oauthPassThru` nếu backend chấp nhận token SSO người dùng, hoặc cấu hình header xác thực dịch vụ riêng trong `secureJsonData` (Basic Auth / Bearer token) và đảm bảo reverse proxy trung gian không xóa header `Authorization`. Áp dụng khi thấy lỗi 401 từ datasource proxy."
+        knowledge: "Ở chế độ `Server (proxy)`, Grafana đứng giữa chuyển tiếp hoặc tự xác thực truy vấn tới backend; proxy trung gian lọc bỏ header xác thực sẽ làm backend trả về 401 dù người dùng đã đăng nhập Grafana."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Datasource được provision bằng YAML nhưng file cấu hình chứa mật khẩu trực tiếp trong repository; nhiều người có quyền đọc repo có thể truy cập backend telemetry."
+        resolve: "Thay thế mật khẩu plaintext trong file YAML provisioning bằng tham chiếu biến môi trường hoặc tệp Secret (`$__env{PROM_PASS}` / `$__file{/etc/grafana/secrets/prom_pass}` trong `secureJsonData`), xóa bí mật khỏi Git và xoay vòng mật khẩu đã lộ. Áp dụng cho quy trình GitOps Grafana."
+        knowledge: "Grafana hỗ trợ nội suy `$__env{...}` và `$__file{...}` khi nạp YAML provisioning để tách rời thông tin nhạy cảm khỏi repository cấu hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Nhóm xoay API token của Prometheus nhưng secret trong Grafana provisioning chưa được cập nhật đồng bộ; panel lỗi theo từng replica sau khi rolling restart."
+        resolve: "Tự động hóa quy trình xoay vòng token bằng cách gắn checksum Secret vào Pod template để rolling restart đồng bộ các replica Grafana, hoặc gọi API reload provisioning (`POST /api/admin/provisioning/datasources/reload`) ngay sau khi Secret mount được cập nhật. Áp dụng để tránh lỗi lệch token giữa các pod."
+        knowledge: "Grafana nạp `secureJsonData` từ tệp provisioning lúc khởi động hoặc khi nhận lệnh reload; các pod chạy sẵn không tự cập nhật lại token mới khi Secret trên đĩa thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Một dashboard sử dụng datasource variable để chọn cluster nhưng biến chỉ liệt kê datasource theo tên hiển thị; khi hai datasource trùng tên, truy vấn có thể đi sai cluster."
+        resolve: "Đặt tên hiển thị duy nhất, có chứa định danh cụm/môi trường cho từng datasource (ví dụ `Prometheus (prod-hn)` vs `Prometheus (staging)`), và cấu hình bộ lọc regex rõ ràng trong biến kiểu `Datasource` để tránh nhập nhằng. Áp dụng khi quản lý nhiều cluster trên cùng Grafana."
+        knowledge: "Hai datasource trùng tên hiển thị khiến người trực không phân biệt được trên danh sách biến dropdown và dễ chọn nhầm cụm khi ứng phó sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        situation: "Prometheus datasource có nhiều exemplar nhưng Grafana panel không bật hiển thị exemplar; người trực không thể nhảy từ điểm latency bất thường tới trace tương ứng."
+        resolve: "Bật công tắc **Exemplars** trong phần cấu hình query Prometheus trên panel và khai báo `exemplarTraceIdDestinations` trong `jsonData` của Prometheus datasource trỏ tới UID của Tempo datasource (khớp đúng tên label `traceID`/`trace_id`). Áp dụng để kích hoạt điều hướng từ latency sang trace."
+        knowledge: "Hiển thị và nhấn mở trace từ exemplar đòi hỏi Prometheus phải trả về dữ liệu exemplar đồng thời cả panel và datasource đều được bật cấu hình liên kết tới Tempo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Truy vấn PromQL trong Panel, Histogram, Interval và phép tính tổng hợp"
+    cases:
+      - index: 0
+        situation: "Nhóm tạo panel time series với PromQL dùng metric counter trực tiếp thay vì rate; biểu đồ tăng liên tục và không thể hiện tốc độ request theo thời gian."
+        resolve: "Thay thế metric counter thô trong PromQL bằng `rate(http_requests_total[$__rate_interval])` (hoặc `increase(...)` cho tổng số đếm trong cửa sổ) trên biểu đồ time series để hiển thị chính xác tốc độ yêu cầu theo giây. Áp dụng cho mọi metric kiểu Counter."
+        knowledge: "Metric kiểu `Counter` tăng tích lũy liên tục từ khi tiến trình khởi chạy (chỉ giảm về 0 khi restart); vẽ trực tiếp giá trị thô không phản ánh lưu lượng tức thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Panel error rate chia số lượng lỗi cho request total nhưng hai truy vấn dùng label matcher khác nhau; tỷ lệ có lúc vượt 100% và làm dashboard gây hiểu nhầm."
+        resolve: "Đồng nhất hoàn toàn tập label matcher (`env`, `cluster`, `service`, `job`) và mệnh đề phân nhóm `by (...)` giữa biểu thức tử số và mẫu số trong phép chia PromQL, sử dụng `on(...)` nếu cần khớp vector chính xác. Áp dụng cho mọi công thức tính tỷ lệ lỗi."
+        knowledge: "Khi tử số và mẫu số lọc khác phạm vi hoặc khác tập nhãn phân nhóm, phép chia có thể ghép lệch hoặc cộng cả lỗi từ phạm vi ngoài mẫu số khiến tỷ lệ vượt quá 100%."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Dashboard tính p95 bằng cách lấy trung bình các quantile p95 theo từng pod; kết quả không đại diện phân vị của toàn bộ request trong service."
+        resolve: "Chuyển sang sử dụng metric **Histogram** (`_bucket`), tổng hợp các bucket trước qua các pod bằng `sum by (le, service) (rate(http_request_duration_seconds_bucket[$__rate_interval]))` rồi mới áp dụng `histogram_quantile(0.95, ...)` thay vì lấy `avg` của các Summary quantile từng pod. Áp dụng để tính phân vị chính xác cấp dịch vụ."
+        knowledge: "Quantile không có tính chất cộng hay lấy trung bình toán học; trung bình cộng p95 của từng pod không đại diện cho p95 của toàn bộ lưu lượng qua service."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Panel dùng histogram_quantile nhưng quên giữ label le trong aggregation; truy vấn trả về kết quả sai hoặc không có phân vị latency."
+        resolve: "Luôn giữ nhãn `le` bên trong mệnh đề tổng hợp `by` trước khi truyền vào `histogram_quantile`: `histogram_quantile(0.95, sum by (le, service) (rate(..._bucket[$__rate_interval])))`. Áp dụng cho mọi truy vấn tính phân vị từ Prometheus Histogram."
+        knowledge: "Hàm `histogram_quantile` dựa vào phân phối tích lũy qua các ranh giới của nhãn `le`; làm mất nhãn `le` trong bước `sum` khiến kết quả sai hoặc rỗng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm cộng bucket histogram trước khi chuẩn hóa theo instance và route; p99 trên dashboard thay đổi bất thường sau khi số replica tăng."
+        resolve: "Thực hiện `sum by (le, route)` (giữ `le` và chiều phân tích cần thiết, loại bỏ `instance` ở bước sum bucket) khi tất cả replica dùng chung cấu hình ranh giới bucket `le`, và tuyệt đối không cộng hay lấy trung bình kết quả sau `histogram_quantile`. Áp dụng khi scale số lượng replica thay đổi."
+        knowledge: "Chỉ các bucket đếm tích lũy có cùng ngưỡng `le` mới cộng gộp hợp lệ qua các replica trước khi nội suy phân vị; cộng sai bước hoặc lệch bộ bucket giữa các phiên bản làm p99 nhảy bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "PromQL query dùng rate với cửa sổ cố định 1 phút trong khi dashboard xem khoảng thời gian 7 ngày; dữ liệu thưa làm nhiều điểm No data."
+        resolve: "Thay cửa sổ cố định `[1m]` bằng biến động `[$__rate_interval]` (hoặc ít nhất gấp 4 lần `scrape_interval` và lớn hơn `step`) để Prometheus luôn thu đủ mẫu tính toán khi người dùng mở rộng khung thời gian xem 7 ngày. Áp dụng cho mọi truy vấn `rate`/`increase`."
+        knowledge: "Ở khung thời gian 7 ngày, bước nhảy `step` lớn khiến cửa sổ cố định `[1m]` dễ rơi vào khoảng không có đủ 2 mẫu scrape, trả về nhiều điểm `No data`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Panel dùng irate trên metric có scrape interval dài; đường biểu đồ nhấp nhô và tạo cảnh báo trực quan giả khi chỉ có ít mẫu trong mỗi cửa sổ."
+        resolve: "Thay `irate(...)` bằng `rate([$__rate_interval])` trên các dashboard tổng quan và cảnh báo trực quan để làm mượt nhiễu giữa hai mẫu scrape liền kề khi `scrape_interval` dài; chỉ dùng `irate` lúc zoom cận cảnh với chu kỳ scrape rất ngắn. Áp dụng cho biểu đồ ổn định trực ca."
+        knowledge: "`irate` chỉ xét đúng 2 điểm dữ liệu cuối cùng trong cửa sổ, do đó rất nhạy với biến động nhỏ từng chu kỳ thu thập và bỏ qua toàn bộ mẫu còn lại trong khoảng thời gian xem."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Dashboard đặt query step cố định 1 giây cho cửa sổ 30 ngày; Prometheus phải trả quá nhiều điểm dữ liệu và panel tải rất chậm."
+        resolve: "Bỏ `Min step = 1s` cố định; sử dụng step tự động theo `Max data points` và độ rộng pixel panel (hoặc đặt `Min step` tối thiểu bằng `scrape_interval`), kết hợp tạo **Recording Rules** trên Prometheus để tính trước cho truy vấn 30 ngày. Áp dụng để tối ưu tốc độ tải dashboard dài ngày."
+        knowledge: "Bước nhảy `1s` trên cửa sổ 30 ngày buộc Prometheus tính và truyền hơn 2,5 triệu điểm cho mỗi series, gây bão hòa backend và treo trình duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nhóm dùng $__interval cho biểu đồ request rate nhưng đặt min interval quá lớn; khi zoom vào sự cố ngắn, các điểm dữ liệu bị gộp và đỉnh lỗi biến mất."
+        resolve: "Giảm `Min interval` trên query xuống bằng `scrape_interval` thực tế (ví dụ `15s` hoặc `30s`) hoặc dùng `[$__rate_interval]` để độ phân giải tự thu nhỏ khi zoom sâu vào các sự cố ngắn hạn. Áp dụng để không làm phẳng mất đỉnh lỗi ngắn."
+        knowledge: "Đặt `Min interval` quá lớn buộc `$__interval` luôn giữ kích thước lớn ngay cả khi thu hẹp khung thời gian xem, làm gộp và che mờ các xung lỗi ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Panel dùng $__rate_interval trong datasource Prometheus nhưng scrape interval của target không được cấu hình đúng; rate query thiếu mẫu và trả khoảng trống."
+        resolve: "Cập nhật trường `Scrape interval` trong phần cấu hình Prometheus datasource trên Grafana khớp chính xác với `scrape_interval` thực tế của Prometheus (ví dụ `30s` hay `60s`), bảo đảm `[$__rate_interval]` luôn rộng hơn ít nhất 2 lần chu kỳ scrape. Áp dụng khi đồng bộ cấu hình datasource."
+        knowledge: "Grafana tính `$__rate_interval` dựa trên `Scrape interval` khai báo trong datasource; khai báo nhỏ hơn thực tế làm cửa sổ rate không chứa đủ tối thiểu 2 mẫu nên trả về khoảng trống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Dashboard tổng hợp CPU bằng avg mà không nhóm theo cluster và namespace; một cluster quá tải bị che bởi các cluster nhàn rỗi."
+        resolve: "Thêm `by (cluster, namespace)` vào hàm tổng hợp (`avg by (cluster, namespace) (...)` kết hợp bảng/panel `max by (cluster, namespace)`) để tách biệt rõ tải của từng cụm và từng namespace thay vì gom chung một giá trị trung bình toàn cầu. Áp dụng cho giám sát đa cụm."
+        knowledge: "Tổng hợp trung bình không phân nhóm `by (...)` làm một cụm quá tải 95% bị pha loãng bởi nhiều cụm rảnh, che khuất sự cố cục bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Panel hiển thị tổng CPU theo phần trăm nhưng query cộng phần trăm từng core; giá trị vượt 100% khiến người xem tưởng node đã vượt giới hạn phần cứng."
+        resolve: "Chuẩn hóa công thức về thang `0–100%` bằng cách chia tổng CPU tiêu thụ cho tổng số core khả dụng hoặc CPU limit của node/pod (ví dụ `sum by (node) (rate(node_cpu_seconds_total{mode!=\"idle\"}[$__rate_interval])) / count by (node) (node_cpu_seconds_total{mode=\"idle\"}) * 100`). Áp dụng cho biểu đồ phần trăm CPU đa nhân."
+        knowledge: "Một máy chủ nhiều nhân có tổng `rate(cpu_seconds)` bằng số lượng core (ví dụ 800% trên 8 core); cộng thẳng phần trăm từng core mà không chia tổng số core sẽ vượt 100% và gây hiểu nhầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Nhóm dùng phép sum trên Gauge active_connections của các pod nhưng mỗi pod đang quan sát cùng một connection pool dùng chung; dashboard báo số kết nối gấp nhiều lần thực tế."
+        resolve: "Dùng `max by (pool_name)` hoặc `avg by (pool_name)` thay cho `sum` khi nhiều pod cùng báo cáo trạng thái của một connection pool dùng chung, hoặc lấy metric trực tiếp từ một nguồn duy nhất tại tầng pool/database (như PgBouncer/Postgres exporter) để tránh đếm nhân bản theo số replica."
+        knowledge: "Phép `sum` chỉ đúng khi mỗi series đo một tài nguyên độc lập; cộng cùng một giá trị quan sát chia sẻ qua N pod sẽ nhân kết quả lên N lần thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Thiết kế Panel, đơn vị đo, Threshold, Stale/Null Values và Legend"
+    cases:
+      - index: 0
+        situation: "Panel memory dùng metric working set bytes nhưng đơn vị hiển thị được đặt thành megabytes trong khi query đã chia cho 1024; số liệu nhỏ hơn thực tế nhiều lần."
+        resolve: "Bỏ phép chia `/ 1024` trong câu lệnh PromQL để giữ nguyên giá trị bytes thô, và cấu hình `Unit -> Data -> bytes (IEC)` trên panel Grafana để giao diện tự động quy đổi chuẩn sang KiB, MiB hoặc GiB. Áp dụng để tránh quy đổi kép sai lệch đơn vị."
+        knowledge: "Đơn vị hiển thị trong Grafana nhân/chia giá trị đầu vào dựa trên giả định dữ liệu gốc đúng với unit khai báo; vừa chia trong query vừa đặt unit `megabytes` sẽ làm sai lệch hệ số."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Dashboard hiển thị latency bằng milliseconds nhưng query lấy metric có đơn vị seconds; người trực đánh giá mức độ chậm cao hơn hoặc thấp hơn một nghìn lần."
+        resolve: "Đặt lại `Unit` của panel thành `Time -> seconds (s)` khớp với đơn vị gốc của metric Prometheus (để Grafana tự hiển thị `ms` cho giá trị < 1s và `s` cho giá trị >= 1s), hoặc nhân `* 1000` trong query nếu bắt buộc cố định hiển thị mili-giây. Áp dụng cho mọi biểu đồ latency."
+        knowledge: "`Unit` trên Grafana không tự đọc đơn vị vật lý từ metric mà chỉ áp dụng định dạng theo cài đặt thủ công; lệch đơn vị giữa seconds và milliseconds gây sai lệch đánh giá 1000 lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Panel hiển thị request count với unit bytes/sec do người tạo sao chép cấu hình panel cũ; đường dữ liệu đúng nhưng nhãn đơn vị làm sai cách diễn giải."
+        resolve: "Sửa lại `Unit` của panel sang `Throughput -> requests/sec (reqps)` (hoặc `Misc -> short` cho số đếm), và thiết lập checklist rà soát lại `Unit`, `Thresholds` và `Query` mỗi khi sao chép (duplicate) từ panel có sẵn. Áp dụng để tránh sai lệch ngữ nghĩa hiển thị."
+        knowledge: "Thao tác duplicate panel sao chép toàn bộ cấu hình hiển thị bao gồm `Unit` của panel gốc, dễ làm nhãn trục tung và tooltip mâu thuẫn với bản chất metric mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm cấu hình threshold màu xanh khi error rate cao và đỏ khi thấp do đảo ngưỡng; dashboard trực ca phát tín hiệu thị giác ngược với mức độ nghiêm trọng."
+        resolve: "Cấu hình lại `Thresholds` theo chiều tăng mức độ rủi ro: `Base` màu xanh lá (0%), ngưỡng cảnh báo vàng (ví dụ `1%`) và ngưỡng nguy hiểm đỏ (ví dụ `5%`), đồng thời chuẩn hóa quy ước màu sắc thống nhất trên mọi dashboard trực ca. Áp dụng để tín hiệu thị giác phản ánh đúng mức độ sự cố."
+        knowledge: "Grafana chọn màu của mức threshold cao nhất mà giá trị đạt tới; đặt ngược giá trị ngưỡng hoặc màu sắc khiến giao diện phát tín hiệu xanh an toàn khi lỗi đang tăng cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Panel Stat dùng Reduce last nhưng metric không có mẫu mới khi target mất kết nối; số cũ vẫn hiển thị xanh dù dữ liệu đã stale."
+        resolve: "Sử dụng phép Reduce `Last` (thay vì `Last *` vốn bỏ qua giá trị null cuối chuỗi) kết hợp cấu hình `No value` hiển thị cảnh báo `Stale / No Data` nổi bật, hoặc bổ sung kiểm tra độ mới dữ liệu (`time() - timestamp(metric) > 120`) và sparkline bên cạnh để nhận biết ngay trạng thái mất kết nối. Áp dụng cho các panel `Stat` quan trọng."
+        knowledge: "Chế độ `Last *` (Last not null) tự bỏ qua các điểm dữ liệu `null` gần nhất và lấy mẫu hợp lệ cuối cùng trong quá khứ, khiến panel hiển thị mãi con số cũ màu xanh dù target đã chết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Dashboard dùng null value as zero cho tất cả panel; khi datasource mất dữ liệu, biểu đồ rơi về 0 và người trực tưởng hệ thống đã hết request."
+        resolve: "Tắt `Null value -> As zero` trên các panel giám sát lưu lượng; chuyển sang `Connect null values -> Never` và `Show points -> Always/Auto` để hiển thị rõ khoảng trống mất dữ liệu và dùng `No value` báo `No Data` thay cho số `0`. Áp dụng để phân biệt mất telemetry với lưu lượng thực bằng không."
+        knowledge: "Ép giá trị `null` thành `0` làm đồ thị rơi về đường 0 khi datasource hoặc scraper gặp sự cố, đánh lừa người trực rằng hệ thống hết traffic thay vì mất giám sát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một panel dùng Connect null values để nối đường qua khoảng scrape bị mất; biểu đồ tạo cảm giác số liệu liên tục dù telemetry đã gián đoạn."
+        resolve: "Chuyển tùy chọn `Connect null values` sang `Never` (hoặc `Threshold` nhỏ hơn ~2–3 lần `scrape_interval`, ví dụ `1m`) để đồ thị đứt đoạn rõ ràng tại mọi khoảng thời gian scrape bị lỗi hoặc mất kết nối. Áp dụng cho các biểu đồ Time series cần độ trung thực telemetry."
+        knowledge: "`Connect null values: Always` vẽ đường thẳng nối liền hai điểm hợp lệ qua vùng thiếu mẫu, che giấu thời gian gián đoạn thu thập dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Panel Time series hiển thị nhiều label series không có legend format; người trực chỉ thấy hàng trăm đường có tên giống nhau và không xác định được service lỗi."
+        resolve: "Định dạng `Legend` rõ ràng bằng mẫu biến `{{service}} - {{status}}` (tùy biến `Custom`), thu gọn các nhãn thừa trong PromQL qua mệnh đề `by (service, status)` và chuyển chế độ hiển thị legend sang dạng `Table` kèm cột `Last/Max` để nhanh chóng xác định đường tăng bất thường."
+        knowledge: "Chế độ legend tự động mặc định hiển thị toàn bộ chuỗi JSON tập nhãn dài, làm hàng trăm đường bị cắt tên giống nhau và không phân biệt được dịch vụ gặp sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nhóm đặt legend theo pod UID thay vì service và namespace; sau mỗi lần rollout, dashboard sinh thêm đường mới và lịch sử so sánh khó đọc."
+        resolve: "Đổi biến trong `Legend` từ `{{pod_uid}}`/`{{pod}}` sang `{{service}}` hoặc `{{namespace}}/{{deployment}}` (kèm tổng hợp theo `service` trong query nếu không cần phân tách từng pod lẻ), giữ đồ thị liên tục xuyên qua các đợt rolling deployment. Áp dụng cho dashboard theo dõi xu hướng dài hạn."
+        knowledge: "Pod name và pod UID thay đổi mỗi khi rollout hoặc scale; nhóm và đặt tên đường theo pod UID cắt đứt lịch sử chuỗi thời gian sau mỗi lần triển khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Dashboard repeat panel theo biến service nhưng biến trả về hàng trăm giá trị; mỗi giá trị tạo một panel riêng và browser hết bộ nhớ khi mở trang."
+        resolve: "Tránh dùng `Repeat panel` cho biến có hàng trăm giá trị; thay bằng một panel `Table` hoặc biểu đồ top-K (`topk(20, ...)`) hiển thị các service nổi bật, hoặc giới hạn số lượng chọn biến và dùng data link điều hướng sang dashboard chi tiết cho từng service đơn lẻ. Áp dụng để bảo vệ hiệu năng trình duyệt."
+        knowledge: "Mỗi bản sao của repeat panel khởi chạy một truy vấn backend và dựng một canvas DOM riêng; hàng trăm panel lặp làm quá tải cả backend lẫn RAM trình duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Panel Table có quá nhiều cột label và giá trị raw; người trực không thấy error rate hoặc latency quan trọng nếu không cuộn ngang."
+        resolve: "Tổng hợp gọn nhãn ngay trong query (`sum by (service, route)`), sử dụng transformation `Organize fields` ẩn các cột kỹ thuật thừa (`Time`, `__name__`, `job`), đưa `error_rate` và `p95_latency` lên đầu bảng và bật sắp xếp mặc định theo mức độ lỗi giảm dần. Áp dụng cho panel `Table` trực ca."
+        knowledge: "Mỗi nhãn giữ lại trong kết quả truy vấn trở thành một cột trên panel `Table`; giữ quá nhiều nhãn thô đẩy các cột SLI quan trọng ra ngoài màn hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Transformations (Organize, Join, Merge, Reduce, Calculation, Rename, Filter)"
+    cases:
+      - index: 0
+        situation: "Nhóm dùng Transformation Organize fields để ẩn cột debug; khi query mới thêm field ở đầu danh sách, transformation chọn nhầm cột và bảng hiển thị sai thông tin."
+        resolve: "Dùng transformation `Filter fields by name` theo whitelist tên trường cần giữ (đặt tên cột ổn định bằng bí danh trong query) thay vì phụ thuộc vào thứ tự cột động trong `Organize fields`, và kiểm tra lại cấu hình bảng sau mỗi lần chỉnh sửa query. Áp dụng cho bảng có cấu trúc query thay đổi."
+        knowledge: "Thay đổi vị trí hoặc bổ sung trường mới ở đầu data frame khiến cấu hình ẩn/hiển thị dựa trên bố cục cũ chọn nhầm cột hoặc để lộ cột kỹ thuật không mong muốn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Transformation Join by field ghép metrics theo instance nhưng một datasource dùng hostname còn datasource khác dùng pod name; bảng kết quả có nhiều hàng không khớp."
+        resolve: "Chuẩn hóa tên và định dạng khóa chung trước bước join: sử dụng `label_replace` trong PromQL hoặc transformation `Rename by regex` / `Extract` để hai nguồn đều có chung cột khóa khớp giá trị (như `pod` hoặc `service`) trước khi áp dụng `Join by field`. Áp dụng khi ghép dữ liệu từ hai datasource khác quy ước nhãn."
+        knowledge: "`Join by field` đối chiếu khớp chuỗi chính xác giữa hai data frame trên tên trường được chỉ định; bất kỳ sai khác nào giữa hostname và pod name đều khiến các hàng không ghép được với nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Dashboard dùng Outer join giữa request rate và error count; các nhãn khác nhau tạo hàng null và tỷ lệ lỗi bị tính sai ở bước tiếp theo."
+        resolve: "Thực hiện phép chia `error_count / request_rate` trực tiếp trong PromQL (`(err or request * 0) / request`) thay vì nối bằng `Outer join` trên Grafana, hoặc nếu bắt buộc join trong UI hãy xử lý thay thế `null` bằng `0` có chọn lọc cho riêng cột `error_count` sau bước join và dùng `Inner join` khi phù hợp."
+        knowledge: "`Outer join` tạo ra các ô `null` ở những hàng chỉ tồn tại một bên nhãn; thực hiện phép chia số học trực tiếp trên giá trị `null` làm kết quả công thức bị thiếu hoặc sai lệch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Transformation Merge series/table được áp dụng trước khi lọc environment; dữ liệu staging và production bị gộp vào một dòng trong panel."
+        resolve: "Đưa điều kiện lọc `env=\"$env\"` vào ngay trong query đầu vào của từng datasource, hoặc đặt transformation `Filter data by values` (lọc theo cột `environment`) đứng TRƯỚC transformation `Merge` và giữ lại trường `environment` làm khóa phân biệt. Áp dụng để không trộn lẫn dữ liệu giữa các môi trường."
+        knowledge: "Grafana thực thi các transformation tuần tự từ trên xuống dưới; gộp series/table trước khi lọc môi trường khiến dữ liệu staging và production bị trộn chung vào một dòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm dùng Reduce để tính last value cho một query trả nhiều series; panel Stat chỉ hiển thị một giá trị tổng hợp mà không giải thích phép giảm."
+        resolve: "Nếu muốn hiển thị từng series riêng trên `Stat` panel, chọn chế độ `Value options -> Values -> All values` (không gom qua `Reduce` thành một số duy nhất); nếu chỉ muốn hiển thị một giá trị tổng hợp duy nhất, hãy thực hiện phép tổng hợp tường minh (`sum`/`avg`/`max`) ngay trong query và ghi rõ trên tiêu đề panel. Áp dụng cho panel `Stat`."
+        knowledge: "Transformation `Reduce` mặc định thu gọn nhiều series thành một đại lượng tóm tắt mà không nêu rõ ngữ nghĩa tổng hợp nếu không đặt đúng chế độ hoặc ghi chú trên panel."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Panel dùng Add field from calculation để chia error count cho request count nhưng hai frame có thứ tự khác nhau; phép tính ghép nhầm series theo vị trí."
+        resolve: "Chuyển phép tính chia sang thực hiện trực tiếp bằng PromQL ở backend (tự động ghép vector theo đúng tập nhãn bất kể thứ tự), hoặc dùng transformation `Join by field` theo cột định danh (như `service`) để căn chỉnh đúng hàng giữa hai frame TRƯỚC khi dùng `Add field from calculation`. Áp dụng để phép chia đa frame chính xác."
+        knowledge: "Tính toán nhị phân trực tiếp giữa các frame rời chưa qua join theo khóa có thể ghép lệch series theo vị trí cột/hàng khi thứ tự trả về từ datasource thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Transformation Rename by regex đổi tên trường service.name thành service; một số trường tương tự như service.namespace cũng bị đổi ngoài ý muốn."
+        resolve: "Neo chặt biểu thức regex trong `Rename by regex` bằng `^` và `$` kèm escape dấu chấm (ví dụ mẫu tìm `^service\\.name$` thay vì `service.name`), và kiểm tra trước danh sách tên cột đầu ra ngay trong trình chỉnh sửa Transform trước khi lưu. Áp dụng để tránh đổi tên nhầm các trường có tiền tố chung."
+        knowledge: "Regex không neo ranh giới đầu/cuối chuỗi sẽ khớp từng phần trên mọi tên trường chứa chuỗi con tương đồng, làm biến đổi nhầm các trường khác như `service.namespace`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Dashboard dùng Filter fields by name để chỉ giữ latency; field error_rate bị loại trước khi panel tính SLI, khiến dashboard chỉ còn độ trễ."
+        resolve: "Sắp xếp lại thứ tự pipeline transformation: đặt bước `Add field from calculation` (tính SLI từ `latency` và `error_rate`) đứng TRƯỚC `Filter fields by name`, hoặc bổ sung `error_rate` vào danh sách giữ lại của `Filter fields by name` nếu cần hiển thị song song. Áp dụng khi xây dựng bảng tính SLI."
+        knowledge: "Một trường đã bị loại bỏ ở transformation phía trên sẽ biến mất khỏi data frame đầu vào của các bước transformation kế tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nhóm áp dụng transformation trên dữ liệu lớn sau khi query toàn bộ logs; browser xử lý hàng trăm nghìn dòng và dashboard treo dù Loki có thể lọc dữ liệu sớm hơn."
+        resolve: "Đẩy toàn bộ bước lọc chuỗi, parse JSON/logfmt và tổng hợp số liệu (`|= \"ERROR\" | json | ...`, `count_over_time`) về thực thi tại máy chủ Loki bằng LogQL thay vì kéo hàng trăm nghìn dòng log thô về trình duyệt để xử lý bằng Grafana transformations. Áp dụng để giữ dashboard phản hồi nhanh."
+        knowledge: "Transformations chạy sau bước truy vấn datasource (chủ yếu trong bộ nhớ JavaScript trình duyệt); tải lượng lớn log thô về client gây nghẽn băng thông và treo trình duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Panel sử dụng nhiều query và transformation nhưng không có mô tả nguồn dữ liệu; khi số liệu lệch, đội trực không biết giá trị nào đến từ Prometheus hay Loki."
+        resolve: "Đặt tên định danh rõ ràng cho từng query (`prom_rate`, `loki_errors`) và từng trường đầu ra sau transformation, đồng thời ghi chú đầy đủ nguồn gốc công thức trong `Panel Description` (icon `i`) và kiểm chứng nguồn dữ liệu qua `Query Inspector` khi cần. Áp dụng cho các panel phối hợp nhiều datasource."
+        knowledge: "Khi nhiều query từ các datasource khác nhau đi qua chuỗi join/calculation, tên trường trung gian dễ mất dấu nguồn gốc nếu không đặt bí danh và tài liệu mô tả trên panel."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Truy vấn Loki (LogQL), Explore, Derived Fields và Multi-Tenant Logs"
+    cases:
+      - index: 0
+        situation: "Explore Loki truy vấn {app=\"checkout\"} nhưng label app thực tế là service_name; truy vấn trả No data và nhóm tưởng log agent đã ngừng hoạt động."
+        resolve: "Kiểm tra danh sách label thực tế trên Log Browser của Loki Explore và cập nhật query sang `{service_name=\"checkout\"}`, đồng thời chuẩn hóa relabeling ở tầng thu thập log (Alloy/Promtail/Fluentd) để dùng tên nhãn thống nhất giữa các dịch vụ. Áp dụng khi query Loki trả về `No data` dù log vẫn đẩy vào bình thường."
+        knowledge: "Bộ chọn stream selector `{...}` trong LogQL yêu cầu khớp chính xác tên label và giá trị đã lập chỉ mục trong Loki; sai tên label làm truy vấn trả về tập rỗng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "LogQL dùng filter |= \"ERROR\" trước khi lọc namespace và thời gian; Loki phải quét quá nhiều log và Explore phản hồi chậm."
+        resolve: "Luôn đặt stream selector hẹp nhất trước (`{cluster=\"$cluster\", namespace=\"$namespace\", service_name=\"$service\"}`) kết hợp giới hạn khung thời gian ngắn trước khi áp dụng bộ lọc nội dung `|= \"ERROR\"` trong LogQL. Áp dụng cho mọi truy vấn dashboard và Explore trên Loki."
+        knowledge: "Loki chỉ đánh chỉ mục trên các stream labels chứ không lập chỉ mục toàn văn cho nội dung log; thiếu lọc hẹp ở stream selector buộc Loki giải nén và quét qua khối lượng chunk khổng lồ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm dùng regex rộng trên toàn bộ message trong Loki để tìm exception; truy vấn tốn tài nguyên và trả nhiều log không liên quan."
+        resolve: "Thay biểu thức regex quét rộng `|~ \".*Exception.*\"` bằng bộ lọc chuỗi con chính xác tốc độ cao (`|= \"Exception\"`), kết hợp parser có cấu trúc (`| json | level=\"error\"`) trước khi dùng regex hẹp neo chặt để loại bỏ các dòng log không liên quan và giảm tải CPU cho Loki."
+        knowledge: "Lọc chuỗi chính xác (`|=`) hiệu quả hơn nhiều so với đối sánh regex toàn dòng (`|~`), đặc biệt khi kết hợp phân tích JSON/logfmt để lọc chính xác theo trường thay vì quét văn bản tự do."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Dashboard dùng unwrap duration nhưng log parser không trích trường duration thành số; biểu đồ latency từ logs trả lỗi hoặc thiếu dữ liệu."
+        resolve: "Kiểm tra lại bước parser trong LogQL (`| json` hoặc `| logfmt`) bảo đảm trích xuất trường `duration` thành giá trị số hợp lệ không chứa đơn vị chữ (hoặc dùng `| unwrap duration(field)` nếu chuỗi mang định dạng thời lượng chuẩn như `12ms`, kèm lọc `| __error__=\"\"` xử lý dòng lỗi), và chuẩn hóa nguồn log xuất số thuần. Áp dụng cho metric từ log."
+        knowledge: "Hàm `unwrap` của LogQL chuyển giá trị trường đã parse thành số thực để tính toán metric; chuỗi không phải số hoặc có ký tự đơn vị thừa gây ra lỗi `__error__` làm đứt dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Log pipeline lưu timestamp theo ingest time thay vì event time; Explore ở khoảng thời gian xảy ra sự cố không hiển thị log đến muộn dù chúng đã được ingest."
+        resolve: "Cấu hình collector (Fluentd/Promtail/Alloy) trích xuất timestamp phát sinh sự kiện từ payload làm mốc thời gian đẩy vào Loki (kèm bật `unordered_writes: true` trên Loki nếu log đến muộn lệch thứ tự), và tạm thời mở rộng khung thời gian tìm kiếm về phía sau khi điều tra backlog đến trễ. Áp dụng để Explore hiển thị đúng thời điểm xảy ra sự cố."
+        knowledge: "Loki lưu trữ và lập chỉ mục thời gian log theo timestamp do client push gán; dùng ingest time làm các bản ghi bị nghẽn hàng đợi xuất hiện lệch khỏi khung thời gian thực tế của sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Panel Loki lọc theo trace_id nhưng log ứng dụng ghi trace_id dưới dạng traceId; liên kết log và trace không trả kết quả."
+        resolve: "Chuẩn hóa tên khóa tương quan log về `trace_id` thống nhất trên toàn bộ ứng dụng, và trong thời gian chuyển tiếp hãy cập nhật LogQL hoặc cấu hình `tracesToLogsV2` để tìm kiếm linh hoạt theo cả `trace_id` lẫn `traceId` (ví dụ `| json | trace_id=\"...\"` hoặc lọc chuỗi `|= \"...\"`). Áp dụng để không đứt kết nối log–trace."
+        knowledge: "Parser `| json` của LogQL phân biệt chữ hoa và chữ thường của tên khóa; lệch giữa `trace_id` và `traceId` khiến truy vấn lọc theo trường cụ thể không khớp được bản ghi log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Dashboard có panel logs theo service nhưng query không lọc cluster; log từ hai cluster cùng tên service trộn lẫn trong quá trình điều tra."
+        resolve: "Bổ sung bắt buộc nhãn `cluster` (và `env`) vào tất cả LogQL stream selector trên dashboard (`{cluster=\"$cluster\", namespace=\"$namespace\", service_name=\"$service\"}`) và đảm bảo agent thu thập ở mỗi cụm gắn cố định nhãn `cluster` trước khi gửi về Loki tập trung. Áp dụng cho hạ tầng log đa cụm."
+        knowledge: "Khi nhiều cụm Kubernetes đẩy log vào cùng một Loki, các dịch vụ trùng tên sẽ trộn lẫn vào nhau nếu stream selector thiếu chiều phân biệt `cluster`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nhóm cấu hình derived fields cho trace ID trong Loki nhưng regex không khớp format JSON mới; link sang Tempo không xuất hiện ở các log mới."
+        resolve: "Cập nhật biểu thức `Matcher regex` trong cấu hình **Derived fields** của Loki datasource trên Grafana để khớp chính xác định dạng JSON mới (ví dụ `\"(?:trace_id|traceId)\"\\s*:\\s*\"([a-f0-9]{32})\"`), và kiểm thử trực tiếp trên một dòng log mẫu trong Explore. Áp dụng khi thay đổi format ghi log của ứng dụng."
+        knowledge: "Derived fields áp dụng biểu thức chính quy phía UI lên nội dung log hiển thị để tạo nút liên kết sang Tempo; thay đổi cấu trúc khóa/dấu nháy trong JSON làm regex cũ mất khớp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Explore cho phép chuyển từ logs sang metrics nhưng datasource Loki không có label tương ứng với metric labels; truy vấn được tạo ra thiếu service và namespace."
+        resolve: "Thống nhất quy ước đặt tên các nhãn cốt lõi (`cluster`, `namespace`, `service_name`/`service`) giữa cấu hình thu thập log của Loki và relabeling của Prometheus (giữ cardinality thấp cho nhãn Loki), giúp Grafana Explore chuyển đổi ngữ cảnh mượt mà giữ nguyên bộ lọc dịch vụ. Áp dụng cho kiến trúc tương quan logs–metrics."
+        knowledge: "Tính năng chuyển ngữ cảnh từ Logs sang Metrics trong Explore tái sử dụng tên và giá trị label hiện có từ dòng log; lệch tên nhãn khiến truy vấn PromQL tạo tự động bị thiếu bộ lọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Panel log volume dùng count_over_time nhưng nhóm cộng kết quả theo label pod; số lượng pod thay đổi khiến đường tổng không so sánh được giữa các lần rollout."
+        resolve: "Viết biểu thức LogQL tổng hợp bỏ qua nhãn `pod` biến động: `sum by (service_name, level) (count_over_time({cluster=\"$cluster\", service_name=\"$service\"}[$__interval]))`, giúp đường tổng lưu lượng log liên tục và so sánh được qua mọi đợt rollout hay autoscale. Áp dụng cho biểu đồ log volume."
+        knowledge: "Không tổng hợp loại bỏ label `pod` làm `count_over_time` vẽ riêng một series cho mỗi pod ngắn hạn, phân mảnh đường biểu đồ mỗi khi tái tạo pod."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Dashboard dùng rate log bytes nhưng Loki query range quá dài và không giới hạn label; truy vấn tốn nhiều tài nguyên trong giờ cao điểm."
+        resolve: "Bắt buộc giới hạn hẹp `cluster`, `namespace`, `service` trong stream selector và giới hạn khung thời gian cho truy vấn `rate` log bytes; với nhu cầu theo dõi dài ngày trên toàn cụm hãy chuyển sang dùng **Loki Recording Rules** xuất sẵn metric sang Prometheus/Mimir. Áp dụng để bảo vệ tài nguyên Loki lúc cao điểm."
+        knowledge: "Các truy vấn metric LogQL quét và tính toán trên toàn bộ chunk log trong khoảng thời gian yêu cầu; mở rộng phạm vi thời gian hoặc thiếu selector hẹp tạo tải đọc I/O rất lớn cho Loki."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Nhóm cấu hình Loki datasource với tenant header cố định; người dùng chuyển dashboard sang tenant khác nhưng truy vấn vẫn đọc dữ liệu tenant mặc định."
+        resolve: "Tách mỗi tenant thành một Loki datasource riêng biệt với `X-Scope-OrgID` và phân quyền truy cập RBAC riêng (kết hợp biến `Datasource` trên dashboard cho người được phép xem nhiều tenant), thay vì cố đổi header qua biến trên một datasource gắn cứng tenant mặc định. Áp dụng cho cô lập dữ liệu log đa tenant."
+        knowledge: "Header `X-Scope-OrgID` được cấu hình tĩnh ở mức datasource của Grafana để xác định phạm vi truy vấn bảo mật; biến dashboard không ghi đè được giá trị header đã cố định trong datasource."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Grafana Explore chạy query Loki bằng service account có quyền đọc toàn bộ tenant; người dùng chỉ được xem dashboard một tenant nhưng có thể truy cập log tenant khác qua Explore."
+        resolve: "Giới hạn quyền truy cập **Explore** (tắt quyền Explore cho role Viewer thông qua Grafana RBAC / cấu hình `viewers_can_edit` và chỉ cấp quyền query trên từng datasource Loki theo từng team), đồng thời tách riêng datasource Loki theo từng `X-Scope-OrgID` tenant thay vì dùng chung một credential đọc toàn bộ tenant. Áp dụng để chặn truy cập chéo tenant qua Explore."
+        knowledge: "Quyền xem trên folder dashboard không giới hạn thao tác trong Explore; bất kỳ ai có quyền `Query` trên một datasource đọc đa tenant đều có thể tự viết LogQL đọc dữ liệu của tenant khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Truy vấn Tempo (TraceQL), Service Graph, Data Links và Annotations"
+    cases:
+      - index: 0
+        situation: "Tempo datasource nhận trace ID từ panel nhưng query service không được cấu hình đúng endpoint; link mở trace báo lỗi dù trace đã được lưu."
+        resolve: "Cập nhật URL của Tempo datasource trong Grafana trỏ đúng vào dịch vụ `tempo-query-frontend` (cổng HTTP Query API, mặc định `3200`) thay vì cổng OTLP ingest (`4317`/`4318`), rồi xác minh bằng `Save & test` và tra cứu trace ID mẫu trong Explore. Áp dụng khi liên kết mở trace báo lỗi kết nối."
+        knowledge: "Tempo tách biệt cổng nhận dữ liệu OTLP (`4317`/`4318`) với cổng HTTP API phục vụ truy vấn (`3200`); cấu hình nhầm endpoint sẽ khiến mọi thao tác tìm hoặc mở trace từ Grafana thất bại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Panel Tempo service graph không hiển thị dependency vì traces thiếu peer.service hoặc service.name; dashboard cho rằng các service hoạt động độc lập."
+        resolve: "Đảm bảo các ứng dụng phát đủ `service.name` trên `Resource`, gán đúng `SpanKind` (`CLIENT`/`SERVER`/`PRODUCER`/`CONSUMER`) cùng thuộc tính đích (`peer.service` hoặc `server.address`), và kiểm tra cấu hình `metrics_generator` (`service-graphs` processor) trên Tempo đã bật để sinh dữ liệu cạnh phụ thuộc. Áp dụng cho Service Graph Tempo."
+        knowledge: "Service Graph được dựng từ cặp span `CLIENT`–`SERVER` (hoặc dựa vào `peer.service` và `service.name`); thiếu một trong các siêu dữ liệu này làm các dịch vụ hiển thị tách rời nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Dashboard tìm trace theo service.name nhưng một số ứng dụng phát service.name là tên pod động; truy vấn theo tên service logic bỏ sót phần lớn trace."
+        resolve: "Sửa cấu hình `OTEL_SERVICE_NAME` của ứng dụng về tên logic cố định của dịch vụ (đặt tên pod vào `k8s.pod.name`), và trong giai đoạn còn dữ liệu cũ trên Tempo hãy dùng biểu thức regex TraceQL (`resource.service.name =~ \"payment-service.*\"`) để truy vấn tạm thời. Áp dụng để gom chuẩn lịch sử trace theo dịch vụ."
+        knowledge: "Dùng tên pod ngẫu nhiên làm `service.name` chia nhỏ một dịch vụ thành hàng loạt tên khác nhau, khiến tìm kiếm chính xác theo tên logic bỏ sót phần lớn trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "TraceQL query lọc span theo http.status_code nhưng dữ liệu đang dùng thuộc tính http.response.status_code; Explore trả No results dù trace tồn tại."
+        resolve: "Cập nhật truy vấn TraceQL sang tên thuộc tính theo Semantic Conventions mới (`span.http.response.status_code`), hoặc tạm thời viết điều kiện kết hợp (`span.http.response.status_code >= 500 || span.http.status_code >= 500`) trong giai đoạn nâng cấp agent và chuẩn hóa tên attribute tại OTel Collector. Áp dụng khi chuyển đổi phiên bản OTel SemConv."
+        knowledge: "OpenTelemetry chuẩn hóa đổi tên thuộc tính trạng thái HTTP từ `http.status_code` sang `http.response.status_code`; truy vấn cứng theo tên cũ sẽ không khớp span sinh từ SDK/agent mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm dùng TraceQL filter duration > 1s nhưng unit và cú pháp truy vấn không khớp phiên bản Tempo; truy vấn lỗi khi người trực mở dashboard."
+        resolve: "Kiểm tra phiên bản Tempo đang chạy và điều chỉnh cú pháp TraceQL cho tương thích (như dùng `duration > 1s` cho từng span hay `trace:duration > 1s` cho toàn trace ở Tempo 2.x), luôn xác thực câu lệnh trong Explore trước khi đưa vào panel dashboard. Áp dụng khi nâng cấp Tempo hoặc tái sử dụng dashboard cũ."
+        knowledge: "Cú pháp TraceQL bổ sung và thay đổi nhiều quy tắc phạm vi (`span.`, `resource.`, `trace:`) và bộ lọc thời lượng giữa các phiên bản Tempo 1.x và 2.x."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Panel latency từ Tempo chỉ dựa trên trace đã được sampling; nhóm diễn giải p99 như độ trễ toàn bộ request dù tập traces lưu không đại diện traffic."
+        resolve: "Thay nguồn dữ liệu cho biểu đồ p99 tổng quan từ Tempo traces sang **Prometheus Histogram** hoặc **Tempo Span Metrics** (tính trên 100% span trước khi sampling), đồng thời ghi rõ trên tiêu đề/mô tả các panel Tempo rằng số liệu chỉ phản ánh tập trace đã lấy mẫu. Áp dụng để báo cáo SLO chính xác."
+        knowledge: "Dữ liệu lưu trong Tempo đã đi qua sampling (thường ưu tiên giữ lỗi/chậm hoặc chỉ lấy một tỷ lệ nhỏ); dùng tập mẫu này tính phân vị p99 làm sai lệch phân phối thực tế của toàn bộ lưu lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Grafana link từ metrics exemplar sang Tempo dùng datasource UID cũ; sau khi provision datasource mới, exemplar không còn mở đúng trace."
+        resolve: "Cập nhật `exemplarTraceIdDestinations[].datasourceUid` trong YAML provisioning của Prometheus datasource sang đúng `uid` của Tempo datasource mới (và giữ cố định `uid` cho mọi datasource khi provisioning), sau đó reload cấu hình datasource. Áp dụng để khôi phục nút nhảy từ exemplar sang trace."
+        knowledge: "Liên kết từ điểm exemplar trên đồ thị Prometheus gắn tĩnh với `datasourceUid` của Tempo bên trong metadata `jsonData`; thay đổi UID của Tempo làm liên kết hỏng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Trace-to-logs link sử dụng trace_id nhưng log backend chỉ lưu traceID viết hoa; liên kết từ Tempo sang Loki trả về kết quả trống."
+        resolve: "Cấu hình mục `tracesToLogsV2` trên Tempo datasource dùng truy vấn tùy biến ánh xạ `$${__trace.traceId}` sang đúng tên trường `traceID` (hoặc regex không phân biệt hoa thường nếu giá trị hex viết hoa) trong Loki, và chuẩn hóa pipeline log về `trace_id` chữ thường về dài hạn. Áp dụng để khôi phục liên kết Trace-to-logs."
+        knowledge: "Cấu hình `Trace-to-logs` mặc định dựng bộ lọc theo khóa và chữ thường chuẩn; sai khác tên khóa (`trace_id` vs `traceID`) hoặc chữ hoa/thường làm kết quả tìm log trả về trống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Logs-to-traces link tạo query theo span_id thay vì trace_id; người trực chỉ thấy log của một span thay vì toàn bộ trace xuyên dịch vụ."
+        resolve: "Chỉnh sửa cấu hình **Derived fields** trên Loki datasource (hoặc Data Link) để trích xuất đúng giá trị **`trace_id`** (32 ký tự hex) làm biến liên kết truy vấn sang Tempo thay cho `span_id`. Áp dụng khi nhảy từ log sang toàn bộ hành trình trace."
+        knowledge: "Tempo lập chỉ mục và truy vấn chi tiết toàn bộ hành trình dựa theo `trace_id` (128-bit); truyền nhầm `span_id` không mở được cây trace xuyên dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Dashboard có data link mở hệ thống ticket bên ngoài nhưng biến URL encode sai ký tự; khi service name có dấu gạch ngang, link dẫn tới trang không tồn tại."
+        resolve: "Áp dụng bộ định dạng URL-encode của Grafana biến ngay trong biểu thức Data Link (ví dụ `${__data.fields.service:percentencode}` hoặc `:queryparam`) và kiểm thử link với các giá trị có dấu gạch ngang, khoảng trắng hoặc ký tự đặc biệt. Áp dụng cho mọi Data Link trỏ ra hệ thống ticket/ngoài."
+        knowledge: "Nội suy biến thô vào chuỗi URL không tự mã hóa ký tự đặc biệt; thiếu `:percentencode` làm hỏng cấu trúc URL đích và dẫn tới lỗi 404."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Nhóm cấu hình dashboard link với biến ${__from} và ${__to} nhưng định dạng thời gian không đúng API đích; người dùng mở link không giữ được khoảng thời gian đang xem."
+        resolve: "Chỉ định hậu tố định dạng thời gian cho biến `${__from}` và `${__to}` khớp đúng yêu cầu API đích (như `${__from:date:iso}` cho ISO-8601 hoặc `${__from:date:seconds}` cho epoch giây thay vì mặc định epoch mili-giây). Áp dụng khi đồng bộ khung thời gian qua Dashboard Link."
+        knowledge: "Mặc định `${__from}` và `${__to}` trả về epoch milliseconds; thiếu bộ định dạng `:date:...` khiến ứng dụng ngoài hiểu sai mốc thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Panel dùng data link tới Explore nhưng không truyền namespace và cluster; khi trace được mở, kết quả bao gồm nhiều môi trường không liên quan."
+        resolve: "Truyền đầy đủ các biến ngữ cảnh đang chọn (`$cluster`, `$namespace`, `$env`) hoặc trường dữ liệu dòng tương ứng vào chuỗi query của **Data link** mở màn hình Explore (ví dụ `{cluster=\"${cluster}\", namespace=\"${namespace}\", service_name=\"${__value.text}\"}`). Áp dụng để giữ nguyên phạm vi môi trường khi drill-down."
+        knowledge: "Màn hình Explore mở qua Data Link không tự kế thừa các biến template của dashboard nguồn trừ khi được nhúng trực tiếp vào tham số query của đường dẫn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Dashboard có annotation triển khai từ datasource Prometheus nhưng query chỉ lấy version hiện tại; người trực không nhìn thấy các lần deploy trước thời điểm latency tăng."
+        resolve: "Đổi truy vấn annotation Prometheus sang phát hiện thay đổi (`changes(app_build_info{service=\"$service\"}[$__interval]) > 0`) hoặc đẩy trực tiếp sự kiện deploy từ CI/CD qua Grafana Annotations API / Loki deployment log để đánh dấu từng thời điểm triển khai trong quá khứ. Áp dụng để đối chiếu mốc deploy với latency."
+        knowledge: "Truy vấn metric info hiện hành chỉ trả về nhãn version mới nhất ở thời điểm cuối, không đánh dấu được thời điểm xảy ra các lần deploy trước đó trên trục thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Nhóm nhập annotation deploy từ GitHub webhook nhưng timestamp dùng milliseconds trong khi datasource mong epoch seconds; dấu mốc phát hành nằm sai thời điểm."
+        resolve: "Chuẩn hóa đơn vị timestamp ở bước tiếp nhận hoặc trước khi ghi annotation: Grafana Annotations HTTP API (`/api/annotations`) yêu cầu epoch **milliseconds** (giữ nguyên nếu từ webhook ms, còn nếu datasource/bảng đọc mong epoch **seconds** thì chia `1000`). Kiểm chứng mốc thời gian hiển thị ngay trên biểu đồ staging."
+        knowledge: "Lệch hệ số 1000 giữa epoch seconds và epoch milliseconds đẩy các dấu mốc annotation deploy ra khỏi khung thời gian hiện tại (về năm 1970 hoặc tương lai xa)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Dashboard không hiển thị annotation sự cố từ Alertmanager; nhóm trực phải đối chiếu thủ công giữa lịch sử alert và biểu đồ metric."
+        resolve: "Bật cấu hình **Annotations** cho dashboard lấy dữ liệu sự cố từ Alertmanager / Grafana Alerting (hoặc truy vấn `ALERTS{alertstate=\"firing\", service=\"$service\"}` từ Prometheus) để vẽ trực tiếp vùng/mốc cảnh báo lên biểu đồ metric. Áp dụng để tăng tốc đối chiếu lúc trực ca."
+        knowledge: "Hiển thị annotation trạng thái alert chồng trực tiếp lên biểu đồ time series giúp nhận biết tức thì mối liên hệ thời gian giữa thời điểm nổ cảnh báo và biến động chỉ số."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Quản lý Time Range, Timezone, Refresh, Caching và hiệu năng truy vấn"
+    cases:
+      - index: 0
+        situation: "Dashboard có time range mặc định Last 5 minutes; khi chia sẻ link sau sự cố, đồng nghiệp mở muộn và không thấy khoảng thời gian đã xảy ra lỗi."
+        resolve: "Khi chia sẻ link sự cố cho đồng đội hoặc lưu vào post-mortem, sử dụng tùy chọn **Share -> Lock time range** để tạo URL chứa mốc thời gian tuyệt đối (`from=<ms>&to=<ms>`) thay vì `now-5m`, và đặt khung thời gian mặc định của dashboard ở mức hợp lý như `Last 1 hour`. Áp dụng cho quy trình phối hợp xử lý sự cố."
+        knowledge: "Đường dẫn mặc định chứa khung thời gian tương đối (`now-5m` to `now`) sẽ trượt theo đồng hồ hiện tại lúc người khác mở lại sau đó, làm trôi khỏi thời điểm xảy ra lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Người dùng đổi timezone Grafana từ browser local sang UTC; dashboard của đội trực và báo cáo quản lý hiển thị thời điểm khác nhau dù cùng dữ liệu."
+        resolve: "Thống nhất chuẩn múi giờ hiển thị tại `Dashboard settings -> Time options` (khuyến nghị đặt cố định **UTC** cho dashboard vận hành đa vùng hoặc cùng một múi giờ chuẩn trên toàn công ty) và hiển thị rõ ký hiệu múi giờ cạnh tiêu đề biểu đồ. Áp dụng để mọi nhóm đọc chung một mốc thời gian."
+        knowledge: "Grafana cho phép người dùng chọn timezone trình duyệt hoặc UTC ở mức cá nhân/dashboard; khác biệt cấu hình khiến hai màn hình cùng dữ liệu hiển thị giờ khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Panel sử dụng now-24h nhưng truy vấn datasource logs đã lưu timestamp theo local time; sự kiện gần nửa đêm bị lọc sai ngày."
+        resolve: "Sửa tầng thu thập log (Fluentd/Promtail/Alloy) để lưu mọi timestamp vào kho logs theo chuẩn **UTC** (hoặc kèm offset múi giờ ISO-8601 chính xác) thay vì local time không có múi giờ, đảm bảo khớp hoàn toàn với bộ lọc `now-24h` theo UTC của Grafana. Áp dụng cho xử lý sự cố quanh mốc 00:00."
+        knowledge: "Grafana quy đổi cửa sổ `from`/`to` sang UTC epoch khi gửi truy vấn; nếu backend log hiểu nhầm chuỗi thời gian địa phương là UTC, sự kiện quanh nửa đêm sẽ bị lọc lệch sang ngày khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Dashboard auto-refresh mỗi 5 giây với 30 panel và mỗi panel chạy nhiều query; Prometheus và Loki bị truy vấn liên tục ngay cả khi không có người xem."
+        resolve: "Tăng chu kỳ auto-refresh mặc định lên `30s`–`1m` (hoặc đặt `off` cho dashboard phân tích lịch sử nặng), cấu hình `min_refresh_interval` trên `grafana.ini`, tối ưu query bằng Recording Rules và đóng các tab dashboard không có người giám sát trực tiếp. Áp dụng để giảm tải nền liên tục lên Prometheus và Loki."
+        knowledge: "Auto-refresh chạy từ trình duyệt khách hàng; một tab treo quên tắt với chu kỳ 5 giây trên 30 panel tạo hàng trăm truy vấn mỗi phút liên tục lên các backend telemetry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm đặt refresh interval 1 giây cho dashboard tổng quan; browser tạo quá nhiều request và backend query bị bão hòa trong giờ trực."
+        resolve: "Thiết lập `min_refresh_interval` ở cấp server trong `grafana.ini` (ví dụ `30s` hoặc tối thiểu bằng `scrape_interval`) và loại bỏ tùy chọn `1s` khỏi danh sách `Auto refresh` trong Dashboard Settings. Áp dụng cho mọi dashboard tổng quan phục vụ trực ca."
+        knowledge: "Làm mới mỗi 1 giây khi chu kỳ scrape metric là 15–30s không mang lại dữ liệu mới thực sự mà chỉ nhân bội tải tính toán lặp lại lên Prometheus/Loki trong giờ cao điểm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Dashboard tải chậm vì panel table truy vấn toàn bộ logs 30 ngày; người tạo chưa đặt giới hạn số dòng hoặc bộ lọc theo service."
+        resolve: "Bổ sung bộ lọc stream bắt buộc (`cluster`, `service_name`) trong LogQL, đặt giới hạn số dòng hiển thị tối đa (`Line limit`, ví dụ 500–1000 dòng) cho panel Logs/Table và rút khung mặc định về 1–6 giờ (chuyển nhu cầu thống kê 30 ngày sang metric/Recording Rules). Áp dụng để dashboard mở nhanh và không treo trình duyệt."
+        knowledge: "Truy vấn toàn bộ bảng log 30 ngày kéo lượng lớn payload về máy chủ Grafana và trình duyệt, gây quá tải bộ nhớ và chậm/timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Grafana dashboard có nhiều panel dùng cùng một query nhưng mỗi panel truy vấn độc lập; backend Prometheus nhận tải lặp lại và p95 query tăng."
+        resolve: "Dùng tính năng **Shared query (`-- Dashboard --` datasource)** để một panel gốc chạy query nặng một lần rồi các panel khác dùng lại kết quả đó (kết hợp transformation lọc riêng từng phần), hoặc tạo **Recording Rules** trên Prometheus tính trước biểu thức dùng chung. Áp dụng để cắt giảm truy vấn trùng lặp."
+        knowledge: "Nhiều panel độc lập chạy cùng một câu lệnh PromQL tạo ra hàng loạt yêu cầu tính toán giống hệt nhau gửi đồng thời tới Prometheus."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nhóm bật caching ở datasource proxy nhưng cache key không xét biến environment; dashboard trả dữ liệu staging đã cache cho người xem production."
+        resolve: "Đảm bảo lớp query caching (trong Grafana Enterprise hoặc caching proxy bên ngoài) tính cache key dựa trên toàn bộ nội dung payload query đã nội suy biến (gồm `env=\"production\"` vs `env=\"staging\"`) và `datasourceUid`/tenant header; tắt caching ngay nếu proxy chỉ key theo URL path. Áp dụng để ngăn rò rỉ dữ liệu cache giữa các môi trường."
+        knowledge: "Cấu hình cache proxy chỉ phân biệt đường dẫn `/api/ds/query` mà bỏ qua phần thân JSON POST chứa biến môi trường sẽ trả nhầm kết quả đã cache của staging cho người xem production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Grafana query timeout được đặt quá thấp cho panel lịch sử 30 ngày; dashboard báo lỗi dù truy vấn hoàn thành nếu chạy trực tiếp trên backend."
+        resolve: "Tối ưu các truy vấn lịch sử 30 ngày bằng **Prometheus Recording Rules** và `Min step` hợp lý để thời gian phản hồi chỉ còn vài giây, đồng thời cân chỉnh `Timeout` trên datasource Grafana (`dataproxy.timeout` trong `grafana.ini`) phù hợp với ngưỡng cho phép của hạ tầng. Áp dụng cho dashboard báo cáo dài hạn."
+        knowledge: "Grafana data proxy ngắt yêu cầu sau thời hạn timeout cấu hình trước khi backend hoàn thành truy vấn nặng, khiến UI báo lỗi dù Prometheus vẫn tiếp tục xử lý ngầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Panel Prometheus trả Too many datapoints sau khi người dùng chọn 90 ngày; max data points và query step chưa được điều chỉnh theo độ phân giải màn hình."
+        resolve: "Gỡ bỏ `Min step` cố định quá nhỏ, thiết lập `Max data points` hợp lý khớp chiều rộng pixel panel (ví dụ `500–1200` điểm hoặc để tự động theo panel) và dùng Recording Rules cho truy vấn khung 90 ngày. Áp dụng để tránh lỗi `exceeded maximum resolution` của Prometheus."
+        knowledge: "Prometheus giới hạn tối đa 11.000 điểm dữ liệu trên mỗi series cho một query; chọn khoảng 90 ngày với bước nhảy quá mịn sẽ vượt ngưỡng này và trả lỗi `Too many datapoints`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Dashboard Variables, Chained Filters, Repeat Panels và đa nguồn"
+    cases:
+      - index: 0
+        situation: "Dashboard dùng biến cluster nhưng query variable trả về hàng nghìn pod; dropdown mất nhiều thời gian tải và người dùng khó chọn giá trị cần thiết."
+        resolve: "Thu hẹp query của biến bằng cách lọc phụ thuộc vào biến cấp trên (`namespace=\"$namespace\"`, `service=\"$service\"`) và ưu tiên các biến có cardinality hợp lý (`cluster`, `namespace`, `service`) thay vì nạp danh sách hàng nghìn pod trên toàn cụm khi mở dashboard. Áp dụng để tăng tốc tải dropdown biến."
+        knowledge: "Biến kiểu `Query` thực thi truy vấn khám phá toàn bộ nhãn mỗi khi tải trang; hàng nghìn giá trị nhãn làm chậm cả backend lẫn giao diện dropdown."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Biến service được lấy từ label_values toàn bộ metric mà không lọc environment; tên service trùng giữa staging và production làm panel hiển thị lẫn dữ liệu."
+        resolve: "Ràng buộc biểu thức của biến `$service` bằng bộ lọc biến môi trường cha (`label_values(http_requests_total{env=\"$env\"}, service)`), đặt biến `$env` đứng trước `$service` và cấu hình chế độ refresh phù hợp (`On dashboard load` / `On time range change`). Áp dụng để cô lập danh sách service theo môi trường."
+        knowledge: "Không đưa `{env=\"$env\"}` vào query lấy giá trị biến sẽ gộp tên dịch vụ của cả staging và production vào chung một danh sách chọn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Variable query phụ thuộc biến datasource nhưng thứ tự refresh chưa đúng; khi người dùng đổi datasource, biến service vẫn giữ giá trị từ cluster cũ."
+        resolve: "Sắp xếp biến `$datasource` nằm trên biến `$service` trong danh sách Variables, cấu hình `$service` truy vấn qua `$datasource` với chế độ `Refresh: On dashboard load` hoặc `On time range change`, và bật tùy chọn tự chọn giá trị hợp lệ/`All` khi đổi datasource để xóa giá trị cũ của cluster trước. Áp dụng cho dashboard đa cụm."
+        knowledge: "Grafana làm mới chuỗi biến tuần tự theo thứ tự khai báo từ trên xuống dưới; sai thứ tự hoặc giữ nguyên giá trị cũ trên state/URL khiến `$service` không tồn tại ở cụm mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Dashboard có biến multi-value nhưng query PromQL dùng phép so sánh bằng thay vì regex matcher; chọn nhiều service làm panel không có dữ liệu."
+        resolve: "Đổi toán tử khớp bằng `=` sang khớp regex `=~` trong PromQL và LogQL (`service=~\"$service\"` hoặc `service=~\"${service:pipe}\"`) đối với tất cả các biến có bật tùy chọn `Multi-value`. Áp dụng để truy vấn hoạt động đúng khi chọn nhiều giá trị cùng lúc."
+        knowledge: "Biến multi-value được Grafana nội suy thành danh sách phân tách bằng dấu `|` (như `svc-a|svc-b`); toán tử `=` so sánh chính xác chuỗi nguyên văn nên không khớp được bản ghi nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Biến All được cấu hình thành chuỗi * trong khi datasource cần regex phù hợp; khi chọn All, truy vấn trả No data hoặc quét toàn bộ dữ liệu."
+        resolve: "Để trống trường `Custom all value` của biến để Grafana tự sinh chuỗi regex nối các giá trị hợp lệ khi dùng với `=~`, hoặc đặt `Custom all value` là `.*` (cân nhắc tải quét toàn bộ nếu danh sách quá lớn) thay cho chuỗi `*` sai cú pháp regex. Áp dụng cho tùy chọn `Include All option`."
+        knowledge: "Ký tự `*` đơn lẻ không phải là biểu thức chính quy hợp lệ trong RE2 (PromQL/LogQL), dẫn tới truy vấn lỗi hoặc trả `No data` khi chọn `All`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm dùng chained variables cluster, namespace và pod; khi đổi cluster, namespace giữ giá trị cũ không tồn tại và toàn bộ dashboard trống."
+        resolve: "Đảm bảo query của mỗi biến con tham chiếu trực tiếp biến cha (`{cluster=\"$cluster\", namespace=\"$namespace\"}`), bật `Include All option` làm trạng thái an toàn và tránh ghim cố định giá trị con trên URL chia sẻ khi chuyển đổi giữa các cụm khác nhau. Áp dụng cho chuỗi chained variables."
+        knowledge: "Nếu giá trị đang chọn ở biến con không tồn tại trong cụm mới mà biến không tự chuyển về giá trị hợp lệ/`All`, toàn bộ query dùng biến con đó sẽ trả kết quả trống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Panel repeat theo biến region nhưng tên panel giống nhau; người trực không phân biệt được panel nào thuộc vùng gặp sự cố."
+        resolve: "Đưa trực tiếp biến lặp vào tiêu đề của panel mẫu (`Panel Title`), ví dụ `Request Latency - ${region}`, trước khi bật `Repeat options -> Repeat by variable: region`. Áp dụng cho mọi repeat panel/row."
+        knowledge: "Grafana tự động nội suy tên biến lặp vào tiêu đề của từng bản sao panel giúp người trực nhận diện ngay vùng hoặc thực thể tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Dashboard có biến interval do người dùng chọn nhưng query vẫn dùng cửa sổ rate cố định; đổi khoảng tổng hợp không ảnh hưởng dữ liệu như kỳ vọng."
+        resolve: "Thay cửa sổ thời gian cố định `[5m]` trong câu lệnh PromQL/LogQL bằng tên biến interval đã định nghĩa (`[$interval]` hoặc `[$__rate_interval]` nếu muốn tự động kết hợp), kiểm tra mọi panel đều sử dụng đúng tên biến này. Áp dụng khi cho phép người dùng điều chỉnh độ mịn tổng hợp."
+        knowledge: "Khai báo biến `Interval` trên thanh công cụ chỉ có tác dụng khi biểu thức truy vấn bên trong từng panel tham chiếu tường minh đến biến đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nhóm dùng biến adhoc filter cho Loki nhưng datasource không hỗ trợ trường mong muốn; người dùng thêm filter mà query không thay đổi."
+        resolve: "Kiểm tra khả năng hỗ trợ `Ad hoc filters` theo phiên bản Grafana/Loki datasource và chỉ dùng nó cho các stream labels đã lập chỉ mục trong Loki; đối với các trường nằm bên trong payload JSON log, hãy thay bằng biến `Text box` hoặc `Query` chèn vào sau bước parser `| json | ...`. Áp dụng khi lọc động trên dashboard Loki."
+        knowledge: "`Ad hoc filters` tự động chèn bộ lọc vào stream selector `{...}` bên ngoài của LogQL, không tự động biến thành bộ lọc trường JSON sau `| json`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Dashboard có biến datasource để chọn Prometheus hoặc Mimir; query expression khác nhau giữa hai backend nhưng cùng panel không có nhánh tương thích."
+        resolve: "Thống nhất schema tên metric và nhãn giữa Prometheus và Mimir (cả hai cùng dùng PromQL chuẩn), và chỉ dùng biến `Datasource` để chuyển đổi giữa các nguồn tương thích cùng ngôn ngữ truy vấn; tách panel riêng nếu các nguồn dùng cú pháp truy vấn khác nhau hoàn toàn. Áp dụng cho dashboard hỗ trợ đa backend."
+        knowledge: "Biến `$datasource` gửi nguyên một mẫu câu lệnh truy vấn từ panel tới datasource đang chọn mà không tự dịch cú pháp giữa các loại backend khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Datasource Prometheus dùng tên metric cũ ở một cluster và tên mới ở cluster khác; biến cluster thay đổi nhưng panel không chọn đúng query theo schema."
+        resolve: "Sử dụng **Recording Rules** hoặc metric relabeling ở tầng thu thập Prometheus để thống nhất một tên metric chung xuyên suốt các cụm cũ và mới; trong giai đoạn chuyển tiếp ngắn có thể tạm dùng toán tử `or` nối hai biểu thức (`new_metric or old_metric`) trên panel. Áp dụng khi di trú tên metric không đồng thời."
+        knowledge: "PromQL và panel Grafana không hỗ trợ rẽ nhánh câu lệnh theo tên cluster để chọn công thức khác nhau trong một query đơn; chuẩn hóa ở tầng metric là hướng giải quyết bền vững."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Provisioning (Datasources/Dashboards), Plugin Lifecycle và Grafana HA"
+    cases:
+      - index: 0
+        situation: "Grafana provisioning nạp datasource trước khi secret được mount; lần khởi động đầu datasource lỗi, còn pod không tự reload cấu hình sau khi secret xuất hiện."
+        resolve: "Mount Kubernetes Secret trực tiếp vào pod Grafana (đảm bảo tệp secret có mặt trước khi container chính khởi động, hoặc dùng `initContainer` chờ tệp sẵn sàng), gắn checksum Secret vào Pod template để rolling restart khi đổi secret, hoặc cấu hình sidecar gọi Admin API `/api/admin/provisioning/datasources/reload` sau khi secret xuất hiện. Áp dụng cho provisioning có secret mount động."
+        knowledge: "Grafana chỉ đọc YAML datasource provisioning một lần lúc khởi động (hoặc khi nhận API reload); nếu secret chưa được mount tại thời điểm khởi chạy thì cấu hình nạp giá trị rỗng hoặc lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Dashboard JSON được provision từ file nhưng người dùng sửa trực tiếp trên UI; lần restart Grafana ghi đè thay đổi và nhóm không biết bản nào là nguồn chính."
+        resolve: "Áp dụng quy trình **Dashboard-as-Code**: đặt `allowUiUpdates: false` trong cấu hình dashboard provider để ngăn chỉnh sửa trôi dạt trực tiếp trên UI production, mọi thay đổi phải xuất JSON từ môi trường dev/staging và review qua Git pull request. Áp dụng cho mọi dashboard vận hành chuẩn."
+        knowledge: "Cho phép sửa trên UI trong khi dùng file provisioning tạo ra hai nguồn chân lý xung đột nhau: thay đổi lưu trong database sẽ bị tệp JSON trên đĩa ghi đè ở lần restart tiếp theo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Provisioning dashboard dùng folder UID khác với quyền RBAC được gán; dashboard xuất hiện trong folder mới và người dùng mất quyền xem."
+        resolve: "Khai báo tường minh `folderUid` cố định trong YAML dashboard provider khớp đúng với `uid` của folder đã được cấu hình phân quyền RBAC (hoặc quản lý đồng bộ cả folder, quyền folder và dashboard qua Terraform/API). Áp dụng khi provision dashboard vào các thư mục phân quyền theo đội."
+        knowledge: "Grafana gắn quyền truy cập theo `folderUid`; nếu provisioning dùng `folderUid` mới hoặc để trống gây sinh UID khác, dashboard rơi vào folder mới không kế thừa quyền RBAC cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội triển khai dashboard qua ConfigMap nhưng giới hạn kích thước ConfigMap bị vượt khi nhúng nhiều dashboard JSON; một số dashboard không được tạo."
+        resolve: "Tách mỗi dashboard (hoặc vài dashboard nhỏ) thành các Kubernetes ConfigMap riêng biệt gắn chung label tìm kiếm của sidecar thay vì dồn toàn bộ vào một ConfigMap, hoặc nạp dashboard qua `git-sync` / object storage initContainer. Áp dụng khi số lượng và kích thước dashboard JSON tăng lớn."
+        knowledge: "Kubernetes và etcd áp đặt giới hạn kích thước tối đa 1 MiB cho mỗi ConfigMap; nhúng nhiều dashboard JSON lớn vào cùng một ConfigMap sẽ vượt trần và thất bại khi apply."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Grafana sidecar dashboard watcher chỉ theo dõi một label; ConfigMap mới không có label đó nên dashboard không được provision dù file đã mount."
+        resolve: "Bổ sung đúng label tìm kiếm mà `k8s-sidecar` đang cấu hình (ví dụ `grafana_dashboard: \"1\"`) và đặt ConfigMap vào đúng namespace nằm trong `SEARCH_NAMESPACE` của sidecar, rồi kiểm tra log container sidecar để xác nhận đã đồng bộ tệp. Áp dụng khi ConfigMap mới không xuất hiện trên Grafana."
+        knowledge: "Sidecar watcher chỉ lấy các ConfigMap khớp bộ lọc label và namespace cấu hình sẵn; thiếu nhãn khiến ConfigMap bị bỏ qua dù đã tồn tại trên cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm dùng dashboard provisioning với allowUiUpdates tắt; người trực chỉnh panel để xử lý sự cố nhưng không thể lưu thay đổi tạm thời theo quyền hiện có."
+        resolve: "Giữ `allowUiUpdates: false` cho các folder chuẩn GitOps, đồng thời cung cấp một folder riêng không gắn file provisioning (ví dụ `Incident Scratchpad`) để người trực có thể dùng `Save As` lưu bản chỉnh sửa xử lý sự cố tạm thời trước khi đưa phần thay đổi hoàn chỉnh vào Git PR. Áp dụng để cân bằng GitOps và linh hoạt trực ca."
+        knowledge: "Cài đặt `allowUiUpdates: false` chặn thao tác lưu đè trực tiếp trên bản provisioned nhằm bảo vệ trạng thái khai báo, nhưng người dùng có quyền Editor vẫn có thể sao lưu sang folder riêng hoặc dùng Explore."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Dashboard provisioned có version cũ hơn dashboard trong database; sau restart, provisioning ghi đè phiên bản mới và làm mất panel đã sửa."
+        resolve: "Quản lý thống nhất vòng đời dashboard qua Git (không chỉnh sửa trực tiếp trên DB/UI khi đã provision từ file; mọi sửa đổi khẩn cấp cần được export JSON cập nhật ngay vào file nguồn trước khi pod restart). Áp dụng để loại bỏ configuration drift giữa đĩa và database."
+        knowledge: "File provisioning được Grafana xem là nguồn gốc chính khi nạp lại ở chu kỳ đồng bộ hoặc lúc khởi động; phiên bản mới hơn trong DB nếu chưa đưa về file nguồn sẽ bị ghi đè."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Datasource provisioning đặt editable=false; nhóm trực không thể thay đổi cấu hình tạm thời để kiểm tra endpoint mới dù có quyền quản trị folder."
+        resolve: "Giữ `editable: false` cho datasource production để bảo vệ tính ổn định, đồng thời dùng môi trường staging (hoặc tạo một datasource thử nghiệm riêng biệt có quyền tối thiểu) để đội trực kiểm thử endpoint mới trước khi cập nhật vào YAML provisioning. Áp dụng cho quản trị thay đổi datasource an toàn."
+        knowledge: "`editable: false` khóa toàn bộ thông số kết nối datasource trên UI nhằm bảo đảm cấu hình thực tế luôn khớp với YAML provisioning."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Grafana chạy nhiều replica nhưng dashboard JSON được provision không đồng bộ giữa các pod; người dùng tải trang qua load balancer thấy dashboard khác nhau."
+        resolve: "Chuyển database backend của Grafana sang một hệ quản trị cơ sở dữ liệu dùng chung (PostgreSQL/MySQL) cho toàn bộ replica, và đồng bộ cùng một phiên bản ConfigMap/provisioning trên tất cả pod (rolling restart hoặc `k8s-sidecar` đồng bộ toàn cụm). Áp dụng cho triển khai Grafana HA nhiều replica."
+        knowledge: "Khi nhiều pod dùng SQLite riêng lẻ hoặc mount bản JSON lệch phiên bản, Load Balancer phân phối request sang các pod khác nhau sẽ trả về giao diện dashboard không đồng nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một dashboard phụ thuộc plugin panel bên thứ ba; sau khi nâng Grafana, plugin không tương thích và các panel hiển thị lỗi plugin unavailable."
+        resolve: "Kiểm tra bảng tương thích của toàn bộ plugin bên thứ ba trên môi trường staging trước khi nâng cấp core Grafana, cập nhật plugin tương ứng qua `GF_INSTALL_PLUGINS` hoặc đóng gói sẵn vào container image kèm xác minh chữ ký, và ưu tiên sử dụng panel native khi khả dụng. Áp dụng trước mỗi đợt nâng cấp major Grafana."
+        knowledge: "Grafana thay đổi API nội bộ và yêu cầu chữ ký plugin giữa các bản phát hành; plugin cũ không tương thích hoặc chưa khai báo hợp lệ sẽ bị vô hiệu hóa khi khởi động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Grafana plugin datasource yêu cầu quyền truy cập backend nhưng container chạy với network policy hạn chế; plugin panel hiển thị No data dù datasource tích hợp sẵn hoạt động."
+        resolve: "Kiểm tra địa chỉ và cổng mạng đích thực sự mà plugin backend sử dụng (trong log Grafana server), mở quy tắc `NetworkPolicy` egress tương ứng cho pod Grafana tới backend của plugin và kiểm thử kết nối trực tiếp từ bên trong pod. Áp dụng khi plugin bên thứ ba báo `No data` dù mạng datasource chuẩn vẫn thông."
+        knowledge: "Nhiều plugin datasource chạy tiến trình backend Go riêng biệt kết nối tới endpoint hoặc cổng khác với các datasource tích hợp, nên bị `NetworkPolicy` chặn âm thầm nếu chưa mở đúng luật egress."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Đội nâng cấp Grafana và plugin cùng lúc; một số field option bị thay đổi và dashboard cũ hiển thị giá trị sai sau migration."
+        resolve: "Tách riêng đợt nâng cấp core Grafana và plugin, chạy kiểm thử hồi quy các dashboard chính trên bản sao database ở môi trường staging và rà soát breaking changes về schema `fieldConfig`/`options` để cập nhật JSON model trong Git trước khi rollout production. Áp dụng khi nâng cấp đồng thời Grafana và plugin."
+        knowledge: "Thay đổi schema option của panel/plugin qua các phiên bản mới có thể không được migration tự động chuyển đổi hoàn hảo, dẫn đến sai khác đơn vị hoặc hiển thị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Grafana dùng SQLite trong container ephemeral; pod bị reschedule làm mất users, dashboard sửa thủ công và alert configuration chưa được provision."
+        resolve: "Di trú database Grafana từ SQLite ephemeral sang **PostgreSQL/MySQL** bền vững (hoặc ít nhất gắn PersistentVolume cho SQLite ở triển khai đơn pod), kết hợp đưa toàn bộ dashboard, datasource và alert rules vào quản lý bằng provisioning/IaC. Áp dụng bắt buộc cho mọi Grafana production."
+        knowledge: "Cơ sở dữ liệu SQLite mặc định lưu ngay trong hệ thống tệp tạm của container; mỗi lần pod bị reschedule sẽ xóa sạch người dùng, khóa API và cấu hình chưa được provision."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Grafana HA dùng nhiều replica nhưng session và database backend chưa được cấu hình phù hợp; người dùng bị đăng xuất ngẫu nhiên khi request chuyển pod."
+        resolve: "Cấu hình tất cả replica Grafana kết nối chung một **external database (PostgreSQL/MySQL)**, thiết lập lưu trữ phiên tập trung (`[remote_cache]` dùng database/Redis thay vì bộ nhớ cục bộ từng pod) và đồng bộ cùng một giá trị `GF_SECURITY_SECRET_KEY` trên mọi pod. Áp dụng cho kiến trúc Grafana HA."
+        knowledge: "Nếu session hoặc khóa mã hóa cookie khác nhau giữa các replica, phiên đăng nhập tạo trên pod A sẽ bị từ chối khi Load Balancer chuyển request tiếp theo sang pod B."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Đội chuyển Grafana database từ SQLite sang PostgreSQL nhưng không sao lưu dashboard và datasource secrets; sau migration, một số dashboard mở được nhưng datasource credential mất."
+        resolve: "Sao lưu đầy đủ trước khi migration, giữ nguyên chính xác giá trị `GF_SECURITY_SECRET_KEY` cũ để giải mã bảng `secure_json_data`, hoặc tốt nhất là quản lý toàn bộ mật khẩu/token datasource qua **YAML Provisioning + Kubernetes Secrets** để tự động nạp lại an toàn trên PostgreSQL mới. Áp dụng khi chuyển đổi database Grafana."
+        knowledge: "Mật khẩu và token datasource trong database Grafana được mã hóa bằng `secret_key`; thiếu khóa gốc hoặc bỏ qua trường mã hóa khi migrate khiến toàn bộ credential cũ mất hiệu lực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Phân quyền (RBAC), SSO, Multi-Tenancy, bảo mật dữ liệu và Audit Log"
+    cases:
+      - index: 0
+        situation: "Grafana login dùng OIDC nhưng role mapping từ nhóm IdP gán tất cả người dùng vào Admin; quyền quản trị rộng hơn chính sách tối thiểu."
+        resolve: "Sửa biểu thức `role_attribute_path` trong cấu hình `[auth.generic_oauth]` để ánh xạ chặt theo nhóm IdP (ví dụ chỉ gán `Admin` cho nhóm quản trị SRE, `Editor` cho nhóm phát triển và mặc định `Viewer`), đồng thời bật `role_attribute_strict = true` hoặc `auto_assign_org_role = Viewer`. Áp dụng để tuân thủ nguyên tắc đặc quyền tối thiểu."
+        knowledge: "Cấu hình sai biểu thức JMESPath trong `role_attribute_path` hoặc đặt mặc định tổ chức thành `Admin` sẽ cấp toàn quyền quản trị cho mọi người dùng đăng nhập qua SSO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhân viên đã bị xóa khỏi nhóm SSO nhưng phiên Grafana còn hiệu lực; người đó vẫn mở được dashboard chứa metrics production sau khi thu hồi quyền."
+        resolve: "Giảm thời gian sống tối đa của phiên đăng nhập Grafana (`login_maximum_lifetime_duration`, `login_maximum_inactive_lifetime_duration`), tích hợp đồng bộ kiểm tra hiệu lực token OIDC định kỳ và tự động gọi Admin API `/api/admin/users/:id/logout` trong quy trình offboarding nhân sự để thu hồi ngay phiên hoạt động. Áp dụng cho kiểm soát truy cập chặt."
+        knowledge: "Phiên đăng nhập cookie của Grafana tồn tại độc lập với IdP cho tới khi hết hạn nếu không ép xác thực lại token hoặc hủy phiên chủ động từ phía máy chủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Grafana anonymous access được bật để hiển thị TV dashboard trong phòng trực; URL dashboard có biến cho phép đổi datasource và xem dữ liệu ngoài phạm vi dự kiến."
+        resolve: "Tách TV dashboard sang một Organization riêng biệt hoặc dùng tài khoản riêng chỉ có quyền `Viewer` trên đúng dashboard và datasource chỉ đọc đã khóa phạm vi (bật kiosk mode, tắt Explore và loại bỏ biến đổi datasource trên dashboard TV), không bật anonymous access toàn cục trên Org chứa dữ liệu nhạy cảm. Áp dụng cho màn hình phòng trực."
+        knowledge: "Bật `anonymous access` cùng dashboard chứa biến datasource cho phép bất kỳ ai mở URL đều có thể sửa tham số URL để truy vấn sang datasource khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội hỗ trợ chia sẻ snapshot dashboard công khai; snapshot giữ dữ liệu nhạy cảm trong panel table dù người nhận không có tài khoản Grafana."
+        resolve: "Tắt tính năng chia sẻ snapshot công khai ra ngoài (`[snapshots] external_enabled = false`, hoặc `enabled = false` trong `grafana.ini` nếu chính sách bảo mật yêu cầu), và tuyệt đối không đưa PII/dữ liệu nhạy cảm vào bảng trên các dashboard cho phép snapshot. Áp dụng để chặn rò rỉ dữ liệu qua liên kết tĩnh."
+        knowledge: "Snapshot Grafana đóng gói dữ liệu kết quả query tại thời điểm chụp thành bản tĩnh truy cập được không cần đăng nhập, vượt qua toàn bộ hàng rào RBAC của folder và datasource."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Folder RBAC cho phép nhóm frontend xem dashboard ứng dụng nhưng datasource permission không được giới hạn; họ có thể truy vấn trực tiếp logs và traces của hệ thống khác."
+        resolve: "Tách riêng datasource theo phạm vi dịch vụ/nhóm, áp dụng quyền hạn chế trên từng datasource (Datasource Permissions trong RBAC để nhóm frontend chỉ có quyền `Query` trên datasource thuộc phạm vi của họ) và tắt quyền `Explore` cho các vai trò không cần truy vấn tự do. Áp dụng để hoàn thiện phân quyền nhiều lớp."
+        knowledge: "Folder RBAC chỉ giới hạn quyền xem các dashboard nằm trong folder khác; nó không ngăn người dùng dùng Explore hoặc API query truy vấn trực tiếp các datasource chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Grafana Viewer có thể dùng Explore dù nhóm nghĩ chỉ dashboard được phép; người dùng truy vấn dữ liệu raw vượt phạm vi panel đã phê duyệt."
+        resolve: "Tắt quyền mở `Explore` đối với vai trò `Viewer` (cấu hình RBAC loại bỏ `datasources:explore` khỏi Viewer hoặc đặt `viewers_can_edit = false` và tắt Explore theo chính sách bản Grafana đang dùng), chỉ cấp quyền truy vấn trực tiếp cho nhóm trực vận hành được phê duyệt. Áp dụng khi cần giới hạn người xem chỉ đọc đúng panel đã duyệt."
+        knowledge: "Mặc định ở nhiều cấu hình Grafana, `Viewer` vẫn có thể chuyển sang tab `Explore` để chạy bất kỳ truy vấn LogQL/TraceQL/PromQL nào trên datasource mà họ được phép xem dashboard."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Dashboard hiển thị dữ liệu tenant theo biến tenant_id nhưng API datasource dùng service credential có quyền đọc mọi tenant; người dùng sửa URL dashboard và xem dữ liệu khách hàng khác."
+        resolve: "Tuyệt đối không dùng biến dashboard (`$tenant_id`) để cô lập dữ liệu khách hàng; hãy tách riêng **Grafana Organization** hoặc tạo **Datasource riêng biệt cho mỗi tenant** (cấu hình header `X-Scope-OrgID` và credential riêng cho từng tenant) kết hợp phân quyền RBAC Grafana khớp theo từng tenant. Áp dụng bắt buộc cho SaaS multi-tenant."
+        knowledge: "Biến URL trên dashboard là đầu vào phía client có thể sửa trực tiếp trên trình duyệt; nếu datasource dùng credential đọc mọi tenant, người dùng có thể đổi giá trị biến để xem dữ liệu khách hàng khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nhóm tạo folder theo team nhưng dashboard dùng datasource chung với quyền query production; folder permission không đủ để cô lập dữ liệu backend."
+        resolve: "Tách datasource và credential backend riêng biệt theo từng team/phạm vi môi trường (cùng với kiểm soát truy cập datasource RBAC và giới hạn quyền Explore) thay vì để tất cả các team dùng chung một datasource production toàn quyền. Áp dụng để cô lập dữ liệu thực sự giữa các đội."
+        knowledge: "Phân quyền theo folder chỉ quản lý tổ chức giao diện dashboard chứ không tạo rào cản cách ly dữ liệu ở tầng kết nối tới Prometheus, Loki hay Tempo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Grafana service account token được dùng bởi nhiều pipeline provisioning; khi token bị lộ, nhóm không thể thu hồi một integration mà không ảnh hưởng các integration khác."
+        resolve: "Tạo mỗi pipeline/tích hợp một **Service Account riêng biệt** với token độc lập có quyền tối thiểu và thời hạn hết hạn rõ ràng, để khi có sự cố rò rỉ chỉ thu hồi đúng token của pipeline bị ảnh hưởng mà không làm gián đoạn các hệ thống khác. Áp dụng cho quản lý tự động hóa provisioning."
+        knowledge: "Dùng chung một Service Account token cho nhiều pipeline vừa gây rủi ro lan rộng khi thu hồi vừa làm mất dấu vết tích hợp nào đã thực hiện thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "API key Grafana có quyền Admin được lưu trong CI variable dùng chung; một pipeline build không liên quan cũng có thể truy cập và sửa dashboard production."
+        resolve: "Thay thế API key quyền `Admin` dùng chung trong CI bằng Service Account quyền hạn tối thiểu (chỉ quyền `Editor` trên đúng folder đích) lưu trong Secret scope riêng của repository/môi trường production được bảo vệ, hoặc dùng cơ chế GitOps sidecar tự kéo từ Git mà không cần mở API token cho CI. Áp dụng để bảo vệ cấu hình production."
+        knowledge: "Lưu token quyền `Admin` ở biến CI toàn cục cho phép các pipeline build không liên quan truy cập hoặc sửa đổi trái phép toàn bộ dashboard và datasource production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Dashboard có link chứa token tạm trong query parameter; người dùng chia sẻ URL qua chat khiến token xuất hiện trong lịch sử trình duyệt và proxy logs."
+        resolve: "Chấm dứt truyền token xác thực qua tham số URL query; sử dụng xác thực qua phiên SSO/OIDC hoặc HTTP Header (`Authorization`) trên kết nối HTTPS, và thu hồi ngay các token đã lỡ xuất hiện trên đường dẫn chia sẻ. Áp dụng để ngăn lộ credential qua URL."
+        knowledge: "Tham số query trên URL bị ghi lại trong lịch sử trình duyệt, log của reverse proxy/CDN, header `Referer` và dễ bị phát tán khi người dùng sao chép chia sẻ đường link."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Datasource Loki lưu log có PII nhưng dashboard chỉ che một số cột bằng transformation; người dùng Explore vẫn có thể truy vấn trường gốc."
+        resolve: "Thực hiện xóa hoặc che dữ liệu PII ngay tại tầng pipeline thu thập (Fluentd/OTel Collector/Alloy) trước khi dữ liệu được đẩy vào Loki; không dựa vào Grafana transformation để ẩn thông tin nhạy cảm. Áp dụng để tuân thủ bảo mật dữ liệu log."
+        knowledge: "Grafana transformation chỉ ẩn cột hiển thị sau khi dữ liệu thô đã được gửi về trình duyệt; người dùng có thể xem nguyên bản qua Explore, DevTools hoặc Query Inspector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Panel metrics ẩn label customer_id nhưng query inspector hiển thị PromQL đầy đủ; người có quyền xem panel có thể lấy nhãn đã bị ẩn khỏi visualization."
+        resolve: "Loại bỏ nhãn `customer_id` khỏi metric ngay tại nguồn phát hoặc qua `metric_relabel_configs` (`labeldrop` / hash ẩn danh) trên Prometheus trước khi lưu trữ, thay vì chỉ ẩn cột hiển thị ở cấp panel Grafana. Áp dụng để bảo vệ PII và giảm cardinality metric."
+        knowledge: "Query Inspector của Grafana và API `/api/ds/query` trả về toàn bộ bộ nhãn gốc của time series; ẩn trên biểu đồ UI không bảo mật được nhãn dữ liệu khỏi người có quyền truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Dashboard trace hiển thị span attributes chứa Authorization header; nhóm chỉ giới hạn quyền folder mà không làm sạch dữ liệu nhạy cảm tại nguồn."
+        resolve: "Cấu hình làm sạch (redaction/drop) các thuộc tính nhạy cảm như `Authorization` header ngay tại OpenTelemetry SDK và Collector processor trước khi lưu vào Tempo, đồng thời kiểm soát chặt quyền truy cập vào Tempo datasource. Áp dụng cho bảo mật dữ liệu tracing."
+        knowledge: "Phân quyền trên folder dashboard không ngăn được người có quyền xem trace hoặc dùng Explore đọc toàn bộ span attributes đã lưu trong backend Tempo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Grafana audit log chưa bật cho các thao tác thay đổi datasource và quyền folder; sau khi một dashboard bị sửa, nhóm không biết ai đã thay đổi."
+        resolve: "Kích hoạt **Grafana Audit Logging** cho các thao tác quản trị (thay đổi dashboard, datasource, quyền folder) đẩy về hệ thống SIEM/log tập trung, kết hợp quy trình Dashboard-as-Code trên Git để mọi thay đổi đều có lịch sử tác giả và người duyệt. Áp dụng cho quản trị thay đổi."
+        knowledge: "Không có nhật ký kiểm toán thao tác quản trị khiến đội ngũ không thể truy vết ai đã sửa cấu hình datasource hay mở rộng quyền truy cập dẫn tới sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        situation: "Nhóm bật audit logging nhưng chỉ lưu sự kiện đăng nhập; các lần export CSV và query Explore trên dữ liệu nhạy cảm không được ghi nhận."
+        resolve: "Mở rộng cấu hình audit logging (và log truy vấn tại reverse proxy/backend datasource) ghi nhận cả sự kiện **data access** như chạy query trong Explore, tải xuống/export CSV và đọc dữ liệu nhạy cảm kèm danh tính người dùng và nội dung truy vấn. Áp dụng cho hệ thống yêu cầu tuân thủ kiểm toán dữ liệu nghiêm ngặt."
+        knowledge: "Chỉ ghi nhận log đăng nhập không cung cấp bằng chứng về việc người dùng đã truy vấn hoặc trích xuất những dữ liệu nhạy cảm nào trong phiên làm việc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Grafana Alerting, SLO Dashboards và tương quan đa tín hiệu"
+    cases:
+      - index: 0
+        situation: "Dashboard alerting được tạo thủ công trong UI nhưng không nằm trong provisioning; sau khi khôi phục database, các rule cảnh báo không được tái tạo."
+        resolve: "Đưa toàn bộ alert rules, contact points và notification policies vào quản lý bằng **Grafana Alerting Provisioning** (YAML files / Terraform / GitOps) thay vì tạo thủ công trên UI, kèm quy trình kiểm tra đồng bộ sau khôi phục DB. Áp dụng cho mọi cảnh báo vận hành quan trọng."
+        knowledge: "Các rule cảnh báo tạo trực tiếp trên UI chỉ lưu trong database Grafana; khi dựng lại hệ thống hoặc khôi phục DB từ bản sao cũ, các rule không có trong provisioning sẽ không được tái tạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Alert rule trong Grafana dùng datasource UID đã bị đổi sau migration; rule chuyển sang No data và không thông báo khi error rate tăng."
+        resolve: "Cập nhật `datasourceUid` trong cấu hình alert rules khớp với UID mới của datasource, luôn giữ cố định `uid` cho mọi datasource qua các lần migration và thiết lập trạng thái cảnh báo cho `NoData` (`noDataState: Alerting`) để nhận biết ngay nếu rule mất kết nối nguồn dữ liệu. Áp dụng cho bảo trì độ tin cậy cảnh báo."
+        knowledge: "Alert rule tham chiếu nguồn dữ liệu bằng `datasourceUid`; khi UID thay đổi sau migration mà rule chưa cập nhật, quá trình đánh giá rơi vào `No data` và bỏ sót sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Dashboard panel dùng query có biến nhưng alert rule chạy ngoài dashboard context; biến service không được thay thế và cảnh báo đánh giá sai tập dữ liệu."
+        resolve: "Viết query cho Alert Rule độc lập không dùng biến dashboard (`$service`, `$env`); dùng biểu thức trả về đa chiều (`sum by (env, service) (...)`) rồi sử dụng nhãn của từng series kết quả trong thông báo alert (`{{ $labels.service }}`). Áp dụng bắt buộc cho mọi Grafana Alert Rule."
+        knowledge: "Máy chủ Grafana Alerting đánh giá rule định kỳ ở tầng nền mà không có ngữ cảnh lựa chọn biến của trình duyệt người dùng, nên query chứa biến dashboard sẽ lỗi hoặc không thay thế được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm dùng Reduce và Threshold trong panel để hiển thị đỏ khi lỗi tăng nhưng alert rule vẫn dùng query raw; màu panel và trạng thái alert khác nhau."
+        resolve: "Đồng nhất công thức đánh giá giữa panel và alert rule: dùng chung một biểu thức query (hoặc cùng Recording Rule) kèm cùng phép `Reduce` và ngưỡng giá trị, chỉ khác nhau ở khoảng chờ xác nhận `Pending` (`for`) trên alert để lọc nhiễu ngắn. Áp dụng để tránh lệch trạng thái giữa màn hình trực và thông báo alert."
+        knowledge: "Threshold màu trên panel chỉ là cấu hình hiển thị giao diện; nếu alert rule chạy một câu lệnh PromQL hoặc phép Reduce khác với panel thì màu đỏ trên dashboard và trạng thái firing sẽ không khớp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Alert dashboard dựa trên p95 nhưng query trả nhiều series theo pod; rule không có reduce phù hợp nên chuyển sang trạng thái No data hoặc nhiều alert riêng lẻ."
+        resolve: "Tổng hợp histogram ở cấp dịch vụ trước khi tính p95 (`histogram_quantile(0.95, sum by (le, service) (rate(..._bucket[5m])))`) thay vì tách lẻ theo từng pod, và cấu hình bước **Reduce** (`Last`) + **Threshold** rõ ràng trong pipeline đánh giá đa chiều của Grafana Alerting. Áp dụng cho cảnh báo phân vị độ trễ."
+        knowledge: "Grafana Alerting cần chuyển đổi mỗi time series thành một giá trị số qua biểu thức `Reduce` trước khi so sánh ngưỡng; thiếu bước tổng hợp theo service và Reduce làm rule lỗi hoặc nổ cảnh báo rời rạc theo từng pod."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Grafana alert notification có link tới dashboard nhưng không truyền biến service và time range; người trực mở trang tổng quan rồi phải tìm lại dịch vụ bị lỗi."
+        resolve: "Cấu hình liên kết dashboard trong **Notification Template / Contact Point** (hoặc gắn đúng `DashboardUID` và `PanelID` trên rule) kèm tự động chèn tham số nhãn và thời gian (`?var-service={{ .Labels.service }}&from=...&to=...`), đưa thẳng người trực vào đúng dịch vụ và cửa sổ sự cố. Áp dụng để rút ngắn thời gian phản ứng (MTTR)."
+        knowledge: "Liên kết URL tĩnh không kèm biến `var-*` và mốc thời gian khiến người trực phải mở trang tổng quan mặc định rồi tự lọc lại từ đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Dashboard SLO tính availability bằng request success nhưng bỏ qua các response 429 do rate limit; số liệu cam kết không phản ánh trải nghiệm thực tế."
+        resolve: "Đưa phản hồi `429 Too Many Requests` (trừ trường hợp đã phân tách riêng lưu lượng tấn công DDoS bị chặn hợp lệ ở WAF biên) vào nhóm yêu cầu không đạt khi tính availability SLI, để phản ánh trung thực số lượt người dùng hợp lệ bị từ chối phục vụ. Áp dụng cho thiết kế bảng SLO chuẩn."
+        knowledge: "Khi người dùng thật nhận mã `429` vì hệ thống quá tải hoặc cấu hình rate limit quá thấp, trải nghiệm của họ bị gián đoạn; bỏ qua `429` làm chỉ số availability cao hơn thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Panel SLO dùng tỷ lệ trung bình theo từng ngày thay vì tỷ lệ request thành công trên toàn cửa sổ; ngày ít traffic có trọng số ngang ngày cao điểm."
+        resolve: "Tính availability SLO theo tỷ lệ sự kiện có trọng số lưu lượng trên toàn cửa sổ (ví dụ 30 ngày): `sum(increase(good_requests[30d])) / sum(increase(total_requests[30d]))` (tối ưu bằng Recording Rules), thay vì lấy trung bình cộng tỷ lệ thành công từng ngày. Áp dụng để ngày ít traffic không bóp méo chỉ số tháng."
+        knowledge: "Trung bình cộng tỷ lệ theo ngày gán trọng số bằng nhau cho ngày vắng khách và ngày cao điểm, sai lệch so với định nghĩa chuẩn của event-based SLO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Dashboard hiển thị p99 từ traces đã sampling nhưng tiêu đề không ghi rõ tỷ lệ sampling; người quản lý coi số liệu đó là phân vị của toàn bộ request."
+        resolve: "Lấy số liệu p99 chính thức của dashboard từ **Prometheus Histogram** hoặc **Tempo Span Metrics** (đo trên 100% traffic trước sampling), đồng thời gắn nhãn cảnh báo rõ ràng `[Sampled Traces]` kèm tỷ lệ sampling thực tế trên mọi panel dựng trực tiếp từ tập trace mẫu. Áp dụng để tránh diễn giải nhầm ở cấp quản lý."
+        knowledge: "Tập trace sau sampling chỉ đại diện một phần lưu lượng (hoặc thiên lệch về lỗi/chậm); trình bày p99 từ nguồn này mà không ghi chú khiến người xem hiểu nhầm là phân vị toàn hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Nhóm dùng transformation để tính error budget còn lại nhưng công thức trộn tỷ lệ phần trăm với số request; panel hiển thị ngân sách âm dù SLO vẫn đạt."
+        resolve: "Đưa phép tính Error Budget còn lại về cùng một đơn vị nhất quán trong PromQL trước khi hiển thị (cùng theo phần trăm ngân sách `1 - ((1 - actual_avail) / (1 - target_slo))` hoặc cùng theo số lượng request lỗi cho phép còn lại), không trộn lẫn số đếm tuyệt đối với tỷ lệ phần trăm trong transformation. Áp dụng cho panel Error Budget."
+        knowledge: "Phép trừ giữa đại lượng phần trăm `[0..100]` và số đếm tuyệt đối tạo ra kết quả âm hoặc sai lệch hoàn toàn về mặt toán học."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Dashboard dùng nhiều datasource với thời gian ingest khác nhau; metric có dữ liệu mới còn log đến muộn, khiến correlation bằng thời gian không chính xác."
+        resolve: "Cấu hình collector log gán **event timestamp** gốc từ bản ghi thay vì ingest time để log đến muộn xếp đúng vị trí sự cố trên trục thời gian, đồng thời nhận thức rõ độ trễ ingest của từng nguồn khi đối chiếu 1–2 phút gần nhất theo thời gian thực. Áp dụng cho dashboard tương quan nhiều datasource."
+        knowledge: "Các pipeline metrics, logs và traces có chu kỳ batch và độ trễ vận chuyển khác nhau; dùng ingest time làm các đường biểu đồ và dòng log lệch nhau tại thời điểm xảy ra sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Nhóm tạo link từ panel Prometheus sang Loki bằng biến service nhưng Loki dùng label app; link mở Explore nhưng query không khớp log nào."
+        resolve: "Sửa query mẫu trong **Data link** của panel Prometheus ánh xạ đúng tên nhãn thực tế trên Loki (`{app=\"${__data.fields.service}\"}`), đồng thời tiến tới chuẩn hóa một tên nhãn dịch vụ thống nhất giữa các collector. Áp dụng để liên kết Metrics-to-Logs hoạt động chính xác."
+        knowledge: "Grafana không tự động chuyển đổi tên label khác nhau giữa Prometheus và Loki; Data Link cần viết đúng tên label đang được index trong Loki."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Panel metrics có data link sang Tempo bằng exemplar trace ID nhưng trace datasource ở vùng khác; link luôn mở trace not found với các request đa vùng."
+        resolve: "Triển khai cổng truy vấn Tempo hợp nhất đa vùng (hoặc cấu hình tách datasource Prometheus/Tempo tương ứng cho từng vùng trên biến `$region`) để liên kết exemplar luôn trỏ vào đúng cụm Tempo đang lưu trữ trace của vùng phát sinh request. Áp dụng cho kiến trúc đa vùng."
+        knowledge: "Exemplar trên metric Prometheus chỉ chứa `traceID` và liên kết tới một `datasourceUid` Tempo cố định; nếu trace được lưu ở cụm Tempo của vùng khác thì truy vấn sẽ báo không tìm thấy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Dashboard Explore cho phép chọn trace từ Tempo rồi chuyển sang logs, nhưng service.name trong log và trace khác chuẩn; kết quả liên kết không đầy đủ."
+        resolve: "Cấu hình bảng ánh xạ tag-to-label trong `tracesToLogsV2` của Tempo datasource (ví dụ map `service.name` -> `app`) hoặc ưu tiên `filterByTraceID: true` làm điều kiện tìm kiếm chính thay vì ràng buộc cứng tên dịch vụ không khớp, kèm đồng bộ quy ước `service.name` giữa OTel trace và logger. Áp dụng cho Explore Trace-to-logs."
+        knowledge: "Cơ chế chuyển đổi `Trace-to-logs` thường ghép thêm điều kiện lọc stream label dựa trên tag của span; sai lệch tên dịch vụ giữa trace và log làm truy vấn Loki bỏ sót kết quả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Đội vận hành sử dụng dashboard nhiều tín hiệu để điều tra outage nhưng mỗi panel có legend, đơn vị và ngưỡng khác nhau; không thể so sánh trực tiếp giữa các service."
+        resolve: "Chuẩn hóa bộ quy ước thiết kế dashboard (Dashboard Style Guide / Library Panels): dùng chung đơn vị đo (latency dùng `seconds`, throughput dùng `reqps`, lỗi dùng `%`), mẫu legend ngắn thống nhất (`{{service}}`), cùng quy tắc màu threshold và thang trục đồng bộ để so sánh trực tiếp giữa các dịch vụ."
+        knowledge: "Khác biệt đơn vị, legend và ngưỡng màu giữa các panel trên cùng một màn hình làm tăng thời gian đọc hiểu và dễ gây đánh giá sai mức độ nghiêm trọng khi trực sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Quản trị Dashboard-as-Code, kiểm thử CI/CD và nhất quán môi trường"
+    cases:
+      - index: 0
+        situation: "Một dashboard được sao chép cho nhiều team nhưng query vẫn tham chiếu namespace cũ; nhóm mới nhìn thấy panel trống và tự thêm query khác làm schema phân mảnh."
+        resolve: "Xây dựng **Dashboard Template chuẩn hóa bằng mã nguồn** (Jsonnet/Grafonnet hoặc Terraform/Helm template) sử dụng biến động `$namespace`/`$service` thay vì copy-paste JSON hardcode, kết hợp Library Panels dùng chung để mọi team kế thừa cùng một schema truy vấn. Áp dụng cho quản trị dashboard đa nhóm."
+        knowledge: "Sao chép thủ công file JSON chứa tham chiếu namespace cứng làm phát sinh cấu hình phân mảnh và khiến mỗi team tự sửa thành các truy vấn không đồng nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm xây dashboard bằng JSON model nhưng không version control; một thay đổi UI làm mất truy vấn gốc và không thể review diff trong pull request."
+        resolve: "Đưa toàn bộ định nghĩa dashboard vào **Git repository** (Dashboard-as-Code), tắt `allowUiUpdates` trên môi trường production và thiết lập quy trình chỉnh sửa qua Pull Request có review diff (dùng Jsonnet hoặc JSON định dạng chuẩn) trước khi CI/CD đẩy lên Grafana. Áp dụng để kiểm soát thay đổi và dễ dàng rollback."
+        knowledge: "Chỉnh sửa trực tiếp trên UI khi không lưu vết Git làm mất khả năng so sánh diff các thay đổi query và không có bản sao kiểm soát để khôi phục nhanh khi bị sửa nhầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Dashboard provisioning dùng UID ngẫu nhiên do export từ UI; link nội bộ và alert annotations tham chiếu UID cũ nên điều hướng bị hỏng sau deploy."
+        resolve: "Quy định đặt `uid` cố định, có ý nghĩa ở cấp cao nhất trong JSON của mọi dashboard và datasource trước khi lưu vào Git provisioning (ví dụ `uid: sre-checkout-red`), và thêm kiểm tra trong CI đảm bảo `uid` không bị đổi hoặc bỏ trống khi export từ UI. Áp dụng để giữ ổn định các Data Link và annotations."
+        knowledge: "Export trực tiếp từ UI sinh `uid` ngẫu nhiên gắn với môi trường xuất; thay đổi UID khi deploy sang cụm khác làm gãy mọi đường dẫn nội bộ và tham chiếu alert annotation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội kiểm thử dashboard chỉ xác nhận HTTP 200 từ Grafana; không kiểm tra datasource query, panel data frame và link sang Explore nên dashboard lỗi vẫn được phát hành."
+        resolve: "Xây dựng kiểm thử tích hợp dashboard trong CI/staging: gọi trực tiếp `/api/ds/query` cho tất cả panel của dashboard để xác nhận không có lỗi query/data frame, kiểm tra dữ liệu mẫu không rỗng ở các panel chính và xác thực tính hợp lệ của các Data Link tới Explore. Áp dụng cho kiểm thử chất lượng dashboard trước phát hành."
+        knowledge: "Kiểm tra mã HTTP `200 OK` từ máy chủ web Grafana chỉ xác nhận giao diện tải được, không phát hiện lỗi cú pháp query hay hỏng liên kết datasource bên trong từng panel."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "CI validate JSON dashboard nhưng không kiểm tra PromQL, LogQL và TraceQL; các panel có query sai cú pháp chỉ lỗi khi người dùng mở dashboard."
+        resolve: "Tích hợp bước linter kiểm tra cú pháp truy vấn vào CI pipeline (như `promtool` parse kiểm tra PromQL, validator LogQL/TraceQL hoặc chạy dry-run query lên staging datasource) bên cạnh bước kiểm tra cú pháp JSON schema. Áp dụng để bắt lỗi query trước khi merge code."
+        knowledge: "File JSON dashboard hợp lệ cú pháp vẫn có thể chứa câu lệnh PromQL/LogQL/TraceQL sai cú pháp bên trong trường `expr`, vốn chỉ phát sinh lỗi khi người dùng mở dashboard."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm tạo smoke test dashboard bằng tài khoản admin; kiểm thử pass nhưng người dùng viewer thực tế bị datasource permission từ chối."
+        resolve: "Chạy bộ smoke test dashboard trong CI/staging bằng tài khoản có **đúng vai trò người dùng cuối (`Viewer` / role team thực tế)** thay vì tài khoản `Admin`, để phát hiện ngay các lỗi bị từ chối quyền trên folder hoặc datasource RBAC trước khi bàn giao. Áp dụng cho kiểm thử phân quyền thực tế."
+        knowledge: "Tài khoản `Admin` vượt qua mọi rào cản phân quyền của folder và datasource; dùng Admin chạy test che khuất hoàn toàn lỗi `403 Forbidden` mà người dùng Viewer gặp phải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Dashboard mới được triển khai ở staging nhưng không có kiểm thử tương thích với schema metric production; sau release, panel không hiển thị vì label mới chưa được xuất."
+        resolve: "Đồng bộ lịch phát hành dashboard với lịch deploy ứng dụng xuất metric mới, bổ sung kiểm tra sự tồn tại của tên metric và label trên môi trường production (hoặc viết biểu thức tương thích ngược `new_metric or old_metric` trong giai đoạn chuyển tiếp). Áp dụng khi thay đổi schema metric hoặc label."
+        knowledge: "Dashboard triển khai dựa trên metric/label mới chỉ có ở staging sẽ hiển thị trống trên production nếu các pod production chưa được nâng cấp phát hành metric mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Đội thêm dashboard mới vào provisioning nhưng quên cập nhật folder permission; dashboard chỉ hiển thị cho admin và người trực không thấy khi cần."
+        resolve: "Quản lý đồng bộ **Dashboard Provisioning + Folder Permissions** trong cùng pipeline IaC (Terraform `grafana_folder_permission` hoặc API thiết lập quyền tự động sau deploy), và xác minh khả năng truy cập bằng tài khoản nhóm vận hành ngay sau khi thêm dashboard mới. Áp dụng để không bỏ sót quyền xem."
+        knowledge: "Dashboard mới thêm vào một folder chưa cấu hình RBAC cho nhóm trực mặc định sẽ bị giới hạn chỉ hiển thị đối với Org Admin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Grafana time range mặc định Last 1 hour nhưng datasource Loki retention chỉ còn 15 phút; dashboard chứa panel logs trống khiến nhóm tưởng ingestion đã dừng."
+        resolve: "Điều chỉnh thời gian mặc định của dashboard hoặc nâng cấu hình retention của Loki lên mức đủ dài phục vụ điều tra sự cố (ví dụ tối thiểu vài ngày thay vì 15 phút), đồng thời bổ sung chỉ số tốc độ nhận log (`loki_ingester_bytes_received_total`) để phân biệt rõ hết retention với ngừng ingestion. Áp dụng cho cấu hình retention đồng bộ."
+        knowledge: "Khung thời gian mặc định `Last 1 hour` trên dashboard rộng hơn nhiều so với TTL 15 phút ở backend làm các panel log trông như trống rỗng hoặc mất dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Panel có query logs từ Loki và metrics từ Prometheus nhưng không cùng biến cluster; khi chọn cluster B, log vẫn truy vấn cluster A và tạo kết luận sai."
+        resolve: "Đồng bộ cùng một tập biến template toàn cục (`cluster=\"$cluster\"`, `env=\"$env\"`) vào tất cả các query của cả Loki và Prometheus trên cùng dashboard, và kiểm thử chuyển đổi từng giá trị biến `$cluster` để bảo đảm mọi panel đồng loạt đổi cụm tương ứng. Áp dụng cho dashboard tương quan đa nguồn."
+        knowledge: "Nếu query từ một nguồn không tham chiếu biến `$cluster` chung của dashboard, kết quả hiển thị từ hai nguồn sẽ thuộc về hai cụm khác nhau và dẫn tới chẩn đoán sai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Thiết kế trực quan phục vụ SRE, ngưỡng động và chống nhiễu thị giác"
+    cases:
+      - index: 0
+        situation: "Dashboard sử dụng timezone browser nhưng annotation deploy được ghi UTC; dấu mốc deploy lệch khỏi thời điểm latency tăng trong biểu đồ."
+        resolve: "Chuẩn hóa nguồn đẩy annotation (CI/CD webhook) luôn gửi timestamp theo chuẩn **UTC epoch milliseconds** tới Grafana Annotations API (`/api/annotations`), để Grafana tự động quy đổi đồng bộ cả đường metric lẫn vạch annotation sang timezone hiển thị trên trình duyệt. Áp dụng để khớp chính xác mốc deploy với biến động biểu đồ."
+        knowledge: "Grafana lưu và so khớp dữ liệu biểu đồ cùng annotation trên trục UTC nội bộ trước khi đổi sang timezone trình duyệt; lệch múi giờ xảy ra khi nguồn gửi annotation ghi sai timestamp theo giờ địa phương nhưng đánh dấu như UTC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm bật max data points quá cao cho panel traces; Tempo trả nhiều dữ liệu và browser xử lý nặng, làm trang dashboard đóng băng."
+        resolve: "Giới hạn số lượng trace tối đa trả về trên panel bảng danh sách của Tempo (ví dụ `Limit = 20–50` traces), giữ `Max data points` ở mức thấp hợp lý và chuyển việc duyệt danh sách lớn sang màn hình Explore có phân trang/lọc hẹp. Áp dụng để tránh đóng băng trình duyệt khi mở dashboard chứa panel traces."
+        knowledge: "Mỗi bản ghi trace mang theo cây nhiều span và hàng loạt thuộc tính lớn gấp nhiều lần một điểm số time series; kéo quá nhiều trace vào panel dashboard làm tràn bộ nhớ trình duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Dashboard có nhiều panel tự refresh và nhiều biến chained; khi đổi biến đầu tiên, hàng chục truy vấn chạy đồng thời khiến datasource quá tải."
+        resolve: "Đặt các biến ít thay đổi sang `Refresh: On dashboard load` (hạn chế chuỗi refresh dây chuyền nặng), tắt auto-refresh tốc độ quá cao, chia sẻ kết quả query bằng `-- Dashboard --` datasource và thiết lập query frontend/rate-limit trên Prometheus/Grafana để bảo vệ backend. Áp dụng cho dashboard nhiều panel và biến phụ thuộc."
+        knowledge: "Thay đổi một biến cha kích hoạt làm mới dây chuyền nhiều biến con và bắn đồng loạt hàng chục truy vấn nặng tới datasource cùng lúc, gây bão tải đột ngột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội trực dùng dashboard hiển thị log volume để đánh giá sức khỏe pipeline; log debug tăng làm đường biểu đồ đi lên dù ứng dụng đang phát sinh lỗi nghiêm trọng."
+        resolve: "Phân tách biểu đồ log volume theo trường mức độ nghiêm trọng (`sum by (level) (count_over_time(...))` tách riêng `ERROR`/`FATAL`, `WARN`, `INFO`/`DEBUG`) và kết hợp trực tiếp với các panel tỷ lệ lỗi HTTP/gRPC cùng latency thay vì chỉ nhìn tổng lượng dòng log. Áp dụng để không bị log debug che mờ lỗi hệ thống."
+        knowledge: "Tổng số dòng log có thể tăng mạnh chỉ vì log debug ở mức INFO/DEBUG nhiều lên trong khi lưu lượng thực sự sụt giảm hoặc lỗi nghiêm trọng đang tăng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Panel error rate có query lọc status=5xx nhưng không tính lỗi timeout ở gateway do status label khác; dashboard báo xanh trong khi người dùng nhận gateway timeout."
+        resolve: "Mở rộng query tỷ lệ lỗi bao phủ cả mã lỗi từ tầng gateway/ingress (`status=~\"5..\"`, gồm `502`/`504` Gateway Timeout) lẫn lỗi gRPC (`DEADLINE_EXCEEDED`/`UNAVAILABLE`) và lỗi kết nối upstream, thay vì chỉ đếm mã `5xx` từ mỗi backend application. Áp dụng để dashboard phản ánh đúng lỗi mà người dùng gặp."
+        knowledge: "Khi ứng dụng bị treo hoặc không phản hồi, gateway tự trả `504 Gateway Timeout` mà tiến trình backend không kịp xuất metric 5xx; lọc thiếu tầng gateway làm dashboard báo xanh giả tạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Dashboard có panel về CPU và memory nhưng không có queue depth, saturation và error rate; người trực chỉ nhìn tài nguyên và không thấy hàng đợi đang tăng."
+        resolve: "Bổ sung các panel **Saturation và Queue Depth** (độ dài hàng đợi request/message, số kết nối chờ pool, thread pool queue) cùng Error Rate theo khung phương pháp USE và RED lên hàng đầu dashboard, đặt cạnh biểu đồ CPU và memory. Áp dụng để phát hiện sớm tắc nghẽn trước khi sập tài nguyên."
+        knowledge: "Hàng đợi tích tụ và độ bão hòa tài nguyên luôn xuất hiện sớm hơn thời điểm CPU/RAM chạm 100%; thiếu các panel này làm kỹ sư bỏ lỡ tín hiệu nghẽn cổ chai đang hình thành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm hiển thị giá trị hiện tại của Gauge mà không có đường baseline hoặc lịch sử; một mức CPU 70% bình thường vào giờ cao điểm bị hiểu thành bất thường."
+        resolve: "Đặt biểu đồ Time series hoặc đường baseline lịch sử (như `offset 7d` hoặc trung bình 7 ngày cùng khung giờ) bên cạnh `Gauge` hiện tại, và đặt ngưỡng cảnh báo dựa trên độ lệch bất thường/saturation thay vì nhìn một con số tức thời đơn lẻ. Áp dụng để đánh giá đúng trạng thái theo chu kỳ tải."
+        knowledge: "`Gauge` chỉ hiển thị ảnh chụp tại một thời điểm mà không có ngữ cảnh chu kỳ ngày/đêm, dễ khiến mức tải bình thường vào giờ cao điểm bị hiểu nhầm thành bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Dashboard có threshold cố định cho latency nhưng endpoint đăng nhập và endpoint báo cáo có phân bố bình thường khác nhau; panel báo đỏ liên tục với endpoint xử lý dài hợp lệ."
+        resolve: "Phân tách panel hoặc sử dụng `Field Overrides` đặt ngưỡng `Thresholds` riêng biệt cho từng nhóm endpoint có độ trễ đặc thù (ví dụ endpoint đăng nhập < 200ms, endpoint xuất báo cáo < 5s), hoặc hiển thị tỷ lệ đạt SLO riêng của từng route thay vì dùng một ngưỡng cố định chung. Áp dụng để loại bỏ cảnh báo đỏ giả liên tục."
+        knowledge: "Các endpoint khác nhau về bản chất tính toán và I/O có ngưỡng độ trễ hợp lệ hoàn toàn khác nhau; áp một threshold tĩnh duy nhất tạo nhiễu thị giác làm giảm độ tin cậy của dashboard."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Đội đặt màu threshold theo percentile nhưng query percentile bị thiếu dữ liệu khi traffic thấp; màu panel chuyển liên tục giữa xanh và đỏ làm giảm độ tin cậy."
+        resolve: "Mở rộng cửa sổ tính `rate` hoặc thêm điều kiện tối thiểu lưu lượng trước khi tính phân vị (ví dụ `and sum(rate(..._count[5m])) > 0.1`), đồng thời đặt `No value` ở trạng thái trung tính `Insufficient traffic` thay vì giữ giá trị nhiễu/màu đỏ lúc traffic về gần 0. Áp dụng để ổn định màu sắc cảnh báo khi ít lưu lượng."
+        knowledge: "Trong khung giờ lưu lượng cực thấp, một vài mẫu đơn lẻ hoặc `NaN` từ `histogram_quantile` làm giá trị và màu threshold dao động liên tục gây mất tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Dashboard dùng alias regex để rút gọn tên series nhưng hai service có tên gần giống; cả hai đường được hiển thị cùng legend và người trực không biết đường nào tăng."
+        resolve: "Điều chỉnh regex rút gọn trong `Legend` / `Rename by regex` sao cho vẫn giữ đủ phần tên phân biệt duy nhất giữa các dịch vụ (như giữ cả `{{namespace}}/{{service}}` thay vì cắt quá cụt tiền tố/hậu tố), và kiểm thử hiển thị trên danh sách tên dịch vụ thực tế. Áp dụng để không gây trùng nhãn đường biểu đồ."
+        knowledge: "Rút gọn tên quá ngắn bằng regex làm hai dịch vụ có tiền tố/hậu tố gần giống bị gộp thành cùng một chuỗi legend giống hệt nhau trên biểu đồ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 14
+    groupName: "Tối ưu hiệu năng Heatmap/Proxy, Kiosk Mode và giám sát chính Pipeline"
+    cases:
+      - index: 0
+        situation: "Nhóm tạo panel heatmap từ histogram nhưng chọn sai bucket field; phân bố latency không hiển thị đúng và các đợt request chậm bị che."
+        resolve: "Sử dụng câu lệnh PromQL `sum by (le) (increase(http_request_duration_seconds_bucket[$__rate_interval]))` và đặt tùy chọn kết quả **Format: Heatmap** trong trình soạn thảo Prometheus của Grafana (trên panel Heatmap v2 giữ tính toán chênh lệch bucket tích lũy chuẩn thay vì chọn nhầm trường thô). Áp dụng để vẽ đúng phân bố mật độ latency."
+        knowledge: "Giá trị `_bucket` của Prometheus là bộ đếm tích lũy; đặt `Format: Heatmap` giúp Grafana tự trừ hiệu giữa các ngưỡng `le` liên tiếp để tính đúng số lượng request rơi vào từng khoảng thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Grafana Explore truy vấn Prometheus với label filter không có index hữu ích; query kéo dài và người trực không thể nhanh chóng khoanh vùng một service."
+        resolve: "Luôn chỉ định cụ thể **tên metric** và các label có độ chọn lọc cao ở đầu biểu thức trong Explore (ví dụ `http_requests_total{cluster=\"$cluster\", namespace=\"$namespace\", service=\"$service\"}`), tránh dùng regex quét rộng toàn TSDB như `{__name__=~\".*\"}` hoặc bộ lọc phủ định mở. Áp dụng để Explore phản hồi nhanh."
+        knowledge: "TSDB của Prometheus đánh chỉ mục đảo theo cặp nhãn và `__name__`; truy vấn thiếu tên metric hoặc dùng regex quét rộng buộc Prometheus quét lượng lớn posting list và series gây chậm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm tạo dashboard tổng quan có query nặng trên metrics raw nhưng không dùng recording rules; mỗi lần mở dashboard tạo tải lớn lên Prometheus."
+        resolve: "Định nghĩa các **Prometheus Recording Rules** tính sẵn những biểu thức nặng dùng chung trên dashboard tổng quan (như request rate, error rate và p95/p99 theo service), rồi chỉnh các panel tổng quan truy vấn thẳng metric đã tính trước đó. Áp dụng để giảm tải CPU và tăng tốc tải trang dashboard chính."
+        knowledge: "Tính toán lặp lại các hàm tổng hợp và `histogram_quantile` trên hàng nghìn series thô mỗi khi mở dashboard tổng quan gây áp lực CPU lớn lên Prometheus."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Datasource Prometheus có query timeout dài nhưng Grafana proxy timeout ngắn; người dùng thấy lỗi gateway timeout dù backend vẫn tiếp tục xử lý truy vấn."
+        resolve: "Tối ưu các query nặng bằng Recording Rules và thu hẹp phạm vi thay vì kéo dài thời gian chờ; đồng thời cấu hình đồng bộ `dataproxy.timeout` của Grafana (và timeout reverse proxy phía trước) lớn hơn hoặc bằng `Timeout` của Prometheus datasource để UI không cắt ngang trước backend. Áp dụng cho datasource phân tích dài hạn."
+        knowledge: "Nếu timeout ở lớp HTTP proxy của Grafana ngắn hơn thời gian thực thi của Prometheus, trình duyệt nhận lỗi 504 gateway timeout trong khi Prometheus vẫn tiếp tục chạy câu lệnh vô ích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Grafana được đặt sau reverse proxy với root_url sai; link dashboard và callback OAuth sinh URL nội bộ không truy cập được từ browser."
+        resolve: "Thiết lập chính xác `[server] domain` và `root_url` (`GF_SERVER_ROOT_URL`) trong cấu hình Grafana khớp đúng URL công khai đầy đủ mà người dùng truy cập (gồm giao thức `https://` và domain), đồng thời đảm bảo reverse proxy chuyển tiếp đúng `Host` và `X-Forwarded-Proto`. Áp dụng khi đặt Grafana sau proxy/ingress."
+        knowledge: "Grafana dùng `root_url` để sinh liên kết chia sẻ, thông báo alert và địa chỉ callback xác thực OAuth/SSO; cấu hình sai sinh ra đường dẫn nội bộ khiến trình duyệt không truy cập được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng Grafana dùng subpath /grafana nhưng serve_from_sub_path chưa cấu hình; static assets và link panel bị 404 khi mở qua proxy."
+        resolve: "Khi phục vụ Grafana dưới subpath `/grafana`, cấu hình đồng bộ `root_url = https://domain.com/grafana/` VÀ bật `serve_from_sub_path = true` (`GF_SERVER_SERVE_FROM_SUB_PATH=true`) nếu proxy giữ nguyên prefix `/grafana`, hoặc cấu hình proxy rewrite cắt prefix đồng nhất với `root_url`. Áp dụng để tải đúng static assets và API."
+        knowledge: "Nếu reverse proxy chuyển nguyên đường dẫn `/grafana/...` vào Grafana mà thiếu cờ `serve_from_sub_path = true`, máy chủ Grafana sẽ trả 404 cho các tệp JS/CSS và route panel."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội bật gzip và caching ở proxy nhưng response Explore streaming bị buffer; người dùng thấy kết quả log xuất hiện chậm thành từng đợt."
+        resolve: "Tắt `proxy_buffering off` (và cấu hình truyền đúng header WebSocket `Upgrade`/`Connection` cho `/api/live/ws` cũng như tắt buffering/nén theo block cho endpoint streaming Explore) tại reverse proxy/Ingress đứng trước Grafana. Áp dụng để kết quả Live Tail và streaming log hiển thị mượt theo thời gian thực."
+        knowledge: "Reverse proxy mặc định gom dữ liệu phản hồi vào buffer hoặc nén theo khối trước khi đẩy xuống trình duyệt, làm các dòng log streaming từ Explore bị dồn cục xuất hiện chậm từng đợt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một dashboard chia sẻ qua playlist trên TV dùng tài khoản service có quyền Admin; thiết bị công cộng có thể truy cập các trang quản trị nếu URL bị thay đổi."
+        resolve: "Tạo một tài khoản riêng phục vụ TV playlist với quyền tối thiểu **`Viewer`** chỉ xem đúng folder/dashboard cần hiển thị (tắt quyền Explore và không gắn bất kỳ quyền Admin nào), tách biệt hoàn toàn khỏi tài khoản quản trị. Áp dụng cho mọi màn hình hiển thị công cộng trong phòng trực."
+        knowledge: "Trình duyệt trên TV giữ cookie phiên của tài khoản đã đăng nhập; nếu dùng tài khoản Admin cho playlist, bất kỳ thao tác đổi URL hay truy cập thiết bị nào đều có thể chiếm quyền quản trị Grafana."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Grafana kiosk mode được bật cho phòng trực nhưng URL dashboard vẫn cho phép mở Explore và menu datasource; người xem trên màn hình công cộng có thể đi sâu vào dữ liệu raw."
+        resolve: "Kết hợp `?kiosk` (ẩn giao diện điều hướng) với **kiểm soát quyền RBAC thực sự** ở máy chủ cho tài khoản TV: dùng vai trò `Viewer`, tắt quyền `Explore` (`datasources:explore`) và chỉ cấp quyền đọc trên datasource/dashboard tối giản dành riêng cho màn hình trực. Áp dụng để bảo mật màn hình kiosk."
+        knowledge: "Tham số `?kiosk` trên URL chỉ là tùy chọn ẩn thanh menu ở lớp giao diện trình duyệt chứ không ngăn người xem gõ trực tiếp URL `/explore` hay gọi API truy vấn dữ liệu raw."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Dashboard provisioning lấy file JSON từ ConfigMap nhưng file bị mount read-only và Grafana cần ghi trạng thái; pod lặp lại lỗi provisioning sau mỗi lần restart."
+        resolve: "Đảm bảo thư mục dữ liệu trạng thái của Grafana (`/var/lib/grafana` chứa SQLite/plugins) được mount volume **read-write**, tách biệt với thư mục ConfigMap read-only của file YAML/JSON provisioning; nếu dùng `k8s-sidecar` để tải dashboard từ ConfigMap, mount một `emptyDir` read-write chung giữa sidecar và Grafana thay vì mount ConfigMap trực tiếp vào nơi cần ghi. Áp dụng cho triển khai Kubernetes."
+        knowledge: "ConfigMap trong Kubernetes luôn mount ở chế độ chỉ đọc (read-only); xung đột đường dẫn cần ghi trạng thái hoặc thư mục làm việc với volume ConfigMap gây lặp lỗi mỗi lần khởi động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Nhóm xóa datasource cũ nhưng dashboard provisioned còn tham chiếu UID đó; Grafana không tự chuyển sang datasource mới và các panel bị lỗi."
+        resolve: "Trước khi xóa một datasource cũ khỏi provisioning, rà soát toàn bộ file dashboard JSON và alert rules trong Git để cập nhật đồng loạt sang `uid` của datasource mới (hoặc tái sử dụng nguyên `uid` cũ cho datasource thay thế) trong cùng một đợt phát hành. Áp dụng để tránh hỏng panel hàng loạt."
+        knowledge: "Grafana không tự động chuyển đổi các tham chiếu `datasource.uid` đã lưu trong dashboard JSON khi một datasource cũ bị xóa bỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Đội di chuyển từ Prometheus sang Mimir nhưng giữ query có hàm hoặc label không tương thích; panel chỉ sai ở một số cluster sau migration."
+        resolve: "Kiểm thử toàn bộ bộ câu lệnh dashboard trên cụm Mimir staging trước khi di trú, rà soát các khác biệt về hàm thử nghiệm, nhãn ngoại gắn khi `remote_write` (như `cluster`, `replica`) và `scrape_interval`, rồi chuẩn hóa nhãn ở tầng gửi `remote_write` để giữ truy vấn đồng nhất xuyên suốt các cụm. Áp dụng khi chuyển từ Prometheus sang Mimir."
+        knowledge: "Dù Mimir hỗ trợ PromQL chuẩn, sự khác biệt về cấu hình gắn nhãn tự động khi `remote_write`, phiên bản engine hoặc tính năng thử nghiệm có thể làm một số câu lệnh trả kết quả sai ở cụm mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Grafana hỗ trợ plugin datasource nhưng phiên bản plugin khác nhau giữa replica; người dùng mở dashboard qua các pod khác nhau nhận kết quả khác nhau."
+        resolve: "Đóng gói cố định tất cả plugin với **phiên bản ghim chặt (pinned versions)** ngay vào container image Grafana trong bước CI build thay vì tải động lúc pod khởi động (`GF_INSTALL_PLUGINS` không ghim version) hay dùng volume rời, và thực hiện rolling update đồng bộ mọi replica. Áp dụng cho cụm Grafana HA."
+        knowledge: "Cài đặt plugin động khi khởi chạy hoặc lệch image giữa các pod khiến mỗi replica mang một phiên bản plugin khác nhau, gây hành vi panel không nhất quán qua Load Balancer."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Nhóm muốn điều tra mất trace nhưng dashboard chỉ có panel trace count; không có panel OTLP ingest errors, exporter failures hoặc sampling ratio để khoanh vùng pipeline."
+        resolve: "Xây dựng dashboard **Tracing Pipeline Health** giám sát đầy đủ các metric nội bộ của OTel Collector và SDK: tốc độ span nhận vào (`otelcol_receiver_accepted_spans`), span bị từ chối (`refused_spans`), kích thước hàng đợi (`exporter_queue_size`), lỗi gửi (`send_failed_spans`) và tỷ lệ giữ mẫu thực tế của `tail_sampling`. Áp dụng để khoanh vùng chính xác điểm mất trace."
+        knowledge: "Panel đếm số trace ở đích cuối không phân biệt được nguyên nhân thiếu dữ liệu là do ứng dụng không gửi, Collector rớt hàng đợi hay do chính sách sampling chủ động loại bỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []

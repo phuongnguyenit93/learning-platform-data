@@ -1,0 +1,85 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Phân tích rủi ro, phụ thuộc dịch vụ và mục tiêu RTO/RPO"
+    questions:
+      - index: 0
+        question: "Khi xây dựng kế hoạch khôi phục sau thảm họa cho hệ thống thương mại điện tử, bạn sẽ thực hiện phân tích tác động kinh doanh và lập bản đồ phụ thuộc giữa API, cơ sở dữ liệu, DNS, định danh và dịch vụ bên thứ ba như thế nào để xác định thứ tự phục hồi?"
+        knowledge: "Cần nắm phương pháp Business Impact Analysis (BIA) kết hợp đồ thị phụ thuộc dịch vụ (service dependency graph) để phân loại mức độ trọng yếu (tiering) và nhận diện phụ thuộc ẩn hoặc phụ thuộc vòng (như DNS, hệ thống xác thực/IAM, KMS trước khi lớp ứng dụng và dữ liệu khởi chạy). Trọng tâm là xác định critical path và sắp xếp sóng phục hồi (recovery wave) từ hạ tầng nền tảng đến dịch vụ lõi rồi dịch vụ ngoại vi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ cùng các bên nghiệp vụ xác lập RTO và RPO cho dịch vụ thanh toán, tìm kiếm và báo cáo ra sao, đồng thời kiểm tra tính khả thi của những mục tiêu đó trước các kịch bản mất máy chủ, mất vùng và mất toàn bộ khu vực?"
+        knowledge: "Cần hiểu định nghĩa và đánh đổi chi phí của RTO (thời gian gián đoạn tối đa chấp nhận được) và RPO (mức mất dữ liệu tối đa chấp nhận được) theo từng luồng nghiệp vụ có độ nhạy khác nhau (giao dịch tài chính vs tìm kiếm/báo cáo). Đồng thời cần nắm cách phân rã giới hạn vật lý qua từng miền lỗi (single host, AZ, region) — bao gồm replication lag, thời gian phát hiện, thời gian khôi phục dữ liệu và DNS TTL — để chứng minh mục tiêu cam kết khả thi về mặt kỹ thuật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Chiến lược sao lưu, bảo vệ bản sao lưu và tính nhất quán dữ liệu"
+    questions:
+      - index: 0
+        question: "Đối với cơ sở dữ liệu giao dịch cần khôi phục tới một thời điểm gần sự cố, bạn sẽ thiết kế lịch sao lưu đầy đủ, sao lưu gia tăng hoặc nhật ký giao dịch, thời hạn lưu giữ và kiểm thử point-in-time recovery như thế nào?"
+        knowledge: "Cần nắm cơ chế Point-in-Time Recovery (PITR) kết hợp bản sao lưu đầy đủ (full snapshot), sao lưu gia tăng (incremental) và lưu trữ liên tục nhật ký giao dịch (WAL/binlog archiving) để thu hẹp RPO về mức giây/phút. Trọng tâm là đánh đổi giữa chu kỳ full backup với thời gian phát lại log (ảnh hưởng RTO), thiết lập chính sách lưu giữ (retention/GFS) đáp ứng tuân thủ, và kiểm thử phục hồi thực tế trên môi trường tách biệt vì bản sao lưu chưa phục hồi thử chưa thể coi là hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu tài khoản quản trị cloud bị chiếm quyền và bản sao lưu trực tuyến có nguy cơ bị xóa, bạn sẽ bảo vệ bản sao lưu bằng cô lập quyền, mã hóa, lưu trữ bất biến và bản sao ở miền lỗi độc lập như thế nào?"
+        knowledge: "Cần vận dụng mô hình bảo vệ bản sao lưu theo nguyên tắc bất biến và cách ly miền tin cậy (air-gapped / isolated backup account): tách biệt tài khoản lưu trữ backup khỏi tài khoản vận hành production với quyền xóa bị chặn hoàn toàn (SCP/deny policy, WORM / Object Lock compliance mode), mã hóa bằng khóa quản lý độc lập ở miền lỗi khác, và áp dụng quy tắc sao lưu đa bản/đa vùng (như 3-2-1-1-0) để chống cả tấn công ransomware lẫn chiếm quyền quản trị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi dữ liệu đơn hàng nằm trong cơ sở dữ liệu còn sự kiện xử lý nằm trong hàng đợi, bạn sẽ xác định ranh giới nhất quán và kiểm chứng dữ liệu sau phục hồi ra sao để tránh mất giao dịch hoặc xử lý trùng lặp?"
+        knowledge: "Cần hiểu thách thức nhất quán dữ liệu đa kho lưu trữ (cross-store consistency) khi cơ sở dữ liệu và message broker có RPO hoặc điểm snapshot lệch nhau sau sự cố. Trọng tâm là thiết kế ranh giới nhất quán ứng dụng (như transactional outbox pattern, consumer idempotency, deduplication key) và quy trình đối soát hậu phục hồi (reconciliation giữa trạng thái đơn hàng, offset/dead-letter hàng đợi và hệ thống thanh toán) để tránh mất hoặc nhân đôi giao dịch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Replication, kiến trúc dự phòng, failover và failback"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn replication đồng bộ hay bất đồng bộ giữa hai vùng dựa trên độ trễ, thông lượng, RPO và khả năng chịu lỗi như thế nào, và sẽ kiểm soát nguy cơ split-brain khi kết nối giữa hai vùng bị gián đoạn ra sao?"
+        knowledge: "Cần nắm đánh đổi theo định lý CAP/PACELC giữa sao chép đồng bộ (RPO = 0 nhưng tăng độ trễ ghi theo RTT mạng và giảm tính sẵn sàng khi mất kết nối) với sao chép bất đồng bộ (giữ hiệu năng ghi cục bộ nhưng chấp nhận replication lag và rủi ro mất dữ liệu). Đồng thời cần hiểu cơ chế ngăn split-brain khi phân vùng mạng qua quorum/witness node thứ ba, fencing (STONITH/lease lock) và nguyên tắc chỉ thăng cấp thủ công hoặc có xác nhận trọng tài khi mất liên vùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Với ứng dụng có lưu lượng không đều, bạn sẽ so sánh khôi phục từ backup, pilot light, warm standby và active-active theo RTO, RPO, độ phức tạp vận hành cùng chi phí duy trì như thế nào?"
+        knowledge: "Cần nắm phổ kiến trúc DR từ lạnh đến nóng (Backup & Restore, Pilot Light, Warm Standby, Active-Active): hiểu thành phần nào được giữ chạy sẵn (chỉ dữ liệu, dữ liệu + lõi tối thiểu, bản thu nhỏ sẵn sàng scale, hay phục vụ đồng thời đa vùng) và tác động lên RTO, RPO, chi phí tĩnh/động cũng như độ phức tạp đồng bộ dữ liệu và định tuyến. Với lưu lượng biến động, cần đánh giá khả năng auto-scaling trong kịch bản failover để tránh thiếu năng lực đột ngột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi vùng chính ngừng hoạt động trong giờ cao điểm, bạn sẽ thiết kế các bước failover từ xác nhận sự cố, cô lập nơi ghi dữ liệu cũ, kích hoạt cơ sở dữ liệu dự phòng đến chuyển lưu lượng và kiểm tra sức khỏe dịch vụ như thế nào?"
+        knowledge: "Cần nắm trình tự chuyển đổi dự phòng an toàn (failover sequence) tránh rủi ro ghi hai đầu: xác minh sự cố bằng đa tín hiệu để tránh kích hoạt nhầm (flapping), cô lập/cắt quyền ghi ở vùng cũ (fencing/read-only) trước khi thăng cấp (promote) bản sao dữ liệu dự phòng, mở rộng năng lực tính toán đón tải cao điểm, cập nhật định tuyến DNS/global load balancer có kiểm soát TTL, và xác thực sức khỏe đầu cuối (synthetic checks) trước khi mở toàn bộ lưu lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Sau khi vùng chính hoạt động trở lại nhưng vùng dự phòng đã nhận nhiều giao dịch mới, bạn sẽ lập kế hoạch failback và đồng bộ dữ liệu như thế nào để ngăn ghi đè, mất cập nhật và gián đoạn người dùng?"
+        knowledge: "Cần hiểu rằng failback không phải thao tác bật lại vùng cũ mà là một cuộc chuyển đổi vai trò có kiểm soát: đảo chiều luồng replication từ vùng đang hoạt động (vùng dự phòng) về vùng chính để đồng bộ toàn bộ giao dịch mới phát sinh, xử lý hoặc đối chiếu dữ liệu cũ còn sót trước khi cắt kết nối, thiết lập cửa sổ chuyển ghi (drain traffic -> chờ lag bằng 0 -> cắt write -> chuyển primary) nhằm tránh ghi đè ngược và mất cập nhật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Runbook, diễn tập khôi phục và tối ưu chi phí DR"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xây dựng runbook khôi phục gồm điều kiện kích hoạt, người có thẩm quyền quyết định, quyền truy cập khẩn cấp, đầu mối liên lạc và bước xác minh nào để đội trực ca có thể thực hiện nhất quán khi hệ thống chính không khả dụng?"
+        knowledge: "Cần nắm cấu trúc một DR runbook có thể thực thi trong khủng hoảng: tiêu chí kích hoạt định lượng và ma trận thẩm quyền ra quyết định (Incident Commander/business sign-off), cơ chế truy cập khẩn cấp (break-glass credentials) độc lập với hệ thống định danh ở vùng đang hỏng, kênh liên lạc dự phòng, từng bước thao tác tự động hóa kèm điều kiện kiểm tra đầu ra (verification gates) và tiêu chí hủy bỏ/quay lui rõ ràng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Trong một cuộc diễn tập mô phỏng mất toàn bộ khu vực, bạn sẽ đo RTO/RPO thực tế, kiểm tra tính toàn vẹn dữ liệu, xác thực đường truy cập người dùng và ghi nhận sai lệch so với mục tiêu như thế nào?"
+        knowledge: "Cần hiểu phương pháp thiết kế và đo lường diễn tập DR (DR drill / chaos simulation) sát thực tế: ghi nhận các mốc thời gian chuẩn (phát hiện, ra quyết định, thăng cấp dữ liệu, mở rộng compute, chuyển lưu lượng) để tính RTO thực tế và đối chiếu timestamp/sequence dữ liệu cuối cùng cho RPO thực tế. Trọng tâm là kiểm tra toàn vẹn dữ liệu bằng checksum/đối soát nghiệp vụ, kiểm thử đường truy cập người dùng qua mạng ngoài và lập báo cáo khắc phục các giả định ẩn hoặc nút thắt vượt ngưỡng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi ngân sách DR bị cắt giảm nhưng yêu cầu phục hồi vẫn nghiêm ngặt, bạn sẽ ưu tiên tự động hóa dựng lại hạ tầng, bảo vệ các phụ thuộc quan trọng, kiểm thử định kỳ và lựa chọn mức dự phòng ra sao để kiểm soát rủi ro còn lại?"
+        knowledge: "Cần vận dụng nguyên lý tối ưu hóa chi phí DR dựa trên rủi ro (risk-based tiering): thay vì duy trì hạ tầng tính toán nhàn rỗi đắt đỏ cho mọi dịch vụ, ưu tiên ngân sách cho tính bất biến của dữ liệu lõi và các dịch vụ Tier-0 có RPO chặt chẽ, kết hợp Infrastructure as Code và pipeline tự động hóa để rút ngắn RTO ở mô hình Pilot Light hoặc Backup & Restore. Đồng thời cần minh bạch hóa rủi ro tồn dư (residual risk) với nghiệp vụ và duy trì diễn tập tự động chi phí thấp để bảo đảm khả năng phục hồi thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []

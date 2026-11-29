@@ -1,0 +1,1024 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Phương pháp chẩn đoán có hệ thống và Khoanh vùng sự cố"
+    questions:
+      - index: 0
+        question: "Bạn sẽ bắt đầu điều tra khi người dùng chỉ báo rằng ứng dụng không truy cập được mà chưa có thêm thông tin như thế nào?"
+        knowledge: "Vận dụng bước thu thập ngữ cảnh ban đầu (triage): xác định URL/endpoint cụ thể, mã lỗi hoặc ảnh chụp màn hình, thời điểm khởi phát và vị trí mạng của người dùng trước khi bắt đầu kiểm tra kỹ thuật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ đặt những câu hỏi nào để làm rõ triệu chứng, thời điểm bắt đầu và mức ảnh hưởng của một sự cố mạng?"
+        knowledge: "Nắm khung phân loại triệu chứng sự cố: phân biệt 'không thể kết nối' với 'chậm' hoặc 'báo lỗi ứng dụng', xác định tần suất liên tục hay ngắt quãng, đối tượng bị ảnh hưởng và mốc thay đổi gần nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt sự cố xảy ra ở một người dùng, một mạng con, một vùng địa lý hay toàn bộ dịch vụ bằng cách nào?"
+        knowledge: "Áp dụng kỹ thuật khoanh vùng bán kính ảnh hưởng (blast radius): đối chiếu tín hiệu từ nhiều điểm quan sát (client cục bộ, mạng nội bộ, nhiều ISP/region, synthetic monitoring và metric server) để định vị phạm vi lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết lập một mốc thời gian sự cố từ log, metric và các thay đổi triển khai gần nhất như thế nào?"
+        knowledge: "Hiểu phương pháp dựng incident timeline: đồng bộ múi giờ, đối chiếu thời điểm đột biến lỗi trên đồ thị metric/access log với lịch sử deploy, thay đổi DNS, firewall hoặc chứng chỉ gần kề."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định dịch vụ nào bị ảnh hưởng và dịch vụ nào còn hoạt động để thu hẹp phạm vi điều tra ra sao?"
+        knowledge: "Vận dụng phép so sánh chéo giữa các phụ thuộc dùng chung (shared dependency mapping): nếu nhiều dịch vụ qua cùng gateway/DNS đều lỗi thì nghi vấn tầng hạ tầng chung; nếu chỉ một dịch vụ lỗi thì khoanh vùng nhánh riêng của nó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ chọn một đường đi request đại diện để xây dựng giả thuyết về vị trí lỗi như thế nào?"
+        knowledge: "Hiểu cách lần theo kiến trúc end-to-end của một request mẫu (client -> DNS -> gateway/firewall -> load balancer -> proxy -> backend) để đặt giả thuyết kiểm chứng được ở từng chặng trung gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ áp dụng mô hình TCP/IP hoặc OSI để sắp xếp thứ tự kiểm tra thay vì thử cấu hình ngẫu nhiên ra sao?"
+        knowledge: "Áp dụng chiến lược kiểm tra theo tầng (bottom-up từ vật lý/IP/routing -> DNS -> TCP -> TLS -> HTTP hoặc divide-and-conquer từ tầng giữa), loại trừ từng lớp bằng bằng chứng đo đạc trước khi sửa cấu hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt lỗi có thể tái hiện ổn định với lỗi xuất hiện ngắt quãng và lựa chọn cách đo phù hợp như thế nào?"
+        knowledge: "Phân tách phép đo chủ động tức thời (curl, dig, tcpdump tức thì cho lỗi tái hiện được) với giám sát thụ động dài hạn (continuous probing, ring-buffer packet capture, log aggregation theo tỷ lệ cho lỗi chập chờn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ thiết lập phép thử đối chứng giữa máy gặp lỗi và máy hoạt động bình thường như thế nào?"
+        knowledge: "Vận dụng phương pháp so sánh A/B có kiểm soát: giữ nguyên đích đến và đường dẫn, đối chiếu cấu hình DNS, route, proxy, chứng chỉ và kết quả packet/curl giữa máy lỗi và máy sạch để cô lập biến khác biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xác định bằng chứng nào đủ để kết luận một lớp mạng đang hoạt động đúng trước khi chuyển sang lớp tiếp theo?"
+        knowledge: "Nắm tiêu chí chứng minh từng tầng: phân giải đúng IP ở tầng DNS, đến được đích/gateway ở tầng IP, hoàn tất SYN/SYN-ACK/ACK ở TCP, thương lượng thành công chứng chỉ ở TLS và nhận mã trạng thái đúng ở HTTP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ chọn kiểm tra phía client, mạng trung gian hay server trước dựa trên những dấu hiệu nào?"
+        knowledge: "Sử dụng dấu hiệu phân bổ lỗi để chọn điểm bắt đầu: lỗi cô lập ở một máy ưu tiên kiểm tra client; lỗi trên một phân khúc mạng hướng tới gateway/firewall/DNS; lỗi toàn cầu với cùng triệu chứng ưu tiên kiểm tra server/edge."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ ghi lại các giả thuyết và kết quả kiểm tra để tránh lặp lại phép thử hoặc bỏ sót nguyên nhân như thế nào?"
+        knowledge: "Thực hành nhật ký điều tra có cấu trúc (hypothesis-test-observation log): ghi rõ giả thuyết đang kiểm, lệnh/công cụ chạy, kết quả thực tế và kết luận loại trừ hay xác nhận để phối hợp nhóm hiệu quả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ đánh giá độ tin cậy của báo cáo lỗi từ trình duyệt so với kết quả đo trực tiếp từ terminal ra sao?"
+        knowledge: "Phân biệt lớp trừu tượng của trình duyệt (chứa cache DNS/HSTS, extension, chính sách CORS, DoH riêng) với công cụ CLI (curl, dig, openssl s_client) phản ánh chính xác giao tiếp mạng ở tầng hệ điều hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ phân biệt mất kết nối hoàn toàn, độ trễ cao, thông lượng thấp và lỗi ứng dụng bằng những chỉ số nào?"
+        knowledge: "Đối chiếu các nhóm chỉ số phân biệt: packet loss/timeout/RST (mất kết nối), RTT/TTFB/handshake time (độ trễ), băng thông truyền tải Mbps/window size (thông lượng) và HTTP 4xx/5xx cùng thời gian xử lý backend (lỗi ứng dụng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ quyết định khi nào cần cô lập một thay đổi gần đây và khi nào nên tiếp tục thu thập dữ liệu trước khi rollback?"
+        knowledge: "Cân bằng giữa khôi phục dịch vụ (MTTR khi thay đổi mới trùng khớp thời điểm sự cố nghiêm trọng) với bảo toàn bằng chứng điều tra (chụp snapshot log/metric/packet nhanh trước khi rollback nếu sự cố khó tái hiện)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ giữ an toàn cho hệ thống đang phục vụ production khi thực hiện các phép thử mạng có thể tạo tải như thế nào?"
+        knowledge: "Áp dụng nguyên tắc đo lường ít xâm lấn (non-intrusive diagnostics): dùng bộ lọc hẹp khi capture, giới hạn băng thông/thời gian khi chạy iperf, tránh flood probe và ưu tiên phép thử read-only trên đường đi sản xuất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ sử dụng biểu đồ thời gian để liên hệ các đợt tăng lỗi với CPU, kết nối, DNS và thay đổi cấu hình ra sao?"
+        knowledge: "Khai thác kỹ thuật đối chiếu đa chuỗi thời gian (metric correlation): xếp chồng đồ thị error rate, CPU/memory, số kết nối mở, DNS latency và deployment markers để nhận diện chuỗi nhân quả thay vì phỏng đoán rời rạc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ thông báo tình trạng và mức độ chắc chắn của giả thuyết cho các nhóm ứng dụng, mạng và bảo mật như thế nào?"
+        knowledge: "Nắm nguyên tắc truyền thông sự cố minh bạch: tách rõ dữ kiện đã quan sát bằng bằng chứng, giả thuyết đang kiểm chứng, phạm vi tác động và hành động tiếp theo dự kiến cho từng nhóm liên quan."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Tầng Vật lý, Liên kết dữ liệu, IP, DHCP, ARP và IPv6"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt lỗi kết nối vật lý với lỗi cấu hình địa chỉ IP trên một máy trạm như thế nào?"
+        knowledge: "Phân tách kiểm tra tầng 1/2 (trạng thái link up/down, tín hiệu vật lý/Wi-Fi, bộ đếm frame lỗi) với tầng 3 (sự tồn tại của địa chỉ IP hợp lệ, subnet mask, gateway và trạng thái cấp phát DHCP)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm tra trạng thái interface, tốc độ liên kết, duplex và bộ đếm lỗi để đánh giá một kết nối Ethernet ra sao?"
+        knowledge: "Nắm các thông số chuẩn của NIC (link carrier, speed/duplex mismatch, RX/TX drops, errors, collisions) từ công cụ hệ thống (như ip link, ethtool) để phát hiện suy giảm vật lý hoặc đàm phán sai cổng switch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân tích các dấu hiệu packet drop, CRC error hoặc interface reset để xác định nguy cơ lỗi dây cáp hay thiết bị như thế nào?"
+        knowledge: "Phân biệt lỗi toàn vẹn khung tin vật lý (CRC/FCS error, frame alignment thường do cáp hỏng, đầu bấm, SFP lỗi) với buffer drop do quá tải hàng đợi phần mềm hay interface flap do nguồn/cổng switch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đối chiếu lỗi xảy ra trên Wi-Fi với kết nối có dây để khoanh vùng yếu tố sóng hoặc roaming như thế nào?"
+        knowledge: "Áp dụng phép kiểm chứng cô lập môi trường truyền: so sánh độ ổn định và packet loss trên cùng mạng khi cắm dây Ethernet so với Wi-Fi để xác nhận hay loại trừ nhiễu vô tuyến và sự cố chuyển vùng AP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá ảnh hưởng của tín hiệu Wi-Fi yếu, nhiễu và chuyển access point đến độ trễ gói tin ra sao?"
+        knowledge: "Hiểu cơ chế tầng vô tuyến: tỷ lệ SNR thấp và nhiễu kênh buộc tái truyền khung ở tầng 2 (L2 retries), hạ tốc độ điều chế và tạo gai jitter/mất gói tức thời trong quá trình roaming giữa các AP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm tra địa chỉ IP, subnet mask, default gateway và DNS server được cấp cho thiết bị bằng công cụ nào?"
+        knowledge: "Biết các lệnh kiểm tra cấu hình mạng thực tế theo hệ điều hành (ip addr/ip route, ifconfig, ipconfig /all, nmcli, resolvectl) để xác nhận tham số lớp 3 đang hoạt động trên interface."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt lỗi địa chỉ IP tĩnh, DHCP cấp sai và xung đột địa chỉ IP bằng các bước kiểm chứng nào?"
+        knowledge: "Kiểm tra nguồn gốc cấu hình IP (static vs DHCP lease), đối chiếu dải cấp phát hợp lệ của subnet và phát hiện trùng lặp IP qua ARP/DAD (Duplicate Address Detection) hoặc log xung đột địa chỉ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ kiểm tra quá trình DHCP Discover, Offer, Request và Acknowledge khi client không nhận được cấu hình mạng như thế nào?"
+        knowledge: "Nắm chu trình bắt tay DORA của DHCP (UDP port 67/68, broadcast/relay agent): bắt gói tại client hoặc DHCP relay để biết gói dừng ở bước Discover không tới server, thiếu Offer hay bị chặn Request/ACK."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ tìm nguyên nhân client nhận địa chỉ tự gán thay vì địa chỉ từ DHCP server như thế nào?"
+        knowledge: "Hiểu cơ chế APIPA/link-local fallback (169.254.0.0/16): xảy ra khi client không nhận phản hồi từ DHCP server do mất kết nối VLAN/switch, DHCP pool cạn IP hoặc DHCP relay/snooping chặn gói."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ tính toán mạng con và kiểm tra hai địa chỉ IPv4 có thể giao tiếp trực tiếp hay cần qua router ra sao?"
+        knowledge: "Vận dụng phép toán AND nhị phân giữa IP và subnet mask để xác định Network ID; nếu hai host cùng Network ID sẽ dùng ARP giao tiếp L2 trực tiếp, khác Network ID buộc phải gửi frame tới MAC của default gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ dùng ví dụ nào để chứng minh subnet mask sai khiến thiết bị chọn nhầm đường đi tới địa chỉ đích?"
+        knowledge: "Hiểu hệ quả cấu hình prefix quá rộng (coi host ở mạng khác là cùng LAN nên phát ARP thay vì gửi qua gateway) hoặc quá hẹp (đẩy traffic cùng LAN qua router không cần thiết hoặc gây bất đối xứng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ sử dụng ARP table để xác định việc phân giải IP sang MAC trong cùng mạng LAN có hoạt động như mong đợi hay không?"
+        knowledge: "Nắm ý nghĩa các trạng thái trong bảng ARP/neighbor cache (REACHABLE, STALE, INCOMPLETE/FAILED): trạng thái incomplete hoặc thiếu mục ánh xạ IP đích/gateway cho thấy L2 không phân giải được địa chỉ vật lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ chẩn đoán trường hợp ARP request không được trả lời dù thiết bị đích đang bật bằng những bước nào?"
+        knowledge: "Xác định các nguyên nhân chặn phân giải ARP: sai VLAN/subnet giữa hai đầu, broadcast bị lọc hoặc port isolation trên switch, firewall nội bộ chặn hoặc máy đích không cấu hình đúng IP trên interface."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ phân biệt lỗi VLAN tagging, cổng switch và chính sách cô lập mạng khi hai máy cùng subnet không giao tiếp được ra sao?"
+        knowledge: "Phân biệt sai cấu hình access/trunk VLAN ID (802.1Q tag bị drop), trạng thái cổng switch (shutdown/err-disabled/port-security) và tính năng Private VLAN/client isolation ngăn các host cùng subnet nói chuyện trực tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ kiểm tra duplicate IP hoặc địa chỉ MAC thay đổi bất thường bằng ARP và log mạng như thế nào?"
+        knowledge: "Theo dõi hiện tượng ARP flapping (nhiều MAC khác nhau trả lời cùng một IP qua Gratuitous ARP/ARP reply) trên packet capture kết hợp bảng MAC address table của switch để tìm cổng phát sinh xung đột hoặc giả mạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ dùng IPv6 Neighbor Discovery để kiểm tra tương đương các vấn đề ARP trong mạng IPv6 ra sao?"
+        knowledge: "Hiểu giao thức NDP (ICMPv6 Neighbor Solicitation và Neighbor Advertisement) thay thế ARP trong IPv6 và cách kiểm tra bảng neighbor cache (ip -6 neigh) cùng lưu lượng multicast liên quan."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ phân biệt địa chỉ IPv6 link-local, global và default route khi chỉ kết nối IPv6 gặp lỗi như thế nào?"
+        knowledge: "Phân biệt phạm vi địa chỉ IPv6 (fe80::/10 chỉ dùng nội bộ liên kết và làm next-hop gateway, khác với Global Unicast 2000::/3 dùng ra ngoài) và kiểm tra bảng định tuyến IPv6 xem có default route qua fe80:: hợp lệ không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ xác định ảnh hưởng của Router Advertisement hoặc DHCPv6 đến cấu hình IPv6 của client ra sao?"
+        knowledge: "Hiểu cơ chế cấp phát địa chỉ và route IPv6: cờ M/O trong ICMPv6 Router Advertisement quyết định client dùng SLAAC, stateless DHCPv6 hay stateful DHCPv6, cũng như truyền thông tin gateway và RDNSS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ kiểm tra thứ tự ưu tiên địa chỉ IPv4 và IPv6 khi một hostname trả cả A lẫn AAAA như thế nào?"
+        knowledge: "Nắm cơ chế chọn địa chỉ theo RFC (getaddrinfo / bảng chính sách prefix) và thuật toán Happy Eyeballs ở client/trình duyệt (ưu tiên IPv6 hoặc đua song song với IPv4 để tránh treo khi một giao thức lỗi)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Chẩn đoán DNS và Phân giải tên miền"
+    questions:
+      - index: 0
+        question: "Bạn sẽ kiểm tra DNS resolver nào thực sự được ứng dụng sử dụng khi cấu hình hệ điều hành và trình duyệt khác nhau ra sao?"
+        knowledge: "Phân biệt các lớp phân giải tên miền: file hosts cục bộ, stub resolver hệ điều hành (resolv.conf, systemd-resolved, nsswitch), cache nội bộ runtime/JVM và cài đặt DoH/proxy riêng bên trong trình duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt lỗi không phân giải được tên với lỗi kết nối đến IP đã phân giải thành công bằng phép thử nào?"
+        knowledge: "Áp dụng phép tách tầng: truy vấn DNS độc lập (dig/nslookup) xem có trả về IP đúng hay không, rồi thử kết nối trực tiếp tới IP đó (kèm Host header/SNI nếu cần) để tách lỗi DNS khỏi lỗi mạng/server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ mô tả chuỗi truy vấn từ stub resolver đến recursive resolver và authoritative server để xác định điểm xảy ra lỗi như thế nào?"
+        knowledge: "Hiểu vai trò từng chặng phân giải DNS: stub resolver gửi truy vấn đệ quy, recursive resolver tìm qua root/TLD/authoritative hoặc đọc cache, và authoritative server giữ bản ghi gốc của vùng tên miền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ dùng dig hoặc nslookup kiểm tra một bản ghi A, AAAA, CNAME hoặc SRV và đối chiếu kết quả ra sao?"
+        knowledge: "Biết đọc các phần chính trong đầu ra dig (HEADER status/flags như RA/AA, QUESTION, ANSWER với TTL và loại bản ghi đích, SERVER phản hồi và QUERY TIME) để xác minh đúng loại record."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ so sánh kết quả truy vấn DNS từ nhiều resolver để phân biệt lỗi cục bộ với lỗi phía authoritative DNS như thế nào?"
+        knowledge: "Thực hiện đối chiếu đa điểm: truy vấn cùng tên miền qua resolver nội bộ, resolver công cộng và trực tiếp authoritative nameserver để biết lỗi nằm ở cấu hình forward/cache cục bộ hay bản ghi gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt NXDOMAIN, NOERROR không có dữ liệu, SERVFAIL, REFUSED và timeout trong quá trình chẩn đoán ra sao?"
+        knowledge: "Hiểu ngữ nghĩa các mã RCODE DNS: NXDOMAIN (tên miền không tồn tại), NOERROR/NODATA (tên tồn tại nhưng không có record loại đang hỏi), SERVFAIL (lỗi phân giải/DNSSEC phía server), REFUSED (chính sách từ chối) và timeout (mất gói/cổng 53 bị chặn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ sử dụng dig +trace để nhận biết delegation nào đang bị lỗi hoặc thiếu bản ghi NS như thế nào?"
+        knowledge: "Nắm cách dig +trace lần theo chuỗi ủy quyền từ root -> TLD -> authoritative NS: phát hiện điểm đứt gãy khi TLD trả bản ghi NS sai, không có glue record hoặc authoritative NS được ủy quyền không phản hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ kiểm tra sự khác biệt giữa dữ liệu DNS tại authoritative server và dữ liệu còn trong cache của resolver ra sao?"
+        knowledge: "Biết chỉ định trực tiếp nameserver trong truy vấn (`dig @authoritative-ns ...` vs `dig @local-resolver ...`) và so sánh giá trị bản ghi cùng TTL đếm ngược còn lại ở resolver."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ chứng minh TTL và negative caching là nguyên nhân khiến bản ghi mới chưa hiển thị cho một số client như thế nào?"
+        knowledge: "Hiểu cơ chế TTL lưu cache kết quả dương tính và tham số SOA minimum/negative TTL lưu kết quả NXDOMAIN/NODATA tại recursive resolver, khiến bản ghi mới cập nhật chưa có hiệu lực cho tới khi hết hạn cache cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xác định trường hợp DNS split-horizon trả kết quả khác nhau giữa mạng nội bộ và Internet bằng cách nào?"
+        knowledge: "Nhận diện kiến trúc split-horizon/split-brain DNS (cùng domain nhưng private view trả IP nội bộ, public view trả IP công khai) bằng cách đối chiếu nguồn resolver/subnet đang gửi truy vấn và dữ liệu zone tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ kiểm tra vòng lặp hoặc quy tắc forward DNS sai giữa mạng doanh nghiệp và cloud như thế nào?"
+        knowledge: "Hiểu cơ chế conditional forwarding giữa DNS on-prem và cloud private resolver: phát hiện vòng lặp chuyển tiếp hai chiều (gây SERVFAIL/timeout và tăng vọt QPS) hoặc missing forwarding rule cho private zone."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xử lý tình huống bản ghi DNS chính xác nhưng ứng dụng tiếp tục dùng IP cũ do cache trong process ra sao?"
+        knowledge: "Nhận biết cơ chế cache DNS bên ngoài OS ở tầng runtime/connection pool (JVM InetAddress cache, HTTP keep-alive connection pool giữ socket tới IP cũ, thư viện client tự cache) đòi hỏi cấu hình TTL phù hợp hoặc làm mới kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ phân biệt lỗi DNSSEC validation với lỗi không thể kết nối đến authoritative server bằng những tín hiệu nào?"
+        knowledge: "Biết cách dùng cờ kiểm tra bỏ qua xác thực (`+cd` - Checking Disabled trong dig): nếu truy vấn thường trả SERVFAIL nhưng `+cd` trả kết quả bình thường thì nguyên nhân là lỗi chữ ký/DS/RRSIG DNSSEC chứ không phải mất kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ kiểm tra tác động của UDP fragmentation hoặc TCP cổng 53 bị chặn khi phản hồi DNS lớn bị lỗi ra sao?"
+        knowledge: "Hiểu cơ chế EDNS0 và fallback sang TCP của DNS: khi gói UDP lớn vượt MTU hoặc bị firewall chặn phân mảnh, cờ TC (Truncated) yêu cầu client chuyển sang TCP/53; nếu TCP/53 bị chặn sẽ gây timeout truy vấn lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ xác định tình huống trình duyệt dùng DNS over HTTPS riêng khiến kết quả khác với resolver của máy như thế nào?"
+        knowledge: "Nhận diện cơ chế DoH (mã hóa DNS qua HTTPS cổng 443 tới resolver bên thứ ba) bỏ qua resolver nội bộ và split-horizon DNS của doanh nghiệp, kiểm chứng bằng devtools/cài đặt trình duyệt và lưu lượng tới resolver DoH."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ đo độ trễ phân giải DNS, cache hit và tỷ lệ lỗi để chứng minh DNS đang góp phần làm chậm request ra sao?"
+        knowledge: "Kết hợp số liệu `time_namelookup` trong curl, query time của dig và metric phía resolver (cache hit ratio, upstream latency, SERVFAIL/timeout rate) để định lượng phần độ trễ thuộc về DNS trong tổng thời gian request."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ xử lý tình huống lookup thành công qua IPv4 nhưng chậm hoặc thất bại qua IPv6 như thế nào?"
+        knowledge: "Hiểu nguyên nhân trả AAAA nhưng đường truyền IPv6 hỏng/bị lọc gây độ trễ chờ timeout trước khi fallback IPv4 (hoặc resolver chậm khi hỏi bản ghi AAAA), cần kiểm tra transport IPv6, Happy Eyeballs và trạng thái mạng IPv6."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Định tuyến (Routing), Ping, Traceroute và VPN"
+    questions:
+      - index: 0
+        question: "Bạn sẽ kiểm tra bảng định tuyến trên client và giải thích một packet được chọn đi qua gateway nào ra sao?"
+        knowledge: "Vận dụng quy tắc chọn tuyến của kernel (Longest Prefix Match trước, sau đó mới xét metric và giao diện mạng) dựa trên kết quả đọc bảng định tuyến (ip route / route print / ip route get)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt default route, route cụ thể và các route có metric khác nhau khi chẩn đoán chọn đường như thế nào?"
+        knowledge: "Hiểu thứ tự ưu tiên định tuyến: route có prefix length dài hơn (host/subnet route) luôn thắng default route (0.0.0.0/0); chỉ khi hai route có cùng prefix length thì mới so sánh metric để chọn đường chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phát hiện lỗi static route khiến request đi được tới server nhưng response không quay về đúng client ra sao?"
+        knowledge: "Nhận diện lỗi định tuyến chiều về (missing return route hoặc asymmetric path qua thiết bị stateful): gói tới được NIC đích qua capture phía server, nhưng server đẩy gói trả lời ra gateway sai hoặc bị firewall trạng thái đánh rớt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Những bước kiểm tra tiếp theo nào cần thực hiện khi ping đến default gateway thành công nhưng Internet vẫn không truy cập được?"
+        knowledge: "Mở rộng kiểm tra ra ngoài phân khúc LAN: xác minh khả năng định tuyến qua các hop tiếp theo, cấu hình NAT/SNAT ra ngoài ở router biên, chính sách firewall outbound và phân giải DNS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ sử dụng ping với địa chỉ IP và hostname để tách giả thuyết DNS khỏi vấn đề reachability ra sao?"
+        knowledge: "Thực hiện phép thử loại trừ đơn giản: ping bằng IP trực tiếp kiểm tra tầng L3/ICMP không qua DNS; so sánh với ping bằng hostname để biết lỗi nằm ở bước phân giải tên hay đường truyền mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ chứng minh dịch vụ TCP vẫn hoạt động khi ping thất bại do ICMP bị chặn bằng phép thử nào?"
+        knowledge: "Hiểu rằng nhiều firewall/cloud security group chặn ICMP Echo nhưng vẫn mở cổng TCP dịch vụ; cần kiểm tra reachability bằng TCP handshake trực tiếp tới cổng đích (nc, curl, Test-NetConnection, tcping)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân tích RTT, packet loss và jitter từ nhiều lượt ping để phân biệt sự cố ổn định với chập chờn ra sao?"
+        knowledge: "Đọc thống kê chuỗi ping dài (min/avg/max/mdev RTT và % packet loss): mất 100% chỉ ra đứt đường/chặn hoàn toàn, trong khi mất gói từng cụm hoặc mdev/max RTT vọt cao phản ánh nghẽn mạng hoặc đường truyền chập chờn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ sử dụng traceroute hoặc tracert để nhận biết các hop trên đường truyền và giới hạn của phép đo này như thế nào?"
+        knowledge: "Nắm cơ chế tăng dần TTL để nhận ICMP Time Exceeded từ từng router trung gian, đồng thời hiểu giới hạn: kết quả chỉ phản ánh chiều đi, giao thức probe (UDP/ICMP/TCP) có thể khác lưu lượng thực và router có thể rate-limit ICMP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ diễn giải dấu sao hoặc hop không phản hồi trong traceroute mà không vội kết luận router đó đang hỏng như thế nào?"
+        knowledge: "Phân biệt control-plane ICMP rate limiting hoặc chính sách ẩn hop (chỉ xuất hiện `*` ở một hop giữa nhưng các hop sau và đích vẫn RTT thấp, 0% loss) với mất gói thật sự (tỷ lệ loss lan truyền từ hop đó tới tận đích)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ kiểm tra đường đi chiều đi và chiều về khi nghi ngờ asymmetric routing hoặc một chiều bị chặn ra sao?"
+        knowledge: "Thực hiện đo hai chiều độc lập (traceroute từ client -> server và ngược lại từ server -> client, kết hợp capture tại cả hai đầu) để phát hiện sai lệch đường đi hoặc mất gói chỉ trên một hướng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ tìm nguyên nhân một tuyến VPN hoạt động với một subnet nhưng không đi được subnet khác như thế nào?"
+        knowledge: "Kiểm tra phạm vi cho phép qua hầm VPN: đối chiếu bảng định tuyến hai đầu, danh sách local/remote traffic selectors (encryption domain trong IPSec hoặc allowed IPs/pushed routes), và firewall rule cho từng CIDR."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ đối chiếu route table, security rule và NAT khi kết nối giữa hai mạng riêng qua cloud thất bại ra sao?"
+        knowledge: "Kiểm tra tuần tự kết nối liên mạng cloud (VPC peering/Transit Gateway): route table của cả hai subnet trỏ đúng đích next-hop, Security Group/NACL mở cả hai chiều và kiểm tra xem có quy tắc NAT không mong muốn làm lệch IP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ phát hiện route conflict giữa mạng VPN và mạng cục bộ khi hai phía dùng dải IP chồng lấn như thế nào?"
+        knowledge: "Nhận diện lỗi overlapping CIDR (ví dụ mạng nhà và mạng công ty cùng dùng 192.168.1.0/24): longest prefix match hoặc route cục bộ ưu tiên hơn khiến gói tin đi nhầm ra LAN thay vì vào tunnel VPN."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ xác định tác động của policy-based routing đến việc một số loại traffic đi qua gateway khác ra sao?"
+        knowledge: "Hiểu cơ chế Policy-Based Routing (ip rule / nhiều routing table theo IP nguồn, port, mark hoặc interface): bảng định tuyến mặc định `main` có thể bị ghi đè khiến cùng một đích nhưng luồng traffic khác nhau đi qua gateway khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ phân biệt mất gói do đường truyền với mất gói do thiết bị đích cố ý giới hạn ICMP bằng bằng chứng nào?"
+        knowledge: "So sánh hành vi tại đích trên đường truyền thực: kiểm tra bằng công cụ như mtr kết hợp đo TCP/ứng dụng qua cổng thật; nếu hop cuối mất ICMP nhưng hop trước sạch và lưu lượng TCP không mất gói/retransmit thì do rate-limit ICMP tại control plane đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ xác định điểm lỗi khi chỉ một availability zone không kết nối được đến dịch vụ ở zone khác như thế nào?"
+        knowledge: "Khoanh vùng cấp AZ: đối chiếu route table và NACL riêng của subnet thuộc AZ bị lỗi, kiểm tra trạng thái liên kết liên vùng/NAT gateway theo AZ và xác nhận endpoint dịch vụ đích có khỏe trên các AZ tương ứng không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "MTU, Path MTU Discovery, NAT và Firewall"
+    questions:
+      - index: 0
+        question: "Bạn sẽ kiểm tra MTU của interface và đường truyền khi packet nhỏ thành công nhưng packet lớn thất bại như thế nào?"
+        knowledge: "Hiểu mối liên hệ giữa MTU (thường 1500 byte trên Ethernet) và triệu chứng cắt gói lớn: kiểm tra MTU từng interface trên client/server và đo kích thước payload tối đa qua được đường truyền mà không bị drop."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ dùng phép thử có bật cờ không phân mảnh để tìm path MTU mà không làm gián đoạn dịch vụ ra sao?"
+        knowledge: "Nắm cách thực hiện binary search kích thước gói tin với cờ Don't Fragment (`ping -M do -s <size>` trên Linux hoặc `ping -f -l <size>` trên Windows), tính cộng thêm 28 byte IP/ICMP header để xác định chính xác Path MTU."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích black-hole Path MTU Discovery ảnh hưởng đến kết nối TCP hoặc TLS ra sao?"
+        knowledge: "Hiểu cơ chế PMTUD: khi router có MTU nhỏ drop gói mang cờ DF và gửi ICMP Fragmentation Needed (Type 3 Code 4), nhưng firewall chặn gói ICMP đó khiến bên gửi không giảm kích thước gói và kết nối TCP/TLS bị treo ngay sau handshake khi truyền certificate hoặc dữ liệu lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm tra ảnh hưởng của tunnel VPN và encapsulation khiến kích thước packet vượt MTU như thế nào?"
+        knowledge: "Nắm khái niệm overhead đóng gói của giao thức tunnel (VXLAN, GRE, IPSec, WireGuard cộng thêm 20–80+ byte header): gói 1500 byte sau khi bọc thêm header tunnel vượt MTU vật lý gây phân mảnh hoặc rớt gói."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định khi nào điều chỉnh MSS clamping là phương án phù hợp và cần chứng minh nguyên nhân gì trước khi áp dụng?"
+        knowledge: "Hiểu cơ chế TCP MSS clamping (sửa trường MSS trong gói SYN/SYN-ACK để giữ gói TCP nhỏ hơn path MTU trừ header) và điều kiện tiên quyết: phải chứng minh được sự cố do MTU/PMTUD black-hole trên đường tunnel trước khi giảm MSS hoặc hạ MTU interface."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm tra NAT gateway hoặc SNAT khi nhiều máy có thể ra Internet nhưng một số kết nối đột ngột bị timeout ra sao?"
+        knowledge: "Nắm cơ chế dịch địa chỉ nguồn theo 5-tuple của NAT/SNAT: kiểm tra giới hạn số port ephemeral trên mỗi IP public, tỷ lệ cấp phát port mới, timeout bảng ánh xạ và log drop của thiết bị NAT khi lưu lượng tăng đột biến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt lỗi NAT translation, hết cổng nguồn và timeout của bảng conntrack bằng các metric nào?"
+        knowledge: "Phân biệt bộ đếm trạng thái bảng kết nối: conntrack count chạm `nf_conntrack_max` (gây drop gói mới), SNAT port exhaustion (không cấp được port cho cặp đích-cổng cụ thể) và idle entry eviction làm gói hợp lệ đến sau bị drop hoặc gửi RST."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ theo dõi một kết nối qua firewall stateful để xác định chiều nào của traffic bị từ chối như thế nào?"
+        knowledge: "Hiểu cách hoạt động của bảng trạng thái firewall (session table): đối chiếu session log và counter ở cả ingress và egress firewall, đồng thời phân biệt chính sách chặn chiều đi (SYN bị drop) với asymmetric routing làm gói trả lời không khớp session."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ kiểm tra chính sách firewall theo IP nguồn, IP đích, cổng, giao thức và hướng kết nối bằng quy trình nào?"
+        knowledge: "Vận dụng đánh giá rule set theo đúng thứ tự ưu tiên từ trên xuống dưới (first-match), xác nhận chính xác 5-tuple thực tế (gồm cả IP sau NAT), hướng inbound/outbound và phân biệt hành động DROP (im lặng gây timeout) với REJECT (trả RST/ICMP unreachable)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân biệt lỗi bị chặn bởi host firewall, security group, network ACL và thiết bị mạng trung gian ra sao?"
+        knowledge: "Áp dụng chiến lược cô lập theo lớp ranh giới bảo vệ: capture trực tiếp tại NIC của host (nếu thấy gói vào tới host nhưng socket không nhận thì do host firewall), so sánh với VPC Flow Logs (phân biệt SG stateful và NACL stateless) và capture trước/sau firewall biên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xác định vì sao một kết nối TCP đến cùng IP thành công ở cổng 443 nhưng thất bại ở cổng 8443 như thế nào?"
+        knowledge: "Loại trừ các yếu tố L3 dùng chung (IP/routing đã thông qua cổng 443) để tập trung vào yếu tố phụ thuộc cổng: kiểm tra dịch vụ có đang listen trên cổng 8443 ở server hay không, rồi kiểm tra firewall/SG/NACL/proxy lọc theo destination port."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Bắt tay TCP, Socket, Window và Retransmission"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích các bước SYN, SYN-ACK và ACK để khoanh vùng lỗi bắt tay TCP như thế nào?"
+        knowledge: "Nắm 3-way handshake TCP: thiếu SYN-ACK hướng về mất gói chiều đi, thiếu listener hoặc firewall DROP; có SYN-ACK ở server nhưng không về client chỉ ra chặn chiều về; có SYN-ACK ở client nhưng không có ACK chỉ ra lỗi cục bộ phía client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ dùng tcpdump hoặc Wireshark để phân biệt tình huống SYN không đến server với SYN-ACK không quay lại client ra sao?"
+        knowledge: "Áp dụng kỹ thuật bắt gói đồng thời ở cả hai đầu (dual-ended capture): nếu server không thấy SYN thì lỗi chiều đi; nếu server nhận SYN và phát SYN-ACK nhưng client không nhận được SYN-ACK thì lỗi định tuyến hoặc firewall chiều về."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt TCP connection refused với TCP connection timeout dựa trên gói RST và hành vi retransmission như thế nào?"
+        knowledge: "Phân biệt tín hiệu kết thúc chủ động và im lặng: Connection Refused trả về gói TCP RST (hoặc ICMP Port/Admin Unreachable) ngay lập tức khi không có tiến trình lắng nghe hoặc firewall REJECT; Connection Timeout biểu hiện qua chuỗi SYN retransmission theo exponential backoff mà không có phản hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm tra một server có thực sự lắng nghe trên đúng cổng và interface bằng ss, netstat hoặc công cụ tương đương ra sao?"
+        knowledge: "Biết đọc thông tin socket listening (`ss -lntp` / `netstat -lntp`): xác minh trạng thái LISTEN, số port chính xác, tiến trình sở hữu PID/FD và địa chỉ local IP đã bind (0.0.0.0/::, IP interface cụ thể hay loopback)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phát hiện dịch vụ chỉ bind trên loopback nên truy cập từ xa thất bại nhưng gọi tại máy vẫn thành công như thế nào?"
+        knowledge: "Hiểu ý nghĩa địa chỉ bind `127.0.0.1` hoặc `::1`: kernel chỉ chấp nhận kết nối có nguồn/đích trên giao diện loopback nội máy và từ chối (RST) gói SYN từ NIC ngoài vào dù ứng dụng đang chạy bình thường cục bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân tích trạng thái ESTABLISHED, SYN-SENT, SYN-RECV và TIME-WAIT trong bảng socket để tìm nút thắt ra sao?"
+        knowledge: "Nắm ý nghĩa thống kê trạng thái TCP socket: nhiều SYN-SENT cho thấy kết nối ra bị drop/timeout; tích tụ SYN-RECV cảnh báo SYN flood hoặc backlog đầy; quá nhiều TIME-WAIT hoặc CLOSE-WAIT phản ánh cạn ephemeral port hoặc ứng dụng rò rỉ không đóng socket."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ nhận biết cạn file descriptor, backlog hoặc giới hạn số kết nối từ metric và log server như thế nào?"
+        knowledge: "Kết hợp kiểm tra giới hạn hệ điều hành (`ulimit -n`, `somaxconn`, `tcp_max_syn_backlog`), bộ đếm kernel (`ListenOverflows`, `ListenDrops` trong `netstat -s` / `nstat`) và log ứng dụng (`Too many open files`) để phát hiện nghẽn nhận kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ dùng những chỉ số và dấu hiệu trong packet capture để phân biệt mất gói, nghẽn mạng và bên nhận chậm khi TCP retransmission tăng cao?"
+        knowledge: "Phân tích chuỗi tín hiệu TCP trong capture: Duplicate ACK (3 lần) kích hoạt Fast Retransmit thường do mất gói cục bộ; RTO (Retransmission Timeout) kéo dài kèm RTT tăng vọt chỉ ra nghẽn nặng; kết hợp kiểm tra TCP Window giảm sâu để nhận diện bên nhận chậm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ đánh giá tác động của RTT, congestion window và receiver window đến throughput trên liên kết xa ra sao?"
+        knowledge: "Vận dụng công thức giới hạn băng thông TCP (`Throughput <= min(cwnd, rwnd) / RTT`) và khái niệm Bandwidth-Delay Product (BDP): trên đường truyền RTT cao, cửa sổ TCP nhỏ hoặc mất gói làm giảm cwnd sẽ bóp nghẹt thông lượng dù đường truyền còn dư băng thông."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân biệt zero-window, window-full và packet loss khi đọc TCP trace trong Wireshark như thế nào?"
+        knowledge: "Hiểu cơ chế Flow Control vs Congestion Control: `TCP ZeroWindow` do bên nhận thông báo bộ đệm nhận đã đầy (`win=0`, lỗi ở ứng dụng nhận đọc chậm); `TCP Window Full` là bên gửi đã lấp đầy cửa sổ quảng bá của bên nhận; `Packet Loss` bộc lộ qua DupACK/Retransmission/Out-of-Order."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ kiểm tra TCP RST xuất phát từ client, server hay thiết bị trung gian bằng cách thu packet tại nhiều điểm như thế nào?"
+        knowledge: "Áp dụng đối chiếu multi-point capture và thông số IP/TCP trong gói RST (giá trị IP TTL, IP ID, sequence number và hướng gói): nếu gói RST tới client có TTL khác với gói dữ liệu từ server hoặc không xuất hiện trong capture phía server thì RST do thiết bị trung gian sinh ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xử lý trường hợp TCP handshake thành công nhưng ngay sau đó kết nối bị reset hoặc đóng như thế nào?"
+        knowledge: "Phân tách hai nguyên nhân sau khi hoàn tất L4: ứng dụng/proxy server chủ động đóng hoặc reset do quá tải, IP whitelist, giới hạn kết nối hay lỗi TLS ClientHello; hoặc thiết bị kiểm tra/IPS trung gian cắt phiên khi thấy lưu lượng lớp ứng dụng đầu tiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Timeout kết nối, Thông lượng mạng, UDP và Đồng bộ thời gian"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định keepalive và idle timeout ở client, load balancer và firewall gây đứt kết nối lâu như thế nào?"
+        knowledge: "Hiểu tương tác giữa idle timeout của các tầng trung gian (NAT, firewall, ALB/NLB) và chu kỳ TCP/HTTP keepalive: nếu lớp trung gian dọn trạng thái kết nối rỗi trước khi ứng dụng gửi keepalive hoặc tái sử dụng socket từ pool, lần gửi tiếp theo sẽ bị timeout hoặc RST."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân tích một kết nối cứ ngắt đúng sau 60 giây để tìm lớp đang áp dụng timeout ra sao?"
+        knowledge: "Nhận diện dấu hiệu timeout cố định (deterministic timeout): đối chiếu mốc thời gian 60s với cấu hình mặc định của load balancer, reverse proxy, NAT gateway hoặc firewall, kết hợp capture xem bên nào gửi FIN/RST trước hoặc gói tiếp theo rơi vào im lặng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm tra sự khác nhau giữa TCP throughput thấp và HTTP response chậm khi đo trực tiếp đường truyền như thế nào?"
+        knowledge: "Tách biệt hiệu năng truyền tải L4 (đo bằng tốc độ truyền luồng byte liên tục hoặc tải file tĩnh lớn) với độ trễ xử lý ứng dụng L7 (TTFB cao trên payload nhỏ dù băng thông TCP cao), giúp tránh nhầm lỗi chậm database/backend với nghẽn băng thông mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ sử dụng iperf hoặc công cụ đo tương tự để kiểm tra băng thông mà không nhầm kết quả với tốc độ ứng dụng ra sao?"
+        knowledge: "Hiểu phạm vi phép đo tổng hợp của iperf (đo khả năng đẩy TCP/UDP giữa hai endpoint với số luồng song song và window chỉ định), khác với ứng dụng thật bị chi phối bởi TLS handshake, request-response tuần tự, disk I/O và xử lý CPU."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định nghẽn mạng, packet shaping hoặc giới hạn QoS khi lưu lượng tăng vào giờ cao điểm như thế nào?"
+        knowledge: "Quan sát bộ ba chỉ số theo tải giờ cao điểm: độ trễ/jitter tăng dần theo mức sử dụng đường truyền (bufferbloat), tail drop hoặc ECN/shaping làm tăng TCP retransmission và lưu lượng bị kìm phẳng ở đúng ngưỡng băng thông cam kết (policing)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm tra UDP packet loss và hành vi ứng dụng khi giao thức không có cơ chế retransmission như TCP ra sao?"
+        knowledge: "Hiểu đặc tính connectionless và best-effort của UDP: không có ACK/retransmission ở tầng vận chuyển nên phải đo bằng gói tuần tự ứng dụng hoặc iperf UDP (`-u`), đọc bộ đếm `RcvbufErrors`/socket drop ở hệ điều hành và kiểm tra cách ứng dụng tự xử lý mất gói."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ diễn giải việc không nhận phản hồi từ một phép thử UDP như thế nào khi giao thức không có bắt tay như TCP?"
+        knowledge: "Nắm sự mơ hồ của UDP timeout: không nhận được phản hồi có thể do port mở nhưng ứng dụng im lặng, gói đi/về bị firewall DROP, hoặc ứng dụng không hiểu định dạng probe; chỉ khi nhận ICMP Port Unreachable (Type 3 Code 3) mới chắc chắn cổng đích đang đóng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ chẩn đoán vấn đề UDP cho DNS, VoIP hoặc media streaming bằng metric nào ngoài tỷ lệ mất gói?"
+        knowledge: "Vận dụng các chỉ số chất lượng thời gian thực của UDP: jitter (biến động độ trễ đến giữa các gói), gói đến sai thứ tự (out-of-order delivery), burst loss liên tiếp và tràn bộ đệm nhận (UDP receive buffer overflow) gây vỡ tiếng/hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ đánh giá clock skew giữa client và server ảnh hưởng đến kiểm tra TLS và đối chiếu log sự cố ra sao?"
+        knowledge: "Hiểu tác động kép của lệch đồng hồ hệ thống (NTP/Chrony drift): làm sai lệch kết quả kiểm tra thời hạn hiệu lực chứng chỉ TLS (`notBefore`/`notAfter`), hết hạn sớm token JWT/Kerberos và khiến việc ghép mốc thời gian giữa log các máy bị lệch thứ tự nhân quả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Chẩn đoán TLS Handshake và Chứng chỉ"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả các bước TLS handshake cần quan sát sau khi TCP connect thành công như thế nào?"
+        knowledge: "Nắm luồng thông điệp TLS (ClientHello mang SNI/version/cipher/ALPN -> ServerHello -> Certificate & CertificateVerify -> Finished): xác định handshake đứt ở gói nào để khoanh vùng lỗi đàm phán tham số, chứng chỉ hay xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt lỗi kết nối TCP với lỗi TLS handshake khi curl báo không truy cập được HTTPS như thế nào?"
+        knowledge: "Đối chiếu giai đoạn thất bại qua output chi tiết của curl (`-v` và timing metrics): nếu `time_connect` bằng 0 hoặc báo connection timed out/refused thì lỗi ở TCP; nếu TCP connect xong mới báo SSL/TLS alert hoặc EOF trước HTTP header thì lỗi nằm ở TLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ sử dụng openssl s_client hoặc công cụ tương đương để kiểm tra certificate chain và SNI ra sao?"
+        knowledge: "Biết dùng `openssl s_client -connect host:port -servername host -showcerts` để quan sát toàn bộ chuỗi chứng chỉ server trả về, kết quả mã xác minh (`Verify return code`), TLS version/cipher được chọn và kiểm chứng ảnh hưởng của tham số SNI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phát hiện chứng chỉ hết hạn, sai hostname hoặc thiếu intermediate certificate bằng quy trình nào?"
+        knowledge: "Kiểm tra tuần tự các điều kiện tin cậy X.509: thời hạn `Not Before`/`Not After` so với giờ hệ thống, đối chiếu tên miền với trường SAN (Subject Alternative Name, không chỉ CN), và kiểm tra chuỗi từ leaf -> intermediate -> root có liên tục trong trust store client hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân tích vai trò của hostname verification và SNI khi HTTPS thành công qua hostname nhưng thất bại qua địa chỉ IP ra sao?"
+        knowledge: "Hiểu hai cơ chế gắn với tên miền: SNI (Server Name Indication) cho phép server chọn đúng chứng chỉ trong môi trường nhiều virtual host, và Hostname Verification buộc SAN của chứng chỉ phải khớp tên/IP client đang gọi (chứng chỉ thường chỉ chứa DNS SAN chứ không chứa IP SAN)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt lỗi TLS version hoặc cipher suite không tương thích với lỗi không tin cậy CA như thế nào?"
+        knowledge: "Phân biệt theo TLS Alert và giai đoạn handshake: lỗi version/cipher xảy ra ngay sau ClientHello (`handshake_failure` / `protocol_version`) trước khi xác minh chứng chỉ; lỗi CA không tin cậy (`unable to get local issuer certificate` / `unknown_ca`) xảy ra sau khi client nhận chuỗi chứng chỉ server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm tra mutual TLS khi client không xuất trình chứng chỉ hợp lệ hoặc server không chấp nhận identity như thế nào?"
+        knowledge: "Nắm luồng xác thực ngược trong mTLS: server gửi `CertificateRequest` kèm danh sách CA chấp nhận; kiểm tra xem client có gửi client certificate hay gửi chuỗi rỗng, chứng chỉ client có EKU ClientAuth và khớp CA/SAN mà server yêu cầu hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định TLS termination nằm tại load balancer, proxy hay backend bằng log và kết quả thử nghiệm ra sao?"
+        knowledge: "Áp dụng đối chiếu chứng chỉ thực tế (fingerprint/serial/issuer) khi gọi qua điểm biên so với gọi trực tiếp backend, kết hợp kiểm tra giao thức kết nối tại backend (HTTP hay HTTPS) và header chuyển tiếp như `X-Forwarded-Proto`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân tích tình huống TLS handshake thành công tại edge proxy nhưng thất bại trên kết nối proxy đến upstream như thế nào?"
+        knowledge: "Tách biệt hai phiên TLS độc lập trong mô hình TLS re-encryption: client-to-proxy thành công nhờ cert công khai ở biên, nhưng proxy-to-upstream gặp lỗi do proxy thiếu CA nội bộ tin cậy cert upstream, lệch SNI hoặc phiên bản TLS phía backend (thường trả HTTP 502)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xác định trường hợp kiểm tra TLS bị ảnh hưởng bởi middlebox hoặc thiết bị inspection bằng những tín hiệu nào?"
+        knowledge: "Nhận diện dấu hiệu TLS interception/proxy doanh nghiệp: tổ chức phát hành chứng chỉ (Issuer) trong kết quả kết nối là CA nội bộ/hãng bảo mật thay vì CA công khai gốc của dịch vụ, hoặc gói ServerHello bị chỉnh sửa hạ cấp tham số."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Chẩn đoán HTTP, Curl Timing, Mã lỗi và Giao thức ứng dụng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt lỗi HTTP với lỗi DNS, TCP và TLS bằng cách theo dõi các giai đoạn thời gian của curl như thế nào?"
+        knowledge: "Hiểu các mốc timing tích lũy của curl (`time_namelookup`, `time_connect`, `time_appconnect`, `time_pretransfer`, `time_starttransfer`, `time_total`): độ trễ hoặc điểm dừng ở từng mốc phản ánh chính xác tầng DNS, TCP, TLS, truyền request hay thời gian xử lý backend (TTFB)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ dùng curl -v hoặc các tùy chọn tương đương để quan sát request headers, response status và redirect chain ra sao?"
+        knowledge: "Nắm cách đọc luồng verbose của curl (`*` thông tin kết nối/TLS, `>` request headers gửi đi, `<` status line và response headers nhận về) kết hợp tùy chọn theo dõi redirect (`-L`) để thấy từng bước chuyển hướng và header thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt HTTP 400, 401, 403, 404, 429, 500, 502, 503 và 504 theo nơi có khả năng phát sinh lỗi như thế nào?"
+        knowledge: "Phân loại mã trạng thái theo trách nhiệm kiến trúc: 400/401/403/404/429 gắn với cú pháp client, xác thực/phân quyền, định tuyến hoặc rate-limit; 500 thuộc lỗi nội bộ backend; 502/503/504 thường phát sinh tại gateway/proxy khi upstream lỗi kết nối, không có endpoint khỏe hoặc quá thời gian chờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ điều tra một vòng lặp HTTP redirect giữa HTTP và HTTPS khi có nhiều lớp proxy ra sao?"
+        knowledge: "Hiểu nguyên nhân phổ biến của redirect loop khi TLS kết thúc ở lớp ngoài: backend chỉ thấy HTTP nên trả `301/302` ép sang HTTPS nếu proxy không truyền đúng hoặc backend bỏ qua header `X-Forwarded-Proto: https`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phát hiện Host header hoặc SNI không khớp khiến request đến sai virtual host như thế nào?"
+        knowledge: "Phân tách hai giá trị định tuyến của HTTPS: SNI ở TLS handshake và `Host` header ở HTTP; khi gọi bằng IP, proxy rewrite sai hoặc test domain bằng `--resolve`/`-H 'Host: ...'`, server có thể trả nhầm cert hoặc trả 404/421 Misdirected Request."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt upstream connection timeout, upstream read timeout và client timeout khi proxy trả 504 ra sao?"
+        knowledge: "Đối chiếu cấu hình và access log của proxy (upstream connect time vs upstream response time vs request time): kết nối mới không mở được tạo connect timeout; đã gửi request nhưng backend xử lý lâu quá ngưỡng gây read timeout; client tự ngắt sớm thường ghi mã riêng (như 499)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm tra những dấu hiệu nào giữa proxy và upstream khi client nhận HTTP 502?"
+        knowledge: "Hiểu bản chất 502 Bad Gateway (proxy nhận phản hồi không hợp lệ hoặc kết nối tới upstream bị ngắt đột ngột): kiểm tra upstream crash/OOM đóng socket, lỗi keepalive race condition, lỗi TLS proxy-to-upstream hoặc buffer/header phản hồi vượt chuẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phát hiện request bị lỗi do body size limit, header size limit hoặc proxy buffering khi upload dung lượng lớn như thế nào?"
+        knowledge: "Nhận diện các mã lỗi và dấu hiệu giới hạn kích thước ở tầng proxy/WAF: HTTP 413 Payload Too Large, 414/431 Header Too Large, ngắt kết nối giữa chừng hoặc lỗi ghi đĩa đệm tạm (proxy_temp/request buffering) khi upload file lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt kết nối HTTP/1.1 keep-alive với HTTP/2 multiplexing khi một số request bị treo như thế nào?"
+        knowledge: "So sánh hành vi đường truyền hai phiên bản: HTTP/1.1 xử lý tuần tự trên từng TCP connection (HOL blocking ở tầng HTTP, dễ tắc bởi pool kết nối nhỏ); HTTP/2 dồn nhiều stream trên một TCP connection (nhạy cảm với TCP packet loss gây HOL blocking L4 và giới hạn `MAX_CONCURRENT_STREAMS`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ kiểm tra sự cố WebSocket hoặc HTTP streaming bị ngắt giữa chừng liên quan đến proxy idle timeout ra sao?"
+        knowledge: "Kiểm tra hai điều kiện duy trì kết nối dài qua proxy: hỗ trợ truyền tiếp các header nâng cấp (`Upgrade`, `Connection`) khi bắt tay WebSocket, và đối chiếu khoảng thời gian im lặng giữa các frame/chunk với proxy `read/send/idle timeout` hoặc cơ chế ping/pong heartbeat."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phân biệt lỗi CORS do chính sách trình duyệt với lỗi kết nối mạng khi curl gọi API thành công ra sao?"
+        knowledge: "Hiểu cơ chế Same-Origin Policy của trình duyệt: curl không thực thi CORS nên gọi thành công; trên trình duyệt, lỗi CORS thể hiện qua request preflight `OPTIONS` hoặc phản hồi thiếu `Access-Control-Allow-Origin` dù gói tin mạng đã đi và về ở tầng HTTP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ nhận biết một lỗi gRPC bị ánh xạ sang HTTP status không trực tiếp phản ánh trạng thái ứng dụng ra sao?"
+        knowledge: "Nắm cách gRPC chạy trên HTTP/2: proxy hoặc gateway tầng L7 có thể trả HTTP 200 với lỗi thực sự nằm trong HTTP/2 trailing header `grpc-status` (như UNAVAILABLE, DEADLINE_EXCEEDED), hoặc ngược lại lỗi hạ tầng HTTP 502/503/504 bị client gRPC diễn giải thành mã lỗi transport."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Chẩn đoán Proxy, CDN, WAF và Load Balancer"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định liệu request không tới backend hay đã tới backend nhưng xử lý thất bại bằng trace ID và access log như thế nào?"
+        knowledge: "Vận dụng kỹ thuật tương quan nhật ký đa tầng (request/correlation ID propagation): kiểm tra xem ID do edge/proxy sinh ra có xuất hiện trong access log và application log của backend hay không để khẳng định request có vượt qua lớp trung gian tới đích hay chưa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm tra tác động của caching tại CDN, proxy và trình duyệt khi người dùng chỉ thấy dữ liệu cũ ra sao?"
+        knowledge: "Nắm cách đọc các header kiểm soát và chẩn đoán cache (`Cache-Control`, `Age`, `ETag`, `X-Cache`/`CF-Cache-Status`) qua từng lớp (browser disk/memory cache -> CDN edge -> reverse proxy), kết hợp phép thử bypass cache bằng query/header để xác nhận nguồn trả dữ liệu cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt lỗi xác thực API, hết hạn token và lỗi kết nối mạng khi ứng dụng liên tục nhận HTTP 401 ra sao?"
+        knowledge: "Hiểu ý nghĩa của HTTP 401 Unauthorized (xác nhận tầng mạng DNS/TCP/TLS/HTTP đã kết nối thành công tới điểm xác thực): đọc header `WWW-Authenticate` và response body, kiểm tra thời hạn/chữ ký token, clock skew và liệu proxy trung gian có tước bỏ header `Authorization` hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm tra sự cố xuất hiện sau khi triển khai reverse proxy bằng cách so sánh luồng gọi trực tiếp upstream ra sao?"
+        knowledge: "Thực hiện phép kiểm chứng cắt lớp (bypass test): gửi cùng request trực tiếp tới backend (bỏ qua reverse proxy) và đi qua proxy, rồi so sánh status code, response body và header mà proxy đã thêm, sửa hoặc tước bỏ (`Host`, `X-Forwarded-*`, timeout, buffer)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ theo dõi một request đi qua CDN, WAF, load balancer, reverse proxy và backend bằng thông tin nào?"
+        knowledge: "Sử dụng bộ định danh truy vết xuyên chuỗi (trace ID / `X-Request-ID` / `traceparent`), header chẩn đoán của từng thiết bị (`Via`, `CF-Ray`, `X-Amzn-Trace-Id`) và access log đồng bộ thời gian theo từng hop để biết request dừng hoặc biến đổi ở tầng nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định client IP thật khi request đi qua nhiều proxy mà vẫn tránh tin vào header có thể bị giả mạo như thế nào?"
+        knowledge: "Hiểu cơ chế chuỗi IP trong `X-Forwarded-For` / `Forwarded` / Proxy Protocol: chỉ tin cậy giá trị được ghi đè hoặc nối thêm bởi các proxy thuộc danh sách trusted proxies ở biên gần nhất, tránh đọc mù quáng IP đầu tiên do client có thể tự chèn giả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân tích nguyên nhân health check báo backend không khỏe dù ứng dụng vẫn phản hồi với các request thực tế ra sao?"
+        knowledge: "Đối chiếu sự khác biệt giữa luồng probe của load balancer với request người dùng thật: kiểm tra endpoint path health check, `Host` header mặc định, timeout probe ngắn, mã trạng thái kỳ vọng (chỉ nhận 200 vs 301/401), hoặc quy tắc firewall/auth chặn IP của bộ kiểm tra sức khỏe."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ điều tra một load balancer chỉ gửi traffic đến một vài backend dù mọi endpoint đều báo ready như thế nào?"
+        knowledge: "Kiểm tra các nguyên nhân gây lệch phân phối tải: thuật toán sticky session/source IP hash, kết nối dài HTTP/2 hoặc gRPC multiplexing trên L4 load balancer, cấu hình trọng số/slow-start không đều, hoặc lỗi định tuyến theo zone (cross-zone load balancing bị tắt)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ chẩn đoán khi DNS trỏ đến load balancer đúng nhưng request chỉ thất bại ở một vùng địa lý ra sao?"
+        knowledge: "Khoanh vùng sự cố phân tán theo địa lý: kiểm tra định tuyến DNS theo vùng (GeoDNS/Anycast PoP), trạng thái khỏe của PoP CDN hoặc node load balancer tại vùng đó, suy giảm đường truyền ISP liên vùng và chính sách chặn theo quốc gia/IP tại WAF."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Chẩn đoán Mạng Cloud và Kubernetes"
+    questions:
+      - index: 0
+        question: "Bạn sẽ đối chiếu route table, security group và network ACL trong cloud để tìm lớp chặn packet như thế nào?"
+        knowledge: "Vận dụng quy trình kiểm tra VPC networking tuần tự và đọc Flow Logs (`ACCEPT`/`REJECT`): xác minh Route Table có tuyến đi và về hợp lệ, Network ACL (stateless, kiểm cả inbound và ephemeral outbound port) và Security Group (stateful, đánh giá rule theo SG/CIDR)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm tra khác biệt giữa địa chỉ public, private và NAT trong môi trường cloud khi kết nối không đi đúng đường ra sao?"
+        knowledge: "Phân biệt phạm vi định tuyến IP trong cloud: subnet public có route tới Internet Gateway (yêu cầu public IP gắn vào ENI), subnet private đi qua NAT Gateway (SNAT sang Elastic IP), và lưu ý không gọi nhầm public IP khi luồng dự kiến đi nội bộ qua VPC peering/PrivateLink."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt lỗi mạng Kubernetes Pod, Service và Ingress dựa trên vị trí thực hiện phép thử như thế nào?"
+        knowledge: "Áp dụng chiến lược thử từ trong ra ngoài trong Kubernetes: test thẳng Pod IP từ một Pod khác (kiểm tra CNI), test qua ClusterIP/Service DNS (kiểm tra CoreDNS và kube-proxy) rồi test qua Ingress/LoadBalancer (kiểm tra controller, TLS và rule host/path)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm tra CoreDNS, search domain và cấu hình resolv.conf khi Pod không phân giải được tên Service như thế nào?"
+        knowledge: "Hiểu cơ chế DNS trong Pod (`/etc/resolv.conf` với `nameserver` trỏ tới kube-dns/CoreDNS và `ndots:5` cùng danh sách `search`): kiểm tra Pod có kết nối được UDP/TCP 53 tới CoreDNS, trạng thái các Pod CoreDNS và việc dùng FQDN đầy đủ so với tên ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đối chiếu Service selector, EndpointSlice và trạng thái Pod khi Service không chuyển traffic tới backend ra sao?"
+        knowledge: "Nắm chuỗi ánh xạ dịch vụ Kubernetes: `Service.spec.selector` phải khớp chính xác nhãn của Pod, `targetPort` khớp containerPort đang listen, và Pod phải vượt qua `ReadinessProbe` để IP xuất hiện trong `EndpointSlice`/`Endpoints`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định NetworkPolicy nào chặn traffic giữa hai namespace bằng cách kiểm tra ingress và egress như thế nào?"
+        knowledge: "Hiểu ngữ nghĩa đánh giá `NetworkPolicy`: mặc định Pod không có policy thì mở tất cả; khi có ít nhất một policy chọn Pod ở chiều `Ingress` hoặc `Egress`, mọi kết nối không khớp rule cho phép (gồm cả `namespaceSelector`, `podSelector` và cổng UDP 53 DNS) sẽ bị chặn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân tích ảnh hưởng của CNI hoặc kube-proxy khi Pod truy cập được Pod IP nhưng không gọi được ClusterIP như thế nào?"
+        knowledge: "Tách biệt tầng định tuyến Pod (CNI overlay/routing đã thông vì gọi được Pod IP) với tầng dịch vụ ảo ClusterIP (kube-proxy iptables/IPVS hoặc CNI eBPF service replacement): kiểm tra kube-proxy pod/log, luật NAT/IPVS cho ClusterIP và hairpin mode."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ kiểm tra mTLS, identity và authorization policy khi traffic qua service mesh bị từ chối dù TCP vẫn kết nối được ra sao?"
+        knowledge: "Hiểu ranh giới L4 vs L7 trong mesh: kết nối TCP tới sidecar proxy vẫn thành công, nhưng luồng bị từ chối ở bước bắt tay mTLS (thiếu sidecar ở một đầu hoặc chế độ strict) hoặc trả 403 RBAC từ proxy đích do thiếu quy tắc ALLOW cho ServiceAccount nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác định resource saturation hoặc conntrack exhaustion tại node Kubernetes khi chỉ một nhóm Pod bị timeout như thế nào?"
+        knowledge: "Kiểm tra tài nguyên cấp node nơi các Pod lỗi đang chạy: thông số CPU throttling/NIC packet drop trên node, bộ đếm `nf_conntrack_count` chạm ngưỡng `nf_conntrack_max` (và `conntrack` insert failed trong `dmesg`/kernel metrics) gây drop gói cục bộ trên node đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Phân tích gói tin (tcpdump/Wireshark) và Chứng minh giả thuyết"
+    questions:
+      - index: 0
+        question: "Bạn sẽ sử dụng tcpdump với bộ lọc host, port và protocol để thu đúng lượng gói cần thiết như thế nào?"
+        knowledge: "Nắm cú pháp BPF capture filter (kết hợp `host`, `port`, `tcp`/`udp`/`icmp`, toán tử `and`/`or`), dùng `-nn` tránh DNS reverse lookup làm chậm capture, `-i` chọn đúng interface và `-w` ghi file `.pcap` thay vì phân tích trực tiếp trên stdout khi lưu lượng cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ chọn vị trí capture tại client, server và proxy để xác định packet bị mất ở hop nào ra sao?"
+        knowledge: "Vận dụng nguyên tắc đối chiếu đa điểm (multi-point packet capture): thu đồng thời trước và sau ranh giới nghi vấn (NIC client, proxy ingress/egress, NIC server) để khẳng định gói có rời khỏi máy nguồn, qua được mạng trung gian và thực sự đến được máy đích hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đọc timestamp, sequence number và acknowledgement number trong TCP capture để phát hiện retransmission như thế nào?"
+        knowledge: "Hiểu cách theo dõi tiến trình byte TCP: khi thấy cùng dải `Seq` và độ dài payload lặp lại (Retransmission), hoặc nhiều gói có cùng `Ack` kèm SACK (Duplicate ACK) và khoảng trễ bất thường trên cột delta timestamp, đó là bằng chứng mất gói hoặc trễ ACK."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt khoảng trống trong packet capture do điểm đặt capture hoặc packet offloading với mất gói thực sự ra sao?"
+        knowledge: "Nhận thức sai số đo lường của capture trên host: tính năng TSO/GSO/LRO ở card mạng gộp các gói lớn thành một siêu gói giả lập trên `tcpdump` (vượt MTU), hoặc libpcap drop packet khi buffer tràn, khác với mất gói thật luôn kéo theo DupACK/Retransmission từ đầu kia."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ sử dụng Wireshark display filter để cô lập một TCP stream trong lưu lượng lớn như thế nào?"
+        knowledge: "Biết dùng display filter chính xác (như `tcp.stream eq <id>`, `ip.addr == ... && tcp.port == ...`, `tcp.analysis.flags`) và chức năng Follow TCP/TLS Stream để loại bỏ nhiễu nền, xem trọn vẹn vòng đời một kết nối gặp lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ tính RTT và thời gian chờ giữa các giai đoạn của một request từ dữ liệu gói tin như thế nào?"
+        knowledge: "Vận dụng khoảng chênh timestamp (`Time delta from previous displayed frame`): khoảng cách SYN -> SYN-ACK đo RTT mạng; kết thúc TCP ACK -> kết thúc TLS Finished đo chi phí TLS; thời gian từ gói request cuối tới gói response đầu đo thời gian xử lý backend (server processing time)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đối chiếu đồng hồ giữa nhiều host trước khi ghép log, trace và packet capture thành một timeline như thế nào?"
+        knowledge: "Nắm yêu cầu chuẩn hóa thời gian trước khi tương quan sự kiện: kiểm tra độ lệch NTP/Chrony (`chronyc tracking`/`timedatectl`) trên từng host, quy đổi về cùng chuẩn UTC và dùng sự kiện neo chung (như gói SYN tại hai đầu) để bù sai số đồng hồ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ chọn những metric cần thu thập khi điều tra lỗi kết nối ngắt quãng không thể tái hiện theo yêu cầu ra sao?"
+        knowledge: "Thiết lập bộ telemetry nền liên tục cho lỗi thoáng qua: đo tỷ lệ SYN timeout/retransmission, DNS error rate, bộ đếm drop của kernel/NIC/conntrack, socket state distribution và ring-buffer `tcpdump` tự động lưu khi phát hiện ngưỡng lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ tổ chức một thử nghiệm A/B bằng cách thay đúng một biến để xác minh giả thuyết mạng như thế nào?"
+        knowledge: "Áp dụng phương pháp khoa học cô lập biến số (controlled single-variable experiment): giữ nguyên toàn bộ môi trường, chỉ thay đổi đúng một yếu tố (như gọi qua IP thay domain, đổi interface, tắt một rule proxy) và so sánh kết quả đo trước/sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xác định khi nào một kết quả đo là tương quan và khi nào có đủ bằng chứng về quan hệ nguyên nhân ra sao?"
+        knowledge: "Phân biệt trùng hợp thời điểm (correlation: metric A và B cùng tăng vào giờ cao điểm) với chứng minh nhân quả (causation: có cơ chế kỹ thuật giải thích rõ và tái tạo/loại bỏ được lỗi trực tiếp khi tác động vào biến nguyên nhân)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ ưu tiên cách khắc phục tạm thời ít rủi ro so với sửa triệt để sau khi tìm được nguyên nhân gốc như thế nào?"
+        knowledge: "Áp dụng nguyên tắc phục hồi an toàn theo hai pha: ưu tiên mitigation nhanh, có thể hoàn tác tức thì và bán kính ảnh hưởng hẹp để khôi phục SLA cho người dùng, sau đó mới triển khai bản sửa triệt để (root-cause fix) kèm kiểm thử đầy đủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ kiểm tra tính hiệu quả của một thay đổi cấu hình bằng baseline, metric và kiểm thử hồi quy ra sao?"
+        knowledge: "Thực hiện quy trình xác nhận khôi phục: đối chiếu các chỉ số vàng sau khi sửa với baseline trước sự cố (error rate, p95/p99 latency, retransmission), chạy kiểm thử hồi quy cho các luồng liên quan và theo dõi ổn định qua nhiều chu kỳ tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ ghi lại nguyên nhân gốc, điều kiện kích hoạt, tác động và biện pháp phòng ngừa trong báo cáo sau sự cố như thế nào?"
+        knowledge: "Nắm cấu trúc postmortem không đổ lỗi (blameless postmortem): mô tả rõ tác động định lượng, timeline sự kiện, nguyên nhân gốc và điều kiện kích hoạt, bằng chứng đo đạc đã dùng để khoanh vùng, cùng action items phòng ngừa tái diễn có người phụ trách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Kịch bản chẩn đoán thực tế và Playbook tổng hợp"
+    questions:
+      - index: 0
+        question: "Nếu chỉ một người dùng không truy cập được website còn những người khác vẫn bình thường, bạn sẽ xây dựng chuỗi kiểm tra tối thiểu ra sao?"
+        knowledge: "Áp dụng khoanh vùng phạm vi hẹp nhất: ưu tiên kiểm tra phía client của đúng người dùng đó (DNS resolver/hosts/DoH, bảng route/VPN cục bộ, proxy/extension trình duyệt, IP bị chặn tại WAF/rate limit và phép thử đối chứng qua mạng khác/terminal)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu ping tới máy chủ thành công nhưng kết nối TCP cổng 443 timeout, bạn sẽ phân biệt firewall, listener và lỗi route như thế nào?"
+        knowledge: "Hiểu ý nghĩa của ping thành công (L3 hai chiều và routing cơ bản thông tới IP đích) kết hợp TCP timeout (không nhận cả SYN-ACK lẫn RST): dùng capture tại server để phân biệt gói SYN bị firewall/SG lọc theo cổng 443 với tình huống listener hoặc asymmetric route."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu một API chỉ chậm khi gọi qua hostname nhưng nhanh khi gọi trực tiếp bằng IP, bạn sẽ kiểm tra DNS, IPv6 và TLS/SNI ra sao?"
+        knowledge: "Tách các khác biệt phát sinh khi dùng hostname: đo riêng `time_namelookup` (DNS chậm), kiểm tra Happy Eyeballs/IPv6 timeout khi DNS trả cả AAAA lẫn A, và đối chiếu luồng virtual host/SNI tại proxy khi dùng hostname so với IP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Nếu request nhỏ hoạt động nhưng upload lớn hoặc TLS handshake chứa certificate chain dài bị treo, bạn sẽ kiểm tra MTU và phân mảnh như thế nào?"
+        knowledge: "Nhận diện triệu chứng kinh điển của Path MTU Discovery black-hole: các gói nhỏ (TCP handshake, ClientHello) đi qua lọt, nhưng gói dữ liệu/certificate chain đạt kích thước MTU bị rớt giữa đường; kiểm chứng bằng `ping` bật cờ DF tăng dần kích thước và packet capture xem retransmission ở gói lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Nếu nhiều client gặp TCP reset đúng một thời điểm sau khi load balancer được cập nhật, bạn sẽ xác định lớp gây reset bằng bằng chứng nào?"
+        knowledge: "Kết hợp tương quan thời gian deployment của LB với multi-point packet capture (phía client và phía backend) và log LB: xác định gói RST phát ra từ IP/TTL của LB hay backend, kiểm tra thay đổi idle timeout, health check hoặc cấu hình TLS/listener trên LB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Nếu service trong Kubernetes gọi được backend bằng Pod IP nhưng không qua Service DNS, bạn sẽ tách riêng thử nghiệm DNS và định tuyến như thế nào?"
+        knowledge: "Chia nhỏ đường đi Service DNS thành hai bước kiểm chứng độc lập: truy vấn trực tiếp CoreDNS trong Pod để xác nhận tên phân giải ra đúng ClusterIP, sau đó gọi thẳng ClusterIP đó để tách lỗi CoreDNS/resolv.conf khỏi lỗi kube-proxy/CNI hoặc EndpointSlice."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Nếu p99 latency tăng nhưng CPU backend bình thường, bạn sẽ so sánh network RTT, retransmission, connection pool và proxy queue như thế nào?"
+        knowledge: "Phân rã tail latency bên ngoài ứng dụng: đối chiếu `time_connect`/`time_starttransfer` ở client với thời gian xử lý thực bên trong backend, kiểm tra TCP retransmission/RTT mạng, độ dài hàng đợi connection pool và queue time tại proxy/LB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Nếu một thay đổi firewall được cho là nguyên nhân nhưng log không có dấu vết deny, bạn sẽ kiểm chứng giả thuyết đó trước khi rollback ra sao?"
+        knowledge: "Hiểu các lý do log firewall có thể thiếu dấu vết (rule drop im lặng không bật logging, lọc theo chiều return hoặc drop ở lớp khác như NACL/conntrack/route): thực hiện packet capture trước và sau firewall để xác nhận gói có đi vào firewall và biến mất ở đầu ra hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ thiết kế playbook chẩn đoán sự cố mạng từ xác minh triệu chứng đến kiểm tra DNS, routing, TCP, TLS, HTTP và xác nhận khôi phục như thế nào?"
+        knowledge: "Tổng hợp quy trình chuẩn hóa theo cây quyết định từ triệu chứng -> xác định phạm vi -> kiểm tra tuần tự DNS -> L3 routing/MTU -> L4 TCP/socket -> TLS/cert -> L7 HTTP/proxy -> chứng minh bằng log/packet -> mitigation an toàn và xác nhận metric về baseline."
+        answer: ""
+        readmeRelated:
+          anchorList: []

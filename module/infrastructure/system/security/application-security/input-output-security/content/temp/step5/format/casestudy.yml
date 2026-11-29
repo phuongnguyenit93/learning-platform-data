@@ -1,0 +1,486 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Input Validation, Boundary và Bảo vệ Tầng Nhập liệu"
+    cases:
+      - index: 0
+        situation: "Một API nhận tuổi người dùng dưới dạng chuỗi và chỉ kiểm tra giá trị có thể parse thành số; giá trị âm hoặc lớn hơn giới hạn nghiệp vụ vẫn được lưu, gây lỗi ở bước tính quyền lợi."
+        resolve: "Thực hiện parse số nguyên nghiêm ngặt kết hợp kiểm tra miền giá trị hợp lệ theo nghiệp vụ (ví dụ từ 0 đến 120 hoặc ngưỡng chính sách) ngay tại server trước khi lưu. Từ chối request vi phạm bằng lỗi 400 (fail-closed) thay vì tự động cắt ngưỡng âm thầm; áp dụng cho mọi trường số đầu vào có tác động đến tính toán quyền lợi."
+        knowledge: "Kiểm tra cú pháp (syntactic validation) chỉ xác nhận chuỗi có thể chuyển thành kiểu số, chưa đảm bảo tính hợp lệ về ngữ nghĩa nghiệp vụ (semantic validation). Thiếu kiểm tra cận dưới và cận trên cho phép dữ liệu phi thực tế đi vào lưu trữ và làm sai lệch logic điều kiện ở các bước sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một endpoint kiểm tra độ dài tên theo số byte UTF-8 trong khi giao diện giới hạn số ký tự Unicode; tên tiếng Việt có dấu bị từ chối không nhất quán giữa client và server."
+        resolve: "Thống nhất đơn vị đo độ dài giữa giao diện, API validation và schema cơ sở dữ liệu (ví dụ kiểm tra theo số Unicode code point hoặc grapheme cluster ở tầng nghiệp vụ, đồng thời đảm bảo giới hạn byte tối đa tương thích cột DB). Thực hiện chuẩn hóa Unicode (như NFC) trước khi đếm để tránh sai lệch giữa dạng dựng sẵn và tổ hợp."
+        knowledge: "Trong mã hóa UTF-8, ký tự ASCII chiếm 1 byte nhưng ký tự tiếng Việt có dấu thường chiếm 2 đến 3 byte, và dạng tổ hợp NFD có nhiều code point hơn dạng dựng sẵn NFC. Nếu client đếm ký tự hiển thị còn server đếm byte thô mà không thống nhất quy ước, người dùng sẽ gặp lỗi từ chối không nhất quán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng chỉ kiểm tra dữ liệu ở JavaScript phía trình duyệt; attacker gọi API trực tiếp và gửi giá trị không qua form validation, khiến dữ liệu sai lọt vào database."
+        resolve: "Bắt buộc thực hiện đầy đủ các quy tắc validation tại backend (tầng API và service) cho mọi dữ liệu nhận từ bên ngoài, xem kiểm tra ở JavaScript trình duyệt chỉ là tính năng hỗ trợ trải nghiệm người dùng. Từ chối mọi request không đạt chuẩn ngay tại ranh giới tin cậy (trust boundary) của server trước khi ghi vào cơ sở dữ liệu."
+        knowledge: "Mã JavaScript chạy trên trình duyệt nằm hoàn toàn trong môi trường do người dùng kiểm soát nên có thể bị tắt hoặc vượt qua dễ dàng qua DevTools, proxy chặn sửa request hoặc gọi API trực tiếp. Theo nguyên tắc trust boundary, mọi kiểm soát bảo mật và toàn vẹn dữ liệu phải được thực thi ở phía server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một trường quantity được kiểm tra là số nguyên nhưng không giới hạn giá trị tối đa; request rất lớn gây tràn số khi nhân với đơn giá và làm sai tổng tiền."
+        resolve: "Đặt cận trên nghiệp vụ hợp lý cho trường quantity (ví dụ 1 <= quantity <= giới hạn mỗi đơn hàng), đồng thời dùng phép nhân kiểm tra tràn số (như Math.multiplyExact hoặc kiểu BigDecimal/64-bit có kiểm soát biên) khi tính tổng tiền. Áp dụng kiểm tra giá trị dương cho kết quả sau phép nhân trước khi ghi nhận giao dịch."
+        knowledge: "Kiểu số nguyên có kích thước cố định (như int 32-bit) bị tràn số (integer overflow) và quay vòng sang giá trị âm hoặc nhỏ hơn thực tế khi tích vượt quá cực đại. Validation kiểu dữ liệu đơn lẻ không ngăn được tràn số ở phép toán kết hợp; cần ràng buộc miền giá trị đầu vào cùng kiểm tra tràn số học."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "API nhận enum status nhưng dùng kiểm tra chuỗi không phân biệt hoa thường ở một tầng và so sánh phân biệt hoa thường ở tầng khác; giá trị lạ vượt qua validation rồi làm sai luồng phân quyền."
+        resolve: "Chuẩn hóa giá trị enum đầu vào về một dạng chuẩn duy nhất (hoặc ánh xạ trực tiếp sang kiểu enum nội bộ) ngay tại điểm tiếp nhận rồi mới kiểm tra allowlist và truyền xuống các tầng sau. Dùng quy tắc so sánh phân biệt hoa thường đồng nhất trên toàn hệ thống và từ chối ngay khi không khớp chính xác."
+        knowledge: "Sự khác biệt giữa kiểm tra không phân biệt hoa thường (case-insensitive) ở lớp ngoài và so sánh phân biệt hoa thường (case-sensitive) ở lớp trong tạo ra kẽ hở lệch diễn giải. Giá trị biến thể hoa thường có thể lọt qua validation rồi rơi vào nhánh mặc định hoặc bỏ qua điều kiện chặn ở tầng phân quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Backend xác thực số lượng item trong JSON nhưng không giới hạn kích thước body hoặc độ sâu object; payload rất lớn làm tăng CPU và bộ nhớ trước khi business validation chạy."
+        resolve: "Thiết lập giới hạn kích thước request body tối đa ở reverse proxy/web server và cấu hình JSON parser giới hạn độ sâu lồng nhau (max depth), số lượng thuộc tính và độ dài chuỗi trước khi deserialize. Chỉ chuyển payload sang bước business validation sau khi đã vượt qua các ngưỡng tài nguyên này."
+        knowledge: "Tấn công cạn kiệt tài nguyên (JSON Bomb / Resource Exhaustion) khai thác giai đoạn phân tích cú pháp vốn tiêu tốn nhiều CPU và bộ nhớ trước khi logic ứng dụng được thực thi. Kiểm soát kích thước thô và giới hạn cấu trúc ở lớp biên giúp bảo vệ parser khỏi đệ quy quá sâu hoặc cấp phát heap khổng lồ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một API nhận cùng một giá trị qua query parameter và JSON body; hai đường xử lý áp dụng rule validation khác nhau nên attacker chọn đường ít kiểm soát hơn."
+        resolve: "Hợp nhất luồng xử lý đầu vào về một DTO/command chuẩn dùng chung và chạy cùng một bộ validator cho giá trị nghiệp vụ dù dữ liệu đến từ query parameter hay JSON body. Nếu không cần hỗ trợ đồng thời hai kênh, loại bỏ kênh dư thừa hoặc định nghĩa quy tắc ưu tiên rõ ràng và từ chối request mâu thuẫn."
+        knowledge: "Khi cùng một dữ liệu nghiệp vụ đi vào ứng dụng qua nhiều kênh với quy tắc kiểm tra tách biệt, kẻ tấn công sẽ nhắm vào kênh có bộ lọc yếu hơn (inconsistent validation). Thiết kế validation gắn chặt vào domain model dùng chung giúp loại bỏ sự chênh lệch bảo mật giữa các điểm vào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Canonicalization, Decoding và Chuẩn hóa Unicode"
+    cases:
+      - index: 0
+        situation: "Ứng dụng kiểm tra URL đầu vào trước khi percent-decode; sau decode, ký tự phân cách và đường dẫn thay đổi khiến giá trị thực khác với chuỗi đã được kiểm tra."
+        resolve: "Thực hiện percent-decode về dạng biểu diễn chuẩn (canonical form) trước rồi mới chạy kiểm tra allowlist đường dẫn và ký tự phân cách. Nếu phát hiện ký tự sau khi giải mã nằm ngoài tập cho phép hoặc chứa dấu hiệu vượt cấp thư mục, từ chối request ngay thay vì tiếp tục xử lý."
+        knowledge: "Kiểm tra trước khi giải mã (validate-before-canonicalize) khiến lớp lọc chỉ đánh giá chuỗi mã hóa vô hại như %2e%2e%2f trong khi tầng thực thi sau decode lại nhận được ../. Nguyên tắc căn bản là luôn chuẩn hóa dữ liệu về dạng cuối cùng mà thành phần đích tiêu thụ trước khi áp dụng kiểm tra bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Reverse proxy giải mã URL một lần còn ứng dụng giải mã thêm lần nữa; chuỗi traversal được mã hóa lồng nhau vượt qua kiểm tra ở proxy rồi trở thành đường dẫn ngoài thư mục cho phép."
+        resolve: "Thiết lập kiến trúc chỉ giải mã URL đúng một lần tại một tầng xác định, đồng thời cấu hình kiểm tra tại proxy/ứng dụng để từ chối chuỗi vẫn còn ký tự % đại diện cho double-encoding ở phần đường dẫn. Sau bước giải mã duy nhất, xác thực đường dẫn thực tế đã resolve bắt buộc nằm trong thư mục gốc cho phép."
+        knowledge: "Lỗ hổng giải mã nhiều lần (double decoding) phát sinh khi các tầng trung gian (proxy, WAF, framework) lần lượt decode cùng một giá trị, biến %252e%252e%252f thành %2e%2e%2f rồi thành ../. Việc tách rời hai lần giải mã tạo ra sự khác biệt giữa giá trị được kiểm tra ở biên và giá trị được sử dụng ở backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hệ thống chuẩn hóa Unicode sau khi kiểm tra danh sách ký tự; ký tự tương đương được biến đổi thành dấu phân cách hoặc ký tự có ý nghĩa đặc biệt sau validation."
+        resolve: "Chạy bước chuẩn hóa Unicode (ưu tiên NFC cho văn bản thông thường, kiểm soát chặt nếu dùng NFKC) trước khi thực hiện kiểm tra danh sách ký tự cho phép và không áp dụng biến đổi Unicode nào thêm sau validation. Nếu phát hiện ký tự không thuộc tập ký tự chuẩn sau bước chuẩn hóa, từ chối đầu vào."
+        knowledge: "Phép chuẩn hóa tương thích Unicode (như NFKC/NFKD) có thể chuyển các ký tự fullwidth hoặc ký tự gần giống (như U+FF0F thành / hoặc U+2024 thành .) thành ký tự điều khiển ASCII. Khi chuẩn hóa chạy sau validation, các ký tự đặc biệt mới hình thành sẽ vượt qua bộ lọc an toàn ban đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng so sánh tên tài khoản theo Unicode NFC nhưng lưu theo dạng khác; hai chuỗi nhìn giống nhau tạo hai tài khoản riêng và làm sai kiểm soát trùng lặp."
+        resolve: "Chuẩn hóa tên tài khoản về dạng Unicode NFC thống nhất ngay tại ranh giới nhập liệu trước khi kiểm tra trùng lặp, lưu trữ xuống cơ sở dữ liệu và xử lý đăng nhập. Kết hợp chỉ mục duy nhất (unique constraint) và collation phù hợp ở database trên giá trị đã chuẩn hóa."
+        knowledge: "Một chuỗi văn bản giống nhau về mặt thị giác có thể được mã hóa dưới nhiều dạng chuẩn Unicode khác nhau (dạng dựng sẵn NFC so với dạng tổ hợp NFD). Nếu bước kiểm tra và bước lưu trữ dùng hai dạng khác nhau, hệ thống sẽ cho phép đăng ký trùng lặp tài khoản và gây nhầm lẫn danh tính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một bộ lọc loại dấu chấm trong filename trước khi giải mã phần trăm; sau decode, tên tệp lại chứa chuỗi đường dẫn và vượt khỏi thư mục upload."
+        resolve: "Loại bỏ hoàn toàn cơ chế lọc blacklist xóa dấu chấm trước khi giải mã; cần giải mã một lần (hoặc bỏ hẳn tên tệp do người dùng gửi để thay bằng tên ngẫu nhiên như UUID sinh ở server). Nếu phải giữ tên, thực hiện chuẩn hóa trước rồi chỉ chấp nhận ký tự theo allowlist an toàn và đối chiếu đường dẫn canonical nằm trong thư mục upload."
+        knowledge: "Sanitize bằng cách xóa ký tự cấm (blacklist stripping) trước bước decoding luôn bị qua mặt bởi chuỗi mã hóa (%2e) hoặc kỹ thuật lồng chuỗi (....//). Kiểm soát đường dẫn an toàn đòi hỏi canonicalization hoàn tất trước, rồi mới xác thực theo allowlist và kiểm tra biên thư mục đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Sanitization, Allowlist HTML và Rich Text"
+    cases:
+      - index: 0
+        situation: "Nhóm dùng HTML sanitizer để làm sạch nội dung nhưng sanitizer chạy trước khi chuyển đổi entity; bước decode sau đó khôi phục markup đã bị che trong dữ liệu đầu vào."
+        resolve: "Loại bỏ bước giải mã HTML entity thủ công chạy sau sanitizer; sử dụng HTML sanitizer dựa trên DOM parser thực hiện giải mã và chuẩn hóa nội dung ngay trong quá trình phân tích để đầu ra là HTML cuối cùng sẵn sàng render nguyên trạng. Đảm bảo không có bước biến đổi chuỗi nào khác diễn ra trước khi đưa ra trình duyệt."
+        knowledge: "Nếu HTML entity decoding chạy sau sanitization, chuỗi như &lt;script&gt; sẽ đi qua bộ lọc như văn bản thuần rồi được phục hồi thành thẻ <script> có khả năng thực thi. Thứ tự xử lý đúng là mọi bước giải mã phải hoàn tất trước hoặc nằm bên trong lõi phân tích của sanitizer."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng loại thẻ script bằng regex nhưng vẫn cho phép thuộc tính sự kiện trên thẻ HTML khác; nội dung rich text được lưu và thực thi JavaScript khi hiển thị."
+        resolve: "Thay thế hoàn toàn bộ lọc regex bằng HTML sanitizer sử dụng DOM parser (như DOMPurify hoặc OWASP Java HTML Sanitizer) với chính sách allowlist nghiêm ngặt cho tên thẻ và thuộc tính, loại bỏ toàn bộ thuộc tính sự kiện on* và thuộc tính style nguy hiểm. Bổ sung Content-Security-Policy (CSP) chặn inline script làm lớp bảo vệ chiều sâu."
+        knowledge: "Ngữ pháp HTML phức tạp và giàu ngoại lệ khiến biểu thức chính quy không thể nhận diện hết các vector XSS qua thuộc tính sự kiện (onerror, onload), thẻ bất thường hay cách lồng thẻ tinh vi. Sanitization đáng tin cậy bắt buộc phải phân tích cây DOM thật kết hợp allowlist thay vì blacklist."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trang bình luận cho phép HTML giới hạn nhưng sanitizer dùng allowlist thẻ mà không giới hạn URL trong href; liên kết dùng scheme nguy hiểm vẫn được render."
+        resolve: "Cấu hình sanitizer áp dụng allowlist cho giá trị URI trong các thuộc tính như href và src, chỉ chấp nhận các scheme an toàn như https:, http:, mailto: hoặc đường dẫn tương đối hợp lệ. Chuẩn hóa và loại bỏ ký tự khoảng trắng/điều khiển trước khi kiểm tra scheme, đồng thời xóa bỏ thuộc tính hoặc liên kết vi phạm."
+        knowledge: "Ngay cả khi chặn được thẻ <script>, thuộc tính href của thẻ <a> vẫn có thể chứa các pseudo-protocol như javascript: hoặc data: để chạy mã khi người dùng nhấp chuột. Chính sách allowlist cho rich text phải kiểm soát cả danh sách thẻ, thuộc tính lẫn ngữ nghĩa scheme của giá trị URI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống nhận rich text và dùng sanitizer phía client; API lưu trực tiếp HTML gốc nên người dùng khác xem lại nội dung bị stored XSS."
+        resolve: "Thực hiện HTML sanitization ở phía server trước khi lưu trữ hoặc trước khi xuất dữ liệu trả về cho người dùng khác, áp dụng thống nhất trên mọi endpoint tiếp nhận rich text. Bộ sanitizer phía client chỉ đóng vai trò hỗ trợ hiển thị xem trước ở giao diện, không thay thế kiểm soát phía server."
+        knowledge: "Sanitizer chạy trên trình duyệt hoàn toàn có thể bị kẻ tấn công bỏ qua bằng cách gửi HTTP request trực tiếp tới API kèm mã HTML độc hại. Khi dữ liệu được lưu và phân phối lại cho nhiều người dùng, server là ranh giới tin cậy bắt buộc phải làm sạch nội dung trước khi lưu hoặc render."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Template server-side tự động escape HTML nhưng developer dùng hàm render raw/safe cho trường mô tả do người dùng nhập; stored XSS xuất hiện ở trang quản trị."
+        resolve: "Loại bỏ hàm render raw/safe cho trường mô tả và để cơ chế auto-escaping mặc định của template engine xử lý nếu nội dung chỉ là văn bản thường. Trường hợp nghiệp vụ quản trị cần hiển thị rich text có định dạng, bắt buộc chạy qua HTML sanitizer allowlist chặt chẽ ở server trước khi truyền vào khối render raw."
+        knowledge: "Các chỉ thị tắt escape (như raw, safe, unescaped) vô hiệu hóa hoàn toàn lớp bảo vệ XSS mặc định của template engine. Vì trang quản trị thường gắn với tài khoản đặc quyền cao, lỗi stored XSS tại đây dễ dẫn đến chiếm quyền điều hành hệ thống thông qua phiên làm việc của quản trị viên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Output Encoding trong HTML, Attribute, Script và DOM"
+    cases:
+      - index: 0
+        situation: "Ứng dụng chèn tên người dùng vào text node HTML bằng string concatenation; ký tự markup trong tên được trình duyệt diễn giải thành phần tử thay vì hiển thị nguyên văn."
+        resolve: "Không nối chuỗi HTML thủ công; sử dụng cơ chế auto-escaping của template engine hoặc hàm HTML entity encoding chuẩn (mã hóa <, >, &, \", ') trước khi chèn tên người dùng vào bên trong text node HTML. Áp dụng thống nhất tại mọi điểm render văn bản người dùng ra giao diện."
+        knowledge: "Trong ngữ cảnh nội dung phần tử HTML (HTML element body), các ký tự < và & mang ý nghĩa mở thẻ mới hoặc tham chiếu entity nên sẽ làm thay đổi cấu trúc DOM nếu không được encode. Output encoding biến các ký tự cú pháp thành dạng hiển thị thuần túy để trình duyệt chỉ vẽ văn bản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một trang đặt giá trị tìm kiếm vào thuộc tính HTML title; nhóm chỉ encode HTML text context và không xử lý dấu nháy, khiến thuộc tính bị đóng ngoài ý muốn."
+        resolve: "Luôn đặt giá trị thuộc tính trong cặp dấu nháy (nháy kép hoặc nháy đơn) và dùng bộ HTML attribute encoder chuyên biệt mã hóa đầy đủ dấu nháy kép, dấu nháy đơn cùng các ký tự <, >, & trước khi đưa vào thuộc tính title. Kiểm tra các vị trí chèn biến vào thuộc tính HTML khác trong toàn dự án để đồng bộ quy chuẩn encoder."
+        knowledge: "Ngữ cảnh thuộc tính HTML (HTML attribute context) phụ thuộc vào dấu nháy để phân tách ranh giới giá trị thuộc tính. Nếu encoder bỏ sót dấu nháy tương ứng, kẻ tấn công có thể đóng sớm thuộc tính hiện tại và chèn thêm thuộc tính sự kiện thực thi JavaScript như onmouseover hoặc onfocus."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng tạo inline JavaScript bằng cách nối trực tiếp tên hiển thị vào string literal; ký tự quote hoặc dấu xuống dòng làm thay đổi cú pháp script và gây XSS."
+        resolve: "Loại bỏ việc nối chuỗi trực tiếp vào mã inline JavaScript; truyền dữ liệu qua thẻ <script type=\"application/json\"> an toàn hoặc thuộc tính data-* đã được HTML attribute encode rồi đọc lại trong JS bằng dataset hoặc JSON.parse. Nếu không thể tách rời, phải áp dụng bộ mã hóa JavaScript string literal xử lý đầy đủ quote, backslash, newline, U+2028/U+2029 và chuỗi </script>."
+        knowledge: "Trong chuỗi ký tự JavaScript, dấu nháy, ký tự gạch chéo ngược, dấu xuống dòng và chuỗi đóng thẻ </script> đều có khả năng thoát khỏi ngữ cảnh literal hoặc kết thúc sớm thẻ script. Do trình phân tích HTML chạy trước trình phân tích JavaScript trên tài liệu trang, việc chỉ escape ký tự JS thông thường vẫn có thể bị phá vỡ ở cấp độ thẻ HTML."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Backend serialize object thành JSON nhưng frontend nhúng JSON đó trực tiếp vào thẻ script HTML; chuỗi kết thúc thẻ script có thể phá vỡ ngữ cảnh HTML dù JSON hợp lệ."
+        resolve: "Không nội suy trực tiếp chuỗi JSON thô vào khối mã thực thi của thẻ <script>; truyền dữ liệu qua thẻ <script type=\"application/json\"> hoặc cấu hình JSON serializer ở backend escape các ký tự nhạy cảm với HTML (< thành \\u003c, > thành \\u003e, & thành \\u0026, / thành \\/). Phía frontend đọc nội dung văn bản và giải mã bằng JSON.parse."
+        knowledge: "Một chuỗi JSON hoàn toàn hợp lệ về mặt cú pháp vẫn có thể chứa chuỗi </script> bên trong giá trị string. Khi nhúng vào HTML, trình phân tích HTML sẽ đóng thẻ <script> ngay khi gặp chuỗi đó mà không quan tâm tới ngữ pháp JS/JSON bên trong, cho phép phần payload sau thực thi như HTML/XSS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một API trả JSON bằng cách tự nối chuỗi thay vì dùng serializer; tên người dùng có dấu nháy hoặc newline làm response sai cú pháp và có thể thay đổi cấu trúc dữ liệu."
+        resolve: "Loại bỏ hoàn toàn việc ghép chuỗi JSON thủ công và sử dụng thư viện JSON serializer chuẩn của ngôn ngữ/framework để đóng gói toàn bộ response. Thiết lập kèm header Content-Type: application/json; charset=utf-8 và X-Content-Type-Options: nosniff để trình duyệt không suy đoán sai định dạng."
+        knowledge: "Ghép chuỗi JSON thủ công rất dễ bỏ qua việc escape dấu nháy kép, backslash và các ký tự điều khiển như xuống dòng, dẫn đến hỏng cấu trúc JSON hoặc lỗ hổng JSON Injection. Thư viện serializer chuẩn đảm bảo mọi giá trị chuỗi được escape đúng chuẩn RFC 8259 trước khi xuất ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Frontend đưa dữ liệu không tin cậy vào innerHTML để cập nhật thông báo; cùng dữ liệu đó nếu gán qua textContent sẽ chỉ hiển thị văn bản nhưng hiện tại lại được parse thành HTML."
+        resolve: "Thay thế innerHTML bằng textContent hoặc innerText khi hiển thị chuỗi thông báo dạng văn bản thuần. Nếu giao diện cần dựng cấu trúc phần tử động, tạo các node bằng document.createElement và gán nội dung qua textContent, hoặc lọc qua DOMPurify trước khi gán vào DOM."
+        knowledge: "Thuộc tính innerHTML là một DOM XSS sink vì trình duyệt sẽ phân tích chuỗi thành các thẻ HTML và thực thi các event handler như <img src=x onerror=...>. Ngược lại, textContent coi toàn bộ chuỗi đầu vào là text node thuần túy, loại bỏ hoàn toàn quá trình phân tích cú pháp HTML."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Output Encoding trong URL, Redirect, Markdown và CSS"
+    cases:
+      - index: 0
+        situation: "Ứng dụng encode URL component rồi đặt kết quả vào thuộc tính href nhưng quên kiểm tra scheme; javascript: vẫn là URL hợp lệ về mặt cú pháp và có thể thực thi khi người dùng bấm."
+        resolve: "Xác thực URL trước khi đưa vào thuộc tính href bằng cách phân tích cấu trúc URL và chỉ chấp nhận scheme thuộc danh sách cho phép (https:, http:, mailto: hoặc đường dẫn tương đối bắt đầu bằng / đơn), đồng thời áp dụng encodeURIComponent cho từng giá trị tham số chứ không phải cho toàn URL. Từ chối hoặc thay thế bằng liên kết an toàn nếu scheme không hợp lệ."
+        knowledge: "URL encoding chỉ chuyển đổi các ký tự không an toàn thành phần trăm hex trong phạm vi thành phần URL, không thay đổi ý nghĩa thực thi của URI scheme. Vì javascript: là một scheme hợp lệ về cú pháp trong trình duyệt, nó sẽ kích hoạt thực thi mã khi người dùng bấm vào thẻ <a> nếu thiếu bước kiểm tra allowlist scheme."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một link redirect nhận returnUrl từ query string; server chỉ kiểm tra URL bắt đầu bằng dấu slash nhưng không xử lý trường hợp slash/backslash và host parsing khác nhau giữa proxy với framework."
+        resolve: "Ưu tiên ánh xạ returnUrl qua mã định danh tuyến cố định (allowlist route key) thay vì nhận URL tự do từ query string; nếu phải hỗ trợ URL tương đối, hãy parse bằng URL parser chuẩn, chuẩn hóa backslash và kiểm tra chắc chắn đích đến không có host/authority, không bắt đầu bằng // hoặc /\\ và khớp cùng origin. Đảm bảo quy tắc kiểm tra thống nhất giữa reverse proxy và framework."
+        knowledge: "Các chuỗi bắt đầu bằng / như //evil.com hoặc /\\evil.com được trình duyệt diễn giải là protocol-relative URL hoặc tự động sửa backslash thành slash để chuyển hướng sang tên miền bên ngoài. Bên cạnh đó, sự khác biệt trong cách phân tích host và ký tự đặc biệt giữa proxy với framework dễ dẫn đến lỗ hổng Open Redirect."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng đưa giá trị người dùng vào query string bằng cách encode toàn URL thay vì từng component; dấu phân cách bị encode sai và tham số bảo mật bị ghép vào giá trị khác."
+        resolve: "Sử dụng API tạo URL có cấu trúc (như URLSearchParams, URL hoặc UriComponentsBuilder) hoặc hàm encode ở mức component (encodeURIComponent) cho từng cặp key và value trước khi ghép thành query string. Tuyệt đối không dùng hàm encode toàn URL (như encodeURI) cho dữ liệu tham số riêng lẻ."
+        knowledge: "Hàm encode toàn URL giữ nguyên các ký tự phân tách cú pháp như &, =, ? và # nhằm bảo toàn cấu trúc của một liên kết hoàn chỉnh. Khi áp dụng nhầm cho giá trị tham số đầu vào, kẻ tấn công có thể chèn &role=admin để thay đổi ngữ nghĩa truy vấn (HTTP Parameter Pollution)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trang hiển thị Markdown do người dùng gửi và chuyển sang HTML bằng renderer hỗ trợ raw HTML; không có sanitizer sau bước render nên nội dung có thể chứa markup thực thi."
+        resolve: "Tắt tính năng cho phép raw HTML trong bộ phân tích Markdown nếu không cần thiết và bắt buộc đưa HTML đầu ra qua trình HTML sanitizer theo allowlist (kèm lọc scheme của link và ảnh) sau bước render. Thực hiện quy trình render kèm sanitize ở phía server hoặc bảo vệ đồng nhất trước khi gắn vào DOM."
+        knowledge: "Cú pháp Markdown chuẩn cho phép nhúng trực tiếp HTML thô vào tài liệu và cũng hỗ trợ chèn các liên kết chứa scheme javascript:. Do đó bước chuyển đổi Markdown sang HTML không tự đảm bảo an toàn đầu ra; cần hậu xử lý bằng DOM-based sanitizer mới ngăn được stored XSS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng tạo nội dung CSS động từ màu người dùng chọn; giá trị chỉ được kiểm tra là chuỗi nhưng không giới hạn theo grammar màu, khiến CSS injection ảnh hưởng giao diện."
+        resolve: "Xác thực giá trị màu bằng allowlist danh sách màu định nghĩa sẵn hoặc biểu thức chính quy khớp chặt ngữ pháp màu cho phép (ví dụ ^#[0-9a-fA-F]{6}$), từ chối mọi giá trị chứa dấu chấm phẩy, dấu ngoặc hay hàm CSS. Khi thiết lập màu động ở client, gán qua CSS custom property hoặc API an toàn (element.style.setProperty) thay vì ghép chuỗi CSS."
+        knowledge: "CSS có ngữ pháp riêng với các ký tự phân tách như ;, }, :, url() có thể phá vỡ khai báo thuộc tính hiện tại và chèn quy tắc mới (CSS Injection) nhằm thay đổi giao diện hoặc trích xuất dữ liệu qua bộ chọn thuộc tính. Kiểm tra nghiêm ngặt theo grammar giá trị hợp lệ ngăn chặn hoàn toàn khả năng thoát ngữ cảnh CSS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Phòng chống SQL Injection và Truy vấn Động"
+    cases:
+      - index: 0
+        situation: "Một truy vấn SQL dùng PreparedStatement cho giá trị nhưng ghép tên cột sort do client gửi vào câu lệnh; parameter binding không áp dụng cho identifier nên cần allowlist tên cột và hướng sắp xếp."
+        resolve: "Ánh xạ tham số cột sort và hướng sắp xếp từ client thông qua bảng tra cứu cố định (allowlist map) sang hằng số tên cột hợp lệ trong code và chỉ chấp nhận giá trị ASC hoặc DESC. Từ chối request với lỗi 400 hoặc dùng giá trị sắp xếp mặc định an toàn nếu tham số không nằm trong tập định nghĩa sẵn."
+        knowledge: "PreparedStatement chỉ đóng gói giá trị dữ liệu (literal) để ngăn thay đổi cấu trúc cây cú pháp SQL, không thể dùng để bind định danh như tên cột, tên bảng hoặc từ khóa SQL. Mọi thành phần cấu trúc động của truy vấn bắt buộc phải được chọn từ tập giá trị hằng số định sẵn ở phía server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng dùng parameterized query cho điều kiện WHERE nhưng vẫn ghép đoạn ORDER BY và tên bảng từ request; SQL injection còn tồn tại ở phần cú pháp không thể bind như value."
+        resolve: "Loại bỏ hoàn toàn việc ghép tên bảng và mệnh đề ORDER BY trực tiếp từ request; định nghĩa bảng ánh xạ tĩnh từ khóa nghiệp vụ sang tên bảng và danh sách cột được phép truy vấn, kết hợp kiểm tra quyền truy cập của người dùng đối với tài nguyên bảng đó. Nếu dùng ORM/Query Builder, chỉ truyền vào các đối tượng cột hoặc field đã được kiểm duyệt trong whitelist."
+        knowledge: "Bất kỳ mảnh chuỗi nào được nối trực tiếp vào câu lệnh SQL đều tiềm ẩn nguy cơ SQL Injection, kể cả tên bảng hay biểu thức ORDER BY (có thể khai thác qua CASE WHEN hoặc subquery cho blind SQLi). Parameter binding cho WHERE không bảo vệ được các phần cú pháp nằm ngoài phạm vi giá trị dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Backend escape dấu nháy theo quy tắc của một database rồi chuyển ứng dụng sang database khác; cách escape khác nhau khiến truy vấn động không còn an toàn."
+        resolve: "Bỏ hoàn toàn kỹ thuật escape chuỗi thủ công khi tạo câu lệnh SQL; chuyển toàn bộ truy vấn sang dùng parameterized query / prepared statement do driver của hệ quản trị cơ sở dữ liệu cung cấp. Đối với định danh động bắt buộc, sử dụng allowlist ánh xạ tĩnh kết hợp quy tắc quote identifier chuẩn của dialect mục tiêu."
+        knowledge: "Cơ chế escape ký tự đặc biệt phụ thuộc chặt chẽ vào từng hệ quản trị cơ sở dữ liệu và cấu hình bộ ký tự (ví dụ xử lý dấu gạch chéo ngược khác nhau giữa MySQL mặc định và PostgreSQL/SQL chuẩn). Phụ thuộc vào string escaping rất dễ mất an toàn khi di chuyển hệ thống, trong khi parameter binding tách biệt hoàn toàn mã lệnh và dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một bộ lọc tìm kiếm cho phép ký tự wildcard SQL; người dùng nhập pattern rộng làm truy vấn quét toàn bảng và tạo tải cao dù không thực hiện injection."
+        resolve: "Escape các ký tự wildcard SQL (%, _, \\) trong chuỗi từ khóa do người dùng nhập trước khi đưa vào tham số của toán tử LIKE, đồng thời yêu cầu độ dài tối thiểu cho từ khóa, áp dụng phân trang với LIMIT chặt chẽ và đặt query timeout. Với nhu cầu tìm kiếm linh hoạt trên tập dữ liệu lớn, sử dụng full-text search index thay cho LIKE có wildcard ở đầu chuỗi."
+        knowledge: "Parameter binding ngăn chặn được SQL Injection nhưng không vô hiệu hóa ý nghĩa khớp mẫu của ký tự đại diện (%, _) trong giá trị truyền cho mệnh đề LIKE. Chuỗi chỉ gồm wildcard hoặc mẫu quá rộng buộc cơ sở dữ liệu bỏ qua index và quét toàn bảng (full table scan), gây suy giảm hiệu năng hoặc DoS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Phòng chống Command, LDAP, XML (XXE) và Deserialization Injection"
+    cases:
+      - index: 0
+        situation: "Ứng dụng gọi shell command bằng cách ghép filename vào chuỗi lệnh; tên file chứa shell metacharacter làm phát sinh command injection ngoài thao tác dự kiến."
+        resolve: "Ưu tiên thay thế việc gọi lệnh hệ điều hành bằng API chuẩn của ngôn ngữ lập trình (như thư viện thao tác file, nén hoặc xử lý ảnh nội bộ). Nếu bắt buộc phải chạy tiến trình ngoài, gọi trực tiếp file thực thi với mảng đối số tách biệt (không dùng shell trung gian như /bin/sh -c hay cmd /c) kết hợp xác thực filename theo allowlist nghiêm ngặt."
+        knowledge: "Khi thực thi lệnh qua shell trung gian, các ký tự điều khiển như ;, |, &, $(), backtick hoặc newline trong tên tệp sẽ được shell thông dịch thành chuỗi lệnh mới (OS Command Injection). Loại bỏ shell khỏi lời gọi tiến trình giúp đối số được truyền trực tiếp xuống chương trình đích dưới dạng dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Java ProcessBuilder nhận executable và từng argument riêng nhưng ứng dụng không kiểm tra filename bắt đầu bằng dấu gạch ngang; chương trình đích hiểu tên file là option và thực hiện hành vi ngoài ý muốn."
+        resolve: "Xác thực filename không được bắt đầu bằng dấu gạch ngang - (qua allowlist tên tệp hoặc gắn tiền tố đường dẫn rõ ràng như ./ hoặc đường dẫn tuyệt đối đã chuẩn hóa), đồng thời chèn toán tử kết thúc tùy chọn -- trước các tham số vị trí nếu tiện ích đích hỗ trợ. Thực hiện kiểm tra này trước khi truyền mảng đối số vào ProcessBuilder."
+        knowledge: "ProcessBuilder nhận danh sách tham số tách biệt giúp tránh được shell command injection nhưng không kiểm soát cách chương trình đích phân tích từng đối số. Nhiều tiện ích dòng lệnh diễn giải đối số bắt đầu bằng - là cờ tùy chọn (Argument/Option Injection), dẫn đến hành vi xóa tệp, đọc tệp hoặc chạy lệnh phụ ngoài dự kiến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Script gọi tiện ích hệ điều hành với đối số do API cung cấp; dù không qua shell, giá trị có thể kích hoạt option injection nếu chương trình đích diễn giải chuỗi bắt đầu bằng dấu gạch ngang."
+        resolve: "Đặt dấu phân tách kết thúc cờ -- (end-of-options delimiter) ngay trước đối số dữ liệu nếu công cụ đích hỗ trợ chuẩn POSIX/getopt, kết hợp validate đối số theo allowlist chặt chẽ hoặc gắn tiền tố đường dẫn đối với tham số tệp. Không nhận tên cờ hoặc tùy chọn điều khiển động từ API."
+        knowledge: "Việc bỏ qua shell chỉ bảo vệ tầng phân tách lệnh của shell, hoàn toàn không ngăn được lỗ hổng Option Injection ở tầng parser đối số (như getopt) của tiện ích hệ điều hành. Nếu đối số từ người dùng bắt đầu bằng - hoặc --, chương trình đích vẫn xem đó là tùy chọn điều khiển thay vì dữ liệu vị trí."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng escape chuỗi cho shell bằng quy tắc POSIX rồi chạy trên Windows PowerShell; quoting khác nhau giữa shell khiến đối số vẫn có thể bị phân tách hoặc diễn giải sai."
+        resolve: "Ngưng sử dụng phương pháp tự escape chuỗi cho shell và không gọi thông qua shell trung gian; thay bằng cơ chế khởi tạo tiến trình truyền mảng tham số trực tiếp hoặc chuyển sang dùng thư viện gốc của ngôn ngữ thay cho lệnh OS. Nếu bắt buộc tương tác với môi trường Windows, áp dụng kiểm tra allowlist nghiêm ngặt cho từng đối số và hiểu rõ quy tắc phân tách lệnh của tiến trình Windows đích."
+        knowledge: "Mỗi shell có cơ chế quoting, escape và ký tự điều khiển riêng biệt (ví dụ POSIX dùng dấu nháy đơn và backslash, còn PowerShell dùng dấu backtick, $(), dấu chấm phẩy và quy tắc chuỗi khác hẳn). Việc dùng hàm escape lệch với trình thông dịch thực tế vẫn để lại nguy cơ Command Injection và hỏng tham số."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một bộ lọc LDAP ghép username vào filter expression nhưng dùng escaping dành cho distinguished name; ký tự đặc biệt của filter vẫn làm thay đổi điều kiện tìm kiếm."
+        resolve: "Sử dụng hàm escape dành riêng cho ngữ cảnh LDAP Search Filter (mã hóa các ký tự *, (, ), \\, NUL theo chuẩn hex \\xx của RFC 4515) hoặc dùng tính năng parameterized search filter của thư viện LDAP thay vì nối chuỗi. Kết hợp kiểm tra allowlist định dạng username trước khi xây dựng truy vấn LDAP."
+        knowledge: "Ngữ cảnh LDAP Search Filter (RFC 4515) và Distinguished Name (RFC 4514) có hai bộ ký tự cú pháp khác nhau hoàn toàn. Dùng hàm escape của DN cho chuỗi filter sẽ bỏ sót các ký tự điều khiển logic lọc như * và cặp ngoặc đơn (), cho phép kẻ tấn công thực hiện LDAP Injection làm thay đổi điều kiện xác thực hoặc tìm kiếm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng xây LDAP distinguished name từ tên người dùng bằng cách escape theo cú pháp filter; dấu phẩy và dấu cộng trong DN không được bảo vệ đúng ngữ cảnh."
+        resolve: "Áp dụng hàm escape dành riêng cho LDAP Distinguished Name theo chuẩn RFC 4514 (xử lý các ký tự ,, \\, #, +, <, >, ;, \", = và khoảng trắng đầu/cuối) hoặc xây dựng DN bằng các lớp API có cấu trúc của thư viện LDAP (như LdapName và Rdn). Không sử dụng lại hàm escape của search filter cho thao tác tạo DN."
+        knowledge: "Trong cấu trúc LDAP DN, dấu phẩy và dấu cộng đóng vai trò phân tách các thành phần RDN trong cây thư mục. Vì hàm escape của LDAP filter không xử lý các ký tự phân tách này, dữ liệu người dùng có thể chèn thêm RDN giả mạo hoặc trỏ sai vị trí đối tượng trong thư mục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "XML parser xử lý file do người dùng upload vẫn bật external entity resolution; tài liệu XML có thể khiến server đọc tài nguyên nội bộ hoặc gửi request ngoài dự kiến."
+        resolve: "Cấu hình vô hiệu hóa hoàn toàn việc khai báo DOCTYPE (disallow-doctype-decl) và tắt tính năng phân giải thực thể ngoài (external-general-entities, external-parameter-entities, load-external-dtd) trên mọi XML parser trước khi đọc file. Nếu nghiệp vụ không bắt buộc XML, ưu tiên chuyển sang JSON; đồng thời rà soát cả các parser gián tiếp cho SVG hoặc định dạng tài liệu văn phòng."
+        knowledge: "Lỗ hổng XML External Entity (XXE) bắt nguồn từ khả năng tham chiếu tài nguyên cục bộ hoặc mạng thông qua khai báo thực thể trong DTD của chuẩn XML. Do đó cách phòng chống triệt để phải là khóa cấu hình parser ngay từ tầng phân tích cú pháp thay vì lọc chuỗi thủ công trên nội dung XML."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng deserialize object từ dữ liệu không tin cậy bằng cơ chế cho phép class tùy ý; validation sau deserialize diễn ra quá muộn vì gadget chain có thể chạy trong quá trình tạo object."
+        resolve: "Tránh sử dụng native binary deserialization (như ObjectInputStream của Java) đối với dữ liệu từ client; chuyển sang định dạng dữ liệu thuần (như JSON hoặc Protobuf) ánh xạ vào các lớp DTO cố định không cho phép đa hình tùy ý. Trường hợp hệ thống cũ bắt buộc phải giữ lại, phải cấu hình bộ lọc allowlist class (như ObjectInputFilter) chạy trước khi khởi tạo object và ký xác thực toàn vẹn dữ liệu."
+        knowledge: "Trong quá trình deserialize đa hình, các hook vòng đời (như readObject, finalize hoặc getter/setter tự động) thực thi ngay trong lúc dựng đối tượng trước khi code ứng dụng nhận được kết quả để kiểm tra. Kẻ tấn công tận dụng chuỗi các lớp có sẵn trong classpath (gadget chain) để thực thi mã từ xa ngay tại bước deserialize."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Kiểm soát Tệp Tải lên (File Upload), Path Traversal và Archive"
+    cases:
+      - index: 0
+        situation: "API nhận file upload và chỉ tin Content-Type do trình duyệt gửi; người dùng đổi header thành image/png dù nội dung thực tế là file thực thi."
+        resolve: "Không tin cậy header Content-Type từ client; thực hiện xác thực định dạng thực tế ở server bằng kiểm tra magic bytes kết hợp đọc và tái mã hóa tệp ảnh (re-encoding) bằng thư viện xử lý chuyên dụng. Chỉ cho phép các định dạng nằm trong allowlist và tự gán Content-Type xác định bởi server khi lưu trữ hoặc trả tệp."
+        knowledge: "Header Content-Type trong HTTP multipart upload là thông tin do phía client tự khai báo nên có thể bị chỉnh sửa dễ dàng qua công cụ proxy hoặc curl. Xác thực tệp an toàn bắt buộc phải kiểm tra cấu trúc nhị phân bên trong thay vì dựa vào metadata yêu cầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Upload validator chỉ kiểm tra phần mở rộng .jpg; file có nội dung khác định dạng vẫn được lưu và được web server phục vụ như nội dung chủ động."
+        resolve: "Kết hợp kiểm tra phần mở rộng theo allowlist với xác thực nội dung tệp thực tế (magic bytes và giải mã/tái tạo lại ảnh), lưu tệp dưới tên ngẫu nhiên ở ngoài web root hoặc trên object storage riêng biệt, và phục vụ qua domain tách biệt kèm header Content-Disposition: attachment cùng X-Content-Type-Options: nosniff."
+        knowledge: "Phần mở rộng tên tệp chỉ mang tính quy ước đặt tên và không bảo chứng cho dữ liệu thực tế bên trong tệp. Một tệp chứa HTML hoặc mã thực thi đổi đuôi thành .jpg vẫn có thể kích hoạt MIME sniffing trên trình duyệt hoặc bị web server cấu hình sai xử lý như nội dung chủ động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng lưu file upload dưới tên gốc do người dùng cung cấp; tên có path separator hoặc ký tự điều khiển làm file được ghi ngoài thư mục dự kiến."
+        resolve: "Không dùng tên tệp gốc do người dùng cung cấp làm tên lưu trữ trên hệ thống tệp; luôn sinh tên tệp mới ngẫu nhiên ở server (như UUIDv4) kèm phần mở rộng an toàn đã kiểm duyệt, và lưu tên gốc đã làm sạch vào cơ sở dữ liệu nếu cần hiển thị. Trường hợp bắt buộc giữ tên, tách lấy basename, loại ký tự điều khiển, áp dụng allowlist và xác nhận đường dẫn canonical nằm trong thư mục đích."
+        knowledge: "Tên tệp do client gửi có thể chứa ký tự phân tách đường dẫn (/, \\), chuỗi vượt cấp (../), null byte hoặc ký tự điều khiển hệ thống gây lỗ hổng Path Traversal hoặc ghi đè tệp quan trọng. Tách rời định danh lưu trữ vật lý khỏi tên tệp đầu vào loại bỏ hoàn toàn rủi ro thao túng đường dẫn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "File upload được lưu trong web root và server cấu hình thực thi một số loại script; file nguy hiểm có thể được gọi trực tiếp qua URL sau khi tải lên."
+        resolve: "Di chuyển thư mục lưu trữ file upload ra ngoài web root (hoặc đưa lên dịch vụ lưu trữ tách biệt như S3), vô hiệu hóa toàn bộ quyền thực thi và script handler đối với vùng chứa dữ liệu người dùng, đồng thời phục vụ tệp qua endpoint trung gian kiểm soát quyền tải về kèm các header an toàn."
+        knowledge: "Nếu thư mục chứa file tải lên nằm trong phạm vi phục vụ trực tiếp của web server có bật bộ thông dịch (như PHP, JSP, ASPX), kẻ tấn công chỉ cần đưa được tệp thực thi lên rồi truy cập trực tiếp URL là có thể chạy mã tùy ý trên máy chủ (RCE). Cô lập vùng lưu trữ khỏi vùng thực thi là nguyên tắc bắt buộc khi xử lý upload."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng kiểm tra đường dẫn sau khi resolve symlink nhưng thư mục đích có thể bị thay symlink giữa lúc kiểm tra và lúc mở file; race condition làm thao tác ghi đi ra ngoài vùng cho phép."
+        resolve: "Cô lập quyền thư mục upload để người dùng không tin cậy không có quyền tạo hoặc thay đổi symlink bên trong đường dẫn đích, đồng thời sử dụng thao tác mở tệp tương đối dựa trên file descriptor thư mục gốc kèm cờ không đi theo symlink (như openat với O_NOFOLLOW và O_CREAT | O_EXCL ở cấp hệ điều hành) để kiểm tra và mở tệp trong cùng bước nguyên tử."
+        knowledge: "Lỗ hổng Time-of-Check to Time-of-Use (TOCTOU) xảy ra khi bước xác thực đường dẫn và bước mở tệp diễn ra tách rời trên vùng đĩa có thể bị sửa đổi đồng thời. Kẻ tấn công tận dụng khoảng trễ này để tráo đổi thành phần thư mục bằng symlink trỏ ra tệp nhạy cảm bên ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Archive upload được giải nén mà không kiểm tra đường dẫn entry; tên entry chứa traversal ghi đè file bên ngoài thư mục giải nén."
+        resolve: "Trước khi tạo hoặc ghi bất kỳ entry nào trong file nén, ghép tên entry vào thư mục giải nén, tính đường dẫn canonical tuyệt đối và xác minh đường dẫn đó bắt buộc phải nằm bên trong đường dẫn canonical của thư mục đích (kèm dấu phân cách cuối); từ chối toàn bộ archive nếu phát hiện entry vượt cấp hoặc symlink trỏ ra ngoài."
+        knowledge: "Lỗ hổng Zip Slip khai thác thực tế rằng tên entry trong tệp nén (ZIP, TAR) chỉ là chuỗi dữ liệu thô có thể chứa ../ hoặc đường dẫn tuyệt đối. Nếu trình giải nén ghép trực tiếp tên entry vào đường dẫn đích mà không kiểm tra biên canonical, thao tác giải nén sẽ ghi đè tệp hệ thống hoặc mã nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Server nhận archive nhỏ nhưng bên trong chứa hàng triệu file hoặc dữ liệu nén phình rất lớn; giải nén không giới hạn gây cạn disk, inode hoặc CPU."
+        resolve: "Khi giải nén archive không tin cậy, đọc từng luồng byte với bộ đếm thực tế và dừng giải nén ngay lập tức nếu vượt ngưỡng tối đa về số lượng entry, tổng dung lượng giải nén tích lũy, kích thước từng tệp hoặc tỷ lệ nén bất thường, đồng thời giới hạn độ sâu giải nén lồng nhau. Tuyệt đối không tin vào trường kích thước khai báo trong header của archive vì có thể bị làm giả."
+        knowledge: "Tấn công Zip Bomb lợi dụng thuật toán nén trên dữ liệu lặp để gói hàng gigabyte hoặc hàng triệu tệp rỗng vào một archive kích thước nhỏ. Kiểm soát dung lượng file upload ban đầu là không đủ vì cạn kiệt dung lượng đĩa, inode và CPU chỉ bùng phát trong quá trình bung dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng tạo thumbnail SVG từ file người dùng gửi và hiển thị trực tiếp trên cùng origin; SVG có thể chứa nội dung chủ động mà chính sách ảnh raster không xử lý."
+        resolve: "Không phục vụ tệp SVG trực tiếp inline trên cùng origin của ứng dụng; chuyển đổi hoặc render SVG thành ảnh raster (PNG/WebP) trong tiến trình sandbox riêng, hoặc phục vụ SVG từ domain riêng biệt với CSP script-src 'none' và Content-Disposition: attachment. Nếu bắt buộc hiển thị SVG, phải chạy qua HTML/SVG sanitizer loại bỏ <script>, <foreignObject>, event handler và URI nguy hiểm."
+        knowledge: "Khác với định dạng ảnh raster thuần túy, SVG là tài liệu XML có khả năng nhúng thẻ <script>, thuộc tính sự kiện và liên kết javascript:. Khi được render trực tiếp hoặc nhúng trên cùng origin, mã trong SVG chạy với đầy đủ đặc quyền truy cập DOM và phiên người dùng của ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "File được xác thực bằng magic bytes nhưng không kiểm tra cấu trúc sâu hoặc giới hạn kích thước; file lỗi định dạng kích hoạt bug trong thư viện xử lý ảnh."
+        resolve: "Giới hạn dung lượng tệp và kích thước chiều tối đa (width, height, tổng số pixel) trước khi giải mã ảnh hoàn chỉnh, cập nhật thường xuyên các thư viện xử lý ảnh/media để vá lỗi bộ nhớ, và tách tiến trình xử lý ảnh vào sandbox/container giới hạn tài nguyên với quyền tối thiểu. Thực hiện tái mã hóa (re-encode) sang định dạng chuẩn để loại bỏ metadata và phần dữ liệu dị thường."
+        knowledge: "Magic bytes chỉ kiểm tra vài byte đầu tệp nên kẻ tấn công dễ dàng giữ nguyên phần đầu hợp lệ rồi ghép cấu trúc nhị phân biến dạng hoặc khai báo kích thước pixel khổng lồ (pixel flood). Các bộ giải mã ảnh phức tạp dễ phát sinh lỗi tràn bộ nhớ, đọc ngoài biên hoặc treo tiến trình khi gặp dữ liệu định dạng lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Bảo vệ Dữ liệu Đầu ra, Log, Cache và Chống Rò rỉ Thông tin"
+    cases:
+      - index: 0
+        situation: "API trả object nội bộ nguyên trạng và vô tình serialize trường passwordHash, resetToken hoặc internalNotes; người dùng nhận được dữ liệu không thuộc contract công khai."
+        resolve: "Áp dụng mô hình DTO đầu ra sử dụng ánh xạ allowlist tường minh, chỉ đưa các trường thuộc contract công khai vào response thay vì serialize trực tiếp entity cơ sở dữ liệu. Kết hợp kiểm thử tự động hợp đồng API để đảm bảo các trường nhạy cảm như mật khẩu băm hoặc token nội bộ không bao giờ xuất hiện trong payload trả về."
+        knowledge: "Lỗ hổng lộ dữ liệu quá mức (Excessive Data Exposure) xảy ra khi backend trả về nguyên bản mô hình dữ liệu nội bộ và phụ thuộc vào việc giao diện chỉ hiển thị một phần. Kẻ tấn công đọc thẳng JSON phản hồi từ mạng sẽ thu thập được toàn bộ thuộc tính nhạy cảm ẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng chỉ kiểm tra quyền truy cập endpoint nhưng không lọc thuộc tính theo người dùng; response chứa email, số điện thoại hoặc dữ liệu của bản ghi liên quan mà caller không được xem."
+        resolve: "Thực thi kiểm soát phân quyền ở mức đối tượng và mức trường dữ liệu (Object/Field-level Authorization) ngay trong tầng nghiệp vụ hoặc câu truy vấn projection, trả về các biến thể DTO khác nhau tùy theo vai trò và quyền sở hữu của người gọi API. Không dùng chung một cấu trúc phản hồi đầy đủ cho mọi mức quyền truy cập."
+        knowledge: "Kiểm tra quyền ở mức endpoint (Function-level Authorization) chỉ xác định người dùng được phép gọi chức năng, chưa kiểm soát được phạm vi bản ghi và các thuộc tính nhạy cảm bên trong đối tượng liên kết. Thiếu lọc dữ liệu đầu ra theo ngữ cảnh người gọi dễ dẫn đến rò rỉ thông tin định danh cá nhân (PII)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Thông báo lỗi API trả stack trace và SQL exception chi tiết khi request sai; response tiết lộ schema, đường dẫn máy chủ và thông tin kết nối nội bộ."
+        resolve: "Cài đặt bộ xử lý ngoại lệ tập trung (global exception handler) ở môi trường production để bắt mọi lỗi chưa xử lý, chỉ trả về mã lỗi chuẩn hóa và thông báo chung chung kèm mã tra cứu (correlationId) cho client. Ghi toàn bộ stack trace và chi tiết kỹ thuật vào hệ thống log nội bộ được bảo vệ, đồng thời tắt hoàn toàn chế độ debug của framework."
+        knowledge: "Stack trace, ngoại lệ SQL và đường dẫn tệp hệ thống tiết lộ cấu trúc bảng dữ liệu, phiên bản thư viện, công nghệ nền và cấu hình hạ tầng cho kẻ tấn công. Nguyên tắc xử lý lỗi an toàn là cô lập chi tiết chẩn đoán cho đội ngũ vận hành nội bộ và cung cấp phản hồi tối giản cho người dùng bên ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng ghi toàn bộ request headers vào access log; Authorization, cookie phiên và API key bị lưu ở hệ thống log có quyền truy cập rộng hơn."
+        resolve: "Áp dụng danh sách allowlist cho các header được phép ghi log hoặc cấu hình middleware che giấu/xóa bỏ bắt buộc (redaction) đối với Authorization, Cookie, Set-Cookie, X-Api-Key và các token nhạy cảm trước khi xuất log. Siết chặt phân quyền truy cập, thời gian lưu giữ và mã hóa trên hệ thống thu thập log tập trung."
+        knowledge: "Nhật ký hệ thống thường được lưu trữ dài hạn, đồng bộ qua nhiều dịch vụ giám sát và có phạm vi người xem rộng hơn kho lưu trữ phiên xác thực. Ghi nguyên văn thông tin xác thực vào log biến hệ thống giám sát thành nguồn rò rỉ chiếm đoạt phiên và khóa API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Người dùng nhập newline vào trường username và giá trị được ghi nguyên vào log dạng text; log forging tạo dòng giả giống cảnh báo xác thực thành công."
+        resolve: "Chuyển sang ghi log có cấu trúc (structured logging như JSON để tự động escape ký tự điều khiển) và loại bỏ hoặc thay thế các ký tự xuống dòng (\\r, \\n), tab cùng mã điều khiển ANSI trong dữ liệu không tin cậy trước khi ghi log văn bản thuần. Phân tách rõ trường dữ liệu người dùng nhập khỏi thông điệp sự kiện hệ thống."
+        knowledge: "Lỗ hổng Log Injection / Log Forging tận dụng việc tệp log văn bản phân tách các bản ghi bằng ký tự xuống dòng. Khi dữ liệu người dùng chứa ký tự newline không được xử lý, kẻ tấn công có thể chèn các dòng log giả mạo nhằm đánh lừa điều tra viên, che giấu dấu vết hoặc phá hỏng bộ phân tích SIEM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng mask email trong application log nhưng reverse proxy vẫn ghi query string chứa token reset password; dữ liệu bí mật tiếp tục tồn tại ở một tầng khác."
+        resolve: "Loại bỏ thông tin bí mật như token đặt lại mật khẩu, session ID hoặc khóa API khỏi URL và query string (chuyển sang truyền trong body của POST request hoặc header phù hợp với thiết kế luồng), đồng thời cấu hình kiểm soát/lược bỏ query string nhạy cảm ở access log của reverse proxy, load balancer và CDN. Rà soát đồng bộ chính sách masking trên toàn bộ chuỗi hạ tầng."
+        knowledge: "Tham số trên URL mặc định được ghi lại tại nhiều tầng ngoài tầm kiểm soát của ứng dụng như access log của proxy, lịch sử trình duyệt và header Referer. Che giấu dữ liệu chỉ tại application log không ngăn được rò rỉ thông tin bí mật khi hạ tầng phía trước vẫn lưu nguyên URL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Backend trả dữ liệu nhạy cảm trong JSON nhưng đặt Cache-Control công khai; proxy hoặc shared cache có thể lưu response và phục vụ lại cho người dùng khác."
+        resolve: "Thiết lập rõ header Cache-Control: no-store, private (hoặc no-store cho thông tin cực kỳ nhạy cảm) trên mọi phản hồi API chứa dữ liệu cá nhân, tài chính hoặc phụ thuộc phiên đăng nhập. Kiểm tra cấu hình CDN và reverse proxy để đảm bảo không tự ý cache lại các phản hồi JSON động."
+        knowledge: "Các bộ nhớ đệm trung gian (shared cache tại CDN hoặc proxy doanh nghiệp) sẽ lưu giữ và phân phối lại phản hồi HTTP cho nhiều người dùng khác nhau nếu nhận được chỉ thị public hoặc cấu hình cache lỏng lẻo. Thiết lập chính sách chống cache là lớp bảo vệ quan trọng cho dữ liệu đầu ra nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "API trả lỗi validation bằng cách echo nguyên giá trị input; trường đầu vào chứa secret hoặc dữ liệu cá nhân bị phản chiếu vào response và log giám sát."
+        resolve: "Thiết kế thông báo lỗi validation chỉ nêu tên trường vi phạm, mã lỗi và quy tắc định dạng mong đợi (ví dụ độ dài hoặc kiểu dữ liệu), tuyệt đối không phản chiếu lại giá trị gốc người dùng đã gửi vào response API hay log lỗi giám sát, đặc biệt đối với mật khẩu, token và PII."
+        knowledge: "Phản chiếu nguyên trạng giá trị đầu vào trong thông báo lỗi vừa gây rò rỉ bí mật và dữ liệu cá nhân sang log APM/giám sát, vừa có thể tạo điều kiện cho Reflected XSS nếu phản hồi lỗi bị trình duyệt diễn giải sai kiểu nội dung. Thông báo lỗi an toàn chỉ cần chỉ dẫn đủ để sửa đầu vào hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Ứng dụng nhận dữ liệu từ webhook rồi đưa thẳng vào template email HTML; nội dung độc hại được gửi tới nhân viên và có thể thực thi khi mở email client hỗ trợ HTML."
+        resolve: "Bật cơ chế tự động HTML escaping trong template email cho toàn bộ dữ liệu từ webhook và xác thực allowlist scheme (https:, http:) cho mọi đường dẫn trước khi đưa vào liên kết. Nếu dữ liệu webhook có chứa HTML cần giữ định dạng, bắt buộc lọc qua HTML sanitizer allowlist chặt ở server hoặc ưu tiên gửi thông báo nội bộ ở dạng plain text."
+        knowledge: "Email HTML là một ngữ cảnh hiển thị đầu ra chịu rủi ro HTML Injection, giả mạo nội dung lừa đảo nội bộ, rò rỉ thông tin qua tài nguyên ảnh theo dõi hoặc thực thi script trên một số email client. Dữ liệu từ webhook bên ngoài vẫn thuộc vùng không tin cậy nên phải được encode đúng ngữ cảnh trước khi kết xuất email."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Schema, Canonicalization Nâng cao và Ranh giới Ngữ cảnh Đa tầng"
+    cases:
+      - index: 0
+        situation: "Frontend nhận JSON từ API và dùng tên trường do server trả về để truy cập thuộc tính động; dữ liệu không được kiểm tra schema dẫn đến prototype pollution trong một số thư viện xử lý object."
+        resolve: "Xác thực payload JSON bằng schema chặt chẽ (cấm thuộc tính ngoài định nghĩa như additionalProperties: false), sử dụng Map hoặc Object.create(null) thay cho object thường khi tra cứu khóa động, và chặn rõ các tên thuộc tính đặc biệt (__proto__, constructor, prototype). Cập nhật các thư viện xử lý object lên phiên bản đã khắc phục lỗ hổng."
+        knowledge: "Trong JavaScript, việc gán hoặc truy cập thuộc tính động lên đối tượng thông thường với tên khóa không kiểm soát có thể tác động tới chuỗi nguyên mẫu (Object.prototype), làm thay đổi hành vi hoặc thuộc tính kế thừa của mọi đối tượng khác. Kết hợp schema validation và cấu trúc từ điển không nguyên mẫu giúp cô lập dữ liệu khỏi cấu trúc nội tại của ngôn ngữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng dùng JSON.parse an toàn nhưng sau đó merge object do người dùng kiểm soát vào cấu hình mặc định bằng deep merge không chặn thuộc tính đặc biệt; cấu hình kế thừa bị thay đổi."
+        resolve: "Thay hàm deep merge đệ quy tự do bằng cơ chế sao chép tường minh từng trường cấu hình nằm trong allowlist, đồng thời từ chối hoặc bỏ qua các khóa __proto__, constructor, prototype và dùng Object.hasOwn khi duyệt thuộc tính. Đóng băng các đối tượng cấu hình mặc định quan trọng bằng Object.freeze như một lớp bảo vệ bổ sung."
+        knowledge: "Mặc dù JSON.parse tạo khóa \"__proto__\" như một thuộc tính dữ liệu thông thường mà không trực tiếp sửa prototype, thao tác gán đệ quy obj[key] = val trong các hàm deep merge vẫn kích hoạt setter nguyên mẫu và gây Prototype Pollution. Bảo vệ đúng cách là kiểm soát allowlist khóa hoặc tránh merge sâu đối tượng chưa tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "API nhận Content-Type không đúng với body thực tế; middleware parse theo fallback khác nhau giữa gateway và ứng dụng, khiến lớp kiểm tra và lớp xử lý nhìn thấy hai cấu trúc dữ liệu."
+        resolve: "Bắt buộc kiểm tra nghiêm ngặt header Content-Type ở cả tầng gateway và ứng dụng theo danh sách allowlist (ví dụ chỉ chấp nhận application/json), tắt cơ chế tự động suy đoán định dạng hoặc fallback sang parser khác khi body không khớp, và trả lỗi 415 Unsupported Media Type khi sai định dạng. Đồng bộ cấu hình parser và xử lý khóa trùng lặp giữa các tầng."
+        knowledge: "Chênh lệch trình phân tích cú pháp (Parser Differential / Content-Type Confusion) xuất hiện khi lớp phòng vệ (gateway/WAF) và ứng dụng dùng hai bộ parser khác nhau cho cùng một luồng byte HTTP. Kẻ tấn công lợi dụng điểm mù giữa hai định dạng để che giấu payload vượt qua kiểm tra ở lớp ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng chấp nhận nhiều dạng biểu diễn cùng một địa chỉ IP hoặc URL; allowlist kiểm tra dạng chữ ban đầu nhưng thư viện network parse sang địa chỉ khác sau canonicalization."
+        resolve: "Parse và chuẩn hóa URL/IP về dạng địa chỉ IP số học chuẩn (canonical IPv4/IPv6) trước khi kiểm tra chính sách chặn mạng nội bộ hoặc allowlist, từ chối các dạng biểu diễn mơ hồ như octal, hex hoặc số nguyên gộp. Thực hiện phân giải DNS tại thời điểm kiểm tra, gắn kết nối trực tiếp tới IP đã xác thực (DNS pinning) và tắt tự động chuyển hướng HTTP nếu cần."
+        knowledge: "Nhiều thư viện mạng hỗ trợ các dạng viết thay thế cho cùng một địa chỉ IP như 0x7f000001, 2130706433, 0177.0.0.1 hay IPv4-mapped IPv6 (::ffff:127.0.0.1). Kiểm tra chuỗi văn bản trước bước phân tích của tầng mạng tạo cơ hội cho kẻ tấn công vượt qua bộ lọc SSRF bằng biểu diễn khác biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Webhook validator kiểm tra chữ ký trên body đã parse và serialize lại; khác biệt khoảng trắng hoặc thứ tự field làm kiểm tra chữ ký không nhất quán với bytes thực tế đã nhận."
+        resolve: "Đọc và lưu giữ nguyên vẹn mảng byte thô (raw request body) từ luồng HTTP để tính toán HMAC hoặc kiểm tra chữ ký số bằng phép so sánh hằng thời gian (constant-time comparison). Chỉ giải mã JSON sang object nghiệp vụ sau khi bước xác thực chữ ký trên dữ liệu byte gốc đã thành công."
+        knowledge: "Quá trình parse JSON thành cấu trúc đối tượng rồi serialize lại không bảo toàn khoảng trắng, thứ tự thuộc tính, cách biểu diễn số hay escape ký tự của người gửi ban đầu. Mọi xác thực chữ ký mật mã bắt buộc phải chạy trên chính chuỗi byte gốc đã được ký để đảm bảo tính toàn vẹn tuyệt đối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng loại bỏ HTML tags trước khi lưu nhưng vẫn giữ nội dung attribute và entity; downstream renderer khác diễn giải dữ liệu theo cách khác và tái tạo markup không an toàn."
+        resolve: "Tránh cách làm sạch bằng xóa thẻ HTML đơn lẻ ở tầng nhập liệu; lưu trữ dữ liệu theo đúng ngữ nghĩa gốc (plain text hoặc rich text đã qua DOM sanitizer đầy đủ) và luôn áp dụng output encoding hoặc sanitization tương ứng tại chính thời điểm xuất dữ liệu của từng downstream renderer. Nếu cần trích văn bản thuần từ HTML, dùng DOM parser để lấy text node rồi vẫn encode lại khi hiển thị."
+        knowledge: "Việc cắt bỏ thẻ một phần (partial tag stripping) để lại các phần tử cú pháp như entity hoặc mảnh thuộc tính có thể được các công cụ render phía sau (trình duyệt, trình chuyển đổi Markdown, email client) phân tích lại thành markup thực thi. An toàn đầu ra phải được quyết định và thực thi theo đúng ngữ cảnh tiêu thụ cuối cùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội phát triển dùng cùng một hàm escape cho HTML, JavaScript, URL và JSON; mỗi ngữ cảnh có grammar khác nhau nên dữ liệu vẫn có thể phá vỡ cú pháp ở một số đầu ra."
+        resolve: "Tách biệt rõ ràng các hàm encoding/serialization cho từng ngữ cảnh đầu ra cụ thể (HTML text, HTML attribute, JavaScript/JSON, URL component, CSS), ưu tiên sử dụng cơ chế auto-escaping theo ngữ cảnh của template engine hiện đại thay vì hàm tự viết dùng chung. Khi dữ liệu đi qua nhiều ngữ cảnh lồng nhau, áp dụng mã hóa theo thứ tự từ lớp trong ra lớp ngoài."
+        knowledge: "Mỗi ngôn ngữ đầu ra có bộ ký tự đặc biệt và quy tắc phân tích cú pháp hoàn toàn khác nhau (HTML dùng entity, JS/JSON dùng backslash và \\uXXXX, URL dùng percent-encoding). Không tồn tại một hàm escape chung cho mọi ngữ cảnh; dùng sai bộ mã hóa vừa để lọt lỗ hổng injection vừa có thể làm biến dạng dữ liệu hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []

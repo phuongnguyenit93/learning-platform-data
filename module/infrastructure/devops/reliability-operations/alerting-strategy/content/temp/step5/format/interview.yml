@@ -1,0 +1,70 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tín hiệu cảnh báo, SLO và Đặt ngưỡng"
+    questions:
+      - index: 0
+        question: "Khi một dịch vụ API có CPU tăng cao nhưng người dùng vẫn truy cập bình thường, bạn sẽ quyết định cảnh báo nào cần đánh thức đội trực và phân biệt tín hiệu triệu chứng với tín hiệu nguyên nhân như thế nào?"
+        knowledge: "Phân biệt symptom-based alerting (cảnh báo dựa trên triệu chứng ảnh hưởng trực tiếp tới người dùng như độ trễ, tỷ lệ lỗi, tính sẵn sàng) với cause-based alerting (cảnh báo theo nguyên nhân tài nguyên như CPU, bộ nhớ, hàng đợi); nguyên tắc chỉ đánh thức người trực (paging) khi có tác động hoặc nguy cơ sắp tác động tới người dùng và đòi hỏi can thiệp khẩn cấp, còn tín hiệu nguyên nhân dùng để chẩn đoán trên dashboard hoặc cảnh báo mức thông tin."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ lựa chọn SLI về tỷ lệ lỗi, độ trễ và tính sẵn sàng cho một dịch vụ đặt hàng như thế nào, rồi liên kết các SLI đó với SLO và mức ảnh hưởng thực tế tới người dùng ra sao?"
+        knowledge: "Cách định nghĩa SLI dạng tỷ lệ sự kiện tốt trên tổng số sự kiện hợp lệ (good events / valid events) cho luồng nghiệp vụ trọng yếu như đặt hàng; phân biệt phép đo phía máy chủ với trải nghiệm thực tế của người dùng (bao gồm lỗi 5xx, timeout và phân vị độ trễ p95/p99 thay vì trung bình); cách đặt mục tiêu SLO theo cửa sổ thời gian gắn với kỳ vọng người dùng để làm căn cứ kích hoạt cảnh báo có ý nghĩa."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Nếu dịch vụ có SLO về tỷ lệ yêu cầu thành công trong 30 ngày, bạn thiết kế cảnh báo tiêu hao error budget theo nhiều cửa sổ thời gian như thế nào để phát hiện cả sự cố nghiêm trọng lẫn suy giảm kéo dài?"
+        knowledge: "Khái niệm error budget và tốc độ tiêu hao (burn rate = tỷ lệ lỗi quan sát chia cho phần error budget cho phép); nguyên lý cảnh báo đa cửa sổ (multi-window multi-burn-rate): kết hợp cửa sổ dài và cửa sổ ngắn để vừa bắt nhanh sự cố cháy ngân sách cao (gọi trực ngay), vừa phát hiện suy giảm âm ỉ kéo dài (tạo ticket xử lý), đồng thời tự động giải tỏa nhanh khi sự cố đã hồi phục."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Khi tải hệ thống thay đổi mạnh theo giờ cao điểm và ngày nghỉ, bạn sẽ lựa chọn ngưỡng tĩnh hoặc ngưỡng động, thời gian đánh giá và điều kiện hồi phục ra sao để tránh cảnh báo chập chờn?"
+        knowledge: "Đánh đổi giữa ngưỡng tĩnh (dễ hiểu, ổn định khi gắn với SLO/tỷ lệ) và ngưỡng động theo mùa vụ (baseline theo khung giờ cho lưu lượng hoặc độ trễ biến thiên mạnh, lưu ý rủi ro che khuất suy giảm thật); kỹ thuật chống chập chờn (anti-flapping) gồm khoảng thời gian đánh giá liên tục (pending duration), vùng trễ hồi phục (hysteresis với ngưỡng kích hoạt khác ngưỡng giải tỏa) và chọn cửa sổ làm mịn phù hợp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Nếu hệ thống thu thập metric ngừng gửi dữ liệu trong khi biểu đồ không hiển thị lỗi, bạn sẽ phân biệt trạng thái không có dữ liệu với giá trị bằng không và xây dựng cảnh báo về độ tin cậy giám sát như thế nào?"
+        knowledge: "Phân biệt ngữ nghĩa giữa trạng thái thiếu dữ liệu (missing/no-data do đứt kết nối agent, hỏng pipeline thu thập hoặc lỗi scrape) và giá trị bằng 0 hợp lệ; cấu hình chính sách xử lý no-data trên từng quy tắc cảnh báo, giám sát sức khỏe chính hạ tầng giám sát (meta-monitoring về tỷ lệ thu thập thành công, độ trễ nạp dữ liệu) và mô hình dead-man's switch (heartbeat alert) để kiểm tra liên tục đường truyền cảnh báo."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Giảm nhiễu, Phân loại và Định tuyến cảnh báo"
+    questions:
+      - index: 0
+        question: "Trong một cụm có hàng trăm instance cùng báo lỗi kết nối, bạn sẽ chọn nhãn grouping, khóa deduplication và khoảng thời gian gom cảnh báo như thế nào để giảm số thông báo mà không che mất sự cố độc lập?"
+        knowledge: "Cơ chế grouping (nhóm các cảnh báo có cùng bộ nhãn ngữ cảnh như alertname, cluster, service, environment thành một thông báo gộp) và deduplication (loại bỏ trùng lặp theo khóa định danh tập nhãn); lựa chọn độ mịn của nhãn nhóm để không trộn lẫn sự cố từ hai dịch vụ hay môi trường độc lập; cân chỉnh các tham số thời gian chờ gom đợt đầu (group_wait), chu kỳ gửi lô bổ sung (group_interval) và chu kỳ nhắc lại (repeat_interval)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Khi sự cố cơ sở dữ liệu khiến nhiều dịch vụ phụ thuộc đồng loạt phát cảnh báo, bạn sẽ dùng inhibition và thông tin quan hệ phụ thuộc như thế nào để ưu tiên nguyên nhân gốc nhưng vẫn giữ khả năng phát hiện lỗi riêng ở các dịch vụ?"
+        knowledge: "Cơ chế inhibition (ức chế cảnh báo hệ quả mức thấp hơn khi cảnh báo nguồn có mức độ nghiêm trọng cao hơn đang kích hoạt) dựa trên điều kiện khớp nhãn chung (như cluster, environment, dependency); thiết kế nhãn phản ánh quan hệ phụ thuộc và giới hạn phạm vi điều kiện ức chế hẹp theo đúng loại lỗi kết nối liên quan để không vô tình che khuất các lỗi độc lập khác của từng dịch vụ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ phân loại cảnh báo thành mức cần gọi trực ngay, mức xử lý trong giờ làm việc và mức chỉ theo dõi dựa trên tác động người dùng, mức khẩn cấp và khả năng hành động như thế nào?"
+        knowledge: "Ma trận phân cấp mức độ nghiêm trọng (severity taxonomy) dựa trên ba tiêu chí: mức ảnh hưởng tới người dùng hoặc SLO, tính cấp bách về thời gian (cần can thiệp trong vài phút hay chờ được tới giờ làm việc) và khả năng hành động (actionability - người nhận có bước xử lý rõ ràng); ánh xạ từng mức tới kênh phân phối phù hợp (gọi trực cho critical, ticket/chat trong giờ làm cho warning, dashboard/log cho info) để tránh mệt mỏi cảnh báo (alert fatigue)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Khi một cảnh báo quan trọng chưa được người trực xác nhận, bạn thiết kế quy tắc định tuyến theo service ownership, lịch on-call, thời hạn xác nhận và tuyến leo thang dự phòng như thế nào?"
+        knowledge: "Kiến trúc cây định tuyến (routing tree) dùng nhãn sở hữu dịch vụ (service, team, severity) ánh xạ tới lịch trực (on-call schedule) theo múi giờ và vòng xoay ca; thiết lập chính sách leo thang (escalation policy) gồm thời hạn chờ xác nhận (acknowledgement timeout), chuyển tiếp sang người trực dự phòng khi quá hạn và cấu hình tuyến dự phòng mặc định (fallback receiver) để cảnh báo không bị rơi mất."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Runbook, Silence bảo trì và Kiểm thử đường truyền cảnh báo"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xây dựng nội dung thông báo và runbook cho cảnh báo tỷ lệ lỗi tăng đột biến như thế nào để người nhận nhanh chóng xác định phạm vi, kiểm tra bằng chứng, giảm tác động và xác nhận phục hồi?"
+        knowledge: "Thiết kế mẫu thông báo giàu ngữ cảnh (tóm tắt tác động, nhãn dịch vụ/môi trường, giá trị đo hiện tại và liên kết trực tiếp tới dashboard, log/trace và runbook); cấu trúc runbook chuẩn vận hành gồm ngữ cảnh cảnh báo, bước khoanh vùng phạm vi và kiểm chứng bằng chứng, thao tác giảm thiểu tác động nhanh (rollback, cô lập, điều hướng tải), tiêu chí xác nhận hồi phục và lưu ý an toàn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Trong thời gian bảo trì có kế hoạch, bạn thiết lập khoảng silence và quy tắc suppression như thế nào để giảm nhiễu nhưng tránh che khuất cảnh báo nghiêm trọng không liên quan hoặc quên khôi phục cảnh báo sau bảo trì?"
+        knowledge: "Phân biệt silence (tạm ẩn thông báo tại lớp định tuyến theo bộ lọc nhãn và khung thời gian xác định) với suppression/maintenance mode; nguyên tắc đặt bộ lọc nhãn càng hẹp càng tốt (khớp đúng máy chủ hoặc dịch vụ đang bảo trì thay vì tắt cả cụm hoặc toàn bộ mức critical); luôn thiết lập thời hạn kết thúc tự động, ghi nhận người tạo cùng lý do để kiểm toán và thông báo nhắc khi hết cửa sổ bảo trì."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ kiểm thử toàn bộ đường truyền từ lúc tạo tín hiệu sự cố giả lập đến lúc thông báo được nhận, xác nhận và leo thang như thế nào, rồi dùng số liệu cảnh báo giả, cảnh báo bỏ sót và thời gian phản hồi để cải tiến cấu hình ra sao?"
+        knowledge: "Phương pháp kiểm thử đường truyền cảnh báo đầu-cuối: kiểm thử đơn vị quy tắc với chuỗi thời gian mô phỏng, diễn tập sự cố có kiểm soát (synthetic fault injection/game day) để xác minh định tuyến, nhóm cảnh báo, tiếp nhận thông báo, xác nhận (ACK) và leo thang; theo dõi các chỉ số chất lượng cảnh báo gồm tỷ lệ cảnh báo giả (false positive), cảnh báo không thể hành động, sự cố bị bỏ sót (missed alert) và MTTA/MTTR để rà soát, tinh chỉnh ngưỡng định kỳ."
+        answer: ""
+        readmeRelated: {anchorList: []}

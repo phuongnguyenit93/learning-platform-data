@@ -1,0 +1,574 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Quản trị quyền riêng tư, Lập bản đồ dữ liệu và Giới hạn mục đích"
+    questions:
+      - index: 0
+        question: "Một tổ chức nên xây dựng chương trình quản trị quyền riêng tư dựa trên những nguyên tắc và trách nhiệm cốt lõi nào?"
+        knowledge: "Khung quản trị Privacy Program (như nguyên tắc OECD/GDPR/ISO 27701): dựa trên tính hợp pháp-minh bạch, giới hạn mục đích, giảm thiểu dữ liệu, độ chính xác, giới hạn lưu giữ, bảo mật và trách nhiệm giải trình (accountability); phân định rõ vai trò lãnh đạo bảo trợ, DPO/privacy lead, chủ sở hữu dữ liệu và cơ chế tích hợp vào quy trình sản phẩm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào lập bản đồ các hoạt động xử lý dữ liệu cá nhân từ thời điểm thu thập đến khi xóa hoặc ẩn danh?"
+        knowledge: "Kỹ thuật Data Mapping và Record of Processing Activities (ROPA): theo dõi toàn bộ vòng đời dữ liệu qua điểm thu thập, loại dữ liệu/chủ thể, mục đích, kho lưu trữ, luồng truyền nội bộ/bên thứ ba, vị trí địa lý và điểm xóa/ẩn danh, kết hợp quét tự động schema/API với phỏng vấn chủ sở hữu hệ thống để tránh bản đồ lỗi thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một sản phẩm có nhiều mục đích sử dụng dữ liệu, làm thế nào tách từng mục đích để tránh dùng một tuyên bố chung quá rộng?"
+        knowledge: "Nguyên lý Purpose Granularity: phân rã các hoạt động xử lý theo chức năng nghiệp vụ độc lập (ví dụ cung cấp dịch vụ cốt lõi, phòng chống gian lận, phân tích sản phẩm, tiếp thị cá nhân hóa) để mỗi mục đích gắn với tập trường dữ liệu, cơ sở hợp pháp, thời hạn lưu giữ và tùy chọn kiểm soát riêng của người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Làm thế nào xác định mục đích xử lý đủ cụ thể, rõ ràng và có thể kiểm chứng trước khi thu thập dữ liệu?"
+        knowledge: "Tiêu chí Purpose Specification: mục đích phải mô tả được kết quả nghiệp vụ cụ thể và ranh giới sử dụng (tránh các cụm từ mơ hồ như cải thiện trải nghiệm hay nghiên cứu tương lai), được tài liệu hóa trước thời điểm thu thập và có thể kiểm chứng thông qua schema dữ liệu, quyền truy cập và cấu hình pipeline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi nhóm sản phẩm muốn dùng dữ liệu đã thu thập cho mục đích mới, cần đánh giá tính tương thích với mục đích ban đầu theo những tiêu chí nào?"
+        knowledge: "Bài kiểm tra Purpose Compatibility Assessment: xem xét mối liên hệ logic giữa mục đích cũ và mới, bối cảnh thu thập và kỳ vọng hợp lý của chủ thể dữ liệu, tính chất nhạy cảm của dữ liệu, tác động tiềm ẩn tới cá nhân và các biện pháp bảo vệ bổ sung (như ẩn danh hóa hoặc xin consent mới nếu không tương thích)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Làm thế nào ngăn dữ liệu cá nhân được tái sử dụng cho quảng cáo, phân tích hoặc huấn luyện mô hình khi mục đích đó chưa được thông báo hoặc cho phép phù hợp?"
+        knowledge: "Kiểm soát kỹ thuật chống Purpose Creep: gắn nhãn mục đích và trạng thái consent (purpose/consent tagging) ở tầng metadata/data catalog, áp đặt chính sách kiểm tra quyền truy cập tại data warehouse/feature store/ML pipeline để chặn truy vấn từ tác vụ quảng cáo hoặc huấn luyện AI nếu bản ghi không có cờ cho phép hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Giảm thiểu thu thập dữ liệu (Data Minimization)"
+    questions:
+      - index: 0
+        question: "Một tính năng mới chỉ cần kết quả phân loại nhưng đề xuất lưu toàn bộ lịch sử hành vi; làm thế nào đánh giá sự cần thiết và tính tương xứng của việc xử lý?"
+        knowledge: "Nguyên tắc Necessity & Proportionality: đối chiếu xem kết quả phân loại có thể tính trực tiếp hoặc lưu dạng nhãn/tóm tắt ngắn hạn mà không cần giữ nguyên chuỗi hành vi thô hay không; nếu lưu lịch sử hành vi thô chỉ để tiện dự phòng mà không bắt buộc cho mục tiêu thì không đạt ngưỡng tương xứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những phương pháp nào giúp chứng minh mỗi trường dữ liệu được thu thập có liên quan và cần thiết cho mục đích đã xác định?"
+        knowledge: "Phương pháp Data Field Justification Matrix: ánh xạ 1-1 từng trường dữ liệu dự kiến thu thập với mục đích cụ thể, quy trình xử lý tiêu thụ trường đó và tác động nếu thiếu trường đó; phân tách rõ trường bắt buộc (mandatory) với trường tùy chọn (optional) trong review kiến trúc và schema."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Làm thế nào giới hạn dữ liệu được thu thập theo mặc định khi thiết kế biểu mẫu, ứng dụng di động, cookie và API?"
+        knowledge: "Thực thi Minimization theo bề mặt thu thập: trên biểu mẫu loại bỏ trường không thiết yếu và không đánh dấu sẵn; trên mobile chỉ xin quyền hệ điều hành (vị trí, danh bạ) đúng lúc dùng; trên web chặn cookie/SDK không thiết yếu trước khi có lựa chọn; trên API áp dụng allowlist payload/response DTO thay vì trả toàn bộ bản ghi DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi có thể xử lý dữ liệu tại thiết bị hoặc tại nguồn, làm thế nào đánh giá lợi ích quyền riêng tư so với việc chuyển dữ liệu về máy chủ tập trung?"
+        knowledge: "Đánh đổi giữa On-device/Edge Processing và Centralized Processing: xử lý tại thiết bị giảm thiểu bề mặt rò rỉ dữ liệu thô trên mạng và máy chủ, tăng quyền kiểm soát cục bộ cho người dùng (như suy luận sinh trắc học hoặc lọc dữ liệu trước khi gửi), đồng thời cân nhắc năng lực thiết bị, khả năng cập nhật mô hình và nhu cầu kiểm toán tập trung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Làm thế nào thiết lập giới hạn thời gian, độ chi tiết và tần suất thu thập dữ liệu vị trí hoặc hành vi?"
+        knowledge: "Kỹ thuật Coarsening & Sampling cho dữ liệu nhạy cảm theo thời gian: giảm độ chính xác không gian (chỉ lấy thành phố/vùng thô thay vì tọa độ GPS chính xác nếu không cần dẫn đường), giảm tần suất lấy mẫu (chỉ khi người dùng kích hoạt thay vì theo dõi nền liên tục) và đặt TTL ngắn để tổng hợp hoặc xóa dữ liệu chi tiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Một dịch vụ muốn thu thập ngày sinh đầy đủ trong khi chỉ cần kiểm tra người dùng đủ tuổi; những phương án giảm dữ liệu nào có thể được xem xét?"
+        knowledge: "Kỹ thuật Age Verification tối thiểu dữ liệu: thay vì lưu ngày/tháng/năm sinh chính xác, chỉ hỏi xác nhận ngưỡng tuổi hoặc chỉ lưu cờ kết quả boolean (is_eligible) và năm sinh nếu cần; ở mức nâng cao có thể dùng xác minh tuổi qua bên thứ ba hoặc chứng chỉ thuộc tính/zero-knowledge proof chỉ trả về khẳng định đủ tuổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Làm thế nào đánh giá tính cần thiết của dữ liệu suy luận hoặc dữ liệu được tạo ra từ phân tích, thay vì chỉ xem dữ liệu người dùng nhập trực tiếp?"
+        knowledge: "Quản trị Inferred/Derived Data: dữ liệu suy luận (như điểm tín dụng, phân khúc sở thích, suy đoán sức khỏe/chính trị từ hành vi) vẫn là dữ liệu cá nhân và thường nhạy cảm hơn dữ liệu gốc; cần đưa vào ROPA, đánh giá tính cần thiết, độ chính xác, nguy cơ phân biệt đối xử và áp dụng cùng kỷ luật minh bạch/xóa bỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi một trường dữ liệu không còn cần thiết cho tính năng, quy trình nào giúp loại bỏ trường đó khỏi hệ thống và các luồng phụ thuộc?"
+        knowledge: "Quy trình Data Deprecation & Decommissioning: rà soát lineage từ bảng nguồn tới API, log, analytics warehouse và ML feature store; ngừng thu thập ở UI/API trước, xóa khỏi pipeline đồng bộ và báo cáo phụ thuộc, chạy tác vụ xóa/nullify dữ liệu lịch sử quá hạn rồi mới xóa cột schema và cập nhật tài liệu/privacy notice."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Cơ sở xử lý hợp pháp (Lawful Basis)"
+    questions:
+      - index: 0
+        question: "Một tổ chức nên xác định cơ sở xử lý hợp pháp cho từng mục đích như thế nào và ghi nhận quyết định đó ở đâu?"
+        knowledge: "Xác lập Lawful Basis trước khi xử lý: đối chiếu bản chất hoạt động với các cơ sở hợp lệ (Consent, Contract, Legal Obligation, Vital Interests, Public Task, Legitimate Interests tùy khung pháp lý áp dụng), chọn cơ sở chính xác nhất cho từng mục đích cụ thể và ghi nhận kèm lập luận vào hồ sơ ROPA và Privacy Notice."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào phân biệt sự đồng ý với các cơ sở xử lý khác, và tránh dùng consent như lựa chọn mặc định cho mọi hoạt động?"
+        knowledge: "Ranh giới dùng Consent đúng chỗ: chỉ dùng Consent khi người dùng thực sự có quyền lựa chọn tự do từ chối mà không mất dịch vụ cốt lõi; các hoạt động bắt buộc để thực hiện hợp đồng, tuân thủ pháp luật hay bảo mật hệ thống thiết yếu nên dựa trên Contract, Legal Obligation hoặc Legitimate Interests để tránh tạo sự đồng ý giả tạo (illusory consent)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi đánh giá lợi ích hợp pháp, tổ chức nên xem xét mục đích, sự cần thiết, kỳ vọng hợp lý và tác động tới cá nhân như thế nào?"
+        knowledge: "Cấu trúc Legitimate Interests Assessment (LIA) 3 bước: Purpose Test (lợi ích có chính đáng, rõ ràng không), Necessity Test (xử lý này có cần thiết và không có cách ít xâm phạm hơn không), và Balancing Test (cân nhắc kỳ vọng hợp lý của chủ thể dữ liệu và tác động tới quyền/tự do của họ kèm biện pháp giảm thiểu)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Trong hoạt động xử lý dựa trên hợp đồng hoặc nghĩa vụ pháp lý, làm thế nào xác định phạm vi dữ liệu thực sự cần cho nghĩa vụ đó?"
+        knowledge: "Tiêu chuẩn Strictly Necessary cho Contract và Legal Obligation: hợp đồng chỉ bao phủ dữ liệu không thể thiếu để giao hàng/cung cấp tính năng đã thỏa thuận (không bao gồm quảng cáo hay hồ sơ hành vi đi kèm); nghĩa vụ pháp lý phải dẫn chiếu được điều khoản luật cụ thể quy định dữ liệu và thời hạn giữ bắt buộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi cơ sở xử lý thay đổi trong vòng đời sản phẩm, làm thế nào đánh giá lại tính hợp lệ và cập nhật thông tin cho chủ thể dữ liệu?"
+        knowledge: "Quản trị thay đổi Lawful Basis: tránh tự ý chuyển đổi sang cơ sở khác khi bị rút consent (tạo cảm giác lừa dối); chỉ thay đổi khi bối cảnh nghiệp vụ/pháp lý thực sự biến đổi hợp lệ, thực hiện đánh giá lại (LIA/DPIA nếu cần), cập nhật ROPA và thông báo minh bạch cho chủ thể dữ liệu trước khi áp dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Quản lý sự đồng ý (Consent) và Dữ liệu nhạy cảm"
+    questions:
+      - index: 0
+        question: "Những yếu tố nào cho thấy consent được đưa ra tự nguyện, cụ thể, có hiểu biết và thể hiện bằng hành động rõ ràng?"
+        knowledge: "Bốn điều kiện hợp lệ của Consent: Freely given (không ép buộc hoặc trừng phạt bất hợp lý khi từ chối, tách khỏi điều khoản chung), Specific (tách riêng từng mục đích), Informed (nêu rõ tổ chức, mục đích, loại dữ liệu và quyền rút lại), và Unambiguous affirmative action (chọn chủ động, không dùng ô tích sẵn hay suy diễn từ việc tiếp tục lướt web)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào thiết kế giao diện xin consent để lựa chọn chấp nhận và từ chối có mức độ dễ dàng tương đương?"
+        knowledge: "Chống Dark Patterns trong Consent UX: đặt nút Chấp nhận và Từ chối (hoặc Chỉ thiết yếu) ở cùng cấp độ hiển thị, cùng kích thước/độ tương phản trực quan, cùng số lần nhấp chuột (không giấu nút từ chối sau nhiều lớp cài đặt) và tránh ngôn ngữ thao túng cảm xúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một dịch vụ có nhiều mục đích tùy chọn, làm thế nào tách consent theo từng mục đích thay vì gộp thành một lựa chọn duy nhất?"
+        knowledge: "Thiết kế Granular Consent (Bundled vs Unbundled): tách các nhóm mục đích độc lập (ví dụ email tiếp thị, phân tích sử dụng, cá nhân hóa quảng cáo, chia sẻ đối tác) thành các công tắc điều khiển riêng biệt để người dùng bật/tắt độc lập mà vẫn sử dụng được các chức năng chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Làm thế nào lưu bằng chứng về thời điểm, nội dung thông báo, phiên bản lựa chọn và hành động consent của người dùng?"
+        knowledge: "Kiến trúc Consent Ledger / Audit Proof: ghi lại bản ghi bất biến gồm user/subject_id, timestamp UTC, trạng thái từng mục đích, mã phiên bản văn bản thông báo/chính sách đã hiển thị (policy_version/hash), kênh thu thập (web/mobile/API) và bằng chứng tương tác để chứng minh tính hợp lệ khi thanh tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi người dùng rút lại consent, làm thế nào truyền thay đổi đó tới các hệ thống, nhà cung cấp và bên nhận dữ liệu liên quan?"
+        knowledge: "Cơ chế Consent Withdrawal Propagation: bảo đảm việc rút lại dễ dàng như lúc đồng ý; phát sự kiện cập nhật trạng thái đồng bộ/bất đồng bộ tới các dịch vụ nội bộ, dừng nạp dữ liệu vào pipeline phân tích/marketing, tắt SDK phía client và gửi tín hiệu cập nhật hoặc yêu cầu xóa/ngừng xử lý tới bên thứ ba qua API/webhook."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Sau khi consent bị rút lại, làm thế nào xác định hoạt động nào có thể tiếp tục trên một cơ sở xử lý độc lập đã được xác định phù hợp từ trước, và giải thích ranh giới đó minh bạch?"
+        knowledge: "Phân tách hậu quả khi rút Consent: mọi hoạt động trước đây dựa trên Consent bắt buộc phải dừng lại (không giữ bí mật chuyển sang Legitimate Interests để lách); chỉ những hoạt động độc lập đã được xác lập và thông báo từ đầu dưới cơ sở khác (như lưu hóa đơn theo nghĩa vụ thuế hoặc hoàn tất giao dịch hợp đồng) mới được tiếp tục và cần giải thích rõ cho người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Làm thế nào xử lý trường hợp người dùng không thể đưa ra consent hợp lệ hoặc cần cơ chế bảo vệ bổ sung, chẳng hạn trẻ em hoặc người đại diện?"
+        knowledge: "Bảo vệ chủ thể dữ liệu dễ bị tổn thương: kiểm tra ngưỡng độ tuổi theo khu vực pháp lý, thiết lập quy trình xác minh và thu thập sự đồng ý của cha mẹ/người giám hộ hợp pháp (verifiable parental consent) với mức độ tương xứng rủi ro, viết thông báo bằng ngôn ngữ dễ hiểu và tắt mặc định tính năng profiling/quảng cáo nhắm mục tiêu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi xử lý dữ liệu nhạy cảm hoặc dữ liệu của trẻ em, làm thế nào xác định điều kiện bổ sung và biện pháp bảo vệ cần áp dụng ngoài cơ sở xử lý chung?"
+        knowledge: "Yêu cầu nâng cao cho Special Category / Sensitive Data (sức khỏe, sinh trắc học, tài chính, vị trí chính xác, trẻ em): đòi hỏi điều kiện ngoại lệ nghiêm ngặt hơn (như explicit consent rõ ràng hoặc quy định luật chuyên biệt), bắt buộc DPIA, mã hóa mạnh/tách kho lưu trữ, kiểm soát truy cập nghiêm ngặt và rút ngắn tối đa thời hạn lưu giữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Thông báo minh bạch (Privacy Notice)"
+    questions:
+      - index: 0
+        question: "Một thông báo quyền riêng tư nên trình bày những thông tin nào để cá nhân hiểu ai xử lý dữ liệu, vì sao, trong bao lâu và chia sẻ với ai?"
+        knowledge: "Các thành phần cốt lõi của Privacy Notice: danh tính và liên hệ controller/DPO, loại dữ liệu thu thập, mục đích và cơ sở hợp pháp, nhóm bên nhận/processor và chuyển dữ liệu xuyên biên giới, thời hạn lưu giữ (hoặc tiêu chí xác định), các quyền của chủ thể và cách khiếu nại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào viết thông báo nhiều lớp để thông tin quan trọng dễ tìm mà vẫn cung cấp đầy đủ chi tiết khi người dùng cần?"
+        knowledge: "Mô hình Layered Privacy Notice + Just-in-Time Notice: tầng 1 tóm tắt súc tích các điểm tác động lớn (thu thập gì, dùng làm gì, chia sẻ ai) kèm thông báo ngắn ngay tại điểm nhập dữ liệu; tầng 2 dẫn tới tài liệu đầy đủ có mục lục rõ ràng để người dùng tra cứu chi tiết pháp lý và kỹ thuật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi mục đích, nhà cung cấp hoặc thời hạn lưu giữ thay đổi, tổ chức cần cập nhật thông báo và thông tin cho người dùng theo cách nào?"
+        knowledge: "Quản lý thay đổi Privacy Notice: phân loại thay đổi nhỏ (làm rõ câu chữ) với thay đổi trọng yếu (mục đích mới, bên nhận mới, kéo dài lưu giữ); với thay đổi trọng yếu phải thông báo chủ động qua email/banner trong app trước ngày hiệu lực kèm tóm tắt điểm mới và cơ chế thực hiện quyền từ chối hoặc xin consent mới nếu cần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Làm thế nào cung cấp thông tin quyền riêng tư phù hợp với ngôn ngữ, khả năng tiếp cận và bối cảnh sử dụng của các nhóm người dùng khác nhau?"
+        knowledge: "Nguyên tắc Clear, Plain & Accessible Transparency: dùng ngôn ngữ phổ thông dễ hiểu tránh biệt ngữ pháp lý rối rắm, bản địa hóa theo ngôn ngữ sản phẩm, tuân thủ chuẩn tiếp cận (WCAG/screen reader cho người khuyết tật) và trình bày phù hợp kích thước màn hình (mobile, thiết bị không màn hình qua QR/link)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi dữ liệu được thu thập gián tiếp từ đối tác hoặc nguồn công khai, làm thế nào thông báo cho cá nhân về nguồn dữ liệu và hoạt động xử lý?"
+        knowledge: "Nghĩa vụ minh bạch khi thu thập gián tiếp (Indirect Collection): ngoài các thông tin chuẩn của Privacy Notice, phải nêu rõ nguồn gốc dữ liệu (tên đối tác hoặc nguồn công khai) và chủ động gửi thông báo tới cá nhân trong khung thời gian hợp lý (hoặc ở lần liên hệ đầu tiên), trừ trường hợp ngoại lệ chứng minh bất khả thi hoặc luật cấm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Những cách nào giúp người dùng hiểu tác động của cookie, SDK theo dõi, quảng cáo hành vi và công nghệ định danh trên nhiều thiết bị?"
+        knowledge: "Minh bạch hóa Tracking Technologies: phân loại rõ cookie/SDK thiết yếu so với phân tích/quảng cáo/cross-device fingerprinting, công khai tên nhà cung cấp, mục đích theo dõi và thời hạn tồn tại trong bảng cài đặt quyền riêng tư (Preference Center) dễ truy cập để thay đổi lựa chọn bất kỳ lúc nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Làm thế nào công khai việc sử dụng hệ thống tự động hoặc profiling khi kết quả có thể ảnh hưởng đáng kể đến quyền và lợi ích của cá nhân?"
+        knowledge: "Minh bạch Automated Decision-Making & Profiling: thông báo rõ sự tồn tại của quy trình ra quyết định tự động (như chấm điểm tín dụng, lọc tuyển dụng, khóa tài khoản tự động), giải thích logic/tiêu chí chính ở mức dễ hiểu, hậu quả dự kiến và cung cấp quyền yêu cầu con người xem xét lại (human intervention) và khiếu nại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Quyền của chủ thể dữ liệu (Data Subject Rights)"
+    questions:
+      - index: 0
+        question: "Một cá nhân yêu cầu truy cập dữ liệu nhưng tổ chức có nhiều hệ thống và nhà cung cấp; làm thế nào xác minh danh tính và tìm kiếm dữ liệu đầy đủ?"
+        knowledge: "Quy trình DSAR Access Fulfillment: xác minh danh tính người yêu cầu tương xứng mức rủi ro dữ liệu (ưu tiên xác thực qua phiên đăng nhập hiện có, tránh đòi thêm giấy tờ nhạy cảm không cần thiết); dùng bản đồ ROPA để truy vấn đồng bộ qua hệ thống chính, kho phân tích, log và gửi yêu cầu trích xuất tới các processor liên quan."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Quy trình tiếp nhận và phản hồi yêu cầu của chủ thể dữ liệu nên quản lý thời hạn, người chịu trách nhiệm và bằng chứng hoàn tất như thế nào?"
+        knowledge: "Vận hành DSAR Workflow: cung cấp kênh tiếp nhận dễ dùng, cấp mã theo dõi yêu cầu, kiểm soát đồng hồ SLA (như 30 ngày hoặc ngưỡng luật địa phương và điều kiện gia hạn), phân công chủ sở hữu từng tác vụ hệ thống và lưu nhật ký hoàn tất (không lưu lại bản sao dữ liệu cá nhân thừa sau khi giao)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi cá nhân yêu cầu chỉnh sửa dữ liệu không chính xác, làm thế nào cập nhật cả hệ thống nguồn, bản sao và bên nhận phù hợp?"
+        knowledge: "Thực thi Right to Rectification: xác minh tính hợp lý của chỉnh sửa (nếu cần với dữ liệu định danh pháp lý), cập nhật tại Single Source of Truth rồi đồng bộ qua event/sync tới các bản sao (search index, data warehouse, CRM) và thông báo sửa đổi tới các bên nhận thứ ba đã từng được chia sẻ dữ liệu đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Làm thế nào xác định phạm vi áp dụng và các ngoại lệ hợp lệ khi xử lý yêu cầu xóa dữ liệu cá nhân?"
+        knowledge: "Đánh giá Right to Erasure (Right to be Forgotten): xác định dữ liệu có còn cần cho mục đích ban đầu hay bị rút consent/phản đối hợp lệ; đối chiếu với các ngoại lệ hợp lệ (tuân thủ nghĩa vụ pháp lý như kế toán/thuế, thiết lập/bảo vệ khiếu kiện pháp lý, quyền tự do biểu đạt, lưu trữ công ích) trước khi thực thi xóa hoặc từ chối có giải thích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi dữ liệu phải được giữ lại vì nghĩa vụ hoặc tranh chấp, làm thế nào giải thích giới hạn quyền xóa và hạn chế việc sử dụng tiếp?"
+        knowledge: "Giao tiếp minh bạch và cô lập dữ liệu giữ lại: thông báo rõ cho chủ thể phần dữ liệu nào đã xóa, phần nào buộc phải giữ lại theo nghĩa vụ pháp lý hoặc tranh chấp cụ thể cùng thời hạn dự kiến; đồng thời đưa phần giữ lại vào trạng thái hạn chế xử lý (tách khỏi hệ thống tác nghiệp, chặn tiếp thị/phân tích)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Làm thế nào xử lý yêu cầu hạn chế xử lý trong khi vẫn cần bảo toàn dữ liệu cho mục đích pháp lý hoặc bảo vệ quyền của các bên?"
+        knowledge: "Cơ chế Right to Restriction of Processing: chuyển bản ghi sang trạng thái chỉ lưu trữ (storage-only/processing freeze) bằng cách gắn cờ chặn trên mọi luồng đọc nghiệp vụ, gửi thông báo hoặc đồng bộ tự động, chỉ mở truy cập khi có consent của chủ thể hoặc để phục vụ khiếu kiện/bảo vệ quyền hợp pháp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi cá nhân phản đối hoạt động xử lý hoặc marketing trực tiếp, làm thế nào bảo đảm quyết định được áp dụng xuyên suốt các kênh và nhà cung cấp?"
+        knowledge: "Thực thi Right to Object (đặc biệt Direct Marketing Opt-out tuyệt đối): duy trì danh sách chặn tập trung (Suppression List — lưu tối thiểu định danh hash để bảo đảm không vô tình gửi lại khi nạp danh sách mới), đồng bộ tức thì qua email/SMS/push/quảng cáo đối tác và chấm dứt ngay việc profiling phục vụ tiếp thị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Trong trường hợp nào quyền di chuyển dữ liệu có thể áp dụng, và làm thế nào cung cấp dữ liệu ở định dạng có cấu trúc, phổ biến và có thể đọc bằng máy?"
+        knowledge: "Phạm vi và kỹ thuật cho Right to Data Portability: thường áp dụng cho dữ liệu do chính người dùng cung cấp (hoặc quan sát từ hành vi sử dụng) được xử lý tự động dựa trên Consent hoặc Contract; xuất dữ liệu qua định dạng mở có cấu trúc (JSON, CSV, XML) kèm schema rõ ràng và truyền tải an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Làm thế nào bảo vệ dữ liệu của người khác khi phản hồi yêu cầu truy cập hoặc cung cấp bản sao dữ liệu cho một cá nhân?"
+        knowledge: "Kỹ thuật Redaction & Scoping trong DSAR Export: rà soát các bản ghi chứa dữ liệu chung (như tin nhắn nhóm, bình luận của người khác, thông tin đồng nghiệp, ghi chú nội bộ chứa danh tính bên thứ ba) để tách lọc, che mờ (redact) hoặc tóm tắt trước khi xuất sao cho quyền của người khác không bị xâm phạm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Privacy by Design và Privacy by Default"
+    questions:
+      - index: 0
+        question: "Privacy by Design nên được đưa vào giai đoạn khám phá yêu cầu, thiết kế kiến trúc và phát triển sản phẩm như thế nào?"
+        knowledge: "Nhúng Privacy by Design vào SDLC: ở pha Discovery xác định mục đích/cơ sở pháp lý và giảm thiểu trường dữ liệu; ở pha Architecture thiết kế tách định danh (pseudonymization), kiểm soát truy cập, retention TTL và xóa dây chuyền; ở pha Development kiểm tra linting/schema PII, unit test luồng consent và xóa dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những biện pháp Privacy by Default nào giúp giới hạn khả năng hiển thị, chia sẻ và thời gian lưu giữ ngay từ cấu hình ban đầu?"
+        knowledge: "Cấu hình Privacy by Default: hồ sơ người dùng mới đặt ở chế độ riêng tư/hạn chế tìm kiếm mặc định, tắt mặc định theo dõi phân tích/quảng cáo tùy chọn, không chia sẻ dữ liệu cho bên thứ ba nếu người dùng chưa bật, và áp dụng mức lưu giữ ngắn nhất cần thiết ngay từ lúc khởi tạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Làm thế nào tổ chức privacy review cho một tính năng mới trước khi quyết định kiến trúc và mô hình dữ liệu đã cố định?"
+        knowledge: "Quy trình Shift-left Privacy Review Gate: tích hợp bảng sàng lọc nhanh (Privacy Triage/Questionnaire) ngay tại bước RFC/Design Doc trước khi viết code; nếu phát hiện thu thập PII mới, chia sẻ ngoài hoặc profiling thì kích hoạt review sâu với privacy engineer và DPIA trước khi chốt DB schema."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi thiết kế một quy trình xử lý mới, làm thế nào chọn biện pháp kỹ thuật và tổ chức tương ứng với mức độ rủi ro đối với cá nhân?"
+        knowledge: "Lựa chọn Technical & Organizational Measures (TOMs) theo rủi ro: dữ liệu rủi ro cao cần kết hợp biện pháp kỹ thuật (mã hóa ứng dụng, pseudonymization, RBAC/ABAC chặt, tách kho PII, retention tự động) với biện pháp tổ chức (phân tách nhiệm vụ, phê duyệt truy cập, đào tạo và kiểm toán định kỳ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Làm thế nào tích hợp yêu cầu quyền riêng tư vào quy trình mua sắm, đánh giá nhà cung cấp và phê duyệt thay đổi hệ thống?"
+        knowledge: "Cổng kiểm soát Procurement & Change Management: bắt buộc thẩm định quyền riêng tư (vendor privacy assessment, DPA, vị trí lưu trữ) trước khi ký hợp đồng SaaS/SDK mới, đồng thời yêu cầu kiểm tra tác động privacy trong quy trình duyệt thay đổi schema, tích hợp API mới hoặc bật công cụ telemetry mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Một tính năng cá nhân hóa muốn kết hợp dữ liệu từ nhiều nguồn; làm thế nào thiết kế giới hạn mục đích, quyền truy cập và khả năng tắt tính năng?"
+        knowledge: "Kiến trúc Personalization tôn trọng quyền riêng tư: cô lập kho feature cá nhân hóa khỏi dữ liệu định danh trực tiếp (dùng pseudonymous ID), chỉ gộp các nguồn có mục đích và consent hợp lệ, giới hạn quyền truy cập dịch vụ đọc, cho phép người dùng tắt cá nhân hóa dễ dàng kèm xóa hồ sơ sở thích đã tạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Đánh giá tác động quyền riêng tư (DPIA)"
+    questions:
+      - index: 0
+        question: "DPIA hoặc privacy impact assessment nên được khởi động khi nào và những dấu hiệu rủi ro cao nào cần được xem xét?"
+        knowledge: "Các ngưỡng kích hoạt DPIA (High-Risk Processing Triggers): thực hiện trước khi triển khai hoạt động có dấu hiệu rủi ro cao như chấm điểm/profiling quy mô lớn, ra quyết định tự động ảnh hưởng pháp lý/tài chính, xử lý dữ liệu nhạy cảm/trẻ em quy mô lớn, theo dõi có hệ thống khu vực công cộng/nhân viên, gộp tập dữ liệu lớn hoặc áp dụng công nghệ mới (AI/sinh trắc)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào mô tả hoạt động xử lý, mục đích, dữ liệu, người nhận và luồng dữ liệu để một DPIA phản ánh đúng hệ thống thực tế?"
+        knowledge: "Xây dựng Phần mô tả hệ thống trong DPIA: vẽ sơ đồ luồng dữ liệu (DFD) thực tế từ điểm thu thập, chuyển đổi, lưu trữ tới xóa bỏ; liệt kê chính xác trường dữ liệu, chủ thể, bên nhận nội bộ/ngoài, công nghệ xử lý và cơ sở pháp lý đối chiếu với kiến trúc triển khai thật thay vì tài liệu tiếp thị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi thực hiện DPIA, làm thế nào xác định nguy cơ đối với quyền và tự do của cá nhân thay vì chỉ đánh giá rủi ro an ninh thông tin?"
+        knowledge: "Mở rộng góc nhìn từ Security Risk sang Privacy Harm: ngoài rò rỉ/xâm nhập trái phép (CIA triad), DPIA phải đánh giá các tác hại trực tiếp tới cá nhân như mất quyền tự chủ và kiểm soát dữ liệu, giám sát gây e ngại (chilling effect), phân biệt đối xử thuật toán, tổn hại danh tiếng, lừa đảo danh tính hoặc thiệt hại tài chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Những phương pháp nào giúp ước lượng mức độ nghiêm trọng, khả năng xảy ra và số lượng người có thể bị ảnh hưởng trong một kịch bản privacy risk?"
+        knowledge: "Phương pháp chấm điểm Privacy Risk: tách đánh giá Severity (tác động vật chất/tinh thần/xã hội lên một cá nhân dựa trên độ nhạy cảm và tính bất khả kháng) và Likelihood (khả năng kịch bản xảy ra dựa trên lỗ hổng, động cơ và kiểm soát hiện có), hiệu chỉnh theo quy mô tập chủ thể bị ảnh hưởng để xếp hạng ưu tiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Làm thế nào lựa chọn biện pháp giảm thiểu cho rủi ro tái nhận diện, giám sát quá mức, phân biệt đối xử hoặc sử dụng sai mục đích?"
+        knowledge: "Ánh xạ Controls theo loại rủi ro: chống tái nhận diện bằng ẩn danh hóa chuẩn/aggregation/noise và kiểm tra k-anonymity; chống giám sát quá mức bằng thu thập có chọn lọc, tắt tracking nền và thông báo minh bạch; chống phân biệt đối xử bằng kiểm toán độ thiên lệch mô hình và human review; chống sai mục đích bằng tách kho dữ liệu và kiểm soát truy cập gắn mục đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi rủi ro còn lại sau giảm thiểu vẫn cao, tổ chức nên đưa ra quyết định tiếp tục, điều chỉnh hoặc tham vấn như thế nào?"
+        knowledge: "Quản trị Residual Risk: nếu rủi ro còn lại vẫn ở mức cao không thể chấp nhận, tổ chức phải quay lại thiết kế lại sản phẩm hoặc hủy bỏ hoạt động xử lý đó; trường hợp vẫn muốn tiến hành theo quy định (như GDPR Điều 36), bắt buộc phải tham vấn trước cơ quan giám sát bảo vệ dữ liệu và ghi nhận phê duyệt cấp điều hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Làm thế nào cập nhật DPIA khi hệ thống, mục đích, tập dữ liệu, nhà cung cấp hoặc bối cảnh rủi ro thay đổi đáng kể?"
+        knowledge: "DPIA như tài liệu sống (Living Assessment): gắn điều kiện rà soát lại DPIA vào quy trình thay đổi kiến trúc, bổ sung mục đích mới, thay đổi subprocessor/vùng lưu trữ hoặc sau sự cố bảo mật, kèm lịch rà soát định kỳ hàng năm cho các hệ thống rủi ro cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Quản lý bên thứ ba, Controller/Processor và Chia sẻ dữ liệu"
+    questions:
+      - index: 0
+        question: "Controller, joint controller và processor khác nhau như thế nào về vai trò quyết định mục đích, phương tiện và trách nhiệm xử lý?"
+        knowledge: "Phân định vai trò thực thể dữ liệu: Controller tự quyết định mục đích và phương tiện chính của việc xử lý (chịu trách nhiệm tuân thủ toàn diện trước chủ thể và cơ quan quản lý); Joint Controllers cùng xác định mục đích/phương tiện; Processor chỉ xử lý dữ liệu thay mặt và theo chỉ dẫn bằng văn bản của Controller."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi thuê nhà cung cấp xử lý dữ liệu cá nhân, cần đánh giá năng lực, biện pháp bảo vệ, vị trí xử lý và khả năng hỗ trợ quyền của chủ thể ra sao?"
+        knowledge: "Thẩm định Vendor Privacy & Security Due Diligence: kiểm tra chứng nhận bảo mật độc lập (ISO 27001/27701, SOC 2), biện pháp mã hóa và kiểm soát truy cập, vị trí lưu trữ và truy cập hỗ trợ kỹ thuật, lịch sử sự cố và năng lực kỹ thuật hỗ trợ DSAR (xuất/xóa dữ liệu đúng hạn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Thỏa thuận xử lý dữ liệu với processor cần quy định những nội dung nào về chỉ dẫn, bảo mật, subprocessor, kiểm toán và xóa hoặc hoàn trả dữ liệu?"
+        knowledge: "Các điều khoản cốt lõi của Data Processing Agreement (DPA): phạm vi/mục đích và thời hạn xử lý theo chỉ dẫn bằng văn bản, cam kết bảo mật nhân sự và biện pháp kỹ thuật, điều kiện thuê subprocessor, nghĩa vụ hỗ trợ DSAR/DPIA, thời hạn báo cáo vi phạm dữ liệu, quyền kiểm toán và cam kết xóa/trả dữ liệu khi chấm dứt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Làm thế nào kiểm soát việc processor sử dụng subprocessor mới hoặc chuyển hoạt động xử lý sang nhà cung cấp khác?"
+        knowledge: "Quản trị chuỗi Subprocessor: quy định rõ cơ chế phê duyệt trước (specific authorization) hoặc thông báo trước tối thiểu X ngày cho danh sách subprocessor cập nhật (general authorization kèm quyền phản đối); bảo đảm processor áp đặt nghĩa vụ bảo vệ tương đương xuống subprocessor (flow-down obligations)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi kết thúc hợp đồng, làm thế nào xác minh processor đã hoàn trả hoặc xóa dữ liệu và các bản sao theo thỏa thuận?"
+        knowledge: "Quy trình Offboarding Vendor dữ liệu: xuất hoàn trả toàn bộ dữ liệu định dạng mở nếu cần, thu hồi API key/OAuth integration/kênh truyền dữ liệu, yêu cầu processor cấp chứng nhận xóa dữ liệu bằng văn bản (Certificate of Destruction) bao gồm bản sao lưu theo lịch hết hạn và kiểm tra đối chiếu lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Làm thế nào quản lý trách nhiệm khi hai tổ chức cùng quyết định mục đích và phương tiện xử lý dữ liệu cá nhân?"
+        knowledge: "Quản trị Joint Controllership: ký thỏa thuận minh bạch phân chia trách nhiệm giữa các đồng kiểm soát (ai cung cấp Privacy Notice, ai tiếp nhận/xử lý yêu cầu DSAR, ai thông báo sự cố), công khai tóm tắt cơ chế phân chia này cho chủ thể dữ liệu và bảo đảm đầu mối liên hệ thống nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Một đối tác yêu cầu chia sẻ dữ liệu rộng hơn mục đích đã thông báo; quy trình đánh giá và phê duyệt nào cần được áp dụng?"
+        knowledge: "Kiểm soát Scope Creep khi chia sẻ với đối tác: đánh giá lại cơ sở hợp pháp và tính tương thích mục đích; từ chối chia sẻ mở rộng nếu không có cơ sở hợp lệ hoặc thông báo/consent phù hợp, xác định rõ tư cách bên nhận (processor hay controller độc lập) và ký thỏa thuận chia sẻ dữ liệu trước khi mở kênh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Làm thế nào giới hạn dữ liệu chia sẻ cho từng bên nhận và theo dõi việc sử dụng tiếp theo phù hợp với mục đích đã cho phép?"
+        knowledge: "Nguyên tắc Selective Data Sharing: chỉ truyền tập thuộc tính tối thiểu theo API scope hoặc view riêng cho từng đối tác (không chia sẻ toàn bộ dump), ẩn/mã hóa định danh nếu có thể, gắn thỏa thuận cấm tái phân phối/dùng cho mục đích khác và rà soát định kỳ log chia sẻ cùng báo cáo tuân thủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Chuyển dữ liệu xuyên biên giới"
+    questions:
+      - index: 0
+        question: "Khi dữ liệu cá nhân được chuyển ra nước ngoài hoặc cho bên nhận ở quốc gia khác, cần đánh giá những yếu tố pháp lý và rủi ro nào?"
+        knowledge: "Khung đánh giá Cross-border Transfer: xác định phạm vi địa lý và quy định chuyển dữ liệu xuyên biên giới áp dụng (quyết định tương xứng adequacy, điều khoản hợp đồng chuẩn SCC, cơ chế nội bộ BCR hoặc ngoại lệ luật định), kết hợp đánh giá rủi ro truy cập của chính quyền tại quốc gia đích (Transfer Impact Assessment)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào lập bản đồ luồng dữ liệu xuyên biên giới qua cloud region, support team, backup site và subprocessor?"
+        knowledge: "Nhận diện luồng chuyển dữ liệu ẩn: không chỉ kiểm tra vị trí đặt DB chính (cloud region), mà phải truy vết cả truy cập từ xa của đội hỗ trợ kỹ thuật/on-call ở nước ngoài, điểm sao chép backup/DR đa vùng, CDN/logging tập trung và toàn bộ chuỗi subprocessor toàn cầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi nhà cung cấp thay đổi vị trí lưu trữ hoặc truy cập hỗ trợ từ quốc gia khác, tổ chức cần đánh giá và thông báo thay đổi đó như thế nào?"
+        knowledge: "Kiểm soát thay đổi địa lý của Vendor: yêu cầu điều khoản thông báo trước trong DPA khi thay đổi data residency hoặc mở quyền hỗ trợ từ quốc gia mới, đánh giá lại Transfer Impact Assessment (TIA), kiểm tra điều khoản chuyển dữ liệu và cập nhật Privacy Notice trước khi cho phép chuyển vùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Những biện pháp bổ sung nào có thể giảm rủi ro khi dữ liệu được chuyển tới môi trường pháp lý có mức bảo vệ khác biệt?"
+        knowledge: "Supplementary Measures cho chuyển dữ liệu (kỹ thuật + hợp đồng + tổ chức): mã hóa mạnh đầu cuối/trong quá trình truyền và lưu trữ với khóa do chính controller nắm giữ tại vùng tin cậy (BYOK/HYOK), pseudonymization tách bảng ánh xạ ở nước gốc, và cam kết hợp đồng phản kháng yêu cầu cung cấp dữ liệu quá mức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Làm thế nào kiểm soát việc dữ liệu được chuyển tiếp từ bên nhận ban đầu sang các tổ chức hoặc quốc gia tiếp theo?"
+        knowledge: "Kiểm soát Onward Transfers: ràng buộc trong hợp đồng rằng bên nhận đầu tiên không được chuyển tiếp dữ liệu sang bên thứ ba hoặc quốc gia thứ ba nếu thiếu sự chấp thuận bằng văn bản và cơ chế bảo vệ tương đương (flow-down clauses), kèm kiểm toán định kỳ danh sách điểm đến dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Lưu giữ, Xóa dữ liệu và Legal Hold"
+    questions:
+      - index: 0
+        question: "Làm thế nào xây dựng lịch lưu giữ dựa trên mục đích, nghĩa vụ, nhu cầu thực tế và tác động quyền riêng tư?"
+        knowledge: "Thiết kế Data Retention Schedule: phân nhóm dữ liệu theo nghiệp vụ/rủi ro, xác định thời hạn tối đa dựa trên thời gian thực sự cần cho mục đích ban đầu cộng nghĩa vụ lưu giữ pháp luật (thuế, kế toán, log an ninh), tránh giữ vô thời hạn và gắn tự động TTL/policy xóa ở cấp lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi mục đích xử lý kết thúc, những điều kiện nào quyết định dữ liệu nên được xóa, ẩn danh hoặc giữ lại theo một cơ sở khác?"
+        knowledge: "Cây quyết định End-of-Purpose Disposition: xóa hoàn toàn nếu không còn nhu cầu hợp pháp; ẩn danh hóa không thể đảo ngược nếu cần giữ lại số liệu thống kê tổng hợp (bảo đảm không tái nhận diện được cá nhân); chỉ giữ lại dạng định danh khi có nghĩa vụ pháp lý hoặc cơ sở hợp pháp độc lập đã thông báo rõ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Làm thế nào bảo đảm yêu cầu xóa được áp dụng cho hệ thống chính, replica, cache, bản xuất, backup và dữ liệu tại processor?"
+        knowledge: "Chiến lược Cascading Deletion toàn hệ sinh thái: dùng cơ chế sự kiện xóa (tombstone/deletion orchestrator) lan truyền tới DB chính, read replica, search index, cache (evict/TTL ngắn), data warehouse, bản export tạm và gọi API xóa tới các processor, kèm danh sách kiểm tra các kho không hỗ trợ xóa tức thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi backup bất biến chưa thể xóa từng bản ghi, làm thế nào giới hạn truy cập và bảo đảm dữ liệu hết hạn không quay lại hệ thống hoạt động sau restore?"
+        knowledge: "Xử lý Deletion trên Immutable Backups: đặt vòng đời hết hạn (TTL) ngắn hợp lý cho backup để bản ghi tự tiêu hủy khi quay vòng, cô lập backup chỉ cho mục đích DR, và duy trì Deletion Suppression Log (chỉ giữ ID đã băm tối thiểu) để tự động áp dụng lại thao tác xóa ngay sau khi phục hồi từ backup."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Những bằng chứng kỹ thuật và quản trị nào có thể chứng minh dữ liệu đã được xóa hoặc ẩn danh theo quy trình?"
+        knowledge: "Bằng chứng Deletion & Anonymization Verification: nhật ký chạy job xóa tự động (số bản ghi xử lý, timestamp, không chứa PII thô), xác nhận xóa khóa mã hóa (crypto-shredding proof nếu áp dụng), kết quả kiểm tra ngẫu nhiên không còn bản ghi trên DB/index/cache, và chứng nhận hoàn tất từ processor."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi có legal hold, làm thế nào giới hạn dữ liệu được giữ lại, người được phép truy cập và thời điểm xem xét gỡ hold?"
+        knowledge: "Quản trị Legal Hold có kiểm soát: chỉ đóng băng đúng tập dữ liệu và chủ thể thuộc phạm vi điều tra/tranh chấp (tạm dừng auto-purge trên phạm vi đó thay vì tắt xóa toàn hệ thống), tách dữ liệu hold vào kho cô lập với quyền truy cập giới hạn cho pháp chế, ghi audit truy cập và đặt lịch rà soát định kỳ để gỡ hold khi vụ việc kết thúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Phản ứng sự cố rò rỉ dữ liệu cá nhân (Privacy Breach)"
+    questions:
+      - index: 0
+        question: "Một tổ chức nên chuẩn bị quy trình phát hiện và đánh giá sự cố rò rỉ dữ liệu cá nhân như thế nào để xác định phạm vi và mức ảnh hưởng?"
+        knowledge: "Chuẩn bị phát hiện và phân loại Privacy Breach: kết nối cảnh báo an ninh (DLP, anomaly access, gửi nhầm email/file, lỗi cấu hình bucket) với quy trình privacy triage; xác định nhanh loại dữ liệu bị lộ (có nhạy cảm hay đã mã hóa an toàn không), số lượng cá nhân, khoảng thời gian phơi bày và khả năng kiểm soát lại dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi xảy ra privacy breach, làm thế nào phối hợp containment, bảo toàn bằng chứng, đánh giá nguy cơ và quyết định nghĩa vụ thông báo?"
+        knowledge: "Chuỗi phản ứng sự cố dữ liệu cá nhân: cô lập lỗ hổng/thu hồi quyền truy cập để chặn rò rỉ tiếp (containment), giữ nguyên log và bằng chứng điều tra (forensics), đánh giá rủi ro gây hại cho quyền và tự do cá nhân (tính tới mã hóa/giảm thiểu) để xác định nghĩa vụ và đồng hồ thời hạn thông báo cơ quan quản lý (như 72 giờ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Những tiêu chí nào giúp xác định cá nhân bị ảnh hưởng cần được thông báo, thông tin nào cần cung cấp và kênh nào phù hợp?"
+        knowledge: "Thông báo cho Chủ thể dữ liệu (Data Subject Notification): bắt buộc thông báo trực tiếp không chậm trễ khi sự cố có nguy cơ cao gây hại cho cá nhân (lộ tài chính, bí mật xác thực, dữ liệu nhạy cảm chưa mã hóa); nội dung nêu rõ chuyện gì xảy ra, loại dữ liệu bị ảnh hưởng, liên hệ hỗ trợ, biện pháp tổ chức đã làm và hướng dẫn cá nhân tự bảo vệ qua kênh an toàn (tránh lộ thêm qua kênh bị chiếm)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Làm thế nào phối hợp với processor để nhận thông tin sự cố đủ sớm và đáp ứng nghĩa vụ xử lý hoặc thông báo đúng hạn?"
+        knowledge: "Điều phối sự cố với Processor: quy định SLA báo cáo trong DPA (thường sớm hơn hạn luật định của controller, ví dụ trong 24 giờ kể từ khi phát hiện), thiết lập đầu mối liên lạc 24/7 và định dạng cung cấp thông tin chuẩn (phạm vi bản ghi, mốc thời gian, biện pháp khắc phục) để controller kịp đánh giá và thông báo đúng hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Sau một sự cố quyền riêng tư, làm thế nào truy tìm nguyên nhân gốc, khắc phục luồng dữ liệu và kiểm chứng biện pháp phòng ngừa?"
+        knowledge: "Post-Incident Remediation & Lessons Learned: thực hiện phân tích nguyên nhân gốc (5 Whys/timeline) cả về kỹ thuật lẫn quy trình, sửa tận gốc luồng dữ liệu lỗi (thêm kiểm tra quyền, khóa public bucket, giảm dữ liệu lưu trữ), xác minh bằng kiểm thử hồi quy và cập nhật lại ROPA/DPIA cùng hồ sơ sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Làm thế nào tổ chức diễn tập tình huống mất dữ liệu, gửi nhầm dữ liệu hoặc truy cập trái phép để kiểm tra khả năng phản ứng privacy incident?"
+        knowledge: "Privacy Incident Tabletop Exercises: thiết kế kịch bản thực tế (nhân viên gửi nhầm CSV chứa PII, processor bị rò rỉ, lộ API không phân quyền), diễn tập phối hợp liên phòng ban (Security, Legal, DPO, Engineering, PR/Support) để đo thời gian triage, xác minh tính chính xác của ROPA và kiểm tra khả năng đáp ứng hạn thông báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Vận hành chương trình, Hồ sơ tuân thủ, Đo lường và Kiểm toán"
+    questions:
+      - index: 0
+        question: "Những vai trò và cơ chế báo cáo nào cần có để DPO, privacy team, pháp chế, an ninh và chủ sở hữu sản phẩm phối hợp hiệu quả?"
+        knowledge: "Mô hình vận hành Privacy Governance liên chức năng: phân định tuyến phòng vệ và báo cáo độc lập cho DPO lên cấp lãnh đạo cao nhất, thiết lập mạng lưới Privacy Champions tại các đội sản phẩm/kỹ thuật, và quy định luồng leo thang thống nhất giữa Pháp chế, An ninh thông tin và Kỹ thuật dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào duy trì hồ sơ hoạt động xử lý, quyết định cơ sở xử lý, consent, yêu cầu quyền và các ngoại lệ trong suốt vòng đời dữ liệu?"
+        knowledge: "Quản lý Compliance Artifacts tập trung: xây dựng kho lưu trữ có phiên bản và lịch sử thay đổi cho ROPA, LIA, DPIA, DPA, Consent Ledger, DSAR Register, Breach Register và Risk Exceptions (có ngày hết hạn bắt buộc), gắn với chủ sở hữu rõ ràng và lịch rà soát định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Những chỉ số nào phản ánh chất lượng thực thi quyền riêng tư, chẳng hạn thời gian xử lý yêu cầu, phạm vi dữ liệu chưa phân loại và số ngoại lệ quá hạn?"
+        knowledge: "Hệ thống KPI/KRI cho Privacy Program: theo dõi tỷ lệ hoàn thành DSAR đúng SLA, tỷ lệ kho dữ liệu/bảng được gắn nhãn phân loại và retention policy, tỷ lệ tính năng mới qua Privacy Review trước khi ra mắt, số ngoại lệ/DPIA quá hạn rà soát và kết quả kiểm tra đồng bộ consent."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Làm thế nào kiểm tra định kỳ rằng thông báo quyền riêng tư khớp với dữ liệu thực tế được thu thập, chia sẻ và lưu giữ?"
+        knowledge: "Kiểm toán Notice-vs-Reality (Drift Detection): đối chiếu định kỳ nội dung Privacy Notice và Cookie Banner với kết quả quét thực tế trên web/app (SDK mạng gọi ra, cookie được đặt trước/sau consent), schema DB, hợp đồng chia sẻ đối tác và cấu hình TTL lưu trữ để phát hiện sai lệch kịp thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi sản phẩm mở rộng sang thị trường hoặc nhóm người dùng mới, làm thế nào đánh giá lại nghĩa vụ, thông báo và cơ chế thực hiện quyền?"
+        knowledge: "Privacy Readiness khi mở rộng thị trường/đối tượng: rà soát yêu cầu pháp lý địa phương (ngưỡng tuổi, cơ chế opt-in/opt-out, hạn chế chuyển dữ liệu xuyên biên giới, đại diện địa phương), bản địa hóa Privacy Notice và kiểm tra quy trình DSAR cùng nhà cung cấp có hỗ trợ nhóm người dùng mới hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Làm thế nào xây dựng chương trình đào tạo để nhân viên nhận biết dữ liệu cá nhân, mục đích xử lý và cách chuyển tiếp yêu cầu privacy?"
+        knowledge: "Đào tạo Privacy Awareness theo vai trò: nội dung cơ bản cho toàn bộ nhân viên (nhận diện PII, không gửi nhầm/lưu cục bộ, chuyển tiếp ngay DSAR và báo cáo nghi ngờ rò rỉ), kết hợp đào tạo chuyên sâu theo vai trò cho kỹ sư (Privacy by Design), CSKH (xác minh và chuyển DSAR) và marketing (consent/opt-out)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Một tổ chức cần lưu bằng chứng gì để chứng minh Privacy by Design, DPIA, xử lý quyền chủ thể và quản lý processor được thực hiện thực chất?"
+        knowledge: "Hồ sơ bằng chứng Accountability: lưu biên bản Privacy Review/DPIA kèm quyết định phê duyệt và vết triển khai biện pháp giảm thiểu trong ticket kỹ thuật, log hoàn tất DSAR trong SLA, hồ sơ thẩm định và DPA đã ký của vendor, log xóa dữ liệu tự động và lịch sử đào tạo nhân sự."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Làm thế nào đánh giá hiệu quả chương trình quyền riêng tư thông qua kiểm toán độc lập, kiểm thử quy trình và phản hồi của chủ thể dữ liệu?"
+        knowledge: "Cơ chế cải tiến liên tục (Continuous Assurance): kết hợp đánh giá độc lập nội bộ/bên thứ ba (như theo chuẩn ISO 27701/SOC 2 Privacy), kiểm thử kỹ thuật định kỳ luồng từ chối consent/xóa dữ liệu/DSAR trên môi trường thật, và phân tích xu hướng khiếu nại hoặc câu hỏi từ chủ thể dữ liệu để khắc phục điểm nghẽn."
+        answer: ""
+        readmeRelated:
+          anchorList: []

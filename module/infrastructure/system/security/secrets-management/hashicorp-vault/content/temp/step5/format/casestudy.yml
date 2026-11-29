@@ -1,0 +1,472 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Kiến trúc Vault, cơ chế Seal/Unseal và Auto-Unseal"
+    cases:
+      - index: 0
+        situation: "Một tổ chức vừa triển khai HashiCorp Vault cho production nhưng đội vận hành chưa thống nhất cách phân biệt Vault server, storage backend, seal mechanism và client; khi một node dừng, họ không xác định được thành phần nào giữ dữ liệu và thành phần nào xử lý request."
+        resolve: "Xây dựng sơ đồ kiến trúc và runbook xử lý sự cố phân tách rõ bốn thành phần: Client giao tiếp qua HTTPS tới Vault Server (xử lý xác thực, ACL policy và secrets engine trên bộ nhớ); Storage Backend (như Raft Integrated Storage) là nơi duy nhất lưu trạng thái dữ liệu đã mã hóa; Seal Mechanism bảo vệ khóa gốc dùng để mở Encryption Key trên RAM của từng node. Khi một node dừng, kiểm tra trạng thái active/standby của Vault Server, xác minh quorum Storage Backend và kiểm tra trạng thái `sealed` trên các node còn lại."
+        knowledge: "Trong kiến trúc HashiCorp Vault, Security Barrier ngăn cách lõi xử lý với Storage Backend: mọi bí mật đều được mã hóa trước khi ghi xuống storage nên storage không tự giải mã được dữ liệu, còn cơ chế Seal quyết định khả năng giải mã Encryption Key vào RAM để Vault Server phục vụ yêu cầu của client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong lần khởi tạo cụm Vault mới, quản trị viên lưu toàn bộ unseal key shares và initial root token trong cùng một kho tài liệu nội bộ mà nhiều người có quyền đọc."
+        resolve: "Thu hồi ngay `initial root token` bằng lệnh thu hồi token, thực hiện `rekey` để tạo bộ Shamir unseal key shares mới (hoặc kích hoạt Auto-Unseal kèm `rekey` recovery keys) và phân tán mỗi share riêng biệt cho từng key custodian độc lập (mã hóa riêng bằng PGP hoặc giữ trong két/kho riêng cá nhân), không bao giờ lưu chung đủ ngưỡng share hay root token tại một nơi. Áp dụng ngay sau bước bootstrap cụm hoặc khi phát hiện lộ kho lưu trữ khóa."
+        knowledge: "Lưu tập trung đủ ngưỡng Shamir shares cùng initial root token trong một kho tài liệu dùng chung làm vô hiệu hóa mô hình kiểm soát ngưỡng (M-of-N) và trao toàn quyền kiểm soát kho bí mật Vault cho bất kỳ ai có quyền đọc tài liệu đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một Vault cluster dùng Shamir seal với ngưỡng unseal ba trên năm; hai người giữ key shares nghỉ việc và tổ chức không còn đủ người để unseal sau khi toàn cụm khởi động lại."
+        resolve: "Xác minh ngay xem còn tối thiểu 3 trên 5 người giữ share hợp lệ hiện tại để unseal cụm trước khi mất hoàn toàn phiên làm việc; ngay sau khi mở khóa được cụm, chạy `operator rekey` để cấp lại bộ shares mới cho các custodian đương nhiệm (kèm quy trình bàn giao share bắt buộc khi nhân sự nghỉ việc) hoặc chuyển sang cơ chế Auto-Unseal bằng KMS/HSM; nếu thực sự mất dưới ngưỡng 3 share khi toàn cụm đang sealed, dữ liệu không thể giải mã và buộc phải dựng lại cụm mới kèm tái cấp phát bí mật."
+        knowledge: "Cơ chế Shamir's Secret Sharing đảm bảo tính bảo mật thông tin tuyệt đối: nếu số mảnh hợp lệ ít hơn ngưỡng `threshold`, không có phương pháp toán học nào khôi phục lại được root/master key. Quản trị vòng đời custodian và thực hiện `rekey` định kỳ hoặc chuyển sang Auto-Unseal là bắt buộc cho môi trường production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội hạ tầng chuyển từ Shamir seal sang auto-unseal bằng cloud KMS nhưng cấu hình IAM của Vault node không cho phép giải mã seal key sau khi khôi phục từ bản sao lưu."
+        resolve: "Kiểm tra lại cấu hình block `seal` trên node vừa khôi phục bảo đảm khớp đúng `kms_key_id`/region của khóa KMS đã từng mã hóa cụm đó, đồng thời bổ sung quyền IAM tối thiểu cho instance/workload identity của Vault node được phép gọi thao tác giải mã (`Decrypt`/`Encrypt`) trên đúng ARN khóa KMS (kiểm tra cả KMS key policy không chặn role của node mới); kiểm thử auto-unseal tự động trong mọi buổi diễn tập khôi phục."
+        knowledge: "Với Auto-Unseal, Vault sử dụng Cloud KMS hoặc HSM để bọc khóa chủ (root/master key) thay cho Shamir shares. Mọi node mới gia nhập hoặc node vừa restore từ Raft snapshot bắt buộc phải có quyền IAM hợp lệ truy cập đúng khóa KMS gốc đã bọc dữ liệu của cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Cloud KMS được dùng cho auto-unseal gặp sự cố vùng khả dụng; Vault node mới không thể unseal và đội vận hành chưa có quy trình khôi phục hoặc kiểm tra quyền truy cập KMS dự phòng."
+        resolve: "Sử dụng Multi-Region KMS Key (nếu nhà cung cấp cloud hỗ trợ) hoặc triển khai cụm DR/standby ở vùng địa lý khác dùng khóa KMS riêng của vùng đó; trong lúc vùng KMS gặp sự cố, tránh khởi động lại đồng loạt các Vault node đang chạy (vì node đã unseal vẫn giữ Encryption Key trong RAM để phục vụ tiếp), đồng thời chuẩn hóa kịch bản kiểm tra kết nối/quyền KMS dự phòng và quy trình failover DR."
+        knowledge: "Auto-Unseal gắn khả năng khởi động/mở khóa của node Vault với độ sẵn sàng của dịch vụ KMS bên ngoài: các node đã unseal tiếp tục hoạt động bình thường nhờ khóa đang nằm trên RAM, nhưng mọi node khởi động lại hoặc mở rộng mới đều kẹt ở trạng thái `sealed` khi mất kết nối KMS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nhóm quản trị viên nhầm recovery keys của Vault dùng với auto-unseal là unseal keys; họ tìm cách dùng recovery keys để mở seal trong khi KMS vẫn hoạt động."
+        resolve: "Chuẩn hóa tài liệu vận hành và đào tạo đội ngũ phân biệt rõ: ở cụm cấu hình Auto-Unseal, thao tác mở seal do KMS tự động thực hiện lúc khởi động (nếu node không tự unseal phải kiểm tra cấu hình `seal`, mạng và quyền IAM tới KMS chứ không chạy lệnh `unseal` bằng recovery keys); chỉ sử dụng `recovery keys` cho các tác vụ quản trị đặc biệt cần đồng thuận ngưỡng như `generate-root`, `rekey` hoặc di cư seal về Shamir (`-migrate`)."
+        knowledge: "Trong mô hình Auto-Unseal của Vault, `recovery keys` không trực tiếp giải mã dữ liệu hay mở seal mà chỉ đóng vai trò cơ chế ủy quyền đa bên cho các lệnh quản trị nhạy cảm. Khóa KMS/HSM mới là vật liệu mật mã thực hiện giải mã root key để mở seal."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Cụm HA, Raft Integrated Storage và bảo mật TLS listener"
+    cases:
+      - index: 0
+        situation: "Vault cluster hiển thị trạng thái sealed sau khi thay đổi cấu hình storage; nhóm vận hành định xóa dữ liệu Raft để khởi động lại mà chưa xác minh quorum và khả năng phục hồi."
+        resolve: "Dừng ngay ý định xóa thư mục dữ liệu Raft; trước tiên sao lưu nguyên trạng thư mục Raft trên tất cả các node, đọc nhật ký khởi động để xác định nguyên nhân (lỗi tham số `storage \"raft\"` như `node_id`/`path`/`retry_join` hay do chưa unseal/lỗi KMS), sửa lại đúng cấu hình và thực hiện unseal lần lượt; nếu thực sự mất quorum vĩnh viễn do hỏng đa số node, mới dùng `peers.json` hoặc dựng lại cụm sạch và restore từ Raft snapshot gần nhất."
+        knowledge: "Thư mục Integrated Storage Raft chứa toàn bộ dữ liệu bí mật đã mã hóa và nhật ký đồng thuận của Vault cluster. Xóa dữ liệu Raft đồng nghĩa xóa toàn bộ bí mật nếu thiếu snapshot, trong khi trạng thái `sealed` sau khi sửa cấu hình thường chỉ cần sửa đúng tham số khởi động và unseal lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một cụm Vault dùng Integrated Storage Raft có ba node nhưng hai node đặt cùng một failure domain; khi vùng đó mất kết nối, cụm không còn quorum để tiếp tục ghi dữ liệu."
+        resolve: "Phân bổ lại các node Raft voter trải đều trên tối thiểu ba failure domain/Availability Zone độc lập (1 voter mỗi vùng cho cụm 3 node, hoặc 5 voter phân bổ đều qua 3+ vùng để tăng khả năng chịu lỗi) bằng ràng buộc anti-affinity của hạ tầng; tránh dùng số lượng voter chẵn vì không cải thiện ngưỡng chịu lỗi so với số lẻ nhỏ hơn."
+        knowledge: "Thuật toán đồng thuận Raft đòi hỏi quá bán số node voter (`floor(N/2) + 1`, tức 2/3 hoặc 3/5) cùng kết nối để bầu leader và xử lý thao tác ghi. Đặt từ hai node trở lên trong cùng một failure domain trên cụm 3 node tạo ra điểm lỗi đơn (SPOF) cho toàn bộ quorum."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Node Vault standby không chuyển tiếp request đúng cách sau khi active node thay đổi; các client tiếp tục gọi địa chỉ cũ và nhận lỗi trong quá trình failover."
+        resolve: "Kiểm tra cấu hình `api_addr` và `cluster_addr` trên tất cả các node bảo đảm có thể định tuyến nội bộ chính xác giữa các node để standby node thực hiện request forwarding sang active node mới; đồng thời cấu hình health check của load balancer gọi `/v1/sys/health` (chỉ định tuyến tới active node trả HTTP 200 hoặc performance standby được cấu hình phù hợp) và cài đặt retry ngắn có backoff ở client cho giai đoạn chuyển giao leader kéo dài vài giây."
+        knowledge: "Trong cụm Vault HA, active node chịu trách nhiệm xử lý chính, còn standby node chuyển tiếp (forward) yêu cầu qua `cluster_addr` hoặc trả redirect về `api_addr` (trừ chế độ performance standby cho phép phục vụ đọc cục bộ). Cấu hình sai hai địa chỉ này khiến lưu lượng failover bị đứt gãy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội vận hành cần nâng cấp Vault server theo từng node trong cụm HA; quy trình hiện tại có thể dừng nhiều node cùng lúc và làm mất quorum Raft."
+        resolve: "Áp dụng quy trình nâng cấp cuốn chiếu (rolling upgrade) chuẩn: luôn chụp Raft snapshot trước khi bắt đầu; nâng cấp từng standby node một, đợi node khởi động lại, unseal và xác minh trạng thái đồng bộ ổn định qua `raft list-peers` trước khi chuyển sang node kế tiếp; cuối cùng thực hiện `step-down` trên active node để chuyển quyền leader sang một node đã nâng cấp xong rồi mới nâng cấp node cuối cùng."
+        knowledge: "Dừng đồng thời từ hai node trở lên trong cụm Raft 3 node (hoặc ba node trong cụm 5 node) làm mất quorum ngay lập tức và khiến toàn bộ cụm ngừng phục vụ. Nâng cấp tuần tự từng node một kết hợp `step-down` có kiểm soát duy trì tính sẵn sàng liên tục của cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một Vault cluster có listener TLS nhưng certificate server hết hạn; các workload từ chối kết nối, trong khi nhóm vận hành cân nhắc tắt xác minh TLS để khôi phục dịch vụ."
+        resolve: "Cấm tuyệt đối việc tắt xác minh TLS (`VAULT_SKIP_VERIFY` / `tls_skip_verify`) trên client hay hạ tầng; khẩn trương cấp và triển khai certificate TLS mới hợp lệ (có SAN khớp đúng DNS/IP của node và endpoint cụm) lên các node Vault, gửi tín hiệu `SIGHUP` để Vault nạp lại chứng thư TLS mới mà không mất trạng thái unseal (hoặc khởi động lại cuốn chiếu và unseal lại nếu cần), sau đó thiết lập tự động gia hạn và cảnh báo hết hạn sớm."
+        knowledge: "Tắt xác minh TLS làm lộ `X-Vault-Token` và nội dung plaintext của mọi bí mật trên đường truyền trước nguy cơ tấn công MitM. Tín hiệu `SIGHUP` giúp tiến trình Vault tải lại chứng thư và khóa riêng mới cho listener mà không làm gián đoạn trạng thái unseal đang giữ trên RAM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Vault được triển khai sau reverse proxy; proxy thay đổi header hoặc scheme của request khiến Vault tạo redirect sai và client không thể xác thực ổn định."
+        resolve: "Ưu tiên cấu hình TLS pass-through tại load balancer để client kết nối TLS trực tiếp tới Vault (bảo toàn toàn bộ TLS/mTLS và IP nguồn); nếu bắt buộc chấm dứt TLS tại reverse proxy, giữ nguyên header `Host`, cấu hình truyền `X-Forwarded-For` và `X-Forwarded-Proto`, khai báo `x_forwarded_for_authorized_addrs` tin cậy trên listener Vault và đặt `api_addr` khớp đúng URL HTTPS bên ngoài."
+        knowledge: "Vault dựa vào `api_addr` để sinh đường dẫn chuyển hướng cho standby/OIDC và dựa vào địa chỉ client để đánh giá `bound_cidrs` trên token hay AppRole. Reverse proxy sửa sai scheme hoặc che mất IP nguồn không được ủy quyền sẽ làm hỏng luồng xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm bảo mật phát hiện client kết nối Vault bằng HTTP nội bộ vì cấu hình TLS bị bỏ qua ở một listener; bearer token và secret có nguy cơ đi qua mạng không mã hóa."
+        resolve: "Loại bỏ toàn bộ cấu hình `tls_disable = 1` trên mọi listener mạng của Vault (kể cả trong mạng nội bộ riêng), bắt buộc dùng TLS 1.2/1.3 kèm chứng thư hợp lệ cho cả `api_addr` và giao tiếp mTLS nội cụm trên `cluster_addr`; kiểm tra lại các token đã từng truyền qua kết nối HTTP không mã hóa để thực hiện thu hồi và xoay mới toàn bộ."
+        knowledge: "Theo nguyên tắc Zero Trust, không thể coi mạng nội bộ là an toàn tuyệt đối trước nghe lén hoặc lây nhiễm ngang từ dịch vụ khác trong cùng mạng. Mọi giao tiếp tới Vault API đều mang token xác thực và bí mật thô nên bắt buộc phải được mã hóa bằng TLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Quản lý vòng đời Vault Token, TTL và thu hồi"
+    cases:
+      - index: 0
+        situation: "Quản trị viên dùng initial root token cho các tác vụ vận hành hằng ngày vì thuận tiện; token không có thời hạn ngắn và được chia sẻ giữa nhiều thành viên."
+        resolve: "Thu hồi ngay `initial root token` sau bước cấu hình ban đầu; cấp quyền quản trị qua các Auth Method định danh cá nhân (như OIDC/LDAP) gắn ACL policy đặc quyền tối thiểu theo vai trò, và chỉ sinh root token tạm thời bằng `operator generate-root` (yêu cầu đồng thuận ngưỡng recovery/unseal keys) cho các tình huống khẩn cấp bất khả kháng rồi thu hồi ngay sau khi xử lý xong."
+        knowledge: "Root token bỏ qua toàn bộ kiểm tra ACL policy và mặc định không hết hạn. Sử dụng chung một root token hằng ngày vừa tạo điểm rủi ro tối đa nếu bị lộ, vừa làm mất khả năng quy trách nhiệm cá nhân trong nhật ký kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một token Vault có TTL ngắn được dùng bởi tác vụ chạy dài; tác vụ không renew token trước khi hết hạn và các lần đọc secret giữa chừng bắt đầu trả lỗi."
+        resolve: "Bổ sung luồng làm mới token tự động gọi `auth/token/renew-self` định kỳ trước khi đạt ngưỡng TTL (ví dụ ở 70–80% TTL còn lại) hoặc giao phó vòng đời xác thực cho Vault Agent chạy kèm; khi token chạm trần `max_ttl` và không thể gia hạn thêm, ứng dụng hoặc Vault Agent phải tự động thực hiện tái xác thực qua Auth Method ban đầu (Kubernetes/AppRole/IAM) để lấy token mới."
+        knowledge: "Service token thông thường trong Vault bị giới hạn bởi cả `ttl` hiện tại lẫn `max_ttl` tối đa. Token không được gia hạn kịp trước khi hết `ttl` sẽ bị thu hồi tự động cùng toàn bộ các lease con gắn với nó; khi chạm `max_ttl`, bắt buộc phải xác thực lại từ Auth Method."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Token periodic được cấp cho một dịch vụ nền nhưng quy trình giám sát không renew đúng hạn; dịch vụ mất quyền truy cập dù token vẫn được policy cho phép."
+        resolve: "Sử dụng Vault Agent (hoặc vòng lặp gia hạn chủ động trong dịch vụ) gọi `renew-self` nhiều lần trong mỗi chu kỳ `period` (ví dụ mỗi 1/3 `period`) kèm cơ chế retry khi gặp lỗi mạng tạm thời, thiết lập cảnh báo khi TTL còn lại của token giảm dưới ngưỡng an toàn, và ưu tiên thay static periodic token bằng Auth Method tự động (Kubernetes/IAM/AppRole) để dịch vụ tự tái xác thực được nếu chẳng may gián đoạn vượt quá `period`."
+        knowledge: "Periodic token không bị giới hạn bởi `max_ttl` nên có thể duy trì hiệu lực vô hạn miễn là được gia hạn đều đặn trước khi kết thúc mỗi `period`. Tuy nhiên, chỉ cần bỏ lỡ một chu kỳ `period`, token sẽ hết hạn vĩnh viễn và mất khả năng phục hồi nếu dịch vụ không có Auth Method dự phòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một token service bị lộ trong log triển khai; đội ứng phó chỉ xóa log mà chưa dùng accessor hoặc cơ chế thu hồi phù hợp để vô hiệu token đã phát hành."
+        resolve: "Truy tìm `token_accessor` của phiên bị lộ trong Vault audit log (dựa trên thời điểm, role tạo hoặc đường dẫn truy cập), dùng `token lookup -accessor` kiểm tra cấu trúc token và danh sách lease liên quan, gọi ngay `token revoke -accessor <accessor>` để vô hiệu tức thì token bị lộ cùng mọi token con/dynamic lease của nó, và cuối cùng xoay mới toàn bộ static secret (KV) mà token đó có quyền đọc."
+        knowledge: "Token `accessor` là định danh công khai cho phép tra cứu thông tin và thu hồi token mà không cần nắm chuỗi bearer token bí mật. Xóa log không vô hiệu hóa token đang lưu hành; chỉ lệnh thu hồi trên Vault mới chấm dứt ngay quyền truy cập của kẻ đã sao chép token."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm vận hành tạo token orphan để phục vụ một tác vụ tự động; sau khi token parent bị thu hồi, token con vẫn còn hiệu lực lâu hơn dự kiến."
+        resolve: "Loại bỏ cờ tạo `orphan` đối với các token thuộc vòng đời của một tác vụ hay phiên làm việc phân cấp để chúng tự động bị thu hồi dây chuyền khi token cha mất hiệu lực; chỉ sử dụng `orphan` token cho các dịch vụ độc lập thực sự cần sống tách biệt khỏi trình khởi tạo, đồng thời luôn đặt `ttl` và `explicit_max_ttl` ngắn và lưu lại `accessor` để thu hồi chủ động khi tác vụ hoàn tất."
+        knowledge: "Mặc định Vault liên kết token theo cây cha–con (parent-child hierarchy) để bảo đảm thu hồi token cha sẽ dọn sạch toàn bộ token con và lease sinh bởi nó. Orphan token tách khỏi cây cha nên vẫn tồn tại độc lập đến hết TTL riêng của mình dù token cha đã bị thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Auth Methods, Response Wrapping và Identity Entities/Groups"
+    cases:
+      - index: 0
+        situation: "AppRole được dùng cho workload CI/CD nhưng SecretID có thời hạn dài, số lần sử dụng không giới hạn và không ràng buộc CIDR; một bản sao SecretID bị lấy từ runner dùng chung."
+        resolve: "Siết chặt cấu hình AppRole ngay lập tức: thu hồi các `SecretID` cũ đang dùng, đặt `secret_id_num_uses = 1` (chỉ dùng một lần), đặt `secret_id_ttl` ngắn nhất có thể (1–5 phút vừa đủ cho bước đăng nhập), cấu hình `secret_id_bound_cidrs` và `token_bound_cidrs` đúng dải IP runner được phép; nếu nền tảng CI/CD hỗ trợ OIDC/JWT Auth, ưu tiên chuyển hẳn sang JWT/OIDC Auth để không phải lưu hay truyền `SecretID`."
+        knowledge: "Trong AppRole, `SecretID` đóng vai trò thông tin bí mật chứng minh danh tính tương tự mật khẩu. Cấp `SecretID` dài hạn, đa lần dùng và không giới hạn IP trên runner dùng chung biến nó thành khóa tĩnh có rủi ro cao bị đánh cắp và lạm dụng từ bên ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Pipeline bootstrap cần truyền SecretID cho một workload; nhóm đang gửi SecretID rõ qua biến pipeline và muốn thay bằng response wrapping có thời hạn ngắn."
+        resolve: "Khi pipeline bootstrap yêu cầu sinh `SecretID` mới từ Vault, đính kèm header `X-Vault-Wrap-TTL` (ví dụ `60s`–`120s`) để Vault trả về một `wrapping_token` dùng một lần thay vì `SecretID` thô; truyền `wrapping_token` này cho workload đích tự gọi `sys/wrapping/unwrap` để nhận `SecretID` gốc, và thiết lập cảnh báo sự cố nếu lệnh unwrap trả lỗi do token đã bị bên thứ ba mở gói trước."
+        knowledge: "Response Wrapping lưu tạm kết quả API vào cubbyhole gắn với một `wrapping_token` có thời hạn ngắn và tự hủy ngay sau một lần `unwrap` duy nhất. Cơ chế này vừa tránh phơi bày bí mật thô trên kênh trung gian vừa cung cấp khả năng phát hiện đánh cắp (nếu kẻ tấn công unwrap trước, workload hợp pháp sẽ gặp lỗi tức thì)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một workload Kubernetes xác thực với Vault bằng Kubernetes auth method nhưng Vault role ràng buộc sai service account hoặc namespace, khiến pod ngoài phạm vi cũng có thể lấy token."
+        resolve: "Cập nhật cấu hình Vault Kubernetes auth role chỉ định chính xác danh sách `bound_service_account_names` và `bound_service_account_namespaces` cho từng ứng dụng (loại bỏ hoàn toàn wildcard `*`), kết hợp kiểm tra `audience` khớp với projected token dành riêng cho Vault và đặt `token_ttl` ngắn; rà soát kiểm toán toàn bộ các role trong Kubernetes auth mount hiện tại."
+        knowledge: "Danh tính của workload trong Kubernetes được xác định bởi cặp `(namespace, service_account_name)`. Nếu cấu hình role dùng wildcard ở namespace hoặc tên service account, bất kỳ Pod nào ở namespace khác hoặc chạy dưới ServiceAccount khác đều có thể giả mạo xác thực vào Vault role đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Vault Kubernetes auth không thể xác minh service account token sau khi cluster xoay signing key; nhóm vận hành chưa cập nhật cấu hình issuer hoặc thông tin xác minh tương ứng."
+        resolve: "Cấu hình Vault Kubernetes auth sử dụng cơ chế xác minh động qua Kubernetes `TokenReview` API với tài khoản `token_reviewer_jwt` có quyền `system:auth-delegator` (hoặc cấu hình Vault chạy trong cụm tự dùng local projected token tự xoay vòng để gọi TokenReview, tránh dựa vào khóa công khai tĩnh `pem_keys` cũ); cập nhật `kubernetes_ca_cert` và `issuer` tương ứng nếu control plane thay đổi, hoặc cân nhắc dùng JWT/OIDC auth trỏ tới OIDC discovery JWKS của cluster."
+        knowledge: "Khi cụm Kubernetes xoay signing key hoặc đổi `issuer` của ServiceAccount token, nếu cấu hình auth của Vault đang ghim khóa công khai tĩnh (`pem_keys`) hoặc `token_reviewer_jwt` cũ không còn hợp lệ, Vault sẽ từ chối toàn bộ token xác thực từ workload."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một workload trên cloud dùng IAM auth để lấy Vault token; policy trust cho phép nhiều instance role cùng xác thực và không phân biệt môi trường production với staging."
+        resolve: "Tách riêng các Vault IAM auth role cho từng ứng dụng và từng môi trường (`app-prod`, `app-staging`), ràng buộc chặt `bound_iam_principal_arn` tới đúng ARN IAM role của từng workload thay vì wildcard, đồng thời kết hợp tách Vault namespace (hoặc Vault cluster riêng) giữa production và staging để bảo đảm cô lập hoàn toàn."
+        knowledge: "Gộp nhiều instance role hoặc nhiều môi trường vào cùng một Vault auth role phá vỡ nguyên tắc đặc quyền tối thiểu và cách ly môi trường: workload staging có thể đọc hoặc ghi đè bí mật thuộc phạm vi production nếu dùng chung role Vault."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "OIDC auth được cấu hình cho người vận hành Vault nhưng bound claims quá rộng; người dùng thuộc nhóm ngoài bộ phận quản trị vẫn đăng nhập được và nhận policy nhạy cảm."
+        resolve: "Cập nhật cấu hình OIDC auth role siết chặt `bound_claims` đối chiếu chính xác claim nhóm/vai trò quản trị từ IdP (ví dụ kiểm tra đúng group ID/tên nhóm bảo mật chuyên biệt), cấu hình `bound_audiences` khớp `oidc_client_id`, đặt `user_claim` bằng định danh bất biến (`sub` hoặc object ID), và tách role mặc định ít quyền khỏi role quản trị nhạy cảm."
+        knowledge: "Nếu OIDC role thiếu `bound_claims` giới hạn nhóm được phép, bất kỳ nhân sự nào đăng nhập thành công vào IdP chung của công ty đều có thể xác thực vào role Vault đó và thừa hưởng toàn bộ `token_policies` gắn kèm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Vault identity entity được tạo trùng khi cùng một người đăng nhập qua hai auth method; alias không được ánh xạ về cùng entity nên audit trail phân tán và quyền truy cập không nhất quán."
+        resolve: "Hợp nhất các Entity bị trùng bằng lệnh/API `identity/entity/merge` về một Entity chuẩn duy nhất cho mỗi cá nhân/dịch vụ, sau đó quản lý tường minh các Entity Alias (mỗi alias liên kết đúng `canonical_id` của Entity đó với `mount_accessor` và định danh tên ở từng Auth Method); tự động hóa khai báo Entity + Alias qua IaC để tránh Vault tự sinh Entity rời rạc."
+        knowledge: "Hệ thống Vault Identity tách khái niệm Entity (thực thể duy nhất) khỏi Entity Alias (tài khoản đăng nhập ở từng Auth Method). Liên kết nhiều alias về một canonical Entity giúp gom chung audit trail theo `entity_id` và áp dụng nhất quán các policy gắn trên Entity hoặc Group."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một nhóm người dùng được gán policy thông qua identity group alias; khi IdP đổi group claim, ánh xạ cũ vẫn tồn tại và quyền của người đã rời nhóm không bị thu hồi."
+        resolve: "Cập nhật tên/ID trong `Group Alias` của external Identity Group khớp chính xác giá trị `groups_claim` mới mà IdP phát hành, kiểm tra cấu hình OIDC/LDAP auth role bảo đảm cập nhật động nhóm thành viên khi đăng nhập, dọn bỏ các Group Alias cũ không còn tồn tại trên IdP và đặt `token_ttl` ngắn để người rời nhóm mất quyền nhanh khi phiên hết hạn."
+        knowledge: "External Identity Group trong Vault đồng bộ tư cách thành viên dựa trên `Group Alias` khớp với giá trị group claim trả về tại thời điểm xác thực. Nếu đổi tên nhóm ở IdP mà không cập nhật alias tương ứng hoặc dùng token TTL quá dài, phân quyền trên Vault sẽ bị lệch khỏi trạng thái thực tế của IdP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "ACL Policies và Secrets Engine KV v1/v2"
+    cases:
+      - index: 0
+        situation: "Policy Vault cho phép read trên đường dẫn secret/* vì nhóm ứng dụng muốn truy cập nhanh; một workload có thể đọc secret của dịch vụ khác trong cùng mount."
+        resolve: "Tái tổ chức đường dẫn trong secrets mount theo tên môi trường và dịch vụ (ví dụ `secret/data/prod/<service>/*`) và cấp ACL policy giới hạn đúng tiền tố của từng dịch vụ thay vì `secret/*`; với hệ thống nhiều microservice, áp dụng Policy Templating (dùng `{{identity.entity...}}`) để tự động khóa mỗi workload vào đúng thư mục của nó mà không cần viết thủ công hàng trăm policy."
+        knowledge: "Cấp quyền wildcard `secret/*` trên mount dùng chung cho phép bất kỳ workload nào đọc toàn bộ bí mật của các dịch vụ khác. Cô lập không gian tên đường dẫn kết hợp đặc quyền tối thiểu là nguyên tắc cốt lõi khi chia sẻ một KV secrets engine."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Policy KV v2 được viết theo đường dẫn secret/team/* nhưng thiếu segment data hoặc metadata cần thiết; request đọc secret bị từ chối dù policy trông có vẻ đúng."
+        resolve: "Sửa lại toàn bộ các rule trong ACL policy theo đúng cấu trúc API của KV v2: dùng `<mount>/data/team/*` cho quyền đọc/tạo/cập nhật giá trị bí mật (`read`, `create`, `update`), dùng `<mount>/metadata/team/*` cho quyền xem danh sách/lịch sử version/xóa toàn bộ (`list`, `read`, `delete`), và `<mount>/delete/...` hay `<mount>/undelete/...` cho thao tác soft-delete/khôi phục."
+        knowledge: "Khác với KV v1, KV secrets engine v2 phân tách các thao tác vào những phân đoạn đường dẫn con nằm ngay sau tên mount (`data/`, `metadata/`, `delete/`, `undelete/`, `destroy/`). Bộ đánh giá ACL của Vault kiểm tra chính xác trên đường dẫn API đầy đủ đó nên thiếu segment `data` hoặc `metadata` sẽ bị trả lỗi 403."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một policy dùng wildcard và deny rule không bao phủ đúng đường dẫn; nhóm vận hành tưởng thao tác delete đã bị chặn nhưng token vẫn có khả năng xóa metadata của secret."
+        resolve: "Áp dụng mô hình allowlist (chỉ cấp đúng `read`, `list` hoặc `create`/`update` cần thiết thay vì cấp rộng rồi dùng `deny` chặn lại); nếu bắt buộc cần quy tắc `deny` trên KV v2, phải chặn đầy đủ trên cả `<mount>/data/...`, `<mount>/delete/...`, `<mount>/destroy/...` và `<mount>/metadata/...` (vì capability `delete` trên `metadata` cho phép xóa vĩnh viễn toàn bộ các version của secret)."
+        knowledge: "Trong Vault ACL, quy tắc `deny` chỉ vô hiệu hóa đúng mẫu đường dẫn được liệt kê chứ không tự suy ra các phân đoạn API khác của KV v2. Thao tác xóa trên `metadata/<path>` xóa sạch mọi phiên bản và lịch sử của bí mật ngay cả khi đường dẫn `data/<path>` đã bị chặn xóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Quản trị viên cần cấp quyền chỉ đọc metadata secret cho nhóm kiểm toán; policy hiện tại vô tình cho phép đọc cả nội dung secret."
+        resolve: "Loại bỏ hoàn toàn mọi rule chạm tới `<mount>/data/*` khỏi policy của nhóm kiểm toán; chỉ cấp `capabilities = [\"read\", \"list\"]` trên đường dẫn `<mount>/metadata/*` (KV v2) để kiểm toán viên xem được danh sách bí mật, thời điểm tạo/cập nhật, số version và `custom_metadata` mà không bao giờ đọc được giá trị bí mật thô."
+        knowledge: "Cấu trúc tách biệt `data/` và `metadata/` của KV v2 cho phép phân quyền tinh gọn giữa việc quản trị/kiểm toán vòng đời bí mật với quyền truy cập nội dung bí mật thực tế, đáp ứng nguyên tắc đặc quyền tối thiểu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "KV v2 được bật versioning nhưng nhóm ứng dụng xóa nhầm một version; họ nhầm soft delete với destroy và không biết dữ liệu còn có thể khôi phục hay không."
+        resolve: "Kiểm tra thông tin phiên bản bằng `vault kv metadata get <path>`: nếu version bị xóa mềm (`deletion_time` có giá trị nhưng `destroyed` là `false`), thực hiện khôi phục ngay bằng `vault kv undelete -versions=<n> <path>`; nếu đã bị `destroy` (`destroyed: true`) hoặc bị xóa cả `metadata`, dữ liệu không thể undelete từ KV v2 mà phải lấy từ Raft snapshot dự phòng (khôi phục sang cụm tạm) hoặc tạo mới bí mật, đồng thời tách quyền `destroy` khỏi policy sử dụng hằng ngày."
+        knowledge: "KV v2 cung cấp ba cấp độ xóa khác nhau: `delete` (soft delete giữ lại dữ liệu để có thể `undelete`), `destroy` (xóa vĩnh viễn nội dung một phiên bản cụ thể) và xóa `metadata` (xóa sạch toàn bộ lịch sử và các phiên bản của secret)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một secret KV v2 được cập nhật đồng thời bởi hai pipeline; pipeline thứ hai ghi đè dữ liệu mới vì không dùng check-and-set để phát hiện version đã thay đổi."
+        resolve: "Bật tham số `cas_required = true` trên cấu hình KV v2 mount (hoặc từng secret metadata) để ép mọi thao tác ghi phải gửi kèm tham số `cas` khớp với số version hiện tại; khi hai pipeline ghi song song, pipeline gửi sau với giá trị `cas` cũ sẽ nhận lỗi từ chối và buộc phải đọc lại phiên bản mới nhất trước khi cập nhật. Áp dụng cho các secret cấu hình dùng chung nhiều pipeline."
+        knowledge: "Check-And-Set (CAS) trong KV v2 thực thi kiểm soát đồng thời lạc quan (optimistic concurrency control): Vault chỉ cho phép ghi version mới khi số `cas` đầu vào bằng đúng `current_version` đang lưu (hoặc `cas=0` cho lần tạo đầu), ngăn chặn ghi đè mất dữ liệu (lost update)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Secret được tạo trong KV v1 trước đây; nhóm chuyển mount sang KV v2 nhưng client và policy vẫn sử dụng đường dẫn cũ nên một số thao tác đọc và xóa thất bại."
+        resolve: "Sau khi chạy `enable-versioning` chuyển mount sang KV v2, cập nhật đồng bộ cả ACL policy lẫn cấu hình client/SDK: bổ sung phân đoạn `data/` hoặc `metadata/` vào đường dẫn HTTP API và policy, cập nhật parser phía client để đọc đúng cấu trúc JSON lồng thêm tầng `data.data` và `data.metadata` của KV v2; luôn kiểm thử chuyển đổi trên môi trường staging trước khi nâng cấp mount production."
+        knowledge: "KV v1 và KV v2 khác nhau ở cấu trúc URL API, định dạng JSON payload/response và đường dẫn đánh giá ACL policy. Nâng cấp trực tiếp một mount từ v1 lên v2 mà không nâng cấp client và policy tương ứng sẽ làm gián đoạn các lệnh đọc, ghi và xóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một ứng dụng đọc secret từ KV v2 nhưng luôn lấy latest; lần triển khai mới ghi một version cấu hình lỗi và toàn bộ instance bắt đầu sử dụng giá trị không hợp lệ."
+        resolve: "Thực hiện khôi phục tức thì bằng lệnh `vault kv rollback -version=<good_version> <path>` để Vault tạo một phiên bản mới mang lại giá trị ổn định trước đó mà vẫn giữ nguyên lịch sử; về lâu dài, đối với cấu hình bí mật gắn với bản phát hành phần mềm, cấu hình ứng dụng đọc chỉ định `?version=<N>` hoặc áp dụng bước kiểm chứng giá trị trước khi ghi vào KV v2 kèm `cas_required`."
+        knowledge: "Cơ chế versioning của KV v2 lưu giữ các phiên bản lịch sử liên tiếp, cho phép truy xuất chính xác một phiên bản cố định (`?version=N`) hoặc thực hiện `rollback` an toàn về phiên bản trước đó ngay trên Vault mà không làm mất vết kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Dynamic Secrets, Lease và Database Credential Rotation"
+    cases:
+      - index: 0
+        situation: "Database secrets engine tạo credential động cho mỗi workload; sau khi lease bị revoke, kết nối mới trong connection pool dùng credential cũ thất bại trong khi các kết nối đã mở vẫn tồn tại."
+        resolve: "Cấu hình connection pool của ứng dụng đặt `maxLifetime` kết nối nhỏ hơn thời gian TTL của Vault lease, kết hợp Vault Agent hoặc luồng lắng nghe gia hạn/cấp mới credential để làm mới pool trước khi lease cũ hết hạn; trong tình huống thu hồi khẩn cấp do sự cố bảo mật, sau khi revoke lease trên Vault, cần chủ động ngắt các phiên kết nối cũ đang mở trực tiếp trên database server."
+        knowledge: "Khi thu hồi dynamic database lease, Vault chạy câu lệnh xóa/thu hồi tài khoản trên DB để chặn mọi đăng nhập mới; tuy nhiên nhiều hệ quản trị CSDL không tự động ngắt ngay các kết nối TCP đã xác thực sẵn từ trước cho đến khi phiên đó đóng hoặc bị hủy chủ động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Lease của credential cloud sắp hết hạn nhưng workload không renew hoặc yêu cầu credential mới; nhóm vận hành cần phối hợp cập nhật cấu hình và đóng tài nguyên đang dùng credential cũ."
+        resolve: "Tích hợp chu trình tự động gia hạn lease (`sys/leases/renew`) khi đạt ~70% TTL cho tới `max_ttl`, sau đó chủ động xin bộ dynamic credential mới trước khi bộ cũ hết hạn để chuyển giao mượt (graceful handoff) trên SDK client và giải phóng phiên cũ; nếu ứng dụng không tự quản lý được lease, dùng Vault Agent hoặc giữ vòng đời tác vụ ngắn hơn TTL của credential."
+        knowledge: "Mọi dynamic secret do Vault cấp đều gắn với `lease_id` có thời hạn hữu hạn (`ttl` và `max_ttl`). Khác với secret tĩnh đọc một lần lúc khởi động, dynamic secret đòi hỏi workload hoặc agent phải có cơ chế theo dõi lease để gia hạn hoặc tái cấp phát định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Vault database secrets engine cần rotate root credential của database nhưng tài khoản quản trị gốc đã bị đổi thủ công ngoài Vault; thao tác rotation thất bại và việc cấp credential động bị gián đoạn."
+        resolve: "Cập nhật lại mật khẩu quản trị DB hiện hành vào cấu hình kết nối của database secrets engine trong Vault để khôi phục quyền truy cập, sau đó chạy ngay `database/rotate-root/<connection>` để Vault tự đổi mật khẩu thành chuỗi ngẫu nhiên mới mà không cá nhân nào biết; khóa quyền chỉnh sửa thủ công tài khoản quản trị đó ở DB và giám sát cảnh báo lỗi kết nối database plugin."
+        knowledge: "Tính năng `rotate-root` giúp Vault độc quyền nắm giữ mật khẩu quản trị gốc của database để tạo và thu hồi tài khoản động an toàn. Mọi thao tác đổi mật khẩu tài khoản gốc ngoài luồng làm mất đồng bộ xác thực của Vault và gây tê liệt việc cấp phát mới cũng như thu hồi lease."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một lease đã hết hạn nhưng backend không thu hồi được credential do database tạm ngừng hoạt động; credential cũ vẫn có thể đăng nhập và cần quy trình reconcile."
+        resolve: "Theo dõi chặt nhật ký cảnh báo lỗi thu hồi lease của Vault; ngay khi database khôi phục kết nối, đối soát (reconcile) danh sách tài khoản động (`v-<role>-*`) đang tồn tại trên database với các lease còn hiệu lực trong Vault (`sys/leases/lookup`), chủ động xóa các tài khoản mồ côi đã hết hạn trên DB và chỉ dùng `sys/leases/revoke-force` trên Vault sau khi đã xác nhận tài khoản trên DB được dọn sạch."
+        knowledge: "Nếu dùng `revoke-force` trong lúc database mất kết nối, Vault chỉ xóa bản ghi lease nội bộ của mình và ngừng thử lại thu hồi, để lại tài khoản thực tế tồn tại vĩnh viễn trên database đích dưới dạng credential mồ côi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "PKI Secrets Engine và Transit Encryption-as-a-Service"
+    cases:
+      - index: 0
+        situation: "Nhóm nền tảng dùng Vault PKI secrets engine để cấp certificate cho dịch vụ nội bộ; role cho phép SAN quá rộng khiến workload có thể yêu cầu chứng thư cho hostname ngoài phạm vi quản lý."
+        resolve: "Khóa chặt thông số ràng buộc trên từng Vault PKI role: đặt `allowed_domains` đúng tên miền thuộc quyền dịch vụ, cấu hình `allow_any_name=false`, `allow_wildcard_certificates=false`, kiểm soát `allow_subdomains` và `allow_ip_sans` ở mức tối thiểu; đồng thời gắn ACL policy cho từng workload chỉ được phép gọi đúng PKI role tương ứng với tên miền của mình."
+        knowledge: "Vault PKI role đóng vai trò chính sách kiểm soát phát hành (issuance policy) của CA nội bộ. Nếu role mở quá rộng (`allow_any_name=true` hoặc dùng chung domain gốc), bất kỳ workload nào có quyền gọi `pki/issue/<role>` đều có thể tự xin chứng thư mạo danh các dịch vụ khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Certificate do Vault PKI phát hành đã được gia hạn nhưng client vẫn nhận certificate cũ vì endpoint triển khai không reload file hoặc secret mount sau khi cập nhật."
+        resolve: "Cấu hình Vault Agent (dùng tham số `command` trong block `template` để gửi tín hiệu reload mềm như `SIGHUP` tới tiến trình dịch vụ ngay khi file cert thay đổi) hoặc sử dụng cơ chế tự động reload trong Kubernetes (như cert-manager / Vault Secrets Operator kết hợp reload controller); bổ sung kiểm tra serial number thực tế trên cổng TLS sau mỗi chu kỳ gia hạn."
+        knowledge: "Chứng thư từ Vault PKI thường có TTL ngắn và được gia hạn tự động, nhưng tiến trình TLS server luôn giữ cặp khóa–chứng thư trong bộ nhớ từ lúc khởi động. Thiếu cơ chế kích hoạt reload sau khi cập nhật tệp khiến server tiếp tục phục vụ chứng thư cũ cho tới khi hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Intermediate CA của Vault PKI sắp hết hạn; nhóm vận hành cần thay CA và cập nhật trust bundle cho các client mà không làm gián đoạn xác minh chain."
+        resolve: "Khởi tạo Intermediate CA mới trước khi Intermediate cũ hết hạn đủ lâu (sử dụng tính năng multi-issuer trên cùng mount hoặc mount mới song song) và ký bởi cùng Root CA tin cậy (hoặc phân phối trước Root CA mới vào trust store của toàn bộ client trước khi cắt chuyển); chuyển `default` issuer sang Intermediate mới để các chứng thư leaf gia hạn tiếp theo tự động nhận chuỗi mới và chỉ gỡ Intermediate cũ sau khi mọi leaf cũ đã hết hạn."
+        knowledge: "Khi client tin cậy Root CA trong trust store, quá trình xoay Intermediate CA diễn ra mượt mà nhờ giai đoạn tin cậy song song: cả chuỗi cũ và chuỗi mới đều nối về cùng Root CA tin cậy trong suốt thời gian leaf certificate chuyển dần sang issuer mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một certificate bị nghi lộ private key nhưng tổ chức chưa rõ cách revoke qua Vault PKI, cập nhật CRL và bảo đảm các relying party kiểm tra trạng thái thu hồi."
+        resolve: "Thực hiện thu hồi ngay lập tức qua `pki/revoke` với `serial_number` của chứng thư bị lộ, kích hoạt xoay/tái tạo CRL tức thì (`pki/crl/rotate` hoặc cấu hình tự động rebuild CRL khi revoke), bảo đảm `crl_distribution_points` và `ocsp_servers` trên PKI mount trỏ tới URL mà tất cả relying party truy cập được và cấu hình relying party kiểm tra OCSP/CRL; định kỳ chạy `pki/tidy` để dọn chứng thư đã hết hạn và rút ngắn TTL leaf cert mới để giảm phụ thuộc vào revocation."
+        knowledge: "Chứng thư X.509 đã ký có hiệu lực tự chứa tới ngày `notAfter`, nên muốn vô hiệu hóa sớm bắt buộc phải đưa serial vào CRL/OCSP của Vault PKI và đảm bảo phía xác minh thực sự kiểm tra nguồn thu hồi đó (hoặc dùng chứng thư cực ngắn hạn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội ứng dụng muốn dùng Vault Transit để mã hóa dữ liệu nghiệp vụ; họ loại bỏ tiền tố phiên bản khỏi ciphertext trả về nên không thể giải mã hoặc rewrap đúng định dạng về sau."
+        resolve: "Cập nhật ứng dụng lưu trữ nguyên vẹn toàn bộ chuỗi ciphertext chuẩn do Vault Transit trả về (`vault:v<version>:<base64>`), tuyệt đối không cắt bỏ tiền tố phiên bản; đối với dữ liệu cũ đã lỡ cắt tiền tố khi chỉ dùng key version 1, khôi phục lại bằng cách ghép tiền tố `vault:v1:` trước khi gọi `transit/decrypt` hoặc `transit/rewrap` để lưu lại định dạng chuẩn đầy đủ."
+        knowledge: "Vault Transit gắn siêu dữ liệu phiên bản khóa (`vault:v1:`, `vault:v2:`...) trực tiếp vào đầu ciphertext. Nhờ tiền tố này, Vault tự xác định đúng version khóa để giải mã dữ liệu lịch sử sau nhiều lần rotate khóa và thực hiện `rewrap` sang phiên bản mới mà không cần ứng dụng tự theo dõi version."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Transit key đã được rotate nhưng dữ liệu cũ vẫn mã hóa bằng version trước; nhóm vận hành cần rewrap ciphertext mà không giải mã plaintext ra khỏi vùng ứng dụng."
+        resolve: "Chạy tác vụ di chuyển dữ liệu gọi API `transit/rewrap/<key_name>` cho từng bản ghi cũ để Vault tự giải mã nội bộ bằng version cũ và mã hóa lại ngay bằng version khóa mới nhất rồi trả về ciphertext mới (`vault:v2:...`); sau khi xác minh toàn bộ bản ghi đã được rewrap xong, tăng tham số `min_decryption_version` của khóa Transit lên phiên bản mới để ngừng hỗ trợ giải mã các phiên bản cũ."
+        knowledge: "Endpoint `rewrap` của Vault Transit thực hiện nâng cấp phiên bản mã hóa hoàn toàn bên trong ranh giới bảo mật của Vault mà không bao giờ trả `plaintext` về cho client hay lộ dữ liệu thô trên đường mạng. Nâng `min_decryption_version` giúp thực thi loại bỏ khóa mật mã cũ sau chu kỳ xoay vòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một client có quyền gọi Transit decrypt được cấp policy quá rộng; client có thể giải mã ciphertext ngoài phạm vi dữ liệu của workload dù không đọc được khóa trong Vault."
+        resolve: "Tách riêng Transit key theo từng ứng dụng, tenant hoặc mức phân loại dữ liệu (ví dụ `transit/decrypt/<app_a_key>`) và giới hạn ACL policy của mỗi workload chỉ truy cập đúng khóa của mình; với trường hợp nhiều tenant dùng chung dịch vụ, bật dẫn xuất khóa theo ngữ cảnh (`derived=true`) kết hợp truyền `context` chứa định danh tenant/bản ghi khi `encrypt` và `decrypt` để ngăn giải mã chéo ciphertext."
+        knowledge: "Dù Vault Transit ngăn client đọc trực tiếp khóa riêng (key-never-leaves-Vault), một policy cấp quyền `decrypt` trên khóa dùng chung vẫn cho phép workload bị xâm nhập dùng Vault như một 'decrypt oracle' để giải mã dữ liệu của dịch vụ khác. Cô lập khóa và ràng buộc `context` ngăn chặn lạm dụng này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Audit Devices, Replication và phục hồi thảm họa (DR)"
+    cases:
+      - index: 0
+        situation: "Audit device của Vault ghi log ra file cục bộ nhưng đĩa đầy; request nhạy cảm bị lỗi và đội vận hành chưa có phương án dự phòng audit sink hoặc cảnh báo dung lượng."
+        resolve: "Khẩn cấp giải phóng dung lượng và thiết lập cơ chế quay vòng log tự động (logrotate kết hợp đẩy log ra hệ thống tập trung) cùng cảnh báo dung lượng đĩa sớm ở ngưỡng 70–80%; đồng thời bật thêm một audit device thứ hai độc lập (như `syslog` hoặc `socket` đẩy thẳng tới SIEM ngoài máy chủ) để khi một kênh ghi gặp sự cố cục bộ, Vault vẫn ghi được nhật ký kiểm toán sang kênh còn lại và duy trì dịch vụ liên tục."
+        knowledge: "Theo nguyên tắc bảo mật fail-closed của Vault, nếu tất cả audit device đang bật đều ghi thất bại (ví dụ hết dung lượng đĩa), Vault sẽ chặn mọi request và không trả bí mật về cho client nhằm bảo đảm không có thao tác nào lọt khỏi dấu vết kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một Vault cluster bật hai audit device nhưng cả hai cùng ghi về một hệ thống lưu trữ đang mất kết nối; request bị ảnh hưởng và nhóm cần khôi phục audit path mà vẫn giữ khả năng truy vết."
+        resolve: "Thiết kế lại hai audit device trên hai đường dẫn hạ tầng hoàn toàn độc lập không có điểm lỗi chung (ví dụ một `file` audit device ghi ra phân vùng cục bộ có logrotate riêng và một `socket`/`syslog` audit device gửi ra SIEM từ xa); trong sự cố hiện tại, khôi phục kết nối tới hệ thống lưu trữ hoặc dùng một node/kênh dự phòng độc lập để mở lại ít nhất một audit path hợp lệ trước khi tiếp tục phục vụ lưu lượng."
+        knowledge: "Vault yêu cầu ít nhất **một** audit device hoạt động ghi thành công để phục vụ request. Khi hai audit device cùng phụ thuộc vào một hạ tầng lưu trữ hoặc một collector chung, tính dự phòng bị triệt tiêu và cluster vẫn bị chặn khi đích chung đó gặp sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Audit log chứa token accessor, path và metadata nhạy cảm; nhóm phân tích tập trung log nhưng quyền đọc log quá rộng và thời hạn lưu giữ chưa được xác định."
+        resolve: "Giới hạn quyền đọc trên kho SIEM/lưu trữ audit log theo nguyên tắc đặc quyền tối thiểu (chỉ nhóm Security/Audit có quyền truy vấn kèm lưu vết truy cập, cấm sửa/xóa), giữ nguyên cơ chế HMAC mặc định của Vault (tuyệt đối không bật `log_raw` trên production), và ban hành chính sách lưu giữ rõ ràng (retention policy dùng lưu trữ bất biến WORM theo quy định tuân thủ tổ chức)."
+        knowledge: "Mặc dù Vault mặc định băm HMAC các giá trị bí mật trong audit log, phần metadata như đường dẫn secret, `accessor`, tên entity và IP nguồn vẫn nhạy cảm về mặt kiến trúc và hành vi hệ thống nếu bị người không liên quan đọc tự do."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Vault Enterprise performance replication được cấu hình giữa hai site nhưng đội vận hành nhầm replication với backup; khi xóa nhầm secret, họ không có bản phục hồi độc lập."
+        resolve: "Triển khai lịch chụp Raft Snapshot định kỳ tự động (`raft snapshot save`) lưu vào kho object storage bất biến (bật Object Lock/versioning) hoàn toàn tách biệt khỏi Performance Replication; khi xảy ra xóa nhầm dữ liệu, dùng bản snapshot gần nhất dựng một cụm khôi phục cô lập để trích xuất lại bí mật cần thiết (hoặc dùng `undelete` nếu là KV v2 soft-delete)."
+        knowledge: "Performance Replication và DR Replication nhân bản trạng thái hiện hành gần thời gian thực giữa các cụm Vault để phục vụ tính sẵn sàng và mở rộng địa lý, nên mọi lệnh xóa nhầm ở primary sẽ được đồng bộ xóa sang secondary ngay lập tức và không thể thay thế backup theo mốc thời gian (point-in-time backup)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một cụm Vault cần disaster recovery sau khi site chính bị mất; bản snapshot Raft gần nhất đã cũ và nhóm chưa diễn tập quy trình restore, unseal và kiểm tra dữ liệu sau phục hồi."
+        resolve: "Thiết lập lịch chụp Raft Snapshot tự động theo đúng mục tiêu RPO của tổ chức (ví dụ mỗi 15–60 phút) kèm sao chép đa vùng, chuẩn hóa runbook DR chi tiết (chuẩn bị cụm đích, cấu hình đúng KMS/Shamir seal, chạy `raft snapshot restore`, unseal, xác minh peer/quorum) và tổ chức diễn tập DR định kỳ trên môi trường cô lập để đo thực tế RTO và kiểm chứng toàn vẹn dữ liệu KV, Auth, Policy."
+        knowledge: "Một bản backup chưa từng được diễn tập khôi phục không đảm bảo khả năng cứu hộ khi xảy ra thảm họa thực tế. Độ tin cậy của DR phụ thuộc vào tần suất snapshot (RPO), sự sẵn sàng của khóa giải mã seal ở vùng dự phòng và quy trình kiểm chứng sau restore."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Snapshot Raft được lưu ở object storage với quyền đọc quá rộng; người không thuộc đội vận hành có thể lấy bản sao trạng thái lưu trữ đã được Vault mã hóa và dùng nó trong một nỗ lực khôi phục trái phép nếu lấy được vật liệu giải mã phù hợp."
+        resolve: "Siết chặt chính sách truy cập bucket/IAM trên object storage lưu snapshot (chỉ service chụp snapshot được ghi, chỉ vai trò DR được phê duyệt có MFA mới được đọc), bật mã hóa kho lưu trữ bằng khóa KMS riêng tách biệt hoàn toàn với khóa Auto-Unseal của Vault, bật Object Lock chống xóa sửa và không bao giờ lưu chung Shamir shares hoặc recovery keys cùng nơi với snapshot."
+        knowledge: "Dù dữ liệu bên trong Raft snapshot đã được mã hóa bởi Security Barrier của Vault (chỉ giải mã được nếu có đủ Shamir unseal shares hoặc quyền gọi KMS unseal gốc), phòng vệ chiều sâu bắt buộc kiểm soát chặt quyền truy cập file snapshot để chặn nguy cơ khai thác kết hợp nếu khóa unseal bị lộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Cô lập Namespace, Vault Agent và tích hợp Kubernetes/CI/CD"
+    cases:
+      - index: 0
+        situation: "Một tổ chức dùng nhiều Vault namespace cho các đơn vị kinh doanh; policy và auth mount bị tạo ở namespace gốc thay vì namespace đích, làm rò rỉ quyền giữa các tenant."
+        resolve: "Chuyển toàn bộ auth mount, secrets engine, identity và ACL policy của từng đơn vị kinh doanh vào đúng namespace riêng của đơn vị đó bằng cách chỉ định tường minh `VAULT_NAMESPACE` / header `X-Vault-Namespace` trong mọi script IaC/Terraform; giữ root namespace chỉ cho quản trị nền tảng cốt lõi (audit, seal, khởi tạo namespace con) và tuyệt đối không cấp quyền cho workload tenant thông thường ở root namespace."
+        knowledge: "Vault Namespaces (Enterprise) tạo ranh giới đa thuê bao logic với cây auth, secrets, identity và policy độc lập cho từng tenant. Khai báo nhầm tài nguyên ở root namespace hoặc đặt policy có phạm vi xuyên suốt namespace con sẽ phá vỡ hoàn toàn tính cô lập giữa các đơn vị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Vault Agent được triển khai để auto-auth và render secret template; file đầu ra có permission quá rộng và các tiến trình không liên quan trên node có thể đọc credential."
+        resolve: "Đặt tường minh `perms = \"0400\"` (hoặc `\"0600\"`) cùng chủ sở hữu UID/GID khớp chính xác với tiến trình ứng dụng cần đọc trong cấu hình `template` của Vault Agent, ghi tệp đích trên bộ nhớ RAM (`tmpfs` / `emptyDir` với `medium: Memory`) thay vì đĩa cứng vật lý để tránh tồn lưu sau khi restart, và cấu hình dọn tệp khi Agent dừng."
+        knowledge: "Vault Agent giúp tách logic xác thực và gia hạn token khỏi ứng dụng bằng cách ghi bí mật ra tệp cục bộ, nhưng bản thân tệp xuất ra sẽ trở thành điểm lộ bí mật trên máy chủ nếu quyền truy cập POSIX quá rộng hoặc lưu trên vùng lưu trữ dùng chung nhiều tiến trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Vault Agent template chưa được render lại sau khi secret nguồn đổi version; ứng dụng tiếp tục đọc credential cũ từ file đã render vì không có cơ chế refresh và reload phù hợp."
+        resolve: "Kiểm tra cấu hình `template` của Vault Agent bảo đảm thiết lập chu kỳ làm mới hợp lý cho static secret (như `static_secret_render_interval`) và cấu hình thuộc tính `command` trong block `template` để tự động gửi tín hiệu reload (như `SIGHUP`) cho ứng dụng ngay khi file đích thay đổi nội dung; đồng thời kiểm tra log Vault Agent xem có lỗi quyền đọc secret mới hay lỗi thực thi lệnh reload hay không."
+        knowledge: "Đối với static secret trong KV v2 không gắn lease, Vault Agent dựa vào cơ chế polling định kỳ để phát hiện version mới. Ngay cả khi file trên đĩa đã được render lại, tiến trình ứng dụng chỉ nhận giá trị mới khi hỗ trợ đọc lại file hoặc nhận tín hiệu reload từ `command` của Vault Agent."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "External Secrets workflow lấy secret từ Vault về Kubernetes Secret; quyền đọc mount quá rộng và bản sao trong cluster vẫn tồn tại sau khi secret nguồn bị xóa."
+        resolve: "Tách riêng các `SecretStore` theo từng namespace (mỗi namespace dùng Kubernetes ServiceAccount riêng xác thực vào Vault role chỉ có policy đọc đúng đường dẫn của ứng dụng đó thay vì dùng một `ClusterSecretStore` có quyền đọc cả mount), cấu hình `deletionPolicy: Delete` và `refreshInterval` phù hợp trên `ExternalSecret` để đồng bộ xóa bản sao trong Kubernetes khi nguồn Vault bị xóa, và bật mã hóa etcd cho Secret trong cluster."
+        knowledge: "Đồng bộ secret từ Vault sang Kubernetes Secret tạo ra bản sao tĩnh lưu trong etcd của cluster và nằm ngoài kiểm soát lease/thu hồi tức thì của Vault. Không cô lập quyền `SecretStore` theo namespace và không bật `deletionPolicy` đồng bộ xóa sẽ gây lộ chéo bí mật giữa các nhóm và tồn đọng bí mật cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhóm muốn tích hợp Vault với CI/CD; runner cần lấy secret đúng lúc deploy nhưng token hiện được lưu trong pipeline variable và tái sử dụng qua nhiều job."
+        resolve: "Loại bỏ hoàn toàn Vault token tĩnh khỏi biến môi trường của hệ thống CI/CD; thiết lập JWT/OIDC Auth Method trên Vault tin cậy OIDC issuer của nền tảng CI/CD, cấu hình Vault role ràng buộc chặt `bound_claims` theo `repository`, `ref` và `environment` với `token_ttl` cực ngắn (vài phút), để mỗi job tự động đổi OIDC ID token lấy Vault token tạm thời ngay lúc chạy bước deploy."
+        knowledge: "Lưu Vault token dài hạn trong CI/CD variable tương đương lưu khóa tĩnh: dễ bị lộ qua log hoặc mã kiểm thử và không phân biệt được quyền giữa các nhánh hay môi trường. Sử dụng OIDC/JWT Auth giúp cấp phát Vault token tức thời theo đúng ngữ cảnh thực thi của từng job."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Xử lý sự cố API, dọn dẹp dữ liệu, di chuyển và kiểm toán tuân thủ"
+    cases:
+      - index: 0
+        situation: "Vault API trả lỗi 403 cho một workload sau khi policy thay đổi; nhóm vận hành chưa đối chiếu token identity, namespace, auth role và path capability để tìm nguyên nhân."
+        resolve: "Thực hiện quy trình kiểm tra theo thứ tự bốn lớp trên chính token gây lỗi: (1) xác minh request có gửi đúng header `X-Vault-Namespace` hay không; (2) dùng `token lookup` (hoặc qua `accessor`) để xem token đang gắn `policies`, `identity_policies` và `entity_id` nào; (3) dùng `token capabilities <path>` để kiểm tra quyền thực tế trên đường dẫn đầy đủ (đặc biệt lưu ý `data/` hoặc `metadata/` của KV v2 và quy tắc `deny`); (4) kiểm tra lại cấu hình auth role xem có gắn đúng tên policy hay không."
+        knowledge: "HTTP 403 trong Vault báo hiệu token hợp lệ nhưng tập policy hợp nhất (từ token policies, entity policies và group policies, với ưu tiên tuyệt đối cho `deny`) không chứa capability yêu cầu trên chính xác đường dẫn và namespace đang gọi. Kiểm tra trực tiếp `capabilities` giúp xác định chính xác điểm sai lệch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Vault API trả lỗi 429 trong đợt triển khai đồng loạt; client retry đồng bộ không có backoff hoặc jitter khiến tải tăng và các request hợp lệ tiếp tục bị throttling."
+        resolve: "Cập nhật client và pipeline triển khai áp dụng thuật toán Exponential Backoff kèm Full Jitter khi gặp HTTP 429 hoặc 503, sử dụng Vault Agent hoặc bộ nhớ đệm cục bộ để tái sử dụng secret trong suốt thời gian lease/TTL hợp lệ thay vì gọi API Vault trên mỗi request nghiệp vụ, đồng thời kiểm tra cấu hình Rate Limit Quota trên Vault và cân nhắc mở rộng Performance Standby (Enterprise) nếu tải đọc cao."
+        knowledge: "Retry đồng loạt không có jitter tạo hiệu ứng bão truy cập (thundering herd), làm trầm trọng thêm tình trạng nghẽn hoặc tiếp tục kích hoạt Rate Limit Quota của Vault. Kết hợp cache theo lease TTL với backoff có jitter giúp ổn định lưu lượng trong các đợt triển khai lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một Vault cluster tăng trưởng nhanh về số lượng lease và secret version; nhóm vận hành chưa đặt retention, revoke và cleanup policy nên storage cùng thời gian backup và restore tăng."
+        resolve: "Chuẩn hóa chính sách dọn dẹp vòng đời dữ liệu trên Vault: giới hạn `default_ttl`/`max_ttl` hợp lý cho từng Auth Method và Secrets Engine, đặt `max_versions` trên KV v2 mount (ví dụ giữ 5–10 version gần nhất), lập lịch chạy `pki/tidy` định kỳ để dọn cert hết hạn/đã thu hồi, theo dõi metric số lượng lease (`vault.expire.num_leases`) để phát hiện và xử lý các service bị rò rỉ tạo token/lease liên tục mà không tái sử dụng hoặc thu hồi."
+        knowledge: "Mỗi token, dynamic credential và phiên bản secret đều chiếm dung lượng lưu trữ và chỉ mục trong storage backend (như Raft). Thiếu giới hạn TTL, `max_versions` và `tidy` làm phình dữ liệu lưu trữ, kéo dài thời gian unseal, snapshot và phục hồi thảm họa (RTO)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Root token đã được tạo trong giai đoạn bootstrap nhưng chưa bị revoke sau khi hoàn tất cấu hình; token vẫn tồn tại trong tài liệu triển khai và có thể bị sử dụng ngoài ý muốn."
+        resolve: "Tra cứu `accessor` của các root token đang tồn tại qua audit log hoặc `auth/token/accessors`, thực hiện thu hồi ngay lập tức bằng `token revoke -accessor <accessor>`, xóa bỏ chuỗi token khỏi tài liệu vận hành và lịch sử terminal/CI, đồng thời chuẩn hóa kịch bản bootstrap tự động tạo tài khoản quản trị định danh rồi thu hồi initial root token ở bước cuối cùng."
+        knowledge: "Initial root token mặc định không có TTL hết hạn và có toàn quyền trên mọi namespace lẫn cấu hình hệ thống (`sys/*`). Nguyên tắc vận hành an toàn của Vault yêu cầu thu hồi ngay root token sau bootstrap và chỉ tạo lại tạm thời qua đồng thuận ngưỡng `generate-root` khi thực sự cần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một sự cố nghi ngờ Vault token bị lộ; đội phản ứng chưa biết token accessor, parent-child relationship và audit log nào cần dùng để xác định phạm vi rồi thu hồi an toàn."
+        resolve: "Thực hiện quy trình ứng phó lộ token chuẩn: (1) xác định `token_accessor` của token nghi lộ từ log hoặc audit log theo `entity_id`/thời điểm cấp; (2) lọc toàn bộ audit log theo `auth.accessor` (và truy vết các token con tạo từ `auth/token/create`) để liệt kê tất cả đường dẫn bí mật đã đọc và dynamic lease đã cấp; (3) chạy `token revoke -accessor <accessor>` để hủy tức thì token gốc cùng toàn bộ cây token con và lease liên quan; (4) xoay mới toàn bộ static secret (KV) từng nằm trong phạm vi đọc của token đó."
+        knowledge: "Vault ghi nhận mọi yêu cầu trong audit log kèm `auth.accessor` (trong khi token bí mật được băm HMAC) và quản lý vòng đời theo cây cha–con. Thu hồi qua `accessor` cắt đứt đồng thời cả phiên hiện tại, token con lẫn dynamic credentials đã phát sinh từ phiên đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một tổ chức chuyển dữ liệu từ secret store cũ sang Vault; nhóm di chuyển secret bằng file tạm trên máy build và không có bước xác minh quyền, version, owner hoặc xóa bản sao trung gian."
+        resolve: "Thiết kế công cụ di chuyển đọc từ store cũ trên RAM và ghi trực tiếp vào API KV v2 của Vault qua kết nối TLS trên môi trường runner cô lập (tuyệt đối không xuất tệp plaintext ra đĩa), gắn kèm `custom_metadata` (`owner`, `service`, `source`), kiểm chứng đối chiếu số lượng khóa/checksum và ACL policy trước khi chuyển ứng dụng sang đọc Vault, đồng thời xoay mới các bí mật nhạy cảm sau khi migration xong và xóa sạch mọi tệp tạm cũ nếu đã lỡ tạo."
+        knowledge: "Ghi bí mật ra tệp tạm trên máy build khi di chuyển dữ liệu làm phát sinh bản sao không được mã hóa và nằm ngoài sự kiểm soát của audit log Vault. Quy trình migration an toàn phải truyền trực tiếp qua kênh mã hóa, gắn siêu dữ liệu sở hữu và thực hiện xoay khóa sau chuyển đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một nhóm tuân thủ cần chứng minh ai đã đọc, ghi, rotate hoặc revoke secret trong Vault; audit hiện chưa liên kết request với danh tính người dùng hoặc workload và ticket thay đổi tương ứng."
+        resolve: "Bắt buộc mọi con người và workload xác thực qua Auth Method định danh riêng liên kết vào Vault Identity Entities (cấm dùng tài khoản hoặc token chia sẻ), đẩy JSON audit log ra kho SIEM bất biến, và truyền mã ticket/yêu cầu thay đổi qua custom HTTP header (khai báo trong `audit_non_hmac_request_keys` để không bị băm) hoặc trường `custom_metadata` trên KV v2 nhằm liên kết trực tiếp mọi thao tác đọc/ghi/rotate/revoke với danh tính thực thể và phiếu phê duyệt."
+        knowledge: "Kiểm toán tuân thủ đòi hỏi tính giải trình đầu-cuối (accountability): nối được thao tác kỹ thuật trên Vault (`path`, `operation`) tới danh tính thực tế (`entity_id`, `metadata`) và lý do nghiệp vụ (change ticket). Thiếu định danh riêng hoặc thiếu liên kết ngữ cảnh thay đổi khiến bằng chứng kiểm toán không đầy đủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,85 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc Controller–Agent, Declarative Pipeline và Multibranch"
+    questions:
+      - index: 0
+        question: "Trong kiến trúc Jenkins controller–agent, mỗi thành phần đảm nhận nhiệm vụ gì và bạn sẽ phân bổ executor, label và tài nguyên agent như thế nào để nhiều nhóm build không ảnh hưởng lẫn nhau?"
+        knowledge: "Phân tách trách nhiệm giữa Jenkins Controller (lưu cấu hình, điều phối pipeline, giao diện web, quản lý credential/plugin và không nên chạy build workload trực tiếp) với Build Agents (thực thi các bước build trên executor riêng); cơ chế dùng labels để định tuyến job tới đúng môi trường, giới hạn số executor phù hợp CPU/RAM và mô hình ephemeral agent (Docker/Kubernetes) để cô lập workspace và tài nguyên giữa các nhóm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tổ chức một Jenkinsfile theo Declarative Pipeline ra sao để thể hiện rõ các stage, bước thực thi, agent, biến môi trường và hành động sau khi pipeline kết thúc?"
+        knowledge: "Cấu trúc chuẩn của Declarative Pipeline trong Jenkinsfile (Pipeline as Code lưu cùng mã nguồn): khối gốc pipeline, chỉ thị agent (cấp toàn cục hoặc theo từng stage), khối environment, options (như timeout, buildDiscarder, disableConcurrentBuilds), chuỗi stages/steps có cấu trúc rõ ràng và khối post (always, success, failure, unstable, cleanup) để thu thập báo cáo, gửi thông báo và dọn dẹp tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Với dự án Java có nhiều nhánh và pull request, bạn sẽ cấu hình Multibranch Pipeline cùng webhook như thế nào để tự động kiểm thử đúng thay đổi và tránh các lần build trùng lặp không cần thiết?"
+        knowledge: "Cơ chế tự động phát hiện nhánh và Pull/Merge Request trong Multibranch Pipeline thông qua Branch Sources và Scan Triggers; cách cấu hình webhook push/PR từ Git server thay cho polling định kỳ, kết hợp chiến lược lọc nhánh (wildcard/regex), hành vi khám phá PR (merge with target vs. head revision) và các tùy chọn loại trừ commit (skip ci, path filter hoặc hủy build cũ cùng nhánh khi có commit mới)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Tự động hóa Build Java, Đa phiên bản JDK và Môi trường Agent"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế các stage cho dự án Java dùng Maven hoặc Gradle như thế nào để kiểm tra mã nguồn, chạy kiểm thử, đóng gói và chỉ tạo bản phát hành khi các bước bắt buộc đều đạt?"
+        knowledge: "Luồng CI chuẩn cho dự án Java với Maven/Gradle Wrapper (./mvnw, ./gradlew) bảo đảm đồng nhất phiên bản công cụ build; tách rõ trình tự stage (build/compile, static analysis & unit test, integration test, đóng gói artifact); cơ chế phản hồi nhanh (fail-fast), xuất báo cáo JUnit/coverage và dùng điều kiện when (như theo nhánh chính hoặc tag phát hành) gắn với kết quả stage trước để kiểm soát bước tạo và công bố bản phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi một dự án phải chạy trên nhiều phiên bản JDK, bạn sẽ lựa chọn công cụ cài đặt, môi trường agent và cách chạy song song trong Jenkins Pipeline như thế nào để kết quả có thể tái lập?"
+        knowledge: "Các phương pháp cung cấp JDK nhất quán trong Jenkins Pipeline: dùng Jenkins Global Tool Configuration (tools block), agent container/Docker image gắn tag cố định cho từng phiên bản JDK hoặc SDKMAN trong môi trường bất biến; cách dùng khối parallel hoặc matrix trong Declarative Pipeline để kiểm thử đồng thời nhiều JDK mà vẫn cô lập workspace/cache (.m2, .gradle) và ghi rõ phiên bản JDK để bảo đảm tính tái lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Trong trường hợp build thành công trên một agent nhưng thất bại trên agent khác, bạn sẽ kiểm tra workspace, biến môi trường, phiên bản JDK và dependency theo trình tự nào để tìm nguyên nhân?"
+        knowledge: "Các nguyên nhân gây bất đồng nhất giữa các agent (non-reproducible build): phần dư trong workspace hoặc cache thư viện cục bộ (~/.m2, ~/.gradle) chưa được làm sạch giữa các build; sai khác biến môi trường (PATH, JAVA_HOME, locale, proxy); lệch phiên bản JDK/build tool cài sẵn trên host; và quyền truy cập mạng/tài khoản hệ điều hành khi kéo dependency. Trình tự cô lập bằng cleanWs, in thông số môi trường đầu stage và đối chiếu cấu hình agent."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Quản lý Artifact, Credentials và Plugin Jenkins"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt archive artifact, fingerprint và stash/unstash trong Jenkins như thế nào, và chọn cách nào để lưu bản JAR phát hành cũng như chuyển dữ liệu giữa các stage chạy trên agent khác nhau?"
+        knowledge: "Phân biệt ba cơ chế xử lý tệp trong Jenkins: archiveArtifacts (lưu kết quả build gắn với lịch sử job trên controller để tải về ngắn hạn, không thay thế kho artifact chuyên dụng như Nexus/Artifactory cho phát hành lâu dài), fingerprint (tính hàm băm MD5 để truy vết artifact đó đã đi qua job/build nào) và stash/unstash (truyền tệp tạm thời giữa các stage/node trong cùng một lần chạy pipeline rồi tự dọn sau khi kết thúc)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ quản lý credentials dùng để truy cập kho mã nguồn, artifact repository và máy chủ triển khai như thế nào để pipeline có đủ quyền cần thiết mà không làm lộ bí mật trong log hoặc Jenkinsfile?"
+        knowledge: "Hệ thống Jenkins Credentials Store với phân loại Secret text, Username with password, SSH key và Certificate cùng phạm vi giới hạn (Folder/Domain scoping) để không chia sẻ khóa nhạy cảm cho toàn bộ job; nguyên tắc dùng khối credentials() hoặc withCredentials trong pipeline để nạp biến môi trường an toàn (kèm cơ chế tự động che dấu giá trị bí mật trong console log) thay vì hardcode trong Jenkinsfile, và kết hợp kho bí mật ngoài khi cần luân chuyển khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi cần cài mới hoặc nâng cấp plugin Jenkins phục vụ CI/CD, bạn sẽ đánh giá tính tương thích, phụ thuộc, quyền truy cập và phương án khôi phục như thế nào để hạn chế gián đoạn hệ thống?"
+        knowledge: "Quy trình quản trị plugin Jenkins an toàn: kiểm tra ma trận tương thích với phiên bản Jenkins Core, cây phụ thuộc plugin kéo theo, thông báo bảo mật (Security Advisories) và thay đổi phá vỡ (breaking changes) trong changelog; nguyên tắc thử nghiệm trên Jenkins staging dùng Configuration as Code (JCasC) trước khi áp dụng lên production, sao lưu thư mục JENKINS_HOME (đặc biệt plugins/ và cấu hình) và chuẩn bị kế hoạch hạ cấp plugin nếu phát sinh lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Triển khai phát hành, Theo dõi lỗi và Xử lý sự cố Pipeline"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế stage triển khai ứng dụng từ Jenkins sang môi trường staging và production như thế nào để kiểm soát điều kiện phát hành, phê duyệt, phiên bản artifact và khả năng rollback?"
+        knowledge: "Thiết kế CD pipeline nhiều môi trường với điều kiện nhánh/tag (when branch/tag) và tách biệt bước build một lần – triển khai nhiều lần cùng artifact bất biến; cơ chế cổng phê duyệt thủ công qua bước input (giới hạn người phê duyệt và đặt ngoài khối agent/node để không chiếm dụng executor khi chờ); cơ chế khóa triển khai đồng thời (lock/milestone) và lưu trữ tham chiếu phiên bản ổn định trước đó để rollback nhanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu pipeline Java thường xuyên có kiểm thử thất bại không ổn định, bạn sẽ sử dụng kết quả test, log, thời gian thực thi và lịch sử build trong Jenkins để phân biệt lỗi sản phẩm với lỗi hạ tầng ra sao?"
+        knowledge: "Phương pháp chẩn đoán flaky tests và lỗi hạ tầng trong Jenkins: đối chiếu Test Results Trend (xu hướng tỷ lệ pass/fail qua các lần build không có thay đổi mã nguồn liên quan), kiểm tra thời gian thực thi bất thường theo từng stage/test case, phân tích console log để phân biệt AssertionError/lỗi nghiệp vụ với lỗi mạng/timeout/OOM/hết dung lượng đĩa của agent, và dùng nhãn theo dõi hoặc cô lập test không ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi các job Jenkins đột nhiên phải xếp hàng lâu hoặc bị mất kết nối agent giữa chừng, bạn sẽ điều tra trạng thái controller, executor, tài nguyên và log như thế nào trước khi quyết định biện pháp xử lý?"
+        knowledge: "Trình tự điều tra sự cố vận hành Jenkins: kiểm tra Build Queue và lý do chờ (thiếu agent khớp label, hết executor, job bị chặn bởi lock/throttle); kiểm tra trạng thái kết nối và tài nguyên hệ thống trên node (CPU, RAM, GC pause của JVM controller/agent, dung lượng đĩa workspace và I/O); đối chiếu Jenkins system log và agent remoting/JNLP/SSH log để tìm nguyên nhân rớt mạng, OOM killer hoặc timeout trước khi mở rộng agent hay tinh chỉnh JVM."
+        answer: ""
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,496 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nhận diện Tấn công Brute Force, Password Spraying và Credential Stuffing"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt brute force, password spraying và credential stuffing theo cách kẻ tấn công lựa chọn tài khoản và mật khẩu như thế nào?"
+        knowledge: "Phân loại ba kiểu tấn công dựa trên trục (tài khoản x mật khẩu): Brute force thử lần lượt rất nhiều mật khẩu/từ điển trên một hoặc ít tài khoản mục tiêu (many-to-one); Password spraying giữ cố định một vài mật khẩu phổ biến/theo mùa để thử rải trên hàng loạt tài khoản khác nhau nhằm né ngưỡng khóa từng tài khoản (one-to-many); Credential stuffing dùng tự động hóa thử các cặp username/email và mật khẩu đã bị rò rỉ từ dịch vụ khác để khai thác thói quen tái sử dụng mật khẩu (pair-to-pair)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn nhận diện dấu hiệu một chiến dịch thử nhiều mật khẩu trên một tài khoản khác gì với thử một mật khẩu trên nhiều tài khoản ra sao?"
+        knowledge: "Đặc trưng thống kê theo chiều đối tượng bị nhắm tới: chiến dịch nhắm một tài khoản (brute force) tạo ra mật độ thất bại cao đột biến trên cùng một `account_id` trong khoảng thời gian ngắn và dễ chạm ngưỡng lockout theo tài khoản; ngược lại, password spraying phân tán số lần thử trên rất nhiều tài khoản khác nhau khiến mỗi tài khoản chỉ thất bại 1–2 lần, nhưng biểu hiện qua tỷ lệ tài khoản duy nhất (distinct accounts) tăng vọt từ cùng một IP/ASN, dải IP botnet hoặc cùng fingerprint thiết bị trong một cửa sổ thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định những nguồn dữ liệu cần kết hợp để phát hiện đăng nhập tự động từ thông tin xác thực bị rò rỉ như thế nào?"
+        knowledge: "Tương quan đa tín hiệu (multi-signal correlation) để phát hiện credential stuffing: kết hợp telemetry lớp mạng (IP reputation, proxy/VPN/datacenter ASN, tốc độ request bất thường), dấu hiệu trình duyệt/client (TLS/JA3 fingerprint, HTTP header/User-Agent bất nhất, thiếu tương tác JS/telemetry chuột-phím của bot tự động), tương quan mật khẩu thử (kiểm tra đối chiếu ẩn danh với dữ liệu rò rỉ như k-anonymity hoặc mật khẩu trùng lặp trên nhiều tài khoản) và bất thường sau đăng nhập (đăng nhập thành công từ thiết bị lạ hàng loạt với tỷ lệ lỗi chung cực cao)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt đăng nhập thất bại do người dùng quên mật khẩu với hành vi dò mật khẩu dựa trên chuỗi sự kiện nào?"
+        knowledge: "Phân tích chuỗi hành vi phiên đăng nhập (behavioral sequence analysis): người dùng thật quên mật khẩu thường đến từ thiết bị/IP/ASN quen thuộc, có khoảng nghỉ tự nhiên giữa các lần gõ, thử lại vài biến thể mật khẩu gần nhau rồi chuyển sang luồng 'Quên mật khẩu' hoặc mở trình quản lý mật khẩu; trong khi hành vi dò mật khẩu thường có nhịp độ đều đặn hoặc song song hóa, đến từ hạ tầng proxy/headless browser lạ, bỏ qua trang chủ/CSRF/tài nguyên tĩnh hoặc tiếp tục xoay vòng thử hàng loạt tài khoản khác ngay sau khi thất bại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Rate Limiting, Lockout và Kiểm soát Ngưỡng Đăng nhập"
+    questions:
+      - index: 0
+        question: "Bạn đánh giá rủi ro của việc chỉ giới hạn số lần đăng nhập theo địa chỉ IP khi kẻ tấn công dùng proxy hoặc mạng phân tán như thế nào?"
+        knowledge: "Điểm yếu hai chiều của IP-only rate limiting: về bảo mật, kẻ tấn công dễ dàng vượt ngưỡng bằng cách xoay vòng IP qua residential proxy, botnet, mạng di động hoặc dải IPv6 `/64` rộng khiến bộ đếm theo từng IP đơn lẻ không bao giờ chạm ngưỡng. Về tính sẵn sàng (availability), việc chặn cứng theo IP dễ gây ảnh hưởng diện rộng (collateral damage) cho nhiều người dùng hợp lệ dùng chung NAT doanh nghiệp, quán cà phê, trường học hoặc CGNAT của nhà mạng di động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế rate limit đồng thời theo tài khoản, IP, thiết bị và phạm vi mạng để giảm lạm dụng mà không chặn nhầm người dùng hợp lệ ra sao?"
+        knowledge: "Chiến lược Multi-dimensional Rate Limiting (giới hạn đa chiều): tách riêng nhiều khóa đếm song song gồm `(account_id)`, `(IP)`, `(IP + account_id)`, `(subnet/ASN)` và `(device_id/cookie tin cậy)` với ngưỡng và hành động khác nhau. Ví dụ khóa `(IP + account_id)` hoặc thiết bị lạ áp dụng ngưỡng chặt để chặn dò mật khẩu trực diện mà vẫn cho phép chủ tài khoản hợp lệ từ thiết bị quen thuộc đăng nhập bình thường, còn giới hạn theo subnet/ASN dùng ngưỡng cao hơn kết hợp step-up challenge thay vì chặn cứng IP chia sẻ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn cửa sổ thời gian, ngưỡng và cách tăng dần thời gian chờ dựa trên lưu lượng đăng nhập bình thường như thế nào?"
+        knowledge: "Hiệu chỉnh thuật toán và tham số rate limit theo baseline thực tế: phân biệt cơ chế fixed window (dễ bị burst gấp đôi ở ranh giới cửa sổ), sliding window log/counter và token bucket (cho phép burst hợp lý nhưng kiểm soát tốc độ trung bình). Ngưỡng và cửa sổ thời gian cần tính từ phân vị lưu lượng thực của người dùng hợp lệ (ví dụ p99 số lần nhập sai trước khi đăng nhập thành công hoặc reset), kết hợp exponential backoff (tăng dần thời gian chờ sau mỗi lần sai liên tiếp) để làm chậm bot mà không khóa cứng ngay lập tức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt rate limiting ở gateway với giới hạn tại dịch vụ xác thực về khả năng áp dụng nhất quán như thế nào?"
+        knowledge: "Phân công trách nhiệm giữa API Gateway/WAF và Authentication Service: gateway nằm ở lớp biên phù hợp để cắt lưu lượng thô theo IP, đường dẫn, TLS/bot signature ở quy mô lớn trước khi tốn tài nguyên CPU/hashing (`bcrypt`/`Argon2`) của backend. Tuy nhiên gateway thường không hiểu ngữ cảnh nghiệp vụ như `account_id` đã chuẩn hóa, trạng thái thiết bị quen thuộc, kết quả đúng/sai mật khẩu hay phân loại bước MFA; do đó dịch vụ xác thực phải thực thi rate limit theo định danh và rủi ro nghiệp vụ để đảm bảo nhất quán trên mọi kênh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế bộ đếm đăng nhập phân tán để nhiều instance không vô tình cho phép vượt ngưỡng khi nhận request đồng thời ra sao?"
+        knowledge: "Giải quyết race condition (TOCTOU) trong bộ đếm phân tán: nếu nhiều instance đọc-kiểm tra-tăng giá trị bộ đếm tách rời nhau, hàng chục request song song đều đọc thấy giá trị dưới ngưỡng và vượt qua cùng lúc. Cần dùng kho trạng thái tập trung hỗ trợ thao tác nguyên tử (như Redis Lua script hoặc `INCR` + `EXPIRE`/sorted set nguyên tử trong một bước check-and-increment), cấu hình TTL chính xác và xét đến độ trễ đồng bộ nếu dùng nhiều region."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xử lý khi kho lưu trạng thái rate limit hoặc dịch vụ cache tạm thời không khả dụng mà vẫn bảo vệ luồng đăng nhập như thế nào?"
+        knowledge: "Chiến lược Graceful Degradation (Fail-open vs Fail-closed có kiểm soát) khi Redis/cache gặp sự cố: đánh chặn hoàn toàn (fail-closed) cho toàn bộ hệ thống sẽ biến lỗi cache thành outage diện rộng, còn bỏ qua toàn bộ kiểm soát (fail-open thuần túy) mở toang cửa cho brute force. Giải pháp cân bằng là chuyển sang bộ đếm dự phòng cục bộ trên bộ nhớ từng node (in-memory rate limiter kết hợp sticky routing nếu có), giảm ngưỡng tạm thời, kích hoạt challenge/CAPTCHA hoặc đẩy gánh nặng lọc thô lên lớp WAF/CDN phía trước kèm cảnh báo khẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá trade-off giữa khóa tài khoản sau nhiều lần thất bại với nguy cơ attacker cố ý khóa tài khoản của nạn nhân ra sao?"
+        knowledge: "Rủi ro Account Lockout DoS: cơ chế hard lockout (khóa vĩnh viễn hoặc khóa dài hạn toàn bộ tài khoản theo `username`) cho phép kẻ tấn công biết danh sách email/username cố ý gửi vài lần sai mật khẩu định kỳ để vô hiệu hóa tài khoản của khách hàng hợp lệ hoặc làm quá tải bộ phận CSKH. Để giảm thiểu, tránh hard lockout toàn cục; ưu tiên progressive delay, yêu cầu CAPTCHA/MFA step-up hoặc khóa tạm thời chỉ áp dụng cho cặp `(IP/thiết bị lạ + tài khoản)` trong khi vẫn giữ đường vào cho thiết bị tin cậy hoặc qua email xác nhận mở khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lựa chọn progressive delay, temporary lockout hay yêu cầu xác minh tăng cường theo mức độ rủi ro như thế nào?"
+        knowledge: "Phân tầng biện pháp phản ứng theo mức rủi ro (Graduated Response): khi mới sai ít lần hoặc đến từ ngữ cảnh quen thuộc, dùng thông báo nhẹ hoặc progressive delay ngắn (như 1s -> 2s -> 5s, lưu ý thực thi ở tầng phản hồi/trạng thái chứ không giữ thread/worker gây cạn connection pool); khi có dấu hiệu tự động hóa hoặc IP lạ, kích hoạt CAPTCHA hoặc email/MFA step-up; chỉ áp dụng temporary lockout theo phạm vi cặp nguồn-đích hoặc buộc đặt lại mật khẩu khi mức độ nghi ngờ chiếm đoạt hoặc brute force kéo dài vượt ngưỡng nghiêm trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế giới hạn riêng cho đăng nhập, xác minh MFA, gửi OTP và yêu cầu khôi phục mật khẩu ra sao?"
+        knowledge: "Tách biệt chính sách rate limit theo đặc thù rủi ro và chi phí từng luồng: luồng đăng nhập chịu tần suất sử dụng cao nên giới hạn linh hoạt hơn theo tài khoản + IP + thiết bị; luồng xác minh mã OTP (thường chỉ 6 chữ số nên không gian tìm kiếm nhỏ) bắt buộc giới hạn số lần nhập sai rất chặt trên mỗi mã hiệu lực (ví dụ tối đa 3–5 lần trước khi hủy mã); luồng gửi OTP/SMS và quên mật khẩu tiêu tốn chi phí tài chính (SMS pumping/toll fraud) và dễ gây spam nạn nhân nên phải giới hạn chặt theo cả tài khoản đích, số điện thoại/tiền tố quốc gia và IP nguồn với cooldown giữa các lần gửi lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn ngăn việc phân tán request qua nhiều endpoint hoặc nhiều biến thể API để né bộ đếm rate limit như thế nào?"
+        knowledge: "Chống bypass rate limit qua bề mặt API đa kênh: kẻ tấn công thường dò tìm các đường dẫn thay thế cùng gọi tới logic xác thực như `/v1/login`, `/v2/auth/token`, GraphQL mutation, mobile API hoặc OAuth password grant nếu mỗi endpoint dùng một bộ đếm riêng. Cần chuẩn hóa việc áp dụng rate limit tại lớp dịch vụ xác thực cốt lõi dùng chung một khóa nghiệp vụ (`auth_attempt:{canonical_account_id}`), không chỉ dựa vào URL path ở gateway, và rà soát thống nhất mọi kênh đăng nhập cũ/mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định cách chuẩn hóa định danh tài khoản trước khi áp dụng rate limit để tránh bypass bằng chữ hoa, Unicode hoặc alias ra sao?"
+        knowledge: "Nguyên tắc Canonical Identity Key cho rate limiting: nếu khóa đếm phân biệt `User@Example.com`, `user@example.com`, `user+1@example.com` (alias) hoặc ký tự Unicode tương đương (NFKC/full-width) thành các khóa khác nhau trong khi hệ thống xác thực coi là cùng một tài khoản, kẻ tấn công có thể nhân bội số lần thử miễn phí. Phải thực hiện bước canonicalization định danh (lowercase, Unicode normalization, xử lý khoảng trắng/alias theo đúng logic tra cứu tài khoản của DB) và ánh xạ về `internal_user_id` (khi tồn tại) hoặc khóa chuẩn hóa thống nhất trước khi ghi nhận bộ đếm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Phát hiện Password Spraying, Credential Stuffing và Mật khẩu Bị lộ"
+    questions:
+      - index: 0
+        question: "Bạn phát hiện password spraying trên nhiều tài khoản khi mỗi tài khoản chỉ có một vài lần đăng nhập thất bại như thế nào?"
+        knowledge: "Phát hiện bất thường theo chiều ngang (cross-account aggregation): thay vì đếm số lỗi trên từng tài khoản, hệ thống cần theo dõi số lượng `distinct_accounts_failed` trên mỗi IP, dải `/24` hoặc `/48`, ASN, TLS/browser fingerprint và tổng tỷ lệ thất bại toàn hệ thống trong cửa sổ trượt. Ngoài ra, nếu hạ tầng hỗ trợ kiểm tra ẩn danh, có thể phát hiện cùng một giá trị băm mật khẩu (hoặc hash ngắn có salt/HMAC nội bộ trên RAM) đang bị thử lặp lại trên hàng loạt tài khoản khác nhau trong thời gian ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn tín hiệu để phân biệt credential stuffing với người dùng hợp lệ đăng nhập từ thiết bị hoặc địa điểm mới ra sao?"
+        knowledge: "Phân biệt tín hiệu cá nhân hợp lệ với chiến dịch tự động hóa: người dùng hợp lệ ở thiết bị mới thường có tỷ lệ lỗi thấp, đến từ ISP dân dụng phù hợp lịch sử vùng/ngôn ngữ trình duyệt, tải đầy đủ tài nguyên trang web/ứng dụng di động, có hành vi tương tác người thật và không đi kèm chuỗi thử sai hàng loạt trên các tài khoản khác cùng lúc. Ngược lại, credential stuffing có tương quan cao với mật khẩu từng lộ, tỷ lệ lỗi tổng thể từ cùng nguồn IP/fingerprint cực lớn (thường >90%), trình duyệt giả lập/headless hoặc thiếu dấu vết thiết bị tự nhiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm soát thử mật khẩu bị rò rỉ hoặc mật khẩu phổ biến mà không lưu hoặc ghi log mật khẩu thô như thế nào?"
+        knowledge: "Nguyên tắc Zero-Plaintext Password Handling trong kiểm tra mật khẩu yếu/rò rỉ: tuyệt đối không ghi nhận, lưu trữ hay truyền mật khẩu thô vào log phân tích hoặc SIEM. Có thể duy trì bộ lọc cục bộ trên bộ nhớ/kho tra cứu nhanh (như Bloom filter hoặc tập băm cryptographic salted/keyed hash theo chuẩn của danh sách mật khẩu phổ biến/rò rỉ đã biết) để đối chiếu tức thời tại thời điểm đăng ký, đổi mật khẩu hoặc đánh dấu rủi ro khi đăng nhập, chỉ ghi log kết quả boolean (`is_breached_password: true`) thay vì giá trị mật khẩu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định khi nào cần kiểm tra mật khẩu trong danh sách bị lộ và cách bảo vệ dữ liệu gửi tới dịch vụ kiểm tra ra sao?"
+        knowledge: "Thời điểm kiểm tra và mô hình bảo vệ quyền riêng tư khi tra cứu dịch vụ ngoài (như Have I Been Pwned): kiểm tra bắt buộc khi tạo tài khoản mới và khi đổi/đặt lại mật khẩu để chặn dùng mật khẩu đã lộ; với luồng đăng nhập, có thể kiểm tra bất đồng bộ hoặc khi phiên có dấu hiệu rủi ro để buộc đổi mật khẩu nếu khớp danh sách rò rỉ (tránh lộ mật khẩu đang dùng nếu chỉ từ chối mơ hồ). Khi gọi API bên ngoài, dùng mô hình k-anonymity (chỉ gửi 5 ký tự đầu của SHA-1/SHA-256 hash mật khẩu và đối chiếu phần đuôi cục bộ trên server) để không bao giờ tiết lộ toàn bộ hash hay mật khẩu ra ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Phòng chống Dò tài khoản (Account Enumeration)"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế thông báo đăng nhập thất bại không tiết lộ tài khoản có tồn tại hay không như thế nào?"
+        knowledge: "Nguyên tắc Generic Error Messaging trong đăng nhập: mọi trường hợp không xác thực được (sai mật khẩu, tài khoản không tồn tại, tài khoản chưa kích hoạt hoặc bị khóa tạm thời trong luồng trả về trực tiếp) đều phải trả về cùng một mã trạng thái HTTP (như `401 Unauthorized` hoặc cùng UI error state) và thông điệp chung như 'Email hoặc mật khẩu không chính xác'. Nếu cần thông báo riêng về trạng thái khóa hoặc kích hoạt cho chủ tài khoản thật, nên gửi qua email đã đăng ký thay vì hiển thị ngay trên phản hồi HTTP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân tích các kênh dò tài khoản qua thông báo đăng nhập, đăng ký, quên mật khẩu và xác minh email ra sao?"
+        knowledge: "Rà soát toàn diện bề mặt Account Enumeration (không chỉ ở màn hình Login): kẻ tấn công thường chuyển sang luồng Đăng ký ('Email đã được sử dụng'), luồng Quên mật khẩu ('Không tìm thấy tài khoản' vs 'Đã gửi liên kết'), luồng Đăng nhập không mật khẩu/OTP ('Số điện thoại chưa đăng ký'), hoặc màn hình đổi email và đường dẫn profile công khai. Cần kiểm toán đồng bộ cả HTTP status code, payload JSON, redirect URL và thông báo UI trên tất cả các endpoint liên quan đến định danh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm tra chênh lệch thời gian phản hồi giữa tài khoản tồn tại và không tồn tại để phát hiện timing-based enumeration như thế nào?"
+        knowledge: "Cơ chế Timing Side-Channel trong xác thực: nếu ứng dụng chỉ thực hiện hàm băm mật khẩu tốn CPU (`bcrypt`/`Argon2`, thường mất 100–300ms) hoặc truy vấn MFA/gửi email đồng bộ khi tài khoản tồn tại trong DB, còn trường hợp không tồn tại lại trả về ngay sau vài millisecond, kẻ tấn công có thể đo phân bố thời gian phản hồi (dù thông báo giống hệt nhau) để suy ra tài khoản tồn tại. Cần kiểm thử thống kê độ trễ hai nhánh (p50/p95) và thực hiện dummy password hash verify với cùng chi phí thuật toán khi không tìm thấy user, đồng thời đẩy việc gửi email vào hàng đợi bất đồng bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế response code, message và hành vi gửi email đồng nhất để hạn chế account enumeration ra sao?"
+        knowledge: "Đồng nhất hóa hành vi quan sát được từ bên ngoài (Observable Behavior Uniformity): giữ cố định HTTP status code, cấu trúc JSON, thông điệp phản hồi và độ trễ bất kể tài khoản có tồn tại hay không; ví dụ ở luồng quên mật khẩu luôn trả thông báo 'Nếu thông tin khớp với tài khoản trong hệ thống, hướng dẫn đã được gửi đi' và thực hiện gửi email qua tác vụ nền bất đồng bộ. Với luồng đăng ký, nếu email đã tồn tại, cân nhắc gửi email thông báo tới địa chỉ đó (kèm liên kết đăng nhập/đặt lại mật khẩu) thay vì báo lỗi ngay trên form khi chính sách bảo mật yêu cầu chống enumeration nghiêm ngặt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn cân bằng yêu cầu thông báo rõ cho người dùng với việc không tiết lộ trạng thái tài khoản cho người ngoài như thế nào?"
+        knowledge: "Cân bằng Usability và Anti-Enumeration theo ngữ cảnh rủi ro: với hệ thống nhạy cảm (ngân hàng, y tế, B2B/chính phủ), ưu tiên ẩn sự tồn tại tài khoản tuyệt đối ở mọi điểm chưa xác thực và chuyển thông báo chi tiết (tài khoản bị khóa, email đã có người dùng) vào kênh out-of-band (email/SMS riêng cho chủ sở hữu). Với ứng dụng tiêu dùng phổ thông cần UX đăng ký mượt mà, có thể kết hợp rate limit chặt, CAPTCHA/bot detection và thông báo trung lập ở bước login/reset trong khi kiểm soát chặt chẽ chống quét hàng loạt ở bước đăng ký."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định nguy cơ dò tài khoản qua autocomplete, gợi ý tên người dùng hoặc endpoint tra cứu danh tính ra sao?"
+        knowledge: "Các lỗ hổng Enumeration ngoài luồng Auth chính: tính năng gợi ý tìm kiếm người dùng (typeahead/autocomplete khi chia sẻ tài liệu, mời vào nhóm, chuyển tiền nội bộ), kiểm tra tính khả dụng của `username` theo thời gian thực (`/api/users/check?name=...`), hay lỗi IDOR/chi tiết ở endpoint công khai `/users/{email}` cho phép thu thập danh sách tài khoản hợp lệ làm đầu vào cho brute force/phishing. Cần yêu cầu xác thực và giới hạn phạm vi tìm kiếm theo tổ chức/danh bạ, áp dụng rate limit chặt và tránh trả về email/SĐT đầy đủ ở endpoint tra cứu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Phát hiện Hành vi Bất thường, Risk-Based Authentication và Challenge"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn dữ liệu và ngưỡng để phát hiện nhiều tài khoản được thử từ một thiết bị hoặc fingerprint tương tự như thế nào?"
+        knowledge: "Tín hiệu định danh thiết bị chống tấn công phân tán: ngoài IP dễ thay đổi, thu thập kết hợp device token/cookie ký số (HTTPOnly), TLS fingerprint (JA3/JA4), HTTP header order, và tín hiệu trình duyệt hợp pháp (User-Agent, timezone, screen/WebGL hash ở mức tối thiểu tôn trọng quyền riêng tư). Cần đánh giá tỷ lệ tài khoản khác nhau trên cùng fingerprint trong cửa sổ thời gian; lưu ý đặt ngưỡng tính đến trường hợp dùng chung máy (kiosk, thư viện, văn phòng dùng cùng ảnh cấu hình trình duyệt doanh nghiệp) để tránh chặn nhầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đánh giá độ tin cậy của IP reputation khi người dùng hợp lệ có thể dùng NAT, VPN, mạng di động hoặc proxy doanh nghiệp ra sao?"
+        knowledge: "Hạn chế của IP Reputation đơn lẻ: địa chỉ IP từ VPN thương mại, mạng di động CGNAT hay proxy doanh nghiệp thường bị gắn cờ rủi ro cao hoặc dùng chung bởi hàng nghìn người dùng hợp lệ cùng lúc. Do đó IP reputation (blacklist, Tor exit node, datacenter ASN) không nên dùng làm tín hiệu chặn cứng duy nhất, mà phải dùng như một trọng số trong mô hình đa tín hiệu—kết hợp với độ quen thuộc của thiết bị (`known_device`), lịch sử đăng nhập của chính tài khoản đó (ví dụ user thường xuyên dùng VPN doanh nghiệp) và hành vi tương tác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kết hợp IP, ASN, quốc gia, thiết bị, cookie và lịch sử hành vi để tính rủi ro đăng nhập như thế nào?"
+        knowledge: "Kiến trúc tính điểm rủi ro đăng nhập (Risk Scoring Engine): tổng hợp các nhóm tín hiệu gồm: (1) Mạng & vị trí (IP reputation, loại ASN dân dụng/datacenter, quốc gia so với lịch sử tài khoản), (2) Thiết bị (device cookie tin cậy có chữ ký, fingerprint ổn định), (3) Hành vi phiên (tốc độ gửi, độ sai lệch bất thường của tỷ lệ thất bại từ nguồn đó), và (4) Hồ sơ tài khoản (mức độ nhạy cảm tài khoản, tần suất thay đổi thông tin gần đây). Mỗi tín hiệu đóng góp trọng số hoặc quy tắc kết hợp để phân mức rủi ro (Low/Medium/High/Critical) và kích hoạt hành động tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phát hiện hành vi impossible travel hoặc tốc độ di chuyển bất thường mà vẫn xét đến VPN và sai lệch vị trí IP ra sao?"
+        knowledge: "Xử lý ngoại lệ cho quy tắc Impossible Travel: tính khoảng cách địa lý giữa hai lần đăng nhập liên tiếp chia cho chênh lệch thời gian dễ tạo cảnh báo giả khi người dùng bật/tắt VPN, sử dụng mạng di động định tuyến qua cổng quốc tế hoặc cơ sở dữ liệu GeoIP bị sai lệch/cập nhật chậm (nhất là IP Anycast). Cần kết hợp kiểm tra thay đổi thiết bị/session cookie (cùng một thiết bị vật lý đáng tin cậy chuyển từ ISP sang VPN ít rủi ro hơn thiết bị lạ hoàn toàn), kiểm tra ASN (datacenter VPN vs residential ISP khác quốc gia) và dùng step-up MFA thay vì khóa tài khoản ngay."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định cách xử lý đăng nhập từ thiết bị mới khi các tín hiệu rủi ro khác vẫn bình thường như thế nào?"
+        knowledge: "Cân bằng bảo mật và trải nghiệm cho New Device Login: người dùng đổi điện thoại, xóa cookie hoặc dùng trình duyệt ẩn danh là tình huống bình thường hằng ngày. Nếu IP/ASN phù hợp vùng quen thuộc và không có dấu hiệu bot/brute force, không nên từ chối đăng nhập ngay mà áp dụng biện pháp ma sát thấp theo độ nhạy cảm tài khoản: yêu cầu MFA/xác nhận qua email (hoặc magic link/OTP nếu chưa bật MFA) kèm gửi thông báo bảo mật 'Đăng nhập từ thiết bị mới' giúp chủ tài khoản phát hiện sớm nếu có bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế risk-based authentication để chỉ yêu cầu xác minh bổ sung khi mức rủi ro vượt chính sách ra sao?"
+        knowledge: "Thiết kế chính sách Risk-Based Authentication (RBA / Adaptive Auth): tách riêng tầng thu thập tín hiệu & chấm điểm rủi ro (Risk Evaluation) với tầng thực thi quyết định (Policy Enforcement). Định nghĩa rõ ngưỡng hành động: rủi ro thấp (thiết bị quen, IP bình thường) cho phép đăng nhập mượt hoặc ghi nhận phiên tin cậy; rủi ro trung bình (thiết bị mới, IP bất thường nhẹ) yêu cầu step-up challenge (MFA/email OTP/CAPTCHA); rủi ro cao (credential stuffing/bot rõ rệt, tín hiệu bị chiếm đoạt) chặn tức thời hoặc buộc khôi phục an toàn, kèm shadow mode để đo lường trước khi bật enforce."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn giữa CAPTCHA, email verification, OTP và MFA step-up dựa trên loại hành vi đáng ngờ như thế nào?"
+        knowledge: "Ánh xạ loại challenge đúng với bản chất mối đe dọa: CAPTCHA hoặc Proof-of-Work phù hợp để ngăn tự động hóa hàng loạt (bot brute force/enumeration) ở lớp biên trước khi xác thực, nhưng vô hiệu nếu kẻ tấn công giải CAPTCHA bằng người thật hoặc có sẵn mật khẩu đúng. Email verification / device confirmation phù hợp khi thấy thiết bị/vị trí mới để xác nhận chủ sở hữu hộp thư. MFA step-up (TOTP/WebAuthn/Passkey) là chốt chặn mạnh nhất khi nghi ngờ mật khẩu đã bị lộ (credential stuffing) hoặc trước thao tác nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá giới hạn của CAPTCHA trước bot farm, dịch vụ giải CAPTCHA và trình duyệt tự động như thế nào?"
+        knowledge: "Hạn chế cố hữu của CAPTCHA: không phải biện pháp xác thực danh tính mà chỉ là rào cản tăng chi phí cho tự động hóa. Các dịch vụ giải CAPTCHA thuê người thật (CAPTCHA-solving farms), mô hình AI giải hình ảnh/âm thanh và framework điều khiển trình duyệt thật (Playwright/Puppeteer ẩn dấu) có thể vượt qua CAPTCHA với chi phí thấp đối với mục tiêu giá trị cao; đồng thời CAPTCHA gây rào cản lớn cho người dùng khuyết tật (accessibility) và mạng yếu. Vì vậy chỉ dùng CAPTCHA làm lớp giảm tốc bổ trợ, không thay thế rate limiting, MFA hay risk scoring."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế challenge sao cho không tạo một endpoint mới có thể bị lạm dụng để gửi OTP hoặc tiêu tốn chi phí ra sao?"
+        knowledge: "Phòng chống lạm dụng chính cơ chế Challenge (Challenge Abuse & SMS Pumping): nếu challenge step-up tự động gửi SMS/Email OTP ngay khi nhận username mà chưa kiểm tra mật khẩu hoặc thiếu giới hạn, kẻ tấn công có thể dùng nó để spam nạn nhân, gây tốn chi phí SMS quốc tế (toll fraud) hoặc dò trạng thái tài khoản. Phải đảm bảo: chỉ phát hành challenge tốn chi phí sau khi xác thực bước 1 thành công (hoặc qua CAPTCHA/rate limit nghiêm ngặt), áp đặt cooldown và hạn mức gửi tối đa theo tài khoản/IP/quốc gia, và không phát sinh chi phí khi tài khoản không tồn tại (hoặc kiểm soát chặt luồng ẩn danh)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Bảo vệ MFA, OTP và Phòng chống MFA Fatigue / SIM Swap"
+    questions:
+      - index: 0
+        question: "Bạn xác định khi nào cần yêu cầu MFA lại cho hành động nhạy cảm dù phiên đăng nhập hiện tại vẫn hợp lệ như thế nào?"
+        knowledge: "Cơ chế Step-up Authentication (Re-authentication) cho thao tác đặc quyền: ngay cả khi phiên đã đăng nhập hợp lệ, session cookie có thể bị chiếm đoạt trên máy dùng chung hoặc bị đánh cắp sau khi đăng nhập. Cần đánh dấu thời điểm xác thực MFA gần nhất (`amr`/`auth_time`) trong phiên và bắt buộc xác minh MFA lại (hoặc kiểm tra độ tươi phiên trong vài phút gần nhất) trước các hành động thay đổi nền tảng bảo mật như đổi mật khẩu, thêm/xóa phương thức MFA, đổi email/SĐT, tạo API key, cấp quyền admin hoặc giao dịch tài chính giá trị cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn phương thức MFA chống phishing khi người dùng đăng nhập từ thiết bị hoặc mạng có rủi ro cao ra sao?"
+        knowledge: "Phân cấp độ mạnh của MFA (Phishing-resistant MFA vs Weak MFA): SMS OTP, Email OTP và TOTP 6 số có thể bị đánh cắp qua các cuộc tấn công AiTM (Adversary-in-the-Middle) proxy phishing theo thời gian thực vì người dùng tự nhập mã vào trang giả mạo. Khi phiên đăng nhập từ thiết bị/mạng rủi ro cao hoặc bảo vệ tài khoản đặc quyền, cần ưu tiên hoặc ép buộc chuẩn chống phishing gắn chặt với origin tên miền như FIDO2/WebAuthn (Passkeys, security key) vì chữ ký mật mã chỉ hợp lệ cho đúng domain thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn ngăn attacker lợi dụng MFA fatigue bằng cách giới hạn push prompt và yêu cầu người dùng xác nhận ngữ cảnh đăng nhập như thế nào?"
+        knowledge: "Phòng chống MFA Fatigue (Push Bombing): xảy ra khi kẻ tấn công đã có mật khẩu đúng và liên tục gửi yêu cầu Push Notification khiến nạn nhân mệt mỏi bấm 'Approve' nhầm. Biện pháp phòng vệ gồm: giới hạn nghiêm ngặt số lượng push prompt gửi đi và đặt thời gian chờ (cooldown) hoặc tạm khóa xác thực push sau vài lần từ chối/hết hạn; áp dụng Number Matching (người dùng phải nhập hoặc chọn đúng con số hiển thị trên màn hình đăng nhập thay vì chỉ bấm nút Chấp nhận); và hiển thị đầy đủ ngữ cảnh (tên ứng dụng, vị trí ước tính, trình duyệt/thiết bị yêu cầu) trên thông báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phát hiện và xử lý OTP guessing, OTP replay và việc gửi lại mã xác minh quá nhiều lần ra sao?"
+        knowledge: "Bảo vệ vòng đời xác minh OTP: vì mã OTP thường ngắn (6 chữ số = 1 triệu tổ hợp) nên rất dễ bị brute force nếu không kiểm soát. Cần giới hạn cứng số lần thử sai trên mỗi challenge ID (ví dụ 3–5 lần sai sẽ vô hiệu hóa ngay mã hiện tại và buộc cấp mã mới), lưu giá trị băm/HMAC của OTP trên server thay vì plaintext, đánh dấu đã sử dụng nguyên tử (atomic mark-as-used) để chống replay, giới hạn số lần bấm 'Gửi lại mã' kèm tăng dần cooldown và cảnh báo khi xuất hiện nhiều yêu cầu OTP bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế OTP có thời hạn ngắn, ràng buộc đúng mục đích và chỉ sử dụng được một lần như thế nào?"
+        knowledge: "Nguyên tắc thiết kế OTP an toàn (Short-lived, Purpose-bound, Single-use): tạo mã từ bộ sinh số ngẫu nhiên an toàn mật mã (CSPRNG); giới hạn thời gian sống ngắn phù hợp kênh gửi (ví dụ 2–5 phút); ràng buộc chặt chẽ mã với `user_id`, `challenge_id` và `purpose`/`action` cụ thể (ví dụ OTP dùng cho xác minh đăng nhập không thể đem dùng cho đổi số điện thoại hoặc đặt lại mật khẩu—chống cross-purpose token confusion); và hủy toàn bộ mã cũ ngay khi sinh mã mới hoặc ngay khi xác minh thành công lần đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn bảo vệ mã khôi phục MFA và quy trình thay đổi thiết bị xác thực khỏi bị chiếm đoạt như thế nào?"
+        knowledge: "Bảo mật Recovery Codes và MFA Enrollment Lifecycle: mã khôi phục dự phòng phải có entropy cao, chỉ hiển thị một lần cho người dùng khi tạo và lưu dưới dạng hàm băm một chiều (như SHA-256 hoặc bcrypt) trên server, mỗi mã chỉ dùng được đúng một lần. Quy trình thêm, xóa hoặc thay đổi thiết bị MFA bắt buộc phải yêu cầu step-up re-authentication bằng yếu tố xác thực hiện có hợp lệ, gửi thông báo ngay qua mọi kênh liên lạc đã xác minh, và áp dụng thời gian chờ hoặc kiểm duyệt bổ sung nếu thay đổi hoàn toàn phương thức MFA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định tín hiệu cần thiết để phát hiện SIM swap hoặc thay đổi số điện thoại ngay trước một lần xác thực nhạy cảm ra sao?"
+        knowledge: "Giảm thiểu rủi ro SIM Swap khi vẫn hỗ trợ SMS/thoại: nhận diện rằng SMS dễ bị chiếm đoạt qua hoán đổi SIM hoặc chuyển hướng cuộc gọi. Các tín hiệu phát hiện gồm: tích hợp API từ nhà mạng/đối tác viễn thông kiểm tra sự kiện đổi SIM/chuyển mạng gần đây (`sim_swap_timestamp`, `ported_date`), theo dõi việc người dùng vừa thay đổi số điện thoại trên hệ thống kèm đăng nhập từ thiết bị/IP lạ ngay sau đó, hoặc thiết bị di động mất kết nối mạng quen thuộc đột ngột. Khi có tín hiệu rủi ro, chặn dùng SMS OTP cho thao tác nhạy cảm (áp dụng cooling-off period) và chuyển sang WebAuthn/TOTP/xác minh mạnh hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Bảo mật Luồng Khôi phục Tài khoản và Đặt lại Mật khẩu"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế password reset token có entropy đủ lớn, thời hạn hợp lý, ràng buộc tài khoản và cơ chế tiêu thụ một lần như thế nào?"
+        knowledge: "Tiêu chuẩn thiết kế Password Reset Token: sinh token ngẫu nhiên bằng CSPRNG với độ dài tối thiểu 128–256 bit (tránh dùng timestamp, `user_id` hoặc MD5/UUIDv1 có thể đoán được); chỉ lưu hash của token (ví dụ SHA-256) trong database để tránh rò rỉ nếu DB bị đọc trộm; đặt thời hạn sống ngắn (15–30 phút); ràng buộc chặt token với `user_id` và địa chỉ email nhận cụ thể; sử dụng cơ chế cập nhật nguyên tử đánh dấu đã tiêu thụ ngay khi đặt lại mật khẩu thành công để bảo đảm single-use."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn ngăn reset token bị replay hoặc tiếp tục dùng được sau khi mật khẩu đã được thay đổi ra sao?"
+        knowledge: "Vô hiệu hóa token tồn đọng và chống replay: sử dụng thao tác kiểm tra + tiêu thụ token nguyên tử (atomic compare-and-invalidate) khi hoàn tất đổi mật khẩu để chặn gửi đồng thời hai request dùng cùng một token. Ngoài ra, khi người dùng yêu cầu token mới, phải thu hồi toàn bộ các reset token chưa dùng trước đó của tài khoản; và khi mật khẩu được thay đổi (dù qua luồng reset hay trong phần cài đặt tài khoản), phải lập tức vô hiệu hóa mọi reset token còn hiệu lực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm soát rate limit và chi phí gửi email hoặc SMS trong luồng quên mật khẩu như thế nào?"
+        knowledge: "Kiểm soát lạm dụng và chi phí luồng Forgot Password: áp đặt rate limit đồng thời theo IP nguồn, thiết bị và theo tài khoản/email/SĐT đích (kèm cooldown giữa các lần yêu cầu) để ngăn mail bombing làm phiền chủ tài khoản và ngăn SMS pumping gây thất thoát chi phí. Kết hợp bot detection/CAPTCHA ở biên khi lưu lượng bất thường, giới hạn hạn mức gửi theo từng tiền tố quốc gia có rủi ro cao và giữ hàng đợi gửi có kiểm soát tốc độ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế phản hồi quên mật khẩu không tiết lộ tài khoản có tồn tại nhưng vẫn giúp chủ tài khoản hợp lệ hoàn tất quy trình ra sao?"
+        knowledge: "Thiết kế Forgot Password chống Account Enumeration nhưng giữ UX rõ ràng: luôn trả cùng một HTTP status, thời gian phản hồi tương đương (gửi email bất đồng bộ) và thông báo trung lập (ví dụ 'Nếu email này liên kết với một tài khoản, bạn sẽ nhận được hướng dẫn trong ít phút') kèm hướng dẫn kiểm tra thư rác hoặc cách liên hệ hỗ trợ. Ngoài ra lưu ý phòng chống Host Header Injection khi tạo liên kết reset trong email bằng cách dùng domain cấu hình cố định của hệ thống thay vì lấy từ header `Host` của request."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định khi nào cần thu hồi toàn bộ phiên hiện tại sau khi đặt lại mật khẩu hoặc khôi phục tài khoản như thế nào?"
+        knowledge: "Quản lý vòng đời phiên sau sự kiện đổi thông tin xác thực: bất kỳ thao tác đặt lại mật khẩu qua luồng quên mật khẩu, khôi phục tài khoản bị nghi chiếm đoạt hoặc thu hồi quyền truy cập bắt buộc phải thu hồi toàn bộ session ID, refresh token và thiết bị tin cậy hiện có của tài khoản để cắt đứt hoàn toàn quyền truy cập của kẻ tấn công đang giữ phiên cũ. Đối với trường hợp người dùng tự đổi mật khẩu khi đang đăng nhập chủ động, nên thu hồi tất cả các phiên khác và cân nhắc rotate phiên hiện tại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn bảo vệ quy trình đổi email, đổi số điện thoại và thay phương thức MFA trước nguy cơ attacker chiếm phiên hợp lệ như thế nào?"
+        knowledge: "Ngăn Account Takeover từ một phiên bị đánh cắp: không cho phép chỉ dựa vào session cookie đang đăng nhập để đổi email chính, số điện thoại hay tắt MFA. Bắt buộc thực hiện: (1) step-up re-authentication (nhập lại mật khẩu hiện tại và/hoặc xác minh MFA hiện có), (2) xác minh quyền sở hữu kênh liên lạc mới (gửi OTP/link xác nhận tới email/SĐT mới trước khi kích hoạt), (3) gửi cảnh báo kèm liên kết khẩn cấp/hủy bỏ tới kênh liên lạc cũ trước đó, và cân nhắc áp dụng khoảng thời gian chờ (hold period) cho thay đổi nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá rủi ro social engineering trong quy trình hỗ trợ khách hàng khôi phục tài khoản ra sao?"
+        knowledge: "Mô hình đe dọa Human/Helpdesk Bypass: luồng khôi phục qua nhân viên hỗ trợ (CSKH/Admin) thường là mắt xích yếu nhất nếu nhân viên có quyền tắt MFA hoặc đổi email chỉ dựa trên thông tin công khai/dễ thu thập (ngày sinh, địa chỉ, 4 số cuối thẻ, ảnh chụp giấy tờ giả). Cần áp dụng nguyên tắc phân tách quyền hạn (không cho CSKH cấp thấp tự bypass MFA hoặc xem bí mật xác thực), ghi audit log bất biến mọi thao tác hỗ trợ, áp dụng cơ chế phê duyệt hai bước (four-eyes principle) và thông báo tự động cho chủ tài khoản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế xác minh tăng cường cho yêu cầu reset do nhân viên hỗ trợ thực hiện mà không dựa vào câu hỏi bảo mật yếu như thế nào?"
+        knowledge: "Thay thế Knowledge-Based Authentication (KBA) yếu trong quy trình hỗ trợ: câu hỏi bảo mật truyền thống ('tên thú cưng', 'trường tiểu học') dễ bị tìm trên mạng xã hội hoặc lộ từ vụ rò rỉ khác. Quy trình hỗ trợ hiện đại dựa trên các bằng chứng khó giả mạo hơn như: xác minh qua kênh liên lạc thứ hai đã gắn từ trước, mã hỗ trợ một lần sinh từ phiên đăng nhập hợp lệ trong ứng dụng, đối chiếu lịch sử giao dịch/thiết bị tin cậy gần đây kết hợp xác minh danh tính đa yếu tố và khoảng thời gian chờ (waiting period) kèm cảnh báo hủy nếu là giả mạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định cách xử lý yêu cầu khôi phục khi người dùng mất đồng thời email, điện thoại và thiết bị MFA ra sao?"
+        knowledge: "Xử lý tình huống mất toàn bộ yếu tố khôi phục (Total Lockout Recovery): đây là kịch bản rủi ro cao nhất vì gần như không còn tín hiệu sở hữu kỹ thuật trực tiếp. Thiết kế an toàn gồm: ưu tiên khuyến khích thiết lập trước recovery codes/thiết bị dự phòng khi đăng ký; nếu mất toàn bộ, áp dụng quy trình định danh nâng cao ngoài băng tần (xác minh danh tính eKYC/tài liệu pháp lý đối chiếu hồ sơ đã xác thực trước đó hoặc xác minh tổ chức/IT admin đối với tài khoản doanh nghiệp), áp dụng thời gian chờ bắt buộc trước khi mở khóa và reset toàn bộ phiên/khóa cũ sau khôi phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Bảo vệ Phiên, Refresh Token và Phát hiện Chiếm đoạt Phiên"
+    questions:
+      - index: 0
+        question: "Bạn bảo vệ session cookie bằng Secure, HttpOnly, SameSite và chính sách domain/path phù hợp như thế nào?"
+        knowledge: "Cấu hình thuộc tính phòng vệ cho Session Cookie: `Secure` bắt buộc chỉ truyền cookie qua kênh mã hóa HTTPS; `HttpOnly` chặn JavaScript (`document.cookie`) đọc cookie để giảm tác động đánh cắp phiên khi có XSS; `SameSite` (`Lax` hoặc `Strict`) hạn chế gửi cookie trong request cross-site để phòng chống CSRF; giới hạn `Path` và tránh đặt `Domain` rộng (không mở cho toàn bộ subdomain không tin cậy có nguy cơ subdomain takeover/XSS lây lan), đồng thời cân nhắc tiền tố `__Host-` để khóa chặt `Secure`, `Path=/` và không có `Domain`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định thời điểm cần rotate session ID sau đăng nhập, nâng quyền hoặc hoàn tất MFA ra sao?"
+        knowledge: "Phòng chống Session Fixation bằng Session ID Rotation: nếu kẻ tấn công ép được nạn nhân dùng một `session_id` biết trước ở trạng thái chưa đăng nhập và ứng dụng giữ nguyên ID đó sau khi đăng nhập, kẻ tấn công sẽ chiếm được phiên đã xác thực. Bắt buộc phải sinh mới hoàn toàn `session_id` (và hủy/vô hiệu hóa session ID cũ ở backend) tại mọi ranh giới chuyển trạng thái tin cậy: ngay khi đăng nhập thành công, khi hoàn tất bước MFA step-up, khi nâng đặc quyền (privilege escalation) hoặc sau khi khôi phục phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phát hiện session hijacking từ thay đổi thiết bị, IP, user agent hoặc hành vi phiên bất thường như thế nào?"
+        knowledge: "Giám sát bất thường trong suốt vòng đời phiên (Continuous Session Evaluation): không chỉ kiểm tra lúc login, cần gắn metadata ngữ cảnh ban đầu (ASN/quốc gia, family của User-Agent, device ID) vào bản ghi phiên ở server. Khi có sự chuyển dịch đột ngột (như cùng session token chuyển từ thiết bị di động ở một quốc gia sang trình duyệt desktop ở datacenter khác trong vài giây, hoặc xuất hiện truy vấn hàng loạt vào endpoint nhạy cảm bất thường), nâng mức rủi ro phiên để yêu cầu re-authentication hoặc thu hồi phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá giới hạn của việc ràng buộc phiên vào IP hoặc fingerprint khi người dùng di chuyển giữa các mạng ra sao?"
+        knowledge: "Trade-off của Strict Session Binding: ràng buộc cứng phiên vào một IP duy nhất hoặc hash chi tiết của User-Agent sẽ khiến người dùng bị đăng xuất liên tục khi chuyển từ Wi-Fi sang 4G/5G, di chuyển trên tàu xe, đổi IP qua CGNAT hoặc trình duyệt tự động cập nhật phiên bản nhỏ. Do đó không nên hủy phiên cứng chỉ vì đổi IP trong cùng vùng/ASN hay thay đổi bản vá trình duyệt; thay vào đó dùng soft binding kết hợp đánh giá mức độ sai lệch lớn (đổi cả ASN/quốc gia + thiết bị khác loại) để kích hoạt step-up challenge."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế cơ chế thu hồi session và refresh token sau khi phát hiện tài khoản bị chiếm đoạt như thế nào?"
+        knowledge: "Kiến trúc Revocation tức thời cho Session và Token: mọi stateful session lưu trên server/Redis và mọi refresh token phải có khả năng thu hồi tức thời theo `user_id`, `session_id` hoặc `token_family_id`. Với kiến trúc dùng JWT access token stateless, thời gian sống (TTL) của access token phải thật ngắn (ví dụ 5–15 phút) để giới hạn cửa sổ thiệt hại, kết hợp kiểm tra danh sách thu hồi/phiên bản token (`token_version`/`revoked_before`) tại gateway hoặc cho các thao tác nhạy cảm khi cần cắt quyền ngay lập tức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phát hiện refresh token reuse và xử lý cả token family khi có dấu hiệu sao chép token ra sao?"
+        knowledge: "Cơ chế Refresh Token Rotation và Automatic Reuse Detection: mỗi lần client dùng refresh token hợp lệ để lấy cặp access/refresh token mới, server cấp một refresh token mới thuộc cùng `token_family_id` và đánh dấu token cũ đã sử dụng (không xóa hẳn ngay mà giữ trạng thái `used`/`revoked` trong suốt vòng đời family). Nếu sau đó xuất hiện request gửi lại một refresh token cũ đã được dùng trước đó, hệ thống nhận diện chắc chắn token đã bị sao chép (chỉ một bên thật hoặc kẻ trộm dùng trước), lập tức thu hồi toàn bộ `token_family_id` (buộc đăng nhập lại) và phát cảnh báo bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt đăng xuất khỏi một thiết bị với thu hồi tất cả phiên và lựa chọn hành vi mặc định sau sự cố như thế nào?"
+        knowledge: "Phạm vi thu hồi phiên theo kịch bản sử dụng: 'Đăng xuất thiết bị hiện tại' chỉ vô hiệu hóa `session_id`/`token_family_id` gắn với phiên gọi lệnh nhằm giữ trải nghiệm liên tục trên các thiết bị khác; 'Thu hồi tất cả phiên' vô hiệu hóa toàn bộ phiên, refresh token và thiết bị ghi nhớ của `user_id`. Sau các sự cố nghi ngờ chiếm đoạt tài khoản, rò rỉ token, đặt lại mật khẩu do bị lộ hoặc đổi thông tin bảo mật quan trọng, hành vi mặc định bắt buộc phải là thu hồi tất cả phiên (global revocation)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định cách bảo vệ session khi access token bị đánh cắp nhưng mật khẩu người dùng chưa bị thay đổi ra sao?"
+        knowledge: "Giảm thiểu thiệt hại khi bị đánh cắp Session/Access Token (Token Theft Mitigation): vì kẻ tấn công giữ token hợp lệ không cần biết mật khẩu, cần giới hạn TTL access token ngắn, dùng cơ chế ràng buộc token với bằng chứng sở hữu khóa phía client (Sender-Constrained Tokens như DPoP hoặc mTLS cho ứng dụng hỗ trợ), ngăn thay đổi thông tin bảo mật/MFA nếu không nhập lại mật khẩu/MFA step-up, hỗ trợ người dùng xem danh sách phiên đang hoạt động và nút 'Đăng xuất mọi thiết bị' dễ truy cập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phát hiện cookie hoặc token bị gửi từ thiết bị lạ trong khi tài khoản vẫn có hoạt động hợp lệ đồng thời như thế nào?"
+        knowledge: "Phát hiện sử dụng phiên song song bất thường (Concurrent Anomalous Session Use): khi một `session_id` hoặc `token_family_id` duy nhất đồng thời gửi request từ hai cụm IP/ASN cách xa nhau hoặc mang hai dấu hiệu client/TLS/User-Agent hoàn toàn khác biệt trong cùng khoảng thời gian ngắn, đây là dấu hiệu mạnh của đánh cắp cookie/token (session cloning). Hệ thống giám sát tương quan theo `session_id` cần gắn cờ xung đột ngữ cảnh đồng thời, tạm dừng phiên và yêu cầu xác thực lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế thông báo cho chủ tài khoản về đăng nhập mới, thay đổi thông tin xác thực và hành động khôi phục ra sao?"
+        knowledge: "Security Notifications làm lớp phát hiện bởi chính chủ tài khoản: gửi thông báo tức thời qua kênh tin cậy ngoài băng tần (email, push notification trên ứng dụng đã xác thực) khi có đăng nhập từ thiết bị/vị trí mới, đổi mật khẩu, thay đổi MFA hoặc hành động khôi phục. Thông báo cần nêu rõ thời gian (theo múi giờ dễ hiểu), thiết bị/vị trí ước tính, hướng dẫn hành động ngay nếu 'Không phải bạn' (liên kết khóa phiên/đổi mật khẩu khẩn cấp), nhưng không đính kèm thông tin nhạy cảm như mật khẩu hay token."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Giám sát, Logging và Phát hiện Bất thường Xác thực"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn dữ liệu trong security event log để điều tra abuse mà không ghi mật khẩu, OTP hoặc token bí mật như thế nào?"
+        knowledge: "Thiết kế Security Audit Log vừa đủ cho điều tra (DFIR) vừa an toàn dữ liệu: ghi đầy đủ các trường ngữ cảnh gồm `timestamp` (UTC), `event_type` (login_fail, mfa_challenge, reset_request, token_reuse), `outcome` + `failure_reason_code` (nội bộ), `canonical_account_id`/`user_id`, `session_id_hash`/`token_family_id`, `source_ip`, `asn`, `user_agent`, `device_id`, `risk_score`, và `correlation_id`. Tuyệt đối không ghi mật khẩu thô, mã OTP, reset token, session cookie hay access/refresh token vào log (áp dụng redaction/hashing có salt nếu cần đối chiếu trùng lặp mật khẩu/token)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xây dựng metric và alert cho login failure rate, account lockout, OTP send volume, password reset và token reuse ra sao?"
+        knowledge: "Hệ thống chỉ số giám sát (Telemetry & Alerting) cho bề mặt xác thực: thiết lập time-series metrics theo dõi tỷ lệ lỗi đăng nhập (`fail / total`), số lượng tài khoản bị lockout/challenge, lưu lượng gửi OTP/SMS (theo dõi đột biến theo quốc gia/đầu số), tần suất yêu cầu password reset và sự kiện `refresh_token_reuse`. Cảnh báo cần dựa trên ngưỡng bất thường tương đối (tăng đột biến so với baseline cùng khung giờ) và cảnh báo tuyệt đối với sự kiện độ tin cậy cao như `token_reuse` hoặc bùng phát SMS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt spike đăng nhập thất bại do chiến dịch tấn công với sự cố SSO, DNS hoặc một bản phát hành lỗi như thế nào?"
+        knowledge: "Tương quan sự cố vận hành với tấn công bảo mật (Incident Triage): khi tỷ lệ đăng nhập thất bại tăng đột biến, cần kiểm tra ngay phân bố nguyên nhân lỗi (`failure_reason_code`: sai mật khẩu vs lỗi xác thực chữ ký SAML/OIDC, timeout IdP, lỗi schema client), đối chiếu phạm vi ảnh hưởng (tập trung ở một phiên bản app vừa phát hành, một IdP/vùng DNS cụ thể, hay trải đều từ các IP proxy lạ), và kiểm tra lưu lượng thành công bình thường. Chiến dịch tấn công thường tập trung mã lỗi sai mật khẩu/OTP với độ đa dạng IP/ASN bất thường, không kèm lỗi hạ tầng 5xx hay lỗi cấu hình SSO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế phát hiện bất thường theo baseline từng tài khoản và toàn hệ thống để hạn chế false positive ra sao?"
+        knowledge: "Mô hình phát hiện hai cấp độ (Global Baseline vs Per-Account Baseline): ở mức toàn hệ thống, thiết lập baseline theo khung giờ/ngày trong tuần (seasonality) để phát hiện sóng tấn công lớn như credential stuffing hoặc password spraying mà không báo động giả vào giờ cao điểm sáng thứ Hai. Ở mức từng tài khoản, so sánh hành vi hiện tại với lịch sử thiết bị/ASN/vùng quen thuộc của chính người dùng đó (ví dụ user đi công tác thường xuyên có baseline khác user cố định một văn phòng), giúp giảm mạnh false positive."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn cách gom nhóm sự kiện theo tài khoản, IP, thiết bị và thời gian để phát hiện chiến dịch có phân tán như thế nào?"
+        knowledge: "Tương quan và gom nhóm đa chiều (Multi-key Aggregation) chống tấn công chậm và phân tán (low-and-slow): kẻ tấn công chia nhỏ lưu lượng qua nhiều IP và giãn thời gian để lọt qua cửa sổ ngắn (1–5 phút). Cần gom nhóm sự kiện trên nhiều kích thước cửa sổ thời gian (phút, giờ, ngày) theo nhiều khóa song song: theo `account_id`, theo `/24` subnet/ASN, theo `device_fingerprint`/`JA3`, và theo `email_domain` (phát hiện nhắm mục tiêu vào một doanh nghiệp khách hàng cụ thể) để lộ diện chiến dịch phối hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định ngưỡng cảnh báo để đội bảo mật can thiệp trước khi nhiều tài khoản bị chiếm đoạt ra sao?"
+        knowledge: "Thiết kế ngưỡng cảnh báo hành động sớm (Early-warning Thresholds): kết hợp cảnh báo theo tốc độ thay đổi (rate-of-change / burn rate) của tỷ lệ lỗi hoặc tỷ lệ challenge thay vì chờ đến khi số tài khoản bị chiếm đoạt tăng cao mới báo động. Phân cấp mức cảnh báo (Advisory -> Warning -> Critical/Page) gắn với kịch bản phản ứng tự động hoặc bán tự động (như tự động nâng mức challenge cho ASN tấn công khi tỷ lệ lỗi vượt ngưỡng, đồng thời báo SOC kiểm tra tương quan các đăng nhập thành công xảy ra ngay sau nhiều lần thất bại từ cùng nguồn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Ứng phó Sự cố và Cân bằng Bảo mật với Trải nghiệm Người dùng"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng quy trình ứng phó khi phát hiện credential stuffing thành công trên một nhóm tài khoản như thế nào?"
+        knowledge: "Playbook ứng phó sự cố Credential Stuffing có tài khoản bị xâm nhập (Compromised Accounts): quy trình gồm các bước chuẩn: (1) Xác định phạm vi bằng cách truy vết các phiên đăng nhập thành công đến từ cụm IP/fingerprint tấn công hoặc đi kèm tỷ lệ thất bại cao; (2) Chặn/tăng challenge nguồn tấn công ở biên; (3) Cô lập nhóm tài khoản bị ảnh hưởng bằng cách thu hồi toàn bộ session/refresh token và đặt cờ buộc đổi mật khẩu (`force_password_reset`); (4) Kiểm tra nhật ký thao tác sau đăng nhập (đổi email, tạo API key, xuất dữ liệu); (5) Thông báo minh bạch cho chủ tài khoản và rà soát khắc phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định thứ tự containment gồm chặn nguồn tấn công, thu hồi phiên, reset credential và thông báo người dùng ra sao?"
+        knowledge: "Nguyên tắc ưu tiên trong Containment để triệt tiêu kẻ tấn công dứt điểm: bước đầu tiên là cắt đường vào và cô lập tức thì (chặn/throttle nguồn tấn công ở WAF/gateway kết hợp thu hồi toàn bộ phiên và refresh token đang hoạt động—nếu reset mật khẩu trước mà quên thu hồi phiên thì kẻ tấn công vẫn tiếp tục thao tác bằng session cũ); tiếp theo vô hiệu hóa credential bị lộ (ép đặt lại mật khẩu, xóa API key/OAuth token đáng ngờ); sau khi trạng thái tài khoản đã an toàn mới gửi thông báo hướng dẫn người dùng khôi phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn bảo toàn bằng chứng đăng nhập và audit trail khi xử lý tài khoản bị chiếm đoạt như thế nào?"
+        knowledge: "Bảo toàn bằng chứng pháp lý số (Forensic Preservation): trước khi xóa hoặc ghi đè trạng thái phiên/tài khoản trong DB tác nghiệp, phải bảo đảm mọi bản ghi xác thực, log truy cập, metadata thiết bị, IP/ASN và lịch sử thay đổi cài đặt đã được lưu trữ trong kho log bất biến (append-only/WORM SIEM) với dấu thời gian đồng bộ (NTP/UTC). Tránh xóa sạch lịch sử session hoặc log kiểm toán khi thực hiện containment; thay vào đó đánh dấu trạng thái thu hồi (`revoked_at`, `revoked_reason`) và xuất snapshot sự kiện liên quan sang hồ sơ sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế quy trình hỗ trợ người dùng bị khóa nhầm mà không mở ra kênh bypass kiểm soát bảo mật ra sao?"
+        knowledge: "Thiết kế Unlock / Unblock an toàn cho False Positive: người dùng hợp lệ bị chặn do dùng chung IP hoặc gõ sai nhiều lần cần có đường thoát tự phục vụ hoặc qua hỗ trợ mà không tạo lỗ hổng cho kẻ tấn công. Cách làm an toàn là cho phép mở khóa cục bộ theo ngữ cảnh thông qua liên kết/mã xác minh gửi tới email/MFA đã xác thực (ràng buộc đúng tài khoản, TTL ngắn), hoặc trong quy trình CSKH chỉ gỡ khóa tạm thời/cấp mã khôi phục ngắn hạn sau khi xác minh danh tính theo chính sách chứ không tắt vĩnh viễn MFA, rate limit hay kiểm tra rủi ro trên tài khoản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá tác động của rate limit quá nghiêm ngặt tới người dùng chung IP, người dùng khuyết tật hoặc mạng chất lượng thấp như thế nào?"
+        knowledge: "Đánh giá công bằng và khả năng tiếp cận (Accessibility & Equity Impact): ngưỡng IP quá thấp dễ cắt quyền truy cập của cả văn phòng, trường học hoặc người dùng mạng di động CGNAT; progressive delay quá dài hoặc timeout ngắn làm rớt phiên ở mạng yếu; CAPTCHA thị giác/thính giác phức tạp gây rào cản cho người khiếm thị hoặc dùng trình đọc màn hình. Cần tách rate limit theo tài khoản/thiết bị thay vì IP đơn thuần, cung cấp challenge thay thế hỗ trợ accessibility (như audio/WebAuthn/email link) và theo dõi phản hồi phân tầng theo vùng mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định các chỉ số trải nghiệm như tỷ lệ challenge, tỷ lệ hoàn tất đăng nhập và false lockout để cân bằng bảo mật ra sao?"
+        knowledge: "Bộ chỉ số cân bằng Security vs UX (Guardrail Metrics): bên cạnh tỷ lệ chặn tấn công, cần đo lường thường xuyên tỷ lệ người dùng thật gặp challenge (`challenge_rate`), tỷ lệ vượt qua challenge thành công (`challenge_pass_rate`), tỷ lệ hoàn tất đăng nhập đầu-cuối (`login_conversion_rate`), tỷ lệ tài khoản hợp lệ bị khóa nhầm (`false_lockout_rate`) và lượng ticket hỗ trợ mở khóa tài khoản. Dùng các chỉ số này để tinh chỉnh ngưỡng risk engine và phát hiện sớm chính sách quá khắt khe làm gián đoạn khách hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Kiểm thử và Đánh giá Hiệu quả Phòng chống Lạm dụng"
+    questions:
+      - index: 0
+        question: "Bạn thử nghiệm chính sách chống abuse bằng dữ liệu mô phỏng credential stuffing, password spraying và account enumeration như thế nào?"
+        knowledge: "Kiểm thử đối kháng có kiểm soát (Adversarial Simulation) trong môi trường staging/sandbox tương đồng production: mô phỏng lưu lượng credential stuffing (nhiều cặp user/pass sai tỷ lệ cao từ nhiều IP), password spraying (1–2 mật khẩu thử trên hàng nghìn user giãn cách thời gian), và quét enumeration trên toàn bộ endpoint login/register/forgot-password (so sánh HTTP status, kích thước body, thời gian phản hồi p50/p95). Xác minh hệ thống phát hiện đúng chiến dịch, kích hoạt chặn/step-up đúng ngưỡng và không làm rò rỉ thông tin tồn tại tài khoản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm thử rate limit phân tán với nhiều instance và request đồng thời để xác minh ngưỡng không bị vượt qua ra sao?"
+        knowledge: "Kiểm thử đồng thời cho Distributed Rate Limiter: triển khai cụm ứng dụng gồm nhiều instance sau load balancer kết nối tới kho đếm chung (Redis), dùng công cụ bắn tải đồng thời cao (concurrency burst test) gửi N+M request tại cùng một thời điểm (kể cả qua các biến thể chữ hoa/alias của cùng một định danh). Xác minh chỉ tối đa đúng N request được phép đi qua kiểm tra mật khẩu (không bị lệch vượt ngưỡng do race condition) và kiểm tra tính nhất quán bộ đếm trên mọi endpoint xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm thử hành vi khi cache, risk engine hoặc dịch vụ CAPTCHA không khả dụng để bảo đảm chính sách fail-safe phù hợp như thế nào?"
+        knowledge: "Chaos & Resilience Testing cho hạ tầng chống abuse: chủ động tiêm lỗi (fault injection) làm mất kết nối hoặc tăng độ trễ cao tới Redis rate limit, dịch vụ chấm điểm rủi ro bên thứ ba hoặc nhà cung cấp CAPTCHA. Kiểm chứng rằng timeout ngắn hoạt động đúng để không treo worker luồng đăng nhập, cơ chế dự phòng (fallback in-memory limiter hoặc chế độ degraded policy định trước) được kích hoạt tự động, luồng đăng nhập hợp lệ không sập dây chuyền nhưng cũng không mở toang cho brute force không giới hạn, đồng thời cảnh báo vận hành phát ra chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế regression test cho luồng MFA, password reset, session revocation và refresh token reuse như thế nào?"
+        knowledge: "Tự động hóa Regression Test cho các bất biến bảo mật xác thực: xây dựng bộ test tích hợp khẳng định: (1) OTP chỉ dùng một lần, hết hạn đúng TTL, sai mục đích bị từ chối và vượt quá số lần thử sai sẽ hủy mã; (2) password reset token hết hiệu lực ngay sau khi dùng hoặc sau khi đổi mật khẩu, không cho gửi đồng thời hai lần; (3) session ID luôn thay đổi sau login/MFA (chống fixation); (4) đổi mật khẩu/khôi phục thu hồi toàn bộ phiên cũ; (5) dùng lại refresh token đã rotate sẽ thu hồi toàn bộ token family."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá hiệu quả của một biện pháp chống abuse bằng tỷ lệ tấn công bị chặn, false positive và mức độ hoàn tất của người dùng hợp lệ ra sao?"
+        knowledge: "Khung đánh giá hiệu quả thực nghiệm (Precision/Recall & Business Impact): đánh giá trước-sau (hoặc qua A/B testing / shadow mode) bằng bộ ba chỉ số: (1) Mức giảm thiểu rủi ro (tỷ lệ lưu lượng tấn công bị chặn/làm chậm, tỷ lệ giảm tài khoản bị chiếm đoạt thành công và giảm chi phí SMS/tài nguyên hashing lãng phí), (2) Độ chính xác (tỷ lệ false positive chặn/khóa nhầm người dùng thật và tỷ lệ ticket khiếu nại), và (3) Tác động trải nghiệm (tỷ lệ hoàn tất đăng nhập và thời gian đăng nhập trung bình của người dùng hợp lệ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []

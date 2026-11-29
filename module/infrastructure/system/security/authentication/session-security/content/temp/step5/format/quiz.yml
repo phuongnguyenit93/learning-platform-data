@@ -1,0 +1,664 @@
+quiz:
+  - groupID: 1
+    groupName: "Mã phiên, Thuộc tính Cookie, Session Fixation và Reverse Proxy"
+    questions:
+      - index: 0
+        question: "Một ứng dụng cần phát hành session identifier mới cho mỗi phiên; đặc tính nào quan trọng nhất để ngăn attacker đoán ID hợp lệ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo ID tăng tuần tự và thay prefix sau mỗi lần đăng nhập."
+            explanation: "Sai: ID tăng tuần tự rất dễ dự đoán; kể cả thay prefix thì attacker vẫn suy ra được các session ID liền kề của người dùng khác."
+          - id: B
+            answer: "Tạo ID ngẫu nhiên bằng bộ sinh mật mã với entropy đủ lớn."
+            explanation: "Đúng: Dùng CSPRNG (bộ sinh ngẫu nhiên chuẩn mật mã) với độ entropy đủ lớn (thường tối thiểu 128 bit) khiến xác suất brute-force hoặc đoán trúng ID hợp lệ là không khả thi."
+          - id: C
+            answer: "Mã hóa user ID bằng khóa cố định rồi dùng làm session ID."
+            explanation: "Sai: Mã hóa user ID bằng khóa cố định tạo ra giá trị tất định (deterministic), dễ bị tương quan hoặc dự đoán nếu cùng user đăng nhập nhiều lần."
+          - id: D
+            answer: "Ghép timestamp với địa chỉ IP để tạo ID duy nhất."
+            explanation: "Sai: Timestamp và địa chỉ IP có không gian giá trị hẹp và dễ bị suy đoán từ bên ngoài, không đủ độ ngẫu nhiên để bảo vệ trước tấn công đoán session ID."
+        correctAnswerId: B
+      - index: 1
+        question: "Vì sao session identifier nên là giá trị opaque và không chứa thông tin nhận dạng người dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Browser cần đọc user ID trong cookie để tự xác minh phiên ở mỗi request."
+            explanation: "Sai: Trình duyệt không tự xác minh phiên bằng cách đọc user ID trong cookie; cookie chỉ là token opaque được gửi lại để server đối chiếu."
+          - id: B
+            answer: "Session ID phải chứa role để API quyết định quyền mà không tra cứu."
+            explanation: "Sai: Nhúng role trực tiếp vào session ID dễ lộ thông tin phân quyền và làm mất khả năng thu hồi hay cập nhật quyền tức thời tại server."
+          - id: C
+            answer: "Server tra cứu trạng thái phiên từ ID, không cần nhúng PII vào cookie."
+            explanation: "Đúng: Session ID dạng opaque chỉ đóng vai trò khóa tra cứu ngẫu nhiên trên session store phía server, tránh làm rò rỉ dữ liệu định danh cá nhân (PII) ở client, log hay đường truyền."
+          - id: D
+            answer: "Mã hóa PII trong ID là đủ vì dữ liệu đã không còn ở dạng rõ."
+            explanation: "Sai: Dù được mã hóa, việc nhúng PII vào session ID vẫn làm tăng kích thước cookie, gắn vòng đời dữ liệu người dùng vào token và tăng rủi ro nếu khóa bị lộ."
+        correctAnswerId: C
+      - index: 2
+        question: "Ứng dụng lưu session ID trong cookie; tổ hợp thuộc tính nào phù hợp nhất cho phiên xác thực qua HTTPS?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Secure, HttpOnly và SameSite được chọn theo luồng điều hướng."
+            explanation: "Đúng: Secure ngăn cookie gửi qua HTTP thường, HttpOnly chặn JavaScript đọc qua document.cookie khi có XSS, và SameSite (Lax hoặc Strict) được chọn phù hợp luồng điều hướng để giảm CSRF."
+          - id: B
+            answer: "HttpOnly, Domain rộng và SameSite=None cho mọi ứng dụng."
+            explanation: "Sai: Domain quá rộng làm lộ cookie sang các subdomain kém an toàn, còn SameSite=None cho phép gửi cookie trên mọi request cross-site nếu không thực sự cần tích hợp bên thứ ba."
+          - id: C
+            answer: "Secure, Path hẹp và bỏ HttpOnly để script kiểm tra phiên."
+            explanation: "Sai: Bỏ HttpOnly cho phép mã JavaScript (kể cả script XSS độc hại) đọc trực tiếp và đánh cắp session cookie qua document.cookie."
+          - id: D
+            answer: "SameSite=Strict và bỏ Secure vì cookie chỉ dùng trên cùng site."
+            explanation: "Sai: Bỏ Secure khiến cookie vẫn có thể bị trình duyệt gửi qua kết nối HTTP không mã hóa (ví dụ khi hạ cấp hoặc link http://), dễ bị nghe lén trên mạng."
+        correctAnswerId: A
+      - index: 3
+        question: "Cookie có tiền tố __Host- cần đáp ứng điều kiện nào để browser chấp nhận?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có HttpOnly, Domain cụ thể và Path=/ cho mọi subdomain."
+            explanation: "Sai: Nếu có thuộc tính Domain cụ thể thì cookie với tiền tố __Host- sẽ bị trình duyệt từ chối vì __Host- cấm chia sẻ sang subdomain."
+          - id: B
+            answer: "Có Secure, Domain wildcard và Path hẹp theo ứng dụng."
+            explanation: "Sai: Tiền tố __Host- không cho phép thiết lập Domain và bắt buộc Path=/ chứ không dùng Path hẹp hơn."
+          - id: C
+            answer: "Có Secure, Path=/ và không có Domain attribute."
+            explanation: "Đúng: Theo chuẩn cookie prefix, cookie bắt đầu bằng __Host- phải được đặt từ HTTPS với thuộc tính Secure, Path=/ và không có thuộc tính Domain để khóa chặt về đúng host phát hành."
+          - id: D
+            answer: "Có SameSite=Strict, Max-Age dài và Domain của parent."
+            explanation: "Sai: __Host- không yêu cầu SameSite=Strict hay Max-Age dài, nhưng bắt buộc phải có Secure, Path=/ và tuyệt đối không khai báo Domain."
+        correctAnswerId: C
+      - index: 4
+        question: "Vì sao không nên truyền session ID trong query string của URL?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Query string luôn được browser mã hóa bằng khóa riêng của website."
+            explanation: "Sai: Browser không tự mã hóa query string bằng khóa riêng; mọi thành phần của URL đều ở dạng plaintext phía trình duyệt và xuất hiện trong log phía server/proxy."
+          - id: B
+            answer: "URL có thể xuất hiện trong history, log, bookmark và Referer."
+            explanation: "Đúng: URL chứa session ID dễ bị rò rỉ qua lịch sử trình duyệt, bookmark, server/proxy access log và HTTP Referer header khi người dùng bấm liên kết ra ngoài."
+          - id: C
+            answer: "Session ID trong URL chỉ được gửi qua POST nên không bị ghi log."
+            explanation: "Sai: Khi truyền trong query string, ngay cả request POST vẫn có đầy đủ URL chứa session ID bị ghi lại trong access log và lịch sử duyệt web."
+          - id: D
+            answer: "URL ngắn hơn cookie nên khó bị quan sát trên mạng."
+            explanation: "Sai: Cookie và URL đều đi qua cùng kênh truyền HTTP/HTTPS nên URL không an toàn hơn về mặt nghe lén mạng, ngược lại còn dễ rò rỉ ở nhiều điểm lưu vết hơn."
+        correctAnswerId: B
+      - index: 5
+        question: "Sau khi người dùng đăng nhập thành công bằng session ẩn danh, ứng dụng nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ nguyên ID để không mất giỏ hàng và trạng thái trước đăng nhập."
+            explanation: "Sai: Giữ nguyên session ID từ trước khi đăng nhập khiến ứng dụng dễ bị tấn công session fixation nếu attacker đã cài sẵn ID đó cho nạn nhân."
+          - id: B
+            answer: "Thêm user ID vào session cũ rồi tiếp tục dùng ID do client gửi."
+            explanation: "Sai: Chỉ gắn thêm user ID vào session cũ mà không đổi định danh phiên vẫn cho phép attacker tiếp tục sử dụng ID cũ đã biết để truy cập tài khoản sau đăng nhập."
+          - id: C
+            answer: "Đợi tới lần timeout đầu tiên mới đổi session identifier."
+            explanation: "Sai: Chờ tới lần timeout mới đổi ID tạo ra khoảng thời gian cửa sổ lớn để attacker khai thác phiên đã nâng quyền thông qua session fixation."
+          - id: D
+            answer: "Phát hành session ID mới và vô hiệu hóa ID trước xác thực."
+            explanation: "Đúng: Ứng dụng phải cấp session ID hoàn toàn mới sau xác thực (chuyển các dữ liệu cần giữ như giỏ hàng sang phiên mới) và vô hiệu hóa ngay session ID ẩn danh cũ."
+        correctAnswerId: D
+      - index: 6
+        question: "Một attacker khiến nạn nhân dùng trước một session ID mà attacker đã biết; đây là kiểu tấn công nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Session fixation vì nạn nhân tiếp tục dùng định danh phiên đã bị cài."
+            explanation: "Đúng: Session fixation xảy ra khi attacker cố định sẵn một session ID hợp lệ cho nạn nhân trước khi đăng nhập và ứng dụng không xoay vòng ID mới sau khi nạn nhân xác thực."
+          - id: B
+            answer: "Session hijacking vì attacker đã đánh cắp cookie xác thực từ browser của nạn nhân."
+            explanation: "Sai: Session hijacking là hành vi đánh cắp session ID đã được tạo của nạn nhân (qua nghe lén, XSS hoặc rò rỉ log), chứ không phải ép nạn nhân dùng ID do attacker đặt trước."
+          - id: C
+            answer: "CSRF vì browser tự gửi cookie khi một trang khác kích hoạt request thay đổi trạng thái."
+            explanation: "Sai: CSRF lợi dụng việc trình duyệt tự động gửi cookie sẵn có để thực hiện thao tác ngoài ý muốn, không liên quan đến việc cài đặt trước session ID."
+          - id: D
+            answer: "Replay attack vì attacker gửi lại request cũ đã ghi nhận để tái sử dụng phiên."
+            explanation: "Sai: Replay attack là việc gửi lại bản sao request hợp lệ đã bắt giữ trước đó, khác với kịch bản ép dùng trước một session ID."
+        correctAnswerId: A
+      - index: 7
+        question: "Khi rotate session ID sau đăng nhập hoặc nâng quyền, cách xử lý ID cũ nào an toàn nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chấp nhận ID cũ vô thời hạn để các tab đang mở không bị gián đoạn."
+            explanation: "Sai: Chấp nhận ID cũ vô thời hạn đồng nghĩa giữ nguyên lỗ hổng session fixation vì bất kỳ ai biết ID cũ vẫn tiếp tục truy cập được phiên."
+          - id: B
+            answer: "Giữ ID cũ làm alias cho mọi client cho tới khi cookie tự hết hạn."
+            explanation: "Sai: Giữ ID cũ làm alias cho mọi client vẫn cho phép attacker sử dụng ID cũ đã cài đặt hoặc bị lộ để thao tác trên phiên mới nâng quyền."
+          - id: C
+            answer: "Chỉ đổi ID ở browser nhưng giữ nguyên mapping cũ phía server."
+            explanation: "Sai: Nếu chỉ đổi cookie ở browser mà server vẫn giữ mapping của ID cũ thì attacker có thể gửi trực tiếp ID cũ trong HTTP request để chiếm phiên."
+          - id: D
+            answer: "Vô hiệu hóa ID cũ sau khi chuyển trạng thái phiên cần giữ."
+            explanation: "Đúng: Phải sao chép trạng thái phiên cần thiết sang session record mới và thu hồi ngay session ID cũ trên session store để không ai tái sử dụng được ID tiền xác thực."
+        correctAnswerId: D
+      - index: 8
+        question: "Website đặt HttpOnly cho session cookie nhưng không bật Secure; người dùng truy cập qua mạng có thể bị rủi ro gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "JavaScript có thể đọc cookie vì HttpOnly chỉ có hiệu lực trên HTTPS."
+            explanation: "Sai: HttpOnly vẫn ngăn JavaScript đọc cookie bất kể kết nối là HTTP hay HTTPS, nhưng nó không bảo vệ cookie khi truyền qua mạng."
+          - id: B
+            answer: "Browser sẽ không gửi cookie khi người dùng mở tab mới."
+            explanation: "Sai: Thiếu thuộc tính Secure không làm trình duyệt ngừng gửi cookie ở tab mới; ngược lại cookie bị gửi rộng hơn cả trên kênh không mã hóa."
+          - id: C
+            answer: "Cookie tự được mã hóa đầu cuối nên không thể bị nghe lén."
+            explanation: "Sai: Trình duyệt không tự mã hóa cookie ở tầng ứng dụng; thiếu Secure trên kết nối HTTP đồng nghĩa cookie được truyền dạng plaintext."
+          - id: D
+            answer: "Cookie có thể bị gửi qua kết nối HTTP không an toàn."
+            explanation: "Đúng: Nếu không có cờ Secure, trình duyệt sẽ gửi cookie ngay cả khi người dùng truy cập một URL http:// (hoặc bị tấn công hạ cấp mạng), khiến session ID có thể bị nghe lén trên đường truyền."
+        correctAnswerId: D
+      - index: 9
+        question: "Ứng dụng chạy sau reverse proxy và dùng X-Forwarded-Proto để nhận biết HTTPS; cấu hình nào an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tin mọi X-Forwarded-Proto từ client vì header này đã được proxy giữ nguyên."
+            explanation: "Sai: Tin mọi X-Forwarded-Proto mà không xác thực nguồn cho phép client từ internet tự gửi header X-Forwarded-Proto: https để đánh lừa ứng dụng."
+          - id: B
+            answer: "Ưu tiên scheme do client gửi trong Host header để giữ tương thích."
+            explanation: "Sai: Host header chỉ chứa tên miền và cổng đích, không biểu diễn giao thức (scheme) HTTP hay HTTPS và cũng do client gửi lên."
+          - id: C
+            answer: "Chỉ tin forwarded headers từ proxy đã xác thực và chặn truy cập trực tiếp."
+            explanation: "Đúng: Chỉ chấp nhận các forwarded header từ danh sách reverse proxy tin cậy (nơi proxy đã strip/overwrite header từ client) và chặn mọi kết nối đi thẳng vào backend."
+          - id: D
+            answer: "Bỏ kiểm tra TLS ở proxy vì ứng dụng có thể suy ra scheme từ cookie."
+            explanation: "Sai: Cookie không thể dùng để suy ra trạng thái kết thúc TLS tại proxy; việc kiểm tra TLS và cấu hình forwarded header tin cậy phải được thiết lập đúng ở lớp proxy/mạng."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Thời hạn Phiên, Hết hạn và Đăng xuất"
+    questions:
+      - index: 0
+        question: "Idle timeout và absolute session lifetime khác nhau như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Idle timeout giới hạn tổng tuổi phiên; absolute lifetime tính từ request gần nhất rồi tự gia hạn."
+            explanation: "Sai: Cách mô tả này bị đảo ngược hoàn toàn: idle timeout mới tính theo khoảng thời gian không hoạt động từ request gần nhất, còn absolute lifetime mới là trần tuổi tối đa."
+          - id: B
+            answer: "Cả hai đều được gia hạn mỗi khi browser tải một tài nguyên tĩnh, kể cả không có hoạt động người dùng."
+            explanation: "Sai: Tải tài nguyên tĩnh không nên được tính là hoạt động người dùng để gia hạn phiên, và absolute lifetime không bao giờ được gia hạn bởi request."
+          - id: C
+            answer: "Absolute lifetime chỉ áp dụng khi người dùng không có cookie hợp lệ và bị bỏ qua khi có hoạt động."
+            explanation: "Sai: Absolute lifetime áp dụng cho phiên đã xác thực ngay từ lúc khởi tạo và vẫn có hiệu lực bất kể người dùng có hoạt động liên tục."
+          - id: D
+            answer: "Idle timeout tính từ hoạt động gần nhất; absolute lifetime giới hạn tổng tuổi phiên."
+            explanation: "Đúng: Idle timeout (inactivity timeout) đóng phiên nếu người dùng không tương tác trong một khoảng thời gian, còn absolute lifetime đặt giới hạn thời gian sống tối đa tính từ lúc tạo phiên."
+        correctAnswerId: D
+      - index: 1
+        question: "Một người dùng liên tục gửi request để giữ phiên hoạt động; kiểm soát nào ngăn phiên kéo dài vô hạn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gia hạn idle timeout sau mỗi request và bỏ giới hạn tổng tuổi phiên."
+            explanation: "Sai: Nếu chỉ dùng sliding idle timeout mà không có giới hạn tổng tuổi phiên, kẻ giữ session hoặc script tự động ping đều có thể duy trì phiên mãi mãi."
+          - id: B
+            answer: "Tăng cookie Max-Age mỗi lần request để đồng bộ với server."
+            explanation: "Sai: Tăng cookie Max-Age sau mỗi request càng làm cookie tồn tại lâu hơn và không giới hạn được tổng thời gian sống của phiên phía server."
+          - id: C
+            answer: "Áp dụng absolute lifetime độc lập với sliding idle timeout."
+            explanation: "Đúng: Áp dụng đồng thời absolute lifetime độc lập với idle timeout buộc phiên phải hết hạn và yêu cầu xác thực lại khi chạm mốc tuổi tối đa dù người dùng vẫn hoạt động."
+          - id: D
+            answer: "Chỉ kết thúc phiên khi browser đóng cửa sổ cuối cùng."
+            explanation: "Sai: Đóng cửa sổ trình duyệt chỉ ảnh hưởng đến session cookie tạm thời phía client và không ngăn được kẻ tấn công giữ cookie hoặc script gửi request liên tục."
+        correctAnswerId: C
+      - index: 2
+        question: "Cookie còn trong browser nhưng session record đã hết hạn phía server; hệ thống nên xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Từ chối ID hết hạn và yêu cầu tạo phiên mới sau xác thực."
+            explanation: "Đúng: Server là nguồn chân lý (source of truth) về trạng thái phiên; khi record đã hết hạn phải từ chối session ID đó, xóa/hết hạn cookie cũ và yêu cầu người dùng xác thực lại."
+          - id: B
+            answer: "Tạo lại session state từ cookie vì cookie còn hạn là bằng chứng đủ."
+            explanation: "Sai: Tin vào sự tồn tại hoặc thời hạn của cookie phía client để tự dựng lại phiên làm vô hiệu hóa hoàn toàn cơ chế hết hạn và thu hồi phía server."
+          - id: C
+            answer: "Gia hạn record theo Max-Age của cookie mà không kiểm tra đăng nhập."
+            explanation: "Sai: Tự động gia hạn record theo Max-Age của cookie cho phép một cookie bị đánh cắp tiếp tục được sử dụng mà không cần kiểm tra danh tính."
+          - id: D
+            answer: "Chấp nhận phiên nếu user agent vẫn khớp lần truy cập trước."
+            explanation: "Sai: User-Agent có thể dễ dàng bị sao chép hoặc giả mạo trong HTTP header nên không phải bằng chứng xác thực để phục hồi một phiên đã hết hạn."
+        correctAnswerId: A
+      - index: 3
+        question: "Khi người dùng logout, hành động nào cần thực hiện để kết thúc phiên thực sự?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ xóa cookie phía browser vì server tự biết người dùng đã logout."
+            explanation: "Sai: Chỉ xóa cookie ở browser mà không hủy record phía server khiến phiên vẫn còn hiệu lực nếu cookie đã bị sao chép trước lúc người dùng bấm đăng xuất."
+          - id: B
+            answer: "Chuyển cookie sang SameSite=Strict và giữ session record để tái sử dụng."
+            explanation: "Sai: Đổi thuộc tính SameSite hay giữ lại session record không hề chấm dứt phiên; session ID đó vẫn có thể được gửi lại để truy cập hệ thống."
+          - id: C
+            answer: "Đặt idle timeout về 0 ở browser nhưng giữ session phía server."
+            explanation: "Sai: Idle timeout và quản lý vòng đời thực tế của phiên phải do server thực thi; giữ nguyên record trên server nghĩa là phiên chưa từng bị vô hiệu hóa."
+          - id: D
+            answer: "Vô hiệu hóa session phía server và gửi cookie hết hạn về browser."
+            explanation: "Đúng: Phải xóa hoặc đánh dấu thu hồi ngay session record trên store phía server để vô hiệu hóa token vĩnh viễn, đồng thời gửi Set-Cookie hết hạn để dọn cookie phía browser."
+        correctAnswerId: D
+      - index: 4
+        question: "Người dùng muốn logout tất cả thiết bị sau khi nghi ngờ tài khoản bị chiếm; ứng dụng cần khả năng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa cookie trên thiết bị hiện tại và chờ các thiết bị khác tự timeout."
+            explanation: "Sai: Chỉ xóa cookie trên thiết bị hiện tại để mặc các phiên bị chiếm trên thiết bị khác tiếp tục hoạt động cho tới khi hết timeout."
+          - id: B
+            answer: "Đổi User-Agent của tài khoản để các thiết bị khác mất phiên."
+            explanation: "Sai: Thay đổi User-Agent không thể thu hồi session trên các thiết bị khác vì session record vẫn còn hiệu lực trên server."
+          - id: C
+            answer: "Xóa cache trình duyệt trên server để vô hiệu hóa cookie ở mọi nơi."
+            explanation: "Sai: Server không thể xóa trực tiếp bộ nhớ cache hay cookie lưu trên các trình duyệt của thiết bị khác; việc thu hồi phải thực hiện trên session store phía server."
+          - id: D
+            answer: "Liệt kê và thu hồi các session đang hoạt động theo tài khoản."
+            explanation: "Đúng: Hệ thống cần lập chỉ mục các session theo user ID (danh sách phiên đang hoạt động) để người dùng hoặc quản trị viên có thể thu hồi toàn bộ phiên của tài khoản tức thì."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Chống CSRF, XSS, Phạm vi Domain và Ràng buộc Ngữ cảnh"
+    questions:
+      - index: 0
+        question: "Vì sao cookie session làm ứng dụng web cần kiểm soát CSRF cho thao tác thay đổi trạng thái?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cookie session chỉ được gửi khi JavaScript của website đích ký request."
+            explanation: "Sai: Cookie được trình duyệt quản lý và đính kèm tự động theo domain/path và SameSite policy, không cần JavaScript ký request."
+          - id: B
+            answer: "Browser tự động đính kèm cookie phù hợp vào request cross-site."
+            explanation: "Đúng: Khi một trang web độc hại kích hoạt form submit hoặc request tới website đích, trình duyệt tự động gửi kèm cookie phiên hợp lệ nên server khó phân biệt request thật hay giả nếu thiếu kiểm soát CSRF."
+          - id: C
+            answer: "CSRF chỉ xảy ra khi session ID được lưu trong local storage."
+            explanation: "Sai: Giá trị lưu trong local storage không tự động gửi kèm request bởi trình duyệt, nên bài toán CSRF đặc trưng gắn với cơ chế tự động gửi cookie hoặc HTTP auth."
+          - id: D
+            answer: "TLS bảo vệ cookie nên attacker không thể khiến browser gửi request."
+            explanation: "Sai: TLS chỉ mã hóa đường truyền giữa trình duyệt và server; nó không ngăn một trang web thứ ba khiến chính trình duyệt của nạn nhân gửi request hợp lệ qua kênh TLS đó."
+        correctAnswerId: B
+      - index: 1
+        question: "Synchronizer token pattern bảo vệ request thay đổi trạng thái bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Server kiểm tra token gắn với phiên và được gửi cùng request hợp lệ."
+            explanation: "Đúng: Server sinh CSRF token ngẫu nhiên gắn với phiên hiện tại và yêu cầu client gửi kèm token đó (trong form field hoặc custom header); trang thứ ba không thể đọc được token nên không giả mạo được request."
+          - id: B
+            answer: "Browser mã hóa session cookie bằng khóa công khai của server rồi gửi kèm token."
+            explanation: "Sai: Trình duyệt không tự mã hóa session cookie bằng khóa công khai của server để tạo CSRF token."
+          - id: C
+            answer: "Server chấp nhận mọi request có Origin header bất kỳ từ HTTPS."
+            explanation: "Sai: Chấp nhận bất kỳ Origin nào miễn là dùng HTTPS không chứng minh được request xuất phát từ chính trang hợp lệ của ứng dụng."
+          - id: D
+            answer: "Client gửi session ID thêm trong query string để chứng minh nguồn."
+            explanation: "Sai: Gửi session ID trong query string không chống được CSRF mà còn gây lộ session ID qua lịch sử, log và Referer."
+        correctAnswerId: A
+      - index: 2
+        question: "Một hệ thống dùng double-submit cookie để chống CSRF; cách tăng khả năng chống cookie injection là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt CSRF cookie ở Domain parent để mọi subdomain có thể ghi."
+            explanation: "Sai: Mở rộng Domain sang parent domain càng tạo điều kiện cho một subdomain bị chiếm ghi đè cookie CSRF của ứng dụng chính."
+          - id: B
+            answer: "Dùng cùng giá trị cho session ID và CSRF token để dễ đối chiếu."
+            explanation: "Sai: Dùng chung giá trị session ID làm CSRF token khiến lỗ hổng rò rỉ CSRF token (ví dụ trong form HTML/JS) làm lộ luôn session ID."
+          - id: C
+            answer: "Ký token và ràng buộc nó với session hoặc secret phía server."
+            explanation: "Đúng: Dùng HMAC ký giá trị CSRF token cùng session ID (hoặc bí mật phía server) giúp phát hiện token giả do subdomain hay attacker tự tiêm vào cookie."
+          - id: D
+            answer: "Chỉ kiểm tra token có tồn tại mà không so sánh với request."
+            explanation: "Sai: Chỉ kiểm tra sự tồn tại của token mà không đối chiếu với giá trị gắn với phiên hoặc phần gửi trong body/header sẽ vô hiệu hóa lớp kiểm tra."
+        correctAnswerId: C
+      - index: 3
+        question: "SameSite=Lax hỗ trợ giảm CSRF nhưng vẫn có thể gửi cookie trong tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cross-site POST, iframe và fetch vẫn luôn mang cookie theo mặc định của trình duyệt."
+            explanation: "Sai: SameSite=Lax chặn gửi cookie trong các request cross-site dạng subresource như iframe, fetch hay form POST thông thường."
+          - id: B
+            answer: "Một số top-level cross-site navigation dùng phương thức an toàn như GET."
+            explanation: "Đúng: SameSite=Lax vẫn cho phép gửi cookie khi người dùng thực hiện điều hướng cấp cao nhất (top-level navigation) bằng các HTTP method an toàn như GET (ví dụ bấm liên kết từ trang ngoài)."
+          - id: C
+            answer: "Chỉ request XMLHttpRequest cùng origin mới được gửi cookie."
+            explanation: "Sai: Request cùng origin là same-site/same-origin chứ không phải tình huống ngoại lệ cross-site của SameSite=Lax."
+          - id: D
+            answer: "Cookie chỉ được gửi khi request có custom header do JavaScript đặt."
+            explanation: "Sai: Custom header do JavaScript gửi trong ngữ cảnh cross-site chịu kiểm soát bởi CORS preflight và cũng không phải cơ chế mở khóa SameSite=Lax."
+        correctAnswerId: B
+      - index: 4
+        question: "Vì sao CORS không thay thế cơ chế chống CSRF cho ứng dụng dùng cookie phiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "CORS buộc browser xóa cookie trước khi gửi request khác origin."
+            explanation: "Sai: CORS không buộc trình duyệt xóa cookie; với simple request (như form POST), trình duyệt vẫn gửi cookie tới server trước khi kiểm tra phản hồi."
+          - id: B
+            answer: "CORS xác minh người dùng đã đăng nhập trước khi server xử lý request."
+            explanation: "Sai: CORS là cơ chế chia sẻ tài nguyên phía trình duyệt, không thực hiện xác thực người dùng thay cho server."
+          - id: C
+            answer: "CORS chủ yếu kiểm soát việc script đọc phản hồi, không ngăn mọi request cross-site."
+            explanation: "Đúng: CORS chủ yếu ngăn JavaScript khác origin đọc response, nhưng nhiều request thay đổi trạng thái (như HTML form POST simple request) vẫn gửi đi kèm cookie và được server thực thi nếu thiếu CSRF protection."
+          - id: D
+            answer: "CORS mã hóa request body và bảo đảm không thể bị giả mạo."
+            explanation: "Sai: CORS không mã hóa request body và không ngăn được việc gửi các simple cross-site request."
+        correctAnswerId: C
+      - index: 5
+        question: "Endpoint dùng GET để xóa tài khoản vì muốn đơn giản hóa liên kết; rủi ro nào phát sinh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "GET có thể bị kích hoạt ngoài ý muốn qua link, prefetch hoặc crawler."
+            explanation: "Đúng: Theo chuẩn HTTP, GET phải an toàn (không đổi trạng thái); dùng GET cho hành động phá hủy khiến nó dễ bị kích hoạt qua thẻ <img>, liên kết giả, trình prefetch của browser hoặc khi SameSite=Lax cho phép top-level GET."
+          - id: B
+            answer: "GET không gửi cookie nên không thể thay đổi trạng thái phiên."
+            explanation: "Sai: Request GET vẫn được trình duyệt tự động gửi kèm session cookie bình thường nếu khớp scope cookie."
+          - id: C
+            answer: "GET luôn yêu cầu CORS preflight trước khi server xử lý."
+            explanation: "Sai: Request GET thông thường là simple request nên trình duyệt gửi thẳng tới server mà không cần CORS preflight."
+          - id: D
+            answer: "GET chỉ an toàn khi session cookie đặt SameSite=None."
+            explanation: "Sai: SameSite=None thậm chí còn cho phép gửi cookie trên nhiều ngữ cảnh cross-site hơn cả Lax/Strict, hoàn toàn không làm GET xóa tài khoản trở nên an toàn."
+        correctAnswerId: A
+      - index: 6
+        question: "Một trang có XSS dù session cookie được đặt HttpOnly; attacker vẫn có thể làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thực hiện request dưới quyền phiên vì browser vẫn tự gửi cookie."
+            explanation: "Đúng: Mã JavaScript độc hại chạy ngay trong cùng origin có thể gọi API thực hiện thao tác thay đổi dữ liệu, đọc CSRF token từ DOM và lợi dụng trình duyệt tự đính kèm HttpOnly cookie."
+          - id: B
+            answer: "Đọc trực tiếp giá trị HttpOnly cookie qua document.cookie."
+            explanation: "Sai: Thuộc tính HttpOnly chặn hoàn toàn việc JavaScript truy cập giá trị cookie thông qua document.cookie."
+          - id: C
+            answer: "Tạo cookie Secure mới trên mọi domain mà không cần quyền."
+            explanation: "Sai: JavaScript trên một trang không có quyền đặt cookie Secure cho các domain khác ngoài phạm vi hợp lệ của chính trang đó."
+          - id: D
+            answer: "Giải mã session store phía server chỉ bằng JavaScript trên trang."
+            explanation: "Sai: Mã JavaScript chạy ở trình duyệt không thể truy cập hay giải mã trực tiếp dữ liệu trên session store nằm ở phía server."
+        correctAnswerId: A
+      - index: 7
+        question: "Biện pháp nào giảm nguy cơ XSS dẫn tới hành động trái phép dưới phiên người dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ bật HttpOnly vì thuộc tính này ngăn script độc hại chạy."
+            explanation: "Sai: HttpOnly chỉ bảo vệ cookie khỏi bị đọc qua JavaScript chứ không ngăn được script độc hại thực thi trên trang để gọi API dưới quyền phiên."
+          - id: B
+            answer: "Output encoding theo ngữ cảnh, sanitization và CSP phù hợp."
+            explanation: "Đúng: Ngăn chặn triệt để XSS từ gốc bằng output encoding đúng ngữ cảnh, HTML sanitization cho dữ liệu giàu định dạng và tăng cường Content Security Policy (CSP) nhằm hạn chế thực thi script trái phép."
+          - id: C
+            answer: "Chuyển session ID sang URL để script không truy cập cookie."
+            explanation: "Sai: Đưa session ID lên URL làm lộ phiên ra log, lịch sử và Referer, đồng thời JavaScript trên trang vẫn đọc được URL qua location.href."
+          - id: D
+            answer: "Tắt CSRF token vì XSS đã có thể gửi request cùng cookie."
+            explanation: "Sai: Tắt CSRF token làm ứng dụng mất luôn lớp phòng thủ chống tấn công giả mạo request từ các website bên ngoài."
+        correctAnswerId: B
+      - index: 8
+        question: "Ứng dụng đặt cookie Domain=.example.com để dùng chung session cho mọi subdomain; rủi ro chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cookie sẽ chỉ được gửi tới host chính, không thể được subdomain nào khác nhận hoặc ghi."
+            explanation: "Sai: Khi đặt Domain=.example.com, trình duyệt gửi cookie tới tất cả các subdomain của example.com chứ không chỉ host chính."
+          - id: B
+            answer: "Subdomain yếu hoặc bị chiếm có thể nhận hoặc ghi cookie trong phạm vi parent."
+            explanation: "Đúng: Bất kỳ subdomain nào kém bảo mật, bị XSS hoặc bị subdomain takeover đều có thể nhận được session cookie dùng chung hoặc thực hiện cookie tossing ghi đè cookie lên domain cha."
+          - id: C
+            answer: "Browser tự cô lập cookie theo từng port nên không có chia sẻ."
+            explanation: "Sai: Cookie trình duyệt không cô lập theo port; cùng host khác port vẫn chia sẻ cookie với nhau."
+          - id: D
+            answer: "Domain attribute buộc cookie chỉ dùng với request same-site an toàn."
+            explanation: "Sai: Thuộc tính Domain mở rộng phạm vi host nhận cookie chứ không áp đặt chính sách SameSite."
+        correctAnswerId: B
+      - index: 9
+        question: "Vì sao ràng buộc session cứng vào IP address có thể gây khóa nhầm người dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "IP luôn được browser giữ ổn định trong toàn bộ phiên đăng nhập."
+            explanation: "Sai: Địa chỉ IP công cộng của người dùng thường xuyên thay đổi trong suốt phiên làm việc thực tế."
+          - id: B
+            answer: "IP được mã hóa trong cookie nên không thể thay đổi giữa request."
+            explanation: "Sai: Địa chỉ IP thuộc tầng mạng ở mỗi kết nối TCP mới từ client tới server, không phải giá trị cố định được bảo toàn qua cookie."
+          - id: C
+            answer: "IP chỉ thay đổi khi session ID đã bị đánh cắp."
+            explanation: "Sai: Nhiều tình huống bình thường và hợp lệ làm thay đổi IP client mà không hề có dấu hiệu bị đánh cắp phiên."
+          - id: D
+            answer: "IP có thể đổi do mạng di động, NAT, VPN hoặc proxy."
+            explanation: "Đúng: Người dùng hợp pháp thường đổi IP do chuyển vùng mạng di động (4G/5G sang Wi-Fi), đi qua NAT của nhà mạng, bật/tắt VPN hoặc qua proxy cân bằng tải."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Phiên Phân tán, Failover, Rotation đồng thời và WebSocket"
+    questions:
+      - index: 0
+        question: "Một ứng dụng có nhiều node và muốn chia sẻ trạng thái phiên; lựa chọn nào hỗ trợ failover tốt hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ lưu session trong RAM từng node và dựa vào load balancer ngẫu nhiên."
+            explanation: "Sai: Lưu session trong RAM cục bộ của từng node khiến người dùng bị mất phiên ngay khi node đó gặp sự cố hoặc load balancer định tuyến sang node khác."
+          - id: B
+            answer: "Tạo session ID khác nhau ở mỗi node để tránh đồng bộ trạng thái."
+            explanation: "Sai: Tạo session ID khác nhau trên mỗi node làm trạng thái phiên bị phân mảnh, người dùng phải đăng nhập lại liên tục khi chuyển node."
+          - id: C
+            answer: "Dùng session store dùng chung hoặc replication có kiểm soát."
+            explanation: "Đúng: Dùng session store tập trung dùng chung (hoặc cụm sao chép trạng thái có kiểm soát) giúp mọi node truy xuất cùng một trạng thái phiên và xử lý failover mượt mà."
+          - id: D
+            answer: "Lưu toàn bộ session trong cookie và tin mọi giá trị client gửi lại."
+            explanation: "Sai: Tin tưởng toàn bộ dữ liệu phiên client gửi lên mà không xác thực toàn vẹn/thu hồi tại server cho phép attacker tự sửa quyền hoặc dùng lại phiên đã đăng xuất."
+        correctAnswerId: C
+      - index: 1
+        question: "Session store phân tán tạm thời không truy cập được; cách xử lý nào an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chấp nhận session dựa trên cookie chưa hết hạn để duy trì availability."
+            explanation: "Sai: Chấp nhận phiên chỉ dựa vào cookie khi không kiểm tra được store là cơ chế fail-open, có nguy cơ cho phép các phiên đã bị thu hồi hoặc hết hạn tiếp tục truy cập."
+          - id: B
+            answer: "Tạo session mới với cùng quyền mà không xác minh người dùng."
+            explanation: "Sai: Cấp phiên mới với quyền cũ mà không xác thực lại mở ra lỗ hổng bypass xác thực khi store gặp sự cố."
+          - id: C
+            answer: "Từ chối xác thực phiên không thể kiểm tra và phục hồi theo chính sách."
+            explanation: "Đúng: Áp dụng nguyên tắc fail-closed: từ chối các phiên không thể xác minh trạng thái trên store và xử lý phục hồi/cảnh báo theo chính sách vận hành an toàn."
+          - id: D
+            answer: "Bỏ qua kiểm tra session store cho request chỉ đọc dữ liệu."
+            explanation: "Sai: Request chỉ đọc dữ liệu vẫn có thể truy cập thông tin nhạy cảm hoặc riêng tư của tài khoản đã bị thu hồi phiên, nên không thể bỏ qua kiểm tra session store."
+        correctAnswerId: C
+      - index: 2
+        question: "Logout đã xóa session ở node chính nhưng node khác vẫn chấp nhận bản cache cũ; vấn đề cốt lõi là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Độ trễ lan truyền trạng thái thu hồi giữa các node."
+            explanation: "Đúng: Sự thiếu đồng bộ tức thời (replication/invalidation lag) khiến trạng thái thu hồi chưa lan truyền tới cache cục bộ của các node khác, tạo cửa sổ thời gian phiên đã logout vẫn dùng được."
+          - id: B
+            answer: "Cookie Secure không được đồng bộ giữa các node ứng dụng."
+            explanation: "Sai: Cờ Secure là thuộc tính cookie phía trình duyệt chứ không phải dữ liệu trạng thái phiên cần đồng bộ giữa các node."
+          - id: C
+            answer: "Browser chưa nhận được SameSite attribute mới từ load balancer."
+            explanation: "Sai: SameSite là thuộc tính kiểm soát gửi cookie trên trình duyệt, không liên quan đến việc node backend vẫn chấp nhận session record trong cache."
+          - id: D
+            answer: "Session ID có entropy thấp nên cache không thể tìm được record."
+            explanation: "Sai: Việc cache giữ bản ghi cũ là do cơ chế đồng bộ/xóa cache, không phải do entropy của session ID."
+        correctAnswerId: A
+      - index: 3
+        question: "Hai request đồng thời rotate cùng một session trên hai node; kiểm soát nào giúp tránh hai phiên kế thừa hợp lệ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép cả hai node tạo ID mới và giữ cả hai ID cũ trong alias."
+            explanation: "Sai: Cho phép cả hai nhánh cùng tạo ID mới và giữ alias cũ sẽ làm nhân bản phiên hợp lệ và mở rộng bề mặt bị lạm dụng hoặc fixation."
+          - id: B
+            answer: "Dùng thao tác cập nhật nguyên tử hoặc version check cho rotation."
+            explanation: "Đúng: Sử dụng cập nhật nguyên tử (atomic compare-and-set / transaction theo version) kết hợp cửa sổ chuyển tiếp ngắn có kiểm soát nếu cần, đảm bảo chỉ một luồng thắng khi rotate và tránh rẽ nhánh hai phiên."
+          - id: C
+            answer: "Chỉ khóa cookie ở browser vì hai request không thể chạy song song."
+            explanation: "Sai: Trình duyệt thường xuyên gửi nhiều request bất đồng bộ song song trên cùng trang, không thể giả định chỉ có một request chạy tại một thời điểm."
+          - id: D
+            answer: "Đặt idle timeout ngắn để một trong hai request tự hết hạn."
+            explanation: "Sai: Giảm idle timeout không giải quyết được xung đột ghi (race condition) xảy ra trong vài mili-giây khi hai request đồng thời thực hiện rotate."
+        correctAnswerId: B
+      - index: 4
+        question: "Một WebSocket đã xác thực bằng session cookie nhưng kết nối tồn tại nhiều giờ; khi session bị thu hồi cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra trạng thái phiên định kỳ hoặc đóng kết nối theo sự kiện revoke."
+            explanation: "Đúng: Vì cookie chỉ được kiểm tra tại thời điểm HTTP handshake ban đầu, server cần kiểm tra lại trạng thái phiên định kỳ hoặc lắng nghe sự kiện thu hồi để ngắt ngay kết nối WebSocket liên quan."
+          - id: B
+            answer: "Giữ kết nối tới khi browser đóng vì trạng thái xác thực ở handshake không thay đổi suốt kết nối."
+            explanation: "Sai: Nếu giữ kết nối mở tới khi đóng browser, kẻ chiếm phiên hoặc người dùng đã bị khóa tài khoản vẫn tiếp tục gửi/nhận dữ liệu qua WebSocket nhiều giờ sau khi thu hồi."
+          - id: C
+            answer: "Chỉ xóa cookie ở browser vì WebSocket sẽ gửi cookie lại cùng mỗi message sau handshake."
+            explanation: "Sai: Sau khi nâng cấp lên giao thức WebSocket, các frame dữ liệu không gửi kèm HTTP cookie nữa; việc xóa cookie ở browser không ảnh hưởng kết nối đang mở."
+          - id: D
+            answer: "Tạo session mới cho WebSocket mà không kiểm tra danh tính hoặc quyền của kết nối đã mở."
+            explanation: "Sai: Cấp session mới mà không xác thực lại sẽ kéo dài trái phép quyền truy cập cho một phiên đã bị thu hồi."
+        correctAnswerId: A
+  - groupID: 5
+    groupName: "Giám sát, Bảo vệ Lưu trữ/Cache và Kiểm thử Phiên"
+    questions:
+      - index: 0
+        question: "Đội vận hành cần điều tra session hijacking; dữ liệu log nào nên tránh ghi trực tiếp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thời điểm tạo phiên và mã sự kiện đã được che định danh, không chứa credential."
+            explanation: "Sai: Thời điểm tạo phiên và mã sự kiện đã che định danh là thông tin cần thiết và an toàn để đối chiếu dòng thời gian sự cố."
+          - id: B
+            answer: "Raw session ID hoặc cookie xác thực có thể dùng lại để chiếm phiên."
+            explanation: "Đúng: Không bao giờ ghi raw session ID hoặc giá trị cookie xác thực vào log vì bất kỳ ai có quyền đọc hệ thống log đều có thể dùng trực tiếp giá trị đó để chiếm quyền phiên đang hoạt động."
+          - id: C
+            answer: "Kết quả revoke cùng correlation ID không chứa credential."
+            explanation: "Sai: Kết quả thu hồi phiên kèm correlation ID không chứa bí mật xác thực nên rất hữu ích và an toàn cho việc truy vết audit."
+          - id: D
+            answer: "Số lượng phiên theo tenant và trạng thái timeout tổng hợp."
+            explanation: "Sai: Số liệu tổng hợp theo tenant và trạng thái timeout không chứa credential của người dùng cụ thể."
+        correctAnswerId: B
+      - index: 1
+        question: "Một tài khoản có session đồng thời từ thiết bị và vị trí khác thường; cách phản ứng nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khóa vĩnh viễn tài khoản khi chỉ có một tín hiệu địa lý khác biệt, kể cả VPN."
+            explanation: "Sai: Khóa vĩnh viễn ngay khi thấy khác biệt vị trí đơn lẻ dễ gây khóa nhầm người dùng hợp pháp sử dụng VPN, proxy doanh nghiệp hoặc chuyển mạng di động."
+          - id: B
+            answer: "Bỏ qua vì nhiều session luôn là hành vi bình thường của mọi người."
+            explanation: "Sai: Bỏ qua hoàn toàn các tín hiệu bất thường khiến hệ thống không phát hiện kịp thời hành vi chiếm đoạt tài khoản hoặc lạm dụng cookie."
+          - id: C
+            answer: "Ràng buộc mọi session vào cùng User-Agent để loại bỏ khác biệt."
+            explanation: "Sai: User-Agent rất dễ bị giả mạo và người dùng hợp pháp hoàn toàn có thể đăng nhập hợp lệ từ cả điện thoại lẫn máy tính với User-Agent khác nhau."
+          - id: D
+            answer: "Kết hợp tín hiệu rủi ro, step-up authentication và revoke khi cần."
+            explanation: "Đúng: Đánh giá rủi ro đa tín hiệu (thiết bị, vị trí, hành vi), kích hoạt xác thực bổ sung (step-up authentication) cho thao tác nhạy cảm và cảnh báo/thu hồi phiên khi xác nhận bất thường."
+        correctAnswerId: D
+      - index: 2
+        question: "Response chứa dữ liệu riêng tư được cache ở CDN dùng chung; kiểm soát nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt cookie session thời hạn dài để CDN phân biệt người dùng."
+            explanation: "Sai: Thời hạn cookie dài không ngăn CDN lưu nhầm response chứa dữ liệu riêng tư nếu cache header chưa cấu hình đúng."
+          - id: B
+            answer: "Bật CORS wildcard để CDN không dùng cache key theo cookie."
+            explanation: "Sai: CORS wildcard chỉ cho phép mọi origin đọc phản hồi qua script (càng tăng rủi ro lộ dữ liệu) chứ không bảo vệ cache CDN."
+          - id: C
+            answer: "Dùng Cache-Control phù hợp như private hoặc no-store cho nội dung nhạy cảm."
+            explanation: "Đúng: Thiết lập rõ header Cache-Control: private hoặc no-store (cùng Pragma/Vary phù hợp khi cần) cho mọi phản hồi cá nhân hóa hoặc nhạy cảm để ngăn proxy/CDN dùng chung lưu và phát lại cho người khác."
+          - id: D
+            answer: "Chỉ đổi session ID mỗi request để nội dung cache tự mất hiệu lực."
+            explanation: "Sai: Đổi session ID mỗi request gây quá tải trạng thái và không giải quyết được vấn đề CDN cache response dựa trên URL."
+        correctAnswerId: C
+      - index: 3
+        question: "Session store chứa dữ liệu phiên nhạy cảm; nhóm vận hành cần bảo vệ cả đường truyền và quyền truy cập; lựa chọn nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bật TLS, xác thực, ACL tối thiểu và cô lập mạng cho session store."
+            explanation: "Đúng: Mã hóa đường truyền tới store bằng TLS, bật xác thực mạnh, áp dụng phân quyền/ACL tối thiểu và cô lập store trong phân vùng mạng riêng (network segmentation)."
+          - id: B
+            answer: "Chỉ mã hóa cookie ở browser và mở session store trong mạng nội bộ."
+            explanation: "Sai: Chỉ bảo vệ cookie ở trình duyệt mà mở session store không xác thực trong mạng nội bộ khiến kẻ tấn công có mặt trong mạng nội bộ đọc hoặc sửa toàn bộ phiên của mọi người dùng."
+          - id: C
+            answer: "Cho phép mọi node cùng subnet đọc toàn bộ key để tránh lỗi quyền."
+            explanation: "Sai: Cho phép mọi dịch vụ cùng subnet đọc toàn bộ key phá vỡ nguyên tắc đặc quyền tối thiểu và mở rộng phạm vi rủi ro khi một node bị xâm nhập."
+          - id: D
+            answer: "Tắt xác thực session store nếu database đã bật mã hóa ổ đĩa."
+            explanation: "Sai: Mã hóa ổ đĩa (encryption at rest) chỉ bảo vệ khi đánh cắp đĩa vật lý; nó không kiểm soát ai được phép kết nối qua mạng để đọc/ghi session store đang chạy."
+        correctAnswerId: A
+      - index: 4
+        question: "Một ứng dụng đa vùng địa lý cần thu hồi phiên trong vài giây; tiêu chí nào cần đánh giá khi chọn session store?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dung lượng cookie tối đa và số lượng tab browser đang mở."
+            explanation: "Sai: Dung lượng cookie tối đa hay số tab browser đang mở là giới hạn phía trình duyệt, không quyết định tốc độ thu hồi phiên giữa các vùng máy chủ."
+          - id: B
+            answer: "Thứ tự tải CSS, JavaScript và ảnh tĩnh trên trang đăng nhập."
+            explanation: "Sai: Thứ tự tải tài nguyên tĩnh trên giao diện đăng nhập không liên quan tới kiến trúc đồng bộ và thu hồi dữ liệu phiên giữa các region."
+          - id: C
+            answer: "Khả năng giữ IP người dùng cố định khi chuyển giữa các vùng."
+            explanation: "Sai: Địa chỉ IP người dùng có thể thay đổi độc lập và không phải tiêu chí đánh giá hiệu năng hay độ nhất quán của session store đa vùng."
+          - id: D
+            answer: "Độ nhất quán, độ trễ replication và thời gian lan truyền revoke."
+            explanation: "Đúng: Cần đánh giá mô hình nhất quán (consistency), độ trễ sao chép đa vùng (replication lag) và cơ chế đẩy/vô hiệu hóa cache để đảm bảo thời gian lan truyền lệnh revoke đạt SLA vài giây."
+        correctAnswerId: D
+      - index: 5
+        question: "Nhóm kiểm thử muốn xác minh session security toàn diện; ma trận nào có giá trị nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác minh login/logout trên một browser và một node đang khỏe, không cần thêm ca khác."
+            explanation: "Sai: Chỉ kiểm tra luồng đăng nhập/đăng xuất cơ bản trên một node khỏe mạnh sẽ bỏ sót toàn bộ các kịch bản tấn công và lỗi đồng bộ đa node."
+          - id: B
+            answer: "Thử fixation, cookie flags, timeout, CSRF/XSS, revoke và failover đa node."
+            explanation: "Đúng: Xây dựng ma trận kiểm thử bao phủ đầy đủ vòng đời và tấn công phổ biến: session fixation, cookie flags, idle/absolute timeout, CSRF/XSS, thu hồi phiên, race condition khi rotate và failover đa node."
+          - id: C
+            answer: "Đo thời gian tạo session khi không có request đồng thời hoặc tải nền."
+            explanation: "Sai: Đo thời gian tạo session ở trạng thái rảnh chỉ kiểm tra hiệu năng cơ bản chứ không chứng minh được tính an toàn của cơ chế quản lý phiên."
+          - id: D
+            answer: "Kiểm tra HTTPS và chứng thư còn hạn mà không thử timeout hay thu hồi."
+            explanation: "Sai: Kiểm tra chứng thư HTTPS chỉ xác nhận lớp truyền tải, không xác minh được logic hết hạn, thu hồi phiên hay phòng chống fixation/CSRF."
+        correctAnswerId: B

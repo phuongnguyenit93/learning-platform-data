@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Document, Mapping và Analyzer"
+    questions:
+      - index: 0
+        question: "Trong Elasticsearch, bản ghi JSON được lập chỉ mục được gọi là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một row nằm trong một SQL table"
+            explanation: "Sai. Row và table là khái niệm của cơ sở dữ liệu quan hệ (SQL), không phải đơn vị dữ liệu JSON trong Elasticsearch."
+          - id: B
+            answer: "Một segment nằm trong một shard"
+            explanation: "Sai. Shard là đơn vị phân mảnh vật lý (chứa một Lucene index) gồm các tệp segment bất biến trên đĩa, không phải tên gọi bản ghi JSON."
+          - id: C
+            answer: "Một mapping được lưu trong một index"
+            explanation: "Sai. Mapping là định nghĩa lược đồ (kiểu dữ liệu và cách phân tích trường) của một index, không phải bản thân bản ghi dữ liệu."
+          - id: D
+            answer: "Một document nằm trong một index"
+            explanation: "Đúng. Trong Elasticsearch, mỗi bản ghi JSON được lưu trữ và lập chỉ mục bên trong một index được gọi là một document (có định danh _id)."
+        correctAnswerId: D
+      - index: 1
+        question: "Mapping kiểu `text` phù hợp nhất với cách sử dụng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tối ưu gom nhóm trên chuỗi chưa phân tích"
+            explanation: "Sai. Kiểu text mặc định không bật doc_values nên không tối ưu cho gom nhóm (aggregation) hay sắp xếp trên chuỗi nguyên bản; việc đó thuộc về keyword."
+          - id: B
+            answer: "Áp ràng buộc duy nhất cho giá trị chuỗi"
+            explanation: "Sai. Kiểu text không áp đặt ràng buộc duy nhất (unique constraint) cho giá trị trường."
+          - id: C
+            answer: "Phân tích token để tìm kiếm toàn văn"
+            explanation: "Đúng. Kiểu text đi qua analyzer để tách văn bản thành các token (từ khóa) và lập chỉ mục đảo (inverted index), phục vụ tìm kiếm toàn văn (full-text search)."
+          - id: D
+            answer: "Lưu nguyên chuỗi để lọc giá trị chính xác"
+            explanation: "Sai. Lưu nguyên chuỗi không qua phân tích để lọc khớp chính xác (exact match) là mục đích của kiểu keyword, không phải text."
+        correctAnswerId: C
+      - index: 2
+        question: "Đối với trường `status` cần lọc và tổng hợp theo giá trị chính xác, kiểu nào thường hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`nested` để lọc và aggregation theo giá trị"
+            explanation: "Sai. Kiểu nested dùng cho mảng các object cần giữ mối quan hệ giữa các trường bên trong từng phần tử, không dùng cho trường chuỗi đơn như status."
+          - id: B
+            answer: "`text` để lọc và aggregation theo giá trị"
+            explanation: "Sai. Kiểu text bị tách token và mặc định tắt fielddata, nên không phù hợp để lọc nguyên chuỗi chính xác hoặc chạy terms aggregation."
+          - id: C
+            answer: "`keyword` để lọc và aggregation theo giá trị"
+            explanation: "Đúng. Kiểu keyword không qua tách từ (hoặc chỉ dùng normalizer) và lưu sẵn trong doc_values, tối ưu cho lọc giá trị chính xác (term), sắp xếp và aggregation."
+          - id: D
+            answer: "`object` để lọc và aggregation theo từng giá trị"
+            explanation: "Sai. Kiểu object dùng cho cấu trúc JSON lồng nhau chứa các trường con chứ không phải giá trị trạng thái dạng chuỗi."
+        correctAnswerId: C
+      - index: 3
+        question: "Trong custom analyzer, tokenizer có trách nhiệm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Biến trường chuỗi thành số nguyên"
+            explanation: "Sai. Tokenizer xử lý chuỗi ký tự để sinh token văn bản, không chuyển đổi kiểu dữ liệu sang số nguyên."
+          - id: B
+            answer: "Chia document thành nhiều shard"
+            explanation: "Sai. Việc phân chia document vào các shard do cơ chế routing/hash _id của cluster đảm nhận, không thuộc về analyzer."
+          - id: C
+            answer: "Ghi token thành các segment riêng"
+            explanation: "Sai. Ghi token thành các segment trên đĩa là việc của tầng lưu trữ Apache Lucene khi index/refresh, không phải nhiệm vụ của tokenizer."
+          - id: D
+            answer: "Chia văn bản đầu vào thành các token"
+            explanation: "Đúng. Trong chuỗi phân tích (character filter -> tokenizer -> token filter), tokenizer nhận luồng ký tự từ character filter và cắt thành các token riêng lẻ (ví dụ tách theo khoảng trắng hoặc dấu câu)."
+        correctAnswerId: D
+      - index: 4
+        question: "Token filter `lowercase` thường tác động ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ dấu tiếng Việt nhưng giữ chữ hoa"
+            explanation: "Sai. Bộ lọc lowercase chuyển chữ hoa thành chữ thường; việc bỏ dấu phụ/dấu tiếng Việt là nhiệm vụ của bộ lọc như asciifolding hoặc icu_folding."
+          - id: B
+            answer: "Chuyển ký tự trong token thành chữ thường"
+            explanation: "Đúng. Token filter lowercase chuẩn hóa từng token bằng cách chuyển toàn bộ ký tự chữ cái viết hoa thành chữ thường, giúp tìm kiếm không phân biệt hoa thường."
+          - id: C
+            answer: "Tách token theo khoảng trắng trong trường"
+            explanation: "Sai. Tách chuỗi thành token theo khoảng trắng là công việc của tokenizer (như whitespace tokenizer), không phải token filter."
+          - id: D
+            answer: "Loại bỏ mọi ký tự đặc biệt khỏi nguồn JSON"
+            explanation: "Sai. Loại bỏ ký tự đặc biệt trước khi tách token thuộc về character filter hoặc tokenizer, không phải lowercase token filter."
+        correctAnswerId: B
+      - index: 5
+        question: "Khi khai báo `search_analyzer`, nó được sử dụng vào thời điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phân tích shard lúc replica được cấp phát"
+            explanation: "Sai. Cấp phát shard replica là tác vụ quản trị phân bổ của cluster và không chạy analyzer."
+          - id: B
+            answer: "Phân tích chuỗi nhập khi chạy truy vấn tìm kiếm"
+            explanation: "Đúng. search_analyzer được dùng tại thời điểm truy vấn (query time) để phân tích chuỗi tìm kiếm của người dùng (ví dụ trong match query) sao cho khớp với token đã lưu trong inverted index."
+          - id: C
+            answer: "Phân tích dữ liệu lúc tạo document mới trong index"
+            explanation: "Sai. Phân tích dữ liệu lúc lập chỉ mục document mới sử dụng analyzer (index-time analyzer), không dùng search_analyzer."
+          - id: D
+            answer: "Phân tích segment lúc snapshot được tạo"
+            explanation: "Sai. Tạo snapshot chỉ sao lưu các tệp segment hiện có vào repository, không chạy phân tích văn bản."
+        correctAnswerId: B
+      - index: 6
+        question: "Multi-field `name` kết hợp `name.keyword` hỗ trợ tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vừa tăng replica vừa giảm primary shard"
+            explanation: "Sai. Multi-field cấu hình cách lập chỉ mục nhiều kiểu cho cùng một trường dữ liệu, không liên quan đến số lượng primary hay replica shard."
+          - id: B
+            answer: "Vừa gom index vừa nén văn bản thành số"
+            explanation: "Sai. Multi-field không gộp index hay nén văn bản thành số."
+          - id: C
+            answer: "Vừa chạy script vừa ép sort theo điểm"
+            explanation: "Sai. Multi-field không tự chạy script hay ép sắp xếp theo điểm."
+          - id: D
+            answer: "Vừa tìm toàn văn vừa lọc tên chính xác"
+            explanation: "Đúng. Khai báo trường chính name là text và trường phụ name.keyword là keyword giúp cùng một giá trị vừa tìm được toàn văn (qua name) vừa lọc chính xác, sort hoặc aggregation (qua name.keyword)."
+        correctAnswerId: D
+      - index: 7
+        question: "Mảng object cần giữ quan hệ các field cùng phần tử thì mapping nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểu `keyword` để lưu các phần tử mảng"
+            explanation: "Sai. Kiểu keyword chỉ lưu các chuỗi đơn lẻ, không biểu diễn cấu trúc object nhiều trường."
+          - id: B
+            answer: "Kiểu `flattened` để gộp các phần tử mảng"
+            explanation: "Sai. Kiểu flattened gộp tất cả các khóa con thành một trường duy nhất dạng keyword nên không giữ được ranh giới tương quan giữa các phần tử trong mảng."
+          - id: C
+            answer: "Kiểu `nested` để tách các phần tử mảng"
+            explanation: "Đúng. Kiểu nested lập chỉ mục mỗi object trong mảng như một tài liệu con ẩn riêng biệt, giữ nguyên mối liên kết giữa các field thuộc cùng một phần tử khi truy vấn bằng nested query."
+          - id: D
+            answer: "Kiểu `object` để gộp các phần tử mảng"
+            explanation: "Sai. Kiểu object mặc định làm phẳng mảng object thành các danh sách giá trị song song, dẫn đến hiện tượng khớp chéo sai lệch giữa các phần tử khác nhau."
+        correctAnswerId: C
+      - index: 8
+        question: "Dynamic mapping hoạt động thế nào khi document có field mới?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự xóa field không thuộc mapping ban đầu"
+            explanation: "Sai. Dynamic mapping mặc định không xóa các field mới xuất hiện (trừ khi đặt dynamic: false để bỏ qua không index hoặc strict để báo lỗi)."
+          - id: B
+            answer: "Tự đổi analyzer của mọi field đã có"
+            explanation: "Sai. Dynamic mapping không thay đổi analyzer của các trường đã được định nghĩa trước đó."
+          - id: C
+            answer: "Tự suy luận mapping cho field được phát hiện"
+            explanation: "Đúng. Với thiết lập dynamic: true mặc định, khi gặp field chưa khai báo trong mapping, Elasticsearch tự động suy luận kiểu dữ liệu (như text+keyword, long, date, boolean) và bổ sung vào mapping."
+          - id: D
+            answer: "Tự tạo shard mới cho mỗi field vừa được phát hiện"
+            explanation: "Sai. Thêm field mới chỉ cập nhật metadata mapping của index chứ không tạo thêm shard."
+        correctAnswerId: C
+      - index: 9
+        question: "Muốn đổi mapping của field từ `text` sang `date` khi đã có dữ liệu, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sửa field type trực tiếp trên index đang dùng"
+            explanation: "Sai. Elasticsearch không cho phép đổi kiểu dữ liệu (field type) của một field đã tồn tại trên index vì các segment đã lập chỉ mục không tương thích."
+          - id: B
+            answer: "Tạo index mới và reindex với mapping mới"
+            explanation: "Đúng. Cần tạo một index mới với mapping đúng (date), dùng Reindex API (_reindex) để chuyển dữ liệu sang (và có thể đổi alias trỏ về index mới) nhằm tránh gián đoạn."
+          - id: C
+            answer: "Đóng index để đổi type của field đã có"
+            explanation: "Sai. Ngay cả khi đóng index (_close), Elasticsearch vẫn không cho phép thay đổi field type từ text sang date."
+          - id: D
+            answer: "Gọi refresh để chuyển type của các document"
+            explanation: "Sai. Lệnh _refresh chỉ làm dữ liệu mới ghi hiển thị cho tìm kiếm chứ không chuyển đổi kiểu dữ liệu trong mapping."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Query DSL, BM25 và Tối ưu truy vấn"
+    questions:
+      - index: 0
+        question: "Với field `keyword`, cần lọc chuỗi theo giá trị chính xác, chọn query nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`fuzzy` query khớp theo khoảng cách ký tự"
+            explanation: "Sai. fuzzy query tìm các từ gần giống dựa trên khoảng cách chỉnh sửa (edit distance), không phải lọc chính xác tuyệt đối."
+          - id: B
+            answer: "`match_phrase` query khớp các cụm từ"
+            explanation: "Sai. match_phrase query dùng để khớp cụm từ theo vị trí token trên trường text."
+          - id: C
+            answer: "`match` query khớp các token văn bản"
+            explanation: "Sai. match query đi qua analyzer của trường; dù vẫn chạy được trên keyword, chuẩn nhất cho lọc chính xác không phân tích là dùng term query."
+          - id: D
+            answer: "`term` query khớp đúng giá trị đã index"
+            explanation: "Đúng. term query không phân tích chuỗi đầu vào mà so khớp nguyên văn với giá trị chính xác đã lưu trong inverted index của trường keyword."
+        correctAnswerId: D
+      - index: 1
+        question: "Để tìm token theo đúng thứ tự tạo thành cụm từ, nên dùng query nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`match_phrase` kiểm soát trật tự token"
+            explanation: "Đúng. match_phrase phân tích chuỗi tìm kiếm thành dãy token và kiểm tra chúng phải xuất hiện trong document đúng theo thứ tự vị trí liên tiếp (hoặc trong phạm vi slop cấu hình)."
+          - id: B
+            answer: "`prefix` query kiểm soát trật tự của token"
+            explanation: "Sai. prefix query chỉ khớp các term bắt đầu bằng một tiền tố cụ thể, không kiểm soát thứ tự nhiều token thành cụm từ."
+          - id: C
+            answer: "`match` kiểm soát trật tự token"
+            explanation: "Sai. match query mặc định kiểm tra sự có mặt của các token (theo OR hoặc AND) mà không ràng buộc thứ tự xuất hiện cạnh nhau."
+          - id: D
+            answer: "`term` kiểm soát trật tự token"
+            explanation: "Sai. term query chỉ khớp một giá trị token đơn nguyên bản, không phân tích thành cụm từ có thứ tự."
+        correctAnswerId: A
+      - index: 2
+        question: "Trong `bool` query, mệnh đề `filter` có đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn kết quả và cộng thêm điểm liên quan"
+            explanation: "Sai. Các điều kiện đặt trong filter chạy ở filter context nên không tính hay cộng điểm _score."
+          - id: B
+            answer: "Giới hạn kết quả mà không cộng điểm liên quan"
+            explanation: "Đúng. Mệnh đề filter hoạt động trong filter context: buộc document phải thỏa mãn điều kiện, bỏ qua bước tính điểm liên quan _score (nhanh hơn) và có thể tận dụng query cache của Elasticsearch."
+          - id: C
+            answer: "Ưu tiên kết quả bằng cách thay đổi analyzer"
+            explanation: "Sai. Mệnh đề filter không làm thay đổi analyzer của các trường."
+          - id: D
+            answer: "Ưu tiên kết quả bằng cách bỏ qua mọi cache"
+            explanation: "Sai. Ngược lại, kết quả của mệnh đề filter thường được cache tự động bởi node query cache để tăng tốc truy vấn lặp lại."
+        correctAnswerId: B
+      - index: 3
+        question: "Với `minimum_should_match: 2`, yêu cầu nào được áp dụng cho `should`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ít nhất hai shard phải trả về kết quả"
+            explanation: "Sai. minimum_should_match áp dụng cho số mệnh đề should trên từng document chứ không quy định số shard trả kết quả."
+          - id: B
+            answer: "Ít nhất hai token phải nằm cạnh nhau"
+            explanation: "Sai. Khoảng cách giữa các token cạnh nhau được kiểm soát bởi slop trong match_phrase, không phải minimum_should_match."
+          - id: C
+            answer: "Ít nhất hai điều kiện `must` đều phải khớp"
+            explanation: "Sai. Mọi điều kiện nằm trong mệnh đề must luôn bắt buộc phải khớp 100%, không chịu chi phối của minimum_should_match."
+          - id: D
+            answer: "Ít nhất hai điều kiện `should` phải khớp"
+            explanation: "Đúng. Tham số minimum_should_match: 2 buộc mỗi document khớp phải thỏa mãn ít nhất 2 mệnh đề con bên trong danh sách should của bool query."
+        correctAnswerId: D
+      - index: 4
+        question: "Mệnh đề `must_not` trong `bool` query thường làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay analyzer của field khi document khớp"
+            explanation: "Sai. must_not là điều kiện lọc logic trong truy vấn, không thay đổi analyzer của field."
+          - id: B
+            answer: "Loại document khớp điều kiện được nêu"
+            explanation: "Đúng. must_not chạy trong filter context để loại bỏ mọi document khớp với các điều kiện bên trong nó khỏi tập kết quả, đồng thời không tính điểm _score."
+          - id: C
+            answer: "Cộng điểm cho document khớp điều kiện"
+            explanation: "Sai. Mệnh đề must_not loại trừ document khớp chứ không cộng điểm."
+          - id: D
+            answer: "Chỉ chạy aggregation trên document bị loại"
+            explanation: "Sai. Aggregation chạy trên tập document khớp sau khi đã áp dụng must_not (tức là các document bị loại sẽ không đi vào kết quả tổng hợp chính)."
+        correctAnswerId: B
+      - index: 5
+        question: "Trong range query, kết hợp `gte` và `lt` có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Loại cận dưới và gồm cận trên của khoảng"
+            explanation: "Sai. gte nghĩa là lớn hơn hoặc bằng (gồm cận dưới), còn lt nghĩa là nhỏ hơn hẳn (loại cận trên)."
+          - id: B
+            answer: "Loại cả hai cận dưới và trên của khoảng"
+            explanation: "Sai. Loại cả hai cận là kết hợp giữa gt và lt."
+          - id: C
+            answer: "Gồm cận dưới và loại cận trên của khoảng"
+            explanation: "Đúng. gte (greater than or equal) bao gồm giá trị cận dưới và lt (less than) loại trừ giá trị cận trên, tạo thành nửa khoảng [cận_dưới, cận_trên) rất chuẩn khi lọc theo mốc thời gian."
+          - id: D
+            answer: "Gồm cả hai cận dưới và trên của khoảng"
+            explanation: "Sai. Bao gồm cả hai cận là kết hợp giữa gte và lte."
+        correctAnswerId: C
+      - index: 6
+        question: "Muốn tìm cùng chuỗi trên `title` và `body`, lựa chọn nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt cả hai field vào `multi_match` query"
+            explanation: "Đúng. multi_match query được thiết kế chuyên biệt để chạy truy vấn toàn văn của cùng một chuỗi tìm kiếm trên danh sách nhiều field (như title và body) kèm tùy chọn trọng số (^) và chiến lược tính điểm (best_fields, most_fields...)."
+          - id: B
+            answer: "Đặt cả hai field vào `range` query"
+            explanation: "Sai. range query dùng để lọc khoảng giá trị số, ngày tháng hoặc chuỗi theo thứ tự từ điển trên từng field."
+          - id: C
+            answer: "Đặt cả hai field vào `exists` query để tìm"
+            explanation: "Sai. exists query chỉ kiểm tra document có chứa giá trị khác null ở một field hay không."
+          - id: D
+            answer: "Đặt cả hai field vào `term` query"
+            explanation: "Sai. term query chỉ kiểm tra khớp chính xác trên một field đơn lẻ."
+        correctAnswerId: A
+      - index: 7
+        question: "Điểm liên quan BM25 dựa chủ yếu trên những yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tần suất từ, độ hiếm và độ dài trường"
+            explanation: "Đúng. Thuật toán Okapi BM25 tính điểm dựa trên 3 trụ cột: tần suất xuất hiện của từ trong trường (TF có bão hòa), độ hiếm của từ trên toàn tập tài liệu (IDF) và chuẩn hóa theo độ dài trường so với độ dài trung bình."
+          - id: B
+            answer: "Phiên bản mapping, refresh và trạng thái index"
+            explanation: "Sai. Phiên bản mapping, lệnh refresh hay trạng thái index không tham gia vào công thức tính điểm BM25."
+          - id: C
+            answer: "Số replica, mức nén và thời gian refresh"
+            explanation: "Sai. Số replica hay mức nén segment là thông số vận hành lưu trữ, không ảnh hưởng tới công thức tính điểm liên quan."
+          - id: D
+            answer: "Số shard, kích thước heap và thời gian merge"
+            explanation: "Sai. Kích thước heap hay thời gian merge không phải đầu vào của thuật toán xếp hạng BM25."
+        correctAnswerId: A
+      - index: 8
+        question: "Tùy chọn `explain` trong tìm kiếm giúp làm rõ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vì sao shard được chuyển sang node khác"
+            explanation: "Sai. Thông tin điều chuyển shard giữa các node xem qua Cluster Allocation Explain API (_cluster/allocation/explain), không phải tùy chọn explain trong Search API."
+          - id: B
+            answer: "Vì sao index nhận thêm một segment mới"
+            explanation: "Sai. Việc tạo segment mới do cơ chế refresh/flush điều khiển và theo dõi qua _segments API."
+          - id: C
+            answer: "Vì sao document nhận một mức điểm truy vấn"
+            explanation: "Đúng. Khi bật explain: true trong yêu cầu tìm kiếm (hoặc gọi _explain API cho một document), Elasticsearch trả về cây giải thích chi tiết cách tính điểm _score (TF, IDF, field length norm, boost...) cho từng hit."
+          - id: D
+            answer: "Vì sao snapshot được lưu tại một repository cụ thể"
+            explanation: "Sai. Thông tin snapshot và repository được kiểm tra qua Snapshot API, không phải explain khi search."
+        correctAnswerId: C
+      - index: 9
+        question: "Profile API giúp phân tích phần nào của truy vấn chậm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trạng thái lưu trữ của từng repository"
+            explanation: "Sai. Profile API tập trung vào chi phí thực thi truy vấn trên Lucene, không kiểm tra trạng thái repository snapshot."
+          - id: B
+            answer: "Phiên bản mapping của từng data stream"
+            explanation: "Sai. Metadata mapping của data stream được xem qua _mapping hoặc _data_stream, không phải Profile API."
+          - id: C
+            answer: "Quyền truy cập index của từng tài khoản đăng nhập"
+            explanation: "Sai. Phân quyền tài khoản được kiểm tra qua Security APIs, không phải profile: true."
+          - id: D
+            answer: "Thời gian thực thi từng thành phần truy vấn"
+            explanation: "Đúng. Khi thêm profile: true vào Search request, Profile API bóc tách chi tiết thời gian (tính đến nano-giây) và số lần gọi của từng query, rewrite, collector và aggregation trên mỗi shard."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Aggregation, Doc Values và Vector Search"
+    questions:
+      - index: 0
+        question: "`terms` aggregation chủ yếu trả về dạng kết quả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các segment theo thứ tự lần merge cuối"
+            explanation: "Sai. terms aggregation tổng hợp theo giá trị của trường dữ liệu trong document chứ không liệt kê Lucene segment."
+          - id: B
+            answer: "Các bucket theo giá trị phân biệt của field"
+            explanation: "Đúng. terms aggregation là một bucket aggregation tự động gom nhóm các document theo từng giá trị phân biệt (term) phổ biến của một trường (thường là keyword hoặc số) kèm doc_count."
+          - id: C
+            answer: "Các document theo thứ tự điểm liên quan"
+            explanation: "Sai. Trả về danh sách document xếp theo điểm liên quan là phần hits của truy vấn chính, không phải terms aggregation."
+          - id: D
+            answer: "Các shard theo thứ tự sức chứa còn trống"
+            explanation: "Sai. Sức chứa còn trống của shard xem qua _cat/allocation hoặc _cluster/stats, không phải terms aggregation."
+        correctAnswerId: B
+      - index: 1
+        question: "Muốn đếm sự kiện theo từng ngày, aggregation nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`date_histogram` dùng khoảng thời gian ngày"
+            explanation: "Đúng. date_histogram là bucket aggregation chuyên dụng cho trường ngày tháng, cho phép chia trục thời gian theo các khoảng lịch chuẩn (calendar_interval: day hoặc fixed_interval) để đếm sự kiện mỗi ngày."
+          - id: B
+            answer: "`terms` dùng khoảng thời gian ngày"
+            explanation: "Sai. terms gom nhóm theo từng giá trị timestamp rời rạc; nếu timestamp có giờ-phút-giây khác nhau thì không tự gộp thành từng ngày."
+          - id: C
+            answer: "`range` dùng khoảng thời gian ngày"
+            explanation: "Sai. range aggregation đòi hỏi phải khai báo thủ công từng khoảng ngày cụ thể thay vì tự sinh đều đặn theo lịch."
+          - id: D
+            answer: "`histogram` dùng khoảng thời gian ngày"
+            explanation: "Sai. histogram dùng cho các trường số thuần túy với bước nhảy cố định theo số, không hiểu đơn vị lịch ngày/tháng/năm hay múi giờ như date_histogram."
+        correctAnswerId: A
+      - index: 2
+        question: "Muốn tính trung bình `price` của document khớp truy vấn, chọn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`max` metric aggregation trên trường giá"
+            explanation: "Sai. max chỉ trả về giá trị lớn nhất trong tập document khớp."
+          - id: B
+            answer: "`value_count` aggregation trên trường giá"
+            explanation: "Sai. value_count chỉ đếm số lượng giá trị xuất hiện ở trường price chứ không tính giá trị trung bình."
+          - id: C
+            answer: "`sum` metric aggregation trên trường giá"
+            explanation: "Sai. sum tính tổng cộng toàn bộ giá trị price chứ không chia cho số lượng."
+          - id: D
+            answer: "`avg` metric aggregation trên trường giá"
+            explanation: "Đúng. avg là metric aggregation đơn giá trị tính trung bình cộng của trường số (như price) trên các document khớp với phạm vi truy vấn."
+        correctAnswerId: D
+      - index: 3
+        question: "`cardinality` aggregation trả về đại lượng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đo dung lượng lưu trữ của từng shard"
+            explanation: "Sai. cardinality đo số giá trị khác nhau của một trường dữ liệu chứ không đo dung lượng đĩa của shard."
+          - id: B
+            answer: "Đếm chính xác document theo từng giá trị trong index"
+            explanation: "Sai. Đếm document theo từng giá trị là nhiệm vụ của terms bucket aggregation; hơn nữa cardinality dùng thuật toán xấp xỉ chứ không đếm chính xác tuyệt đối ở quy mô lớn."
+          - id: C
+            answer: "Ước lượng số giá trị phân biệt của field"
+            explanation: "Đúng. cardinality aggregation sử dụng thuật toán HyperLogLog++ để ước lượng số lượng giá trị duy nhất (distinct count) của một field với bộ nhớ rất tiết kiệm và có thể chỉnh độ chính xác qua precision_threshold."
+          - id: D
+            answer: "Tính tổng mọi giá trị số của một field"
+            explanation: "Sai. Tính tổng các giá trị số là nhiệm vụ của sum aggregation."
+        correctAnswerId: C
+      - index: 4
+        question: "Vì sao `doc_values` thường có lợi khi sort và aggregation?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cung cấp dữ liệu theo cột cho thao tác đọc"
+            explanation: "Đúng. doc_values là cấu trúc lưu trữ hướng cột (column-oriented) được xây sẵn trên đĩa lúc lập chỉ mục, cho phép đọc nhanh giá trị của một trường trên nhiều document phục vụ sort, aggregation và script mà không tốn bộ nhớ JVM heap."
+          - id: B
+            answer: "Cung cấp tokenizer tùy chỉnh khi truy vấn"
+            explanation: "Sai. Tokenizer hoạt động trên văn bản ở lúc phân tích text, không liên quan đến doc_values."
+          - id: C
+            answer: "Cung cấp replica dự phòng cho dữ liệu gốc"
+            explanation: "Sai. Cơ chế dự phòng dữ liệu thuộc về replica shard và tệp translog/snapshot, không phải doc_values."
+          - id: D
+            answer: "Cung cấp snapshot theo chu kỳ cho index"
+            explanation: "Sai. doc_values là cấu trúc dữ liệu bên trong từng shard trên đĩa, không phải cơ chế tạo snapshot định kỳ."
+        correctAnswerId: A
+      - index: 5
+        question: "Kiểu field nào phù hợp để lưu embedding cho vector search?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`text` lưu các thành phần embedding"
+            explanation: "Sai. Kiểu text phân tích chuỗi thành token văn bản chứ không lưu mảng số thực vector nhiều chiều."
+          - id: B
+            answer: "`object` lưu các thành phần embedding"
+            explanation: "Sai. Kiểu object lưu cặp khóa-giá trị JSON lồng nhau, không hỗ trợ chỉ mục HNSW hay tính độ tương đồng vector."
+          - id: C
+            answer: "`dense_vector` lưu các thành phần embedding"
+            explanation: "Đúng. Kiểu dense_vector lưu mảng số thực dày đặc (float/byte vector) kèm kích thước dims và hàm similarity (cosine, dot_product, l2_norm) để lập chỉ mục và tìm kiếm vector."
+          - id: D
+            answer: "`keyword` lưu từng thành phần của embedding"
+            explanation: "Sai. Kiểu keyword lưu chuỗi nguyên bản để lọc chính xác, không dùng để biểu diễn vector embedding."
+        correctAnswerId: C
+      - index: 6
+        question: "Mục đích chính của tìm kiếm kNN trên vector là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tìm vector gần truy vấn theo độ tương đồng"
+            explanation: "Đúng. Tìm kiếm kNN (k-Nearest Neighbors) tìm ra k vector gần nhất với vector truy vấn trong không gian nhiều chiều dựa trên thước đo độ tương đồng (như cosine hoặc khoảng cách Euclid), phục vụ tìm kiếm ngữ nghĩa hoặc ảnh tương tự."
+          - id: B
+            answer: "Tìm shard gần node theo độ trễ network"
+            explanation: "Sai. kNN tìm kiếm độ tương đồng dữ liệu trên các trường dense_vector, không đo độ trễ mạng tới shard."
+          - id: C
+            answer: "Tìm token gần từ khóa theo thứ tự vị trí văn bản"
+            explanation: "Sai. Tìm token gần nhau theo vị trí trong văn bản là chức năng của match_phrase với tham số slop."
+          - id: D
+            answer: "Tìm document gần nhau theo timestamp"
+            explanation: "Sai. Tìm theo mốc thời gian gần nhau dùng range query trên trường date, không dùng vector kNN."
+        correctAnswerId: A
+      - index: 7
+        question: "Kết hợp BM25 và kNN trong hybrid search có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phối hợp primary và replica theo điểm"
+            explanation: "Sai. Hybrid search kết hợp các chiến lược tính điểm liên quan của nội dung chứ không ghép điểm giữa primary và replica shard."
+          - id: B
+            answer: "Phối hợp mapping và analyzer theo node"
+            explanation: "Sai. Hybrid search không phối hợp mapping và analyzer theo từng node."
+          - id: C
+            answer: "Phối hợp tín hiệu từ khóa và ngữ nghĩa"
+            explanation: "Đúng. Hybrid search kết hợp điểm khớp từ khóa chính xác (BM25 lexical search) với điểm tương đồng ngữ nghĩa (kNN vector search), thường dùng Reciprocal Rank Fusion (RRF) hoặc trọng số tuyến tính để đạt độ chính xác tìm kiếm cao hơn cả hai phương pháp đơn lẻ."
+          - id: D
+            answer: "Phối hợp cache segment và filesystem"
+            explanation: "Sai. Cơ chế cache của filesystem hay segment là tầng tối ưu đọc đĩa, không phải mục tiêu kết hợp của hybrid search."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "Shard, Vòng đời Index và Sao lưu"
+    questions:
+      - index: 0
+        question: "Vai trò của primary shard trong một index là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu một phần dữ liệu chính của index"
+            explanation: "Đúng. Mỗi index được chia thành một hoặc nhiều primary shard; mỗi primary shard là một Apache Lucene index độc lập chứa một phần tập document chính của index và tiếp nhận xử lý mọi thao tác ghi (index, update, delete) trước khi nhân bản sang replica."
+          - id: B
+            answer: "Chỉ lưu các request tìm kiếm đã cache"
+            explanation: "Sai. Cache truy vấn nằm ở node/shard query cache, không phải nhiệm vụ lưu trữ riêng của primary shard."
+          - id: C
+            answer: "Chỉ lưu metadata về các node cluster"
+            explanation: "Sai. Metadata cụm do các master-eligible node quản lý trong cluster state, không phải chức năng của primary shard."
+          - id: D
+            answer: "Chỉ lưu bản sao dự phòng của index"
+            explanation: "Sai. Chứa bản sao dự phòng là vai trò của replica shard, còn primary shard giữ bản chính."
+        correctAnswerId: A
+      - index: 1
+        question: "Replica shard chủ yếu giúp cải thiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chia document mới thành nhiều index con"
+            explanation: "Sai. Chia nhỏ index theo thời gian hoặc kích thước là việc của rollover/data stream hoặc số lượng primary shard, không phải vai trò của replica."
+          - id: B
+            answer: "Thay mapping để tối ưu các field đã có"
+            explanation: "Sai. Replica sao chép nguyên trạng mapping và dữ liệu từ primary shard, không tự thay đổi mapping."
+          - id: C
+            answer: "Thay primary shard trong mọi lần ghi"
+            explanation: "Sai. Thao tác ghi luôn đi qua primary shard trước rồi mới được sao chép sang các replica shard."
+          - id: D
+            answer: "Tăng độ sẵn sàng và năng lực tìm kiếm"
+            explanation: "Đúng. Replica shard giữ bản sao đồng bộ từ primary nên bảo đảm tính sẵn sàng cao (tự thăng cấp thành primary khi node kia hỏng) và chia tải các truy vấn đọc/tìm kiếm song song để tăng thông lượng."
+        correctAnswerId: D
+      - index: 2
+        question: "Mặc định Elasticsearch phân phối document đến primary shard thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sort timestamp để chọn primary shard"
+            explanation: "Sai. Elasticsearch không sắp xếp theo timestamp để định tuyến document tới shard."
+          - id: B
+            answer: "Hash `_id` để chọn primary shard"
+            explanation: "Đúng. Công thức định tuyến mặc định là shard_num = hash(_routing) % num_primary_shards, trong đó _routing mặc định chính là _id của document, giúp tra cứu trực tiếp theo ID mà không cần hỏi mọi shard."
+          - id: C
+            answer: "Round-robin request tới primary shard"
+            explanation: "Sai. Round-robin dùng cho điều phối truy vấn đọc giữa các bản sao (primary và replica) của cùng một shard, không dùng để chọn primary shard lưu trữ document."
+          - id: D
+            answer: "Hash tên field để chọn primary shard"
+            explanation: "Sai. Mặc định Elasticsearch băm giá trị _id (hoặc giá trị _routing chỉ định) chứ không băm tên field."
+        correctAnswerId: B
+      - index: 3
+        question: "Sau khi ghi document, thao tác nào giúp dữ liệu trở nên tìm kiếm được?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chờ hoặc gọi `snapshot` trên index"
+            explanation: "Sai. Snapshot tạo bản sao lưu ra kho lưu trữ ngoài, không phải thao tác mở segment mới cho tìm kiếm gần thời gian thực."
+          - id: B
+            answer: "Chờ hoặc gọi `refresh` trên index"
+            explanation: "Đúng. Dữ liệu ghi vào bộ đệm in-memory chưa tìm thấy ngay; thao tác refresh (mặc định chạy mỗi 1 giây hoặc gọi qua _refresh) ghi bộ đệm thành segment Lucene mới trong filesystem cache để document sẵn sàng cho tìm kiếm."
+          - id: C
+            answer: "Chờ hoặc gọi `rollover` trên index"
+            explanation: "Sai. Rollover tạo một index mới khi index hiện tại đạt ngưỡng tuổi, dung lượng hoặc số lượng document."
+          - id: D
+            answer: "Chờ hoặc gọi `flush` trên index"
+            explanation: "Sai. flush đẩy các segment từ bộ nhớ xuống đĩa bền vững (fsync) và cắt ngắn translog, nhưng khả năng tìm kiếm đã có từ bước refresh."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi cần gửi nhiều thao tác ghi trong một lần, API nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bulk API gom các thao tác ghi thành batch"
+            explanation: "Đúng. Bulk API (_bulk) cho phép đóng gói hàng trăm hoặc hàng nghìn lệnh index, create, update, delete trong một yêu cầu HTTP NDJSON duy nhất, giảm mạnh chi phí mạng và tăng thông lượng lập chỉ mục."
+          - id: B
+            answer: "Profile API gom các thao tác ghi thành batch"
+            explanation: "Sai. Profile API dùng để đo thời gian thực thi từng thành phần của truy vấn tìm kiếm."
+          - id: C
+            answer: "Search API gom các thao tác ghi thành batch"
+            explanation: "Sai. Search API dùng để truy vấn và tổng hợp dữ liệu, không dùng để ghi batch."
+          - id: D
+            answer: "Analyze API gom các thao tác ghi thành batch"
+            explanation: "Sai. Analyze API (_analyze) dùng để kiểm thử cách một analyzer tách chuỗi thành token."
+        correctAnswerId: A
+      - index: 5
+        question: "Muốn phân trang sâu với ảnh chụp kết quả ổn định, kết hợp nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`from` kết hợp scroll và refresh liên tục"
+            explanation: "Sai. Tham số from khi phân trang sâu (vượt max_result_window 10.000) gây tốn bộ nhớ/CPU nặng nề, và scroll API hiện được khuyến nghị thay thế bằng PIT + search_after."
+          - id: B
+            answer: "`size` kết hợp force merge định kỳ"
+            explanation: "Sai. size chỉ giới hạn số hit một trang còn force merge là thao tác gộp segment, không giải quyết con trỏ phân trang sâu ổn định."
+          - id: C
+            answer: "`sort` kết hợp đổi mapping giữa trang"
+            explanation: "Sai. Không thể đổi mapping giữa các trang và việc chỉ có sort mà không dùng PIT vẫn bị lệch kết quả nếu dữ liệu thay đổi giữa hai lần lật trang."
+          - id: D
+            answer: "`search_after` kết hợp point-in-time (PIT)"
+            explanation: "Đúng. Point-in-Time (_pit) giữ một khung nhìn dữ liệu cố định qua các lần gọi (tránh trôi trang khi có ghi/xóa mới), kết hợp search_after dùng giá trị sort của dòng cuối trang trước để lật trang sâu hiệu quả."
+        correctAnswerId: D
+      - index: 6
+        question: "Index Lifecycle Management tự động hóa việc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng điểm BM25 cho document theo policy"
+            explanation: "Sai. ILM quản lý vòng đời lưu trữ của index chứ không điều chỉnh công thức tính điểm BM25."
+          - id: B
+            answer: "Chuyển pha lưu trữ và xóa index theo policy"
+            explanation: "Đúng. ILM tự động hóa các pha hot, warm, cold, frozen và delete theo chính sách (policy) dựa trên tuổi hoặc kích thước index, như rollover, shrink, force merge, chuyển tier lưu trữ và xóa index hết hạn."
+          - id: C
+            answer: "Chặn truy vấn thiếu user ID theo policy"
+            explanation: "Sai. Việc kiểm tra điều kiện user ID thuộc về xác thực/phân quyền hoặc logic truy vấn."
+          - id: D
+            answer: "Chuyển mọi field thành keyword theo policy"
+            explanation: "Sai. ILM không chuyển đổi toàn bộ kiểu dữ liệu của trường thành keyword."
+        correctAnswerId: B
+      - index: 7
+        question: "Alias ghi kết hợp rollover được dùng với mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi query DSL thành SQL khi tổng hợp"
+            explanation: "Sai. Alias và rollover không liên quan đến việc chuyển đổi cú pháp Query DSL sang SQL."
+          - id: B
+            answer: "Đổi type field trên index cũ khi quá tải"
+            explanation: "Sai. Rollover không sửa kiểu field trên index cũ mà tạo ra index mới."
+          - id: C
+            answer: "Đổi index nhận dữ liệu khi đạt điều kiện"
+            explanation: "Đúng. Ứng dụng ghi vào một write alias (hoặc data stream); khi index đang nhận ghi vượt ngưỡng điều kiện (như max_age, max_primary_shard_size, max_docs), thao tác _rollover tự tạo index mới và chuyển alias ghi sang index mới một cách liền mạch."
+          - id: D
+            answer: "Đổi token trong analyzer vào lúc truy vấn"
+            explanation: "Sai. Alias ghi điều phối index đích nhận thao tác lập chỉ mục, không đổi token của analyzer."
+        correctAnswerId: C
+      - index: 8
+        question: "Cách nào phù hợp để backup và khôi phục index giữa cluster?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu cache tìm kiếm vào hệ thống tệp"
+            explanation: "Sai. Cache tìm kiếm chỉ chứa kết quả tạm thời chứ không chứa toàn bộ dữ liệu bền vững của index."
+          - id: B
+            answer: "Tạo snapshot index vào repository hỗ trợ"
+            explanation: "Đúng. Snapshot and Restore API chụp trạng thái nhất quán và tăng dần (incremental) của các index vào shared repository (như S3, GCS, Azure hoặc NFS) để khôi phục an toàn trên cùng cluster hoặc cluster khác."
+          - id: C
+            answer: "Sao chép các file segment đang mở một cách thủ công"
+            explanation: "Sai. Tuyệt đối không sao chép thủ công các tệp Lucene segment đang mở ở mức hệ điều hành vì sẽ gây hỏng tính nhất quán dữ liệu khi phục hồi."
+          - id: D
+            answer: "Gọi refresh để đồng bộ sang cluster khác"
+            explanation: "Sai. refresh chỉ mở segment mới trong nội bộ index hiện tại chứ không đồng bộ dữ liệu sang cluster khác."
+        correctAnswerId: B
+  - groupID: 5
+    groupName: "Bảo mật và Kết nối Java / Spring Data"
+    questions:
+      - index: 0
+        question: "Khi cấp API key dùng cho ứng dụng đọc dữ liệu, nguyên tắc nào nên áp dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chia sẻ chung một API key cho mọi môi trường"
+            explanation: "Sai. Chia sẻ một API key cho nhiều môi trường (dev, staging, prod) làm tăng rủi ro rò rỉ chéo và khó thu hồi an toàn."
+          - id: B
+            answer: "Tắt phân quyền với các endpoint nội bộ"
+            explanation: "Sai. Tắt xác thực/phân quyền trên endpoint nội bộ vi phạm nguyên tắc Zero Trust và dễ bị khai thác khi một dịch vụ trong mạng gặp sự cố."
+          - id: C
+            answer: "Cấp quyền quản trị toàn cluster cho ứng dụng"
+            explanation: "Sai. Cấp quyền superuser hoặc quản trị toàn cluster cho ứng dụng chỉ đọc cho phép xóa nhầm index hoặc thay đổi cấu hình cụm nếu key bị lộ."
+          - id: D
+            answer: "Giới hạn quyền đọc trên các index cần thiết"
+            explanation: "Đúng. Theo nguyên tắc đặc quyền tối thiểu (least privilege), cần gắn role descriptors cho API key chỉ cấp quyền read/view_index_metadata đúng trên các index hoặc mẫu tên index mà ứng dụng cần truy xuất."
+        correctAnswerId: D
+      - index: 1
+        question: "Java API Client của Elasticsearch hỗ trợ công việc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi request có kiểu dữ liệu qua client Java"
+            explanation: "Đúng. Elasticsearch Java API Client (co.elastic.clients:elasticsearch-java) cung cấp các builder, request và response có kiểu dữ liệu tĩnh mạnh (strongly-typed) cùng khả năng ánh xạ POJO tự động qua Jackson/JSON-B khi giao tiếp với cluster."
+          - id: B
+            answer: "Tạo mapping trong Spring không cần kết nối"
+            explanation: "Sai. Client dùng để gửi yêu cầu REST tới cluster Elasticsearch đang chạy, không tạo mapping trong Spring mà không cần kết nối."
+          - id: C
+            answer: "Biên dịch truy vấn Query DSL thành Java bytecode"
+            explanation: "Sai. Java API Client tuần tự hóa đối tượng Java thành JSON Query DSL gửi qua HTTP tới Elasticsearch chứ không biên dịch Query DSL thành Java bytecode."
+          - id: D
+            answer: "Chuyển index Elasticsearch thành bảng JDBC"
+            explanation: "Sai. Java API Client làm việc với mô hình document JSON và REST API của Elasticsearch, không biến index thành bảng JDBC."
+        correctAnswerId: A
+      - index: 2
+        question: "Trong Spring Data Elasticsearch, `@Document(indexName=...)` dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gắn entity Java với tên index Elasticsearch"
+            explanation: "Đúng. Annotation @Document(indexName = ...) đánh dấu một lớp entity Java tương ứng với document trong Elasticsearch và chỉ định tên index (hoặc alias) đích mà Spring Data Elasticsearch sẽ đọc, ghi và quản lý mapping."
+          - id: B
+            answer: "Gắn repository method với profile truy vấn"
+            explanation: "Sai. Việc ánh xạ các phương thức truy vấn nằm ở repository interface (như kế thừa ElasticsearchRepository hoặc @Query), không gắn profile truy vấn qua @Document."
+          - id: C
+            answer: "Gắn shard replica với node đang chạy Spring"
+            explanation: "Sai. Vị trí vật lý của replica shard do cluster Elasticsearch điều phối giữa các node dữ liệu, không khai báo qua @Document."
+          - id: D
+            answer: "Gắn cấu hình TLS với index Elasticsearch"
+            explanation: "Sai. Cấu hình TLS và kết nối client được thiết lập trong ClientConfiguration / application.yml, không nằm ở @Document."
+        correctAnswerId: A

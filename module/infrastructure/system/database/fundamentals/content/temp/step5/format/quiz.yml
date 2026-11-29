@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "DBMS, cấu trúc bảng, khóa và ràng buộc toàn vẹn"
+    questions:
+      - index: 0
+        question: "Vai trò cốt lõi của hệ quản trị cơ sở dữ liệu (DBMS) là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quản lý lưu trữ, truy vấn và kiểm soát truy cập dữ liệu."
+            explanation: "Đúng. Hệ quản trị cơ sở dữ liệu (DBMS) chịu trách nhiệm tổ chức lưu trữ bền vững, xử lý truy vấn (như SQL), đảm bảo giao dịch đồng thời và kiểm soát quyền truy cập dữ liệu."
+          - id: B
+            answer: "Chỉ biên dịch mã nguồn ứng dụng thành chương trình chạy."
+            explanation: "Sai. Biên dịch mã nguồn ứng dụng là nhiệm vụ của trình biên dịch (compiler) ngôn ngữ lập trình, không phải của DBMS."
+          - id: C
+            answer: "Chỉ vận chuyển gói tin giữa các máy trong cùng mạng."
+            explanation: "Sai. Vận chuyển gói tin giữa các máy thuộc tầng mạng/truyền tải (TCP/IP, router), còn DBMS chỉ dùng kết nối mạng để tiếp nhận truy vấn."
+          - id: D
+            answer: "Quản lý giao diện người dùng và bố cục các biểu mẫu."
+            explanation: "Sai. Quản lý giao diện người dùng và biểu mẫu thuộc tầng frontend/UI của ứng dụng, không phải chức năng cốt lõi của DBMS."
+        correctAnswerId: A
+      - index: 1
+        question: "Phân biệt schema và trạng thái dữ liệu tại một thời điểm như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Schema là truy vấn; trạng thái là quyền truy cập của tài khoản."
+            explanation: "Sai. Schema không phải câu truy vấn, và trạng thái dữ liệu không phải là danh sách quyền tài khoản."
+          - id: B
+            answer: "Schema chứa bản ghi; trạng thái chỉ mô tả tên trường dữ liệu."
+            explanation: "Sai. Hai khái niệm bị đảo ngược: schema mới là định nghĩa cấu trúc bảng/cột, còn các bản ghi hiện có tạo nên trạng thái dữ liệu."
+          - id: C
+            answer: "Schema là bản sao lưu; trạng thái là kiểu cột của từng bảng."
+            explanation: "Sai. Bản sao lưu (backup) là bản chụp phục vụ khôi phục, không phải định nghĩa schema; kiểu cột nằm trong schema chứ không phải trạng thái."
+          - id: D
+            answer: "Schema mô tả cấu trúc; trạng thái biểu thị dữ liệu hiện có."
+            explanation: "Đúng. Schema là bản thiết kế cấu trúc (bảng, cột, kiểu dữ liệu, khóa, ràng buộc), còn trạng thái dữ liệu (database state) là tập hợp các bản ghi thực tế đang lưu tại một thời điểm."
+        correctAnswerId: D
+      - index: 2
+        question: "Trong mô hình quan hệ, một hàng của bảng thường đại diện cho gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một ràng buộc kiểm tra áp dụng cho toàn bộ cơ sở dữ liệu."
+            explanation: "Sai. Ràng buộc kiểm tra áp dụng ở mức cột hoặc bảng trong schema, không phải từng hàng dữ liệu."
+          - id: B
+            answer: "Một bộ giá trị thuộc các cột của quan hệ tương ứng."
+            explanation: "Đúng. Trong mô hình quan hệ, mỗi hàng (tuple/record) biểu diễn một thực thể hoặc sự kiện cụ thể thông qua bộ giá trị tương ứng với các cột của bảng."
+          - id: C
+            answer: "Một chỉ mục chứa danh sách các bảng trong cùng schema."
+            explanation: "Sai. Danh sách các bảng và schema thuộc metadata hệ thống (catalog), còn chỉ mục là cấu trúc tăng tốc tra cứu."
+          - id: D
+            answer: "Một kiểu dữ liệu duy nhất dùng chung cho tất cả cột."
+            explanation: "Sai. Mỗi cột trong bảng có kiểu dữ liệu riêng; một hàng chứa giá trị thuộc nhiều cột khác nhau."
+        correctAnswerId: B
+      - index: 3
+        question: "Ý nghĩa chính của PRIMARY KEY trong bảng quan hệ là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép trùng khóa khi hai hàng có thời điểm tạo khác nhau."
+            explanation: "Sai. `PRIMARY KEY` bắt buộc tính duy nhất tuyệt đối trên toàn bảng, không cho phép trùng giá trị bất kể thời điểm tạo."
+          - id: B
+            answer: "Cho phép giá trị NULL nếu đã có một cột UNIQUE khác."
+            explanation: "Sai. `PRIMARY KEY` luôn ngầm định ràng buộc `NOT NULL`, không chấp nhận giá trị `NULL` ngay cả khi có cột `UNIQUE` khác."
+          - id: C
+            answer: "Định danh duy nhất từng hàng và không chấp nhận giá trị NULL."
+            explanation: "Đúng. `PRIMARY KEY` là khóa chính dùng để định danh duy nhất mỗi hàng trong bảng, kết hợp hai tính chất: không được trùng lặp (`UNIQUE`) và không được rỗng (`NOT NULL`)."
+          - id: D
+            answer: "Xác định thứ tự lưu vật lý của mọi hàng trong bảng dữ liệu."
+            explanation: "Sai. Trong nhiều DBMS (như PostgreSQL), `PRIMARY KEY` chỉ tạo một unique index để kiểm tra duy nhất chứ không quyết định thứ tự lưu vật lý cố định của các hàng trên đĩa."
+        correctAnswerId: C
+      - index: 4
+        question: "Ràng buộc FOREIGN KEY hỗ trợ tính toàn vẹn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự chèn hàng bên bảng cha khi khóa ngoại chưa tồn tại ở đó."
+            explanation: "Sai. `FOREIGN KEY` từ chối thao tác ghi nếu giá trị tham chiếu chưa có ở bảng cha chứ không tự động tạo hàng mới bên bảng cha."
+          - id: B
+            answer: "Kiểm tra giá trị tham chiếu tới khóa hợp lệ ở bảng liên quan."
+            explanation: "Đúng. `FOREIGN KEY` bảo đảm tính toàn vẹn tham chiếu (referential integrity): mọi giá trị khác `NULL` ở cột khóa ngoại phải khớp với một giá trị khóa chính hoặc khóa duy nhất hợp lệ ở bảng được tham chiếu."
+          - id: C
+            answer: "Bảo đảm trường được tham chiếu luôn tăng theo thời gian nhập."
+            explanation: "Sai. Khóa ngoại không bắt buộc giá trị phải tăng đơn điệu theo thời gian nhập."
+          - id: D
+            answer: "Bảo đảm mọi giá trị khóa ngoại phải khác nhau trong cùng bảng."
+            explanation: "Sai. Trong quan hệ một-nhiều, nhiều hàng ở bảng con hoàn toàn có thể mang cùng một giá trị khóa ngoại trỏ về một hàng ở bảng cha."
+        correctAnswerId: B
+      - index: 5
+        question: "Khóa ghép (composite key) có đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Được xác định bởi tổ hợp giá trị của nhiều cột cùng nhau."
+            explanation: "Đúng. Khóa ghép là khóa được cấu thành từ hai hay nhiều cột kết hợp lại; chỉ tổ hợp giá trị của cả nhóm cột mới tạo thành định danh duy nhất cho hàng."
+          - id: B
+            answer: "Chỉ dùng cho những bảng hoàn toàn không có khóa ngoại."
+            explanation: "Sai. Bảng có khóa ghép vẫn có thể chứa hoặc được tham chiếu bởi các khóa ngoại (kể cả khóa ngoại ghép)."
+          - id: C
+            answer: "Được tự tạo khi hai bảng có cùng tên cột trong schema."
+            explanation: "Sai. DBMS không tự động tạo khóa ghép chỉ vì hai bảng có trùng tên cột; người thiết kế phải khai báo tường minh."
+          - id: D
+            answer: "Chỉ được tạo từ một cột duy nhất có kiểu số nguyên."
+            explanation: "Sai. Khóa chỉ gồm một cột duy nhất là khóa đơn (single-column key), không phải khóa ghép."
+        correctAnswerId: A
+      - index: 6
+        question: "Một candidate key trong quan hệ được hiểu như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tập mọi thuộc tính chưa tham gia bất kỳ phép JOIN nào."
+            explanation: "Sai. Việc tham gia phép `JOIN` không định nghĩa candidate key; ngược lại, khóa thường xuyên được dùng trong điều kiện `JOIN`."
+          - id: B
+            answer: "Tập thuộc tính bắt buộc phải chứa một số nguyên tự tăng."
+            explanation: "Sai. Candidate key có thể là bất kỳ kiểu dữ liệu hay tổ hợp cột nào (ví dụ email, mã định danh, cặp cột), không bắt buộc phải là số nguyên tự tăng."
+          - id: C
+            answer: "Tập thuộc tính tối thiểu có thể định danh duy nhất mỗi hàng."
+            explanation: "Đúng. Candidate key (khóa ứng viên) là một siêu khóa tối thiểu: tập thuộc tính vừa đủ để định danh duy nhất từng hàng mà nếu bỏ bớt bất kỳ thuộc tính nào trong tập thì không còn giữ được tính duy nhất."
+          - id: D
+            answer: "Tập thuộc tính chỉ được dùng trong điều kiện ORDER BY."
+            explanation: "Sai. Candidate key là khái niệm thiết kế toàn vẹn định danh hàng trong quan hệ, không giới hạn chỉ dùng cho `ORDER BY`."
+        correctAnswerId: C
+      - index: 7
+        question: "Ràng buộc NOT NULL đối với một cột có tác dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ngăn truy vấn đọc cột khi chưa có giao dịch nào commit."
+            explanation: "Sai. Khả năng đọc dữ liệu trước khi giao dịch khác commit liên quan đến mức cô lập (isolation level), không phải `NOT NULL`."
+          - id: B
+            answer: "Ngăn lưu hai giá trị giống nhau trong cột của bảng."
+            explanation: "Sai. Ngăn hai giá trị giống nhau trong cột là tác dụng của ràng buộc `UNIQUE`, không phải `NOT NULL`."
+          - id: C
+            answer: "Ngăn thay đổi giá trị cột sau lần ghi dữ liệu đầu tiên."
+            explanation: "Sai. `NOT NULL` không khóa giá trị cột thành bất biến; người dùng vẫn có thể `UPDATE` sang giá trị khác miễn là không phải `NULL`."
+          - id: D
+            answer: "Ngăn lưu giá trị NULL vào cột được khai báo ràng buộc."
+            explanation: "Đúng. `NOT NULL` bắt buộc cột luôn phải có một giá trị xác định, từ chối mọi thao tác `INSERT` hoặc `UPDATE` đưa giá trị `NULL` vào cột đó."
+        correctAnswerId: D
+      - index: 8
+        question: "Ràng buộc CHECK trong bảng quan hệ chủ yếu dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn giá trị hợp lệ theo biểu thức điều kiện đã khai báo."
+            explanation: "Đúng. `CHECK` kiểm tra mỗi hàng khi `INSERT` hoặc `UPDATE` theo một biểu thức logic (ví dụ `price >= 0`), từ chối dữ liệu nếu biểu thức trả về `FALSE`."
+          - id: B
+            answer: "Chuyển các giá trị sai điều kiện thành giá trị hợp lệ gần nhất."
+            explanation: "Sai. `CHECK` chỉ xác thực và ném lỗi khi vi phạm điều kiện chứ không tự động sửa hoặc làm tròn giá trị nhập sai."
+          - id: C
+            answer: "Đảm bảo giá trị cột chỉ thay đổi khi có khóa ngoại phù hợp."
+            explanation: "Sai. Kiểm tra liên kết với bảng khác là nhiệm vụ của `FOREIGN KEY`, còn `CHECK` đánh giá biểu thức trên các cột của chính hàng đó."
+          - id: D
+            answer: "Tự tạo chỉ mục mới cho mọi cột xuất hiện trong biểu thức."
+            explanation: "Sai. `CHECK` là ràng buộc toàn vẹn miền giá trị, không tự động tạo chỉ mục trên các cột liên quan."
+        correctAnswerId: A
+      - index: 9
+        question: "Trong quan hệ một-nhiều giữa phòng ban và nhân viên, khóa ngoại thường đặt ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trong bảng phòng ban để tham chiếu từng nhân viên riêng lẻ."
+            explanation: "Sai. Một phòng ban có nhiều nhân viên; nếu đặt một khóa ngoại trong bảng phòng ban thì một phòng ban chỉ trỏ được tới một nhân viên duy nhất."
+          - id: B
+            answer: "Trong bảng nhân viên để tham chiếu đến khóa của phòng ban."
+            explanation: "Đúng. Trong quan hệ một-nhiều (1 phòng ban — N nhân viên), khóa ngoại luôn đặt ở bảng phía nhiều (bảng nhân viên, ví dụ cột `department_id`) để tham chiếu về khóa chính của bảng phòng ban."
+          - id: C
+            answer: "Trong bảng phòng ban làm khóa chính thay cho mã phòng ban."
+            explanation: "Sai. Khóa ngoại trỏ sang nhân viên không thể thay thế cho khóa chính định danh của bảng phòng ban."
+          - id: D
+            answer: "Trong cả hai bảng với hai khóa ngoại vòng tròn bắt buộc."
+            explanation: "Sai. Khóa ngoại vòng tròn giữa hai bảng là thừa và gây phụ thuộc tuần hoàn khi chèn hoặc xóa, không cần thiết cho quan hệ 1-N chuẩn."
+        correctAnswerId: B
+      - index: 10
+        question: "Mối quan hệ nhiều-nhiều giữa sinh viên và môn học thường được biểu diễn thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo một khóa ngoại duy nhất ở bảng sinh viên là đủ."
+            explanation: "Sai. Một khóa ngoại ở bảng sinh viên chỉ cho phép mỗi sinh viên gắn với tối đa một môn học (quan hệ nhiều-một)."
+          - id: B
+            answer: "Đặt toàn bộ danh sách môn học trong một cột kiểu số."
+            explanation: "Sai. Nhồi nhiều mã môn học vào một ô vi phạm chuẩn 1NF và không thể khai báo `FOREIGN KEY` chuẩn xác."
+          - id: C
+            answer: "Đưa bản sao mọi sinh viên vào từng hàng của bảng môn học."
+            explanation: "Sai. Lặp lại toàn bộ thông tin sinh viên vào bảng môn học gây dư thừa dữ liệu nghiêm trọng và bất thường cập nhật."
+          - id: D
+            answer: "Dùng bảng liên kết chứa khóa tham chiếu tới hai bảng."
+            explanation: "Đúng. Quan hệ nhiều-nhiều được tách thành hai quan hệ một-nhiều thông qua một bảng liên kết trung gian (ví dụ `enrollments`) chứa khóa ngoại trỏ về cả sinh viên và môn học."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Thiết kế thực thể và chuẩn hóa dữ liệu"
+    questions:
+      - index: 0
+        question: "Dấu hiệu nào thể hiện bất thường cập nhật do dữ liệu lặp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi một thông tin phải sửa nhiều hàng để giữ nhất quán."
+            explanation: "Đúng. Khi cùng một sự thật (như địa chỉ phòng ban) bị lưu lặp lại ở nhiều hàng, việc thay đổi thông tin đó buộc phải cập nhật đồng loạt nhiều hàng; nếu sót một hàng sẽ gây mâu thuẫn dữ liệu (update anomaly)."
+          - id: B
+            answer: "Một bảng có khóa chính và nhiều ràng buộc khóa ngoại."
+            explanation: "Sai. Có khóa chính và nhiều khóa ngoại là cấu trúc chuẩn hóa bình thường của một bảng liên kết."
+          - id: C
+            answer: "Một truy vấn JOIN ghép các hàng theo điều kiện bằng nhau."
+            explanation: "Sai. Truy vấn `JOIN` ghép dữ liệu từ các bảng đã tách chuẩn là thao tác đọc bình thường, không phải bất thường cập nhật."
+          - id: D
+            answer: "Một truy vấn SELECT có thể lọc dữ liệu theo nhiều cột."
+            explanation: "Sai. Lọc dữ liệu theo nhiều cột trong `SELECT` chỉ là yêu cầu truy vấn, không liên quan đến dữ liệu trùng lặp."
+        correctAnswerId: A
+      - index: 1
+        question: "Chuẩn 1NF trong mô hình quan hệ yêu cầu điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi bảng phải có ít nhất hai cột tham gia khóa chính."
+            explanation: "Sai. Bảng ở 1NF hoàn toàn có thể chỉ có một cột khóa chính đơn."
+          - id: B
+            answer: "Mọi phụ thuộc hàm đều phải có vế trái là siêu khóa."
+            explanation: "Sai. Yêu cầu mọi định thức của phụ thuộc hàm phải là siêu khóa là định nghĩa của chuẩn BCNF, không phải 1NF."
+          - id: C
+            answer: "Mỗi ô lưu một giá trị đơn trong miền giá trị phù hợp."
+            explanation: "Đúng. Chuẩn 1NF (First Normal Form) đòi hỏi bảng có cấu trúc quan hệ phẳng: không có nhóm lặp (repeating groups), mỗi ô chỉ chứa một giá trị nguyên tử (đơn trị) thuộc miền giá trị của cột."
+          - id: D
+            answer: "Mỗi bảng bắt buộc có một chỉ mục trên tất cả các cột."
+            explanation: "Sai. Chỉ mục phục vụ tối ưu hiệu năng truy vấn chứ không phải điều kiện của chuẩn 1NF."
+        correctAnswerId: C
+      - index: 2
+        question: "Với bảng đã ở 1NF, yêu cầu chính của chuẩn 2NF là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi quan hệ phải tách thành hai bảng để giảm số hàng lưu."
+            explanation: "Sai. Chuẩn hóa chỉ tách bảng khi tồn tại phụ thuộc bộ phận hoặc bắc cầu gây dư thừa, không bắt buộc tách đôi mọi bảng."
+          - id: B
+            answer: "Mọi cột không khóa phải có khóa ngoại tới một bảng riêng."
+            explanation: "Sai. Các cột không khóa có thể là thuộc tính mô tả trực tiếp của thực thể (như tên, ngày sinh) mà không cần khóa ngoại tới bảng khác."
+          - id: C
+            answer: "Thuộc tính không khóa không phụ thuộc vào một phần khóa ứng viên."
+            explanation: "Đúng. Bảng đạt 2NF khi đã đạt 1NF và không có thuộc tính không khóa nào phụ thuộc hàm vào chỉ một phần của khóa ứng viên ghép (loại bỏ phụ thuộc bộ phận)."
+          - id: D
+            answer: "Mỗi bảng phải có đúng một candidate key kiểu số nguyên."
+            explanation: "Sai. Bảng đạt 2NF có thể có nhiều candidate key và khóa có thể thuộc nhiều kiểu dữ liệu hoặc là khóa ghép."
+        correctAnswerId: C
+      - index: 3
+        question: "Điều kiện cốt lõi của chuẩn 3NF liên quan đến phụ thuộc hàm là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ cho phép một khóa ngoại xuất hiện trong mỗi quan hệ."
+            explanation: "Sai. Một bảng có thể có nhiều khóa ngoại (ví dụ đơn hàng có khóa ngoại tới khách hàng, cửa hàng, nhân viên) mà vẫn đạt 3NF."
+          - id: B
+            answer: "Loại tất cả giá trị NULL khỏi mọi bảng trước khi lưu."
+            explanation: "Sai. Chuẩn 3NF không cấm giá trị `NULL`."
+          - id: C
+            answer: "Bắt buộc mọi cột mang dữ liệu đều có thuộc tính UNIQUE."
+            explanation: "Sai. Nếu mọi cột đều `UNIQUE` thì các cột mô tả thông thường như tên hay trạng thái sẽ không thể trùng nhau, không phải quy tắc của 3NF."
+          - id: D
+            answer: "Tránh phụ thuộc bắc cầu gây dư thừa giữa thuộc tính không khóa."
+            explanation: "Đúng. Chuẩn 3NF (sau khi đã đạt 2NF) yêu cầu loại bỏ phụ thuộc hàm bắc cầu (transitive dependency): không có thuộc tính không khóa nào phụ thuộc gián tiếp vào khóa qua một thuộc tính không khóa khác."
+        correctAnswerId: D
+      - index: 4
+        question: "Khi phi chuẩn hóa có chủ đích, đánh đổi nào thường xuất hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Loại bỏ mọi nhu cầu cập nhật dữ liệu đã lưu vào hệ thống."
+            explanation: "Sai. Dữ liệu vẫn cần cập nhật khi nghiệp vụ thay đổi, thậm chí việc cập nhật còn phức tạp hơn vì phải sửa ở nhiều chỗ."
+          - id: B
+            answer: "Giảm chi phí đọc ghép bảng nhưng tăng trùng lặp và đồng bộ."
+            explanation: "Đúng. Phi chuẩn hóa (denormalization) lưu dư thừa hoặc tính sẵn dữ liệu để giảm số phép `JOIN` khi đọc, nhưng đánh đổi bằng tăng dung lượng lưu trữ và chi phí giữ dữ liệu đồng bộ khi ghi."
+          - id: C
+            answer: "Đảm bảo dữ liệu luôn nhất quán mà không cần ràng buộc."
+            explanation: "Sai. Phi chuẩn hóa làm dữ liệu tồn tại ở nhiều bản sao nên càng dễ lệch nhau nếu thiếu cơ chế đồng bộ và ràng buộc."
+          - id: D
+            answer: "Giảm mọi chi phí lưu trữ dù số cột lặp tăng lên."
+            explanation: "Sai. Tăng số cột hoặc dữ liệu lặp làm tăng chi phí lưu trữ và ghi dữ liệu chứ không giảm mọi chi phí lưu trữ."
+        correctAnswerId: B
+      - index: 5
+        question: "Trong thiết kế dữ liệu, thực thể và thuộc tính khác nhau như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thực thể là khóa ngoại; thuộc tính luôn là khóa chính."
+            explanation: "Sai. Thực thể và thuộc tính là khái niệm mô hình hóa (ER); khóa chính và khóa ngoại chỉ là cách ánh xạ thuộc tính sang mô hình bảng quan hệ."
+          - id: B
+            answer: "Thực thể là đối tượng; thuộc tính mô tả đặc điểm của đối tượng."
+            explanation: "Đúng. Thực thể (entity) đại diện cho đối tượng hoặc khái niệm độc lập cần quản lý (như Sinh viên, Đơn hàng), còn thuộc tính (attribute) là các tính chất mô tả đặc điểm của thực thể đó (như Họ tên, Ngày đặt)."
+          - id: C
+            answer: "Thực thể là kiểu cột; thuộc tính là cơ sở dữ liệu lưu cột."
+            explanation: "Sai. Thực thể ánh xạ thành bảng, còn thuộc tính ánh xạ thành cột với kiểu dữ liệu tương ứng."
+          - id: D
+            answer: "Thực thể là phép JOIN; thuộc tính là điều kiện thực hiện JOIN."
+            explanation: "Sai. `JOIN` là phép toán kết hợp dữ liệu khi truy vấn SQL, không phải định nghĩa của thực thể hay thuộc tính."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "SQL cơ bản: truy vấn, kết nối, tổng hợp và biến đổi dữ liệu"
+    questions:
+      - index: 0
+        question: "Trong SQL, mệnh đề WHERE của SELECT thực hiện nhiệm vụ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lọc các hàng thỏa điều kiện trước khi nhóm dữ liệu."
+            explanation: "Đúng. `WHERE` lọc từng hàng từ nguồn `FROM`/`JOIN` theo điều kiện trước khi các bước tổng hợp nhóm `GROUP BY` và `HAVING` được thực hiện."
+          - id: B
+            answer: "Đặt bí danh mới cho mọi bảng xuất hiện trong truy vấn."
+            explanation: "Sai. Đặt bí danh (alias) cho bảng được viết ngay trong mệnh đề `FROM` hoặc `JOIN` (ví dụ `FROM users AS u`)."
+          - id: C
+            answer: "Chỉ lọc các nhóm đã tạo bởi phép tổng hợp GROUP BY."
+            explanation: "Sai. Lọc các nhóm sau khi `GROUP BY` là nhiệm vụ của mệnh đề `HAVING`, không phải `WHERE`."
+          - id: D
+            answer: "Sắp xếp các hàng đầu ra theo thứ tự tăng hoặc giảm."
+            explanation: "Sai. Sắp xếp kết quả đầu ra là chức năng của mệnh đề `ORDER BY`."
+        correctAnswerId: A
+      - index: 1
+        question: "Mệnh đề ORDER BY trong SQL dùng chủ yếu để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác định thứ tự các hàng của kết quả truy vấn."
+            explanation: "Đúng. `ORDER BY` sắp xếp thứ tự các hàng trong tập kết quả trả về theo một hoặc nhiều biểu thức cột (tăng dần `ASC` hoặc giảm dần `DESC`)."
+          - id: B
+            answer: "Lọc bỏ các hàng không đáp ứng biểu thức điều kiện."
+            explanation: "Sai. Lọc bỏ các hàng theo điều kiện là nhiệm vụ của `WHERE`."
+          - id: C
+            answer: "Tự nhóm các hàng có giá trị cột giống nhau."
+            explanation: "Sai. Gom nhóm các hàng có giá trị giống nhau để tính hàm tổng hợp là nhiệm vụ của `GROUP BY`."
+          - id: D
+            answer: "Tự loại hàng trùng lặp ở mọi cột được chọn."
+            explanation: "Sai. Loại bỏ các dòng trùng lặp trong đầu ra là tác dụng của `SELECT DISTINCT`, không phải `ORDER BY`."
+        correctAnswerId: A
+      - index: 2
+        question: "INNER JOIN giữa hai bảng thường chỉ trả về những hàng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi tổ hợp hàng của hai bảng dù không có điều kiện."
+            explanation: "Sai. Tạo mọi tổ hợp cặp hàng không điều kiện là `CROSS JOIN` (tích Đề-các), không phải `INNER JOIN`."
+          - id: B
+            answer: "Các cặp hàng thỏa điều kiện kết nối từ cả hai bảng."
+            explanation: "Đúng. `INNER JOIN` đối chiếu điều kiện kết nối (`ON`) giữa hai bảng và chỉ giữ lại các cặp hàng có giá trị khớp ở cả hai phía."
+          - id: C
+            answer: "Mọi hàng bảng trái dù không khớp với bảng bên phải."
+            explanation: "Sai. Giữ toàn bộ hàng bảng trái kể cả khi không khớp là hành vi của `LEFT JOIN`."
+          - id: D
+            answer: "Mọi hàng bảng phải dù không khớp với bảng bên trái."
+            explanation: "Sai. Giữ toàn bộ hàng bảng phải kể cả khi không khớp là hành vi của `RIGHT JOIN`."
+        correctAnswerId: B
+      - index: 3
+        question: "Với LEFT JOIN, các hàng ở bảng bên trái không có kết quả khớp được xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Được ghép với hàng đầu tiên của bảng phải bất kể điều kiện."
+            explanation: "Sai. `LEFT JOIN` không ghép bừa với hàng đầu tiên của bảng phải; nếu không có hàng khớp, phần bên phải sẽ mang giá trị trống `NULL`."
+          - id: B
+            answer: "Được chuyển thành hàng mới trong bảng phải trước khi đọc."
+            explanation: "Sai. `LEFT JOIN` là câu truy vấn đọc, không tự chèn dữ liệu mới vào bảng bên phải."
+          - id: C
+            answer: "Vẫn xuất hiện, với các cột phía phải nhận giá trị NULL."
+            explanation: "Đúng. `LEFT JOIN` (`LEFT OUTER JOIN`) bảo toàn toàn bộ các hàng từ bảng trái; với những hàng không tìm thấy đối tác khớp ở bảng phải, tất cả cột của bảng phải được điền giá trị `NULL`."
+          - id: D
+            answer: "Bị loại bỏ hoàn toàn như khi dùng kết nối INNER JOIN."
+            explanation: "Sai. Loại bỏ hàng không khớp là hành vi của `INNER JOIN`, khác hoàn toàn với `LEFT JOIN`."
+        correctAnswerId: C
+      - index: 4
+        question: "Điểm khác nhau giữa COUNT(*) và COUNT(column) trong SQL là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "COUNT(*) chỉ đếm hàng có khóa chính khác giá trị NULL."
+            explanation: "Sai. `COUNT(*)` đếm mọi hàng thỏa điều kiện truy vấn kể cả khi bảng không có khóa chính hoặc có nhiều cột mang `NULL`."
+          - id: B
+            answer: "COUNT(column) luôn bao gồm cả hàng có giá trị NULL."
+            explanation: "Sai. Ngược lại, `COUNT(column)` loại bỏ các hàng có giá trị `column IS NULL` và chỉ đếm những hàng khác `NULL`."
+          - id: C
+            answer: "COUNT(column) bỏ các giá trị NULL; COUNT(*) đếm các hàng."
+            explanation: "Đúng. `COUNT(*)` đếm tổng số hàng trong tập/nhóm kết quả (bao gồm cả các hàng chứa giá trị `NULL`), còn `COUNT(column)` chỉ đếm những hàng mà cột chỉ định có giá trị khác `NULL`."
+          - id: D
+            answer: "COUNT(*) luôn bỏ những hàng có cột khác mang giá trị NULL."
+            explanation: "Sai. `COUNT(*)` không bỏ qua hàng nào dù các cột trong hàng đó có giá trị `NULL`."
+        correctAnswerId: C
+      - index: 5
+        question: "Khi dùng GROUP BY department_id cùng COUNT(*), kết quả thể hiện gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số phòng ban có cột department_id được đánh chỉ mục."
+            explanation: "Sai. `GROUP BY` hoạt động trên dữ liệu hàng của bảng bất kể cột `department_id` có được đánh chỉ mục hay không."
+          - id: B
+            answer: "Danh sách mọi hàng đã được sắp theo thời điểm tạo."
+            explanation: "Sai. `GROUP BY` gom nhóm để tổng hợp chứ không liệt kê từng hàng theo thứ tự thời gian tạo."
+          - id: C
+            answer: "Tổng số cột xuất hiện trong bảng của từng phòng ban."
+            explanation: "Sai. `COUNT(*)` đếm số lượng hàng (bản ghi) trong mỗi nhóm `department_id`, không phải số lượng cột của bảng."
+          - id: D
+            answer: "Số hàng được đếm theo từng giá trị department_id."
+            explanation: "Đúng. `GROUP BY department_id` gom các hàng có cùng mã phòng ban vào từng nhóm và `COUNT(*)` trả về số lượng hàng (ví dụ số nhân viên) trong mỗi nhóm `department_id` đó."
+        correctAnswerId: D
+      - index: 6
+        question: "Trong truy vấn tổng hợp, HAVING thường được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ định tên cột sẽ được dùng làm khóa chính của bảng."
+            explanation: "Sai. Định nghĩa khóa chính thuộc lệnh DDL `CREATE TABLE`/`ALTER TABLE`, không phải mệnh đề `HAVING`."
+          - id: B
+            answer: "Lọc các nhóm theo điều kiện trên kết quả tổng hợp."
+            explanation: "Đúng. `HAVING` được thực thi sau `GROUP BY` để lọc bỏ các nhóm không thỏa điều kiện trên kết quả của hàm tổng hợp (ví dụ `HAVING COUNT(*) > 5`)."
+          - id: C
+            answer: "Xác định thứ tự ghi các hàng vào vùng lưu trữ vật lý."
+            explanation: "Sai. `HAVING` chỉ lọc kết quả truy vấn, không quy định thứ tự lưu trữ vật lý trên đĩa."
+          - id: D
+            answer: "Lọc các hàng thô trước mọi phép tính tổng hợp nhóm."
+            explanation: "Sai. Lọc các hàng thô trước khi nhóm là nhiệm vụ của `WHERE`, còn `HAVING` lọc trên các nhóm sau khi tổng hợp."
+        correctAnswerId: B
+      - index: 7
+        question: "Để thêm một hàng mới vào bảng SQL, nên dùng loại câu lệnh nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "UPDATE với điều kiện chỉ chọn một hàng chưa có."
+            explanation: "Sai. `UPDATE` dùng để sửa đổi các hàng đã tồn tại sẵn trong bảng chứ không chèn hàng mới."
+          - id: B
+            answer: "INSERT với các cột và giá trị cần ghi tương ứng."
+            explanation: "Đúng. Câu lệnh `INSERT INTO ... VALUES (...)` dùng để thêm một hoặc nhiều hàng mới vào bảng với các giá trị tương ứng theo danh sách cột."
+          - id: C
+            answer: "SELECT với điều kiện lọc theo khóa hàng chưa có."
+            explanation: "Sai. `SELECT` chỉ đọc dữ liệu hiện có chứ không ghi thêm hàng mới vào bảng."
+          - id: D
+            answer: "DELETE với tùy chọn tạo lại hàng trước khi xóa."
+            explanation: "Sai. `DELETE` dùng để xóa hàng đang tồn tại, không tạo hàng mới."
+        correctAnswerId: B
+      - index: 8
+        question: "Vì sao UPDATE không có WHERE cần được xem xét kỹ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bị từ chối thực thi mặc định nếu bảng có khóa ngoại."
+            explanation: "Sai. SQL chuẩn không tự từ chối `UPDATE` thiếu `WHERE` dù bảng có khóa ngoại (trừ khi bật chế độ safe-updates ở một số công cụ client hoặc câu lệnh vi phạm ràng buộc)."
+          - id: B
+            answer: "Xóa toàn bộ dữ liệu bảng cùng các chỉ mục đang tồn tại."
+            explanation: "Sai. `UPDATE` chỉ cập nhật giá trị dữ liệu trong các hàng hiện có chứ không xóa bảng hay chỉ mục."
+          - id: C
+            answer: "Cập nhật duy nhất hàng đầu tiên theo thứ tự khóa chính."
+            explanation: "Sai. Không có `WHERE` (hay giới hạn tương tự), `UPDATE` tác động lên toàn bộ các hàng chứ không chỉ hàng đầu tiên."
+          - id: D
+            answer: "Có thể thay đổi tất cả hàng của bảng khi chạy lệnh."
+            explanation: "Đúng. Khi thiếu mệnh đề `WHERE` để giới hạn điều kiện, lệnh `UPDATE` sẽ áp dụng phép gán mới cho toàn bộ các hàng hiện có trong bảng, dễ gây sai lệch dữ liệu diện rộng."
+        correctAnswerId: D
+      - index: 9
+        question: "Khác biệt cơ bản giữa DELETE và DROP TABLE là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "DELETE xóa hàng; DROP TABLE loại bỏ đối tượng bảng."
+            explanation: "Đúng. `DELETE` là lệnh DML chỉ xóa dữ liệu (các hàng thỏa `WHERE`) và giữ nguyên cấu trúc bảng/index/ràng buộc, còn `DROP TABLE` là lệnh DDL xóa hoàn toàn định nghĩa bảng cùng toàn bộ dữ liệu và phụ thuộc liên quan."
+          - id: B
+            answer: "DELETE đổi tên bảng; DROP TABLE chỉ xóa chỉ mục phụ."
+            explanation: "Sai. Đổi tên bảng dùng `ALTER TABLE ... RENAME`, còn `DROP INDEX` mới chỉ xóa chỉ mục."
+          - id: C
+            answer: "DELETE chỉ xóa index; DROP TABLE khôi phục các hàng."
+            explanation: "Sai. `DELETE` không xóa index và `DROP TABLE` hủy bỏ bảng chứ không khôi phục hàng."
+          - id: D
+            answer: "DELETE xóa schema; DROP TABLE chỉ xóa một vài hàng."
+            explanation: "Sai. `DROP SCHEMA` mới xóa schema; `DELETE` xóa hàng trong bảng còn `DROP TABLE` xóa cả bảng."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Giao dịch ACID và kiểm soát truy cập đồng thời"
+    questions:
+      - index: 0
+        question: "Trong ACID, tính nguyên tử (Atomicity) yêu cầu điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giao dịch luôn cho kết quả nhanh hơn mọi truy vấn độc lập."
+            explanation: "Sai. Atomicity nói về tính toàn vẹn \"tất cả hoặc không có gì\" của giao dịch, không phải tốc độ thực thi."
+          - id: B
+            answer: "Các giao dịch chạy nối tiếp theo thứ tự người dùng gửi."
+            explanation: "Sai. Việc chạy đồng thời nhưng kết quả tương đương tuần tự là tính cô lập (Isolation) ở mức cao, không phải Atomicity."
+          - id: C
+            answer: "Các thay đổi trong giao dịch được áp dụng trọn vẹn hoặc hủy."
+            explanation: "Đúng. Atomicity đảm bảo mọi thao tác trong một transaction được xem là một đơn vị không thể chia cắt: hoặc tất cả thành công khi `COMMIT`, hoặc tất cả được hoàn tác sạch sẽ nếu có lỗi hoặc `ROLLBACK`."
+          - id: D
+            answer: "Giao dịch không cần ghi log vì bộ nhớ giữ kết quả."
+            explanation: "Sai. Để hỗ trợ `ROLLBACK` và phục hồi khi gặp sự cố giữa chừng, DBMS thường phải ghi log (undo/redo/WAL) chứ không chỉ giữ ở bộ nhớ."
+        correctAnswerId: C
+      - index: 1
+        question: "Trong ACID, tính bền vững (Durability) nói đến điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi truy vấn đều chạy trên một bản sao dữ liệu tạm thời."
+            explanation: "Sai. Chạy trên bản sao tạm thời mà không lưu bền khi commit sẽ làm mất dữ liệu sau sự cố, trái với Durability."
+          - id: B
+            answer: "Mọi thao tác đọc phải nhìn thấy thay đổi chưa commit ngay."
+            explanation: "Sai. Việc nhìn thấy thay đổi chưa commit là hiện tượng dirty read (vi phạm Isolation), không liên quan đến Durability."
+          - id: C
+            answer: "Kết quả đã commit phải tồn tại qua các sự cố được bảo vệ."
+            explanation: "Đúng. Durability bảo đảm rằng một khi transaction đã `COMMIT` thành công, mọi thay đổi của nó đã được ghi bền vững (thường qua log/WAL xuống bộ nhớ ổn định) và không bị mất ngay cả khi hệ thống sập nguồn hoặc khởi động lại."
+          - id: D
+            answer: "Mọi transaction phải kết thúc trong một khoảng thời gian cố định."
+            explanation: "Sai. Durability không đặt giới hạn thời gian chạy cố định cho transaction."
+        correctAnswerId: C
+      - index: 2
+        question: "Khi cần hủy các thay đổi chưa commit trong một giao dịch, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ROLLBACK để hoàn tác các thay đổi chưa xác nhận."
+            explanation: "Đúng. Lệnh `ROLLBACK` hủy bỏ toàn bộ các thay đổi đã thực hiện trong transaction hiện tại kể từ lúc bắt đầu và đưa dữ liệu về trạng thái nhất quán trước đó."
+          - id: B
+            answer: "GRANT để thay đổi quyền chạy của transaction hiện tại."
+            explanation: "Sai. `GRANT` là lệnh cấp quyền truy cập cho người dùng hoặc role, không liên quan đến điều khiển giao dịch."
+          - id: C
+            answer: "SELECT để tải lại dữ liệu và tự hủy các lệnh đã ghi."
+            explanation: "Sai. `SELECT` chỉ truy vấn đọc dữ liệu chứ không tự hủy các lệnh ghi trước đó trong transaction."
+          - id: D
+            answer: "COMMIT để ghi nhận các thay đổi đang chờ xác nhận."
+            explanation: "Sai. `COMMIT` xác nhận và lưu vĩnh viễn các thay đổi của transaction, ngược lại với việc hủy thay đổi."
+        correctAnswerId: A
+      - index: 3
+        question: "Hiện tượng dirty read xảy ra trong trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giao dịch đọc lại cùng hàng sau khi giao dịch khác commit."
+            explanation: "Sai. Đọc lại cùng hàng thấy giá trị mới đã được giao dịch khác `COMMIT` là hiện tượng non-repeatable read, không phải dirty read."
+          - id: B
+            answer: "Giao dịch đọc thay đổi của giao dịch khác chưa commit."
+            explanation: "Đúng. Dirty read xảy ra khi một giao dịch đọc được dữ liệu vừa bị giao dịch khác sửa đổi nhưng chưa `COMMIT` (dữ liệu này có thể bị `ROLLBACK` ngay sau đó)."
+          - id: C
+            answer: "Giao dịch nhận thêm hàng mới thỏa điều kiện khi truy vấn lại."
+            explanation: "Sai. Xuất hiện thêm hàng mới thỏa điều kiện lọc sau khi giao dịch khác `COMMIT` là hiện tượng phantom read."
+          - id: D
+            answer: "Giao dịch đọc dữ liệu đã được commit trước khi bắt đầu."
+            explanation: "Sai. Đọc dữ liệu đã `COMMIT` trước khi bắt đầu giao dịch là hành vi đọc sạch hoàn toàn hợp lệ."
+        correctAnswerId: B
+      - index: 4
+        question: "Non-repeatable read là hiện tượng nào khi cùng một giao dịch đọc lại dữ liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một giao dịch đọc được dữ liệu mới chưa commit từ phiên khác."
+            explanation: "Sai. Đọc dữ liệu mới chưa commit từ phiên khác là dirty read."
+          - id: B
+            answer: "Một hàng chỉ được ghi lại trong chính giao dịch đang đọc."
+            explanation: "Sai. Giao dịch tự đọc thay đổi của chính mình là bình thường, không phải bất thường đồng thời non-repeatable read."
+          - id: C
+            answer: "Một câu truy vấn dùng chỉ mục mới nên đổi thời gian chạy."
+            explanation: "Sai. Việc dùng chỉ mục mới chỉ làm thay đổi kế hoạch thực thi và tốc độ, không phải định nghĩa non-repeatable read."
+          - id: D
+            answer: "Một hàng đã đọc có giá trị đổi do giao dịch khác commit."
+            explanation: "Đúng. Non-repeatable read xảy ra khi trong cùng một giao dịch, hai lần đọc cùng một hàng trả về hai giá trị khác nhau vì ở giữa hai lần đọc có một giao dịch khác đã `UPDATE` hoặc `DELETE` hàng đó và `COMMIT`."
+        correctAnswerId: D
+      - index: 5
+        question: "Phantom read là hiện tượng nào khi thực hiện lại truy vấn theo điều kiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Truy vấn thấy dữ liệu chưa commit được chèn bởi transaction khác."
+            explanation: "Sai. Đọc dữ liệu chưa commit là dirty read; phantom read liên quan đến dữ liệu đã được giao dịch khác `COMMIT`."
+          - id: B
+            answer: "Truy vấn đọc lại cùng hàng nhưng sắp xếp cột theo thứ tự khác."
+            explanation: "Sai. Thay đổi thứ tự các cột là do câu `SELECT` viết khác đi, không phải lỗi đồng thời."
+          - id: C
+            answer: "Tập hàng thỏa điều kiện thay đổi do giao dịch khác commit."
+            explanation: "Đúng. Phantom read xảy ra khi cùng một truy vấn lọc theo điều kiện `WHERE` được chạy lại trong một giao dịch nhưng nhận về tập hợp hàng khác (thêm hoặc bớt hàng) do giao dịch khác đã `INSERT`/`DELETE` thỏa điều kiện và `COMMIT`."
+          - id: D
+            answer: "Giá trị một hàng có sẵn bị thay nhưng không thêm hay bớt hàng."
+            explanation: "Sai. Khi số lượng hàng không đổi mà giá trị trong một hàng đã đọc bị sửa bởi giao dịch khác commit thì đó là non-repeatable read."
+        correctAnswerId: C
+      - index: 6
+        question: "Trong hệ thống nhiều giao dịch đồng thời, khóa có vai trò chủ yếu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Điều phối truy cập xung đột để bảo vệ tính nhất quán dữ liệu."
+            explanation: "Đúng. Cơ chế khóa (locking) điều phối các thao tác truy cập xung đột (như nhiều giao dịch cùng sửa một hàng hoặc khóa đọc/ghi), ngăn mất cập nhật và bảo vệ tính nhất quán khi chạy đồng thời."
+          - id: B
+            answer: "Thay mọi quy tắc kiểm tra kiểu dữ liệu của các cột."
+            explanation: "Sai. Kiểm tra kiểu dữ liệu và ràng buộc miền giá trị thuộc về schema của bảng, không phải nhiệm vụ của khóa đồng thời."
+          - id: C
+            answer: "Ngăn mọi phiên kết nối chạy truy vấn chỉ đọc với cơ sở dữ liệu."
+            explanation: "Sai. Khóa không cấm mọi truy vấn chỉ đọc; với shared lock hoặc MVCC, các truy vấn đọc vẫn có thể chạy song song."
+          - id: D
+            answer: "Tự xóa các thay đổi bị lỗi từ mọi transaction đã commit."
+            explanation: "Sai. Các thay đổi đã `COMMIT` là bền vững; khóa dùng để điều phối trước khi commit chứ không xóa giao dịch đã commit."
+        correctAnswerId: A
+      - index: 7
+        question: "Khi hai giao dịch chờ tài nguyên do nhau giữ theo vòng, hiện tượng gì xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cache miss do dữ liệu chưa được nạp vào bộ nhớ truy vấn."
+            explanation: "Sai. Cache miss xảy ra khi trang dữ liệu không nằm sẵn trong buffer pool nên phải đọc từ đĩa, không phải tình huống chờ khóa vòng tròn."
+          - id: B
+            answer: "Deadlock do tồn tại vòng chờ giữa các giao dịch."
+            explanation: "Đúng. Khi giao dịch T1 giữ khóa A chờ khóa B trong khi T2 giữ khóa B chờ khóa A, hai bên tạo thành chu trình chờ vô hạn gọi là deadlock; DBMS phải phát hiện và hủy một giao dịch để giải phóng."
+          - id: C
+            answer: "Dirty read do truy vấn đọc dữ liệu chưa được commit."
+            explanation: "Sai. Dirty read là việc đọc dữ liệu chưa commit, không phải bế tắc chờ khóa."
+          - id: D
+            answer: "Phantom read do xuất hiện hàng mới trong một câu SELECT."
+            explanation: "Sai. Phantom read là sự xuất hiện hàng mới giữa hai lần truy vấn, không phải tình huống chờ khóa theo vòng."
+        correctAnswerId: B
+  - groupID: 5
+    groupName: "Chỉ mục, lựa chọn mô hình và vận hành dữ liệu"
+    questions:
+      - index: 0
+        question: "Chỉ mục B-tree thường giúp cải thiện tình huống truy vấn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng tốc mọi câu INSERT mà không làm phát sinh chi phí."
+            explanation: "Sai. Mỗi chỉ mục thêm vào thực chất làm `INSERT`, `UPDATE`, `DELETE` tốn thêm chi phí cập nhật cây chỉ mục chứ không giúp `INSERT` nhanh hơn."
+          - id: B
+            answer: "Loại bỏ nhu cầu lưu bảng gốc khi cần truy vấn dữ liệu."
+            explanation: "Sai. Chỉ mục là cấu trúc phụ trợ trỏ tới bảng gốc (trừ trường hợp covering index phục vụ index-only scan), không xóa bỏ nhu cầu lưu bảng gốc."
+          - id: C
+            answer: "Lấy toàn bộ hàng của bảng nhỏ không có điều kiện lọc."
+            explanation: "Sai. Khi lấy toàn bộ hàng của bảng nhỏ không có lọc, quét tuần tự toàn bảng (sequential scan) thường nhanh hơn đi qua B-tree."
+          - id: D
+            answer: "Lọc theo khóa chọn lọc hoặc điều kiện khoảng giá trị."
+            explanation: "Đúng. Nhờ cấu trúc cây cân bằng có thứ tự, B-tree hỗ trợ tìm kiếm rất nhanh theo khóa có độ chọn lọc cao (`=`) và các điều kiện khoảng (`<`, `>`, `BETWEEN`, `ORDER BY`)."
+        correctAnswerId: D
+      - index: 1
+        question: "Với chỉ mục ghép (customer_id, created_at), truy vấn nào thường có lợi thế?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lọc riêng cột created_at mà không dùng điều kiện customer_id."
+            explanation: "Sai. Do quy tắc tiền tố trái nhất (leftmost prefix), B-tree `(customer_id, created_at)` sắp xếp trước tiên theo `customer_id`, nên lọc riêng `created_at` mà thiếu `customer_id` thường không tận dụng được hiệu quả tìm kiếm trực tiếp của cây này."
+          - id: B
+            answer: "Lọc theo cột product_id không nằm trong hai cột của chỉ mục."
+            explanation: "Sai. Cột `product_id` không nằm trong chỉ mục ghép `(customer_id, created_at)` nên không dùng được chỉ mục này."
+          - id: C
+            answer: "Lọc theo cột status không nằm trong hai cột của chỉ mục."
+            explanation: "Sai. Cột `status` không thuộc chỉ mục `(customer_id, created_at)` nên không tận dụng được chỉ mục."
+          - id: D
+            answer: "Lọc customer_id rồi giới hạn khoảng created_at."
+            explanation: "Đúng. Lọc bằng theo cột dẫn đầu `customer_id` định vị ngay phân vùng dữ liệu của khách hàng đó trong chỉ mục, sau đó quét liên tục theo khoảng `created_at` đã được sắp sẵn."
+        correctAnswerId: D
+      - index: 2
+        question: "Khác biệt khái quát giữa cơ sở dữ liệu quan hệ và document là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quan hệ không tạo chỉ mục; document chỉ dùng chỉ mục khóa."
+            explanation: "Sai. Cả cơ sở dữ liệu quan hệ và document đều hỗ trợ tạo nhiều loại chỉ mục (B-tree, chỉ mục phụ, văn bản...)."
+          - id: B
+            answer: "Quan hệ chỉ lưu chuỗi; document chỉ lưu dữ liệu số."
+            explanation: "Sai. Cả hai mô hình đều hỗ trợ đa dạng kiểu dữ liệu như số, chuỗi, boolean, ngày giờ."
+          - id: C
+            answer: "Quan hệ tổ chức bảng; document lưu các tài liệu có cấu trúc."
+            explanation: "Đúng. CSDL quan hệ tổ chức dữ liệu thành các bảng có schema cố định gồm hàng và cột liên kết qua khóa; còn CSDL document (như MongoDB) lưu các tài liệu bán cấu trúc (JSON/BSON) linh hoạt theo từng bản ghi."
+          - id: D
+            answer: "Quan hệ luôn không hỗ trợ giao dịch; document luôn hỗ trợ."
+            explanation: "Sai. CSDL quan hệ nổi tiếng với hỗ trợ giao dịch ACID mạnh mẽ, và nhiều CSDL document hiện đại cũng đã hỗ trợ giao dịch nhiều tài liệu."
+        correctAnswerId: C
+      - index: 3
+        question: "Trong lựa chọn OLTP và kho dữ liệu phục vụ phân tích, nhận định nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "OLTP không cần chuẩn hóa; kho dữ liệu không dùng các phép tổng hợp."
+            explanation: "Sai. Ngược lại, hệ thống OLTP thường được chuẩn hóa cao để ghi/sửa nhanh và nhất quán, còn kho dữ liệu (OLAP) chuyên chạy các phép tổng hợp lớn."
+          - id: B
+            answer: "OLTP chỉ lưu dữ liệu tạm; kho dữ liệu chỉ lưu dữ liệu mới nhất."
+            explanation: "Sai. Cả OLTP lẫn kho dữ liệu đều lưu trữ dữ liệu bền vững; kho dữ liệu đặc biệt giữ nhiều dữ liệu lịch sử dài hạn."
+          - id: C
+            answer: "OLTP chủ yếu chạy báo cáo lịch sử; kho dữ liệu ưu tiên ghi từng đơn."
+            explanation: "Sai. Vai trò bị đảo ngược: OLTP xử lý ghi/đọc từng giao dịch nghiệp vụ trực tuyến, còn kho dữ liệu chạy báo cáo phân tích lịch sử."
+          - id: D
+            answer: "OLTP tối ưu giao dịch thường xuyên; kho dữ liệu thiên về phân tích."
+            explanation: "Đúng. Hệ thống OLTP tối ưu cho rất nhiều giao dịch ngắn, đọc/ghi đồng thời theo từng bản ghi (đặt hàng, chuyển tiền), trong khi kho dữ liệu (OLAP) tối ưu cho quét khối lượng lớn và tổng hợp phân tích."
+        correctAnswerId: D
+      - index: 4
+        question: "Nguyên tắc nào phù hợp khi kết nối và vận hành cơ sở dữ liệu cho ứng dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tái sử dụng kết nối, giới hạn quyền và kiểm tra khả năng phục hồi."
+            explanation: "Đúng. Dùng connection pool để tái sử dụng kết nối tránh chi phí bắt tay lặp lại, áp dụng nguyên tắc đặc quyền tối thiểu cho tài khoản ứng dụng và diễn tập sao lưu/khôi phục định kỳ là nền tảng vận hành tin cậy."
+          - id: B
+            answer: "Tạo kết nối mới mỗi câu SQL và lưu mật khẩu trong nhật ký."
+            explanation: "Sai. Mở kết nối mới mỗi câu SQL làm cạn tài nguyên và tăng độ trễ, còn ghi mật khẩu vào log gây rủi ro lộ lọt bảo mật nghiêm trọng."
+          - id: C
+            answer: "Cấp quyền quản trị cho mọi dịch vụ và chỉ dựa vào bộ nhớ cache."
+            explanation: "Sai. Cấp quyền quản trị cho mọi dịch vụ mở rộng bề mặt tấn công khi bị xâm nhập, và bộ nhớ cache không thể thay thế lưu trữ bền vững."
+          - id: D
+            answer: "Tắt mọi timeout và bỏ sao lưu vì dữ liệu đã được commit."
+            explanation: "Sai. Tắt timeout khiến kết nối treo kéo dài làm nghẽn hệ thống, còn bỏ sao lưu khiến không thể phục hồi khi hỏng đĩa hoặc xóa nhầm dữ liệu dù đã commit."
+        correctAnswerId: A

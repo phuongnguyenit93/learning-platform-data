@@ -1,0 +1,1257 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Phát sinh và chuẩn hóa Log ứng dụng Java"
+    cases:
+      - index: 0
+        situation: "Một công ty có 40 microservice Java trên Kubernetes đã triển khai Grafana Loki nhưng dashboard không có log từ dịch vụ thanh toán, trong khi truy cập trực tiếp pod vẫn xem được stdout; nhóm SRE cần khoanh vùng đoạn thu thập từ container tới kho log."
+        resolve: "Kiểm tra theo từng chặng từ node đến Loki: xác nhận DaemonSet Grafana Alloy đã chạy trên đúng worker node chứa pod thanh toán, kiểm tra rule discovery/relabel trong Alloy có loại bỏ nhầm namespace hoặc nhãn của dịch vụ thanh toán không, rồi đối chiếu log của Alloy và metric alloy_loki_write_sent_bytes / lỗi HTTP đẩy tới Loki."
+        knowledge: "Trong kiến trúc Kubernetes + Loki, stdout của container được runtime ghi xuống tệp trên node (/var/log/pods) để Alloy agent đọc và đẩy qua HTTP API tới Loki; khi pod vẫn có stdout mà Grafana trống, lỗi nằm ở bước khám phá mục tiêu (discovery), lọc pipeline của Alloy, nhãn truy vấn hoặc đường truyền tới Loki."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội hạ tầng cài Grafana Alloy dưới dạng DaemonSet để đọc log container; một số node mới được thêm vào cluster không có pod collector phù hợp nên log của workload trên các node này không xuất hiện trong Grafana."
+        resolve: "Kiểm tra nguyên nhân DaemonSet Alloy không lập lịch được lên các node mới (dùng kubectl describe daemonset và xem taints/tolerations, nodeSelector, resource requests hoặc priorityClass của node mới); bổ sung tolerations phù hợp (hoặc bỏ nodeSelector hạn chế) và cấu hình PriorityClass cao cho DaemonSet Alloy để tự động chạy trên mọi node mới gia nhập cụm."
+        knowledge: "DaemonSet của Kubernetes tự động triển khai một pod trên mỗi node thỏa mãn điều kiện lập lịch; khi node mới có taint đặc biệt (như workload GPU/spot) hoặc thiếu tài nguyên trống mà DaemonSet thiếu tolerations tương ứng, toàn bộ container trên node đó sẽ nằm ngoài vùng thu thập log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng Spring Boot ghi log vào tập tin trong filesystem của container thay vì stdout; sau khi pod được thay thế, các dòng lỗi quan trọng biến mất dù Alloy đang thu thập đúng đường log container mặc định."
+        resolve: "Chuyển cấu hình Logback/Log4j2 của ứng dụng Spring Boot sang sử dụng ConsoleAppender ghi log JSON ra stdout/stderr chuẩn của container (và loại bỏ ghi file cục bộ trong container nếu không gắn volume chuyên dụng); trường hợp bắt buộc phải giữ ghi file, gắn thêm sidecar collector đọc từ emptyDir dùng chung với ứng dụng."
+        knowledge: "Container runtime của Kubernetes chỉ tự động chuyển hướng luồng stdout/stderr của tiến trình chính vào thư mục /var/log/pods trên node để DaemonSet Alloy thu thập; các tệp log ghi bên trong lớp writable layer của container bị mất vĩnh viễn ngay khi pod bị xóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống Java ghi log JSON vào stdout nhưng thư viện ghi thêm stack trace trên nhiều dòng; khi tra lỗi trong Loki, phần stack trace bị chia thành nhiều entry không có trace ID và thời điểm liên kết không rõ ràng."
+        resolve: "Cấu hình Logback/Log4j2 sử dụng JSON encoder chuẩn (như logstash-logback-encoder hoặc ECS/OTel JSON layout) để gói trọn toàn bộ thông điệp và chuỗi stack_trace vào một trường JSON trên đúng một dòng duy nhất (single-line JSON), hoặc bật stage multiline trong Alloy để gom các dòng stack trace về cùng dòng đầu trước khi parse."
+        knowledge: "Collector mặc định coi mỗi ký tự xuống dòng trong stdout là một log entry tách biệt; nếu một ngoại lệ Java in stack trace thành hàng chục dòng rời rạc, các dòng stack frame phía sau mất hoàn toàn ngữ cảnh JSON (level, trace_id, timestamp) và không thể truy vấn liên kết trong Loki."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm phát triển chuyển log ứng dụng sang JSON có trường level, timestamp, service và trace_id, nhưng dashboard cũ lọc theo chuỗi ERROR thuần nên bỏ sót những sự kiện lỗi mới sau phát hành."
+        resolve: "Cập nhật các truy vấn LogQL trên dashboard và rule cảnh báo chuyển sang sử dụng bộ phân tích cấu trúc | json | level=\"ERROR\" (hoặc cấu hình Alloy trích xuất sẵn level làm label/structured metadata tùy quy ước), đồng thời rà soát toàn bộ chuỗi bộ lọc văn bản cũ trên Grafana để bảo đảm tương thích với định dạng JSON mới."
+        knowledge: "Log dạng JSON biểu diễn siêu dữ liệu dưới dạng cặp khóa-giá trị (\"level\":\"ERROR\") thay vì chuỗi thuần; việc chỉ lọc văn bản thô |= \"ERROR\" vừa có thể khớp nhầm vào nội dung thông điệp khác vừa dễ lệch với biểu thức regex cũ từng viết cho text log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một service Java ghi thời gian log theo múi giờ máy chủ còn collector sử dụng thời điểm tiếp nhận; khi nhiều vùng cùng gửi dữ liệu, các sự kiện trong Grafana xuất hiện sai thứ tự so với thời điểm giao dịch thực tế."
+        resolve: "Cấu hình ứng dụng Java luôn xuất trường timestamp ở định dạng ISO 8601 kèm múi giờ UTC (Z) hoặc offset rõ ràng, sau đó cấu hình stage.timestamp trong Grafana Alloy phân tích trực tiếp trường timestamp từ nội dung JSON làm thời gian chính thức của dòng log khi đẩy vào Loki thay vì dùng thời gian collector đọc file."
+        knowledge: "Nếu không phân tích timestamp gốc từ ứng dụng ở stage xử lý của collector, Loki ghi nhận thời gian tiếp nhận (ingestion time) bị trễ bởi hàng đợi và sai lệch múi giờ giữa các vùng, làm đảo lộn trình tự giao dịch xuyên vùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một microservice Java chạy qua nhiều thread và ghi trace_id trong MDC, nhưng một số dòng log từ CompletableFuture thiếu trường này; người trực không thể nối lỗi bất đồng bộ với request HTTP mặc dù trace đã được ghi."
+        resolve: "Bọc ExecutorService truyền vào CompletableFuture bằng Context/MDC propagator (như TaskDecorator, Context.taskWrapping() của OpenTelemetry kết hợp cầu nối MDC hoặc thư viện context-propagation) để sao chép ngữ cảnh trace_id sang thread thực thi mới lúc submit tác vụ và dọn dẹp sạch sau khi chạy xong."
+        knowledge: "Mapped Diagnostic Context (MDC) của SLF4J/Logback lưu dữ liệu trên biến ThreadLocal gắn với từng luồng riêng lẻ; khi tác vụ được chuyển giao sang worker thread của CompletableFuture hoặc ForkJoinPool, thread mới không tự thừa kế MDC nếu thiếu lớp bọc truyền ngữ cảnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một ứng dụng dùng logger bất đồng bộ với hàng đợi giới hạn; khi phát sinh hàng nghìn exception trong một giây, số log nhận tại Loki ít hơn số lỗi thực tế dù service vẫn đang hoạt động."
+        resolve: "Kiểm tra cấu hình AsyncAppender (discardingThreshold, queueSize, neverBlock) và loại bỏ tình trạng bão exception lặp lại ở mã nguồn (dùng rate-limit cho log lỗi lặp, không log stack trace dư thừa nhiều tầng); nâng kích thước hàng đợi hợp lý và tránh đặt discardingThreshold loại bỏ cả mức ERROR/WARN khi hàng đợi gần đầy nếu cần giữ log lỗi quan trọng."
+        knowledge: "Logger bất đồng bộ sử dụng ring buffer/blocking queue giới hạn trong RAM để không làm treo luồng nghiệp vụ khi stdout/đĩa chậm; khi tốc độ sinh log vượt khả năng tiêu thụ (thường do log storm lúc sự cố), chế độ neverBlock hoặc discarding sẽ chủ động đánh rơi bản ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Đội phát triển bật log DEBUG trên toàn bộ hệ thống trong giờ cao điểm để chẩn đoán lỗi; lưu lượng gửi log tăng hàng chục lần và collector bắt đầu tiêu thụ CPU lớn hơn chính ứng dụng cần theo dõi."
+        resolve: "Hạ ngay mức log toàn cụm về INFO/WARN để giải phóng collector và Loki; chỉ bật DEBUG có chọn lọc (theo một pod/service cụ thể qua Spring Boot Actuator /loggers hoặc theo request debug header) trong khung thời gian ngắn có giới hạn, đồng thời áp đặt rate limit ở mức ứng dụng hoặc collector."
+        knowledge: "Chi phí xử lý log ở cả ứng dụng (tạo chuỗi, serialize JSON) lẫn collector (đọc regex/JSON, nén, đẩy mạng) tỷ lệ thuận với số dòng và số byte phát sinh; bật DEBUG đại trà lúc tải đỉnh dễ biến đường ống thu thập log thành nút nghẽn tài nguyên trên node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một nhóm đặt toàn bộ payload HTTP request và response vào log JSON để kiểm tra lỗi đối tác; các bản ghi chứa token và thông tin khách hàng đi thẳng vào Loki và xuất hiện với mọi người có quyền xem datasource."
+        resolve: "Sửa ngay mã nguồn ứng dụng ngừng log nguyên văn HTTP header Authorization và payload chứa dữ liệu cá nhân/tài chính (PII/PCI), áp dụng cơ chế masking ngay tại tầng serializer/converter của Logback và cấu hình thêm bộ lọc stage.replace trong Alloy để che mờ các mẫu token/số thẻ trước khi đẩy lên Loki; xử lý xóa dữ liệu cũ đã lọt vào kho lưu trữ nếu chính sách yêu cầu."
+        knowledge: "Kho log tập trung thường cấp quyền đọc cho nhiều đội kỹ thuật để phục vụ chẩn đoán; ghi trực tiếp credential hoặc thông tin khách hàng vào log phá vỡ nguyên tắc bảo mật tối thiểu và tạo rủi ro lộ dữ liệu diện rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thiết kế Labels và quy ước định danh trong Loki"
+    cases:
+      - index: 0
+        situation: "Ứng dụng Java có trường order_id và user_id khác nhau ở mỗi request; đội vận hành biến cả hai trường thành nhãn Loki để tìm kiếm nhanh, khiến số lượng stream tăng chóng mặt khi chiến dịch bán hàng bắt đầu."
+        resolve: "Gỡ bỏ ngay order_id và user_id khỏi cấu hình tạo label của Alloy/Loki; chuyển hai trường này vào nội dung JSON dòng log hoặc structured metadata (trên các phiên bản Loki hỗ trợ) và giữ bộ nhãn chỉ mục ở tập cố định ít giá trị như cluster, namespace, service_name, level."
+        knowledge: "Loki chỉ đánh chỉ mục (index) tập hợp các nhãn (labels) và tạo một stream riêng biệt cho mỗi tổ hợp giá trị nhãn duy nhất; đưa trường có giá trị biến động vô hạn (high cardinality) như order_id, user_id vào label sẽ làm bùng nổ số lượng stream và tràn RAM ingester/index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một API nhiều tenant sử dụng nhãn tenant_id trên từng stream trong khi hàng chục nghìn tenant có lưu lượng thấp; bộ nhớ phục vụ index và số lượng stream tăng nhanh hơn tổng lượng log, khiến chi phí vận hành vượt dự toán."
+        resolve: "Loại bỏ tenant_id khỏi indexed stream labels đối với nhóm hàng chục nghìn tenant lưu lượng thấp; thay vào đó lưu tenant_id trong structured metadata hoặc thân JSON của log và dùng label ở mức độ thô hơn (như tier hoặc shard), hoặc sử dụng phân tách X-Scope-OrgID chỉ cho nhóm tenant lớn có hợp đồng tách biệt riêng."
+        knowledge: "Mỗi stream trong Loki dù chỉ chứa vài dòng log vẫn tiêu tốn bộ nhớ trên ingester để duy trì chunk mở và mục chỉ mục riêng; hàng chục nghìn stream lưu lượng cực thấp tạo ra tỷ lệ overhead trên mỗi byte log rất cao và làm phân mảnh các chunk trên object storage."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm SRE dùng Kubernetes pod UID làm label Loki; các pod được thay thế mỗi giờ làm nhãn đổi liên tục và stream cũ tồn tại dù service vẫn cùng chức năng, làm việc truy vấn lịch sử trở nên phân mảnh."
+        resolve: "Loại bỏ pod_uid khỏi bộ label Loki trong cấu hình relabel của Alloy; giữ các nhãn định danh ổn định qua các đợt deploy như cluster, namespace, service_name (hoặc app) làm stream labels, còn tên pod hoặc pod_uid chỉ lưu ở structured metadata nếu cần tra cứu vết cục bộ."
+        knowledge: "Mỗi khi pod tái tạo với pod UID mới, Loki phải đóng stream cũ và khởi tạo stream mới với hàng loạt chunk nhỏ; nhãn vòng đời ngắn hạn làm tăng đột biến số stream theo thời gian (churn) và giảm hiệu quả nén dữ liệu theo thời gian của chunk."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng ghi trace_id như label để liên kết log với tracing; mỗi request tạo một stream gần như riêng biệt nên query theo service chậm hơn đáng kể mặc dù khối lượng log không tăng."
+        resolve: "Gỡ ngay trace_id khỏi danh sách labels trong pipeline Alloy; chuyển trace_id vào structured metadata (đối với Loki 3.x) hoặc giữ trong thân log JSON để tìm kiếm theo bộ lọc nội dung sau khi chọn stream theo {service_name=..., namespace=...}."
+        knowledge: "Đặt trace_id làm label khiến mỗi HTTP request sinh ra một stream độc lập, biến truy vấn đọc log của một service trong 1 giờ thành thao tác mở và ghép hàng trăm nghìn chunk tí hon thay vì đọc tuần tự vài chunk nén lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Doanh nghiệp muốn lọc log theo mã đơn hàng từ Grafana, nhưng nhóm bảo trì lo ngại đưa order_id vào index; dữ liệu hiện chỉ được lưu trong nội dung dòng log nên các truy vấn không có bộ lọc nhãn ban đầu rất tốn tài nguyên."
+        resolve: "Sử dụng tính năng Structured Metadata của Loki cho order_id (hoặc giữ trong JSON và hướng dẫn người dùng luôn thu hẹp trước bằng stream selector như {namespace=\"orders\", service_name=\"order-service\"} kết hợp bộ lọc |= \"ORD-123\" hoặc | order_id=\"ORD-123\" trước khi chạy parser); tránh hoàn toàn việc biến order_id thành indexed label."
+        knowledge: "Loki tối ưu chi phí bằng cách dùng nhãn cấp thô để thu hẹp nhanh tập dữ liệu ứng viên rồi mới quét song song trên các chunk đã nén (grep phân tán); Structured Metadata cho phép gắn cặp khóa-giá trị high-cardinality vào metadata chunk mà không phình index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một đội chọn label service, namespace và environment cho Loki nhưng bỏ sót cluster; log từ hai cluster production có các nhãn giống nhau nên kết quả truy vấn bị trộn khi nhân viên điều tra sự cố của một cluster cụ thể."
+        resolve: "Bổ sung nhãn tĩnh cluster (hoặc region/cluster_name) vào cấu hình external_labels của loki.write / stage.static_labels trên Grafana Alloy tại mỗi cụm Kubernetes khác nhau, sau đó cập nhật các biến dropdown trên dashboard Grafana hỗ trợ lọc theo cluster."
+        knowledge: "Các nhãn tĩnh định danh hạ tầng cấp cụm (như cluster) là thành phần bắt buộc có cardinality cực thấp nhưng phân biệt rõ ràng nguồn phát sinh giữa các cụm production độc lập dùng chung một kho Loki tập trung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Trong mô hình đa vùng, mỗi collector tự ghi label region khác nhau về cách viết như ap-south và AP_SOUTH; Grafana hiển thị hai nhóm riêng cho cùng vùng nên dashboard tổng hợp không chính xác."
+        resolve: "Chuẩn hóa quy ước đặt tên nhãn tập trung (chữ thường, gạch ngang theo chuẩn vùng cloud như ap-south-1) trong module GitOps/Helm dùng chung cho toàn bộ Alloy collector, kiểm chứng bằng cấu hình static_labels thống nhất và cập nhật truy vấn dashboard hoặc stage chuẩn hóa dữ liệu nếu cần gộp chuyển tiếp."
+        knowledge: "Nhãn trong Loki phân biệt chính xác từng ký tự hoa/thường và dấu phân cách; sai lệch quy ước đặt tên giữa các bộ thu thập làm tách stream và phân mảnh dữ liệu tổng hợp trên các biểu đồ đa vùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một tổ chức dùng nhãn app lấy từ Kubernetes metadata nhưng nhiều nhóm triển khai không khai báo nhãn này nhất quán; một phần log bị gắn app=unknown và không xuất hiện trong trang vận hành theo từng service."
+        resolve: "Trong cấu hình discovery.relabel của Alloy, thiết lập chuỗi fallback ưu tiên nhiều nhãn Kubernetes chuẩn theo thứ tự (như app.kubernetes.io/name → app → tên controller/deployment → container_name) trước khi gán thành service_name, đồng thời đưa quy định bắt buộc nhãn Kubernetes chuẩn vào chính sách kiểm tra CI/CD (admission policy)."
+        knowledge: "Chất lượng điều hướng trên Grafana phụ thuộc trực tiếp vào độ đồng nhất của các nhãn Kubernetes nguồn; thiếu cơ chế relabel dự phòng hoặc kiểm soát chuẩn hóa manifest sẽ tạo ra nhóm unknown gây mất khả năng tìm kiếm theo dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Đội SRE đổi tên label application thành service_name trong pipeline Alloy nhưng các dashboard và cảnh báo Loki vẫn lọc theo tên cũ; log vẫn được nhận đều nhưng biểu đồ hiển thị không có dữ liệu sau triển khai."
+        resolve: "Thực hiện đổi tên nhãn theo lộ trình hai pha có tương thích ngược: trong giai đoạn chuyển tiếp, đồng bộ cập nhật toàn bộ dashboard Grafana và alert rule sang hỗ trợ cả hai hoặc tên mới service_name (hoặc tạm giữ cả hai nhãn tương thích nếu quy mô cho phép trong thời gian ngắn) trước khi xóa hẳn tên nhãn cũ khỏi Alloy."
+        knowledge: "Đổi tên nhãn index trong Loki là một thay đổi phá vỡ tương thích ngược (breaking schema change) đối với tất cả biểu thức LogQL, alert rule và biến dashboard đang tham chiếu trực tiếp vào tên nhãn cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một ứng dụng được chia thành nhiều container trong cùng pod gồm web, sidecar và worker; collector chỉ phân biệt pod mà không phân biệt container nên log lỗi network bị hiểu nhầm là do ứng dụng Java."
+        resolve: "Giữ lại nhãn container (lấy từ __meta_kubernetes_pod_container_name trong Alloy relabeling) làm một stream label có cardinality rất thấp trên mọi workload Kubernetes, và cập nhật dashboard mặc định cho phép lọc tách biệt giữa container ứng dụng Java với sidecar proxy."
+        knowledge: "Một Pod Kubernetes có thể chứa nhiều container đóng vai trò khác nhau (app, proxy sidecar, init/worker) với định dạng log và loại lỗi hoàn toàn khác biệt; thiếu nhãn container làm trộn lẫn luồng log ứng dụng với hạ tầng mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Thu thập Log với Grafana Alloy và kết nối đẩy tới Loki"
+    cases:
+      - index: 0
+        situation: "Nền tảng có batch job chạy vài giây rồi pod bị xóa; DaemonSet collector không đọc kịp log trước khi container runtime dọn tập tin khiến những lần chạy thất bại hiếm không để lại đủ bằng chứng."
+        resolve: "Thiết lập ttlSecondsAfterFinished hợp lý trên Kubernetes Job để giữ lại Pod và tệp log trên node thêm vài phút sau khi job kết thúc giúp DaemonSet Alloy đọc xong hoàn toàn, hoặc đối với các job ngắn quan trọng, đẩy log trực tiếp qua OTLP/HTTP ngay trước khi tiến trình job thoát (kèm flush)."
+        knowledge: "Việc thu thập tệp log trên node của DaemonSet Alloy diễn ra bất đồng bộ theo chu kỳ phát hiện tệp mới và đọc tail; nếu Job chạy chỉ vài giây rồi bị xóa pod ngay lập tức, container runtime có thể xóa symlink và tệp log trước khi Alloy kịp mở file đọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ chạy trên Kubernetes có pod CrashLoopBackOff; log của lần khởi động hiện tại được thu thập nhưng log ngay trước lần restart quan trọng lại không được tìm thấy, khiến đội SRE khó xác định lỗi khởi tạo."
+        resolve: "Kiểm tra cấu hình đường dẫn đọc log của Alloy trên node xem có thu thập các tệp log được giữ lại của container vừa thoát hay không (trong /var/log/pods/<ns>_<pod>_<uid>/<container>/ với các file 0.log, 1.log... được runtime giữ lại tối thiểu một phiên cũ), đảm bảo không loại trừ tệp xoay vòng gần nhất và tăng tần suất quét discovery file."
+        knowledge: "Khi container crash và restart nhanh trong cùng Pod, container runtime đổi tên tệp log của lần chạy trước (ví dụ từ 0.log thành 0.log.<timestamp> hoặc giữ 1.log cho phiên mới); nếu collector phản ứng chậm hoặc lọc nhầm tệp xoay vòng, những dòng exception cuối cùng trước crash sẽ bị bỏ sót."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm triển khai Alloy đọc log từ cả Kubernetes API và tệp trên node cho cùng một workload; mỗi dòng log được đẩy hai lần khiến số lỗi trong LogQL tăng gấp đôi so với số request thất bại thực tế."
+        resolve: "Chỉ chọn duy nhất một phương thức thu thập log chuẩn cho cụm Kubernetes (khuyến nghị đọc trực tiếp từ tệp trên node qua loki.source.file hoặc loki.source.kubernetes gắn hostPath /var/log/pods thay vì gọi song song cả API pod log stream lẫn đọc tệp node), tắt nguồn thu thập trùng lặp còn lại trong cấu hình Alloy."
+        knowledge: "Alloy hỗ trợ nhiều thành phần source thu thập log Kubernetes (qua API server hoặc đọc tệp trực tiếp trên node); kích hoạt đồng thời hai source trên cùng tập Pod sẽ nhân đôi hoàn toàn dữ liệu đẩy về Loki và gây tải thừa lên kube-apiserver."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một cluster dùng nhiều DaemonSet thu thập log trong giai đoạn chuyển từ agent cũ sang Alloy; hai collector cùng đọc một vị trí và log xuất hiện lặp trong Loki mà không có dấu hiệu cho biết nguồn bị nhân đôi."
+        resolve: "Trong giai đoạn di chuyển song song hai agent, gắn nhãn tạm thời hoặc định tuyến collector mới sang tenant/stream tách biệt (hoặc thực hiện chuyển đổi cuốn chiếu theo từng namespace/node selector không chồng lấn giữa agent cũ và Alloy), sau đó gỡ bỏ hẳn DaemonSet cũ ngay khi xác nhận Alloy thu thập đủ."
+        knowledge: "Hai DaemonSet collector cùng theo dõi thư mục /var/log/pods trên cùng một node và ghi vào cùng bộ nhãn Loki sẽ tạo ra các bản ghi trùng hệt nhau trong cùng stream mà không có cơ chế khử trùng mặc định phía ingest."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Doanh nghiệp triển khai Alloy dạng Deployment tập trung để đọc log pod trên toàn cluster, nhưng một số đường dẫn log chỉ tồn tại trên filesystem của từng node; collector trung tâm không thấy dữ liệu của nhiều workload."
+        resolve: "Triển khai Grafana Alloy đọc log container ở dạng DaemonSet (mỗi worker node có đúng 1 pod Alloy gắn hostPath tới /var/log/pods) thay vì chạy Deployment tập trung, chỉ dùng Deployment tập trung cho vai trò gateway nhận push từ mạng (OTLP/HTTP) nếu cần."
+        knowledge: "Tệp log của container được kubelet và container runtime ghi cục bộ trên đĩa của từng worker node riêng biệt; một pod Deployment tập trung chỉ nhìn thấy đĩa của node mà nó đang chạy chứ không truy cập được tệp trên các node khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một worker xử lý dữ liệu ghi log vào thư mục được mount trên persistent volume; đội vận hành đổi collector sang đọc file tail nhưng sau khi xoay file, các dòng mới không được nhận dù file log trên volume vẫn tăng."
+        resolve: "Kiểm tra cơ chế xoay file (logrotate copytruncate so với create/rename) và cấu hình vị trí lưu trữ offsets (positions file) của collector: ưu tiên chuyển log rotation sang chế độ rename-and-reopen hoặc dùng wildcard đường dẫn tệp hợp lý, kiểm tra quyền truy cập thư mục mount giữa container ứng dụng và collector sidecar/node, và đảm bảo Alloy cập nhật theo dõi tệp mới mở."
+        knowledge: "Trình tail file theo dõi tệp dựa trên cả đường dẫn lẫn inode; khi cơ chế xoay file dùng copytruncate không tương thích hoặc thay đổi tệp nhanh dưới tải cao trên persistent volume, con trỏ đọc (offset) có thể bị kẹt ở inode cũ hoặc bỏ lỡ phần cuối trước khi cắt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một ứng dụng Java sử dụng log rotation đổi tên file mỗi giờ; cấu hình thu thập chỉ theo dõi một tên file cố định nên dữ liệu trong lúc chuyển file bị mất hoặc đọc lại nhiều lần sau restart collector."
+        resolve: "Cấu hình nguồn file trong Alloy khớp bằng mẫu glob (như /var/log/app/*.log) kết hợp lưu tệp positions.yaml trên volume bền vững ở node (hostPath), đồng thời đảm bảo ứng dụng Java dùng chiến lược xoay file tạo tệp mới theo tên ngày giờ hoặc đổi tên chuẩn (không xóa đè tức thì tệp cũ) để collector đọc hết tệp cũ trước khi chuyển sang tệp mới."
+        knowledge: "Lưu trữ trạng thái con trỏ đọc (positions) theo file path và inode giúp Alloy nhớ chính xác byte đã đọc sau restart; kết hợp theo dõi cả tệp đang xoay vòng bằng pattern mở rộng tránh mất những dòng cuối khi ứng dụng đổi tên file mỗi giờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Trong một lần node Kubernetes đầy đĩa, kubelet và container runtime xóa các tệp log cũ trước khi Alloy kịp gửi; đội quản trị phát hiện thiếu log ngay giai đoạn ứng dụng tăng lỗi 500."
+        resolve: "Khắc phục tình trạng đầy đĩa trên node (tách phân vùng đĩa riêng cho /var/log, giới hạn dung lượng xoay vòng log container hợp lý ở kubelet containerLogMaxSize/containerLogMaxFiles), tăng CPU/băng thông đẩy của Alloy trên node tải nặng và đặt cảnh báo sớm mức độ sử dụng đĩa node cùng chỉ số lag đọc file của Alloy."
+        knowledge: "Khi dung lượng ổ đĩa trên node chạm ngưỡng DiskPressure, kubelet ưu tiên thu dọn rác và các tệp log cũ để giữ sống hệ thống; nếu Alloy đang bị nghẽn đẩy về Loki, các tệp log chưa kịp đọc sẽ bị xóa mất trước khi ra khỏi node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một nhóm cài Alloy và bắt đầu đẩy log qua HTTP tới Loki, nhưng Loki trả 429 khi ingestion chạm giới hạn; backlog trong collector tăng và dữ liệu hiển thị trễ so với thời điểm xảy ra lỗi."
+        resolve: "Kiểm tra metric rate-limit tại Loki distributor và điều chỉnh cấu hình limits_config (ingestion_rate_mb, ingestion_burst_size_mb, per_stream_rate_limit) tương xứng với lưu lượng hợp lệ, đồng thời tìm nguồn sinh log bất thường (như dịch vụ bật nhầm DEBUG hoặc bão stack trace) để cắt giảm tận gốc và cấu hình retry/backoff + queue trên Alloy."
+        knowledge: "HTTP 429 Too Many Requests từ Loki distributor báo hiệu lưu lượng đẩy log vượt ngưỡng rate limit cấu hình theo tenant hoặc theo stream; khi gặp 429, collector phải lùi lại (backoff) và dồn dữ liệu vào hàng đợi, gây trễ thời gian hiển thị trên Grafana."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một cluster có kết nối tới Loki bị gián đoạn 20 phút; collector lưu được một phần log tạm thời nhưng sau khi phục hồi vẫn thiếu các dòng cuối, buộc SRE đánh giá bộ đệm và giới hạn tài nguyên của luồng thu thập."
+        resolve: "Kiểm tra cấu hình WAL (Write-Ahead Log) của loki.write trong Alloy và dung lượng đĩa cấp cho thư mục lưu trữ tạm thời, đảm bảo kích thước hàng đợi/WAL đủ chứa tối thiểu 30–60 phút lưu lượng log đỉnh (hoặc bật lưu giữ file log trên node đủ lâu để collector tail tiếp sau khi hết gián đoạn) kèm giám sát dung lượng hàng đợi của collector."
+        knowledge: "Bộ đệm RAM của collector rất nhỏ và mất sạch nếu pod restart; muốn sống sót qua các đợt mất kết nối kéo dài 20 phút mà không mất log, collector cần WAL bền vững trên đĩa đủ lớn hoặc thời gian giữ file gốc trên node phải dài hơn thời gian sự cố mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Doanh nghiệp chạy Loki trong mạng riêng với chứng chỉ TLS tự cấp; Alloy không tin CA của endpoint ghi log nên kết nối push thất bại dù kiểm tra DNS và TCP từ pod vẫn thành công."
+        resolve: "Tạo Kubernetes Secret/ConfigMap chứa chứng chỉ Root CA nội bộ, mount vào pod Grafana Alloy và khai báo ca_file trong khối tls_config của loki.write trên Alloy (tránh tắt kiểm tra chứng chỉ với insecure_skip_verify trong production), sau đó kiểm tra log kết nối của Alloy xác nhận bắt tay TLS thành công."
+        knowledge: "Alloy mặc định chỉ tin cậy bộ CA công cộng có trong container image; khi endpoint Loki dùng chứng chỉ ký bởi CA nội bộ (self-signed hoặc private PKI), client bắt buộc phải được cung cấp tệp CA tin cậy để xác minh danh tính máy chủ đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một tổ chức chuyển Loki gateway sang hostname mới nhưng cấu hình Alloy vẫn giữ URL cũ; một số collector tiếp tục gửi vào cụm trước, khiến log truy vấn ở Grafana của cụm mới bị thiếu không theo quy luật."
+        resolve: "Cập nhật đồng bộ địa chỉ endpoint mới của loki.write qua GitOps tới toàn bộ cụm collector, kiểm tra lại trạng thái rollout tất cả pod DaemonSet Alloy (đảm bảo không có pod nào bị kẹt chưa khởi động lại nhận ConfigMap mới), và tắt quyền nhận ghi ở URL gateway cũ sau khi lưu lượng đẩy về 0."
+        knowledge: "Thay đổi ConfigMap cấu hình cho Alloy không tự động cập nhật nếu pod collector không hỗ trợ reload hoặc chưa được rollout restart đồng bộ trên mọi node; sự lệch phiên bản cấu hình giữa các node gây mất log ngẫu nhiên theo vị trí pod ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một nền tảng yêu cầu xác thực khi đẩy log; sau khi luân chuyển credential ở proxy trước Loki, các collector bắt đầu nhận 401 nhưng Grafana vẫn hiển thị log lịch sử và không có cảnh báo riêng cho mất ingest, gây chậm phát hiện gián đoạn thu thập."
+        resolve: "Cập nhật ngay token/mật khẩu mới trong Secret gắn cho Alloy và rollout để khôi phục ingest; đồng thời thiết lập quy trình xoay vòng credential không gián đoạn (hỗ trợ hai token song song trong thời gian chuyển đổi) và tạo cảnh báo trên metric nội bộ của Alloy (như tỷ lệ loki_write_dropped_bytes hoặc mã lỗi HTTP 4xx/5xx khi push) cùng canary log tự động."
+        knowledge: "Giám sát chỉ dựa trên dữ liệu đã vào được Grafana không phát hiện được sự cố đứt gãy ngay tại cổng đẩy log vì lịch sử cũ vẫn hiển thị bình thường; bắt buộc phải giám sát trạng thái đẩy đi (push error rate) ngay trên chính collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Nhóm vận hành thêm cổng ghi log mới vào firewall nhưng chỉ mở từ namespace ứng dụng, không mở từ namespace collector; log của ứng dụng vẫn xuất stdout nhưng Alloy không kết nối được tới Loki."
+        resolve: "Kiểm tra NetworkPolicy và firewall giữa namespace chứa DaemonSet Alloy (thường là monitoring/observability) và namespace/endpoint của Loki gateway, bổ sung rule cho phép egress từ pod Alloy tới đúng cổng Loki mới (như 3100 hoặc 443) và kiểm chứng bằng lệnh kiểm tra kết nối trực tiếp từ pod Alloy."
+        knowledge: "Trong mô hình thu thập log qua DaemonSet, chính các pod collector mới là bên mở kết nối mạng tới Loki chứ không phải pod ứng dụng; mở quy tắc firewall nhầm cho namespace ứng dụng sẽ không giải quyết được kết nối đẩy log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Pipeline xử lý Timestamp, Parsing và Che dữ liệu nhạy cảm"
+    cases:
+      - index: 0
+        situation: "Một service ghi log với timestamp từ thiết bị IoT bị lệch đồng hồ hai ngày; Loki từ chối nhiều dòng do thời gian quá cũ hoặc ngoài cửa sổ cho phép, khiến biểu đồ không phản ánh lượng sự kiện đã gửi."
+        resolve: "Kiểm tra cấu hình reject_old_samples và reject_old_samples_max_age / creation_grace_period trong Loki limits_config; khắc phục đồng bộ đồng hồ NTP trên thiết bị IoT tại nguồn, hoặc đối với thiết bị ngoại vi không tin cậy đồng hồ thì bỏ qua trích xuất timestamp từ payload thiết bị (dùng thời điểm server nhận hợp lý và lưu timestamp thiết bị gốc thành trường nội dung để đối chiếu)."
+        knowledge: "Loki mặc định từ chối các mẫu log có timestamp quá cũ so với hiện tại (reject_old_samples_max_age) hoặc nằm ở tương lai vượt ngưỡng grace period để bảo vệ chỉ mục và tránh đẩy dữ liệu vào các chunk cũ đã đóng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một pipeline nhận log từ nhiều node có đồng hồ không đồng bộ; các dòng thuộc cùng stream đến sai trật tự thời gian và một phần bị từ chối, khiến nhân viên trực không thể dựng chuỗi sự cố."
+        resolve: "Ép đồng bộ dịch vụ NTP/chrony trên toàn bộ worker node để giữ sai số đồng hồ dưới vài chục mili giây, đảm bảo bật unordered_writes: true trên Loki (mặc định bật ở các bản Loki hiện đại) và tách nhãn phân biệt theo nguồn/node/pod phù hợp thay vì gom nhiều máy lệch giờ vào chung một stream đơn."
+        knowledge: "Trong các phiên bản Loki cũ hoặc khi tắt unordered_writes, mỗi stream yêu cầu timestamp tăng dần nghiêm ngặt; ngay cả khi Loki đã hỗ trợ ghi không theo thứ tự, đồng hồ lệch giữa các nguồn trong cùng stream vẫn làm sai thứ tự nhân quả trên giao diện xem log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội phát triển chuyển định dạng timestamp từ ISO 8601 có timezone sang chuỗi không có timezone; collector phân tích thời gian theo mặc định khác làm log hiện lệch nhiều giờ trong Grafana."
+        resolve: "Sửa lại cấu hình logger của ứng dụng luôn ghi timestamp theo chuẩn RFC3339/ISO 8601 có hậu tố múi giờ UTC (ví dụ 2026-11-28T08:15:30.123Z), đồng thời trong lúc chờ phát hành bản sửa, bổ sung tham số location trong stage.timestamp của Alloy cho khớp chính xác múi giờ mà ứng dụng đang ghi (như Asia/Ho_Chi_Minh)."
+        knowledge: "Khi chuỗi timestamp thiếu ký hiệu múi giờ (offset hoặc Z), bộ phân tích thời gian của collector mặc định coi đó là giờ UTC; nếu ứng dụng ghi theo giờ địa phương +07:00 mà thiếu offset, toàn bộ log bị đẩy lệch đi 7 giờ trên trục thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng phát log JSON nhưng vài dòng chứa dấu nháy không được escape do dữ liệu người dùng; stage parse JSON của Alloy không nhận các dòng đó và những trường quan trọng biến mất khỏi metadata."
+        resolve: "Khắc phục ngay tận gốc ở tầng ứng dụng bằng cách luôn dùng thư viện serialize JSON chuẩn (Jackson/Gson/Logstash encoder) thay vì tự ghép chuỗi thủ công khi tạo log JSON; trong Alloy, kiểm tra lỗi parse qua metric và đảm bảo không drop toàn bộ dòng khi stage.json lỗi để vẫn giữ lại nội dung thô phục vụ điều tra."
+        knowledge: "Tự ghép chuỗi JSON bằng nối chuỗi String dễ bị hỏng cú pháp (malformed JSON) khi dữ liệu người dùng chứa dấu ngoặc kép hoặc ký tự xuống dòng chưa thoát; stage.json của collector chỉ trích xuất được trường từ các bản ghi JSON hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhóm cấu hình Alloy chỉ chuyển tiếp log có level WARN trở lên; trong lúc điều tra một lỗi retry, các dòng INFO mô tả chuyển trạng thái đã bị loại tại collector và không thể lấy lại từ Loki."
+        resolve: "Gỡ bỏ rule stage.drop lọc cứng theo level WARN trên toàn cục đối với các dịch vụ giao dịch cốt lõi; nếu cần tiết kiệm chi phí lưu trữ, chỉ lọc bỏ các đường dẫn nhiễu vô hại (như /health, /metrics) hoặc áp dụng sampling có kiểm soát thay vì vứt bỏ toàn bộ log INFO chuyển trạng thái nghiệp vụ."
+        knowledge: "Log bị drop ở tầng collector (stage.drop) không bao giờ được đẩy lên Loki nên mất vĩnh viễn không thể khôi phục khi điều tra sự cố; việc cắt giảm chi phí tại collector phải cân bằng với nhu cầu giữ ngữ cảnh chẩn đoán giao dịch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng ghi thông tin giao dịch vào log multiline không theo mẫu bắt đầu thống nhất; parser gộp nhầm exception của request này với message của request khác làm việc điều tra nguyên nhân sai lệch."
+        resolve: "Chuẩn hóa cấu trúc phát sinh log ở ứng dụng (ưu tiên xuất single-line JSON hoặc ép mọi dòng log bắt đầu bằng một tiền tố cố định chuẩn mực như ISO timestamp ^\\d{4}-\\d{2}-\\d{2}T), sau đó cấu hình stage.multiline trong Alloy khớp chính xác mẫu firstline đó kèm max_wait_time và max_lines hợp lý."
+        knowledge: "Stage multiline của Alloy dựa vào biểu thức chính quy firstline để nhận biết ranh giới bắt đầu một bản ghi mới; nếu ứng dụng không thống nhất định dạng dòng đầu, bộ gom dòng sẽ ghép dính hai sự kiện độc lập vào làm một."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội vận hành dùng pipeline redaction che giá trị access_token trong log JSON, nhưng token còn xuất hiện trong URL và stack trace dạng văn bản; dữ liệu nhạy cảm vẫn tới Loki sau khi chính sách bảo mật được công bố."
+        resolve: "Bổ sung quy tắc stage.replace trong Alloy dùng biểu thức chính quy quét trên toàn bộ dòng log thô (như bắt tham số URL access_token=[^&\\s]+, chuỗi Bearer [A-Za-z0-9._-]+) bên cạnh xóa trường JSON, đồng thời yêu cầu ứng dụng không truyền token qua query string URL ngay từ đầu."
+        knowledge: "Xử lý che dữ liệu chỉ dựa vào tên khóa JSON không bảo vệ được thông tin nhạy cảm rò rỉ trong chuỗi tự do, URL query parameters hoặc thông điệp ngoại lệ; chính sách redaction cần kết hợp cả làm sạch tại nguồn lẫn regex toàn dòng ở collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một tập đoàn quy định bỏ trường email trước khi lưu log tập trung; ứng dụng cũ phát email trong message tự do nên pipeline chỉ xóa được trường JSON, khiến việc tuân thủ cần kiểm tra cả nội dung không cấu trúc."
+        resolve: "Kết hợp hai lớp xử lý trong Alloy: xóa/băm trường email trong dữ liệu có cấu trúc và áp dụng stage.replace với pattern regex nhận diện địa chỉ email trên toàn bộ thông điệp văn bản tự do (thay bằng [REDACTED_EMAIL]), đồng thời thêm kiểm thử pipeline định kỳ trên mẫu log giả lập chứa email để kiểm chứng tuân thủ."
+        knowledge: "Dữ liệu cá nhân (PII) trong hệ thống cũ thường nằm lẫn trong thông điệp log văn bản tự do không theo schema cố định; chỉ dựa vào bộ lọc khóa JSON sẽ để lọt dữ liệu nhạy cảm vi phạm chính sách bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một service ghi log theo chuẩn logfmt, trong khi Alloy đang dùng stage xử lý JSON; các nhãn level và service lấy được từ ứng dụng Java mới nhưng biến mất ở service cũ, làm dashboard đánh giá sai tỷ lệ lỗi."
+        resolve: "Phân nhánh pipeline xử lý trong Alloy dựa trên nhãn/annotation định dạng của từng workload (sử dụng stage.match theo selector service hoặc chạy thử stage.logfmt cho nguồn logfmt bên cạnh stage.json cho nguồn JSON) để trích xuất đồng nhất trường level và service trước khi gửi vào Loki."
+        knowledge: "Stage phân tích định dạng (stage.json so với stage.logfmt) chỉ hiểu đúng cú pháp tương ứng; áp dụng một pipeline JSON đồng loạt lên dịch vụ xuất logfmt làm các giai đoạn trích xuất phía sau bỏ qua bản ghi và thiếu trường phân loại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một ứng dụng Kotlin ghi exception dưới dạng JSON có trường nested, nhưng pipeline chỉ trích xuất các trường cấp cao nhất; truy vấn lỗi theo mã exception không tìm ra những sự kiện thực sự chứa mã đó."
+        resolve: "Cập nhật stage.json trong Alloy sử dụng cú pháp JMESPath chỉ định rõ đường dẫn lồng nhau (ví dụ expressions: {error_code: \"error.code\", exception_class: \"error.class\"}) để trích xuất trường lồng nhau vào structured metadata hoặc làm phẳng cấu trúc JSON ngay từ bộ encoder của ứng dụng."
+        knowledge: "Stage json mặc định hoặc cấu hình phẳng chỉ lấy các khóa ở tầng gốc JSON; muốn truy xuất giá trị bên trong đối tượng JSON lồng nhau ở collector hoặc LogQL cần khai báo biểu thức đường dẫn JMESPath tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Kiểm soát Cardinality và Structured Metadata"
+    cases:
+      - index: 0
+        situation: "Một pipeline thu thập trích xuất nhãn HTTP path nguyên vẹn; path chứa UUID và mã khách hàng nên stream cardinality tăng mạnh dù đội thiết kế nghĩ route giữa các service chỉ có vài mẫu cố định."
+        resolve: "Gỡ ngay trường HTTP path thô khỏi danh sách labels trong Alloy; nếu thực sự cần phân tích theo route làm nhãn hoặc metadata, chuẩn hóa URL về dạng route template (như /api/v1/users/:id thay thế UUID/số bằng placeholder qua stage.replace hoặc xuất từ Spring http.route) và giữ path đầy đủ ở thân log."
+        knowledge: "Đưa đường dẫn URL chưa tham số hóa (chứa UUID, mã đơn, email) làm stream label khiến số lượng stream tăng tuyến tính theo số lượng đối tượng nghiệp vụ, tương đương lỗi high cardinality nghiêm trọng trong Loki."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội SRE muốn so sánh số lỗi theo HTTP route nhưng ứng dụng chỉ ghi URL thực tế chứa ID động; nếu dùng URL làm nhãn, lượng stream tăng bất thường và biểu đồ bị chia theo từng bản ghi."
+        resolve: "Cấu hình ứng dụng Spring Boot ghi thêm trường route_template (lấy từ thuộc tính HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE hoặc OpenTelemetry http.route) vào log JSON, hoặc dùng LogQL replace/pattern chuẩn hóa ID động ngay trong truy vấn tổng hợp thay vì đẩy URL thô thành label."
+        knowledge: "Thống kê tổng hợp theo endpoint đòi hỏi khóa nhóm phải là mẫu định tuyến đã tham số hóa có số lượng hữu hạn; biến URL chứa ID động thành nhãn hoặc khóa group-by đều làm phân mảnh kết quả và quá tải bộ nhớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm thu thập Kubernetes labels từ tất cả nhãn pod một cách tự động; nhãn deployment revision và commit hash liên tục thay đổi, làm các stream được tái tạo nhiều lần qua từng rollout."
+        resolve: "Xóa bỏ quy tắc ánh xạ toàn bộ nhãn pod (__meta_kubernetes_pod_label_*) thành Loki labels trong Alloy; chỉ chọn lọc một danh sách cho phép (allowlist) cực nhỏ các nhãn ổn định (như app, team, tier) làm stream labels, còn các thông tin phiên bản như commit hash hay revision chuyển sang structured metadata."
+        knowledge: "Tự động chuyển mọi nhãn Kubernetes thành Loki stream labels là bẫy cardinality phổ biến nhất vì các công cụ CI/CD thường gắn pod-template-hash, build_id, commit_sha lên Pod, khiến mỗi lần deploy sinh ra toàn bộ tập stream mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nền tảng thêm label build_id và git_sha để tra lỗi theo phiên bản; với hàng trăm deployment mỗi ngày và nhiều service, số tổ hợp nhãn tăng nhanh khiến hiệu năng truy vấn lịch sử suy giảm."
+        resolve: "Di chuyển build_id, git_sha và service.version khỏi indexed stream labels sang structured metadata hoặc thuộc tính trong dòng log JSON; khi điều tra lỗi theo phiên bản, truy vấn trước theo {service_name=..., env=...} rồi lọc bằng biểu thức | git_sha=\"...\"."
+        knowledge: "Mỗi lần thêm một nhãn thay đổi theo mỗi bản build nhân bội toàn bộ số stream của dịch vụ qua hàng trăm đợt deploy; các nhãn có biến động cao theo thời gian cần nằm trong structured metadata thay vì index để giữ kích thước chỉ mục gọn và truy vấn lịch sử nhanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một đội vận hành dùng nhãn error_code có hàng nghìn giá trị từ hệ thống đối tác; dashboard truy vấn từng mã dễ dàng nhưng cluster Loki gặp áp lực index và truy vấn không còn theo kịp giờ cao điểm."
+        resolve: "Gỡ bỏ error_code khỏi Loki stream labels; giữ error_code trong structured metadata hoặc JSON payload, và trên dashboard Grafana sử dụng bộ lọc đường ống {service_name=..., level=\"error\"} | error_code=\"...\" (hoặc kết hợp metric Prometheus cho top các nhóm lỗi chính có cardinality thấp)."
+        knowledge: "Một nhãn có hàng nghìn giá trị kết hợp với hàng chục service và pod sẽ tạo ra hàng trăm nghìn stream trong index của Loki; chỉ nên giữ dưới vài chục giá trị ổn định cho mỗi label được index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một doanh nghiệp có nhiều cluster chia sẻ Loki; một cluster không gửi label namespace trong khi các cluster khác có, khiến quy tắc quyền truy cập và dashboard theo namespace bỏ sót một phần log."
+        resolve: "Kiểm tra cấu hình discovery.relabel của Grafana Alloy trên cluster bị thiếu để khôi phục nhãn namespace (từ __meta_kubernetes_namespace hoặc đặt nhãn tĩnh hợp lý với máy ảo ngoài Kubernetes), đồng thời kiểm định cấu hình collector qua GitOps dùng chung để bảo đảm bộ nhãn tối thiểu bắt buộc có mặt ở mọi cluster."
+        knowledge: "Nếu một nguồn log thiếu nhãn bắt buộc (như namespace), bộ lọc LogQL dạng {namespace=\"...\"} hoặc quy tắc phân quyền theo nhãn sẽ loại bỏ hoàn toàn các stream thiếu nhãn đó mà không phát sinh lỗi cú pháp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm chuyển trace_id và request_id khỏi indexed labels sang structured metadata để giảm cardinality; các truy vấn Grafana cũ chỉ dùng selector label nên không tìm thấy log dù dữ liệu mới vẫn được lưu."
+        resolve: "Cập nhật toàn bộ dashboard Grafana, đường dẫn liên kết từ trace sang log (derived fields / tracesToLogs) và tài liệu tra cứu của đội trực sang cú pháp lọc structured metadata đúng chuẩn: giữ nhãn chính trong {} rồi đặt bộ lọc | trace_id=\"...\" phía sau (như {service_name=\"...\"} | trace_id=\"...\")."
+        knowledge: "Structured metadata không được đánh chỉ mục như stream label nên không thể viết bên trong cặp ngoặc nhọn stream selector {trace_id=\"...\"}; muốn truy vấn trường thuộc structured metadata trong LogQL phải viết ở dạng bộ lọc đường ống (pipeline filter) sau stream selector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Đội phát triển lưu order_id trong structured metadata nhưng phiên bản pipeline cũ của một vài collector bỏ qua metadata này; truy vấn theo mã đơn chỉ thấy những pod mới và gây nghi ngờ mất log ở backend."
+        resolve: "Kiểm tra và nâng cấp đồng bộ toàn bộ Grafana Alloy/Promtail agent lên phiên bản hỗ trợ stage.structured_metadata (cùng bật allow_structured_metadata: true ở cấu hình Loki schema), đồng thời trong thời gian chuyển tiếp giữ order_id xuất hiện cả trong thân log JSON để truy vấn |= \"<order_id>\" tìm được đầy đủ cả pod cũ và pod mới."
+        knowledge: "Tính năng Structured Metadata đòi hỏi sự hỗ trợ đồng bộ từ cả phiên bản collector gửi dữ liệu (stage.structured_metadata) lẫn cấu hình schema TSDB v13 trở lên phía Loki; thiếu ở bất kỳ mắt xích nào sẽ làm trường metadata bị bỏ qua im lặng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một dịch vụ Java ghi log nhiều trường dưới dạng JSON, nhưng collector đưa tất cả trường vào label thay vì giữ ở nội dung; bộ nhớ ingester tăng mạnh dù tổng dung lượng log lưu trữ không khác trước."
+        resolve: "Xóa bỏ cấu hình chuyển tự động toàn bộ các trường JSON đã parse thành Loki labels trong stage.labels của Alloy; chỉ đưa tối đa 1–2 trường hữu hạn (như level) thành label nếu thực sự cần thiết, còn lại giữ nguyên trong dòng JSON để LogQL dùng | json trích xuất động lúc truy vấn (query-time parsing)."
+        knowledge: "Loki đạt hiệu quả bộ nhớ cao nhờ triết lý không đánh chỉ mục nội dung log mà phân tích động khi đọc (schema-on-read via | json / | logfmt); lạm dụng stage.labels cho mọi trường JSON phá vỡ hoàn toàn lợi thế tiết kiệm RAM của ingester."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một hệ thống chọn nhãn namespace, app và level, nhưng một service có lưu lượng cực lớn đều là INFO; nhiều byte đổ vào ít stream nóng khiến một số ingester chịu tải không đều so với toàn cụm."
+        resolve: "Đánh giá phân bổ hash ring của các ingester: bổ sung nhãn phân mảnh nhẹ ổn định như pod hoặc shard/instance (nếu số lượng pod ổn định vừa phải) hoặc bật cấu hình tách luồng/cân bằng trên Loki, đồng thời kiểm tra cắt giảm bớt log INFO quá dày tại chính service nóng đó để giảm tải dồn cục bộ lên một ingester."
+        knowledge: "Loki định tuyến mỗi stream (tổ hợp label duy nhất) bằng consistent hashing tới một tập replica ingester cố định; khi hàng triệu byte/phút đổ vào chỉ 1–2 stream nóng quá ít nhãn phân biệt, các ingester nắm giữ hash đó bị quá tải cục bộ trong khi cụm còn dư tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một nhóm đặt label instance bằng địa chỉ IP để chia log theo máy; khi pod có nhiều replica được thay thường xuyên, biểu đồ phân tích dài hạn thiếu sự ổn định dù tên service không đổi."
+        resolve: "Loại bỏ địa chỉ IP pod tạm thời khỏi các label dùng cho biểu đồ dài hạn và tổng hợp trên dashboard theo nhãn ổn định như service_name, namespace và cluster; nếu cần phân biệt pod lúc điều tra tức thời, đưa tên pod hoặc IP vào structured metadata (hoặc dùng tên pod ổn định cho StatefulSet) thay vì IP thay đổi liên tục."
+        knowledge: "Địa chỉ IP của Pod trong Kubernetes mang tính phù du (ephemeral), thay đổi sau mỗi lần reschedule hoặc deploy; dùng IP làm label chính chia cắt lịch sử thống kê dài hạn của một dịch vụ thành nhiều đường rời rạc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Tối ưu lưu lượng Ingest, tài nguyên Collector và độ trễ thu thập"
+    cases:
+      - index: 0
+        situation: "Ứng dụng ghi log mức ERROR với stack trace dài vài chục kilobyte; sau khi chuyển sang JSON và bổ sung context, một số dòng vượt giới hạn kích thước ingestion, khiến log của lỗi nặng lại không vào Loki."
+        resolve: "Cấu hình giới hạn độ dài chuỗi stack trace tại nguồn ứng dụng (ví dụ trong logstash-logback-encoder đặt maxLength / shortenedThrowableConverter giới hạn số frame stack trace tối đa hợp lý như 30–50 dòng thay vì in toàn bộ cây proxy Spring dài hàng trăm dòng), đồng thời kiểm tra điều chỉnh max_line_size trên Loki limits_config nếu cần."
+        knowledge: "Loki đặt giới hạn max_line_size cho mỗi dòng log (mặc định 256 KB, hoặc nhỏ hơn nếu cấu hình chặt) để bảo vệ bộ nhớ parser và chunk; log stack trace quá phình to sau khi bọc JSON có thể bị từ chối khi ingest hoặc bị cắt xén gây hỏng cấu trúc JSON."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm bổ sung dữ liệu debug chứa cả body của request cho mỗi event thanh toán; chi phí Loki tăng gấp mười trong một tuần mặc dù số giao dịch không đổi, khiến đội vận hành phải xác định nguồn tăng byte."
+        resolve: "Dùng truy vấn LogQL thống kê tỷ trọng dung lượng (topk(10, sum by (service_name, namespace) (bytes_over_time({cluster=~\".+\"}[1h])))) để chỉ đích danh dịch vụ thanh toán vừa tăng gấp 10 lần byte, sau đó gỡ bỏ việc ghi toàn bộ request body khỏi log thanh toán (chỉ giữ kích thước body hoặc vài trường khóa cần thiết)."
+        knowledge: "Hàm bytes_over_time() và metric loki_distributor_bytes_received_total cho phép quy kết chính xác dịch vụ hoặc stream nào đang tiêu thụ băng thông và dung lượng lưu trữ lớn nhất trong cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ streaming ghi log mỗi lần nhận một phần dữ liệu nhỏ; một số pod tạo hàng triệu dòng mỗi giờ làm collector và Loki nghẽn, trong khi các dịch vụ khác không còn đủ tài nguyên gửi log."
+        resolve: "Sửa ứng dụng streaming ngừng ghi log ở mức chi tiết cho từng mảnh dữ liệu (per-chunk logging), thay bằng chỉ ghi log tổng kết định kỳ hoặc khi hoàn tất/gặp lỗi phiên stream (kèm metric Prometheus đếm số gói/giây), đồng thời cấu hình per_stream_rate_limit trên Loki và hạn mức riêng trên Alloy để cô lập dịch vụ ồn ào không làm nghẽn các dịch vụ khác."
+        knowledge: "Hiện tượng noisy neighbor trong đường ống log xảy ra khi một pod phát sinh hàng triệu dòng/giờ làm bão hòa CPU của DaemonSet Alloy trên node và chiếm hết hạn mức ingestion toàn cụm; cần kết hợp sửa ứng dụng với rate limit theo từng stream/tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một công ty đặt mức sampling log INFO thấp để giảm chi phí; sau một sự cố hiếm, các dòng chuyển trạng thái quan trọng không được lưu nên đội SRE không thể tái dựng toàn bộ giao dịch."
+        resolve: "Thay thế cơ chế random sampling mù trên từng dòng log lẻ (làm đứt mạch câu chuyện giao dịch) bằng sampling theo đơn vị giao dịch/trace (dựa vào sampled flag của trace_id để giữ trọn 100% các dòng log của một giao dịch đã chọn) kết hợp luôn giữ 100% log WARN/ERROR và lọc bỏ các endpoint nhiễu vô ích như health-check."
+        knowledge: "Lấy mẫu ngẫu nhiên độc lập trên từng dòng log (line-based drop) giữ lại mảnh vỡ rời rạc của các giao dịch khác nhau và làm mất ngữ cảnh liền mạch khi điều tra sự cố hiếm; muốn tiết kiệm mà vẫn truy vết được phải lọc theo loại thông điệp thừa hoặc đồng bộ theo trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm phát triển cho phép bật DEBUG từ cấu hình trung tâm trong 30 phút, nhưng khi kết thúc sự cố quên tắt tại một vài pod; lượng log tăng dai dẳng mà không có thông tin rõ service nào đang gây chi phí."
+        resolve: "Bắt buộc mọi thao tác nâng mức log lên DEBUG phải kèm cơ chế tự động hoàn nguyên theo thời gian (TTL), đồng thời tạo bảng giám sát trong Grafana dùng bytes_over_time() phân tích theo service_name và level để phát hiện tức thì dịch vụ nào đang duy trì tỷ lệ log DEBUG bất thường kéo dài."
+        knowledge: "Mức log DEBUG bật quên tắt là nguyên nhân phổ biến gây đội chi phí lưu trữ âm thầm; kết hợp tự động hết hạn cấu hình debug với dashboard phân tách dung lượng theo level giúp phát hiện và xử lý nhanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một node Kubernetes chạy nhiều workload tạo log có tốc độ rất khác nhau; collector áp cùng một giới hạn CPU cho mọi node nên node tải lớn bị trễ hàng phút trong khi các node khác vẫn bình thường."
+        resolve: "Đo kiểm tra mức tiêu thụ CPU/RAM và độ trễ đọc tệp của Alloy DaemonSet trên các node có mật độ I/O log cao, sau đó nâng CPU limit (hoặc chuyển sang QoS Burstable/Guaranteed với limits cao hơn) cho Alloy, giảm độ phức tạp của regex/parsing không cần thiết tại collector trên node và phân bố đều các pod sinh log nhiều qua nhiều node."
+        knowledge: "DaemonSet cấp cùng một mức tài nguyên cho mọi node sẽ khiến pod collector trên những node gánh các workload ghi log cực lớn bị CPU throttling bởi cgroup, dẫn đến backlog đọc file cục bộ chậm hàng phút so với các node khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội vận hành nâng cấp Alloy đồng loạt trên cluster; quá trình restart làm gián đoạn đọc log trong một đợt lỗi sản xuất và nhóm cần phân biệt sự kiện thực sự không phát sinh với sự kiện chưa được thu thập."
+        resolve: "Chuyển chiến lược cập nhật DaemonSet Alloy sang RollingUpdate với maxUnavailable kiểm soát (hoặc canary trên một nhóm node trước) ngoài giờ cao điểm, bảo đảm positions file lưu bền vững trên hostPath node để không mất vị trí đọc khi restart, và đối chiếu metric đẩy log cùng tỷ lệ lỗi HTTP từ Prometheus để phân biệt khoảng trống collector với thời gian hệ thống không phát sinh lỗi."
+        knowledge: "Trong lúc pod DaemonSet Alloy trên một node đang khởi động lại, toàn bộ container trên node đó tạm thời không được đọc và đẩy log mới; kiểm soát tốc độ rollout và lưu trạng thái con trỏ đọc trên đĩa node giúp thu hẹp khoảng trễ và tránh mất dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một cụm có Alloy agent gửi log sang hai hệ thống lưu trữ trong giai đoạn migration; luồng thứ hai chậm kéo theo bộ nhớ collector tăng và thời gian log xuất hiện ở Loki đầu tiên cũng tăng."
+        resolve: "Tách biệt hai nhánh ghi (loki.write) bằng các hàng đợi/worker độc lập (hoặc chạy hai instance pipeline riêng biệt trong giai đoạn chuyển đổi) và đặt giới hạn bộ nhớ/drop policy cho nhánh đích thứ hai (hệ thống cũ/đích thử nghiệm chậm) để áp lực backpressure từ đích chậm không chặn ngược lại luồng đẩy vào Loki chính."
+        knowledge: "Khi một stage xử lý đẩy log phát tán đồng bộ (fan-out) sang hai đầu ra dùng chung bộ đệm hoặc vòng lặp đọc, đầu ra chậm sẽ gây tắc nghẽn ngược (backpressure) làm trì trệ cả đầu ra khỏe mạnh và tăng áp lực RAM trên collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một hệ thống dùng relabel trong Alloy để chuẩn hóa tên label của Kubernetes; sau thay đổi, label service rỗng trên một nhóm pod khiến Loki gom log vào stream chung và nhóm ứng dụng không còn truy vấn được log của mình."
+        resolve: "Khôi phục lại quy tắc relabel đúng (kiểm tra bằng live debugging UI của Alloy hoặc cấu hình kiểm thử unit test relabeling) với chuỗi điều kiện fallback chắc chắn không bao giờ để trống nhãn service, đồng thời chặn drop hoặc gắn nhãn dự phòng rõ ràng thay vì gộp nhiều workload vào một stream rỗng."
+        knowledge: "Nếu quy tắc relabel xóa hoặc ghi đè nhãn chính bằng giá trị rỗng, mọi pod bị ảnh hưởng sẽ mất tính phân tách nhãn và bị Loki gom chung vào một stream ít nhãn, làm hỏng việc phân quyền lẫn truy vấn theo dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một platform team chuyển các collector sang cấu hình dùng chung qua GitOps; một namespace có yêu cầu giữ log audit đặc biệt nhưng bị pipeline chung loại bỏ mức INFO và mất các sự kiện bắt buộc."
+        resolve: "Thiết kế ngoại lệ rõ ràng trong cấu hình Alloy pipeline dùng chung: dùng stage.match lọc theo nhãn namespace hoặc annotation (ví dụ loki.grafana.com/audit: true) để bỏ qua các rule drop/sampling cho các dịch vụ audit, hoặc tách luồng đẩy riêng cho dữ liệu audit vào bucket/tenant lưu giữ dài hạn."
+        knowledge: "Cấu hình pipeline dùng chung một khuôn mẫu cho toàn cụm dễ vi phạm yêu cầu đặc thù về tuân thủ (compliance/audit); cần hỗ trợ phân nhánh chọn lọc dựa trên metadata của workload/namespace ngay trong kiến trúc GitOps."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Nền tảng ghi log ứng dụng Java xuống tệp lẫn stdout; do hai nguồn cùng được thu thập mà không có quy tắc loại trùng, một lỗi kinh doanh được đếm thành hai sự kiện và gây cảnh báo giả."
+        resolve: "Loại bỏ việc ghi trùng lặp ngay tại cấu hình Logback/Log4j2 của ứng dụng (chỉ giữ ConsoleAppender ra stdout trên Kubernetes, tắt FileAppender ghi thừa), hoặc cấu hình bộ lọc đường dẫn trong Alloy chỉ thu thập một nguồn duy nhất chuẩn mực cho mỗi workload."
+        knowledge: "Xuất cùng một sự kiện log ra hai đích vừa stdout vừa tệp trên đĩa mà cả hai đều nằm trong phạm vi thu thập không chỉ nhân đôi chi phí lưu trữ mà còn làm sai lệch gấp đôi toàn bộ các chỉ số LogQL count_over_time và cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một bộ log có nhiều dòng health-check lặp với tần suất cao; đội SRE muốn giảm dữ liệu không hữu ích nhưng chưa biết mức độ lọc nào vẫn giữ đủ bằng chứng khi health-check bất ngờ thất bại."
+        resolve: "Chỉ cấu hình stage.drop trong Alloy loại bỏ các bản ghi health-check thành công (ví dụ khớp đồng thời đường dẫn /healthz hoặc /actuator/health và mã trạng thái 200 hoặc level INFO), đồng thời giữ nguyên 100% các bản ghi health-check có mã trạng thái lỗi (4xx/5xx) hoặc mức WARN/ERROR."
+        knowledge: "Health-check từ kubelet và load balancer diễn ra mỗi vài giây tạo ra lượng lớn log rác khi bình thường; lọc có điều kiện giữ lại các bản ghi thất bại vừa giảm phần lớn dung lượng ingest vừa giữ trọn bằng chứng khi pod mất sức khỏe."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một doanh nghiệp thu thập log từ cả máy ảo Linux và Kubernetes; format trường hostname và service không đồng nhất khiến Grafana Explore chỉ tìm được một phần lỗi theo cùng truy vấn LogQL."
+        resolve: "Chuẩn hóa từ điển tên nhãn tối thiểu (canonical label schema) dùng chung cho cả máy ảo Linux và cụm Kubernetes trong cấu hình Alloy (ví dụ đều dùng service_name, environment, host/instance và cluster/region với cùng quy tắc đặt tên chữ thường), đồng thời tạo bảng ánh xạ relabel tại collector cho nguồn máy ảo."
+        knowledge: "Trong hệ thống lai (hybrid VM + Kubernetes), mỗi nguồn phát sinh metadata mặc định khác nhau (systemd/file trên VM so với pod/container trên K8s); thiếu lớp chuẩn hóa relabel tại collector khiến truy vấn LogQL thống nhất trên Grafana bị đứt gãy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Một ứng dụng trên máy ảo ghi systemd journal trong khi nhóm đã cài Alloy chỉ tail file; lỗi crash của service không xuất hiện trong Loki dù journal có đầy đủ thông tin."
+        resolve: "Bổ sung thành phần loki.source.journal vào cấu hình Grafana Alloy trên các máy ảo Linux (lọc theo _SYSTEMD_UNIT tương ứng với dịch vụ và gắn nhãn chuẩn service_name, level) để thu thập trực tiếp dữ liệu từ systemd journald đẩy sang loki.write."
+        knowledge: "Nhiều dịch vụ hệ thống và ứng dụng trên Linux xuất log vào systemd-journald (dạng nhị phân) thay vì ghi tệp văn bản trong /var/log; cấu hình Alloy chỉ tail file sẽ hoàn toàn bỏ sót nguồn log của journald."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Một hệ thống chạy Alloy trên node được bảo vệ bởi chính sách filesystem chỉ đọc; pipeline không lưu được trạng thái đọc file như dự kiến nên sau restart một số đoạn log bị phát lại hoặc bỏ sót."
+        resolve: "Cấp một volume ghi được chuyên biệt (hostPath hoặc emptyDir gắn đúng vào thư mục lưu trạng thái --storage.path / positions file của Alloy, tách biệt khỏi root filesystem read-only của container) và kiểm tra quyền sở hữu thư mục để Alloy ghi bền vững file checkpoint vị trí đọc qua các lần restart."
+        knowledge: "Khi container chạy với readOnlyRootFilesystem hoặc node khóa ghi, Alloy không thể lưu tệp positions/checkpoint xuống đĩa; sau mỗi lần restart, agent không biết đã đọc tới byte nào nên mặc định đọc lại từ đầu hoặc nhảy tới cuối tệp gây trùng lặp hay mất log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        situation: "Nhóm phát triển kiểm tra luồng bằng cách tìm một log vừa phát ra; dòng này hiển thị sau năm phút trong Grafana và người trực cần xác định độ trễ nằm ở ứng dụng, collector, ingest hay truy vấn."
+        resolve: "So sánh bốn mốc thời gian cho một bản ghi kiểm thử vừa sinh ra: thời điểm ứng dụng in ra stdout, thời điểm Alloy đọc và đẩy (kiểm tra lag file/batch_wait của Alloy), thời điểm Loki nhận và cập nhật ingester (metric loki_distributor_bytes_received_total và timestamp trong Loki) với khoảng thời gian truy vấn của Grafana (lưu ý lệch đồng hồ hoặc cache query frontend); xử lý đúng điểm gây trễ 5 phút."
+        knowledge: "Độ trễ đầu-cuối (end-to-end log latency) là tổng của thời gian đệm ở ứng dụng, chu kỳ quét/batch tại collector, hàng đợi retry/ingestion tại Loki và độ trễ cache truy vấn; tách mốc thời gian từng chặng giúp khoanh vùng tức thì thay vì phỏng đoán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Truy vấn LogQL: Stream Selector, bộ lọc và Parser"
+    cases:
+      - index: 0
+        situation: "Một kỹ sư truy vấn LogQL bằng cách quét toàn bộ log production rồi mới lọc chuỗi lỗi; truy vấn chạy nhiều phút trong khi cùng mã lỗi chỉ phát sinh ở một service, khiến đội SRE cần đánh giá phạm vi stream được chọn ban đầu."
+        resolve: "Thu hẹp phạm vi stream selector ban đầu trong cặp ngoặc nhọn ngay tại vế đầu của biểu thức LogQL (như {env=\"production\", namespace=\"payment\", service_name=\"payment-api\"} |= \"ERR_TIMEOUT\") thay vì dùng selector quá rộng {env=\"production\"}, đồng thời đặt bộ lọc chuỗi thô |= trước các stage parse nặng."
+        knowledge: "Trong Loki, phần stream selector {...} quyết định số lượng stream và chunk phải tải từ object storage về để quét; lọc rộng toàn cụm production làm querier phải đọc hàng chục GB dữ liệu thừa trước khi mới tìm đến chuỗi lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một đội dùng selector LogQL có label app nhưng nhãn thực tế ở Loki là service_name; dashboard không hiển thị log nào dù Grafana Explore vẫn tìm thấy sự kiện khi bỏ bộ lọc label."
+        resolve: "Kiểm tra danh sách label thực tế hiện có trong Loki (dùng Label browser của Grafana Explore hoặc API /loki/api/v1/labels) và cập nhật lại toàn bộ stream selector trong dashboard từ {app=\"...\"} sang {service_name=\"...\"}; đồng thời dùng biến động Grafana truy vấn trực tiếp label values hiện hành để tránh gõ sai tên nhãn."
+        knowledge: "Nếu stream selector chứa tên nhãn không tồn tại trên stream nào trong khoảng thời gian truy vấn, Loki trả về tập rỗng ngay từ bước tra cứu chỉ mục mà không báo lỗi cú pháp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng có cả log chứa từ ERROR trong message thông tin và log level=ERROR ở JSON; một truy vấn lọc chuỗi ERROR đếm sai số lỗi nghiệp vụ so với dashboard dựa trên trường level đã được parse."
+        resolve: "Thay thế truy vấn lọc chuỗi văn bản tự do |= \"ERROR\" bằng chuỗi bộ lọc có cấu trúc chính xác: {service_name=\"...\"} |= \"ERROR\" | json | level=\"ERROR\" (giữ |= \"ERROR\" ở trước để lọc nhanh các dòng không có từ khóa, sau đó dùng | json | level=\"ERROR\" để kiểm tra chính xác đúng trường level)."
+        knowledge: "Bộ lọc dòng |= \"ERROR\" chỉ kiểm tra chuỗi con xuất hiện ở bất kỳ đâu trong dòng log (bao gồm cả tên trường, thông điệp thông tin hoặc chuỗi payload), trong khi stage | json | level=\"ERROR\" kiểm tra chính xác ngữ nghĩa của trường level."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ thanh toán ghi log JSON với trạng thái lỗi nằm trong trường result.code; nhóm viết truy vấn LogQL lọc theo chuỗi 500 nhưng vô tình khớp cả mã đơn hàng chứa 500 và tạo biểu đồ sai."
+        resolve: "Cập nhật truy vấn LogQL sang parse JSON và so sánh đích danh trường kết quả: {service_name=\"payment\"} |= \"500\" | json | result_code=\"500\" (hoặc dùng | json result_code=\"result.code\" | result_code=500), tránh đếm trực tiếp từ tìm kiếm chuỗi thô |= \"500\"."
+        knowledge: "Tìm kiếm chuỗi thuần |= \"500\" khớp mọi vị trí xuất hiện số 500 như mã đơn hàng, số tiền hay timestamp; kết hợp bộ lọc thô nhanh với bước trích xuất parser | json và lọc theo tên trường đảm bảo độ chính xác ngữ nghĩa tuyệt đối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội phát triển dùng bộ lọc regex LogQL trên mọi log để tìm endpoint có mã động; truy vấn vào dữ liệu 30 ngày rất chậm, trong khi phần lớn log cần phân tích chỉ thuộc một namespace nhất định."
+        resolve: "Tối ưu biểu thức LogQL theo thứ tự thực thi chuẩn: thu hẹp tối đa stream selector ({cluster=\"prod\", namespace=\"orders\", service_name=\"...\"}) trước, thêm các bộ lọc chuỗi cố định đơn giản (|= \"/orders/\") trước bộ lọc regex |~ để loại bỏ sớm phần lớn dòng không liên quan, và rút gọn khoảng thời gian truy vấn về đúng cửa sổ sự cố."
+        knowledge: "Loki thực thi đường ống LogQL tuần tự từ trái sang phải; bộ lọc chuỗi cố định |= chạy nhanh hơn rất nhiều so với biểu thức chính quy |~ hoặc parser | json, nên đặt các điều kiện thu hẹp rẻ tiền lên đầu giúp giảm mạnh lượng CPU quét dữ liệu 30 ngày."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một truy vấn LogQL parse JSON từng dòng và tìm trace_id; một phần log cũ là văn bản thuần nên parser báo lỗi và kết quả chỉ chứa dữ liệu sau ngày thay đổi format."
+        resolve: "Thêm điều kiện loại trừ lỗi parser __error__!=\"\" trong biểu thức hoặc tách hai nhánh lọc riêng theo thời điểm chuyển định dạng (ví dụ dùng |= \"<trace_id>\" trực tiếp cho dữ liệu văn bản cũ, hoặc viết | json | __error__=\"\" | trace_id=\"...\" kết hợp truy vấn nhánh không phải JSON với | pattern / |=)."
+        knowledge: "Khi gặp một dòng không phải JSON hợp lệ, stage | json của LogQL tự động gắn nhãn ẩn __error__=\"JSONParserErr\" vào dòng đó; nếu phía sau lại lọc tiếp | trace_id=\"...\" mà không xử lý trường hợp lỗi parse, các dòng văn bản thuần cũ sẽ bị loại bỏ hoặc gây cảnh báo lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một nhóm sử dụng stage pattern để tách đường dẫn, status và độ trễ từ log access; khi reverse proxy đổi bố cục message, các trường bị trích xuất sai và histogram độ trễ trên dashboard mất dữ liệu."
+        resolve: "Cập nhật lại biểu thức | pattern \"...\" trong LogQL (hoặc stage.pattern trong Alloy) khớp với bố cục mới của reverse proxy, khuyến nghị chuyển định dạng access log của reverse proxy sang JSON cố định có tên khóa rõ ràng thay vì phụ thuộc vị trí chuỗi text dễ vỡ khi nâng cấp, và kiểm chứng bằng nhãn __error__=\"\"."
+        knowledge: "Bộ phân tích | pattern dựa chặt vào cấu trúc thứ tự từ và dấu phân cách cố định của chuỗi log; bất kỳ thay đổi nào về số lượng trường hay khoảng trắng ở nguồn phát đều làm pattern gán nhầm giá trị giữa các biến hoặc sinh lỗi parse."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nền tảng Java ghi trường latency_ms là chuỗi có đơn vị ms, không phải số thuần; truy vấn LogQL unwrap để tính phân phối độ trễ không chuyển đổi được một phần log và nhóm SRE phải giải thích sự sai lệch giữa số request và số mẫu hợp lệ."
+        resolve: "Sửa ứng dụng Java xuất trường latency_ms dạng số thuần túy (float/int không kèm chuỗi \"ms\"), và đối với dữ liệu lịch sử đang có, dùng hàm duration(latency_ms) hoặc stage | replace / | pattern tách phần số ra khỏi hậu tố ms trước khi gọi | unwrap latency_ms | __error__=\"\" để không bị rơi mẫu và đếm đủ số mẫu hợp lệ."
+        knowledge: "Toán tử | unwrap trong LogQL yêu cầu giá trị trích xuất phải là số hoặc chuỗi thời lượng hợp lệ mà hàm duration() hiểu được (hoặc phải có mặt ở tất cả các dòng qua đường ống); dòng có định dạng không hợp lệ sinh __error__=\"ValueParseErr\" và bị loại khỏi phép tính metric."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một API ghi duration theo mili giây nhưng dashboard LogQL diễn giải thành giây; biểu đồ latency tăng gấp một nghìn lần sau khi nâng cấp parser dù phản hồi thực tế không chậm hơn."
+        resolve: "Kiểm tra lại đơn vị gốc của trường độ trễ trong log mới và sửa biểu thức unwrap trong LogQL chia cho 1000 (hoặc dùng hàm duration_seconds() khi chuỗi có đơn vị, hoặc chuẩn hóa tên trường thành duration_ms và chia 1000 trong biểu thức PromQL/LogQL) kết hợp đồng bộ lại đơn vị hiển thị (Unit: seconds hoặc milliseconds) trên panel Grafana."
+        knowledge: "LogQL unwrap mặc định đọc giá trị số thô không biết đơn vị trừ khi chuỗi có hậu tố đơn vị được hàm duration_seconds() xử lý; nếu ứng dụng xuất mili giây trong khi panel Grafana gắn đơn vị giây mà không chia 1000, biểu đồ sẽ sai lệch hệ số 1000x."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Metric Queries từ LogQL và tối ưu truy vấn"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng có log thời gian xử lý cho từng request; đội vận hành dùng count_over_time trên các dòng log để ước lượng số request nhưng một request có thể tạo nhiều dòng, khiến tỷ lệ lỗi trên dashboard không đúng."
+        resolve: "Lọc chính xác chỉ duy nhất một loại bản ghi đại diện (ví dụ access log tổng kết cuối request có trường event=\"http_request_completed\" hoặc đường log từ một filter duy nhất) trước khi áp dụng count_over_time(...), hoặc tốt nhất là dùng metric counter chuẩn từ Prometheus/OpenTelemetry để đếm tổng số request thay vì đếm dòng log."
+        knowledge: "Một giao dịch HTTP có thể phát sinh hàng chục dòng log nội bộ ở nhiều hàm khác nhau; dùng count_over_time() không lọc đúng loại sự kiện kết thúc request sẽ đếm số dòng log chứ không đếm số request thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm SRE tính số lỗi mỗi phút từ log ERROR, nhưng một exception được ghi cả ở controller lẫn HTTP filter; count_over_time ghi nhận hai lỗi cho một request thất bại và cảnh báo bị kích hoạt sớm."
+        resolve: "Tái cấu trúc xử lý ngoại lệ trong ứng dụng Java theo nguyên tắc log một lần tại tầng ranh giới cuối (như @RestControllerAdvice, bỏ log trùng ở controller), hoặc tạm thời thu hẹp điều kiện LogQL lọc đúng theo logger/class tại HTTP filter (như | logger=\"GlobalExceptionFilter\") trước khi dùng count_over_time."
+        knowledge: "LogQL count_over_time đếm từng dòng log thỏa mãn bộ lọc mà không tự động khử trùng theo request_id; bất kỳ cơ chế catch-and-rethrow kèm log ở nhiều tầng nào cũng nhân đôi số liệu lỗi suy ra từ log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ chỉ ghi log khi lỗi mà không ghi số request thành công; đội phát triển muốn dùng LogQL tính error rate phần trăm theo request nhưng không có dữ liệu mẫu số phù hợp trong cùng nguồn log."
+        resolve: "Không cố gắng tính tỷ lệ phần trăm lỗi trên request chỉ từ nguồn log thiếu dữ liệu thành công; thay vào đó ghép hai datasource trên Grafana (tử số hoặc tỷ lệ lỗi lấy từ metric HTTP chuẩn Prometheus/OTel có đủ cả 2xx lẫn 5xx, còn Loki dùng để xem chi tiết nguyên nhân từng lỗi) hoặc bật access log có kiểm soát tại gateway."
+        knowledge: "Tỷ lệ phần trăm lỗi (Error Rate = Lỗi / Tổng số Request) đòi hỏi cả tử số lẫn mẫu số trên cùng tập sự kiện; khi log ứng dụng chỉ ghi lúc lỗi, mọi phép chia trong LogQL sẽ thiếu mẫu số hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội vận hành dùng rate trên dòng log để ước lượng tốc độ giao dịch; một release giảm log INFO làm biểu đồ traffic sụt 70% dù lượng request thật không thay đổi."
+        resolve: "Ngừng sử dụng tổng tốc độ dòng log làm thước đo lưu lượng nghiệp vụ (RPS); chuyển biểu đồ traffic sang sử dụng HTTP server request counter từ Prometheus/Micrometer/OpenTelemetry vốn tách biệt hoàn toàn khỏi mức độ chi tiết của câu lệnh log trong mã nguồn."
+        knowledge: "Mức độ phát sinh dòng log INFO thay đổi tùy ý theo code của lập trình viên qua mỗi lần phát hành chứ không tương ứng ổn định 1-1 với số giao dịch người dùng; tách bạch Metrics để đo đếm và Logs để chẩn đoán ngữ cảnh là nguyên tắc thiết kế observability."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhóm viết truy vấn sum by status trên trường status sau parse JSON, nhưng một số service ghi http_status; biểu đồ chỉ tính dữ liệu của một nửa ứng dụng và bỏ qua các dịch vụ còn lại."
+        resolve: "Trong ngắn hạn, cập nhật truy vấn LogQL sử dụng stage | label_format status=\"{{ coalesce .status .http_status }}\" trước khi sum by (status) để hợp nhất hai tên trường về cùng một tên; về dài hạn, chuẩn hóa toàn bộ service dùng chung một tên trường schema theo OpenTelemetry Semantic Conventions."
+        knowledge: "Phép tổng hợp sum by (label) trong LogQL chỉ nhóm các dòng có tồn tại nhãn đúng tên chỉ định; sự khác biệt tên trường JSON giữa các microservice khiến một nửa tập dữ liệu bị gộp vào nhóm rỗng hoặc rơi khỏi biểu đồ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một hệ thống muốn xem p95 thời gian xử lý từ log JSON nhưng có vài dòng timeout không ghi duration; kết quả quantile_over_time loại bỏ những request xấu nhất nên tỷ lệ chậm thực tế bị đánh giá thấp."
+        resolve: "Cấu hình bộ lọc lỗi tại ứng dụng để luôn ghi trường duration (hoặc thời gian đã chờ tới lúc timeout) ngay cả khi xảy ra timeout/exception trong khối finally, đồng thời đối với bảng thống kê p95 chính thức của SLO hãy dùng Histogram Metric từ Prometheus/OTel vốn ghi nhận toàn bộ request bao gồm cả timeout."
+        knowledge: "Hàm quantile_over_time(... | unwrap duration) chỉ tính phân vị trên những dòng log có trường duration hợp lệ; nếu các giao dịch timeout tệ nhất văng lỗi trước khi ghi duration, tập mẫu tính p95 bị thiên lệch sống sót (survivorship bias) và cho kết quả đẹp giả tạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một dashboard Loki tính số lượt login theo username đã trích xuất từ log và nhóm theo từng username; trong chiến dịch có hàng triệu tài khoản, truy vấn tạo quá nhiều chuỗi kết quả và làm giao diện Grafana không phản hồi."
+        resolve: "Không dùng sum by (username) trả về hàng triệu chuỗi cho Grafana vẽ biểu đồ; nếu cần tìm top tài khoản đăng nhập lỗi/nhiều nhất, bọc truy vấn trong hàm topk(20, sum by (username) (...)) (kèm giới hạn khoảng thời gian hợp lý) hoặc nhóm theo thuộc tính tổng hợp có cardinality thấp hơn như loại lỗi/khu vực."
+        knowledge: "Các biểu thức nhóm (aggregation) theo trường trích xuất high-cardinality trong LogQL tạo ra lượng chuỗi kết quả khổng lồ trả về trình duyệt qua JSON API, gây OOM ở Grafana hoặc vượt ngưỡng max_query_series của Loki."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nhóm phát triển muốn so sánh số lỗi theo từng route HTTP; log chỉ chứa path có ID động khiến kết quả group by tạo hàng chục nghìn chuỗi thay vì một danh sách route có ý nghĩa."
+        resolve: "Sử dụng | replace hoặc | label_format kết hợp biểu thức chính quy trong LogQL (tốt hơn là dùng stage chuẩn hóa ngay ở Alloy hoặc ghi trường route_template từ Spring Boot) để thay thế các đoạn UUID/số ID trong path thành placeholder :id trước khi thực hiện sum by (route)."
+        knowledge: "Tương tự vấn đề cardinality trên label lúc ingest, việc group by theo một trường động chưa chuẩn hóa lúc truy vấn (query-time) cũng làm phân mảnh kết quả thống kê và nhanh chóng chạm ngưỡng giới hạn chuỗi trả về."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một người trực tìm mã đơn bằng biểu thức LogQL có bộ lọc label order_id nhưng trường này chỉ nằm trong structured metadata; truy vấn không có kết quả và nhóm nghi ngờ sự kiện thanh toán đã bị mất."
+        resolve: "Sửa lại cú pháp truy vấn LogQL: đặt các nhãn index ổn định trong cặp ngoặc nhọn và chuyển bộ lọc order_id ra phía sau dưới dạng biểu thức đường ống (ví dụ {namespace=\"payment\", service_name=\"payment-service\"} | order_id=\"ORD-9988\"), đồng thời cập nhật tài liệu tra cứu cho đội trực."
+        knowledge: "Structured metadata gắn vào từng dòng log trên chunk chứ không nằm trong bảng index label; viết {order_id=\"...\"} trong stream selector sẽ tìm kiếm trong bảng index và trả về rỗng dù dữ liệu vẫn nằm an toàn trong Loki."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Đội vận hành kết hợp selector và filter nội dung bằng nhiều điều kiện, nhưng thứ tự filter khiến lượng dòng phải parse quá lớn; cùng câu hỏi nghiệp vụ có thể mất vài giây hoặc vài phút tùy cách truy vấn."
+        resolve: "Tối ưu thứ tự các stage trong truy vấn LogQL theo quy tắc: 1) Stream selector cụ thể nhất -> 2) Line filters (|=, !=) nhanh với chuỗi hằng số tĩnh -> 3) Parser (| json / | logfmt / | pattern) -> 4) Label filters (| status >= 500) -> 5) Line format; tuyệt đối không chạy | json trước khi loại bớt dòng bằng |=."
+        knowledge: "Parser JSON/regex tiêu tốn phần lớn CPU của querier khi chạy trên từng dòng log; đặt các bộ lọc văn bản thô (|=) phía trước giai đoạn parse giúp loại bỏ tới 90–99% dòng log ngay ở bước quét chuỗi đơn giản mà không cần giải mã JSON."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một kỹ sư muốn tìm stack trace chứa chuỗi NullPointerException; Loki lưu sự kiện trên nhiều dòng tách rời nên truy vấn chỉ thấy dòng ngoại lệ mà không có các frame và ngữ cảnh request cùng bản ghi."
+        resolve: "Khắc phục triệt để việc gom dòng ở nguồn: cấu hình encoder JSON single-line trong ứng dụng Java hoặc stage.multiline trong Grafana Alloy để mỗi exception stack trace nằm gọn trong một entry duy nhất; đối với dữ liệu lịch sử cũ bị tách dòng, lọc theo cùng pod + khoảng thời gian hẹp +/- 1 giây quanh mốc thời gian tìm thấy NullPointerException để xem ngữ cảnh liền kề."
+        knowledge: "Loki truy vấn và trả kết quả theo từng đơn vị log entry độc lập; nếu stack trace bị chia nhỏ thành nhiều entry tách rời lúc thu thập thì một bộ lọc dòng đơn lẻ không thể tự động kéo theo các dòng frame bên dưới trừ khi mở rộng ngữ cảnh xung quanh theo thời gian của cùng stream."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một công ty sử dụng LogQL để phát hiện lỗi theo chuỗi tiếng Việt có dấu; khi ứng dụng thay encoding hoặc chuẩn Unicode, truy vấn khớp ít kết quả hơn thực tế và nhân viên trực không xác định được lý do."
+        resolve: "Chuẩn hóa toàn bộ ứng dụng, container locale (LANG=C.UTF-8) và logger sang xuất văn bản UTF-8 thống nhất chuẩn Unicode NFC, đồng thời thiết lập các truy vấn cảnh báo và phân loại tự động dựa trên mã lỗi ASCII chuẩn (như error_code=\"ERR_PAYMENT_FAILED\") thay vì đối chiếu chuỗi thông điệp tiếng Việt tự nhiên."
+        knowledge: "So khớp chuỗi văn bản có dấu phụ thuộc chính xác từng byte mã hóa UTF-8 (ví dụ khác biệt giữa Unicode tổ hợp NFD và dựng sẵn NFC hoặc lỗi encoding Latin-1); cảnh báo và phân tích tin cậy luôn phải dựa vào mã lỗi chuẩn hóa phi ngôn ngữ tự nhiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Grafana Dashboards, Explore và liên kết Log-Trace"
+    cases:
+      - index: 0
+        situation: "Một đội xây dashboard cho mười namespace, mỗi panel dùng truy vấn Loki riêng với khoảng thời gian 30 ngày; khi mở dashboard, nhiều truy vấn chạy đồng thời và các dịch vụ khác cũng bị chậm tìm kiếm log."
+        resolve: "Giới hạn khoảng thời gian mặc định của dashboard vận hành ở mức ngắn (1–6 giờ gần nhất), gộp nhiều panel lặp lại thành dùng biến lặp (repeated panels) hoặc một truy vấn tổng hợp chia theo namespace, chuyển các bảng thống kê dài hạn 30 ngày sang dùng Recording Rules (tạo metric từ LogQL lưu vào Prometheus/Mimir) thay vì quét thẳng chunk Loki mỗi lần mở dashboard."
+        knowledge: "Mỗi panel trên dashboard Grafana phát ra một truy vấn độc lập khi tải trang; hàng loạt truy vấn LogQL quét 30 ngày chạy song song sẽ chiếm dụng toàn bộ hàng đợi của Query Frontend/Querier và tranh chấp tài nguyên với tác vụ điều tra khẩn cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một người dùng Grafana Explore chọn khoảng thời gian toàn bộ 90 ngày và chỉ tìm chuỗi ERROR không giới hạn app; Loki truy xuất lượng lớn object storage, khiến chi phí đọc và độ trễ tăng mạnh."
+        resolve: "Cấu hình max_query_length (giới hạn cửa sổ thời gian tối đa mỗi truy vấn, ví dụ 7d hoặc 30d tùy quy mô), max_streams_matchers_per_query và bắt buộc chọn nhãn chính trên Loki limits_config, kết hợp bật Query Frontend chia nhỏ truy vấn theo khoảng thời gian (split_queries_by_interval) và đào tạo người dùng luôn thu hẹp stream selector trước khi mở rộng time range."
+        knowledge: "Truy vấn không giới hạn selector trên 90 ngày buộc Loki phải tải và giải nén gần như toàn bộ chunk trên object storage trong 90 ngày, gây bùng nổ chi phí API GET request tới S3/GCS và kéo dài thời gian chờ cho toàn cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng có log bị phát trễ do collector mất mạng; khi xem biểu đồ theo event timestamp và theo ingestion time, số sự kiện trong khoảng sự cố khác nhau khiến đội SRE khó đánh giá diễn biến."
+        resolve: "Thống nhất sử dụng timestamp gốc do ứng dụng phát sinh (được phân tích bằng stage.timestamp trong Alloy trước khi đẩy vào Loki) làm trục thời gian chuẩn trên Grafana; khi điều tra sự cố có mất mạng collector, chờ dữ liệu từ WAL đẩy bù xong hoàn toàn rồi mới chốt biểu đồ thống kê sự kiện theo thời gian thực tế xảy ra lỗi."
+        knowledge: "Sự khác biệt giữa thời gian sự kiện (event time) và thời gian tiếp nhận (ingestion time) trở nên rõ rệt mỗi khi có backlog hoặc nghẽn mạng collector; dùng thời gian tiếp nhận làm lệch mốc sự cố về thời điểm mạng phục hồi thay vì thời điểm ứng dụng lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm phân tích truy vấn lỗi ngay sau deploy nhưng bảng Grafana chọn timezone và range không tương ứng với thời điểm log được ghi; đội phát triển kết luận không có lỗi dù log đã ở Loki."
+        resolve: "Kiểm tra cài đặt múi giờ của Dashboard/User preferences trên Grafana (thống nhất dùng Browser Time hoặc UTC rõ ràng kèm hiển thị rõ trên thanh thời gian) và xác minh xem log có bị ghi lệch múi giờ từ ứng dụng (thiếu ký hiệu timezone khi parse ở collector) dẫn đến timestamp nằm lệch đi 7 tiếng trong tương lai hoặc quá khứ không."
+        knowledge: "Nếu log được ứng dụng xuất không có múi giờ hoặc đồng hồ server lệch, Loki sẽ lưu log ở một khung giờ khác với thời điểm hiển thị trên thanh chọn thời gian của Grafana, làm kỹ sư tìm sai khung thời gian khi điều tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dashboard dùng biến namespace và service_name nhưng giá trị dropdown chỉ được lấy từ nhãn xuất hiện gần đây; một service ít hoạt động không hiện trong danh sách dù log lịch sử vẫn tồn tại."
+        resolve: "Kiểm tra cấu hình Query Options của biến dashboard (Template Variable) trong Grafana đảm bảo chế độ Refresh đặt ở mức On Time Range Change để truy vấn API nhãn Loki theo đúng khoảng thời gian đang chọn trên dashboard (không chỉ lấy trong 1 giờ gần nhất mặc định), hoặc cho phép nhập giá trị tùy chỉnh (Include All / Custom value)."
+        knowledge: "Grafana mặc định truy vấn danh sách giá trị nhãn trong một khoảng thời gian ngắn gần nhất nếu biến không cấu hình làm mới theo Time Range đang chọn; các dịch vụ ít chạy hoặc pod cũ đã dừng trong quá khứ sẽ không xuất hiện trong dropdown mặc định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nền tảng đa tenant có nhiều tổ chức dùng chung datasource Loki; bộ lọc tenant trong biến dashboard chỉ ảnh hưởng giao diện, nhưng một người dùng đổi truy vấn thủ công và đọc được log tổ chức khác."
+        resolve: "Không dựa vào biến giao diện Grafana hay query filter để cô lập đa tenant; bật cơ chế multi-tenancy thực sự của Loki (auth_enabled: true) với header X-Scope-OrgID riêng cho từng tổ chức, tạo các datasource Grafana tách biệt theo từng tenant ID kèm cấu hình Grafana Data Source Permissions giới hạn chặt quyền truy cập cho đúng nhóm người dùng của tổ chức đó."
+        knowledge: "Biến dashboard trong Grafana chỉ là tham số thay thế chuỗi ở phía trình duyệt, hoàn toàn có thể bị người dùng chỉnh sửa trong Explore hoặc gọi API trực tiếp; phân tách tenant an toàn phải được thực thi ở tầng xác thực datasource/proxy và tenant ID của Loki."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một kỹ sư tạo link từ log Grafana sang trace bằng trace_id, nhưng các service ghi trường traceId hoặc trace_id khác nhau; chỉ một số dòng có khả năng mở trace trực tiếp mặc dù dữ liệu cùng một collector."
+        resolve: "Trong cấu hình Derived Fields của Loki datasource trên Grafana, hỗ trợ regex trích xuất linh hoạt cả hai khóa (hoặc chuẩn hóa thống nhất trong Alloy/ứng dụng mọi microservice chỉ xuất duy nhất một tên trường trace_id theo chuẩn OpenTelemetry) để nút liên kết sang Tempo/Jaeger hoạt động đồng đều trên toàn bộ các service."
+        knowledge: "Derived Fields của Grafana quét nội dung dòng log hoặc trường đã trích xuất bằng regex/tên trường để tạo nút chuyển hướng tới datasource trace; bất kỳ sự không đồng nhất nào về tên khóa trace_id giữa các ứng dụng đều làm gãy trải nghiệm điều hướng log-to-trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Đội sản phẩm muốn nhảy từ trace OpenTelemetry sang các log liên quan trong Grafana; log của service backend chứa trace_id ở nội dung nhưng datasource trace không biết cách dựng truy vấn Loki thích hợp."
+        resolve: "Cấu hình mục Traces to logs (tracesToLogsV2) trong thiết lập của datasource trace (như Tempo/Jaeger) trên Grafana: trỏ tới datasource Loki đích, ánh xạ các tag tài nguyên sang stream labels của Loki (như service.name -> service_name, k8s.namespace.name -> namespace) và bật lọc theo trace ID qua filter dạng | trace_id=\"${__trace.traceId}\" hoặc |= \"${__trace.traceId}\"."
+        knowledge: "Chiều ngược lại từ Trace sang Log trong Grafana cần biết cách kết hợp nhãn resource của span để tạo stream selector tối ưu cho Loki cùng mẫu truy vấn chứa traceId, tránh việc Grafana quét toàn bộ cụm Loki không có selector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Trong quá trình điều tra một lỗi Java, đội SRE thấy log ERROR nhưng không tìm thấy trace tương ứng; trace bị sampling loại bỏ trong khi log được giữ toàn bộ, tạo hiểu lầm rằng hệ thống propagation bị hỏng."
+        resolve: "Kiểm tra cờ sampled trong context hoặc tỷ lệ sampling đang cấu hình (nhất là head sampling) để xác nhận với đội trực rằng log được lưu 100% còn trace chỉ lưu theo mẫu hoặc giữ khi có tail-sampling lỗi; muốn luôn mở được trace cho mọi lỗi ERROR trong log, cấu hình tail-based sampling trên OTel Collector giữ 100% các trace chứa lỗi."
+        knowledge: "Log và Trace là hai đường ống độc lập có chính sách giữ mẫu khác nhau; việc không tìm thấy trace_id ở backend trace khi vẫn có log không mặc nhiên đồng nghĩa lỗi propagation nếu hệ thống đang dùng head-based sampling < 100%."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một công ty cho phép nhiều team tự tạo dashboard LogQL; một truy vấn chưa tối ưu của một nhóm làm cluster Loki bị bão hòa và ảnh hưởng việc tìm log của team trực production."
+        resolve: "Kích hoạt bảo vệ cô lập nhiều tầng trên Loki: phân tách tenant (hoặc giới hạn tài nguyên per-tenant trong limits_config như max_concurrent_tail_requests, max_query_bytes_read, query_timeout, max_entries_limit_per_query), đồng thời triển khai Query Scheduler tách biệt hàng đợi công bằng theo tenant/nhóm và áp dụng quy trình review dashboard trước khi đưa lên production."
+        knowledge: "Trong môi trường dùng chung cụm Loki, một truy vấn LogQL quét toàn cụm không giới hạn (bad query) có thể tiêu thụ hết worker querier và băng thông đọc object storage; các hạn mức giới hạn truy vấn và lập lịch công bằng là bắt buộc để bảo vệ luồng trực chiến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Nhóm Grafana chia sẻ dashboard công khai chứa các panel log mẫu; một số message có email và mã giao dịch bị hiển thị cho người không có quyền xem log nguồn, khiến đội bảo mật phải đánh giá quyền truy cập dashboard."
+        resolve: "Thu hồi ngay tính năng chia sẻ công khai (Public Dashboard / Snapshot) đối với các dashboard chứa panel log thô, áp dụng phân quyền RBAC chặt chẽ cho folder dashboard và datasource Loki, đồng thời tách dashboard chia sẻ rộng chỉ dùng metric tổng hợp ẩn danh và thực thi redaction PII ngay từ tầng Alloy trước khi lưu vào Loki."
+        knowledge: "Chia sẻ dashboard hoặc snapshot công khai có thể để lộ dữ liệu chi tiết bên trong các panel logs vượt qua kiểm soát truy cập trực tiếp vào datasource; dữ liệu nhạy cảm cần được che ngay từ bước thu thập và giới hạn quyền xem theo vai trò."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một ứng dụng ghi lỗi thanh toán bằng tiếng Anh nhưng service thông báo ghi cùng lỗi bằng tiếng Việt; dashboard đếm từ khóa error bỏ sót một bên và số liệu sự cố giữa hai dịch vụ không nhất quán."
+        resolve: "Chuẩn hóa chuẩn ghi log cấu trúc trên mọi microservice: luôn giữ các trường kỹ thuật chuẩn (level=\"ERROR\", error_code=\"PAYMENT_DECLINED\") bằng tiếng Anh cố định không dấu để phục vụ LogQL, lọc, đếm và cảnh báo, còn thông điệp mô tả chi tiết cho con người đọc đặt ở trường message."
+        knowledge: "Phân tích và thống kê tự động qua LogQL cần dựa vào các mã phân loại chuẩn hóa bất biến (structured error code và level) thay vì tìm từ khóa ngôn ngữ tự nhiên vốn dễ thay đổi theo thói quen lập trình viên hoặc ngôn ngữ hiển thị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Thiết lập cảnh báo và Recording Rules từ LogQL"
+    cases:
+      - index: 0
+        situation: "Một tổ chức định tuyến cảnh báo từ LogQL khi xuất hiện chuỗi OUT_OF_STOCK; sau chiến dịch bán hàng, các yêu cầu hợp lệ hết hàng làm pager liên tục reo dù không có sự cố hệ thống."
+        resolve: "Phân tách rành mạch lỗi nghiệp vụ thông thường với lỗi kỹ thuật hạ tầng: hạ mức log cho trạng thái hết hàng hợp lệ xuống INFO hoặc gắn trường phân loại error_type=\"business\", và chỉnh sửa rule cảnh báo LogQL loại trừ mã nghiệp vụ bình thường (chỉ đánh thức pager khi tỷ lệ lỗi kỹ thuật 5xx/exception hệ thống tăng cao)."
+        knowledge: "Cảnh báo từ log dễ gây bão báo động giả (alert fatigue) khi gộp chung kết quả từ chối nghiệp vụ hợp lệ (hết hàng, sai mật khẩu) với sự cố hạ tầng; pager chỉ nên kích hoạt khi có tác động kỹ thuật bất thường hoặc vi phạm SLO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nền tảng thanh toán tạo cảnh báo khi số dòng ERROR vượt ngưỡng trong năm phút; một release thay đổi mức log từ WARN thành ERROR làm cảnh báo tăng mạnh dù tỷ lệ giao dịch thất bại thực tế không đổi."
+        resolve: "Chuyển điều kiện cảnh báo quan trọng sang dựa trên các chỉ số phản ánh trực tiếp trải nghiệm người dùng/giao dịch (tỷ lệ lỗi HTTP 5xx hoặc thất bại giao dịch thanh toán trên Prometheus) thay vì đếm thuần số dòng mức ERROR từ log, đồng thời đưa bước kiểm tra tác động lên alert rule vào checklist review code khi đổi log level."
+        knowledge: "Mức độ log (WARN vs ERROR) là quyết định chủ quan của lập trình viên và có thể thay đổi giữa các bản phát hành; dựa vào ngưỡng đếm dòng ERROR thô làm cảnh báo dễ bị kích hoạt giả sau các thay đổi code không làm hỏng dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một đội SRE dùng log để cảnh báo chứng từ phát hành thất bại nhưng chỉ có rất ít giao dịch ban đêm; một lỗi đơn lẻ có giá trị lớn cần xử lý ngay nhưng rule theo số lượng tuyệt đối không kích hoạt."
+        resolve: "Đối với các sự kiện lỗi nghiêm trọng không phụ thuộc lưu lượng lớn (như lỗi phát hành chứng từ tài chính giá trị cao), thiết kế một rule cảnh báo riêng đặt ngưỡng > 0 (kích hoạt ngay khi có từ 1 sự kiện trở lên trong cửa sổ đánh giá ngắn và lọc chính xác mã lỗi cụ thể) tách biệt khỏi rule tỷ lệ phần trăm dùng cho lưu lượng ban ngày."
+        knowledge: "Rule đặt ngưỡng tĩnh cao (ví dụ > 10 lỗi/5 phút) bị mù vào ban đêm khi tổng số giao dịch thấp; các lỗi nghiệp vụ nghiêm trọng hiếm gặp cần quy tắc phát hiện nhạy theo từng lần xuất hiện (event-based alert)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng quản lý đơn hàng có log cảnh báo khi backfill thất bại; rule LogQL được tạo nhưng các bộ lọc nhãn không khớp dữ liệu production nên Alerting UI hiển thị trạng thái no data trong lúc lỗi vẫn xảy ra."
+        resolve: "Kiểm thử trực tiếp biểu thức LogQL của alert rule trên Grafana Explore ở môi trường production để xác minh stream selector và bộ lọc trường khớp đúng dữ liệu thực tế (kiểm tra lỗi tên nhãn, phân biệt chữ hoa/thường), đặt hành vi xử lý NoData phù hợp và thiết lập bài test CI/CD cho định nghĩa rule cảnh báo."
+        knowledge: "Một rule LogQL có bộ lọc nhãn sai lệch với schema production sẽ luôn trả về tập rỗng (no data) mà không báo lỗi cú pháp; nếu quy tắc cấu hình bỏ qua trạng thái NoData, cảnh báo sẽ im lặng hoàn toàn dù sự cố đang diễn ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội phát triển viết rule ghi nhận số lần login thất bại từ log và kích hoạt theo user_id; trong giờ cao điểm, số lượng nhóm cảnh báo tăng đột biến khiến hệ thống thông báo và truy vấn Loki bị quá tải."
+        resolve: "Loại bỏ ngay user_id khỏi mệnh đề sum by (...) trong alert rule LogQL; nhóm cảnh báo theo cấp độ dịch vụ hoặc khu vực (sum by (service_name, region)) để đánh thức trực chiến khi hệ thống login bất thường diện rộng, còn danh sách cụ thể các user_id bị tấn công tra cứu qua đường dẫn phụ hoặc bảng bảo mật chuyên dụng."
+        knowledge: "Mỗi giá trị nhóm trong biểu thức alert sinh ra một thực thể cảnh báo (alert instance) riêng biệt trong Grafana/Alertmanager; nhóm cảnh báo theo trường high-cardinality như user_id tạo ra hàng nghìn thông báo đồng thời và làm nghẽn hệ thống đánh giá rule."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một hệ thống dùng LogQL tạo metric suy ra từ log để cảnh báo tỷ lệ lỗi, nhưng đội SRE không có metric request tổng thể để làm mẫu số; cảnh báo từ log không thể phản ánh chính xác tỷ lệ thất bại khách hàng."
+        resolve: "Kết hợp truy vấn chéo nguồn hoặc chuyển sang Prometheus/OpenTelemetry metric chuẩn để đo tỷ lệ lỗi trên tổng số request (error_rate = 5xx / total_requests); nếu bắt buộc phải tính hoàn toàn trong hệ thống cảnh báo từ dữ liệu có sẵn, tạo cảnh báo đa biểu thức (multi-datasource alert expression trong Grafana) lấy mẫu số từ Prometheus và tử số hoặc ngữ cảnh từ Loki."
+        knowledge: "Cảnh báo từ LogQL đơn lẻ gặp hạn chế khi log không ghi đầy đủ mọi request thành công làm mẫu số; kết hợp Metrics (tỷ lệ chính xác, ít chi phí) với Logs (ngữ cảnh chẩn đoán) tạo nên hệ thống cảnh báo đáng tin cậy hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nền tảng xuất một phần log audit sang Loki với độ trễ ingest vài phút; alert kiểm soát gian lận cần phát hiện dưới 30 giây nên đội kiến trúc phải đánh giá liệu nguồn log hiện tại đáp ứng được SLA cảnh báo hay không."
+        resolve: "Đo lường độ trễ thực tế từ lúc ứng dụng ghi log đến khi Loki Ruler có thể truy vấn được dòng log đó; nếu độ trễ pipeline thu thập và batch lên tới vài phút không đáp ứng nổi SLA 30 giây của chống gian lận, chuyển luồng phát hiện gian lận thời gian thực sang xử lý trực tiếp trên event stream (Kafka/Flink) hoặc đẩy sự kiện qua metric/webhook tức thời thay vì dựa vào log batch."
+        knowledge: "Đường ống thu thập log qua tệp, nén batch và đẩy định kỳ được tối ưu cho thông lượng và chi phí lưu trữ chứ không cam kết độ trễ thời gian thực dưới vài giây; mọi cảnh báo có SLA nghiêm ngặt dưới 30 giây phải đánh giá độ trễ đầu-cuối của chính nguồn dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một dashboard Grafana dùng truy vấn count_over_time cho tất cả lỗi từ mỗi tenant; khi một tenant gửi lượng log rất lớn, panel báo sự cố diện rộng dù các tenant khác hoạt động bình thường."
+        resolve: "Chuẩn hóa biểu thức đánh giá và cảnh báo tách riêng theo từng tenant (hoặc dùng tỷ lệ lỗi tương đối theo lưu lượng từng tenant thay vì ngưỡng đếm tuyệt đối gộp chung tất cả tenant), kèm hiển thị danh sách top tenant đang phát sinh lỗi để không đánh đồng sự cố của một khách hàng ồn ào thành sự cố toàn nền tảng."
+        knowledge: "Trong hệ thống đa tenant không đồng đều về lưu lượng, một khách hàng lớn gặp lỗi cục bộ có thể áp đảo hoàn toàn các chỉ số tổng cộng toàn cụm nếu không chuẩn hóa theo tỷ lệ hoặc phân tách từng tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một công ty tạo alert Loki về mất log từ payment service; service hoàn toàn ngừng hoạt động nên không có dòng log mới, nhưng rule chỉ tìm ERROR không vượt ngưỡng và không phát hiện tình trạng im lặng."
+        resolve: "Bổ sung một rule cảnh báo riêng kiểm tra sự hiện diện và tốc độ dòng log tối thiểu (absent_over_time({service_name=\"payment-service\"}[5m]) hoặc rate({service_name=\"payment-service\"}[5m]) == 0 kèm cấu hình Alerting báo động khi trạng thái là NoData) để phát hiện ngay khi dịch vụ hoặc collector ngừng phát log hoàn toàn."
+        knowledge: "Rule tìm dòng lỗi sẽ trả về 0 khi cả hệ thống bị sập hoặc collector ngừng gửi log; muốn phát hiện tình trạng im lặng (dead-man switch / missing logs) cần rule kiểm tra tính liên tục của lưu lượng log tổng thể và cấu hình xử lý NoData thành Alerting."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một hệ thống LogQL truy vấn số lượng log mỗi phút để phát hiện mất collector; hoạt động nghiệp vụ vốn không có request vào đêm khuya nên cảnh báo sai khi log hợp lệ không phát sinh."
+        resolve: "Thay vì dùng log nghiệp vụ vốn phụ thuộc vào người dùng ban ngày để kiểm tra sức khỏe collector, triển khai cơ chế gửi log canary định kỳ (ví dụ mỗi 30 giây phát một dòng heartbeat từ probe hoặc chính hệ thống) hoặc giám sát trực tiếp metric Prometheus up và số byte đọc của Alloy DaemonSet để phát hiện mất collector ổn định cả ngày lẫn đêm."
+        knowledge: "Lưu lượng log nghiệp vụ biến động tự nhiên về 0 vào giờ thấp điểm (như ban đêm); dùng sự im lặng của log nghiệp vụ làm tín hiệu lỗi collector tất yếu tạo ra báo động giả theo chu kỳ ngày-đêm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một nền tảng muốn dùng log rate làm cảnh báo hiệu năng JVM; mức DEBUG tăng do thay đổi cờ log khiến log rate tăng đột biến mà CPU và độ trễ ứng dụng vẫn bình thường."
+        resolve: "Loại bỏ rule cảnh báo hiệu năng JVM dựa trên tổng tốc độ dòng log (log rate), thay thế bằng các chỉ số trực tiếp của JVM và hiệu năng HTTP như GC pause time, heap usage sau GC, CPU throttling và p99 latency trên Prometheus/OpenTelemetry."
+        knowledge: "Tốc độ ghi log phản ánh độ chi tiết của cấu hình logging và hành vi nhánh code chứ không đo lường tài nguyên JVM hay độ trễ xử lý yêu cầu; thay đổi cờ mức log làm biến động mạnh log rate mà không liên quan tới suy giảm hiệu năng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Đội vận hành tạo recording rule từ LogQL cho dashboard toàn công ty; biểu thức chưa hạn chế tenant và quét quá nhiều dữ liệu mỗi lần đánh giá, làm tăng tải nền liên tục trên cluster Loki."
+        resolve: "Cấu hình Loki Ruler đánh giá recording rule theo từng tenant cụ thể với stream selector hẹp nhất có thể, chỉ chọn các chỉ số thực sự cần tính trước với chu kỳ đánh giá (interval) hợp lý (ví dụ 1m–5m) và giới hạn cửa sổ quét ngắn [1m] hoặc [5m] thay vì quét cửa sổ lớn lặp đi lặp lại mỗi phút, rồi đẩy kết quả metric sang Prometheus/Mimir."
+        knowledge: "Loki Ruler thực thi định kỳ các recording rule như các truy vấn LogQL nền; một rule có phạm vi selector quá rộng hoặc cửa sổ đánh giá lớn chạy mỗi phút sẽ tạo ra tải quét dữ liệu liên tục 24/7 lên querier và object storage."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Kiến trúc Loki phân tán, Ingester và Object Storage"
+    cases:
+      - index: 0
+        situation: "Một service chạy trong cụm single-binary Loki cho môi trường nhỏ; khi doanh nghiệp mở rộng gấp mười, cả ingestion và query tranh chấp cùng CPU và RAM khiến người dùng mất khả năng tìm log trong giờ tải cao."
+        resolve: "Nâng cấp kiến trúc Loki từ single-binary sang mô hình Simple Scalable Deployment (tách riêng đường đọc read, đường ghi write và backend) hoặc Microservices mode (tách độc lập distributor, ingester, querier, query-frontend, compactor) để cô lập tài nguyên ingestion khỏi truy vấn nặng và scale riêng từng thành phần."
+        knowledge: "Trong chế độ single-binary, cùng một tiến trình phải gánh đồng thời lưu chunk vào bộ nhớ, flush xuống storage và giải nén chunk phục vụ truy vấn LogQL; khi tải tăng mạnh, một truy vấn nặng có thể làm OOM hoặc nghẽn luôn tiến trình tiếp nhận log mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nền tảng chuyển Loki sang kiến trúc phân tán với distributor, ingester và querier; sau khi mở rộng nhóm querier, tốc độ tìm log không tăng vì object store và scheduler truy vấn đang là điểm nghẽn."
+        resolve: "Triển khai đầy đủ Query Frontend kết hợp Query Scheduler để chia nhỏ truy vấn theo thời gian và phân phối hàng đợi công bằng, bật Memcached/Redis cache cho kết quả truy vấn và chunk/index để giảm số lần đọc từ object storage, đồng thời tăng kết nối đồng thời tới object storage thay vì chỉ tăng số pod querier."
+        knowledge: "Tăng số lượng pod querier chỉ mở rộng năng lực giải nén và lọc CPU; nếu thiếu lớp cache chunk/index và query frontend chia nhỏ dải thời gian, các querier đều tắc ở bước chờ I/O tải chunk từ object storage và tranh chấp hàng đợi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội SRE thấy chỉ một số ingester gần đầy bộ nhớ trong khi tổng cụm còn tài nguyên; các stream nóng từ một ứng dụng INFO lưu lượng lớn tạo tải mất cân đối và nguy cơ từ chối ingest."
+        resolve: "Kiểm tra phân bố ring của các ingester và tỷ lệ kích thước stream nóng; giảm tải ở nguồn log INFO dư thừa hoặc phân tách stream nóng đó qua các nhãn pod/shard cân bằng vừa phải, đồng thời điều chỉnh chu kỳ cắt chunk (chunk_idle_period, max_chunk_age, chunk_target_size) để ingester đẩy chunk lên object storage sớm hơn thay vì giữ lâu trong RAM."
+        knowledge: "Loki phân bổ stream vào ingester dựa theo hash của tập nhãn; toàn bộ các dòng của một stream nóng đi vào đúng tập replica ingester nắm giữ token hash đó, khiến chúng tiêu thụ RAM vượt trội so với các ingester khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một doanh nghiệp triển khai nhiều Loki ingester có replication để tăng khả năng sẵn sàng; khi một node mất điện ngay sau đợt lỗi sản xuất, một phần log mới nhất không tìm thấy và nhóm cần điều tra cơ chế bền vững dữ liệu."
+        resolve: "Kiểm tra cấu hình replication_factor (nên đặt tối thiểu là 3 với quorum ghi là 2) kết hợp bật ingester WAL (Write-Ahead Log) lưu trên PersistentVolume của StatefulSet ingester và cấu hình topologySpreadConstraints trải đều các replica ingester qua các availability zone/node vật lý khác nhau để tránh mất đồng thời đa bản sao khi sập một node hay một rack."
+        knowledge: "Ingester giữ log mới nhất trong bộ nhớ (chưa flush thành chunk lên object storage) và chỉ bảo đảm bền vững qua cơ chế nhân bản sang nhiều replica trên các miền lỗi độc lập kết hợp với WAL trên đĩa bền vững; nếu nhiều replica cùng rơi vào một node mất điện hoặc tắt WAL, phần log chưa flush sẽ mất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trong lúc restart Loki ingester, dữ liệu log đang nằm trong bộ nhớ chưa được flush lên object storage; nhóm quản trị thấy khoảng trống log và phải kiểm tra WAL cùng quá trình khôi phục sau sự cố."
+        resolve: "Cấu hình ingester chạy dưới dạng StatefulSet có PersistentVolumeClaim bền vững cho thư mục WAL (wal.enabled: true, flush_on_shutdown: true), đặt terminationGracePeriodSeconds đủ dài để ingester kịp flush toàn bộ chunk trong RAM lên object storage khi nhận SIGTERM, và kiểm tra log khôi phục WAL lúc pod bật lại."
+        knowledge: "Khi tắt hoặc nâng cấp có kiểm soát, ingester cần thời gian flush các chunk đang mở trong RAM lên object storage trước khi thoát; trường hợp bị giết đột ngột, dữ liệu mới chỉ khôi phục lại được nếu WAL đã ghi ra đĩa bền vững (PVC) trước đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một cluster Loki chạy filesystem local làm nơi chứa chunk nhưng các pod ingester được đặt trên node bất kỳ; sau lần thay node, nhiều log lịch sử không truy xuất được dù component vẫn báo Ready."
+        resolve: "Di chuyển ngay backend lưu trữ của Loki từ filesystem local sang Object Storage dùng chung bền vững (như AWS S3, GCS, Azure Blob hoặc MinIO cụm phân tán) cho cả index và chunks để mọi querier và ingester ở bất kỳ node nào đều đọc/ghi được đồng nhất."
+        knowledge: "Lưu trữ cục bộ trên đĩa của từng pod/node không thể chia sẻ giữa các querier phân tán và bị mất hoặc cô lập ngay khi pod chuyển sang node khác; kiến trúc phân tán của Loki bắt buộc dùng chung một Object Storage tập trung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nền tảng đặt dữ liệu Loki vào object storage có bucket policy chỉ cho phép ghi; quá trình ingest có vẻ thành công nhưng querier không thể đọc chunk khi người trực xem dữ liệu cũ."
+        resolve: "Cập nhật chính sách IAM/Bucket Policy cho ServiceAccount/role của nhóm thành phần đọc (querier, compactor, index-gateway) có đủ quyền đọc và liệt kê object (s3:GetObject, s3:ListBucket) bên cạnh quyền ghi/xóa cần thiết cho ingester và compactor, sau đó kiểm tra lại khả năng truy vấn dữ liệu cũ trên Grafana."
+        knowledge: "Đường ghi (ingester) và đường đọc (querier/index-gateway) của Loki truy cập object storage độc lập; bucket policy chỉ cấp quyền PutObject mà thiếu GetObject/ListBucket khiến log vẫn lưu được nhưng mọi truy vấn đọc từ object storage đều thất bại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Doanh nghiệp thay khóa truy cập object storage dùng cho Loki và chỉ cập nhật một nhóm component; ingestion tiếp tục nhận log nhưng truy vấn dữ liệu cũ trả lỗi, khiến đội SRE cần kiểm tra quyền của từng thành phần."
+        resolve: "Rà soát danh sách toàn bộ các Deployment/StatefulSet truy cập object storage (ingester, querier, compactor, ruler, index-gateway) để cập nhật đồng bộ Secret chứa credential mới (hoặc chuyển sang dùng cơ chế IAM Role cho ServiceAccount/Workload Identity không cần xoay khóa tĩnh thủ công), rồi rollout lại những component chưa nhận thông tin xác thực mới."
+        knowledge: "Trong kiến trúc microservices của Loki, nhiều thành phần khác nhau cùng kết nối trực tiếp tới object storage; thiếu đồng bộ cập nhật Secret hoặc phân quyền ở một component đọc (như querier/index-gateway) tạo ra lỗi cục bộ chỉ ở đường truy vấn lịch sử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một hệ thống chia nhiều bucket cho staging và production nhưng cấu hình object storage trỏ nhầm chung một bucket; chi phí tăng và đội tuân thủ lo ngại phạm vi lưu giữ, truy cập không còn tách biệt."
+        resolve: "Tách ngay bucket (hoặc cấu hình tiền tố/tài khoản riêng biệt tối thiểu và tốt nhất là hai bucket vật lý riêng kèm chính sách IAM độc lập) cho cấu hình storage_config của cụm Loki staging với cụm production; di chuyển hoặc dọn dẹp dữ liệu staging cũ khỏi bucket production nếu chính sách tuân thủ yêu cầu."
+        knowledge: "Dùng chung một bucket object storage giữa hai cụm Loki độc lập không chỉ vi phạm phân tách quyền truy cập và vòng đời dữ liệu mà còn tiềm ẩn nguy cơ xung đột tệp chỉ mục hoặc compactor của cụm này xóa nhầm chunk của cụm kia."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Đội vận hành triển khai Loki với backend object storage ở vùng xa cluster; request ghi log vẫn ổn nhưng tìm kiếm dữ liệu 30 ngày có độ trễ cao và chi phí truyền dữ liệu liên vùng đáng kể."
+        resolve: "Đặt cụm Loki và bucket object storage trong cùng một cloud region (và cùng VPC endpoint để tránh phí egress công cộng); đồng thời triển khai lớp Memcached/Redis cache cho index, chunks và kết quả truy vấn ngay trong cụm để giảm tối đa lưu lượng đọc lặp lại từ object storage."
+        knowledge: "Đường ghi của Loki được đệm và nén thành các chunk lớn trước khi đẩy lên object storage nên ít nhạy cảm với RTT, trong khi đường đọc 30 ngày phải thực hiện hàng nghìn yêu cầu GET tải chunk và index nên chịu tác động nặng từ độ trễ và cước truyền dữ liệu liên vùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một doanh nghiệp muốn giảm chi phí bằng cách dùng storage class lạnh cho toàn bộ object của Loki; truy vấn log tuần trước trở nên rất chậm và một số object không truy xuất ngay được theo yêu cầu điều tra."
+        resolve: "Giữ toàn bộ dữ liệu log đang hoạt động (hot/warm window cần truy vấn trực tiếp trên Grafana như 30–90 ngày gần nhất) ở storage class Standard/Instant Access có độ trễ mili giây; chỉ chuyển các bản sao lưu trữ pháp lý dài hạn ít khi mở sang lớp lạnh (Glacier/Archive) tách rời khỏi đường đọc trực tuyến của Loki."
+        knowledge: "Các lớp lưu trữ lạnh/archive (như S3 Glacier Flexible Retrieval/Deep Archive) đòi hỏi quy trình khôi phục (restore) mất hàng giờ trước khi đọc được object; Loki querier kỳ vọng đọc trực tiếp tức thời từ object storage nên sẽ lỗi hoặc timeout nếu gặp object bị archive."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Lưu giữ (Retention), Compactor và vòng đời dữ liệu"
+    cases:
+      - index: 0
+        situation: "Hệ thống log có lưu giữ 30 ngày theo chính sách, nhưng dữ liệu cũ hơn vẫn còn trong bucket; nhóm pháp chế cần xác định vì sao cấu hình retention trong Loki và vòng đời object storage chưa cùng có hiệu lực."
+        resolve: "Kiểm tra cấu hình của thành phần Loki Compactor: xác minh đã bật retention_enabled: true trong khối compactor và retention_period: 720h trong limits_config chưa, kiểm tra thời gian trì hoãn retention_delete_delay và log chạy compaction của pod compactor xem có quyền xóa (s3:DeleteObject) trên bucket không; tránh phụ thuộc hoàn toàn vào lifecycle rule xóa mù theo ngày ở bucket nếu cần tính nhất quán chỉ mục."
+        knowledge: "Trong Loki, việc xóa dữ liệu hết hạn được điều phối bởi Compactor (dọn dẹp đồng bộ cả bảng chỉ mục lẫn các chunk tương ứng trên object storage); nếu chỉ cấu hình limits_config mà quên bật retention_enabled ở compactor hoặc thiếu quyền DeleteObject thì dữ liệu cũ vẫn tồn tại mãi trong bucket."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một đội thiết lập retention một ngày để giảm chi phí nhưng log audit phải giữ 180 ngày; chính sách chung xóa cả dữ liệu cần kiểm toán và gây thiếu bằng chứng trong đợt đối soát."
+        resolve: "Cấu hình retention theo từng luồng/tenant (retention_stream trong Loki limits_config dựa trên selector như {log_type=\"audit\"} -> 4320h so với mặc định 24h, hoặc tách riêng một tenant X-Scope-OrgID cho dữ liệu audit có chính sách 180 ngày), đồng thời sao lưu kiểm toán dài hạn sang kho lưu trữ bất biến (WORM/Object Lock) nếu yêu cầu pháp lý cao."
+        knowledge: "Loki hỗ trợ thiết lập thời hạn lưu giữ phân tầng theo từng tenant hoặc theo biểu thức selector stream (retention_stream); áp dụng một mức retention ngắn đồng loạt cho cả dữ liệu vận hành lẫn dữ liệu kiểm toán chắc chắn gây mất bằng chứng tuân thủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nền tảng yêu cầu giữ log ERROR lâu hơn log DEBUG, nhưng log của cả hai loại nằm chung cấu trúc label không phù hợp với việc áp retention riêng; nhóm thiết kế phải đánh giá phân loại dữ liệu từ khi ingest."
+        resolve: "Bổ sung nhãn phân tầng vòng đời có cardinality thấp (như level hoặc retention_tier phân biệt critical/error với debug/info) vào cấu hình label pipeline của Alloy khi ingest (chỉ dùng tập giá trị cố định vài mức), sau đó cấu hình quy tắc retention_stream trên Loki áp dụng thời hạn dài cho tier lỗi và thời hạn ngắn cho tier thông tin."
+        knowledge: "Cơ chế retention_stream của Loki hoạt động dựa trên bộ khớp stream selector tại Compactor (không phân tích nội dung từng dòng bên trong chunk); vì vậy các luồng dữ liệu có vòng đời lưu giữ khác nhau bắt buộc phải tách biệt qua tenant hoặc một label phân loại cardinality thấp ngay lúc ingest."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội vận hành thấy compactor Loki gặp lỗi sau khi thay quyền bucket; dữ liệu mới vẫn truy vấn được nhưng các log đã quá thời hạn không được dọn, làm phí lưu trữ tăng âm thầm."
+        resolve: "Kiểm tra log của pod Compactor và metric loki_compactor_compact_tables_operation_errors_total / loki_compactor_deleted_chunks_total; bổ sung quyền s3:DeleteObject cho IAM role của Compactor trên bucket object storage và tạo cảnh báo giám sát sức khỏe Compactor để phát hiện ngay khi chu kỳ dọn dẹp thất bại."
+        knowledge: "Đường ingest và query không cần quyền xóa object nên lỗi mất quyền DeleteObject chỉ bộc lộ ở Compactor; nếu không giám sát metric và log của Compactor, chi phí lưu trữ sẽ tăng âm thầm không ngừng vì dữ liệu quá hạn không được xóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một công ty đặt lifecycle policy xóa object theo tuổi ở tầng lưu trữ trước thời hạn mà Loki kỳ vọng; dashboard lịch sử bắt đầu báo lỗi đọc chunk và kết quả truy vấn không còn đầy đủ."
+        resolve: "Điều chỉnh hoặc gỡ bỏ lifecycle rule xóa trực tiếp trên S3/GCS sao cho thời hạn xóa ở tầng bucket luôn lớn hơn thời hạn retention của Loki Compactor cộng biên an toàn (ví dụ chỉ dùng bucket lifecycle để dọn các mảnh multipart upload lỗi hoặc xóa dự phòng sau thời hạn Loki retention ít nhất vài tuần), để Compactor chủ động xóa đồng bộ index và chunk."
+        knowledge: "Bảng chỉ mục TSDB của Loki lưu tham chiếu tới từng chunk object trên lưu trữ; nếu bucket lifecycle policy tự ý xóa chunk trước khi Compactor cập nhật chỉ mục, chỉ mục vẫn trỏ tới các tệp đã mất và làm querier trả lỗi không đọc được chunk."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng gửi nhiều triệu dòng log mỗi ngày và đội hạ tầng thay đổi kỳ hạn lưu từ 7 sang 90 ngày; tổng dung lượng tăng nhanh nhưng chưa có dự báo từ byte ingest, nén và khả năng sử dụng thực tế."
+        resolve: "Đo tỷ lệ nén thực tế của chunk trên hệ thống (thường đạt 5x–10x với log lặp có cấu trúc so với dung lượng thô) và lượng byte ingest ròng mỗi ngày theo từng service, lập mô hình dự báo dung lượng lưu trữ 90 ngày (tính cả index và overhead nhân bản nếu có), kết hợp cắt lọc các log rác không cần giữ 90 ngày hoặc phân tầng retention theo mức độ quan trọng."
+        knowledge: "Mở rộng retention gấp 13 lần (từ 7 lên 90 ngày) làm nhân 13 lần tổng dung lượng chunk lẫn kích thước bảng chỉ mục phải lưu trữ và quét; dự toán dung lượng phải căn cứ vào tốc độ ingest sau lọc, hệ số nén thực tế và số ngày lưu giữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một nền tảng chỉ yêu cầu log production lưu 60 ngày còn staging 7 ngày; collector không gắn nhãn môi trường ổn định nên việc áp retention riêng trở nên khó kiểm chứng."
+        resolve: "Gắn cố định nhãn environment (production/staging) ở cấu hình Alloy trên từng cụm/namespace (qua static_labels hoặc discovery.relabel) hoặc tốt hơn là tách riêng hai tenant X-Scope-OrgID cho staging và production, rồi áp dụng cấu hình retention_period (168h cho staging, 1440h cho production) tương ứng và kiểm tra qua metric dung lượng từng tenant."
+        knowledge: "Áp dụng chính sách vòng đời khác nhau giữa staging và production chỉ đáng tin cậy và dễ kiểm chứng khi ranh giới phân tách (tenant ID hoặc nhãn environment) được gắn nhất quán ngay từ nguồn thu thập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Đội SRE kích hoạt retention theo tenant nhưng một số log bị gửi với tenant ID mặc định do lỗi gateway; dữ liệu của nhóm đó bị áp thời hạn lưu khác hợp đồng mà không có cảnh báo."
+        resolve: "Kiểm tra cấu hình định tuyến và gắn header X-Scope-OrgID tại gateway và các Alloy agent để sửa ngay những nguồn bị rơi về tenant mặc định (như fake/anonymous), chặn nhận ghi vào tenant mặc định không mong muốn khi bật multi-tenancy, và cấu hình cảnh báo khi phát hiện lưu lượng ghi vào tenant bất thường hoặc không nằm trong danh sách hợp đồng."
+        knowledge: "Khi bật multi-tenancy và giới hạn retention theo tenant ID, bất kỳ collector nào thiếu header X-Scope-OrgID đều đẩy dữ liệu vào tenant mặc định với thời hạn lưu chung, dẫn đến vi phạm cam kết thời gian lưu trữ dữ liệu mà không báo lỗi đẩy log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một doanh nghiệp nhận yêu cầu xóa dữ liệu cá nhân theo luật nhưng log cũ đã được lưu trong object storage và cache truy vấn; nhóm phụ trách cần đánh giá quy trình xóa dữ liệu, thời gian hiệu lực và khả năng kiểm chứng."
+        resolve: "Sử dụng API xóa log chuyên dụng của Loki (POST /loki/api/v1/delete trên Compactor với selector phù hợp) kết hợp chờ chu kỳ compactor thực thi xóa thực sự trên chunk, đồng thời xóa sạch bộ đệm Memcached/Redis của Query Frontend và xác minh lại bằng truy vấn kiểm chứng sau khi quá trình xóa hoàn tất; về lâu dài, giải pháp chuẩn là che/băm PII trước khi ingest để không phải thực thi xóa trong chunk nén."
+        knowledge: "Log trong Loki được nén thành các khối chunk bất biến theo stream trên object storage; việc xóa chọn lọc một bản ghi cá nhân ở giữa chunk đòi hỏi Compactor phải giải nén, lọc bỏ, nén lại chunk mới và xóa chunk cũ cùng bộ đệm cache liên quan nên rất tốn kém và có độ trễ xử lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Nền tảng lưu log bảo mật không được chỉnh sửa nhưng đội vận hành xem Loki như kho lưu trữ pháp lý bất biến; một thay đổi policy và thời hạn retention làm dữ liệu mất trước kỳ kiểm toán, khiến phạm vi đảm bảo của hệ thống bị đặt dấu hỏi."
+        resolve: "Tách biệt rõ vai trò kiến trúc: dùng Loki làm nền tảng tìm kiếm, chẩn đoán vận hành và cảnh báo, đồng thời song song đẩy bản sao luồng log bảo mật/audit bắt buộc sang kho lưu trữ bất biến (như S3 bucket bật Object Lock WORM chế độ Compliance và kiểm soát quyền độc lập không cho phép xóa/sửa từ cấu hình Compactor)."
+        knowledge: "Loki là hệ thống lưu trữ quan sát tối ưu cho tìm kiếm vận hành với cơ chế Compactor tự động sửa đổi và xóa dữ liệu theo cấu hình động; nó không phải kho lưu trữ pháp lý bất biến (WORM) chống giả mạo nếu thiếu tầng sao lưu bảo vệ ở mức hạ tầng lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một cụm Loki sử dụng index và chunk trên object storage; sau khi cập nhật schema lưu trữ mà chưa đánh giá dữ liệu cũ, truy vấn lịch sử bị lỗi trong khi dữ liệu mới vẫn tìm được."
+        resolve: "Không sửa đè trực tiếp cấu hình period cũ trong schema_config khi nâng cấp schema Loki (ví dụ chuyển từ boltdb-shipper sang tsdb); thay vào đó thêm một khối period mới với trường from đặt ở một ngày tương lai gần để Loki giữ nguyên cách đọc schema cũ cho dữ liệu quá khứ và tự động chuyển sang schema mới kể từ mốc ngày đó."
+        knowledge: "Khối schema_config trong Loki quản lý danh sách các chu kỳ schema theo thời gian (from: YYYY-MM-DD); sửa trực tiếp định nghĩa schema của chu kỳ quá khứ làm querier giải mã sai định dạng tệp chỉ mục cũ đang nằm trên object storage."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Hiệu năng truy vấn, mở rộng cụm và kiểm soát chi phí"
+    cases:
+      - index: 0
+        situation: "Nhóm vận hành tăng parallelism của truy vấn Loki để giảm độ trễ; khi nhiều người cùng mở Grafana Explore, số request tới object storage tăng đột biến và giới hạn backend bị chạm."
+        resolve: "Cân bằng lại max_query_parallelism với kích thước shard truy vấn (split_queries_by_interval) và số lượng replica querier, kết hợp triển khai hiệu quả bộ đệm Memcached/Redis cho chunk cache, index-queries cache và results cache để phục vụ phần lớn truy vấn lặp lại từ RAM thay vì đánh thẳng vào object storage."
+        knowledge: "Tăng độ song song truy vấn (parallelism) giúp mỗi câu truy vấn chạy nhanh hơn nhưng nhân bội số kết nối và yêu cầu GET tới object storage khi nhiều người dùng mở dashboard cùng lúc; bộ đệm (caching) là điều kiện bắt buộc để tránh chạm giới hạn IOPS/rate-limit của S3/GCS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một user truy vấn rộng trên 180 ngày và Loki trả lỗi vì vượt số lượng entry hay thời lượng truy vấn cho phép; người dùng nghĩ log đã bị xóa dù các khoảng thời gian ngắn vẫn trả dữ liệu đúng."
+        resolve: "Giải thích cho người dùng rằng đây là cơ chế bảo vệ chống quá tải truy vấn (limits_config như max_entries_limit_per_query hoặc query_timeout); hướng dẫn thu hẹp stream selector tối đa, lọc chuỗi trước bằng |= và chia nhỏ truy vấn thành các cửa sổ thời gian hợp lý (hoặc dùng metric query count_over_time trên khoảng dài thay vì kéo toàn bộ dòng log thô về trình duyệt)."
+        knowledge: "Loki áp đặt các giới hạn cứng về số dòng trả về, dung lượng đọc tối đa và thời gian thực thi để ngăn một truy vấn lớn làm sập querier; việc trả lỗi vượt giới hạn không đồng nghĩa dữ liệu lịch sử bị mất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội SRE thấy querier CPU thấp nhưng truy vấn LogQL vẫn chậm; số lượng stream rất lớn khiến việc tìm và đọc các chunk phù hợp tốn thời gian trước khi xử lý lọc nội dung."
+        resolve: "Giảm mạnh số lượng stream (giải quyết nguyên nhân high-cardinality label ở nguồn ingest), kiểm tra tăng hiệu suất của Index Gateway / Memcached index cache và tối ưu kích thước chunk (chunk_target_size) cũng như bật Bloom Filters trên phiên bản Loki mới để bỏ qua nhanh các chunk không chứa từ khóa lọc."
+        knowledge: "Khi một bộ lọc selector khớp với quá nhiều stream nhỏ, phần lớn thời gian truy vấn bị tiêu tốn ở bước tra cứu chỉ mục và mở hàng loạt kết nối I/O tải từng chunk rời rạc từ object storage (I/O-bound), khiến CPU của querier vẫn thấp nhưng độ trễ rất cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng tạo hàng chục nghìn stream có rất ít byte mỗi stream; ingester flush các chunk nhỏ và lưu trữ tăng nhiều object, khiến chi phí thao tác object store lớn dù dung lượng nén không quá cao."
+        resolve: "Gom nhóm lại thiết kế stream labels để giảm số lượng stream (loại bỏ nhãn pod/IP/ID ngắn hạn biến động), nâng giá trị chunk_idle_period và max_chunk_age hợp lý để ingester giữ và gom thêm dòng trước khi flush, đồng thời bảo đảm Compactor hoạt động khỏe mạnh để gộp các tệp nhỏ và dọn dẹp theo chu kỳ."
+        knowledge: "Mỗi chunk trên object storage tương ứng với một tệp object và tính phí theo từng thao tác PUT/GET/LIST; hàng chục nghìn stream ít dữ liệu tạo ra hàng triệu tệp chunk siêu nhỏ (small object problem), vừa tốn chi phí API object store vừa giảm tỷ lệ nén dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhóm đặt cache kết quả truy vấn phía trước Loki nhưng dashboard cần hiển thị sự kiện mới trong vài giây; dữ liệu hiển thị chậm hơn thực tế vì cache được sử dụng trong khoảng truy vấn gần hiện tại."
+        resolve: "Cấu hình tham số cache_results trên Query Frontend kèm max_cache_freshness (ví dụ 1m–5m) để Loki không lưu cache cho các khoảng thời gian sát thời điểm hiện tại (now), chỉ áp dụng result cache cho dữ liệu lịch sử đã ổn định từ vài phút trở về trước; kiểm tra lại dashboard thời gian thực sẽ thấy log mới ngay lập tức."
+        knowledge: "Cache kết quả truy vấn (results cache) của Query Frontend tăng tốc rất mạnh cho biểu đồ lịch sử, nhưng nếu không đặt giới hạn độ tươi (max_cache_freshness), các truy vấn mốc thời gian gần hiện tại có thể trả về ảnh chụp cũ trước khi luồng log mới nhất kịp hoàn tất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một hệ thống tăng số replica query frontend để phục vụ nhiều người dùng nhưng nghẽn vẫn nằm ở truy vấn LogQL quét dữ liệu không có selector hợp lý; thời gian phản hồi tiếp tục vượt SLA."
+        resolve: "Tăng số lượng pod Querier (thành phần thực sự tải và lọc chunk) chứ không chỉ tăng Query Frontend, đồng thời buộc sửa các truy vấn LogQL thiếu selector cụ thể, tách dashboard dài hạn sang dùng Recording Rules và bật Query Frontend split_queries_by_interval hợp lý để phân chia tải đều sang dàn querier."
+        knowledge: "Query Frontend chỉ đóng vai trò điều phối, chia nhỏ, cache và xếp hàng truy vấn chứ không tự thực hiện quét dữ liệu; khi các truy vấn LogQL quét dữ liệu thô quá lớn, điểm nghẽn nằm ở năng lực đọc/giải nén của dàn Querier và thiết kế selector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một doanh nghiệp bật auto-scaling cho nhóm ingester theo CPU nhưng không theo bộ nhớ và số stream; trong đợt tăng cardinality, pod bị OOM trước khi HPA kịp mở rộng."
+        resolve: "Cấu hình cảnh báo và chính sách mở rộng Ingester dựa trên chỉ số RAM working set và số stream đang hoạt động trên mỗi ingester (loki_ingester_memory_streams), kết hợp đặt giới hạn an toàn max_global_streams_per_user trong limits_config để từ chối sớm bão cardinality thay vì làm sập toàn bộ cụm ingester; lưu ý khi scale ingester StatefulSet cần chờ ring ổn định."
+        knowledge: "Tài nguyên giới hạn chính của Loki Ingester là bộ nhớ RAM để giữ các chunk mở và bảng stream index chứ không phải CPU; sự cố bùng nổ cardinality làm tăng RAM theo cấp số nhân trong vài phút mà CPU vẫn thấp, khiến HPA dựa vào CPU không phản ứng kịp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một nền tảng có mức byte ingest tăng gấp đôi sau đợt phát hành Java mà không tăng số request; đội SRE phải tách chi phí log mức DEBUG, stack trace dài, labels và dữ liệu lặp để xác định nguyên nhân."
+        resolve: "Chạy chuỗi truy vấn LogQL định lượng phân tách theo từng nguyên nhân: tính sum by (service_name, level) (bytes_over_time(...)) để kiểm tra bùng nổ DEBUG/ERROR, kiểm tra độ dài trung bình mỗi dòng (bytes / count_over_time) để phát hiện stack trace hoặc payload lớn mới thêm, kiểm tra tỷ lệ trùng lặp và đối chiếu số lượng stream qua loki_ingester_streams_created_total; từ đó cắt đúng phần phát sinh thừa ở đợt phát hành."
+        knowledge: "Chi phí Loki tăng đột biến khi số request không đổi luôn xuất phát từ một trong bốn yếu tố: thay đổi log level, phình kích thước từng dòng (payload/stack trace), thu thập trùng nguồn hoặc bùng nổ số stream; dùng bytes_over_time và số dòng giúp định lượng chính xác từng thành phần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Đội quản trị muốn tính chi phí Loki theo namespace nhưng nhiều dòng log không mang nhãn namespace hợp lệ; bảng phân bổ chi phí dồn phần lớn byte vào nhóm unknown và các team phản đối báo cáo."
+        resolve: "Rà soát các luồng thu thập thiếu nhãn namespace (thường từ workload trên VM, log hệ thống node hoặc rule relabel sai trên Alloy), bổ sung quy tắc bắt buộc gắn namespace hoặc nhãn team/cost_center chuẩn từ Kubernetes metadata và static labels trên VM ngay trong Alloy pipeline trước khi cho phép ingest, rồi kiểm chứng tỷ lệ byte nhóm unknown giảm về gần 0."
+        knowledge: "Báo cáo phân bổ chi phí (chargeback/showback) dựa trên metric ingest theo nhãn chỉ chính xác và được các đội ngũ tin tưởng khi bộ nhãn định danh sở hữu (namespace/team) được gắn đầy đủ và nhất quán trên mọi nguồn dữ liệu đầu vào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một công ty giới hạn lượng log mỗi tenant để bảo vệ cụm dùng chung; khi tenant lớn vượt ngưỡng, các request đẩy log bị từ chối và nhóm SRE cần đánh giá tác động lên khả năng điều tra sự cố của chính tenant đó."
+        resolve: "Phân tích mức tải thông thường và tải đột biến của tenant lớn để tách thành hai chiến lược: thiết lập hạn mức burst đủ cao kèm lọc bỏ bớt log rác (health-check, DEBUG) ngay tại Alloy để dành quota cho log WARN/ERROR quan trọng (dùng stage lọc ưu tiên giữ ERROR trước khi chạm rate limit), hoặc chuyển tenant cực lớn sang cụm/nhóm ingester chuyên biệt trả phí riêng."
+        knowledge: "Rate limit cứng tại distributor bảo vệ cụm dùng chung khỏi sụp đổ nhưng cắt mù cả log ERROR quan trọng của tenant bị vượt ngưỡng đúng lúc họ đang gặp sự cố; cần kết hợp quota hợp lý với việc ưu tiên lọc bớt log nhiễu từ phía collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 14
+    groupName: "Đa Tenant (Multi-tenancy), phân quyền và bảo mật truyền tải"
+    cases:
+      - index: 0
+        situation: "Nền tảng dùng một địa chỉ Loki chung cho nhiều khách hàng nhưng không có tầng xác thực và ánh xạ tenant đáng tin cậy; client tự cung cấp tenant header và có nguy cơ ghi hoặc đọc nhầm dữ liệu tổ chức khác."
+        resolve: "Đặt một reverse proxy xác thực tin cậy (như Envoy/Nginx tích hợp OIDC/mTLS/JWT hoặc Grafana Enterprise Logs auth gateway) trước Loki ở chế độ auth_enabled: true; proxy tự xác minh danh tính client và ghi đè cứng header X-Scope-OrgID dựa trên token/chứng chỉ hợp lệ chứ không bao giờ tin header do client tự gửi."
+        knowledge: "Header X-Scope-OrgID của Loki chỉ là định danh phân vùng dữ liệu chứ bản thân Loki mã nguồn mở không tích hợp sẵn bộ xác thực danh tính người gửi; nếu phơi trực tiếp cổng Loki ra mà không có gateway xác thực ghi đè X-Scope-OrgID, bất kỳ client nào cũng có thể giả mạo tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội bảo mật triển khai reverse proxy xác thực trước Loki nhưng proxy chuyển tiếp tenant ID do client gửi mà không kiểm tra danh tính; một người dùng có thể thay tenant ID và truy vấn log thuộc tổ chức khác."
+        resolve: "Sửa ngay cấu hình reverse proxy: xóa bỏ hoàn toàn header X-Scope-OrgID đến từ yêu cầu của người dùng bên ngoài và ánh xạ lại X-Scope-OrgID trực tiếp từ claim đã được ký xác thực trong JWT/OIDC token (hoặc danh tính mTLS) của người dùng; bổ sung bài test bảo mật kiểm tra từ chối truy cập chéo tenant."
+        knowledge: "Proxy xác thực chỉ đảm bảo tính cô lập đa tenant khi nó thực hiện ánh xạ quyền sở hữu (authorization binding) giữa danh tính đã xác thực với tenant ID được phép truy cập, đồng thời xóa sạch giá trị header giả mạo từ client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một tổ chức đặt nhiều datasource Loki tương ứng từng tenant trong Grafana nhưng phân quyền datasource và folder dashboard không thống nhất; một dashboard được chia sẻ rộng chứa truy vấn log khách hàng khác, gây lo ngại về phạm vi dữ liệu người xem có thể truy cập."
+        resolve: "Kích hoạt tính năng Data Source Permissions trên Grafana (hoặc tách thành các Grafana Organization riêng biệt cho từng khách hàng độc lập), giới hạn từng datasource Loki tenant chỉ cho phép đúng nhóm người dùng/team của tenant đó truy cập, đồng thời cấu hình kiểm toán định kỳ quyền của các folder dashboard."
+        knowledge: "Nếu quyền truy cập datasource trong Grafana để mặc định cho mọi user (Viewer/Editor), bất kỳ người dùng nào xem được dashboard chia sẻ hoặc mở Grafana Explore đều có thể dùng datasource của tenant khác để truy vấn log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nền tảng mở API truy vấn Loki qua ingress công khai để đối tác đọc log; sau khi phát hành, các truy vấn không giới hạn khối lượng làm chi phí object storage tăng và có nguy cơ lộ log nội bộ."
+        resolve: "Thu hồi ngay việc phơi trực tiếp API truy vấn Loki thô ra Internet công khai; nếu đối tác cần xem log của chính họ, cung cấp qua cổng API nghiệp vụ hoặc Grafana portal có xác thực chặt chẽ, bắt buộc gắn X-Scope-OrgID riêng của đối tác, áp giới hạn rate limit, max_query_length, max_entries và chỉ xuất tập trường dữ liệu đã lọc sạch."
+        knowledge: "API truy vấn /loki/api/v1/query_range của Loki rất mạnh và cho phép quét phạm vi rộng nếu không có giới hạn chặt; mở công khai trực tiếp API này vừa tạo bề mặt tấn công từ chối dịch vụ (chi phí đọc S3) vừa dễ gây lộ lọt dữ liệu nếu cấu hình selector hoặc tenant sai sót."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một công ty bật multi-tenancy nhưng quên cấu hình đúng tenant header ở một số Alloy agent; nhiều service bị trộn vào tenant mặc định và những tenant hợp lệ thấy thiếu log dù collector báo đã push thành công."
+        resolve: "Kiểm tra tất cả cấu hình loki.write trên mọi cụm Alloy bảo đảm tham số tenant_id (hoặc header X-Scope-OrgID) được khai báo tường minh cho từng luồng, tắt nhận ghi không có header X-Scope-OrgID hợp lệ tại gateway/Loki (auth_enabled: true từ chối thiếu header bằng 401 thay vì rơi về fake) và kiểm tra đối chiếu lưu lượng ingest theo từng tenant."
+        knowledge: "Khi bật multi-tenancy không đầy đủ hoặc có cổng fallback sang tenant mặc định, các collector thiếu tenant header vẫn nhận mã 204 thành công nhưng ghi vào không gian tenant ẩn khác, khiến dữ liệu bị trộn lẫn và biến mất khỏi tenant đúng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Trong một đợt thay đổi thông tin định danh khách hàng, cùng dịch vụ được gửi qua hai tenant ID khác nhau; truy vấn log cho một incident phải tìm ở hai không gian riêng khiến việc ghép lịch sử xử lý rất khó."
+        resolve: "Giữ cố định một tenant ID bất biến nội bộ (immutable internal ID thay vì đổi theo tên thương mại khách hàng) làm X-Scope-OrgID ở Loki; trong trường hợp đã lỡ tách đôi lịch sử qua hai tenant ID, cấu hình multi-tenant query trên Grafana/Loki bằng cú pháp phân cách dấu gạch đứng (X-Scope-OrgID: tenant_cu|tenant_moi) tạm thời trong giai đoạn hợp nhất dữ liệu."
+        knowledge: "Tenant ID của Loki đóng vai trò phân vùng vật lý trên chỉ mục và đường dẫn chunk trên object storage nên không thể đổi tên dễ dàng cho dữ liệu cũ; Loki hỗ trợ truy vấn đồng thời nhiều tenant thông qua danh sách phân cách bằng ký tự | khi được cấp quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một tổ chức có yêu cầu phân quyền đến mức namespace trong cùng tenant Loki; đội quản trị chỉ dựa vào bộ lọc dashboard mà không kiểm soát đường truy vấn dữ liệu, khiến nhân viên có thể xem log team khác."
+        resolve: "Nếu yêu cầu cô lập bắt buộc giữa các team ở mức dữ liệu, tách mỗi team/nhóm namespace nhạy cảm sang các tenant ID (X-Scope-OrgID) riêng biệt thay vì dùng chung một tenant; hoặc sử dụng lớp Label-Based Access Control (LBAC) tại gateway xác thực (như Grafana Enterprise Logs / proxy kiểm tra và tiêm bắt buộc matcher namespace vào biểu thức LogQL)."
+        knowledge: "Loki mã nguồn mở chỉ thực hiện phân tách quyền truy cập dữ liệu ở ranh giới Tenant (X-Scope-OrgID), không có cơ chế phân quyền đọc theo từng giá trị label bên trong cùng một tenant nếu người dùng gọi thẳng API truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một khách hàng yêu cầu log của họ phải lưu tại vùng dữ liệu riêng, nhưng gateway định tuyến request ghi theo label region không được xác thực; log của một số tenant tới bucket nằm ngoài khu vực hợp đồng."
+        resolve: "Thực thi định tuyến lưu trú dữ liệu (data residency) dựa trên ánh xạ cố định từ danh tính xác thực / tenant_id tại tầng gateway hoặc triển khai cụm Loki và object storage độc lập ngay tại từng vùng địa lý hợp đồng; tuyệt đối không dùng label tự khai báo từ phía client làm căn cứ chọn bucket lưu trữ."
+        knowledge: "Đảm bảo tuân thủ vị trí lưu trữ dữ liệu (data residency) đòi hỏi sự tách biệt vật lý ở cấp cụm/bucket theo vùng và định tuyến dựa trên danh tính đã xác thực ở tầng kiểm soát, không thể dựa vào nhãn dữ liệu không được kiểm chứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nền tảng truyền dữ liệu nhạy cảm qua log JSON và cho phép LogQL parse trường email trong dashboard; bộ phận an ninh phát hiện một query không có kiểm soát quyền phù hợp đã trả dữ liệu cá nhân từ nhiều service."
+        resolve: "Áp dụng chiến lược bảo mật theo chiều sâu: thực hiện che/băm trường email và dữ liệu cá nhân ngay tại ứng dụng hoặc stage.replace của Alloy trước khi đẩy vào Loki (nếu cần đối soát hỗ trợ khách hàng thì chỉ lưu mã băm một chiều có salt hoặc user_id ẩn danh), đồng thời siết chặt RBAC quyền xem các dịch vụ chứa dữ liệu nhạy cảm."
+        knowledge: "LogQL parser cho phép trích xuất bất kỳ trường JSON nào có trong dòng log tại thời điểm truy vấn; do đó nếu dữ liệu PII vẫn còn tồn tại nguyên văn trong thân log lưu ở Loki thì mọi người dùng có quyền đọc stream đó đều có thể trích xuất được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một tổ chức ghi log audit phải được bảo vệ trong quá trình truyền; sau khi cài Alloy, một nhánh gửi log đến gateway Loki qua HTTP rõ trên mạng chia sẻ, gây rủi ro quan sát trái phép trong lúc chuyển dữ liệu."
+        resolve: "Bắt buộc cấu hình HTTPS/TLS (hoặc mTLS) trên toàn bộ các nhánh kết nối đẩy log từ Alloy tới Loki gateway (đặt URL https:// và cấu hình tls_config trên loki.write), đồng thời đóng cổng HTTP cleartext không mã hóa tại ingress/gateway nhận log để ngăn kết nối không an toàn."
+        knowledge: "Dữ liệu log audit và thông điệp ứng dụng thường mang thông tin nghiệp vụ nhạy cảm; truyền log qua HTTP thuần trên mạng chia sẻ khiến dữ liệu dễ bị nghe lén hoặc chỉnh sửa trên đường truyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Nhóm vận hành bật TLS giữa Grafana và Loki nhưng quên bảo vệ kết nối giữa Alloy và gateway nhận log; kết quả dashboard vẫn bình thường nên kiểm tra hời hợt không phát hiện đoạn truyền không mã hóa."
+        resolve: "Kiểm toán đầy đủ toàn bộ các đoạn kết nối (end-to-end encryption) từ Alloy agent → Loki gateway/distributor → giao tiếp nội bộ giữa các thành phần Loki (gRPC TLS trong cụm nếu yêu cầu) → Grafana datasource, bổ sung kiểm thử tự động xác nhận cổng không mã hóa bị từ chối ở mọi môi trường."
+        knowledge: "Bảo mật truyền tải chỉ ở chặng đọc giữa Grafana và Loki để hở toàn bộ chặng ghi lưu lượng lớn từ hàng trăm node collector về gateway; cấu hình kiểm tra cần rà soát riêng cả đường ghi (write path) lẫn đường đọc (read path)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 15
+    groupName: "Kiểm chứng Pipeline, vận hành và khôi phục thảm họa"
+    cases:
+      - index: 0
+        situation: "Đội SRE xây alert nếu số lượng log ERROR tăng đột biến, nhưng lỗi đường ingest khiến log không tới Loki; dashboard vẫn hiển thị dữ liệu cũ và alert không thể đánh thức người trực khi ứng dụng thất bại."
+        resolve: "Thiết lập tầng giám sát độc lập cho chính đường ống thu thập log (meta-monitoring): tạo cảnh báo trên Prometheus theo dõi tỷ lệ lỗi đẩy từ Alloy (loki_write_dropped_bytes, HTTP push errors), tỷ lệ ingest tại Loki distributor và phát canary log định kỳ kèm alert mất tín hiệu (absent/NoData) để phát hiện ngay khi đường ingest đứt gãy."
+        knowledge: "Mọi hệ thống cảnh báo dựa trên một kho lưu trữ log đều có điểm mù nếu chính đường ống đưa log vào kho đó bị tắc hoặc sập; bắt buộc phải có cơ chế giám sát sức khỏe pipeline tách rời bằng Metrics và canary probe."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống có exporter báo Alloy hoạt động nhưng hàng đợi gửi log ngày càng đầy; nhóm trực chưa có cảnh báo về lag hoặc drop của pipeline nên nghĩ mọi log đã được thu thập đúng hạn."
+        resolve: "Bổ sung các bảng biểu và cảnh báo cho các chỉ số nội bộ của Grafana Alloy: theo dõi số dòng đọc so với số dòng gửi thành công, kích thước hàng đợi/WAL đang tồn đọng, độ trễ thời gian đọc file (file target lag) và số byte bị drop; đặt ngưỡng cảnh báo sớm khi backlog tăng liên tục quá vài phút."
+        knowledge: "Tiến trình collector ở trạng thái Running/Up không chứng minh nó đang đẩy kịp log lên Loki; khi đích đến chậm hoặc bị giới hạn tốc độ, bộ đệm hàng đợi của collector tăng dần trước khi bắt đầu đánh rơi dữ liệu mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nền tảng quan sát có cả metrics Prometheus và log Loki; khi log pipeline lỗi, metrics HTTP 5xx vẫn tăng nhưng dashboard log trống, khiến người trực cần phân biệt ứng dụng không ghi lỗi với collector bị hỏng."
+        resolve: "Đối chiếu tức thì với đường quan sát song song: kiểm tra metric HTTP 5xx và trạng thái Alloy collector trên Prometheus (up, alloy_loki_write_sent_entries, drop counter) và kiểm tra trực tiếp stdout của một pod ứng dụng đang báo 5xx bằng kubectl logs; khi xác nhận pod vẫn in lỗi mà Loki không có log mới, lập tức chuyển xử lý sự cố đường ingest của Alloy/Loki."
+        knowledge: "Khi kết hợp các tín hiệu quan sát (Metrics + Logs), việc đối chiếu chéo giúp phát hiện sự bất nhất giữa thực trạng ứng dụng (đang sinh 5xx) với công cụ quan sát (báo trống log), từ đó cô lập nhanh sự cố của chính hạ tầng logging."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một service dùng Grafana alert rule dựa trên LogQL cho lỗi thanh toán; sau khi thay cấu trúc trường JSON, rule không còn đếm sự kiện dù Grafana Explore vẫn thấy log, và pipeline triển khai chưa có bài test nào phát hiện."
+        resolve: "Cập nhật lại biểu thức LogQL trong alert rule khớp với cấu trúc trường JSON mới, đồng thời bổ sung bài kiểm thử tự động vào quy trình CI/CD: dùng logcli hoặc kịch bản kiểm thử chạy các truy vấn dashboard và alert rule quan trọng trên mẫu log đầu ra của bản build mới để phát hiện sớm mọi thay đổi làm hỏng schema."
+        knowledge: "Thay đổi tên hoặc cấu trúc trường JSON trong code ứng dụng âm thầm phá vỡ các truy vấn LogQL (| json) và alert rule liên quan mà không gây lỗi biên dịch; cần đưa kiểm thử hợp đồng log (log schema contract test) vào CI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một tổ chức kiểm thử Loki bằng cách phát một dòng canary log theo lịch trên từng cluster; một cluster không hiện canary sau đợt nâng cấp Alloy dù các metric tài nguyên đều khỏe, đòi hỏi điều tra toàn tuyến dữ liệu."
+        resolve: "Truy vết từng bước trên cluster bị mất canary log: kiểm tra pod phát canary có chạy đúng và xuất stdout trên node không, kiểm tra target discovery của pod Alloy trên đúng node đó có thấy pod canary không, kiểm tra stage relabel/drop trong Alloy có lọc mất canary không, và cuối cùng kiểm tra loki.write endpoint, TLS/auth và tenant header gửi tới Loki."
+        knowledge: "Canary log probe là bài kiểm thử đầu-cuối liên tục (synthetic log test) xác minh toàn bộ chuỗi thu thập từ pod → file node → Alloy discovery/pipeline → mạng/auth → Loki → truy vấn; khi canary biến mất dù CPU/RAM khỏe, lỗi thường nằm ở discovery, relabeling hoặc xác thực/tenant sau nâng cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội nền tảng phát hành cấu hình log pipeline bằng GitOps nhưng thay đổi cùng lúc cả labels, drop rules và tenant routing; sau triển khai, số byte ingest giảm mạnh và không biết do tiết kiệm hợp lệ hay mất dữ liệu bắt buộc."
+        resolve: "Áp dụng quy trình thay đổi cấu hình pipeline từng bước nhỏ tách biệt (thay drop rule, label hoặc tenant routing thành các PR/đợt triển khai riêng lẻ), kết hợp kiểm thử dry-run cấu hình Alloy trên staging và đối chiếu biểu đồ bytes_over_time theo từng namespace/service trước và sau mỗi thay đổi để xác nhận phần giảm đúng là nguồn nhiễu dự kiến."
+        knowledge: "Thay đổi đồng thời nhiều quy tắc lọc, định danh nhãn và định tuyến tenant trong một lần phát hành làm mất khả năng phân biệt giữa tối ưu chi phí thành công với sự cố mất log nghiệp vụ quan trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một công ty sử dụng log giao dịch để điều tra số tiền hoàn trả; ứng dụng ghi cùng sự kiện tại producer và consumer nhưng không có event ID nhất quán, khiến đội phân tích nhầm hai log thành hai giao dịch."
+        resolve: "Bắt buộc gắn một mã định danh sự kiện duy nhất bất biến (event_id / idempotency_key) cùng transaction_id và vai trò bước xử lý (role=\"producer\" so với role=\"consumer\") vào cả log của producer lẫn consumer, đồng thời cập nhật báo cáo/truy vấn phân biệt theo role hoặc đếm số event_id duy nhất (hoặc dùng số liệu chính xác từ database/metric)."
+        knowledge: "Log phản ánh góc nhìn cục bộ tại từng điểm ghi của hệ thống phân tán; nếu cùng một sự kiện nghiệp vụ được log ở nhiều thành phần khác nhau mà thiếu event_id và trường phân biệt vai trò, việc đếm từ log sẽ nhân đôi số lượng giao dịch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Trong một sự cố Kubernetes, nhân viên trực chỉ tra log của pod đang Running và bỏ qua log của pod đã bị xóa; các dòng lỗi ở phiên bản trước có trong Loki nhưng dashboard mặc định không chọn được nhãn pod cũ."
+        resolve: "Thiết lập dashboard điều tra sự cố lọc chính theo service_name, namespace và deployment/container thay vì bắt buộc chọn tên pod cụ thể đang chạy, cấu hình template variable pod trên Grafana lấy giá trị trong toàn bộ time range (On Time Range Change) thay vì chỉ đọc từ metric pod Running hiện tại, và hướng dẫn dùng LogQL theo tên service để xem xuyên suốt cả pod cũ lẫn pod mới."
+        knowledge: "Một trong những giá trị lớn nhất của kho log tập trung Loki so với kubectl logs là lưu giữ toàn bộ log của các Pod đã bị xóa/restart; thiết kế dashboard phụ thuộc danh sách pod đang sống vô tình làm mất khả năng tra cứu lịch sử sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một nền tảng triển khai Java OpenTelemetry tracing song song với Loki; khi khách cung cấp trace ID để hỗ trợ, nhóm SRE phải quét log toàn cụm vì trace ID chưa được chuẩn hóa trong JSON và structured metadata."
+        resolve: "Bật OpenTelemetry MDC injection đồng bộ trên mọi ứng dụng Java xuất trường trace_id chuẩn vào log JSON, cấu hình Alloy đưa trace_id vào structured metadata (giữ nguyên nhãn service_name/namespace gọn nhẹ) và thiết lập liên kết hai chiều Logs-Traces trong Grafana để tìm nhanh trace_id trong phạm vi service liên quan hoặc từ trace nhảy thẳng sang log."
+        knowledge: "Chuẩn hóa trace_id trong cấu trúc log JSON và structured metadata giúp thu hẹp việc tra cứu theo mã giao dịch mà không cần quét thô toàn bộ dữ liệu cụm hay biến trace_id thành index label."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Doanh nghiệp thu thập log dịch vụ liên quan tới tài khoản khách hàng trên nhiều vùng; cùng một yêu cầu xuất hiện dưới trace ID thống nhất nhưng timestamp bị lệch và thông tin region khác nhau khiến đội SRE khó xác định thứ tự sự kiện."
+        resolve: "Chuẩn hóa mọi service trên tất cả vùng xuất timestamp dạng ISO 8601 UTC chính xác, ép đồng bộ NTP trên toàn bộ node, cấu hình Alloy gắn nhãn tĩnh region chuẩn hóa thống nhất và bật stage.timestamp parse thời gian gốc của từng bản ghi; khi tra cứu trên Grafana Explore theo trace_id, sắp xếp theo thời gian UTC chuẩn để dựng đúng trình tự xuyên vùng."
+        knowledge: "Điều tra giao dịch đa vùng đòi hỏi cả định danh liên kết (trace_id), siêu dữ liệu vị trí (region) và trục thời gian chuẩn hóa (UTC đồng bộ NTP); thiếu sự nhất quán ở bất kỳ yếu tố nào sẽ làm đảo lộn trình tự sự kiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một nền tảng đang cân nhắc chuyển hệ phân tích log toàn văn sang Loki; nhóm sản phẩm cần tìm kiếm tùy ý trong hàng trăm trường JSON của nhiều năm dữ liệu, trong khi nhóm vận hành chưa đánh giá mô hình index theo nhãn và chi phí quét."
+        resolve: "Thực hiện đánh giá kiến trúc dựa trên mẫu truy vấn thực tế: chỉ giữ Loki cho log vận hành/kỹ thuật ngắn-trung hạn (30–90 ngày) với bộ nhãn cố định rõ ràng, còn đối với nhu cầu phân tích BI/tìm kiếm toàn văn tùy ý trên hàng trăm cột dữ liệu nhiều năm, cân nhắc kết hợp kho phân tích chuyên biệt (như ClickHouse/OpenSearch hoặc Data Warehouse) thay vì ép Loki thực hiện truy vấn quét toàn văn đa năm."
+        knowledge: "Loki được thiết kế tối ưu cho bài toán chi phí thấp của hệ thống vận hành nhờ chỉ index tập nhãn nhỏ và quét tuần tự chunk khi cần; nó không thay thế hoàn toàn hệ thống tìm kiếm toàn văn (full-text inverted index) hoặc kho phân tích cột (OLAP) cho các truy vấn ad-hoc tùy ý trên dữ liệu nhiều năm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Đội kỹ thuật triển khai Loki cho một ứng dụng nhỏ rồi mở rộng ra toàn doanh nghiệp mà không có giới hạn cardinality, ingestion hay truy vấn; một nhóm ứng dụng thử nghiệm có thể làm chậm việc điều tra sự cố production của mọi team."
+        resolve: "Áp dụng ngay chính sách quản trị tài nguyên đa tenant trên cụm Loki dùng chung: tách riêng tenant cho môi trường thử nghiệm và production, thiết lập limits_config theo từng tenant (ingestion_rate_mb, max_global_streams_per_user, max_query_bytes_read, max_entries_limit_per_query) và tách cụm Loki staging độc lập khỏi cụm phục vụ trực chiến production."
+        knowledge: "Khi chia sẻ hạ tầng Loki quy mô doanh nghiệp mà thiếu cơ chế cô lập tenant và hạn mức bảo vệ (guardrails), một dịch vụ thử nghiệm gây bùng nổ stream hoặc chạy truy vấn nặng sẽ tiêu thụ hết tài nguyên chung và ảnh hưởng trực tiếp đến năng lực xử lý sự cố production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Trong một cuộc diễn tập khôi phục thảm họa, bucket lưu chunk Loki còn nguyên nhưng thông tin cấu hình schema, index hoặc quyền truy cập không đầy đủ; cụm mới khởi động được nhưng không truy vấn lại log lịch sử để phục vụ điều tra."
+        resolve: "Lưu trữ toàn bộ cấu hình Loki (đặc biệt là khối schema_config đầy đủ các mốc chu kỳ thời gian, limits_config, storage_config), Helm values và chính sách IAM bucket trong GitOps có kiểm soát phiên bản; bổ sung vào quy trình DR kịch bản khởi tạo cụm Loki dự phòng trỏ vào bucket sao lưu và kiểm chứng thực tế bằng truy vấn LogQL dữ liệu lịch sử định kỳ."
+        knowledge: "Chunk và index trên object storage chỉ có thể giải mã và truy vấn lại nếu cụm Loki khôi phục nắm đúng định nghĩa schema_config theo thời gian, cấu trúc đường dẫn bucket và quyền IAM tương ứng; diễn tập DR phải kiểm chứng cả đường đọc dữ liệu lịch sử chứ không chỉ kiểm tra pod Loki chạy lên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Một công ty cần duy trì dashboard và alerting khi một vùng cloud ngừng hoạt động; Grafana đặt ở vùng dự phòng nhưng Loki và object storage đang ở vùng chính, khiến người trực không xem được log ngay khi cần nhất."
+        resolve: "Thiết kế kiến trúc đa vùng (multi-region DR) cho nền tảng observability: bật nhân bản bất đồng bộ (Cross-Region Replication) cho bucket object storage sang vùng dự phòng (hoặc cho các cụm ứng dụng ở mỗi vùng đẩy log vào cụm Loki cục bộ ngay tại vùng đó kèm một cụm Loki dự phòng sẵn sàng cấu hình tương đồng ở vùng thứ hai) để Grafana ở vùng dự phòng vẫn có thể truy vấn và chạy cảnh báo khi vùng chính mất kết nối."
+        knowledge: "Đặt Grafana dự phòng ở vùng khác nhưng vẫn phụ thuộc vào cụm Loki và object storage nằm tại vùng chính tạo ra phụ thuộc ẩn (hidden SPOF); năng lực quan sát trong thảm họa chỉ duy trì được khi kho dữ liệu log và đường thu thập không cùng sập với vùng chịu sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []

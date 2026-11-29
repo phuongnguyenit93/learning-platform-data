@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Project, Network nội bộ và Phụ thuộc Khởi động"
+    questions:
+      - index: 0
+        question: "Hai nhóm chạy các stack Compose có service trùng tên trên cùng một máy. Cách nào giúp tách tài nguyên do Compose tự quản lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đưa các service vào chung external network để chia sẻ DNS."
+            explanation: "Sai vì dùng chung một external network lại nối các service của hai nhóm vào cùng không gian mạng và có thể gây xung đột tên DNS service."
+          - id: "B"
+            answer: "Đặt tên project riêng để tách network và volume mặc định."
+            explanation: "Đúng vì tên project (-p hoặc COMPOSE_PROJECT_NAME) được dùng làm tiền tố cho container, network và volume mặc định, giúp hai stack tách biệt hoàn toàn."
+          - id: "C"
+            answer: "Đổi thứ tự khai báo service giữa các tệp Compose của nhóm."
+            explanation: "Sai vì thứ tự khai báo service trong compose.yaml không ảnh hưởng tới tên gọi hay ranh giới cô lập tài nguyên giữa các stack."
+          - id: "D"
+            answer: "Giữ một project name nhưng đổi tag image của từng service."
+            explanation: "Sai vì dùng chung project name vẫn làm Compose ghi đè hoặc xung đột cùng tên container, network và volume mặc định bất kể tag image khác nhau."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Service api và db dùng chung network mặc định của Compose, database nghe cổng 5432. API nên kết nối bằng địa chỉ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng localhost:5432 vì các container chia sẻ loopback của host."
+            explanation: "Sai vì mỗi container trong bridge network mặc định của Compose có network namespace và giao diện loopback riêng, nên localhost bên trong api trỏ về chính container api chứ không tới db."
+          - id: "B"
+            answer: "Dùng host.docker.internal:5432 dù cổng db chưa publish."
+            explanation: "Sai vì host.docker.internal trỏ tới máy host và chỉ kết nối được nếu cổng của db đã publish ra host (chưa kể phụ thuộc cấu hình từng nền tảng)."
+          - id: "C"
+            answer: "Dùng db:5432 vì service name được phân giải trong network."
+            explanation: "Đúng vì Docker Compose cung cấp DNS nội bộ trên network của project để phân giải trực tiếp tên service (db) sang IP nội bộ của container db tại cổng 5432."
+          - id: "D"
+            answer: "Dùng 127.0.0.1:5432 vì Compose nối các loopback với nhau."
+            explanation: "Sai vì Compose không nối loopback 127.0.0.1 của các container lại với nhau; mỗi container có địa chỉ 127.0.0.1 cô lập riêng."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Một service API khai báo depends_on dạng danh sách để phụ thuộc vào db. Điều gì được Compose bảo đảm khi khởi động?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Database đã hoàn tất khởi tạo schema trước khi API chạy."
+            explanation: "Sai vì depends_on dạng danh sách ngắn không kiểm tra tiến trình bên trong container db đã khởi tạo xong schema hay nhận truy vấn hay chưa."
+          - id: "B"
+            answer: "Cổng TCP của database đã được xác nhận kết nối thành công."
+            explanation: "Sai vì Compose chỉ gửi lệnh start container theo thứ tự danh sách chứ không thăm dò kết nối TCP tới cổng của database."
+          - id: "C"
+            answer: "Container db được khởi động trước, chưa chắc đã sẵn sàng."
+            explanation: "Đúng vì depends_on dạng danh sách chỉ bảo đảm container db được khởi tạo và khởi động trước api, không chờ dịch vụ bên trong db sẵn sàng nhận kết nối."
+          - id: "D"
+            answer: "API được khởi động lại nếu database chuyển sang unhealthy."
+            explanation: "Sai vì depends_on chỉ kiểm soát thứ tự khởi động (hoặc tắt), không tự động khởi động lại api khi db chuyển trạng thái unhealthy."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Muốn API chỉ bắt đầu khởi động sau khi db vượt qua kiểm tra sức khỏe, cấu hình Compose nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thêm healthcheck cho db và đặt depends_on condition: service_healthy."
+            explanation: "Đúng vì khai báo healthcheck cho db kết hợp depends_on với condition: service_healthy buộc Compose chờ db vượt qua kiểm tra sức khỏe rồi mới khởi động api."
+          - id: "B"
+            answer: "Dùng depends_on dạng danh sách và tăng timeout cho API."
+            explanation: "Sai vì depends_on dạng danh sách vẫn không chờ db sẵn sàng, còn tăng timeout ở API chỉ giúp API tự thử lại lâu hơn chứ không thay đổi điều kiện khởi động của Compose."
+          - id: "C"
+            answer: "Chỉ đặt restart: always cho db và bỏ qua healthcheck."
+            explanation: "Sai vì restart: always chỉ tự khởi động lại db khi container thoát, không cung cấp tín hiệu trạng thái khỏe mạnh cho api chờ."
+          - id: "D"
+            answer: "Publish cổng db lên host trước khi tạo container API."
+            explanation: "Sai vì publish cổng db ra host chỉ mở ánh xạ cổng mạng, không bảo đảm tiến trình database bên trong đã sẵn sàng và không làm Compose chờ."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Volume bền vững, Biến môi trường và Secrets"
+    questions:
+      - index: 0
+        question: "PostgreSQL trong Compose phải giữ dữ liệu sau khi container bị xóa rồi tạo lại. Cách nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gắn named volume vào thư mục dữ liệu của PostgreSQL."
+            explanation: "Đúng vì named volume do Docker quản lý độc lập với vòng đời container, nên dữ liệu PostgreSQL tại thư mục dữ liệu vẫn được bảo toàn khi xóa và tạo lại container."
+          - id: "B"
+            answer: "Gắn tmpfs vào thư mục dữ liệu của PostgreSQL."
+            explanation: "Sai vì tmpfs chỉ lưu dữ liệu trên RAM và sẽ mất sạch ngay khi container dừng hoặc bị xóa."
+          - id: "C"
+            answer: "Giữ dữ liệu trong writable layer của container."
+            explanation: "Sai vì writable layer gắn liền với vòng đời của container; khi container bị xóa hoặc tạo lại, toàn bộ dữ liệu trong lớp này bị mất."
+          - id: "D"
+            answer: "Đóng gói dữ liệu cần lưu vào image PostgreSQL lúc build."
+            explanation: "Sai vì image là bất biến (immutable) tại thời điểm build, không dùng để lưu dữ liệu phát sinh trong lúc database vận hành."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Bạn cần gỡ container và network mặc định của stack kiểm thử nhưng vẫn giữ named volume của PostgreSQL. Lệnh nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "docker compose down -v, xóa cả stack và các volume đã khai báo."
+            explanation: "Sai vì cờ -v (--volumes) trong docker compose down -v sẽ xóa luôn các named volume được khai báo trong phần volumes của tệp Compose."
+          - id: "B"
+            answer: "docker compose rm -v, xóa container dừng và volume gắn."
+            explanation: "Sai vì docker compose rm -v chỉ xóa các container đã dừng cùng volume ẩn danh gắn vào chúng, không gỡ network mặc định của stack."
+          - id: "C"
+            answer: "docker compose stop, dừng container nhưng giữ network cũ."
+            explanation: "Sai vì docker compose stop chỉ tạm dừng các container mà vẫn giữ nguyên cả container lẫn network cũ."
+          - id: "D"
+            answer: "docker compose down, bỏ container và network, giữ named volume."
+            explanation: "Đúng vì docker compose down mặc định dừng và xóa toàn bộ container cùng network mặc định của project nhưng vẫn giữ nguyên các named volume."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Một tệp .env nằm cạnh compose.yaml có biến DB_PASSWORD, nhưng service không dùng environment hoặc env_file để truyền biến. Kết luận nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Compose tự động đưa DB_PASSWORD vào mọi container của project."
+            explanation: "Sai vì Compose không tự động tiêm tất cả biến trong tệp .env vào môi trường chạy bên trong container nếu service không khai báo tham chiếu."
+          - id: "B"
+            answer: "Compose dùng .env cho nội suy, không tự đưa biến vào container."
+            explanation: "Đúng vì tệp .env mặc định được Compose dùng để nội suy biến (${...}) trong chính tệp compose.yaml; muốn biến đi vào container phải khai báo qua environment hoặc env_file."
+          - id: "C"
+            answer: "Compose mặc định mount DB_PASSWORD như tệp secret trong service."
+            explanation: "Sai vì tệp .env không tự động tạo hay gắn secret dưới dạng tệp trong container; cơ chế secret phải khai báo tường minh qua mục secrets."
+          - id: "D"
+            answer: "Compose ghi DB_PASSWORD vào image dù không có tham chiếu."
+            explanation: "Sai vì biến trong .env không tự động ghi vào image trừ khi được truyền tường minh qua build.args và lệnh ARG/ENV trong Dockerfile."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Service khai báo MODE=staging trong env_file nhưng MODE=production trong environment. Container sẽ nhận giá trị nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "MODE=staging vì env_file được ưu tiên hơn environment."
+            explanation: "Sai vì theo thứ tự ưu tiên của Docker Compose, giá trị khai báo trực tiếp trong environment của service ghi đè giá trị đến từ env_file."
+          - id: "B"
+            answer: "MODE=production vì environment được ưu tiên hơn env_file."
+            explanation: "Đúng vì trong thứ tự ưu tiên biến môi trường của Compose, cấu hình trực tiếp ở environment luôn ưu tiên cao hơn env_file, nên container nhận MODE=production."
+          - id: "C"
+            answer: "Không nhận MODE vì Compose bỏ biến xuất hiện ở hai nơi."
+            explanation: "Sai vì Compose không bỏ qua biến bị trùng mà áp dụng quy tắc ưu tiên để chọn một giá trị cuối cùng."
+          - id: "D"
+            answer: "MODE tùy theo thứ tự các service được khai báo trong compose.yaml."
+            explanation: "Sai vì thứ tự khai báo giữa các service khác nhau trong compose.yaml không ảnh hưởng tới thứ tự ưu tiên ghi đè giữa environment và env_file trong cùng một service."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Ứng dụng có thể đọc mật khẩu từ tệp thay vì biến môi trường. Cách nào phù hợp để cấp bí mật bằng Docker Compose?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đưa mật khẩu vào environment và đặt giá trị trong dấu nháy."
+            explanation: "Sai vì đặt mật khẩu vào environment làm giá trị lộ qua docker inspect, tiến trình /proc/.../environ hoặc log debug, dù có đặt trong dấu nháy."
+          - id: "B"
+            answer: "Đưa mật khẩu vào env_file được commit cùng compose.yaml."
+            explanation: "Sai vì commit tệp env_file chứa mật khẩu vào kho mã nguồn cùng compose.yaml sẽ làm lộ bí mật cho mọi người đọc repo."
+          - id: "C"
+            answer: "Truyền mật khẩu qua build.args rồi lưu lại vào image lúc build."
+            explanation: "Sai vì build.args có thể lưu dấu vết trong lịch sử layer của image và chỉ nên dùng cho tham số build không nhạy cảm."
+          - id: "D"
+            answer: "Khai báo Compose secret và cho ứng dụng đọc tệp được mount."
+            explanation: "Đúng vì Compose secrets gắn bí mật dưới dạng tệp chỉ đọc (thường tại /run/secrets/...) vào đúng service được cấp phép, tránh lộ qua biến môi trường hay lịch sử image."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Profile, Kiểm tra Cấu hình, Build và Exec"
+    questions:
+      - index: 0
+        question: "Stack có service adminer chỉ phục vụ debug; khi chạy bình thường không muốn khởi động adminer. Nên dùng cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khai báo depends_on của adminer tới db để hoãn việc adminer chạy."
+            explanation: "Sai vì depends_on chỉ quy định thứ tự khởi động, không ngăn Compose khởi chạy adminer khi chạy docker compose up thông thường."
+          - id: "B"
+            answer: "Khai báo restart: no để adminer chỉ chạy khi được yêu cầu."
+            explanation: "Sai vì restart: no chỉ ngăn Docker tự khởi động lại container sau khi nó thoát, còn khi chạy up thì adminer vẫn được tạo và chạy ngay từ đầu."
+          - id: "C"
+            answer: "Đặt adminer trong profile debug và chỉ bật profile khi cần."
+            explanation: "Đúng vì gán profiles: [debug] cho adminer làm service này bị bỏ qua trong docker compose up mặc định và chỉ khởi chạy khi chỉ định --profile debug."
+          - id: "D"
+            answer: "Khai báo healthcheck thất bại để adminer không khởi chạy."
+            explanation: "Sai vì healthcheck thất bại chỉ đánh dấu container đang chạy là unhealthy, không ngăn container khởi chạy ban đầu."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Bạn muốn xem cấu hình sau khi gộp nhiều tệp -f và nội suy biến, nhưng không tạo container. Lệnh nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "docker compose ps để xem danh sách container đang chạy."
+            explanation: "Sai vì docker compose ps chỉ liệt kê trạng thái các container hiện có của project."
+          - id: "B"
+            answer: "docker compose images để xem image của từng service."
+            explanation: "Sai vì docker compose images chỉ hiển thị danh sách image đang được các container của stack sử dụng."
+          - id: "C"
+            answer: "docker compose logs để xem đầu ra của service sau khi khởi động."
+            explanation: "Sai vì docker compose logs chỉ truy xuất log đầu ra của các container đã chạy."
+          - id: "D"
+            answer: "docker compose config để xem cấu hình đã gộp và nội suy."
+            explanation: "Đúng vì docker compose config phân tích, gộp các tệp -f, thực hiện nội suy biến và in ra cấu hình Compose hoàn chỉnh mà không khởi tạo container."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Một lập trình viên sửa Dockerfile rồi chạy docker compose restart nhưng code vẫn cũ. Giải pháp nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "restart chỉ đổi network; chạy docker compose down để áp mã."
+            explanation: "Sai vì restart chỉ dừng và khởi động lại chính container hiện có (không đổi cấu hình hay image), còn docker compose down cũng không tự build lại image mới."
+          - id: "B"
+            answer: "restart tự kéo image mới; kiểm tra kết nối tới registry."
+            explanation: "Sai vì restart không kéo image mới từ registry và vấn đề ở đây là Dockerfile cục bộ chưa được build lại."
+          - id: "C"
+            answer: "restart không đọc env_file; chạy docker compose config."
+            explanation: "Sai vì restart không liên quan tới việc bỏ qua env_file khi sửa Dockerfile, và config chỉ in cấu hình chứ không build lại image."
+          - id: "D"
+            answer: "restart không build image; chạy docker compose up --build."
+            explanation: "Đúng vì docker compose restart chỉ khởi động lại container cũ; cần chạy docker compose up --build (hoặc build rồi up) để dựng lại image từ Dockerfile mới và tạo lại container."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Service api đang chạy và bạn muốn mở shell ngay bên trong container đó. Lệnh nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "docker compose exec api sh để vào container đang chạy."
+            explanation: "Đúng vì docker compose exec api sh thực thi tiến trình sh trực tiếp bên trong container api đang chạy."
+          - id: "B"
+            answer: "docker compose run api sh để vào chính container đang chạy."
+            explanation: "Sai vì docker compose run api sh tạo ra một container mới tách biệt (one-off container) từ cấu hình service api, không đi vào container đang chạy."
+          - id: "C"
+            answer: "docker compose up api sh để mở shell trong service hiện có."
+            explanation: "Sai vì docker compose up dùng để dựng và khởi động các service trong stack, không nhận tham số sh để mở shell vào container đang chạy."
+          - id: "D"
+            answer: "docker compose logs api sh để mở shell kèm nhật ký ứng dụng."
+            explanation: "Sai vì docker compose logs chỉ đọc và theo dõi luồng log của service, không mở phiên shell tương tác."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Scale, Cô lập CI và Xử lý Sự cố Stack"
+    questions:
+      - index: 0
+        question: "Service web được scale lên ba replica nhưng khai báo ports: 8080:80. Vì sao không thể cùng khởi chạy cả ba trên một host?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Compose không hỗ trợ quá một container cho bất kỳ service."
+            explanation: "Sai vì Compose hỗ trợ chạy nhiều replica bằng --scale miễn là không xung đột tài nguyên độc quyền trên host."
+          - id: "B"
+            answer: "Mỗi replica phải có Dockerfile riêng để khởi động ổn định."
+            explanation: "Sai vì các replica của cùng một service hoàn toàn có thể dùng chung một image và Dockerfile."
+          - id: "C"
+            answer: "Các replica tranh nhau cổng 8080 cố định trên cùng host."
+            explanation: "Đúng vì chỉ một tiến trình/container có thể bind vào một cổng cố định 8080 trên cùng giao diện mạng của host, nên replica thứ hai và ba sẽ lỗi xung đột cổng."
+          - id: "D"
+            answer: "Số replica cần bằng số network được định nghĩa trong project."
+            explanation: "Sai vì số lượng replica không bị ràng buộc phải bằng số lượng network định nghĩa trong project."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Nhiều CI job chạy cùng một stack Compose, chỉ dùng mạng nội bộ và không publish cổng host. Cách nào giúp cô lập chúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gán project name riêng từng job và dọn tài nguyên sau kiểm thử."
+            explanation: "Đúng vì gán project name riêng cho từng CI job (kèm down dọn dẹp sau khi chạy) tách riêng toàn bộ container, network nội bộ và volume mặc định của mỗi job."
+          - id: "B"
+            answer: "Gán chung project name để các job dùng lại cùng container."
+            explanation: "Sai vì dùng chung project name làm các CI job đè lên cùng container, network và dữ liệu của nhau gây lỗi kiểm thử ngẫu nhiên."
+          - id: "C"
+            answer: "Gắn chung named volume database để tái sử dụng dữ liệu giữa các job."
+            explanation: "Sai vì chia sẻ chung named volume database làm dữ liệu kiểm thử của job này rò rỉ và làm sai lệch kết quả của job khác."
+          - id: "D"
+            answer: "Nối chung external network để các job truy cập service nhau."
+            explanation: "Sai vì nối chung external network cho phép các job nhìn thấy và gọi nhầm vào container service của job khác cùng tên."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Container database liên tục báo unhealthy trong stack đang có dữ liệu quan trọng. Bước đầu xử lý nào an toàn nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy docker compose down -v rồi dựng lại và xóa toàn bộ dữ liệu cũ."
+            explanation: "Sai vì docker compose down -v xóa cả các named volume được khai báo, làm mất sạch dữ liệu quan trọng của database."
+          - id: "B"
+            answer: "Kiểm tra ps, logs, healthcheck và kết nối trước khi thay đổi."
+            explanation: "Đúng vì cần thu thập chẩn đoán không phá hủy trước (docker compose ps, logs, chi tiết kiểm tra healthcheck và kết nối) để xác định nguyên nhân gốc mà vẫn giữ nguyên dữ liệu."
+          - id: "C"
+            answer: "Xóa named volume database vì dữ liệu có thể gây unhealthy."
+            explanation: "Sai vì xóa named volume khi chưa sao lưu hay xác minh nguyên nhân sẽ gây mất dữ liệu không thể khôi phục."
+          - id: "D"
+            answer: "Đổi cổng host của database trước khi xem log container."
+            explanation: "Sai vì đổi cổng host không giải quyết lỗi tiến trình hoặc cấu hình bên trong container khi chưa đọc log và trạng thái healthcheck."
+        correctAnswerId: "B"

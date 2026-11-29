@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Thiết kế bảng, khóa và kiểu dữ liệu"
+    questions:
+      - index: 0
+        question: "Trong InnoDB, vai trò chính của `PRIMARY KEY` trên bảng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bản ghi được tổ chức theo khóa trong clustered index."
+            explanation: "Đúng vì InnoDB lưu trữ vật lý toàn bộ dữ liệu hàng tại các trang lá của B-tree clustered index sắp theo `PRIMARY KEY`."
+          - id: B
+            answer: "Lưu bảng theo thứ tự của mọi secondary index đang có."
+            explanation: "Sai vì bảng chỉ có một clustered index duy nhất theo `PRIMARY KEY`, còn secondary index lưu khóa tìm kiếm kèm giá trị khóa chính."
+          - id: C
+            answer: "Tự tạo một bản sao bảng riêng cho từng cột có khóa."
+            explanation: "Sai vì InnoDB là engine lưu trữ hướng hàng trong clustered index, không nhân bản toàn bảng theo từng cột."
+          - id: D
+            answer: "Tự khóa toàn bộ bảng mỗi khi một bản ghi được ghi."
+            explanation: "Sai vì InnoDB sử dụng cơ chế khóa mức hàng (row-level locking) chứ không khóa toàn bảng khi chèn hay sửa từng bản ghi."
+        correctAnswerId: A
+      - index: 1
+        question: "Với một cột nullable có `UNIQUE` index, MySQL cho phép trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ một hàng có `NULL`, còn các giá trị khác được trùng."
+            explanation: "Sai vì cơ chế `UNIQUE` của MySQL cho phép nhiều `NULL` và ngược lại bắt buộc mọi giá trị khác `NULL` phải duy nhất."
+          - id: B
+            answer: "Cho phép nhiều `NULL`, còn giá trị thực phải duy nhất."
+            explanation: "Đúng vì trong chuẩn SQL và MySQL, hai giá trị `NULL` không được coi là bằng nhau nên `UNIQUE` index cho phép nhiều hàng mang `NULL`."
+          - id: C
+            answer: "Mọi giá trị, kể cả khác `NULL`, đều phải có thứ tự tăng."
+            explanation: "Sai vì `UNIQUE` chỉ kiểm tra không trùng lặp giá trị, không bắt buộc thứ tự chèn phải tăng dần."
+          - id: D
+            answer: "Mọi hàng có `NULL` đều bị từ chối bởi unique index."
+            explanation: "Sai vì cột nullable vẫn nhận giá trị `NULL` bình thường dù có khai báo ràng buộc `UNIQUE`."
+        correctAnswerId: B
+      - index: 2
+        question: "`ON DELETE CASCADE` trên foreign key của InnoDB tác động thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chặn xóa hàng cha nếu vẫn còn hàng con liên kết."
+            explanation: "Sai vì hành vi chặn xóa khi còn bản ghi tham chiếu thuộc về `ON DELETE RESTRICT` hoặc `NO ACTION`."
+          - id: B
+            answer: "Đặt khóa ngoại thành `NULL` khi hàng cha bị xóa."
+            explanation: "Sai vì hành vi đặt cột khóa ngoại về `NULL` là tác dụng của tùy chọn `ON DELETE SET NULL`."
+          - id: C
+            answer: "Chuyển hàng con sang một khóa cha mặc định khi xóa."
+            explanation: "Sai vì InnoDB không có cơ chế tự gán hàng con sang khóa cha mặc định khi dùng `ON DELETE CASCADE` (và cũng không hỗ trợ `SET DEFAULT`)."
+          - id: D
+            answer: "Xóa các hàng con tham chiếu khi hàng cha bị xóa."
+            explanation: "Đúng vì `ON DELETE CASCADE` tự động lan truyền thao tác xóa từ hàng cha sang toàn bộ các hàng con đang tham chiếu tới nó."
+        correctAnswerId: D
+      - index: 3
+        question: "Kiểu MySQL nào phù hợp để lưu số tiền cần phần thập phân chính xác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`DOUBLE` với biểu diễn dấu phẩy động nhị phân."
+            explanation: "Sai vì `DOUBLE` dùng biểu diễn dấu phẩy động nhị phân IEEE 754 nên dễ phát sinh sai số làm tròn với các số thập phân như `0.1`."
+          - id: B
+            answer: "`DECIMAL(p,s)` với precision và scale được chọn."
+            explanation: "Đúng vì `DECIMAL(p,s)` là kiểu số thập phân chính xác (fixed-point), lưu đúng số chữ số phần nguyên và phần lẻ mà không sai số nhị phân."
+          - id: C
+            answer: "`FLOAT` với số bit mantissa nhỏ hơn DOUBLE."
+            explanation: "Sai vì `FLOAT` cũng là số thực dấu phẩy động nhị phân và có độ chính xác thấp hơn cả `DOUBLE`, không phù hợp cho dữ liệu tài chính."
+          - id: D
+            answer: "`VARCHAR` để lưu số theo dạng chuỗi ký tự."
+            explanation: "Sai vì lưu tiền bằng `VARCHAR` gây khó khăn cho tính toán số học, sắp xếp sai thứ tự số và tốn dung lượng."
+        correctAnswerId: B
+      - index: 4
+        question: "Charset `utf8mb4` của MySQL hữu ích trong tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cần mỗi ký tự luôn chiếm đúng bốn byte."
+            explanation: "Sai vì `utf8mb4` là mã hóa độ dài thay đổi (từ 1 đến 4 byte mỗi ký tự tùy mã Unicode), không cố định luôn 4 byte."
+          - id: B
+            answer: "Cần so sánh chuỗi luôn phân biệt hoa thường."
+            explanation: "Sai vì việc phân biệt hoa thường phụ thuộc vào collation (ví dụ `_cs` hay `_bin`), không phải bản thân charset `utf8mb4`."
+          - id: C
+            answer: "Cần rút ngắn mọi cột chuỗi còn tối đa bốn ký tự."
+            explanation: "Sai vì số 4 trong `utf8mb4` chỉ số byte tối đa cho một ký tự Unicode, không giới hạn độ dài chuỗi ở 4 ký tự."
+          - id: D
+            answer: "Cần lưu toàn bộ Unicode, gồm ký tự emoji."
+            explanation: "Đúng vì `utf8mb4` hỗ trợ đầy đủ 4 byte mỗi ký tự (bao gồm các ký tự ngoài BMP như emoji và chữ tượng hình mở rộng), khắc phục giới hạn 3 byte của `utf8mb3`."
+        correctAnswerId: D
+      - index: 5
+        question: "So với `DATETIME`, cột `TIMESTAMP` của MySQL khác biệt đáng chú ý nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giá trị luôn giữ nguyên chuỗi thời gian khi đổi time zone."
+            explanation: "Sai vì hành vi giữ nguyên giá trị thời gian không phụ thuộc múi giờ là đặc điểm của `DATETIME`, không phải `TIMESTAMP`."
+          - id: B
+            answer: "Giá trị không thể được dùng với hàm ngày giờ của SQL."
+            explanation: "Sai vì cả `TIMESTAMP` và `DATETIME` đều dùng được với các hàm ngày giờ như `DATE_ADD`, `DATEDIFF` hay `DATE_FORMAT`."
+          - id: C
+            answer: "Đổi theo múi giờ session khi ghi và đọc `TIMESTAMP`."
+            explanation: "Đúng vì MySQL chuyển đổi `TIMESTAMP` từ `time_zone` của session sang UTC khi lưu và chuyển ngược lại theo `time_zone` hiện tại khi đọc ra."
+          - id: D
+            answer: "Giá trị chỉ lưu được ngày mà không lưu được giờ phút."
+            explanation: "Sai vì `TIMESTAMP` lưu cả ngày lẫn giờ phút giây (và có thể thêm phần giây lẻ), khác với kiểu `DATE`."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Truy vấn SQL và bảo mật tham số"
+    questions:
+      - index: 0
+        question: "Để tìm các hàng có `phone` là `NULL`, điều kiện SQL nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`WHERE phone = NULL` so sánh bằng giá trị thiếu."
+            explanation: "Sai vì theo logic ba giá trị của SQL, mọi phép so sánh `= NULL` đều trả về `UNKNOWN` (không phải TRUE), nên không khớp hàng nào."
+          - id: B
+            answer: "`WHERE phone IN (NULL)` so khớp giá trị thiếu."
+            explanation: "Sai vì `IN (NULL)` tương đương `= NULL`, cũng trả về `UNKNOWN` và không tìm được các hàng có `phone` là `NULL`."
+          - id: C
+            answer: "`WHERE phone IS NULL` kiểm tra giá trị thiếu."
+            explanation: "Đúng vì toán tử `IS NULL` được thiết kế riêng trong SQL để kiểm tra một cột có đang mang giá trị `NULL` hay không."
+          - id: D
+            answer: "`WHERE phone <> NULL` loại mọi giá trị không thiếu."
+            explanation: "Sai vì phép so sánh `<> NULL` cũng cho kết quả `UNKNOWN` với mọi hàng, làm tập kết quả luôn rỗng."
+        correctAnswerId: C
+      - index: 1
+        question: "Sau `LEFT JOIN`, đặt điều kiện `b.state = 'ok'` trong `WHERE` thường có hệ quả gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hàng bên trái không khớp có thể bị loại bởi `WHERE`."
+            explanation: "Đúng vì các hàng bên trái không khớp sẽ có `b.state` là `NULL`, nên điều kiện `WHERE b.state = 'ok'` đánh giá sai và biến `LEFT JOIN` thành tương đương `INNER JOIN`."
+          - id: B
+            answer: "Mọi hàng bên trái vẫn giữ, kể cả hàng không khớp."
+            explanation: "Sai vì muốn giữ lại hàng bên trái không khớp thì điều kiện `b.state = 'ok'` phải đặt trong mệnh đề `ON` của `LEFT JOIN` chứ không phải `WHERE`."
+          - id: C
+            answer: "MySQL tự thay `LEFT JOIN` bằng `FULL OUTER JOIN`."
+            explanation: "Sai vì MySQL không chuyển sang `FULL OUTER JOIN` (thực tế MySQL cũng không có cú pháp `FULL OUTER JOIN` trực tiếp) mà optimizer chỉ rút gọn thành `INNER JOIN`."
+          - id: D
+            answer: "Điều kiện chỉ ảnh hưởng đến phép sắp xếp kết quả."
+            explanation: "Sai vì mệnh đề `WHERE` thực hiện lọc loại bỏ hàng sau bước nối bảng chứ không liên quan tới sắp xếp."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi cần lọc nhóm theo `COUNT(*) > 10`, mệnh đề SQL nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `WHERE` sau `GROUP BY` để lọc kết quả đếm."
+            explanation: "Sai vì `WHERE` luôn đứng trước `GROUP BY` và lọc từng hàng gốc nên không được phép chứa hàm tổng hợp như `COUNT(*)`."
+          - id: B
+            answer: "Dùng `HAVING` sau `GROUP BY` để lọc kết quả nhóm."
+            explanation: "Đúng vì `HAVING` được thực thi sau `GROUP BY` để lọc các nhóm dựa trên kết quả của hàm tổng hợp như `COUNT(*) > 10`."
+          - id: C
+            answer: "Dùng `ORDER BY` trước `GROUP BY` để lọc nhóm."
+            explanation: "Sai vì `ORDER BY` dùng để sắp xếp kết quả ở cuối câu truy vấn và không thực hiện lọc nhóm."
+          - id: D
+            answer: "Dùng `LIMIT` trước `GROUP BY` để lọc nhóm."
+            explanation: "Sai vì `LIMIT` nằm ở cuối truy vấn để giới hạn số dòng trả về, không lọc theo điều kiện tổng hợp của nhóm."
+        correctAnswerId: B
+      - index: 3
+        question: "Trong MySQL, khác biệt giữa `COUNT(col)` và `COUNT(*)` là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`COUNT(col)` đếm mọi hàng; `COUNT(*)` bỏ giá trị `NULL`."
+            explanation: "Sai vì mô tả này đảo ngược hoàn toàn hành vi thực tế giữa `COUNT(col)` và `COUNT(*)`."
+          - id: B
+            answer: "`COUNT(col)` chỉ đếm hàng trùng; `COUNT(*)` đếm hàng khác."
+            explanation: "Sai vì cả hai hàm đều đếm lặp lại như nhau; muốn đếm các giá trị khác nhau phải dùng `COUNT(DISTINCT col)`."
+          - id: C
+            answer: "`COUNT(col)` đếm nhóm; `COUNT(*)` đếm số cột của bảng."
+            explanation: "Sai vì `COUNT(*)` đếm số hàng trong nhóm hoặc toàn bảng chứ không đếm số cột."
+          - id: D
+            answer: "`COUNT(col)` bỏ qua `NULL`; `COUNT(*)` đếm mọi hàng."
+            explanation: "Đúng vì `COUNT(col)` chỉ tăng bộ đếm khi biểu thức `col IS NOT NULL`, còn `COUNT(*)` đếm tất cả các hàng kể cả hàng chứa nhiều cột `NULL`."
+        correctAnswerId: D
+      - index: 4
+        question: "Biểu thức `EXISTS (SELECT ... )` trả về đúng khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Truy vấn con trả về ít nhất một cột không `NULL`."
+            explanation: "Sai vì ngay cả khi truy vấn con trả về một hàng chỉ gồm giá trị `NULL` (ví dụ `SELECT NULL`), `EXISTS` vẫn trả về TRUE."
+          - id: B
+            answer: "Truy vấn con trả về chính xác một hàng dữ liệu."
+            explanation: "Sai vì `EXISTS` chỉ kiểm tra sự tồn tại (từ 1 hàng trở lên), không yêu cầu số lượng hàng trả về phải bằng đúng 1."
+          - id: C
+            answer: "Truy vấn con trả về ít nhất một hàng dữ liệu."
+            explanation: "Đúng vì `EXISTS` dừng ngay khi tìm thấy hàng đầu tiên từ subquery và trả về TRUE; nếu subquery không có hàng nào thì trả về FALSE."
+          - id: D
+            answer: "Truy vấn con có `ORDER BY` và `LIMIT` đồng thời."
+            explanation: "Sai vì `EXISTS` không yêu cầu subquery phải có `ORDER BY` hay `LIMIT`."
+        correctAnswerId: C
+      - index: 5
+        question: "Cách giảm nguy cơ SQL injection khi nhận giá trị từ người dùng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghép chuỗi SQL rồi tự xóa dấu nháy đơn."
+            explanation: "Sai vì kẻ tấn công vẫn có thể khai thác các ngữ cảnh số, dấu gạch chéo ngược hoặc từ khóa SQL mà không cần dấu nháy đơn."
+          - id: B
+            answer: "Bind tham số qua prepared statement của driver."
+            explanation: "Đúng vì prepared statement tách biệt hoàn toàn cấu trúc câu lệnh SQL với dữ liệu tham số, khiến đầu vào người dùng không thể bị diễn giải thành mã SQL."
+          - id: C
+            answer: "Dùng `ESCAPE` với mọi giá trị trước khi ghép SQL."
+            explanation: "Sai vì nối chuỗi thủ công kèm escape rất dễ sót trường hợp biên (như kiểu số hoặc encoding), kém an toàn hơn hẳn bind tham số."
+          - id: D
+            answer: "Chỉ giới hạn độ dài chuỗi nhận từ biểu mẫu."
+            explanation: "Sai vì nhiều payload SQL injection rất ngắn (ví dụ `1 OR 1=1`) vẫn hoạt động bình thường dù chuỗi bị giới hạn độ dài."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Kế hoạch thực thi, khóa tự tăng và tối ưu Index"
+    questions:
+      - index: 0
+        question: "`EXPLAIN SELECT ...` trong MySQL cung cấp thông tin gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thời gian thực tế và row count sau mỗi operator."
+            explanation: "Sai vì đo thời gian thực thi và số hàng thực tế theo từng operator là chức năng của `EXPLAIN ANALYZE`, không phải `EXPLAIN` thường."
+          - id: B
+            answer: "Báo cáo toàn bộ transaction và khóa đang chờ."
+            explanation: "Sai vì thông tin lock và transaction đang chờ nằm trong `performance_schema.data_locks` hoặc `SHOW ENGINE INNODB STATUS`."
+          - id: C
+            answer: "Danh sách toàn bộ connection đang mở trên server."
+            explanation: "Sai vì danh sách kết nối đang mở được xem bằng `SHOW PROCESSLIST` hoặc `performance_schema.threads`."
+          - id: D
+            answer: "Xem kế hoạch optimizer dự tính mà chưa chạy SELECT."
+            explanation: "Đúng vì `EXPLAIN` phân tích câu truy vấn để hiển thị thứ tự nối bảng, index dự kiến chọn, kiểu truy cập và số hàng ước lượng mà không thực thi câu SELECT."
+        correctAnswerId: D
+      - index: 1
+        question: "Với truy vấn SELECT, `EXPLAIN ANALYZE` trong MySQL 8 có điểm nào khác `EXPLAIN`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy SELECT và hiện số hàng cùng thời gian thực tế."
+            explanation: "Đúng vì `EXPLAIN ANALYZE` thực sự chạy câu truy vấn, đo lường từng iterator trong execution tree và báo cáo số vòng lặp, số hàng cũng như thời gian thực tế."
+          - id: B
+            answer: "Chỉ ước lượng kế hoạch mà không chạy câu SELECT."
+            explanation: "Sai vì hành vi chỉ ước lượng kế hoạch mà không chạy truy vấn là của `EXPLAIN` thông thường."
+          - id: C
+            answer: "Tự động thêm index để dùng cho lần SELECT tiếp theo."
+            explanation: "Sai vì `EXPLAIN ANALYZE` là công cụ đo đạc chẩn đoán, không tự động tạo hay chỉnh sửa index trên bảng."
+          - id: D
+            answer: "Luôn chuyển truy vấn thành stored procedure trước khi chạy."
+            explanation: "Sai vì `EXPLAIN ANALYZE` chạy trực tiếp kế hoạch thực thi của câu SELECT hiện tại chứ không biên dịch thành stored procedure."
+        correctAnswerId: A
+      - index: 2
+        question: "Nhận định nào đúng về giá trị `AUTO_INCREMENT` của khóa chính MySQL?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dãy ID luôn liên tục kể cả khi có rollback transaction."
+            explanation: "Sai vì khi transaction rollback, giá trị `AUTO_INCREMENT` đã cấp phát không được hoàn trả lại nên sẽ tạo khoảng trống."
+          - id: B
+            answer: "Dãy ID được đánh lại liên tục sau mỗi câu DELETE."
+            explanation: "Sai vì lệnh `DELETE` xóa bản ghi nhưng không đánh số lại các giá trị `AUTO_INCREMENT` hiện có."
+          - id: C
+            answer: "Dãy ID luôn theo thứ tự commit giữa mọi transaction."
+            explanation: "Sai vì trong chế độ `innodb_autoinc_lock_mode = 2` (mặc định từ MySQL 8.0), nhiều transaction chạy song song có thể lấy ID và commit theo thứ tự khác nhau."
+          - id: D
+            answer: "Dãy ID có thể bị khuyết sau lỗi ghi hoặc rollback."
+            explanation: "Đúng vì bộ đếm `AUTO_INCREMENT` tăng trước khi chèn thành công hoàn toàn nên lỗi ràng buộc, `INSERT IGNORE` hay `ROLLBACK` đều có thể để lại khoảng trống."
+        correctAnswerId: D
+      - index: 3
+        question: "Index `(tenant_id, created_at)` phù hợp với bộ lọc nào theo nguyên tắc tiền tố trái?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`WHERE created_at = ?` tận dụng tiền tố trái của index."
+            explanation: "Sai vì `created_at` là cột đứng thứ hai; khi bỏ qua cột đầu `tenant_id`, truy vấn không thể tìm kiếm trực tiếp theo tiền tố trái của B-tree."
+          - id: B
+            answer: "`WHERE created_at >= ?` tận dụng tiền tố trái của index."
+            explanation: "Sai vì tương tự trường hợp lọc bằng `created_at`, thiếu điều kiện trên cột đầu `tenant_id` nên không dùng được tiền tố trái."
+          - id: C
+            answer: "`WHERE tenant_id = ?` tận dụng tiền tố trái của index."
+            explanation: "Đúng vì `tenant_id` là cột ngoài cùng bên trái của index ghép `(tenant_id, created_at)`, giúp MySQL thu hẹp phạm vi tìm kiếm trực tiếp trên B-tree."
+          - id: D
+            answer: "`WHERE COALESCE(tenant_id, 0) = ?` tận dụng tiền tố trái của index."
+            explanation: "Sai vì bọc cột `tenant_id` trong hàm `COALESCE(...)` làm mất tính sargable, khiến optimizer không tra cứu trực tiếp được trên B-tree index thông thường."
+        correctAnswerId: C
+      - index: 4
+        question: "Với truy vấn `WHERE tenant_id = ? AND created_at >= ?`, index nào đáng cân nhắc đầu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`(created_at, tenant_id)` cho lọc bằng rồi lọc khoảng."
+            explanation: "Sai vì đặt cột lọc khoảng `created_at >= ?` lên trước sẽ làm B-tree không tận dụng tốt phép lọc bằng `tenant_id = ?` cho phần nhánh con."
+          - id: B
+            answer: "`(created_at, status)` cho lọc bằng rồi lọc khoảng."
+            explanation: "Sai vì index này không chứa cột `tenant_id` và đặt cột lọc khoảng `created_at` ở đầu."
+          - id: C
+            answer: "`(tenant_id, created_at)` cho lọc bằng rồi lọc khoảng."
+            explanation: "Đúng vì quy tắc Equality-before-Range đặt cột so sánh bằng `tenant_id` lên trước để định vị nhánh rồi quét khoảng liên tiếp theo `created_at`."
+          - id: D
+            answer: "`(tenant_id, status)` cho lọc bằng rồi lọc khoảng."
+            explanation: "Sai vì thiếu cột `created_at` trong điều kiện lọc khoảng nên sau khi lọc `tenant_id`, hệ thống vẫn phải quét hết các bản ghi của tenant đó để kiểm tra ngày."
+        correctAnswerId: C
+      - index: 5
+        question: "Một covering index có thể cải thiện truy vấn theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lấy các cột ngay tại index, giảm việc truy cập bảng dữ liệu."
+            explanation: "Đúng vì khi index chứa toàn bộ cột cần cho `WHERE`, `GROUP BY` và `SELECT`, MySQL đọc thẳng từ trang lá của index (hiển thị `Using index` trong EXPLAIN) mà không cần lookup về clustered index."
+          - id: B
+            answer: "Tự động làm mọi câu UPDATE bỏ qua việc ghi vào bảng."
+            explanation: "Sai vì mọi thao tác ghi vẫn phải cập nhật cả dữ liệu trong clustered index lẫn các secondary index liên quan."
+          - id: C
+            answer: "Loại bỏ chi phí duy trì index cho mỗi lần INSERT dữ liệu."
+            explanation: "Sai vì covering index vẫn là một B-tree index và thậm chí thường rộng hơn index thường nên vẫn tốn chi phí cập nhật khi INSERT."
+          - id: D
+            answer: "Tự tạo bản sao toàn bảng để tránh truy cập trang đĩa."
+            explanation: "Sai vì covering index chỉ bao gồm các cột cần thiết cho nhóm truy vấn mục tiêu chứ không sao chép toàn bảng và vẫn lưu trên trang index."
+        correctAnswerId: A
+      - index: 6
+        question: "Với B-tree index trên cột `name`, điều kiện nào thường dễ dùng range scan?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`name LIKE '%Ann'` với ký tự bất kỳ phía trước."
+            explanation: "Sai vì wildcard `%` ở đầu chuỗi khiến không biết tiền tố bắt đầu của chuỗi trong B-tree nên không thể thực hiện range scan."
+          - id: B
+            answer: "`name LIKE '%Ann%'` với hai ký tự đại diện."
+            explanation: "Sai vì chuỗi cần tìm có thể nằm ở bất kỳ vị trí nào nên B-tree index không khoanh vùng được khoảng giá trị."
+          - id: C
+            answer: "`LOWER(name) LIKE '%Ann'` với hàm trên cột."
+            explanation: "Sai vì vừa dùng hàm `LOWER(name)` lên cột vừa đặt `%` ở đầu chuỗi nên không dùng được B-tree range scan thông thường."
+          - id: D
+            answer: "`name LIKE 'Ann%'` với tiền tố cố định phía trước."
+            explanation: "Đúng vì tiền tố cố định `'Ann'` cho phép B-tree chuyển đổi thành phép quét khoảng từ `'Ann'` đến trước `'Ano'`."
+        correctAnswerId: D
+      - index: 7
+        question: "Tác dụng phụ thường gặp khi thêm nhiều secondary index vào bảng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Làm giảm số transaction có thể rollback trong InnoDB."
+            explanation: "Sai vì số lượng secondary index không giới hạn số transaction được phép rollback trong InnoDB."
+          - id: B
+            answer: "Làm xóa bỏ mọi khóa hàng khi có các câu UPDATE."
+            explanation: "Sai vì UPDATE vẫn phải đặt row lock (thậm chí khóa trên cả các mục index bị ảnh hưởng) chứ không bỏ khóa hàng."
+          - id: C
+            answer: "Làm tăng chi phí ghi và dung lượng lưu trữ index."
+            explanation: "Đúng vì mỗi câu INSERT, UPDATE hoặc DELETE phải cập nhật đồng bộ tất cả secondary index liên quan, đồng thời mỗi index chiếm thêm dung lượng đĩa và RAM buffer pool."
+          - id: D
+            answer: "Làm mọi phép truy vấn bắt buộc quét toàn bảng."
+            explanation: "Sai vì mục đích của index là hỗ trợ truy vấn tìm kiếm nhanh hơn, không ép mọi truy vấn chuyển sang quét toàn bảng."
+        correctAnswerId: C
+      - index: 8
+        question: "Sau khi phân bố dữ liệu bảng thay đổi mạnh, `ANALYZE TABLE` thường giúp điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Làm mới thống kê index để optimizer dự đoán tốt hơn."
+            explanation: "Đúng vì `ANALYZE TABLE` cập nhật lại thống kê phân phối khóa (cardinality, histogram nếu có) để query optimizer ước lượng chi phí và chọn index chuẩn xác hơn."
+          - id: B
+            answer: "Sửa trực tiếp mọi giá trị trùng trong unique index."
+            explanation: "Sai vì `ANALYZE TABLE` chỉ thu thập lại thống kê chỉ mục, không sửa đổi hay xóa dữ liệu trùng lặp."
+          - id: C
+            answer: "Thêm index tự động vào các cột được dùng trong WHERE."
+            explanation: "Sai vì `ANALYZE TABLE` không tự tạo mới bất kỳ index nào cho bảng."
+          - id: D
+            answer: "Đổi engine của bảng từ InnoDB sang MEMORY."
+            explanation: "Sai vì để đổi storage engine phải dùng `ALTER TABLE ... ENGINE=...`, không phải `ANALYZE TABLE`."
+        correctAnswerId: A
+      - index: 9
+        question: "Lợi ích của index phù hợp với `ORDER BY ... LIMIT` có thể là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bảo đảm không cần lọc WHERE trong mọi câu truy vấn."
+            explanation: "Sai vì nếu bài toán nghiệp vụ cần điều kiện lọc thì vẫn phải viết `WHERE`; index cho `ORDER BY` không thay thế bộ lọc."
+          - id: B
+            answer: "Tăng kích thước kết quả để bộ nhớ đệm dùng hiệu quả."
+            explanation: "Sai vì `LIMIT` giới hạn số dòng trả về chứ không làm tăng kích thước tập kết quả."
+          - id: C
+            answer: "Chặn mọi câu UPDATE khi chạy truy vấn có LIMIT."
+            explanation: "Sai vì trong InnoDB, câu `SELECT ... ORDER BY ... LIMIT` thông thường dùng MVCC không khóa và không chặn lệnh UPDATE."
+          - id: D
+            answer: "Tránh bước sắp xếp riêng và giảm số hàng cần đọc."
+            explanation: "Đúng vì dữ liệu trong index đã được sắp sẵn theo thứ tự `ORDER BY`, giúp bỏ qua thao tác `Using filesort` và dừng đọc ngay khi thu đủ số hàng của `LIMIT`."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Transaction, MVCC và kiểm soát đồng thời"
+    questions:
+      - index: 0
+        question: "Khi `autocommit = 1` và không bắt đầu transaction riêng, DML thành công sẽ thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi statement chờ đến khi connection đóng mới commit."
+            explanation: "Sai vì với `autocommit = 1`, mỗi câu DML là một transaction độc lập và commit ngay khi thực thi xong, không chờ đóng kết nối."
+          - id: B
+            answer: "Chỉ câu SELECT được commit tự động; DML phải COMMIT."
+            explanation: "Sai vì ở chế độ `autocommit = 1`, các lệnh DML (`INSERT`, `UPDATE`, `DELETE`) cũng tự động commit ngay sau khi hoàn tất."
+          - id: C
+            answer: "Mọi statement được rollback khi kết thúc connection."
+            explanation: "Sai vì chỉ các transaction chưa kịp commit (khi `autocommit = 0` hoặc đang trong `START TRANSACTION`) mới bị rollback khi ngắt kết nối."
+          - id: D
+            answer: "Mỗi DML thành công được commit sau khi chạy xong."
+            explanation: "Đúng vì khi `autocommit = 1` và không dùng `BEGIN`/`START TRANSACTION`, MySQL tự động bao mỗi câu DML trong một transaction và commit ngay nếu không có lỗi."
+        correctAnswerId: D
+      - index: 1
+        question: "Isolation level mặc định thường dùng của InnoDB trong MySQL là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`READ COMMITTED` là mức cách ly mặc định của InnoDB."
+            explanation: "Sai vì mặc dù nhiều CSDL khác (như PostgreSQL hay Oracle) dùng `READ COMMITTED`, mức mặc định của MySQL InnoDB là `REPEATABLE READ`."
+          - id: B
+            answer: "`READ UNCOMMITTED` là mức cách ly mặc định của InnoDB."
+            explanation: "Sai vì `READ UNCOMMITTED` cho phép dirty read và không phải cấu hình mặc định của InnoDB."
+          - id: C
+            answer: "`REPEATABLE READ` là mức cách ly mặc định của InnoDB."
+            explanation: "Đúng vì biến `transaction_isolation` mặc định của InnoDB là `REPEATABLE READ`, kết hợp MVCC và next-key lock."
+          - id: D
+            answer: "`SERIALIZABLE` là mức cách ly mặc định của InnoDB."
+            explanation: "Sai vì `SERIALIZABLE` chuyển các `SELECT` thường thành `SELECT ... LOCK IN SHARE MODE`, gây tranh chấp khóa cao nên không dùng làm mặc định."
+        correctAnswerId: C
+      - index: 2
+        question: "MVCC của InnoDB giúp `SELECT` không khóa thông thường bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khóa độc quyền mọi hàng được SELECT cho đến khi commit."
+            explanation: "Sai vì khóa độc quyền các hàng được đọc sẽ chặn hoàn toàn các writer khác, đi ngược lại mục tiêu đọc không khóa của MVCC."
+          - id: B
+            answer: "Đọc phiên bản hàng phù hợp với snapshot của transaction."
+            explanation: "Đúng vì InnoDB giữ các phiên bản cũ trong undo log và dùng Read View của transaction để truy xuất đúng trạng thái dữ liệu tại thời điểm snapshot mà không cần đặt khóa."
+          - id: C
+            answer: "Chép toàn bộ bảng vào một temporary table riêng cho SELECT."
+            explanation: "Sai vì sao chép toàn bảng cho mỗi câu SELECT sẽ cực kỳ tốn bộ nhớ và thời gian; MVCC chỉ tái dựng các hàng bị sửa đổi qua undo log khi cần."
+          - id: D
+            answer: "Buộc các writer tạm ngừng trong khi đọc snapshot."
+            explanation: "Sai vì nguyên lý cốt lõi của MVCC là người đọc không chặn người ghi và người ghi cũng không chặn người đọc snapshot."
+        correctAnswerId: B
+      - index: 3
+        question: "Trong transaction đang mở, `SELECT ... FOR UPDATE` thường thực hiện gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng consistent snapshot mà không đặt khóa trên hàng nào."
+            explanation: "Sai vì consistent snapshot không khóa là hành vi của `SELECT` thông thường, còn `FOR UPDATE` thực hiện locking read."
+          - id: B
+            answer: "Khóa các hàng được chọn để cập nhật đến hết transaction."
+            explanation: "Đúng vì `SELECT ... FOR UPDATE` đọc dữ liệu mới nhất đã commit và đặt khóa độc quyền (X-lock) lên các bản ghi khớp cho tới khi `COMMIT` hoặc `ROLLBACK`."
+          - id: C
+            answer: "Tự commit ngay sau SELECT bất kể transaction đang mở."
+            explanation: "Sai vì nếu chạy trong transaction đang mở, các khóa sẽ được giữ nguyên chứ transaction không tự động commit sau câu SELECT."
+          - id: D
+            answer: "Chuyển mọi row lock hiện hữu thành table lock độc quyền."
+            explanation: "Sai vì `SELECT ... FOR UPDATE` sử dụng row lock (và gap/next-key lock trên vùng index quét qua), không nâng cấp thành khóa toàn bảng."
+        correctAnswerId: B
+      - index: 4
+        question: "Trong InnoDB `READ COMMITTED`, hai SELECT snapshot liên tiếp có thể thấy gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cả transaction luôn dùng snapshot lần đọc đầu tiên."
+            explanation: "Sai vì dùng chung một snapshot từ lần đọc đầu tiên cho cả transaction là cơ chế của `REPEATABLE READ`, không phải `READ COMMITTED`."
+          - id: B
+            answer: "SELECT thứ hai chỉ thấy dữ liệu sau khi transaction commit."
+            explanation: "Sai vì mỗi câu SELECT trong `READ COMMITTED` tạo một snapshot mới nên thấy được dữ liệu mới commit từ các transaction khác ngay cả khi transaction hiện tại chưa kết thúc."
+          - id: C
+            answer: "SELECT sau có thể thấy commit mới từ transaction khác."
+            explanation: "Đúng vì ở mức `READ COMMITTED`, InnoDB tạo một Read View mới cho từng câu lệnh snapshot read nên kết quả giữa hai lần đọc có thể thay đổi (non-repeatable read)."
+          - id: D
+            answer: "Mỗi SELECT luôn khóa toàn bảng để ngăn thay đổi."
+            explanation: "Sai vì `SELECT` thông thường trong `READ COMMITTED` vẫn chạy theo MVCC không khóa."
+        correctAnswerId: C
+      - index: 5
+        question: "Next-key lock trong InnoDB kết hợp loại khóa nào khi locking range?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khóa bảng và metadata để chặn mọi schema change."
+            explanation: "Sai vì khóa bảng và metadata lock không phải thành phần cấu tạo của next-key lock."
+          - id: B
+            answer: "Khóa bản ghi và khoảng để hạn chế phantom insert."
+            explanation: "Đúng vì next-key lock là sự kết hợp giữa record lock trên bản ghi index và gap lock trên khoảng trước bản ghi đó để ngăn chèn thêm hàng mới vào dải đang khóa."
+          - id: C
+            answer: "Khóa phiên và connection để tránh đọc dữ liệu cũ."
+            explanation: "Sai vì khóa phiên hay connection không tồn tại trong cơ chế khóa range của InnoDB."
+          - id: D
+            answer: "Khóa cache và disk page để chặn mọi lần ghi dữ liệu."
+            explanation: "Sai vì next-key lock là khóa logic mức bản ghi và khoảng trên chỉ mục chứ không khóa ở tầng trang đĩa hay buffer pool."
+        correctAnswerId: B
+      - index: 6
+        question: "Khi InnoDB phát hiện deadlock giữa hai transaction, điều thường xảy ra là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cả hai transaction luôn bị rollback ngay lập tức."
+            explanation: "Sai vì InnoDB chỉ cần hủy một transaction nạn nhân để giải phóng khóa giúp transaction còn lại chạy tiếp, không rollback cả hai."
+          - id: B
+            answer: "Transaction có thời gian chạy dài hơn luôn được giữ."
+            explanation: "Sai vì InnoDB chọn nạn nhân dựa trên trọng lượng công việc (số hàng đã sửa đổi/insert/delete ít hơn để chi phí rollback nhỏ nhất), không đơn thuần dựa vào thời gian chạy."
+          - id: C
+            answer: "Rollback một transaction để phá vòng chờ deadlock."
+            explanation: "Đúng vì khi bật phát hiện deadlock, InnoDB chọn transaction có chi phí rollback nhỏ hơn để rollback (trả về lỗi deadlock `1213`) nhằm giải tỏa chu trình chờ."
+          - id: D
+            answer: "MySQL tự tăng isolation level để giải quyết deadlock."
+            explanation: "Sai vì MySQL không bao giờ tự động thay đổi mức cách ly của transaction khi xảy ra deadlock."
+        correctAnswerId: C
+      - index: 7
+        question: "Điều gì cần chú ý khi chạy `ALTER TABLE` trong transaction MySQL?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "DDL thường gây implicit commit, không rollback như DML."
+            explanation: "Đúng vì các câu lệnh DDL như `ALTER TABLE` trong MySQL tự động thực hiện implicit commit trước khi chạy (và chính nó cũng không thể rollback về trạng thái trước DDL bằng `ROLLBACK`)."
+          - id: B
+            answer: "DDL luôn rollback cùng mọi UPDATE trước nó khi gặp lỗi."
+            explanation: "Sai vì lệnh `ALTER TABLE` đã kích hoạt implicit commit cho các câu UPDATE trước đó ngay trước khi nó bắt đầu thực thi."
+          - id: C
+            answer: "DDL chỉ có hiệu lực sau lệnh COMMIT của transaction."
+            explanation: "Sai vì DDL tự commit ngay lập tức khi hoàn thành, không chờ lệnh `COMMIT` tường minh của người dùng."
+          - id: D
+            answer: "DDL tự chuyển thành SELECT để tránh khóa metadata."
+            explanation: "Sai vì `ALTER TABLE` thay đổi cấu trúc bảng nên vẫn phải xin metadata lock (MDL) ở các pha cần thiết chứ không chuyển thành SELECT."
+        correctAnswerId: A
+  - groupID: 5
+    groupName: "Giám sát, sao lưu, phân quyền và vận hành"
+    questions:
+      - index: 0
+        question: "Slow query log của MySQL được dùng chủ yếu để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi mọi thao tác cấp quyền kèm thời gian hết hạn."
+            explanation: "Sai vì slow query log không chuyên dùng để ghi nhật ký kiểm toán thao tác cấp quyền (audit log)."
+          - id: B
+            answer: "Ghi mọi câu SQL thất bại do vi phạm unique constraint."
+            explanation: "Sai vì lỗi vi phạm ràng buộc là lỗi ứng dụng/SQL, không phải tiêu chí ghi của slow query log."
+          - id: C
+            answer: "Ghi tất cả trang dữ liệu được đẩy ra khỏi buffer pool."
+            explanation: "Sai vì hoạt động đẩy trang bộ nhớ của buffer pool do bộ quản lý bộ nhớ InnoDB xử lý, không ghi vào slow query log."
+          - id: D
+            answer: "Ghi truy vấn thỏa điều kiện chậm để phân tích hiệu năng."
+            explanation: "Đúng vì slow query log ghi lại các câu SQL chạy vượt quá `long_query_time` (hoặc không dùng index khi bật tùy chọn tương ứng) kèm thời gian chạy, lock time và rows examined."
+        correctAnswerId: D
+      - index: 1
+        question: "MySQL Performance Schema phù hợp nhất cho công việc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quan sát statement, wait event và tài nguyên thực thi."
+            explanation: "Đúng vì Performance Schema thu thập số liệu chi tiết bên trong server ở mức câu lệnh, khóa/wait event, I/O và mức tiêu thụ bộ nhớ để chẩn đoán nút thắt."
+          - id: B
+            answer: "Sao lưu mọi bảng mà không cần kết nối database."
+            explanation: "Sai vì Performance Schema là cơ sở dữ liệu ảo trong bộ nhớ để giám sát hiệu năng, không phải công cụ backup dữ liệu ngoại tuyến."
+          - id: C
+            answer: "Thay đổi isolation level cho toàn bộ transaction cũ."
+            explanation: "Sai vì Performance Schema chỉ giám sát trạng thái hệ thống (và cấu hình bộ thu thập), không sửa mức cách ly của transaction đang chạy."
+          - id: D
+            answer: "Chuyển mọi truy vấn từ SQL sang một định dạng đồ thị."
+            explanation: "Sai vì Performance Schema không chuyển đổi ngôn ngữ truy vấn SQL sang cơ sở dữ liệu đồ thị."
+        correctAnswerId: A
+      - index: 2
+        question: "InnoDB buffer pool có vai trò chính gì trong hoạt động MySQL?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cache toàn bộ file binary log để thay cơ chế backup."
+            explanation: "Sai vì binary log ghi tuần tự sự kiện thay đổi dữ liệu ra đĩa để replication/PITR, không được lưu trữ thay backup trong buffer pool."
+          - id: B
+            answer: "Cache trang dữ liệu và index để giảm số lần đọc đĩa."
+            explanation: "Đúng vì InnoDB buffer pool giữ các page dữ liệu và page index đang dùng thường xuyên trong RAM (cũng như đệm các trang bẩn trước khi flush), giúp giảm mạnh I/O đĩa."
+          - id: C
+            answer: "Cache câu lệnh `GRANT` nhằm bỏ qua xác thực user."
+            explanation: "Sai vì thông tin quyền và xác thực user do privilege tables trong RAM quản lý, không phải nhiệm vụ của InnoDB buffer pool."
+          - id: D
+            answer: "Cache các connection TCP cho replica khi ứng dụng đọc."
+            explanation: "Sai vì kết nối mạng và thread pool nằm ở tầng server/network chứ không nằm trong InnoDB buffer pool."
+        correctAnswerId: B
+      - index: 3
+        question: "Lệnh `SHOW PROCESSLIST` hữu ích để quan sát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Toàn bộ index và constraint định nghĩa trên mỗi bảng."
+            explanation: "Sai vì thông tin cấu trúc index và constraint xem qua `SHOW INDEX` hoặc `SHOW CREATE TABLE`."
+          - id: B
+            answer: "Các session, trạng thái và truy vấn đang thực thi."
+            explanation: "Đúng vì `SHOW PROCESSLIST` liệt kê các thread kết nối hiện tại kèm user, host, thời gian chạy, trạng thái (`Sending data`, `Waiting for table metadata lock`...) và câu lệnh đang chạy."
+          - id: C
+            answer: "Bản sao lưu gần nhất được ghi vào thư mục dữ liệu."
+            explanation: "Sai vì `SHOW PROCESSLIST` chỉ phản ánh các tiến trình/kết nối tức thời, không lưu lịch sử sao lưu."
+          - id: D
+            answer: "Danh sách các row lock đã được giải phóng trước đó."
+            explanation: "Sai vì `SHOW PROCESSLIST` không liệt kê lịch sử các row lock đã được giải phóng."
+        correctAnswerId: B
+      - index: 4
+        question: "Để điều tra deadlock InnoDB, lệnh nào cung cấp thông tin chẩn đoán trực tiếp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`SHOW TABLE STATUS` có mục deadlock gần nhất."
+            explanation: "Sai vì `SHOW TABLE STATUS` chỉ hiển thị siêu dữ liệu thống kê tổng quan của bảng như số hàng ước lượng và kích thước."
+          - id: B
+            answer: "`SHOW GRANTS` có mục deadlock gần nhất."
+            explanation: "Sai vì `SHOW GRANTS` chỉ liệt kê các quyền đã cấp cho một tài khoản người dùng."
+          - id: C
+            answer: "`SHOW ENGINE INNODB STATUS` báo deadlock gần nhất."
+            explanation: "Đúng vì phần `LATEST DETECTED DEADLOCK` trong kết quả `SHOW ENGINE INNODB STATUS` ghi rõ hai transaction liên quan, câu SQL, khóa đang giữ và khóa đang chờ."
+          - id: D
+            answer: "`SHOW CREATE TABLE` có mục deadlock gần nhất."
+            explanation: "Sai vì `SHOW CREATE TABLE` chỉ in ra câu lệnh DDL định nghĩa cấu trúc bảng."
+        correctAnswerId: C
+      - index: 5
+        question: "Khi dùng `mysqldump --single-transaction` cho bảng InnoDB, mục tiêu là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dump bảng InnoDB bằng snapshot nhất quán theo transaction."
+            explanation: "Đúng vì cờ `--single-transaction` mở một transaction `REPEATABLE READ` để đọc toàn bộ các bảng InnoDB trên cùng một snapshot nhất quán mà không chặn các thao tác DML khác."
+          - id: B
+            answer: "Khóa ghi mọi bảng trong toàn bộ quá trình dump InnoDB."
+            explanation: "Sai vì ưu điểm chính của `--single-transaction` trên InnoDB là tránh khóa toàn bảng (`LOCK TABLES`) gây gián đoạn ghi trong suốt quá trình dump."
+          - id: C
+            answer: "Tạo backup vật lý các data file thay vì câu SQL."
+            explanation: "Sai vì `mysqldump` luôn xuất ra bản sao lưu logic dạng các câu lệnh SQL (hoặc tệp dữ liệu văn bản), không phải sao chép tệp vật lý."
+          - id: D
+            answer: "Tự khôi phục database từ bản dump vừa tạo ra."
+            explanation: "Sai vì `mysqldump` dùng để trích xuất bản sao lưu chứ không thực hiện khôi phục cơ sở dữ liệu."
+        correctAnswerId: A
+      - index: 6
+        question: "Để khôi phục MySQL đến thời điểm trước sự cố bằng PITR, cần phối hợp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ phát lại slow query log mà không cần bản backup."
+            explanation: "Sai vì slow query log không ghi đầy đủ mọi thao tác thay đổi dữ liệu và không chứa ảnh dữ liệu nền."
+          - id: B
+            answer: "Restore backup phù hợp rồi phát lại binary log đến mốc."
+            explanation: "Đúng vì Point-In-Time Recovery cần khôi phục bản full backup gần nhất trước sự cố rồi dùng `mysqlbinlog` phát lại các sự kiện thay đổi từ mốc của bản backup đến ngay trước thời điểm lỗi."
+          - id: C
+            answer: "Chỉ xem `EXPLAIN` rồi tạo lại index đã mất."
+            explanation: "Sai vì `EXPLAIN` chỉ hiển thị kế hoạch truy vấn và không thể khôi phục dữ liệu đã bị xóa hoặc hỏng."
+          - id: D
+            answer: "Chỉ tăng `innodb_buffer_pool_size` để phục hồi hàng."
+            explanation: "Sai vì thay đổi kích thước buffer pool chỉ chỉnh bộ nhớ đệm chứ không có khả năng phục hồi dữ liệu quá khứ."
+        correctAnswerId: B
+      - index: 7
+        question: "Nguyên tắc cấp quyền nào giảm thiểu tác hại khi tài khoản ứng dụng bị lộ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ cấp quyền cần thiết trên đúng đối tượng sử dụng."
+            explanation: "Đúng vì nguyên tắc đặc quyền tối thiểu (least privilege) giới hạn tài khoản ứng dụng chỉ được chạy những thao tác bắt buộc (ví dụ SELECT/INSERT/UPDATE trên đúng database mục tiêu), ngăn xóa bảng hoặc đọc schema khác."
+          - id: B
+            answer: "Cấp `ALL PRIVILEGES` toàn server để giảm lỗi kết nối."
+            explanation: "Sai vì cấp toàn quyền trên `*.*` khiến kẻ tấn công có thể xóa toàn bộ dữ liệu hoặc chiếm quyền quản trị nếu lộ thông tin đăng nhập."
+          - id: C
+            answer: "Dùng tài khoản `root` chung cho mọi ứng dụng backend."
+            explanation: "Sai vì dùng chung tài khoản `root` vi phạm nghiêm trọng nguyên tắc tách biệt và mở toàn bộ đặc quyền hệ thống cho ứng dụng."
+          - id: D
+            answer: "Cho mọi tài khoản quyền thay đổi user để tiện vận hành."
+            explanation: "Sai vì cấp quyền quản lý user (`CREATE USER`, `GRANT OPTION`) cho tài khoản ứng dụng cho phép kẻ tấn công tự tạo backdoor hoặc leo thang đặc quyền."
+        correctAnswerId: A
+      - index: 8
+        question: "Trong hệ MySQL primary-replica với replication bất đồng bộ, điều gì có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Replica luôn đồng bộ tức thời trước khi primary commit."
+            explanation: "Sai vì ở replication bất đồng bộ, primary trả lời commit thành công cho client mà không chờ replica nhận và áp dụng giao dịch."
+          - id: B
+            answer: "Primary ngừng nhận ghi cho đến khi mọi replica phản hồi."
+            explanation: "Sai vì cơ chế chờ phản hồi từ replica là đặc trưng của replication đồng bộ hoặc bán đồng bộ (semi-sync), không phải bất đồng bộ."
+          - id: C
+            answer: "Replica có thể tự xác nhận commit thay cho primary."
+            explanation: "Sai vì chỉ nút primary mới tiếp nhận ghi và tạo giao dịch gốc trong mô hình primary-replica."
+          - id: D
+            answer: "Replica có thể chưa đọc thấy commit mới trên primary."
+            explanation: "Đúng vì luôn tồn tại độ trễ nhân bản (replication lag) giữa lúc primary commit và lúc replica tải xong rồi thực thi xong sự kiện từ binary log."
+        correctAnswerId: D
+      - index: 9
+        question: "Khi nhiều instance ứng dụng cùng kết nối vào MySQL, cần kiểm tra gì khi định cỡ pool?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "So tổng kết nối từ pool với giới hạn `max_connections`."
+            explanation: "Đúng vì mỗi instance ứng dụng mở một pool riêng; tổng số kết nối tối đa của tất cả các instance (cộng kết nối quản trị/replication) không được vượt quá `max_connections` của MySQL để tránh lỗi `Too many connections`."
+          - id: B
+            answer: "Số class repository so với giới hạn `open_files_limit`."
+            explanation: "Sai vì số class mã nguồn ứng dụng không tiêu thụ file descriptor trên máy chủ MySQL."
+          - id: C
+            answer: "Số bảng InnoDB so với giới hạn `max_allowed_packet`."
+            explanation: "Sai vì `max_allowed_packet` giới hạn kích thước gói tin/truy vấn lớn nhất gửi qua kết nối, không phải số lượng bảng hay tổng số kết nối pool."
+          - id: D
+            answer: "Số câu SELECT so với giới hạn `innodb_page_size`."
+            explanation: "Sai vì `innodb_page_size` quy định kích thước một trang dữ liệu InnoDB (mặc định 16KB), không giới hạn số câu SELECT hay kích thước connection pool."
+        correctAnswerId: A

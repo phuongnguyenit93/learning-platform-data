@@ -1,0 +1,389 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Xác minh Introspection, Active, Exp, Scope, Audience và Tenant"
+    cases:
+      - index: 0
+        situation: "Resource Server nhận opaque access token nhưng chỉ kiểm tra token có tồn tại trong request; dịch vụ không gọi introspection endpoint nên token ngẫu nhiên hoặc đã bị thu hồi vẫn được dùng."
+        resolve: "Cấu hình bộ lọc xác thực bắt buộc của Resource Server gọi OAuth 2.0 Token Introspection endpoint (RFC 7662) của Authorization Server tin cậy (hoặc đọc từ cache hợp lệ vừa đồng bộ) đối với mọi opaque bearer token trước khi chuyển tiếp vào logic xử lý. Trả về HTTP 401 ngay khi thiếu token, token sai định dạng hoặc không qua được bước xác minh tại introspection endpoint."
+        knowledge: "Khác với JWT tự chứa chữ ký số để xác minh cục bộ, opaque access token chỉ là chuỗi tham chiếu ngẫu nhiên không mang nội dung tự kiểm chứng. Resource Server bắt buộc phải truy vấn trạng thái thực tế của opaque token tại Authorization Server thông qua introspection."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Authorization Server trả introspection response với `active: false` nhưng Resource Server chỉ kiểm tra HTTP 200 và coi mọi response thành công là token hợp lệ."
+        resolve: "Sửa logic phân tích introspection response của Resource Server để kiểm tra tường minh giá trị boolean `active === true` (từ chối tuyệt đối nếu `active` là `false`, thiếu trường hoặc không phải kiểu boolean `true`), bất kể HTTP status trả về là 200 OK. Thêm kiểm thử đơn vị và tích hợp với payload `active: false` để bảo đảm endpoint trả về HTTP 401."
+        knowledge: "Theo chuẩn RFC 7662, khi token không tồn tại, hết hạn hoặc đã bị thu hồi, Authorization Server vẫn trả HTTP 200 OK kèm JSON `{active: false}` để phân biệt với lỗi giao thức/xác thực client (401/403). HTTP 200 ở phản hồi introspection không đồng nghĩa với token hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Resource Server nhận `active: true` nhưng bỏ qua `exp`; token đã hết hạn vẫn được chấp nhận vì Authorization Server chưa cập nhật trạng thái kịp thời."
+        resolve: "Thực thi kiểm tra kép thời hạn tại Resource Server: ngoài điều kiện `active === true`, bắt buộc đối chiếu `exp` (nếu có trong introspection response) với thời gian hiện tại theo chuẩn UTC cộng dung sai clock skew hẹp (tối đa vài chục giây) và từ chối nếu đã quá hạn. Đồng thời đồng bộ NTP giữa Authorization Server và Resource Server để loại bỏ lệch thời gian kiểm tra."
+        knowledge: "Nguyên tắc phòng vệ theo chiều sâu (defense-in-depth) yêu cầu Resource Server tự kiểm chứng các ràng buộc thời hạn (`exp`, `nbf`) trả về từ introspection response thay vì tin mù quáng vào cờ `active` nếu phía phát hành hoặc bộ nhớ đệm xử lý chậm trễ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Introspection response có `scope` chỉ gồm `orders:read` nhưng API cho phép cả thao tác cập nhật đơn hàng; scope không được đối chiếu với action cụ thể."
+        resolve: "Triển khai tầng phân quyền ở cấp từng endpoint và phương thức HTTP của Resource Server: ánh xạ bắt buộc mỗi API action tới tập scope yêu cầu tối thiểu (ví dụ `GET /orders` yêu cầu `orders:read`, `PUT/PATCH /orders` yêu cầu `orders:write`), tách danh sách `scope` từ introspection response theo dấu cách thành tập hợp chính xác và trả về HTTP 403 Forbidden nếu thiếu quyền tương ứng."
+        knowledge: "Xác thực token hợp lệ (`401 Unauthorized` check) mới chỉ trả lời câu hỏi 'token này còn sống không', còn kiểm tra `scope` và quyền hạn (`403 Forbidden` check) mới quyết định 'token này có được phép thực hiện thao tác cụ thể này không'. Thiếu đối chiếu scope theo action gây leo thang đặc quyền trên API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Opaque token được phát cho audience của reporting API nhưng Resource Server của admin API không kiểm tra `aud`; token bị dùng sai resource."
+        resolve: "Cấu hình Authorization Server luôn gắn chính xác định danh Resource Server đích vào trường `aud` (Resource Indicators RFC 8707) khi phát hành access token và trả lại trong introspection response. Tại Admin API Resource Server, bắt buộc kiểm tra `aud` phải chứa định danh duy nhất của chính Admin API; từ chối bằng HTTP 401/403 nếu thiếu `aud` hoặc `aud` chỉ trỏ tới Reporting API."
+        knowledge: "Audience (`aud`) giới hạn ranh giới mục tiêu mà một token được phép sử dụng. Nếu các Resource Server dùng chung một Authorization Server nhưng bỏ qua kiểm tra `aud`, token cấp cho dịch vụ ít nhạy cảm có thể bị lạm dụng để gọi sang dịch vụ quản trị trọng yếu (token confusion / cross-resource reuse)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Resource Server chỉ kiểm tra `active` và `sub` mà bỏ qua `iss` hoặc metadata issuer; response từ Authorization Server không được tin cậy có thể bị sử dụng."
+        resolve: "Ghim cứng cấu hình URL introspection endpoint và giá trị `iss` (issuer) mong đợi của Authorization Server tin cậy trong cấu hình Resource Server; khi nhận phản hồi introspection, kiểm tra tường minh `iss` (khi trường này có mặt) khớp chính xác với Authorization Server đã đăng ký và từ chối nếu phát hiện sai lệch hoặc đến từ nguồn phát hành không nằm trong danh sách tin cậy."
+        knowledge: "Trong kiến trúc hỗ trợ nhiều Authorization Server hoặc nhiều tenant, kiểm tra `iss` bảo đảm phản hồi xác thực xuất phát từ đúng thực thể phát hành được ủy quyền chứ không phải từ một nguồn phát hành khác không được tin cậy cho dịch vụ hiện tại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Introspection endpoint trả `client_id` và `token_type` nhưng Resource Server không kiểm tra loại token; refresh token bị gửi nhầm vào API như access token."
+        resolve: "Cấu hình Resource Server kiểm tra tường minh trường `token_type` (hoặc `token_use` theo chuẩn triển khai của Authorization Server): chỉ chấp nhận giá trị dành cho access token (như `Bearer` hoặc `access_token`), từ chối ngay nếu introspection cho thấy đó là `refresh_token` hoặc loại token khác. Đồng thời ở phía Authorization Server, hạn chế endpoint introspection của Resource Server không xác nhận `active: true` cho refresh token khi được hỏi dưới ngữ cảnh access token."
+        knowledge: "Theo RFC 7662, endpoint introspection có thể kiểm tra cả access token lẫn refresh token; nếu Resource Server không phân biệt loại token, kẻ tấn công hoặc lỗi client có thể dùng refresh token có quyền rộng hoặc thời hạn dài như một access token trực tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Authorization Server phát opaque token có scope quá rộng cho mọi client nội bộ; Resource Server thực thi nguyên scope mà không giới hạn theo nghiệp vụ và principal."
+        resolve: "Thu hẹp chính sách cấp phát scope ngay tại Authorization Server theo nguyên tắc least privilege cho từng client/workload (chỉ cấp đúng scope cần thiết cho dịch vụ thay vì cấp trọn bộ). Tại Resource Server, kết hợp kiểm tra scope ở mức cổng API với kiểm tra phân quyền nghiệp vụ chi tiết theo danh tính `sub`/`client_id` và quyền sở hữu dữ liệu thay vì chỉ tin mỗi chuỗi scope thô."
+        knowledge: "Scope trong OAuth 2.0 biểu diễn phạm vi ủy quyền thô giữa client và resource, không thay thế hoàn toàn kiểm soát phân quyền chi tiết (fine-grained authorization) dựa trên vai trò, ngữ cảnh dữ liệu và quyền sở hữu đối tượng tại Resource Server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Introspection response chứa nhiều audience nhưng Resource Server so sánh bằng phép substring; audience gần giống tên API cũng được chấp nhận."
+        resolve: "Thay thế phép so sánh chuỗi con (`contains`/substring) bằng so khớp phần tử chính xác (exact element match): phân tích `aud` dù ở dạng chuỗi đơn hay mảng JSON thành tập các giá trị định danh hoàn chỉnh (dùng URI/URN duy nhất cho mỗi dịch vụ), sau đó kiểm tra định danh chính xác của Resource Server có nằm trong tập đó không."
+        knowledge: "Kiểm tra `aud` hay `scope` bằng phép tìm chuỗi con rất dễ bị vượt qua khi một dịch vụ khác có tên chứa tiền tố hoặc hậu tố tương tự (ví dụ `api` khớp nhầm với `admin-api` hoặc `api-staging`). So khớp chính xác từng phần tử là quy tắc bắt buộc trong xác thực claim."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "API dùng `username` từ introspection để truy cập dữ liệu nhưng không ràng buộc `tenant_id`; người dùng có quyền ở tenant này có thể truy vấn tenant khác."
+        resolve: "Bắt buộc Authorization Server gắn định danh tổ chức bất biến (`tenant_id` / `org_id`) vào ngữ cảnh token trả về từ introspection, và sử dụng định danh `sub` (bất biến) kết hợp `tenant_id` làm khóa truy cập dữ liệu thay cho `username` có thể trùng hoặc thay đổi. Tại tầng dữ liệu của API, kiểm tra nghiêm ngặt `tenant_id` trong token khớp với tenant của bản ghi tài nguyên được truy vấn."
+        knowledge: "Trong hệ thống đa khách hàng (multi-tenant), thuộc tính như `username` có thể trùng nhau giữa các tổ chức hoặc không thể hiện phạm vi thuê bao. Mọi quyết định truy cập dữ liệu phải ràng buộc chặt cặp `(tenant_id, subject_id)` đã được xác thực từ Authorization Server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Caching kết quả Introspection, TTL và Cache Invalidation"
+    cases:
+      - index: 0
+        situation: "Một Resource Server dùng chung cache introspection cho nhiều tenant nhưng cache key chỉ là token hash; context tenant khác nhau có thể nhận nhầm kết quả authorization."
+        resolve: "Cấu trúc lại cache key introspection bao gồm đầy đủ ngữ cảnh phân tách như `(issuer, tenant_id, audience, sha256(token))` thay vì chỉ dùng hash đơn lẻ của token. Đồng thời lưu kết quả authorization/introspection kèm kiểm tra lại `tenant_id` và `aud` khớp với request hiện tại sau khi đọc từ cache để bảo đảm cô lập tuyệt đối giữa các tenant."
+        knowledge: "Trong hệ thống đa khách hàng dùng chung hạ tầng cache, một cache key thiếu ngữ cảnh định danh tổ chức hoặc đích nhận có thể dẫn đến cache poisoning hoặc cross-tenant authorization leak khi request của hai tenant chạm cùng khóa lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Cache introspection lưu kết quả `active: true` lâu hơn thời hạn token; sau khi token hết hạn, request vẫn được cho phép từ cache."
+        resolve: "Tính toán TTL thực tế của mục cache bằng `min(configured_cache_ttl, max(0, token_exp - now))` để bảo đảm bản ghi trong cache tự động hết hạn không bao giờ muộn hơn thời điểm `exp` của token. Ngoài ra, khi đọc một bản ghi hit từ cache, Resource Server vẫn phải kiểm tra lại `exp > now` trước khi chấp nhận request."
+        knowledge: "Đặt TTL cache tĩnh lớn hơn thời gian sống còn lại của token làm kéo dài vòng đời giả tạo cho token đã hết hạn. Cache introspection hợp lệ chỉ được tồn tại tối đa đến mốc `exp` của token và luôn cần xác minh lại thời hạn lúc đọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Token bị thu hồi tại Authorization Server nhưng Resource Server tiếp tục dùng cache positive chưa hết TTL; quyền truy cập vẫn tồn tại sau sự cố."
+        resolve: "Rút ngắn positive cache TTL cho các endpoint nhạy cảm xuống mức chấp nhận được theo rủi ro (ví dụ 15–60 giây) hoặc bỏ qua cache đối với thao tác trọng yếu (thanh toán, đổi quyền). Song song đó, triển khai cơ chế chủ động đẩy sự kiện thu hồi (push-based cache invalidation qua message broker/webhook/Redis pub-sub) từ Authorization Server tới các cụm Resource Server để xóa ngay cache của token bị revoke theo `jti` hoặc token hash."
+        knowledge: "Caching kết quả introspection luôn tạo ra sự đánh đổi cơ bản giữa hiệu năng/tải Authorization Server và độ trễ thu hồi (revocation propagation delay). Kết hợp TTL ngắn cho tác vụ nhạy cảm với cơ chế invalidation chủ động theo sự kiện thu hồi giải quyết được cả hai bài toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm vận hành đặt TTL cache introspection rất ngắn để giảm cửa sổ thu hồi; lưu lượng tăng khiến Authorization Server bị quá tải bởi số lần gọi introspection."
+        resolve: "Phân tầng TTL cache theo mức độ rủi ro của endpoint (dùng TTL 60–300 giây cho thao tác đọc rủi ro thấp và TTL ngắn hoặc kiểm tra trực tiếp cho thao tác ghi/đặc quyền cao), kết hợp cơ chế push invalidation khi có sự kiện revoke để không phải ép TTL cực ngắn trên toàn hệ thống. Bổ sung request coalescing (singleflight) tại Resource Server để nhiều request đồng thời cùng một token chỉ gọi introspection một lần, và xem xét dùng JWT ngắn hạn kết hợp opaque refresh token nếu tải quá lớn."
+        knowledge: "Nếu dùng opaque token trên mọi API lưu lượng cực cao mà không có caching hợp lý hay push invalidation, Authorization Server trở thành nút thắt cổ chai và điểm lỗi đơn (SPOF). Phân loại mức rủi ro endpoint kết hợp request coalescing giúp giảm mạnh lưu lượng introspection mà vẫn giữ kiểm soát thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Cache âm lưu `active: false` quá lâu sau khi token được kích hoạt hợp lệ; người dùng tiếp tục bị từ chối dù Authorization Server đã cập nhật trạng thái."
+        resolve: "Không cache kết quả `active: false` lâu dài (tốt nhất không cache negative response hoặc đặt TTL rất ngắn chỉ 1–5 giây với giới hạn kích thước để chống DoS token rác lặp lại), và xóa ngay cache âm nếu hệ thống nhận được sự kiện kích hoạt token. Lưu ý giới hạn bộ nhớ riêng (bounded LRU) cho negative cache nhằm tránh token rác ngẫu nhiên đẩy mất bản ghi hợp lệ trong cache chính."
+        knowledge: "Negative caching giúp giảm tải lặp lại cho các token không hợp lệ nhưng nếu giữ quá lâu sẽ gây lỗi từ chối dịch vụ cho người dùng hợp pháp khi trạng thái thay đổi, đồng thời dễ làm cạn bộ nhớ cache nếu dùng chung vùng chứa với positive cache (cache pollution)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Resource Server cache response theo chuỗi token thô làm token xuất hiện trong distributed cache key và công cụ giám sát cache."
+        resolve: "Không bao giờ dùng giá trị opaque token thô làm khóa cache; băm token bằng hàm băm mật mã một chiều có độ dài chuẩn (như `SHA-256(token)` hoặc `HMAC-SHA256(pepper, token)`) trước khi tạo cache key lưu vào Redis/Memcached. Đồng thời không lưu lại chuỗi token gốc bên trong giá trị JSON của bản ghi cache hay in cache key gốc không băm ra metric/log."
+        knowledge: "Distributed cache (như Redis) thường được quan sát qua công cụ giám sát, slow-log hoặc snapshot bộ nhớ; dùng chuỗi bearer token thô làm cache key biến hạ tầng cache thành nguồn rò rỉ credential đang hoạt động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Cache introspection bị chia sẻ giữa các region nhưng invalidation event không được truyền tới region dự phòng; token đã thu hồi vẫn hoạt động tại một vùng."
+        resolve: "Thiết lập kênh nhân bản sự kiện thu hồi liên vùng (cross-region invalidation bus qua Kafka mirror/SNS-SQS fan-out/global pub-sub) để mọi thao tác revoke tại Authorization Server phát đi thông điệp xóa cache tới tất cả các region đang chạy Resource Server. Kết hợp đặt TTL tối đa đủ nhỏ cho cache tại từng region và bật cơ chế dự phòng kiểm tra trực tiếp cho các thao tác rủi ro cao nếu kênh đồng bộ liên vùng bị trễ."
+        knowledge: "Trong triển khai đa vùng (multi-region), cache phân tán cục bộ ở mỗi region tạo ra trạng thái bất nhất quán nhất thời (eventual consistency). Thiếu cơ chế phát tán lệnh invalidation xuyên vùng khiến việc thu hồi token chỉ có hiệu lực cục bộ tại một region."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Khả năng chịu lỗi (Fail-closed/Fail-open), Timeout và Retry"
+    cases:
+      - index: 0
+        situation: "Authorization Server bị gián đoạn mạng; Resource Server chuyển sang fail-open và cho phép request khi không xác minh được trạng thái token."
+        resolve: "Cấu hình bắt buộc hành vi Fail-Closed cho Resource Server: khi không thể xác minh được token qua introspection (mất kết nối, timeout, lỗi 5xx) và không có kết quả cache còn hiệu lực hợp pháp, tuyệt đối từ chối request bằng HTTP 503 Service Unavailable hoặc 401 (tùy chính sách lỗi) chứ không bao giờ cho phép truy cập mặc định. Để giữ sẵn sàng dịch vụ, khắc phục ở hạ tầng Authorization Server (triển khai cụm HA đa vùng) và cache ngắn hạn có kiểm soát thay vì bật fail-open."
+        knowledge: "Chuyển sang fail-open khi không xác minh được thông tin xác thực tương đương với việc vô hiệu hóa toàn bộ hàng rào bảo mật chỉ bằng một thao tác gây nghẽn mạng tới Authorization Server. Hệ thống kiểm soát truy cập an toàn luôn phải tuân thủ nguyên tắc fail-closed."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Introspection endpoint timeout; Resource Server fail-closed nhưng không phân biệt lỗi tạm thời với token inactive, khiến toàn bộ giao dịch hợp lệ bị từ chối."
+        resolve: "Tách biệt rõ mã lỗi và luồng xử lý giữa lỗi xác thực token (`active: false` -> HTTP 401 Unauthorized, xóa cache positive nếu có) với lỗi hạ tầng/phụ thuộc (introspection timeout/5xx -> HTTP 503 Service Unavailable kèm `Retry-After` cho client thử lại). Đối với các bản ghi đã nằm trong positive cache còn hạn `exp` ngắn, cho phép tiếp tục phục vụ trong cửa sổ grace ngắn hạn ở các API ít nhạy cảm nếu được chính sách cho phép và bật circuit breaker kèm cảnh báo tức thì tới đội vận hành."
+        knowledge: "Gộp chung lỗi hạ tầng introspection (transient availability error) với trạng thái token không hợp lệ làm cho client xóa nhầm token đang tốt, buộc người dùng đăng nhập lại hàng loạt và che lấp dấu hiệu sự cố của Authorization Server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Resource Server retry introspection ngay lập tức nhiều lần khi Authorization Server quá tải; retry storm làm sự cố lan rộng và kéo dài thời gian phục hồi."
+        resolve: "Giới hạn số lần retry introspection ở mức tối thiểu (tối đa 1–2 lần cho lỗi kết nối tức thời), áp dụng cơ chế Exponential Backoff kèm Random Jitter để phân tán tải, đồng thời tích hợp Circuit Breaker: khi tỷ lệ lỗi hoặc timeout vượt ngưỡng, ngắt mạch tạm thời để dừng dội thêm lưu lượng vào Authorization Server đang quá tải và phục vụ nhanh lỗi 503 cho đến khi probe half-open xác nhận hồi phục."
+        knowledge: "Thử lại (retry) ngay lập tức và đồng loạt trên toàn bộ cụm Resource Server tạo ra hiệu ứng bầy đàn (retry storm / thundering herd) nhân gấp nhiều lần lưu lượng vào Authorization Server vốn đang kiệt quệ, khiến hệ thống không thể tự hồi phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Client timeout ngắn hơn thời gian xử lý introspection bình thường; request hợp lệ thường xuyên bị từ chối dù Authorization Server vẫn hoạt động."
+        resolve: "Đo đạc phân phối độ trễ thực tế (p95/p99 latency) của introspection endpoint dưới tải bình thường và tải đỉnh, sau đó cấu hình tách bạch `connect timeout` ngắn (ví dụ 200–500 ms) với `read/request timeout` hợp lý lớn hơn p99 latency của Authorization Server (ví dụ 1–2 giây) nhưng vẫn nhỏ hơn deadline tổng của API. Tối ưu kết nối bằng HTTP keep-alive / connection pooling để loại bỏ chi phí bắt tay TLS lặp lại trên mỗi lần introspect."
+        knowledge: "Đặt timeout quá ngắn dưới mức độ trễ p99 thực tế (bao gồm cả bắt tay TLS hoặc truy vấn DB bên Authorization Server) gây ra lỗi cắt kết nối giả tạo và kích hoạt retry không cần thiết, làm giảm độ tin cậy của luồng xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Resource Server không giới hạn số kết nối đồng thời tới introspection endpoint; attacker tạo nhiều request bằng token ngẫu nhiên để làm cạn connection pool."
+        resolve: "Áp dụng mô hình Bulkhead Isolation và giới hạn tài nguyên cho HTTP client gọi introspection: cấu hình cứng kích thước connection pool tối đa, giới hạn số request chờ (queue capacity) và timeout lấy kết nối để lỗi cạn pool không làm treo toàn bộ thread phục vụ của Resource Server. Kết hợp lọc định dạng token hợp lệ và rate limiting tại lớp edge/API gateway trước khi request chạm tới bước gọi introspection."
+        knowledge: "Mọi lời gọi mạng đồng bộ ra ngoài (như introspection) đều có nguy cơ trở thành điểm khuếch đại cạn kiệt tài nguyên nếu không bị giới hạn đồng thời (bounded concurrency / bulkhead). Không giới hạn pool kết nối cho phép kẻ tấn công đẩy nghẽn toàn bộ Resource Server chỉ bằng luồng token rác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Authorization Server trả HTTP 429 khi vượt quota introspection; Resource Server bỏ qua Retry-After và tiếp tục gửi request với tốc độ cũ."
+        resolve: "Cập nhật HTTP client và tầng resilience của Resource Server để nhận diện mã HTTP 429 Too Many Requests, đọc và tôn trọng chính xác header `Retry-After` (trì hoãn gửi request tiếp theo hoặc kích hoạt adaptive rate limiter/circuit breaker giảm tốc độ gọi trong khoảng thời gian chỉ định) và phát metric/cảnh báo ngay khi chạm ngưỡng quota để mở rộng năng lực hoặc tối ưu caching."
+        knowledge: "HTTP 429 kèm header `Retry-After` là cơ chế điều tiết lưu lượng ngược (backpressure) của Authorization Server để tự bảo vệ trước quá tải. Bỏ qua tín hiệu này làm vô hiệu hóa cơ chế bảo vệ và dẫn đến sập dịch vụ kéo dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Resource Server coi HTTP 500 từ introspection như response `active: false` nhưng không ghi nhận lỗi phụ thuộc; đội vận hành nhầm outage thành hàng loạt token hết hạn."
+        resolve: "Phân loại rõ phản hồi dựa trên HTTP status code khi gọi introspection: HTTP 200 kèm `active: false` là sự kiện xác thực thất bại (trả 401 cho client, tăng metric `token_inactive`), còn các mã lỗi 5xx, 401/403 của chính Resource Server hay lỗi phân tích JSON là lỗi phụ thuộc hạ tầng (trả 503 cho client, tăng metric `introspection_dependency_error` và kích hoạt cảnh báo SOC/SRE ngay lập tức)."
+        knowledge: "Khả năng quan sát (observability) trong hệ thống xác thực phân tán đòi hỏi phân tách rạch ròi lỗi nghiệp vụ người dùng (4xx/inactive) với lỗi sập dịch vụ phụ thuộc (5xx/network). Trộn lẫn hai loại lỗi này làm mù hệ thống giám sát và kéo dài thời gian chẩn đoán sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Authorization Server trả response JSON thiếu trường `active`; Resource Server mặc định giá trị null thành true để tương thích với phiên bản cũ."
+        resolve: "Sửa ngay cấu hình parser phản hồi introspection của Resource Server theo nguyên tắc strict schema validation và fail-closed: trường `active` bắt buộc phải tồn tại và có kiểu boolean chính xác là `true`; mọi giá trị `null`, vắng mặt, chuỗi hoặc `false` đều phải bị từ chối. Không bao giờ dùng giá trị mặc định `true` để giữ tương thích ngược cho logic bảo mật; nếu có phiên bản cũ không chuẩn, cần chuẩn hóa tại adapter hoặc nâng cấp đồng bộ trước khi chạy production."
+        knowledge: "Nguyên tắc lập trình an toàn (fail-safe defaults) quy định mọi trường xác nhận bảo mật bị thiếu hoặc sai định dạng phải dẫn đến từ chối truy cập. Mặc định `null -> true` là lỗi logic nghiêm trọng có thể biến sự cố phân mảnh schema thành lỗ hổng vượt qua xác thực toàn diện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Bảo mật kênh Introspection, xác thực Client và giảm thiểu dữ liệu"
+    cases:
+      - index: 0
+        situation: "Introspection response bị sửa trên đường truyền do Resource Server gọi endpoint qua HTTP nội bộ không mã hóa và không xác thực máy chủ."
+        resolve: "Bắt buộc mã hóa kênh giao tiếp tới introspection endpoint bằng HTTPS (TLS 1.2/1.3 trở lên) kèm xác thực nghiêm ngặt chứng thư máy chủ và tên miền (hostname verification), hoặc triển khai mTLS (mutual TLS) trong service mesh/nội bộ để chống nghe lén và giả mạo phản hồi trung gian (MitM). Vô hiệu hóa hoàn toàn listener HTTP không mã hóa trên Authorization Server."
+        knowledge: "Mạng nội bộ không đồng nghĩa với mạng an toàn tuyệt đối (Zero Trust principle). Truyền tải thông tin xác thực và kết quả introspection qua HTTP thuần cho phép kẻ tấn công trong cùng mạng nội bộ đọc trộm token hoặc sửa đổi JSON trả về thành `active: true`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Resource Server xác thực với introspection endpoint bằng một client secret dùng chung cho mọi service; khi một service bị lộ secret, attacker có thể introspect token ngoài phạm vi."
+        resolve: "Tách riêng định danh và thông tin xác thực gọi introspection cho từng Resource Server (mỗi dịch vụ một `client_id` độc lập kèm mTLS certificate hoặc `private_key_jwt` riêng thay cho client secret dùng chung). Tại Authorization Server, ràng buộc phân quyền để mỗi Resource Server chỉ được phép introspect những token có `aud` thuộc về chính nó, và xoay vòng ngay credential dùng chung cũ."
+        knowledge: "Chia sẻ một client credential cho mọi Resource Server gọi introspection làm mất khả năng cô lập khi sự cố xảy ra và cho phép một dịch vụ bị xâm nhập truy vấn metadata của mọi token trên toàn hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Client secret dùng gọi introspection được lưu trong file cấu hình và xuất hiện trong image registry; người có quyền đọc registry có thể giả danh Resource Server."
+        resolve: "Thu hồi ngay client secret đã lọt vào container image, xóa bỏ image chứa bí mật khỏi registry và xây dựng lại image sạch (secretless image). Đưa thông tin xác thực introspection mới vào secret manager tập trung để nạp động lúc runtime hoặc chuyển sang xác thực không mật khẩu tĩnh bằng mTLS workload identity / OIDC `private_key_jwt` gắn với danh tính pod/workload."
+        knowledge: "Nhúng secret vào tệp cấu hình bên trong container image làm lộ bí mật tới mọi hệ thống và người dùng có quyền pull hoặc kiểm tra layer của image. Credential xác thực dịch vụ phải được cấp phát động tại runtime hoặc dựa trên chứng chỉ danh tính workload."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Authorization Server chỉ cho phép một Resource Server introspect token nhưng không kiểm tra danh tính client; client khác có thể dò trạng thái token và metadata người dùng."
+        resolve: "Bắt buộc xác thực client (Authenticated Introspection theo RFC 7662) trên endpoint introspection của Authorization Server thông qua mTLS, `private_key_jwt` hoặc client secret riêng đã cấu hình trước; từ chối bằng HTTP 401 đối với mọi yêu cầu chưa xác thực hoặc không thuộc danh sách Resource Server được phép. Kiểm tra thêm điều kiện ủy quyền bảo đảm Resource Server gọi vào khớp với `aud` của token đang hỏi."
+        knowledge: "Introspection endpoint nếu không xác thực người gọi (unauthenticated introspection) sẽ biến thành oracle dò trạng thái token và trích xuất thông tin người dùng (token oracle / PII disclosure) cho bất kỳ client hoặc kẻ tấn công nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Introspection endpoint trả nhiều claim cá nhân không cần thiết; Resource Server ghi toàn bộ response vào log và làm lộ thông tin danh tính."
+        resolve: "Áp dụng nguyên tắc tối thiểu hóa dữ liệu ở cả hai đầu: cấu hình Authorization Server chỉ trả về trong introspection response các trường tối thiểu mà Resource Server thực sự cần để ủy quyền (`active`, `sub`, `tenant_id`, `scope`, `aud`, `exp`, `iss`), loại bỏ email, số điện thoại hay thông tin cá nhân thừa; đồng thời tại Resource Server, cấm log nguyên JSON introspection response, chỉ ghi `sub`, `client_id`, `jti`/token hash và kết quả `active`."
+        knowledge: "Gửi dư thừa PII trong introspection response và ghi toàn bộ vào log ứng dụng vừa làm tăng băng thông kiểm tra mỗi request vừa mở rộng bề mặt rò rỉ dữ liệu cá nhân vào hệ thống nhật ký tập trung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Rò rỉ Bearer Token qua URL, Log và kiểm kê phạm vi thu hồi"
+    cases:
+      - index: 0
+        situation: "Access token bị đưa vào URL query parameter trước khi gọi API; token xuất hiện trong browser history, proxy access log và header Referer."
+        resolve: "Thu hồi ngay các token đã xuất hiện trong query string và sửa toàn bộ API cũng như client để chỉ truyền opaque access token qua HTTP header `Authorization: Bearer <token>` (tuân thủ RFC 6750). Cấu hình Resource Server và API gateway từ chối hoàn toàn việc nhận access token qua URL query parameter, đồng thời tắt lưu log query parameter nhạy cảm hoặc dùng thẻ `Referrer-Policy: no-referrer` ở phía frontend."
+        knowledge: "URL query parameters được ghi tự động vào lịch sử trình duyệt, access log của CDN/proxy/load balancer, công cụ phân tích và tiêu đề `Referer` khi chuyển trang. Đưa bearer token vào URL gần như bảo đảm token sẽ bị rò rỉ ra ngoài vùng kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Reverse proxy ghi nguyên header Authorization khi lỗi upstream; opaque bearer token còn hiệu lực bị lưu trong log mà không có cơ chế masking."
+        resolve: "Thu hồi các bearer token đang còn hạn từng xuất hiện trong log lỗi của reverse proxy. Cấu hình lại template log của reverse proxy/API gateway/ingress controller để che giấu hoặc loại bỏ hoàn toàn giá trị header `Authorization`, `Cookie` và `Proxy-Authorization` trước khi ghi xuống đĩa hoặc đẩy về hệ thống log tập trung (chỉ giữ lại `request_id`, mã lỗi và đường dẫn đã làm sạch)."
+        knowledge: "Opaque bearer token trao quyền truy cập trực tiếp cho bất kỳ ai sở hữu chuỗi token đó ('bearer property'). Nếu reverse proxy ghi nguyên văn header `Authorization` khi gặp lỗi upstream 5xx, đội vận hành hay kẻ đọc log có thể dùng ngay token đó để giả mạo người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Token bị lộ trong log nhưng nhóm vận hành chỉ xóa dòng log mới nhất; bản sao trong log archive, SIEM và backup vẫn còn khả năng truy cập."
+        resolve: "Ngừng coi việc xóa log là biện pháp ngăn chặn chính khi lộ bearer token: phải gọi ngay endpoint thu hồi (RFC 7009) trên Authorization Server để vô hiệu hóa toàn bộ token bị lộ (cùng refresh token/session liên quan nếu có) bất kể token đã nhân bản tới bao nhiêu hệ thống log archive hay SIEM. Song song mới thực hiện xóa/che dữ liệu trên kho log theo quy trình bảo mật dữ liệu và rà soát nhật ký truy cập xem token đã bị lợi dụng trước lúc revoke chưa."
+        knowledge: "Hệ thống log phân tán thường sao chép bất đồng bộ sang nhiều tầng (file cục bộ, log shipper, SIEM, cold archive, snapshot). Khi một bearer token đã rơi vào log, xóa thủ công các bản sao là bất khả thi và chậm trễ; chỉ thu hồi tập trung tại Authorization Server mới triệt tiêu được hiệu lực token tức thì."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhân viên hỗ trợ lấy opaque token từ ảnh chụp màn hình lỗi để tái hiện sự cố; token chưa bị thu hồi và vẫn cho phép truy cập dữ liệu khách hàng."
+        resolve: "Thu hồi ngay token xuất hiện trong ảnh chụp màn hình và hủy phiên liên quan; sửa màn hình lỗi và công cụ gỡ lỗi để không bao giờ hiển thị token hoặc header xác thực lên giao diện người dùng. Ban hành quy tắc bảo mật cho đội hỗ trợ: mọi token lộ trên ticket/ảnh chụp đều phải kích hoạt thu hồi ngay lập tức, và khi cần tái hiện lỗi phải dùng môi trường staging với dữ liệu giả lập hoặc công cụ giả lập quyền (impersonation có kiểm toán) thay vì mượn bearer token thật của khách hàng."
+        knowledge: "Opaque token là khóa truy cập trực tiếp không cần mật khẩu đi kèm; lấy token từ ảnh chụp lỗi của khách hàng để tái hiện sự cố vừa vi phạm nguyên tắc bảo mật phiên vừa không thể tách bạch hành động của nhân viên hỗ trợ khỏi hành động của khách hàng trong audit log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Resource Server không có inventory ánh xạ token tới subject, client, audience, scope và thời điểm phát hành; khi phát hiện rò rỉ không xác định được phạm vi cần thu hồi."
+        resolve: "Xây dựng cơ chế lưu trữ và truy vết siêu dữ liệu token tập trung tại Authorization Server (token index theo `jti`/token hash gắn với `sub`, `client_id`, `tenant_id`, `aud`, `scope`, `issued_at`, `expires_at`, `parent_refresh_token_id`) kết hợp ghi nhận mã tham chiếu băm (`token_id` hoặc `sha256_prefix`) trong audit log của Resource Server. Nhờ đó khi phát hiện một chuỗi token hoặc một client bị lộ, đội ứng phó truy vấn ngược ra toàn bộ phiên và token anh em cần thu hồi hàng loạt ngay lập tức."
+        knowledge: "Khả năng thu hồi có mục tiêu (targeted revocation) chỉ hoạt động khi Authorization Server duy trì bảng chỉ mục liên kết giữa định danh token, chủ thể, client và gia đình phiên (token family). Thiếu inventory khiến đội ứng phó bị mù trước phạm vi ảnh hưởng khi xảy ra sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Thu hồi tập trung (Revocation), thời hạn Token và Entropy"
+    cases:
+      - index: 0
+        situation: "Authorization Server thu hồi token sau khi phát hiện compromise nhưng không có kênh thông báo tới Resource Server; hệ thống phụ thuộc hoàn toàn vào TTL cache để ngừng chấp nhận token."
+        resolve: "Thiết lập kênh phát tán sự kiện thu hồi gần như thời gian thực (event-driven revocation propagation via pub/sub hoặc webhook) từ Authorization Server tới tất cả cụm Resource Server để xóa ngay cache của token/session bị revoke theo `token_id`/token hash. Đồng thời giảm TTL cache introspection cho các endpoint nhạy cảm xuống ngắn hơn và tắt hoàn toàn cache trên các thao tác tài chính/đổi quyền quan trọng."
+        knowledge: "Ưu điểm lớn nhất của opaque token là khả năng thu hồi tức thì tại Authorization Server; tuy nhiên nếu Resource Server dùng cache dài mà thiếu kênh invalidation chủ động, ưu điểm này bị triệt tiêu và tạo ra cửa sổ rủi ro bằng đúng thời gian TTL cache."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Logout chỉ xóa token ở browser nhưng không revoke token tại Authorization Server; token bị sao chép trước đó vẫn hoạt động đến khi hết hạn."
+        resolve: "Cập nhật luồng Logout để thực hiện thu hồi phía server: khi người dùng đăng xuất, ứng dụng hoặc BFF (Backend-for-Frontend) phải gọi OAuth 2.0 Token Revocation endpoint (RFC 7009) của Authorization Server để hủy cả refresh token lẫn mọi access token gắn với phiên đó (và phát sự kiện xóa cache tới Resource Server), rồi mới xóa token ở trình duyệt."
+        knowledge: "Xóa token trên trình duyệt hoặc thiết bị client chỉ là thao tác giao diện phía người dùng, không làm mất hiệu lực token nếu bản sao đã bị đánh cắp trước đó. Đăng xuất thực chất trong kiến trúc opaque token bắt buộc phải gọi cơ chế revocation tập trung tại Authorization Server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Người dùng đổi mật khẩu sau khi nghi tài khoản bị chiếm nhưng Authorization Server không revoke các opaque access token và refresh token liên quan."
+        resolve: "Tích hợp hook sự kiện bảo mật tài khoản (Account Security Event Hook) trong Authorization Server: mỗi khi xảy ra đổi mật khẩu, đặt lại mật khẩu, thay đổi MFA hoặc khóa tài khoản, tự động thu hồi toàn bộ refresh token, session SSO và opaque access token hiện hành của `sub` đó (trừ phiên hiện tại vừa xác thực bước hai nếu chính sách cho phép) kèm đẩy sự kiện invalidation tới Resource Server."
+        knowledge: "Đổi mật khẩu chỉ chặn các lần đăng nhập mới trong tương lai chứ không vô hiệu hóa các token phiên đã phát hành trước đó. Liên kết sự kiện thay đổi thông tin xác thực với quy trình thu hồi token hàng loạt là yêu cầu thiết yếu để chấm dứt phiên chiếm đoạt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Token opaque được phát hành với thời hạn rất dài để giảm tần suất đăng nhập; khi token bị đánh cắp, cửa sổ lạm dụng kéo dài và phụ thuộc vào quy trình revoke."
+        resolve: "Tách biệt thời hạn access token và phiên đăng nhập bằng mô hình OAuth 2.0 chuẩn: phát hành opaque access token có thời hạn ngắn (ví dụ 5–15 phút) kết hợp với refresh token có xoay vòng (Refresh Token Rotation + Reuse Detection) hoặc BFF session để gia hạn âm thầm cho người dùng mà không bắt đăng nhập lại liên tục, thu hẹp tối đa cửa sổ lạm dụng nếu access token bị rò rỉ."
+        knowledge: "Dù opaque token hỗ trợ thu hồi tập trung, việc phát hành access token sống quá lâu vẫn làm tăng rủi ro khi chưa phát hiện lộ hoặc khi cache Resource Server còn hiệu lực. Thời hạn access token ngắn kết hợp refresh token rotation tạo lớp bảo vệ kép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Authorization Server lưu token lookup bằng hash yếu hoặc token entropy thấp; kẻ tấn công có thể dò token hợp lệ và gọi introspection để xác nhận."
+        resolve: "Sinh chuỗi opaque token bằng bộ sinh số ngẫu nhiên mật mã học (CSPRNG) với độ dài tối thiểu 128–256 bit entropy (ví dụ 32 byte ngẫu nhiên mã hóa Base64url), bảo đảm không thể đoán mò trực tuyến. Trong kho lưu trữ của Authorization Server, chỉ lưu giá trị băm SHA-256/HMAC-SHA256 của token (không lưu plaintext và không dùng MD5/SHA-1), đồng thời áp đặt rate limiting và xác thực client chặt chẽ trên introspection endpoint để ngăn tấn công dò quét."
+        knowledge: "Opaque token thường được dùng làm khóa tra cứu trực tiếp trong cơ sở dữ liệu; nếu entropy thấp hoặc có cấu trúc tuần tự, kẻ tấn công có thể brute-force token hợp lệ. Ngoài ra, băm token bằng SHA-256 có độ dài cố định trên chuỗi ngẫu nhiên entropy cao giúp bảo vệ bảng token nếu DB bị đọc trộm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng phát token theo client credentials nhưng không ràng buộc token với workload cụ thể; nhiều dịch vụ dùng chung token nên không thể thu hồi riêng."
+        resolve: "Tách riêng OAuth `client_id` và credential (hoặc mTLS certificate / workload identity) cho từng dịch vụ/workload thay vì dùng chung một cặp `client_id/client_secret` cho nhiều ứng dụng. Khi phát hành token bằng `client_credentials`, gắn chặt danh tính dịch vụ (`client_id`) và phạm vi `aud`/`scope` riêng vào metadata token để có thể giám sát, giới hạn tải và thu hồi độc lập từng dịch vụ khi một workload bị xâm nhập."
+        knowledge: "Mỗi dịch vụ máy-tới-máy (M2M) cần một định danh client riêng biệt để bảo đảm nguyên tắc quy trách nhiệm và cô lập phạm vi thu hồi. Dùng chung `client_credentials` giữa nhiều workload khiến mọi dịch vụ dùng chung cùng một token và không thể thu hồi cục bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Token Exchange, chuẩn hóa Scope/Timestamp và triển khai thay đổi"
+    cases:
+      - index: 0
+        situation: "Token exchange cho phép đổi token của tenant A sang audience dùng chung mà không giữ nguyên tenant context; Resource Server có thể chấp nhận quyền sai tenant."
+        resolve: "Cập nhật chính sách OAuth 2.0 Token Exchange (RFC 8693) tại Authorization Server để bắt buộc kế thừa và bảo toàn toàn bộ ngữ cảnh bất biến (`tenant_id`, `sub`, giới hạn `scope` không vượt quá token gốc) vào token mới được đổi cho dịch vụ đích. Tại Resource Server dùng chung, bắt buộc kiểm tra đồng thời cả `aud` lẫn `tenant_id` trong phản hồi introspection trước khi truy vấn dữ liệu."
+        knowledge: "Trong luồng gọi dây chuyền giữa các dịch vụ dùng Token Exchange, việc đánh rơi thông tin phạm vi tổ chức (`tenant_id`) hoặc cấp mở rộng lại quyền khi đổi token sang dịch vụ trung gian sẽ tạo ra lỗ hổng leo thang đặc quyền xuyên tenant (confused deputy)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Authorization Server trả `scope` dưới dạng chuỗi phân tách khoảng trắng; Resource Server kiểm tra bằng substring nên `read:orders-admin` có thể bị coi như `read:orders`."
+        resolve: "Sửa bộ kiểm tra scope của Resource Server: tách chuỗi `scope` theo ký tự khoảng trắng (`split(' ')`, loại bỏ phần tử rỗng) thành một tập hợp (Set) các token scope rời rạc và chỉ kiểm tra khớp phần tử chính xác (`exact membership check`) trong tập hợp đó. Bổ sung unit test cho các cặp tên scope có tiền tố trùng nhau như `read:orders` và `read:orders-admin`."
+        knowledge: "Theo đặc tả OAuth 2.0 (RFC 6749 & RFC 7662), trường `scope` là danh sách các chuỗi phân tách bằng khoảng trắng. Dùng phép so khớp chuỗi con (substring matching) là lỗi logic kinh điển dẫn đến cấp nhầm quyền khi tên các scope có chung tiền tố hoặc hậu tố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Resource Server nhận introspection response có `exp` theo Unix timestamp nhưng diễn giải nhầm đơn vị mili giây; token được coi là còn hiệu lực quá lâu hoặc hết hạn tức thì."
+        resolve: "Chuẩn hóa bộ giải mã thời gian của Resource Server tuân thủ đúng RFC 7662 và RFC 7519: trường `exp`, `iat`, `nbf` luôn biểu diễn bằng số giây Unix Epoch (NumericDate - seconds since 1970-01-01T00:00:00Z). Thêm kiểm tra sanity check trong test tích hợp so sánh trực tiếp `exp` từ Authorization Server với đồng hồ epoch tính bằng giây của Resource Server để chặn lỗi sai lệch đơn vị gấp 1000 lần."
+        knowledge: "Nhầm lẫn giữa đơn vị giây (Unix seconds theo chuẩn OAuth/JWT) và mili giây (epoch milliseconds phổ biến ở một số ngôn ngữ lập trình) làm sai lệch nghiêm trọng mốc hết hạn token: biến thời hạn 15 phút thành hết hạn ngay lập tức ở quá khứ hoặc giữ token sống hàng nghìn năm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đồng hồ giữa Authorization Server và Resource Server lệch nhau; logic áp dụng expiry và clock skew không thống nhất dẫn đến chấp nhận token quá hạn."
+        resolve: "Cấu hình đồng bộ thời gian NTP chuẩn UTC trên toàn bộ máy chủ Authorization Server và Resource Server để độ lệch thực tế dưới vài giây. Thống nhất một chính sách `clock skew` hẹp và chuẩn hóa giữa các dịch vụ (thường 30–60 giây) chỉ áp dụng tại đúng một lớp kiểm tra hợp lý, tránh cộng dồn nhiều lần dung sai ở các dịch vụ trung gian làm kéo dài quá mức thời gian sống của token."
+        knowledge: "Khi nhiều thành phần phân tán có đồng hồ lệch pha hoặc tự cộng thêm ngưỡng clock skew riêng lẻ qua từng bước gọi dây chuyền, thời hạn thực tế của token sẽ bị nới rộng không kiểm soát. Đồng bộ NTP và giới hạn clock skew nhất quán giữ chuẩn xác cửa sổ hiệu lực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Authorization Server xoay client secret của Resource Server nhưng rollout không đồng bộ; một số instance không introspect được và nhóm vận hành tạm bật fail-open."
+        resolve: "Nghiêm cấm tuyệt đối việc bật fail-open để chữa cháy sự cố xoay vòng secret. Triển khai xoay vòng credential gọi introspection theo mô hình đa bí mật gối đầu (dual-secret / dual-certificate rollover): Authorization Server hỗ trợ song song hai client secret (hoặc hai chứng chỉ mTLS) cho cùng một Resource Server trong giai đoạn chuyển đổi; rollout secret mới tới 100% instance Resource Server và xác minh gọi introspection thành công trước khi thu hồi secret cũ."
+        knowledge: "Thay thế trực tiếp một client secret duy nhất trong hệ thống phân tán luôn gây gián đoạn xác thực nếu các instance nhận cấu hình mới không đồng thời. Chiến lược dual-credential rollover bảo đảm zero-downtime mà không bao giờ phải đánh đổi bằng fail-open."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Blue-green deployment tạo hai phiên bản Resource Server với policy scope khác nhau; cùng một introspection response được diễn giải khác nhau tùy instance nhận request."
+        resolve: "Đưa quy tắc ánh xạ endpoint-to-scope thành cấu hình đồng bộ và kiểm soát chặt thay đổi chính sách phân quyền trong quy trình triển khai: khi nâng cấp hoặc thu hẹp tên scope yêu cầu (breaking policy change), thực hiện chuyển đổi hai pha (Phase 1: triển khai phiên bản hỗ trợ cả scope cũ và mới hoặc cập nhật Authorization Server phát cả hai; Phase 2: hoàn tất chuyển traffic green rồi mới loại bỏ scope cũ) và chạy kiểm thử hợp đồng phân quyền (authorization contract tests) trước khi chia tải."
+        knowledge: "Trong triển khai Blue-Green hoặc Canary, hai phiên bản code cùng chạy song song nhận chung một luồng introspection response từ Authorization Server. Nếu chính sách diễn giải `scope` thay đổi đột ngột không tương thích ngược, người dùng sẽ gặp lỗi 403 ngẫu nhiên hoặc lọt quyền tùy thuộc vào instance phục vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Resource Server không phân biệt token inactive với lỗi xác thực client khi gọi introspection; cảnh báo và quy trình xử lý sự cố không xác định đúng thành phần lỗi."
+        resolve: "Phân tách mã lỗi trả về và telemetry theo từng nhóm nguyên nhân cụ thể: nếu introspection trả HTTP 200 `{active: false}` -> trả 401 cho end-user và ghi metric lỗi token phía client; nếu introspection trả HTTP 401/403 (tức chính Resource Server bị sai credential khi gọi Authorization Server) -> trả 500/503 nội bộ và phát cảnh báo khẩn mức P1 tới đội vận hành dịch vụ để kiểm tra secret/certificate của Resource Server."
+        knowledge: "Lỗi xác thực của chính Resource Server với Authorization Server (HTTP 401/403 ở kênh back-channel) là sự cố cấu hình hạ tầng nghiêm trọng khiến toàn bộ người dùng bị từ chối oan, hoàn toàn khác với việc người dùng gửi token hết hạn (`active: false`). Phân tách đúng telemetry giúp rút ngắn thời gian xác định lỗi (MTTD)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Chống DoS, Audit Log và đánh đổi kiến trúc Opaque Token vs JWT"
+    cases:
+      - index: 0
+        situation: "Attacker gửi token ngẫu nhiên liên tục để ép Resource Server gọi introspection; không có rate limit theo client hoặc nguồn nên Authorization Server bị DoS."
+        resolve: "Áp dụng nhiều lớp phòng vệ trước khi chạm tới introspection endpoint: (1) Kiểm tra nhanh cấu trúc/prefix/checksum hoặc độ dài hợp lệ của opaque token ở lớp API Gateway/Resource Server để loại bỏ ngay chuỗi rác; (2) Áp đặt rate limit và WAF theo IP nguồn trên các request trả 401 liên tiếp; (3) Cấu hình bounded negative cache cực ngắn (2–5 giây, LRU giới hạn dung lượng) hoặc request coalescing cho token rác lặp lại; và (4) Dùng bulkhead + circuit breaker bảo vệ kết nối tới Authorization Server."
+        knowledge: "Vì mọi opaque token chưa từng gặp đều kích hoạt một cuộc gọi mạng tới Authorization Server, kẻ tấn công có thể lợi dụng cơ chế này làm đòn bẩy khuếch đại DoS (introspection amplification attack) bằng cách spam các chuỗi bearer token ngẫu nhiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Audit log chỉ ghi endpoint được gọi mà không ghi client identity, token reference đã băm, audience, scope và kết quả introspection; không thể truy vết truy cập bất thường."
+        resolve: "Chuẩn hóa cấu trúc audit log tại cả Authorization Server và Resource Server: ghi nhận đầy đủ `timestamp_utc`, `request_id`, `sub`, `client_id`, `tenant_id`, giá trị tham chiếu an toàn của token (như `jti` hoặc `sha256_prefix(token)` — tuyệt đối không ghi raw token), `aud`, tập `scope` được cấp/yêu cầu, kết quả introspection (`active` và lý do từ chối nếu có) và địa chỉ IP nguồn để phục vụ truy vết bất thường."
+        knowledge: "Nhật ký truy cập chỉ ghi URL API mà thiếu định danh chủ thể (`sub`, `client_id`) và mã định danh token đã băm không thể phục vụ điều tra sự cố lộ token hoặc xác định những thao tác nào đã được thực hiện trước lúc thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một sự cố lộ opaque token được xử lý bằng cách tăng TTL cache để giảm tải Authorization Server; thao tác này vô tình kéo dài thời gian token bị thu hồi vẫn được chấp nhận."
+        resolve: "Hạ ngay TTL cache introspection xuống mức an toàn hoặc thực hiện flush toàn bộ vùng cache introspection trên tất cả Resource Server để ép kiểm tra lại trạng thái mới nhất sau khi đã thu hồi token bị lộ. Để giải quyết bài toán quá tải của Authorization Server trong sự cố mà không mở rộng cửa sổ thu hồi, áp dụng scale ngang cụm Authorization Server, đẩy invalidation event trực tiếp theo token bị revoke và chỉ bật cache dài hơn cho API công khai/ít nhạy cảm."
+        knowledge: "Tăng positive cache TTL trong khi đang có sự cố lộ token là phản tác dụng trực tiếp vì nó kéo dài thời gian hiệu lực của chính các token vừa bị thu hồi. Xử lý tải Authorization Server không được phép đánh đổi bằng việc làm chậm quá trình thu hồi khẩn cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Kiến trúc chọn opaque token để kiểm soát thu hồi tập trung qua introspection thay vì JWT tự xác minh cục bộ; nhóm chưa tính chi phí phụ thuộc Authorization Server, độ trễ và cache invalidation khi lưu lượng tăng."
+        resolve: "Thiết kế lại kiến trúc phân tầng theo đúng mức độ nhạy cảm và lưu lượng: giữ mô hình opaque token (hoặc Phantom Token pattern tại API Gateway: gateway đổi opaque token bên ngoài thành JWT nội bộ ngắn hạn có TTL 1–5 phút truyền vào các microservice phía sau) để vừa giấu được thông tin nội bộ và thu hồi nhanh ở biên, vừa không buộc từng microservice gọi introspection lặp lại. Đồng thời dự toán năng lực HA đa vùng cho Authorization Server và hạ tầng push invalidation cho gateway cache."
+        knowledge: "Opaque token mạnh về bảo mật dữ liệu (không lộ claim ra client) và khả năng thu hồi tập trung, nhưng phải trả giá bằng độ trễ mạng, sự phụ thuộc sẵn sàng vào Authorization Server và bài toán đồng bộ cache khi mở rộng quy mô. Mô hình Phantom Token hoặc kết hợp JWT ngắn hạn với opaque refresh token giúp cân bằng tối ưu giữa bảo mật và hiệu năng."
+        answer: ""
+        readmeRelated:
+          anchorList: []

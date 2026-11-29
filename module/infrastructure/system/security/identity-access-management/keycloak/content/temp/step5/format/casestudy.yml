@@ -1,0 +1,472 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Thiết kế Realm, cấu hình đa tenant và quản trị cấu hình"
+    cases:
+      - index: 0
+        situation: "Một tập đoàn triển khai Keycloak cho 40 công ty thành viên và đang cân nhắc realm riêng cho từng tenant hoặc một realm dùng chung; yêu cầu về cô lập người dùng, quản trị và chi phí vận hành đang mâu thuẫn nhau."
+        resolve: "Đánh giá mức độ cô lập bắt buộc giữa 40 công ty thành viên: nếu mỗi tenant cần chính sách mật khẩu, MFA, identity provider, signing key hoặc quản trị viên hoàn toàn độc lập, dùng mô hình realm riêng kết hợp tự động hóa cấu hình qua Infrastructure as Code. Ngược lại, nếu các công ty chia sẻ chung ứng dụng, luồng xác thực và không yêu cầu tách khóa ký, cân nhắc một hoặc vài realm dùng chung kết hợp Organizations hoặc Group để phân tách dữ liệu logic nhằm giảm tải bộ nhớ, cache và chi phí vận hành."
+        knowledge: "Trong Keycloak, realm là ranh giới cô lập cấp cao nhất về người dùng, client, signing keys, session, authentication flow và chính sách bảo mật. Số lượng realm lớn làm tăng chi phí quản lý cấu hình, tài nguyên cache, metadata OIDC/SAML riêng biệt và độ phức tạp khi đồng bộ nâng cấp, do đó cần cân bằng giữa mức độ cô lập bảo mật và khả năng mở rộng vận hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội vận hành dùng master realm để đăng nhập cho ứng dụng nghiệp vụ vì cấu hình ban đầu đơn giản; sau khi một quản trị viên bị lộ tài khoản, phạm vi ảnh hưởng có thể vượt khỏi một realm."
+        resolve: "Tách toàn bộ ứng dụng nghiệp vụ và tài khoản người dùng cuối ra khỏi master realm sang các realm chuyên biệt; chỉ giữ master realm cho tác vụ quản trị hệ thống toàn cục. Giới hạn số tài khoản quản trị trong master realm theo nguyên tắc đặc quyền tối thiểu, bật MFA bắt buộc, áp dụng giới hạn mạng truy cập Admin Console và phân quyền quản trị từng realm riêng cho quản trị viên của realm đó."
+        knowledge: "Master realm là realm quản trị cấp cao nhất trong Keycloak, nơi chứa tài khoản quản trị có khả năng tạo, sửa hoặc xóa mọi realm khác trong cùng hệ thống. Việc dùng chung master realm cho ứng dụng nghiệp vụ phá vỡ ranh giới cô lập quyền hạn (blast radius), khiến một sự cố lộ tài khoản hoặc cấu hình sai ở lớp ứng dụng có thể đe dọa toàn bộ hạ tầng quản lý danh tính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hai realm production và staging được tạo thủ công qua nhiều nhóm vận hành; client ID, redirect URI và identity provider mapper dần khác nhau khiến cùng một ứng dụng hoạt động không nhất quán."
+        resolve: "Chuẩn hóa cấu hình realm dưới dạng mã (Realm-as-Code) bằng công cụ tự động hóa hoặc template có kiểm soát phiên bản (Git), tách riêng phần cấu hình dùng chung khỏi biến môi trường (như hostname, redirect URI, client secret). Hạn chế chỉnh sửa thủ công trực tiếp trên Admin Console ở môi trường production, áp dụng quy trình review và triển khai đồng bộ từ staging lên production kèm kiểm tra sai lệch cấu hình định kỳ."
+        knowledge: "Configuration drift xảy ra khi các môi trường bị thay đổi thủ công không đồng nhất theo thời gian, dẫn đến lỗi xác thực, sai lệch claim hoặc lỗ hổng bảo mật khi đưa ứng dụng lên production. Quản trị cấu hình khai báo (declarative configuration) giúp đảm bảo tính lặp lại, khả năng kiểm toán thay đổi và tách bạch thông số đặc thù môi trường với logic phân quyền/mapping chuẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Bảo mật Client, Redirect URI, Web Origins và Token OIDC"
+    cases:
+      - index: 0
+        situation: "Một client web được cấu hình valid redirect URI bằng wildcard quá rộng để hỗ trợ nhiều môi trường; một URL chuyển hướng ngoài dự kiến có thể nhận authorization response."
+        resolve: "Loại bỏ các wildcard quá rộng (như https://* hoặc wildcard toàn domain/path) trong Valid Redirect URIs và thay bằng danh sách URI chính xác theo từng môi trường hoặc tạo client riêng cho từng môi trường. Kiểm tra đồng thời Post Logout Redirect URIs để khớp chính xác đường dẫn hợp lệ, kết hợp PKCE nhằm giảm thiểu rủi ro nếu authorization code bị đánh cắp trên đường truyền."
+        knowledge: "Trong OAuth 2.0/OIDC, bước chuyển hướng authorization response chứa authorization code hoặc state là điểm nhạy cảm với tấn công Open Redirector và Authorization Code Interception. Khi authorization server so khớp redirect URI quá lỏng lẻo bằng wildcard rộng, kẻ tấn công có thể lợi dụng đường dẫn hoặc subdomain dễ bị kiểm soát để điều hướng token/code về máy chủ độc hại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng browser gọi API từ nhiều domain và cấu hình Web Origins cho phép mọi origin; nhóm bảo mật phát hiện trình duyệt có thể gửi request cross-origin với phiên đăng nhập đang tồn tại."
+        resolve: "Thay thế giá trị cho phép mọi origin (* hoặc + khi redirect URI cũng rộng) trong Web Origins của client bằng danh sách chính xác các origin (scheme + host + port) của frontend hợp lệ. Rà soát đồng bộ chính sách CORS ở tầng API/resource server để không phản hồi Access-Control-Allow-Origin: * kèm Access-Control-Allow-Credentials: true, và giới hạn các endpoint nhạy cảm chỉ nhận origin đã phê duyệt."
+        knowledge: "Thiết lập Web Origins trong Keycloak điều khiển header CORS (Access-Control-Allow-Origin) cho các endpoint OIDC như token hoặc userinfo khi được gọi từ trình duyệt. Cho phép mọi origin tạo điều kiện cho trang web độc hại thực hiện cross-origin request từ trình duyệt nạn nhân, khai thác thông tin từ endpoint hoặc kết hợp với cấu hình cookie/token lỏng lẻo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Access token của một client chứa quá nhiều user attributes, realm roles và client roles; token tăng kích thước, làm lộ dữ liệu và được nhiều API chấp nhận ngoài dự kiến."
+        resolve: "Áp dụng Client Scopes theo nguyên tắc tối thiểu hóa dữ liệu: chuyển các claim không cần thiết từ Default Client Scopes sang Optional Client Scopes hoặc tắt cờ đưa vào access token nếu chỉ cần ở ID token hoặc UserInfo endpoint. Tắt Full Scope Allowed trên client và chỉ ánh xạ đúng các realm/client role mà ứng dụng đích thực sự cần; tách dữ liệu hồ sơ chi tiết sang endpoint tra cứu phía backend thay vì nhồi vào JWT."
+        knowledge: "JWT access token được gửi kèm mọi HTTP request và thường chỉ được mã hóa Base64URL (JWS) chứ không mã hóa nội dung (JWE), nên mọi thành phần trung gian hoặc client đều đọc được payload. Token quá lớn dễ vượt giới hạn HTTP header của proxy/ingress, tăng băng thông và vi phạm nguyên tắc least privilege khi mang thừa vai trò và thuộc tính cá nhân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một API nhận access token do Keycloak phát hành nhưng không kiểm tra audience; token dành cho client khác vẫn được chấp nhận để gọi tài nguyên nhạy cảm."
+        resolve: "Cấu hình Audience Mapper trên client hoặc client scope của Keycloak để gắn định danh API/resource server đích vào claim aud của access token. Đồng thời cập nhật cơ chế xác thực tại API để bắt buộc kiểm tra chữ ký JWKS, iss, thời hạn (exp/nbf) và khớp chính xác aud với định danh của chính API đó trước khi xử lý phân quyền."
+        knowledge: "Claim aud (Audience) trong OAuth 2.0/OIDC JWT xác định đối tượng nhận (resource server) được phép sử dụng token. Nếu API chỉ kiểm tra chữ ký hợp lệ của Keycloak mà bỏ qua aud, hệ thống sẽ mắc lỗi Confused Deputy / token replay chéo dịch vụ, cho phép token cấp cho ứng dụng ít đặc quyền bị dùng lại trên API nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng mobile dùng public client và lưu client secret nhúng trong gói cài đặt; secret xuất hiện trong bản phân tích ứng dụng và có thể bị tái sử dụng."
+        resolve: "Chuyển cấu hình client trên Keycloak cho ứng dụng mobile sang Public Client (tắt Client Authentication để không dùng client secret) và xóa bỏ secret khỏi mã nguồn ứng dụng. Bắt buộc áp dụng Authorization Code Flow kết hợp PKCE (S256), sử dụng system browser thay vì embedded WebView và kiểm soát chặt App Links/Universal Links hoặc custom URI scheme."
+        knowledge: "Public client (như SPA hoặc mobile native app) chạy trên thiết bị do người dùng kiểm soát nên không thể giữ bí mật tĩnh (client secret) an toàn trước việc dịch ngược gói cài đặt hoặc chặn lưu lượng. PKCE (Proof Key for Code Exchange) thay thế nhu cầu secret tĩnh bằng cặp code_verifier/code_challenge sinh động theo từng phiên đăng nhập để chống đánh cắp authorization code."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một confidential client chia sẻ cùng client secret giữa development, staging và production; khi một môi trường thử nghiệm bị xâm nhập, toàn bộ môi trường có nguy cơ."
+        resolve: "Tạo client riêng biệt (hoặc realm/cluster tách biệt) cho từng môi trường development, staging và production với client secret độc lập được lưu trữ trong secret manager riêng của từng môi trường. Ngay lập tức xoay (rotate) client secret trên production, thiết lập lịch xoay định kỳ hoặc chuyển sang cơ chế xác thực client mạnh hơn như Signed JWT (private_key_jwt) hoặc mTLS nếu hạ tầng hỗ trợ."
+        knowledge: "Confidential client dựa vào client credentials để xác thực với authorization server khi đổi token hoặc dùng Client Credentials Grant. Việc dùng chung một secret xuyên suốt các môi trường có mức độ tin cậy khác nhau làm mất ranh giới bảo mật giữa môi trường thử nghiệm và production, khiến một sự cố ở dev/staging dẫn tới lộ quyền truy cập production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Sau khi chuyển Keycloak ra sau reverse proxy, issuer trong discovery metadata và token không khớp hostname mà ứng dụng tin cậy; đăng nhập OIDC thất bại ở bước xác minh."
+        resolve: "Cấu hình chuẩn thông số hostname công khai và chế độ xử lý proxy headers trên Keycloak phù hợp với reverse proxy, đồng thời bảo đảm reverse proxy chuyển tiếp đúng các header Host, X-Forwarded-Proto, X-Forwarded-Host và X-Forwarded-For (hoặc Forwarded). Kiểm tra lại endpoint .well-known/openid-configuration để chắc chắn issuer, authorization_endpoint và token_endpoint khớp với URL công khai mà ứng dụng tin cậy."
+        knowledge: "Theo chuẩn OIDC, claim iss trong ID token/access token phải khớp tuyệt đối với issuer trong tài liệu OpenID Discovery và cấu hình tin cậy tại client/resource server. Khi Keycloak đứng sau TLS-terminating reverse proxy mà thiếu cấu hình hostname hoặc proxy headers chuẩn, Keycloak dễ sinh URL nội bộ, làm bước xác minh issuer thất bại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Tích hợp SAML Service Provider và quản lý chứng thư"
+    cases:
+      - index: 0
+        situation: "Một service provider SAML đổi ACS URL sau khi di chuyển hạ tầng nhưng cấu hình client trong Keycloak vẫn giữ endpoint cũ; phản hồi đăng nhập bị gửi tới địa chỉ không còn hoạt động."
+        resolve: "Cập nhật Assertion Consumer Service (ACS) URL mới (và kiểm tra lại Valid Redirect URIs / Master SAML Processing URL nếu đang dùng) trong cấu hình SAML client trên Keycloak bằng cách nhập lại SAML Metadata XML mới từ Service Provider hoặc chỉnh trực tiếp theo thông số đã xác thực với đối tác. Sau khi cập nhật, kiểm thử end-to-end luồng SP-initiated và IdP-initiated SSO để bảo đảm SAML Response được gửi tới đúng endpoint mới."
+        knowledge: "Trong SAML 2.0, Assertion Consumer Service (ACS) URL là endpoint tại Service Provider dùng để tiếp nhận và xác minh SAML Response/Assertion từ Identity Provider (Keycloak). Vì lý do bảo mật chống chuyển hướng sai đích, Keycloak chỉ gửi phản hồi tới ACS URL đã đăng ký trước trong metadata hoặc cấu hình client, nên thay đổi hạ tầng phía SP bắt buộc phải đồng bộ cấu hình phía IdP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Chứng thư ký SAML của đối tác sắp hết hạn nhưng không có lịch phối hợp rollover; hai bên có thể mất khả năng xác minh assertion khi chứng thư cũ bị thay thế."
+        resolve: "Áp dụng quy trình Key/Certificate Rollover không gián đoạn: trước thời điểm hết hạn, bên phát hành thêm chứng thư mới song song với chứng thư đang dùng trong SAML metadata và truyền cho bên xác minh nạp trước vào danh sách chứng thư tin cậy. Sau khi xác nhận cả hai bên đã nhận diện chứng thư mới, thực hiện chuyển sang ký bằng chứng thư mới và chỉ gỡ bỏ chứng thư cũ sau khi qua giai đoạn chuyển tiếp an toàn."
+        knowledge: "SAML sử dụng chữ ký số (XML Signature) dựa trên cặp khóa bất đối xứng để bảo đảm tính toàn vẹn và xác thực nguồn gốc của SAML Request/Assertion. Nếu thay chứng thư ký đột ngột mà bên còn lại chưa cập nhật truststore/metadata, mọi thông điệp SAML sẽ bị từ chối xác minh chữ ký và gây gián đoạn toàn bộ phiên đăng nhập liên kết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một đối tác yêu cầu mã hóa SAML assertion nhưng chỉ cấu hình ký thông điệp; dữ liệu định danh vẫn có thể đọc được trên các điểm trung gian không được tin cậy."
+        resolve: "Bật tùy chọn Encrypt Assertions trên cấu hình SAML client tương ứng trong Keycloak và nạp public key / encryption certificate hợp lệ do Service Provider cung cấp để mã hóa phần assertion. Đồng thời duy trì ký số SAML Response/Assertion, áp dụng TLS trên toàn bộ kênh truyền và xác nhận phía Service Provider đã cấu hình private key giải mã tương ứng."
+        knowledge: "Trong SAML 2.0, ký số (Signing) bảo đảm tính xác thực và toàn vẹn nhưng giữ nguyên nội dung assertion dưới dạng XML đọc được (thường chỉ mã hóa Base64 khi đi qua trình duyệt ở HTTP-POST binding). Mã hóa SAML Assertion (XML Encryption) dùng khóa công khai của SP để bảo vệ tính bí mật của thuộc tính định danh người dùng trước trình duyệt, proxy ghi log hoặc các điểm trung gian không tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Authentication Flow, MFA, Brute-Force và User Profile"
+    cases:
+      - index: 0
+        situation: "Một authentication flow mới thêm MFA cho nhóm quản trị nhưng nhánh conditional được cấu hình sai; một số đường đăng nhập vẫn đi qua mà không thực hiện bước xác thực bổ sung."
+        resolve: "Kiểm tra lại cấu trúc cây của Authentication Flow, đặc biệt là thứ tự thực thi và requirement (REQUIRED, ALTERNATIVE, CONDITIONAL, DISABLED) của subflow chứa điều kiện kiểm tra role quản trị và bước MFA. Đảm bảo không có nhánh ALTERNATIVE nào cho phép bỏ qua kiểm tra khi điều kiện khớp, đồng thời gán flow mới vào đúng Browser Flow (và kiểm tra Direct Grant hoặc các flow đăng nhập khác nếu được phép dùng) rồi kiểm thử cả tài khoản quản trị lẫn người dùng thường."
+        knowledge: "Keycloak Authentication Flow vận hành theo mô hình cây phân cấp; một subflow CONDITIONAL chỉ kích hoạt các bước bên trong khi mọi condition execution ở đầu subflow đánh giá đúng, và yêu cầu cấu hình requirement chuẩn để tránh luồng rơi vào trạng thái tự bỏ qua (bypass). Việc cấu hình sai ALTERNATIVE hoặc đặt điều kiện tách khỏi subflow đích thường tạo ra lỗ hổng bỏ qua MFA (MFA bypass)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Chính sách OTP được đổi sang thuật toán hoặc số chữ số mới trong khi người dùng hiện hữu vẫn có thiết bị đã đăng ký theo cấu hình cũ; tỷ lệ đăng nhập thất bại tăng mạnh."
+        resolve: "Không thay đổi đột ngột chính sách OTP áp dụng cứng lên toàn bộ người dùng hiện hữu nếu các thiết bị cũ không thể tự đồng bộ tham số mới, hoặc lập kế hoạch chuyển đổi theo giai đoạn: duy trì phương thức xác thực dự phòng (như WebAuthn hoặc kênh khôi phục an toàn), thông báo và gắn Required Action yêu cầu người dùng đăng ký lại thiết bị OTP theo cấu hình mới trước mốc ngưng hỗ trợ chính sách cũ."
+        knowledge: "Trong TOTP/HOTP (RFC 6238/4226), tham số thuật toán băm (SHA-1/SHA-256/SHA-512), số chữ số (6/8) và chu kỳ thời gian (period) phải khớp chính xác giữa ứng dụng authenticator của người dùng và bộ xác minh trên máy chủ. Khi chính sách máy chủ thay đổi mà thiết bị đầu cuối vẫn sinh mã theo cấu hình cũ, mã OTP tính ra sẽ không khớp và làm người dùng bị khóa đăng nhập hoặc kích hoạt brute-force lockout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Tổ chức bật WebAuthn cho tài khoản đặc quyền nhưng người dùng có nhiều thiết bị và không có quy trình đăng ký thiết bị dự phòng; mất thiết bị chính khiến quản trị viên bị khóa ngoài."
+        resolve: "Cho phép và bắt buộc người dùng đặc quyền đăng ký tối thiểu hai phương thức/thiết bị WebAuthn (ví dụ khóa phần cứng chính và khóa dự phòng hoặc một authenticator thứ cấp được phê duyệt) ngay trong quy trình onboarding MFA. Đồng thời thiết kế quy trình khôi phục truy cập (break-glass / MFA recovery) có xác minh danh tính ngoài băng tần và phê duyệt kép (dual control), ghi audit đầy đủ thay vì mở khóa đơn giản."
+        knowledge: "WebAuthn/FIDO2 gắn cặp khóa mật mã trực tiếp vào authenticator cụ thể (thiết bị phần cứng hoặc platform authenticator), nên không thể tự sao chép đơn giản như mật khẩu nếu không có cơ chế đồng bộ passkey được tổ chức tin cậy. Đối với tài khoản đặc quyền, thiết kế khả năng chống mất thiết bị (redundancy) và quy trình khôi phục an toàn là bắt buộc để đảm bảo tính sẵn sàng mà không tạo cửa hậu bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Help desk có quyền reset MFA sau khi xác minh danh tính qua email và vài câu hỏi cá nhân; kẻ tấn công chiếm email có thể lợi dụng quy trình recovery để vượt MFA."
+        resolve: "Loại bỏ việc dựa vào email hoặc câu hỏi cá nhân yếu làm căn cứ reset MFA; nâng cấp quy trình xác minh danh tính của help desk bằng các bằng chứng ngoài băng tần có độ tin cậy cao (gọi video xác minh trực tiếp, xác thực qua quản lý trực tiếp hoặc chứng thực nhân sự nội bộ). Giới hạn quyền reset MFA bằng Fine-Grained Admin Permissions theo nhóm người dùng, bắt buộc ghi log kiểm toán mọi thao tác reset và gửi cảnh báo ngay tới người dùng cùng đội bảo mật khi MFA bị gỡ bỏ."
+        knowledge: "Sức mạnh bảo vệ của MFA chỉ ngang bằng liên kết yếu nhất trong chuỗi xác thực và khôi phục (account recovery). Nếu kênh khôi phục chỉ dựa vào email (yếu tố đơn lẻ vốn có thể đã bị xâm nhập) hoặc thông tin tĩnh dễ tra cứu (KBA), kẻ tấn công có thể thực hiện social engineering hoặc MFA downgrade attack để vô hiệu hóa lớp bảo vệ thứ hai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Brute-force detection khóa tài khoản hàng loạt sau một đợt password spraying; nhóm vận hành phải phân biệt tấn công thực sự với lưu lượng hợp lệ từ NAT dùng chung."
+        resolve: "Phân tích event logs đăng nhập lỗi theo tên tài khoản, client, User-Agent và địa chỉ IP khách thực (đảm bảo Keycloak nhận đúng IP nguồn từ proxy tin cậy thay vì IP của chính proxy/NAT). Điều chỉnh cấu hình Brute Force Detection (ngưỡng thất bại, thời gian khóa tăng dần thay vì khóa vĩnh viễn hàng loạt), kết hợp rate limiting theo IP/subnet ở tầng WAF/reverse proxy và bật MFA để giảm tác động của password spraying mà không gây gián đoạn diện rộng cho người dùng sau NAT."
+        knowledge: "Password spraying thử một vài mật khẩu phổ biến trên nhiều tài khoản nhằm tránh ngưỡng khóa từng tài khoản, nhưng vẫn có thể kích hoạt khóa diện rộng nếu cấu hình sai hoặc ghi nhận nhầm IP nguồn qua NAT/proxy. Cần phân biệt bảo vệ ở mức tài khoản (account lockout) với giới hạn tần suất ở lớp mạng/ứng dụng để tránh kẻ tấn công lợi dụng cơ chế khóa tự động làm từ chối dịch vụ (lockout DoS) đối với người dùng hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Tổ chức yêu cầu hàng nghìn người dùng đổi mật khẩu trong một đợt triển khai chính sách mới; nhiều tài khoản dịch vụ và người dùng không tương tác không thể hoàn tất yêu cầu đúng hạn."
+        resolve: "Tách biệt tài khoản người dùng tương tác (human users) với tài khoản dịch vụ/máy (service accounts hoặc non-interactive accounts): chuyển ứng dụng máy-với-máy sang dùng Client Credentials Grant (OAuth 2.0 service account) hoặc chứng thư thay cho tài khoản user/password. Với người dùng tương tác, triển khai chiến dịch gắn Required Action Update Password theo từng đợt (wave) có truyền thông trước và ngoại lệ có thời hạn cho trường hợp đặc biệt thay vì cưỡng bức đồng loạt."
+        knowledge: "Required Actions trong Keycloak (như Update Password) được kích hoạt trong luồng đăng nhập tương tác qua trình duyệt, nên các quy trình tự động hoặc tài khoản không tương tác không thể xử lý giao diện này và sẽ bị lỗi xác thực hàng loạt. Thiết kế định danh chuẩn tách bạch giữa human identity và workload/service identity giúp áp dụng chính sách mật khẩu phù hợp mà không làm gián đoạn tích hợp hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Required action xác minh email được bật nhưng email server bị lỗi; người dùng mới không thể hoàn tất đăng ký và hàng đợi gửi thư tăng liên tục."
+        resolve: "Khôi phục kết nối hoặc chuyển sang SMTP relay dự phòng đã cấu hình timeout và TLS chuẩn, đồng thời giám sát health và tỷ lệ lỗi gửi email trong hệ thống cảnh báo. Trong thời gian sự cố kéo dài, tạm thời điều chỉnh quy trình onboarding (ví dụ tạm dừng tự đăng ký công khai hoặc xử lý xác minh qua kênh quản trị có kiểm soát) thay vì để hàng đợi gửi thư tràn ngập, và xác minh lại các tài khoản tạo trong thời gian gián đoạn sau khi SMTP ổn định."
+        knowledge: "Verify Email là một Required Action phụ thuộc vào hạ tầng SMTP bên ngoài để hoàn tất vòng đời kích hoạt tài khoản. Khi thiếu timeout hợp lý, cơ chế dự phòng SMTP hoặc giám sát sự cố email, lỗi phụ thuộc bên ngoài sẽ lan truyền thành gián đoạn luồng đăng ký và gây ứ đọng tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "User Profile cho phép người dùng tự sửa thuộc tính department và employeeNumber; các thuộc tính được dùng cho phân quyền bị thay đổi mà không qua nguồn nhân sự có thẩm quyền."
+        resolve: "Cấu hình lại schema của Declarative User Profile trong Keycloak để đặt quyền edit của department và employeeNumber chỉ dành cho admin (chỉ đọc đối với user), đồng thời tách riêng những thuộc tính nội bộ nhạy cảm khỏi phạm vi người dùng tự cập nhật trên Account Console. Thiết lập nguồn dữ liệu chuẩn từ hệ thống nhân sự/LDAP/IdP đồng bộ một chiều vào Keycloak và kiểm toán mọi thay đổi thuộc tính dùng làm đầu vào phân quyền."
+        knowledge: "User Profile quyết định thuộc tính nào được hiển thị, xác thực định dạng và cho phép người dùng cuối tự chỉnh sửa. Nếu một thuộc tính có thể bị người dùng tự sửa nhưng lại được ánh xạ vào claim token để ứng dụng ra quyết định phân quyền (ABAC/RBAC), hệ thống sẽ xuất hiện lỗ hổng leo thang đặc quyền trực tiếp (privilege escalation)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "User Federation, LDAP/Active Directory và đồng bộ danh tính"
+    cases:
+      - index: 0
+        situation: "Một thuộc tính người dùng được đồng bộ từ LDAP nhưng đồng thời cho phép chỉnh sửa trong Keycloak; lần đồng bộ tiếp theo ghi đè dữ liệu do quản trị viên cập nhật."
+        resolve: "Xác định rõ nguồn chân lý (Source of Truth) cho từng thuộc tính: giữ chế độ READ_ONLY (hoặc UNSYNCED tùy ngữ cảnh) trên LDAP Federation và các User Attribute Mapper đối với thuộc tính do LDAP/AD quản lý, đồng thời khóa quyền chỉnh sửa thuộc tính đó trên Keycloak UI/API. Nếu cần cập nhật hai chiều từ Keycloak về LDAP, chuyển Edit Mode sang WRITABLE một cách có kiểm soát với mapper hỗ trợ ghi ngược và quy trình kiểm duyệt thay đổi tại directory."
+        knowledge: "Trong Keycloak User Federation, chế độ đồng bộ (READ_ONLY, WRITABLE, UNSYNCED) và cấu hình từng LDAP mapper quyết định hướng luồng dữ liệu giữa Keycloak DB và LDAP directory. Cho phép sửa cục bộ một thuộc tính vẫn nằm dưới sự quản lý một chiều từ LDAP dẫn tới xung đột trạng thái và dữ liệu bị ghi đè ngoài ý muốn ở chu kỳ đồng bộ tiếp theo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Tổ chức bật LDAP federation với import users để giảm tải directory; dữ liệu người dùng trong Keycloak bị cũ khi thay đổi ở LDAP không được đồng bộ đúng lịch."
+        resolve: "Bật và hiệu chỉnh lịch Periodic Changed Users Sync (đồng bộ thay đổi định kỳ) với chu kỳ ngắn phù hợp SLA nghiệp vụ, kết hợp Periodic Full Sync ở khung giờ thấp điểm để xử lý các trường hợp xóa hoặc thay đổi không qua thuộc tính timestamp. Ngoài ra, điều chỉnh Cache Policy trên LDAP provider (như thời gian làm mới dữ liệu) và cân nhắc kích hoạt sync qua Admin API nếu hệ thống HR/IAM cần đồng bộ gần thời gian thực."
+        knowledge: "Chế độ Import Users lưu bản sao thông tin người dùng vào cơ sở dữ liệu Keycloak nhằm giảm truy vấn trực tiếp và tăng khả năng chịu lỗi khi LDAP chậm. Tuy nhiên, mô hình này tạo độ trễ nhất quán (eventual consistency): các thay đổi về nhóm, thuộc tính hoặc trạng thái ở LDAP sẽ chưa phản ánh vào Keycloak cho đến khi chu kỳ sync hoặc cơ chế làm mới cache chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống cần tra cứu người dùng trực tiếp từ LDAP nhưng directory có độ trễ cao; login latency tăng và một sự cố LDAP khiến người dùng không thể đăng nhập."
+        resolve: "Tối ưu truy vấn LDAP trước tiên bằng cách thu hẹp Search Scope, đặt User/Group Object Classes và Custom LDAP Filter chính xác, giới hạn thuộc tính cần lấy, bật Connection Pooling và cấu hình Read/Connect Timeout hợp lý. Đồng thời chuyển sang chế độ Import Users kết hợp caching và triển khai cụm LDAP replica có tính sẵn sàng cao (load balanced LDAPS) để giảm phụ thuộc trực tiếp vào một node directory duy nhất."
+        knowledge: "Chế độ không import (NO_IMPORT) hoặc việc xác thực mật khẩu trực tiếp (bind) lên LDAP khiến mọi lần đăng nhập phụ thuộc đồng bộ vào độ trễ và độ sẵn sàng của máy chủ directory. Kết hợp connection pooling, tối ưu index/filter phía LDAP và kiến trúc HA cho directory là điều kiện tiên quyết để tránh điểm nghẽn khi lưu lượng đăng nhập tăng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Bind account LDAP dùng mật khẩu không hết hạn và kết nối không xác minh chứng thư máy chủ; credential có thể bị lộ hoặc kết nối bị giả mạo."
+        resolve: "Chuyển toàn bộ kết nối sang LDAPS (TLS) hoặc StartTLS và bật xác minh chứng thư máy chủ dựa trên Truststore chứa CA tin cậy (không bỏ qua kiểm tra hostname/certificate). Áp dụng nguyên tắc đặc quyền tối thiểu cho Bind DN (chỉ cấp quyền đọc các nhánh OU cần thiết), lưu bind credential an toàn trong secret manager và thiết lập quy trình xoay mật khẩu định kỳ hoặc dùng xác thực chứng thư nếu directory hỗ trợ."
+        knowledge: "Kết nối LDAP không mã hóa hoặc không xác minh chứng thư TLS dễ bị tấn công nghe lén (sniffing) và giả mạo máy chủ (MITM), làm lộ bind credential cũng như mật khẩu người dùng khi xác thực bind. Bind account mang quyền quá rộng hoặc mật khẩu tĩnh tồn tại vĩnh viễn làm gia tăng nghiêm trọng mức độ thiệt hại nếu cấu hình bị rò rỉ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Full sync và changed-user sync chạy đồng thời trên directory lớn; tải LDAP tăng cao và một số cập nhật người dùng bị áp dụng lặp hoặc chậm."
+        resolve: "Lập lịch tách biệt rõ khung giờ chạy giữa Changed Users Sync (chu kỳ ngắn trong ngày) và Full Sync (chạy thưa hơn vào giờ thấp điểm hoặc cuối tuần), tránh hai tác vụ trùng lịch. Áp dụng pagination trong cấu hình LDAP provider (Batch Size), thu hẹp Users DN và filter đồng bộ để bỏ qua nhánh không cần thiết, đồng thời điều phối chỉ kích hoạt sync thủ công sau khi kiểm tra không có tiến trình sync nào đang chạy."
+        knowledge: "Full Sync quét toàn bộ cây thư mục thỏa filter nên tiêu tốn nhiều tài nguyên I/O phía LDAP và giao dịch ghi phía Keycloak DB, trong khi Changed Users Sync chỉ truy vấn các bản ghi có modifyTimestamp (hoặc uSNChanged) mới. Chạy chồng chéo hai tiến trình trên tập dữ liệu lớn gây tranh chấp khóa cơ sở dữ liệu, tăng độ trễ và lặp thao tác cập nhật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhân viên bị vô hiệu hóa trong Active Directory nhưng phiên SSO tại Keycloak và các ứng dụng phụ thuộc vẫn còn; quyền truy cập cần được thu hồi theo thời hạn nghiệp vụ."
+        resolve: "Giảm chu kỳ Changed Users Sync xuống mức đáp ứng SLA thu hồi quyền và bảo đảm mapper trạng thái (userAccountControl trên AD) được ánh xạ đúng vào thuộc tính enabled trong Keycloak, kết hợp cơ chế thu hồi toàn bộ active/offline session ngay khi người dùng chuyển sang disabled (qua event listener hoặc quy trình offboarding gọi Admin REST API xóa session). Đồng thời rút ngắn Access Token Lifespan và triển khai OIDC Back-Channel Logout (hoặc token introspection/blacklist cho API nhạy cảm) để ứng dụng phụ thuộc đóng phiên kịp thời."
+        knowledge: "Vô hiệu hóa tài khoản trong AD chỉ ngăn các lần đăng nhập mới qua bind xác thực, nhưng không tự động hủy ngay các Keycloak SSO session hoặc access token JWT đã cấp trước đó. Để đáp ứng SLA thu hồi quyền (offboarding SLA), hệ thống cần kết hợp đồng bộ trạng thái nhanh, thu hồi session tại Keycloak và cơ chế hết hạn/thu hồi token ở tầng ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Identity Brokering, liên kết tài khoản và IdP Mapper"
+    cases:
+      - index: 0
+        situation: "Keycloak đăng nhập qua một identity provider bên ngoài; email từ IdP trùng email với tài khoản nội bộ nhưng hệ thống tự liên kết tài khoản mà không có bước xác minh đủ mạnh."
+        resolve: "Tùy chỉnh First Broker Login Flow để loại bỏ bước tự động liên kết tài khoản chỉ dựa trên email trùng khớp từ IdP chưa hoàn toàn tin cậy; thay bằng bước yêu cầu người dùng xác thực lại vào tài khoản nội bộ hiện có (Confirm Link Existing Account bằng mật khẩu + MFA nội bộ) hoặc xác minh qua kênh tin cậy trước khi tạo liên kết. Chỉ bật tự động liên kết đối với IdP doanh nghiệp nội bộ có bảo đảm định danh và email đã được xác minh chặt chẽ."
+        knowledge: "Tự động liên kết tài khoản (Account Linking) theo email nếu không kiểm tra tính xác thực của claim email_verified và mức độ tin cậy của IdP bên ngoài sẽ tạo ra lỗ hổng chiếm đoạt tài khoản (Pre-hijacking / Account Takeover). Kẻ tấn công có thể đăng ký cùng địa chỉ email tại một IdP cho phép tự khai báo email rồi đăng nhập vào tài khoản nội bộ nạn nhân trên Keycloak."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "First Broker Login Flow tạo user mới mỗi khi claim định danh từ IdP thay đổi định dạng; cùng một người dùng xuất hiện thành nhiều tài khoản nội bộ."
+        resolve: "Chuẩn hóa việc ánh xạ định danh (Federated Identity link) dựa trên thuộc tính bất biến (immutable identifier) từ IdP như sub (OIDC), objectGUID/immutableID hoặc NameID dạng persistent thay vì email hoặc username có thể thay đổi hoặc đổi chữ hoa-thường. Đồng thời áp dụng chuẩn hóa username/email trong First Broker Login hoặc mapper nếu cần tra cứu, và rà soát gộp các tài khoản trùng lặp đã phát sinh."
+        knowledge: "Keycloak lưu liên kết giữa người dùng nội bộ và IdP ngoài thông qua bảng Federated Identity gắn với userId từ IdP. Nếu IdP phát hành định danh không ổn định (như thay đổi chữ hoa/thường, đổi định dạng UPN/email hoặc NameID transient), Keycloak không tìm thấy liên kết cũ và sẽ kích hoạt tạo tài khoản mới gây phân mảnh danh tính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Identity Provider Mapper lấy group và role từ claim bên ngoài; một claim do IdP phát hành bị cấu hình sai khiến người dùng nhận quyền quản trị nội bộ."
+        resolve: "Áp dụng danh sách cho phép (allowlist) rõ ràng trong Identity Provider Mapper: chỉ ánh xạ từng claim/giá trị cụ thể từ IdP sang những role/group ứng dụng được phép, tuyệt đối không ánh xạ tự động toàn bộ giá trị claim hay cấp quyền quản trị đặc quyền trực tiếp từ IdP ngoài mà không có phê duyệt nội bộ. Đặt Sync Mode của mapper phù hợp (FORCE hoặc IMPORT có kiểm soát) và kiểm tra chặt cấu hình token/claim phía IdP đối tác."
+        knowledge: "Identity Brokering đặt ranh giới tin cậy (trust boundary) giữa IdP ngoài và hệ thống phân quyền nội bộ. Nếu tin tưởng mù quáng mọi role/group claim do IdP phát hành thông qua mapper tự động hoặc quá rộng, lỗi cấu hình hoặc sự cố bên đối tác có thể dẫn trực tiếp đến leo thang đặc quyền trên toàn hệ thống nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một người dùng đăng nhập qua hai identity provider khác nhau và được tạo hai tài khoản Keycloak; tổ chức cần hợp nhất danh tính nhưng vẫn bảo toàn audit trail và quyền."
+        resolve: "Xác định một tài khoản chính làm hồ sơ hợp nhất (thường là tài khoản đang giữ lịch sử sử dụng, thuộc tính hoặc liên kết cốt lõi), thực hiện gắn thêm Federated Identity link từ IdP thứ hai vào tài khoản chính qua Admin Console/API hoặc quy trình account linking có xác thực hai bước. Đối chiếu và hợp nhất role/group cần thiết, vô hiệu hóa hoặc lưu trữ tài khoản dư thừa (tránh xóa cứng ngay nếu cần giữ đối chiếu audit logs theo userId), và ghi nhận sự kiện hợp nhất vào nhật ký kiểm toán."
+        knowledge: "Trong Keycloak, một user nội bộ có thể liên kết đồng thời với nhiều Identity Provider khác nhau qua các bản ghi Federated Identity riêng biệt. Tuy nhiên, mỗi user nội bộ có một UUID duy nhất làm khóa tham chiếu trong audit logs, phiên và phân quyền; do đó việc hợp nhất tài khoản đòi hỏi quy trình chuyển liên kết cẩn trọng để không làm đứt gãy dấu vết kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Người dùng đăng xuất khỏi Keycloak nhưng phiên tại identity provider bên ngoài vẫn tồn tại; lần đăng nhập tiếp theo diễn ra tự động dù ứng dụng mong đợi đăng xuất hoàn toàn."
+        resolve: "Cấu hình đầy đủ thông tin Logout Endpoint (OIDC end_session_endpoint hoặc SAML Single Logout URL) trên Identity Provider trong Keycloak và truyền id_token_hint / post_logout_redirect_uri chuẩn khi ứng dụng gọi logout tới Keycloak để kích hoạt chuỗi đăng xuất liên kết (Federated Logout / SLO). Nếu IdP ngoài không hỗ trợ SLO tin cậy, cân nhắc truyền tham số prompt=login (OIDC) hoặc ForceAuthn=true (SAML) theo yêu cầu bảo mật của ứng dụng."
+        knowledge: "Đăng xuất khỏi Keycloak chỉ chấm dứt phiên cục bộ tại ứng dụng và SSO session trên Keycloak; phiên đăng nhập gốc tại IdP bên ngoài vẫn còn hiệu lực trừ khi thực hiện Single Logout (SLO) theo giao thức OIDC hoặc SAML. Nếu thiếu SLO hoặc thiếu ép xác thực lại (prompt=login/ForceAuthn), lần điều hướng kế tiếp sang IdP ngoài sẽ thực hiện silent re-authentication và tự đăng nhập lại người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Phân quyền Role, Group, Authorization Services và Admin API"
+    cases:
+      - index: 0
+        situation: "Quản trị viên gán realm role khi quyền chỉ cần áp dụng cho một API; token của người dùng mang quyền quá rộng tới các client khác."
+        resolve: "Chuyển quyền đặc thù của API đó từ Realm Role sang Client Role thuộc chính client đại diện cho API đích, đồng thời gỡ bỏ các Realm Role mang tính cục bộ khỏi người dùng. Cấu hình Scope của từng client (tắt Full Scope Allowed và chỉ chọn đúng client roles/scopes cần thiết) để access token phát hành cho ứng dụng khác không chứa quyền của API không liên quan."
+        knowledge: "Trong Keycloak, Realm Roles có phạm vi toàn realm và mặc định dễ bị đưa vào token của nhiều client khi thiếu kiểm soát scope, trong khi Client Roles được định danh theo từng client/ứng dụng cụ thể. Phân tách rõ Realm Role (vai trò chung xuyên suốt hệ thống) và Client Role (quyền riêng của dịch vụ) giúp kiểm soát ranh giới phân quyền và giảm kích thước token."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Composite role gom nhiều role con và một role đặc quyền được thêm vào mà không rà soát người đang kế thừa; phạm vi quyền tăng ngoài dự kiến."
+        resolve: "Trước khi sửa đổi một Composite Role, kiểm tra toàn bộ cây kế thừa ngược (những composite role cha, group và user đang gắn role đó) và thiết lập quy trình phê duyệt thay đổi đối với các role nhạy cảm. Áp dụng nguyên tắc phân tách trách nhiệm (Separation of Duties) bằng cách giữ các role đặc quyền tách biệt khỏi composite role thông thường và kiểm toán định kỳ danh sách effective roles của người dùng."
+        knowledge: "Composite Role cho phép tổng hợp nhiều realm/client role con để đơn giản hóa việc gán quyền, tạo thành đồ thị kế thừa hiệu lực (effective roles). Bất kỳ thay đổi nào ở nút con hoặc nút trung gian đều lan truyền tự động tới mọi người dùng và nhóm kế thừa phía trên, dễ gây hiệu ứng leo thang đặc quyền ẩn (privilege creep)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Default roles tự động cấp cho mọi user mới bao gồm quyền truy cập một client quản trị; tài khoản mới có đặc quyền trước khi được phê duyệt."
+        resolve: "Gỡ bỏ ngay quyền truy cập client quản trị và mọi đặc quyền nhạy cảm ra khỏi Default Roles của realm; chỉ giữ lại các quyền tối thiểu cơ bản như truy cập quản lý tài khoản cá nhân nếu cần thiết. Rà soát và thu hồi quyền đó khỏi các tài khoản hiện có không thuộc diện được phê duyệt, sau đó thiết lập quy trình cấp quyền quản trị thông qua phê duyệt và gán vào Group hoặc Role chuyên biệt."
+        knowledge: "Default Roles trong Keycloak tự động gắn vào mọi tài khoản được tạo mới (bao gồm tài khoản tự đăng ký, đồng bộ từ LDAP hoặc tạo qua Identity Brokering). Đưa đặc quyền quản trị hoặc truy cập hệ thống nhạy cảm vào Default Roles làm mất hoàn toàn bước kiểm soát phê duyệt ban đầu (access provisioning) và mở rộng bề mặt tấn công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm người dùng được gán đồng thời group, realm role và client role; khi chuyển phòng ban, quyền cũ không được loại bỏ và tạo ra tích lũy đặc quyền."
+        resolve: "Chuẩn hóa mô hình phân quyền theo RBAC dựa trên Group: tổ chức các bộ quyền theo Group tương ứng với phòng ban/chức danh thay vì gán rời rạc nhiều realm role và client role trực tiếp lên từng cá nhân. Khi nhân viên chuyển phòng ban, quy trình chuyển đổi (mover workflow) đồng bộ từ HR/IAM sẽ gỡ bỏ khỏi Group cũ và thêm vào Group mới, kết hợp định kỳ thực hiện rà soát quyền (access certification/review)."
+        knowledge: "Tích lũy đặc quyền (privilege creep) xảy ra khi quyền được cấp chồng chéo qua nhiều cơ chế trực tiếp và gián tiếp nhưng thiếu cơ chế thu hồi khi thay đổi vai trò công việc. Mô hình nhóm (Group-based role mapping) biến tập quyền thành một đơn vị quản trị thống nhất, giúp dễ cấp phát, thu hồi và kiểm toán khi luân chuyển nhân sự."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Keycloak Authorization Services có policy kết hợp role và điều kiện thuộc tính; đổi decision strategy từ Unanimous sang Affirmative khiến resource được phép khi chỉ một policy thành phần cho phép."
+        resolve: "Khôi phục Decision Strategy của Permission về UNANIMOUS khi yêu cầu nghiệp vụ là phải thỏa mãn đồng thời tất cả các policy thành phần (logic AND), hoặc tách riêng thành các permission/aggregated policy rõ ràng nếu có các nhánh logic khác nhau. Thiết lập kiểm thử tự động (Authorization Evaluate tool hoặc test suite trước khi xuất cấu hình) để xác minh quyết định cho từng tổ hợp role và thuộc tính sau mọi thay đổi policy."
+        knowledge: "Trong Keycloak Authorization Services, Decision Strategy điều khiển cách tổng hợp kết quả từ nhiều policy gắn với một permission: UNANIMOUS đòi hỏi mọi policy đều PERMIT (AND), AFFIRMATIVE chỉ cần ít nhất một policy PERMIT (OR), và CONSENSUS theo đa số. Nhầm lẫn chiến lược ra quyết định làm đảo ngược logic kiểm soát truy cập từ thắt chặt sang nới lỏng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Quản trị viên realm được cấp quyền quản lý toàn bộ user, client và identity provider dù chỉ phụ trách một ứng dụng; tổ chức muốn phân quyền quản trị chi tiết hơn."
+        resolve: "Thay thế các quyền quản trị toàn realm (realm-admin) bằng Fine-Grained Admin Permissions (hoặc tách realm riêng nếu cần cô lập tuyệt đối) để chỉ định rõ quản trị viên chỉ được quản lý một client cụ thể, một nhóm user (group) cụ thể hoặc chỉ được xem mà không được chỉnh sửa IdP và authentication flow. Áp dụng nguyên tắc đặc quyền tối thiểu và kiểm toán lại toàn bộ role trong client realm-management."
+        knowledge: "Client nội bộ realm-management chứa các role quản trị cấp realm; việc gán realm-admin trao toàn quyền kiểm soát cả người dùng, khóa ký, client và IdP của realm đó. Fine-Grained Admin Permissions sử dụng cơ chế Authorization Services để áp dụng quyền quản trị chi tiết đến cấp đối tượng (từng group, client hoặc role cụ thể)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Service account của một client có quyền gọi Admin REST API với vai trò quản trị realm; secret của client bị lộ và attacker có thể thay đổi người dùng cùng cấu hình."
+        resolve: "Thu hồi và xoay ngay client secret của service account bị ảnh hưởng, kiểm toán toàn bộ admin events để phát hiện thay đổi trái phép trên user, role, client và khóa ký trong khoảng thời gian nghi lộ. Sau đó thu hẹp quyền của service account chỉ còn các role tối thiểu cần thiết trong realm-management (ví dụ chỉ manage-users hoặc view-clients), giới hạn nguồn IP gọi Admin API và ưu tiên dùng xác thực client bằng khóa bất đối xứng (private_key_jwt hoặc mTLS) thay vì static secret."
+        knowledge: "Service Account cho phép client tự xác thực qua Client Credentials Grant để gọi Admin REST API; nếu được cấp toàn quyền quản trị realm, giá trị rủi ro của client credentials tương đương tài khoản super-admin của realm đó. Bảo vệ thông tin xác thực client, giới hạn phạm vi role quản trị và kiểm soát mạng tới endpoint /admin là các lớp phòng thủ cốt lõi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Quản trị phiên, Refresh/Offline Token, Signing Key và Policy đa tenant"
+    cases:
+      - index: 0
+        situation: "Người dùng bị disable trong Keycloak nhưng access token đã phát hành vẫn còn thời hạn; API tiếp tục chấp nhận token cho đến khi hết hạn hoặc có cơ chế thu hồi phù hợp."
+        resolve: "Giữ Access Token Lifespan ở mức ngắn (ví dụ 1-5 phút) để giới hạn tối đa cửa sổ rủi ro khi tài khoản bị vô hiệu hóa, đồng thời kích hoạt quy trình thu hồi toàn bộ SSO session và offline session ngay lúc disable tài khoản nhằm chặn việc làm mới token. Với các API yêu cầu hiệu lực thu hồi tức thì, bổ sung kiểm tra trạng thái qua Token Introspection endpoint hoặc danh sách thu hồi (revocation/denylist) ở tầng API gateway."
+        knowledge: "JWT access token mang tính phi trạng thái (stateless): sau khi phát hành, resource server tự xác minh chữ ký và thời hạn exp cục bộ mà không hỏi lại Keycloak. Do đó việc disable user hoặc xóa session tại Keycloak chỉ chặn phát hành token mới qua refresh/login, còn token đang lưu hành vẫn hợp lệ cho đến khi hết hạn trừ khi có cơ chế kiểm tra trạng thái chủ động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Offline session tồn tại lâu hơn nhu cầu nghiệp vụ sau khi nhân viên rời tổ chức; offline token có thể tiếp tục cấp access token nếu không được thu hồi."
+        resolve: "Giới hạn phạm vi cấp scope offline_access chỉ cho các client thực sự cần tác vụ nền dài hạn, cấu hình Offline Session Idle và bật Offline Session Max Limited với thời hạn tối đa phù hợp chính sách bảo mật. Tích hợp bước xóa toàn bộ User Consents và Offline Sessions của người dùng qua Admin REST API vào quy trình offboarding, hoặc yêu cầu người dùng xác thực lại định kỳ."
+        knowledge: "Offline Token (cấp qua scope offline_access) được lưu bền vững trong cơ sở dữ liệu Keycloak và không phụ thuộc vào thời hạn SSO Session thông thường hay việc khởi động lại node. Nếu không giới hạn thời gian tối đa (Offline Session Max) hoặc không thu hồi chủ động khi nhân sự nghỉ việc, ứng dụng giữ offline token vẫn có thể lấy access token mới vô thời hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Realm bật Revoke Refresh Token và cấu hình Refresh Token Max Reuse; một refresh token đã được đổi vẫn bị gửi lại từ thiết bị cũ, buộc nhóm vận hành đánh giá cách xử lý reuse và thu hồi phiên liên quan."
+        resolve: "Đặt Refresh Token Max Reuse về 0 (trừ trường hợp hệ thống có điều kiện mạng đồng thời không thể tránh retry trong một phạm vi rất nhỏ đã kiểm chứng) khi bật Revoke Refresh Token (Refresh Token Rotation). Kiểm tra nguyên nhân thiết bị gửi lại token cũ: nếu do lỗi race condition ở client đồng thời gửi nhiều request refresh, khắc phục bằng cơ chế khóa đồng bộ (mutex/single-flight) phía client; nếu có dấu hiệu đánh cắp token (reuse từ IP/thiết bị bất thường), thu hồi toàn bộ phiên của người dùng và yêu cầu đăng nhập lại kèm MFA."
+        knowledge: "Refresh Token Rotation (Revoke Refresh Token) phát hành refresh token mới mỗi lần làm mới và vô hiệu hóa token cũ để phát hiện hành vi đánh cắp/phát lại (token replay). Nếu tăng Refresh Token Max Reuse quá cao để né lỗi mạng hoặc client gọi đồng thời, hệ thống vô tình mở rộng cửa sổ cho kẻ tấn công tái sử dụng refresh token bị lộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Signing key của realm được luân chuyển nhưng một số resource server cache JWKS quá lâu; token ký bằng khóa mới bị từ chối hoặc khóa cũ tiếp tục được tin cậy."
+        resolve: "Thực hiện luân chuyển khóa (Key Rotation) hai pha: tạo khóa ký mới với độ ưu tiên cao hơn nhưng giữ lại khóa cũ ở trạng thái Passive (vẫn xuất hiện trong JWKS endpoint để xác minh token cũ chưa hết hạn) trong khoảng thời gian dài hơn Access Token Lifespan cộng TTL cache JWKS. Thiết lập resource server/API gateway tôn trọng header Cache-Control của JWKS endpoint và hỗ trợ tự động làm mới cache JWKS (có rate limit chống lạm dụng) khi gặp kid chưa biết trước khi gỡ hẳn khóa cũ."
+        knowledge: "Trong OIDC/OAuth 2.0, JWT mang header kid (Key ID) để resource server tra cứu khóa công khai tương ứng từ endpoint JWKS (certs). Vòng đời khóa ký của Keycloak phân biệt Active (ký token mới và xác minh), Passive (chỉ xác minh qua JWKS) và Disabled (xóa khỏi JWKS); phối hợp đúng các trạng thái này với TTL cache JWKS giúp xoay khóa không gián đoạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một tenant yêu cầu MFA bắt buộc trong khi tenant khác chỉ yêu cầu MFA cho quản trị viên; mô hình realm chung cần tránh để policy của tenant này tác động tenant khác."
+        resolve: "Nếu dùng mô hình một realm chung cho nhiều tenant, tách biệt chính sách xác thực theo tenant bằng Conditional Authentication Flow kết hợp kiểm tra ngữ cảnh tổ chức/tenant (ví dụ qua tính năng Organizations, nhóm tenant hoặc client/flow riêng gắn trực tiếp vào từng client của tenant). Nếu sự khác biệt về chính sách MFA, mật khẩu, token lifespan và branding ngày càng phức tạp, tách các tenant có yêu cầu riêng biệt sang từng realm độc lập."
+        knowledge: "Trong mô hình multi-tenant dùng chung realm, các chính sách toàn realm (như Password Policy, Brute Force hay Browser Flow mặc định) áp dụng đồng nhất cho mọi user nếu không có cơ chế phân nhánh theo điều kiện hoặc client-level Authentication Flow Override. Thiết kế ranh giới chính sách rõ ràng ngăn việc thay đổi cấu hình cho một tenant gây lỗi đăng nhập hoặc suy yếu bảo mật cho các tenant khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Cluster, High Availability, Database, Ingress và Health Probes"
+    cases:
+      - index: 0
+        situation: "Keycloak cluster có nhiều node nhưng login flow đôi lúc mất trạng thái khi request chuyển node; nhóm cần điều tra distributed cache, session affinity và cấu hình cluster."
+        resolve: "Xác minh cấu hình distributed cache (Infinispan) bảo đảm các cache authenticationSessions, sessions, actionTokens và work được phân phối đồng bộ giữa các node trong cluster, đồng thời kiểm tra số lượng owners và trạng thái join cluster qua log khởi động. Bên cạnh đó, cấu hình session affinity (sticky sessions) tại load balancer/ingress dựa trên cookie phiên hoặc cân nhắc mô hình lưu trữ phiên phù hợp với phiên bản đang vận hành để giảm lưu lượng đồng bộ chéo node và tránh mất trạng thái giữa chừng."
+        knowledge: "Trong quá trình đăng nhập (authentication flow), trạng thái tạm thời của bước xác thực được lưu trong authenticationSessions cache trước khi chuyển thành user session hoàn chỉnh. Nếu các node không kết nối thành một cluster Infinispan hợp nhất hoặc mất trạng thái khi chuyển node mà không có sticky session/distributed cache hoạt động đúng, người dùng sẽ gặp lỗi hết phiên hoặc quay lại bước đăng nhập đầu tiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Sau khi thêm node Keycloak, distributed cache phát sinh lỗi discovery và các node không nhìn thấy nhau; login và cập nhật session trở nên không ổn định."
+        resolve: "Kiểm tra cấu hình tầng truyền tải cluster (JGroups discovery protocol như JDBC_PING, DNS_PING hoặc KUBE_PING tùy hạ tầng thay cho multicast mặc định vốn thường bị chặn trên cloud/container). Đảm bảo các cổng giao tiếp giữa các node (như cổng TCP JGroups 7600/7800) được mở thông suốt trong firewall/NetworkPolicy và các node dùng chung tên cluster, đúng IP giao diện mạng nội bộ."
+        knowledge: "Keycloak cluster sử dụng JGroups bên dưới Infinispan để phát hiện thành viên (node discovery) và đồng bộ cache phân tán. Trong môi trường cloud, VM hoặc Kubernetes thường không hỗ trợ UDP multicast, nên việc dùng giao thức discovery phù hợp như JDBC_PING (qua database dùng chung) hoặc DNS_PING cùng quy tắc tường lửa đúng cổng là bắt buộc để tránh split-brain."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Load balancer gửi traffic tới node đang khởi động nhưng chưa sẵn sàng phục vụ authentication; người dùng nhận lỗi ngẫu nhiên trong thời gian rollout."
+        resolve: "Cấu hình Readiness Probe trên orchestrator/load balancer trỏ đúng tới endpoint /health/ready trên cổng management của Keycloak (đặt initialDelaySeconds và ngưỡng timeout phù hợp với thời gian khởi động và migration DB). Đồng thời cấu hình graceful shutdown (preStop hook / terminationGracePeriodSeconds) để load balancer rút node khỏi pool (draining) trước khi tiến trình Keycloak đóng kết nối."
+        knowledge: "Keycloak cung cấp các endpoint sức khỏe riêng biệt (trên cổng management như /health/ready và /health/live) để phản ánh trạng thái sẵn sàng phục vụ request sau khi khởi tạo cache, cluster và database hoàn tất. Nếu load balancer chỉ kiểm tra mở cổng TCP hoặc gửi traffic trước khi Readiness báo OK, người dùng trong quá trình rolling update sẽ gặp lỗi 502/503."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Database phía sau Keycloak chạm giới hạn connection trong giờ cao điểm; login, refresh token và thao tác quản trị cùng tăng latency."
+        resolve: "Tính toán lại kích thước database connection pool (db-pool-max-size, db-pool-initial-size, db-pool-min-size) trên mỗi node Keycloak sao cho tổng kết nối tối đa của toàn cluster nằm gọn trong max_connections của database (có dự phòng cho bảo trì và replica). Bật connection pooling phía database nếu phù hợp, tối ưu thông số cache user/realm và scale tài nguyên database nếu tải ghi thực sự vượt ngưỡng phần cứng."
+        knowledge: "Mỗi node Keycloak duy trì một database connection pool riêng kết nối tới cơ sở dữ liệu dùng chung; khi số node tăng lên mà không giới hạn db-pool-max-size tương ứng, tổng kết nối mở sẽ làm cạn max_connections của DB. Ngược lại, pool quá nhỏ gây nghẽn chờ connection (pool exhaustion), làm tăng dây chuyền độ trễ của mọi luồng login, refresh token và Admin API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một truy vấn database chậm khiến transaction giữ connection lâu; số request chờ tăng, thread và bộ nhớ của node Keycloak dần cạn."
+        resolve: "Xác định truy vấn chậm qua database slow query log và kế hoạch thực thi (chẳng hạn truy vấn bảng user/event/attribute hoặc offline session quá lớn thiếu index phù hợp hoặc chưa dọn dẹp dữ liệu cũ), thiết lập transaction/statement timeout để cắt các truy vấn treo quá lâu. Thực hiện dọn dẹp định kỳ bảng events và expired sessions, tối ưu index DB và cấu hình giới hạn hàng đợi request ở tầng ingress/proxy để tránh hiệu ứng tuyết lở làm cạn thread và bộ nhớ node."
+        knowledge: "Khi truy vấn database chậm kéo dài, các transaction giữ chặt database connection trong pool, khiến các request tiếp theo bị dồn hàng đợi và chiếm giữ worker thread cùng bộ nhớ cho tới khi xảy ra cạn kiệt tài nguyên hoặc sập node. Quản lý vòng đời dữ liệu (dọn event, session hết hạn) và đặt giới hạn timeout là biện pháp phòng ngừa hiệu ứng domino giữa tầng DB và tầng ứng dụng IAM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Keycloak chạy sau ingress nhưng forwarded headers được tin cậy từ mọi nguồn; attacker có thể giả mạo scheme hoặc host và ảnh hưởng URL được tạo trong luồng đăng nhập."
+        resolve: "Cấu hình chế độ proxy-headers đúng chuẩn và giới hạn danh sách/dải CIDR proxy tin cậy (proxy-trusted-addresses) trên Keycloak, chỉ chấp nhận Forwarded/X-Forwarded-* từ các IP của ingress/reverse proxy nội bộ. Tại tầng ingress/load balancer, cấu hình ghi đè (overwrite/strip) các header X-Forwarded-Host, X-Forwarded-Proto, X-Forwarded-For đến từ client bên ngoài, đồng thời cấu hình hostname cố định (strict hostname) thay vì suy diễn động theo mọi Host header."
+        knowledge: "Nếu ứng dụng tin cậy mù quáng các HTTP forwarded header từ nguồn không xác thực, kẻ tấn công có thể chèn X-Forwarded-Host hoặc X-Forwarded-Proto giả mạo để làm sai lệch URL chuyển hướng, liên kết reset mật khẩu hoặc discovery metadata (Host Header Injection / Poisoning). Chỉ tin cậy proxy đã biết và khóa cố định hostname công khai sẽ triệt tiêu nguy cơ này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "TLS certificate của hostname công khai sắp hết hạn nhưng quy trình gia hạn không cập nhật đầy đủ ingress và endpoint quản trị; đăng nhập OIDC và tác vụ quản trị có thể gián đoạn."
+        resolve: "Tự động hóa cấp phát và gia hạn chứng thư TLS (ví dụ qua cert-manager/ACME hoặc hệ thống PKI nội bộ) đồng bộ cho cả ingress công khai lẫn các endpoint nội bộ/quản trị có bật TLS. Triển khai giám sát thời hạn chứng thư (certificate expiry alerting) trước ít nhất 30 ngày, thiết lập kiểm tra tự động sau gia hạn (reload TLS config và xác minh chuỗi chứng thư bằng kết nối thực tế) để tránh sót secret hoặc cache chứng thư cũ."
+        knowledge: "Mọi client OIDC, SAML SP và dịch vụ gọi Admin API đều xác minh chuỗi chứng thư TLS khi giao tiếp với endpoint của Keycloak. Chứng thư hết hạn hoặc thiếu intermediate CA tại một điểm (ingress công khai hoặc backend mTLS/management) sẽ khiến trình duyệt chặn truy cập và ứng dụng từ chối kết nối xác thực ngay lập tức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Liveness probe kiểm tra cả database và identity provider bên ngoài; một sự cố dependency tạm thời khiến orchestrator restart liên tục các node Keycloak khỏe mạnh."
+        resolve: "Tách biệt rõ Liveness Probe và Readiness Probe: Liveness Probe (/health/live) chỉ kiểm tra tiến trình ứng dụng Keycloak còn sống và không deadlock, tuyệt đối không phụ thuộc vào kết nối database hoặc external IdP. Để Readiness Probe (/health/ready) đánh giá khả năng phục vụ gắn với database nội bộ, còn sự cố từ external IdP nên xử lý bằng timeout và cảnh báo thay vì đánh sập readiness của toàn bộ node Keycloak."
+        knowledge: "Trong kiến trúc cloud-native, Liveness Probe dùng để phát hiện tiến trình bị treo không thể tự phục hồi và kích hoạt restart container, trong khi Readiness Probe dùng để điều hướng load balancer tạm ngưng gửi traffic. Đưa dependency bên ngoài (DB hoặc IdP đối tác) vào Liveness Probe sẽ biến một sự cố mạng/đối tác tạm thời thành vòng lặp CrashLoopBackOff trên toàn cluster."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Logging, Events, Audit, Backup, Nâng cấp và Vận hành sự cố"
+    cases:
+      - index: 0
+        situation: "Logs và user events ghi toàn bộ thông tin định danh, IP và chi tiết lỗi đăng nhập; đội điều tra cần dữ liệu nhưng phải giới hạn dữ liệu cá nhân và bí mật bị ghi."
+        resolve: "Kiểm soát mức log (tránh bật DEBUG/TRACE cho HTTP request hoặc token payload trên production) và cấu hình bộ lọc/che giấu dữ liệu nhạy cảm (masking/redaction) tại pipeline thu thập log (như Authorization header, cookie, mật khẩu, SAML/OIDC token). Phân quyền truy cập chặt kho lưu trữ log điều tra, áp dụng chính sách lưu giữ (retention policy) theo quy định tuân thủ và chỉ ghi những trường định danh tối thiểu cần cho truy vết sự cố (như userId, clientId, ipAddress, eventType)."
+        knowledge: "Nhật ký xác thực (User Events và Admin Events) rất quan trọng cho điều tra bảo mật nhưng dễ vô tình lưu trữ PII hoặc bí mật xác thực nếu bật log chi tiết sai mức độ. Tuân thủ nguyên tắc tối thiểu hóa dữ liệu trong logging và bảo vệ kho log tập trung giúp cân bằng giữa khả năng forensic và quy định bảo vệ dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một đợt password spraying tạo hàng nghìn event đăng nhập thất bại; dashboard không phân biệt được tấn công, lỗi người dùng và sự cố identity provider."
+        resolve: "Bật ghi nhận đầy đủ User Events (LOGIN_ERROR, IDENTITY_PROVIDER_LOGIN_ERROR, USER_DISABLED_BY_TEMPORARY_LOCKOUT, v.v.) kèm trường error, clientId, ipAddress và xuất về hệ thống SIEM/log aggregation qua Event Listener hoặc log có cấu trúc (JSON). Xây dựng dashboard và quy tắc tương quan (correlation rules) phân nhóm theo mã lỗi (invalid_user_credentials trên nhiều user từ ít IP cho password spraying, lỗi kết nối/timeout IdP cho sự cố đối tác, và lỗi cấu hình redirect/client)."
+        knowledge: "Keycloak phân loại chi tiết nguyên nhân thất bại trong trường error của User Events và phát sinh các sự kiện khác nhau giữa lỗi xác thực cục bộ, khóa brute-force và lỗi giao tiếp Identity Provider. Phân tích sự kiện có cấu trúc và tương quan theo chiều (nhiều user trên một IP so với một user trên nhiều lỗi) là nền tảng để phát hiện tấn công chính xác mà không báo động giả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một quản trị viên thay đổi redirect URI, mapper và role mapping ngoài quy trình phê duyệt; tổ chức không có audit alert để phát hiện thay đổi nhạy cảm kịp thời."
+        resolve: "Bật ghi Admin Events (bao gồm tùy chọn lưu representation khi phù hợp, ngoại trừ dữ liệu bí mật) trong cấu hình Realm Events và đẩy toàn bộ Admin Events sang SIEM theo thời gian thực. Thiết lập cảnh báo tức thời đối với các thao tác rủi ro cao (CLIENT update redirect URI, CLIENT_ROLE_MAPPING, IDENTITY_PROVIDER_MAPPER, REALM keys/flow update) và đối chiếu định kỳ với lịch sử thay đổi (change ticket / GitOps)."
+        knowledge: "Admin Events của Keycloak ghi lại chi tiết authDetails (ai thực hiện, từ client nào, IP nào), operationType (CREATE/UPDATE/DELETE) và resourceType/resourcePath đối với mọi thay đổi cấu hình qua Admin Console hoặc Admin REST API. Thiếu giám sát Admin Events khiến các chỉnh sửa trái phép hoặc thay đổi chui (shadow changes) trên production không thể phát hiện kịp thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Backup database được tạo hằng ngày nhưng không kiểm thử restore; sau sự cố, nhóm phát hiện quy trình khôi phục chưa xác minh realm, user, credential và trạng thái phiên theo mô hình lưu trữ của phiên bản đang chạy."
+        resolve: "Xây dựng quy trình kiểm thử restore định kỳ (DR drill) lên môi trường staging/isolated để xác minh tính toàn vẹn của dữ liệu sau khôi phục: kiểm tra danh sách realm, user, credential, client, khóa ký và khả năng đăng nhập thực tế (OIDC/SAML/LDAP/MFA). Đồng thời cập nhật runbook khôi phục khớp với mô hình lưu trữ của phiên bản Keycloak đang chạy (như persistent sessions lưu trong DB hay chỉ trong Infinispan cache) để đánh giá đúng trạng thái phiên và các phụ thuộc cấu hình/extension kèm theo."
+        knowledge: "Một bản sao lưu chưa từng được kiểm thử khôi phục không thể xem là phương án bảo đảm dữ liệu an toàn. Ngoài cơ sở dữ liệu quan hệ chứa realm, user và credential, hành vi khôi phục phiên đăng nhập (user sessions/offline sessions) còn phụ thuộc vào kiến trúc lưu trữ session của từng phiên bản Keycloak (Infinispan thuần bộ nhớ hoặc Persistent User Sessions trong DB)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm vận hành dùng realm export/import như phương án backup duy nhất cho production; khi khôi phục, một số trạng thái vận hành và dữ liệu không được tái tạo như kỳ vọng."
+        resolve: "Ngừng sử dụng realm export/import làm công cụ sao lưu thảm họa (disaster recovery) duy nhất; chuyển sang sao lưu đầy đủ cơ sở dữ liệu (database backup/snapshot kèm Point-In-Time Recovery) kết hợp sao lưu tệp cấu hình triển khai, custom themes/extensions và truststore/keystore. Chỉ dùng realm export/import cho mục đích di chuyển cấu hình realm hoặc phiên bản hóa thiết lập (có kiểm tra tùy chọn export users/credentials phù hợp và loại trừ secret khi đưa vào Git)."
+        knowledge: "Cơ chế realm export/import được thiết kế chủ yếu để di chuyển hoặc sao chép cấu hình và một phần dữ liệu định danh, không bảo toàn toàn bộ trạng thái vận hành thời gian thực (như active user sessions, authentication sessions, trạng thái khóa brute-force tạm thời, event logs hay lịch sử đồng bộ nhất quán dưới tải cao). Sao lưu chuẩn production phải thực hiện ở tầng database và hạ tầng triển khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một bản nâng cấp Keycloak yêu cầu migration database; nhóm triển khai rolling upgrade với các node phiên bản không tương thích theo hướng dẫn phát hành và phát sinh lỗi trong giai đoạn chuyển tiếp."
+        resolve: "Luôn đọc kỹ Release Notes và Upgrade Guide của phiên bản đích trước khi nâng cấp để xác định bản đó có hỗ trợ zero-downtime rolling upgrade hay yêu cầu downtime upgrade (đặc biệt khi thay đổi schema DB hoặc giao thức Infinispan/JGroups). Với các bản không hỗ trợ chạy song song hai phiên bản trên cùng cluster/DB, thực hiện sao lưu DB, hạ toàn bộ cluster cũ (hoặc chuyển sang chiến lược blue/green theo khuyến cáo), chạy nâng cấp và migration DB trên một node trước rồi mới khởi động toàn bộ các node phiên bản mới."
+        knowledge: "Trong quá trình nâng cấp Keycloak, Liquibase thực hiện thay đổi schema cơ sở dữ liệu và các node trong cluster giao tiếp cấu trúc dữ liệu cache Infinispan nội bộ. Nếu các phiên bản không tương thích chạy đồng thời trên cùng schema hoặc cùng cluster JGroups, quá trình serialize cache hoặc truy vấn DB sẽ phát sinh lỗi xung đột và làm gián đoạn dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Sau khi nâng cấp, custom provider hoặc extension bên ngoài không còn tương thích; quá trình khởi động thất bại và kế hoạch rollback chưa xác định cách xử lý schema đã migration."
+        resolve: "Kiểm thử toàn bộ custom providers, themes và extensions với phiên bản Keycloak mới trên môi trường staging có bản sao dữ liệu tương đương production trước khi nâng cấp thật. Chuẩn bị sẵn kế hoạch rollback hoàn chỉnh trước giờ bảo trì: chụp snapshot/backup đầy đủ database trước thời điểm Liquibase migration chạy; nếu nâng cấp thất bại sau khi DB đã migration schema mới, khôi phục lại bản backup DB trước nâng cấp đồng thời hạ phiên bản container/binary Keycloak về bản cũ."
+        knowledge: "Giao diện lập trình mở rộng (SPI) nội bộ của Keycloak có thể thay đổi qua các bản phát hành khiến custom provider hoặc extension cần cập nhật lại cho tương thích. Quan trọng hơn, Liquibase database migration của Keycloak chỉ hỗ trợ tiến lên (forward-only) và không tự động hạ cấp (downgrade) schema, nên rollback an toàn bắt buộc phải đi kèm bản backup cơ sở dữ liệu trước khi nâng cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một đợt tăng trưởng người dùng khiến login và refresh token đạt đỉnh cùng lúc; nhóm cần xác định giới hạn CPU, memory, database, cache và chiến lược scale phù hợp."
+        resolve: "Thực hiện kiểm thử tải (load testing) mô phỏng đúng tỷ lệ login, token refresh, client credentials và số lượng concurrent sessions thực tế để xác định điểm nghẽn (CPU cho hashing mật khẩu như Argon2/PBKDF2 và ký JWT, RAM cho Infinispan cache, hoặc IOPS/connections của database). Tối ưu từng lớp trước khi scale: điều chỉnh số vòng băm mật khẩu trong ngưỡng an toàn hiệu năng, cân chỉnh kích thước cache và DB pool, áp dụng horizontal scaling có giới hạn hợp lý (tránh cluster quá lớn gây overhead đồng bộ cache) hoặc phân tách workload/realm khi vượt ngưỡng."
+        knowledge: "Tải hệ thống Keycloak bị chi phối mạnh bởi chi phí CPU của thuật toán băm mật khẩu (PBKDF2/Argon2) lúc đăng nhập, chi phí ký token bất đối xứng, dung lượng RAM lưu session/cache và băng thông ghi DB (đặc biệt khi bật persistent sessions hoặc lưu nhiều user events). Scale ngang hiệu quả đòi hỏi đồng bộ năng lực giữa compute node, distributed cache và database thay vì chỉ tăng số pod."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Tổ chức chuyển từ một identity provider sang nhà cung cấp khác; cần duy trì định danh người dùng, account linking, MFA enrollment và phiên đang hoạt động trong giai đoạn chuyển đổi."
+        resolve: "Thực hiện chuyển đổi song song (coexistence): cấu hình IdP mới bên cạnh IdP cũ trên Keycloak và chuyển liên kết Federated Identity cho người dùng sang alias của IdP mới (bảo toàn cùng userId nội bộ trong Keycloak DB để giữ nguyên toàn bộ role, group, audit trail và MFA credentials đã đăng ký). Chuyển dịch từng nhóm ứng dụng hoặc người dùng theo lộ trình (phased migration), áp dụng ánh xạ định danh bất biến giữa IdP cũ và mới, đồng thời chấp nhận xác thực lại khi hết phiên hoặc giữ phiên Keycloak độc lập sau khi đã phát hành session."
+        knowledge: "Khi Keycloak đóng vai trò Identity Broker trung tâm, tài khoản người dùng nội bộ (userId), cấu hình MFA (OTP/WebAuthn) và phân quyền gắn với thực thể User trong Keycloak chứ không phụ thuộc cứng vào một IdP ngoài duy nhất. Nhờ bảng Federated Identity tách biệt, tổ chức có thể thay thế hoặc chuyển đổi IdP nguồn mà không phá vỡ phân quyền hay bắt buộc đăng ký lại MFA nếu ánh xạ đúng người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một ứng dụng quan trọng cần mức sẵn sàng cao nhưng chỉ có một Keycloak node và một database instance; một lần bảo trì gây gián đoạn đăng nhập toàn tổ chức."
+        resolve: "Thiết kế lại kiến trúc loại bỏ mọi điểm lỗi đơn (Single Point of Failure): triển khai tối thiểu 2-3 node Keycloak hoạt động active-active phía sau load balancer có health checks, kết nối tới cụm cơ sở dữ liệu có sẵn sàng cao (primary-standby với automatic failover). Đặt thêm lớp reverse proxy/load balancer dự phòng, thiết lập chứng thư và cấu hình tự động hóa để có thể bảo trì luân phiên từng thành phần mà không làm gián đoạn luồng xác thực của ứng dụng."
+        knowledge: "Tính sẵn sàng cao (High Availability) của nền tảng IAM đòi hỏi dự phòng ở mọi tầng từ ingress/load balancer, cụm ứng dụng Keycloak (clustering + cache replication) đến tầng lưu trữ bền vững (database HA). Chỉ nhân bản node Keycloak mà vẫn phụ thuộc vào một database instance đơn lẻ sẽ không đạt được khả năng chịu lỗi thực sự."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Sau sự cố bảo mật, tổ chức cần xoay client secrets, signing keys và bootstrap administrator credentials trên nhiều realm; thứ tự triển khai và nguy cơ gián đoạn chưa được xác định."
+        resolve: "Thực thi kế hoạch xoay vòng (credential rotation) theo thứ tự giảm thiểu gián đoạn và ngăn tái xâm nhập: (1) Xoay ngay bootstrap/admin credentials, khóa các tài khoản/session nghi vấn và rà soát Admin Events để bảo đảm không còn backdoor (như client/mapper/user ẩn); (2) Xoay Signing Keys theo cơ chế thêm khóa Active mới giữ khóa cũ Passive trong thời gian chuyển tiếp (hoặc thu hồi tức thì nếu khóa cũ bị xác định lộ hoàn toàn, chấp nhận ép đăng nhập lại); (3) Xoay Client Secrets theo từng dịch vụ (cập nhật secret mới vào secret manager và reload dịch vụ trước khi vô hiệu hóa hẳn nếu kiến trúc cho phép, hoặc chạy cửa sổ bảo trì ngắn), cuối cùng thu hồi toàn bộ active/offline sessions bị ảnh hưởng."
+        knowledge: "Ứng phó sự cố trên nền tảng IAM cần phối hợp chặt giữa tốc độ cô lập mối đe dọa (containment) và tính liên tục dịch vụ. Thứ tự xoay thông tin bí mật phải ưu tiên khóa quyền kiểm soát quản trị trước (tránh kẻ tấn công tiếp tục tạo thay đổi mới), sau đó mới tới khóa ký token và thông tin xác thực ứng dụng kèm kiểm soát cache JWKS và thu hồi phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []

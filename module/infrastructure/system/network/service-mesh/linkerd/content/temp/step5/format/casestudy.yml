@@ -1,0 +1,677 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Kiến trúc Sidecar, Injection, Init Container vs CNI và phạm vi mạng Pod"
+    cases:
+      - index: 0
+        situation: "Một nền tảng thương mại điện tử có hơn 20 microservice trên Kubernetes và từng tự triển khai TLS, retry cùng log kết nối ở mỗi ngôn ngữ; khi bổ sung Linkerd, nhóm chưa thống nhất đâu là trách nhiệm của proxy sidecar và đâu là kiểm tra nghiệp vụ phải giữ trong ứng dụng."
+        resolve: "Chuẩn hóa ranh giới trách nhiệm giữa Linkerd và mã nguồn ứng dụng: chuyển dần mTLS vận chuyển, cân bằng tải L7, timeout/retry mức HTTP/gRPC và telemetry chuẩn (RPS, success rate, latency) về `linkerd2-proxy` và cấu hình `ServiceProfile`/`HTTPRoute`; giữ nguyên trong ứng dụng các phần thuộc nghiệp vụ như xác thực người dùng (JWT/RBAC), khóa idempotency giao dịch và logic fallback dữ liệu. Tránh bật đồng thời retry ở cả SDK ứng dụng lẫn Linkerd để không gây nhân bội tải."
+        knowledge: "Service mesh đảm nhận các mối quan tâm hạ tầng truyền thông phi chức năng (transport security, service discovery, L7 load balancing, observability) ở tầng proxy ngoài tiến trình ứng dụng, còn kiểm tra ủy quyền nghiệp vụ và ngữ nghĩa giao dịch vẫn thuộc tầng ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm thử nghiệm Linkerd trên một namespace mới và thấy dashboard không ghi nhận request tới dịch vụ thanh toán; workload đã hoạt động trước khi namespace được bật injection và chưa có đợt tạo lại pod."
+        resolve: "Thực hiện `kubectl rollout restart deployment/<tên-service> -n <namespace>` (hoặc tạo lại pod qua controller) sau khi đã gắn annotation `linkerd.io/inject: enabled` lên namespace, rồi xác nhận container `linkerd-proxy` xuất hiện và kiểm tra bằng `linkerd check --proxy -n <namespace>`. Chỉ các pod được tạo mới sau thời điểm bật injection mới nhận sidecar."
+        knowledge: "Linkerd `proxy-injector` hoạt động như một `MutatingAdmissionWebhook` của Kubernetes, chỉ can thiệp vào spec của Pod tại thời điểm API server xử lý sự kiện tạo mới (`CREATE`) Pod. Các pod đang chạy sẵn trước khi bật annotation không tự động được gắn thêm container sidecar."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một Deployment được đặt annotation bật Linkerd trên metadata của đối tượng nhưng không nằm trong pod template; các pod mới vẫn thiếu sidecar dù nhóm đã áp dụng cấu hình và rollout."
+        resolve: "Di chuyển annotation `linkerd.io/inject: enabled` từ `metadata.annotations` cấp cao của `Deployment` vào bên trong `spec.template.metadata.annotations`, sau đó áp dụng lại manifest và kiểm tra rollout để đảm bảo webhook nhận diện đúng pod mới được tạo."
+        knowledge: "Mutating admission webhook của Linkerd kiểm tra annotation trên chính đối tượng `Pod` được tạo ra (kế thừa từ `spec.template.metadata` của Deployment hoặc từ `Namespace`), không đọc `metadata.annotations` của tài nguyên controller cha như Deployment hay StatefulSet."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Namespace đã bật tự động inject nhưng một pod nhạy cảm có cấu hình loại trừ riêng; truy cập giữa pod đó và dịch vụ trong mesh không có các chỉ số mTLS như các workload khác."
+        resolve: "Kiểm tra lại lý do loại trừ trên pod nhạy cảm (annotation `linkerd.io/inject: disabled` trên pod template): nếu không có ràng buộc phần cứng/mạng bắt buộc, gỡ bỏ `disabled` và rollout lại để đưa vào mesh; nếu bắt buộc nằm ngoài mesh, cấu hình `Server`/`NetworkAuthentication` phù hợp ở phía nhận và chấp nhận kết nối từ pod đó là lưu lượng ngoài mesh không có mTLS của Linkerd."
+        knowledge: "Annotation cấp pod (`linkerd.io/inject: disabled`) ghi đè cấu hình ở cấp namespace. Khi một đầu kết nối không có `linkerd-proxy` sidecar, lưu lượng tới mesh diễn ra dưới dạng TCP/HTTP thường không có danh tính SPIFFE/mTLS của Linkerd và không phát sinh telemetry outbound từ phía gọi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm cài Linkerd trên cụm Kubernetes có nhiều admission webhook; khi proxy-injector webhook gặp lỗi TLS, một số pod ứng dụng không tạo được trong đợt scale-out dù các pod cũ vẫn phục vụ bình thường."
+        resolve: "Khắc phục ngay nguyên nhân lỗi TLS của `linkerd-proxy-injector` webhook (kiểm tra hạn chứng chỉ webhook, CA bundle trong `MutatingWebhookConfiguration` và trạng thái deployment `linkerd-proxy-injector` bằng `linkerd check`), đồng thời xem xét quy trình dự phòng `failurePolicy` có kiểm soát chỉ trong sự cố khẩn cấp nếu ưu tiên khả dụng khởi tạo pod hơn tính bắt buộc inject, sau đó khôi phục `Fail` để đảm bảo an toàn mesh."
+        knowledge: "Mặc định `MutatingWebhookConfiguration` của Linkerd đặt `failurePolicy: Fail` để tránh tạo pod lọt lưới không có sidecar/mTLS. Khi API server không xác minh được chứng chỉ TLS của dịch vụ webhook, mọi yêu cầu tạo pod khớp điều kiện đều bị từ chối trong khi các pod đang chạy vẫn tiếp tục phục vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một cụm có quy định không cho container khởi tạo chỉnh sửa quy tắc mạng bằng đặc quyền; pod được inject Linkerd nhưng container khởi tạo proxy không hoàn tất và pod liên tục ở trạng thái khởi tạo."
+        resolve: "Chuyển sang cài đặt và sử dụng **Linkerd CNI plugin** (cài DaemonSet CNI của Linkerd và bật chế độ `cniEnabled=true` khi cài control plane) thay cho `linkerd-init` container. Khi đó việc thiết lập quy tắc chuyển hướng mạng được plugin CNI ở tầng node thực hiện lúc tạo sandbox mạng pod, nên pod ứng dụng không cần capability `NET_ADMIN`/`NET_RAW`."
+        knowledge: "Mặc định Linkerd chèn một `initContainer` (`linkerd-init`) cần quyền `NET_ADMIN` và `NET_RAW` để chạy `iptables` chuyển hướng traffic trong network namespace của pod vào `linkerd-proxy`. Trên các cụm áp dụng Pod Security Standards mức `Restricted` hoặc cấm cấp đặc quyền cho pod, `linkerd-init` bị chặn thực thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội nền tảng chuyển từ chế độ thiết lập quy tắc chuyển hướng lưu lượng trong pod sang Linkerd CNI; các node mới chưa có thành phần CNI phù hợp khiến pod ứng dụng không nhận được lưu lượng như ở các node cũ."
+        resolve: "Kiểm tra tình trạng DaemonSet `linkerd-cni-node` trên các node mới (taints/tolerations, nodeSelector, đường dẫn cấu hình CNI của kubelet/containerd như `/etc/cni/net.d`), đảm bảo CNI plugin đã cài xong và sẵn sàng trước khi cho phép pod ứng dụng được schedule lên node mới."
+        knowledge: "Ở chế độ CNI, pod được inject không chứa `linkerd-init` mà phụ thuộc hoàn toàn vào `linkerd-cni` chạy dưới dạng DaemonSet trên mỗi node để chèn quy tắc định tuyến mạng lúc khởi tạo pod. Nếu node mới chưa có CNI plugin hoặc DaemonSet chưa sẵn sàng, pod tạo ra thiếu quy tắc chuyển hướng lưu lượng vào/ra `linkerd-proxy`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một ứng dụng sử dụng hostNetwork chạy bình thường trước khi được đưa vào mesh; sau khi bật injection, nhóm nhận thấy đường truyền mạng của pod này không đi qua sidecar như các pod thông thường."
+        resolve: "Tránh bật injection cho các pod cấu hình `hostNetwork: true` (đặt `linkerd.io/inject: disabled` nếu nằm trong namespace auto-inject), hoặc thiết kế lại dịch vụ để chạy trên mạng pod chuẩn Kubernetes nếu cần đưa vào service mesh. Với workload bắt buộc dùng `hostNetwork`, bảo mật kết nối bằng TLS ứng dụng hoặc chính sách mạng tầng host riêng."
+        knowledge: "Pod dùng `hostNetwork: true` dùng chung network namespace với node host thay vì network namespace cô lập riêng. Linkerd bỏ qua việc inject proxy cho `hostNetwork` pod vì việc ghi đè `iptables` trong network namespace của host sẽ làm hỏng lưu lượng mạng của toàn node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Vòng đời khởi động/thoát Pod, Readiness và tài nguyên CPU/RAM của Sidecar"
+    cases:
+      - index: 0
+        situation: "Một Job chạy rất ngắn chỉ gọi API rồi thoát, nhưng sau khi được inject Linkerd thì tiến trình chính đã hoàn tất mà vòng đời pod vẫn không kết thúc như hệ thống batch mong đợi."
+        resolve: "Đối với Kubernetes `Job` hoặc `CronJob` chạy ngắn hạn, có thể không inject Linkerd (`linkerd.io/inject: disabled`) nếu không yêu cầu mesh, hoặc tích hợp gọi endpoint đóng proxy (`POST http://localhost:4191/shutdown`) khi container chính kết thúc; trên cụm hỗ trợ Kubernetes native sidecar (từ 1.28+, phiên bản Linkerd tương thích) thì kích hoạt cơ chế native sidecar để kubelet tự dừng proxy khi job hoàn tất."
+        knowledge: "Sidecar `linkerd-proxy` là một container chạy dài hạn trong cùng pod với Job. Trong mô hình sidecar thông thường của Kubernetes, Pod chỉ chuyển sang `Succeeded` khi mọi container đều thoát; do đó `linkerd-proxy` tiếp tục chạy khiến Job không thể kết thúc dù container chính đã xong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một pod chứa ứng dụng và một container hỗ trợ cùng dùng localhost; khi thêm sidecar Linkerd, nhóm thấy một số kết nối nội bộ cùng pod không xuất hiện trong thống kê giữa các service."
+        resolve: "Ghi nhận đây là hành vi đúng đối với giao tiếp nội bộ qua loopback (`127.0.0.1`/`localhost`) giữa các container trong cùng một pod. Nếu container hỗ trợ là một dịch vụ độc lập cần giám sát mTLS, RPS và áp chính sách truy cập Linkerd, hãy tách nó thành một Deployment và Kubernetes Service riêng thay vì đặt chung pod."
+        knowledge: "Các container trong cùng một pod chia sẻ chung network namespace và giao tiếp qua giao diện `lo` (`localhost`). Quy tắc `iptables` của Linkerd cố ý bỏ qua kết nối `localhost` nội bộ pod (trừ các cổng điều khiển proxy) để tránh vòng lặp chuyển tiếp, nên không tạo metrics giao tiếp giữa các container cùng pod."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Application container bắt đầu gửi request ngay khi khởi động, trong khi proxy Linkerd còn chờ kết nối với control plane; vài request đầu tiên thất bại dù pod đạt trạng thái hoạt động sau đó."
+        resolve: "Thêm annotation `config.linkerd.io/proxy-await: enabled` lên pod template để buộc container ứng dụng chỉ bắt đầu chạy sau khi `linkerd-proxy` đã kết nối control plane, nhận chứng chỉ identity và sẵn sàng chuyển tiếp traffic (hoặc dùng Kubernetes native sidecar có startupProbe đúng chuẩn khi phiên bản hỗ trợ)."
+        knowledge: "Trong Kubernetes tiêu chuẩn, các container thông thường trong một pod khởi động song song đồng thời. Nếu ứng dụng gửi request outbound ngay trong vài trăm mili-giây đầu trước khi `linkerd-proxy` hoàn tất khởi động và lấy chứng chỉ từ identity service, kết nối sẽ thất bại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ được cấu hình probe readiness ở cổng ứng dụng nhưng sau khi inject Linkerd, pod sẵn sàng theo thời điểm khác với dự kiến; nhóm chưa phân biệt readiness của ứng dụng và của sidecar."
+        resolve: "Kiểm tra cả trạng thái readiness của container ứng dụng lẫn container `linkerd-proxy` (cổng admin `4191`, đường dẫn `/ready`) qua `kubectl describe pod`; kết hợp `config.linkerd.io/proxy-await: enabled` nếu ứng dụng cần sidecar sẵn sàng trước khi mở tải và kiểm tra rule `Server`/`AuthorizationPolicy` có đang cho phép kubelet probe đi qua cổng ứng dụng hay không."
+        knowledge: "Trạng thái `Ready` của Pod trên Kubernetes là kết quả AND của mọi container trong pod, bao gồm cả container ứng dụng và `linkerd-proxy`. Ngoài ra, probe từ kubelet gửi tới cổng ứng dụng vẫn đi qua `linkerd-proxy` và chịu ảnh hưởng bởi tình trạng sẵn sàng cũng như chính sách mạng của proxy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội vận hành tăng replica để đón giờ cao điểm; mỗi pod được thêm linkerd-proxy cùng giới hạn CPU và bộ nhớ, làm tổng yêu cầu tài nguyên vượt sức chứa node và hàng loạt pod chờ scheduling."
+        resolve: "Đo đạc mức tiêu thụ CPU/RAM thực tế của `linkerd-proxy` dưới tải thật rồi điều chỉnh lại các annotation `config.linkerd.io/proxy-cpu-request`, `proxy-cpu-limit`, `proxy-memory-request`, `proxy-memory-limit` cho từng nhóm workload thay vì dùng mức đặt mặc định quá cao đồng loạt, đồng thời tính gộp overhead của sidecar vào bài toán capacity và Cluster Autoscaler."
+        knowledge: "Mỗi pod được inject đều cộng thêm `resources.requests` của container `linkerd-proxy` vào tổng tài nguyên yêu cầu của Pod. Kube-scheduler xếp lịch dựa trên tổng `requests` của tất cả container trên node, nên khi scale nhiều replica, phần tài nguyên sidecar cộng dồn có thể khiến pod rơi vào trạng thái `Pending`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng vốn tiêu thụ ít CPU nhưng tạo rất nhiều kết nối ngắn; sau khi bật Linkerd, CPU của sidecar trên một số pod chạm giới hạn, p99 tăng dù CPU của application container còn thấp."
+        resolve: "Khắc phục tận gốc bằng cách bật HTTP keep-alive / connection pooling ở client và ứng dụng để tái sử dụng kết nối qua `linkerd-proxy` thay vì đóng mở kết nối TCP mới liên tục, đồng thời điều chỉnh `config.linkerd.io/proxy-cpu-limit` (hoặc bỏ CPU limit nếu đang bị CFS throttling quá mức) dựa trên kết quả đo tải thực tế."
+        knowledge: "Mỗi kết nối TCP mới đi qua `linkerd-proxy` đều phát sinh chi phí bắt tay mTLS, xác minh chứng chỉ và cấp phát trạng thái HTTP/TCP trong proxy. Khi ứng dụng tạo liên tục nhiều kết nối ngắn không tái sử dụng, CPU của sidecar tăng cao và bị giới hạn CPU (CFS quota throttling) làm tăng p99 dù ứng dụng chính nhàn rỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Proxy sidecar liên tục bị hệ thống kết thúc do thiếu bộ nhớ khi nhiều kết nối streaming tồn tại đồng thời; ứng dụng vẫn có log nghiệp vụ bình thường nhưng client thấy kết nối bị cắt."
+        resolve: "Nâng `config.linkerd.io/proxy-memory-limit` và `config.linkerd.io/proxy-memory-request` tương xứng với số kết nối streaming đồng thời trên mỗi pod, đồng thời áp dụng giới hạn số kết nối/backpressure tại ứng dụng hoặc tách workload streaming nặng sang nhóm pod có định mức bộ nhớ phù hợp."
+        knowledge: "`linkerd-proxy` tiêu thụ bộ nhớ tỷ lệ thuận với số kết nối mở đồng thời, số stream HTTP/2/gRPC và bộ đệm truyền dữ liệu. Khi vượt ngưỡng `memory limit` của container sidecar, kernel Linux kích hoạt OOM killer kết thúc riêng tiến trình `linkerd-proxy`, làm đứt kết nối mạng của pod dù application container vẫn chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Nhận diện giao thức (Protocol Detection), Opaque Port, gRPC và WebSocket"
+    cases:
+      - index: 0
+        situation: "Một nhóm bật Linkerd cho toàn bộ namespace trong một lần phát hành; dịch vụ dữ liệu legacy không thể kết nối ổn định trong khi các API HTTP bình thường, khiến đội triển khai cần khoanh vùng theo giao thức và cổng."
+        resolve: "Khoanh vùng ngay các dịch vụ dữ liệu legacy không phải HTTP/gRPC bằng annotation `config.linkerd.io/opaque-ports` ở cấp Namespace/Deployment/Service (hoặc `skip-inbound-ports`/`skip-outbound-ports` nếu cần loại trừ hoàn toàn khỏi proxy cho dịch vụ đặc thù) theo đúng danh sách cổng sử dụng trước khi mở rộng rollout toàn namespace."
+        knowledge: "Khi bật injection cho namespace, mọi kết nối TCP đi qua cơ chế tự động nhận diện giao thức (protocol detection) của Linkerd. Các giao thức nhị phân riêng hoặc giao thức server-speaks-first có thể gặp độ trễ chờ hoặc lỗi bắt tay ở pha nhận diện nếu chưa được đánh dấu `opaque`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một client Redis trong pod mới được inject mất khoảng thời gian đáng kể ở lần thiết lập kết nối đầu; Redis gửi thông điệp khác với HTTP và proxy phải xác định cách xử lý lưu lượng TCP trên cổng đó."
+        resolve: "Đánh dấu cổng Redis (`6379` hoặc cổng thực tế) là cổng opaque thông qua annotation `config.linkerd.io/opaque-ports: \"6379\"` trên Service/Pod đích (hoặc cấu hình danh sách cổng opaque mặc định ở Control Plane), giúp `linkerd-proxy` chuyển tiếp thẳng luồng TCP bọc mTLS mà không chờ hết thời gian dò giao thức."
+        knowledge: "Mặc định `linkerd-proxy` đọc những byte đầu từ phía client để tự động phân loại HTTP/1.x, HTTP/2 hoặc TCP thuần trong một khoảng `protocol detection timeout`. Khi giao thức không khớp HTTP hoặc đợi dữ liệu không theo quy ước HTTP, proxy phải chờ hết timeout dò giao thức rồi mới chuyển sang đường dẫn TCP thuần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống TCP do server gửi dữ liệu trước chậm kết nối sau khi bật Linkerd; proxy cố phân biệt giao thức ở đầu kết nối trước khi chuyển tiếp khiến client thấy delay không có ở lần gọi trực tiếp."
+        resolve: "Thêm cổng của dịch vụ server-speaks-first (như MySQL, SMTP, giao thức nhị phân server gửi chào trước) vào `config.linkerd.io/opaque-ports` trên Service/Pod đích hoặc ở cấp Namespace/Control Plane. Nếu dịch vụ nằm ngoài Kubernetes Service, kiểm tra cấu hình cổng ở mức outbound hoặc skip port có kiểm soát."
+        knowledge: "Với giao thức server-speaks-first, server chờ gửi banner chào còn client chờ đọc trước khi truyền gì. Vì `linkerd-proxy` cũng chờ nhận những byte đầu từ client để nhận diện giao thức HTTP, kết nối bị treo cho tới khi hết ngưỡng chờ protocol detection (mặc định khoảng 10s) rồi mới mở chuyển tiếp TCP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Dịch vụ nội bộ giao tiếp bằng giao thức nhị phân riêng qua một cổng cố định; sau khi bổ sung Linkerd, proxy không nhận diện được giao thức như HTTP và metrics theo route không xuất hiện."
+        resolve: "Khai báo cổng này vào `config.linkerd.io/opaque-ports` để bỏ qua bước dò giao thức vô ích và giữ kết nối ở dạng TCP thuần bọc mTLS; đồng thời thu thập telemetry chi tiết tầng ứng dụng (route/command/error) bằng OpenTelemetry hoặc metrics trực tiếp từ chính dịch vụ thay vì trông chờ L7 metrics của mesh."
+        knowledge: "Linkerd chỉ phân tích cú pháp tầng ứng dụng L7 đối với HTTP/1.x, HTTP/2 và gRPC; với giao thức nhị phân riêng, proxy không thể giải mã route hay mã trạng thái nên tự động chuyển tiếp ở tầng L4 (`tcp_*` metrics) kèm mã hóa mTLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm cấu hình một cổng của dịch vụ cơ sở dữ liệu theo chế độ opaque trong mesh; latency khởi tạo kết nối cải thiện nhưng dashboard không còn thấy thông tin request HTTP trên cổng đó như nhóm từng kỳ vọng."
+        resolve: "Giải thích rõ đánh đổi kỹ thuật và giữ cấu hình `opaque` cho cổng cơ sở dữ liệu (vì DB không dùng HTTP nên không có khái niệm HTTP request metrics), theo dõi sức khỏe kết nối qua các chỉ số L4 của Linkerd (`tcp_open_connections`, `tcp_read_bytes_total`, `tcp_write_bytes_total`) kết hợp exporter/APM chuyên biệt của DB."
+        knowledge: "Chế độ `opaque-ports` chỉ dẫn `linkerd-proxy` bỏ qua hoàn toàn bộ phân tích giao thức HTTP/L7 và truyền luồng byte TCP trực tiếp qua đường hầm mTLS; vì vậy hệ thống chỉ tạo ra telemetry mức kết nối TCP (L4) thay vì thống kê request/response (L7)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một microservice dùng HTTP/2 không mã hóa trong mạng nội bộ; sau khi đi qua sidecar, nhóm muốn đối chiếu kết quả nhận diện HTTP/2 với các kết nối TCP thường và số liệu thành công ở tầng ứng dụng."
+        resolve: "Kiểm tra metrics từ proxy và `linkerd viz stat` / `linkerd viz routes` để xác nhận lưu lượng được phân loại là `http` với số lượng `request_total`/`response_total` và nhãn `tls=true` tăng tương ứng, đồng thời kiểm tra cổng dịch vụ không nằm trong `opaque-ports` và client sử dụng đúng HTTP/2 cleartext (h2c với connection preface chuẩn)."
+        knowledge: "Linkerd tự động nhận diện HTTP/2 cleartext (h2c) dựa trên connection preface mà client gửi ở đầu kết nối, nhờ đó có thể tách từng stream HTTP/2 để cân bằng tải theo từng request và ghi nhận metrics L7 thay vì coi là một kết nối TCP duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Giao tiếp gRPC giữa hai pod được inject có một phần request dài kết thúc với lỗi ứng dụng, nhưng thống kê HTTP response không phản ánh đầy đủ mã trạng thái nghiệp vụ gRPC mà nhóm mong đợi."
+        resolve: "Truy vấn metrics theo nhãn `grpc_status` (hoặc cấu hình `GRPCRoute` / `ServiceProfile` xác định các class phản hồi theo mã lỗi gRPC) thay vì chỉ nhìn mã trạng thái HTTP `200`, đồng thời kiểm tra `linkerd viz tap` hoặc telemetry ứng dụng để đối chiếu mã `grpc-status` thực tế trả về trong HTTP/2 trailers."
+        knowledge: "Trong gRPC chạy trên HTTP/2, cả phản hồi thành công lẫn nhiều lỗi ứng dụng đều trả mã HTTP tầng truyền tải là `200 OK`, trong khi mã kết quả gRPC (`OK`, `INTERNAL`, `INVALID_ARGUMENT`, `DEADLINE_EXCEEDED`) được đặt trong HTTP/2 trailer `grpc-status` ở cuối stream."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một dịch vụ sử dụng gRPC streaming liên tục hàng chục phút; sau khi nhóm áp dụng timeout cho lời gọi thông thường, luồng dữ liệu dài bị kết thúc không giống các request ngắn."
+        resolve: "Tách cấu hình timeout theo từng phương thức hoặc route bằng `GRPCRoute`/`HTTPRoute` hoặc `ServiceProfile`: chỉ gắn timeout ngắn cho các RPC unary thông thường, còn route gRPC streaming phải bỏ giới hạn `request` timeout ngắn (hoặc đặt mức đủ lớn) kết hợp cơ chế keepalive ở tầng gRPC."
+        knowledge: "Timeout ở mức route trên proxy đo tổng thời gian hoàn thành một lượt request-response hoặc stream. Vì gRPC streaming giữ một stream HTTP/2 mở liên tục trong nhiều phút hoặc hàng giờ để đẩy dữ liệu, ngưỡng timeout áp dụng cho request ngắn sẽ cắt đứt stream hợp lệ giữa chừng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Ứng dụng WebSocket kết nối qua ingress rồi đi tiếp vào các pod được inject; kết nối được nâng cấp thành công nhưng các phiên tồn tại lâu có độ trễ và vòng đời khác với request HTTP thông thường."
+        resolve: "Đảm bảo không áp dụng request timeout ngắn của `HTTPRoute`/`ServiceProfile` lên đường dẫn WebSocket, tinh chỉnh idle timeout phù hợp ở lớp Ingress (như `proxy-read-timeout` trên NGINX Ingress) kết hợp ping/pong định kỳ từ ứng dụng, và theo dõi sức khỏe WebSocket bằng TCP connection/bytes metrics thay vì chỉ dựa vào HTTP request rate."
+        knowledge: "Sau khi trao đổi thành công mã `101 Switching Protocols`, WebSocket chuyển từ mô hình request-response HTTP sang truyền khung hai chiều liên tục trên một kết nối dài hạn; do đó proxy không còn kết thúc từng 'request' ngắn mà duy trì đường hầm suốt vòng đời phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Lưu lượng ngoài mesh, Egress, Bypass Port và ranh giới Ingress"
+    cases:
+      - index: 0
+        situation: "Một nhóm cấu hình bỏ qua sidecar ở một cổng outbound vì tưởng đó là kết nối nội bộ không quan trọng; kết nối tới backend qua cổng đó không còn xuất hiện trong thống kê và chính sách mTLS của mesh."
+        resolve: "Gỡ bỏ cổng đó khỏi `config.linkerd.io/skip-outbound-ports` (và `skip-inbound-ports` phía nhận nếu có) rồi rollout lại pod; nếu mục tiêu ban đầu chỉ là tránh trễ dò giao thức cho dịch vụ TCP đặc thù mà vẫn giữ mTLS và TCP metrics, thay thế bằng `config.linkerd.io/opaque-ports` thay vì bypass proxy."
+        knowledge: "Chỉ thị `skip-outbound-ports` hoặc `skip-inbound-ports` loại bỏ quy tắc chuyển hướng `iptables` cho cổng tương ứng, khiến gói tin đi thẳng từ ứng dụng ra mạng bỏ qua hoàn toàn `linkerd-proxy`. Do đó kết nối mất cả mTLS, service discovery lẫn telemetry của mesh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Pod ứng dụng gọi một dịch vụ ngoài Internet nhưng team kỳ vọng mọi lưu lượng egress được xác thực bằng Linkerd identity; kết nối đến endpoint ngoài mesh không có đặc tính xác thực workload như luồng nội bộ."
+        resolve: "Phân tách ranh giới bảo mật egress: sử dụng TLS/HTTPS chuẩn (hoặc mTLS bằng chứng chỉ riêng của đối tác ngoài) cho kết nối đi ra Internet, kết hợp Kubernetes `NetworkPolicy` hoặc egress gateway để kiểm soát đích ra; còn danh tính Linkerd chỉ dùng cho giao tiếp giữa các workload thuộc cùng hệ thống tin cậy (trust anchor) trong mesh."
+        knowledge: "Linkerd `identity` cấp chứng chỉ X.509 dạng SPIFFE dựa trên `ServiceAccount` và `trust domain` nội bộ của cụm để hai `linkerd-proxy` xác thực lẫn nhau. Các dịch vụ bên ngoài Internet không chạy `linkerd-proxy` và không thuộc chuỗi trust anchor của mesh nên không thể thiết lập Linkerd mTLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm bật Linkerd cho một backend nhưng client vẫn ở ngoài mesh; các request của client hoạt động nhưng chỉ số kết nối có xác thực mTLS thấp hơn nhiều so với tổng số request backend nhận được."
+        resolve: "Đưa các client nội bộ vào mesh bằng cách bật injection (`linkerd.io/inject: enabled`) trên namespace/workload gọi rồi rollout lại để thiết lập mTLS hai chiều. Nếu tạm thời bắt buộc giữ một số client ngoài mesh ở giai đoạn chuyển tiếp, đặt `Server` với chính sách cho phép phù hợp và tách rõ cảnh báo giám sát trước khi nâng lên yêu cầu mTLS bắt buộc (`MeshTLSAuthentication`)."
+        knowledge: "Mặc định Linkerd chạy chế độ `permissive` (nếu chưa áp `Server`/`AuthorizationPolicy` chặn kết nối không mTLS): `linkerd-proxy` phía nhận chấp nhận cả kết nối mTLS từ trong mesh lẫn kết nối plaintext từ ngoài mesh, và gắn nhãn `tls=no_tls` (hoặc thiếu `client_id`) trong telemetry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Gateway công khai giải mã HTTPS của người dùng rồi chuyển HTTP tới Kubernetes Service trong mesh; nhóm bảo mật thấy luồng từ ingress chưa được inject tới backend và muốn xác định phạm vi TLS trên từng chặng."
+        resolve: "Inject `linkerd-proxy` vào pod của Ingress controller và cấu hình Ingress định tuyến qua Kubernetes `Service` (ở chế độ service-level hoặc dùng annotation theo loại Ingress như `nginx.ingress.kubernetes.io/service-upstream: \"true\"` nếu Ingress tự chọn IP pod mà bỏ qua Service HTTP routing của proxy), giúp chặng Internet -> Ingress dùng HTTPS công khai và chặng Ingress -> backend dùng Linkerd mTLS tự động."
+        knowledge: "Khi Ingress thực hiện TLS termination mà bản thân pod Ingress chưa được đưa vào mesh, đoạn truyền từ Ingress tới `linkerd-proxy` của backend là kết nối ngoài mesh (không được nâng cấp lên Linkerd mTLS); đưa Ingress vào mesh nối liền chuỗi mã hóa ở hai chặng riêng biệt (TLS biên + mTLS nội bộ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Định danh Workload (ServiceAccount/Namespace) và cấu hình Server / AuthorizationPolicy"
+    cases:
+      - index: 0
+        situation: "Hai deployment cùng namespace dùng service account mặc định; sau khi thiết lập chính sách chỉ cho workload kế toán gọi dịch vụ thanh toán, nhiều pod ngoài nhóm vẫn có cùng danh tính mà policy đang tin cậy."
+        resolve: "Tạo `ServiceAccount` riêng biệt cho từng microservice (ví dụ `accounting-sa` cho kế toán và tách khỏi `default`), gắn `serviceAccountName` tương ứng vào pod template rồi cập nhật `MeshTLSAuthentication` chỉ tham chiếu đúng `ServiceAccount` của dịch vụ kế toán."
+        knowledge: "Danh tính SPIFFE mà Linkerd cấp cho mỗi workload có dạng `<service-account>.<namespace>.serviceaccount.identity.linkerd.cluster.local`. Nếu nhiều workload cùng một namespace dùng chung `ServiceAccount` `default`, chúng sở hữu chứng chỉ mTLS có cùng danh tính nên `AuthorizationPolicy` không thể phân biệt riêng lẻ từng deployment."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng nhận cấu hình serviceAccountName mới để tăng độ chi tiết quyền truy cập; sau rollout, các request từng được Linkerd cho phép bắt đầu bị từ chối vì workload identity không còn khớp chính sách cũ."
+        resolve: "Cập nhật `MeshTLSAuthentication` và `AuthorizationPolicy` ở tất cả các dịch vụ đích để bổ sung `ServiceAccount` mới trước khi chuyển đổi workload (giai đoạn chuyển tiếp có thể liệt kê cả danh tính cũ và mới, sau khi rollout hoàn tất mới gỡ danh tính cũ)."
+        knowledge: "Khi thay đổi `serviceAccountName` trên pod, Linkerd identity service cấp chứng chỉ SPIFFE mới mang tên `ServiceAccount` mới. Mọi `linkerd-proxy` phía nhận kiểm tra `AuthorizationPolicy` theo danh tính trong chứng chỉ TLS client sẽ lập tức từ chối kết nối nếu danh sách được phép chỉ còn tên cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một backend yêu cầu danh tính mTLS của service account dịch vụ giỏ hàng; một CronJob gọi cùng endpoint bằng service account khác bị proxy từ chối dù bearer token ứng dụng vẫn hợp lệ."
+        resolve: "Bổ sung `ServiceAccount` của CronJob vào đối tượng `MeshTLSAuthentication` (hoặc tạo một `AuthorizationPolicy` riêng gắn với `Server`/`HTTPRoute` đích cho phép CronJob gọi đúng các route/method cần thiết), thay vì tắt kiểm tra mTLS tại proxy để chỉ dựa vào bearer token."
+        knowledge: "Linkerd `AuthorizationPolicy` thực thi kiểm soát truy cập tầng truyền tải/L7 dựa trên danh tính mTLS của workload (chứng chỉ SPIFFE) ở `linkerd-proxy` trước khi gói tin vào tới ứng dụng; lớp bảo vệ này độc lập và không đọc hay thay thế bởi bearer token JWT ở tầng ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội bảo mật triển khai quy tắc chỉ cho namespace bán hàng truy cập dịch vụ kho; một ứng dụng xử lý báo cáo trong namespace khác bị chặn dù có chức năng đọc kho được nghiệp vụ phê duyệt."
+        resolve: "Cập nhật chính sách phía dịch vụ kho theo nguyên tắc tối thiểu đặc quyền: bổ sung `MeshTLSAuthentication` liệt kê cụ thể `ServiceAccount` và `Namespace` của dịch vụ báo cáo (hoặc `HTTPRoute` chỉ cho phép `GET` tới endpoint đọc kho cho `ServiceAccount` báo cáo thay vì mở toàn bộ namespace báo cáo)."
+        knowledge: "Chính sách truy cập Linkerd mặc định theo cơ chế whitelist (allow-list): khi một `Server` có `accessPolicy` hoặc `AuthorizationPolicy` chỉ định danh sách được phép, mọi nguồn không khớp đều bị từ chối (`403` HTTP hoặc đóng kết nối TLS/TCP), bất kể logic nghiệp vụ phía ứng dụng có cho phép hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Chính sách Linkerd được xây dựng dựa trên tên namespace nhưng hai môi trường có namespace giống nhau và service account khác nhau; nhóm gặp khó khăn khi phân biệt workload được ủy quyền trong bản thiết kế chính sách."
+        resolve: "Chuyển từ việc dựa vào cấu trúc tên namespace rộng (`identities` dạng wildcard theo namespace) sang chỉ định tường minh cả cặp `name` và `namespace` của từng `ServiceAccount` trong `MeshTLSAuthentication`, đồng thời tách môi trường bằng cụm/trust domain riêng hoặc quy ước tên namespace phân biệt môi trường rõ ràng."
+        knowledge: "Trong tài nguyên `MeshTLSAuthentication`, đối tượng `serviceAccounts` định danh chính xác bộ đôi `(name, namespace)` trong cùng cụm/trust domain, còn `identities` hỗ trợ mẫu chuỗi SPIFFE. Nếu chỉ mở quyền theo cấp namespace rộng hoặc dùng cùng tên namespace giữa các môi trường chia sẻ trust domain, phạm vi tin cậy sẽ bị mở quá rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội phát triển thêm tài nguyên Server cho cổng HTTP của ứng dụng nhưng khai báo nhầm số port; request tiếp tục đi theo chính sách khác dự kiến và log backend không giải thích được kết quả."
+        resolve: "Đối chiếu `spec.port` (số cổng container thực tế hoặc tên cổng trong `Service`/`Pod`) và `spec.podSelector` trên tài nguyên `Server` với định nghĩa `containerPort` của Pod; dùng `linkerd viz authz -n <namespace> deploy/<tên>` để xác nhận `Server` đang gắn đúng cổng và xem nhật ký từ chối tại container `linkerd-proxy` thay vì chỉ xem log ứng dụng."
+        knowledge: "Tài nguyên `Server` của Linkerd khớp theo nhãn `podSelector` và `port` thực tế nơi pod lắng nghe (`containerPort` hoặc tên port). Nếu khai báo sai số cổng, `Server` không ánh xạ vào cổng đó nên lưu lượng rơi về chính sách mặc định của mesh/namespace (`default-inbound-policy`), và các kết nối bị proxy chặn sẽ không bao giờ tới được ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một nhóm triển khai AuthorizationPolicy cho API thanh toán nhưng đối tượng tham chiếu tới ServiceAccount không đúng namespace; sidecar từ chối yêu cầu dù pod gọi đã bật mTLS."
+        resolve: "Sửa lại trường `namespace` trong `spec.serviceAccounts` của `MeshTLSAuthentication` cho khớp chính xác với namespace thực tế nơi `ServiceAccount` của pod gọi đang tồn tại, sau đó kiểm tra lại bằng `linkerd viz authz` và xác nhận identity thực tế của pod gọi qua `linkerd viz stat` hoặc `tap`."
+        knowledge: "Khi không khai báo hoặc khai báo sai `namespace` trong `MeshTLSAuthentication.spec.serviceAccounts`, Linkerd mặc định hiểu hoặc đối chiếu theo namespace không khớp với chuỗi SPIFFE thực tế (`<sa>.<actual-namespace>.serviceaccount.identity.linkerd.cluster.local`), khiến chứng chỉ mTLS hợp lệ vẫn không qua được bước khớp danh tính policy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Kiểm soát Route/Method (HTTPRoute/gRPC), Probe, Scrape Metrics và chặn mặc định"
+    cases:
+      - index: 0
+        situation: "Chính sách mới chỉ cho phép GET trên đường dẫn tra cứu đơn hàng nhưng không cho phép POST tạo đơn; sau đợt áp dụng, người dùng xem được lịch sử mua hàng song không thể tạo đơn mới."
+        resolve: "Cập nhật `HTTPRoute` (hoặc thêm `HTTPRoute` riêng cho quy tắc ghi) gắn vào cùng `Server` đích để bổ sung rule cho phương thức `POST` trên đường dẫn tạo đơn, kèm `AuthorizationPolicy` chỉ cấp quyền gọi cho các `ServiceAccount` được phép tạo đơn."
+        knowledge: "Khi một `Server` được gắn các tài nguyên `HTTPRoute` kèm `AuthorizationPolicy`, Linkerd đánh giá truy cập chi tiết ở tầng L7 theo cả phương thức HTTP và đường dẫn; mọi tổ hợp method/path không nằm trong `HTTPRoute` được cấp quyền đều bị `linkerd-proxy` trả về `403 Forbidden`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng Spring Boot có actuator health endpoint cùng cổng với API nghiệp vụ; sau khi nhóm siết policy bằng tài nguyên Server, kubelet probe không còn được chấp nhận và pod bị đánh dấu không sẵn sàng."
+        resolve: "Tạo một `HTTPRoute` gắn vào `Server` đó khớp chính xác đường dẫn probe (ví dụ `/actuator/health/**`) với `AuthorizationPolicy` tham chiếu `NetworkAuthentication` cho dải mạng node/kubelet (hoặc tách cổng quản trị `management.server.port` của Spring Boot sang cổng riêng với `Server` có chính sách cho phép probe nội bộ)."
+        knowledge: "Kubelet chạy trên node không có sidecar Linkerd nên các yêu cầu HTTP liveness/readiness probe không mang danh tính mTLS của mesh. Khi `Server` áp chính sách chỉ cho phép client đã xác thực mTLS mà không có ngoại lệ route hoặc mạng cho kubelet, `linkerd-proxy` chặn luôn probe khiến pod mất trạng thái `Ready`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Prometheus ở namespace giám sát cần scrape metrics qua cổng đã áp policy; sau khi thu hẹp quyền truy cập, dashboard mất số liệu sidecar dù request của người dùng vẫn hoạt động."
+        resolve: "Khai báo một `Server` riêng cho cổng admin của `linkerd-proxy` (`4191`) hoặc thêm `AuthorizationPolicy` cho phép Prometheus (`MeshTLSAuthentication` trỏ tới `ServiceAccount` của Prometheus nếu Prometheus nằm trong mesh, hoặc `NetworkAuthentication` nếu ngoài mesh) trên đường dẫn `/metrics`, đồng thời cho phép cổng metrics của ứng dụng nếu scrape chung cổng nghiệp vụ."
+        knowledge: "Metrics của sidecar phục vụ trên cổng `4191` (`/metrics`) và metrics của ứng dụng có thể nằm cùng cổng nghiệp vụ. Khi siết chặt chính sách inbound ở cấp namespace hoặc `Server`, kết nối scrape từ Prometheus bị từ chối nếu danh tính/IP của Prometheus chưa được cấp phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ có HTTPRoute để kiểm soát riêng nhóm endpoint quản trị; đường dẫn có và không có dấu gạch chéo cuối đi theo quy tắc khác nhau, làm kết quả kiểm tra quyền không nhất quán."
+        resolve: "Chuẩn hóa điều kiện `matches` trong `HTTPRoute`: sử dụng rõ `PathPrefix` hoặc liệt kê tường minh cả hai dạng `Exact` (`/admin` và `/admin/`) hoặc `RegularExpression` phù hợp với cách router của ứng dụng backend xử lý, tránh để một biến thể rơi vào nhánh rule khác hoặc bị chặn mặc định."
+        knowledge: "Các rule `matches.path` trong `HTTPRoute` (theo chuẩn Gateway API mà Linkerd sử dụng) phân biệt chặt chẽ giữa khớp chính xác (`Exact`: `/admin` khác `/admin/`) và khớp tiền tố (`PathPrefix`: phân tách theo ranh giới đoạn đường dẫn `/`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng gRPC dùng một kết nối HTTP/2 cho nhiều phương thức; đội phát triển chỉ muốn cấp quyền gọi một nhóm phương thức nhưng policy hiện áp theo cổng nên quyền rộng hơn nhu cầu."
+        resolve: "Khai báo tài nguyên `GRPCRoute` (hoặc `HTTPRoute` khớp đường dẫn `/package.Service/Method`) gắn với `parentRefs` trỏ vào `Server` đích để giới hạn chính xác từng `service` và `method` gRPC, rồi gắn `AuthorizationPolicy` riêng cho từng `GRPCRoute` theo danh tính `ServiceAccount` được phép."
+        knowledge: "Vì `linkerd-proxy` giải mã khung HTTP/2 ở tầng L7, một kết nối HTTP/2 duy nhất vẫn mang các stream độc lập chứa đường dẫn RPC (`/package.Service/Method`). Nhờ đó Linkerd có thể thực thi `AuthorizationPolicy` ở mức từng phương thức gRPC qua `GRPCRoute`/`HTTPRoute` thay vì chỉ chặn/mở cả cổng TCP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Control plane Linkerd vẫn khỏe nhưng một pod phía nhận báo các kết nối bị policy từ chối; ứng dụng phía gửi chỉ thấy timeout hoặc lỗi kết nối nên nhóm trực ca tìm lỗi trong service code thay vì tại proxy."
+        resolve: "Kiểm tra trực tiếp số liệu từ chối policy qua `linkerd viz authz -n <namespace> deploy/<target>` và log container `linkerd-proxy` trên pod nhận (`kubectl logs <pod> -c linkerd-proxy`), đồng thời theo dõi metric `inbound_http_authz_deny_total` / `inbound_tcp_authz_deny_total` để phát hiện ngay việc bị chặn bởi `Server`/`AuthorizationPolicy`."
+        knowledge: "Khi `AuthorizationPolicy` từ chối kết nối TCP/mTLS ở tầng proxy, `linkerd-proxy` ngắt kết nối hoặc trả lỗi `403` HTTP/gRPC `PERMISSION_DENIED` trực tiếp từ sidecar mà không chuyển request vào application container, nên log ứng dụng không có bất kỳ dấu vết nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một dịch vụ chuyển sang chính sách chặn truy cập mặc định theo danh tính, trong khi tiến trình migration dữ liệu ở namespace khác không được khai báo; triển khai schema mới thất bại trước khi ứng dụng được phát hành."
+        resolve: "Trước khi bật `default-inbound-policy: deny` (hoặc áp dụng `Server`/`AuthorizationPolicy` đóng mặc định), rà soát toàn bộ caller thực tế bằng `linkerd viz edges` và `linkerd viz stat` trong một chu kỳ đủ dài gồm cả `Job`/`CronJob`/migration hook, rồi tạo sẵn `AuthorizationPolicy` tạm thời hoặc dài hạn cho `ServiceAccount` của job migration."
+        knowledge: "Chính sách `deny` mặc định (default-deny) chỉ cho phép những danh tính được khai báo tường minh trong `AuthorizationPolicy`. Các tác vụ chạy không thường xuyên như init/pre-upgrade Helm hook hoặc migration Job dễ bị bỏ sót khi kiểm kê danh sách caller đang hoạt động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "mTLS, Identity Service, Trust Anchor, Issuer Rotation và đồng bộ thời gian Node"
+    cases:
+      - index: 0
+        situation: "Đội phát triển bật mTLS cho phần lớn lưu lượng nội bộ nhưng vẫn có các kết nối không xác thực; dashboard tổng hợp cho thấy tỉ lệ thấp và nhóm chưa phân biệt traffic từ ngoài mesh với traffic bỏ qua proxy."
+        resolve: "Tách bạch truy vấn telemetry bằng các nhãn trong `linkerd viz stat` / `edges` và metrics Prometheus (`tls`, `no_tls_reason`, `client_id`): kiểm tra riêng lưu lượng đến từ pod ngoài mesh (Ingress chưa inject, CronJob, kubelet probe) với lưu lượng bị gắn `skip-inbound-ports`/`skip-outbound-ports` hoặc `hostNetwork`. Sau đó ưu tiên inject các client nội bộ còn thiếu và chỉ giữ ngoại lệ bắt buộc có chính sách rõ ràng."
+        knowledge: "Tỉ lệ mTLS tổng hợp tính trên mọi kết nối đi vào/ra proxy, bao gồm cả lưu lượng hợp lệ từ nguồn ngoài mesh (ví dụ kubelet probe hoặc Ingress chưa inject) với nhãn `tls=no_tls`. Trong khi đó traffic đi qua `skip-*-ports` bỏ qua proxy hoàn toàn nên không hiện trong thống kê mTLS của Linkerd."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Control plane identity của Linkerd không thể cấp chứng chỉ mới sau thay đổi cấu hình issuer; các pod đã chạy tiếp tục phục vụ một thời gian còn pod khởi động mới gặp lỗi xác thực hoặc identity."
+        resolve: "Kiểm tra ngay log của deployment `linkerd-identity` và chạy `linkerd check` để xác định lỗi secret `linkerd-identity-issuer` (sai định dạng PEM, thiếu `ca.crt`/`tls.crt`/`tls.key`, hết hạn hoặc không khớp với `identityTrustAnchorsPEM`), rồi khắc phục lại issuer secret và restart `linkerd-identity` trước khi chứng chỉ workload đang chạy hết hạn (thường 24 giờ)."
+        knowledge: "Linkerd sử dụng chứng chỉ workload ngắn hạn (mặc định 24 giờ) được cache trong RAM của từng `linkerd-proxy`. Khi `linkerd-identity` gặp sự cố, các pod đang chạy vẫn dùng chứng chỉ đã cấp cho tới khi hết hạn hoặc cần gia hạn, còn pod mới khởi động không nhận được chứng chỉ khi boot nên không thể thiết lập mTLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhà vận hành xoay chứng chỉ identity issuer nhưng quên đồng bộ nội dung cần thiết giữa các replica control plane; một phần workload nhận lỗi mTLS ngắt quãng khi được cấp danh tính mới."
+        resolve: "Đảm bảo toàn bộ các replica của `linkerd-identity` đọc cùng một Secret `linkerd-identity-issuer` hợp lệ được ký bởi trust anchor chung (chứa đầy đủ chuỗi chứng chỉ trong `tls.crt` hoặc bundle đồng bộ), sau đó thực hiện rollout restart đồng bộ deployment `linkerd-identity` và kiểm tra bằng `linkerd check`."
+        knowledge: "Các `linkerd-proxy` chỉ tin tưởng chuỗi chứng chỉ xuất phát từ `trust anchor` được cấu hình sẵn. Nếu các replica `linkerd-identity` phát hành chứng chỉ từ những issuer khác nhau chưa đồng bộ hoặc thiếu chứng chỉ trung gian trong chuỗi gửi kèm, kết nối mTLS giữa các pod được cấp bởi các replica khác nhau sẽ xác minh chuỗi thất bại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một cụm chuẩn bị hết hạn chứng chỉ trust anchor của mesh; ứng dụng vẫn phản hồi nhưng đội vận hành chưa có kế hoạch chuyển đổi gốc tin cậy và kiểm thử khả năng các proxy cũ tin chứng chỉ mới."
+        resolve: "Thực hiện quy trình xoay trust anchor không gián đoạn theo nhiều bước: (1) gộp cả chứng chỉ trust anchor cũ và mới vào `identityTrustAnchorsPEM` (bundle cả hai gốc), (2) rollout toàn bộ data plane để mọi `linkerd-proxy` đều tin cậy cả hai gốc, (3) chuyển `linkerd-identity-issuer` sang cặp khóa ký bởi trust anchor mới, (4) chờ hết vòng đời chứng chỉ workload cũ rồi mới loại bỏ trust anchor cũ khỏi bundle."
+        knowledge: "`identityTrustAnchorsPEM` được nhúng vào cấu hình của mỗi `linkerd-proxy` lúc khởi tạo pod. Nếu thay thế trực tiếp trust anchor mới mà chưa có giai đoạn song song chứa cả hai gốc tin cậy, proxy cũ và proxy mới sẽ không tin cậy lẫn nhau dẫn tới đứt gãy toàn bộ mTLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm nâng cấp thành phần cấp chứng chỉ nhưng đồng hồ của một số node Kubernetes lệch đáng kể; các pod trên những node đó thường báo chứng chỉ chưa có hiệu lực."
+        resolve: "Khắc phục dịch vụ đồng bộ thời gian NTP/chrony trên các node Kubernetes bị lệch giờ để đưa độ lệch về mức mili-giây/giây chuẩn, kiểm tra lại thời điểm `NotBefore`/`NotAfter` trên chứng chỉ từ `linkerd-identity` và xác nhận hết lỗi `certificate is not valid yet` trong log `linkerd-proxy`."
+        knowledge: "Chứng chỉ X.509 do `linkerd-identity` cấp có trường thời gian bắt đầu hiệu lực (`NotBefore` gần sát thời điểm cấp) và thời hạn ngắn (mặc định 24h). Nếu đồng hồ hệ thống trên một node chạy chậm hơn thời điểm phát hành của `linkerd-identity` vượt quá ngưỡng clock skew cho phép, `linkerd-proxy` trên node đó coi chứng chỉ mới là chưa hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội bảo mật phát hiện khóa riêng cấp chứng chỉ issuer từng được chia sẻ rộng trong quá trình cài đặt Linkerd; các chứng chỉ workload vẫn đang được chấp nhận và phạm vi ảnh hưởng chưa được xác định."
+        resolve: "Thực hiện thu hồi khẩn cấp bằng cách xoay ngay cặp chứng chỉ/khóa riêng `linkerd-identity-issuer` mới (ký bởi trust anchor hiện tại hoặc xoay luôn cả trust anchor theo quy trình 2 pha nếu nghi ngờ lộ cả root CA), khởi động lại `linkerd-identity` và thực hiện `kubectl rollout restart` toàn bộ workload trong mesh để ép cấp lại chứng chỉ workload mới ngay lập tức thay vì chờ 24 giờ, đồng thời siết RBAC trên `Secret` của namespace `linkerd`."
+        knowledge: "Vì `linkerd-proxy` giữ chứng chỉ workload đã cấp trong suốt thời gian sống (mặc định 24 giờ) và Linkerd mặc định không kiểm tra CRL/OCSP cho từng chứng chỉ ngắn hạn, bất kỳ bên nào nắm giữ khóa riêng issuer cũ đều có thể giả mạo danh tính SPIFFE hợp lệ cho tới khi gốc tin cậy hoặc issuer bị thay thế và chứng chỉ cũ hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một workload mới dùng danh tính Linkerd đúng nhưng thời gian kết nối mTLS tăng rõ sau khi số proxy kết nối đồng thời tăng; nhóm thiếu metrics tách thời gian kết nối tới identity service và request nghiệp vụ."
+        resolve: "Theo dõi metrics riêng của `linkerd-identity` (thời gian ký CSR, số lượng replica, mức CPU/throttling của `linkerd-identity`) cùng các chỉ số `identity_cert_refresh_*` và `tcp_open_connections` trên sidecar; mở rộng số replica HA cho `linkerd-identity`, giảm churn pod/kết nối ngắn và bật `config.linkerd.io/proxy-await: enabled` để tách pha cấp chứng chỉ lúc boot khỏi request đầu tiên."
+        knowledge: "Khi nhiều pod khởi động hoặc gia hạn chứng chỉ đồng thời, tất cả gửi CSR tới `linkerd-identity` qua gRPC để xin ký chứng chỉ X.509. Nếu `linkerd-identity` thiếu tài nguyên hoặc chỉ có 1 replica bị nghẽn, thời gian hoàn tất danh tính và thiết lập bắt tay mTLS đầu tiên bị kéo dài tách biệt với hiệu năng xử lý của ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Service Discovery, EndpointSlice, Headless Service và cân bằng tải trong Mesh"
+    cases:
+      - index: 0
+        situation: "Sau khi đổi Kubernetes Service selector của backend, một số endpoint không được liệt kê đúng; pod gọi qua mesh báo không có backend hoặc lỗi kết nối dù các pod phía nhận vẫn chạy bình thường."
+        resolve: "Kiểm tra lại `EndpointSlice` (`kubectl get endpointslices -l kubernetes.io/service-name=<tên-service>`) để xác nhận label selector trên `Service` khớp chính xác với nhãn trên Pod mới, đồng thời kiểm tra `linkerd viz endpoints <service>.<ns>.svc.cluster.local:<port>` xem `linkerd-destination` có nhận đúng danh sách IP pod đích hay không."
+        knowledge: "`linkerd-proxy` ở phía client không dựa vào `kube-proxy` iptables cho lưu lượng qua Service; thay vào đó nó truy vấn `linkerd-destination` trong control plane, thành phần này theo dõi trực tiếp `EndpointSlice` của Kubernetes để trả danh sách IP pod đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một Service có endpoint chưa vượt readiness probe nhưng nhóm quan sát request thất bại trong lúc rollout; Linkerd và Kubernetes cùng cập nhật danh sách đích trong khoảng chuyển phiên bản."
+        resolve: "Đảm bảo readiness probe phản ánh đúng trạng thái sẵn sàng thực sự của ứng dụng và cấu hình `preStop` hook (ví dụ `sleep 5`–`15s`) kết hợp xử lý `SIGTERM` graceful shutdown trong ứng dụng để pod tiếp tục phục vụ các request đang đến trong vài giây chờ lan truyền cập nhật `EndpointSlice` tới toàn bộ `linkerd-proxy`."
+        knowledge: "Có độ trễ lan truyền bất đồng bộ nhỏ giữa thời điểm pod đổi trạng thái `Ready`/`Terminating`, API server cập nhật `EndpointSlice`, `linkerd-destination` phát sự kiện mới và `linkerd-proxy` ở các pod gọi loại bỏ endpoint cũ. Nếu ứng dụng đóng cổng ngay lập tức khi nhận `SIGTERM` không có `preStop`, các request trong cửa sổ vài trăm mili-giây chuyển tiếp sẽ bị lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng gọi thẳng IP pod thay vì tên Kubernetes Service; sau khi chuyển sang Linkerd, telemetry và lựa chọn endpoint khác đáng kể so với lời gọi qua Service name."
+        resolve: "Chuyển ứng dụng sang gọi qua DNS của Kubernetes `Service` (`<service>.<namespace>.svc.cluster.local`) thay vì gán cứng IP pod trực tiếp, để `linkerd-proxy` nhận diện đúng Service đích từ `linkerd-destination`, thực hiện cân bằng tải L7 EWMA giữa các replica và xuất đầy đủ metrics theo tên Service (`dst_service`)."
+        knowledge: "Khi gọi thẳng vào IP pod, `linkerd-proxy` không ánh xạ được yêu cầu vào dịch vụ logic để cân bằng tải nhiều endpoint hay gắn nhãn service trong telemetry, mà chỉ chuyển tiếp trực tiếp tới đúng pod IP đó (kèm mTLS nếu biết được danh tính qua destination lookup)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Team cấu hình headless Service cho hệ thống lưu trữ phân tán; kết nối giữa các pod có hành vi khác lời gọi tới ClusterIP, khiến nhóm cần phân biệt khám phá endpoint và điều phối lưu lượng bởi mesh."
+        resolve: "Xác nhận mô hình định tuyến mong muốn: nếu hệ thống lưu trữ phân tán (như Cassandra, Kafka, StatefulSet) cần kết nối đích danh từng pod (`<pod>.<headless-svc>`), giữ headless Service và đánh dấu cổng là `opaque` nếu dùng giao thức TCP/nhị phân riêng; nếu chỉ cần cân bằng tải đều giữa các pod vô trạng thái, chuyển về Service có `ClusterIP` chuẩn."
+        knowledge: "Với `ClusterIP` Service, DNS trả về một IP ảo duy nhất còn `linkerd-destination` trả tập toàn bộ endpoint để sidecar tự cân bằng tải L7. Với Headless Service (`clusterIP: None`), DNS trả về trực tiếp danh sách IP pod (hoặc từng pod FQDN của StatefulSet), nên client có thể ghim thẳng vào một pod cụ thể và mesh định tuyến theo từng đích đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một backend vừa scale từ 4 lên 20 pod nhưng một số client vẫn chỉ gọi tới các pod cũ trong vài phút; nhóm vận hành cần đối chiếu kết quả service discovery tại proxy với danh sách EndpointSlice của Kubernetes."
+        resolve: "Chạy `linkerd diagnostics endpoints <service>.<ns>.svc.cluster.local:<port>` (hoặc `linkerd viz endpoints`) để đối chiếu những IP mà `linkerd-destination` đang phát với `kubectl get endpointslices`, đồng thời kiểm tra xem ứng dụng client có đang cache kết nối HTTP/1.1 hoặc gRPC dài hạn quá lâu không tái cân bằng hay `linkerd-destination` đang bị trễ watch API server."
+        knowledge: "Dù `linkerd-destination` cập nhật danh sách endpoint gần như tức thì từ `EndpointSlice`, `linkerd-proxy` cân bằng tải trên tập kết nối/endpoint đang duy trì và một số client HTTP/gRPC không đi qua cơ chế giải mã hoặc giữ phiên stateful đặc thù (hoặc `linkerd-destination` quá tải) có thể khiến tải mới chưa phân bổ đều ngay lập tức sang các pod vừa scale."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội phát triển bật cân bằng tải ở phía ứng dụng song Linkerd cũng chọn endpoint của Kubernetes Service; lưu lượng phân bố không đều và việc so sánh request theo từng pod gây hiểu nhầm."
+        resolve: "Loại bỏ bộ cân bằng tải trùng lặp ở thư viện ứng dụng (như client-side Ribbon/gRPC round-robin tự quản lý danh sách IP) và để ứng dụng gửi về tên Kubernetes `Service` duy nhất, nhường việc chọn endpoint và cân bằng tải L7 (EWMA) hoàn toàn cho `linkerd-proxy`."
+        knowledge: "Linkerd mặc định sử dụng thuật toán cân bằng tải **EWMA** (Exponentially Weighted Moving Average) dựa trên độ trễ phản hồi thực tế của từng endpoint ở tầng proxy client. Nếu ứng dụng cũng tự phân giải DNS/IP và tự cân bằng tải hoặc giữ pool kết nối lệch, hai tầng điều phối xung đột và làm sai lệch phân phối lưu lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một upstream có pod xử lý nhanh và pod xử lý chậm rõ rệt; sau khi bật Linkerd, p95 khác nhau theo pod đích nhưng dashboard chỉ hiển thị số liệu ở cấp Service."
+        resolve: "Dùng `linkerd viz stat pod -n <namespace>` (hoặc truy vấn Prometheus metrics của proxy theo nhãn `dst_pod` / `pod`) để quan sát riêng độ trễ, success rate và RPS từng pod đích bên cạnh góc nhìn tổng hợp cấp Service, từ đó kiểm tra tài nguyên hoặc bottleneck trên pod bị chậm (EWMA của Linkerd sẽ tự giảm tải vào pod chậm nhưng vẫn cần sửa nguyên nhân gốc của pod đó)."
+        knowledge: "Các bảng mặc định theo `deploy`/`service` gộp chung số liệu của mọi replica trong cùng Service, che lấp độ lệch từng pod. Tuy nhiên trong telemetry của `linkerd-proxy`, nhãn `dst` vẫn ghi nhận định danh pod đích cụ thể, còn thuật toán EWMA của sidecar tự động ưu tiên các endpoint có độ trễ thấp hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Retry, Idempotency, Request Timeout, gRPC Deadline và bỏ qua Mesh"
+    cases:
+      - index: 0
+        situation: "API tra cứu có thời gian phản hồi ngắn nhưng bắt đầu tăng lỗi khi backend vừa rollout; đội vận hành cân nhắc retry ở tầng mesh trong khi ứng dụng đã có cơ chế thử lại riêng."
+        resolve: "Chỉ cấu hình retry ở một tầng duy nhất: giữ retry cho request đọc idempotent (`GET`/`HEAD`) trong Linkerd (`ServiceProfile` `isRetryable: true` kèm `retryBudget`) và tắt retry tương ứng ở SDK ứng dụng (hoặc ngược lại). Nếu backend rollout gây lỗi tạm thời lúc tắt pod, bổ sung `preStop` sleep kết hợp graceful shutdown để triệt tiêu lỗi trước khi cần retry."
+        knowledge: "Bật retry đồng thời ở cả tầng ứng dụng và tầng mesh gây hiệu ứng nhân bội số lần thử lại (ví dụ 3 lần ở app × 3 lần ở Linkerd = 9 request), dễ làm quá tải backend ngay lúc vừa khởi động lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một endpoint POST ghi thanh toán bị mất kết nối sau khi backend đã commit, còn chính sách retry ở tầng giao tiếp và ứng dụng cùng thử lại; người dùng xuất hiện hai giao dịch giống nhau."
+        resolve: "Gỡ bỏ ngay cờ `isRetryable: true` (hoặc cấu hình retry) cho các route `POST`/ghi dữ liệu không idempotent trong `ServiceProfile`/`HTTPRoute`, tắt retry tự động ở tầng proxy/SDK cho thao tác thanh toán và bắt buộc triển khai `Idempotency-Key` ở tầng ứng dụng để mọi lần thử lại (kể cả do người dùng bấm lại) đều trả về cùng một kết quả giao dịch."
+        knowledge: "Proxy ở tầng mạng không thể phân biệt lỗi mất kết nối xảy ra trước khi backend nhận request hay sau khi backend đã commit giao dịch xuống database. Chỉ những thao tác thực sự idempotent (tự nhiên hoặc qua `Idempotency-Key`) mới an toàn để retry tự động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm điều chỉnh timeout request tại Linkerd để giảm thời gian chờ dịch vụ chậm; request xuất báo cáo dài vốn hợp lệ bắt đầu bị ngắt giữa chừng trong giờ cao điểm."
+        resolve: "Tách endpoint xuất báo cáo dài thành route riêng trong `ServiceProfile` hoặc `HTTPRoute` với giá trị `timeout` lớn hơn (hoặc bỏ `timeout` ngắn trên route này), và ưu tiên chuyển thiết kế xuất báo cáo nặng sang xử lý bất đồng bộ (`202 Accepted` + poll/webhook) thay vì giữ kết nối đồng bộ."
+        knowledge: "Cấu hình `timeout` trong `ServiceProfile`/`HTTPRoute` áp đặt giới hạn thời gian tối đa từ lúc proxy gửi request tới lúc nhận xong phản hồi cho tuyến đường đó. Khi hệ thống tải cao khiến truy vấn báo cáo chậm vượt ngưỡng chung, sidecar chủ động hủy yêu cầu và trả lỗi timeout (`504`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một tác vụ nhập hàng xử lý lần lượt nhiều request tới cùng backend; số lần thử lại tự động tăng mạnh đúng lúc backend quá tải, làm throughput thực tế giảm dù proxy đang cố cải thiện độ tin cậy."
+        resolve: "Điều chỉnh `retryBudget` trong `ServiceProfile` (ví dụ `retryRatio: 0.2`, `minRetriesPerSecond: 10`, `ttl: 10s`) để giới hạn tỷ lệ phần trăm lưu lượng retry tối đa khi backend suy giảm, kết hợp xử lý nguyên nhân quá tải ở backend hoặc dùng circuit breaking/concurrency limit thay vì tăng số lần retry."
+        knowledge: "Khi backend đang bão hòa tài nguyên, việc thử lại không giới hạn tạo ra bão retry (retry storm) chiếm hết worker và kết nối sẵn có khiến khả năng phục hồi giảm sâu. Cơ chế `retryBudget` của Linkerd dùng giới hạn tỷ lệ toàn cục thay vì số lần thử cố định trên từng request để tự động hãm retry khi lỗi lan rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng chỉ định deadline gRPC ngắn hơn thời gian xử lý backend, trong khi proxy có timeout dài hơn; request thường kết thúc phía client trước khi metrics mesh ghi nhận được toàn bộ quá trình."
+        resolve: "Đồng bộ ngân sách thời gian (deadline propagation): đảm bảo deadline gRPC phía client phù hợp với SLO thực tế của toàn chuỗi gọi, hoặc đặt `timeout` của `ServiceProfile`/`GRPCRoute` nhỏ hơn hoặc bằng deadline nghiệp vụ mong muốn để proxy và metrics mesh ghi nhận nhất quán trạng thái hủy/timeout (`DEADLINE_EXCEEDED` / `499`/`504`)."
+        knowledge: "Trong gRPC, client có thể gửi header `grpc-timeout` và tự đóng stream ngay khi hết deadline cục bộ. Khi proxy đặt timeout dài hơn, client hủy stream trước khiến sidecar phía gọi ghi nhận kết thúc bất thường từ client thay vì hoàn tất chu kỳ chờ phản hồi từ backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một backend bị lỗi mạng trong vài phút nhưng các client ở cùng namespace vẫn báo tỉ lệ kết nối thành công cao; nhóm cần phân biệt request thực sự qua sidecar và request dùng đường dẫn bỏ qua mesh."
+        resolve: "Kiểm tra danh sách annotation `config.linkerd.io/skip-outbound-ports`, `skip-inbound-ports`, `hostNetwork` hoặc các pod thiếu container `linkerd-proxy` trong namespace đó bằng `kubectl get pods` và `linkerd check --proxy`, đồng thời đối chiếu số lượng request ứng dụng ghi nhận với `request_total` trên sidecar để phát hiện các luồng đi vòng qua mesh."
+        knowledge: "Chỉ những kết nối đi qua `linkerd-proxy` mới được ghi nhận trong telemetry của mesh và chịu tác động từ chính sách/số liệu của sidecar. Nếu một phần client chưa inject hoặc cấu hình `skip-outbound-ports` hoặc gọi qua địa chỉ ngoài quy tắc chuyển hướng, tỷ lệ thành công trên dashboard mesh sẽ không phản ánh đường truyền bị lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Telemetry, Linkerd Viz, phân tích Success Rate / p99 và Scrape Metrics"
+    cases:
+      - index: 0
+        situation: "Traffic tới dịch vụ kho tăng đột ngột khi mở bán; Linkerd proxy của backend báo nhiều kết nối đang mở nhưng CPU ứng dụng thấp và một phần request đang chờ ở cơ sở dữ liệu."
+        resolve: "Sử dụng phân tích kết hợp: đối chiếu `tcp_open_connections` / `request_total` trên sidecar với connection pool metrics, số thread bận và truy vấn chậm ở database (như SQL wait/lock). Mở rộng connection pool/tối ưu truy vấn DB hoặc áp giới hạn đồng thời ở backend thay vì chỉ nhìn CPU của pod ứng dụng để mở rộng sai điểm nghẽn."
+        knowledge: "Khi ứng dụng bị nghẽn I/O ở tầng dưới như khóa hàng đợi database hoặc hết kết nối pool, các request vẫn nằm chờ xử lý khiến kết nối mở trên `linkerd-proxy` tăng vọt và p99 vọt lên trong khi CPU của application container vẫn thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trang tổng quan Linkerd hiển thị success rate trên 99% còn người dùng báo tính năng thanh toán thất bại; backend trả HTTP 200 kèm mã lỗi nghiệp vụ khiến hai cách đo thành công khác nhau."
+        resolve: "Chuẩn hóa API backend trả đúng mã HTTP ngữ nghĩa (`4xx`/`5xx`) cho các lỗi nghiệp vụ/hệ thống thay vì bọc mọi lỗi trong HTTP `200`, đồng thời kết hợp theo dõi metrics nghiệp vụ ứng dụng (OpenTelemetry/Prometheus) hoặc cấu hình `responseClasses` trong `ServiceProfile` (nếu có tiêu chí header/status phân biệt được ở tầng HTTP) để dashboard phản ánh đúng tỷ lệ thành công nghiệp vụ."
+        knowledge: "Linkerd mặc định tính `success rate` dựa trên mã trạng thái giao thức HTTP/gRPC (coi `5xx` và lỗi gRPC tương ứng là thất bại, còn `2xx`/`3xx`/`4xx` mặc định hoặc `200 OK` là thành công ở tầng truyền tải). Vì `linkerd-proxy` không giải mã JSON body nghiệp vụ nên không biết một HTTP `200` đang chứa mã lỗi nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Biểu đồ Linkerd cho thấy p99 của Service tăng 3 giây sau triển khai, nhưng độ trễ ở ứng dụng backend vẫn quanh 200 ms; nhóm chưa tách các chặng proxy, mạng và thời gian chờ chọn endpoint."
+        resolve: "So sánh chéo metrics theo hướng `direction=outbound` ở phía pod gọi với `direction=inbound` ở phía pod nhận (`response_latency_ms` trên cả hai đầu), kết hợp kiểm tra `linkerd viz stat` từng pod, CPU throttling của `linkerd-proxy`, trạng thái hàng đợi chọn endpoint ở `linkerd-destination` và độ trễ mạng liên node/AZ để cô lập chặng nào cộng thêm 2.8 giây."
+        knowledge: "Độ trễ ở phía client (`outbound`) bao gồm toàn bộ thời gian xếp hàng trong sidecar client, bắt tay kết nối/mTLS, truyền mạng liên node, xử lý qua sidecar server (`inbound`) và thời gian ứng dụng. Trong khi đó số liệu đo nội bộ ứng dụng chỉ tính từ lúc handler nhận xong request tới khi ghi xong phản hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ nhận nhiều traffic TCP không nhận diện là HTTP; nhóm vận hành thấy bytes và connections tăng nhưng không có thống kê response code hoặc route-level latency như đối với API HTTP."
+        resolve: "Xác nhận xem dịch vụ có thực sự chạy giao thức phi-HTTP hay đang chạy HTTP bị đánh dấu `opaque` nhầm: nếu là giao thức TCP/nhị phân (như DB, broker), sử dụng các chỉ số L4 (`tcp_open_connections`, `tcp_read_bytes_total`, `tcp_write_bytes_total`) kết hợp metrics riêng của dịch vụ đó; nếu là HTTP/gRPC bị gắn nhầm `opaque-ports`, gỡ cổng khỏi `opaque-ports` để khôi phục telemetry L7."
+        knowledge: "`linkerd-proxy` chỉ sinh các chuỗi metrics L7 (`request_total`, `response_total`, `response_latency_ms`, thống kê theo route) cho lưu lượng được nhận diện là HTTP/1.x, HTTP/2 hoặc gRPC; các kết nối TCP thuần hoặc `opaque` chỉ có metrics ở tầng giao vận L4."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm dùng Linkerd Viz để xem thông tin service nhưng chỉ thấy traffic của một số namespace; một số workload chưa được inject còn Prometheus không scrape được metrics của vài sidecar."
+        resolve: "Chạy `linkerd viz check` và kiểm tra danh sách pod thiếu sidecar (`linkerd.io/inject: enabled`), kiểm tra cấu hình scrape job Prometheus của `linkerd-viz` (nhãn/annotation scrape trên cổng `4191`, `NetworkPolicy` hoặc Linkerd `Server`/`AuthorizationPolicy` có đang chặn Prometheus truy cập cổng `4191` của một số namespace hay không)."
+        knowledge: "`linkerd-viz` tổng hợp dữ liệu trực tiếp từ Prometheus đang scrape endpoint `:4191/metrics` của từng `linkerd-proxy`. Nếu một workload chưa có sidecar, hoặc cổng `4191` bị `NetworkPolicy`/`AuthorizationPolicy` chặn từ namespace `linkerd-viz`, số liệu của workload đó sẽ vắng mặt trên dashboard."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Dashboard của Linkerd hiển thị lỗi tăng sau khi chính sách truy cập thay đổi, nhưng log ứng dụng không ghi nhận request đến; đội trực ca chưa có cách đối chiếu denied traffic ở proxy với tài nguyên policy vừa cập nhật."
+        resolve: "Sử dụng `linkerd viz authz -n <namespace> <resource>` để xem tỷ lệ cho phép/từ chối theo từng `Server` và `AuthorizationPolicy`, kết hợp truy vấn metrics `inbound_http_authz_deny_total` và `inbound_tcp_authz_deny_total` (có nhãn `srv_name`, `authz_name`, `client_id`) cùng log `linkerd-proxy` mức `info`/`debug` để xác định chính xác caller và policy nào đang chặn."
+        knowledge: "Khi `linkerd-proxy` từ chối yêu cầu tại tầng kiểm soát truy cập, proxy gắn tên `Server` và `AuthorizationPolicy` (hoặc trạng thái mặc định) vào bộ đếm authz metrics và từ chối ngay ở sidecar trước khi đẩy gói tin tới ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Quan sát Live Traffic, Cardinality Metrics và HA Control Plane / Data Plane"
+    cases:
+      - index: 0
+        situation: "Đội kỹ thuật muốn xem những request trực tiếp giữa hai service bằng công cụ quan sát live traffic của Linkerd, nhưng tài khoản vận hành không có quyền đọc tài nguyên cần thiết trong namespace đích."
+        resolve: "Kiểm tra và cấp quyền Kubernetes RBAC tối thiểu cần thiết cho dịch vụ `tap` và người dùng trên namespace đích (`pods`, `services`, và quyền `create`/`watch` trên subresource `tap` thuộc API group `tap.linkerd.io` thông qua `Role`/`RoleBinding` đúng phạm vi namespace thay vì cấp `cluster-admin`)."
+        knowledge: "Công cụ `linkerd viz tap` thực thi qua `tap` apiserver extension của Linkerd và ủy quyền dựa trên Kubernetes RBAC đối với tài nguyên `tap.linkerd.io` trong từng namespace mục tiêu; thiếu quyền RBAC ở namespace đích thì lệnh quan sát live traffic bị từ chối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong đợt debug, nhóm cấp quyền quan sát lưu lượng trực tiếp cho quá nhiều nhân viên; dữ liệu path và metadata request của dịch vụ nhạy cảm có thể bị xem vượt nhu cầu vận hành."
+        resolve: "Thu hồi ngay quyền rộng trên `tap.linkerd.io` ở cấp cụm (`ClusterRoleBinding`) và chỉ cấp theo từng namespace không nhạy cảm cho nhóm trực sự cố, hoặc tắt hẳn thành phần `tap` trên môi trường production nhạy cảm (cài `linkerd-viz` với `tap.enabled=false`) và thay bằng logging/tracing đã che dữ liệu nhạy cảm."
+        knowledge: "Mặc dù `linkerd viz tap` không hiển thị nội dung HTTP body, nó hiển thị trực tiếp thông tin metadata request theo thời gian thực như path đầy đủ, authority, method, mã phản hồi và TLS identity; cấp quyền `tap` quá rộng tiềm ẩn rủi ro lộ tham số nhạy cảm trên URL hoặc thông tin cấu trúc nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống gắn customer-id vào nhãn request telemetry do ứng dụng gửi; số lượng chuỗi thời gian metrics tăng mạnh khi traffic lên cao và bộ lưu trữ giám sát thiếu tài nguyên."
+        resolve: "Loại bỏ ngay các định danh độ phân tán cao (`customer-id`, `order-id`, `request-id`, URI chứa ID động chưa chuẩn hóa) khỏi nhãn Prometheus metrics và định nghĩa `ServiceProfile` bằng biểu thức đường dẫn nhóm gọn (ví dụ `/customers/{id}`), chuyển việc gắn `customer-id` sang hệ thống distributed tracing hoặc structured logs."
+        knowledge: "Mỗi tổ hợp giá trị nhãn duy nhất trong Prometheus tạo ra một chuỗi thời gian (time series) mới trong bộ nhớ và đĩa TSDB. Đưa dữ liệu có tính duy nhất cao (high cardinality) vào nhãn metrics gây bùng nổ chuỗi thời gian (cardinality explosion) làm quá tải Prometheus và `linkerd-viz`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một đội triển khai nhiều replica Linkerd control plane để tăng sẵn sàng; khi một node hỏng, các pod cũ vẫn có traffic nhưng một phần pod mới không inject hoặc không nhận danh tính kịp."
+        resolve: "Cài đặt control plane ở chế độ **HA** (`--ha` hoặc Helm `values-ha.yaml`) kèm `PodDisruptionBudget` và `podAntiAffinity` (hoặc `topologySpreadConstraints`) phân bổ các replica của `linkerd-destination`, `linkerd-identity` và `linkerd-proxy-injector` trên nhiều node/AZ khác nhau, để việc mất một node không làm mất đồng thời nhiều replica hoặc webhook/identity endpoint."
+        knowledge: "Tăng số replica sẽ không tạo được High Availability thực sự nếu các replica vẫn bị schedule lên cùng một node hoặc thiếu PDB; khi node đó hỏng, data plane đang chạy tiếp tục dùng cache endpoint/cert cũ trong thời gian ngắn nhưng các pod mới tạo không thể thực hiện injection hay xin cấp chứng chỉ từ control plane."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trong quá trình khắc phục sự cố, nhóm chỉ kiểm tra các Deployment của control plane mà không kiểm tra proxy trong pod ứng dụng; thành phần điều khiển vẫn xanh nhưng data plane ở vài workload liên tục khởi động lại."
+        resolve: "Mở rộng quy trình kiểm tra sự cố toàn diện: chạy `linkerd check --proxy -n <namespace>`, kiểm tra số lần restart và `lastState.terminated.reason` (như `OOMKilled`, lỗi kết nối identity/destination) của container `linkerd-proxy` trong từng pod ứng dụng bằng `kubectl get pods` và `kubectl logs <pod> -c linkerd-proxy --previous`."
+        knowledge: "Control plane khỏe mạnh chỉ phản ánh các dịch vụ điều khiển (`destination`, `identity`, `proxy-injector`) đang chạy, không bảo đảm mỗi `linkerd-proxy` sidecar trong pod ứng dụng có đủ RAM/CPU hoặc không gặp lỗi cấu hình cục bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng batch thực hiện hàng triệu request mỗi ngày; sau khi bật telemetry mức chi tiết cao, chi phí lưu metrics và thời gian truy vấn dashboard tăng đáng kể dù lưu lượng ứng dụng không đổi."
+        resolve: "Tối ưu chi phí telemetry cho workload batch khối lượng cực lớn: giảm độ chi tiết nhãn trên `ServiceProfile` (tránh tách quá nhiều route nhỏ), dùng relabel/drop các metrics không cần thiết tại Prometheus khi scrape cổng `4191`, điều chỉnh `scrape_interval` và thời gian lưu trữ (retention), hoặc cân nhắc không dùng telemetry chi tiết L7 nếu tác vụ batch nội bộ không cần theo dõi từng route."
+        knowledge: "Mỗi `linkerd-proxy` xuất histogram độ trễ nhiều bucket nhân với số lượng route, mã phản hồi và hướng lưu lượng. Với dịch vụ có tần suất gọi cực cao và nhiều route/pod, lượng mẫu metric được Prometheus thu thập và lưu trữ tăng tỷ lệ thuận với số tích Descartes của các nhãn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Lưu lượng đa cụm (Linkerd Multicluster, Service Mirror, Gateway và Trust)"
+    cases:
+      - index: 0
+        situation: "Hệ thống dùng Linkerd cho hai cụm Kubernetes ở hai vùng; Service ở cụm A muốn gọi Service ở cụm B nhưng tên mirrored service chưa xuất hiện trong cụm A dù gateway phía B đang chạy."
+        resolve: "Kiểm tra ở cụm B xem Service đích đã được gắn nhãn export (`mirror.linkerd.io/exported: true` hoặc `remote-discovery` tùy chế độ cấu hình) đúng chưa, đồng thời kiểm tra thành phần `linkerd-service-mirror` trên cụm A (`kubectl logs` và trạng thái `Link` resource) xem có quyền đọc Service/Endpoint từ cụm B qua Secret kubeconfig liên kết hay không."
+        knowledge: "Linkerd multicluster không tự động sao chép mọi Service giữa hai cụm; `service-mirror` controller ở cụm nguồn chỉ tạo mirrored Service (ví dụ `<svc>-<cluster>`) khi Service ở cụm đích được gắn nhãn `mirror.linkerd.io/exported` hợp lệ và kết nối API server theo dõi giữa hai cụm hoạt động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Cụm A nhìn thấy mirrored service của cụm B qua multicluster Linkerd, nhưng các request tới backend ở B liên tục timeout do hai vùng chưa mở đường mạng tới cổng gateway tương ứng."
+        resolve: "Mở kết nối mạng (VPC peering/firewall/security group/LB) từ các node/pod của cụm A tới địa chỉ LoadBalancer và cổng `4143` (incoming port) của `linkerd-gateway` ở cụm B, đồng thời chạy `linkerd multicluster check` trên cụm A để xác nhận probe và đường truyền tới gateway cụm B thông suốt."
+        knowledge: "Trong mô hình gateway của Linkerd multicluster, mọi lưu lượng từ cụm A tới mirrored service của cụm B đều đi qua `linkerd-gateway` ở cụm B trên cổng `4143` (được bọc mTLS). Nếu lớp mạng liên vùng chặn cổng gateway này, service mirror vẫn tạo ra Service ảo ở A nhưng dữ liệu truyền qua không thể tới được B."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội triển khai multicluster Linkerd giữa hai cụm dùng bộ trust anchor khác nhau; dịch vụ ở mỗi cụm hoạt động nội bộ nhưng kết nối qua gateway không thỏa điều kiện xác thực mesh."
+        resolve: "Thiết lập gốc tin cậy chung giữa hai cụm: phát hành chứng chỉ `identity-issuer` cho cụm A và cụm B từ **cùng một Trust Anchor chung** (hoặc gộp cả hai root CA vào `identityTrustAnchorsPEM` ở cả hai cụm khi chuyển tiếp), kiểm tra `trustDomain` đồng bộ theo cấu hình Linkerd multicluster rồi rollout lại control plane và data plane."
+        knowledge: "`linkerd-gateway` thực thi xác thực mTLS đầu-cuối (passthrough mTLS hoặc re-verify danh tính SPIFFE) giữa proxy nguồn ở cụm A và proxy đích ở cụm B. Hai cụm chỉ xác minh được chuỗi chứng chỉ của nhau nếu chúng cùng tin cậy chung trust anchor."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng gọi mirrored service ở cụm từ xa thành công khi dùng một service account, nhưng bị policy từ chối khi rollout sang service account mới vì quy tắc danh tính qua cụm chưa được cập nhật."
+        resolve: "Cập nhật `MeshTLSAuthentication` / `AuthorizationPolicy` trên dịch vụ đích ở cụm B (hoặc dùng `identities` liệt kê đầy đủ chuỗi SPIFFE của `ServiceAccount` mới tại cụm nguồn) trước khi rollout ứng dụng chuyển sang service account mới ở cụm A."
+        knowledge: "Nhờ bảo toàn danh tính đầu-cuối (hoặc xác thực qua chuỗi tin cậy chung giữa hai cụm), danh tính SPIFFE chứa tên `ServiceAccount` của pod gọi ở cụm A được kiểm tra bởi `AuthorizationPolicy` tại cụm B. Đổi `serviceAccountName` ở cụm nguồn đồng nghĩa thay đổi danh tính mTLS gửi sang cụm đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm chuyển traffic dự phòng sang cụm khác khi vùng chính suy giảm; backend từ xa trả dữ liệu cũ do kho dữ liệu chưa đồng bộ, dù mTLS và kết nối Linkerd đều hoạt động."
+        resolve: "Phối hợp chặt chẽ chiến lược chuyển vùng dữ liệu (replication lag monitoring, read-only degradation hoặc failover có kiểm soát) trước khi đẩy traffic qua `HTTPRoute`/`TrafficSplit` sang cụm dự phòng; Linkerd chỉ chịu trách nhiệm tầng truyền thông chứ không đồng bộ trạng thái database liên vùng."
+        knowledge: "Service mesh chỉ giải quyết định tuyến, mã hóa mTLS và độ tin cậy ở tầng mạng/L7 giữa các dịch vụ. Tính nhất quán dữ liệu giữa các vùng phụ thuộc hoàn toàn vào kiến trúc đồng bộ cơ sở dữ liệu hoặc tầng lưu trữ phía sau backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Hai cụm Kubernetes dùng dải địa chỉ pod chồng lấn; nhóm tích hợp đa cụm thấy một số tuyến đi thẳng đến IP pod không khả dụng ngoài cụm trong khi kết nối qua gateway vẫn có thể được định tuyến."
+        resolve: "Sử dụng chế độ **gateway** của Linkerd multicluster (nơi `Endpoint` của mirrored service trỏ tới IP LoadBalancer công khai/VPC của `linkerd-gateway` cụm đích kèm SNI) thay vì chế độ flat network / direct pod-to-pod vốn yêu cầu Pod CIDR hai cụm không chồng lấn và định tuyến thẳng được giữa các node."
+        knowledge: "Kết nối trực tiếp pod-to-pod (`remote-discovery` không qua gateway) yêu cầu mạng liên cụm định tuyến thẳng tới từng Pod IP và các dải CIDR không trùng lặp. Khi hai cụm trùng Pod CIDR, bắt buộc phải đi qua `linkerd-gateway` đóng vai trò điểm trung chuyển định tuyến duy nhất ở biên cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Sau khi thay thông tin truy cập Kubernetes của cụm đích, thành phần service mirror Linkerd ở cụm nguồn không cập nhật được danh sách dịch vụ; ứng dụng tiếp tục gọi endpoint cũ cho tới khi gặp lỗi."
+        resolve: "Cập nhật lại Secret chứa `kubeconfig` của cụm đích trong namespace `linkerd-multicluster` trên cụm nguồn (bằng `linkerd multicluster link` hoặc quy trình GitOps xoay token/chứng chỉ truy cập), kiểm tra log controller `linkerd-service-mirror` và chạy `linkerd multicluster check` để xác nhận đồng bộ endpoint đã khôi phục."
+        knowledge: "`linkerd-service-mirror` ở cụm nguồn duy trì một kubeconfig Secret để watch các Service/Endpoint của cụm đích qua Kubernetes API server. Khi token/certificate trong kubeconfig hết hạn hoặc thay đổi mà không cập nhật Secret, controller mất quyền watch và giữ nguyên các endpoint cũ đã lưu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nhóm có ba cụm Linkerd và tên dịch vụ giống nhau ở nhiều cụm; dashboard theo tên service đơn thuần không giúp phân biệt traffic nội cụm với traffic đi qua gateway vùng khác."
+        resolve: "Đặt tên `Link` cụm rõ ràng theo vùng/môi trường (để mirrored service có hậu tố phân biệt như `<service>-<cluster-name>`), đồng thời tách biểu đồ giám sát theo nhãn `dst_service`, `dst_namespace`, `authority` và metrics của `linkerd-gateway` (`gateway_*` / hướng traffic qua namespace `linkerd-multicluster`) để tách riêng lưu lượng nội cụm và liên cụm."
+        knowledge: "Trong Linkerd multicluster, mirrored service tại cụm nguồn được tạo trong namespace cục bộ với hậu tố tên cụm đích (khi đi qua gateway) và định tuyến tới gateway thay vì pod nội cụm; việc gộp chung theo tên ứng dụng gốc trên dashboard tổng hợp sẽ làm mờ ranh giới định tuyến giữa các cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một số request qua multicluster có p95 cao hơn trong nội cụm hàng trăm mili giây; nhóm muốn đối chiếu độ trễ gateway, mạng liên vùng và backend thay vì quy toàn bộ cho sidecar."
+        resolve: "Đo và tách biệt thời gian từng chặng: (1) latency nội cụm ở cụm A tới `linkerd-gateway` của cụm B (gồm RTT mạng liên vùng giữa hai region), (2) latency từ `linkerd-gateway` cụm B tới pod backend tại B, và (3) latency nội bộ backend tại B; so sánh với RTT ICMP/TCP thực tế giữa hai vùng để chứng minh phần lớn chênh lệch đến từ khoảng cách vật lý và một hop gateway."
+        knowledge: "Lưu lượng liên vùng phải chịu thêm độ trễ truyền dẫn vật lý (RTT WAN giữa hai region thường vài chục đến hàng trăm ms) cộng với thêm một chặng xử lý qua `linkerd-gateway` ở cụm đích; điều này lớn hơn nhiều so với vài mili-giây overhead của sidecar trong cùng một cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Vận hành nâng cấp, Rollback, Gỡ Mesh và xử lý sự cố đồng bộ Data Plane"
+    cases:
+      - index: 0
+        situation: "Đội nền tảng chuẩn bị nâng cấp Linkerd nhưng cụm có nhiều phiên bản proxy sidecar do các workload được triển khai cách nhau nhiều tháng; một số tính năng chính sách mới không hoạt động đồng đều."
+        resolve: "Kiểm tra phân bố phiên bản data plane trên toàn cụm bằng `linkerd check --proxy` (hoặc truy vấn phiên bản image `linkerd-proxy` đang chạy), lên kế hoạch chuẩn hóa nâng cấp theo từng bước nhỏ (step-by-step minor version theo ma trận tương thích của Linkerd) và bắt buộc thực hiện `kubectl rollout restart` toàn bộ các workload sau khi nâng control plane để đồng bộ phiên bản sidecar."
+        knowledge: "Control plane Linkerd mới chỉ bảo đảm tương thích ngược giới hạn (thường trong vòng một vài phiên bản minor) với proxy data plane cũ, và các tính năng chính sách hay metrics mới chỉ có hiệu lực trên các pod mang phiên bản `linkerd-proxy` tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Control plane Linkerd đã được nâng cấp nhưng các Deployment ứng dụng chưa rollout lại để nhận phiên bản sidecar mới; metrics và hành vi data plane khác nhau giữa pod cũ và pod mới."
+        resolve: "Lên lịch rolling restart có kiểm soát cho toàn bộ Deployment/StatefulSet/DaemonSet có inject Linkerd ở các namespace ứng dụng (`kubectl rollout restart ...`), theo dõi trạng thái qua `linkerd check --proxy` cho tới khi 100% pod dùng đúng phiên bản sidecar khớp với control plane."
+        knowledge: "Vì `linkerd-proxy` được inject tĩnh vào pod spec lúc pod được tạo, việc nâng cấp các deployment của control plane không tự động thay thế container sidecar trong các pod ứng dụng đang chạy; chỉ khi pod được tạo lại, `proxy-injector` mới gắn image proxy phiên bản mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm thay phiên bản Linkerd và cập nhật CRD trong cùng quy trình CI/CD; các manifest policy cũ không còn được API server chấp nhận ở môi trường thử nghiệm nâng cấp."
+        resolve: "Tách quy trình nâng cấp chuẩn theo hai giai đoạn có kiểm tra trước: đọc changelog kiểm tra phiên bản API của CRD bị loại bỏ hoặc thay đổi (ví dụ chuyển đổi từ `TrafficSplit`/beta API sang chuẩn `HTTPRoute` / `policy.linkerd.io/v1beta3`), cập nhật và migrate manifest policy trên Git sang schema mới tương thích rồi mới nâng cấp chart `linkerd-crds` và `linkerd-control-plane`."
+        knowledge: "Khi nâng cấp chart `linkerd-crds`, các phiên bản API cũ (deprecated API version) có thể bị ngừng phục vụ hoặc thay đổi ràng buộc schema trên Kubernetes API server, khiến các manifest YAML cũ bị từ chối ở bước `kubectl apply` hoặc `helm upgrade`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đợt nâng cấp Linkerd vô tình khiến proxy-injector không sẵn sàng trong vài phút; các ứng dụng đang chạy vẫn phục vụ nhưng các pod tạo mới của đợt autoscale bị chặn."
+        resolve: "Chạy control plane với chế độ HA (`replicas >= 2`–`3` kèm `PodDisruptionBudget` và `maxUnavailable: 0` hoặc `1` hợp lý khi nâng cấp) và thực hiện `linkerd upgrade` / `helm upgrade` theo kiểm tra pre-flight (`linkerd check --pre`) trên staging trước để tránh downtime đồng loạt của `linkerd-proxy-injector` trong lúc rollout."
+        knowledge: "`linkerd-proxy-injector` là webhook `failurePolicy: Fail` tham gia trực tiếp vào luồng tạo Pod của Kubernetes. Nếu toàn bộ replica của deployment webhook bị gián đoạn trong lúc nâng cấp, mọi tác vụ tạo pod mới (kể cả HPA scale-out) trong các namespace bật injection đều bị chặn, dù data plane hiện có vẫn chạy bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội vận hành định rollback control plane về bản cũ sau lỗi phát hành nhưng các proxy mới đã được inject vào workload; nhóm chưa kiểm chứng tổ hợp phiên bản điều khiển và data plane sau rollback."
+        resolve: "Không hạ cấp mù quáng control plane khi data plane đang ở phiên bản mới hơn nếu ma trận tương thích không hỗ trợ forward-compatibility: trước tiên kiểm tra bảng tương thích phiên bản Linkerd, thực hiện rollback control plane (và CRD nếu cần một cách an toàn) rồi rollout restart các workload bị ảnh hưởng để đưa `linkerd-proxy` về đồng bộ với phiên bản control plane sau rollback, sau đó xác minh bằng `linkerd check --proxy`."
+        knowledge: "Control plane Linkerd thường hỗ trợ data plane cũ hơn (backward compatibility) nhưng hiếm khi bảo đảm tương thích với data plane mới hơn (forward compatibility), vì proxy mới có thể gửi yêu cầu API gRPC hoặc trường cấu hình mà control plane cũ chưa hiểu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Doanh nghiệp muốn gỡ Linkerd khỏi một namespace đang chạy nhiều dịch vụ; sau khi xóa annotation injection, pod cũ vẫn có sidecar và policy quan sát được không thay đổi cho đến khi workload được tạo lại."
+        resolve: "Sau khi gỡ annotation `linkerd.io/inject: enabled` (hoặc đặt `disabled`) trên namespace/pod template và xóa các `Server`/`AuthorizationPolicy`/`HTTPRoute` không còn dùng, bắt buộc chạy `kubectl rollout restart` toàn bộ workload trong namespace đó để tạo lại pod sạch không có `linkerd-proxy`, rồi xác minh bằng `kubectl get pods` (số container `READY` giảm đi 1)."
+        knowledge: "Tương tự lúc cài đặt, webhook của Linkerd chỉ quyết định việc chèn `linkerd-proxy` khi Pod mới được khởi tạo. Gỡ annotation trên Namespace hoặc Deployment chỉ ngăn việc inject cho các pod tương lai chứ không gỡ bỏ container `linkerd-proxy` hay quy tắc `iptables` của các pod đang sống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Sau sự cố một node, các pod có proxy đã được đặt lịch lại nhưng một số replica không thể lấy danh tính hoặc đồng bộ chính sách lúc khởi động; nhóm cần phân biệt vấn đề Kubernetes, Linkerd control plane và ứng dụng."
+        resolve: "Thực hiện khoanh vùng theo thứ tự 3 tầng: (1) tầng Kubernetes (`kubectl get events`, CNI mạng pod/DNS CoreDNS có phân giải được `linkerd-identity-headless` và `linkerd-destination` không), (2) tầng Linkerd control plane (`linkerd check`, log của `linkerd-identity` và `linkerd-destination`, tình trạng đồng hồ node), và (3) tầng pod/ứng dụng (`kubectl logs <pod> -c linkerd-proxy`, `config.linkerd.io/proxy-await`)."
+        knowledge: "Khi pod mới khởi động trên node thay thế, `linkerd-proxy` phụ thuộc vào mạng CNI và CoreDNS của Kubernetes để tìm thấy `linkerd-identity` và `linkerd-destination` của control plane. Lỗi phân giải DNS nội bộ, NetworkPolicy chặn tới namespace `linkerd`, hoặc control plane suy giảm đều khiến sidecar kẹt ở pha khởi tạo dù code ứng dụng không lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Trong giờ cao điểm, pod Linkerd proxy bị giới hạn CPU khiến latency tăng, nhưng đội vận hành chỉ mở rộng số replica của ứng dụng; tổng số sidecar và tài nguyên phân bổ cũng tăng theo mà điểm nghẽn chưa được xác định."
+        resolve: "Kiểm tra trực tiếp số liệu CFS throttling (`container_cpu_cfs_throttled_seconds_total`) và mức CPU thực tế riêng cho từng container `linkerd-proxy` so với application container: nếu chỉ `linkerd-proxy` chạm `cpu limit` hoặc bị nghẽn do mở quá nhiều kết nối ngắn/HTTP1 không keep-alive, hãy tăng `config.linkerd.io/proxy-cpu-limit` (hoặc gỡ CPU limit không hợp lý) và tối ưu connection pooling thay vì chỉ scale thêm pod một cách mù quáng."
+        knowledge: "Trong Kubernetes, giới hạn CPU (`limits.cpu`) được áp dụng độc lập cho từng container trong Pod. Khi `linkerd-proxy` bị CFS throttling do ngưỡng CPU limit quá thấp so với tải kết nối/TLS, việc thêm replica không giải quyết được nguyên nhân gốc trên từng kết nối và còn làm nhân lên lượng tài nguyên hệ thống cấp cho toàn bộ sidecar."
+        answer: ""
+        readmeRelated:
+          anchorList: []

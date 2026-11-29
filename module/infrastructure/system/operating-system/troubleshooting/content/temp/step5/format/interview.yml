@@ -1,0 +1,899 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Quy trình chẩn đoán theo triệu chứng, giả thuyết và bằng chứng"
+    questions:
+      - index: 0
+        question: "Bạn mô tả quy trình chẩn đoán sự cố hệ điều hành dựa trên triệu chứng, giả thuyết và bằng chứng như thế nào?"
+        knowledge: "Phương pháp khoa học trong chẩn đoán hệ điều hành: bắt đầu từ quan sát triệu chứng đo lường được -> xây dựng giả thuyết dựa trên kiến trúc hệ thống -> kiểm chứng hoặc bác bỏ từng giả thuyết bằng bằng chứng từ log/metric/công cụ hệ thống -> chỉ kết luận và can thiệp khi bằng chứng khớp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn phân biệt triệu chứng quan sát được với nguyên nhân gốc của một sự cố ra sao?"
+        knowledge: "Phân biệt triệu chứng và nguyên nhân gốc (root cause): triệu chứng là biểu hiện bề ngoài mà người dùng hoặc alert nhìn thấy (máy chậm, 502, dịch vụ treo); nguyên nhân gốc là lỗi nền tảng trực tiếp sinh ra triệu chứng đó (rò rỉ file descriptor, kẹt I/O đĩa hỏng, sai cấu hình firewall hoặc bug deadlock)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn xác định phạm vi ảnh hưởng trước khi thực hiện thao tác khắc phục bằng cách nào?"
+        knowledge: "Đánh giá bán kính ảnh hưởng (blast radius) trước khi sửa lỗi: kiểm tra số lượng máy chủ/dịch vụ/người dùng bị tác động, mức độ phụ thuộc của các hệ thống liên quan, và rủi ro mất dữ liệu đang chạy hoặc làm gián đoạn dịch vụ khác nếu thực hiện khởi động lại hay thay đổi cấu hình."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn lựa chọn thứ tự kiểm tra để nhanh chóng loại trừ các nguyên nhân có xác suất cao mà không làm mất bằng chứng ra sao?"
+        knowledge: "Chiến lược phân loại ưu tiên (triage) theo xác suất và bảo toàn bằng chứng: thực hiện các kiểm tra chỉ đọc nhanh, chi phí thấp trước (kiểm tra tải, RAM/disk, service status, log lỗi gần nhất, thay đổi mới triển khai) để loại trừ nhanh các nguyên nhân phổ biến mà không xóa mất trạng thái lỗi đang xảy ra."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn xác định dữ liệu nền cần thu thập trước khi thay đổi cấu hình hoặc khởi động lại hệ thống như thế nào?"
+        knowledge: "Danh mục bằng chứng nền (volatile evidence) cần thu trước khi restart/thay đổi: snapshot tiến trình và mức dùng CPU/RAM/FD, trạng thái kết nối mạng, các dòng log lỗi cuối cùng (kernel/service log), thông tin mount/disk và trạng thái core dump hoặc thread dump nếu tiến trình đang treo."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn phân biệt sự cố đơn lẻ của một máy với sự cố diện rộng từ những dấu hiệu nào?"
+        knowledge: "Phân biệt sự cố cục bộ một host với sự cố diện rộng toàn cụm: đối chiếu trên nhiều máy cùng vai trò—nếu chỉ một máy gặp lỗi trong khi máy khác bình thường, nghiêng về lỗi phần cứng, đầy đĩa cục bộ hoặc trạng thái tiến trình riêng máy đó; nếu nhiều máy lỗi đồng loạt cùng thời điểm, ưu tiên kiểm tra thay đổi deploy chung, DNS/mạng, storage chia sẻ hoặc phụ thuộc trung tâm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn xây dựng timeline sự cố từ alert, log, thay đổi triển khai và hành động vận hành như thế nào?"
+        knowledge: "Kỹ thuật dựng dòng thời gian sự cố (incident timeline): đồng bộ múi giờ về UTC, ghép nối theo trục thời gian giữa thời điểm xuất hiện alert đầu tiên, các sự kiện thay đổi (deploy, config push, OS update, cronjob) và các bất thường trong kernel/application log để nhận diện điểm khởi phát."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn đánh giá độ tin cậy của một giả thuyết bằng phép đo hoặc thử nghiệm có thể lặp lại ra sao?"
+        knowledge: "Kiểm định giả thuyết bằng thử nghiệm lặp lại (reproducible test): xác định rõ kết quả dự đoán nếu giả thuyết đúng (ví dụ nếu nghẽn DNS thì truy vấn trực tiếp IP phải nhanh), thực hiện phép đo kiểm chứng có đối chứng và bảo đảm kết quả nhất quán trước khi áp dụng thay đổi diện rộng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn phân biệt tương quan về thời gian với quan hệ nhân quả khi phân tích nhiều tín hiệu cùng thay đổi như thế nào?"
+        knowledge: "Phân biệt tương quan thời gian (correlation) và nhân quả (causation): hai chỉ số cùng tăng tại một thời điểm có thể cùng là hệ quả của một nguyên nhân thứ ba (như burst traffic làm tăng cả CPU lẫn latency mạng) hoặc trùng hợp ngẫu nhiên; cần chứng minh cơ chế truyền tác động trực tiếp giữa nguyên nhân và kết quả."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn lựa chọn thời điểm thu thập snapshot, log và trạng thái tiến trình để tránh bỏ lỡ hiện tượng ngắn hạn ra sao?"
+        knowledge: "Bắt giữ hiện tượng ngắn hạn (transient spikes): vì nhiều nút thắt chỉ kéo dài vài giây trước khi biến mất, cần kết hợp giám sát liên tục độ phân giải cao (1s–5s), ring buffer/kịch bản tự động kích hoạt thu thập (như ProcDump/eBPF/sar) theo ngưỡng điều kiện thay vì chờ thao tác thủ công."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn xác định khi nào cần ưu tiên khôi phục dịch vụ và khi nào cần giữ nguyên hiện trạng để thu thập bằng chứng như thế nào?"
+        knowledge: "Cân bằng giữa khôi phục dịch vụ (MTTR) và bảo tồn bằng chứng điều tra (forensics): khi sự cố đang gây mất dịch vụ nghiêm trọng trên production, ưu tiên chuyển tải/failover hoặc thu thập nhanh snapshot tối thiểu (log, metrics, dump nhanh) rồi khôi phục ngay, sau đó điều tra sâu trên bằng chứng đã lưu hoặc môi trường bản sao."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 11
+        question: "Bạn đánh giá rủi ro của việc chạy lệnh chẩn đoán có thể làm thay đổi trạng thái hệ thống ra sao?"
+        knowledge: "Rủi ro \"hiệu ứng quan sát\" (observer effect) khi chạy lệnh chẩn đoán: một số công cụ như strace, tcpdump không lọc, find toàn đĩa, hoặc chụp full memory dump trên máy đang cạn RAM/CPU có thể làm tiến trình treo nặng hơn, tràn đĩa hoặc kích hoạt OOM; cần ước lượng overhead trước khi chạy trên production."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 12
+        question: "Bạn phân biệt kiểm tra chỉ đọc với thao tác can thiệp có thể gây gián đoạn dịch vụ như thế nào?"
+        knowledge: "Phân tách rạch ròi thao tác chỉ đọc và thao tác thay đổi trạng thái: kiểm tra chỉ đọc (df, ps, ss, journalctl, Get-WinEvent) giúp thu thập bằng chứng an toàn; thao tác can thiệp (kill tiến trình, restart service, xóa file, đổi sysctl/firewall) làm biến đổi hiện trạng nên chỉ thực hiện khi đã có đủ bằng chứng hoặc phương án quay lui."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 13
+        question: "Bạn ghi nhận giả thuyết, bằng chứng ủng hộ và bằng chứng bác bỏ theo cấu trúc nào?"
+        knowledge: "Ghi chép điều tra có cấu trúc (Hypothesis Log): lập bảng theo dõi từng giả thuyết cùng trạng thái (đang kiểm/xác nhận/bác bỏ), lệnh hoặc dữ liệu đã kiểm tra (kèm timestamp), bằng chứng ủng hộ và bằng chứng phản bác để tránh lặp lại kiểm tra vô ích hoặc thiên lệch xác nhận."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 14
+        question: "Bạn xác định tiêu chí kết thúc điều tra khi đã tìm ra nguyên nhân và xác minh được biện pháp khắc phục như thế nào?"
+        knowledge: "Điều kiện đóng vòng điều tra sự cố: không chỉ dừng ở việc triệu chứng biến mất sau restart; phải chỉ ra được cơ chế nhân quả giải thích khớp toàn bộ triệu chứng đã thấy, xác minh biện pháp khắc phục loại bỏ được nguyên nhân đó và quan sát ổn định qua ít nhất một chu kỳ tải thực tế."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Phân loại sự cố, phối hợp điều tra và xác minh khắc phục"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng runbook có thể áp dụng nhất quán cho sự cố lặp lại ra sao?"
+        knowledge: "Nguyên tắc thiết kế runbook thực chiến: cấu trúc rõ ràng từ triệu chứng nhận diện, các lệnh kiểm tra chỉ đọc xác minh nhanh (kèm cách đọc kết quả đúng/sai), cây quyết định phân nhánh theo nguyên nhân, bước khắc phục an toàn có rollback và tiêu chí xác nhận phục hồi để bất kỳ kỹ sư trực nào cũng thực thi nhất quán."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn lựa chọn mức độ nghiêm trọng của incident dựa trên ảnh hưởng người dùng, dữ liệu và phạm vi hệ thống như thế nào?"
+        knowledge: "Đánh giá mức độ nghiêm trọng (Severity) của sự cố: dựa trên tác động thực tế tới người dùng cuối (ngừng hoàn toàn hay suy giảm hiệu năng), nguy cơ mất mát/sai lệch dữ liệu, mức độ lan rộng (một node hay toàn vùng) và khả năng có phương án dự phòng tức thời hay không."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn phân biệt sự cố hiệu năng, sự cố khả dụng và sự cố toàn vẹn dữ liệu khi phân loại ban đầu ra sao?"
+        knowledge: "Phân loại ba nhóm sự cố ban đầu để chọn hướng xử lý đúng: sự cố khả dụng (dịch vụ sập, không kết nối được—ưu tiên khôi phục luồng phục vụ); sự cố hiệu năng (chậm, timeout, nghẽn tài nguyên—ưu tiên tìm điểm bão hòa); sự cố toàn vẹn dữ liệu (hỏng file, mất bản ghi, lệch dữ liệu—ưu tiên dừng ghi sai ngay để tránh lan rộng)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn xác định những câu hỏi cần đặt ra khi người dùng báo máy tính chậm nhưng không cung cấp thêm thông tin như thế nào?"
+        knowledge: "Kỹ thuật khai thác thông tin từ báo cáo mơ hồ (\"máy chậm\"): đặt các câu hỏi khoanh vùng theo ngữ cảnh gồm chậm thao tác cụ thể nào (mở ứng dụng, truy vấn mạng hay đọc file), xảy ra từ thời điểm nào, liên tục hay từng lúc, trên một máy hay nhiều máy và có thay đổi/cập nhật nào ngay trước đó."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn xử lý một sự cố không tái hiện được bằng cách thu thập telemetry và bằng chứng tại thời điểm xảy ra ra sao?"
+        knowledge: "Điều tra lỗi chập chờn không tái hiện ngay được: thiết lập bẫy thu thập tự động dựa trên điều kiện (cấu hình ghi core dump/ProcDump khi CPU/RAM chạm ngưỡng, bật persistent logging/sar độ phân giải cao, gắn trace/audit rule tạm thời) để tự động giữ lại bằng chứng ngay khoảnh khắc lỗi tái xuất hiện."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn xác định cách so sánh trạng thái máy lỗi với máy khỏe có cấu hình và tải tương tự như thế nào?"
+        knowledge: "Phương pháp phân tích đối chứng (differential diagnosis): so sánh có hệ thống giữa máy lỗi và máy khỏe tương đương về phiên bản OS/kernel/package, cấu hình service/sysctl/limits, phân bố tài nguyên (CPU/RAM/disk I/O), lưu lượng tải và thời điểm thay đổi gần nhất để tìm điểm khác biệt cốt lõi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn phân biệt thay đổi gần nhất với thay đổi thực sự gây ra sự cố bằng cách kiểm chứng giả thuyết ra sao?"
+        knowledge: "Tránh ngộ nhận \"thay đổi gần nhất chắc chắn là thủ phạm\": thay đổi mới nhất đôi khi chỉ là yếu tố kích hoạt (trigger) hoặc trùng hợp ngẫu nhiên; cần kiểm chứng xem thay đổi đó có thực sự chạm tới thành phần lỗi trong log/trace không và thử cô lập đối chứng (ví dụ rollback có kiểm soát) để xác nhận."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn tổ chức phối hợp giữa đội hệ điều hành, mạng, ứng dụng và lưu trữ khi sự cố nằm ở ranh giới nhiều lớp như thế nào?"
+        knowledge: "Điều phối điều tra liên phòng ban tại ranh giới OS-Mạng-Ứng dụng-Lưu trữ: dùng một timeline chung thống nhất (đồng bộ múi giờ UTC), dùng số liệu chứng minh ranh giới phân tách (như kết quả tcpdump/curl chứng minh mạng thông suốt hay iostat chứng minh đĩa chậm) thay vì đẩy trách nhiệm giữa các đội."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn xác định dữ liệu nào cần bảo toàn trước khi restart hoặc rebuild một máy đang lỗi ra sao?"
+        knowledge: "Checklist bảo toàn dữ liệu trước khi restart hoặc rebuild máy lỗi: sao lưu log hệ thống/ứng dụng nằm trên đĩa tạm, lưu đầu ra snapshot trạng thái tiến trình/mạng/bộ nhớ, thu thập crash dump nếu cần phân tích sâu, và bảo đảm mọi thay đổi cấu hình đang chạy chưa lưu bền được ghi nhận lại."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn đánh giá mức độ đầy đủ của bằng chứng trước khi kết luận nguyên nhân gốc như thế nào?"
+        knowledge: "Tiêu chuẩn đánh giá độ vững chắc của kết luận RCA: bằng chứng phải trực tiếp giải thích được toàn bộ chuỗi nhân-quả từ root cause đến triệu chứng, không có dữ liệu thực nghiệm nào mâu thuẫn với giả thuyết, và lý giải được tại sao lỗi xảy ra vào đúng thời điểm đó mà không phải trước đó."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn xác định cách truyền đạt kết quả điều tra để người tiếp nhận hiểu triệu chứng, tác động và nguyên nhân ra sao?"
+        knowledge: "Truyền đạt kết quả điều tra rõ ràng theo đối tượng: tóm tắt ngắn gọn triệu chứng, phạm vi tác động và trạng thái hiện tại ở đầu thông báo cho quản lý/vận hành; trình bày rõ timeline, bằng chứng kỹ thuật, root cause và bước xử lý cho đội kỹ thuật tiếp nhận."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 11
+        question: "Bạn xây dựng quy trình hậu kiểm để bảo đảm lỗi không tái diễn sau khi khắc phục như thế nào?"
+        knowledge: "Quy trình hậu kiểm chống tái phát sau khắc phục: xác minh nguyên nhân gốc đã được sửa triệt để (không chỉ workaround), bổ sung bài kiểm thử hồi quy/cảnh báo sớm cho đúng triệu chứng tiền đề, cập nhật runbook và rà soát các máy khác có cấu hình tương tự để vá phòng ngừa."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 12
+        question: "Bạn phân biệt workaround giúp khôi phục tạm thời với corrective action xử lý nguyên nhân gốc ra sao?"
+        knowledge: "Phân biệt Workaround và Corrective Action: workaround là giải pháp tình thế giúp giảm nhẹ hoặc khôi phục dịch vụ nhanh (như restart service, mở rộng RAM tạm, xóa log cũ) nhưng nguyên nhân gốc vẫn còn; corrective action là thay đổi vĩnh viễn loại bỏ nguyên nhân gốc (vá bug memory leak, cấu hình logrotate, sửa query)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 13
+        question: "Bạn xác định những chỉ số cần theo dõi sau khắc phục để phát hiện sự cố quay trở lại như thế nào?"
+        knowledge: "Xác định bộ chỉ số theo dõi hậu khắc phục (post-fix monitoring): chọn các chỉ số gắn trực tiếp với cơ chế lỗi vừa xử lý (như tốc độ tăng RSS/FD nếu vừa sửa leak, p99 disk await nếu vừa xử lý I/O, tỷ lệ TCP retransmission hoặc exit code service) và theo dõi qua ít nhất một chu kỳ tải cao điểm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 14
+        question: "Bạn đánh giá một sự cố đã thực sự được giải quyết hay chỉ tạm thời biến mất bằng những phép thử nào?"
+        knowledge: "Phép thử phân biệt sửa triệt để với lỗi tạm lắng (như sau restart): đánh giá hành vi hệ thống dưới tải mô phỏng hoặc tải đỉnh thật trong thời gian đủ dài (soak test) xem xu hướng tài nguyên (bộ nhớ, FD, queue, latency) có giữ trạng thái cân bằng ổn định hay vẫn tiếp tục trôi dần về trạng thái lỗi cũ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Linux — Giám sát tải hệ thống, CPU, bộ nhớ và OOM"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn lệnh và công cụ Linux phù hợp khi bắt đầu điều tra một máy chủ không phản hồi như thế nào?"
+        knowledge: "Lộ trình công cụ Linux khi máy phản hồi chậm/treo: bắt đầu bằng đánh giá nhanh tổng quan (uptime, vmstat 1, top/htop, free -h, df -h) -> khoanh vùng phân hệ nghẽn theo phương pháp USE (CPU: mpstat/pidstat; Memory: /proc/meminfo, dmesg OOM; Disk: iostat -xz; Network: ss, ip -s link) -> đi sâu theo PID bằng ps/lsof/strace/perf."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sử dụng uptime và load average để đánh giá tình trạng tải hệ thống ra sao?"
+        knowledge: "Đọc đúng uptime và Load Average trên Linux: ba con số đại diện cho trung bình 1, 5 và 15 phút của số lượng tiến trình đang ở trạng thái sẵn sàng chạy (Runnable - R) cộng với tiến trình đang ngủ không ngắt được chờ I/O (Uninterruptible Sleep - D); phải luôn so sánh Load Average với tổng số nhân CPU (nproc) và xem xu hướng tăng/giảm qua 1m–5m–15m."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn phân biệt load average cao do CPU-bound với load cao do tiến trình chờ I/O như thế nào?"
+        knowledge: "Phân biệt Load Average cao do CPU-bound với do I/O-bound: xem kèm vmstat (cột r: runnable threads vs cột b: blocked I/O threads) và phân bố %CPU (%us/%sy cao trong top/mpstat chỉ ra CPU-bound; %wa iowait cao kèm nhiều tiến trình trạng thái D trong ps và %util/await cao trong iostat chỉ ra nghẽn I/O)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn dùng top hoặc htop để tìm tiến trình tiêu thụ CPU và bộ nhớ bất thường ra sao?"
+        knowledge: "Khai thác top và htop xác định điểm nóng CPU/Memory: sắp xếp theo %CPU hoặc %MEM (hoặc bật chế độ hiển thị từng thread - H), chú ý tách biệt %us (code ứng dụng), %sy (kernel/syscall), %wa (chờ I/O), %st (CPU steal trên VM bị host tranh chấp), cùng giá trị RES/SHR của tiến trình đứng đầu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sử dụng ps để kiểm tra trạng thái, thời gian chạy và quan hệ cha con của tiến trình như thế nào?"
+        knowledge: "Sử dụng ps (như ps aux, ps -ef, ps -eo pid,ppid,stat,etimes,comm) kiểm tra trạng thái tiến trình: xác định trạng thái (R/S/D/Z/T), thời gian tồn tại (etimes/START giúp phát hiện tiến trình mới bị restart gần đây) và cây quan hệ cha-con (PPID hoặc ps auxf) để tìm tiến trình cha sinh nhiều worker hoặc không thu hồi zombie."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn lựa chọn pidstat để phân tích CPU, memory và I/O theo từng tiến trình như thế nào?"
+        knowledge: "Dùng pidstat phân tích chi tiết theo từng tiến trình qua thời gian: pidstat -u (CPU %usr/%system theo PID), pidstat -r (RSS, %MEM và minflt/s, majflt/s phát hiện paging), pidstat -d (tốc độ đọc/ghi đĩa kB_rd/s, kB_wr/s theo PID) và pidstat -w (context switch tự nguyện/cưỡng bức)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn dùng vmstat để xác định áp lực CPU, swap và I/O trong một khoảng thời gian ra sao?"
+        knowledge: "Đọc vmstat <interval> phát hiện áp lực đa tài nguyên: theo dõi cột procs (r, b) xem hàng đợi CPU và I/O block; cột memory (free, buff, cache); cột swap (si/so khác 0 liên tục báo hiệu thiếu RAM đang thrashing); cột io (bi/bo) và cột system/cpu (in, cs, us, sy, id, wa, st)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn kết hợp iostat và sar để đánh giá thiết bị lưu trữ và xu hướng tải theo thời gian như thế nào?"
+        knowledge: "Kết hợp iostat -xz và sar phân tích I/O và xu hướng lịch sử: iostat -xz cho biết tình trạng tức thời của từng đĩa (r/s, w/s, r_await, w_await, aqu-sz queue depth, %util); sar (sysstat) lưu lại số liệu định kỳ lịch sử giúp đối chiếu biểu đồ CPU/RAM/I/O/Network tại đúng thời điểm xảy ra sự cố quá khứ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sử dụng free và /proc/meminfo để phân biệt bộ nhớ có thể thu hồi với bộ nhớ thực sự thiếu hụt ra sao?"
+        knowledge: "Phân biệt bộ nhớ tái thu hồi và thiếu hụt thật qua free -h và /proc/meminfo: dựa vào cột available (MemAvailable) thay vì free (MemFree), đối chiếu lượng Buffers/Cached và SReclaimable (có thể thu hồi nhanh) với Active(anon), Inactive(anon), Dirty và SwapUsed để đánh giá sức khỏe bộ nhớ thực sự."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn kiểm tra tiến trình bị OOM killer kết thúc qua kernel log và exit status như thế nào?"
+        knowledge: "Kiểm chứng tiến trình bị OOM Killer kết thúc trên Linux: kiểm tra dmesg -T hoặc journalctl -k tìm thông điệp \"Out of memory: Killed process <PID> (<name>)\" (hoặc \"Memory cgroup out of memory\" nếu trong container) kèm bảng phân tích điểm oom_score_adj và dung lượng RSS; đối chiếu exit code 137 của dịch vụ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Linux — Nhật ký hệ thống, dịch vụ systemd và kết nối mạng cơ bản"
+    questions:
+      - index: 0
+        question: "Bạn dùng journalctl để lọc log theo boot, unit và khoảng thời gian sự cố ra sao?"
+        knowledge: "Truy vấn nhật ký tập trung bằng journalctl: dùng -u <service> lọc theo systemd unit, -b / -b -1 xem log lần boot hiện tại hoặc ngay trước đó (sau crash/reboot), --since/--until khoanh đúng khung thời gian sự cố, -p err..emerg lọc mức lỗi nghiêm trọng và -k xem riêng kernel log."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn lựa chọn dmesg để kiểm tra lỗi kernel, driver, thiết bị và filesystem trong tình huống nào?"
+        knowledge: "Ngữ cảnh sử dụng dmesg (dmesg -T -l err,warn): xem trực tiếp ring buffer của nhân Linux để phát hiện sớm lỗi phần cứng/VM, ngắt kết nối thiết bị lưu trữ/I/O error, reset card mạng/link down, lỗi filesystem chuyển read-only, lỗi nạp driver/module kernel, OOM killer và lỗi segfault."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn phân biệt log của systemd service với log kernel khi truy tìm nguồn lỗi như thế nào?"
+        knowledge: "Phân biệt log tầng dịch vụ (systemd unit) với log tầng kernel: log của systemd unit phản ánh thông báo chuẩn stdout/stderr và mã thoát của chính ứng dụng/daemon; log kernel phản ánh hành động của nhân OS đối với tài nguyên và phần cứng (như cạn bộ nhớ, chặn quyền SELinux/AppArmor, lỗi đĩa hoặc rớt mạng tầng driver)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sử dụng systemctl status và journalctl để điều tra một service Linux không khởi động ra sao?"
+        knowledge: "Quy trình điều tra một service Linux không khởi động bằng systemd: chạy systemctl status <unit> xem trạng thái Active/Result/Main PID và các dòng log cuối, tiếp theo dùng journalctl -u <unit> -xe --no-pager đọc toàn bộ thông báo lỗi khởi động và kiểm tra cấu hình unit qua systemctl cat <unit>."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn xác định service thất bại do dependency, permission, cấu hình hay binary bằng những bước kiểm tra nào?"
+        knowledge: "Phân loại nguyên nhân lỗi khởi động service Linux: lỗi cấu hình/cú pháp (kiểm tra file config bằng lệnh validate của chính app hoặc systemd-analyze verify), lỗi thiếu dependency/dịch vụ nền (kiểm tra Wants/Requires/After trong unit file), lỗi quyền truy cập file/cổng <1024 (User/Group, chmod/chown, Capabilities, SELinux) hoặc thiếu binary/thư viện (ldd, ExecStart path)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn dùng ss hoặc công cụ tương đương để xác định tiến trình đang listen trên cổng cần thiết như thế nào?"
+        knowledge: "Dùng ss (như ss -tulpn hoặc ss -tanp) kiểm tra socket đang mở và lắng nghe: xác định dịch vụ có thực sự bind đúng cổng và địa chỉ IP chưa (127.0.0.1 chỉ nhận nội bộ vs 0.0.0.0/:: nhận từ ngoài), kiểm tra tên tiến trình giữ cổng, trạng thái kết nối (LISTEN, ESTABLISHED, SYN-RECV, TIME-WAIT) và độ dài Recv-Q/Send-Q."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn kiểm tra kết nối tới một endpoint bằng curl, nc hoặc công cụ phù hợp để tách lỗi DNS, TCP và HTTP ra sao?"
+        knowledge: "Tách lớp lỗi kết nối tới endpoint bằng curl và nc (netcat): dùng nc -zv <host> <port> kiểm tra nhanh DNS và khả năng bắt tay TCP 3 bước tới đúng cổng; sau đó dùng curl -vk --resolve/--connect-timeout xem chi tiết thời gian phân giải DNS, TCP connect, TLS handshake và mã phản hồi HTTP từng bước (-w)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sử dụng ip, route và resolvectl để xác minh cấu hình mạng Linux như thế nào?"
+        knowledge: "Xác minh cấu hình mạng Linux với ip và resolvectl: dùng ip addr kiểm tra IP/netmask/trạng thái UP của interface, ip route get <dest_ip> kiểm tra chính xác interface và gateway xuất gói tin, và resolvectl status (hoặc /etc/resolv.conf) kiểm tra DNS server đang áp dụng theo từng link."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn kiểm tra DNS resolution, search domain và cache khi hostname không phân giải đúng ra sao?"
+        knowledge: "Điều tra lỗi phân giải tên miền DNS trên Linux: đối chiếu kết quả getent hosts <name> (theo thứ tự /etc/nsswitch.conf gồm /etc/hosts và DNS) với truy vấn trực tiếp dig @<dns_ip> <name>, kiểm tra search domain trong /etc/resolv.conf (nhiều domain search kết hợp ndots làm sinh truy vấn thừa/sai) và kiểm tra cache cục bộ (systemd-resolved/nscd)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn phân tích packet loss hoặc retransmission bằng ping, traceroute và tcpdump như thế nào?"
+        knowledge: "Phân tích mất gói (packet loss) và truyền lại (retransmission): dùng ping/mtr quan sát tỷ lệ mất gói và jitter qua từng hop trung gian (lưu ý hop giữa có thể giới hạn ICMP nhưng không ảnh hưởng hop cuối); dùng tcpdump kết hợp Wireshark/tshark tìm các gói TCP Retransmission, Dup ACK hoặc ZeroWindow để khẳng định nghẽn hay rớt gói thực sự."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn xác định interface mạng nào bị lỗi hoặc bão hòa qua ip -s link và số liệu tương đương ra sao?"
+        knowledge: "Kiểm tra lỗi và bão hòa tại network interface bằng ip -s link (hoặc ethtool -S): quan sát các bộ đếm RX/TX dropped, errors, overrun, carrier và fifo; nếu số liệu lỗi/drop tăng dần trong khi tải cao có thể do đầy ring buffer của NIC (cần kiểm tra ethtool -g), hỏng cáp/transceiver hoặc lệch tốc độ duplex."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Linux — Phân tích tiến trình, tài nguyên mở và hành vi hệ thống"
+    questions:
+      - index: 0
+        question: "Bạn sử dụng lsof hoặc fuser để tìm tiến trình đang giữ file hoặc socket khiến thao tác bị chặn như thế nào?"
+        knowledge: "Tìm tiến trình đang khóa tệp hoặc giữ socket bằng lsof và fuser: dùng lsof <path> hoặc fuser -v <mount_or_file> để liệt kê chính xác PID, user và chế độ mở đang giữ tệp/thư mục khiến umount báo \"target is busy\" hoặc không thể giải phóng không gian đĩa; dùng lsof -i :<port> để tìm tiến trình chiếm cổng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn điều tra tình trạng hết file descriptor bằng cách nào?"
+        knowledge: "Điều tra sự cố hết File Descriptor (\"Too many open files\"): phân biệt lỗi chạm ngưỡng tiến trình (EMFILE - kiểm tra ls /proc/PID/fd | wc -l so với giới hạn ulimit -n / LimitNOFILE) với lỗi chạm trần toàn hệ thống (ENFILE - kiểm tra /proc/sys/fs/file-nr), sau đó dùng lsof -p <PID> xác định loại FD bị rò rỉ (socket CLOSE_WAIT hay file không đóng)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn kiểm tra giới hạn ulimit và giới hạn cgroup khi tiến trình không mở thêm file hoặc socket được ra sao?"
+        knowledge: "Kiểm tra giới hạn tài nguyên ulimit và systemd/cgroup cho tiến trình đang chạy: đọc trực tiếp tệp /proc/<PID>/limits (thay vì chỉ chạy ulimit -n trong shell của chính mình vì giá trị kế thừa khác nhau), kiểm tra cấu hình LimitNOFILE trong systemd unit và kiểm tra giới hạn pids/memory/io trong cây cgroup của tiến trình."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn dùng strace để xác định system call bị lỗi, bị chặn hoặc trả về errno bất thường như thế nào?"
+        knowledge: "Sử dụng strace (-f -p <PID> -e trace=... -T) tìm lỗi syscall thực tế: theo dõi các system call tiến trình đang gọi để bắt chính xác lời gọi thất bại kèm mã lỗi errno (như EACCES thiếu quyền, ENOENT thiếu file, EAGAIN/ETIMEDOUT mạng, EMFILE hết FD) hoặc phát hiện syscall nào đang bị treo chặn lâu bất thường."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn lựa chọn perf hoặc eBPF khi cần tìm điểm nóng CPU hoặc latency kernel sâu hơn ra sao?"
+        knowledge: "Lựa chọn perf hoặc eBPF khi cần phân tích sâu không làm treo app: khi strace gây overhead ptrace quá lớn hoặc cần nhìn sâu vào hàm nội bộ user-space/kernel-space và độ trễ phân bố, dùng perf top/perf record vẽ CPU flamegraph tìm điểm nóng code, hoặc dùng công cụ eBPF (bcc/bpftrace) đo latency kernel/I/O với overhead rất thấp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn phân biệt tiến trình đang chạy, sleeping, uninterruptible sleep và zombie trong Linux như thế nào?"
+        knowledge: "Phân biệt bốn trạng thái tiến trình phổ biến trong Linux (ps/top): R (Running/Runnable - đang chạy trên CPU hoặc sẵn sàng trong hàng đợi), S (Interruptible Sleep - ngủ chờ sự kiện/nhận dữ liệu, có thể đánh thức bởi signal), D (Uninterruptible Sleep - ngủ cứng chờ I/O kernel hoàn tất, không nhận signal kể cả SIGKILL) và Z (Zombie - đã thoát nhưng chờ tiến trình cha gọi wait() thu hồi mã thoát)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn xác định nguyên nhân tiến trình ở trạng thái D kéo dài và các thiết bị I/O liên quan ra sao?"
+        knowledge: "Điều tra tiến trình kẹt trạng thái D-state kéo dài: đọc /proc/<PID>/stack (hoặc wchan trong ps) để xem chính xác hàm kernel nơi tiến trình đang đứng chờ (ví dụ chờ NFS server, block I/O device, mutex filesystem), sau đó đối chiếu với iostat, dmesg và trạng thái kết nối storage mạng để tìm thiết bị treo."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn điều tra một tiến trình zombie không được thu hồi bằng cách xem quan hệ parent-child như thế nào?"
+        knowledge: "Xử lý và điều tra tiến trình Zombie (Z-state): tiến trình zombie không tiêu thụ CPU hay RAM (chỉ giữ một mục nhỏ trong bảng tiến trình/PID), và không thể kill bằng SIGKILL vì nó đã chết rồi; cần kiểm tra PPID trong ps -ef để tìm tiến trình cha bị lỗi/treo không gọi wait(), xử lý hoặc khởi động lại tiến trình cha đó."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn kiểm tra memory mapping và RSS của tiến trình qua /proc/PID/smaps khi nghi ngờ memory leak ra sao?"
+        knowledge: "Phân tích rò rỉ bộ nhớ tiến trình qua /proc/<PID>/smaps (và smaps_rollup): đối chiếu sự tăng trưởng của RSS, PSS và Private_Dirty theo thời gian, nhóm theo từng dải địa chỉ (heap [heap], vùng mmap ẩn [anon], stack hoặc thư viện) để biết phần bộ nhớ phình to nằm ở heap ứng dụng hay vùng mmap gốc nào."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Linux — Chẩn đoán filesystem, lưu trữ và mạng nâng cao"
+    questions:
+      - index: 0
+        question: "Bạn xác định filesystem hoặc mount point nào đầy bằng df và du mà không nhầm file đã bị xóa nhưng còn mở ra sao?"
+        knowledge: "Đối chiếu df và du không bỏ sót \"deleted open files\": df đọc trực tiếp bảng cấp phát block của filesystem còn du -shx chỉ cộng kích thước các file còn tên trong cây thư mục; nếu df báo 100% nhưng du thấp hơn nhiều, dùng lsof +L1 (hoặc tìm liên kết (deleted)) để phát hiện tiến trình đang giữ file đã xóa khiến kernel chưa giải phóng block đĩa."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sử dụng find hoặc công cụ tương đương để tìm file lớn mới phát sinh trong khoảng thời gian sự cố như thế nào?"
+        knowledge: "Tìm tệp lớn hoặc mới phình to trong khung thời gian sự cố: dùng find <mount> -xdev -type f -size +100M (tránh quét sang mount point khác nhờ -xdev) kết hợp -mtime/-mmin tìm các tệp thay đổi gần đây, hoặc dùng ncdu/du -hx --max-depth=2 để nhanh chóng khoanh vùng thư mục tăng đột biến."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn kiểm tra inode exhaustion khi dung lượng đĩa vẫn còn nhưng ứng dụng không tạo được file ra sao?"
+        knowledge: "Kiểm tra cạn kiệt Inode (\"No space left on device\" dù df -h còn trống): chạy df -i để xem cột IUse% của từng mount point; nếu IUse% đạt 100%, nguyên nhân do hàng triệu file nhỏ/tạm/session bị tạo ra mà không dọn; tìm thư mục chứa nhiều file nhất để xử lý."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn xác định mount bị read-only hoặc filesystem chuyển sang chế độ bảo vệ sau lỗi I/O bằng cách nào?"
+        knowledge: "Phát hiện filesystem bị remount sang chế độ Read-Only bảo vệ dữ liệu: kiểm tra cột options trong mount hoặc /proc/mounts xem có xuất hiện cờ ro thay vì rw không, đồng thời kiểm tra dmesg để tìm các thông báo lỗi I/O đĩa hoặc lỗi metadata ext4/XFS buộc kernel chuyển sang remount-ro."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn kiểm tra lỗi filesystem và lựa chọn thời điểm chạy công cụ sửa chữa phù hợp ra sao?"
+        knowledge: "Kiểm tra và sửa lỗi filesystem an toàn: tuyệt đối không chạy fsck/xfs_repair ở chế độ sửa chữa lên phân vùng đang được mount ghi (rw) vì sẽ gây hỏng dữ liệu nặng; phải unmount (hoặc boot vào rescue mode/initramfs với rootfs), chụp backup/snapshot block device nếu dữ liệu quan trọng rồi mới chạy e2fsck/xfs_repair."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn phân biệt disk full, inode full, quota exceeded và permission denied qua thông báo lỗi như thế nào?"
+        knowledge: "Phân biệt bốn lỗi truy cập/lưu trữ qua mã lỗi hệ thống: disk full báo ENOSPC (\"No space left on device\" kèm df -h đầy); inode full cũng báo ENOSPC nhưng df -h còn trống còn df -i đạt 100%; quota exceeded báo EDQUOT (\"Disk quota exceeded\"); permission denied báo EACCES/EPERM (kiểm tra chmod/chown, ACL, SELinux hoặc mount ro báo EROFS)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn xác định một service bị chậm do DNS lookup, TCP connect hay xử lý ứng dụng bằng phép đo nào?"
+        knowledge: "Tách phân đoạn độ trễ mạng/ứng dụng bằng phép đo thời gian từng pha: dùng curl -w \"dns:%{time_namelookup} connect:%{time_connect} tls:%{time_appconnect} ttfb:%{time_starttransfer} total:%{time_total}\\n\" để tách rõ độ trễ thuộc về phân giải DNS, bắt tay TCP, bắt tay TLS hay thời gian ứng dụng phía sau xử lý trả byte đầu tiên (TTFB)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sử dụng tcpdump để xác nhận handshake, retransmission và reset trong một kết nối lỗi ra sao?"
+        knowledge: "Phân tích kết nối lỗi ở tầng gói tin với tcpdump: bắt gói lọc theo host và cổng (tcpdump -i any -nn host <ip> and port <port> -w cap.pcap) để xác nhận có đủ 3 bước SYN/SYN-ACK/ACK không, có gói RST bị firewall/ứng dụng từ chối tức thì không, hay có gói SYN/data bị Retransmission do mất gói/firewall drop im lặng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn đánh giá tác động của firewall local hoặc SELinux/AppArmor tới khả năng mở cổng dịch vụ như thế nào?"
+        knowledge: "Kiểm tra chặn kết nối từ Firewall nội bộ và MAC (SELinux/AppArmor): kiểm tra luật iptables/nftables/firewalld xem gói tin đến cổng có bị DROP/REJECT không; nếu firewall đã mở nhưng service vẫn báo Permission denied khi bind port lạ hoặc đọc thư mục, kiểm tra log từ chối AVC trong /var/log/audit/audit.log (ausearch -m avc) hoặc dmesg của AppArmor."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn xác định khi nào cần kiểm tra conntrack table hoặc giới hạn socket trong sự cố kết nối chập chờn ra sao?"
+        knowledge: "Điều tra sự cố kết nối chập chờn do đầy bảng conntrack hoặc socket queue: kiểm tra dmesg xem có cảnh báo \"nf_conntrack: table full, dropping packet\" và đối chiếu conntrack_count với conntrack_max; kiểm tra nstat/netstat -s xem có tăng ListenOverflows/ListenDrops khi hàng đợi SYN/accept bị tràn ở mức tải cao."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 7
+    groupName: "Linux — Khởi động, nhân hệ điều hành, thời gian và thay đổi cấu hình"
+    questions:
+      - index: 0
+        question: "Bạn điều tra máy Linux không thể boot bằng cách sử dụng rescue mode, boot log và initramfs như thế nào?"
+        knowledge: "Quy trình khôi phục và chẩn đoán máy Linux không boot được: khởi động vào rescue mode / Live ISO hoặc emergency shell (initramfs), kiểm tra thông báo lỗi dừng trên màn hình console, mount các phân vùng kiểm tra /etc/fstab, file cấu hình GRUB, thư mục /boot (initramfs/vmlinuz) và đọc log lần boot lỗi trước từ /var/log/journal."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn phân biệt lỗi kernel panic, lỗi bootloader và lỗi mount root filesystem qua bằng chứng nào?"
+        knowledge: "Phân biệt ba loại lỗi khởi động qua triệu chứng màn hình console: lỗi bootloader (GRUB prompt, thiếu phân vùng/tệp grub.cfg trước khi nạp kernel); lỗi mount rootfs (kernel đã chạy nhưng rơi vào shell initramfs với thông báo không tìm thấy UUID/LVM/thiết bị root); lỗi kernel panic (kernel chạy dở thì dump stack trace và treo cứng, thường do hỏng initramfs, bug driver hoặc thiếu ổ boot)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn kiểm tra cấu hình GRUB hoặc tham số kernel khi sự cố xuất hiện sau một lần nâng cấp như thế nào?"
+        knowledge: "Kiểm tra cấu hình GRUB và tham số kernel sau nâng cấp: đối chiếu file /boot/grub2/grub.cfg (hoặc /boot/grub/grub.cfg) và /etc/default/grub, xem /proc/cmdline của lần chạy hiện tại và kiểm tra xem kernel mới cài có sinh đủ file initramfs tương ứng hay có tham số mới gây xung đột phần cứng để chọn thử kernel ổn định trước đó từ menu GRUB."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn xác định module kernel hoặc driver vừa thay đổi có liên quan tới lỗi thiết bị bằng cách nào?"
+        knowledge: "Xác định module kernel/driver mới thay đổi gây lỗi thiết bị: chạy lsmod và modinfo <module> để xem driver đang nạp và phiên bản, kiểm tra log dmesg lúc nạp module tìm lỗi firmware/ABI, và đối chiếu lịch sử cập nhật kernel/kmod gần nhất để kiểm thử nạp lại phiên bản driver ổn định cũ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn kiểm tra thời gian hệ thống, NTP và lệch đồng hồ khi log từ nhiều máy không khớp timeline ra sao?"
+        knowledge: "Kiểm tra đồng bộ thời gian NTP tránh sai lệch timeline đa máy: đối chiếu đồng hồ các máy với nguồn chuẩn bằng chronyc tracking/sources (hoặc ntpq -p), kiểm tra offset hiện tại, trạng thái stratum và khả năng truy cập UDP/123 tới NTP server nội bộ, bảo đảm log từ các node khớp nhau khi ghép timeline."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn dùng timedatectl hoặc công cụ tương đương để xác minh timezone và trạng thái đồng bộ thời gian như thế nào?"
+        knowledge: "Xác minh múi giờ và trạng thái đồng bộ hệ thống qua timedatectl: kiểm tra Time zone (cảnh giác ứng dụng ghi log giờ local trong khi máy khác dùng UTC), trường \"System clock synchronized: yes\" và \"NTP service: active\" để chắc chắn đồng hồ không trôi tự do."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn kiểm tra dung lượng journal và chính sách log rotation khi log chiếm hết filesystem ra sao?"
+        knowledge: "Xử lý nhật ký chiếm đầy đĩa trên Linux: kiểm tra dung lượng journal bằng journalctl --disk-usage và cấu hình giới hạn trong /etc/systemd/journald.conf (SystemMaxUse), kiểm tra các file log ứng dụng phình to do logrotate lỗi/bị kẹt hoặc tiến trình giữ file đã xóa; dọn dẹp an toàn bằng journalctl --vacuum-size sau khi đã trích xuất bằng chứng cần thiết."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn phân biệt lỗi ứng dụng với lỗi kernel từ core dump, stack trace và kernel messages như thế nào?"
+        knowledge: "Phân biệt lỗi ứng dụng (User-space Crash) và lỗi nhân (Kernel Crash/Panic): lỗi ứng dụng tạo core dump ở user-space kèm tín hiệu như SIGSEGV/SIGABRT, chỉ làm chết tiến trình đó và hệ điều hành vẫn chạy bình thường (xem stack trace qua gdb/coredumpctl); lỗi kernel tạo Kernel Oops/Panic trong dmesg/vmcore làm treo hoặc reboot toàn máy chủ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn lựa chọn cách thu thập core dump mà vẫn bảo vệ thông tin nhạy cảm trong bộ nhớ tiến trình ra sao?"
+        knowledge: "Thu thập Core Dump phục vụ gỡ lỗi mà vẫn bảo vệ bí mật: kiểm soát quyền truy cập thư mục lưu dump (coredumpctl / /var/lib/systemd/coredump chỉ root đọc), dùng coredump_filter bỏ qua vùng shared memory không cần thiết, truyền tải qua kênh mã hóa và làm sạch/hạn chế lưu lâu dài nếu tiến trình giữ khóa mật mã hoặc PII trong RAM."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn kiểm tra một bản cập nhật package làm thay đổi dependency hoặc service behavior như thế nào?"
+        knowledge: "Kiểm tra tác động từ bản cập nhật package lên dependency và dịch vụ: tra cứu lịch sử cài/nâng cấp kèm mốc thời gian chính xác qua /var/log/apt/history.log, /var/log/dpkg.log hoặc dnf/yum history, đối chiếu danh sách thư viện liên kết động (ldd) và các file cấu hình mặc định (.dpkg-new/.rpmnew) bị thay đổi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn xác định cấu hình nào đã thay đổi giữa lần chạy tốt và lần chạy lỗi bằng lịch sử package và configuration management ra sao?"
+        knowledge: "Truy vết thay đổi cấu hình giữa trạng thái tốt và lỗi: đối chiếu lịch sử quản trị cấu hình (Ansible/Chef/Puppet/GitOps), kiểm tra mốc thời gian chỉnh sửa các tệp trong /etc (find /etc -mtime -N), sử dụng công cụ đối chiếu như rpm -Va / debsums để phát hiện tệp hệ thống hoặc cấu hình bị sửa sai khác so với gói chuẩn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 8
+    groupName: "Windows — Nhật ký sự kiện và dịch vụ hệ thống"
+    questions:
+      - index: 0
+        question: "Bạn dùng Windows Event Viewer để xác định thời điểm và nguồn phát sinh lỗi hệ thống như thế nào?"
+        knowledge: "Dùng Windows Event Viewer khoanh vùng thời điểm và nguồn lỗi: mở Event Viewer -> Windows Logs (System/Application) và Applications and Services Logs, đối chiếu cột Date and Time với thời điểm sự cố, lọc các sự kiện mức Error/Critical và đọc chi tiết Source (Provider), Event ID cùng tab Details (XML) để xác định thành phần phát sinh."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn phân biệt Windows System log, Application log và Security log trong quá trình điều tra ra sao?"
+        knowledge: "Phân biệt ba nhật ký sự kiện cốt lõi trên Windows: System log ghi sự kiện của hệ điều hành, driver, dịch vụ hệ thống và tắt máy đột ngột; Application log ghi lỗi và crash của ứng dụng user-space và runtime (.NET, IIS, SQL); Security log ghi sự kiện xác thực, đăng nhập thành công/thất bại, leo thang quyền và audit truy cập tài nguyên."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn lọc event theo Event ID, provider và thời gian để tìm lỗi liên quan đến một dịch vụ như thế nào?"
+        knowledge: "Kỹ thuật lọc Event Viewer chính xác theo Event ID và Provider: dùng \"Filter Current Log\" chọn khoảng thời gian sự cố, lọc theo Event Level (Critical/Error/Warning), nhập Event Source của dịch vụ hoặc Event ID đặc trưng (như 7000/7023/7031 lỗi service, 41/6008 tắt nguồn đột ngột, 1000/1026 app crash) để loại bỏ nhiễu thông thường."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sử dụng Reliability Monitor để liên hệ crash ứng dụng với driver hoặc Windows update ra sao?"
+        knowledge: "Khai thác Reliability Monitor (perfmon /rel) truy vết nguyên nhân crash: xem biểu đồ lịch sử ổn định theo từng ngày để đối chiếu trực quan thời điểm xuất hiện Application failures / Windows failures với các mốc cài đặt Windows Update, cập nhật phần mềm hoặc driver diễn ra ngay trước đó."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn lựa chọn PowerShell Get-WinEvent để truy vấn log diện rộng và lưu bằng chứng như thế nào?"
+        knowledge: "Truy vấn và xuất bằng chứng log quy mô lớn bằng PowerShell Get-WinEvent: dùng Get-WinEvent -FilterHashtable @{LogName='System','Application'; Level=1,2,3; StartTime=...} để lọc nhanh tại phía provider (nhanh hơn Get-EventLog cũ), hỗ trợ truy vấn từ xa nhiều máy và xuất ra CSV/EVTX lưu trữ bằng chứng điều tra."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn xác định một Windows service không khởi động do dependency hoặc tài khoản chạy dịch vụ bằng cách nào?"
+        knowledge: "Chẩn đoán Windows Service không khởi động do dependency hoặc tài khoản: kiểm tra System log các Event ID 7000, 7001 (dịch vụ phụ thuộc không chạy), 7009 (timeout) và 7038/7041 (sai mật khẩu service account hoặc thiếu quyền \"Log on as a service\"); kiểm tra tab Dependencies và Log On trong services.msc."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sử dụng Get-Service và sc query để kiểm tra trạng thái service như thế nào?"
+        knowledge: "Kiểm tra trạng thái dịch vụ qua CLI bằng Get-Service và sc query: Get-Service hiển thị nhanh Status (Running/Stopped/StartPending) và liên kết RequiredServices/DependentServices trong PowerShell; sc queryex <name> cung cấp thêm thông tin PID, Win32_Exit_Code và Service_Exit_Code giúp tra cứu chính xác mã lỗi thoát của dịch vụ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn kiểm tra service startup type, recovery action và dependency khi service liên tục dừng ra sao?"
+        knowledge: "Kiểm tra cấu hình phục hồi và phụ thuộc khi service liên tục dừng: xem tab Recovery (hoặc sc qfailure) để biết hành động khi crash (Restart vs Take No Action có che giấu vòng lặp crash không), kiểm tra Startup Type (Automatic vs Delayed Start tránh race condition lúc boot) và đối chiếu Application log tìm ngoại lệ khiến tiến trình tự thoát."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 9
+    groupName: "Windows — Tiến trình, hiệu năng, bộ nhớ và crash dump"
+    questions:
+      - index: 0
+        question: "Bạn sử dụng Task Manager hoặc Resource Monitor để xác định tiến trình gây CPU, memory hoặc disk usage cao như thế nào?"
+        knowledge: "Dùng Task Manager và Resource Monitor khoanh vùng nút thắt Windows: Task Manager cho cái nhìn nhanh %CPU, Memory, Disk, Network theo ứng dụng; Resource Monitor (resmon) đi sâu hơn vào từng tiến trình với biểu đồ Hard Faults/sec, dung lượng Commit/Working Set, danh sách tệp đĩa đang đọc/ghi (Disk Activity với response time ms) và kết nối TCP theo PID."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn lựa chọn Process Explorer để kiểm tra handle, DLL và quan hệ tiến trình khi Task Manager chưa đủ thông tin ra sao?"
+        knowledge: "Sử dụng Sysinternals Process Explorer khi Task Manager thiếu chiều sâu: xem cây tiến trình cha-con, kiểm tra chữ ký số và đường dẫn binary/command line đầy đủ, liệt kê mọi Handle (file, registry key, mutex) và danh sách DLL đang nạp vào tiến trình, cùng tab Threads xem call stack của thread đang ăn CPU cao."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn dùng Performance Monitor để thu thập counter trong thời gian dài và xác định xu hướng bất thường như thế nào?"
+        knowledge: "Thu thập dữ liệu xu hướng dài hạn với Performance Monitor (perfmon): tạo Data Collector Set ghi các bộ đếm hiệu năng theo chu kỳ cố định (ví dụ mỗi 15 giây) thành tệp .blg/.csv trong nhiều giờ/ngày, giúp bắt được xu hướng rò rỉ bộ nhớ chậm hoặc đỉnh tải lặp lại theo lịch mà quan sát trực tiếp bỏ sót."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn lựa chọn các counter Processor, Memory, PhysicalDisk và Network Interface để chẩn đoán nút thắt nào?"
+        knowledge: "Bộ Performance Monitor counters chuẩn để chẩn đoán nút thắt Windows: Processor(_Total)\\% Processor Time & % Privileged Time và System\\Processor Queue Length (CPU); Memory\\Available MBytes, Committed Bytes, Pages/sec và Pool Nonpaged Bytes (Memory); PhysicalDisk\\Avg. Disk sec/Read-Write, Current Disk Queue Length (Disk); Network Interface\\Bytes Total/sec và Packets Outbound/Received Discarded-Errors (Network)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn phân biệt Available MBytes, Committed Bytes và Working Set khi điều tra bộ nhớ Windows ra sao?"
+        knowledge: "Phân biệt ba chỉ số bộ nhớ Windows (Available MBytes, Committed Bytes, Working Set): Available MBytes là RAM vật lý sẵn sàng cấp ngay (Free + Standby cache); Working Set là RAM vật lý hiện đang ánh xạ cho các tiến trình; Committed Bytes là tổng bộ nhớ ảo riêng tư (private) đã cam kết cấp phát trên toàn hệ thống (bị giới hạn bởi Commit Limit = RAM + Pagefile)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn xác định tiến trình nào gây hard faults hoặc paging nhiều qua Resource Monitor và Performance Monitor như thế nào?"
+        knowledge: "Xác định tiến trình gây Hard Faults / Paging cao trên Windows: mở tab Memory trong Resource Monitor sắp xếp theo cột \"Hard Faults/sec\" để thấy ngay PID nào liên tục đọc trang từ pagefile/file ánh xạ; đồng thời theo dõi Memory\\Pages Input/sec và Process(*)\\Page Faults/sec trong Performance Monitor để đo cường độ theo thời gian."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn phân biệt hard fault với lỗi bộ nhớ phần cứng trong ngữ cảnh Windows như thế nào?"
+        knowledge: "Phân biệt Hard Fault (Paging) với lỗi phần cứng RAM trên Windows: Hard Fault trong Resource Monitor/Perfmon hoàn toàn là sự kiện phần mềm bình thường của Virtual Memory Manager khi cần đọc trang dữ liệu từ ổ đĩa (pagefile hoặc file ánh xạ) vào RAM (tương đương major page fault trên Linux); ngược lại lỗi RAM vật lý gây màn hình xanh BSOD (MEMORY_MANAGEMENT), lỗi ECC/WHEA trong System log và hỏng dữ liệu ngẫu nhiên."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn kiểm tra pagefile, commit limit và dấu hiệu hệ thống thiếu bộ nhớ như thế nào?"
+        knowledge: "Kiểm tra dấu hiệu cạn kiệt Commit Limit và cấu hình Pagefile: kiểm tra tỷ lệ Memory\\Committed Bytes so với Memory\\Commit Limit trong Perfmon (nếu tiến sát 90–100%, hệ thống từ chối cấp phát bộ nhớ mới gây crash ứng dụng hàng loạt kèm Event ID 2004 Resource-Exhaustion-Detector trong System log dù RAM vật lý đôi khi chưa hết do pagefile nhỏ hoặc bị tắt)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn điều tra ứng dụng bị kết thúc do resource exhaustion hoặc access violation bằng event và dump ra sao?"
+        knowledge: "Điều tra ứng dụng chết đột ngột do Access Violation hay Resource Exhaustion: kiểm tra Application log Event ID 1000 (Application Error với mã ngoại lệ như 0xc0000005 Access Violation hoặc 0xc0000409 Stack Buffer Overrun) và Event ID 1026 (.NET Runtime), đối chiếu với dump thu thập được để xác định chính xác module DLL và hàm gây lỗi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sử dụng Windows Error Reporting hoặc crash dump để tìm module gây crash như thế nào?"
+        knowledge: "Khai thác Windows Error Reporting (WER) và Crash Dump tìm module lỗi: kiểm tra thư mục báo cáo WER (%ProgramData%\\Microsoft\\Windows\\WER) và bật LocalDumps trong registry để tự động lưu file .dmp khi app crash; mở file .dmp bằng WinDbg chạy !analyze -v để xem chính xác exception code, faulty module và call stack tại thời điểm sập."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn xác định khi nào cần dùng ProcDump để thu dump theo điều kiện thay vì chụp thủ công ra sao?"
+        knowledge: "Sử dụng Sysinternals ProcDump bắt lỗi theo điều kiện tự động: thay vì chờ bấm chụp tay không kịp lúc lỗi xảy ra, chạy procdump với điều kiện kích hoạt như -e (khi có unhandled/first-chance exception), -c <cpu%> -s <giây> (khi CPU tăng cao kéo dài), -m <MB> (khi commit memory vượt ngưỡng) hoặc -h (khi cửa sổ bị treo không phản hồi) để thu dump đúng khoảnh khắc lỗi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 10
+    groupName: "Windows — File handle, hệ thống tệp, lưu trữ và SMB"
+    questions:
+      - index: 0
+        question: "Bạn kiểm tra file handle bị giữ khiến không thể xóa hoặc thay thế một file đang được sử dụng như thế nào?"
+        knowledge: "Xác định nguyên nhân không thể xóa/ghi đè tệp đang bị khóa trên Windows: Windows áp dụng cơ chế khóa tệp chặt chẽ (file locking) khi có tiến trình đang mở handle hoặc nạp DLL/EXE vào bộ nhớ, khiến thao tác xóa/cập nhật báo \"The action can't be completed because the file is open in another program\" (Sharing Violation)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sử dụng Handle hoặc Process Explorer để xác định tiến trình đang khóa file ra sao?"
+        knowledge: "Tìm chính xác tiến trình đang khóa tệp bằng Handle hoặc Process Explorer: dùng Sysinternals handle.exe <tên_file> (hoặc trong Process Explorer nhấn Ctrl+F tìm theo đường dẫn tệp, hoặc tab Associated Handles trong Resource Monitor) để xác định PID, tên tiến trình và giá trị Handle đang giữ khóa."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn kiểm tra dung lượng volume, shadow copies và quota khi Windows báo hết dung lượng như thế nào?"
+        knowledge: "Kiểm tra hết dung lượng đĩa thực chất trên Windows (Volume, Shadow Copies, Quota): đối chiếu Get-Volume với công cụ phân tích thư mục (như WinDirStat/TreeSize chạy quyền Admin để thấy cả System Volume Information); kiểm tra dung lượng chiếm dụng của Volume Shadow Copies qua vssadmin list shadowstorage và kiểm tra giới hạn Disk Quota per-user trên NTFS."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn dùng chkdsk hoặc công cụ kiểm tra filesystem phù hợp và đánh giá rủi ro trước khi sửa chữa ra sao?"
+        knowledge: "Sử dụng chkdsk an toàn và đánh giá rủi ro trước khi sửa lỗi NTFS: chạy chế độ chỉ đọc (chkdsk <drive>: hoặc Repair-Volume -Scan) để kiểm tra lỗi cấu trúc filesystem mà không làm gián đoạn hay thay đổi dữ liệu; nếu cần sửa (/f hoặc /r), phải lên lịch bảo trì (chấp nhận unmount volume hoặc reboot với ổ hệ thống) và sao lưu dữ liệu trọng yếu trước để phòng ngừa mất file đang hỏng nặng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn phân biệt lỗi volume, lỗi storage driver và lỗi thiết bị vật lý qua Event Viewer và SMART data như thế nào?"
+        knowledge: "Phân biệt lỗi logic filesystem, lỗi storage driver và lỗi đĩa vật lý trên Windows: lỗi logic NTFS báo sự kiện Ntfs (Event ID 55/98); lỗi đường truyền/driver/controller báo Disk/stornvme/storachi (Event ID 129 reset device, 153 retry I/O) trong System log; lỗi phần cứng vật lý kiểm tra bằng dữ liệu S.M.A.R.T / Get-StorageReliabilityCounter (ReadErrorsUncorrected, Wear, Temperature)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sử dụng Get-Disk, Get-Volume và Get-PhysicalDisk để kiểm tra trạng thái lưu trữ như thế nào?"
+        knowledge: "Kiểm tra ba tầng lưu trữ bằng PowerShell Storage Cmdlets: Get-PhysicalDisk kiểm tra sức khỏe phần cứng (OperationalStatus, HealthStatus, MediaType); Get-Disk kiểm tra bảng phân vùng và trạng thái Online/ReadOnly; Get-Volume kiểm tra định dạng NTFS/ReFS, HealthStatus và dung lượng còn trống từng phân vùng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn xác định một tiến trình gây disk queue cao bằng Resource Monitor hoặc Performance Monitor ra sao?"
+        knowledge: "Tìm tiến trình gây hàng đợi đĩa (Disk Queue) cao trên Windows: mở tab Disk của Resource Monitor theo dõi phần \"Processes with Disk Activity\" (Read/Write B/sec) và \"Storage\" (Disk Queue Length, Response Time ms), hoặc dùng Perfmon kiểm tra đối tượng Process\\IO Data Bytes/sec cùng PhysicalDisk\\Current Disk Queue Length."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn kiểm tra SMB share hoặc mapped drive chậm bằng cách tách DNS, network và server-side latency như thế nào?"
+        knowledge: "Chẩn đoán truy cập SMB share / Mapped Drive chậm theo từng tầng: kiểm tra phân giải tên (DNS/NetBIOS phân giải đúng IP file server không), kiểm tra độ trễ mạng và mất gói giữa client-server (ping/Test-NetConnection/pktmon), kiểm tra phiên bản SMB và encryption/signing overhead (Get-SmbConnection), và đối chiếu trực tiếp hiệu năng đọc/ghi cục bộ trên file server để tách lỗi phía server lưu trữ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 11
+    groupName: "Windows — Chẩn đoán mạng, DNS, firewall và bắt gói tin"
+    questions:
+      - index: 0
+        question: "Bạn sử dụng ipconfig, route print và Get-NetIPConfiguration để kiểm tra cấu hình mạng Windows ra sao?"
+        knowledge: "Kiểm tra cấu hình mạng Windows bằng CLI chuẩn: ipconfig /all xem IP, subnet mask, gateway, DNS servers, DHCP lease và DNS suffix; route print (hoặc Get-NetRoute) kiểm tra bảng định tuyến và metric giữa nhiều card mạng; Get-NetIPConfiguration cung cấp cái nhìn tổng hợp sạch sẽ bằng PowerShell."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn xác định DNS cache hoặc DNS suffix khiến một hostname được phân giải sai bằng lệnh nào?"
+        knowledge: "Kiểm tra DNS cache và DNS suffix gây phân giải sai tên miền trên Windows: dùng ipconfig /displaydns kiểm tra bản ghi đang cache (hoặc Resolve-DnsName <host> để xem chi tiết TTL và server trả lời), đối chiếu với file hosts (%SystemRoot%\\System32\\drivers\\etc\\hosts) và danh sách DNS Suffix Search List trong ipconfig /all vì suffix tự động nối có thể làm truy vấn nhầm tên nội bộ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn dùng Test-NetConnection để phân biệt lỗi DNS với lỗi TCP port reachability như thế nào?"
+        knowledge: "Dùng Test-NetConnection tách lỗi DNS, ICMP và TCP Port trên Windows: chạy Test-NetConnection -ComputerName <host> -Port <port> để PowerShell báo rõ từng bước: NameResolutionSucceeded (DNS có thành công không và phân giải ra IP nào), PingSucceeded và TcpTestSucceeded (bắt tay TCP 3 bước tới đúng cổng đích có thông không)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn kiểm tra firewall rule và Windows Filtering Platform khi kết nối bị chặn như thế nào?"
+        knowledge: "Kiểm tra Windows Defender Firewall và Windows Filtering Platform (WFP): kiểm tra trạng thái profile mạng (Domain/Private/Public) và luật cho phép/chặn bằng Get-NetFirewallRule / wf.msc; bật ghi log dropped packets của Windows Firewall hoặc dùng auditpol/netsh wfp show filters để phát hiện kết nối bị chặn bởi WFP filter (kể cả từ phần mềm bảo mật bên thứ ba)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sử dụng netstat hoặc Get-NetTCPConnection để xác định socket và trạng thái kết nối bất thường ra sao?"
+        knowledge: "Kiểm tra socket và trạng thái kết nối mạng bằng netstat và PowerShell: dùng netstat -ano (hoặc Get-NetTCPConnection) xem cổng nào đang LISTENING kèm PID sở hữu (OwningProcess), phát hiện hàng loạt kết nối kẹt ở trạng thái SYN_SENT (tường lửa chặn hoặc đích không phản hồi), CLOSE_WAIT (ứng dụng quên đóng socket) hay TIME_WAIT."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn điều tra ephemeral port exhaustion và TIME_WAIT tăng cao trong Windows như thế nào?"
+        knowledge: "Điều tra cạn kiệt Ephemeral Port và bùng nổ TIME_WAIT trên Windows: khi ứng dụng mở-đóng hàng nghìn kết nối ngắn mỗi giây tới cùng đích mà không dùng connection pooling, dải cổng động (xem qua netsh int ipv4 show dynamicport tcp) bị lấp đầy bởi kết nối TIME_WAIT khiến kết nối mới thất bại (WSAENOBUFS/10055); dùng Get-NetTCPConnection nhóm theo OwningProcess và State để xác định tiến trình thủ phạm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn xác định adapter hoặc driver mạng gây packet loss bằng Performance Monitor và event logs ra sao?"
+        knowledge: "Xác định adapter hoặc driver mạng gây mất gói trên Windows: kiểm tra các counter Network Interface\\Packets Received Discarded, Packets Received Errors và Packets Outbound Errors trong Perfmon, kết hợp Get-NetAdapterStatistics và lọc System log theo nguồn e1dexpress/mlx/netvsc tìm cảnh báo mất link hoặc driver reset."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sử dụng pktmon, netsh trace hoặc công cụ tương đương để thu thập bằng chứng mạng như thế nào?"
+        knowledge: "Thu thập gói tin chẩn đoán tích hợp sẵn trên Windows bằng pktmon hoặc netsh trace: khi không thể cài Wireshark lên server production, dùng pktmon start --capture (hỗ trợ theo dõi cả điểm gói tin bị drop bởi WFP/firewall trên đường đi nội bộ Windows) hoặc netsh trace start capture=yes tracefile=... rồi chuyển đổi .etl sang .pcapng để phân tích chi tiết."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 12
+    groupName: "Windows — Cập nhật, bảo mật, sửa lỗi hệ thống và thu thập dump"
+    questions:
+      - index: 0
+        question: "Bạn phân tích lỗi sau Windows update bằng cách so sánh build, driver và lịch sử cài đặt ra sao?"
+        knowledge: "Truy vết lỗi phát sinh sau Windows Update: đối chiếu số OS Build/UBR qua winver hoặc Get-ComputerInfo, xem lịch sử bản vá vừa cài (Get-HotFix / Event Viewer Setup log) và danh sách driver mới cập nhật (driverquery /v hoặc pnputil /enum-drivers), rồi so sánh với thời điểm bắt đầu xuất hiện crash/lỗi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn xác định khi nào cần dùng Safe Mode hoặc clean boot để cô lập xung đột phần mềm như thế nào?"
+        knowledge: "Khi nào dùng Safe Mode hay Clean Boot để cô lập xung đột phần mềm: Safe Mode chỉ nạp nhân tối thiểu và driver/dịch vụ thiết yếu của Windows (giúp xác định lỗi có do driver bên thứ ba hay dịch vụ nền không); Clean Boot (msconfig tắt dịch vụ không phải Microsoft và startup apps) giữ môi trường mạng/driver chuẩn để tìm đúng ứng dụng/agent xung đột."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sử dụng DISM và System File Checker để xác minh hoặc sửa lỗi thành phần hệ điều hành ra sao?"
+        knowledge: "Sử dụng DISM và SFC kiểm tra, sửa chữa tệp hệ thống Windows bị hỏng: chạy DISM /Online /Cleanup-Image /CheckHealth (hoặc /ScanHealth và /RestoreHealth) trước để sửa kho thành phần Windows Component Store từ nguồn sạch, sau đó chạy sfc /scannow để quét và phục hồi các tệp hệ thống được bảo vệ (kiểm tra chi tiết qua CBS.log)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn đánh giá rủi ro rollback driver hoặc update khi chưa xác định được nguyên nhân gốc như thế nào?"
+        knowledge: "Rủi ro khi rollback driver hoặc gỡ bản vá Windows Update thiếu bằng chứng: gỡ mù một bản cập nhật bảo mật quan trọng có thể mở lại lỗ hổng bảo mật hoặc gây bất tương thích giữa các thành phần phụ thuộc (như phần mềm mới yêu cầu API/driver mới); cần xác minh trong log/dump xem module lỗi có thực sự thuộc bản cập nhật đó trước khi quay lui."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn kiểm tra chính sách Group Policy hoặc quyền người dùng khi một thao tác quản trị thất bại ra sao?"
+        knowledge: "Kiểm tra Group Policy (GPO) và quyền người dùng khi thao tác quản trị thất bại: chạy gpresult /r (hoặc gpresult /h report.html) để xem chính sách GPO thực tế đang áp dụng xuống máy và user (User Rights Assignment, UAC, hạn chế thực thi AppLocker/WDAC), kết hợp whoami /priv và whoami /groups kiểm tra token quyền hiện tại."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn phân biệt lỗi service account, quyền NTFS và quyền share trong sự cố truy cập tài nguyên mạng như thế nào?"
+        knowledge: "Phân biệt ba lớp quyền trong sự cố truy cập thư mục mạng Windows: lỗi Service Account (đăng nhập sai hoặc mật khẩu hết hạn làm lỗi xác thực ngay khi kết nối); lỗi Share Permission (kiểm soát truy cập qua mạng SMB—ví dụ Read-only ở mức share chặn ghi dù NTFS cho phép); lỗi NTFS Security Permission (ACL chi tiết trên tệp/thư mục cục bộ; quyền hiệu lực là phần giao chặt nhất của Share và NTFS)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn lựa chọn dump loại minidump hay memory dump đầy đủ dựa trên mục tiêu phân tích crash ra sao?"
+        knowledge: "Chọn loại Crash Dump phù hợp mục tiêu phân tích: Minidump (Small Memory Dump, vài trăm KB–vài MB) ghi thông tin thread, call stack và danh sách module tối thiểu đủ cho phân tích nhanh bug code/driver phổ biến; Full/Kernel Memory Dump ghi toàn bộ bộ nhớ tiến trình hoặc kernel RAM (nhiều GB) cần thiết khi phải kiểm tra nội dung heap, biến dữ liệu, lock hoặc rò rỉ bộ nhớ phức tạp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn bảo vệ dữ liệu nhạy cảm trong crash dump và event logs khi chuyển cho đội hỗ trợ như thế nào?"
+        knowledge: "Bảo vệ bí mật trong Crash Dump và Event Log trước khi gửi hỗ trợ: vì Full Memory Dump chứa toàn bộ RAM tiến trình (gồm mật khẩu, token, khóa phiên, PII) và Event Log có thể chứa tham số dòng lệnh nhạy cảm; chỉ chia sẻ Minidump nếu đủ dùng, rà soát/lọc các trường nhạy cảm khỏi log xuất ra và truyền qua kênh mã hóa có phân quyền kiểm soát retention."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 13
+    groupName: "macOS — Giám sát hiệu năng, unified log và crash report"
+    questions:
+      - index: 0
+        question: "Bạn sử dụng Activity Monitor để xác định tiến trình gây CPU, memory, energy hoặc disk pressure trên macOS như thế nào?"
+        knowledge: "Sử dụng Activity Monitor chẩn đoán tài nguyên trên macOS: theo dõi năm tab chuyên biệt—CPU (%CPU, CPU Time và Impact), Memory (Memory Pressure graph, Memory, Compressed Mem, Swap Used), Energy (tiến trình ngốn pin/ngăn sleep), Disk (Bytes Read/Written, IO) và Network (Rcvd/Sent Bytes & Packets) theo từng tiến trình."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn phân biệt Memory Pressure với phần trăm RAM đang sử dụng trong Activity Monitor ra sao?"
+        knowledge: "Phân biệt Memory Pressure và \"% RAM đã dùng\" trong Activity Monitor: macOS luôn tận dụng RAM rỗi cho file cache nên Memory Used cao là bình thường; đồ thị Memory Pressure (Xanh: khỏe mạnh; Vàng: bắt đầu nén/reclaim; Đỏ: thiếu RAM nghiêm trọng đang phải swap liên tục) phản ánh chính xác mức độ căng thẳng bộ nhớ thực sự."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn kiểm tra swap used, compressed memory và memory pressure khi máy Mac chạy chậm như thế nào?"
+        knowledge: "Đánh giá tình trạng thiếu RAM trên macOS qua Compressed Memory và Swap Used: khi RAM bắt đầu đầy, macOS nén các trang ít dùng vào vùng Compressed Memory trước (nhanh hơn đĩa nhưng tốn CPU); nếu Memory Pressure chuyển Vàng/Đỏ kèm Swap Used tăng nhanh và tốc độ Page-ins/Page-outs cao thì máy Mac đang nghẽn bộ nhớ thực sự."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sử dụng Console để lọc log theo process, subsystem và thời gian trong macOS ra sao?"
+        knowledge: "Khai thác Console.app lọc Unified Log trên macOS: chọn thiết bị mục tiêu, bật Include Info/Debug Messages nếu cần, và lọc kết hợp theo Process, Subsystem (như com.apple.network, com.apple.securityd), Category và mốc thời gian để xem luồng thông báo hệ thống và ứng dụng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn lựa chọn log show để truy vấn unified logging theo predicate như thế nào?"
+        knowledge: "Truy vấn lịch sử Unified Logging bằng CLI log show: dùng log show --last 30m (hoặc --start/--end) kết hợp --predicate mạnh mẽ theo process, subsystem, messageType (error/fault) hoặc từ khóa nội dung (ví dụ 'process == \"sshd\" OR eventMessage CONTAINS \"denied\"') để trích xuất log chính xác phục vụ lưu bằng chứng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn phân biệt unified log với crash report khi điều tra ứng dụng macOS bị thoát đột ngột ra sao?"
+        knowledge: "Phân biệt Unified Log và Crash Report khi app macOS sập đột ngột: Unified Log ghi lại chuỗi hoạt động nghiệp vụ, cảnh báo lỗi và tương tác dịch vụ dẫn tới thời điểm sự cố; Crash Report (.ips/.crash trong ~/Library/Logs/DiagnosticReports hoặc /Library/Logs/DiagnosticReports) ghi trạng thái đóng băng ngay khoảnh khắc sập (tín hiệu lỗi, exception, backtrace từng thread)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn xác định vị trí và nội dung cần xem trong crash report để tìm thread hoặc binary gây lỗi như thế nào?"
+        knowledge: "Đọc nhanh các phần trọng yếu trong macOS Crash Report (.ips): xem Exception Type và Termination Reason (như EXC_BAD_ACCESS / SIGSEGV, EXC_CRASH / SIGABRT hoặc Jetsam/memory limit), kiểm tra mục \"Triggered by Thread: X\" để đọc call stack của đúng luồng gây sập và đối chiếu Binary Images xem dylib/plugin nào liên quan."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sử dụng spindump hoặc sample để thu thập dấu vết tiến trình bị treo hoặc chiếm CPU như thế nào?"
+        knowledge: "Dùng sample và spindump chẩn đoán tiến trình treo (Beachball) hoặc CPU 100%: dùng sample <PID> <seconds> lấy mẫu stack trace của riêng tiến trình đang chạy trong vài giây; dùng spindump (chạy quyền sudo) thu thập dấu vết toàn hệ thống gồm cả kernel stack và tương tác IPC giữa các tiến trình khi toàn bộ giao diện hoặc nhiều daemon bị treo."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn xác định khi nào cần dùng sysdiagnose để thu thập gói bằng chứng hệ thống đầy đủ ra sao?"
+        knowledge: "Khi nào cần chạy sysdiagnose trên macOS: khi gặp sự cố hệ thống phức tạp, treo kernel/hệ thống, lỗi mạng/Wi-Fi hoặc cần chuyển toàn bộ bối cảnh cho cấp hỗ trợ cao hơn; sysdiagnose đóng gói tự động unified logs, crash reports, spindump, thông số đĩa/mạng/launchd và thông tin cấu hình trong một tệp nén duy nhất."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 14
+    groupName: "macOS — Dịch vụ launchd, lưu trữ APFS, mạng và bảo mật"
+    questions:
+      - index: 0
+        question: "Bạn kiểm tra launchd service hoặc LaunchAgent không khởi động bằng launchctl và log như thế nào?"
+        knowledge: "Chẩn đoán dịch vụ launchd / LaunchAgent không chạy bằng launchctl và log: kiểm tra trạng thái nạp bằng launchctl print system/<label> hoặc launchctl print gui/<uid>/<label> (xem state, last exit code, runs), kiểm tra đường dẫn và cú pháp file .plist bằng plutil -lint, và truy vấn log của launchd (log show --predicate 'process == \"launchd\"')."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn phân biệt LaunchDaemon với LaunchAgent trong việc xử lý dịch vụ hệ thống và phiên người dùng ra sao?"
+        knowledge: "Phân biệt LaunchDaemon và LaunchAgent trên macOS: LaunchDaemon (/Library/LaunchDaemons) chạy ở ngữ cảnh hệ thống (thường quyền root) ngay khi boot dù chưa có user đăng nhập và không được tương tác trực tiếp với giao diện GUI người dùng; LaunchAgent (~/Library/LaunchAgents hoặc /Library/LaunchAgents) chỉ khởi chạy khi có phiên người dùng đăng nhập và chạy dưới quyền user đó."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn xác định quyền file, quarantine attribute hoặc Gatekeeper có ngăn ứng dụng khởi chạy như thế nào?"
+        knowledge: "Kiểm tra chặn khởi chạy từ quyền thực thi, Quarantine và Gatekeeper: kiểm tra quyền +x (ls -l), kiểm tra extended attribute com.apple.quarantine bằng xattr -l <app_or_bin>, kiểm tra đánh giá Gatekeeper và notarization bằng spctl -a -vv <app> và kiểm tra chữ ký mã bằng codesign -dv --verbose=4."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn kiểm tra disk space, APFS volume và snapshot khi macOS báo dung lượng khả dụng bất thường ra sao?"
+        knowledge: "Điều tra dung lượng đĩa khả dụng bất thường trên macOS (APFS & Snapshots): macOS phân biệt dung lượng trống tuyệt đối với dung lượng \"Available\" (bao gồm cả vùng purgeable và APFS local Time Machine snapshots có thể tự thu hồi); khi công cụ báo hết đĩa nhưng Finder/du không khớp, phải kiểm tra danh sách local snapshots và dung lượng container."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sử dụng diskutil và tmutil để kiểm tra volume, snapshot và trạng thái backup như thế nào?"
+        knowledge: "Sử dụng diskutil và tmutil kiểm tra lưu trữ APFS: dùng diskutil list và diskutil apfs list để xem cấu trúc container, các volume dùng chung không gian (Preboot, VM, Data, Recovery) và trạng thái purgeable; dùng tmutil listlocalsnapshots / để liệt kê snapshot Time Machine cục bộ đang chiếm dung lượng (và tmutil deletelocalsnapshots khi cần giải phóng khẩn cấp)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn phân biệt dung lượng APFS container với dung lượng từng volume khi phân tích disk full ra sao?"
+        knowledge: "Phân biệt dung lượng APFS Container và từng Volume bên trong: trong APFS, nhiều volume chia sẻ chung một bể dung lượng vật lý (APFS Container); một volume (như volume phụ, snapshot hoặc volume VM swap) phình to sẽ làm toàn bộ các volume khác trong cùng container báo hết dung lượng trống dù du trên một volume riêng lẻ trông nhỏ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn xác định tiến trình đang giữ file hoặc mount point trên macOS bằng lsof như thế nào?"
+        knowledge: "Tìm tiến trình giữ tệp hoặc mount point trên macOS bằng lsof: chạy lsof +D <mount_point> hoặc lsof <file_path> (nhiều trường hợp cần sudo để thấy tiến trình của user khác/root) để phát hiện tiến trình hoặc daemon (như Spotlight mds, Finder) đang mở tệp ngăn unmount đĩa ngoài hoặc giữ không gian tệp đã xóa."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn kiểm tra DNS, route và interface trên macOS bằng scutil, networksetup và netstat ra sao?"
+        knowledge: "Kiểm tra cấu hình mạng, DNS và định tuyến trên macOS: dùng networksetup -listallnetworkservices / -getinfo kiểm tra IP và proxy theo giao diện; dùng scutil --dns xem danh sách resolver DNS thực tế đang áp dụng (bao gồm split-DNS theo domain của VPN); dùng netstat -rn và netstat -anv xem bảng định tuyến cùng trạng thái socket kèm PID."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sử dụng route get hoặc traceroute để xác định đường đi của một kết nối mạng như thế nào?"
+        knowledge: "Dò đường đi gói tin trên macOS bằng route get và traceroute: dùng route -n get <destination_ip> để biết chính xác interface vật lý/VPN (utun*) và gateway mặc định macOS chọn cho đích đó; kết hợp traceroute <destination> kiểm tra từng chặng nhảy qua mạng nội bộ hay đường hầm VPN."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn kiểm tra packet capture bằng tcpdump khi ứng dụng macOS không kết nối được dịch vụ từ xa ra sao?"
+        knowledge: "Bắt gói tin mạng chẩn đoán trên macOS bằng tcpdump: xác định đúng interface thực tế (en0, lo0 hoặc utunX cho VPN) qua ifconfig hoặc route get, chạy sudo tcpdump -i <iface> -nn host <ip> and port <port> để kiểm tra gói tin đi ra đúng interface chưa, có bị drop hay nhận RST không."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn xác định tác động của VPN, proxy hoặc network extension tới luồng kết nối trên macOS như thế nào?"
+        knowledge: "Đánh giá tác động của VPN, HTTP Proxy và Network Extension trên macOS: VPN và các công cụ bảo mật (endpoint security/content filter) tạo interface ảo utun hoặc đăng ký system extension chặn/định tuyến lại lưu lượng; kiểm tra scutil --proxy, trạng thái systemextensionsctl list và đối chiếu kết nối khi tạm tách VPN/extension để xác nhận điểm nghẽn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 11
+        question: "Bạn phân biệt lỗi do quyền privacy/TCC với lỗi quyền filesystem thông thường khi ứng dụng không truy cập được tài nguyên ra sao?"
+        knowledge: "Phân biệt lỗi quyền Privacy/TCC với lỗi quyền POSIX filesystem trên macOS: ứng dụng dù có quyền POSIX read/write hợp lệ (hoặc chạy với user sở hữu file) vẫn có thể nhận \"Operation not permitted\" (EPERM) khi truy cập Desktop, Documents, Downloads, Camera hay Full Disk nếu bị cơ chế TCC (Transparency, Consent, and Control) chặn—kiểm tra qua System Settings > Privacy & Security hoặc log subsystem com.apple.TCC."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 12
+        question: "Bạn xác định khi nào cần kiểm tra FileVault, Secure Boot hoặc trạng thái bảo vệ hệ thống trong quá trình xử lý sự cố như thế nào?"
+        knowledge: "Kiểm tra FileVault, Secure Boot và SIP (System Integrity Protection) khi điều tra sự cố cấp hệ thống: khi gặp lỗi liên quan tới nạp kernel extension (kext), chỉnh sửa vùng hệ thống được bảo vệ (Signed System Volume), hoặc máy không mở khóa giải mã ổ lúc khởi động, kiểm tra csrutil status, fdesetup status và chính sách bảo mật khởi động (Startup Security Utility)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 15
+    groupName: "Chẩn đoán đa nền tảng, tái hiện lỗi và can thiệp an toàn"
+    questions:
+      - index: 0
+        question: "Bạn đánh giá khác biệt trong cách thu thập bằng chứng giữa Linux, Windows và macOS để bảo đảm so sánh đúng ngữ cảnh ra sao?"
+        knowledge: "Chuẩn hóa thu thập bằng chứng giữa ba hệ điều hành (Linux, Windows, macOS): cùng một khái niệm có cách đo và tên gọi khác nhau—ví dụ bộ nhớ khả dụng (Linux MemAvailable vs Windows Available MBytes & Commit Limit vs macOS Memory Pressure & Compressed Mem), nhật ký (journalctl/dmesg vs Event Viewer/Get-WinEvent vs Unified Log/log show) và major fault (majflt vs Hard Faults/sec vs Page-ins)—cần quy đổi đúng ngữ nghĩa khi so sánh sự cố liên nền tảng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn phân biệt lỗi phần cứng, driver và hệ điều hành bằng phép thử chéo hoặc dữ liệu chẩn đoán nào?"
+        knowledge: "Phép thử chéo phân biệt lỗi phần cứng, driver và hệ điều hành: lỗi phần cứng thường để lại dấu vết ở mức vật lý/firmware (ECC/WHEA/SMART errors, lỗi xuất hiện cả khi chạy từ môi trường cứu hộ Live OS khác); lỗi driver thường kích hoạt khi dùng đúng thiết bị đó và biến mất khi đổi phiên bản driver hoặc tắt tính năng offload; lỗi OS/ứng dụng tái hiện theo logic phần mềm hoặc bản cập nhật OS cụ thể."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn xây dựng phương pháp tái hiện sự cố trên môi trường thử nghiệm mà không làm ảnh hưởng máy production như thế nào?"
+        knowledge: "Tái hiện sự cố an toàn trên môi trường thử nghiệm (Staging/Lab): sao chép chính xác phiên bản OS/kernel/package, cấu hình sysctl/limits, kích thước tập dữ liệu và kịch bản tải (dùng công cụ giả lập tải CPU/RAM/I/O như stress-ng, fio hoặc replay traffic) vào máy cô lập thay vì thử nghiệm gây lỗi trực tiếp trên production."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn xác định khi nào nên khởi động lại máy và dữ liệu nào cần thu trước khi restart như thế nào?"
+        knowledge: "Tiêu chí quyết định khởi động lại (Reboot) và dữ liệu bắt buộc phải thu trước đó: chỉ reboot khi máy bị treo kernel, kẹt D-state không thể phục hồi, lỗi driver không thể reload hay thay đổi kernel mới; trước khi reboot phải kịp thu snapshot tiến trình/kết nối, xuất dmesg/journal/Event log và crash dump (nếu có) ra nơi lưu trữ bền vững vì toàn bộ trạng thái RAM sẽ mất."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn kiểm tra tác động của reboot tới tiến trình, kết nối, file tạm và trạng thái chưa ghi bền như thế nào?"
+        knowledge: "Đánh giá tác động của thao tác Reboot tới hệ thống đang chạy: reboot cắt đứt toàn bộ kết nối mạng đang mở, chấm dứt tiến trình đang xử lý dở (nguy cơ mất dữ liệu chưa fsync hoặc khóa tệp tạm/PID file không được dọn sạch), xóa sạch page cache (làm ứng dụng chạy chậm pha warm-up sau khi lên lại) và kích hoạt kiểm tra filesystem lúc khởi động."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn phân biệt restart service, restart tiến trình và reboot toàn hệ thống theo phạm vi ảnh hưởng ra sao?"
+        knowledge: "Phân biệt phạm vi tác động của ba mức khởi động lại: restart một tiến trình worker chỉ ảnh hưởng phiên làm việc của riêng tiến trình đó; restart service (systemctl/Restart-Service) nạp lại toàn bộ cấu hình và giải phóng tài nguyên của dịch vụ đó trong vài giây; reboot toàn hệ thống làm gián đoạn mọi dịch vụ trên máy, xóa RAM/cache và tải lại toàn bộ nhân OS."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn lựa chọn biện pháp khôi phục an toàn khi máy không phản hồi nhưng vẫn cần giữ dữ liệu đang chạy như thế nào?"
+        knowledge: "Khôi phục an toàn khi máy gần treo nhưng cần giữ dữ liệu đang chạy: ưu tiên chuyển lưu lượng sang node dự phòng trước (drain/remove khỏi LB), giải phóng áp lực nhẹ nhàng theo thứ tự ưu tiên thấp (dừng tiến trình không thiết yếu gây nghẽn trước thay vì reboot ngay), ép flush dữ liệu bộ nhớ xuống đĩa (sync) và sử dụng kết nối quản trị dự phòng (out-of-band console/IPMI/SysRq an toàn)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn đánh giá một thao tác kill tiến trình có thể làm hỏng dữ liệu hoặc để lại trạng thái không nhất quán ra sao?"
+        knowledge: "Đánh giá rủi ro khi kill tiến trình (SIGTERM vs SIGKILL): luôn thử SIGTERM trước để tiến trình có cơ hội đóng kết nối, xả buffer xuống đĩa và xóa lock file sạch sẽ; dùng SIGKILL (-9) cưỡng bức tắt tiến trình ngay lập tức có thể để lại tệp bị cắt cụt, hỏng dữ liệu chưa commit (nếu không có WAL/journal), bỏ sót lock/PID file hoặc tạo tiến trình con mồ côi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn thiết kế quy trình thay đổi cấu hình có snapshot hoặc rollback trước khi can thiệp như thế nào?"
+        knowledge: "Quy trình thay đổi cấu hình an toàn với Snapshot và Rollback: trước khi chỉnh sửa cấu hình nhân, firewall, storage hay service, luôn tạo bản sao lưu cấu hình gốc (kèm checksum/diff), chụp snapshot VM/volume nếu thay đổi rủi ro cao, chuẩn bị sẵn lệnh/kịch bản rollback tự động (ví dụ hẹn giờ tự hoàn tác firewall nếu mất SSH) và kiểm tra từng bước nhỏ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn xác định những bằng chứng cần thu trước khi xóa cache, dọn log hoặc giải phóng dung lượng ra sao?"
+        knowledge: "Bằng chứng cần thu giữ trước khi dọn dẹp cache, log hoặc giải phóng đĩa khẩn cấp: ghi lại đầu ra df -h, df -i, danh sách file/thư mục chiếm dụng lớn nhất (du/lsof +L1), sao chép hoặc trích xuất các đoạn log lỗi quan trọng nhất từ khung thời gian sự cố ra máy khác để không tự tay xóa mất manh mối điều tra."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn xử lý sự cố disk full khẩn cấp mà vẫn bảo toàn log và dữ liệu cần cho điều tra như thế nào?"
+        knowledge: "Xử lý khẩn cấp sự cố Disk Full mà vẫn bảo toàn dữ liệu điều tra: không xóa mù các file đang mở (vì không trả dung lượng ngay mà lại mất tên file); trước tiên nén hoặc chuyển log cũ sang ổ/storage khác, dùng truncate có kiểm soát sau khi đã sao lưu phần đầu/cuối log đang cần điều tra, hoặc tạm dừng dịch vụ phát sinh rác/dọn snapshot cũ an toàn để lấy lại khoảng trống làm việc."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 11
+        question: "Bạn lựa chọn khi nào cần chuyển workload hoặc drain node trước khi bảo trì hệ điều hành ra sao?"
+        knowledge: "Điều kiện cần drain node và chuyển workload trước khi bảo trì OS: thực hiện khi cần nâng cấp kernel, sửa filesystem (fsck/chkdsk), thay đổi tham số phần cứng/driver mạng hoặc khắc phục lỗi làm mất ổn định cả host; bảo đảm cụm có đủ năng lực dự phòng gánh tải của node bị rút trước khi bắt đầu bảo trì."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 12
+        question: "Bạn đánh giá ảnh hưởng của cập nhật kernel hoặc driver đến khả năng tái hiện và điều tra sự cố như thế nào?"
+        knowledge: "Tác động của việc vội vàng cập nhật kernel/driver trong lúc đang điều tra sự cố: nâng cấp hoặc thay đổi nhiều thành phần cùng lúc làm mất môi trường tái hiện lỗi cũ, xóa hoặc ghi đè cấu hình đang lỗi trước khi tìm được nguyên nhân gốc, thậm chí có thể phát sinh thêm biến số lỗi mới khiến việc khoanh vùng trở nên bất khả thi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 16
+    groupName: "Kiểm chứng sau khắc phục, theo dõi dài hạn và báo cáo sự cố"
+    questions:
+      - index: 0
+        question: "Bạn xác định cách so sánh cấu hình trước và sau thay đổi bằng configuration diff ra sao?"
+        knowledge: "Sử dụng Configuration Diff để truy tìm thay đổi gây lỗi: so sánh trạng thái cấu hình hiện tại với bản chuẩn đã biết chạy tốt (baseline trong Git, Ansible/Chef, hoặc bản backup trước đó) cho tệp cấu hình dịch vụ, tham số kernel (sysctl -a), biến môi trường, quyền tệp và danh sách gói cài đặt để khoanh vùng chính xác điểm lệch."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn kiểm tra một bản sửa lỗi có làm thay đổi hành vi ngoài phạm vi dự kiến bằng những phép thử nào?"
+        knowledge: "Kiểm thử hồi quy sau sửa lỗi để tránh tác dụng phụ ngoài ý muốn: ngoài việc kiểm tra triệu chứng lỗi chính đã biến mất, cần xác minh các chức năng lân cận, dịch vụ phụ thuộc, kết nối bảo mật (TLS/firewall/SELinux) và hiệu năng dưới tải bình thường không bị suy giảm bởi bản vá hay thay đổi cấu hình vừa áp dụng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn xây dựng checklist sau khắc phục để xác minh tiến trình, service, network và tài nguyên hoạt động ổn định như thế nào?"
+        knowledge: "Checklist xác minh ổn định sau khắc phục (Post-Fix Verification): kiểm tra tiến trình/service đang chạy ổn định (không crash/restart lặp lại), tài nguyên (CPU, MemAvailable/Pressure, Disk space/inode, FD count) đi vào trạng thái cân bằng, kết nối mạng/port lắng nghe đúng và không còn lỗi mới phát sinh trong system/application log."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn theo dõi các chỉ số nào trong khoảng thời gian sau khắc phục để phát hiện tái phát ra sao?"
+        knowledge: "Bộ chỉ số theo dõi hậu khắc phục phát hiện tái phát sớm: giám sát liên tục trong 24–72 giờ (qua chu kỳ tải đỉnh) các chỉ số gắn trực tiếp với nguyên nhân gốc—như độ dốc tăng RSS/committed memory, số lượng FD đang mở, tốc độ major page fault, disk await/queue depth, tỷ lệ packet drop/retransmission và tỷ lệ lỗi ứng dụng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn xác định khi nào cần mở rộng giám sát hoặc bổ sung alert sau một sự cố đã xử lý như thế nào?"
+        knowledge: "Tiêu chí bổ sung giám sát và cảnh báo sau sự cố: nếu sự cố vừa qua chỉ được phát hiện bởi người dùng báo cáo hoặc alert kích hoạt quá muộn khi đã hỏng nặng, cần bổ sung metric/log monitor đo đúng tín hiệu tiền đề (như cảnh báo sớm inode >80%, conntrack >75%, PSI memory/io, FD usage >80% hoặc lỗi SMART đĩa) kèm ngưỡng hành động rõ ràng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn tổ chức postmortem để chuyển bằng chứng điều tra thành hành động phòng ngừa có người phụ trách và thời hạn ra sao?"
+        knowledge: "Tổ chức Postmortem không đổ lỗi (Blameless Postmortem) tạo hành động thực chất: tái dựng timeline chuẩn xác dựa trên bằng chứng, phân tích sâu nguyên nhân gốc ở góc độ kỹ thuật và quy trình, rồi chuyển hóa thành các hành động phòng ngừa (Action Items) cụ thể, có người chịu trách nhiệm (owner), mức ưu tiên và hạn hoàn thành rõ ràng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn đánh giá chất lượng runbook qua khả năng giúp một người khác tái hiện và xác minh chẩn đoán như thế nào?"
+        knowledge: "Đánh giá chất lượng thực chiến của một Runbook: một runbook đạt chuẩn phải giúp một kỹ sư khác chưa từng gặp sự cố đó có thể đi theo đúng từng bước lệnh, hiểu rõ tiêu chí phân nhánh theo kết quả đọc được, tự xác minh được nguyên nhân và thực hiện khắc phục/rollback an toàn mà không cần hỏi thêm tác giả."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn phân biệt root cause, contributing factor và trigger trong báo cáo sự cố ra sao?"
+        knowledge: "Phân biệt Root Cause, Contributing Factor và Trigger trong báo cáo sự cố: Trigger là sự kiện kích hoạt tức thời ngay trước lúc lỗi bùng phát (như một đợt tăng traffic nhẹ hoặc cronjob chạy); Root Cause là khiếm khuyết nền tảng nếu loại bỏ nó thì sự cố không thể xảy ra (như thiếu giới hạn FD hoặc bug memory leak); Contributing Factor là các yếu tố làm sự cố nặng hơn hoặc chậm phát hiện (như thiếu alert, logrotate lỗi)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn xác định cách ghi nhận mức độ chắc chắn và những giới hạn còn lại của kết luận kỹ thuật như thế nào?"
+        knowledge: "Minh bạch hóa mức độ chắc chắn và giới hạn bằng chứng trong kết luận kỹ thuật: tách bạch rõ ràng phần nào đã được chứng minh trực tiếp bằng log/dump/phép đo (confirmed), phần nào được suy luận hợp lý từ bằng chứng gián tiếp (inferred), và phần nào chưa kết luận được do thiếu log/máy đã bị reboot mất dữ liệu RAM."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn xây dựng báo cáo sự cố đa nền tảng có thể giúp đội khác hiểu rõ triệu chứng, tác động, nguyên nhân và xác minh khắc phục ra sao?"
+        knowledge: "Cấu trúc báo cáo sự cố đa nền tảng rõ ràng cho các đội liên quan: trình bày ngắn gọn Tóm tắt tác động (ai bị ảnh hưởng, bao lâu), Triệu chứng ban đầu, Timeline sự cố đồng bộ UTC, Bằng chứng chẩn đoán theo từng tầng OS/Mạng/App (có ghi rõ nền tảng và công cụ dùng), Root Cause đã xác minh, Cách khắc phục & Kiểm chứng phục hồi, cùng Kế hoạch ngăn ngừa tái diễn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn lựa chọn tiêu chí nghiệm thu một quy trình troubleshooting dựa trên độ chính xác, thời gian chẩn đoán và tỷ lệ tái phát như thế nào?"
+        knowledge: "Tiêu chí nghiệm thu hiệu quả của quy trình Troubleshooting: đo lường qua ba trụ cột—độ chính xác chẩn đoán (tỷ lệ xác định đúng root cause có bằng chứng hỗ trợ thay vì sửa mò), thời gian khoanh vùng và khôi phục (MTTD/MTTR) ngày càng rút ngắn nhờ runbook/telemetry tốt, và tỷ lệ tái phát (recurrence rate) giảm về 0 đối với các loại sự cố đã xử lý."
+        answer: ""
+        readmeRelated: {anchorList: []}

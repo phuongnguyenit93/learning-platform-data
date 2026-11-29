@@ -1,0 +1,589 @@
+quiz:
+  - groupID: 1
+    groupName: "Nhận diện Dữ liệu nhạy cảm, Redaction, Masking và Pseudonymization"
+    questions:
+      - index: 0
+        question: "Mục tiêu chính của redaction telemetry là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ẩn trường chỉ trong giao diện dashboard"
+            explanation: "Sai. Chỉ ẩn trên giao diện dashboard không ngăn được người dùng truy cập trực tiếp kho lưu trữ hoặc API backend để đọc dữ liệu gốc."
+          - id: B
+            answer: "Loại trường nhạy cảm trước khi export"
+            explanation: "Đúng. Redaction xóa hoặc thay thế thông tin nhạy cảm (secret, PII) ngay trên đường đi trước khi dữ liệu được xuất ra khỏi ứng dụng hoặc Collector tới kho lưu trữ bên ngoài."
+          - id: C
+            answer: "Nén payload trước khi gửi sang backend"
+            explanation: "Sai. Nén dữ liệu (gzip/zstd) chỉ giúp giảm băng thông truyền tải chứ không loại bỏ hay che giấu thông tin nhạy cảm bên trong payload."
+          - id: D
+            answer: "Đổi tên metric theo chuẩn backend"
+            explanation: "Sai. Chuẩn hóa tên metric giúp thống nhất quy ước đặt tên, không phải cơ chế loại bỏ dữ liệu nhạy cảm."
+        correctAnswerId: B
+      - index: 1
+        question: "Giá trị nào cần được nhận diện là secret trong log?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên service trong resource attributes"
+            explanation: "Sai. Tên service là siêu dữ liệu vận hành không nhạy cảm, cần thiết để phân nhóm và điều tra trên biểu đồ."
+          - id: B
+            answer: "Thời lượng xử lý của một request"
+            explanation: "Sai. Thời lượng xử lý (latency) là chỉ số hiệu năng kỹ thuật thuần túy, không phải bí mật bảo mật."
+          - id: C
+            answer: "Access token dùng để xác thực API"
+            explanation: "Đúng. Access token (Bearer JWT, API key, OAuth token) cho phép giả mạo danh tính và gọi API trái phép nếu bị lộ, nên bắt buộc phải nhận diện và loại bỏ khỏi log."
+          - id: D
+            answer: "Mã HTTP 503 của response dịch vụ"
+            explanation: "Sai. Mã trạng thái HTTP như 503 chỉ phản ánh tình trạng phục vụ của dịch vụ, rất hữu ích cho chẩn đoán và không phải secret."
+        correctAnswerId: C
+      - index: 2
+        question: "Trường nào là direct identifier trong bản ghi ứng dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Email định danh của một cá nhân"
+            explanation: "Đúng. Địa chỉ email cho phép nhận diện trực tiếp một cá nhân cụ thể (direct identifier / PII) và cần được bảo vệ theo nguyên tắc giảm thiểu dữ liệu."
+          - id: B
+            answer: "Thời lượng xử lý request tính bằng ms"
+            explanation: "Sai. Thời lượng xử lý là số liệu đo hiệu năng kỹ thuật, không gắn với danh tính của cá nhân nào."
+          - id: C
+            answer: "Mã HTTP 503 từ dịch vụ gateway"
+            explanation: "Sai. Mã phản hồi HTTP là thuộc tính giao thức mạng, không phải định danh cá nhân."
+          - id: D
+            answer: "Tên môi trường production của app"
+            explanation: "Sai. Tên môi trường triển khai (prod/staging) là thông tin hạ tầng dùng để lọc dữ liệu, không định danh người dùng."
+        correctAnswerId: A
+      - index: 3
+        question: "Với log JSON có trường customer.email, cách redaction phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mask theo đường dẫn customer.email"
+            explanation: "Đúng. Dựa trên cấu trúc JSON đã parse, nhắm chính xác vào đường dẫn trường customer.email để che hoặc xóa giá trị giúp bảo vệ PII mà vẫn giữ nguyên vẹn các trường kỹ thuật khác."
+          - id: B
+            answer: "Thay toàn bộ document thành chuỗi rỗng"
+            explanation: "Sai. Xóa sạch cả document log sẽ làm mất luôn thông tin lỗi, timestamp, trace_id và các trường phục vụ chẩn đoán sự cố."
+          - id: C
+            answer: "Đổi tên index thay cho xử lý field"
+            explanation: "Sai. Đổi tên index lưu trữ không loại bỏ được địa chỉ email bên trong nội dung bản ghi log."
+          - id: D
+            answer: "Ẩn field chỉ trên dashboard Kibana"
+            explanation: "Sai. Ẩn trường trên giao diện hiển thị không xóa email khỏi dữ liệu đã lưu trong index."
+        correctAnswerId: A
+      - index: 4
+        question: "URL trong log có thể làm lộ dữ liệu nhạy cảm qua phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên scheme và phiên bản giao thức được dùng"
+            explanation: "Sai. Scheme (https) và phiên bản HTTP (HTTP/1.1, HTTP/2) là thông số giao thức chuẩn, không chứa bí mật hay dữ liệu cá nhân."
+          - id: B
+            answer: "Tên host và cổng của dịch vụ đích"
+            explanation: "Sai. Tên host và số cổng (như api.example.com:443) là địa chỉ dịch vụ hạ tầng, hiếm khi mang thông tin nhạy cảm của người dùng."
+          - id: C
+            answer: "Mã trạng thái trả về sau khi xử lý request"
+            explanation: "Sai. Mã trạng thái phản hồi (200, 404, 500) không nằm trong cấu trúc URL và không làm lộ dữ liệu cá nhân."
+          - id: D
+            answer: "Query chứa token hoặc dữ liệu cá nhân"
+            explanation: "Đúng. Chuỗi query string sau dấu hỏi chấm (như ?token=..., ?email=..., ?code=...) thường bị ghi nguyên văn vào access log và span URL, dễ làm lộ thông tin xác thực và PII."
+        correctAnswerId: D
+      - index: 5
+        question: "Log có header Authorization Bearer nên được xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ ẩn token trên giao diện dashboard"
+            explanation: "Sai. Ẩn trên UI không ngăn token bị lưu lại trong tệp log thô, archive hay bị đọc qua API truy vấn."
+          - id: B
+            answer: "Giữ token nếu log chỉ lưu trong nội bộ"
+            explanation: "Sai. Lưu bearer token dạng rõ ngay cả trong kho log nội bộ vẫn tạo rủi ro lạm dụng quyền từ nội bộ hoặc khi kho log bị xâm nhập."
+          - id: C
+            answer: "Đưa token vào label để tiện tìm kiếm"
+            explanation: "Sai. Gắn token vào label vừa phát tán bí mật vào hệ thống index vừa gây bùng nổ cardinality."
+          - id: D
+            answer: "Che token trước khi log được export"
+            explanation: "Đúng. Phải xóa hoặc thay thế giá trị Bearer token bằng chuỗi che (như [REDACTED]) ngay tại middleware ứng dụng hoặc pipeline Collector trước khi xuất dữ liệu ra ngoài."
+        correctAnswerId: D
+      - index: 6
+        question: "Redaction khác masking một phần ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Redaction chỉ đổi tên trường dữ liệu"
+            explanation: "Sai. Đổi tên khóa không bảo vệ giá trị nhạy cảm; redaction tác động lên chính giá trị của trường đó."
+          - id: B
+            answer: "Redaction xóa giá trị nhạy cảm khỏi bản ghi"
+            explanation: "Đúng. Redaction loại bỏ hoàn toàn hoặc thay toàn bộ giá trị nhạy cảm bằng dấu giữ chỗ cố định, còn masking một phần giữ lại một vài ký tự (như 4 số cuối thẻ) để hỗ trợ đối chiếu tối thiểu."
+          - id: C
+            answer: "Masking chỉ áp dụng cho dữ liệu dạng số"
+            explanation: "Sai. Masking một phần có thể áp dụng cho cả chuỗi ký tự như email (a***@domain.com), số điện thoại lẫn số thẻ."
+          - id: D
+            answer: "Masking giữ nguyên giá trị gốc nhưng ẩn tên trường"
+            explanation: "Sai. Masking thay thế một phần các ký tự trong giá trị gốc chứ không giữ nguyên giá trị gốc hay ẩn tên trường."
+        correctAnswerId: B
+      - index: 7
+        question: "Pseudonymization bằng HMAC có ích trong trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khôi phục plaintext mà không cần khóa"
+            explanation: "Sai. HMAC là hàm băm có khóa một chiều, không thể giải mã ngược lại plaintext."
+          - id: B
+            answer: "Xóa mọi khả năng liên kết giữa các bản ghi"
+            explanation: "Sai. Nếu dùng ID ngẫu nhiên mới mỗi lần thì mới xóa khả năng liên kết; mục đích của HMAC là giữ tính nhất quán để nối các bản ghi cùng đối tượng."
+          - id: C
+            answer: "Tạo mã ổn định bằng khóa bí mật"
+            explanation: "Đúng. HMAC dùng khóa bí mật để biến đổi định danh (như email hoặc user_id) thành một mã giả nhất quán, giúp liên kết các sự kiện của cùng người dùng mà chống được tấn công dò từ điển."
+          - id: D
+            answer: "Thay thế cơ chế phân quyền của backend"
+            explanation: "Sai. Pseudonymization chỉ giảm rủi ro lộ PII trong telemetry chứ không thay thế xác thực và phân quyền nghiệp vụ."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Sanitization tại Nguồn và Pipeline OpenTelemetry Collector"
+    questions:
+      - index: 0
+        question: "Trong OpenTelemetry Collector, pipeline thường có thứ tự nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Processor chạy trước receiver và exporter"
+            explanation: "Sai. Processor không thể xử lý dữ liệu trước khi receiver tiếp nhận dữ liệu từ ứng dụng gửi vào."
+          - id: B
+            answer: "Exporter nhận dữ liệu trước receiver"
+            explanation: "Sai. Exporter là thành phần cuối cùng đẩy dữ liệu ra ngoài chứ không phải điểm tiếp nhận đầu vào."
+          - id: C
+            answer: "Receiver chuyển thẳng exporter, bỏ processor"
+            explanation: "Sai. Nếu bỏ qua processor trong luồng sanitization, dữ liệu nhạy cảm sẽ đi thẳng ra exporter mà không được lọc hoặc che."
+          - id: D
+            answer: "Receiver, processor rồi exporter"
+            explanation: "Đúng. Trong kiến trúc pipeline của OpenTelemetry Collector, dữ liệu đi vào qua receivers, qua chuỗi processors để biến đổi/che lọc, rồi mới tới exporters đẩy sang backend."
+        correctAnswerId: D
+      - index: 1
+        question: "Attributes processor thường hỗ trợ thao tác nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa hoặc cập nhật attribute theo policy"
+            explanation: "Đúng. Attributes processor trong Collector cung cấp các hành động như delete, hash, extract hoặc update trên các span/log attributes theo danh sách khóa cấu hình sẵn."
+          - id: B
+            answer: "Tạo dashboard theo từng service"
+            explanation: "Sai. Tạo dashboard trực quan thuộc về giao diện phân tích như Grafana hoặc Datadog, không phải chức năng của Collector processor."
+          - id: C
+            answer: "Cấp quyền đọc index cho người dùng"
+            explanation: "Sai. Phân quyền người dùng cuối được quản lý ở backend lưu trữ và hệ thống IAM/RBAC, không nằm trong attributes processor."
+          - id: D
+            answer: "Xoay vòng khóa mã hóa của ổ đĩa"
+            explanation: "Sai. Quản lý khóa mã hóa ổ đĩa thuộc hạ tầng lưu trữ/KMS chứ không phải nhiệm vụ của OpenTelemetry Collector."
+        correctAnswerId: A
+      - index: 2
+        question: "OTTL trong transform processor phù hợp để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấp token truy cập cho exporter"
+            explanation: "Sai. Token xác thực cho exporter được cấu hình qua auth extension hoặc header tĩnh, không dùng OTTL để cấp phát."
+          - id: B
+            answer: "Tạo snapshot cho backend lưu trữ"
+            explanation: "Sai. Snapshot dữ liệu thuộc về cơ chế sao lưu của backend storage."
+          - id: C
+            answer: "Đổi hoặc xóa attribute theo rule"
+            explanation: "Đúng. OpenTelemetry Transformation Language (OTTL) trong transform processor cho phép viết các biểu thức điều kiện linh hoạt (như replace_pattern, delete_key, truncate) để làm sạch cả attributes lẫn body của log, span và metric."
+          - id: D
+            answer: "Mở cổng mạng cho OTLP receiver"
+            explanation: "Sai. Mở cổng mạng lắng nghe (như 4317/4318) được khai báo trực tiếp trong phần receivers của cấu hình Collector."
+        correctAnswerId: C
+      - index: 3
+        question: "Filter processor trong Collector thực hiện việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Che một phần ký tự trong trường văn bản"
+            explanation: "Sai. Che hoặc thay thế một phần chuỗi ký tự bên trong field là việc của transform/redaction processor chứ không phải filter processor."
+          - id: B
+            answer: "Mã hóa payload trước khi gửi qua mạng"
+            explanation: "Sai. Mã hóa đường truyền được cấu hình thông qua TLS trên exporter và receiver."
+          - id: C
+            answer: "Đổi nhãn service theo danh sách receiver"
+            explanation: "Sai. Thay đổi thuộc tính nhãn thực hiện bằng attributes hoặc resource/transform processor."
+          - id: D
+            answer: "Loại record không thỏa điều kiện giữ lại"
+            explanation: "Đúng. Filter processor sử dụng các điều kiện OTTL để loại bỏ (drop) hoàn toàn các log, span hoặc metric point không mong muốn (như health check hoặc dữ liệu cấm xuất) khỏi pipeline."
+        correctAnswerId: D
+      - index: 4
+        question: "Redaction nên diễn ra ở vị trí nào trong pipeline?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sau khi backend đã lưu bản ghi"
+            explanation: "Sai. Nếu đã lưu vào backend mới xử lý thì dữ liệu nhạy cảm đã kịp nằm trong index, cache và bản sao dự phòng."
+          - id: B
+            answer: "Chỉ khi người dùng chạy truy vấn"
+            explanation: "Sai. Chỉ lọc khi truy vấn không bảo vệ được kho lưu trữ và dễ bị vượt qua qua các công cụ truy cập khác."
+          - id: C
+            answer: "Trước exporter và các nhánh chuyển tiếp"
+            explanation: "Đúng. Đặt các bước làm sạch dữ liệu ngay sau receiver (trước mọi nhánh exporter hoặc connector) đảm bảo dữ liệu chưa sạch không bao giờ thoát ra ngoài Collector."
+          - id: D
+            answer: "Sau khi hết thời hạn lưu giữ dữ liệu"
+            explanation: "Sai. Khi hết hạn lưu giữ thì dữ liệu cần được xóa theo retention policy chứ không phải lúc mới bắt đầu redaction."
+        correctAnswerId: C
+      - index: 5
+        question: "Lợi ích của sanitization trong ứng dụng trước khi phát telemetry là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Metric cardinality tự giảm khi đổi tên field"
+            explanation: "Sai. Đổi tên khóa không làm giảm số lượng tổ hợp giá trị nhãn (cardinality) nếu tập giá trị vẫn giữ nguyên."
+          - id: B
+            answer: "Collector khôi phục giá trị gốc từ dữ liệu đã che"
+            explanation: "Sai. Sanitization tại nguồn phải là thao tác một chiều loại bỏ dữ liệu thừa, Collector không được phép khôi phục lại giá trị nhạy cảm."
+          - id: C
+            answer: "Backend tự phân quyền nên không cần lọc ở nguồn"
+            explanation: "Sai. Phân quyền backend không thể ngăn rò rỉ trên đường ống vận chuyển, stdout của container hoặc tệp log trên đĩa node."
+          - id: D
+            answer: "Không đưa dữ liệu nhạy cảm vào luồng telemetry"
+            explanation: "Đúng. Làm sạch ngay tại nguồn ứng dụng (thông qua allowlist, logger filter hoặc SpanProcessor) giúp bí mật và PII không bao giờ xuất hiện trong log file, bộ nhớ Collector hay mạng nội bộ."
+        correctAnswerId: D
+      - index: 6
+        question: "Redaction tại Collector có giới hạn nào cần nhớ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có thể thay thế kiểm soát tại nguồn phát"
+            explanation: "Sai. Collector chỉ là lớp phòng vệ bổ sung; nếu ứng dụng ghi log ra stdout trên node thì bản thô vẫn tồn tại trên đĩa node trước khi Collector đọc."
+          - id: B
+            answer: "Luôn tác động đến mọi exporter trong hệ thống"
+            explanation: "Sai. Nếu một pipeline cấu hình nhiều nhánh hoặc có luồng đi trực tiếp bỏ qua Collector trung tâm, quy tắc tại một Collector sẽ không bảo vệ được các nhánh khác."
+          - id: C
+            answer: "Không sửa được bản sao đã gửi qua luồng khác"
+            explanation: "Đúng. Nếu ứng dụng hoặc node agent đồng thời ghi log ra đĩa cục bộ, gửi sang SIEM riêng hoặc qua một pipeline không đi qua processor đó, Collector sẽ không thể làm sạch các bản sao đã phân nhánh."
+          - id: D
+            answer: "Tự sửa mọi bản ghi đã lưu ở backend"
+            explanation: "Sai. Collector xử lý dữ liệu theo luồng thời gian thực (streaming) và không quay ngược lại sửa các bản ghi đã ghi trước đó ở backend."
+        correctAnswerId: C
+      - index: 7
+        question: "Nếu bước redaction lỗi do cấu hình, hành vi an toàn là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chặn dữ liệu chưa được làm sạch"
+            explanation: "Đúng. Theo nguyên tắc fail-closed đối với dữ liệu nhạy cảm, nếu cấu hình pipeline redaction gặp lỗi hoặc không nạp được quy tắc, hệ thống nên chặn không cho xuất bản ghi thô ra ngoài để tránh rò rỉ hàng loạt."
+          - id: B
+            answer: "Bỏ qua lỗi rồi gửi payload gốc tiếp"
+            explanation: "Sai. Fail-open và đẩy thẳng payload gốc chưa làm sạch sẽ làm lộ toàn bộ secret/PII ngay khi cấu hình bị lỗi."
+          - id: C
+            answer: "Chỉ ghi cảnh báo và tiếp tục export"
+            explanation: "Sai. Dù có ghi cảnh báo, việc tiếp tục export dữ liệu chưa redact vẫn gây ra sự cố rò rỉ dữ liệu thực tế."
+          - id: D
+            answer: "Tự gán nhãn public rồi tiếp tục gửi"
+            explanation: "Sai. Tự động dán nhãn public lên dữ liệu chưa qua kiểm soát làm sai lệch phân loại bảo mật và khiến dữ liệu lọt vào vùng truy cập rộng."
+        correctAnswerId: A
+      - index: 8
+        question: "Vì sao nên parse log có cấu trúc trước khi redact field?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển mọi trường thành metric label"
+            explanation: "Sai. Parse log nhằm hiểu cấu trúc trường JSON/logfmt, không phải để chuyển toàn bộ thành metric label."
+          - id: B
+            answer: "Nhắm đúng field, tránh sửa nhầm văn bản"
+            explanation: "Đúng. Khi log đã được parse thành các trường JSON có tên khóa rõ ràng (như user.phone, auth.token), bộ xử lý nhắm chính xác vào đúng khóa đó thay vì chạy regex toàn văn dễ bỏ sót hoặc sửa nhầm thông tin kỹ thuật."
+          - id: C
+            answer: "Giữ nguyên mọi secret trong raw message"
+            explanation: "Sai. Nếu vẫn giữ nguyên bản raw message chứa secret bên cạnh trường đã parse thì dữ liệu nhạy cảm vẫn bị lộ."
+          - id: D
+            answer: "Bỏ qua khác biệt giữa JSON và plain text"
+            explanation: "Sai. Cần phân biệt rõ JSON và plain text để áp dụng đúng parser và đảm bảo xử lý nhất quán cả trường cấu trúc lẫn chuỗi thô."
+        correctAnswerId: B
+      - index: 9
+        question: "Regex quá rộng trong quy tắc redaction có thể gây ra vấn đề gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giảm cardinality mà không đổi nội dung log"
+            explanation: "Sai. Regex redaction thay đổi trực tiếp nội dung chuỗi khớp trong log hoặc attribute chứ không chỉ tác động lên cardinality."
+          - id: B
+            answer: "Chỉ khớp đúng một field theo schema"
+            explanation: "Sai. Regex quá rộng thường khớp tràn lan sang nhiều chuỗi khác nhau thay vì giới hạn gọn trong một trường."
+          - id: C
+            answer: "Tự động giữ lại mọi token hợp lệ"
+            explanation: "Sai. Quy tắc redaction quá rộng có xu hướng xóa nhiều hơn mức cần thiết chứ không phải bỏ sót để giữ token hợp lệ."
+          - id: D
+            answer: "Có thể xóa nhầm nội dung chẩn đoán"
+            explanation: "Đúng. Ví dụ dùng regex khớp mọi chuỗi chữ-số dài hoặc mọi dãy số sẽ vô tình che mất trace_id, span_id, mã lỗi, phiên bản commit hoặc địa chỉ IP nội bộ cần thiết để xử lý sự cố."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Redaction trên Traces, Metrics, Sampling và Đa nhánh Export"
+    questions:
+      - index: 0
+        question: "Trong trace, ngoài span attributes cần kiểm tra vị trí nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trace ID và Span ID của span"
+            explanation: "Sai. Trace ID và Span ID là định danh ngẫu nhiên 128-bit/64-bit phục vụ liên kết cây trace, không chứa PII hay secret nghiệp vụ."
+          - id: B
+            answer: "Trạng thái sampling của SDK"
+            explanation: "Sai. Cờ sampling là bit kỹ thuật cho biết span có được ghi hay không, không mang dữ liệu nhạy cảm."
+          - id: C
+            answer: "Resource attributes và span events"
+            explanation: "Đúng. Thông tin nhạy cảm trong trace còn có thể xuất hiện ở span name (chứa path/ID thô), span events (như exception.message, stacktrace) và resource attributes (ví dụ biến môi trường hoặc thông số host/process)."
+          - id: D
+            answer: "Tên exporter nhận OTLP request"
+            explanation: "Sai. Tên exporter là nhãn cấu hình nội bộ của Collector, không chứa dữ liệu người dùng."
+        correctAnswerId: C
+      - index: 1
+        question: "Khi redact span, trường nào thường nên giữ để nối trace?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trace ID và Span ID"
+            explanation: "Đúng. Trace ID, Span ID và Parent Span ID là các định danh kỹ thuật ngẫu nhiên bắt buộc phải giữ nguyên vẹn để backend ghép đúng quan hệ cha-con của distributed trace và tương quan với log."
+          - id: B
+            answer: "Email và access token"
+            explanation: "Sai. Email và access token là PII và secret cần phải che hoặc xóa bỏ, không dùng để nối cây span kỹ thuật."
+          - id: C
+            answer: "Request body đầy đủ"
+            explanation: "Sai. Request body không tham gia vào việc liên kết các span và thường chứa dữ liệu nhạy cảm."
+          - id: D
+            answer: "Header Authorization gốc"
+            explanation: "Sai. Header Authorization mang thông tin xác thực nhạy cảm, tuyệt đối không giữ nguyên trong span."
+        correctAnswerId: A
+      - index: 2
+        question: "Metric label chứa email nên được xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ email nhưng rút ngắn tên metric"
+            explanation: "Sai. Rút ngắn tên metric không giải quyết được vấn đề lộ PII và cardinality cực cao từ địa chỉ email."
+          - id: B
+            answer: "Loại email, giữ nhãn miền hữu hạn"
+            explanation: "Đúng. Cần xóa bỏ hoàn toàn thuộc tính email khỏi metric và chỉ giữ lại các chiều tổng hợp an toàn có giá trị hữu hạn (như service, route template, status_class)."
+          - id: C
+            answer: "Chuyển email thành nhãn khác trên backend"
+            explanation: "Sai. Đổi tên khóa nhãn trên backend vẫn giữ nguyên giá trị email cá nhân và vẫn gây nổ cardinality."
+          - id: D
+            answer: "Đưa email vào tên exporter để tra cứu"
+            explanation: "Sai. Exporter trong Collector là thành phần cấu hình tĩnh hướng ra backend, không thể và không nên gắn email từng người dùng vào tên exporter."
+        correctAnswerId: B
+      - index: 3
+        question: "Exemplar hoặc trace context cần được cân nhắc thế nào khi redact metrics?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa toàn bộ metric khi exemplar có mặt"
+            explanation: "Sai. Xóa toàn bộ metric sẽ làm mất số liệu giám sát hiệu năng hệ thống chỉ vì có gắn exemplar."
+          - id: B
+            answer: "Thêm trace ID thành label cho mọi sample"
+            explanation: "Sai. Biến trace_id thành label metric thông thường sẽ gây bùng nổ cardinality nghiêm trọng."
+          - id: C
+            answer: "Đưa token xác thực vào exemplar để đối chiếu"
+            explanation: "Sai. Exemplar chỉ nên mang trace_id/span_id an toàn để nhảy từ biểu đồ metric sang trace, không được đính kèm token xác thực."
+          - id: D
+            answer: "Giữ liên kết an toàn, không mang PII"
+            explanation: "Đúng. Các thuộc tính lọc trên exemplar (filtered attributes) chỉ nên chứa trace_id, span_id và thông số an toàn, đồng thời đảm bảo trace được liên kết tới cũng đã được redact đầy đủ."
+        correctAnswerId: D
+      - index: 4
+        question: "Sampling có thay thế được redaction không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có; sampling tự xóa attribute nhạy cảm"
+            explanation: "Sai. Sampling chỉ quyết định giữ hay bỏ cả trace/event theo tỷ lệ hoặc điều kiện, hoàn toàn không lọc bỏ từng attribute nhạy cảm bên trong."
+          - id: B
+            answer: "Không; trace được giữ vẫn phải làm sạch"
+            explanation: "Đúng. Bất kỳ trace nào vượt qua bộ lọc sampling để đi vào lưu trữ đều vẫn có thể chứa secret hoặc PII nếu không thực hiện sanitization và redaction."
+          - id: C
+            answer: "Không; redaction chỉ áp dụng sau sampling"
+            explanation: "Sai. Trong thực tế nên sanitize càng sớm càng tốt (tại nguồn hoặc trước khi export), không nhất thiết phải đợi sau bước sampling."
+          - id: D
+            answer: "Có; trace bị lấy mẫu sẽ không còn PII"
+            explanation: "Sai. Việc chỉ giữ lại một tỷ lệ phần trăm trace không làm các trace được giữ lại trở nên sạch PII."
+        correctAnswerId: B
+      - index: 5
+        question: "Khi nhiều pipeline cùng export một nguồn telemetry, cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ redact nhánh lưu trữ lâu nhất"
+            explanation: "Sai. Nếu các nhánh lưu trữ ngắn hạn hoặc gửi ra dịch vụ bên thứ ba không được redact, dữ liệu nhạy cảm vẫn rò rỉ qua các nhánh đó."
+          - id: B
+            answer: "Áp policy trên từng nhánh export"
+            explanation: "Đúng. Phải chạy bước sanitization chung trước khi tách nhánh hoặc đảm bảo mọi nhánh pipeline/exporter đều thực thi quy tắc redaction tương ứng với mức tin cậy của từng đích đến."
+          - id: C
+            answer: "Chỉ redact nhánh gửi đến dashboard"
+            explanation: "Sai. Các nhánh đẩy sang data lake, archive hoặc hệ thống phân tích phụ vẫn cần làm sạch trước khi xuất."
+          - id: D
+            answer: "Để backend cuối tự đồng bộ policy"
+            explanation: "Sai. Các backend khác nhau (lưu log, lưu trace, data warehouse) không tự đồng bộ quy tắc làm sạch dữ liệu giúp nhau."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Kiểm thử Redaction, Quản trị Quy tắc và Xử lý Sự cố Rò rỉ"
+    questions:
+      - index: 0
+        question: "Kiểm thử redaction bằng sentinel value nên xác minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sentinel nhạy cảm không còn trong output"
+            explanation: "Đúng. Đưa các giá trị mẫu đánh dấu giả (canary/sentinel) mô phỏng token, email, số thẻ qua pipeline và kiểm tra đầu ra xác nhận không còn bản rõ sentinel nào lọt qua."
+          - id: B
+            answer: "Payload sau xử lý giống hệt đầu vào"
+            explanation: "Sai. Nếu đầu ra giống hệt đầu vào chứa sentinel nhạy cảm thì quy tắc redaction đã thất bại hoàn toàn."
+          - id: C
+            answer: "Mọi attribute đều bị xóa khỏi record"
+            explanation: "Sai. Xóa toàn bộ attribute sẽ làm hỏng dữ liệu quan sát; kiểm thử cần xác nhận chỉ các trường nhạy cảm bị che/xóa còn trường chẩn đoán vẫn giữ lại."
+          - id: D
+            answer: "Exporter từ chối toàn bộ dữ liệu kiểm thử"
+            explanation: "Sai. Kiểm thử redaction nhằm xác nhận bản ghi đã được làm sạch đi qua được tới đầu ra an toàn (hoặc chỉ bản ghi bị lỗi policy mới bị chặn), không phải từ chối vô điều kiện mọi dữ liệu."
+        correctAnswerId: A
+      - index: 1
+        question: "Kiểm thử false positive cho quy tắc redaction nhằm xác nhận điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi field đều đổi thành cùng một token"
+            explanation: "Sai. Đổi mọi trường thành cùng một chuỗi là dấu hiệu nhận diện sai hàng loạt, làm mất hoàn toàn giá trị telemetry."
+          - id: B
+            answer: "Mọi chuỗi có chữ số đều bị xóa"
+            explanation: "Sai. Nếu xóa mọi chuỗi có chữ số sẽ làm mất mã lỗi, latency, port, status code và định danh kỹ thuật."
+          - id: C
+            answer: "Dữ liệu hợp lệ vẫn giữ ngữ cảnh chẩn đoán"
+            explanation: "Đúng. Kiểm thử false positive đảm bảo các regex hoặc rule che dữ liệu không xóa nhầm thông tin kỹ thuật hợp lệ như trace_id, mã HTTP, tên endpoint hay thông điệp lỗi quan trọng."
+          - id: D
+            answer: "Tất cả event đều bị loại trước export"
+            explanation: "Sai. Loại toàn bộ event sẽ làm mù hệ thống giám sát."
+        correctAnswerId: C
+      - index: 2
+        question: "Sau khi redact log, cần kiểm tra thêm điều gì để bảo đảm khả năng điều tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thông tin lỗi và khóa tương quan còn lại"
+            explanation: "Đúng. Cần xác minh sau khi làm sạch thì các trường phục vụ điều tra như timestamp, severity, service, route, mã lỗi và trace_id/request_id vẫn còn nguyên vẹn và liên kết được với trace/metric."
+          - id: B
+            answer: "Số lượng field luôn bằng bản ghi ban đầu"
+            explanation: "Sai. Khi áp dụng cơ chế xóa trường (delete/allowlist), số lượng field ở đầu ra thường ít hơn bản ghi gốc chưa lọc."
+          - id: C
+            answer: "Tên file nguồn được thêm vào từng metric"
+            explanation: "Sai. Đưa tên file nguồn vào từng metric không phục vụ điều tra log đã redact và dễ làm tăng cardinality."
+          - id: D
+            answer: "Mọi giá trị gốc vẫn có thể khôi phục trực tiếp"
+            explanation: "Sai. Redaction nhằm loại bỏ vĩnh viễn dữ liệu nhạy cảm không cần thiết; nếu có thể khôi phục trực tiếp từ log thì mục tiêu bảo mật sẽ bị vô hiệu hóa."
+        correctAnswerId: A
+      - index: 3
+        question: "Thay đổi quy tắc redaction nên được quản lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Review, version hóa và test trước deploy"
+            explanation: "Đúng. Quản lý quy tắc redaction như mã nguồn (Git), yêu cầu code review, chạy kiểm thử tự động (canary/false-positive) trong CI trước khi triển khai và lưu vết lịch sử thay đổi."
+          - id: B
+            answer: "Sửa trực tiếp production mà không lưu lịch sử"
+            explanation: "Sai. Sửa tay trực tiếp trên production rất dễ gây lỗi cú pháp làm hỏng pipeline hoặc vô tình tắt mất quy tắc bảo vệ mà không truy vết được."
+          - id: C
+            answer: "Cho từng exporter tự đặt quy tắc riêng"
+            explanation: "Sai. Phân mảnh quy tắc rời rạc không kiểm soát tập trung dễ dẫn tới thiếu nhất quán và bỏ sót nhánh export."
+          - id: D
+            answer: "Chỉ kiểm tra policy khi xảy ra rò rỉ"
+            explanation: "Sai. Đợi sự cố rò rỉ xảy ra mới kiểm tra là cách làm bị động, không ngăn được thiệt hại ban đầu."
+        correctAnswerId: A
+      - index: 4
+        question: "Nếu secret thật đã được xuất vào telemetry, nên ưu tiên hành động nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ che token trên dashboard hiện tại"
+            explanation: "Sai. Token đã bị lộ vào kho telemetry (và có thể vào archive/backup), chỉ ẩn trên dashboard không vô hiệu hóa được giá trị token đang tồn tại."
+          - id: B
+            answer: "Đổi tên attribute rồi tiếp tục dùng token"
+            explanation: "Sai. Đổi tên khóa không thu hồi được bí mật đã từng bị xuất ra ngoài."
+          - id: C
+            answer: "Thu hồi hoặc xoay vòng secret bị lộ"
+            explanation: "Đúng. Khi secret thật đã đi ra khỏi ranh giới an toàn vào log hoặc trace, hành động khẩn cấp bắt buộc là thu hồi/xoay vòng (rotate) secret đó ngay, đồng thời vá lỗ hổng phát sinh tại nguồn/pipeline và dọn bản ghi bị lộ."
+          - id: D
+            answer: "Tăng sampling để log ít xuất hiện hơn"
+            explanation: "Sai. Secret đã lọt ra rồi thì việc giảm tần suất ghi log mới không làm mất hiệu lực của secret cũ đã bị lưu."
+        correctAnswerId: C
+      - index: 5
+        question: "Khi không chắc một field có nhạy cảm hay không, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi tên field rồi coi như đã được bảo vệ"
+            explanation: "Sai. Che giấu bằng cách đặt tên khác (security by obscurity) không bảo vệ được giá trị nhạy cảm bên trong."
+          - id: B
+            answer: "Áp policy an toàn rồi xác minh chủ sở hữu"
+            explanation: "Đúng. Áp dụng mặc định an toàn (chưa đưa vào allowlist hoặc tạm che/chặn) trong khi làm việc với chủ sở hữu dữ liệu và bộ phận bảo mật để phân loại chính xác trước khi cho phép thu thập."
+          - id: C
+            answer: "Mặc định cho phép export để tránh mất dữ liệu"
+            explanation: "Sai. Cho phép export mặc định khi chưa rõ mức nhạy cảm dễ làm rò rỉ PII hoặc secret ra kho lưu trữ lâu dài."
+          - id: D
+            answer: "Gửi field sang mọi backend để so sánh"
+            explanation: "Sai. Nhân bản một trường nghi ngờ nhạy cảm sang nhiều backend chỉ làm tăng diện rủi ro rò rỉ."
+        correctAnswerId: B
+      - index: 6
+        question: "Một quy tắc redact token nên được kiểm thử với dạng đầu vào nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Token đã hết hạn trong môi trường test riêng lẻ"
+            explanation: "Sai. Kiểm thử chỉ với một trường hợp token hết hạn đơn lẻ không bao phủ được các vị trí và biến thể định dạng thực tế trong telemetry."
+          - id: B
+            answer: "Token xuất hiện trong tên metric của backend"
+            explanation: "Sai. Tên metric là hằng số cố định trong mã nguồn chứ không phải nơi chứa giá trị token động của request."
+          - id: C
+            answer: "Token có một độ dài và tiền tố cố định duy nhất"
+            explanation: "Sai. Chỉ thử một định dạng cố định sẽ bỏ sót các biến thể token (JWT độ dài thay đổi, API key không tiền tố, chuỗi URL-encoded)."
+          - id: D
+            answer: "Token ở header, query và log body"
+            explanation: "Đúng. Cần kiểm thử bao phủ mọi bề mặt token có thể lọt vào như HTTP headers (Authorization, Cookie), URL query parameters, span attributes và nội dung JSON/plain-text log body."
+        correctAnswerId: D
+      - index: 7
+        question: "Khi redact PII nhưng cần nối sự kiện cùng người dùng, lựa chọn nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ email thật trong log và trace"
+            explanation: "Sai. Giữ email thật vi phạm mục tiêu loại bỏ PII khỏi telemetry."
+          - id: B
+            answer: "Mã giả ổn định với khóa được bảo vệ"
+            explanation: "Đúng. Sử dụng mã giả ổn định (như HMAC theo khóa bí mật được quản lý chặt chẽ hoặc mã định danh nội bộ ẩn danh) cho phép tương quan các sự kiện cùng người dùng mà không lộ PII trực tiếp."
+          - id: C
+            answer: "Sinh mã ngẫu nhiên mới cho mỗi sự kiện"
+            explanation: "Sai. Mã ngẫu nhiên mới ở từng sự kiện làm mất hoàn toàn khả năng nối chuỗi hành vi của cùng một người dùng."
+          - id: D
+            answer: "Dùng timestamp làm định danh người dùng"
+            explanation: "Sai. Timestamp thay đổi liên tục theo thời gian và trùng lặp giữa nhiều người dùng đồng thời, không thể dùng làm định danh người dùng."
+        correctAnswerId: B

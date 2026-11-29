@@ -1,0 +1,1270 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Virtual Memory, MMU, Page Table, TLB và phân tách không gian địa chỉ"
+    questions:
+      - index: 0
+        question: "Bạn mô tả vai trò của bộ quản lý bộ nhớ và hệ thống I/O trong việc phân bổ tài nguyên cho tiến trình như thế nào?"
+        knowledge: "Vai trò cốt lõi của phân hệ bộ nhớ và I/O trong nhân hệ điều hành: ảo hóa, chia sẻ và cô lập RAM cùng thiết bị lưu trữ/mạng giữa nhiều tiến trình đồng thời, tối ưu thông lượng và độ trễ qua bộ đệm/cache mà vẫn bảo toàn tính toàn vẹn dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt bộ nhớ vật lý, bộ nhớ ảo và không gian địa chỉ của tiến trình ra sao?"
+        knowledge: "Phân biệt ba khái niệm nền tảng: bộ nhớ vật lý (RAM thực tế gắn trên phần cứng), bộ nhớ ảo (cơ chế trừu tượng hóa kết hợp RAM và lưu trữ phụ cho phép cấp phát linh hoạt) và không gian địa chỉ ảo (dải địa chỉ logic riêng biệt được ánh xạ cho từng tiến trình)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn giải thích vì sao mỗi tiến trình có không gian địa chỉ ảo riêng dù cùng sử dụng RAM vật lý như thế nào?"
+        knowledge: "Nguyên lý cô lập và đơn giản hóa lập trình bằng không gian địa chỉ riêng: mỗi tiến trình thấy một dải địa chỉ liên tục giống nhau (bảo vệ tiến trình không đọc/ghi đè RAM của tiến trình khác hay kernel) trong khi kernel dùng bảng trang ánh xạ linh hoạt chúng vào các khung trang RAM vật lý rời rạc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn mô tả đường đi từ một địa chỉ ảo do CPU phát sinh đến vị trí dữ liệu trong RAM ra sao?"
+        knowledge: "Chuỗi dịch địa chỉ từ CPU tới RAM vật lý: CPU phát địa chỉ ảo -> MMU kiểm tra TLB để lấy khung trang nhanh -> nếu TLB miss sẽ duyệt qua bảng trang nhiều cấp (page table walk) trong RAM -> kiểm tra bit hợp lệ/quyền truy cập -> ghép frame number với page offset thành địa chỉ vật lý (hoặc phát sinh page fault nếu chưa ánh xạ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt địa chỉ ảo, địa chỉ tuyến tính và địa chỉ vật lý theo kiến trúc xử lý như thế nào?"
+        knowledge: "Phân biệt ba lớp địa chỉ trên kiến trúc x86/x86_64: địa chỉ ảo/logic (logical address gồm segment selector + offset do lệnh chương trình tạo), địa chỉ tuyến tính (linear address sau bước phân đoạn, trên 64-bit thường trùng địa chỉ ảo do mô hình flat) và địa chỉ vật lý (địa chỉ thực trên bus RAM sau khi qua phân trang)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn giải thích vai trò của MMU trong quá trình dịch địa chỉ và bảo vệ bộ nhớ như thế nào?"
+        knowledge: "Hai chức năng phần cứng của MMU (Memory Management Unit): dịch nhanh địa chỉ ảo sang địa chỉ vật lý thông qua TLB và page table, đồng thời thực thi kiểm tra bit quyền truy cập (user/supervisor, read/write/execute) trên từng trang để chặn truy cập trái phép ở tốc độ phần cứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định page, frame và page size liên hệ với nhau ra sao?"
+        knowledge: "Mối quan hệ giữa page, frame và page size: không gian địa chỉ ảo chia thành các khối cố định gọi là page; RAM vật lý chia thành các khối cùng kích thước gọi là frame (page frame); page size (thường 4KB trên x86_64) quyết định số bit offset và quy mô bảng ánh xạ page-to-frame."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá ảnh hưởng của kích thước trang đến chi phí page table và mức độ phân mảnh bộ nhớ như thế nào?"
+        knowledge: "Đánh đổi khi chọn kích thước trang (page size): trang nhỏ (4KB) giảm lãng phí phân mảnh nội bộ nhưng làm phình kích thước page table và giảm độ phủ TLB; trang lớn (2MB/1GB huge page) giảm mạnh số mục bảng trang và TLB miss nhưng dễ gây lãng phí RAM cho vùng nhớ nhỏ và khó reclaim linh hoạt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn mô tả cấu trúc page table nhiều cấp và lý do hệ điều hành sử dụng nó ra sao?"
+        knowledge: "Lý do sử dụng page table nhiều cấp (ví dụ 4-level/5-level paging): một bảng trang phẳng 1 cấp cho không gian 48/64-bit sẽ chiếm dung lượng khổng lồ ngay cả khi tiến trình dùng rất ít bộ nhớ; cấu trúc cây nhiều cấp chỉ cấp phát các bảng nhánh con cho những vùng địa chỉ thực sự được ánh xạ (sparse allocation)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn giải thích vai trò của TLB trong việc giảm chi phí dịch địa chỉ như thế nào?"
+        knowledge: "Cơ chế tăng tốc của TLB (Translation Lookaside Buffer): TLB là bộ nhớ đệm phần cứng siêu nhanh nằm trong CPU lưu các cặp ánh xạ virtual-page-to-physical-frame dùng gần đây, giúp tránh tốn nhiều lần truy cập RAM để duyệt qua bảng trang nhiều cấp cho mỗi lệnh đọc/ghi bộ nhớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định nguyên nhân TLB miss và phân biệt nó với page fault ra sao?"
+        knowledge: "Phân biệt TLB miss và page fault: TLB miss chỉ là ánh xạ trang chưa có trong cache TLB nên phần cứng/kernel tra page table trong RAM để nạp lại (tốn vài chục chu kỳ CPU); page fault xảy ra khi bảng trang báo trang chưa có trong RAM vật lý hoặc thiếu quyền truy cập, buộc kernel can thiệp bằng ngắt/trap."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn đánh giá tác động của TLB shootdown khi nhiều CPU cùng sử dụng một không gian địa chỉ như thế nào?"
+        knowledge: "Chi phí đồng bộ TLB shootdown trên hệ thống đa nhân (SMP): khi một nhân CPU thay đổi hoặc hủy ánh xạ trang (munmap, CoW, reclaim) của không gian địa chỉ đang dùng chung bởi nhiều luồng trên các nhân khác, kernel phải gửi ngắt liên bộ xử lý (IPI) ép các nhân kia xóa mục TLB cũ, gây tăng độ trễ và nghẽn nếu xảy ra tần suất cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn phân biệt vùng nhớ user space và kernel space về quyền truy cập và trách nhiệm quản lý ra sao?"
+        knowledge: "Phân tách user space và kernel space: kernel space chứa mã và cấu trúc dữ liệu đặc quyền của hệ điều hành quản lý phần cứng, lịch trình và bảng trang (chỉ truy cập ở kernel mode); user space là vùng nhớ cô lập của tiến trình ứng dụng chỉ được giao tiếp với kernel thông qua system call hoặc trap."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn giải thích cơ chế bảo vệ trang bằng quyền read, write và execute như thế nào?"
+        knowledge: "Cơ chế kiểm soát quyền truy cập ở mức trang (page-level protection): mỗi mục trong page table chứa các bit R/W/X (cùng bit NX/XD chống thực thi vùng dữ liệu như stack/heap và bit U/S tách user/kernel), giúp ngăn ghi đè vùng mã nguồn (code text) hay thực thi mã độc chèn vào dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn xác định hậu quả khi một tiến trình truy cập vùng địa chỉ không được ánh xạ hoặc không có quyền như thế nào?"
+        knowledge: "Hành vi của kernel khi vi phạm bảo vệ trang hoặc địa chỉ chưa ánh xạ: MMU kích hoạt lỗi trang (page fault exception); nếu địa chỉ không thuộc VMA (Virtual Memory Area) hợp lệ của tiến trình hoặc vi phạm quyền (ví dụ ghi vào trang chỉ đọc không phải CoW), kernel gửi tín hiệu SIGSEGV (segmentation fault) kết thúc tiến trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Demand Paging, Copy-on-Write, Memory Mapping và bố cục bộ nhớ tiến trình"
+    questions:
+      - index: 0
+        question: "Bạn mô tả vai trò của virtual memory trong việc cho phép tiến trình sử dụng không gian địa chỉ lớn hơn lượng RAM đang có ra sao?"
+        knowledge: "Cơ chế chạy chương trình vượt quá dung lượng RAM vật lý: bộ nhớ ảo tách rời dung lượng địa chỉ được cấp phát khỏi RAM đang chiếm giữ thực tế; hệ điều hành chỉ nạp vào RAM các trang thực sự đang được truy cập (working set), phần chưa dùng để trên file thực thi/mmap hoặc đẩy sang swap."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt demand paging với việc nạp toàn bộ dữ liệu vào RAM khi tiến trình khởi chạy như thế nào?"
+        knowledge: "So sánh demand paging và nạp trước toàn bộ (eager loading): nạp toàn bộ tốn thời gian khởi động lâu và lãng phí RAM cho các hàm/dữ liệu hiếm dùng; demand paging chỉ ánh xạ cấu trúc VMA lúc đầu và nạp từng trang vào RAM đúng thời điểm lần đầu CPU chạm tới địa chỉ đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn giải thích copy-on-write khi fork tiến trình và thời điểm dữ liệu thực sự được sao chép ra sao?"
+        knowledge: "Cơ chế Copy-on-Write (CoW) khi gọi fork(): thay vì sao chép toàn bộ RAM của tiến trình cha, kernel chỉ nhân bản bảng trang trỏ về cùng các khung trang vật lý và đánh dấu cả hai chỉ đọc (read-only); chỉ khi cha hoặc con thực hiện ghi vào một trang, page fault mới kích hoạt việc cấp phát khung mới và sao chép riêng đúng trang đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định lợi ích và giới hạn của memory mapping khi nhiều tiến trình dùng chung một file như thế nào?"
+        knowledge: "Ưu và nhược điểm khi dùng mmap chia sẻ một tệp giữa nhiều tiến trình: các tiến trình ánh xạ trực tiếp tới cùng khung trang trong page cache nên không tốn bản sao dư thừa và tránh copy qua read/write; tuy nhiên phải quản lý đồng bộ truy cập đồng thời, xử lý SIGBUS nếu tệp bị cắt ngắn và chịu rủi ro major fault chặn luồng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt mmap file-backed với anonymous mapping trong các tình huống sử dụng nào?"
+        knowledge: "Phân biệt file-backed mapping và anonymous mapping: file-backed mmap gắn vùng địa chỉ ảo với một file cụ thể trên đĩa (dùng đọc/ghi file, nạp thư viện dùng chung .so, và khi thiếu RAM có thể đẩy/nạp lại từ chính file đó); anonymous mapping không gắn file nào (dùng cho heap lớn từ malloc/JVM/thread stack) và chỉ đẩy được ra swap nếu bật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá khi nào nên dùng mmap thay vì read và write truyền thống cho file lớn như thế nào?"
+        knowledge: "Tiêu chí chọn mmap hay read/write cho tệp lớn: mmap phù hợp khi truy cập ngẫu nhiên lặp lại nhiều lần trên tệp lớn, chia sẻ dữ liệu giữa nhiều tiến trình hoặc tránh syscall lặp; read/write truyền thống dễ kiểm soát lỗi I/O, thuận tiện với I/O bất đồng bộ/stream tuần tự và tránh chi phí quản lý VMA/page fault/TLB shootdown."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định ảnh hưởng của address space layout randomization đến bố trí bộ nhớ tiến trình ra sao?"
+        knowledge: "Vai trò và tác động của ASLR (Address Space Layout Randomization): ASLR ngẫu nhiên hóa địa chỉ nền của stack, heap, mmap và thư viện dùng chung mỗi lần chạy tiến trình để chống tấn công tràn bộ đệm nhắm địa chỉ cố định; cần lưu ý khi phân tích core dump/pointer hoặc debug địa chỉ bộ nhớ giữa các lần chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn giải thích stack, heap, data segment và memory-mapped region trong một tiến trình như thế nào?"
+        knowledge: "Bố cục các phân vùng bộ nhớ ảo của tiến trình: text/code (mã lệnh chỉ đọc), data/BSS (biến toàn cục khởi tạo và chưa khởi tạo), heap (cấp phát động tăng lên hoặc qua brk/sbrk), memory-mapped region (thư viện .so, file mmap và khối malloc lớn) và stack (biến cục bộ/call frame của từng thread)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt stack growth với heap allocation khi ứng dụng tăng nhu cầu bộ nhớ ra sao?"
+        knowledge: "Khác biệt giữa mở rộng stack và cấp phát heap: stack tự động mở rộng theo đơn vị khung hàm nhờ kernel bắt page fault chạm vùng guard/stack VMA trong giới hạn ulimit -s; heap được bộ cấp phát user-space (glibc/jemalloc) quản lý thông qua brk/sbrk hoặc mmap(MAP_ANONYMOUS) để cấp/thu hồi linh hoạt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân tích lỗi stack overflow và các yếu tố giới hạn kích thước stack như thế nào?"
+        knowledge: "Nguyên nhân và giới hạn gây stack overflow: đệ quy quá sâu, cấp phát mảng cục bộ quá lớn vượt kích thước stack tối đa của thread (trên Linux thường mặc định 8MB cho main thread hoặc nhỏ hơn với worker thread) khiến con trỏ stack chạm vào guard page không được ánh xạ và kích hoạt SIGSEGV."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn đánh giá ảnh hưởng của phân mảnh nội bộ và phân mảnh bên ngoài đến việc sử dụng bộ nhớ ra sao?"
+        knowledge: "Phân biệt phân mảnh nội bộ và phân mảnh bên ngoài: phân mảnh nội bộ là phần dung lượng dư bị lãng phí bên trong khối đã cấp (như cấp cả trang 4KB cho đối tượng nhỏ hoặc cấp slab kích thước cố định); phân mảnh bên ngoài là tổng RAM/địa chỉ trống đủ lớn nhưng bị chia nhỏ thành nhiều mảnh rời rạc không đủ cấp một khối liên tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Paging, Page Fault, Working Set, Reclaim và cơ chế Swap"
+    questions:
+      - index: 0
+        question: "Bạn giải thích page fault là gì và vì sao page fault không phải lúc nào cũng là lỗi ứng dụng như thế nào?"
+        knowledge: "Bản chất của page fault trong hệ điều hành: page fault là một cơ chế bẫy phần cứng (hardware trap/exception) bình thường xảy ra mỗi khi trang ảo chưa có ánh xạ hợp lệ trong page table; phần lớn là thao tác bình thường của demand paging, CoW hoặc nạp page cache chứ không phải lỗi chương trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt minor page fault với major page fault theo việc có cần đọc dữ liệu từ thiết bị lưu trữ hay không ra sao?"
+        knowledge: "Tiêu chí phân biệt minor và major page fault: minor (soft) page fault xảy ra khi dữ liệu trang đã sẵn có trong RAM (như trang mới zero-fill, CoW, hoặc trang đã nằm sẵn trong page cache) và chỉ cần cập nhật bảng trang; major (hard) page fault đòi hỏi kernel phải thực hiện I/O đọc trang từ đĩa/swap mới tiếp tục được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định các nguyên nhân thường gặp gây minor page fault trong một tiến trình như thế nào?"
+        knowledge: "Nguyên nhân phổ biến gây minor page fault: tiến trình mới cấp phát bộ nhớ qua mmap/malloc và chạm vào từng trang lần đầu (demand zeroing), sao chép trang lúc Copy-on-Write sau fork, mở rộng stack, hoặc ánh xạ lại các trang thư viện dùng chung đã có sẵn trong page cache của hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định các nguyên nhân gây major page fault và cách kiểm chứng chúng bằng số liệu nào?"
+        knowledge: "Nguyên nhân và cách kiểm chứng major page fault: xảy ra khi nạp mã thực thi/mmap file chưa nằm trong page cache, hoặc nạp lại trang anonymous đã bị swap out ra đĩa; kiểm chứng qua cột majflt/s trong pidstat -r, /proc/vmstat (pgmajfault), ps hoặc perf record bắt sự kiện exceptions:page_fault_user."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn mô tả chu trình xử lý page fault từ trap CPU đến quyết định nạp hoặc ánh xạ trang của kernel ra sao?"
+        knowledge: "Chu trình xử lý page fault trong kernel: CPU dừng lệnh hiện tại chuyển sang kernel mode với địa chỉ gây lỗi trong thanh ghi (như CR2 trên x86) -> kernel tra cấu trúc VMA kiểm tra địa chỉ và quyền hợp lệ -> nếu hợp lệ, cấp khung RAM/tìm trong page cache/đọc từ đĩa hoặc nhân bản CoW -> cập nhật page table -> quay lại chạy tiếp đúng lệnh vừa bẫy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt page fault hợp lệ do demand paging với segmentation fault do truy cập không hợp lệ như thế nào?"
+        knowledge: "Phân biệt page fault hợp lệ và segmentation fault (SIGSEGV): cùng xuất phát từ page fault exception ở CPU, nhưng với demand paging hợp lệ thì địa chỉ nằm trong một VMA đã đăng ký và đúng quyền nên kernel xử lý xong cho chạy tiếp; với truy cập ngoài VMA hoặc sai quyền ghi/thực thi thì kernel phát SIGSEGV kết thúc tiến trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá tác động của page fault rate tăng lên tới latency của ứng dụng như thế nào?"
+        knowledge: "Ảnh hưởng của tốc độ page fault tới độ trễ ứng dụng: minor fault hàng loạt làm tăng CPU kernel time (chiếm hàng microsecond mỗi lần) gây giật latency khi khởi tạo vùng nhớ lớn; major fault làm thread bị chặn ngủ (block) chờ đĩa/swap hàng trăm microsecond đến hàng chục millisecond, làm vọt p99 latency."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định vì sao một workload đọc dữ liệu lớn có thể gây nhiều major page fault dù RAM tổng thể chưa cạn ra sao?"
+        knowledge: "Vì sao workload đọc tệp lớn vẫn sinh nhiều major page fault dù RAM còn trống: khi truy cập dữ liệu qua mmap hoặc nạp vùng thực thi chưa từng được đọc vào page cache (cold cache), lần chạm đầu tiên vào mỗi trang mới vẫn bắt buộc phải đọc từ thiết bị lưu trữ gây major fault dù hệ thống chưa hề thiếu RAM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân tích hiện tượng working set vượt quá RAM khả dụng và biểu hiện của thrashing như thế nào?"
+        knowledge: "Hiện tượng thrashing khi working set vượt RAM khả dụng: khi tập trang đang hoạt động liên tục lớn hơn lượng RAM còn lại, tiến trình vừa đẩy một trang ra ngoài (reclaim/swap out) thì ngay sau đó lại cần chính trang đó (major fault/swap in), khiến CPU gần như đứng chờ I/O đĩa liên tục và thông lượng hệ thống sụt giảm thê thảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định working set của một tiến trình và cách dùng khái niệm này để giải thích áp lực bộ nhớ ra sao?"
+        knowledge: "Khái niệm working set và ứng dụng đánh giá áp lực bộ nhớ: working set là tập hợp các trang bộ nhớ (cả anonymous và file-backed đang nóng) mà tiến trình thực sự truy cập trong một cửa sổ thời gian; nếu working set lớn hơn giới hạn RAM/cgroup, hệ thống sẽ rơi vào vòng lặp reclaim và thrashing liên tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn đánh giá ảnh hưởng của locality of reference đến hiệu quả paging như thế nào?"
+        knowledge: "Vai trò của locality of reference (tính cục bộ không gian và thời gian) đối với paging: tính cục bộ thời gian giúp các trang vừa dùng giữ lâu trong RAM/cache; tính cục bộ không gian giúp kỹ thuật readahead nạp trước một cụm trang liên tiếp trong một lần I/O, giảm mạnh số lượng major page fault so với truy cập ngẫu nhiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn giải thích page replacement policy và các đánh đổi giữa LRU, approximation và các chiến lược khác ra sao?"
+        knowledge: "Thuật toán thay thế trang (Page Replacement Policy) trong thực tế: thuật toán tối ưu (Belady) không khả thi vì cần biết tương lai; LRU thuần túy quá đắt để cập nhật mỗi lần đọc RAM; do đó các hệ điều hành hiện đại dùng biến thể xấp xỉ LRU (như Clock/Second-Chance hoặc danh sách Active/Inactive hai tầng và Multi-Gen LRU) dựa trên bit accessed trong page table."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xác định điều kiện hệ điều hành cần reclaim page cache hoặc anonymous pages như thế nào?"
+        knowledge: "Điều kiện kích hoạt cơ chế reclaim bộ nhớ của kernel: khi lượng RAM trống giảm xuống dưới các ngưỡng watermark (low kích hoạt kswapd chạy nền bất đồng bộ; min buộc tiến trình cấp phát phải thực hiện direct reclaim đồng bộ); kernel thu hồi các trang sạch trong page cache trước, flush dirty pages hoặc đẩy anonymous pages ra swap."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn phân biệt active/inactive memory hoặc các nhóm trang tương đương trong cơ chế reclaim ra sao?"
+        knowledge: "Cơ chế phân tầng Active và Inactive list trong Linux reclaim: các trang mới nạp vào danh sách Inactive; nếu được truy cập lần nữa sẽ thăng hạng lên danh sách Active (được bảo vệ khỏi thu hồi sớm); khi cần RAM, kernel quét từ đuôi Inactive để thu hồi trước và hạ cấp trang ít dùng từ Active xuống Inactive."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn mô tả quá trình swap out và swap in khi hệ điều hành cần giải phóng RAM như thế nào?"
+        knowledge: "Quy trình swap out và swap in cho anonymous memory: để giải phóng khung RAM từ trang anonymous (không có tệp gốc), kernel ghi nội dung trang đó ra vùng swap trên đĩa, thay mục page table bằng vị trí swap offset và đánh dấu not-present; khi tiến trình truy cập lại địa chỉ đó, major fault kích hoạt swap in đọc dữ liệu trở lại một khung RAM mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn phân biệt swap partition và swap file về quản trị, hiệu năng và khả năng mở rộng ra sao?"
+        knowledge: "So sánh swap partition và swap file trên Linux hiện đại: swap partition là phân vùng thô chuyên dụng tách biệt hệ thống tệp; swap file nằm trên filesystem linh hoạt hơn về thay đổi kích thước và quản trị (trên kernel mới hỗ trợ ánh xạ extent trực tiếp cho hiệu năng tương đương swap partition, nhưng cần tránh hệ thống tệp có CoW không tương thích như cấu hình mặc định của Btrfs nếu không tắt CoW)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn xác định khi nào swap có thể cải thiện khả năng chịu tải và khi nào nó làm latency tăng nghiêm trọng như thế nào?"
+        knowledge: "Tính hai mặt của swap trong vận hành hệ thống: swap giúp hệ thống tránh OOM đột ngột khi có đỉnh bộ nhớ ngắn hoặc cho phép đẩy các trang khởi tạo ít dùng (cold anonymous pages) nhường RAM quý giá cho page cache nóng; nhưng nếu working set nóng bị swap out/in liên tục trên đĩa chậm sẽ làm p99 latency tăng hàng nghìn lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn giải thích swapiness hoặc tham số tương đương ảnh hưởng đến quyết định reclaim ra sao?"
+        knowledge: "Ý nghĩa tham số vm.swappiness (0–200 trên kernel mới): kiểm soát mức độ ưu tiên tương đối của kernel khi reclaim giữa việc thu hồi file-backed page cache và việc swap out anonymous memory; giá trị thấp thiên về giữ anonymous memory trong RAM và đẩy page cache ra trước, giá trị cao cân bằng đẩy bớt trang anonymous lạnh ra swap."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Đo lường bộ nhớ tiến trình (RSS/PSS/VSZ), giới hạn và Overcommit"
+    questions:
+      - index: 0
+        question: "Bạn phân tích vì sao máy có RAM trống thấp chưa chắc đang thiếu bộ nhớ như thế nào?"
+        knowledge: "Nghịch lý RAM trống (free memory) thấp trên hệ điều hành hiện đại: Linux tận dụng tối đa RAM chưa dùng bởi ứng dụng để làm page cache và slab/dentry cache giúp tăng tốc I/O; vì page cache sạch có thể giải phóng tức thì khi ứng dụng cần, chỉ số MemFree gần 0 là trạng thái bình thường và khỏe mạnh chứ không đồng nghĩa thiếu RAM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt free memory, available memory, cache và buffers khi đọc số liệu RAM ra sao?"
+        knowledge: "Phân biệt bốn chỉ số bộ nhớ của lệnh free: MemFree là RAM hoàn toàn rỗi chưa chạm tới; buffers/cached là bộ nhớ kernel dùng đệm block metadata và file page cache; MemAvailable là ước lượng thực tế lượng RAM có thể cấp cho tiến trình mới mà không phải swap (gồm MemFree + phần page cache và reclaimable slab có thể thu hồi an toàn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn giải thích ý nghĩa của RSS, VSZ/VSS và PSS khi đo bộ nhớ tiến trình như thế nào?"
+        knowledge: "Phân biệt VSZ, RSS và PSS trên từng tiến trình: VSZ (Virtual Size) là tổng không gian địa chỉ ảo đã ánh xạ kể cả vùng chưa chạm vào RAM; RSS (Resident Set Size) là phần RAM vật lý thực sự đang được tiến trình ánh xạ (tính gộp toàn bộ shared pages); PSS (Proportional Set Size) chia đều dung lượng shared pages cho số tiến trình đang dùng chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn RSS hay PSS để đánh giá mức tiêu thụ bộ nhớ của nhiều tiến trình chia sẻ thư viện ra sao?"
+        knowledge: "Tiêu chí chọn PSS thay cho RSS khi tổng hợp bộ nhớ nhiều tiến trình: khi hàng chục tiến trình chia sẻ chung thư viện hệ thống (.so), shared memory hoặc các worker con sau fork(), cộng tổng RSS sẽ đếm trùng vùng dùng chung lên nhiều lần; PSS (trong /proc/PID/smaps_rollup) phản ánh chính xác phần RAM vật lý quy đổi thực tế của từng tiến trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định vì sao tổng RSS của các tiến trình có thể lớn hơn RAM vật lý đang sử dụng như thế nào?"
+        knowledge: "Lý do tổng RSS của mọi tiến trình có thể vượt xa tổng RAM vật lý: mỗi trang bộ nhớ dùng chung (shared library, mmap file chung, trang CoW sau fork chưa bị ghi) đều được cộng đủ vào RSS riêng của từng tiến trình ánh xạ tới nó, dẫn đến việc cộng tổng RSS tính lặp lại cùng một khung RAM vật lý nhiều lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt anonymous memory với file-backed memory trong báo cáo bộ nhớ như thế nào?"
+        knowledge: "Phân biệt anonymous memory và file-backed memory: anonymous memory là bộ nhớ động do tiến trình tự tạo không gắn với tệp đĩa (heap, stack, MAP_ANONYMOUS) nên không thể tự bỏ đi mà chỉ có thể đẩy ra swap; file-backed memory ánh xạ trực tiếp tới file trên đĩa (mã thực thi, thư viện, page cache mmap) nên phần sạch có thể thu hồi ngay và đọc lại từ file khi cần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá tác động của shared memory và memory-mapped file đến việc tính bộ nhớ theo tiến trình ra sao?"
+        knowledge: "Ảnh hưởng của shared memory (tmpfs/shm) và mmap file tới kế toán bộ nhớ: trên Linux cgroup, trang page cache từ mmap hay file ghi vào tmpfs thường được tính vào mức tiêu thụ bộ nhớ của cgroup đã nạp/tạo chúng lần đầu (kể cả sau khi tiến trình con kết thúc nếu file tmpfs chưa xóa), làm working set container cao dù RSS tiến trình chính trông nhỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định dấu hiệu memory leak từ xu hướng RSS hoặc heap qua nhiều chu kỳ tải như thế nào?"
+        knowledge: "Nhận diện dấu hiệu memory leak qua chuỗi thời gian: theo dõi RSS/anon memory và heap sử dụng sau mỗi chu kỳ tải giống nhau (và sau khi GC/idle); nếu đáy tiêu thụ bộ nhớ sau khi tải rút đi liên tục tăng tịnh tiến (monotonic upward ratchet) không bao giờ quay về nền cũ thì nhiều khả năng tiến trình đang rò rỉ bộ nhớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt memory leak với cache tăng có chủ đích hoặc bộ nhớ allocator giữ lại để tái sử dụng ra sao?"
+        knowledge: "Phân biệt memory leak với hành vi cache hợp lệ và allocator retention: bộ nhớ do cache có giới hạn (LRU bounded cache) hoặc bộ cấp phát (glibc malloc/jemalloc/JVM heap) giữ lại để tái sử dụng sẽ tăng lên ở pha khởi động rồi đi ngang đạt trạng thái bão hòa (plateau); ngược lại leak làm anonymous memory tăng tuyến tính không trần đến khi chạm giới hạn OOM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế phép đo để xác định tiến trình nào tăng bộ nhớ liên tục trong khi tổng RAM vẫn ổn định như thế nào?"
+        knowledge: "Phương pháp tìm tiến trình tăng bộ nhớ âm thầm khi tổng RAM hệ thống ổn định: một tiến trình rò rỉ bộ nhớ có thể âm thầm đẩy page cache của hệ thống xuống (làm tổng RAM sử dụng gần như không đổi nếu không có cảnh báo); cần theo dõi riêng xu hướng anonymous RSS/PSS theo từng PID (qua pidstat -r hoặc process exporter) kết hợp theo dõi sự co hẹp của page cache."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm tra giới hạn bộ nhớ tiến trình qua ulimit, cgroup hoặc cơ chế tương đương ra sao?"
+        knowledge: "Kiểm tra các tầng giới hạn bộ nhớ tiến trình: mức tiến trình kiểm tra bằng ulimit -v/-m/-l (hoặc /proc/PID/limits cho virtual address space, locked memory); mức container/nhóm dịch vụ kiểm tra tệp cgroup v2 như memory.max, memory.high, memory.swap.max (hoặc memory.limit_in_bytes trên cgroup v1)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn phân biệt giới hạn địa chỉ ảo với giới hạn RAM thực tế của một tiến trình như thế nào?"
+        knowledge: "Phân biệt giới hạn địa chỉ ảo (RLIMIT_AS) và giới hạn RAM thực tế (cgroup memory.max): RLIMIT_AS chặn tổng kích thước mmap/brk kể cả vùng chưa chạm tới RAM (dễ làm hỏng các runtime đặt trước không gian ảo lớn như JVM/Go/tcmalloc); cgroup memory.max giới hạn lượng RAM vật lý thực sự (working set + page cache) tiến trình sử dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn giải thích overcommit memory và rủi ro khi hệ điều hành chấp nhận cấp phát nhiều hơn RAM khả dụng ra sao?"
+        knowledge: "Cơ chế memory overcommit và rủi ro đi kèm: cho phép kernel chấp nhận yêu cầu malloc/mmap vượt quá tổng RAM + swap hiện có dựa trên giả định các tiến trình hiếm khi dùng hết ngay vùng đã xin; nếu đồng loạt nhiều tiến trình thực sự chạm vào vùng đã cấp phát, RAM sẽ cạn kiệt đột ngột và buộc OOM killer phải ra tay."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xác định tác động của overcommit policy khi ứng dụng cấp phát bộ nhớ lớn nhưng chỉ sử dụng một phần như thế nào?"
+        knowledge: "Tác động của ba chế độ vm.overcommit_memory (0, 1, 2): chế độ 0 dùng phỏng đoán heuristic (mặc định, từ chối các cấp phát đơn lẻ quá vô lý); chế độ 1 luôn cho phép cấp phát (hữu ích cho workload fork hoặc mảng thưa lớn như Redis BGSAVE nhưng tăng rủi ro OOM); chế độ 2 tắt overcommit nghiêm ngặt theo tỷ lệ RAM + swap, làm malloc thất bại sớm nếu ứng dụng dự trữ nhiều vùng ảo nhưng không chạm tới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn phân tích tình huống malloc thành công nhưng tiến trình vẫn có thể bị OOM về sau ra sao?"
+        knowledge: "Lý giải vì sao malloc() trả về thành công nhưng tiến trình vẫn bị OOMKilled về sau: với overcommit và demand paging, malloc() chỉ đăng ký không gian địa chỉ ảo (VMA) chứ chưa cấp khung RAM vật lý; khi tiến trình thực sự ghi vào từng trang để làm việc, kernel mới bắt đầu cấp khung RAM thật—nếu lúc đó RAM hệ thống hoặc cgroup chạm trần thì tiến trình mới bị OOM killer kết thúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Áp lực bộ nhớ (PSI), OOM Killer, NUMA và Huge Pages"
+    questions:
+      - index: 0
+        question: "Bạn giải thích cơ chế OOM killer lựa chọn tiến trình bị kết thúc dựa trên những yếu tố nào?"
+        knowledge: "Tiêu chí lựa chọn nạn nhân của OOM killer: kernel tính điểm oom_score (tỷ lệ phần trăm RAM và swap tiến trình đang chiếm cộng với hiệu chỉnh từ oom_score_adj từ -1000 đến +1000); tiến trình có điểm cao nhất sẽ bị gửi SIGKILL để giải phóng nhanh nhất lượng RAM lớn mà ít ảnh hưởng tiến trình hệ thống trọng yếu (như oom_score_adj = -1000 để miễn nhiễm)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt OOM toàn hệ thống với OOM xảy ra trong một memory cgroup như thế nào?"
+        knowledge: "Phân biệt System-wide OOM và Cgroup OOM: System-wide OOM xảy ra khi toàn bộ RAM vật lý và swap của máy chủ cạn kiệt không thể reclaim thêm, OOM killer chọn trong toàn bộ tiến trình trên host; Cgroup OOM chỉ xảy ra khi một container/nhóm tiến trình chạm trần memory.max của riêng cgroup đó, và chỉ giết tiến trình nằm trong cgroup vi phạm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định dấu hiệu OOM từ kernel log, process exit status và metric hệ thống bằng cách nào?"
+        knowledge: "Dấu hiệu xác nhận sự cố OOM từ nhiều nguồn: kernel log (dmesg / journalctl) ghi rõ dòng \"Out of memory: Killed process ...\" kèm bảng tổng kết bộ nhớ và tên cgroup; tiến trình thoát với exit code 137 (128 + SIGKILL 9); trên Kubernetes pod hiện trạng thái OOMKilled và metric cgroup memory_oom / events tăng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá vì sao một container có thể bị OOMKilled dù host vẫn còn nhiều RAM như thế nào?"
+        knowledge: "Giải thích container bị OOMKilled dù host còn dư nhiều RAM: mỗi container bị cô lập trong một memory cgroup riêng có trần cứng (memory.max / resources.limits.memory trên Kubernetes); khi tổng anonymous memory cộng page cache gắn với cgroup đó vượt quá giới hạn riêng này và không reclaim kịp, cgroup OOM killer lập tức kích hoạt bất chấp RAM trống trên host."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra memory limit, memory request và working set của container để tìm nguyên nhân bị OOM như thế nào?"
+        knowledge: "Chẩn đoán nguyên nhân container OOM thông qua memory limit, request và working set: so sánh container_memory_working_set_bytes (anon + active file cache không thể bỏ qua tức thì) với memory limit; kiểm tra xem nguyên nhân là memory leak của app, spike tải, runtime (JVM heap + non-heap/metaspace/native) vượt limit, hay cgroup tích tụ nhiều page cache từ file I/O."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt memory usage với memory pressure khi đánh giá nguy cơ OOM ra sao?"
+        knowledge: "Khác biệt giữa mức sử dụng bộ nhớ (memory usage) và áp lực bộ nhớ (memory pressure): một container hoặc máy chủ dùng 90% RAM nhưng không có reclaim hay thrashing vẫn hoạt động mượt mà (usage cao, pressure thấp); ngược lại, mức usage thấp hơn hoặc dao động quanh trần nhưng tốc độ reclaim/major fault liên tục làm đình trệ tiến trình chính là áp lực cao báo hiệu sắp OOM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn giải thích PSI memory và cách chỉ số pressure phản ánh thời gian tiến trình bị trì hoãn do thiếu bộ nhớ như thế nào?"
+        knowledge: "Ý nghĩa chỉ số PSI (Pressure Stall Information - /proc/pressure/memory): đo trực tiếp tỷ lệ phần trăm thời gian (some: ít nhất một luồng bị chặn; full: toàn bộ luồng hữu ích bị đình trệ) mà tiến trình phải dừng chờ cấp phát, reclaim, compaction hoặc swap in bộ nhớ trong các cửa sổ 10s, 60s, 300s."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế cảnh báo bộ nhớ dựa trên available memory, reclaim, swap và PSI như thế nào?"
+        knowledge: "Thiết kế bộ cảnh báo bộ nhớ đa tín hiệu chống nhiễu: kết hợp ngưỡng thấp của MemAvailable (hoặc working set / memory.max trong container) cùng điều kiện gia tăng đồng thời của PSI memory (some/full avg60), tốc độ direct reclaim (pgsteal_direct) và hoạt động swap in/out liên tục để cảnh báo chính xác trước khi hệ thống rơi vào thrashing hay OOM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định vì sao chỉ dùng phần trăm RAM đã sử dụng có thể tạo cảnh báo sai ra sao?"
+        knowledge: "Vì sao cảnh báo chỉ dựa trên \"% RAM used\" thường tạo báo động giả: nhiều công cụ tính % RAM used bao gồm cả page cache có thể thu hồi tức thì, khiến máy chủ đọc nhiều file hoặc database luôn hiển thị >90% RAM sử dụng dù MemAvailable rất dồi dào và hoàn toàn không có áp lực bộ nhớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân tích sự khác nhau giữa OOM do leak, do burst cấp phát và do giới hạn cấu hình quá thấp như thế nào?"
+        knowledge: "Phân loại ba kịch bản OOM để xử lý đúng gốc: OOM do leak có đường biểu diễn anonymous memory tăng dần đều theo thời gian bất kể tải (cần vá code); OOM do burst cấp phát tăng dựng đứng khớp với đột biến request/payload lớn (cần giới hạn concurrency/batch hoặc tăng đệm); OOM do giới hạn cấu hình quá thấp khiến working set bình thường đã chạm sát trần (cần nâng limit hoặc tối ưu runtime)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn lựa chọn dữ liệu cần thu trước khi tăng memory limit cho một dịch vụ bị OOM như thế nào?"
+        knowledge: "Dữ liệu cần thu thập trước khi quyết định nâng memory limit sau OOM: đối chiếu dung lượng RAM của dmesg OOM dump (rss vs file-cache vs shmem), kiểm tra xu hướng memory working set vs anonymous memory theo thời gian (đề phòng nâng limit cho một ca memory leak chỉ kéo dài thời gian tới lần OOM tiếp theo), kiểm tra cài đặt heap/native của runtime (như JVM -XX:MaxRAMPercentage) và biểu đồ RPS tại thời điểm chết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn đánh giá ảnh hưởng của NUMA đến cấp phát bộ nhớ và hiệu năng tiến trình đa socket ra sao?"
+        knowledge: "Ảnh hưởng của kiến trúc NUMA (Non-Uniform Memory Access) trên máy chủ đa socket: mỗi CPU socket có cụm nhân và thanh RAM gắn trực tiếp (local node) nối với socket khác qua liên kết liên CPU; nếu tiến trình cấp phát bộ nhớ trên một node nhưng chạy trên CPU của node khác sẽ tăng độ trễ truy cập bộ nhớ và nghẽn băng thông kết nối liên socket."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn giải thích local memory và remote memory access trên NUMA ảnh hưởng tới latency như thế nào?"
+        knowledge: "Tác động của local vs remote memory access trong NUMA: truy cập local RAM đi trực tiếp qua bộ điều khiển bộ nhớ của chính socket đó cho độ trễ thấp nhất và băng thông cao nhất; remote access phải đi vòng qua đường truyền liên socket (UPI/Infinity Fabric), làm tăng latency truy cập bộ nhớ và suy giảm hiệu năng đáng kể với các workload nhạy độ trễ hoặc băng thông RAM cao (database, in-memory cache)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn kiểm tra NUMA balancing hoặc policy binding có làm tiến trình truy cập bộ nhớ từ node xa không như thế nào?"
+        knowledge: "Kiểm tra và chẩn đoán vấn đề phân bố NUMA: xem bố cục node bằng numactl --hardware và phân bố trang của tiến trình trong /proc/PID/numa_maps; theo dõi chỉ số numa_miss, numa_foreign (trong numastat) và chi phí tự động di chuyển trang của Automatic NUMA Balancing để biết tiến trình có bị mất cân bằng node hay truy cập bộ nhớ từ xa quá nhiều không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn xác định khi nào huge pages có thể cải thiện hiệu năng và khi nào làm tăng lãng phí bộ nhớ như thế nào?"
+        knowledge: "Đánh đổi hiệu năng và bộ nhớ của Huge Pages (2MB/1GB so với 4KB): huge pages giảm số lần TLB miss và kích thước page table đáng kể cho các workload chiếm nhiều chục GB RAM truy cập ngẫu nhiên (database buffer pool, JVM heap lớn); nhưng lại làm tăng lãng phí bộ nhớ (internal fragmentation) với cấp phát nhỏ, không swap được và khó cấp phát liên tục khi RAM bị phân mảnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn phân biệt transparent huge pages với explicit huge pages về cách cấp phát và quản trị ra sao?"
+        knowledge: "Phân biệt Transparent Huge Pages (THP) và Explicit Huge Pages (hugetlbfs): explicit huge pages được dành trước cố định lúc khởi động/cấu hình (vm.nr_hugepages), không thể reclaim/swap nên bảo đảm không giật latency nhưng cần cấu hình thủ công; THP được kernel tự động gộp các trang 4KB thành 2MB trong nền hoặc khi cấp phát, dễ dùng nhưng có thể gây tăng đột biến độ trễ do memory compaction đồng bộ (khuyến nghị đặt madvise cho database như Redis/MongoDB/Postgres)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn điều tra latency bất thường có liên quan đến compaction hoặc defragmentation bộ nhớ như thế nào?"
+        knowledge: "Điều tra đột biến latency do memory compaction / defragmentation: khi hệ thống cần cấp phát vùng trang vật lý liên tiếp (như cho THP hoặc driver DMA) trong lúc RAM bị phân mảnh, kernel chạy direct compaction dừng luồng hiện tại để di chuyển trang; kiểm tra qua /proc/vmstat (compact_stall, compact_fail) và công cụ perf/eBPF bắt sự kiện compaction."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn đánh giá ảnh hưởng của pinning memory hoặc mlock tới khả năng reclaim của hệ điều hành ra sao?"
+        knowledge: "Tác động của mlock() / memory pinning tới quản lý bộ nhớ của kernel: các trang được ghim (mlock hoặc DMA/VFIO pinned pages) bị khóa cứng trong RAM vật lý không thể bị reclaim hay swap out; nếu ứng dụng ghim quá nhiều bộ nhớ (kiểm tra VmLck trong /proc/PID/status và giới hạn RLIMIT_MEMLOCK), không gian RAM còn lại để kernel xoay vòng page cache bị co hẹp mạnh dẫn tới áp lực cao và OOM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Page Cache, Dirty Pages, Writeback và đảm bảo bền vững (fsync)"
+    questions:
+      - index: 0
+        question: "Bạn giải thích vai trò của page cache trong việc tăng tốc đọc và ghi file như thế nào?"
+        knowledge: "Vai trò cốt lõi của page cache trong hệ điều hành: lưu trữ các trang dữ liệu tệp đã đọc hoặc mới ghi ngay trong RAM vật lý; giúp các lần đọc lặp lại phục vụ trực tiếp từ bộ nhớ (tránh I/O đĩa chậm) và gom nhiều lệnh ghi nhỏ lẻ trước khi đẩy xuống thiết bị lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt page cache với buffer cache theo cách tổ chức và cách hiểu trên hệ điều hành hiện đại ra sao?"
+        knowledge: "Phân biệt page cache và buffer cache trên Linux hiện đại: trước đây buffer cache đệm khối block thô tách biệt với page cache của filesystem; từ Linux 2.4 trở đi cả hai đã được hợp nhất thành một cấu trúc thống nhất—page cache giữ nội dung file và dữ liệu trang, còn buffer cache (Buffers trong /proc/meminfo) chỉ lưu metadata thiết bị block hoặc truy cập block thô không qua filesystem."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn mô tả luồng đọc file khi dữ liệu đã nằm trong page cache so với khi phải đọc từ storage như thế nào?"
+        knowledge: "Luồng đọc file khi cache hit so với cache miss: khi gọi read(), kernel kiểm tra radix/xarray tree của page cache theo file và offset; nếu cache hit, dữ liệu được copy thẳng từ trang RAM sang buffer user-space không cần chạm đĩa; nếu cache miss, kernel cấp trang mới, gửi yêu cầu block I/O tới thiết bị (có thể kèm readahead) và cho tiến trình ngủ chờ DMA nạp xong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định cache hit và cache miss của file system bằng những số liệu nào?"
+        knowledge: "Đo lường tỷ lệ cache hit/miss của filesystem page cache: sử dụng công cụ eBPF/bcc như cachestat và cachetop để theo dõi lượt truy cập page cache (hits/misses theo giây toàn hệ thống hoặc theo PID), kết hợp quan sát dung lượng Cached trong /proc/meminfo và lượng đọc thực tế xuống thiết bị trên iostat."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá ảnh hưởng của page cache lên tốc độ đọc lặp lại cùng một file ra sao?"
+        knowledge: "Tác động của page cache tới tốc độ đọc lặp lại: lần đọc đầu tiên (cold cache) bị giới hạn bởi thông lượng và độ trễ của SSD/HDD; các lần đọc sau trên cùng tệp nếu chưa bị reclaim (warm cache) đạt tốc độ băng thông RAM (nhanh hơn hàng chục đến hàng nghìn lần) và không tạo thêm IOPS lên thiết bị lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn giải thích dirty page và thời điểm dữ liệu trong page cache được ghi xuống thiết bị lưu trữ như thế nào?"
+        knowledge: "Khái niệm dirty page và vòng đời ghi xuống đĩa: khi ứng dụng ghi vào file (buffered write), kernel sửa đổi trang trong RAM và đánh dấu trang đó là \"dirty\" rồi trả kết quả về ứng dụng ngay; dữ liệu chưa nằm trên đĩa ngay lúc đó mà sẽ được luồng kernel flusher ghi xuống thiết bị khi hết thời gian chờ, vượt ngưỡng dirty, hoặc khi có lệnh sync/fsync."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt write-through với write-back caching theo thời điểm xác nhận ghi dữ liệu ra sao?"
+        knowledge: "So sánh chiến lược write-through và write-back caching: write-through chỉ xác nhận hoàn tất cho ứng dụng sau khi dữ liệu đã ghi xong xuống cả cache lẫn thiết bị lưu trữ (an toàn durability cao nhưng độ trễ ghi lớn); write-back (mặc định của page cache Linux) xác nhận ngay sau khi ghi vào RAM và đẩy xuống đĩa bất đồng bộ sau (nhanh hơn nhiều nhưng cần fsync/flush bảo vệ khi mất điện)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn mô tả cơ chế background writeback và cách kernel giới hạn lượng dirty pages như thế nào?"
+        knowledge: "Cơ chế background writeback và kiểm soát lượng dirty pages: các luồng kernel flusher (kworker/flush) thức dậy định kỳ (dirty_writeback_centisecs) đẩy các dirty page quá tuổi (dirty_expire_centisecs) hoặc khi tỷ lệ dirty vượt ngưỡng nền (dirty_background_ratio/bytes) xuống block layer mà không chặn tiến trình ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định vì sao tiến trình ghi nhanh có thể bị chặn khi dirty page vượt ngưỡng như thế nào?"
+        knowledge: "Nguyên nhân tiến trình ghi nhanh bị nghẽn (write throttling): khi tốc độ ứng dụng tạo dirty pages vượt xa tốc độ đĩa ghi xuống khiến tổng dirty memory chạm ngưỡng cứng (vm.dirty_ratio hoặc vm.dirty_bytes), kernel buộc chính tiến trình đang gọi write() phải dừng lại chờ flusher ghi bớt xuống đĩa trước khi cho ghi tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân biệt dirty ratio và dirty background ratio hoặc các ngưỡng tương đương trong điều khiển writeback ra sao?"
+        knowledge: "Phân biệt hai cặp ngưỡng điều khiển writeback trên Linux: dirty_background_ratio (hoặc dirty_background_bytes) là ngưỡng mềm kích hoạt kernel flusher chạy ngầm đẩy dữ liệu xuống đĩa không làm dừng ứng dụng; dirty_ratio (hoặc dirty_bytes) là ngưỡng cứng tối đa mà nếu chạm tới, tiến trình ghi đồng bộ sẽ bị chặn (throttled)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn đánh giá tác động của writeback congestion đến latency của ứng dụng ghi file như thế nào?"
+        knowledge: "Tác động của writeback congestion tới độ trễ ứng dụng: khi hàng loạt dirty pages bị dồn xuống đĩa chậm cùng lúc (ví dụ do đặt dirty_ratio quá cao gây tích tụ nhiều GB dữ liệu bẩn), hàng đợi block I/O bị bão hòa kéo dài làm tăng đột biến tail latency cho cả các thao tác đọc và fsync quan trọng khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn giải thích fsync, fdatasync và sync khác nhau về phạm vi bảo đảm dữ liệu ra sao?"
+        knowledge: "Phân biệt phạm vi bảo đảm của fsync, fdatasync và sync: sync() khởi phát flush toàn bộ dữ liệu và metadata bẩn trên hệ thống (không bảo đảm đồng bộ hoàn tất trên mọi nền tảng); fsync(fd) chặn chờ ghi bền xuống đĩa cả dữ liệu tệp lẫn toàn bộ metadata (size, mtime); fdatasync(fd) tối ưu hơn khi chỉ flush dữ liệu và metadata tối thiểu cần để đọc lại dữ liệu đó (như thay đổi kích thước file)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xác định khi nào một lần write thành công chưa đồng nghĩa dữ liệu đã bền vững trên thiết bị như thế nào?"
+        knowledge: "Vì sao lệnh write() trả về thành công chưa bảo đảm durability: trong buffered I/O, write() thành công chỉ có nghĩa dữ liệu đã được sao chép từ buffer user-space vào page cache trên RAM của kernel; nếu máy chủ mất điện, kernel panic hoặc reboot đột ngột trước khi writeback hay fsync hoàn tất, dữ liệu mới ghi đó sẽ mất hoàn toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn phân tích rủi ro mất dữ liệu khi mất điện trước khi dirty pages được flush ra sao?"
+        knowledge: "Rủi ro mất dữ liệu và hỏng tính nhất quán khi mất điện trước khi flush: toàn bộ dirty pages chưa được đẩy xuống đĩa (kể cả dữ liệu đã xác nhận thành công với client nếu không gọi fsync) sẽ bay hơi cùng RAM, có thể dẫn tới tệp bị trống/cắt cụt (zero-length) hoặc mất giao dịch vừa commit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn lựa chọn cách đồng bộ dữ liệu cho database hoặc ứng dụng ghi file quan trọng theo yêu cầu durability như thế nào?"
+        knowledge: "Chiến lược đồng bộ durability cho database và hệ thống ghi trọng yếu: ghi tuần tự vào Write-Ahead Log (WAL) kèm gọi fdatasync/fsync theo từng commit (hoặc group commit gom nhiều giao dịch trong một lần fsync để tối ưu IOPS), kết hợp cấu hình mount và thiết bị lưu trữ bảo đảm lệnh flush đĩa thực sự ghi xuống phương tiện không bay hơi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Direct I/O, Readahead, Metadata Cache và Journaling"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt buffered I/O với direct I/O về vai trò page cache và yêu cầu căn chỉnh dữ liệu ra sao?"
+        knowledge: "Khác biệt giữa Buffered I/O và Direct I/O (O_DIRECT): Buffered I/O đi qua page cache của kernel, hỗ trợ gom ghi, readahead và cấp phát kích thước tùy ý; Direct I/O bỏ qua hoàn toàn page cache để DMA chuyển thẳng giữa buffer user-space và thiết bị, đồng thời bắt buộc địa chỉ buffer, offset và kích thước đọc/ghi phải căn chỉnh (align) theo bội số kích thước sector/block."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đánh giá khi nào O_DIRECT có thể giảm double buffering và khi nào nó làm giảm hiệu quả cache như thế nào?"
+        knowledge: "Đánh đổi khi sử dụng O_DIRECT: O_DIRECT loại bỏ tình trạng double buffering (tránh lưu trùng dữ liệu vừa trong buffer pool của database vừa trong page cache của OS) và tránh làm ô nhiễm page cache hệ thống khi quét file lớn; nhưng nếu ứng dụng không tự quản lý cache tốt hoặc ghi nhiều khối nhỏ lẻ không thẳng hàng sẽ mất lợi thế gom lô và readahead của kernel."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định tác động của readahead khi đọc tuần tự và đọc ngẫu nhiên ra sao?"
+        knowledge: "Tác động hai chiều của kernel readahead: với workload đọc tuần tự (sequential read), thuật toán readahead phát hiện mẫu đọc liên tiếp và nạp trước các trang kế tiếp vào page cache giúp giảm mạnh độ trễ chờ đĩa; ngược lại với workload đọc ngẫu nhiên (random read), readahead quá lớn gây lãng phí băng thông đĩa (read amplification) và đẩy trang nóng khỏi cache."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt readahead của kernel với prefetch do ứng dụng chủ động thực hiện như thế nào?"
+        knowledge: "Phân biệt kernel readahead tự động và application-driven prefetch: kernel readahead tự dự đoán dựa trên các lệnh đọc tuần tự ở tầng file/VFS; prefetch do ứng dụng chủ động gợi ý cho kernel thông qua madvise(MADV_WILLNEED) hoặc posix_fadvise() dựa trên hiểu biết cấu trúc dữ liệu nghiệp vụ (như chỉ mục B-tree hoặc danh sách khối cần đọc sắp tới)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra page cache có đang chiếm RAM nhưng vẫn có thể reclaim khi hệ thống cần bộ nhớ ra sao?"
+        knowledge: "Kiểm chứng khả năng thu hồi (reclaimable) của page cache: kiểm tra trường Inactive(file), Active(file) và Cached trong /proc/meminfo cùng MemAvailable trong lệnh free; nếu phần lớn RAM nằm ở page cache sạch (không bị khóa bởi mlock hay tmpfs/shmem không thể bỏ), kernel có thể thu hồi tức thì để cấp phát cho ứng dụng mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá ảnh hưởng của drop_caches hoặc thao tác xóa cache tới hiệu năng và phép đo benchmark như thế nào?"
+        knowledge: "Ảnh hưởng của echo 3 > /proc/sys/vm/drop_caches tới hiệu năng và benchmark: thao tác này ép kernel xóa sạch page cache, dentry và inode cache, dẫn đến bão major page fault và cold-cache I/O làm ứng dụng đang chạy chậm đi đáng kể; chỉ hữu ích trong môi trường test cô lập để đo hiệu năng cold read tái lập được (sau khi chạy sync trước)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định vì sao xóa page cache không phải biện pháp xử lý lâu dài cho máy chậm như thế nào?"
+        knowledge: "Vì sao xóa page cache (drop_caches) không phải cách sửa lỗi lâu dài: giải phóng page cache chỉ là tạo ảo giác tăng MemFree tạm thời; ngay sau đó các tiến trình đang chạy lại đọc đĩa nạp lại đúng các trang nóng vào page cache trong khi mất thêm toàn bộ lợi ích cache hit ở pha chuyển tiếp—nếu thiếu RAM thật phải tìm nguồn rò rỉ hoặc điều chỉnh working set."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt cache dữ liệu file với cache metadata của filesystem khi điều tra I/O như thế nào?"
+        knowledge: "Phân biệt data page cache và filesystem metadata cache khi điều tra I/O: data page cache lưu nội dung byte của tệp; metadata cache lưu cấu trúc thư mục, ánh xạ tên tệp và siêu dữ liệu inode (dentry cache và slab inode cache)—khi mở/duyệt hàng triệu tệp nhỏ, nghẽn thường nằm ở metadata cache miss và khóa thư mục chứ không phải băng thông đọc dữ liệu tệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn giải thích vai trò của inode cache và dentry cache trong việc truy cập file như thế nào?"
+        knowledge: "Vai trò của dentry cache và inode cache trong thao tác tệp: dentry cache (dcache) ánh xạ nhanh tên đường dẫn thư mục sang đối tượng inode để tránh đọc lại các khối thư mục trên đĩa khi phân giải path; inode cache (icache) giữ quyền hạn, kích thước, timestamp và con trỏ khối dữ liệu của tệp giúp mở/stat tệp tốc độ cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định workload tạo nhiều thao tác metadata nhỏ có thể gây nút thắt ở đâu ra sao?"
+        knowledge: "Điểm nghẽn của workload tạo hàng loạt thao tác metadata nhỏ (như tạo/xóa/stat triệu file nhỏ): gây tranh chấp khóa VFS/directory lock, áp lực ghi đồng bộ lên filesystem journal, bùng nổ slab dentry/inode cache và tiêu tốn IOPS ngẫu nhiên kích thước nhỏ trên đĩa thay vì băng thông tuần tự."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phân tích ảnh hưởng của filesystem journaling tới thứ tự ghi và độ bền dữ liệu như thế nào?"
+        knowledge: "Ảnh hưởng của filesystem journaling (ext4/XFS) tới thứ tự ghi và durability: journal ghi nhật ký thay đổi (metadata hoặc cả data tùy chế độ như data=ordered/journal) trước khi cập nhật cấu trúc chính của filesystem để phục hồi nhanh và không hỏng cấu trúc sau crash; nhưng nó làm tăng lượng ghi thực tế (write amplification) và buộc chờ tuần tự khi commit journal."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn phân biệt write ordering, flush và barrier trong bảo đảm tính nhất quán dữ liệu ra sao?"
+        knowledge: "Phân biệt write ordering, flush và barrier trong đảm bảo tính toàn vẹn: write ordering kiểm soát thứ tự các khối phải xuống tới thiết bị trước/sau nhau (ví dụ ghi data block xong mới commit journal); flush/barrier (như REQ_PREFLUSH/REQ_FUA) là lệnh điều khiển buộc thiết bị lưu trữ đẩy sạch dữ liệu từ cache bay hơi (volatile write cache) của ổ đĩa xuống bộ nhớ flash/từ tính bền vững."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn kiểm tra một thiết bị hoặc controller có thực thi đúng lệnh flush mà filesystem yêu cầu hay không bằng cách nào?"
+        knowledge: "Kiểm tra thiết bị hoặc RAID/VM controller có thực thi đúng lệnh flush: đối chiếu cấu hình write cache của đĩa (hdparm/nvme/smartctl, kiểm tra BBU trên RAID card hoặc chế độ cache=none/writethrough của hypervisor), kiểm tra hỗ trợ FUA/flush trong sysfs (/sys/block/*/queue/write_cache) và thực hiện bài test ngắt nguồn đột ngột (power-loss fault injection) với công cụ kiểm chứng giao dịch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn đánh giá sự khác nhau giữa filesystem cache và cache nằm trong thiết bị lưu trữ như thế nào?"
+        knowledge: "Phân biệt cache của filesystem (OS page cache) và cache nội tại trong thiết bị lưu trữ (disk/controller cache): OS page cache nằm trên RAM máy chủ do kernel quản lý với kích thước hàng GB và mất khi OS crash; cache của thiết bị nằm trên chính SSD/HDD/RAID controller (thường nhỏ hơn, có thể bay hơi nếu không có tụ bảo vệ nguồn PLP/pin BBU) và chỉ được ép xả qua lệnh cache flush/FUA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "System Call, File Descriptor và mô hình Blocking/Nonblocking/Epoll"
+    questions:
+      - index: 0
+        question: "Bạn giải thích system call là ranh giới giữa user mode và kernel mode như thế nào?"
+        knowledge: "Vai trò của system call (syscall) như cổng chuyển tiếp đặc quyền: CPU phân tách mức đặc quyền user mode (ring 3, bị giới hạn không được truy cập trực tiếp phần cứng) và kernel mode (ring 0); system call là giao diện an toàn duy nhất cho phép ứng dụng yêu cầu kernel thực hiện cấp phát bộ nhớ, I/O tệp/mạng hoặc quản lý tiến trình thay cho mình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn mô tả luồng xử lý khi ứng dụng gọi read hoặc write để truy cập file như thế nào?"
+        knowledge: "Luồng thực thi khi gọi read() hoặc write(): ứng dụng gọi hàm wrapper libc -> chuẩn bị tham số vào thanh ghi và thực thi lệnh bẫy CPU (syscall/svc) chuyển sang kernel mode -> kernel kiểm tra bảng file descriptor và quyền -> thực thi tầng VFS và filesystem (tương tác page cache hoặc block driver) -> copy dữ liệu giữa kernel buffer và user buffer -> trả kết quả và chuyển lại về user mode."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt system call với thư viện wrapper như libc trong một chương trình C như thế nào?"
+        knowledge: "Phân biệt system call thô và hàm wrapper trong libc: system call là lời gọi thẳng vào giao diện nhân hệ điều hành (tương ứng số hiệu syscall cụ thể); thư viện chuẩn như glibc cung cấp hàm wrapper (ví dụ read(), printf(), fopen()) thực hiện thêm việc đóng gói tham số, thiết lập biến errno khi lỗi, hoặc bổ sung lớp đệm user-space (như stdio FILE* buffer) trước khi gọi syscall thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định chi phí chuyển mode, context switch và copy dữ liệu trong một thao tác I/O ra sao?"
+        knowledge: "Chi phí ẩn của một thao tác I/O qua syscall: gồm chi phí chuyển đổi chế độ CPU user<->kernel (lưu/khôi phục thanh ghi và ảnh hưởng bảo mật Spectre/Meltdown KPTI làm giảm hiệu năng TLB/cache), chi phí sao chép dữ liệu giữa kernel page cache và user buffer, và nguy cơ context switch nếu thao tác bị block phải chuyển luồng khác chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá ảnh hưởng của nhiều system call nhỏ so với một system call xử lý buffer lớn như thế nào?"
+        knowledge: "So sánh nhiều syscall nhỏ với một syscall buffer lớn: thực hiện hàng nghìn lần read/write vài byte nhân lên chi phí chuyển mode CPU và khóa VFS cho từng lời gọi; gom vào buffer lớn (hoặc dùng readv/writev scatter-gather I/O) giảm mạnh số lượng syscall, tối ưu thông lượng CPU nhưng đổi lại tốn thêm bộ nhớ đệm và có thể tăng độ trễ chờ gom lô."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn giải thích vai trò của file descriptor trong việc tham chiếu file, socket hoặc pipe như thế nào?"
+        knowledge: "Vai trò của File Descriptor (FD): là một số nguyên không âm đại diện cục bộ trong bảng FD của từng tiến trình, đóng vai trò tay cầm (handle) thống nhất để tiến trình thao tác với mọi đối tượng I/O trừu tượng (tệp thông thường, socket mạng, pipe, epoll instance, eventfd) thông qua cùng bộ giao diện read/write/close."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt open file description với file descriptor trong các tiến trình chia sẻ trạng thái file như thế nào?"
+        knowledge: "Phân biệt File Descriptor và Open File Description trong kernel: File Descriptor là chỉ mục riêng trong bảng của tiến trình; Open File Description (cấu trúc struct file ở tầng hệ thống) lưu giữ trạng thái thực tế gồm vị trí con trỏ file (file offset), chế độ mở (O_RDONLY/O_NONBLOCK) và con trỏ tới inode/vnode."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định ảnh hưởng của fork và dup tới việc chia sẻ file offset và trạng thái mở file ra sao?"
+        knowledge: "Hệ quả của fork() và dup()/dup2() lên chia sẻ trạng thái mở tệp: cả hai thao tác đều tạo ra các file descriptor mới nhưng vẫn trỏ về cùng một Open File Description duy nhất trong kernel; do đó hai tiến trình cha-con (sau fork) hoặc hai FD (sau dup) sẽ chia sẻ chung file offset và cờ trạng thái—một bên đọc/ghi hay lseek sẽ làm dịch chuyển vị trí đọc/ghi của bên kia."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt blocking I/O và nonblocking I/O về hành vi khi dữ liệu chưa sẵn sàng như thế nào?"
+        knowledge: "Phân biệt Blocking I/O và Non-blocking I/O (O_NONBLOCK): với Blocking I/O, nếu dữ liệu đọc chưa tới hoặc buffer gửi đang đầy, kernel cho thread ngủ chờ đến khi xử lý xong mới trả về; với Non-blocking I/O, syscall trả về ngay lập tức với lỗi EAGAIN/EWOULDBLOCK nếu chưa sẵn sàng để luồng gọi tự xoay sở làm việc khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn giải thích vì sao nonblocking I/O không tự động đồng nghĩa với asynchronous I/O ra sao?"
+        knowledge: "Lý do Non-blocking I/O vẫn chưa phải Asynchronous I/O: trong non-blocking I/O (như read() với O_NONBLOCK hoặc kết hợp epoll), tiến trình chỉ không bị ngủ khi kiểm tra/chờ dữ liệu sẵn sàng, nhưng ở bước sao chép dữ liệu giữa kernel buffer và user buffer khi gọi read()/write() thì luồng ứng dụng vẫn phải tự thực hiện đồng bộ đến khi hoàn tất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phân biệt synchronous I/O với asynchronous I/O theo thời điểm hoàn tất thao tác như thế nào?"
+        knowledge: "Tiêu chí phân biệt Synchronous I/O và Asynchronous I/O (theo chuẩn POSIX): thao tác I/O là đồng bộ (Synchronous—bao gồm cả blocking, non-blocking và I/O multiplexing select/poll/epoll) nếu luồng ứng dụng bị chặn trong suốt pha thực thi truyền dữ liệu giữa kernel và user space; I/O bất đồng bộ thực sự (Asynchronous—như io_uring) chỉ nộp yêu cầu và nhận thông báo sau khi toàn bộ quá trình truyền dữ liệu vào buffer đã hoàn tất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn mô tả cách select, poll và epoll thông báo socket hoặc file descriptor sẵn sàng như thế nào?"
+        knowledge: "Cơ chế thông báo sẵn sàng (I/O Multiplexing) của select, poll và epoll: select và poll bắt buộc ứng dụng truyền lại toàn bộ danh sách FD mỗi lần gọi và kernel duyệt tuyến tính O(N) để tìm FD sẵn sàng (select còn bị giới hạn FD_SETSIZE 1024); epoll lưu tập FD theo dõi ngay trong kernel (cây đỏ-đen) và chỉ trả về danh sách những FD thực sự sẵn sàng với độ phức tạp O(1) theo số sự kiện phát sinh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn lựa chọn epoll cho ứng dụng nhiều kết nối đồng thời dựa trên đặc điểm workload nào?"
+        knowledge: "Điều kiện workload phù hợp để chọn epoll: tối ưu cho ứng dụng mạng/server quản lý hàng chục nghìn đến hàng trăm nghìn kết nối đồng thời nhưng tại mỗi thời điểm chỉ có một phần nhỏ kết nối đang hoạt động (sparse activity), giúp dùng ít thread event loop xử lý tải kết nối lớn; lưu ý epoll không dùng cho tệp thông thường trên đĩa (luôn báo sẵn sàng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xác định giới hạn của readiness notification khi ứng dụng vẫn cần tự đọc hoặc ghi dữ liệu ra sao?"
+        knowledge: "Giới hạn của mô hình readiness notification (epoll): epoll chỉ báo cho ứng dụng biết thời điểm FD \"có thể\" đọc/ghi không bị block, ứng dụng vẫn phải tự gọi syscall read()/write() (phát sinh chi phí syscall copy dữ liệu), và với file I/O trên đĩa thì epoll không theo dõi được tiến độ đọc từ storage vì regular file luôn ở trạng thái ready."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Epoll Edge/Level, io_uring và kiến trúc xử lý I/O bất đồng bộ"
+    questions:
+      - index: 0
+        question: "Bạn giải thích edge-triggered và level-triggered trong epoll và các yêu cầu xử lý tương ứng như thế nào?"
+        knowledge: "Phân biệt hai chế độ kích hoạt của epoll (Level-Triggered vs Edge-Triggered): Level-Triggered (mặc định) tiếp tục báo sự kiện ở các lần epoll_wait sau miễn là buffer vẫn còn dữ liệu chưa đọc hết (dễ lập trình, an toàn); Edge-Triggered (EPOLLET) chỉ phát thông báo một lần duy nhất khi có chuyển trạng thái từ chưa có sang có dữ liệu, bắt buộc FD phải ở chế độ non-blocking và ứng dụng phải đọc/ghi lặp lại tới khi gặp EAGAIN."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân tích nguyên nhân ứng dụng dùng epoll bị treo do không đọc hết dữ liệu khi nhận event ra sao?"
+        knowledge: "Nguyên nhân ứng dụng dùng Edge-Triggered epoll bị treo (hang/starvation): nếu ứng dụng dùng EPOLLET nhưng chỉ đọc một kích thước cố định thay vì vòng lặp rút cạn dữ liệu tới khi gặp EAGAIN, phần dữ liệu còn dư nằm lại trong socket buffer sẽ không kích hoạt thêm bất kỳ sự kiện epoll mới nào nữa khiến kết nối đó bị treo vĩnh viễn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn mô tả cách io_uring cho phép gửi và nhận yêu cầu I/O bất đồng bộ như thế nào?"
+        knowledge: "Cơ chế hoạt động bất đồng bộ của io_uring: ứng dụng và kernel chia sẻ chung hai vùng nhớ vòng (ring buffers) ánh xạ trực tiếp qua mmap; ứng dụng ghi yêu cầu I/O (đọc/ghi file, socket, fsync) vào hàng đợi gửi (SQ), kernel thực thi ngầm (qua worker hoặc SQPOLL polling) và đẩy kết quả đã hoàn tất vào hàng đợi nhận (CQ), giảm tối đa số lượng syscall."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt submission queue và completion queue trong io_uring ra sao?"
+        knowledge: "Vai trò cặp Submission Queue (SQ) và Completion Queue (CQ) trong io_uring: Submission Queue là ring buffer một chiều từ user-space sang kernel-space chứa các SQE (Submission Queue Entry) mô tả thao tác I/O cần làm; Completion Queue là ring buffer từ kernel-space về user-space chứa các CQE (Completion Queue Entry) thông báo mã kết quả và số byte đã hoàn thành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá lợi ích và rủi ro của io_uring so với mô hình thread pool hoặc epoll như thế nào?"
+        knowledge: "Đánh đổi lợi ích và rủi ro của io_uring: lợi ích vượt trội là hỗ trợ thật sự asynchronous I/O cho cả regular file lẫn socket, gom lô syscall (hoặc zero-syscall với SQPOLL) và đăng ký buffer cố định giảm copy; rủi ro gồm độ phức tạp lập trình cao, yêu cầu kernel mới (5.1+ và ổn định hơn ở 5.10+/6.x), cùng lịch sử nhiều lỗ hổng bảo mật khiến nhiều môi trường container mặc định chặn seccomp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định điều kiện kernel và thư viện cần có trước khi triển khai io_uring ra sao?"
+        knowledge: "Điều kiện tiên quyết trước khi triển khai io_uring vào sản xuất: kiểm tra phiên bản nhân Linux đủ mới để có đầy đủ tính năng và bản vá bảo mật (thường 5.15+ hoặc 6.x), kiểm tra chính sách seccomp/AppArmor của container runtime (Docker/Kubernetes có cho phép các syscall io_uring_setup/enter không), và dùng thư viện bọc chín muồi (như liburing, Netty io_uring transport, Tokio-uring)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn mô hình thread-per-request, thread pool hoặc event loop theo đặc điểm I/O như thế nào?"
+        knowledge: "Tiêu chí chọn mô hình xử lý đồng thời (thread-per-request vs thread pool vs event loop): thread-per-request đơn giản nhưng ngốn RAM stack và chi phí context switch khi có hàng vạn kết nối nhàn rỗi; thread pool giới hạn số luồng tốt cho tác vụ CPU hoặc thư viện blocking; event loop (epoll/Netty/Node) tối ưu cho I/O mạng đồng thời cực cao miễn là không chạy tác vụ CPU nặng hay blocking I/O trên luồng loop."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân tích nguy cơ thread bị block khi một thao tác I/O được cho là bất đồng bộ nhưng thư viện bên dưới vẫn đồng bộ ra sao?"
+        knowledge: "Rủi ro \"fake async\" khi gọi hàm blocking bên trong event loop bất đồng bộ: nếu ứng dụng dùng kiến trúc event loop ít luồng (như WebFlux/Vert.x/Node.js) nhưng bên dưới vô tình gọi driver JDBC đồng bộ, DNS lookup chặn hoặc đọc file đồng bộ trên chính luồng event loop, toàn bộ các kết nối khác chia sẻ luồng đó sẽ bị đóng băng kéo theo sụt giảm thông lượng đột ngột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá chi phí context switching khi có quá nhiều thread chờ I/O như thế nào?"
+        knowledge: "Chi phí ẩn của quá nhiều thread chờ I/O (over-threading): hàng nghìn thread tạo ra gánh nặng lớn cho RAM (mỗi thread tốn stack riêng), lịch trình CPU (scheduler overhead), context switching liên tục (làm mất nóng L1/L2 CPU cache và TLB) và tăng tranh chấp khóa nội bộ trong ứng dụng lẫn kernel."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân biệt I/O completion với notification về readiness trong thiết kế ứng dụng như thế nào?"
+        knowledge: "Khác biệt thiết kế giữa mô hình Readiness (Reactor - epoll) và Completion (Proactor - io_uring/IOCP): Reactor báo cho ứng dụng lúc thiết bị \"sẵn sàng\" để ứng dụng tự thực hiện đọc/ghi đồng bộ ngay lúc đó; Proactor nhận buffer từ ứng dụng, tự thực hiện ngầm toàn bộ I/O rồi chỉ đánh thức ứng dụng khi dữ liệu đã nằm sẵn trong buffer hoàn tất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "DMA, Interrupt/Polling, Buffering, Backpressure và Zero-Copy"
+    questions:
+      - index: 0
+        question: "Bạn giải thích DMA giúp thiết bị chuyển dữ liệu tới bộ nhớ mà giảm can thiệp của CPU như thế nào?"
+        knowledge: "Cơ chế DMA (Direct Memory Access) giải phóng CPU trong I/O: thay vì CPU phải tự đọc từng từ dữ liệu từ thanh ghi thiết bị sang RAM (Programmed I/O), bộ điều khiển DMA tiếp nhận địa chỉ buffer vật lý từ driver, trực tiếp truyền cả khối dữ liệu lớn qua bus giữa thiết bị lưu trữ/card mạng và RAM, rồi chỉ phát một ngắt báo CPU khi toàn bộ khối đã chuyển xong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt interrupt-driven I/O với polling I/O về latency và chi phí CPU ra sao?"
+        knowledge: "So sánh Interrupt-driven I/O và Polling I/O: Interrupt-driven cho phép CPU ngủ hoặc làm việc khác trong lúc chờ và chỉ gián đoạn khi thiết bị phát ngắt hoàn tất (tiết kiệm CPU ở tải thấp/vừa nhưng chi phí xử lý ngắt cao ở tốc độ hàng triệu IOPS); Polling liên tục kiểm tra thanh ghi trạng thái thiết bị cho độ trễ tối thiểu và tránh chi phí ngắt nhưng đốt 100% nhân CPU."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định khi nào busy polling có thể hữu ích cho workload nhạy latency và khi nào lãng phí CPU như thế nào?"
+        knowledge: "Ngữ cảnh áp dụng hợp lý của Busy Polling (như SO_BUSY_POLL hoặc NVMe/DPDK polling): phát huy hiệu quả ở workload cực nhạy microsecond latency (giao dịch tài chính tần suất cao, NVMe siêu nhanh nơi thời gian xử lý ngắt lâu hơn thời gian thiết bị phản hồi); nhưng cực kỳ lãng phí điện năng và CPU nếu dùng ở tải thấp hoặc thiết bị chậm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn mô tả vai trò của interrupt moderation trong cân bằng throughput và latency mạng hoặc lưu trữ như thế nào?"
+        knowledge: "Cơ chế Interrupt Moderation / Coalescing trên NIC và bộ điều khiển lưu trữ: phần cứng gom nhiều gói tin mạng hoặc hoàn tất I/O thành một ngắt duy nhất dựa trên ngưỡng số lượng gói hoặc bộ đếm thời gian (coalesce frames/usecs), giúp giảm mạnh CPU overhead và tăng throughput ở tải cao, đánh đổi bằng việc tăng nhẹ độ trễ tối thiểu ở tải thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá ảnh hưởng của buffer size tới số system call, latency và mức tiêu thụ bộ nhớ ra sao?"
+        knowledge: "Đánh đổi kích thước buffer truyền dẫn: buffer quá nhỏ gây bùng nổ số lượng system call và gói tin nhỏ làm nghẽn CPU; buffer quá lớn làm tăng mức tiêu thụ RAM (đặc biệt khi nhân theo số kết nối), giảm độ tươi dữ liệu (bufferbloat/tăng độ trễ chờ đầy) và có thể vượt kích thước CPU cache."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt buffering ở ứng dụng, kernel và thiết bị trong một luồng truyền dữ liệu như thế nào?"
+        knowledge: "Phân tầng bộ đệm dọc đường đi I/O: ứng dụng dùng user-space buffer (như BufferedWriter/stdio) để giảm số lần gọi syscall; kernel dùng page cache / socket send-recv buffer để tối ưu lập lịch block/TCP window; thiết bị phần cứng dùng DRAM/SRAM cache nội bộ để gom lệnh ghi và điều phối hàng đợi phần cứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định khi nào double buffering giúp chồng lấp xử lý với I/O và khi nào chỉ tăng bộ nhớ sử dụng ra sao?"
+        knowledge: "Điều kiện phát huy hiệu quả của Double Buffering: sử dụng hai buffer luân phiên (một buffer đang được DMA/I/O nền đọc hoặc ghi trong khi CPU xử lý tính toán trên buffer kia) giúp che giấu hoàn toàn độ trễ I/O khi thời gian xử lý CPU và thời gian I/O tương đương nhau; nếu một bên quá chậm hoặc dữ liệu quá ít thì chỉ tốn gấp đôi RAM không cần thiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế producer-consumer buffer để ứng dụng đọc dữ liệu nhanh hơn tốc độ xử lý như thế nào?"
+        knowledge: "Thiết kế Producer-Consumer buffer ổn định khi tốc độ đọc nhanh hơn xử lý: phải sử dụng bộ đệm có giới hạn dung lượng (bounded buffer), cơ chế đồng bộ khóa nhẹ hoặc lock-free, và chiến lược phản hồi khi đầy để tránh việc producer đọc dồn dữ liệu từ đĩa/mạng vào RAM vô tận gây OOM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kiểm soát backpressure khi buffer đầy để tránh tăng RAM vô hạn ra sao?"
+        knowledge: "Chiến lược thực thi Backpressure khi buffer chạm ngưỡng đầy: chặn tạm thời hoặc làm chậm luồng producer (block/throttle read), giảm cửa sổ nhận TCP (TCP window zero) với nguồn mạng, hoặc chủ động áp dụng chính sách loại bỏ có kiểm soát (drop/shedding) nếu là dữ liệu không thiết yếu để chặn tăng RAM vô hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân biệt ring buffer với queue thông thường trong trao đổi dữ liệu tốc độ cao như thế nào?"
+        knowledge: "Đặc điểm của Ring Buffer (Circular Buffer) so với hàng đợi thông thường: ring buffer dùng một mảng kích thước cố định cấp phát sẵn một lần với hai con trỏ đầu/cuối quay vòng, tránh cấp phát/giải phóng bộ nhớ động (zero GC/malloc overhead), tối ưu CPU cache locality và dễ triển khai thuật toán lock-free (như LMAX Disruptor hoặc io_uring/BPF ringbuf)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn đánh giá tác động của zero-copy hoặc sendfile tới chi phí copy dữ liệu giữa kernel và user space như thế nào?"
+        knowledge: "Cơ chế giảm chi phí copy của Zero-Copy (như sendfile()): truyền thống read() + write() phải copy dữ liệu 4 lần (đĩa -> kernel page cache -> user buffer -> kernel socket buffer -> NIC) và 4 lần chuyển ngữ cảnh; sendfile() chuyển thẳng dữ liệu từ page cache sang socket buffer (hoặc tham chiếu mô tả trang tới NIC hỗ trợ scatter-gather DMA) trong kernel, bỏ qua hoàn toàn bước copy qua user-space."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn lựa chọn splice, sendfile hoặc memory mapping cho đường truyền file dựa trên giao thức và yêu cầu nào?"
+        knowledge: "Lựa chọn đúng cơ chế truyền tệp (sendfile, splice, mmap): dùng sendfile() cho mô hình phổ biến đẩy trực tiếp nội dung file ra socket mạng (HTTP static server, Kafka broker gửi log segment); dùng splice() để nối dữ liệu giữa hai file descriptor bất kỳ thông qua kernel pipe không qua user-space; dùng mmap() khi cần truy cập ngẫu nhiên hoặc sửa trực tiếp một phần tệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xác định giới hạn của zero-copy khi dữ liệu cần được biến đổi hoặc mã hóa trong ứng dụng ra sao?"
+        knowledge: "Giới hạn của Zero-Copy khi ứng dụng cần can thiệp nội dung: nếu ứng dụng phải tự giải mã, nén/giải nén, chuyển đổi định dạng JSON/HTTP hoặc mã hóa TLS ở user-space (khi chưa bật kTLS offload phần cứng), CPU bắt buộc phải đọc và biến đổi byte dữ liệu trong user-space nên không thể áp dụng sendfile() trực tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Tầng Block I/O, chỉ số lưu trữ (IOPS/Latency/Queue Depth) và I/O Wait"
+    questions:
+      - index: 0
+        question: "Bạn mô tả luồng I/O từ ứng dụng qua filesystem, block layer, driver đến thiết bị lưu trữ như thế nào?"
+        knowledge: "Chồng I/O lưu trữ Linux (Linux Storage Stack): ứng dụng gọi syscall -> VFS -> Filesystem (ext4/XFS) ánh xạ file offset sang logical block và journal -> Page Cache -> Block Layer (tạo bio, gom ghép yêu cầu và qua I/O Scheduler) -> Device Driver (NVMe/SCSI) -> Controller hàng đợi phần cứng và thiết bị vật lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt logical block với sector vật lý khi phân tích kích thước I/O ra sao?"
+        knowledge: "Phân biệt Logical Block và Physical Sector trong lưu trữ: Physical Sector là đơn vị đọc/ghi nguyên tử nhỏ nhất ở mức phần cứng đĩa (512B hoặc 4KB - 4Kn/512e); Logical Block là đơn vị cấp phát của filesystem/OS (thường 4KB); nếu ghi không thẳng hàng (misaligned) hoặc nhỏ hơn physical sector/page SSD sẽ gây read-modify-write và write amplification."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn giải thích IOPS, throughput và latency phản ánh những khía cạnh hiệu năng lưu trữ nào?"
+        knowledge: "Ba thước đo cốt lõi của hiệu năng lưu trữ: IOPS đo số lượng thao tác đọc/ghi hoàn tất mỗi giây (phản ánh năng lực xử lý lệnh nhỏ rời rạc); Throughput (MB/s) đo tổng lượng byte truyền mỗi giây (= IOPS × kích thước khối I/O); Latency đo thời gian hoàn tất một yêu cầu đơn lẻ (phản ánh độ phản hồi)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn chỉ số phù hợp để đánh giá workload đọc ngẫu nhiên so với ghi tuần tự như thế nào?"
+        knowledge: "Chọn chỉ số đúng theo bản chất workload: workload đọc ngẫu nhiên kích thước nhỏ (OLTP database 4KB–16KB) nhạy cảm nhất với Latency và giới hạn IOPS ở hàng đợi thấp; workload ghi/đọc tuần tự khối lớn (backup, log streaming, analytics 128KB–1MB) bị giới hạn chủ yếu bởi Throughput băng thông (MB/s)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt queue depth với số lượng request đang thực thi tại thiết bị như thế nào?"
+        knowledge: "Phân biệt Queue Depth (QD) và số request đang thực thi thực tế: Queue Depth là tổng số yêu cầu I/O đang chờ xếp hàng tại bộ điều khiển/hàng đợi phần cứng cộng với số yêu cầu đang xử lý đồng thời bên trong các chip nhớ/đầu đọc của thiết bị (in-flight requests - aqu-sz trong iostat)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá ảnh hưởng của queue depth quá thấp hoặc quá cao đến throughput và tail latency ra sao?"
+        knowledge: "Tác động của Queue Depth tới thông lượng và độ trễ đuôi: QD quá thấp (QD=1) không khai thác được độ song song nhiều kênh NAND/NVMe nên throughput thấp dù latency mỗi lệnh nhỏ; tăng QD giúp đẩy throughput lên bão hòa nhưng nếu QD vượt quá khả năng xử lý đồng thời của thiết bị sẽ làm tăng hàng đợi chờ và vọt p99 tail latency (Little's Law)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân tích ý nghĩa của await, svctm và utilization trong công cụ đo I/O theo giới hạn của từng chỉ số như thế nào?"
+        knowledge: "Ý nghĩa và giới hạn đọc số liệu iostat -xz: await đo tổng thời gian trung bình một yêu cầu I/O từ lúc vào queue tới khi hoàn tất (gồm cả thời gian chờ xếp hàng + thời gian phục vụ thiết bị); %util đo phần trăm thời gian thiết bị bận có ít nhất 1 request (nhưng với SSD/NVMe/RAID xử lý song song đa hàng đợi, %util=100% vẫn có thể còn dư năng lực IOPS hoặc ngược lại); svctm đã deprecated không còn tin cậy trên thiết bị đa hàng đợi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định vì sao thiết bị có utilization cao nhưng throughput thấp có thể vẫn là nút thắt như thế nào?"
+        knowledge: "Giải thích nghịch lý %util cao nhưng throughput (MB/s) thấp: xảy ra khi workload phát sinh hàng loạt yêu cầu kích thước cực nhỏ (ví dụ 4KB random read/sync write) hoặc bị chờ đồng bộ QD=1 hoặc nghẽn ở tầng hàng đợi đĩa chậm; mỗi lệnh tuy chiếm thiết bị bận liên tục nhưng chỉ vận chuyển rất ít byte."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt I/O wait trong CPU accounting với thời gian CPU thực sự bị sử dụng để chờ thiết bị ra sao?"
+        knowledge: "Bản chất thực sự của %iowait trong kế toán CPU Linux: %iowait là khoảng thời gian nhân CPU hoàn toàn nhàn rỗi (idle) trong lúc trên chính CPU đó có ít nhất một tiến trình đang ở trạng thái ngủ chờ I/O đĩa chưa xong (uninterruptible sleep D-state); CPU không hề thực sự \"làm việc\" hay bị kẹt khi ở %iowait mà sẵn sàng chuyển sang chạy tiến trình CPU khác nếu có."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn giải thích vì sao %iowait cao không đủ để kết luận storage là nguyên nhân duy nhất của ứng dụng chậm như thế nào?"
+        knowledge: "Lý do %iowait cao chưa đủ kết luận lưu trữ là nguyên nhân gốc duy nhất: %iowait phụ thuộc vào tải CPU nền—nếu ít tác vụ CPU khác chạy song song thì một tác vụ chờ I/O cũng đẩy %iowait lên cao, ngược lại nếu CPU bận 100% tính toán thì %iowait bằng 0% ngay cả khi đĩa đang nghẽn nặng; phải đối chiếu cùng iostat await, disk queue depth và PSI io."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phân tích khi nhiều tiến trình cùng chờ I/O và tác động đến load average ra sao?"
+        knowledge: "Tác động của tiến trình chờ I/O (trạng thái D - uninterruptible sleep) lên Load Average của Linux: khác với nhiều OS chỉ tính tiến trình đang chạy/sẵn sàng chạy (R-state), Linux tính cả tiến trình ở trạng thái D-state (chờ đĩa/NFS) vào Load Average; do đó nhiều tiến trình bị kẹt I/O đồng thời sẽ làm Load Average tăng vọt lên hàng chục/trăm dù %CPU sử dụng rất thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xác định thiết bị lưu trữ nào gây latency cao khi máy có nhiều disk hoặc volume bằng cách nào?"
+        knowledge: "Khoanh vùng thiết bị lưu trữ gây nghẽn trên máy có nhiều ổ/volume: dùng iostat -xz 1 so sánh trực tiếp cột r_await, w_await, aqu-sz và %util trên từng block device/NVMe/LVM/dm-* để tìm đúng thiết bị có latency cao, sau đó đối chiếu với điểm mount (lsblk / df) và PID đang ghi vào thiết bị đó (iotop / pidstat -d)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn phân biệt độ trễ ở filesystem, block layer, controller và thiết bị vật lý bằng những phép đo nào?"
+        knowledge: "Phân tách độ trễ theo từng tầng từ filesystem xuống thiết bị vật lý: dùng công cụ eBPF (như biolatency, biosnoop, ext4slower/xfsslower) và blktrace để đo riêng thời gian ở VFS/filesystem (Q2G/Q2I), thời gian xếp hàng trong block scheduler (I2D) và thời gian thiết bị phần cứng thực thi thực tế (D2C)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn kiểm tra lỗi I/O, timeout và reset thiết bị qua kernel log như thế nào?"
+        knowledge: "Phát hiện lỗi phần cứng và timeout I/O trong kernel log: kiểm tra dmesg hoặc journalctl -k tìm các thông báo lỗi như blk_update_request: I/O error, nvme controller timeout/reset, SCSI sense key errors, I/O buffer error hoặc filesystem chuyển sang chế độ read-only do lỗi ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn xác định workload tạo I/O ngẫu nhiên nhỏ gây suy giảm hiệu năng ra sao?"
+        knowledge: "Lý do workload random I/O nhỏ gây suy giảm hiệu năng lưu trữ: mỗi thao tác 4KB rời rạc không gộp được trong block layer, phá vỡ lợi thế readahead tuần tự, tiêu tốn tối đa IOPS và lệnh điều khiển, làm tăng tỷ lệ xóa/ghi lại trên SSD (write amplification) và dễ làm đầu đọc HDD liên tục seek cơ học."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn đánh giá sự khác nhau giữa SSD, NVMe và HDD về latency, queueing và throughput như thế nào?"
+        knowledge: "So sánh đặc tính HDD, SATA/SAS SSD và NVMe SSD: HDD bị giới hạn cơ học bởi thời gian quay và di chuyển đầu đọc (latency 5–15ms, vài trăm IOPS, hàng đợi đơn); SATA SSD dùng flash loại bỏ độ trễ cơ học (latency dưới 1ms, chục nghìn IOPS) nhưng vẫn qua giao thức AHCI một hàng đợi nông; NVMe chạy thẳng qua PCIe hỗ trợ tới 64K hàng đợi song song với chục microsecond latency và hàng trăm nghìn đến triệu IOPS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn lựa chọn scheduler I/O hoặc cơ chế điều phối phù hợp với thiết bị và workload ra sao?"
+        knowledge: "Lựa chọn Linux I/O Scheduler (blk-mq): với NVMe SSD siêu nhanh hoặc đĩa ảo hóa trên cloud (NBS/EBS) nơi hypervisor/phần cứng tự điều phối song song, thường chọn none (noop) để tránh chi phí khóa xếp hàng ở kernel; với SATA SSD hoặc HDD cần công bằng giữa nhiều workload có thể dùng mq-deadline (giới hạn thời gian chờ chống starvation) hoặc BFQ cho tương tác desktop."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Cgroup I/O, Storage mạng và nút thắt I/O trong Database/Container"
+    questions:
+      - index: 0
+        question: "Bạn giải thích ảnh hưởng của cgroup I/O controller đến giới hạn băng thông và IOPS của tiến trình như thế nào?"
+        knowledge: "Vai trò của cgroup v2 I/O controller (io controller): cho phép phân chia và giới hạn băng thông đọc/ghi (bytes/s) và số IOPS theo từng nhóm tiến trình/container trên một thiết bị block cụ thể, ngăn một container chạy I/O nặng chiếm trọn năng lực đĩa của các dịch vụ khác trên cùng máy chủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt io.max, io.weight hoặc cơ chế tương đương trong việc điều tiết I/O theo nhóm ra sao?"
+        knowledge: "Phân biệt io.max và io.weight trong cgroup v2: io.max đặt trần cứng tuyệt đối về rbps/wbps/riops/wiops (vượt quá sẽ bị kernel giữ chậm lại ngay cả khi đĩa host còn rỗi); io.weight (1–10000) chia tỷ lệ ưu tiên tương đối chỉ có hiệu lực khi xảy ra tranh chấp băng thông thiết bị, cho phép container dùng tối đa năng lực đĩa khi các container khác nhàn rỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định một container bị chậm do I/O throttling dù thiết bị host chưa đạt công suất tối đa như thế nào?"
+        knowledge: "Nhận diện container chậm vì cgroup I/O throttling dù host disk rỗi: quan sát thấy %util và await của đĩa host rất thấp nhưng tiến trình trong container vẫn tăng mạnh độ trễ I/O và PSI io của riêng cgroup; kiểm tra file cấu hình io.max cùng số liệu io.stat (dbytes/dios hoặc bộ đếm delay/throttling trên cgroup)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra ảnh hưởng của shared volume hoặc network filesystem đến latency I/O của nhiều container ra sao?"
+        knowledge: "Đánh giá xung đột I/O trên shared volume hoặc network filesystem giữa nhiều container: các container dùng chung một volume vật lý hoặc mount cùng máy chủ NAS/NFS sẽ chia sẻ chung hàng đợi IOPS/băng thông mạng và các khóa thư mục/metadata; dùng iotop/pidstat/nfsiostat theo từng container để phát hiện container ồn (noisy neighbor) đang làm tăng latency cho các container cùng chia sẻ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân tích sự khác nhau giữa local disk và network-attached storage về đường đi I/O và lỗi có thể gặp như thế nào?"
+        knowledge: "So sánh đường đi và mô hình lỗi của Local Disk vs Network-Attached Storage (EBS/SAN/iSCSI): local disk đi trực tiếp qua PCIe/SATA bus với latency cực thấp và cô lập trong máy vật lý; NAS/cloud block volume đi qua network stack (TCP/iSCSI/NVMe-oF), chịu thêm độ trễ mạng, giới hạn băng thông NIC, burst IOPS credit và rủi ro timeout mạng hoặc mất kết nối server lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định tác động của NFS hoặc distributed filesystem khi server lưu trữ phản hồi chậm ra sao?"
+        knowledge: "Tác động dây chuyền khi NFS hoặc distributed filesystem phản hồi chậm: các lời gọi tệp đồng bộ rơi vào trạng thái ngủ không ngắt được (D-state) khi chờ RPC server lưu trữ trả lời, đẩy Load Average tăng vọt, treo các thread worker của ứng dụng (kể cả lệnh stat/ls đơn giản nếu dùng hard mount) và tắc nghẽn flush dirty pages."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế kiểm thử durability khi thiết bị hoặc filesystem gặp crash trong lúc ghi dữ liệu như thế nào?"
+        knowledge: "Thiết kế kiểm thử durability khi mất nguồn hoặc crash giữa lúc ghi: dùng công cụ tiêm lỗi (dm-flakey, QEMU/hypervisor power-off đột ngột hoặc chặn lệnh flush giả lập crash) trong khi chạy workload ghi đồng thời kiểm tra checksum/số thứ tự giao dịch đã xác nhận thành công, đối chiếu sau khi mount lại và replay journal xem có mất bản ghi đã fsync hay hỏng file không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá trade-off giữa fsync mỗi giao dịch và gom nhiều giao dịch trước khi đồng bộ ra sao?"
+        knowledge: "Đánh đổi giữa fsync từng giao dịch và Group Commit: gọi fsync sau mỗi giao dịch nhỏ bảo đảm durability tức thì nhưng giới hạn thông lượng tối đa bằng chính tốc độ IOPS đồng bộ của thiết bị và tạo độ trễ cao; kỹ thuật Group Commit gom nhiều giao dịch đang chờ vào một lần ghi tuần tự và một lần fsync chung, tăng mạnh thông lượng mà vẫn giữ nguyên cam kết bền vững trước khi trả ACK cho client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định nguyên nhân một database có throughput thấp dù CPU còn nhàn rỗi bằng cách phân tích I/O như thế nào?"
+        knowledge: "Khoanh vùng nút thắt I/O khi Database thông lượng thấp dù CPU nhàn: kiểm tra trạng thái thread DB đang chờ khóa hay chờ disk I/O (wait events, D-state), kiểm tra major page fault / buffer pool miss rate, theo dõi await và queue depth của thiết bị chứa data/WAL, cũng như kiểm tra giới hạn IOPS từ cloud volume hoặc cgroup."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân biệt bottleneck do page cache miss với bottleneck do random read trên thiết bị ra sao?"
+        knowledge: "Phân biệt nghẽn do page cache miss và nghẽn do bản chất random read trên đĩa: nếu working set nóng nhỏ hơn RAM nhưng thiếu RAM (do bị tiến trình khác hoặc leak ép reclaim) gây page cache miss lặp đi lặp lại, tăng RAM/giảm cạnh tranh bộ nhớ sẽ giải quyết; nếu dữ liệu truy cập thực sự phân tán ngẫu nhiên vượt xa RAM khả dụng, chỉ có thiết bị IOPS cao hơn (NVMe) hoặc tối ưu chỉ mục/gom dữ liệu tuần tự mới cải thiện được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định vì sao write latency tăng khi background checkpoint hoặc writeback diễn ra đồng thời như thế nào?"
+        knowledge: "Giải thích hiện tượng write latency tăng vọt khi diễn ra checkpoint/writeback nền: trong pha checkpoint hoặc khi kernel flusher xả hàng loạt dirty pages, một lượng lớn yêu cầu ghi tuần tự/ngẫu nhiên dồn xuống hàng đợi block layer và thiết bị SSD (kèm thao tác GC/erase nội bộ của SSD), làm bão hòa băng thông ghi và khiến các lệnh ghi WAL/fsync quan trọng phải xếp hàng chờ đợi lâu hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Kiểm thử hiệu năng I/O (Benchmarking với fio) và độ trễ đuôi"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế phép đo so sánh buffered I/O và direct I/O bằng workload có kiểm soát như thế nào?"
+        knowledge: "Thiết kế benchmark đối chứng công bằng giữa Buffered I/O và Direct I/O: chạy cùng cấu hình khối lượng dữ liệu lớn hơn nhiều lần RAM khả dụng (hoặc xóa cache sạch giữa các lần thử buffered), dùng cùng block size, tỷ lệ đọc/ghi và queue depth, tách biệt rõ độ trễ ứng dụng ghi xong vào RAM với thời điểm thực sự hoàn tất đồng bộ xuống đĩa (bật fsync/end_fsync cho buffered I/O)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm tra benchmark có bị ảnh hưởng bởi cache nóng, dữ liệu nén hoặc writeback chưa hoàn tất ra sao?"
+        knowledge: "Nhận diện các sai lệch phổ biến làm méo kết quả benchmark I/O: kích thước file test nhỏ hơn RAM khiến buffered test toàn chạy trên page cache thay vì đĩa; dữ liệu sinh toàn số 0 bị SSD controller hoặc filesystem nén/dedup ảo; hoặc bài ghi buffered kết thúc trước khi kernel kịp flush hết dirty pages xuống đĩa thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn fio hoặc công cụ tương đương để mô phỏng IOPS, queue depth và block size theo mục tiêu nào?"
+        knowledge: "Cấu hình công cụ fio mô phỏng chính xác mục tiêu kiểm thử: chọn --ioengine (libaio/io_uring cho async direct I/O hoặc psync cho sync), --direct=1 để đo năng lực thực phần cứng bỏ qua page cache, điều chỉnh --bs (4k đo IOPS vs 128k–1M đo throughput), --iodepth và --numjobs để khảo sát độ bão hòa hàng đợi và --rw (read/write/randread/randrw)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế bài test đọc tuần tự, đọc ngẫu nhiên và ghi hỗn hợp để đại diện workload production như thế nào?"
+        knowledge: "Thiết kế bộ bài test hỗn hợp đại diện workload production: kết hợp nhiều hồ sơ song song—như đo 4KB/8KB random read/write tỷ lệ 70/30 kèm fsync định kỳ (mô phỏng OLTP DB), bài sequential write 128KB+ (mô phỏng WAL/logging), và kiểm thử đồng thời ở nhiều mức iodepth (1, 4, 16, 64) trên tập file kích thước thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân tích p95 và p99 I/O latency thay vì chỉ xem latency trung bình như thế nào?"
+        knowledge: "Lý do phân tích p95 và p99 I/O latency thay vì chỉ nhìn trung bình (mean): giá trị trung bình che giấu các đột biến độ trễ do SSD garbage collection, writeback burst, hay queue congestion gây ra; trong hệ thống phân tán một request chạm nhiều lần I/O có thể bị kéo dài bởi chỉ 1% lượt I/O chậm ở đuôi (p99 clat trong báo cáo fio)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định ảnh hưởng của filesystem mount options đến hiệu năng và độ bền dữ liệu ra sao?"
+        knowledge: "Ảnh hưởng của mount options (ext4/XFS) tới hiệu năng và độ bền: tùy chọn noatime/relatime giảm ghi metadata thừa mỗi lần đọc file; discard (trim đồng bộ) có thể gây giật latency khi xóa nhiều file trên một số SSD (nên dùng fstrim định kỳ thay thế); tùy chọn barrier=0/nobarrier hoặc data=writeback tăng tốc ghi nhưng đánh đổi nguy cơ hỏng dữ liệu/metadata khi mất điện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá nguy cơ dùng benchmark phá hủy dữ liệu trên thiết bị đang chứa production như thế nào?"
+        knowledge: "Rủi ro nghiêm trọng khi chạy benchmark ghi trực tiếp lên thiết bị đang chứa dữ liệu production: trỏ nhầm đường dẫn thiết bị thô (/dev/nvmeXn1) trong fio sẽ ghi đè phá hủy hoàn toàn bảng phân vùng và dữ liệu thật; ngay cả khi test trên file riêng cùng đĩa, benchmark tải nặng vẫn cướp hết IOPS/băng thông làm gián đoạn dịch vụ đang chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lựa chọn thời điểm chạy benchmark để không làm sai lệch số liệu của workload thật như thế nào?"
+        knowledge: "Lựa chọn thời điểm và môi trường chạy benchmark an toàn: ưu tiên chạy trên môi trường staging/pre-prod có phần cứng và loại volume giống hệt production trước khi đưa vào vận hành; nếu bắt buộc kiểm tra trên node dự phòng, phải cô lập hoàn toàn khỏi cụm tải thật (drain traffic) và dùng tệp test tách biệt không chạm phân vùng dữ liệu thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt giới hạn phần cứng với giới hạn do driver, firmware hoặc cấu hình kernel ra sao?"
+        knowledge: "Phân tách giới hạn phần cứng vật lý với nút thắt phần mềm/cấu hình: đối chiếu thông số fio trực tiếp với giới hạn công bố của đĩa/cloud volume (tính đến burst credit), kiểm tra băng thông khe PCIe/bus và phiên bản driver NVMe, kiểm tra thiết lập I/O scheduler, tham số cgroup io.max, chế độ tiết kiệm điện CPU và cấu hình cache hypervisor."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 14
+    groupName: "Công cụ chẩn đoán hệ điều hành (/proc, vmstat, iostat, perf, strace, eBPF)"
+    questions:
+      - index: 0
+        question: "Bạn mô tả cách đọc vmstat để theo dõi runnable processes, swap activity và I/O wait như thế nào?"
+        knowledge: "Đọc nhanh các cột cốt lõi trong lệnh vmstat <interval>: nhóm procs (r: tiến trình đang chạy/chờ CPU; b: tiến trình ngủ không ngắt D-state chờ I/O), nhóm memory (swpd, free, buff, cache), nhóm swap (si/so: tốc độ swap in/out KB/s—dương liên tục là dấu hiệu thiếu RAM), và nhóm io/cpu (bi/bo block in/out; wa: %iowait, sy: %kernel/system)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sử dụng free hoặc công cụ tương đương để phân tích available memory và cache ra sao?"
+        knowledge: "Phân tích lệnh free (-h/-m) tránh hiểu nhầm thiếu RAM: tập trung vào cột available (ước lượng RAM thực sự sẵn sàng cho tiến trình mới không cần swap) chứ không chỉ nhìn free; tách biệt used (bộ nhớ tiến trình đang giữ) với buff/cache (bộ đệm kernel có thể thu hồi linh hoạt) và kiểm tra swap used để đánh giá lịch sử tràn RAM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kết hợp sar, pidstat và iostat để xác định tiến trình nào tạo áp lực bộ nhớ hoặc I/O như thế nào?"
+        knowledge: "Phối hợp sar, pidstat và iostat khoanh vùng tiến trình gây áp lực: dùng sar xem xu hướng lịch sử tài nguyên toàn hệ thống, iostat -xz xác định đĩa nào đang quá tải await/queue, pidstat -r -d 1 để chỉ đích danh PID nào đang có RSS tăng, majflt/s cao (major fault) hoặc kB_rd/s, kB_wr/s lớn nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn các trường trong /proc/meminfo để đánh giá reclaim, dirty pages và swap như thế nào?"
+        knowledge: "Các trường trọng yếu trong /proc/meminfo cho Memory & I/O: MemAvailable và MemFree (khả năng cấp phát), Buffers và Cached (page cache), Active/Inactive (anon vs file cho biết dữ liệu nào nóng/dễ reclaim), Dirty và Writeback (lượng dữ liệu đang chờ đẩy xuống đĩa), SwapTotal/SwapFree và Slab (SReclaimable vs SUnreclaim phát hiện rò rỉ bộ nhớ kernel)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đọc /proc/vmstat để phân tích page fault, scan và reclaim activity ra sao?"
+        knowledge: "Theo dõi cơ chế paging và reclaim qua /proc/vmstat: đọc tốc độ tăng của pgfault (tổng page fault) và pgmajfault (major fault phải đọc đĩa), pswpin/pswpout (số trang swap in/out), pgscan_kswapd vs pgscan_direct và pgsteal_direct (direct reclaim tăng cho thấy kernel đang phải chặn tiến trình ứng dụng để ép thu hồi RAM đồng bộ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sử dụng /proc/PID/smaps hoặc công cụ tương đương để tìm vùng nhớ tiêu thụ lớn của một tiến trình như thế nào?"
+        knowledge: "Phân tích chi tiết vùng nhớ của một tiến trình bằng /proc/PID/smaps (và smaps_rollup): tổng hợp theo từng VMA địa chỉ ánh xạ để thấy tiến trình chiếm bộ nhớ ở đâu (heap anonymous, thread stacks, thư viện .so, file mmap cụ thể), tách biệt chính xác Rss, Pss, Shared_Clean/Dirty, Private_Dirty và Swap theo từng vùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt số liệu memory của tiến trình với số liệu memory của cgroup khi chạy trong container ra sao?"
+        knowledge: "Khác biệt kế toán bộ nhớ trong container (cgroup) so với từng PID riêng lẻ: một tiến trình trong container có thể có RSS nhỏ nhưng cgroup vẫn báo memory.current cao vì cgroup cộng dồn toàn bộ page cache từ file I/O, tệp tmpfs và bộ nhớ kernel slab (kmem) phát sinh bởi các tiến trình thuộc cgroup đó (kể cả tiến trình con đã thoát)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định tiến trình nào gây major page faults bằng công cụ đo theo PID như thế nào?"
+        knowledge: "Tìm chính xác PID đang phát sinh Major Page Faults: dùng pidstat -r <interval> theo dõi cột majflt/s (và minflt/s) theo từng tiến trình, hoặc đọc trực tiếp trường thứ 12 (majflt) trong /proc/PID/stat và kết hợp công cụ eBPF/perf để xem tên tệp hoặc stack trace gây ra major fault."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sử dụng perf hoặc tracepoint để xác định chi phí page fault và đường đi xử lý I/O như thế nào?"
+        knowledge: "Ứng dụng perf và kernel tracepoints điều tra chi phí page fault và I/O: dùng perf record -e page-faults / exceptions:page_fault_user để lập hồ sơ hàm nào trong code kích hoạt nhiều page fault nhất, và theo dõi các tracepoint block:block_rq_issue / block:block_rq_complete hoặc sched:sched_stat_iowait để đo chính xác đường đi và chi phí kernel."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn dùng strace để xác định ứng dụng thực hiện read, write, fsync hoặc mmap với tần suất bất thường ra sao?"
+        knowledge: "Sử dụng strace (-f -T -e trace=read,write,fsync,fdatasync,mmap,...) bắt bất thường syscall: đo số lượng và thời gian thực thi từng syscall trên một PID để phát hiện lỗi ứng dụng đọc/ghi hàng nghìn lần buffer 1 byte, gọi fsync quá dày đặc, hoặc liên tục mmap/munmap nhỏ lẻ; lưu ý strace có overhead cao (ptrace pause) nên dùng thận trọng trên production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phân biệt thời gian system call với thời gian thực sự thiết bị xử lý yêu cầu như thế nào?"
+        knowledge: "Phân biệt thời gian syscall (strace -T) với thời gian xử lý thực ở thiết bị (iostat/blktrace): thời gian một syscall write() nhanh (vài microsecond) thường chỉ phản ánh bước copy vào page cache trên RAM, còn việc ghi thực tế xuống đĩa diễn ra sau ở writeback; ngược lại với read() đồng bộ hoặc fsync(), thời gian syscall bao gồm cả khóa VFS, lập lịch chờ, thời gian xếp hàng và thời gian phần cứng thiết bị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sử dụng eBPF hoặc công cụ tracing kernel để đo latency theo từng tầng I/O như thế nào?"
+        knowledge: "Đo phân tầng độ trễ I/O với overhead thấp trên production bằng eBPF (bcc/bpftrace): các công cụ như fileslower/ext4slower (độ trễ tầng VFS/filesystem), biolatency/biosnoop (histogram độ trễ tầng block device), bitesize (phân bố kích thước khối I/O) và offcputime (vẽ flamegraph thời gian thread bị block chờ I/O/lock)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xác định khi nào cần dùng blktrace hoặc công cụ tương đương để điều tra block I/O sâu hơn ra sao?"
+        knowledge: "Ngữ cảnh cần dùng blktrace / blkparse điều tra chuyên sâu tầng block: khi các chỉ số tổng hợp của iostat hay biolatency chưa đủ, cần quan sát chi tiết từng sự kiện của một yêu cầu I/O theo thứ tự thời gian (Q: vào hàng đợi, G: lấy request, I: chèn vào scheduler, D: gửi tới driver, C: thiết bị hoàn tất) để tìm hiện tượng merge kém, starvation hoặc bất thường tại I/O scheduler/driver."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 15
+    groupName: "Giám sát, Runbook xử lý sự cố Memory/I/O và tiêu chí nghiệm thu"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng dashboard theo dõi memory available, swap in/out, page faults và PSI như thế nào?"
+        knowledge: "Thiết kế dashboard giám sát toàn diện Memory & I/O: theo dõi tỷ lệ MemAvailable và cgroup working set/limit (tránh chỉ xem MemFree), tốc độ si/so swap in/out, pgmajfault/s và direct reclaim, biểu đồ PSI (memory và io some/full avg10/avg60), cùng bộ chỉ số iostat (await, IOPS, MB/s, queue depth) cho từng thiết bị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế cảnh báo I/O latency và queue depth dựa trên SLO ứng dụng thay vì ngưỡng thiết bị tùy ý ra sao?"
+        knowledge: "Gắn ngưỡng cảnh báo lưu trữ với SLO của ứng dụng: không đặt ngưỡng cứng tùy tiện như \"%util > 80%\" (vốn dễ báo giả trên NVMe/SSD song song); thay vào đó cảnh báo khi p95/p99 disk read/write/fsync await hoặc PSI io full tăng vượt mức gây vi phạm độ trễ p99 endpoint/query của ứng dụng, kết hợp theo dõi queue saturation kéo dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt spike ngắn của page fault với áp lực bộ nhớ kéo dài cần can thiệp như thế nào?"
+        knowledge: "Phân biệt spike page fault hợp lệ và áp lực bộ nhớ mạn tính: spike ngắn của minor/major fault lúc vừa khởi động tiến trình, deploy pod mới hoặc nạp file dữ liệu lớn một lần rồi nhanh chóng giảm về 0 là bình thường; áp lực kéo dài thể hiện qua pgmajfault/s duy trì cao liên tục kèm direct reclaim, swap in/out và PSI memory tăng không hạ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định ngưỡng cảnh báo OOM sớm từ xu hướng memory pressure và reclaim như thế nào?"
+        knowledge: "Thiết kế cảnh báo sớm nguy cơ OOM trước khi tiến trình bị giết: kết hợp ba điều kiện—tốc độ tiệm cận giới hạn (MemAvailable giảm dưới 10–15% hoặc cgroup working set > 85–90% memory.max), gia tăng trực tiếp áp lực tái thu hồi (PSI memory some/full vượt ngưỡng hoặc pgsteal_direct > 0 liên tục) và xu hướng tăng đơn điệu của anonymous memory."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra tình huống iowait cao nhưng thiết bị có latency thấp để tìm nguyên nhân ở tầng khác ra sao?"
+        knowledge: "Điều tra nghịch lý %iowait cao nhưng disk latency thấp: kiểm tra xem có tiến trình nào chờ thiết bị khác ngoài local disk không (như NFS/network storage bị chậm không hiện trong local disk iostat), kiểm tra tình trạng CPU quá nhàn (1 tiến trình đọc đồng bộ tuần tự chậm cũng làm CPU rỗi rơi vào iowait), hoặc kiểm tra nghẽn khóa nội bộ ở filesystem/driver."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế runbook khi máy chủ phản hồi chậm và chưa rõ nút thắt nằm ở RAM, swap hay storage như thế nào?"
+        knowledge: "Runbook từng bước phân loại nút thắt khi máy chủ chậm chưa rõ RAM/Swap/Storage: Bước 1 xem PSI (cpu/memory/io) và vmstat (r, b, si/so, wa) để định vị phân hệ chịu áp lực -> Bước 2 nếu nghi RAM/Swap kiểm tra MemAvailable, dmesg OOM, pgmajfault và pidstat -r tìm PID ngốn RAM -> Bước 3 nếu nghi Storage kiểm tra iostat -xz (await, aqu-sz), df/mount (NFS vs local) và pidstat -d/iotop tìm PID phát sinh I/O."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thu thập số liệu trước và sau khi thay đổi swappiness, dirty ratio hoặc I/O scheduler để đánh giá tác động ra sao?"
+        knowledge: "Quy trình đánh giá A/B có kiểm soát khi tinh chỉnh tham số kernel (swappiness, dirty_ratio, I/O scheduler): ghi nhận đầy đủ baseline trước thay đổi dưới cùng mẫu tải (application p95/p99 latency, throughput, pgmajfault, swap in/out, dirty wait stalls, disk await), chỉ thay đổi một tham số mỗi lần và theo dõi đủ qua chu kỳ tải đỉnh/checkpoint để xác nhận cải thiện thực sự không gây tác dụng phụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định dữ liệu nào cần có để phân biệt memory leak với workload tăng tự nhiên như thế nào?"
+        knowledge: "Bằng chứng phân biệt Memory Leak với tăng trưởng tải tự nhiên: đối chiếu biểu đồ RSS/anon memory theo thời gian với biểu đồ RPS/số kết nối/kích thước tập dữ liệu; tăng tự nhiên sẽ tăng tương ứng với tải và hạ xuống (hoặc đi ngang) khi tải giảm/idle, còn memory leak làm đáy bộ nhớ sau mỗi chu kỳ tải cứ nhích cao dần không hồi phục dù tải đã về mức thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế kiểm thử tải hỗn hợp CPU, memory và I/O để tìm tài nguyên gây bão hòa trước tiên ra sao?"
+        knowledge: "Thiết kế bài kiểm thử tải hỗn hợp tìm tài nguyên bão hòa đầu tiên: tăng dần tải hỗn hợp mô phỏng thực tế (xử lý CPU + cấp phát bộ nhớ/cache + đọc ghi I/O fsync), đo đồng thời CPU saturation/run-queue, PSI memory/io, major fault, cgroup throttling và p99 latency ứng dụng; điểm gãy nơi PSI và p99 tăng dựng đứng chỉ ra chính xác tài nguyên giới hạn đầu tiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn lựa chọn các chỉ tiêu nghiệm thu về page fault, OOM, memory pressure, I/O latency và throughput như thế nào?"
+        knowledge: "Bộ tiêu chí nghiệm thu hiệu năng Memory & I/O trước khi đưa vào vận hành: không phát sinh OOM/direct reclaim stall kéo dài ở tải 1.5x đỉnh; swap in/out gần 0 và major fault thấp sau giai đoạn warm-up; PSI memory/io avg60 nằm dưới ngưỡng cho phép; p99 read/write/fsync latency và thông lượng I/O đáp ứng đủ ngân sách SLO của ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn mô tả phương pháp chứng minh một hệ thống không còn nghẽn bộ nhớ hoặc I/O sau khi tối ưu bằng số liệu nào?"
+        knowledge: "Chứng minh hệ thống đã hết nghẽn Memory/I/O sau tối ưu bằng số liệu thực nghiệm: thực hiện kiểm thử so sánh trước-sau ở cùng mức tải đỉnh và thời lượng soak test, chứng minh bằng chứng định lượng gồm MemAvailable ổn định không suy giảm, triệt tiêu swap thrashing/direct reclaim, giảm PSI memory/io về gần 0, p99 disk await và p99 latency ứng dụng giảm về trong ngưỡng SLO."
+        answer: ""
+        readmeRelated:
+          anchorList: []

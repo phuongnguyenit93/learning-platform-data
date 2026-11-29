@@ -1,0 +1,1714 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nguyên tắc thiết kế chính sách Retention và vòng đời dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn giải thích mục tiêu của chính sách retention telemetry đối với vận hành, bảo mật và chi phí như thế nào?"
+        knowledge: "Ba trụ cột mục tiêu của Telemetry Retention Policy: Vận hành (giữ đủ lịch sử cho điều tra sự cố, so sánh phát hành và hoạch định năng lực SLO), Bảo mật & Tuân thủ (giảm thiểu rủi ro lộ dữ liệu nhạy cảm bằng cách tự động xóa khi hết nhu cầu, đồng thời đáp ứng thời hạn lưu giữ pháp lý cho audit/security log) và Chi phí (kiểm soát dung lượng lưu trữ, chỉ mục và tính toán)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt thời gian lưu giữ với thời gian dữ liệu còn có thể truy vấn trực tiếp bằng cách nào?"
+        knowledge: "Phân biệt Total Retention vs Hot/Queryable Window: thời gian lưu giữ (retention) là tổng tuổi thọ dữ liệu từ lúc phát sinh đến khi bị xóa vĩnh viễn (kể cả trên archive/cold storage), còn thời gian truy vấn trực tiếp (queryable window) là khoảng thời gian dữ liệu nằm trên tầng nóng/ấm hoặc còn index để dashboard/API tìm thấy tức thì mà không cần khôi phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định các mục đích sử dụng logs, metrics và traces trước khi đặt thời hạn lưu giữ ra sao?"
+        knowledge: "Gắn Retention theo Use Case thực tế của từng tín hiệu: Metrics phục vụ cảnh báo gần thời gian thực, tính SLO hàng tháng/quý và capacity planning theo năm; Logs phục vụ gỡ lỗi sự cố gần đây (access/app logs) và điều tra pháp chứng/tuân thủ dài hạn (audit/security logs); Traces phục vụ phân tích đường đi request và nút thắt hiệu năng trong cửa sổ ngắn sau phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn giải thích vì sao ba loại telemetry không nhất thiết phải có cùng thời hạn retention như thế nào?"
+        knowledge: "Sự khác biệt về chi phí trên mỗi đơn vị thông tin và tốc độ suy giảm giá trị điều tra: Metrics tổng hợp cực kỳ nhỏ gọn nên dễ giữ hàng tháng đến hàng năm cho xu hướng và SLO; Traces và Debug/Application Logs có dung lượng rất lớn, chứa nhiều chi tiết nhạy cảm và nhanh chóng mất giá trị gỡ lỗi sau vài ngày đến vài tuần—trừ Audit/Security log mang giá trị tuân thủ dài hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt chính sách lưu giữ dữ liệu thô với lưu giữ các bản tổng hợp hoặc kết quả phân tích ra sao?"
+        knowledge: "Chiến lược tách vòng đời Raw Data vs Aggregated/Derived Data: dữ liệu thô (high-resolution samples, raw request logs, full spans) đặt retention ngắn để tiết kiệm dung lượng và giảm rủi ro PII; các bản tổng hợp sạch (recording rules, daily error summaries, downsampled metrics) đặt retention dài hơn nhiều vì kích thước nhỏ và không chứa chi tiết cá nhân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn thời gian retention dựa trên nhu cầu điều tra sự cố, phân tích xu hướng và kiểm toán như thế nào?"
+        knowledge: "Khung quyết định thời hạn theo 3 mốc nhu cầu: (1) Điều tra sự cố & hồi quy phát hành (7-30 ngày cho logs/traces thường để kịp phát hiện và đối chiếu chu kỳ release); (2) Phân tích xu hướng mùa vụ & capacity (90 ngày - 13 tháng cho downsampled metrics so sánh cùng kỳ năm trước); (3) Kiểm toán & pháp lý (1-7 năm cho audit/security log theo khung tuân thủ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định bên chịu trách nhiệm phê duyệt thời hạn lưu giữ của từng nhóm telemetry bằng cách nào?"
+        knowledge: "Mô hình RACI phê duyệt Retention Policy: Data/Service Owner đề xuất thời hạn dựa trên nhu cầu vận hành dịch vụ; Security và Legal/Compliance phê duyệt ràng buộc bảo mật tối đa (tối thiểu hóa PII) và tối thiểu (tuân thủ luật định/hợp đồng); Platform/FinOps phê duyệt ngân sách hạ tầng và tính khả thi kỹ thuật của cấu hình trên kho lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn cân bằng lợi ích giữ lịch sử dài với rủi ro dữ liệu nhạy cảm bị lưu quá lâu ra sao?"
+        knowledge: "Đánh đổi Data Utility vs Blast Radius of Breach: giữ càng lâu thì diện tích dữ liệu lộ lọt khi xảy ra xâm nhập hoặc vi phạm quy định xóa dữ liệu cá nhân càng lớn. Cách cân bằng là chỉ giữ lịch sử dài cho dữ liệu đã được làm sạch/ẩn danh hoặc tổng hợp thành metric, đồng thời giữ thời hạn ngắn nhất hợp lý cho dữ liệu chi tiết chưa ẩn danh hoàn toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá tác động của retention quá ngắn tới khả năng điều tra sự cố phát hiện muộn như thế nào?"
+        knowledge: "Rủi ro của 'Over-aggressive Short Retention': các sự cố rò rỉ dữ liệu chậm, lỗi đối soát tài chính cuối tháng, suy giảm hiệu năng từ từ (slow memory/disk creep) hoặc xâm nhập bảo mật phát hiện muộn (dwell time nhiều tuần) sẽ mất sạch bằng chứng gốc để xác định thời điểm khởi phát và phạm vi ảnh hưởng nếu logs/metrics bị xóa chỉ sau vài ngày."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn nhận diện những loại dữ liệu đang bị lưu vô thời hạn mà không có mục đích rõ ràng như thế nào?"
+        knowledge: "Kỹ thuật kiểm toán 'Unbounded / Orphaned Retention': rà soát tất cả bucket object storage, index Elasticsearch không gắn ILM policy, cụm Prometheus/Loki/Tempo tắt compactor hoặc để retention `0`/vô hạn, các bản backup snapshot cũ và bảng staging/test bị bỏ quên để gắn thời hạn xóa mặc định rõ ràng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phân biệt thời gian retention mặc định với chính sách đặc thù của một dịch vụ hoặc môi trường ra sao?"
+        knowledge: "Cơ chế phân cấp Baseline Default vs Targeted Override: nền tảng áp dụng chính sách mặc định chung an toàn (ví dụ dev 3 ngày, prod app log 14 ngày) cho mọi nguồn mới để không ai lưu vô hạn; các dịch vụ đặc thù (như thanh toán cần 90 ngày hoặc dịch vụ debug cao tần chỉ 48 giờ) khai báo override tường minh kèm lý do và người phê duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn tổ chức danh mục các nguồn telemetry để biết dữ liệu nào đang được thu và lưu ở đâu như thế nào?"
+        knowledge: "Xây dựng Telemetry Asset Inventory (Data Catalog): lập bảng kiểm kê liên kết từ từng service/nguồn phát -> collector pipeline -> backend lưu trữ (Prometheus/Mimir, Loki, Tempo, Elasticsearch) -> bucket/snapshot phụ trợ, gắn kèm nhãn phân loại dữ liệu và cơ chế phát hiện nguồn mới tự động (không để dữ liệu trôi nổi ngoài danh mục)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn thiết kế bảng chính sách gồm nguồn dữ liệu, loại telemetry, thời hạn và người sở hữu ra sao?"
+        knowledge: "Cấu trúc chuẩn một Retention Policy Registry (lưu dạng YAML/Markdown có version): gồm `source/tenant`, `signal_type` (metric/log/trace), `data_classification` (public/internal/sensitive/audit), `hot_ttl`, `warm_cold_ttl`, `total_retention`, `storage_backend`, `owner_team`, `legal_basis` và `last_reviewed_date` để làm nguồn sự thật duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xác định sự khác nhau giữa độ tuổi dữ liệu tính từ thời điểm sự kiện và từ thời điểm được ingest như thế nào?"
+        knowledge: "Hai mốc tham chiếu tính tuổi dữ liệu trong backend: Event-time retention tính theo `timestamp` ghi trong bản ghi (phù hợp với định nghĩa nghiệp vụ nhưng nhạy cảm với dữ liệu đến trễ hoặc timestamp sai); Ingestion-time retention tính theo thời điểm dữ liệu được ghi vào block/index (dễ quản lý file partition nhưng có thể giữ dữ liệu cũ lâu hơn nếu có replay)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn lựa chọn mốc thời gian bắt đầu tính retention khi log có thể đến trễ nhiều ngày ra sao?"
+        knowledge: "Xử lý Late-arriving Logs trong chính sách xóa: nếu xóa hoàn toàn theo event-timestamp, log đến trễ hơn ngưỡng retention có thể bị xóa ngay lập tức hoặc từ chối ingest trước khi kịp kiểm tra; cần cân nhắc cửa sổ an toàn (`ingest_window` tối thiểu) hoặc tách rõ tuổi theo `event_timestamp` với chính sách dọn dẹp theo ngày đóng block/index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn phân tích tác động của dữ liệu backfill lên việc tính thời hạn và lịch xóa tự động như thế nào?"
+        knowledge: "Rủi ro từ thao tác Backfill dữ liệu lịch sử: khi đẩy lại lô log/metric của nhiều tuần/tháng trước vào hệ thống đang chạy, chúng có thể làm mở lại hoặc tạo block/partition có timestamp cũ khiến compactor/ILM xóa ngay trong chu kỳ kế tiếp (nếu retention tính theo event-time) hoặc nằm lẫn vào partition mới khiến bị giữ quá hạn (nếu tính theo index creation time)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn xác định những ràng buộc từ SLO, SLA và quy trình ứng cứu sự cố khi chọn thời gian lưu giữ ra sao?"
+        knowledge: "Liên kết Retention với chu kỳ vận hành thực tế: thời hạn giữ dữ liệu phải lớn hơn cửa sổ trượt tính SLO/Error Budget (thường 28-30 ngày hoặc theo quý đối với báo cáo SLA khách hàng), đủ bao phủ chu kỳ đóng báo cáo hậu kiểm (postmortem) và thời gian phát hiện/điều tra các lỗi chỉ bộc lộ vào kỳ đối soát tháng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn thiết kế quy trình rà soát lại retention khi mục tiêu sản phẩm hoặc mức rủi ro thay đổi như thế nào?"
+        knowledge: "Quy trình Review Retention định kỳ và theo sự kiện (Event-driven Review): rà soát bắt buộc hàng quý/nửa năm cùng FinOps và Security, đồng thời kích hoạt đánh giá lại ngay khi có sản phẩm/tenant mới tuân thủ luật mới, thay đổi khung thời gian SLO, hoặc sau một sự cố không đủ dữ liệu điều tra / tăng vọt chi phí."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn phân biệt tính khả dụng của dữ liệu cho truy vấn nhanh với khả năng khôi phục từ kho lưu trữ lạnh ra sao?"
+        knowledge: "Đánh đổi Latency truy vấn vs Chi phí lưu trữ giữa Online Tier và Cold/Archive Tier: dữ liệu trên kho nóng/ấm phản hồi truy vấn dashboard/cảnh báo trong vài giây; dữ liệu trên kho lạnh/archive (Glacier/Deep Archive) chỉ đảm bảo tính toàn vẹn để khôi phục theo lô (mất hàng giờ đến nửa ngày để rehydrate) phục vụ kiểm toán hoặc điều tra chính thức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn lựa chọn các tiêu chí chứng minh một chính sách retention vừa có giá trị vận hành vừa tuân thủ nguyên tắc tối thiểu hóa dữ liệu như thế nào?"
+        knowledge: "Tiêu chí đánh giá cân bằng Policy Retention: mỗi tập dữ liệu lưu giữ đều phải gắn mục đích sử dụng cụ thể và chủ sở hữu rõ ràng (không lưu mặc định vô thời hạn), chứng minh được đủ đáp ứng các kịch bản postmortem/SLO/compliance gần nhất, đồng thời có bằng chứng tự động xóa đúng hạn và dữ liệu nhạy cảm đã được che/loại bỏ trước khi lưu dài ngày."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Phân loại độ nhạy cảm dữ liệu và gán nhãn Retention"
+    questions:
+      - index: 0
+        question: "Bạn phân loại nguồn telemetry theo độ nhạy cảm và mục đích sử dụng bằng phương pháp nào?"
+        knowledge: "Phương pháp Data Classification Matrix cho Telemetry: đánh dấu từng luồng dữ liệu theo 2 trục—Mức độ nhạy cảm (Public/Internal/Confidential/Restricted-PII-PCI) và Mục đích (Operational Debugging, Performance/SLO, Security Monitoring, Legal Audit)—từ đó gán chuẩn hóa mức bảo vệ mã hóa, masking và thời hạn giữ tối đa/tối thiểu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định các trường log có thể chứa dữ liệu cá nhân dù hệ thống không chủ động ghi thông tin định danh ra sao?"
+        knowledge: "Nhận diện PII ẩn (Inadvertent PII) trong log kỹ thuật: địa chỉ IP người dùng, thông điệp lỗi validation chứa giá trị người dùng nhập sai (email, SĐT, số CCCD), tên file tải lên, câu truy vấn SQL in kèm tham số, stack trace chứa đối tượng domain và User-Agent kết hợp session ID có thể định danh cá nhân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá rủi ro của việc lưu URL đầy đủ, query parameters và request headers trong log như thế nào?"
+        knowledge: "Rủi ro lộ lọt qua siêu dữ liệu HTTP thô: URL path có thể chứa ID người dùng/email; query string thường mang `token`, `code`, `api_key`, từ khóa tìm kiếm cá nhân; request headers chứa `Authorization`, `Cookie`, `Set-Cookie`. Vì vậy phải chuẩn hóa URL thành `route template`, lọc trắng query parameters và loại bỏ header xác thực trước khi lưu giữ dài ngày."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt thông tin kỹ thuật, thông tin nghiệp vụ và dữ liệu nhạy cảm khi lập chính sách lưu giữ ra sao?"
+        knowledge: "Tách bạch 3 nhóm nội dung để định thời hạn phù hợp: thông tin kỹ thuật thuần túy (CPU, status 500, thread count) ít rủi ro pháp lý nên giữ theo nhu cầu vận hành/capacity; thông tin nghiệp vụ (loại giao dịch, số lượng đơn) phục vụ phân tích/audit; dữ liệu nhạy cảm (PII, tài chính, bí mật) phải tối thiểu hóa/mask và rút ngắn tối đa thời hạn lưu thô."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định retention khác nhau cho audit logs, access logs, debug logs và application error logs như thế nào?"
+        knowledge: "Phân bổ thời hạn giữ theo đặc thù 4 loại log: `Debug logs` giữ rất ngắn (vài giờ - 3 ngày vì nhiễu và chứa chi tiết sâu); `Application error logs` giữ trung bình (14-30 ngày cho đối chiếu release); `Access logs` giữ 7-30 ngày nóng (hoặc tổng hợp thành metrics); `Audit logs` tách riêng để giữ dài (1-7 năm) trong kho bất biến phục vụ tuân thủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn thời hạn lưu cho security events khi cần phục vụ phân tích sự cố được phát hiện muộn ra sao?"
+        knowledge: "Định thời hạn cho Security Telemetry (Auth logs, WAF, RBAC deny, CloudTrail): dựa trên thống kê thời gian phát hiện xâm nhập trung bình (dwell time thường từ vài tuần đến vài tháng) và yêu cầu điều tra pháp chứng, nên giữ các sự kiện bảo mật cô đọng tối thiểu 90 ngày đến 1 năm (nóng 30-90 ngày, lạnh phần còn lại) để đủ dữ liệu truy ngược điểm xâm nhập ban đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xử lý dữ liệu chứa bí mật truy cập đã vô tình được ghi vào log mà không chỉ trông chờ thời gian tự xóa như thế nào?"
+        knowledge: "Quy trình ứng phó khẩn cấp khi Secret lọt vào Log (Secret Leakage Incident): coi bí mật đó là đã bị lộ ngay lập tức—(1) xoay vòng/thu hồi ngay credential bị lộ tại nguồn; (2) vá code/bộ lọc redaction tại Collector; (3) chủ động chạy xóa dữ liệu chứa secret khỏi index, cache và bản snapshot hiện hữu (không chờ TTL hết hạn) và kiểm tra audit xem có ai đã truy vấn bản ghi đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế khả năng phân loại nhãn dữ liệu tại thời điểm ingest để áp dụng đúng retention như thế nào?"
+        knowledge: "Cơ chế Ingest-time Classification & Routing: chuẩn hóa các thuộc tính phân loại ngay tại ứng dụng hoặc OpenTelemetry Collector (`log_category`, `data_class`, `environment`, `tenant`) để Collector định tuyến luồng dữ liệu vào đúng tenant, index template hoặc bucket có chính sách retention tương ứng mà không trộn lẫn log debug với audit log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá nguy cơ dùng một nhãn environment sai khiến log production nhận chính sách lưu quá ngắn ra sao?"
+        knowledge: "Hậu quả của cấu hình sai `environment` / `retention_tier` label: nếu dịch vụ production vô tình gắn `env=dev` hoặc thiếu nhãn phân loại dẫn đến rơi vào chính sách mặc định 24h, toàn bộ bằng chứng sự cố hoặc audit log có thể bị xóa sạch ngay ngày hôm sau. Cần kiểm tra tự động nhãn bắt buộc trong CI/CD, gắn metadata từ tầng hạ tầng (cluster/namespace) tin cậy thay vì chỉ tin config app."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định các nhãn service, tenant hoặc data classification cần thiết để phân tách chính sách lưu giữ như thế nào?"
+        knowledge: "Chọn tập khóa định tuyến Retention có cardinality thấp và ngữ nghĩa bền vững: bắt buộc gồm `environment`, `tenant` (hoặc `org_id`), `signal_type`/`log_category` (audit/security/app/access) và `retention_tier` (short/standard/long); tránh chia chính sách xóa theo các nhãn biến động cao như `pod_name`, `version` hay `user_id`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn cân nhắc nguy cơ lộ thông tin từ tag và label của metric dù không lưu payload thô ra sao?"
+        knowledge: "Rủi ro lộ dữ liệu qua Metric Labels: nếu lập trình viên vô tình gắn `email`, `username`, `customer_name`, `url` đầy đủ hoặc tham số truy vấn vào nhãn metric, thông tin nhạy cảm đó sẽ nằm trong chỉ mục TSDB suốt nhiều tháng/năm theo retention của metrics và lộ qua `/api/v1/label/*/values`, đồng thời gây nổ cardinality."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn phân tích vì sao span attributes có thể nhạy cảm tương tự log message như thế nào?"
+        knowledge: "Điểm tương đồng rủi ro giữa Span Attributes và Logs: auto-instrumentation của Distributed Tracing thường tự động chụp lại HTTP URL đầy đủ (`url.full`), HTTP headers, SQL statement (`db.statement`) hoặc nội dung exception vào span attributes; nếu giữ trace lâu dài mà không bật bộ lọc attribute ở SDK/Collector, kho trace sẽ chứa PII và bí mật y hệt kho log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Giảm thiểu dữ liệu nhạy cảm, tuân thủ pháp lý và vùng lưu trữ"
+    questions:
+      - index: 0
+        question: "Bạn xác định trách nhiệm của đội phát triển và đội hạ tầng trong việc ngăn dữ liệu nhạy cảm đi vào telemetry ra sao?"
+        knowledge: "Mô hình phòng vệ hai lớp Dev & Infra: Đội phát triển chịu trách nhiệm chính tại nguồn (không log bí mật/PII, dùng route template, kiểm thử unit test lọc log trong CI); Đội hạ tầng/Observability vận hành lớp bảo vệ thứ hai tại Collector Gateway (cấu hình regex/attribute processor quét redaction bắt buộc, kiểm soát retention và cô lập truy cập)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế cơ chế redaction trước lưu trữ và đánh giá mức độ cần xóa những bản ghi đã ingest ra sao?"
+        knowledge: "Chiến lược Pre-storage Redaction & Remediation: đặt processor làm sạch (`attributes`/`transform`/`redact`) ở Collector trước khi exporter đẩy vào kho lưu trữ để dữ liệu nhạy cảm không bao giờ chạm đĩa backend; nếu phát hiện bản ghi nhạy cảm đã lọt vào storage trước khi bật bộ lọc, đánh giá mức độ rủi ro (bí mật truy cập hay PII bắt buộc xóa) để quyết định chạy xóa chủ động hay cô lập quyền tới lúc hết TTL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn khi nào nên vô danh hóa dữ liệu thay vì chỉ rút ngắn thời hạn retention như thế nào?"
+        knowledge: "So sánh Anonymization vs Short Retention: chỉ rút ngắn retention không ngăn được rủi ro lộ thông tin trong cửa sổ dữ liệu còn sống và làm mất dữ liệu phân tích xu hướng dài hạn; chọn vô danh hóa (loại bỏ liên kết trực tiếp/gián tiếp tới cá nhân hoặc tổng hợp thành thống kê) khi cần giữ dữ liệu nhiều tháng/năm cho phân tích hành vi hệ thống mà vẫn thoát khỏi phạm vi ràng buộc dữ liệu cá nhân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra dữ liệu đã được mask ở pipeline nhưng vẫn còn tồn tại trong bản thô ở nguồn khác bằng cách nào?"
+        knowledge: "Kiểm toán các bản sao thô còn sót (Shadow Raw Copies): kiểm tra lại toàn bộ đường đi dữ liệu—file log cục bộ trên node `/var/log/containers` trước khi agent đọc, dead-letter queue (DLQ) của Collector, các bản tee/debug exporter song song hoặc kho backup chụp trước khi mask—để chắc chắn dữ liệu nhạy cảm chưa bị lưu nguyên vẹn ở một nhánh phụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt chính sách retention với chính sách phân quyền truy cập và mã hóa dữ liệu như thế nào?"
+        knowledge: "Vai trò độc lập của 3 lớp kiểm soát dữ liệu: Encryption bảo vệ bí mật dữ liệu khi lưu và truyền khỏi đọc trộm vật lý; Access Control quyết định ai được xem/sửa dữ liệu trong thời gian dữ liệu tồn tại; Retention Policy quy định vòng đời sống và thời điểm hủy vĩnh viễn dữ liệu—ba lớp bổ trợ nhau chứ không thể thay thế lẫn nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định yêu cầu giữ dữ liệu theo hợp đồng hoặc quy định áp dụng bằng nguồn xác minh nào?"
+        knowledge: "Xác lập căn cứ pháp lý và hợp đồng (Compliance Baseline): làm việc trực tiếp với bộ phận Pháp chế, DPO và Bảo mật để rà soát các chuẩn ngành áp dụng (PCI-DSS, HIPAA, SOC 2, ISO 27001, GDPR/luật bảo vệ dữ liệu cá nhân địa phương) và điều khoản SLA/audit trong hợp đồng khách hàng B2B, chuyển hóa thành tài liệu ràng buộc thời hạn tối thiểu/tối đa cho từng loại dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn quản lý trường hợp các nghĩa vụ lưu giữ và xóa dữ liệu có thể xung đột như thế nào?"
+        knowledge: "Giải quyết xung đột 'Phải giữ để kiểm toán/pháp lý' vs 'Phải xóa theo quyền riêng tư (Right to Erasure)': tách riêng dữ liệu cá nhân ra khỏi bản ghi kiểm toán kỹ thuật (chỉ giữ mã định danh kỹ thuật/keyed hash hoặc tách kho danh tính có thể xóa riêng), xác định rõ ưu tiên pháp lý khi có lệnh giữ bắt buộc (legal hold), và thiết kế khả năng xóa chọn lọc hoặc crypto-shredding khi cần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn tổ chức trao đổi giữa pháp chế, bảo mật và vận hành để phê duyệt ngoại lệ retention ra sao?"
+        knowledge: "Quy trình đa bên phê duyệt ngoại lệ (Cross-functional Governance Workflow): chuẩn hóa biểu mẫu yêu cầu nêu rõ phạm vi dữ liệu, lý do kỹ thuật/pháp lý, đánh giá rủi ro PII và chi phí ước tính, thời hạn hết hiệu lực bắt buộc; yêu cầu ký duyệt từ 3 phía (Service Owner, Security/DPO/Legal, Platform/FinOps) và lưu vết vào hệ thống ticket/Git."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá tác động của việc lưu telemetry tại nhiều vùng địa lý đối với chính sách giữ dữ liệu như thế nào?"
+        knowledge: "Ràng buộc Data Residency & Cross-border Transfer: khi hệ thống phục vụ nhiều khu vực (ví dụ EU vs US vs APAC), dữ liệu telemetry chứa IP/hành vi người dùng có thể chịu luật chủ quyền dữ liệu của từng vùng; lưu trữ tập trung xuyên biên giới hoặc sao lưu backup sang region khác có thể vi phạm quy định nếu chưa được làm sạch PII hoàn toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế quy tắc tránh gửi dữ liệu có yêu cầu giới hạn vị trí lưu trữ tới backend ở vùng không phù hợp ra sao?"
+        knowledge: "Kiến trúc Regional Telemetry Pinning: triển khai Collector và Storage Backend độc lập theo từng vùng địa lý/pháp lý (`eu-central`, `ap-southeast`), cấu hình định tuyến ở gateway/agent dựa trên nhãn `region`/`data_residency` cứng từ hạ tầng, kết hợp `NetworkPolicy`/egress firewall chặn kết nối cross-region để không bao giờ đẩy nhầm telemetry thô ra khỏi vùng được phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định cách kiểm kê bản sao telemetry phát sinh từ pipeline, exporter và công cụ phân tích như thế nào?"
+        knowledge: "Truy vết Data Lineage cho mọi bản sao Telemetry: kiểm tra toàn bộ cấu hình Collector exporters (multi-export), các topic Kafka trung gian, bộ đệm đĩa, bucket object storage, snapshot định kỳ, bản sao đẩy sang SIEM/data warehouse (BigQuery/Snowflake) và file export trên máy cá nhân để áp dụng đồng bộ chính sách retention và xóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Chính sách lưu giữ Logs theo mục đích điều tra và kiểm toán"
+    questions:
+      - index: 0
+        question: "Bạn xử lý chính sách retention khác nhau giữa dữ liệu của môi trường phát triển, staging và production ra sao?"
+        knowledge: "Phân tách Retention theo Môi trường: môi trường `dev`/`sandbox` chỉ cần lưu rất ngắn (1-3 ngày) đủ kiểm tra ngay sau khi chạy test; `staging`/`pre-prod` giữ 3-7 ngày phục vụ nghiệm thu hiệu năng/release; `production` áp dụng phân tầng đầy đủ theo loại log (14-30 ngày app/access log, 90+ ngày security, nhiều năm cho audit) để tối ưu ngân sách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đánh giá vì sao log debug của hệ thống thử nghiệm không nên mặc nhiên được giữ như audit log production như thế nào?"
+        knowledge: "Lý do không áp dụng retention dài cho Non-prod Debug Logs: hệ thống thử nghiệm thường bật log mức DEBUG/TRACE rất ồn ào, sinh dung lượng khổng lồ với dữ liệu test không mang giá trị kiểm toán pháp lý và có nguy cơ chứa bí mật test/dữ liệu sao chép kém bảo vệ; giữ dài gây lãng phí chi phí index/lưu trữ nghiêm trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế retention cho access log của hệ thống có nhiều người dùng nhưng tỷ lệ sự cố thấp ra sao?"
+        knowledge: "Tối ưu Retention cho High-Volume Access Logs: thay vì giữ toàn bộ raw access log 200 OK tần suất khổng lồ suốt nhiều tháng, trích xuất các chỉ số tổng hợp (RPS, status code, latency histogram) thành Metrics giữ dài hạn, giữ raw access log ở tầng nóng chỉ 3-7 ngày (hoặc chỉ giữ 100% các request lỗi 4xx/5xx/chậm + sample 1-5% cho 200 OK nếu chính sách bảo mật cho phép)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định thời hạn cần giữ log lỗi để phục vụ so sánh trước và sau một lần triển khai như thế nào?"
+        knowledge: "Gắn Retention của Error/Application Logs với chu kỳ Release: thời hạn giữ tối thiểu phải lớn hơn ít nhất 2-4 chu kỳ phát hành thông thường hoặc tối thiểu 14-30 ngày, bảo đảm kỹ sư luôn có đủ dữ liệu lỗi baseline trước đợt triển khai hiện tại và các lần phát hành gần đó để đối chiếu phát hiện hồi quy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn quyết định giữ nguyên structured logs hay chỉ một tập trường đã chuẩn hóa cho điều tra dài hạn như thế nào?"
+        knowledge: "Chiến lược Compact/Trimmed Logs cho lưu trữ dài hạn: ở tầng nóng ngắn hạn (7 ngày) có thể giữ đủ các trường structured log phục vụ gỡ lỗi sâu; khi chuyển sang lưu dài hạn hoặc tổng hợp, loại bỏ các trường văn bản dài/stack trace lặp/payload phụ và chỉ giữ bộ trường cốt lõi (`timestamp`, `service`, `event.code`, `error.code`, `outcome`, `trace_id`, `actor_hash`) giúp giảm mạnh dung lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn cách giữ các bản tổng hợp tỷ lệ lỗi theo ngày thay vì toàn bộ request logs cũ như thế nào?"
+        knowledge: "Cơ chế Logs-to-Metrics / Rollup Summary: dùng Collector/recording rules hoặc batch job định kỳ tổng hợp số lượng yêu cầu và tỷ lệ lỗi theo ngày/giờ, endpoint và mã lỗi vào TSDB/bảng báo cáo gọn nhẹ (lưu 1-2 năm với chi phí cực nhỏ), sau đó xóa toàn bộ raw request logs cũ khi hết cửa sổ điều tra chi tiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt nhu cầu truy vết một request cụ thể với nhu cầu phân tích xu hướng từ hàng triệu bản ghi ra sao?"
+        knowledge: "Chọn cấu trúc lưu giữ phù hợp từng bài toán: Truy vết một request cụ thể (`trace_id`/`request_id`) cần dữ liệu chi tiết ở mức sự kiện trong thời gian gần (giữ raw logs/traces ngắn hạn); Phân tích xu hướng dài hạn qua hàng triệu bản ghi cần dữ liệu tổng hợp có chiều cố định (Metrics hoặc bảng rollup), tránh chạy scan toàn văn trên raw logs nhiều tháng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá giá trị của full-text search trên log cũ so với chi phí index và lưu trữ như thế nào?"
+        knowledge: "Đánh đổi chi phí Inverted Index vs Object Storage Scan: đánh chỉ mục full-text (Elasticsearch) cho toàn bộ log cũ giúp tìm kiếm theo từ khóa tự do trong mili-giây nhưng làm phình dung lượng lưu trữ và tốn nhiều RAM/CPU cluster; với log cũ ít đụng tới, chuyển sang mô hình chỉ index nhãn tối thiểu (Loki) hoặc lưu nén dạng cột (Parquet trên S3) chỉ scan khi thật sự cần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định tác động của biến động lưu lượng đến số log sinh ra và mức tiêu thụ dung lượng ra sao?"
+        knowledge: "Rủi ro bùng nổ dung lượng khi Traffic Spike hoặc Incident Log Storm: lượng log phát sinh tỷ lệ thuận với RPS và tăng gấp bội khi xảy ra lỗi (stack trace dài lặp lại liên tục). Chính sách retention chỉ đặt theo số ngày (time-based) có thể gây tràn đĩa đột ngột trong một đêm sự cố nếu không kết hợp giới hạn dung lượng (size-based cap/quota), rate limiting tại nguồn và cảnh báo tăng trưởng bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn tổ chức phân tầng log theo mức severity hoặc tính quan trọng mà không làm mất các bằng chứng liên quan như thế nào?"
+        knowledge: "Phân tầng thông minh theo Severity mà không đứt ngữ cảnh: không cắt bỏ mù quáng mọi log INFO nếu lỗi cần xem chuỗi bước trước đó; có thể dùng bộ nhớ đệm theo `trace_id`/session hoặc tail-sampling để giữ lại trọn vẹn cả log INFO/DEBUG của các request có ERROR, trong khi hạ retention hoặc sample mạnh các request thành công 200 OK."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thiết kế chính sách giữ log của một job batch chỉ chạy hàng tháng để sự cố kỳ trước còn có thể tra cứu ra sao?"
+        knowledge: "Ngoại lệ cho Low-Frequency Batch Jobs (Monthly/Quarterly Jobs): nếu đặt retention chuẩn 14 ngày cho toàn bộ log, log của đợt chạy tháng trước sẽ bị xóa mất trước khi đợt chạy tháng này diễn ra (không đối chiếu được). Phải tách luồng log các job định kỳ thưa (monthly closing, billing) sang nhóm retention tối thiểu >2-3 chu kỳ chạy (ví dụ 65-95 ngày)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xử lý log đến muộn hoặc được replay từ hàng đợi để không giữ vượt thời hạn ngoài ý muốn như thế nào?"
+        knowledge: "Quản trị tuổi dữ liệu khi Replay/Late Logs: nếu hệ thống tính TTL theo ngày tạo index mới tại thời điểm ingest, log cũ được replay lại từ DLQ sẽ bị gắn vào index hôm nay và sống thêm trọn một chu kỳ retention nữa; giải pháp là ghi vào index/partition khớp ngày của `event_timestamp` (nếu trong cửa sổ hợp lệ) hoặc gán TTL ngắn riêng cho luồng replay."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn phân biệt log ingestion timestamp với event timestamp khi chính sách xóa dựa trên tuổi dữ liệu ra sao?"
+        knowledge: "Cơ chế đánh dấu thời gian xóa ở backend log: một số hệ thống (như Elasticsearch ILM theo tuổi index) tính từ lúc tạo index chứa dữ liệu ingested, trong khi Loki compactor xóa dựa trên khoảng thời gian của các chunk (`event_timestamp` của log nằm trong chunk đó). Hiểu đúng cơ chế backend giúp tránh dự đoán sai thời điểm dữ liệu thực sự biến mất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn kiểm tra liệu log bị loại khỏi index còn được giữ trong object storage hay không bằng cách nào?"
+        knowledge: "Xác minh sau khi xóa/gỡ khỏi Index: trong các kiến trúc tách rời lớp chỉ mục và lớp lưu trữ (hoặc Elasticsearch snapshot/searchable snapshot, Loki index vs chunks), việc xóa index hoặc ẩn trên UI chưa chắc đã xóa tệp chunk/object vật lý; phải kiểm tra trực tiếp bucket S3/GCS (liệt kê prefix theo ngày/tenant) và log/metric của compactor/lifecycle job."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn đánh giá việc chỉ lưu lỗi ERROR mà bỏ log INFO có thể làm đứt chuỗi sự kiện khi điều tra như thế nào?"
+        knowledge: "Hạn chế của chiến lược 'Error-only Logging': một dòng `ERROR: Database timeout` đứng đơn độc thường không cho biết dữ liệu đầu vào nào, trạng thái xác thực hay các bước nghiệp vụ INFO nào đã chạy ngay trước khi lỗi xảy ra; do đó cần giữ các mốc log INFO thiết yếu ở ngắn hạn (hoặc theo tail-sampling gắn `trace_id`) để bảo toàn chuỗi bối cảnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn lựa chọn log nào cần giữ liên tục phục vụ pháp chứng và log nào có thể sampling theo lưu lượng ra sao?"
+        knowledge: "Phân tách quy tắc Sampling theo mục đích Log: **Không bao giờ sample** đối với Audit log, Security log (đăng nhập, thay đổi quyền, từ chối truy cập), giao dịch tài chính và các lỗi ERROR/WARN hiếm; **Chỉ áp dụng sampling** cho các log chẩn đoán/access log tần suất rất cao của luồng đọc thành công bình thường nhằm cắt chi phí mà giữ nguyên giá trị pháp chứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn thiết kế audit log của thao tác quản trị retention sao cho có thể kiểm toán mà không lưu thêm bí mật như thế nào?"
+        knowledge: "Audit Trail cho quản trị Retention: ghi nhận mọi thao tác thay đổi thời hạn TTL, kích hoạt xóa thủ công/delete-by-query, tạo/hủy legal hold với `actor`, `timestamp`, `policy_id`, `old_value -> new_value`, `reason/ticket_id` và kết quả thực thi; chỉ lưu định danh kỹ thuật của phạm vi bị xóa (tên index/tenant/khung giờ), tuyệt đối không chép mẫu nội dung log bị xóa vào biên bản audit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn xác định nhu cầu khôi phục log cũ khi người vận hành cần điều tra một sự cố cách đây nhiều tháng ra sao?"
+        knowledge: "Quy trình đánh giá và khôi phục Cold/Archive Logs: xác định rõ phạm vi thời gian, dịch vụ và `trace_id`/khóa tìm kiếm cần điều tra trước khi rehydrate (tránh khôi phục cả tháng dữ liệu toàn cụm gây tốn kém và chậm); dựng không gian khôi phục cô lập tạm thời có áp dụng sẵn RBAC và đặt TTL tự xóa không gian tạm sau khi điều tra xong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn đánh giá những giới hạn về độ đầy đủ dữ liệu sau khi áp dụng log sampling và retention nhiều cấp như thế nào?"
+        knowledge: "Quản trị kỳ vọng về độ chính xác khi có Sampling & Tiered Retention: dữ liệu log đã qua sampling không thể dùng để đếm chính xác tổng số request tuyệt đối hay khẳng định 'sự kiện X chưa từng xảy ra' (false negative); đồng thời log ở tầng lạnh có thể đã bị rút gọn trường—cần ghi chú rõ trạng thái sampling/tiering trên dashboard và dùng Metrics cho các phép đếm chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Chính sách lưu giữ Metrics, Downsampling và tổng hợp dài hạn"
+    questions:
+      - index: 0
+        question: "Bạn xác định mức phân giải cần giữ cho metrics để đáp ứng alerting ngắn hạn và capacity planning dài hạn ra sao?"
+        knowledge: "Thiết kế Multi-Resolution Retention cho Metrics: giữ dữ liệu thô độ phân giải cao (ví dụ 15s-30s) trong 7-30 ngày đầu để phục vụ alerting nhạy bén và điều tra spike chi tiết; hạ phân giải xuống mức 5m/1h (downsampling) cho 3-13+ tháng tiếp theo nhằm phục vụ capacity planning, phát hiện rò rỉ chậm và so sánh xu hướng mùa vụ theo năm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt thời hạn giữ raw samples và thời hạn giữ downsampled metrics theo giá trị phân tích như thế nào?"
+        knowledge: "So sánh Raw Samples vs Downsampled Aggregates: Raw samples giữ nguyên từng điểm scrape theo chu kỳ gốc (tốn dung lượng gấp nhiều lần nhưng bắt được biến động tức thời và tính chính xác rate ngắn); Downsampled metrics (lưu `min`, `max`, `sum`, `count`, `avg` theo block 5m/1h như trong Thanos Compactor/Mimir) giảm 80-95% dung lượng cho lưu trữ dài hạn nhưng làm mượt các đỉnh ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế recording rules để lưu chỉ số tổng hợp dài hạn nhưng không nhân bản quá nhiều chuỗi thời gian như thế nào?"
+        knowledge: "Tối ưu Recording Rules cho Long-term Retention: chỉ tổng hợp các chỉ số cốt lõi phục vụ dashboard tổng quan, SLO và capacity (`sum by (service, env, route)` thay vì giữ nguyên `pod`/`instance`), đặt tên chuẩn `level:metric:operations`, và cấu hình lọc đẩy riêng các series recording rules này sang kho lưu trữ dài hạn (hoặc giữ TTL dài hơn raw metrics) tránh giữ dư thừa hàng triệu series thô."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn cân nhắc giữ metrics theo từng instance trong bao lâu trước khi chỉ giữ thống kê cấp service ra sao?"
+        knowledge: "Phân biệt vòng đời Per-Instance/Pod Metrics vs Service-level Metrics: trong môi trường container/autoscaling, Pod ID thay đổi liên tục tạo ra lượng series churn khổng lồ—chỉ nên giữ metric chi tiết cấp `pod`/`instance` trong 7-14 ngày để debug node lỗi gần đây; còn các chỉ số cấp `service`/`cluster` (đã bỏ nhãn `pod`) giữ 6-13 tháng phục vụ xu hướng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định rủi ro làm mất dấu một instance bất thường khi tổng hợp dữ liệu quá sớm như thế nào?"
+        knowledge: "Rủi ro 'Premature Aggregation': nếu bỏ nhãn `instance`/`pod` ngay khi ingest (hoặc giữ raw per-pod quá ngắn dưới 24-48h), một Pod đơn lẻ bị memory leak, disk full hay bad CPU nằm trong cụm 50 Pod sẽ bị che lấp hoàn toàn bởi đường trung bình của cả service, khiến không thể khoanh vùng node hỏng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá ảnh hưởng của downsampling đến khả năng phát hiện spike ngắn trong dữ liệu lịch sử ra sao?"
+        knowledge: "Hiệu ứng làm phẳng đỉnh (Peak Flattening) khi Downsampling: một đỉnh CPU 100% hoặc độ trễ tăng vọt kéo dài 30 giây sẽ bị kéo tụt xuống khi lấy trung bình trong cửa sổ 1 giờ (`avg` downsample). Để giảm mất mát tín hiệu khi xem lại lịch sử, các hệ thống như Thanos lưu đồng thời cả `min`, `max`, `sum`, `count` giúp truy vấn được đỉnh `max` thực tế trong khung downsample."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn các khoảng rollup cho dữ liệu metrics theo ngày, tuần hoặc tháng dựa trên nhu cầu nào?"
+        knowledge: "Chọn bậc thời gian Rollup theo góc nhìn truy vấn: giữ độ phân giải gốc (15s-1m) cho cửa sổ 1-2 tuần (điều tra sự cố); rollup 5m cho cửa sổ 1-3 tháng (phân tích SLO và hồi quy quý); rollup 1h cho cửa sổ 1 năm+ (hoạch định dung lượng/tài chính theo mùa vụ), cân chỉnh khớp với các khung thời gian mặc định trên dashboard để query nhanh và ít tốn RAM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt retention metric cardinality cao với metric tổng hợp có nhãn ổn định như thế nào?"
+        knowledge: "Phân tầng Retention theo Cardinality: các metric chi tiết nhiều chiều (per-pod, per-route chi tiết, per-cache-key) tiêu tốn dung lượng lớn và series churn cao nên phải đặt TTL ngắn (7-14 ngày); ngược lại các metric tổng hợp cấp dịch vụ/SLI có tập nhãn ổn định (chỉ vài chục/trăm series) tốn rất ít chi phí nên có thể lưu 1-2 năm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn tính tác động của số series, scrape interval và retention lên dung lượng TSDB như thế nào?"
+        knowledge: "Công thức ước lượng dung lượng TSDB (Prometheus/Mimir): `Số_samples/giây = Active_Series / Scrape_Interval_giây`; nhân với số giây trong khoảng retention và kích thước trung bình sau nén Gorilla/XOR mỗi sample (khoảng 1.3 - 2 bytes/sample) cộng thêm chi phí bộ nhớ chỉ mục (`index` + WAL + tỷ lệ churn tạo series mới mỗi ngày)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định trường hợp nào metrics phục vụ SLO cần được giữ lâu hơn traces chi tiết ra sao?"
+        knowledge: "Lý do SLO Metrics sống lâu hơn Traces: báo cáo cam kết SLA/SLO và phân tích tốc độ tiêu hao Error Budget thường tính theo tháng, quý hoặc năm đối chiếu hợp đồng khách hàng, trong khi chi phí giữ toàn bộ traces chi tiết 1 năm là quá lớn và không cần thiết cho tính toán tỷ lệ thành công/độ trễ tổng hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm tra sự nhất quán của phép tính error budget khi dữ liệu nguồn đã bị downsampled bằng cách nào?"
+        knowledge: "Kiểm chứng độ chính xác của công thức SLI/Error Budget trên dữ liệu Downsampled: các counter tích lũy khi downsample cần giữ dạng `sum`/`count` hoặc `increase` chuẩn xác (tránh mất dữ liệu reset counter giữa các mẫu); nếu vẽ biểu đồ trên cửa sổ dài tự động chuyển sang downsample 1h, cần kiểm tra kết quả tổng số request tốt / tổng request không bị lệch so với tính trực tiếp từ recording rule hàng ngày."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn thiết kế cách lưu dữ liệu histogram để vẫn tính được phân vị có ý nghĩa sau thời gian dài ra sao?"
+        knowledge: "Bảo toàn khả năng tính Quantile dài hạn cho Histogram: không tính sẵn `histogram_quantile(0.99, ...)` rồi lưu kết quả đó vào metric mới (vì không cộng gộp hay downsample tiếp được); thay vào đó phải giữ nguyên các chuỗi `_bucket` (hoặc Native Histogram) trong recording rules/downsampled blocks, chỉ bỏ bớt nhãn `pod`/`instance` để vẫn tính đúng `histogram_quantile` toàn service sau nhiều tháng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn giải thích vì sao việc lấy trung bình các phân vị đã tính sẵn có thể cho số liệu lịch sử sai như thế nào?"
+        knowledge: "Sai lầm toán học 'Average of Percentiles': giá trị trung bình (hoặc trung bình trọng số) của các giá trị p99 tính riêng lẻ theo từng Pod hoặc từng phút không bằng p99 thực của toàn tập hợp dữ liệu (ví dụ một Pod nhận ít traffic có p99 cao sẽ kéo lệch hoàn toàn kết quả trung bình); bắt buộc phải cộng gộp tổng phân bố bucket rồi mới lấy phân vị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn lựa chọn dữ liệu metrics nào cần giữ để đối chiếu sự kiện triển khai và thay đổi cấu hình về sau như thế nào?"
+        knowledge: "Nhóm Metrics nền tảng phục vụ Post-release Baseline Comparison: giữ dài hạn bộ 4 Golden Signals cấp dịch vụ (RPS, Error Rate phân loại 4xx/5xx, p50/p95/p99 Latency từ `_bucket`, Saturation như CPU/Heap/DB pool wait) cùng các metric đánh dấu phiên bản/thay đổi (`build_info` / deployment markers) để luôn có đường cơ sở so sánh giữa các quý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn xác định cách xử lý khoảng trống metrics sau khi xóa raw series nhưng dashboard vẫn có truy vấn lịch sử ra sao?"
+        knowledge: "Xử lý 'Empty Graphs' khi truy vấn vượt quá Raw Retention: cấu hình dashboard tự động chuyển đổi nguồn truy vấn sang recording rules hoặc tầng downsample (`step` lớn hơn) khi khung thời gian vượt ngưỡng raw TTL (ví dụ >15 ngày), đồng thời ghi chú rõ trên tiêu đề panel phạm vi dữ liệu gốc còn giữ để người xem không nhầm khoảng trống là mất dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn đánh giá lợi ích và giới hạn của hệ thống long-term metrics storage so với tăng retention trên Prometheus cục bộ như thế nào?"
+        knowledge: "So sánh Local Prometheus Retention vs Long-term Storage (Thanos/Mimir/VictoriaMetrics): tăng retention cục bộ trên một Prometheus đơn giản nhưng bị giới hạn bởi dung lượng một ổ đĩa cục bộ, rủi ro mất dữ liệu khi hỏng node (SPOF), chậm startup/WAL replay và không có khung nhìn toàn cầu nhiều cụm; Long-term storage tách lưu trữ lên object storage bền vững, hỗ trợ HA, multi-tenancy và downsampling nhưng tăng độ phức tạp vận hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Chính sách lưu giữ Traces và liên kết bằng chứng"
+    questions:
+      - index: 0
+        question: "Bạn xác định thời hạn cần giữ traces phục vụ điều tra một sự cố vừa xảy ra bằng những tiêu chí nào?"
+        knowledge: "Tiêu chí chọn Trace Retention: dựa trên thời gian phát hiện và điều tra sự cố thông thường (MTTD + MTTR + cửa sổ viết postmortem), chu kỳ phát hành dịch vụ (đủ đối chiếu trước-sau deploy), dung lượng phát sinh của hệ thống trace (RPS x số span/request) và khả năng kết hợp với logs/metrics dài hạn hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt trace đã được lấy mẫu với trace được giữ lại sau bước quyết định retention như thế nào?"
+        knowledge: "Hai giai đoạn lọc dữ liệu Trace: Sampling (head-based tại SDK hoặc tail-based tại Collector) quyết định trace nào được thu thập và ghi vào storage ngay lúc phát sinh; Retention quyết định trace đã lưu trong storage sẽ tồn tại trong bao nhiêu ngày trước khi bị compactor/TTL xóa bỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế chính sách giữ trace lỗi hoặc trace chậm lâu hơn trace thông thường khi backend hỗ trợ như thế nào?"
+        knowledge: "Chiến lược Differential Trace Retention (nhiều lớp lưu giữ): dùng tail-based sampling ở Collector tách luồng—đẩy các trace lỗi (`status=ERROR`) và trace chậm (`latency > ngưỡng SLO`) vào tenant/storage pool có retention dài (ví dụ 30 ngày) hoặc archive S3, trong khi các trace bình thường `200 OK` chỉ giữ ngắn (3-7 ngày) với tỷ lệ lấy mẫu thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra một trace không còn xuất hiện do sampling, retention hay lỗi ingest bằng cách nào?"
+        knowledge: "Phân lập 3 nguyên nhân không tìm thấy `trace_id`: (1) nếu thời điểm `timestamp` của trace nằm ngoài cửa sổ TTL hiện hành của backend -> do đã hết hạn **Retention**; (2) nếu mới phát sinh nhưng thiếu hoàn toàn và metrics Collector cho thấy `dropped_spans`/lỗi exporter -> do **Ingest failure**; (3) nếu cùng khoảng thời gian các trace khác vẫn có bình thường -> do không trúng **Sampling**."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá tác động của việc giữ trace đầy đủ lên dung lượng khi một request tạo nhiều span như thế nào?"
+        knowledge: "Khuếch đại dung lượng từ Span Fan-out: một request đi qua 15 microservice, mỗi service gọi nhiều truy vấn SQL/Redis (hoặc mắc lỗi N+1 query) có thể sinh ra hàng trăm span và hàng chục KB/MB metadata mỗi trace. Nếu không kiểm soát độ mịn span, kích thước attribute và tỷ lệ sampling, retention dù chỉ vài ngày cũng làm phình khối lượng lưu trữ Tempo/Jaeger."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn thời gian retention trace theo loại service, môi trường và mức độ quan trọng ra sao?"
+        knowledge: "Phân bổ Trace Retention theo tầm quan trọng và môi trường: môi trường `dev`/`staging` giữ 24-72 giờ; dịch vụ nội bộ ít thay đổi giữ 3-7 ngày; các luồng nghiệp vụ lõi (thanh toán, đặt hàng, auth gateway) giữ 14-30 ngày cho phép đối chiếu sự cố phức tạp xuyên nhiều phiên bản phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân tích vì sao giữ traces không thể thay thế việc giữ chỉ số availability và latency theo thời gian dài như thế nào?"
+        knowledge: "Lý do không dùng kho Trace để tính SLA/xu hướng dài hạn: đa số hệ thống trace áp dụng sampling (đặc biệt tail-sampling ưu tiên giữ lỗi) nên tập trace lưu trữ bị thiên lệch thống kê, không phản ánh đúng mẫu số tổng traffic; đồng thời quét hàng tỷ span dài ngày rất chậm và tốn kém so với TSDB metrics."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra log liên kết với trace có thể còn tồn tại sau khi trace hết hạn và cách hiển thị phù hợp ra sao?"
+        knowledge: "Hiện tượng 'Dangling Trace Links' khi Logs sống lâu hơn Traces (ví dụ log giữ 30 ngày, trace giữ 7 ngày): người dùng bấm vào liên kết `trace_id` trên log cũ ngày thứ 15 sẽ nhận kết quả trống từ Tempo/Jaeger; cần hiển thị rõ thông báo phân biệt 'Trace đã hết hạn theo chính sách retention X ngày' trên UI/runbook để kỹ sư không nhầm là lỗi mất context."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế quy ước trace ID và correlation ID để thông tin điều tra vẫn có ích khi một nguồn telemetry đã hết hạn như thế nào?"
+        knowledge: "Thiết kế ngữ cảnh độc lập trên từng tín hiệu: ngoài `trace_id` để nối chéo, luôn giữ các khóa nghiệp vụ ổn định (`correlation_id`, `service.name`, `service.version`, `route`, `error.code`) trong structured logs và các chỉ số SLO metrics để ngay cả khi trace gốc đã hết TTL, log và metric vẫn tự giải thích được phạm vi sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định nguy cơ lưu attributes chứa request body hoặc SQL parameters lâu hơn dữ liệu nghiệp vụ tương ứng ra sao?"
+        knowledge: "Rủi ro Retention Mismatch cho dữ liệu nhạy cảm trong Spans: nếu người dùng đã xóa tài khoản hoặc dữ liệu giao dịch đã hết hạn xóa trên DB chính, nhưng span attributes vẫn lưu nguyên văn câu SQL chứa thông tin cá nhân hoặc payload đơn hàng với retention dài hơn, hệ thống sẽ vi phạm chính sách tối thiểu hóa và quyền xóa dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn đánh giá tác động của tail sampling lên lượng trace được giữ và khả năng dự toán lưu trữ như thế nào?"
+        knowledge: "Tính biến động dung lượng dưới Tail-based Sampling: khác với head sampling (tỷ lệ cố định dễ dự toán dung lượng), tail sampling giữ 100% các trace lỗi và chậm; khi xảy ra sự cố diện rộng (tỷ lệ 5xx tăng từ 0.1% lên 50%), lượng trace đổ vào storage tăng vọt gấp nhiều lần, đòi hỏi dự phòng buffer dung lượng và giới hạn `max_traces_per_second`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn thiết kế phân tầng trace gần thời gian thực và trace phục vụ phân tích dài hạn theo hạn chế công cụ ra sao?"
+        knowledge: "Phân tầng Trace khi backend ít hỗ trợ cold tier trực tiếp: giữ toàn bộ trace đã lấy mẫu trong kho truy vấn nhanh (Tempo/Jaeger) khoảng 7-14 ngày để điều tra tức thì; đối với nhu cầu phân tích hiệu năng dài hạn, rút trích Span Metrics (RED metrics từ traces) vào TSDB giữ 1 năm và chỉ xuất/lưu trữ bản sao các trace điển hình gắn với báo cáo postmortem."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xác định yêu cầu bảo toàn các span có cùng trace ID khi phân phối dữ liệu qua nhiều storage backend như thế nào?"
+        knowledge: "Vấn đề Split-Trace trong kiến trúc nhiều Collector/Backend: nếu các span của cùng một `trace_id` bị gửi tới nhiều backend khác nhau có TTL khác nhau hoặc bị route sai tenant, trace sẽ bị đứt mảnh; cần dùng bộ cân bằng tải nhất quán theo `trace_id` (loadbalancing exporter ở Collector) và đồng bộ chính sách retention cho các thành phần tham gia cùng một luồng nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn kiểm tra tác động của retention tới việc mở trace từ exemplar của một metric lịch sử ra sao?"
+        knowledge: "Vòng đời liên kết Metric Exemplar -> Trace: các bản ghi metrics (và exemplar đính kèm `trace_id`) thường có retention dài hơn kho trace; khi mở panel metric lịch sử 3 tuần trước và nhấp vào điểm exemplar, trace tương ứng có thể đã bị xóa khỏi Tempo. Cần đặt rõ kỳ vọng trên UI và lưu vết trace quan trọng nếu phục vụ báo cáo sự cố dài ngày."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn đánh giá thời gian khôi phục dữ liệu trace lưu lạnh có đáp ứng quy trình ứng cứu sự cố hay không như thế nào?"
+        knowledge: "Đánh giá SLA khôi phục cho Cold Trace Archive: ứng cứu sự cố trực tuyến (MTTI/MTTR) yêu cầu truy vấn trace trong vài giây—không thể đợi hàng giờ restore từ kho băng/Glacier; do đó kho lạnh chỉ phù hợp cho điều tra hậu kiểm muộn, kiểm toán hoặc nghiên cứu xu hướng chậm sau khi đã qua cửa sổ ứng cứu nóng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Phân tầng lưu trữ Hot, Warm, Cold, Archive và tối ưu chi phí Tier"
+    questions:
+      - index: 0
+        question: "Bạn mô tả các tầng hot, warm, cold và archive theo mục tiêu truy vấn và chi phí ra sao?"
+        knowledge: "Đặc trưng 4 tầng lưu trữ Telemetry: **Hot** (NVMe/SSD, nhiều replica, index đầy đủ -> ghi/truy vấn tức thì, đắt nhất); **Warm** (HDD/ít replica, index thu gọn/read-only -> truy vấn vài giây, chi phí trung bình); **Cold** (Object storage có metadata/searchable snapshot -> truy vấn vài chục giây/phút, rẻ); **Archive** (Glacier/Deep Archive -> chỉ lưu tuân thủ dài hạn, không truy vấn trực tiếp, cực rẻ nhưng tốn phí & thời gian rehydrate)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn thời điểm chuyển từ hot sang warm dựa trên tần suất truy vấn telemetry như thế nào?"
+        knowledge: "Định mốc chuyển Hot -> Warm theo đường cong truy cập dữ liệu (Access Frequency Decay): theo dõi thống kê độ tuổi truy vấn thực tế (thường >80-90% truy vấn dashboard/cảnh báo rơi vào dữ liệu trong 24h-72h gần nhất, và giảm mạnh sau 7 ngày); chọn ngưỡng chuyển khỏi tầng đắt nhất ngay sau khi đường cong truy vấn đi ngang ở mức thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt tiering theo tuổi dữ liệu với tiering theo tầm quan trọng nghiệp vụ như thế nào?"
+        knowledge: "Hai trục phân tầng lưu trữ bổ trợ: Age-based Tiering tự động hạ cấp dữ liệu theo thời gian trôi qua (ví dụ 0-7d Hot -> 7-30d Warm -> 30-90d Cold); Business-criticality Tiering phân bổ ngay từ đầu hoặc giữ lâu hơn ở tầng truy cập nhanh cho các luồng trọng yếu (thanh toán, auth, security) trong khi luồng ít quan trọng đẩy thẳng xuống tầng rẻ hoặc bỏ qua archive."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế vòng đời dữ liệu từ ingest, lưu nóng, chuyển tầng, archive đến xóa như thế nào?"
+        knowledge: "Sơ đồ State Machine vòng đời dữ liệu (ILM / Lifecycle Pipeline): Ingest vào bộ đệm/Hot node (chỉ mục thời gian thực) -> Rollover/Flush đóng block theo dung lượng hoặc ngày -> Chuyển sang Warm/Cold (shrink shard, nén cao, đẩy object storage) -> Xuất bản sao hoặc đổi storage class sang Archive (nếu bắt buộc tuân thủ) -> Hết TTL cuối cùng thì xóa vĩnh viễn và kiểm chứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định ngưỡng dung lượng và hiệu năng nào cần xét trước khi chuyển telemetry khỏi hot tier ra sao?"
+        knowledge: "Các tiêu chí kích hoạt chuyển tầng an toàn: không chỉ dựa vào số ngày cố định, phải xét kích thước block/shard tối ưu (tránh đẩy quá nhiều file nhỏ lên object storage gây tốn phí API PUT/LIST), tải I/O và mạng khi di chuyển shard (shard relocation throttling) và giữ đủ dung lượng đệm trên Hot tier hấp thụ spike."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá ảnh hưởng của lưu trữ object storage tới chi phí và tốc độ truy vấn dữ liệu cũ như thế nào?"
+        knowledge: "Đánh đổi của kiến trúc Object-storage-first (như Loki, Tempo, Mimir, Elasticsearch Searchable Snapshots): giảm mạnh chi phí lưu trữ $/GB và loại bỏ bài toán quản lý ổ đĩa cục bộ dung lượng lớn; nhưng làm tăng độ trễ truy vấn lạnh (phụ thuộc băng thông tải chunk/block từ S3/GCS và chi phí GET request/caching cục bộ trên querier/store-gateway)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn nén dữ liệu telemetry mà vẫn giữ khả năng truy xuất cần thiết ra sao?"
+        knowledge: "Chiến lược nén và định dạng lưu trữ (Compression & Encoding): cân bằng giữa tỷ lệ nén và tốc độ giải nén CPU khi đọc—sử dụng Snappy/LZ4 cho Hot tier tốc độ cao, Zstd/Gzip hoặc mã hóa cột (Parquet/Gorilla TSDB) cho Warm/Cold để đạt tỷ lệ nén 5x-15x mà vẫn giữ khả năng giải nén nhanh từng block/chunk nhỏ theo thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt chi phí lưu trữ, index, truy vấn, chuyển tầng và khôi phục khi so sánh các tier như thế nào?"
+        knowledge: "Tính Tổng chi phí sở hữu (TCO) của từng Storage Tier: ngoài đơn giá $/GB/tháng, phải tính chi phí lưu trữ và RAM cho phần Index, chi phí CPU/Compute khi nén và compaction, chi phí API chuyển tầng (lifecycle transition requests), chi phí lưu giữ tối thiểu (minimum storage duration của Glacier/Cold) và phí retrieval/egress khi đọc lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định khi nào một chính sách lưu trữ lạnh có chi phí truy xuất cao hơn lợi ích tiết kiệm dung lượng ra sao?"
+        knowledge: "Bẫy chi phí của Cold/Archive Tier: nếu một loại dữ liệu có kích thước không lớn nhưng thường xuyên bị quét lại bởi các job báo cáo/dashboard hàng ngày hoặc chứa rất nhiều object nhỏ, phí retrieval, phí API GET và phí lưu trữ tối thiểu (ví dụ 90/180 ngày khi xóa sớm) có thể khiến tổng hóa đơn đắt hơn cả để ở tầng Warm/Standard Object Storage."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế metadata catalog để biết một khoảng thời gian telemetry đang nằm ở tier nào như thế nào?"
+        knowledge: "Cơ chế Index/Metadata Catalog định vị dữ liệu đa tầng: lưu bảng chỉ mục tập trung (ví dụ bucket index trong Mimir/Thanos, cluster state & snapshot repository metadata trong Elasticsearch, hoặc catalog bảng ngày/tenant/tier) ghi rõ từng khung thời gian hiện nằm ở Hot, Warm, Cold hay đã bị xóa, giúp query router điều hướng chính xác hoặc thông báo cần rehydrate."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định cách truy vấn dữ liệu trải trên nhiều tầng mà không tạo khoảng trống trong lịch sử ra sao?"
+        knowledge: "Truy vấn liên thông đa tầng (Unified Query Federation): thiết kế một lớp Query Frontend/Coordinator chung hợp nhất kết quả từ các nguồn khác nhau (ví dụ Ingesters cho dữ liệu vài giờ gần nhất + Store-gateway/Warm nodes + Cold searchable snapshots) kèm cấu hình chồng lấn cửa sổ chuyển giao ngắn để không có khe hở tại thời điểm block đang flush/di chuyển."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn kiểm tra quyền truy cập trên hot tier và archive tier có giữ nguyên yêu cầu bảo mật như thế nào?"
+        knowledge: "Bảo toàn chính sách bảo mật xuyên suốt các Tier: xác nhận các tệp đã chuyển sang Cold/Archive bucket vẫn giữ nguyên phân tách prefix theo tenant, mã hóa SSE-KMS, quyền IAM chặt chẽ và kiểm soát truy cập theo vai trò—ngăn tình trạng kho nóng thì khóa RBAC kỹ nhưng bucket archive lại mở rộng quyền đọc cho nhiều người."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Vòng đời Object Storage, kiểm chứng Archive và khôi phục dữ liệu lạnh"
+    questions:
+      - index: 0
+        question: "Bạn đánh giá ảnh hưởng của TTL và lifecycle rule trong object storage tới vòng đời dữ liệu telemetry ra sao?"
+        knowledge: "Tương tác giữa Backend Compactor và Object Storage Lifecycle Rules (S3/GCS): bật lifecycle expiration của S3 trực tiếp lên bucket của Loki/Tempo/Thanos nếu không khớp chính xác với logic của compactor có thể xóa mất các tệp index tổng hợp, bucket metadata hoặc chunk đang còn hiệu lực trong khi metadata backend vẫn trỏ tới chúng, gây lỗi truy vấn 404/hỏng dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xử lý sự khác nhau giữa thời điểm chuyển lớp object và thời điểm dữ liệu được coi là hết hạn ra sao?"
+        knowledge: "Độ lệch giữa Object Creation Time (S3 Lifecycle) và Event/Compaction Time: S3 lifecycle rule tính tuổi theo ngày object được ghi/cập nhật trên bucket, còn dữ liệu bên trong có thể vừa mới được compactor gộp lại từ các block cũ (làm reset tuổi object trên S3!). Cần tính đến độ trễ compaction hoặc để chính compactor quản lý xóa thay vì dựa hoàn toàn vào S3 TTL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn chiến lược chống mất dữ liệu trong quá trình chuyển tier khi một job chuyển dữ liệu bị lỗi như thế nào?"
+        knowledge: "Cơ chế Atomic Copy-Verify-Delete khi chuyển tầng: thiết kế quy trình chuyển dữ liệu theo nguyên tắc bất biến—tạo và ghi hoàn chỉnh bản sao ở tầng đích trước, giữ nguyên dữ liệu ở tầng nguồn trong suốt quá trình retry nếu job thất bại giữa chừng, và chỉ đánh dấu xóa ở tầng nguồn sau khi bước kiểm chứng toàn vẹn ở tầng đích thành công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế bước kiểm chứng dữ liệu đã đến archive trước khi xóa khỏi kho nóng ra sao?"
+        knowledge: "Xác nhận toàn vẹn trước khi giải phóng Hot Tier: đối chiếu số lượng bản ghi/byte và checksum (ETag/SHA256) của tệp hoặc snapshot tại Archive bucket, kiểm tra trạng thái `SUCCESS` từ API snapshot/export job, và định kỳ kiểm thử đọc lại metadata/header của tệp archive trước khi cho phép lệnh xóa trên kho nóng chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định các nguồn dữ liệu không nên archive vì chi phí hoặc mức độ nhạy cảm vượt giá trị sử dụng như thế nào?"
+        knowledge: "Danh sách loại trừ khỏi Archive (Do-Not-Archive Policy): không đẩy vào kho lưu trữ nhiều năm đối với `debug`/`trace` logs ồn ào môi trường dev/staging, healthcheck access logs, metrics raw tần suất cao (đã có bản tổng hợp) và dữ liệu thô chưa làm sạch PII có yêu cầu xóa sớm theo quyền riêng tư."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm tra khả năng restore dữ liệu từ kho lạnh trong thời hạn yêu cầu của đội ứng cứu ra sao?"
+        knowledge: "Kiểm thử RTO (Recovery Time Objective) cho Cold Archive: thực hiện diễn tập định kỳ khôi phục một lát cắt thời gian thực tế (ví dụ 24 giờ log cách đây 6 tháng), đo tổng thời gian từ lúc gửi yêu cầu rehydrate trên S3 Glacier/Cold storage đến lúc mount lại vào môi trường truy vấn và xác nhận khớp với cam kết SLA điều tra/kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá chi phí truy xuất và thời gian hoàn nguyên dữ liệu lưu trữ lâu năm bằng một phép thử như thế nào?"
+        knowledge: "Phép thử định lượng Restore Cost & Duration: chọn một phạm vi đại diện (ví dụ 100GB hoặc 1TB dữ liệu archive), thực hiện restore thử qua từng tùy chọn tốc độ (Expedited/Standard/Bulk) để đo thực tế thời gian hoàn tất, chi phí retrieval ($/GB), chi phí compute để đánh lại index tạm thời và chi phí lưu bản tạm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn quản lý encryption key của object archive khi thời hạn giữ dữ liệu dài hơn vòng đời một khóa mã hóa ra sao?"
+        knowledge: "Quản trị KMS Key Rotation cho dữ liệu Archive dài hạn: khi thực hiện key rotation định kỳ (hàng năm), hệ thống KMS giữ lại các phiên bản key cũ (backing keys) để giải mã dữ liệu đã mã hóa trước đó; tuyệt đối không xóa/hủy khóa mã hóa cũ khi vẫn còn object archive phụ thuộc vào key version đó (hoặc phải re-encrypt trước khi hủy khóa)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định chính sách cho dữ liệu archive đã hết hạn nhưng bản sao vẫn còn trên nhiều vùng như thế nào?"
+        knowledge: "Đồng bộ xóa trên Multi-region Replication (CRR): khi xóa dữ liệu hết hạn ở primary archive bucket, phải bảo đảm cấu hình replication xử lý cả delete markers / permanent deletes (hoặc chạy lifecycle expiration đồng bộ trên cả bucket replica phụ) để bản sao ở vùng DR không giữ dữ liệu quá hạn vi phạm chính sách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn cân nhắc rủi ro khóa object chống xóa và yêu cầu xóa dữ liệu cá nhân khi thiết kế archive ra sao?"
+        knowledge: "Giải quyết xung đột giữa WORM / S3 Object Lock (Immutable Audit) và yêu cầu xóa PII (Right to Erasure): một object đã khóa Object Lock Compliance mode không thể xóa trước hạn ngay cả bởi root admin; do đó bắt buộc phải làm sạch/ẩn danh toàn bộ PII trước khi ghi vào archive bất biến hoặc tách phần định danh cá nhân ra ngoài kho khóa cứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Cấu hình Retention trên Prometheus cục bộ và cơ chế TSDB"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế retention Prometheus cục bộ dựa trên thời gian và dung lượng TSDB như thế nào?"
+        knowledge: "Cấu hình song song hai cờ giới hạn trên Prometheus: `--storage.tsdb.retention.time` (ví dụ `15d`) kiểm soát tuổi tối đa của dữ liệu và `--storage.tsdb.retention.size` (ví dụ `100GB`, chừa 15-20% headroom ổ đĩa cho compaction/WAL) làm chốt chặn an toàn chống đầy đĩa khi cardinality tăng đột biến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt tác dụng của giới hạn retention theo thời gian và theo dung lượng trong Prometheus ra sao?"
+        knowledge: "Cơ chế 'Whichever comes first' giữa `retention.time` và `retention.size`: Prometheus xóa các block TSDB cũ nhất ngay khi một trong hai điều kiện bị vượt—`retention.time` đảm bảo xóa dữ liệu quá hạn ngày dù đĩa còn trống, còn `retention.size` bảo vệ ổ đĩa không bị tràn khi tốc độ sinh sample tăng vọt (dẫn tới dữ liệu có thể bị xóa sớm hơn số ngày cấu hình)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định cấu hình retention đang được Prometheus áp dụng thực tế qua các tham số khởi chạy bằng cách nào?"
+        knowledge: "Kiểm chứng tham số Retention đang chạy thực tế trên Prometheus: kiểm tra cờ dòng lệnh của tiến trình/Pod spec, truy cập UI/API `/api/v1/status/flags` xem chính xác giá trị `storage.tsdb.retention.time` và `storage.tsdb.retention.size`, và đối chiếu với `/api/v1/status/tsdb` hoặc `/api/v1/status/runtimeinfo`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn ước lượng nhu cầu đĩa từ scrape interval, số time series và thời gian giữ trước khi đổi retention như thế nào?"
+        knowledge: "Dự toán dung lượng TSDB Prometheus: tính `tổng_samples = active_series * (thời_gian_giữ_giây / scrape_interval)`, nhân hệ số ~1.5-2 bytes/sample cho block dữ liệu, cộng thêm dung lượng WAL (ghi tạm 2-3 giờ gần nhất chưa nén) và dự phòng ít nhất 20-30% không gian trống cho file tạm trong quá trình TSDB compaction."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn giải thích mối liên hệ giữa WAL, head block và các block TSDB trong quá trình dữ liệu được lưu như thế nào?"
+        knowledge: "Kiến trúc lưu trữ Prometheus TSDB: dữ liệu mới scrape đi vào **Head block** trong RAM đồng thời ghi tuần tự vào **Write-Ahead Log (WAL)** trên đĩa để khôi phục khi restart; định kỳ mỗi 2 giờ, dữ liệu trong Head block được đóng băng và ghi xuống đĩa thành **Persistent Block** bất biến (mặc định 2h), sau đó các block nhỏ được Compactor gộp dần thành block lớn hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân tích vì sao lượng đĩa sử dụng có thể chưa giảm ngay sau khi rút ngắn thời hạn Prometheus ra sao?"
+        knowledge: "Lý do dung lượng đĩa Prometheus chưa giảm tức thì sau khi hạ `retention.time`/`retention.size`: Prometheus thực hiện xóa ở cấp độ **Block** (không xóa từng sample lẻ bên trong block đang còn hạn một phần) và quá trình dọn dẹp chạy theo chu kỳ của **Compactor**; nếu dữ liệu nằm trong một block lớn nhiều ngày (ví dụ block đã gộp 10 ngày) hoặc WAL/tombstone chưa compact, block đó chỉ bị xóa khi toàn bộ khoảng `maxTime` của block vượt quá hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá ảnh hưởng của quá trình compaction tới thời điểm các block quá hạn được loại bỏ như thế nào?"
+        knowledge: "Vai trò của TSDB Compactor trong vòng đời xóa: Compactor kiểm tra định kỳ các block trên đĩa xem block nào có `maxTime` cũ hơn ngưỡng retention hoặc vượt `retention.size` để xóa cả thư mục block đó, đồng thời gộp các block có tombstone (từ lệnh xóa series) để giải phóng dung lượng thật; nếu `--storage.tsdb.min-block-duration` / `max-block-duration` đặt quá lớn hoặc compaction bị kẹt/tắt (như khi cấu hình sai với Thanos sidecar), block quá hạn sẽ không được dọn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra các block TSDB lâu năm còn tồn tại sau khi chỉnh tham số retention bằng cách nào?"
+        knowledge: "Kiểm chứng block trên đĩa và API: truy cập endpoint `/api/v1/status/tsdb` hoặc xem trực tiếp thư mục `--storage.tsdb.path` kiểm tra tệp `meta.json` của các thư mục ULID block để đọc `minTime` và `maxTime`, đồng thời kiểm tra metric `prometheus_tsdb_lowest_timestamp` và `prometheus_tsdb_blocks_loaded` để xác nhận block cũ nhất đã khớp ngưỡng mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt việc xóa sample bằng cơ chế quản trị TSDB với xóa toàn bộ dữ liệu theo retention như thế nào?"
+        knowledge: "So sánh Admin Delete API (`delete_series` + `clean_tombstones`) với Retention Deletion: Retention xóa toàn bộ cả block khi hết hạn tuổi/dung lượng mà không tốn I/O viết lại block; Admin `delete_series` cho phép xóa chọn lọc theo matcher (`{job='...', user='...'}`) ngay lập tức khỏi kết quả query nhưng chỉ ghi **tombstones**, đòi hỏi chạy `clean_tombstones` (hoặc đợi compaction) viết lại block mới để thực sự xóa vật lý trên đĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định rủi ro khi sử dụng API xóa series để xử lý dữ liệu nhạy cảm mà không xác minh quá trình cleanup ra sao?"
+        knowledge: "Rủi ro sót dữ liệu khi chỉ gọi `/api/v1/admin/tsdb/delete_series`: lời gọi này chỉ đánh dấu tombstone (ẩn khỏi truy vấn PromQL) trong khi dữ liệu gốc vẫn nằm nguyên trong các chunk của block và trong WAL cho tới khi chạy `/api/v1/admin/tsdb/clean_tombstones` và xoay/checkpoint WAL; nếu không xác minh dọn sạch cả WAL lẫn remote_write/snapshot, dữ liệu nhạy cảm vẫn còn tồn tại vật lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn lập phương án bảo vệ khả năng phục hồi dữ liệu Prometheus trước khi thay đổi retention có tác dụng phá hủy như thế nào?"
+        knowledge: "Biện pháp an toàn trước khi hạ mạnh `retention.time`/`retention.size`: kiểm tra xem dữ liệu lịch sử đã được đồng bộ đầy đủ lên hệ thống Long-term Storage (`remote_write`/Thanos) chưa; chụp snapshot TSDB (`/api/v1/admin/tsdb/snapshot`) hoặc backup volume PVC trước khi áp dụng tham số mới, vì ngay khi Prometheus khởi động lại với retention ngắn hơn, các block quá hạn sẽ bị xóa không thể hoàn tác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Prometheus Remote Write, Long-Term Storage và vận hành TSDB"
+    questions:
+      - index: 0
+        question: "Bạn kiểm tra tác động của remote_write khi Prometheus cục bộ đã xóa dữ liệu nhưng kho từ xa vẫn lưu như thế nào?"
+        knowledge: "Phân tách vòng đời giữa Local Prometheus và Remote Storage: `remote_write` đẩy bản sao sample ngay khi scrape từ WAL sang kho từ xa (Mimir/Thanos/VictoriaMetrics); do đó việc giảm retention hoặc gọi `delete_series` trên Prometheus cục bộ KHÔNG tự động xóa dữ liệu đã đẩy sang kho từ xa—bắt buộc phải cấu hình và kiểm chứng chính sách retention/xóa độc lập tại hệ thống remote storage."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế chính sách retention riêng cho Prometheus và hệ thống long-term storage để tránh giả định thời hạn giống nhau ra sao?"
+        knowledge: "Phân công vai trò và TTL rõ ràng trong kiến trúc phân cấp: Prometheus cục bộ giữ vai trò thu thập, đánh giá alerting rule nóng và đệm ngắn hạn (thường chỉ 2-7 ngày hoặc theo dung lượng an toàn khi mất mạng đẩy `remote_write`); Long-term Storage giữ dữ liệu lịch sử dài hạn (raw 30-90 ngày, downsampled 1-2 năm) với tài liệu chính sách tách biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá khi nào cần kết hợp Prometheus với Thanos hoặc giải pháp tương đương để giữ metrics dài hạn như thế nào?"
+        knowledge: "Tiêu chí chuyển sang kiến trúc Long-term Metrics (Thanos/Cortex/Mimir/VictoriaMetrics): khi cần lưu metrics vượt quá vài tháng (tránh làm phình đĩa/thời gian replay WAL của Prometheus đơn lẻ), cần chế độ multi-tenant cô lập dữ liệu, cần downsampling tự động nhiều cấp, hoặc cần truy vấn tổng hợp toàn cục (global view) xuyên nhiều cụm Prometheus HA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định cơ chế downsampling và thời hạn giữ dữ liệu thô trên hệ thống metrics dài hạn bằng những tiêu chí nào?"
+        knowledge: "Tham số hóa Retention nhiều độ phân giải trên Thanos Compactor / Mimir: đối chiếu nhu cầu truy vấn chi tiết (giữ raw resolution 15s-30s trong 14-30 ngày), nhu cầu phân tích quý (giữ 5m downsample 90-180 ngày), và nhu cầu xu hướng năm (giữ 1h downsample 1-2 năm), dựa trên ngân sách dung lượng object storage và chi phí CPU compaction."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt dữ liệu truy xuất qua remote_read với dữ liệu còn nằm trong local TSDB khi kiểm chứng xóa ra sao?"
+        knowledge: "Kiểm chứng xóa trên mô hình có `remote_read`: khi truy vấn một khoảng thời gian cũ qua Prometheus đang cấu hình `remote_read`, kết quả có thể đến từ kho lưu trữ từ xa dù block cục bộ đã bị xóa (hoặc ngược lại); để kiểm chứng xóa đúng chỗ, phải kiểm tra trực tiếp trạng thái TSDB cục bộ (`prometheus_tsdb_lowest_timestamp`) tách biệt với truy vấn trực tiếp vào backend lưu trữ từ xa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm tra dashboard PromQL có mất khả năng so sánh lịch sử sau khi giảm retention cục bộ như thế nào?"
+        knowledge: "Kiểm thử hồi quy Dashboard khi hạ Local Retention: rà soát tất cả datasource trên Grafana xem có trỏ vào Prometheus cục bộ (với các panel so sánh `offset 7d` / `offset 30d` hoặc báo cáo SLO tháng) hay đã chuyển qua Querier toàn cục (Thanos/Mimir); chạy kiểm tra trực tiếp các panel với khung thời gian 30d/90d để bảo đảm không bị mất đường đồ thị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định các recording rules cần giữ kết quả lâu hơn dữ liệu đầu vào khi thiết kế chính sách metrics ra sao?"
+        knowledge: "Phân biệt vòng đời Input Series vs Derived Recording Rule Series: các metric đầu vào có cardinality cao (chi tiết từng Pod/endpoint) có thể xóa sớm sau 7-14 ngày ở tầng nguyên bản, trong khi series kết quả do `recording rules` tạo ra (chỉ số cấp service/SLI đã giảm chiều) được gắn nhãn giữ lại dài hạn (push/retain 1 năm+) nhằm phục vụ báo cáo và hoạch định công suất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn theo dõi tuổi block cũ nhất, dung lượng TSDB và tiến trình compaction để xác minh retention như thế nào?"
+        knowledge: "Bộ Metrics giám sát sức khỏe Retention trên Prometheus: theo dõi `time() - prometheus_tsdb_lowest_timestamp_seconds` (tuổi dữ liệu thực tế cũ nhất so với `retention.time`), `prometheus_tsdb_storage_blocks_bytes` (so với `retention.size`), `prometheus_tsdb_compactions_failed_total` và `prometheus_tsdb_compaction_duration_seconds` để phát hiện sớm tắc nghẽn xóa block."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế bài kiểm thử khi tăng đột ngột số series khiến giới hạn dung lượng tác động trước giới hạn thời gian ra sao?"
+        knowledge: "Kiểm thử kích hoạt ngưỡng `retention.size` sớm: trên môi trường test đặt `retention.time=30d` và `retention.size` nhỏ (ví dụ `500MB`), bơm tải giả lập làm tăng mạnh số active series và quan sát khi dung lượng chạm trần: xác minh Prometheus tự động xóa các block cũ nhất trước hạn 30 ngày để giữ ổn định ổ đĩa, đồng thời kiểm tra cảnh báo giảm cửa sổ lưu trữ thực tế có kích hoạt đúng không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định cách phục hồi chỉ số lịch sử khi local TSDB đã hết hạn nhưng archive còn dữ liệu như thế nào?"
+        knowledge: "Khôi phục dữ liệu lịch sử Metrics: không khôi phục ngược lại vào WAL/local TSDB đang chạy của Prometheus production (dễ gây xung đột block và quá tải); thay vào đó trỏ một instance Thanos Store Gateway hoặc Prometheus phụ đọc trực tiếp từ object storage/snapshot archive tách biệt để phục vụ truy vấn điều tra tạm thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn đánh giá rủi ro xóa thủ công file TSDB khi Prometheus đang chạy và lựa chọn quy trình an toàn ra sao?"
+        knowledge: "Nguy hiểm của thao tác `rm -rf` trực tiếp thư mục block khi Prometheus đang chạy: có thể làm hỏng trạng thái bộ nhớ/meta của TSDB, gây lỗi đọc block đang mở hoặc crash tiến trình; quy trình an toàn là dùng Admin HTTP API (`delete_series` + `clean_tombstones`) để xóa có chọn lọc hoặc điều chỉnh `retention.time`/`retention.size` cho Compactor tự dọn, và chỉ thao tác file vật lý khi đã dừng hẳn Prometheus."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Cấu hình và vận hành Retention trên Loki"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế chính sách retention trong Loki dựa trên tenant, stream và mức độ quan trọng của logs như thế nào?"
+        knowledge: "Phân cấp Retention trong Grafana Loki (`limits_config`): thiết lập `retention_period` mặc định toàn cụm và tinh chỉnh chi tiết trong `retention_stream` dựa trên bộ chọn stream selector (như `{env='prod', category='audit'}` giữ 365d, `{level='debug'}` giữ 48h), kết hợp cấu hình `per_tenant_override_config` (runtime config) để áp thời hạn riêng cho từng `tenant_id` (`X-Scope-OrgID`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích vai trò của cơ chế compactor trong việc thực thi log retention ở mô hình lưu trữ Loki phù hợp như thế nào?"
+        knowledge: "Cơ chế thực thi Retention của Loki Compactor (khi dùng Single Store / TSDB hoặc BoltDB Shipper): Compactor không phụ thuộc vào xóa từng file theo ngày của S3 mà định kỳ tải các tệp index về, đánh dấu xóa (tạo delete request / mark chunks for deletion) đối với các dòng log/chunk đã vượt quá `retention_period` hoặc `retention_stream`, rồi sau một khoảng trì hoãn an toàn sẽ thực sự gửi lệnh xóa các chunk khỏi Object Storage và viết lại index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định những thành phần và phiên bản Loki cần được kiểm tra trước khi bật cấu hình retention ra sao?"
+        knowledge: "Điều kiện tiên quyết bật Loki Compactor Retention: kiểm tra `schema_config` phải dùng kiểu store hỗ trợ Compactor (TSDB hoặc BoltDB Shipper, không phải Cassandra/DynamoDB table-manager cũ đã lỗi thời), bật `compactor.retention_enabled: true`, cấu hình `compactor.working_directory`, `compactor.delete_request_store` phù hợp phiên bản Loki đang chạy và chỉ chạy 1 instance Compactor active (hoặc bật leader election)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt chính sách retention toàn hệ thống với cấu hình retention riêng cho một nhóm log stream như thế nào?"
+        knowledge: "Thứ tự ưu tiên cấu hình Retention trong Loki: `limits_config.retention_period` là trần mặc định cho toàn hệ thống (hoặc override theo từng tenant); `retention_stream` cho phép đặt quy tắc theo `priority` và `selector` (chỉ có tác dụng đặt thời hạn NGẮN HƠN hoặc BẰNG retention mặc định của tenant tùy phiên bản/luật ưu tiên—khi nhiều rule khớp cùng một stream, rule có `priority` cao hơn sẽ thắng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn nhãn nào của log stream để áp dụng retention khác nhau mà không tạo cardinality quá lớn ra sao?"
+        knowledge: "Chọn Stream Labels cho `retention_stream` theo chuẩn Loki Low-Cardinality: chỉ dùng các nhãn phân loại tĩnh ít giá trị như `environment`, `log_category`/`tier`, `service` hoặc `namespace`—tuyệt đối không gắn nhãn biến động cao (`pod`, `request_id`, `user_id`) vì vừa phá hủy hiệu năng Loki vừa làm bảng matching của Compactor quá tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm tra các nhãn môi trường và tenant có khớp chính sách retention đã định nghĩa hay không bằng cách nào?"
+        knowledge: "Kiểm chứng khớp nối nhãn trước và sau khi bật Retention: truy vấn thử chính các biểu thức `selector` của `retention_stream` trên Grafana Explore/LogQL cho từng tenant để xác nhận có khớp đúng các stream mong muốn không, kiểm tra log thực tế của Loki Compactor xem các delete mark được áp cho đúng tenant/selector và đối chiếu với `runtime-config` đã nạp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân tích độ trễ giữa việc log quá hạn và việc chunk tương ứng thực sự bị xóa khỏi object storage như thế nào?"
+        knowledge: "Tổng độ trễ thực thi xóa trong Loki Compactor: gồm chu kỳ quét `compaction_interval` (mặc định 10m), thời gian đánh dấu quá hạn trong index + `retention_delete_delay` (mặc định 2h), và thời gian xử lý hàng đợi xóa chunk bất đồng bộ (`retention_delete_worker_count`) cùng `delete_request_cancel_period` (cho deletion API); do đó object trên S3 chỉ mất đi sau khi cộng đủ các độ trễ này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá vai trò của retention delete delay hoặc cơ chế tương đương trong việc bảo vệ quá trình xóa chunks ra sao?"
+        knowledge: "Tác dụng an toàn của `compactor.retention_delete_delay` (thường vài giờ): tránh tình trạng Compactor vừa đánh dấu hết hạn và xóa ngay chunk khỏi Object Storage trong khi một Querier hoặc Index gateway vẫn đang giữ cache index cũ trỏ tới chunk đó (gây lỗi truy vấn giữa chừng), đồng thời tạo khoảng đệm ngắn cho phép phát hiện sai sót cấu hình trước khi dữ liệu bị xóa vĩnh viễn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt một log không còn tìm thấy qua truy vấn Loki với việc object dữ liệu đã được xóa vật lý như thế nào?"
+        knowledge: "Phân biệt Logical Index Exclusion vs Physical Chunk Deletion trong Loki: ngay khi Compactor xóa tham chiếu trong index (hoặc vượt `max_query_lookback`), câu truy vấn LogQL sẽ trả về rỗng dù các tệp chunk tương ứng trên bucket S3 vẫn còn nằm trong hàng đợi `retention_delete_delay` (hoặc chưa dọn xong nếu một chunk chứa lẫn dữ liệu của nhiều khoảng thời gian chưa hết hạn hết); cần kiểm tra trực tiếp trên S3/GCS bucket và metric compactor."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm tra sự nhất quán giữa thời gian retention của Loki và lifecycle rule của bucket object storage ra sao?"
+        knowledge: "Tránh xung đột giữa Loki Compactor và S3 Bucket Lifecycle Rule: khi bật `compactor.retention_enabled: true`, không nên để S3 Lifecycle Expiration xóa trực tiếp tệp bên dưới bucket với TTL bằng hoặc ngắn hơn Loki (vì có thể làm lệch giữa index và chunk gây lỗi query); nếu vẫn dùng S3 lifecycle làm lưới an toàn dự phòng, TTL của S3 phải đặt dài hơn hẳn `retention_period + delete_delay` tối đa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thiết kế chuyển đổi từ cơ chế retention cũ sang cơ chế mới mà tránh xóa log ngoài dự kiến như thế nào?"
+        knowledge: "Quy trình chuyển đổi an toàn từ Table Manager / S3 TTL sang Loki Compactor Retention: kiểm tra đồng bộ tất cả `retention_period` theo từng tenant và `retention_stream` trong `limits_config` (lưu ý nếu quên khai báo giữ nguyên thời hạn dài cho tenant đặc biệt, giá trị mặc định mới ngắn hơn sẽ quét xóa dữ liệu cũ ngay lập tức); chạy kiểm chứng trước trên staging và tạm đặt `retention_delete_delay` dài (ví dụ 24h) trong tuần đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xác định cách theo dõi metric và log của compactor để phát hiện việc xóa dữ liệu bị chậm như thế nào?"
+        knowledge: "Bộ Metrics giám sát Loki Compactor Retention: theo dõi `loki_compactor_deleted_chunks_total` / `loki_compactor_deleted_lines_total`, `loki_compactor_pending_delete_requests_count` (backlog chờ xóa), `loki_compactor_runs_failed_total`, `loki_compactor_compaction_run_duration_seconds` và `loki_compactor_last_successful_run_timestamp_seconds` kèm kiểm tra log lỗi quyền S3 (`403`/`503`) hoặc thiếu đĩa working directory."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn đánh giá ảnh hưởng của index và chunks khi một thành phần đã hết hạn nhưng thành phần còn lại vẫn tồn tại ra sao?"
+        knowledge: "Hệ quả mất đồng bộ Index vs Chunks trong Loki: nếu Index bị xóa trước (do S3 rule xóa nhầm hoặc `table_manager` cũ) trong khi Chunks còn lại trên S3, dữ liệu trở thành 'orphaned chunks' không thể truy vấn nhưng vẫn tốn tiền lưu trữ âm thầm; ngược lại nếu Chunks bị xóa trước trong khi Index vẫn trỏ tới, truy vấn LogQL sẽ báo lỗi `NoSuchKey` / object not found."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn kiểm tra một Loki query không trả log lịch sử vì hết hạn hay do nhãn truy vấn không khớp như thế nào?"
+        knowledge: "Phân lập nguyên nhân truy vấn lịch sử Loki trả rỗng: kiểm tra cấu hình `limits_config.max_query_lookback` và `retention_period` của đúng tenant đó; thử truy vấn tổng quát theo nhãn tối thiểu (`{namespace='...'}` hoặc `/loki/api/v1/series`) trong khung thời gian gần hơn và xa hơn để xem nhãn stream còn tồn tại hay đã bị đổi tên nhãn ở phiên bản collector mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn xác định chính sách riêng cho audit logs khi đang dùng chung hạ tầng Loki với application logs ra sao?"
+        knowledge: "Cô lập Audit Logs trên hạ tầng Loki dùng chung: tốt nhất là tách Audit logs sang một `tenant_id` riêng (`X-Scope-OrgID: audit`) để dễ đặt `retention_period` dài (nhiều năm), áp dụng RBAC riêng và đẩy sang bucket/prefix có chính sách bảo vệ riêng; nếu dùng chung tenant với app logs, cần đặt `retention_period` mặc định ở mức dài nhất rồi dùng `retention_stream` rút ngắn cho app/debug logs."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn thiết kế phân tầng hoặc xuất archive của Loki khi muốn giữ một phần logs lâu hơn khả năng tra cứu nóng như thế nào?"
+        knowledge: "Chiến lược Archive ngoài Loki cho lưu giữ siêu dài hạn: vì Loki thiết kế tối ưu cho tìm kiếm qua index TSDB/chunks trên object storage trong vài tuần/tháng, khi cần giữ bản lưu 5-7 năm ít đụng tới, cấu hình Collector hoặc pipeline song song đẩy luồng log cần lưu dài hạn thẳng ra kho Archive (S3 Parquet/JSON.gz với Glacier lifecycle) ngay lúc ingest thay vì giữ toàn bộ index nóng trên Loki."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn kiểm tra một log stream phát sinh dữ liệu đến muộn có bị áp sai thời gian lưu giữ như thế nào?"
+        knowledge: "Kiểm soát Late Logs trên Loki (`reject_old_samples` và `reject_old_samples_max_age`): mặc định Loki từ chối log cũ quá 1 tuần để bảo vệ index/chunk; nếu nới lỏng cửa sổ chấp nhận log trễ, cần hiểu Loki Compactor đánh giá hết hạn dựa trên timestamp của log nằm trong chunk—nếu log cũ hơn `retention_period` vẫn được đẩy vào, nó sẽ bị đánh dấu xóa ở lần compaction kế tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn xác định ảnh hưởng của dữ liệu nhiều tenant lên chính sách xóa khi một tenant thay đổi hợp đồng như thế nào?"
+        knowledge: "Quản trị thay đổi Retention theo từng Tenant trong Loki Multi-tenant: vì mỗi tenant lưu riêng trong thư mục/prefix (`<bucket>/<tenant_id>/...` và index theo tenant), việc cập nhật `retention_period` trong `per_tenant_override_config` chỉ tác động cô lập lên dữ liệu của tenant đó mà không ảnh hưởng các tenant khác; cần lưu ý rút ngắn đột ngột sẽ khiến Compactor xóa ngay các chunk vượt hạn mới ở chu kỳ sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn thử nghiệm giảm retention Loki trên môi trường thử nghiệm để đo tốc độ xóa và thay đổi dung lượng như thế nào?"
+        knowledge: "Kịch bản thử nghiệm Compactor Retention trên Staging: nạp các stream mẫu có timestamp trải dài nhiều ngày (hoặc rút ngắn `retention_period` từ 14d xuống 3d trên tenant thử nghiệm), theo dõi `loki_compactor_deleted_chunks_total`, độ trễ `retention_delete_delay`, tải CPU/disk của Compactor Pod và tốc độ gọi API DeleteObject tới S3 để ước lượng thời gian dọn backlog khi áp dụng cho production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn phân tích nguyên nhân object storage không giảm chi phí dù khoảng truy vấn trong Loki đã ngắn hơn ra sao?"
+        knowledge: "Lý do hóa đơn S3/Object Storage không giảm dù Loki trả rỗng log cũ: (1) mới chỉ chỉnh `max_query_lookback` mà chưa bật `compactor.retention_enabled: true`; (2) Compactor đang lỗi/thiếu đĩa working directory hoặc kẹt backlog xóa; (3) Bucket S3 đang bật **Object Versioning** (lệnh xóa của Loki chỉ tạo delete marker còn dữ liệu cũ vẫn nằm ở non-current versions!); hoặc (4) billing lag và minimum storage duration."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Cấu hình và vận hành Retention trên Tempo"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế retention của Tempo cho traces theo nhu cầu điều tra sự cố và năng lực lưu trữ như thế nào?"
+        knowledge: "Hoạch định Retention cho Grafana Tempo: cân đối giữa nhu cầu truy vết sự cố gần (thường 7-14 ngày cho toàn bộ trace đã lấy mẫu) với tốc độ ghi `spans/s` của cụm và giới hạn ngân sách object storage; kết hợp tail-sampling ở OTel Collector trước Tempo để giảm rác 200 OK và giữ dài hơn các trace lỗi nếu tách tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích cơ chế block và compaction trong Tempo ảnh hưởng đến thời điểm traces được xóa như thế nào?"
+        knowledge: "Vòng đời Block trong Grafana Tempo: Ingester gom các trace vào WAL rồi định kỳ xả xuống Object Storage thành các Block độc lập (gồm dữ liệu Parquet/vParquet, Bloom filter và index); **Tempo Compactor** định kỳ gộp nhiều block nhỏ cùng khung thời gian thành block lớn hơn và kiểm tra `compactor.compaction.block_retention`—một block chỉ bị xóa hoàn toàn khi toàn bộ khoảng thời gian của block (`endTime`) cũ hơn `block_retention`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định tham số retention cần cấu hình trên thành phần thực thi vòng đời dữ liệu của Tempo bằng cách nào?"
+        knowledge: "Cấu hình Retention trên Tempo Compactor (`compactor.compaction`): thông số cốt lõi là `block_retention` (ví dụ `168h` hoặc `336h` cho 7-14 ngày), `compaction_window` (cửa sổ gộp block), `max_block_duration` và `retention_concurrency`; nếu cần thiết lập riêng theo tenant, cấu hình `overrides.per_tenant_override_config` với tham số `block_retention` trong khối `compactor` / `overrides`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt thời gian một trace còn truy vấn được với thời gian block chứa trace vẫn nằm trong object storage ra sao?"
+        knowledge: "Độ lệch giữa Queryability và Physical Block Deletion trong Tempo: một trace có thể không còn thấy trong tìm kiếm nếu quá cửa sổ truy vấn (`max_search_duration` hoặc bộ lọc UI) hoặc đã bị đánh dấu xóa trong `tenant_index`, nhưng tệp block thực tế trên S3/GCS chỉ bị xóa sau khi Compactor hoàn tất chu kỳ quét xóa và qua bước `compacted_block_retention` (thời gian giữ lại block đã gộp trước khi xóa hẳn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá tác động của kích thước block và lịch compaction tới độ trễ thực thi retention trong Tempo như thế nào?"
+        knowledge: "Ảnh hưởng của `compaction_window` / `max_block_duration` và `compacted_block_retention` tới độ trễ xóa: một block chỉ hết hạn dựa trên mốc thời gian kết thúc mới nhất trong block đó; nếu gộp thành block quá dài ngày hoặc đặt `compacted_block_retention` quá lớn, dữ liệu cũ bên trong block có thể sống vượt thêm nhiều giờ/ngày sau mốc `block_retention` cấu hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định sự khác nhau giữa retention traces thông thường và các yêu cầu giữ trace đặc biệt theo tenant như thế nào?"
+        knowledge: "Tách Retention theo Tenant trong Tempo: cấu hình `block_retention` mặc định ngắn (ví dụ 7 ngày) cho đa số dịch vụ thông thường, và khai báo `overrides` riêng (30 ngày+) cho tenant chứa các luồng nghiệp vụ trọng yếu hoặc luồng trace lỗi đã được Collector phân loại riêng, bảo đảm một tenant cần giữ lâu không ép toàn bộ hệ thống phải trả chi phí lưu trữ tương đương."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm tra khả năng cấu hình retention theo tenant ở phiên bản Tempo đang triển khai như thế nào?"
+        knowledge: "Xác minh tính năng Per-tenant Retention theo phiên bản Tempo: kiểm tra release notes của bản Tempo đang chạy xem có hỗ trợ `block_retention` bên trong `overrides` (runtime config file) và `multi_tenant: true` chưa, kiểm tra endpoint `/runtime_config` hoặc log Compactor xác nhận override đã được nạp đúng cho từng `tenant_id` trước khi áp dụng ở production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế quy trình xác minh traces cũ hết hạn nhưng traces mới trong cùng dịch vụ vẫn tìm được như thế nào?"
+        knowledge: "Kiểm thử ranh giới Tempo Retention: sinh hai nhóm trace kiểm thử gắn ID biết trước ở khoảng thời gian trước hạn (ví dụ `T - 10d` khi `block_retention=7d`) và trong hạn (`T - 1d`), sau khi Compactor chạy qua chu kỳ dọn dẹp, truy vấn cả theo `trace_id` (GET `/api/traces/<id>`) lẫn TraceQL search trên Tempo để xác nhận nhóm cũ trả `404` còn nhóm mới trả `200` đầy đủ span."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt tình trạng Tempo không tìm được một trace do sampling với do retention hoặc ingest thất bại ra sao?"
+        knowledge: "Chẩn đoán lý do `Trace Not Found` trong Tempo: đối chiếu timestamp ước tính của sự kiện với `block_retention` hiện hành của tenant (loại trừ hết hạn Retention); kiểm tra metric `tempo_ingester_traces_created_total` và Collector `otelcol_exporter_send_failed_spans` tại thời điểm đó (loại trừ lỗi Ingest/drop do quá tải); kiểm tra cấu hình tỷ lệ sampling ở SDK/Collector nếu các trace khác cùng phút vẫn có."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xử lý mối liên hệ giữa metrics exemplars và traces đã hết hạn để người dùng không hiểu nhầm dữ liệu như thế nào?"
+        knowledge: "Quản trị kỳ vọng cho liên kết Exemplar -> Tempo: vì Prometheus/Mimir thường lưu metric và exemplar lâu hơn `block_retention` của Tempo, cần ghi chú rõ thời hạn giữ trace trên dashboard (ví dụ 'Traces retained for 7 days') và thiết kế hướng dẫn kiểm tra sang Logs theo cùng khoảng thời gian/route nếu người dùng bấm exemplar cũ gặp thông báo trace không tồn tại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn đánh giá khi nào nên export hoặc archive trace đặc biệt thay vì tăng retention của toàn bộ Tempo ra sao?"
+        knowledge: "Quyết định Selective Trace Export vs Tăng Global Retention: khi chỉ cần giữ một số ít trace bằng chứng của các sự cố lớn (SEV-1), kiểm thử hiệu năng chuẩn hoặc lỗi thanh toán hiếm gặp suốt nhiều tháng/năm, tăng `block_retention` của cả cụm Tempo sẽ cực kỳ lãng phí; thay vào đó xuất tệp JSON/OTLP của riêng các trace đó lưu vào kho chứng cứ postmortem."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn kiểm tra tác động của backend object storage lifecycle đến dữ liệu Tempo và metadata liên quan như thế nào?"
+        knowledge: "Nguy cơ xung đột giữa S3 Lifecycle Rule và Tempo Compactor: nếu bật S3 bucket expiration rule tự xóa object trước `block_retention` hoặc xóa riêng tệp `index`/`meta.json` trong khi block Parquet còn (hoặc ngược lại), Tempo Querier/Compactor sẽ gặp lỗi đọc block hỏng; nên giao toàn quyền xóa theo tuổi cho Tempo Compactor và bật kiểm tra non-current version cleanup nếu có versioning."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xác định ảnh hưởng của compactor lỗi kéo dài tới số block quá hạn chưa được xóa ra sao?"
+        knowledge: "Hệ quả khi Tempo Compactor dừng hoạt động hoặc lỗi: không chỉ các block quá hạn không bị xóa gây tăng chi phí object storage liên tục, mà các block nhỏ từ Ingester cũng không được gộp lại khiến số lượng block tăng vọt làm `Querier`/`Metric-generator` và `tenant_index` chậm đi rõ rệt hoặc hết bộ nhớ khi mở hàng chục nghìn block."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn thiết kế cảnh báo về backlog công việc compaction và dung lượng object store của Tempo như thế nào?"
+        knowledge: "Giám sát Tempo Compactor & Storage Growth: thiết lập cảnh báo Prometheus cho `tempo_compactor_blocks_marked_for_deletion_total`, số block đang chờ compact (`tempo_compactor_outstanding_blocks`), thời gian kể từ lần compact thành công gần nhất, tỷ lệ lỗi `tempo_compactor_compaction_errors_total` và tốc độ tăng tổng dung lượng bucket S3 vượt ngưỡng dự toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn kiểm tra thời gian khôi phục một trace đã archive có phù hợp với quy trình điều tra sự cố ra sao?"
+        knowledge: "Đo kiểm khả năng đọc lại Trace từ Archive: nếu lưu các trace cũ ở kho lạnh ngoài Tempo (S3 Glacier/Object storage), kiểm tra quy trình lấy lại file OTLP JSON hoặc nạp vào một Tempo viewer tạm thời xem thời gian chờ khôi phục (phút vs giờ) và công cụ đọc (Grafana Trace JSON upload / tempo-cli) có đáp ứng kịp yêu cầu phân tích postmortem hay kiểm toán không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn xác định yêu cầu bảo vệ thông tin nhạy cảm trong span attributes trước khi các block Tempo được lưu lâu dài như thế nào?"
+        knowledge: "Làm sạch Span Attributes trước khi đóng Block Tempo: áp dụng OTel Collector `attributes`/`transform` processor xóa hoặc mask các trường dễ lộ bí mật (`http.request.header.authorization`, `db.statement` chứa literal PII, `url.query`, email/token) trước khi Ingester ghi thành Parquet block bất biến—vì sau khi đã ghi vào block Tempo thì rất khó xóa sửa từng attribute bên trong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn đánh giá hệ quả của trace search index hoặc metadata phụ trợ còn tồn tại sau khi dữ liệu trace bị xóa ra sao?"
+        knowledge: "Kiểm tra dấu vết còn sót sau khi xóa Block Tempo: ngoài block dữ liệu chính, kiểm tra tệp `tenant_index` của Tempo (được Compactor cập nhật định kỳ) và bất kỳ bộ nhớ đệm nào ở Querier/Memcached/Redis cũng như dữ liệu tổng hợp từ `metrics_generator` (span-metrics vẫn giữ tên service/route trong TSDB) để hiểu phần nào đã mất và phần metadata nào còn tồn tại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn thiết kế kiểm thử xóa dữ liệu trace theo tuổi mà không nhầm với trace không được lấy mẫu như thế nào?"
+        knowledge: "Thiết kế Trace Retention Test chống nhầm lẫn Sampling: tạo hai tập trace kiểm thử có gắn thuộc tính `test.retention=true` với chế độ `AlwaysOn` sampler (100% không bị drop) tại hai mốc thời gian (cũ hơn và mới hơn `block_retention`), xác nhận trước qua truy vấn là cả hai đều đã vào Tempo thành công; sau chu kỳ Compactor kiểm tra lại chỉ tập quá hạn biến mất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Elasticsearch ILM: Rollover, pha lưu trữ và gỡ lỗi gắn Policy"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng chính sách Elasticsearch Index Lifecycle Management cho logs theo giai đoạn dữ liệu như thế nào?"
+        knowledge: "Thiết kế chính sách ILM (Index Lifecycle Management) trên Elasticsearch: định nghĩa rõ các pha tuần tự `hot` (nhận ghi + rollover theo dung lượng/tuổi) -> `warm` (chuyển sang node dung lượng lớn, `forcemerge`, `shrink`, đặt read-only) -> `cold` (chuyển node lạnh hoặc searchable snapshot) -> `delete` (xóa hoàn toàn index khi đạt `min_age` quy định)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt rollover dựa trên dung lượng hoặc tuổi index với xóa dựa trên tuổi dữ liệu như thế nào?"
+        knowledge: "Hai khái niệm thời gian khác nhau trong ILM: `Rollover` (`max_primary_shard_size`, `max_age`, `max_docs`) trong pha `hot` chỉ đóng index ghi hiện tại và tạo index mới để giữ kích thước shard tối ưu; còn `min_age` ở các pha sau (như `warm`, `cold`, `delete`) được tính bắt đầu từ **thời điểm rollover hoàn tất** (hoặc thời điểm tạo index nếu không có rollover), quyết định khi nào index bị di chuyển hoặc xóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn giải thích vì sao rollover và retention không đồng nghĩa khi lập chính sách ILM như thế nào?"
+        knowledge: "Sự khác biệt giữa chu kỳ Rollover và tổng Retention: một index có thể rollover mỗi `50GB` hoặc mỗi `1d` (để shard không quá to hoặc quá nhỏ), trong khi `delete.min_age` đặt là `30d` (nghĩa là tổng tuổi thọ mỗi index sau khi rollover là 30 ngày—tổng thời gian giữ thực tế của bản ghi đầu tiên trong index bằng `tuổi_trước_rollover + min_age_pha_delete`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn kích thước shard và rollover condition phù hợp với lượng log hằng ngày ra sao?"
+        knowledge: "Quy hoạch kích thước Shard tối ưu trong Elasticsearch: giữ kích thước mỗi primary shard trong khoảng khuyến nghị (thường 10GB-50GB cho logs) để tránh quá nhiều shard nhỏ gây tràn heap master/data node (oversharding) hoặc shard khổng lồ hàng trăm GB làm chậm recovery; kết hợp `max_primary_shard_size: 30gb-50gb` với `max_age: 1d-7d` để log ít vẫn chuyển pha đúng hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế các pha hot, warm, cold và delete của ILM theo nhu cầu truy vấn như thế nào?"
+        knowledge: "Cấu hình hành động tối ưu tài nguyên trong từng pha ILM: `hot` ưu tiên IOPS ghi + `set_priority` cao; `warm` chuyển phân bổ sang `data_warm` nodes, giảm `number_of_replicas` (nếu chấp nhận), `forcemerge` về 1 segment để tiết kiệm RAM và nén tốt hơn; `cold` dùng `data_cold` hoặc `searchable_snapshot`; `delete` thực thi xóa vĩnh viễn index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm tra tác động của searchable snapshots đến chi phí và thời gian truy vấn lịch sử ra sao?"
+        knowledge: "Đánh giá Elasticsearch Searchable Snapshots (Cold/Frozen tiers): dữ liệu được lưu trực tiếp trên Object Storage (S3/GCS) qua snapshot repository thay vì giữ bản đầy đủ trên ổ đĩa node Elasticsearch, giúp giảm tới 70-85% chi phí lưu trữ/compute; tuy nhiên cần kiểm thử độ trễ truy vấn (tải page từ S3 qua local cache) và giới hạn số truy vấn đồng thời trên dữ liệu frozen."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định những giới hạn phiên bản hoặc giấy phép cần xác minh trước khi sử dụng một chức năng phân tầng Elasticsearch như thế nào?"
+        knowledge: "Kiểm tra License & Feature Matrix (Basic/Free vs Gold/Platinum/Enterprise hoặc OpenSearch ISM): một số tính năng nâng cao như `searchable_snapshots`, một số tầng dữ liệu chuyên biệt hay bảo mật trường/tài liệu (FLS/DLS) yêu cầu giấy phép trả phí trên Elasticsearch (hoặc có cơ chế tương đương khác ở OpenSearch Index State Management), cần xác minh trước khi thiết kế kiến trúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt lifecycle policy áp dụng cho index thông thường với data stream chứa logs như thế nào?"
+        knowledge: "So sánh Legacy Index Alias Rollover vs Data Streams (cùng Data Stream Lifecycle / ILM): với index truyền thống phải tự quản lý bootstrap index đầu tiên, `is_write_index` alias và `rollover_alias`; còn **Data Stream** (chuẩn khuyến nghị cho time-series logs từ ES 7.9+) tự động quản lý chuỗi backing indices `.ds-*` ẩn phía sau, tự định tuyến ghi vào write index mới nhất và hỗ trợ gắn ILM/DSL trực tiếp qua composable index template."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn tổ chức index template hoặc data stream template để dữ liệu mới tự nhận đúng chính sách lưu giữ ra sao?"
+        knowledge: "Tự động hóa gắn ILM bằng Composable Index Template (`_index_template`): khai báo `index_patterns` theo quy ước đặt tên (`logs-<env>-<category>-*`), bật `data_stream: {}` (nếu dùng data stream) và gắn `index.lifecycle.name` (cùng `index.lifecycle.rollover_alias` nếu dùng alias truyền thống) trong `template.settings`, bảo đảm mọi index/data stream mới sinh ra tự động nhận đúng ILM policy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm tra một index không được gắn ILM policy và tiếp tục tăng dung lượng bằng cách nào?"
+        knowledge: "Phát hiện 'Unmanaged / Bloated Indices' trên Elasticsearch: truy vấn `_cat/indices?v&s=store.size:desc` để tìm các index phình to bất thường, kiểm tra `GET <index>/_settings` xem có thiếu `index.lifecycle.name` không, kiểm tra `GET <index>/_ilm/explain` (nếu báo `managed: false`) và rà soát lại `priority` của các `_index_template` xem template nào đang thắng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phân tích trạng thái ILM explain để tìm bước chuyển pha bị lỗi hoặc bị chặn như thế nào?"
+        knowledge: "Gỡ lỗi ILM bằng `GET <index>/_ilm/explain`: đọc trường `phase`, `action`, `step`, `failed_step` và `step_info` (lưu ý xem `step` có bị kẹt ở `ERROR`, `check-rollover-ready`, `wait-for-snapshot` hay `allocate` không)—các lỗi phổ biến gồm thiếu node có role `data_warm`/`data_cold` phù hợp, `rollover_alias` không khớp hoặc `read_only_allow_delete` do disk watermark."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xác định nguyên nhân index không được xóa dù tuổi vượt thời hạn dự kiến bằng cách nào?"
+        knowledge: "Chẩn đoán vì sao Index quá hạn chưa bị xóa trong ILM: (1) index chưa bao giờ rollover nên đồng hồ `min_age` pha `delete` (tính từ ngày rollover) chưa bắt đầu đếm; (2) ILM đang ở trạng thái `STOPPED` hoặc bị kẹt ở bước `wait-for-snapshot` trước khi xóa; (3) cluster gặp trạng thái Red/thiếu tài nguyên hoặc cấu hình `wait_for_snapshot` trỏ tới SLM policy đã tắt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn kiểm tra tác động của rollover alias cấu hình sai tới dữ liệu ghi mới và lifecycle policy ra sao?"
+        knowledge: "Hậu quả cấu hình sai `rollover_alias` / `is_write_index`: nếu alias trỏ tới nhiều index cùng lúc đều có `is_write_index: true`, hoặc `index.lifecycle.rollover_alias` không khớp tên alias mà Logstash/Fluent Bit đang ghi tới, thao tác rollover sẽ thất bại (`ERROR` step trong ILM) khiến index ghi hiện tại phình to vô hạn cho tới khi chạm giới hạn shard hoặc đầy đĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 14
+    groupName: "Elasticsearch: thay đổi Retention, Delete-by-query, Snapshot và kiểm thử"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế cách thay đổi retention của index đã tồn tại mà tránh xóa nhầm dữ liệu nghiệp vụ ra sao?"
+        knowledge: "Cập nhật an toàn ILM Policy cho Index hiện hữu: hiểu rằng sửa trực tiếp ILM policy đang gắn sẽ áp dụng ngay cho tất cả các index đang dùng policy đó (nếu rút ngắn `delete.min_age` xuống thấp hơn tuổi các index cũ, ILM sẽ lập tức chuyển chúng vào pha `delete`); nên tạo phiên bản policy mới hoặc kiểm tra kỹ kết quả `GET _ilm/explain` của tất cả backing indices trước khi chỉnh sửa tại chỗ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định tác động của shard relocation hoặc cluster health tới tiến trình chuyển tier như thế nào?"
+        knowledge: "Ảnh hưởng của Cluster Health & Allocation lên ILM Tiering: quá trình `allocate`/`migrate` chuyển dữ liệu từ `data_hot` sang `data_warm`/`data_cold` tiêu tốn băng thông mạng và I/O đĩa đáng kể; nếu cluster đang Yellow/Red, thiếu dung lượng đĩa (chạm low/high disk watermark) hoặc quá tải recovery, ILM sẽ bị tắc ở bước `allocate` hoặc làm chậm tốc độ ingest hiện tại nếu không throttle `indices.recovery.max_bytes_per_sec`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn giữa ILM và cơ chế data stream lifecycle theo phiên bản và yêu cầu vận hành nào?"
+        knowledge: "So sánh ILM truyền thống và Data Stream Lifecycle (DSL mới từ Elasticsearch 8.11+): ILM mạnh và chi tiết cho các kịch bản nhiều pha (`hot/warm/cold/frozen` + `forcemerge`/`shrink`/`searchable_snapshot`); DSL đơn giản hóa cấu hình trực tiếp trên data stream (`data_retention` và `downsampling`) giúp giảm độ phức tạp khi chỉ cần rollover + giữ dữ liệu theo một khoảng thời gian cố định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt việc xóa document theo truy vấn với xóa toàn bộ index theo vòng đời về chi phí và tính hoàn tất ra sao?"
+        knowledge: "So sánh `_delete_by_query` vs `DELETE index` (ILM): xóa cả index theo ngày/vòng đời diễn ra gần như tức thì O(1) và giải phóng ngay lập tức không gian đĩa; ngược lại `_delete_by_query` chỉ đánh dấu từng document là deleted (tạo tombstone trong Lucene segment), tốn rất nhiều CPU/I/O và dung lượng đĩa vẫn không giảm cho tới khi segment merge chạy hoàn tất (hoặc chạy `_forcemerge?only_expunge_deletes=true`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định rủi ro dùng delete-by-query cho lượng log rất lớn trong cluster đang tải cao như thế nào?"
+        knowledge: "Rủi ro vận hành của `_delete_by_query` quy mô lớn trên production: quét và ghi lại hàng triệu document cùng lúc gây tăng vọt disk I/O, áp lực heap/GC, tranh chấp CPU với luồng ingest/query thật, dễ gây lỗi `version_conflict` nếu đang có ghi đồng thời và làm phình đĩa tạm thời trong quá trình segment merge; cần dùng `slices=auto`, `requests_per_second` throttle hoặc chia index nhỏ theo ngày để xóa cả index thay vì delete-by-query."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm tra snapshot repository có còn bản sao của index đã bị xóa khỏi cluster hay không bằng cách nào?"
+        knowledge: "Kiểm toán Snapshot Repository (SLM): sau khi ILM đã xóa index khỏi cluster Elasticsearch nóng, kiểm tra lại `GET _snapshot/<repo>/_all` (hoặc liệt kê theo tên index `GET _snapshot/<repo>/<snapshot_pattern>`) để xác nhận index đó có còn nằm trong các bản snapshot trước đó hay không, tránh tạo lỗ hổng tuân thủ giữ dữ liệu quá hạn trong kho backup."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế vòng đời snapshot và thời hạn lưu snapshot phù hợp với chính sách retention logs như thế nào?"
+        knowledge: "Đồng bộ SLM (Snapshot Lifecycle Management) với Retention Policy: thiết lập rõ `retention.expire_after`, `min_count` và `max_count` trong SLM policy sao cho snapshot của index chẩn đoán không sống vượt quá `total_retention` cho phép (trừ nhóm audit snapshot giữ dài hạn tách riêng bucket/policy), và theo dõi tác vụ xóa snapshot định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá tác động của việc restore snapshot cũ có thể đưa dữ liệu đã hết hạn quay lại hệ thống ra sao?"
+        knowledge: "Rủi ro 'Data Resurrection' khi Restore Snapshot cũ: nếu khôi phục một snapshot cũ chứa các index log đã hết hạn về lại cluster production, ILM policy gắn trên các index đó (dựa trên tuổi `origination_date` hoặc ngày tạo) có thể lập tức đánh dấu xóa lại ngay sau vài phút, HOẶC làm sống lại dữ liệu nhạy cảm đã có yêu cầu xóa. Giải pháp là chỉ restore chọn lọc index cần thiết vào cluster cô lập hoặc chỉnh tạm ILM/metadata theo quy trình kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kiểm tra Kibana hoặc công cụ tìm kiếm tương đương có hiển thị đúng khoảng dữ liệu còn được giữ như thế nào?"
+        knowledge: "Xác minh phía Giao diện Tìm kiếm (Kibana/OpenSearch Dashboards): kiểm tra cấu hình Data View / Index Pattern khớp đúng cả backing indices trên Hot, Warm và Cold (searchable snapshots), kiểm tra truy vấn trong dải thời gian hợp lệ trả đầy đủ dữ liệu ở mọi pha và kiểm tra dải thời gian quá hạn trả rỗng đúng như cấu hình ILM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xây dựng cảnh báo về dung lượng, số shard và lifecycle failures để ngăn retention mất hiệu lực ra sao?"
+        knowledge: "Bộ cảnh báo bảo vệ vòng đời Elasticsearch: theo dõi `elasticsearch_cluster_health_status` (Yellow/Red), tỷ lệ sử dụng đĩa chạm ngưỡng low watermark (85%), số shard trên mỗi node vượt khuyến nghị, tổng dung lượng nhóm index không tăng bất thường và kiểm tra định kỳ `GET _ilm/explain` hoặc metric ILM errors để phát hiện ngay index bị kẹt ở trạng thái `ERROR`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định chính sách riêng cho audit index hoặc dữ liệu điều tra được giữ lâu hơn logs thông thường như thế nào?"
+        knowledge: "Tách Data Stream & ILM riêng cho Audit Logs trong Elasticsearch: sử dụng naming pattern tách biệt (`logs-audit-*` vs `logs-app-*`), gắn index template có `priority` cao hơn trỏ tới một ILM policy riêng (ví dụ 30d Hot -> 60d Warm -> 365d+ Cold/Snapshot), đi kèm phân quyền RBAC tách biệt chỉ cho Security đọc và không cấp quyền `delete` cho operator thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn thiết kế các bước kiểm thử ILM trên index thử nghiệm trước khi áp dụng cho dữ liệu production như thế nào?"
+        knowledge: "Kỹ thuật kiểm thử nhanh ILM trên Staging (tăng tốc chu kỳ kiểm tra): giảm tạm thời `indices.lifecycle.poll_interval` (ví dụ xuống `10s` thay vì `10m` mặc định) trên cụm test, dùng index template giả lập với các mốc ngắn (`max_age: 1m`, `warm: 2m`, `delete: 4m`) và nạp dữ liệu mẫu để quan sát toàn bộ quá trình rollover, chuyển pha, `forcemerge` và xóa hoàn tất qua `_ilm/explain` trước khi đưa vào prod."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 15
+    groupName: "Xác minh xóa dữ liệu, bản sao lưu và bằng chứng kiểm toán"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt soft delete, xóa logic, xóa khỏi index và xóa khỏi các bản sao lưu theo mục tiêu nào?"
+        knowledge: "Phân cấp các mức độ Xóa dữ liệu: `Soft delete / Logical delete` chỉ gắn cờ ẩn khỏi UI/query nhưng dữ liệu vẫn nằm nguyên trên đĩa; `Index deletion` hủy tham chiếu tìm kiếm nhưng tệp chunk/segment hoặc object version có thể chưa biến mất; `Physical purge` xóa hoàn toàn khỏi mọi replica, cache và cả chuỗi bản sao lưu (snapshot/backup) mới đáp ứng yêu cầu xóa triệt để."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định bằng chứng nào cho thấy một tập telemetry đã hết hạn và thực sự được dọn khỏi storage như thế nào?"
+        knowledge: "Bằng chứng đa tầng chứng minh dữ liệu đã bị xóa vật lý: (1) kết quả truy vấn qua API/UI ở khung thời gian quá hạn trả về rỗng; (2) trạng thái quản trị nội bộ backend (TSDB block `meta.json` thấp nhất mới hơn hạn, `_cat/indices` không còn index cũ, Loki/Tempo compactor log/metric đã xóa chunk/block); (3) kiểm tra trực tiếp bucket Object Storage không còn object hay non-current version thuộc prefix/ngày đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế quy trình xác minh xóa trên cả hệ thống truy vấn, index và object storage như thế nào?"
+        knowledge: "Quy trình 3 bước Verification Checklist: (1) Layer Query—chạy truy vấn xác nhận dữ liệu quá hạn biến mất khỏi PromQL/LogQL/TraceQL/Kibana; (2) Layer Index/Metadata—kiểm tra danh sách index/block/tenant_index của backend không còn trỏ tới khoảng thời gian đó; (3) Layer Physical Storage—kiểm tra đĩa PVC, bucket S3/GCS (bao gồm cả object versions) và snapshot repository xác nhận dung lượng và tệp đã được giải phóng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra độ trễ bất đồng bộ của công việc xóa và xác định thời điểm có thể xác nhận hoàn tất ra sao?"
+        knowledge: "Tính toán cửa sổ hoàn tất xóa bất đồng bộ (Deletion SLA Window): cộng tổng các khoảng trễ theo thiết kế của backend (`compaction_interval` + `retention_delete_delay` + `segment merge` + `S3 lifecycle` + `cache TTL`), theo dõi hàng đợi pending delete về 0 và chỉ cấp xác nhận 'Hoàn tất xóa' sau khi bước kiểm chứng trực tiếp trên storage xác nhận không còn tồn dư."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá cách compaction hoặc tombstone ảnh hưởng đến việc dữ liệu còn tồn tại vật lý sau thao tác xóa như thế nào?"
+        knowledge: "Cơ chế Tombstone & Compaction Lag: trong các hệ thống append-only/LSM-tree (Prometheus TSDB, Lucene segments, Loki/Tempo chunks), lệnh xóa chọn lọc (`delete_series`, `_delete_by_query`) không sửa file cũ ngay mà chỉ ghi bản ghi đánh dấu (tombstone); dữ liệu thô vẫn tồn tại vật lý trên đĩa cho tới khi chu kỳ compaction/forcemerge/clean_tombstones viết lại tệp mới không chứa bản ghi đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định tiêu chí hoàn tất xóa khi dữ liệu có replica ở nhiều node và nhiều availability zone như thế nào?"
+        knowledge: "Điều kiện hoàn tất xóa trên cụm phân tán đa Replica/Multi-AZ: xác nhận lệnh xóa không chỉ dừng ở một node hoặc một shard primary—tất cả replica shards, các bản sao trên node dự phòng, cache phân tán (Memcached/Redis query cache) và bản sao object storage ở mọi AZ đều phải phản ánh trạng thái đã xóa và đồng bộ xong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế kiểm soát để bản sao lưu hoặc snapshot không giữ dữ liệu quá thời hạn chính sách như thế nào?"
+        knowledge: "Đồng bộ vòng đời Backup/Snapshot với Telemetry Retention: cấu hình SLM/backup policy đặt `expire_after` cho snapshot không vượt quá thời hạn giữ tối đa của loại telemetry đó (hoặc dùng khóa mã hóa ngắn hạn cho phép crypto-shredding đối với bản sao lưu cũ), tránh trường hợp dữ liệu nóng xóa sau 14 ngày nhưng snapshot chứa nó vẫn nằm trên S3 suốt 1 năm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt chính sách backup retention với telemetry retention và đánh giá các xung đột như thế nào?"
+        knowledge: "Giải quyết xung đột Backup Retention vs Telemetry Retention: Backup phục vụ khôi phục thảm họa ngắn hạn (thường giữ 7-30 ngày cho hạ tầng); nếu một loại log nhạy cảm có `telemetry retention = 7 ngày` hoặc có yêu cầu xóa dữ liệu cá nhân, không nên đưa vào bộ backup định kỳ dài ngày hơn thế, hoặc tách riêng PVC/bucket để backup hạ tầng không kéo dài tuổi thọ dữ liệu nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định hậu quả của object versioning khi xóa một object nhưng các version trước vẫn còn ra sao?"
+        knowledge: "Cạm bẫy Object Versioning (S3/GCS Versioning): khi bucket bật versioning, lệnh `DeleteObject` chuẩn từ Loki/Tempo/Thanos hoặc Elasticsearch SLM chỉ gắn một `DeleteMarker` lên đầu; toàn bộ dữ liệu gốc vẫn nằm nguyên ở các `NoncurrentVersion` và tiếp tục tính phí lưu trữ cũng như tồn tại rủi ro lộ dữ liệu. Bắt buộc phải cấu hình S3 Lifecycle rule xóa `NoncurrentVersionExpiration` và xóa `ExpiredObjectDeleteMarker`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn đánh giá tác động của replication nhiều vùng đến khả năng xác nhận dữ liệu đã được xóa như thế nào?"
+        knowledge: "Đồng bộ xóa trên Multi-region Storage Replication: kiểm tra độ trễ bất đồng bộ (replication lag) và cấu hình truyền tiếp lệnh xóa (delete marker replication hoặc đồng bộ lifecycle rule trên cả bucket nguồn lẫn bucket DR); biên bản xác nhận hoàn tất xóa phải bao gồm kết quả kiểm tra xác minh trên cả vùng chính lẫn các vùng replica."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn lập sơ đồ dữ liệu từ nguồn đến cache, queue, backend, archive và backup để xác định mọi vị trí cần xóa như thế nào?"
+        knowledge: "Bản đồ phạm vi xóa toàn diện (Deletion Scope Map): truy vết mọi điểm dừng của telemetry từ file log tạm trên node/VM -> hàng đợi trung gian (Kafka topic retention/DLQ) -> disk buffer của Collector -> bộ nhớ đệm truy vấn (Redis/Memcached) -> kho nóng/ấm/lạnh chính -> archive/SIEM/data lake -> và snapshot/backup repository."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn kiểm tra pipeline trung gian có lưu bản sao telemetry vào dead-letter queue hoặc bộ đệm trên đĩa hay không ra sao?"
+        knowledge: "Kiểm toán dữ liệu tồn dư trong Buffer & DLQ trung gian: kiểm tra cấu hình OTel Collector `file_storage` extension, `persistent_queue`, Kafka topic retention của các pipeline log/trace và các tệp DLQ lỗi parse; đặt TTL ngắn cho Kafka/buffer đĩa để những bản ghi lỗi không nằm vô thời hạn ngoài tầm kiểm soát của backend retention."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn thiết kế thời hạn lưu cho các file tạm và batch xuất telemetry để tránh tạo bản sao ngoài kiểm soát như thế nào?"
+        knowledge: "Kiểm soát Ad-hoc Exports & Temp Files: đặt cơ chế tự động dọn dẹp (cron/TTL bucket ngắn 24-72h) cho thư mục xuất báo cáo CSV/JSON, gói bundle debug sự cố và vùng dàn dựng (staging area) trước khi nạp; cấm lưu các bản dump log dài ngày trên ổ đĩa cá nhân hoặc chia sẻ file không có hạn xóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn phân biệt việc không còn truy vấn được với việc đã bị xóa không thể phục hồi trong báo cáo kiểm toán như thế nào?"
+        knowledge: "Chuẩn mực minh bạch trong Báo cáo Kiểm toán Xóa dữ liệu: tách rõ 2 trạng thái—`Logical Expiration` (đã ẩn khỏi giao diện/index tìm kiếm sau T giờ) và `Cryptographic/Physical Purge` (đã xóa khỏi object storage/snapshot/versions hoặc hủy khóa mã hóa không thể phục hồi), ghi rõ thời điểm xác minh cho từng mức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn định nghĩa mức độ bảo đảm của bằng chứng xóa dựa trên khả năng quan sát và kiểm soát của nhà cung cấp lưu trữ ra sao?"
+        knowledge: "Phân cấp độ tin cậy bằng chứng xóa theo mô hình hạ tầng: với Self-hosted/IaaS bucket ta kiểm tra trực tiếp được danh sách object, block metadata và CloudTrail/S3 access log `DeleteObject`; với Managed SaaS observability không truy cập được đĩa bên dưới, bằng chứng dựa trên audit API phản hồi xóa của nhà cung cấp, chứng nhận tuân thủ (SOC 2) và kiểm tra lại qua query API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn xác định cách lập biên bản xóa gồm đối tượng, phạm vi, thời điểm, tác nhân và kết quả xác minh như thế nào?"
+        knowledge: "Mẫu Biên bản Xóa dữ liệu (Deletion Audit Record): ghi nhận chuẩn hóa `deletion_id`, `policy_id` hoặc `ticket_id`, `tenant`/`index`/`time_range`, `actor` (hệ thống tự động compactor/ILM hay người thực thi), `executed_at` (UTC), `verification_steps` (query check + storage check) và `status` hoàn tất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn đánh giá ảnh hưởng của clock skew và timestamp không nhất quán tới quyết định xóa dữ liệu theo tuổi ra sao?"
+        knowledge: "Rủi ro Clock Skew đối với Retention Deletion: nếu một máy chủ bị lệch đồng hồ về tương lai (+7 ngày), bản ghi sinh ra sẽ có timestamp tương lai làm block/chunk chứa nó sống lâu hơn dự kiến (hoặc làm sai thứ tự compaction); ngược lại nếu lệch về quá khứ (-30 ngày), dữ liệu mới sinh ra bị coi là đã quá hạn và bị compactor xóa ngay lập tức. Cần ép đồng bộ NTP và chuẩn hóa UTC + chặn độ lệch quá lớn tại Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn kiểm tra ranh giới thời gian khi dữ liệu được ingest trước hoặc sau thời điểm chuyển ngày như thế nào?"
+        knowledge: "Kiểm tra Boundary Conditions quanh mốc 00:00 UTC và Block Rollover: đối với dữ liệu ghi sát thời điểm chuyển ngày/chuyển block (ví dụ 23:59:55 UTC), xác minh xem múi giờ tính tuổi của ILM/Compactor là UTC đồng nhất hay bị lệch giờ địa phương, và hiểu rằng một block/index chứa dữ liệu trải từ ngày N đến N+1 chỉ bị xóa khi bản ghi mới nhất (ngày N+1) vượt qua hạn TTL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn thiết kế phép thử với dữ liệu giả lập có thời gian tạo khác nhau để xác nhận chính sách xóa như thế nào?"
+        knowledge: "Phương pháp Synthetic Age-Boundary Testing: tạo các bản ghi đánh dấu đặc biệt (nhãn `test_cohort=boundary`) gắn timestamp ở 3 mốc—trong hạn (`TTL - 1d`), sát ranh giới (`TTL`) và quá hạn (`TTL + 1d`)—đẩy qua pipeline test (hoặc tạo test index/block giả lập tuổi), chạy chu kỳ compaction/ILM và xác minh chỉ đúng mốc quá hạn bị xóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn xử lý tình huống dữ liệu đã quá hạn vẫn xuất hiện trong cache kết quả truy vấn như thế nào?"
+        knowledge: "Xử lý Stale Results trong Query Cache (Memcached/Redis/Grafana/Query-frontend): sau khi thực hiện xóa khẩn cấp dữ liệu nhạy cảm hoặc giảm retention, các câu truy vấn lặp lại trong cùng khung giờ có thể vẫn trả kết quả cũ từ cache; phải thực hiện xóa/invalidate cache prefix của tenant/khung giờ liên quan và đặt TTL cho query cache đủ ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn xác định trách nhiệm xóa dữ liệu ở hệ thống lưu trữ do bên thứ ba quản lý bằng cách nào?"
+        knowledge: "Phân định trách nhiệm với Managed SaaS / Third-party Storage: kiểm tra hợp đồng DPA (Data Processing Agreement) và SLA xóa dữ liệu của nhà cung cấp (thời gian từ lúc khách hàng giảm retention hoặc gọi API xóa đến lúc xóa khỏi đĩa và bản backup của họ), kích hoạt cấu hình retention qua API/Terraform của nhà cung cấp và yêu cầu báo cáo xác nhận định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn thiết kế kiểm tra định kỳ để phát hiện những nguồn telemetry không có policy retention được gắn ra sao?"
+        knowledge: "Kiểm toán tự động 'Unassigned Retention Policy': chạy script định kỳ đối chiếu danh sách mọi index Elasticsearch (qua `_ilm/explain`), mọi tenant trong Loki/Tempo runtime config và mọi bucket/Prometheus instance với Policy Registry; phát cảnh báo ngay nếu phát hiện index `managed: false`, tenant thiếu override cụ thể khi cần, hoặc bucket thiếu lifecycle."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 16
+    groupName: "Quản lý ngoại lệ lưu giữ (Legal Hold / Incident Exception)"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt ngoại lệ giữ dữ liệu vì điều tra sự cố với thay đổi retention mặc định cho toàn bộ nền tảng như thế nào?"
+        knowledge: "Tách biệt Incident/Legal Hold Exception với Global Policy Change: ngoại lệ là biện pháp khoanh vùng hẹp, có thời hạn cho một tập dữ liệu/khung thời gian cụ thể đang cần bảo toàn bằng chứng mà không làm thay đổi chính sách chuẩn hay tăng chi phí lưu giữ đại trà cho toàn bộ nền tảng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định quy trình phê duyệt một yêu cầu legal hold hoặc giữ dữ liệu cho mục đích điều tra như thế nào?"
+        knowledge: "Quy trình chuẩn hóa Legal Hold & Incident Preservation: tiếp nhận yêu cầu qua ticket chính thức nêu rõ căn cứ (mã vụ việc pháp lý hoặc mã sự cố SEV-1/Security), phạm vi chính xác (`tenant`, `service`, `start_time` - `end_time`), yêu cầu phê duyệt từ Legal/Security (đối với Legal Hold) hoặc Incident Commander + Platform Lead (đối với sự cố), trước khi thực thi kỹ thuật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn giới hạn ngoại lệ retention theo tập dữ liệu, lý do, người yêu cầu và ngày hết hiệu lực ra sao?"
+        knowledge: "Cấu trúc metadata bắt buộc cho mỗi Retention Exception Record: gồm `exception_id`, `scope` (chỉ đúng `tenant`/`service`/khung thời gian cụ thể), `reason` + `ticket_ref`, `requester` + `approver`, `created_at` và `expires_at` (hoặc điều kiện giải phóng rõ ràng cho legal hold), bảo đảm mọi ngoại lệ đều có chủ sở hữu và ngày rà soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế cách bảo đảm một ngoại lệ giữ dữ liệu chỉ áp dụng đúng đối tượng được phê duyệt như thế nào?"
+        knowledge: "Kỹ thuật cô lập phạm vi ngoại lệ (Scoped Preservation): thay vì tăng `retention_period` cho cả cụm hay cả tenant suốt nhiều tháng, trích xuất/sao chép riêng các index, block hoặc kết quả truy vấn của đúng khung giờ và dịch vụ sự cố sang một vùng/bucket cô lập riêng (`incident-hold-<id>`) được gắn nhãn và bảo vệ riêng, để luồng dữ liệu thường vẫn bị xóa đúng hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra rủi ro một ngoại lệ trên phạm vi quá rộng làm tăng chi phí và kéo dài lưu dữ liệu nhạy cảm ra sao?"
+        knowledge: "Đánh giá tác động của Broad Exception: trước khi duyệt ngoại lệ, tính toán dung lượng GB tăng thêm theo thời gian giữ dự kiến và rà soát mức độ nhạy cảm dữ liệu (có chứa PII/PCI chưa được mask không); từ chối các yêu cầu chung chung kiểu 'giữ toàn bộ log cả hệ thống thêm 1 năm' và ép thu hẹp xuống đúng dịch vụ và cửa sổ thời gian tối thiểu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt ngoại lệ có thời hạn với yêu cầu giữ đến khi có quyết định giải phóng như thế nào?"
+        knowledge: "Hai chế độ kết thúc của Ngoại lệ Retention: **Time-bound Exception** (phục vụ điều tra kỹ thuật/postmortem, tự động hết hạn và kích hoạt xóa sau ngày `expires_at` trừ khi gia hạn); **Indefinite Legal Hold** (phục vụ tranh chấp pháp lý/điều tra hình sự, tuyệt đối không tự động xóa cho tới khi bộ phận Pháp chế phát hành lệnh giải phóng `Release Notice` chính thức)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế quy trình rà soát và thu hồi ngoại lệ khi sự cố hoặc nghĩa vụ lưu trữ đã kết thúc ra sao?"
+        knowledge: "Quy trình Exception Closure & Cleanup: gắn lịch nhắc tự động trước ngày `expires_at` (hoặc định kỳ hàng tháng kiểm tra trạng thái sự cố/vụ việc liên kết); ngay khi sự cố đã đóng postmortem hoặc Pháp chế ký lệnh giải phóng legal hold, thực hiện thu hồi ngoại lệ và đưa tập dữ liệu giữ tạm quay lại luồng xóa tự động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xử lý xung đột giữa yêu cầu xóa dữ liệu của một chủ thể và ngoại lệ giữ dữ liệu đang có hiệu lực như thế nào?"
+        knowledge: "Xử lý xung đột Pháp lý (Legal Hold vs Data Subject Deletion Request): theo quy định pháp luật, nghĩa vụ giữ chứng cứ đang có hiệu lực (`Legal Hold`) thường được ưu tiên hơn yêu cầu xóa thông thường trong phạm vi vụ việc; cần tham vấn Pháp chế xác nhận, giữ bản ghi bảo quản ở vùng cô lập tối thiểu không cho phép sử dụng vào mục đích khác và ghi nhận lý do từ chối/hoãn xóa vào hồ sơ tuân thủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá sự khác nhau giữa giữ nguyên bản gốc và lưu một bộ chứng cứ tối thiểu đã được kiểm soát ra sao?"
+        knowledge: "Tối thiểu hóa Chứng cứ (Minimal Evidence Package vs Full Raw Clone): sao chép giữ nguyên toàn bộ raw telemetry cả ngày của hệ thống làm phình chi phí và tăng rủi ro lộ PII không liên quan; khi mục đích chỉ là lưu hồ sơ sự cố kỹ thuật, ưu tiên xuất bộ chứng cứ tối thiểu (các trace/log đã lọc đúng dịch vụ, biểu đồ metric và báo cáo timeline đã kiểm tra sạch bí mật)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định ai được phép khôi phục dữ liệu đã archive để phục vụ điều tra chính thức như thế nào?"
+        knowledge: "Phân quyền Dual-Control cho Archive Restore: không cho phép kỹ sư thông thường tự ý khôi phục dữ liệu lưu trữ lạnh lâu năm; yêu cầu phê duyệt từ Service/Data Owner + Security (hoặc Legal nếu liên quan điều tra nhân sự/bảo mật), cấp quyền khôi phục tạm thời cho tài khoản vận hành thực thi vào sandbox cô lập và ghi audit mọi phiên truy cập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xây dựng audit trail cho các thao tác phê duyệt, kéo dài hoặc hủy ngoại lệ retention như thế nào?"
+        knowledge: "Audit Log bất biến cho vòng đời Exception: ghi nhận đầy đủ mọi sự kiện tạo yêu cầu, người phê duyệt, gia hạn ngày `expires_at`, thay đổi phạm vi và hủy bỏ/release ngoại lệ kèm timestamp UTC và mã ticket liên quan, bảo đảm giải trình được với kiểm toán viên vì sao một tập dữ liệu vẫn còn tồn tại vượt quá TTL mặc định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn kiểm tra một bản snapshot được giữ làm chứng cứ có được bảo vệ khỏi thay đổi trái phép bằng cách nào?"
+        knowledge: "Bảo vệ tính toàn vẹn của Evidence Snapshot (Chain of Custody): lưu snapshot/export chứng cứ vào bucket tách biệt có bật Object Lock (WORM), tính và lưu trữ giá trị băm mật mã (SHA-256) ngay tại thời điểm đóng gói, giới hạn IAM chỉ cho phép đọc (`GetObject`) đối với người điều tra và bật access logging trên bucket đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn thiết kế phương án xử lý khi hệ thống không hỗ trợ ngoại lệ retention cho từng trace hoặc log riêng lẻ như thế nào?"
+        knowledge: "Kỹ thuật 'Export-and-Quarantine' khi Backend chỉ xóa theo Block/Index lớn: vì Prometheus/Tempo/Loki không giữ lại từng dòng/trace đơn lẻ khi xóa cả block cũ, khi cần bảo tồn bằng chứng trước giờ hết hạn phải chủ động truy vấn xuất riêng các log/trace/metric liên quan ra tệp chuẩn (JSON/OTLP/Parquet) lưu vào kho chứng cứ cô lập có TTL riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xác định cách quay lại chính sách xóa mặc định ngay sau khi hết thời gian giữ đặc biệt ra sao?"
+        knowledge: "Cơ chế Auto-revert / Re-attach Deletion: với các vùng giữ tạm hoặc `override` tạm thời, thiết lập metadata ngày hết hạn để công cụ tự động (hoặc lịch chạy kiểm tra) gỡ bỏ cờ hold/xóa bucket tạm ngay sau khi hết hiệu lực, sau đó chạy quy trình xác minh xóa tiêu chuẩn để chắc chắn dữ liệu ngoại lệ không bị bỏ quên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn lập báo cáo định kỳ về số ngoại lệ, dung lượng và ngày hết hạn để tránh giữ dữ liệu vô hạn như thế nào?"
+        knowledge: "Quản trị tồn đọng Ngoại lệ (Exception Governance Report): tạo dashboard/báo cáo tự động hàng tháng liệt kê tổng số ngoại lệ đang mở, tổng dung lượng GB chiếm dụng, danh sách ngoại lệ sắp hết hạn hoặc đã quá hạn chưa đóng (`overdue`), gửi tới Security, Legal và Platform Owner để rà soát cắt giảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 17
+    groupName: "Dự toán chi phí, phân bổ ngân sách và tối ưu hóa Retention"
+    questions:
+      - index: 0
+        question: "Bạn ước lượng chi phí lưu trữ telemetry từ tốc độ ingest, thời hạn giữ và tỷ lệ nén như thế nào?"
+        knowledge: "Mô hình tính dung lượng và chi phí lưu trữ nền: `Raw_GB/ngày = Tốc_độ_ingest (bytes/s) * 86400 / 10^9`; `Stored_GB/ngày = Raw_GB/ngày / Compression_Ratio`; `Tổng_dung_lượng = Stored_GB/ngày * Số_ngày_retention * Replication_Factor` (tính riêng từng tầng Hot/Warm/Cold rồi nhân đơn giá $/GB/tháng của từng tầng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt chi phí storage với chi phí compute dùng để index, truy vấn và compaction như thế nào?"
+        knowledge: "Bóc tách TCO giữa Storage Cost và Compute/Operation Cost: chi phí lưu giữ không chỉ là tiền thuê đĩa/S3; việc giữ dữ liệu dài ngày trên tầng nóng đòi hỏi nhiều RAM/CPU duy trì Ingest/Index/Query nodes, tăng tải CPU/disk I/O cho Compactor (gộp block/forcemerge), tăng chi phí API PUT/GET object storage và băng thông mạng cross-AZ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn tính tác động của việc tăng log volume gấp đôi đến dung lượng và hóa đơn theo từng tier ra sao?"
+        knowledge: "Phân tích độ nhạy chi phí khi Ingest Volume tăng x2: tại Hot tier (NVMe + replication x2/x3 + RAM index), tăng gấp đôi log không chỉ nhân đôi dung lượng đĩa mà thường kéo theo phải scale thêm node compute/RAM (tăng chi phí tuyến tính hoặc bậc thang lớn); tại Cold/Object tier, chi phí tăng chủ yếu theo dung lượng đã nén và số lượng API calls."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xây dựng mô hình chi phí khi giữ metrics thô ngắn hạn và metrics tổng hợp dài hạn như thế nào?"
+        knowledge: "Định lượng hiệu quả chi phí Multi-Resolution Metrics: so sánh phương án giữ 100% raw series (ví dụ 1 triệu active series trong 365 ngày) với phương án giữ 1 triệu raw series trong 14 ngày + recording rules/downsampled series (chỉ ~50 nghìn series cấp service) trong 365 ngày—cho thấy mức tiết kiệm >85-90% dung lượng và bộ nhớ truy vấn dài hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn ước lượng mức giảm chi phí khi rút ngắn trace retention nhưng giữ nguyên số trace được ingest ra sao?"
+        knowledge: "Phân tích cấu trúc chi phí khi giảm Trace Retention: nếu giữ nguyên tỷ lệ ingest (`spans/s`), rút ngắn `block_retention` (ví dụ từ 30d xuống 7d) sẽ giảm ~75% dung lượng lưu trữ dài hạn trên Object Storage và giảm lượng block cần scan, NHƯNG chi phí compute của Ingester, Collector/Tail-sampling RAM và API PUT vào S3 gần như giữ nguyên vì lưu lượng vào không đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân tích nguyên nhân chi phí không giảm ngay khi thay đổi retention do lifecycle và billing lag như thế nào?"
+        knowledge: "Giải thích độ trễ tài chính sau khi rút ngắn Retention: (1) độ trễ kỹ thuật từ lịch compaction/ILM/delete_delay/non-current version expiration khiến dung lượng vật lý giảm dần theo giờ/ngày; (2) điều khoản lưu trữ tối thiểu của cloud (ví dụ Glacier Instant/Flexible thu phí tối thiểu 90 ngày dù xóa ở ngày 15); (3) độ trễ cập nhật bảng giá/báo cáo cloud billing và cam kết Reserved/Provisioned capacity chưa thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế dashboard theo dõi tuổi dữ liệu cũ nhất, bytes stored và lượng dữ liệu xóa hằng ngày như thế nào?"
+        knowledge: "Dashboard FinOps & Retention Observability: hiển thị cho từng backend và tenant (1) Tuổi dữ liệu cũ nhất thực tế (`oldest_data_age_days` so với mục tiêu policy); (2) Dung lượng lưu trữ theo từng tier (Hot/Warm/Cold/S3 prefix); (3) Tốc độ Ingest GB/ngày vs Tốc độ Deleted/Expired GB/ngày để thấy ngay trạng thái cân bằng hay đang phình to."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định ngưỡng cảnh báo khi tốc độ phát sinh telemetry cao hơn khả năng dọn dữ liệu cũ như thế nào?"
+        knowledge: "Cảnh báo mất cân bằng Ingest vs Deletion Backlog: đặt alert khi `delete_rate < ingest_rate` kéo dài nhiều ngày liên tiếp vượt dự toán tăng trưởng, khi `pending_delete_requests` hoặc số block quá hạn chưa xóa tăng liên tục, hoặc khi dự báo tuyến tính (`predict_linear`) cho thấy dung lượng đĩa/budget sẽ chạm trần trong 3-7 ngày tới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá hiệu quả phân tầng hot/warm/cold bằng cả chi phí và thời gian truy xuất như thế nào?"
+        knowledge: "Thước đo đánh giá hiệu quả Tiering (Cost-Latency Trade-off): đo tổng hóa đơn hạ tầng giảm bao nhiêu % sau khi bật Warm/Cold tiering, đồng thời đối chiếu với p95 query latency của người dùng ở từng khung thời gian (24h gần nhất vs 7d vs 30d) và tỷ lệ truy vấn thực tế rơi vào tầng lạnh để chứng minh tiết kiệm chi phí không làm tê liệt quá trình điều tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn tính chi phí khôi phục archive cho một cuộc điều tra quy mô lớn trước khi quyết định thời hạn lưu như thế nào?"
+        knowledge: "Dự toán chi phí Ad-hoc Restore: tính toán trước 3 cấu phần khi cần mở lại dữ liệu archive—(1) Phí retrieval theo GB + số lượng API requests từ Glacier/Cold; (2) Phí dữ liệu egress (nếu chuyển vùng); (3) Chi phí compute/ổ đĩa tạm để re-index hoặc chạy query engine đọc lại dữ liệu trong suốt thời gian điều tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định những service hoặc tenant nào đang tiêu thụ phần lớn dung lượng telemetry ra sao?"
+        knowledge: "Phân tích Top Talkers / Heavy Consumers (Telemetry Cost Attribution): truy vấn thống kê theo `tenant`, `service`, `namespace` về số active time-series (`count by (job)` / `tsdb status`), tỷ lệ ingest log bytes/giây (`bytes_over_time` hoặc Collector usage metrics) và span count để tìm 20% dịch vụ gây ra 80% hóa đơn telemetry nhằm ưu tiên tối ưu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn lựa chọn cơ chế phân bổ chi phí retention theo team hoặc service mà không gây sai lệch từ nhãn thiếu như thế nào?"
+        knowledge: "Thiết kế Showback / Chargeback chính xác cho Retention: bắt buộc gắn nhãn `team`/`cost_center` tin cậy tại Collector từ metadata Kubernetes (namespace owner) thay vì để ứng dụng tự điền; các dữ liệu thiếu nhãn hoặc dùng chung hạ tầng được gom vào mục `unallocated`/`shared-platform` và kiểm toán định kỳ để tránh đổ sai chi phí giữa các nhóm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn đánh giá liệu tối ưu sampling, redaction hoặc cardinality có hiệu quả hơn chỉ giảm retention như thế nào?"
+        knowledge: "So sánh đòn bẩy tối ưu chi phí (Volume Reduction vs Retention Reduction): giảm retention chỉ cắt phần đuôi thời gian nhưng không giảm tải CPU/RAM lúc ingest và giữ nguyên rủi ro nổ hệ thống khi cardinality tăng; ngược lại kiểm soát high-cardinality metric labels, drop log rác/healthcheck và tail-sampling trace cắt giảm chi phí ở MỌI tầng (mạng, CPU, RAM, index, storage) mà vẫn giữ được lịch sử đủ dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn thiết kế ngưỡng ngân sách và quy trình cảnh báo khi một nguồn telemetry tăng chi phí ngoài dự kiến ra sao?"
+        knowledge: "Guardrails ngân sách cho Telemetry: đặt hạn mức ingest rate/active series per-tenant (`ingestion_rate_mb`, `max_global_series_per_user` trong Loki/Mimir) ở ngưỡng bảo vệ; cấu hình cảnh báo đa cấp (70% cảnh báo mềm cho team owner điều tra log storm/cardinality spike, 90-100% kích hoạt throttling/drop luồng mức thấp như DEBUG) tránh sốc hóa đơn cuối tháng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn xác định ảnh hưởng của hợp đồng lưu trữ và phí xóa sớm tới quyết định chuyển tầng như thế nào?"
+        knowledge: "Tính đến ràng buộc kinh tế của Cloud Storage Classes: các lớp lưu trữ lạnh/archive (như AWS S3 Standard-IA 30 ngày, Glacier Instant/Flexible 90 ngày, Deep Archive 180 ngày) đều tính phí lưu trữ tối thiểu—nếu dữ liệu có `total_retention` là 45 ngày mà chuyển sang lớp tối thiểu 90 ngày rồi xóa sớm, bạn vẫn phải trả đủ tiền 90 ngày cộng phí transition."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 18
+    groupName: "Kiểm thử chính sách, CI/CD và kiểm soát thay đổi Retention"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế kiểm thử hiệu năng truy vấn khi điều chỉnh chính sách retention hoặc tiering như thế nào?"
+        knowledge: "Benchmark Query Performance theo Tiering: trước khi hạ tầng dữ liệu từ Hot sang Warm/Cold trên production, chạy bộ truy vấn đại diện (dashboard tổng quan 7d/30d, tìm kiếm `trace_id`, truy vấn LogQL/ES 14d trước) trên môi trường staging để đo p95 latency, tải CPU trên store-gateway/cold nodes và I/O cache hit rate."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn các kịch bản kiểm thử tuổi dữ liệu vừa trong hạn, sát ranh giới và đã quá hạn như thế nào?"
+        knowledge: "Thiết kế ma trận Boundary Test Cases cho Retention: chọn ít nhất 3 nhóm mẫu thời gian—(1) `In-window` (`TTL - 1 ngày` phải truy vấn được đầy đủ); (2) `Boundary` (vừa chạm `TTL` và đang trong `delete_delay` để kiểm chứng cơ chế đệm an toàn); (3) `Expired` (`TTL + delete_delay + 1 chu kỳ compactor` phải biến mất hoàn toàn khỏi query và object storage)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định cách thử retention trên dữ liệu giả mà không phải đợi đủ số ngày như production ra sao?"
+        knowledge: "Kỹ thuật Time-Compression Testing cho Retention: trên môi trường sandbox/staging, cấu hình tạm thời TTL rút ngắn (ví dụ `retention_period: 2h`, `compaction_interval: 1m`, ILM `poll_interval: 10s`) hoặc nạp dữ liệu lịch sử giả lập có timestamp lùi về quá khứ (trong giới hạn cho phép ingest test) để kiểm chứng toàn bộ vòng đời chuyển pha và xóa chỉ trong vài chục phút."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra một thay đổi retention có vô tình xóa mất khoảng lịch sử dùng cho SLO hay không như thế nào?"
+        knowledge: "Kiểm chứng bảo vệ cửa sổ SLO trước khi thay đổi Retention: đối chiếu giá trị TTL dự kiến giảm với danh sách tất cả các rule tính SLO/Error Budget (thường cần 28-30 ngày), recording rules và báo cáo SLA khách hàng—bảo đảm hoặc raw metrics vẫn giữ đủ cửa sổ SLO, hoặc tầng downsample/recording rules đã lưu đủ dữ liệu thay thế trước khi cắt dữ liệu gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế thử nghiệm giảm retention cho một tenant nhỏ trước khi triển khai toàn bộ như thế nào?"
+        knowledge: "Canary Rollout cho thay đổi Retention Policy: áp dụng chính sách rút ngắn trước cho một tenant nội bộ/staging ít rủi ro (thông qua `per_tenant_override` hoặc một index pattern nhỏ), theo dõi quá trình Compactor/ILM xóa trong 24-48h (đo tải CPU/S3 API delete, xác nhận không xóa nhầm dữ liệu còn hạn) rồi mới triển khai dần sang các tenant production khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm tra khối lượng object hoặc index bị xóa có khớp ước tính trước triển khai bằng cách nào?"
+        knowledge: "Đối soát Pre-flight Estimate vs Actual Deletion: trước khi giảm retention (ví dụ từ 30d xuống 14d), thống kê trước tổng dung lượng và số index/block/prefix nằm trong khoảng ngày 15-30; sau khi Compactor/ILM hoàn tất chạy, đối chiếu tổng dung lượng giải phóng thực tế và số lượng deleted chunks/indices với dự toán để phát hiện sớm tình trạng xóa thiếu hoặc xóa lố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lập phương án rollback cho cấu hình retention khi dữ liệu chưa bị xóa và xác định giới hạn khi dữ liệu đã mất ra sao?"
+        knowledge: "Giới hạn bất đối xứng của Rollback Retention: khi chưa qua cửa sổ `retention_delete_delay` hoặc ILM chưa chạy pha `delete`, có thể rollback tức thì bằng cách khôi phục file cấu hình cũ và reload/tạm dừng compactor/ILM (`POST _ilm/stop`); tuy nhiên một khi dữ liệu đã bị purge vật lý khỏi đĩa/S3 (không có snapshot/versioning), việc rollback cấu hình chỉ chặn xóa tiếp chứ không thể lấy lại dữ liệu đã mất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định các điều kiện buộc phải dừng triển khai chính sách xóa mới trước khi tác động production như thế nào?"
+        knowledge: "Tiêu chí Abort Gate (Go/No-Go) trước khi áp dụng chính sách xóa: phát hiện sai lệch nhãn tenant/environment khiến luồng audit/prod khớp nhầm TTL ngắn; phát hiện snapshot/archive đích chưa đồng bộ xong; lỗi cấu hình YAML/ILM syntax hoặc ước lượng số lượng dữ liệu sắp bị xóa vượt xa biên độ dự kiến trong giai đoạn dry-run/staging."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xây dựng kiểm thử CI/CD cho cấu hình Prometheus, Loki, Tempo và Elasticsearch liên quan retention ra sao?"
+        knowledge: "Automated Policy Validation trong CI Pipeline: chạy kiểm tra cú pháp và schema cho từng công cụ (`promtool check config`, validate YAML schema Loki/Tempo, JSON schema check cho Elasticsearch ILM/template), kết hợp script kiểm tra quy tắc tổ chức (ví dụ chặn PR nếu `audit` tenant bị đặt `< 365d`, `prod` `< 7d` hoặc thiếu `retention.size` an toàn cho Prometheus)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn tổ chức review thay đổi tham số thời gian hoặc dung lượng giữa đội vận hành, bảo mật và pháp chế như thế nào?"
+        knowledge: "Cơ chế CODEOWNERS đa phòng ban cho kho Git chứa Retention Policy: bất kỳ Pull Request nào điều chỉnh tệp cấu hình retention của các nhóm dữ liệu nhạy cảm/audit hoặc thay đổi chính sách mặc định đều bắt buộc có phê duyệt chéo từ Platform/SRE (đánh giá dung lượng/hiệu năng) và Security/Legal (đánh giá tuân thủ thời hạn tối thiểu và rủi ro PII)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thiết kế kiểm tra tự động phát hiện môi trường có retention lệch khỏi chính sách đã phê duyệt ra sao?"
+        knowledge: "Continuous Compliance & Drift Detection: chạy job định kỳ gọi API trạng thái thực tế của từng hệ thống (`/api/v1/status/flags` của Prometheus, `/runtime_config` của Loki/Tempo, `_ilm/policy` của Elasticsearch, S3 lifecycle configuration) và so sánh tự động với bảng Retention Policy chuẩn trong Git, phát cảnh báo ngay nếu có sai lệch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xác định cách kiểm soát việc người vận hành sửa trực tiếp retention trên production mà không cập nhật Git như thế nào?"
+        knowledge: "Ngăn chặn Manual Production Drift: khóa quyền ghi cấu hình trực tiếp trên UI/API ở production (chỉ cấp cho GitOps controller như ArgoCD/Flux/Terraform pipeline); các trường hợp khẩn cấp phải dùng tài khoản break-glass có audit log và quy trình tự động đồng bộ/báo cáo drift buộc phải đưa ngược thay đổi về Git trong vòng 24 giờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn quản lý version và lịch sử phê duyệt của tài liệu retention policy để có thể truy vết quyết định như thế nào?"
+        knowledge: "Governance Traceability trong Git: lưu tài liệu chính sách (`retention-policy.yml`) cùng mã nguồn cấu hình hạ tầng trong cùng một repository Git, gắn mỗi commit/PR với mã ticket phê duyệt từ Legal/Security/FinOps và tóm tắt lý do thay đổi trong commit message/changelog, giúp truy vết tức thì lý do tại sao một thông số được đặt vào thời điểm nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 19
+    groupName: "Xử lý sự cố Retention, KPI vận hành và nghiệm thu hệ thống"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng runbook xử lý khi compactor hoặc lifecycle job ngừng xóa dữ liệu quá hạn ra sao?"
+        knowledge: "Runbook khẩn cấp khi Compactor/ILM ngừng xóa: (1) kiểm tra trạng thái Pod/tiến trình Compactor và các metric lỗi (`compactions_failed_total`, ILM `ERROR` step); (2) kiểm tra dung lượng đĩa scratch/working directory trên node Compactor (nguyên nhân phổ biến gây treo compaction); (3) kiểm tra lỗi phân quyền IAM `DeleteObject` hoặc khóa disk watermark của ES; (4) khắc phục nguyên nhân gốc và theo dõi backlog xóa giảm dần (tránh xóa tay bừa bãi)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn điều tra tình huống đã giảm thời hạn lưu nhưng dung lượng ổ đĩa vẫn tăng liên tục như thế nào?"
+        knowledge: "Trình tự điều tra 'Giảm TTL nhưng đĩa vẫn đầy': (1) xác minh cấu hình mới đã thực sự reload và có hiệu lực trên runtime API chưa; (2) kiểm tra tốc độ ingest mới có đang tăng vọt lớn hơn tốc độ xóa không; (3) kiểm tra Compactor/ILM có đang lỗi hoặc bị kẹt bởi block lớn chưa đóng/snapshot chưa xong/tombstone chưa merge không; (4) kiểm tra các tệp ngoài retention như WAL chưa checkpoint, DLQ, orphan chunks hoặc S3 versioning."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định phương pháp phân biệt dữ liệu chưa xóa với dung lượng chưa được giải phóng do cấu trúc storage ra sao?"
+        knowledge: "Phân biệt 'Data Not Expired/Not Deleted' vs 'Storage Space Not Reclaimed': kiểm tra qua query/index xem các bản ghi quá hạn còn tồn tại không; nếu không còn nhưng dung lượng đĩa/S3 vẫn cao, kiểm tra mức phân mảnh Lucene segments có nhiều deleted docs chờ `_forcemerge`, kiểm tra Prometheus WAL/tombstone chờ compaction, hệ thống tệp chưa giải phóng file đang mở bởi tiến trình (`lsof +L1`) hoặc S3 non-current versions."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý sự cố truy vấn log lịch sử thất bại sau khi chuyển dữ liệu sang cold tier như thế nào?"
+        knowledge: "Gỡ lỗi truy vấn Cold Tier thất bại: kiểm tra kết nối/quyền IAM từ querier/store-gateway tới cold object storage bucket; kiểm tra index pattern/catalog có trỏ đúng tới cold indices/searchable snapshots không; kiểm tra timeout truy vấn ở Grafana/query-frontend (tăng timeout cho truy vấn lạnh chậm hơn) và kiểm tra xem dữ liệu có bị chuyển sang trạng thái Archive (Glacier) không thể đọc trực tiếp mà chưa rehydrate."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế kế hoạch khôi phục dữ liệu archive để xác minh tính toàn vẹn mà không vi phạm chính sách truy cập ra sao?"
+        knowledge: "Quy trình diễn tập Restore Integrity Check an toàn: thực hiện định kỳ trên một mẫu nhỏ dữ liệu archive (không chứa PII thô hoặc chạy trong môi trường cô lập hoàn toàn không kết nối ngoài), sử dụng vai trò tạm thời có phê duyệt và ghi audit, kiểm tra checksum và đọc được bản ghi mẫu xác nhận tệp không hỏng, rồi xóa sạch môi trường khôi phục tạm ngay sau khi kiểm tra xong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm tra một backup restore có vô tình đưa dữ liệu hết hạn trở lại môi trường đang hoạt động như thế nào?"
+        knowledge: "Quy trình Post-Restore Hygiene Check: tuyệt đối không restore toàn bộ snapshot/backup cũ đè trực tiếp vào cluster production; luôn restore ra một cụm/namespace cách ly trước, đối chiếu ngày tạo dữ liệu với chính sách retention hiện hành và danh sách yêu cầu xóa gần nhất, chủ động lọc bỏ toàn bộ dữ liệu đã quá hạn trước khi đưa phần dữ liệu hợp lệ trở lại phục vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xây dựng quy trình xác minh xóa sau khi xử lý yêu cầu đặc biệt nhưng không ghi lại nội dung nhạy cảm trong bằng chứng ra sao?"
+        knowledge: "Thiết kế bằng chứng xóa 'Zero-PII Proof': sau khi thực thi xóa dữ liệu nhạy cảm/bí mật lọt vào telemetry, chỉ lưu vào biên bản xác minh các siêu dữ liệu kỹ thuật—`request_id`/ticket, tiêu chí truy vấn (dạng băm hoặc chỉ ghi tên trường + khung thời gian), số lượng bản ghi/block bị ảnh hưởng, ảnh chụp metric `count == 0` trước-sau và log xác nhận xóa object/block—tuyệt đối không chụp lại dòng log nhạy cảm trước khi xóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định trách nhiệm từng nhóm trong vòng đời telemetry từ thu thập, lưu trữ, xóa đến kiểm toán như thế nào?"
+        knowledge: "Ma trận trách nhiệm xuyên vòng đời (End-to-End Accountability): **App/Dev Team** gắn đúng nhãn phân loại và làm sạch PII tại nguồn; **Platform/Observability Team** vận hành Collector/Storage, cấu hình ILM/Compactor, tiering và cảnh báo sức khỏe xóa; **Security/Legal** định nghĩa chuẩn phân loại, thời hạn tuân thủ, phê duyệt ngoại lệ và rà soát audit định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn chọn các KPI về tỷ lệ nguồn có chính sách, độ trễ xóa, ngoại lệ quá hạn và chi phí lưu trữ như thế nào?"
+        knowledge: "Bộ KPI đo lường hiệu quả Telemetry Governance & Retention: (1) `% Telemetry sources/indices covered by explicit retention policy` (mục tiêu 100%); (2) `Deletion Lag` (độ trễ xóa vật lý quá hạn, mục tiêu < 24h); (3) `Overdue Retention Exceptions` (số ngoại lệ quá hạn chưa đóng = 0); (4) `Unit Storage Cost` ($/TB-month và % dữ liệu nằm đúng Cold/Archive tier); (5) `Zero Compliance Incidents`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn tổ chức hậu kiểm sau một sự cố retention để phòng ngừa xóa thiếu, xóa chậm hoặc xóa nhầm dữ liệu ra sao?"
+        knowledge: "Blameless Postmortem cho sự cố Retention (xóa nhầm dữ liệu quan trọng hoặc tràn đĩa do không xóa): lập timeline phát hiện lỗi cấu hình/nhãn/compactor, lượng hóa dữ liệu mất hoặc quá hạn tồn đọng, xác định lỗ hổng ở khâu kiểm thử CI/CD hoặc cảnh báo giám sát (ví dụ thiếu test boundary hoặc thiếu alert compactor fail), và ban hành hành động khắc phục phòng ngừa tái diễn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thiết kế tiêu chí nghiệm thu cuối cùng cho một hệ thống telemetry retention vừa hỗ trợ điều tra, kiểm soát chi phí và chứng minh được việc xóa như thế nào?"
+        knowledge: "Tiêu chí nghiệm thu Production Readiness cho hệ thống Retention: (1) Danh mục chính sách đầy đủ cho Metrics/Logs/Traces theo môi trường và độ nhạy cảm (quản lý Policy-as-Code qua Git); (2) Phân tầng lưu trữ & downsampling hoạt động đạt chuẩn chi phí và query SLA; (3) Kiểm chứng xóa thực tế trên Prometheus, Loki, Tempo, Elasticsearch và cả S3/backup/versioning pass 100%; (4) Quy trình Legal Hold/Exception có audit đầy đủ và hệ thống cảnh báo backlog xóa hoạt động."
+        answer: ""
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,486 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Mục tiêu mật mã (Encoding/Hash/MAC) và sai sót chế độ khối (ECB/CBC)"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng mã hóa dữ liệu bằng Base64 rồi gọi đó là bảo mật; chuỗi chỉ được encode để truyền tải và bất kỳ ai cũng có thể decode mà không cần khóa."
+        resolve: "Thay thế Base64 bằng thuật toán mã hóa xác thực (AEAD như AES-GCM hoặc ChaCha20-Poly1305) dùng khóa bí mật được quản lý an toàn; chỉ dùng Base64 ở lớp cuối để biểu diễn chuỗi nhị phân (ciphertext, nonce, tag) cho kênh truyền văn bản."
+        knowledge: "Encoding (như Base64, Hex) là phép chuyển đổi định dạng biểu diễn không dùng khóa nhằm bảo toàn dữ liệu khi truyền tải và có thể giải mã ngược bởi bất kỳ ai. Encryption sử dụng thuật toán mật mã và khóa bí mật để đảm bảo tính bí mật (confidentiality)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm dùng SHA-256 để bảo vệ file khỏi sửa đổi nhưng attacker có thể thay cả file lẫn checksum công khai; hash không có khóa không chứng minh nguồn gốc dữ liệu."
+        resolve: "Chuyển từ hàm băm thuần (SHA-256) sang cơ chế có khóa bí mật như HMAC-SHA-256 khi hai bên chia sẻ secret, hoặc chữ ký số bất đối xứng (Ed25519, ECDSA, RSA-PSS) khi cần bên thứ ba xác minh công khai mà không nắm khóa ký."
+        knowledge: "Hàm băm mật mã thuần chỉ phát hiện hư hỏng ngẫu nhiên trên kênh không có đối thủ (error detection), không cung cấp tính xác thực nguồn gốc (authenticity). Kẻ tấn công sửa dữ liệu có thể tự tính lại mã SHA-256 mới tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng dùng AES-ECB cho các block dữ liệu giống nhau; cấu trúc lặp của plaintext vẫn lộ qua các ciphertext block giống nhau."
+        resolve: "Loại bỏ hoàn toàn chế độ AES-ECB khỏi hệ thống và di trú sang chế độ mã hóa xác thực có nonce duy nhất như AES-GCM hoặc ChaCha20-Poly1305; tái mã hóa các dữ liệu nhạy cảm cũ đang lưu dưới dạng ECB."
+        knowledge: "Chế độ ECB (Electronic Codebook) mã hóa độc lập từng khối plaintext với cùng một khóa nên các khối đầu vào giống hệt nhau luôn tạo ra các khối ciphertext giống hệt nhau. Điều này phá vỡ tính bất phân biệt ngữ nghĩa (IND-CPA) và làm lộ mẫu cấu trúc dữ liệu gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống dùng AES-CBC nhưng tái sử dụng IV cố định; các thông điệp có cùng block đầu tạo ra quan hệ ciphertext có thể quan sát được."
+        resolve: "Nếu bắt buộc phải duy trì AES-CBC vì lý do tương thích, luôn sinh IV ngẫu nhiên khó đoán (16 byte) từ CSPRNG cho mỗi lần mã hóa và kết hợp HMAC theo mô hình Encrypt-then-MAC; ưu tiên nhất là chuyển hẳn sang AEAD (AES-GCM hoặc ChaCha20-Poly1305)."
+        knowledge: "Trong chế độ CBC, khối đầu tiên được XOR với IV trước khi mã hóa khối; tái sử dụng IV cố định làm các thông điệp có tiền tố giống nhau tạo tiền tố ciphertext giống nhau (mất tính ngẫu nhiên xác suất), và IV có thể đoán trước còn mở ra tấn công chosen-plaintext."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "API giải mã CBC rồi trả lỗi khác nhau cho padding sai và MAC sai; khác biệt phản hồi tạo padding oracle giúp attacker suy ra plaintext."
+        resolve: "Áp dụng mô hình Encrypt-then-MAC (tính HMAC trên `IV || ciphertext`) và xác minh MAC bằng so sánh constant-time trước khi giải mã CBC, đồng thời thống nhất trả một mã lỗi chung duy nhất; giải pháp triệt để hơn là chuyển sang chuẩn AEAD hiện đại (AES-GCM / ChaCha20-Poly1305)."
+        knowledge: "Khi API giải mã trước rồi phản hồi khác biệt giữa lỗi padding PKCS#7 và lỗi xác thực dữ liệu, nó trở thành một padding oracle: attacker có thể thay đổi byte ở khối trước và dựa vào phản hồi đúng/sai để giải mã từng byte plaintext mà không cần biết khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng dùng AES-CBC nhưng không xác thực ciphertext trước khi giải mã; attacker sửa ciphertext có thể làm thay đổi plaintext sau giải mã mà không bị phát hiện."
+        resolve: "Bổ sung xác thực toàn vẹn cho ciphertext theo đúng thứ tự Encrypt-then-MAC (tính HMAC-SHA-256 bao gồm cả `IV` và `ciphertext`, kiểm tra MAC hằng thời gian trước khi giải mã), hoặc thay thế toàn bộ bằng nguyên thủy AEAD như AES-256-GCM / ChaCha20-Poly1305."
+        knowledge: "Mã hóa đối xứng thuần (chỉ CBC/CTR) chỉ đảm bảo tính bí mật chứ không bảo vệ tính toàn vẹn (integrity): kẻ tấn công có thể lật bit trong ciphertext (bit-flipping attack trên IV hoặc khối liền trước) để biến đổi có kiểm soát giá trị plaintext sau giải mã."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Mã hóa có xác thực (AEAD), quản lý Nonce và Associated Data"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ dùng AES-GCM nhưng tái sử dụng nonce với cùng key khi retry một request; nonce reuse làm suy yếu nghiêm trọng tính bí mật và toàn vẹn của AEAD."
+        resolve: "Sinh nonce 96-bit mới hoàn toàn cho mỗi lần gọi hàm mã hóa (kể cả khi retry request), hoặc lưu trước gói tin đã mã hóa để gửi lại nguyên bản ciphertext/nonce cũ thay vì mã hóa lại bằng nonce cũ; nếu lưu lượng khóa lớn, xoay vòng khóa hoặc dùng AEAD chịu tải tốt hơn như XChaCha20-Poly1305."
+        knowledge: "AES-GCM hoạt động dựa trên chế độ dòng CTR kết hợp hàm xác thực GHASH: khi hai thông điệp khác nhau dùng chung `(key, nonce)`, XOR hai ciphertext sẽ triệt tiêu keystream làm lộ `P1 XOR P2`, đồng thời cho phép attacker giải phương trình đa thức để khôi phục khóa xác thực `H` và giả mạo tag tùy ý (Forbidden Attack)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhiều replica cùng tạo nonce GCM từ counter cục bộ bắt đầu bằng zero; khi các node dùng chung key, nonce bị trùng giữa các máy dù mỗi node tự tăng counter đúng."
+        resolve: "Không dùng bộ đếm cục bộ khởi đầu từ 0 trên nhiều replica khi chia sẻ cùng một key: cấp khóa riêng cho từng node (hoặc dẫn xuất khóa riêng theo `nodeId` qua HKDF), chia vùng nonce 96-bit thành `[nodeId_prefix | monotonic_counter]`, hoặc chuyển sang dùng nonce ngẫu nhiên 192-bit với XChaCha20-Poly1305."
+        knowledge: "Tính duy nhất của nonce phải được đảm bảo trên toàn bộ phạm vi không gian dùng chung một khóa (key-nonce uniqueness domain). Khi nhiều máy chủ dùng chung khóa và đếm độc lập từ 0, va chạm nonce xảy ra ngay lập tức ở thông điệp đầu tiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng dùng counter làm nonce GCM nhưng không lưu bền vững trước khi ghi ciphertext; crash và restore snapshot khiến counter quay lùi và tái sử dụng nonce."
+        resolve: "Loại bỏ hoàn toàn bộ đếm tuần tự phụ thuộc trạng thái lưu trữ cục bộ ở các hệ thống có khả năng crash/rollback snapshot; thay bằng sinh khóa dữ liệu (DEK) ngẫu nhiên mới cho mỗi đối tượng (envelope encryption), hoặc dùng nonce ngẫu nhiên 192-bit với XChaCha20-Poly1305, hoặc kết hợp khóa mới theo mỗi lần khởi động qua KMS/KDF."
+        knowledge: "Snapshot VM/disk quay ngược bộ nhớ bền vững làm bộ đếm quay lùi về các giá trị đã từng dùng với cùng một khóa. Trong thiết kế mật mã phân tán, các cơ chế không phụ thuộc trạng thái đếm (stateless randomness với không gian đủ lớn hoặc per-message key derivation) an toàn hơn counter bền vững trước sự cố hạ tầng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Client sinh nonce GCM ngẫu nhiên 32-bit để tiết kiệm header; ở lưu lượng lớn xác suất collision tăng nhanh và có thể phá vỡ bảo đảm an toàn."
+        resolve: "Bắt buộc sử dụng đúng độ dài nonce chuẩn 96-bit (12 byte) cho AES-GCM kết hợp giới hạn số thông điệp mã hóa dưới cùng một khóa (tối đa khoảng `2^32` lần mã hóa nếu sinh ngẫu nhiên 96-bit), hoặc chuyển sang XChaCha20-Poly1305 (nonce 192-bit) để triệt tiêu nguy cơ va chạm theo nghịch lý ngày sinh."
+        knowledge: "Theo nghịch lý ngày sinh (birthday bound), một nonce ngẫu nhiên 32-bit đạt xác suất va chạm 50% chỉ sau khoảng `2^16` (65.536) thông điệp. Rút ngắn nonce tùy tiện phá vỡ giả định an toàn toán học của AES-GCM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng mã hóa bằng ChaCha20-Poly1305 nhưng tái sử dụng nonce với cùng key; keystream và tag bị ảnh hưởng, làm lộ dữ liệu và phá xác thực."
+        resolve: "Đảm bảo mỗi lần mã hóa với cùng khóa ChaCha20-Poly1305 luôn dùng một nonce duy nhất (96-bit với ChaCha20-Poly1305 chuẩn hoặc 192-bit với XChaCha20-Poly1305), thực hiện xoay khóa tự động trước khi chạm ngưỡng giới hạn hoặc dẫn xuất khóa riêng cho từng thông điệp bằng HKDF."
+        knowledge: "Tương tự AES-GCM, ChaCha20 là stream cipher XOR keystream với plaintext và Poly1305 dùng khóa một lần sinh từ `(key, nonce)`: trùng `(key, nonce)` làm lộ XOR hai plaintext và làm rò rỉ trạng thái khóa dùng một lần của Poly1305 giúp kẻ tấn công giả mạo tag xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Thông điệp AEAD không đưa tenant ID hoặc loại bản ghi vào associated data; ciphertext hợp lệ bị chuyển từ ngữ cảnh tenant này sang tenant khác mà không phát hiện nhầm ngữ cảnh."
+        resolve: "Đưa toàn bộ siêu dữ liệu ngữ cảnh bất biến như `tenantId`, `recordId`, `recordType`, `fieldName` và `keyVersion` vào tham số Additional Authenticated Data (AAD) khi mã hóa và xác minh bắt buộc cùng giá trị ngữ cảnh đó lúc giải mã."
+        knowledge: "AEAD bảo vệ tính bí mật cho plaintext và bảo vệ tính toàn vẹn cho cả ciphertext lẫn AAD; nếu bỏ trống AAD, ciphertext hợp lệ ở bản ghi hoặc tenant A có thể bị sao chép nguyên vẹn sang bản ghi hoặc tenant B (ciphertext transplantation attack) mà vẫn vượt qua kiểm tra tag."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Code xử lý AEAD đọc plaintext trước khi xác minh authentication tag; dữ liệu chưa được xác thực được đưa vào parser và tạo ra side effect trước khi lỗi tag xuất hiện."
+        resolve: "Bắt buộc sử dụng API AEAD một bước trả về plaintext chỉ sau khi xác minh authentication tag thành công; với dữ liệu lớn dạng streaming, chia thành các chunk nhỏ được xác thực độc lập theo thứ tự chunk index (kèm đánh dấu chunk cuối) hoặc chỉ xử lý dữ liệu trong buffer tạm và hủy bỏ hoàn toàn nếu tag thất bại trước khi đưa vào parser nghiệp vụ."
+        knowledge: "Nguyên tắc Cryptographic Doom Principle chỉ ra rằng việc tiêu thụ hay phân tích dữ liệu giải mã trước khi xác thực tag mở ra đường tấn công side-channel, DoS parser và thao túng trạng thái bằng ciphertext giả mạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nhóm tự rút ngắn authentication tag xuống vài byte để giảm overhead; xác suất giả mạo tag tăng và mức bảo vệ không còn phù hợp với threat model."
+        resolve: "Giữ nguyên độ dài authentication tag chuẩn tối thiểu 128-bit (16 byte) cho AES-GCM và ChaCha20-Poly1305 theo khuyến nghị NIST/RFC; không tự cắt ngắn tag để tiết kiệm vài byte băng thông đối với dữ liệu bảo mật thông thường."
+        knowledge: "Authentication tag dài `t` bit chỉ giới hạn xác suất đoán trúng tag giả mạo cho mỗi lần thử ở mức `2^-t`; cắt tag xuống vài byte (ví dụ 32-bit) giảm độ khó giả mạo xuống mức có thể brute-force trực tuyến qua mạng, đặc biệt nếu không có giới hạn tốc độ chặt chẽ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Nguồn ngẫu nhiên mật mã (CSPRNG) và Entropy"
+    cases:
+      - index: 0
+        situation: "Khóa AES được tạo bằng random generator thông thường có seed dựa trên thời gian; attacker dự đoán được seed và thu hẹp không gian tìm kiếm khóa."
+        resolve: "Thay thế bộ sinh số ngẫu nhiên seed theo thời gian bằng CSPRNG chuẩn của hệ điều hành (hoặc tạo khóa trực tiếp trong KMS/HSM) để tạo đủ 128-bit hoặc 256-bit khóa ngẫu nhiên thuần túy, sau đó xoay toàn bộ khóa cũ từng được tạo bằng cơ chế lỗi."
+        knowledge: "Seed dựa trên thời gian hệ thống có không gian tìm kiếm rất nhỏ (chỉ vài triệu giây/mili-giây quanh thời điểm tạo khóa), cho phép kẻ tấn công tái tạo chính xác chuỗi đầu ra của PRNG và tìm ra khóa AES trong thời gian ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng dùng PRNG phục vụ mô phỏng để tạo session secret và key encryption; generator không được thiết kế cho mục đích mật mã nên trạng thái có thể dự đoán."
+        resolve: "Phân tách rạch ròi mục đích: chỉ sử dụng API CSPRNG chuyên dụng của nền tảng/OS cho mọi bí mật, key, salt, IV, nonce và session token; cấm hoàn toàn các thư viện random dùng cho mô phỏng thống kê hoặc game."
+        knowledge: "PRNG phi mật mã (như Mersenne Twister, LCG, Xorshift) tối ưu tốc độ và phân phối thống kê chứ không có tính không thể dự đoán (unpredictability): chỉ cần quan sát một số đầu ra liên tiếp, trạng thái nội bộ có thể bị khôi phục để suy ra các giá trị quá khứ và tương lai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Container khởi động đồng loạt trong môi trường thiếu entropy và tự tạo khóa ngay khi process start; nguồn ngẫu nhiên chưa sẵn sàng làm chất lượng key hoặc nonce không đạt yêu cầu."
+        resolve: "Sử dụng giao diện hệ điều hành đảm bảo chặn đến khi pool CSPRNG được seed đầy đủ (như `getrandom()` không cờ non-blocking trên Linux hiện đại hoặc đảm bảo hạt nhân có `virtio-rng`), truyền entropy từ host vào container/VM, và tốt nhất ủy thác việc tạo khóa cho KMS/HSM tập trung thay vì tự sinh lúc boot."
+        knowledge: "Máy ảo và container khởi động đồng loạt dễ rơi vào trạng thái trùng lặp hoặc nghèo entropy đầu vào ở giai đoạn early boot nếu đọc từ nguồn non-blocking chưa khởi tạo xong, làm nhiều thực thể sinh ra cùng chuỗi bí mật hoặc khóa yếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Tiến trình fork sau khi khởi tạo PRNG và hai tiến trình con tiếp tục dùng cùng trạng thái; chúng sinh ra chuỗi random trùng nhau cho nonce hoặc token."
+        resolve: "Ưu tiên đọc trực tiếp từ CSPRNG cấp hệ điều hành (tự động cô lập theo kernel) thay vì bộ sinh trạng thái user-space, hoặc nếu thư viện mật mã có bộ đệm user-space thì bắt buộc dùng phiên bản hỗ trợ tự động reseed sau `fork()` (như cơ chế `MADV_WIPEONFORK` hoặc hook `pthread_atfork`) và kiểm tra trạng thái sau phân nhánh tiến trình."
+        knowledge: "Khi tiến trình cha khởi tạo PRNG trong bộ nhớ user-space rồi gọi `fork()`, hai tiến trình con kế thừa bản sao chính xác cùng một trạng thái nội bộ nên sẽ sinh ra chuỗi số ngẫu nhiên y hệt nhau (nonce/key collision nghiêm trọng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm dùng UUID v1 hoặc ID tuần tự làm khóa bí mật; cấu trúc và dữ liệu thời gian khiến giá trị dễ dự đoán hơn một secret sinh từ CSPRNG."
+        resolve: "Không bao giờ dùng UUID v1/v2/v6/v7 hoặc ID tuần tự làm khóa bí mật hay bearer token; thay bằng chuỗi byte ngẫu nhiên tối thiểu 128–256 bit sinh trực tiếp từ CSPRNG (hoặc tối thiểu UUID v4 sinh từ CSPRNG khi chỉ cần định danh ngẫu nhiên đủ entropy)."
+        knowledge: "UUID v1 nhúng dấu thời gian độ phân giải 100ns, clock sequence và địa chỉ MAC nên có cấu trúc cố định và cực kỳ dễ dự đoán (predictable), chỉ đáp ứng tính duy nhất (uniqueness) chứ hoàn toàn không có tính bí mật hay không dự đoán được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Băm mật khẩu (Password Hashing), Salt, Work Factor và Pepper"
+    cases:
+      - index: 0
+        situation: "Mật khẩu người dùng được băm bằng SHA-256 một vòng; tốc độ hash cao giúp attacker thử hàng tỷ candidate offline sau khi database bị lộ."
+        resolve: "Chuyển sang dùng hàm dẫn xuất khóa chuyên dụng cho mật khẩu (Password-Based KDF) chậm có chủ đích và tiêu tốn bộ nhớ như Argon2id (ưu tiên), scrypt hoặc bcrypt với chi phí tính toán phù hợp; đồng thời thực hiện nâng cấp dần bản băm của người dùng khi họ đăng nhập lại."
+        knowledge: "Các hàm băm đa dụng như SHA-256 được thiết kế để chạy cực nhanh trên CPU/GPU/ASIC, cho phép kẻ tấn công thử hàng chục tỷ mật khẩu mỗi giây khi cơ sở dữ liệu bị lộ. Password hashing bắt buộc phải chậm và kháng phần cứng song song (memory-hard)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Password hash có salt ngẫu nhiên riêng nhưng hệ thống dùng salt cố định cho toàn bộ tài khoản; các mật khẩu giống nhau tạo hash giống nhau và precomputation hiệu quả hơn."
+        resolve: "Tạo riêng cho mỗi mật khẩu một salt ngẫu nhiên duy nhất tối thiểu 128-bit (16 byte) từ CSPRNG và lưu salt cùng chuỗi chuẩn hóa (như định dạng PHC string) ngay trong cột hash của từng tài khoản."
+        knowledge: "Salt cố định toàn cục không ngăn được việc hai tài khoản dùng chung mật khẩu cho ra hash giống hệt nhau (lộ mật khẩu trùng và cho phép tấn công từ điển tính trước một lần cho toàn bộ bảng). Per-user unique salt vô hiệu hóa hoàn toàn rainbow table và ép attacker phải bẻ khóa riêng từng tài khoản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng dùng Argon2id nhưng đặt memory cost quá thấp để giảm thời gian đăng nhập; chi phí dò offline không còn đủ cao trước phần cứng hiện đại."
+        resolve: "Đo hiệu năng thực tế trên phần cứng xác thực (mục tiêu độ trễ khoảng 150–500ms cho mỗi lần kiểm tra đăng nhập) để cấu hình cân bằng Argon2id theo khuyến nghị hiện hành (ví dụ memory cost >= 19–64 MiB, iterations >= 2–3, parallelism phù hợp) và lưu tham số phiên bản trong hash string để dễ tăng cấu hình về sau."
+        knowledge: "Ưu thế kháng GPU/ASIC của Argon2id đến từ yêu cầu bộ nhớ lớn (memory-hardness): nếu đặt memory cost quá thấp, thuật toán suy giảm về gần giống PBKDF2 thuần CPU và dễ bị tăng tốc hàng loạt trên phần cứng song song."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Pepper được lưu trong cùng database với password hashes; khi database bị exfiltrate, yếu tố bí mật bổ sung cũng bị lấy cùng."
+        resolve: "Lưu trữ pepper tách biệt hoàn toàn khỏi database (đặt trong Secret Manager/HSM hoặc biến môi trường cấu hình bảo mật ở tầng ứng dụng/HSM), áp dụng HMAC-SHA-256 hoặc tham số khóa bí mật của Argon2id với pepper này, và hỗ trợ định danh phiên bản pepper để có thể xoay vòng có kiểm soát."
+        knowledge: "Pepper là bí mật cấp hệ thống đóng vai trò phòng thủ chiều sâu chống lộ database (ví dụ qua SQL injection hoặc lộ file backup): nếu để chung pepper trong cùng database với password hash thì khi database bị trích xuất, pepper mất hoàn toàn tác dụng bảo vệ bổ sung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Hash an toàn, HMAC, tách biệt khóa và chống Replay"
+    cases:
+      - index: 0
+        situation: "Hệ thống vẫn dùng MD5 để xác minh chữ ký hoặc tính fingerprint cho artifact quan trọng; collision attacks khiến hai nội dung khác nhau có thể có cùng digest."
+        resolve: "Loại bỏ hoàn toàn MD5 (và SHA-1) khỏi mọi chức năng bảo mật như chữ ký số, kiểm tra toàn vẹn artifact, hay fingerprint tin cậy; nâng cấp lên SHA-256, SHA-384 hoặc SHA-3-256 (kèm HMAC hoặc chữ ký số nếu cần xác thực nguồn gốc)."
+        knowledge: "MD5 đã bị phá vỡ hoàn toàn về tính kháng va chạm (collision resistance) và có thể tạo ra hai tệp khác nhau có cùng mã băm với chi phí tính toán thấp trên máy cá nhân (chosen-prefix collision), dẫn tới nguy cơ tráo đổi artifact hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một giao thức tự ghép secret prefix với message rồi dùng SHA-256 làm MAC; length-extension attack có thể cho phép mở rộng thông điệp mà không biết secret."
+        resolve: "Thay thế ngay cấu trúc tự chế `SHA-256(secret || message)` bằng chuẩn HMAC-SHA-256 (hoặc KMAC/BLAKE2 keyed mode) do thư viện mật mã chuẩn cung cấp, và xoay khóa cũ đã dùng với giao thức tự chế."
+        knowledge: "Các hàm băm cấu trúc Merkle-Damgard (như SHA-256, SHA-512) dễ bị tấn công kéo dài độ dài (length-extension attack): khi biết `H(secret || M)` và độ dài `secret || M`, attacker có thể nối thêm dữ liệu `M'` và tính hợp lệ `H(secret || M || padding || M')` mà không cần biết `secret`. Cấu trúc băm lồng hai lớp của HMAC chặn hoàn toàn lỗ hổng này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "HMAC được xác minh bằng so sánh chuỗi thông thường dừng tại byte khác đầu tiên; timing có thể tiết lộ thông tin về tag hợp lệ."
+        resolve: "Thay phép so sánh chuỗi/mảng thông thường bằng hàm so sánh hằng thời gian của thư viện chuẩn (như `timingSafeEqual`, `compare_digest`, `MessageDigest.isEqual`) trên mảng byte đã giải mã có cùng độ dài."
+        knowledge: "Hàm so sánh thoát sớm (early-exit) dừng ngay tại byte sai lệch đầu tiên, tạo ra chênh lệch thời gian xử lý tỷ lệ thuận với số byte khớp đầu tiên. Qua nhiều lần đo thống kê, kẻ tấn công có thể dò từng byte một của HMAC tag hợp lệ (timing side-channel attack)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng dùng cùng một secret cho HMAC webhook, session token và key derivation; lộ một mục đích làm ảnh hưởng các miền bảo mật còn lại."
+        resolve: "Áp dụng nguyên tắc tách biệt khóa (key separation): cấp khóa độc lập cho từng mục đích, hoặc giữ một root key duy nhất rồi dùng HKDF với chuỗi `info`/`context` tường minh khác nhau (`webhook-hmac`, `session-signing`, `data-enc`) để dẫn xuất các khóa con tách biệt hoàn toàn."
+        knowledge: "Dùng chung một khóa cho nhiều giao thức mật mã khác nhau phá vỡ giả định cô lập miền (domain separation), tạo ra rủi ro tương tác chéo (cross-protocol attack) và khiến một sự cố rò rỉ ở một tính năng làm sụp đổ toàn bộ các lớp bảo mật khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Webhook HMAC chỉ ký body nhưng không ràng buộc timestamp hoặc nonce; một request hợp lệ bị ghi lại có thể được phát lại nhiều lần."
+        resolve: "Đưa `timestamp` (và `nonce` hoặc `eventId` duy nhất nếu yêu cầu chống phát lại tuyệt đối) vào dữ liệu được ký HMAC (ví dụ ký `timestamp + '.' + rawBody`), từ chối request có `timestamp` lệch ngoài cửa sổ cho phép (như `±300s`) và lưu vết `nonce`/`eventId` đã xử lý trong cache có TTL tối thiểu bằng cửa sổ thời gian đó."
+        knowledge: "Chữ ký HMAC thuần trên payload chỉ chứng minh thông điệp từng được tạo bởi bên giữ khóa và chưa bị sửa, không chứng minh tính mới (freshness). Thiếu ràng buộc thời gian và tính duy nhất khiến kẻ nghe lén hoặc nắm log HTTP có thể phát lại (replay attack) webhook hợp lệ nhiều lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng xác minh HMAC trên JSON đã parse rồi serialize lại; khác biệt canonicalization, whitespace hoặc thứ tự field khiến chữ ký không đại diện cho bytes thực tế đã nhận."
+        resolve: "Tính và xác minh HMAC trực tiếp trên raw request body bytes nguyên bản nhận được từ socket trước khi gọi JSON parser; nếu kiến trúc bắt buộc biến đổi JSON qua nhiều chặng trước khi xác minh, hai bên phải thống nhất một chuẩn canonical JSON tất định nghiêm ngặt (RFC 8785 - JCS)."
+        knowledge: "JSON không quy định thứ tự khóa, khoảng trắng hay cách định dạng số học, nên parse rồi serialize lại thường tạo chuỗi byte khác với dữ liệu đã ký ban đầu và gây sai chữ ký hoặc mở ra kẽ hở parser differential."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Chữ ký số, mã hóa bất đối xứng (RSA/ECDSA) và Hybrid Encryption"
+    cases:
+      - index: 0
+        situation: "Nhóm dùng chữ ký số nhưng phân phối public key qua cùng kênh không xác thực; attacker thay public key và khiến người nhận tin chữ ký giả."
+        resolve: "Phân phối public key qua kênh có xác thực độc lập: sử dụng chứng chỉ số (X.509) do CA tin cậy ký và kiểm chứng chain, hoặc ghim fingerprint khóa công khai (pinning) qua kênh thiết lập ngoài băng (out-of-band) hay cấu hình quản trị được bảo vệ toàn vẹn."
+        knowledge: "Khóa công khai không cần giữ bí mật nhưng bắt buộc phải đảm bảo tính toàn vẹn và xác thực chủ sở hữu (authenticity). Nếu attacker có thể chèn khóa công khai của mình trên kênh truyền không xác thực (MITM), mọi kiểm tra chữ ký sau đó đều bị qua mặt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng xác minh chữ ký thành công nhưng không kiểm tra certificate chain hoặc danh tính gắn với public key; chữ ký chứng minh có private key tương ứng nhưng không chứng minh người ký là đối tác mong đợi."
+        resolve: "Thực hiện quy trình xác thực PKI đầy đủ trước khi tin kết quả kiểm tra chữ ký: xác minh chuỗi chứng chỉ tới trust anchor được cấu hình rõ, kiểm tra thời hạn hiệu lực, trạng thái thu hồi, mục đích sử dụng (KeyUsage/EKU) và đối chiếu định danh chủ thể (`SAN`/`Subject`) đúng với đối tác dự kiến."
+        knowledge: "Xác minh chữ ký thành công chỉ chứng tỏ thông điệp khớp với một cặp khóa nào đó, không trả lời được câu hỏi khóa đó thuộc về ai. Bỏ qua xác thực danh tính và chuỗi chứng chỉ cho phép bất kỳ thực thể nào tự tạo cặp khóa đều có thể ký giả mạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hệ thống ký JSON nhưng không có quy tắc canonicalization thống nhất; hai bên diễn giải thứ tự field hoặc encoding khác nhau và kết quả xác minh không nhất quán."
+        resolve: "Thay vì ký lên JSON thô dễ biến đổi, áp dụng chuẩn đóng gói có cấu trúc như JWS (RFC 7515 — ký trực tiếp trên chuỗi Base64URL của payload bytes gốc) hoặc áp dụng chuẩn JSON Canonicalization Scheme (RFC 8785) đồng nhất ở cả bên ký và bên xác minh, kèm bộ test vector kiểm chứng chéo."
+        knowledge: "Chữ ký số ký trên chuỗi byte chính xác: khác biệt dù chỉ một dấu cách, thứ tự trường hay escape Unicode khi serialize JSON giữa hai ngôn ngữ sẽ làm chữ ký không khớp hoặc gây lỗ hổng xác minh không nhất quán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Thiết bị ký ECDSA dùng nonce kém ngẫu nhiên và lặp lại giữa hai thông điệp; từ các chữ ký có thể suy ra private signing key."
+        resolve: "Chuyển sang dùng ECDSA tất định theo chuẩn RFC 6979 (sinh giá trị `k` tất định từ khóa bí mật và hash thông điệp) hoặc Ed25519 (tích hợp sẵn cơ chế sinh nonce tất định an toàn), tuyệt đối không tự sinh tham số `k` ngẫu nhiên bằng bộ sinh số kém chất lượng; đồng thời thu hồi ngay khóa ký nếu nghi từng xảy ra lặp nonce."
+        knowledge: "Trong ECDSA, nếu cùng một giá trị nonce `k` được tái sử dụng cho hai thông điệp khác nhau `m1`, `m2`, kẻ tấn công có thể lập tức giải phương trình tuyến tính từ `(r, s1, s2, h1, h2)` để khôi phục chính xác private signing key dài hạn chỉ từ hai chữ ký công khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "API xác minh RSA signature bằng PKCS#1 v1.5 ở nơi có thể dùng RSA-PSS; cấu hình tương thích cũ được giữ mà không đánh giá các rủi ro và yêu cầu xác minh chặt chẽ."
+        resolve: "Ưu tiên nâng cấp các giao thức mới và cặp khóa ký sang thuật toán RSA-PSS (với SHA-256 trở lên) hoặc Ed25519/ECDSA; nếu bắt buộc giữ xác minh PKCS#1 v1.5 cho tương thích ngược, phải dùng thư viện chuẩn kiểm tra nghiêm ngặt toàn bộ cấu trúc padding ASN.1 (chống tấn công Bleichenbacher e=3 signature forgery) và cố định danh sách thuật toán cho phép."
+        knowledge: "RSA PKCS#1 v1.5 là lược đồ đệm tất định cũ từng phát sinh nhiều lỗ hổng cài đặt khi parser kiểm tra padding lỏng lẻo (đặc biệt với số mũ công khai nhỏ). RSA-PSS bổ sung tính ngẫu nhiên xác suất (salt) và có chứng minh an toàn mật mã chặt chẽ hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng dùng RSA raw encryption không padding cho dữ liệu do người dùng kiểm soát; ciphertext có cấu trúc và không đạt tính an toàn của RSA-OAEP."
+        resolve: "Cấm tuyệt đối mã hóa RSA thô (raw/textbook RSA) và thay bằng RSA-OAEP (với SHA-256 trở lên) khi cần mã hóa khóa đối xứng ngắn, hoặc chuyển sang trao đổi khóa ECDHE/X25519 kết hợp AEAD."
+        knowledge: "Textbook RSA mang tính tất định (cùng plaintext và public key luôn cho ra cùng ciphertext) và có tính đồng cấu nhân (multiplicative homomorphic), khiến ciphertext dễ bị biến đổi, đoán thử từ điển plaintext và hoàn toàn không đạt chuẩn an toàn IND-CPA/IND-CCA2 như RSA-OAEP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm dùng RSA public-key encryption để mã hóa file lớn trực tiếp; giới hạn kích thước và hiệu năng khiến hệ thống cần mô hình hybrid encryption với data key đối xứng."
+        resolve: "Áp dụng kiến trúc hybrid encryption: sinh một Data Encryption Key (DEK) đối xứng ngẫu nhiên (ví dụ 256-bit) để mã hóa toàn bộ tệp lớn bằng AEAD (AES-GCM/ChaCha20-Poly1305), sau đó chỉ mã hóa DEK bằng RSA-OAEP (hoặc bọc khóa qua KMS/ECIES) và lưu kèm DEK đã bọc cùng ciphertext tệp."
+        knowledge: "Mã hóa bất đối xứng (RSA) bị giới hạn kích thước đầu vào nhỏ hơn độ dài modulus trừ phần padding và chậm hơn hàng nghìn lần so với mã hóa đối xứng. Hybrid encryption kết hợp được khả năng phân phối khóa công khai của mã hóa bất đối xứng với tốc độ và khả năng xử lý dữ liệu lớn của mật mã đối xứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng dùng cùng một cặp khóa RSA cho ký số và giải mã; compromise hoặc misuse ở một mục đích ảnh hưởng cả hai miền và làm khó quản lý vòng đời."
+        resolve: "Tạo hai cặp khóa độc lập với mục đích sử dụng tách biệt: một cặp khóa chỉ dành cho chữ ký số (`KeyUsage: digitalSignature`, thuật toán RSA-PSS/Ed25519) và một cặp khóa riêng dành cho mã hóa/trao đổi khóa (`KeyUsage: keyEncipherment`, thuật toán RSA-OAEP/X25519), quản lý vòng đời và chính sách thu hồi riêng cho từng cặp."
+        knowledge: "Trong RSA, thao tác ký và giải mã đều sử dụng cùng phép lũy thừa với khóa bí mật `d`: dùng chung một cặp khóa mở ra nguy cơ tấn công đa giao thức (kẻ tấn công gửi ciphertext cần giải mã đội lốt dữ liệu yêu cầu ký, hoặc dùng oracle giải mã để tạo chữ ký giả) và làm xung đột chính sách lưu trữ với thu hồi khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Key Derivation (KDF), KMS, Envelope Encryption, Rotation và bảo vệ Secret"
+    cases:
+      - index: 0
+        situation: "HKDF dùng cùng input key material nhưng bỏ trống context/info cho nhiều mục đích; các derived keys không được tách biệt rõ theo protocol, tenant hoặc chức năng."
+        resolve: "Bắt buộc truyền tham số `info` (context string tường minh gắn với tên giao thức, phiên bản, `tenantId` và mục đích khóa như `v1|tenant-42|aes-gcm-data`) vào hàm HKDF-Expand để dẫn xuất các khóa con tách biệt hoàn toàn theo từng ngữ cảnh dù dùng chung Input Key Material."
+        knowledge: "Trường `info` trong HKDF (RFC 5869) thực hiện tách miền mật mã (cryptographic domain separation) và ràng buộc ngữ cảnh (key binding), đảm bảo khóa sinh ra cho mục đích hoặc tenant này không bao giờ trùng lặp hoặc bị tái sử dụng nhầm sang mục đích hay tenant khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng dùng PBKDF2 để derive encryption key nhưng không lưu salt và tham số phiên bản; sau nâng cấu hình, dữ liệu cũ khó được giải mã hoặc migrate có kiểm soát."
+        resolve: "Sinh salt ngẫu nhiên tối thiểu 128-bit cho mỗi lần dẫn xuất khóa mã hóa và lưu kèm `(kdfAlgorithm, iterationCount, salt, keyVersion)` dưới dạng siêu dữ liệu rõ cùng ciphertext; nhờ vậy hệ thống có thể giải mã dữ liệu cũ và nâng cấp dần (re-encrypt) sang tham số mạnh hơn khi người dùng đăng nhập."
+        knowledge: "Nếu không lưu salt và phiên bản tham số dẫn xuất khóa (KDF parameters) đi kèm dữ liệu đã mã hóa, mọi thay đổi nhằm tăng số vòng lặp hay chuyển thuật toán về sau sẽ làm mất khả năng tái tạo đúng khóa để giải mã dữ liệu lịch sử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Envelope encryption lưu ciphertext cùng data encryption key ở dạng plaintext trong metadata; attacker chỉ cần lấy object storage là có cả dữ liệu lẫn khóa giải mã."
+        resolve: "Luôn bọc (wrap/encrypt) Data Encryption Key (DEK) bằng Key Encryption Key (KEK) trong KMS/HSM trước khi lưu cùng ciphertext, chỉ giữ DEK bản rõ tạm thời trong RAM khi mã hóa/giải mã rồi xóa ngay khỏi bộ nhớ; kiểm tra và tái bọc toàn bộ đối tượng từng lưu nhầm DEK plaintext."
+        knowledge: "Bản chất của envelope encryption là tách quyền truy cập storage khỏi quyền truy cập KMS: lưu ciphertext kèm DEK dạng bản rõ triệt tiêu hoàn toàn lớp bảo vệ mật mã, biến bất kỳ ai đọc được object storage đều có thể tự giải mã dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Data key được mã hóa bằng KMS key nhưng quyền decrypt của workload quá rộng; một service bị chiếm quyền có thể giải mã dữ liệu ngoài phạm vi nghiệp vụ."
+        resolve: "Áp dụng nguyên tắc đặc quyền tối thiểu trên KMS policy: phân tách KEK theo từng dịch vụ, môi trường hoặc nhóm tenant, chỉ cấp quyền `kms:Decrypt` cho đúng workload cần dùng kết hợp điều kiện Encryption Context (ràng buộc `tenantId`/`service`) để một service bị chiếm quyền không thể giải mã dữ liệu của miền khác."
+        knowledge: "KMS bảo vệ khóa gốc nhưng không ngăn được lạm dụng nếu chính sách IAM/ACL cho phép một workload giải mã mọi khóa hoặc mọi dữ liệu. Encryption Context hoạt động như AAD ở tầng KMS, buộc kẻ gọi phải khớp ngữ cảnh mới được giải mã DEK."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "KMS key rotation hoàn tất nhưng ứng dụng không lưu key version hoặc key ID cùng ciphertext; sau rotation, hệ thống không biết phải dùng key nào để giải mã dữ liệu cũ."
+        resolve: "Gắn kèm định danh phiên bản khóa (`keyId` / `keyVersion`) vào cấu trúc header/envelope của mỗi ciphertext (hoặc vào Encryption Context), bảo đảm bộ giải mã đọc `keyVersion` trước để gọi đúng khóa giải mã dữ liệu cũ mà không cần thử tuần tự nhiều khóa."
+        knowledge: "Xoay vòng khóa (key rotation) trong hệ thống lưu trữ dữ liệu lâu dài đòi hỏi khả năng giải mã nhiều thế hệ ciphertext song song. Thiếu metadata định danh phiên bản khóa sẽ phá vỡ khả năng giải mã dữ liệu lịch sử ngay sau lần xoay khóa đầu tiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm revoke hoặc disable master key ngay sau rotation mà chưa re-encrypt hoặc xác nhận khả năng decrypt dữ liệu cũ; bản backup và ciphertext lưu trữ trở nên không thể khôi phục."
+        resolve: "Duy trì các phiên bản khóa cũ ở trạng thái chỉ-giải-mã (`decrypt-only` / ngừng cấp mã hóa mới nhưng giữ quyền giải mã) trong suốt vòng đời lưu trữ dữ liệu cũ; chỉ lên lịch hủy/thu hồi vĩnh viễn sau khi đã chạy batch re-encryption toàn bộ ciphertext lẫn các bản backup liên quan lên khóa mới và kiểm chứng đọc lại thành công."
+        knowledge: "Mất hoặc hủy master key khi vẫn còn dữ liệu được bọc bởi khóa đó đồng nghĩa với mất dữ liệu vĩnh viễn (crypto-shredding ngoài ý muốn). Quản trị vòng đời khóa phải tách biệt trạng thái 'ngừng dùng để mã hóa mới' với trạng thái 'hủy hoàn toàn quyền giải mã'."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Private signing key được export thành file để tiện triển khai trên nhiều node; bản sao nằm trong filesystem và backup không được bảo vệ như HSM hoặc KMS."
+        resolve: "Giữ khóa ký riêng (root/signing key) không thể xuất ra ngoài (non-exportable) bên trong HSM hoặc dịch vụ KMS để mọi phép ký thực hiện qua API được kiểm soát truy cập và ghi audit log; nếu bắt buộc phải ký cục bộ hiệu năng cao, sử dụng chứng chỉ ngắn hạn do CA/HSM cấp phát cho từng node thay vì sao chép khóa gốc."
+        knowledge: "Khi private key được xuất thành tệp trên hệ thống tệp và bản sao lưu, số lượng điểm có thể làm lộ khóa nhân lên theo từng máy chủ và bản backup, khiến việc thu hồi và xác định phạm vi lộ khóa trở nên bất khả thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng ghi key material hoặc plaintext nhạy cảm vào debug log khi lỗi mã hóa; người có quyền đọc log có thể lấy bí mật mà không cần quyền KMS."
+        resolve: "Triển khai bộ lọc log (log redaction) và quy ước lập trình cấm tuyệt đối truyền biến chứa key material, secret, token hoặc plaintext nhạy cảm vào chuỗi log/exception message; chỉ ghi `keyId`, `algorithm`, `errorCode` và `requestId` để chẩn đoán sự cố, đồng thời xoay ngay các khóa từng xuất hiện trong log."
+        knowledge: "Hệ thống tập trung log thường được lưu dài hạn và mở quyền truy cập cho nhiều đội ngũ vận hành/phát triển. Rò rỉ bí mật mật mã vào log làm vô hiệu hóa toàn bộ kiểm soát truy cập chặt chẽ của KMS và bộ nhớ bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Quy trình zeroization xóa buffer gốc nhưng secret vẫn còn trong bản sao immutable, crash dump hoặc swap; dữ liệu nhạy cảm tiếp tục tồn tại ngoài vùng dự kiến."
+        resolve: "Sử dụng mảng byte có thể thay đổi trực tiếp (mutable byte buffers) và bộ nhớ khóa không cho phép hoán trang (`mlock` / secure memory allocator), tắt core/crash dump trên môi trường chứa bí mật, xóa sạch buffer trong khối cleanup ngay sau khi dùng, và ưu tiên giữ khóa gốc trong KMS/HSM để ứng dụng chỉ nắm khóa phiên ngắn hạn."
+        knowledge: "Các chuỗi bất biến (immutable strings), bộ thu gom rác di chuyển vùng nhớ, file swap trên đĩa và crash dump có thể giữ bản sao bí mật lâu hơn vòng đời biến logic trong code. Giảm thiểu sự hiện diện của bí mật trong RAM ứng dụng hiệu quả hơn việc cố xóa hoàn toàn ở tầng ngôn ngữ bậc cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Xác thực Certificate (Hostname/SAN/OCSP/EKU) và mTLS"
+    cases:
+      - index: 0
+        situation: "TLS client chỉ kiểm tra certificate chain mà bỏ qua hostname verification; chứng chỉ hợp lệ của domain khác vẫn có thể được dùng để giả mạo endpoint."
+        resolve: "Bật bắt buộc kiểm tra khớp hostname (hostname verification theo RFC 6125/9110) cùng với kiểm tra certificate chain trên mọi TLS client (kể cả kết nối giữa các service nội bộ), và nghiêm cấm tắt verifier hostname trong cấu hình HTTP client."
+        knowledge: "Xác minh chuỗi chứng chỉ chỉ chứng minh chứng chỉ đó được cấp bởi một CA tin cậy cho một domain nào đó, chứ không chứng minh nó thuộc về máy chủ mà client đang muốn kết nối. Bỏ qua hostname verification cho phép attacker dùng bất kỳ chứng chỉ hợp lệ nào của domain khác để thực hiện MITM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Certificate có Common Name đúng nhưng Subject Alternative Name không chứa hostname; client cũ và mới xử lý khác nhau và kết nối có thể bị từ chối hoặc xác minh sai."
+        resolve: "Cấp phát lại mọi chứng chỉ máy chủ với đầy đủ danh sách hostname/IP hợp lệ nằm trong trường mở rộng Subject Alternative Name (SAN) theo chuẩn hiện đại, không dựa vào trường Common Name (CN) cũ để định danh máy chủ."
+        knowledge: "Theo RFC 6125 và chính sách của các trình duyệt/thư viện TLS hiện đại (CA/Browser Forum), trường `Subject Alternative Name (SAN)` là nguồn chuẩn duy nhất để đối chiếu hostname, còn trường `CN` đã bị loại bỏ (deprecated) và thường bị từ chối khi xác minh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Client tin mọi certificate tự ký được cài trong trust store toàn cục; một certificate thử nghiệm bị thêm nhầm có thể trở thành trust anchor cho kết nối production."
+        resolve: "Gỡ bỏ toàn bộ chứng chỉ tự ký và CA thử nghiệm khỏi trust store production; thiết lập trust store tối thiểu riêng biệt cho từng môi trường/dịch vụ (application-scoped trust store) chỉ chứa đúng Root/Intermediate CA cần thiết và tách biệt hoàn toàn PKI thử nghiệm khỏi PKI production."
+        knowledge: "Trust store toàn cục chứa tập chứng chỉ neo tin cậy (trust anchors) cho toàn bộ tiến trình: thêm một chứng chỉ tự ký thử nghiệm vào trust store chung vô tình biến nó thành một tổ chức cấp chứng chỉ hợp lệ cho mọi kết nối đi ra, tạo lỗ hổng MITM nghiêm trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "TLS verifier không kiểm tra certificate expiry hoặc dùng đồng hồ hệ thống sai; chứng chỉ hết hạn vẫn được chấp nhận hoặc chứng chỉ mới bị từ chối."
+        resolve: "Bật kiểm tra nghiêm ngặt khoảng thời gian hiệu lực (`notBefore <= now <= notAfter`) trong mọi bộ xác minh TLS, đồng thời đồng bộ đồng hồ hệ thống bằng NTP/PTP tin cậy kèm giám sát cảnh báo lệch giờ để tránh chấp nhận chứng chỉ hết hạn hoặc từ chối nhầm chứng chỉ mới."
+        knowledge: "Thời hạn hiệu lực là ranh giới vòng đời cốt lõi của chứng chỉ: bỏ qua kiểm tra expiry khiến các chứng chỉ cũ (có thể đã lộ khóa hoặc dùng thuật toán yếu) tiếp tục được tin cậy mãi mãi, còn đồng hồ hệ thống sai làm phá vỡ hoàn toàn tính chính xác của bước kiểm tra này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Certificate đã bị CA thu hồi nhưng client không kiểm tra OCSP/CRL theo chính sách; chứng chỉ compromise tiếp tục được tin cậy."
+        resolve: "Bật OCSP Stapling trên máy chủ TLS kết hợp chính sách kiểm tra thu hồi (OCSP/CRL hoặc cơ chế danh sách thu hồi đồng bộ) tại client cho các kết nối quan trọng; với dịch vụ nội bộ, kết hợp chứng chỉ có thời hạn sống ngắn (short-lived certs) để giảm phụ thuộc vào hạ tầng kiểm tra thu hồi trực tuyến."
+        knowledge: "Khi khóa bí mật bị lộ trước ngày hết hạn ghi trên chứng chỉ, cơ chế thu hồi (CRL/OCSP) là cách thông báo chứng chỉ không còn tin cậy. Nếu client bỏ qua bước kiểm tra thu hồi (hoặc mặc định soft-fail quá lỏng), chứng chỉ bị đánh cắp vẫn có thể dùng để giả mạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "PKI client xác minh certificate chain nhưng không kiểm tra EKU hoặc key usage; chứng chỉ chỉ dành cho mục đích khác vẫn được chấp nhận để xác thực client."
+        resolve: "Cấu hình bộ xác minh PKI kiểm tra bắt buộc cả `KeyUsage` và `Extended Key Usage (EKU)` phù hợp đúng ngữ cảnh sử dụng (ví dụ bắt buộc `id-kp-clientAuth` cho client mTLS và `id-kp-serverAuth` cho TLS server), đồng thời từ chối chứng chỉ CA hoặc chứng chỉ ký code/email dùng sai mục đích."
+        knowledge: "Một chứng chỉ hợp lệ có thể được cấp cho mục đích hoàn toàn khác (như S/MIME email hoặc ký mã); bỏ qua kiểm tra `KeyUsage`/`EKU` cho phép kẻ tấn công tái sử dụng chứng chỉ cấp cho mục đích ít nhạy cảm hơn để vượt qua xác thực mTLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "mTLS chỉ chứng minh client sở hữu private key của certificate; ứng dụng gán mọi certificate do CA nội bộ cấp cùng một quyền admin mà không ánh xạ danh tính và authorization."
+        resolve: "Tách bạch xác thực mTLS (AuthN) khỏi phân quyền (AuthZ): trích xuất định danh cụ thể từ chứng chỉ client (như URI/DNS trong `SAN` hoặc `SPIFFE ID`), ánh xạ sang `serviceIdentity`/`principal` cụ thể và áp dụng kiểm soát truy cập theo từng dịch vụ/tài nguyên thay vì tin cậy đồng loạt mọi chứng chỉ do CA nội bộ cấp."
+        knowledge: "Chứng chỉ mTLS hợp lệ chỉ chứng minh client thuộc cùng hệ thống PKI nội bộ và nắm khóa riêng tương ứng; coi mọi thực thể có chứng chỉ nội bộ đều có quyền admin vi phạm nguyên tắc đặc quyền tối thiểu và mở đường cho di chuyển ngang khi một dịch vụ phụ bị xâm nhập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Kiến trúc PKI/TLS, Wildcard, Forward Secrecy và gia hạn chứng chỉ"
+    cases:
+      - index: 0
+        situation: "Wildcard certificate cho *.example.com được dùng cho cả subdomain do bên thứ ba quản lý; compromise một subdomain có thể ảnh hưởng phạm vi tin cậy rộng hơn dự kiến."
+        resolve: "Không dùng chung wildcard certificate với bất kỳ subdomain nào do bên thứ ba vận hành hoặc có mức độ tin cậy khác nhau; cấp chứng chỉ cụ thể theo từng hostname (hoặc tách subdomain bên thứ ba sang domain riêng với chứng chỉ độc lập) để cô lập bán kính ảnh hưởng."
+        knowledge: "Chia sẻ wildcard certificate đồng nghĩa với chia sẻ chung một khóa bí mật cho mọi subdomain cùng cấp: nếu bên thứ ba vận hành một subdomain bị xâm nhập và lộ private key, kẻ tấn công có thể giả mạo TLS cho toàn bộ các dịch vụ khác khớp wildcard đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "CA private key được lưu trên máy chủ web online cùng với private key của website; compromise server ứng dụng có thể dẫn đến giả mạo certificate cho nhiều dịch vụ."
+        resolve: "Đưa Root CA private key vào trạng thái offline hoàn toàn trong HSM/kho lưu trữ cách ly vật lý, chỉ dùng Intermediate CA được bảo vệ bằng HSM chuyên dụng (tách biệt hẳn khỏi các máy chủ ứng dụng web) để phát hành chứng chỉ lá tự động qua ACME hoặc PKI service."
+        knowledge: "Chứng chỉ tin cậy dựa trên mô hình phân cấp ủy thác: nếu khóa riêng của CA nằm trên máy chủ web tiếp xúc trực tiếp với internet, một lỗ hổng ở tầng ứng dụng đủ để kẻ tấn công tự ký chứng chỉ hợp lệ cho bất kỳ dịch vụ nào trong hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "TLS server cho phép protocol và cipher suite lỗi thời để hỗ trợ client cũ; attacker có thể ép kết nối xuống cấu hình yếu hơn nếu không có chính sách chống downgrade."
+        resolve: "Vô hiệu hóa hoàn toàn TLS 1.0, TLS 1.1, SSLv3 và các cipher suite yếu (RC4, 3DES, NULL, EXPORT, RSA key exchange không có PFS); chỉ bật TLS 1.2 (với tập AEAD + ECDHE chuẩn) và ưu tiên TLS 1.3 theo cấu hình Modern/Intermediate, đồng thời bật hỗ trợ cơ chế chống hạ cấp chuẩn như `TLS_FALLBACK_SCSV`."
+        knowledge: "Hỗ trợ các giao thức và thuật toán lỗi thời tạo bề mặt tấn công hạ cấp (protocol/cipher downgrade attacks như POODLE, BEAST, Logjam, FREAK) giúp kẻ tấn công chủ động ép phiên kết nối về chuẩn yếu rồi giải mã hoặc giả mạo lưu lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "TLS kết thúc tại load balancer rồi traffic nội bộ đi plaintext qua mạng dùng chung; dữ liệu sau điểm termination không còn được bảo vệ như nhóm vận hành giả định."
+        resolve: "Kích hoạt mã hóa đầu cuối cho chặng nội bộ bằng HTTPS/mTLS giữa load balancer và các backend upstream trên mạng dùng chung, kết hợp xác thực lẫn nhau (mTLS) để bảo đảm cả tính bí mật đường truyền nội bộ lẫn xác thực thành phần gọi."
+        knowledge: "TLS termination tại biên chỉ bảo vệ lưu lượng giữa client và load balancer; trên hạ tầng đám mây hoặc mạng đa người dùng, lưu lượng bản rõ phía sau điểm termination vẫn dễ bị nghe lén hoặc tiêm nhiễm dữ liệu nội bộ (violation of defense-in-depth)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Key exchange dùng Diffie-Hellman tĩnh hoặc tái sử dụng private key dài hạn cho mọi phiên; lộ khóa có thể cho phép giải mã traffic đã ghi lại và làm mất forward secrecy."
+        resolve: "Bắt buộc sử dụng các bộ mã hỗ trợ trao đổi khóa tạm thời (Ephemeral Diffie-Hellman như `ECDHE` trong TLS 1.2 hoặc các nhóm trao đổi khóa chuẩn của TLS 1.3) với cặp khóa phiên mới cho mỗi kết nối, và loại bỏ hoàn toàn static DH hoặc static RSA key exchange."
+        knowledge: "Nếu không có Perfect Forward Secrecy (PFS), kẻ tấn công chỉ cần ghi lại toàn bộ lưu lượng TLS mã hóa hôm nay (harvest now, decrypt later), sau này khi đánh cắp được khóa riêng dài hạn của máy chủ sẽ giải mã được toàn bộ các phiên quá khứ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Certificate renewal tạo chứng chỉ mới nhưng các node không reload đồng bộ; một phần cluster tiếp tục trình bày certificate sắp hết hạn hoặc đã hết hạn."
+        resolve: "Tự động hóa quy trình gia hạn chứng chỉ sớm trước hạn (ví dụ gia hạn khi còn 1/3 vòng đời), triển khai cơ chế hot-reload không gián đoạn hoặc phân phối tập trung qua ingress/service mesh đồng bộ trên toàn bộ node kèm kiểm tra giám sát ngày hết hạn thực tế từ từng endpoint/node trong cụm."
+        knowledge: "Trong cụm nhiều máy chủ, chỉ một node không nạp lại chứng chỉ mới sẽ gây lỗi TLS gián đoạn ngẫu nhiên theo định tuyến load balancer và làm gãy kết nối của các client kiểm tra hạn chứng chỉ nghiêm ngặt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Crypto Agility, Algorithm Confusion và quản trị vòng đời khóa"
+    cases:
+      - index: 0
+        situation: "Ứng dụng hard-code thuật toán và key size trong nhiều thành phần; khi tiêu chuẩn hoặc yêu cầu compliance thay đổi, nhóm không thể chuyển đổi an toàn mà không sửa nhiều nơi."
+        resolve: "Đóng gói mọi thao tác mật mã qua một lớp trừu tượng nội bộ thống nhất (cryptographic abstraction/service), tách cấu hình thuật toán và độ dài khóa ra cấu hình chính sách tập trung kèm gắn định danh phiên bản vào mọi dữ liệu đầu ra (ciphertext/token/signature) để hỗ trợ chuyển đổi thuật toán không gián đoạn (crypto agility)."
+        knowledge: "Hard-code tên thuật toán và độ dài khóa rải rác trong mã nguồn khiến tổ chức không thể phản ứng kịp khi một thuật toán bị phá vỡ hoặc tiêu chuẩn tuân thủ thay đổi (ví dụ chuyển đổi hậu lượng tử hoặc loại bỏ SHA-1/RSA-1024)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Protocol nhận trường alg từ message rồi tự chọn verifier mà không có allowlist theo loại key; attacker có thể gây algorithm confusion hoặc chọn thuật toán không được chính sách cho phép."
+        resolve: "Không bao giờ để trường `alg` do client gửi quyết định thuật toán xác minh một cách mù quáng: định nghĩa danh sách allowlist thuật toán được phép theo chính sách, gắn chặt thuật toán dự kiến với loại khóa và cấu hình `keyId` phía server (ví dụ không cho phép khóa công khai RSA dùng với HMAC `HS256` hay `alg: none`), và kiểm tra khớp `token.alg == expectedKeyAlg` trước khi xác minh."
+        knowledge: "Lỗi algorithm confusion (như đặt `alg=none` hoặc chuyển chữ ký bất đối xứng `RS256` sang đối xứng `HS256` khiến verifier dùng nhầm public key làm khóa HMAC) cho phép kẻ tấn công tự ký thông điệp hợp lệ bằng chính khóa công khai đã biết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Backup mã hóa được lưu cùng master key trong cùng một bucket; một lần compromise storage làm mất cả bản sao dữ liệu và phương tiện giải mã."
+        resolve: "Tách biệt hoàn toàn vùng lưu trữ bản sao lưu với nơi quản lý khóa giải mã: lưu backup trên tài khoản/storage độc lập (khuyến nghị immutable/WORM storage) và chỉ giữ khóa chính (KEK) trong KMS/HSM thuộc tài khoản bảo mật riêng với chính sách truy cập tách biệt."
+        knowledge: "Lưu khóa giải mã cùng chỗ với dữ liệu mã hóa (key-with-data colocation) làm mất hoàn toàn giá trị bảo vệ của việc mã hóa khi storage bị xâm nhập, bị xóa nhầm hoặc bị ransomware mã hóa/đánh cắp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Khóa mã hóa không có owner, purpose, creation time và rotation metadata; đội vận hành không xác định được khóa nào còn được dùng trước khi thu hồi."
+        resolve: "Xây dựng danh mục kiểm kê khóa (key inventory) bắt buộc mọi khóa phát hành phải có đủ siêu dữ liệu: `keyId`, `owner` (đội/dịch vụ chịu trách nhiệm), `purpose` (mục đích sử dụng duy nhất), `algorithm`, `createdAt`, `lastRotatedAt`, `expiresAt` và truy vết sử dụng thực tế (metrics/audit logs) trước khi thu hồi."
+        knowledge: "Thiếu siêu dữ liệu vòng đời biến hệ thống khóa thành 'khóa mồ côi' hoặc 'khóa bất tử': đội vận hành không biết khóa có còn đang phục vụ sản xuất hay không nên ngại thu hồi khóa cũ, làm tăng rủi ro tích tụ theo thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng chuyển từ thuật toán cũ sang thuật toán mới nhưng không giữ metadata phiên bản hoặc cơ chế đọc ciphertext cũ; rollout làm dữ liệu lịch sử không thể giải mã."
+        resolve: "Gắn bắt buộc một header/envelope có phiên bản (chứa `formatVersion`, `keyId`, `algorithmId`) vào mọi bản ghi ciphertext mới và duy trì bộ giải mã hỗ trợ đọc song song cả định dạng cũ lẫn định dạng mới trong suốt giai đoạn di trú hoặc re-encryption dữ liệu lịch sử về chuẩn mới."
+        knowledge: "Chuyển đổi thuật toán (algorithm migration) không chỉ là thay hàm mã hóa ở đường ghi mà phải bảo đảm khả năng tương thích ngược ở đường đọc cho dữ liệu tồn tại lâu dài, tránh tình trạng dữ liệu lịch sử trở thành rác không thể giải mã."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm dùng nonce, salt và IV như các khái niệm thay thế nhau; nonce bị tái sử dụng hoặc IV không đạt yêu cầu ngẫu nhiên vì hiểu sai mục tiêu của từng tham số."
+        resolve: "Chuẩn hóa hướng dẫn và API nội bộ phân định rõ từng tham số: dùng `nonce` (number used once — bắt buộc duy nhất tuyệt đối cho mỗi khóa trong AEAD/stream cipher), dùng `IV` ngẫu nhiên khó đoán (cho chế độ khối như CBC), dùng `salt` ngẫu nhiên duy nhất cho mỗi mật khẩu/KDF (không cần giữ bí mật, dùng chống precomputation), và không dùng chung tham số hay giả định sai tính chất giữa chúng."
+        knowledge: "Mặc dù đều là giá trị phụ trợ không bí mật, `nonce`, `IV` và `salt` có yêu cầu mật mã học khác nhau: `nonce` hỏng hoàn toàn nếu lặp lại; `IV` của CBC hỏng nếu đoán trước được; còn `salt` của password hash không đòi hỏi bí mật hay khó đoán bằng CSPRNG chặt như khóa nhưng phải duy nhất trên từng bản ghi để chống tấn công tiền tính toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []

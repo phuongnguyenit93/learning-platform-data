@@ -1,0 +1,85 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Thiết kế VPC/VNet, quy hoạch CIDR và phân chia Subnet"
+    questions:
+      - index: 0
+        question: "Khi thiết kế mạng cho ứng dụng ba tầng trên đám mây, bạn sẽ tổ chức VPC/VNet, các môi trường triển khai và các vùng sẵn sàng như thế nào để cô lập sự cố và dễ mở rộng?"
+        knowledge: "Phạm vi vùng (region) của VPC/VNet và giới hạn vùng sẵn sàng (Availability Zone) của subnet; nguyên tắc tách môi trường (dev/staging/prod) theo ranh giới mạng hoặc tài khoản để cô lập bán kính ảnh hưởng (blast radius); phân bố tài nguyên ứng dụng ba tầng theo đa vùng sẵn sàng nhằm cân bằng độ sẵn sàng, độ trễ liên vùng và khả năng mở rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lập kế hoạch CIDR cho nhiều VPC/VNet và mạng tại trung tâm dữ liệu ra sao để tránh chồng lấn dải IP, dành không gian tăng trưởng và hỗ trợ kết nối hybrid về sau?"
+        knowledge: "Kỹ thuật cấp phát dải địa chỉ riêng theo RFC 1918 và chia mạng con (subnetting) với CIDR; nguyên tắc tránh xung đột địa chỉ IP (non-overlapping CIDR) khi peering, dùng transit gateway/hub hoặc kết nối hybrid; cách dự phòng địa chỉ cho tăng trưởng, giới hạn kích thước subnet và các địa chỉ dành riêng của nhà cung cấp đám mây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Một ứng dụng cần phục vụ người dùng Internet nhưng cơ sở dữ liệu phải nằm trong mạng riêng; bạn sẽ bố trí public subnet, private subnet và bảng định tuyến cho từng tầng như thế nào?"
+        knowledge: "Phân biệt public subnet và private subnet dựa trên đường định tuyến mặc định (0.0.0.0/0) tới Internet Gateway hoặc NAT/nội bộ; cơ chế bảng định tuyến (route table), tuyến cục bộ nội vùng VPC/VNet (local route) và nguyên tắc khớp tiền tố dài nhất (longest prefix match); cách đặt tầng tiếp nhận công khai tách biệt với tầng ứng dụng và dữ liệu không có IP công cộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Định tuyến lưu lượng ra ngoài, Private Endpoint và DNS"
+    questions:
+      - index: 0
+        question: "Khi một máy ảo trong private subnet không thể truy cập dịch vụ Internet cần thiết, bạn sẽ lần theo đường đi và đường về của gói tin qua route table, NAT và các lớp kiểm soát lưu lượng ra sao?"
+        knowledge: "Luồng định tuyến hai chiều (forward và return path) cho lưu lượng outbound từ private subnet qua NAT ở public subnet ra Internet Gateway; cơ chế dịch địa chỉ SNAT và bảng trạng thái phiên của NAT; tác động của route table liên kết với từng subnet, quy tắc egress của security group/NSG và quy tắc stateless cả hai chiều của network ACL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ chọn NAT gateway, proxy truy cập ra ngoài hay private endpoint cho các dịch vụ trong private subnet dựa trên những đánh đổi nào về bảo mật, độ sẵn sàng và chi phí?"
+        knowledge: "Cơ chế hoạt động và ranh giới lưu lượng của NAT Gateway (lưu lượng đi qua Internet công cộng), egress proxy (lọc ở tầng ứng dụng theo tên miền/URL) và private endpoint/PrivateLink (truy cập dịch vụ qua backbone nội bộ với IP riêng); các yếu tố đánh đổi về kiểm soát bảo mật, độ sẵn sàng theo từng AZ, giới hạn băng thông và chi phí cố định lẫn chi phí xử lý dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Trong hệ thống hybrid cần phân giải tên miền nội bộ từ cả mạng doanh nghiệp và đám mây, bạn sẽ thiết kế private DNS zone, DNS forwarding và quyền truy cập DNS như thế nào?"
+        knowledge: "Cách hoạt động của Private DNS Zone gắn với VPC/VNet và bộ phân giải DNS mặc định trên đám mây; cơ chế inbound/outbound DNS resolver endpoint và chuyển tiếp có điều kiện (conditional forwarding) hai chiều qua kết nối hybrid; kiểm soát truy cập cổng UDP/TCP 53, tách biệt phân giải công khai/nội bộ (split-horizon DNS) và độ sẵn sàng của resolver."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Bảo mật luồng truy cập, Cân bằng tải và Kết nối Hybrid"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phối hợp security group/NSG, network ACL và firewall để kiểm soát chính xác các luồng truy cập giữa tầng web, tầng ứng dụng và tầng dữ liệu theo nguyên tắc quyền tối thiểu ra sao?"
+        knowledge: "Đặc tính stateful của security group/NSG (tự động cho phép lưu lượng hồi đáp và tham chiếu theo nhóm bảo mật nguồn) so với đặc tính stateless của network ACL (yêu cầu mở cả cổng nguồn ngẫu nhiên/ephemeral cho chiều về); vai trò kiểm tra sâu gói tin và lọc tầng 7 của network firewall; cách áp dụng nguyên tắc quyền tối thiểu (least privilege) và phòng thủ theo chiều sâu giữa các tầng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Với một dịch vụ có cả HTTP API và kết nối TCP kéo dài, bạn sẽ xác định nhu cầu cân bằng tải tầng 4 hay tầng 7 và thiết kế health check, xử lý TLS, phân phối đa vùng như thế nào?"
+        knowledge: "Khác biệt giữa cân bằng tải tầng 4 (Network Load Balancer chuyển tiếp gói/kết nối TCP, giữ nguyên IP nguồn, độ trễ thấp, phù hợp kết nối dài) và tầng 7 (Application Load Balancer định tuyến theo đường dẫn/host HTTP và kết thúc TLS); thiết kế tham số health check, cơ chế kết thúc hoặc truyền thẳng TLS (TLS termination vs. passthrough), và cân bằng tải đa AZ có bật/tắt cross-zone."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi cần kết nối mạng doanh nghiệp với VPC/VNet, bạn sẽ so sánh Site-to-Site VPN với đường truyền riêng và thiết kế định tuyến, dự phòng, xử lý xung đột CIDR ra sao?"
+        knowledge: "So sánh Site-to-Site VPN qua Internet (IPsec, chi phí thấp, phụ thuộc đường truyền công cộng) và đường truyền riêng (Direct Connect/ExpressRoute/Cloud Interconnect với băng thông ổn định, độ trễ thấp hơn); giao thức định tuyến động BGP với thuộc tính ưu tiên tuyến và đường hầm dự phòng active-active/active-passive; kỹ thuật xử lý trùng lặp dải IP bằng NAT hoặc dải trung gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Giám sát, xử lý sự cố, chịu lỗi và tối ưu chi phí mạng"
+    questions:
+      - index: 0
+        question: "Lưu lượng giữa hai subnet bị từ chối dù đã cho phép ingress tại đích; bạn sẽ sử dụng flow logs, kiểm tra trạng thái kết nối và các cấu hình mạng để khoanh vùng nguyên nhân như thế nào?"
+        knowledge: "Phương pháp đọc và phân tích VPC/VNet Flow Logs (trường srcaddr, dstaddr, cổng, giao thức và hành động ACCEPT/REJECT) để xác định điểm chặn; kiểm tra toàn bộ chuỗi cấu hình hai chiều gồm egress từ nguồn, NACL cả chiều đi lẫn chiều về cho ephemeral port, route table ở hai subnet, firewall trung gian và trạng thái lắng nghe trên hệ điều hành đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu một vùng sẵn sàng gặp sự cố khiến nhiều yêu cầu tới ứng dụng bị timeout, bạn sẽ thiết kế và kiểm thử khả năng chuyển tiếp lưu lượng của load balancer, subnet, NAT và tuyến mạng như thế nào?"
+        knowledge: "Phạm vi phụ thuộc vùng sẵn sàng của các thành phần mạng (NAT Gateway gắn theo AZ, route table chỉ định gateway theo AZ, target của load balancer); thiết kế phân tách NAT và subnet theo từng AZ để tránh phụ thuộc chéo (cross-AZ dependency), cơ chế cô lập nút lỗi của load balancer qua health check, và nguyên tắc diễn tập cô lập AZ (zonal shift/failover testing)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi chi phí mạng tăng mạnh sau khi mở rộng ứng dụng, bạn sẽ phân tích lưu lượng egress, phí xử lý NAT và truyền dữ liệu liên vùng rồi ưu tiên những thay đổi nào để giảm chi phí mà vẫn bảo đảm an toàn?"
+        knowledge: "Cấu trúc tính phí mạng đám mây gồm lưu lượng egress ra Internet, phí theo giờ và mỗi GB xử lý qua NAT Gateway, cũng như phí truyền dữ liệu liên vùng sẵn sàng (cross-AZ) và liên vùng (cross-region); cách phân tích dữ liệu lưu lượng để thay thế đường đi qua NAT bằng private/gateway endpoint, giữ giao tiếp nội bộ trong cùng AZ khi phù hợp hoặc dùng CDN/cache cho tài nguyên công cộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []

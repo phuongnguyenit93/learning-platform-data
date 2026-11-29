@@ -1,0 +1,85 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc container, máy ảo, namespaces và cgroups"
+    questions:
+      - index: 0
+        question: "Khi chuyển một ứng dụng đang chạy trong máy ảo sang container, bạn sẽ so sánh kiến trúc cô lập, nhân hệ điều hành, thời gian khởi động, mật độ tài nguyên và phạm vi ảnh hưởng khi bị xâm nhập của hai mô hình như thế nào?"
+        knowledge: "Kiến trúc ảo hóa phần cứng qua Hypervisor (mỗi VM có Guest OS và kernel riêng) so với ảo hóa cấp hệ điều hành qua Container Runtime (dùng chung Linux kernel của host). Sự đánh đổi giữa tốc độ khởi động, overhead bộ nhớ/CPU và mật độ triển khai với ranh giới cô lập bảo mật (kernel attack surface, rủi ro container escape so với VM isolation)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một tiến trình trong container nhìn thấy danh sách process và giao diện mạng khác máy chủ nhưng vẫn chia sẻ tài nguyên vật lý; bạn sẽ giải thích vai trò của PID, network, mount, user namespaces và cgroups trong hành vi này ra sao?"
+        knowledge: "Cơ chế cô lập tầm nhìn của Linux Namespaces (PID namespace tách cây tiến trình, NET namespace tách network stack/interface/routing, MNT namespace tách cây thư mục qua OverlayFS, USER namespace ánh xạ UID/GID) kết hợp Control Groups (cgroups v1/v2) để giới hạn, đo đếm và phân bổ định mức CPU, bộ nhớ, I/O giữa các container trên cùng host."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Xây dựng, tối ưu và phân phối Container Image"
+    questions:
+      - index: 0
+        question: "Khi thay đổi một tệp nguồn làm quá trình build image tải lại toàn bộ dependency, bạn sẽ phân tích thứ tự lệnh trong Dockerfile, cơ chế image layer, build cache và writable layer như thế nào để giảm thời gian build mà vẫn bảo đảm tính đúng đắn?"
+        knowledge: "Cơ chế Union/Overlay Filesystem (các layer read-only xếp chồng từ các chỉ thị Dockerfile như FROM, COPY, RUN và một writable layer khi container chạy) cùng quy tắc Build Cache Invalidation: khi một layer thay đổi thì toàn bộ layer phía sau bị vô hiệu hóa cache. Nguyên tắc sắp xếp chỉ thị từ ít thay đổi đến hay thay đổi (tách bước COPY tệp dependency trước COPY mã nguồn, dùng .dockerignore và cache mount)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một nhóm cần đóng gói ứng dụng Java thành image nhỏ, tái lập được và không chứa công cụ build hoặc thông tin bí mật; bạn sẽ thiết kế multi-stage build, lựa chọn base image, pin dependency và kiểm tra nội dung image cuối như thế nào?"
+        knowledge: "Kỹ thuật Multi-stage Build để tách stage biên dịch (JDK, Maven/Gradle) khỏi stage runtime tối giản (JRE slim, Alpine hoặc Distroless), chỉ giữ lại artifact cần chạy. Nguyên tắc tạo reproducible build (pin base image bằng digest, khóa dependency qua lockfile/wrapper), tránh lộ secret trong image history (dùng BuildKit secret mount thay cho ARG/ENV tĩnh) và kiểm tra image cuối qua history/inspect hoặc công cụ phân tích layer."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi phát hành cùng một ứng dụng container cho máy chủ amd64 và arm64, bạn sẽ sử dụng OCI image manifest, multi-platform image, registry, tag và digest như thế nào để bảo đảm từng môi trường kéo đúng artifact đã kiểm chứng?"
+        knowledge: "Cấu trúc OCI Image Index / Manifest List cho phép một tham chiếu ánh xạ đến nhiều manifest theo kiến trúc CPU/OS (linux/amd64, linux/arm64) để container runtime tự chọn đúng biến thể. Sự khác biệt giữa tag (nhãn có thể ghi đè, dễ gây sai lệch giữa các lần pull) và cryptographic digest SHA256 (bất biến, bảo đảm tính toàn vẹn và đúng artifact đã kiểm thử khi triển khai)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Vận hành vòng đời, mạng, lưu trữ và giới hạn tài nguyên"
+    questions:
+      - index: 0
+        question: "Một ứng dụng trong container bị dừng đột ngột khiến request đang xử lý thất bại; bạn sẽ phân tích tiến trình PID 1, truyền tín hiệu, exit code, thời gian graceful shutdown và chính sách khởi động lại ra sao để quản lý vòng đời container đúng cách?"
+        knowledge: "Vai trò đặc biệt của PID 1 trong Linux container (nhận trực tiếp tín hiệu dừng và thu dọn zombie process) và sự khác biệt giữa exec form với shell form trong ENTRYPOINT/CMD khi truyền SIGTERM. Quy trình graceful shutdown (nhận SIGTERM, ngừng nhận kết nối mới, hoàn tất request đang chạy trong stop-grace-period trước khi nhận SIGKILL, trả exit code chuẩn) kết hợp restart policy phù hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một API trong container hoạt động khi gọi từ bên trong nhưng không truy cập được từ máy khác; bạn sẽ kiểm tra container network, bridge, port publishing, địa chỉ bind, DNS, firewall và đường đi của kết nối như thế nào để xác định nguyên nhân?"
+        knowledge: "Mô hình mạng container (veth pair, Linux bridge, NAT/iptables port forwarding khi publish port) và lỗi phổ biến khi ứng dụng chỉ bind vào loopback (127.0.0.1) bên trong network namespace thay vì 0.0.0.0. Quy trình chẩn đoán từng chặng: kiểm tra listening socket trong container, port mapping trên host, container DNS và network mode, firewall và đường truyền gói tin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Một container cơ sở dữ liệu bị xóa và tạo lại khiến dữ liệu biến mất; bạn sẽ phân biệt writable layer, named volume và bind mount theo vòng đời, quyền truy cập, tính di động, sao lưu và khả năng khôi phục như thế nào?"
+        knowledge: "Tính chất tạm thời (ephemeral) của container writable layer (dữ liệu mất khi xóa container và chịu overhead copy-on-write) so với cơ chế lưu trữ bền vững. Phân biệt Named Volume (do runtime quản lý, tách khỏi đường dẫn host, dễ di chuyển và tối ưu hiệu năng) với Bind Mount (gắn trực tiếp thư mục host, phụ thuộc cấu trúc host, quyền UID/GID và SELinux context) trong bài toán sao lưu và khôi phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi container xử lý ảnh có độ trễ tăng mạnh dù CPU máy chủ chưa đầy và đôi lúc bị kết thúc vì thiếu bộ nhớ, bạn sẽ dùng số liệu cgroups, CPU throttling, memory limit và OOM event như thế nào để xác định cấu hình tài nguyên phù hợp?"
+        knowledge: "Cơ chế thực thi giới hạn tài nguyên của Linux cgroups: CFS bandwidth control gây CPU throttling khi container dùng hết quota trong chu kỳ (cpu.stat: nr_throttled, throttled_usec) làm tăng độ trễ dù CPU toàn host còn rảnh. Cơ chế memory limit dẫn đến kernel OOM killer kết thúc tiến trình (Exit Code 137 và oom_kill event) khi working set vượt ngưỡng, cùng cách đọc chỉ số cgroups để hiệu chỉnh limit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Bảo mật, quan sát vận hành và triển khai không gián đoạn"
+    questions:
+      - index: 0
+        question: "Một đội phát triển muốn chạy image tải từ registry công cộng trong production; bạn sẽ đánh giá nguy cơ từ dependency, quyền root, Linux capabilities, seccomp, filesystem ghi được và secret để xây dựng các lớp phòng vệ khi build và chạy container ra sao?"
+        knowledge: "Mô hình phòng vệ đa tầng cho container (Defense in Depth): kiểm soát chuỗi cung ứng image (trusted base image, quét CVE, xác minh chữ ký và SBOM), chạy tiến trình bằng non-root user, drop toàn bộ Linux capabilities không cần thiết, áp dụng seccomp/AppArmor profile để giới hạn syscall, bật read-only root filesystem kèm tmpfs cho vùng ghi tạm và tiêm secret an toàn tại runtime."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Ứng dụng container thường xuyên restart nhưng log chỉ ghi ra tệp bên trong filesystem tạm; bạn sẽ thiết kế stdout/stderr logging, thu thập metrics, healthcheck và cách phân biệt lỗi ứng dụng với lỗi runtime như thế nào để điều tra sự cố sau khi container bị thay thế?"
+        knowledge: "Nguyên tắc Twelve-Factor logging (ghi event stream ra stdout/stderr để log driver/agent thu thập tập trung trước khi container bị xóa) kết hợp xuất metrics và cấu hình HEALTHCHECK/liveness/readiness probe đúng mục đích. Cách đối chiếu exit code, trạng thái OOMKilled và runtime events với log ứng dụng để phân biệt lỗi logic nội bộ với lỗi do runtime hoặc kernel chấm dứt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi triển khai phiên bản image mới cho dịch vụ có nhiều replica và yêu cầu không gián đoạn, bạn sẽ tổ chức readiness, phân phối lưu lượng, cập nhật dần, kiểm tra tương thích dữ liệu và rollback theo image digest như thế nào?"
+        knowledge: "Cơ chế Zero-downtime Rolling Update cho container: dùng readiness check bảo đảm replica mới chỉ nhận traffic khi đã sẵn sàng, phối hợp graceful draining để rút kết nối cũ trước khi dừng container cũ và cập nhật theo từng bước (maxUnavailable, maxSurge). Nguyên tắc kiểm tra tương thích ngược dữ liệu/API giữa hai phiên bản chạy song song và khả năng rollback nhanh về image digest đã xác minh."
+        answer: ""
+        readmeRelated:
+          anchorList: []

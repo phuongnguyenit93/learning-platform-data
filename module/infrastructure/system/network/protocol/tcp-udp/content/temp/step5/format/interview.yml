@@ -1,0 +1,1351 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan Tầng Transport, So sánh TCP và UDP, Socket và Cổng"
+    questions:
+      - index: 0
+        question: "Bạn giải thích sự khác nhau giữa dịch vụ truyền tải của TCP và UDP ở tầng transport như thế nào?"
+        knowledge: "So sánh TCP (hướng kết nối, byte stream tin cậy, đúng thứ tự, có flow/congestion control và handshake) với UDP (phi kết nối, datagram độc lập, best-effort, độ trễ thấp, không đảm bảo thứ tự hay chống mất gói)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn TCP hay UDP cho một ứng dụng dựa trên độ tin cậy, độ trễ và đặc điểm thông điệp ra sao?"
+        knowledge: "Đánh giá theo yêu cầu ứng dụng: chọn TCP khi cần toàn vẹn dữ liệu và thứ tự tuyệt đối (HTTP, DB, truyền file); chọn UDP khi ưu tiên độ trễ thấp, chấp nhận mất gói hoặc tự điều phối độ tin cậy (VoIP, game, DNS, QUIC)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt byte stream của TCP với datagram của UDP bằng một ví dụ truyền dữ liệu thực tế như thế nào?"
+        knowledge: "Liên hệ byte stream TCP (nhiều lần `send` có thể bị gộp/cắt thành số lần `recv` khác nhau như truyền file liên tục) với datagram UDP (mỗi lần `sendto` ứng một bản tin rời rạc như truy vấn DNS)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn mô tả vai trò của địa chỉ IP và cổng nguồn, cổng đích trong việc chuyển dữ liệu tới đúng tiến trình ra sao?"
+        knowledge: "Phân biệt địa chỉ IP định tuyến gói đến đúng host (tầng network) và cặp port nguồn/đích giúp kernel tách luồng dữ liệu (demultiplexing) giao đúng socket của tiến trình đích (tầng transport)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định một luồng TCP được nhận diện bằng những thông tin địa chỉ và cổng nào?"
+        knowledge: "Áp dụng bộ 4 thành phần (4-tuple: source IP, source port, destination IP, destination port) cùng giao thức transport để định danh duy nhất một kết nối TCP đang hoạt động trong kernel."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt một socket đang lắng nghe với socket của một kết nối TCP đã được thiết lập như thế nào?"
+        knowledge: "Phân biệt listening socket (trạng thái `LISTEN`, chỉ gắn IP/port cục bộ để chờ kết nối mới qua `accept`) với connected/established socket (gắn đủ 4-tuple, sở hữu send/receive buffer riêng để trao đổi dữ liệu)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Byte Stream vs Datagram, Đóng khung thông điệp và Đánh đổi độ trễ"
+    questions:
+      - index: 0
+        question: "Bạn giải thích vì sao TCP không giữ ranh giới thông điệp ứng dụng dù dữ liệu được gửi theo từng lần gọi send ra sao?"
+        knowledge: "Nắm bản chất TCP coi dữ liệu là dòng byte liên tục: kernel có thể gộp nhiều lần `send` nhỏ (Nagle, buffer) hoặc chia nhỏ theo `MSS` trước khi đóng gói segment, không lưu metadata ranh giới ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân tích trường hợp hai lần gửi TCP được ứng dụng nhận thành một hoặc nhiều lần đọc bằng cách nào?"
+        knowledge: "Giải thích hiện tượng TCP coalescing và fragmentation ở tầng transport: phía nhận đọc từ receive buffer nên 2 lần `send` có thể được đọc trong 1 `recv` hoặc 1 lần `send` lớn bị tách ra nhiều lần `recv` tùy thời điểm đọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế cách đóng khung thông điệp trên TCP bằng độ dài, ký tự phân cách hoặc định dạng cố định ra sao?"
+        knowledge: "Áp dụng các kỹ thuật application-layer framing trên TCP: tiền tố độ dài (length-prefixed), ký tự phân cách (delimiter + escape như `\\r\\n`) hoặc khung kích thước cố định, kết hợp bộ đệm tích lũy khi đọc chưa đủ khung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá rủi ro khi ứng dụng giả định một lần recv TCP tương ứng với đúng một thông điệp như thế nào?"
+        knowledge: "Nhận diện lỗi thiết kế phổ biến khi parse thiếu byte (partial read) hoặc parse dính hai thông điệp (sticky packets) trên TCP, gây hỏng dữ liệu hoặc văng lỗi giải mã khi mạng chậm hay tải cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt thứ tự byte trên mạng với thứ tự byte của máy chủ khi mã hóa trường trong header ra sao?"
+        knowledge: "Phân biệt network byte order (big-endian chuẩn trong header IP/TCP/UDP) với host byte order (thường là little-endian trên x86/ARM) và nguyên tắc dùng `htons`/`htonl`/`ntohs`/`ntohl` khi đọc ghi trường nhị phân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn giải thích ý nghĩa của cổng well-known, registered và ephemeral đối với kết nối client-server như thế nào?"
+        knowledge: "Phân loại dải cổng IANA: well-known (`0-1023`, dịch vụ hệ thống cần quyền cao), registered (`1024-49151`, dịch vụ đăng ký) và ephemeral (`49152-65535` hoặc `net.ipv4.ip_local_port_range`, do OS cấp động cho outbound client)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn nhận diện trách nhiệm của tầng ứng dụng khi sử dụng UDP mà vẫn cần thứ tự hoặc bảo đảm giao nhận ra sao?"
+        knowledge: "Xác định các cơ chế tầng ứng dụng phải tự xây nếu cần độ tin cậy trên UDP: sequence number, bộ đếm retry/ACK chọn lọc, phát hiện trùng gói (deduplication), sắp xếp lại (reordering) và giới hạn tốc độ gửi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn cân nhắc chi phí header và thiết lập kết nối khi chọn giao thức cho bản tin nhỏ, gửi thường xuyên như thế nào?"
+        knowledge: "So sánh overhead header (`TCP` tối thiểu 20 byte + chi phí `SYN/ACK` 1 RTT + trạng thái kết nối vs `UDP` chỉ 8 byte, gửi ngay không handshake) để tối ưu cho tần suất tin nhắn nhỏ dày đặc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định tác động của packet loss, jitter và độ trễ vòng đi về đến từng loại ứng dụng ra sao?"
+        knowledge: "Phân tích tác động khác nhau của packet loss, jitter (biến động độ trễ) và RTT lên từng ứng dụng: interactive/streaming nhạy với jitter và stall do retransmit, còn bulk transfer nhạy với tích bandwidth-delay và loss."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "TCP Three-Way Handshake và Chẩn đoán thiết lập kết nối"
+    questions:
+      - index: 0
+        question: "Bạn giải thích TCP three-way handshake qua các gói SYN, SYN-ACK và ACK như thế nào?"
+        knowledge: "Mô tả 3 bước bắt tay TCP: client gửi `SYN` (chọn `seq=x`), server trả `SYN-ACK` (chọn `seq=y`, `ack=x+1`), client gửi `ACK` (`ack=y+1`) để đồng bộ tham số hai chiều trước khi vào `ESTABLISHED`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn mô tả cách hai đầu kết nối chọn và xác nhận initial sequence number trong quá trình handshake ra sao?"
+        knowledge: "Giải thích cơ chế chọn Initial Sequence Number (`ISN`) ngẫu nhiên/mật mã để tránh đụng độ với segment cũ từ kết nối trước hoặc tấn công dự đoán `seq`, và `ACK = ISN + 1` vì cờ `SYN` tiêu tốn 1 số thứ tự."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân tích thông tin MSS, window scale và SACK permitted được thương lượng trong SYN như thế nào?"
+        knowledge: "Đọc các TCP Options trong gói `SYN` và `SYN-ACK`: `MSS` (tránh phân mảnh IP), `Window Scale` (mở rộng receive window vượt 64 KB), `SACK Permitted` (bật ACK chọn lọc) và `Timestamps` (đo RTT, PAWS)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn giải thích vì sao TCP cần xác nhận hai chiều khi thiết lập phiên kết nối ra sao?"
+        knowledge: "Chứng minh lý do xác nhận hai chiều trong 3-way handshake: cả hai phía đều phải kiểm chứng khả năng gửi-nhận thông suốt và xác nhận `ISN` của phía kia, tránh mở kết nối nửa vời từ gói `SYN` lặp lại cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt timeout của thao tác connect với timeout khi đã kết nối và đang chờ dữ liệu như thế nào?"
+        knowledge: "Phân biệt `connect timeout` (áp dụng khi chờ hoàn tất `SYN`/`SYN-ACK` trước lúc mở socket) với `read/idle timeout` (áp dụng sau khi đã `ESTABLISHED` khi chờ byte phản hồi kế tiếp hoặc gói ACK)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn dùng bản bắt gói để nhận biết client đã gửi SYN nhưng chưa nhận SYN-ACK ra sao?"
+        knowledge: "Đọc trace `tcpdump`/Wireshark để nhận diện tình trạng treo kết nối ở client: thấy các gói `SYN` gửi đi và lặp lại theo backoff (`1s, 2s, 4s...`) nhưng hoàn toàn vắng bóng gói `SYN-ACK` hồi đáp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân tích trường hợp server trả RST ngay sau SYN và xác định những nguyên nhân có thể xảy ra như thế nào?"
+        knowledge: "Phân tích nguyên nhân gói `RST-ACK` trả về ngay sau `SYN`: không có tiến trình nào `LISTEN` ở cổng đích, hàng đợi accept đầy kèm cấu hình từ chối, hoặc firewall chủ động ngắt phiên (active reject)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn nhận diện một SYN-ACK đến client nhưng không có ACK cuối cùng trong bản bắt gói như thế nào?"
+        knowledge: "Chẩn đoán kết nối kẹt ở `SYN-RECEIVED` khi thấy `SYN` và `SYN-ACK` trong capture nhưng thiếu `ACK` cuối (lỗi `ACK` bị rơi trên đường về, NAT/firewall chặn hướng quay lại hoặc SYN flood từ IP giả mạo)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt hành vi khi cổng đích không có tiến trình lắng nghe với khi firewall âm thầm chặn SYN ra sao?"
+        knowledge: "So sánh phản hồi tường minh vs ngầm định: cổng đóng trả ngay `TCP RST` (fail-fast `ECONNREFUSED`), còn firewall cấu hình `DROP` im lặng làm client gửi lại `SYN` nhiều lần rồi mới hết `connect timeout`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "SYN Backlog, Accept Queue, Timeout và Load Balancer khi Handshake"
+    questions:
+      - index: 0
+        question: "Bạn giải thích SYN backlog và accept queue có vai trò gì khi máy chủ nhận nhiều kết nối đồng thời?"
+        knowledge: "Phân biệt 2 hàng đợi trong kernel Linux: `SYN queue` (backlog bán kết nối ở `SYN-RECEIVED`) và `Accept queue` (kết nối đã xong 3-way handshake chờ tiến trình gọi `accept()`, giới hạn bởi `min(backlog, somaxconn)`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định dấu hiệu hàng đợi kết nối đầy khi lưu lượng truy cập tăng đột biến như thế nào?"
+        knowledge: "Đọc các chỉ số hàng đợi kết nối tràn: đếm `ListenOverflows` và `ListenDrops` trong `/proc/net/netstat` hoặc `nstat`, kiểm tra `Recv-Q` tiệm cận `Send-Q` trên socket `LISTEN` bằng `ss -lnt`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá tác dụng và giới hạn của SYN cookies khi phải xử lý nhiều SYN chưa hoàn tất ra sao?"
+        knowledge: "Hiểu cơ chế `SYN cookies` (mã hóa thông tin `SYN` vào `ISN` của `SYN-ACK` khi `SYN queue` đầy để không tốn RAM lưu trạng thái) và đánh đổi mất một số TCP options (`Window Scale`, `SACK`) nếu không mã hóa kịp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra lỗi kết nối chỉ xảy ra khi server chịu tải nặng bằng những chỉ số và bản bắt gói nào?"
+        knowledge: "Kết hợp số liệu khi chịu tải cao: đối chiếu `Recv-Q`/`Send-Q` qua `ss`, bộ đếm `TcpExt: ListenOverflows`/`TCPSynRetrans`, thread pool của server đang bận và dấu hiệu `SYN` bị drop hoặc retransmit trong `tcpdump`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt kết nối được thiết lập ở tầng TCP với việc ứng dụng phía server đã accept và xử lý yêu cầu ra sao?"
+        knowledge: "Tách bạch tầng kernel và tầng ứng dụng: TCP handshake hoàn tất nghĩa là kernel đã đưa socket vào accept queue (`ESTABLISHED`), nhưng ứng dụng chỉ bắt đầu xử lý HTTP/RPC sau khi gọi `accept()` và `recv()`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định ý nghĩa các trạng thái SYN-SENT, SYN-RECEIVED và ESTABLISHED khi điều tra handshake như thế nào?"
+        knowledge: "Ánh xạ trạng thái socket khi gỡ lỗi handshake: client ở `SYN-SENT` (chờ `SYN-ACK`), server ở `SYN-RECEIVED` (đã nhận `SYN`, chờ `ACK` cuối), và `ESTABLISHED` sau khi đủ 3 bước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn giải thích hệ quả của việc mất gói SYN hoặc SYN-ACK lên thời gian thiết lập kết nối như thế nào?"
+        knowledge: "Tính ảnh hưởng của mất `SYN` hoặc `SYN-ACK`: mất gói handshake buộc kích hoạt RTO khởi tạo (thường `~1s` trên Linux) và nhân đôi theo exponential backoff, làm trễ thiết lập tăng vọt từ vài ms lên hàng giây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lựa chọn connection timeout phù hợp cho dịch vụ qua mạng nội bộ so với qua Internet ra sao?"
+        knowledge: "Thiết lập `connect timeout` theo môi trường: ngắn hơn (`vài trăm ms` đến `1-2s`) trong LAN để fail-fast qua retry/node dự phòng, và dài hơn (`3-10s`) qua Internet nơi RTT cao và có thể mất 1 nhịp `SYN`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân tích vai trò của load balancer khi một kết nối TCP tới địa chỉ dịch vụ cần được chuyển tới backend như thế nào?"
+        knowledge: "Phân biệt chế độ Load Balancer tầng L4 (forward/NAT trực tiếp `SYN` và 4-tuple tới backend hoặc DSR) với L7 proxy (chấm dứt TCP handshake tại LB rồi mở kết nối TCP riêng tới backend pool)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn nhận diện sự cố kết nối mới chỉ lỗi trên một backend sau load balancer bằng cách nào?"
+        knowledge: "Cô lập lỗi trên một backend sau LB bằng cách kiểm tra health check, log từ chối kết nối, độ dài `accept queue` (`ss -lnt`), tải CPU và bắt gói trực tiếp trên backend bị nghi ngờ thay vì chỉ nhìn từ client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn đánh giá số vòng trao đổi cần thiết trước khi truyền dữ liệu ứng dụng khi dùng TCP và TLS ra sao?"
+        knowledge: "Đếm số RTT thiết lập kênh truyền bảo mật: TCP handshake (`1 RTT`) + TLS 1.3 handshake (`1 RTT`, hoặc `0-RTT` resumption) hay TLS 1.2 (`2 RTT`) trước khi ứng dụng nhận được byte dữ liệu đầu tiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "TCP Sequence Number, Cumulative ACK và Sắp xếp lại Segment"
+    questions:
+      - index: 0
+        question: "Bạn mô tả ý nghĩa của TCP sequence number trong luồng byte liên tục như thế nào?"
+        knowledge: "Nắm cách TCP đánh số từng byte dữ liệu theo mô-đun `2^32`: `Sequence Number` của một segment chỉ rõ vị trí byte đầu tiên của payload trong toàn bộ luồng byte tính từ `ISN`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đọc trường sequence number và acknowledgement number để xác định những byte đã được xác nhận ra sao?"
+        knowledge: "Áp dụng công thức tính biên xác nhận: gửi segment có `seq = S` và độ dài `len(payload) = L` thì phía nhận xác nhận đã nhận đủ đến trước byte `S + L` bằng gói có `ack = S + L`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn giải thích cơ chế cumulative ACK và tác động của nó khi các segment đến không theo thứ tự như thế nào?"
+        knowledge: "Hiểu cơ chế `Cumulative ACK`: số `ack = N` khẳng định bên nhận đã thu đủ liên tiếp mọi byte trước `N`; nếu segment trước bị thiếu, `ack` vẫn giữ nguyên tại vị trí thiếu dù các segment sau đã tới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định sự khác biệt giữa kích thước TCP segment và số byte ứng dụng viết vào socket bằng cách nào?"
+        knowledge: "Phân biệt lời gọi `send()` ở tầng ứng dụng (ghi byte vào kernel send buffer) với phân đoạn `TCP segment` trên dây mạng (bị cắt tối đa bằng `MSS` hoặc `GSO/TSO` xử lý bởi kernel và NIC)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt TCP segment, IP packet và Ethernet frame khi xem công cụ bắt gói ra sao?"
+        knowledge: "Phân tầng đóng gói dữ liệu trong packet capture: `Ethernet frame` (L2 MAC header + payload) bọc `IP packet` (L3 IP header + payload) bọc `TCP segment` (L4 TCP header + application data)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn giải thích tại sao TCP receiver phải sắp xếp lại dữ liệu đến sai thứ tự trước khi cung cấp byte stream cho ứng dụng như thế nào?"
+        knowledge: "Giải thích vai trò receive buffer (out-of-order queue): giữ tạm các segment đến trước trong lúc chờ segment bị thiếu để chỉ giao cho tầng ứng dụng một dòng byte liền mạch, đúng thứ tự khi gọi `recv()`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân tích ví dụ một segment bị mất nhưng các segment sau vẫn đến để dự đoán ACK của receiver ra sao?"
+        knowledge: "Phân tích chuỗi `seq/ack` khi mất gói giữa chừng: nếu mất segment `seq=100, len=100` nhưng nhận được `seq=200`, `seq=300`, phía nhận liên tục gửi `ack=100` (giữ nguyên mốc byte thiếu đầu tiên)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định ý nghĩa của duplicate ACK trong các tình huống mất gói hoặc đảo thứ tự gói như thế nào?"
+        knowledge: "Giải thích ý nghĩa của `Duplicate ACK`: báo hiệu phía nhận vừa nhận một segment vượt thứ tự trong khi vẫn còn khoảng trống (hole) tại vị trí `ack`, là tín hiệu kích hoạt Fast Retransmit khi đạt ngưỡng `3 dupACK`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Selective ACK (SACK), Duplicate ACK, Delayed ACK và Nagle"
+    questions:
+      - index: 0
+        question: "Bạn giải thích vai trò của selective acknowledgement trong việc báo các vùng dữ liệu đã nhận ngoài thứ tự ra sao?"
+        knowledge: "Nắm cơ chế `SACK` (TCP Option báo tối đa 3-4 block `[left_edge, right_edge]` trong header): cho phép bên nhận thông báo chính xác những đoạn dữ liệu đã nhận được phía sau khoảng trống mất gói."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn so sánh cumulative ACK và SACK khi có nhiều segment bị mất trong cùng một cửa sổ truyền như thế nào?"
+        knowledge: "So sánh hiệu quả khi mất nhiều gói trong 1 cửa sổ: `Cumulative ACK` chỉ báo mốc đầu tiên bị thiếu nên bên gửi khó biết gói nào sau đó còn sống, còn `SACK` giúp gửi lại đúng những đoạn bị mất thay vì truyền thừa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt duplicate ACK xuất hiện do packet reordering với duplicate ACK do mất gói bằng những dấu hiệu nào?"
+        knowledge: "Phân biệt `reordering` với `packet loss` qua trace: reordering tạo `1-2 dupACK` rồi `ACK` nhảy vọt ngay khi gói đến trễ tới nơi mà không có retransmit; mất gói thực sự kéo dài `dupACK >= 3` hoặc hết RTO kèm gói phát lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn giải thích delayed ACK có thể ảnh hưởng đến luồng gửi các bản tin nhỏ như thế nào?"
+        knowledge: "Hiểu cơ chế `Delayed ACK` (RFC 1122/5681: trì hoãn tối đa `~40ms` trên Linux hoặc `200ms` theo chuẩn để chờ piggyback cùng dữ liệu trả về hoặc gom 2 segment): làm tăng độ trễ nếu bên gửi chờ ACK mới gửi tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra độ trễ ứng dụng khi cơ chế delayed ACK tương tác với Nagle bằng cách nào?"
+        knowledge: "Phân tích tương tác nghẽn giữa `Nagle` (chờ ACK của gói nhỏ trước khi gửi gói nhỏ tiếp) và `Delayed ACK` (chờ ~40ms để gửi ACK), tạo nhịp khựng `40ms` ở mỗi chu kỳ write-write-read; gỡ bằng `TCP_NODELAY` hoặc gom 1 lần `write`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn nhận biết cách TCP xác nhận FIN và việc FIN chiếm một vị trí trong không gian sequence number ra sao?"
+        knowledge: "Nhớ quy tắc đánh số cờ điều khiển: cả `SYN` và `FIN` đều chiếm 1 vị trí trong không gian `Sequence Number` (không mang payload), nên nhận `FIN` tại `seq=X` phải trả `ack=X+1`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đọc relative sequence number trong Wireshark và chuyển sang ý nghĩa byte offset thực tế như thế nào?"
+        knowledge: "Phân biệt `Relative Sequence Number` của Wireshark (tự quy đổi `ISN` về `0` để dễ đọc byte offset đã truyền) với `Raw Sequence Number` 32-bit thực sự trên dây mạng khi cần đối chiếu nhiều file trace khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân tích vì sao sequence number có thể quay vòng trong một kết nối truyền dữ liệu lớn mà vẫn hoạt động ra sao?"
+        knowledge: "Giải thích cơ chế xử lý `sequence number wrap-around` (khi truyền hơn `4 GiB` trên luồng tốc độ cao): TCP dùng so sánh số học mô-đun có dấu (`(int32_t)(a - b) < 0`) và tùy chọn `PAWS` (`TCP Timestamps`) để loại bỏ segment cũ quay vòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định khi nào một gói lặp lại trong trace là retransmission thực sự thay vì bản sao do vị trí capture như thế nào?"
+        knowledge: "Nhận diện bản sao giả trong trace (duplicate capture trên nhiều interface như `any`, bridge, bonding) qua `IP ID` giống hệt nhau và khoảng thời gian `µs` gần như bằng 0, khác với TCP retransmission thật có khoảng trễ RTT/RTO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Cơ chế Retransmission, Ước lượng RTT/RTO và Exponential Backoff"
+    questions:
+      - index: 0
+        question: "Bạn giải thích vì sao TCP phải phát lại dữ liệu trong môi trường IP không bảo đảm giao hàng như thế nào?"
+        knowledge: "Nắm triết lý thiết kế end-to-end của Internet: tầng IP chỉ cung cấp dịch vụ best-effort (có thể mất, lặp, đảo gói), nên TCP ở hai đầu phải tự lưu bản sao trong send buffer đến khi nhận `ACK` và phát lại khi thiếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn mô tả cách TCP ước lượng round-trip time để thiết lập retransmission timeout ra sao?"
+        knowledge: "Trình bày công thức ước lượng động `RTO` theo `RFC 6298`: cập nhật trung bình làm mượt `SRTT` và độ biến thiên `RTTVAR` từ các mẫu đo RTT, tính `RTO = SRTT + max(G, 4 * RTTVAR)` (có giới hạn `RTO_min` khoảng `200ms` trên Linux)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt retransmission do RTO với fast retransmit dựa trên sự kiện trong trace như thế nào?"
+        knowledge: "Phân biệt qua mốc thời gian và chuỗi gói trong trace: `Fast Retransmit` gửi lại ngay sau `3 dupACK` trong chưa tới 1 RTT; `RTO Retransmission` xảy ra khi hoàn toàn im bặt ACK quá ngưỡng timeout và đẩy `cwnd` về mức khởi tạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn giải thích exponential backoff tác động tới thời gian chờ khi nhiều lần retransmission liên tiếp thất bại ra sao?"
+        knowledge: "Giải thích `Exponential Backoff` khi phát lại liên tiếp thất bại: mỗi lần hết RTO mà vẫn không có ACK, TCP nhân đôi thời gian chờ (`RTO * 2^n`, tối đa chạm trần `RTO_max` như `120s`) để tránh làm ngập đường truyền đang hỏng, trước khi bỏ cuộc theo `tcp_retries2`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định lý do retransmission tăng dù không thấy lỗi trên card mạng của server bằng cách nào?"
+        knowledge: "Tìm nguyên nhân retransmission tăng dù NIC server sạch lỗi: mất gói xảy ra ở các hop router trung gian, switch/firewall quá tải (tail drop), nhiễu đường truyền WAN/Wi-Fi hoặc bộ đệm phía đầu xa đầy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân tích tác động của packet loss nhỏ nhưng lặp lại lên thông lượng của một luồng TCP như thế nào?"
+        knowledge: "Giải thích phương trình Mathis (`Throughput ~ MSS / (RTT * sqrt(p))`): chỉ cần tỷ lệ mất gói `p` nhỏ nhưng lặp lại thường xuyên, TCP liên tục thu hẹp `cwnd`, khiến thông lượng sụt mạnh trên đường truyền RTT cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt retransmission do mất gói trên đường truyền với retransmission khi ACK bị mất ra sao?"
+        knowledge: "Đối chiếu capture hai đầu client-server: nếu gói dữ liệu đã đến server (và server đã phát `ACK`) nhưng client vẫn phát lại sau `RTO`, nguyên nhân là mất gói trên chiều `ACK` quay về (return path)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn nhận diện khả năng có packet reordering trên đường đi nhiều tuyến bằng các chỉ số nào?"
+        knowledge: "Nhận diện `packet reordering` trên đường truyền ECMP/đa tuyến bằng sự xuất hiện `TCP Out-Of-Order`, 1-2 `Dup ACK` thoáng qua không kèm retransmit, hoặc DSACK (`Duplicate SACK`) báo nhận trùng segment phát lại sớm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn giải thích vì sao TCP không bảo đảm thời hạn giao dữ liệu dù cung cấp truyền dữ liệu tin cậy ra sao?"
+        knowledge: "Phân biệt tính chất `reliable` với `bounded latency`: TCP bảo đảm mọi byte giao đủ và đúng thứ tự cuối cùng, nhưng cơ chế retransmit, backoff và head-of-line blocking khiến thời gian đến đích của từng thông điệp không có cận trên cố định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Tác động Retransmission, Checksum, Head-of-Line Blocking và Retry ứng dụng"
+    questions:
+      - index: 0
+        question: "Bạn đánh giá ảnh hưởng của retransmission tới ứng dụng tương tác thời gian thực như thế nào?"
+        knowledge: "Đánh giá tác động lên thời gian thực (VoIP, game, điều khiển): một lần mất gói buộc chờ `Fast Retransmit` (~1 RTT) hoặc `RTO` (hàng trăm ms) kèm đóng băng toàn bộ luồng phía sau, gây giật/treo trải nghiệm không chấp nhận được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế kiểm thử mạng có mất gói và jitter để đánh giá độ nhạy của ứng dụng TCP ra sao?"
+        knowledge: "Thiết kế bài test chịu lỗi dùng `tc netem` (tiêm `delay`, `jitter`, `loss`, `reorder`) đo phân vị độ trễ (`p95`/`p99`), tốc độ hồi phục và hành vi timeout của ứng dụng thay vì chỉ kiểm thử trong môi trường LAN lý tưởng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định khi nào phải thử lại thao tác nghiệp vụ ở tầng ứng dụng dù TCP đã xử lý retransmission như thế nào?"
+        knowledge: "Nhận diện giới hạn của TCP: TCP chỉ đảm bảo giao gói khi kết nối còn sống; nếu kết nối đứt giữa chừng (timeout, `RST`), phần dữ liệu đang ở send buffer hoặc đã gửi nhưng chưa có phản hồi nghiệp vụ buộc phải do tầng ứng dụng xử lý/retry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra hậu quả khi ứng dụng tự retry một yêu cầu sau khi mất kết nối nhưng server đã xử lý xong ra sao?"
+        knowledge: "Phân tích nguy cơ `duplicate execution` khi client retry trên kết nối mới sau lỗi đọc/đứt mạng mà server thực chất đã commit giao dịch, dẫn đến tính tiền hai lần hoặc sai lệch trạng thái nếu thiếu kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt tính tin cậy của byte stream với tính đúng đắn và tính duy nhất của một giao dịch ứng dụng như thế nào?"
+        knowledge: "Tách bạch tầng giao vận và tầng nghiệp vụ: `reliable byte stream` của TCP chỉ giao đúng chuỗi byte trên một kết nối sống, còn `at-least-once`/`exactly-once` của giao dịch đòi hỏi `idempotency key`, transaction và xác nhận nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn giải thích TCP checksum có thể phát hiện dạng lỗi truyền dữ liệu nào và giới hạn của nó ra sao?"
+        knowledge: "Nêu phạm vi của `TCP checksum` 16-bit (tính bù 1 trên pseudo-header IP + TCP header + payload): phát hiện được hầu hết lỗi đảo bit ngẫu nhiên trên đường truyền nhưng xác suất sót lỗi cấu trúc (~1/65536) vẫn có, không thay thế TLS/MAC toàn vẹn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn nhận diện checksum báo sai do checksum offload trên máy bắt gói bằng cách nào?"
+        knowledge: "Xác minh lỗi `bad checksum` giả trên máy bắt gói do `Checksum Offload`: card mạng tính checksum ngay trước khi phát ra dây nên `tcpdump`/Wireshark bắt ở host thấy giá trị tạm sai trên gói `outbound`; cần tắt kiểm tra checksum trong Wireshark hoặc bắt ở đầu nhận/cổng mirror."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá tác động của việc bật selective acknowledgement tới phục hồi đường truyền nhiều mất gói như thế nào?"
+        knowledge: "Đánh giá lợi ích của `SACK`: giảm số lượng gói phát lại dư thừa khi mất nhiều segment trong một cửa sổ (burst loss), giúp phục hồi trong ít vòng RTT hơn thay vì bị giảm thông lượng kéo dài hoặc rơi vào RTO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân tích hiện tượng head-of-line blocking trong một luồng TCP khi segment ở giữa bị mất ra sao?"
+        knowledge: "Mô tả hiện tượng `TCP Head-of-Line (HoL) Blocking`: ngay cả khi segment N+1, N+2 đã nằm an toàn trong receive buffer, kernel không thể đẩy cho ứng dụng đọc qua `recv()` cho tới khi segment N bị mất được phát lại thành công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định cách một ứng dụng nhiều thông điệp chịu tác động khi dùng chung một kết nối TCP có mất gói như thế nào?"
+        knowledge: "Phân tích hệ quả ghép nhiều luồng/thông điệp độc lập (HTTP/2 multiplexing, message queue) trên cùng 1 kết nối TCP: mất 1 gói của thông điệp A làm toàn bộ các thông điệp B, C đi sau cùng socket bị khựng theo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Flow Control, Sliding Window, Window Scaling và BDP"
+    questions:
+      - index: 0
+        question: "Bạn giải thích receiver advertised window thể hiện giới hạn bộ đệm nhận của TCP như thế nào?"
+        knowledge: "Nắm vai trò trường `Window Size` (rwnd) trong TCP header: bên nhận thông báo số byte trống còn lại trong `receive buffer` để bên gửi không bơm dữ liệu vượt quá khả năng đọc của tiến trình nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt flow control với congestion control theo mục tiêu bảo vệ bên nhận và mạng truyền ra sao?"
+        knowledge: "Phân biệt rõ hai cơ chế: `Flow Control` (`rwnd`) bảo vệ bộ đệm của **bên nhận** khỏi bị tràn khi ứng dụng đọc chậm; `Congestion Control` (`cwnd`) bảo vệ **mạng lưới trung gian** khỏi nghẽn; tốc độ gửi thực bị chặn bởi `min(cwnd, rwnd)`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn mô tả sliding window cho phép nhiều byte chưa được ACK cùng đang truyền như thế nào?"
+        knowledge: "Giải thích nguyên lý `Sliding Window`: bên gửi duy trì một cửa sổ các byte được phép truyền đồng thời mà chưa cần đợi `ACK` từng gói (pipelining), chỉ trượt rìa trái cửa sổ lên khi có `ACK` mới xác nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định số byte còn có thể gửi từ advertised window và lượng dữ liệu chưa được xác nhận ra sao?"
+        knowledge: "Tính lượng dữ liệu còn được gửi ngay (usable window): bằng `Effective Window - Bytes in Flight`, trong đó `Effective Window = min(cwnd, advertised rwnd)` và `Bytes in Flight = SND.NXT - SND.UNA`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn giải thích window scaling giúp xử lý kết nối có bandwidth-delay product lớn như thế nào?"
+        knowledge: "Giải thích `Window Scale Option` (RFC 7323): trường Window 16-bit gốc tối đa chỉ đạt `65,535 byte`, nên tham số `shift count` (`0..14`) nhân giá trị quảng bá với `2^shift` (lên tới `~1 GiB`), bắt buộc cho đường truyền tốc độ cao RTT lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn tính bandwidth-delay product để ước lượng bộ đệm cần thiết cho một đường truyền tốc độ cao như thế nào?"
+        knowledge: "Áp dụng công thức `BDP (bytes) = Bandwidth (bytes/s) * RTT (s)`: kích thước socket buffer và cửa sổ TCP tối thiểu phải lớn hơn hoặc bằng BDP mới lấp đầy được băng thông ống truyền (pipe)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn nhận diện receiver window giảm dần khi ứng dụng đọc socket quá chậm ra sao?"
+        knowledge: "Quan sát biểu đồ `Calculated Window Size` trong Wireshark khi tiến trình nhận xử lý chậm hoặc treo: giá trị `rwnd` tụt dần sau mỗi gói nhận được cho tới khi chạm mức thấp hoặc bằng `0`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Zero Window, Probe và Bộ đệm Send/Receive Buffer"
+    questions:
+      - index: 0
+        question: "Bạn phân tích nguyên nhân xuất hiện zero window và hành vi TCP ở phía gửi như thế nào?"
+        knowledge: "Phân tích chuỗi sự kiện `Zero Window`: receive buffer phía nhận đầy do ứng dụng ngừng gọi `recv()`, bên nhận gửi gói có `Win=0`, buộc bên gửi tạm dừng truyền dữ liệu mới dù `cwnd` còn lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích zero-window probe giúp bên gửi biết khi nào receiver có thể nhận thêm dữ liệu ra sao?"
+        knowledge: "Hiểu cơ chế `Zero-Window Probe (ZWP)` + `Persist Timer`: tránh deadlock nếu gói `Window Update` tự thân bị mất bằng cách bên gửi định kỳ gửi 1 byte thăm dò để ép bên nhận trả lời trạng thái `rwnd` hiện tại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt window full, zero window và congestion window limiting trong một bản bắt gói như thế nào?"
+        knowledge: "Phân biệt trong packet trace: `Zero Window` thấy gói `Win=0` từ bên nhận; `Window Full` xảy ra khi bên gửi đã đẩy hết `Bytes in Flight = rwnd`; `cwnd limiting` xảy ra khi bên gửi dừng dù vẫn còn nhiều `rwnd` trống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra kích thước send buffer và receive buffer ảnh hưởng tới thông lượng như thế nào?"
+        knowledge: "Đánh giá vai trò `SO_SNDBUF`/`tcp_wmem` (giữ dữ liệu chờ `ACK`/retransmit để `send()` không block sớm) và `SO_RCVBUF`/`tcp_rmem` (quyết định trần `rwnd` quảng bá, giới hạn thông lượng cực đại theo `rwnd / RTT`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn chiến lược đọc dữ liệu trong ứng dụng để tránh bộ đệm socket bị đầy ra sao?"
+        knowledge: "Áp dụng mô hình đọc tách rời I/O và xử lý: dùng event loop/worker đọc liên tục socket vào hàng đợi nội bộ có kiểm soát hoặc tách luồng xử lý nặng khỏi luồng đọc socket để tránh làm `recv buffer` đầy cứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn nhận diện sự khác biệt giữa tốc độ ứng dụng tạo dữ liệu và tốc độ mạng cho phép gửi bằng cách nào?"
+        knowledge: "Nhận diện backpressure từ send buffer: khi ứng dụng sinh dữ liệu nhanh hơn tốc độ mạng đẩy đi (`cwnd`/`rwnd`), `SO_SNDBUF` đầy dần làm hàm `send()` bị block (ở blocking socket) hoặc trả lỗi `EAGAIN/EWOULDBLOCK` (non-blocking)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân tích tại sao tăng receive buffer không giúp ích nếu nghẽn thực tế nằm tại đường truyền ra sao?"
+        knowledge: "Chứng minh giới hạn bởi `min(cwnd, rwnd)`: nếu nút thắt cổ chai nằm ở nghẽn đường truyền khiến `cwnd` giữ ở mức thấp hoặc mất gói liên tục, việc nới rộng `SO_RCVBUF` (`rwnd`) không làm tăng thông lượng thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Congestion Control, Slow Start, Congestion Avoidance và Bufferbloat"
+    questions:
+      - index: 0
+        question: "Bạn giải thích congestion window và slow start threshold ảnh hưởng đến tốc độ gửi TCP như thế nào?"
+        knowledge: "Phân biệt `cwnd` (cửa sổ tắc nghẽn do bên gửi ước lượng động) và `ssthresh` (ngưỡng chuyển pha từ tăng trưởng mũ Slow Start sang tăng tuyến tính Congestion Avoidance để thăm dò băng thông an toàn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn mô tả cơ chế slow start của TCP trong những round-trip đầu tiên của kết nối ra sao?"
+        knowledge: "Mô tả giai đoạn `Slow Start`: khởi đầu từ `IW` (thường `10 MSS` trên Linux hiện đại RFC 6928) và tăng `cwnd` thêm `1 MSS` mỗi khi nhận được ACK hợp lệ, tức tăng gấp đôi sau mỗi `RTT` cho tới khi chạm `ssthresh` hoặc gặp mất gói."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt slow start với congestion avoidance khi tốc độ truyền tăng theo thời gian như thế nào?"
+        knowledge: "So sánh tốc độ tăng trưởng: `Slow Start` tăng theo hàm mũ (`~2x` mỗi RTT) để nhanh chóng chiếm băng thông trống, còn `Congestion Avoidance` tăng chậm tuyến tính (`~1 MSS` mỗi RTT trong AIMD/Reno) để tránh làm tràn bộ đệm router."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá ảnh hưởng của RTT cao tới tốc độ tăng cửa sổ tắc nghẽn ra sao?"
+        knowledge: "Phân tích bất lợi của kết nối RTT cao: vì `cwnd` cập nhật theo chu kỳ từng `RTT`, đường truyền có RTT lớn tốn nhiều thời gian hơn hẳn để mở rộng `cwnd` sau handshake hoặc phục hồi sau mất gói (RTT unfairness)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân tích cách TCP phản ứng khi phát hiện mất gói bằng RTO so với duplicate ACK như thế nào?"
+        knowledge: "So sánh hai phản ứng tắc nghẽn: mất gói phát hiện bằng `3 dupACK` (Fast Recovery) thường cắt giảm một phần `cwnd` (ví dụ giảm một nửa ở Reno, `0.7x` ở CUBIC) vì mạng vẫn truyền được gói; còn hết `RTO` chứng tỏ nghẽn nặng nên kéo `cwnd` về `1 MSS` và chạy lại Slow Start."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn giải thích vì sao tốc độ truyền có thể giảm mạnh sau một đợt mất gói trên mạng như thế nào?"
+        knowledge: "Giải thích hiện tượng sụt giảm thông lượng đột ngột sau mất gói: thuật toán loss-based giảm mạnh `cwnd` (`multiplicative decrease`), làm `Bytes in Flight` lập tức tụt xuống dưới mức `BDP` và mất nhiều RTT để bò lên lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn nhận diện tác động của queueing delay và bufferbloat lên ứng dụng tương tác như thế nào?"
+        knowledge: "Phân tích hiện tượng `Bufferbloat`: hàng đợi router/modem quá sâu khiến gói không bị drop mà nằm chờ lâu, đẩy RTT tăng vọt lên hàng trăm ms-vài giây dù mất gói thấp, phá hỏng ứng dụng tương tác và khiến TCP loss-based tiếp tục bơm đầy queue."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt congestion do thiết bị mạng quá tải với hạn chế do receive window nhỏ bằng những đo đạc nào?"
+        knowledge: "Phân biệt hai nguyên nhân bóp băng thông: đo `advertised rwnd` trong trace (nếu `Bytes in Flight` chạm sát `rwnd` nhỏ -> nghẽn tại đầu nhận/flow control); nếu `rwnd` còn rất rộng nhưng thấy loss/retransmit hoặc RTT tăng -> nghẽn mạng (`cwnd`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Thuật toán Tắc nghẽn (CUBIC, BBR), ECN, Pacing và Phân biệt nghẽn"
+    questions:
+      - index: 0
+        question: "Bạn xác định vì sao một kết nối TCP tải file lớn không đạt băng thông danh nghĩa của đường truyền ra sao?"
+        knowledge: "Liệt kê các yếu tố khiến TCP thực tế thấp hơn line rate: mất gói ngẫu nhiên kéo giảm `cwnd`, kích thước `receive window`/socket buffer nhỏ hơn `BDP`, RTT cao, file quá nhỏ chưa kịp thoát Slow Start, hoặc nghẽn ở tầng đĩa/CPU."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đánh giá ảnh hưởng của số luồng TCP song song tới chia sẻ băng thông và công bằng tài nguyên như thế nào?"
+        knowledge: "Phân tích cơ chế chia sẻ băng thông: mở nhiều luồng TCP song song giúp tổng `cwnd` lớn hơn và chiếm tỷ phần băng thông cao hơn trên đường truyền lossy/RTT cao, nhưng làm giảm công bằng (fairness) với các luồng đơn lẻ khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn so sánh cách tiếp cận mất gói của các thuật toán congestion control như CUBIC và BBR ra sao?"
+        knowledge: "So sánh `CUBIC` (loss-based: tăng `cwnd` theo hàm lập phương từ điểm nghẽn trước và coi mất gói là tín hiệu giảm cửa sổ, dễ làm đầy buffer) với `BBR` (model-based: đo ước lượng `BtlBw` và `RTprop` để điều tốc pacing đúng BDP, ít phụ thuộc packet loss)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra congestion control algorithm đang được hệ điều hành sử dụng và giải thích lựa chọn đó như thế nào?"
+        knowledge: "Dùng lệnh kiểm tra cấu hình kernel Linux (`sysctl net.ipv4.tcp_congestion_control`, `sysctl net.ipv4.tcp_available_congestion_control`, `ss -ti`) và giải thích lựa chọn (`cubic` mặc định ổn định công bằng diện rộng vs `bbr` tối ưu đường WAN có loss/bufferbloat)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn mô tả vai trò của ECN trong việc báo hiệu tắc nghẽn trước khi phải loại bỏ gói ra sao?"
+        knowledge: "Nắm cơ chế `ECN` (Explicit Congestion Notification): router bật cờ `CE` (Congestion Experienced) trong IP header thay vì vứt gói khi hàng đợi bắt đầu đầy; đầu nhận phản hồi cờ `ECE` trong TCP ACK để đầu gửi giảm `cwnd` sớm (cùng cờ `CWR`) mà không phải chịu mất gói và retransmit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân tích tác động của pacing lên việc giảm những đợt gửi dồn dập trong TCP như thế nào?"
+        knowledge: "Hiểu tác dụng của `TCP Pacing` (dàn đều các gói gửi ra rải theo `cwnd / RTT` qua timer/FQ scheduler): tránh đẩy thành chùm burst làm tràn bộ đệm nông ở các switch trung gian dù tổng tốc độ trung bình vẫn trong giới hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định khi nào throughput bị giới hạn bởi ứng dụng, CPU, socket buffer hay congestion control như thế nào?"
+        knowledge: "Dùng công cụ tách nút cổ chai: dùng `ss -ti` (xem `cwnd`, `rtt`, `retrans`, `rwnd`, `app_limited` hoặc `pacing_rate`), kiểm tra `Recv-Q`/`Send-Q`, đo CPU/I/O của tiến trình để xác định điểm nghẽn thuộc ứng dụng, bộ đệm hay mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế phép thử có kiểm soát để phân biệt nghẽn mạng với giới hạn xử lý của server ra sao?"
+        knowledge: "Thiết kế thực nghiệm tách bạch biến số: so sánh băng thông với `iperf3` (bỏ qua logic app) vs ứng dụng thật, điều chỉnh số luồng, kích thước buffer và theo dõi `CPU/GC/I/O` song song với `retransmission` và `RTT`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Đóng kết nối TCP (FIN, RST, CLOSE-WAIT, TIME-WAIT) và Cạn cổng"
+    questions:
+      - index: 0
+        question: "Bạn mô tả trạng thái FIN-WAIT-1, FIN-WAIT-2, CLOSE-WAIT và LAST-ACK khi hai đầu đóng TCP như thế nào?"
+        knowledge: "Vẽ luồng trạng thái đóng chủ động (active close) và bị động (passive close): bên gửi `FIN` vào `FIN-WAIT-1`, nhận `ACK` sang `FIN-WAIT-2`; bên nhận trả `ACK` vào `CLOSE-WAIT`, gửi `FIN` rồi vào `LAST-ACK` chờ `ACK` cuối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt đóng kết nối TCP bằng FIN với hủy kết nối bằng RST trong trường hợp nào?"
+        knowledge: "Phân biệt đóng bình thường bằng `FIN` (graceful 4-way close: truyền nốt dữ liệu còn lại trong buffer rồi đóng từng chiều sạch sẽ) với hủy tức thời bằng `RST` (abort ngay, vứt bỏ dữ liệu chưa gửi và giải phóng kết nối lập tức khi lỗi hoặc tiến trình chết)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn giải thích ý nghĩa của half-close khi một bên đã ngừng gửi nhưng vẫn có thể nhận dữ liệu ra sao?"
+        knowledge: "Giải thích trạng thái `TCP Half-Close` (dùng `shutdown(SHUT_WR)`): một chiều đã gửi `FIN` (ngừng ghi) nhưng vẫn tiếp tục đọc qua chiều ngược lại tới khi đối phương gửi `FIN` kết thúc phản hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định nguyên nhân hàng nghìn socket ở CLOSE-WAIT vẫn tồn tại trong một dịch vụ như thế nào?"
+        knowledge: "Chẩn đoán nguyên nhân tích tụ hàng nghìn socket `CLOSE-WAIT`: peer đã gửi `FIN` và kernel đã trả `ACK`, nhưng tiến trình local bị rò rỉ tài nguyên (connection leak), quên gọi `close()` hoặc bị kẹt luồng xử lý nên không gửi `FIN` đối ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn giải thích TIME-WAIT giúp xử lý segment cũ và quá trình đóng kết nối như thế nào?"
+        knowledge: "Giải thích 2 mục đích cốt lõi của trạng thái `TIME-WAIT` (kéo dài `2 * MSL`, thường `60s` trên Linux): bảo đảm nếu `ACK` cuối bị mất thì bên kia gửi lại `FIN` vẫn xử lý được, và ngăn segment trễ cũ xâm nhập kết nối mới trùng 4-tuple."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân tích vì sao client tạo quá nhiều kết nối ngắn có thể làm tăng số socket TIME-WAIT ra sao?"
+        knowledge: "Phân tích vì sao phía thực hiện `active close` (thường là client hoặc reverse proxy) tích tụ `TIME-WAIT` khi mở-đóng quá nhiều kết nối ngắn liên tục với cùng đích, làm chiếm dụng bảng 4-tuple."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá rủi ro cạn ephemeral port khi cùng lúc có nhiều kết nối outbound như thế nào?"
+        knowledge: "Đánh giá rủi ro `ephemeral port exhaustion` (lỗi `EADDRNOTAVAIL`): mỗi cặp `(src_ip, dst_ip, dst_port)` chỉ có khoảng `~28k-60k` source port khả dụng; mở nhiều kết nối outbound cùng đích hoặc dính nhiều `TIME-WAIT` sẽ cạn sạch cổng rỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt giới hạn ephemeral port, file descriptor và giới hạn số kết nối đồng thời ra sao?"
+        knowledge: "Phân biệt ba loại giới hạn độc lập: `ephemeral port` giới hạn số kết nối outbound tới **cùng** `(dst_ip, dst_port)`; `file descriptor` (`ulimit -n`/`RLIMIT_NOFILE`) giới hạn tổng socket/file của 1 tiến trình; `4-tuple` cho phép server nhận hàng triệu client khác `(src_ip, src_port)` trên 1 port lắng nghe."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định khi nào nên tái sử dụng kết nối TCP thay vì mở mới cho mỗi yêu cầu ứng dụng như thế nào?"
+        knowledge: "Cân nhắc chi phí kết nối mới (`1 RTT` TCP + TLS handshake + Slow Start + `TIME-WAIT`) để quyết định dùng connection pool/HTTP Keep-Alive cho truy vấn tần suất cao, và chỉ tách kết nối mới khi cần cô lập lỗi hoặc tránh giới hạn tái sử dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 14
+    groupName: "Tái sử dụng kết nối, Idle Timeout, Keepalive và Đóng bất thường"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế idle timeout cho connection pool sao cho phù hợp với load balancer và firewall ra sao?"
+        knowledge: "Áp dụng quy tắc đồng bộ `idle timeout`: đặt thời gian giữ kết nối rảnh của connection pool ở phía client **ngắn hơn** idle timeout của load balancer, NAT hoặc firewall trung gian để client tự đóng sạch trước khi thiết bị trung gian âm thầm xóa phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích TCP keepalive giúp phát hiện kết nối chết ở điều kiện nào và độ trễ phát hiện ra sao?"
+        knowledge: "Hiểu cơ chế `TCP Keepalive` (`tcp_keepalive_time`, `tcp_keepalive_intvl`, `tcp_keepalive_probes`): gửi gói probe rỗng kiểm tra kết nối rảnh; mặc định Linux chờ rất lâu (`7200s + 9*75s`) mới phát hiện peer chết âm thầm nếu không tinh chỉnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt TCP keepalive với heartbeat do ứng dụng tự gửi theo yêu cầu nghiệp vụ như thế nào?"
+        knowledge: "So sánh `TCP Keepalive` (tầng kernel, chỉ kiểm tra peer/OS còn sống hay không, dễ bị proxy chặn hoặc không thấy thread app đang treo) với `Application Heartbeat` (xác nhận toàn trình từ đầu tới logic ứng dụng nhưng tốn lưu lượng tầng ứng dụng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn điều tra một kết nối nhàn rỗi bị NAT hoặc firewall xóa trạng thái mà hai đầu vẫn tưởng đang kết nối như thế nào?"
+        knowledge: "Chẩn đoán tình huống `silent drop` bởi NAT/firewall khi kết nối rảnh quá hạn: hai đầu vẫn giữ trạng thái `ESTABLISHED` nhưng bảng NAT đã hết hạn, khiến lần gửi tiếp theo hoặc bị âm thầm rớt tới lúc timeout hoặc nhận `RST` từ firewall."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân tích nguyên nhân server gửi RST sau khi ứng dụng ghi vào kết nối đã bị đóng trước đó ra sao?"
+        knowledge: "Phân tích chuỗi `half-open` dẫn tới `RST` khi ghi vào kết nối đã đóng: peer đã đóng hoặc khởi động lại nên xóa state; bên gửi đẩy dữ liệu mới tới đúng socket không còn tồn tại khiến OS đích lập tức trả `RST` (và bên gửi gặp `ECONNRESET`/`Broken pipe`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định ảnh hưởng của đóng kết nối bất thường tới dữ liệu đang nằm trong bộ đệm gửi ra sao?"
+        knowledge: "Xác định số phận dữ liệu trong send buffer khi hủy kết nối: đóng bằng `RST` (hoặc tiến trình tắt đột ngột kèm `SO_LINGER=0`) vứt bỏ ngay toàn bộ byte chưa gửi/chưa được ACK trong buffer, khác với `close()` thông thường cố gắng đẩy nốt trừ khi đối phương không còn nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm tra trường hợp ứng dụng gọi close nhưng các tài nguyên socket không được giải phóng đúng lúc như thế nào?"
+        knowledge: "Kiểm tra nguyên nhân đóng kết nối nhưng tài nguyên socket chưa giải phóng: nhiều file descriptor tham chiếu chung (`dup`/child process chưa đóng FD), trạng thái `FIN-WAIT-1`/`LAST-ACK` kéo dài chờ retransmit vì đối phương mất mạng, hoặc cấu hình `SO_LINGER` chặn `close()`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lựa chọn timeout cho kết nối lâu dài khi client di động có thể mất mạng tạm thời ra sao?"
+        knowledge: "Thiết kế timeout cho client di động (đổi IP Wi-Fi/4G, mất sóng tạm thời): tách `connect timeout` ngắn để nhanh chuyển kênh, `read/response timeout` theo SLA từng request, kết hợp application heartbeat/retry idempotent vì IP đổi sẽ làm vỡ kết nối TCP cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 15
+    groupName: "Giao thức UDP: Cấu trúc Header, Datagram, ICMP và MTU Fragmentation"
+    questions:
+      - index: 0
+        question: "Bạn giải thích cấu trúc header UDP và vai trò của source port, destination port, length và checksum như thế nào?"
+        knowledge: "Mô tả đúng cấu trúc `UDP header` cố định `8 byte` gồm 4 trường `16-bit`: `Source Port` (tùy chọn nhận hồi đáp), `Destination Port`, `Length` (tổng byte của header + payload, tối thiểu `8`) và `Checksum` (kiểm tra lỗi pseudo-header + UDP)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt datagram boundary của UDP với hành vi đọc byte stream trên TCP như thế nào?"
+        knowledge: "Phân biệt `Message Boundary` của UDP với `Byte Stream` của TCP: mỗi lần gọi `sendto()` tạo đúng một datagram độc lập và một lần `recvfrom()` trả trọn vẹn một datagram đó, không bao giờ ghép dính hai bản tin khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn mô tả điều gì xảy ra nếu ứng dụng nhận UDP cung cấp buffer nhỏ hơn kích thước datagram ra sao?"
+        knowledge: "Nắm hành vi cắt cụt khi đọc UDP: nếu buffer truyền vào `recvfrom()` nhỏ hơn kích thước datagram đến, kernel giao phần dữ liệu vừa buffer và **vứt bỏ vĩnh viễn** phần byte dư (có thể kiểm tra qua cờ `MSG_TRUNC`), khác hẳn TCP giữ phần dư cho lần đọc sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định các nghĩa vụ xử lý mất gói, trùng gói và sai thứ tự khi thiết kế giao thức ứng dụng trên UDP như thế nào?"
+        knowledge: "Liệt kê trách nhiệm tự xây nếu muốn độ tin cậy trên UDP: đánh số thứ tự phát hiện gói thiếu/lặp/lệch vị trí, thiết lập cơ chế ACK/NACK và retry có backoff, cùng kiểm soát kích thước cửa sổ gửi để tránh làm nghẽn mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn UDP cho ứng dụng thoại hoặc game trực tuyến dựa trên yêu cầu độ trễ như thế nào?"
+        knowledge: "Giải thích lý do UDP hợp với voice/video/game thời gian thực: không tốn RTT bắt tay, không có Head-of-Line blocking hay retransmit cưỡng bức kéo trễ; bản tin quá hạn được bỏ qua để kịp phát gói trạng thái mới nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt gửi UDP tới một host không lắng nghe với kết nối TCP tới cổng không có dịch vụ ra sao?"
+        knowledge: "So sánh hành vi khi đích không có tiến trình lắng nghe: TCP phản hồi `SYN` bằng `RST` (bên gửi nhận `ECONNREFUSED` ngay); UDP không kết nối nên `sendto()` trả về thành công ở cục bộ, lỗi chỉ lộ khi OS đích trả `ICMP Port Unreachable` (hoặc không thấy nếu firewall chặn ICMP)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn giải thích phản hồi ICMP Port Unreachable liên quan đến lỗi gửi UDP như thế nào?"
+        knowledge: "Hiểu cơ chế kernel xử lý `ICMP Type 3 Code 3 (Port Unreachable)`: trên `unconnected UDP socket`, lỗi ICMP thường không báo trực tiếp cho `recvfrom` thông thường trừ khi dùng `connect()` trên UDP socket hoặc đọc `IP_RECVERR` (gây `ECONNREFUSED` ở lần thao tác tiếp theo)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân tích khi nào một phép gửi UDP thành công tại socket vẫn không bảo đảm datagram tới đích ra sao?"
+        knowledge: "Giải thích bản chất hàm gửi `sendto()` trên UDP: lời gọi thành công chỉ có nghĩa datagram đã được đưa vào giao diện/hàng đợi mạng cục bộ (chưa chắc đã vượt qua được queue NIC, router, NAT hoặc tới đích do không có cơ chế `ACK` tầng giao vận)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá độ dài payload UDP so với MTU để tránh fragmentation trên đường truyền như thế nào?"
+        knowledge: "Tính toán trần payload UDP an toàn dựa trên `MTU` (thường `1500 byte` trên Ethernet): trừ `IP header` (`20 byte` IPv4 / `40 byte` IPv6) và `UDP header` (`8 byte`) để payload không vượt quá `1472` (IPv4) hay `1452` (IPv6) nhằm tránh phân mảnh IP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn nhận diện nguy cơ mất cả datagram khi chỉ một fragment IP không đến được đích ra sao?"
+        knowledge: "Phân tích hiệu ứng khuếch đại mất gói của `IP Fragmentation`: một datagram UDP bị tách thành `N` IP fragment; chỉ cần mất bất kỳ `1` fragment nào trên đường truyền, phía nhận không lắp ráp lại được và **vứt bỏ toàn bộ datagram**, đồng thời dễ bị firewall chặn fragment không chứa port L4."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thiết kế giới hạn kích thước datagram phù hợp với đường truyền IPv4, IPv6 và VPN như thế nào?"
+        knowledge: "Xác định ngưỡng payload UDP an toàn thực tế (`~1200-1280 byte`): tính trừ dư địa cho `IPv6` header (40 byte, tối thiểu MTU Internet `1280 byte`), phần overhead của tunnel (`VXLAN`, `GRE`, `WireGuard/IPsec` VPN) và tùy chọn mở rộng để đảm bảo không vỡ gói trên diện rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn giải thích sự khác nhau giữa UDP checksum trong IPv4 và IPv6 theo phạm vi sử dụng thông thường ra sao?"
+        knowledge: "So sánh quy định `UDP Checksum`: ở `IPv4`, trường checksum có thể gán bằng `0` (tùy chọn bỏ qua kiểm tra), còn ở `IPv6`, do header IPv6 không có checksum nên `UDP checksum` là **bắt buộc** (trừ trường hợp tunnel đặc thù theo RFC 6935/6936); giá trị `0` bị xem là gói hỏng và loại bỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 16
+    groupName: "Ứng dụng UDP thời gian thực: Jitter Buffer, Sequence, ACK/FEC và Rate Limit"
+    questions:
+      - index: 0
+        question: "Bạn đánh giá ảnh hưởng của packet loss và jitter lên chất lượng âm thanh trực tuyến như thế nào?"
+        knowledge: "Đánh giá tác động lên audio/VoIP: `packet loss` gây đứt âm, méo tiếng (cần che giấu lỗi PLC/FEC); `jitter` làm gói đến lúc dồn lúc thưa khiến bộ giải mã bị đói buffer (underrun) gây giật hoặc buộc tăng trễ đệm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế jitter buffer khi ứng dụng cần phát dữ liệu gần thời gian thực ra sao?"
+        knowledge: "Thiết kế `Jitter Buffer`: chọn kích thước cân bằng giữa tỷ lệ rớt gói đến muộn (nếu buffer quá nông) và độ trễ đầu-cuối chấp nhận được (nếu buffer quá sâu), hoặc dùng adaptive jitter buffer tự co giãn theo biến động độ trễ đo từ `RTP timestamp`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xây dựng sequence number ở tầng ứng dụng để nhận diện datagram UDP bị mất hoặc đảo thứ tự như thế nào?"
+        knowledge: "Thiết kế `sequence number` ở header tầng ứng dụng UDP: tăng đơn điệu theo từng gói gửi để bên nhận phát hiện khoảng trống (mất gói), loại bỏ bản sao trùng và tạm giữ sắp xếp lại gói đảo thứ tự trong một cửa sổ thời gian ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn cơ chế ACK và retry ở tầng ứng dụng UDP cho những thông điệp thực sự phải đến đích ra sao?"
+        knowledge: "Thiết kế cơ chế chọn lọc độ tin cậy trên UDP: phân loại thông điệp bắt buộc đến (control/state quan trọng) để gắn sequence + ACK/bitmask xác nhận + retry giới hạn kèm backoff, tách riêng khỏi luồng thông điệp có thể bỏ qua."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định khi nào FEC phù hợp hơn retransmission cho luồng dữ liệu UDP có hạn chót xử lý như thế nào?"
+        knowledge: "So sánh `FEC` (Forward Error Correction: chèn gói/mã dư thừa XOR/Reed-Solomon ngay khi gửi để khôi phục mất gói tức thì không tốn `1 RTT`) với `Retransmission` (tốn ít nhất 1 RTT nên trễ hạn deadline của audio/video trực tiếp nếu RTT lớn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế cơ chế giới hạn tốc độ gửi UDP để tránh làm nghẽn mạng như thế nào?"
+        knowledge: "Xây dựng cơ chế `rate limiting / pacing` cho ứng dụng UDP: dùng `Token Bucket` hoặc bộ định thời pacing để dàn đều lưu lượng, phản hồi tín hiệu mất gói/độ trễ tăng bằng giảm bitrate mã hóa (như GCC trong WebRTC) thay vì xả tối đa công suất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định những rủi ro khi một ứng dụng gửi UDP quá nhanh mà không có flow control ra sao?"
+        knowledge: "Nhận diện rủi ro `UDP flood` tự thân khi thiếu flow/congestion control: làm ngập bộ đệm router gây rớt gói dây chuyền cho chính mình và các kết nối TCP xung quanh, tràn `SO_RCVBUF` đầu nhận và bị ISP/firewall đánh dấu là lưu lượng bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 17
+    groupName: "UDP Unicast/Multicast/Broadcast và Giao thức QUIC / HTTP/3"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn chính sách bỏ bản tin cũ khi ứng dụng nhận UDP không theo kịp tốc độ gửi như thế nào?"
+        knowledge: "Áp dụng chiến lược quản lý hàng đợi cho dữ liệu thời gian thực (state/telemetry): ưu tiên bỏ bản tin cũ khi buffer đầy (`drop-oldest` / keep-latest) thay vì `drop-newest` để ứng dụng luôn xử lý trạng thái mới nhất thay vì đuổi theo dữ liệu lỗi thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt unicast, multicast và broadcast UDP theo khả năng hỗ trợ của mạng ra sao?"
+        knowledge: "Phân biệt 3 mô hình địa chỉ UDP: `Unicast` (1-1, định tuyến chuẩn Internet), `Broadcast` (1-tất cả trong cùng subnet/L2, bị router chặn qua mạng khác) và `Multicast` (1-nhóm địa chỉ `224.0.0.0/4` hoặc `ff00::/8`, tối ưu băng thông gửi nhiều người nhận)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá những điều kiện mạng cần có để ứng dụng sử dụng UDP multicast hoạt động đúng như thế nào?"
+        knowledge: "Liệt kê điều kiện hạ tầng để chạy `UDP Multicast`: card mạng và OS đăng ký nhóm qua `IGMP`/`MLD`, switch bật `IGMP snooping` tránh flood cổng, router cấu hình định tuyến multicast (`PIM`), thiết lập giá trị `TTL` phù hợp và hiểu rằng phần lớn public cloud/Internet không truyền multicast."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt khả năng bắt đầu gửi dữ liệu không cần handshake của UDP với quy trình bắt tay riêng của ứng dụng ra sao?"
+        knowledge: "Phân biệt đặc tính tầng giao vận và tầng ứng dụng: bản thân giao thức UDP không có handshake, nên gói đầu tiên tới đích ngay lập tức (`0 RTT` L4), nhưng ứng dụng chạy trên UDP (như DTLS, QUIC, game session) vẫn thường tự thiết kế bước bắt tay xác thực và thương lượng khóa riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn giải thích cách QUIC sử dụng UDP nhưng tự cung cấp độ tin cậy, bảo mật và quản lý luồng như thế nào?"
+        knowledge: "Trình bày kiến trúc `QUIC` (RFC 9000): chạy trên nền `UDP`, tích hợp sẵn mã hóa `TLS 1.3` trong handshake `1-RTT`/`0-RTT`, tự cài đặt congestion control, loss recovery/ACK, connection ID chịu được đổi IP, và đa luồng độc lập không bị HoL blocking giữa các stream."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn QUIC hay TCP khi triển khai kết nối có nhiều luồng tương tác dựa trên những đánh đổi nào?"
+        knowledge: "Đánh giá đánh đổi khi chọn `QUIC` vs `TCP+TLS`: QUIC giảm thời gian handshake, loại bỏ cross-stream HoL blocking và hỗ trợ connection migration tốt cho mạng di động; nhưng tốn CPU người dùng nhiều hơn (user-space crypto/gói nếu chưa offload) và đôi khi bị firewall doanh nghiệp bóp/chặn UDP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá vì sao một firewall cho phép TCP/443 nhưng chặn UDP/443 có thể ảnh hưởng HTTP/3 ra sao?"
+        knowledge: "Giải thích hiện tượng suy giảm/lỗi HTTP/3 qua mạng doanh nghiệp: HTTP/3 dùng `QUIC` trên cổng `UDP/443`; nếu firewall chặn hoặc rate-limit UDP/443 trong khi chỉ mở `TCP/443`, kết nối QUIC thất bại hoặc trễ, buộc trình duyệt dùng cơ chế `Happy Eyeballs` chuyển về HTTP/2 qua TCP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 18
+    groupName: "Lập trình Socket TCP: Vòng đời, Blocking/Non-blocking, epoll và TCP_NODELAY"
+    questions:
+      - index: 0
+        question: "Bạn giải thích vai trò của socket(), bind(), listen(), accept() và connect() trong lập trình TCP như thế nào?"
+        knowledge: "Nêu đúng trình tự và vai trò 5 system call TCP căn bản: `socket()` tạo descriptor, `bind()` gán IP/port cục bộ, `listen()` chuyển sang trạng thái chờ với backlog, `accept()` lấy kết nối đã xong handshake tạo socket mới cho client, và `connect()` kích hoạt 3-way handshake từ phía client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn mô tả vòng đời của TCP server từ khi bind cổng đến khi phục vụ nhiều client ra sao?"
+        knowledge: "Mô tả vòng đời server đa client: khởi tạo 1 listening socket duy nhất (`socket -> bind -> listen`), dùng vòng lặp `accept()` (kết hợp multi-thread hoặc I/O multiplexing) để cấp phát connected socket riêng cho từng client, giao tiếp rồi `close()` từng socket con khi xong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xử lý trường hợp recv trả về không byte để nhận biết đầu bên kia đã đóng luồng TCP như thế nào?"
+        knowledge: "Xử lý giá trị trả về `0` của `recv()`/`read()` trên TCP: đây là tín hiệu `EOF` chuẩn mực báo đối phương đã đóng chiều gửi (`FIN`), tiến trình cần ngừng đọc luồng này, dọn dẹp tài nguyên và `close()` socket đúng quy trình thay vì hiểu nhầm là lỗi mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế vòng lặp gửi để xử lý việc send chỉ ghi được một phần buffer ra sao?"
+        knowledge: "Viết vòng lặp gửi an toàn chống `partial write`: kiểm tra số byte thực sự trả về từ `send()`/`write()` (`n < len`), tịnh tiến con trỏ offset `sent += n` và lặp lại phần dữ liệu còn lại (kết hợp chờ sự kiện writable nếu socket non-blocking trả `EAGAIN`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt blocking và non-blocking socket trong ứng dụng có nhiều kết nối đồng thời như thế nào?"
+        knowledge: "So sánh hai mô hình I/O: `Blocking socket` dễ viết nhưng 1 luồng bị treo khi chờ dữ liệu (cần mô hình 1-thread-per-connection tốn RAM/context switch khi nhiều kết nối); `Non-blocking socket` trả ngay `EAGAIN/EWOULDBLOCK` khi chưa sẵn sàng, cho phép 1 luồng gánh hàng chục nghìn kết nối rảnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sử dụng select, poll, epoll hoặc kqueue để xử lý sự kiện socket theo quy mô nào?"
+        knowledge: "So sánh khả năng mở rộng của I/O multiplexing: `select` giới hạn `FD_SETSIZE` (thường 1024) và quét `O(N)`; `poll` bỏ trần FD nhưng vẫn quét `O(N)` toàn danh sách mỗi lần gọi; `epoll` (Linux) và `kqueue` (BSD/macOS) chỉ trả về tập FD có sự kiện sẵn sàng đạt `O(k)` hiệu năng cao cho C10K+."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm tra sự khác nhau giữa timeout do socket và timeout do logic xử lý yêu cầu ở tầng ứng dụng ra sao?"
+        knowledge: "Phân biệt nguyên nhân timeout ở hai tầng: `Socket timeout` (`SO_RCVTIMEO`/`SO_SNDTIMEO`) chỉ kiểm soát thời gian chờ giữa các nhịp đọc/ghi byte ở kernel (nếu server nhỏ giọt từng byte thì socket timeout không kích hoạt), còn `Application deadline` kiểm soát tổng thời gian hoàn tất toàn bộ request."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn giải thích tác động của SO_REUSEADDR và các tùy chọn socket liên quan khi khởi động lại server như thế nào?"
+        knowledge: "Giải thích `SO_REUSEADDR` khi restart TCP server: cho phép `bind()` lại ngay vào cổng cũ dù vẫn còn kết nối cũ ở trạng thái `TIME-WAIT` mà không dính lỗi `EADDRINUSE` (khác với `SO_REUSEPORT` cho phép nhiều socket `LISTEN` cùng lúc trên cùng IP:port để chia tải)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định khi nào bật TCP_NODELAY nhằm giảm độ trễ cho bản tin nhỏ ra sao?"
+        knowledge: "Xác định thời điểm bật `TCP_NODELAY` (tắt thuật toán Nagle): bắt buộc trên các giao thức tương tác nhạy độ trễ gửi từng bản tin nhỏ liên tiếp (RPC, gRPC, SSH, game TCP, Redis, HTTP pipelining) để gửi gói ngay lập tức không chờ ACK trước đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn đánh giá ảnh hưởng của Nagle algorithm lên kết nối có nhiều lần gửi dữ liệu kích thước nhỏ như thế nào?"
+        knowledge: "Phân tích tác hại của `Nagle algorithm` (`RFC 896`): gom nhiều lần `write()` nhỏ khi đang có gói nhỏ chưa được ACK; nếu gửi chuỗi nhiều mảnh nhỏ trước khi chờ đọc (như header + body tách hai lần `send`) và gặp `Delayed ACK` đầu nhận, độ trễ mỗi request bị đội thêm ~40-200ms."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 19
+    groupName: "Bind địa chỉ, Backpressure, Framing và Lập trình Socket UDP"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt việc bind socket vào localhost với địa chỉ wildcard đối với khả năng nhận kết nối ra sao?"
+        knowledge: "Phân biệt địa chỉ bind: `127.0.0.1`/`::1` (loopback) chỉ nhận kết nối nội bộ từ chính máy host; `0.0.0.0`/`::` (wildcard `INADDR_ANY`) nhận kết nối tới mọi interface mạng của host (bao gồm LAN, public IP và loopback, rủi ro lộ dịch vụ nếu thiếu firewall)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế cơ chế backpressure khi server TCP nhận yêu cầu nhanh hơn khả năng xử lý như thế nào?"
+        knowledge: "Thiết kế `Backpressure` theo chuỗi TCP từ ứng dụng xuống mạng: giới hạn độ sâu hàng đợi xử lý nội bộ và tạm ngừng gọi `recv()` hoặc `accept()` khi quá tải; điều này làm `SO_RCVBUF` đầy lên, kéo `rwnd` về `0` và tự động kìm tốc độ bên gửi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xử lý kết nối bị ngắt giữa chừng khi ứng dụng đang truyền một payload lớn bằng cách nào?"
+        knowledge: "Xử lý lỗi đứt kết nối giữa chừng khi truyền payload lớn (`ECONNRESET`/`EPIPE`/timeout): lưu trạng thái hoặc offset đã xác nhận, dọn dẹp dữ liệu dở dang tránh file/record bị cụt, hỗ trợ cơ chế `resume/chunking` với checksum xác thực toàn phần hoặc hủy giao dịch sạch sẽ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế framing và xác thực độ dài thông điệp để tránh đọc sai khi dữ liệu TCP đến từng phần ra sao?"
+        knowledge: "Thực thi `Framing` và phòng vệ bộ nhớ khi đọc TCP: đọc phần header cố định để biết `length`, kiểm tra `length <= MAX_FRAME_SIZE` (chống cấp phát bộ nhớ OOM do dữ liệu lỗi/tấn công) rồi tiếp tục tích lũy từ các lần `recv` cho tới khi đủ đúng `length` byte."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định khi nào ứng dụng UDP cần bind cổng cố định và khi nào có thể dùng cổng động như thế nào?"
+        knowledge: "Phân biệt chiến lược cấp phát cổng UDP: phía **server** bắt buộc `bind()` vào port cố định để client biết địa chỉ gửi tới; phía **client** thường để OS gán `ephemeral port` tự động trừ khi giao thức hoặc NAT traversal yêu cầu cổng nguồn cố định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt UDP socket đã gọi connect với TCP socket đã kết nối về mặt bảo đảm giao thức ra sao?"
+        knowledge: "Hiểu đúng ý nghĩa `connect()` trên `UDP socket`: **không** phát gói bắt tay và **không** tạo kết nối tin cậy; nó chỉ lưu sẵn địa chỉ peer mặc định trong kernel để dùng `send()/recv()`, lọc gói từ nguồn khác và cho phép kernel chuyển lỗi `ICMP Port Unreachable` về ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn dùng recvfrom và sendto để hỗ trợ nhiều địa chỉ peer trên cùng một UDP socket như thế nào?"
+        knowledge: "Dùng `recvfrom()` (lấy đồng thời payload và struct địa chỉ nguồn `sockaddr` của từng client gửi tới) và `sendto()` (truyền đúng `sockaddr` đích trả lời) để một UDP socket duy nhất phục vụ nhiều peer không trạng thái kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá ảnh hưởng của concurrency lên tính đúng thứ tự xử lý các bản tin UDP ở tầng ứng dụng ra sao?"
+        knowledge: "Nhận diện lỗi mất thứ tự do concurrency khi nhận UDP: ngay cả khi datagram đến đúng thứ tự tại socket, nếu nhiều worker thread cùng gọi `recvfrom()` và xử lý song song mà không gán `sequence number` hay khóa theo `peer/session`, bản tin mới có thể được ghi đè trước bản tin cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế logging và tracing ở ứng dụng để liên kết lỗi socket với địa chỉ peer và thời gian xảy ra như thế nào?"
+        knowledge: "Thiết kế observability cho lỗi socket: luôn log kèm `5-tuple` (hoặc peer IP:port + local port), `errno`/`SocketException` cụ thể (`ETIMEDOUT`, `ECONNREFUSED`, `ECONNRESET`), `duration_ms`, kích thước đã đọc/ghi và timestamp chuẩn UTC đồng bộ `NTP` để khớp được với `tcpdump`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 20
+    groupName: "Công cụ Chẩn đoán TCP/UDP (ss, tcpdump, Wireshark và Offload)"
+    questions:
+      - index: 0
+        question: "Bạn xác định các metric connection count, handshake failure và bytes in flight có ý nghĩa gì cho dịch vụ TCP?"
+        knowledge: "Diễn giải các chỉ số TCP trọng yếu: `Connection count` phản ánh tải mở phiên và nguy cơ cạn FD/port; `Handshake failure` (`SYN drops`, `SYN retrans`, `RST`) chỉ lỗi kết nối hoặc overload accept queue; `Bytes in flight` phản ánh lượng dữ liệu chưa ACK (liên quan `cwnd/rwnd` và `BDP`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sử dụng ping và traceroute để lấy bằng chứng hỗ trợ chẩn đoán TCP mà không suy diễn sai về trạng thái cổng dịch vụ như thế nào?"
+        knowledge: "Giới hạn phạm vi suy luận của `ping` (ICMP) và `traceroute`: chỉ kiểm chứng khả năng định tuyến L3, RTT thô và điểm rớt dọc đường; không chứng minh được dịch vụ TCP đích đang mở hay không vì firewall thường chặn ICMP riêng trong khi vẫn mở cổng TCP hoặc ngược lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sử dụng ss hoặc netstat để kiểm tra các socket LISTEN, ESTABLISHED và TIME-WAIT trên máy chủ ra sao?"
+        knowledge: "Sử dụng `ss` (nhanh hơn `netstat` nhờ đọc trực tiếp netlink kernel): `ss -lnt` xem socket `LISTEN` và kiểm tra độ đầy queue (`Recv-Q`/`Send-Q`), `ss -ant` hoặc `ss -s` thống kê nhanh số lượng `ESTABLISHED`, `TIME-WAIT`, `CLOSE-WAIT` kèm PID với `-p`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn dùng tcpdump để bắt riêng lưu lượng TCP của một cổng và một địa chỉ nguồn như thế nào?"
+        knowledge: "Viết bộ lọc BPF chuẩn trong `tcpdump`: ví dụ `tcpdump -i eth0 -nn 'tcp port 8080 and src host 10.0.1.5' -w cap.pcap` (dùng `-nn` tránh DNS lookup làm chậm bắt gói, giữ `-s 0` hoặc cắt snaplen đủ header)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn dùng Wireshark display filter để tách một TCP stream khỏi các kết nối khác ra sao?"
+        knowledge: "Sử dụng Wireshark Display Filter tách stream chính xác: lọc theo `tcp.stream eq <index>` (hoặc chuột phải Follow -> TCP Stream), hay kết hợp `(ip.addr == A && ip.addr == B) && (tcp.port == P1 && tcp.port == P2)`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đọc bản bắt gói để kiểm tra một handshake TCP đã hoàn tất trước khi TLS bắt đầu như thế nào?"
+        knowledge: "Xác minh ranh giới TCP và TLS trong trace: kiểm tra tuần tự `SYN` -> `SYN-ACK` -> `ACK` hoàn chỉnh trước khi gói chứa TLS `ClientHello` xuất hiện (và xác định vị trí độ trễ giữa `ACK` và `ClientHello` hay `ServerHello`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn dùng biểu đồ TCP stream trong Wireshark để phát hiện giai đoạn dừng truyền hoặc retransmission ra sao?"
+        knowledge: "Đọc các biểu đồ TCP trong Wireshark (`Time-Sequence (tcptrace)` và `Throughput`): đoạn đồ thị phẳng nằm ngang kéo dài báo hiệu kết nối bị đóng băng (stall/Zero Window/chờ app), còn các dấu chấm/nhảy lùi dưới đường chính báo hiệu `retransmission` hoặc `SACK`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đối chiếu TCP sequence và ACK trong hai bản bắt gói ở client và server để định vị mất gói như thế nào?"
+        knowledge: "Kỹ thuật đối chiếu trace hai đầu (`dual-ended capture`): đồng bộ theo `raw/relative seq & ack` (hoặc `IP ID`, payload hash) giữa file pcap của client và server để kết luận chính xác gói bị mất trên chiều đi, mất trên chiều ACK về, hay server nhận được nhưng xử lý trễ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt retransmission được ghi nhận bởi Wireshark với packet loss thực tế trên đường truyền như thế nào?"
+        knowledge: "Nhận diện lỗi bắt gói giả tạo dấu hiệu `Retransmission` trong Wireshark: bắt nhầm trên nhiều interface (`-i any` hoặc bridge/veth) tạo hai bản sao của cùng 1 gói trong vài microsecond; gói thật bị phát lại trên dây phải cách gói gốc tối thiểu khoảng `RTT` hoặc `3 dupACK`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn nhận diện ảnh hưởng của TSO, GSO, GRO hoặc LRO lên kích thước segment nhìn thấy khi capture ra sao?"
+        knowledge: "Giải thích hiện tượng kích thước segment lớn hơn `MTU/MSS` (ví dụ hàng chục KB) trong Wireshark: do kỹ thuật offload `TSO/GSO` ở phía gửi (kernel giao siêu segment để NIC tự cắt trước khi phát lên dây) và `GRO/LRO` ở phía nhận (NIC gom các gói thành chunk lớn trước khi đưa lên kernel)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định vì sao packet capture tại host có thể hiển thị checksum sai khi ứng dụng vẫn hoạt động bình thường như thế nào?"
+        knowledge: "Giải thích cảnh báo `Bad TCP/UDP checksum` trên các gói `outbound` của máy chạy capture: do tính năng `TX Checksum Offloading` đẩy việc tính checksum thật xuống phần cứng NIC diễn ra **sau** điểm hook `libpcap/AF_PACKET`; gói ra ngoài dây vẫn mang checksum đúng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 21
+    groupName: "Phân tích Trace Mạng: RTT, Zero Window, RST, tc, iperf và Timeline"
+    questions:
+      - index: 0
+        question: "Bạn đo RTT từ trace TCP và phân biệt RTT mạng với thời gian xử lý ứng dụng như thế nào?"
+        knowledge: "Đo chính xác `Network RTT` từ khoảng thời gian giữa `SYN` và `SYN-ACK` (hoặc gói dữ liệu với `ACK` thuần túy của nó), tách riêng khỏi `Application Processing Time` (khoảng trễ từ khi server nhận request xong tới khi server bắt đầu đẩy byte response đầu tiên)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định dấu hiệu zero window, window update và window probe trong Wireshark ra sao?"
+        knowledge: "Nhận diện chuỗi Flow Control trong Wireshark: tìm thẻ `[TCP ZeroWindow]` (`Win=0` từ bên nhận), tiếp theo là các gói `[TCP Keep-Alive]` / `[TCP ZeroWindowProbe]` (1 byte thăm dò từ bên gửi) và cuối cùng `[TCP Window Update]` báo `Win > 0` khi app đọc bớt buffer."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phát hiện TCP out-of-order và duplicate ACK trong trace mà không vội kết luận mất gói như thế nào?"
+        knowledge: "Phân biệt trong Wireshark giữa `[TCP Out-Of-Order]` / `[TCP Dup ACK]` tạm thời do mạng đảo thứ tự gói (gói thiếu đến sau vài ms mà không có bản phát lại trước đó) với mất gói thật (`[TCP Retransmission]` hoặc `[TCP Fast Retransmission]` sau `3 dupACK`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân tích thời gian giữa SYN đầu tiên và SYN-ACK để tìm nơi phát sinh chậm kết nối ra sao?"
+        knowledge: "Đo độ trễ `SYN -> SYN-ACK` ở **cả phía client và server**: nếu trên server thấy `SYN` và `SYN-ACK` cách nhau <1ms nhưng client thấy trễ lớn -> chậm do đường truyền/NAT; nếu chính server trả `SYN-ACK` chậm -> quá tải kernel/accept queue hoặc TCP stack."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định liệu RST được tạo bởi server, load balancer hay thiết bị trung gian dựa trên bằng chứng nào?"
+        knowledge: "Tìm bằng chứng nguồn phát sinh gói `RST`: so sánh trường `IP TTL` (giá trị khác biệt đột ngột so với gói dữ liệu bình thường của server chứng tỏ thiết bị trung gian giả mạo/chèn RST), `IP ID`, `TCP Window` và đối chiếu capture phía server xem server có gửi `RST` đó không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sử dụng tc hoặc công cụ mô phỏng mạng để thử mất gói, độ trễ và giới hạn băng thông như thế nào?"
+        knowledge: "Sử dụng `Linux tc (Traffic Control)` với `netem` và `tbf` (ví dụ `tc qdisc add dev eth0 root netem delay 50ms 10ms loss 1% rate 10mbit`) trong môi trường test để tái lập chính xác độ trễ, jitter, mất gói và thắt cổ chai băng thông."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá rủi ro khi bắt toàn bộ payload mạng có thể chứa dữ liệu nhạy cảm và cách giới hạn phạm vi thu thập ra sao?"
+        knowledge: "Bảo vệ dữ liệu nhạy cảm khi capture production: dùng `-s 96` hoặc `-s 128` (snaplen chỉ lấy header L2-L4/TLS header, cắt bỏ payload ứng dụng), lọc chính xác IP/port bằng capture filter, mã hóa file `.pcap` và xóa ngay sau khi phân tích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra bằng iperf hoặc công cụ tương đương để ước lượng thông lượng TCP và UDP như thế nào?"
+        knowledge: "Dùng `iperf3` đo hiệu năng tầng transport: chạy chế độ TCP mặc định để đo throughput cực đại kết hợp tùy chọn đa luồng `-P` và `retransmits`; chuyển sang `-u -b <bandwidth>` để bơm UDP ở tốc độ xác định nhằm đo giới hạn thông lượng sạch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt báo cáo băng thông gửi, băng thông nhận và packet loss trong phép thử UDP ra sao?"
+        knowledge: "Đọc đúng báo cáo kết quả `iperf3 -u`: so sánh tốc độ gửi (`Sender` đặt bằng `-b`) với tốc độ nhận thực tế (`Receiver`), tỷ lệ `Lost/Total Datagrams` và độ biến thiên `Jitter (ms)` tại phía nhận vì UDP không tự điều tốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn giải thích sự khác nhau giữa đo packet loss bằng ICMP và nhận định mất gói của ứng dụng TCP như thế nào?"
+        knowledge: "Giải thích sự khác biệt giữa mất gói đo bằng `ping (ICMP)` và trải nghiệm ứng dụng TCP: các router thường gắn độ ưu tiên thấp hoặc rate-limit gói điều khiển `ICMP` (control plane) trong khi vẫn forward gói TCP/UDP (data plane) bình thường, hoặc firewall ưu tiên chặn kiểu lưu lượng riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xây dựng timeline từ log socket, metric hệ điều hành và packet capture để xác định sự kiện gây lỗi ra sao?"
+        knowledge: "Dựng `Incident Timeline` đồng bộ đa nguồn: chuẩn hóa múi giờ (UTC + đồng bộ NTP) để ghép cột mốc lỗi socket ở log ứng dụng (`connect/read timeout`), biến động chỉ số `ss -ti`/`nstat` ở OS và gói bất thường (`SYN retry`, `Zero Window`, `RST`) trong `pcap`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 22
+    groupName: "Chẩn đoán Sự cố TCP: Timeout, ECONNREFUSED, Firewall, NAT và Path MTU"
+    questions:
+      - index: 0
+        question: "Bạn xác định nguyên nhân TCP connect timeout trong khi DNS vẫn phân giải đúng bằng cách nào?"
+        knowledge: "Liệt kê nguyên nhân `connect timeout` khi DNS đã chuẩn: firewall/Security Group cấu hình `DROP` im lặng gói `SYN` (hoặc `SYN-ACK` chiều về), route tới subnet đích bị đứt/blackhole, sai gateway, hoặc server mục tiêu sập/tràn hoàn toàn bảng kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn điều tra tình huống client nhận ECONNREFUSED thay vì timeout khi gọi tới cùng dịch vụ như thế nào?"
+        knowledge: "Phân tích trường hợp nhận `ECONNREFUSED`: chứng tỏ đường mạng tới IP đích **thông suốt**, nhưng tại thời điểm đó cổng đích không có tiến trình lắng nghe (dịch vụ chết/chưa start), bind nhầm địa chỉ (`127.0.0.1` thay vì `0.0.0.0`), hoặc firewall cấu hình `REJECT` (trả `RST`/`ICMP`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân tích trường hợp kết nối TCP thành công nhưng ứng dụng không nhận được phản hồi trước read timeout ra sao?"
+        knowledge: "Chẩn đoán kết nối TCP mở được nhưng gặp `read timeout`: bắt gói xem request ứng dụng đã thực sự rời client và tới server chưa; tách biệt giữa việc server xử lý logic/DB quá lâu (không gửi byte nào trước timeout) với việc gói response bị mất/treo trên đường về."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định vì sao ứng dụng chạy trên máy chủ truy cập được TCP port nhưng trong container lại thất bại như thế nào?"
+        knowledge: "Cô lập sự cố mạng container vs host: kiểm tra network namespace của container, port mapping/bridge (`docker0`, `CNI`), DNS nội bộ trong container, `iptables/nftables` chặn chiều ra/vào của bridge, hoặc dịch vụ trên host chỉ `bind` vào `127.0.0.1` mà container lại gọi từ IP bridge."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn điều tra tình huống chỉ có một hướng của phiên TCP đi qua firewall stateful bằng cách nào?"
+        knowledge: "Hiểu cơ chế `Stateful Firewall` (conntrack): firewall cần thấy đủ chu kỳ `SYN` -> `SYN-ACK` -> `ACK` trên cùng cặp rule; nếu chỉ mở 1 chiều hoặc lưu lượng đi qua hai nhánh firewall khác nhau, bảng trạng thái thiếu cặp phiên và lập tức vứt các gói kế tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân tích tác động của asymmetric routing lên trạng thái TCP và chính sách firewall như thế nào?"
+        knowledge: "Phân tích hệ lụy của `Asymmetric Routing` (chiều đi qua router/firewall A, chiều về đi qua B): thiết bị stateful chỉ thấy nửa phiên nên đánh dấu các gói giữa chừng là `invalid/out-of-state` và chặn đứng kết nối dù handshake đôi khi vẫn lọt hoặc hỏng ngay ở `SYN-ACK`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phát hiện NAT gateway cạn cổng nguồn khi nhiều client cùng kết nối một đích như thế nào?"
+        knowledge: "Phát hiện `NAT SNAT Port Exhaustion`: khi nhiều client sau cùng một NAT IP đồng thời kết nối tới **cùng một** `(dst_ip, dst_port)`, lượng phiên tối đa bị chặn ở số ephemeral port trên IP NAT đó (~64k), biểu hiện bằng tỷ lệ lỗi/drop `SYN` tăng vọt ở NAT gateway (`conntrack` table full hoặc port allocation fail)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định nguyên nhân server chỉ lỗi với yêu cầu có payload lớn dù handshake TCP thành công ra sao?"
+        knowledge: "Giải thích lỗi `Handshake thành công nhưng payload lớn bị treo` (`PMTU Blackhole`): gói `SYN`/`ACK` và bản tin nhỏ đi lọt qua đoạn mạng có MTU nhỏ hơn `1500` (VPN/PPPoE/tunnel), nhưng gói lớn đặt cờ `DF` bị drop và thông báo `ICMP Fragmentation Needed (Type 3 Code 4)` bị firewall chặn mất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt lỗi Path MTU Discovery với lỗi cạn receive window dựa trên dấu hiệu nào?"
+        knowledge: "Phân biệt `PMTU Blackhole` với `Zero Window` qua `tcpdump`: lỗi PMTU thấy bên gửi phát lặp đi lặp lại cùng 1 gói kích thước đầy `MSS` (`retransmission` tới hết backoff) và hoàn toàn mất hút gói lớn ở đầu nhận; còn `Zero Window` thấy bên nhận chủ động gửi gói `Win=0` và chấp nhận gói 1 byte `ZeroWindowProbe`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 23
+    groupName: "Chẩn đoán Sự cố Hiệu năng WAN, Mất gói UDP và HTTP/3"
+    questions:
+      - index: 0
+        question: "Bạn điều tra tình huống kết nối TCP chạy nhanh trong LAN nhưng chậm rõ rệt trên WAN như thế nào?"
+        knowledge: "Lý giải sự chênh lệch tốc độ LAN vs WAN: trên WAN, `RTT` lớn làm chậm tăng trưởng `cwnd` và kéo `BDP` lên cao; nếu `SO_RCVBUF`/`Window Scale` bị giới hạn nhỏ hoặc xuất hiện tỷ lệ mất gói nhỏ, thông lượng lập tức bị thắt cổ chai so với LAN (<1ms)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đo ảnh hưởng của RTT, bandwidth-delay product và congestion window tới tốc độ tải file lớn ra sao?"
+        knowledge: "Áp dụng mô hình tính trần thông lượng TCP tải file lớn: giới hạn lý thuyết bị chặn bởi `min(cwnd, rwnd) / RTT` và công thức Mathis khi có mất gói; kiểm tra xem đã cấp đủ socket buffer >= `BDP` và cửa sổ `cwnd` có bị giữ thấp bởi loss hay app pacing không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân tích nguyên nhân một kết nối TCP bị ngắt đều đặn sau khoảng thời gian không hoạt động ra sao?"
+        knowledge: "Truy vết kết nối bị ngắt định kỳ khi nhàn rỗi (idle connection drop): kiểm tra trùng khớp chu kỳ rớt với `idle timeout` của NAT gateway, Load Balancer (AWS ALB/NLB ~60-350s), firewall hoặc `conntrack_tcp_timeout_established`, rồi kiểm chứng bằng capture xem có gói `RST`/`FIN` hay im lặng mất phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định lý do một ứng dụng UDP chỉ mất gói khi số lượng client tăng cao như thế nào?"
+        knowledge: "Tìm nguyên nhân mất gói UDP khi số client tăng cao: kiểm tra tràn bộ đệm nhận kernel `SO_RCVBUF` (`net.core.rmem_max`), tốc độ tiêu thụ datagram của event loop/worker không kịp burst lưu lượng, tràn queue `NIC ring buffer`, hoặc giới hạn `pps` trên router/cloud NAT."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn điều tra vì sao datagram UDP đến host nhưng không tới tiến trình nhận bằng cách nào?"
+        knowledge: "Truy vết gói UDP đã tới NIC/host (thấy trong `tcpdump`) nhưng mất trước khi vào tiến trình: kiểm tra `netstat -su` / `nstat -az Udp*` (đặc biệt chỉ số `RcvbufErrors`, `InErrors`), kiểm tra firewall host (`iptables`/`nftables` áp dụng sau điểm hook capture hoặc ngược lại tùy loại), hoặc sai IP/port bind."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt UDP packet loss ở mạng với packet bị ứng dụng hoặc kernel socket buffer loại bỏ như thế nào?"
+        knowledge: "Phân tách vị trí mất gói UDP bằng số liệu hai tầng: chạy `tcpdump` trên host nhận để khẳng định gói có qua dây tới NIC không (loại trừ mất trên mạng), sau đó đối chiếu bộ đếm `Udp: RcvbufErrors` / `InCsumErrors` và `ss -u` (`Recv-Q`) để kết luận tràn bộ đệm nhận của kernel/ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế kịch bản thử nghiệm một ứng dụng UDP chạy qua NAT và mạng di động có thay đổi địa chỉ ra sao?"
+        knowledge: "Thiết kế bài test UDP qua NAT và mạng di động: giả lập `NAT mapping timeout` (ngừng gửi vài chục giây rồi gửi lại), đổi loại NAT (`Symmetric NAT` đổi source port theo đích), và kịch bản `roaming` đổi IP client đột ngột để kiểm tra `Connection ID` hoặc cơ chế đăng ký lại phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá rủi ro packet reordering đối với đồng bộ trạng thái trong game thời gian thực như thế nào?"
+        knowledge: "Đánh giá rủi ro `Packet Reordering` với game real-time: nếu server/client áp dụng state snapshot mù quáng mà không gắn `sequence/tick number` tăng dần, gói trạng thái cũ đến muộn sẽ ghi đè vị trí nhân vật mới hơn gây hiện tượng giật lùi (rubber-banding)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định nguyên nhân HTTP/3 thất bại nhưng trình duyệt vẫn kết nối được qua HTTP/2 ra sao?"
+        knowledge: "Phân tích lỗi `HTTP/3 thất bại nhưng HTTP/2 vẫn chạy`: kiểm tra `UDP/443` có bị firewall chặn không, bản ghi/header `Alt-Svc` có quảng bá đúng `h3` không, MTU của gói QUIC Initial (~1200 byte padded) có bị chặn không, và trình duyệt kích hoạt fallback sang TCP/443."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 24
+    groupName: "Kiểm thử Giao thức, Giám sát SLA, Runbook và Lựa chọn kiến trúc Transport"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng bộ kiểm thử cho chương trình TCP để bao phủ partial read, partial write và ngắt kết nối giữa chừng như thế nào?"
+        knowledge: "Viết bộ test kiểm chứng tính bền vững TCP: chủ động cắt mảnh dữ liệu thành từng 1 byte hoặc nhiều frame dính nhau (testing partial read & coalesced frames), giả lập peer gửi nửa frame rồi chờ, gửi `FIN` đột ngột và tiêm `RST` giữa luồng truyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xây dựng bộ kiểm thử cho chương trình UDP để bao phủ datagram trùng, sai thứ tự và mất gói ra sao?"
+        knowledge: "Viết bộ test cho giao thức trên UDP bằng proxy/netem kiểm soát được: nhân đôi cùng một datagram (kiểm tra idempotency/deduplication), đảo ngược thứ tự hai gói (kiểm tra sequence ordering), vứt bỏ gói có chọn lọc và cắt ngắn payload."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn tổ chức retry, timeout và idempotency ở tầng ứng dụng để tránh tạo hiệu ứng phụ khi truyền dữ liệu không chắc chắn như thế nào?"
+        knowledge: "Thiết kế mẫu `Retry an toàn` cho hệ thống phân tán: gắn `timeout` rõ ràng theo từng tầng, giới hạn số lần retry kèm `exponential backoff + jitter` (chống retry storm), và bắt buộc kèm `Idempotency Key` cho thao tác ghi để tránh lặp tác dụng phụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn các chỉ số p95 latency, retransmission rate, RTT và packet loss để theo dõi chất lượng một dịch vụ ra sao?"
+        knowledge: "Kết hợp bộ chỉ số giám sát Transport SLA: theo dõi `p95/p99 latency` (phát hiện độ trễ đuôi do retransmit/HoL), `TCP retransmission rate` (cảnh báo nghẽn/loss mạng sớm), `RTT baseline` (đo Bufferbloat/routing đổi hướng) và `UDP/ICMP packet loss`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt triệu chứng nghẽn CPU tại server với nghẽn mạng dựa trên throughput và socket metrics như thế nào?"
+        knowledge: "Phân biệt `CPU saturation` tại server với `Network congestion`: khi server nghẽn CPU, `Recv-Q` trên socket tăng (app đọc không kịp), `rwnd` tụt xuống thấp hoặc xuất hiện `Zero Window`, response delay tại server tăng nhưng `TCP retransmissions` và `network RTT` vẫn giữ ổn định thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lập runbook chẩn đoán TCP từ DNS, route, SYN, ACK đến đọc ghi ứng dụng theo thứ tự nào?"
+        knowledge: "Xây dựng `Runbook` chẩn đoán TCP theo mô hình từng lớp từ dưới lên: (1) Kiểm tra phân giải DNS (`dig`) -> (2) Định tuyến & khả năng tới host (`ip route`/`mtr`) -> (3) Trạng thái listening & firewall (`ss -lnt`/rules) -> (4) Handshake & truyền gói (`tcpdump`) -> (5) Buffer/timeout/log ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn tổ chức kiểm tra hai chiều với packet capture ở client và server để xác minh kết nối UDP như thế nào?"
+        knowledge: "Thiết lập quy trình xác minh UDP hai chiều (`Client pcap + Server pcap`): đồng bộ thời gian, gửi datagram mang mã định danh duy nhất (correlation ID), kiểm tra gói rời client, kiểm tra gói chạm NIC server và phản hồi đi chiều ngược lại để khoanh vùng chính xác điểm chặn NAT/firewall."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định điều kiện nghiệm thu cho ứng dụng cần độ tin cậy cao khi lựa chọn TCP hoặc UDP như thế nào?"
+        knowledge: "Đặt tiêu chí nghiệm thu (`Acceptance Criteria`) cho dịch vụ cần độ tin cậy: bảo toàn thứ tự và toàn vẹn checksum payload dưới điều kiện `X% packet loss` / `Y ms jitter`, hồi phục không mất dữ liệu hoặc cảnh báo lỗi tường minh trong thời hạn SLA, và có kiểm chứng idempotency."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế phương án truyền dữ liệu đáp ứng mục tiêu độ trễ thấp nhưng vẫn biết khi nào cần xác nhận hoặc gửi lại như thế nào?"
+        knowledge: "Thiết kế kiến trúc lai tối ưu trễ-tin cậy: dùng `UDP`/`QUIC` với các kênh ưu tiên (`unreliable` cho dữ liệu trạng thái thay thế liên tục, `reliable stream` hoặc `selective ACK + FEC` cho sự kiện/lệnh quan trọng) kèm pacing để tránh tự gây nghẽn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn trình bày cách chọn TCP, UDP hoặc giao thức tầng trên dựa trên lỗi mạng có thể xảy ra, yêu cầu nghiệp vụ và giới hạn vận hành ra sao?"
+        knowledge: "Tổng hợp khung quyết định kiến trúc Transport: cân bằng giữa yêu cầu nghiệp vụ (độ tin cậy, thứ tự, độ trễ đuôi), đặc thù mạng triển khai (tỷ lệ loss, NAT/firewall cho phép UDP không), chi phí vận hành/debug (`TCP` công cụ hệ sinh thái phong phú vs `QUIC/UDP` tùy biến phức tạp)."
+        answer: ""
+        readmeRelated:
+          anchorList: []

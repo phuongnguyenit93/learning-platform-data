@@ -1,0 +1,733 @@
+quiz:
+  - groupID: 1
+    groupName: "Nền tảng PKI, Cấu trúc X.509 và Xác thực Chain/SAN"
+    questions:
+      - index: 0
+        question: "Chứng chỉ số chủ yếu cung cấp bảo đảm nào cho bên nhận?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã hóa mọi dữ liệu gửi tới chủ thể mà không cần giao thức khác."
+            explanation: "Sai vì bản thân chứng chỉ số là cấu trúc dữ liệu công khai chứa danh tính và public key, không tự mã hóa luồng dữ liệu mà cần giao thức như TLS sử dụng khóa trong chứng chỉ để thiết lập kênh mã hóa."
+          - id: "B"
+            answer: "Cấp quyền truy cập tài nguyên theo role của người sở hữu."
+            explanation: "Sai vì chứng chỉ số dùng để xác nhận danh tính gắn với khóa công khai (authentication), còn quyền truy cập theo vai trò (authorization) do hệ thống policy quyết định sau đó."
+          - id: "C"
+            answer: "Bảo đảm public key luôn bí mật với các bên chưa xác thực."
+            explanation: "Sai vì public key trong chứng chỉ được phân phối công khai để các bên kiểm tra chữ ký hoặc mã hóa phiên; chỉ private key tương ứng mới phải giữ bí mật."
+          - id: "D"
+            answer: "Gắn danh tính với public key bằng chữ ký issuer."
+            explanation: "Đúng vì chứng chỉ số tạo sự ràng buộc đáng tin cậy giữa thông tin danh tính (subject/SAN) và public key thông qua chữ ký số của tổ chức phát hành (CA)."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Certificate Authority (CA) có trách nhiệm chính nào trong PKI?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác minh thông tin theo chính sách và ký chứng chỉ để phát hành."
+            explanation: "Đúng vì CA đóng vai trò bên thứ ba tin cậy xác thực danh tính hoặc quyền kiểm soát tên miền/chủ thể theo quy trình, rồi dùng khóa của mình ký phát hành chứng chỉ (và công bố trạng thái thu hồi khi cần)."
+          - id: "B"
+            answer: "Tạo private key thay cho chủ thể và giữ bản sao dự phòng."
+            explanation: "Sai vì trong mô hình PKI chuẩn, chủ thể tự sinh cặp khóa và chỉ gửi public key qua CSR cho CA; việc CA giữ private key của chủ thể làm suy giảm tính chống chối bỏ và tăng rủi ro lộ khóa."
+          - id: "C"
+            answer: "Tự động cấp quyền ứng dụng cho mọi subject trong chứng chỉ."
+            explanation: "Sai vì CA chỉ chứng thực danh tính và phát hành chứng chỉ, không quyết định quyền nghiệp vụ hay phân quyền bên trong từng ứng dụng."
+          - id: "D"
+            answer: "Mã hóa toàn bộ phiên giao tiếp thay cho giao thức TLS."
+            explanation: "Sai vì CA không đứng giữa để mã hóa lưu lượng mạng; hai đầu cuối tự thiết lập phiên TLS dựa trên chứng chỉ do CA đã ký trước đó."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Trust anchor trong kiểm tra chứng chỉ thường được xác định như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Được tin cậy chỉ vì chứng chỉ tự ký có chữ ký hợp lệ."
+            explanation: "Sai vì bất kỳ ai cũng có thể tạo một chứng chỉ tự ký có chữ ký hợp lệ về mặt toán học; yếu tố quyết định độ tin cậy là chứng chỉ đó phải được cấu hình trước trong trust store."
+          - id: "B"
+            answer: "Được chọn theo chứng chỉ có thời hạn dài nhất trong chain."
+            explanation: "Sai vì thời hạn hiệu lực dài không chứng minh độ tin cậy; bên kiểm tra chỉ neo chuỗi xác thực vào những CA đã được phê duyệt sẵn."
+          - id: "C"
+            answer: "Được suy ra từ tên miền xuất hiện trong trường Subject."
+            explanation: "Sai vì tên miền trong Subject chỉ là thông tin định danh của chứng chỉ đích chứ không xác định CA gốc nào được phép tin cậy."
+          - id: "D"
+            answer: "Được cấu hình làm điểm tin cậy gốc của bên kiểm tra."
+            explanation: "Đúng vì trust anchor (thường là Root CA hoặc chứng chỉ được pin) phải được cấu hình tường minh trong trust store của bên kiểm tra để làm gốc neo khi xác minh toàn bộ certificate chain."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Intermediate CA giúp cải thiện mô hình tin cậy ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ủy quyền phát hành mà không dùng khóa root thường xuyên."
+            explanation: "Đúng vì Intermediate CA được Root CA ký ủy quyền để trực tiếp ký chứng chỉ hằng ngày, giúp giữ khóa Root CA ngoại tuyến an toàn và dễ cô lập, thu hồi riêng Intermediate CA nếu xảy ra sự cố."
+          - id: "B"
+            answer: "Lưu tất cả private key của người dùng để CA khôi phục."
+            explanation: "Sai vì Intermediate CA đảm nhiệm ký phát hành chứng chỉ, không phải kho lưu trữ tập trung private key của các chủ thể cuối."
+          - id: "C"
+            answer: "Bỏ qua kiểm tra chain khi chứng chỉ được cấp nội bộ."
+            explanation: "Sai vì khi dùng Intermediate CA, bên kiểm tra vẫn phải xác minh đầy đủ chuỗi từ leaf qua intermediate lên tới trust anchor."
+          - id: "D"
+            answer: "Thay thế trust store của client bằng danh sách hostname."
+            explanation: "Sai vì Intermediate CA không thay thế trust store; client vẫn dựa vào trust anchor đã cấu hình để kiểm tra chữ ký của Intermediate CA."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Một chứng chỉ X.509 thường chứa nhóm thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Username, password, session cookie và quyền truy cập mặc định."
+            explanation: "Sai vì mật khẩu và session cookie là bí mật phiên hoặc thông tin xác thực dạng chuỗi bí mật, không nằm trong cấu trúc chuẩn của chứng chỉ X.509."
+          - id: "B"
+            answer: "Private key, lịch sử đăng nhập và danh sách thiết bị đã tin cậy."
+            explanation: "Sai vì chứng chỉ X.509 chỉ chứa public key; private key phải được giữ bí mật riêng ở phía chủ thể."
+          - id: "C"
+            answer: "Địa chỉ mạng, firewall rule, port và trạng thái kết nối."
+            explanation: "Sai vì các quy tắc tường lửa và trạng thái kết nối thuộc tầng vận hành mạng, không phải siêu dữ liệu định danh của chuẩn X.509."
+          - id: "D"
+            answer: "Subject, public key, issuer, validity, extensions và signature."
+            explanation: "Đúng vì chuẩn X.509 quy định chứng chỉ gồm danh tính chủ thể (Subject), khóa công khai, tổ chức phát hành (Issuer), thời hạn hiệu lực (`notBefore`/`notAfter`), các phần mở rộng (như SAN, Key Usage, EKU) và chữ ký của issuer."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Chữ ký số của CA trên chứng chỉ giúp xác minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tính bí mật của dữ liệu ứng dụng gửi sau handshake."
+            explanation: "Sai vì tính bí mật của dữ liệu ứng dụng do khóa phiên đối xứng thỏa thuận trong quá trình handshake đảm bảo, không phải bởi chữ ký tĩnh của CA trên chứng chỉ."
+          - id: "B"
+            answer: "Quyền của subject được truy cập mọi dịch vụ trong hệ thống."
+            explanation: "Sai vì chữ ký CA chỉ xác nhận chứng chỉ hợp lệ do CA phát hành cho chủ thể đó, không mang ý nghĩa cấp quyền truy cập hệ thống."
+          - id: "C"
+            answer: "Xác minh nội dung certificate do issuer ký không bị sửa."
+            explanation: "Đúng vì dùng public key của issuer kiểm tra chữ ký số trên chứng chỉ cho phép phát hiện mọi thay đổi trái phép đối với public key, subject, thời hạn hay extensions trong chứng chỉ."
+          - id: "D"
+            answer: "Việc private key chưa từng được sao lưu hoặc xuất khỏi thiết bị."
+            explanation: "Sai vì chữ ký số của CA trên chứng chỉ công khai không thể kiểm chứng cách chủ thể lưu trữ hay sao lưu private key trên thiết bị cục bộ."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Kiểm tra certificate chain hợp lệ cần xem xét những yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên Subject và việc chứng chỉ đều lưu ở định dạng PEM."
+            explanation: "Sai vì định dạng mã hóa tệp (PEM hay DER) không nói lên tính tin cậy, còn chỉ nhìn tên Subject không chống được chứng chỉ giả mạo."
+          - id: "B"
+            answer: "Số serial và độ dài khóa công khai của chứng chỉ leaf."
+            explanation: "Sai vì kiểm tra riêng chứng chỉ leaf mà không nối chuỗi chữ ký lên tới trust anchor sẽ không xác minh được nguồn gốc phát hành hợp lệ."
+          - id: "C"
+            answer: "Chữ ký chain, thời hạn, trust anchor và constraints."
+            explanation: "Đúng vì xác thực đường dẫn chứng chỉ (path validation) đòi hỏi kiểm tra chữ ký từng mắt xích từ leaf tới trust anchor đáng tin cậy, kiểm tra hiệu lực thời gian và các ràng buộc như Basic Constraints (`CA=true`, `pathLen`), Key Usage/EKU."
+          - id: "D"
+            answer: "Hostname do ứng dụng gửi và trạng thái kết nối TCP."
+            explanation: "Sai vì trạng thái TCP và hostname chỉ liên quan tới kết nối và đối chiếu tên đích, chưa kiểm chứng được tính hợp lệ mật mã của chuỗi chứng chỉ."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Khi xác thực danh tính máy chủ theo tên DNS, trường nào được ưu tiên kiểm tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Common Name (CN) luôn được ưu tiên hơn SAN trong mọi client."
+            explanation: "Sai vì theo chuẩn hiện đại (RFC 6125 / RFC 9525), client phải ưu tiên dùng `Subject Alternative Name` (SAN) và bỏ qua CN khi SAN tồn tại."
+          - id: "B"
+            answer: "Issuer name vì CA xác nhận danh tính hostname thay client."
+            explanation: "Sai vì Issuer name chỉ cho biết tên tổ chức CA đã ký chứng chỉ, không chứa danh tính tên miền hay IP của máy chủ đích."
+          - id: "C"
+            answer: "Serial number vì mỗi hostname được cấp một serial riêng."
+            explanation: "Sai vì serial number chỉ là mã định danh duy nhất của chứng chỉ trong phạm vi CA phát hành, không dùng để đối chiếu tên miền."
+          - id: "D"
+            answer: "Subject Alternative Name (SAN) chứa DNS name hoặc IP phù hợp."
+            explanation: "Đúng vì trường mở rộng SAN (`dNSName` hoặc `iPAddress`) là nguồn chuẩn hóa chính thức để đối chiếu tên host hoặc địa chỉ IP của máy chủ khi xác thực kết nối."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Nếu tên host yêu cầu không khớp SAN trong chứng chỉ, client nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chấp nhận nếu chữ ký CA hợp lệ và chứng chỉ còn hạn."
+            explanation: "Sai vì một kẻ tấn công có thể dùng chứng chỉ hợp lệ của tên miền khác (do cùng CA công cộng cấp) để chặn đứng và giả mạo kết nối nếu client bỏ qua kiểm tra hostname."
+          - id: "B"
+            answer: "Bỏ qua mismatch nếu client đã tin root CA phát hành."
+            explanation: "Sai vì tin root CA chỉ xác nhận chứng chỉ được cấp cho một chủ thể nào đó, không chứng minh chủ thể đó chính là đích mà client đang muốn kết nối."
+          - id: "C"
+            answer: "Từ chối kết nối vì danh tính endpoint chưa được xác minh."
+            explanation: "Đúng vì khi SAN không khớp tên host yêu cầu, không có bằng chứng mật mã chứng minh endpoint là máy chủ đích mong muốn nên phải fail closed và ngắt kết nối."
+          - id: "D"
+            answer: "Chỉ cảnh báo rồi tiếp tục gửi dữ liệu nhạy cảm."
+            explanation: "Sai vì ghi cảnh báo mà vẫn tiếp tục gửi dữ liệu trên kết nối chưa xác minh danh tính sẽ trực tiếp làm lộ thông tin trước tấn công MitM."
+        correctAnswerId: "C"
+      - index: 9
+        question: "Trường `notBefore` và `notAfter` trong chứng chỉ thể hiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thời gian còn lại của phiên TLS sau lần bắt tay đầu tiên."
+            explanation: "Sai vì thời gian sống của phiên TLS (session ticket/resumption) do cấu hình giao thức TLS quyết định, không cố định trong trường hiệu lực chứng chỉ."
+          - id: "B"
+            answer: "Thời gian CA phải giữ bản sao private key của chủ thể."
+            explanation: "Sai vì CA không lưu giữ private key của chủ thể và hai trường này không quy định nghĩa vụ lưu trữ khóa."
+          - id: "C"
+            answer: "Khoảng thời gian chứng chỉ được phép có hiệu lực."
+            explanation: "Đúng vì `notBefore` đánh dấu thời điểm sớm nhất và `notAfter` đánh dấu thời điểm muộn nhất mà chứng chỉ được xem là hợp lệ về mặt thời gian khi bên kiểm tra đối chiếu với đồng hồ hệ thống."
+          - id: "D"
+            answer: "Khoảng thời gian CRL được phép lưu trong cache trình duyệt."
+            explanation: "Sai vì thời hạn hiệu lực của danh sách thu hồi CRL được xác định bởi các trường `thisUpdate` và `nextUpdate` trong chính CRL đó."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Xác thực TLS/mTLS, Key Usage và Phát hành CSR"
+    questions:
+      - index: 0
+        question: "Trong TLS server authentication, client cần xác minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chain tin cậy, hostname khớp và proof of private-key possession."
+            explanation: "Đúng vì client phải xác minh chuỗi chứng chỉ nối tới trust anchor đáng tin cậy (cùng thời hạn, EKU/Key Usage), đối chiếu hostname với SAN và xác nhận chữ ký handshake của server chứng minh server thực sự giữ private key tương ứng."
+          - id: "B"
+            answer: "Chỉ kiểm tra server gửi certificate trước khi trao đổi dữ liệu."
+            explanation: "Sai vì bất kỳ máy chủ giả mạo nào cũng có thể gửi một chứng chỉ tự tạo; chỉ nhận chứng chỉ mà không xác minh chuỗi, hostname và sở hữu private key thì không có tác dụng xác thực."
+          - id: "C"
+            answer: "Chỉ kiểm tra hostname xuất hiện trong URL có cùng tên Subject."
+            explanation: "Sai vì chỉ so sánh chuỗi tên không kiểm tra chữ ký CA hay chứng minh sở hữu private key, đồng thời chuẩn hiện đại đối chiếu theo SAN chứ không chỉ dựa vào Subject CN."
+          - id: "D"
+            answer: "Xác minh server có quyền truy cập database mà client yêu cầu."
+            explanation: "Sai vì xác thực TLS ở tầng giao vận chỉ xác nhận danh tính của server, không kiểm tra cấu hình quyền truy cập nội bộ phía sau của server."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Trong xác thực client bằng chứng chỉ, client cần chứng minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biết private key của CA đã ký chứng chỉ client."
+            explanation: "Sai vì private key của CA chỉ thuộc về tổ chức phát hành; client tuyệt đối không sở hữu hay biết khóa của CA."
+          - id: "B"
+            answer: "Chứng minh sở hữu private key tương ứng với certificate."
+            explanation: "Đúng vì chứng chỉ là dữ liệu công khai mà ai cũng có thể gửi lại; client chỉ hoàn tất xác thực khi dùng private key tương ứng ký thông điệp phiên (như CertificateVerify trong TLS) để chứng minh quyền sở hữu khóa."
+          - id: "C"
+            answer: "Gửi private key cho server để server so sánh với certificate."
+            explanation: "Sai vì private key tuyệt đối không bao giờ được truyền ra ngoài thiết bị chủ thể; gửi private key sẽ làm lộ khóa hoàn toàn."
+          - id: "D"
+            answer: "Chỉ gửi Subject name qua HTTP header sau khi TLS hoàn tất."
+            explanation: "Sai vì HTTP header có thể bị giả mạo tùy ý nếu không có xác thực mật mã gắn với cặp khóa trong quá trình thiết lập kết nối."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Mutual TLS (mTLS) khác TLS chỉ xác thực server ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ client xác thực server nhưng dùng hai certificate server."
+            explanation: "Sai vì mTLS yêu cầu xác thực hai chiều giữa client và server, không phải dùng nhiều chứng chỉ cho riêng phía server."
+          - id: "B"
+            answer: "Cả client và server đều xác thực chứng chỉ của phía đối diện."
+            explanation: "Đúng vì trong mTLS, ngoài việc client xác minh chứng chỉ server, server cũng yêu cầu client gửi chứng chỉ và chứng minh sở hữu private key để xác thực hai chiều."
+          - id: "C"
+            answer: "Hai bên trao đổi certificate nhưng không kiểm tra chữ ký chain."
+            explanation: "Sai vì cả hai phía trong mTLS đều phải xác minh chuỗi chứng chỉ, thời hạn và trust anchor của bên kia."
+          - id: "D"
+            answer: "Hai bên dùng chung một private key để mã hóa toàn bộ traffic."
+            explanation: "Sai vì mỗi bên giữ private key riêng để xác thực danh tính và thỏa thuận khóa phiên đối xứng dùng chung cho kênh TLS."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Private key được dùng thế nào để chứng minh chủ thể sở hữu chứng chỉ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gửi private key qua mạng trong trường dữ liệu đã mã hóa."
+            explanation: "Sai vì chia sẻ private key qua mạng đi ngược lại nguyên lý mật mã khóa công khai và khiến bên nhận có thể mạo danh chủ thể."
+          - id: "B"
+            answer: "Gửi CSR mới trong mọi request để server kiểm tra chủ thể."
+            explanation: "Sai vì CSR chỉ dùng khi xin cấp chứng chỉ với CA, không phải cơ chế chứng minh danh tính trong từng phiên xác thực TLS."
+          - id: "C"
+            answer: "Dùng public key để giải mã challenge rồi trả lại private key."
+            explanation: "Sai vì public key không dùng để giải mã dữ liệu mã hóa bằng chính public key và không bao giờ trả lại private key."
+          - id: "D"
+            answer: "Ký bằng private key để chứng minh sở hữu mà không tiết lộ khóa."
+            explanation: "Đúng vì chủ thể dùng private key ký lên bản tóm tắt phiên hoặc challenge của bên kiểm tra (như bước CertificateVerify); bên kiểm tra dùng public key trong chứng chỉ để xác minh chữ ký mà private key vẫn giữ kín."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Chứng chỉ client hợp lệ có tự động cấp quyền truy cập mọi tài nguyên không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có; certificate hợp lệ đồng nghĩa chủ thể là administrator."
+            explanation: "Sai vì chứng chỉ hợp lệ chỉ chứng minh danh tính chủ thể là đúng người/dịch vụ đó, không tự gán vai trò quản trị."
+          - id: "B"
+            answer: "Certificate nhận diện; authorization vẫn do policy quyết định."
+            explanation: "Đúng vì chứng chỉ chỉ hoàn thành bước xác thực danh tính (authentication); hệ thống vẫn phải ánh xạ định danh từ chứng chỉ (như SAN/Subject) sang chính sách phân quyền (authorization) cho từng tài nguyên."
+          - id: "C"
+            answer: "Có; CA đã ký chứng chỉ nên đã duyệt mọi quyền nghiệp vụ."
+            explanation: "Sai vì CA chỉ xác nhận danh tính trong phạm vi cấp phát PKI, không nắm giữ hay phê duyệt quyền truy cập nghiệp vụ của từng ứng dụng."
+          - id: "D"
+            answer: "Không; chứng chỉ chỉ dùng để mã hóa, không nhận diện chủ thể."
+            explanation: "Sai vì chứng chỉ client hoàn toàn dùng để nhận diện danh tính chủ thể thông qua Subject/SAN và public key được CA ký xác nhận."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Extended Key Usage (EKU) giới hạn điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mục đích như clientAuth hoặc serverAuth."
+            explanation: "Đúng vì EKU định nghĩa các ngữ cảnh ứng dụng cụ thể mà chứng chỉ được phép dùng (như `id-kp-serverAuth`, `id-kp-clientAuth`, `codeSigning`), giúp ngăn dùng nhầm chứng chỉ client làm chứng chỉ server hoặc ngược lại."
+          - id: "B"
+            answer: "Độ dài khóa tối thiểu và thuật toán ký mà CA phải dùng."
+            explanation: "Sai vì độ dài khóa và thuật toán thuộc thông số cặp khóa và thuật toán chữ ký của chứng chỉ, không do trường EKU quy định."
+          - id: "C"
+            answer: "Danh sách hostname và IP được phép xuất hiện trong SAN."
+            explanation: "Sai vì giới hạn tên miền hoặc dải IP cho CA cấp phát được quy định bởi Name Constraints, không phải EKU."
+          - id: "D"
+            answer: "Thời hạn tối đa mà chứng chỉ được phép tồn tại."
+            explanation: "Sai vì thời hạn hiệu lực nằm ở trường Validity (`notBefore` và `notAfter`), không nằm trong EKU."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Key Usage trong X.509 biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vai trò nghiệp vụ của người dùng trong từng ứng dụng."
+            explanation: "Sai vì Key Usage quy định mục đích mật mã ở mức thuật toán cho khóa công khai, không biểu thị vai trò nghiệp vụ."
+          - id: "B"
+            answer: "Danh sách CA mà client đã cấu hình làm trust anchor."
+            explanation: "Sai vì danh sách trust anchor được quản lý trong trust store của client, không ghi trong Key Usage."
+          - id: "C"
+            answer: "Tên dịch vụ mà subject được phép gọi sau TLS handshake."
+            explanation: "Sai vì Key Usage không chứa danh sách dịch vụ đích hay quy tắc phân quyền sau handshake."
+          - id: "D"
+            answer: "Các phép toán được phép theo public key certificate."
+            explanation: "Đúng vì Key Usage ràng buộc loại thao tác mật mã được phép thực hiện với khóa trong chứng chỉ, chẳng hạn `digitalSignature`, `keyEncipherment`, `keyAgreement` hay `keyCertSign`."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Certificate Signing Request (CSR) thường chứa dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Private key để CA lưu trữ và dùng ký thay chủ thể."
+            explanation: "Sai vì chủ thể không bao giờ đưa private key vào CSR gửi cho CA."
+          - id: "B"
+            answer: "Toàn bộ trust store của máy sẽ sử dụng chứng chỉ mới."
+            explanation: "Sai vì trust store là cấu hình tin cậy cục bộ của máy kiểm tra, không cần gửi trong yêu cầu xin cấp chứng chỉ."
+          - id: "C"
+            answer: "Danh sách password và token của các ứng dụng dùng certificate."
+            explanation: "Sai vì mật khẩu và token ứng dụng không liên quan tới quy trình phát hành chứng chỉ X.509 qua CSR."
+          - id: "D"
+            answer: "Public key, subject và chữ ký chứng minh sở hữu."
+            explanation: "Đúng vì CSR (thường theo chuẩn PKCS#10) chứa public key, thông tin định danh đề nghị (Subject/SAN extensions) và chữ ký tự ký bằng private key tương ứng để chứng minh quyền sở hữu khóa (Proof of Possession)."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Trước khi cấp chứng chỉ, CA nên xác minh điều gì theo chính sách?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Danh tính chủ thể hoặc quyền kiểm soát theo policy CA."
+            explanation: "Đúng vì độ tin cậy của toàn bộ PKI phụ thuộc vào việc CA kiểm tra đúng chủ thể có thật sự sở hữu tên miền, tổ chức hay danh tính được ghi trong chứng chỉ trước khi đặt chữ ký phát hành."
+          - id: "B"
+            answer: "Độ dài public key và định dạng file CSR được gửi lên."
+            explanation: "Sai vì kiểm tra định dạng CSR và độ dài khóa chỉ là kiểm tra kỹ thuật đầu vào; nếu bỏ qua xác minh danh tính thì kẻ tấn công vẫn xin được chứng chỉ hợp lệ cho tên miền của người khác."
+          - id: "C"
+            answer: "Khả năng kết nối tới OCSP responder của người yêu cầu."
+            explanation: "Sai vì OCSP responder do chính CA vận hành để công bố trạng thái chứng chỉ sau khi cấp, không phải điều kiện xác minh tư cách chủ thể trước khi cấp."
+          - id: "D"
+            answer: "Việc subject đã có một chứng chỉ cũ trong trust store."
+            explanation: "Sai vì trust store chỉ chứa CA gốc hoặc điểm tin cậy chứ không chứa danh sách mọi chứng chỉ leaf của các chủ thể xin cấp mới."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Thu hồi chứng chỉ (CRL/OCSP), Vòng đời và Bảo vệ Private Key"
+    questions:
+      - index: 0
+        question: "Certificate Revocation List (CRL) cung cấp thông tin gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Danh sách chứng chỉ sắp hết hạn nhưng vẫn được xem là hợp lệ."
+            explanation: "Sai vì CRL chỉ liệt kê các chứng chỉ đã bị mất hiệu lực trước thời hạn `notAfter`, không phải danh sách chứng chỉ sắp hết hạn còn hợp lệ."
+          - id: "B"
+            answer: "Danh sách public key được phép dùng để ký certificate mới."
+            explanation: "Sai vì quyền ký phát hành thuộc về các CA trong trust store và chuỗi chứng chỉ, không nằm trong CRL."
+          - id: "C"
+            answer: "Danh sách serial của chứng chỉ đã bị thu hồi do CA công bố."
+            explanation: "Đúng vì CRL là danh sách do CA ký và công bố định kỳ, chứa số serial (kèm thời điểm và lý do thu hồi) của những chứng chỉ đã bị vô hiệu hóa sớm."
+          - id: "D"
+            answer: "Danh sách hostname đã được CA xác minh trong từng lần truy cập."
+            explanation: "Sai vì CRL không ghi nhật ký truy cập hay danh sách hostname theo từng kết nối."
+        correctAnswerId: "C"
+      - index: 1
+        question: "OCSP được dùng để kiểm tra trạng thái chứng chỉ như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gửi truy vấn trạng thái cho chứng chỉ cụ thể tới OCSP responder."
+            explanation: "Đúng vì giao thức OCSP cho phép bên kiểm tra gửi truy vấn chứa định danh/serial của đúng chứng chỉ cần xét tới OCSP responder của CA để nhận phản hồi `good`, `revoked` hoặc `unknown` thay vì phải tải toàn bộ CRL lớn."
+          - id: "B"
+            answer: "Tải toàn bộ certificate chain mới mỗi khi client mở kết nối."
+            explanation: "Sai vì OCSP trả về trạng thái thu hồi có chữ ký cho chứng chỉ mục tiêu, không dùng để tải lại toàn bộ certificate chain."
+          - id: "C"
+            answer: "Kiểm tra chữ ký TLS của server bằng cách gửi private key tới CA."
+            explanation: "Sai vì không ai gửi private key tới CA và OCSP chỉ kiểm tra trạng thái thu hồi chứ không xác minh chữ ký handshake của server."
+          - id: "D"
+            answer: "Đọc danh sách role và permission gắn với subject của chứng chỉ."
+            explanation: "Sai vì OCSP không quản lý hay phân phối quyền hạn ứng dụng mà chỉ phản ánh trạng thái hiệu lực của chứng chỉ."
+        correctAnswerId: "A"
+      - index: 2
+        question: "OCSP stapling giúp cải thiện quy trình kiểm tra thu hồi ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Client bỏ qua trạng thái thu hồi vì server đã gửi certificate."
+            explanation: "Sai vì client vẫn kiểm tra trạng thái thu hồi dựa trên phản hồi OCSP đính kèm do CA/responder ký, không hề bỏ qua bước kiểm tra."
+          - id: "B"
+            answer: "CA gửi private key của responder cùng certificate chain cho client."
+            explanation: "Sai vì private key của OCSP responder luôn được giữ bí mật phía hạ tầng CA; server chỉ chuyển tiếp phản hồi đã được ký sẵn."
+          - id: "C"
+            answer: "Server gửi kèm OCSP response đã ký để client kiểm tra trạng thái."
+            explanation: "Đúng vì server định kỳ lấy và đính kèm OCSP response có chữ ký hợp lệ của CA vào ngay quá trình TLS handshake, giúp client xác minh thu hồi mà không cần tự kết nối ra OCSP responder, giảm độ trễ và tránh lộ thói quen truy cập của client."
+          - id: "D"
+            answer: "Server tự ký thông báo trạng thái mà không cần responder."
+            explanation: "Sai vì server không thể tự chứng nhận chứng chỉ của chính mình chưa bị thu hồi; OCSP response vẫn phải mang chữ ký của CA hoặc OCSP responder được ủy quyền."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi chính sách yêu cầu kiểm tra thu hồi nghiêm ngặt nhưng OCSP responder tạm thời không truy cập được, xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chấp nhận vĩnh viễn chứng chỉ vì lỗi responder nằm ngoài hệ thống client."
+            explanation: "Sai vì chấp nhận vĩnh viễn tạo lỗ hổng cho kẻ tấn công cố tình chặn kết nối tới OCSP responder để tiếp tục dùng chứng chỉ đã bị thu hồi."
+          - id: "B"
+            answer: "Dùng cache còn hiệu lực; từ chối nếu status đã stale."
+            explanation: "Đúng vì nếu có phản hồi OCSP/CRL đã lưu trong cache và vẫn còn trong khoảng thời gian hợp lệ (`nextUpdate`) thì có thể tin dùng tạm thời; khi dữ liệu đã quá hạn (stale) dưới chính sách nghiêm ngặt (hard-fail), hệ thống phải từ chối kết nối."
+          - id: "C"
+            answer: "Bỏ qua mọi kiểm tra thu hồi cho tới khi responder hoạt động lại."
+            explanation: "Sai vì bỏ qua hoàn toàn kiểm tra thu hồi đi ngược lại chính sách nghiêm ngặt (fail-open) và cho phép chứng chỉ bị lộ lọt tiếp tục xác thực thành công."
+          - id: "D"
+            answer: "Chỉ kiểm tra `notAfter` vì chứng chỉ chưa hết hạn không thể bị thu hồi."
+            explanation: "Sai vì một chứng chỉ còn hạn `notAfter` rất dài vẫn có thể bị thu hồi ngay lập tức khi lộ private key hoặc thu hồi danh tính."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Vì sao chứng chỉ thời hạn ngắn vẫn cần quy trình quản lý vòng đời?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chứng chỉ ngắn hạn tự gia hạn mà không cần CA hoặc chủ thể tham gia."
+            explanation: "Sai vì chứng chỉ vẫn cần quy trình tự động hóa (như ACME hoặc workload identity agent) phối hợp giữa chủ thể và CA để sinh cặp khóa/CSR, xác thực và cấp chứng chỉ mới."
+          - id: "B"
+            answer: "Không cần giám sát vì thời hạn ngắn loại bỏ mọi lỗi vận hành."
+            explanation: "Sai vì chứng chỉ có thời hạn càng ngắn thì tần suất cấp phát và thay thế càng dày, nên nếu hệ thống tự động gia hạn trục trặc thì sự cố hết hạn hàng loạt sẽ xảy ra rất nhanh."
+          - id: "C"
+            answer: "Vẫn phải theo dõi cấp mới, phân phối, thu hồi và thời điểm hết hạn."
+            explanation: "Đúng vì dù thời hạn ngắn giúp giảm cửa sổ rủi ro khi lộ khóa, tổ chức vẫn phải tự động hóa và giám sát chặt các khâu cấp phát, phân phối không gián đoạn, thu hồi khẩn cấp nếu cần và cảnh báo trước khi hết hạn."
+          - id: "D"
+            answer: "Private key có thể dùng vô thời hạn sau khi certificate hết hạn."
+            explanation: "Sai vì khi chứng chỉ hết hạn `notAfter`, bên kiểm tra sẽ từ chối chứng chỉ đó nên giữ lại private key cũ không giúp tiếp tục xác thực hợp lệ, đồng thời tái sử dụng khóa mãi làm tăng rủi ro lộ khóa."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Khi nào nên bắt đầu renewal để tránh gián đoạn do chứng chỉ hết hạn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đúng thời điểm `notAfter` để tránh có hai chứng chỉ cùng hiệu lực."
+            explanation: "Sai vì việc gia hạn và triển khai đồng bộ qua nhiều node cần thời gian; đợi đúng tới `notAfter` chắc chắn gây gián đoạn dịch vụ hoặc không kịp xử lý nếu CA gặp sự cố."
+          - id: "B"
+            answer: "Trước `notAfter` đủ sớm để phát hành, phân phối và chuyển đổi có kiểm soát."
+            explanation: "Đúng vì bắt đầu renewal sớm (ví dụ khi đã trôi qua khoảng 2/3 vòng đời chứng chỉ) tạo đủ thời gian dự phòng cho việc cấp phát, phân phối lên các máy chủ/client, kiểm thử và khắc phục lỗi trước khi chứng chỉ cũ hết hạn."
+          - id: "C"
+            answer: "Sau khi client bắt đầu báo lỗi để biết chắc chứng chỉ cũ đã hết hạn."
+            explanation: "Sai vì khi client báo lỗi chứng chỉ hết hạn thì sự cố ngừng dịch vụ đã xảy ra."
+          - id: "D"
+            answer: "Chỉ khi CA root sắp hết hạn để đồng bộ toàn bộ PKI."
+            explanation: "Sai vì chứng chỉ leaf thường có thời hạn ngắn hơn nhiều so với Root CA nên phải gia hạn theo chu kỳ riêng của chính nó."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Certificate rotation an toàn thường cần phối hợp những bước nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thu hồi certificate hiện tại trước rồi mới bắt đầu tạo khóa thay thế."
+            explanation: "Sai vì thu hồi chứng chỉ đang chạy trước khi phát hành và triển khai chứng chỉ thay thế sẽ làm ngắt toàn bộ kết nối ngay lập tức."
+          - id: "B"
+            answer: "Dùng lại private key cũ và chỉ đổi serial number trong certificate."
+            explanation: "Sai vì nếu private key cũ đã bị suy yếu hoặc rò rỉ âm thầm thì việc giữ nguyên cặp khóa khiến rotation mất đi tác dụng làm mới khóa."
+          - id: "C"
+            answer: "Cấp khóa mới, chuyển đổi có kiểm chứng rồi thu hồi khóa cũ."
+            explanation: "Đúng vì sinh cặp khóa và chứng chỉ mới (bảo đảm trust store đã tin cậy issuer tương ứng), triển khai cuốn chiếu và xác nhận hoạt động ổn định rồi mới thu hồi hoặc loại bỏ chứng chỉ cũ giúp vừa liên tục dịch vụ vừa an toàn."
+          - id: "D"
+            answer: "Xóa trust anchor của mọi client rồi cài certificate mới cùng lúc."
+            explanation: "Sai vì xóa trust anchor trước khi chuyển đổi hoàn tất sẽ khiến tất cả client mất tin cậy và lỗi kết nối đồng loạt."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Khi private key của chứng chỉ bị nghi lộ, hành động ưu tiên nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ gia hạn certificate hiện tại bằng cùng private key bị nghi lộ."
+            explanation: "Sai vì giữ nguyên private key bị lộ nghĩa là kẻ tấn công vẫn có thể tiếp tục mạo danh chủ thể với chứng chỉ mới."
+          - id: "B"
+            answer: "Thu hồi chứng chỉ, thay khóa, phát hành lại và điều tra phạm vi ảnh hưởng."
+            explanation: "Đúng vì phải lập tức thu hồi chứng chỉ bị ảnh hưởng (qua CRL/OCSP), sinh cặp khóa mới hoàn toàn trên môi trường sạch, cấp lại chứng chỉ mới và kiểm tra nhật ký truy cập để xử lý thiệt hại."
+          - id: "C"
+            answer: "Xóa certificate khỏi máy chủ nhưng tiếp tục dùng private key cũ."
+            explanation: "Sai vì kẻ tấn công đã có private key và bản sao chứng chỉ công khai (có thể lấy từ phiên TLS trước hoặc CT log), nên nếu không thu hồi chứng chỉ và bỏ khóa cũ thì kẻ tấn công vẫn mạo danh được."
+          - id: "D"
+            answer: "Đổi Subject name và giữ nguyên khóa để không gián đoạn kết nối."
+            explanation: "Sai vì thay đổi Subject mà giữ nguyên khóa bị lộ không vô hiệu hóa được chứng chỉ cũ đang lưu hành ngoài mạng."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Biện pháp nào giúp bảo vệ private key có giá trị cao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt private key trong thư mục dùng chung để dễ sao lưu và triển khai."
+            explanation: "Sai vì đặt private key trên thư mục dùng chung làm mở rộng diện tiếp xúc cho nhiều tài khoản và tiến trình không cần thiết."
+          - id: "B"
+            answer: "Lưu trong HSM hoặc kho khóa bảo vệ, giới hạn truy cập và ghi audit."
+            explanation: "Đúng vì phần cứng HSM hoặc kho khóa bảo vệ (KMS/TPM) ngăn trích xuất khóa thô ra ngoài, đồng thời kiểm soát truy cập tối thiểu và nhật ký audit giúp bảo vệ và phát hiện sử dụng khóa trái phép."
+          - id: "C"
+            answer: "Gửi khóa qua email nội bộ rồi xóa bản gửi sau khi cài đặt."
+            explanation: "Sai vì email lưu bản sao trên nhiều máy chủ trung gian và hộp thư nhận, rất dễ làm lộ private key."
+          - id: "D"
+            answer: "Nhúng khóa vào tài liệu cấu hình được phân phối cho mọi client."
+            explanation: "Sai vì phân phối private key tới mọi client đồng nghĩa ai cũng có thể giải mã hoặc giả mạo danh tính chủ thể."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Vì sao root CA thường được giữ offline và dùng intermediate CA để cấp phát?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giúp root CA trực tiếp ký mọi chứng chỉ mà không cần kiểm soát."
+            explanation: "Sai vì thực tế ngược lại: Root CA được cách ly ngoại tuyến và hạn chế tối đa thao tác ký trực tiếp, chỉ ký cho các Intermediate CA theo nghi thức nghiêm ngặt."
+          - id: "B"
+            answer: "Cho phép intermediate bỏ qua path validation khi phát hành nội bộ."
+            explanation: "Sai vì mọi chứng chỉ do Intermediate CA ký vẫn phải trải qua kiểm tra đường dẫn (path validation) đầy đủ lên tới Root CA."
+          - id: "C"
+            answer: "Giảm phơi nhiễm khóa root; tách rủi ro cấp phát sang intermediate."
+            explanation: "Đúng vì giữ khóa Root CA ngoại tuyến giúp bảo vệ điểm tin cậy cao nhất khỏi tấn công mạng; nếu một Intermediate CA bị xâm phạm, có thể thu hồi riêng Intermediate đó mà không phải thay Root CA trên toàn bộ thiết bị."
+          - id: "D"
+            answer: "Loại bỏ nhu cầu thu hồi certificate của các chủ thể cuối."
+            explanation: "Sai vì chứng chỉ leaf do Intermediate CA cấp vẫn cần cơ chế thu hồi CRL/OCSP như bình thường khi bị lộ hoặc ngừng sử dụng."
+        correctAnswerId: "C"
+      - index: 10
+        question: "Quản trị trust store nên tuân theo nguyên tắc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thêm mọi CA có certificate hợp lệ để tránh lỗi tương thích."
+            explanation: "Sai vì mỗi CA trong trust store đều có quyền ký phát hành chứng chỉ đáng tin cậy; thêm bừa bãi làm tăng nguy cơ bị mạo danh nếu một CA yếu kém bị xâm phạm."
+          - id: "B"
+            answer: "Giữ mọi root CA đã từng cài để các chứng chỉ cũ luôn hoạt động."
+            explanation: "Sai vì giữ lại các CA cũ đã hết hạn, ngừng hoạt động hoặc bị mất uy tín làm tồn đọng rủi ro bảo mật trong hạ tầng tin cậy."
+          - id: "C"
+            answer: "Tin CA theo thứ tự alphabet để các client xử lý giống nhau."
+            explanation: "Sai vì thứ tự chữ cái không liên quan gì tới mức độ tin cậy hay chính sách bảo mật của một tổ chức CA."
+          - id: "D"
+            answer: "Tối thiểu hóa CA tin cậy và rà soát trust anchor."
+            explanation: "Đúng vì nguyên tắc đặc quyền tối thiểu trong PKI yêu cầu chỉ nạp những trust anchor thực sự cần cho ngữ cảnh kết nối (nhất là trong mTLS nội bộ) và định kỳ rà soát, loại bỏ các CA không còn phù hợp."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Định dạng, Triển khai, Kiến trúc mTLS và Vận hành Giám sát"
+    questions:
+      - index: 0
+        question: "PEM và DER khác nhau chủ yếu ở đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "PEM chứa private key còn DER chỉ chứa public key."
+            explanation: "Sai vì cả hai định dạng PEM và DER đều có thể mã hóa chứng chỉ X.509, CSR hoặc private key chứ không phân chia theo loại khóa."
+          - id: "B"
+            answer: "PEM dùng cho root CA còn DER chỉ dùng cho client certificate."
+            explanation: "Sai vì PEM và DER là định dạng mã hóa biểu diễn dữ liệu ASN.1, có thể dùng cho mọi cấp chứng chỉ từ root, intermediate đến leaf."
+          - id: "C"
+            answer: "PEM có chữ ký số còn DER không hỗ trợ chữ ký certificate."
+            explanation: "Sai vì chứng chỉ ở dạng PEM thực chất chỉ là dữ liệu DER được mã hóa Base64, nên cấu trúc nội dung và chữ ký số bên trong hoàn toàn giống nhau."
+          - id: "D"
+            answer: "PEM là dạng text armor Base64; DER là mã hóa nhị phân."
+            explanation: "Đúng vì DER sử dụng mã hóa nhị phân ASN.1 trực tiếp, còn PEM bọc dữ liệu nhị phân đó bằng mã hóa Base64 kèm dòng tiêu đề `-----BEGIN ...-----` và `-----END ...-----` để dễ lưu trữ dạng văn bản."
+        correctAnswerId: "D"
+      - index: 1
+        question: "PKCS#12 hoặc PFX thường được dùng để lưu trữ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Danh sách thu hồi chứng chỉ dạng text được CA công bố định kỳ."
+            explanation: "Sai vì danh sách thu hồi được công bố dưới dạng CRL (DER hoặc PEM), không dùng định dạng đóng gói PKCS#12/PFX."
+          - id: "B"
+            answer: "Container certificate/chain và private key được bảo vệ."
+            explanation: "Đúng vì PKCS#12 (`.p12`/`.pfx`) là định dạng đóng gói chuẩn giúp lưu trữ chung private key, chứng chỉ leaf và các chứng chỉ intermediate đi kèm trong một tệp có bảo vệ bằng mật khẩu/mã hóa."
+          - id: "C"
+            answer: "Chỉ chứa public key đã mã hóa và không thể có private key."
+            explanation: "Sai vì công dụng chính của PKCS#12/PFX là mang trọn vẹn cặp chứng chỉ và private key để nhập/xuất hoặc triển khai."
+          - id: "D"
+            answer: "Gói chứa trust anchor mặc định của mọi hệ điều hành."
+            explanation: "Sai vì kho trust anchor mặc định thường chỉ chứa chứng chỉ công khai của các Root CA và không cần chứa private key trong gói PFX."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi cấu hình server gửi certificate chain, nên gửi những chứng chỉ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ gửi root certificate vì client có thể tự suy ra leaf."
+            explanation: "Sai vì client không thể tự suy ra chứng chỉ leaf của server hay danh tính/public key của server từ root CA."
+          - id: "B"
+            answer: "Certificate leaf của server và các intermediate cần để xây dựng chain."
+            explanation: "Đúng vì client chỉ cài sẵn Root CA trong trust store, nên server cần gửi chứng chỉ leaf của mình kèm đầy đủ các chứng chỉ Intermediate CA (không cần gửi Root CA) để client nối chuỗi tới trust anchor."
+          - id: "C"
+            answer: "Gửi private key cùng leaf certificate để client xác minh nhanh."
+            explanation: "Sai vì private key của server tuyệt đối phải giữ bí mật trên server, không bao giờ gửi ra ngoài trong handshake."
+          - id: "D"
+            answer: "Chỉ gửi intermediate certificate và bỏ leaf để giảm kích thước."
+            explanation: "Sai vì nếu thiếu chứng chỉ leaf, client không có public key và SAN của chính server để xác minh hostname và chữ ký phiên TLS."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Wildcard certificate có rủi ro phạm vi tin cậy nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Wildcard chỉ khớp một hostname cố định nên không có rủi ro thêm."
+            explanation: "Sai vì bản chất wildcard (như `*.example.com`) khớp mọi subdomain cùng cấp, làm mở rộng phạm vi tên miền thay vì giới hạn vào một hostname đơn lẻ."
+          - id: "B"
+            answer: "Wildcard làm mất hiệu lực SAN và khiến client bỏ kiểm tra hostname."
+            explanation: "Sai vì tên miền wildcard vẫn được đặt trong trường SAN và client vẫn thực hiện đối chiếu hostname theo quy tắc khớp wildcard."
+          - id: "C"
+            answer: "Wildcard tự cấp quyền truy cập cho mọi dịch vụ trong domain."
+            explanation: "Sai vì chứng chỉ chỉ xác thực danh tính TLS cho các tên miền phụ khớp mẫu, không tự cấp quyền truy cập ứng dụng."
+          - id: "D"
+            answer: "Một wildcard có thể mở rộng quyền xác thực cho nhiều hostname cùng phạm vi."
+            explanation: "Đúng vì khi dùng chung một chứng chỉ wildcard và private key cho nhiều dịch vụ hoặc để lộ khóa đó, kẻ tấn công có thể mạo danh bất kỳ subdomain nào khớp mẫu wildcard, làm tăng bán kính ảnh hưởng."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Certificate pinning cần kế hoạch vận hành nào để tránh tự khóa client?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có backup pin và kế hoạch rotation trước khi đổi."
+            explanation: "Đúng vì nếu chỉ pin duy nhất một chứng chỉ/khóa đang dùng thì khi xoay khóa hoặc thay chứng chỉ khẩn cấp, các client cũ sẽ từ chối kết nối; cần luôn có sẵn backup pin dự phòng (hoặc pin theo khóa/CA được kiểm soát) và lộ trình phát hành trước."
+          - id: "B"
+            answer: "Chỉ lưu một pin cố định để tránh client tin nhầm chứng chỉ mới."
+            explanation: "Sai vì chỉ giữ một pin cố định khiến hệ thống không thể chuyển đổi khóa hay khôi phục nếu khóa hiện tại bị lộ hoặc hết hạn mà không gây mất kết nối cho client."
+          - id: "C"
+            answer: "Tắt xác minh chain khi pin cũ không còn khớp certificate."
+            explanation: "Sai vì tắt xác minh khi không khớp pin sẽ vô hiệu hóa hoàn toàn cơ chế bảo vệ chống MitM."
+          - id: "D"
+            answer: "Cập nhật pin sau khi client đã từ chối mọi kết nối mới."
+            explanation: "Sai vì khi client đã từ chối kết nối tới server mới thì client thậm chí không thể tải bản cấu hình pin cập nhật qua chính kênh đó."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Khi gateway xác thực client certificate rồi chuyển request tới backend, backend nên tin danh tính được chuyển tiếp theo điều kiện nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Backend tin mọi identity header vì gateway đã kiểm tra client một lần."
+            explanation: "Sai vì nếu một tác nhân khác gọi thẳng vào backend hoặc chèn header giả mạo từ bên ngoài, backend tin mù quáng vào header sẽ dẫn tới giả mạo danh tính."
+          - id: "B"
+            answer: "Backend xác thực gateway và chỉ tin assertion qua kênh được bảo vệ."
+            explanation: "Đúng vì khi terminate mTLS tại gateway, backend phải xác thực chính gateway (ví dụ qua mTLS nội bộ hoặc token ký ngắn hạn), chặn truy cập trực tiếp bỏ qua gateway và ghi đè/strip mọi identity header từ nguồn ngoài."
+          - id: "C"
+            answer: "Backend bỏ mTLS vì header do gateway gửi luôn không thể bị giả mạo."
+            explanation: "Sai vì HTTP header thuần túy không có tính xác thực nguồn gửi nếu kênh giữa gateway và backend không được bảo vệ và xác thực."
+          - id: "D"
+            answer: "Backend suy ra principal từ source IP mà không xác minh gateway."
+            explanation: "Sai vì dựa vào source IP dễ sai lệch trong môi trường container/NAT/proxy động và không cung cấp xác thực mật mã cho danh tính thực sự của gateway."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Khi nào endpoint nên yêu cầu client certificate bắt buộc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi endpoint hoặc vùng mạng yêu cầu xác minh danh tính client ở tầng TLS."
+            explanation: "Đúng vì mTLS bắt buộc phù hợp cho giao tiếp service-to-service, API đối tác B2B, kênh quản trị hoặc thiết bị nội bộ nơi client được cấp phát chứng chỉ tin cậy và cần xác thực mạnh trước khi vào tầng ứng dụng."
+          - id: "B"
+            answer: "Bắt buộc trên mọi endpoint công khai để thay thế authorization."
+            explanation: "Sai vì người dùng đại chúng thường không có client certificate, đồng thời mTLS chỉ làm nhiệm vụ xác thực chứ không thay thế được lớp phân quyền (authorization)."
+          - id: "C"
+            answer: "Chỉ khi client không gửi HTTP User-Agent trong request."
+            explanation: "Sai vì header User-Agent có thể bị tùy chỉnh tùy ý và không liên quan đến yêu cầu bảo mật xác thực danh tính ở tầng TLS."
+          - id: "D"
+            answer: "Chỉ khi server certificate dùng thuật toán chữ ký bất đối xứng."
+            explanation: "Sai vì mọi chứng chỉ số X.509 đều dùng chữ ký bất đối xứng; quyết định bật mTLS dựa trên mô hình tin cậy và yêu cầu định danh client."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Certificate Transparency log hỗ trợ phát hiện vấn đề nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi chứng chỉ đã hết hạn trong trust store nội bộ."
+            explanation: "Sai vì Certificate Transparency (CT) theo dõi các chứng chỉ công khai được CA công bố phát hành, không dùng để kiểm kê thời hạn các CA nội bộ trong trust store."
+          - id: "B"
+            answer: "Private key của mọi client đã bị giải mã bởi CA công khai."
+            explanation: "Sai vì CT log chỉ lưu trữ chứng chỉ công khai (chứa public key), không liên quan tới việc giải mã private key."
+          - id: "C"
+            answer: "Phát hiện certificate phát hành sai hoặc ngoài dự kiến."
+            explanation: "Đúng vì CT ghi nhận công khai các chứng chỉ TLS do CA công cộng phát hành vào sổ cái chỉ nối thêm (append-only), giúp chủ sở hữu tên miền phát hiện sớm chứng chỉ bị cấp nhầm hoặc cấp trái phép cho domain của mình."
+          - id: "D"
+            answer: "Các request TLS có hostname không khớp SAN trong runtime."
+            explanation: "Sai vì kiểm tra khớp hostname với SAN diễn ra tại client trong lúc TLS handshake, còn CT log hoạt động ở khâu minh bạch hóa phát hành chứng chỉ."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Giám sát hệ thống certificate authentication nên theo dõi tín hiệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thời hạn expiry, lỗi validation, trạng thái thu hồi và renewal."
+            explanation: "Đúng vì theo dõi thời điểm sắp hết hạn, tỷ lệ lỗi xác thực chuỗi/SAN/EKU, kết quả kiểm tra CRL/OCSP và trạng thái các job gia hạn tự động giúp phát hiện sớm nguy cơ gián đoạn dịch vụ hoặc chứng chỉ bất thường."
+          - id: "B"
+            answer: "Số lượng certificate file trên đĩa và dung lượng trust store."
+            explanation: "Sai vì số lượng tệp hoặc dung lượng đĩa không phản ánh chứng chỉ sắp hết hạn, bị thu hồi hay đang gặp lỗi xác thực khi handshake."
+          - id: "C"
+            answer: "Số lần TLS handshake thành công trong phiên chạy đầu tiên."
+            explanation: "Sai vì chỉ đếm handshake thành công lúc khởi động sẽ bỏ sót các lỗi hết hạn, thu hồi hoặc cấu hình sai phát sinh về sau."
+          - id: "D"
+            answer: "Dung lượng file cấu hình và số lượng cổng mạng đang mở."
+            explanation: "Sai vì các chỉ số hạ tầng tĩnh này không cho biết tình trạng hợp lệ hay vòng đời của hệ thống xác thực chứng chỉ."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Khi client báo lỗi certificate validation, thứ tự kiểm tra ban đầu nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra đồng hồ, SAN, chain/trust store, EKU và trạng thái thu hồi."
+            explanation: "Đúng vì các nguyên nhân phổ biến nhất theo thứ tự khoanh vùng nhanh là lệch thời gian hệ thống (`notBefore`/`notAfter`), sai tên host/IP trong SAN, thiếu intermediate hoặc thiếu CA trong trust store, sai EKU (`serverAuth`/`clientAuth`) và chứng chỉ bị thu hồi (CRL/OCSP)."
+          - id: "B"
+            answer: "Đổi certificate ngay, sau đó kiểm tra hostname nếu lỗi vẫn còn."
+            explanation: "Sai vì nếu lỗi bắt nguồn từ đồng hồ hệ thống lệch, client thiếu trust anchor hoặc thiếu intermediate trong cấu hình server thì đổi chứng chỉ mới vẫn gặp cùng lỗi."
+          - id: "C"
+            answer: "Tắt xác minh chain và thử kết nối bằng HTTP không mã hóa."
+            explanation: "Sai vì tắt xác minh hoặc hạ cấp xuống HTTP không mã hóa trên môi trường thật làm mất bảo mật mà không giải quyết đúng nguyên nhân cấu hình PKI."
+          - id: "D"
+            answer: "Tạo CSR mới trước khi xác định chứng chỉ hiện tại sai ở đâu."
+            explanation: "Sai vì tạo CSR mới khi chưa chẩn đoán nguyên nhân (ví dụ thiếu CA trong trust store hoặc sai đồng hồ) vừa tốn công vừa không khắc phục được lỗi."
+        correctAnswerId: "A"

@@ -1,0 +1,374 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Thu thập tối thiểu, giới hạn mục đích và thông báo minh bạch"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng đặt lịch thu thập ngày sinh đầy đủ, địa chỉ nhà và số giấy tờ tùy thân dù chức năng chỉ cần xác định nhóm tuổi và khu vực phục vụ."
+        resolve: "Thiết kế lại biểu mẫu và schema dữ liệu theo hướng chỉ hỏi nhóm tuổi (ví dụ xác nhận >=18 hoặc chọn khoảng tuổi) và thành phố/quận phục vụ; loại bỏ các trường ngày sinh chi tiết, địa chỉ chính xác và số giấy tờ tùy thân khỏi quy trình đặt lịch nếu không có nghĩa vụ pháp lý bắt buộc, đồng thời xóa các trường dư thừa đã thu thập trước đó."
+        knowledge: "Nguyên tắc Tối thiểu hóa dữ liệu (Data Minimization) yêu cầu dữ liệu cá nhân thu thập phải phù hợp, liên quan và giới hạn ở mức tối thiểu thực sự cần thiết cho mục đích xử lý đã xác định, giúp giảm rủi ro lộ lọt thông tin nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm sản phẩm muốn dùng dữ liệu giao dịch đã thu thập để xử lý đơn hàng cho chiến dịch quảng cáo cá nhân hóa mà chưa đánh giá mục đích mới."
+        resolve: "Thực hiện đánh giá tính tương thích mục đích (Compatibility Assessment) trước khi sử dụng lại dữ liệu; vì quảng cáo cá nhân hóa không phải mục đích trực tiếp của việc thực hiện đơn hàng, cần tách cơ sở pháp lý độc lập (xin consent riêng biệt, rõ ràng từ người dùng), cập nhật thông báo quyền riêng tư và thiết lập kiểm soát truy cập ngăn bộ phận marketing đọc dữ liệu đơn hàng của người không đồng ý."
+        knowledge: "Nguyên tắc Giới hạn mục đích (Purpose Limitation) quy định dữ liệu cá nhân chỉ được thu thập cho các mục đích cụ thể, minh bạch, hợp pháp và không được xử lý tiếp theo cách không tương thích với mục đích ban đầu nếu thiếu cơ sở pháp lý phù hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Thông báo quyền riêng tư của dịch vụ chỉ dẫn tới một trang pháp lý dài, không nêu rõ dữ liệu nào được thu thập, dùng vào việc gì và chia sẻ với ai."
+        resolve: "Thiết kế thông báo quyền riêng tư theo dạng phân lớp (layered privacy notice): hiển thị tóm tắt ngắn gọn, dễ hiểu ngay tại thời điểm thu thập (just-in-time notice) nêu rõ loại dữ liệu, mục đích, thời hạn lưu giữ, bên thứ ba nhận dữ liệu và cách thực hiện quyền chủ thể, kèm liên kết tới tài liệu chi tiết có cấu trúc rõ ràng."
+        knowledge: "Tính minh bạch (Transparency) đòi hỏi thông tin về xử lý dữ liệu cá nhân phải ngắn gọn, dễ tiếp cận, dễ hiểu bằng ngôn ngữ rõ ràng chứ không giấu trong văn bản pháp lý dài khó đọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Quản lý đồng ý (consent) và cơ sở pháp lý xử lý dữ liệu"
+    cases:
+      - index: 0
+        situation: "Một biểu mẫu đăng ký gộp đồng ý nhận quảng cáo vào điều khoản bắt buộc sử dụng dịch vụ, khiến người dùng không thể chọn riêng."
+        resolve: "Tách hoàn toàn checkbox đồng ý tiếp thị ra khỏi điều khoản sử dụng dịch vụ chính (unbundled consent), đặt ở trạng thái mặc định không tích sẵn (opt-in chủ động), và đảm bảo người dùng vẫn đăng ký và sử dụng dịch vụ bình thường khi từ chối nhận quảng cáo."
+        knowledge: "Đồng ý hợp lệ (Valid Consent) phải tự nguyện, cụ thể, có đầy đủ thông tin và thể hiện bằng hành động khẳng định rõ ràng; ép buộc gộp đồng ý tiếp thị làm điều kiện cung cấp dịch vụ không thiết yếu khiến consent mất tính tự nguyện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Người dùng có thể đồng ý nhận bản tin chỉ bằng một thao tác nhưng phải liên hệ tổng đài mới rút lại lựa chọn tiếp thị."
+        resolve: "Cung cấp cơ chế rút lại đồng ý (withdraw consent) đơn giản tương đương lúc đồng ý: gắn liên kết hủy đăng ký một chạm ở chân mọi email tiếp thị và bảng điều khiển tùy chọn quyền riêng tư tự phục vụ trong tài khoản, đồng thời đồng bộ trạng thái rút consent theo thời gian thực tới các công cụ gửi tin."
+        knowledge: "Theo nguyên tắc quản lý đồng ý, việc rút lại sự đồng ý phải dễ dàng như khi đưa ra sự đồng ý; tạo rào cản nhân tạo (dark patterns) như bắt gọi tổng đài làm vô hiệu hóa quyền tự chủ của chủ thể dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm xử lý dữ liệu dựa vào consent cho mọi hoạt động, dù một số xử lý cần thực hiện hợp đồng hoặc tuân thủ nghĩa vụ pháp lý."
+        resolve: "Lập bản đồ các hoạt động xử lý (ROPA) và gán đúng cơ sở pháp lý (lawful basis) cho từng mục đích trước khi triển khai: dùng cơ sở thực hiện hợp đồng cho giao hàng/thanh toán, nghĩa vụ pháp lý cho lưu giữ hóa đơn thuế, và chỉ dùng consent cho các tính năng tùy chọn như tiếp thị hay tracking không thiết yếu."
+        knowledge: "Lạm dụng consent cho mọi xử lý gây nhầm lẫn pháp lý và trải nghiệm xấu vì nếu người dùng rút consent, tổ chức không thể dừng một hoạt động vốn bắt buộc theo luật thuế hoặc thực hiện hợp đồng đã ký."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Giảm thiểu dữ liệu thu thập, giả danh và ẩn danh"
+    cases:
+      - index: 0
+        situation: "Ứng dụng thu thập vị trí liên tục dù chỉ cần vị trí gần đúng tại thời điểm người dùng tìm cửa hàng."
+        resolve: "Chuyển từ quyền truy cập vị trí nền liên tục sang xin quyền vị trí một lần hoặc khi đang dùng ứng dụng ở mức độ chính xác thấp (coarse/approximate location), chỉ truy vấn tọa độ đúng thời điểm người dùng bấm tìm cửa hàng và làm tròn/bỏ tọa độ chính xác ngay sau khi trả danh sách cửa hàng gần nhất."
+        knowledge: "Dữ liệu vị trí liên tục có khả năng suy đoán thói quen sinh hoạt, nơi ở, nơi làm việc và các thông tin nhạy cảm khác; giảm tần suất, phạm vi thời gian và độ chi tiết là trọng tâm của Privacy by Design."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội phân tích sao chép toàn bộ dữ liệu khách hàng production sang môi trường thử nghiệm để tái hiện lỗi mà không loại bỏ thông tin định danh."
+        resolve: "Cấm sao chép dữ liệu thật chưa xử lý sang môi trường dev/test; sử dụng dữ liệu tổng hợp (synthetic data) cho kiểm thử thông thường, và nếu cần tái hiện lỗi đặc thù thì áp dụng quy trình tự động che giấu/giả danh toàn bộ PII (masking/tokenization) trước khi xuất sang môi trường thử nghiệm có kiểm soát truy cập chặt."
+        knowledge: "Môi trường thử nghiệm và phát triển thường có mức bảo vệ kỹ thuật và giám sát thấp hơn production; mang dữ liệu thật sang dev/test làm mở rộng diện tích bề mặt lộ lọt thông tin cá nhân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nền tảng lưu IP đầy đủ, device fingerprint và lịch sử hành vi trong analytics dù báo cáo chỉ cần số liệu tổng hợp theo ngày."
+        resolve: "Áp dụng tổng hợp sớm ở biên thu thập (edge aggregation) hoặc cắt ngắn/che bớt octet cuối của địa chỉ IP, loại bỏ device fingerprint bền vững khỏi kho analytics, dùng bộ đếm ẩn danh hoặc định danh phiên ngắn hạn xoay vòng theo ngày để tạo báo cáo thống kê mà không theo dõi chéo phiên từng cá nhân."
+        knowledge: "Device fingerprint kết hợp IP đầy đủ và chuỗi hành vi có khả năng nhận diện duy nhất một cá nhân tương đương định danh trực tiếp (singling out), dù không lưu tên hay email."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm dữ liệu thay tên và email bằng mã giả nhưng giữ bảng ánh xạ cùng quyền truy cập trong cùng kho dữ liệu."
+        resolve: "Tách bảng ánh xạ định danh (mapping table) và khóa giả danh ra khỏi kho dữ liệu phân tích sang một dịch vụ hoặc vùng lưu trữ cô lập riêng với kiểm soát truy cập tối thiểu (chỉ dịch vụ hoặc quy trình được phê duyệt mới được truy cập bảng ánh xạ), đồng thời coi tập dữ liệu còn lại vẫn là dữ liệu cá nhân giả danh."
+        knowledge: "Giả danh hóa (Pseudonymization) chỉ giảm rủi ro trực tiếp nếu thông tin bổ sung dùng để tái định danh được lưu trữ tách biệt và bảo vệ bằng biện pháp kỹ thuật và tổ chức phù hợp; nếu để chung bảng ánh xạ, dữ liệu vẫn dễ dàng định danh lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một bộ dữ liệu được gọi là anonymous sau khi bỏ tên, nhưng vẫn giữ ngày sinh chính xác, mã bưu chính nhỏ và lịch sử giao dịch có thể liên kết."
+        resolve: "Không dán nhãn bộ dữ liệu này là ẩn danh; thực hiện đánh giá rủi ro tái định danh (re-identification risk assessment) và áp dụng kỹ thuật ẩn danh hóa toán học như tổng quát hóa (nhóm tuổi 5-10 năm, mã vùng lớn), k-anonymity/l-diversity, cắt bỏ ngoại lệ hoặc nhiễu vi phân (differential privacy) trước khi chia sẻ như dữ liệu ẩn danh."
+        knowledge: "Chỉ xóa các định danh trực tiếp (tên, số CMND) không tạo ra dữ liệu ẩn danh (Anonymization) vì tổ hợp các thuộc tính bán định danh (quasi-identifiers như ngày sinh + mã bưu chính + giới tính) vẫn đủ để định danh duy nhất phần lớn cá nhân thông qua liên kết tập dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Chia sẻ dữ liệu bên thứ ba, kiểm soát truy cập và xuất dữ liệu"
+    cases:
+      - index: 0
+        situation: "Nhà cung cấp dịch vụ quảng cáo nhận dữ liệu khách hàng để đo chuyển đổi nhưng hợp đồng và giới hạn mục đích sử dụng chưa được xác định rõ."
+        resolve: "Tạm dừng truyền dữ liệu cho tới khi ký kết Thỏa thuận xử lý dữ liệu (DPA - Data Processing Agreement) hoặc thỏa thuận chia sẻ dữ liệu quy định rõ vai trò (controller/processor), mục đích giới hạn nghiêm ngặt (cấm bên nhận dùng dữ liệu để xây dựng hồ sơ quảng cáo riêng), biện pháp bảo mật, thời hạn lưu giữ và nghĩa vụ xóa."
+        knowledge: "Chuyển giao dữ liệu cá nhân cho bên thứ ba đòi hỏi ràng buộc hợp đồng rõ ràng về vai trò, giới hạn mục đích và trách nhiệm bảo vệ; thiếu DPA khiến tổ chức mất quyền kiểm soát pháp lý đối với dữ liệu đã chia sẻ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đơn vị xử lý thuê thêm subprocessor ở quốc gia khác mà không thông báo hoặc đánh giá yêu cầu chuyển dữ liệu xuyên biên giới."
+        resolve: "Ràng buộc trong DPA yêu cầu bên xử lý phải thông báo trước và được chấp thuận bằng văn bản (hoặc quyền phản đối) trước khi bổ sung/thay đổi subprocessor, đồng thời thực hiện đánh giá chuyển dữ liệu xuyên biên giới (TIA - Transfer Impact Assessment) và áp dụng cơ chế bảo vệ tương ứng (như SCCs và mã hóa bổ sung)."
+        knowledge: "Trách nhiệm bảo vệ dữ liệu tiếp tục đi theo chuỗi ủy thác xử lý sang các nhà thầu phụ (subprocessors) và qua biên giới quốc gia; bổ sung subprocessor âm thầm làm phá vỡ phạm vi kiểm soát và đánh giá tuân thủ ban đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một đối tác tích hợp yêu cầu quyền truy cập toàn bộ hồ sơ khách hàng trong khi chỉ cần một số trường để xác minh trạng thái đơn hàng."
+        resolve: "Áp dụng nguyên tắc tối thiểu hóa ở tầng tích hợp API: thiết kế endpoint/DTO hoặc OAuth scope hẹp chỉ trả về đúng các trường cần thiết (`order_id`, `status`, `updated_at`), loại bỏ hoàn toàn PII dư thừa (như email, địa chỉ, lịch sử khác) và rà soát định kỳ quyền API của đối tác."
+        knowledge: "Cấp thừa dữ liệu qua API đối tác (excessive data exposure) làm tăng bán kính thiệt hại khi hệ thống của đối tác bị xâm nhập và vi phạm nguyên tắc giới hạn thu thập/chia sẻ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "API xuất dữ liệu cá nhân được triển khai công khai và chỉ dựa vào một mã tham chiếu dễ đoán để xác định người yêu cầu."
+        resolve: "Bắt buộc xác thực danh tính người dùng tin cậy kết hợp kiểm tra phân quyền cấp đối tượng (object-level authorization) so khớp chủ thể đang đăng nhập với chủ sở hữu dữ liệu xuất, thay thế mã tham chiếu tuần tự/dễ đoán bằng định danh ngẫu nhiên kèm bước xác thực lại hoặc token tải xuống ngắn hạn một lần."
+        knowledge: "API xuất hồ sơ cá nhân là mục tiêu giá trị cao cho lỗ hổng BOLA/IDOR; dựa vào mã tham chiếu dễ đoán không qua xác thực và kiểm tra sở hữu dẫn tới rò rỉ dữ liệu cá nhân hàng loạt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhân viên hỗ trợ tải danh sách khách hàng xuống máy cá nhân để xử lý công việc ngoài giờ, nhưng thiết bị không nằm trong phạm vi quản lý của tổ chức."
+        resolve: "Chặn thao tác tải xuất hàng loạt PII về thiết bị không được quản lý bằng kiểm soát MDM/Conditional Access và phân quyền DLP; cung cấp quy trình xử lý hoàn toàn trên công cụ web/VDI được quản lý của tổ chức có watermark và ghi audit log, kèm chính sách nội bộ nghiêm cấm lưu trữ PII trên máy cá nhân."
+        knowledge: "Dữ liệu cá nhân khi bị tải xuống thiết bị cá nhân (BYOD không quản lý) sẽ thoát khỏi hoàn toàn hàng rào mã hóa, kiểm soát truy cập, lưu giữ và khả năng xóa từ xa của tổ chức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Danh mục dữ liệu và thực thi quyền của chủ thể dữ liệu"
+    cases:
+      - index: 0
+        situation: "Một tổ chức chưa có danh mục dữ liệu cá nhân tập trung nên không xác định được dữ liệu nào đang nằm trong hệ thống, bản sao và nhà cung cấp."
+        resolve: "Xây dựng và duy trì Danh mục hoạt động xử lý dữ liệu (ROPA - Record of Processing Activities) cùng bản đồ luồng dữ liệu (data lineage/data inventory) tự động hóa kết nối với quét khám phá dữ liệu (data discovery), gắn chủ sở hữu nghiệp vụ, vị trí lưu trữ, nhà cung cấp thứ ba và lịch lưu giữ cho từng loại PII."
+        knowledge: "Tổ chức không thể bảo vệ, kiểm soát chia sẻ hay thực thi quyền truy cập/xóa cho chủ thể dữ liệu nếu không nắm được mình đang giữ dữ liệu gì, ở đâu và ai có quyền tiếp cận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Khách hàng yêu cầu truy cập dữ liệu cá nhân nhưng bộ phận phụ trách không thể tìm đủ bản ghi trong hệ thống phân tích và kho lưu trữ."
+        resolve: "Tích hợp toàn bộ kho lưu trữ chính, data warehouse, hệ thống phân tích và nhà cung cấp SaaS vào danh mục truy vấn DSR (Data Subject Request) dùng khóa định danh liên kết chuẩn, tự động hóa quy trình thu thập bản ghi từ mọi nguồn và kiểm tra đối chiếu định kỳ để đảm bảo phản hồi đầy đủ trong thời hạn quy định."
+        knowledge: "Quyền truy cập dữ liệu (Right of Access) bao gồm toàn bộ dữ liệu cá nhân mà tổ chức kiểm soát, không chỉ giới hạn ở bảng hồ sơ người dùng trong ứng dụng chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một yêu cầu xóa tài khoản được xử lý bằng cách xóa hồ sơ chính, nhưng dữ liệu vẫn còn trong CRM phụ, hệ thống email và nền tảng phân tích."
+        resolve: "Xây dựng pipeline điều phối xóa dữ liệu xuyên hệ thống (orchestrated erasure workflow) dựa trên danh mục dữ liệu: phát sự kiện xóa tới tất cả hệ thống hạ nguồn (CRM, nền tảng gửi email, data warehouse, SaaS bên thứ ba qua API xóa), theo dõi trạng thái xác nhận hoàn tất từ từng hệ thống và kiểm toán đối soát sau xóa."
+        knowledge: "Xóa cục bộ ở một cơ sở dữ liệu chính tạo ra 'dữ liệu ma' ở các hệ thống vệ tinh; việc thực thi quyền xóa (Right to Erasure) đòi hỏi lan truyền nhất quán tới mọi bản sao hoạt động và bộ xử lý thứ ba."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Người dùng yêu cầu sửa địa chỉ nhưng dữ liệu sai vẫn tiếp tục được đồng bộ sang đơn vị giao hàng và đối tác thanh toán."
+        resolve: "Thiết lập một nguồn chân lý duy nhất (Single Source of Truth) cho thông tin hồ sơ người dùng, kích hoạt cơ chế đồng bộ cập nhật (event/webhook) sang các hệ thống nội bộ và thông báo chỉnh sửa tới các bên thứ ba đã nhận dữ liệu ngay khi yêu cầu cải chính (rectification) được xác nhận."
+        knowledge: "Nguyên tắc Độ chính xác (Accuracy) và Quyền chỉnh sửa (Right to Rectification) yêu cầu dữ liệu sai lệch phải được sửa kịp thời ở cả hệ thống gốc lẫn các bên nhận dữ liệu phụ thuộc để tránh hậu quả sai sót cho chủ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Khách hàng yêu cầu nhận bản sao dữ liệu ở định dạng có thể đọc bằng máy, nhưng tổ chức chỉ gửi ảnh chụp màn hình từ giao diện."
+        resolve: "Cung cấp chức năng xuất gói dữ liệu chuẩn có cấu trúc và đọc được bằng máy như JSON, CSV hoặc XML (kèm tài liệu mô tả cấu trúc trường) cho các dữ liệu do người dùng cung cấp hoặc phát sinh từ hoạt động sử dụng dịch vụ, tải về qua kênh xác thực an toàn."
+        knowledge: "Quyền di chuyển dữ liệu (Right to Data Portability) yêu cầu bản sao dữ liệu phải ở định dạng có cấu trúc, phổ biến và máy đọc được (machine-readable) để chủ thể có thể chuyển sang dịch vụ khác chứ không phải ảnh tĩnh hay PDF quét."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một người dùng phản đối xử lý dữ liệu cho tiếp thị trực tiếp nhưng trạng thái từ chối không được truyền tới hệ thống gửi email."
+        resolve: "Tạo danh sách chặn tập trung (central suppression list) gắn với trạng thái phản đối tiếp thị, bắt buộc công cụ gửi email và nền tảng quảng cáo kiểm tra trạng thái này trước mỗi chiến dịch và đồng bộ tức thời ngay khi nhận yêu cầu từ chối."
+        knowledge: "Quyền phản đối xử lý cho mục đích tiếp thị trực tiếp (Right to Object) thường mang tính tuyệt đối; tổ chức phải chấm dứt gửi thông điệp tiếp thị ngay lập tức trên mọi kênh khi chủ thể phản đối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Người dùng yêu cầu hạn chế xử lý trong lúc tranh chấp độ chính xác của dữ liệu, nhưng các pipeline phân tích vẫn tiếp tục sử dụng bản ghi đó."
+        resolve: "Bổ sung cờ trạng thái vòng đời `processing_restricted = true` trên bản ghi dữ liệu và cấu hình mọi pipeline phân tích, huấn luyện mô hình hay đồng bộ tiếp thị lọc loại trừ các bản ghi đang ở trạng thái hạn chế (chỉ giữ lưu trữ tách biệt phục vụ xác minh hoặc khiếu nại pháp lý)."
+        knowledge: "Quyền hạn chế xử lý (Right to Restriction of Processing) cho phép lưu trữ dữ liệu tạm thời nhưng cấm đưa vào các luồng xử lý nghiệp vụ hoặc phân tích tiếp theo cho đến khi tranh chấp được giải quyết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Bộ phận quyền riêng tư nhận yêu cầu từ chủ thể dữ liệu nhưng không có quy trình xác minh danh tính tương xứng, dẫn đến nguy cơ tiết lộ dữ liệu cho người giả mạo."
+        resolve: "Thiết lập quy trình xác minh danh tính theo mức rủi ro của yêu cầu DSR: ưu tiên cho người dùng tự gửi yêu cầu bên trong phiên đã đăng nhập kèm step-up MFA; với yêu cầu qua email/kênh ngoài, đối chiếu thông tin xác thực qua kênh tin cậy đã đăng ký mà không thu thập thêm bản sao giấy tờ nhạy cảm nếu không thực sự cần thiết."
+        knowledge: "Xử lý DSR thiếu xác minh danh tính biến quyền bảo vệ dữ liệu thành công cụ khai thác thông tin cá nhân của người khác qua social engineering; tuy nhiên mức xác minh phải tương xứng chứ không được tạo rào cản quá mức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Cha mẹ yêu cầu xóa dữ liệu tài khoản của trẻ nhưng tổ chức chưa có cách xác minh người đại diện hợp pháp phù hợp."
+        resolve: "Xây dựng quy trình xác minh quyền đại diện hợp pháp tương xứng với rủi ro (như xác nhận qua tài khoản phụ huynh đã liên kết trước đó trong hệ thống hoặc kiểm tra giấy tờ chứng minh quan hệ hợp pháp qua kênh bảo mật rồi xóa bản sao giấy tờ ngay sau khi đối chiếu), đồng thời ghi lại nhật ký phê duyệt tối thiểu."
+        knowledge: "Với dữ liệu của trẻ em, việc thực thi đồng ý hay quyền xóa đòi hỏi xác minh hợp lý quyền trách nhiệm phụ huynh/người giám hộ để vừa bảo vệ trẻ vừa ngăn người lạ giả mạo yêu cầu xóa hoặc lấy dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Bảo vệ dữ liệu trẻ em, sinh trắc học và giám sát tại nơi làm việc"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng giáo dục thu thập dữ liệu sức khỏe và hành vi của trẻ để cá nhân hóa nội dung mà chưa đánh giá mức độ cần thiết và biện pháp bảo vệ."
+        resolve: "Tạm ngừng thu thập dữ liệu nhạy cảm của trẻ em cho mục đích cá nhân hóa không thiết yếu; thực hiện DPIA chuyên biệt cho trẻ em, loại bỏ hành vi profiling/quảng cáo nhắm mục tiêu, áp dụng cơ chế xin đồng ý có kiểm chứng từ phụ huynh/người giám hộ đối với dữ liệu thực sự cần cho dịch vụ giáo dục và bật mặc định cấu hình riêng tư cao nhất."
+        knowledge: "Dữ liệu của trẻ em và dữ liệu sức khỏe đều thuộc nhóm nhạy cảm rủi ro cao; các hệ thống phục vụ trẻ em phải đặt lợi ích tốt nhất của trẻ làm ưu tiên hàng đầu và áp dụng hàng rào bảo vệ nghiêm ngặt hơn người trưởng thành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Doanh nghiệp triển khai nhận diện khuôn mặt để chấm công dù thẻ nhân viên có thể đáp ứng mục tiêu với mức xâm phạm thấp hơn."
+        resolve: "Không bắt buộc chấm công bằng nhận diện khuôn mặt; duy trì phương án thẻ nhân viên hoặc mã PIN ít xâm phạm hơn làm phương thức chuẩn, và nếu muốn cung cấp sinh trắc học tùy chọn thì phải chứng minh tính cần thiết, xin consent tự nguyện thực chất (không gây bất lợi cho người từ chối), mã hóa mẫu vector sinh trắc học cục bộ và thực hiện DPIA trước."
+        knowledge: "Dữ liệu sinh trắc học (khuôn mặt, vân tay) là định danh bất biến gắn trọn đời với cá nhân nên khi bị lộ không thể thay thế như mật khẩu; nguyên tắc Tương xứng (Proportionality) yêu cầu chọn giải pháp ít xâm phạm nhất vẫn đạt được mục tiêu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hệ thống giám sát nhân viên ghi lại màn hình và thao tác bàn phím liên tục, kể cả khi nhân viên xử lý thông tin cá nhân hoặc nghỉ giải lao."
+        resolve: "Loại bỏ công cụ ghi phím/chụp màn hình liên tục xâm phạm rộng; chuyển sang đo lường đầu ra công việc hoặc telemetry tối thiểu chỉ trên ứng dụng công việc cần thiết, tắt giám sát ngoài giờ làm việc/lúc nghỉ giải lao, thông báo minh bạch cho nhân viên về phạm vi giám sát và thực hiện đánh giá tác động quyền riêng tư."
+        knowledge: "Trong quan hệ lao động có sự bất cân xứng quyền lực nên consent thường không đủ tự nguyện; giám sát liên tục không phân biệt ngữ cảnh cá nhân vi phạm nguyên tắc cần thiết, tương xứng và giới hạn mục đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Lưu giữ, xóa dữ liệu, nhật ký hệ thống và chuyển dữ liệu xuyên biên giới"
+    cases:
+      - index: 0
+        situation: "Một chương trình khách hàng thân thiết thu thập lịch sử mua sắm chi tiết nhưng chưa xác định thời hạn lưu giữ và tiêu chí xóa."
+        resolve: "Xây dựng lịch lưu giữ dữ liệu (Data Retention Schedule) gắn rõ cho lịch sử mua sắm và tài khoản thành viên (ví dụ chỉ giữ chi tiết giao dịch trong thời gian bảo hành/khiếu nại hoặc X tháng không hoạt động), thiết lập tác vụ tự động ẩn danh hóa sang số liệu tổng hợp hoặc xóa vĩnh viễn khi hết hạn và công bố thời hạn này trong thông báo quyền riêng tư."
+        knowledge: "Nguyên tắc Giới hạn lưu trữ (Storage Limitation) nghiêm cấm giữ dữ liệu định danh cá nhân lâu hơn mức cần thiết cho mục đích đã nêu; mọi loại dữ liệu đều cần định nghĩa TTL và điều kiện thanh lọc ngay từ lúc thiết kế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Dữ liệu hồ sơ đã hết mục đích sử dụng vẫn được giữ vô thời hạn vì nhóm vận hành không có lịch lưu giữ được phê duyệt."
+        resolve: "Phối hợp pháp chế, bảo mật và chủ sở hữu dữ liệu phê duyệt chính sách lưu giữ chuẩn theo từng danh mục dữ liệu, tự động hóa vòng đời (lifecycle policy / TTL jobs) để xóa hoặc ẩn danh hóa hồ sơ quá hạn và theo dõi chỉ số dữ liệu quá hạn chưa xử lý như một chỉ báo rủi ro định kỳ."
+        knowledge: "Lưu trữ dữ liệu hết mục đích vô thời hạn ('data hoarding') không mang lại giá trị nghiệp vụ tương xứng nhưng làm phình to trách nhiệm pháp lý và thiệt hại khi xảy ra sự cố rò rỉ dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Chính sách xóa dữ liệu không áp dụng cho bản sao lưu bất biến, khiến dữ liệu đã xóa khỏi hệ thống chính vẫn có thể được khôi phục trong thời gian dài."
+        resolve: "Rút ngắn chu kỳ lưu giữ của bản sao lưu bất biến về mức hợp lý cho phục hồi thảm họa, ghi nhận nhật ký các yêu cầu xóa (chỉ giữ hash định danh tối giản cần thiết trong danh sách chặn/replay log) để tự động tái áp dụng lệnh xóa ngay nếu phải khôi phục từ bản backup cũ, hoặc áp dụng crypto-shredding tách khóa mã hóa theo chủ thể/chu kỳ."
+        knowledge: "Bản sao lưu bất biến (immutable backup) tạo ra ngoại lệ kỹ thuật tạm thời với quyền xóa; để không làm hồi sinh dữ liệu đã xóa sau khi restore, tổ chức cần cơ chế 'delete tombstones' hoặc hủy khóa giải mã."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm vận hành đề xuất xóa ngay mọi bản ghi theo yêu cầu người dùng dù một phần dữ liệu đang thuộc diện phải bảo toàn theo nghĩa vụ pháp lý."
+        resolve: "Phân loại các trường hợp ngoại lệ trong quy trình DSR: tách dữ liệu hồ sơ tài khoản thông thường để xóa/ẩn danh hóa ngay theo yêu cầu, còn phần dữ liệu bắt buộc phải giữ lại theo luật định (hóa đơn kế toán, hồ sơ chống rửa tiền, tranh chấp pháp lý đang mở - legal hold) thì chuyển sang kho lưu trữ hạn chế truy cập (restricted archive) với cơ sở pháp lý rõ ràng và thông báo minh bạch cho người dùng."
+        knowledge: "Quyền xóa (Right to Erasure) không mang tính tuyệt đối; tổ chức phải cân bằng giữa yêu cầu của chủ thể dữ liệu và nghĩa vụ tuân thủ pháp luật hoặc yêu cầu bảo toàn chứng cứ (legal hold)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Log ứng dụng ghi toàn bộ request body và header chứa email, số điện thoại cùng token, sau đó được chuyển tới nhiều nhóm kỹ thuật."
+        resolve: "Thiết lập lớp làm sạch/che giấu dữ liệu tự động (PII redaction & secret scrubbing) tại logger ứng dụng, API gateway và log collector trước khi lưu xuống đĩa hoặc gửi về hệ thống log tập trung; chỉ giữ ID ẩn danh hoặc correlation ID để debug và rút ngắn TTL của log thô."
+        knowledge: "Nhật ký hệ thống (logs) thường được sao chép tới nhiều công cụ quan sát và nhiều nhóm kỹ sư có quyền truy cập rộng; rò rỉ PII vào log phá vỡ kiểm soát truy cập và tạo ra các bản sao dữ liệu ngoài danh mục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nhà cung cấp SaaS tiếp tục giữ dữ liệu sau khi hợp đồng kết thúc và không cung cấp xác nhận xóa hoặc mô tả thời gian xử lý bản sao lưu."
+        resolve: "Bổ sung điều khoản bắt buộc trong hợp đồng/DPA quy định thời hạn trả lại hoặc xóa toàn bộ dữ liệu sau khi chấm dứt dịch vụ (ví dụ trong 30 ngày), yêu cầu nhà cung cấp xuất chứng thư/xác nhận xóa bằng văn bản kèm lịch hết hạn tối đa của bản sao lưu, và thực hiện checklist offboarding nhà cung cấp để thu hồi tích hợp lẫn xác nhận xóa dữ liệu."
+        knowledge: "Vòng đời dữ liệu với bên thứ ba chỉ kết thúc hoàn toàn khi quy trình offboarding xác minh được cả dữ liệu chính lẫn bản sao lưu tại nhà cung cấp đã được xóa hoặc hết hạn theo cam kết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Dữ liệu khách hàng được chuyển tới nhà cung cấp cloud ở khu vực khác mà tổ chức chưa đánh giá cơ chế chuyển dữ liệu và biện pháp bảo vệ phù hợp."
+        resolve: "Thực hiện đánh giá chuyển dữ liệu xuyên biên giới (TIA), xác định cơ chế pháp lý phù hợp (quyết định tương đương, điều khoản hợp đồng chuẩn SCCs hoặc ràng buộc nội bộ BCR), kết hợp biện pháp bảo vệ kỹ thuật bổ sung như lưu dữ liệu đúng vùng cư trú (data residency pinning), mã hóa đầu cuối hoặc giữ khóa KMS do tổ chức tự kiểm soát (BYOK/HYOK)."
+        knowledge: "Chuyển dữ liệu cá nhân ra ngoài phạm vi tài phán ban đầu (cross-border data transfer) có thể làm giảm mức độ bảo vệ pháp lý; tổ chức phải đảm bảo mức độ bảo vệ tương đương bằng cả cơ chế pháp lý lẫn hàng rào kỹ thuật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Ứng phó và thông báo sự cố vi phạm dữ liệu cá nhân"
+    cases:
+      - index: 0
+        situation: "Một nhân viên gửi nhầm bảng tính có thông tin cá nhân của hàng nghìn khách hàng tới danh sách email bên ngoài tổ chức."
+        resolve: "Kích hoạt ngay quy trình xử lý sự cố quyền riêng tư: thu hồi email nếu hạ tầng hỗ trợ, liên hệ ngay người nhận nhầm yêu cầu xóa và xác nhận không lưu giữ/phát tán, đánh giá loại PII bị lộ và mức độ rủi ro với khách hàng, thay đổi quy trình làm việc (cấm xuất bảng tính qua email, dùng link nội bộ giới hạn quyền) và thực hiện thông báo theo nghĩa vụ pháp lý."
+        knowledge: "Vi phạm dữ liệu cá nhân (Personal Data Breach) không chỉ do tin tặc tấn công mà thường xuất phát từ lỗi con người gửi nhầm thông tin; mọi sự cố lộ trái phép đều phải được ghi nhận, đánh giá rủi ro và khắc phục gốc rễ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Máy tính xách tay chứa dữ liệu khách hàng bị mất khi đi công tác, trong khi ổ đĩa không được mã hóa và thiết bị chưa có cơ chế xóa từ xa."
+        resolve: "Coi toàn bộ dữ liệu trên máy mất là có nguy cơ bị lộ cao để kích hoạt đánh giá thông báo vi phạm cho cơ quan quản lý và người dùng bị ảnh hưởng, thu hồi ngay mọi credential/token/VPN trên máy đó; đồng thời triển khai bắt buộc mã hóa toàn bộ ổ đĩa (Full Disk Encryption), quản lý thiết bị MDM có lệnh khóa/xóa từ xa và cấm lưu trữ cục bộ dữ liệu khách hàng."
+        knowledge: "Nếu thiết bị mất được mã hóa ổ đĩa mạnh với khóa không lưu trên máy và chưa mở khóa, rủi ro rò rỉ dữ liệu thực tế rất thấp (có thể miễn trừ nghĩa vụ thông báo ở nhiều khung pháp lý); ngược lại, thiết bị không mã hóa biến mất máy thành sự cố lộ dữ liệu nghiêm trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm bảo mật phát hiện tài khoản dịch vụ tải hàng loạt hồ sơ cá nhân trái với hành vi thông thường nhưng chưa có quy trình phân loại và ứng phó sự cố dữ liệu."
+        resolve: "Cô lập ngay tài khoản dịch vụ và thu hồi token/credential nghi vấn để chặn tiếp tục trích xuất dữ liệu, bảo toàn nhật ký truy cập để xác định chính xác tập bản ghi nào đã bị đọc, thiết lập playbook ứng phó riêng cho sự cố dữ liệu cá nhân (từ phát hiện, khoanh vùng, phân tích tác động đến phối hợp pháp chế) và bổ sung ngưỡng cảnh báo DLP/UEBA cho truy vấn hàng loạt."
+        knowledge: "Thiếu playbook ứng phó sự cố dữ liệu cá nhân làm kéo dài thời gian phát hiện và ngăn chặn (dwell time), đồng thời khiến tổ chức không kịp đáp ứng mốc thời gian thông báo vi phạm nghiêm ngặt (ví dụ 72 giờ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhà cung cấp thông báo bị xâm nhập nhưng chưa xác định rõ dữ liệu của tổ chức có nằm trong phạm vi ảnh hưởng hay không."
+        resolve: "Kích hoạt quy trình điều phối sự cố bên thứ ba theo cam kết SLA trong DPA: yêu cầu nhà cung cấp cập nhật định kỳ mốc thời gian điều tra, danh sách loại dữ liệu, bản ghi/tenant bị ảnh hưởng và biện pháp ngăn chặn; song song rà soát nhật ký trao đổi dữ liệu từ phía tổ chức để khoanh vùng phạm vi tối đa có thể bị ảnh hưởng và chuẩn bị sẵn hồ sơ đánh giá thông báo."
+        knowledge: "Với tư cách đơn vị kiểm soát dữ liệu (Data Controller), tổ chức vẫn chịu trách nhiệm pháp lý trước chủ thể dữ liệu và cơ quan quản lý ngay cả khi sự cố xảy ra tại nhà cung cấp (Data Processor)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội pháp chế và bảo mật chưa thống nhất đầu mối đánh giá nghĩa vụ thông báo cho cơ quan quản lý và chủ thể sau sự cố dữ liệu cá nhân."
+        resolve: "Thành lập ma trận phân công RACI rõ ràng trong kế hoạch ứng phó sự cố: đội bảo mật chịu trách nhiệm khoanh vùng kỹ thuật và xác định tập dữ liệu bị ảnh hưởng; DPO/pháp chế chịu trách nhiệm đánh giá ngưỡng rủi ro pháp lý, soạn thảo và gửi thông báo đúng hạn tới cơ quan quản lý và chủ thể dữ liệu; tổ chức diễn tập tabletop định kỳ."
+        knowledge: "Chậm trễ do lúng túng giữa các phòng ban là nguyên nhân hàng đầu khiến tổ chức vi phạm thời hạn báo cáo sự cố và truyền thông khủng hoảng thiếu nhất quán với khách hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Đánh giá tác động (DPIA), Privacy by Design và kiểm soát tracking/SDK"
+    cases:
+      - index: 0
+        situation: "Một sản phẩm mới kết hợp dữ liệu vị trí, hành vi và hồ sơ tài chính để chấm điểm rủi ro nhưng chưa thực hiện đánh giá tác động quyền riêng tư."
+        resolve: "Tạm dừng ra mắt sản phẩm để thực hiện đầy đủ Đánh giá tác động quyền riêng tư (DPIA - Data Protection Impact Assessment) vì hoạt động này có yếu tố chấm điểm/lập hồ sơ (profiling) quy mô lớn và kết hợp dữ liệu nhạy cảm; tham vấn DPO, thiết kế biện pháp giảm thiểu (giảm dữ liệu đầu vào, giải thích quyết định, quyền phản đối/xem xét bởi con người) trước khi triển khai."
+        knowledge: "DPIA là công cụ đánh giá rủi ro bắt buộc trước khi triển khai các xử lý có rủi ro cao đối với quyền và tự do của cá nhân (như profiling tự động, kết hợp đa nguồn dữ liệu nhạy cảm, giám sát quy mô lớn hoặc áp dụng công nghệ mới)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "DPIA của dự án chỉ liệt kê nguy cơ mà không đánh giá khả năng xảy ra, mức độ ảnh hưởng, biện pháp giảm thiểu hoặc rủi ro còn lại."
+        resolve: "Chuẩn hóa mẫu DPIA có tính định lượng/bán định lượng: cho từng nguy cơ đối với chủ thể dữ liệu, phải đánh giá xác suất và mức độ nghiêm trọng ban đầu, gắn biện pháp giảm thiểu kỹ thuật/tổ chức cụ thể kèm người chịu trách nhiệm và hạn hoàn thành, sau đó đánh giá lại rủi ro còn lại (residual risk) và trình DPO/cơ quan quản lý nếu rủi ro còn lại vẫn cao."
+        knowledge: "DPIA không phải biểu mẫu thủ tục cho có; giá trị của DPIA nằm ở việc chứng minh sự cân xứng, lựa chọn biện pháp kiểm soát cụ thể và quản trị rủi ro còn lại xuống ngưỡng chấp nhận được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Thiết kế mặc định của ứng dụng bật chia sẻ hồ sơ công khai và yêu cầu người dùng tự tìm cài đặt để hạn chế hiển thị."
+        resolve: "Đổi cấu hình mặc định lúc tạo tài khoản sang chế độ riêng tư tối đa (Privacy by Default): hồ sơ chỉ hiển thị với chính chủ sở hữu hoặc phạm vi tối thiểu cần cho chức năng cốt lõi, và chỉ mở rộng chia sẻ công khai khi người dùng chủ động bật lựa chọn đó qua bước xác nhận rõ ràng."
+        knowledge: "Nguyên tắc Quyền riêng tư mặc định (Privacy by Default) quy định rằng khi không có hành động can thiệp nào từ người dùng, các thiết lập thân thiện với quyền riêng tư nhất phải được tự động áp dụng (tối thiểu dữ liệu, tối thiểu phạm vi truy cập và lưu giữ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm phát triển đưa tính năng thu thập dữ liệu mới vào production trước khi hoàn tất privacy review và cập nhật thông báo cho người dùng."
+        resolve: "Tích hợp cổng kiểm tra quyền riêng tư (privacy gate) vào quy trình SDLC/CI-CD: yêu cầu gắn cờ rà soát schema/tracking mới trong Pull Request và checklist phát hành (feature flag tắt mặc định tới khi DPIA/privacy review được phê duyệt và thông báo quyền riêng tư cập nhật xong)."
+        knowledge: "Privacy by Design đòi hỏi bảo vệ quyền riêng tư được nhúng trực tiếp vào vòng đời phát triển phần mềm (SDLC) từ khâu thiết kế thay vì chắp vá sau khi tính năng đã chạy trên production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một website đặt cookie quảng cáo và bật tracking trước khi người dùng đưa ra lựa chọn phù hợp với yêu cầu áp dụng."
+        resolve: "Triển khai nền tảng quản lý đồng ý (CMP - Consent Management Platform) chặn thực thi toàn bộ script và cookie không thiết yếu (quảng cáo, phân tích hành vi) cho tới khi người dùng bấm đồng ý rõ ràng; đảm bảo nút 'Từ chối tất cả' dễ thao tác ngang bằng nút 'Chấp nhận tất cả' và kiểm thử tự động không rò rỉ request tracking khi tải trang lần đầu."
+        knowledge: "Theo quy định về cookie và ePrivacy/GDPR, mọi công nghệ theo dõi không thiết yếu cho vận hành kỹ thuật cơ bản đều yêu cầu sự đồng ý trước (prior opt-in consent) trước khi ghi hoặc đọc định danh trên thiết bị người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "SDK bên thứ ba trong ứng dụng di động gửi định danh thiết bị và sự kiện hành vi về máy chủ nhà cung cấp mà nhóm sản phẩm không biết đầy đủ."
+        resolve: "Thực hiện kiểm toán toàn bộ SDK bên thứ ba trong ứng dụng (cả kiểm tra tĩnh mã/manifest lẫn phân tích lưu lượng mạng động qua proxy), loại bỏ các SDK thu thập dữ liệu vượt mục đích, tắt cờ tự động thu thập định danh (IDFA/AAID) khi chưa có consent và lập danh mục chính xác dữ liệu từng SDK gửi ra ngoài để khai báo trong thông báo quyền riêng tư và nhãn dữ liệu app store."
+        knowledge: "Nhà phát hành ứng dụng chịu trách nhiệm trực tiếp đối với toàn bộ hoạt động thu thập và truyền dữ liệu do các thư viện/SDK bên thứ ba nhúng trong ứng dụng thực hiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Tái sử dụng dữ liệu cho AI, rà soát quyền truy cập và đo lường quản trị"
+    cases:
+      - index: 0
+        situation: "Một nhóm AI muốn dùng toàn bộ hội thoại hỗ trợ khách hàng để huấn luyện mô hình mới dù mục đích ban đầu là giải quyết yêu cầu dịch vụ."
+        resolve: "Xác định cơ sở pháp lý hợp lệ cho mục đích huấn luyện AI tách biệt (cung cấp cơ chế lựa chọn minh bạch cho khách hàng và cập nhật thông báo), thực hiện DPIA trước khi huấn luyện, và bắt buộc làm sạch/khử định danh (PII scrubbing + deduplication + đánh giá chống rò rỉ ghi nhớ từ mô hình) trên tập hội thoại trước khi đưa vào pipeline huấn luyện."
+        knowledge: "Tái sử dụng dữ liệu hỗ trợ khách hàng chứa nhiều PII tự nhiên để huấn luyện mô hình AI tạo ra hai rủi ro lớn: vượt giới hạn mục đích ban đầu và nguy cơ mô hình học thuộc (memorization) làm lộ thông tin cá nhân qua câu trả lời sau này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Tổ chức không có cơ chế rà soát định kỳ quyền truy cập dữ liệu cá nhân của nhân viên và tài khoản nhà cung cấp sau khi thay đổi vai trò."
+        resolve: "Thiết lập quy trình rà soát quyền truy cập định kỳ (Access Certification/Review hàng quý cho dữ liệu nhạy cảm và tài khoản nhà cung cấp), kết nối luồng thay đổi vai trò nhân sự (JML) để tự động thu hồi quyền cũ khi chuyển vị trí hoặc nghỉ việc và áp dụng nguyên tắc đặc quyền tối thiểu."
+        knowledge: "Tích lũy quyền truy cập theo thời gian (privilege creep) khiến nhiều cá nhân và tài khoản dịch vụ giữ quyền xem PII dù không còn liên quan đến công việc hiện tại, làm tăng rủi ro lộ dữ liệu nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ban điều hành muốn đo hiệu quả chương trình privacy nhưng chỉ theo dõi số lượng khiếu nại, không theo dõi thời gian xử lý yêu cầu, độ phủ dữ liệu hay tiến độ khắc phục rủi ro."
+        resolve: "Xây dựng bộ chỉ số KPI/KRI quản trị quyền riêng tư toàn diện báo cáo định kỳ cho ban điều hành: tỷ lệ hoàn thành DSR đúng hạn (SLA), độ phủ danh mục dữ liệu/ROPA, tỷ lệ tính năng rủi ro cao đã hoàn tất DPIA trước phát hành, tỷ lệ dữ liệu hết hạn được xóa đúng lịch, số lượng lỗ hổng rò rỉ PII và thời gian khắc phục."
+        knowledge: "Số lượng khiếu nại chỉ là chỉ số trễ (lagging indicator) phản ánh phần nổi khi sự cố đã xảy ra; quản trị quyền riêng tư chủ động cần kết hợp cả chỉ số dẫn dắt (leading indicators) đo mức độ tuân thủ thiết kế và vận hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,661 @@
+quiz:
+  - groupID: 1
+    groupName: "Entropy, CSPRNG và Khởi tạo Seed"
+    questions:
+      - index: 0
+        question: "Entropy trong bối cảnh mật mã nên được hiểu chính xác là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số lượng byte được tạo ra trong mỗi lần gọi bộ sinh."
+            explanation: "Số lượng byte được yêu cầu chỉ là độ dài đầu ra; một bộ sinh lặp lại chuỗi dễ đoán vẫn có thể xuất ra rất nhiều byte nhưng entropy thực tế bằng không."
+          - id: B
+            answer: "Tốc độ sinh dữ liệu ngẫu nhiên của thiết bị."
+            explanation: "Tốc độ sinh dữ liệu đo thông lượng (bit/giây) của thiết bị chứ không đo độ khó đoán của từng giá trị."
+          - id: C
+            answer: "Số lượng mẫu đầu ra khác nhau trong một giờ."
+            explanation: "Số lượng mẫu khác nhau theo thời gian không phản ánh mức độ bất định đối với kẻ tấn công nếu các giá trị đó tuân theo quy luật dễ dự đoán."
+          - id: D
+            answer: "Mức độ bất định của giá trị trước khi quan sát."
+            explanation: "Trong mật mã, entropy đo lường mức độ không thể dự đoán của một biến ngẫu nhiên trước khi kẻ tấn công quan sát được nó, là cơ sở để tạo khóa và bí mật an toàn."
+        correctAnswerId: D
+      - index: 1
+        question: "Min-entropy hữu ích khi đánh giá nguồn ngẫu nhiên vì lý do nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đo tốc độ lấy mẫu tối đa của cảm biến vật lý."
+            explanation: "Min-entropy là đại lượng lý thuyết thông tin đánh giá độ phân bố xác suất chứ không đo tần số lấy mẫu phần cứng."
+          - id: B
+            answer: "Đếm số lần nguồn tạo ra hai giá trị khác nhau."
+            explanation: "Việc chỉ đếm hai giá trị khác nhau không tính đến xác suất thiên lệch của giá trị xuất hiện phổ biến nhất."
+          - id: C
+            answer: "Ước lượng xác suất đoán đúng cao nhất của một kết quả."
+            explanation: "Min-entropy (H_inf = -log2(max p_i)) xét trường hợp xấu nhất là giá trị có xác suất xảy ra cao nhất, phản ánh chính xác khả năng kẻ tấn công đoán trúng ngay lần thử đầu tiên."
+          - id: D
+            answer: "Đo tổng số bit được lưu trong mỗi mẫu dữ liệu đầu ra."
+            explanation: "Độ dài lưu trữ của mẫu có thể lớn hơn nhiều so với lượng min-entropy thực sự chứa bên trong mẫu đó."
+        correctAnswerId: C
+      - index: 2
+        question: "Vì sao thời gian hệ thống, PID và hostname thường không đủ làm seed cho CSPRNG?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các giá trị này không thể chuyển đổi thành mảng byte cho bộ sinh."
+            explanation: "Thời gian, PID và hostname hoàn toàn có thể mã hóa thành byte; vấn đề của chúng nằm ở tính dễ đoán chứ không phải định dạng."
+          - id: B
+            answer: "Các giá trị này dễ đoán hoặc có không gian biến thiên nhỏ."
+            explanation: "Kẻ tấn công có thể ước lượng khoảng thời gian khởi động, tập giá trị PID hạn chế và tên hostname phổ biến để tái tạo lại đúng seed và dự đoán toàn bộ đầu ra của bộ sinh."
+          - id: C
+            answer: "Hệ điều hành chặn ứng dụng đọc đồng hồ và PID khi khởi tạo."
+            explanation: "Hệ điều hành cho phép tiến trình thông thường đọc thời gian, PID và hostname một cách bình thường."
+          - id: D
+            answer: "Các giá trị này làm CSPRNG tự động giảm độ dài khóa xuất ra."
+            explanation: "Seed yếu không làm thay đổi độ dài byte trả về của CSPRNG, nhưng làm thu hẹp không gian trạng thái bí mật bên trong."
+        correctAnswerId: B
+      - index: 3
+        question: "Một máy chủ khởi động rất sớm khi entropy hệ thống còn thiếu; lựa chọn nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chờ nguồn ngẫu nhiên mật mã sẵn sàng trước khi sinh khóa."
+            explanation: "Sinh khóa dài hạn khi pool entropy chưa được khởi tạo đủ có nguy cơ tạo ra khóa trùng lặp hoặc dễ đoán, nên phải chờ giao diện CSPRNG của OS sẵn sàng (như getrandom) trước khi sinh khóa."
+          - id: B
+            answer: "Dùng timestamp làm seed tạm rồi thay khóa sau khi hệ thống khởi động."
+            explanation: "Khóa tạm sinh từ timestamp có thể bị bẻ gãy trong khoảng thời gian đầu hoặc vô tình được giữ lại dùng lâu dài nếu quá trình thay khóa gặp sự cố."
+          - id: C
+            answer: "Tự tạo seed từ PID để tránh chờ bộ tạo ngẫu nhiên."
+            explanation: "PID khi mới boot thường rơi vào một dải số nhỏ lặp lại giữa các máy nên cực kỳ dễ đoán."
+          - id: D
+            answer: "Dùng đầu ra PRNG thông thường cho đến lần reboot sau."
+            explanation: "PRNG thông thường (như LCG hay Mersenne Twister) không có tính kháng dự đoán mật mã, làm lộ khóa ngay cả khi đủ dữ liệu khởi tạo."
+        correctAnswerId: A
+      - index: 4
+        question: "Đặc tính cốt lõi nào phân biệt CSPRNG với PRNG thông thường?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đầu ra kế tiếp khó dự đoán ngay cả khi đã biết các đầu ra trước."
+            explanation: "CSPRNG (Cryptographically Secure PRNG) phải đáp ứng kiểm tra bit kế tiếp (next-bit test): dù quan sát rất nhiều đầu ra trước đó, kẻ tấn công vẫn không thể suy ra trạng thái nội bộ hay dự đoán đầu ra tiếp theo."
+          - id: B
+            answer: "Đầu ra không bao giờ lặp lại trong toàn bộ vòng đời."
+            explanation: "Vì trạng thái nội bộ hữu hạn, về lý thuyết mọi bộ sinh tất định đều có chu kỳ, và các giá trị ngẫu nhiên vẫn có thể trùng nhau một cách tự nhiên theo xác suất."
+          - id: C
+            answer: "Đầu ra được tạo bằng phần cứng thay vì phần mềm."
+            explanation: "CSPRNG là thuật toán phần mềm mật mã (như ChaCha20, HMAC-DRBG, CTR-DRBG) được seed từ nguồn entropy phần cứng/hệ điều hành, không bắt buộc phải thuần phần cứng."
+          - id: D
+            answer: "Đầu ra luôn có phân bố đều trên mọi tập byte có thể có ở mọi lần gọi."
+            explanation: "PRNG thông thường cũng có thể cho phân bố thống kê đều trên chuỗi dài nhưng vẫn bị đảo ngược trạng thái dễ dàng sau vài lần quan sát."
+        correctAnswerId: A
+      - index: 5
+        question: "Reseeding một CSPRNG nhằm đạt mục tiêu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng độ dài khóa mà không cần tạo lại khóa mới."
+            explanation: "Reseed chỉ cập nhật trạng thái bên trong của bộ sinh cho các lần gọi tương lai, không làm thay đổi các khóa đã sinh trước đó."
+          - id: B
+            answer: "Đổi định dạng đầu ra mà không thay đổi trạng thái nội bộ."
+            explanation: "Mục đích cốt lõi của reseed là trộn entropy mới vào làm thay đổi trạng thái nội bộ của CSPRNG."
+          - id: C
+            answer: "Bổ sung entropy mới để làm mới trạng thái bộ sinh."
+            explanation: "Reseeding đưa thêm entropy mới vào trạng thái nội bộ để đảm bảo tính phục hồi (prediction resistance) nếu trạng thái trước đó từng bị lộ hoặc đã sinh một lượng lớn dữ liệu."
+          - id: D
+            answer: "Bảo đảm mọi byte đầu ra trước đó chưa từng xuất hiện."
+            explanation: "Reseed không đảm bảo không trùng byte ngẫu nhiên theo xác suất, mà chỉ đảm bảo các chuỗi đầu ra mới không thể bị dự đoán từ trạng thái cũ."
+        correctAnswerId: C
+      - index: 6
+        question: "Nếu hệ thống không thể cung cấp nguồn ngẫu nhiên an toàn khi tạo khóa, ứng dụng nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dừng thao tác nhạy cảm và báo lỗi rõ ràng."
+            explanation: "Sinh khóa hoặc token mật mã từ nguồn kém an toàn tạo ra lỗ hổng chí tử khó phát hiện; do đó phải áp dụng fail-closed, từ chối thao tác và ghi nhận lỗi vận hành."
+          - id: B
+            answer: "Chuyển sang PRNG đơn giản để duy trì khả năng hoạt động."
+            explanation: "Fallback sang PRNG không an toàn khi thiếu entropy là lỗi thiết kế nguy hiểm vì khóa sinh ra có thể bị đoán được."
+          - id: C
+            answer: "Dùng timestamp và PID để tạo seed thay thế tạm thời."
+            explanation: "Timestamp và PID không đủ entropy mật mã nên khóa tạo ra sẽ không an toàn."
+          - id: D
+            answer: "Dùng seed cũ mà không kiểm tra nguồn và trạng thái."
+            explanation: "Tái sử dụng seed cũ dẫn tới lặp lại chính chuỗi khóa hoặc nonce cũ, phá vỡ bảo mật."
+        correctAnswerId: A
+      - index: 7
+        question: "DRBG trong tiêu chuẩn mật mã thường hoạt động theo mô hình nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã hóa dữ liệu đầu vào bằng khóa công khai cố định."
+            explanation: "DRBG dùng các nguyên thủy đối xứng (như block cipher AES, hash hoặc HMAC) chứ không mã hóa đầu vào bằng khóa công khai."
+          - id: B
+            answer: "Sinh đầu ra xác định từ trạng thái đã khởi tạo bằng entropy."
+            explanation: "Deterministic Random Bit Generator (như NIST SP 800-90A CTR_DRBG, HMAC_DRBG, Hash_DRBG) khởi tạo trạng thái nội bộ từ nguồn entropy đủ mạnh rồi sinh các bit giả ngẫu nhiên an toàn và cập nhật trạng thái sau mỗi lần gọi."
+          - id: C
+            answer: "Băm timestamp rồi dùng kết quả làm khóa cho mỗi lần gọi."
+            explanation: "Băm timestamp không có nguồn entropy mật mã thực sự nên đầu ra hoàn toàn có thể bị dự đoán."
+          - id: D
+            answer: "Lấy trực tiếp từng bit từ cảm biến vật lý cho mọi yêu cầu sinh số."
+            explanation: "Lấy trực tiếp từ cảm biến vật lý cho từng yêu cầu vừa chậm vừa chưa qua conditioning/mở rộng trạng thái như mô hình DRBG."
+        correctAnswerId: B
+      - index: 8
+        question: "Một API SecureRandom có thể khác nhau giữa các nền tảng ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "API luôn dùng một thuật toán và nguồn phần cứng cố định."
+            explanation: "Hành vi mặc định của SecureRandom phụ thuộc vào hệ điều hành, runtime và cấu hình provider bảo mật."
+          - id: B
+            answer: "Provider và thuật toán mặc định có thể phụ thuộc môi trường."
+            explanation: "Trên các nền tảng hoặc phiên bản runtime khác nhau, provider mặc định, thuật toán DRBG và nguồn entropy hệ điều hành (blocking hay non-blocking, /dev/urandom hay API hệ thống) có thể khác nhau nên cần hiểu cấu hình thực tế."
+          - id: C
+            answer: "API luôn tạo cùng một chuỗi đầu ra cho cùng ứng dụng."
+            explanation: "Nếu tạo cùng một chuỗi đầu ra thì đó không phải bộ sinh ngẫu nhiên an toàn mà là lỗi tái sử dụng trạng thái/seed."
+          - id: D
+            answer: "API tự động bảo đảm mọi seed do ứng dụng truyền đều đủ entropy."
+            explanation: "API không thể tự biến một chuỗi seed yếu do ứng dụng tự truyền thành dữ liệu giàu entropy nếu ứng dụng cố tình ghi đè hoặc vô hiệu hóa nguồn OS."
+        correctAnswerId: B
+      - index: 9
+        question: "Vì sao không nên tự seed bộ sinh an toàn chỉ bằng vài byte dễ đoán?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Seed ngắn luôn khiến bộ sinh trả về ít byte hơn số byte được yêu cầu."
+            explanation: "CSPRNG vẫn mở rộng trạng thái để trả về đủ số byte yêu cầu, nhưng toàn bộ đầu ra vẫn chỉ có tối đa lượng entropy của seed yếu ban đầu."
+          - id: B
+            answer: "Seed yếu làm thay đổi kích thước khối đầu ra chuẩn của bộ sinh."
+            explanation: "Kích thước khối nội bộ của thuật toán không thay đổi theo độ mạnh của seed."
+          - id: C
+            answer: "Seed yếu có thể làm giảm độ khó đoán của trạng thái ban đầu."
+            explanation: "Nếu bộ sinh lấy seed ứng dụng thay cho hoặc làm suy yếu trạng thái ban đầu, không gian tìm kiếm trạng thái bị thu hẹp theo seed dễ đoán đó, giúp kẻ tấn công vét cạn seed và suy ra mọi đầu ra."
+          - id: D
+            answer: "Seed do ứng dụng cung cấp luôn thay thế hoàn toàn entropy của hệ điều hành."
+            explanation: "Một số API trộn thêm seed vào pool thay vì thay thế hoàn toàn, nhưng nhiều triển khai hoặc constructor có seed riêng sẽ chạy tất định theo seed đó, nên tự truyền seed yếu luôn tiềm ẩn rủi ro."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Quản lý Khóa đối xứng, Nonce và IV"
+    questions:
+      - index: 0
+        question: "Cách nào phù hợp để tạo khóa bí mật đối xứng mới?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng bộ sinh mật mã an toàn với độ dài khóa phù hợp."
+            explanation: "Khóa đối xứng (như AES-128/256 hoặc ChaCha20 256-bit) phải được tạo trực tiếp từ CSPRNG của hệ điều hành hoặc HSM/KMS với đầy đủ số bit ngẫu nhiên theo yêu cầu thuật toán."
+          - id: B
+            answer: "Mã hóa một timestamp bằng khóa công khai của máy chủ."
+            explanation: "Ai cũng có khóa công khai của máy chủ nên bất kỳ kẻ tấn công nào đoán khoảng thời gian tạo khóa đều có thể tự mã hóa các timestamp ứng viên để đối chiếu hoặc đoán sai mô hình."
+          - id: C
+            answer: "Lấy một đoạn đầu của UUID thời gian làm khóa bí mật."
+            explanation: "UUID dựa trên thời gian (như UUIDv1/v7) có thành phần dự đoán được và không phải nguồn bí mật mật mã."
+          - id: D
+            answer: "Băm tên ứng dụng cùng ngày tạo khóa thành chuỗi byte."
+            explanation: "Tên ứng dụng và ngày tạo là thông tin công khai hoặc dễ đoán, không có entropy bí mật."
+        correctAnswerId: A
+      - index: 1
+        question: "Khi chọn độ dài khóa đối xứng, yếu tố nào cần được cân nhắc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số bit đầu ra mà hàm băm được dùng trong hệ thống có thể tạo."
+            explanation: "Độ dài khóa đối xứng phụ thuộc vào tiêu chuẩn thuật toán mã hóa (như 128 hoặc 256 bit cho AES), không phụ thuộc kích thước đầu ra của hàm băm bất kỳ."
+          - id: B
+            answer: "Mức an toàn mục tiêu, thuật toán và yêu cầu tương thích."
+            explanation: "Cần chọn độ dài khóa được thuật toán hỗ trợ (ví dụ AES-128 hoặc AES-256), đáp ứng mức an toàn mục tiêu trước tấn công vét cạn/lượng tử và tương thích với hạ tầng, KMS hoặc chuẩn tuân thủ."
+          - id: C
+            answer: "Độ dài lớn nhất mà định dạng lưu trữ hiện tại cho phép."
+            explanation: "Định dạng lưu trữ lớn không tự biến thành tiêu chuẩn khóa hợp lệ của thuật toán."
+          - id: D
+            answer: "Số byte mà bộ sinh ngẫu nhiên trả về trong một mili giây."
+            explanation: "Thông lượng của bộ sinh ngẫu nhiên không quyết định kích thước khóa của thuật toán mật mã."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi cần tạo nhiều khóa con từ một bí mật gốc, cơ chế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng cùng khóa gốc trực tiếp cho mọi mục đích mã hóa."
+            explanation: "Dùng chung một khóa cho nhiều mục đích hoặc thuật toán dễ gây xung đột ngữ cảnh và tăng thiệt hại khi khóa bị lộ."
+          - id: B
+            answer: "Cắt khóa gốc thành các đoạn không cần phân tách ngữ cảnh."
+            explanation: "Cắt trực tiếp làm giảm mạnh độ dài entropy của mỗi khóa con và không tách biệt ngữ cảnh giữa các mục đích."
+          - id: C
+            answer: "Băm khóa gốc một lần rồi dùng chung kết quả cho mọi dịch vụ."
+            explanation: "Mọi dịch vụ vẫn nhận cùng một khóa giống hệt nhau, không đạt được tính cô lập khóa theo ngữ cảnh."
+          - id: D
+            answer: "Dùng KDF với salt và thông tin ngữ cảnh tách biệt."
+            explanation: "Sử dụng Key Derivation Function chuẩn (như HKDF) với salt và tham số ngữ cảnh (info/label riêng cho từng dịch vụ/mục đích) tạo ra các khóa con độc lập về mặt mật mã."
+        correctAnswerId: D
+      - index: 3
+        question: "Nonce trong giao thức mật mã thường có vai trò nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã xác thực người dùng được gửi kèm mọi request."
+            explanation: "Mã xác thực người dùng là token phiên hoặc credential, khác với nonce dùng để bảo đảm tính duy nhất cho từng lần thực thi mật mã."
+          - id: B
+            answer: "Giá trị dùng một lần để phân biệt lần thực thi hoặc thông điệp."
+            explanation: "Nonce (Number used once) bảo đảm mỗi thông điệp hoặc phiên giao thức tạo ra giá trị đầu ra khác biệt, giúp chống replay và giữ an toàn cho các chế độ mã hóa dựa trên stream/counter."
+          - id: C
+            answer: "Giá trị công khai dùng thay thế chứng thư của máy chủ."
+            explanation: "Nonce không chứa định danh có chữ ký CA nên không thể thay thế chứng thư số."
+          - id: D
+            answer: "Khóa bí mật thứ hai được dùng để giải mã bản mã."
+            explanation: "Nonce thường được gửi công khai cùng ciphertext, không phải khóa bí mật để giải mã."
+        correctAnswerId: B
+      - index: 4
+        question: "Với AES-GCM, vì sao không được tái sử dụng nonce cùng một khóa?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nonce lặp chỉ ảnh hưởng hiệu năng của phép giải mã."
+            explanation: "Tái sử dụng nonce là lỗi phá vỡ bảo mật nghiêm trọng chứ không phải vấn đề hiệu năng."
+          - id: B
+            answer: "Tái sử dụng nonce chỉ khiến bản mã dài thêm vài byte."
+            explanation: "Kích thước bản mã không thay đổi khi nonce bị lặp, nhưng tính bí mật và toàn vẹn bị phá hủy."
+          - id: C
+            answer: "Tái sử dụng nonce có thể làm lộ dữ liệu và phá xác thực."
+            explanation: "Vì AES-GCM dùng keystream kiểu CTR và phép nhân đa thức GHASH phụ thuộc vào cặp (key, nonce), lặp nonce làm lộ XOR của hai plaintext và cho phép tính ra khóa xác thực GHASH để giả mạo tag tùy ý."
+          - id: D
+            answer: "GCM sẽ tự đổi khóa bí mật khi phát hiện nonce bị lặp."
+            explanation: "Thuật toán AES-GCM không có trạng thái ghi nhớ lịch sử nonce và không tự xoay khóa khi ứng dụng truyền trùng nonce."
+        correctAnswerId: C
+      - index: 5
+        question: "Với AES-CBC, IV nên đáp ứng yêu cầu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "IV phải giữ bí mật như khóa mã hóa chính trong suốt vòng đời dữ liệu."
+            explanation: "IV của CBC không cần bí mật và thường được lưu hoặc truyền kèm ciphertext; điều quan trọng là không thể dự đoán trước khi mã hóa."
+          - id: B
+            answer: "IV phải bằng không để mọi block có cùng định dạng."
+            explanation: "IV toàn số 0 khiến hai thông điệp có phần đầu giống nhau cho ra ciphertext giống nhau ở các block đầu và dễ bị tấn công chosen-plaintext."
+          - id: C
+            answer: "IV cần khó đoán và không được tái sử dụng theo cùng khóa."
+            explanation: "AES-CBC yêu cầu IV dài 16 byte sinh bằng CSPRNG (khó đoán tại thời điểm chọn plaintext) và duy nhất cho mỗi thông điệp dưới cùng một khóa để ngăn rò rỉ mẫu dữ liệu và tấn công kiểu BEAST."
+          - id: D
+            answer: "IV phải được tạo từ plaintext để bên nhận tự tính lại."
+            explanation: "Bên nhận cần biết IV để giải mã ngược lại thành plaintext; hơn nữa IV tính từ plaintext sẽ làm lộ các thông điệp giống nhau."
+        correctAnswerId: C
+      - index: 6
+        question: "Trong chế độ CTR, điều kiện quan trọng nhất với nonce và counter là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Counter phải được tạo ngẫu nhiên lại cho từng block."
+            explanation: "Trong một thông điệp, counter tăng tuần tự cho từng block tiếp nối từ giá trị nonce/IV ban đầu để hai bên mã hóa và giải mã đồng bộ."
+          - id: B
+            answer: "Nonce phải giống nhau giữa mọi phiên để đồng bộ giải mã."
+            explanation: "Dùng cùng nonce giữa các phiên sẽ lặp lại cùng keystream, làm lộ toàn bộ thông điệp qua phép XOR."
+          - id: C
+            answer: "Mỗi nonce phải được giữ bí mật khỏi bên nhận dữ liệu."
+            explanation: "Bên nhận bắt buộc phải nhận được nonce để tái tạo cùng keystream và giải mã ciphertext."
+          - id: D
+            answer: "Không để tổ hợp nonce-counter lặp dưới cùng khóa."
+            explanation: "Chế độ CTR tạo stream khóa từ AES(key, nonce || counter); nếu bất kỳ khối (nonce, counter) nào bị lặp dưới cùng khóa, hai khối plaintext tương ứng sẽ bị XOR với cùng keystream và dễ dàng bị giải mã."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Token, Định danh, Lấy mẫu, Salt và KDF"
+    questions:
+      - index: 0
+        question: "Một bearer token ngẫu nhiên cần chống đoán; thuộc tính nào quan trọng nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có checksum để phát hiện lỗi gõ khi token được sao chép."
+            explanation: "Checksum giúp phát hiện lỗi nhập liệu chứ không tăng độ khó đoán trước tấn công vét cạn."
+          - id: B
+            answer: "Có tiền tố dễ nhớ để người dùng nhận ra token của mình."
+            explanation: "Tiền tố nhận diện hữu ích cho việc quét rò rỉ secret, nhưng phần bí mật cốt lõi vẫn phải đến từ độ ngẫu nhiên đủ lớn."
+          - id: C
+            answer: "Đủ entropy, sinh bằng CSPRNG và có độ dài phù hợp."
+            explanation: "Bearer token cho phép truy cập trực tiếp cho người nắm giữ nó, nên phần bí mật phải được sinh từ CSPRNG với đủ entropy (thường tối thiểu 128 bit) để không thể bị đoán."
+          - id: D
+            answer: "Được tạo từ username và thời điểm đăng nhập gần nhất."
+            explanation: "Username và thời điểm đăng nhập là thông tin dễ biết hoặc dễ thu hẹp khoảng tìm kiếm, tạo ra token có thể bị giả mạo."
+        correctAnswerId: C
+      - index: 1
+        question: "UUIDv4 khác UUIDv1 ở đặc điểm nào liên quan đến tính khó đoán?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "UUIDv1 luôn có entropy cao hơn vì chứa timestamp chính xác."
+            explanation: "Timestamp và địa chỉ MAC/node trong UUIDv1 là thành phần có cấu trúc dự đoán được, nên entropy thực tế của UUIDv1 thấp hơn nhiều so với UUIDv4."
+          - id: B
+            answer: "UUIDv4 dùng bit ngẫu nhiên; UUIDv1 có thành phần thời gian và node."
+            explanation: "UUIDv4 dành 122 bit cho dữ liệu ngẫu nhiên (nếu sinh bằng CSPRNG), trong khi UUIDv1 mã hóa dấu thời gian 60-bit, clock sequence và node ID (thường là địa chỉ MAC) nên dễ suy đoán hơn nhiều."
+          - id: C
+            answer: "UUIDv4 được mã hóa bằng khóa riêng còn UUIDv1 thì không."
+            explanation: "Cả UUIDv4 và UUIDv1 đều không sử dụng mã hóa bất đối xứng."
+          - id: D
+            answer: "Hai phiên bản đều bảo đảm bí mật và an toàn làm bearer token."
+            explanation: "UUIDv1 tuyệt đối không an toàn làm bí mật chống đoán, và ngay cả UUIDv4 cũng phụ thuộc hoàn toàn vào việc triển khai có dùng CSPRNG thực sự hay không."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi chọn số ngẫu nhiên trong một khoảng không chia hết cho không gian đầu ra, cần tránh lỗi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Floating-point drift làm bộ sinh mất seed sau mỗi lần gọi."
+            explanation: "Bộ sinh số nguyên mật mã hoạt động trên bit/số nguyên, không bị mất seed do sai số dấu phẩy động."
+          - id: B
+            answer: "Endianness khiến cùng một số được lưu thành hai khóa khác nhau."
+            explanation: "Endianness là thứ tự byte khi tuần tự hóa dữ liệu, không phải lỗi phân bố xác suất khi lấy phần dư."
+          - id: C
+            answer: "Integer overflow khiến mọi kết quả trở thành số âm."
+            explanation: "Nếu triển khai đúng kiểu không dấu hoặc chuẩn API thư viện thì không biến mọi kết quả thành số âm, dù cần xử lý kiểu dữ liệu cẩn thận."
+          - id: D
+            answer: "Modulo bias khiến một số kết quả xuất hiện thường xuyên hơn."
+            explanation: "Nếu lấy giá trị ngẫu nhiên N-bit chia lấy dư cho M khi 2^N không chia hết cho M, các giá trị dư nhỏ hơn phần dư sẽ xuất hiện nhiều hơn; cần dùng rejection sampling hoặc hàm chuẩn của thư viện để tránh thiên lệch."
+        correctAnswerId: D
+      - index: 3
+        question: "Cách nào tạo phép xáo trộn Fisher-Yates không thiên lệch?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hoán đổi mỗi phần tử với một chỉ số cố định được sinh đầu tiên."
+            explanation: "Hoán đổi với một chỉ số cố định không tạo ra phân bố đều trên tất cả n! hoán vị có thể có."
+          - id: B
+            answer: "Chọn chỉ số bất kỳ trong toàn mảng cho từng phần tử."
+            explanation: "Chọn trong toàn bộ [0, n-1] ở mỗi bước tạo ra n^n kết quả, không chia hết cho n! nên chắc chắn bị thiên lệch phân bố hoán vị."
+          - id: C
+            answer: "Chọn chỉ số đều trong phần chưa xáo trộn ở mỗi bước."
+            explanation: "Thuật toán Fisher-Yates (Knuth shuffle) duyệt từ i = n-1 xuống 1 và chọn ngẫu nhiên đều j trong [0, i] bằng nguồn không modulo bias để hoán đổi, tạo ra đúng n! hoán vị đồng xác suất."
+          - id: D
+            answer: "Sắp xếp phần tử theo giá trị hash của chỉ số ban đầu."
+            explanation: "Hash của chỉ số ban đầu là cố định tất định, hoàn toàn không phải phép xáo trộn ngẫu nhiên."
+        correctAnswerId: C
+      - index: 4
+        question: "Vì sao một ID ngẫu nhiên khó đoán không thể thay thế kiểm tra quyền truy cập?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ID ngẫu nhiên luôn được xem là dữ liệu công khai trong mọi hệ thống."
+            explanation: "Dù một số ID có thể hạn chế chia sẻ, chúng vẫn thường xuất hiện trong URL, log, lịch sử trình duyệt, email hoặc phản hồi API nên dễ bị lộ hơn bí mật chuyên dụng."
+          - id: B
+            answer: "ID có entropy cao tự động giới hạn quyền theo từng người dùng."
+            explanation: "Định danh tài nguyên chỉ là nhãn tham chiếu, không mang chính sách phân quyền cho từng chủ thể hay hành động."
+          - id: C
+            answer: "ID khó đoán làm máy chủ không cần xác minh danh tính phiên."
+            explanation: "Không kiểm tra danh tính và quyền sẽ khiến bất kỳ ai có được ID đều truy cập được dữ liệu, vi phạm kiểm soát truy cập."
+          - id: D
+            answer: "Tính khó đoán của ID không chứng minh người gọi được phép truy cập."
+            explanation: "Dùng ID ngẫu nhiên chỉ chống dò tuần tự chứ không thay thế được authorization; một người dùng từng được xem link hoặc lấy được ID qua log vẫn không được phép truy cập nếu quyền đã bị thu hồi hoặc không thuộc sở hữu của họ."
+        correctAnswerId: D
+      - index: 5
+        question: "Băm timestamp bằng SHA-256 có tạo ra token mật mã an toàn không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có, nếu timestamp được kết hợp với salt công khai trước khi băm."
+            explanation: "Salt công khai kết hợp với timestamp dễ đoán vẫn cho phép kẻ tấn công tính toán lại toàn bộ tập hash ứng viên nhanh chóng."
+          - id: B
+            answer: "Không, vì đầu ra của SHA-256 chỉ dài 64 bit nên quá ngắn."
+            explanation: "Đầu ra của SHA-256 dài 256 bit chứ không phải 64 bit; vấn đề nằm ở entropy đầu vào chứ không phải độ dài đầu ra."
+          - id: C
+            answer: "Có, vì SHA-256 luôn tạo ra đầu ra có entropy tối đa."
+            explanation: "Hàm băm tất định không tự sinh thêm bất kỳ bit entropy nào vượt quá lượng entropy sẵn có của dữ liệu đầu vào."
+          - id: D
+            answer: "Không, đầu vào dễ đoán nên đầu ra hash cũng có thể bị đoán."
+            explanation: "Vì SHA-256 là hàm tất định và công khai, nếu kẻ tấn công thu hẹp được khoảng thời gian phát hành (timestamp), họ có thể băm thử mọi timestamp khả dĩ để tìm ra đúng token."
+        correctAnswerId: D
+      - index: 6
+        question: "Salt trong quy trình lưu mật khẩu nên được tạo như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Salt ngẫu nhiên riêng cho mỗi mật khẩu bằng nguồn an toàn."
+            explanation: "Mỗi mật khẩu cần một salt ngẫu nhiên mật mã riêng (thường tối thiểu 16 byte) sinh từ CSPRNG để đảm bảo ngay cả các mật khẩu giống nhau cũng tạo hash khác nhau và vô hiệu hóa bảng tra cứu sẵn."
+          - id: B
+            answer: "Salt lấy từ username để dễ tái tạo khi xác minh đăng nhập."
+            explanation: "Salt cố định theo username khiến tài khoản cùng username ở nhiều hệ thống có cùng salt và dễ bị tính toán trước."
+          - id: C
+            answer: "Salt bí mật dùng chung để mọi tài khoản có cùng cấu hình lưu trữ."
+            explanation: "Salt dùng chung cho phép kẻ tấn công dò đồng thời toàn bộ bảng tài khoản chỉ với một phép thử mỗi mật khẩu."
+          - id: D
+            answer: "Salt cố định theo tên ứng dụng để hỗ trợ tra cứu nhanh."
+            explanation: "Salt cố định theo tên ứng dụng làm lộ các mật khẩu trùng nhau trong cơ sở dữ liệu và giúp kẻ tấn công lập bảng băm trước."
+        correctAnswerId: A
+      - index: 7
+        question: "HKDF thường được dùng cho mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dẫn xuất các khóa có ngữ cảnh từ đầu vào khóa đã có entropy."
+            explanation: "HKDF (HMAC-based Key Derivation Function) thực hiện hai bước Extract và Expand để dẫn xuất một hoặc nhiều khóa con mạnh gắn với salt và thông tin ngữ cảnh (info) từ nguồn khóa/shared secret ban đầu đã có đủ entropy."
+          - id: B
+            answer: "Tạo entropy mới từ dữ liệu đầu vào hoàn toàn có thể đoán."
+            explanation: "HKDF không thể tự tạo entropy mới từ dữ liệu dễ đoán, và cũng không dùng để băm mật khẩu người dùng (việc này cần Argon2id/bcrypt/scrypt)."
+          - id: C
+            answer: "Thay thế CSPRNG để sinh trực tiếp nonce cho mọi giao thức."
+            explanation: "HKDF là hàm dẫn xuất khóa tất định theo đầu vào, không thay thế bộ sinh số ngẫu nhiên CSPRNG của hệ điều hành."
+          - id: D
+            answer: "Mã hóa dữ liệu dung lượng lớn bằng một khóa bất kỳ."
+            explanation: "HKDF dùng để dẫn xuất khóa chứ không phải thuật toán mã hóa bảo mật dữ liệu."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Chữ ký số, TLS, PKI và Vận hành RNG"
+    questions:
+      - index: 0
+        question: "Với ECDSA, việc tái sử dụng nonce ký có thể gây hậu quả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hai chữ ký trên các thông điệp khác nhau sẽ trở nên giống hệt nhau."
+            explanation: "Thành phần r trong (r, s) sẽ giống nhau, nhưng thành phần s vẫn phụ thuộc vào hash của từng thông điệp nên toàn bộ chữ ký không giống hệt nhau—chính điều này lại giúp tính ra khóa riêng."
+          - id: B
+            answer: "Có thể làm lộ private key từ các chữ ký liên quan."
+            explanation: "Trong ECDSA, nếu cùng một khóa riêng ký hai thông điệp khác nhau bằng cùng một giá trị nonce k, kẻ tấn công có thể lập hệ phương trình từ hai chữ ký (r, s1) và (r, s2) để giải ra trực tiếp nonce k và khóa riêng bí mật."
+          - id: C
+            answer: "Chứng thư X.509 đi kèm sẽ bị từ chối vì sai cấu trúc ASN.1."
+            explanation: "Trùng nonce khi ký là lỗ hổng toán học làm lộ private key, không làm sai định dạng ASN.1 của chứng thư."
+          - id: D
+            answer: "Người nhận phải dùng khóa công khai khác để xác minh chữ ký thứ hai."
+            explanation: "Cả hai chữ ký đều vẫn xác minh bình thường bằng cùng khóa công khai, khiến lỗi khó bị phát hiện qua chức năng thông thường."
+        correctAnswerId: B
+      - index: 1
+        question: "Tại sao RSA-PSS hoặc RSA-OAEP cần cơ chế ngẫu nhiên trong quá trình sử dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Salt ngẫu nhiên thay thế nhu cầu xác minh chữ ký sau giải mã."
+            explanation: "Người nhận vẫn luôn phải xác minh chữ ký đầy đủ bằng khóa công khai bất kể thuật toán có dùng salt hay không."
+          - id: B
+            answer: "Ngẫu nhiên tạo một public key mới cho từng thông điệp."
+            explanation: "Cặp khóa RSA giữ nguyên trong vòng đời sử dụng; giá trị ngẫu nhiên chỉ dùng trong bước padding của từng thông điệp."
+          - id: C
+            answer: "Padding ngẫu nhiên tự bảo đảm nội dung không thể bị sửa đổi."
+            explanation: "Tính toàn vẹn của thông điệp được bảo đảm bởi phép toán khóa công khai/riêng và hàm băm trong sơ đồ ký hoặc OAEP, không phải chỉ riêng padding ngẫu nhiên."
+          - id: D
+            answer: "Salt hoặc padding ngẫu nhiên giúp đạt thuộc tính bảo mật mong muốn."
+            explanation: "Trong RSA-OAEP, seed ngẫu nhiên bảo đảm tính bảo mật ngữ nghĩa (IND-CCA2) để cùng một plaintext không tạo cùng bản mã; trong RSA-PSS, salt ngẫu nhiên tăng cường chứng minh an toàn mật mã và tránh ký xác định dễ bị lợi dụng."
+        correctAnswerId: D
+      - index: 2
+        question: "Một chữ ký số an toàn phụ thuộc vào nguồn ngẫu nhiên ở khâu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác minh chữ ký bằng public key ở phía người nhận."
+            explanation: "Quá trình xác minh chữ ký là phép toán tất định sử dụng public key, không cần nguồn ngẫu nhiên mới."
+          - id: B
+            answer: "Chuyển chữ ký nhị phân sang định dạng văn bản PEM."
+            explanation: "Chuyển đổi sang định dạng PEM/Base64 chỉ là mã hóa hiển thị tất định."
+          - id: C
+            answer: "Tạo khóa và các thuật toán ký có thành phần ngẫu nhiên."
+            explanation: "Nguồn ngẫu nhiên chất lượng cao quyết định độ an toàn khi sinh cặp khóa ký (RSA/ECDSA/Ed25519) và các tham số ngẫu nhiên khi ký (như nonce trong ECDSA ngẫu nhiên hoặc salt trong RSA-PSS)."
+          - id: D
+            answer: "So sánh tên chủ thể trong chứng thư với tên người ký."
+            explanation: "So khớp định danh chủ thể là kiểm tra chuỗi/chính sách tất định, không dùng bộ sinh ngẫu nhiên."
+        correctAnswerId: C
+      - index: 3
+        question: "Trong TLS hiện đại, nguồn ngẫu nhiên chất lượng cao hỗ trợ cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay thế xác minh hostname bằng giá trị ngẫu nhiên trong chứng thư."
+            explanation: "Xác minh hostname vẫn là bước bắt buộc trong kiểm tra chứng thư TLS để chống giả mạo danh tính máy chủ."
+          - id: B
+            answer: "Tạo cùng một seed cố định để client và server đồng bộ khóa phiên."
+            explanation: "Nếu dùng seed cố định thì mọi phiên sẽ có khóa giống nhau và mất an toàn ngay lập tức."
+          - id: C
+            answer: "Tạo khóa phiên và giá trị mật mã tạm thời trong handshake."
+            explanation: "TLS dùng nguồn ngẫu nhiên an toàn để tạo các giá trị random trong ClientHello/ServerHello (chống replay) và sinh cặp khóa trao đổi tạm thời (ECDHE) dùng dẫn xuất khóa phiên riêng cho từng kết nối."
+          - id: D
+            answer: "Chọn địa chỉ IP của máy chủ và cổng TCP cho kết nối."
+            explanation: "IP và cổng TCP được xác định qua DNS và cấu hình mạng, không phải qua nguồn ngẫu nhiên TLS."
+        correctAnswerId: C
+      - index: 4
+        question: "Ephemeral Diffie-Hellman đóng góp forward secrecy như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu bí mật phiên trong chứng thư để client có thể tải lại."
+            explanation: "Chứng thư chỉ chứa khóa công khai dài hạn và thông tin định danh công khai, không bao giờ chứa bí mật phiên."
+          - id: B
+            answer: "Dùng bí mật tạm thời mới cho mỗi phiên và loại bỏ sau sử dụng."
+            explanation: "Trong ECDHE/DHE, hai bên tạo khóa trao đổi tạm thời mới cho từng phiên rồi xóa khóa bí mật tạm sau khi hoàn tất handshake, nên dù private key dài hạn của server bị lộ về sau thì dữ liệu phiên cũ đã ghi lại vẫn an toàn."
+          - id: C
+            answer: "Dùng lại một private key dài hạn cho mọi phiên TLS."
+            explanation: "Dùng private key dài hạn trực tiếp để trao đổi khóa (như RSA key exchange cũ) làm mất tính chất forward secrecy."
+          - id: D
+            answer: "Mã hóa private key máy chủ bằng nonce gửi trong ClientHello."
+            explanation: "Máy chủ không bao giờ gửi hoặc chia sẻ private key của mình qua mạng trong handshake."
+        correctAnswerId: B
+      - index: 5
+        question: "Vì sao session ticket encryption key cần được luân chuyển định kỳ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giúp giải mã mọi ticket cũ mà không cần giữ khóa ticket cũ."
+            explanation: "Khi xoay khóa ticket (STEK), server vẫn cần giữ tạm khóa cũ trong cửa sổ hết hạn để nối lại ticket hợp lệ gần đó hoặc chấp nhận fallback sang full handshake."
+          - id: B
+            answer: "Giới hạn tác động khi khóa ticket bị lộ và quản lý thời hạn ticket."
+            explanation: "Session ticket encryption key (STEK) giải mã được ticket của nhiều phiên TLS; xoay vòng STEK định kỳ bằng CSPRNG giúp giới hạn phạm vi dữ liệu bị ảnh hưởng nếu khóa bị lộ và duy trì forward secrecy theo thời gian."
+          - id: C
+            answer: "Bảo đảm mỗi ticket được cấp có một session key khác nhau."
+            explanation: "Mỗi phiên vẫn có session key riêng khi phát hành; xoay vòng STEK bảo vệ lớp khóa bọc ticket dài hạn."
+          - id: D
+            answer: "Làm thời hạn ticket tự động bằng chu kỳ xoay khóa."
+            explanation: "Thời hạn hiệu lực của ticket được ghi trong chính cấu trúc ticket và cấu hình TLS, độc lập tương đối với lịch xóa khóa cũ."
+        correctAnswerId: B
+      - index: 6
+        question: "Serial number của chứng thư X.509 cần được tạo và quản lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lấy serial từ private key để bên nhận có thể tái tạo."
+            explanation: "Serial number là giá trị công khai trên chứng thư, tuyệt đối không được dẫn xuất hay làm lộ thông tin từ private key."
+          - id: B
+            answer: "Đặt serial theo thời gian hiện tại mà không cần kiểm tra trùng."
+            explanation: "Hai chứng thư cấp trong cùng khoảng thời gian hoặc từ nhiều worker CA có thể bị trùng serial, gây xung đột định danh thu hồi CRL/OCSP."
+          - id: C
+            answer: "Dùng chung một serial cho mọi chứng thư cùng Subject."
+            explanation: "Mỗi chứng thư do cùng một CA phát hành phải có serial duy nhất ngay cả khi cấp lại cho cùng một Subject."
+          - id: D
+            answer: "Bảo đảm duy nhất trong phạm vi CA và tuân thủ yêu cầu chuẩn."
+            explanation: "Theo RFC 5280 và yêu cầu CA/Browser Forum, serial number của chứng thư X.509 phải là số nguyên dương duy nhất trên mỗi CA phát hành và thường chứa đủ bit ngẫu nhiên (như tối thiểu 64 bit CSPRNG) để chống va chạm và dự đoán."
+        correctAnswerId: D
+      - index: 7
+        question: "Khi dùng HSM có bộ sinh số ngẫu nhiên phần cứng, kiểm soát nào vẫn cần thiết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra trạng thái, cấu hình nguồn entropy và quy trình vận hành HSM."
+            explanation: "HSM vẫn cần được giám sát sức khỏe (health check), cập nhật firmware/chứng nhận an toàn, phân tách quyền truy cập vận hành và đảm bảo nguồn entropy phần cứng hoạt động đúng chuẩn."
+          - id: B
+            answer: "Dùng cùng seed cố định để các HSM tạo ra khóa tương thích."
+            explanation: "Dùng seed cố định khiến các HSM mất tính ngẫu nhiên độc lập và dễ bị lặp khóa; khi cần đồng bộ khóa HA giữa các HSM phải dùng cơ chế nhân bản khóa an toàn chuyên dụng."
+          - id: C
+            answer: "Tin cậy mọi đầu ra phần cứng mà không cần kiểm tra sức khỏe."
+            explanation: "Lỗi phần cứng hoặc cảm biến nhiệt độ/dao động bị hỏng có thể làm suy giảm chất lượng entropy nếu không kiểm tra sức khỏe liên tục."
+          - id: D
+            answer: "Tắt kiểm soát truy cập vì private key không rời khỏi HSM."
+            explanation: "Dù private key không xuất ra ngoài, kẻ tấn công chiếm quyền gọi API của HSM vẫn có thể ký hoặc giải mã dữ liệu trái phép nên kiểm soát truy cập rất quan trọng."
+        correctAnswerId: A
+      - index: 8
+        question: "Một TRNG phần cứng thường cần bước nào trước khi đầu ra dùng làm entropy cho CSPRNG?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra sức khỏe nguồn và conditioning theo thiết kế."
+            explanation: "Tín hiệu vật lý thô từ TRNG thường có độ lệch thống kê hoặc nhiễu suy giảm khi phần cứng lỗi, nên cần bộ kiểm tra sức khỏe liên tục (health tests) và bước nén/lọc conditioning mật mã trước khi cấp vào CSPRNG."
+          - id: B
+            answer: "Mã hóa đầu ra bằng khóa công khai rồi bỏ qua kiểm tra thống kê."
+            explanation: "Mã hóa bằng khóa công khai không sửa được nguồn entropy chết hoặc lặp mẫu vật lý."
+          - id: C
+            answer: "Nối các mẫu thô liên tiếp mà không cần đánh giá chất lượng."
+            explanation: "Dùng trực tiếp bit thô chưa qua conditioning và kiểm tra sức khỏe có thể đưa dữ liệu thiên lệch hoặc kẹt giá trị vào trạng thái CSPRNG."
+          - id: D
+            answer: "Loại bỏ byte trùng rồi xem phần còn lại có phân bố đều."
+            explanation: "Loại bỏ thủ công các byte trùng là cách xử lý sai lệch tính ngẫu nhiên và không thay thế được conditioning mật mã chuẩn (như NIST SP 800-90B)."
+        correctAnswerId: A
+      - index: 9
+        question: "Sau khi khôi phục VM từ snapshot, vì sao cần chú ý trạng thái CSPRNG?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "VM khôi phục không thể truy cập nguồn ngẫu nhiên của hệ điều hành."
+            explanation: "VM sau khi khôi phục vẫn gọi được API ngẫu nhiên của OS, nhưng điểm xuất phát của trạng thái bộ nhớ có thể bị giống hệt bản trước."
+          - id: B
+            answer: "Hệ điều hành khách luôn nhận biết bản clone và reseed trước lần đọc đầu."
+            explanation: "Không phải mọi hypervisor hay kernel cũ đều hỗ trợ tín hiệu thông báo nhân bản (như VM Generation ID) và thực hiện reseed kịp thời ở cả tầng OS lẫn thư viện user-space."
+          - id: C
+            answer: "Snapshot luôn xóa toàn bộ entropy đã thu thập trước đó."
+            explanation: "Snapshot lưu nguyên trạng thái bộ nhớ RAM tại thời điểm chụp chứ không xóa sạch entropy."
+          - id: D
+            answer: "Snapshot có thể nhân bản trạng thái khiến hai VM sinh cùng chuỗi."
+            explanation: "Nếu khôi phục hoặc nhân bản nhiều VM từ cùng một snapshot bộ nhớ chứa trạng thái CSPRNG trong kernel hoặc ứng dụng, các VM đó có thể tạo ra đúng cùng một chuỗi khóa, nonce hoặc token nếu không được reseed độc lập."
+        correctAnswerId: D
+      - index: 10
+        question: "Vì sao kiểm thử thống kê đầu ra không đủ chứng minh một bộ sinh là CSPRNG an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phân bố đẹp không chứng minh khả năng chống dự đoán trước tấn công."
+            explanation: "Các kiểm định thống kê (như tần suất bit 0/1, phân bố đều) chỉ phát hiện bộ sinh hỏng rõ rệt; một bộ sinh không an toàn (như mã hóa AES với khóa cố định biết trước hoặc PRNG tuyến tính) vẫn vượt qua mọi kiểm định thống kê nhưng hoàn toàn có thể bị dự đoán."
+          - id: B
+            answer: "Một chuỗi kiểm thử dài đạt yêu cầu chứng minh nguồn entropy không bị lệch."
+            explanation: "Chuỗi đầu ra từ một PRNG có seed nhỏ hoặc thuật toán yếu vẫn có thể vượt qua kiểm thử thống kê mà không chứng minh được nguồn entropy đủ lớn."
+          - id: C
+            answer: "Bộ sinh vượt kiểm định phân bố thì đầu ra không thể bị dự đoán."
+            explanation: "Tính phân bố đều chỉ là điều kiện cần chứ không phải điều kiện đủ để chống lại phép suy ngược trạng thái."
+          - id: D
+            answer: "CSPRNG an toàn phải tạo đầu ra không bao giờ có byte lặp."
+            explanation: "Đầu ra ngẫu nhiên thực sự luôn có khả năng xuất hiện byte lặp lại theo phân bố xác suất tự nhiên; ép không lặp lại mới làm giảm entropy."
+        correctAnswerId: A

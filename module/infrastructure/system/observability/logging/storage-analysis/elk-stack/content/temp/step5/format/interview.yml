@@ -1,0 +1,1090 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc logging tập trung và lập kế hoạch dung lượng ELK Stack"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định những vấn đề nào của hệ thống nhiều dịch vụ khiến cần triển khai logging tập trung?"
+        knowledge: "Bốn vấn đề cốt lõi của log phân tán khi không tập trung: log nằm rải rác trên hàng chục node/container ephemeral (mất log khi Pod/VM bị xóa), lệch múi giờ giữa các máy, không thể truy vấn xuyên chuỗi (correlation theo traceId/requestId) và rủi ro bảo mật khi cấp quyền SSH trực tiếp vào server production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phác thảo đường đi của một sự kiện log từ ứng dụng đến dashboard khi dùng Elasticsearch, Logstash, Beats hoặc Elastic Agent và Kibana như thế nào?"
+        knowledge: "Luồng dữ liệu end-to-end trong ELK Stack: ứng dụng phát sinh log (file hoặc stdout) -> Beats/Elastic Agent đọc, gộp multiline và gắn metadata -> (tùy chọn qua Kafka/Logstash để đệm, lọc, parse chuẩn hóa) -> Elasticsearch lập chỉ mục vào inverted index/data stream -> Kibana truy vấn, vẽ biểu đồ và phát cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt trách nhiệm thu thập, biến đổi, lưu trữ, tìm kiếm và trực quan hóa giữa các thành phần của ELK Stack ra sao?"
+        knowledge: "Phân tách trách nhiệm từng thành phần ELK: Beats/Elastic Agent thu thập nhẹ ở biên (edge collection); Logstash (hoặc Ingest Node) đệm, làm giàu, che nhạy cảm và biến đổi dữ liệu; Elasticsearch là công cụ tìm kiếm phân tán lưu trữ và đánh chỉ mục; Kibana là lớp giao diện truy vấn, trực quan hóa, quản trị và cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lựa chọn kiến trúc đưa log trực tiếp vào Elasticsearch hay đi qua Logstash dựa trên yêu cầu nào?"
+        knowledge: "Tiêu chí chọn đưa thẳng Agent -> Elasticsearch (dùng Ingest Pipeline) vs qua Logstash trung gian: gửi thẳng giảm hop mạng và chi phí hạ tầng khi dữ liệu gọn (JSON/module chuẩn của Beats/Agent); dùng Logstash khi cần bộ đệm persistent queue lớn, tách biệt/fan-out sang nhiều đích (S3 + ES), hoặc parse/làm giàu phức tạp từ nhiều nguồn dị biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ so sánh mô hình ELK với việc chỉ lưu log trên từng server về khả năng điều tra và chi phí vận hành như thế nào?"
+        knowledge: "So sánh ELK tập trung với lưu file cục bộ (`grep`/`awk` trên từng host): lưu cục bộ tốn ít tài nguyên vận hành trung tâm nhưng chậm chạp khi điều tra đa dịch vụ và dễ mất dữ liệu khi container tắt; ELK cho tìm kiếm mili-giây trên hàng tỷ bản ghi và giữ vòng đời độc lập, đổi lại tốn chi phí RAM, SSD, cụm ES và vận hành pipeline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định ranh giới trách nhiệm giữa ứng dụng phát log, agent thu thập và pipeline chuẩn hóa như thế nào?"
+        knowledge: "Phân định ranh giới trách nhiệm giữa ba tầng: Ứng dụng phát log nên xuất cấu trúc rõ ràng (JSON), gắn `traceId`/`requestId`, tránh ghi dữ liệu nhạy cảm; Agent lo đọc bền vững (checkpoint, multiline, metadata host/K8s); Pipeline chuẩn hóa (Logstash/Ingest) lo ánh xạ schema (ECS), masking bổ sung và định tuyến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế luồng dữ liệu khi nguồn log đến từ ứng dụng Java, reverse proxy, hệ điều hành và container ra sao?"
+        knowledge: "Thiết kế thu thập đa nguồn đồng nhất: gom log ứng dụng Java (stdout/JSON + multiline stack trace), reverse proxy (Nginx/Envoy access log), hệ điều hành (syslog/journald) và container runtime (`/var/log/containers/*.log`) về các data stream phân tách theo `dataset`/`namespace` nhưng chung chuẩn schema tìm kiếm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt log, metric và trace để tránh dùng Elasticsearch như nơi lưu mọi dữ liệu observability một cách thiếu kiểm soát như thế nào?"
+        knowledge: "Ranh giới sử dụng đúng dữ liệu Observability: Elasticsearch tối ưu cho văn bản có cấu trúc/phi cấu trúc và tìm kiếm ngữ cảnh chi tiết (Logs); không nên nhồi metric tần suất cao (phù hợp TSDB như Prometheus/Mimir) hay toàn bộ raw span không kiểm soát vào cùng cluster log gây phình dung lượng đĩa và RAM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác định SLA về độ trễ xuất hiện log, khả năng truy vấn và thời gian lưu giữ trước khi thiết kế hệ thống như thế nào?"
+        knowledge: "Ba chỉ số SLA đầu vào cho thiết kế ELK: Ingest Latency (từ lúc app ghi log đến khi tìm thấy trên Kibana, ảnh hưởng bởi buffer, queue và `refresh_interval`), Search Latency & Availability (tốc độ truy vấn trong khung 15m-24h gần nhất) và Retention Policy (số ngày giữ ở hot/warm/cold theo yêu cầu điều tra và kiểm toán)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ tính toán lượng dữ liệu log sinh ra mỗi ngày từ số request, kích thước sự kiện và tỷ lệ log theo mức severity ra sao?"
+        knowledge: "Công thức ước lượng lưu lượng log ngày (Daily Ingest Volume): `RPS x (số dòng log trung bình mỗi request) x (kích thước trung bình 1 event bytes) x 86.400s`, cộng thêm hệ số dự phòng spike đỉnh tải (peak-to-average ratio) và tính tách riêng tỷ lệ log `INFO`/`DEBUG` vs `ERROR` (thường kèm stack trace rất dài)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ đánh giá sự đánh đổi giữa việc ghi log chi tiết và chi phí CPU, I/O, mạng, lưu trữ bằng cách nào?"
+        knowledge: "Đánh đổi giữa mức độ chi tiết log (Logging Verbosity) và chi phí toàn hệ thống: bật log quá dày (như `DEBUG` hoặc in full payload request/response) tăng CPU serialize và I/O ngay trong ứng dụng, nghẽn băng thông mạng truyền tải, tăng áp lực heap/merge của Elasticsearch và đội chi phí lưu trữ lên gấp nhiều lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thu thập log bằng Beats, Elastic Agent và xử lý nguồn dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định các tình huống nên dùng Beats, Elastic Agent hoặc bộ thu thập trung gian khác như thế nào?"
+        knowledge: "Tiêu chí chọn bộ thu thập (Collector): Beats (Filebeat, Metricbeat) nhẹ, ổn định, kiểm soát cấu hình cục bộ rõ ràng cho từng loại dữ liệu; Elastic Agent hợp nhất nhiều nguồn thu thập và quản lý tập trung qua Fleet; hoặc kết hợp broker trung gian (Kafka) làm lớp đệm hấp thụ spike lớn trước Logstash."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn vị trí đặt agent trên host, trong container hoặc theo node Kubernetes dựa trên nguồn log như thế nào?"
+        knowledge: "So sánh mô hình đặt Agent: Host/DaemonSet (1 agent/node thu thập tập trung log của node và mọi container qua `/var/log/containers`—tối ưu tài nguyên nhất trong K8s); Sidecar container (chỉ dùng khi app buộc ghi ra file nội bộ không xuất ra stdout); Agent trên VM (đọc trực tiếp file/journald trên máy ảo)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ mô tả cách Filebeat theo dõi file log được nối thêm và duy trì vị trí đọc giữa các lần khởi động ra sao?"
+        knowledge: "Cơ chế đọc bền vững của Filebeat (Harvester & Registry): mỗi file log được một Harvester đọc tuần tự theo dòng; vị trí offset byte và định danh file (inode + device ID) được lưu định kỳ vào file registry trên đĩa để khi agent restart có thể đọc tiếp đúng chỗ cũ mà không đọc lại từ đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ điều tra vì sao agent đọc lại log từ đầu hoặc bỏ sót dòng sau khi file bị rotate như thế nào?"
+        knowledge: "Chẩn đoán lỗi đọc trùng hoặc mất dòng khi Log Rotation: nếu logrotate dùng cơ chế `copytruncate` (copy ra file mới rồi cắt rỗng file cũ), khoảng thời gian giữa copy và truncate dễ làm mất log vừa ghi hoặc làm file nhỏ hơn offset cũ khiến agent đọc lại từ byte 0; ngoài ra trên hệ thống tái sử dụng inode nhanh, cấu hình `close_*`/`clean_inactive` sai có thể gây nhầm lẫn file."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ chọn cơ chế phát hiện file mới, rename hoặc truncate để thu thập log từ ứng dụng có log rotation như thế nào?"
+        knowledge: "Khuyến nghị cấu hình Log Rotation thân thiện với Agent: ưu tiên cơ chế `create/rename` (app đóng/mở file mới hoặc rename file cũ giữ nguyên inode để harvester đọc nốt phần đuôi rồi mới đóng qua `close_renamed`/`close_inactive`) thay vì `copytruncate`, đồng thời cấu hình `ignore_older` và `clean_removed` hợp lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt thu thập từ file, stdout của container và syslog qua các rủi ro mất dữ liệu ra sao?"
+        knowledge: "So sánh độ tin cậy ba nguồn thu thập: File trên đĩa (bền vững nhất nếu app ghi xong và giữ buffer xoay vòng đủ lâu); Container stdout/stderr (phụ thuộc runtime ghi xuống `/var/log/containers`, có thể bị cắt nhỏ dòng dài 16KB hoặc mất nếu pod bị xóa quá nhanh trước khi agent đọc kịp); Syslog UDP (không đảm bảo giao nhận khi nghẽn mạng hoặc restart bộ thu)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xử lý log nhiều dòng của Java stack trace để giữ mỗi exception thành một sự kiện có ngữ cảnh như thế nào?"
+        knowledge: "Xử lý Java Stack Trace bằng Multiline Parser: gom dòng mở đầu exception (thường bắt đầu bằng timestamp hoặc log level) cùng toàn bộ các dòng tiếp theo (thụt lề, bắt đầu bằng `at `, `Caused by:`, `... N more`) thành một sự kiện duy nhất trước khi gửi đi, tránh việc mất liên kết ngữ cảnh và vỡ thông điệp lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế quy tắc multiline khi một sự kiện có nhiều dòng nhưng không phải dòng nào cũng bắt đầu bằng timestamp ra sao?"
+        knowledge: "Thiết kế quy tắc Multiline tổng quát (ví dụ trong Filebeat: `multiline.pattern`, `negate`, `match`): xác định mẫu regex đặc trưng của dòng ĐẦU TIÊN một sự kiện mới (như `^\\d{4}-\\d{2}-\\d{2}`), đặt `negate: true` và `match: after` để mọi dòng không khớp mẫu đầu đều nối vào sự kiện trước đó, kèm `max_lines` và `timeout` để không treo sự kiện cuối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ kiểm tra vì sao stack trace bị tách thành hàng chục document và gây khó tìm kiếm như thế nào?"
+        knowledge: "Nguyên nhân Stack Trace bị tách rời thành nhiều document: chưa bật multiline tại agent, cấu hình sai `negate`/`match`, dòng log bị bọc trong JSON của container runtime (CRI/Docker JSON log) mà không giải mã lớp vỏ trước khi chạy multiline, hoặc chạy nhiều worker Logstash trước khi gộp multiline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ tổ chức thu thập log từ nhiều container trong cùng Pod mà vẫn xác định đúng tên container và namespace ra sao?"
+        knowledge: "Thu thập log Multi-container Pod trong Kubernetes: agent chạy dạng DaemonSet đọc đường dẫn chuẩn `/var/log/pods/<namespace>_<pod_name>_<pod_uid>/<container_name>/*.log` (hoặc `/var/log/containers/...`), trích xuất chính xác `container.name`, `pod.name` và `namespace` từ tên file và đối chiếu API Server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ dùng metadata Kubernetes như pod, node, namespace và labels để hỗ trợ khoanh vùng sự cố như thế nào?"
+        knowledge: "Enrichment với Kubernetes Metadata (`add_kubernetes_metadata`): gắn tự động `kubernetes.namespace`, `kubernetes.pod.name`, `kubernetes.node.name`, `kubernetes.deployment.name` và image version giúp người trực lọc ngay log của một phiên bản rollout lỗi hay một node gặp sự cố phần cứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ hạn chế việc sao chép toàn bộ Kubernetes labels vào mỗi log khi có nguy cơ tăng kích thước hoặc cardinality như thế nào?"
+        knowledge: "Kiểm soát rủi ro từ việc copy toàn bộ Kubernetes Labels/Annotations vào log: các nhãn tự do hoặc nhãn thay đổi động (như `pod-template-hash`, annotation dài của Helm/ArgoCD) làm phình kích thước mọi document log và gây bùng nổ số lượng field trong Elasticsearch mapping; cần dùng allowlist (`include_labels`) chỉ giữ các nhãn cố định hữu ích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ xác định trường hợp agent có thể thu thập log của Pod đã bị xóa và những giới hạn về thời gian tồn tại file ra sao?"
+        knowledge: "Giới hạn thu thập log của Pod đã bị xóa (Short-lived / Crashed Pod): khi Pod bị xóa, kubelet có thể dọn dẹp symlink và thư mục log trên node khá nhanh; nếu agent bị backlog hoặc `scan_frequency` chậm, log cuối cùng trước khi crash có thể mất vĩnh viễn trước khi harvester kịp đọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ đánh giá cách sử dụng Elastic Agent và Fleet để quản lý cấu hình thu thập trên nhiều máy như thế nào?"
+        knowledge: "Quản lý quy mô lớn với Elastic Agent & Fleet: Fleet Server đóng vai trò control plane tập trung phân phối Agent Policy, tích hợp (integrations) và nâng cấp đồng bộ cho hàng nghìn node thông qua UI/API thay vì phải cấu hình SSH/Ansible sửa từng file `filebeat.yml`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ kiểm soát việc thay đổi agent policy để tránh đồng loạt làm ngừng thu thập log của cả một nhóm máy ra sao?"
+        knowledge: "Triển khai thay đổi Agent Policy an toàn qua Fleet: chia nhóm chính sách theo môi trường và cụm canary (test trên một nhóm nhỏ node trước), sử dụng phiên bản policy rõ ràng, kiểm tra tải CPU/RAM agent và tốc độ ingest trước khi đẩy ra toàn bộ đội máy production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ phân biệt quản lý agent tập trung và quản lý cấu hình thủ công theo file về khả năng audit và rollback như thế nào?"
+        knowledge: "So sánh Fleet tập trung và File cấu hình GitOps thủ công: Fleet mạnh về quản trị trực quan, cập nhật nhanh và kiểm tra trạng thái từng agent theo thời gian thực; cấu hình file qua Git/Ansible/Helm dễ review code diff, audit lịch sử Git và rollback nguyên tử đồng bộ với hạ tầng IaC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ xác định dấu hiệu agent còn chạy nhưng không còn gửi được log đến đích bằng metric hoặc log nào?"
+        knowledge: "Phát hiện Agent sống nhưng ngừng gửi log (Silent Drop / Stuck): giám sát metric nội bộ của Beats/Agent (`harvester.open_files`, `events.added`, `events.acked`, `events.dropped`, `output.events.failed`), cảnh báo khi số lượng log đẩy vào Elasticsearch từ một node/namespace tụt về 0 bất thường hoặc hàng đợi nội bộ agent đầy cứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ kiểm tra kết nối mạng, chứng chỉ và quyền xác thực khi agent không thể gửi dữ liệu vào pipeline như thế nào?"
+        knowledge: "Chẩn đoán lỗi kết nối Agent -> Pipeline/Elasticsearch: kiểm tra độ thông mạng/port (DNS, firewall, NetworkPolicy), xác minh chứng chỉ TLS/CA (`xpack.security`, mTLS client cert hết hạn hoặc sai SAN), kiểm tra API key/username-password có quyền ghi (`create_doc`, `auto_configure`) và test kết nối bằng lệnh `filebeat test output`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ tổ chức retry ở agent để đối phó lỗi mạng ngắn hạn mà không tạo lượng dữ liệu gửi lặp quá lớn ra sao?"
+        knowledge: "Cơ chế Retry và Backoff ở Agent: khi đích nhận lỗi mạng hoặc trả mã quá tải (429/503), agent giữ vị trí offset chưa ack, áp dụng exponential backoff (`backoff.init`, `backoff.max`) để tránh tạo bão kết nối vào cụm đang nghẽn, chỉ đặt `max_retries` giới hạn nếu chấp nhận bỏ qua sự kiện kẹt cục bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ lựa chọn kích thước batch và số worker gửi dữ liệu từ agent theo tải và năng lực hệ thống nhận như thế nào?"
+        knowledge: "Tinh chỉnh `bulk_max_size`, `worker` và `queue.mem` trên Agent: `bulk_max_size` lớn (ví dụ 1000-2048 events) giảm số lượng HTTP request tới ES/Logstash nhưng tốn RAM hơn và tăng độ trễ lúc tải thấp; tăng `worker` giúp tận dụng đa luồng gửi nhưng không nên đẩy quá cao làm quá tải thread pool bulk của Elasticsearch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn sẽ tính toán bộ đệm cần thiết khi Elasticsearch tạm không nhận ghi trong một khoảng thời gian dự kiến ra sao?"
+        knowledge: "Tính toán dung lượng đệm khi Elasticsearch bảo trì/gián đoạn: `Buffer needed = (Daily Log Volume / 86400) x Downtime_seconds` (tính theo dữ liệu thô trước nén); so sánh con số này với dung lượng đĩa trống dành cho log rotation tại nguồn hoặc dung lượng bộ đệm Kafka/Logstash persistent queue để đảm bảo không bị ghi đè mất log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Thiết kế Logstash pipeline, chuẩn hóa log và Elastic Common Schema"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích cấu trúc input, filter và output của một Logstash pipeline bằng luồng log ứng dụng cụ thể như thế nào?"
+        knowledge: "Cấu trúc ba giai đoạn của Logstash Pipeline: `input` nhận luồng sự kiện (như Beats port 5044 hoặc Kafka), `filter` biến đổi tuần tự từng sự kiện (parse, chuyển kiểu, chuẩn hóa timestamp, xóa trường thừa), và `output` đẩy lô sự kiện sang Elasticsearch hoặc hệ thống lưu trữ khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn plugin input và output dựa trên giao thức truyền và yêu cầu bảo đảm dữ liệu như thế nào?"
+        knowledge: "Tiêu chí chọn Input/Output Plugin: sử dụng giao thức có cơ chế xác nhận (ACK) hai chiều như `beats` (Lumberjack protocol), `kafka` (offset commit) hoặc `http`/`elasticsearch` bulk có retry; tránh dùng giao thức mất gói không ACK như UDP syslog cho log quan trọng nếu không có lớp đệm trung gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế nhiều Logstash pipeline để cách ly log hệ thống khỏi log ứng dụng có định dạng phức tạp ra sao?"
+        knowledge: "Kiến trúc Multi-pipeline (`pipelines.yml`) trong Logstash: tách riêng từng luồng log (ví dụ pipeline access log đơn giản, pipeline Java app phức tạp, pipeline audit security) để lỗi tắc nghẽn hoặc bộ lọc regex chậm ở một nguồn không chặn hàng đợi chung của các nguồn còn lại (kết hợp mẫu distributor `pipeline-to-pipeline`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích cách pipeline worker, batch size và queue ảnh hưởng đến thông lượng Logstash như thế nào?"
+        knowledge: "Ba tham số hiệu năng cốt lõi của Logstash Pipeline: `pipeline.workers` (số luồng song song chạy filter và output, thường tỷ lệ với số vCPU), `pipeline.batch.size` (số event gom vào một lô gửi cho filter/ES bulk—batch lớn tăng thông lượng nhưng tăng độ trễ và RAM), và `queue.type` (memory vs persisted)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định điểm nghẽn khi CPU Logstash cao nhưng tốc độ ingest vào Elasticsearch vẫn thấp ra sao?"
+        knowledge: "Chẩn đoán CPU Logstash cao nhưng tốc độ Ingest vào ES thấp: thường do các filter `grok` phức tạp gây backtracking regex tốn CPU, nhiều nhánh điều kiện `if` lồng nhau, hoặc `ruby` filter nặng; kiểm tra qua Logstash Node Stats API (`_node/stats/pipelines`) để xem thời gian tiêu tốn ở từng plugin filter vs output."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt grok và dissect theo cấu trúc log đầu vào và chi phí xử lý như thế nào?"
+        knowledge: "So sánh `grok` và `dissect` trong Logstash: `grok` dùng thư viện regex rất linh hoạt cho log có cấu trúc thay đổi hoặc tùy chọn nhưng tiêu tốn nhiều CPU; `dissect` tách chuỗi dựa trên dấu phân cách cố định (delimiter-based) nhanh hơn gấp nhiều lần, ít CPU hơn nhưng đòi hỏi định dạng log đầu vào có vị trí ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế pattern grok để trích xuất method, path, status và duration từ access log như thế nào?"
+        knowledge: "Thiết kế Grok Pattern hiệu quả cho Access Log: dùng các pattern chuẩn có sẵn (`IPORHOST`, `WORD`, `URIPATHPARAM`, `NUMBER`), neo đầu dòng bằng `^` (anchor) để tránh regex engine quét trượt toàn bộ chuỗi khi không khớp, và đặt tên trường trích xuất rõ kiểu dữ liệu (`%{NUMBER:http.response.status_code:int}`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định vì sao pattern grok không khớp cho một nhóm sự kiện và xử lý log chưa parse được ra sao?"
+        knowledge: "Xử lý khi Grok không khớp (`_grokparsefailure`): nguyên nhân thường do log phát sinh biến thể mới (thiếu trường, thêm dấu ngoặc, ký tự xuống dòng); cần giữ nguyên bản ghi kèm tag `_grokparsefailure` (hoặc đẩy sang index/DLQ riêng) thay vì vứt bỏ âm thầm, để vừa điều tra được sự cố vừa sửa dần pattern."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ dùng field dành cho lỗi parse hoặc tag đánh dấu thất bại để giữ lại sự kiện phục vụ điều tra như thế nào?"
+        knowledge: "Sử dụng tag đánh dấu lỗi (`tag_on_failure` như `_grokparsefailure`, `_dateparsefailure`, `_jsonparsefailure`): cho phép lọc trực tiếp trên Kibana các sự kiện bị parse hỏng nhằm phát hiện sớm thay đổi định dạng log từ ứng dụng và bảo đảm bản ghi vẫn tìm kiếm được qua trường `message` gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ chuyển đổi trường kiểu chuỗi thành số hoặc boolean mà vẫn xử lý được các bản ghi lỗi định dạng ra sao?"
+        knowledge: "Ép kiểu dữ liệu an toàn trong Pipeline (`mutate { convert => ... }`): chuyển chuỗi số sang `integer`/`float` hoặc `boolean` để tính toán thống kê trên Kibana; cần kiểm tra giá trị đặc biệt như `\"-\"` hoặc `\"null\"` trước khi chuyển kiểu hoặc dùng điều kiện kiểm tra để tránh lỗi mapping khi gửi vào Elasticsearch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ chuẩn hóa timestamp từ nhiều nguồn có múi giờ khác nhau để truy vấn thống nhất như thế nào?"
+        knowledge: "Chuẩn hóa `@timestamp` đa múi giờ về chuẩn UTC: dùng `date` filter (hoặc Ingest `date` processor) khai báo đúng định dạng và `timezone` nguồn của từng loại log để chuyển đổi toàn bộ về chuẩn ISO-8601 UTC trong `@timestamp`, giúp sắp xếp dòng thời gian liên dịch vụ chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ phân biệt thời điểm sự kiện xảy ra, thời điểm agent đọc và thời điểm Elasticsearch ingest để đo độ trễ pipeline ra sao?"
+        knowledge: "Đo độ trễ Pipeline qua các mốc thời gian: phân biệt `@timestamp` (thời điểm sự kiện thật sự phát sinh trong log ứng dụng), `agent.read_at` / `event.created` (lúc agent đọc được dòng log) và `event.ingested` (lúc Elasticsearch/ingest pipeline xử lý xong); hiệu số các mốc này chỉ rõ nghẽn ở ứng dụng, agent hay pipeline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ lựa chọn cách xử lý timestamp thiếu timezone hoặc đồng hồ nguồn lệch khiến log xuất hiện sai vị trí thời gian như thế nào?"
+        knowledge: "Xử lý sự cố thiếu Timezone hoặc lệch đồng hồ (Clock Skew): nếu log chỉ ghi giờ địa phương không kèm offset (+07:00), parser mặc định hiểu là UTC làm log bị lệch 7 tiếng trên Kibana; cần ép `timezone` nguồn trong `date` filter, đồng bộ NTP trên mọi host nguồn, và cảnh báo nếu lệch giữa `@timestamp` và `event.ingested` quá lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ kết hợp mutate, date và các bước biến đổi cần thiết mà không làm mất thông tin gốc của sự kiện ra sao?"
+        knowledge: "Biến đổi an toàn giữ nguyên chứng cứ gốc (`event.original`): trước khi dùng `mutate` tách, sửa hoặc xóa trường, cân nhắc giữ nguyên thông điệp thô (hoặc cấu hình giữ bản gốc cho nguồn quan trọng), lưu mốc thời gian đọc ban đầu trước khi ghi đè `@timestamp` để phục vụ kiểm chứng nếu parser có bug."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ dùng enrichment như geo-IP hoặc thông tin dịch vụ bổ sung vào log và đánh giá độ tin cậy của dữ liệu ra sao?"
+        knowledge: "Enrichment (làm giàu dữ liệu) trong pipeline: dùng `geoip` (từ địa chỉ IP client sang quốc gia/thành phố), `user_agent` hoặc bảng tra cứu `translate` (gắn tên team/service tier); lưu ý kiểm tra độ mới của cơ sở dữ liệu MaxMind GeoIP, xử lý IP proxy/CDN (`X-Forwarded-For`) và IP private."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ dựa trên tiêu chí nào để loại bỏ field thừa trước khi lập chỉ mục mà không làm mất bằng chứng cần điều tra?"
+        knowledge: "Tiêu chí cắt giảm trường thừa (Prune / Drop Fields) giảm chi phí lưu trữ: loại bỏ các trường trùng lặp nội dung (ví dụ sau khi parse JSON thành công có thể cân nhắc bỏ `message` thô nếu không cần kiểm toán), bỏ trường metadata nội bộ của agent/host không dùng để lọc hoặc tổng hợp, nhưng phải giữ nguyên `trace.id`, mã lỗi và ngữ cảnh hành động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ quyết định lọc bỏ log mức DEBUG ở agent, Logstash hay tầng ứng dụng theo mục tiêu tiết kiệm và điều tra ra sao?"
+        knowledge: "So sánh vị trí lọc bỏ log `DEBUG`: chặn ngay tại ứng dụng (tối ưu nhất vì không tốn CPU serialize và I/O đĩa), lọc ở Agent (`processors: drop_event`) để tiết kiệm băng thông và Logstash/ES khi không sửa được config app, hoặc chỉ lọc ở Logstash khi cần định tuyến `DEBUG` sang kho rẻ tiền thay vì xóa hẳn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ so sánh khả năng parse ở Elasticsearch ingest pipeline và ở Logstash khi cần chọn vị trí chuẩn hóa log như thế nào?"
+        knowledge: "Đối chiếu Elasticsearch Ingest Pipeline vs Logstash: Ingest Pipeline chạy ngay trên Elasticsearch ingest node (không cần duy trì thêm cụm Logstash, dễ quản lý bằng API/Template cùng index); Logstash mạnh hơn ở khả năng nhận từ nhiều nguồn phi HTTP (Kafka/JMS/Syslog), bộ đệm đĩa persistent queue lớn và plugin biến đổi phong phú."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ phân chia quy tắc biến đổi giữa agent, Logstash và ingest node để tránh parse lặp lại như thế nào?"
+        knowledge: "Nguyên tắc phân công biến đổi không trùng lặp (Single Responsibility across Pipeline): cấu hình rõ giai đoạn nào làm nhiệm vụ gì—ví dụ Agent chỉ gộp multiline và gắn host/K8s metadata; Logstash (hoặc Ingest Node, không phải cả hai cùng làm) đảm nhiệm parse JSON/Grok, ánh xạ ECS và che dữ liệu nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ xây dựng quy trình thử nghiệm parser trên bộ log mẫu có cả trường hợp hợp lệ và không hợp lệ ra sao?"
+        knowledge: "Kiểm thử tự động Parser/Pipeline trước khi triển khai: xây dựng bộ test fixture gồm log chuẩn, log thiếu trường, log có ký tự đặc biệt/stack trace và log hỏng định dạng; chạy thử qua Elasticsearch `_ingest/pipeline/_simulate` API hoặc bộ test Logstash (như Logstash Filter Verifier) trong CI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn sẽ quản lý version của pipeline khi nhiều phiên bản ứng dụng phát log theo định dạng khác nhau như thế nào?"
+        knowledge: "Quản lý phiên bản định dạng log khi nhiều bản App chạy song song (Rolling Update / Legacy): sử dụng trường `log.schema.version` hoặc logic điều kiện nhận diện cấu trúc trong pipeline để hỗ trợ đồng thời cả định dạng cũ và mới cho tới khi phiên bản cũ ngừng hoạt động hoàn toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn sẽ sử dụng cấu trúc JSON logging từ ứng dụng để giảm độ phức tạp parser so với văn bản tự do ra sao?"
+        knowledge: "Lợi ích của Structured JSON Logging từ ứng dụng Java (Logback/Log4j2 JSON encoder): loại bỏ hoàn toàn gánh nặng viết và bảo trì regex/grok dễ gãy, giảm mạnh CPU parse ở Logstash/ES, giữ nguyên kiểu dữ liệu số/boolean và xử lý tự nhiên stack trace như một trường JSON duy nhất không cần multiline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        question: "Bạn sẽ chọn các trường cần chuẩn hóa theo Elastic Common Schema để tìm kiếm log liên dịch vụ như thế nào?"
+        knowledge: "Chuẩn hóa theo Elastic Common Schema (ECS): thống nhất tên trường chuẩn trên mọi dịch vụ như `@timestamp`, `log.level`, `service.name`, `service.environment`, `trace.id`, `transaction.id`, `http.request.method`, `http.response.status_code`, `error.message` để dùng chung một truy vấn KQL và dashboard cho toàn công ty."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 23
+        question: "Bạn sẽ ánh xạ tên trường ứng dụng như requestId, traceId và userAgent vào cấu trúc thống nhất mà vẫn giữ ý nghĩa ra sao?"
+        knowledge: "Ánh xạ trường ứng dụng vào ECS (Field Mapping & Alias): chuyển đổi `requestId` -> `trace.id` hoặc `http.request.id`, `userAgent` -> `user_agent.original`, `durationMs` -> `event.duration` (chú ý quy đổi sang nanosecond theo chuẩn ECS), hoặc dùng field `alias` trong mapping để giữ tương thích cho các truy vấn cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Quản lý mapping, data stream và độ bền vững pipeline ingest"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt field text và keyword trong Elasticsearch khi cần vừa tìm nội dung vừa nhóm theo giá trị chính xác như thế nào?"
+        knowledge: "Phân biệt hai kiểu chuỗi trong Elasticsearch: `text` được phân tích (analyzed/tokenized) thành các từ rời rạc qua analyzer để tìm kiếm full-text nhanh (nhưng không dùng được cho aggregation/sorting chính xác); `keyword` lưu nguyên vẹn chuỗi không tách từ, dùng cho exact match (`=`), sắp xếp và aggregation (có thể dùng multi-field cho cả hai)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định loại dữ liệu thích hợp cho IP, timestamp, số nguyên và thời gian xử lý trong mapping ra sao?"
+        knowledge: "Chọn đúng kiểu dữ liệu (Mapping Types) tối ưu lưu trữ và truy vấn: `ip` cho địa chỉ IPv4/IPv6 (hỗ trợ tìm theo dải CIDR), `date` (nanosecond/millisecond) cho timestamp, `long`/`integer` cho số đếm và thời gian xử lý (thay vì `text`/`keyword` vốn không vẽ được histogram hay tính percentile)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xử lý trường có kiểu dữ liệu thay đổi giữa các nguồn để tránh mapping conflict như thế nào?"
+        knowledge: "Phòng tránh và xử lý Mapping Conflict (ví dụ cùng trường `response_time` một app ghi số `120`, app khác ghi chuỗi `\"120ms\"` hoặc object vs string): thiết lập explicit mapping trong Index Template, chuẩn hóa hoặc ép kiểu ở pipeline trước khi ghi, hoặc tách namespace trường riêng theo dịch vụ (`app_name.custom.*`) khi dữ liệu tự do."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đánh giá nguy cơ dynamic mapping tạo quá nhiều field khi log chứa JSON có khóa do người dùng kiểm soát ra sao?"
+        knowledge: "Nguy cơ Mapping Explosion từ Dynamic Mapping với JSON tự do: khi log chứa payload JSON có khóa động (như `attributes.<user_id>`), ES tự tạo hàng nghìn field mới làm phình `Cluster State`, gây chậm toàn cụm và vượt giới hạn `index.mapping.total_fields.limit` (mặc định 1000); cần dùng `dynamic: false`/`strict` hoặc kiểu `flattened`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế index template hoặc component template để kiểm soát mapping và setting nhất quán như thế nào?"
+        knowledge: "Kiến trúc Index Template & Component Template: tách nhỏ các cấu hình dùng chung thành các `component_template` (như settings shard/ILM, mappings ECS chuẩn, runtime/security rules) và ghép lại trong `index_template` gắn với pattern data stream để đảm bảo mọi index mới tạo ra đều có schema đồng nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giải thích data stream phù hợp với dữ liệu log theo thời gian và khác index đơn lẻ ra sao?"
+        knowledge: "Ưu thế của Data Stream cho dữ liệu Time-Series (Logs): Data Stream trừu tượng hóa một chuỗi các backing index chỉ-thêm (append-only) qua một tên logic duy nhất; mọi thao tác ghi tự động đi vào `write index` mới nhất, tự động rollover theo ILM và tìm kiếm xuyên suốt nhiều thế hệ index một cách trong suốt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định cách đặt tên data stream theo loại dữ liệu, namespace và môi trường mà không tăng số lượng stream quá mức như thế nào?"
+        knowledge: "Quy ước đặt tên Data Stream chuẩn (như `logs-<dataset>-<namespace>` trong ECS): gom nhóm theo loại log và môi trường/ứng dụng chính; tránh tạo một data stream riêng cho từng microservice nhỏ hoặc từng pod vì sẽ sinh ra hàng nghìn backing index và shard nhỏ gây kiệt quệ tài nguyên cluster."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ mô tả quan hệ giữa data stream, write index và backing indices khi có rollover như thế nào?"
+        knowledge: "Cơ chế hoạt động của Data Stream khi Rollover: một Data Stream trỏ tới nhiều hidden backing indices (ví dụ `.ds-logs-app-prod-2026.11.28-000001`, `-000002`); chỉ backing index cuối cùng là `write index` nhận dữ liệu mới; khi đạt ngưỡng ILM rollover, ES tạo backing index mới làm write index và đóng băng ghi các index cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ sử dụng ingestion pipeline để gắn hoặc chuẩn hóa dữ liệu trước khi Elasticsearch lập chỉ mục ra sao?"
+        knowledge: "Sử dụng Elasticsearch Ingest Pipeline (`default_pipeline` / `final_pipeline` trong Index Template): thực thi các processor nhẹ như `set`, `date`, `grok`, `dissect`, `gsub` (masking) hoặc `drop` ngay trước bước indexing trên ingest node, đặc biệt hữu ích khi agent gửi thẳng vào ES không qua Logstash."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xử lý một document lỗi mapping ra sao để tránh cả batch ingest bị gửi lại và thất bại liên tục?"
+        knowledge: "Xử lý Poison Pill Document (1 bản ghi lỗi mapping làm kẹt cả batch): ở Logstash/Agent, một batch 1000 document chỉ cần 1 document lỗi 400 (mapper_parsing_exception) có thể làm pipeline thử lại vô tận hoặc dừng; cần phân biệt lỗi có thể retry (429/503) với lỗi dữ liệu vĩnh viễn (400) và đẩy riêng document lỗi sang Dead Letter Queue hoặc `on_failure` pipeline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ thiết kế quy trình cách ly document lỗi vào nơi xử lý riêng để có thể kiểm tra và nạp lại sau khi sửa như thế nào?"
+        knowledge: "Quy trình cách ly và nạp lại (Replay) tài liệu lỗi: định tuyến các bản ghi lỗi mapping/parse sang Dead Letter Queue (DLQ) của Logstash hoặc một index lỗi riêng (`logs-dlq-*`) kèm thông tin lỗi (`error.message`) và payload gốc; sau khi sửa mapping hoặc parser, đọc lại từ DLQ/index lỗi để nạp bổ sung vào data stream chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ phân biệt at-least-once delivery với exactly-once processing và nguy cơ log trùng khi agent hoặc pipeline retry ra sao?"
+        knowledge: "Phân biệt At-least-once và Exactly-once trong ELK: mặc định Beats -> Logstash -> ES đảm bảo at-least-once (khi mạng đứt giữa lúc gửi bulk mà chưa nhận ACK, agent/Logstash gửi lại cả lô), nên có thể xuất hiện log trùng lặp nếu không kiểm soát deduplication; exactly-once đòi hỏi idempotent writes với document ID duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ xác định chiến lược document ID hoặc deduplication thích hợp khi một số log bị gửi lại nhiều lần như thế nào?"
+        knowledge: "Chiến lược sinh Document `_id` chống trùng lặp: khi dùng Data Stream, mặc định chỉ hỗ trợ `op_type=create` (bản ghi trùng ID sẽ bị từ chối báo lỗi nếu ghi đè hoặc phải cấu hình xử lý conflict); nếu cần khử trùng lặp qua ID tất định (ví dụ hash từ nguồn + file offset + nội dung), cần thiết kế trên index hỗ trợ hoặc tạo fingerprint ở pipeline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ đánh giá những rủi ro của việc dùng timestamp và message làm document ID đối với các sự kiện giống nhau như thế nào?"
+        knowledge: "Rủi ro khi lấy `hash(timestamp + message)` làm Document `_id`: trong ứng dụng tải cao, hai sự kiện hợp lệ khác nhau hoàn toàn vẫn có thể xảy ra trong cùng 1 mili-giây và in ra dòng thông điệp giống hệt nhau (ví dụ `\"Cache hit\"`), dẫn đến ghi đè/rơi mất log thật nếu dùng cặp này làm khóa duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ triển khai persistent queue trong Logstash để giảm nguy cơ mất log khi pipeline hoặc Elasticsearch tạm ngừng như thế nào?"
+        knowledge: "Cấu hình Persistent Queue (`queue.type: persisted`) trong Logstash: mọi event nhận từ input được ghi xuống đĩa ngay trước khi gửi ACK lại cho Beats/Agent; nếu Logstash bị restart hoặc Elasticsearch tạm ngừng hoạt động, dữ liệu vẫn an toàn trên đĩa trong giới hạn `queue.max_bytes` và tự động đẩy tiếp khi khôi phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ so sánh queue trong bộ nhớ với persistent queue về thông lượng, độ bền và chi phí I/O ra sao?"
+        knowledge: "So sánh Memory Queue vs Persistent Queue trong Logstash: Memory Queue cho thông lượng cực cao và độ trễ thấp nhất nhưng mất sạch dữ liệu đang xếp hàng nếu tiến trình Logstash crash/OOM; Persistent Queue đảm bảo độ bền dữ liệu qua restart nhưng tốn thêm chi phí disk IOPS (nên đặt trên SSD/NVMe riêng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ xác định trường hợp dead letter queue hỗ trợ điều tra document không thể ghi vào Elasticsearch như thế nào?"
+        knowledge: "Sử dụng Dead Letter Queue (DLQ) trong Logstash (`dead_letter_queue.enable: true`): tự động bắt lại các document bị Elasticsearch từ chối với mã lỗi 400/404 (sai kiểu dữ liệu, lỗi phân tích mapping) thay vì đánh rơi dữ liệu hoặc làm kẹt mãi persistent queue, sau đó dùng `dead_letter_queue` input plugin đọc ra để phân tích và nạp lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ kiểm tra điểm nghẽn ở agent, queue, filter hay output khi tốc độ log đầu vào vượt tốc độ ingest như thế nào?"
+        knowledge: "Khoanh vùng nút thắt khi Ingest chậm hơn đầu vào: theo dõi từ cuối chuỗi ngược về đầu—kiểm tra hàng đợi bulk và indexing latency tại Elasticsearch -> kiểm tra persistent queue fill % và tốc độ plugin filter/output của Logstash -> kiểm tra tỷ lệ gửi lỗi/retry ở Beats/Agent."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ nhận biết backpressure lan từ Elasticsearch về Logstash và agent bằng những chỉ số nào?"
+        knowledge: "Nhận diện Backpressure lan ngược trong pipeline: Elasticsearch trả về HTTP `429 Too Many Requests` (`EsRejectedExecutionException` trên `write` thread pool) -> Logstash output chậm lại làm `queue.events` tăng đầy -> Logstash ngừng đọc input đẩy áp lực ngược khiến Beats/Agent báo lỗi kết nối/timeout và dừng harvester."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ thiết kế điều kiện mở rộng ngang Logstash mà vẫn cân nhắc thứ tự và khả năng phân phối sự kiện ra sao?"
+        knowledge: "Mở rộng ngang (Horizontal Scaling) Logstash: chạy nhiều node Logstash stateless phía sau Load Balancer (hoặc đọc song song từ các partition Kafka); lưu ý rằng mở rộng ngang phá vỡ thứ tự tuyệt đối nếu nhiều file/stream phân tán ngẫu nhiên, nhưng `date` + nanosecond timestamp vẫn giữ đúng thứ tự truy vấn trên Kibana."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn sẽ xác định giới hạn lưu log tại nguồn khi một cluster Elasticsearch không khả dụng trong thời gian dài như thế nào?"
+        knowledge: "Xử lý gián đoạn Elasticsearch kéo dài vượt quá đệm Agent: khi cụm ES chết nhiều giờ, bộ nhớ đệm trên từng host sẽ đầy làm ứng dụng có thể bị ảnh hưởng đĩa nếu logrotate giữ quá lâu; kiến trúc chịu lỗi cao thường đặt Kafka/Event Hub làm lớp đệm trung gian lưu trữ hàng ngày trước Logstash."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn sẽ kiểm tra việc Logstash restart giữa lúc xử lý batch có thể gây mất hoặc lặp log theo cấu hình queue ra sao?"
+        knowledge: "Hành vi khi Logstash Restart giữa một Batch đang xử lý: với Memory Queue, toàn bộ batch chưa kịp output và sự kiện trong queue sẽ mất (nếu input đã ACK hoặc không hỗ trợ replay); với Persistent Queue, batch chưa được checkpoint hoàn tất sẽ được đọc lại từ đĩa và gửi lại sang Elasticsearch (gây khả năng trùng lặp nhỏ theo cơ chế at-least-once)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        question: "Bạn sẽ lập kế hoạch khôi phục và phát lại log từ file hoặc message broker sau khi pipeline bị lỗi nhiều giờ như thế nào?"
+        knowledge: "Quy trình khôi phục và Replay sau sự cố pipeline nhiều giờ: xử lý xong nghẽn ở đích Elasticsearch -> kiểm tra dung lượng đĩa và ngưỡng ILM trước khi mở lại luồng -> điều tiết tốc độ đọc lại từ Kafka consumer offset cũ hoặc file log backup (tăng worker/batch có kiểm soát) để tránh đợt sóng backlog làm sập lại cụm vừa hồi phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 23
+        question: "Bạn sẽ xây dựng phép đo end-to-end về số lượng sự kiện nhận, xử lý thành công, bị loại và bị lỗi như thế nào?"
+        knowledge: "Giám sát tính toàn vẹn dữ liệu đầu-cuối (Pipeline Accounting): đối chiếu bộ đếm sự kiện ở từng chặng: số dòng Agent đọc (`events.added`) -> số sự kiện Logstash nhận (`events.in`) -> số sự kiện cố ý lọc bỏ (`filtered/dropped`) -> số bản ghi ghi thành công vào ES (`events.out`) vs số rơi vào DLQ/lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 24
+        question: "Bạn sẽ xác định giới hạn độ trễ ingest chấp nhận được cho log phục vụ cảnh báo sự cố thời gian gần thực ra sao?"
+        knowledge: "Quản trị giới hạn độ trễ Ingest (End-to-End Log Latency) cho cảnh báo gần thực: đo hiệu số `event.ingested - @timestamp`; đảm bảo tổng thời gian qua agent flush, Kafka/Logstash batch, queue backlog và ES `refresh_interval` nhỏ hơn nhiều so với cửa sổ quét của alerting rule để tránh cảnh báo bỏ sót sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Lưu trữ Elasticsearch, phân mảnh shard, hiệu năng và sẵn sàng cao"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt Elasticsearch node, cluster, index, shard và replica qua sơ đồ lưu trữ log như thế nào?"
+        knowledge: "Kiến trúc vật lý và logic của Elasticsearch: một `Cluster` gồm nhiều `Node` (master-eligible, data, ingest); một `Index` logic được chia nhỏ thành các `Primary Shard` (mỗi shard là một Lucene index độc lập có thể nằm trên các node khác nhau để chia tải ghi) và các `Replica Shard` (bản sao dự phòng phục vụ đọc và HA)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích inverted index giúp tìm kiếm log theo từ khóa nhanh nhưng tạo chi phí ingest và lưu trữ ra sao?"
+        knowledge: "Cơ chế Inverted Index trong Lucene/Elasticsearch: thay vì quét tuần tự từng dòng văn bản, ES tách từ (tokenize) và lập bảng ánh xạ từ khóa -> danh sách ID document chứa từ khóa đó; nhờ vậy tìm kiếm cực nhanh nhưng quá trình phân tích, xây dựng inverted index và doc_values khi ghi tiêu tốn đáng kể CPU và dung lượng đĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn số primary shard khi dự kiến lượng log và tốc độ tăng trưởng theo thời gian như thế nào?"
+        knowledge: "Quy tắc chọn số lượng Primary Shard cho Log Index: hướng tới kích thước shard mục tiêu khoảng 10GB-50GB mỗi shard; số primary shard phải đủ để tận dụng song song nhiều data node khi ghi (`num_primary_shards` là bội số hoặc chia đều trên số hot data node) và khớp với ngưỡng kích thước rollover trong ILM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân tích tác động của quá nhiều shard nhỏ đến heap, cluster state và thời gian truy vấn ra sao?"
+        knowledge: "Tác hại của Oversharding (quá nhiều shard nhỏ kích thước vài MB): mỗi shard dù rỗng vẫn tiêu tốn bộ nhớ JVM Heap cho Lucene metadata/segment readers và làm phình to `Cluster State` (chậm quá trình bầu chọn/cập nhật của Master node), đồng thời mỗi truy vấn phải mở quá nhiều file/task song song gây chậm tìm kiếm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá sự đánh đổi giữa số replica, khả năng đọc và chi phí lưu trữ cho log nghiệp vụ như thế nào?"
+        knowledge: "Đánh đổi số lượng Replica (`number_of_replicas`): `1 replica` nhân đôi dung lượng lưu trữ và chi phí CPU ghi (mọi document phải index cả ở primary và replica), nhưng đảm bảo không mất dữ liệu khi 1 node sập và nhân đôi thông lượng đọc/tìm kiếm; log ít quan trọng ở giai đoạn warm/cold có thể giảm xuống 0 hoặc 1 tùy SLA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm tra shard allocation khi cluster ở trạng thái yellow hoặc red và xác định mức ảnh hưởng đến truy vấn như thế nào?"
+        knowledge: "Ý nghĩa trạng thái Cluster Health (`Green`, `Yellow`, `Red`): `Green` = mọi primary và replica đều được cấp phát; `Yellow` = toàn bộ primary hoạt động (dữ liệu ghi/đọc bình thường nhưng thiếu một số replica, rủi ro mất dữ liệu nếu hỏng thêm node); `Red` = có ít nhất một primary shard không khả dụng (một phần dữ liệu không đọc/ghi được). Kiểm tra bằng `_cluster/allocation/explain`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đọc thông tin cluster health, index health và node statistics để khoanh vùng nút thắt ra sao?"
+        knowledge: "Bộ API chẩn đoán nút thắt cụm Elasticsearch: `_cluster/health` (trạng thái tổng thể, unassigned shards), `_cat/indices?v` (dung lượng và số shard), `_nodes/stats` (JVM heap, GC, CPU, disk I/O, thread pool queue/rejected) và `_cat/thread_pool?v` để tìm chính xác node và tài nguyên đang nghẽn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt heap pressure, CPU saturation và disk I/O bottleneck của Elasticsearch bằng metric nào?"
+        knowledge: "Phân tách ba điểm nghẽn tài nguyên chính trên Data Node: `Heap Pressure` (JVM heap > 75-85% kéo dài, GC old gen liên tục, `circuit_breaker` tripped); `CPU Saturation` (load average cao, `write`/`search` thread pool đầy hàng đợi và bị reject); `Disk I/O Bottleneck` (iowait cao, tốc độ ghi/merge Lucene không theo kịp)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ giải thích tác động của refresh interval đến độ trễ xuất hiện log trong tìm kiếm và chi phí ghi như thế nào?"
+        knowledge: "Tác động của `index.refresh_interval` (mặc định 1s): thao tác refresh biến dữ liệu trong bộ đệm ghi thành Lucene segment mới để có thể tìm kiếm được; refresh quá dày (1s) trên cụm log tải lớn tạo ra vô số segment nhỏ và tăng chi phí merge I/O; tăng lên `5s-30s` giúp tăng mạnh thông lượng ghi (indexing throughput) mà vẫn giữ độ trễ nhìn thấy log dưới nửa phút."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xác định khi nào cần thay đổi batch ingest hoặc refresh interval để giảm nghẽn ghi mà vẫn đáp ứng yêu cầu tìm kiếm ra sao?"
+        knowledge: "Cân bằng Ingest Throughput và Search Freshness: khi cụm gặp nghẽn ghi trong đợt log spike, nâng `refresh_interval` (ví dụ 30s) và tăng kích thước mỗi bulk request (tối ưu số MB mỗi bulk thay vì gửi hàng nghìn bulk nhỏ) sẽ giảm áp lực Lucene segment mà vẫn đáp ứng yêu cầu điều tra gần thời gian thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phân tích vai trò của Lucene segments và merge trong chi phí CPU, đĩa và truy vấn log như thế nào?"
+        knowledge: "Cơ chế Lucene Segments và Segment Merging: mỗi lần refresh sinh ra một segment bất biến trên đĩa; tiến trình nền định kỳ gộp (merge) nhiều segment nhỏ thành segment lớn để giữ số file mở nhỏ và tối ưu tìm kiếm; tuy nhiên merge tốn rất nhiều disk I/O và CPU, nếu merge tụt hậu sẽ chặn luồng ghi (`indexing throttling`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ đánh giá ảnh hưởng của high-cardinality fields, aggregation và wildcard search lên hiệu năng Elasticsearch ra sao?"
+        knowledge: "Chi phí của High-Cardinality Aggregations và Leading Wildcard Search: truy vấn `terms` trên trường cardinality hàng triệu giá trị (như `trace.id`, `url` đầy đủ) ngốn lượng lớn JVM Heap/fielddata; truy vấn wildcard đầu chuỗi (`*error*`) buộc quét toàn bộ từ điển inverted index gây nghẽn `search` thread pool—nên dùng exact match hoặc cấu trúc từ khóa tách rõ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ xác định nguyên nhân indexing pressure hoặc bulk rejection khi lượng log tăng đột biến như thế nào?"
+        knowledge: "Chẩn đoán `429 EsRejectedExecutionException` / `Indexing Pressure`: xảy ra khi tốc độ bulk đẩy vào vượt quá khả năng xử lý của `write` thread pool queue hoặc vượt ngưỡng `indices.memory.index_buffer_size` / circuit breaker; kiểm tra `_cat/thread_pool/write?v`, số lượng `rejected`, kích thước từng bulk và tình trạng I/O đĩa của data node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ xử lý tình huống disk watermark ngăn cấp phát shard hoặc ghi dữ liệu mới bằng trình tự nào?"
+        knowledge: "Cơ chế ba ngưỡng Disk Watermark của Elasticsearch: `low` (~85%—ngừng chuyển shard mới vào node đó), `high` (~90%—chủ động di chuyển shard ra khỏi node) và `flood_stage` (~95%—chuyển tất cả index có shard trên node đó sang `read_only_allow_delete` để bảo vệ ổ đĩa không chết hẳn). Cần giải phóng/xóa index cũ rồi gỡ cờ read-only."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ phân biệt lỗi index read-only do ngưỡng dung lượng đĩa với lỗi phân quyền ghi vào Elasticsearch như thế nào?"
+        knowledge: "Phân biệt lỗi Index Read-only do `flood_stage` watermark (`FORBIDDEN/12/index read-only / allow delete (api)`) với lỗi thiếu quyền bảo mật (`security_exception: action [indices:data/write/bulk] is unauthorized`) để tránh mất thời gian sửa nhầm role/API key khi thực chất đĩa đang đầy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ kiểm tra sự cố một node rời cluster và khả năng replica tiếp tục phục vụ tìm kiếm như thế nào?"
+        knowledge: "Cơ chế chịu lỗi khi mất một Data Node: các node còn lại (Master) phát hiện node rời cụm; nếu mọi index đều có ít nhất 1 replica, ES lập tức thăng cấp replica trên node khác thành primary (`Yellow`) để tiếp tục đọc/ghi không gián đoạn, rồi sau thời gian `delayed_unassigned` mới tạo bù replica mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ thiết kế nguyên tắc phân bố node và shard qua nhiều availability zone để hạn chế mất dữ liệu log ra sao?"
+        knowledge: "Thiết kế phân bổ Multi-AZ chống mất dữ liệu (Shard Allocation Awareness): triển khai tối thiểu 3 Master-eligible nodes qua 3 Availability Zones (tránh split-brain quorum) và cấu hình `cluster.routing.allocation.awareness.attributes: zone` để Elasticsearch luôn đặt primary và replica ở hai AZ khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ xác định lúc nào cần tăng dung lượng, giảm retention hoặc tối ưu mapping thay vì chỉ bổ sung node như thế nào?"
+        knowledge: "Tối ưu gốc rễ trước khi chỉ mở rộng phần cứng (Scale-out): kiểm tra xem cụm phình to có phải do ghi log `DEBUG` thừa, giữ dynamic mapping bùng nổ field, đặt `number_of_replicas` quá cao, lưu `text` + `keyword` cho mọi trường không cần thiết hoặc chưa áp dụng chính sách nén/xóa ILM đúng hạn hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Quản lý vòng đời index (ILM), tối ưu lưu trữ và sao lưu khôi phục"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả vòng đời log từ ghi mới, ít truy cập, lưu trữ dài hạn đến xóa theo chính sách như thế nào?"
+        knowledge: "Mô hình vòng đời dữ liệu log 5 pha trong Elasticsearch ILM: `Hot` (đang ghi liên tục và tìm kiếm nhiều trên SSD/NVMe) -> `Warm` (không còn ghi, có thể `forcemerge`/shrink tối ưu chỉ mục) -> `Cold` (ít truy vấn, lưu trên đĩa rẻ hơn hoặc searchable snapshot) -> `Frozen` (lưu trên object storage S3/GCS, chỉ truy vấn hiếm) -> `Delete` (xóa sạch hết hạn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế index lifecycle management cho log có nhu cầu lưu giữ khác nhau theo môi trường và mức quan trọng ra sao?"
+        knowledge: "Phân tách ILM Policy theo giá trị dữ liệu và môi trường: ví dụ log `dev`/`staging` chỉ giữ 3-7 ngày ở tầng hot rồi xóa; log ứng dụng `prod` giữ 7 ngày hot + 23 ngày warm; log `audit`/`security` giữ 30 ngày hot/warm + 1-5 năm ở cold/frozen hoặc object storage."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn điều kiện rollover theo tuổi, kích thước hoặc số document cho một data stream nhiều lưu lượng như thế nào?"
+        knowledge: "Cấu hình điều kiện Rollover tối ưu cho Data Stream: kết hợp đa điều kiện `max_primary_shard_size` (ví dụ 30GB-50GB để đảm bảo kích thước shard lý tưởng) và `max_age` (ví dụ 1d hoặc 7d để tránh một index quá nhỏ kéo dài mãi nhiều tháng làm kẹt chu kỳ xóa retention của ILM)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt xóa dữ liệu theo vòng đời index với xóa từng document về chi phí và tính kiểm soát như thế nào?"
+        knowledge: "So sánh xóa bằng ILM (Drop cả Index cũ) với API `_delete_by_query` (xóa từng document): `_delete_by_query` chỉ đánh dấu xóa mềm rồi đòi hỏi merge segment lại cực kỳ tốn CPU và disk I/O trên cụm lớn; xóa theo vòng đời index (ILM Delete phase) chỉ cần gỡ bỏ nguyên index tức thời gần như miễn phí tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ cân nhắc hot, warm, cold và frozen tiers theo tần suất truy vấn và giới hạn chi phí ra sao?"
+        knowledge: "Phân tầng lưu trữ Hot-Warm-Cold-Frozen (Data Tiers): gắn `node.roles` tương ứng cho các nhóm node (Hot dùng NVMe đắt tiền và nhiều RAM/CPU phục vụ ingest; Warm/Cold dùng HDD/SSD dung lượng lớn chi phí thấp hơn; Frozen mount trực tiếp từ S3/Blob Storage) và dùng ILM tự động di chuyển shard theo tuổi dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đánh giá lợi ích và giới hạn của searchable snapshot khi cần truy vấn log lịch sử ít được truy cập ra sao?"
+        knowledge: "Đánh giá Searchable Snapshots (tầng Cold/Frozen): cho phép truy vấn trực tiếp dữ liệu từ snapshot trên kho lưu trữ đối tượng (S3/MinIO/GCS) mà không cần giữ bản sao đầy đủ thường trực trên đĩa cục bộ của data node, giảm mạnh chi phí lưu trữ dài hạn nhưng đổi lại độ trễ tìm kiếm chậm hơn (phụ thuộc tải cache từ object storage)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định yêu cầu lưu trữ bắt buộc của log audit khác với log debug trong chính sách retention ra sao?"
+        knowledge: "Phân biệt chính sách lưu trữ cho Audit/Compliance Logs vs Operational/Debug Logs: audit logs phục vụ kiểm toán/pháp lý bắt buộc thời gian lưu giữ dài (1-7 năm), bất biến (chống sửa/xóa sớm), và có cơ chế backup/WORM độc lập; log vận hành thông thường tối ưu chi phí theo chu kỳ điều tra sự cố (7-30 ngày)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ dự đoán dung lượng ổ đĩa từ ingest rate, số replica, retention và hệ số overhead bằng cách nào?"
+        knowledge: "Công thức ước lượng dung lượng ổ đĩa Elasticsearch: `Storage = Daily_Raw_GB x Retention_Days x (1 + Replicas) x Compression_Factor x Safety_Overhead`; trong đó tính thêm biên độ trống tối thiểu 15-20% để không bao giờ chạm ngưỡng `low`/`flood_stage` disk watermark và đủ chỗ cho quá trình merge segment."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ đo tỷ lệ nén hoặc kích thước trung bình của document để cải thiện dự báo lưu trữ như thế nào?"
+        knowledge: "Đo lường tỷ lệ nén và kích thước thực tế mỗi document: ingest một tập dữ liệu mẫu đại diện vào cụm thử nghiệm với đúng mapping thực tế, xem `_cat/indices?v` và `_stats` (có thể bật `index.codec: best_compression` ở tầng warm để nén mạnh hơn bằng DEFLATE/ZSTD thay cho LZ4 mặc định), rồi chia tổng dung lượng cho số document."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân biệt index template, ILM policy và snapshot policy trong việc quản lý vòng đời dữ liệu như thế nào?"
+        knowledge: "Phân biệt ba chính sách quản trị dữ liệu: `Index Template` định nghĩa cấu trúc schema (mapping, shard count, gắn tên ILM policy) khi tạo index mới; `ILM Policy` điều khiển vòng đời tự động của từng index (rollover, di chuyển tier, shrink, delete); `SLM (Snapshot Lifecycle Management)` lập lịch sao lưu dữ liệu ra kho ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xây dựng chiến lược snapshot Elasticsearch để khôi phục log khi mất node hoặc thao tác xóa nhầm ra sao?"
+        knowledge: "Chiến lược Snapshot & Restore với SLM: cấu hình repository trên kho đối tượng bền vững (S3, GCS, Azure Blob, NFS) tách biệt khỏi cụm ES; chạy snapshot tăng dần (incremental snapshot chỉ đẩy các Lucene segment mới) định kỳ theo giờ/ngày kèm chính sách tự xóa snapshot quá hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ kiểm thử restore từ snapshot để xác nhận index, mapping và khả năng tìm kiếm còn chính xác như thế nào?"
+        knowledge: "Kiểm thử Restore định kỳ (Restore Drill): snapshot chưa từng restore thử coi như chưa có backup; định kỳ khôi phục một số index/data stream mẫu sang cụm thử nghiệm hoặc tên tạm, xác nhận không thiếu document, mapping đúng, các truy vấn KQL/dashboard chạy được và đo thời gian khôi phục thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ xác định RPO và RTO cho nền tảng logging khi nó chỉ hỗ trợ điều tra so với khi nó giữ log tuân thủ bắt buộc ra sao?"
+        knowledge: "Xác định RPO (Recovery Point Objective) và RTO (Recovery Time Objective) theo vai trò log: log debug/vận hành thông thường có thể chấp nhận RPO vài giờ hoặc không backup (ưu tiên replica HA); log audit/giao dịch tài chính yêu cầu RPO gần 0 (snapshot dày hoặc lưu song song vào S3 raw archive) và RTO chặt chẽ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ kiểm soát việc xóa dữ liệu theo thời hạn pháp lý trong khi vẫn giữ bằng chứng phục vụ điều tra hợp lệ như thế nào?"
+        knowledge: "Cân bằng giữa yêu cầu xóa dữ liệu cá nhân theo luật (như GDPR right-to-erasure/retention limit) và lưu giữ bằng chứng điều tra: không ghi PII trực tiếp vào log ứng dụng (hoặc dùng token ẩn danh tách bảng ánh xạ riêng) để khi xóa khóa người dùng hay hết hạn ILM thì dữ liệu định danh biến mất mà bằng chứng kỹ thuật vẫn hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ thiết kế giải pháp sao lưu hoặc lưu bản gốc khi việc chuẩn hóa log có thể làm mất thông tin cần kiểm toán như thế nào?"
+        knowledge: "Lưu trữ bản gốc phục vụ Kiểm toán (Raw Archive): trong pipeline chuẩn hóa có thể cắt bớt hoặc biến đổi trường; với nguồn log kiểm toán nhạy cảm, dùng kiến trúc fan-out (Logstash hoặc agent đẩy song song một bản thô bất biến sang S3 WORM/Object Lock và một bản đã parse chuẩn hóa vào Elasticsearch)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Tìm kiếm, trực quan hóa trên Kibana và cảnh báo từ log"
+    questions:
+      - index: 0
+        question: "Bạn sẽ so sánh tìm kiếm full-text, exact-match và filter trên Elasticsearch qua một vụ điều tra request lỗi như thế nào?"
+        knowledge: "So sánh các kiểu truy vấn trong điều tra sự cố: `Full-text` (`message: \"connection timeout\"` trên trường `text`—tìm cụm từ trong mô tả lỗi tự do); `Exact-match` (`service.name: \"payment-api\"` trên trường `keyword`—lọc chính xác không tách từ); và `Filter context` (lọc nhị phân có/không theo khoảng thời gian/status được cache tự động bởi ES, nhanh hơn tính điểm relevance `_score`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ sử dụng Kibana Discover để lọc log theo thời gian, service và trace ID nhằm tìm sự kiện liên quan ra sao?"
+        knowledge: "Quy trình điều tra trên Kibana Discover: chọn đúng Data View và thu hẹp `Time Picker` quanh thời điểm sự cố -> lọc theo `service.name` và `log.level: error` -> lấy `trace.id` hoặc `http.request.id` của một bản ghi lỗi -> mở rộng bộ lọc chỉ theo `trace.id` đó và bỏ lọc service/level để xem toàn bộ hành trình request xuyên các microservice."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm tra time field và timezone của Kibana ra sao khi một sự kiện không xuất hiện trong khoảng thời gian mong đợi?"
+        knowledge: "Chẩn đoán khi không thấy log trong khung giờ mong đợi: kiểm tra xem Data View đang chọn đúng trường thời gian (`@timestamp` hay thời gian ingest), kiểm tra cài đặt Timezone trên trình duyệt/Kibana (`Advanced Settings -> dateFormat:tz` so với múi giờ người dùng đang nhìn), và kiểm tra độ lệch đồng hồ nguồn (log có thể bị đẩy về quá khứ/tương lai 7 tiếng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ tạo data view cho một hoặc nhiều data stream mà vẫn tránh truy vấn nhầm dữ liệu từ môi trường khác ra sao?"
+        knowledge: "Thiết kế Kibana Data View an toàn: tạo các Data View tách biệt theo môi trường/phạm vi (ví dụ `logs-*-prod` tách khỏi `logs-*-staging`), đặt tên rõ ràng và gắn vào từng Kibana Space riêng để kỹ sư khi điều tra production không vô tình trộn lẫn kết quả từ dữ liệu test/staging."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt việc tìm theo từ khóa với lọc chính xác trên field keyword để tránh kết quả không mong đợi như thế nào?"
+        knowledge: "Cẩn trọng sự khác biệt giữa trường `text` và `.keyword` khi viết truy vấn: lọc trên trường `text` có thể trả về kết quả thừa do tokenizer tách dấu gạch ngang/chấm/khoảng trắng (ví dụ tìm `payment-api` khớp cả `payment` và `api`); luôn dùng trường `keyword` cho định danh, tên service, URL path và status."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xây dựng truy vấn KQL để lọc theo severity, service.name và giá trị HTTP status như thế nào?"
+        knowledge: "Cú pháp KQL (Kibana Query Language) thực chiến: kết hợp các toán tử logic và nhóm điều kiện tường minh, ví dụ `service.name: \"order-service\" and log.level: (error or warn) and http.response.status_code >= 500 and not url.path: \"/health*\"`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt khả năng của KQL với truy vấn Elasticsearch Query DSL khi cần diễn đạt điều kiện phức tạp ra sao?"
+        knowledge: "Phân biệt KQL và Elasticsearch Query DSL: KQL đơn giản, thân thiện cho gõ nhanh và lọc hàng ngày trên thanh tìm kiếm Kibana; Query DSL (JSON) dùng khi cần truy vấn phức tạp như `nested` objects, `bool` lồng nhiều tầng, `script` query, `regexp` nâng cao hoặc các `aggs` đa cấp cho cảnh báo/API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ kiểm tra phiên bản và tính năng được hỗ trợ trước khi chọn ES|QL hoặc ngôn ngữ truy vấn khác như thế nào?"
+        knowledge: "Đánh giá khi dùng ES|QL (Elasticsearch Piped Query Language trên các bản ES 8.x mới): kiểm tra tương thích phiên bản cụm ES/Kibana, tính năng hỗ trợ tại thời điểm dùng (như `FROM`, `WHERE`, `STATS`, `EVAL`, `DISSECT` tại lúc truy vấn) và khả năng tính toán chuỗi lệnh tuần tự mà KQL không làm được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ thiết kế truy vấn tổng hợp số lỗi theo thời gian và nhóm theo service để phát hiện đợt tăng bất thường ra sao?"
+        knowledge: "Thiết kế truy vấn phát hiện Error Spike: dùng `Date Histogram` trên trục thời gian kết hợp `Terms` aggregation chia theo `service.name` (hoặc `error.code`) và lọc điều kiện lỗi (`http.response.status_code >= 500` or `log.level: error`), so sánh đồng thời với đường baseline của cùng khung giờ trước đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ lựa chọn biểu đồ đường, bảng, histogram hoặc heatmap theo câu hỏi điều tra vận hành nào?"
+        knowledge: "Chọn đúng loại trực quan hóa trên Kibana Lens/Dashboard: `Line/Area chart` cho xu hướng tốc độ log/lỗi theo thời gian; `Data Table` cho top N exception/endpoint/IP nguồn; `Histogram` cho phân bố giá trị số; `Heatmap` cho phân bố độ trễ theo thời gian; `Metric` cho con số tổng hợp tức thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ tạo dashboard về lưu lượng log, tỷ lệ lỗi, top exception và thời gian ingest cho nhiều service như thế nào?"
+        knowledge: "Bộ panel cốt lõi cho Dashboard Log Multi-service: (1) Tổng lưu lượng log theo service/level, (2) Tỷ lệ lỗi % (`error_logs / total_logs` hoặc HTTP 5xx / total access logs), (3) Top exception class/thông điệp lỗi mới xuất hiện, và (4) Ingest pipeline latency (`event.ingested - @timestamp`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ phân biệt số lượng document log với số request thực tế khi một request có thể sinh nhiều bản ghi ra sao?"
+        knowledge: "Cảnh giác bẫy đếm sai số lượng (Log Document Count vs Request Count): một HTTP request có thể in ra 10 dòng log (1 access log + 8 info log + 1 error log); nếu muốn đếm số request hay tỷ lệ lỗi theo request, phải lọc đúng loại bản ghi đại diện (ví dụ `event.dataset: \"http.access\"`) hoặc `Cardinality` (unique count) theo `trace.id`/`http.request.id`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ tránh kết luận sai rằng tỷ lệ lỗi tăng chỉ vì lượng log mức ERROR tăng sau thay đổi cấu hình ghi log như thế nào?"
+        knowledge: "Tránh hiểu lầm tỷ lệ lỗi khi cấu hình Log thay đổi: nếu đội dev vừa hạ một log từ `WARN` lên `ERROR` hoặc thêm log retry chi tiết, tổng số document `ERROR` tăng vọt dù tỷ lệ HTTP 5xx người dùng gặp vẫn không đổi; luôn đối chiếu log lỗi với access log HTTP status hoặc metrics SLI/SLO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ xác định field nào cần dùng cho aggregation để không chạy phân nhóm tốn kém trên nội dung text dài ra sao?"
+        knowledge: "Quy tắc chọn Field cho Aggregation: chỉ chạy `Terms`/`Cardinality` aggregation trên trường kiểu `keyword`, số hoặc `ip` (vốn lưu sẵn cấu trúc cột `doc_values` tối ưu trên đĩa); tuyệt đối không bật `fielddata: true` để aggregate trên trường `text` dài (như `message` hay stack trace) vì sẽ ngốn cạn JVM Heap và làm sập Data Node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ xử lý dashboard chậm do khoảng thời gian quá rộng, số lượng shard lớn hoặc aggregation phức tạp như thế nào?"
+        knowledge: "Tối ưu Dashboard Kibana chậm: thu hẹp khoảng thời gian mặc định (15m-1h thay vì 30 ngày), tối ưu số lượng panel trên một màn hình, tránh leading wildcard `*...` và cardinality aggregation độ phân giải quá cao trên nhiều tỷ bản ghi, đồng thời kiểm tra tình trạng oversharding và dùng pre-aggregated rollup/TSDS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ thiết kế saved searches hoặc dashboard có bộ lọc theo namespace và phiên bản triển khai để hỗ trợ on-call ra sao?"
+        knowledge: "Thiết kế Dashboard On-call thân thiện: gắn sẵn các Control Filter đầu trang (dropdown `service.environment`, `kubernetes.namespace`, `service.name`, `service.version`), kèm panel so sánh trước/sau thời điểm deploy và Saved Search có sẵn các cột quan trọng (`@timestamp`, `log.level`, `service.name`, `trace.id`, `message`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ kiểm tra truy vấn Kibana không trả kết quả vì data view, quyền truy cập, time filter hay pipeline ingest bằng thứ tự nào?"
+        knowledge: "Thứ tự loại trừ khi Kibana Discover trống rỗng: (1) Kiểm tra `Time Picker` (đặt rộng ra vài giờ/ngày để loại trừ lệch múi giờ); (2) Kiểm tra tên `Data View` và index pattern có khớp index mới tạo không; (3) Kiểm tra quyền Role/Space của tài khoản đang đăng nhập; (4) Kiểm tra trực tiếp bằng `_search` trên Dev Tools xem dữ liệu có vào ES chưa (nếu chưa thì lần ngược Logstash/Agent)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ liên kết trace ID, request ID và log context để đi từ một HTTP 500 tại gateway đến lỗi gốc trong backend như thế nào?"
+        knowledge: "Kỹ thuật Root-Cause Tracing bằng ID tương quan (Correlation): bắt đầu từ bản ghi HTTP 500 ở API Gateway/Ingress lấy `trace.id` (hoặc `X-Request-ID` được truyền qua các header HTTP/Kafka); lọc toàn bộ data stream theo `trace.id` này và sắp xếp tăng dần theo `@timestamp` để thấy từng dịch vụ đi qua cho đến ngoại lệ gốc đầu tiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ cấu hình cảnh báo từ log trên Kibana hoặc hệ thống tương đương theo điều kiện và cửa sổ thời gian nào?"
+        knowledge: "Thiết kế Log-based Alerting (Kibana Alerting / ElastAlert): chọn điều kiện đếm số lượng hoặc tỷ lệ (ví dụ > N bản ghi `ERROR` cụ thể hoặc tỷ lệ 5xx > 5% trong cửa sổ trượt 5 phút, đánh giá mỗi 1 phút), kết hợp ngưỡng kích hoạt liên tiếp và nhóm theo `service.name` để giảm nhiễu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ xác định cách giảm cảnh báo trùng hoặc false positive khi một exception xuất hiện trong nhiều lượt retry như thế nào?"
+        knowledge: "Giảm nhiễu Alert từ Log khi có Retry lặp: thay vì đếm thô mọi dòng `ERROR` (một request lỗi retry 3 lần sinh 3+ dòng log), hãy kích hoạt cảnh báo dựa trên số lượng `trace.id` duy nhất gặp lỗi (cardinality aggregation), hoặc đặt `throttle`/grouping theo khoảng thời gian yên lặng trên từng lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn sẽ đánh giá độ trễ cảnh báo từ log khi pipeline bị backlog và dữ liệu tới muộn ra sao?"
+        knowledge: "Rủi ro của Log Alerting khi Pipeline bị Backlog: nếu Logstash bị chậm 20 phút và alert truy vấn theo `@timestamp` (thời điểm gốc của sự kiện) trong cửa sổ \"5 phút gần nhất\", dữ liệu điền muộn sẽ rơi ra ngoài cửa sổ tìm kiếm khiến alert BỎ SÓT hoàn toàn sự cố; cần giám sát độ trễ ingest và có cảnh báo backlog riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Bảo mật log, phân quyền truy cập và bảo vệ dữ liệu nhạy cảm"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tổ chức quyền xem dashboard và quyền truy cập log thô khác nhau giữa nhóm vận hành, phát triển và kiểm toán như thế nào?"
+        knowledge: "Phân tách quyền truy cập theo Vai trò (RBAC): Nhóm vận hành/On-call xem dashboard tổng quan và log dịch vụ thuộc phạm vi xử lý; Nhóm phát triển xem log kỹ thuật đã che dữ liệu nhạy cảm (PII/token) trên môi trường được phép; Nhóm kiểm toán/an ninh có quyền đọc (read-only) toàn bộ audit logs nhưng không được phép sửa/xóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt bảo vệ kết nối bằng TLS với xác thực và phân quyền các thành phần trong ELK Stack như thế nào?"
+        knowledge: "Hai lớp bảo mật độc lập trong ELK Stack: Bảo mật kênh truyền (Encryption in Transit bằng TLS trên HTTP/REST của ES/Kibana và giao thức Beats/Logstash, kèm mTLS xác thực node) khác với Bảo mật truy cập (Authentication xác định danh tính user/API key và Authorization RBAC quyết định được đọc/ghi index nào)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế quyền tối thiểu cho agent chỉ được ghi dữ liệu cần thiết mà không được đọc hoặc xóa index khác ra sao?"
+        knowledge: "Nguyên tắc tối thiểu quyền (Least Privilege) cho Agent/Logstash Writer: cấp API Key hoặc Service Account chỉ có quyền cụm `monitor` tối thiểu (kiểm tra version/cluster) và quyền trên đúng pattern data stream đích (`auto_configure`, `create_doc`), tuyệt đối không cấp quyền `read`, `delete`, `delete_index` hay `manage`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân quyền Elasticsearch theo index hoặc data stream để tách log của các nhóm ứng dụng như thế nào?"
+        knowledge: "Phân quyền dữ liệu Elasticsearch (Document & Index-level Security): tách index/data stream theo đội/dịch vụ/môi trường (ví dụ `logs-payments-prod`) để gán quyền đọc đúng từng team; nếu dùng chung index, áp dụng Document-Level Security (DLS lọc theo trường `team`/`namespace`) và Field-Level Security (FLS ẩn các trường nhạy cảm)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định những loại dữ liệu nhạy cảm nào không nên xuất hiện trong log như token, mật khẩu hoặc thông tin cá nhân?"
+        knowledge: "Nhận diện dữ liệu nhạy cảm cấm lọt vào log: thông tin xác thực (password, API key, JWT/Bearer token, cookie session, private key), dữ liệu định danh cá nhân PII (số CCCD, số điện thoại, email, địa chỉ, thông tin thẻ thanh toán PCI-DSS/CVV) và dữ liệu kinh doanh bí mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ chọn xử lý xóa hoặc che dữ liệu nhạy cảm ở ứng dụng, agent hay pipeline ingest dựa trên ranh giới tin cậy nào?"
+        knowledge: "Vị trí che/xóa dữ liệu nhạy cảm (Masking/Redaction) theo ranh giới tin cậy: lý tưởng nhất là KHÔNG BAO GIỜ ghi từ nguồn (ứng dụng chặn lọc ngay ở logger/filter trước khi ghi ra file/stdout); đặt lớp phòng thủ thứ hai (defense-in-depth) bằng processor che/xóa (`gsub`/masking) tại Agent hoặc Logstash/Ingest Pipeline trước khi dữ liệu chạm đĩa Elasticsearch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm thử bộ lọc masking để bảo đảm không làm lộ secret trong URL query, header hoặc exception message như thế nào?"
+        knowledge: "Kiểm thử bộ lọc Masking toàn diện: kiểm tra các biến thể hay bị sót như secret nằm trong URL query string (`?token=...&api_key=...`), HTTP header (`Authorization`, `Cookie`), payload JSON lồng sâu, hoặc văng ra trong nội dung `exception.message` / SQL parameter log bằng bộ test regex đa dạng định dạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân tích rủi ro khi log raw đã chứa dữ liệu nhạy cảm trước khi pipeline mới tiến hành masking ra sao?"
+        knowledge: "Rủi ro tồn dư khi chỉ Masking ở tầng sau (Pipeline mới): nếu bản thân ứng dụng đã in dữ liệu nhạy cảm ra file log cục bộ trên đĩa node hoặc stdout của Docker/CRI, dù Logstash/ES đã che sạch thì kẻ có quyền trên node hoặc tệp backup file gốc vẫn đọc được; do đó vẫn phải khắc phục tại nguồn ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ thiết kế bảo vệ dữ liệu log trên đường truyền và trên ổ đĩa theo chính sách bảo mật doanh nghiệp như thế nào?"
+        knowledge: "Bảo vệ dữ liệu toàn diện (In-transit & At-rest): bắt buộc TLS 1.2/1.3 cho toàn bộ liên lạc nội bộ (node-to-node transport TLS) và bên ngoài (HTTPS Beats/Logstash/Kibana); bật mã hóa đĩa ở tầng lưu trữ (Encryption at Rest bằng LUKS/dm-crypt hoặc Cloud KMS volume encryption) cho cả Elasticsearch data, snapshot repository và Logstash persistent queue."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ tổ chức rotate API key, certificate và thông tin xác thực của agent hoặc Logstash mà không gián đoạn ingest như thế nào?"
+        knowledge: "Xoay vòng Credential (Rotation) không gián đoạn Ingest: dùng API Key có thời hạn hoặc chứng chỉ tự động cấp phát (như cert-manager/Vault); cơ chế xoay vòng theo cửa sổ gối đầu (overlap window)—tạo key/cert mới -> triển khai cập nhật lên Agent/Logstash (reload/Fleet push) -> xác nhận traffic chuyển sang dùng key mới rồi mới thu hồi key cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ audit những thao tác tìm kiếm, thay đổi policy và xóa dữ liệu log quan trọng bằng cơ chế nào?"
+        knowledge: "Kiểm toán hoạt động trên nền tảng ELK (Audit Logging): bật tính năng Audit Log của Elasticsearch Security để ghi lại mọi sự kiện đăng nhập thất bại, thay đổi role/user/policy, truy vấn dữ liệu nhạy cảm và thao tác xóa index/snapshot; đẩy audit log này ra nơi lưu trữ tách biệt để tránh bị sửa xóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ phân tích cách chống log injection hoặc dữ liệu log giả mạo làm sai lệch dashboard và kết quả điều tra như thế nào?"
+        knowledge: "Phòng chống Log Injection / Log Forging: kẻ tấn công chèn ký tự xuống dòng (`\\n`, `\\r`) hoặc chuỗi JSON giả vào input người dùng để chèn thêm dòng log giả hoặc làm hỏng parser; giải pháp là dùng Structured JSON Logging (tự động escape mọi ký tự điều khiển) và phân tách rõ trường dữ liệu người dùng nhập khỏi trường hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ đánh giá rủi ro truy vấn log chứa thông tin nội bộ bị chia sẻ qua dashboard hoặc saved search không đúng quyền ra sao?"
+        knowledge: "Rủi ro chia sẻ kết quả truy vấn và Dashboard sai quyền: kỹ sư xuất file CSV/PDF từ Kibana Discover, chụp ảnh hoặc tạo link chia sẻ/reporting công khai có thể làm rò rỉ dữ liệu nội bộ ra ngoài; cần tắt chia sẻ ẩn danh, giới hạn quyền xuất dữ liệu hàng loạt và áp dụng kiểm soát quyền truy cập ở cả Kibana Space lẫn index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ giữ tính toàn vẹn và khả năng truy nguyên nguồn log phục vụ kiểm toán hoặc điều tra an ninh như thế nào?"
+        knowledge: "Đảm bảo tính toàn vẹn (Integrity) và khả năng truy nguyên nguồn gốc log kiểm toán: lưu trữ ở chế độ append-only trên Data Stream không cho phép người dùng thường sửa/xóa document, kèm metadata định danh nguồn xác thực (host, agent ID, cluster), hoặc đẩy bản sao sang S3 Object Lock (WORM) kèm checksum kiểm chứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ quản lý quyền của Kibana Spaces và role để tránh lẫn log production với môi trường test ra sao?"
+        knowledge: "Quản lý Kibana Spaces cô lập môi trường: tạo các Space riêng biệt (`Production`, `Staging`, `Security Audit`) chỉ gắn Data View và Dashboard tương ứng của từng môi trường, kết hợp với Role trong Elasticsearch để tài khoản developer thường chỉ vào được Space Staging và không thể nhìn thấy dữ liệu Production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ xác định mức độ cần mã hóa, xóa dữ liệu và thời gian lưu giữ log theo chính sách pháp lý hoặc nội bộ như thế nào?"
+        knowledge: "Tuân thủ pháp lý và chính sách bảo mật (Compliance Alignment): phân loại dữ liệu log theo mức độ nhạy cảm để quyết định có cần mã hóa cấp trường/khóa riêng không, thiết lập đúng thời hạn lưu giữ tối thiểu và tối đa (ILM tự động xóa khi hết hạn để không giữ dữ liệu cá nhân quá lâu trái quy định)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Giám sát vận hành ELK Stack, triển khai an toàn và xử lý sự cố"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế theo dõi độ khỏe của Elasticsearch, Logstash, agent và Kibana để phát hiện nơi làm mất hoặc chậm log như thế nào?"
+        knowledge: "Giám sát chính hệ thống ELK (Meta-monitoring / Stack Monitoring): thu thập metric sức khỏe của Elasticsearch, Logstash, Beats/Agent và Kibana đẩy sang một cụm giám sát độc lập (như cụm ES monitoring riêng hoặc Prometheus exporters), kết hợp gửi log thử nghiệm định kỳ (synthetic canary log) để phát hiện đứt gãy toàn tuyến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ chọn metric ingest rate, queue depth, failed events và indexing latency để xây dựng dashboard sức khỏe pipeline ra sao?"
+        knowledge: "Bộ chỉ số cốt lõi cho Dashboard sức khỏe Pipeline ELK: `Ingest Rate` (events/s ở từng tầng Agent -> Logstash -> ES), `Queue Depth` (% đầy của Logstash PQ/Kafka lag), `Failed/Dropped Events` (số bản ghi lỗi parse, rơi vào DLQ hoặc bị ES từ chối 429/400), và `Indexing Latency` + `End-to-End Log Delay`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt sự cố pipeline mất log với sự cố Kibana chưa hiển thị log bằng phương pháp đo ở từng điểm nào?"
+        knowledge: "Phân biệt Pipeline mất log vs Kibana chưa hiển thị log: kiểm tra tổng số document (`_cat/count` hoặc `_search`) trực tiếp qua Elasticsearch API trong khoảng thời gian rộng để xem log đã nằm trong ES chưa; nếu đã có trong ES thì lỗi nằm ở Kibana (data view, time filter, quyền); nếu chưa có trong ES thì lần ngược lại Logstash/Agent."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đối chiếu counter, queue metric và log lỗi qua từng thành phần để tìm nơi thất thoát sự kiện trước Elasticsearch ra sao?"
+        knowledge: "Truy vết thất thoát dữ liệu qua từng trạm kiểm soát: so sánh số dòng ghi ở file nguồn trên host -> metric `events.added` vs `events.acked`/`dropped` của Filebeat/Agent -> metric `events.in` vs `events.out` và DLQ của Logstash -> kết quả trả về của Elasticsearch Bulk API (`errors: true`) và metric `write` rejected."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ điều tra một pipeline đột nhiên tăng độ trễ khi Logstash filter có pattern regex tốn CPU ra sao?"
+        knowledge: "Chẩn đoán Logstash đột ngột nghẽn CPU do Regex/Grok: bật/xem Logstash Pipeline Viewer hoặc `_node/stats/pipelines` để xác định chính xác plugin filter nào chiếm nhiều `duration_in_millis` nhất; tìm nguyên nhân thường gặp như chuỗi log dị thường quá dài gây catastrophic backtracking trên Grok không neo `^`, chuyển sang `dissect` hoặc JSON/tối ưu regex."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm tra sự kiện bị index sai ngày làm dữ liệu xuất hiện ở index không mong đợi như thế nào?"
+        knowledge: "Điều tra sự kiện bị Index sai ngày / sai vị trí: kiểm tra trường `@timestamp` của document bị lệch xem có sai múi giờ (UTC vs +7), sai định dạng ngày/tháng (MM/dd vs dd/MM) hoặc rơi vào `_dateparsefailure` khiến `@timestamp` lấy giờ lúc ingest thay vì giờ phát sinh log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xử lý sự kiện timestamp tương lai hoặc quá khứ bất thường mà không làm sai kết quả cảnh báo ra sao?"
+        knowledge: "Xử lý Log có Timestamp tương lai hoặc quá khứ bất thường: nếu giữ nguyên `@timestamp` lệch xa, bản ghi có thể làm kẹt rollover/ILM hoặc làm sai lệch cửa sổ cảnh báo; pipeline cần phát hiện độ lệch bất thường giữa `@timestamp` và `event.ingested` (ví dụ > 1h hoặc ở tương lai), kẹp/thay thế `@timestamp` bằng giờ ingest và gắn cờ cảnh báo lệch đồng hồ nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ kiểm tra mapping conflict sau khi ứng dụng triển khai schema log mới và lên kế hoạch sửa an toàn như thế nào?"
+        knowledge: "Xử lý Mapping Conflict sau khi App nâng cấp Schema Log: không thể sửa trực tiếp kiểu dữ liệu của trường đã tồn tại trên backing index hiện tại; cần cập nhật Index Template cho tương lai (hoặc dùng ingest pipeline ép kiểu/đổi tên trường mới tạm thời), kích hoạt Rollover sang write index mới và reindex nếu cần đồng nhất index cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ nhận biết Elasticsearch bị quá tải do search query trong lúc cần ưu tiên ingest log mới bằng những chỉ số nào?"
+        knowledge: "Nhận diện Elasticsearch bị Search Query quá tải chèn ép Ingest: theo dõi `_cat/thread_pool/search` (active/queue/rejected tăng cao), CPU/Heap/GC spike và Disk Read IOPS cao khi có người chạy dashboard nặng; bảo vệ luồng ghi bằng cách tách riêng Coordinating/Search nodes, giới hạn `search.max_buckets`, hủy query treo (`_tasks`) hoặc dùng cross-cluster/tier separation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ đánh giá tác động của dashboard truy vấn quá nhiều khoảng thời gian dài lên tài nguyên cluster ra sao?"
+        knowledge: "Tác động của các truy vấn nặng khung thời gian rộng (30-90 ngày): buộc Elasticsearch mở và quét hàng trăm shard cũ (kể cả trên tầng warm/cold chậm), nạp lượng lớn dữ liệu vào OS page cache và JVM heap, gây hiệu ứng dây chuyền làm chậm toàn bộ dashboard khác và đẩy heap lên ngưỡng GC/circuit breaker."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ chọn quy trình canary cho thay đổi agent policy, Logstash filter hoặc index template nhằm hạn chế lỗi diện rộng như thế nào?"
+        knowledge: "Quy trình Canary cho thay đổi Pipeline/Mapping/Agent Policy: tách toàn bộ cấu hình ELK (template, ILM, Logstash filter, Fleet policy) vào Git; kiểm thử tự động trên dữ liệu mẫu -> triển khai trước lên môi trường Staging hoặc một nhóm nhỏ Agent/1 node Logstash canary -> kiểm tra tỷ lệ `_grokparsefailure`/DLQ trước khi đẩy toàn cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xác định cách rollback parser hoặc pipeline khi bản cập nhật làm tăng tỷ lệ document thất bại ra sao?"
+        knowledge: "Kế hoạch Rollback nhanh cho Parser/Pipeline: phiên bản hóa mọi cấu hình pipeline và template trong Git/CI; khi phát hiện tỷ lệ lỗi parse hoặc document bị drop tăng đột biến sau phát hành, hoàn tác tức thời cấu hình Logstash/Ingest Pipeline về bản ổn định trước đó (giữ các document lỗi trong DLQ/index riêng để nạp lại sau)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ tổ chức kiểm thử tải bằng log mô phỏng để đo thông lượng ingest, queue growth và tài nguyên Elasticsearch ra sao?"
+        knowledge: "Tổ chức Kiểm thử tải (Load/Benchmark Test) cho cụm ELK: sử dụng công cụ sinh tải (như Rally hoặc trình phát log mô phỏng đúng kích thước và cấu trúc JSON/text thực tế) đẩy ở mức 1.5x-2x tải đỉnh dự kiến để đo ngưỡng thông lượng tối đa (events/s, MB/s), độ tăng queue Logstash, CPU/Heap/Disk I/O của ES và độ trễ tìm kiếm đồng thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ kiểm tra rằng một bản sửa pipeline vừa khôi phục ingest vừa không tạo document trùng bằng cách nào?"
+        knowledge: "Xác minh bản sửa lỗi Pipeline vừa khôi phục Ingest vừa không tạo bản ghi trùng: chạy đối chiếu trên môi trường test với tập dữ liệu tái hiện lỗi, kiểm tra cơ chế offset checkpoint/DLQ chỉ đọc các bản ghi chưa thành công hoặc dùng ID khử trùng lặp, và đếm tổng document trước/sau khi chạy lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ xây dựng checklist nghiệm thu hệ thống logging tập trung từ tính đầy đủ, độ trễ, truy vấn đến bảo mật và khôi phục như thế nào?"
+        knowledge: "Checklist Nghiệm thu hệ thống ELK trước khi vận hành chính thức: xác nhận tính đầy đủ thu thập (multiline, rotation, K8s metadata), độ trễ ingest đạt SLA, kiểm chứng ILM rollover & xóa tự động, xác nhận backup/restore hoạt động, kiểm tra TLS + RBAC + masking PII và thử nghiệm thành công kịch bản mất 1 node/AZ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Nếu agent vẫn healthy nhưng log của một ứng dụng mất từ 30 phút trước, bạn sẽ lần theo file source, registry và đường ingest ra sao?"
+        knowledge: "Điều tra mất log 30 phút dù Agent vẫn báo Healthy: kiểm tra file log trên host/node có còn được ứng dụng ghi mới hay đã bị app dừng/đổi đường dẫn không -> kiểm tra file registry của Filebeat (offset có tăng không, có bị `ignore_older` bỏ qua hoặc kẹt ở `close_*` không) -> kiểm tra filter drop ở Agent/Logstash và timestamp lệch múi giờ trên ES."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Nếu stack trace Java bị tách thành nhiều document rời rạc, bạn sẽ điều chỉnh multiline parsing và kiểm tra kết quả như thế nào?"
+        knowledge: "Khắc phục Stack Trace bị tách rời: xác định nguyên nhân (thiếu multiline hoặc log bị bọc JSON runtime); khuyến nghị hàng đầu là cấu hình Java logger xuất thẳng JSON một dòng (chứa toàn bộ stack trace trong trường `stack_trace`); nếu buộc dùng text log, cấu hình multiline pattern khớp timestamp đầu dòng ở Agent trước khi gửi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Nếu Logstash queue tăng liên tục trong khi Elasticsearch cluster vẫn green, bạn sẽ khoanh vùng filter, output và tốc độ index ra sao?"
+        knowledge: "Khoanh vùng khi Logstash Queue đầy dần dù Elasticsearch vẫn Green: `Green` chỉ chứng tỏ shard đủ bản sao chứ không chứng tỏ ES ghi kịp; kiểm tra `_node/stats/pipelines` của Logstash xem thời gian nghẽn nằm ở Filter (regex/enrichment DNS/DB chậm) hay ở Output (bulk size quá nhỏ, ít worker hoặc ES write thread pool đang reject 429 ngầm)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Nếu Elasticsearch chuyển sang read-only sau khi ổ đĩa gần đầy, bạn sẽ xử lý an toàn và ngăn sự cố tái diễn như thế nào?"
+        knowledge: "Quy trình ứng cứu khẩn cấp khi Elasticsearch bị Read-Only do đầy đĩa (`flood_stage`): (1) Giải phóng dung lượng ngay (xóa các index cũ nhất đã hết giá trị hoặc mở rộng ổ đĩa); (2) Chạy API `PUT /_all/_settings` đặt `index.blocks.read_only_allow_delete: null` để mở lại quyền ghi; (3) Siết lại ILM retention/rollover và đặt cảnh báo sớm ở ngưỡng 75-80% đĩa để ngăn tái diễn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Nếu một thay đổi mapping gây lỗi ingest chỉ cho một phiên bản service, bạn sẽ giữ log, sửa schema và nạp lại dữ liệu ra sao?"
+        knowledge: "Xử lý lỗi Mapping chỉ xảy ra với một phiên bản Service mới: giữ các bản ghi bị từ chối trong DLQ/index dự phòng; tách biệt hoặc sửa mapping bằng cách thêm trường mới/đổi tên trường xung đột ở ingest pipeline cho phiên bản mới, thực hiện Rollover data stream để tạo write index có mapping đúng, rồi chạy replay dữ liệu từ DLQ qua pipeline đã sửa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Nếu Kibana không thấy log của Pod mới dù agent đã gửi sự kiện, bạn sẽ kiểm tra data stream, time filter và quyền truy cập như thế nào?"
+        knowledge: "Chẩn đoán Kibana không thấy log của Pod mới dù Agent đã gửi: kiểm tra log lỗi ghi ở Agent/Logstash (lỗi 400 mapping/403 quyền), kiểm tra xem dữ liệu có đi nhầm vào index/data stream khác không (dựa vào `dataset`/`namespace`), kiểm tra Data View pattern trên Kibana có bao trùm data stream mới không, và kiểm tra `Time Picker` / quyền Space."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Nếu log chứa access token bị phát tán vào Elasticsearch, bạn sẽ phối hợp thu hồi secret, hạn chế truy cập và xử lý dữ liệu tồn tại như thế nào?"
+        knowledge: "Ứng phó khẩn cấp khi phát hiện Access Token/Secret lọt vào Elasticsearch: (1) Thu hồi (revoke/rotate) ngay lập tức token/secret bị lộ tại hệ thống nguồn; (2) Hạn chế quyền truy cập/tạm khóa index bị ảnh hưởng trên ES; (3) Sửa app và thêm masking filter ở pipeline để chặn nguồn phát; (4) Chạy `_delete_by_query` hoặc `_update_by_query` (kèm xóa snapshot cũ nếu cần) để tẩy sạch dữ liệu tồn đọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        question: "Nếu truy vấn Kibana đột nhiên chậm vào giờ cao điểm, bạn sẽ phân biệt quá tải search, merge, shard count và disk I/O ra sao?"
+        knowledge: "Phân biệt bốn nguyên nhân làm Kibana chậm vào giờ cao điểm: kiểm tra `search` thread pool queue/rejections (quá tải truy vấn đồng thời), kiểm tra `merges` stats và disk I/O await (merge segment nặng tranh chấp đĩa), kiểm tra tổng số shard mà query đang quét (`_shards` trong response) và trạng thái JVM heap/GC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 23
+        question: "Nếu chỉ log ERROR bị thiếu trong khi INFO vẫn tới bình thường, bạn sẽ kiểm tra logic lọc ở ứng dụng, agent và Logstash theo thứ tự nào?"
+        knowledge: "Điều tra thiếu duy nhất log mức `ERROR` trong khi `INFO` vẫn tới đủ: kiểm tra theo thứ tự dòng chảy: (1) Ứng dụng (appender bất đồng bộ làm rơi log hoặc lỗi cấu hình logger lọc sai); (2) Agent (multiline pattern vô tình nuốt dòng ERROR vào sự kiện trước hoặc lỗi parse dòng quá dài); (3) Logstash/Ingest (lỗi kiểu dữ liệu trường `stack_trace`/`error` làm chỉ riêng bản ghi ERROR bị ES 400 từ chối rơi vào DLQ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 24
+        question: "Nếu cluster gặp sự cố mất một vùng trong khi cần giữ khả năng truy vấn log phục vụ ứng cứu, bạn sẽ lựa chọn replication và khôi phục như thế nào?"
+        knowledge: "Chiến lược duy trì truy vấn log khi mất một Availability Zone: nhờ cấu hình Cluster Multi-AZ (3 master-eligible nodes qua 3 AZ để giữ quorum và `allocation awareness` đặt replica ở AZ khác primary), khi mất 1 AZ, các cụm còn lại tự bầu lại và thăng cấp replica để tiếp tục phục vụ đọc/ghi (giảm tạm replica về 0 nếu cần ổn định cụm); trường hợp mất hoàn toàn nhiều AZ thì khôi phục từ Snapshot trên S3 sang cụm dự phòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 25
+        question: "Bạn sẽ đề xuất kiến trúc ELK Stack cho nền tảng microservices chạy trên Kubernetes với yêu cầu tìm kiếm nhanh, chi phí hợp lý, retention khác nhau và khả năng khôi phục sự cố như thế nào?"
+        knowledge: "Đề xuất kiến trúc ELK chuẩn cho Microservices trên Kubernetes: App xuất Structured JSON ra stdout -> DaemonSet Agent (Filebeat/Elastic Agent) gom log + K8s metadata chọn lọc -> (lớp đệm Kafka nếu tải lớn/burst cao) -> Logstash/Ingest Pipeline chuẩn hóa theo ECS và che PII -> Elasticsearch phân tầng Hot (NVMe, 1 replica, multi-AZ) & Warm/Cold + ILM rollover theo size/age -> Kibana Spaces phân quyền RBAC + Snapshot S3."
+        answer: ""
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,368 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Thiết kế retention schedule, mốc tính hạn và áp dụng chính sách lưu giữ"
+    cases:
+      - index: 0
+        situation: "Một tổ chức lưu hồ sơ khách hàng, hợp đồng, giao dịch và log trong cùng kho dữ liệu nhưng chỉ áp dụng một thời hạn retention chung; kiểm toán phát hiện hồ sơ đã hết mục đích vẫn tồn tại nhiều năm, hãy xác định cách phân rã retention schedule theo loại dữ liệu và mục đích."
+        resolve: "Xây dựng retention schedule phân rã theo từng cặp `(dataCategory, processingPurpose)` và gắn chính sách rõ ràng vào danh mục dữ liệu: tách hồ sơ định danh, hợp đồng, giao dịch tài chính và log kỹ thuật sang bảng/kho riêng hoặc cột quản lý vòng đời riêng với TTL và job xóa độc lập tương ứng từng mục đích."
+        knowledge: "Thời hạn lưu giữ gắn liền với mục đích xử lý và nghĩa vụ pháp lý chứ không gắn với loại kho lưu trữ vật lý. Áp dụng một mốc retention chung cho nhiều loại dữ liệu hoặc kéo dài theo thành phần dài nhất làm dữ liệu hết mục đích vẫn tồn tại dư thừa."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một retention policy quy định giữ hồ sơ bảy năm nhưng không nêu thời điểm bắt đầu tính hạn; các hệ thống lần lượt tính từ ngày tạo, ngày đóng tài khoản hoặc ngày kết thúc hợp đồng nên kết quả xóa không nhất quán."
+        resolve: "Bắt buộc chuẩn hóa bộ định nghĩa retention rule gồm đầy đủ 4 thành phần: `(dataScope, triggerEvent, duration, postExpiryAction)`, trong đó `triggerEvent` phải được chỉ định tường minh (ví dụ `contract_terminated_at` hoặc `account_closed_at`) và đồng bộ hóa một công thức tính `retentionExpiresAt` duy nhất trên mọi hệ thống."
+        knowledge: "Thời hạn lưu giữ dạng 'N năm' vô nghĩa về mặt vận hành nếu thiếu điểm neo thời gian (retention trigger event). Sự mơ hồ giữa ngày tạo, ngày cập nhật cuối và ngày chấm dứt hợp đồng tạo ra sai lệch xóa hàng năm giữa các dịch vụ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một hồ sơ có nhiều mục đích xử lý với thời hạn khác nhau, trong đó bản ghi giao dịch cần lưu lâu hơn dữ liệu marketing; hệ thống chỉ hỗ trợ xóa toàn bộ record theo một ngày hết hạn."
+        resolve: "Tách dữ liệu có vòng đời khác nhau theo chuẩn hóa lược đồ (tách bảng giao dịch bắt buộc lưu giữ khỏi hồ sơ marketing tùy chọn), hoặc triển khai cơ chế xóa/che từng trường có chọn lọc (field-level scrubbing/nullification) khi mục đích ngắn hạn kết thúc mà vẫn giữ phần cốt lõi phục vụ nghĩa vụ dài hạn."
+        knowledge: "Một bản ghi nghiệp vụ thường mang nhiều thuộc tính phục vụ các mục đích có vòng đời khác nhau. Nếu hệ thống chỉ hỗ trợ xóa cứng toàn bộ hàng (row-level delete), tổ chức sẽ bị kẹt giữa việc giữ dữ liệu marketing quá hạn hoặc xóa nhầm dữ liệu kế toán bắt buộc."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một thay đổi pháp lý làm thời hạn lưu giữ một nhóm hồ sơ thay đổi, nhưng policy engine chỉ áp dụng cho dữ liệu mới và bỏ sót các bản ghi đang tồn tại."
+        resolve: "Lưu `retentionPolicyId` và `triggerEventTimestamp` trên bản ghi thay vì chỉ tính cứng một mốc `expiresAt` cố định lúc tạo không thể sửa, hoặc chạy tác vụ backfill tính lại `expiresAt` hàng loạt cho toàn bộ bản ghi hiện hữu (ngoại trừ bản ghi đang có legal hold) mỗi khi phiên bản retention policy thay đổi có hiệu lực hồi tố."
+        knowledge: "Thời hạn lưu trữ là chính sách động có thể thay đổi theo quy định pháp luật hoặc hợp đồng; đóng băng giá trị `expiresAt` lúc khởi tạo mà không có cơ chế tái đánh giá hồi tố khiến kho dữ liệu tồn tại hai chuẩn tuân thủ song song."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Một công ty hoạt động tại nhiều quốc gia dùng cùng một retention schedule toàn cầu dù nghĩa vụ lưu giữ và quyền yêu cầu xóa khác nhau theo khu vực; hãy xác định cách phân vùng policy và giải quyết xung đột."
+        resolve: "Phân vùng retention policy theo khu vực pháp lý/chủ thể (`jurisdiction` / `countryCode` gắn vào bản ghi), thiết kế công cụ phân giải chính sách theo thứ tự ưu tiên rõ ràng: nghĩa vụ lưu giữ bắt buộc theo luật địa phương (`legal minimum`) luôn thắng yêu cầu xóa sớm, còn khi không có nghĩa vụ bắt buộc thì áp dụng giới hạn lưu giữ tối đa ngắn nhất (`legal maximum`) theo vùng."
+        knowledge: "Doanh nghiệp đa quốc gia phải xử lý đồng thời hai áp lực pháp lý trái chiều: thời gian lưu giữ tối thiểu (thuế, kế toán, chống rửa tiền) và thời gian tối đa/quyền xóa dữ liệu cá nhân. Chính sách đồng nhất cho mọi quốc gia dễ dẫn đến vi phạm tại các khu vực có quy định riêng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        situation: "Một bộ phận giữ log vô thời hạn với lý do có thể cần điều tra trong tương lai, dù log chứa định danh người dùng và không có mục đích lưu giữ đã phê duyệt; hãy đánh giá cơ chế giới hạn thời hạn và ngoại lệ."
+        resolve: "Từ chối lưu trữ log chứa định danh người dùng vô thời hạn; áp đặt trần retention ngắn mặc định (ví dụ 30–90 ngày cho log vận hành), áp dụng pseudonymization hoặc cắt bỏ định danh trong log dài hạn, và nếu thực sự cần giữ lâu hơn cho điều tra an ninh thì buộc tạo ngoại lệ có phê duyệt (exception approval) kèm ngày hết hạn và đánh giá định kỳ."
+        knowledge: "Lưu trữ vô thời hạn dựa trên giả định 'có thể hữu ích sau này' vi phạm trực tiếp nguyên tắc giới hạn lưu trữ (storage limitation) và tối thiểu hóa dữ liệu; log chứa định danh cá nhân vẫn chịu đầy đủ nghĩa vụ bảo vệ và xóa như dữ liệu chính."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        situation: "Một hệ thống chỉ xóa bản ghi khi người dùng yêu cầu, không có job xử lý dữ liệu hết hạn theo lịch; lượng dữ liệu cũ tăng dần và chi phí lưu trữ vượt dự toán."
+        resolve: "Bổ sung cơ chế tự động thực thi hết hạn dữ liệu (automated retention enforcement): cấu hình TTL gốc của kho lưu trữ cho dữ liệu ngắn hạn (cache, session, log) kết hợp các scheduled batch job chạy định kỳ quét và xóa hoặc ẩn danh các bản ghi vượt quá `retentionExpiresAt` mà không cần chờ người dùng gửi yêu cầu."
+        knowledge: "Xóa theo yêu cầu chủ thể (on-demand DSAR deletion) chỉ xử lý trường hợp người dùng chủ động đề nghị; hệ thống tuân thủ bắt buộc phải có cơ chế xóa tự động chủ động (proactive time-based retention) khi hết mục đích nghiệp vụ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        situation: "Một job retention tính hạn theo timestamp do client cung cấp, cho phép một số bản ghi bị giữ lâu hơn hoặc bị xóa sớm do đồng hồ và múi giờ không đáng tin cậy."
+        resolve: "Chỉ sử dụng dấu thời gian UTC đồng bộ NTP do máy chủ đáng tin cậy phát sinh (`serverReceivedAt` / `serverEventAt`) để tính toán retention và loại bỏ hoàn toàn timestamp từ phía client khỏi logic hết hạn; chuyển đổi mọi mốc thời gian sang UTC chuẩn hóa trước khi so sánh."
+        knowledge: "Đồng hồ thiết bị client có thể sai lệch, bị chỉnh sửa thủ công hoặc mang múi giờ thiếu chuẩn hóa; dựa vào client timestamp cho phép kéo dài thời hạn lưu trữ trái phép hoặc gây xóa nhầm dữ liệu đang còn hiệu lực."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        situation: "Một quy trình hợp nhất tài khoản chuyển dữ liệu sang record mới và cập nhật ngày tạo, vô tình khởi động lại retention period dù mục đích và tuổi dữ liệu không đổi."
+        resolve: "Lưu tách biệt trường `originalRetentionAnchorAt` (mốc thời gian gốc bất biến của từng dữ liệu hoặc từng tài khoản nguồn) khi hợp nhất tài khoản, giữ nguyên mốc cũ nhất đúng theo bản chất dữ liệu thay vì ghi đè bằng `mergedAt` hay `newRecordCreatedAt`."
+        knowledge: "Hợp nhất, di trú hoặc sao chép bản ghi không tạo ra mục đích xử lý mới hay làm trẻ lại tuổi pháp lý của dữ liệu; reset mốc tính retention sau mỗi thao tác tái cấu trúc dữ liệu sẽ kéo dài vô lý thời hạn lưu giữ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+
+  - groupID: 2
+    groupName: "Quản lý ngoại lệ legal hold và kiểm soát giải phóng"
+    cases:
+      - index: 0
+        situation: "Một legal hold được gửi qua email và thực hiện thủ công trên một database, trong khi dữ liệu liên quan còn ở object storage, warehouse và bản sao do nhà cung cấp nắm giữ."
+        resolve: "Thay quy trình email thủ công bằng nền tảng quản lý legal hold tập trung phát lệnh giữ dữ liệu tự động qua API tới mọi kho lưu trữ (database nghiệp vụ, object storage dùng object lock/retention tag, data warehouse và cổng thông báo nhà cung cấp), kèm theo dõi trạng thái xác nhận từ tất cả các hệ thống."
+        knowledge: "Legal hold chỉ hợp lệ và tránh rủi ro hủy chứng cứ (spoliation of evidence) khi bao phủ toàn bộ bản sao dữ liệu liên quan xuyên suốt hạ tầng; thực hiện thủ công trên một hệ thống đơn lẻ dễ bỏ sót dữ liệu ở kho phân tích hoặc nhà cung cấp đang chạy job xóa tự động."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một legal hold chỉ áp dụng cho một tập hồ sơ và khoảng thời gian cụ thể nhưng quản trị viên đóng băng toàn bộ tenant, khiến dữ liệu không liên quan tiếp tục được giữ ngoài thời hạn."
+        resolve: "Thiết kế mô hình legal hold chi tiết theo bộ lọc `(matterId, custodian/subjectIds, dataTypes, dateRange)` để chỉ khóa xóa đúng tập bản ghi nằm trong phạm vi điều tra/tranh tụng, tách biệt hoàn toàn với phần dữ liệu thông thường của cùng tenant."
+        knowledge: "Đóng băng toàn bộ tenant (over-preservation) vô hiệu hóa chính sách retention và quyền xóa cho hàng loạt dữ liệu không liên quan, làm gia tăng cả chi phí lưu trữ lẫn rủi ro bảo mật nếu dữ liệu quá hạn bị lộ về sau."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Hai legal hold cùng áp dụng lên một tài liệu nhưng có người yêu cầu, phạm vi và ngày kết thúc khác nhau; hệ thống chỉ lưu một cờ hold nên không thể giải phóng đúng lúc."
+        resolve: "Thay cờ boolean đơn `is_held` bằng bảng quan hệ nhiều-nhiều `legal_hold_assignments(holdId, resourceId/scope, custodian, requestedBy, status, startAt, expectedReviewAt)` và chỉ cho phép dữ liệu quay lại trạng thái có thể xóa khi tất cả các `holdId` đang hoạt động trên bản ghi đó đều đã được giải phóng."
+        knowledge: "Nhiều vụ việc pháp lý độc lập có thể chồng lấn trên cùng một đối tượng dữ liệu: nếu dùng một cờ trạng thái đơn, việc giải phóng vụ việc A sẽ vô tình gỡ bỏ bảo vệ cho vụ việc B đang diễn ra và gây xóa mất chứng cứ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một legal hold được giải phóng nhưng không có sự kiện kích hoạt lại retention job, khiến dữ liệu được bảo toàn tiếp tục nằm ngoài lịch xóa thông thường."
+        resolve: "Phát sự kiện `LegalHoldReleased` ngay khi đóng hold để đánh dấu bản ghi cần tái đánh giá lịch trình retention (đưa lại vào retention evaluator): nếu không còn hold nào khác và `retentionExpiresAt` đã quá hạn trong thời gian bị giữ, chuyển ngay vào hàng đợi xóa theo lịch kiểm soát."
+        knowledge: "Legal hold là trạng thái tạm đình chỉ chứ không xóa bỏ lịch trình retention; vòng đời dữ liệu đòi hỏi cơ chế chuyển tiếp khép kín khi gỡ hold để dữ liệu hết hạn được dọn dẹp đúng quy trình."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Một người quản trị có thể tự tạo và tự giải phóng legal hold mà không cần phê duyệt hoặc audit độc lập; hãy phân tích rủi ro lạm dụng ngoại lệ lưu giữ."
+        resolve: "Áp dụng phân tách nhiệm vụ (separation of duties) và quy trình phê duyệt hai người (dual-control): chỉ bộ phận pháp lý/tuân thủ được ủy quyền mới có quyền yêu cầu tạo hoặc giải phóng legal hold, tách biệt với quản trị viên hạ tầng thực thi kỹ thuật, và ghi toàn bộ thay đổi vào audit log bất biến (WORM) kèm cảnh báo độc lập."
+        knowledge: "Cho phép một cá nhân tự ý đặt hoặc gỡ legal hold tạo rủi ro kép: vừa có thể cố tình xóa chứng cứ trước điều tra (bằng cách gỡ hold sớm), vừa có thể lạm dụng giữ dữ liệu nhạy cảm trái phép (bằng cách đặt hold giả)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+
+  - groupID: 3
+    groupName: "Tiếp nhận, xác minh và điều phối yêu cầu xóa dữ liệu"
+    cases:
+      - index: 0
+        situation: "Một yêu cầu xóa được tiếp nhận qua nhiều kênh với định danh khác nhau, dẫn đến một số hệ thống xử lý còn hệ thống khác không nhận được yêu cầu; hãy xác định cách quản lý trạng thái và correlation xuyên suốt."
+        resolve: "Tập trung hóa mọi kênh tiếp nhận (web form, email, support ticket, API) vào một bộ điều phối DSAR duy nhất sinh mã `requestId` toàn cục (correlation ID), chuẩn hóa định danh về tập `subjectIdentifiers` thống nhất và theo dõi trạng thái xử lý của từng hệ thống hạ nguồn trên một workflow chung."
+        knowledge: "Tiếp nhận phân mảnh thiếu correlation ID tạo ra lỗ hổng điều phối: một phần hệ thống có thể xóa xong trong khi phần khác không hề biết có yêu cầu, dẫn tới vi phạm thời hạn phản hồi pháp lý và thiếu bằng chứng hợp nhất."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một yêu cầu xóa hợp lệ bị từ chối vì hệ thống không tìm được bản ghi theo email hiện tại, trong khi dữ liệu cũ còn gắn với alias, số điện thoại và mã khách hàng trước đây."
+        resolve: "Xây dựng chỉ mục ánh xạ định danh lịch sử (identity graph / alias mapping) liên kết email hiện tại với email cũ, số điện thoại, mã tài khoản hệ thống cũ và các định danh phụ; khi nhận yêu cầu xóa đã xác minh chủ thể, mở rộng tìm kiếm trên toàn bộ danh sách định danh liên kết trước khi kết luận không có dữ liệu."
+        knowledge: "Dữ liệu người dùng tích lũy qua thời gian thường gắn với nhiều định danh khác nhau qua các lần đổi thông tin hoặc nâng cấp hệ thống; tra cứu cứng theo một khóa duy nhất gây từ chối nhầm yêu cầu hợp lệ và bỏ sót dữ liệu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một người yêu cầu xóa dữ liệu dùng tài khoản dùng chung với thành viên khác; xóa toàn bộ account sẽ ảnh hưởng hồ sơ của nhiều chủ thể, hãy xác định cách phân biệt dữ liệu chung và dữ liệu riêng."
+        resolve: "Phân tách rõ ranh giới quyền sở hữu dữ liệu trên tài khoản dùng chung: xác định trường dữ liệu riêng thuộc người yêu cầu (hồ sơ cá nhân, lịch sử hoạt động riêng) để xóa hoặc tách ẩn danh, bảo toàn dữ liệu thuộc thành viên khác hoặc tổ chức theo chính sách tài khoản dùng chung và thông báo rõ phạm vi xử lý cho người yêu cầu."
+        knowledge: "Thực thi quyền xóa của một cá nhân không được xâm phạm dữ liệu hoặc quyền truy cập hợp pháp của các chủ thể khác cùng sử dụng chung một tài khoản hoặc không gian làm việc."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một phần hồ sơ phải được giữ do nghĩa vụ lưu trữ, nhưng ứng dụng vẫn cho phép dùng phần đó cho marketing và phân tích; hãy đánh giá cách hạn chế mục đích trong thời gian ngoại lệ."
+        resolve: "Khi một bản ghi đang ở trạng thái hạn chế xử lý do nghĩa vụ lưu trữ bắt buộc (hoặc tranh chấp), gắn cờ trạng thái `RESTRICTED_RETENTION_ONLY` để chặn toàn bộ pipeline marketing, phân tích hành vi và đồng bộ CRM đọc bản ghi đó (hoặc di chuyển sang kho lưu trữ cô lập chỉ-tuân-thủ), chỉ cho phép truy cập phục vụ kiểm toán/pháp lý."
+        knowledge: "Nghĩa vụ giữ lại dữ liệu cho mục đích kế toán/pháp lý không cho phép tiếp tục xử lý dữ liệu đó cho các mục đích thương mại hay phân tích đã chấm dứt; lưu trữ bắt buộc phải đi kèm cô lập mục đích (processing restriction)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Một quy trình xóa kiểm tra danh tính quá mức và yêu cầu người dùng gửi thêm giấy tờ nhạy cảm không cần thiết; hãy cân bằng xác minh đúng chủ thể với nguyên tắc tối thiểu hóa dữ liệu."
+        resolve: "Áp dụng xác minh danh tính theo mức rủi ro và tương xứng (proportionate authentication): ưu tiên xác thực qua phiên đăng nhập hiện có, MFA hoặc xác minh email/SMS/thông tin đã có sẵn trong hồ sơ thay vì yêu cầu người dùng tải lên giấy tờ tùy thân mới; nếu bắt buộc xác minh bổ sung trong trường hợp rủi ro cao, chỉ kiểm tra đối chiếu rồi xóa ngay bản sao giấy tờ xác minh."
+        knowledge: "Thu thập thêm dữ liệu nhạy cảm mới (như ảnh giấy tờ tùy thân) chỉ để xử lý yêu cầu xóa dữ liệu cũ mâu thuẫn trực tiếp với nguyên tắc tối thiểu hóa dữ liệu và tạo rủi ro rò rỉ mới nghiêm trọng hơn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        situation: "Một yêu cầu xóa được đánh dấu completed ngay khi database chính trả về thành công, dù hệ thống chưa xác nhận cache, replica, search index và bên nhận đã xử lý."
+        resolve: "Định nghĩa trạng thái hoàn tất thực sự (end-to-end completion): yêu cầu xóa chỉ chuyển sang `COMPLETED` sau khi toàn bộ các hệ thống đã đăng ký trong danh mục (primary DB, replica đã đồng bộ, cache đã invalidate, search index, warehouse và bên nhận/nhà cung cấp liên quan) gửi xác nhận xóa hoặc kích hoạt cơ chế vô hiệu hóa tương ứng."
+        knowledge: "Đánh dấu hoàn tất sớm tại bước đầu tiên của workflow (premature completion) tạo báo cáo tuân thủ giả tạo trong khi người dùng và công cụ nội bộ vẫn tìm thấy dữ liệu qua search hoặc cache."
+        answer: ""
+        readmeRelated: {anchorList: []}
+
+  - groupID: 4
+    groupName: "Xử lý xóa trong bản sao lưu (backup) và khôi phục thảm họa"
+    cases:
+      - index: 0
+        situation: "Một backup bất biến vẫn chứa bản ghi đã xóa và sẽ hết hạn sau 90 ngày; khi khôi phục thảm họa, bản ghi quay lại production vì không có danh sách tombstone để áp dụng lại."
+        resolve: "Duy trì một kho tombstone bền vững độc lập (chỉ lưu khóa định danh đã băm một chiều và `deletedAt`, không chứa dữ liệu cá nhân) nằm ngoài vòng đời snapshot của backup; tích hợp bắt buộc bước đối chiếu và tái xóa (post-restore purge script) theo danh sách tombstone ngay trong quy trình DR restore trước khi mở kết nối người dùng."
+        knowledge: "Backup bất biến (WORM) giúp chống ransomware nên không thể sửa trực tiếp trước hạn 90 ngày; do đó kỹ thuật tiêu chuẩn để tuân thủ xóa là kết hợp giữa tự hết hạn vòng đời backup và áp dụng lại nhật ký xóa (tombstone replay) khi phải khôi phục."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một quy trình restore backup phục hồi database cũ nhưng không replay deletion events phát sinh sau thời điểm backup, khiến dữ liệu đã xóa xuất hiện trở lại và có thể được truy cập."
+        resolve: "Ghi mọi lệnh xóa đã xác nhận vào một deletion event log bền vững có thời hạn giữ tối thiểu bằng vòng đời lâu nhất của backup; trong kịch bản Point-In-Time Recovery (PITR) hoặc restore snapshot cũ, tự động chạy lại toàn bộ deletion events có mốc thời gian lớn hơn thời điểm backup trong môi trường staging cô lập trước khi chuyển traffic production."
+        knowledge: "Khôi phục dữ liệu quá khứ luôn tạo ra sự lệch pha trạng thái giữa snapshot cũ và các giao dịch xóa diễn ra sau thời điểm chụp backup. Nếu thiếu bước replay deletion log, dữ liệu đã xóa sẽ 'sống lại' (data resurrection)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một bản backup được nhân bản qua nhiều vùng và tài khoản cloud khác nhau; nhà vận hành không có inventory về các bản sao nên không thể xác định khi nào dữ liệu thực sự hết hạn."
+        resolve: "Lập danh mục tập trung toàn bộ vị trí bản sao lưu (backup inventory bao gồm cross-region replicas, snapshot tự động, kho lưu trữ lạnh và tài khoản DR), đồng bộ chính sách vòng đời (Object Lifecycle Management) thống nhất trên mọi bản sao để bảo đảm không có bản sao mồ côi tồn tại vượt quá trần retention của backup."
+        knowledge: "Thời điểm dữ liệu thực sự bị xóa khỏi hệ thống được quyết định bởi bản sao tồn tại lâu nhất. Sao chép backup đa vùng thiếu kiểm kê khiến tổ chức mất khả năng chứng minh thời hạn hết hiệu lực cuối cùng của dữ liệu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một nhà cung cấp backup cam kết xóa theo lịch nhưng không cung cấp thông tin về immutable snapshot, bản sao phụ và quy trình xác minh; tổ chức cần xây dựng điều khoản và bằng chứng nào?"
+        resolve: "Đàm phán điều khoản DPA/SLA minh bạch với nhà cung cấp backup: yêu cầu công bố rõ vòng đời tối đa của immutable snapshot và mọi bản sao phụ (multi-region/archival copies), quy trình xóa/crypto-erasure khi hết hạn, quyền kiểm toán độc lập và báo cáo xác nhận (deletion attestation) kèm timestamp hoàn tất."
+        knowledge: "Cam kết chung chung 'xóa theo lịch' không đủ làm bằng chứng tuân thủ khi nhà cung cấp nắm giữ các bản sao bất biến hoặc bản sao dự phòng ẩn; quản trị rủi ro bên thứ ba cần minh bạch kỹ thuật và chứng thực kiểm toán được."
+        answer: ""
+        readmeRelated: {anchorList: []}
+
+  - groupID: 5
+    groupName: "Đồng bộ xóa trên hệ thống phân tán, replica, cache và luồng sự kiện"
+    cases:
+      - index: 0
+        situation: "Một bảng dữ liệu đã bị xóa khỏi primary nhưng read replica bị lag vài giờ và API đọc từ replica tiếp tục trả về bản ghi; hãy xác định cách xử lý consistency và ngăn phục vụ dữ liệu đã xóa."
+        resolve: "Đối với dữ liệu vừa phát sinh thao tác xóa hoặc thu hồi, định tuyến các truy vấn đọc liên quan sang primary (read-your-writes consistency) trong cửa sổ thời gian bằng ngưỡng replica lag tối đa, hoặc kiểm tra kết hợp với cache tombstone ngắn hạn để chặn trả bản ghi đã xóa khi replica chưa kịp đồng bộ; đồng thời giám sát và cảnh báo ngay khi replica lag vượt ngưỡng an toàn."
+        knowledge: "Sao chép bất đồng bộ (asynchronous replication) đánh đổi tính nhất quán tức thời để lấy hiệu năng đọc, nhưng lại tạo ra cửa sổ trễ phục vụ dữ liệu đã xóa nếu API đọc mù quáng từ replica bị tụt hậu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một cache phân tán vẫn giữ profile sau khi database xóa thành công; TTL dài khiến dữ liệu nhạy cảm tiếp tục xuất hiện trong response cho đến khi cache tự hết hạn."
+        resolve: "Thực hiện chủ động vô hiệu hóa/xóa khóa cache (`cache.del` / pub-sub invalidation) đồng bộ hoặc qua sự kiện CDC ngay khi xóa bản ghi ở database, giữ TTL cache ngắn cho dữ liệu nhạy cảm để làm lớp dự phòng an toàn, và tránh lưu trữ dữ liệu cá nhân dài hạn trong cache không hỗ trợ thu hồi theo khóa chủ thể."
+        knowledge: "Cache chỉ dựa vào TTL tự hết hạn (passive expiration) không đáp ứng yêu cầu xóa kịp thời khi dữ liệu bị thu hồi chủ động; kết hợp active invalidation với short TTL bảo đảm cả hiệu năng lẫn tính nhất quán xóa."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một deletion event bị consumer xử lý hai lần và lần thứ hai làm lỗi workflow vì bản ghi không còn tồn tại; hãy xác định cách thiết kế consumer idempotent và trạng thái hoàn tất."
+        resolve: "Thiết kế deletion consumer hoàn toàn idempotent: khi nhận lệnh xóa mà đối tượng không còn tồn tại (hoặc đã được đánh dấu xóa trước đó), ghi nhận kết quả thành công (`ALREADY_DELETED` / `NO_OP`), cập nhật trạng thái hoàn tất trong bảng theo dõi theo `requestId` và acknowledge message thay vì ném lỗi retry vô hạn."
+        knowledge: "Hệ thống nhắn tin phân tán thường bảo đảm giao hàng ít nhất một lần (at-least-once delivery), nên trùng lặp sự kiện là bình thường. Xử lý xóa có tính lũy đẳng (idempotency) giúp phép xóa chạy nhiều lần vẫn cho kết quả an toàn giống như chạy một lần."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một deletion event bị kẹt trong dead-letter queue do schema thay đổi, trong khi dashboard chỉ theo dõi queue chính; dữ liệu downstream tiếp tục tồn tại mà không có cảnh báo."
+        resolve: "Thiết lập giám sát và cảnh báo tức thời (high-priority alert) trên mọi Dead-Letter Queue (DLQ) của luồng xóa, áp dụng quản lý phiên bản schema tương thích ngược (schema compatibility checks) cho deletion events, và xây dựng quy trình replay/xử lý DLQ tự động hoặc bán tự động có SLA rõ ràng."
+        knowledge: "DLQ âm thầm tích tụ đồng nghĩa với dữ liệu downstream không bao giờ được xóa dù hệ thống chính vẫn hoạt động bình thường. Giám sát hệ thống bất đồng bộ phải bao gồm cả độ sâu hàng đợi lỗi (DLQ depth) và tuổi thông điệp lỗi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Một hệ thống dùng CDC để đồng bộ dữ liệu sang warehouse nhưng pipeline chỉ xử lý insert và update, không truyền delete marker; dữ liệu đã xóa vẫn được dùng trong báo cáo."
+        resolve: "Cấu hình pipeline CDC (Change Data Capture) xử lý đầy đủ sự kiện `DELETE` (tombstone/delete marker) để thực hiện xóa cứng hoặc hợp nhất xóa tương ứng trên data warehouse và các bảng tổng hợp hạ nguồn, đồng thời chạy kiểm tra đối chiếu định kỳ số lượng khóa đã xóa giữa nguồn và đích."
+        knowledge: "Pipeline phân tích chỉ theo chế độ append-only hoặc upsert (insert/update) thường bỏ rơi tín hiệu xóa từ nguồn giao dịch, khiến data warehouse trở thành nơi lưu giữ vĩnh viễn các bản ghi đã bị xóa hợp pháp ở hệ thống gốc."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        situation: "Một search index nhận lệnh xóa bất đồng bộ nhưng indexer có thể xử lý update cũ sau delete mới, làm tài liệu xuất hiện trở lại; hãy phân tích versioning và thứ tự sự kiện."
+        resolve: "Gắn số phiên bản đơn điệu tăng hoặc dấu thời gian logic (`version` / `lamportClock` / `seqNo`) vào mọi sự kiện index và delete, cấu hình search engine chỉ áp dụng thao tác có `version` lớn hơn phiên bản hiện tại (optimistic concurrency control / external versioning) và lưu tombstone version tạm thời để từ chối mọi update cũ đến trễ."
+        knowledge: "Trong xử lý bất đồng bộ, thứ tự đến mạng không bảo đảm thứ tự phát sinh sự kiện (out-of-order delivery). Nếu thiếu kiểm soát phiên bản đơn điệu kết hợp tombstone version, một bản tin cập nhật cũ đến trễ sẽ ghi đè và hồi sinh tài liệu đã xóa."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        situation: "Một data lake lưu nhiều bản sao partitioned theo ngày và tenant; yêu cầu xóa chỉ tìm theo khóa ở bảng chính nên các file parquet dẫn xuất không được phát hiện."
+        resolve: "Lập danh mục chỉ mục vị trí lưu trữ theo `subjectId`/`tenantId` trên data lake (hoặc dùng định dạng bảng giao dịch hiện đại hỗ trợ xóa theo hàng như Iceberg/Delta Lake kèm lịch chạy compaction/vacuum để xóa tệp vật lý cũ), bảo đảm mọi bảng dẫn xuất đều nằm trong phạm vi thực thi lệnh xóa."
+        knowledge: "Kho tệp cột bất biến (immutable Parquet/ORC files) phân vùng theo ngày rất khó xóa từng dòng theo kiểu truyền thống; nếu không sử dụng table format hỗ trợ row-level delete và physical compaction hoặc tái viết partition, dữ liệu đã xóa vẫn nằm nguyên trong các tệp lịch sử."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        situation: "Một message queue giữ payload có thông tin cá nhân trong retention window dài hơn thời hạn dữ liệu nghiệp vụ; hãy xác định cách giảm payload, xóa message hoặc giới hạn quyền truy cập sau khi hết mục đích."
+        resolve: "Áp dụng mô hình claim-check pattern (chỉ truyền định danh tham chiếu không nhạy cảm trong message queue, lấy payload từ kho có kiểm soát vòng đời và xóa khi cần), đặt retention của message queue ngắn nhất có thể theo thời gian xử lý thực tế (giờ/ngày thay vì tuần/tháng), và giới hạn chặt quyền đọc trực tiếp trên topic."
+        knowledge: "Message broker lưu trữ nhật ký thông điệp theo thời gian cấu hình riêng: giữ nguyên PII trong topic có retention dài hơn dữ liệu nghiệp vụ tạo ra bản sao dữ liệu quá hạn ẩn bên trong hạ tầng truyền tải."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        situation: "Một event archive được thiết kế immutable để phục vụ replay nhưng payload chứa dữ liệu cá nhân có thể bị yêu cầu xóa; hãy đánh giá lựa chọn token hóa, tách payload và thiết kế event schema."
+        resolve: "Áp dụng kỹ thuật crypto-shredding ở mức chủ thể (mã hóa trường PII trong event bằng khóa riêng của từng `subjectId` rồi xóa khóa đó khi có yêu cầu xóa) hoặc tách PII ra khỏi event stream bất biến bằng tham chiếu đến bảng hồ sơ có thể xóa/ẩn danh (claim-check / reference data separation), giữ nguyên cấu trúc sự kiện phục vụ replay mà không còn PII."
+        knowledge: "Event sourcing bất biến xung đột trực tiếp với quyền xóa dữ liệu nếu nhúng trực tiếp PII dạng bản rõ vào lịch sử sự kiện. Tách biệt định danh tham chiếu hoặc mã hóa theo khóa chủ thể cho phép vừa replay hệ thống an toàn vừa vô hiệu hóa vĩnh viễn dữ liệu cá nhân."
+        answer: ""
+        readmeRelated: {anchorList: []}
+
+  - groupID: 6
+    groupName: "Xử lý xóa trong log, bản xuất, thiết bị đầu cuối, crypto-erasure và hủy phương tiện"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng ghi dữ liệu cá nhân vào access log, trace và error report; deletion service chỉ quét database nghiệp vụ nên dữ liệu vẫn tồn tại trong observability platform."
+        resolve: "Chặn ngay từ nguồn phát sinh bằng cách loại bỏ PII khỏi URL, log, trace và error report qua bộ lọc redaction/masking trước khi ghi; với dữ liệu log lịch sử lỡ chứa PII, đặt thời hạn retention ngắn tự động xoay vòng xóa và bổ sung bước quét/ẩn danh khi có yêu cầu xóa đặc biệt."
+        knowledge: "Log và dữ liệu quan sát được thiết kế dạng append-only tối ưu ghi nhanh chứ không tối ưu xóa ngẫu nhiên từng cá nhân. Vì vậy phòng ngừa tối thiểu hóa log (không ghi PII ngay từ đầu) kết hợp short retention hiệu quả hơn cố gắng sửa từng dòng trong kho log."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một export CSV được tải xuống thiết bị của nhân viên và sao chép vào thư mục chia sẻ; tổ chức đã xóa dữ liệu nguồn nhưng không thể thu hồi hoặc xác định các bản export ngoài hệ thống."
+        resolve: "Hạn chế tối đa tính năng tải xuất tệp thô ra máy cá nhân, thay bằng xem báo cáo trực tiếp có kiểm soát quyền trên trình duyệt; khi bắt buộc xuất tệp, áp dụng chính sách DLP, bảo vệ bằng DRM/mã hóa gắn hết hạn và lưu tại kho cộng tác quản trị được để có thể thu hồi quyền truy cập hoặc xóa từ xa khi hết hạn."
+        knowledge: "Một tệp CSV bản rõ được tải xuống thiết bị đầu cuối sẽ thoát khỏi phạm vi tác động của hệ thống xóa trung tâm. Kiểm soát bản xuất phải bắt đầu từ khâu ngăn tạo bản sao mất kiểm soát và áp đặt cơ chế hết hạn lên chính tệp xuất."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một ứng dụng di động lưu dữ liệu offline nhiều tháng và chỉ đồng bộ khi người dùng mở lại app; yêu cầu xóa từ server không được truyền tới thiết bị đã ngắt kết nối."
+        resolve: "Đặt thời hạn hết hạn cục bộ (offline TTL) cho cache dữ liệu trên ứng dụng di động buộc làm mới khi trực tuyến, kiểm tra trạng thái tài khoản/lệnh xóa ngay khi thiết bị kết nối lại qua push notification hoặc sync handshake để kích hoạt xóa sạch local storage trên thiết bị, và mã hóa kho cục bộ bằng khóa có thể thu hồi."
+        knowledge: "Thiết bị ngoại tuyến tạo ra trạng thái phân mảnh dữ liệu nằm ngoài tầm với tức thời của server; thiết kế đồng bộ hai chiều có cơ chế xử lý lệnh thu hồi (remote wipe / local cache invalidation) và giới hạn tuổi cache offline giúp khép kín vòng đời xóa."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một tenant yêu cầu xóa dữ liệu nhưng một phần thông tin nằm trong bảng dùng chung và được nhiều tenant tham chiếu; thao tác xóa trực tiếp có nguy cơ làm hỏng dữ liệu của tenant khác."
+        resolve: "Phân loại rõ dữ liệu riêng của tenant với dữ liệu dùng chung/tham chiếu: chỉ xóa các bản ghi hoặc cột liên kết thuộc riêng `tenantId` yêu cầu, sử dụng cơ chế đếm tham chiếu (reference counting) hoặc tách liên kết trước khi dọn dẹp tài nguyên dùng chung, và bắt buộc khóa phạm vi bằng `WHERE tenant_id = :targetTenantId`."
+        knowledge: "Xóa dữ liệu trong kiến trúc multi-tenant đòi hỏi phân tích phụ thuộc khóa ngoại và bảng dùng chung; thực thi xóa thiếu cô lập tenant hoặc cascade sai hướng có thể gây mất dữ liệu dây chuyền cho các khách hàng khác."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Một quy trình crypto-erasure hủy khóa mã hóa chính nhưng bản sao của data encryption key vẫn còn trong backup KMS và snapshot cấu hình; dữ liệu vẫn có thể được giải mã."
+        resolve: "Bảo đảm không xuất hoặc sao lưu DEK/KEK dành cho crypto-erasure ra ngoài vòng kiểm soát hủy khóa: tách khóa theo mục đích xóa riêng biệt không lưu trong snapshot cấu hình, vô hiệu hóa sao lưu khóa dài hạn đối với khóa dùng cho crypto-erasure và xác minh toàn bộ bản sao khóa trong HSM/KMS đều đã bị tiêu hủy hoàn toàn."
+        knowledge: "Hiệu lực của crypto-erasure tương đương với việc tiêu hủy chắc chắn mọi bản sao của khóa giải mã; nếu còn bất kỳ bản sao DEK nào tồn tại trong backup KMS hay tệp cấu hình cũ, dữ liệu vẫn chỉ là đang được mã hóa chứ chưa thực sự bị xóa."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        situation: "Một hệ thống tái sử dụng cùng data encryption key cho nhiều khách hàng để giảm chi phí, khiến việc hủy khóa của một khách hàng có thể ảnh hưởng dữ liệu của các khách hàng khác."
+        resolve: "Thiết kế mô hình khóa phân tách theo đúng đơn vị xóa nhỏ nhất (key-per-tenant hoặc key-per-subject nếu xóa theo cá nhân): mỗi khách hàng có DEK riêng biệt được bọc độc lập, để khi hủy khóa của khách hàng A chỉ làm dữ liệu của A không thể giải mã mà không ảnh hưởng bất kỳ khách hàng nào khác."
+        knowledge: "Ranh giới khóa (key granularity) phải khớp hoặc mịn hơn ranh giới xóa dữ liệu (deletion granularity). Chia sẻ khóa giữa nhiều khách hàng làm phương pháp crypto-erasure trở nên bất khả thi vì gây tác động chéo."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        situation: "Một thiết bị lưu trữ được thanh lý sau khi xóa file bằng thao tác thông thường; dữ liệu vẫn có thể khôi phục từ vùng chưa ghi đè hoặc snapshot của nhà cung cấp."
+        resolve: "Áp dụng quy trình tiêu hủy phương tiện chuẩn theo khuyến nghị NIST SP 800-88 (Clear/Purge/Destroy tùy mức độ nhạy cảm và khả năng tái sử dụng): xóa toàn bộ snapshot/volume cloud liên kết kèm hủy khóa mã hóa volume, và thực hiện ghi đè/secure erase cấp phần cứng hoặc tiêu hủy vật lý có chứng nhận trước khi thanh lý thiết bị."
+        knowledge: "Lệnh xóa tệp thông thường của hệ điều hành chỉ gỡ bỏ con trỏ chỉ mục trong bảng phân bổ tệp mà giữ nguyên nội dung nhị phân trên block đĩa cho đến khi bị ghi đè, dễ dàng bị khôi phục bằng công cụ forensic."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        situation: "Một tổ chức cần xóa dữ liệu khỏi SSD, snapshot và object versioning nhưng quy trình sanitization chỉ dựa vào lệnh delete thông thường; hãy xác định bằng chứng phù hợp cho từng loại phương tiện."
+        resolve: "Áp dụng kỹ thuật phù hợp từng loại lưu trữ: dùng lệnh cryptographic erase/sanitize chuẩn của firmware trên SSD (vì ghi đè thông thường bỏ sót vùng wear-leveling), xóa cả phiên bản hiện tại lẫn mọi object version/delete marker trong object storage versioning, xóa tường minh toàn bộ snapshot volume, và lưu chứng nhận sanitization (certificate of destruction/purge log) theo từng loại phương tiện."
+        knowledge: "SSD sử dụng cơ chế wear-leveling và over-provisioning khiến việc ghi đè cấp OS không chạm tới toàn bộ block vật lý; tương tự, object versioning và snapshot giữ nguyên các phiên bản cũ khi chỉ chạy lệnh `DELETE` mặc định."
+        answer: ""
+        readmeRelated: {anchorList: []}
+
+  - groupID: 7
+    groupName: "Tự động hóa job xóa, kiểm soát thay đổi và bằng chứng kiểm toán"
+    cases:
+      - index: 0
+        situation: "Một job retention chạy đồng thời trên nhiều worker và hai worker cùng chọn một tập bản ghi hết hạn, gây xử lý lặp và tạo trạng thái audit mâu thuẫn."
+        resolve: "Phân phối công việc xóa cho các worker bằng cơ chế khóa hoặc nhận lô nguyên tử (như `SKIP LOCKED`, phân chia partition/shard cố định cho từng worker, hoặc hàng đợi công việc có lease lock) và bảo đảm logic ghi nhận audit chỉ phát một bản ghi duy nhất khi thao tác xóa thực sự tác động bản ghi (`affectedRows > 0`)."
+        knowledge: "Nhiều worker cùng quét một tập dữ liệu quá hạn mà thiếu cơ chế điều phối khóa lô (work claiming / partitioning) sẽ tạo race condition, gây lãng phí tài nguyên, xung đột khóa DB và làm sai lệch số liệu báo cáo kiểm toán."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một deletion job bị timeout giữa chừng sau khi xóa một số partition; lần chạy tiếp theo bắt đầu từ đầu nhưng không có checkpoint, dẫn đến tải hệ thống cao và khó xác định phần còn lại."
+        resolve: "Thiết kế job xóa hỗ trợ checkpoint bền vững (lưu tiến độ theo `lastProcessedPartition` / `cursorId`) và tính chất có thể tiếp tục an toàn (resumable & idempotent): chia nhỏ lô xử lý, lưu checkpoint sau mỗi batch hoàn tất để lần chạy kế tiếp tiếp tục đúng từ điểm dừng thay vì quét lại từ đầu."
+        knowledge: "Tác vụ xóa quy mô lớn rất dễ gặp sự cố mạng hoặc vượt ngưỡng thời gian chạy (timeout); nếu không có checkpointing, job sẽ rơi vào vòng lặp thất bại liên tục ở phần đầu và không bao giờ chạm tới các phân vùng phía sau."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một đợt xóa hàng triệu bản ghi làm database lock kéo dài và ảnh hưởng giao dịch đang chạy; hãy đánh giá batching, throttling, partitioning và lịch thực thi."
+        resolve: "Áp dụng xóa theo lô nhỏ (micro-batching, ví dụ 1.000–5.000 hàng/lần kèm khoảng nghỉ/rate throttling động theo tải CPU/IOPS), chạy vào khung giờ thấp điểm, và với dữ liệu chuỗi thời gian hoặc log lớn thì thiết kế bảng phân vùng theo thời gian (time-range partitioning) để xóa nhanh bằng thao tác `DROP/TRUNCATE PARTITION` hầu như không gây lock bảng."
+        knowledge: "Một câu lệnh `DELETE` khổng lồ giữ khóa hàng/bảng lâu dài, làm phình transaction log, gây nghẽn lock và tăng replica lag nghiêm trọng. Throttled batching và drop partition là hai mẫu thiết kế chuẩn để xóa khối lượng lớn an toàn trên hệ thống sản xuất."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một retention rule mới có điều kiện sai khiến dữ liệu còn trong legal hold bị đưa vào danh sách xóa; quy trình hiện không có dry-run hoặc approval gate trước khi chạy."
+        resolve: "Bắt buộc thiết lập chế độ `dry-run` (chỉ tính toán số lượng, phân bố loại dữ liệu và đối chiếu không chạm bản ghi có legal hold để xuất báo cáo xem trước) kết hợp quy trình phê duyệt hai bước (approval gate) trước khi bật chế độ thực thi xóa cho bất kỳ quy tắc retention mới hoặc chỉnh sửa nào, kèm bất biến kiểm tra loại trừ legal hold ở tầng thực thi cuối cùng."
+        knowledge: "Xóa nhầm là lỗi không thể đảo ngược về mặt vận hành và cực kỳ nghiêm trọng khi vi phạm legal hold. Dry-run preview và hard-stop guardrails giúp phát hiện lỗi logic điều kiện lọc trước khi gây thiệt hại thực tế."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Một hệ thống đánh dấu deletion request hoàn tất dù một số downstream không phản hồi; tổ chức cần định nghĩa trạng thái pending, partial, failed và completed như thế nào."
+        resolve: "Định nghĩa máy trạng thái rõ ràng cho yêu cầu xóa: `PENDING` (đã tiếp nhận/xác minh) -> `IN_PROGRESS` (đang phân phối lệnh) -> `PARTIAL` (một số hệ thống xong, còn hệ thống đang chờ/retry) -> `FAILED` (vượt ngưỡng retry/hết SLA cần can thiệp khẩn cấp) và chỉ chuyển `COMPLETED` khi 100% hệ thống bắt buộc xác nhận hoàn tất (hoặc có ngoại lệ hợp lệ được ghi nhận tường minh)."
+        knowledge: "Mô hình trạng thái nhị phân đơn giản (pending/completed) che giấu các lỗi cục bộ ở hệ thống phụ thuộc. Phân tách rõ `PARTIAL` và `FAILED` giúp đội vận hành theo dõi SLA và xử lý dứt điểm các nút thắt downstream."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        situation: "Một báo cáo chứng minh xóa chứa nguyên bản ghi và payload trước khi xóa, vô tình tạo thêm một kho lưu trữ dữ liệu nhạy cảm; hãy thiết kế deletion evidence tối thiểu nhưng vẫn kiểm toán được."
+        resolve: "Thiết kế bản ghi bằng chứng xóa (deletion evidence/certificate) theo nguyên tắc tối thiểu hóa: chỉ lưu `requestId`, `subjectIdHash` (hash kèm salt/pepper không đảo ngược), danh sách `systemId`/`tableName`, số lượng bản ghi đã xóa, `deletedAt UTC`, `policyVersion` và mã băm đối soát trạng thái thực thi; tuyệt đối không lưu plaintext dữ liệu trước khi xóa."
+        knowledge: "Chứng minh việc xóa không đòi hỏi giữ lại bản sao dữ liệu đã xóa để đối chiếu; lưu nguyên payload trong báo cáo kiểm toán vô tình tạo ra một bản sao bí mật làm mất ý nghĩa của toàn bộ quy trình xóa."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        situation: "Một nhóm vận hành tự xác nhận việc xóa mà không có đối soát độc lập hoặc bằng chứng từ hệ thống đích; hãy xác định cách sampling và attestation để tăng độ tin cậy."
+        resolve: "Tách vai trò kiểm chứng khỏi nhóm vận hành thực thi: yêu cầu mỗi hệ thống đích trả về xác nhận có truy vết (`targetAck` + số lượng thực tế xóa), kết hợp tác vụ đối soát độc lập định kỳ kiểm tra mẫu ngẫu nhiên (random sampling) và truy vấn đếm bản ghi còn sót để đối chiếu chéo với báo cáo hoàn tất."
+        knowledge: "Tự xác nhận (self-attestation) không đáp ứng chuẩn mực kiểm toán độc lập vì dễ bỏ qua lỗi cấu hình hoặc lỗi âm thầm ở hệ thống đích. Đối chiếu chéo (reconciliation) và kiểm tra mẫu tạo bằng chứng khách quan có độ tin cậy cao."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        situation: "Một thay đổi retention policy được triển khai đồng thời trên nhiều hệ thống mà không có version hoặc effective date, khiến các job cũ và mới áp dụng hai thời hạn khác nhau."
+        resolve: "Quản lý retention policy như cấu hình có phiên bản (`policyVersion`, `effectiveFrom UTC`) từ một nguồn chân lý trung tâm (central policy registry); các job xóa phải đọc phiên bản chính sách áp dụng tại thời điểm chạy, ghi `policyVersion` vào audit log và đồng bộ rollout theo thứ tự kiểm soát để không tồn tại hai mức thời hạn xung đột."
+        knowledge: "Trong kiến trúc đa dịch vụ, triển khai thay đổi chính sách không đồng bộ thiếu versioning gây ra hành vi không nhất quán và khiến kiểm toán viên không thể xác định quy tắc nào đã áp dụng cho một đợt xóa cụ thể trong quá khứ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+
+  - groupID: 8
+    groupName: "Race condition, giám sát vận hành và ứng phó sự cố vòng đời xóa"
+    cases:
+      - index: 0
+        situation: "Một yêu cầu xóa đến cùng lúc với giao dịch cập nhật hồ sơ; hệ thống có thể xóa bản ghi rồi nhận bản cập nhật đến muộn và tạo lại dữ liệu, hãy xác định cách giải quyết race condition."
+        resolve: "Xử lý xung đột đồng thời xóa-cập nhật bằng cách gắn bản ghi tombstone/deleted state có `deletedAt`/`version` trước khi xóa cứng hoặc dùng khóa phân tán/giao dịch theo `subjectId`: mọi thao tác `UPDATE` hoặc `UPSERT` đến sau phải kiểm tra nếu chủ thể đang ở trạng thái `DELETING`/`DELETED` (trong cửa sổ an toàn) thì từ chối ghi mới và hoàn tác luồng cập nhật."
+        knowledge: "Nếu không có cơ chế đánh dấu trạng thái xóa trước (tombstone barrier) hoặc khóa theo chủ thể, giao dịch cập nhật đang chạy song song có thể biến thành thao tác chèn lại bản ghi (upsert resurrection) ngay sau khi lệnh xóa hoàn tất."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một import job chạy lại từ file cũ sau khi chủ thể đã được xóa, tạo lại hồ sơ và gửi dữ liệu sang các hệ thống downstream; hãy phân tích tombstone, suppression list và kiểm soát replay."
+        resolve: "Tích hợp bước lọc qua `suppressionList` / `deletionTombstones` (chứa hash định danh của các chủ thể đã yêu cầu xóa) vào đầu mọi pipeline import/backfill dữ liệu lịch sử để tự động bỏ qua các bản ghi từng bị xóa, đồng thời gắn vòng đời ngắn cho tệp import trung gian và xác thực nguồn nhập trước khi chạy lại."
+        knowledge: "Tác vụ nạp lại dữ liệu từ tệp cũ (historical backfill/import replay) là nguyên nhân phổ biến gây hồi sinh dữ liệu đã xóa trên diện rộng. Suppression list đóng vai trò lá chắn liên tục ngăn dữ liệu quá khứ quay trở lại vòng đời hoạt động."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một nhà cung cấp subprocessor đã kết thúc hợp đồng nhưng bản sao dữ liệu vẫn nằm trong tài khoản hỗ trợ và hệ thống backup của họ; tổ chức chưa có cơ chế thu hồi, xác nhận và kiểm tra xóa."
+        resolve: "Thực thi checklist đóng hợp đồng bên thứ ba (vendor offboarding): thu hồi ngay toàn bộ API keys, tài khoản hỗ trợ và quyền truy cập kho dữ liệu, gửi lệnh chính thức yêu cầu tiêu hủy toàn bộ dữ liệu sản xuất lẫn bản sao lưu hết hạn theo DPA, thu thập văn bản/chứng nhận xóa có chữ ký đại diện pháp lý và lưu trữ vào hồ sơ kiểm toán."
+        knowledge: "Rủi ro chuỗi cung ứng dữ liệu vẫn tiếp tục kéo dài sau khi hợp đồng kết thúc nếu quyền truy cập kỹ thuật không bị cắt ngay và không có quy trình xác nhận tiêu hủy bản sao lưu tại subprocessor."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một legal hold hết hiệu lực nhưng bộ phận pháp lý không phát thông báo giải phóng tới hệ thống tự động; dữ liệu tiếp tục được miễn retention job nhiều tháng."
+        resolve: "Yêu cầu mọi legal hold khi tạo phải có ngày rà soát định kỳ (`reviewDate`) và quy trình tự động gửi nhắc nhở tới bộ phận pháp lý; tích hợp hệ thống quản lý vụ việc pháp lý với nền tảng quản trị dữ liệu qua webhook/API để khi vụ việc chuyển sang trạng thái đóng, thông báo giải phóng tự động đẩy xuống hệ thống xóa."
+        knowledge: "Đứt gãy giao tiếp giữa quy trình pháp lý thủ công và hệ thống tự động kỹ thuật khiến các ngoại lệ tạm thời trở thành lưu giữ vĩnh viễn ngoài ý muốn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Một dashboard chỉ đếm số deletion request đã đóng mà không đo tuổi backlog, tỷ lệ downstream thành công hoặc số bản ghi quá hạn; nhóm vận hành không phát hiện hệ thống xóa đang suy giảm."
+        resolve: "Nâng cấp dashboard vận hành xóa dữ liệu theo các chỉ số sức khỏe thực chất (SLIs): tuổi của yêu cầu chờ lâu nhất (`oldestPendingAge` so với SLA pháp lý), tỷ lệ thành công theo từng hệ thống downstream, số lượng thông điệp kẹt trong DLQ, và số bản ghi quá hạn retention chưa được dọn dẹp theo từng kho."
+        knowledge: "Chỉ đếm số lượng yêu cầu đã đóng là chỉ số thiên lệch (vanity metric) không phản ánh độ trễ tồn đọng hay lỗi âm thầm ở một phân hệ phụ; chỉ số tuổi backlog và số bản ghi quá hạn mới phát hiện sớm sự suy giảm của hệ thống xóa."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        situation: "Một cuộc kiểm toán yêu cầu chứng minh toàn bộ bản sao dữ liệu đã bị xóa theo thời hạn, nhưng inventory và data lineage không đầy đủ; hãy xác định cách khoanh vùng và nêu rõ giới hạn bằng chứng."
+        resolve: "Khoanh vùng trung thực phạm vi các kho đã kiểm kê và xác minh được qua chứng cứ kỹ thuật hiện có, báo cáo minh bạch những khoảng trống trong inventory/lineage như một phát hiện kiểm toán cần khắc phục (gap disclosure — tuyệt đối không bịa bằng chứng), đồng thời lập kế hoạch khắc phục khẩn cấp bằng công cụ discovery tự động, cập nhật lineage và chạy rà soát lại các bản sao còn sót."
+        knowledge: "Tính trung thực và khả năng kiểm chứng là nền tảng của kiểm toán tuân thủ: mức độ chắc chắn của bằng chứng xóa bị giới hạn trực tiếp bởi độ bao phủ của data inventory và data lineage trong tổ chức."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        situation: "Một sự cố xóa nhầm hồ sơ đang có nghĩa vụ lưu giữ làm gián đoạn điều tra; hãy lập thứ tự ứng phó để bảo toàn chứng cứ, phục hồi nếu được phép và ngăn tái diễn."
+        resolve: "Thực hiện quy trình ứng phó sự cố theo thứ tự: (1) Cô lập và tạm dừng ngay mọi retention/deletion job liên quan để ngăn xóa lan rộng; (2) Bảo toàn nhật ký hệ thống, audit log thao tác xóa và snapshot trạng thái hiện tại phục vụ điều tra nguyên nhân gốc; (3) Đánh giá cùng bộ phận pháp lý xem có được phép khôi phục dữ liệu cần bảo toàn từ backup bất biến/replica cô lập hay không (và áp dụng lại legal hold chặt chẽ nếu khôi phục); (4) Sửa lỗi quy tắc/quyền truy cập và bổ sung dry-run + hold guardrails để ngăn tái diễn."
+        knowledge: "Sự cố xóa nhầm dữ liệu đang thuộc diện điều tra hoặc lưu giữ bắt buộc đòi hỏi hành động nhanh để chặn thiệt hại tiếp diễn và giữ nguyên tính toàn vẹn chứng cứ của quá trình khôi phục; mọi bước phục hồi từ backup phải tuân thủ chặt chẽ sự phê duyệt pháp lý và chuỗi lưu giữ chứng cứ (chain of custody)."
+        answer: ""
+        readmeRelated: {anchorList: []}

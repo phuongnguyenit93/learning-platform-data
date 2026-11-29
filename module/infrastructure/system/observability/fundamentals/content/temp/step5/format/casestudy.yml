@@ -1,0 +1,819 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Khái niệm Observability, SLI/SLO và thiết kế tín hiệu đo đạc cơ bản"
+    cases:
+      - index: 0
+        situation: "Một nền tảng đặt hàng phát hiện khách liên tục báo lỗi thanh toán nhưng máy chủ vẫn báo CPU thấp và tiến trình đang chạy; đội trực chỉ có health check nên không xác định được yêu cầu đã hỏng ở bước nào."
+        resolve: "Bổ sung bộ ba tín hiệu observability cho luồng nghiệp vụ đặt hàng – thanh toán: (1) metrics theo từng bước giao dịch (RED: tỷ lệ request, tỷ lệ lỗi theo mã/bước, phân bố latency), (2) structured logs gắn `trace_id`/`order_id` ghi nhận kết quả từng bước gọi sang cổng thanh toán, và (3) distributed tracing nối liền từ frontend gateway qua order service tới payment gateway. Lý do là health check và CPU hạ tầng không phản ánh lỗi logic, lỗi xác thực đối tác hay lỗi dữ liệu trên từng request."
+        knowledge: "Monitoring truyền thống (CPU, tiến trình sống, health check `/health`) chỉ kiểm tra trạng thái tài nguyên bề mặt theo kịch bản biết trước, trong khi Observability cho phép lý giải các trạng thái hỏng bên trong hệ thống thông qua telemetry phát ra từ chính luồng xử lý thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Sau khi tách ứng dụng nguyên khối thành sáu microservice, mỗi nhóm lưu log theo cách riêng và chỉ theo dõi CPU máy chủ; một yêu cầu đặt hàng đi qua nhiều service thất bại nhưng không có góc nhìn chung để giải thích."
+        resolve: "Chuẩn hóa quy chuẩn telemetry dùng chung trên cả sáu microservice: thống nhất định dạng structured logging (JSON với tên trường cố định `service`, `timestamp`, `level`, `trace_id`, `span_id`), bắt buộc truyền `traceparent`/`x-request-id` xuyên suốt các cuộc gọi đồng bộ và bất đồng bộ, đồng thời tập trung logs, metrics và traces về một nền tảng quan sát chung. Lý do là khi tách hệ thống phân tán, một giao dịch đi qua nhiều tiến trình độc lập nên không thể điều tra rời rạc từng máy."
+        knowledge: "Trong kiến trúc microservice, lỗi của một giao dịch đơn lẻ thường xảy ra ở ranh giới tương tác giữa các dịch vụ. Thiếu chuẩn hóa correlation context (`trace_id`) và định dạng log thống nhất khiến việc ghép nối chuỗi nguyên nhân – hệ quả xuyên qua nhiều service trở nên bất khả thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm dự án đầu tư thêm hệ thống giám sát uptime rồi tuyên bố đã có observability; trong sự cố trả kết quả sai cho khách, mọi thành phần vẫn báo healthy và các chỉ số sẵn sàng vẫn xanh."
+        resolve: "Mở rộng đo lường từ kiểm tra sống/chết (uptime/liveness) sang đo lường **chất lượng và tính đúng đắn đầu ra** ở mức nghiệp vụ và API: thêm SLI kiểm chứng tỷ lệ phản hồi hợp lệ về mặt ngữ nghĩa (như tỷ lệ đơn hàng hợp lệ, đối soát bất biến dữ liệu, synthetic checks mô phỏng luồng người dùng thật có kiểm tra nội dung trả về) kết hợp structured logs và tracing để truy vết dữ liệu sai lệch xuất phát từ bước nào. Lý do là một dịch vụ trả HTTP 200 với dữ liệu hỏng vẫn vượt qua kiểm tra uptime thông thường."
+        knowledge: "Uptime monitoring trả lời câu hỏi 'hệ thống có phản hồi không?', còn Observability trả lời 'hệ thống có đang hoạt động đúng và tại sao xảy ra bất thường?'. Lỗi logic (silent corruption) làm dữ liệu sai dù mọi probe hạ tầng đều xanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trung tâm dữ liệu ghi nhận latency tăng nhưng đội vận hành chỉ kiểm tra log lỗi; dịch vụ không phát sinh exception khi hàng đợi công việc tích tụ khiến họ thiếu tín hiệu về tình trạng thực tế."
+        resolve: "Bổ sung giám sát đầy đủ 4 Golden Signals (Latency, Traffic, Errors, **Saturation**) hoặc phương pháp USE (Utilization, **Saturation**, Errors) cho các hàng đợi, thread pool và connection pool: đo `queue_depth`, thời gian nằm trong hàng đợi (`queue_wait_duration`), độ tuổi phần tử cũ nhất và histogram latency tại từng chặng, kết hợp traces để nhìn thấy khoảng thời gian chờ trước khi thực thi. Lý do là tình trạng bão hòa (saturation) và xếp hàng làm chậm request nghiêm trọng mà không hề ném ra exception nào."
+        knowledge: "Không phải mọi suy giảm hiệu năng đều phát sinh lỗi exception trong log. Hiện tượng bão hòa tài nguyên và tích tụ hàng đợi (queuing delay) là tín hiệu đặc trưng chỉ quan sát được qua metrics Saturation và Latency phân bố (histogram/traces)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một trang thương mại điện tử thống kê tổng số request mỗi phút nhưng không biết bao nhiêu người thực sự đặt đơn thành công; bộ phận kinh doanh báo doanh thu giảm trong khi dashboard HTTP vẫn ổn định."
+        resolve: "Thiết kế thêm các **business/domain metrics** gắn với phễu nghiệp vụ cốt lõi (như số lượt thêm giỏ hàng, số đơn tạo thành công, số thanh toán thành công/thất bại theo lý do, giá trị đơn) kết hợp phân tách HTTP metrics theo `route` và `status` nghiệp vụ (không chỉ tổng request chung chung). Lý do là tổng lưu lượng HTTP vẫn có thể giữ nguyên hoặc tăng (do người dùng bấm thử lại liên tục hoặc bot) trong khi bước chuyển đổi đặt đơn thực tế đang hỏng."
+        knowledge: "Throughput HTTP tổng hợp là chỉ số quá thô vì gộp chung request xem trang, health check, retry và giao dịch thành công. Observability hiệu quả phải kết nối các chỉ số hạ tầng/HTTP với SLI phản ánh trực tiếp kết quả nghiệp vụ của người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm giao dịch đặt SLO 99,9% yêu cầu thanh toán thành công nhưng chọn SLI theo thời gian máy chủ hoạt động; khách hàng vẫn nhận lỗi nghiệp vụ trong khi endpoint có thể truy cập bình thường."
+        resolve: "Định nghĩa lại SLI gắn sát trải nghiệm thực tế của người dùng cuối đối với hành trình thanh toán: tính tỷ lệ `(số yêu cầu thanh toán thành công hợp lệ) / (tổng số yêu cầu thanh toán hợp lệ)` đo tại lớp biên dịch vụ (hoặc synthetic/RUM kết hợp server-side metrics phân biệt lỗi 5xx/lỗi xử lý nghiệp vụ nội bộ với lỗi đầu vào 4xx của khách hàng) thay vì dùng uptime của máy chủ. Lý do là máy chủ chạy 100% thời gian vẫn có thể trả lỗi xử lý giao dịch 500 hoặc lỗi kết nối đối tác ngân hàng."
+        knowledge: "SLI (Service Level Indicator) tốt phải đo lường trực tiếp kết quả tương tác mà người dùng quan tâm (availability theo request thành công, latency hoàn tất giao dịch) chứ không đo trạng thái sống của hạ tầng bên dưới (server uptime)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "API tìm kiếm bị phản ánh chậm vào giờ cao điểm nhưng báo cáo hiệu năng chỉ hiển thị thời gian xử lý trung bình 120 ms; một tỷ lệ nhỏ request kéo dài nhiều giây chưa được thể hiện."
+        resolve: "Thay thế biểu đồ giá trị trung bình (mean/average) bằng các phân vị đuôi (tail percentiles) **P95, P99, P99.9** tính từ metrics dạng **Histogram** (và hiển thị thêm biểu đồ nhiệt heatmap phân bố độ trễ), kết hợp thu thập traces cho các request vượt ngưỡng chậm (ví dụ > 1s). Lý do là giá trị trung bình bị chi phối bởi số đông request nhanh (như cache hit 10ms) nên che giấu hoàn toàn trải nghiệm tệ của nhóm người dùng gặp đuôi dài (cache miss hoặc full-table scan)."
+        knowledge: "Phân bố độ trễ của hệ thống phân tán luôn bị lệch phải (long-tail distribution), không tuân theo phân phối chuẩn. Số trung bình cộng che khuất các điểm nghẽn nghiêm trọng ảnh hưởng trực tiếp tới hàng nghìn người dùng ở phần đuôi P95/P99."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một hệ thống có cùng khối lượng request mỗi giây trong hai ngày nhưng ngày thứ hai sử dụng nhiều I/O và người dùng phàn nàn chậm hơn; dashboard hiện chỉ theo dõi throughput."
+        resolve: "Bổ sung đầy đủ các chiều tín hiệu còn thiếu vào dashboard dịch vụ theo mô hình **RED** (Rate, Errors, Duration) kết hợp **USE** cho tài nguyên I/O phía dưới (disk IOPS, I/O wait time, độ dài hàng đợi I/O, latency truy vấn DB/storage), nhờ đó thấy ngay mối liên hệ giữa gia tăng I/O saturation với phân vị latency P95/P99 của request. Lý do là throughput (RPS) giữ nguyên không có nghĩa thời gian đáp ứng mỗi request không đổi khi nghẽn I/O."
+        knowledge: "Theo định luật Little (`L = λ * W`), cùng một tốc độ đến (throughput `λ`), khi thời gian xử lý `W` tăng lên do tranh chấp I/O, số lượng request đang xử lý đồng thời `L` tăng theo cho tới khi chạm giới hạn tài nguyên và gây chậm cho toàn bộ người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Đội sản phẩm dùng số lượng exception trong log làm chỉ số lỗi toàn hệ thống; các request bị trả HTTP 503 do upstream timeout không tạo exception ứng dụng nên báo cáo thiếu nhiều lỗi."
+        resolve: "Chuyển nguồn đo SLI tỷ lệ lỗi sang **bộ đếm HTTP/gRPC response metrics** tại ranh giới tiếp nhận của người dùng (load balancer/API gateway và tầng server HTTP metrics của ứng dụng, đếm mọi phản hồi 5xx bao gồm cả `502`/`503`/`504` do gateway/proxy trả về khi upstream timeout hoặc quá tải) thay vì chỉ đếm chuỗi exception trong application log. Lý do là các lỗi xảy ra ở lớp mạng, proxy hoặc khi tiến trình bị treo/OOM sẽ không đi vào khối `catch`/logger của ứng dụng."
+        knowledge: "Đếm lỗi chỉ qua application exception log bỏ sót toàn bộ lỗi ở các tầng ngoài tiến trình ứng dụng (proxy timeout 504, circuit breaker 503, crash/OOMKilled, rớt kết nối trước khi tới code xử lý). Chỉ số lỗi chuẩn xác phải được đo tại điểm quan sát phía người gọi hoặc lớp gateway biên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Nhóm vận hành xây dashboard cho CPU, memory và disk theo từng node nhưng không gắn thông tin ứng dụng, môi trường hay dịch vụ; khi một biểu đồ tăng, đội trực không biết chủ sở hữu cần gọi."
+        resolve: "Chuẩn hóa bộ nhãn siêu dữ liệu (metadata labels/tags) bắt buộc trên mọi hạ tầng, pod và telemetry thu thập gồm `service`, `environment`, `team`/`owner` và `cluster` (ví dụ thông qua nhãn Kubernetes `app.kubernetes.io/*` truyền sang Prometheus `kube-state-metrics`/cAdvisor relabeling), đồng thời bổ sung liên kết từ dashboard node tới danh sách workload chạy trên node đó và thông tin liên hệ của đội sở hữu. Lý do là tài nguyên vật lý chỉ có ý nghĩa ứng cứu khi ánh xạ ngược được về dịch vụ và con người chịu trách nhiệm."
+        knowledge: "Telemetry hạ tầng thuần túy (node CPU/RAM/disk) thiếu ngữ cảnh định danh dịch vụ và sở hữu (`service`, `env`, `owner`) làm kéo dài thời gian định tuyến sự cố (MTTD/MTTR) vì người trực phải tự tra cứu thủ công xem workload nào đang chạy trên node bị nóng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thiết kế Metrics: Counter, Gauge, Histogram/Summary và Cardinality"
+    cases:
+      - index: 0
+        situation: "Một backend phát metric số request dưới dạng counter nhưng người phân tích đọc chênh lệch thô giữa hai thời điểm khởi động lại pod; biểu đồ xuất hiện lưu lượng âm sau một đợt rollout."
+        resolve: "Thay phép trừ thô giữa hai mốc thời gian bằng các hàm chuyên dụng cho counter của hệ thống TSDB (ví dụ dùng `rate(http_requests_total[5m])` hoặc `increase(http_requests_total[1h])` trong PromQL thay vì `metric - metric offset 5m`). Lý do là các hàm `rate()` và `increase()` tự động phát hiện thời điểm giá trị counter bị sụt giảm về 0 (counter reset) khi tiến trình khởi động lại và cộng bù phần chênh lệch hợp lệ."
+        knowledge: "Counter là loại metric tăng đơn điệu và chỉ quay về 0 khi tiến trình khởi động lại. Thực hiện phép trừ giá trị tuyệt đối trực tiếp trên counter qua thời điểm restart sẽ tạo ra giá trị âm vô nghĩa; bắt buộc phải dùng `rate()`/`increase()` có xử lý counter reset."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một worker công việc ghi metric tổng số job đã xử lý lên Prometheus nhưng sau mỗi lần restart giá trị bắt đầu lại từ không; dashboard đếm công việc trong ngày sai so với hệ thống nghiệp vụ."
+        resolve: "Dùng truy vấn `sum(increase(jobs_processed_total[24h]))` (hoặc `sum by (...) (increase(...))` tính tổng trên mọi series sinh ra trong ngày, không dùng giá trị tức thời của counter) nếu chỉ cần ước lượng xu hướng vận hành, hoặc đối với báo cáo đối soát tài chính/nghiệp vụ chính xác 100% thì đọc từ cơ sở dữ liệu giao dịch thay vì dùng TSDB scrape định kỳ vốn có nội suy. Lý do là counter trong Prometheus vốn luôn reset về 0 khi tiến trình mới khởi động và `increase()` xử lý việc cộng dồn qua các lần reset, còn dashboard đọc trực tiếp giá trị thô của counter sẽ bị mất phần tích lũy trước lúc restart."
+        knowledge: "Giá trị thô (raw value) của một Prometheus counter chỉ phản ánh số đếm từ lần tiến trình hiện tại khởi động, không phải tổng lịch sử bền vững. Ngoài ra, Prometheus dùng nội suy trên các mẫu scrape nên counter metric phù hợp cho giám sát vận hành/tốc độ hơn là kế toán đối soát chính xác từng đơn vị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Dịch vụ thanh toán dùng gauge cho số giao dịch đang xử lý nhưng dashboard cộng gauge từ nhiều pod đã bị xóa và vẫn giữ series cũ; số giao dịch đang chạy được báo cáo cao hơn thực tế."
+        resolve: "Kiểm tra cơ chế loại bỏ dữ liệu cũ (staleness) và cấu hình truy vấn dashboard: không dùng `last_over_time` với cửa sổ quá dài (như `[1h]`) khi tổng hợp `sum()` trên gauge của các pod có tên biến động, bảo đảm Prometheus thu thập theo mô hình pull chuẩn (nơi pod biến mất sẽ được đánh dấu stale ngay ở chu kỳ scrape kế tiếp) hoặc nếu dùng Pushgateway/OTel push thì xóa series cũ ngay khi pod tắt và đặt TTL/staleness phù hợp. Lý do là cộng dồn giá trị cuối cùng còn sót của các pod đã chết khiến số đang chạy bị cộng ảo."
+        knowledge: "Gauge biểu diễn giá trị tức thời (có thể tăng hoặc giảm). Khi tổng hợp gauge xuyên qua các pod có vòng đời ngắn (ephemeral), nếu hệ thống đẩy metric (push) không dọn series cũ hoặc truy vấn kéo dài cửa sổ `lookback`/`last_over_time` vượt qua thời điểm pod bị xóa, các bóng ma series cũ sẽ làm phình tổng thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng lưu độ trễ request dưới dạng counter tổng mili giây đã tiêu thụ mà không lưu phân bố từng request; nhóm không thể phân biệt nhiều yêu cầu nhanh với ít yêu cầu cực chậm."
+        resolve: "Chuyển đổi chỉ số độ trễ sang kiểu **Histogram** (với bộ các bucket ngưỡng phù hợp như `50ms, 100ms, 250ms, 500ms, 1s, 2.5s, 5s`) để lưu giữ phân bố của từng request độc lập, nhờ đó tính được cả giá trị trung bình (`rate(_sum)/rate(_count)`) lẫn các phân vị P50/P95/P99 (`histogram_quantile`). Lý do là tổng thời gian và tổng số lượng chỉ cho biết giá trị trung bình cộng mà làm mất hoàn toàn thông tin phương sai/phân bố."
+        knowledge: "Hai tập dữ liệu khác nhau hoàn toàn (ví dụ 100 request 100ms vs 99 request 10ms + 1 request 9010ms) có cùng tổng thời gian và số lượng. Để phân tích phân vị đuôi (tail latency), bắt buộc phải ghi nhận dữ liệu phân bố dạng Histogram (hoặc Native Histogram) thay vì chỉ dùng Counter tổng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm thiết kế metric histogram cho thời gian truy vấn với các bucket quá rộng; cả request 300 ms và 3 giây nằm trong cùng một khoảng, khiến p95 ước lượng quá thô để đánh giá SLA."
+        resolve: "Thiết kế lại ranh giới `buckets` của Histogram tập trung độ phân giải cao xung quanh các ngưỡng SLA/SLO mục tiêu (ví dụ nếu SLO là 500ms và 1s thì chia mịn các mức `0.1, 0.2, 0.3, 0.5, 0.75, 1.0, 1.5, 2.5, 5.0` giây), hoặc chuyển sang dùng Native/Exponential Histogram (như OpenTelemetry Exponential Histogram / Prometheus Native Histogram) nếu backend hỗ trợ để tự động chia bucket mịn mà không tốn quá nhiều series. Lý do là `histogram_quantile` nội suy tuyến tính bên trong bucket chứa phân vị nên bucket càng rộng thì sai số ước lượng càng lớn."
+        knowledge: "Hàm `histogram_quantile()` tính phân vị bằng phép nội suy tuyến tính trên bucket chứa điểm ngưỡng. Nếu một bucket trải rộng từ `0.2s` đến `5s`, sai số ước lượng P95 có thể lên tới hàng giây và làm mất ý nghĩa kiểm tra vi phạm SLA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "API đặt hàng phát histogram latency bằng các bucket khác nhau giữa phiên bản cũ và mới; khi nhóm cộng số liệu toàn cụm, đường phân vị nhận kết quả không nhất quán."
+        resolve: "Đồng nhất một cấu hình `buckets` chuẩn trên tất cả phiên bản của cùng dịch vụ trong giai đoạn chạy song song, hoặc tách riêng kết quả theo nhãn phiên bản (`version`) trước khi tính `histogram_quantile` rồi không cộng gộp `le` lệch nhau; nếu dùng chuẩn mới có thể di chuyển đồng bộ sang Native/Exponential Histogram vốn hỗ trợ gộp bucket khác độ phân giải. Lý do là phép cộng `sum by (le) (rate(..._bucket[5m]))` đòi hỏi tập nhãn `le` (upper bound) giữa các series phải khớp nhau hoàn toàn."
+        knowledge: "Histogram truyền thống (classic cumulative histogram) trong Prometheus yêu cầu mọi instance/phiên bản của cùng một metric phải chia sẻ **cùng một tập giá trị ranh giới bucket `le`**. Cộng các bucket có ranh giới `le` khác nhau làm phá vỡ tính đơn điệu tích lũy và khiến `histogram_quantile()` trả về kết quả sai lệch hoặc `NaN`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Dashboard tính trung bình của các p99 đo riêng trên từng pod để đại diện p99 toàn dịch vụ; trong giờ cao điểm, dữ liệu của pod nhiều request bị đánh đồng với pod gần như không có traffic."
+        resolve: "Thay vì tính `avg(p99_per_pod)`, hãy sử dụng metric **Histogram** (`_bucket`) từ tất cả các pod, cộng dồn bộ đếm các bucket trước theo `sum by (le) (rate(http_request_duration_seconds_bucket[5m]))` rồi mới áp dụng `histogram_quantile(0.99, ...)` một lần duy nhất trên dữ liệu đã gộp. Lý do là phép gộp các bucket cộng dồn theo đúng tỷ trọng lưu lượng thực tế của từng pod."
+        knowledge: "Về mặt toán học thống kê, các phân vị (percentile/quantile) **không có tính chất cộng gộp hay lấy trung bình**: trung bình cộng của các P99 riêng lẻ không bằng P99 của toàn bộ tập mẫu gộp, đặc biệt sai lệch nặng khi lưu lượng phân bổ không đều giữa các pod."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một người dùng đo p95 trực tiếp từ các bản summary latency riêng lẻ trên nhiều instance rồi cộng kết quả; khi số instance tăng, con số không phản ánh phân bố request tổng thể."
+        resolve: "Ngừng sử dụng `Summary` (vốn tính sẵn quantile ở phía client/ứng dụng) cho các metric cần tổng hợp xuyên nhiều pod/instance; thay thế bằng **Histogram** (cộng các `_bucket` ở tầng truy vấn rồi mới tính `histogram_quantile`), chỉ giữ `Summary` cho trường hợp theo dõi đơn lẻ từng tiến trình cố định không bao giờ cần gộp. Lý do là các giá trị quantile từ `Summary` đã mất thông tin tần suất mẫu nên không thể gộp chính xác giữa nhiều instance."
+        knowledge: "`Summary` tính trước các phân vị (0.5, 0.95, 0.99) ngay trong RAM của từng ứng dụng theo cửa sổ trượt cục bộ. Khi hệ thống có nhiều replica chạy song song, không có phép toán nào trên TSDB có thể gộp chính xác các phân vị cục bộ của `Summary` thành phân vị toàn dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Hệ thống dùng nhãn user_id trên metric số lần gọi API; sau khi có hàng triệu tài khoản, số time series tăng mạnh và hệ thống lưu metrics bị quá tải."
+        resolve: "Loại bỏ ngay nhãn `user_id` (và mọi định danh cá nhân/vô hạn khác) khỏi cấu hình metric; thay vào đó phân nhóm metric theo phân khúc hữu hạn (như `plan_tier: free|pro|enterprise` hoặc `client_type`), còn nhu cầu truy vết chi tiết theo từng `user_id` chuyển sang **structured logs** hoặc **distributed traces** (lưu dưới dạng log field / span attribute). Lý do là mỗi giá trị nhãn duy nhất sinh ra một time series riêng biệt trong TSDB."
+        knowledge: "TSDB (như Prometheus) lập chỉ mục trong RAM cho từng tổ hợp giá trị nhãn duy nhất (time series cardinality). Các nhãn có không gian giá trị không giới hạn như `user_id`, `email`, `ip` gây bùng nổ cardinality (cardinality explosion), làm cạn RAM, chậm truy vấn và sập hệ thống lưu trữ metrics."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Nhóm gắn nguyên URL chứa order_id vào nhãn route của metric HTTP; mỗi đơn hàng tạo series mới nên dashboard tăng cardinality dù số lượng endpoint cố định."
+        resolve: "Chuẩn hóa tên tuyến đường (route template) ngay tại middleware/router của ứng dụng hoặc lớp gateway trước khi ghi metric (ví dụ chuyển `/orders/984721/items` thành `/orders/{id}/items` theo pattern khớp của framework router), đồng thời bổ sung quy tắc chặn hoặc lọc bỏ các nhãn path chưa được tham số hóa ở tầng Collector (`metricstransform` / relabeling). Lý do là biến động ID trong URL biến một endpoint cố định thành hàng triệu nhãn khác nhau."
+        knowledge: "Trong chuẩn OpenTelemetry HTTP semantic conventions, nhãn `http.route` bắt buộc phải là mẫu đường dẫn đã tham số hóa (low-cardinality template như `/users/:id`), tuyệt đối không sử dụng giá trị `url.path` thô chứa ID động cho metric labels."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "API nhiều tenant gắn tenant_id vào mọi metric; vài doanh nghiệp rất lớn không phải nguyên nhân chính nhưng backend lưu trữ metrics phải quản lý hàng trăm nghìn chuỗi mới mỗi ngày."
+        resolve: "Giới hạn `tenant_id` chỉ xuất hiện trên một tập hợp nhỏ các metric SLI quan trọng nhất (như tổng request, lỗi, latency cấp dịch vụ — không gắn vào hàng chục metric nội bộ chi tiết như GC, DB pool, từng route phụ), gom các tenant nhỏ/dùng thử vào nhóm chung `tenant_tier=\"shared\"` hoặc sử dụng logs/traces có chỉ mục theo `tenant_id` cho việc điều tra chi tiết từng khách hàng. Lý do là tích Đề-các của `tenant_id × metric_name × route × status × pod` làm nhân bản số series lên gấp nhiều lần."
+        knowledge: "Tổng cardinality bằng tích số lượng giá trị của tất cả các nhãn đi kèm trên một metric. Dù số lượng `tenant_id` chỉ vài nghìn, khi nhân với số pod, số endpoint và số bucket histogram trên mọi metric trong hệ thống, tổng số time series sẽ vượt ngưỡng chịu đựng của backend metrics."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một Deployment cập nhật liên tục tạo tên pod mới cho các series có cùng metric và label pod; chi phí lưu lịch sử metrics tăng theo số lần rollout dù số replica không đổi."
+        resolve: "Loại bỏ nhãn `pod` (hoặc `instance`) khỏi các **recording rules** tổng hợp dài hạn và dashboard cấp dịch vụ (tính theo `deployment`, `service`, `namespace`), dùng `metric_relabel_configs` loại bỏ các nhãn cấp pod không cần thiết đối với các metric chi tiết cao hoặc giảm thời gian lưu trữ dữ liệu thô (raw retention) kết hợp downsampling/recording rules cho dữ liệu dài hạn. Lý do là mỗi đợt CI/CD rollout sinh ra một tập tên pod mới hoàn toàn, tạo lượng series churn lớn trong TSDB."
+        knowledge: "Hiện tượng **series churn** xảy ra khi các nhãn tạm thời như `pod` hoặc `container_id` liên tục thay đổi theo chu kỳ deploy/autoscale, khiến TSDB phải tạo mới khối chỉ mục (head block/WAL) liên tục và tăng mạnh dung lượng lưu trữ lẫn chi phí bộ nhớ cho mỗi lần truy vấn lịch sử dài ngày."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Thu thập Metrics, tổng hợp chỉ số và giám sát hàng đợi/tài nguyên"
+    cases:
+      - index: 0
+        situation: "Trong một cluster có 40 pod, metric CPU chỉ được thu thập mỗi 60 giây; các đợt CPU tăng vọt kéo dài 5 giây trong mỗi phút không xuất hiện rõ trên biểu đồ."
+        resolve: "Giảm `scrape_interval` xuống mức chi tiết hơn (ví dụ `15s` hoặc `10s`) cho các workload nhạy cảm với độ trễ và đột biến tài nguyên, đồng thời theo dõi thêm metric **CPU throttling** (`container_cpu_cfs_throttled_periods_total`) và phân bố độ trễ histogram thay vì chỉ nhìn mức trung bình CPU qua cửa sổ 60 giây. Lý do là biến động ngắn hơn chu kỳ lấy mẫu hoặc bị lấy trung bình trên cửa sổ rộng sẽ làm phẳng (smooth out) các đỉnh xung nhọn 5 giây."
+        knowledge: "Theo nguyên lý lấy mẫu Nyquist và đặc tính tích phân của `rate()` trên Prometheus, chu kỳ scrape 60s cộng với tính tốc độ trung bình trong 1–5 phút chỉ ghi nhận mức tiêu thụ trung bình trong cửa sổ đó, che khuất các đột biến ngắn hạn (micro-bursts) gây giật latency."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội vận hành tăng scrape interval lên năm phút để tiết kiệm dung lượng metrics; một worker chỉ bị nghẽn trong 30 giây nên đồ thị bỏ lỡ gần như toàn bộ tín hiệu sự cố."
+        resolve: "Khôi phục `scrape_interval` về ngưỡng tiêu chuẩn (`15s`–`30s`) để đảm bảo đủ mẫu trong cửa sổ đánh giá (`rate()` cần tối thiểu 2–4 điểm dữ liệu liên tiếp trong khoảng `[range]`), và nếu cần tiết kiệm chi phí lưu trữ dài hạn thì dùng cơ chế **downsampling / recording rules** sau khi thu thập hoặc lọc bỏ các metric thừa có cardinality cao thay vì kéo giãn `scrape_interval` lên 5 phút. Lý do là scrape 5 phút khiến các sự cố thoáng qua hoặc trạng thái gauge ngắn hạn bị lọt hoàn toàn giữa hai lần lấy mẫu."
+        knowledge: "Kéo dài `scrape_interval` lên 5 phút không chỉ làm mù mọi dao động gauge ngắn hơn 5 phút mà còn buộc cửa sổ `rate()`/`increase()` phải đặt tối thiểu `10m–15m` mới đủ mẫu, làm chậm trễ nghiêm trọng tốc độ phát hiện sự cố (MTTD)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một exporter chỉ phản hồi metrics khi ứng dụng ít tải; khi CPU của ứng dụng tăng cao, Prometheus không scrape được nhưng biểu đồ tùy chỉnh lại coi dữ liệu bị thiếu như giá trị bằng không."
+        resolve: "Tách endpoint metrics ra luồng/thread pool ưu tiên riêng không bị nghẽn bởi request nghiệp vụ (hoặc tăng `scrape_timeout` hợp lý nhưng nhỏ hơn `scrape_interval`), sửa biểu đồ dashboard để không điền mặc định `0` cho dữ liệu bị thiếu (bỏ `or vector(0)` sai ngữ nghĩa trên giá trị tải), và tạo ngay cảnh báo dựa trên metric **`up == 0`** (cùng `scrape_duration_seconds`) của Prometheus để phát hiện ngay khi target mất khả năng phản hồi scrape. Lý do là thiếu dữ liệu khi quá tải khác hoàn toàn với trạng thái tải bằng 0."
+        knowledge: "Metric tự sinh `up` của Prometheus mang giá trị `1` khi scrape thành công và `0` khi timeout hoặc lỗi kết nối. Khi một ứng dụng quá tải đến mức không trả lời `/metrics`, việc ép biểu đồ hiển thị `0` thay cho giá trị thiếu tạo ra ảo giác hệ thống đang rảnh rỗi trong lúc thực tế đang sập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Prometheus nhận dữ liệu từ nhiều node có đồng hồ lệch nhau; khi đối chiếu mức tăng request với timestamp của log, chuỗi sự kiện có thứ tự khó giải thích."
+        resolve: "Triển khai và giám sát đồng bộ thời gian NTP/chrony chuẩn UTC trên toàn bộ tất cả các node ứng dụng, Prometheus server và hệ thống thu thập log (cảnh báo ngay khi `abs(node_timex_offset_seconds)` vượt ngưỡng vài chục mili-giây), lưu ý rằng với mô hình pull chuẩn Prometheus tự gán timestamp lúc scrape (giúp metrics đồng nhất theo đồng hồ Prometheus) nhưng logs và traces vẫn dùng đồng hồ cục bộ của từng node sinh ra chúng. Lý do là lệch đồng hồ giữa node sinh log và Prometheus làm đảo ngược thứ tự nhân quả trên timeline."
+        knowledge: "Hệ thống phân tán không có đồng hồ vật lý chung hoàn toàn đồng bộ. Trong khi Prometheus gán timestamp thời điểm scrape theo đồng hồ của chính nó (trừ trường hợp remote-write/honor_timestamps), logs và traces ghi timestamp tại host nguồn, nên clock skew khiến hai tín hiệu lệch pha khi đối chiếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm tính error rate bằng cách chia số lỗi trong 5 phút cho tổng request trong 1 giờ; tỷ lệ cảnh báo biến động bất thường khi lưu lượng thay đổi theo thời gian."
+        resolve: "Đồng bộ hóa cùng một khoảng thời gian cửa sổ cho cả tử số và mẫu số trong phép tính tỷ lệ (ví dụ: `sum(rate(http_requests_total{status=~\"5..\"}[5m])) / sum(rate(http_requests_total[5m]))`), đồng thời kiểm tra cả nhãn phân tách đảm bảo tử số là tập con thực sự của mẫu số. Lý do là chia tốc độ tức thời trong 5 phút cho trung bình trượt 1 giờ làm tỷ lệ bị khuếch đại giả khi traffic vừa tăng vọt (giờ cao điểm) hoặc sụt giảm giả lúc traffic vừa hạ."
+        knowledge: "Phép tính tỷ lệ (`error_rate = errors / total`) chỉ có ý nghĩa thống kê khi tử số và mẫu số được đo trên **cùng một cửa sổ thời gian** và cùng tập điều kiện lọc. Lệch cửa sổ thời gian giữa tử số (5m) và mẫu số (1h) tạo ra độ trễ pha khiến tỷ lệ vượt quá 100% hoặc sai lệch nghiêm trọng khi lưu lượng biến thiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Trong ngày nghỉ lễ, API gần như không có request nhưng tỷ lệ lỗi trên cửa sổ rất ngắn hiển thị 100% chỉ vì một lần gọi thất bại; cảnh báo khẩn cấp đánh thức người trực."
+        resolve: "Bổ sung điều kiện ngưỡng lưu lượng tối thiểu hoặc tổng số lỗi tối thiểu vào biểu thức cảnh báo (ví dụ kết hợp `and sum(rate(http_requests_total[5m])) > 1` hoặc sử dụng chiến lược **SLO Multi-window, Multi-burn-rate** dựa trên tiêu hao Error Budget thay vì chỉ kiểm tra tỷ lệ phần trăm đơn lẻ trên cửa sổ 1 phút). Lý do là khi mẫu số tiến về 0 ở khung giờ vắng khách, chỉ 1–2 request lỗi đơn lẻ (thường do client ngắt hoặc nhiễu mạng) đã đẩy tỷ lệ lỗi lên 50–100%."
+        knowledge: "Tỷ lệ phần trăm lỗi (`error_rate`) trở nên cực kỳ nhiễu khi lưu lượng mẫu (sample size) quá nhỏ — vấn đề mẫu số nhỏ (small-sample variance). Kết hợp điều kiện lưu lượng tối thiểu hoặc dùng phương pháp Error Budget Burn Rate (đo tổng lượng lỗi so với ngân sách cả tháng) loại bỏ báo động giả vào ban đêm/ngày lễ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một dịch vụ xử lý 100 nghìn request mỗi phút với error rate 0,2% nhưng nhóm chỉ nhìn tỷ lệ phần trăm và không biết hàng trăm người dùng vẫn gặp lỗi mỗi phút."
+        resolve: "Hiển thị song song cả **tỷ lệ phần trăm lỗi (%)** lẫn **số lượng lỗi tuyệt đối mỗi giây/phút** (`sum(rate(errors[5m])) * 60`) trên dashboard, đồng thời thiết lập ngưỡng SLO thực tế tương ứng với quy mô người dùng (với 100k RPM, 0,2% tương đương 200 lỗi/phút — nếu SLO là 99,9% thì 0,2% đã là gấp đôi ngưỡng lỗi cho phép và đang đốt hết Error Budget với burn rate = 2x). Lý do là ở hệ thống lưu lượng cực lớn, một tỷ lệ phần trăm trông rất nhỏ vẫn đại diện cho hàng trăm khách hàng bị ảnh hưởng mỗi phút."
+        knowledge: "Tỷ lệ lỗi phần trăm chỉ mang tính tương đối theo tổng lưu lượng. Khi traffic lớn, 0,1%–0,2% lỗi có thể tương đương hàng trăm giao dịch thất bại mỗi phút; cần theo dõi đồng thời cả số lỗi tuyệt đối và mức tiêu hao Error Budget theo SLO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Dashboard hiển thị độ trễ của API theo từng instance nhưng không theo region; sự cố chỉ tác động một vùng nhỏ bị che bởi vùng còn lại xử lý lưu lượng lớn."
+        resolve: "Bổ sung nhãn phân tầng địa lý (`region`, `az`, `cluster`) vào hệ thống metrics (qua `external_labels` hoặc node/pod metadata) và thiết kế dashboard hỗ trợ nhóm/tách biểu đồ theo từng `region` riêng biệt (dùng biến lọc `$region` và panel breakdown `by (region)`) thay vì chỉ gộp toàn cầu hoặc liệt kê rời rạc từng `instance`. Lý do là gộp trung bình/phân vị toàn cầu sẽ để vùng có lưu lượng lớn che lấp hoàn toàn sự cố của vùng nhỏ."
+        knowledge: "Tổng hợp chỉ số qua nhiều khu vực không cân xứng lưu lượng tạo ra hiệu ứng che khuất (dilution/Simpson's paradox): một vùng chiếm 5% traffic sập hoàn toàn cũng không làm thay đổi đáng kể P95 tổng thể của cụm 95% traffic còn lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Ứng dụng ghi số lượng đơn hoàn tất thành metric nhưng bộ phận nghiệp vụ dùng múi giờ địa phương trong báo cáo; tổng theo ngày không khớp với metrics được tính trên mốc UTC."
+        resolve: "Thống nhất truyền múi giờ mong muốn vào bước truy vấn hiển thị trên dashboard (ví dụ chọn timezone địa phương trong cấu hình Grafana hoặc dùng offset múi giờ trong truy vấn ngày/giờ nếu cần xuất báo cáo theo giờ địa phương), đồng thời làm rõ sự khác biệt giữa công cụ giám sát vận hành real-time (Prometheus dùng UTC nội bộ và nội suy `increase()`) với hệ thống báo cáo đối soát doanh thu (nên truy vấn trực tiếp từ kho dữ liệu/SQL theo ranh giới ngày giờ địa phương). Lý do là ranh giới 00:00 UTC lệch 7 giờ so với 00:00 giờ Việt Nam nên tổng gom theo từng ngày sẽ cộng hai khoảng thời gian khác nhau."
+        knowledge: "Các hệ thống TSDB như Prometheus lưu trữ toàn bộ timestamp dưới dạng Unix epoch (UTC). Khi đối chiếu tổng theo ngày (`24h`) với báo cáo kinh doanh tính theo múi giờ địa phương, sự lệch pha khung giờ cắt ngày cùng sai số nội suy của TSDB luôn tạo ra chênh lệch số liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một ứng dụng ghi nhận request retry là các request mới trong metric throughput; thời điểm backend lỗi, biểu đồ lượng truy cập tăng mạnh dù số khách hàng thực sự không thay đổi."
+        resolve: "Tách biệt rõ bằng nhãn (như `is_retry=\"true|false\"` hoặc `attempt=\"1\"` vs `>1`) hoặc thành hai metric riêng giữa lưu lượng người dùng gốc (ingress/initial requests) và lưu lượng phát sinh do retry nội bộ (`upstream_retries_total`). Lý do là gộp retry vào throughput chính gây hiểu nhầm tăng trưởng tải người dùng trong lúc thực chất hệ thống đang bị khuếch đại tải do lỗi upstream (retry storm)."
+        knowledge: "Phân biệt tải gốc từ người dùng với tải nội bộ sinh ra do cơ chế retry là nguyên tắc quan trọng trong thiết kế telemetry. Nếu không gắn nhãn phân biệt retry, đồ thị throughput tăng vọt khi có sự cố sẽ làm đội điều tra chẩn đoán nhầm là đột biến traffic từ khách hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Nhóm triển khai metric cho số request ở gateway và ở backend rồi cộng cả hai thành tổng lưu lượng; cùng một request được đếm hai lần khiến báo cáo tăng bất thường sau khi thêm gateway."
+        resolve: "Ngừng cộng gộp trực tiếp metrics từ các tầng khác nhau dọc theo cùng một đường đi request; tách bạch dashboard thành từng tầng rõ ràng (`Edge/Gateway Traffic` riêng, `Backend Service Traffic` riêng, dùng nhãn `layer`/`component`) và đo tổng lưu lượng hệ thống duy nhất tại lớp biên tiếp nhận (gateway). Lý do là mỗi hop trên chuỗi gọi A -> B -> C đều ghi nhận lượt đi qua của cùng một request ban đầu."
+        knowledge: "Metrics theo tầng phản ánh công việc tại riêng tầng đó (bao gồm cả fan-out 1-to-N và retry giữa các service). Cộng dồn `rate()` của gateway và backend tạo ra lỗi đếm trùng (double counting), làm sai lệch hoàn toàn báo cáo lưu lượng thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Dịch vụ xử lý hàng đợi ghi queue depth nhưng không ghi tuổi của công việc cũ nhất; số job đang chờ ít nhưng một tác vụ của khách VIP vẫn bị treo nhiều giờ."
+        resolve: "Bổ sung metric đo **tuổi của bản ghi/job cũ nhất chưa xử lý** (`oldest_queued_job_age_seconds` hoặc `queue_head_age_seconds`) và thời gian chờ trong hàng đợi (queue wait histogram) bên cạnh `queue_depth`. Lý do là `queue_depth` thấp chỉ cho biết tổng số lượng ít, không phát hiện được tình trạng một vài job bị kẹt (poison pill/deadlock hoặc bỏ đói ưu tiên) nằm lì trong hàng đợi suốt nhiều giờ."
+        knowledge: "Độ sâu hàng đợi (`queue_depth`) là đại lượng đếm số lượng tức thời nhưng mù trước tình trạng tắc nghẽn cục bộ của từng phần tử (head-of-line blocking / stuck message). Kết hợp thêm chỉ số tuổi phần tử cũ nhất giúp phát hiện sớm tác vụ bị kẹt ngay cả khi tổng hàng đợi rất nhỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một worker đọc Kafka báo throughput ổn định nhưng consumer lag tiếp tục tăng vì tốc độ tạo sự kiện cao hơn tốc độ xử lý; dashboard hiện không có góc nhìn liên kết hai tốc độ."
+        resolve: "Đặt song song trên cùng một panel/dashboard ba chỉ số cốt lõi của hệ thống streaming: **tốc độ producer đẩy vào** (`messages_in_rate`), **tốc độ consumer xử lý** (`messages_consumed_rate`), và **consumer lag** (cả theo số offset lẫn thời gian trễ ước tính `lag_seconds = lag / consume_rate`), kèm cảnh báo dựa trên tốc độ tăng của lag và ước lượng thời gian trễ xử lý. Lý do là khi producer tăng vọt vượt công suất tối đa của consumer, consumer vẫn báo throughput ổn định ở mức trần trong khi độ trễ dữ liệu tích tụ không ngừng."
+        knowledge: "Trong hệ thống hàng đợi bất đồng bộ (Kafka/RabbitMQ), throughput ổn định của worker chỉ chứng tỏ worker đang chạy đều, không chứng minh nó theo kịp tốc độ sinh tải. Độ chênh giữa arrival rate và processing rate chính là đạo hàm của `consumer_lag`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Đội phát triển chỉ giám sát số kết nối cơ sở dữ liệu đang mở; khi connection pool hết slot, request chờ lâu trong hàng đợi nhưng tổng kết nối vẫn dưới ngưỡng cấu hình máy chủ."
+        resolve: "Thu thập bộ metrics đầy đủ của **client-side connection pool** (như HikariCP metrics: `pool_active_connections`, `pool_idle_connections`, `pool_max_connections`, `pool_pending_threads` và histogram `pool_acquire_duration_seconds`) để phát hiện ngay khi số kết nối hoạt động chạm trần `maxPoolSize` của ứng dụng và các luồng bắt đầu phải xếp hàng chờ mượn kết nối. Lý do là tổng kết nối trên máy chủ DB có thể còn thấp trong khi connection pool cục bộ của từng pod ứng dụng đã cạn sạch."
+        knowledge: "Giới hạn kết nối từ phía ứng dụng nằm ở cấu hình `maxPoolSize` của connection pool trong từng pod, thường nhỏ hơn nhiều so với `max_connections` của server database. Chỉ giám sát tổng kết nối tại server DB sẽ bỏ sót tình trạng nghẽn hàng đợi mượn kết nối ngay bên trong pool của ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Thiết kế và vận hành Logging tập trung"
+    cases:
+      - index: 0
+        situation: "Service A ghi log dạng văn bản tự do còn service B ghi JSON; khi một request thất bại qua cả hai, công cụ tìm kiếm không thể lọc theo cùng trường service và correlation_id."
+        resolve: "Chuẩn hóa toàn bộ các dịch vụ sang ghi **structured logs định dạng JSON** trên stdout/stderr theo một lược đồ chung (như OpenTelemetry Log Data Model hoặc ECS với các trường bắt buộc `timestamp`, `level`, `service`, `env`, `trace_id`, `span_id`, `correlation_id`, `message`), đồng thời dùng parser tạm thời tại tầng log collector (Fluent Bit/Vector/OTel Collector) cho service A cũ trong lúc chờ cập nhật code. Lý do là log văn bản tự do không có cấu trúc trường nhất quán nên công cụ truy vấn không lập chỉ mục và join ngữ cảnh được."
+        knowledge: "Structured logging biến mỗi dòng log thành một bản ghi khóa-giá trị có kiểu dữ liệu rõ ràng, cho phép hệ thống tập trung lập chỉ mục các trường chuẩn (`service`, `trace_id`, `status`) để lọc và đối chiếu tức thời xuyên qua nhiều microservice khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ chỉ ghi thông báo lỗi chung 'request failed' vào log; trong một đợt trả 500, đội trực không biết endpoint nào, tenant nào hay upstream nào liên quan."
+        resolve: "Bổ sung đầy đủ các trường ngữ cảnh hành động (wide event / contextual fields) vào mọi dòng log lỗi: `http.method`, `http.route`, `status_code`, `error.type`, `error.message`, `upstream_service`, `duration_ms`, `trace_id` và `tenant_id` (được đưa qua MDC/Logger context tự động cho toàn vòng đời request). Lý do là một chuỗi thông báo tĩnh không kèm ngữ cảnh thực thi không cung cấp bất kỳ manh mối nào để khoanh vùng phạm vi hay tái hiện lỗi."
+        knowledge: "Log hiệu quả phải mang theo ngữ cảnh thực thi (execution context) thông qua cơ chế như MDC (Mapped Diagnostic Context) hoặc OpenTelemetry Baggage/Attributes, giúp trả lời ngay ai, ở endpoint nào, gọi tới upstream nào bị lỗi mà không phải đọc ngược hàng trăm dòng log xung quanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng ghi log với timestamp theo giờ địa phương còn proxy ghi UTC; khi đối chiếu lỗi 502 ở proxy với sự kiện backend, nhóm xác định sai thứ tự các bước."
+        resolve: "Chuẩn hóa toàn bộ hệ thống sinh log (ứng dụng, reverse proxy, database, host OS) xuất timestamp theo chuẩn **ISO 8601 / RFC 3339 ở múi giờ UTC** (có hậu tố `Z` hoặc offset rõ ràng như `+07:00`, khuyến nghị thống nhất dùng `Z` UTC ở tầng lưu trữ) và cấu hình tầng collector/parser chuyển đổi thống nhất về UTC trước khi lưu vào kho log tập trung. Lý do là khi thiếu thông tin offset hoặc trộn giờ địa phương với UTC, công cụ tìm kiếm sắp xếp sai hoàn toàn trình tự thời gian giữa các thành phần."
+        knowledge: "Trong hệ thống phân tán, mọi nguồn telemetry phải ghi dấu thời gian chuẩn hóa về UTC kèm định dạng RFC 3339 có phần thập phân mili-giây/nano-giây. Chỉ trình bày sang giờ địa phương tại giao diện người xem (UI), không ghi giờ địa phương thiếu timezone vào dữ liệu thô."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một Deployment dùng nhiều replica với mức độ log khác nhau do cấu hình từng pod; cùng một lỗi chỉ xuất hiện trong log của một số instance làm việc tái hiện trở nên khó khăn."
+        resolve: "Quản lý cấu hình mức log (`LOG_LEVEL`) tập trung thông qua ConfigMap/biến môi trường thống nhất của Deployment (hoặc quản lý tập trung qua dynamic config server đồng bộ cho toàn bộ replica) thay vì chỉnh sửa cục bộ trên từng pod, đồng thời kiểm tra chuẩn hóa cấu hình logging trong image/Helm chart để không tồn tại thiết lập override rời rạc. Lý do là cấu hình không đồng nhất giữa các replica tạo ra điểm mù ngẫu nhiên tùy thuộc vào việc load balancer đẩy request vào pod nào."
+        knowledge: "Trong Kubernetes, mọi pod thuộc cùng một Deployment cần tuân thủ nguyên tắc bất biến và đồng nhất cấu hình (immutable & uniform configuration). Lệch `LOG_LEVEL` giữa các pod phá vỡ tính nhất quán của dữ liệu điều tra sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống chỉ lưu log ở ổ đĩa cục bộ của container; sau khi Kubernetes tạo pod mới vì hết bộ nhớ, các dòng log ngay trước thời điểm crash không còn trong công cụ truy vấn tập trung."
+        resolve: "Cấu hình ứng dụng xuất log trực tiếp ra `stdout`/`stderr` (thay vì ghi file bên trong lớp filesystem tạm của container) để kubelet ghi ra log node `/var/log/containers/` và thu thập liên tục qua DaemonSet log collector (Fluent Bit/Promtail/OTel Collector) đẩy bất đồng bộ về kho log tập trung; ngoài ra dùng `kubectl logs --previous` chỉ là biện pháp cứu hộ tạm thời khi pod vừa restart còn trên cùng node. Lý do là khi container bị OOMKilled và pod bị xóa/chuyển sang node khác, toàn bộ dữ liệu trong filesystem tạm của container đều biến mất."
+        knowledge: "Container filesystem trong Kubernetes có tính tạm thời (ephemeral): khi Pod bị thu hồi hoặc chuyển lịch sang node mới sau OOMKilled, log ghi cục bộ trong container sẽ mất vĩnh viễn. Nguyên tắc Twelve-Factor App yêu cầu ứng dụng đẩy luồng log ra `stdout`/`stderr` để DaemonSet thu thập tập trung theo thời gian thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng ghi JSON log nhưng stack trace nhiều dòng bị shipper tách thành nhiều sự kiện độc lập; nhóm tìm nguyên nhân exception chỉ thấy một phần thông tin ở từng bản ghi."
+        resolve: "Cấu hình encoder logging của ứng dụng (như Logback `logstash-logback-encoder` hoặc OpenTelemetry logging appender) để tuần tự hóa toàn bộ stack trace thành một **trường chuỗi JSON hợp lệ duy nhất** (thoát ký tự xuống dòng thành `\\n` trong một dòng JSON đơn), hoặc nếu bất khả kháng còn log văn bản nhiều dòng thì cấu hình quy tắc `multiline` parser ở log shipper (Fluent Bit/Filebeat) trước khi đẩy đi. Lý do là shipper mặc định đọc theo từng dấu xuống dòng vật lý (`\\n`) nên một stack trace thô không nằm trong chuỗi JSON hợp lệ sẽ bị chặt thành hàng chục dòng rời rạc."
+        knowledge: "Các log collector thu thập file `stdout` của container xử lý theo từng dòng (line-by-line). Ghi structured log chuẩn một sự kiện trên một dòng JSON duy nhất (JSON Lines / NDJSON) với stack trace được encode bên trong trường `stack_trace` tránh hoàn toàn lỗi tách mảnh multiline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm bật DEBUG log cho tất cả API trong giờ cao điểm; tốc độ ghi log và chi phí ingest tăng mạnh, làm độ trễ request xấu đi trong khi phần lớn log không được dùng để điều tra."
+        resolve: "Đưa mức log mặc định trên production về `INFO` (hoặc `WARN` cho các luồng cực kỳ ồn ào), chuyển việc chẩn đoán chi tiết từng request sang **distributed tracing** và chỉ dùng log cấp `INFO`/`ERROR` mang cấu trúc wide-event cô đọng; nếu cần bật `DEBUG` để điều tra lỗi khó, chỉ bật động có giới hạn phạm vi (theo logger package cụ thể, theo feature flag/header debug cho 1 user/request nhất định và tự tắt sau thời gian ngắn). Lý do là ghi `DEBUG` toàn phần trên tải cao làm bão hòa I/O/CPU serialize JSON của ứng dụng và gây phình chi phí ingest/lưu trữ."
+        knowledge: "Logging không miễn phí: chuyển đổi đối tượng sang chuỗi JSON, khóa đồng bộ buffer ghi ra stdout và truyền tải qua collector tiêu tốn CPU, I/O và băng thông mạng đáng kể. Mức `DEBUG` diện rộng trên production là phản mẫu gây suy giảm hiệu năng và tăng chi phí vận hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một dịch vụ có cơ chế lấy mẫu log chỉ giữ một phần bản ghi thành công; lúc cần đối chiếu request cá biệt, nhóm thấy khoảng trống khó phân biệt với lỗi hệ thống thu thập."
+        resolve: "Áp dụng chiến lược lấy mẫu thông minh có điều kiện: luôn giữ **100% các log lỗi (`ERROR`/`WARN`)** và log của các request chậm/bất thường, chỉ áp dụng giảm mẫu (sampling) cho log thông tin thành công bình thường (`INFO`), đồng thời gắn thêm trường metadata (như `sampled_rate`) vào log hoặc dùng metric đếm chính xác tổng số request để không dựa vào log để đếm lưu lượng; bên cạnh đó theo dõi riêng chỉ số `dropped_logs` của log collector để tách bạch mất log do chủ ý sampling với mất log do lỗi đường ống. Lý do là khi lấy mẫu mù quáng không ghi chú hay không phân biệt log lỗi, kỹ sư không biết dòng log vắng mặt là do bị drop hay sự kiện không xảy ra."
+        knowledge: "Log sampling giúp tiết kiệm chi phí lưu trữ nhưng không được làm mất tín hiệu bất thường (luôn giữ 100% lỗi) và không được dùng log đã lấy mẫu để tính số liệu thống kê tổng thể (phải dùng metrics)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Ứng dụng đưa Authorization header và thông tin thẻ thanh toán vào structured log để dễ tái hiện lỗi; hệ thống tập trung log cấp quyền tìm kiếm rộng cho nhiều nhóm vận hành."
+        resolve: "Loại bỏ ngay khỏi mã nguồn logger mọi thao tác in `Authorization`, cookie phiên, mật khẩu và số thẻ PAN/CVV (thay bằng che/masking như 4 số cuối hoặc băm không đảo ngược nếu cần đối soát), bổ sung bộ lọc redaction bắt buộc tại tầng log collector (Fluent Bit/OTel Collector) làm chốt chặn thứ hai, thu hồi/xoay vòng các token bị lộ và xóa các bản ghi chứa bí mật khỏi kho log tập trung, đồng thời phân quyền RBAC chặt chẽ theo nhóm/chức năng trên kho log. Lý do là kho log tập trung không đạt chuẩn lưu trữ dữ liệu nhạy cảm PCI-DSS và mở quyền đọc rộng gây rủi ro chiếm đoạt phiên và rò rỉ dữ liệu tài chính."
+        knowledge: "Access log và application log thường được tập trung hóa với quyền truy cập rộng cho nhiều kỹ sư vận hành. Ghi dữ liệu xác thực (Bearer token, session cookie) hoặc dữ liệu thẻ thanh toán ở dạng rõ vào log là lỗ hổng bảo mật nghiêm trọng và vi phạm tuân thủ PCI-DSS/GDPR."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Nhóm gửi log chứa email khách hàng đến nền tảng quan sát của bên thứ ba; yêu cầu bảo vệ dữ liệu mới làm lộ khoảng trống trong chính sách ẩn danh và thời gian lưu."
+        resolve: "Áp dụng quy trình **ẩn danh hoặc pseudonymize** dữ liệu PII (như `email`, số điện thoại, họ tên) ngay trong ứng dụng hoặc tại tầng OpenTelemetry Collector bên trong ranh giới hạ tầng nội bộ **trước khi** dữ liệu rời ra nền tảng bên thứ ba (thay `email` bằng mã `user_id` nội bộ hoặc giá trị băm có salt), đồng thời cấu hình chính sách lưu giữ (retention policy) theo đúng yêu cầu pháp lý và hợp đồng với nhà cung cấp SaaS (DPA). Lý do là một khi PII đã gửi ra khỏi mạng nội bộ sang kho log SaaS, việc kiểm soát xóa bỏ triệt để theo yêu cầu người dùng trở nên rất khó khăn."
+        knowledge: "Các quy định bảo vệ dữ liệu cá nhân (GDPR, PDPD) yêu cầu tối thiểu hóa dữ liệu (data minimization) và giới hạn thời gian lưu giữ đối với PII. Dữ liệu PII cần được che hoặc ẩn danh trước khi xuất ra nền tảng observability bên thứ ba."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một container bị lỗi mạng với collector log và bộ đệm shipper đầy; ứng dụng vẫn chạy nhưng các sự kiện phát sinh trong sự cố không tới được kho log tập trung."
+        resolve: "Cấu hình cho log shipper trên node (Fluent Bit/Vector/OTel Collector) sử dụng **bộ đệm đĩa bền vững (disk-backed buffer / file storage queue)** với dung lượng dự phòng đủ chứa ít nhất vài giờ mất kết nối thay vì chỉ giữ trong RAM nhỏ, bật cơ chế retry với exponential backoff khi gửi về kho log, và thiết lập cảnh báo giám sát sức khỏe đường ống log (`collector_dropped_records`, tỷ lệ lỗi exporter, dung lượng hàng đợi đĩa). Lý do là khi mạng tới kho log bị đứt đúng lúc sự cố xảy ra, bộ đệm nhỏ trong RAM đầy rất nhanh và làm rớt chính những dòng log quan trọng nhất cần để điều tra."
+        knowledge: "Bộ đệm bộ nhớ (in-memory buffer) của log agent dễ bị tràn hoặc mất sạch nếu agent restart trong sự cố mạng. Thiết kế hàng đợi đĩa cục bộ (persistent disk buffering) kèm backpressure có kiểm soát giúp bảo toàn log trong thời gian kho lưu trữ tập trung tạm thời không thể kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Hệ thống log có độ trễ ingest mười phút khi nhận tải đột biến; đội trực xem dashboard thời gian thực và tưởng không có lỗi vì chưa thấy bản ghi vừa phát sinh."
+        resolve: "Tách bạch công cụ theo dõi thời gian thực: sử dụng **Metrics** (được thu thập nhẹ và nhanh hơn nhiều, thường độ trễ dưới 15–30s) để cảnh báo và đánh giá trạng thái live trong sự cố, thay vì dựa vào dashboard đếm trên log vốn dễ bị trễ khi bão log; đồng thời nâng cấp năng lực xử lý/index của cụm log pipeline (hoặc đặt cơ chế cắt giảm/drop log rác mức `DEBUG`/`INFO` thừa ở tầng collector lúc quá tải để log `ERROR` được ưu tiên vào trước) và hiển thị chỉ số **log ingest lag** ngay trên dashboard log để người trực biết dữ liệu đang bị trễ. Lý do là khi bão sự cố sinh log tăng gấp 10–50 lần, hàng đợi index của kho log (như Elasticsearch/Loki) bị nghẽn và tạo độ trễ hiển thị."
+        knowledge: "Đường ống log xử lý khối lượng byte lớn hơn nhiều so với đường ống metrics nên dễ chịu độ trễ hàng đợi (ingest lag) khi lưu lượng đột biến. Vì vậy, metrics là nguồn chính cho cảnh báo thời gian thực, còn log pipeline cần giám sát riêng chỉ số ingest lag để tránh đánh giá nhầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Nhóm chỉ dùng level ERROR để tìm nguyên nhân lỗi đơn hàng; các event quan trọng về retry, timeout và circuit breaker lại được ghi ở WARN nên chuỗi diễn biến bị thiếu."
+        resolve: "Chuẩn hóa quy ước phân cấp log level rõ ràng trong đội phát triển (chỉ dùng `ERROR` cho thất bại cuối cùng của thao tác/request, `WARN` cho suy giảm bất thường hoặc retry/fallback còn phục hồi được) và khi điều tra sự cố luôn lọc theo **`trace_id` hoặc `correlation_id`** kết hợp xem cả hai mức `WARN` và `ERROR` (thậm chí tất cả level của giao dịch đó) thay vì chỉ lọc `level=ERROR`. Lý do là `ERROR` chỉ ghi kết quả chết cuối cùng, còn nguyên nhân dẫn tới nó (như 3 lần retry timeout hay circuit breaker mở) lại nằm ở các dòng `WARN` trước đó."
+        knowledge: "Lọc log chỉ bằng `level: ERROR` cắt đứt ngữ cảnh diễn biến trước khi lỗi xảy ra. Truy vấn theo định danh giao dịch (`trace_id`/`order_id`) xuyên qua mọi log level (`INFO`, `WARN`, `ERROR`) mới tái dựng được đầy đủ chuỗi sự kiện của sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Một ứng dụng viết log chứa mã trạng thái HTTP và thông báo ngoại lệ nhưng thiếu trace_id; dashboard lỗi có thể đếm số lần thất bại nhưng không liên kết được một lỗi cụ thể với trace."
+        resolve: "Tích hợp cơ chế **log-trace correlation** bằng cách tự động chèn `trace_id` và `span_id` từ OpenTelemetry Context hiện hành vào MDC của framework logging (như Logback/Log4j2/SLF4J qua OTel Java agent hoặc SDK) để mọi dòng structured log phát ra trong ngữ cảnh request đều tự động có cặp trường `trace_id` và `span_id`, đồng thời cấu hình data link trên Grafana/Kibana từ trường `trace_id` trong log nhảy thẳng sang hệ thống Tempo/Jaeger. Lý do là khi log không có `trace_id`, kỹ sư không thể bấm chuyển từ một bản ghi lỗi sang xem toàn bộ sơ đồ waterfall trace của request đó."
+        knowledge: "Liên kết Logs với Traces (Log-Trace Correlation) đạt được bằng cách tiêm `trace_id` và `span_id` đang hoạt động vào mọi bản ghi log. Đây là cầu nối cốt lõi giúp chuyển mượt mà từ thông báo lỗi chi tiết trong log sang bức tranh phân tán xuyên nhiều dịch vụ của trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Một request từ ứng dụng mobile đi qua gateway, service đặt hàng và thanh toán; log mỗi nơi có request_id khác nhau nên không thể tìm toàn bộ hoạt động của một giao dịch."
+        resolve: "Thiết lập cơ chế tạo và lan truyền một **Correlation ID / Trace ID thống nhất** từ lớp biên đầu tiên (hoặc từ mobile app nếu được kiểm chứng định dạng hợp lệ) đi qua API gateway rồi truyền tiếp nguyên vẹn vào mọi HTTP header/message queue header tới service đặt hàng và thanh toán (`traceparent` của W3C và/hoặc `X-Correlation-ID` chỉ tạo mới ở gateway nếu chưa có và tuyệt đối không ghi đè lại ở các service phía sau), đồng thời ghi ID này vào toàn bộ access log và application log. Lý do là nếu mỗi hop tự sinh một UUID riêng và ghi đè lên, chuỗi liên kết toàn giao dịch bị cắt đứt tại từng ranh giới dịch vụ."
+        knowledge: "Một `correlation_id` hoặc `trace_id` xuyên suốt (end-to-end) đòi hỏi quy tắc 'tạo một lần ở biên vào, bảo toàn và truyền tiếp nguyên vẹn qua mọi hop'. Việc tự ý sinh mới ở tầng trung gian khiến toàn bộ log phân mảnh thành các mảnh rời rạc không thể truy vấn chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Distributed Tracing và Context Propagation"
+    cases:
+      - index: 0
+        situation: "Trong microservice Java, nhóm đã bật distributed tracing nhưng một lời gọi REST sang hệ thống khác không chuyển trace context; giao diện trace chỉ thể hiện service đầu tiên như thể backend không hề được gọi."
+        resolve: "Kiểm tra và gắn instrumentation cho thư viện HTTP client đang dùng để thực hiện cuộc gọi REST đó (ví dụ đảm bảo dùng `RestTemplate`/`WebClient`/`OkHttp`/`Apache HttpClient` được Spring/OpenTelemetry auto-instrumentation hoặc thư viện wrapper có inject header `traceparent` vào request đi ra), tránh tự tạo instance HTTP client thô nằm ngoài quản lý của bean/agent hoặc truyền qua thread bất đồng bộ mới mà không sao chép OTel Context. Lý do là nếu HTTP client không inject `traceparent`, service phía sau sẽ tưởng đây là một request mới hoàn toàn và tạo một `trace_id` mới tách biệt."
+        knowledge: "Distributed tracing nối các span giữa hai tiến trình độc lập thông qua cơ chế **context propagation** (nhúng `traceparent` vào HTTP headers). Nếu lớp HTTP client phía gọi không inject context hoặc mất context khi nhảy sang thread pool khác, cây trace sẽ bị đứt đoạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng gửi message qua hàng đợi rồi worker xử lý vài phút sau; trace của request gốc không liên kết với trace của worker khiến thời gian chờ và xử lý bị nhầm là mất dấu."
+        resolve: "Thực hiện **context propagation qua message headers/metadata** của hàng đợi (inject `traceparent` vào Kafka headers / RabbitMQ properties lúc producer gửi message), và ở phía consumer trích xuất (extract) context đó để tạo span con hoặc tốt hơn là dùng **Span Links** (tạo trace mới cho batch/consumer có gắn `Link` trỏ về `SpanContext` của producer) theo chuẩn OpenTelemetry Messaging semantic conventions. Lý do là tác vụ bất đồng bộ qua queue có độ trễ chờ kéo dài nhiều phút hoặc fan-out nhiều-nhiều nên việc gắn `Span Link` giúp liên kết nhân quả rõ ràng mà không làm kéo dài biến dạng waterfall đồng bộ của request HTTP gốc."
+        knowledge: "Đối với giao tiếp bất đồng bộ qua message broker, trace context phải được tuần tự hóa vào header của thông điệp. Chuẩn OpenTelemetry khuyến nghị sử dụng **Span Links** (hoặc parent-child tùy mô hình 1-1 nhanh) giữa producer span và consumer span để giữ được liên kết truy vết mà không làm sai lệch thời gian đáp ứng của luồng đồng bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm tạo một trace span cho toàn bộ batch nhập 50 nghìn bản ghi; khi phát hiện chỉ 20 bản ghi lỗi, họ không phân biệt được bước thực thi gây chậm hoặc nhánh xử lý liên quan."
+        resolve: "Chia cấu trúc span theo cấp độ hợp lý: giữ một span cha cho job batch, tạo span con cho từng **lô nhỏ (chunk/sub-batch)** hoặc từng bước giai đoạn chính (như đọc file, xác thực, ghi DB), và ghi **Span Events** hoặc **Span Attributes** đếm số lỗi/loại lỗi cụ thể (kèm các bản ghi lỗi mẫu vào structured logs có gắn `trace_id` và `span_id`), tuyệt đối không tạo 50.000 span con riêng lẻ làm phình nổ hệ thống tracing. Lý do là một span đơn khổng lồ không cho thấy phần nào bên trong tốn thời gian, còn 50.000 span làm sập collector."
+        knowledge: "Độ mịn của span (span granularity) cần cân bằng giữa khả năng chẩn đoán và chi phí dữ liệu: một span quá thô che khuất nút thắt bên trong batch, nhưng tạo span cho hàng vạn vòng lặp nhỏ lại gây quá tải bộ nhớ và mạng; với chi tiết từng bản ghi lỗi trong batch lớn, hãy dùng Span Events hoặc log gắn `trace_id`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ gọi ba upstream song song nhưng tracer tạo các span con theo cách không thể hiện quan hệ thực tế; người điều tra tưởng tổng thời gian bằng tổng độ dài từng lời gọi."
+        resolve: "Sửa lại cách sử dụng SDK tracing khi chạy song song (ví dụ `CompletableFuture`/`ExecutorService`): sao chép đúng `Context` của span cha vào cả ba tác vụ con trước khi kích hoạt song song (dùng `Context.taskWrapping` / `Context.current().wrap(...)`) để mỗi lời gọi upstream tự tạo span con độc lập bắt đầu và kết thúc theo thời gian thực của riêng nó dưới cùng một `parent_span_id`, không chạy tuần tự hay tái sử dụng sai cùng một scope trên nhiều thread. Lý do là khi quan hệ cha-con và timestamp của 3 span đúng, biểu đồ Gantt/waterfall sẽ hiển thị ba thanh xếp chồng song song theo thời gian thực."
+        knowledge: "Biểu đồ waterfall của distributed trace biểu diễn trực quan tính đồng thời (concurrency) dựa trên mốc `startTime`, `duration` và `parentSpanId` của từng span. Khi Context không được lan truyền chuẩn xác sang thread pool chạy song song, cấu trúc cây cha-con bị sai lệch hoặc xếp nối tiếp giả tạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng bắt đầu một span mới cho mỗi bước nhỏ nhưng không đóng span trong nhánh xử lý lỗi; giao diện trace hiển thị các đoạn kéo dài bất thường dù request đã kết thúc."
+        resolve: "Bắt buộc đặt lệnh đóng span (`span.end()`) và đóng scope (`try (Scope scope = span.makeCurrent())`) trong khối **`finally`** (hoặc dùng cú pháp `try-with-resources` / `defer` tùy ngôn ngữ) và ghi nhận trạng thái lỗi (`span.setStatus(StatusCode.ERROR)`, `span.recordException(ex)`) trong khối `catch` trước khi thoát. Lý do là nếu một exception ném ra bỏ qua dòng `span.end()`, span đó không bao giờ được xuất sạch sẽ hoặc bị ghi nhận thời gian sai lệch/rò rỉ bộ nhớ."
+        knowledge: "Vòng đời của một span bắt đầu khi tạo và chỉ hoàn tất để đẩy ra exporter khi gọi `end()`. Quên đóng span trong các nhánh lỗi hoặc nhánh `return` sớm gây rò rỉ bộ nhớ, rò rỉ ThreadLocal scope và làm sai lệch thời lượng hiển thị trên trace UI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một gateway nhận traceparent từ client không đáng tin cậy mà không có quy tắc xác định nguồn; các trace có cùng định danh bất thường gây khó khăn khi phân biệt traffic của người dùng khác nhau."
+        resolve: "Cấu hình gateway ở ranh giới ngoài cùng **tạo mới hoàn toàn `trace_id` (root span)** cho mọi request đến từ client công cộng không tin cậy (bỏ qua hoặc lưu giá trị `traceparent` do client gửi vào một span attribute tham khảo như `client.traceparent` hoặc dùng `Span Link` nếu cần đối chiếu với ứng dụng mobile nội bộ của chính công ty), chỉ tin cậy tiếp nhận `traceparent` trực tiếp từ các hệ thống nội bộ hoặc đối tác đã xác thực. Lý do là client bên ngoài có thể gửi `trace_id` cố định/trùng lặp hoặc rác khiến toàn bộ traffic của nhiều người dùng bị trộn chung vào một trace khổng lồ."
+        knowledge: "Tin cậy mù quáng header `traceparent` từ Internet mở ra lỗ hổng trộn lẫn dữ liệu trace (trace poisoning) hoặc chèn trace ID rác làm hỏng khả năng cô lập điều tra và gây quá tải bộ nhớ tail-sampling theo `trace_id`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm phát triển đổi thư viện tracing trong một service nhưng vẫn dùng propagation format khác với các service còn lại; trace bị chia thành nhiều cây độc lập sau lần triển khai."
+        resolve: "Thống nhất một chuẩn truyền ngữ cảnh (context propagation format) duy nhất trên toàn bộ hệ sinh thái microservice — khuyến nghị chuẩn **W3C Trace Context (`traceparent`, `tracestate`)**; trong giai đoạn chuyển đổi từ thư viện cũ (như Zipkin `B3` hoặc Jaeger `uber-trace-id`), cấu hình bộ `TextMapPropagator` tổng hợp (`CompositePropagator`) ở các service chuyển tiếp để hỗ trợ đọc cả hai định dạng và phát ra chuẩn W3C thống nhất. Lý do là nếu hai dịch vụ dùng hai tên header propagation khác nhau, dịch vụ nhận sẽ không đọc được `trace_id` của dịch vụ gửi."
+        knowledge: "Distributed tracing đòi hỏi bên gửi (injector) và bên nhận (extractor) phải sử dụng cùng một giao thức mã hóa header (ví dụ W3C `traceparent` vs Zipkin `X-B3-TraceId` vs AWS `X-Amzn-Trace-Id`). Khác định dạng propagation làm đứt gãy chuỗi trace ngay tại hop chuyển đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Đội vận hành thấy một trace có thời gian 1,2 giây trong khi metric endpoint ghi p95 4 giây; collector chỉ giữ một phần trace nên các request chậm nhất có thể đã bị bỏ qua."
+        resolve: "Áp dụng **tail-based sampling** giữ 100% các trace có độ trễ vượt ngưỡng (ví dụ `latency > 2s`) và 100% các trace có lỗi, hoặc dùng **Exemplars** trên metric histogram để gắn trực tiếp `trace_id` của các mẫu chậm thực tế vào chính điểm dữ liệu P95/P99 trên biểu đồ Prometheus/Grafana. Lý do là không thể dựa vào vài trace mẫu ngẫu nhiên (head sampling) để đại diện cho phân vị đuôi P95/P99 vốn chỉ chiếm 1–5% lưu lượng."
+        knowledge: "Metrics đo lường trên 100% lưu lượng nên phản ánh chính xác P95/P99, còn tracing thường bị lấy mẫu (sampling). Khi dùng head-based random sampling tỷ lệ thấp, các request chậm hiếm hoi ở đuôi P95/P99 rất dễ bị bỏ rơi, đòi hỏi phải dùng tail sampling hoặc Metric Exemplars để bắt trúng mẫu chậm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nền tảng dùng head-based sampling ở mức 1% cho tất cả request; một lỗi chỉ xảy ra một lần mỗi nghìn request và phần lớn sự kiện lỗi không có trace tương ứng để điều tra."
+        resolve: "Chuyển kiến trúc thu thập sang **tail-based sampling** tại lớp OpenTelemetry Collector: thu thập đầy đủ (100% hoặc tỷ lệ cao từ ứng dụng nội bộ), phân tuyến theo `trace_id` (`groupbytrace` / loadbalancing exporter) về cùng một collector instance để đánh giá toàn bộ cây trace sau khi hoàn thành và giữ lại 100% trace có `status == ERROR` hoặc `latency > threshold`, trong khi chỉ giữ 1% các trace thành công bình thường. Lý do là head-based sampling quyết định bỏ trace ở ngay điểm đầu vào trước khi lỗi kịp phát sinh ở bước sau."
+        knowledge: "Head-based sampling đưa ra quyết định giữ/bỏ ngay tại root span đầu tiên nên chỉ giữ được 1% các lỗi hiếm gặp. Tail-based sampling trì hoãn quyết định lấy mẫu tại Collector cho đến khi toàn bộ span của trace kết thúc, giúp giữ lại gần như 100% các sự kiện lỗi mà vẫn kiểm soát được chi phí lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Nhóm chuyển sang tail sampling để ưu tiên trace chậm và lỗi, nhưng bộ thu thập không đủ bộ nhớ giữ dữ liệu chờ quyết định khi lưu lượng tăng; tỷ lệ trace bị mất tăng đúng giờ cao điểm."
+        resolve: "Tính toán lại kích thước RAM cho cụm OpenTelemetry Collector dùng `tail_sampling`Processor dựa trên `spans_per_second * decision_wait * avg_span_size`, đặt `decision_wait` vừa đủ ngắn (ví dụ `10s–15s`) và `num_traces` phù hợp với RAM cấp phát (bật `memory_limiter` processor để bảo vệ tránh OOMKilled), kết hợp phân mảnh tải ngang (sharding theo `trace_id` qua hai tầng Collector: lớp agent nhận -> `loadbalancingexporter` băm theo `traceID` -> cụm collector `tail_sampling`), và giảm bớt các span quá chi tiết/nhiễu (như health check) ngay từ SDK hoặc lớp đầu vào. Lý do là `tail_sampling` phải giữ toàn bộ span của mọi trace đang mở trong RAM suốt thời gian chờ `decision_wait`."
+        knowledge: "Nhược điểm vận hành lớn nhất của tail-based sampling là chi phí bộ nhớ đệm (`decision_wait * traffic`) và yêu cầu mọi span cùng một `trace_id` phải đi qua cùng một collector instance. Nếu thiếu `loadbalancingexporter` theo `traceID` và thiếu hoạch định RAM cho giờ cao điểm, collector sẽ tràn bộ nhớ hoặc rớt trace đúng lúc cần nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một dịch vụ tải cao tạo span cho mọi truy vấn SQL và lời gọi cache; chi phí truyền và lưu trace tăng nhanh nhưng người trực vẫn không biết span nào đóng góp vào độ trễ toàn request."
+        resolve: "Tối ưu hóa bằng cách: (1) Tập trung đọc phần **Critical Path (đường găng)** trên giao diện trace (chỉ ra chuỗi các span trực tiếp chặn hoàn thành request); (2) bật chế độ lấy mẫu hoặc gộp nhóm các truy vấn lặp lại quá dày (như bỏ bớt hàng trăm span `Redis GET` cực nhanh dưới 1ms hoặc thay bằng một span tổng hợp/attribute đếm số lần gọi cache `cache.hits`/`db.queries.count` trên span cha khi phát hiện mẫu N+1 query); (3) lọc bỏ các span sức khỏe (`/health`, `/metrics`) tại collector trước khi xuất. Lý do là hàng trăm span con vi mô làm nhiễu giao diện waterfall và đội chi phí lưu trữ mà không cần thiết cho việc tìm điểm nghẽn chính."
+        knowledge: "Không phải mọi hàm hay lời gọi cache vi mô đều nên sinh một span độc lập dưới tải cao. Phân tích Critical Path giúp xác định những công việc thực sự quyết định tổng thời gian chờ của request, còn các thao tác lặp nhanh có thể nén thành attributes đếm số lượng để chống phình chi phí trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "API thanh toán ghi nội dung số thẻ và thông tin định danh vào span attributes; một dashboard trace dùng chung cho nhiều bộ phận hiển thị những thuộc tính không phù hợp với phạm vi truy cập."
+        resolve: "Cấm ghi dữ liệu thanh toán (số thẻ, CVV) và PII nhạy cảm vào `Span Attributes` ngay trong code/SDK ứng dụng (chỉ lưu mã giao dịch tham chiếu không nhạy cảm), cấu hình thêm `attributes` / `redaction` processor trên OpenTelemetry Collector để xóa hoặc che mờ các khóa thuộc tính nhạy cảm nếu vô tình lọt qua, xóa dữ liệu trace vi phạm đã lưu và siết chặt phân quyền truy cập xem trace theo từng dịch vụ/nhóm. Lý do là hệ thống trace thường cho phép xem rộng phục vụ debug hiệu năng nên tuyệt đối không được chứa bí mật hay dữ liệu thẻ."
+        knowledge: "Span attributes trong distributed tracing có mức độ hiển thị rộng tương tự application logs. Lưu thông tin thẻ thanh toán hoặc thông tin xác thực cá nhân vào span attributes tạo rủi ro lộ dữ liệu nghiêm trọng và vi phạm tiêu chuẩn bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Nhóm chỉ sử dụng tên span chung 'HTTP request' cho nhiều endpoint; khi xem service map, các request thanh toán chậm bị trộn với request kiểm tra trạng thái khỏe."
+        resolve: "Đặt tên span theo quy ước chuẩn hóa chứa phương thức HTTP và **mẫu đường dẫn đã tham số hóa** (ví dụ `GET /api/v1/orders/{id}` hoặc `POST /payments`), đảm bảo framework router cập nhật tên span sau khi khớp route và cấu hình lọc bỏ các span của endpoint kiểm tra sức khỏe (`/health`, `/ready`, `/metrics`) ở tầng SDK hoặc Collector. Lý do là tên span chung chung `'HTTP request'` làm mất khả năng phân nhóm, tính độ trễ riêng theo từng API và lọc nhiễu trên biểu đồ service map."
+        knowledge: "Theo chuẩn OpenTelemetry Semantic Conventions cho HTTP server spans, tên span nên có dạng `<http.request.method> <http.route>` (mẫu đường dẫn low-cardinality). Đặt tên tĩnh duy nhất làm trộn lẫn mọi loại endpoint vào chung một nhóm thống kê trong tracing UI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Trace của một request có client span và server span ở hai service nhưng đồng hồ hai máy lệch nhau; các khoảng thời gian hiển thị chồng chéo không phù hợp với thứ tự xử lý thực tế."
+        resolve: "Triển khai và giám sát chặt chẽ dịch vụ đồng bộ thời gian NTP/chrony trên tất cả các máy chủ/node Kubernetes (đảm bảo độ lệch clock skew nhỏ hơn 1–5ms trong cùng datacenter), và khi đọc trace bị lệch thời gian tạm thời, dựa vào quan hệ nhân quả **`parent_span_id`**, thời lượng (`duration`) nội tại của từng span (tính theo monotonic clock trên cùng một máy) thay vì chỉ tin vị trí bắt đầu tuyệt đối giữa hai máy. Lý do là thời lượng một span được tính bằng đồng hồ đơn điệu cục bộ trên một máy thì đúng, nhưng mốc bắt đầu giữa hai máy phụ thuộc vào độ khớp của đồng hồ hệ thống."
+        knowledge: "Trong giao diện waterfall trace, vị trí tương đối giữa client span trên máy A và server span trên máy B phụ thuộc vào việc đồng hồ vật lý hai máy có khớp nhau không. Hiện tượng clock skew giữa các host có thể làm server span hiển thị bắt đầu *trước* client span (negative network latency giả)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Trong một luồng tác vụ bất đồng bộ, service ghi nhận sự kiện kết thúc sau khi phản hồi HTTP; trace ban đầu kết thúc sớm nên giao diện không thể hiện toàn bộ thời gian từ đặt đơn đến giao việc."
+        resolve: "Tách rõ hai khái niệm trên giao diện và thiết kế tracing: giữ trace đồng bộ phản ánh chính xác độ trễ khách hàng chờ phản hồi HTTP (`202 Accepted`), và tạo span bất đồng bộ cho các bước chạy nền phía sau (dùng `Span Link` hoặc gắn chung một `order_id`/`business_transaction_id` để truy vấn nhóm toàn bộ hành trình nghiệp vụ từ lúc đặt đơn đến lúc giao việc xong). Lý do là cố ép trace HTTP chờ các tác vụ chạy nền hàng giờ sẽ làm hỏng chỉ số latency của API và vượt quá cửa sổ `decision_wait` của collector."
+        knowledge: "Vòng đời kỹ thuật của một HTTP request bất đồng bộ kết thúc ngay khi trả về `202 Accepted`, trong khi vòng đời nghiệp vụ kéo dài qua nhiều worker nền. Dùng `Span Links` kết hợp thuộc tính định danh giao dịch nghiệp vụ giúp quan sát trọn vẹn cả hai góc nhìn mà không làm sai lệch số liệu hiệu năng API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        situation: "Một số request được proxy retry sang backend khác; trace chỉ có span cho lần gọi cuối thành công, khiến đội vận hành không nhận ra hai lần thử lỗi đã làm tăng latency."
+        resolve: "Bật instrumentation tracing ở tầng proxy/HTTP client bao gồm cả việc tạo **một span con riêng cho từng attempt thử lại** (hoặc ghi lại các Span Events và thuộc tính như `http.resend_count`) nằm dưới span cha của cuộc gọi logic tổng thể, đồng thời bổ sung metric đếm số lần retry (`upstream_retries_total`). Lý do là nếu chỉ trace ở backend thành công hoặc ghi đè span của lần thử trước, toàn bộ thời gian chờ timeout của các lần retry lỗi trước đó bị che khuất khỏi biểu đồ phân tích."
+        knowledge: "Trong mô hình tracing đầy đủ, mỗi lần gọi ra mạng thực tế (mỗi attempt) phải sinh ra một client span riêng dưới span cha của thao tác gọi đi. Nhờ đó, biểu đồ waterfall thể hiện rõ hai lần retry thất bại tốn thời gian trước khi lần thứ ba thành công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        situation: "Ứng dụng thay đổi SDK observability và phát log có trace_id nhưng exporter traces chưa bật ở production; công cụ tìm log hiện liên kết đến trace không tồn tại."
+        resolve: "Bật và xác minh cấu hình OTLP trace exporter tới Collector ở môi trường production (kiểm tra endpoint, cổng gRPC/HTTP 4317/4318, biến môi trường `OTEL_TRACES_EXPORTER=otlp` và tỷ lệ sampling hợp lý), hoặc nếu chủ động tắt sampling trace đối với một số request thì dùng cờ `sampled` trong W3C `traceparent` (chỉ gắn liên kết UI khi `trace_flags == 01` hay tồn tại trace thực tế) và chạy smoke test kiểm tra dữ liệu thực sự tới backend trace sau khi đổi SDK. Lý do là SDK vẫn sinh `trace_id` trong bộ nhớ để chèn vào log ngay cả khi exporter đang tắt (`none`) hoặc drop bởi cấu hình sampling."
+        knowledge: "Việc sinh `trace_id` trong context cục bộ (để gắn vào logs) tách biệt với việc exporter gửi được span đó tới backend lưu trữ traces. Nếu exporter bị tắt hoặc chặn mạng, liên kết từ log sang trace UI sẽ dẫn tới trang không tìm thấy (`Trace not found`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Chuẩn hóa Telemetry Pipeline, OpenTelemetry Collector và Quy ước đặt tên"
+    cases:
+      - index: 0
+        situation: "Collector OpenTelemetry nhận OTLP từ nhiều dịch vụ nhưng chỉ một số service xuất hiện trên dashboard; một nhóm ứng dụng dùng resource attribute service.name trống hoặc không nhất quán."
+        resolve: "Bắt buộc thiết lập tường minh resource attribute `service.name` (cùng `service.namespace`, `service.version`, `deployment.environment`) qua biến môi trường chuẩn `OTEL_SERVICE_NAME` / `OTEL_RESOURCE_ATTRIBUTES` trong Helm chart/Deployment template của mọi dịch vụ, kết hợp sử dụng `k8sattributes` processor trên OpenTelemetry Collector để tự động suy ra/chuẩn hóa thông tin từ nhãn pod Kubernetes (`app.kubernetes.io/name`) khi ứng dụng thiếu hoặc đặt sai. Lý do là các nền tảng observability dùng `service.name` làm khóa định danh chính để dựng danh sách dịch vụ và service map."
+        knowledge: "Trong mô hình dữ liệu OpenTelemetry, Resource Attributes mô tả thực thể phát sinh dữ liệu, trong đó `service.name` là thuộc tính bắt buộc để gom nhóm mọi metrics, logs và traces về đúng một dịch vụ trên dashboard."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm cùng đẩy metrics, logs và traces qua một collector duy nhất; khi backend lưu traces ngừng phản hồi, hàng đợi exporter đầy và cả telemetry của các tín hiệu khác cũng bị ảnh hưởng."
+        resolve: "Tách riêng các pipeline độc lập (hoặc tách deployment Collector riêng cho từng loại tín hiệu: Metrics Collector, Logs Collector, Traces Collector) với các exporter queue (`sending_queue`) và `memory_limiter` tách biệt nhau, đồng thời bật `sending_queue` kèm giới hạn bộ nhớ/đĩa riêng cho từng pipeline để sự cố nghẽn ở backend lưu traces không thể làm chặn (backpressure) luồng thu thập metrics dùng cho cảnh báo sự cố. Lý do là dùng chung một bộ nhớ và hàng đợi xử lý khiến một backend chậm kéo chết toàn bộ khả năng quan sát các tín hiệu còn lại."
+        knowledge: "Trong OpenTelemetry Collector, các pipeline `metrics`, `logs`, `traces` có thể khai báo tách biệt nhưng vẫn chia sẻ chung giới hạn RAM của tiến trình Collector (nếu chạy chung một pod). Khi backend traces nghẽn tạo backpressure làm chạm ngưỡng `memory_limiter`, toàn bộ Collector bắt đầu từ chối dữ liệu đầu vào của cả metrics và logs."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội vận hành cấu hình exporter telemetry gửi trực tiếp ra Internet từ mỗi pod; khi mạng egress của một namespace bị chặn, dashboard mất dữ liệu dù service vẫn trả request thành công."
+        resolve: "Thay đổi kiến trúc từ gửi trực tiếp từ pod ra ngoài sang mô hình **Collector tập trung nội bộ cụm** (Agent DaemonSet trên node hoặc Gateway Deployment trong cluster nhận OTLP nội bộ, có bộ đệm hàng đợi và tự kiểm soát kết nối egress qua một điểm cố định được mở tường lửa/proxy rõ ràng), tránh mở kết nối Internet trực tiếp từ từng pod ứng dụng. Lý do là điều phối egress tập trung tại Collector giúp bảo mật mạng, giảm số lượng kết nối TLS ra ngoài và tăng độ tin cậy nhờ buffering."
+        knowledge: "Gửi telemetry trực tiếp từ hàng trăm pod ứng dụng ra điểm cuối Internet bên ngoài gây phân mảnh cấu hình mạng, tăng rủi ro mất dữ liệu khi `NetworkPolicy` chặn egress theo namespace và không tận dụng được hàng đợi đệm/gom lô (batching) tập trung của Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một đội triển khai collector với cấu hình sampling giống nhau cho cả môi trường thử nghiệm và production; khi traffic tăng gấp trăm lần, lượng traces hữu ích bị giới hạn bởi ngân sách ingest."
+        resolve: "Tách cấu hình `OpenTelemetry Collector` riêng biệt theo từng môi trường: môi trường dev/staging có thể giữ tỷ lệ sampling cao (50–100%) phục vụ phát triển, còn môi trường production áp dụng **tail-based sampling** giữ 100% trace lỗi/chậm kèm lấy mẫu thấp (1–5%) cho trace bình thường, kết hợp `filter` processor loại bỏ sớm các trace nhiễu (health check, static assets) để tối ưu ngân sách ingest cho các giao dịch có giá trị. Lý do là cấu hình đồng nhất giữa hai môi trường sẽ hoặc lãng phí tiền bạc trên staging hoặc mất trace quan trọng/vượt quota trên production."
+        knowledge: "Chiến lược lấy mẫu và lọc dữ liệu trên Collector phải được hiệu chỉnh theo quy mô lưu lượng và ngân sách của từng môi trường. Áp dụng cấu hình staging lên production gây tràn quota hoặc drop ngẫu nhiên các trace lỗi quan trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Collector nhận dữ liệu với thuộc tính environment lúc là 'production' lúc là 'prod'; service map và bộ lọc dashboard chia cùng một hệ thống thành hai nhóm quan sát riêng."
+        resolve: "Chuẩn hóa tên môi trường trong tài nguyên cấu hình triển khai của tất cả dịch vụ về một từ điển chuẩn (chọn một tên duy nhất như `prod`), đồng thời cấu hình `transform` processor (hoặc `attributes` processor) ngay tại tầng OpenTelemetry Collector để tự động ánh xạ các biến thể cũ (`production`, `live` -> `prod`) về chuẩn chung trước khi xuất sang backend. Lý do là các công cụ quan sát đối chiếu chính xác chuỗi ký tự trên thuộc tính `deployment.environment`."
+        knowledge: "Tính nhất quán của Resource Attributes (`deployment.environment`, `service.name`, `cloud.region`) là điều kiện tiên quyết để ghép nối dữ liệu đa nguồn. Tận dụng tầng xử lý trung gian trên OpenTelemetry Collector giúp chuẩn hóa dữ liệu từ nhiều đội ngũ khác nhau về một chuẩn chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng phát metric số tiền giao dịch dưới đơn vị đồng còn một service khác dùng nghìn đồng; dashboard tổng hợp không có thông tin unit rõ ràng và hiển thị doanh thu lệch lớn."
+        resolve: "Chuẩn hóa một đơn vị đo lường cơ sở duy nhất cho cùng loại đại lượng nghiệp vụ trên toàn bộ các dịch vụ (ví dụ luôn dùng đơn vị cơ sở `VND` hoặc `bytes`, `seconds`), khai báo tường minh trường metadata `unit` khi khởi tạo instrument OpenTelemetry (hoặc đưa hậu tố đơn vị vào tên metric theo chuẩn Prometheus như `_vnd`, `_seconds`, `_bytes`), và sử dụng `transform` processor trên Collector chuyển đổi thống nhất nếu còn dịch vụ cũ chưa sửa được code. Lý do là cộng trực tiếp hai con số khác đơn vị đo tất yếu cho ra kết quả sai lệch hàng nghìn lần."
+        knowledge: "Theo quy ước đặt tên metric chuẩn (Prometheus & OpenTelemetry), tên metric nên kết thúc bằng đơn vị cơ sở (`_seconds`, `_bytes`, `_total`) và tuyệt đối không trộn lẫn các bội số khác nhau (mili-giây vs giây, đồng vs nghìn đồng) dưới cùng một tên metric."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm đặt tên metric và labels theo tên lớp Java thay vì khái niệm nghiệp vụ; sau refactor, dashboard giám sát dịch vụ không còn hiển thị chuỗi dữ liệu trước đó."
+        resolve: "Tái thiết kế tên metric và nhãn dựa trên **miền nghiệp vụ và vai trò dịch vụ ổn định** (ví dụ `payment_authorization_duration_seconds`, `order_checkout_total{status=...}`) độc lập với cấu trúc package/tên class Java nội bộ, tránh tự động sinh tên metric từ `getClass().getSimpleName()`, và giữ alias/compatibility hoặc cập nhật đồng bộ dashboard + alert rule qua Git mỗi khi buộc phải đổi tên metric. Lý do là cấu trúc lớp mã nguồn thay đổi thường xuyên khi refactor còn khái niệm nghiệp vụ và giao diện API giữ ổn định lâu dài."
+        knowledge: "Tên metric và bộ nhãn là hợp đồng giao tiếp (API contract) với hệ thống giám sát, dashboard và cảnh báo lâu dài. Gắn chặt tên metric vào chi tiết cài đặt nội bộ (tên class, tên package) làm gãy toàn bộ lịch sử dữ liệu và cảnh báo mỗi khi tái cấu trúc mã nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một hệ thống dùng histogram duration ở đơn vị giây nhưng dashboard hiển thị nhãn mili giây; người xem đánh giá độ trễ cao hơn hoặc thấp hơn thực tế theo sai đơn vị."
+        resolve: "Tuân thủ quy ước đặt tên hậu tố đơn vị rõ ràng trên chính tên metric (như `http_server_request_duration_seconds` theo chuẩn Prometheus/OTel) và cấu hình đúng trường **Unit (`seconds` / `s`)** trong cấu hình panel của Grafana/dashboard để công cụ tự động quy đổi hiển thị `ms` hoặc `s` nhất quán trên trục tung và tooltip (hoặc giữ thống nhất đơn vị `seconds` ở cả tên metric, `buckets` và hiển thị). Lý do là lệch giữa đơn vị dữ liệu thực (giây) với nhãn hiển thị trên trục đồ thị (ms) làm người trực đọc nhầm 0.5s thành 0.5ms (lệch 1.000 lần)."
+        knowledge: "Sai lệch đơn vị giữa tầng thu thập (instrumentation) và tầng trực quan hóa (dashboard unit) là nguồn gốc phổ biến gây hiểu nhầm nghiêm trọng về SLA. Luôn gắn đơn vị chuẩn SI cơ sở (`seconds`, `bytes`) ở tên metric và đồng bộ cấu hình Unit trên từng panel dashboard."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Continuous Profiling, GC và phân tích tài nguyên thực thi"
+    cases:
+      - index: 0
+        situation: "Máy chủ xử lý ảnh có CPU gần 100% khi chạy tác vụ; log không có exception và số request thấp, nhưng người trực chưa có CPU profile để xác định phần tính toán tiêu thụ thời gian."
+        resolve: "Thu thập **CPU Profile (Flame Graph)** của tiến trình trong đúng lúc đang chạy tác vụ nặng (bằng continuous profiler như Pyroscope/Parca/async-profiler hoặc JFR đối với Java, `pprof` đối với Go), tìm các khung hàm có độ rộng lớn nhất ở đỉnh flame graph (self-time cao) để xác định chính xác thuật toán, vòng lặp hoặc thư viện giải mã/nén ảnh đang chiếm trọn CPU. Lý do là logs và request metrics không nhìn thấy được chi phí tính toán bên trong từng hàm của một request đơn lẻ."
+        knowledge: "Continuous Profiling (biểu diễn qua Flame Graph) cho thấy phân bố thời gian CPU theo từng call stack ở cấp độ hàm và dòng code. Trục ngang của Flame Graph biểu thị tỷ lệ thời gian CPU mà mỗi hàm tiêu tốn, giúp định vị chính xác điểm nóng tính toán mà logs/metrics không thấy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng Java có độ trễ p99 tăng theo thời gian chạy; heap sử dụng tăng từng giờ rồi giảm đột ngột sau GC, trong khi metric CPU trung bình chỉ biến động nhẹ."
+        resolve: "Đối chiếu biểu đồ P99 latency với các metrics chi tiết của JVM (`jvm_memory_used_bytes` tách theo `area=\"heap\"` các vùng Old/Eden, `jvm_gc_pause_seconds_max` / `count` theo từng loại GC như Young vs Full/Mixed GC) và thu thập **Memory Allocation Profile + Heap Profile** (hoặc Heap Dump ở ngưỡng an toàn trước OOM) để xem loại đối tượng nào đang tích tụ dần vào Old Generation khiến chu kỳ Full GC nặng hơn và gây stop-the-world kéo tăng P99. Lý do là trung bình CPU thấp nhưng các khoảng dừng GC (GC pauses) làm treo toàn bộ thread ứng dụng trong vài trăm mili-giây đến vài giây."
+        knowledge: "Trong các ngôn ngữ có quản lý bộ nhớ tự động (JVM/Go), hiện tượng rò rỉ bộ nhớ chậm hoặc áp lực Old Gen khiến bộ nhớ tăng dạng răng cưa và kích hoạt các đợt Full GC dừng thế giới (Stop-The-World). Các cú dừng này ít làm tăng CPU trung bình nhưng trực tiếp đẩy vọt độ trễ đuôi P99."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội kỹ thuật thấy container Java bị OOMKilled trong giờ cao điểm; heap dump và heap profile có nhiều đối tượng lớn nhưng chưa rõ đó là cache chủ động hay đối tượng không được giải phóng."
+        resolve: "Phân tích chuỗi tham chiếu giữ sống đối tượng (**Dominator Tree** và **Path to GC Roots** trên công cụ như Eclipse MAT từ Heap Dump, hoặc so sánh Diff giữa hai snapshot **Heap Allocation/In-use Profile** tại hai thời điểm khác nhau): nếu đối tượng lớn được giữ bởi cấu trúc cache chủ động (như Caffeine/Guava/ConcurrentHashMap) thì kiểm tra giới hạn `maximumSize`/TTL và đặt tổng bộ nhớ container (`resources.limits.memory`) lớn hơn `Xmx + Metaspace + Direct/Native memory`; ngược lại nếu đường dẫn GC Root trỏ vào danh sách/listener tăng vô hạn không có cơ chế giải phóng thì sửa lỗi memory leak trong code. Lý do là nhìn số lượng đối tượng đơn lẻ không phân biệt được bộ nhớ có giới hạn (bounded cache) với rò rỉ tăng trưởng không giới hạn."
+        knowledge: "Phân tích Heap Dump qua Dominator Tree và GC Roots cho biết *ai đang giữ tham chiếu* ngăn Garbage Collector thu hồi đối tượng. Kết hợp đối chiếu với xu hướng tăng của Old Gen sau mỗi lần Full GC giúp phân biệt rõ cache cấu hình quá lớn với lỗi rò rỉ bộ nhớ (memory leak)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một worker xử lý message có số lượng object allocation tăng mạnh sau khi đổi thư viện JSON; GC pauses kéo dài, nhưng log ứng dụng chỉ ghi nhận thời gian xử lý tổng."
+        resolve: "Sử dụng **Allocation Profiler** (như Java Flight Recorder / async-profiler chế độ `-e alloc`) so sánh trước và sau khi nâng cấp thư viện JSON để xác định chính xác dòng code/hàm tạo nhiều cấp phát bộ nhớ tạm (allocation rate MB/s) và kích thước đối tượng lớn; sau đó tối ưu cấu hình hoặc đổi cách dùng thư viện (tái sử dụng `ObjectMapper`, dùng streaming parser cho payload lớn, tránh tạo chuỗi/buffer trung gian thừa). Lý do là tốc độ cấp phát đối tượng tạm quá cao làm đầy Eden nhanh chóng, ép GC chạy liên tục và đẩy nhiều đối tượng sống sót sớm sang Old Gen."
+        knowledge: "Ngay cả khi không có memory leak, tỷ lệ cấp phát bộ nhớ tạm quá cao (high allocation rate) vẫn gây áp lực nghiêm trọng lên Garbage Collector (tăng tần suất Young GC, tăng tỷ lệ promotion vào Old Gen và kéo dài GC pauses). Allocation profiling là công cụ trực tiếp phát hiện điểm nóng cấp phát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng báo thread count tăng qua từng đợt gọi đối tác; throughput không tăng và nhiều thread đợi khóa hoặc I/O, khiến biểu đồ CPU không giải thích được độ trễ."
+        resolve: "Thu thập **Thread Dump** và **Wall-Clock Profile** (khác với On-CPU profile, wall-clock profiling lấy mẫu cả các thread đang ngủ/chờ I/O/chờ lock) kết hợp theo dõi trạng thái thread JVM (`jvm_threads_states_threads` phân theo `RUNNABLE`, `BLOCKED`, `WAITING`, `TIMED_WAITING`) và traces gọi đối tác. Lý do là một thread đang nằm chờ phản hồi mạng đối tác hoặc chờ khóa không tiêu tốn CPU nên hoàn toàn tàng hình trên biểu đồ CPU usage hay On-CPU profile."
+        knowledge: "On-CPU profiling chỉ lấy mẫu các luồng đang thực thi trên nhân CPU (`RUNNABLE`), bỏ qua toàn bộ thời gian luồng bị treo ở trạng thái `BLOCKED` hay `WAITING` (chờ I/O mạng, chờ connection pool, chờ mutex). Wall-clock profiling và phân tích trạng thái thread là bắt buộc để chẩn đoán nghẽn I/O và lock."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một API bị nghẽn khi nhiều thread cùng cập nhật bộ nhớ chia sẻ; CPU profile không cho thấy hàm nóng rõ ràng, nhưng dữ liệu thread contention cho thấy phần lớn thời gian nằm ở chờ khóa."
+        resolve: "Thu thập **Lock / Mutex Contention Profile** (như JFR `JavaMonitorEnter`, async-profiler `-e lock` hoặc Go `mutex` profile) để chỉ ra chính xác đối tượng lock và stack trace của cả thread giữ khóa lâu lẫn các thread xếp hàng chờ, từ đó thu nhỏ vùng critical section, thay thế cấu trúc đồng bộ khóa thô (`synchronized` toàn hàm) bằng cấu trúc lock-free/chia mảnh (`ConcurrentHashMap`, `LongAdder`, striped locks) hoặc loại bỏ việc thực hiện I/O bên trong khối giữ khóa. Lý do là tranh chấp khóa tuần tự hóa các luồng xử lý, làm hệ thống chậm đi dù CPU tổng vẫn rảnh."
+        knowledge: "Lock contention (tranh chấp khóa đồng bộ) làm nghẽn khả năng mở rộng đa luồng (Amdahl's Law): các thread bị chặn (`BLOCKED`) xếp hàng chờ nhau tuần tự mà không dùng CPU. Chỉ có Lock/Contention profiling và Wall-clock profiling mới định vị được chính xác điểm nghẽn mutex."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm bật profiling liên tục ở mức lấy mẫu cao trên dịch vụ latency-sensitive; một số phiên bản ứng dụng bị chậm thêm dù nhu cầu quan sát ban đầu là tìm điểm nóng CPU."
+        resolve: "Hạ tần suất lấy mẫu của profiler xuống mức an toàn cho Continuous Profiling trên production (thường ~10–20ms đến 100ms sampling interval cho CPU để giữ overhead < 1–2% CPU/RAM), tắt các sự kiện chi phí cao như lấy mẫu mỗi lần cấp phát nhỏ hoặc ghi stack quá sâu liên tục trên dịch vụ siêu nhạy cảm độ trễ, và kiểm chứng tác động hiệu năng trên môi trường staging có tải thực tế trước khi bật rộng rãi. Lý do là lấy mẫu profiling ở tần số quá cao hoặc dùng instrumentation theo từng lệnh gọi hàm (thay vì sampling) tạo chi phí ngắt và thu thập stack trace rất lớn."
+        knowledge: "Continuous Profiling trên môi trường production phải dựa trên cơ chế **statistical sampling** ở tần suất vừa phải (mục tiêu tổng overhead dưới 1–2%). Nếu đặt tần suất lấy mẫu quá dày hoặc dùng tracing-level method instrumentation, chính công cụ quan sát sẽ trở thành nguyên nhân gây tăng độ trễ (observer effect)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Trong lúc điều tra, kỹ sư lấy một CPU profile trong 10 giây khi hệ thống đang nhàn rỗi; kết quả không thể giải thích lỗi chỉ xuất hiện trong đợt nhập dữ liệu hàng giờ."
+        resolve: "Kích hoạt **Continuous Profiling** chạy nền liên tục (lưu trữ các profile theo từng lát thời gian 10–60s gắn nhãn thời gian và tên dịch vụ) để có thể quay lại xem đúng cửa sổ thời gian lúc đợt nhập dữ liệu hàng giờ xảy ra (và chạy **Differential Flame Graph** so sánh khoảng thời gian chạy batch với khoảng thời gian bình thường), hoặc thiết lập trigger tự động ghi profile khi CPU/latency vượt ngưỡng. Lý do là snapshot profile thủ công 10 giây ngoài thời điểm xảy ra tải thực tế chỉ phản ánh trạng thái nhàn rỗi của tiến trình."
+        knowledge: "Ưu thế cốt lõi của Continuous Profiling so với ad-hoc profiling thủ công là luôn ghi nhận sẵn dữ liệu lịch sử theo thời gian thực. Nhờ vậy kỹ sư không cần phải 'canh me' tái hiện lỗi và có thể so sánh trực tiếp profile lúc bình thường với lúc bùng phát sự cố định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một backend có p95 xử lý request tốt nhưng p99 tăng khi GC stop-the-world; biểu đồ latency không được đối chiếu với sự kiện GC và dữ liệu profiler."
+        resolve: "Bổ sung panel `GC Pause Duration` (tối đa và tổng thời gian dừng) cùng thống kê sự kiện GC/allocation profiler đặt thẳng **cùng trục thời gian** ngay bên dưới biểu đồ P95/P99 latency của API trên dashboard dịch vụ, đồng thời gắn annotation/mốc sự kiện Full GC lên biểu đồ độ trễ để nhìn thấy sự trùng khớp tức thì; sau đó tinh chỉnh bộ thu gom rác (như chọn G1GC/ZGC phù hợp, chỉnh kích thước heap/tối ưu allocation) dựa trên bằng chứng đo được. Lý do là đối chiếu trên cùng trục thời gian xác nhận ngay P99 nhảy vọt là do runtime GC chứ không phải do database hay mạng."
+        knowledge: "Độ trễ đuôi P99 tăng đột ngột theo chu kỳ trong khi P50/P95 phẳng lì là dấu hiệu điển hình của hiện tượng Stop-The-World GC hoặc tài nguyên runtime tạm dừng. Chỉ có đối chiếu đồng bộ theo thời gian giữa Application Latency, Runtime GC metrics và Allocation Profiling mới chứng minh được nguyên nhân này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Ứng dụng xử lý tệp nén bằng nhiều thư viện; flame graph cho thấy nhiều stack CPU liên quan việc sao chép dữ liệu, nhưng đội phát triển chỉ kiểm tra thời gian truy vấn database."
+        resolve: "Tin vào bằng chứng từ dữ liệu Flame Graph: mở rộng phạm vi điều tra sang luồng xử lý bộ nhớ/nén giải nén trong ứng dụng (loại bỏ bước cấp phát mảng byte trung gian dư thừa, dùng streaming I/O/zero-copy buffer thay vì đọc-ghi sao chép toàn bộ tệp qua nhiều lớp mảng trong RAM, và đo kiểm lại trên bản benchmark). Lý do là thói quen suy đoán mặc định 'chậm là do DB' hoàn toàn sai khi hồ sơ thực thi CPU chứng minh phần lớn chu kỳ xử lý đang tiêu tốn cho việc copy buffer và nén/giải nén ngay trên RAM ứng dụng."
+        knowledge: "Nguyên tắc cốt lõi của điều tra dựa trên observability là **để dữ liệu thực chứng dẫn dắt giả thuyết**, tránh thiên kiến xác nhận (confirmation bias) như luôn đổ lỗi cho database. Flame Graph chỉ rõ chính xác hàm và tầng thư viện nào đang chiếm dụng thời gian CPU thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Thiết kế Dashboard, SLO Burn Rate và Cảnh báo hiệu quả"
+    cases:
+      - index: 0
+        situation: "Nhóm tạo dashboard tổng quan với hơn 40 biểu đồ nhưng không có phần mô tả trạng thái dịch vụ, error rate và latency; khi sự cố xảy ra người trực mất nhiều thời gian tìm biểu đồ liên quan."
+        resolve: "Tái cấu trúc dashboard theo mô hình phân tầng từ trên xuống dưới (Top-down / Row hierarchy): hàng đầu tiên luôn là **Service Health & Golden Signals / RED** (tổng lưu lượng RPS, tỷ lệ lỗi %, phân vị độ trễ P50/P95/P99 và trạng thái SLO/Error Budget), hàng tiếp theo là các phụ thuộc chính (DB, Cache, Queue, Downstream APIs), và thu gọn các biểu đồ hạ tầng/chi tiết kỹ thuật sâu hơn vào các hàng đóng mở (collapsible rows) bên dưới hoặc các dashboard drill-down riêng. Lý do là người trực cần nhìn ra câu trả lời 'dịch vụ có đang lỗi/chậm không?' trong vòng vài giây đầu tiên."
+        knowledge: "Dashboard vận hành hiệu quả tuân theo nguyên tắc giảm tải nhận thức (cognitive load): ưu tiên tín hiệu triệu chứng phía người dùng (RED/SLO) ở vị trí đầu tiên và tổ chức các biểu đồ nguyên nhân hạ tầng theo luồng điều tra phân cấp, thay vì nhồi nhét hàng chục đồ thị không thứ tự."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dashboard so sánh request rate từ hai môi trường nhưng trục tung dùng đơn vị và mức scale khác nhau; người xem kết luận lưu lượng production giảm dù dữ liệu không có thay đổi tương ứng."
+        resolve: "Đồng nhất **đơn vị đo** (ví dụ cùng là `req/s`) và **cùng giới hạn trục tung (Min/Max cố định hoặc dùng chung một trục Y)** hoặc gộp hai đường trên cùng một biểu đồ so sánh khi cần đối chiếu trực tiếp quy mô giữa hai môi trường/hai giai đoạn. Lý do là hai biểu đồ đặt cạnh nhau có trục Y tự động co giãn (auto-scale) với tỷ lệ lệch nhau hàng chục lần (như 0–10 vs 0–10.000) gây ảo giác thị giác nghiêm trọng."
+        knowledge: "Trong trực quan hóa dữ liệu giám sát, tự động co giãn trục Y độc lập hoặc khác đơn vị giữa các panel đối chiếu tạo ra sai lệch nhận thức thị giác (visual distortion). Luôn chuẩn hóa đơn vị, ký hiệu trục rõ ràng và dùng chung thang đo cho các biểu đồ mang tính so sánh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Biểu đồ dùng mức trung bình 1 giờ cho error rate trong khi outage chỉ kéo dài bốn phút; đường xu hướng trông ổn định dù nhiều request đã thất bại trong khoảng ngắn."
+        resolve: "Rút ngắn bước cửa sổ tổng hợp trên biểu đồ sự cố về ngưỡng mịn phù hợp (ví dụ dùng `$__rate_interval` hoặc `[1m]`–`[5m]` khi xem khung giờ gần) và đặt panel cảnh báo/SLO kèm theo biểu đồ phân giải cao để các cú sập 4 phút hiện rõ độ cao thực tế. Lý do là lấy trung bình trượt 1 giờ làm loãng một sự cố ngắn 4 phút đi tới 15 lần (tỷ lệ lỗi 100% trong 4 phút bị trải mỏng thành ~6.7% trên cửa sổ 1 giờ)."
+        knowledge: "Cửa sổ tổng hợp thời gian càng dài thì độ nhạy đối với đột biến ngắn hạn càng giảm (temporal smoothing). Dùng cửa sổ 1 giờ trên biểu đồ vận hành che khuất các sự cố ngắn nhưng nghiêm trọng kéo dài vài phút."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm ghép dashboard từ các metric theo namespace khác nhau nhưng biến lọc môi trường không áp dụng cho tất cả panel; một màn hình hiển thị các con số lẫn giữa staging và production."
+        resolve: "Rà soát lại từng truy vấn PromQL/LogQL của mọi panel trong dashboard để bảo đảm **100% các panel đều áp dụng đầy đủ biến template lọc chung** (như `{env=~\"$env\", cluster=~\"$cluster\", namespace=~\"$namespace\"}`), và thêm nhãn môi trường ngay vào tiêu đề panel hoặc bật kiểm tra tự động template dashboard qua CI/code (Dashboard-as-Code). Lý do là chỉ cần một panel quên biến lọc `$env` thì khi người trực chuyển sang xem `prod`, panel đó vẫn cộng gộp cả dữ liệu `staging`."
+        knowledge: "Khi sử dụng dashboard dùng chung đa môi trường thông qua biến lọc (template variables), mọi truy vấn của tất cả các panel đều phải ràng buộc chặt biến đó; bỏ sót biến ở bất kỳ panel nào sẽ tạo ra dữ liệu lai tạp gây chẩn đoán sai trong sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Màn hình giám sát dịch vụ thể hiện hai đường p95 và p99, nhưng không ghi tỷ lệ request lỗi hoặc lưu lượng; đội trực không phân biệt tình huống ít request chậm với sự cố diện rộng."
+        resolve: "Hiển thị đồng bộ bộ ba chỉ số **RED (Rate, Errors, Duration)** cạnh nhau trên cùng một hàng đầu của dashboard và áp dụng **lọc phân tách các request thành công với request lỗi** trong biểu đồ latency (hoặc ghi chú rõ latency tính trên các request thành công 2xx/3xx, vì các request lỗi nhanh như 500/404 trả về trong 1ms có thể kéo giả P95 xuống thấp một cách đánh lừa khi đang sập!). Lý do là đọc độ trễ mà tách rời khỏi lưu lượng và tỷ lệ lỗi dễ dẫn đến hiểu nhầm bản chất sự cố."
+        knowledge: "Một lỗi sập DB có thể trả lỗi 500 tức thì (latency giảm mạnh!), hoặc một bot gửi 2 request lỗi/giây ở lúc vắng khách làm P99 nhảy vọt. Chỉ khi đặt cùng lúc Rate, Errors và Duration cạnh nhau mới đánh giá đúng mức độ và tính chất sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội sản phẩm đặt SLO độ trễ cho thao tác tạo đơn nhưng dashboard chỉ tính latency của gateway; thời gian chờ các bước bất đồng bộ sau HTTP response không nằm trong phạm vi quan sát."
+        resolve: "Tách rõ hai SLO tương ứng với hai kỳ vọng khác nhau của người dùng: (1) SLO phản hồi API tiếp nhận đơn tại gateway (`POST /orders` trả về xác nhận tiếp nhận), và (2) SLO **end-to-end processing time** đo bằng metric/trace từ lúc tạo đơn (thời điểm ghi DB/event `order_created_at`) cho đến khi hoàn tất bước xử lý bất đồng bộ (`order_confirmed_at`). Lý do là đo tại HTTP gateway chỉ bao phủ phần đồng bộ cho tới lúc trả response, hoàn toàn mù trước thời gian xếp hàng và xử lý của worker bất đồng bộ phía sau."
+        knowledge: "Phạm vi đo của SLI phải khớp chính xác với ranh giới hành trình mà SLO cam kết với người dùng. Với kiến trúc bất đồng bộ (event-driven), độ trễ HTTP response ở gateway không đại diện cho thời gian hoàn thành nghiệp vụ đầu-cuối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một báo cáo SLO dùng tổng số lần trả HTTP 200 làm số thành công; dịch vụ thanh toán có response 200 chứa mã lỗi nghiệp vụ khiến chỉ số trông tốt hơn trải nghiệm thực tế."
+        resolve: "Chuyển phép tính SLI thành công từ việc chỉ đếm HTTP `200` sang dựa trên **trạng thái kết quả giao dịch nghiệp vụ** (do chính ứng dụng thanh toán ghi metric `payment_transactions_total{outcome=\"success|failed_system|failed_user\"}`, hoặc gateway/middleware đọc mã trạng thái nghiệp vụ chuẩn hóa) sao cho các phản hồi HTTP 200 chứa lỗi hệ thống nội bộ được tính là lỗi trong SLI. Lý do là nhiều API cũ/GraphQL/RPC bọc lỗi xử lý vào HTTP 200 với payload lỗi JSON."
+        knowledge: "Mã trạng thái HTTP 200 chỉ khẳng định tầng giao vận HTTP đã truyền tải phản hồi thành công, không đồng nghĩa với giao dịch nghiệp vụ thành công. SLI chuẩn xác phải đo thành công dựa trên kết quả nghiệp vụ thực tế mà người dùng nhận được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một dịch vụ có error budget còn rất ít sau ba đợt lỗi liên tiếp; nhóm chỉ xem trạng thái hiện tại xanh và tiếp tục phát hành mà không có góc nhìn xu hướng tiêu hao ngân sách."
+        resolve: "Đưa **Error Budget Remaining (%)** và biểu đồ **Error Budget Burn Rate** (xu hướng tiêu hao ngân sách lỗi trong cửa sổ SLO 28/30 ngày) lên vị trí nổi bật của dashboard dịch vụ và quy trình kiểm duyệt phát hành (Release Gate): khi Error Budget cạn kiệt hoặc chạm ngưỡng cảnh báo, tạm dừng phát hành tính năng mới để tập trung vào độ tin cậy (reliability work) theo chính sách Error Budget Policy. Lý do là trạng thái tức thời xanh chỉ cho biết *ngay giây phút này* không lỗi, không phản ánh việc dịch vụ đã xài gần hết quỹ lỗi cho phép của cả tháng."
+        knowledge: "Error Budget (`100% - SLO`) là thước đo định lượng ngân sách rủi ro cho phép trong một chu kỳ (ví dụ 30 ngày). Quản trị theo Error Budget giúp cân bằng giữa tốc độ phát hành tính năng và độ ổn định, tránh tâm lý chủ quan khi nhìn đèn xanh tức thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Hệ thống gửi cảnh báo CPU cao mỗi khi chạy batch đêm, dù batch nằm trong lịch vận hành bình thường; người trực bỏ qua nhiều cảnh báo và bỏ lỡ một sự cố khác thực sự ảnh hưởng khách."
+        resolve: "Gỡ bỏ các cảnh báo dựa trên tài nguyên thô không có tác động người dùng (`CPU > 80%` đơn thuần mà dịch vụ không chậm, không lỗi) hoặc tách lịch cảnh báo/ngưỡng cho workload batch theo đúng hành vi bình thường (chỉ báo động khi batch bị lỗi, vượt thời hạn hoàn thành SLA hoặc làm suy giảm SLI của các dịch vụ trực tuyến). Lý do là cảnh báo về hiện tượng vận hành bình thường tạo ra **alert fatigue**, làm người trực chai lì phản xạ và bỏ sót sự cố thật."
+        knowledge: "Nguyên tắc vàng của cảnh báo hiện đại (Philosophy of Alerting): chỉ gửi phân trang đánh thức người trực (page) đối với các **triệu chứng ảnh hưởng trực tiếp tới người dùng / SLO** và **có thể hành động ngay (actionable)**. Cảnh báo CPU cao khi chạy batch theo lịch là nhiễu thuần túy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Đội vận hành đặt alert error rate trên cửa sổ một phút; khi traffic thấp, một request lỗi làm điện thoại trực reo, còn khi lỗi tăng từ từ qua nhiều phút thì cảnh báo đến muộn."
+        resolve: "Chuyển sang quy tắc cảnh báo **Multi-Window, Multi-Burn-Rate (MWMBR)** theo chuẩn Google SRE Workbook: kết hợp nhiều cặp cửa sổ ngắn và dài (ví dụ tốc độ đốt budget `14.4x` trên cặp cửa sổ `1h` và `5m` cho page khẩn cấp khi lỗi bùng phát nhanh, và tốc độ đốt `6x` trên cặp `6h` và `30m` hoặc `1x` trên `3d` và `6h` cho lỗi rò rỉ chậm kéo dài), đồng thời bảo đảm cả hai cửa sổ dài và ngắn cùng vượt ngưỡng để vừa chống nhiễu khi traffic thấp vừa phát hiện nhanh khi lỗi lớn. Lý do là một cửa sổ cố định đơn lẻ không bao giờ xử lý tốt cả sự cố bùng phát nhanh lẫn sự cố rò rỉ chậm."
+        knowledge: "Cảnh báo tỷ lệ lỗi trên một cửa sổ ngắn cố định gặp hai điểm yếu: nhạy quá mức với mẫu nhỏ lúc ít tải và mù trước lỗi rò rỉ chậm nhưng kéo dài. Mô hình Multi-Window Multi-Burn-Rate đo lường tốc độ tiêu hao Error Budget đồng thời ở cửa sổ ngắn (xác nhận đang xảy ra) và cửa sổ dài (đảm bảo đủ ý nghĩa thống kê)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một API có latency p99 cao nhưng số request rất ít và không ảnh hưởng thao tác quan trọng; mức độ khẩn cấp của alert đang ngang với dịch vụ thanh toán ngừng hoạt động."
+        resolve: "Phân loại lại `severity` và ngưỡng SLO theo **mức độ quan trọng nghiệp vụ (service tier)** và **tác động người dùng**: hạ mức cảnh báo của API ít quan trọng/ít lưu lượng xuống `warning` hoặc `ticket` (gửi kênh chat/ticket xử lý giờ hành chính) thay vì `critical/page`, chỉ giữ mức `critical` đánh thức người trực cho các luồng cốt lõi ảnh hưởng lớn tới khách hàng hoặc thanh toán. Lý do là đánh thức kỹ sư giữa đêm cho một API phụ không quan trọng gây kiệt sức nhân sự và làm mờ thứ tự ưu tiên khi có nhiều sự cố cùng lúc."
+        knowledge: "Mức độ khẩn cấp của cảnh báo (`severity`) phải phản ánh mức độ nghiêm trọng của tác động tới người dùng và doanh nghiệp, không dùng chung một ngưỡng kỹ thuật cứng cho mọi dịch vụ. Phân tầng dịch vụ (Tier 0/1/2) là nền tảng để thiết kế SLO và chính sách phản ứng hợp lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Prometheus alert firing nhưng Alertmanager không gửi thông báo do một silence từ ca bảo trì trước còn hiệu lực; đội trực chỉ quan sát hệ thống nhận cảnh báo nên không biết dữ liệu vẫn được thu thập."
+        resolve: "Bổ sung panel hiển thị trực tiếp trạng thái **`ALERTS` từ Prometheus** (`firing` và `pending`) cùng danh sách **Active Silences** trên dashboard tổng quan của dịch vụ, thiết lập quy trình rà soát và đóng silence mồ côi khi bàn giao ca trực (kèm bắt buộc comment + thời hạn ngắn tối đa cho silence), đồng thời tách biệt kiểm tra tình trạng lỗi thực tế trên dashboard SLI với trạng thái gửi thông báo của Alertmanager. Lý do là silence chỉ ngăn Alertmanager gửi notification chứ không làm tắt điều kiện firing trên Prometheus."
+        knowledge: "Luồng thông báo có thể bị chặn bởi Silence hoặc Mute Time Interval tại Alertmanager trong khi dữ liệu metrics và trạng thái `firing` trong Prometheus vẫn hoạt động bình thường. Quan sát cả trạng thái alert tại Prometheus lẫn tình trạng silence ở Alertmanager giúp loại bỏ điểm mù khi trực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một cảnh báo thành công sau khi nhóm đổi receiver sang kênh chat mới nhưng không có runbook, dashboard hoặc link trace đi kèm; người trực nhận tin mà vẫn thiếu dữ kiện để bắt đầu điều tra."
+        resolve: "Bổ sung bắt buộc các `annotations` hành động trong mọi alert rule và hiển thị đầy đủ chúng trong template receiver: `summary` (chuyện gì hỏng), `impact` (ai bị ảnh hưởng), **`runbook_url`** (link hướng dẫn xử lý từng bước), **`dashboard_url`** (link động gắn sẵn biến lọc `cluster`/`service`/`env`) và link tra cứu logs/traces trong khung thời gian xảy ra cảnh báo. Lý do là cảnh báo tốt phải giúp người trực bắt tay điều tra ngay trong 30 giây đầu tiên mà không phải đi hỏi hay tự tìm link dashboard."
+        knowledge: "Tính hành động nhanh (actionability) là tiêu chuẩn cốt lõi của cảnh báo chất lượng cao: mỗi thông báo gửi đến người trực cần đính kèm sẵn ngữ cảnh sự cố, liên kết trực tiếp tới runbook, dashboard tương ứng và công cụ truy vết logs/traces."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Trong sự cố mất kết nối database, nhiều service đồng thời phát cảnh báo timeout, queue length và retry; đội trực nhận hàng trăm notification phụ thuộc trong khi nguyên nhân gốc chỉ nằm ở một cụm DB."
+        resolve: "Kết hợp ba biện pháp giảm bão cảnh báo: (1) Thiết kế cảnh báo tập trung vào triệu chứng ở tầng biên/SLO và nguyên nhân gốc tại DB thay vì bắn hàng loạt cảnh báo kỹ thuật trùng lặp ở mọi service; (2) Cấu hình **`inhibit_rules`** trong Alertmanager để cảnh báo `DatabaseDown` đang firing tự động ức chế các cảnh báo phụ thuộc (`UpstreamTimeout`, `QueueGrowing`) trong cùng `cluster`/`environment`; (3) sử dụng `group_by` hợp lý theo `cluster`/`environment` để gom các cảnh báo liên quan vào một thông báo tổng hợp. Lý do là hàng trăm notification phụ thuộc che khuất thông báo nguyên nhân gốc thực sự."
+        knowledge: "Trong hệ thống phân tán phụ thuộc lẫn nhau, sự cố ở một nút lõi (như Database hoặc Network) tạo ra hiệu ứng domino ở mọi dịch vụ phía trên. Sử dụng `group_by` và `inhibit_rules` giúp khử nhiễu cảnh báo hệ quả, làm nổi bật đúng nguyên nhân gốc cần xử lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Nhóm chỉ kiểm tra rằng alert rule hợp lệ và firing ở môi trường thử nghiệm; khi sự cố production thật diễn ra, kênh nhận cuối đã đổi thông tin tích hợp và không ai được thông báo."
+        resolve: "Thiết lập quy trình **kiểm thử đầu-cuối (end-to-end alerting verification)** trên production bằng cơ chế **Dead Man's Switch / Watchdog** chạy liên tục (bắn nhịp tim qua toàn bộ pipeline Prometheus -> Alertmanager -> kênh thông báo ngoài để phát hiện đứt gãy ngay lập tức), kết hợp giám sát metric lỗi gửi của Alertmanager (`alertmanager_notifications_failed_total`) và diễn tập kiểm thử bắn alert giả lập tới kênh nhận thực tế định kỳ sau mỗi lần thay đổi tích hợp. Lý do là kiểm tra rule firing ở staging không xác minh được token, webhook URL và đường mạng của receiver trên production."
+        knowledge: "Độ tin cậy của hệ thống cảnh báo đòi hỏi phải kiểm chứng trọn vẹn cả chuỗi từ biểu thức PromQL đến đích cuối (receiver integration) trên chính môi trường production. Cơ chế Watchdog liên tục và giám sát `notifications_failed` là chốt chặn bắt buộc để tránh mù sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Vận hành đường ống Telemetry và Điều tra sự cố dựa trên bằng chứng"
+    cases:
+      - index: 0
+        situation: "Đội SRE đánh giá sau sự cố rằng hệ thống đã phục hồi nhưng dashboard còn hiển thị lỗi; metrics, logs và traces có độ trễ ingest khác nhau khiến một số nguồn trông như dữ liệu quá khứ."
+        resolve: "Theo dõi riêng độ trễ xử lý/lưu trữ (ingest lag) của từng pipeline (metrics vs logs vs traces), sử dụng đồng hồ dấu thời gian phát sinh sự kiện (`event_timestamp` từ ứng dụng/scrape) thay vì thời điểm kho dữ liệu index xong (`ingest_timestamp`) khi vẽ timeline điều tra, và chỉ tuyên bố phục hồi hoàn toàn dựa trên tín hiệu đo trực tiếp mới nhất (metrics + synthetic probes thời gian thực) sau khi đã kiểm tra hàng đợi pipeline telemetry xả hết tồn đọng. Lý do là khi hàng đợi log/trace xả chậm sau đợt quá tải, bản ghi cũ từ 10 phút trước mới được ghi vào kho với thời gian index hiện tại nếu thiếu phân biệt hai mốc thời gian."
+        knowledge: "Các đường ống Metrics, Logs và Traces có chi phí xử lý và độ trễ ingest khác nhau khi lưu lượng đột biến. Trong điều tra sự cố, luôn phân biệt **event time** (thời điểm sự kiện xảy ra tại dịch vụ) với **ingest time** (thời điểm dữ liệu được ghi vào hệ thống quan sát)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ xuất metrics đều đặn nhưng log và trace biến mất sau một lần deploy; nhóm trực chưa có phép kiểm tra tính đầy đủ và health của từng pipeline telemetry riêng biệt."
+        resolve: "Bổ sung **meta-monitoring (giám sát chính hệ thống observability)** cho cả ba pipeline độc lập: theo dõi tỷ lệ log vào/ra và lỗi drop tại log collector (`fluentbit_output_errors_total`), tỷ lệ span nhận và lỗi exporter của OTel Collector (`otelcol_exporter_send_failed_spans`), kết hợp kiểm tra tự động sau deploy (post-deploy smoke check xác nhận cả metrics, logs và traces của phiên bản mới đều xuất hiện trên backend quan sát). Lý do là ba tín hiệu đi qua các SDK/exporter/collector khác nhau nên một thay đổi cấu hình khi deploy có thể làm gãy log/trace mà metrics vẫn chạy bình thường."
+        knowledge: "Metrics, Logs và Traces thường vận hành qua các kênh thu thập và cấu hình riêng biệt. Một hệ thống observability tin cậy phải giám sát liên tục sức khỏe và tính toàn vẹn của từng đường ống telemetry (observability of observability)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng trải qua sự cố hiệu năng sau một bản phát hành nhưng không gắn version/deployment metadata vào telemetry; kỹ sư không thể so sánh p99 theo phiên bản code trước và sau đổi."
+        resolve: "Bắt buộc gắn các thuộc tính phiên bản và phát hành (`service.version`, `git.commit`, `deployment_id`) vào resource attributes của OTel traces/logs và nhãn phiên bản ổn định (hoặc nhãn trên deployment/metrics cần thiết, kèm lưu ý giữ cardinality hữu hạn chỉ cho phiên bản đang chạy), đồng thời tự động đẩy **Deployment Markers (Annotations)** từ CI/CD lên dashboard Grafana/observability để nhìn thấy ngay vạch đứng thời điểm phát hành chồng lên biểu đồ P99 và error rate. Lý do là thiếu mốc phiên bản và dấu deploy khiến kỹ sư không đối chiếu được nguyên nhân hồi quy (regression) theo từng bản phát hành."
+        knowledge: "Gắn thông tin phiên bản (`service.version`) và đánh dấu thời điểm triển khai (deployment annotations) lên biểu đồ telemetry tạo cầu nối trực tiếp giữa thay đổi mã nguồn/cấu hình với biến động hiệu năng hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm lưu metrics ngắn hạn chỉ bảy ngày trong khi sự cố hiệu năng có chu kỳ theo tháng; lúc so sánh dịp trả lương, dữ liệu tuần tương ứng tháng trước không còn."
+        resolve: "Thiết lập chính sách lưu trữ theo tầng (tiered retention) cho metrics: giữ dữ liệu độ phân giải cao (15s) trong 7–15 ngày để điều tra sự cố tức thì, và áp dụng **downsampling** (lưu mẫu tổng hợp 5m/1h) hoặc **recording rules** cho các chỉ số SLI/Golden Signals cốt lõi lưu dài hạn từ 3–13 tháng (dùng Thanos/Mimir/VictoriaMetrics/managed TSDB) để đủ dữ liệu đối chiếu chu kỳ theo tháng, quý và mùa cao điểm. Lý do là chi phí lưu trữ dữ liệu thô độ phân giải cao khác biệt rất lớn với dữ liệu đã giảm mẫu dài hạn."
+        knowledge: "Thời gian lưu giữ dữ liệu (retention) của mỗi loại telemetry phải phù hợp với chu kỳ kinh doanh và quy trình hoạch định năng lực (capacity planning). Kết hợp lưu thô ngắn hạn với downsampling dài hạn giúp cân bằng chi phí lưu trữ và khả năng so sánh lịch sử theo tháng/năm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hệ thống lưu log debug toàn bộ trong một năm nhưng xóa traces sau một giờ; khi khách báo lỗi hôm qua, log còn nhiều nhưng trace phân tán giúp liên kết các service đã hết hạn."
+        resolve: "Tái phân bổ lại ngân sách lưu trữ dựa trên giá trị điều tra thực tế: giảm mạnh thời gian lưu log `DEBUG`/`INFO` nhiễu (ví dụ chỉ giữ 3–7 ngày hoặc cắt log `DEBUG` trên production, giữ `ERROR`/audit log lâu hơn theo yêu cầu tuân thủ), đồng thời tăng thời gian lưu giữ của các **traces đã được lọc/tail-sampling** (đặc biệt các trace lỗi và chậm) lên ít nhất 7–30 ngày để khớp với khung thời gian phản hồi khiếu nại của khách hàng. Lý do là dữ liệu trace sau sampling có dung lượng nhỏ hơn nhiều so với log toàn phần nhưng lại mang giá trị liên kết đa dịch vụ cực cao."
+        knowledge: "Chính sách lưu giữ giữa Metrics, Logs và Traces cần hài hòa với nhau theo SLA hỗ trợ khách hàng và ngân sách vận hành. Lưu log dư thừa một năm trong khi xóa sạch traces sau một giờ tạo ra sự mất cân đối nghiêm trọng khi điều tra các lỗi không đồng bộ từ ngày hôm trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một cụm đa vùng phát metrics về cùng nơi lưu trữ mà không gắn region nhất quán; khi một vùng mất mạng, biểu đồ tổng thể giảm còn nhóm không biết đó là mất lưu lượng hay mất telemetry."
+        resolve: "Bắt buộc cấu hình nhãn nhận diện nguồn (`region`, `cluster`) ở tầng `external_labels` của từng Prometheus/Collector tại mỗi vùng và kiểm tra không ghi đè mất nhãn này khi đẩy về kho trung tâm; đồng thời tạo các panel và cảnh báo theo dõi **tình trạng sống của chính bộ thu thập ở từng vùng** (dùng `up`, `absent(...)` theo từng `region`, và heartbeat từ từng vùng) tách biệt với tổng lưu lượng. Lý do là khi thiếu nhãn `region` và thiếu giám sát đường gửi telemetry theo vùng, sự cố đứt mạng của agent vùng B trông y hệt như việc người dùng vùng B đột ngột ngừng truy cập."
+        knowledge: "Trong hệ thống đa vùng gửi dữ liệu về một kho trung tâm, phải phân biệt được hai trạng thái: 'lưu lượng giảm về 0' (hệ thống vẫn báo cáo đều) và 'mất kết nối telemetry từ vùng đó' (dữ liệu biến mất - `absent`). Nhãn `region`/`cluster` nhất quán và giám sát heartbeat theo vùng giúp tách bạch hai tình huống này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Người vận hành xem hai biểu đồ request rate và CPU có xu hướng tăng cùng lúc rồi kết luận CPU gây lỗi; trace các request lỗi lại cho thấy nhiều thời gian nằm ở upstream chờ I/O."
+        resolve: "Áp dụng phương pháp điều tra dựa trên **chứng cứ đa tín hiệu (triangulation)** thay vì suy diễn tương quan đơn giản (correlation vs causation): đối chiếu trực tiếp các **trace waterfall** của những request lỗi thực tế (được nhảy sang từ `trace_id` trong log lỗi hoặc metric Exemplar) để xác định span nào chiếm thời gian lớn nhất và phát sinh mã lỗi gì, kết hợp kiểm tra profile/metrics tài nguyên của đúng thành phần đó (như upstream I/O wait) trước khi kết luận nguyên nhân và thực hiện biện pháp khắc phục. Lý do là khi request bị treo chờ upstream I/O, số request đồng thời kẹt trong bộ nhớ tăng có thể kéo tăng nhẹ CPU phụ trợ mà CPU không phải nguyên nhân gốc."
+        knowledge: "Tương quan đồng biến giữa hai biểu đồ trên dashboard (CPU tăng và lỗi tăng cùng lúc) không chứng minh quan hệ nhân quả. Distributed tracing cho phép kiểm chứng giả thuyết bằng chứng cứ đường găng thực tế của từng request lỗi, tránh tối ưu hoặc scale nhầm tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một dịch vụ bị p99 tăng sau khi cấu hình log thay đổi; đội trực chỉ dựa vào log mới nhiều hơn để kết luận traffic tăng mà chưa đối chiếu số request thực tế và profile CPU."
+        resolve: "Kiểm chứng ngay bằng ba nguồn độc lập: (1) Đối chiếu **metrics throughput (RPS)** ở gateway/HTTP server để xem lượng request thực sự có tăng hay không (số dòng log tăng mạnh khi thay đổi cấu hình log/mức `DEBUG` thường chỉ là nhiều log hơn trên *cùng một* lượng request); (2) xem **CPU Profile (Flame Graph)** so sánh trước và sau thay đổi cấu hình để kiểm tra chi phí CPU từ serializer/formatting/I/O của chính thư viện logging mới bật; (3) hoàn nguyên thay đổi cấu hình log quá dày nếu CPU profile xác nhận logger chiếm tỷ trọng lớn. Lý do là khối lượng log phụ thuộc vào cấu hình logger chứ không tỷ lệ cố định 1-1 với traffic người dùng."
+        knowledge: "Không bao giờ dùng số lượng bản ghi log làm thước đo thay thế cho request rate khi chưa kiểm chứng, vì một thay đổi log level hoặc định dạng có thể làm nhân bản số dòng log phát ra cho mỗi request và chính việc ghi log quá mức đó có thể gây tăng độ trễ P99."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Đội ứng cứu bắt đầu điều tra bằng các giả thuyết khác nhau ở từng nhóm; metrics chỉ ra thời điểm lỗi, logs mô tả thông điệp và trace chỉ ra service chậm nhưng chưa ai liên kết cả ba theo một timeline chung."
+        resolve: "Áp dụng quy trình ứng cứu chuẩn hóa theo **dòng thời gian bằng chứng thống nhất (Unified Incident Timeline)**: (1) Bắt đầu từ **Metrics** để xác định chính xác thời điểm bắt đầu (`T0`), phạm vi dịch vụ/region bị ảnh hưởng và triệu chứng (lỗi hay latency); (2) từ vùng thời gian và Exemplar/nhãn trên metrics, chuyển sang **Distributed Traces** của các request bất thường tại `T0` để cô lập chính xác hop/span hỏng hoặc chậm nhất; (3) dùng `trace_id` và `span_id` từ bước 2 truy vấn thẳng **Structured Logs** (và **Continuous Profile** tại `T0` nếu là nút thắt CPU/GC/Lock) để đọc thông điệp lỗi chi tiết ở đúng pod/hàm gây ra sự cố. Lý do là liên kết chéo ba trụ cột trên cùng mốc thời gian và `trace_id` đưa tất cả các nhóm về một nguồn sự thật duy nhất."
+        knowledge: "Sức mạnh của Observability nằm ở khả năng **chuyển hướng liên kết ngữ cảnh (correlated pivoting)** giữa Metrics (chỉ 'khi nào' và 'ở đâu' có triệu chứng), Traces (chỉ 'chặng nào' trong chuỗi phân tán chậm/lỗi), Logs (chỉ 'tại sao' với ngữ cảnh chi tiết) và Profiling (chỉ 'dòng code/tài nguyên nào' tiêu tốn thời gian thực thi)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một API chỉ lỗi khi gọi đối tác thứ ba với tenant cụ thể; dashboard tổng hợp xanh, nhưng trace và structured log của các request đó chứa nhãn tenant không nhất quán nên khó truy vấn đúng tập sự kiện."
+        resolve: "Chuẩn hóa tên khóa và quy tắc trích xuất thuộc tính `tenant.id` thống nhất ngay tại lớp middleware đầu vào của ứng dụng (hoặc một OpenTelemetry interceptor dùng chung), bảo đảm mọi span được tạo ra và mọi dòng log trong ngữ cảnh request (qua MDC/Baggage) đều mang cùng khóa chuẩn `tenant.id` với kiểu chuỗi nhất quán; sau đó truy vấn lọc riêng trên trace và structured log theo `tenant.id` kết hợp trạng thái lỗi gọi đối tác thứ ba (và tạo metric riêng cho nhóm lỗi đối tác theo `partner_name`, không cần làm bùng nổ cardinality trên mọi metric toàn cục). Lý do là nếu mỗi dịch vụ đặt tên khóa khác nhau (`tenant`, `tenantId`, `org_id`) hoặc bỏ sót không gắn vào context, việc lọc sự cố đặc thù cho một khách hàng sẽ bị sót dữ liệu."
+        knowledge: "Các sự cố chỉ ảnh hưởng đến một tập con nhỏ người dùng/tenant (partial degradation) thường bị che khuất trên dashboard metrics tổng hợp (vốn tránh dùng nhãn high-cardinality như `tenant_id`). Chính vì vậy, Logs và Traces đóng vai trò thiết yếu để truy vấn theo `tenant_id`, đòi hỏi tên khóa thuộc tính phải được chuẩn hóa đồng nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Trong một sự cố, alert được kích hoạt sau khi latency tăng nhưng log chỉ xuất hiện ở một pod; danh sách version, region và pod từ metric không được liên kết với log khiến việc khoanh vùng tốn nhiều thời gian."
+        resolve: "Thống nhất bộ **Resource Labels / Identifying Fields** giữa metrics và logs (cùng sử dụng các tên trường chuẩn như `cluster`, `region`, `namespace`, `pod`, `service`, `version` thông qua OpenTelemetry `k8sattributes` processor và Prometheus relabeling), đồng thời cấu hình trên Grafana/nền tảng quan sát tính năng chuyển ngữ cảnh tự động giữ nguyên bộ lọc `pod`, `namespace`, `region` và khoảng thời gian khi bấm nhảy từ panel metrics/alert sang trình xem logs. Lý do là khi cảnh báo báo hiệu bất thường trên một pod/version cụ thể, kỹ sư cần mở thẳng log của đúng pod/version đó chỉ bằng một cú nhấp chuột."
+        knowledge: "Liên kết ngữ cảnh giữa Metrics và Logs dựa trên việc dùng chung tập nhãn hạ tầng chuẩn hóa (`cluster`, `namespace`, `pod`, `service`, `version`). Thiếu sự đồng nhất tên nhãn giữa hệ thống metrics và hệ thống log làm đứt đoạn thao tác khoanh vùng từ triệu chứng xuống nhật ký pod cụ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một nhóm thử thêm agent quan sát vào tất cả service trong một ngày mà không có baseline về CPU, memory, p95 và chi phí; sau triển khai, ứng dụng chậm hơn nhưng chưa biết phần overhead do telemetry."
+        resolve: "Thực hiện triển khai thí điểm có kiểm soát (Canary Rollout) trên một nhóm nhỏ service/pod trước thay vì bật toàn bộ trong một ngày: đo đạc đầy đủ **chỉ số đường cơ sở (baseline)** trước khi bật agent (gồm CPU, RAM, GC pauses, latency P50/P95/P99 và chi phí mạng/ingest), bật agent trên một tập canary hoặc môi trường load test tương đương production để đo phần chênh lệch overhead, tối ưu cấu hình (tắt các instrumentation quá dày, điều chỉnh `batch` processor và tỷ lệ sampling hợp lý) sao cho overhead nằm trong ngân sách cho phép (ví dụ < 2–5% tài nguyên) trước khi nhân rộng ra toàn hệ thống. Lý do là không có số liệu baseline trước khi thay đổi thì không thể định lượng chính xác chi phí của chính hệ thống quan sát."
+        knowledge: "Mọi tác nhân thu thập telemetry (Java agent, eBPF profiler, sidecar/collector) đều tiêu tốn một phần CPU, bộ nhớ và băng thông nhất định. Thiết lập baseline hiệu năng trước khi rollout và triển khai theo từng giai đoạn canary là nguyên tắc bắt buộc để kiểm soát observer effect và chi phí hạ tầng."
+        answer: ""
+        readmeRelated:
+          anchorList: []

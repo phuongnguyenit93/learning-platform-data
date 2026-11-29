@@ -1,0 +1,88 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Lập kế hoạch & Phân loại phiên bản phát hành"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lập kế hoạch cho một bản phát hành gồm nhiều thay đổi như thế nào để xác định phạm vi, mốc thời gian, người phụ trách và điều kiện sẵn sàng trước khi triển khai?"
+        knowledge: "Khung lập kế hoạch phát hành (Release Planning): xác định phạm vi thay đổi (release scope) và ma trận phụ thuộc giữa các nhóm/dịch vụ; thiết lập mốc thời gian (code freeze, cửa sổ triển khai ít tải, thời lượng rollout); phân công rõ vai trò (Release Manager, Deployer, On-call, QA); và định nghĩa tiêu chí sẵn sàng trước khi ra quân (Release Readiness Checklist / Definition of Done cho phát hành)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi một đợt phát hành chứa tính năng mới, bản vá lỗi và thay đổi không tương thích ngược, bạn phân loại các thay đổi và lựa chọn số phiên bản theo nguyên tắc nào?"
+        knowledge: "Quy tắc Semantic Versioning (SemVer: MAJOR.MINOR.PATCH) kết hợp quy ước mô tả thay đổi (như Conventional Commits): nguyên tắc tăng MAJOR khi có breaking change, MINOR khi bổ sung tính năng tương thích ngược và PATCH cho bản vá lỗi; cách xử lý khi gộp nhiều loại thay đổi trong cùng một đợt phát hành (lấy mức tác động cao nhất), quản lý ghi chú nâng cấp/deprecation và các hậu tố pre-release."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Truy vết phiên bản & Quản lý Release Candidate"
+    questions:
+      - index: 0
+        question: "Bạn tổ chức nhánh phát hành, Git tag, danh sách thay đổi và liên kết đến các yêu cầu công việc như thế nào để truy vết chính xác nội dung của từng phiên bản?"
+        knowledge: "Nguyên lý truy vết hai chiều (end-to-end traceability) trong phát hành: liên kết chặt chẽ giữa Issue/Ticket ID, Commit SHA, Pull Request, Release Branch, Annotated Git Tag bất biến và bản phát hành; phương pháp sinh Changelog/Release Notes tự động từ lịch sử commit/PR giữa hai tag để đối chiếu chính xác từng thay đổi có mặt trong một phiên bản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn tạo và quản lý các bản release candidate như thế nào để việc sửa lỗi, kiểm thử lại và chốt artifact cuối cùng không làm mất dấu phiên bản đã được xác minh?"
+        knowledge: "Vòng đời Release Candidate (RC) với định danh tuần tự (`vX.Y.Z-rc.1`, `-rc.2`, ...) và nguyên tắc bất biến artifact: không ghi đè RC cũ khi phát hiện lỗi mà tạo RC mới từ commit sửa lỗi trên nhánh phát hành; đồng bộ bản vá ngược về nhánh chính (cherry-pick/merge back); và nguyên tắc promotion giữ nguyên artifact/digest của RC đã vượt qua kiểm thử cuối cùng thay vì build lại khi chốt bản chính thức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Cổng chất lượng, Đánh giá rủi ro & Phê duyệt"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế cổng chất lượng trước phát hành dựa trên kết quả kiểm thử, quét bảo mật, đánh giá hiệu năng và mức độ sẵn sàng vận hành ra sao?"
+        knowledge: "Thiết kế Release Quality Gates và Operational Readiness Review (ORR): tiêu chí đo lường tự động từ kim tự tháp kiểm thử (unit, integration, E2E/regression), quét bảo mật (SAST, SCA/SBOM, DAST/container scan), kiểm thử tải/hiệu năng đối chiếu baseline; kết hợp điều kiện sẵn sàng vận hành như runbook, dashboard, cảnh báo, phương án rollback và giám sát error budget."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi nhóm kinh doanh muốn phát hành gấp nhưng một điều kiện chất lượng chưa đạt, bạn tổ chức đánh giá rủi ro, ghi nhận ngoại lệ và phê duyệt quyết định như thế nào?"
+        knowledge: "Quy trình quản trị ngoại lệ phát hành (Risk-Based Release Approval & Exception Handling): đánh giá rủi ro dựa trên mức độ nghiêm trọng (severity), xác suất xảy ra và bán kính ảnh hưởng (blast radius); thiết kế biện pháp giảm nhẹ tạm thời (compensating controls như giới hạn phạm vi rollout, feature flag, giám sát tăng cường); ghi nhận văn bản ngoại lệ có chữ ký người chịu trách nhiệm (Risk Owner), lý do và thời hạn khắc phục bắt buộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Phối hợp đa thành phần & Chiến lược Rollout"
+    questions:
+      - index: 0
+        question: "Nếu một đợt phát hành đồng thời thay đổi API, dịch vụ nền và cấu trúc cơ sở dữ liệu, bạn sắp xếp thứ tự triển khai và kiểm soát tính tương thích giữa các phiên bản ra sao?"
+        knowledge: "Nguyên lý triển khai không gián đoạn đa thành phần và mẫu Expand–Contract (Parallel Change): bảo đảm tương thích ngược và tương thích tiến (backward/forward compatibility) trong giai đoạn chuyển tiếp khi phiên bản cũ và mới cùng tồn tại; trình tự triển khai an toàn (mở rộng schema trước, triển khai consumer/producer tương thích cả hai định dạng, kiểm chứng dữ liệu, sau cùng mới dọn dẹp phần cũ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn giữa triển khai toàn bộ, canary và blue-green như thế nào dựa trên mức độ rủi ro, lưu lượng người dùng và khả năng quan sát hệ thống?"
+        knowledge: "Khung đánh đổi các chiến lược rollout (Recreate/All-at-once, Rolling, Blue-Green, Canary): so sánh về thời gian cắt chuyển, chi phí tài nguyên nhân đôi, tốc độ rollback và bán kính ảnh hưởng lỗi; điều kiện tiên quyết để dùng Canary hiệu quả (đủ lưu lượng thống kê, hệ thống observability nhạy theo phiên bản) và những hạn chế với workload có trạng thái hoặc thay đổi dữ liệu dùng chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phối hợp feature flag với việc triển khai artifact như thế nào để mở tính năng theo từng nhóm người dùng và có thể tắt tính năng mà không phải phát hành lại?"
+        knowledge: "Nguyên lý tách rời Deployment (đưa mã lên hạ tầng) với Release (kích hoạt tính năng cho người dùng) thông qua Feature Flags: phân loại release toggle, ops toggle và experiment toggle; chiến lược progressive delivery mở theo phần trăm, phân khúc người dùng hoặc nội bộ; cơ chế kill switch tắt tính năng tức thì khi có sự cố; và kỷ luật dọn dẹp flag cũ để tránh nợ kỹ thuật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Xác minh sau triển khai, Rollback & Truyền thông"
+    questions:
+      - index: 0
+        question: "Sau khi rollout bắt đầu, bạn sử dụng những kiểm tra chức năng, chỉ số vận hành và ngưỡng cảnh báo nào để quyết định tiếp tục mở rộng hay tạm dừng phát hành?"
+        knowledge: "Kỹ thuật Post-Deployment Verification và Progressive Rollout Gates: chạy smoke tests/synthetic checks xác nhận các luồng nghiệp vụ trọng yếu ngay sau triển khai; theo dõi Golden Signals (độ trễ p95/p99, tỷ lệ lỗi 4xx/5xx, lưu lượng, bão hòa tài nguyên) và chỉ số nghiệp vụ theo từng phiên bản; định nghĩa ngưỡng tự động tạm dừng hoặc hủy rollout (automated rollback trigger) khi vượt SLO/error budget."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu bản phát hành gây lỗi production trong khi đã có thay đổi schema dữ liệu, bạn lựa chọn rollback hay roll-forward và xác minh trạng thái khôi phục như thế nào?"
+        knowledge: "Đánh đổi giữa Rollback và Roll-forward khi có thay đổi cơ sở dữ liệu có trạng thái: giới hạn của việc chạy script `down` migration (nguy cơ mất dữ liệu mới ghi hoặc khóa bảng); tiêu chí chọn rollback code nhanh (khi schema đã thiết kế tương thích ngược theo Expand–Contract) so với roll-forward bản vá nóng hoặc khôi phục snapshot/PITR; và quy trình kiểm chứng tính toàn vẹn dữ liệu cùng trạng thái dịch vụ sau khôi phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xây dựng kế hoạch truyền thông trước, trong và sau phát hành như thế nào để các nhóm liên quan nắm được phạm vi thay đổi, tình trạng triển khai, sự cố và bài học cải tiến?"
+        knowledge: "Quản trị truyền thông phát hành (Release Communication Lifecycle) theo từng nhóm đối tượng (kỹ thuật, vận hành/CSKH, lãnh đạo, người dùng cuối): thông báo trước phát hành về phạm vi, tác động dự kiến và lịch trình; cập nhật trạng thái thời gian thực trong lúc rollout hoặc khi kích hoạt sự cố/rollback; và tổng kết sau phát hành (Release Summary, theo dõi ổn định và Blameless Postmortem nếu có sự cố)."
+        answer: ""
+        readmeRelated:
+          anchorList: []

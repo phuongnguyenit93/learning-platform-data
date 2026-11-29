@@ -1,0 +1,685 @@
+quiz:
+  - groupID: 1
+    groupName: "Nền tảng OIDC Federation và Trust Policy"
+    questions:
+      - index: 0
+        question: "Vì sao workload identity federation thường an toàn hơn việc lưu access key dài hạn trong pipeline CI/CD?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Credential được tạo từ tên repository nên không cần xác minh chữ ký."
+            explanation: "Sai vì OIDC federation bắt buộc dựa trên chữ ký mật mã của assertion do issuer ký, không cấp credential chỉ dựa trên tên repository tự khai báo."
+          - id: "B"
+            answer: "Workload đổi assertion ngắn hạn lấy credential có thời hạn."
+            explanation: "Đúng vì workload sử dụng JWT/OIDC assertion sống ngắn để đổi lấy cloud credential tạm thời (short-lived), loại bỏ việc lưu khóa tĩnh dài hạn dễ bị rò rỉ hoặc khó xoay vòng."
+          - id: "C"
+            answer: "Federation tự động cấp quyền quản trị để tránh lỗi triển khai."
+            explanation: "Sai vì federation là cơ chế xác thực và trao đổi danh tính, không tự động cấp quyền quản trị; quyền truy cập vẫn phải tuân theo trust policy và least privilege."
+          - id: "D"
+            answer: "Workload không cần chứng minh nguồn gốc vì issuer đã được cấu hình."
+            explanation: "Sai vì cấu hình issuer chỉ là bước thiết lập tin cậy; mỗi lần đổi token workload vẫn phải trình assertion hợp lệ chứa chữ ký và claim chứng minh danh tính."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Một luồng OIDC federation điển hình nên diễn ra theo thứ tự nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Workload lấy assertion; STS xác minh rồi cấp credential tạm thời."
+            explanation: "Đúng vì workload nhận OIDC ID token/assertion từ nền tảng nguồn (CI/CD, Kubernetes), gửi tới Security Token Service (STS) của cloud để xác minh chữ ký và các claim trước khi nhận credential tạm thời."
+          - id: "B"
+            answer: "STS cấp credential trước, sau đó workload gửi assertion để ghi audit."
+            explanation: "Sai vì STS không thể cấp credential nếu chưa xác minh assertion chứng minh danh tính workload."
+          - id: "C"
+            answer: "Workload tự ký JWT, cloud provider chỉ kiểm tra thời hạn của JWT."
+            explanation: "Sai vì workload tự ký thì bất kỳ ai cũng giả mạo được; cloud provider phải xác minh chữ ký bằng khóa công khai JWKS của issuer tin cậy."
+          - id: "D"
+            answer: "Issuer cấp cloud credential trực tiếp mà không có bước kiểm tra trust."
+            explanation: "Sai vì issuer nguồn chỉ phát hành OIDC assertion; chính STS bên relying party đánh giá trust policy và cấp credential của cloud."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Claim iss trong OIDC assertion biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Địa chỉ mạng của runner đang thực hiện pipeline."
+            explanation: "Sai vì `iss` là định danh logic (thường dạng HTTPS URL) của bên phát hành token, không phải địa chỉ IP của runner."
+          - id: "B"
+            answer: "Định danh issuer đã phát hành assertion."
+            explanation: "Đúng vì theo chuẩn OIDC/JWT (RFC 7519), claim `iss` (Issuer) xác định chính xác hệ thống phát hành assertion để relying party tra cứu discovery/JWKS tương ứng."
+          - id: "C"
+            answer: "Định danh tài nguyên cloud mà workload muốn truy cập."
+            explanation: "Sai vì tài nguyên đích không nằm trong `iss`; đối tượng tiếp nhận dự kiến được biểu thị qua `aud` hoặc yêu cầu gửi tới STS."
+          - id: "D"
+            answer: "Tên role nội bộ mà STS sẽ gán cho workload."
+            explanation: "Sai vì `iss` chỉ danh tính issuer nguồn; việc ánh xạ sang role cloud nào do trust policy tại STS quyết định."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Assertion có chữ ký hợp lệ nhưng aud không chứa audience được trust cấu hình. Relying party nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Từ chối assertion vì token không dành cho relying party này."
+            explanation: "Đúng vì kiểm tra `aud` (Audience) ngăn chặn tấn công confused deputy/replay token vốn được cấp cho dịch vụ hoặc môi trường khác."
+          - id: "B"
+            answer: "Tự thêm audience mong muốn vào token trước khi đổi credential."
+            explanation: "Sai vì sửa payload JWT sẽ làm hỏng chữ ký mật mã và vi phạm nguyên tắc xác minh token nguyên vẹn từ issuer."
+          - id: "C"
+            answer: "Chỉ kiểm tra sub vì audience không ảnh hưởng token exchange."
+            explanation: "Sai vì nếu bỏ qua `aud`, token cấp cho một ứng dụng kém tin cậy hơn từ cùng `sub` có thể bị dùng lại để đổi credential tại STS."
+          - id: "D"
+            answer: "Chấp nhận assertion vì chữ ký hợp lệ chứng minh issuer tin cậy."
+            explanation: "Sai vì chữ ký hợp lệ chỉ chứng minh token do issuer tạo ra, chưa chứng minh token đó được phát hành dành riêng cho relying party này."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Trong trust policy, claim sub nên đối chiếu theo yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên hiển thị của nhóm phát triển tạo pipeline."
+            explanation: "Sai vì tên hiển thị dễ trùng lặp hoặc thay đổi, không phải định danh kỹ thuật có thể xác thực đáng tin cậy từ issuer."
+          - id: "B"
+            answer: "Tên tổ chức phát hành mà không cần định danh workload."
+            explanation: "Sai vì chỉ đối chiếu mức tổ chức sẽ cho phép mọi repository hoặc workload trong tổ chức đó đều giả danh nhận cùng role."
+          - id: "C"
+            answer: "Mã tài khoản cloud đích sẽ nhận credential từ STS."
+            explanation: "Sai vì `sub` (Subject) đại diện cho danh tính workload nguồn gửi assertion, không phải mã tài khoản cloud đích."
+          - id: "D"
+            answer: "Định danh repository, ref, workflow hoặc service account."
+            explanation: "Đúng vì ràng buộc `sub` (và các claim ngữ cảnh bổ sung) tới đúng repository, nhánh/ref, workflow hoặc namespace/service account giúp giới hạn chính xác workload được phép nhận role."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Một trust policy chỉ kiểm tra iss mà bỏ qua sub và aud tạo ra rủi ro nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Credential tạm thời không thể được thu hồi khi job kết thúc."
+            explanation: "Sai vì vòng đời credential tạm thời do cấu hình TTL và cơ chế thu hồi phiên quyết định, không phải do thiếu `sub`/`aud`."
+          - id: "B"
+            answer: "Assertion hợp lệ sẽ tự hết hạn trước khi STS đọc được."
+            explanation: "Sai vì thiếu điều kiện kiểm tra `sub` và `aud` làm trust policy quá lỏng lẻo chứ không làm token hết hạn sớm."
+          - id: "C"
+            answer: "Workload khác cùng issuer vẫn có thể được chấp nhận."
+            explanation: "Đúng vì mọi workload thuộc cùng issuer (ví dụ bất kỳ repo, nhánh hay thậm chí tenant khác trên cùng nền tảng công cộng) đều khớp `iss` và có thể assume role trái phép."
+          - id: "D"
+            answer: "Issuer không thể xoay khóa ký sau khi trust được tạo."
+            explanation: "Sai vì việc xoay khóa ký dựa vào `jwks_uri` và `kid`, không phụ thuộc vào ràng buộc `sub` hay `aud`."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Xác minh JWT, JWKS và OIDC Discovery"
+    questions:
+      - index: 0
+        question: "Bộ kiểm tra assertion nào phù hợp trước khi token exchange?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra exp là đủ vì TLS đã xác minh nguồn gửi request."
+            explanation: "Sai vì TLS chỉ bảo vệ kênh truyền giữa client và STS, không xác minh tính toàn vẹn của JWT hay nguồn gốc từ issuer."
+          - id: "B"
+            answer: "Xác minh chữ ký và các claim iss, aud, sub, exp, nbf."
+            explanation: "Đúng vì verifier phải xác thực chữ ký mật mã theo JWKS tin cậy trước, đồng thời kiểm tra chặt `iss`, `aud`, `sub`, thời hạn `exp` và thời điểm bắt đầu hiệu lực `nbf` (có xử lý clock skew hợp lý)."
+          - id: "C"
+            answer: "So khớp sub rồi bỏ qua bước kiểm tra issuer và chữ ký."
+            explanation: "Sai vì không xác minh chữ ký và `iss` thì kẻ tấn công có thể tự tạo một JWT giả với bất kỳ `sub` nào."
+          - id: "D"
+            answer: "Giải mã payload và tin các claim do token tự khai báo."
+            explanation: "Sai vì phần payload của JWT chỉ được mã hóa Base64URL nên ai cũng đọc và sửa được nếu không kiểm tra chữ ký."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Verifier nên xử lý header alg=none hoặc thuật toán ngoài chính sách ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Từ chối thuật toán không nằm trong allowlist đã cấu hình."
+            explanation: "Đúng vì chấp nhận `alg=none` hoặc thuật toán ngoài chính sách (như nhầm lẫn đối xứng HS256 thay cho bất đối xứng RS256/ES256) là lỗ hổng vượt qua xác minh chữ ký nghiêm trọng."
+          - id: "B"
+            answer: "Chấp nhận thuật toán nếu token có kid và chữ ký không rỗng."
+            explanation: "Sai vì kẻ tấn công vẫn có thể chèn `kid` và chuỗi chữ ký giả nếu thuật toán không thuộc loại bất đối xứng được phê duyệt."
+          - id: "C"
+            answer: "Chọn thuật toán theo giá trị do workload gửi trong request."
+            explanation: "Sai vì tin vào `alg` do client/token chỉ định mà không đối chiếu allowlist dẫn tới tấn công algorithm confusion."
+          - id: "D"
+            answer: "Thử lần lượt mọi thuật toán cho đến khi một phép kiểm tra thành công."
+            explanation: "Sai vì thử bừa nhiều thuật toán (đặc biệt trộn HMAC với public key) có thể biến public key thành secret HMAC để giả mạo chữ ký."
+        correctAnswerId: "A"
+      - index: 2
+        question: "JWT có kid chưa có trong cache JWKS. Verifier nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ xác minh chữ ký trong một khoảng thời gian để pipeline tiếp tục."
+            explanation: "Sai vì bỏ qua xác minh chữ ký là fail-open, mở cửa cho mọi token giả mạo vượt qua hệ thống."
+          - id: "B"
+            answer: "Dùng khóa bất kỳ trong cache vì issuer đã được xác minh trước đó."
+            explanation: "Sai vì mỗi `kid` tương ứng một cặp khóa cụ thể; dùng sai khóa sẽ thất bại hoặc phá vỡ tính đúng đắn xác minh."
+          - id: "C"
+            answer: "Lấy khóa từ URL do JWT header tự cung cấp mà không kiểm tra nguồn."
+            explanation: "Sai vì tin header như `jku` hoặc `x5u` do token tự chỉ định cho phép kẻ tấn công trỏ về máy chủ khóa giả của chính mình (và gây rủi ro SSRF)."
+          - id: "D"
+            answer: "Tải JWKS từ issuer tin cậy, tìm đúng kid và từ chối nếu thiếu."
+            explanation: "Đúng vì `kid` mới có thể do issuer vừa xoay khóa; verifier cần làm mới JWKS (có rate-limit/chống lạm dụng) từ `jwks_uri` của issuer đã tin cậy, và nếu vẫn không thấy `kid` thì từ chối token."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Issuer đang xoay signing key trong khi token cũ vẫn còn hiệu lực. Cách triển khai nào giảm gián đoạn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ khóa cũ vô thời hạn và ngừng cập nhật JWKS cache khi issuer xoay khóa."
+            explanation: "Sai vì ngừng cập nhật JWKS khiến verifier không nhận được khóa mới, làm các token ký bằng khóa mới bị từ chối hàng loạt."
+          - id: "B"
+            answer: "Sửa kid của token cũ mà không tạo lại chữ ký assertion."
+            explanation: "Sai vì sửa header JWT làm chữ ký không khớp và không giúp xác minh bằng khóa mới."
+          - id: "C"
+            answer: "Xóa khóa cũ ngay khi tạo khóa mới và từ chối mọi token cũ."
+            explanation: "Sai vì xóa khóa cũ ngay lập tức sẽ làm các assertion hợp lệ vừa phát hành trước đó bị lỗi xác minh đột ngột."
+          - id: "D"
+            answer: "Công bố khóa mới, giữ khóa cũ trong giai đoạn chuyển tiếp."
+            explanation: "Đúng vì chiến lược key rollover an toàn là công bố khóa công khai mới trên JWKS trước hoặc song song, giữ lại khóa cũ đủ thời gian TTL tối đa của token cũ rồi mới gỡ bỏ."
+        correctAnswerId: "D"
+      - index: 4
+        question: "OIDC discovery document và JWKS nên được tin cậy theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tin mọi discovery URL do assertion hoặc workload cung cấp."
+            explanation: "Sai vì cho phép workload tự chỉ định URL discovery sẽ khiến verifier xác minh token theo issuer giả mạo và có nguy cơ SSRF."
+          - id: "B"
+            answer: "Chỉ xác minh TLS của JWKS nhưng bỏ kiểm tra issuer trong metadata."
+            explanation: "Sai vì chỉ xác minh TLS mà không kiểm tra trường `issuer` trong metadata khớp với cấu hình dễ dẫn tới nhầm lẫn issuer."
+          - id: "C"
+            answer: "Dùng issuer đã cấu hình để tải discovery metadata và xác minh JWKS."
+            explanation: "Đúng vì verifier phải xuất phát từ danh sách issuer được cấu hình sẵn (allowlist), tải `/.well-known/openid-configuration` qua HTTPS, kiểm tra `issuer` khớp tuyệt đối rồi mới lấy `jwks_uri`."
+          - id: "D"
+            answer: "Tải JWKS từ endpoint gần nhất để giảm độ trễ mà không cần kiểm tra issuer."
+            explanation: "Sai vì chọn endpoint không gắn với issuer đã cấu hình tin cậy sẽ phá vỡ chuỗi tin cậy OIDC."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Một issuer phát hành aud dưới dạng danh sách nhiều giá trị. Cách xác minh nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ kiểm tra audience đầu tiên vì issuer luôn đặt giá trị ưu tiên ở đầu."
+            explanation: "Sai vì chuẩn JWT (RFC 7519) không quy định thứ tự ưu tiên trong mảng `aud`."
+          - id: "B"
+            answer: "Kiểm tra audience của verifier có nằm trong danh sách aud."
+            explanation: "Đúng vì theo RFC 7519, `aud` có thể là chuỗi đơn hoặc mảng chuỗi; token hợp lệ khi định danh audience kỳ vọng của verifier khớp chính xác với ít nhất một phần tử trong `aud`."
+          - id: "C"
+            answer: "So sánh cả danh sách với một chuỗi duy nhất bằng phép chứa một phần."
+            explanation: "Sai vì so sánh substring dễ khớp nhầm (ví dụ `api` khớp với `api-admin`), tạo lỗ hổng vượt kiểm tra audience."
+          - id: "D"
+            answer: "Chấp nhận token nếu danh sách audience không rỗng."
+            explanation: "Sai vì token chỉ dành cho dịch vụ khác cũng có `aud` không rỗng; không đối chiếu giá trị cụ thể sẽ làm mất tác dụng kiểm tra `aud`."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Bảo mật Workload Identity trong CI/CD"
+    questions:
+      - index: 0
+        question: "Pipeline chỉ được phép nhận production role từ nhánh release đã bảo vệ. Trust policy nên kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi ref bắt đầu bằng tiền tố refs/heads để dễ bảo trì."
+            explanation: "Sai vì `refs/heads/*` khớp mọi nhánh thông thường, cho phép nhánh thử nghiệm của bất kỳ lập trình viên nào nhận quyền production."
+          - id: "B"
+            answer: "Chỉ issuer và thời hạn token để tránh phụ thuộc cấu trúc CI."
+            explanation: "Sai vì bỏ qua ngữ cảnh repo/nhánh/môi trường cho phép mọi pipeline thuộc cùng nhà cung cấp CI assume production role."
+          - id: "C"
+            answer: "Tên repository bất kỳ trong tổ chức, kể cả project chưa được bảo vệ."
+            explanation: "Sai vì mở rộng cho toàn tổ chức làm tăng bán kính ảnh hưởng khi một repository phụ bị xâm nhập hoặc thiếu nhánh bảo vệ."
+          - id: "D"
+            answer: "Giới hạn repository, ref, workflow và environment được duyệt."
+            explanation: "Đúng vì ràng buộc kết hợp đúng repository, nhánh/tag release được bảo vệ, workflow đáng tin và deployment environment (có cổng phê duyệt) đảm bảo chỉ luồng phát hành hợp lệ mới đổi được production role."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Một pull request đến từ fork chạy test trong CI. Kiểm soát nào ngăn nó nhận production credential?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép job nhận token nhưng giảm thời hạn token xuống vài phút."
+            explanation: "Sai vì mã nguồn từ fork do bên ngoài kiểm soát có thể thực thi ngay hành vi đánh cắp dữ liệu hoặc phá hoại trong vài phút hiệu lực đó."
+          - id: "B"
+            answer: "Cho phép token nếu pull request có ít nhất một reviewer."
+            explanation: "Sai vì sự kiện PR từ fork chạy trên mã chưa được hợp nhất và việc có reviewer chưa đảm bảo mã không bị sửa đổi sau đó hoặc an toàn cho production."
+          - id: "C"
+            answer: "Từ chối quyền OIDC triển khai cho job từ fork không tin cậy."
+            explanation: "Đúng vì job từ fork mang mã không tin cậy nên phải bị chặn cấp OIDC token triển khai (hoặc tách quyền/subject ở phía CI lẫn bị từ chối trong trust policy phía STS)."
+          - id: "D"
+            answer: "Chấp nhận token của fork nếu repository gốc là repository được tin cậy."
+            explanation: "Sai vì PR từ fork chạy trên nội dung do tác giả fork gửi lên, không đại diện cho mức tin cậy của nhánh chính repository gốc."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Reusable workflow được sửa để chạy mã từ nhánh khác nhưng trust chỉ kiểm tra repository. Rủi ro chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Credential tạm thời được cấp sẽ mất chữ ký khi workflow thay đổi."
+            explanation: "Sai vì chữ ký JWT do issuer ký tại thời điểm chạy job và credential tạm thời từ STS vẫn hợp lệ bình thường."
+          - id: "B"
+            answer: "OIDC issuer sẽ tự phát hiện mọi thay đổi workflow và từ chối token."
+            explanation: "Sai vì OIDC issuer vẫn phát hành assertion phản ánh đường dẫn workflow mới; chính trust policy phía relying party mới có trách nhiệm kiểm tra và từ chối."
+          - id: "C"
+            answer: "Audience của token sẽ tự đổi khi workflow file thay đổi."
+            explanation: "Sai vì giá trị `aud` thường do cấu hình bước yêu cầu token quy định, không tự biến đổi chỉ vì sửa file workflow."
+          - id: "D"
+            answer: "Workflow ngoài allowlist có thể dùng identity của repository."
+            explanation: "Đúng vì nếu trust policy không ràng buộc `job_workflow_ref` (hoặc claim workflow/ref tương ứng), bất kỳ workflow hay nhánh nào trong repository đều có thể gọi tới và mượn cùng cloud identity."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Pipeline có job build, test và deploy với mức tin cậy khác nhau. Cách cấp identity nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấp quyền deploy cho mọi job nhưng giới hạn số lần gọi STS."
+            explanation: "Sai vì job build hoặc test (thường chạy mã bên thứ ba/PR) chỉ cần một lần gọi STS là đã có thể lạm dụng quyền deploy."
+          - id: "B"
+            answer: "Tách subject hoặc trust conditions và quyền riêng theo từng job."
+            explanation: "Đúng vì tách biệt danh tính/điều kiện trust (ví dụ theo environment hoặc workflow/job) giúp job build/test không nhận được quyền deploy nhạy cảm."
+          - id: "C"
+            answer: "Dùng một token dài hạn cho toàn pipeline để tránh đổi token giữa job."
+            explanation: "Sai vì dùng token dài hạn đi ngược lại lợi ích của workload identity federation và mở rộng rủi ro rò rỉ xuyên suốt các job."
+          - id: "D"
+            answer: "Dùng một identity chung rồi dựa vào tên job trong log để phân quyền."
+            explanation: "Sai vì tên job trong log không phải cơ chế kiểm soát truy cập; hệ thống đích cấp quyền theo role gắn với identity đã xác thực."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Self-hosted runner được tái sử dụng giữa repository có mức tin cậy khác nhau. Kiểm soát nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ xóa log console sau job vì token không thể lưu trên đĩa."
+            explanation: "Sai vì credential tạm thời, cache hoặc artifact hoàn toàn có thể bị ghi ra file tạm, bộ nhớ tiến trình hoặc biến môi trường trên runner."
+          - id: "B"
+            answer: "Chia sẻ runner nhưng dùng cùng một service account cho mọi repository."
+            explanation: "Sai vì dùng chung runner và service account làm mất ranh giới cô lập, dễ dẫn tới leo thang đặc quyền giữa các repository."
+          - id: "C"
+            answer: "Tách runner theo miền tin cậy và làm sạch workspace sau job."
+            explanation: "Đúng vì runner nên chạy ephemeral (hủy sau mỗi job) hoặc cô lập theo nhóm tin cậy, đồng thời dọn sạch workspace, credential cache và tiến trình nền giữa các job."
+          - id: "D"
+            answer: "Giữ workspace để tăng tốc build và dựa vào file permission mặc định."
+            explanation: "Sai vì các job chạy chung người dùng hệ điều hành trên runner tái sử dụng có thể đọc lại artifact hoặc credential còn sót của job trước."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Job CI bật debug và in toàn bộ OIDC assertion ra log. Hành động nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không ghi assertion vào log; bảo vệ log và xử lý token đã lộ."
+            explanation: "Đúng vì OIDC assertion là bearer token ngắn hạn có thể dùng để đổi credential trong cửa sổ hiệu lực; cần tắt debug in token, masking log, giới hạn quyền xem log và đánh giá tác động/thu hồi phiên liên quan."
+          - id: "B"
+            answer: "Tăng retention log để có đủ bằng chứng nếu token bị lạm dụng."
+            explanation: "Sai vì giữ bản sao log chứa token thô lâu hơn làm tăng thêm thời gian và bề mặt lộ lọt cho người có quyền đọc log."
+          - id: "C"
+            answer: "Giữ log vì assertion chỉ có thể dùng bởi runner đã tạo ra nó."
+            explanation: "Sai vì nếu không có cơ chế sender-constraining (như PoP/mTLS), bất kỳ bên nào đọc được assertion còn hạn đều có thể gửi tới STS để đổi credential."
+          - id: "D"
+            answer: "Chuyển token sang Base64 để người đọc log không nhận ra nội dung."
+            explanation: "Sai vì bản thân JWT vốn đã là Base64URL, mã hóa thêm Base64 không phải bảo mật mà chỉ làm rối mắt bề ngoài."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Workload Identity trên Kubernetes"
+    questions:
+      - index: 0
+        question: "Kubernetes Pod chỉ cần gọi cloud API và không cần Kubernetes API. Cấu hình nào giảm bề mặt tấn công?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng service-account token dài hạn trong Secret để tránh rotation."
+            explanation: "Sai vì token tĩnh dài hạn trong Secret không tự hết hạn nhanh, dễ bị lộ và đi ngược mô hình projected token ngắn hạn."
+          - id: "B"
+            answer: "Cấp quyền cluster-admin rồi dựa vào network policy để giới hạn API."
+            explanation: "Sai vì `cluster-admin` phá vỡ nguyên tắc tối thiểu đặc quyền; nếu Pod bị chiếm quyền thì network policy không đủ thay thế RBAC."
+          - id: "C"
+            answer: "Mount token mặc định cho mọi Pod để workload có thể tự chọn audience."
+            explanation: "Sai vì token mặc định dùng cho Kubernetes API; mount bừa bãi cho Pod không cần dùng làm tăng rủi ro nếu ứng dụng bị lỗ hổng đọc file."
+          - id: "D"
+            answer: "Tắt tự động mount service-account token nếu Pod không cần token đó."
+            explanation: "Đúng vì đặt `automountServiceAccountToken: false` cho token Kubernetes API mặc định và chỉ cấp projected token đúng `audience` cần thiết cho federation giúp thu hẹp bề mặt tấn công."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Projected service-account token cần dùng để đổi cloud credential. Audience nên được cấu hình thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng audience mặc định của Kubernetes API cho mọi dịch vụ."
+            explanation: "Sai vì token có `aud` mặc định của Kubernetes API server nếu bị chấp nhận ở cloud STS sẽ cho phép dùng nhầm token nội bộ cluster để đổi quyền cloud (hoặc ngược lại)."
+          - id: "B"
+            answer: "Dùng audience riêng cho cloud relying party và từng môi trường."
+            explanation: "Đúng vì cấu hình `audience` chuyên biệt cho STS/relying party (và tách theo môi trường như staging/production) ngăn chặn token bị replay giữa Kubernetes API và các hệ thống cloud khác nhau."
+          - id: "C"
+            answer: "Để workload tự chọn audience bất kỳ trong mỗi lần token request."
+            explanation: "Sai vì audience của projected volume được khai báo tĩnh trong Pod spec/workload config và phải khớp allowlist của trust policy."
+          - id: "D"
+            answer: "Dùng cùng audience cho staging, production và Kubernetes API."
+            explanation: "Sai vì dùng chung một audience xóa bỏ ranh giới tách biệt môi trường, cho phép token từ staging bị dùng để truy cập production."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Hai namespace có service account cùng tên. Subject mapping nào phân biệt đúng hai workload?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng node name làm subject chung cho mọi Pod trên node."
+            explanation: "Sai vì nhiều Pod thuộc các workload và namespace khác nhau có thể chạy trên cùng một node, không phân biệt được danh tính từng workload."
+          - id: "B"
+            answer: "Chỉ so khớp tên service account vì tên phải duy nhất trong cluster."
+            explanation: "Sai vì ServiceAccount là tài nguyên theo từng namespace, nên nhiều namespace hoàn toàn có thể có cùng tên như `default` hoặc `app-sa`."
+          - id: "C"
+            answer: "Ràng buộc cả namespace và service account trong subject."
+            explanation: "Đúng vì claim `sub` chuẩn của Kubernetes OIDC có dạng `system:serviceaccount:<namespace>:<serviceaccount>`, nên ràng buộc đầy đủ cả hai thành phần mới phân biệt chính xác workload."
+          - id: "D"
+            answer: "So khớp image name của Pod thay cho danh tính service account."
+            explanation: "Sai vì nhiều namespace khác nhau (ví dụ dev và prod) có thể chạy cùng container image name."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Người dùng có thể tạo Pod trong namespace chứa service account đặc quyền. Rủi ro nào cần kiểm soát?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Pod mới không thể nhận projected token nếu người tạo không phải cluster admin."
+            explanation: "Sai vì người có quyền tạo Pod trong namespace có thể gắn bất kỳ ServiceAccount nào tồn tại trong namespace đó vào `spec.serviceAccountName` mà không cần quyền cluster admin."
+          - id: "B"
+            answer: "Kubernetes luôn yêu cầu quyền impersonate trước khi Pod dùng service account."
+            explanation: "Sai vì Kubernetes không yêu cầu quyền RBAC `impersonate` khi người dùng chỉ định `serviceAccountName` trong Pod cùng namespace."
+          - id: "C"
+            answer: "Họ có thể tạo Pod tham chiếu service account đó và thừa hưởng identity của nó."
+            explanation: "Đúng vì ai có quyền tạo/sửa Pod trong namespace đều có thể gắn Pod mới với ServiceAccount đặc quyền để lấy projected token và đổi lấy cloud role tương ứng; cần tách namespace hoặc kiểm soát admission/RBAC."
+          - id: "D"
+            answer: "Họ tự động có quyền đọc mọi Secret trong tất cả namespace."
+            explanation: "Sai vì ServiceAccount chỉ thuộc phạm vi namespace đó và quyền đọc Secret phụ thuộc RBAC cấp cho ServiceAccount chứ không mặc định mở ra toàn cluster."
+        correctAnswerId: "C"
+      - index: 4
+        question: "RBAC cho phép nhiều người tạo serviceaccounts/token cho service account đặc quyền. Cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giới hạn quyền tạo token cho service account cần thiết."
+            explanation: "Đúng vì quyền `create` trên subresource `serviceaccounts/token` (TokenRequest API) cho phép xin trực tiếp JWT cho ServiceAccount đó với bất kỳ audience nào được phép; cần thu hẹp qua `resourceNames` hoặc tách đối tượng được cấp quyền."
+          - id: "B"
+            answer: "Giữ quyền rộng vì token được phát hành luôn có thời hạn ngắn."
+            explanation: "Sai vì chỉ cần xin token ngắn hạn liên tục hoặc dùng một lần để đổi cloud credential là kẻ tấn công đã chiếm được quyền của ServiceAccount đặc quyền."
+          - id: "C"
+            answer: "Chỉ đổi tên service account để tránh người dùng tìm thấy nó."
+            explanation: "Sai vì che giấu tên (security by obscurity) không ngăn được người có quyền liệt kê hoặc đọc cấu hình ServiceAccount trong namespace."
+          - id: "D"
+            answer: "Cấp quyền get Secret thay cho create token để giảm số API verb."
+            explanation: "Sai vì quyền đọc Secret cũng làm lộ dữ liệu nhạy cảm nếu có token/credential lưu trong Secret và không giải quyết nhu cầu cấp quyền tối thiểu."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Kubernetes xoay projected token file khi token sắp hết hạn. Ứng dụng nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tắt rotation để tránh workload phải xử lý file token thay đổi."
+            explanation: "Sai vì tắt rotation buộc dùng token dài hạn, làm mất lợi ích bảo mật của projected service-account token."
+          - id: "B"
+            answer: "Giữ token cũ trong memory đến khi tiến trình được khởi động lại."
+            explanation: "Sai vì token cũ sẽ hết hạn sau một thời gian ngắn, khiến các lần gọi STS tiếp theo bị lỗi xác thực."
+          - id: "C"
+            answer: "Đọc lại token file mới trước các lần exchange tiếp theo."
+            explanation: "Đúng vì kubelet định kỳ ghi đè token mới vào file được mount trước khi token cũ hết hạn, nên ứng dụng/SDK phải đọc lại file từ đĩa khi cần làm mới credential."
+          - id: "D"
+            answer: "Sao chép token sang biến môi trường một lần khi container khởi động."
+            explanation: "Sai vì biến môi trường của tiến trình không tự cập nhật khi kubelet xoay file token trên hệ thống tệp."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Pod không được cấp cloud identity vẫn lấy được credential qua node metadata endpoint. Biện pháp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ đổi tên node role vì metadata endpoint không thể bị gọi từ Pod."
+            explanation: "Sai vì theo mặc định mạng container có thể định tuyến tới địa chỉ link-local của instance metadata service (IMDS) nếu không bị chặn."
+          - id: "B"
+            answer: "Chặn Pod không tin cậy truy cập metadata endpoint của node."
+            explanation: "Đúng vì cần chặn truy cập IMDS từ Pod (qua network policy/firewall hoặc yêu cầu IMDSv2 hop limit = 1) và thu gọn quyền của node instance profile để tránh Pod mượn quyền của node."
+          - id: "C"
+            answer: "Ẩn endpoint trong DNS nhưng giữ đường truy cập IP trực tiếp."
+            explanation: "Sai vì metadata service thường được gọi trực tiếp bằng địa chỉ IP link-local cố định (như `169.254.169.254`), không phụ thuộc DNS."
+          - id: "D"
+            answer: "Cho phép mọi Pod truy cập metadata nhưng giảm quyền node role."
+            explanation: "Sai vì ngay cả khi node role ít quyền, mọi Pod không liên quan vẫn thừa hưởng được credential của node (ví dụ quyền kéo image, ghi log node hoặc đọc cấu hình cluster)."
+        correctAnswerId: "B"
+  - groupID: 5
+    groupName: "Ánh xạ vai trò, Least Privilege và Credential tạm thời"
+    questions:
+      - index: 0
+        question: "STS nhận assertion đã được xác minh và ánh xạ vào cloud role. Quyền nên được quyết định thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ánh xạ role theo trust condition và policy quyền tối thiểu."
+            explanation: "Đúng vì STS phải dựa vào trust policy đã kiểm tra claim đã xác thực từ issuer để ánh xạ vào role có quyền hạn tối thiểu cần thiết cho đúng workload đó."
+          - id: "B"
+            answer: "Theo tên role mà workload tự gửi trong request exchange."
+            explanation: "Sai vì nếu STS tin theo role workload yêu cầu mà không kiểm tra trust policy trên role đó, workload có thể tự chọn role quản trị cao hơn."
+          - id: "C"
+            answer: "Theo mọi claim có trong token mà không cần allowlist mapping."
+            explanation: "Sai vì không dùng allowlist mapping rõ ràng có thể khiến các claim tùy biến hoặc ít được kiểm soát làm mở rộng quyền ngoài ý muốn."
+          - id: "D"
+            answer: "Theo quyền rộng nhất của issuer để tránh từ chối workload hợp lệ."
+            explanation: "Sai vì cấp quyền rộng nhất cho mọi workload của một issuer phá vỡ hoàn toàn cô lập và nguyên tắc least privilege."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Một workload chỉ cần đọc một bucket cụ thể. Cách cấp quyền nào thể hiện least privilege?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng role chung cho mọi workload trong namespace và dựa vào tên Pod."
+            explanation: "Sai vì dùng role chung cho cả namespace khiến bất kỳ workload nào khác trong namespace đó cũng đọc được bucket dù không cần."
+          - id: "B"
+            answer: "Cấp role quản trị storage để workload không gặp lỗi quyền."
+            explanation: "Sai vì quyền quản trị cho phép sửa, xóa dữ liệu và thay đổi chính sách của toàn bộ storage chứ không chỉ đọc một bucket."
+          - id: "C"
+            answer: "Ánh xạ workload vào role chỉ đọc bucket đó với điều kiện cần thiết."
+            explanation: "Đúng vì role tách riêng chỉ cấp hành động đọc (`GetObject`/read) trên đúng ARN/tài nguyên bucket mục tiêu và giới hạn trust chỉ cho workload này."
+          - id: "D"
+            answer: "Cấp quyền đọc mọi bucket trong account rồi giám sát log."
+            explanation: "Sai vì giám sát log chỉ giúp phát hiện sau khi sự cố đã xảy ra, không ngăn chặn được việc truy cập dữ liệu nhạy cảm ở các bucket khác."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Session policy được hỗ trợ khi cấp temporary credential. Mục đích phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay thế việc xác minh issuer và audience trước token exchange."
+            explanation: "Sai vì session policy chỉ giới hạn tập quyền sau khi danh tính đã được xác thực hợp lệ, không thay thế kiểm tra `iss`/`aud`."
+          - id: "B"
+            answer: "Thu hẹp tập quyền hiệu lực của phiên được cấp."
+            explanation: "Đúng vì quyền hiệu lực của temporary session là phần giao (intersection) giữa identity policy của role và session policy, giúp thu hẹp phạm vi phiên (ví dụ giới hạn prefix hay hành động) mà không cần tạo quá nhiều role tĩnh."
+          - id: "C"
+            answer: "Kéo dài thời hạn credential mà không cần cập nhật trust policy."
+            explanation: "Sai vì session policy kiểm soát phạm vi quyền cho phép, không thể kéo dài TTL vượt quá giới hạn tối đa của role hoặc STS."
+          - id: "D"
+            answer: "Mở rộng role tạm thời để workload tự chọn tài nguyên khi chạy."
+            explanation: "Sai vì session policy chỉ có thể thu hẹp thêm, không bao giờ cấp vượt quá những quyền mà role gốc được phép."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Một workload có thể assume role A rồi dùng role A để assume role B. Cần kiểm soát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép chaining tự do vì mỗi credential đều có thời hạn ngắn."
+            explanation: "Sai vì role chaining tự do cho phép workload nhảy bước sang role B đặc quyền cao hơn, làm mờ ranh giới phân tách nhiệm vụ."
+          - id: "B"
+            answer: "Chỉ kiểm tra issuer ở lần assume đầu và tin các role tiếp theo."
+            explanation: "Sai vì mỗi bước chuyển role tiếp theo cũng phải có trust policy chặt chẽ kiểm soát rõ chủ thể nào được phép assume và trong điều kiện nào."
+          - id: "C"
+            answer: "Bỏ audit các lần assume tiếp theo để tránh ghi log trùng."
+            explanation: "Sai vì bỏ audit các bước chaining làm đứt chuỗi truy vết nguồn gốc thực sự của hành động trên tài nguyên đích."
+          - id: "D"
+            answer: "Kiểm soát role chaining theo trust và quyền của từng role."
+            explanation: "Đúng vì cần hạn chế quyền gọi `AssumeRole` trên role A, siết trust policy của role B (chỉ định rõ principal/điều kiện/tag nguồn), giới hạn độ dài chuỗi và duy trì audit liên kết giữa các bước."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Job deploy kéo dài hơn thời hạn cloud credential tạm thời. Thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lấy credential mới qua federation khi cần, không lưu khóa tĩnh."
+            explanation: "Đúng vì workload/SDK nên giữ khả năng yêu cầu lại OIDC assertion mới (hoặc tách bước deploy thành các tác vụ nhỏ) để đổi lấy temporary credential mới khi sắp hết hạn, thay vì quay về khóa tĩnh."
+          - id: "B"
+            answer: "Gia hạn credential cũ bằng cách sửa expiration trong memory."
+            explanation: "Sai vì thời hạn token được STS xác thực phía server; tự sửa thời gian hết hạn phía client không có tác dụng khi gọi cloud API."
+          - id: "C"
+            answer: "Lưu static key dự phòng trong workspace để job không bị gián đoạn."
+            explanation: "Sai vì lưu static key dự phòng tái tạo lại đúng rủi ro lộ bí mật dài hạn mà federation hướng tới loại bỏ."
+          - id: "D"
+            answer: "Đặt credential không hết hạn cho các job có thời lượng khó dự đoán."
+            explanation: "Sai vì STS không cấp temporary credential vô thời hạn, và credential không hết hạn sẽ phá vỡ nguyên tắc vòng đời ngắn."
+        correctAnswerId: "A"
+  - groupID: 6
+    groupName: "Khả năng chịu lỗi, Ứng phó sự cố và Audit"
+    questions:
+      - index: 0
+        question: "STS hoặc issuer tạm thời không khả dụng. Hành vi fallback nào an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ xác minh assertion nếu JWKS endpoint timeout trong vài giây."
+            explanation: "Sai vì chuyển sang bỏ qua xác minh (fail open) khi timeout cho phép kẻ tấn công gây quá tải endpoint để đưa token giả vào."
+          - id: "B"
+            answer: "Dùng credential của node bất kể workload có được cấp quyền hay không."
+            explanation: "Sai vì fallback sang credential của node khiến workload nhận quyền không đúng danh tính và phá vỡ cô lập đa tenant."
+          - id: "C"
+            answer: "Retry có giới hạn; fail closed nếu issuer hoặc STS không xác minh."
+            explanation: "Đúng vì hệ thống cần retry có backoff/jitter và giới hạn số lần; nếu vẫn không xác minh được danh tính hoặc không lấy được credential hợp lệ thì phải từ chối truy cập (fail closed)."
+          - id: "D"
+            answer: "Âm thầm dùng static key đã lưu trong biến môi trường runner."
+            explanation: "Sai vì giữ static key dự phòng trong môi trường runner tạo điểm yếu bảo mật thường trực và bỏ qua trust policy động."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Một workload bị compromise nhưng temporary credential còn hiệu lực. Hành động nào giảm tác động?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Siết trust, thu hẹp role và revoke phiên nếu provider hỗ trợ."
+            explanation: "Đúng vì cần chặn ngay việc cấp mới bằng cách sửa/gỡ trust policy cho workload bị lộ, thu hẹp hoặc gắn deny policy vào role liên quan, và kích hoạt cơ chế thu hồi phiên/token trước thời điểm phát hành nếu cloud provider hỗ trợ."
+          - id: "B"
+            answer: "Chỉ xóa assertion ở runner vì credential đã phát hành tự hết hiệu lực ngay."
+            explanation: "Sai vì credential đã cấp từ STS độc lập với file assertion trên runner và vẫn dùng được cho đến khi hết TTL nếu không bị revoke hoặc chặn ở role."
+          - id: "C"
+            answer: "Giữ trust policy và chờ credential hết hạn dù có thể truy cập tài nguyên nhạy cảm."
+            explanation: "Sai vì giữ nguyên trust policy cho phép kẻ tấn công đang kiểm soát workload tiếp tục đổi assertion mới lấy thêm phiên credential."
+          - id: "D"
+            answer: "Xoay tên role nhưng giữ nguyên policy và quan hệ trust cũ."
+            explanation: "Sai vì đổi tên hoặc tạo bản sao role mà giữ nguyên quyền và trust lỏng lẻo không chặn được luồng lạm dụng đang diễn ra."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Signing key của issuer bị nghi lộ. Việc ứng phó nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa cache JWKS ở một verifier và coi như mọi relying party đã an toàn."
+            explanation: "Sai vì nếu khóa bị lộ vẫn còn trong JWKS của issuer thì mọi relying party vẫn tiếp tục tin chữ ký từ khóa đó."
+          - id: "B"
+            answer: "Thu hồi khóa bị lộ, xoay khóa và rà soát token đã phát hành."
+            explanation: "Đúng vì khi private signing key bị nghi ngờ lộ, phải ngừng ký bằng khóa đó, gỡ khóa công khai khỏi JWKS, phát hành khóa mới và kiểm toán toàn bộ phiên STS/hành động phát sinh trong cửa sổ thời gian nghi vấn."
+          - id: "C"
+            answer: "Giữ khóa trong JWKS cho đến khi mọi token hết hạn tự nhiên."
+            explanation: "Sai vì kẻ nắm giữ private key bị lộ có thể tiếp tục tự ký assertion giả vô thời hạn chừng nào public key còn được JWKS công bố."
+          - id: "D"
+            answer: "Chỉ đổi audience vì thay đổi audience sẽ vô hiệu hóa mọi chữ ký cũ."
+            explanation: "Sai vì kẻ tấn công có private key hoàn toàn có thể tự ký assertion mới với giá trị `aud` mới."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Một lần federation cần được điều tra về sau. Audit log nên ghi gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ tên role và thời gian vì các claim khác không giúp truy vết."
+            explanation: "Sai vì nếu thiếu `sub` và `iss` thì không thể biết workload/repository/Pod cụ thể nào đã assume role đó."
+          - id: "B"
+            answer: "Payload ứng dụng đầy đủ cùng access token để liên kết hoạt động."
+            explanation: "Sai vì ghi access token hoặc temporary secret vào log biến hệ thống log thành nguồn rò rỉ credential."
+          - id: "C"
+            answer: "Toàn bộ JWT assertion và secret để có thể phát lại request."
+            explanation: "Sai vì lưu JWT assertion thô (khi còn hạn) và secret trong log tạo rủi ro bị người xem log lạm dụng phát lại."
+          - id: "D"
+            answer: "Ghi issuer, subject, audience, role và trạng thái exchange."
+            explanation: "Đúng vì ghi nhận `iss`, `sub`, `aud`, role mục tiêu, thời điểm, địa chỉ nguồn, `jti`/trace ID và kết quả thành công/thất bại giúp truy vết chính xác mà không làm lộ bí mật."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Một workload bắt đầu yêu cầu nhiều role lạ và truy cập account ngoài lịch triển khai. Kiểm soát nào phát hiện tốt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ cảnh báo khi số lần đăng nhập của người dùng vượt ngưỡng."
+            explanation: "Sai vì workload dùng federation không đi qua luồng đăng nhập tương tác của con người."
+          - id: "B"
+            answer: "Theo dõi CPU của runner vì assume role bất thường luôn làm CPU tăng."
+            explanation: "Sai vì gửi một vài API call `AssumeRoleWithWebIdentity` hầu như không làm thay đổi mức tiêu thụ CPU đáng kể."
+          - id: "C"
+            answer: "Tắt audit event thành công để tập trung vào các lần exchange lỗi."
+            explanation: "Sai vì nếu kẻ tấn công đã có token hợp lệ và assume role thành công, tắt log thành công sẽ làm mất dấu vết hoàn toàn."
+          - id: "D"
+            answer: "Phân tích audit theo workload, role, tài nguyên và baseline."
+            explanation: "Đúng vì đối chiếu nhật ký exchange và truy cập tài nguyên theo từng `sub`/workload với hành vi chuẩn (baseline role, account, khung giờ) giúp phát hiện sớm bất thường hoặc lạm dụng."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Bộ negative test nào kiểm chứng trust policy hiệu quả?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Từ chối token sai issuer, audience, subject, chữ ký hoặc hạn."
+            explanation: "Đúng vì bộ kiểm thử phủ định phải xác nhận STS/verifier từ chối mọi trường hợp sai lệch: `iss` lạ, `aud` sai, `sub`/nhánh/environment ngoài allowlist, chữ ký sai hoặc `alg=none`, và token quá hạn (`exp`) hoặc chưa tới hạn (`nbf`)."
+          - id: "B"
+            answer: "Thử sai audience nhưng giữ nguyên subject và khóa hợp lệ."
+            explanation: "Sai vì chỉ thử một biến thể sai `aud` sẽ bỏ sót lỗ hổng trong ràng buộc `sub`, `iss`, chữ ký hoặc thời hạn."
+          - id: "C"
+            answer: "Kiểm thử một token hợp lệ để xác nhận exchange thành công."
+            explanation: "Sai vì đây là positive test; nó chỉ chứng minh luồng đúng chạy được chứ không chứng minh trust policy chặn được các trường hợp giả mạo hay quá rộng."
+          - id: "D"
+            answer: "Kiểm tra token hết hạn và tin các claim khác từ issuer."
+            explanation: "Sai vì một bộ kiểm thử bảo mật đầy đủ phải kiểm chứng cả việc từ chối sai phạm về chữ ký và toàn bộ claim ràng buộc, không chỉ `exp`."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Khi JWKS endpoint tạm thời lỗi, verifier nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự tạo khóa xác minh thay thế dựa trên kid trong JWT header."
+            explanation: "Sai vì verifier không thể tự suy diễn hay sinh ra khóa công khai hợp lệ của issuer chỉ từ chuỗi `kid`."
+          - id: "B"
+            answer: "Bỏ qua kiểm tra chữ ký cho đến khi endpoint hoạt động trở lại."
+            explanation: "Sai vì bỏ kiểm tra chữ ký cho phép bất kỳ ai tạo JWT giả vượt qua xác thực trong thời gian JWKS gián đoạn."
+          - id: "C"
+            answer: "Chấp nhận mọi token mới vì issuer đã từng được xác minh thành công."
+            explanation: "Sai vì xác minh trước đó của một phiên/khóa khác không chứng minh chữ ký của token mới đang gửi lên là hợp lệ."
+          - id: "D"
+            answer: "Dùng khóa cache còn mới; hết freshness thì fail closed."
+            explanation: "Đúng vì tận dụng cache JWKS còn trong ngưỡng TTL/freshness hợp lệ giúp chịu lỗi tạm thời, nhưng khi khóa hết hạn tin cậy hoặc gặp `kid` chưa có thì phải fail closed."
+        correctAnswerId: "D"

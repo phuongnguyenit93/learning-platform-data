@@ -1,0 +1,554 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Mô hình OSI/TCP-IP, tầng liên kết và băng thông vật lý"
+    cases:
+      - index: 0
+        situation: "Một cửa hàng có máy tính tiền, máy in hóa đơn và phần mềm bán hàng; sau khi đổi router, máy tính vẫn truy cập Internet nhưng không in được qua mạng nội bộ, khiến nhóm hỗ trợ phải khoanh vùng triệu chứng ở các tầng liên kết, mạng và ứng dụng theo mô hình OSI và TCP/IP."
+        resolve: "Khoanh vùng theo mô hình phân tầng từ dưới lên (Bottom-Up): (1) Tầng Liên kết (L2): kiểm tra đèn cổng Ethernet/Wi-Fi của máy in và bảng địa chỉ MAC/ARP xem máy tính tiền và máy in có nhìn thấy nhau không; (2) Tầng Mạng (L3): đối chiếu subnet mới của router vừa thay (ví dụ đổi từ `192.168.1.0/24` sang `192.168.0.0/24` hoặc cấp DHCP pool khác) trong khi máy in đang cấu hình IP tĩnh theo dải cũ; (3) Tầng Giao vận/Ứng dụng (L4/L7): kiểm tra cổng TCP/9100 (RAW) hoặc IPP và cập nhật IP máy in mới trong phần mềm bán hàng."
+        knowledge: "Phương pháp cô lập sự cố theo mô hình OSI/TCP-IP (L2 -> L3 -> L4/L7) và nguyên nhân phổ biến khi thay router làm đổi dải subnet LAN khiến thiết bị dùng IP tĩnh mất liên lạc nội bộ dù Internet vẫn thông."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống quản lý kho nhận được lỗi timeout khi gọi API qua tên miền, nhưng thao tác truy cập bằng địa chỉ IP trong cùng mạng lại thành công; đội trực ca chưa xác định được bước phân giải tên hay tầng truyền tải gây lỗi."
+        resolve: "Vì gọi trực tiếp bằng địa chỉ IP đã thành công, đường truyền L2/L3 và kết nối TCP/cổng dịch vụ tới API đều đang hoạt động bình thường. Sự cố nằm ở tầng Ứng dụng (L7) — cụ thể là bước phân giải tên miền DNS trước khi mở socket TCP. Cần kiểm tra cấu hình `/etc/resolv.conf` hoặc DNS server trên máy kho, dùng `dig`/`nslookup` kiểm tra bản ghi tên miền API, kiểm tra xem Firewall có chặn UDP/TCP cổng 53 hay DNS server nội bộ đang trả về IP sai/không phản hồi khiến client chờ timeout."
+        knowledge: "Tách bạch giữa lỗi DNS Name Resolution (tầng Ứng dụng) và lỗi Transport/Network connectivity: khi kết nối qua IP thành công mà gọi qua hostname bị timeout, tầng IP và TCP tới máy đích vẫn thông suốt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một văn phòng thay dây mạng cho máy trạm từ 1 Gbps xuống còn liên kết 100 Mbps; ứng dụng tải tệp lớn chậm đi rõ rệt trong khi việc mở trang web nhỏ vẫn gần như bình thường."
+        resolve: "Kiểm tra lại chuẩn cáp (Cat5e/Cat6 đủ 8 sợi bấm chuẩn T568B; liên kết tụt về 100 Mbps thường do đứt 1 trong 4 sợi ở cặp chân 4-5/7-8 hoặc cáp Cat5 cũ) và tốc độ đàm phán trên card mạng/switch port (`ethtool` / `show interface status`). Giải thích nguyên lý: trang web nhỏ vài chục KB truyền gần như tức thời phụ thuộc chủ yếu vào độ trễ RTT, còn tải tệp lớn hàng trăm MB bị giới hạn trực tiếp bởi băng thông thắt cổ chai giảm 10 lần (từ 1 Gbps xuống 100 Mbps)."
+        knowledge: "Phân biệt giữa Latency/RTT (quyết định tốc độ mở trang web nhỏ) và Bandwidth/Throughput (quyết định tốc độ truyền tệp lớn), cùng nguyên nhân tụt tốc độ Ethernet Auto-Negotiation từ 1000BASE-T (cần đủ 4 cặp dây) xuống 100BASE-TX (chỉ cần 2 cặp dây)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một máy chủ liên tục ghi nhận lỗi CRC trên cổng switch và tỉ lệ truyền lại dữ liệu tăng khi sao chép tệp; độ dài cáp và chất lượng đầu nối vừa được thay đổi trong đợt đi lại hệ thống dây."
+        resolve: "Lỗi CRC (FCS errors) trên cổng switch là dấu hiệu hỏng khung dữ liệu ở tầng Vật lý (L1) / Liên kết (L2) do suy hao hoặc nhiễu điện từ trên đường dây. Cần kiểm tra trực tiếp đoạn cáp vừa đi lại: đo kiểm tra độ dài cáp đồng bảo đảm không vượt quá 100m, bấm lại đầu hạt mạng RJ45/patch panel bị lỏng tiếp xúc, thay thế cáp đạt chuẩn Cat6 trở lên (hoặc bọc chống nhiễu STP/cáp quang nếu đi gần nguồn điện cao áp/máy móc), và kiểm tra duplex mismatch nếu thiết bị cấu hình thủ công."
+        knowledge: "Ý nghĩa của lỗi CRC/FCS (Cyclic Redundancy Check / Frame Check Sequence) ở tầng Liên kết Ethernet: phát hiện bit bị sai lệch do suy hao tín hiệu cáp quá dài, đầu nối kém chất lượng hoặc nhiễu EMI ở tầng Vật lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Ethernet, Switch, VLAN, vòng lặp STP và phân giải ARP"
+    cases:
+      - index: 0
+        situation: "Hai máy tính ở cùng switch vật lý nhưng được gán sang hai VLAN khác nhau; cả hai đều có địa chỉ IP hợp lệ và không thể trao đổi trực tiếp dù đèn kết nối Ethernet vẫn sáng."
+        resolve: "Hai VLAN khác nhau trên cùng switch tạo thành hai miền quảng bá (Broadcast Domain) và hai mạng logic hoàn toàn tách biệt ở tầng 2, nên switch sẽ không chuyển tiếp trực tiếp frame giữa hai cổng đó dù đèn link vật lý sáng. Để hai máy giao tiếp được với nhau, cần: (1) Đưa hai cổng vào cùng một VLAN nếu chúng thuộc cùng phân khu mạng; hoặc (2) Định tuyến qua Router / Switch Layer 3 (Inter-VLAN Routing qua Router-on-a-Stick hoặc SVI) kèm gán hai dải subnet IP tương ứng cho mỗi VLAN."
+        knowledge: "Bản chất của VLAN (802.1Q) phân chia Switch vật lý thành nhiều Broadcast Domain cô lập ở tầng 2, và vai trò bắt buộc của thiết bị định tuyến tầng 3 (Inter-VLAN Routing) khi cần trao đổi lưu lượng giữa các VLAN khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm vận hành nối switch mới bằng cổng trunk nhưng quên cho phép VLAN dành cho máy quét mã vạch; máy tính văn phòng vẫn hoạt động còn các máy quét không nhận được địa chỉ mạng."
+        resolve: "Kiểm tra danh sách VLAN được phép đi qua cổng trunk ở cả hai đầu switch nối với nhau (`switchport trunk allowed vlan` hoặc cấu hình tagged VLAN tương ứng) và bổ sung VLAN của máy quét mã vạch vào cổng trunk đó. Khi VLAN này bị thiếu trên đường trunk, gói DHCP Discover phát quảng bá từ máy quét tại switch mới không đi qua được sang switch chính/router chứa DHCP server nên máy quét không nhận được IP."
+        knowledge: "Cơ chế lọc lưu lượng gắn thẻ trên cổng 802.1Q Trunk (`allowed VLAN list`): dù các VLAN khác hoạt động bình thường, lưu lượng của VLAN chưa được phép trên trunk sẽ bị switch chặn tại cổng liên kết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một cổng switch cấu hình ở chế độ access lại nhận các frame có VLAN tag từ thiết bị đầu cuối; thiết bị này chỉ mất kết nối sau khi được chuyển từ cổng cũ sang cổng mới."
+        resolve: "Cổng `access` chỉ nhận và truyền các frame không gắn thẻ (untagged) cho một VLAN cố định; khi nhận frame đã gắn thẻ 802.1Q từ thiết bị đầu cuối (như điện thoại IP, AP hoặc máy chủ ảo hóa dùng VLAN tag), switch sẽ loại bỏ frame đó. Cần đối chiếu cấu hình của cổng cũ với cổng mới: chuyển cổng mới sang chế độ `trunk` (khai báo `native vlan` và danh sách VLAN tagged khớp với thiết bị đầu cuối), hoặc tắt cấu hình VLAN tagging trên card mạng của thiết bị nếu thiết bị chỉ cần nằm trong một access VLAN."
+        knowledge: "Sự khác biệt giữa cổng `Access` (chỉ xử lý untagged frames của 1 VLAN) và cổng `Trunk` (cho phép các frame mang thẻ 802.1Q VLAN Tag đi qua), nguyên nhân mất kết nối khi cắm thiết bị cấu hình tagged vào cổng access."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Văn phòng cắm thêm đường kết nối giữa hai switch để dự phòng; ngay sau đó mạng nội bộ chậm toàn diện, các đèn cổng nhấp nháy liên tục và bảng địa chỉ MAC thay đổi bất thường."
+        resolve: "Việc cắm thêm dây nối giữa hai switch tạo vòng lặp tầng 2 (Layer 2 Loop) gây ra Broadcast Storm và MAC Table Flapping khi Spanning Tree Protocol (STP) đang bị tắt hoặc cấu hình lỗi. Xử lý khẩn cấp bằng cách rút ngay dây nối dự phòng mới cắm để dập bão quảng bá và khôi phục mạng. Sau đó, trước khi nối lại đường dự phòng, phải bật và kiểm tra RSTP/STP trên toàn bộ các switch (hoặc gộp 2 dây thành cổng Link Aggregation / LACP thay vì 2 đường access/trunk độc lập không có STP)."
+        knowledge: "Hiện tượng Layer 2 Switching Loop gây Broadcast Storm và MAC Address Table Instability do frame quảng bá không có trường TTL tầng 2; vai trò của Spanning Tree Protocol (STP/RSTP) hoặc LACP trong liên kết dự phòng giữa các switch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội quản trị thấy nhiều frame được switch phát ra các cổng khác khi thiết bị đích vừa khởi động; lưu lượng tăng trong chốc lát dù máy gửi và nhận đều dùng giao tiếp unicast."
+        resolve: "Xác nhận đây là hành vi Unknown Unicast Flooding bình thường của Ethernet switch chứ không phải lỗi mạng diện rộng: khi thiết bị đích vừa khởi động (hoặc địa chỉ MAC đã hết hạn trong MAC address table của switch), switch chưa biết thiết bị đích nằm ở cổng nào nên tạm thời nhân bản frame unicast ra tất cả các cổng trong cùng VLAN. Khi thiết bị đích phản hồi lại gói đầu tiên (hoặc gửi Gratuitous ARP), switch học được cổng tương ứng vào bảng MAC và lập tức chuyển sang chuyển tiếp điểm-tới-điểm bình thường."
+        knowledge: "Cơ chế học địa chỉ MAC (MAC Learning) và hành vi Unknown Unicast Flooding trên Ethernet Switch tầng 2 khi MAC đích chưa có trong CAM/MAC table."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một máy tính đổi sang địa chỉ IP tĩnh nhưng vẫn giữ bản ghi ARP cũ cho địa chỉ gateway; ngay sau đợt thay router dự phòng, nó không ra Internet trong khi các máy khác cùng mạng hoạt động."
+        resolve: "Khi thay router dự phòng, IP gateway không đổi nhưng địa chỉ MAC phần cứng trên cổng gateway đã đổi; máy tính bị lỗi vẫn giữ ánh xạ `IP gateway -> MAC router cũ` trong ARP cache nên gói tin đi Internet bị gửi sai đích tầng 2 và mất hút. Khắc phục ngay bằng cách xóa bảng ARP cache trên máy tính đó (`arp -d *` hoặc `ip neigh flush all`) để ép nó gửi ARP Request hỏi lại địa chỉ MAC mới của gateway (đồng thời kiểm tra xem router dự phòng mới có gửi Gratuitous ARP lúc chuyển đổi hay không)."
+        knowledge: "Vai trò của giao thức ARP (ánh xạ IP sang địa chỉ MAC ở cùng LAN), tác hại của Stale ARP Cache khi thay đổi phần cứng gateway và vai trò cập nhật của Gratuitous ARP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Hệ thống có hai thiết bị được cấu hình trùng địa chỉ IPv4 trên cùng mạng LAN; người dùng quan sát thấy lúc kết nối tới máy in thành công, lúc lại tới một thiết bị khác."
+        resolve: "Xung đột IP (IP Conflict) làm hai thiết bị cùng trả lời ARP Request cho cùng một địa chỉ IP, khiến bảng ARP trên các máy khách và bảng MAC/ARP liên tục nhảy qua lại giữa hai thiết bị. Cần kiểm tra bảng ARP/DHCP lease để tìm địa chỉ MAC của hai thiết bị đang tranh chấp IP đó (dùng `arping` hoặc xem log trùng IP trên switch/OS), sau đó thu hồi và cấp lại một IP duy nhất ngoài dải DHCP pool cho máy in (hoặc dùng DHCP Reservation cố định theo địa chỉ MAC của máy in để tránh trùng lặp tương lai)."
+        knowledge: "Cơ chế gây lỗi chập chờn của IPv4 Duplicate Address Conflict qua ARP Reply tranh chấp, và cách phòng ngừa bằng phân tách vùng IP tĩnh khỏi DHCP Pool hoặc dùng DHCP Reservation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Địa chỉ IPv4, Subnet Mask, VLSM và Default Gateway"
+    cases:
+      - index: 0
+        situation: "Máy tính nhân viên dùng địa chỉ 192.168.10.130 với subnet mask /25, còn máy in dùng 192.168.10.25 với mask /24; hai thiết bị xử lý việc gửi gói qua gateway khác nhau dù cùng nối vào một switch."
+        resolve: "Do mask `/25` chia `192.168.10.0/24` thành hai nửa (`192.168.10.0-127` và `192.168.10.128-255`), máy tính ở `.130/25` coi máy in `.25` nằm khác subnet nên đóng gói gửi qua default gateway, trong khi máy in ở `.25/24` lại coi `.130` nằm cùng subnet nên gửi ARP trực tiếp không qua gateway, gây giao tiếp lệch pha và thất bại. Phải đồng bộ lại đúng một subnet mask thống nhất (chẳng hạn `/24` cho cả hai nếu thiết kế mạng là `/24`) trên DHCP server và trên cấu hình tĩnh của máy in."
+        knowledge: "Tác động của Subnet Mask Mismatch lên quyết định định tuyến cục bộ (Same-Subnet ARP vs. Default Gateway): mỗi thiết bị tự tính địa chỉ mạng bằng phép toán AND giữa IP và Subnet Mask của chính mình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một phòng học có 280 thiết bị nhưng nhóm triển khai vẫn cấp một mạng IPv4 /24 cho tất cả thiết bị; một số máy không nhận được địa chỉ khi lớp học bắt đầu đông người."
+        resolve: "Một mạng IPv4 `/24` chỉ có tối đa 254 địa chỉ IP khả dụng cho host (`2^8 - 2`), không thể đáp ứng cho 280 thiết bị đồng thời (chưa kể địa chỉ dành cho gateway/AP). Phải mở rộng kích thước subnet lên tối thiểu `/23` (cho tối đa 510 host khả dụng) bằng cách điều chỉnh lại subnet mask trên router VLAN, cập nhật lại phạm vi cấp phát DHCP pool tương ứng (chú ý thời điểm bảo trì để các máy cũ renew lại mask mới), hoặc tách 280 thiết bị thành hai VLAN `/24` riêng biệt (ví dụ tách VLAN giảng viên và VLAN sinh viên)."
+        knowledge: "Tính toán sức chứa host của subnet IPv4 (`2^n - 2` với `n` là số bit host) và cách khắc phục cạn kiệt IPv4 subnet bằng mở rộng prefix (`/24` -> `/23`) hoặc phân tách thành nhiều VLAN."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm thiết kế chia mạng 10.20.0.0/24 thành các subnet cho ba phòng ban có quy mô khác nhau; phương án hiện tại cấp quá ít địa chỉ cho phòng nhiều thiết bị và lãng phí ở phòng nhỏ."
+        resolve: "Áp dụng kỹ thuật chia mạng con theo độ dài thay đổi (VLSM — Variable Length Subnet Masking), luôn cấp phát từ phòng có nhu cầu host lớn nhất xuống nhỏ nhất trên `10.20.0.0/24`. Ví dụ, nếu phòng A cần 100 máy, phòng B cần 50 máy và phòng C cần 20 máy: cấp `10.20.0.0/25` (126 host) cho phòng A, `10.20.0.128/26` (62 host) cho phòng B, và `10.20.0.192/27` (30 host) cho phòng C — vừa đủ cho từng phòng ban mà vẫn chừa lại dải `10.20.0.224/27` dự phòng mở rộng."
+        knowledge: "Kỹ thuật VLSM (Variable Length Subnet Masking): phân bổ kích thước subnet vừa khít theo nhu cầu từng phân khu mạng theo thứ tự từ lớn đến nhỏ để tối ưu hiệu suất sử dụng không gian IPv4."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Máy trạm nhận địa chỉ IP, subnet mask và DNS từ DHCP nhưng không có default gateway; nó truy cập được máy chủ cùng subnet song không truy cập được dịch vụ ở mạng khác."
+        resolve: "Vì thiếu Default Gateway (DHCP Option 3 — Router), máy trạm vẫn gửi ARP giao tiếp bình thường với các máy chủ nằm trong cùng subnet, nhưng khi đích đến nằm ngoài subnet (như mạng khác hoặc Internet), hệ điều hành không có tuyến mặc định (`0.0.0.0/0`) để chuyển tiếp gói tin nên báo lỗi `Network unreachable`. Cần kiểm tra và cấu hình bổ sung tham số Router/Default Gateway (Option 3) đúng vào scope của DHCP server cho subnet đó, rồi thực hiện renew DHCP trên máy trạm."
+        knowledge: "Vai trò của Default Gateway (tuyến mặc định `0.0.0.0/0`, cấp qua DHCP Option 3): không cần thiết cho giao tiếp nội bộ cùng subnet nhưng bắt buộc để chuyển gói tin ra các mạng ngoài subnet."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "DHCP, đa giao diện mạng và quản lý cấp phát IP"
+    cases:
+      - index: 0
+        situation: "Một nhân viên vừa cắm cáp Ethernet vừa kết nối Wi-Fi và nhận hai default gateway; đường đi tới dịch vụ nội bộ thay đổi sau khi ngắt một trong hai kết nối."
+        resolve: "Khi máy tính bật đồng thời cả Ethernet và Wi-Fi, hệ điều hành có hai giao diện mạng cùng cấu hình tuyến mặc định (`0.0.0.0/0`) với Interface Metric khác nhau (thường Ethernet có metric thấp hơn Wi-Fi nên được ưu tiên); khi rút một giao diện ra, luồng truy cập chuyển sang giao diện còn lại — có thể đi vào dải Wi-Fi vốn bị chặn quyền vào mạng nội bộ hoặc có tốc độ chậm hơn. Khắc phục bằng cách cấu hình chính sách tắt Wi-Fi tự động khi cắm dây Ethernet (LAN/WLAN switching trong BIOS/OS) hoặc không đặt Default Gateway trên giao diện phụ nếu giao diện đó chỉ dùng cho mạng nội bộ riêng."
+        knowledge: "Hành vi Multi-Homed Host và bảng định tuyến với Route Metric khi đồng thời tồn tại nhiều Default Gateway trên máy trạm (Ethernet vs. Wi-Fi), gây thay đổi đường đi lưu lượng ngoài ý muốn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một điểm truy cập Wi-Fi mới có dịch vụ DHCP riêng ngoài ý muốn; một số laptop nhận gateway thuộc mạng khách trong khi các máy còn lại nhận cấu hình của mạng công ty."
+        resolve: "Đây là sự cố Rogue DHCP Server: AP mới đang hoạt động ở chế độ router/NAT thay vì pure Access Point (Bridge mode) và phát gói DHCP Offer cạnh tranh trực tiếp với DHCP server công ty trong cùng VLAN. Khắc phục ngay bằng cách chuyển AP mới sang chế độ Bridge/AP thuần túy và tắt hẳn DHCP server tích hợp trên AP đó, rồi renew DHCP trên các laptop bị ảnh hưởng. Phòng ngừa lâu dài bằng tính năng DHCP Snooping trên switch để chỉ cho phép phản hồi DHCP Offer đi từ các cổng Trusted nối tới DHCP server hợp lệ."
+        knowledge: "Sự cố Rogue DHCP Server (tranh chấp cấp phát sai IP/Gateway trong cùng miền broadcast VLAN) và biện pháp kỹ thuật phòng chặn ở tầng 2 bằng Switch DHCP Snooping (Trusted vs. Untrusted Ports)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Máy tính chuyển từ phòng họp sang phòng làm việc nhưng vẫn giữ địa chỉ DHCP cũ trong một khoảng thời gian; nó nhìn thấy Wi-Fi đã kết nối song không liên lạc được với gateway mới."
+        resolve: "Phòng họp và phòng làm việc dùng hai VLAN/subnet khác nhau nhưng hai AP có thể phát cùng tên SSID nên máy tính tưởng kết nối L2 vẫn giữ nguyên và tiếp tục dùng IP thuê từ phòng họp (DHCP lease cũ) mà không kích hoạt xin IP mới khi chuyển vùng, khiến IP không khớp với subnet của gateway tại phòng làm việc. Khắc phục bằng cách tắt-bật lại Wi-Fi (hoặc chạy `ipconfig /renew` / `dhclient -r`) để lấy IP của subnet mới; về mặt thiết kế mạng Wi-Fi doanh nghiệp, nên cấu hình một VLAN/SSID thống nhất cho toàn khu vực di chuyển liên tục (seamless roaming)."
+        knowledge: "Tác động của việc gán khác Subnet cho cùng SSID giữa các AP khi thiết bị di chuyển (Roaming Across L3 Boundaries): thiết bị giữ IP DHCP cũ sau tái kết nối L2 dẫn tới sai subnet gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống cấp phát DHCP gần hết địa chỉ trong giờ hội nghị; khách mới thường không truy cập mạng dù thiết bị cũ duy trì kết nối ổn định."
+        resolve: "Nguyên nhân là thời gian thuê DHCP (Lease Time) đang đặt quá dài (ví dụ 24 giờ hoặc 7 ngày) trên mạng khách/hội nghị có lượng người vào ra liên tục, khiến IP của những khách đã rời khỏi hội trường vẫn bị giữ chỗ không thu hồi kịp (DHCP Pool Exhaustion). Khắc phục bằng cách rút ngắn DHCP Lease Time xuống khoảng 30-60 phút cho riêng VLAN khách/hội nghị để thu hồi nhanh các IP nhàn rỗi, đồng thời mở rộng dải subnet (từ `/24` lên `/22` hoặc `/21`) nếu lượng khách đồng thời thực sự vượt quá 250 thiết bị."
+        knowledge: "Quản lý kích thước DHCP Pool và cấu hình DHCP Lease Time phù hợp với đặc thù tần suất luân chuyển thiết bị (High-Churn Guest/Conference Wi-Fi vs. Mạng văn phòng cố định)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Mạng không dây Wi-Fi: nhiễu kênh, băng tần, roaming và phân tách"
+    cases:
+      - index: 0
+        situation: "Mạng Wi-Fi 2,4 GHz của văn phòng đông người có mức tín hiệu mạnh nhưng tốc độ thực tế thấp; việc quét môi trường cho thấy nhiều mạng lân cận sử dụng các kênh chồng lấn."
+        resolve: "Trên băng tần 2,4 GHz chỉ có đúng 3 kênh không chồng lấn là `1`, `6` và `11` (ở độ rộng kênh 20 MHz); việc dùng kênh trung gian (như 2, 3, 4, 8...) hay kênh rộng 40 MHz gây nhiễu xuyên kênh (Adjacent-Channel Interference), làm hỏng tín hiệu khiến các AP không nhường nhau đúng cách qua CSMA/CA và phải truyền lại liên tục. Khắc phục bằng cách quy hoạch lại kênh 2,4 GHz chỉ sử dụng `1, 6, 11` ở độ rộng 20 MHz, đồng thời khuyến khích chuyển các thiết bị văn phòng sang băng tần 5 GHz (hoặc 6 GHz) vốn có nhiều kênh tách biệt và ít nhiễu hơn."
+        knowledge: "Quy hoạch kênh không chồng lấn trên Wi-Fi 2,4 GHz (kênh `1, 6, 11` với độ rộng 20 MHz), sự khác biệt giữa Co-Channel Interference và Adjacent-Channel Interference dưới cơ chế CSMA/CA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một laptop ở cuối hành lang kết nối được Wi-Fi 5 GHz nhưng thường rớt cuộc gọi video, trong khi đặt gần access point thì kết nối ổn định và tốc độ cao hơn."
+        resolve: "Sóng 5 GHz có bước sóng ngắn nên suy hao nhanh hơn nhiều khi đi xa và xuyên qua tường/vách ngăn so với 2,4 GHz; ở cuối hành lang tín hiệu yếu (SNR thấp) làm tốc độ điều chế tụt mạnh và rớt gói khiến cuộc gọi video gián đoạn. Giải pháp: (1) Bổ sung thêm Access Point gần khu vực cuối hành lang hoặc đặt AP ở vị trí trung tâm thoáng đãng hơn để phủ sóng 5 GHz đạt chuẩn (tối thiểu `-67 dBm` cho thoại/video); (2) Trước mắt có thể cho phép máy ở vùng rìa chuyển sang băng tần 2,4 GHz vốn xuyên vật cản tốt hơn."
+        knowledge: "Đánh đổi vật lý giữa băng tần Wi-Fi 5 GHz (băng thông lớn, ít nhiễu nhưng vùng phủ hẹp, suy hao xuyên tường cao) và 2,4 GHz (phủ xa hơn nhưng băng thông hẹp và dễ nhiễu), cùng ngưỡng RSSI khuyến nghị cho VoIP/Video."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Người dùng đang gọi video khi đi giữa hai tầng và bị gián đoạn âm thanh vài giây dù cả hai tầng đều có Wi-Fi; thiết bị chuyển vùng giữa hai access point vào thời điểm xảy ra lỗi."
+        resolve: "Khoảng gián đoạn vài giây khi chuyển vùng giữa hai AP thường do 3 nguyên nhân: (1) Thiết bị giữ kết nối quá lâu với AP cũ (sticky client) cho tới khi rớt hẳn rồi mới quét tìm AP mới; (2) Quá trình xác thực lại (như 802.1X/RADIUS hay WPA2/3 handshake) mất nhiều thời gian khi đổi AP; (3) Hai tầng dùng hai subnet khác nhau khiến phải xin lại IP mới. Khắc phục bằng cách bật chuẩn Fast Roaming (`802.11r`, `802.11k`, `802.11v`) trên bộ điều khiển Wi-Fi, tinh chỉnh công suất phát hợp lý để vùng chồng phủ đạt 15-20%, và giữ chung một VLAN/subnet giữa các tầng."
+        knowledge: "Cơ chế Wi-Fi Roaming và các chuẩn hỗ trợ chuyển vùng nhanh (`802.11k` neighbor reports, `802.11v` BSS transition, `802.11r` Fast BSS Transition) giúp giảm thời gian rớt gói xuống dưới ngưỡng cảm nhận khi gọi VoIP/Video."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm lắp thêm nhiều access point để tăng vùng phủ, nhưng trong phòng họp đông người độ trễ và tỉ lệ truyền lại frame Wi-Fi tăng đáng kể dù vạch tín hiệu đầy."
+        resolve: "Đặt quá nhiều AP ở công suất tối đa trong cùng khu vực hẹp gây ra nhiễu đồng kênh (Co-Channel Interference) nghiêm trọng: các AP và máy trạm dùng chung kênh nghe thấy nhau liên tục phải chờ lượt truyền (airtime contention), đồng thời xuất hiện hiện tượng thiết bị ở xa phát hiện sóng mạnh nhưng giao tiếp lỗi. Khắc phục bằng cách giảm công suất phát TX Power của các AP xuống mức vừa đủ cho phạm vi phòng họp, quy hoạch phân kênh không trùng nhau cho các AP kế cận, và loại bỏ các AP dư thừa không cần thiết (vì tăng chất lượng Wi-Fi mật độ cao là chia nhỏ cell và giảm TX Power chứ không phải tăng công suất tối đa)."
+        knowledge: "Giới hạn của Wi-Fi mật độ cao (Airtime Sharing / Half-Duplex Medium & Co-Channel Interference): lắp thêm AP nhưng giữ công suất phát cao và trùng kênh làm tăng xung đột truyền lại thay vì tăng thông lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhân viên có thể kết nối Wi-Fi khách nhưng không truy cập máy chủ kế toán trên LAN; một số người nghĩ router hỏng dù chính sách phân tách mạng khách đã được bật gần đây."
+        resolve: "Đây là hoạt động đúng theo thiết kế bảo mật của tính năng Guest Network Isolation / Firewall rule (chặn lưu lượng từ VLAN/subnet Wi-Fi khách đi vào các subnet nội bộ RFC 1918 như máy chủ kế toán, chỉ cho phép đi ra Internet). Giải thích rõ cho người dùng biết router không hỏng; nhân viên cần truy cập máy chủ kế toán bắt buộc phải chuyển sang kết nối SSID nội bộ (có xác thực nhân viên/802.1X) hoặc kết nối qua VPN công ty nếu đang dùng mạng khách."
+        knowledge: "Chính sách Guest Network Isolation / Inter-VLAN ACL: cô lập lưu lượng mạng khách khỏi tài nguyên mạng nội bộ LAN nhằm ngăn chặn truy cập trái phép theo chiều ngang."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một thiết bị IoT chỉ hỗ trợ Wi-Fi 2,4 GHz và không kết nối được sau khi công ty chuyển mạng không dây sang cấu hình bảo mật và băng tần mới; laptop đời mới vẫn sử dụng bình thường."
+        resolve: "Cấu hình mạng mới rất có thể đã tắt hoàn toàn sóng 2,4 GHz (chỉ bật 5 GHz/6 GHz), bật bắt buộc WPA3-SAE thuần túy hoặc bật Protected Management Frames (PMF Required) mà chip Wi-Fi cũ trên thiết bị IoT không hỗ trợ. Giải pháp an toàn nhất là tạo một SSID và VLAN riêng cô lập cho thiết bị IoT: chỉ phát sóng 2,4 GHz trên chuẩn 802.11n/ax tương thích, cấu hình WPA2-PSK (AES) (tắt WPA3 bắt buộc/PMF bắt buộc), và chặn bằng firewall không cho VLAN IoT này truy cập vào mạng nội bộ văn phòng."
+        knowledge: "Vấn đề tương thích ngược của thiết bị IoT cũ trước các chuẩn Wi-Fi mới (chỉ hỗ trợ 2,4 GHz và WPA2-PSK), và mẫu thiết kế SSID + VLAN IoT cô lập tách biệt khỏi SSID nhân viên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "NAT, Port Forwarding, CGNAT và chồng lấn dải IP"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng nội bộ dùng địa chỉ IPv4 private 10.0.0.0/8; nhân viên kết nối VPN từ nhà có router dùng dải IP chồng lấn nên một số dịch vụ chỉ lỗi khi bật VPN."
+        resolve: "Do bảng định tuyến ưu tiên subnet kết nối trực tiếp (hoặc prefix dài hơn) tại mạng nhà của nhân viên nếu trùng khớp với một phần dải `10.0.0.0/8` của công ty, các gói tin tới IP ứng dụng nội bộ bị đẩy nhầm ra router gia đình thay vì đi vào đường hầm VPN (IP Subnet Overlap). Giải pháp: (1) Trước mắt khuyến cáo nhân viên đổi dải LAN trên router nhà sang `192.168.x.0/24` không phổ biến; (2) Về lâu dài cho tổ chức, không dùng cả khối `/8` hay các dải mặc định phổ biến (`192.168.0.0/24`, `192.168.1.0/24`, `10.0.0.0/24`) cho mạng công ty/VPN — quy hoạch các dải `/16` hoặc `/24` cụ thể ít đụng hàng trong `172.16.0.0/12` hoặc `10.x.0.0/16` (hoặc bật NAT/split-tunnel cụ thể theo `/24` thay vì cả `/8`)."
+        knowledge: "Xung đột chồng lấn dải IP Private (RFC 1918 Subnet Overlap) khi kết nối VPN, nguyên tắc Longest Prefix Match và thực hành chọn dải IP nội bộ ít phổ biến tránh trùng mạng gia đình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một trang web nội bộ chạy trên máy chủ trong LAN có thể truy cập từ văn phòng, nhưng đối tác ngoài Internet không kết nối được dù cổng dịch vụ đã lắng nghe và DNS trỏ đến IP công khai."
+        resolve: "Kết nối từ ngoài Internet tới IP công khai sẽ dừng ở router biên (WAN) nếu không có quy tắc chuyển tiếp vào máy chủ nội bộ trong LAN. Cần kiểm tra lần lượt: (1) Cấu hình Port Forwarding (DNAT) trên router/firewall biên để ánh xạ cổng `443/80` công khai về IP private và cổng của máy chủ web; (2) Luật Firewall cho phép lưu lượng đi từ vùng WAN vào vùng DMZ/LAN đích; (3) Máy chủ web phải cấu hình Default Gateway trỏ ngược ra đúng firewall biên đó (để gói trả lời quay ra cùng điểm NAT); và (4) Kiểm tra nhà mạng có chặn cổng 80/443 chiều vào hoặc dùng CGNAT hay không."
+        knowledge: "Cơ chế Destination NAT (DNAT / Port Forwarding) kết hợp Firewall ACL tại cổng biên để mở dịch vụ từ mạng private RFC 1918 ra Internet công cộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm mở port forwarding trên router gia đình để truy cập camera từ xa, nhưng địa chỉ WAN của router nằm trong dải địa chỉ private của nhà cung cấp; camera chỉ truy cập được từ trong nhà."
+        resolve: "Khi cổng WAN của router nhận IP nằm trong dải `100.64.0.0/10` (RFC 6598) hoặc dải private RFC 1918, đường truyền đang nằm sau lớp Carrier-Grade NAT (CGNAT) của nhà cung cấp dịch vụ Internet nên gói tin từ Internet không thể đi xuyên qua hạ tầng NAT của ISP tới router gia đình, làm port forwarding vô hiệu. Giải pháp: (1) Yêu cầu ISP cấp IPv4 công khai thực sự (Dynamic/Static Public IP) hoặc hỗ trợ IPv6; (2) Hoặc sử dụng kết nối ra ngoài (Outbound Tunnel như Tailscale/WireGuard VPN qua VPS, hoặc Cloudflare Tunnel) thay vì mở port inbound."
+        knowledge: "Giới hạn của Double NAT và CGNAT (Carrier-Grade NAT dùng dải `100.64.0.0/10`): làm vô hiệu Port Forwarding truyền thống vì router người dùng không sở hữu IP công khai trên Internet."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một công ty dùng NAT để nhiều máy trạm đi Internet qua cùng một IP công khai; khi hệ thống đối tác giới hạn lưu lượng theo IP nguồn, nhiều nhân viên độc lập cùng bị chặn."
+        resolve: "Do cơ chế Source NAT (SNAT/PAT) ánh xạ toàn bộ hàng trăm máy trạm nội bộ ra chung một IP công khai duy nhất, hệ thống đối tác ở phía ngoài chỉ nhìn thấy toàn bộ request xuất phát từ IP công khai đó nên cộng dồn vào cùng một hạn mức Rate Limit. Khắc phục bằng cách: (1) Yêu cầu đối tác nâng hạn mức hoặc whitelist IP công khai của công ty, hoặc chuyển sang giới hạn theo API Key/User Token thay vì theo IP nguồn; (2) Ở phía công ty, phân bổ một nhóm (NAT Pool) nhiều IP công khai cho lưu lượng ra hoặc định tuyến riêng luồng làm việc với đối tác qua IP cố định tách khỏi IP truy cập web chung."
+        knowledge: "Tác động của Many-to-One Source NAT (PAT) lên hệ thống bên ngoài: làm ẩn địa chỉ gốc từng máy trạm sau một Public IP chung, gây ảnh hưởng chéo khi gặp Rate Limiting hoặc IP-based blocking."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Định tuyến IP, định tuyến bất đối xứng và chuyển mạch dự phòng"
+    cases:
+      - index: 0
+        situation: "Một máy chủ có hai giao diện mạng đi qua hai router; request từ khách đi vào giao diện thứ nhất nhưng response đôi lúc thoát qua giao diện thứ hai rồi bị firewall chặn."
+        resolve: "Đây là sự cố Định tuyến Bất đối xứng (Asymmetric Routing) trên máy chủ đa cổng mạng (multi-homed): bảng định tuyến mặc định đẩy gói trả lời qua giao diện thứ hai khiến Stateful Firewall trên nhánh thứ hai thấy gói trả lời không khớp phiên TCP đã bắt tay qua nhánh thứ nhất nên hủy gói. Khắc phục bằng Policy-Based Routing (PBR) trên hệ điều hành máy chủ (trên Linux dùng `ip rule` và bảng định tuyến riêng theo `src IP` của từng card mạng) để bảo đảm gói đến qua giao diện nào thì gói trả lời bắt buộc đi ra lại đúng router của giao diện đó."
+        knowledge: "Hiện tượng Định tuyến Bất đối xứng (Asymmetric Routing) gây xung đột với Stateful Firewall (kiểm tra trạng thái phiên TCP hai chiều), và giải pháp Policy-Based Routing (Source-Based Routing Tables)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Sau khi thêm static route cho mạng chi nhánh, một số dải địa chỉ truy cập được và một số dải mất kết nối do route cụ thể hơn đang trỏ sang đường truyền cũ."
+        resolve: "Theo quy tắc Longest Prefix Match (khớp tiền tố dài nhất), router luôn ưu tiên tuyến có subnet mask dài/cụ thể hơn (ví dụ `/26` hoặc `/28`) bất kể tuyến tổng hợp mới thêm (ví dụ `/16` hoặc `/24`) có metric thấp đến đâu. Cần kiểm tra toàn bộ bảng định tuyến (`show ip route` hoặc `ip route show`) để tìm các static route hoặc route học từ giao thức định tuyến động có prefix cụ thể hơn trỏ sang đường truyền cũ đã ngừng hoạt động, sau đó xóa hoặc cập nhật lại chúng sang đường truyền mới."
+        knowledge: "Nguyên tắc vàng Longest Prefix Match trong bảng định tuyến IP: độ dài Subnet Mask quyết định độ ưu tiên tuyến trước khi xét đến Administrative Distance hay Metric."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm thay đổi metric của hai đường ra Internet để ưu tiên đường dự phòng; lưu lượng tới một số đích đi qua tuyến có độ trễ cao hơn dù cả hai đường đều sẵn sàng."
+        resolve: "Cần rà soát lại cách hoạt động của Metric và cơ chế chọn tuyến trong bảng định tuyến: (1) Nếu có các tuyến cụ thể hơn (Longest Prefix Match) tới một số đích hoặc cấu hình Policy-Based Routing/ECMP đang ép đi tuyến phụ, việc chỉnh metric của đường mặc định `0.0.0.0/0` sẽ không chi phối được các tuyến cụ thể đó; (2) Trên router, Metric thường đại diện cho chi phí tuyến (Admin Distance thấp hơn hoặc Metric nhỏ hơn thì được ưu tiên trước), và việc tăng metric hay đổi sang đường dự phòng vốn có vị trí địa lý/ISP vòng xa hơn tất yếu làm tăng RTT tới một số đích. Cần kiểm tra bảng tuyến cho đúng dải đích (`ip route get <dest>`) và hoàn trả cấu hình ưu tiên đường chính có độ trễ thấp."
+        knowledge: "Phân biệt vai trò của Administrative Distance, Route Metric (chi phí lựa chọn giữa các đường có cùng prefix) và đặc tính độ trễ vật lý (RTT) của đường chính so với đường dự phòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống kết nối hai trung tâm dữ liệu qua VPN; khi một đường truyền bị gián đoạn, kết nối tới mạng phía bên kia mất nhiều phút mới hồi phục dù đường dự phòng vẫn hoạt động."
+        resolve: "Thời gian chuyển mạch (Failover Convergence Time) kéo dài nhiều phút thường do hệ thống chỉ dùng static route không gắn kiểm tra sống còn, hoặc dựa vào timer mặc định quá dài của IKE/BGP (ví dụ Hold Timer BGP 180 giây hoặc Dead Peer Detection kiểm tra thưa). Khắc phục bằng cách bật BFD (Bidirectional Forwarding Detection) hoặc IP SLA/Health Check chu kỳ ngắn (1-3 giây) gắn với static route/BGP, đồng thời cấu hình Dead Peer Detection (DPD) tần suất cao trên VPN tunnel (hoặc dùng BGP/OSPF chạy trên hai tunnel VTI song song) để phát hiện đứt đường và chuyển tuyến dự phòng chỉ trong vài giây."
+        knowledge: "Cơ chế Failover Detection & Routing Convergence: sự khác biệt giữa phát hiện đứt kết nối bị động theo timeout dài (BGP/IKE timer mặc định) với phát hiện chủ động tốc độ cao bằng BFD / IP SLA / DPD."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "IPv6, Path MTU, ICMP và chẩn đoán đường truyền"
+    cases:
+      - index: 0
+        situation: "Một máy khách kết nối qua IPv6 tới dịch vụ công cộng nhưng thất bại, trong khi buộc dùng IPv4 lại thành công; router vừa được bật cấp địa chỉ IPv6 tự động cho LAN."
+        resolve: "Router vừa bật cấp IPv6 cho LAN (SLAAC/DHCPv6) nên máy khách nhận IPv6 và mặc định ưu tiên dùng IPv6 khi tên miền có cả bản ghi AAAA và A, nhưng rất có thể router/ISP chưa có đường định tuyến IPv6 hoàn chỉnh ra Internet công cộng (hoặc thiếu Default Route IPv6 / NAT66 / Firewall WAN đang chặn lưu lượng IPv6 đi ra). Cần kiểm tra với `ip -6 route` và `traceroute6`/`mtr -6` xem gói tin dừng ở LAN router hay ISP; nếu hạ tầng WAN chưa hỗ trợ IPv6 ổn định thì tạm tắt quảng bá IPv6 public trên router LAN (hoặc chỉ quảng bá ULA nội bộ không gắn default gateway IPv6)."
+        knowledge: "Chuỗi hoạt động của IPv6 end-to-end (SLAAC/RA -> Global Unicast Address -> IPv6 Routing/Firewall) và lý do máy khách ưu tiên IPv6 (RFC 6724) gây lỗi ngay khi LAN có IPv6 nhưng WAN chưa thông IPv6."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Máy chủ có bản ghi DNS loại A và AAAA, nhưng ứng dụng của một nhóm người dùng gặp timeout trước khi kết nối thành công qua địa chỉ còn lại; mạng của nhóm đó không có đường IPv6 hoạt động đầy đủ."
+        resolve: "Máy khách nhận cả AAAA và A nên thử kết nối tới địa chỉ IPv6 trước; nếu firewall phía mạng đó thả gói âm thầm (Silent Drop) thay vì trả ICMPv6 Destination Unreachable và ứng dụng không cài đặt thuật toán Happy Eyeballs (RFC 8305 — thử song song IPv6 và IPv4 sau 250ms), ứng dụng sẽ treo chờ TCP SYN timeout hàng chục giây trước khi chuyển sang IPv4. Khắc phục bằng cách cấu hình tường lửa trả lỗi từ chối nhanh (ICMPv6 unreachable) hoặc tắt IPv6 hỏng trên phân đoạn mạng đó, đồng thời nâng cấp thư viện HTTP/socket phía client hỗ trợ Happy Eyeballs."
+        knowledge: "Vấn đề Dual-Stack Broken IPv6 Timeout và cơ chế Happy Eyeballs (RFC 8305): thử kết nối song song có độ trễ nhỏ giữa IPv6 và IPv4 để tránh treo lâu khi IPv6 bị drop âm thầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Máy trạm đã nhận địa chỉ IPv6 và router advertisement nhưng không phân giải được địa chỉ lớp liên kết của thiết bị cùng mạng; lưu lượng Neighbor Discovery bị lọc trên một phân đoạn."
+        resolve: "Trong IPv6 không có giao thức ARP mà sử dụng Neighbor Discovery Protocol (NDP — dùng các bản tin ICMPv6 Neighbor Solicitation/Advertisement multicast và unicast) để phân giải IPv6 sang địa chỉ MAC. Nếu firewall hoặc ACL tầng 2 trên phân đoạn mạng lọc nhầm toàn bộ ICMPv6, máy trạm không thể phân giải MAC của thiết bị cùng mạng hoặc gateway. Cần mở cho phép các loại ICMPv6 thiết yếu cho NDP (Type 133, 134, 135, 136, 137) trên firewall/switch ACL của phân đoạn mạng đó."
+        knowledge: "Vai trò bắt buộc của Neighbor Discovery Protocol (NDP dựa trên ICMPv6 Type 133-137) thay thế hoàn toàn ARP trong IPv6; hậu quả khi lọc nhầm toàn bộ ICMPv6 trên tường lửa nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một máy chủ trả lời ping từ chi nhánh nhưng truy cập ứng dụng HTTPS lại thường treo khi tải nội dung lớn; đường truyền VPN có MTU nhỏ hơn mạng nội bộ và các gói lớn gặp khó khăn trên đường đi."
+        resolve: "Đây là hiện tượng Path MTU Black Hole: gói ping nhỏ đi qua dễ dàng nhưng gói dữ liệu HTTPS lớn (thường ~1500 byte có cờ DF — Don't Fragment) vượt quá MTU của đường hầm VPN (chỉ ~1380-1420 byte vì thêm header đóng gói) bị router trên đường hủy, trong khi gói thông báo `ICMP Fragmentation Needed` (Type 3 Code 4) bị firewall chặn nên máy chủ không hạ kích thước gói. Khắc phục bằng hai biện pháp: (1) Bật TCP MSS Clamping trên router VPN (hạ MSS xuống ~1340-1360 byte trong lúc bắt tay SYN/SYN-ACK); (2) Mở cho phép `ICMP Type 3 Code 4` (và ICMPv6 Packet Too Big Type 2) đi qua firewall để Path MTU Discovery (PMTUD) hoạt động."
+        knowledge: "Hiện tượng Path MTU Black Hole qua đường hầm VPN/PPPoE, cơ chế Path MTU Discovery (dựa trên cờ DF + ICMP Type 3 Code 4) và giải pháp TCP MSS Clamping tại gateway VPN."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng gửi datagram UDP lớn qua một đường truyền có MTU thấp; tại chi nhánh, một phần thông điệp không tới được dù các thông điệp nhỏ đều được nhận."
+        resolve: "Khác với TCP có thể tự chia nhỏ luồng byte theo MSS, mỗi datagram UDP lớn (vượt quá Path MTU, ví dụ >1400 byte trên đường VPN/Internet) sẽ bị phân mảnh IP (IP Fragmentation) ở tầng 3 hoặc bị hủy hẳn nếu đặt cờ DF/firewall chặn các mảnh IP (IP fragments). Hơn nữa nếu chỉ 1 mảnh bị mất trên đường đi thì toàn bộ datagram UDP đó bị vứt bỏ tại máy nhận. Khắc phục chuẩn bằng cách giới hạn kích thước thông điệp UDP ngay ở tầng ứng dụng dưới ngưỡng an toàn (<= 1200 byte cho đường truyền Internet/VPN, tuân theo IPv6 minimum MTU 1280) thay vì để tầng IP tự phân mảnh."
+        knowledge: "Tác hại của UDP IP Fragmentation (rủi ro mất gói nhân lên và bị firewall chặn mảnh không mang port header), và nguyên tắc giới hạn kích thước payload UDP ở tầng ứng dụng dưới Path MTU (~1200 byte)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm chẩn đoán dùng ping thấy máy chủ không phản hồi ICMP nên kết luận máy chủ ngừng hoạt động; cùng thời điểm, kết nối TCP tới cổng ứng dụng vẫn thành công."
+        resolve: "Không dùng `ping` (ICMP Echo Request/Reply) làm tiêu chí duy nhất kết luận máy chủ chết, vì nhiều máy chủ production và cloud security group chủ động chặn ICMP Echo để hạn chế quét mạng hoặc giảm nhiễu trong khi vẫn mở cổng ứng dụng TCP (như 80, 443). Cách kiểm tra chính xác phải hướng đúng vào cổng dịch vụ thực tế bằng `nc -vz <host> <port>`, `Test-NetConnection`, `curl` hoặc `tcping` để xác minh tầng giao vận và tầng ứng dụng."
+        knowledge: "Giới hạn của ICMP `ping` trong chẩn đoán kết nối thực tế (firewall thường lọc tách biệt ICMP với lưu lượng TCP/UDP ứng dụng), và tầm quan trọng của kiểm tra đúng giao thức + cổng dịch vụ đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Khi chạy traceroute tới một dịch vụ đám mây, một số router trung gian không trả lời nhưng các hop tiếp theo và máy đích vẫn xuất hiện; nhóm đang phân tích liệu đường truyền thực sự bị gián đoạn."
+        resolve: "Không phải sự cố gián đoạn đường truyền: nhiều router lõi nhà mạng/đám mây tắt hoặc giới hạn tốc độ (rate-limit) việc sinh gói `ICMP Time Exceeded` để bảo vệ CPU (Control Plane), trong khi vẫn chuyển tiếp (Data Plane) gói tin tới hop tiếp theo bình thường. Khi thấy dấu `* * *` ở các hop giữa nhưng các hop sau và máy đích cuối vẫn trả lời với độ trễ bình thường, kết luận đường truyền thông suốt; mất gói thật sự trên đường đi chỉ xảy ra khi tình trạng `* * *` hoặc tăng tỷ lệ rớt kéo dài xuyên suốt từ một hop trở đi cho tới tận máy đích (xác minh rõ hơn bằng `mtr`)."
+        knowledge: "Cách đọc kết quả `traceroute`/`mtr` chính xác: phân biệt Control-Plane ICMP Rate Limiting tại router trung gian (hop sau vẫn bình thường) với Packet Loss thật sự trên tuyến truyền tải (mất gói lan từ hop lỗi tới đích)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Giao thức TCP: bắt tay, điều khiển luồng, nghẽn và cắt kết nối"
+    cases:
+      - index: 0
+        situation: "Một API tại chi nhánh nhận timeout kết nối TCP từ xa; bản ghi gói tin cho thấy nhiều SYN gửi đi nhưng không nhận SYN-ACK, trong khi máy chủ tại trung tâm dữ liệu vẫn truy cập được từ mạng khác."
+        resolve: "Máy chủ vẫn phục vụ mạng khác chứng tỏ tiến trình API đang lắng nghe bình thường. Việc gửi `TCP SYN` nhiều lần mà không nhận được `SYN-ACK` (không nhận cả `RST`) chỉ ra gói `SYN` hoặc gói `SYN-ACK` quay về đang bị Firewall/ACL chặn âm thầm (Silent Drop) trên đoạn mạng giữa chi nhánh đó và trung tâm dữ liệu, hoặc thiếu tuyến định tuyến từ IP chi nhánh (hoặc đường quay về từ DC về chi nhánh). Cần kiểm tra packet capture ở cổng firewall hai đầu và kiểm tra Security Group / ACL cho dải IP WAN của riêng chi nhánh này."
+        knowledge: "Chẩn đoán kết nối TCP qua packet capture: phân biệt `SYN` không phản hồi (`Silent Drop` của firewall hoặc lỗi định tuyến 1 chiều) với nhận `TCP RST` (cổng đóng hoặc firewall từ chối chủ động)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng desktop mở kết nối TCP thành công nhưng bị đóng ngay sau khi gửi request; log phía server ghi nhận reset từ một thiết bị mạng trung gian sau đợt cập nhật firewall."
+        resolve: "Bắt tay TCP 3 bước qua được cổng/IP nhưng kết nối bị cắt bằng `TCP RST` ngay sau gói request đầu tiên chứng tỏ một Stateful Firewall / IPS hoặc DPI (Deep Packet Inspection) trung gian vừa kiểm tra nội dung tầng 7 (HTTP/TLS SNI/giao thức riêng) của request và quyết định chặn theo quy tắc bảo mật mới cập nhật. Cần đối chiếu nhật ký chặn trên thiết bị firewall mới cập nhật theo IP client/server/thời điểm để tìm chính xác signature/IPS rule hoặc chính sách kiểm tra TLS vừa kích hoạt nhầm rồi mở ngoại lệ hoặc điều chỉnh rule."
+        knowledge: "Hành vi cắt phiên của Layer-7 Firewall / IPS (Deep Packet Inspection): bắt tay TCP tầng 4 hoàn tất trước khi payload ứng dụng được gửi đi, sau đó thiết bị trung gian mới đọc nội dung và tiêm gói `TCP RST` về hai phía."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một khách hàng tải tệp lớn thấy tốc độ giảm từng đợt; packet capture ghi nhận nhiều TCP retransmission và duplicate ACK ngay khi đường truyền không dây có nhiễu."
+        resolve: "Khi nhiễu sóng Wi-Fi làm rớt gói, máy nhận liên tục gửi Duplicate ACK cho các gói đến sau bị hụt thứ tự, buộc TCP phía gửi thực hiện Fast Retransmit đồng thời kích hoạt thuật toán kiểm soát nghẽn (Congestion Control) cắt giảm mạnh Congestion Window (`cwnd`) làm tốc độ tải tụt theo hình răng cưa. Xử lý tận gốc ở đường truyền không dây gây nhiễu (chuyển sang băng tần 5 GHz ít nhiễu, tới gần AP hơn hoặc cắm dây Ethernet) và cân nhắc thuật toán kiểm soát nghẽn hiện đại như `TCP BBR` trên máy chủ để chịu nhiễu/mất gói ngẫu nhiên tốt hơn thuật toán mất-gói truyền thống như Cubic."
+        knowledge: "Cơ chế TCP Fast Retransmit (3 Duplicate ACKs) và Congestion Control (`cwnd` reduction): vì sao mất gói vật lý do nhiễu Wi-Fi bị TCP hiểu nhầm thành nghẽn mạng và làm sụt tốc độ truyền tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ gửi dữ liệu liên tục qua TCP nhưng phía nhận xử lý chậm và quảng bá cửa sổ nhận rất nhỏ; CPU phía gửi thấp dù throughput truyền dữ liệu không tăng."
+        resolve: "Đây là cơ chế Điều khiển luồng (TCP Flow Control) hoạt động đúng chứ không phải nghẽn mạng hay lỗi ở phía gửi: máy nhận xử lý ứng dụng chậm làm đầy Receive Buffer nên thông báo trường `Window Size` tiến về 0 (`TCP ZeroWindow`), buộc máy gửi phải ngừng đẩy thêm dữ liệu và giữ CPU ở mức nhàn rỗi. Giải pháp phải tối ưu tốc độ tiêu thụ dữ liệu của ứng dụng phía nhận (đọc socket nhanh hơn, đẩy xử lý nặng sang worker/hàng đợi bất đồng bộ để trống socket buffer) và kiểm tra cấu hình giới hạn `rmem` (TCP receive buffer) phía nhận."
+        knowledge: "Phân biệt TCP Flow Control (Receive Window `rwnd` do máy nhận quảng bá bảo vệ bộ đệm ứng dụng của chính nó, dẫn tới `TCP ZeroWindow`) với Congestion Control (`cwnd` bảo vệ mạng lõi)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Máy chủ API tiếp nhận nhiều kết nối TCP cùng lúc trong giờ mở bán; một phần khách không hoàn thành bắt tay kết nối dù quy trình nghiệp vụ chưa thực thi."
+        resolve: "Lưu lượng mở bán tăng đột biến làm tràn hai hàng đợi bắt tay TCP ở kernel máy chủ: `SYN Queue` (chứa các kết nối bán mở nhận `SYN` chờ `ACK`) hoặc `Accept Queue` (`somaxconn` — chứa các kết nối đã hoàn thành bắt tay chờ tiến trình API gọi `accept()`), khiến kernel phải hủy hoặc bỏ qua gói kết nối mới trước khi code nghiệp vụ kịp chạy. Cần tăng giới hạn kernel (`net.core.somaxconn`, `net.ipv4.tcp_max_syn_backlog`), tăng tham số `backlog` ở lắng nghe socket của ứng dụng/Nginx, bật `tcp_syncookies`, và tăng số worker/replica cho API để tiêu thụ hàng đợi `accept()` kịp thời."
+        knowledge: "Cấu trúc 2 hàng đợi TCP Handshake trong Kernel (`SYN Queue` cho trạng thái `SYN_RCVD` và `Accept Queue` / `somaxconn` cho kết nối `ESTABLISHED` chờ `accept()`), nguyên nhân rớt kết nối trước khi chạm tầng ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một hệ thống giữ kết nối TCP lâu để cập nhật trạng thái thiết bị; firewall cắt các phiên ít hoạt động và lần gửi dữ liệu tiếp theo báo lỗi sau một khoảng thời gian nhàn rỗi."
+        resolve: "Stateful Firewall và NAT gateway đều duy trì bảng trạng thái phiên với Idle Timeout hữu hạn (thường vài phút đến 1 giờ); khi kết nối TCP giữ mở lâu không có gói tin đi qua, firewall âm thầm xóa phiên khỏi bảng trạng thái mà không báo cho hai đầu, làm gói gửi tiếp theo bị từ chối hoặc timeout. Khắc phục bằng cách cấu hình gửi gói giữ kết nối định kỳ nhỏ hơn idle timeout của firewall: bật TCP Keepalive ở tầng OS (giảm `tcp_keepalive_time` xuống 60-120 giây) hoặc gửi Heartbeat / Ping-Pong ở tầng ứng dụng (ví dụ WebSocket/gRPC keepalive)."
+        knowledge: "Nguyên nhân Idle TCP Connection Timeout trên Stateful Firewall / NAT Table và giải pháp duy trì bảng trạng thái bằng OS TCP Keepalive hoặc Application-Level Heartbeat."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Giao thức UDP và đánh đổi độ trễ với độ tin cậy"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng giám sát dùng UDP để gửi số liệu theo giây; khi mạng bị nghẽn, một số bản tin bị mất nhưng ứng dụng không nhận được cơ chế xác nhận truyền thành công từ giao thức."
+        resolve: "UDP là giao thức phi kết nối (connectionless) theo mô hình Best-Effort, không có cơ chế ACK, đánh số thứ tự hay tự động truyền lại gói bị mất. Đối với số liệu giám sát theo giây, nếu chấp nhận mất lẻ tẻ vài điểm mẫu (vì mẫu giây tiếp theo đã thay thế dữ liệu cũ) thì giữ nguyên UDP kèm gắn timestamp ở payload để tiết kiệm chi phí bắt tay/duy trì phiên; ngược lại nếu mỗi bản tin là sự kiện quan trọng không được phép mất, chuyển sang TCP hoặc tự cài đặt cơ chế Sequence Number + ACK + Retry ở tầng ứng dụng."
+        knowledge: "Đặc tính phi kết nối, không bảo đảm giao hàng (unreliable, no ACK/retransmission) của UDP và đánh đổi thiết kế giữa gửi telemetry liên tục chịu mất dữ liệu nhẹ với truyền tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng thoại thời gian thực gặp tiếng giật và mất đoạn khi đường truyền biến động; các gói UDP đến không đúng thứ tự và thời gian đến giữa các gói khác nhau đáng kể."
+        resolve: "Do UDP không sắp xếp thứ tự gói đến và đường truyền có Jitter (biến thiên độ trễ giữa các gói) cao, bộ giải mã âm thanh nhận gói đến trễ hoặc đảo lộn thứ tự nên phát ra tiếng giật. Vì đặc thù thoại thời gian thực dựa trên RTP/UDP không chờ truyền lại, giải pháp chuẩn là sử dụng Jitter Buffer thích ứng (Adaptive Jitter Buffer) ở máy nhận để tạm giữ một độ đệm nhỏ (ví dụ 20-60 ms) và sắp xếp lại gói theo RTP Sequence Number trước khi phát, kết hợp bật QoS (DSCP EF) ưu tiên gói thoại trên mạng nội bộ/WAN."
+        knowledge: "Hiện tượng Jitter và Out-of-Order Packets trên luồng UDP thời gian thực; vai trò của Jitter Buffer + RTP Sequence Number/Timestamp trong tái tạo luồng âm thanh mượt mà."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm chuyển ứng dụng truyền thời gian thực từ UDP sang TCP với hy vọng không còn mất dữ liệu; trong lúc mạng chập chờn, độ trễ phát lại âm thanh tăng do phải chờ dữ liệu thiếu."
+        resolve: "Việc chuyển luồng thoại/video thời gian thực sang TCP gây ra hiện tượng Head-of-Line (HoL) Blocking: chỉ cần mất 1 gói nhỏ, ngăn xếp TCP tại máy nhận giữ toàn bộ các gói mới đã đến phía sau chờ gói mất được truyền lại xong mới giao lên ứng dụng, khiến âm thanh trễ dồn hàng trăm mili-giây và trở nên không thể đối thoại được (dù bản tin âm thanh cũ đến muộn thực chất đã vô giá trị). Phải quay lại dùng UDP (kèm RTP/SRTP hoặc WebRTC/QUIC datagrams), chấp nhận bỏ qua gói mất quá hạn (FEC/PLC che lấp mất đoạn) để bảo toàn độ trễ thấp ổn định."
+        knowledge: "Tác hại của TCP Head-of-Line (HoL) Blocking lên ứng dụng Real-Time Streaming (VoIP/Video), và lý do giao thức thời gian thực ưu tiên UDP chấp nhận mất gói có kiểm soát hơn là trễ chờ truyền lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Hệ thống tên miền (DNS): phân giải, bộ nhớ đệm và bản ghi"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng truy cập được dịch vụ bằng IP nhưng không truy cập được bằng tên miền; máy khách đang dùng DNS resolver khác với các thiết bị hoạt động bình thường."
+        resolve: "Dùng `nslookup` hoặc `dig` truy vấn tên miền dịch vụ đối chiếu trực tiếp giữa DNS resolver đang trỏ trên máy bị lỗi và DNS resolver của các máy hoạt động bình thường (ví dụ máy lỗi đang dùng DNS công cộng `8.8.8.8` thay vì DNS nội bộ công ty chứa zone nội bộ, hoặc ngược lại DNS resolver cấu hình bị lỗi/hết kết nối). Khắc phục bằng cách cập nhật lại địa chỉ DNS resolver chuẩn (qua DHCP Option 6 hoặc cấu hình mạng cục bộ) khớp với các máy hoạt động bình thường rồi xóa DNS cache trên máy khách."
+        knowledge: "Vai trò của DNS Resolver cấu hình trên máy khách (DHCP Option 6) và phương pháp chẩn đoán đối chiếu kết quả phân giải trực tiếp giữa các resolver bằng `dig`/`nslookup`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm chuyển dịch vụ sang máy chủ mới và giảm TTL của bản ghi DNS ngay trước giờ cắt chuyển; một số người dùng vẫn truy cập địa chỉ cũ do bộ nhớ đệm đã lưu bản ghi với TTL trước đó."
+        resolve: "Giá trị TTL (Time To Live) mới chỉ áp dụng cho các lượt truy vấn sau khi bản ghi cũ hết hạn; các DNS resolver trung gian và trình duyệt đã cache bản ghi trước thời điểm cắt chuyển vẫn giữ IP cũ cho đến hết TTL cũ (ví dụ nếu TTL cũ là 24 giờ thì dù giảm ngay trước giờ cắt chuyển, người dùng vẫn kẹt tới tối đa 24 giờ). Để khắc phục cho các lần cắt chuyển sau: phải hạ TTL xuống thấp (60-300 giây) trước giờ cắt chuyển tối thiểu bằng 1 lần giá trị TTL cũ; còn trước mắt cho lượt cắt chuyển hiện tại, duy trì proxy/chuyển tiếp lưu lượng tạm thời từ máy chủ cũ sang máy chủ mới cho tới khi TTL cũ hết hạn hoàn toàn."
+        knowledge: "Cơ chế hoạt động của DNS Caching TTL và quy tắc hạ TTL trước khi di chuyển dịch vụ (Pre-Migration TTL Lowering Window >= Old TTL) để bảo đảm chuyển đổi đồng loạt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Tên miền nội bộ của doanh nghiệp trả về địa chỉ private khi ở văn phòng nhưng địa chỉ khác khi dùng DNS công cộng; người dùng VPN chỉ gặp lỗi khi resolver ngoài được chọn."
+        resolve: "Đây là kiến trúc Split-Horizon DNS (Split-View DNS): DNS nội bộ trả về IP private cho nhân viên trong mạng, còn DNS công cộng trả về IP ngoài (hoặc NXDOMAIN). Khi kết nối VPN, nếu client vẫn gửi truy vấn tên miền nội bộ ra DNS công cộng của ISP/nhà thay vì đi qua resolver nội bộ của công ty thì sẽ phân giải sai IP. Khắc phục bằng cách cấu hình VPN đẩy DNS server nội bộ và danh sách Split-DNS domain suffix cho máy khách VPN (ép mọi truy vấn thuộc domain công ty đi qua đường hầm VPN tới DNS nội bộ)."
+        knowledge: "Mô hình Split-Horizon DNS (cùng một tên miền nhưng trả kết quả khác nhau giữa DNS nội bộ và DNS công cộng) và cấu hình Split-DNS trên kết nối VPN."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một máy trạm truy vấn tên máy chủ ngắn không có dấu chấm và kết quả khác với máy cùng phòng; hai máy đang sử dụng DNS search suffix không giống nhau."
+        resolve: "Khi ứng dụng gọi tên ngắn không đủ miền (Single-Label Hostname như `db-prod`), trình phân giải hệ điều hành tự động ghép thêm DNS Search Suffix (cấu hình qua DHCP Option 15/119 hoặc cục bộ) để tạo thành tên đầy đủ (FQDN) trước khi gửi truy vấn; nếu hai máy có search suffix khác nhau (ví dụ `.dev.local` so với `.prod.local`), chúng sẽ phân giải sang hai máy chủ khác nhau. Khắc phục bằng cách thống nhất DNS Search List trên DHCP của cùng phân khu mạng và tập thói quen sử dụng FQDN đầy đủ trong cấu hình ứng dụng quan trọng để tránh nhập nhằng."
+        knowledge: "Cơ chế DNS Search Suffix Expansion đối với tên ngắn (Non-FQDN), rủi ro trỏ nhầm môi trường khi các máy mang search suffix khác nhau và lợi ích của việc cấu hình bằng FQDN."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng gửi yêu cầu tới tên miền chứa chuỗi CNAME nhiều lớp; sau khi đổi cấu hình một mắt xích, một số tên phân giải được còn các tên khác nhận lỗi từ resolver."
+        resolve: "Chuỗi CNAME lồng nhiều cấp rất dễ gãy dây chuyền (mắc vòng lặp CNAME loop, trỏ tới tên đã bị xóa tạo Dangling CNAME, hoặc vượt quá giới hạn độ sâu chuyển hướng CNAME của resolver). Dùng `dig +trace <domain>` hoặc `dig <domain> ANY/CNAME` kiểm tra từng mắt xích từ tên gốc tới bản ghi `A/AAAA` cuối cùng để phát hiện chính xác bản ghi mắt xích nào bị trỏ vòng hoặc không tồn tại. Sửa bản ghi đứt đoạn và tái cấu trúc rút ngắn chuỗi CNAME xuống tối đa 1-2 cấp (thay thế mắt xích trung gian thừa bằng trỏ trực tiếp về đích)."
+        knowledge: "Cơ chế phân giải chuỗi bản ghi bí danh `CNAME`, rủi ro CNAME Chain Depth Limit / CNAME Loop / Dangling CNAME và cách kiểm tra từng mắt xích bằng `dig`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một service mới được tạo trong DNS nhưng một số máy vẫn báo không tồn tại tên miền trong một khoảng thời gian dù phía DNS có bản ghi hợp lệ."
+        resolve: "Hiện tượng này là Negative Caching (lưu bộ nhớ đệm kết quả `NXDOMAIN` — tên miền không tồn tại): trước khi bản ghi DNS mới được tạo (hoặc trước khi kịp đồng bộ sang DNS slave), một số máy/ứng dụng đã thử truy vấn sớm nên resolver lưu lại câu trả lời `NXDOMAIN` theo giá trị Minimum TTL trong bản ghi `SOA` của zone (có thể từ vài phút đến hàng giờ). Khắc phục bằng cách đợi hết thời gian Negative Cache TTL (hoặc flush cache cục bộ trên máy khách/resolver nội bộ nếu có quyền), và kiểm tra đặt trường `SOA Minimum TTL` hợp lý (ví dụ 60-300 giây) cho các zone thường xuyên thêm service động."
+        knowledge: "Cơ chế DNS Negative Caching (`NXDOMAIN` caching dựa trên trường `Minimum/Negative TTL` của bản ghi `SOA` theo RFC 2308), lý do tên miền mới tạo vẫn báo không tồn tại trong một khoảng thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một số truy vấn DNS trả dữ liệu lớn qua UDP rồi gặp mất gói hoặc bị giới hạn kích thước; máy khách tại một chi nhánh thường phân giải tên chậm hơn máy khách ở văn phòng chính."
+        resolve: "Truy vấn DNS qua UDP truyền thống giới hạn gói 512 byte (hoặc 1232-4096 byte với EDNS0); khi câu trả lời chứa nhiều bản ghi (TXT/DKIM, DNSSEC, danh sách IP dài) vượt ngưỡng Path MTU của đường chi nhánh, gói UDP bị phân mảnh/hủy khiến resolver phải chờ timeout rồi mới fallback chuyển sang TCP cổng 53, làm thời gian phân giải chậm hẳn. Khắc phục bằng cách: (1) Bật cho phép cả TCP cổng 53 trên firewall chi nhánh để fallback tức thì (không drop âm thầm); (2) Giới hạn kích thước đệm EDNS0 về mức an toàn `1232` byte (theo chuẩn DNS Flag Day 2020) để kích hoạt cờ `TC` (Truncated) chuyển sang TCP ngay mà không bị kẹt phân mảnh UDP."
+        knowledge: "Cơ chế chuyển mạch DNS over UDP sang DNS over TCP (cờ Truncated `TC`), vấn đề phân mảnh UDP với EDNS0 buffer lớn và khuyến nghị chuẩn hóa `EDNS0 = 1232 bytes`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Bảo mật tầng truyền tải (TLS): chứng chỉ, chuỗi tin cậy và đồng hồ"
+    cases:
+      - index: 0
+        situation: "Trang web vẫn mở được bằng HTTP nhưng khi đổi sang HTTPS thì trình duyệt báo chứng chỉ đã hết hạn; máy chủ ứng dụng và mạng IP bên dưới vẫn phản hồi kết nối."
+        resolve: "Vì kết nối IP và ứng dụng HTTP vẫn hoạt động bình thường, nguyên nhân thuần túy nằm ở việc chứng chỉ TLS trên máy chủ web hoặc Load Balancer/Reverse Proxy đã vượt quá trường `Not After` (ngày hết hạn). Khắc phục bằng cách gia hạn hoặc cấp mới chứng chỉ TLS (và kiểm tra nạp lại cấu hình trên toàn bộ node proxy/CDN đang giữ chứng chỉ cũ), đồng thời thiết lập cơ chế tự động gia hạn (ACME / Certbot / cert-manager) kèm hệ thống cảnh báo hạn chứng chỉ trước 15-30 ngày."
+        knowledge: "Kiểm tra thời hạn hiệu lực (`Not Before` / `Not After`) của chứng chỉ X.509 trong bắt tay TLS và thực hành tự động hóa gia hạn vòng đời chứng chỉ (Certificate Lifecycle Management)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ được truy cập qua tên miền mới nhưng chứng chỉ TLS chỉ chứa tên miền cũ; kết nối mã hóa được thiết lập tới đúng IP song client từ chối xác thực danh tính máy chủ."
+        resolve: "Trong bước xác thực TLS, client đối chiếu tên miền đang gọi với phần mở rộng `SAN` (Subject Alternative Name) bên trong chứng chỉ nhận được từ máy chủ; nếu tên miền mới không có trong danh sách SAN (hoặc không khớp chứng chỉ wildcard `*.domain.com`), client bắt buộc từ chối kết nối để chống giả mạo máy chủ. Khắc phục bằng cách cấp lại chứng chỉ TLS mới chứa đầy đủ cả tên miền cũ lẫn tên miền mới trong trường SAN (Subject Alternative Name) và cài đặt lên gateway/máy chủ đích."
+        knowledge: "Cơ chế Hostname Verification trong TLS thông qua trường `SAN` (Subject Alternative Name) của chứng chỉ X.509 (thay thế hoàn toàn `CN` cũ trên các client hiện đại)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "API được cài chứng chỉ máy chủ TLS nhưng thiếu chứng chỉ trung gian trong chuỗi tin cậy; trình duyệt của một số thiết bị vào được còn chương trình dòng lệnh trên thiết bị khác báo lỗi xác thực chứng chỉ."
+        resolve: "Trình duyệt thường có sẵn kho cache chứng chỉ trung gian hoặc tự tải qua trường `AIA` (Authority Information Access) nên vẫn dựng được chuỗi tin cậy tới Root CA, trong khi các CLI (`curl`), thư viện backend (Java/Go/Python) không tự tải qua mạng nên báo lỗi `unable to get local issuer certificate`. Khắc phục triệt để ở phía máy chủ bằng cách cấu hình gửi kèm toàn bộ chuỗi chứng chỉ đầy đủ (`Full Chain` gồm Leaf Certificate + toàn bộ Intermediate CA Certificates theo đúng thứ tự) thay vì chỉ nạp mỗi file leaf certificate."
+        knowledge: "Cấu trúc Certificate Trust Chain (`Leaf -> Intermediate CA -> Root CA`) trong bắt tay TLS, lý do bắt buộc cấu hình gửi Full Chain trên server vì non-browser clients không tự tải Intermediate CA qua AIA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Công ty bật proxy kiểm tra lưu lượng HTTPS, sau đó ứng dụng Java cũ báo lỗi chứng chỉ dù trình duyệt trên máy tính quản trị vẫn mở được cùng endpoint."
+        resolve: "Proxy kiểm tra HTTPS (TLS Inspection / MITM Proxy) tạo động chứng chỉ giả lập ký bằng Root CA nội bộ của công ty: trình duyệt máy quản trị tin cậy vì đã được cài Root CA đó vào OS Trust Store (qua Group Policy), còn ứng dụng Java dùng kho tin cậy riêng biệt (`$JAVA_HOME/lib/security/cacerts`) không chứa Root CA nội bộ nên ném lỗi `PKIX path building failed`. Khắc phục bằng cách import chứng chỉ Root CA của proxy công ty vào Java `cacerts` (hoặc truyền `-Djavax.net.ssl.trustStore` riêng cho ứng dụng), hoặc thêm domain API đích vào danh sách miễn kiểm tra (TLS bypass) trên proxy nếu chính sách bảo mật cho phép."
+        knowledge: "Cơ chế TLS Inspection Proxy (TLS Termination & Re-signing bằng Enterprise Root CA) và sự tách biệt giữa OS Certificate Store với JVM TrustStore (`cacerts`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một gateway dùng chung IP để phục vụ nhiều tên miền HTTPS; khi client không gửi đúng thông tin tên miền trong bước bắt tay TLS, máy chủ chọn chứng chỉ không khớp với tên đang truy cập."
+        resolve: "Để phục vụ nhiều tên miền HTTPS trên cùng một IP và cổng 443, gateway dựa vào phần mở rộng `SNI` (Server Name Indication) do client gửi trong bản tin `ClientHello` ngay đầu bắt tay TLS trước khi giải mã HTTP; nếu client cũ hoặc tool kiểm thử gọi thẳng bằng IP hoặc tắt SNI, gateway rơi về chứng chỉ mặc định nên sai tên miền. Khắc phục: (1) Đảm bảo client gửi chuẩn hostname kèm TLS SNI extension (khi dùng `curl --resolve` hoặc cấu hình HTTP client không dùng raw IP); (2) Thiết lập chứng chỉ mặc định hợp lý trên gateway (hoặc dùng IP riêng cho các thiết bị kế thừa không hỗ trợ SNI)."
+        knowledge: "Vai trò của phần mở rộng TLS `SNI` (Server Name Indication) trong bản tin `ClientHello`, cho phép một địa chỉ IP/cổng phục vụ nhiều chứng chỉ TLS cho các tên miền khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một thiết bị mới xuất xưởng có đồng hồ hệ thống sai nhiều tháng; nó không thiết lập được kết nối TLS tới máy chủ cập nhật dù có đường mạng và DNS hoạt động."
+        resolve: "Xác thực chứng chỉ TLS bắt buộc kiểm tra thời điểm hiện tại trên đồng hồ hệ thống của client có nằm trong khoảng `Not Before` và `Not After` của chứng chỉ máy chủ hay không; thiết bị mới sai lệch đồng hồ nhiều tháng sẽ đánh giá chứng chỉ hợp lệ của máy chủ là 'chưa có hiệu lực' hoặc 'đã hết hạn' và hủy bắt tay TLS. Khắc phục bằng cách cấu hình đồng bộ thời gian NTP ngay khi thiết bị khởi động (lưu ý luồng NTP UDP/123 chạy trước TLS để không bị vòng lặp phụ thuộc, hoặc dùng thời gian tham chiếu an toàn từ server/firmware khi khởi tạo)."
+        knowledge: "Sự phụ thuộc sống còn của xác thực chứng chỉ TLS X.509 vào đồng hồ hệ thống chính xác (Time Synchronization via NTP) trên máy khách/IoT."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Firewall, Loopback, NAT và QoS điều phối lưu lượng"
+    cases:
+      - index: 0
+        situation: "Người dùng phản ánh không thể truy cập HTTPS từ mạng công ty sau khi cấu hình firewall mới; kết nối TCP tới cổng 443 bị từ chối trong khi cổng 80 và truy vấn DNS vẫn hoạt động."
+        resolve: "Vì DNS và cổng 80 HTTP vẫn hoạt động bình thường còn riêng kết nối TCP tới cổng 443 bị từ chối, luật trên firewall mới đang thiếu quy tắc cho phép chiều đi ra (Outbound Egress Allow) cho TCP port `443` hoặc có quy tắc Deny ưu tiên xếp phía trên. Cần kiểm tra thứ tự các rule trên firewall (từ trên xuống dưới theo First-Match), bổ sung luật cho phép `TCP/443` outbound (hoặc dịch vụ HTTPS/TLS inspection nếu cần) lên đúng vị trí ưu tiên và xác nhận lại bằng `nc -vz <host> 443`."
+        knowledge: "Nguyên tắc đánh giá luật Firewall theo thứ tự ưu tiên (Top-Down First-Match) và tách biệt kiểm soát truy cập theo cặp giao thức/cổng đích (`TCP/80` vs. `TCP/443`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Firewall giữa hai subnet cho phép gói đi đến máy chủ nhưng chặn gói trả lời trên tuyến đi ngược; packet capture ở hai phía cho thấy request đến máy đích nhưng client vẫn timeout."
+        resolve: "Firewall đặt giữa hai subnet có hai khả năng gây ra triệu chứng này: (1) Nếu là Stateless Firewall (ACL), quản trị viên mới mở chiều đi (`Client -> Server:port`) nhưng quên mở luật chiều về (`Server:port -> Client:ephemeral_ports`); (2) Nếu là Stateful Firewall nhưng gói đi và gói về chạy qua hai tuyến khác nhau (Asymmetric Routing) hoặc bị mất bảng trạng thái, firewall thấy gói trả lời mà không có bản ghi phiên chiều đi nên chặn lại. Khắc phục bằng cách bổ sung rule chiều về (với ACL) hoặc sửa định tuyến để hai chiều đi qua cùng một Stateful Firewall."
+        knowledge: "Phân biệt Stateless Firewall (cần khai báo tường minh cả hai chiều đi và về) với Stateful Firewall (tự động cho phép chiều về theo bảng trạng thái phiên nhưng yêu cầu lưu lượng đối xứng qua cùng thiết bị)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một API có thể truy cập bằng localhost trên máy chủ nhưng từ máy khác trong LAN lại nhận lỗi kết nối; tiến trình dịch vụ hiện chỉ lắng nghe trên địa chỉ loopback."
+        resolve: "Tiến trình API đang bind socket vào địa chỉ loopback `127.0.0.1` (`localhost`), nên kernel chỉ nhận gói tin xuất phát từ chính máy chủ đó và từ chối (`Connection refused`) mọi gói tin đến qua card mạng LAN (`eth0`). Khắc phục bằng cách sửa cấu hình bind address của tiến trình dịch vụ sang địa chỉ IP cụ thể của giao diện LAN hoặc `0.0.0.0` (mọi giao diện) rồi khởi động lại dịch vụ (xác minh bằng `ss -tulpn`), đồng thời mở cổng tương ứng trên host firewall (`ufw`/`iptables`/Security Group) để máy khác trong LAN kết nối được."
+        knowledge: "Ý nghĩa của Socket Bind Address (`127.0.0.1` Loopback-only vs. địa chỉ IP card mạng vật lý vs. `0.0.0.0` All Interfaces) và cách kiểm tra cổng lắng nghe bằng `ss`/`netstat`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống quản lý thiết bị kết nối qua NAT có thể nhận request từ bên trong nhưng thiết bị bên ngoài không chủ động mở phiên về máy trong LAN nếu không có đường truy cập tương ứng."
+        resolve: "Do NAT truyền thống (Stateful SNAT/PAT) chỉ tạo mục ánh xạ IP:Port tạm thời khi có kết nối khởi phát từ trong LAN đi ra ngoài, thiết bị bên ngoài không thể tự mở phiên inbound tới địa chỉ private trong LAN vì gateway biên không biết ánh xạ về máy nào. Để thiết bị ngoài trao đổi hai chiều an toàn mà vẫn qua NAT, chọn một trong các mô hình: (1) Cho máy trong LAN chủ động mở kết nối dài ra server quản lý (Outbound Persistent WebSocket/gRPC/MQTT hoặc Reverse Tunnel/VPN); hoặc (2) Cấu hình Port Forwarding tĩnh (DNAT) giới hạn chặt dải IP nguồn được phép truy cập trên firewall biên."
+        knowledge: "Tính chất bất đối xứng của Stateful NAT (cho phép Outbound-Initiated Sessions nhưng chặn Unsolicited Inbound Connections), và các mẫu kết nối thiết bị sau NAT (Outbound Persistent Tunnel vs. Restricted DNAT)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trong giờ cao điểm, biểu đồ sử dụng đường truyền chỉ khoảng 60% băng thông danh nghĩa nhưng cuộc gọi video vẫn có độ trễ rất cao khi có luồng sao lưu lớn đi qua cùng router."
+        resolve: "Biểu đồ băng thông trung bình theo phút/giây thường che giấu các đỉnh bão hòa tức thời (Microbursts): luồng sao lưu TCP lớn liên tục bơm đầy hàng đợi bộ đệm (Buffer) trên cổng WAN của router (hiện tượng Bufferbloat), làm các gói thoại/video nhỏ đến sau phải xếp hàng chờ đợi hàng trăm mili-giây dù tổng trung bình cả chu kỳ chỉ 60%. Khắc phục bằng cách bật QoS Traffic Shaping/Policing kèm quản lý hàng đợi chủ động (AQM như FQ-CoDel/CAKE) trên router và xếp luồng thoại/video vào hàng đợi ưu tiên nghiêm ngặt (LLQ/DSCP EF) tách khỏi hàng đợi sao lưu hàng loạt."
+        knowledge: "Hiện tượng Bufferbloat & Microburst Queueing Latency (đường truyền chưa đạt 100% trung bình nhưng hàng đợi router phình to đẩy độ trễ tăng vọt), và giải pháp QoS kết hợp AQM (`FQ-CoDel`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm áp dụng chính sách ưu tiên gói thoại trên đường WAN; sau thay đổi, video call ổn định hơn nhưng việc truyền tệp của bộ phận thiết kế chậm rõ rệt vào giờ làm việc."
+        resolve: "Chính sách Strict Priority Queueing (ưu tiên tuyệt đối gói thoại/video) đã lấy toàn bộ băng thông cho luồng thời gian thực khiến lưu lượng truyền tệp thông thường bị bỏ đói băng thông (Bandwidth Starvation) vào giờ cao điểm. Khắc phục bằng cách chuyển sang mô hình QoS phân bổ băng thông bảo đảm theo lớp (CBWFQ / Weighted Fair Queueing): giới hạn trần tối đa cho hàng đợi ưu tiên (LLQ Policing — ví dụ tối đa 30-40% WAN cho thoại/video) và bảo đảm phần trăm băng thông tối thiểu cho lớp dữ liệu thiết kế quan trọng, đồng thời đặt lịch sao lưu không khẩn cấp ra ngoài giờ làm việc."
+        knowledge: "Rủi ro Bandwidth Starvation khi cấu hình Strict Priority Queue không giới hạn trần (Unbounded LLQ), và cách cân bằng bằng CBWFQ + Priority Bandwidth Cap."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 14
+    groupName: "Quan sát lưu lượng, bắt gói tin và chẩn đoán sự cố đa tầng"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng truy cập dịch vụ qua nhiều hop; packet capture tại máy khách ghi nhận retransmission nhưng capture ở cổng máy chủ không thấy nhiều gói tương ứng, khiến nhóm cần xác định vị trí mất gói."
+        resolve: "Dựa vào phép so sánh hai đầu capture: các gói tin máy khách phát ra nhưng không bao giờ xuất hiện tại card mạng của máy chủ chứng tỏ mất gói đang xảy ra trên các hop truyền tải ở giữa đường đi (hoặc tại firewall trước cổng máy chủ), không phải do máy chủ quá tải bỏ qua gói. Bước tiếp theo là thu hẹp khoảng nghi vấn theo từng phân đoạn bằng cách bắt gói tại các điểm trung gian (router chi nhánh, cổng VPN gateway, firewall biên) và chạy `mtr` liên tục trong lúc tái hiện lỗi để tìm đúng hop bắt đầu phát sinh rớt gói."
+        knowledge: "Kỹ thuật Multi-Point Packet Capture Correlation (so khớp dấu vết gói tin tại Client và Server) để xác định mất gói xảy ra trên đường truyền trung gian hay tại tiến trình máy chủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội vận hành chỉ đo băng thông trung bình theo giờ trong khi ứng dụng giao dịch nhận timeout vài phút mỗi ngày; những đợt mất gói ngắn không hiện rõ trong biểu đồ đã tổng hợp."
+        resolve: "Tổng hợp trung bình theo giờ (1-hour rollups) làm phẳng toàn bộ các đột biến ngắn kéo dài vài giây đến vài phút (Micro-outages / Short Bursts), khiến đồ thị trông hoàn toàn bình thường dù ứng dụng bị timeout. Cần nâng độ phân giải thu thập chỉ số mạng lên mức `1-10 giây` (hoặc `1 phút` không làm mượt quá mức), theo dõi trực tiếp bộ đếm lỗi giao diện (`interface drops`, `CRC`, `TCP Retransmits/sec`, `RTT p99`) và cấu hình cảnh báo dựa trên tỷ lệ mất gói / độ trễ đuôi theo cửa sổ ngắn thay vì chỉ nhìn băng thông trung bình theo giờ."
+        knowledge: "Hạn chế của Low-Resolution Averaging (độ phân giải đo lường thô làm mờ sự cố gián đoạn ngắn) trong giám sát mạng, và tầm quan trọng của High-Resolution Telemetry + Drop/Retransmit Counters."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hai máy chủ ghi timestamp packet capture lệch nhau nhiều giây; khi phân tích độ trễ request và response giữa hai nơi, nhóm đưa ra kết quả thời gian truyền âm bất hợp lý."
+        resolve: "Không bao giờ lấy hiệu trực tiếp timestamp tuyệt đối giữa hai file `pcap` thu trên hai máy chủ khác nhau nếu đồng hồ hai máy không được đồng bộ cực chính xác (vì `Clock Skew` vài giây lớn hơn nhiều so với độ trễ mạng vài chục mili-giây, dẫn tới thời gian truyền âm). Để đo đúng độ trễ mạng (RTT) chỉ từ packet capture: đo trên cùng một file `pcap` tại một máy duy nhất bằng cách tính hiệu `T(SYN-ACK nhận được) - T(SYN gửi đi)` hoặc `T(ACK) - T(Data)`, nơi mọi mốc thời gian đều dùng chung một đồng hồ cục bộ duy nhất; đồng thời bật đồng bộ NTP/PTP trên toàn bộ máy chủ."
+        knowledge: "Ảnh hưởng của Clock Skew giữa các node khi đối chiếu file `pcap` đa điểm, và phương pháp đo RTT chuẩn trên đồng hồ đơn cục bộ tại từng điểm bắt gói (`T_response - T_request` trên cùng file capture)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội hỗ trợ tìm nguyên nhân hệ thống chậm bằng ping, traceroute và truy vấn DNS tại một thời điểm; sự cố chỉ xuất hiện dưới tải đồng thời cao nên các phép đo lúc nhàn rỗi đều bình thường."
+        resolve: "Các phép đo đơn lẻ lúc hệ thống nhàn rỗi không phản ánh được hiện tượng nghẽn hàng đợi, cạn cổng NAT/conntrack, đầy socket `SYN/Accept Queue` hay tràn bộ đệm dưới tải cao. Cần thực hiện chẩn đoán trong chính khung giờ tải cao hoặc qua bài test mô phỏng tải đồng thời: thu thập kết hợp giám sát liên tục (`mtr` chạy nền, `ss -s`, `conntrack -C`, thống kê `interface queue drops`, tỷ lệ `TCP retransmissions`) và kích hoạt ghi vòng (ring-buffer `tcpdump`) để giữ lại chính xác dấu vết gói tin ngay tại thời điểm nghẽn tải."
+        knowledge: "Khác biệt giữa Idle Point-in-Time Probing và Load-Condition Telemetry: các điểm nghẽn phụ thuộc tải (`conntrack` table full, socket backlog, QoS queue drops) chỉ bộc lộ khi đo liên tục dưới tải đồng thời thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Mạng văn phòng vẫn truy cập Internet nhưng dịch vụ nội bộ không hoạt động sau khi cập nhật quy tắc định tuyến và VLAN; nhật ký switch, router, DNS và ứng dụng ghi nhận những triệu chứng khác nhau vào cùng thời điểm."
+        resolve: "Áp dụng quy trình chẩn đoán có hệ thống theo đường đi gói tin (Packet Path Tracing) kết hợp đối chiếu nhật ký theo mốc thời gian UTC thống nhất trước khi sửa chắp vá: (1) Xác minh tầng 2 trên switch (kiểm tra VLAN assignment ở cổng access và VLAN mới được phép trên cổng trunk tới máy chủ nội bộ); (2) Xác minh tầng 3 trên router (kiểm tra `ip route` xem tuyến tới subnet dịch vụ nội bộ có bị route mới đè hoặc lọc bởi Inter-VLAN ACL không, trong khi tuyến `0.0.0.0/0` ra Internet vẫn giữ nguyên); (3) Xác minh phân giải DNS nội bộ xem tên miền dịch vụ trả về đúng IP mới sau thay đổi; (4) Cuối cùng mới kiểm tra kết nối TCP tới cổng ứng dụng và nhật ký ứng dụng."
+        knowledge: "Phương pháp tổng hợp chẩn đoán sự cố đa tầng (Structured Troubleshooting theo đường đi gói tin L2 VLAN/Trunk -> L3 Routing/ACL -> DNS -> L4/L7 Application) khi nhiều thành phần cùng thay đổi đồng thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []

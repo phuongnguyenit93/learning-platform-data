@@ -1,0 +1,526 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc lõi và quản trị Realm trong Keycloak"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt realm, client, user và identity provider trong Keycloak như thế nào, và mỗi đối tượng đại diện cho ranh giới hoặc vai trò gì?"
+        knowledge: "Mô hình đối tượng cốt lõi của Keycloak: realm là ranh giới cô lập độc lập về cấu hình, người dùng, vai trò, phiên đăng nhập và khóa ký; user là thực thể danh tính được xác thực; client là ứng dụng hoặc dịch vụ ủy quyền xác thực cho realm (OIDC/SAML); identity provider là nguồn xác thực bên ngoài liên kết vào realm qua brokering."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn mô hình realm-per-tenant hay một realm dùng chung cho nhiều tổ chức dựa trên yêu cầu cô lập, quản trị và vận hành nào?"
+        knowledge: "Tiêu chí đánh giá kiến trúc multi-tenancy trong Keycloak: mức độ cô lập dữ liệu, khóa ký JWKS, chính sách mật khẩu/MFA và IdP riêng biệt giữa realm-per-tenant so với shared realm; chi phí vận hành, giới hạn bộ nhớ/cache khi số lượng realm tăng cao và nhu cầu SSO chéo tổ chức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Vì sao nên hạn chế sử dụng master realm cho đăng nhập ứng dụng nghiệp vụ, và bạn bảo vệ quyền quản trị master realm như thế nào?"
+        knowledge: "Vai trò đặc quyền của master realm như control plane quản trị toàn bộ các realm khác; nguyên tắc tách biệt control plane và data plane để tránh lộ token hoặc sai sót phân quyền lan rộng; cơ chế bảo vệ tài khoản quản trị master bằng MFA bắt buộc, giới hạn IP/mạng nội bộ, nguyên tắc tối thiểu đặc quyền và kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế naming convention và cấu trúc realm giữa development, staging và production ra sao để tránh nhầm lẫn cấu hình?"
+        knowledge: "Nguyên tắc nhất quán định danh realm theo tên miền nghiệp vụ thay vì gắn cứng môi trường vào issuer khi tách cụm độc lập, hoặc quy ước đặt tên rõ ràng khi dùng chung hạ tầng; tác động của tên realm đến URL endpoint OIDC/SAML, issuer claim trong token và quy trình cấu hình tách biệt giữa dev/staging/prod."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn quản lý việc tạo, cấu hình và xóa realm như thế nào để thay đổi có thể được phê duyệt, kiểm toán và khôi phục?"
+        knowledge: "Quản trị vòng đời realm theo hướng Infrastructure/Configuration as Code (Keycloak Admin CLI, công cụ khai báo cấu hình hoặc realm representation có kiểm soát phiên bản), quy trình phê duyệt thay đổi, bật Admin Events để ghi nhận lịch sử thao tác và cơ chế sao lưu trước khi thực hiện thao tác phá hủy như xóa realm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi nhân bản cấu hình realm giữa các môi trường, bạn phân biệt phần cấu hình có thể chia sẻ với secret hoặc endpoint phải thay theo môi trường như thế nào?"
+        knowledge: "Phân tách cấu hình phi nhạy cảm có thể chuẩn hóa qua Git (authentication flow, role, client scope, protocol mapper, policy) với dữ liệu phụ thuộc môi trường và bí mật (client secret, khóa ký, redirect URI, IdP endpoint, SMTP/LDAP credential); cơ chế tham số hóa hoặc tiêm secret từ vault khi triển khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Quản lý Client, giao thức OIDC/OAuth2 và SAML"
+    questions:
+      - index: 0
+        question: "Bạn xác định client trong Keycloak cho web application, mobile app, backend service và API resource server như thế nào?"
+        knowledge: "Phân loại vai trò ứng dụng trong hệ sinh thái OIDC/OAuth2 và Keycloak: client tương tác người dùng (SPA, mobile, SSR web app), service client gọi API bằng Client Credentials (service account) và API resource server xác thực token hoặc dùng Authorization Services; cách tách client để phản ánh đúng ranh giới tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn public client và confidential client dựa trên khả năng giữ bí mật credential của ứng dụng ra sao?"
+        knowledge: "Khái niệm public client (trình duyệt SPA, native mobile app không thể giữ bí mật an toàn) so với confidential client (backend chạy trên server kiểm soát được secret); thiết lập Client Authentication trong Keycloak và yêu cầu áp dụng PKCE thay thế cho client secret ở public client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn cấu hình valid redirect URI như thế nào để hỗ trợ nhiều môi trường mà không tạo wildcard quá rộng?"
+        knowledge: "Cơ chế kiểm tra redirect_uri trong OAuth2/OIDC nhằm ngăn open redirect và đánh cắp authorization code; rủi ro khi dùng wildcard ở domain/subdomain hoặc path quá rộng, và cách cấu hình URI tường minh theo từng môi trường hoặc tách client riêng cho từng môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm soát Web Origins và CORS của client như thế nào để tránh cho phép origin không tin cậy?"
+        knowledge: "Cách Keycloak sử dụng trường Web Origins để sinh header CORS (Access-Control-Allow-Origin) cho các endpoint token/userinfo; rủi ro bảo mật của giá trị * hoặc + khi kết hợp redirect URI lỏng lẻo, và nguyên tắc chỉ khai báo chính xác scheme, host, port của ứng dụng được phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế client scopes để tái sử dụng cấu hình protocol mapper và scope giữa nhiều client ra sao?"
+        knowledge: "Cơ chế Client Scope trong Keycloak giúp đóng gói tập hợp protocol mapper và role scope mapping dùng chung; phân biệt Default Client Scopes (luôn áp dụng) và Optional Client Scopes (chỉ áp dụng khi tham số scope yêu cầu) để tuân thủ nguyên tắc tối thiểu dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn dùng protocol mapper để đưa claim cần thiết vào token như thế nào mà không tiết lộ quá nhiều thuộc tính người dùng?"
+        knowledge: "Nguyên lý hoạt động của Protocol Mapper (User Attribute, Group Membership, Hardcoded, Audience) và cấu hình đích phát hành (Add to ID token, Add to access token, Add to userinfo); nguyên tắc tối thiểu hóa PII trong access token nhằm hạn chế lộ dữ liệu qua log hoặc trình duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm soát audience trong access token như thế nào để token của một client không bị chấp nhận nhầm bởi API khác?"
+        knowledge: "Ý nghĩa của claim aud trong OAuth2/OIDC và nguy cơ confused deputy khi nhiều API dùng chung realm; cách dùng Audience Protocol Mapper hoặc Audience Resolve trong Client Scope của Keycloak để gắn đúng định danh API đích vào access token."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế Authorization Code Flow với PKCE cho ứng dụng public client trong Keycloak như thế nào?"
+        knowledge: "Cơ chế PKCE (code_verifier, code_challenge phương thức S256) nhằm chống tấn công authorization code interception; cấu hình trên Keycloak client (tắt Implicit/Direct Access Grants, bật Standard Flow, ép buộc PKCE S256 ở mức client hoặc authentication policy) và xử lý token phía public client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn bảo vệ confidential client secret bằng cách cấp phát, lưu trữ, luân chuyển và thu hồi ra sao?"
+        knowledge: "Vòng đời quản lý client secret trong Keycloak: cấp phát riêng cho từng client, lưu trữ trong Secret Manager/Vault thay vì mã nguồn, sử dụng cơ chế secret rotation hỗ trợ grace period (hoặc chuyển sang khóa bất đối xứng) và thu hồi/regenerate ngay khi nghi ngờ rò rỉ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Khi nào nên dùng client authentication bằng private key hoặc cơ chế mạnh hơn shared secret, và bạn vận hành vòng đời khóa như thế nào?"
+        knowledge: "So sánh shared secret với Signed JWT (private_key_jwt) và Mutual TLS (mTLS client authentication) trong OIDC/OAuth2; ưu điểm không truyền bí mật tĩnh qua mạng, và cách vận hành JWKS URI của client hoặc chứng thư X.509 để xoay vòng khóa không gián đoạn dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phân biệt ID token, access token và refresh token do Keycloak phát hành theo mục đích và bên nhận như thế nào?"
+        knowledge: "Đặc điểm, định dạng và mục đích sử dụng của ba loại token: ID token (OIDC, chứng thực danh tính người dùng cho client ứng dụng), access token (OAuth2, mang scope/quyền hạn để gọi API resource server) và refresh token (duy trì phiên làm việc để xin access token mới mà không cần đăng nhập lại)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Resource server cần xác minh những claim và chữ ký nào trước khi chấp nhận access token từ Keycloak?"
+        knowledge: "Quy trình xác thực JWT access token chuẩn tại resource server hoặc API Gateway: kiểm tra chữ ký số bằng public key từ JWKS endpoint (khớp kid và thuật toán cho phép), xác minh iss (realm issuer), aud (đúng API đích), exp/nbf (thời hạn), và đánh giá scope/role phù hợp với endpoint."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn cấu hình SAML client trong Keycloak như thế nào để metadata, entity ID, ACS URL và logout URL khớp với service provider?"
+        knowledge: "Các thành phần cốt lõi trong tích hợp SAML 2.0 trên Keycloak: SP Entity ID khớp Client ID, Assertion Consumer Service (ACS) URL nhận SAML Response, NameID format, binding (HTTP-POST vs HTTP-Redirect), Single Logout (SLO) URL và trao đổi file metadata XML giữa IdP và SP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xác định khi nào SAML assertion cần ký, mã hóa hoặc cả hai, và cách quản lý chứng thư của từng bên như thế nào?"
+        knowledge: "Phân biệt vai trò của chữ ký số XML (đảm bảo tính toàn vẹn và xác thực nguồn phát hành SAML Response/Assertion từ IdP/SP) và mã hóa assertion (bảo mật nội dung claim khi đi qua trình duyệt người dùng); quản lý cặp khóa ký của realm, public certificate của SP và quy trình xoay vòng chứng thư trước khi hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Luồng xác thực, MFA, chính sách mật khẩu và khôi phục tài khoản"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế authentication flow trong Keycloak để hỗ trợ nhiều phương thức đăng nhập theo mức rủi ro như thế nào?"
+        knowledge: "Kiến trúc Authentication Flow dạng cây gồm các execution và subflow trong Keycloak (Browser flow, Direct Grant, Reset Credentials); cách kết hợp nhiều yếu tố xác thực (mật khẩu, OTP, WebAuthn, IdP brokering) và áp dụng step-up authentication theo ngữ cảnh rủi ro hoặc mức độ nhạy cảm của client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt execution requirement Required, Alternative, Disabled và Conditional subflow trong authentication flow, và chọn chúng cho một luồng đăng nhập cụ thể ra sao?"
+        knowledge: "Ngữ nghĩa thực thi của các mức requirement trong Keycloak: Required (bắt buộc đạt mọi bước cùng cấp), Alternative (chỉ cần một nhánh đạt), Disabled (bỏ qua) và Conditional (chỉ kích hoạt khi các điều kiện ở đầu subflow đều thỏa mãn); nguyên tắc đặt điều kiện trong Conditional subflow để luồng đánh giá chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thêm bước MFA có điều kiện dựa trên nhóm người dùng, client hoặc ngữ cảnh đăng nhập như thế nào mà không tạo đường bỏ qua ngoài ý muốn?"
+        knowledge: "Cách cấu trúc Conditional Subflow kết hợp các authenticator điều kiện (Condition - User Role/Group, Condition - User Attribute, Condition - Client hoặc Level of Authentication) kèm bước OTP/WebAuthn dạng Required; các bẫy logic dễ dẫn đến bypass MFA khi đặt Alternative sai cấp hoặc bỏ sót điều kiện phủ định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn cấu hình OTP policy và enrollment trong Keycloak như thế nào để cân bằng khả năng tương thích, an toàn và trải nghiệm người dùng?"
+        knowledge: "Các tham số của OTP Policy (TOTP vs HOTP, thuật toán hash SHA-1/SHA-256, số chữ số, chu kỳ thời gian, look ahead window) và tác động tương thích với ứng dụng Authenticator phổ biến; luồng bắt buộc đăng ký qua Required Action Configure OTP và giới hạn số lần thử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn triển khai WebAuthn hoặc passkey trong Keycloak như thế nào để tăng khả năng chống phishing và xử lý nhiều thiết bị của người dùng?"
+        knowledge: "Nguyên lý FIDO2/WebAuthn gắn chặt credential với Relying Party ID (origin) giúp chống phishing; cấu hình WebAuthn Policy/Passwordless Policy trong Keycloak (User Verification, Attestation, Authenticator Attachment) và hỗ trợ người dùng đăng ký nhiều khóa/passkey dự phòng để tránh khóa tài khoản khi mất một thiết bị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế recovery flow khi người dùng mất thiết bị MFA như thế nào để help desk không trở thành đường vòng xác thực?"
+        knowledge: "Mô hình đe dọa social engineering nhắm vào quy trình hỗ trợ đặt lại MFA; nguyên tắc thiết kế recovery flow an toàn: xác minh danh tính đa kênh độc lập, sử dụng recovery code dùng một lần, ép buộc đăng ký lại MFA qua Required Action sau khi reset, và tách quyền kết hợp ghi audit log mọi thao tác reset của nhân viên hỗ trợ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sử dụng recovery codes hoặc required actions như thế nào để người dùng tự khôi phục quyền truy cập một cách có kiểm soát?"
+        knowledge: "Cơ chế Recovery Authentication Codes trong Keycloak (bộ mã dự phòng dùng một lần thay thế yếu tố MFA khi mất thiết bị) và Required Actions (như Update Password, Configure OTP, Recovery Authn Codes) giúp kích hoạt bước bổ sung hoặc tái tạo bộ mã ngay sau khi khôi phục nhằm đảm bảo kiểm soát vòng đời tài khoản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xây dựng password policy trong realm như thế nào và đánh giá tác động của chính sách lên người dùng hiện hữu ra sao?"
+        knowledge: "Các quy tắc trong Password Policy của Keycloak (độ dài tối thiểu, độ phức tạp, password history, thuật toán băm mật khẩu như Argon2/PBKDF2, không trùng username/email, thời hạn mật khẩu); lưu ý rằng chính sách mới chỉ kiểm tra khi đặt hoặc đổi mật khẩu trừ khi kết hợp cơ chế ép đổi mật khẩu cho người dùng cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn cấu hình brute-force detection để chống password spraying và credential stuffing, đồng thời giảm false positive như thế nào?"
+        knowledge: "Phân biệt permanent lockout và temporary lockout cùng các tham số (Max Login Failures, Wait Increment, Max Wait, Failure Reset Time) trong Brute Force Detection của Keycloak; giới hạn của khóa theo tài khoản trước tấn công password spraying/credential stuffing (dễ gây DoS tài khoản hợp lệ) và cần kết hợp rate limiting ở lớp mạng/proxy, CAPTCHA hoặc kiểm soát IP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sử dụng email verification, update password và các required actions để hoàn thiện vòng đời tài khoản như thế nào?"
+        knowledge: "Vai trò của Required Actions trong Keycloak (Verify Email, Update Password, Update Profile, Terms and Conditions) tại thời điểm đăng ký mới, quản trị viên tạo tài khoản hoặc phát hiện rủi ro; cơ chế bảo đảm người dùng không nhận được token hợp lệ cho tới khi hoàn tất đầy đủ các hành động bắt buộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Quản lý người dùng, liên kết thư mục LDAP/AD và Identity Brokering"
+    questions:
+      - index: 0
+        question: "Bạn cấu hình User Profile và custom attributes như thế nào để kiểm soát trường dữ liệu được phép người dùng hoặc quản trị viên chỉnh sửa?"
+        knowledge: "Tính năng Declarative User Profile trong Keycloak để định nghĩa schema thuộc tính người dùng, quy tắc validation, và ma trận quyền xem/chỉnh sửa phân tách giữa User và Admin; ngăn chặn người dùng tự sửa các thuộc tính nhạy cảm (như phòng ban, tenant, trạng thái) qua Account Console."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xử lý xung đột giữa user attribute trong Keycloak và thuộc tính đồng bộ từ hệ thống nguồn như thế nào?"
+        knowledge: "Khái niệm Source of Truth trong quản lý danh tính và chế độ Sync Mode / Edit Mode (READ_ONLY, WRITABLE, UNSYNCED đối với LDAP; IMPORT, FORCE ở IdP mapper); nguyên tắc khóa quyền chỉnh sửa cục bộ trên các thuộc tính do hệ thống nguồn quản lý để tránh dữ liệu bị ghi đè hoặc lệch trạng thái."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn local user storage hay user federation với LDAP/Active Directory dựa trên nguồn dữ liệu danh tính có thẩm quyền nào?"
+        knowledge: "Tiêu chí quyết định giữa cơ sở dữ liệu người dùng nội bộ của Keycloak và User Federation tới LDAP/AD: nơi nắm giữ nguồn danh tính gốc (HR/AD doanh nghiệp vs ứng dụng SaaS tự đăng ký), yêu cầu xác thực bằng mật khẩu tập trung, chính sách vòng đời nhân sự và mức độ phụ thuộc hạ tầng thư mục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt import user và lookup trực tiếp qua LDAP federation, và đánh giá trade-off về hiệu năng, đồng bộ và khả năng sẵn sàng ra sao?"
+        knowledge: "So sánh chế độ Import Users (lưu bản sao user và thuộc tính vào DB Keycloak, vẫn có thể ủy quyền kiểm tra mật khẩu) và Unsynced/Direct Lookup (truy vấn trực tiếp LDAP không lưu DB); đánh đổi về hiệu năng truy vấn, độ trễ cập nhật dữ liệu, khả năng hoạt động khi LDAP gián đoạn và dung lượng lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn cấu hình LDAP connection, bind account, TLS và truststore như thế nào để bảo vệ kết nối tới directory?"
+        knowledge: "Bảo mật kênh kết nối User Federation với LDAP/AD: dùng giao thức LDAPS hoặc StartTLS thay cho plaintext, cấu hình CA certificate trong truststore của Keycloak để xác thực máy chủ directory, dùng bind account chỉ có quyền tối thiểu (chỉ đọc hoặc giới hạn OU) và thiết lập connection pooling/timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế periodic full sync và changed-user sync để dữ liệu người dùng được cập nhật mà không tạo tải quá lớn lên LDAP như thế nào?"
+        knowledge: "Cơ chế đồng bộ hai lớp trong Keycloak LDAP Provider: Changed Users Sync (chỉ truy vấn bản ghi thay đổi dựa trên thuộc tính modifyTimestamp/uSNChanged với chu kỳ ngắn) kết hợp Periodic Full Sync (đối soát toàn bộ với chu kỳ dài hơn vào giờ thấp điểm) cùng Batch Size và Pagination để tránh quá tải directory."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi người dùng bị vô hiệu hóa trong Active Directory nhưng vẫn còn phiên Keycloak, bạn bảo đảm thu hồi quyền truy cập kịp thời ra sao?"
+        knowledge: "Khoảng trễ giữa trạng thái disabled trong AD (userAccountControl) và phiên/token đang hoạt động tại Keycloak; cách phối hợp đồng bộ trạng thái kích hoạt (MSAD User Account Control Mapper), rút ngắn chu kỳ changed-user sync hoặc cơ chế thu hồi phiên chủ động qua Admin API/event để ngắt quyền truy cập kịp thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế identity brokering để Keycloak đăng nhập thông qua một identity provider bên ngoài như thế nào?"
+        knowledge: "Mô hình Identity Brokering trong Keycloak (đóng vai trò SP/RP đối với IdP ngoài qua OIDC hoặc SAML, đồng thời làm IdP trung tâm cho ứng dụng nội bộ); cấu hình metadata/endpoint hai chiều, callback URL, xác thực chữ ký từ IdP ngoài và tách biệt luồng đăng nhập qua nút IdP hoặc home realm discovery."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn cấu hình Identity Provider Mapper để ánh xạ claim hoặc attribute bên ngoài thành user attribute và role nội bộ ra sao?"
+        knowledge: "Cơ chế Identity Provider Mappers (Attribute Importer, Claim/Attribute to Role, Hardcoded Role) và Sync Mode (IMPORT, LEGACY, FORCE); nguyên tắc chỉ ánh xạ claim đã được IdP tin cậy xác thực, tránh tin tưởng trực tiếp tên role thô nếu IdP ngoài không nằm dưới sự kiểm soát chặt chẽ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế First Broker Login Flow để xử lý người dùng đăng nhập lần đầu từ IdP, tài khoản trùng và xác minh email như thế nào?"
+        knowledge: "Vai trò của First Broker Login Flow khi danh tính liên kết từ IdP ngoài chưa từng xuất hiện tại Keycloak: tự động tạo tài khoản hay kiểm tra trùng lặp username/email (Detect Existing Broker User), xác minh sở hữu tài khoản trước khi liên kết và yêu cầu xác thực email hoặc bổ sung thông tin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm soát account linking giữa tài khoản Keycloak hiện hữu và danh tính từ IdP bên ngoài như thế nào để ngăn chiếm tài khoản?"
+        knowledge: "Rủi ro account takeover khi tự động ghép tài khoản theo email chưa xác minh từ IdP ngoài (pre-hijacking); biện pháp kiểm soát bằng cách tắt liên kết tự động không xác thực, yêu cầu người dùng xác thực lại bằng mật khẩu/MFA hiện có trước khi link (Verify Existing Account by Re-authentication hoặc xác minh email tin cậy) và ghi audit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xử lý logout và session termination giữa Keycloak với identity provider bên ngoài như thế nào khi mỗi bên có vòng đời phiên khác nhau?"
+        knowledge: "Phân biệt đăng xuất cục bộ tại ứng dụng, đăng xuất phiên Keycloak và Single Logout (OIDC RP-Initiated/Back-Channel Logout hoặc SAML SLO) lan truyền tới IdP ngoài; xử lý bất đối xứng khi IdP ngoài còn phiên SSO khiến người dùng tự động đăng nhập lại ngay sau khi logout tại Keycloak."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Phân quyền RBAC, Group, Authorization Services và quyền quản trị"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt realm roles và client roles, và quyết định đặt quyền nghiệp vụ ở cấp nào trong một hệ thống nhiều API ra sao?"
+        knowledge: "Phạm vi của Realm Roles (dùng chung toàn realm, phù hợp vai trò xuyên suốt hệ thống) so với Client Roles (gắn riêng với từng ứng dụng hoặc microservice để tránh xung đột tên và phân quyền chi tiết); tiêu chí phân tầng vai trò ở realm và quyền thao tác chi tiết ở client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế role hierarchy hoặc composite roles như thế nào để tái sử dụng quyền mà không vô tình cấp quá nhiều đặc quyền?"
+        knowledge: "Cơ chế Composite Roles trong Keycloak cho phép một role cha gom nhiều realm role hoặc client role con (tạo phân cấp quyền); nguyên tắc thiết kế theo chức năng nghiệp vụ hẹp, kiểm tra đệ quy các quyền thừa kế hiệu lực (effective roles) và rà soát để tránh leo thang đặc quyền ngoài ý muốn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sử dụng groups để tổ chức người dùng và gán role, attribute hoặc quyền mặc định như thế nào?"
+        knowledge: "Mô hình phân cấp Groups trong Keycloak để gom nhóm người dùng theo phòng ban, tổ chức hoặc vai trò vận hành; cơ chế kế thừa role mapping và group attributes xuống thành viên, đồng thời tách biệt cấu trúc tổ chức (Group) với quyền kỹ thuật (Role)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn quản lý default roles và quyền được gán tự động khi tạo user mới ra sao để tránh cấp quyền vượt mức cần thiết?"
+        knowledge: "Cơ chế Default Roles và Default Groups trong Keycloak tự động áp dụng cho mọi tài khoản mới tạo hoặc import; nguyên tắc đặc quyền tối thiểu (chỉ giữ quyền tự quản lý tài khoản tối thiểu nếu cần) và rà soát định kỳ vì mọi user mới đều tự động sở hữu quyền này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn cấu hình role scope mappings và client scopes như thế nào để token chỉ chứa quyền cần cho client đích?"
+        knowledge: "Cách hoạt động của Scope tab trên Client và Client Scope trong Keycloak (tắt Full Scope Allowed để lọc bỏ các role không liên quan khỏi access token của client đó); kết hợp tách role theo từng API và client scope để giảm kích thước JWT và ngăn lộ thông tin phân quyền chéo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn tích hợp Keycloak Authorization Services với resource server để biểu diễn resource, scope và policy như thế nào?"
+        knowledge: "Kiến trúc Fine-Grained Authorization Services của Keycloak dựa trên mô hình UMA 2.0 / OAuth2: định nghĩa Resource, Authorization Scope, Policy (Role, Group, Time, User, Client, Aggregated) và Permission (Resource-based / Scope-based); cách resource server đánh giá quyền qua Token Endpoint (RPT) hoặc Policy Enforcement Point."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm thử policy authorization khi có nhiều role, group và điều kiện kết hợp để phát hiện trường hợp cho phép ngoài ý muốn ra sao?"
+        knowledge: "Cách hoạt động của Decision Strategy (Unanimous, Affirmative, Consensus) và Logic (Positive/Negative) khi kết hợp nhiều policy trong Keycloak; sử dụng công cụ Evaluate trong Authorization tab để mô phỏng ngữ cảnh user/client/scope với cả test case dương tính (nên cho phép) và âm tính (phải từ chối)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn giới hạn quyền của realm administrator và client administrator bằng fine-grained admin permissions như thế nào?"
+        knowledge: "Phân biệt các vai trò quản trị thô mặc định trong client realm-management (như realm-admin, manage-users, manage-clients) với Fine-Grained Admin Permissions (cho phép giới hạn quyền quản trị xuống từng group, từng user hoặc từng client cụ thể) nhằm triển khai nguyên tắc phân tách nhiệm vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn quản lý service account của client có quyền gọi Admin REST API như thế nào để giảm phạm vi đặc quyền và bảo vệ credential?"
+        knowledge: "Cơ chế Service Account của confidential client dùng Client Credentials grant để gọi Keycloak Admin REST API; nguyên tắc chỉ gán đúng client role tối thiểu trong realm-management (tránh gán realm-admin), tách riêng service account theo từng tác vụ tự động hóa, luân chuyển credential và giám sát event API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân biệt realm role, client role và administrative permission khi thiết kế phân quyền cho đội vận hành Keycloak ra sao?"
+        knowledge: "Khác biệt giữa quyền nghiệp vụ của ứng dụng (realm role/client role cấp phát cho ứng dụng tiêu thụ) với quyền thao tác trên control plane của Keycloak (roles của client realm-management, master realm admin và fine-grained admin permissions); thiết kế ma trận phân quyền tách biệt giữa vận hành user, cấu hình client và quản trị hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Quản trị phiên đăng nhập, vòng đời token và khóa ký JWKS"
+    questions:
+      - index: 0
+        question: "Bạn giải thích realm session, client session và offline session, cũng như mối quan hệ giữa chúng trong vòng đời đăng nhập như thế nào?"
+        knowledge: "Cấu trúc phân cấp phiên trong Keycloak: User/Realm Session đại diện cho phiên SSO tổng thể trên toàn realm (gắn với cookie SSO); Client Session gắn với từng ứng dụng cụ thể đã đăng nhập trong phiên SSO đó; Offline Session tồn tại độc lập với thời gian sống của User Session và gắn với offline refresh token."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn SSO Session Idle, SSO Session Max, client session timeout và offline session lifespan dựa trên mức rủi ro nào?"
+        knowledge: "Ý nghĩa các ngưỡng thời gian phiên trong Realm/Client Settings (Idle timeout là thời gian không hoạt động tối đa, Max lifespan là trần tuyệt đối bắt buộc tái xác thực, Client Session ghi đè hẹp hơn cho ứng dụng nhạy cảm, Offline Session Idle/Max cho truy cập nền); cân bằng mức rủi ro tài khoản, thiết bị dùng chung và trải nghiệm SSO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế logout để kết thúc phiên tại Keycloak và các ứng dụng phụ thuộc như thế nào, bao gồm front-channel và back-channel logout?"
+        knowledge: "Cơ chế Single Logout trong OIDC/SAML trên Keycloak: RP-Initiated Logout xóa SSO session tại Keycloak, Front-Channel Logout dùng trình duyệt (iframe/redirect) và Back-Channel Logout (gửi logout_token trực tiếp server-to-server tới client để hủy phiên cục bộ ngay cả khi trình duyệt đóng); xử lý trường hợp ứng dụng không hỗ trợ back-channel."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý trường hợp người dùng bị khóa hoặc vô hiệu hóa nhưng access token đã phát hành vẫn còn hiệu lực như thế nào?"
+        knowledge: "Bản chất stateless tự chứa của JWT access token (không tự mất hiệu lực khi user bị disable hay logout ở Keycloak cho đến khi hết hạn exp); các biện pháp thu hẹp cửa sổ rủi ro: giữ access token lifespan ngắn (vài phút), dùng Token Introspection cho tác vụ nhạy cảm, hoặc phát tán sự kiện thu hồi phiên/not-before revocation tới gateway/API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn quản lý refresh token rotation, reuse detection và offline token để giảm nguy cơ token bị đánh cắp ra sao?"
+        knowledge: "Cơ chế Refresh Token Rotation trong Keycloak (Revoke Refresh Token + Refresh Token Max Reuse = 0) giúp mỗi refresh token chỉ dùng một lần và phát hiện tái sử dụng bất thường để hủy toàn bộ phiên; phân biệt với Offline Token (offline_access) có vòng đời dài nên cần giới hạn client được phép cấp và thu hồi chặt chẽ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế chính sách token lifespan và refresh strategy để cân bằng khả năng thu hồi, tải hệ thống và trải nghiệm người dùng như thế nào?"
+        knowledge: "Mối tương quan giữa Access Token Lifespan, SSO Session Idle/Max và tần suất gọi Token Endpoint để làm mới token; thiết kế thời hạn access token đủ ngắn để phản ánh thay đổi quyền và khóa tài khoản kịp thời nhưng không quá ngắn gây quá tải Keycloak hoặc gián đoạn thao tác dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn quản lý realm signing keys, JWKS publication và key rotation để resource server chuyển đổi khóa an toàn ra sao?"
+        knowledge: "Cơ chế quản lý khóa ký trong Realm Keys (Active, Passive, Disabled keys) và cơ chế xuất bản public key qua JWKS endpoint kèm định danh kid; quy trình xoay vòng khóa không gián đoạn: thêm khóa mới ở trạng thái active để ký token mới, giữ khóa cũ ở trạng thái passive cho tới khi các token cũ hết hạn và resource server làm mới cache JWKS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xử lý việc thu hồi hoặc thay thế signing key khi nghi ngờ private key bị lộ như thế nào?"
+        knowledge: "Quy trình ứng phó sự cố lộ private signing key: tạo khóa ký mới ưu tiên cao hơn và chuyển khóa bị lộ sang Disabled ngay lập tức (loại bỏ khỏi JWKS), thiết lập Not Before Policy để vô hiệu hóa toàn bộ token/phiên phát hành trước thời điểm sự cố, buộc resource server xóa cache JWKS và yêu cầu người dùng xác thực lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Thiết kế kiến trúc đa tenant trong Keycloak"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn giữa tách realm cho từng tenant và dùng group/role/organization trong realm chung dựa trên yêu cầu isolation nào?"
+        knowledge: "Đánh đổi kiến trúc giữa multi-realm (mỗi tenant một realm) và shared-realm (dùng Organizations, Groups hoặc thuộc tính tenant trong một realm): mức độ cô lập dữ liệu, khóa ký, brute-force/password policy, IdP riêng, khả năng mở rộng khi có hàng trăm đến hàng nghìn tenant và nhu cầu dùng chung danh tính giữa nhiều tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Trong mô hình shared realm, bạn ngăn người dùng tenant này truy cập user, group, client hoặc tài nguyên tenant khác như thế nào?"
+        knowledge: "Kiểm soát cô lập logic trong shared realm: gán tenant context (organization hoặc attribute/group) cố định từ nguồn tin cậy vào claim token (không cho user tự sửa qua User Profile), ép buộc tầng API/resource server kiểm tra tenant claim trong mọi truy vấn dữ liệu, và giới hạn quyền quản trị bằng fine-grained permissions."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế luồng đăng nhập cho nhiều domain hoặc thương hiệu nhưng vẫn dùng chung một Keycloak realm ra sao?"
+        knowledge: "Kỹ thuật phục vụ multi-brand/multi-domain trên một realm: chọn theme động theo client hoặc điều kiện, cấu hình đa redirect URI/domain và hostname, dùng Identity Provider Hint hoặc Home Realm Discovery để định tuyến người dùng đúng thương hiệu mà vẫn thống nhất chính sách xác thực cốt lõi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn tổ chức client, role và identity provider khi mỗi tenant có chính sách MFA hoặc nguồn danh tính riêng như thế nào?"
+        knowledge: "Kỹ thuật phân nhánh xác thực theo tenant trong Keycloak: dùng tính năng Organizations (gắn domain và IdP theo tổ chức) hoặc Conditional Authentication Flow dựa trên client/group/domain để kích hoạt IdP brokering hoặc bước MFA riêng cho từng tenant mà không làm ảnh hưởng các tenant khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định giới hạn của realm isolation và các lớp kiểm soát bổ sung cần thiết cho môi trường multi-tenant ra sao?"
+        knowledge: "Các điểm chia sẻ chung ngay cả khi tách realm trong cùng một cụm Keycloak: dùng chung cơ sở dữ liệu, Infinispan cluster/cache, CPU/connection pool (nguy cơ noisy neighbor), cấu hình mạng biên và master realm; do đó cần thêm quota/rate limiting, giám sát theo tenant và kiểm soát truy cập tầng hạ tầng/API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Triển khai cụm sẵn sàng cao, mạng biên và bảo mật vận hành"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế Keycloak cluster nhiều node để duy trì đăng nhập khi một node bị lỗi như thế nào?"
+        knowledge: "Kiến trúc High Availability của cụm Keycloak: chạy tối thiểu 2+ node phía sau load balancer, dùng chung một cơ sở dữ liệu có tính sẵn sàng cao và liên kết cache phân tán giữa các node để trạng thái phiên đăng nhập và phiên SSO không bị mất khi một node dừng hoạt động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích vai trò của distributed cache và Infinispan trong việc chia sẻ trạng thái cluster và session như thế nào?"
+        knowledge: "Vai trò của Infinispan trong Keycloak cluster: phân vùng và nhân bản (distributed/replicated caches) cho dữ liệu tạm thời và tốc độ cao như user sessions, client sessions, authentication sessions, action tokens và work/invalidation caches cho realm/user metadata; tác động của số lượng owner và persistent sessions tới khả năng chịu lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn cấu hình load balancer, health check và sticky session cho Keycloak cluster như thế nào, và khi nào affinity là cần thiết?"
+        knowledge: "Cơ chế định tuyến lưu lượng qua Load Balancer cho cụm Keycloak: phân biệt vai trò của sticky session (giảm trễ và xung đột đồng bộ trạng thái Infinispan trong quá trình thực hiện authentication flow/login nhiều bước hoặc giảm traffic cache giữa các node) với khả năng failover khi node đích gặp sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế cơ sở dữ liệu phía sau Keycloak để đáp ứng HA, connection capacity, backup và khả năng phục hồi ra sao?"
+        knowledge: "Yêu cầu đối với cơ sở dữ liệu quan hệ (như PostgreSQL) làm kho lưu trữ bền vững cho Keycloak: triển khai primary-standby HA với failover tự động, tính toán kích thước connection pool phù hợp số node và tải đồng thời, tách mạng bảo mật, mã hóa dữ liệu và chiến lược sao lưu point-in-time recovery."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xử lý tình huống database chậm hoặc mất kết nối khiến login flow tăng latency và node Keycloak quá tải như thế nào?"
+        knowledge: "Cơ chế lan truyền lỗi (cascading failure) khi database chậm làm cạn connection pool và thread xử lý yêu cầu của Keycloak; biện pháp kiểm soát gồm cấu hình pool timeout/idle hợp lý, tách readiness/liveness probe, rate limiting ở lớp proxy biên để ngăn retry storm và chuẩn bị kế hoạch failover DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn triển khai Keycloak sau reverse proxy hoặc ingress như thế nào để bảo đảm HTTPS, hostname và forwarded headers được tin cậy?"
+        knowledge: "Cấu hình Edge/Proxy mode của Keycloak sau reverse proxy hoặc ingress controller: thiết lập proxy-headers (xforwarded/forwarded) chỉ từ proxy tin cậy, cấu hình hostname tường minh (phân biệt frontend URL và backend/admin URL nếu tách), và đảm bảo HTTPS đầu-cuối hoặc TLS termination an toàn để issuer và cookie Secure hoạt động chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn quản lý TLS certificate, hostname và trusted proxy configuration để tránh tạo endpoint quản trị hoặc endpoint nhạy cảm bị phơi lộ ra Internet ra sao?"
+        knowledge: "Phân tách bề mặt tấn công mạng của Keycloak: tách hostname/port quản trị (hostname-admin, management interface cho /health và /metrics) khỏi public ingress chỉ mở các endpoint OIDC/SAML cần thiết, chặn /admin từ Internet bằng firewall/reverse proxy và xác thực nghiêm ngặt nguồn gửi forwarded headers tránh giả mạo IP nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lưu trữ và luân chuyển database password, client secret và bootstrap admin credential như thế nào trong môi trường production?"
+        knowledge: "Quản trị bí mật hạ tầng của Keycloak: truyền credential qua Secret Manager/Vault hoặc encrypted secrets thay vì hardcode trong manifest/compose, xóa hoặc vô hiệu hóa bootstrap admin credential tạm thời ngay sau khi khởi tạo hệ thống, và thực hiện xoay vòng định kỳ DB password lẫn client secret."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn lựa chọn health endpoint, readiness check và liveness check cho Keycloak như thế nào để tránh restart loop khi database hoặc dependency tạm thời chậm?"
+        knowledge: "Phân biệt mục đích các endpoint kiểm tra sức khỏe của Keycloak trên management port (/health/live, /health/ready, /health/started): liveness chỉ kiểm tra tiến trình còn phản hồi để tránh restart loop dây chuyền khi DB/LDAP chập chờn, còn readiness kiểm tra khả năng kết nối DB/sẵn sàng nhận lưu lượng để load balancer tạm rút node khỏi pool."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Giám sát, sao lưu, nâng cấp và kiểm soát thay đổi hệ thống Keycloak"
+    questions:
+      - index: 0
+        question: "Bạn thu thập metrics, logs và admin/user events của Keycloak như thế nào để theo dõi login failures, session growth, token issuance và lỗi federation?"
+        knowledge: "Ba trụ cột quan sát trên Keycloak: thu thập Prometheus metrics (hệ thống/HTTP/DB pool/user event metrics) qua management interface, xuất structured logs ra hệ thống tập trung và bật lưu/đẩy User Login Events cùng Admin Events để theo dõi chi tiết lỗi đăng nhập, cấp phát token, tăng trưởng phiên và lỗi kết nối LDAP/IdP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xây dựng cảnh báo cho brute-force attempts, đăng nhập bất thường, thay đổi realm config và thay đổi quyền quản trị như thế nào?"
+        knowledge: "Thiết kế rule phát hiện và cảnh báo trên SIEM/monitoring dựa vào event stream của Keycloak: tương quan các chuỗi LOGIN_ERROR / USER_DISABLED_BY_TEMPORARY_LOCKOUT cho brute-force, đăng nhập từ ngữ cảnh bất thường, và cảnh báo ưu tiên cao ngay khi xuất hiện Admin Event thay đổi realm, authentication flow, client secret hoặc role mapping quản trị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn bảo vệ admin console và Admin REST API khỏi truy cập trái phép bằng network restriction, MFA và quyền tối thiểu ra sao?"
+        knowledge: "Bảo vệ đa lớp cho giao diện và API quản trị Keycloak: cô lập truy cập /admin về mạng nội bộ/VPN hoặc mTLS qua reverse proxy, bắt buộc MFA/WebAuthn cho mọi tài khoản quản trị, áp dụng nguyên tắc đặc quyền tối thiểu và giới hạn phạm vi token khi gọi Admin REST API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế backup và restore cho database cùng cấu hình triển khai Keycloak như thế nào để khôi phục được realm, user và credential state nhất quán?"
+        knowledge: "Chiến lược sao lưu nhất quán cho Keycloak production: kết hợp snapshot/backup nhất quán của cơ sở dữ liệu (chứa realm, user, password hash, OTP secret, khóa ký) với cấu hình triển khai (extension tùy biến, theme, secret vault, keystore/truststore); kiểm thử quy trình restore định kỳ và xác minh khả năng đăng nhập sau khôi phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt realm export/import với backup phục hồi production, và kiểm tra giới hạn của từng phương pháp như thế nào?"
+        knowledge: "Giới hạn của tính năng Realm Export/Import (JSON) so với Database Backup: export/import phù hợp cho di chuyển cấu hình mẫu giữa môi trường nhưng chậm với lượng lớn người dùng, có thể bỏ sót dữ liệu phiên/event hoặc gặp xung đột khi import đè; database backup mới bảo đảm khôi phục toàn vẹn trạng thái vận hành production (RPO/RTO)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lập kế hoạch nâng cấp Keycloak qua các phiên bản như thế nào để kiểm tra compatibility, migration database và khả năng rollback?"
+        knowledge: "Quy trình nâng cấp Keycloak an toàn qua các phiên bản: đọc kỹ release notes và breaking changes (thay đổi cấu hình, extension và schema DB tự động), diễn tập nâng cấp trên môi trường staging với bản sao dữ liệu thực, sao lưu DB trước khi chạy, hiểu cơ chế không hỗ trợ hạ cấp trực tiếp schema DB nên phải có kế hoạch rollback bằng bản sao lưu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm thử tải đăng nhập, refresh token và logout trên cluster như thế nào để xác định bottleneck trước khi tăng số lượng người dùng?"
+        knowledge: "Phương pháp kiểm thử hiệu năng hệ thống định danh Keycloak: mô phỏng kịch bản thực tế theo tỷ lệ đăng nhập mới (bao gồm chi phí CPU của password hashing như Argon2/PBKDF2), làm mới token và đăng xuất; đo đạc độ trễ, thông lượng, tiêu hao CPU/bộ nhớ, tải đồng bộ cache Infinispan giữa các node và connection pool của DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thực hiện security review định kỳ cho realm, client, redirect URI, identity provider, role mapping và admin permissions như thế nào?"
+        knowledge: "Checklist rà soát bảo mật định kỳ cho cấu hình Keycloak: kiểm tra wildcard trong Valid Redirect URI và Web Origins, vô hiệu hóa grant flow lỗi thời (Implicit/ROPC nếu không cần), xác minh cấu hình khóa ký/chứng thư SAML/OIDC sắp hết hạn, kiểm toán tài khoản quản trị, default role và thiết lập xác thực của các IdP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn tổ chức quy trình thay đổi cấu hình Keycloak qua nhiều môi trường để có review, kiểm thử, audit trail và rollback rõ ràng ra sao?"
+        knowledge: "Vận hành thay đổi cấu hình Keycloak theo quy trình kiểm soát: hạn chế chỉnh sửa thủ công trực tiếp trên production, quản lý thay đổi qua công cụ khai báo (Configuration as Code/Admin CLI) lưu trên Git để có peer review và CI kiểm thử trên staging trước khi áp dụng, đối chiếu với Admin Events để bảo đảm audit trail và khả năng khôi phục phiên bản trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []

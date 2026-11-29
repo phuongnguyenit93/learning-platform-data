@@ -1,0 +1,385 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Kiểm kê tài sản, tác nhân, DFD và ranh giới tin cậy (Trust Boundary)"
+    cases:
+      - index: 0
+        situation: "Nhóm thiết kế lập danh sách chức năng nhưng không kiểm kê dữ liệu, khóa ký và dịch vụ phụ thuộc; một kho backup chứa bản sao dữ liệu khách hàng bị bỏ sót khỏi phạm vi threat model."
+        resolve: "Bắt đầu phiên threat modeling bằng bước lập bảng kiểm kê tài sản (Asset Inventory) bao trùm không chỉ tính năng nghiệp vụ mà cả dữ liệu nhạy cảm ở mọi trạng thái (DB chính, bản sao lưu, snapshot, log), khóa mật mã/bí mật và các dịch vụ phụ thuộc bên ngoài. Đưa kho backup chứa dữ liệu khách hàng thành một Data Store chính thức trong Data Flow Diagram (DFD) để phân tích riêng về mã hóa, phân quyền khôi phục và kiểm soát xóa dữ liệu."
+        knowledge: "Kẻ tấn công tấn công vào tài sản giá trị (dữ liệu, khóa, đặc quyền) chứ không chỉ vào các màn hình chức năng. Threat model chỉ dựa trên danh sách tính năng sẽ bỏ sót các tài sản nền tảng và kho lưu trữ phụ trợ (như backup và archive), vốn thường có hàng rào bảo vệ yếu hơn hệ thống chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nền tảng thanh toán có người dùng, nhân viên hỗ trợ, đối tác ngân hàng và workload tự động; nhóm phân tích gộp tất cả thành một tác nhân “user” nên bỏ qua khác biệt về năng lực và quyền của từng bên."
+        resolve: "Tách tác nhân bên ngoài (External Entities) và người gọi trong DFD theo từng nhóm vai trò và năng lực cụ thể: khách hàng cuối, nhân viên hỗ trợ nội bộ, hệ thống đối tác ngân hàng và batch/service workload tự động. Xây dựng ma trận năng lực attacker và giả định tin cậy riêng cho từng nhóm tác nhân để phân tích đầy đủ các mối đe dọa đặc thù như lạm dụng công cụ hỗ trợ nội bộ hay chiếm quyền machine identity."
+        knowledge: "Mỗi nhóm tác nhân sở hữu mức đặc quyền, kênh xác thực, động cơ và năng lực tấn công hoàn toàn khác nhau. Gộp chung nhiều thực thể vào một nhãn 'user' làm mất ranh giới phân tách đặc quyền trong mô hình và khiến nhóm thiết kế bỏ sót các kịch bản nội gián (insider threat) hoặc tấn công B2B."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Sơ đồ kiến trúc chỉ mô tả các microservice mà không thể hiện luồng dữ liệu, giao thức, hướng kết nối hoặc nơi dữ liệu được lưu; nhóm đánh giá không xác định được điểm dữ liệu nhạy cảm đi qua."
+        resolve: "Chuyển từ sơ đồ thành phần tĩnh sang Data Flow Diagram (DFD) chuẩn phục vụ threat modeling: vẽ rõ hướng mũi tên luồng dữ liệu hai chiều hay một chiều, ghi chú giao thức truyền tải (HTTPS, gRPC, Kafka), cơ chế xác thực trên mỗi luồng, loại dữ liệu nhạy cảm mang theo (PII, thẻ thanh toán, token) và tất cả Data Store trung gian nơi dữ liệu dừng lại."
+        knowledge: "Sơ đồ hộp và đường nối thông thường chỉ thể hiện mối quan hệ triển khai chứ không cho thấy dữ liệu nhạy cảm đi vào từ đâu, biến đổi ở tiến trình nào và dừng lại ở kho nào. Trong threat modeling (đặc biệt khi áp dụng STRIDE per element), DFD với luồng dữ liệu và kho lưu trữ là đầu vào bắt buộc để định vị chính xác điểm đặt kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một luồng upload đi từ trình duyệt qua CDN, API gateway, dịch vụ quét tệp và object storage; sơ đồ DFD bỏ qua CDN và worker bất đồng bộ nên ranh giới tin cậy và nơi kiểm tra nội dung bị xác định sai."
+        resolve: "Vẽ lại DFD chi tiết bao gồm mọi thành phần trung chuyển và xử lý nền gồm trình duyệt, CDN/WAF, API Gateway, hàng đợi bất đồng bộ, worker quét tệp và kho object storage (tách rõ bucket cách ly tạm với bucket tin cậy). Đánh dấu trust boundary tại từng bước chuyển tiếp và xác định rõ bước kiểm tra định dạng, dung lượng và mã độc phải hoàn tất trước khi tệp được di chuyển sang vùng lưu trữ hoặc phục vụ người dùng khác."
+        knowledge: "Bỏ sót các thành phần hạ tầng trung gian như CDN hay worker bất đồng bộ trong DFD tạo ra giả định sai về vị trí thực thi kiểm soát (như nhầm tưởng gateway đã chặn tệp độc hại hay không xét rủi ro race condition trước khi worker quét xong tệp)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hệ thống dùng chung một tài khoản dịch vụ để đọc dữ liệu từ nhiều tenant; DFD không thể hiện principal và tenant context nên luồng truy cập chéo tenant không được đưa vào phân tích."
+        resolve: "Bổ sung thuộc tính định danh (principal, token/credential sử dụng và tenant context) lên các Data Flow truy vấn dữ liệu trong DFD, đồng thời vẽ ranh giới cô lập giữa các tenant. Phân tích rõ nguy cơ mất ngữ cảnh hoặc sai tham số truy vấn khiến dịch vụ dùng quyền rộng của tài khoản chung để đọc dữ liệu tenant khác, từ đó đề xuất biện pháp giảm thiểu như bắt buộc kiểm tra tenant_id ở tầng truy cập dữ liệu, Row-Level Security hoặc tách credential/khóa theo từng tenant."
+        knowledge: "Trong kiến trúc đa khách hàng (multi-tenant), ranh giới tin cậy không chỉ nằm giữa mạng trong và ngoài mà còn tồn tại giữa các tenant với nhau. Nếu DFD không biểu diễn ngữ cảnh định danh trên luồng dữ liệu, các lỗ hổng truy cập chéo tenant (cross-tenant IDOR / confused deputy) sẽ bị bỏ qua hoàn toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một dịch vụ webhook nhận callback từ đối tác bên ngoài nhưng sơ đồ coi đối tác là thành phần nội bộ; trust boundary Internet-to-service không được đánh dấu."
+        resolve: "Phân loại lại đối tác gửi webhook là External Entity nằm ngoài vùng kiểm soát của tổ chức và vẽ rõ Trust Boundary ngăn cách giữa Internet/đối tác với endpoint tiếp nhận callback. Tại điểm vượt trust boundary đó, bổ sung phân tích STRIDE đầy đủ và áp dụng kiểm soát xác thực nguồn gửi (xác minh chữ ký HMAC/mTLS, timestamp chống replay, kiểm tra payload schema, chống SSRF nếu payload chứa URL callback)."
+        knowledge: "Mọi hệ thống thuộc bên thứ ba dù có hợp đồng tin cậy vẫn nằm bên ngoài ranh giới kiểm soát kỹ thuật của tổ chức (external trust boundary). Đặt sai ranh giới tin cậy khiến nhóm phát triển bỏ qua bước xác thực và làm sạch dữ liệu đầu vào từ webhook, mở cửa cho giả mạo sự kiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm threat modeling chỉ xét dữ liệu khi truyền qua mạng mà không xét dữ liệu lưu trong cache, log, message queue và backup; nhiều đường rò rỉ thông tin không xuất hiện trong mô hình."
+        resolve: "Áp dụng nguyên tắc mô hình hóa vòng đời dữ liệu đầy đủ trong DFD: liệt kê toàn bộ các Data Store tạm thời và thứ cấp (Redis cache, ứng dụng log/SIEM, Kafka/SQS queue, DLQ, database backup) như những nút lưu trữ cần phân tích STRIDE (đặc biệt là Information Disclosure và Tampering). Yêu cầu che lọc PII/secret trước khi ghi log, mã hóa dữ liệu trong queue/cache và giới hạn TTL cũng như quyền truy cập các kho phụ trợ."
+        knowledge: "Dữ liệu nhạy cảm thường bị rò rỉ tại các kho lưu trữ trung gian hoặc bản sao thứ cấp (secondary data stores) vốn được bảo vệ lỏng lẻo hơn cơ sở dữ liệu chính. Một mô hình đe dọa toàn diện phải theo dõi dữ liệu từ lúc sinh ra, truyền tải, lưu tạm cho đến khi hủy bỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng nhận token từ identity provider nhưng DFD không mô tả issuer, audience, chữ ký hoặc điểm xác minh; nhóm không đánh giá được khả năng giả mạo danh tính."
+        resolve: "Chi tiết hóa luồng xác thực trên DFD bằng cách chỉ rõ thành phần phát hành (IdP), thuộc tính bảo vệ của token (`iss`, `aud`, `exp`, `alg`, chữ ký số) và thành phần thực hiện xác minh token (API Gateway hoặc từng backend service). Đưa vào phân tích các kịch bản giả mạo danh tính như chấp nhận thuật toán `none`, thiếu kiểm tra `aud` giữa các dịch vụ/tenant, hoặc rò rỉ token qua log/URL."
+        knowledge: "Biểu diễn luồng xác thực chỉ bằng mũi tên 'gửi token' là quá trừu tượng để tìm ra lỗ hổng thiết kế. Việc xác định rõ bên phát hành, cấu trúc tuyên bố (claims) và điểm xác minh giúp phát hiện sớm các khoảng trống trong chuỗi tin cậy định danh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "STRIDE — Spoofing (Giả mạo danh tính và phát lại)"
+    cases:
+      - index: 0
+        situation: "Một API cho phép cập nhật địa chỉ thanh toán; threat model không phân biệt người dùng cuối, nhân viên hỗ trợ và hệ thống batch có quyền gọi endpoint, dẫn đến thiếu tình huống spoofing và elevation of privilege."
+        resolve: "Tách biệt các nhóm gọi API (khách hàng, nhân viên hỗ trợ, dịch vụ batch) trong mô hình đe dọa và lập ma trận phân quyền rõ ràng cho từng loại principal trên endpoint cập nhật địa chỉ thanh toán. Bổ sung kịch bản spoofing (như nhân viên hỗ trợ giả mạo yêu cầu của khách hàng nếu thiếu kiểm tra phạm vi hoặc hệ thống batch dùng token quyền rộng) và thiết kế cơ chế ủy quyền rõ ràng kèm bắt buộc re-authentication/step-up cho thay đổi thông tin thanh toán nhạy cảm."
+        knowledge: "Theo phương pháp STRIDE, chữ S (Spoofing) và chữ E (Elevation of Privilege) trên cùng một endpoint phải được đánh giá riêng biệt cho từng loại danh tính người gọi. Khi nhiều đối tượng có mức tin cậy khác nhau dùng chung API mà không phân tách ngữ cảnh danh tính, ranh giới kiểm soát quyền rất dễ bị phá vỡ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Thiết bị IoT gửi telemetry qua gateway dùng chung; nhóm thiết kế không xác định khả năng kẻ tấn công chiếm một thiết bị hợp lệ và giả mạo danh tính thiết bị khác."
+        resolve: "Cập nhật mô hình đe dọa để xét trường hợp thiết bị đầu cuối bị chiếm quyền vật lý và cấp định danh mật mã riêng biệt cho từng thiết bị (như chứng chỉ X.509 thiết bị lưu trong Secure Element/TPM thay vì dùng chung một khóa hoặc tin trường device_id trong payload). Tại gateway, ràng buộc xác thực mTLS của thiết bị với trường `device_id` trong thông điệp telemetry (reject nếu `CN/SAN` của chứng chỉ không khớp `device_id` gửi lên)."
+        knowledge: "Trong hệ thống IoT dùng chung một khóa hoặc chỉ xác thực ở mức gateway, bất kỳ thiết bị nào bị chiết xuất khóa đều có thể mạo danh toàn bộ các thiết bị khác (spoofing via shared identity). Nguyên lý định danh duy nhất trên từng thiết bị và đối chiếu identity binding tại gateway là bắt buộc để chống giả mạo chéo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một attacker có được session cookie của nhân viên hỗ trợ và dùng nó để giả danh nhân viên truy cập hồ sơ khách hàng; mô hình chưa liệt kê spoofing qua session theft."
+        resolve: "Bổ sung kịch bản Spoofing thông qua đánh cắp phiên (session hijacking/theft) vào nhánh tấn công của nhân viên hỗ trợ nội bộ. Thiết kế các lớp phòng vệ tương ứng ngay từ kiến trúc: rút ngắn thời gian phiên hỗ trợ, áp dụng cờ `HttpOnly`/`Secure`/`SameSite`, ràng buộc phiên với thiết bị quản lý hoặc mạng nội bộ/VPN, yêu cầu xác thực lại hoặc MFA bước hai khi nhân viên hỗ trợ truy cập hồ sơ nhạy cảm của khách hàng và theo dõi thay đổi IP/User-Agent bất thường trên phiên."
+        knowledge: "Spoofing trong STRIDE không chỉ là đoán mật khẩu mà còn bao gồm việc chiếm đoạt và tái sử dụng bằng chứng xác thực đang hợp lệ như session cookie hoặc bearer token. Mô hình hóa đe dọa cho các vai trò có đặc quyền cao (như nhân viên hỗ trợ) phải luôn bao gồm kịch bản đánh cắp phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đối tác gửi thông điệp ký số nhưng hệ thống chỉ kiểm tra chữ ký mà không ràng buộc nonce, timestamp hoặc message ID; một thông điệp cũ có thể được phát lại như giao dịch mới."
+        resolve: "Bổ sung tình huống Replay Attack vào cả phân tích Spoofing và Tampering cho giao diện trao đổi B2B. Thiết kế lại giao thức nhận thông điệp ký số của đối tác: yêu cầu phần được ký phải bao gồm cả `timestamp` (kiểm tra nằm trong cửa sổ thời gian ngắn cho phép) và `nonce`/`message_id` duy nhất, kết hợp lưu các `message_id` đã xử lý vào cache chống replay tập trung trong suốt thời hạn cửa sổ thời gian đó để từ chối mọi bản sao gửi lại."
+        knowledge: "Chữ ký số chứng minh thông điệp từng được tạo bởi đối tác tại một thời điểm nào đó và không bị sửa đổi, nhưng tự thân chữ ký không ngăn được hành vi phát lại nguyên văn thông điệp hợp lệ nhiều lần (replay attack). Chống replay yêu cầu đưa tính duy nhất và thời hạn (freshness & uniqueness) vào trong phạm vi dữ liệu được ký."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "STRIDE — Tampering & Repudiation (Can thiệp dữ liệu và chối bỏ)"
+    cases:
+      - index: 0
+        situation: "Người dùng có quyền gửi yêu cầu hoàn tiền nhưng có thể sửa tham số `accountId` để thao tác trên tài khoản khác; threat model chưa ghi nhận tampering và thiếu kiểm tra quyền theo object."
+        resolve: "Bổ sung kịch bản Tampering tham số định danh (Parameter Tampering / BOLA - Broken Object Level Authorization) vào các luồng API nhận ID từ client. Áp đặt quy tắc thiết kế: suy xuất danh tính chủ sở hữu từ phiên xác thực phía server thay vì tin `accountId` do client truyền lên, hoặc bắt buộc thực hiện kiểm tra quyền sở hữu ở mức đối tượng (object-level authorization check) trước khi thực thi bất kỳ thao tác hoàn tiền hay truy xuất tài nguyên nào."
+        knowledge: "Xác thực (Authentication) và phân quyền mức chức năng (Role check) không ngăn được người dùng hợp lệ sửa đổi ID đối tượng để tác động lên dữ liệu của người khác. Trong threat modeling, mọi tham số do client cung cấp vượt qua trust boundary đều phải bị coi là có thể bị can thiệp (Tampering)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một pipeline CI tải artifact từ registry rồi triển khai production; mô hình không xét khả năng artifact bị thay thế giữa bước build và deploy."
+        resolve: "Mở rộng threat model sang ranh giới tin cậy trong chuỗi cung ứng phần mềm (build-to-deploy boundary) và ghi nhận nguy cơ Tampering trên artifact registry. Triển khai cơ chế ký số artifact ngay sau khi build hoàn tất bằng khóa bảo mật trong KMS/OIDC (như Cosign/SLSA provenance) và cấu hình bước deploy bắt buộc xác minh chữ ký cùng mã băm SHA-256 bất biến (digest pinning) trước khi cho phép chạy trên production."
+        knowledge: "Kho lưu trữ artifact (container registry/package repository) là một Data Store nằm giữa hai tiến trình Build và Deploy; nếu không bảo vệ tính toàn vẹn đầu-cuối bằng chữ ký số và digest bất biến, kẻ tấn công chiếm được registry hoặc đường truyền có thể đánh tráo mã độc vào production (supply chain tampering)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhân viên vận hành có thể sửa trực tiếp bản ghi audit trong cùng database nghiệp vụ; nguy cơ tampering và repudiation không được đưa vào phân tích."
+        resolve: "Ghi nhận cả hai mối đe dọa Tampering (sửa log) và Repudiation (chối bỏ hành vi) cho kho audit log trong threat model. Tách riêng kho lưu trữ nhật ký kiểm toán ra khỏi cơ sở dữ liệu nghiệp vụ, đẩy log bất đồng bộ về hệ thống ghi chỉ nối thêm bất biến (append-only / WORM storage hoặc SIEM độc lập) mà tài khoản quản trị ứng dụng hay DBA nghiệp vụ không có quyền sửa hoặc xóa."
+        knowledge: "Theo nguyên lý chống chối bỏ (Non-Repudiation), nhật ký kiểm toán không thể nằm chung dưới quyền kiểm soát của chính đối tượng đang bị giám sát. Tách biệt ranh giới quản trị và áp dụng cơ chế bất biến (immutability) ngăn kẻ xâm nhập hoặc nhân sự nội gián xóa dấu vết sau khi thao tác trái phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ phê duyệt giao dịch không lưu danh tính người phê duyệt, thời điểm và phiên bản dữ liệu được duyệt; khi có tranh chấp, tổ chức không thể xác định ai đã thực hiện hành động."
+        resolve: "Bổ sung yêu cầu Repudiation vào bước thiết kế dịch vụ phê duyệt: bắt buộc ghi nhận bản ghi kiểm toán bất biến gắn kết đầy đủ `(actor_id, role, timestamp_utc, request_id, target_record_id, payload_hash/version, decision)` cho mỗi lần phê duyệt hoặc từ chối, kèm chữ ký số hoặc mã xác thực toàn vẹn nếu là giao dịch giá trị cao để bảo đảm không ai có thể chối bỏ nội dung đã duyệt khi phát sinh tranh chấp."
+        knowledge: "Chối bỏ (Repudiation) xảy ra khi hệ thống thiếu bằng chứng đầy đủ liên kết một hành động với danh tính thực hiện, thời điểm và chính xác trạng thái dữ liệu tại lúc hành động. Chỉ lưu cờ 'đã duyệt' mà thiếu ngữ cảnh kiểm toán không đủ để giải quyết tranh chấp pháp lý hoặc điều tra gian lận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "STRIDE — Information Disclosure, DoS và Elevation of Privilege"
+    cases:
+      - index: 0
+        situation: "API trả thông báo lỗi chứa stack trace, query và thông tin nội bộ; threat model chưa xem thông tin chẩn đoán là tài sản cần bảo vệ khỏi information disclosure."
+        resolve: "Đưa thông tin chẩn đoán kỹ thuật (stack trace, cấu trúc bảng SQL, đường dẫn hệ thống, phiên bản thư viện) vào danh sách tài sản có nguy cơ Information Disclosure trong threat model. Thiết kế tầng xử lý lỗi chung trả về thông điệp lỗi chuẩn hóa kèm `correlation_id` vô hại cho client bên ngoài, đồng thời chỉ ghi chi tiết chẩn đoán đầy đủ vào hệ thống log nội bộ có kiểm soát truy cập."
+        knowledge: "Trong STRIDE, Information Disclosure không chỉ giới hạn ở dữ liệu khách hàng mà còn bao gồm siêu dữ liệu kiến trúc và chi tiết lỗi hệ thống giúp kẻ tấn công lập bản đồ lỗ hổng dễ dàng hơn (reconnaissance / error-based leakage)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Log tập trung ghi access token, email và dữ liệu giao dịch; nhóm phân tích chỉ xem log là telemetry vận hành mà không mô hình hóa rủi ro lộ dữ liệu."
+        resolve: "Phân loại hệ thống log tập trung là một Data Store nhạy cảm cần áp dụng kiểm soát Information Disclosure ngang bằng cơ sở dữ liệu nguồn. Bổ sung yêu cầu thiết kế lọc/ẩn dữ liệu (log redaction/masking) tại điểm phát sinh ứng dụng để cấm ghi bearer token, mật khẩu và PII nhạy cảm ra log, mã hóa kho log khi lưu trữ và siết chặt RBAC xem log theo từng dịch vụ."
+        knowledge: "Nhật ký vận hành thường được truy cập bởi nhiều kỹ sư và tích hợp công cụ ngoài hơn cơ sở dữ liệu production, khiến nó trở thành điểm nhân bản dữ liệu nhạy cảm ngoài kiểm soát (shadow sensitive data store) nếu không được mô hình hóa rủi ro ngay từ thiết kế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng cho phép truy vấn báo cáo không giới hạn khoảng thời gian; attacker có thể tạo request tốn CPU và database để làm gián đoạn dịch vụ nhưng DoS chưa có trong attack scenarios."
+        resolve: "Bổ sung kịch bản tấn công Denial of Service tầng ứng dụng (Application-layer Resource Exhaustion) cho mọi endpoint tìm kiếm, xuất báo cáo hoặc xử lý dữ liệu lớn. Áp dụng kiểm soát thiết kế: bắt buộc giới hạn khoảng thời gian tối đa (date range cap), phân trang bắt buộc (pagination limit), đặt timeout truy vấn database, tách báo cáo nặng sang hàng đợi xử lý bất đồng bộ và áp dụng rate limiting/concurrency quota theo người dùng."
+        knowledge: "Tấn công từ chối dịch vụ (DoS) trong STRIDE không chỉ là ngập lụt băng thông mạng (DDoS) mà còn là các yêu cầu hợp lệ về mặt xác thực nhưng khai thác chi phí tính toán bất đối xứng (asymmetric resource consumption) để làm cạn kiệt kết nối DB hoặc CPU."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hàng đợi message có thể bị làm đầy bằng sự kiện không hợp lệ; mô hình chỉ xem xét khả năng xâm nhập dữ liệu mà bỏ qua exhaustion của queue và worker."
+        resolve: "Đưa phân tích DoS lên thành phần Message Queue và Worker trong DFD: bổ sung kiểm tra xác thực và validate schema nghiêm ngặt ở cổng producer trước khi đẩy thông điệp vào hàng đợi, áp đặt giới hạn kích thước thông điệp và quota/rate limit theo tenant, thiết lập Dead-Letter Queue (DLQ) kèm giới hạn số lần retry (backoff + max retries) để các thông điệp độc hại (poison pills) không làm treo vòng lặp worker hay tràn bộ nhớ hàng đợi."
+        knowledge: "Hàng đợi bất đồng bộ giúp giảm tải tức thời nhưng cũng tạo ra bề mặt tấn công mới: 'poison pill message' (gây lỗi lặp vô hạn làm kẹt worker) và làm tràn dung lượng lưu trữ/băng thông xử lý (queue flooding) làm chậm các thông điệp hợp lệ khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Người dùng thường có quyền xem báo cáo nhưng một lỗi cấu hình cho phép sửa role của chính mình; threat model chưa xét elevation of privilege qua luồng quản trị quyền."
+        resolve: "Bổ sung kịch bản Elevation of Privilege (EoP) trên tất cả các luồng cập nhật hồ sơ, quản trị vai trò và cấu hình hệ thống. Thiết kế lớp bảo vệ phân tách: không cho phép người dùng tự chỉnh sửa thuộc tính `role`/`permissions` của chính mình (chống mass assignment bằng allowlist trường đầu vào rõ ràng), bắt buộc kiểm tra thẩm quyền quản trị trên server và áp đặt cơ chế phê duyệt độc lập hoặc cảnh báo kiểm toán đối với mọi thao tác nâng đặc quyền."
+        knowledge: "Elevation of Privilege xảy ra khi một chủ thể có quyền thấp tự gán cho mình vai trò cao hơn (horizontal-to-vertical escalation) thông qua kẽ hở như Mass Assignment hoặc thiếu kiểm tra phân quyền trên endpoint quản trị nội bộ. Các luồng thay đổi quyền luôn là mục tiêu trọng tâm của EoP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một tiến trình xử lý tệp chạy với quyền filesystem rộng hơn nhu cầu; file độc hại có thể ghi ra thư mục cấu hình và thay đổi hành vi dịch vụ, nhưng ranh giới đặc quyền không xuất hiện trong DFD."
+        resolve: "Thể hiện rõ ranh giới đặc quyền hệ thống (process privilege boundary) trong DFD và mô hình hóa nguy cơ Elevation of Privilege / Tampering khi xử lý đầu vào không tin cậy. Tái thiết kế tiến trình xử lý tệp chạy dưới tài khoản ít đặc quyền (non-root user, read-only root filesystem), chỉ cấp quyền ghi vào thư mục làm việc tạm cô lập tách hẳn khỏi thư mục mã thực thi/cấu hình, đồng thời kiểm tra chuẩn hóa tên tệp (path traversal prevention) trước khi lưu."
+        knowledge: "Trust boundary không chỉ tồn tại giữa các dịch vụ qua mạng mà còn giữa tiến trình ứng dụng với hệ điều hành và hệ thống tệp cục bộ. Áp dụng nguyên tắc least privilege ở mức tiến trình (process sandboxing) thu hẹp đáng kể hậu quả nếu trình phân tích tệp gặp lỗ hổng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "LINDDUN — Mô hình hóa mối đe dọa quyền riêng tư"
+    cases:
+      - index: 0
+        situation: "Ứng dụng thu thập vị trí thiết bị theo thời gian thực nhưng threat model chỉ phân tích STRIDE; việc suy luận thói quen di chuyển từ dữ liệu vị trí không được xem xét theo LINDDUN."
+        resolve: "Bổ sung phân tích quyền riêng tư theo khung LINDDUN song song với STRIDE cho toàn bộ luồng thu thập và lưu trữ dữ liệu vị trí. Thiết kế các biện pháp giảm thiểu từ gốc (Privacy by Design): giảm độ chính xác không gian/thời gian (location fuzzing/coarsening) về đúng mức nghiệp vụ cần, làm ẩn định danh hoặc chỉ lưu khoảng thời gian ngắn trong RAM thay vì lưu vết tọa độ chi tiết dài hạn."
+        knowledge: "STRIDE tập trung vào bảo mật hệ thống (chặn truy cập trái phép), còn LINDDUN giải quyết rủi ro quyền riêng tư ngay cả khi hệ thống không bị hack (như suy luận thói quen, nhà riêng, nơi làm việc từ dữ liệu vị trí hợp pháp). Dữ liệu nhạy cảm cá nhân cần cả hai góc nhìn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Analytics dùng một mã định danh ổn định trên nhiều website và đối tác; các sự kiện riêng lẻ có thể liên kết thành hồ sơ hành vi nhưng nguy cơ linkability bị bỏ qua."
+        resolve: "Đưa mối đe dọa Linkability trong LINDDUN vào đánh giá luồng phân tích hành vi và thay thế định danh toàn cục cố định bằng định danh riêng biệt theo từng ngữ cảnh/đối tác (pairwise pseudonymous identifiers hoặc ephemeral session tokens xoay vòng định kỳ). Tổng hợp dữ liệu phân tích ở mức nhóm/aggregate thay vì gắn cùng một tracking ID xuyên suốt nhiều website và đối tác."
+        knowledge: "Linkability (khả năng liên kết) xảy ra khi nhiều dữ liệu hoặc hành động tưởng chừng vô hại từ các nguồn khác nhau có thể ghép nối lại qua cùng một mã định danh chung để dựng nên hồ sơ toàn diện về một cá nhân mà người đó không hề hay biết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một báo cáo hiển thị dữ liệu đã pseudonymize nhưng tập thuộc tính hiếm vẫn đủ nhận diện một cá nhân; mô hình quyền riêng tư chỉ đánh giá việc loại bỏ tên và email."
+        resolve: "Bổ sung đánh giá nguy cơ Identifiability trong LINDDUN đối với các tập dữ liệu thống kê và báo cáo xuất ra: không chỉ xóa định danh trực tiếp (tên, email, số CMND) mà phải kiểm tra bộ thuộc tính bán định danh (quasi-identifiers như ngày sinh, mã bưu chính, giới tính, chức danh hiếm). Áp dụng các kỹ thuật ẩn danh hóa toán học như k-anonymity (nhóm tối thiểu k cá nhân giống nhau), tổng quát hóa dữ liệu (generalization) hoặc nhiễu vi sai (differential privacy) trước khi xuất báo cáo."
+        knowledge: "Pseudonymization không đồng nghĩa với ẩn danh (anonymization): sự kết hợp của một vài thuộc tính hiếm (quasi-identifiers) vẫn có thể tái nhận diện chính xác một cá nhân (re-identification / singling out). Mô hình hóa Identifiability đòi hỏi đánh giá khả năng suy ngược từ tổ hợp thuộc tính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "API tra cứu thành viên trả về thông báo khác nhau giữa tài khoản tồn tại và không tồn tại; kẻ ngoài có thể dò danh sách người dùng qua khả năng detectability."
+        resolve: "Ghi nhận mối đe dọa Detectability (và Information Disclosure) trong LINDDUN cho các endpoint đăng ký, đăng nhập, quên mật khẩu và tra cứu thành viên. Chuẩn hóa thiết kế API trả về cùng một thông điệp phản hồi chung và thời gian xử lý đồng nhất (constant-time / generic response) bất kể tài khoản tồn tại hay không, kết hợp rate limiting hoặc CAPTCHA chống dò quét tự động (account enumeration)."
+        knowledge: "Detectability trong LINDDUN là khả năng bên thứ ba xác định được sự tồn tại của một đối tượng dữ liệu (ví dụ biết ai là bệnh nhân của một phòng khám hay thành viên một dịch vụ nhạy cảm) thông qua tín hiệu phản hồi khác biệt của hệ thống (side-channel/enumeration), ngay cả khi không đọc được nội dung chi tiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Người dùng không được thông báo rằng dữ liệu telemetry được chia sẻ với nhà cung cấp phân tích; threat model chưa xem xét unawareness và tính minh bạch của mục đích xử lý."
+        resolve: "Đưa phân tích Unawareness trong LINDDUN vào quy trình thiết kế trải nghiệm và luồng dữ liệu ra bên ngoài: hiển thị thông báo minh bạch dễ hiểu về loại telemetry thu thập, mục đích sử dụng và bên thứ ba tiếp nhận, cung cấp cơ chế đồng ý/từ chối rõ ràng (granular opt-in/opt-out consent) và cấu hình kỹ thuật không gửi telemetry tới đối tác nếu người dùng chưa cấp quyền."
+        knowledge: "Unawareness (thiếu nhận thức của chủ thể dữ liệu) trong LINDDUN xảy ra khi cá nhân không biết dữ liệu của mình đang bị thu thập, chia sẻ hoặc sử dụng cho mục đích gì và không có quyền kiểm soát thực chất. Minh bạch và kiểm soát đồng thuận phải được thiết kế gắn liền với luồng kỹ thuật chứ không chỉ là văn bản pháp lý ẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Dữ liệu sức khỏe được lưu lâu hơn mục đích đã công bố và không có quy trình xóa theo yêu cầu; nguy cơ non-compliance trong LINDDUN không xuất hiện trong review kiến trúc."
+        resolve: "Bổ sung phân tích Non-compliance trong LINDDUN vào kiến trúc lưu trữ dữ liệu nhạy cảm: gắn thẻ mục đích sử dụng và thời hạn lưu giữ (TTL / retention schedule) ngay ở tầng thiết kế dữ liệu, tự động hóa cơ chế xóa hoặc ẩn danh hóa khi hết hạn mục đích ban đầu, và xây dựng luồng kỹ thuật xóa dữ liệu đầu-cuối (Right to Erasure workflow) bao phủ cả cơ sở dữ liệu chính, cache, search index và bản sao lưu."
+        knowledge: "Non-compliance trong LINDDUN phản ánh sự sai lệch giữa thiết kế hệ thống với các chính sách, quy định bảo vệ dữ liệu (như giới hạn mục đích, giới hạn lưu trữ và quyền được xóa). Việc thiết kế sẵn TTL và cơ chế xóa lan truyền ngay từ đầu rẻ và an toàn hơn nhiều so với vá chắp sau khi dữ liệu đã phình to."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Attack Tree, Abuse Case và chi tiết điều kiện khai thác"
+    cases:
+      - index: 0
+        situation: "Một attack tree cho mục tiêu chiếm tài khoản chỉ có nhánh đoán mật khẩu; nhóm bỏ qua phishing, token theft, recovery abuse và chiếm quyền email làm các đường tấn công bị đánh giá thiếu."
+        resolve: "Mở rộng Attack Tree theo toàn bộ vòng đời xác thực và khôi phục tài khoản bằng cấu trúc cổng logic AND/OR đầy đủ: bên cạnh nhánh tấn công mật khẩu (brute-force, credential stuffing), bổ sung các nhánh song song (OR) gồm AiTM phishing vượt OTP, đánh cắp session/refresh token trên trình duyệt hoặc log, lạm dụng luồng khôi phục tài khoản/SIM swap/chiếm hộp thư email liên kết, và tấn công hỗ trợ viên (social engineering). Đánh dấu các nhánh có chi phí thấp nhất của kẻ tấn công để ưu tiên đặt biện pháp phòng vệ trước (FIDO2, token binding, harden recovery)."
+        knowledge: "Kẻ tấn công luôn đi theo con đường ít kháng cự nhất (path of least resistance). Nếu Attack Tree chỉ mô hình hóa một nhánh kỹ thuật hẹp (như đoán mật khẩu) mà bỏ qua các đường vòng qua phishing hoặc khôi phục tài khoản, hệ thống phòng vệ sẽ rất chắc ở cửa trước nhưng bỏ ngỏ cửa sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm viết abuse case cho chức năng chuyển tiền nhưng chỉ mô tả hành vi người dùng hợp lệ; chưa mô tả kẻ tấn công lợi dụng race condition, replay hoặc thay đổi người thụ hưởng."
+        resolve: "Viết lại Abuse Cases (hoặc Misuse Cases) dưới góc nhìn của kẻ tấn công đối xứng với từng Use Case chuyển tiền: mô tả cụ thể cách kẻ xấu gửi song song nhiều lệnh rút cùng lúc để vượt số dư (race condition / TOCTOU), gửi lại cùng một yêu cầu đã xác thực để chuyển tiền hai lần (replay), hoặc sửa mã tài khoản thụ hưởng/số tiền giữa bước xem trước và bước xác nhận (parameter tampering). Gắn trực tiếp từng abuse case với kiểm soát thiết kế tương ứng (database lock/idempotency key, ràng buộc giao dịch với mã OTP/chữ ký)."
+        knowledge: "Use case mô tả điều hệ thống PHẢI làm cho người dùng hợp lệ, còn Abuse case mô tả điều kẻ tấn công KHÔNG ĐƯỢC PHÉP làm được trên chính luồng đó. Viết abuse case cụ thể giúp chuyển các lỗi logic nghiệp vụ trừu tượng thành tiêu chí kiểm thử bảo mật rõ ràng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Threat model liệt kê “SQL injection” như một nhãn rủi ro nhưng không chỉ ra entry point, dữ liệu chịu ảnh hưởng, trust boundary hoặc điều kiện khai thác; đội triển khai không biết kiểm soát cần đặt ở đâu."
+        resolve: "Cấm ghi tên lỗ hổng chung chung trong Threat Model; thay thế bằng mẫu mô tả mối đe dọa có cấu trúc hành động (Structured Threat Statement): chỉ rõ điểm nhập liệu cụ thể (ví dụ tham số `sort_by` trên API tìm kiếm vượt trust boundary từ trình duyệt vào query builder), điều kiện khai thác (ghép chuỗi trực tiếp vào mệnh đề ORDER BY), dữ liệu chịu ảnh hưởng (bảng giao dịch/PII) và vị trí đặt kiểm soát chính xác (parameterized query kết hợp allowlist tên cột hợp lệ ở tầng repository)."
+        knowledge: "Một nhãn lỗ hổng chung chung như 'SQL Injection' hoặc 'XSS' không giúp lập trình viên biết phải sửa thành phần nào hay kiểm thử ở đâu. Threat model có giá trị kỹ thuật phải ánh xạ từng mối đe dọa vào đúng vị trí luồng dữ liệu, ranh giới tin cậy và biện pháp kiểm soát cụ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Đánh giá Likelihood-Impact, ưu tiên giảm thiểu và Residual Risk"
+    cases:
+      - index: 0
+        situation: "Một lỗ hổng có xác suất thấp nhưng có thể làm lộ khóa gốc và toàn bộ dữ liệu nhiều năm; nhóm xếp hạng chỉ dựa trên likelihood nên ưu tiên thấp sai lệch."
+        resolve: "Điều chỉnh phương pháp xếp hạng rủi ro để phản ánh cả hai chiều Likelihood và Impact với ngưỡng sàn cho tác động thảm họa (Catastrophic Impact Override): mọi kịch bản có thể gây lộ khóa gốc hoặc rò rỉ dữ liệu toàn hệ thống phải được nâng lên mức ưu tiên Cao/Nghiêm trọng để áp đặt kiểm soát phòng ngừa và phát hiện bất kể xác suất ước lượng thấp, đồng thời tách rõ biện pháp giảm xác suất khỏi biện pháp giới hạn bán kính thiệt hại."
+        knowledge: "Xếp hạng ưu tiên chỉ dựa theo xác suất xảy ra khiến các kịch bản 'tác động cực đại nhưng khó xảy ra' (low-likelihood, catastrophic-impact) bị đẩy xuống cuối danh sách. Quản trị rủi ro thiết kế đúng đắn phải cân bằng cả kỳ vọng thiệt hại lẫn ngưỡng rủi ro không thể chấp nhận của tổ chức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm chấm điểm rủi ro bằng ma trận likelihood-impact nhưng mỗi nhóm dùng thang đo và giả định khác nhau; kết quả ưu tiên giữa các dịch vụ không thể so sánh."
+        resolve: "Chuẩn hóa một bộ tiêu chí chấm điểm rủi ro thống nhất cấp tổ chức (Standardized Risk Rubric): định nghĩa rõ các mốc đo lường định lượng hoặc bán định lượng cho Likelihood (dựa trên mức độ phơi nhiễm bề mặt, yêu cầu đặc quyền, độ phức tạp khai thác) và Impact (dựa trên số lượng bản ghi PII, thiệt hại tài chính, thời gian downtime, vi phạm pháp lý). Tích hợp bộ rubric dùng chung vào mẫu threat model của mọi nhóm sản phẩm."
+        knowledge: "Ma trận Likelihood-Impact mang tính chủ quan cao nếu thiếu định nghĩa neo chuẩn (anchored scales). Khi mỗi đội tự hiểu 'Cao' và 'Trung bình' theo cảm tính riêng, lãnh đạo không thể phân bổ nguồn lực giảm thiểu theo mức rủi ro nhất quán trên toàn danh mục hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một threat có tác động nghiêm trọng nhưng chỉ xảy ra khi nhiều điều kiện cùng đúng; đánh giá không ghi rõ giả định, precondition và năng lực attacker nên điểm rủi ro thiếu cơ sở."
+        resolve: "Bắt buộc ghi rõ các điều kiện tiên quyết (preconditions), giả định kiến trúc và năng lực kẻ tấn công (attacker profile) ngay trong bản ghi threat trước khi chấm điểm rủi ro. Đưa các điều kiện/giả định này vào danh sách kiểm tra theo dõi liên tục: nếu giả định không còn đúng khi kiến trúc thay đổi (ví dụ dịch vụ nội bộ sau này được mở ra API công khai), điểm rủi ro phải được tự động tính toán lại."
+        knowledge: "Mọi điểm số rủi ro trong threat model đều gắn liền với một tập giả định và điều kiện tiền đề cụ thể. Ghi nhận tường minh các precondition (tương tự nhánh AND trong Attack Tree) giúp việc chấm điểm có cơ sở giải trình và dễ dàng rà soát lại khi bối cảnh hệ thống thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Biện pháp giảm thiểu yêu cầu MFA được ghi là đã hoàn tất khi ticket cấu hình đóng; nhóm không kiểm chứng enforcement trên mọi đường đăng nhập và recovery."
+        resolve: "Thay đổi tiêu chí nghiệm thu biện pháp giảm thiểu trong threat model: không đóng trạng thái mitigation chỉ vì ticket cấu hình hoàn thành; yêu cầu kiểm thử xác minh enforcement trên toàn bộ các đường vào hợp lệ lẫn đường vòng tiềm năng (đăng nhập web, mobile API, SSO fallback, tài khoản local, luồng quên mật khẩu/khôi phục MFA và phiên CLI/token). Chỉ chuyển trạng thái sang Verified khi có bằng chứng kiểm thử phủ kín tất cả đường dẫn."
+        knowledge: "Một kiểm soát bảo mật chỉ thực sự làm giảm rủi ro khi được thực thi nhất quán trên mọi luồng truy cập tương đương (complete mediation). Nếu chỉ bật MFA ở cổng đăng nhập chính mà bỏ ngỏ đường khôi phục tài khoản hoặc API cũ, kẻ tấn công vẫn vượt qua được dễ dàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Thiết kế bổ sung WAF để xử lý rủi ro injection nhưng không sửa truy vấn động trong backend; threat model đóng rủi ro theo sự hiện diện của công cụ thay vì hiệu quả kiểm soát."
+        resolve: "Mở lại trạng thái rủi ro injection trong threat model và phân định đúng vai trò kiểm soát: xếp WAF vào lớp phòng vệ theo chiều sâu (defense-in-depth / virtual patching tạm thời) chứ không phải biện pháp triệt tiêu nguyên nhân gốc. Yêu cầu giải pháp thiết kế tận gốc là sửa mã backend sang truy vấn tham số hóa (parameterized queries) hoặc kiểm soát allowlist, và chỉ hạ điểm rủi ro còn lại (residual risk) sau khi kiểm chứng mã nguồn backend đã được vá."
+        knowledge: "Đóng rủi ro kiến trúc chỉ dựa trên sự hiện diện của một công cụ biên (như WAF) là sai lầm phổ biến vì WAF dựa trên chữ ký/heuristic và luôn có kỹ thuật bypass qua encoding hoặc logic nghiệp vụ. Giảm thiểu bền vững phải xử lý đúng tại điểm dữ liệu được diễn giải ở backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một threat được đánh dấu “accepted” mà không có owner, thời hạn xem xét hoặc phê duyệt của người chịu trách nhiệm nghiệp vụ; residual risk không được quản trị."
+        resolve: "Cấm gắn trạng thái 'Accepted' tùy ý bởi nhóm kỹ thuật; thiết lập quy trình quản trị Residual Risk chính thức yêu cầu mỗi threat được chấp nhận phải có Business Risk Owner đủ thẩm quyền ký duyệt, ghi rõ lý do nghiệp vụ, biện pháp giám sát bù trừ, ngày hết hạn cố định (review date) và đưa vào sổ đăng ký rủi ro tồn đọng để tái đánh giá định kỳ hoặc khi hệ thống thay đổi."
+        knowledge: "Đánh dấu 'Accepted' không làm mối đe dọa biến mất mà chỉ chuyển giao rủi ro còn lại (residual risk) thành trách nhiệm gánh chịu của tổ chức. Chỉ cấp lãnh đạo nghiệp vụ có thẩm quyền mới được phép chấp nhận rủi ro và quyết định đó luôn phải có thời hạn xem xét lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Phạm vi kiến trúc, phụ thuộc bên thứ ba, đa vùng và chiều sâu phân tích"
+    cases:
+      - index: 0
+        situation: "Threat model được tạo trước khi thiết kế nhưng không cập nhật sau khi thêm webhook, luồng export và nhà cung cấp mới; các luồng dữ liệu mới không được đánh giá."
+        resolve: "Tích hợp Threat Modeling liên tục (Continuous / Incremental Threat Modeling) vào quy trình thay đổi kiến trúc và PR/Design Review: đặt rule kích hoạt bắt buộc cập nhật DFD và phần threat mới bất cứ khi nào có thay đổi thêm endpoint ngoài, webhook, luồng xuất dữ liệu hàng loạt hoặc tích hợp bên thứ ba mới trước khi cho phép phát hành."
+        knowledge: "Threat model không phải tài liệu tĩnh viết một lần lúc khởi tạo dự án ('check-the-box') mà là tài liệu sống tiến hóa cùng hệ thống. Khi thêm luồng dữ liệu mới mà không cập nhật mô hình, khoảng trống bảo mật tích tụ ngay tại các tính năng mới phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm đánh giá kiến trúc chỉ bằng sơ đồ tổng quan; không có data classification, trust boundary hay danh sách external dependency nên review không phát hiện đường tấn công qua bên thứ ba."
+        resolve: "Ban hành danh mục đầu vào tối thiểu bắt buộc (Architecture Security Review Prerequisites) trước mọi buổi review kiến trúc: yêu cầu nhóm phát triển cung cấp DFD có đánh dấu trust boundary, bảng phân loại độ nhạy dữ liệu (Data Classification) và danh sách đầy đủ các phụ thuộc bên ngoài (API đối tác, SDK, SaaS, pipeline, thư viện bên thứ ba) kèm cơ chế xác thực và quyền hạn của từng phụ thuộc."
+        knowledge: "Sơ đồ kiến trúc mức cao quá mờ nhạt không đủ ngữ cảnh để phát hiện các lỗ hổng thực tế như tin cậy ngầm bên thứ ba hoặc rò rỉ dữ liệu phân loại cao. Phân loại dữ liệu, ranh giới tin cậy và danh mục phụ thuộc ngoài là ba trụ cột tạo nên chiều sâu của buổi review thiết kế an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng đa vùng dùng chung control plane; threat model không phân tích ảnh hưởng khi một region bị chiếm quyền và attacker di chuyển sang region khác."
+        resolve: "Mô hình hóa ranh giới cô lập giữa các region (blast-radius / regional isolation boundary) và đánh giá kịch bản xâm nhập control plane dùng chung trong threat model. Áp dụng nguyên tắc thiết kế cell-based hoặc tách control plane/credential theo từng region để khi một region bị xâm phạm, kẻ tấn công không thể dùng quyền từ region đó đọc dữ liệu hay điều khiển cấu hình của các region còn lại."
+        knowledge: "Triển khai đa vùng (multi-region) tăng tính sẵn sàng nhưng sẽ không mang lại sự cô lập bảo mật nếu toàn bộ các vùng chia sẻ chung một control plane, IAM role hoặc khóa mã hóa không phân mảnh. Phân tích di chuyển ngang xuyên vùng giúp ngăn một sự cố cục bộ biến thành sập toàn cầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đối tác cung cấp thư viện xử lý tài liệu có quyền đọc file tải lên; mô hình coi thư viện là mã nội bộ và không đánh giá rủi ro supply chain hoặc xử lý dữ liệu bởi bên thứ ba."
+        resolve: "Đưa các thư viện/SDK bên thứ ba có quyền xử lý dữ liệu đầu vào nhạy cảm vào phân tích chuỗi cung ứng và ranh giới thực thi trong threat model: đánh giá nguy cơ mã độc chuỗi cung ứng, lỗ hổng parser (XXE, RCE, memory corruption) và hành vi gửi telemetry ra ngoài. Thiết kế biện pháp cô lập thực thi (chạy thư viện xử lý tài liệu trong sandbox/container riêng không có quyền truy cập mạng ra ngoài và không gắn credential nội bộ) kèm ghim phiên bản/hash và quét SBOM định kỳ."
+        knowledge: "Mã nguồn thư viện bên thứ ba chạy trong cùng tiến trình ứng dụng sở hữu toàn bộ đặc quyền, bộ nhớ và kết nối mạng của tiến trình đó. Threat modeling chuỗi cung ứng phần mềm đòi hỏi không tin cậy ngầm các thành phần ngoài và phải cô lập môi trường thực thi đối với bộ phân tích dữ liệu phức tạp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dịch vụ lưu dữ liệu mã hóa nhưng khóa giải mã được cấp cho cùng principal có quyền đọc mọi bản backup; threat model không xem xét việc compromise một identity làm vô hiệu nhiều lớp kiểm soát."
+        resolve: "Phân tích kịch bản điểm lỗi đơn định danh (single-identity compromise) trong threat model và thiết kế lại cơ chế phân tách đặc quyền (Privilege Separation): tách riêng định danh có quyền đọc/tạo bản backup khỏi định danh hoặc tài khoản có quyền gọi thao tác giải mã trên KMS, áp dụng kiểm soát kép cho thao tác khôi phục dữ liệu hàng loạt để kẻ tấn công chiếm được một tài khoản không thể đồng thời vừa lấy ciphertext backup vừa giải mã được."
+        knowledge: "Khi hai lớp phòng vệ khác nhau cùng phụ thuộc vào một định danh quản trị hoặc IAM role duy nhất, chúng thực chất chỉ là một lớp bảo vệ đơn lẻ dưới góc nhìn kẻ tấn công (correlated failure). Nguyên tắc phòng vệ theo chiều sâu (Defense in Depth) thực sự đòi hỏi các lớp kiểm soát phải có ranh giới quyền hạn độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Hệ thống ghi nhận hành động quản trị nhưng đồng hồ giữa API, identity provider và database lệch nhau; mô hình không đưa yêu cầu đồng bộ thời gian vào khả năng điều tra repudiation."
+        resolve: "Đưa yêu cầu đồng bộ thời gian chuẩn NTP theo múi giờ UTC vào nhóm biện pháp giảm thiểu Repudiation trong threat model cho mọi thành phần tham gia chuỗi xử lý (API, IdP, Database, SIEM). Thiết kế định dạng log gắn kèm đồng thời timestamp chuẩn UTC và `correlation_id`/`trace_id` thống nhất xuyên suốt từ request đầu vào tới truy vấn DB để bảo đảm trình tự nhân quả không thể chối cãi khi điều tra."
+        knowledge: "Phân tích Repudiation trong STRIDE phụ thuộc chặt chẽ vào khả năng dựng lại đúng dòng thời gian sự kiện giữa nhiều hệ thống phân tán. Sai lệch đồng hồ giữa các thành phần làm gãy chuỗi bằng chứng đối chiếu (như không xác định được phiên token hết hạn trước hay sau thao tác thay đổi dữ liệu)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm sử dụng STRIDE cho mọi hệ thống nhưng không phân tích quyền riêng tư của dữ liệu định danh, khả năng liên kết sự kiện và mức độ người dùng được thông báo; LINDDUN không được áp dụng cho sản phẩm có dữ liệu cá nhân."
+        resolve: "Thiết lập quy tắc chọn phương pháp luận theo loại dữ liệu ngay từ bước phân loại hệ thống (triage): mọi hệ thống có xử lý dữ liệu cá nhân (PII), hành vi người dùng hoặc dữ liệu nhạy cảm đều bắt buộc thực hiện cả STRIDE (cho bảo mật hệ thống) lẫn LINDDUN (cho quyền riêng tư: Linkability, Identifiability, Non-repudiation, Detectability, Disclosure of information, Unawareness, Non-compliance) trong buổi threat modeling thiết kế."
+        knowledge: "STRIDE và LINDDUN bổ trợ cho nhau chứ không thay thế nhau: một hệ thống có thể không bị rò rỉ ra ngoài (đạt STRIDE) nhưng vẫn xâm phạm quyền riêng tư người dùng thông qua theo dõi liên kết dữ liệu hoặc giữ dữ liệu quá mục đích (thất bại theo LINDDUN)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Attack tree của dịch vụ đăng nhập không phân biệt mục tiêu chiếm tài khoản cá nhân với chiếm quyền quản trị tenant; các đường tấn công và tác động khác nhau bị gộp thành một."
+        resolve: "Tách riêng các Attack Tree theo từng mục tiêu gốc (root goal) tương ứng với mức độ tác động tài sản khác nhau: một cây riêng cho mục tiêu 'Chiếm một tài khoản người dùng cuối' và một cây riêng cho mục tiêu 'Chiếm quyền quản trị toàn tenant / Super Admin'. Phân tích riêng các điều kiện và biện pháp bảo vệ đặc thù cho nhánh quản trị (như FIDO2, IP allowlist, phê duyệt JIT, tách portal admin) thay vì đánh đồng với tài khoản thường."
+        knowledge: "Mỗi nút gốc trong Attack Tree đại diện cho một mục tiêu tấn công cụ thể với giá trị tài sản và hàng rào bảo vệ khác nhau. Gộp chung mục tiêu chiếm tài khoản thường với chiếm quyền quản trị làm lu mờ mức độ nghiêm trọng của các nhánh tấn công đặc quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Kiểm chứng kiểm soát, Threat Register và phản hồi sau sự cố"
+    cases:
+      - index: 0
+        situation: "Một biện pháp giảm thiểu rate limit được triển khai ở API gateway nhưng không áp dụng cho endpoint nội bộ và đường gọi batch; kiểm chứng chỉ chạy qua đường công khai."
+        resolve: "Áp đặt nguyên tắc bao phủ mọi điểm vào (all-ingress verification) khi kiểm chứng biện pháp giảm thiểu: lập danh sách toàn bộ giao diện gọi vào dịch vụ (API gateway công khai, endpoint nội bộ, batch/cron job, gRPC/webhook) và mở rộng cấu hình rate limit/quota xuống cả tầng dịch vụ bên trong hoặc cổng gọi batch. Cập nhật kế hoạch kiểm thử threat model để kiểm chứng cưỡng chế giới hạn trên từng đường gọi thay vì chỉ thử qua đường công khai."
+        knowledge: "Nếu một biện pháp kiểm soát chỉ đặt ở cổng công khai mà bỏ ngỏ đường gọi nội bộ hoặc batch, kẻ tấn công hoặc tác nhân bị chiếm quyền ở tầng khác vẫn có thể khai thác đường vòng để gây DoS hoặc brute-force. Kiểm chứng kiểm soát phải kiểm tra theo từng lối vào thực tế của dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm kiểm thử threat model chỉ chạy happy path và xác nhận tính năng hoạt động; các tình huống abuse, replay, privilege escalation và boundary crossing không được kiểm chứng."
+        resolve: "Chuyển hóa trực tiếp từng Threat và Abuse Case trong threat model thành bộ Security Test Cases tự động (negative tests) tích hợp vào bộ kiểm thử CI/CD và QA: kiểm thử gửi thông điệp phát lại (replay), truy cập ID đối tượng của người dùng khác (privilege escalation/BOLA), chèn payload sai định dạng vượt trust boundary và giả mạo nguồn gọi. Chỉ xác nhận mitigation đạt khi toàn bộ negative tests chạy thành công (bị hệ thống từ chối đúng cách)."
+        knowledge: "Kiểm thử chức năng (happy-path testing) chỉ chứng minh phần mềm hoạt động đúng khi người dùng hợp tác, không chứng minh được hệ thống biết cách từ chối kẻ tấn công. Giá trị thực tiễn của threat modeling chỉ hoàn thiện khi mỗi abuse case được kiểm chứng bằng bài test phủ định (negative security testing)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một threat có thể được giảm bằng nhiều biện pháp nhưng nhóm không đánh giá phụ thuộc chung giữa chúng; hai lớp kiểm soát cùng dùng một identity provider nên một lỗi nền tảng có thể vô hiệu cả hai."
+        resolve: "Thực hiện phân tích điểm lỗi chung (Common Cause Failure / Shared Dependency Analysis) đối với các chuỗi biện pháp phòng vệ nhiều lớp: khi hai kiểm soát (như xác thực cổng ngoài và kiểm tra quyền dịch vụ bên trong) cùng phụ thuộc vào một IdP hoặc cùng một token service, cần đánh dấu rõ sự phụ thuộc chung này trong threat model và bổ sung biện pháp dự phòng độc lập (như chữ ký dịch vụ nội bộ riêng, kiểm tra ngữ cảnh độc lập tại tầng dữ liệu hoặc cô lập mạng) để lỗi một nền tảng không làm sập cả hai lớp."
+        knowledge: "Hai kiểm soát có chung một điểm phụ thuộc nền tảng (shared dependency) không tạo ra phòng vệ theo chiều sâu thực sự mà chỉ tạo ảo giác về sự dư thừa. Phân tích phụ thuộc chung giúp nhận diện các mắt xích đơn có khả năng làm sụp đổ đồng thời nhiều hàng rào bảo vệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Kiến trúc sử dụng nhiều trust boundary giữa browser, edge, service mesh, backend và data store; nhóm không gắn threat với từng điểm chuyển tiếp nên kiểm soát được đặt sai tầng."
+        resolve: "Đánh số và gắn nhãn rõ từng trust boundary trên DFD (TB1: Browser-Edge, TB2: Edge-ServiceMesh, TB3: Backend-DataStore), sau đó ánh xạ từng mối đe dọa vào chính xác ranh giới phát sinh nó để đặt kiểm soát đúng tầng: ví dụ xác thực nguồn/DDoS tại Edge, xác thực mTLS giữa dịch vụ tại Service Mesh, còn kiểm tra phân quyền mức đối tượng và tham số hóa truy vấn bắt buộc đặt tại Backend và Data Store."
+        knowledge: "Đặt kiểm soát sai tầng (như đặt kiểm tra logic phân quyền nghiệp vụ ở WAF hoặc chỉ kiểm tra dữ liệu ở trình duyệt) khiến kiểm soát dễ bị vượt qua khi luồng dữ liệu đi qua các con đường khác. Gắn threat trực tiếp với từng trust boundary bảo đảm nguyên tắc đúng kiểm soát ở đúng vị trí."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Threat register có hàng trăm mục nhưng không liên kết từng threat với asset, owner, mitigation, trạng thái kiểm chứng và residual risk; nhóm kiến trúc không biết rủi ro nào còn mở trước khi phát hành."
+        resolve: "Tái cấu trúc Threat Register thành bảng truy xuất liên kết đầy đủ (End-to-End Traceability Matrix) quản lý dưới dạng dữ liệu có cấu trúc (YAML/GRC tool gắn ticket Jira/Git): mỗi Threat ID bắt buộc liên kết với `Asset ID`, `Trust Boundary`, `Owner`, `Mitigation Ticket`, `Verification Status` (Planned/Implemented/Verified) và `Residual Risk / Exception Approval`. Thiết lập bộ lọc cổng phát hành tự động xuất danh sách các threat mức Cao/Nghiêm trọng chưa đạt `Verified` trước mỗi đợt release."
+        knowledge: "Một danh sách threat rời rạc hàng trăm dòng không liên kết tới trạng thái xử lý và kiểm chứng sẽ nhanh chóng trở thành tài liệu chết không hỗ trợ được quyết định go-live. Khả năng truy xuất (traceability) từ Threat -> Mitigation -> Verification -> Residual Risk là cốt lõi để vận hành threat modeling ở quy mô lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Sau một sự cố xâm nhập, nhóm cập nhật IOC và vá hệ thống nhưng không cập nhật attacker capability, abuse case và giả định trong threat model; cùng một đường tấn công có thể tái xuất hiện ở thiết kế tiếp theo."
+        resolve: "Đưa bước cập nhật Threat Model vào quy trình hậu kiểm sau sự cố (Post-Incident Review / Lessons Learned): đối chiếu đường tấn công thực tế đã xảy ra với DFD và giả định cũ để chỉ ra những giả định nào đã sai, bổ sung năng lực tấn công (attacker capability) và abuse case mới vào thư viện threat dùng chung của tổ chức, đồng thời rà soát lại các hệ thống thiết kế tương tự để vá phòng ngừa trước."
+        knowledge: "Sự cố thực tế là phép kiểm thử khắc nghiệt nhất đối với tính chính xác của threat model. Đóng vòng phản hồi từ Incident Response về Threat Modeling biến kinh nghiệm từ sự cố thành tri thức phòng ngừa tái diễn cho các thế hệ thiết kế tiếp theo (threat-informed defense)."
+        answer: ""
+        readmeRelated:
+          anchorList: []

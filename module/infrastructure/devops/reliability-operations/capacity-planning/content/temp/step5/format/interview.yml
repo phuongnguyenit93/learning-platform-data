@@ -1,0 +1,85 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Mô hình hóa tải, dự báo nhu cầu và kiểm thử năng lực"
+    questions:
+      - index: 0
+        question: "Khi một nền tảng thương mại điện tử cam kết độ trễ p95 dưới 300 ms và có lưu lượng tăng mạnh trong giờ cao điểm, bạn sẽ chuyển yêu cầu nghiệp vụ thành mục tiêu thông lượng, mức bão hòa, ngân sách lỗi và năng lực dự phòng cần đo như thế nào?"
+        knowledge: "Cách chuyển đổi chỉ số nghiệp vụ (người dùng đồng thời, đơn hàng/phút, peak-to-average ratio) thành tải kỹ thuật (RPS, thông lượng từng endpoint) theo khung USE (Utilization, Saturation, Errors) và RED (Rate, Errors, Duration). Mối liên hệ giữa SLO độ trễ p95, Error Budget và ngưỡng bão hòa (headroom) để thiết kế năng lực dự phòng cho giờ cao điểm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một dịch vụ có dữ liệu truy cập 12 tháng với biến động theo ngày, cuối tuần và mùa khuyến mãi; bạn sẽ xây dựng dự báo nhu cầu cho ba tháng tới, xử lý ngoại lệ và thể hiện độ bất định của các kịch bản tăng trưởng ra sao?"
+        knowledge: "Phân rã chuỗi thời gian (Time-series Decomposition) thành xu hướng dài hạn (trend), chu kỳ mùa vụ (daily, weekly, event seasonality) và phần dư (residual). Cách tách biệt dữ liệu bất thường (sự cố hoặc chiến dịch một lần) khỏi đường nền tăng trưởng tự nhiên, và trình bày dự báo kèm khoảng tin cậy (P50, P90, P99 hoặc các kịch bản Base, High, Spike) để hỗ trợ quyết định ngân sách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Trước khi đưa phiên bản mới lên production, bạn sẽ thiết kế kiểm thử tải, kiểm thử tăng tải đột ngột, kiểm thử vượt ngưỡng và kiểm thử kéo dài như thế nào để xác định giới hạn năng lực mà không bị sai lệch do dữ liệu hoặc hệ thống phụ trợ?"
+        knowledge: "Phân biệt mục tiêu từng loại kiểm thử hiệu năng: Load Test (tải kỳ vọng), Spike Test (tải tăng đột ngột), Stress/Breakpoint Test (tìm điểm gãy và suy thoái) và Soak/Endurance Test (phát hiện rò rỉ tài nguyên theo thời gian). Nguyên tắc tránh sai lệch kết quả kiểm thử như dùng tập dữ liệu đại diện về độ lớn và phân phối, tránh coordinated omission, làm ấm cache hợp lý và mô phỏng hoặc cô lập đúng độ trễ của dịch vụ phụ trợ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Một API xử lý trung bình 800 yêu cầu mỗi giây nhưng thời gian đáp ứng tăng nhanh khi lưu lượng chỉ nhích thêm 20%; bạn sẽ dùng quan hệ giữa tốc độ đến, thời gian xử lý và số yêu cầu đồng thời cùng các chỉ số hàng đợi để lý giải hiện tượng và tìm điểm bão hòa như thế nào?"
+        knowledge: "Định luật Little (L = lambda * W) liên kết số lượng yêu cầu đồng thời (concurrency), tốc độ đến (arrival rate) và thời gian xử lý trung bình (latency), cùng lý thuyết hàng đợi giải thích hiệu ứng tăng độ trễ phi tuyến khi utilization tiến gần 100%. Cách đọc chỉ số queue depth, queue wait time, thread/worker pool saturation và đồ thị latency-vs-throughput (knee point) để xác định điểm bão hòa thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Phân tích nút thắt CPU, bộ nhớ và cơ sở dữ liệu"
+    questions:
+      - index: 0
+        question: "Một cụm dịch vụ có CPU trung bình 55% nhưng độ trễ p99 tăng cao vào thời điểm cao điểm; bạn sẽ phân tích CPU theo từng instance, thời gian chờ CPU, throttling, phân bố tải và các phụ thuộc bên ngoài như thế nào để xác định nút thắt thực sự?"
+        knowledge: "Hạn chế của chỉ số trung bình (mean che giấu tail latency và hiện tượng micro-burst trong khoảng lấy mẫu dài). Phương pháp phân tích phân phối tải lệch giữa các instance và AZ, kiểm tra CPU steal, run-queue wait và CFS CPU throttling (nr_throttled, throttled_time) trong container, kết hợp distributed tracing để tách thời gian xử lý CPU nội bộ với thời gian chờ I/O hoặc downstream."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một ứng dụng Java liên tục tăng mức dùng bộ nhớ và thỉnh thoảng bị OOMKilled sau nhiều giờ chạy; bạn sẽ phân biệt tải hợp lệ, áp lực garbage collection, cache tăng không giới hạn và rò rỉ bộ nhớ bằng phép đo nào trước khi điều chỉnh heap hoặc cấp thêm RAM?"
+        knowledge: "Cơ chế bộ nhớ của JVM trong container (Heap vs Non-Heap/Metaspace, Direct Buffer, Thread Stack, Native Memory Tracking) và sự khác biệt giữa JVM OutOfMemoryError với Linux cgroup OOMKilled (RSS vượt memory limit). Phương pháp đọc biểu đồ heap sau mỗi lần Full GC (mẫu răng cưa ổn định hay đường nền tăng dần), đo GC pause/allocation rate và phân tích heap dump để nhận diện cache không giới hạn hay memory leak."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Một cơ sở dữ liệu bắt đầu chậm dù số lượng CPU còn dư, đồng thời xuất hiện truy vấn chờ và kết nối đầy; bạn sẽ đo thời gian truy vấn, khóa giao dịch, dung lượng connection pool, IOPS và độ trễ lưu trữ như thế nào để quyết định tối ưu truy vấn hay mở rộng tài nguyên?"
+        knowledge: "Phân tích chuỗi nghẽn cổ chai trong cơ sở dữ liệu dựa trên wait events: phân biệt tắc nghẽn do lock contention (row/table lock, transaction kéo dài), I/O bão hòa (IOPS, disk queue depth, storage latency), thiếu bộ nhớ đệm (buffer pool hit ratio) và bão hòa connection pool. Cách đối chiếu kế hoạch thực thi (EXPLAIN ANALYZE), thời gian chờ kết nối và hiệu quả của việc tối ưu truy vấn/index trước khi nâng cấp phần cứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Hoạch định năng lực Kubernetes và hệ thống hàng đợi"
+    questions:
+      - index: 0
+        question: "Một ứng dụng chạy trên Kubernetes thường xuyên chờ Pending pods khi HPA tăng replica nhưng một số node còn CPU chưa dùng; bạn sẽ điều tra requests và limits, tài nguyên allocatable, ràng buộc scheduling và thời gian bổ sung node ra sao để phối hợp HPA với cơ chế tự mở rộng node?"
+        knowledge: "Cơ chế lập lịch của kube-scheduler dựa trên tổng resource requests so với dung lượng allocatable trên từng node (sau khi trừ kube-reserved và system-reserved), vấn đề phân mảnh tài nguyên (CPU dư nhưng thiếu memory hoặc ngược lại) và các ràng buộc scheduling (nodeSelector, taint/toleration, topologySpreadConstraints, PDB). Cách tính tổng thời gian mở rộng từ lúc HPA kích hoạt đến khi Cluster Autoscaler hoặc Karpenter cấp node và pod sẵn sàng nhận tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một hệ thống tiêu thụ thông điệp có lượng sự kiện đến tăng nhanh hơn khả năng xử lý trong 30 phút; bạn sẽ tính nhu cầu năng lực consumer từ tốc độ đến, tốc độ xử lý và độ trễ tồn đọng, rồi thiết kế giới hạn mở rộng và backpressure thế nào để bảo vệ hệ thống phía sau?"
+        knowledge: "Bài toán cân bằng tốc độ sản xuất và tiêu thụ (producer rate vs consumer throughput) để tính consumer lag, thời gian xả hàng đợi (drain time) và số partition/concurrency tối đa cho phép mở rộng song song. Cơ chế giới hạn mở rộng theo năng lực chịu tải của downstream (database, API ngoài) kết hợp chiến lược backpressure (rate limiting, prefetch limit, batching, dead-letter queue hoặc load shedding) tránh hiệu ứng domino."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Dự phòng độ tin cậy, tối ưu chi phí cloud và hiệu quả mở rộng"
+    questions:
+      - index: 0
+        question: "Một dịch vụ được triển khai ở ba availability zone và vẫn phải đáp ứng SLO nếu mất toàn bộ một zone; bạn sẽ tính mức dự phòng N+1, kiểm tra khả năng phân phối lại lưu lượng, thời gian khởi tạo tài nguyên mới và ngưỡng giảm tải như thế nào?"
+        knowledge: "Mô hình dự phòng N+1 ở quy mô đa vùng sẵn sàng (multi-AZ): với 3 AZ thì mỗi AZ chỉ được vận hành tối đa dưới ngưỡng an toàn (khoảng 66% dung lượng tổng khi chia đều để 2 AZ còn lại gánh đủ 100% tải đỉnh mà không chạm ngưỡng bão hòa). Cách kiểm chứng cân bằng tải liên vùng (cross-AZ failover), tránh phụ thuộc thời gian khởi tạo node mới (cold start) bằng warm capacity và thiết kế ngưỡng load shedding để bảo vệ SLO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi phải chọn giữa máy cloud theo nhu cầu, cam kết sử dụng dài hạn và máy giá ưu đãi có thể bị thu hồi, bạn sẽ đánh giá mô hình tải, rủi ro gián đoạn, mức dự phòng và tổng chi phí để lập kế hoạch năng lực phù hợp ra sao?"
+        knowledge: "Chiến lược kết hợp các mô hình tính phí cloud (On-Demand, Reserved Instances/Savings Plans và Spot/Preemptible): phân tách tải nền ổn định (baseline capacity) dùng cam kết dài hạn để giảm đơn giá, phần tải biến thiên dùng On-Demand và các workload stateless chịu được gián đoạn hoặc xử lý batch dùng Spot kèm fallback tự động. Cách tính TCO, headroom dự phòng cho sự kiện thu hồi Spot và đa dạng hóa instance family để giảm rủi ro."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Sau khi mở rộng hệ thống, thông lượng không tăng tương ứng với số máy và chi phí mỗi giao dịch tăng; bạn sẽ thiết lập chỉ số hiệu quả năng lực, so sánh dự báo với số liệu thực tế và quyết định thời điểm điều chỉnh kiến trúc hoặc thu hẹp tài nguyên như thế nào?"
+        knowledge: "Định luật Amdahl và Universal Scalability Law (USL) giải thích giới hạn mở rộng phi tuyến do phần tuần tự (serial contention) và chi phí đồng bộ/nhất quán dữ liệu (coherency delay) khiến thông lượng chững lại hoặc suy giảm khi thêm node. Cách theo dõi chỉ số Unit Economics (chi phí trên mỗi giao dịch, throughput-per-core), đối chiếu forecast vs actual (rightsizing) và nhận diện điểm cần tái kiến trúc (sharding, caching, async) thay vì tiếp tục scale out."
+        answer: ""
+        readmeRelated:
+          anchorList: []

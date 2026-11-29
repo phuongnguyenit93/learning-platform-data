@@ -1,0 +1,811 @@
+quiz:
+  - groupID: 1
+    groupName: "Định tuyến và Điều hướng lưu lượng"
+    questions:
+      - index: 0
+        question: "Khi IP đích khớp các route `10.0.0.0/8`, `10.20.0.0/16` và `10.20.3.0/24`, route nào được ưu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`10.20.3.0/24` vì khớp tiền tố dài nhất"
+            explanation: "Chính xác. Theo quy tắc Longest Prefix Match (LPM) của bộ định tuyến IP, khi nhiều route cùng khớp địa chỉ đích, tiền tố có độ dài mask lớn nhất (`/24`) sẽ được chọn."
+          - id: B
+            answer: "`10.20.0.0/16` vì có số subnet nhỏ hơn"
+            explanation: "Tiền tố `/16` ngắn hơn `/24` nên ít đặc hiệu hơn; router không ưu tiên subnet có độ dài mask nhỏ hơn khi đã có route khớp cụ thể hơn."
+          - id: C
+            answer: "`10.0.0.0/8` vì có phạm vi mạng rộng hơn"
+            explanation: "Route `/8` bao phủ không gian địa chỉ rộng nhất nhưng lại có độ ưu tiên thấp hơn `/16` và `/24` theo nguyên tắc Longest Prefix Match."
+          - id: D
+            answer: "`0.0.0.0/0` vì có thể khớp mọi IP đích"
+            explanation: "`0.0.0.0/0` là default route có độ dài tiền tố bằng 0, chỉ đóng vai trò phương án dự phòng cuối cùng khi không có route cụ thể hơn khớp."
+        correctAnswerId: A
+      - index: 1
+        question: "Default route IPv4 được xét đến khi nào trong quyết định chuyển tiếp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi đích được phân giải thành bản ghi DNS A"
+            explanation: "Quyết định định tuyến IP dựa trên địa chỉ IP đích và bảng routing sau khi đã phân giải tên, không phụ thuộc vào việc tên miền đó dùng bản ghi DNS A hay nhập IP trực tiếp."
+          - id: B
+            answer: "Khi đích đã có route trực tiếp trên cổng LAN"
+            explanation: "Nếu đích thuộc subnet kết nối trực tiếp (connected route) trên cổng LAN, route đó có tiền tố dài hơn nhiều so với `0.0.0.0/0` nên sẽ được ưu tiên trước."
+          - id: C
+            answer: "Khi đích khớp với route có tiền tố dài nhất"
+            explanation: "Nếu bảng định tuyến đã có route tiền tố dài hơn khớp đích, route cụ thể đó thắng default route (`0.0.0.0/0`)."
+          - id: D
+            answer: "Khi không có tuyến nào khớp cụ thể hơn đích"
+            explanation: "Chính xác. Default route (`0.0.0.0/0`) có prefix length 0 nên chỉ được dùng khi không tồn tại route cụ thể hơn khớp với IP đích."
+        correctAnswerId: D
+      - index: 2
+        question: "Vì sao ECMP thường dùng hash theo luồng thay vì round-robin từng packet?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Buộc mọi luồng dùng chung một next-hop cố định"
+            explanation: "Mục đích của ECMP (Equal-Cost Multi-Path) là phân tán các luồng khác nhau qua nhiều next-hop ngang chi phí, không dồn tất cả luồng vào một đường duy nhất."
+          - id: B
+            answer: "Thay đổi địa chỉ IP nguồn theo mỗi gói được gửi"
+            explanation: "Hash theo luồng chỉ đọc bộ 5-tuple (IP nguồn/đích, port nguồn/đích, protocol) để chọn next-hop chứ không chỉnh sửa hay NAT lại IP nguồn trên mỗi gói."
+          - id: C
+            answer: "Giữ một luồng trên một đường để tránh đảo thứ tự"
+            explanation: "Chính xác. Gửi từng packet của cùng một luồng TCP qua các đường có độ trễ khác nhau sẽ gây đảo thứ tự gói (out-of-order), kích hoạt TCP duplicate ACK và giảm thông lượng."
+          - id: D
+            answer: "Chuyển mỗi gói tới một đường mới để tránh hàng đợi"
+            explanation: "Chuyển từng gói riêng lẻ sang đường khác nhau chính là per-packet round-robin, nguyên nhân trực tiếp gây mất thứ tự gói trong cùng một luồng TCP."
+        correctAnswerId: C
+      - index: 3
+        question: "Policy-based routing có thể lựa chọn đường đi dựa vào dữ kiện nào ngoài IP đích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thứ tự câu lệnh SQL của ứng dụng đang kết nối"
+            explanation: "Bộ định tuyến ở tầng mạng không phân tích ngữ nghĩa hay thứ tự câu lệnh SQL tầng ứng dụng để chọn route."
+          - id: B
+            answer: "IP nguồn hoặc dấu gói dùng theo chính sách"
+            explanation: "Chính xác. Policy-based routing (PBR) cho phép định tuyến theo IP nguồn, giao thức, port, giao diện vào hoặc dấu gói (như DSCP/fwmark) chứ không chỉ dựa vào IP đích."
+          - id: C
+            answer: "Thời điểm cấp phát bộ nhớ của mỗi worker thread"
+            explanation: "Thời điểm cấp phát bộ nhớ là trạng thái nội bộ trong tiến trình ứng dụng, không hiện diện trong header gói tin để router định tuyến."
+          - id: D
+            answer: "Thông tin cookie của người dùng chưa giải mã"
+            explanation: "Cookie HTTP nằm trong payload lớp ứng dụng (thường được mã hóa trong TLS), không phải tiêu chí định tuyến chuẩn của PBR tầng mạng."
+        correctAnswerId: B
+      - index: 4
+        question: "Đường đi bất đối xứng có thể gây lỗi gì với stateful firewall?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gói phản hồi luôn vượt quá giới hạn DNS TTL"
+            explanation: "DNS TTL là thời gian lưu cache tên miền trên resolver, không liên quan đến trường IP TTL hay hướng đi của gói phản hồi qua firewall."
+          - id: B
+            answer: "Gói phản hồi không khớp trạng thái tại firewall"
+            explanation: "Chính xác. Stateful firewall theo dõi bảng trạng thái kết nối (connection tracking); nếu gói đi qua firewall A nhưng gói về lại đi qua firewall B, firewall B không thấy SYN/phiên mở nên sẽ chặn gói phản hồi."
+          - id: C
+            answer: "Gói phản hồi bắt buộc đổi từ TCP sang giao thức UDP"
+            explanation: "Định tuyến bất đối xứng không làm biến đổi giao thức tầng giao vận của gói tin từ TCP sang UDP."
+          - id: D
+            answer: "Gói phản hồi luôn bị giảm kích thước MTU xuống 0"
+            explanation: "MTU là giới hạn kích thước khung của liên kết vật lý/tunnel, không bị đặt về 0 do đường đi lượt đi và lượt về khác nhau."
+        correctAnswerId: B
+      - index: 5
+        question: "Khi next-hop mất kết nối, cơ chế failover routing cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa tất cả các tuyến đang hoạt động trong hệ thống"
+            explanation: "Xóa toàn bộ các tuyến hợp lệ khác sẽ cô lập hoàn toàn node khỏi mạng thay vì chuyển hướng lưu lượng bị ảnh hưởng."
+          - id: B
+            answer: "Giữ tuyến lỗi nhưng tăng TTL cho gói đang chuyển"
+            explanation: "Tăng IP TTL chỉ cho phép gói đi qua nhiều hop hơn chứ không khắc phục được việc next-hop đang mất kết nối."
+          - id: C
+            answer: "Loại tuyến lỗi và chuyển sang tuyến hợp lệ dự phòng"
+            explanation: "Chính xác. Khi phát hiện next-hop chết (qua BFD, link down hoặc route health check), hệ thống gỡ tuyến hỏng khỏi FIB và kích hoạt tuyến dự phòng."
+          - id: D
+            answer: "Giữ tuyến lỗi và tự đổi địa chỉ đích của request"
+            explanation: "Failover routing chỉ thay đổi next-hop hoặc đường ra để đến cùng địa chỉ đích, không tự ý đổi IP đích của gói tin."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Cân bằng tải, Health Check và Idempotency"
+    questions:
+      - index: 0
+        question: "Bộ cân bằng tải tầng 4 thường dựa chủ yếu trên thông tin nào để chọn backend?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thông tin mã HTML và nội dung body của phản hồi"
+            explanation: "Mã HTML và nội dung body thuộc tầng 7 (ứng dụng) và chỉ xuất hiện ở phản hồi sau khi đã chọn xong backend."
+          - id: B
+            answer: "Thông tin schema SQL và số bảng đang được truy vấn"
+            explanation: "Load balancer tầng 4 không phân tích giao thức cơ sở dữ liệu hay truy vấn SQL bên trong luồng dữ liệu."
+          - id: C
+            answer: "Thông tin địa chỉ IP, cổng và giao thức transport"
+            explanation: "Chính xác. Layer 4 load balancer định tuyến ở tầng giao vận dựa trên bộ thông tin IP nguồn/đích, port nguồn/đích và giao thức TCP/UDP mà không giải mã payload."
+          - id: D
+            answer: "Thông tin đường dẫn URL, cookie và header HTTP"
+            explanation: "URL path, cookie và HTTP header là thông tin tầng ứng dụng (Layer 7), đòi hỏi chấm dứt hoặc kiểm tra giao thức HTTP."
+        correctAnswerId: C
+      - index: 1
+        question: "Bộ cân bằng tải tầng 7 có thể chia request dựa trên trường nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giá trị HTTP Host hoặc đường dẫn của request"
+            explanation: "Chính xác. Layer 7 load balancer đọc được giao thức ứng dụng nên có thể định tuyến theo HTTP Host header, URI path, method, cookie hoặc header tùy chỉnh."
+          - id: B
+            answer: "Địa chỉ MAC của hop đầu tiên trên đường truyền"
+            explanation: "Địa chỉ MAC thuộc tầng 2 (Data Link) và chỉ có ý nghĩa trong cùng broadcast domain, không dùng để chia request HTTP ở tầng 7."
+          - id: C
+            answer: "Giá trị TTL của từng IP packet tới backend"
+            explanation: "IP TTL là tham số chống lặp vòng ở tầng mạng (Layer 3), không mang ngữ nghĩa phân loại request của ứng dụng."
+          - id: D
+            answer: "Số thứ tự TCP của packet đầu tiên trong phiên"
+            explanation: "TCP sequence number là số ngẫu nhiên dùng để sắp xếp byte stream ở tầng 4, không có ý nghĩa định tuyến nội dung HTTP."
+        correctAnswerId: A
+      - index: 2
+        question: "Weighted round-robin thường hữu ích khi hai backend có năng lực xử lý khác nhau vì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn bảo đảm thời gian xử lý giống nhau ở hai node"
+            explanation: "Chia tỷ lệ request giúp phân tải phù hợp cấu hình phần cứng nhưng không thể đảm bảo thời gian xử lý mọi request luôn bằng nhau tuyệt đối."
+          - id: B
+            answer: "Luôn phân phối request theo số kết nối đang mở"
+            explanation: "Phân phối dựa trên số kết nối đang mở là thuật toán least-connections, không phải weighted round-robin."
+          - id: C
+            answer: "Cho mỗi request đi qua mọi backend cùng lúc"
+            explanation: "Load balancer gửi mỗi request tới một backend được chọn, không nhân bản request qua tất cả backend cùng lúc."
+          - id: D
+            answer: "Có thể phân phối tỷ lệ lượt chọn theo trọng số"
+            explanation: "Chính xác. Weighted round-robin gán trọng số (weight) cao hơn cho máy mạnh hơn để nó nhận tỷ lệ lượt request tương ứng với năng lực."
+        correctAnswerId: D
+      - index: 3
+        question: "Thuật toán least-connections ưu tiên backend dựa trên thông số nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số địa chỉ IP đang lưu trong bảng route"
+            explanation: "Bảng route thuộc định tuyến mạng, không phản ánh mức độ bận rộn hiện thời của một backend server."
+          - id: B
+            answer: "Số gói SYN đã bị drop tại từng backend"
+            explanation: "Số gói SYN bị drop là dấu hiệu nghẽn listen queue, không phải chỉ số đầu vào chuẩn của thuật toán least-connections."
+          - id: C
+            answer: "Số kết nối đang hoạt động tại từng backend"
+            explanation: "Chính xác. Least-connections theo dõi số kết nối đang mở (active connections) tới mỗi backend tại thời điểm định tuyến và chọn node có giá trị nhỏ nhất."
+          - id: D
+            answer: "Số request đã xử lý trong toàn bộ lịch sử"
+            explanation: "Tổng request lịch sử không phản ánh tải tức thời vì các kết nối cũ đã đóng từ lâu."
+        correctAnswerId: C
+      - index: 4
+        question: "Vì sao least-connections không luôn tương đương lựa chọn backend ít tải nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi kết nối luôn có cùng kích thước response body"
+            explanation: "Kích thước phản hồi giữa các API (ví dụ file tải về so với health ping) rất khác nhau, không hề cố định giống nhau."
+          - id: B
+            answer: "Mỗi kết nối dùng lượng tài nguyên khác nhau"
+            explanation: "Chính xác. Một kết nối xử lý báo cáo nặng có thể ngốn nhiều CPU/RAM hơn hàng chục kết nối nhẹ đang idle hoặc keep-alive, nên ít kết nối hơn chưa chắc ít tải hơn."
+          - id: C
+            answer: "Mỗi kết nối chỉ tồn tại được trên một mạng con"
+            explanation: "Kết nối TCP có thể đi qua nhiều mạng con qua các router và không ảnh hưởng tới sự chênh lệch tải giữa các backend."
+          - id: D
+            answer: "Mỗi kết nối bắt buộc chỉ xử lý một request trong đời"
+            explanation: "Với HTTP/1.1 keep-alive hay HTTP/2 multiplexing, một kết nối TCP thường phục vụ nhiều request liên tiếp hoặc đồng thời."
+        correctAnswerId: B
+      - index: 5
+        question: "Consistent hashing hữu ích khi thay đổi số backend nhờ ưu điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự động ngăn mọi backend lỗi trong khi deploy"
+            explanation: "Consistent hashing chỉ tính toán vị trí phân bổ khóa trên vòng băm, không thể ngăn lỗi ứng dụng hay lỗi hạ tầng khi triển khai."
+          - id: B
+            answer: "Bảo đảm mỗi backend nhận số request bằng nhau"
+            explanation: "Phân phối khóa phụ thuộc hàm băm và lượng truy cập từng khóa (hot key); consistent hashing không đảm bảo số request tuyệt đối bằng nhau."
+          - id: C
+            answer: "Thay thế hoàn toàn các bước health check"
+            explanation: "Khi một node trên vòng băm bị lỗi, vẫn cần health check để loại node đó khỏi danh sách thì consistent hashing mới điều hướng sang node kế tiếp."
+          - id: D
+            answer: "Giảm số khóa hoặc session phải ánh xạ lại"
+            explanation: "Chính xác. Khi thêm hoặc bớt một backend, consistent hashing chỉ di chuyển khoảng `K/N` khóa liên quan thay vì làm xáo trộn gần như toàn bộ bảng băm như phép chia lấy dư (`hash % N`)."
+        correctAnswerId: D
+      - index: 6
+        question: "Session affinity có rủi ro nào nếu dữ liệu phiên chỉ nằm trên một instance?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phiên có thể mất khi instance đó ngừng hoạt động"
+            explanation: "Chính xác. Nếu trạng thái phiên lưu cục bộ trên RAM của một instance và instance đó crash hoặc scale-in, người dùng bị chuyển sang node khác sẽ mất phiên làm việc."
+          - id: B
+            answer: "Phiên luôn được di chuyển tức thời sang node mới"
+            explanation: "Session affinity chỉ gắn client vào một instance ở lớp định tuyến, không tự sao chép hay di trú dữ liệu phiên trong bộ nhớ giữa các node."
+          - id: C
+            answer: "Phiên bắt buộc tồn tại trên mọi backend cùng lúc"
+            explanation: "Việc gắn phiên (sticky session) thường được dùng chính vì trạng thái chỉ nằm cục bộ tại một backend chứ không đồng bộ trên tất cả các node."
+          - id: D
+            answer: "Phiên tự chuyển thành dữ liệu cache DNS TTL"
+            explanation: "Dữ liệu phiên ứng dụng và bộ nhớ đệm DNS TTL thuộc hai tầng hoàn toàn khác nhau và không chuyển đổi qua lại."
+        correctAnswerId: A
+      - index: 7
+        question: "Active health check của load balancer có đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ theo dõi dung lượng đĩa của máy load balancer"
+            explanation: "Health check kiểm tra khả năng phục vụ của các backend upstream chứ không chỉ xem dung lượng đĩa cục bộ của load balancer."
+          - id: B
+            answer: "Chủ động gửi probe định kỳ đến backend để kiểm tra"
+            explanation: "Chính xác. Load balancer định kỳ mở kết nối TCP hoặc gửi yêu cầu HTTP/gRPC tới endpoint kiểm tra sức khỏe của từng backend để xác định trạng thái up/down."
+          - id: C
+            answer: "Chỉ suy luận lỗi qua response của request người dùng"
+            explanation: "Suy luận trạng thái backend thông qua lỗi phát sinh từ lưu lượng người dùng thật là đặc điểm của passive health check."
+          - id: D
+            answer: "Chỉ dựa vào cache DNS mà không kết nối backend"
+            explanation: "Cache DNS không phản ánh liệu tiến trình backend có đang lắng nghe hoặc phản hồi khỏe mạnh hay không."
+        correctAnswerId: B
+      - index: 8
+        question: "Passive health check nhận biết backend lỗi bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ hỏi DNS authoritative để xác nhận uptime"
+            explanation: "DNS authoritative không giám sát sức khỏe thời gian thực của từng kết nối ứng dụng tới backend."
+          - id: B
+            answer: "Chỉ đọc trạng thái heartbeat của host cloud"
+            explanation: "Host cloud sống không đảm bảo tiến trình ứng dụng hay cổng dịch vụ bên trong đang phản hồi bình thường."
+          - id: C
+            answer: "Theo dõi timeout và phản hồi lỗi từ traffic thực"
+            explanation: "Chính xác. Passive health check (outlier detection) quan sát kết quả các request thật đi qua proxy; nếu vượt ngưỡng timeout hoặc mã lỗi 5xx liên tiếp thì tạm cách ly backend."
+          - id: D
+            answer: "Luôn gửi request probe độc lập theo mỗi một giây"
+            explanation: "Chủ động gửi probe độc lập theo chu kỳ thời gian cố định là cơ chế của active health check, không phải passive."
+        correctAnswerId: C
+      - index: 9
+        question: "Connection draining khi gỡ backend khỏi pool chủ yếu nhằm mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ngắt tức thời mọi kết nối cũ để hạ tải nhanh nhất"
+            explanation: "Ngắt đột ngột các kết nối đang xử lý sẽ làm request của người dùng bị lỗi giữa chừng; connection draining được thiết kế để tránh điều này."
+          - id: B
+            answer: "Chuyển tất cả packet của kết nối cũ sang DNS"
+            explanation: "DNS không phải proxy xử lý kết nối dữ liệu ứng dụng đang mở."
+          - id: C
+            answer: "Buộc mỗi client mở thêm kết nối mới vào backend"
+            explanation: "Trong giai đoạn draining, load balancer phải ngừng điều phối kết nối mới vào backend sắp gỡ thay vì mở thêm."
+          - id: D
+            answer: "Ngừng nhận kết nối mới nhưng cho kết nối cũ hoàn tất"
+            explanation: "Chính xác. Connection draining giúp dừng chuyển request mới tới backend đang rút khỏi pool đồng thời cho phép các request đang chạy hoàn thành êm xuôi trong khoảng thời gian chờ."
+        correctAnswerId: D
+      - index: 10
+        question: "Retry tự động với request thanh toán không có idempotency key có nguy cơ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thực hiện nghiệp vụ hai lần khi phản hồi đầu bị mất"
+            explanation: "Chính xác. Nếu server đã trừ tiền thành công ở lần đầu nhưng response bị rớt mạng/timeout, việc retry không kèm idempotency key khiến server xử lý giao dịch thêm lần nữa."
+          - id: B
+            answer: "Giảm số lượng packet vì không phải gửi request mới"
+            explanation: "Cơ chế retry thực chất gửi thêm request mới lên đường truyền, làm tăng số lượng gói tin thay vì giảm."
+          - id: C
+            answer: "Luôn chuyển request thanh toán sang phương thức GET"
+            explanation: "Retry giữ nguyên phương thức HTTP (như POST) và payload ban đầu, không tự đổi sang GET."
+          - id: D
+            answer: "Bảo đảm kết quả chỉ thực thi một lần theo mặc định"
+            explanation: "HTTP/TCP không tự cung cấp đảm bảo exactly-once ở tầng nghiệp vụ; nếu thiếu idempotency key, retry có thể tạo giao dịch trùng."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "QoS, Xếp hàng và Shaping/Policing"
+    questions:
+      - index: 0
+        question: "Trong QoS mạng IP, DSCP thường được đặt tại đâu để đánh dấu lớp lưu lượng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trường cookie của HTTP request để nhận diện lớp"
+            explanation: "Cookie nằm ở tầng ứng dụng HTTP, trong khi bộ định tuyến IP thực hiện QoS tầng 3 không đọc nội dung HTTP (nhất là khi mã hóa TLS)."
+          - id: B
+            answer: "Trường source port trong TCP header để nhận diện lớp"
+            explanation: "Source port trong TCP header thường được hệ điều hành cấp ngẫu nhiên (ephemeral port) và không dùng để chuẩn hóa nhãn lớp ưu tiên QoS."
+          - id: C
+            answer: "Trường DiffServ trong IP header để nhận diện lớp"
+            explanation: "Chính xác. DSCP (Differentiated Services Code Point) sử dụng 6 bit đầu của trường DiffServ (trước đây là ToS) trong IPv4/IPv6 header để đánh dấu Per-Hop Behavior."
+          - id: D
+            answer: "Trường TTL trong DNS response để nhận diện lớp"
+            explanation: "DNS TTL chỉ quy định thời gian cache bản ghi tên miền trên resolver, không nằm trên từng gói IP để phân lớp QoS."
+        correctAnswerId: C
+      - index: 1
+        question: "Phân loại traffic theo QoS trước khi xếp hàng có tác dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Loại bỏ hoàn toàn hàng đợi trên đường truyền bận"
+            explanation: "Khi tổng tốc độ vượt băng thông đường truyền, hàng đợi vẫn hình thành; phân loại QoS chỉ quyết định gói nào vào hàng đợi nào."
+          - id: B
+            answer: "Thay địa chỉ IP đích theo ứng dụng đang sử dụng"
+            explanation: "Phân loại QoS chỉ gắn nhãn hoặc đưa gói vào lớp hàng đợi phù hợp, không thay đổi địa chỉ IP đích của gói tin."
+          - id: C
+            answer: "Biến mọi packet thành cùng một tốc độ đường truyền"
+            explanation: "Phân loại nhằm đối xử khác biệt giữa các loại lưu lượng (ví dụ ưu tiên voice hơn bulk backup), không đồng nhất tất cả về một tốc độ."
+          - id: D
+            answer: "Gán gói vào lớp dịch vụ với chính sách xử lý phù hợp"
+            explanation: "Chính xác. Bộ phân loại (classifier) đối chiếu tiêu chí (IP, port, DSCP...) để đưa gói vào lớp QoS tương ứng với hàng đợi, trọng số hoặc chính sách drop riêng."
+        correctAnswerId: D
+      - index: 2
+        question: "Hạn chế quan trọng của hàng đợi strict-priority khi luôn có lưu lượng ưu tiên cao là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lớp ưu tiên cao luôn bị loại bỏ khi tăng tốc độ"
+            explanation: "Strict-priority ưu tiên rút hàng đợi cao trước hết, nên lớp ưu tiên cao mới là lớp được phục vụ trước chứ không bị loại bỏ nhường cho lớp thấp."
+          - id: B
+            answer: "Lớp ưu tiên thấp luôn có cùng độ trễ với lớp cao"
+            explanation: "Lớp ưu tiên thấp phải nhường đường cho lớp cao nên thường chịu độ trễ lớn hơn rất nhiều khi mạng bận."
+          - id: C
+            answer: "Lớp ưu tiên thấp có thể bị thiếu cơ hội truyền"
+            explanation: "Chính xác. Vì scheduler chỉ lấy gói từ hàng đợi thấp khi hàng đợi ưu tiên cao rỗng, lưu lượng ưu tiên cao liên tục sẽ gây bỏ đói (starvation) cho các lớp thấp."
+          - id: D
+            answer: "Lớp ưu tiên cao bị giới hạn vào đúng một packet"
+            explanation: "Strict-priority không giới hạn hàng đợi ưu tiên cao ở 1 packet; ngược lại, nó xả hết hàng đợi cao trước khi xét tới hàng đợi thấp."
+        correctAnswerId: C
+      - index: 3
+        question: "Weighted fair queuing giúp chia sẻ một đường truyền bận theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phân bổ phần phục vụ giữa các lớp dựa trên trọng số"
+            explanation: "Chính xác. WFQ cấp phát băng thông đường truyền tỷ lệ theo trọng số của từng hàng đợi khi nghẽn, đảm bảo lớp quan trọng được nhiều tài nguyên hơn nhưng không bỏ đói lớp khác."
+          - id: B
+            answer: "Chỉ phục vụ lớp ưu tiên cao cho tới khi rỗng hoàn toàn"
+            explanation: "Phục vụ tuyệt đối lớp cao cho tới khi rỗng là cơ chế Strict Priority Queuing (SPQ), không phải Weighted Fair Queuing."
+          - id: C
+            answer: "Phân phối gói ngẫu nhiên không xét trọng số hay lớp"
+            explanation: "Chọn ngẫu nhiên không theo lớp sẽ làm mất ý nghĩa bảo đảm tỷ lệ băng thông của WFQ."
+          - id: D
+            answer: "Xóa mọi lớp ưu tiên và chuyển sang FIFO duy nhất"
+            explanation: "WFQ duy trì nhiều hàng đợi phân lớp để điều phối công bằng có trọng số, hoàn toàn ngược với một hàng đợi FIFO chung."
+        correctAnswerId: A
+      - index: 4
+        question: "Nếu một lớp QoS được đặt trọng số cao hơn, điều nào thường đúng khi các lớp đều có traffic?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lớp đó có thể được phục vụ tỷ phần lớn hơn"
+            explanation: "Chính xác. Trong cơ chế chia tải theo trọng số (như WFQ/WRR) khi liên kết bị bão hòa, lớp có trọng số cao hơn nhận được tỷ lệ băng thông đầu ra lớn hơn tương ứng."
+          - id: B
+            answer: "Lớp đó bắt buộc sử dụng IP public riêng biệt"
+            explanation: "Trọng số hàng đợi QoS là cấu hình điều độ trên interface mạng, không yêu cầu lớp đó phải dùng địa chỉ IP public riêng."
+          - id: C
+            answer: "Lớp đó luôn được bảo đảm không có packet loss"
+            explanation: "Nếu lưu lượng đổ vào lớp đó vượt quá phần băng thông được cấp và đầy bộ đệm, gói tin vẫn có thể bị drop."
+          - id: D
+            answer: "Lớp đó luôn nhận một cổng TCP riêng trên router"
+            explanation: "Router chuyển tiếp gói IP dựa trên hàng đợi interface, không cấp phát cổng TCP riêng cho từng lớp QoS."
+        correctAnswerId: A
+      - index: 5
+        question: "Traffic shaping xử lý lưu lượng vượt tốc độ cấu hình thường theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự chuyển packet sang một giao thức mới nhanh hơn"
+            explanation: "Traffic shaper làm mượt tốc độ gửi trên đường truyền chứ không chuyển đổi giao thức vận chuyển của gói tin."
+          - id: B
+            answer: "Đổi DNS TTL để giảm tốc độ ứng dụng gửi request"
+            explanation: "Thay đổi DNS TTL không kiểm soát được tốc độ truyền gói tin trên một kết nối đang hoạt động."
+          - id: C
+            answer: "Giữ trong hàng đợi để gửi trễ khi có khả năng"
+            explanation: "Chính xác. Traffic shaping đưa các gói vượt ngưỡng vào buffer để trì hoãn và phát đều đặn theo tốc độ mục tiêu (trừ khi buffer bị tràn mới drop)."
+          - id: D
+            answer: "Drop ngay mọi packet vượt ngưỡng ở thời điểm đó"
+            explanation: "Loại bỏ ngay gói vượt ngưỡng thay vì đệm lại để làm mượt là hành vi của traffic policing."
+        correctAnswerId: C
+      - index: 6
+        question: "Khác với shaping, traffic policing thường xử lý packet vượt giới hạn thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn lưu vô hạn packet vượt mức để gửi trễ"
+            explanation: "Lưu lại để phát trễ là đặc trưng của shaping; hơn nữa bộ nhớ đệm phần cứng cũng không thể lưu vô hạn."
+          - id: B
+            answer: "Drop hoặc remark packet vượt mức chính sách"
+            explanation: "Chính xác. Traffic policing không trì hoãn gói trong hàng đợi mà quyết định tức thời: hủy gói (drop) hoặc hạ bậc ưu tiên (remark DSCP) đối với phần vượt ngưỡng."
+          - id: C
+            answer: "Tự thêm server mới để chuyển mọi packet vượt mức"
+            explanation: "Policing là cơ chế kiểm soát tốc độ trên thiết bị mạng/gateway, không tự động cấp phát thêm server backend."
+          - id: D
+            answer: "Chuyển packet vượt mức thành bản ghi DNS"
+            explanation: "Các gói dữ liệu ứng dụng vượt băng thông không thể và không bao giờ được chuyển đổi thành bản ghi DNS."
+        correctAnswerId: B
+      - index: 7
+        question: "Token bucket cho phép burst trong giới hạn nào khi token được tích lũy đầy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ cho phép một packet trong mỗi một giây"
+            explanation: "Token bucket cho phép tiêu thụ nhiều token liên tiếp ngay lập tức nếu trong bucket đã có sẵn token tích lũy."
+          - id: B
+            answer: "Cho phép burst không giới hạn khi link đang rảnh"
+            explanation: "Kích thước burst tối đa luôn bị chặn bởi sức chứa (capacity/burst size) của bucket, không cho phép burst vô hạn."
+          - id: C
+            answer: "Từ chối mọi burst dù bucket còn nhiều token"
+            explanation: "Ưu điểm chính của token bucket là hấp thụ được các đợt tăng đột biến ngắn hạn miễn là đủ token trong thùng."
+          - id: D
+            answer: "Cho burst tới mức token đã tích lũy"
+            explanation: "Chính xác. Khi bucket tích lũy được tối đa B token, hệ thống có thể cho phép một đợt burst ngay lập tức tối đa tương ứng với B token đó."
+        correctAnswerId: D
+      - index: 8
+        question: "Bucket chứa tối đa 200 token, refill 100 token/giây, mỗi request tốn một token. Khi bucket đầy có thể nhận ngay tối đa bao nhiêu request?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "200 request trước khi cần chờ token nạp thêm"
+            explanation: "Chính xác. Khi bucket đang đầy với dung lượng tối đa 200 token và mỗi request tiêu tốn 1 token, hệ thống phục vụ tức thì được 200 request trước khi bucket cạn."
+          - id: B
+            answer: "400 request trước khi cần chờ token nạp thêm"
+            explanation: "Dung lượng tối đa của bucket chỉ là 200 token nên tại một thời điểm không thể tích trữ tới 400 token để nhận ngay 400 request."
+          - id: C
+            answer: "100 request trước khi cần chờ token nạp thêm"
+            explanation: "100 token/giây là tốc độ nạp liên tục (refill rate), không phải tổng số token đang có sẵn khi bucket đầy (200 token)."
+          - id: D
+            answer: "300 request trước khi cần chờ token nạp thêm"
+            explanation: "Cộng trực tiếp dung lượng bucket (200) với tốc độ nạp mỗi giây (100) là sai vì tại thời điểm nhận burst tức thời chỉ dùng được 200 token hiện có."
+        correctAnswerId: A
+      - index: 9
+        question: "Leaky bucket ở mô hình hàng đợi đầu ra giúp đạt mục tiêu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Làm đều tốc độ thoát lưu lượng qua một giới hạn"
+            explanation: "Chính xác. Ở mô hình shaping đầu ra (leaky bucket as a meter/queue), gói đến được đưa vào hàng đợi và thoát ra với tốc độ hằng định, triệt tiêu các đợt burst gây nghẽn."
+          - id: B
+            answer: "Thay thế mọi cơ chế xếp hàng của lớp QoS khác"
+            explanation: "Leaky bucket thường kết hợp cùng các hàng đợi phân lớp để điều tiết tốc độ cho từng lớp chứ không xóa bỏ toàn bộ phân lớp QoS."
+          - id: C
+            answer: "Bảo đảm packet không bao giờ bị drop khi hàng đầy"
+            explanation: "Khi lưu lượng đến nhanh hơn tốc độ rò ra làm tràn dung lượng hàng đợi hữu hạn của leaky bucket, các gói mới đến vẫn bị drop."
+          - id: D
+            answer: "Cho phép mọi burst lớn thoát ra tức thời không chờ"
+            explanation: "Cho burst thoát ra tức thời là đặc điểm của token bucket, còn leaky bucket đầu ra ép tốc độ ra phẳng và đều."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Bufferbloat, CoDel, ECN và ranh giới DSCP"
+    questions:
+      - index: 0
+        question: "Hiện tượng bufferbloat thường gây hậu quả nào trên đường truyền bị tải nặng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Độ trễ giảm vì hàng đợi luôn làm rỗng packet"
+            explanation: "Trong tình trạng bufferbloat, bộ đệm quá lớn liên tục bị lấp đầy chứ không rỗng, khiến thời gian chờ tăng vọt."
+          - id: B
+            answer: "Tốc độ vật lý của đường truyền tăng theo queue"
+            explanation: "Băng thông vật lý của liên kết là hằng số giới hạn bởi phần cứng, không tăng lên khi kích thước hàng đợi lớn hơn."
+          - id: C
+            answer: "Giới hạn MTU tự động tăng khi hàng đợi đầy"
+            explanation: "MTU được quy định bởi giao diện mạng và Path MTU Discovery, không tự mở rộng khi bộ đệm bị dồn ứ."
+          - id: D
+            answer: "Độ trễ tăng do packet nằm lâu trong hàng đợi lớn"
+            explanation: "Chính xác. Buffer quá lớn trì hoãn việc phát hiện nghẽn (packet drop/ECN) khiến TCP tiếp tục đẩy dữ liệu, làm gói tin xếp hàng quá lâu và tăng mạnh độ trễ (latency)."
+        correctAnswerId: D
+      - index: 1
+        question: "CoDel là cơ chế quản lý hàng đợi chủ động hướng đến mục tiêu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay route theo DNS TTL của đích đã cache"
+            explanation: "CoDel là thuật toán Active Queue Management (AQM) tại hàng đợi giao diện mạng, không xử lý bảng route hay DNS TTL."
+          - id: B
+            answer: "Giảm trễ hàng đợi kéo dài bằng tín hiệu nghẽn"
+            explanation: "Chính xác. CoDel (Controlled Delay) theo dõi thời gian lưu trú (sojourn time) của gói trong queue; nếu trễ vượt ngưỡng kéo dài, nó chủ động drop hoặc đánh dấu ECN để TCP giảm tốc độ."
+          - id: C
+            answer: "Tăng vô hạn dung lượng buffer trước khi drop"
+            explanation: "Tăng buffer quá lớn là nguyên nhân gây bufferbloat; CoDel làm ngược lại bằng cách kiểm soát thời gian chờ trong hàng đợi luôn ở mức thấp."
+          - id: D
+            answer: "Bảo đảm mọi TCP connection có cùng throughput"
+            explanation: "CoDel tập trung khống chế độ trễ hàng đợi; chia công bằng giữa các luồng thường cần kết hợp thêm thuật toán như FQ-CoDel."
+        correctAnswerId: B
+      - index: 2
+        question: "ECN cho phép bộ định tuyến hỗ trợ báo hiệu nghẽn như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giảm số hop được phép đi qua trong bảng định tuyến"
+            explanation: "ECN không thay đổi bảng định tuyến hay sửa trường TTL/Hop Limit của gói tin."
+          - id: B
+            answer: "Thay IP đích của mọi packet qua router bị bận"
+            explanation: "Router hỗ trợ ECN vẫn chuyển tiếp gói tới đúng địa chỉ đích ban đầu chứ không thay đổi IP đích."
+          - id: C
+            answer: "Xóa receive window của TCP bên nhận lập tức"
+            explanation: "Router tầng 3 không chỉnh sửa trường TCP receive window trong gói tin; bên gửi và bên nhận phản hồi qua cờ ECN (ECE/CWR)."
+          - id: D
+            answer: "Đánh dấu gói hỗ trợ ECN thay vì phải drop ngay"
+            explanation: "Chính xác. Với Explicit Congestion Notification (ECN), router đặt bit CE (Congestion Experienced) trong IP header khi hàng đợi bắt đầu nghẽn, giúp TCP giảm cửa sổ tắc nghẽn mà không cần mất gói."
+        correctAnswerId: D
+      - index: 3
+        question: "Tại sao đánh dấu DSCP ở nguồn vẫn chưa bảo đảm QoS xuyên suốt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giá trị DSCP chỉ tồn tại trong bản ghi DNS của host"
+            explanation: "DSCP nằm trong trường DiffServ của từng gói IP trên đường truyền chứ không nằm trong bản ghi DNS."
+          - id: B
+            answer: "Các hop tiếp theo có thể bỏ qua hoặc remark DSCP"
+            explanation: "Chính xác. Các router thuộc nhà mạng trung gian hoặc miền quản trị khác thường không tin cậy nhãn DSCP từ bên ngoài, nên có thể bỏ qua chính sách ưu tiên hoặc ghi lại (remark/bleach) về mặc định."
+          - id: C
+            answer: "Router luôn ưu tiên DSCP cao nhất trên mọi mạng"
+            explanation: "Trên Internet công cộng hoặc mạng không cấu hình DiffServ đồng bộ, router thường xử lý gói như best-effort bất chấp giá trị DSCP."
+          - id: D
+            answer: "Giá trị DSCP tự đổi theo số thứ tự TCP của packet"
+            explanation: "DSCP không biến thiên theo TCP sequence number; nó chỉ thay đổi khi có thiết bị mạng cấu hình policy remark lại."
+        correctAnswerId: B
+  - groupID: 5
+    groupName: "Giới hạn tốc độ (Rate Limiting)"
+    questions:
+      - index: 0
+        question: "API trả HTTP 429 thường biểu thị tình huống nào liên quan traffic management?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Backend bị lỗi cú pháp SQL trong database chính"
+            explanation: "Lỗi cú pháp hoặc lỗi xử lý nội bộ phía backend thường trả mã trạng thái 5xx (như 500 Internal Server Error), không phải 429."
+          - id: B
+            answer: "Client thiếu chứng chỉ tin cậy khi bắt tay TLS"
+            explanation: "Lỗi thiếu hoặc sai chứng chỉ TLS xảy ra ở bước TLS handshake trước khi nhận HTTP response, hoặc trả lỗi 401/403 tại proxy."
+          - id: C
+            answer: "Client gửi vượt giới hạn request đang áp dụng"
+            explanation: "Chính xác. HTTP 429 (Too Many Requests) báo hiệu client đã vượt quá hạn mức tốc độ (rate limit) trong khoảng thời gian cho phép."
+          - id: D
+            answer: "Gateway chuyển request thành công sang upstream"
+            explanation: "Khi gateway chuyển tiếp thành công và upstream xử lý bình thường, phản hồi mang mã thành công nhóm 2xx."
+        correctAnswerId: C
+      - index: 1
+        question: "Header `Retry-After` đi cùng HTTP 429 giúp client quyết định điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thời điểm nên thử lại sau khi bị giới hạn tốc độ"
+            explanation: "Chính xác. Header `Retry-After` cho biết số giây cần chờ (hoặc mốc thời gian HTTP-date) trước khi client gửi lại request hợp lệ."
+          - id: B
+            answer: "Thời điểm cần xóa mọi credential đang lưu"
+            explanation: "HTTP 429 là giới hạn lưu lượng chứ không báo thu hồi thông tin xác thực như mã 401; `Retry-After` không yêu cầu xóa credential."
+          - id: C
+            answer: "Thời điểm load balancer phải restart backend"
+            explanation: "`Retry-After` là chỉ dẫn phía HTTP response gửi về cho client, không phải lệnh điều phối restart tiến trình backend."
+          - id: D
+            answer: "Thời điểm đổi DNS server cho các request sau"
+            explanation: "Giới hạn tốc độ API xảy ra ở gateway/service, không liên quan đến việc thay đổi cấu hình DNS server của client."
+        correctAnswerId: A
+      - index: 2
+        question: "Rate limit theo IP có thể thiếu công bằng với người dùng sau cùng NAT vì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "NAT luôn xóa header xác thực của HTTP client"
+            explanation: "NAT hoạt động ở tầng 3/4 (sửa IP/port) nên không xóa hay can thiệp vào HTTP Authorization header bên trong payload."
+          - id: B
+            answer: "Mỗi người luôn dùng địa chỉ public IP khác nhau"
+            explanation: "Nếu mỗi người có public IP riêng thì giới hạn theo IP đã phân tách từng người; vấn đề của NAT là nhiều người dùng chung IP."
+          - id: C
+            answer: "Nhiều người có thể chia sẻ một địa chỉ IP nguồn"
+            explanation: "Chính xác. Hàng trăm người dùng trong cùng văn phòng, trường học hoặc mạng di động CGNAT có thể đi ra ngoài qua một public IP chung, khiến một người dùng nhiều làm cả nhóm bị chặn oan."
+          - id: D
+            answer: "NAT luôn chuyển request thành UDP mà không báo"
+            explanation: "NAT giữ nguyên giao thức giao vận (TCP sang TCP, UDP sang UDP) khi ánh xạ địa chỉ và port."
+        correctAnswerId: C
+      - index: 3
+        question: "Trong hệ thống nhiều API gateway, rate limit toàn cục cần chú ý điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ cần tính số packet ICMP tại router ngoài cùng"
+            explanation: "Gói ICMP dùng cho chẩn đoán như ping/traceroute, không phản ánh số lượng HTTP/gRPC request API qua các gateway."
+          - id: B
+            answer: "Đồng bộ bộ đếm hoặc ngân sách giữa các gateway"
+            explanation: "Chính xác. Để áp dụng đúng hạn mức tổng trên toàn cụm gateway, các node cần dùng kho trạng thái chung (như Redis) hoặc đồng bộ/chia quota ngân sách nhất quán."
+          - id: C
+            answer: "Chỉ cần tăng DNS TTL để giữ một địa chỉ gateway"
+            explanation: "Tăng DNS TTL không giải quyết việc đồng bộ quota khi nhiều instance gateway cùng nhận traffic sau load balancer."
+          - id: D
+            answer: "Mỗi gateway tự giữ hạn mức độc lập nhưng gọi là toàn cục"
+            explanation: "Nếu mỗi trong N gateway giữ hạn mức L độc lập thì tổng lưu lượng thực tế lọt qua toàn hệ thống có thể lên tới N × L thay vì L."
+        correctAnswerId: B
+      - index: 4
+        question: "Giới hạn số request đang xử lý đồng thời khác RPS limit ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khống chế riêng số request hoàn tất mỗi phút"
+            explanation: "Đo số request hoàn tất theo đơn vị thời gian là biến thể của throughput/rate limit theo thời gian, không phải concurrency limit."
+          - id: B
+            answer: "Giới hạn request đang được xử lý cùng lúc"
+            explanation: "Chính xác. Concurrency limit khống chế số yêu cầu đang thực thi song song (in-flight) tại một thời điểm để bảo vệ thread pool/DB, còn RPS limit khống chế tần suất request mới đến mỗi giây."
+          - id: C
+            answer: "Khống chế trực tiếp số packet bị drop tại đường truyền"
+            explanation: "Cả concurrency limit và RPS limit đều kiểm soát yêu cầu ở tầng ứng dụng/gateway chứ không đặt ngưỡng số lượng gói tin bị drop."
+          - id: D
+            answer: "Khống chế riêng số DNS query đã được cache"
+            explanation: "Số DNS query trong cache không liên quan đến kiểm soát số request đang xử lý đồng thời hay RPS của API."
+        correctAnswerId: B
+  - groupID: 6
+    groupName: "Kiểm soát quá tải, Bảo vệ khả dụng và Kiểm thử"
+    questions:
+      - index: 0
+        question: "Admission control giúp ngăn quá tải bằng cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Từ chối hoặc xếp hàng yêu cầu trước khi vượt khả năng"
+            explanation: "Chính xác. Admission control kiểm tra tải hiện tại ở cửa vào hệ thống, chủ động từ chối (shed) hoặc giới hạn hàng chờ trước khi tài nguyên bên trong cạn kiệt."
+          - id: B
+            answer: "Cho mọi request đi vào backend kể cả khi đã đầy"
+            explanation: "Nhận mọi yêu cầu khi đã quá tải dẫn tới sập dây chuyền, hoàn toàn trái ngược với mục tiêu của admission control."
+          - id: C
+            answer: "Tăng số lần retry khi backend báo thiếu tài nguyên"
+            explanation: "Ép retry nhiều hơn khi backend quá tải chỉ khuếch đại lưu lượng thừa và kéo dài thời gian hồi phục."
+          - id: D
+            answer: "Chuyển mọi request từ HTTPS thành HTTP thường"
+            explanation: "Hạ cấp HTTPS xuống HTTP làm mất bảo mật vận chuyển và không phải cơ chế kiểm soát lượng request đầu vào."
+        correctAnswerId: A
+      - index: 1
+        question: "Circuit breaker giúp hệ thống giảm lỗi lan truyền khi upstream liên tục thất bại bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay thế toàn bộ health check bằng DNS TXT record"
+            explanation: "Bản ghi DNS TXT dùng cho xác minh tên miền hoặc metadata tĩnh, không thay thế cơ chế ngắt mạch hay health check thời gian thực."
+          - id: B
+            answer: "Buộc thử lại mọi request ngay khi upstream trả lỗi"
+            explanation: "Liên tục gọi lại upstream đang lỗi khiến caller bị treo thread và dồn thêm áp lực lên dịch vụ gặp sự cố."
+          - id: C
+            answer: "Chặn tất cả các service khác dù còn hoạt động tốt"
+            explanation: "Circuit breaker chỉ mở mạch riêng cho dependency hoặc tuyến upstream đang lỗi, giữ nguyên hoạt động của các service khỏe mạnh khác."
+          - id: D
+            answer: "Fail fast thay vì tiếp tục gọi upstream lỗi nhiều lần"
+            explanation: "Chính xác. Khi số/tỷ lệ lỗi chạm ngưỡng, circuit breaker chuyển sang trạng thái Open và trả lỗi tức thì (fail fast), bảo vệ tài nguyên phía gọi và giúp upstream có thời gian phục hồi."
+        correctAnswerId: D
+      - index: 2
+        question: "Bulkhead isolation nhằm bảo vệ khả dụng bằng biện pháp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tách ngân sách tài nguyên giữa các dependency"
+            explanation: "Chính xác. Giống các khoang chống tràn trên tàu thủy, bulkhead cô lập thread pool, connection pool hoặc bộ nhớ cho từng dependency để một dịch vụ chậm không làm cạn tài nguyên của toàn ứng dụng."
+          - id: B
+            answer: "Đẩy mọi request vào một hàng đợi không giới hạn"
+            explanation: "Hàng đợi không giới hạn dùng chung sẽ khiến một dependency chậm chiếm hết bộ nhớ và làm nghẽn toàn bộ request khác."
+          - id: C
+            answer: "Tắt toàn bộ timeout cho các request đi qua gateway"
+            explanation: "Tắt timeout khiến kết nối bị treo vô thời hạn khi upstream lỗi, làm tăng nguy cơ sập hệ thống."
+          - id: D
+            answer: "Gộp mọi dependency vào một pool kết nối chung"
+            explanation: "Dùng chung một pool cho mọi dependency là mô hình dễ gây lỗi lan truyền mà bulkhead isolation được thiết kế để tránh."
+        correctAnswerId: A
+      - index: 3
+        question: "Backpressure trong hệ thống xử lý luồng cho biết điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Consumer chậm yêu cầu producer tăng gấp đôi tốc độ"
+            explanation: "Nếu producer tăng tốc khi consumer đang chậm, bộ đệm sẽ nhanh chóng tràn hoặc gây OutOfMemoryError."
+          - id: B
+            answer: "Producer chuyển mọi message sang một DNS resolver"
+            explanation: "DNS resolver chỉ phân giải tên miền, không phải thành phần lưu trữ hay xử lý message trong hệ thống streaming."
+          - id: C
+            answer: "Producer tự phát lại mọi message cho mọi consumer"
+            explanation: "Backpressure điều chỉnh nhịp độ phát dữ liệu giữa producer và consumer đang kết nối, không phải cơ chế broadcast lại toàn bộ message."
+          - id: D
+            answer: "Consumer chậm báo producer giảm tốc độ phát dữ liệu"
+            explanation: "Chính xác. Backpressure truyền tín hiệu ngược từ downstream (consumer) lên upstream (producer) để điều tiết tốc độ gửi phù hợp với năng lực tiêu thụ."
+        correctAnswerId: D
+      - index: 4
+        question: "Load shedding khi backend gần hết năng lực có thể áp dụng chiến lược nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhận mọi yêu cầu và tăng vô hạn hàng chờ"
+            explanation: "Tăng vô hạn hàng chờ làm độ trễ phình to và gây sập bộ nhớ thay vì bảo vệ hệ thống lúc quá tải."
+          - id: B
+            answer: "Vô hiệu mọi health check đến khi tải giảm"
+            explanation: "Tắt health check khiến load balancer vẫn tiếp tục đổ thêm traffic vào backend đang quá tải hoặc sắp chết."
+          - id: C
+            answer: "Buộc tất cả client liên tục retry không giới hạn"
+            explanation: "Retry không giới hạn khi đang quá tải sẽ tạo bão lưu lượng gấp nhiều lần sức chịu đựng của hệ thống."
+          - id: D
+            answer: "Từ chối một phần yêu cầu ít ưu tiên để giữ SLO"
+            explanation: "Chính xác. Load shedding chủ động loại bỏ có chọn lọc các request độ ưu tiên thấp (hoặc quá ngưỡng) để bảo toàn SLO và khả dụng cho các luồng quan trọng."
+        correctAnswerId: D
+      - index: 5
+        question: "Jitter kết hợp exponential backoff giúp hạn chế vấn đề nào khi nhiều client retry?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển request retry sang đường định tuyến khác"
+            explanation: "Backoff và jitter chỉ tính toán độ trễ chờ phía client trước khi gửi lại, không điều khiển bảng định tuyến mạng."
+          - id: B
+            answer: "Giảm các đợt retry đồng loạt gây tăng tải đột biến"
+            explanation: "Chính xác. Exponential backoff giãn khoảng chờ theo cấp số nhân còn jitter rải ngẫu nhiên thời điểm gửi lại, tránh hiệu ứng thundering herd đánh sập server vừa hồi phục."
+          - id: C
+            answer: "Đảm bảo tất cả client retry đúng cùng một thời điểm"
+            explanation: "Retry đồng bộ tại cùng một thời điểm chính là nguyên nhân gây đỉnh tải đột biến mà jitter được thêm vào để phá vỡ."
+          - id: D
+            answer: "Đảm bảo mọi request retry đều không có độ trễ"
+            explanation: "Mục đích của backoff là cố ý thêm thời gian chờ giữa các lần thử lại chứ không phải loại bỏ độ trễ."
+        correctAnswerId: B
+      - index: 6
+        question: "Theo dõi p99 latency thay vì chỉ trung bình đặc biệt có ích khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi cần tính chính xác dung lượng đĩa của backend"
+            explanation: "Chỉ số p99 latency đo thời gian phản hồi ở phân vị 99%, không phản ánh dung lượng lưu trữ trên đĩa."
+          - id: B
+            answer: "Khi cần phát hiện request chậm ở đuôi phân bố"
+            explanation: "Chính xác. Giá trị trung bình dễ che lấp 1% request bị nghẽn hàng đợi, GC pause hoặc timeout; p99 phản ánh rõ trải nghiệm xấu nhất ở phần đuôi (tail latency)."
+          - id: C
+            answer: "Khi chỉ cần liệt kê endpoint của load balancer"
+            explanation: "Danh sách endpoint được lấy từ service discovery hoặc cấu hình pool, không đo qua p99 latency."
+          - id: D
+            answer: "Khi chỉ cần biết tổng số instance đang hoạt động"
+            explanation: "Số lượng instance hoạt động là metric đếm sức chứa (gauge), không phản ánh phân bố độ trễ xử lý."
+        correctAnswerId: B
+      - index: 7
+        question: "Trước khi áp dụng rule QoS/rate limit mới lên production, cách kiểm thử nào tốt nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ thử một request khi hệ thống không có traffic"
+            explanation: "Một request đơn lẻ lúc hệ thống rảnh không thể kích hoạt hàng đợi, burst, xung đột hạn mức hay lỗi cấu hình ở tải thật."
+          - id: B
+            answer: "Chỉ đo CPU trung bình rồi bỏ qua lỗi và p99"
+            explanation: "Rate limit sai có thể từ chối nhầm nhiều traffic hợp lệ (tăng lỗi 429) hoặc shaping sai làm tăng p99 latency dù CPU trung bình vẫn thấp."
+          - id: C
+            answer: "Test tải đại diện, đo SLO, chuẩn bị rollback"
+            explanation: "Chính xác. Cần thử nghiệm với mô hình traffic/burst sát thực tế trên staging hoặc canary, theo dõi chặt các chỉ số SLO (tỷ lệ lỗi, throughput, p99) và sẵn sàng phương án rollback nhanh."
+          - id: D
+            answer: "Chỉ dựa trên benchmark của một thiết bị khác"
+            explanation: "Mỗi hệ thống có topology, phần cứng và mẫu lưu lượng riêng; benchmark tham khảo không thay thế được kiểm thử trên cấu hình thực tế."
+        correctAnswerId: C

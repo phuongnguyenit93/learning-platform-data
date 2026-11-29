@@ -1,0 +1,85 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tư duy khai báo, phụ thuộc và tổ chức mã IaC"
+    questions:
+      - index: 0
+        question: "Bạn giải thích tư duy mô tả trạng thái mong muốn trong Infrastructure as Code khác với việc chạy tuần tự các lệnh cấu hình như thế nào, và điều gì giúp áp dụng lại cấu hình một cách nhất quán?"
+        knowledge: "Cần nắm sự đối lập giữa mô hình khai báo (declarative — mô tả trạng thái đích để công cụ tự tính toán chênh lệch) với mô hình mệnh lệnh (imperative — chạy tuần tự các bước phụ thuộc vào trạng thái hiện tại). Đồng thời hiểu vai trò của tính bất biến (immutability), tính idempotent và cơ chế đối chiếu state với hạ tầng thực tế nhằm đảm bảo áp dụng lặp lại vẫn cho kết quả đồng nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi xây dựng hạ tầng gồm mạng, cơ sở dữ liệu và dịch vụ ứng dụng, bạn xác định quan hệ phụ thuộc giữa các tài nguyên ra sao và sẽ xử lý trường hợp xuất hiện phụ thuộc vòng như thế nào?"
+        knowledge: "Cần hiểu cách công cụ IaC xây dựng đồ thị có hướng không chu trình (DAG) từ phụ thuộc ngầm định qua tham chiếu thuộc tính/đầu ra tài nguyên và phụ thuộc tường minh khi cần áp đặt thứ tự khởi tạo. Để xử lý phụ thuộc vòng (circular dependency), cần biết nguyên tắc tách tài nguyên liên kết thành thành phần trung gian hoặc chia giai đoạn triển khai nhằm phá vỡ chu trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế cấu trúc mã IaC và cách truyền biến, đầu ra giữa các thành phần như thế nào để tái sử dụng cho development, staging và production nhưng vẫn cô lập thay đổi của từng môi trường?"
+        knowledge: "Cần nắm nguyên tắc tách biệt mã dùng chung (module) với cấu hình đặc thù từng môi trường (thư mục môi trường riêng, tệp biến riêng hoặc workspace), truyền tham số qua biến đầu vào và xuất thông tin qua outputs/remote state để giảm ghép nối. Quan trọng là thiết kế bán kính ảnh hưởng (blast radius) và state cô lập theo môi trường để thay đổi ở dev/staging không tác động sang production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Quản lý state, tiếp nhận tài nguyên và xử lý sai lệch cấu hình"
+    questions:
+      - index: 0
+        question: "Nếu hai pipeline cùng muốn thay đổi một môi trường, bạn sẽ tổ chức lưu trữ state từ xa, cơ chế khóa và phân quyền như thế nào để tránh ghi đè hoặc tạo hạ tầng không nhất quán?"
+        knowledge: "Cần hiểu vai trò của remote state lưu tập trung làm nguồn chân lý cho trạng thái đã triển khai và lý do local state gây xung đột khi chạy đồng thời. Phải vận dụng cơ chế state locking (khóa độc quyền trong quá trình lập kế hoạch và áp dụng), mã hóa lưu trữ, bật phiên bản (versioning) để khôi phục và phân quyền truy cập theo nguyên tắc tối thiểu cho từng pipeline/môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi đưa một tài nguyên cloud đã được tạo thủ công vào quản lý bằng IaC, bạn sẽ đối chiếu trạng thái thực tế, mã cấu hình và state như thế nào để tránh vô tình thay thế hoặc xóa tài nguyên đó?"
+        knowledge: "Cần nắm quy trình tiếp nhận tài nguyên có sẵn (import) để ánh xạ định danh tài nguyên thực tế vào state mà không tạo mới. Sau khi đưa vào state, bắt buộc chạy bước lập kế hoạch đối chiếu (plan/preview) và tinh chỉnh thuộc tính mã cấu hình cho khớp hoàn toàn với thực tế nhằm loại bỏ mọi thao tác thay thế (replace) hoặc xóa ngoài ý muốn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu phát hiện cấu hình production bị thay đổi trực tiếp ngoài quy trình IaC, bạn sẽ xác minh nguyên nhân drift và quyết định cập nhật mã hay đưa hạ tầng về trạng thái đã khai báo theo tiêu chí nào?"
+        knowledge: "Cần hiểu khái niệm configuration drift (sai lệch giữa hạ tầng thực tế và trạng thái khai báo trong mã/state) cùng cách phát hiện qua kiểm tra kế hoạch định kỳ. Khi xử lý, cần biết tiêu chí điều tra nguồn gốc thay đổi (audit log, ngữ cảnh xử lý sự cố khẩn cấp hay thao tác ngoài quy trình) để quyết định đồng bộ ngược vào mã IaC nếu thay đổi hợp lệ, hoặc áp dụng lại cấu hình chuẩn nhằm đưa hệ thống về trạng thái mong muốn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Rà soát kế hoạch thay đổi, kiểm soát phiên bản và bảo mật bí mật"
+    questions:
+      - index: 0
+        question: "Khi bản kế hoạch thay đổi cho thấy một tài nguyên quan trọng sẽ bị thay thế thay vì cập nhật tại chỗ, bạn sẽ đánh giá tác động, dữ liệu liên quan và điều kiện phê duyệt trước khi áp dụng ra sao?"
+        knowledge: "Cần hiểu sự khác biệt giữa cập nhật tại chỗ (in-place update) và thay thế tài nguyên (destroy/recreate hoặc create-before-destroy) khi thay đổi thuộc tính bất biến trong kế hoạch IaC. Người vận hành phải đánh giá rủi ro mất dữ liệu (cơ sở dữ liệu, lưu trữ), thời gian gián đoạn dịch vụ, phụ thuộc dây chuyền sang tài nguyên khác và áp dụng biện pháp bảo vệ như chống xóa nhầm, sao lưu trước và phê duyệt thủ công có kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm soát phiên bản công cụ, provider và module dùng chung trong dự án IaC như thế nào để các lần chạy sau vẫn tái tạo được hạ tầng và có thể nâng cấp thành phần an toàn?"
+        knowledge: "Cần nắm nguyên lý tái lập (reproducibility) trong IaC thông qua ràng buộc chặt phiên bản công cụ CLI, provider và module dùng chung, kết hợp tệp khóa phiên bản (lock file) và tham chiếu tag/registry cố định thay vì nhánh động. Khi nâng cấp, cần quy trình kiểm thử trên môi trường thấp, rà soát thay đổi tương thích ngược (breaking changes) và kiểm tra lại kế hoạch thay đổi trước khi áp dụng rộng rãi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ quản lý thông tin xác thực và dữ liệu nhạy cảm trong mã IaC, biến đầu vào, kết quả kế hoạch, state và nhật ký pipeline ra sao để hạn chế rò rỉ bí mật?"
+        knowledge: "Cần nhận thức các bề mặt rò rỉ bí mật trong vòng đời IaC: mã nguồn trong Git, biến đầu vào, tệp kế hoạch (plan artifact), state file và nhật ký CI/CD. Cần vận dụng nguyên tắc không lưu plaintext secret trong repo, dùng trình quản lý bí mật động hoặc mã hóa chuyên dụng, đánh dấu thuộc tính nhạy cảm (`sensitive`) để che giá trị trên nhật ký, mã hóa và giới hạn quyền đọc state cùng artifact kế hoạch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Kiểm thử, tích hợp CI/CD và phục hồi sự cố áp dụng"
+    questions:
+      - index: 0
+        question: "Trước khi cho phép thay đổi hạ tầng production, bạn sẽ phối hợp kiểm tra cú pháp, kiểm thử module, phân tích chính sách bảo mật và thử nghiệm trên môi trường tách biệt như thế nào?"
+        knowledge: "Cần nắm mô hình kiểm thử nhiều lớp cho IaC: kiểm tra định dạng/cú pháp (lint/validate), phân tích tĩnh chính sách bảo mật và tuân thủ (policy as code / security scanning), kiểm thử đơn vị/tích hợp trên module trong môi trường cô lập, và cuối cùng chạy thử toàn bộ kế hoạch trên môi trường staging tương đồng trước khi phê duyệt áp dụng lên production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế pipeline CI/CD cho IaC như thế nào để người duyệt xem đúng bản kế hoạch, bước áp dụng dùng đúng phiên bản mã đã duyệt và tài khoản thực thi chỉ có quyền cần thiết?"
+        knowledge: "Cần nắm nguyên lý tách pha Plan và Apply trong pipeline CI/CD: sinh bản kế hoạch ở bước kiểm tra, lưu giữ đúng artifact kế hoạch gắn với commit đã duyệt để bước Apply thực thi chính xác thay đổi đã xem xét. Kết hợp cơ chế bảo vệ nhánh, cổng phê duyệt môi trường production, và cấp quyền ngắn hạn theo danh tính workload (như OIDC) với quyền tối thiểu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu lần áp dụng IaC thất bại giữa chừng và state có nguy cơ mất đồng bộ với tài nguyên thực tế, bạn sẽ kiểm tra, khôi phục và xác nhận trạng thái hệ thống trước khi chạy lại hoặc quay lui như thế nào?"
+        knowledge: "Cần hiểu bản chất giao dịch không nguyên tử ở tầng cloud API khiến lần áp dụng lỗi giữa chừng có thể tạo tài nguyên dở dang hoặc chưa kịp ghi nhận vào state. Phải biết cách đọc thông báo lỗi, sao lưu phiên bản state, đối chiếu state hiện tại với hạ tầng thực tế trên cloud để dọn dẹp hoặc cập nhật/import lại phần sai lệch, và chạy lại bước lập kế hoạch xác minh hội tụ an toàn trước khi tiếp tục hay hoàn tác."
+        answer: ""
+        readmeRelated:
+          anchorList: []

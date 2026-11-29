@@ -1,0 +1,1183 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nền tảng quản lý dịch vụ nền và vòng đời service"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt service nền, daemon, process và scheduled task trong hệ điều hành như thế nào?"
+        knowledge: "Phân loại các khái niệm thực thi theo vòng đời và ngữ cảnh: `process` là thực thể thực thi chung của một chương trình trong hệ điều hành; `daemon` (Unix/Linux) hoặc `service nền` là tiến trình chạy liên tục không gắn với terminal tương tác do trình quản lý dịch vụ giám sát; còn `scheduled task` (cron, systemd timer, Task Scheduler) chỉ được kích hoạt theo lịch hoặc sự kiện rồi kết thúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định những thành phần nào cần có để một ứng dụng chạy ổn định như dịch vụ nền trên máy chủ?"
+        knowledge: "Nắm bộ thành phần tối thiểu biến một binary thành dịch vụ nền tin cậy: unit/manifest/SCM registration khai báo đường dẫn thực thi và tham số, tài khoản chạy chuyên biệt ít quyền, cơ chế ghi log chuẩn (stdout/stderr hoặc Event Log/journal), chính sách tự khởi động lại kèm giới hạn crash loop, xử lý tín hiệu dừng graceful và điểm kiểm tra sức khỏe (health check)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ mô tả vòng đời chung của một service từ cài đặt, cấu hình, khởi động đến dừng và gỡ bỏ như thế nào?"
+        knowledge: "Hiểu chu trình quản trị vòng đời đầy đủ (state machine): cài đặt binary và file cấu hình -> tạo tài khoản hệ thống và cấp quyền thư mục -> đăng ký định nghĩa service vào supervisor (`systemd`/`SCM`/`launchd`) -> cấu hình auto-start -> nạp và khởi động (`start`) -> giám sát/reload khi vận hành -> dừng có kiểm soát (`stop`) -> vô hiệu hóa (`disable`) và gỡ đăng ký khi thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt trạng thái service đang chạy với trạng thái service đã được cấu hình tự khởi động ra sao?"
+        knowledge: "Tách bạch hai trục trạng thái độc lập của trình quản lý dịch vụ: trạng thái runtime (`active`/`running` vs `inactive`/`stopped`) phản ánh tiến trình có đang chạy ở phiên hiện tại hay không; trạng thái cấu hình boot (`enabled`/`Automatic` vs `disabled`/`Manual`) quyết định dịch vụ có tự khởi động khi hệ điều hành khởi động lại hoặc đạt target hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định tiêu chí nào để lựa chọn chạy một tác vụ dưới dạng service thay vì cron job hoặc tác vụ thủ công?"
+        knowledge: "Căn cứ vào tính liên tục và độ trễ đáp ứng của tác vụ: chọn `service` cho workload cần lắng nghe kết nối mạng liên tục, giữ trạng thái trong RAM, phản hồi tức thời hoặc cần tự phục hồi ngay khi crash; chọn `scheduled task` (cron/timer) cho công việc định kỳ ngắn hạn (backup, dọn log, batch job) không cần chiếm RAM thường trực; và chạy thủ công chỉ cho thao tác một lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế quy trình quản lý service nhất quán khi cùng ứng dụng cần chạy trên Linux, Windows và macOS như thế nào?"
+        knowledge: "Áp dụng nguyên tắc trừu tượng hóa cấu hình và chuẩn hóa giao diện ứng dụng: thiết kế ứng dụng đọc cấu hình qua file/env thống nhất, xuất log có cấu trúc, hỗ trợ tín hiệu dừng sạch đa nền tảng; sau đó dùng công cụ IaC/packaging (Ansible, Chef, Puppet, native packages) ánh xạ cùng mục đích vận hành sang `systemd` unit (Linux), SCM/WinSW (Windows) và `launchd` plist (macOS)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ so sánh vai trò của systemd, Windows Service Control Manager và launchd trong quản lý dịch vụ nền ra sao?"
+        knowledge: "Đối chiếu bộ ba service manager cốt lõi của 3 hệ điều hành: `systemd` (PID 1 trên Linux) quản lý đồ thị unit, cgroup, socket/timer activation và journald; `Windows SCM` (Service Control Manager) giao tiếp với service qua Control Handler API, quản lý startup type, Recovery tab và Event Log; `launchd` (PID 1 trên macOS) quản lý LaunchDaemons/LaunchAgents theo domain qua file `.plist` và kích hoạt theo nhu cầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt cấu hình khai báo trạng thái mong muốn với các thao tác start hoặc stop trực tiếp như thế nào?"
+        knowledge: "Phân biệt quản lý khai báo (declarative desired state qua unit file, SCM config, plist và GitOps/IaC) với thao tác mệnh lệnh tức thời (imperative `start`/`stop`/`restart`): thao tác trực tiếp chỉ thay đổi trạng thái hiện thời và dễ bị trôi cấu hình (configuration drift) hoặc mất tác dụng sau reboot nếu không cập nhật cấu hình khai báo bền vững."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác định cách bảo đảm service tiếp tục hoạt động sau reboot nhưng không tự khởi động trong một số môi trường như thế nào?"
+        knowledge: "Phân tách cấu hình bật/tắt tự khởi động theo từng môi trường triển khai: trên production bật `enabled`/`Automatic` (và kiểm chứng bằng reboot test) để đảm bảo phục hồi tự động; trên môi trường dev/staging hoặc node bảo trì giữ trạng thái `disabled`/`Manual` (chỉ `start` khi cần) hoặc áp dụng `preset`/override theo môi trường nhằm tránh tiêu tốn tài nguyên hay chạy nhầm tác vụ nền khi khởi động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ đánh giá tác động của service startup đến thời gian khởi động máy và khả năng sẵn sàng của ứng dụng ra sao?"
+        knowledge: "Phân tích đường găng khởi động (boot critical chain): các service khởi chạy đồng bộ nặng (như chờ mạng đầy đủ, nạp cache lớn hoặc blocking script) làm kéo dài tổng thời gian boot và trì hoãn các service phụ thuộc phía sau. Cần tận dụng khởi chạy song song, `Automatic Delayed Start` (Windows), `socket activation` (Linux) hoặc tách bước khởi tạo nặng khỏi pha blocking startup."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xây dựng danh mục service theo mức độ quan trọng, chủ sở hữu và phụ thuộc vận hành như thế nào?"
+        knowledge: "Thiết lập Service Catalog làm nền tảng vận hành: phân tầng mức độ quan trọng (Tier 0 hạ tầng cốt lõi, Tier 1 nghiệp vụ chính, Tier 2 phụ trợ) gắn với SLA/RTO, ghi rõ đội ngũ sở hữu (owner/on-call), tài khoản thực thi, cổng mạng, bản đồ phụ thuộc upstream/downstream (DB, DNS, mount, queue) và đường dẫn runbook/log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xác định service nào cần giám sát liên tục và service nào chỉ cần chạy theo yêu cầu dựa trên tiêu chí nào?"
+        knowledge: "Phân loại theo tác động kinh doanh và mô hình kích hoạt: service luôn chạy phục vụ traffic người dùng, bảo mật hoặc thu thập telemetry phải bật giám sát liên tục (availability, restart rate, health probe); service chỉ chạy theo yêu cầu (oneshot, socket-activated ít dùng, triggered service) chỉ cần giám sát trạng thái thực thi gần nhất (`failed` unit/exit code/timer missed) thay vì alert khi process ở trạng thái idle."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ thiết kế health check để phân biệt process còn sống với service thực sự xử lý được công việc như thế nào?"
+        knowledge: "Xây dựng kiểm tra sức khỏe đa tầng: tầng tiến trình (PID tồn tại) chỉ chứng minh process chưa crash; tầng liveness/readiness qua giao thức thực (HTTP `/healthz`/`/readyz`, gRPC health check hoặc synthetic job) kiểm tra event loop không bị deadlock, pool kết nối DB/queue sẵn sàng và hàng đợi nội bộ không bị nghẽn, kết hợp timeout hợp lý để tránh false positive."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ phân biệt trạng thái process running, service active, readiness và availability trong hệ thống như thế nào?"
+        knowledge: "Phân tách 4 mức trạng thái từ hạ tầng lên nghiệp vụ: `process running` là có tiến trình trong bảng tiến trình OS; `service active` là supervisor xác nhận tiến trình khởi chạy đúng quy ước (vd `Type=simple` ngay sau fork); `readiness` là ứng dụng đã nạp xong cấu hình/kết nối để nhận tải; `availability` là khả năng xử lý thành công yêu cầu đầu-cuối của người dùng đúng SLO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ lựa chọn timeout khởi động và timeout dừng service dựa trên hành vi ứng dụng ra sao?"
+        knowledge: "Định cỡ `TimeoutStartSec`/`TimeoutStopSec` (hoặc wait hint trên Windows) bám sát thời gian thực tế: thời gian khởi động phải lớn hơn thời gian worst-case (nạp JVM/cache, migration DB nhẹ hoặc báo checkpoint) để supervisor không kill oan khi mới chạy; thời gian dừng phải đủ cho drain kết nối đang mở và flush dữ liệu xuống đĩa/WAL nhưng có giới hạn trần để không làm treo quá trình reboot/deploy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ thiết kế shutdown graceful để service hoàn tất request đang xử lý trước khi thoát như thế nào?"
+        knowledge: "Triển khai cơ chế tắt sạch theo trình tự: khi nhận tín hiệu dừng (`SIGTERM` trên Unix hoặc `SERVICE_CONTROL_STOP` trên Windows), service lập tức chuyển trạng thái sang draining (ngừng nhận kết nối/job mới, đánh dấu readiness fail để load balancer rút traffic), chờ các worker hoàn tất request in-flight trong giới hạn thời gian cấu hình, đóng kết nối DB/flush log rồi thoát với mã 0."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ lựa chọn KillMode, KillSignal và TimeoutStopSec để dừng process chính cùng các process con có kiểm soát như thế nào?"
+        knowledge: "Nắm cách `systemd` dọn dẹp cây tiến trình trong cgroup của service: `KillSignal` chọn tín hiệu graceful ứng dụng lắng nghe (thường `SIGTERM`, một số app như Nginx/PostgreSQL cần cấu hình riêng); `TimeoutStopSec` quy định thời gian chờ trước khi gửi `SIGKILL`; `KillMode` quyết định gửi tín hiệu tới toàn cgroup (`control-group` mặc định tránh orphan process), chỉ tiến trình chính (`process`) hoặc hỗn hợp (`mixed`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ xác định cách xử lý khi service không phản hồi lệnh stop nhưng vẫn còn process hoạt động ra sao?"
+        knowledge: "Thực hiện quy trình can thiệp an toàn khi gặp tiến trình kẹt (stuck at `deactivating`/`STOP_PENDING`): thu thập bằng chứng trước khi giết (`thread dump`, `stack trace`, `lsof`, trạng thái `D` uninterruptible sleep xem có đang treo I/O/NFS không); sau đó dùng tín hiệu cưỡng bức (`SIGKILL` / `systemctl kill` / `taskkill /F`) nếu kẹt ở userspace, đồng thời kiểm tra dọn dẹp process con hoặc lock file còn sót."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ cân nhắc thứ tự dừng các service phụ thuộc nhau khi máy chủ tắt hoặc bảo trì như thế nào?"
+        knowledge: "Hiểu quy tắc đảo ngược thứ tự khởi động khi tắt (reverse dependency shutdown): nếu service A khởi động sau B (`After=B`), thì khi shutdown/restart, supervisor phải dừng A hoàn toàn trước rồi mới dừng B (ví dụ tắt ứng dụng web trước khi tắt database cục bộ hoặc mount filesystem) để ứng dụng kịp ghi nốt dữ liệu và tránh lỗi kết nối đột ngột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ thiết kế quy trình triển khai phiên bản mới để tránh chạy đồng thời hai instance không tương thích như thế nào?"
+        knowledge: "Áp dụng kỷ luật chuyển đổi phiên bản an toàn trên single-host: dừng sạch instance cũ và xác nhận tiến trình cũ (kể cả child processes) đã thoát hoàn toàn khỏi cgroup/PID trước khi thay thế binary hoặc khởi động bản mới; tránh trường hợp chạy song song tranh chấp cổng mạng, file dữ liệu hoặc lock file, hoặc nếu cần zero-downtime thì dùng kiến trúc nhiều instance phía sau load balancer hoặc socket handoff."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn sẽ xác minh service sau reboot bằng kiểm tra trạng thái, log và một phép thử nghiệp vụ nào?"
+        knowledge: "Xác nhận sau khởi động lại qua 3 bước độc lập: (1) kiểm tra trạng thái từ supervisor (`systemctl status`/is-enabled, `Get-Service`, `launchctl print`) xác nhận đang chạy ổn định không restart loop; (2) đọc log phiên boot hiện tại (`journalctl -b`, Event Viewer, unified log) kiểm tra không có lỗi khởi tạo hoặc warning dependency; (3) chạy phép thử nghiệp vụ đầu-cuối (health endpoint + truy vấn đọc/ghi mẫu)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Kiến trúc systemd: Unit, Dependency, Target và Override"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích systemd quản lý unit và dependency thay vì chỉ khởi chạy process như thế nào?"
+        knowledge: "Hiểu tư duy hướng đồ thị và trạng thái của `systemd`: thay vì chạy các shell script tuần tự như SysVinit, systemd mô hình hóa mọi tài nguyên hệ thống (tiến trình, socket, mount, thiết bị, mốc boot) thành các `unit` và tự động giải bài toán đồ thị phụ thuộc để kích hoạt song song tối đa những thành phần độc lập và giữ trạng thái sống trong cgroup."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt service unit, target, socket, timer, mount và path unit theo mục đích sử dụng ra sao?"
+        knowledge: "Nắm vai trò 6 loại unit phổ biến trong systemd: `.service` quản lý tiến trình/daemon; `.target` nhóm các unit tạo mốc đồng bộ (tương đương runlevel); `.socket` lắng nghe cổng mạng/Unix socket để kích hoạt service theo nhu cầu; `.timer` lập lịch chạy theo thời gian; `.mount` quản lý gắn kết filesystem; `.path` theo dõi thay đổi file/thư mục để kích hoạt unit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ mô tả cấu trúc một file systemd service unit với các section Unit, Service và Install như thế nào?"
+        knowledge: "Hiểu bố cục 3 phần chuẩn kiểu INI của `.service` unit: `[Unit]` khai báo siêu dữ liệu mô tả và quan hệ phụ thuộc/thứ tự (`Description`, `After`, `Wants`, `Requires`); `[Service]` định nghĩa cách chạy, tài khoản, biến môi trường, cơ chế `Type`, `Restart` và bảo mật sandbox; `[Install]` quy định điểm neo khi chạy `systemctl enable`/`disable` (`WantedBy`, `RequiredBy`, `Alias`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định vai trò của Description, Documentation, Wants, Requires và After trong section Unit ra sao?"
+        knowledge: "Hiểu đúng ngữ nghĩa từng directive trong `[Unit]`: `Description` cung cấp tên hiển thị ngắn gọn trong status/log; `Documentation` trỏ tới URL/manpage cho người trực; `Wants`/`Requires` khai báo quan hệ kích hoạt phụ thuộc (dependency requirement); còn `After` chỉ quy định thứ tự khởi chạy theo thời gian chứ không tự kích hoạt unit được nhắc tới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt Wants và Requires khi một service phụ thuộc vào một service khác nhưng có mức độ bắt buộc khác nhau như thế nào?"
+        knowledge: "Phân biệt độ chặt của ràng buộc phụ thuộc: với `Wants=B`, khi A khởi động systemd cố gắng bật cả B, nhưng nếu B thất bại hoặc bị dừng thì A vẫn tiếp tục khởi chạy/hoạt động bình thường (phụ thuộc mềm); với `Requires=B`, nếu B khởi động thất bại (khi đi kèm `After=B`) hoặc bị dừng chủ động thì A cũng không thể khởi động hoặc bị dừng theo (phụ thuộc cứng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giải thích After và Before quy định thứ tự khởi động chứ không tự kéo unit phụ thuộc vào như thế nào?"
+        knowledge: "Nắm quy tắc tách rời giữa kích hoạt (activation) và thứ tự (ordering) trong systemd: `Wants`/`Requires` trả lời câu hỏi 'cần bật những unit nào cùng lúc', còn `After`/`Before` chỉ trả lời 'nếu cả hai cùng nằm trong giao dịch khởi động thì unit nào chạy xong trước unit nào'. Nếu chỉ ghi `After=db.service` mà không có `Wants`/`Requires` (và db chưa được enable), db sẽ không tự khởi chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ lựa chọn BindsTo, PartOf và Conflicts khi cần ràng buộc vòng đời giữa các unit ra sao?"
+        knowledge: "Sử dụng đúng 3 directive ràng buộc vòng đời nâng cao: `BindsTo=B` ràng buộc chặt hơn `Requires`—nếu B crash hoặc mất đột ngột sau khi đã chạy thì A cũng lập tức bị dừng theo; `PartOf=B` lan truyền các thao tác `stop`/`restart` từ B sang A (nhưng không ép B bật A khi A start); `Conflicts=B` đảm bảo A và B không thể chạy đồng thời (bật A sẽ tự dừng B)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế dependency graph cho ứng dụng cần network, filesystem và database trước khi khởi động như thế nào?"
+        knowledge: "Thiết kế đúng quan hệ ordering và requirement trên unit ứng dụng: dùng `RequiresMountsFor=/data/app` (hoặc `Requires` + `After` trên `.mount` unit) để chờ điểm mount sẵn sàng; dùng `Wants=network-online.target` + `After=network-online.target` nếu cần IP/routing hoạt động; và dùng `Requires=postgresql.service` + `After=postgresql.service` (nếu DB chạy cùng máy), tránh tạo vòng lặp phụ thuộc (dependency cycle)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác định vì sao một service có After=network.target vẫn chưa chắc có kết nối mạng sẵn sàng ra sao?"
+        knowledge: "Hiểu bản chất thụ động của `network.target`: theo đặc tả systemd, `network.target` chỉ đánh dấu phần mềm quản lý mạng đã được khởi tạo sơ bộ, không chờ các interface vật lý được gán IP tĩnh, nhận DHCP xong hay cấu hình routing hoàn tất. Do đó ứng dụng bind vào IP cụ thể hoặc gọi kết nối ra ngoài ngay lúc đó có thể gặp lỗi `EADDRNOTAVAIL` hoặc unreachable."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân biệt network.target với network-online.target và xác định khi nào service cần chờ mạng thực sự sẵn sàng như thế nào?"
+        knowledge: "Phân biệt hai mốc mạng: `network.target` nhẹ, không chờ cấu hình IP xong (phù hợp cho service chỉ bind `0.0.0.0`/`localhost` hoặc tự retry); `network-online.target` kết hợp dịch vụ wait-online (như `systemd-networkd-wait-online` hoặc `NetworkManager-wait-online`) chờ tới khi mạng có địa chỉ IP định tuyến được mới hoàn tất—chỉ dùng (`Wants`+`After`) khi service bắt buộc phải có IP/DNS ngay lúc boot và lưu ý nó làm chậm thời gian boot."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ lựa chọn target phù hợp để đưa một service vào quy trình boot của máy Linux ra sao?"
+        knowledge: "Hiểu hệ thống các target tiêu chuẩn của systemd boot: `multi-user.target` là đích chuẩn cho hầu hết các dịch vụ máy chủ không giao diện đồ họa (tương đương runlevel 3); `graphical.target` dành cho ứng dụng cần môi trường desktop X11/Wayland; `sysinit.target` hoặc `basic.target` chỉ dành cho dịch vụ nền tảng hệ thống chạy rất sớm trước khi khởi động các dịch vụ thông thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ giải thích WantedBy trong section Install ảnh hưởng đến systemctl enable như thế nào?"
+        knowledge: "Hiểu cơ chế symlink của `systemctl enable`: lệnh `enable` đọc mục `[Install]` (phổ biến là `WantedBy=multi-user.target` hoặc `RequiredBy=...`) và tạo một symbolic link trong thư mục `/etc/systemd/system/multi-user.target.wants/` trỏ tới unit file gốc. Nhờ symlink này, khi hệ thống boot tới `multi-user.target`, systemd tự động kéo service vào đồ thị khởi động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ phân biệt systemctl enable, start, enable --now và preset theo trạng thái cấu hình và runtime ra sao?"
+        knowledge: "Phân biệt tác dụng trên hai trạng thái: `enable` chỉ tạo symlink tự khởi động cho lần boot sau mà không chạy tiến trình ngay; `start` chạy tiến trình ngay ở phiên hiện tại nhưng không tự chạy sau reboot; `enable --now` thực hiện đồng thời cả hai; còn `preset` áp dụng chính sách mặc định do bản phân phối/admin định nghĩa trong `/etc/systemd/system-preset/` (enable hoặc disable) cho unit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ phân biệt system-level unit với user-level unit được quản lý bằng systemctl --user như thế nào?"
+        knowledge: "Phân tách hai phạm vi quản trị systemd: `system-level` chạy dưới PID 1 với cấu hình tại `/etc/systemd/system/` hoặc `/usr/lib/systemd/system/`, tồn tại xuyên suốt vòng đời máy chủ từ lúc boot; `user-level` (`systemctl --user`) chạy một tiến trình `systemd --user` riêng cho từng người dùng (đọc unit từ `~/.config/systemd/user/`), mặc định chỉ khởi chạy khi người dùng đăng nhập và tắt khi logout hết phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ giải thích loginctl enable-linger ảnh hưởng đến việc user service chạy khi người dùng chưa đăng nhập ra sao?"
+        knowledge: "Hiểu cơ chế lưu trú (lingering) của `systemd-logind`: bình thường phiên `systemd --user` bị hủy ngay khi người dùng đóng toàn bộ phiên đăng nhập SSH/GUI; khi bật `loginctl enable-linger <user>`, systemd tạo tệp đánh dấu trong `/var/lib/systemd/linger/` để tự động khởi chạy manager `--user` ngay từ lúc máy boot và giữ các user service chạy liên tục kể cả khi người dùng không đăng nhập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ mô tả quy trình daemon-reload sau khi thay đổi unit file và lý do cần thực hiện như thế nào?"
+        knowledge: "Hiểu cơ chế cache cấu hình trong bộ nhớ của PID 1: systemd nạp và phân tích toàn bộ unit files thành đồ thị phụ thuộc trên RAM lúc khởi động, không tự động đọc lại file mỗi lần chạy `systemctl start`. Sau khi tạo, sửa hoặc xóa unit file/drop-in, phải chạy `systemctl daemon-reload` để systemd tái dựng đồ thị cấu hình (và `restart` nếu muốn áp dụng cho process đang chạy)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ phân biệt unit file gốc với drop-in override và cách systemd hợp nhất cấu hình ra sao?"
+        knowledge: "Nắm cơ chế phân tầng và hợp nhất cấu hình: unit file gốc do package cài ở `/usr/lib/systemd/system/foo.service` không nên sửa trực tiếp vì dễ bị ghi đè khi nâng cấp gói; drop-in override đặt trong `/etc/systemd/system/foo.service.d/*.conf` được nạp bổ sung theo thứ tự từ điển để ghi đè từng directive đơn lẻ (hoặc reset các directive dạng danh sách bằng dòng gán rỗng như `ExecStart=` trước khi gán giá trị mới)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ sử dụng systemctl cat và systemctl show để kiểm tra cấu hình hiệu lực của một service như thế nào?"
+        knowledge: "Phân biệt 2 công cụ kiểm tra cấu hình hiệu lực của systemd: `systemctl cat <unit>` in ra nguyên văn nội dung file unit đang được chọn cùng toàn bộ các file drop-in `.d/*.conf` nối tiếp bên dưới theo đúng thứ tự nạp; `systemctl show <unit>` xuất toàn bộ thuộc tính đã phân giải xong (cả giá trị mặc định, đường dẫn chuẩn, trạng thái runtime như `MainPID`, `Result`, `MemoryCurrent`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ xác định unit file nào đang được systemd nạp khi có nhiều bản cùng tên trong các thư mục khác nhau ra sao?"
+        knowledge: "Nắm thứ tự ưu tiên ghi đè theo đường dẫn của systemd (từ cao xuống thấp): `/etc/systemd/system/` (cấu hình admin cục bộ, ưu tiên cao nhất) -> `/run/systemd/system/` (unit sinh động khi runtime) -> `/usr/lib/systemd/system/` (mặc định của package vendor). Dùng `systemctl status` (trường `Loaded:`) hoặc `systemctl show -p FragmentPath` để xác nhận chính xác file đang có hiệu lực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ thiết kế override để thay đổi một thuộc tính service mà không sao chép toàn bộ unit gốc như thế nào?"
+        knowledge: "Vận dụng `systemctl edit <unit>` (tạo `/etc/systemd/system/<unit>.d/override.conf`) thay vì `systemctl edit --full`: chỉ ghi đúng `[Section]` và các directive cần thêm hoặc thay thế (nhớ quy tắc gán trống `Directive=` trước dòng mới đối với các khóa tích lũy nhiều giá trị như `ExecStart`, `Environment` nếu muốn thay thế thay vì cộng dồn), sau đó `systemctl daemon-reload`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Vòng đời thực thi systemd, Restart, Timer và Socket Activation"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt Type=simple, exec, forking, oneshot và notify theo cách systemd xác định service đã khởi động ra sao?"
+        knowledge: "Nắm cách systemd chuyển trạng thái từ `activating` sang `active` theo từng `Type`: `simple` coi là xong ngay khi `fork()` tiến trình chính (trước cả `execve`); `exec` đợi `execve()` thành công; `forking` đợi tiến trình cha tự daemonize và thoát sau khi đã tạo tiến trình con; `oneshot` đợi tiến trình chính chạy xong và thoát; `notify` đợi ứng dụng chủ động gửi tín hiệu `READY=1` qua `sd_notify`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn Type=notify cho ứng dụng cần báo readiness sau khi hoàn tất khởi tạo như thế nào?"
+        knowledge: "Áp dụng `Type=notify` cho các dịch vụ cần thời gian khởi tạo đáng kể trước khi thực sự sẵn sàng nhận tải (nạp index, kết nối DB, mở cổng listen) mà các unit phụ thuộc phía sau cần chờ chính xác. Ứng dụng phải hỗ trợ thư viện/giao thức `sd_notify` gửi thông điệp `READY=1` qua socket `NOTIFY_SOCKET` đúng lúc (và đặt `TimeoutStartSec` phù hợp)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định khi nào Type=forking cần PIDFile và những rủi ro khi PID file không chính xác ra sao?"
+        knowledge: "Hiểu bài toán nhận diện tiến trình chính (`MainPID`) của `Type=forking`: nếu daemon tạo nhiều tiến trình con/worker ngang hàng, systemd khó đoán đâu là tiến trình cha chính nên cần chỉ định `PIDFile=` trùng khớp tuyệt đối với file do daemon ghi. Nếu `PIDFile` sai đường dẫn, tạo trễ, bị xóa nhầm hoặc không khớp chuẩn, systemd có thể chờ timeout start hoặc kill nhầm tiến trình khi stop/reload."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt RemainAfterExit với service có process chạy liên tục khi dùng Type=oneshot như thế nào?"
+        knowledge: "Hiểu ngữ nghĩa trạng thái của `Type=oneshot`: mặc định sau khi lệnh chạy xong và thoát với exit code 0, unit chuyển về `inactive (dead)`. Khi đặt `RemainAfterExit=yes`, systemd giữ unit ở trạng thái `active (exited)` dù không còn tiến trình nào chạy, hữu ích cho script thiết lập firewall/sysctl một lần để các unit khác có thể kiểm tra dependency hoặc gọi `ExecStop` khi tắt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ tổ chức ExecStartPre, ExecStart, ExecStartPost và ExecStop để khởi tạo cũng như dọn dẹp service ra sao?"
+        knowledge: "Phân công đúng chức năng các hook vòng đời trong `[Service]`: `ExecStartPre` kiểm tra cấu hình, chuẩn bị thư mục/tệp trước khi chạy (có thể thêm tiền tố `-` nếu cho phép bỏ qua lỗi); `ExecStart` chạy tiến trình chính dài hạn (nên là foreground nếu dùng `simple`/`exec`/`notify`); `ExecStartPost` thực hiện đăng ký/chờ sẵn sàng sau khi bắt đầu; `ExecStop` gửi lệnh tắt sạch thay cho tín hiệu kill mặc định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định hành vi khi một lệnh ExecStartPre thất bại và cách systemd phản ánh trạng thái unit như thế nào?"
+        knowledge: "Hiểu cơ chế ngắt sớm của systemd: các lệnh `ExecStartPre` chạy tuần tự trước `ExecStart`; nếu bất kỳ lệnh nào trả về exit code khác 0 (và không có tiền tố `-` bỏ qua lỗi), systemd lập tức dừng chuỗi khởi chạy (không chạy `ExecStart`), đánh dấu unit là `failed` (kèm `Result=exit-code`), kích hoạt cơ chế `Restart=` nếu có cấu hình và kéo theo các unit phụ thuộc `Requires=` bị hủy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ lựa chọn Restart=on-failure, always hoặc no theo loại service và đặc tính lỗi như thế nào?"
+        knowledge: "Chọn chính sách tự khởi động lại phù hợp bản chất thoát: `Restart=no` cho tác vụ chạy một lần (`oneshot`) hoặc cần dừng hẳn khi lỗi nghiêm trọng; `Restart=on-failure` cho đa số service nền (tự bật lại khi thoát mã khác 0, bị signal crash hoặc watchdog timeout, nhưng tôn trọng lệnh dừng sạch/exit 0); `Restart=always` bật lại bất kể thoát với mã 0 hay lỗi (trừ khi stop qua `systemctl`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ kết hợp RestartSec, StartLimitIntervalSec và StartLimitBurst để tránh restart loop ra sao?"
+        knowledge: "Kiểm soát bão khởi động lại (crash loop throttling): `RestartSec` chèn khoảng nghỉ giữa các lần restart để tránh chiếm 100% CPU và spam log; cặp `StartLimitIntervalSec` và `StartLimitBurst` (khai báo trong `[Unit]`) đặt trần số lần khởi động tối đa trong một cửa sổ thời gian (ví dụ tối đa 5 lần trong 60s), khi vượt trần sẽ ngừng restart và chuyển unit sang trạng thái `start-limit-hit`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt restart do chính sách systemd với process tự daemonize hoặc tự tạo child process như thế nào?"
+        knowledge: "Hiểu xung đột khi ứng dụng tự quản lý vòng đời trái với `Type` đã khai báo: nếu chạy với `Type=simple` nhưng ứng dụng lại tự fork ra nền (daemonize) rồi tiến trình cha thoát với exit 0, systemd tưởng tiến trình chính đã kết thúc nên sẽ kill luôn child process trong cgroup (hoặc kích hoạt `Restart=always` liên tục). Với systemd nên để ứng dụng chạy ở foreground (`no-daemonize`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ cấu hình watchdog để phát hiện service không còn phản hồi dù process vẫn tồn tại như thế nào?"
+        knowledge: "Vận dụng kiểm tra sức khỏe chủ động (active liveness heartbeat) của systemd: bật `WatchdogSec=<thời_gian>` trong `[Service]` kết hợp `Restart=on-failure` (hoặc `on-watchdog`), yêu cầu ứng dụng kiểm tra vòng lặp xử lý nội bộ có khỏe không rồi gửi định kỳ nhịp tim tới systemd; nếu quá thời hạn `WatchdogSec` mà không nhận được nhịp tim, systemd kết luận tiến trình bị treo/deadlock và chủ động gửi `SIGABRT` + restart."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ giải thích WatchdogSec và sd_notify giúp ứng dụng báo tình trạng hoạt động cho systemd ra sao?"
+        knowledge: "Hiểu cơ chế giao tiếp qua Unix socket `NOTIFY_SOCKET` của `sd_notify`: ứng dụng gọi `sd_notify(0, 'WATCHDOG=1')` định kỳ (khuyến nghị ở chu kỳ bằng khoảng một nửa `WatchdogSec` theo biến môi trường `WATCHDOG_USEC` do systemd truyền vào), đồng thời có thể gửi `STATUS=...` để cập nhật dòng trạng thái chi tiết hiển thị ngay trong `systemctl status`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ thiết kế systemd timer thay cho cron khi cần quản lý lịch chạy và dependency với unit khác như thế nào?"
+        knowledge: "Áp dụng cặp `.timer` + `.service` (`Type=oneshot`) trong systemd: unit `.timer` định nghĩa lịch kích hoạt và trỏ tới service cùng tên (hoặc `Unit=`), cho phép tận dụng toàn bộ tính năng của systemd như ràng buộc `After=network-online.target`/mount, giới hạn tài nguyên cgroup, chạy dưới `User=`/`DynamicUser`, log tập trung tự động trong `journalctl -u` và tránh chạy chồng hai lần nếu lần trước chưa xong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ phân biệt timer OnCalendar với OnBootSec và OnUnitActiveSec trong các lịch chạy khác nhau ra sao?"
+        knowledge: "Phân biệt hai nhóm định thời của systemd timer: `realtime timer` dùng `OnCalendar=` chạy theo đồng hồ tường cố định (giờ/ngày/thứ như cron, chịu ảnh hưởng múi giờ/DST); `monotonic timer` đo theo khoảng thời gian tương đối trôi qua như `OnBootSec=` (sau khi máy boot X phút), `OnUnitActiveSec=` (lặp lại X phút sau lần kích hoạt trước của service) kết hợp `AccuracySec`/`RandomizedDelaySec` tránh thundering herd."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ xác định Persistent=true ảnh hưởng đến timer đã bỏ lỡ lịch khi máy tắt như thế nào?"
+        knowledge: "Hiểu cơ chế bù lịch (catch-up) cho `OnCalendar` timer: khi đặt `Persistent=true`, systemd lưu timestamp lần kích hoạt gần nhất xuống đĩa (`/var/lib/systemd/timers/`); nếu máy chủ bị tắt qua mốc thời gian dự kiến của lịch chạy, ngay khi máy bật lại và timer được nạp, systemd phát hiện có lượt chạy bị bỏ lỡ và kích hoạt ngay service một lần để bù (cần cân nhắc tránh chạy dồn dập khi vừa boot)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ thiết kế socket activation để systemd chỉ khởi động service khi có kết nối đến như thế nào?"
+        knowledge: "Hiểu cơ chế ủy quyền lắng nghe cổng mạng cho PID 1 qua cặp `.socket` và `.service`: systemd mở trước socket TCP/UDP/Unix theo cấu hình `ListenStream`/`ListenDatagram` trong `.socket` unit; khi có gói tin/kết nối đầu tiên tới, systemd giữ kết nối ở kernel buffer, khởi chạy `.service` tương ứng và truyền file descriptor của socket đã mở sẵn sang tiến trình dịch vụ (hỗ trợ cả zero-downtime restart)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ phân biệt service socket-activated với service luôn chạy nền về tài nguyên và độ trễ khởi động ra sao?"
+        knowledge: "Cân nhắc đánh đổi giữa tiết kiệm tài nguyên và độ trễ phản hồi lần đầu (cold start): service luôn chạy nền tốn RAM/CPU thường trực nhưng phản hồi request đầu tiên tức thì; service socket-activated giải phóng hoàn toàn RAM khi nhàn rỗi và đẩy nhanh quá trình boot máy, nhưng request đầu tiên phải gánh độ trễ khởi động ứng dụng (đồng thời ứng dụng phải hỗ trợ nhận FD từ systemd hoặc `Accept=yes` với chi phí fork mỗi kết nối)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ kiểm tra vì sao socket unit đang lắng nghe nhưng service nhận kết nối lại khởi động thất bại như thế nào?"
+        knowledge: "Khoanh vùng lỗi giữa hai unit `.socket` và `.service`: kiểm tra trạng thái socket bằng `systemctl status <name>.socket` và `ss -tulnp` xem đúng tiến trình `systemd` đang giữ cổng chưa; kiểm tra cấu hình `Service=` và tên service (nếu đặt `Accept=yes` thì bắt buộc service phải là template unit `<name>@.service`); sau đó đọc `journalctl -u <name>.service` tìm lỗi ứng dụng không nhận `SD_LISTEN_FDS` hoặc tự bind lại đúng cổng gây lỗi `EADDRINUSE`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ lựa chọn template unit và instance name để chạy nhiều bản service cùng cấu hình chung ra sao?"
+        knowledge: "Áp dụng mẫu unit tham số hóa `ten_service@.service`: phần cấu hình dùng chung viết một lần, dùng các specifier như `%i` (chuỗi tên instance sau dấu `@`) hoặc `%I` (unescaped) để phân biệt cổng lắng nghe, file cấu hình (`EnvironmentFile=/etc/app/%i.env`), hoặc `StateDirectory=app/%i`. Khi bật/chạy chỉ cần gọi `systemctl enable --now app@worker1.service`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ quản lý biến môi trường trong unit bằng Environment và EnvironmentFile theo cách nào để giảm lộ bí mật?"
+        knowledge: "Bảo mật cấu hình biến môi trường khi chạy với systemd: tránh ghi trực tiếp mật khẩu vào `Environment=` trong unit file vì mọi người dùng thường trên máy đều đọc được nội dung unit bằng `systemctl cat`/`show`; thay vào đó dùng `EnvironmentFile=/etc/app/secrets.env` (hoặc tốt hơn là `LoadCredential=`/`SetCredentialEncrypted=`) với quyền file `0600` thuộc `root` (systemd tự đọc với quyền root trước khi hạ quyền sang `User=`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ xác định WorkingDirectory, RuntimeDirectory và StateDirectory phù hợp với vòng đời dữ liệu của service như thế nào?"
+        knowledge: "Phân loại thư mục quản lý tự động theo vòng đời dữ liệu trong `[Service]`: `WorkingDirectory` đặt thư mục làm việc hiện hành (tránh chạy tại `/` mặc định); `RuntimeDirectory` tạo thư mục tạm trong `/run/` (tự xóa khi service dừng, phù hợp PID/socket file); `StateDirectory` tạo thư mục bền vững trong `/var/lib/` (giữ qua restart/reboot) và systemd tự gán đúng chủ sở hữu khớp với `User=`/`Group=` (kể cả `DynamicUser`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Phân quyền systemd, giới hạn tài nguyên cgroup và chẩn đoán qua journald"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn User và Group để service chạy dưới tài khoản chuyên dụng thay vì root ra sao?"
+        knowledge: "Áp dụng nguyên tắc least privilege ngay từ định danh tiến trình: tạo tài khoản hệ thống không đăng nhập (`--system`, shell `/usr/sbin/nologin`) riêng cho service và khai báo `User=` + `Group=` trong `[Service]`; trường hợp cần bind cổng dưới 1024 ở user thường có thể cấp riêng capability `CAP_NET_BIND_SERVICE` qua `AmbientCapabilities=` hoặc dùng systemd socket activation thay vì chạy toàn bộ tiến trình bằng root."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ áp dụng DynamicUser khi service không cần tài khoản hệ điều hành cố định như thế nào?"
+        knowledge: "Hiểu cơ chế `DynamicUser=yes` của systemd: mỗi lần service khởi động, systemd tự sinh một cặp UID/GID tạm thời duy nhất không lưu trong `/etc/passwd` và tự hủy khi dừng, tự động bật kèm `PrivateTmp=yes`, `ProtectSystem=strict` và ngăn tạo file sở hữu ở ngoài các thư mục được systemd cấp riêng (`StateDirectory`, `RuntimeDirectory`, `CacheDirectory`), giúp giảm công sức quản lý user tĩnh và cô lập chặt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giới hạn quyền của service bằng CapabilityBoundingSet, NoNewPrivileges và RestrictAddressFamilies ra sao?"
+        knowledge: "Sử dụng bộ công cụ sandbox hạt nhân trong `[Service]` để thu hẹp bề mặt khai thác nếu tiến trình bị chiếm quyền: `NoNewPrivileges=yes` chặn mọi nỗ lực nâng quyền qua `setuid`/`setgid`/file capabilities; `CapabilityBoundingSet=` tước sạch các Linux capabilities không dùng (chỉ giữ mức tối thiểu); `RestrictAddressFamilies=` giới hạn họ socket được mở (như chỉ `AF_INET AF_INET6 AF_UNIX`, chặn raw/netlink socket)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích ProtectSystem, ProtectHome, PrivateTmp và ReadWritePaths giúp cô lập filesystem như thế nào?"
+        knowledge: "Nắm cách systemd dựng mount namespace riêng cho service để bảo vệ hệ thống tệp: `ProtectSystem=strict` (hoặc `full`) gắn toàn bộ cây `/` (hoặc `/usr`, `/boot`, `/etc`) ở chế độ read-only đối với service; `ProtectHome=yes` ẩn `/home`, `/root`; `PrivateTmp=yes` cấp `/tmp` riêng tách biệt chống symlink attack; và `ReadWritePaths=` mở ngoại lệ ghi đúng vào thư mục dữ liệu cần thiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá tác động của MemoryMax, CPUQuota và TasksMax đến service khi chạy dưới cgroup ra sao?"
+        knowledge: "Hiểu cơ chế ép giới hạn tài nguyên thông qua cgroup v1/v2 trên mỗi service unit: `MemoryMax` đặt trần RAM cứng (vượt ngưỡng sẽ kích hoạt cgroup OOM killer giết riêng tiến trình trong unit thay vì làm sập cả máy, có thể kết hợp `MemoryHigh` để throttle mềm trước); `CPUQuota` giới hạn phần trăm CPU tối đa; `TasksMax` ngăn fork bomb làm cạn kiệt bảng tiến trình toàn hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định cách systemd quản lý process con và tài nguyên của service trong một cgroup như thế nào?"
+        knowledge: "Hiểu mô hình theo dõi theo cgroup (khác với PID file truyền thống dễ bỏ sót tiến trình con): systemd đặt mỗi service vào một cgroup slice/unit riêng biệt (vd `/system.slice/nginx.service`). Mọi worker/child process do tiến trình chính sinh ra đều kế thừa cùng cgroup đó, giúp `systemctl status` liệt kê toàn bộ cây PID, `systemd-cgtop` đo chính xác tổng CPU/RAM cả nhóm, và `stop` dọn sạch không để sót orphan."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ sử dụng systemctl status, list-dependencies và list-units để khoanh vùng service không khởi động ra sao?"
+        knowledge: "Vận dụng bộ 3 lệnh chẩn đoán đồ thị và trạng thái unit: `systemctl --failed` hoặc `list-units --state=failed` phát hiện mọi unit lỗi toàn cục; `systemctl status <unit>` cho biết trạng thái `Active`/`Sub`, `MainPID`, mã thoát gần nhất và vài dòng log cuối; `systemctl list-dependencies <unit>` (kèm `--reverse` hoặc `--after`/`--before`) truy ngược xem unit nào trong chuỗi phụ thuộc chưa chạy hoặc bị lỗi làm kéo theo unit đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ đọc journalctl theo unit, boot ID và khoảng thời gian để tìm lỗi của service như thế nào?"
+        knowledge: "Khai thác khả năng lọc có cấu trúc của `journalctl`: dùng `-u <unit>` lọc chính xác log của service; `-b` (hoặc `-b -1` cho lần boot trước) xem log theo phiên khởi động; `--since`/`--until` khoanh vùng khung giờ sự cố; `-p err` (hoặc `warning`) lọc theo mức nghiêm trọng; kết hợp `-xe` hoặc `-o json-pretty` để xem thêm trường metadata `_PID`, `_SYSTEMD_UNIT`, `EXIT_STATUS`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt lỗi cấu hình unit, lỗi quyền truy cập, lỗi executable và lỗi dependency qua journal ra sao?"
+        knowledge: "Đọc đúng thông điệp hệ thống của systemd trong journal: lỗi cấu hình unit xuất cảnh báo parse từ `systemd[1]` ngay khi reload (`Unknown key name`, `Invalid section`); lỗi executable trả mã thoát `203/EXEC` (sai đường dẫn, thiếu quyền `+x`, sai shebang); lỗi quyền/sandbox trả `200/CHDIR`, `216/GROUP`, `217/USER` hoặc `EACCES` từ app; lỗi dependency thể hiện `Dependency failed for ...` trước khi unit kịp chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ kiểm tra exit code và signal khiến service chuyển sang failed bằng những thông tin nào?"
+        knowledge: "Kiểm tra đồng thời `systemctl status <unit>` (`Main PID: ... (code=exited, status=...)` hoặc `code=killed, signal=SEGV/KILL`), các thuộc tính chi tiết của `systemctl show <unit>` (`ExecMainCode`, `ExecMainStatus`, `Result`) và các trường có cấu trúc trong `journalctl -u <unit> -o verbose` để phân biệt ứng dụng tự thoát với exit code lỗi (`status=1`/`203`) hay bị nhân gửi tín hiệu giết (`SIGKILL` OOM, `SIGSEGV` segfault, `SIGTERM` timeout)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ sử dụng systemd-analyze critical-chain để tìm service làm chậm quá trình boot như thế nào?"
+        knowledge: "Kết hợp bộ công cụ phân tích thời gian khởi động: `systemd-analyze` cho tổng thời gian kernel + initrd + userspace; `systemd-analyze blame` liệt kê từng unit tốn thời gian nhất; và `systemd-analyze critical-chain [<unit>]` vẽ chuỗi phụ thuộc đường găng kèm thời điểm `@` unit bắt đầu và `+` thời gian khởi tạo đồng bộ, giúp phát hiện chính xác unit nào (vd `network-online`, mount NFS lỗi) đang chặn cả chuỗi boot phía sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ đánh giá tác động của service restart liên tục đến tài nguyên máy và các dịch vụ phụ thuộc ra sao?"
+        knowledge: "Nhận diện hiệu ứng dây chuyền của crash loop: mỗi chu kỳ khởi động lại tiêu tốn mạnh CPU (nạp runtime/JVM/TLS), disk I/O và gây tràn journal log đẩy log hữu ích của hệ thống khác mất nhanh hơn; đồng thời nếu các service khác gắn `Requires=`/`BindsTo=` hoặc `PartOf=` vào nó, chúng cũng bị gián đoạn liên tục hoặc sinh bão kết nối retry làm nghẽn cả hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ xử lý trạng thái start-limit-hit sau nhiều lần khởi động thất bại theo trình tự nào?"
+        knowledge: "Thực hiện đúng trình tự điều tra trước khi kích hoạt lại: (1) không vội chạy `reset-failed` ngay mà đọc `systemctl status` và `journalctl -u <unit> -b` để tìm lỗi gốc gây crash trong các lần thử trước; (2) sửa lỗi cấu hình, quyền, binary hoặc dependency; (3) chạy `systemctl daemon-reload` nếu có sửa unit file; (4) chạy `systemctl reset-failed <unit>` để xóa bộ đếm start limit rồi mới `systemctl start <unit>`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ xác định khi nào dùng systemctl reset-failed và bằng chứng nào cần giữ trước khi xóa trạng thái lỗi?"
+        knowledge: "Hiểu tác dụng của `systemctl reset-failed`: lệnh này đặt lại trạng thái `failed` về `inactive` và xóa bộ đếm `start-limit-hit` trong bộ nhớ để cho phép thử khởi động lại hoặc xóa cảnh báo unit lỗi giả sau khi đã xử lý xong. Trước khi chạy, cần lưu lại/kiểm tra `journalctl -u <unit>`, `systemctl show` (`Result`, `ExecMainStatus`) và core dump nếu cần phục vụ RCA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ phân biệt journal volatile trong RAM với journal persistent trên đĩa và ảnh hưởng đến điều tra sau reboot như thế nào?"
+        knowledge: "Hiểu cấu hình `Storage=` trong `/etc/systemd/journald.conf`: `volatile` chỉ lưu log trong `/run/log/journal` (tmpfs trên RAM) nên toàn bộ log biến mất hoàn toàn khi máy mất điện hoặc reboot, khiến không thể truy vết nguyên nhân crash/OOM của phiên trước; `persistent` (hoặc `auto` khi đã tạo thư mục `/var/log/journal`) ghi bền vững xuống đĩa cho phép dùng `journalctl -b -1` điều tra lịch sử sau reboot."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ cấu hình giới hạn dung lượng và thời gian lưu journal để không làm đầy filesystem ra sao?"
+        knowledge: "Thiết lập cơ chế xoay vòng và giới hạn trần trong `/etc/systemd/journald.conf`: dùng `SystemMaxUse=` (trần dung lượng tối đa journal chiếm trên đĩa), `SystemKeepFree=` (luôn chừa trống tối thiểu cho hệ thống), `SystemMaxFileSize=` (kích thước mỗi file log trước khi rotate), `MaxRetentionSec=` (xóa log quá hạn) và `RateLimitIntervalSec`/`RateLimitBurst` chống một service lỗi spam ngập đĩa, rồi reload `systemd-journald`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Quản lý Windows Services với SCM, Recovery và Event Viewer"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích Windows Service Control Manager quản lý đăng ký, khởi động, dừng và trạng thái service như thế nào?"
+        knowledge: "Hiểu kiến trúc Windows SCM (`services.exe`): SCM quản lý cơ sở dữ liệu cấu hình service lưu trong Registry (`HKLM\\SYSTEM\\CurrentControlSet\\Services`), thực hiện nạp service theo thứ tự phụ thuộc khi boot, khởi chạy binary và giao tiếp hai chiều với tiến trình dịch vụ thông qua Service Control Handler API để chuyển đổi trạng thái và nhận báo cáo tiến độ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt Windows service với ứng dụng console chạy nền hoặc scheduled task ra sao?"
+        knowledge: "Phân tách 3 mô hình chạy trên Windows: `Windows service` bắt buộc triển khai giao thức SCM (`StartServiceCtrlDispatcher`), chạy độc lập trong Session 0 ngay cả khi chưa có người dùng đăng nhập và có cơ chế Recovery tích hợp; `console app` chạy trong phiên người dùng hiện tại và phụ thuộc cửa sổ/logon; `Scheduled Task` chạy theo lịch/trigger qua Task Scheduler chứ không duy trì daemon liên tục qua SCM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ mô tả các trạng thái SERVICE_STOPPED, START_PENDING, RUNNING, STOP_PENDING và PAUSED như thế nào?"
+        knowledge: "Nắm máy trạng thái chuẩn của SCM: `SERVICE_STOPPED` (không chạy), `SERVICE_START_PENDING` (tiến trình đã được tạo nhưng đang khởi tạo và báo checkpoint chờ xác nhận hoàn tất), `SERVICE_RUNNING` (hoạt động bình thường), `SERVICE_STOP_PENDING` (đã nhận lệnh dừng và đang dọn dẹp/flush dữ liệu trước khi thoát), `SERVICE_PAUSED` (tạm ngưng nhận yêu cầu mới nhưng giữ tiến trình sống nếu service hỗ trợ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích startup type Automatic, Automatic Delayed Start, Manual và Disabled ảnh hưởng đến boot ra sao?"
+        knowledge: "Hiểu 4 chế độ khởi động trong SCM: `Automatic` khởi chạy ngay trong pha boot trước màn hình đăng nhập; `Automatic (Delayed Start)` trì hoãn khởi chạy khoảng ~120 giây sau khi các dịch vụ Automatic chính xong để tránh nghẽn đĩa/CPU lúc boot; `Manual` không tự chạy lúc boot nhưng có thể bật thủ công, theo trigger hoặc khi service khác phụ thuộc kéo vào; `Disabled` chặn hoàn toàn mọi nỗ lực khởi động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lựa chọn Automatic Delayed Start cho service không cần sẵn sàng ngay sau khi hệ thống khởi động như thế nào?"
+        knowledge: "Áp dụng `Automatic (Delayed Start)` để giảm tranh chấp I/O và rút ngắn thời gian hệ thống sẵn sàng sau reboot: phù hợp cho các dịch vụ phụ trợ, báo cáo, agent giám sát không khẩn cấp hoặc dịch vụ phụ thuộc lỏng vào AD/mạng đã ổn định hoàn toàn; không dùng cho dịch vụ hạ tầng cốt lõi hoặc dịch vụ có dịch vụ `Automatic` khác phụ thuộc trực tiếp vào nó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt cấu hình startup type với thao tác Start-Service hoặc Stop-Service về trạng thái runtime ra sao?"
+        knowledge: "Phân biệt cấu hình persistent và hành động tức thời trong PowerShell/SCM: `Set-Service -StartupType` thay đổi giá trị `Start` trong Registry (quyết định hành vi cho các lần boot sau hoặc việc cho phép bật hay không), không tự bật/tắt tiến trình ngay lập tức; `Start-Service`/`Stop-Service` thay đổi trạng thái runtime hiện tại mà không sửa startup type (trừ trường hợp cần tạm dừng service vẫn `Automatic`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ sử dụng Services.msc, Get-Service và sc.exe để kiểm tra cấu hình cùng trạng thái một service như thế nào?"
+        knowledge: "Kết hợp linh hoạt bộ công cụ quản trị Windows: `Services.msc` cung cấp giao diện trực quan xem trạng thái, startup type, tab Log On, Recovery và Dependencies; `Get-Service` trong PowerShell nhanh gọn cho tự động hóa (`Status`, `StartType`, `ServicesDependedOn`); `sc.exe qc <name>` và `sc.exe queryex <name>` đọc chi tiết `BINARY_PATH_NAME`, `SERVICE_START_NAME`, `PID`, `WIN32_EXIT_CODE` và `FAILURE_ACTIONS`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ dùng Get-CimInstance hoặc WMI để xác định executable path, process ID và tài khoản chạy service ra sao?"
+        knowledge: "Hiểu giới hạn của `Get-Service` (mặc định không hiển thị `PathName`, `ProcessId`, `StartName`): sử dụng `Get-CimInstance Win32_Service -Filter \"Name='...'\"` (thay thế `Get-WmiObject` cũ) để truy vấn chính xác các thuộc tính cấp SCM gồm `PathName` (đường dẫn file thực thi kèm tham số), `ProcessId`, `StartName` (tài khoản đăng nhập service), `StartMode` và `State`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ kiểm tra ImagePath có dấu cách hoặc tham số sai khiến Windows khởi chạy nhầm executable như thế nào?"
+        knowledge: "Hiểu lỗ hổng và lỗi kinh điển `Unquoted Service Path`: nếu giá trị `ImagePath` trong Registry chứa khoảng trắng (vd `C:\\Program Files\\My App\\svc.exe -run`) mà không bọc đường dẫn thực thi trong dấu ngoặc kép, Windows `CreateProcess` sẽ thử tìm lần lượt `C:\\Program.exe`, `C:\\Program Files\\My.exe` trước khi tới file thật. Kiểm tra bằng `sc qc`/`Get-CimInstance Win32_Service` và bọc dấu ngoặc kép đúng quanh đường dẫn binary."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xác định service phụ thuộc vào service hoặc driver nào bằng cấu hình SCM ra sao?"
+        knowledge: "Kiểm tra danh sách phụ thuộc hai chiều trong SCM: xem giá trị `DependOnService` / `DependOnGroup` trong Registry hoặc dùng `sc qc <name>` (trường `DEPENDENCIES`), `Get-Service <name> -RequiredServices` và `-DependentServices`, hoặc tab `Dependencies` trong `Services.msc` để biết chính xác service cần các service/kernel driver nào chạy trước và những service nào sẽ dừng theo khi nó tắt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phân biệt service dependencies với load-order groups trong quá trình Windows khởi động như thế nào?"
+        knowledge: "Phân tách cơ chế sắp thứ tự thô và phụ thuộc chính xác: `Load-order groups` (`Group` + `ServiceGroupOrder` trong Registry) phân nhóm các driver và service hệ thống theo từng pha boot tuần tự từ sớm đến muộn; `Service dependencies` (`DependOnService`) tạo liên kết trực tiếp 1-1 giữa các service cụ thể, bắt buộc SCM phải khởi động xong toàn bộ service tiền đề trước khi khởi chạy service phụ thuộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xác định cách Windows xử lý khi một service phụ thuộc chưa chạy hoặc khởi động thất bại ra sao?"
+        knowledge: "Hiểu hành vi bảo vệ dây chuyền của SCM: khi khởi động service A có `DependOnService=B`, nếu B đang dừng thì SCM tự động kích hoạt khởi động B trước (trừ khi B bị `Disabled`); nếu B bị `Disabled` hoặc khởi động thất bại/timeout, SCM hủy việc khởi động A, giữ A ở trạng thái `STOPPED`, trả về mã lỗi `1068` (`The dependency service or group failed to start`) hoặc `1058` và ghi nhận sự kiện vào System Event Log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ giải thích service trigger start giúp khởi động service theo sự kiện thay vì luôn chạy như thế nào?"
+        knowledge: "Hiểu cơ chế tiết kiệm tài nguyên `Trigger-Start` của Windows (tương tự activation của systemd): SCM theo dõi các sự kiện hệ thống (kết nối thiết bị USB/phần cứng, có địa chỉ IP mạng, gia nhập domain, mở cổng firewall hoặc ETW event) và chỉ tự động bật service đặt ở chế độ `Manual (Trigger Start)` khi đúng điều kiện xảy ra (xem qua `sc qtriggerinfo <name>`), giúp giảm RAM nền khi không dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ thiết kế cấu hình recovery action để service tự khởi động lại sau lần lỗi đầu, lần lỗi tiếp theo và lỗi kéo dài ra sao?"
+        knowledge: "Thiết kế chính sách phục hồi leo thang (escalating recovery) trong SCM (`sc failure` hoặc tab Recovery): lần lỗi đầu đặt `Restart the Service` với delay ngắn (vd 5-15s) để tự chữa lỗi nhất thời; lần thứ hai tăng delay (vd 30-60s) để tránh đập liên tục khi downstream chưa kịp lên; lần tiếp theo (lỗi kéo dài) chuyển sang chạy script cảnh báo (`Run a Program`) hoặc `Take No Action` kèm alert để tránh crash loop vô tận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ phân biệt First failure, Second failure và Subsequent failures trong tab Recovery của Windows service như thế nào?"
+        knowledge: "Hiểu bộ đếm lỗi tuần tự của SCM (áp dụng khi tiến trình kết thúc bất thường không gửi `SERVICE_STOPPED` sạch, hoặc bật cờ `FailureActionsOnNonCrashFailures`): `First failure` chạy khi bộ đếm lỗi = 1, `Second failure` khi = 2, và `Subsequent failures` áp dụng cho mọi lần lỗi từ thứ 3 trở đi cho đến khi bộ đếm được reset."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ xác định tác động của Reset fail count after đến việc áp dụng recovery action ra sao?"
+        knowledge: "Nắm vai trò cửa sổ thời gian của bộ đếm lỗi SCM (`Reset fail count after X days`): bộ đếm số lần lỗi chỉ quay về 0 nếu service chạy ổn định liên tục không gặp lỗi trong suốt khoảng thời gian X ngày đã cấu hình. Nếu đặt `Reset fail count` quá lớn trong khi ứng dụng vài ngày lỗi một lần, service sẽ sớm rơi vào trạng thái `Subsequent failures` (có thể ngừng tự restart) dù lỗi không phải liên tiếp tức thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ xử lý trường hợp service đã chạy lại nhưng lỗi gốc vẫn tồn tại khiến service tiếp tục crash như thế nào?"
+        knowledge: "Thực hiện quy trình ngắt vòng lặp và xử lý tận gốc: tạm vô hiệu hóa recovery tự động hoặc dừng service để ngăn spam Event Log và I/O; kiểm tra log ứng dụng + Event ID `7031`/`7034` xác định nguyên nhân gốc (thiếu file cấu hình, sai permission, DB không truy cập được, port conflict); khắc phục triệt để lỗi gốc rồi mới bật lại service và kiểm chứng ổn định vượt qua ngưỡng reset."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ đọc Windows Event Viewer để tìm lỗi từ Service Control Manager và service application ra sao?"
+        knowledge: "Khoanh vùng nguồn sự kiện đúng kênh log trong Event Viewer: xem kênh `Windows Logs -> System` lọc theo Source `Service Control Manager` để tìm các sự kiện vòng đời (`7000` lỗi start, `7001` lỗi dependency, `7009` timeout, `7031`/`7034` crash bất ngờ, `7036` chuyển trạng thái); đồng thời mở kênh `Windows Logs -> Application` (hoặc .NET Runtime/file log app) xem stack trace và lỗi logic ngay trước thời điểm crash."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ phân biệt event do SCM phát sinh với log riêng của ứng dụng chạy trong service như thế nào?"
+        knowledge: "Phân tách tầng giám sát OS với tầng nghiệp vụ ứng dụng: event từ provider `Service Control Manager` (kênh System) chỉ biết trạng thái ở biên ngoài như 'tiến trình thoát bất ngờ', 'không phản hồi trong 30 giây' hay 'thiếu quyền Logon'; còn nguyên nhân chi tiết bên trong (NullReference, lỗi kết nối SQL, sai định dạng config) nằm trong Application Event Log hoặc file log riêng của ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ dùng Get-WinEvent để lọc sự kiện theo provider, event ID và khoảng thời gian ra sao?"
+        knowledge: "Sử dụng PowerShell `Get-WinEvent -FilterHashtable` để truy vấn nhanh (đẩy bộ lọc xuống nhân thay vì lọc pipeline chậm như `Where-Object`): truyền `LogName='System'`, `ProviderName='Service Control Manager'`, `Id=@(7000,7001,7009,7031,7034)`, `StartTime`/`EndTime`, giúp tổng hợp sự cố trên một hoặc nhiều máy chủ từ xa nhanh chóng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn sẽ xác định nguyên nhân Error 1068 khi dependency service không khởi động được như thế nào?"
+        knowledge: "Áp dụng truy vết ngược chuỗi phụ thuộc khi gặp mã lỗi `1068`: dùng `sc qc <service>` hoặc `Get-Service <service> -RequiredServices` lấy danh sách toàn bộ service/driver tiền đề; kiểm tra trạng thái và `StartType` của từng thành phần tiền đề (xem có bị `Disabled` không); đọc Event ID `7001` và `7000` trong System Log để tìm đúng service gốc đầu tiên trong chuỗi bị lỗi và xử lý từ gốc đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn sẽ phân biệt lỗi service timeout với lỗi executable thoát ngay sau khi được khởi chạy ra sao?"
+        knowledge: "Phân biệt hai mã lỗi đặc trưng của SCM: lỗi timeout (`Error 1053` / Event `7009` - mặc định 30000ms trong `ServicesPipeTimeout`) xảy ra khi tiến trình đã được `CreateProcess` tạo thành công (thậm chí chạy được một lúc) nhưng quên gọi `StartServiceCtrlDispatcher` hoặc kẹt hàm `OnStart` không báo `RUNNING` kịp cho SCM; lỗi thoát ngay (`Error 1067` / Event `7034`) xảy ra khi binary crash hoặc return sớm ngay khi khởi động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        question: "Bạn sẽ giải thích service control handler báo START_PENDING, checkpoint và wait hint giúp SCM theo dõi khởi động kéo dài như thế nào?"
+        knowledge: "Hiểu giao thức giữ sống kết nối giữa ứng dụng và SCM khi khởi tạo lâu: ứng dụng báo trạng thái `SERVICE_START_PENDING` kèm `dwWaitHint` (thời gian dự kiến tối đa cho bước hiện tại) và liên tục gọi `SetServiceStatus` tăng dần giá trị `dwCheckPoint` trước khi hết wait hint. Nếu giá trị checkpoint tăng đều, SCM hiểu service vẫn đang tiến triển chứ không bị treo và tiếp tục chờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 23
+        question: "Bạn sẽ kiểm tra service bị treo ở trạng thái START_PENDING hoặc STOP_PENDING bằng những dữ liệu nào?"
+        knowledge: "Thu thập bằng chứng khi tiến trình kẹt ở trạng thái chuyển tiếp: dùng `sc queryex <name>` lấy `PID` và `CHECKPOINT`/`WAIT_HINT`; kiểm tra CPU/I/O/Network wait của PID đó qua Task Manager/Resource Monitor/Process Explorer; kiểm tra call stack các thread (qua Process Explorer hoặc tạo memory dump `procdump` trước khi buộc dừng) để xác định thread khởi tạo/shutdown đang bị deadlock hay chờ tài nguyên mạng/đĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Tài khoản thực thi, phân quyền và cô lập trên Windows Services"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định process ID của service và kiểm tra nhiều service cùng chia sẻ một process svchost như thế nào?"
+        knowledge: "Sử dụng các công cụ kiểm tra ánh xạ service-PID trên Windows: `tasklist /svc` liệt kê từng `svchost.exe` PID kèm danh sách tất cả service chạy bên trong nó; `sc queryex <name>` hoặc `Get-CimInstance Win32_Service` trả về `ProcessId` và `ServiceType` (`WIN32_OWN_PROCESS` vs `WIN32_SHARE_PROCESS` nhóm theo tham số `-k` trong `ImagePath`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt service chạy trong process riêng với service dùng chung process host về phạm vi ảnh hưởng khi crash ra sao?"
+        knowledge: "Phân biệt `SERVICE_WIN32_OWN_PROCESS` với `SERVICE_WIN32_SHARE_PROCESS` (như nhóm `svchost`): dùng chung process giúp tiết kiệm bộ nhớ RAM cho hàng chục service nhỏ của OS, nhưng nếu một service gặp lỗi truy cập bộ nhớ/crash tiến trình, toàn bộ các service anh em trong cùng process host đó đều chết theo (trên Windows 10/Server hiện đại tự tách từng service trên máy nhiều RAM để cô lập lỗi)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ cấu hình service account LocalSystem, LocalService hoặc NetworkService theo quyền cần thiết như thế nào?"
+        knowledge: "Phân biệt đặc quyền của 3 tài khoản tích hợp sẵn (built-in accounts): `LocalSystem` có gần như toàn quyền trên máy cục bộ và dùng tài khoản máy tính (`DOMAIN\\MACHINE$`) khi ra mạng; `LocalService` có đặc quyền tối thiểu cục bộ và ra mạng bằng phiên ẩn danh không xác thực; `NetworkService` có đặc quyền cục bộ tối thiểu tương tự LocalService nhưng ra mạng xác thực bằng tài khoản máy tính `MACHINE$`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đánh giá rủi ro chạy service bằng LocalSystem khi ứng dụng chỉ cần quyền đọc một thư mục dữ liệu ra sao?"
+        knowledge: "Nhận diện vi phạm nghiêm trọng nguyên tắc least privilege: tài khoản `LocalSystem` là thành viên quyền lực ngang trị viên cục bộ (sở hữu hầu hết privileges nhạy cảm và toàn quyền NTFS hệ thống). Nếu dịch vụ đó bị khai thác lỗ hổng (RCE/path traversal), kẻ tấn công lập tức chiếm quyền kiểm soát toàn bộ máy chủ, sửa Registry, đọc mọi secret và tấn công sang hệ thống khác dưới danh nghĩa máy chủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lựa chọn domain service account, group Managed Service Account hoặc virtual account cho service cần truy cập tài nguyên mạng như thế nào?"
+        knowledge: "Chọn đúng loại tài khoản theo phạm vi tài nguyên và gánh nặng quản trị mật khẩu: `Virtual Account` (`NT SERVICE\\<ServiceName>`) tự quản lý mật khẩu và phù hợp cho quyền cục bộ riêng biệt (kể cả ra mạng bằng danh tính máy); `gMSA` (group Managed Service Account) là lựa chọn tối ưu trong Active Directory cho service cần danh tính domain riêng để truy cập SQL/SMB share vì AD tự động xoay vòng mật khẩu 240-bit; `Domain Service Account` truyền thống chỉ dùng khi hạ tầng không hỗ trợ gMSA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định quyền Log on as a service cần cấp cho tài khoản service trong chính sách Windows ra sao?"
+        knowledge: "Hiểu quyền người dùng hệ thống `SeServiceLogonRight` (`Log on as a service`): SCM không cho phép khởi chạy một service dưới một tài khoản người dùng/domain thông thường nếu tài khoản đó chưa được gán quyền này (lỗi `1069: The service did not start due to a logon failure`). Quyền được cấu hình qua `secpol.msc` (`Local Policies -> User Rights Assignment`) hoặc tập trung qua Group Policy (GPO) ở Active Directory."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế ACL cho thư mục ứng dụng, log và dữ liệu để service account chỉ có quyền cần thiết như thế nào?"
+        knowledge: "Áp dụng phân quyền NTFS tối thiểu theo vai trò thư mục: thư mục chứa binary/executable chỉ cấp `Read & Execute` cho service account (quyền ghi chỉ dành cho `Administrators`/`SYSTEM` để chống thay thế mã thực thi); thư mục cấu hình chỉ cấp `Read`; thư mục log và dữ liệu runtime cấp `Modify` (hoặc `Write` + `Read`) riêng cho tài khoản/Service SID của service đó và chặn kế thừa quyền mở rộng nếu cần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ giải thích service SID giúp cấp quyền theo danh tính riêng của service thay vì cấp rộng cho tài khoản chạy chung ra sao?"
+        knowledge: "Hiểu cơ chế `Per-Service SID` (`NT SERVICE\\<ServiceName>`, bật qua `sc sidtype <name> unrestricted`): khi nhiều service cùng chạy dưới `LocalService` hoặc `NetworkService`, thay vì cấp quyền NTFS cho cả nhóm `NetworkService` (làm mọi service khác cùng tài khoản đọc lén được dữ liệu), Windows chèn thêm Service SID duy nhất vào access token của riêng service đó, cho phép gắn ACL đích danh chỉ duy nhất service đó truy cập được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ bảo vệ mật khẩu service account và lên kế hoạch rotation mà không gây gián đoạn service như thế nào?"
+        knowledge: "Vận dụng các phương án quản lý bí mật hiện đại trên Windows: ưu tiên tối đa `gMSA` (AD tự động đổi mật khẩu định kỳ mà SCM tự đồng bộ không cần can thiệp thủ công) hoặc `Virtual Account`; nếu buộc dùng tài khoản service thường có mật khẩu tĩnh, lưu mật khẩu trong Vault/PAM, áp dụng quy trình rotation đồng bộ cập nhật trên AD -> cập nhật cấu hình SCM (`sc config obj= ... password= ...`) -> restart có kiểm soát trong cửa sổ bảo trì."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân biệt quyền quản trị máy với quyền quản lý một service cụ thể khi phân quyền vận hành như thế nào?"
+        knowledge: "Hiểu khả năng ủy quyền chi tiết (Service DACL) qua `sc sdset` hoặc Group Policy Security Templates: thay vì thêm người vận hành ứng dụng vào nhóm `Administrators` toàn máy chủ để họ khởi động/dừng service, quản trị viên có thể cấp riêng quyền `RP` (Start), `WP` (Stop), `LC` (Query Status) trên chính service cụ thể đó cho nhóm vận hành không đặc quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ kiểm tra vì sao service chạy được dưới tài khoản tương tác nhưng thất bại khi chạy dưới service account ra sao?"
+        knowledge: "Đối chiếu các khác biệt môi trường giữa phiên tương tác (Interactive Session) và ngữ cảnh Service Account: kiểm tra quyền `SeServiceLogonRight`, biến môi trường user (vs System environment variables), ánh xạ ổ đĩa mạng (mapped drives `Z:` không tồn tại ở Session 0, phải dùng đường dẫn UNC), thư mục profile/AppData/HKCU Registry riêng, quyền NTFS/Registry và chứng chỉ trong `CurrentUser` certificate store thay vì `LocalMachine`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xác định ảnh hưởng của session isolation đến service không có giao diện người dùng trên Windows như thế nào?"
+        knowledge: "Hiểu cơ chế `Session 0 Isolation` (từ Windows Vista/Server 2008 trở đi): mọi Windows service đều chạy trong Session 0 tách biệt hoàn toàn khỏi Session 1, 2... nơi người dùng đăng nhập giao diện đồ họa. Hệ quả là service không thể hiển thị hộp thoại/UI cho người dùng (nếu gọi hàm GUI sẽ treo chờ phản hồi vô hạn), không dùng chung biến hoặc đối tượng kernel cục bộ không có tiền tố `Global\\` với phiên người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ xử lý service cần truy cập network share khi chạy dưới tài khoản LocalSystem hoặc LocalService ra sao?"
+        knowledge: "Hiểu danh tính mạng khi truy cập SMB/UNC share từ Windows service: `LocalService` đi ra mạng dưới danh nghĩa ẩn danh (`ANONYMOUS LOGON`) nên hầu như luôn bị file server từ chối; `LocalSystem` và `NetworkService` đi ra mạng bằng tài khoản máy tính `DOMAIN\\HOSTNAME$` (chỉ hoạt động nếu cùng domain AD và đã cấp quyền cho computer account trên share, đồng thời không bảo vệ quyền cục bộ tốt). Giải pháp chuẩn là chuyển sang chạy dưới `gMSA` hoặc `Domain Service Account` chuyên biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Quản lý Daemon và Agent trên macOS với launchd"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả launchd quản lý daemon và agent trên macOS theo domain và vòng đời như thế nào?"
+        knowledge: "Hiểu kiến trúc `launchd` (PID 1 trên macOS): `launchd` quản lý dịch vụ qua các file cấu hình `.plist` (Property List) phân chia theo domain (`system`, `user/<uid>`, `gui/<uid>`) và mô hình khởi động theo sự kiện/nhu cầu; service phải chạy ở chế độ foreground (không được tự `fork`/daemonize), nếu thoát ra ngoài `launchd` có thể tự khởi động lại theo chính sách `KeepAlive`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt LaunchDaemons với LaunchAgents về ngữ cảnh chạy, quyền và thời điểm khởi động ra sao?"
+        knowledge: "Phân tách hai loại dịch vụ cốt lõi của macOS: `LaunchDaemons` (`/Library/LaunchDaemons`, `/System/Library/LaunchDaemons`) chạy ở cấp hệ thống (domain `system`) ngay khi boot trước khi có người dùng đăng nhập, mặc định chạy bằng `root` (hoặc tài khoản chỉ định qua `UserName`) và không tương tác GUI; `LaunchAgents` (`/Library/LaunchAgents`, `~/Library/LaunchAgents`) chạy theo phiên người dùng sau khi login trong ngữ cảnh quyền của user đó và có quyền truy cập phiên đồ họa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định khi nào dùng LaunchDaemon ở cấp hệ thống và khi nào dùng LaunchAgent trong phiên người dùng như thế nào?"
+        knowledge: "Chọn đúng loại theo thời điểm hoạt động và yêu cầu tương tác: dùng `LaunchDaemon` cho dịch vụ nền máy chủ, web/database, agent bảo mật hoặc dịch vụ phải chạy 24/7 ngay khi máy khởi động mà không cần ai đăng nhập; dùng `LaunchAgent` cho ứng dụng menu bar, đồng bộ dữ liệu theo user hiện tại, hoặc tác vụ cần hiển thị giao diện/truy cập Keychain phiên người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ mô tả cấu trúc property list với Label, ProgramArguments và RunAtLoad trong cấu hình launchd ra sao?"
+        knowledge: "Nắm các khóa XML bắt buộc và cơ bản trong file `.plist`: `Label` là chuỗi định danh duy nhất kiểu reverse-DNS (vd `com.example.myservice`, thường trùng tên file `.plist`); `ProgramArguments` là mảng chuỗi gồm đường dẫn tuyệt đối tới binary ở phần tử đầu và từng tham số ở các phần tử sau; `RunAtLoad` (boolean) yêu cầu `launchd` khởi chạy tiến trình ngay khi file `.plist` được nạp vào domain."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt Program với ProgramArguments và kiểm tra lỗi đường dẫn executable trong plist như thế nào?"
+        knowledge: "Hiểu quy tắc phân giải lệnh thực thi của `launchd`: khóa `Program` chỉ nhận chuỗi đường dẫn file thực thi đơn lẻ (không kèm tham số), còn `ProgramArguments` nhận mảng đối số kiểu `argv[]` (với `argv[0]` là binary). Nếu nhồi cả lệnh lẫn tham số vào một chuỗi trong `Program` hoặc thiếu đường dẫn tuyệt đối (vì `launchd` không dùng `PATH` shell), dịch vụ sẽ lỗi thực thi (như exit code `78`/`EX_CONFIG` hoặc `No such file`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giải thích KeepAlive điều khiển việc launchd duy trì process theo những điều kiện nào?"
+        knowledge: "Nắm cách cấu hình `KeepAlive` dạng boolean hoặc dictionary trong `.plist`: đặt `true` ép `launchd` luôn khởi động lại tiến trình bất kể nó thoát ra sao; dạng dictionary cho phép điều kiện hóa chi tiết như `SuccessfulExit` (`false` chỉ restart khi thoát mã khác 0, tương tự `on-failure`), `Crashed` (`true` chỉ restart khi chết do signal), `PathState` (chỉ chạy khi có/không file) hoặc `NetworkState`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ lựa chọn RunAtLoad và StartInterval cho service cần chạy ngay khi nạp hoặc chạy định kỳ như thế nào?"
+        knowledge: "Phân biệt hai cơ chế kích hoạt của `launchd`: `RunAtLoad=true` chạy service ngay lập tức tại thời điểm `bootstrap`/boot (thường đi kèm `KeepAlive` cho daemon chạy liên tục); `StartInterval=<giây>` chạy định kỳ lặp lại sau mỗi khoảng giây cố định (hoặc `StartCalendarInterval` cho lịch giờ/ngày cụ thể giống cron) đối với tác vụ ngắn hạn chạy xong rồi thoát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định cách đặt UserName, GroupName và WorkingDirectory trong LaunchDaemon theo nguyên tắc quyền tối thiểu ra sao?"
+        knowledge: "Cấu hình ngữ cảnh thực thi an toàn cho `LaunchDaemon`: mặc dù file `.plist` trong `/Library/LaunchDaemons` phải thuộc sở hữu `root:wheel`, bên trong cần khai báo rõ khóa `UserName` và `GroupName` trỏ tới tài khoản hệ thống chuyên biệt không đặc quyền (vd `_myservice`) để `launchd` hạ quyền trước khi chạy binary, kèm `WorkingDirectory` trỏ tới thư mục làm việc hợp lệ mà user đó có quyền truy cập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ cấu hình StandardOutPath và StandardErrorPath để thu thập log cho service macOS như thế nào?"
+        knowledge: "Hiểu cơ chế chuyển hướng luồng xuất chuẩn của `launchd`: mặc định stdout/stderr của job trong `launchd` không tự động lưu vào file dễ đọc; khai báo đường dẫn tuyệt đối cho `StandardOutPath` và `StandardErrorPath` trong `.plist` tới thư mục mà tài khoản chạy service (`UserName`) có quyền ghi (kết hợp cấu hình xoay vòng log riêng vì `launchd` không tự rotate các file log này)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân biệt launchctl bootstrap, bootout, kickstart và print trong quản lý service ra sao?"
+        knowledge: "Nắm bộ lệnh `launchctl` hiện đại (thay thế `load`/`unload` cũ): `bootstrap <domain> <plist>` nạp và đăng ký dịch vụ vào domain; `bootout <domain>/<label>` (hoặc `<plist>`) dừng dịch vụ và gỡ đăng ký khỏi domain; `kickstart [-k] <service-target>` ép khởi chạy ngay (hoặc kill rồi chạy lại với `-k`); `print <service-target>` in toàn bộ trạng thái runtime, PID, last exit code và biến môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xác định domain system, gui và user khi kiểm tra một LaunchAgent hoặc LaunchDaemon như thế nào?"
+        knowledge: "Hiểu định danh target theo domain của `launchctl`: `system/<label>` áp dụng cho mọi `LaunchDaemons` chạy toàn máy; `gui/<uid>/<label>` áp dụng cho `LaunchAgents` gắn với phiên giao diện đồ họa của user có UID tương ứng (kiểm tra bằng `id -u`); `user/<uid>/<label>` áp dụng cho ngữ cảnh nền của user độc lập với phiên GUI. Dùng sai domain khiến `launchctl` báo không tìm thấy service."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ chẩn đoán vì sao một plist hợp lệ về cú pháp nhưng launchd không nạp service như thế nào?"
+        knowledge: "Kiểm tra các điều kiện nạp ngoài cú pháp XML/plist: kiểm tra quyền sở hữu và mode file `.plist` (không được cho group/other ghi); kiểm tra khóa `Disabled` có đang đặt `true` hoặc bị ghi đè trạng thái disable trong database hệ thống (`/var/db/com.apple.xpc.launchd/disabled.*.plist`, xử lý bằng `launchctl enable`); kiểm tra đúng domain (`system` vs `gui/<uid>`) và đường dẫn binary tồn tại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ sử dụng plutil để kiểm tra định dạng property list và launchctl để xác minh trạng thái service ra sao?"
+        knowledge: "Kết hợp xác minh tĩnh và động trên macOS: chạy `plutil -lint <file.plist>` để bắt lỗi cú pháp XML, thẻ đóng mở hoặc kiểu dữ liệu trước khi nạp; sau đó dùng `launchctl print system/<label>` (hoặc `gui/<uid>/<label>`) để xác nhận service đã nằm trong domain, kiểm tra `state = running`, `pid`, `runs`, `last exit code` và đường dẫn binary thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ phân tích log từ unified logging khi service macOS khởi động rồi thoát ngay như thế nào?"
+        knowledge: "Vận dụng hệ thống Unified Logging của macOS qua lệnh `log show` hoặc `log stream`: lọc theo tiến trình `launchd` hoặc tên binary/label (`--predicate 'process == \"myservice\" OR eventMessage CONTAINS \"com.example.myservice\"' --last 10m --info --debug`), kết hợp đọc file `StandardErrorPath` và mã lỗi từ `launchctl print` (như `EX_CONFIG` 78 hoặc `spawn failed`) để tìm nguyên nhân thoát sớm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ xác định quyền file và thư mục cần có cho LaunchDaemon để tránh launchd từ chối nạp cấu hình ra sao?"
+        knowledge: "Tuân thủ yêu cầu bảo mật chặt chẽ của `launchd` khi nạp `LaunchDaemon`: file `.plist` trong `/Library/LaunchDaemons/` (và thư mục chứa nó) bắt buộc phải thuộc sở hữu `root:wheel` với quyền `0644` (chỉ root được quyền ghi, tuyệt đối không cấp quyền `w` cho group hay other để tránh người dùng thường chèn mã thực thi dưới quyền root), nếu sai `launchd` từ chối nạp với thông báo lỗi quyền/bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ xử lý trường hợp LaunchAgent chạy đúng trong phiên người dùng nhưng không hoạt động trước khi đăng nhập như thế nào?"
+        knowledge: "Hiểu giới hạn vòng đời theo phiên đăng nhập của `LaunchAgent`: `LaunchAgent` chỉ được `launchd` nạp vào `gui/<uid>` domain sau khi người dùng thực hiện đăng nhập thành công. Nếu yêu cầu nghiệp vụ đòi hỏi dịch vụ phải chạy ngay từ lúc máy boot trước khi ai login (hoặc tiếp tục chạy sau logout), cần chuyển đổi cấu hình thành `LaunchDaemon` đặt tại `/Library/LaunchDaemons/` (kèm `UserName` không đặc quyền nếu không cần root)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ thiết kế cơ chế restart có kiểm soát cho một daemon macOS khi process thoát bất thường ra sao?"
+        knowledge: "Áp dụng các khóa kiểm soát chống crash loop trong `.plist`: dùng `KeepAlive` cấu trúc `{ SuccessfulExit = false }` (chỉ khởi động lại khi thoát lỗi khác 0, tôn trọng dừng sạch) kết hợp `ThrottleInterval` (số giây tối thiểu giữa hai lần thử khởi chạy lại, mặc định 10 giây; nên tăng lên khi cần backoff tránh quá tải CPU/log nếu ứng dụng hỏng cấu hình)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ xác định tác động của việc thay đổi plist trong lúc service đang chạy và quy trình nạp lại cấu hình như thế nào?"
+        knowledge: "Hiểu cơ chế snapshot cấu hình của `launchd`: khi sửa file `.plist` trên đĩa trong lúc job đang chạy, `launchd` không tự động đọc lại thay đổi đó ngay lập tức; thậm chí chạy `bootout` bằng file `.plist` đã sửa nếu đổi `Label` sẽ báo lỗi. Quy trình chuẩn là chạy `launchctl bootout <domain>/<label>` (trước khi sửa hoặc theo label cũ) -> cập nhật và `plutil -lint` file `.plist` -> chạy `launchctl bootstrap <domain> <plist>`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ so sánh cơ chế dependency của launchd với systemd và Windows SCM về cách mô hình hóa thứ tự khởi động ra sao?"
+        knowledge: "Đối chiếu triết lý xử lý phụ thuộc: `systemd` và `Windows SCM` hỗ trợ khai báo trực tiếp đồ thị phụ thuộc tường minh (`After`/`Requires`/`Wants` và `DependOnService`) để giữ thứ tự khởi chạy tuần tự; ngược lại `launchd` cố tình không hỗ trợ khai báo `After=serviceB` giữa các daemon mà khuyến khích mô hình khởi chạy song song theo sự kiện (`Sockets`/XPC Mach services, `PathState`, `NetworkState`) và yêu cầu ứng dụng tự retry/chờ kết nối downstream sẵn sàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Bảo mật tối thiểu, triển khai đa nền tảng và khả năng phục hồi"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế cấu hình service đa nền tảng sao cho giữ cùng mục đích vận hành dù mỗi hệ điều hành có cơ chế khác nhau như thế nào?"
+        knowledge: "Xây dựng chuẩn đặc tả vận hành độc lập với hệ điều hành (service contract): định nghĩa rõ các thông số bắt buộc (lệnh chạy foreground, file cấu hình, tài khoản riêng ít quyền, thư mục log/state, cổng lắng nghe, cơ chế shutdown graceful, giới hạn restart và health check); sau đó ánh xạ nhất quán sang directive tương đương của `systemd` (Linux), `SCM`/PowerShell (Windows) và `launchd` (macOS) thông qua template."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt cấu hình service được quản lý bởi package installer với cấu hình được triển khai bằng công cụ quản lý cấu hình ra sao?"
+        knowledge: "Hiểu xung đột quyền sở hữu file cấu hình khi phối hợp hai công cụ: package installer (`.deb`/`.rpm`/`.msi`/`.pkg`) cung cấp bộ unit/service mặc định có thể bị ghi đè khi nâng cấp phần mềm; công cụ Configuration Management (Ansible/Chef/Puppet) quản lý trạng thái mong muốn theo môi trường. Nguyên tắc chuẩn là không sửa thẳng file của package mà dùng cơ chế override riêng (systemd drop-in `.d/*.conf`, file config ngoài) và quản lý idempotent qua CM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xây dựng quy trình cài đặt, nâng cấp và gỡ service có thể chạy lặp lại mà không tạo trạng thái thừa như thế nào?"
+        knowledge: "Áp dụng tính lũy đẳng (idempotency) và dọn dẹp sạch trong script/CM: khi cài hoặc nâng cấp chỉ cập nhật file cấu hình nếu thay đổi, reload daemon và restart có điều kiện; khi gỡ bỏ (`uninstall`) phải dừng tiến trình hoàn toàn, `disable`/`bootout`/`sc delete` đăng ký service, xóa unit/plist/registry và tùy chọn dọn hoặc giữ rõ ràng thư mục runtime/PID/state để lần cài lại không vướng trạng thái cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định cách lưu cấu hình và dữ liệu runtime tách biệt với thư mục binary của service ra sao?"
+        knowledge: "Tuân thủ chuẩn phân cấp thư mục hệ điều hành (FHS trên Linux/macOS, Program Files vs ProgramData trên Windows): đặt binary bất biến tại `/usr/local/bin` hoặc `Program Files` (chỉ admin có quyền ghi); file cấu hình đặt tại `/etc/<app>` hoặc `ProgramData\\<app>\\config`; dữ liệu bền vững đặt tại `/var/lib/<app>`; log tại `/var/log/<app>`; file tạm/PID tại `/run/<app>`, giúp dễ backup, nâng cấp không mất dữ liệu và dễ siết chặt quyền read-only lên thư mục mã nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế quản lý secret cho service trên Linux, Windows và macOS mà không nhúng mật khẩu vào command line như thế nào?"
+        knowledge: "Loại bỏ nguy cơ lộ bí mật qua bảng tiến trình (`ps aux`/`Get-CimInstance` hiện nguyên đối số CLI cho mọi user): truyền secret qua file cấu hình quyền đọc `0600` chỉ dành cho service account, systemd `LoadCredential=`/`EnvironmentFile=`, Windows DPAPI/Credential Manager/gMSA hoặc macOS Keychain/file được bảo vệ ACL, kết hợp nạp từ Secret Manager (Vault) thay vì truyền trực tiếp qua tham số dòng lệnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ lựa chọn tài khoản service riêng cho từng ứng dụng thay vì dùng chung một tài khoản dựa trên rủi ro nào?"
+        knowledge: "Đánh giá rủi ro di chuyển ngang (lateral movement) và bán kính ảnh hưởng (blast radius): nếu nhiều dịch vụ dùng chung một tài khoản (như dùng chung user `app` hoặc `NetworkService` không có Service SID), một lỗ hổng RCE ở dịch vụ ít quan trọng cũng cho phép kẻ tấn công đọc secret, sửa dữ liệu hoặc gửi tín hiệu `kill` sang mọi dịch vụ khác chạy cùng tài khoản đó. Tách tài khoản riêng giúp cô lập tuyệt đối tài nguyên từng dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ áp dụng nguyên tắc least privilege cho quyền đọc file, ghi log, mở cổng mạng và truy cập tài nguyên như thế nào?"
+        knowledge: "Rà soát và thu hẹp từng chiều quyền của tài khoản dịch vụ: thư mục binary/config chỉ cho quyền đọc (`r`/`rx`); chỉ mở quyền ghi (`rw`) ở đúng thư mục data/log cần thiết; không dùng root/LocalSystem nếu không cần (dùng `CAP_NET_BIND_SERVICE` nếu mở cổng < 1024); giới hạn địa chỉ bind và firewall; và chặn quyền truy cập DB/API bên ngoài ở mức vai trò tối thiểu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt quyền filesystem, quyền mạng và quyền IPC cần thiết của service trong quá trình hardening ra sao?"
+        knowledge: "Tách biệt 3 bề mặt tương tác khi làm cứng cấu hình (hardening): `quyền filesystem` kiểm soát đọc/ghi tệp và thư mục qua DAC/ACL/systemd `ProtectSystem`; `quyền mạng` giới hạn họ giao thức (`RestrictAddressFamilies`), interface lắng nghe và firewall outbound/inbound; `quyền IPC` kiểm soát quyền giao tiếp chia sẻ bộ nhớ, Unix domain socket, named pipe hay D-Bus để tiến trình không lạm dụng kênh nội bộ leo thang đặc quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ giới hạn service chỉ lắng nghe trên interface hoặc cổng cần thiết và xác minh điều đó như thế nào?"
+        knowledge: "Áp dụng nguyên tắc không phơi bày `0.0.0.0` (wildcard) nếu dịch vụ chỉ phục vụ nội bộ máy chủ hoặc một mạng riêng: cấu hình ứng dụng bind cụ thể vào `127.0.0.1` hoặc IP của interface nội bộ, kết hợp firewall host (`nftables`/`ufw`/`Windows Firewall`). Xác minh thực tế bằng `ss -tulnp` (Linux), `Get-NetTCPConnection` (Windows) hoặc `lsof -i` (macOS) kiểm tra cột `Local Address`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xác định rủi ro khi service chạy với quyền cao nhưng nạp plugin hoặc file cấu hình do người dùng khác ghi ra sao?"
+        knowledge: "Nhận diện lỗ hổng leo thang đặc quyền kinh điển (Untrusted Search Path / Arbitrary Code Execution via Config/Plugin): nếu một service chạy dưới `root`/`LocalSystem` đọc file cấu hình, script hook hay thư viện động (`.so`/`.dll`) nằm trong thư mục mà user thường có quyền sửa, user đó có thể chèn mã độc hoặc đổi lệnh thực thi để chạy mã dưới quyền cao nhất ngay lần restart/reload kế tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ kiểm soát quyền sửa executable, unit file, plist hoặc registry entry của service như thế nào?"
+        knowledge: "Khóa chặt toàn bộ chuỗi định nghĩa khởi chạy dịch vụ (Service Integrity): file binary, thư viện phụ thuộc, file `.service`/drop-in (`/etc/systemd/system`), file `.plist` (`/Library/LaunchDaemons`) và khóa Registry `HKLM\\SYSTEM\\CurrentControlSet\\Services\\<Name>` (kèm kiểm tra `ImagePath` có ngoặc kép) phải chỉ cho phép `root`/`Administrators`/`SYSTEM` ghi, cấm tuyệt đối quyền ghi từ service account hay user thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ đánh giá tác động của việc bật auto-restart khi service gặp lỗi do cấu hình hoặc dữ liệu hỏng ra sao?"
+        knowledge: "Phân tích ranh giới hữu ích của auto-restart: tự động khởi động lại chỉ giải quyết được lỗi nhất thời (transient failure, rò rỉ bộ nhớ chậm, mất kết nối ngắn); nếu nguyên nhân là lỗi tất định (cấu hình sai cú pháp, thiếu chứng chỉ, file dữ liệu corrupt), auto-restart vô điều kiện sẽ tạo crash loop liên tục đốt CPU, làm đầy đĩa log, thậm chí gây hỏng thêm dữ liệu nếu ứng dụng thực hiện ghi nửa chừng trước khi sập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ thiết kế backoff và giới hạn restart để tránh service crash loop làm quá tải máy chủ như thế nào?"
+        knowledge: "Kết hợp độ trễ giãn cách (backoff) và ngưỡng cắt mạch (circuit breaker) ở tầng supervisor: trên systemd đặt `RestartSec=` đủ lớn (vd 5-10s) cùng `StartLimitBurst` / `StartLimitIntervalSec` để ngắt ở `start-limit-hit`; trên Windows SCM dùng tab Recovery tăng dần delay từ First -> Second -> Subsequent failure rồi dừng thử lại kèm alert; trên macOS launchd tăng `ThrottleInterval`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ phân biệt process supervisor với cơ chế retry ở tầng ứng dụng khi downstream không sẵn sàng ra sao?"
+        knowledge: "Phân tách trách nhiệm phục hồi giữa tầng OS và tầng code: `process supervisor` chỉ phát hiện khi cả tiến trình bị chết và khởi động lại từ đầu (tốn chi phí boot lại runtime và mất sạch state trong RAM); `application-level retry` (với exponential backoff + jitter + circuit breaker) xử lý mất kết nối tạm thời tới DB/API mà vẫn giữ tiến trình sống, trả về mã readiness chưa sẵn sàng hoặc phục vụ một phần tính năng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ xác định service nên chờ dependency, retry có giới hạn hay khởi động rồi degrade functionality theo tiêu chí nào?"
+        knowledge: "Dựa vào tính thiết yếu của từng phụ thuộc đối với chức năng cốt lõi: với phụ thuộc cục bộ bắt buộc để chạy (mount volume, file config) thì để supervisor chờ trước khi start; với phụ thuộc mạng bên ngoài (DB chính) nên khởi động rồi retry kết nối có giới hạn ở app kèm báo `readiness=false` (tránh crash loop lúc boot đồng thời); với phụ thuộc phụ trợ (analytics, cache phụ) thì khởi động bình thường và degrade tính năng đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ thiết kế shutdown timeout để service có đủ thời gian flush dữ liệu nhưng không chặn máy tắt vô hạn ra sao?"
+        knowledge: "Cân đối thời gian tắt sạch và SLA khởi động lại: đo thời gian thực tế để xử lý nốt request dài nhất + flush buffer/DB checkpoint, đặt `TimeoutStopSec` (hoặc wait hint Windows) lớn hơn mức đó một khoảng an toàn (vd 30-60s) nhưng luôn hữu hạn; đồng thời đảm bảo ứng dụng thoát sớm ngay khi dọn xong thay vì ngủ chờ hết timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ xử lý signal hoặc control request dừng service khi ứng dụng có worker thread và queue đang hoạt động như thế nào?"
+        knowledge: "Thiết kế luồng shutdown đồng bộ bên trong ứng dụng: bắt `SIGTERM`/`SIGINT` (Unix) hoặc `OnStop` (Windows) -> đặt cờ `shutting_down` -> đóng cửa tiếp nhận request/message mới từ queue -> chờ các worker thread hoàn thành công việc đang chạy dở (kèm deadline nội bộ nhỏ hơn `TimeoutStopSec` của supervisor) -> commit offset/flush file -> giải phóng kết nối và thoát sạch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ xác định cách ngăn nhiều instance của cùng service chạy đồng thời khi ứng dụng chỉ hỗ trợ một instance như thế nào?"
+        knowledge: "Sử dụng cơ chế khóa độc quyền ở cả hai lớp: ở lớp supervisor, một service unit/SCM name chuẩn vốn chỉ duy trì một instance (trừ khi dùng template `@` hoặc chạy thủ công thêm từ shell); ở lớp ứng dụng, dùng cơ chế khóa do kernel thu hồi tự động khi process chết như `flock()` trên file lock trong `/run` (Unix) hoặc Named Mutex (`Global\\...`) trên Windows để chặn khởi chạy bản thứ hai từ terminal."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ quản lý PID file hoặc lock file để tránh nhận nhầm process và xử lý file cũ sau crash ra sao?"
+        knowledge: "Hiểu điểm yếu của PID file thuần túy (nếu process crash không kịp xóa PID file, OS có thể tái sử dụng đúng số PID đó cho tiến trình khác khiến script kiểm tra nhận nhầm): giải pháp chuẩn là kết hợp ghi PID vào file đồng thời giữ `flock()` (advisory lock) trên file đó (vì kernel tự giải phóng `flock` ngay khi process chết kể cả `SIGKILL`), hoặc dựa vào theo dõi cgroup của `systemd`/SCM thay cho PID file."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ phân biệt service process còn sống với cổng mạng đang lắng nghe nhưng không phản hồi request như thế nào?"
+        knowledge: "Phân biệt các mức độ treo của ứng dụng: `process alive` chỉ xác nhận tiến trình chưa thoát; `port listening` chỉ chứng minh socket vẫn mở ở kernel và TCP handshake (SYN/ACK) có thể vẫn thành công trong backlog; nhưng nếu toàn bộ worker thread bị deadlock hoặc event loop bị chặn, client kết nối được nhưng request bị timeout không có phản hồi HTTP/RPC. Cần probe cấp ứng dụng có timeout chặt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn sẽ kết hợp process health, endpoint health và kiểm tra nghiệp vụ để đánh giá service readiness ra sao?"
+        knowledge: "Xây dựng chiến lược kiểm tra sức khỏe phân tầng: (1) Supervisor xác nhận tiến trình đang active và không restart loop; (2) Endpoint liveness (`/healthz`) xác nhận tiến trình không bị deadlock nội bộ; (3) Endpoint readiness (`/readyz`) xác nhận đã nạp xong cấu hình, kết nối được DB/queue thiết yếu và sẵn sàng nhận traffic; (4) Synthetic check định kỳ kiểm chứng luồng nghiệp vụ thực tế hoạt động đúng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Giám sát dịch vụ, tập trung log và chẩn đoán sự cố vận hành"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế monitoring cho service bằng trạng thái, restart count, uptime, resource usage và tỷ lệ request lỗi như thế nào?"
+        knowledge: "Xây dựng bộ chỉ số giám sát toàn diện ở cả mức OS và ứng dụng: thu thập trạng thái unit/SCM (`active`, `failed`, `running`), số lần restart (`NRestarts` hoặc SCM Event `7031`/`7034`) và uptime tiến trình (phát hiện flapping); kết hợp tài nguyên tiến trình/cgroup (CPU, RSS memory, file descriptors/handles) và RED metrics ở tầng ứng dụng (request rate, error rate 5xx, latency p99)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định metric nào giúp phát hiện service restart liên tục trước khi người dùng báo lỗi ra sao?"
+        knowledge: "Theo dõi trực tiếp các tín hiệu bất ổn sớm của vòng đời tiến trình: độ tăng của bộ đếm `NRestarts` (systemd), sự sụt giảm đột ngột về `0` lặp đi lặp lại của `process_start_time_seconds`/uptime, hoặc tần suất tăng vọt các sự kiện khởi tạo lại trong `journald`/Event Viewer (`7031`/`7034`/`7036`) ngay cả khi health check giữa hai lần restart tình cờ trả về OK."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ chuẩn hóa log service theo timestamp, severity, service identity và correlation ID như thế nào?"
+        knowledge: "Áp dụng định dạng structured logging (như JSON) thống nhất xuyên suốt các nền tảng: chuẩn hóa trường `timestamp` theo ISO-8601 UTC (tránh lệch múi giờ khi gom log), `severity`/`level` (`INFO`, `WARN`, `ERROR`), `service`/`host`/`environment`, và đính kèm `correlation_id` / `trace_id` để ghép nối nhanh mọi log phát sinh từ cùng một giao dịch khi điều tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt stdout, stderr, journal, Windows Event Log và macOS unified logging trong chiến lược tập trung log ra sao?"
+        knowledge: "Hiểu cơ chế thu thập đặc thù của từng nền tảng để thiết kế agent thu thập đồng nhất: trên Linux systemd, ứng dụng chỉ cần ghi ra `stdout`/`stderr` để `journald` tự bắt kèm metadata cgroup (`_SYSTEMD_UNIT`); trên Windows, cần chuyển hướng log sang file có cấu trúc hoặc ghi Event Log có cấu trúc (do không có stdout daemon chuẩn như Linux); trên macOS, gom từ Unified Logging (`os_log`) và file `StandardOutPath`/`StandardErrorPath` rồi đẩy về hệ tập trung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định log nào cần giữ khi service khởi động thất bại trước khi logger của ứng dụng được khởi tạo như thế nào?"
+        knowledge: "Nắm ranh giới thời điểm khởi tạo logger ứng dụng: mọi lỗi xảy ra ở pha khởi động sớm (thiếu thư viện động, sai cú pháp CLI, lỗi bind cổng, thiếu file config, lỗi VM runtime/permissions) thường xuất ra `stderr` hoặc do chính supervisor ghi nhận (`systemd` journal / `SCM` System Event Log / `launchd` `StandardErrorPath`). Cần đảm bảo luôn thu thập và lưu giữ luồng log từ supervisor và `stderr` thô."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế retention và rotation cho service log để tránh đầy đĩa mà vẫn giữ đủ bằng chứng điều tra ra sao?"
+        knowledge: "Kết hợp chính sách giới hạn dung lượng cục bộ với đẩy sớm về kho tập trung: với file log trên đĩa dùng `logrotate` (Linux/macOS) hoặc cấu hình rotation tích hợp theo kích thước + số bản sao (`MaxSize`, `MaxBackups`, nén file cũ và dùng `copytruncate` hoặc gửi `SIGUSR1`/reopen tùy app); với `journald` cấu hình `SystemMaxUse` + `MaxRetentionSec`; và đẩy bản sao dài hạn sang hệ thống log tập trung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm tra log bị mất khi service chạy dưới tài khoản không có quyền ghi thư mục log như thế nào?"
+        knowledge: "Chẩn đoán sự cố im lặng mất log do phân quyền: kiểm tra log của chính supervisor (`journalctl -u`, Windows Event Viewer System/Application, `launchd` system log) xem có lỗi `EACCES`/`Permission denied` lúc khởi tạo appender không; đối chiếu UID/GID hoặc Service Account thực tế của service với quyền ghi/ownership trên thư mục log (và đường dẫn tệp cũ đã tồn tại do root tạo từ lần chạy thử nghiệm trước đó)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ bảo đảm log không chứa password, token hoặc dữ liệu người dùng nhạy cảm trong quá trình chẩn đoán ra sao?"
+        knowledge: "Áp dụng kiểm soát dữ liệu nhạy cảm ngay từ gốc phát sinh và tại tầng thu thập: không dump toàn bộ biến môi trường, header `Authorization`/`Cookie` hay chuỗi kết nối DB nguyên bản khi in lỗi khởi động; thiết lập bộ lọc masking/redaction trong logger ứng dụng và trong log agent (như Alloy/Fluent Bit) trước khi lưu trữ hoặc đẩy ra ngoài; hạn chế bật log `DEBUG` dài hạn trên production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt cảnh báo process down với cảnh báo service không hoàn thành công việc theo SLO như thế nào?"
+        knowledge: "Phân tách giám sát hạ tầng (symptom-free check) và giám sát độ tin cậy dịch vụ (SLO-based alerting): cảnh báo process down chỉ phát hiện khi tiến trình chết hoàn toàn; cảnh báo theo SLO đo trực tiếp tỷ lệ lỗi nghiệp vụ, độ trễ `p99`, tốc độ xử lý queue/backlog hoặc số job thành công so với mục tiêu, nhờ đó bắt được tình trạng service vẫn `active (running)` nhưng bị treo logic hoặc suy giảm chất lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ thiết kế cảnh báo khi service đang active nhưng dependency database hoặc queue không sẵn sàng ra sao?"
+        knowledge: "Kết hợp readiness check chi tiết và metric phụ thuộc: thiết kế endpoint `/readyz` trả mã 503 kèm thành phần lỗi khi mất kết nối DB/queue (trong khi `/healthz` vẫn giữ 200 để tránh restart vô ích), xuất metric trạng thái kết nối downstream (`dependency_up{name='db'} == 0`) và đếm số lỗi kết nối/retry tăng cao để bắn cảnh báo chính xác nguyên nhân nằm ở phụ thuộc chứ không phải tiến trình dịch vụ chết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ đánh giá thời gian phát hiện và phục hồi sự cố service bằng những chỉ số vận hành nào?"
+        knowledge: "Đo lường hiệu quả vận hành qua các mốc thời gian chuẩn SRE: `MTTD` (Mean Time to Detect - từ lúc service lỗi đến lúc alert kích hoạt), `MTTA` (thời gian xác nhận xử lý), `MTTR` (Mean Time to Recover - tổng thời gian tới khi nghiệp vụ phục hồi hoàn toàn), kết hợp theo dõi thời gian auto-restart của supervisor và thời gian khởi động ấm (warmup time) của ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xác định ngưỡng CPU, memory, handle hoặc file descriptor bất thường có thể làm service mất ổn định như thế nào?"
+        knowledge: "Thiết lập baseline bình thường và phát hiện sớm cạn kiệt tài nguyên tiến trình: theo dõi xu hướng tăng dần không hồi phục của RSS memory (memory leak dẫn tới OOM), số lượng file descriptors đang mở (`/proc/<pid>/fd` so với `LimitNOFILE` tránh lỗi `EMFILE: Too many open files`), số lượng Windows handles/threads và CPU throttling kéo dài trước khi dịch vụ bị sập đột ngột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ điều tra service bị kill bởi OOM hoặc resource limit bằng log và metric hệ điều hành ra sao?"
+        knowledge: "Xác nhận dấu vết can thiệp từ nhân hệ điều hành khi tiến trình biến mất đột ngột (`SIGKILL` / exit 137): trên Linux kiểm tra `systemctl status` (`oom-kill` trong `Result`), `dmesg -T` / `journalctl -k` tìm dòng `Out of memory: Killed process` hoặc `Memory cgroup out of memory` (phân biệt OOM toàn máy với OOM riêng do `MemoryMax` của cgroup); trên Windows kiểm tra Application/System log và commit limit/Job Object."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ phân biệt lỗi do cạn tài nguyên của process với lỗi do giới hạn cgroup hoặc job object như thế nào?"
+        knowledge: "So sánh mức sử dụng thực tế của tiến trình với hai loại trần giới hạn: giới hạn cấp process (`ulimit`/`LimitNOFILE`, `LimitNPROC`, heap limit của JVM) gây lỗi trực tiếp trong ứng dụng (`EMFILE`, `OutOfMemoryError`) khi hệ thống vẫn còn dư nhiều tài nguyên; giới hạn cấp cgroup/Job Object (`MemoryMax`, `CPUQuota`, `TasksMax`) áp dụng tổng cho cả nhóm tiến trình con (xem qua `/sys/fs/cgroup/.../memory.events` mục `oom_kill` hoặc `cpu.stat` `nr_throttled`) ngay cả khi mỗi process lẻ chưa chạm rlimit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ kiểm tra port conflict khi service thất bại vì một process khác đã chiếm cổng cần thiết ra sao?"
+        knowledge: "Khoanh vùng lỗi `EADDRINUSE` (`Address already in use`): đọc log service xác nhận cổng và IP gây xung đột, sau đó dùng `ss -tulnp | grep :<port>` (Linux), `netstat -ano` / `Get-NetTCPConnection -LocalPort <port>` (Windows) hoặc `lsof -i :<port>` (macOS) để tìm chính xác PID và tên tiến trình đang giữ cổng (kể cả socket ở trạng thái `TIME_WAIT` hay instance cũ chưa tắt sạch hoặc systemd `.socket` unit)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ xác định nguyên nhân service không truy cập được file hoặc thư mục dù tài khoản quản trị có thể truy cập như thế nào?"
+        knowledge: "Kiểm tra tuần tự từ tài khoản dịch vụ tới lớp cô lập sandbox: (1) xác nhận đúng `User`/`StartName`/`UserName` mà service đang chạy; (2) kiểm tra quyền trên từng thành phần đường dẫn cha (`namei -l` trên Linux, NTFS ACL + inheritance trên Windows); (3) kiểm tra lớp sandbox bổ sung của supervisor (systemd `ProtectSystem`, `ProtectHome`, `PrivateTmp`, `ReadWritePaths`), mount option (`ro`, `noexec`), và MAC (SELinux/AppArmor/macOS TCC)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ chẩn đoán service phụ thuộc DNS hoặc network khi máy vừa boot nhưng dịch vụ chưa sẵn sàng ra sao?"
+        knowledge: "Phân tích race condition lúc khởi động máy: đối chiếu timestamp lỗi `Name or service not known` / `Network is unreachable` trong log service với mốc hoàn tất cấu hình mạng (`systemd-networkd`/`NetworkManager`/`DNS resolver` hoặc Windows NLA). Khắc phục bằng `Wants=network-online.target` + `After=network-online.target` (hoặc `DependOnService` trên Windows) kết hợp cơ chế retry DNS/kết nối ở ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ kiểm tra service không khởi động sau reboot vì mount hoặc volume chưa được gắn như thế nào?"
+        knowledge: "Xác minh thứ tự giữa gắn kết lưu trữ và khởi chạy service khi boot: kiểm tra xem đường dẫn dữ liệu/binary của service có nằm trên phân vùng phụ, LVM, LUKS hay NFS/SMB mount không; kiểm tra log boot xem mount có lỗi trong `/etc/fstab` hoặc gắn chậm sau khi service chạy không; trên systemd bổ sung `RequiresMountsFor=<path>` (hoặc `.mount` dependency) để ép service chờ mount hoàn tất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ phân tích sự cố service chạy được thủ công nhưng thất bại khi khởi động tự động do environment khác nhau ra sao?"
+        knowledge: "So sánh đầy đủ ngữ cảnh thực thi giữa phiên shell tương tác của người dùng và môi trường sạch của service manager (`systemd`/`SCM`/`launchd`): kiểm tra tài khoản chạy khác nhau, thiếu biến môi trường nạp từ `.bashrc`/`.profile`, khác `PATH` tìm công cụ con, khác `WorkingDirectory` khi dùng đường dẫn tương đối, khác `umask`/`ulimit`, và thiếu kết nối mạng/display session lúc boot sớm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ xác định biến môi trường, working directory và PATH khác nhau giữa interactive shell và service context như thế nào?"
+        knowledge: "Kiểm tra trực tiếp môi trường thực tế đang áp vào tiến trình dịch vụ thay vì đoán theo terminal: đọc `/proc/<pid>/environ` và `/proc/<pid>/cwd` hoặc `systemctl show -p Environment` (Linux); dùng `launchctl print` xem `environment` (macOS); dùng Process Explorer hoặc `Get-CimInstance` kiểm tra System vs User Environment Variables (Windows). Khắc phục bằng đường dẫn tuyệt đối và khai báo tường minh `WorkingDirectory`/`EnvironmentFile`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn sẽ kiểm tra service bị lỗi sau khi certificate hết hạn hoặc credential rotation bằng log nào?"
+        knowledge: "Khoanh vùng sự cố bảo mật định kỳ bằng việc đối chiếu mốc thời gian lỗi với lịch xoay vòng chứng chỉ/mật khẩu: đọc log ứng dụng tìm lỗi TLS (`certificate has expired`, `x509`, `unable to verify`) hoặc lỗi auth (`401`, `Logon failure`, `password authentication failed`); đọc log của `SCM`/systemd xem lỗi `1069` (sai mật khẩu service account sau rotation) hoặc lỗi nạp key file mới do đổi quyền ownership khi ghi đè cert."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn sẽ xây dựng runbook cho lỗi service start timeout gồm kiểm tra dependency, quyền, binary, port và log ra sao?"
+        knowledge: "Chuẩn hóa từng bước kiểm tra nhanh trong runbook sự cố start timeout: (1) Kiểm tra log supervisor (`journalctl -u`, Event ID 7009, `launchctl`) xem timeout xảy ra ở `ExecStartPre`, `StartServiceCtrlDispatcher` hay chờ `sd_notify`; (2) Xác minh dependency/mount/network đã sẵn sàng; (3) Kiểm tra binary path, quyền thực thi và quyền thư mục; (4) Kiểm tra `ss`/`netstat` xem port conflict hoặc firewall treo kết nối DB lúc init; (5) Điều chỉnh `TimeoutStartSec` hoặc tối ưu bước khởi tạo nặng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        question: "Bạn sẽ thiết kế quy trình rollback service version khi bản phát hành mới làm crash loop hoặc tăng lỗi như thế nào?"
+        knowledge: "Xây dựng cơ chế quay lui nhanh chóng và an toàn: giữ lại bản artifact/package cũ (hoặc symlink phiên bản trước), lưu lịch sử cấu hình unit/plist/SCM trong Git/CM; khi canary hoặc triển khai phát hiện crash loop/tăng lỗi vượt ngưỡng SLO, thực hiện dừng service bản mới, khôi phục đúng binary + file cấu hình + schema tương thích của phiên bản trước, chạy `daemon-reload` + `reset-failed` (nếu cần), `start` lại và xác minh health check."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 23
+        question: "Bạn sẽ xác minh service đã phục hồi sau restart bằng kiểm tra health endpoint và hành vi nghiệp vụ ra sao?"
+        knowledge: "Tránh kết luận phục hồi quá sớm chỉ vì lệnh `start` trả về mã 0: thực hiện kiểm tra xác nhận 3 lớp gồm (1) trạng thái supervisor ổn định (`active (running)`/`RUNNING` không tăng `NRestarts` sau vài chục giây), (2) cổng mạng lắng nghe và `/readyz` trả 200 (chứng minh mọi kết nối DB/cache hoạt động), và (3) theo dõi log không có lỗi mới kèm một phép thử nghiệp vụ đầu-cuối (smoke transaction)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Xử lý tình huống lỗi thực tế và quy trình vận hành đa nền tảng"
+    questions:
+      - index: 0
+        question: "Nếu systemd báo active nhưng API không phản hồi, bạn sẽ kiểm tra socket, process, dependency và endpoint health theo thứ tự nào?"
+        knowledge: "Áp dụng chuỗi kiểm tra từ tầng tiến trình đến tầng ứng dụng: (1) kiểm tra `systemctl status` xác nhận `MainPID` còn sống và không đang `activating`/`Type=simple` giả tạo hoặc bị `NRestarts` ngầm; (2) kiểm tra `ss -tulnp` xem tiến trình có đang lắng nghe đúng IP/port không (và kiểm tra firewall cục bộ); (3) kiểm tra kết nối tới dependency (DB/DNS/cache) và tài nguyên cgroup/FD; (4) gọi trực tiếp health endpoint trên loopback (`curl -v 127.0.0.1:...`) và đọc `journalctl -u` xem request có treo ở thread pool hay deadlock không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu một systemd service restart liên tục với exit code khác không, bạn sẽ kết hợp journalctl, systemctl show và giới hạn restart để tìm nguyên nhân như thế nào?"
+        knowledge: "Thực hiện điều tra chuẩn cho vòng lặp restart: dùng `systemctl show <unit>` xem `ExecMainStatus`, `ExecMainCode`, `Result`, `NRestarts` và cấu hình `StartLimit*`/`RestartSec`; dùng `journalctl -u <unit> -b --since ...` đọc toàn bộ thông điệp ngay trước lần thoát đầu tiên (tránh chỉ xem đoạn spam sau cùng); nếu gặp `start-limit-hit`, sửa dứt điểm nguyên nhân gốc trong cấu hình/binary/quyền trước khi `reset-failed` và `start` lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu service Windows báo Error 1068, bạn sẽ lần theo dependency tree và Event Viewer để xác định service gốc bị lỗi ra sao?"
+        knowledge: "Lần ngược cây phụ thuộc từ trên xuống gốc khi gặp `Error 1068`: chạy `sc qc <service>` hoặc `Get-Service <service> -RequiredServices` để liệt kê toàn bộ service/driver tiền đề; kiểm tra trạng thái và `StartType` từng thành phần xem có service nào bị `Disabled` hoặc `Stopped` không; mở Event Viewer (`System`) hoặc chạy `Get-WinEvent` lọc Event ID `7001` và `7000` để tìm đúng service gốc đầu tiên thất bại (cùng nguyên nhân như sai mật khẩu `1069` hay thiếu file) và khắc phục từ đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Nếu Windows service chạy dưới LocalSystem nhưng không truy cập được network share, bạn sẽ kiểm tra identity và quyền mạng như thế nào?"
+        knowledge: "Hiểu cách `LocalSystem` xác thực qua SMB trên mạng Active Directory: `LocalSystem` không dùng user credentials mà xác thực bằng tài khoản máy tính (`DOMAIN\\COMPUTERNAME$`). Cần kiểm tra xem máy chủ có nằm cùng domain/trusted domain với file server không, và kiểm tra cả Share Permissions lẫn NTFS Permissions trên máy đích đã cấp quyền cho `COMPUTERNAME$` chưa; nếu cần quản trị sạch và không phụ thuộc computer account hoặc ngoài domain, chuyển sang chạy dưới `gMSA` hoặc `Domain Service Account` chuyên biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Nếu một service bị treo ở STOP_PENDING, bạn sẽ xác định process, thread hoặc thao tác shutdown đang chờ bằng cách nào?"
+        knowledge: "Khoanh vùng nút thắt trong pha tắt service trước khi quyết định ép dừng: dùng `sc queryex <service>` hoặc `systemctl status` lấy `PID` và các tiến trình con trong cgroup; kiểm tra trạng thái các thread (trên Linux xem `/proc/<pid>/stack`, `lsof -p <pid>`, `strace -p <pid>`; trên Windows xem call stack qua Process Explorer/procdump) để phát hiện deadlock, chờ I/O/NFS bị treo (`D` state) hay thread nền không bắt sự kiện dừng; thu thập dump cần thiết rồi mới `kill`/dừng cưỡng bức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Nếu LaunchDaemon không chạy sau reboot nhưng chạy được bằng launchctl kickstart, bạn sẽ kiểm tra domain, plist và điều kiện bootstrap ra sao?"
+        knowledge: "Kiểm tra các nguyên nhân `launchd` không tự kích hoạt lúc boot dù chạy tay được: xác nhận file `.plist` đặt đúng `/Library/LaunchDaemons/` (chứ không phải `LaunchAgents`) và đúng quyền `root:wheel` `0644`; kiểm tra trong `.plist` có bật `RunAtLoad = true` (hoặc `KeepAlive`) không (vì nếu thiếu, `bootstrap` chỉ đăng ký chứ không tự chạy cho tới khi gọi `kickstart`); kiểm tra trạng thái disable ghi đè trong `launchctl print-disabled system` và phụ thuộc đường dẫn/mạng chưa sẵn sàng lúc boot."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Nếu LaunchAgent chỉ hoạt động sau khi người dùng đăng nhập, bạn sẽ quyết định có cần chuyển thành LaunchDaemon hay không dựa trên yêu cầu nào?"
+        knowledge: "Đánh giá dựa trên ngữ cảnh nghiệp vụ và bảo mật của macOS: giữ nguyên `LaunchAgent` nếu tác vụ gắn liền với phiên người dùng đăng nhập, cần truy cập GUI/Keychain user hoặc chỉ phục vụ user tương tác; bắt buộc chuyển sang `LaunchDaemon` (trong `/Library/LaunchDaemons/`, chạy với `UserName` không đặc quyền) nếu dịch vụ là daemon nền máy chủ phải chạy ngay từ lúc boot trước khi ai login hoặc phải tồn tại xuyên suốt sau khi user logout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Nếu service khởi động trước database và thoát ngay, bạn sẽ thiết kế lại dependency, retry và readiness để tránh lỗi lặp ra sao?"
+        knowledge: "Kết hợp cấu hình supervisor và khả năng chịu lỗi ở ứng dụng: nếu DB chạy cùng máy chủ, khai báo rõ phụ thuộc (`Requires`+`After` trên systemd, `DependOnService` trên Windows); quan trọng hơn, thiết kế ứng dụng không crash ngay khi mất DB lúc khởi động mà mở cổng báo `readiness=false` (503) và thực hiện vòng lặp retry kết nối DB với exponential backoff + jitter (có giới hạn tối đa trước khi báo lỗi nghiêm trọng), giúp hệ thống khởi động độc lập thứ tự khi DB nằm ở máy chủ khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Nếu auto-restart khiến một service ghi dữ liệu lỗi lặp lại sau mỗi lần khởi động, bạn sẽ thiết kế giới hạn và cơ chế cách ly như thế nào?"
+        knowledge: "Ngăn chặn hỏng dữ liệu dây chuyền do crash loop: đặt giới hạn số lần restart chặt (`StartLimitBurst`/`StartLimitIntervalSec` với `RestartSec` giãn cách trên systemd, hoặc tắt restart tự động ở `Subsequent failures` trên Windows Recovery) để dừng hẳn và bắn cảnh báo thay vì chạy lại liên tục; cách ly dữ liệu đầu vào/message gây lỗi (dead-letter queue hoặc đánh dấu poison pill/lock file lỗi) và xác minh tính nhất quán trước khi cho phép khởi động tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Nếu bản cập nhật thay đổi tài khoản chạy service và khiến quyền thư mục không còn phù hợp, bạn sẽ khôi phục least privilege ra sao?"
+        knowledge: "Thực hiện chuyển đổi quyền sở hữu và kiểm tra least privilege có kiểm soát (không khắc phục ẩu bằng `chmod 777` hoặc chuyển lại về `root`/`LocalSystem`): kiểm kê danh sách thư mục cần thiết (binary/config chỉ đọc, data/log/runtime cần ghi), cập nhật ownership hoặc POSIX ACL/NTFS ACL riêng cho tài khoản mới (tận dụng `StateDirectory`/`RuntimeDirectory` nếu dùng systemd hoặc Service SID trên Windows), kiểm tra SELinux context rồi restart xác minh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Nếu service chạy tốt trên terminal nhưng thất bại khi chạy dưới supervisor, bạn sẽ so sánh environment, working directory, permissions và session như thế nào?"
+        knowledge: "Đối chiếu có hệ thống 4 điểm khác biệt giữa shell và service context: (1) `Environment & PATH` (supervisor dùng môi trường tối giản, không đọc `~/.bashrc`, kiểm tra `/proc/<pid>/environ` hoặc `EnvironmentFile`); (2) `WorkingDirectory` (supervisor mặc định `/` hoặc `System32` nếu không khai báo); (3) `Permissions & Sandbox` (user chạy service khác user terminal, cộng thêm systemd `ProtectSystem`/`PrivateTmp` hoặc SELinux); (4) `Session` (không có TTY tương tác hay Session GUI trên Windows Session 0)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Nếu service báo healthy nhưng người dùng vẫn gặp lỗi do downstream chậm, bạn sẽ mở rộng health check và monitoring ra sao?"
+        knowledge: "Phân tách đúng liveness với readiness và bổ sung giám sát đầu-cuối: giữ `/healthz` (liveness) đơn giản để tránh supervisor restart oan khi DB/downstream chậm; mở rộng `/readyz` (readiness) kiểm tra sức khỏe kết nối và độ trễ tới downstream trọng yếu để load balancer tự cô lập node lỗi; đồng thời thiết lập SLO monitoring dựa trên tỷ lệ lỗi 5xx, latency p99 thực tế của người dùng và synthetic probe."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Nếu máy chủ tắt đột ngột trong lúc service đang ghi dữ liệu, bạn sẽ xác minh tính nhất quán và quy trình khởi động lại như thế nào?"
+        knowledge: "Thực hiện quy trình kiểm tra an toàn trước khi mở lại dịch vụ cho người dùng: kiểm tra log kernel và tính toàn vẹn filesystem (`journal replay` / `fsck` hoặc `chkdsk` nếu cần); dọn dẹp hoặc kiểm tra lock file/PID file cũ (ưu tiên cơ chế lock tự giải phóng như `flock`); chạy kiểm tra nhất quán dữ liệu tầng ứng dụng (replay WAL/transaction log của DB, kiểm tra checksum file cấu hình/dữ liệu), và chỉ khởi động lại service khi hạ tầng lưu trữ và phụ thuộc đã ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ xây dựng quy trình vận hành service đa nền tảng từ cài đặt, tự khởi động, dependency, tài khoản tối thiểu đến giám sát và phục hồi như thế nào?"
+        knowledge: "Tổng hợp thành vòng đời vận hành chuẩn hóa xuyên suốt Linux (`systemd`), Windows (`SCM`) và macOS (`launchd`): (1) Đóng gói tách biệt binary bất biến, config và state/log; (2) Khai báo service idempotent qua GitOps/CM (`unit`+drop-in, PowerShell/`sc`, `.plist`); (3) Cấu hình phụ thuộc khởi động và ứng dụng tự retry/readiness; (4) Chạy dưới tài khoản chuyên dụng ít quyền, sandbox filesystem/mạng và tách secret; (5) Thiết lập backoff chống crash loop, graceful shutdown, log có cấu trúc tập trung, cảnh báo theo restart/SLO và runbook kiểm chứng sau reboot."
+        answer: ""
+        readmeRelated:
+          anchorList: []

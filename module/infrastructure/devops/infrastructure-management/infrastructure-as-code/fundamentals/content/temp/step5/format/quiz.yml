@@ -1,0 +1,304 @@
+quiz:
+  - groupID: 1
+    groupName: "Nền tảng IaC, Tính bất biến và Phụ thuộc"
+    questions:
+      - index: 0
+        question: "Nhóm cần tái tạo hạ tầng nhất quán giữa dev và prod. Cách mô tả nào thể hiện rõ nhất Infrastructure as Code theo kiểu khai báo?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi chuỗi lệnh tạo tài nguyên theo từng bước."
+            explanation: "Sai. Mô tả từng bước thực thi (imperative) phụ thuộc vào trạng thái ban đầu của môi trường, không phải cách tiếp cận khai báo (declarative)."
+          - id: "B"
+            answer: "Ghi lại các lần thao tác bằng giao diện quản trị."
+            explanation: "Sai. Thao tác thủ công qua giao diện (ClickOps) khó lặp lại nhất quán, thiếu kiểm soát phiên bản và không phải Infrastructure as Code."
+          - id: "C"
+            answer: "Mô tả trạng thái tài nguyên mong muốn bằng mã."
+            explanation: "Đúng. IaC theo kiểu khai báo (declarative) định nghĩa trạng thái đích mong muốn trong mã để công cụ tự tính toán và hội tụ hạ tầng nhất quán giữa `dev` và `prod`."
+          - id: "D"
+            answer: "Lưu ảnh chụp màn hình hạ tầng hiện có."
+            explanation: "Sai. Ảnh chụp màn hình chỉ là tài liệu tham khảo tĩnh, không thể thực thi tự động hay tái tạo tài nguyên hạ tầng."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Sau khi IaC đưa hệ thống về cấu hình yêu cầu, mã và hạ tầng đều không đổi. Lần lập kế hoạch tiếp theo biểu hiện tính idempotent ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đề nghị tạo lại resource để xác nhận cấu hình."
+            explanation: "Sai. Tạo lại resource khi không có thay đổi nào sẽ gây gián đoạn dịch vụ và đi ngược lại nguyên lý lũy đẳng (idempotency)."
+          - id: "B"
+            answer: "Không đề xuất thêm thay đổi tài nguyên nào."
+            explanation: "Đúng. Tính lũy đẳng (idempotent) bảo đảm khi chạy lại trên cùng cấu hình đã khớp trạng thái mong muốn, bước plan báo không có thay đổi (`No changes`)."
+          - id: "C"
+            answer: "Chạy lại mọi lệnh tạo và xóa tài nguyên cũ."
+            explanation: "Sai. Việc xóa và tạo lại toàn bộ tài nguyên ở mỗi lần chạy là hành vi phá hủy hạ tầng, không phải tính chất idempotent."
+          - id: "D"
+            answer: "Tăng revision của resource sau mỗi lần chạy."
+            explanation: "Sai. Hệ thống idempotent chỉ cập nhật hoặc tăng revision khi thuộc tính thực sự thay đổi, không tự biến đổi trạng thái qua mỗi lần chạy lặp."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Terraform tạo subnet và VM; cấu hình VM dùng trực tiếp ID từ resource subnet. Cơ chế nào xác lập thứ tự tạo hai tài nguyên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thứ tự tên file trong thư mục IaC."
+            explanation: "Sai. Công cụ IaC khai báo như Terraform đọc tất cả tệp `.tf` trong module cùng lúc và không dựa vào thứ tự bảng chữ cái của tên tệp để quyết định thứ tự tạo."
+          - id: "B"
+            answer: "Tham chiếu tạo phụ thuộc ngầm trong graph."
+            explanation: "Đúng. Khi resource VM tham chiếu trực tiếp thuộc tính ID của resource subnet, engine IaC tự xây dựng cạnh phụ thuộc ngầm (implicit dependency) trong đồ thị tài nguyên (DAG) để tạo subnet trước."
+          - id: "C"
+            answer: "Vị trí khai báo resource ở cuối tập tin."
+            explanation: "Sai. Thứ tự dòng trên hay dưới trong tệp cấu hình khai báo không quyết định trình tự thực thi của các resource."
+          - id: "D"
+            answer: "Số thứ tự provider trong tệp cấu hình."
+            explanation: "Sai. Khai báo provider xác định plugin kết nối tới nền tảng hạ tầng, không thiết lập quan hệ phụ thuộc tạo trước hay sau giữa hai resource."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Quản lý State và Bảo vệ bí mật"
+    questions:
+      - index: 0
+        question: "Một stack Terraform đã tạo các VM, subnet và bucket. State đóng vai trò cốt lõi gì khi chạy plan cho lần cập nhật kế tiếp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay thế hệ thống monitor để kiểm tra VM."
+            explanation: "Sai. State chỉ lưu siêu dữ liệu quản lý cấu hình IaC tại thời điểm triển khai/refresh, không thu thập metrics hay giám sát sức khỏe vận hành liên tục như hệ thống monitoring."
+          - id: "B"
+            answer: "Lưu lịch sử commit thay cho Git repository."
+            explanation: "Sai. Lịch sử thay đổi mã nguồn thuộc về Git; tệp state chỉ phản ánh ảnh chụp ánh xạ tài nguyên hiện tại chứ không thay thế hệ thống quản lý phiên bản mã."
+          - id: "C"
+            answer: "Giữ toàn bộ mật khẩu để bỏ qua IAM role."
+            explanation: "Sai. State không dùng để bỏ qua xác thực IAM; việc gọi API tạo hoặc cập nhật tài nguyên vẫn yêu cầu danh tính và quyền IAM hợp lệ."
+          - id: "D"
+            answer: "Ánh xạ resource trong mã tới đối tượng đã quản lý."
+            explanation: "Đúng. Tệp state lưu ánh xạ giữa khối resource trong mã IaC với ID và thuộc tính đối tượng thực trên cloud để `plan` tính đúng diff cần tạo, sửa hoặc xóa."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Hai pipeline CI đồng thời apply một stack IaC và cùng dùng state. Cấu hình nào giúp tránh xung đột cập nhật state?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng remote backend có hỗ trợ khóa state."
+            explanation: "Đúng. Remote backend hỗ trợ state locking sẽ khóa state trong suốt quá trình `apply` của pipeline thứ nhất, buộc pipeline thứ hai chờ hoặc dừng để tránh ghi đè làm hỏng state."
+          - id: "B"
+            answer: "Lưu state riêng ở runner nhưng cùng resource."
+            explanation: "Sai. Lưu state cục bộ trên từng runner khiến hai pipeline không nhìn thấy trạng thái của nhau, dẫn đến tạo trùng hoặc ghi đè cùng tài nguyên thực."
+          - id: "C"
+            answer: "Lưu state vào Git và merge sau mỗi lần apply."
+            explanation: "Sai. Việc commit và merge thủ công tệp state trong Git không ngăn được xung đột tại thời điểm chạy đồng thời và dễ làm sai lệch state hoặc lộ dữ liệu nhạy cảm."
+          - id: "D"
+            answer: "Cấp thêm quyền IAM cho cả hai pipeline."
+            explanation: "Sai. Tăng quyền IAM không giải quyết tranh chấp ghi đồng thời (race condition) lên cùng một tệp state."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Biến mật khẩu DB được đánh dấu sensitive trong IaC. Thành phần nào vẫn cần bảo vệ vì có thể chứa giá trị nhạy cảm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tệp README giải thích cách vận hành mã IaC."
+            explanation: "Sai. Tài liệu README chỉ chứa hướng dẫn vận hành chung, không phải nơi công cụ IaC ghi giá trị biến nhạy cảm lúc thực thi."
+          - id: "B"
+            answer: "Tệp khai báo tên biến không chứa giá trị mặc định."
+            explanation: "Sai. Tệp khai báo biến chỉ định tên, kiểu dữ liệu và mô tả; khi không gán giá trị mặc định thì không chứa mật khẩu thực tế."
+          - id: "C"
+            answer: "Danh sách tên tài nguyên công khai trong output."
+            explanation: "Sai. Tên tài nguyên công khai không chứa giá trị mật khẩu DB, khác với dữ liệu bí mật được lưu trong state hay plan."
+          - id: "D"
+            answer: "Tệp state và bản lưu plan artifact của hệ thống."
+            explanation: "Đúng. Thuộc tính `sensitive` chỉ ẩn giá trị trên output màn hình/CLI, còn tệp state và file plan artifact đã lưu vẫn có thể chứa giá trị rõ nên phải được mã hóa và phân quyền chặt."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Rà soát Plan, Drift và Import tài nguyên"
+    questions:
+      - index: 0
+        question: "Plan cho thấy thay đổi subnet sẽ khiến DB bị replace thay vì cập nhật tại chỗ. Hành động nào phù hợp trước khi apply?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Rà tác động replace, sao lưu và duyệt plan."
+            explanation: "Đúng. Thao tác `replace` sẽ xóa DB cũ rồi tạo DB mới gây mất dữ liệu và downtime, nên cần đánh giá nguyên nhân, thực hiện sao lưu (backup/snapshot) và phê duyệt kỹ trước khi apply."
+          - id: "B"
+            answer: "Apply ngay vì plan được công cụ sinh tự động."
+            explanation: "Sai. Công cụ sinh plan đúng theo cấu hình khai báo nhưng không tự bảo vệ dữ liệu nghiệp vụ khi lệnh yêu cầu phá hủy và tạo mới DB."
+          - id: "C"
+            answer: "Xóa DB khỏi state để ngăn mất dữ liệu."
+            explanation: "Sai. Xóa DB khỏi state chỉ làm IaC mất dấu vết đối tượng cũ và có thể tạo thêm một DB mới song song hoặc lệch cấu hình, không giải quyết nguyên nhân thay đổi subnet."
+          - id: "D"
+            answer: "Tắt bước kiểm thử vì không đổi mã ứng dụng."
+            explanation: "Sai. Thay đổi hạ tầng lõi như subnet và DB có rủi ro mất dữ liệu rất cao, không thể bỏ qua kiểm tra chỉ vì mã ứng dụng giữ nguyên."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Quản trị viên đã chỉnh quy tắc firewall qua console, nhưng mã IaC không thay đổi. Cách nào nhận diện drift trước khi sửa?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ xem diff giữa hai commit mã gần nhất."
+            explanation: "Sai. Diff trong Git chỉ phản ánh thay đổi giữa các phiên bản mã IaC, không phát hiện được thay đổi thủ công thực hiện trực tiếp trên console."
+          - id: "B"
+            answer: "Chỉ kiểm tra thời gian chạy pipeline CI."
+            explanation: "Sai. Thời gian chạy pipeline không cho biết thuộc tính quy tắc firewall trên hạ tầng thực có lệch khỏi mã IaC hay không."
+          - id: "C"
+            answer: "Chạy plan đối chiếu với resource thực."
+            explanation: "Đúng. Lệnh `plan` làm mới (refresh) trạng thái thực tế từ API hạ tầng rồi so sánh với mã IaC và state, giúp chỉ ra chính xác sai lệch cấu hình (drift) của firewall."
+          - id: "D"
+            answer: "Đổi tên resource để ép công cụ tạo lại."
+            explanation: "Sai. Đổi tên resource trong mã sẽ dẫn tới xóa hoặc tạo mới tài nguyên thay vì kiểm tra và chẩn đoán sai lệch hiện có trước khi xử lý."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Một bucket có dữ liệu đã được tạo thủ công, nay cần đưa vào quản lý IaC mà không tạo bucket mới. Cách làm nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khai báo bucket tên khác để tránh trùng ID."
+            explanation: "Sai. Khai báo tên khác sẽ tạo ra một bucket mới hoàn toàn thay vì đưa bucket chứa dữ liệu hiện có vào quản lý."
+          - id: "B"
+            answer: "Định nghĩa bucket rồi import vào state IaC."
+            explanation: "Đúng. Viết khai báo resource khớp cấu hình bucket hiện tại rồi dùng cơ chế `import` để gắn ID bucket thực vào state mà không xóa hay tạo mới bucket."
+          - id: "C"
+            answer: "Xóa bucket cũ rồi để IaC tạo lại bucket."
+            explanation: "Sai. Xóa bucket đang chứa dữ liệu sẽ gây mất dữ liệu và gián đoạn hệ thống, trái với yêu cầu giữ nguyên bucket hiện tại."
+          - id: "D"
+            answer: "Sao chép object ra ngoài rồi tạo bucket khác."
+            explanation: "Sai. Giải pháp này phát sinh chi phí di chuyển dữ liệu, downtime và tạo bucket mới, không cần thiết khi IaC hỗ trợ import trực tiếp."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Tổ chức mã IaC, Version Lock và Tách môi trường"
+    questions:
+      - index: 0
+        question: "Các runner CI cài provider IaC mới nhất nên đôi khi plan thay đổi ngoài dự kiến. Điều gì tăng tính tái lập của triển khai?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bật tự động nâng provider ở mọi lần chạy."
+            explanation: "Sai. Tự động nâng lên bản mới nhất làm thay đổi hành vi hoặc schema tài nguyên giữa các lần chạy, làm giảm tính tái lập."
+          - id: "B"
+            answer: "Chỉ cố định CLI, để provider tự nâng version."
+            explanation: "Sai. Bản thân provider mới quyết định cách tương tác API và schema resource; nếu không khóa phiên bản provider thì plan vẫn có thể biến động."
+          - id: "C"
+            answer: "Ràng buộc version provider và lưu dependency lock."
+            explanation: "Đúng. Khai báo ràng buộc phiên bản provider (version constraint) kết hợp lưu tệp dependency lock (như `.terraform.lock.hcl`) trong Git bảo đảm mọi runner dùng đúng cùng bản provider."
+          - id: "D"
+            answer: "Chỉ đổi tên environment trước mỗi lần apply."
+            explanation: "Sai. Đổi tên environment không kiểm soát được phiên bản plugin provider được tải về trên runner CI."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Hai môi trường dev và prod dùng chung module Terraform nhưng không được ghi đè tài nguyên nhau. Thiết kế quản lý state nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cùng state nhưng thêm prefix dev/prod vào tag."
+            explanation: "Sai. Dùng chung một tệp state cho cả `dev` và `prod` khiến thay đổi ở môi trường này dễ ảnh hưởng hoặc xóa nhầm tài nguyên của môi trường kia, đồng thời không tách được quyền truy cập."
+          - id: "B"
+            answer: "Để chung state và chỉ đổi biến output."
+            explanation: "Sai. Biến output chỉ xuất giá trị đọc ra ngoài, không cô lập tài nguyên hay ranh giới quyền ghi giữa `dev` và `prod` khi nằm chung state."
+          - id: "C"
+            answer: "Tách state và IAM rõ ràng giữa dev/prod."
+            explanation: "Đúng. Lưu mỗi môi trường trên một state độc lập kết hợp phân tách quyền IAM riêng giúp cô lập hoàn toàn phạm vi tác động và bảo vệ `prod` khỏi thao tác ở `dev`."
+          - id: "D"
+            answer: "Để runner tự chọn tài nguyên theo tên branch."
+            explanation: "Sai. Nếu không tách backend state và quyền IAM tương ứng, việc chọn theo tên nhánh không ngăn được xung đột hoặc ghi đè chéo tài nguyên."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Ba đội tạo cùng kiến trúc web nhưng khác CIDR, kích thước máy và zone. Cách tổ chức mã IaC nào tăng tái sử dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng module versioned với input/output rõ ràng."
+            explanation: "Đúng. Đóng gói kiến trúc chuẩn thành module có gắn phiên bản và tham số hóa qua biến đầu vào/đầu ra giúp ba đội tái sử dụng cùng logic mà vẫn tùy biến được CIDR, kích thước máy và zone."
+          - id: "B"
+            answer: "Sao chép toàn bộ resource và sửa ở mỗi repo."
+            explanation: "Sai. Sao chép mã (copy-paste) gây phân mảnh; mỗi lần vá lỗi hay cập nhật bảo mật phải sửa lặp lại trên cả ba repo và dễ lệch chuẩn."
+          - id: "C"
+            answer: "Nhập tất cả resource vào một tệp chung lớn."
+            explanation: "Sai. Gom toàn bộ ba đội vào một tệp lớn làm tăng bán kính ảnh hưởng khi triển khai, khó kiểm soát quyền hạn và khó bảo trì."
+          - id: "D"
+            answer: "Đặt toàn bộ môi trường vào một state chung."
+            explanation: "Sai. Đặt chung vào một state không giải quyết việc tái sử dụng mã theo tham số mà còn làm tăng rủi ro xung đột và blast radius giữa các đội."
+        correctAnswerId: "A"
+  - groupID: 5
+    groupName: "Kiểm soát Policy, Bảo vệ dữ liệu và CI/CD an toàn"
+    questions:
+      - index: 0
+        question: "Tổ chức muốn chặn quy tắc mạng mở cổng DB 5432 ra Internet, dù cấu hình IaC hợp lệ về cú pháp. Nên thêm kiểm soát nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Format check kiểm tra indent của file IaC."
+            explanation: "Sai. Kiểm tra định dạng (`fmt`) chỉ chuẩn hóa khoảng trắng và thụt lề mã nguồn, không đánh giá quy tắc bảo mật mạng."
+          - id: "B"
+            answer: "State lock ngăn hai pipeline apply đồng thời."
+            explanation: "Sai. Cơ chế khóa state chỉ chống xung đột ghi đồng thời vào state, không kiểm tra nội dung quy tắc firewall."
+          - id: "C"
+            answer: "Test tên resource phù hợp quy ước đặt tên."
+            explanation: "Sai. Kiểm tra quy ước đặt tên chỉ xác minh định danh tài nguyên, không phát hiện được cổng `5432` bị mở ra `0.0.0.0/0`."
+          - id: "D"
+            answer: "Policy-as-code chặn plan vi phạm quy tắc."
+            explanation: "Đúng. Policy-as-code (như OPA/Conftest hoặc Sentinel) kiểm tra đồ thị plan/cấu hình theo luật bảo mật tự động và chặn bước apply khi phát hiện mở cổng DB `5432` ra Internet."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Pipeline IaC production cần giảm nguy cơ thay đổi ngoài ý muốn mà vẫn tự động hóa. Trình tự nào hợp lý nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Validate, test, plan, phê duyệt rồi apply."
+            explanation: "Đúng. Quy trình tuần tự từ kiểm tra cú pháp (`validate`), chạy kiểm thử/policy (`test`), sinh `plan` để con người rà soát và phê duyệt rồi mới `apply` giúp kiểm soát rủi ro trên production."
+          - id: "B"
+            answer: "Apply trực tiếp, sau đó mới tạo plan để xem."
+            explanation: "Sai. Nếu đã `apply` trực tiếp lên production thì các thay đổi phá hủy đã xảy ra trước khi kịp kiểm tra tác động."
+          - id: "C"
+            answer: "In secrets vào log để reviewer kiểm tra."
+            explanation: "Sai. In thông tin bí mật ra log CI gây rò rỉ dữ liệu nhạy cảm nghiêm trọng và vi phạm nguyên tắc bảo mật."
+          - id: "D"
+            answer: "Bỏ duyệt plan nếu thay đổi đã qua Git."
+            explanation: "Sai. Duyệt mã nguồn trên Git không thay thế bước duyệt `plan`, vì `plan` phản ánh tác động thực tế lên state và hạ tầng hiện hành (kể cả drift hoặc replace)."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Một plan đã được duyệt buổi sáng, nhưng state thay đổi vì pipeline khác vừa apply. Nên xử lý như thế nào trước khi triển khai?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng plan cũ và kiểm tra hạ tầng sau apply."
+            explanation: "Sai. Áp dụng một plan đã lỗi thời (stale plan) có thể thất bại hoặc ghi đè nhầm những thay đổi mà pipeline khác vừa cập nhật."
+          - id: "B"
+            answer: "Đổi tên plan cũ để công cụ chấp nhận lại."
+            explanation: "Sai. Đổi tên tệp không thay đổi nội dung hay mã định danh trạng thái bên trong plan; tệp plan vẫn không khớp state hiện tại."
+          - id: "C"
+            answer: "Bỏ bước refresh để giữ nội dung plan cũ."
+            explanation: "Sai. Bỏ qua refresh không xóa được sai lệch giữa plan cũ và state mới trên backend, làm tăng nguy cơ triển khai sai trạng thái."
+          - id: "D"
+            answer: "Tạo plan mới từ state hiện có rồi duyệt."
+            explanation: "Đúng. Khi state đã thay đổi, bắt buộc phải sinh lại `plan` mới dựa trên state mới nhất và phê duyệt lại để bảo đảm các thay đổi dự kiến vẫn chính xác và an toàn."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Cấu hình IaC đang quản lý một DB quan trọng; thay đổi tham số có nguy cơ ép thay thế DB. Biện pháp nào giảm rủi ro dữ liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ tạo plan để tránh cảnh báo khó xử lý."
+            explanation: "Sai. Bỏ qua bước `plan` làm mất khả năng phát hiện sớm thao tác phá hủy (`destroy`/`replace`) trước khi chạy `apply`."
+          - id: "B"
+            answer: "Dùng prevent_destroy, xét plan và có backup."
+            explanation: "Đúng. Kết hợp `prevent_destroy` để công cụ chặn lệnh xóa ngoài ý muốn, rà soát kỹ `plan` và bảo đảm có bản sao lưu (`backup`) giúp bảo vệ dữ liệu DB ở nhiều lớp."
+          - id: "C"
+            answer: "Xóa resource khỏi state trước lần apply mới."
+            explanation: "Sai. Xóa DB khỏi state khiến IaC mất quản lý DB cũ hoặc tạo thêm DB mới thay thế, không phải biện pháp an toàn khi cần cập nhật DB hiện hữu."
+          - id: "D"
+            answer: "Tăng timeout cho resource để tránh lỗi apply."
+            explanation: "Sai. Tăng thời gian chờ (`timeout`) chỉ kéo dài thời hạn API chứ không ngăn thao tác `replace` gây mất dữ liệu trên DB."
+        correctAnswerId: "B"

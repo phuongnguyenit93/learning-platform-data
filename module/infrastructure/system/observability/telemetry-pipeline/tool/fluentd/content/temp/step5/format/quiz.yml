@@ -1,0 +1,664 @@
+quiz:
+  - groupID: 1
+    groupName: "Input, Parser và Chuẩn hóa sự kiện Fluentd"
+    questions:
+      - index: 0
+        question: "Trong Fluentd, `pos_file` của input `tail` chủ yếu dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu các chunk chưa gửi để output có thể retry khi backend lỗi."
+            explanation: "Sai. Việc lưu các chunk chưa gửi để retry là nhiệm vụ của phần `<buffer>` ở output plugin, không phải `pos_file` của `in_tail`."
+          - id: "B"
+            answer: "Lưu tag đã gán cho từng record để match không phải tính lại."
+            explanation: "Sai. `tag` được cấu hình trực tiếp ở `<source>` hoặc đổi qua filter như `rewrite_tag_filter`, không lưu trạng thái trong `pos_file`."
+          - id: "C"
+            answer: "Lưu schema parser đã tải để tránh đọc cấu hình mỗi lần."
+            explanation: "Sai. Cấu hình `<parse>` được nạp vào bộ nhớ khi Fluentd khởi động hoặc reload, không lưu trong `pos_file`."
+          - id: "D"
+            answer: "Lưu offset đã đọc của file để tiếp tục tail sau restart."
+            explanation: "Đúng. `in_tail` ghi nhận vị trí (inode và offset byte) đã đọc vào `pos_file` để nối tiếp đúng chỗ sau khi restart mà không bỏ sót hay đọc lại từ đầu."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Một agent gửi event tới `<source @type forward>`. Mô tả nào đúng về luồng nhận này?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Forward chỉ nhận HTTP JSON, còn TCP phải dùng input riêng."
+            explanation: "Sai. Input nhận HTTP JSON là `@type http` (`in_http`), còn `@type forward` dùng giao thức nhị phân Fluent Forward (MessagePack) trên TCP."
+          - id: "B"
+            answer: "Forward đọc file từ agent qua shared volume và đồng bộ offset."
+            explanation: "Sai. Đọc trực tiếp file log trên đĩa là cơ chế của `@type tail` (`in_tail`), không phải truyền mạng qua `@type forward`."
+          - id: "C"
+            answer: "Dùng Fluent Forward qua TCP, có thể bật xác thực và TLS."
+            explanation: "Đúng. Plugin `in_forward` nhận event qua TCP theo giao thức Fluent Forward và hỗ trợ xác thực `shared_key` cùng mã hóa `<transport tls>`."
+          - id: "D"
+            answer: "Forward dùng UDP để giảm độ trễ và không cần xác nhận từ receiver."
+            explanation: "Sai. Fluent Forward truyền dữ liệu event qua TCP (có tùy chọn gửi ACK xác nhận qua `require_ack_response`), còn UDP chỉ dùng cho heartbeat khi cấu hình cân bằng tải ở client."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Sau log rotation, Fluentd tail file mới nhưng bỏ sót một số dòng đầu. Cấu hình nào hỗ trợ theo dõi file theo inode?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bật `read_from_head` mà không cần theo dõi vị trí file."
+            explanation: "Sai. `read_from_head true` chỉ báo đọc từ đầu các file mới phát hiện; nếu không theo dõi vị trí và inode, restart hoặc xoay vòng file vẫn dễ mất dấu."
+          - id: "B"
+            answer: "Bật `follow_inodes` và giữ `pos_file` ổn định cho input tail."
+            explanation: "Đúng. `follow_inodes true` giúp `in_tail` bám theo inode của file qua quá trình log rotation (rename/create) kết hợp `pos_file` bền vững để không bỏ sót dòng."
+          - id: "C"
+            answer: "Tăng `flush_interval` để output đọc lại các dòng chưa gửi."
+            explanation: "Sai. `flush_interval` điều chỉnh chu kỳ đẩy chunk từ buffer ra output, không liên quan đến việc theo dõi file log mới ở input `in_tail`."
+          - id: "D"
+            answer: "Đổi tag theo tên file để Fluentd nhận diện inode mới."
+            explanation: "Sai. `tag` chỉ phục vụ định tuyến trong pipeline (`<filter>`/`<match>`), không giúp `in_tail` ánh xạ hay theo dõi inode của file đang xoay vòng."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Cách phù hợp để gom stack trace Java nhiều dòng từ file log bằng Fluentd là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng multiline parser ở tail input để nhận diện dòng đầu."
+            explanation: "Đúng. `in_tail` với `@type multiline` (hoặc `<parse>` multiline) dùng `format_firstline` nhận diện dòng bắt đầu log mới và gom các dòng stack trace tiếp theo thành một event."
+          - id: "B"
+            answer: "Dùng grep filter để nối mọi record có cùng severity ERROR."
+            explanation: "Sai. Filter `grep` chỉ lọc giữ hoặc loại bỏ từng record theo biểu thức khớp, không có chức năng ghép nhiều record thành một."
+          - id: "C"
+            answer: "Dùng JSON parser để tự ghép các dòng tiếp theo thành object."
+            explanation: "Sai. Parser JSON chỉ giải mã từng chuỗi JSON hoàn chỉnh trên một record, không tự gộp các dòng văn bản stack trace rời rạc."
+          - id: "D"
+            answer: "Dùng rewrite_tag_filter để đưa từng dòng vào cùng một tag."
+            explanation: "Sai. `rewrite_tag_filter` chỉ đổi `tag` dựa trên giá trị field của từng record riêng lẻ, không gom nhiều dòng thành một event."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Một filter parser giải mã trường `log` nhưng cần giữ lại `container_id` và `stream` ban đầu. Nên bật tùy chọn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`reserve_time true` để tự động giữ mọi trường record ban đầu."
+            explanation: "Sai. `reserve_time true` chỉ giữ nguyên timestamp của event ban đầu thay vì ghi đè bằng thời gian parse được, không giữ các trường khác như `container_id` hay `stream`."
+          - id: "B"
+            answer: "`emit_invalid_record_to_error false` để chặn việc xóa metadata."
+            explanation: "Sai. `emit_invalid_record_to_error` kiểm soát việc đẩy record parse lỗi sang label `@ERROR`, không giữ lại các field gốc khi parse thành công."
+          - id: "C"
+            answer: "`remove_key_name_field true` để bảo toàn metadata nguồn đầu vào."
+            explanation: "Sai. `remove_key_name_field true` xóa chính trường nguồn được mang đi parse (ví dụ `log`), không có tác dụng giữ lại các metadata khác."
+          - id: "D"
+            answer: "Bật `reserve_data true` để giữ các trường gốc."
+            explanation: "Đúng. Trong `filter_parser`, `reserve_data true` giữ lại toàn bộ các trường gốc của record (như `container_id`, `stream`) và gộp thêm các trường vừa parse được."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Parser filter gặp một record JSON không hợp lệ. Cách nào giúp chuyển record lỗi sang luồng xử lý riêng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng `flush_thread_count` để parser thử lại record lỗi."
+            explanation: "Sai. `flush_thread_count` là cấu hình song song hóa việc flush ở `<buffer>` của output, không áp dụng cho `filter_parser` và không xử lý JSON sai định dạng."
+          - id: "B"
+            answer: "Bật `reserve_data` và gửi mọi record lỗi vào output chính."
+            explanation: "Sai. `reserve_data` chỉ giữ field gốc khi parse và không tự tách record lỗi sang nhánh riêng để cách ly khỏi output chính."
+          - id: "C"
+            answer: "Bật `emit_invalid_record_to_error` và route qua `@ERROR`."
+            explanation: "Đúng. `emit_invalid_record_to_error true` (mặc định của `filter_parser`) phát sinh sự kiện lỗi vào built-in label `@ERROR`, cho phép dùng `<label @ERROR>` để lưu hoặc cảnh báo riêng."
+          - id: "D"
+            answer: "Đổi tag của toàn bộ source sang `@ERROR` trước khi parse."
+            explanation: "Sai. `@ERROR` là `<label>` đặc biệt chứ không phải tag thông thường, và đổi toàn bộ luồng nguồn sẽ đưa cả dữ liệu hợp lệ vào nhánh lỗi."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Một pipeline cần chuẩn hóa trường `severity` trước khi lọc riêng event ERROR. Thứ tự filter nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lọc theo severity trước, sau đó mới tạo trường severity chuẩn."
+            explanation: "Sai. Vì Fluentd thực thi `<filter>` tuần tự từ trên xuống dưới, lọc trước khi chuẩn hóa sẽ khiến `grep` kiểm tra trên trường chưa có hoặc sai tên/định dạng."
+          - id: "B"
+            answer: "Chuẩn hóa severity trước, rồi lọc theo giá trị chuẩn."
+            explanation: "Đúng. Đặt filter chuẩn hóa (như `parser` hoặc `record_transformer`) trước rồi mới đến `grep` giúp điều kiện lọc đánh giá đúng trên giá trị `severity` đã thống nhất."
+          - id: "C"
+            answer: "Gửi event tới output trước, rồi dùng filter sửa record đã gửi."
+            explanation: "Sai. `<match>` (output) là điểm cuối của một nhánh routing; sau khi event vào output sẽ không quay lại chạy `<filter>` tiếp."
+          - id: "D"
+            answer: "Đổi tag sau output để filter phía trước nhận lại record."
+            explanation: "Sai. Output không phát ngược record về các `<filter>` đặt trước nó trong cùng pipeline; việc đổi tag phải thực hiện bằng filter trước `<match>`."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Routing, Buffer, Overflow và Retry"
+    questions:
+      - index: 0
+        question: "Trong Fluentd, khi một event khớp nhiều `<match>` pattern, quy tắc cấu hình nào cần lưu ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi match đều chạy theo thứ tự và tự động nhân bản event sang output."
+            explanation: "Sai. Fluentd định tuyến event theo `<match>` đầu tiên khớp rồi kết thúc nhánh đó; muốn gửi sang nhiều output phải dùng plugin `@type copy`."
+          - id: "B"
+            answer: "Đặt match cụ thể trước pattern rộng vì rule đầu tiên được chọn."
+            explanation: "Đúng. Fluentd quét các khối `<match>` từ trên xuống dưới và chọn rule đầu tiên khớp tag, nên pattern cụ thể (như `app.auth`) phải đặt trước pattern rộng (như `app.**` hoặc `**`)."
+          - id: "C"
+            answer: "Fluentd chọn match có số ký tự pattern dài nhất bất kể vị trí."
+            explanation: "Sai. Fluentd không xếp hạng theo độ dài pattern mà hoàn toàn dựa trên thứ tự xuất hiện trong file cấu hình."
+          - id: "D"
+            answer: "Match rộng nên đặt trước để Fluentd thử tất cả rule rồi chọn tốt nhất."
+            explanation: "Sai. Nếu đặt match rộng (như `**`) ở đầu, mọi event đều bị bắt tại đó và các `<match>` cụ thể phía sau sẽ không bao giờ nhận được dữ liệu."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi nào nên dùng `rewrite_tag_filter` trong pipeline Fluentd?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi tag theo nội dung record để event đi vào route khác."
+            explanation: "Đúng. Plugin `rewrite_tag_filter` đọc giá trị trường trong record (như `level`, `service`) để gán tag mới, giúp tách luồng xử lý sang các `<filter>` hoặc `<match>` khác nhau."
+          - id: "B"
+            answer: "Lưu offset file tail sau mỗi lần flush thành công."
+            explanation: "Sai. Lưu offset file đọc được là nhiệm vụ của `pos_file` trong input `in_tail`, không liên quan đến `rewrite_tag_filter`."
+          - id: "C"
+            answer: "Đổi một field trong record nhưng giữ nguyên tag hiện tại."
+            explanation: "Sai. Việc thêm, sửa hoặc xóa trường trong record mà giữ nguyên tag là chức năng của `record_transformer`, không cần viết lại tag."
+          - id: "D"
+            answer: "Sao chép event sang nhiều output cùng lúc mà không đổi route."
+            explanation: "Sai. Để fan-out một event tới nhiều output song song không cần đổi tag, Fluentd dùng output `@type copy`."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Vai trò chính của `<label>` trong cấu hình Fluentd là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo một parser dùng chung để giải mã mọi input trong tiến trình."
+            explanation: "Sai. `<label>` là khối nhóm pipeline định tuyến nội bộ, không phải cơ chế khai báo parser dùng chung cho mọi `<source>`."
+          - id: "B"
+            answer: "Tạo một buffer vật lý độc lập mà không cần cấu hình output."
+            explanation: "Sai. `<buffer>` phải nằm bên trong một khối `<match>` (output plugin), còn `<label>` chỉ đóng gói các `<filter>` và `<match>` theo tên nhãn."
+          - id: "C"
+            answer: "Tạo một worker riêng cho mỗi tag mà không cần giới hạn tài nguyên."
+            explanation: "Sai. Tiến trình worker riêng trong Fluentd được tách bằng khối `<worker>`, không phải `<label>`."
+          - id: "D"
+            answer: "Gom filter và output trong một vùng routing riêng."
+            explanation: "Đúng. `<label>` (như `@SYSTEM`, `@ERROR`, hoặc nhãn tự đặt gắn qua `@label` ở `<source>`/`relabel`) tách biệt một chuỗi `<filter>` và `<match>` độc lập khỏi luồng mặc định."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Một event cần được gửi đồng thời tới Elasticsearch và object storage. Plugin nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng filter `grep` để gửi cùng event tới các backend khác nhau."
+            explanation: "Sai. `grep` là filter chỉ giữ hoặc loại bỏ event trong pipeline chứ không phải output plugin gửi dữ liệu ra ngoài."
+          - id: "B"
+            answer: "Dùng output `copy` để fan-out event tới nhiều đích."
+            explanation: "Đúng. Output `@type copy` cho phép khai báo nhiều khối `<store>` (ví dụ một `<store>` cho Elasticsearch, một `<store>` cho S3/object storage) để sao chép event tới tất cả đích."
+          - id: "C"
+            answer: "Dùng input `forward` để tự động ghi dữ liệu vào hai output."
+            explanation: "Sai. `in_forward` chỉ là plugin đầu vào nhận dữ liệu từ agent khác, không có nhiệm vụ nhân bản tới hai backend output."
+          - id: "D"
+            answer: "Dùng output `null` để nhân bản event trước khi lưu trữ."
+            explanation: "Sai. Output `@type null` bỏ qua/hủy toàn bộ event đi tới nó, thường chỉ dùng cho kiểm thử hoặc loại bỏ dữ liệu rác."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi cần giữ chunk qua lần Fluentd restart, loại buffer nào thường phù hợp hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "File buffer trên volume bền vững có quyền ghi."
+            explanation: "Đúng. Buffer `@type file` ghi chunk xuống đĩa (kết hợp PersistentVolume hoặc host path bền vững có quyền ghi cho tiến trình Fluentd) để nạp lại và tiếp tục flush sau khi restart."
+          - id: "B"
+            answer: "Buffer tạm trong filesystem container để khôi phục sau restart."
+            explanation: "Sai. Filesystem tạm của container (như writable layer hoặc `emptyDir`) sẽ bị xóa khi container/Pod bị tạo mới, gây mất toàn bộ chunk chưa kịp flush."
+          - id: "C"
+            answer: "Memory buffer với giới hạn heap lớn hơn lượng log dự kiến."
+            explanation: "Sai. Buffer `@type memory` lưu dữ liệu trên RAM nên mọi chunk chưa flush đều mất ngay khi tiến trình Fluentd dừng hoặc crash."
+          - id: "D"
+            answer: "Buffer không giới hạn trên RAM để tránh ghi dữ liệu ra đĩa."
+            explanation: "Sai. Buffer trên RAM không tồn tại qua lần restart và cấu hình không giới hạn còn dễ gây OOMKill toàn bộ tiến trình khi backend chậm."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Vì sao dùng field có cardinality rất cao làm chunk key có thể gây vấn đề?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nó buộc mọi event dùng chung một chunk lớn và giảm phân mảnh."
+            explanation: "Sai. Ngược lại hoàn toàn: mỗi giá trị khác nhau của chunk key sẽ mở một nhóm chunk riêng biệt, làm phân mảnh dữ liệu chứ không gom chung."
+          - id: "B"
+            answer: "Nó tạo nhiều chunk nhỏ, tăng metadata và áp lực buffer."
+            explanation: "Đúng. Nếu dùng field có vô số giá trị riêng (như `request_id` hay `user_id`) làm `chunk_keys`, Fluentd phải tạo hàng loạt chunk nhỏ, tăng file descriptor, metadata và áp lực I/O/bộ nhớ buffer."
+          - id: "C"
+            answer: "Nó làm parser bỏ qua tag và không còn nhận diện được input."
+            explanation: "Sai. `chunk_keys` nằm ở giai đoạn `<buffer>` của output plugin nên không ảnh hưởng đến bước nhận input hay parser phía trước."
+          - id: "D"
+            answer: "Nó tự động chuyển file buffer thành memory buffer khi flush."
+            explanation: "Sai. Giá trị `chunk_keys` không bao giờ làm Fluentd tự đổi loại plugin buffer từ `file` sang `memory`."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Khi file buffer đạt giới hạn và mục tiêu là tạo backpressure lên nguồn gửi, lựa chọn nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `overflow_action throw_exception` để bỏ qua trạng thái buffer."
+            explanation: "Sai. `throw_exception` ném ngoại lệ `BufferOverflowError` khi buffer đầy thay vì giữ kết nối chờ (backpressure), khiến nguồn nhận lỗi ngay nếu không xử lý."
+          - id: "B"
+            answer: "Tăng `flush_interval` để buffer tự nhận thêm event khi đầy."
+            explanation: "Sai. `flush_interval` chỉ điều khiển nhịp flush theo thời gian; tăng nó thậm chí khiến chunk nằm lâu hơn trong buffer chứ không mở rộng giới hạn dung lượng."
+          - id: "C"
+            answer: "Dùng `overflow_action drop_oldest_chunk` để giữ mọi event mới."
+            explanation: "Sai. `drop_oldest_chunk` xóa bỏ các chunk cũ nhất để lấy chỗ cho event mới, dẫn đến mất dữ liệu thay vì tạo backpressure."
+          - id: "D"
+            answer: "Chọn `overflow_action block` để chặn thêm event khi đầy."
+            explanation: "Đúng. `overflow_action block` tạm dừng luồng ghi vào buffer khi chạm ngưỡng `total_limit_size`, truyền áp lực ngược (backpressure) về phía nguồn/input mà không xóa chunk."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Backend tạm thời trả 503 và nhiều agent cùng retry. Cấu hình nào giúp giảm retry storm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng exponential backoff kèm jitter để giãn thời điểm retry."
+            explanation: "Đúng. Fluentd mặc định hỗ trợ `retry_type exponential_backoff` kết hợp `retry_randomize true` (jitter), giúp giãn khoảng cách giữa các lần thử lại và tránh mọi agent dồn request cùng lúc."
+          - id: "B"
+            answer: "Tăng số worker retry mà không giới hạn số request đồng thời."
+            explanation: "Sai. Tăng thêm luồng retry đồng thời khi backend đang trả 503 sẽ càng làm quá tải backend và kéo dài sự cố."
+          - id: "C"
+            answer: "Dùng retry interval cố định rất ngắn để thử lại đồng thời."
+            explanation: "Sai. Khoảng retry ngắn và cố định (`periodic` không có độ giãn/ngẫu nhiên) khiến hàng loạt agent bắn lại cùng nhịp, gây hiệu ứng thundering herd."
+          - id: "D"
+            answer: "Tắt retry và xóa chunk ngay khi output nhận lỗi kết nối."
+            explanation: "Sai. Tắt retry và hủy chunk khi gặp lỗi tạm thời 503 sẽ gây mất dữ liệu log quan trọng trong khi backend hoàn toàn có thể hồi phục sau đó."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Trong output có cấu hình `secondary`, mục đích chính thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chia đều mọi event sang hai output để tăng gấp đôi throughput."
+            explanation: "Sai. `<secondary>` không chia tải song song; để phân tải đều qua nhiều đích trong Fluentd cần dùng `@type roundrobin`."
+          - id: "B"
+            answer: "Parse lại record sau khi output chính đã ghi thành công vào backend."
+            explanation: "Sai. Khi output chính ghi thành công, chunk được giải phóng chứ không chuyển sang `<secondary>` để parse lại."
+          - id: "C"
+            answer: "Dùng đích dự phòng khi output chính hết thời hạn retry."
+            explanation: "Đúng. Khi output chính vượt ngưỡng `retry_timeout` (hoặc gặp lỗi không thể phục hồi), Fluentd đẩy chunk sang plugin trong khối `<secondary>` (như `file`) để tránh mất dữ liệu."
+          - id: "D"
+            answer: "Thay thế buffer chính bằng bộ nhớ RAM khi backend chậm."
+            explanation: "Sai. `<secondary>` là cấu hình output dự phòng khi ghi thất bại kéo dài, không thay đổi cơ chế `<buffer>` sang RAM."
+        correctAnswerId: "C"
+      - index: 9
+        question: "Vì sao cơ chế retry có thể làm một event xuất hiện trùng ở backend?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Buffer file tự nhân đôi chunk sau mỗi lần flush thành công."
+            explanation: "Sai. Khi output flush thành công và không ném lỗi, Fluentd sẽ xóa (purge) chunk đó khỏi buffer chứ không nhân đôi."
+          - id: "B"
+            answer: "Backend ghi event nhưng ACK bị mất nên Fluentd gửi lại chunk."
+            explanation: "Đúng. Fluentd đảm bảo ngữ nghĩa at-least-once: nếu backend đã lưu dữ liệu nhưng phản hồi ACK bị timeout hoặc rớt mạng, Fluentd coi lần flush là thất bại và retry toàn bộ chunk."
+          - id: "C"
+            answer: "Tag thay đổi sau output khiến backend tự sao chép document."
+            explanation: "Sai. Output plugin không tự sửa tag của event ngược lại hay làm backend tự nhân bản document vì lý do đổi tag."
+          - id: "D"
+            answer: "Fluentd luôn tạo event mới mỗi lần parser đọc lại cùng một dòng."
+            explanation: "Sai. Cơ chế retry ở output chỉ gửi lại chunk đang nằm sẵn trong buffer, không phải do parser đọc lại dòng log cũ."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Triển khai Kubernetes, CRI và Giám sát hiệu năng"
+    questions:
+      - index: 0
+        question: "Một Fluentd DaemonSet có nhiều input `tail`. Cách quản lý vị trí đọc nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu offset trong tag để output tự khôi phục vị trí file."
+            explanation: "Sai. `tag` chỉ dùng cho định tuyến nội bộ trong pipeline, không chứa trạng thái offset và output cũng không quay lại điều khiển vị trí đọc của `in_tail`."
+          - id: "B"
+            answer: "Dùng một `pos_file` chung cho mọi input để gom offset toàn node."
+            explanation: "Sai. Khi nhiều khối `<source @type tail>` dùng chung một đường dẫn `pos_file`, chúng có thể ghi đè hoặc tranh chấp trạng thái file của nhau, gây mất hoặc sai lệch offset."
+          - id: "C"
+            answer: "Không dùng `pos_file` và luôn đọc từ đầu sau mỗi lần restart."
+            explanation: "Sai. Bỏ `pos_file` và bật đọc từ đầu (`read_from_head`) sẽ khiến DaemonSet đẩy lại toàn bộ log lịch sử mỗi khi Pod khởi động lại, gây trùng lặp và tăng tải đột biến."
+          - id: "D"
+            answer: "Dùng `pos_file` riêng và ổn định cho mỗi tail input."
+            explanation: "Đúng. Mỗi `<source @type tail>` nên trỏ tới một `pos_file` riêng biệt đặt trên `hostPath` bền vững của node để lưu chính xác vị trí đã đọc của từng nhóm file qua các lần restart Pod."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Filter Kubernetes metadata cần truy vấn thông tin Pod từ API server. Quyền nào nên được cấp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "RBAC get/list/watch Pod và namespace cần enrichment."
+            explanation: "Đúng. Theo nguyên tắc đặc quyền tối thiểu (least privilege), `fluent-plugin-kubernetes_metadata_filter` chỉ cần quyền đọc (`get`, `list`, `watch`) trên tài nguyên `pods` và `namespaces` để tra cứu nhãn/annotation."
+          - id: "B"
+            answer: "Cluster-admin cho mọi Fluentd Pod để tránh lỗi truy vấn metadata."
+            explanation: "Sai. Cấp `cluster-admin` mở toàn quyền điều khiển cluster (bao gồm sửa workload và đọc Secret), gây rủi ro bảo mật nghiêm trọng nếu Pod thu thập log bị khai thác."
+          - id: "C"
+            answer: "Quyền sửa Deployment và Secret trên mọi namespace của cluster."
+            explanation: "Sai. Fluentd metadata filter không chỉnh sửa Deployment và không cần đọc Secret; cấp các quyền ghi/nhạy cảm này vi phạm nguyên tắc tối thiểu."
+          - id: "D"
+            answer: "Quyền tạo Node và xóa Pod để đồng bộ metadata hai chiều."
+            explanation: "Sai. Quá trình enrichment chỉ đọc metadata một chiều từ Kubernetes API server về bộ nhớ cache của Fluentd, không bao giờ cần tạo Node hay xóa Pod."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Log container có tiền tố CRI gồm timestamp, stream và flag trước payload ứng dụng. Nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Parse lớp CRI trước, rồi parse payload theo định dạng ứng dụng."
+            explanation: "Đúng. Cần dùng parser CRI (như `@type cri`) ở bước đầu để tách timestamp, `stream`, flag `F/P` và trường `log`/`message`, sau đó dùng `filter_parser` giải mã phần payload ứng dụng (JSON, logfmt, regex)."
+          - id: "B"
+            answer: "Dùng multiline để ghép tất cả stdout và stderr thành một record."
+            explanation: "Sai. Việc ghép lẫn `stdout` và `stderr` làm sai lệch ranh giới log; ngay cả log nhiều dòng CRI (flag `P`/`F`) cũng phải tái hợp đúng stream trước khi parse payload."
+          - id: "C"
+            answer: "Bỏ tiền tố bằng grep rồi chuyển phần còn lại thẳng tới output."
+            explanation: "Sai. Filter `grep` chỉ lọc giữ hoặc loại bỏ cả record theo điều kiện khớp chứ không cắt tách tiền tố CRI hay trích xuất timestamp/stream."
+          - id: "D"
+            answer: "Parse payload JSON trực tiếp và giữ nguyên tiền tố CRI trong message."
+            explanation: "Sai. Tiền tố CRI (timestamp, `stdout`/`stderr`, `F`/`P`) nằm ở đầu dòng nên toàn bộ dòng không phải JSON hợp lệ, khiến JSON parser báo lỗi ngay."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Trong Fluentd, `monitor_agent` thường được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đẩy log đã chuẩn hóa tới Elasticsearch mà không cần output plugin."
+            explanation: "Sai. `monitor_agent` chỉ là input/endpoint theo dõi trạng thái vận hành nội bộ của Fluentd, không phải output plugin gửi log tới Elasticsearch."
+          - id: "B"
+            answer: "Nhận log ứng dụng qua HTTP rồi tự ghi vào file buffer mặc định."
+            explanation: "Sai. Để nhận log ứng dụng qua HTTP cần dùng input `@type http` (`in_http`), còn `monitor_agent` chỉ phục vụ truy vấn thông tin giám sát."
+          - id: "C"
+            answer: "Cung cấp endpoint thông tin nội bộ về Fluentd và plugin."
+            explanation: "Đúng. `in_monitor_agent` mở endpoint HTTP (`/api/plugins.json`, `/api/config.json`) trả về số liệu của từng plugin như `buffer_queue_length`, `buffer_total_queued_size`, `retry_count` và `emit_count`."
+          - id: "D"
+            answer: "Tự động phát hiện mọi lỗi parse và sửa cấu hình parser tương ứng."
+            explanation: "Sai. `monitor_agent` chỉ xuất trạng thái và bộ đếm để hệ thống giám sát thu thập, không tự phân tích hay chỉnh sửa cấu hình parser."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Chỉ số nào là dấu hiệu trực tiếp cho thấy output đang chậm và backlog tăng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Queued chunks và buffer bytes tăng khi tốc độ flush hụt lại."
+            explanation: "Đúng. Khi tốc độ gửi ra backend chậm hơn tốc độ nạp vào, số chunk chờ (`buffer_queue_length`) và tổng dung lượng hàng đợi (`buffer_total_queued_size`) tăng dần đều, phản ánh trực tiếp backlog."
+          - id: "B"
+            answer: "Số lượng tag ổn định và số worker không đổi qua các lần deploy."
+            explanation: "Sai. Số lượng tag và số worker là thông số cấu hình/phân loại tĩnh, không phản ánh tốc độ flush hay mức tồn đọng trong buffer."
+          - id: "C"
+            answer: "CPU giảm nhẹ trong khi số record nhận vào vẫn giữ nguyên."
+            explanation: "Sai. CPU giảm nhẹ có thể do nhiều nguyên nhân (ví dụ ít filter regex phức tạp hơn) và không trực tiếp đo lường hàng đợi chunk ở output."
+          - id: "D"
+            answer: "Số file cấu hình không đổi và tiến trình vẫn trả health check."
+            explanation: "Sai. Tiến trình vẫn sống và trả health check bình thường ngay cả khi output đang retry liên tục và backlog buffer phình to."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Tăng `flush_thread_count` có tác động nào cần cân nhắc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Làm tăng tốc độ đọc file tail nhưng không ảnh hưởng output plugin."
+            explanation: "Sai. `flush_thread_count` thuộc khối `<buffer>` của output plugin để chạy nhiều thread flush đồng thời, không tăng tốc độ đọc của `in_tail`."
+          - id: "B"
+            answer: "Thay thế retry policy và tự giải phóng các chunk đang bị kẹt."
+            explanation: "Sai. Các flush thread vẫn tuân theo cấu hình `retry_*` của output và không tự xóa chunk lỗi khi backend chưa nhận."
+          - id: "C"
+            answer: "Luôn giảm latency mà không làm thay đổi số request tới backend."
+            explanation: "Sai. Nhiều thread flush song song sẽ tăng số kết nối và request đồng thời tới backend; nếu backend đã quá tải, latency thậm chí có thể tăng."
+          - id: "D"
+            answer: "Tăng flush song song có thể tăng tải backend và tài nguyên."
+            explanation: "Đúng. Tăng `flush_thread_count` đẩy nhiều chunk song song hơn để giảm queue, nhưng đồng thời tăng CPU, bộ nhớ, số connection và áp lực ghi lên backend."
+        correctAnswerId: "D"
+      - index: 6
+        question: "`flush_interval` và `timekey` trong buffer khác nhau chủ yếu ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Flush interval xác định vị trí đọc file; timekey lưu offset của tail input."
+            explanation: "Sai. Cả `flush_interval` và `timekey` đều là tham số của `<buffer>` ở output, không liên quan đến vị trí đọc file hay `pos_file` của `in_tail`."
+          - id: "B"
+            answer: "Flush interval phân nhóm theo tag; timekey điều khiển số thread gửi output."
+            explanation: "Sai. Phân nhóm theo tag dùng `chunk_keys tag`, còn số thread gửi output do `flush_thread_count` điều khiển."
+          - id: "C"
+            answer: "Flush interval đặt nhịp flush; timekey chia chunk theo thời gian."
+            explanation: "Đúng. `flush_interval` quy định chu kỳ kích hoạt đẩy chunk ra output, còn `timekey` xác định khung thời gian (time-slice) để gom event thành từng chunk riêng biệt."
+          - id: "D"
+            answer: "Flush interval đặt thời gian retry; timekey đặt thời hạn kết nối tới backend."
+            explanation: "Sai. Khoảng thời gian retry do `retry_wait`/`retry_max_interval` kiểm soát, còn thời hạn kết nối thuộc timeout riêng của từng output plugin."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Kiến trúc Aggregator, Probe và Xử lý sự cố Parser"
+    questions:
+      - index: 0
+        question: "Kiến trúc nào phù hợp khi cần thu log file cục bộ trên từng Kubernetes node rồi gom về một nơi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng DaemonSet trên node và aggregator nhận Forward từ agent."
+            explanation: "Đúng. DaemonSet đảm bảo mỗi node chạy một Fluentd agent gắn `hostPath` đọc `/var/log/containers` và `pos_file`, sau đó đẩy qua `out_forward` về cụm Fluentd aggregator để xử lý tập trung và giảm tải kết nối tới backend."
+          - id: "B"
+            answer: "Một Pod đơn đọc trực tiếp mọi filesystem node mà không cần mount."
+            explanation: "Sai. Pod Kubernetes bị cô lập filesystem theo mặc định và chỉ gắn được thư mục từ chính node nó đang chạy nếu khai báo `hostPath`, không thể đọc trực tiếp ổ đĩa của các node khác."
+          - id: "C"
+            answer: "Một Deployment đọc log container qua API server thay cho node agent."
+            explanation: "Sai. Truy vấn log toàn cụm qua kube-apiserver gây áp lực lớn lên control plane, khó theo dõi offset ổn định và không thay thế được việc tail file log cục bộ hiệu năng cao."
+          - id: "D"
+            answer: "Một StatefulSet tạo một Fluentd process cho từng namespace ứng dụng."
+            explanation: "Sai. StatefulSet không tự phân bổ đúng một Pod trên mọi node trong cluster; các Pod ứng dụng của cùng namespace có thể nằm rải rác ở nhiều node khác nhau."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Fluentd aggregator trong Kubernetes cần giữ file buffer qua Pod replacement. Nên lưu buffer ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trong emptyDir để buffer luôn còn sau khi Pod bị xóa hoàn toàn."
+            explanation: "Sai. `emptyDir` chỉ tồn tại theo vòng đời của Pod; khi Pod aggregator bị xóa hoặc thay thế sang node khác, toàn bộ dữ liệu buffer trong `emptyDir` bị mất."
+          - id: "B"
+            answer: "Trong ConfigMap để chunk được đồng bộ như cấu hình bất biến."
+            explanation: "Sai. `ConfigMap` được mount dạng chỉ đọc (read-only) cho dữ liệu cấu hình nhỏ, không thể dùng làm thư mục ghi file buffer động."
+          - id: "C"
+            answer: "Trong writable layer của container để Kubernetes tự phục hồi dữ liệu."
+            explanation: "Sai. Lớp ghi tạm của container bị xóa bỏ khi container tái tạo hoặc Pod bị reschedule, không có cơ chế phục hồi chunk buffer."
+          - id: "D"
+            answer: "Trên volume bền vững được mount và cấp quyền ghi cho Fluentd."
+            explanation: "Đúng. Gắn PersistentVolumeClaim (PVC, thường đi kèm StatefulSet cho aggregator) vào `path` của `<buffer>` và cấu hình quyền ghi (`fsGroup`/UID phù hợp) giúp giữ nguyên các chunk chưa flush khi Pod thay thế."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Backend output ngừng hoạt động tạm thời nhưng Fluentd vẫn nhận event và buffer còn chỗ. Probe nên được thiết kế thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Restart Fluentd theo chu kỳ ngắn để xóa retry state trước mỗi lần flush."
+            explanation: "Sai. Restart liên tục làm gián đoạn quá trình thu thập, mất buffer trong RAM (nếu có) và reset backoff retry mà không giúp backend hồi phục nhanh hơn."
+          - id: "B"
+            answer: "Không để liveness phụ thuộc backend lỗi tạm thời khi buffer còn chỗ."
+            explanation: "Đúng. Liveness probe chỉ nên kiểm tra tiến trình Fluentd còn phản hồi nội bộ (chưa deadlock/treo); nếu gắn liveness với trạng thái backend bên ngoài, Kubernetes sẽ restart Pod liên hoàn (CrashLoopBackOff) dù buffer vẫn đang đệm log an toàn."
+          - id: "C"
+            answer: "Làm liveness thất bại ngay khi output retry để Kubernetes thay Pod."
+            explanation: "Sai. Khi backend tạm sập, tạo Pod mới vẫn không gửi được dữ liệu ra backend, mà còn phá vỡ trạng thái kết nối và retry đang giữ trong Pod cũ."
+          - id: "D"
+            answer: "Tắt readiness và liveness vĩnh viễn để giữ mọi Pod luôn Running."
+            explanation: "Sai. Tắt hoàn toàn probe khiến Kubernetes không phát hiện được khi Fluentd thật sự bị treo hoặc không sẵn sàng nhận traffic Forward ở aggregator."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Hai nguồn log của ứng dụng lần lượt ghi JSON một dòng và stack trace nhiều dòng. Cách cấu hình nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng một multiline rule chung cho mọi dòng để giữ nguyên thứ tự."
+            explanation: "Sai. Áp dụng chung rule multiline cho luồng JSON một dòng dễ gộp nhầm nhiều event JSON độc lập thành một record hoặc làm lỗi parse khi định dạng khác nhau."
+          - id: "B"
+            answer: "Chuyển toàn bộ stdout thành text rồi bỏ parser JSON hiện có."
+            explanation: "Sai. Bỏ parser JSON khiến các trường cấu trúc sẵn có (như `level`, `trace_id`, `latency`) bị biến thành chuỗi thô, gây khó truy vấn và cảnh báo ở backend."
+          - id: "C"
+            answer: "Dùng JSON parser cho nguồn dòng đơn, multiline parser cho stack trace."
+            explanation: "Đúng. Tách hai `<source>` (hoặc hai nhánh parse theo tag/nguồn) để nguồn JSON dùng `@type json` giải mã từng dòng nhanh và chuẩn, còn nguồn stack trace dùng `@type multiline` gom nhiều dòng theo `format_firstline`."
+          - id: "D"
+            answer: "Dùng rewrite tag để tự ghép các dòng có timestamp gần nhau."
+            explanation: "Sai. `rewrite_tag_filter` chỉ đổi `tag` của từng event riêng lẻ, không có chức năng ghép nhiều dòng stack trace thành một record và dựa vào timestamp gần nhau sẽ trộn lẫn log."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Một tail input không thu được log sau khi node nâng cấp container runtime. Bước kiểm tra đầu tiên phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra đường dẫn log thực tế và hostPath mount trên node."
+            explanation: "Đúng. Nâng cấp container runtime (ví dụ chuyển sang containerd/CRI-O hoặc đổi cấu hình lưu log) có thể thay đổi đường dẫn file thực tế hoặc đích symlink của `/var/log/containers` và `/var/log/pods`, nên cần kiểm tra `path` và `hostPath` mount trước tiên."
+          - id: "B"
+            answer: "Xóa pos_file để Fluentd tự tìm mọi file log trên toàn host."
+            explanation: "Sai. `pos_file` chỉ lưu vị trí đã đọc của các file khớp với `path` đã cấu hình, việc xóa nó không làm `in_tail` tự quét ngoài thư mục/mount đang khai báo."
+          - id: "C"
+            answer: "Tăng retry của output vì runtime mới có thể làm backend chậm."
+            explanation: "Sai. Nếu `in_tail` không thu được log từ đầu vào, nguyên nhân nằm ở tầng input/mount/file path chứ không phải tốc độ phản hồi của output backend."
+          - id: "D"
+            answer: "Tăng số worker để input tail quét thêm các thư mục mặc định."
+            explanation: "Sai. Tăng `<worker>` chỉ nhân bản tiến trình xử lý theo cấu hình hiện có, không giúp Fluentd tự động tìm kiếm các đường dẫn log khác ngoài `path` đã chỉ định."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Fluentd báo parse error tăng sau khi ứng dụng thay schema JSON. Cách xử lý an toàn là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi tag lỗi thành tag production để backend tiếp tục nhận dữ liệu."
+            explanation: "Sai. Ép record lỗi đi thẳng vào luồng production sẽ đẩy dữ liệu sai cấu trúc/kiểu trường vào index chính, có thể gây lỗi mapping ở backend như Elasticsearch."
+          - id: "B"
+            answer: "Drop toàn bộ record lỗi ngay để giữ output chính luôn sạch."
+            explanation: "Sai. Bỏ rơi âm thầm toàn bộ record lỗi làm mất dữ liệu quan sát quan trọng và không có mẫu log để đội phát triển đối chiếu sửa parser."
+          - id: "C"
+            answer: "Nới regex tới mức chấp nhận mọi chuỗi và bỏ kiểm tra schema."
+            explanation: "Sai. Nới lỏng parser chấp nhận mọi chuỗi thô sẽ phá vỡ cấu trúc trường chuẩn hóa của toàn bộ pipeline và che giấu sự cố thay đổi schema."
+          - id: "D"
+            answer: "Đưa record lỗi vào luồng riêng, kiểm tra mẫu rồi sửa parser."
+            explanation: "Đúng. Giữ record parse lỗi ở luồng `@ERROR` (hoặc output dự phòng riêng) để không mất dữ liệu và không làm bẩn luồng chính, sau đó lấy mẫu kiểm tra sai khác schema để cập nhật parser."
+        correctAnswerId: "D"
+  - groupID: 5
+    groupName: "Bảo mật Fan-out, Rate Limit và Chẩn đoán mất/trùng Log"
+    questions:
+      - index: 0
+        question: "Một filter cần che token trong JSON lồng nhau trước khi gửi tới nhiều output. Nguyên tắc nào quan trọng nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ che trường hiển thị trên dashboard vì backend không truy cập raw."
+            explanation: "Sai. Dữ liệu nhạy cảm chưa che vẫn nằm trong bản ghi lưu ở backend và có thể bị truy vấn trực tiếp qua API hoặc kho lưu trữ raw."
+          - id: "B"
+            answer: "Che token ở một output chính và giả định copy output dùng chung kết quả."
+            explanation: "Sai. Khi dùng `out_copy`, mỗi `<store>` nhận bản sao record từ trước bước output; xử lý ở một output không tự làm sạch các `<store>` còn lại (nhất là nếu một nhánh không chạy filter)."
+          - id: "C"
+            answer: "Chỉ lọc tên field cấp cao vì nested payload không được index."
+            explanation: "Sai. Dù không được index tìm kiếm, chuỗi JSON lồng nhau vẫn lưu nguyên vẹn trong `_source`/payload thô và gây rò rỉ token."
+          - id: "D"
+            answer: "Làm sạch record trước fan-out và kiểm tra mọi nhánh nhận dữ liệu."
+            explanation: "Đúng. Thực hiện mask/xóa token lồng nhau ở tầng `<filter>` trước khi đến `out_copy` (và kiểm tra đầu ra ở cả các nhánh như Elasticsearch lẫn object storage hay `@ERROR`) giúp đảm bảo không nhánh nào lộ dữ liệu nhạy cảm."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi output backend trả 429, cách nào giúp Fluentd phục hồi mà không khuếch đại tải?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gửi lại chunk liên tục với số worker tối đa để vượt giới hạn rate."
+            explanation: "Sai. Dồn nhiều request hơn khi backend đang trả HTTP 429 (Too Many Requests) sẽ càng chạm ngưỡng rate limit và kéo dài tình trạng từ chối."
+          - id: "B"
+            answer: "Tắt buffer và gửi trực tiếp từ input để giảm độ trễ nội bộ."
+            explanation: "Sai. Bỏ buffer làm mất bộ đệm hấp thụ traffic tăng đột biến và mất khả năng giữ chunk để chờ retry có kiểm soát."
+          - id: "C"
+            answer: "Giữ chunk và retry theo backoff phù hợp với giới hạn backend."
+            explanation: "Đúng. Giữ chunk an toàn trong `<buffer>` (đặc biệt file buffer) kết hợp exponential backoff + jitter và điều chỉnh `flush_thread_count`/`chunk_limit_size` vừa sức chịu tải giúp backend hồi phục mà không gây retry storm."
+          - id: "D"
+            answer: "Xóa chunk ngay để giảm queue và chờ backend tự đồng bộ dữ liệu."
+            explanation: "Sai. Hủy chunk ngay sẽ làm mất vĩnh viễn dữ liệu log đã thu thập và backend không thể tự đồng bộ lại nếu chưa từng nhận được."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Một filter grep loại event không có trường `status`, vô tình làm mất audit log. Cách sửa nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển toàn bộ audit log sang input khác mà không sửa điều kiện."
+            explanation: "Sai. Nếu các input vẫn đi chung vào cùng `<filter **>` hoặc `<match>` có rule `grep` loại thiếu `status`, audit log vẫn tiếp tục bị lọc bỏ."
+          - id: "B"
+            answer: "Chỉ lọc access log có trường status, giữ nguyên loại event khác."
+            explanation: "Đúng. Thu hẹp phạm vi khớp tag/label của `<filter>` `grep` chỉ áp dụng cho luồng access log (ví dụ `<filter access.**>`), hoặc tách route bằng tag/label để audit log không bị áp quy tắc của access log."
+          - id: "C"
+            answer: "Đổi điều kiện thành loại mọi record không có status để nhất quán."
+            explanation: "Sai. Điều kiện đó tiếp tục loại bỏ toàn bộ audit log vốn không có trường `status`, không giải quyết được vấn đề mất dữ liệu."
+          - id: "D"
+            answer: "Gán status mặc định 200 cho mọi record trước khi áp grep filter."
+            explanation: "Sai. Chèn giả giá trị `status: 200` vào audit log làm sai lệch ngữ nghĩa nghiệp vụ và gây nhầm lẫn khi truy vấn mã phản hồi HTTP."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Vì sao parser JSON thường phù hợp hơn regex tổng quát với log JSON có cấu trúc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Regex luôn bỏ qua nested object nên không thể dùng cho bất kỳ log nào."
+            explanation: "Sai. Regex vẫn có thể khớp một số mẫu chuỗi đơn giản, nhưng biểu thức sẽ rất phức tạp, chậm và dễ gãy khi gặp object lồng nhau sâu hoặc thứ tự key thay đổi."
+          - id: "B"
+            answer: "Parser JSON tự động sửa mọi schema sai và suy ra field bị thiếu."
+            explanation: "Sai. Parser JSON tuân thủ chuẩn cú pháp JSON chặt chẽ và báo lỗi nếu chuỗi hỏng chứ không tự đoán hay sửa schema."
+          - id: "C"
+            answer: "JSON parser hiểu object lồng nhau và kiểu dữ liệu mà không cần tách field bằng regex."
+            explanation: "Đúng. Parser `@type json` giải mã trực tiếp cấu trúc cây JSON (nested object, array, number, boolean, escape string) với hiệu năng cao và không phụ thuộc vào thứ tự key như regex."
+          - id: "D"
+            answer: "Regex không hỗ trợ ký tự Unicode nên mọi JSON cần parser riêng."
+            explanation: "Sai. Regex trong Ruby/Fluentd vẫn hỗ trợ ký tự Unicode bình thường; hạn chế của regex với JSON nằm ở cấu trúc phân cấp và thoát ký tự chứ không phải Unicode."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Sau restart Fluentd, một số log cũ bị gửi lại. Nguyên nhân nào cần kiểm tra trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tag của record có chứa ngày giờ theo định dạng UTC hay không."
+            explanation: "Sai. Nội dung `tag` không quyết định vị trí file mà `in_tail` bắt đầu đọc lại sau khi tiến trình khởi động lại."
+          - id: "B"
+            answer: "Số flush thread có lớn hơn số CPU trên node hay không."
+            explanation: "Sai. `flush_thread_count` ảnh hưởng đến mức song song khi gửi chunk ở output, không khiến `in_tail` đọc lại các dòng log cũ từ đầu file."
+          - id: "C"
+            answer: "Kiểm tra `pos_file` bền vững và offset được cập nhật đúng."
+            explanation: "Đúng. Nếu `pos_file` nằm trên thư mục tạm bị mất sau restart, không có quyền ghi, hoặc `in_tail` dùng `read_from_head true` mà không có vị trí hợp lệ trong `pos_file`, Fluentd sẽ đọc lại và gửi trùng log cũ."
+          - id: "D"
+            answer: "Số lượng output plugin có giảm trong lần khởi động trước hay không."
+            explanation: "Sai. Giảm số lượng output plugin không làm input `in_tail` quay ngược offset để đọc lại log cũ từ đầu."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Muốn xác định log bị mất ở input, filter, routing, buffer hay output, cách kiểm tra nào hữu ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa buffer hiện tại rồi xem liệu các event mới có tới backend không."
+            explanation: "Sai. Xóa buffer làm mất dữ liệu đang chờ xử lý và xóa sạch dấu vết backlog mà không chỉ ra được chặng nào trước đó đang đánh rơi event."
+          - id: "B"
+            answer: "Đối chiếu số event và lỗi từ nguồn qua từng chặng tới backend."
+            explanation: "Đúng. Theo dõi lần lượt từ số dòng phát sinh ở nguồn, `emit_count`/parse error ở input-filter (`@ERROR`, log Fluentd), kích thước/số chunk trong buffer (`monitor_agent`) đến số lượng ghi nhận và lỗi trả về ở output giúp khoanh vùng chính xác chặng mất dữ liệu."
+          - id: "C"
+            answer: "Chỉ kiểm tra trạng thái process Fluentd và cổng health của Pod."
+            explanation: "Sai. Tiến trình vẫn `Running` và qua health check ngay cả khi log bị `grep` loại bỏ, bị rớt do sai `<match>` pattern hoặc bị parse lỗi vào `@ERROR`."
+          - id: "D"
+            answer: "Chỉ so sánh CPU Fluentd trước và sau khi log không xuất hiện."
+            explanation: "Sai. Biến động CPU không cho biết số lượng event đã nhận, bị drop ở filter hay lỗi retry ở output."
+        correctAnswerId: "B"

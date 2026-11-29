@@ -1,0 +1,70 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Cơ chế cốt lõi, Staging Area và Mô hình đối tượng Git"
+    questions:
+      - index: 0
+        question: "Khi bạn sửa nhiều đoạn trong một tệp, tạo thêm tệp mới nhưng chỉ muốn commit một phần thay đổi, bạn sẽ phân biệt working tree, staging area và HEAD, đồng thời kiểm tra chính xác nội dung nào sẽ được ghi vào commit bằng cách nào?"
+        knowledge: "Mô hình ba vùng của Git: working tree (thư mục làm việc hiện tại), staging area/index (bản nháp ảnh chụp chuẩn bị cho commit kế tiếp) và HEAD (con trỏ tới commit hiện tại); kỹ thuật stage từng phần theo đoạn thay đổi (git add -p), tách sự khác biệt giữa git diff (working tree với index) và git diff --staged (index với HEAD), cùng git status để kiểm chứng trước khi commit."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ giải thích Git lưu ảnh chụp trạng thái dự án qua blob, tree, commit và các tham chiếu nhánh như thế nào, và vì sao việc sửa một commit đã có có thể làm thay đổi mã định danh của các commit hậu duệ?"
+        knowledge: "Mô hình đối tượng đánh địa chỉ theo nội dung (content-addressable object database) của Git: blob (nội dung tệp), tree (cấu trúc thư mục và quyền tệp), commit (trỏ tới root tree, siêu dữ liệu tác giả/thời gian, thông điệp và mã hash của commit cha) và branch ref (con trỏ động trỏ tới commit); tính chất bất biến của hàm băm mật mã khiến việc sửa một commit tạo ra hash mới và làm thay đổi mã định danh toàn bộ chuỗi commit hậu duệ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Một tệp chứa mật khẩu đã được commit và đẩy lên remote trước khi nhóm thêm nó vào .gitignore; bạn sẽ phân biệt tệp đang được theo dõi với tệp bị bỏ qua, xử lý thông tin xác thực bị lộ và đánh giá tác động đến lịch sử repository ra sao?"
+        knowledge: "Cơ chế hoạt động của .gitignore (chỉ bỏ qua các tệp chưa được theo dõi, không áp dụng cho tệp đã nằm trong index hoặc lịch sử commit) và cách ngừng theo dõi mà giữ lại tệp cục bộ (git rm --cached); nguyên tắc bảo mật khi lộ thông tin xác thực (bắt buộc xoay vòng/thu hồi mật khẩu ngay vì bản sao lịch sử đã phân tán), kết hợp viết lại lịch sử (git filter-repo) và đồng bộ lại các bản clone nếu cần gỡ khỏi lịch sử."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Branch, Merge, Rebase, Remote và Cộng tác"
+    questions:
+      - index: 0
+        question: "Một đội phát triển cần đồng thời làm tính năng mới, hỗ trợ phiên bản production cũ và triển khai hotfix; bạn sẽ thiết kế vòng đời nhánh, cách tích hợp thay đổi và quy tắc đưa bản sửa trở lại các nhánh liên quan như thế nào để giảm sai lệch?"
+        knowledge: "Nguyên tắc thiết kế chiến lược phân nhánh (trunk-based với nhánh release/hotfix ngắn hạn hoặc mô hình nhánh theo bản phát hành): giữ nhánh tính năng ngắn ngày, tách nhánh bảo trì từ mốc phát hành production và áp dụng quy tắc đồng bộ hóa bản sửa từ hotfix về cả nhánh bảo trì lẫn nhánh chính (merge hoặc cherry-pick có kiểm soát) để ngăn sai lệch mã nguồn giữa các phiên bản."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Hai lập trình viên thay đổi cùng một phần mã và khi hợp nhất nhánh xuất hiện merge conflict; bạn sẽ phân tích cơ chế three-way merge, xác định ý định của hai phía, giải quyết xung đột và kiểm chứng kết quả trước khi hoàn tất merge ra sao?"
+        knowledge: "Cơ chế three-way merge so sánh hai nhánh nguồn/đích với tổ tiên chung gần nhất (merge base); cách đọc các vùng đánh dấu xung đột (kể cả chế độ diff3 hiển thị bản gốc tại merge base) và xem lịch sử commit của hai phía để hiểu đúng ý định thay đổi; quy trình chỉnh sửa, đánh dấu hoàn tất xung đột (git add), chạy build/test kiểm chứng logic trước khi tạo commit merge."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Khi nhánh tính năng đã tồn tại nhiều ngày và nhánh main liên tục thay đổi, bạn sẽ so sánh merge với rebase về hình dạng lịch sử, commit hash, khả năng giải quyết xung đột và rủi ro khi viết lại các commit đã chia sẻ như thế nào?"
+        knowledge: "So sánh bảo toàn đồ thị phân nhánh với merge commit (git merge giữ nguyên commit hash hiện có) và viết lại nền nhánh tuyến tính (git rebase phát lại từng commit lên đỉnh mới của main, sinh commit hash mới và có thể phải xử lý xung đột qua nhiều commit); quy tắc không rebase nhánh công cộng hoặc nhánh đã có đồng đội phát triển tiếp nhằm tránh phân kỳ lịch sử."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Một lập trình viên push nhánh lên remote nhưng bị từ chối do lịch sử phía server đã tiến lên; bạn sẽ phân biệt fetch, pull, remote-tracking branch và push, sau đó đồng bộ thay đổi mà không vô tình ghi đè commit của đồng đội như thế nào?"
+        knowledge: "Phân biệt git fetch (chỉ tải dữ liệu và cập nhật remote-tracking branch như origin/branch mà không sửa nhánh cục bộ), git pull (fetch kết hợp merge hoặc rebase), và điều kiện fast-forward khi git push; quy trình đồng bộ an toàn khi bị từ chối non-fast-forward (fetch rồi tích hợp thay đổi phía remote trước khi push) và sự khác biệt giữa --force với --force-with-lease để tránh ghi đè commit của đồng đội."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Một pull request gồm hàng chục commit thử nghiệm và nhiều chỉnh sửa không liên quan; bạn sẽ sử dụng staging theo từng phần, amend, squash hoặc interactive rebase trong tình huống nào để tạo lịch sử dễ review mà không phá vỡ công việc của người khác?"
+        knowledge: "Kỹ thuật tổ chức lịch sử commit gọn gàng cho review: tách thay đổi độc lập bằng staging từng phần (git add -p) hoặc nhánh riêng, chỉnh sửa commit gần nhất bằng git commit --amend, và gộp/sắp xếp/đổi tên commit bằng interactive rebase (squash, fixup, reword) hoặc squash merge; nguyên tắc chỉ viết lại lịch sử trên nhánh cá nhân chưa có người khác phụ thuộc và cân nhắc giữ ngữ cảnh khi PR đang được review."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Hoàn tác an toàn, Khôi phục, Truy tìm thay đổi và Tag"
+    questions:
+      - index: 0
+        question: "Nếu một commit gây lỗi đã được merge và đẩy lên nhánh chung, bạn sẽ lựa chọn giữa revert, reset và restore dựa trên tác động đến working tree, index và lịch sử đã công bố như thế nào để hoàn tác an toàn?"
+        knowledge: "So sánh ba cơ chế hoàn tác trong Git: git restore (loại bỏ thay đổi cục bộ ở working tree hoặc unstage ở index mà không chạm lịch sử commit), git reset (--soft/--mixed/--hard dời con trỏ nhánh lùi lại nên viết lại lịch sử, chỉ phù hợp phạm vi cục bộ) và git revert (tạo commit mới đảo ngược thay đổi của commit cũ, bảo toàn lịch sử đã chia sẻ; lưu ý tùy chọn -m chọn cha chính khi revert merge commit)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Một kỹ sư lỡ di chuyển nhánh bằng reset và không còn nhìn thấy commit chứa phần việc hôm trước; bạn sẽ vận dụng reflog, tham chiếu commit và hiểu biết về cơ chế dọn dẹp đối tượng để đánh giá khả năng khôi phục những thay đổi nào?"
+        knowledge: "Cơ chế ghi lại lịch sử di chuyển cục bộ của con trỏ HEAD và nhánh trong git reflog (chỉ lưu ở máy cục bộ, tồn tại tới khi hết hạn trước khi git gc thu gom các đối tượng không còn tham chiếu); phân biệt khả năng khôi phục các thay đổi đã từng được commit hoặc stage (tìm mã hash từ reflog để tạo nhánh cứu hộ hoặc reset lại) với giới hạn không thể khôi phục tệp chưa commit bị ghi đè bởi reset --hard."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Khi một lỗi hồi quy chỉ xuất hiện sau hàng chục commit nhưng không rõ commit nào gây ra, bạn sẽ thiết kế phép thử tái hiện, dùng git bisect để khoanh vùng và xử lý trường hợp một số commit trung gian không thể build như thế nào?"
+        knowledge: "Thuật toán tìm kiếm nhị phân trên lịch sử commit của git bisect (xác định mốc good và bad để thu hẹp trong O(log N) bước) và tự động hóa qua git bisect run bằng script kiểm thử trả mã thoát chuẩn (0 cho good, 1–127 trừ 125 cho bad, 125 cho skip); cách dùng git bisect skip khi gặp commit không thể build hoặc không kiểm thử được và quay lại trạng thái ban đầu bằng git bisect reset."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Một bản phát hành cần được truy xuất chính xác về mã nguồn và hotfix phải được áp dụng có chọn lọc lên nhánh bảo trì; bạn sẽ dùng annotated hoặc signed tag, đối chiếu commit với artifact và cherry-pick như thế nào để bảo toàn khả năng kiểm toán mà không nhập nhầm tính năng mới?"
+        knowledge: "Phân biệt lightweight tag (chỉ là con trỏ tên) với annotated tag và signed tag (đối tượng Git lưu người tạo, thời gian, thông điệp và chữ ký GPG/SSH xác thực toàn vẹn bản phát hành); cách gắn commit SHA/tag vào siêu dữ liệu của artifact để truy vết nguồn gốc; kỹ thuật git cherry-pick (kèm -x ghi lại mã commit gốc) sao chép chọn lọc riêng commit vá lỗi lên nhánh bảo trì mà không kéo theo tính năng mới."
+        answer: ""
+        readmeRelated: {anchorList: []}

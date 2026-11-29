@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Vai trò, cô lập môi trường và luồng phát hành"
+    questions:
+      - index: 0
+        question: "Nhóm có đủ development, testing, staging và production. Vai trò nào phù hợp nhất cho staging trong luồng phát hành?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay production chạy kiểm thử tải với dữ liệu khách hàng thật."
+            explanation: "Sai vì staging không dùng dữ liệu khách hàng thật và không thay thế production; kiểm thử tải lớn với dữ liệu thật ở đây làm lộ PII và sai lệch mục đích kiểm chứng phát hành."
+          - id: B
+            answer: "Xác minh bản phát hành và quy trình deploy trước production."
+            explanation: "Đúng vì staging là môi trường tiền phát hành gần giống production để xác minh bản dựng, cấu hình, migration và quy trình deploy trước khi đưa ra người dùng thật."
+          - id: C
+            answer: "Lưu bản build chưa kiểm thử để developer chạy thủ công."
+            explanation: "Sai vì lưu bản build chưa kiểm thử để chạy thủ công là vai trò của môi trường development hoặc sandbox cá nhân, không phải staging vốn đòi hỏi trạng thái ổn định gần production."
+          - id: D
+            answer: "Chia sẻ môi trường phát triển cho nhiều nhánh cùng lúc."
+            explanation: "Sai vì dùng chung cho nhiều nhánh phát triển song song thuộc về development hoặc preview environment; làm vậy ở staging sẽ gây nhiễu khi xác minh bản phát hành."
+        correctAnswerId: B
+      - index: 1
+        question: "Một ứng dụng staging bị lộ quyền truy cập, nhưng không được ảnh hưởng cơ sở dữ liệu production. Thiết kế nào có tác dụng trực tiếp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tách tên schema nhưng dùng cùng tài khoản quản trị database."
+            explanation: "Sai vì cùng tài khoản quản trị database vẫn cho phép truy vấn chéo schema hoặc leo thang đặc quyền nếu ứng dụng staging bị xâm nhập."
+          - id: B
+            answer: "Ẩn connection string trong CI log của mọi môi trường."
+            explanation: "Sai vì che connection string trong log CI chỉ giảm nguy cơ lộ thông tin khi build, không ngăn ứng dụng staging kết nối sang database production khi đã bị chiếm quyền runtime."
+          - id: C
+            answer: "Giữ chung database rồi giới hạn truy cập bằng tên branch."
+            explanation: "Sai vì dùng chung một database giữa staging và production phá vỡ ranh giới dữ liệu; kiểm tra theo tên branch ở tầng ứng dụng không bảo vệ được ở tầng mạng và tài khoản DB."
+          - id: D
+            answer: "Tách mạng, tài khoản và dữ liệu theo ranh giới môi trường."
+            explanation: "Đúng vì cô lập mạng (VPC/security group), danh tính/tài khoản riêng và dữ liệu tách biệt theo ranh giới môi trường chặn trực tiếp đường truy cập từ staging sang production."
+        correctAnswerId: D
+      - index: 2
+        question: "Staging cần đại diện cho production dù ngân sách không cho phép số lượng node bằng nhau. Nên ưu tiên điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ tương đồng runtime, dependency và đường triển khai."
+            explanation: "Đúng vì giữ tương đồng về runtime, thư viện phụ thuộc, cấu hình lõi và đường ống triển khai giúp phát hiện lỗi tương thích và lỗi deploy dù quy mô phần cứng nhỏ hơn."
+          - id: B
+            answer: "Giảm xác thực và phân quyền ở staging để pipeline chạy nhẹ hơn."
+            explanation: "Sai vì tắt hoặc giảm xác thực, phân quyền trên staging sẽ che khuất lỗi RBAC, token hoặc policy thực tế, khiến sự cố chỉ bộc lộ khi lên production."
+          - id: C
+            answer: "Chạy mã từ nhánh khác để thử nhiều biến thể độc lập."
+            explanation: "Sai vì triển khai mã từ nhánh khác làm staging không còn phản ánh đúng artifact chuẩn bị phát hành lên production."
+          - id: D
+            answer: "Chuyển toàn bộ integration test sang production thật."
+            explanation: "Sai vì đẩy integration test sang production trực tiếp gây rủi ro gián đoạn dịch vụ, làm bẩn dữ liệu thật và đi ngược lại vai trò cổng kiểm chứng của staging."
+        correctAnswerId: A
+      - index: 3
+        question: "Một gói ứng dụng đã qua kiểm thử trên staging. Cách nào đảm bảo production nhận đúng các byte đã kiểm chứng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Build lại từ Git tag bằng runner dành cho production."
+            explanation: "Sai vì build lại trên runner khác có thể tạo ra binary hoặc container layer khác biệt do thời điểm tải dependency, cache hoặc biến môi trường build thay đổi."
+          - id: B
+            answer: "Đóng gói lại cùng version với file cấu hình production."
+            explanation: "Sai vì đóng gói lại làm thay đổi nội dung gói phần mềm đã kiểm thử; cấu hình theo môi trường cần được tiêm ở lúc triển khai hoặc runtime chứ không đóng gói lại artifact."
+          - id: C
+            answer: "Biên dịch lại từ commit đã kiểm thử trên runner khác."
+            explanation: "Sai vì biên dịch lại từ cùng commit vẫn có thể sinh artifact khác byte nếu toolchain hoặc dependency bên ngoài thay đổi giữa hai lần build."
+          - id: D
+            answer: "Promote artifact đã kiểm thử theo digest không đổi."
+            explanation: "Đúng vì promote cùng artifact bất biến theo digest (như SHA-256 của container image) đảm bảo production chạy chính xác các byte đã vượt qua kiểm thử trên staging."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Cấu hình, secrets và dữ liệu thử nghiệm"
+    questions:
+      - index: 0
+        question: "Dịch vụ cần truy cập kho dữ liệu ở testing và production với mức quyền khác nhau. Chính sách secret nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng chung một secret rồi giới hạn nơi hiển thị trong log."
+            explanation: "Sai vì dùng chung một secret buộc phải cấp quyền đủ cho production cho cả testing, vi phạm nguyên tắc đặc quyền tối thiểu và tăng bán kính ảnh hưởng nếu testing bị lộ."
+          - id: B
+            answer: "Cấp secret riêng từng môi trường với quyền tối thiểu."
+            explanation: "Đúng vì mỗi môi trường có secret riêng gắn với quyền tối thiểu (least privilege) giúp cô lập sự cố rò rỉ và ngăn thao tác từ testing ảnh hưởng sang dữ liệu production."
+          - id: C
+            answer: "Chép secret production vào testing để so hành vi truy cập."
+            explanation: "Sai vì đưa secret production vào testing làm dữ liệu và hệ thống thật có nguy cơ bị đọc hoặc ghi đè bởi các bài test tự động và người dùng môi trường thử nghiệm."
+          - id: D
+            answer: "Ghi credential trong cấu hình Git nhưng mã hóa base64."
+            explanation: "Sai vì base64 chỉ là mã hóa biểu diễn (encoding), không phải mã hóa bảo mật; lưu credential dạng này trong Git khiến bất kỳ ai có quyền đọc repo đều giải mã được."
+        correctAnswerId: B
+      - index: 1
+        question: "Các môi trường dùng chung một source code nhưng có URL dịch vụ phụ trợ và feature flag khác nhau. Nên quản lý cấu hình ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay source code trước mỗi lần build tương ứng môi trường."
+            explanation: "Sai vì sửa source code để build riêng cho từng môi trường phá vỡ nguyên tắc build một lần, chạy nhiều nơi và khiến bản kiểm thử không còn đồng nhất với bản phát hành."
+          - id: B
+            answer: "Dùng cấu hình có phiên bản với tham số riêng theo môi trường."
+            explanation: "Đúng vì tách cấu hình ra khỏi mã nguồn và quản lý theo phiên bản giúp giữ nguyên artifact dùng chung, đồng thời kiểm soát được thay đổi URL và feature flag theo từng môi trường."
+          - id: C
+            answer: "Chỉ thay giá trị trong container chạy mà không lưu thay đổi."
+            explanation: "Sai vì chỉnh tay trực tiếp trong container đang chạy tạo ra configuration drift, mất thay đổi khi container khởi động lại và không thể truy vết."
+          - id: D
+            answer: "Dùng một file cấu hình cố định cho mọi giai đoạn phát hành."
+            explanation: "Sai vì dùng một file cấu hình cố định cho mọi môi trường không thể phân biệt endpoint phụ trợ hay bật/tắt feature flag riêng giữa dev, staging và production."
+        correctAnswerId: B
+      - index: 2
+        question: "Đội QA cần dữ liệu giống thực tế để kiểm thử chức năng tìm kiếm. Cách quản lý dữ liệu nào hạn chế rò rỉ thông tin cá nhân?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khôi phục trực tiếp backup production vào database dùng chung."
+            explanation: "Sai vì khôi phục nguyên bản backup production đưa toàn bộ dữ liệu định danh cá nhân (PII) của khách hàng vào môi trường kiểm thử vốn có kiểm soát truy cập lỏng lẻo hơn."
+          - id: B
+            answer: "Cho developer dùng bản sao production tải về qua VPN."
+            explanation: "Sai vì cho developer tải bản sao dữ liệu production về máy qua VPN làm phát tán dữ liệu nhạy cảm ra thiết bị cá nhân, rất khó kiểm soát tuân thủ và thu hồi."
+          - id: C
+            answer: "Chỉ ẩn trường nhạy cảm trên UI mà giữ nguyên database."
+            explanation: "Sai vì chỉ che trên giao diện không bảo vệ dữ liệu thật trong database; QA, log truy vấn hoặc API trả về vẫn có thể tiếp xúc trực tiếp với thông tin cá nhân."
+          - id: D
+            answer: "Dùng dữ liệu giả lập hoặc đã khử định danh có kiểm soát."
+            explanation: "Đúng vì dữ liệu tổng hợp (synthetic) hoặc dữ liệu đã ẩn danh/khử định danh có kiểm soát vừa giữ phân bố tìm kiếm giống thực tế vừa loại bỏ nguy cơ rò rỉ PII."
+        correctAnswerId: D
+      - index: 3
+        question: "Hai bộ integration test cùng thao tác queue và dữ liệu dùng chung nên thường thất bại ngẫu nhiên. Hướng khắc phục nào hiệu quả?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cô lập namespace, dữ liệu và tài nguyên cho mỗi bộ test."
+            explanation: "Đúng vì tách riêng namespace, hàng đợi và tập dữ liệu theo từng bộ test hoặc phiên chạy loại bỏ tranh chấp trạng thái dùng chung, giúp kết quả kiểm thử ổn định và tái lập được."
+          - id: B
+            answer: "Chạy mọi bộ test trong production để tăng độ tin cậy."
+            explanation: "Sai vì chạy integration test trên production không giải quyết tranh chấp tài nguyên mà còn làm nhiễm dữ liệu thật và gây quá tải cho người dùng."
+          - id: C
+            answer: "Dùng chung queue nhưng tăng số lần retry đến khi qua."
+            explanation: "Sai vì tăng số lần retry chỉ che giấu triệu chứng race condition khi nhiều test cùng đọc ghi một queue, làm pipeline chậm và vẫn thiếu tin cậy."
+          - id: D
+            answer: "Ghi đè dữ liệu test sau mỗi job mà không tách phiên chạy."
+            explanation: "Sai vì các bộ test chạy song song vẫn xung đột và ghi đè dữ liệu của nhau trong lúc thực thi nếu không cô lập theo phiên chạy."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "Môi trường tạm thời và kiểm soát thay đổi"
+    questions:
+      - index: 0
+        question: "Mỗi merge request cần URL độc lập để reviewer kiểm thử giao diện, không ảnh hưởng staging chung. Thiết kế nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho từng MR dùng cùng database và endpoint production."
+            explanation: "Sai vì kết nối preview environment của từng MR vào database và endpoint production có thể làm hỏng dữ liệu thật và rò rỉ thông tin nhạy cảm khi code chưa được duyệt."
+          - id: B
+            answer: "Để reviewer tự khởi tạo máy chủ rồi bàn giao thủ công."
+            explanation: "Sai vì để reviewer tự dựng và bàn giao máy chủ thủ công vừa chậm, dễ lệch cấu hình vừa không tự dọn được tài nguyên sau khi review xong."
+          - id: C
+            answer: "Tạo preview environment theo MR và tự hủy khi đóng MR."
+            explanation: "Đúng vì tạo preview environment ngắn hạn gắn với từng MR cung cấp URL riêng biệt để kiểm thử UI độc lập, không ảnh hưởng staging và tự thu hồi khi đóng/merge MR."
+          - id: D
+            answer: "Dùng staging cố định, lần lượt ghi đè bằng các nhánh MR."
+            explanation: "Sai vì ghi đè liên tục nhiều MR lên một staging cố định gây xung đột phiên bản và làm gián đoạn công việc kiểm chứng bản phát hành chung."
+        correctAnswerId: C
+      - index: 1
+        question: "Preview environment chỉ phục vụ review một merge request và cần gọi dịch vụ bên ngoài. Cách cấp quyền nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấp credential ngắn hạn, giới hạn phạm vi vào tài nguyên thử."
+            explanation: "Đúng vì credential ngắn hạn (ephemeral/OIDC) bị giới hạn phạm vi vào tài nguyên sandbox hoặc dữ liệu thử đảm bảo MR chưa kiểm duyệt không truy cập được tài nguyên thật và tự hết hạn sau dùng."
+          - id: B
+            answer: "Chép secret production vào preview để kết quả giống thật."
+            explanation: "Sai vì code trong MR chưa được review có thể chứa lỗi hoặc mã độc; cấp secret production cho preview sẽ mở đường rò rỉ hoặc phá hoại dữ liệu thật."
+          - id: C
+            answer: "Đưa token dùng chung vào manifest để reviewer tự triển khai preview."
+            explanation: "Sai vì nhúng token dùng chung vào manifest làm lộ credential trong Git, không tách biệt được quyền hạn giữa các preview và khó thu hồi."
+          - id: D
+            answer: "Cấp tài khoản quản trị production cho mọi preview job."
+            explanation: "Sai vì cấp quyền quản trị production cho preview job vi phạm nghiêm trọng nguyên tắc đặc quyền tối thiểu và dễ gây sự cố diện rộng từ một thay đổi thử nghiệm."
+        correctAnswerId: A
+      - index: 2
+        question: "Một kỹ sư chỉnh security group production bằng tay làm lệch Terraform. Bước nào phát hiện và xử lý drift đúng quy trình?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi chú thay đổi trong wiki mà không cập nhật khai báo IaC."
+            explanation: "Sai vì chỉ ghi chú trên wiki khiến mã Terraform vẫn lệch với hạ tầng thực tế; lần chạy apply tiếp theo có thể vô tình ghi đè hoặc xóa quy tắc security group vừa sửa."
+          - id: B
+            answer: "Áp lại toàn bộ môi trường từ đầu mà không đánh giá thay đổi."
+            explanation: "Sai vì áp lại toàn bộ môi trường mà không đánh giá plan có nguy cơ xóa nhầm rule đang phục vụ xử lý sự cố hoặc gây gián đoạn dịch vụ production."
+          - id: C
+            answer: "Chỉ xem lịch sử Git vì thay đổi thủ công không sửa repo."
+            explanation: "Sai vì chỉnh tay trên cloud console không tạo commit trong Git, nên xem lịch sử repo sẽ không phát hiện được cấu hình thực tế đang lệch."
+          - id: D
+            answer: "So trạng thái thực với IaC bằng plan và review cách đồng bộ."
+            explanation: "Đúng vì chạy terraform plan (hoặc drift detection) giúp đối chiếu state thực tế với mã IaC, từ đó chủ động quyết định cập nhật code theo thực tế hay đưa thực tế về đúng khai báo."
+        correctAnswerId: D
+      - index: 3
+        question: "Nhóm triển khai production phải kiểm soát ai phê duyệt thay đổi và cấu hình nào đã được áp dụng. Cách tổ chức nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho mọi kỹ sư thao tác trực tiếp rồi ghi chú sau release."
+            explanation: "Sai vì cho phép chỉnh sửa trực tiếp rồi mới ghi chú không ngăn được thay đổi sai cấu hình, thiếu kiểm soát trước khi chạy và dễ thiếu dấu vết khi có sự cố."
+          - id: B
+            answer: "Bỏ gate nếu pipeline build thành công trên nhánh chính."
+            explanation: "Sai vì build thành công trên nhánh chính không đảm bảo tác động hạ tầng hay cấu hình production là an toàn; bỏ qua bước phê duyệt sẽ mất rào chắn kiểm soát rủi ro."
+          - id: C
+            answer: "Dùng phê duyệt có phân quyền, lưu plan và nhật ký triển khai."
+            explanation: "Đúng vì kết hợp cơ chế phê duyệt phân quyền (RBAC/environment protection), lưu trữ plan thay đổi và nhật ký triển khai giúp truy vết đầy đủ ai duyệt, duyệt gì và trạng thái nào đã áp dụng."
+          - id: D
+            answer: "Để reviewer duyệt commit rồi deploy không lưu lại nhật ký thực thi."
+            explanation: "Sai vì duyệt commit mà không lưu nhật ký thực thi hoặc plan áp dụng sẽ không chứng minh được phiên bản và tham số cụ thể nào thực sự chạy trên production."
+        correctAnswerId: C
+      - index: 4
+        question: "Ứng dụng được rolling deploy nên bản cũ và bản mới cùng tồn tại khi thay schema database. Cách migration nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa ngay cột cũ trước khi đưa bản ứng dụng mới lên."
+            explanation: "Sai vì xóa cột cũ ngay lập tức khiến các instance phiên bản ứng dụng cũ đang còn phục vụ traffic trong lúc rolling deploy bị lỗi truy vấn SQL."
+          - id: B
+            answer: "Đổi tên tất cả cột trong một bước khi traffic còn chạy."
+            explanation: "Sai vì đổi tên cột nguyên tử trong một bước phá vỡ khả năng tương thích ngược đối với mã ứng dụng cũ vẫn đang đọc ghi theo tên cột ban đầu."
+          - id: C
+            answer: "Áp dụng expand–contract giữ tương thích trong giai đoạn chuyển."
+            explanation: "Đúng vì mẫu expand–contract bổ sung schema mới trước, đồng bộ đọc/ghi để cả bản cũ lẫn bản mới đều chạy ổn định trong lúc rolling deploy, rồi mới dọn schema cũ khi bản cũ đã tắt hết."
+          - id: D
+            answer: "Chỉ chạy migration ở production và bỏ kiểm thử tương thích trên staging."
+            explanation: "Sai vì bỏ qua kiểm thử tương thích trên staging và chạy thẳng ở production đẩy toàn bộ rủi ro lỗi schema và downtime lên người dùng thật."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "Khôi phục và chi phí tài nguyên"
+    questions:
+      - index: 0
+        question: "Đội có backup database hằng ngày nhưng chưa từng phục hồi khi gặp sự cố. Cách nào đánh giá khả năng khôi phục thực tế?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Định kỳ restore vào môi trường cô lập và đo RPO/RTO."
+            explanation: "Đúng vì khả năng khôi phục chỉ được chứng minh khi thực sự restore backup định kỳ vào môi trường cô lập, kiểm tra tính toàn vẹn dữ liệu và đo thực tế RPO/RTO."
+          - id: B
+            answer: "Chỉ kiểm tra job backup báo success trên dashboard."
+            explanation: "Sai vì job backup báo thành công chỉ xác nhận file đã được tạo, không chứng minh bản sao lưu không bị hỏng, thiếu khóa giải mã hoặc có thể khôi phục kịp ngưỡng thời gian yêu cầu."
+          - id: C
+            answer: "Chỉ gia hạn thời gian lưu snapshot qua từng quý."
+            explanation: "Sai vì kéo dài thời gian lưu trữ snapshot chỉ tăng số ngày giữ bản sao lưu và chi phí lưu trữ, không kiểm chứng được quy trình và thời gian phục hồi."
+          - id: D
+            answer: "Thử phục hồi trực tiếp lên production đang có traffic."
+            explanation: "Sai vì phục hồi thử trực tiếp lên production đang chạy sẽ ghi đè dữ liệu hiện tại và gây gián đoạn dịch vụ cho người dùng."
+        correctAnswerId: A
+      - index: 1
+        question: "Các preview environment bị bỏ quên làm hóa đơn cloud tăng. Biện pháp nào vừa giảm chi phí vừa giữ truy vết sở hữu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ tắt logging trên preview để không tốn dung lượng."
+            explanation: "Sai vì tắt logging chỉ giảm một phần rất nhỏ chi phí lưu trữ log, trong khi chi phí chính đến từ compute, load balancer và database của các preview vẫn chạy, đồng thời làm mất dữ liệu gỡ lỗi."
+          - id: B
+            answer: "Giảm quyền xem báo cáo chi phí của đội phát triển."
+            explanation: "Sai vì hạn chế quyền xem báo cáo chi phí làm đội ngũ mất khả năng tự nhận diện và tối ưu tài nguyên lãng phí."
+          - id: C
+            answer: "Áp TTL tự dọn, gắn nhãn chủ sở hữu và giới hạn quota."
+            explanation: "Đúng vì TTL tự động thu hồi môi trường quá hạn, tag/label chủ sở hữu giúp truy vết người chịu trách nhiệm, còn quota ngăn tài nguyên bị tạo tràn lan."
+          - id: D
+            answer: "Cho preview tồn tại vô hạn để không cần tạo lại lần sau."
+            explanation: "Sai vì giữ các preview environment chạy vĩnh viễn làm tích tụ tài nguyên nhàn rỗi, khiến chi phí cloud tăng liên tục theo số lượng MR."
+        correctAnswerId: C
+      - index: 2
+        question: "Staging đang tốn chi phí gần bằng production dù tải thấp. Cách giảm chi phí nào vẫn giữ giá trị kiểm chứng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Loại bỏ xác thực để tối ưu chi phí môi trường staging."
+            explanation: "Sai vì bỏ xác thực ở staging làm sai lệch hành vi bảo mật và phân quyền so với production, dễ bỏ sót lỗi tích hợp trước khi phát hành."
+          - id: B
+            answer: "Giữ đường deploy và cấu hình chính, thu nhỏ năng lực xử lý."
+            explanation: "Đúng vì giữ nguyên kiến trúc đường triển khai, thành phần dịch vụ và cấu hình chính giúp đảm bảo giá trị kiểm chứng, trong khi thu nhỏ kích thước instance hoặc số replica giúp tiết kiệm đáng kể."
+          - id: C
+            answer: "Thay database bằng file giả lập dù đang thử migration."
+            explanation: "Sai vì thay database thật bằng file giả lập làm mất khả năng kiểm chứng migration schema, hiệu năng truy vấn và tính chất transaction của hệ quản trị CSDL."
+          - id: D
+            answer: "Tắt toàn bộ telemetry và TLS để giảm mức dùng tài nguyên."
+            explanation: "Sai vì tắt telemetry và TLS khiến nhóm không phát hiện được lỗi cấu hình chứng chỉ, kết nối mã hóa hay sai sót chỉ số giám sát trước khi lên production."
+        correctAnswerId: B

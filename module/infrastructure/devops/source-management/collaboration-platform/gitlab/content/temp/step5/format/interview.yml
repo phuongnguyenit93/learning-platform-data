@@ -1,0 +1,70 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổ chức Group/Project, Phân quyền và Bảo vệ nhánh"
+    questions:
+      - index: 0
+        question: "Khi nhiều nhóm phát triển cùng dùng GitLab và một nhóm đối tác chỉ được tham gia một dự án, bạn sẽ tổ chức group, subgroup, project, quyền thành viên kế thừa và vai trò truy cập như thế nào để cộng tác thuận tiện mà vẫn tuân thủ nguyên tắc đặc quyền tối thiểu?"
+        knowledge: "Mô hình phân cấp Group -> Subgroup -> Project và cơ chế kế thừa quyền thành viên trong GitLab; phân biệt các vai trò mặc định (Guest, Reporter, Developer, Maintainer, Owner) cùng ranh giới hành động đối với protected branches và cấu hình CI/CD; nguyên tắc mời thành viên trực tiếp ở cấp Project cho đối tác bên ngoài, đặt ngày hết hạn truy cập và giới hạn chia sẻ group."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Một sản phẩm phát hành liên tục nhưng vẫn phải bảo trì phiên bản cũ và xử lý hotfix khẩn cấp; bạn sẽ lựa chọn mô hình nhánh trong GitLab, quy tắc hợp nhất và cách đưa bản sửa ngược về nhánh phát triển như thế nào để hạn chế xung đột và sai khác giữa các phiên bản?"
+        knowledge: "So sánh mô hình phân nhánh phù hợp GitLab (GitLab Flow với release branches/environment branches so với trunk-based phát hành qua tag); cơ chế duy trì nhánh phát hành phiên bản cũ và quy tắc hợp nhất qua Merge Request; kỹ thuật cherry-pick hoặc backport/forward-merge để đồng bộ bản vá hotfix giữa nhánh bảo trì và nhánh phát triển nhằm tránh tái phát lỗi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Một nhóm muốn bảo vệ nhánh mặc định khỏi commit trực tiếp, force-push và thao tác merge không được phép; bạn sẽ cấu hình protected branches, quyền push/merge và quy trình ngoại lệ như thế nào để vẫn xử lý được sự cố production mà không mất khả năng kiểm toán?"
+        knowledge: "Cấu hình Protected Branches trong GitLab: tách biệt quyền Allowed to merge và Allowed to push and merge (chặn push trực tiếp), tắt Allow force push và ngăn xóa nhánh; xử lý ngoại lệ sự cố production thông qua quy trình nhánh hotfix kết hợp Merge Request phê duyệt nhanh hoặc cấp quyền tạm thời có ghi nhận nhật ký kiểm toán thay vì mở khóa nhánh tùy tiện."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Issue, Merge Request, Review và Phê duyệt"
+    questions:
+      - index: 0
+        question: "Khi một yêu cầu đi qua GitLab issue, issue board, commit, merge request và pipeline, bạn sẽ thiết kế nhãn, milestone, liên kết tham chiếu và quy tắc hoàn tất công việc ra sao để truy vết được phạm vi thay đổi cũng như trạng thái kiểm thử?"
+        knowledge: "Chuỗi truy vết khép kín trong GitLab: tổ chức Issue với scoped labels (phân loại, trạng thái, mức ưu tiên) đồng bộ lên Issue Board và gắn Milestone/Iteration; quy ước tham chiếu tự động giữa commit/Merge Request và Issue (Closes #id, Related to #id); tiêu chí hoàn tất công việc gắn với trạng thái pipeline đạt, MR được duyệt và đóng issue tự động khi hợp nhất."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Một merge request lớn gây tranh luận vì người review khó nhận ra thay đổi quan trọng; bạn sẽ sử dụng draft merge request, thay đổi theo từng phần, thảo luận theo dòng, đề xuất chỉnh sửa và điều kiện giải quyết thread như thế nào để tăng chất lượng review?"
+        knowledge: "Thực hành chia nhỏ thay đổi và sử dụng Draft MR (chặn hợp nhất sớm) để lấy phản hồi thiết kế từ sớm; kỹ thuật review có cấu trúc trong GitLab gồm xem diff theo từng commit, tạo thảo luận gắn dòng mã (inline comment) hoặc batch review, dùng tính năng Suggest changes cho chỉnh sửa nhỏ và bật yêu cầu giải quyết toàn bộ thread trước khi merge."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Một merge request thay đổi cả mã ứng dụng và cấu hình bảo mật rồi được tác giả đẩy thêm commit sau khi đã có phê duyệt; bạn sẽ thiết kế approval rules, Code Owners khi được hỗ trợ và chính sách xử lý phê duyệt cũ như thế nào để tránh hợp nhất mã chưa được đánh giá lại?"
+        knowledge: "Cơ chế Merge Request Approval Rules kết hợp tệp CODEOWNERS ánh xạ đường dẫn tệp nhạy cảm tới người phụ trách chuyên môn; cấu hình tự động hủy phê duyệt khi có commit mới được đẩy lên (Reset approvals on push) và chặn tác giả tự phê duyệt hoặc tự sửa quy tắc phê duyệt trên MR để đảm bảo mọi mã nguồn mới đều được đánh giá lại."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Hai merge request đều vượt qua pipeline riêng nhưng lại xung đột hoặc gây lỗi khi được hợp nhất gần như đồng thời vào nhánh chính; bạn sẽ đánh giá kiểm thử trên kết quả merge, merge trains khi khả dụng và quy trình đồng bộ nhánh đích như thế nào để giảm lỗi tích hợp?"
+        knowledge: "Phân biệt pipeline trên nhánh nguồn với Merged Results Pipeline (kiểm thử trên bản hợp nhất giả lập với nhánh đích mới nhất); vai trò của Merge Trains trong việc xếp hàng và kiểm thử cộng dồn tuần tự từng MR trước khi hợp nhất thật; quy trình bắt buộc đồng bộ/rebase với nhánh đích và chặn merge khi kết quả kiểm thử hợp nhất chưa cập nhật."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Tích hợp CI/CD, Bảo mật Pipeline và Cải tiến quy trình"
+    questions:
+      - index: 0
+        question: "Một pipeline của merge request từ fork bên ngoài cần chạy kiểm thử nhưng dự án lại có secret và runner có quyền truy cập hệ thống nội bộ; bạn sẽ giới hạn CI/CD variables, quyền của runner, nguồn thực thi pipeline và service credentials như thế nào để ngăn mã không tin cậy lấy được quyền nhạy cảm?"
+        knowledge: "Mô hình rủi ro khi chạy pipeline từ fork bên ngoài (mã chưa tin cậy có thể sửa file CI để đọc biến hoặc truy cập mạng nội bộ qua runner); nguyên tắc cô lập: cấu hình biến Protected (chỉ giải mã trên protected branches/tags) và Masked, tách runner sandbox không có kết nối nội bộ cho MR từ fork, kiểm soát quyền kích hoạt pipeline trên dự án gốc và dùng thông tin xác thực ngắn hạn theo môi trường."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Khi nhiều dự án GitLab chia sẻ mẫu CI/CD nhưng một thay đổi trong tệp include chung khiến toàn bộ pipeline thất bại, bạn sẽ tổ chức phiên bản hóa cấu hình, pin nguồn include, kiểm thử thay đổi và quy trình phát hành template như thế nào để giảm ảnh hưởng dây chuyền?"
+        knowledge: "Quản trị mẫu CI/CD dùng chung (template qua include hoặc CI/CD Components): ghim tham chiếu ref theo phiên bản bất biến (tag ngữ nghĩa SemVer hoặc commit SHA) thay vì bám nhánh động; thiết lập kiểm thử tự động cho chính repository chứa template trước khi phát hành và áp dụng chiến lược nâng cấp từng bước trên dự án thử nghiệm để tránh sự cố dây chuyền."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Một nhóm muốn bảo đảm merge request chỉ được hợp nhất sau khi chạy lint, unit test và kiểm tra bảo mật; bạn sẽ thiết kế các job, rules cho merge request pipeline, báo cáo kết quả và điều kiện kiểm tra trạng thái pipeline như thế nào để không bị bỏ qua khi thay đổi cấu hình?"
+        knowledge: "Thiết kế workflow và rules ($CI_PIPELINE_SOURCE == 'merge_request_event') bảo đảm job lint, unit test và bảo mật (kèm artifacts:reports hiển thị trên MR) chạy nhất quán; bật bắt buộc 'Pipelines must succeed' và không coi pipeline bị bỏ qua (skipped) là hợp lệ; kết hợp CODEOWNERS hoặc Compliance Pipelines bảo vệ tệp cấu hình CI khỏi bị chỉnh sửa bỏ qua bước kiểm tra."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Khi phát hành cùng một phiên bản ứng dụng từ GitLab CI/CD qua staging rồi production, bạn sẽ liên kết commit, merge request, release tag, artifact hoặc image digest và bằng chứng triển khai như thế nào để truy xuất chính xác mã nguồn của bản đang chạy và hỗ trợ rollback?"
+        knowledge: "Nguyên tắc 'build once, deploy many' trong GitLab CI/CD: đóng gói một artifact hoặc container image duy nhất gắn commit SHA/digest bất biến, lưu vết qua GitLab Releases, Container/Package Registry và đối tượng Environments/Deployments; liên kết ngược từ lịch sử triển khai của từng môi trường tới job log, commit, MR và release tag để truy xuất mã nguồn đang chạy và hỗ trợ rollback."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Sau khi áp dụng nhiều quy tắc phê duyệt trong GitLab, thời gian chờ merge request tăng mạnh trong khi lỗi lọt vào production giảm; bạn sẽ dùng dữ liệu issue, thời gian review, pipeline và lịch sử merge để đánh giá điểm nghẽn, hiệu quả kiểm soát và cải tiến quy trình nhóm như thế nào?"
+        knowledge: "Đo lường hiệu quả quy trình phát triển bằng số liệu GitLab (Value Stream Analytics, Merge Request Analytics, thời gian chờ review đầu tiên, số vòng chỉnh sửa, tỷ lệ pipeline lỗi và tần suất sự cố/hotfix sau merge); cân bằng giữa tốc độ giao hàng (lead time) và mức độ kiểm soát chất lượng để tinh chỉnh kích thước MR, tự động hóa kiểm tra và loại bỏ điểm nghẽn phê duyệt."
+        answer: ""
+        readmeRelated: {anchorList: []}

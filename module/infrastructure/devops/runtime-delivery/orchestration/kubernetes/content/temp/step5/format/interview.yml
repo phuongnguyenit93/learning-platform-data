@@ -1,0 +1,73 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc điều phối, Vòng đời Pod và Deployment"
+    questions:
+      - index: 0
+        question: "Khi khai báo trạng thái mong muốn của một workload Kubernetes, bạn sẽ giải thích vai trò của API server, etcd, controller, scheduler và kubelet trong quá trình đưa trạng thái thực tế về đúng khai báo như thế nào?"
+        knowledge: "Kiến trúc control plane và node trong vòng lặp điều hòa (reconciliation loop): kube-apiserver (cổng giao tiếp duy nhất xác thực, kiểm tra hợp lệ và ghi/đọc trạng thái), etcd (kho lưu trữ trạng thái cluster nhất quán), controller-manager (Deployment/ReplicaSet controller tạo hoặc xóa Pod theo sai lệch trạng thái), kube-scheduler (gán node phù hợp cho Pod chưa được lập lịch) và kubelet trên node (theo dõi Pod được gán, gọi container runtime chạy container và báo cáo trạng thái về API server)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt các giai đoạn vòng đời Pod, trạng thái container, init container và các loại startup, readiness, liveness probe như thế nào để tránh đưa lưu lượng tới ứng dụng chưa sẵn sàng hoặc khởi động lại sai lúc?"
+        knowledge: "Phân biệt Pod phase (Pending, Running, Succeeded, Failed, Unknown) với trạng thái container (Waiting, Running, Terminated) và vai trò init container (chạy tuần tự hoàn tất trước container ứng dụng); chức năng ba loại probe: startupProbe (bảo vệ ứng dụng khởi động chậm trước khi bật các probe khác), readinessProbe (quyết định đưa Pod vào hay loại khỏi EndpointSlice nhận lưu lượng) và livenessProbe (quyết định kubelet khởi động lại container khi bế tắc, tránh kiểm tra phụ thuộc ngoài gây restart dây chuyền)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Khi nâng cấp Deployment phục vụ lưu lượng production, bạn sẽ lựa chọn chiến lược RollingUpdate, maxSurge, maxUnavailable và điều kiện kiểm tra rollout như thế nào để hạn chế gián đoạn và có thể quay về phiên bản ổn định?"
+        knowledge: "Cơ chế kiểm soát tốc độ thay thế Pod của chiến lược RollingUpdate qua maxSurge (số Pod vượt mức mong muốn tối đa được tạo thêm) và maxUnavailable (số Pod không sẵn sàng tối đa cho phép khi nâng cấp); vai trò của minReadySeconds, readinessProbe, progressDeadlineSeconds và PodDisruptionBudget kết hợp tắt kết nối êm (preStop/SIGTERM) để không rớt yêu cầu; cơ chế lưu lịch sử ReplicaSet qua revisionHistoryLimit phục vụ theo dõi rollout và quay lui."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Networking và Lưu trữ trên Kubernetes"
+    questions:
+      - index: 0
+        question: "Một Service không chuyển tiếp được lưu lượng tới Pod dù Pod vẫn đang chạy, bạn sẽ kiểm tra selector, EndpointSlice, cổng, DNS và sự khác biệt giữa ClusterIP, NodePort và LoadBalancer theo trình tự nào?"
+        knowledge: "Luồng định tuyến Service trong Kubernetes: đối khớp nhãn label selector giữa Service và Pod, kiểm tra Pod ở trạng thái Ready được ghi nhận trong EndpointSlice, đối chiếu port với targetPort (số hoặc tên cổng ứng dụng thực sự lắng nghe) và phân giải DNS nội bộ CoreDNS (<service>.<namespace>.svc.cluster.local); phân biệt phạm vi của ClusterIP (nội bộ cluster), NodePort (mở cổng trên mọi node) và LoadBalancer (cấp cân bằng tải ngoài từ nhà cung cấp hạ tầng)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ giải thích vai trò của CNI, Ingress hoặc Gateway và NetworkPolicy trong luồng truy cập vào ứng dụng Kubernetes như thế nào, đồng thời xác minh chính sách chặn lưu lượng có được thành phần mạng thực thi hay không?"
+        knowledge: "Phân tầng mạng Kubernetes: plugin CNI (cấp phát IP cho Pod và thiết lập kết nối mạng phẳng giữa các Pod/node), Ingress Controller hoặc Gateway API (định tuyến HTTP/HTTPS tầng 7 từ bên ngoài vào Service theo host/path/TLS) và NetworkPolicy (tường lửa mức Pod/Namespace chọn lọc theo podSelector/namespaceSelector/ipBlock); lưu ý việc thực thi NetworkPolicy phụ thuộc vào plugin CNI có hỗ trợ nên cần kiểm chứng trực tiếp bằng thử nghiệm kết nối."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Đối với ứng dụng cần lưu dữ liệu qua nhiều lần tái tạo Pod, bạn sẽ thiết kế PersistentVolume, PersistentVolumeClaim, StorageClass và chế độ truy cập như thế nào để tránh lỗi gắn volume hoặc mất dữ liệu khi Pod chuyển node?"
+        knowledge: "Mô hình trừu tượng lưu trữ bền vững: PersistentVolume (tài nguyên lưu trữ), PersistentVolumeClaim (yêu cầu dung lượng và access mode từ workload) và StorageClass (cấp phát động qua CSI driver với volumeBindingMode như WaitForFirstConsumer để khớp zone với node chạy Pod và reclaimPolicy Retain/Delete bảo vệ dữ liệu); phân biệt access modes (ReadWriteOnce chỉ gắn một node tại một thời điểm, ReadWriteMany, ReadOnlyMany) và rủi ro gắn dữ liệu cục bộ khi Pod dời sang node khác."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Scheduling và Quản lý tài nguyên Pod"
+    questions:
+      - index: 0
+        question: "Khi các Pod quan trọng cần phân tán trên nhiều node và vùng sẵn sàng nhưng liên tục Pending, bạn sẽ phân tích resource requests, node affinity, taint/toleration và topology spread constraints để xác định nguyên nhân scheduling như thế nào?"
+        knowledge: "Quy trình lọc (filtering) và chấm điểm (scoring) của kube-scheduler: kiểm tra tổng resource requests (CPU/memory) còn trống trên node, quy tắc nodeSelector/nodeAffinity (ràng buộc cứng required so với ưu tiên preferred), cặp Taint trên node và Toleration trên Pod, cùng topologySpreadConstraints (maxSkew, topologyKey, whenUnsatisfiable: DoNotSchedule vs ScheduleAnyway); cách phân tích Pod Events (FailedScheduling) để xác định điều kiện cản trở việc lập lịch."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Nếu ứng dụng Java trên Kubernetes bị OOMKilled hoặc giảm hiệu năng dù node còn tài nguyên, bạn sẽ đánh giá requests, limits, QoS, CPU throttling và hành vi JVM như thế nào trước khi thay đổi cấu hình?"
+        knowledge: "Cơ chế cgroups và phân lớp QoS (Guaranteed, Burstable, BestEffort) dựa trên resource requests và limits; nguyên nhân Pod bị OOMKilled (tiến trình vượt memory limit của container dù node còn RAM, đặc biệt khi JVM ngoài heap còn tiêu thụ metaspace, thread stack, direct memory và code cache) và hiện tượng CPU throttling bởi CFS quota khi đặt CPU limit quá hẹp; nguyên tắc nhận diện container của JVM (UseContainerSupport, MaxRAMPercentage) để cân chỉnh tài nguyên."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Bảo mật RBAC, Autoscaling, Cấu hình và Khắc phục sự cố"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế quyền RBAC cho một workload và nhóm vận hành theo nguyên tắc đặc quyền tối thiểu như thế nào, xét đến ServiceAccount, Role hoặc ClusterRole và ranh giới truy cập giữa các namespace?"
+        knowledge: "Mô hình phân quyền RBAC trên Kubernetes: tách danh tính workload qua ServiceAccount riêng biệt (tắt automountServiceAccountToken nếu Pod không cần gọi Kubernetes API) và danh tính người vận hành; phân biệt phạm vi Role (gắn trong một namespace qua RoleBinding) với ClusterRole (tài nguyên toàn cluster hoặc mẫu quyền tái sử dụng theo namespace qua RoleBinding); giới hạn chặt apiGroups, resources, resourceNames và verbs."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Khi số lượng yêu cầu tăng đột biến nhưng Horizontal Pod Autoscaler không mở rộng ứng dụng như kỳ vọng, bạn sẽ kiểm tra metric, mục tiêu scaling, resource requests, khả năng lập lịch và giới hạn tài nguyên cluster như thế nào?"
+        knowledge: "Cơ chế tính số replica mục tiêu của HorizontalPodAutoscaler (tỷ lệ giữa giá trị metric từ Metrics Server/custom metrics API với ngưỡng đích, kết hợp minReplicas/maxReplicas và stabilizationWindow); các nguyên nhân thường gặp khiến không mở rộng: thiếu khai báo resource requests trên container, lỗi nguồn metric hoặc nhầm loại Utilization/AverageValue, Pod mới bị Pending do thiếu node/ResourceQuota và nhu cầu phối hợp với Cluster Autoscaler."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ quản lý ConfigMap, Secret và danh tính workload qua các môi trường như thế nào để tránh lộ thông tin nhạy cảm, bảo đảm cập nhật cấu hình được ứng dụng tiếp nhận và giảm rủi ro khi xoay khóa?"
+        knowledge: "Cơ chế nạp ConfigMap và Secret (biến môi trường không tự cập nhật khi container đang chạy so với gắn volume tự đồng bộ chậm theo chu kỳ nhưng vẫn cần ứng dụng reload hoặc khởi động lại Pod); giới hạn bảo mật của Kubernetes Secret mặc định (chỉ mã hóa base64, cần bật encryption at rest trong etcd, siết RBAC hoặc tích hợp External Secrets/CSI Secret Store/Workload Identity để cấp bí mật ngắn hạn và hỗ trợ xoay khóa an toàn)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Sau khi cập nhật Deployment, container trong các Pod liên tục báo CrashLoopBackOff hoặc ImagePullBackOff, bạn sẽ kết hợp sự kiện Kubernetes, log container, thông tin image, probe và lịch sử rollout như thế nào để xác định nguyên nhân và phục hồi dịch vụ an toàn?"
+        knowledge: "Quy trình chẩn đoán sự cố rollout trên Kubernetes: phân biệt ImagePullBackOff (sai tên/tag image, lỗi registry hoặc thiếu imagePullSecrets) với CrashLoopBackOff (ứng dụng thoát sớm, sai lệnh khởi chạy, thiếu cấu hình, OOMKilled hoặc livenessProbe thất bại liên tiếp); kết hợp kiểm tra Pod Events, log container trước khi sập (--previous), mã thoát exit code và thao tác kiểm soát rollout (pause/undo về revision ổn định trước khi sửa nguyên nhân gốc)."
+        answer: ""
+        readmeRelated: {anchorList: []}

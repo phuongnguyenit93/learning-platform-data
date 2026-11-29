@@ -1,0 +1,682 @@
+quiz:
+  - groupID: 1
+    groupName: "Đóng gói JAR, WAR, JPMS và runtime tùy chỉnh"
+    questions:
+      - index: 0
+        question: "Khi chạy ứng dụng JAR có manifest chỉ định điểm vào, thuộc tính nào khai báo lớp khởi chạy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Class-Path trong manifest của JAR."
+            explanation: "Sai vì thuộc tính `Class-Path` trong `META-INF/MANIFEST.MF` chỉ liệt kê các thư viện JAR phụ thuộc bên ngoài, không khai báo lớp chứa phương thức `main`."
+          - id: B
+            answer: "Start-Class trong module descriptor của ứng dụng."
+            explanation: "Sai vì `module-info.java` không có thuộc tính `Start-Class` (lớp khởi chạy của module do cờ `--module` hoặc tool `jar --main-class` ghi vào class file); còn `Start-Class` là header riêng của Spring Boot fat JAR trong `MANIFEST.MF`."
+          - id: C
+            answer: "Main-Class trong manifest của JAR."
+            explanation: "Đúng vì chuẩn `java -jar` đọc header `Main-Class` trong `META-INF/MANIFEST.MF` để biết lớp nào chứa `public static void main(String[] args)` cần gọi khi khởi động."
+          - id: D
+            answer: "Entry-Point trong biến môi trường của tiến trình."
+            explanation: "Sai vì JVM launcher không đọc biến môi trường tên `Entry-Point` để xác định lớp khởi chạy trong tệp JAR."
+        correctAnswerId: C
+      - index: 1
+        question: "Khi khởi chạy bằng java -jar app.jar, dependency bên ngoài được tìm theo cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Theo classpath mặc định của thư mục làm việc hiện tại."
+            explanation: "Sai vì ở chế độ `-jar`, JVM không tự động quét mọi tệp JAR nằm trong thư mục làm việc hiện tại làm classpath."
+          - id: B
+            answer: "Theo thư viện được cài sẵn trong thư mục JDK."
+            explanation: "Sai vì thư viện bên thứ ba của ứng dụng không được đặt trong thư mục JDK (cơ chế extension dir cũ cũng đã bị loại bỏ từ Java 9)."
+          - id: C
+            answer: "Theo Class-Path khai báo trong manifest của JAR."
+            explanation: "Đúng vì khi chạy `java -jar app.jar`, nguồn gốc ứng dụng là chính tệp JAR đó cùng danh sách đường dẫn tương đối khai báo trong trường `Class-Path` của `META-INF/MANIFEST.MF`."
+          - id: D
+            answer: "Theo mọi thư mục trong biến PATH của hệ điều hành."
+            explanation: "Sai vì biến môi trường `PATH` dùng để hệ điều hành tìm tệp thực thi (như binary `java`), không dùng để tìm các tệp JAR dependency."
+        correctAnswerId: C
+      - index: 2
+        question: "Một ứng dụng cần chạy bằng java -cp với nhiều thư viện đặt riêng trong thư mục lib; cách đóng gói nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một JAR chỉ chứa source để runtime biên dịch."
+            explanation: "Sai vì JVM thực thi bytecode `.class` đã biên dịch; một JAR chỉ chứa `.java` không chạy được bằng `java -cp` trực tiếp như ứng dụng chuẩn."
+          - id: B
+            answer: "Một WAR bung sẵn để JVM tự nạp dependency."
+            explanation: "Sai vì tệp WAR theo chuẩn cấu trúc `WEB-INF/classes` và `WEB-INF/lib` dành cho Servlet container, không tự nạp bằng `java -cp` thông thường."
+          - id: C
+            answer: "Các thư viện đặt trong bin để launcher tự quét."
+            explanation: "Sai vì thư mục `bin/` thường chứa script khởi chạy chứ `java` launcher không tự động quét classpath từ `bin`."
+          - id: D
+            answer: "JAR ứng dụng, thư mục lib và lệnh classpath rõ ràng."
+            explanation: "Đúng vì đóng gói dạng thin JAR kết hợp thư mục `lib/*` và truyền tường minh qua `java -cp \"app.jar:lib/*\" com.example.Main` (trên Linux/macOS dùng `:`, Windows dùng `;`) giúp tách bạch mã ứng dụng với thư viện phụ thuộc và tận dụng cache layer tốt hơn."
+        correctAnswerId: D
+      - index: 3
+        question: "Khi chạy ứng dụng với java -jar, lựa chọn nào mô tả đúng classpath truyền bằng -cp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tùy chọn -cp bị bỏ qua khi dùng chế độ -jar."
+            explanation: "Đúng vì theo tài liệu chuẩn của lệnh `java`, khi truyền `-jar`, mọi thiết lập classpath qua `-cp`, `-classpath` hoặc biến `CLASSPATH` đều bị bỏ qua và JVM chỉ dùng chính JAR đó cùng `Class-Path` trong manifest."
+          - id: B
+            answer: "Classpath từ -cp luôn được nối trước manifest."
+            explanation: "Sai vì JVM hoàn toàn phớt lờ `-cp` khi sử dụng `-jar` chứ không ghép thêm vào trước hay sau manifest."
+          - id: C
+            answer: "Classpath từ -cp chỉ áp dụng cho module hệ thống."
+            explanation: "Sai vì module hệ thống nằm trên module graph của JDK runtime chứ không nạp qua `-cp`."
+          - id: D
+            answer: "Classpath từ -cp chỉ được đọc khi thiếu Main-Class."
+            explanation: "Sai vì nếu chạy `java -jar` mà manifest thiếu `Main-Class`, JVM sẽ báo lỗi `no main manifest attribute` và dừng ngay lập tức."
+        correctAnswerId: A
+      - index: 4
+        question: "Một ứng dụng web đóng gói thành WAR cần môi trường thực thi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trình quản lý gói hệ điều hành để giải nén WAR."
+            explanation: "Sai vì WAR là tệp lưu trữ ứng dụng web Java theo chuẩn Jakarta/Java EE, không phải gói cài đặt OS như `.deb` hay `.rpm`."
+          - id: B
+            answer: "JDK compiler để biên dịch lại từng request."
+            explanation: "Sai vì mã ứng dụng trong WAR đã được biên dịch thành `.class` sẵn trong `WEB-INF/classes` và `WEB-INF/lib`."
+          - id: C
+            answer: "JVM đơn lẻ có Main-Class trong manifest của WAR."
+            explanation: "Sai vì một tệp WAR chuẩn không chạy trực tiếp bằng `java -jar` trên JVM đơn lẻ (trừ các executable WAR đặc thù có launcher nhúng riêng như Spring Boot)."
+          - id: D
+            answer: "Servlet container tương thích với API ứng dụng."
+            explanation: "Đúng vì WAR cần một Servlet container/application server (như Tomcat, Jetty, WildFly) có phiên bản Servlet API khớp (`javax.servlet` hay `jakarta.servlet`) để nạp context, tạo classloader riêng và định tuyến HTTP request."
+        correctAnswerId: D
+      - index: 5
+        question: "Khi triển khai WAR lên servlet container, thư mục WEB-INF/lib thường chứa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thư viện phụ thuộc riêng của web application."
+            explanation: "Đúng vì theo đặc tả Servlet, `WEB-INF/lib` chứa toàn bộ tệp JAR thư viện riêng mà ứng dụng web cần sử dụng và được WebAppClassLoader nạp riêng cho context đó."
+          - id: B
+            answer: "Script khởi động và health check của máy chủ."
+            explanation: "Sai vì các script vận hành và khởi động máy chủ thường nằm ở thư mục `bin/` của Servlet container chứ không đóng gói vào `WEB-INF/lib` của WAR."
+          - id: C
+            answer: "Cấu hình JVM dùng chung cho toàn bộ máy chủ."
+            explanation: "Sai vì tham số JVM như `-Xmx` hay cấu hình dùng chung của server được đặt trong file khởi chạy của container (như `setenv.sh`), không nằm trong `WEB-INF/lib`."
+          - id: D
+            answer: "Module hệ thống của JDK mà container tự biên dịch."
+            explanation: "Sai vì module hệ thống của JDK nằm sẵn trong runtime JDK/JRE và không được đóng gói vào `WEB-INF/lib`."
+        correctAnswerId: A
+      - index: 6
+        question: "Một JAR chứa cả mã ứng dụng và toàn bộ dependency được gọi phổ biến là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thin JAR chỉ tham chiếu thư viện ngoài."
+            explanation: "Sai vì thin JAR chỉ chứa mã và tài nguyên của chính ứng dụng, tách toàn bộ dependency ra thư mục ngoài."
+          - id: B
+            answer: "Fat JAR chứa ứng dụng và dependency."
+            explanation: "Đúng vì Fat JAR (hay uber-JAR, như tạo bởi Maven Shade/Spring Boot repackage) gộp cả bytecode ứng dụng lẫn mọi thư viện phụ thuộc vào một tệp `.jar` duy nhất để chạy bằng `java -jar`."
+          - id: C
+            answer: "WAR chuẩn triển khai vào servlet container."
+            explanation: "Sai vì WAR là định dạng đóng gói ứng dụng web triển khai trên Servlet container với cấu trúc `WEB-INF/`, không phải thuật ngữ chung cho JAR chứa toàn bộ dependency chạy độc lập."
+          - id: D
+            answer: "JMOD archive chứa module của JDK."
+            explanation: "Sai vì JMOD là định dạng tệp module của JDK dùng ở thời điểm biên dịch và liên kết với `jlink`, không chạy trực tiếp như một Fat JAR."
+        correctAnswerId: B
+      - index: 7
+        question: "Một bản phân phối thin JAR thường cần đi kèm thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Servlet container nhúng trong mọi trường hợp."
+            explanation: "Sai vì ứng dụng đóng gói thin JAR có thể là CLI, batch job hoặc worker nền không hề dùng HTTP hay servlet container."
+          - id: B
+            answer: "Thư viện phụ thuộc được phân phối riêng."
+            explanation: "Đúng vì thin JAR không nhúng các JAR thư viện bên trong nên gói phát hành phải kèm thư mục thư viện (ví dụ `lib/*.jar`) và khai báo qua `-cp` hoặc manifest `Class-Path`."
+          - id: C
+            answer: "Heap dump để khởi tạo runtime của ứng dụng."
+            explanation: "Sai vì heap dump là tệp chẩn đoán bộ nhớ khi điều tra lỗi/memory leak, không dùng để khởi chạy ứng dụng."
+          - id: D
+            answer: "Bản sao đầy đủ source code để JVM biên dịch."
+            explanation: "Sai vì JVM chạy từ bytecode `.class` đã đóng gói sẵn trong thin JAR và các dependency JAR."
+        correctAnswerId: B
+      - index: 8
+        question: "Khi ứng dụng dùng JPMS, module path khác classpath ở đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hỗ trợ module có danh tính và ranh giới đọc."
+            explanation: "Đúng vì module path (`--module-path`) xử lý các named/automatic module dựa trên `module-info.class`, thực thi kiểm tra phụ thuộc lúc khởi động (`requires`) và đóng gói mạnh (`exports`), tránh xung đột split-package."
+          - id: B
+            answer: "Hai đường dẫn luôn được JVM xử lý giống nhau."
+            explanation: "Sai vì mọi tệp đặt trên classpath đều bị gộp vào unnamed module duy nhất và mất toàn bộ cơ chế kiểm tra ranh giới/phụ thuộc tường minh của JPMS."
+          - id: C
+            answer: "Chỉ chứa JAR không có module descriptor."
+            explanation: "Sai vì module path được thiết kế chủ yếu cho modular JAR có `module-info.class` (dù vẫn hỗ trợ automatic module cho JAR cũ chưa có descriptor)."
+          - id: D
+            answer: "Classpath tự động áp dụng mọi quy tắc JPMS."
+            explanation: "Sai vì classpath giữ mô hình phẳng truyền thống nhằm tương thích ngược, không bắt buộc kiểm tra `requires` hay `exports` giữa các JAR."
+        correctAnswerId: A
+      - index: 9
+        question: "Muốn tạo runtime Java tối giản bằng jlink, cần cung cấp thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Danh sách mọi class trong toàn bộ dependency JAR."
+            explanation: "Sai vì `jlink` liên kết theo đơn vị module (`.jmod` hoặc modular JAR), không nhận danh sách từng tệp `.class` rời rạc."
+          - id: B
+            answer: "Một WAR đã bung cùng servlet container đang chạy."
+            explanation: "Sai vì `jlink` không đóng gói runtime từ trạng thái container đang chạy hay một thư mục WAR bung sẵn."
+          - id: C
+            answer: "Biến môi trường và tham số JVM của production."
+            explanation: "Sai vì biến môi trường và cờ runtime (`-Xmx`, `-D...`) được truyền khi chạy ứng dụng chứ không phải đầu vào giải quyết đồ thị module của `jlink`."
+          - id: D
+            answer: "Module gốc và dependency module cần cho ứng dụng."
+            explanation: "Đúng vì `jlink` nhận `--module-path` (nơi chứa JMOD/module) và `--add-modules` (danh sách module gốc, có thể xác định trước bằng `jdeps`) để phân giải đồ thị phụ thuộc bắc cầu và tạo JRE tùy biến gọn nhẹ."
+        correctAnswerId: D
+      - index: 10
+        question: "jpackage thường được dùng để đạt mục tiêu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo application image hoặc gói cài đặt nền tảng."
+            explanation: "Đúng vì `jpackage` đóng gói ứng dụng Java cùng custom runtime (tích hợp `jlink`) thành app image chạy trực tiếp hoặc bộ cài đặt gốc cho từng hệ điều hành như `.msi`/`.exe`, `.pkg`/`.dmg`, `.deb`/`.rpm`."
+          - id: B
+            answer: "Tạo manifest triển khai container orchestration."
+            explanation: "Sai vì `jpackage` tạo gói ứng dụng/cài đặt cho hệ điều hành đích chứ không sinh file YAML Deployment cho Kubernetes."
+          - id: C
+            answer: "Tạo JAR có manifest và tự ký mọi dependency."
+            explanation: "Sai vì tạo JAR thuộc công cụ `jar` (hay build tool Maven/Gradle), và ký JAR dùng `jarsigner`, không phải `jpackage`."
+          - id: D
+            answer: "Tạo module runtime tùy chỉnh chỉ từ source Java."
+            explanation: "Sai vì tạo runtime image từ module là nhiệm vụ của `jlink`, còn `jpackage` nhận JAR/module đã biên dịch để đóng gói bộ cài đặt hoàn chỉnh kèm launcher gốc."
+        correctAnswerId: A
+      - index: 11
+        question: "Vì sao runtime image tạo bởi jlink cần được kiểm thử trên môi trường đích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có thể thiếu module hoặc native component cần thiết."
+            explanation: "Đúng vì các tính năng dùng reflection, ServiceLoader, mã hóa TLS (`jdk.crypto.ec`), locale mở rộng (`jdk.localedata`) hoặc native library theo kiến trúc OS/CPU (musl vs glibc, arm64 vs x64) dễ bị bỏ sót khi cắt giảm module bằng `jlink` nếu không kiểm thử thực tế."
+          - id: B
+            answer: "Mọi module đều được tải động từ Maven Central."
+            explanation: "Sai vì một runtime image tạo bởi `jlink` là ảnh khép kín tĩnh, không tự tải module JDK từ Maven Central lúc chạy."
+          - id: C
+            answer: "jlink luôn loại bỏ mọi thư viện chuẩn khỏi runtime."
+            explanation: "Sai vì `jlink` giữ lại `java.base` cùng các module được yêu cầu qua `--add-modules` và các module phụ thuộc bắc cầu của chúng."
+          - id: D
+            answer: "Runtime image chỉ chạy khi có JDK đầy đủ bên cạnh."
+            explanation: "Sai vì mục đích chính của `jlink` là tạo một runtime độc lập chạy được mà không cần cài đặt JDK đầy đủ trên máy đích."
+        correctAnswerId: A
+  - groupID: 2
+    groupName: "Tham số JVM, cấu hình môi trường và script khởi chạy"
+    questions:
+      - index: 0
+        question: "Trong JVM, -Xmx chủ yếu kiểm soát giới hạn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kích thước stack tối đa cho mỗi thread."
+            explanation: "Sai vì kích thước stack cho từng thread được điều chỉnh bằng tham số `-Xss`, không phải `-Xmx`."
+          - id: B
+            answer: "Dung lượng tối đa của metaspace."
+            explanation: "Sai vì trần dung lượng Metaspace được đặt bằng `-XX:MaxMetaspaceSize`, tách biệt với Heap."
+          - id: C
+            answer: "Kích thước heap tối đa của JVM."
+            explanation: "Đúng vì `-Xmx` đặt giới hạn trên (ceiling) cho vùng Java Heap nơi cấp phát object và array; vượt quá giới hạn này mà GC không thu hồi đủ sẽ gây `OutOfMemoryError: Java heap space`."
+          - id: D
+            answer: "Số connection tối đa của ứng dụng."
+            explanation: "Sai vì số kết nối tối đa phụ thuộc cấu hình pool của ứng dụng hoặc thư viện server/DB, không do `-Xmx` quy định."
+        correctAnswerId: C
+      - index: 1
+        question: "Tham số -Dname=value trên dòng lệnh Java dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn thư mục làm việc trước khi JVM khởi động."
+            explanation: "Sai vì thư mục làm việc (working directory) được xác định bởi shell (`cd`), systemd `WorkingDirectory` hoặc Dockerfile `WORKDIR`, trừ phi ứng dụng tự đọc một property tùy chỉnh nào đó."
+          - id: B
+            answer: "Đặt system property cho ứng dụng đọc."
+            explanation: "Đúng vì `-Dname=value` truyền cặp khóa-giá trị vào `java.util.Properties` của JVM trước khi vào `main`, giúp mã Java hoặc framework đọc qua `System.getProperty(\"name\")`."
+          - id: C
+            answer: "Đặt tên module chính trong module path."
+            explanation: "Sai vì chỉ định module chính khi khởi chạy JPMS dùng cờ `-m` hoặc `--module`, không dùng `-D`."
+          - id: D
+            answer: "Đặt biến môi trường cho tiến trình cha."
+            explanation: "Sai vì `-D` chỉ thiết lập Java system property nội bộ bên trong JVM và không thể sửa biến môi trường của shell hoặc tiến trình cha."
+        correctAnswerId: B
+      - index: 2
+        question: "Biến môi trường và Java system property khác nhau ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hai loại cấu hình tự đồng bộ hai chiều."
+            explanation: "Sai vì hệ điều hành và JVM không tự động đồng bộ biến môi trường (`System.getenv()`) sang Java system property (`System.getProperty()`) hay ngược lại (trừ khi framework như Spring chủ động gộp nguồn đọc)."
+          - id: B
+            answer: "System property luôn được kế thừa bởi mọi tiến trình con."
+            explanation: "Sai vì system property nằm trong bộ nhớ JVM hiện tại; nếu JVM tạo một subprocess OS mới bằng `ProcessBuilder`, subprocess đó chỉ kế thừa process environment chứ không tự nhận các cờ `-D` của JVM cha."
+          - id: C
+            answer: "Một bên thuộc process environment, một bên thuộc JVM."
+            explanation: "Đúng vì biến môi trường do hệ điều hành/shell cấp cho tiến trình (đọc qua `System.getenv`), còn system property thuộc bảng thuộc tính riêng của phiên bản JVM (truyền bằng `-D` và đọc qua `System.getProperty`)."
+          - id: D
+            answer: "Biến môi trường chỉ tồn tại khi JVM đang chạy."
+            explanation: "Sai vì biến môi trường thuộc ngữ cảnh của tiến trình OS từ lúc shell/container khởi tạo trước khi JVM chạy và tồn tại với mọi chương trình chứ không riêng Java."
+        correctAnswerId: C
+      - index: 3
+        question: "Một container cần thay đổi endpoint database giữa staging và production; cách cấu hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Build một JAR riêng chứa endpoint cố định mỗi môi trường."
+            explanation: "Sai vì build lại artifact cho từng môi trường vi phạm nguyên tắc build-once-deploy-many, dễ gây sai lệch giữa bản đã test ở staging và bản chạy ở production."
+          - id: B
+            answer: "Ghi endpoint vào manifest rồi sửa JAR khi deploy."
+            explanation: "Sai vì sửa trực tiếp tệp JAR khi triển khai phá vỡ tính toàn vẹn, làm mất chữ ký số/checksum của artifact và dễ gây lỗi thao tác."
+          - id: C
+            answer: "Đưa endpoint vào tên image để ứng dụng tự phân tích."
+            explanation: "Sai vì tên image chỉ dùng để định danh phiên bản đóng gói trên registry, không phải kênh truyền cấu hình runtime an toàn."
+          - id: D
+            answer: "Nạp cấu hình ngoài artifact theo môi trường chạy."
+            explanation: "Đúng vì giữ nguyên một artifact/image bất biến và truyền endpoint qua biến môi trường, file cấu hình mount (ConfigMap/volume) hoặc tham số khởi chạy giúp triển khai sạch sẽ và tái lập."
+        correctAnswerId: D
+      - index: 4
+        question: "Vì sao không nên đóng secret production trực tiếp vào JAR hoặc image?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Secret trong image tự hết hạn khi container dừng."
+            explanation: "Sai vì các tệp nằm trong layer của image hoặc bên trong JAR tồn tại vĩnh viễn theo artifact lưu trên registry/repository chứ không tự hết hạn."
+          - id: B
+            answer: "JAR không hỗ trợ dữ liệu nhị phân nên build sẽ lỗi."
+            explanation: "Sai vì định dạng ZIP/JAR lưu được cả file văn bản lẫn nhị phân; lý do không nhúng secret là rủi ro bảo mật và vận hành."
+          - id: C
+            answer: "Secret có thể bị trích xuất từ artifact hoặc layer."
+            explanation: "Đúng vì bất kỳ ai có quyền pull image hoặc đọc JAR từ registry/CI đều có thể giải nén hoặc soi lịch sử layer để lấy secret; ngoài ra muốn xoay vòng (rotate) mật khẩu lại phải build lại artifact."
+          - id: D
+            answer: "JVM không đọc được secret nằm trong file JAR."
+            explanation: "Sai vì code Java hoàn toàn đọc được resource đóng trong JAR qua `getResourceAsStream`; vấn đề là nhúng secret vào artifact gây rò rỉ nghiêm trọng."
+        correctAnswerId: C
+      - index: 5
+        question: "Một script shell khởi chạy Java ở chế độ foreground nên dùng exec trước lệnh Java để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo process riêng cho từng tham số JVM."
+            explanation: "Sai vì `exec` thay thế tiến trình shell hiện tại bằng một tiến trình `java` duy nhất chứ không tách ra nhiều tiến trình cho từng tham số."
+          - id: B
+            answer: "Thay shell bằng JVM để nhận tín hiệu trực tiếp."
+            explanation: "Đúng vì `exec java ...` thay thế hoàn toàn process shell bằng tiến trình JVM (giữ nguyên PID, chẳng hạn PID 1 trong container), nhờ đó `SIGTERM`/`SIGINT` đi thẳng tới JVM để kích hoạt shutdown hook thay vì bị shell nuốt mất."
+          - id: C
+            answer: "Giữ shell làm process cha để ghi stdout của JVM."
+            explanation: "Sai vì tiến trình JVM kế thừa sẵn file descriptor stdout/stderr từ tiến trình trước đó mà không cần giữ shell chạy làm cha."
+          - id: D
+            answer: "Chạy JVM nền và trả prompt ngay cho người dùng."
+            explanation: "Sai vì chạy nền là dùng `&` hoặc service daemon, còn `exec` chạy đồng bộ ở foreground và thay thế hẳn shell."
+        correctAnswerId: B
+      - index: 6
+        question: "Trong script khởi chạy, vì sao nên quote biến chứa đường dẫn hoặc tham số có khoảng trắng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ nguyên ranh giới đối số, tránh word splitting."
+            explanation: "Đúng vì nếu không bọc ngoặc kép (`\"$VAR\"`), shell sẽ tách giá trị chứa dấu cách thành nhiều đối số riêng (word splitting) và bung globbing (`*`, `?`), khiến lệnh `java` nhận sai đường dẫn hoặc sai giá trị `-D`."
+          - id: B
+            answer: "Buộc shell mở rộng wildcard trong mọi giá trị biến."
+            explanation: "Sai vì dấu ngoặc kép thực chất ngăn shell thực hiện pathname expansion (wildcard) bên trong biến, tránh lỗi ngoài ý muốn."
+          - id: C
+            answer: "Mã hóa ký tự đặc biệt thành biến môi trường."
+            explanation: "Sai vì quoting trong shell chỉ kiểm soát cách phân tách token khi truyền tham số, không mã hóa giá trị thành biến môi trường mới."
+          - id: D
+            answer: "Ngăn JVM đọc system property từ dòng lệnh."
+            explanation: "Sai vì dấu ngoặc kép do shell xử lý trước khi truyền mảng `argv` vào JVM; JVM vẫn nhận đúng nguyên vẹn chuỗi tham số `-D` có chứa khoảng trắng."
+        correctAnswerId: A
+      - index: 7
+        question: "Khi truyền đối số bổ sung vào script khởi chạy, cách nào giữ nguyên từng đối số?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng $# để chuyển nội dung của từng đối số."
+            explanation: "Sai vì `$#` chỉ trả về tổng số lượng đối số được truyền vào script chứ không chứa nội dung của chúng."
+          - id: B
+            answer: "Dùng $@ không quote để giữ nguyên khoảng trắng."
+            explanation: "Sai vì `$@` không bọc ngoặc kép vẫn bị shell tách lại theo khoảng trắng (word splitting) làm vỡ các đối số có dấu cách."
+          - id: C
+            answer: "Dùng \"$@\" để chuyển tiếp từng đối số riêng."
+            explanation: "Đúng vì trong POSIX shell và Bash, `\"$@\"` mở rộng từng positional parameter thành một chuỗi riêng biệt nguyên vẹn (`\"$1\" \"$2\" ...`), giữ chính xác cả khoảng trắng bên trong từng đối số."
+          - id: D
+            answer: "Dùng \"$*\" để luôn tạo một đối số cho mọi trường hợp."
+            explanation: "Sai vì `\"$*\"` gộp toàn bộ đối số thành một chuỗi đơn duy nhất nối bằng ký tự đầu của `IFS`, làm hỏng cấu trúc nhiều tham số khi chuyển tiếp sang lệnh `java`."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Container runtime, signal và health probe"
+    questions:
+      - index: 0
+        question: "Khi ứng dụng chạy trong container, exec-form ENTRYPOINT thường có lợi ích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Container tự khởi động lại sau mọi lỗi ứng dụng."
+            explanation: "Sai vì hành vi khởi động lại container do restart policy của runtime/orchestrator quyết định, không phụ thuộc dạng exec hay shell của `ENTRYPOINT`."
+          - id: B
+            answer: "Shell tự chuyển mọi signal thành Java exception."
+            explanation: "Sai vì exec form (`[\"java\", ...]`) không gọi qua `/bin/sh -c`, hơn nữa shell mặc định thường không chuyển tiếp signal xuống tiến trình con chứ không hề biến signal thành Java exception."
+          - id: C
+            answer: "JVM nhận tín hiệu trực tiếp hơn với vai trò PID 1."
+            explanation: "Đúng vì `ENTRYPOINT [\"java\", ...]` chạy trực tiếp tiến trình Java làm PID 1 thay vì bọc qua `/bin/sh -c`, đảm bảo tín hiệu `SIGTERM` từ `docker stop` hoặc Kubernetes đi thẳng vào JVM để thực hiện graceful shutdown."
+          - id: D
+            answer: "Docker tự thêm mọi JVM option từ Dockerfile."
+            explanation: "Sai vì bạn vẫn phải khai báo tường minh tham số JVM trong `ENTRYPOINT`/`CMD` hoặc biến môi trường (như `JAVA_TOOL_OPTIONS`)."
+        correctAnswerId: C
+      - index: 1
+        question: "Container chạy Java bị dừng khi orchestrator gửi SIGTERM; ứng dụng cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ngừng nhận việc mới và hoàn tất việc đang chạy."
+            explanation: "Đúng vì khi nhận `SIGTERM`, JVM chạy các shutdown hook: ứng dụng nên báo không sẵn sàng (liveness/readiness), đóng cổng nhận request/message mới, đợi các giao dịch đang xử lý dở hoàn tất trong thời hạn grace period rồi đóng pool DB/tài nguyên sạch sẽ trước khi `SIGKILL` ập tới."
+          - id: B
+            answer: "Bỏ qua tín hiệu và chờ SIGKILL ngay lập tức."
+            explanation: "Sai vì phớt lờ `SIGTERM` khiến các request đang chạy bị ngắt ngang khi hết `terminationGracePeriodSeconds` và bị `SIGKILL` giết cưỡng bức, gây lỗi client và mất dữ liệu."
+          - id: C
+            answer: "Ghi heap dump rồi tiếp tục nhận request mới."
+            explanation: "Sai vì ghi heap dump tốn nhiều thời gian/đĩa làm chậm quá trình dừng sạch và tiếp tục nhận request mới sẽ khiến nhiều người dùng bị rớt kết nối khi container tắt."
+          - id: D
+            answer: "Tắt logging trước và chờ JVM tự phát hiện shutdown."
+            explanation: "Sai vì tắt logging quá sớm làm mất dấu vết các lỗi xảy ra trong quá trình thoát, hơn nữa cần chủ động đóng server/consumer qua shutdown hook."
+        correctAnswerId: A
+      - index: 2
+        question: "Process vừa mở cổng nhưng chưa kết nối xong database; loại probe nào dùng để phát hiện ứng dụng chưa sẵn sàng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Startup probe thay thế mọi kiểm tra dependency mãi mãi."
+            explanation: "Sai vì startup probe chỉ chạy trong giai đoạn khởi động ban đầu cho tới khi thành công một lần rồi nhường lại cho liveness/readiness probe."
+          - id: B
+            answer: "Readiness probe kiểm tra khả năng nhận traffic."
+            explanation: "Đúng vì readiness probe quyết định pod có được đưa vào danh sách endpoint của Service/load balancer hay không; khi database hoặc dependency thiết yếu chưa sẵn sàng, readiness trả lỗi để tạm ngưng đẩy traffic vào pod mà không restart pod."
+          - id: C
+            answer: "Image scan xác nhận database đã sẵn sàng."
+            explanation: "Sai vì image scan là bước kiểm tra lỗ hổng bảo mật tĩnh trên các gói phần mềm trong container image trước khi chạy, không kiểm tra kết nối runtime tới database."
+          - id: D
+            answer: "Liveness probe chỉ xác nhận process còn tồn tại."
+            explanation: "Sai vì liveness probe dùng để phát hiện ứng dụng bị treo chết cần restart; nếu gắn kiểm tra DB vào liveness, sự cố DB tạm thời sẽ làm cả cụm pod bị restart hàng loạt vô ích."
+        correctAnswerId: B
+      - index: 3
+        question: "Liveness probe thất bại liên tục thường dẫn đến hành động nào từ orchestrator?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng heap JVM đến khi endpoint trả thành công."
+            explanation: "Sai vì orchestrator (như Kubernetes kubelet) không tự động sửa tham số `-Xmx` của JVM khi probe thất bại."
+          - id: B
+            answer: "Chỉ ngừng gửi traffic nhưng giữ process nguyên trạng."
+            explanation: "Sai vì hành động ngắt khỏi load balancer nhưng vẫn giữ container chạy là hệ quả của việc **readiness** probe thất bại."
+          - id: C
+            answer: "Tự động rollback image về digest của lần trước."
+            explanation: "Sai vì lỗi liveness không tự động rollback bản phát hành về image cũ (trừ các công cụ progressive delivery bên ngoài giám sát ngưỡng rollout fail)."
+          - id: D
+            answer: "Khởi động lại container theo restart policy."
+            explanation: "Đúng vì mục tiêu của liveness probe là phát hiện deadlock hoặc tiến trình bị kẹt không thể tự phục hồi; khi thất bại quá `failureThreshold` lần liên tiếp, kubelet sẽ kill và restart container theo `restartPolicy`."
+        correctAnswerId: D
+      - index: 4
+        question: "Một ứng dụng cần thời gian dài để khởi tạo cache trước khi nhận traffic; probe nào phù hợp để tránh restart quá sớm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Readiness probe vô hiệu hóa mọi kiểm tra khởi động."
+            explanation: "Sai vì readiness probe chỉ chặn traffic, không ngăn được liveness probe kích hoạt restart nếu liveness chạy sớm trong lúc ứng dụng đang khởi tạo cache."
+          - id: B
+            answer: "Liveness probe được cấu hình thất bại ngay từ đầu."
+            explanation: "Sai vì nếu liveness probe chạy và thất bại trong lúc ứng dụng vẫn đang nạp cache hợp lệ thì container sẽ rơi vào vòng lặp restart (`CrashLoopBackOff`) trước khi kịp khởi động xong."
+          - id: C
+            answer: "Image pull policy trì hoãn probe đến lần deploy sau."
+            explanation: "Sai vì `imagePullPolicy` chỉ quy định khi nào tải container image từ registry (`Always`, `IfNotPresent`, `Never`), không điều khiển thời điểm chạy health probe."
+          - id: D
+            answer: "Startup probe dành thời gian cho giai đoạn khởi động."
+            explanation: "Đúng vì startup probe vô hiệu hóa liveness và readiness probe cho tới khi nó thành công, cho phép ứng dụng Java khởi động chậm hoặc nạp cache lâu mà không bị liveness probe restart sớm."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Build tái lập, bảo mật artifact và container image"
+    questions:
+      - index: 0
+        question: "Build cùng source và dependency nhưng artifact thay đổi checksum giữa hai lần build; yếu tố nào nên kiểm tra trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Process Java trên máy build có PID khác nhau."
+            explanation: "Sai vì PID của tiến trình build trên hệ điều hành không được ghi vào cấu trúc bytecode `.class` hay các tệp JAR/WAR chuẩn."
+          - id: B
+            answer: "Số lần chạy health check sau khi đóng gói."
+            explanation: "Sai vì health check thực hiện ở runtime sau khi đóng gói xong nên không làm đổi checksum của tệp artifact đã build."
+          - id: C
+            answer: "Timestamp, thứ tự archive và toolchain của build."
+            explanation: "Đúng vì các tệp JAR/ZIP mặc định nhúng thời gian sửa đổi từng entry (build timestamp), thứ tự duyệt tệp phụ thuộc hệ thống tệp, hoặc khác phiên bản JDK/plugin làm thay đổi mã hash dù mã nguồn giống hệt."
+          - id: D
+            answer: "Tên artifact có chứa số phiên bản khác nhau."
+            explanation: "Sai vì khi chỉ xét nội dung nhị phân của tệp tạo ra từ cùng source và dependency, việc đổi tên tệp bên ngoài không phải nguyên nhân nội dung bên trong archive khác nhau."
+        correctAnswerId: C
+      - index: 1
+        question: "Để build có thể tái lập, cách quản lý dependency nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Pin phiên bản và kiểm soát nguồn dependency."
+            explanation: "Đúng vì cố định chính xác phiên bản (tránh `LATEST`, `SNAPSHOT` hay dải phiên bản mở), dùng lockfile/checksum verification và proxy repository nội bộ bảo đảm mọi lần build đều tải đúng cùng một tập artifact nhị phân."
+          - id: B
+            answer: "Chỉ lưu tên thư viện mà không lưu phiên bản."
+            explanation: "Sai vì thiếu phiên bản sẽ không thể xác định hay tái tạo lại đúng bộ thư viện đã dùng ở lần build trước."
+          - id: C
+            answer: "Dùng phiên bản mới nhất để nhận bản vá tự động."
+            explanation: "Sai vì tự động kéo phiên bản mới nhất khiến build hôm nay khác build ngày mai và có thể đưa thay đổi phá vỡ tương thích vào production ngoài kiểm soát."
+          - id: D
+            answer: "Cho phép build tải dependency bất kỳ từ mirror."
+            explanation: "Sai vì lấy gói tùy tiện từ mirror không kiểm chứng dễ bị chèn mã độc (dependency confusion/tampering) và làm mất tính lặp lại của build."
+        correctAnswerId: A
+      - index: 2
+        question: "SBOM trong quy trình phát hành cung cấp thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Heap dump và thread dump của ứng dụng đang chạy."
+            explanation: "Sai vì heap dump và thread dump là dữ liệu chẩn đoán trạng thái JVM lúc chạy sự cố, không phải tài liệu kê khai thành phần phần mềm."
+          - id: B
+            answer: "Danh mục component và dependency trong artifact."
+            explanation: "Đúng vì Software Bill of Materials (SBOM, như chuẩn CycloneDX hay SPDX) liệt kê đầy đủ toàn bộ thư viện trực tiếp và bắc cầu, phiên bản, giấy phép và định danh gói bên trong artifact/image để rà soát nhanh khi có lỗ hổng CVE mới."
+          - id: C
+            answer: "Danh sách người dùng được cấp quyền production."
+            explanation: "Sai vì quản lý danh sách người dùng và phân quyền truy cập thuộc hệ thống IAM/RBAC, không nằm trong SBOM."
+          - id: D
+            answer: "Bản đồ network route giữa các container."
+            explanation: "Sai vì sơ đồ định tuyến mạng thuộc cấu hình hạ tầng/service mesh, không phải bảng kê vật tư phần mềm của artifact."
+        correctAnswerId: B
+      - index: 3
+        question: "Chữ ký số artifact giúp người triển khai xác minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ứng dụng tương thích với mọi phiên bản JVM."
+            explanation: "Sai vì tính tương thích phiên bản JVM phụ thuộc vào class file version (`--release`) và API sử dụng, không do chữ ký số quyết định."
+          - id: B
+            answer: "Nguồn phát hành và tính toàn vẹn theo khóa tin cậy."
+            explanation: "Đúng vì chữ ký số (như Cosign, GPG, Sigstore) dùng khóa mật mã giúp kiểm chứng artifact thực sự do pipeline/tổ chức tin cậy phát hành và chưa bị chỉnh sửa sau khi ký."
+          - id: C
+            answer: "Artifact đã vượt qua mọi bài kiểm thử hiệu năng."
+            explanation: "Sai vì chữ ký số thuần túy xác thực nguồn gốc và tính toàn vẹn dữ liệu; chứng nhận đạt kiểm thử hiệu năng phải đi kèm attestation/báo cáo kiểm thử riêng."
+          - id: D
+            answer: "Artifact không chứa lỗ hổng bảo mật đã biết."
+            explanation: "Sai vì một artifact có lỗ hổng CVE vẫn có thể được ký hợp lệ; muốn phát hiện lỗ hổng phải quét bằng công cụ vulnerability scanner dựa trên SBOM."
+        correctAnswerId: B
+      - index: 4
+        question: "Trong multi-stage container build, mục tiêu chính của build stage là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thực hiện health check trước khi tạo container image."
+            explanation: "Sai vì health check thực thi khi container khởi chạy ở runtime (hoặc kiểm thử tích hợp riêng), không phải nhiệm vụ chính của build stage trong Dockerfile."
+          - id: B
+            answer: "Chạy ứng dụng production và giữ compiler trong image cuối."
+            explanation: "Sai vì mục tiêu của multi-stage build chính là bỏ lại compiler, build cache và source code ở build stage để runtime stage cuối cùng gọn nhẹ và an toàn hơn."
+          - id: C
+            answer: "Biên dịch và tạo artifact trước runtime stage."
+            explanation: "Đúng vì build stage chứa đầy đủ JDK, Maven/Gradle và công cụ biên dịch để tạo ra JAR hoặc custom runtime `jlink`, sau đó runtime stage chỉ `COPY --from=builder` đúng artifact cần thiết sang base image tối giản."
+          - id: D
+            answer: "Lưu secret build để runtime đọc trực tiếp từ layer."
+            explanation: "Sai vì không được lưu secret vào layer trong image (ngay cả ở build stage nếu không cẩn thận vẫn có thể lộ qua cache hoặc layer lịch sử; secret lúc build nên dùng BuildKit `--mount=type=secret`)."
+        correctAnswerId: C
+      - index: 5
+        question: "Vì sao runtime container image nên chứa ít công cụ và dependency không cần thiết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng số layer để cache build chính xác hơn."
+            explanation: "Sai vì giảm công cụ thừa là để tối ưu bảo mật và dung lượng image cuối, không nhằm tăng số lượng layer."
+          - id: B
+            answer: "Giảm kích thước image và bề mặt tấn công."
+            explanation: "Đúng vì image gọn (như JRE tối giản hoặc distroless không có shell, curl, compiler, package manager) giúp tải nhanh khi autoscale, tiết kiệm lưu trữ và giảm đáng kể số CVE cũng như công cụ kẻ tấn công có thể lợi dụng nếu xâm nhập được container."
+          - id: C
+            answer: "Bảo đảm ứng dụng không cần cấu hình runtime nữa."
+            explanation: "Sai vì ứng dụng vẫn cần cấu hình môi trường (endpoint, credentials, JVM flags) khi triển khai vào từng môi trường cụ thể."
+          - id: D
+            answer: "Giúp JVM tự biên dịch dependency khi khởi động."
+            explanation: "Sai vì các dependency Java đã được biên dịch thành `.class` trong JAR từ pha build trước đó."
+        correctAnswerId: B
+      - index: 6
+        question: "Chạy container Java bằng user không phải root mang lại lợi ích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự động mã hóa biến môi trường khi process khởi động."
+            explanation: "Sai vì chạy dưới non-root user chỉ giới hạn đặc quyền hệ điều hành của tiến trình chứ không tự mã hóa biến môi trường."
+          - id: B
+            answer: "Giảm quyền của tiến trình nếu ứng dụng bị khai thác."
+            explanation: "Đúng vì theo nguyên tắc đặc quyền tối thiểu (least privilege), nếu ứng dụng Java dính lỗ hổng RCE hoặc đọc/ghi tệp tùy ý, kẻ tấn công không có quyền root trong container để sửa tệp hệ thống, cài công cụ hoặc lợi dụng lỗ hổng leo thang ra host."
+          - id: C
+            answer: "Ngăn container truy cập network namespace của chính nó."
+            explanation: "Sai vì tiến trình non-root vẫn tạo kết nối mạng và mở các cổng không đặc quyền (>= 1024) trong network namespace của container bình thường."
+          - id: D
+            answer: "Bảo đảm mọi file trong image đều chỉ đọc."
+            explanation: "Sai vì chế độ chỉ đọc cho root filesystem do cấu hình `readOnlyRootFilesystem: true` quyết định, dù non-root user cũng đã bị chặn ghi vào các thư mục thuộc sở hữu root."
+        correctAnswerId: B
+      - index: 7
+        question: "Một ứng dụng cần ghi file tạm khi root filesystem của container ở chế độ read-only; giải pháp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi dữ liệu tạm vào layer bất biến của image."
+            explanation: "Sai vì khi bật root filesystem read-only, mọi thao tác ghi vào các đường dẫn thuộc layer gốc của container đều bị kernel từ chối (`Read-only file system`)."
+          - id: B
+            answer: "Chuyển user chạy container thành root."
+            explanation: "Sai vì cờ read-only root filesystem áp dụng ở mức mount của kernel, đồng thời chuyển sang root làm suy yếu nghiêm trọng bảo mật container."
+          - id: C
+            answer: "Tắt filesystem permission trong image manifest."
+            explanation: "Sai vì image manifest không có cờ nào để vô hiệu hóa cơ chế phân quyền tệp của kernel Linux hay mở ghi cho root filesystem đang mount read-only."
+          - id: D
+            answer: "Mount writable volume riêng cho vùng cần ghi."
+            explanation: "Đúng vì có thể mount một `emptyDir` hoặc volume ghi được riêng tại `/tmp` (hoặc cấu hình `-Djava.io.tmpdir` trỏ vào đường dẫn volume đó), vừa giữ phần lớn rootfs bất biến an toàn vừa cho phép ứng dụng/JVM tạo file tạm bình thường."
+        correctAnswerId: D
+  - groupID: 5
+    groupName: "Phát hành, rollback và chẩn đoán khởi động"
+    questions:
+      - index: 0
+        question: "Khi triển khai image mới, vì sao nên tham chiếu bằng digest thay vì chỉ dùng tag mutable?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tag mutable luôn bị registry từ chối khi image thay đổi."
+            explanation: "Sai vì tag mutable (như `:latest` hoặc `:v1`) mặc định có thể bị ghi đè liên tục trên registry mà không bị từ chối."
+          - id: B
+            answer: "Digest tự cập nhật để trỏ đến bản vá mới nhất."
+            explanation: "Sai vì digest là mã băm SHA-256 gắn chặt với nội dung nhị phân của đúng manifest đó và không bao giờ tự thay đổi."
+          - id: C
+            answer: "Tag không thể được dùng trong manifest triển khai."
+            explanation: "Sai vì Kubernetes/Docker vẫn cho phép ghi tag trong manifest, nhưng nếu tag bị ghi đè thì các node khác nhau có thể kéo nhầm hai bản image khác nhau."
+          - id: D
+            answer: "Digest định danh nội dung image bất biến."
+            explanation: "Đúng vì tham chiếu `@sha256:...` đảm bảo mọi replica, mọi môi trường và các lần rollback luôn kéo đúng chính xác từng byte của cùng một bản image đã kiểm thử."
+        correctAnswerId: D
+      - index: 1
+        question: "Một bản phát hành cần quay lui sau khi phiên bản mới gây lỗi; thông tin nào giúp tái triển khai đúng artifact cũ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Artifact hoặc image digest đã lưu cùng metadata."
+            explanation: "Đúng vì lưu lại phiên bản artifact bất biến/image digest trước đó kèm metadata phát hành (cấu hình môi trường, phiên bản DB migration tương ứng) cho phép triển khai lại chính xác trạng thái đã chạy ổn định."
+          - id: B
+            answer: "Tag latest trên registry tại thời điểm rollback."
+            explanation: "Sai vì `:latest` là tag biến đổi có thể đang trỏ tới chính bản phát hành vừa gây lỗi hoặc một bản build khác chưa kiểm chứng."
+          - id: C
+            answer: "Mã thoát của script deploy lần gần nhất."
+            explanation: "Sai vì exit code của script deploy chỉ cho biết bước triển khai thành công hay thất bại chứ không định danh được artifact cũ cần quay lui."
+          - id: D
+            answer: "Tên nhánh source hiện tại trên máy developer."
+            explanation: "Sai vì nhánh source trên máy cá nhân có thể đã thay đổi code và không đảm bảo tái tạo lại nhanh chóng đúng artifact production trước đó."
+        correctAnswerId: A
+      - index: 2
+        question: "Ứng dụng cần nâng cấp schema dữ liệu đồng thời với rolling deployment; chiến lược nào giảm rủi ro tương thích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Migration tương thích ngược qua các giai đoạn."
+            explanation: "Đúng vì áp dụng mô hình Expand-and-Contract (thêm cột/bảng mới tương thích cả code cũ lẫn code mới trước khi chuyển đổi dữ liệu, rồi mới dọn cột cũ ở lần phát hành sau) giúp rolling update và rollback ứng dụng diễn ra an toàn khi hai phiên bản code chạy song song."
+          - id: B
+            answer: "Rollback binary và giả định dữ liệu tự quay về cũ."
+            explanation: "Sai vì quay lui mã ứng dụng không tự hoàn tác các thay đổi schema hay dữ liệu đã ghi vào database; nếu schema mới không tương thích ngược thì bản binary cũ sẽ sập ngay."
+          - id: C
+            answer: "Xóa schema cũ ngay trước khi khởi động instance mới."
+            explanation: "Sai vì trong lúc rolling deployment, các instance phiên bản cũ vẫn đang chạy và phục vụ traffic; xóa cột/bảng cũ ngay sẽ làm hỏng hàng loạt request."
+          - id: D
+            answer: "Deploy code mới lên mọi node trước khi kiểm tra schema."
+            explanation: "Sai vì code mới phụ thuộc vào cấu trúc schema mới chưa được tạo sẽ đồng loạt lỗi khởi động hoặc lỗi truy vấn trên toàn cụm."
+        correctAnswerId: A
+      - index: 3
+        question: "Một service khởi chạy thành công nhưng thoát ngay sau đó; thông tin nào nên kiểm tra đầu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số layer image và thứ tự layer trong registry."
+            explanation: "Sai vì cấu trúc layer trong registry chỉ ảnh hưởng thời gian tải image và cache build, không giải thích lỗi ứng dụng thoát ngay sau khi đã khởi chạy."
+          - id: B
+            answer: "Mức sử dụng CPU node trước khi deploy."
+            explanation: "Sai vì CPU của node trước khi deploy không cho biết nguyên nhân ứng dụng tự kết thúc (như thiếu config, sai `Main-Class`, port đã bị chiếm hoặc OOM)."
+          - id: C
+            answer: "Số replica của backend lưu trữ artifact."
+            explanation: "Sai vì một khi container hoặc service đã kéo được artifact về khởi chạy thì số replica của registry không liên quan tới lỗi thoát tiến trình."
+          - id: D
+            answer: "Exit code, stderr và log khởi động của process."
+            explanation: "Đúng vì exit code (ví dụ 1 do exception cấu hình, 137 do `SIGKILL`/OOMKill, 143 do `SIGTERM`) kết hợp dòng lỗi ở stderr/stdout và log khởi động sẽ chỉ ra trực tiếp nguyên nhân khiến tiến trình thoát sớm."
+        correctAnswerId: D

@@ -1,0 +1,85 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Phân loại, kiến trúc và hiệu năng lưu trữ (Object, Block, File)"
+    questions:
+      - index: 0
+        question: "Khi một ứng dụng cần lưu ảnh sản phẩm, đĩa hệ điều hành và thư mục làm việc chung, bạn phân biệt object, block và file storage theo cách truy cập, khả năng chia sẻ, độ trễ và chi phí như thế nào để chọn đúng loại cho từng dữ liệu?"
+        knowledge: "Cần nắm cách truy cập và tổ chức dữ liệu của từng loại: object storage truy cập qua HTTP/REST API theo không gian phẳng (bucket/key và metadata, không sửa tại chỗ một phần tệp), block storage cung cấp volume thô theo block gắn trực tiếp vào máy ảo để cài hệ điều hành/hệ thống tệp, còn file storage gắn qua giao thức mạng (NFS/SMB) theo cây thư mục phân cấp. So sánh khả năng chia sẻ đồng thời (object phục vụ phân tán qua mạng; block thường gắn 1-1 trừ cấu hình multi-attach cần cluster filesystem; file cho nhiều máy chủ đọc/ghi chung), độ trễ và IOPS ngẫu nhiên (block thấp nhất cho OS/DB, file qua mạng cao hơn, object tối ưu dung lượng lớn và độ bền cao với chi phí/GB thấp hơn nhưng độ trễ đầu byte lớn hơn) để ánh xạ đúng từng loại dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một cơ sở dữ liệu giao dịch yêu cầu độ trễ ghi p99 thấp và IOPS ổn định; bạn sẽ chọn, cấu hình và đo kiểm block storage ra sao để tránh nghẽn I/O khi tải tăng đột biến?"
+        knowledge: "Cần phân biệt giữa volume dùng cơ chế tích lũy/bùng nổ tín dụng (burst credit, dễ sụt hiệu năng khi cạn credit) với volume cấp phát IOPS và băng thông riêng (provisioned IOPS/throughput) tách biệt hiệu năng khỏi dung lượng. Xem xét toàn bộ đường đi I/O: giới hạn IOPS/băng thông của bản thân loại máy ảo (instance storage/EBS bandwidth), queue depth, kích thước khối I/O ngẫu nhiên (ví dụ 4-16 KB cho OLTP so với tuần tự lớn), cơ chế flush/fsync nhật ký giao dịch (WAL) và tùy chọn mount hệ thống tệp. Biết cách thiết kế bài đo kiểm sát tải thực tế bằng công cụ như fio (tỉ lệ đọc/ghi ngẫu nhiên, queue depth, số luồng) và theo dõi độ trễ phân vị p95/p99 cùng độ dài hàng đợi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nhiều máy chủ Linux và Windows cần cùng truy cập bộ tài liệu thường xuyên thay đổi; bạn sẽ đánh giá file storage, giao thức NFS/SMB, cơ chế khóa tệp và quyền truy cập như thế nào trước khi triển khai?"
+        knowledge: "Cần nắm đặc trưng giao thức và phân quyền đa nền tảng: NFS (NFSv3/v4) phổ biến trên Linux với UID/GID và quyền POSIX, còn SMB (SMB 2.x/3.x) chuẩn trên Windows với SID, NTFS ACL và tích hợp Active Directory; môi trường hỗn hợp đòi hỏi dịch vụ hỗ trợ song song hoặc cơ chế ánh xạ danh tính (ID mapping) nhất quán. Hiểu cơ chế khóa tệp (advisory so với mandatory lock, stateful locking trên NFSv4, oplocks/leases trên SMB) để tránh ghi đè hoặc treo khóa khi client mất kết nối. Đánh giá thêm hiệu năng với nhiều tệp nhỏ/thao tác metadata, độ trễ liên vùng, bộ nhớ đệm phía client so với yêu cầu thấy dữ liệu mới ngay (close-to-open consistency) và chế độ throughput (bursting so với provisioned)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Một dịch vụ truyền thông lưu hàng triệu ảnh và video, được tải xuống từ nhiều khu vực địa lý; bạn thiết kế luồng ghi/đọc object storage, bộ nhớ đệm và phân phối nội dung ra sao để cân bằng tốc độ truy cập với chi phí truyền dữ liệu?"
+        knowledge: "Cần hiểu luồng ghi/đọc tách máy chủ ứng dụng bằng pre-signed URL và multipart upload cho tệp video lớn để không làm nghẽn băng thông và tăng chi phí trung chuyển qua backend. Vận dụng CDN ở biên để phục vụ nội dung tĩnh gần người dùng, giảm độ trễ toàn cầu, giảm số lượt đọc trực tiếp và giảm chi phí data egress từ origin object storage; kết hợp chính sách Cache-Control/TTL, đặt tên đối tượng gắn hash/phiên bản (cache busting) và origin shield để hạn chế cache miss dồn về gốc. Cân nhắc tối ưu kích thước truyền tải (nén ảnh hiện đại như WebP/AVIF, streaming đa bitrate HLS/DASH) và đánh đổi chi phí giữa egress trực tiếp, qua CDN và nhân bản đa vùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Kiểm soát quyền truy cập và mã hóa dữ liệu"
+    questions:
+      - index: 0
+        question: "Với một ứng dụng SaaS lưu tệp của nhiều khách hàng trong cùng hệ thống, bạn sẽ thiết kế IAM, chính sách truy cập storage và đường cấp quyền tải lên/tải xuống thế nào để ngăn truy cập chéo giữa các khách hàng?"
+        knowledge: "Cần nắm các mô hình cô lập đa khách hàng (multi-tenant) trên object/file storage như phân tách theo prefix tenant-id, bucket riêng hoặc kiểm soát truy cập theo thuộc tính (ABAC với session tags/prefix conditions) gắn cùng nguyên lý đặc quyền tối thiểu. Hiểu cơ chế dùng thông tin xác thực tạm thời (IAM role/STS token có scope-down policy theo từng tenant) và bắt buộc kiểm tra quyền sở hữu ở tầng ứng dụng để chặn lỗi IDOR hay path traversal trong object key. Biết thiết kế luồng tải lên/tải xuống qua pre-signed URL hoặc SAS token thời hạn ngắn, giới hạn hành động, đường dẫn cụ thể, kích thước/Content-Type, ép mã hóa và bật chặn truy cập công khai ở mức tài khoản/bucket."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi dữ liệu lưu trên cloud có cả thông tin nhạy cảm và tài liệu công khai, bạn quyết định áp dụng mã hóa khi truyền/lưu, quản lý khóa, luân chuyển khóa và giám sát truy cập như thế nào mà vẫn bảo đảm khả năng khôi phục dữ liệu?"
+        knowledge: "Cần phân loại dữ liệu để tách không gian lưu và chính sách giữa dữ liệu công khai và nhạy cảm; bắt buộc mã hóa khi truyền (TLS/HTTPS thông qua bucket policy từ chối yêu cầu không mã hóa) và mã hóa khi lưu (chọn khóa do nhà cung cấp quản lý cho dữ liệu thường so với khóa KMS do khách hàng kiểm soát CMK để tách quyền truy cập khóa). Hiểu cơ chế mã hóa phong bì (envelope encryption với DEK và KEK) giúp luân chuyển khóa định kỳ mà không phải mã hóa lại toàn bộ dữ liệu cũ, đồng thời nắm rủi ro mất khả năng giải mã bản sao lưu/snapshot nếu thu hồi hoặc xóa vĩnh viễn khóa KMS (cần thời gian chờ xóa, khóa bảo vệ và phân tách vai trò quản trị KMS với storage). Biết kết hợp access log của storage và audit log của KMS để giám sát thao tác giải mã và thay đổi chính sách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Sao lưu, nhân bản, vòng đời và phục hồi dữ liệu"
+    questions:
+      - index: 0
+        question: "Nếu người vận hành vô tình ghi đè hoặc xóa một tập dữ liệu quan trọng, bạn sẽ kết hợp versioning, snapshot và backup như thế nào, và cần thực hiện bài kiểm thử khôi phục nào để chứng minh dữ liệu có thể lấy lại đúng thời điểm?"
+        knowledge: "Cần phân biệt vai trò bổ trợ của ba lớp bảo vệ: versioning và soft delete trên object storage giúp giữ nguyên phiên bản cũ khi bị ghi đè hoặc xóa logic (delete marker) để khôi phục nhanh; snapshot trên block/file lưu trạng thái point-in-time dạng incremental trong cùng vùng; backup độc lập tách biệt kho/tài khoản giúp bảo vệ trước lỗi xóa hàng loạt hoặc sự cố cấp vùng. Hiểu tính nhất quán khi tạo snapshot/backup (crash-consistent so với application-consistent đòi hỏi flush/tạm dừng ghi hoặc kết hợp transaction log). Nắm quy trình kiểm thử khôi phục định kỳ ra môi trường cô lập (sandbox), đo RPO/RTO thực tế, đối chiếu checksum/tính toàn vẹn và xác minh trạng thái dữ liệu nghiệp vụ đúng mốc thời gian mục tiêu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một hệ thống phải tiếp tục hoạt động khi một availability zone hoặc cả region gặp sự cố; bạn sẽ lựa chọn phương án nhân bản dữ liệu cho object, block và file storage như thế nào dựa trên RPO, RTO, tính nhất quán, nơi lưu trú dữ liệu và chi phí?"
+        knowledge: "Cần phân biệt phạm vi chịu lỗi theo AZ và theo Region cùng đánh đổi giữa RPO, RTO và tính nhất quán: nhân bản đồng bộ liên AZ (Multi-AZ) đạt RPO gần 0 và nhất quán mạnh, còn nhân bản liên vùng (Cross-Region Replication) thường là bất đồng bộ do độ trễ mạng nên RPO > 0 và có nguy cơ xung đột nếu ghi đồng thời ở nhiều nơi. Nắm đặc thù từng dịch vụ: object storage thường bền vững liên AZ mặc định và hỗ trợ CRR bất đồng bộ (tốn phí lưu trữ nhân đôi và egress liên vùng); block storage thường gắn với một AZ nên cần sao snapshot liên vùng hoặc nhân bản ở tầng cơ sở dữ liệu/ứng dụng (ảnh hưởng RTO khi dựng lại volume); file storage cần chọn cấu hình Multi-AZ failover hoặc cơ chế đồng bộ liên vùng. Luôn đối chiếu thêm ràng buộc nơi lưu trú dữ liệu (data residency) và chi phí dự phòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nhật ký truy cập được tra cứu thường xuyên trong 30 ngày đầu nhưng phải lưu bảy năm để phục vụ kiểm toán; bạn sẽ xây dựng chính sách vòng đời và các lớp lưu trữ thế nào khi xét tần suất đọc, thời gian lấy lại dữ liệu, phí truy xuất và xóa đúng hạn?"
+        knowledge: "Cần nắm thiết kế chính sách vòng đời (lifecycle policy) chuyển tầng dữ liệu theo tuổi và tần suất đọc: từ lớp nóng (Standard) trong 30 ngày đầu sang lớp truy cập ít thường xuyên (Infrequent Access) và các lớp lưu trữ lạnh/dài hạn (Archive/Deep Archive) để tối ưu đơn giá lưu trữ. Hiểu rõ các chi phí và ràng buộc ẩn của lớp lạnh: thời gian lưu tối thiểu (minimum storage duration, xóa hoặc chuyển sớm vẫn chịu phí bù), dung lượng tính phí tối thiểu trên mỗi đối tượng (khiến nhiều tệp log nhỏ cần gom/nén trước khi lưu), phí API chuyển lớp, phí truy xuất theo GB và thời gian khôi phục từ vài phút đến nhiều giờ. Cần thiết lập thêm quy tắc hết hạn cho phiên bản cũ, dọn multipart upload dở dang và xóa vĩnh viễn đúng mốc 7 năm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Một doanh nghiệp lo ngại mã độc tống tiền và đồng thời phải đáp ứng yêu cầu lưu giữ hồ sơ không thể sửa đổi; bạn thiết kế cơ chế lưu trữ bất biến, bảo vệ bản sao và quy trình cấp quyền xóa như thế nào để hạn chế mất dữ liệu?"
+        knowledge: "Cần nắm cơ chế lưu trữ bất biến WORM (Write-Once-Read-Many) như Object Lock hoặc immutable backup vault cùng sự khác nhau giữa chế độ Governance (cho phép quyền đặc biệt ghi đè/rút ngắn) và Compliance (không ai kể cả quản trị viên cao nhất có thể sửa hoặc xóa trước hạn). Hiểu nguyên tắc cô lập miền ảnh hưởng (blast radius) bằng cách sao chép bản sao bất biến sang tài khoản hoặc vault tách biệt về xác thực để dù tài khoản production bị chiếm quyền vẫn không xóa được bản sao lưu. Nắm các lớp bảo vệ quy trình xóa như MFA Delete, thời gian chờ khóa chính sách (retention lock), phê duyệt đa bên (multi-party approval), phân tách vai trò vận hành/bảo mật và bước quét mã độc trước khi khôi phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Tối ưu chi phí và di trú dữ liệu"
+    questions:
+      - index: 0
+        question: "Hóa đơn lưu trữ tăng mạnh dù tổng dung lượng dữ liệu ít thay đổi; bạn sẽ điều tra các khoản phí request, truy xuất, nhân bản, truyền dữ liệu và lớp lưu trữ ra sao trước khi đề xuất tối ưu mà không làm giảm mức phục vụ?"
+        knowledge: "Cần hiểu cấu trúc chi phí lưu trữ đám mây vượt ngoài đơn giá dung lượng thuần: phí API request (LIST/PUT/GET dày đặc trên hàng triệu tệp nhỏ), phí truy xuất (retrieval fee) khi đọc nhầm dữ liệu thường xuyên từ lớp lạnh, phí chuyển lớp/lưu tối thiểu, phí nhân bản và truyền dữ liệu liên vùng (CRR/egress) cũng như dung lượng ẩn từ noncurrent versions, snapshot mồ côi hoặc multipart upload chưa hoàn tất. Nắm quy trình điều tra bằng báo cáo chi phí theo usage type/tag và Storage Inventory/Analytics để định vị bucket, prefix hay tệp nhỏ gây tốn kém. Đề xuất tối ưu giữ nguyên SLA như gom tệp nhỏ, dùng lớp tự động chuyển tầng khi mẫu đọc biến động, đặt CDN/cache giảm gọi origin và dọn phiên bản dư thừa qua lifecycle."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi chuyển một kho tệp nội bộ nhiều terabyte lên cloud trong khi người dùng vẫn đang cập nhật dữ liệu, bạn sẽ lập kế hoạch đồng bộ, bảo toàn metadata/quyền truy cập, kiểm tra tính toàn vẹn, chuyển đổi và quay lui như thế nào để giảm thời gian gián đoạn?"
+        knowledge: "Cần nắm chiến lược di trú trực tuyến nhiều bước (online incremental sync): sao chép nền lần đầu (initial seed) trong lúc hệ thống đang chạy (có giới hạn băng thông hoặc kết hợp thiết bị vật lý nếu đường truyền hẹp), tiếp theo là nhiều vòng đồng bộ gia tăng (delta sync) dựa trên thời gian sửa đổi/hash để thu hẹp khoảng cách dữ liệu trước giờ cắt chuyển. Hiểu yêu cầu bảo toàn metadata hệ thống tệp (timestamps, POSIX permissions, Windows NTFS ACL/SID, symlinks và ánh xạ danh tính người dùng) cũng như cách đối chiếu tính toàn vẹn sau sao chép bằng số lượng tệp, kích thước và checksum/manifest. Biết thiết kế quy trình cutover trong cửa sổ ngắn (chuyển nguồn cũ sang read-only cho vòng delta cuối, kiểm tra truy cập rồi đổi mount point/DNS) và phương án quay lui an toàn nếu phát sinh lỗi trên đích mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []

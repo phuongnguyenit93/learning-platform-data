@@ -1,0 +1,83 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Cấu trúc repository hosted, proxy và group cho Maven"
+    cases:
+      - index: 0
+        situation: "Một dự án Java sử dụng hai Maven hosted repository `maven-snapshots` và `maven-releases` trên Sonatype Nexus. Pipeline nhánh phát triển cố đẩy `order-service:2.4.0-SNAPSHOT` vào kho releases, trong khi job phát hành lại bị từ chối khi tải lên bản `2.4.0` đã có từ trước. Đội DevOps cần phân tích cấu trúc kho, chính sách phiên bản và luồng publish để ngăn nhầm lẫn giữa bản thử nghiệm và bản chính thức."
+        resolve: "Cấu hình `<distributionManagement>` trong `pom.xml` (hoặc tham số deploy của CI pipeline) phân tách rõ `<repository>` trỏ tới `maven-releases` và `<snapshotRepository>` trỏ tới `maven-snapshots`, bảo đảm nhánh phát triển chỉ publish phiên bản có hậu tố `-SNAPSHOT` vào kho snapshots. Giữ nguyên chính sách Deployment Policy là `Disable redeploy` trên `maven-releases` để bảo vệ tính bất biến của bản phát hành; khi cần sửa lỗi cho bản `2.4.0` đã phát hành, bắt buộc tăng số phiên bản lên `2.4.1` thay vì ghi đè bản cũ."
+        knowledge: "Trong Sonatype Nexus, mỗi Maven hosted repository gắn với một Version Policy (`Release`, `Snapshot` hoặc `Mixed`) và Deployment Policy (`Allow redeploy`, `Disable redeploy`, `Allow redeploy only once`). Kho Release mặc định từ chối artifact `-SNAPSHOT` và chặn ghi đè lại cùng tọa độ GAV (GroupId:ArtifactId:Version) đã xuất bản để đảm bảo build lặp lại và truy vết phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một thư viện vừa được công bố trên Maven Central nhưng các job Maven qua Nexus proxy vẫn nhận lỗi 404, dù truy cập trực tiếp kho nguồn đã tải được; trước thời điểm phát hành, các job từng yêu cầu đúng tọa độ thư viện đó. Các gói khác qua proxy vẫn hoạt động bình thường. Nhóm vận hành cần xác định nguyên nhân có thể nằm ở đâu và cách kiểm chứng trạng thái proxy mà không làm gián đoạn các build đang chạy."
+        resolve: "Kiểm tra cơ chế Negative Cache (bộ nhớ đệm kết quả 404) trên proxy repository trỏ ra Maven Central trong Nexus, vì các yêu cầu trước thời điểm phát hành đã khiến Nexus lưu tạm trạng thái không tìm thấy cho tọa độ đó. Thực hiện xóa cache cục bộ cho đường dẫn/tọa độ artifact đó (hoặc chạy thao tác Invalidate cache trên proxy repository) và kiểm tra tham số Negative Cache TTL cùng Metadata Max Age thay vì tắt proxy hay ép build bỏ qua Nexus."
+        knowledge: "Nexus proxy repository duy trì Negative Cache (Not Found Cache) để ghi nhớ tạm thời các đường dẫn từng trả về 404 từ kho nguồn (upstream), nhằm tránh gửi lặp lại các truy vấn thất bại ra Internet. Khi một phiên bản mới vừa được phát hành trùng với tọa độ từng bị hỏi trước đó, proxy sẽ tiếp tục trả 404 cho đến khi Negative Cache hết hạn (TTL) hoặc được xóa thủ công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng A dùng Maven group `maven-all` trong Nexus, bao gồm kho hosted nội bộ và proxy ra bên ngoài; ứng dụng B lại khai báo trực tiếp hosted. Cả hai cùng yêu cầu một tọa độ và phiên bản thư viện, nhưng bản JAR nhận về có checksum khác nhau do hai kho đang chứa thành phần trùng định danh. Nhóm nền tảng cần đánh giá rủi ro của cách ghép group, thứ tự nguồn và khả năng truy vết artifact trong lần phát hành sắp tới."
+        resolve: "Kiểm tra thứ tự thành viên trong group `maven-all` (đảm bảo hosted repository nội bộ luôn đứng trước proxy repository) và tìm nguyên nhân xuất hiện hai artifact trùng tọa độ GAV ở hai kho (ví dụ nhóm tự build vá lỗi nhưng giữ nguyên version giống bản public trên Central). Chấm dứt ngay việc dùng chung tọa độ/phiên bản cho bản vá nội bộ bằng cách đổi groupId hoặc hậu tố phiên bản riêng, xóa bản trùng sai lệch khỏi hosted/proxy cache, và yêu cầu cả hai ứng dụng cùng trỏ qua một repository group chuẩn với bật kiểm tra checksum."
+        knowledge: "Maven group repository phân giải artifact theo thứ tự từ trên xuống dưới trong danh sách thành viên (member order) và dừng ngay ở kho đầu tiên tìm thấy tọa độ yêu cầu. Việc tồn tại hai gói khác nội dung nhưng trùng GAV giữa kho nội bộ và kho ngoài (dependency confusion hoặc version collision) làm mất tính tái lập build và tạo rủi ro an ninh chuỗi cung ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Quản lý npm registry, Docker registry và promotion artifact"
+    cases:
+      - index: 0
+        situation: "Thư viện npm nội bộ `@acme/design-system` đã xuất hiện trong Nexus npm hosted và cài được trên máy lập trình viên thông qua npm group. Tuy nhiên, lệnh `npm ci` trên runner CI lại truy vấn registry công khai theo địa chỉ trong lockfile rồi báo không tìm thấy phiên bản. Nhóm cần điều tra sự khác nhau giữa cấu hình registry, scope, thông tin khóa phụ thuộc và cách phân phối gói cho các môi trường."
+        resolve: "Kiểm tra file `.npmrc` trên runner CI (đảm bảo trỏ `registry=` và `@acme:registry=` tới đúng URL của npm group trên Nexus kèm token xác thực hợp lệ) và rà soát `package-lock.json` xem trường `resolved` đang lưu địa chỉ registry công khai hay nội bộ. Tái tạo lockfile từ môi trường dùng thống nhất npm group của Nexus, hoặc cấu hình runner CI xóa/ghi đè cấu hình lockfile phù hợp kết hợp dùng một npm group repository duy nhất (chứa cả hosted nội bộ và proxy ra npmjs.org) cho mọi lập trình viên và CI."
+        knowledge: "Lệnh `npm ci` ưu tiên tải gói chính xác từ URL `resolved` ghi trong `package-lock.json` (và kiểm tra `integrity`), nên nếu lockfile được tạo khi dev đang trỏ registry công khai hoặc chưa cấu hình scope `@acme` thống nhất, CI sẽ truy vấn nhầm ra ngoài và thất bại với gói nội bộ. Sử dụng Nexus npm group làm nguồn duy nhất giúp hợp nhất cả gói nội bộ lẫn gói công khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm triển khai Docker hosted registry bằng Nexus phía sau reverse proxy. Lệnh đăng nhập registry của pipeline thành công và image có lớp nhỏ được đẩy lên bình thường, nhưng các image mới có một lớp dữ liệu lớn liên tục lỗi HTTP 413; thao tác kéo image cũ vẫn thành công. Người vận hành cần khoanh vùng điểm giới hạn trong đường truyền tải lên và xác định những thông tin cần thu thập trước khi điều chỉnh hệ thống."
+        resolve: "Kiểm tra cấu hình giới hạn kích thước thân yêu cầu HTTP tại reverse proxy (như `client_max_body_size` trong Nginx hoặc giới hạn tương đương trên HAProxy/Ingress/ALB) trước khi chỉnh tham số của Nexus, đồng thời kiểm tra log lỗi của reverse proxy và thời gian chờ (`proxy_read_timeout`/`proxy_request_buffering`) khi push layer dung lượng lớn. Thu thập kích thước chính xác của layer gây lỗi 413, cấu hình proxy hiện tại và mã phản hồi từ access log của proxy lẫn `request.log` của Nexus để nâng ngưỡng kích thước cho phép phù hợp."
+        knowledge: "Lỗi HTTP 413 (Payload Too Large) khi đẩy layer Docker lớn qua reverse proxy thường phát sinh tại lớp proxy biên (ví dụ Nginx mặc định giới hạn `client_max_body_size 1m`) trước khi gói tin kịp tới Nexus Docker registry. Docker registry truyền dữ liệu theo từng chunk hoặc blob lớn qua HTTPS nên reverse proxy đứng trước phải cho phép kích thước body đủ lớn và tắt hoặc tối ưu buffering để không nghẽn đường truyền tải lên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Quy trình phát hành dịch vụ thanh toán tải container image lên Nexus Docker hosted sau khi vượt qua kiểm thử staging; bản production lại chọn image theo tag `stable` từ một Docker group, và tag này vừa được pipeline khác cập nhật sang digest mới. Hồ sơ phê duyệt chỉ lưu tên tag nên không chứng minh được production đang chạy đúng image đã kiểm thử. Nhóm cần phân tích cách nhận diện, lưu trữ và promotion artifact qua các môi trường sử dụng Nexus."
+        resolve: "Thay đổi quy trình promotion và triển khai sang nhận diện bất biến bằng SHA256 digest (`image@sha256:...`) thay vì chỉ lưu và kéo theo tag `stable` có thể bị ghi đè. Tách riêng kho lưu trữ theo môi trường (ví dụ `docker-staging` và `docker-prod` dạng hosted với `Disable redeploy`/chặn ghi đè tag sản xuất), thực hiện promotion bằng cách sao chép/gắn tag đúng digest đã qua kiểm thử từ staging sang kho production, và buộc hồ sơ phê duyệt ghi nhận chính xác digest."
+        knowledge: "Docker tag là nhãn tham chiếu khả biến (mutable) có thể bị trỏ sang một image khác bất kỳ lúc nào, trong khi image digest (`sha256`) mới là định danh nội dung bất biến (immutable). Kéo image qua Docker group chứa nhiều nguồn hoặc dùng chung tag động làm mất khả năng truy vết giữa bản đã kiểm thử ở staging và bản đang chạy ở production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Phân quyền truy cập CI/CD và chính sách lưu giữ, dọn dẹp blob store"
+    cases:
+      - index: 0
+        situation: "Một tài khoản kỹ thuật dùng chung cho các job Maven, npm và Docker trong Nexus đang có quyền quản trị mọi repository; thông tin đăng nhập của tài khoản xuất hiện trong log một pipeline và sau đó có gói lạ được tải lên kho release. Nhóm vận hành phải đánh giá phạm vi ảnh hưởng, dấu vết cần kiểm tra và cách phân quyền truy cập theo từng loại tác vụ CI/CD để hạn chế nguy cơ tái diễn."
+        resolve: "Thu hồi hoặc đổi mật khẩu/token ngay cho tài khoản kỹ thuật bị lộ và kiểm tra nhật ký kiểm toán (`audit.log` và lịch sử tạo/cập nhật component trên Nexus) để xác định mọi gói lạ được đẩy từ thời điểm lộ thông tin, đồng thời cách ly hoặc xóa bỏ gói không hợp lệ sau khi xác minh checksum. Thay tài khoản dùng chung bằng các tài khoản/token tách biệt theo từng pipeline và loại artifact (Maven, npm, Docker) sử dụng Content Selector hoặc Privilege chi tiết để chỉ cấp quyền ghi vào đúng repository được phép (ngăn ghi vào `maven-releases` từ nhánh không phải release), kèm che giấu bí mật trong log CI."
+        knowledge: "Mô hình phân quyền trong Sonatype Nexus dựa trên Privilege -> Role -> User kết hợp Content Selector để giới hạn hành động (read, edit, delete) theo định dạng và đường dẫn kho cụ thể. Cấp quyền quản trị toàn cục cho một tài khoản CI chung vi phạm nguyên tắc đặc quyền tối thiểu, làm lộ thông tin một pipeline có thể dẫn tới đầu độc toàn bộ kho artifact phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ổ đĩa blob store của Nexus sắp đầy sau nhiều tháng lưu Maven snapshots, npm tarball và Docker image; đội vận hành kích hoạt cleanup policy rồi thấy số component giảm nhưng dung lượng trống hầu như chưa tăng. Cùng lúc, đội hỗ trợ yêu cầu giữ những phiên bản production đang dùng để có thể rollback. Nhóm cần phân tích quan hệ giữa quy tắc lưu giữ, tiến trình dọn dẹp, khả năng thu hồi dung lượng và nhu cầu phục hồi bản phát hành."
+        resolve: "Giải thích cho đội vận hành rằng cleanup policy chỉ đánh dấu xóa mềm (soft-delete) component khỏi cơ sở dữ liệu chỉ mục chứ chưa giải phóng không gian vật lý trên đĩa, nên cần chạy tác vụ `Admin - Compact blob store` sau khi cleanup hoàn tất để thu hồi dung lượng trống. Trước khi dọn dẹp sâu hơn, kiểm tra lại tiêu chí của cleanup policy (đặt điều kiện giữ lại số phiên bản release gần nhất hoặc loại trừ kho `releases`/`docker-prod` khỏi chính sách xóa tự động) nhằm bảo toàn đầy đủ các bản production phục vụ rollback."
+        knowledge: "Trong Nexus, quá trình giải phóng đĩa gồm hai bước tách biệt: Cleanup Policy xóa tham chiếu metadata của component đạt ngưỡng tuổi/lần tải và chuyển các blob liên quan sang trạng thái đánh dấu xóa, sau đó Scheduled Task `Compact blob store` mới thực sự xóa các tệp blob mồ côi khỏi hệ thống tệp (đồng thời xử lý tham chiếu chia sẻ như các layer Docker dùng chung)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Sao lưu, khôi phục nhất quán và xử lý sự cố hiệu năng Nexus"
+    cases:
+      - index: 0
+        situation: "Sau sự cố máy chủ, Nexus được khôi phục từ bản sao cơ sở dữ liệu lúc 01:00 và bản sao blob store lúc 04:00; giao diện vẫn liệt kê nhiều component Maven và Docker nhưng một số lượt tải về trả lỗi do không tìm thấy nội dung. Nhóm phụ trách cần xác định nguyên nhân dữ liệu không nhất quán, đánh giá tác động tới pipeline và xây dựng yêu cầu sao lưu, khôi phục, kiểm chứng phù hợp cho hệ thống repository."
+        resolve: "Xác định nguyên nhân gốc là sự lệch pha thời điểm (skew) giữa bản sao lưu cơ sở dữ liệu metadata (01:00) và bản sao lưu blob store (04:00), khiến chỉ mục DB tham chiếu tới các blob chưa tồn tại hoặc đã bị xóa/thay đổi ở thời điểm khác, hoặc ngược lại. Trước mắt, đối chiếu các gói lỗi qua task kiểm tra/sửa chữa dữ liệu (như Reconcile/Rebuild repository metadata) hoặc khôi phục lại cặp bản sao đồng bộ cùng một mốc thời gian nếu có. Thiết lập lại quy trình sao lưu bắt buộc bằng task `Admin - Export databases for backup` đồng thời với snapshot blob store tại cùng một thời điểm nhất quán, và kiểm thử khôi phục định kỳ bằng cách tải thử artifact thực tế."
+        knowledge: "Kiến trúc Nexus lưu siêu dữ liệu (metadata/index) trong cơ sở dữ liệu nội bộ và lưu nội dung tệp nhị phân thực tế trong Blob Store (hệ thống tệp hoặc S3). Vì hai lớp này tham chiếu chéo lẫn nhau theo mã định danh blob, sao lưu và khôi phục lệch mốc thời gian sẽ phá vỡ tính toàn vẹn tham chiếu (dangling metadata hoặc orphan blobs)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong giờ cao điểm chạy CI, việc tải gói từ Maven group trên Nexus thường xuyên trả 502 hoặc 504, trong khi truy cập các artifact từ Maven hosted vẫn nhanh; giám sát ghi nhận độ trễ tăng ở proxy upstream và tài nguyên máy Nexus cũng sát ngưỡng. Nhóm trực vận hành cần thiết kế hướng chẩn đoán theo từng tầng để phân biệt sự cố tại Nexus, reverse proxy, kết nối upstream hay tài nguyên hệ thống trước khi quyết định biện pháp khắc phục."
+        resolve: "Khoanh vùng theo từng tầng: vì Maven hosted vẫn nhanh, loại trừ lỗi mạng nội bộ thuần túy và tập trung vào tầng upstream proxy (kiểm tra thời gian phản hồi từ kho nguồn, cấu hình HTTP connection pool/timeout của Nexus outbound proxy) và tài nguyên máy chủ Nexus (CPU, JVM heap, GC pause, số luồng HTTP thread pool đang bị các kết nối chờ upstream chiếm giữ). Tạm thời điều chỉnh tăng `Metadata Max Age` và kiểm tra tính năng chống nghẽn/ngắt mạch proxy (auto-blocking/negative cache) để tránh Nexus đẩy dồn truy vấn sang upstream chậm, đồng thời tăng timeout hợp lý ở reverse proxy và mở rộng tài nguyên heap/CPU cho Nexus nếu GC hoặc thread pool bão hòa."
+        knowledge: "Khi một repository group gồm cả hosted và proxy, yêu cầu tìm kiếm metadata hoặc artifact chưa được cache sẽ làm luồng xử lý trên Nexus phải mở kết nối chờ phản hồi từ proxy upstream; nếu nhiều job CI cùng chờ upstream chậm, các HTTP worker thread của Nexus nhanh chóng bị chiếm kín và gây lỗi lan truyền 502/504 ở reverse proxy. Phân tách lưu lượng hosted với proxy, giám sát JVM GC/thread pool và cấu hình chính sách cache/timeout giúp cô lập nghẽn cổ chai."
+        answer: ""
+        readmeRelated:
+          anchorList: []

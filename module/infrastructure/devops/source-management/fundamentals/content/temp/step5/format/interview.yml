@@ -1,0 +1,85 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Mô hình dữ liệu Git, khu vực làm việc và tổ chức commit"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt working tree, staging area và commit hiện tại trong Git như thế nào, và kiểm tra các thay đổi đã được đưa vào index trước khi tạo commit bằng cách nào?"
+        knowledge: "Ba trạng thái cốt lõi trong vòng đời tệp của Git: Working Tree (bản sao làm việc trên đĩa), Staging Area/Index (vùng đệm chuẩn bị snapshot kế tiếp) và Repository/HEAD (commit hiện tại đã lưu). Vai trò của việc đối chiếu chênh lệch giữa ba tầng (git status, git diff cho working tree với index và git diff --staged cho index với HEAD) để rà soát chính xác nội dung trước khi tạo commit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Git lưu trữ lịch sử qua các đối tượng blob, tree và commit cùng các tham chiếu branch, tag như thế nào, và điều gì xảy ra với lịch sử khi một branch được di chuyển tới commit mới?"
+        knowledge: "Mô hình đồ thị có hướng không chu trình (DAG) và lưu trữ định địa chỉ theo nội dung (content-addressable object store): Blob lưu nội dung tệp, Tree lưu cấu trúc thư mục, Commit trỏ tới Tree kèm con trỏ parent và metadata bất biến. Bản chất của Branch (con trỏ động tự tiến theo HEAD) so với Tag (mốc tham chiếu cố định), và cách reflog bảo toàn commit không còn được branch trỏ tới trước khi garbage collection dọn dẹp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một lần sửa mã bao gồm cả thay đổi tính năng lẫn chỉnh sửa không liên quan, bạn sẽ tách thành các commit có trách nhiệm rõ ràng như thế nào để việc review, truy vết và hoàn tác được an toàn?"
+        knowledge: "Nguyên tắc Atomic Commit (mỗi commit đại diện cho một thay đổi logic độc lập, có thể biên dịch và kiểm thử riêng) để hỗ trợ git bisect, git revert và code review hiệu quả. Kỹ thuật chia tách các thay đổi đan xen trên cùng tệp hoặc thư mục bằng partial staging (git add -p) và viết commit message nêu rõ phạm vi cùng lý do thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Chiến lược phân nhánh, hợp nhất và viết lại lịch sử"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn chiến lược branch ngắn hạn, nhánh phát hành và quy trình pull request cho nhiều nhóm cùng phát triển như thế nào để giảm xung đột và tránh tích lũy thay đổi khó tích hợp?"
+        knowledge: "Nguyên lý Continuous Integration với nhánh ngắn hạn (Trunk-based Development) nhằm giảm thời gian phân kỳ giữa các nhánh và tránh integration hell so với mô hình nhánh tính năng kéo dài. Cách kết hợp feature toggle cho tính năng chưa hoàn chỉnh, giữ kích thước PR nhỏ để review nhanh và sử dụng nhánh phát hành ngắn hạn khi cần ổn định bản release."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Trong tình huống một pull request có nhiều commit, bạn sẽ so sánh fast-forward merge, merge commit và squash merge như thế nào về tính toàn vẹn lịch sử, khả năng truy vết và cách hoàn tác thay đổi?"
+        knowledge: "Sự khác biệt về đồ thị lịch sử (commit graph) của ba chiến lược hợp nhất: Fast-forward (giữ lịch sử tuyến tính, không tạo mốc PR), Merge Commit (--no-ff bảo toàn đầy đủ lịch sử nhánh và tạo một điểm gom để git revert -m 1) và Squash Merge (nén thành một commit gọn trên nhánh chính nhưng lược bỏ chi tiết từng bước trung gian). Cách chọn chiến lược phù hợp với nhu cầu truy vết và hoàn tác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi muốn cập nhật nhánh tính năng theo nhánh chính, bạn sẽ cân nhắc rebase và merge như thế nào, và vì sao việc viết lại các commit đã chia sẻ cần được kiểm soát trước khi đẩy lên remote?"
+        knowledge: "Cơ chế hoạt động của git merge (tạo merge commit bảo toàn thời gian và SHA cũ) so với git rebase (tái phát lại commit trên nền base mới, tạo lịch sử tuyến tính nhưng sinh commit hash hoàn toàn mới). Quy tắc tránh rebase lịch sử đã công khai trên nhánh dùng chung để không làm phân kỳ lịch sử của cộng tác viên, cùng cơ chế bảo vệ --force-with-lease khi cập nhật nhánh cá nhân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Xử lý xung đột và đồng bộ với kho lưu trữ từ xa"
+    questions:
+      - index: 0
+        question: "Nếu hai nhánh cùng sửa một đoạn mã hoặc thay đổi cấu trúc tệp khiến Git báo conflict, bạn sẽ xác định ý định của từng phía, giải quyết xung đột và xác minh kết quả tích hợp theo quy trình nào?"
+        knowledge: "Cơ chế hợp nhất ba chiều (3-way merge) giữa common ancestor, nhánh hiện tại (ours) và nhánh đang hợp nhất (theirs) dẫn đến conflict khi cả hai phía cùng sửa một vùng mã hoặc đổi cấu trúc tệp (modify/delete, rename). Quy trình đọc conflict markers, đối chiếu lịch sử và ngữ cảnh từng phía trước khi chọn/gộp mã, đánh dấu đã giải quyết (git add) và chạy lại kiểm thử xác minh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi lệnh push bị từ chối vì nhánh remote đã tiến xa hơn nhánh local, bạn sẽ sử dụng fetch, nhánh theo dõi remote và phân tích lịch sử phân kỳ như thế nào để đồng bộ mà không làm mất commit của đồng đội?"
+        knowledge: "Cơ chế đồng bộ trạng thái giữa local branch và remote-tracking branch (origin/<branch>): dùng git fetch để cập nhật trạng thái từ remote mà không tự động thay đổi working tree. Cách kiểm tra hai nhánh phân kỳ (git log --left-right --graph) và tích hợp thay đổi bằng merge hoặc rebase trước khi push lại nhằm tránh ghi đè commit của người khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Bảo vệ repository, xử lý sự cố lịch sử và truy vết phát hành"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế chính sách bảo vệ nhánh chính và pull request như thế nào về quyền ghi, reviewer, kiểm tra CI bắt buộc và hạn chế force push để giảm nguy cơ thay đổi chưa được phê duyệt?"
+        knowledge: "Hệ thống kiểm soát quản trị repository (Branch Protection Rules): cấm push trực tiếp và chặn force push/xóa nhánh trên nhánh chính, bắt buộc mọi thay đổi đi qua Pull Request. Kết hợp yêu cầu tối thiểu reviewer phê duyệt (kèm CODEOWNERS), bắt buộc status checks từ CI phải đạt trên bản hợp nhất và ký xác thực commit (GPG/SSH) để bảo đảm tính toàn vẹn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu một commit lỗi đã được đẩy lên nhánh chung và một nhánh phát hành cần lấy riêng bản vá khác, bạn sẽ phân biệt cách sử dụng revert, reset và cherry-pick như thế nào để giữ lịch sử cộng tác đáng tin cậy?"
+        knowledge: "Phân biệt tác động lên lịch sử của ba lệnh: git revert tạo commit mới đảo ngược thay đổi (an toàn cho nhánh chung vì không viết lại lịch sử), git reset di chuyển con trỏ nhánh lùi lại (chỉ dùng cho thay đổi cục bộ chưa chia sẻ) và git cherry-pick sao chép chọn lọc một bản vá sang nhánh khác (thường dùng cho hotfix trên nhánh phát hành, tạo commit hash mới)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi phát hiện access token bị commit vào repository và đã được đẩy lên remote, bạn sẽ đánh giá phạm vi rò rỉ, thu hồi thông tin xác thực và xử lý dấu vết trong lịch sử Git như thế nào để hạn chế tái diễn?"
+        knowledge: "Nguyên tắc ứng phó sự cố lộ secret trong Git: coi mọi thông tin xác thực đã push lên remote là đã bị xâm phạm (chỉ tạo commit xóa tệp mới không xóa được dữ liệu khỏi lịch sử) nên ưu tiên bắt buộc là thu hồi/xoay vòng token (revoke và rotate) và kiểm tra audit log truy cập. Sau đó mới viết lại lịch sử để loại bỏ secret (git filter-repo), dọn cache và bật secret scanning phòng ngừa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ liên kết commit, pull request, Git tag và artifact do CI tạo ra như thế nào để xác định chính xác mã nguồn của phiên bản đang chạy trên production và bảo đảm việc tái phát hành hoặc rollback có thể kiểm chứng?"
+        knowledge: "Chuỗi truy vết bất biến từ mã nguồn đến môi trường chạy (Source-to-Production Traceability): gắn Git commit SHA và annotated/signed tag (theo Semantic Versioning) vào metadata của build artifact, container image và bản ghi triển khai. Nhờ vậy có thể đối chiếu ngược từ phiên bản production về đúng commit, PR review và cấu hình build để tái tạo hoặc rollback có kiểm chứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []

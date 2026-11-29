@@ -1,0 +1,86 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Tổ chức workspace, phân quyền và bảo vệ nhánh trên Bitbucket"
+    cases:
+      - index: 0
+        situation: "Một công ty đặt repository của ba sản phẩm trong cùng Bitbucket workspace, mỗi sản phẩm có nhóm kỹ sư và nhà thầu riêng. Sau khi một nhà thầu được thêm vào nhóm dùng chung để review mã của ứng dụng báo cáo, người này bất ngờ có quyền ghi lên repository chứa logic thanh toán; hai tài khoản tự động hóa cũ cũng vẫn có quyền truy cập sau khi dự án kết thúc. Quản trị viên cần đánh giá quan hệ giữa workspace, project, repository, quyền nhóm và tài khoản dịch vụ để xác định phạm vi truy cập thực tế trước khi mở rộng cộng tác."
+        resolve: "Tái cấu trúc phân quyền theo mô hình đặc quyền tối thiểu trên Bitbucket: tách ba sản phẩm thành các `Project` độc lập trong workspace, gỡ bỏ quyền truy cập rộng ở cấp workspace hoặc nhóm dùng chung (user group mặc định) để tránh kế thừa chéo sang repository thanh toán. Tạo nhóm riêng cho nhà thầu ứng dụng báo cáo và chỉ cấp quyền `Read` trên đúng project/repository được giao review. Đối với các tài khoản tự động hóa cũ của dự án đã kết thúc, thu hồi quyền truy cập ngay lập tức và chuyển sang dùng Repository hoặc Project Access Tokens có phạm vi hẹp, thời hạn rõ ràng kèm lịch rà soát định kỳ."
+        knowledge: "Trong Bitbucket, quyền từ cấp `Workspace` và `User Group` có thể được kế thừa xuống nhiều `Project` và `Repository`, nên một nhóm dùng chung cấu hình lỏng lẻo sẽ vô tình mở quyền ghi ngoài ý muốn. Quản trị truy cập an toàn đòi hỏi tách ranh giới theo `Project`, gán quyền tối thiểu theo từng nhóm và quản lý vòng đời thu hồi credential tự động hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhánh main của repository Bitbucket được áp dụng branch restrictions để hạn chế push trực tiếp và thay đổi lịch sử. Trong đợt sửa lỗi production, quản trị viên tạm nới quy tắc cho một kỹ sư đẩy bản vá; sau đó nhánh main bị cập nhật cưỡng bức, một commit đã được CI kiểm thử không còn trên lịch sử nhánh và bản ghi phê duyệt của pull request không khớp mã đang phát hành. Nhóm cần phân tích quyền ngoại lệ, ranh giới bảo vệ nhánh, bằng chứng lịch sử và cách đánh giá rủi ro của thao tác khẩn cấp."
+        resolve: "Không nới lỏng quy tắc cấm ghi đè lịch sử (`Prevent rewriting branch history` / chặn force push) và không mở ngoại lệ push trực tiếp lên nhánh `main` ngay cả khi xử lý sự cố khẩn cấp; mọi bản vá production phải đi qua nhánh hotfix và Pull Request rút gọn để giữ nguyên bằng chứng kiểm tra CI và phê duyệt. Ngay trước mắt, sử dụng lịch sử sự kiện Bitbucket và `git reflog` để khôi phục commit bị ghi đè trên `main`, chạy lại toàn bộ CI trên đúng mã nguồn đang chuẩn bị phát hành và đối chiếu lại sự phê duyệt. Bổ sung giám sát thay đổi cấu hình branch restrictions để mọi thao tác nới quyền ngoại lệ đều tạo cảnh báo kiểm toán."
+        knowledge: "Branch restrictions trên Bitbucket bảo vệ tính bất biến lịch sử nhánh chính và bảo đảm tính liên kết kiểm toán giữa commit được CI kiểm chứng, lượt phê duyệt Pull Request và phiên bản phát hành. Việc tạm nới quyền cho phép force push làm đứt gãy chuỗi bằng chứng tin cậy và có thể xóa mất các thay đổi đã được kiểm thử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Pull request, merge checks và hợp nhất thay đổi"
+    cases:
+      - index: 0
+        situation: "Đội phát triển cấu hình merge checks trong Bitbucket để yêu cầu hai lượt phê duyệt và trạng thái build thành công trước khi merge pull request. Một PR sửa thuật toán tính phí đã được duyệt, nhưng tác giả đẩy thêm commit thay đổi kiểm tra quyền sau lần review cuối; job kiểm thử hiển thị trong báo cáo nhóm lại gắn với commit trước đó. Người phụ trách cần đánh giá nội dung nào thực sự được duyệt, trạng thái CI gắn với revision nào và điều kiện xác nhận các kiểm tra vẫn có hiệu lực tại thời điểm merge."
+        resolve: "Bật tùy chọn tự động đặt lại toàn bộ phê duyệt khi nhánh nguồn có commit mới (`Reset approvals when the source branch is modified`) trong cấu hình Pull Request/Merge checks của Bitbucket để commit thay đổi kiểm tra quyền mới buộc phải được review lại từ đầu. Đồng thời cấu hình merge check ràng buộc điều kiện `Minimum successful builds` phải khớp với **commit HEAD mới nhất** của PR, không chấp nhận kết quả xanh từ commit cũ trước đó. Yêu cầu tác giả chạy lại đầy đủ bộ kiểm thử bảo mật/phân quyền trên commit cuối cùng và thu thập đủ hai lượt duyệt hợp lệ mới trước khi hợp nhất."
+        knowledge: "Lượt phê duyệt và trạng thái CI chỉ có giá trị xác nhận trên đúng revision (commit SHA) tại thời điểm thực hiện. Nếu thiếu cơ chế tự động hủy approval khi push thêm code và không gắn chặt build check vào commit HEAD hiện tại, merge checks sẽ để lọt mã chưa từng được review hay kiểm thử vào nhánh chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hai nhóm cùng sửa cấu hình định tuyến API trên các branch riêng, rồi tạo pull request vào nhánh phát hành của repository Bitbucket. Khi một PR được merge trước, PR còn lại xuất hiện xung đột ở tệp cấu hình; sau khi tác giả giải quyết xung đột, hệ thống xây dựng thành công nhưng tuyến thanh toán mới ghi đè chính sách kiểm soát truy cập của nhóm kia. Nhóm cần phân tích lịch sử hợp nhất, khác biệt giữa xung đột văn bản và ngữ nghĩa, cùng phạm vi review và kiểm thử cần thiết trước khi chấp thuận bản hợp nhất."
+        resolve: "Thiết lập quy trình xử lý bắt buộc khi một PR phát sinh xung đột trên tệp cấu hình nhạy cảm (định tuyến API, kiểm soát truy cập): việc giải quyết xung đột chỉ bảo đảm hợp lệ về mặt cú pháp văn bản chứ không bảo đảm giữ nguyên ngữ nghĩa an ninh, nên sau khi tác giả merge/rebase nhánh đích vào PR, bắt buộc yêu cầu thành viên của nhóm còn lại (thông qua `Default Reviewers`/CODEOWNERS) review lại bản diff hợp nhất cuối cùng. Kết hợp bật reset approvals sau khi cập nhật giải quyết xung đột và chạy bộ kiểm thử tích hợp/kiểm tra chính sách truy cập tự động trên kết quả sau hợp nhất trước khi cho phép merge vào nhánh phát hành."
+        knowledge: "Xung đột văn bản (textual merge conflict) chỉ phản ánh các dòng mã chồng chéo vị trí, trong khi xung đột ngữ nghĩa (semantic conflict) có thể âm thầm vô hiệu hóa chính sách bảo mật hoặc logic nghiệp vụ ngay cả khi bản dựng vẫn xanh. Do đó bản hợp nhất giải quyết conflict phải được coi là thay đổi mới cần tái thẩm định review và kiểm thử tích hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Bitbucket Pipelines, kích hoạt và bảo mật biến triển khai"
+    cases:
+      - index: 0
+        situation: "Repository dịch vụ Java dùng Bitbucket Pipelines với cấu hình chạy kiểm thử khi mở pull request, khi cập nhật nhánh phát triển và khi tạo tag phát hành. Sau một lần merge, cùng commit kích hoạt nhiều lượt pipeline, trong đó hai lượt cùng xây dựng và đẩy image với tag staging rồi triển khai vào môi trường thử nghiệm; một lượt dùng dependency mới hơn do không khóa phiên bản. Nhóm DevOps cần phân tích điều kiện kích hoạt, tính đồng thời, tính tái lập của artifact và khả năng truy vết bản thực sự đang chạy."
+        resolve: "Tách bạch mục đích của từng trigger trong `bitbucket-pipelines.yml`: pipeline `pull-requests` chỉ chạy biên dịch và kiểm thử đơn vị/tích hợp (không build đẩy image hoặc triển khai), pipeline trên nhánh phát triển chỉ build một lần duy nhất với cấu hình kiểm soát đồng thời (Deployment concurrency control) và đẩy image gắn mã định danh bất biến theo commit SHA (tránh ghi đè nhau bằng tag `staging`), còn pipeline `tags` chỉ thăng hạng artifact phát hành. Khóa chặt phiên bản toàn bộ thư viện phụ thuộc bằng tệp lockfile/phiên bản cố định và kiểm soát cache build để bảo đảm tính tái lập giữa các lượt chạy, qua đó truy vết chính xác bản đang chạy trên môi trường thử nghiệm."
+        knowledge: "Cấu hình nhiều trigger pipeline chạy song song trên cùng commit kèm tag container ghi đè (`staging`) gây ra race condition triển khai và mất khả năng truy vết phiên bản thực tế. Tính tái lập của artifact (reproducible builds) đòi hỏi khóa cố định phiên bản dependency và gắn định danh duy nhất theo commit SHA hoặc digest."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một Bitbucket repository lưu cấu hình Pipelines để triển khai ứng dụng lên staging và production, với thông tin xác thực mỗi môi trường được cấp qua biến bảo mật của pipeline hoặc deployment. Một cộng tác viên có quyền sửa tệp định nghĩa pipeline trên nhánh tính năng đề xuất bổ sung bước chẩn đoán thực thi lệnh bên ngoài; nhóm vận hành phát hiện một job thử nghiệm có thể nhận credential vượt nhu cầu của nó, dù log hiển thị giá trị đã bị che. Đội bảo mật cần đánh giá ranh giới tin cậy của mã pipeline, phạm vi biến bí mật và nguy cơ tiết lộ thông tin khi chạy thay đổi chưa được phê duyệt."
+        resolve: "Thu hồi ngay các credential môi trường đang đặt ở cấp Repository variables hoặc Workspace variables (nơi mọi nhánh tính năng đều có thể tiếp cận) và di chuyển chúng vào **Deployment Environments** tách biệt cho staging và production. Áp dụng ràng buộc nhánh (`Deployment permissions / Branch restrictions`) chỉ cho phép nhánh `main` hoặc nhánh phát hành được bảo vệ mới nạp biến triển khai nhạy cảm và yêu cầu bước kích hoạt/phê duyệt thủ công cho production. Bảo vệ tệp `bitbucket-pipelines.yml` bằng quy tắc review bắt buộc trước khi chạy trên môi trường có bí mật, vì cơ chế che log không ngăn được lệnh chẩn đoán gửi giá trị biến ra máy chủ bên ngoài."
+        knowledge: "Tính năng che giá trị trong log (log masking) chỉ chống lộ thụ động trên giao diện xem log, không thể ngăn mã pipeline chưa được kiểm duyệt đọc biến môi trường và tuồn ra ngoài qua mạng. Ranh giới tin cậy trong Bitbucket Pipelines phải đặt ở mức Deployment Environments có giới hạn nhánh được phép triển khai và bước phê duyệt độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Self-hosted runner và tích hợp webhook"
+    cases:
+      - index: 0
+        situation: "Bitbucket Pipelines của một tổ chức chạy trên self-hosted runner để truy cập registry và dịch vụ kiểm thử chỉ có trong mạng nội bộ. Cùng một runner xử lý cả pull request của nhóm cộng tác và bản phát hành production, có quyền dùng Docker socket của host và giữ lại cache cùng thư mục làm việc giữa các lượt chạy; gần đây một pipeline không rõ nguồn gốc tạo container nền còn tồn tại sau khi job kết thúc. Nhóm cần đánh giá mức độ cô lập runner, dữ liệu và credential có thể lưu lại, cũng như tác động của workload không đáng tin cậy tới các lần phát hành tiếp theo."
+        resolve: "Tách riêng pool self-hosted runner theo mức độ tin cậy: không dùng chung runner xử lý pull request với runner chạy phát hành production (gắn nhãn runner riêng chỉ phục vụ nhánh bảo vệ hoặc môi trường triển khai nội bộ). Loại bỏ việc gắn trực tiếp Docker socket của host (`docker.sock`) và chuyển sang runner vô trạng thái tự hủy sau mỗi lượt chạy (ephemeral runner trên Kubernetes/VM sạch) để không giữ lại container nền, thư mục làm việc, cache hay credential tồn dư giữa các job. Trước mắt cần cô lập kiểm tra host runner hiện tại, xóa bỏ các container nền lạ và xoay vòng toàn bộ bí mật từng chạy trên runner dùng chung đó."
+        knowledge: "Self-hosted runner chia sẻ Docker socket của host và giữ nguyên thư mục làm việc/cache giữa các job tạo ra bề mặt tấn công xuyên lượt chạy: mã chưa tin cậy từ pull request có thể leo thang kiểm soát host, cài container dai dẳng hoặc đánh cắp credential từ các job phát hành production sau đó. Cô lập an toàn đòi hỏi runner ephemeral và tách biệt pool theo ranh giới tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống quản lý phát hành nhận Bitbucket webhook khi pull request được merge để tạo yêu cầu triển khai. Trong một đợt gián đoạn mạng, bên nhận thấy các sự kiện đến trễ và cùng một thay đổi được xử lý hai lần, khiến hai bản ghi phát hành trùng nhau; đồng thời endpoint công khai chưa xác minh nguồn gửi nên có khả năng nhận payload giả mạo. Nhóm tích hợp cần phân tích danh tính sự kiện, tính xác thực dữ liệu, quan hệ thứ tự giữa các thay đổi và khả năng chống xử lý lặp trong luồng nhận webhook."
+        resolve: "Triển khai xác thực chữ ký HMAC của Bitbucket webhook (kiểm tra header chữ ký với webhook secret chia sẻ) ngay tại cổng tiếp nhận để loại bỏ mọi yêu cầu giả mạo trên endpoint công khai. Bảo đảm tính bất biến chống xử lý lặp (idempotency) bằng cách lưu khóa sự kiện duy nhất (`X-Request-UUID` hoặc tổ hợp repository/PR/merge commit SHA) vào cơ sở dữ liệu giao dịch trước khi tạo yêu cầu triển khai, giúp các lượt gửi lại sau gián đoạn mạng không tạo bản ghi trùng. Khi sự kiện đến trễ có nguy cơ đảo thứ tự thay đổi, hệ thống tiếp nhận cần đối chiếu lịch sử commit hiện tại trên nhánh đích qua Bitbucket API để xác nhận bản ghi mới nhất trước khi kích hoạt triển khai."
+        knowledge: "Giao tiếp webhook qua mạng công cộng có đặc tính giao ít nhất một lần (at-least-once) và có thể đến sai thứ tự khi đường truyền gián đoạn. Endpoint nhận webhook đáng tin cậy phải xác thực chữ ký HMAC nguồn gửi, ghi nhận khóa idempotency để chống trùng lặp và đối chiếu trạng thái nhánh nguồn chuẩn khi phát hiện sự kiện trễ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Truy vết phát hành và kiểm soát sự cố lộ credential"
+    cases:
+      - index: 0
+        situation: "Nhóm sản phẩm dùng Bitbucket Pipelines để xây dựng JAR và container image rồi đưa qua staging trước khi cho phép phát hành production. Tại lần phát hành gần nhất, pipeline production xây dựng lại từ cùng tên branch thay vì dùng artifact đã kiểm thử ở staging; trong lúc chờ phê duyệt có commit mới được merge và tag image được cập nhật, khiến hai môi trường ghi cùng phiên bản nhưng có digest khác nhau. Hội đồng phát hành cần phân tích mối liên hệ giữa commit, kết quả CI, artifact, bước phê duyệt và bằng chứng cần có để kiểm tra hoặc phục hồi đúng bản đã phát hành."
+        resolve: "Áp dụng nguyên tắc 'Build Once, Promote Many' trong Bitbucket Pipelines: biên dịch JAR và đóng gói container image duy nhất một lần gắn với mã commit SHA bất biến, lưu vào registry kèm mã băm (`image digest`), sau đó triển khai chính xác cùng digest đó lên staging để kiểm thử và thăng hạng sang production khi được phê duyệt thay vì build lại từ tên branch. Cấu hình lưu vết phát hành đầy đủ qua Bitbucket Deployments và release manifest gắn chặt cặp `(commit SHA, pipeline run ID, artifact digest, kết quả CI, người phê duyệt)` để hội đồng phát hành kiểm tra tính nhất quán và có thể rollback tức thì đúng digest đã kiểm chứng."
+        knowledge: "Việc build lại từ tên nhánh ở bước phát hành sau phá vỡ tính bất biến giữa bản đã kiểm thử ở staging và bản chạy trên production, đặc biệt khi có commit mới được merge hoặc tag image bị ghi đè. Chuỗi cung ứng phát hành tin cậy phải gắn kết liên tục commit, kết quả CI, artifact định danh bằng digest và bằng chứng phê duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một tài khoản bot Bitbucket được dùng để tạo pull request tự động, đọc repository phụ thuộc và cập nhật trạng thái build từ hệ thống CI bên ngoài. Sau khi log của một runner bị chia sẻ sai phạm vi, đội bảo mật nghi ngờ token của bot đã lộ; token hiện có quyền ghi trên nhiều repository và không rõ những webhook hay job nào đang phụ thuộc nó. Nhóm cần đánh giá phạm vi ảnh hưởng, chứng cứ hoạt động của tài khoản, rủi ro gián đoạn khi thay credential và yêu cầu kiểm toán để xác nhận quyền truy cập không mong muốn đã được kiểm soát."
+        resolve: "Thực hiện quy trình ứng phó sự cố lộ token theo thứ tự ưu tiên rủi ro: (1) Rà soát ngay nhật ký kiểm toán workspace/repository của Bitbucket, lịch sử tạo PR, commit và thay đổi cấu hình webhook dưới danh nghĩa tài khoản bot từ thời điểm log runner bị chia sẻ sai để xác định có truy cập trái phép hay không; (2) Kiểm kê toàn bộ CI job và webhook đang phụ thuộc token này, thay thế bằng các Access Token phân tách theo từng repository và nhiệm vụ tối thiểu (chỉ đọc repo phụ thuộc, chỉ cập nhật build status, hoặc chỉ tạo PR ở repo đích) rồi thu hồi hoàn toàn token cũ (thu hồi khẩn cấp ngay nếu phát hiện dấu hiệu lạm dụng); (3) Xóa log bị lộ khỏi nơi chia sẻ sai phạm vi và xác minh lại danh sách token hoạt động cùng hành vi bất thường sau khi xoay vòng."
+        knowledge: "Tài khoản bot sử dụng một token có quyền ghi trên nhiều repository tạo ra bán kính ảnh hưởng rộng khi lộ lọt và gây rủi ro gián đoạn dây chuyền khi phải thu hồi gấp nếu không có bản đồ phụ thuộc. Quản trị credential tự động an toàn đòi hỏi tách nhỏ token theo đặc quyền tối thiểu, ghi nhận nơi sử dụng và kết hợp nhật ký kiểm toán khi xoay vòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []

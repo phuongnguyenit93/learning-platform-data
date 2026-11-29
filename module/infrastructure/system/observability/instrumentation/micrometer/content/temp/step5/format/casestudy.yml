@@ -1,0 +1,868 @@
+caseStudy:
+- groupID: 1
+  groupName: Đo lường sự kiện với Counter
+  cases:
+  - index: 0
+    situation: Một API tạo đơn hàng dùng Counter để tăng số lượt thành công ngay khi request bắt đầu; sau đợt database timeout, dashboard báo số đơn thành công cao hơn số đơn thực sự được ghi nhận trong bảng orders.
+    resolve: "Di chuyển lệnh `counter.increment()` sang thời điểm *sau khi* giao dịch cơ sở dữ liệu commit thành công, đồng thời ghi nhận thất bại ở nhánh catch/rollback (hoặc dùng một Counter chung với tag `outcome=success|failure` cập nhật sau khi biết kết quả giao dịch). Không tăng bộ đếm thành công trước khi các bước ghi bền vững hoàn tất."
+    knowledge: "Counter chỉ ghi lại các sự kiện đã thực sự xảy ra theo đúng ngữ nghĩa nghiệp vụ của tên meter. Nếu tăng bộ đếm thành công ở đầu hàm trước khi gọi database, mọi timeout hoặc rollback sau đó đều làm số liệu phản ánh sai lệch trạng thái thực trong cơ sở dữ liệu."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Nhóm vận hành muốn xem số request đang thực thi nhưng ứng dụng dùng Counter chỉ tăng khi bắt đầu mà không giảm khi kết thúc; số liệu tiếp tục lớn dần dù không còn request đang xử lý.
+    resolve: "Thay thế Counter bằng `Gauge` theo dõi một biến `AtomicInteger` (tăng khi nhận request và giảm trong khối `finally`) hoặc sử dụng `LongTaskTimer` để vừa biết số request đang chạy (`activeTasks`) vừa theo dõi tổng thời gian của các tác vụ còn đang thực thi."
+    knowledge: "Counter trong Micrometer đại diện cho bộ đếm đơn điệu tăng (monotonic) dùng để đo tổng tích lũy hoặc tốc độ phát sinh theo thời gian (`rate()`), không thể giảm về 0 khi công việc hoàn tất. Để đo đại lượng tức thời có thể tăng và giảm như concurrency, bắt buộc phải dùng Gauge hoặc LongTaskTimer."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Một worker Java ghi Counter cho số message đã nhận và số message xử lý thành công; khi broker phát lại message sau timeout, tổng số lần nhận tăng nhanh hơn số message nghiệp vụ duy nhất mà dashboard đang giả định.
+    resolve: "Tách rõ hai nhóm metric: giữ Counter `messages.received` (kèm tag `delivery=initial|redelivery` nếu broker hỗ trợ) để đo tải kỹ thuật kể cả bản tin phát lại, và tạo riêng Counter `messages.processed.unique` chỉ tăng sau bước kiểm tra khử trùng lặp (idempotency check) thành công để đo số lượng bản tin nghiệp vụ duy nhất."
+    knowledge: "Trong hệ thống phân tán bảo đảm at-least-once delivery, một bản tin nghiệp vụ có thể được worker nhận nhiều lần sau timeout. Phải phân biệt rạch ròi giữa số lần thử xử lý kỹ thuật và số giao dịch nghiệp vụ duy nhất."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Dịch vụ giao dịch sử dụng Counter tăng một đơn vị khi số tiền chuyển là 100.000 đồng; dashboard đọc giá trị counter như tổng tiền giao dịch nên doanh thu hiển thị thấp hơn dữ liệu kế toán.
+    resolve: "Truyền giá trị số tiền thực tế vào `counter.increment(amount)` cho metric tổng giá trị giao dịch (ví dụ `transactions.amount.total` với `baseUnit(\"VND\")`), hoặc dùng `DistributionSummary` để vừa có tổng tiền (`_sum`), số lượt (`_count`) lẫn phân phối giá trị từng giao dịch; tách riêng khỏi Counter đếm số lượng giao dịch (`transactions.count`)."
+    knowledge: "Trong Micrometer, `counter.increment()` không tham số mặc định tăng `1.0`, chỉ phù hợp đếm số lần sự kiện. Muốn cộng dồn đại lượng liên tục như số tiền hoặc số byte, phải gọi `counter.increment(double amount)` hoặc sử dụng `DistributionSummary`."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Một ứng dụng dùng Counter tăng số lần retry và Counter khác tăng tổng request; khi retry diễn ra ở cả HTTP client và proxy, tỷ lệ retry tính từ hai nguồn không phản ánh chính xác số lần gọi thực tế tới backend.
+    resolve: "Đặt tên hoặc gắn tag phân tách rõ tầng thực hiện retry (ví dụ `http.client.retries` tại ứng dụng vs `proxy.retries` tại gateway), đồng thời tính tỷ lệ retry bằng tử số và mẫu số thu thập tại cùng một điểm đo nhất quán thay vì chia chéo hai nguồn khác tầng."
+    knowledge: "Khi nhiều tầng kiến trúc cùng thực hiện retry độc lập, số lượt gọi tại ứng dụng và số lượt thực sự chạm tới backend sẽ khác nhau. Số liệu tỷ lệ chỉ chính xác khi cả tử số và mẫu số được đo trên cùng một phạm vi quan sát."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Một job khởi động lại mỗi ngày làm Counter tổng số sự kiện trở về 0; dashboard cộng chênh lệch thô giữa các mẫu thay vì xét reset và hiện những đoạn số sự kiện âm.
+    resolve: "Không tính hiệu số thô giữa hai mẫu liên tiếp trên dashboard; thay vào đó sử dụng các hàm xử lý reset chuyên biệt của backend giám sát như `increase(events_total[24h])` hoặc `rate(events_total[5m])` trong PromQL để tự động phát hiện thời điểm counter tụt về 0 khi job khởi động lại và cộng bù chính xác."
+    knowledge: "Counter sẽ quay về 0 mỗi khi tiến trình JVM khởi động lại. Các hàm như `rate()` và `increase()` của Prometheus được thiết kế để nhận diện counter reset (mẫu sau nhỏ hơn mẫu trước) và ngoại suy phần tăng trưởng đúng mà không bao giờ tạo giá trị âm."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Đội sản phẩm muốn biết tỷ lệ thanh toán thành công nhưng chỉ có Counter lỗi mà không đo tổng số giao dịch; khi lưu lượng tăng gấp mười, số lỗi tuyệt đối tăng nhưng chưa thể kết luận chất lượng dịch vụ xấu đi.
+    resolve: "Bổ sung Counter đo tổng số giao dịch (hoặc hợp nhất thành một Counter duy nhất `payments.total` với tag `outcome=success|failure` thay vì chỉ ghi nhánh lỗi), từ đó tính tỷ lệ thành công/lỗi được chuẩn hóa theo tổng lưu lượng thực tế thay vì dựa vào số đếm lỗi tuyệt đối."
+    knowledge: "Số lỗi tuyệt đối tự tăng lên tỷ lệ thuận với lưu lượng khi hệ thống mở rộng quy mô. Thiếu mẫu số tổng giao dịch khiến đội vận hành không thể phân biệt giữa tăng trưởng traffic bình thường với suy giảm tỷ lệ thành công."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Một service ghi Counter lỗi theo tên exception cụ thể bao gồm thông điệp có mã đơn; số chuỗi thời gian tăng nhanh sau khi phát sinh nhiều loại lỗi và backend Prometheus bắt đầu tiêu thụ nhiều bộ nhớ.
+    resolve: "Chỉ đưa tên lớp ngoại lệ hữu hạn (`exception.getClass().getSimpleName()`) hoặc mã nhóm lỗi chuẩn hóa vào tag của Counter, tuyệt đối loại bỏ `exception.getMessage()` hay mã đơn hàng khỏi tag; lưu thông điệp lỗi chi tiết và mã đơn vào log hoặc distributed trace."
+    knowledge: "Giá trị tag trong Micrometer phải có tập giá trị hữu hạn (low cardinality). Đưa thông điệp lỗi chứa ID động vào tag sẽ tạo ra hàng loạt time series mới không giới hạn, gây cạn kiệt bộ nhớ cả ứng dụng JVM lẫn Prometheus TSDB."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Một API tạo báo cáo bị retry tự động ở SDK; Counter tại handler đo tất cả lượt thực thi, còn báo cáo nghiệp vụ đếm một lượt theo idempotency key, khiến hai hệ thống có số liệu khác nhau trong giờ cao điểm.
+    resolve: "Phân tách hai khái niệm đo lường: dùng một Counter kỹ thuật tại HTTP handler (`report.api.executions`) để theo dõi tải xử lý thực tế bao gồm cả SDK retry, và đặt một Counter nghiệp vụ riêng (`report.business.created`) chỉ tăng một lần khi bản ghi mới thực sự được tạo theo `idempotency_key`."
+    knowledge: "Tài nguyên hệ thống tiêu thụ theo số lần thực thi kỹ thuật, còn kết quả kinh doanh tính theo giao dịch duy nhất sau chống trùng lặp. Kỳ vọng hai số liệu này bằng nhau trong giờ cao điểm có retry là hiểu nhầm về điểm đặt instrumentation."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Nhóm thêm một Counter riêng cho từng endpoint bằng cách đưa toàn bộ URL chứa ID khách hàng vào tên meter; sau vài tuần, số lượng metric name tăng gần bằng số request có đường dẫn duy nhất.
+    resolve: "Dùng một tên meter tĩnh thống nhất (như `api.requests`) và đưa mẫu đường dẫn đã tham số hóa (`/customers/{id}`) vào tag `uri` thay vì nối URL thật vào tên meter; đối với các endpoint chưa có template sẵn, cấu hình URI normalization hoặc filter trước khi đăng ký meter."
+    knowledge: "Tên meter trong Micrometer là định danh cấu trúc cấp cao, còn các chiều phân loại đặt trong `Tags` với giá trị chuẩn hóa. Nhúng biến động hoặc ID khách hàng vào tên meter phá vỡ khả năng tổng hợp truy vấn và gây bùng nổ số lượng metric name."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Một API có ba nhánh lỗi nhưng Counter failure chỉ tăng trong khối catch Exception; các request bị từ chối sớm do validation trả HTTP 400 không được tính vào metric thất bại.
+    resolve: "Đưa logic ghi nhận kết quả (thành công, lỗi validation 4xx, lỗi hệ thống 5xx) vào một điểm tập trung như Servlet Filter, Interceptor, AOP aspect hoặc khối `finally` bao quanh toàn bộ vòng đời xử lý request, bảo đảm mọi đường thoát sớm (early return/validation error) đều được phân loại đầy đủ qua tag `outcome` hoặc `status`."
+    knowledge: "Đặt bộ đếm lỗi rải rác trong khối `catch` dễ bỏ sót các luồng trả lỗi sớm không ném exception (như Bean Validation trả 400 hoặc fallback handler). Instrumentation tập trung tại ranh giới vào/ra bảo đảm độ phủ 100% request."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Đội tích hợp tăng Counter số giao dịch thành công ở hai tầng service và repository rồi cộng hai metric cùng tên lên dashboard; số lượng giao dịch sau triển khai dường như tăng gấp đôi dù tải không đổi.
+    resolve: "Đặt tên meter khác nhau rõ ràng theo tầng (ví dụ `orders.service.completed` và `orders.repository.persisted`) hoặc chỉ đặt bộ đếm giao dịch nghiệp vụ ở duy nhất một tầng có thẩm quyền (thường là tầng service điều phối giao dịch) để tránh cộng trùng lặp trên dashboard."
+    knowledge: "Micrometer tự động gộp các lần gọi `Counter` có cùng tên và cùng tập tag trong một `MeterRegistry`. Nếu hai tầng trong cùng một luồng xử lý cùng gọi increment trên một meter đồng nhất, mỗi giao dịch sẽ bị đếm đúp."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 2
+  groupName: Giám sát trạng thái hiện tại với Gauge
+  cases:
+  - index: 0
+    situation: Một ứng dụng tạo Gauge từ biến local chứa độ dài queue rồi không giữ tham chiếu đến đối tượng được quan sát; sau nhiều lần GC, metric không còn giá trị hợp lệ tại endpoint scrape.
+    resolve: "Truyền tham chiếu tới đối tượng queue tồn tại lâu dài (ví dụ field được Spring bean quản lý) vào `Gauge.builder(...)` thay vì biến cục bộ ngắn hạn; trường hợp đặc biệt cần đo đối tượng không giữ tham chiếu mạnh ở nơi khác nhưng vòng đời cố định toàn ứng dụng, có thể bật `.strongReference(true)` nhưng tránh lạm dụng với đối tượng sinh động."
+    knowledge: "Theo mặc định thiết kế của Micrometer, `Gauge` chỉ giữ `WeakReference` tới đối tượng được quan sát để tránh gây memory leak. Khi đối tượng nguồn bị Garbage Collector thu hồi vì không còn strong reference bên ngoài, Gauge sẽ ngừng trả giá trị hợp lệ (trả `NaN`)."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Nhóm dùng Gauge cho số kết nối JDBC bằng cách truyền một giá trị số chụp tại thời điểm startup; lúc pool chạm giới hạn, biểu đồ gauge vẫn hiển thị giá trị ban đầu và không phản ánh pool hiện tại.
+    resolve: "Đăng ký Gauge với đối tượng sống (live object) như `DataSource` / pool bean hoặc `AtomicInteger` kèm hàm lambda `ToDoubleFunction` (ví dụ `Gauge.builder(\"jdbc.connections.active\", pool, p -> p.getActiveConnections())`) để Micrometer đọc lại trạng thái mới nhất mỗi lần scrape thay vì truyền giá trị số tĩnh tại lúc khởi tạo."
+    knowledge: "Giá trị của một `Gauge` được kéo (pull/evaluated) lười biếng tại thời điểm registry xuất dữ liệu (scrape hoặc step push) bằng cách gọi hàm trích xuất trên đối tượng mục tiêu. Truyền một hằng số hay giá trị nguyên thủy `int/double` đóng băng kết quả mãi mãi ở thời điểm đăng ký."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: API cho phép người dùng tạo tác vụ và dashboard cần thấy số tác vụ đang chờ; đội phát triển sử dụng Counter tích lũy để biểu diễn backlog, nên sau khi xử lý hết tác vụ biểu đồ vẫn tăng.
+    resolve: "Thay thế `Counter` bằng `Gauge` theo dõi trực tiếp độ dài hàng đợi hiện tại (`queue::size` hoặc biến `AtomicInteger` tăng khi đẩy vào và giảm khi xử lý xong) để biểu diễn chính xác backlog tức thời tăng giảm theo tải."
+    knowledge: "Counter chỉ hỗ trợ thao tác tăng đơn điệu nên không thể biểu diễn kích thước hàng đợi có lúc đầy lên và vơi đi. Gauge là loại meter duy nhất dùng cho đại lượng trạng thái tại thời điểm hiện tại."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Một queue có hàng nghìn phần tử nhưng Gauge lấy kích thước qua hàm đếm toàn bộ một cấu trúc dữ liệu lớn mỗi lần được scrape; dưới lịch thu thập dày, CPU ứng dụng tăng dù không có thay đổi traffic.
+    resolve: "Thay hàm đếm O(N) trên toàn bộ cấu trúc dữ liệu (như duyệt danh sách hoặc `.size()` của `ConcurrentLinkedQueue` vốn có độ phức tạp tuyến tính O(N)) bằng một biến `AtomicInteger` / `LongAdder` được cập nhật đồng bộ O(1) khi thêm/bớt phần tử, hoặc đọc từ bộ đệm đếm được cập nhật nền định kỳ."
+    knowledge: "Micrometer gọi hàm `ToDoubleFunction` của Gauge đồng bộ trong mỗi lần endpoint `/actuator/prometheus` bị scrape. Nếu hàm đo có độ phức tạp O(N) trên dữ liệu lớn, tần suất scrape dày sẽ tiêu tốn CPU trực tiếp và có thể khóa luồng dữ liệu."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Ứng dụng đăng ký Gauge nhiều lần với cùng tên và tập tag khi mỗi request tới; dashboard chỉ có một chuỗi thời gian và không chuyển sang đọc biến quan sát mới mà nhóm kỳ vọng.
+    resolve: "Đăng ký `Gauge` một lần duy nhất lúc khởi động ứng dụng (hoặc lưu giữ sẵn một `AtomicInteger`/`AtomicReference` singleton làm đối tượng quan sát), rồi trong mỗi request chỉ cập nhật giá trị của đối tượng giữ trạng thái đó thay vì gọi lại `Gauge.builder(...).register(registry)`."
+    knowledge: "Trong Micrometer, cặp `(name, tags)` định danh duy nhất một meter trong `MeterRegistry`; mọi lần gọi `register()` lặp lại với cùng ID sẽ trả về thể hiện `Gauge` cũ đã đăng ký đầu tiên và bỏ qua hàm supplier mới."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Một Gauge theo dõi lượng bộ nhớ cache bằng giá trị âm khi code cập nhật số phần tử không đồng bộ giữa nhiều thread; biểu đồ xuất hiện các giá trị không thể có dù cache vẫn trả dữ liệu hợp lệ.
+    resolve: "Thay biến đếm không đồng bộ bằng `AtomicInteger` / `LongAdder` an toàn đa luồng, đồng thời kiểm tra đảm bảo mọi nhánh xóa phần tử (eviction, expiration, error) không giảm quá số lần thêm vào; tốt hơn hết là đọc trực tiếp số phần tử từ cấu trúc cache hỗ trợ đếm thread-safe như `cache.estimatedSize()` của Caffeine."
+    knowledge: "Cập nhật biến đếm thủ công giữa nhiều luồng không có đồng bộ (race condition) hoặc không đối xứng giữa thao tác thêm/xóa tất yếu làm giá trị Gauge trôi lệch hoặc âm."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Dashboard hiển thị Gauge active sessions của mỗi pod nhưng phép cộng toàn cluster bị thiếu các pod vừa restart; dữ liệu được scrape không cùng thời điểm và không đủ thông tin nhận diện các instance còn sống.
+    resolve: "Giữ nhãn phân biệt từng pod (`pod`/`instance`) trên Gauge `active_sessions`, thiết lập chu kỳ scrape và cửa sổ nhìn lại (lookback) phù hợp trên Prometheus để phép tổng hợp `sum(active_sessions)` bỏ qua ngay pod đã tắt qua cơ chế staleness; nếu cần số phiên chính xác tuyệt đối không phụ thuộc độ lệch thời điểm scrape giữa các pod, lưu và đếm phiên từ kho tập trung (như Redis)."
+    knowledge: "Prometheus scrape từng pod độc lập ở những thời điểm hơi lệch nhau, còn một Gauge là ảnh chụp tức thời của từng JVM. Khi pod restart hoặc vừa tắt, chuỗi Gauge của pod đó mất mẫu mới cho tới khi pod thay thế lên và được phát hiện."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Một service tạo Gauge quan sát một đối tượng queue tạm rồi không giữ tham chiếu mạnh tới đối tượng đó; sau vài giờ giá trị gauge trở thành NaN dù hàng đợi chính vẫn có dữ liệu.
+    resolve: "Gắn `Gauge` vào đối tượng queue chính tồn tại suốt vòng đời service (được giữ bằng field strong reference trong Spring bean) thay vì các đối tượng queue tạm được thay thế sau khi khởi tạo, hoặc nếu buộc phải thay thế đối tượng bên trong thì bọc bằng `AtomicReference<Queue>` cố định và đọc kích thước qua `ref.get().size()`."
+    knowledge: "Vì `Gauge` giữ `WeakReference` tới đối tượng truyền vào lúc đăng ký, ngay khi đối tượng tạm đó hết tham chiếu và bị GC dọn sạch, Micrometer phát hiện reference bị null và trả về `Double.NaN`."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Nhóm đo lượng hàng tồn bằng Gauge nhận dữ liệu từ cache cập nhật mỗi 15 phút; dashboard hiển thị số mới ở mỗi scrape 15 giây nhưng giá trị thực chất vẫn cũ so với thay đổi trong database.
+    resolve: "Tách rõ ngữ nghĩa bằng cách đặt tên/mô tả metric phản ánh đúng bản chất là dữ liệu cache (ví dụ `inventory.cached.items`), đồng thời xuất thêm một Gauge ghi timestamp lần cập nhật cache thành công gần nhất (`inventory.cache.last_updated_seconds`) để dashboard biết độ tươi thực tế, hoặc truy vấn trực tiếp nguồn DB nếu chi phí cho phép."
+    knowledge: "Scrape Prometheus mỗi 15 giây chỉ đọc lại giá trị mà cache nội bộ đang giữ; nó không tự làm mới nguồn dữ liệu phía sau. Gauge phản ánh đúng trạng thái của đối tượng được đo chứ không rút ngắn chu kỳ đồng bộ của cache."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Một backend ghi Gauge nhiệt độ thiết bị theo Celsius nhưng dashboard gắn nhãn Fahrenheit; mức cảnh báo vượt ngưỡng được kích hoạt ở thời điểm không phù hợp.
+    resolve: "Khai báo tường minh đơn vị đo trong code đăng ký Micrometer (`.baseUnit(\"celsius\")`) hoặc tên metric (`device.temperature.celsius`), đồng thời sửa lại nhãn đơn vị và ngưỡng cảnh báo trên dashboard Grafana/Prometheus khớp đúng thang đo Celsius thực tế của backend."
+    knowledge: "Micrometer không tự động quy đổi giữa các đơn vị nhiệt độ khác nhau như Celsius và Fahrenheit mà chỉ chuyển tiếp giá trị số cùng metadata `baseUnit` (nếu registry hỗ trợ). Lệch quy ước đơn vị giữa producer và consumer gây sai ngưỡng cảnh báo nghiêm trọng."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Ứng dụng có Gauge theo dõi số job đang chạy từ AtomicInteger, nhưng nhánh xử lý lỗi trả sớm mà không giảm biến đếm; sau mỗi ngày số active job tăng dù không có tiến trình nào chạy.
+    resolve: "Đặt lệnh `activeJobs.decrementAndGet()` bên trong khối `finally` của `try { activeJobs.incrementAndGet(); ... } finally { activeJobs.decrementAndGet(); }` để bảo đảm luôn giảm biến đếm bất kể nhánh xử lý thành công, return sớm hay ném exception; hoặc ưu tiên dùng `LongTaskTimer` để Micrometer tự quản lý vòng đời task đang chạy."
+    knowledge: "Mọi bộ đếm thủ công tăng/giảm đối xứng nếu không được đặt trong khối `finally` (hoặc cấu trúc tự động đóng `AutoCloseable`) chắc chắn sẽ rò rỉ giá trị tăng dần theo thời gian mỗi khi gặp ngoại lệ hay thoát sớm."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Nhóm hiển thị độ dài queue của 10 shard bằng gauge theo tag shard; sau khi resharding từ 10 lên 100 shard, số chuỗi thời gian và tốc độ thu thập tăng dù tổng số tác vụ không thay đổi.
+    resolve: "Đánh giá nhu cầu thực tế của tag `shard`: nếu đội vận hành chỉ cần tổng backlog và giá trị `max` để phát hiện nghẽn lệch shard chứ không cần giữ 100 chuỗi lịch sử chi tiết lâu dài, có thể tổng hợp trước trong ứng dụng (xuất `queue.size.total` và `queue.size.max` cùng tên shard nóng nhất ở log) hoặc dự trù tài nguyên TSDB tương ứng với hệ số nhân $10\\times$ trước khi resharding."
+    knowledge: "Mỗi giá trị mới của tag `shard` nhân số lượng time series tương ứng cho metric đó. Thay đổi kiến trúc phân mảnh từ 10 lên 100 shard làm tăng cardinality gấp 10 lần ngay lập tức dù tổng tải nghiệp vụ giữ nguyên."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 3
+  groupName: Đo độ trễ với Timer, LongTaskTimer và Histogram
+  cases:
+  - index: 0
+    situation: Một API dùng Timer mang tên database.query nhưng bắt đầu và dừng đo quanh toàn bộ HTTP controller; kết quả gồm cả validation, logic nghiệp vụ và lời gọi dịch vụ khác, nên nhóm gán nhầm độ trễ lên database.
+    resolve: "Thu hẹp phạm vi đo của `Timer` `database.query` vào đúng lớp repository/JDBC thực thi truy vấn cơ sở dữ liệu (hoặc dùng instrumentation JDBC chuyên dụng), đồng thời tách riêng một Timer khác cho HTTP controller (`http.server.requests`). Nhờ vậy đội vận hành phân tách được thời gian chờ DB với thời gian validation và logic nghiệp vụ."
+    knowledge: "Đặt tên Timer theo tên thành phần hạ tầng (`database.query`) nhưng đo bao trùm cả tầng controller sẽ làm quy kết sai nguyên nhân chậm. Phạm vi bắt đầu và kết thúc của `Timer.Sample` phải bám sát đúng ranh giới thao tác mà nó đại diện."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Dịch vụ Java tạo Timer cho một request bất đồng bộ nhưng dừng ghi nhận ngay sau khi tạo CompletableFuture; dashboard báo dưới 10 ms trong khi client thường chờ vài giây cho kết quả.
+    resolve: "Khởi tạo `Timer.Sample sample = Timer.start(registry)` trước khi chạy tác vụ bất đồng bộ và gọi `sample.stop(timer)` bên trong callback hoàn tất `.whenComplete((res, ex) -> ...)` của `CompletableFuture` thay vì gọi `stop` ngay sau khi khởi tạo future."
+    knowledge: "Mã bất đồng bộ trả về đối tượng `Future`/`Mono` ngay lập tức trên luồng gọi mà chưa thực thi xong tác vụ. Dùng `Timer.Sample` đóng trong callback hoàn thành giúp đo chính xác thời gian thực tế cho tới khi kết quả sẵn sàng."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Một scheduled job chạy được 25 phút nhưng Timer được gắn cho mỗi thao tác con thay vì vòng đời toàn job; giám sát không có số đo phù hợp về thời gian hoàn thành tác vụ tổng thể.
+    resolve: "Bọc một `Timer` cấp cao (và `LongTaskTimer` nếu muốn theo dõi tiến độ khi job đang chạy) quanh toàn bộ phương thức điều phối vòng đời scheduled job, bên cạnh các Timer chi tiết cho từng thao tác con để có cả bức tranh tổng thể 25 phút lẫn phân rã từng bước."
+    knowledge: "Tổng thời gian các bước con rời rạc thường không phản ánh đúng thời gian hoàn thành toàn bộ job do chi phí chuyển tiếp, chờ I/O giữa các bước hoặc chạy song song. Cần một Timer bao quát cấp độ job để kiểm soát SLA."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Ứng dụng đặt Timer quanh một phương thức có thể ném exception; các lần lỗi chưa tới điểm kết thúc ghi nhận nên biểu đồ duration bị thiên lệch về những request thành công.
+    resolve: "Đặt lệnh ghi nhận `Timer.Sample` bên trong khối `finally` (kèm gắn tag `outcome`/`exception` dựa trên việc có ngoại lệ xảy ra hay không), hoặc truyền logic vào `timer.recordCallable(...)` / `timer.record(() -> ...)` để bảo đảm cả nhánh thành công lẫn nhánh ném exception đều được ghi nhận đầy đủ."
+    knowledge: "Bỏ qua các lần thực thi thất bại (đặc biệt là timeout hoặc lỗi kết nối vốn có thời gian kéo dài) tạo ra sai lệch sống sót (survivor bias), khiến biểu đồ độ trễ hiển thị nhanh giả tạo đúng lúc hệ thống đang gặp sự cố."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Một Timer dùng để đo thời gian xử lý request nhưng đối tượng Stopwatch bắt đầu trước lúc request vào queue; dashboard không thể phân biệt thời gian đợi worker với thời gian thực thi nghiệp vụ.
+    resolve: "Tách thành hai Timer độc lập gắn với từng chặng: ghi `queue.wait.duration` (từ lúc đẩy vào hàng đợi tới lúc worker nhận việc) và `worker.execution.duration` (từ lúc worker bắt đầu xử lý tới lúc xong). Nhờ đó có thể chẩn đoán chính xác nghẽn do thiếu worker hay do xử lý nghiệp vụ chậm."
+    knowledge: "Gộp thời gian xếp hàng chờ và thời gian xử lý thực tế vào chung một Timer che mất nguyên nhân gốc của độ trễ (tắc nghẽn đồng thời vs suy giảm CPU/DB)."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Đội tích hợp dùng Timer ghi một giá trị tính theo millisecond nhưng truyền vào API record với đơn vị seconds; histogram mới hiển thị độ trễ cao hơn thực tế hàng nghìn lần.
+    resolve: "Truyền đúng đơn vị `TimeUnit.MILLISECONDS` (hoặc đối tượng `Duration.ofMillis(value)`) vào `timer.record(value, TimeUnit.MILLISECONDS)` để Micrometer tự quy đổi chính xác sang đơn vị cơ sở của từng backend (giây đối với Prometheus)."
+    knowledge: "API `Timer.record(long amount, TimeUnit unit)` nhận tham số `unit` làm đơn vị *đầu vào* của giá trị truyền vào và tự chuyển đổi nội bộ sang nano-giây / base unit của registry. Khai báo nhầm `TimeUnit.SECONDS` cho giá trị ms làm phóng đại số đo lên 1000 lần."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Một hệ thống chuyển dữ liệu giữa hai thread khi đo duration, nhưng code dùng thời gian đồng hồ hệ thống ở hai máy khác nhau để trừ thay vì đo elapsed time ổn định; một số quan sát có giá trị âm.
+    resolve: "Không trừ trực tiếp `System.currentTimeMillis()` giữa hai máy chủ khác nhau để đưa vào Micrometer `Timer`; trong cùng một JVM dùng `Timer.Sample.start(registry)` (dựa trên đồng hồ đơn điệu `System.nanoTime()`), còn đo thời gian truyền qua nhiều máy thì dùng distributed tracing span hoặc chỉ tính thời gian xử lý cục bộ trên từng máy."
+    knowledge: "Đồng hồ tường (`System.currentTimeMillis()`) trên các máy chủ khác nhau có thể bị lệch (clock skew) hoặc nhảy lùi khi đồng bộ NTP, tạo ra giá trị âm khi trừ chéo giữa hai máy. `Timer.Sample` sử dụng đồng hồ đơn điệu cục bộ nên luôn không âm."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: API xử lý 50.000 request mỗi phút và Timer có count tăng đều; dashboard chỉ biểu diễn sum duration mà không đối chiếu số request khiến tổng thời gian tăng bị hiểu nhầm là latency trung bình tăng.
+    resolve: "Không vẽ biểu đồ thô `_seconds_sum` như độ trễ; trên dashboard Prometheus tính độ trễ trung bình theo cửa sổ bằng `rate(duration_seconds_sum[5m]) / rate(duration_seconds_count[5m])` và kết hợp các phân vị p95/p99 từ histogram để đánh giá hiệu năng độc lập với biến động số lượng request."
+    knowledge: "Timer trong Prometheus xuất hai bộ đếm là `_count` (số lần gọi) và `_sum` (tổng thời gian tích lũy). Khi lưu lượng request tăng gấp đôi, tốc độ tăng của `_sum` cũng tăng gấp đôi ngay cả khi độ trễ mỗi request giữ nguyên."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Nhóm tính p99 bằng trung bình các p99 Timer trên từng pod; một pod nhận gấp mười lần traffic các pod khác nên kết quả không đại diện cho phân phối latency toàn ứng dụng.
+    resolve: "Bật xuất histogram buckets trên Timer (`publishPercentileHistogram(true)` hoặc cấu hình `serviceLevelObjectives(...)`) và tính p99 toàn ứng dụng ở phía Prometheus bằng `histogram_quantile(0.99, sum by (le) (rate(timer_seconds_bucket[5m])))` thay vì lấy trung bình các giá trị p99 của từng pod."
+    knowledge: "Phân vị là phép thống kê phi tuyến không thể lấy trung bình cộng giữa các pod có lưu lượng chênh lệch. Phải tổng hợp các bộ đếm bucket `_bucket` trên toàn cụm trước rồi mới nội suy phân vị."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Timer được cấu hình xuất client-side percentile nhưng dashboard Prometheus muốn tính p95 toàn cluster; khi gộp percentile đã tính tại từng instance, giá trị tổng hợp thay đổi khó giải thích.
+    resolve: "Tắt `publishPercentiles(...)` (percentile tính sẵn phía client) đối với nhu cầu tổng hợp toàn cluster và chuyển sang bật `publishPercentileHistogram(true)` (xuất bộ đếm bucket tích lũy) để Prometheus cộng gộp các `_bucket` từ mọi instance qua `histogram_quantile()`."
+    knowledge: "Client-side percentiles của Micrometer xuất ra dưới dạng gauge (`quantile=\"0.95\"`) đã được tổng hợp cục bộ tại từng JVM nên không có tính cộng (non-mergeable) qua nhiều instance."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: API có p99 12 giây nhưng histogram Timer chỉ có bucket đến 1 giây; truy vấn ước lượng p99 từ Prometheus không thể phản ánh chính xác đuôi chậm mà log truy cập ghi nhận.
+    resolve: "Mở rộng cấu hình ngưỡng trên của histogram trên `Timer` bằng `.maximumExpectedValue(Duration.ofSeconds(30))` (hoặc khai báo rõ các mốc `serviceLevelObjectives` kéo dài tới 15s–30s) để Micrometer sinh đầy đủ các bucket bao phủ vùng đuôi 12 giây thay vì dồn hết vào bucket `+Inf`."
+    knowledge: "Nếu mọi mẫu chậm hơn 1 giây đều rơi vào bucket cuối cùng (`le=\"+Inf\"`) ngay sau `le=\"1.0\"`, hàm `histogram_quantile` không có thông tin phân bố trên khoảng `(1s, +Inf)` và sẽ trả kết quả nội suy bị cắt cụt quanh mốc 1 giây."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Nhóm bật percentile histogram cho toàn bộ Timer gồm hàng trăm tên route và nhiều tag; số time series tăng đột biến, bộ nhớ process cùng chi phí lưu trữ metrics đều cao hơn trước.
+    resolve: "Chỉ bật `publishPercentileHistogram(true)` có chọn lọc cho những Timer/endpoint trọng yếu phục vụ SLO thông qua `MeterFilter`, thay thế bộ bucket mặc định dày đặc bằng danh sách ít mốc `serviceLevelObjectives(...)` vừa đủ dùng, và chuẩn hóa tag `uri` để giảm tích số lượng series."
+    knowledge: "`publishPercentileHistogram()` tạo ra hàng chục chuỗi `_bucket` cho *mỗi* tổ hợp tag của Timer (thường 20–70 bucket). Bật đại trà cho hàng trăm route nhiều tag sẽ nhân bùng nổ số time series, RAM JVM và chi phí TSDB."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    situation: Một service cấu hình SLO buckets cho Timer với ngưỡng 100 ms, 300 ms và 1 giây, nhưng đội vận hành đánh giá ngưỡng 300 ms bằng biểu đồ duration trung bình thay vì tỷ lệ request nằm trong bucket.
+    resolve: "Thay biểu thức duration trung bình bằng truy vấn trực tiếp tỷ lệ request đạt ngưỡng từ bucket SLO `le=\"0.3\"`: `sum(rate(http_server_requests_seconds_bucket{le=\"0.3\"}[5m])) / sum(rate(http_server_requests_seconds_count[5m]))`, từ đó đối chiếu trực tiếp tỷ lệ phần trăm request thỏa mãn mục tiêu dưới 300 ms."
+    knowledge: "Duration trung bình có thể dưới 300 ms ngay cả khi 20% request bị chậm vượt ngưỡng SLO (do 80% request cực nhanh kéo trung bình xuống). SLO bucket trong Micrometer được thiết kế để đếm chính xác tỷ lệ vượt/đạt ngưỡng."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 13
+    situation: Một API đọc dữ liệu chỉ chậm trong 1% request; sau khi bật histogram, p95 không đổi nhưng p99 tăng cao và nhóm đã từng dựa chỉ vào duration mean để kết luận không có vấn đề.
+    resolve: "Bổ sung theo dõi các phân vị đuôi cao hơn (p99, p99.9) từ histogram và cảnh báo tỷ lệ vi phạm theo bucket ngưỡng SLO (ví dụ > 1% request vượt ngưỡng mục tiêu) thay vì chỉ dựa vào giá trị trung bình (mean) hoặc p95 vốn mù trước sự cố chỉ ảnh hưởng 1% request."
+    knowledge: "Theo định nghĩa thống kê, giá trị P95 bỏ qua hoàn toàn 5% request chậm nhất, còn giá trị trung bình làm phẳng các ngoại lệ. Sự cố ảnh hưởng 1% giao dịch (hàng nghìn người dùng ở tải cao) chỉ lộ rõ qua P99 hoặc bucket đuôi."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 14
+    situation: Hệ thống đo độ trễ gRPC bằng Timer nhưng dashboard đặt tên latency theo HTTP status; những response có grpc-status khác 0 vẫn được xếp vào nhóm thành công dù HTTP response là 200.
+    resolve: "Trích xuất mã trạng thái nghiệp vụ của gRPC (`io.grpc.Status.Code` như `OK`, `INVALID_ARGUMENT`, `UNAVAILABLE`, `DEADLINE_EXCEEDED`) làm tag `status` / `outcome` cho Timer gRPC (ví dụ dùng interceptor/Micrometer `ObservationGrpcServerInterceptor`) thay vì sử dụng mã trạng thái HTTP/2 lớp vận chuyển (`200`)."
+    knowledge: "Giao thức gRPC truyền tải qua HTTP/2 và thường trả mã HTTP transport `200 OK` ngay cả khi lời gọi RPC thất bại ở tầng gRPC (`grpc-status != 0`). Phân loại thành công/thất bại phải bám theo `grpc-status`."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 15
+    situation: Người dùng thấy response chậm do truyền body lớn qua mạng, còn Timer của backend chỉ bao quanh handler đến khi trả đối tượng phản hồi; số liệu Micrometer không bao gồm thời gian gửi body thực tế.
+    resolve: "Đặt Timer tại lớp filter/adapter ngoài cùng bao trọn cả quá trình ghi và flush response stream xuống socket mạng (hoặc dùng reactive `doFinally` / `AsyncListener` kết thúc khi stream hoàn tất), đồng thời đối chiếu thêm số đo từ API gateway hoặc phía client để bao quát cả thời gian truyền tải qua mạng ngoài."
+    knowledge: "Controller Spring MVC có thể trả về đối tượng phản hồi trước khi container servlet serialize và ghi xong phần thân response lớn qua kết nối mạng chậm của người dùng."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 16
+    situation: Một ứng dụng có Timer cho API xuất báo cáo nhưng tác vụ được chuyển sang queue và endpoint trả 202 ngay; dashboard ghi latency thấp trong khi thời gian từ lúc nhận yêu cầu đến lúc file sẵn sàng kéo dài hàng phút.
+    resolve: "Tách rõ hai số đo: Timer của HTTP endpoint (`report.api.accept`) đo thời gian phản hồi đồng bộ trả mã 202, và một Timer/metric riêng ghi nhận tại worker khi xuất file xong (đo bằng độ trễ xử lý từ lúc enqueue hoặc dựa trên timestamp tạo job nội bộ) để phản ánh đúng tổng thời gian hoàn thành nghiệp vụ."
+    knowledge: "Với kiến trúc bất đồng bộ trả 202 Accepted, thời gian phản hồi HTTP chỉ đo bước tiếp nhận vào hàng đợi, không đại diện cho thời gian chờ thực sự (end-to-end fulfillment latency) cho tới khi người dùng nhận được file báo cáo."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 17
+    situation: Nhóm muốn đo một batch job kéo dài hàng giờ và theo dõi số job đang chạy cùng thời gian thực thi liên tục; Timer thông thường chỉ ghi duration khi kết thúc nên dashboard không hiển thị tiến độ thời gian của job còn chạy.
+    resolve: "Sử dụng `LongTaskTimer` (`LongTaskTimer.builder(\"batch.job.duration\").register(registry)`) thay cho `Timer` thông thường: gọi `sample = longTaskTimer.start()` lúc bắt đầu batch job và `sample.stop()` khi kết thúc. Ở mỗi chu kỳ scrape, Micrometer tự động xuất cả số job đang chạy (`activeTasks`) lẫn tổng thời gian đã trôi qua của chúng."
+    knowledge: "`Timer` thông thường chỉ cập nhật số đo vào thời điểm tác vụ kết thúc, nên các tác vụ chạy hàng giờ bị vô hình trên dashboard cho tới khi xong hoặc treo hẳn. `LongTaskTimer` được thiết kế chuyên biệt để theo dõi tiến độ các tác vụ đang chạy dài hạn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 4
+  groupName: Đo phân phối giá trị với DistributionSummary
+  cases:
+  - index: 0
+    situation: Một nhóm đo kích thước payload bằng DistributionSummary nhưng lại gọi record một lần cho mỗi KB thay vì ghi kích thước toàn request; số lượng sự kiện trong metric lớn hơn số request đã xử lý.
+    resolve: "Gọi `distributionSummary.record(totalPayloadBytes)` duy nhất một lần cho mỗi request hoàn tất với giá trị tổng kích thước payload của request đó, thay vì gọi lặp lại theo từng kilobyte đang đọc/ghi."
+    knowledge: "Mỗi lần gọi `.record(amount)` trên `DistributionSummary` tương ứng với một sự kiện quan sát độc lập làm tăng `_count` thêm 1 và cập nhật phân phối/histogram. Chia nhỏ thành nhiều lần gọi sẽ làm sai lệch cả số lượng sự kiện lẫn hình dạng phân phối kích thước."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Ứng dụng dùng DistributionSummary theo dõi kích thước thông điệp trong byte nhưng đội vận hành gắn đơn vị kilobyte lên dashboard; ngưỡng cảnh báo message lớn bị sai lệch.
+    resolve: "Khai báo rõ `.baseUnit(\"bytes\")` trên `DistributionSummary` và đặt tên meter chuẩn xác kèm đơn vị (`message.size.bytes`), đồng thời cấu hình lại đơn vị hiển thị (bytes hoặc phép chia 1024 quy đổi nhất quán) và ngưỡng cảnh báo trên dashboard khớp với giá trị byte thực tế."
+    knowledge: "Khác với `Timer` luôn chuẩn hóa sang giây trong Prometheus, `DistributionSummary` là đại lượng không thứ nguyên cho đến khi gắn `baseUnit`. Thiếu đồng nhất đơn vị giữa code ghi nhận (byte) và dashboard (KB) làm sai lệch ngưỡng gấp 1024 lần."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Đội muốn tính kích thước trung bình của file upload và chỉ thu thập tổng số byte; dashboard không có count quan sát tương ứng nên không thể phân biệt thay đổi dung lượng trung bình với tăng số upload.
+    resolve: "Thay thế `Counter` tổng số byte bằng `DistributionSummary` (`upload.file.size.bytes`) vì `DistributionSummary` tự động xuất cả hai bộ đếm `_sum` (tổng số byte) và `_count` (số lượt file upload), cho phép tính kích thước trung bình chính xác theo cửa sổ bằng `rate(_sum[5m]) / rate(_count[5m])`."
+    knowledge: "Counter chỉ giữ một giá trị tích lũy đơn lẻ nên không tách biệt được biến động do số lượng sự kiện tăng với biến động do độ lớn mỗi sự kiện tăng. `DistributionSummary` cung cấp đồng thời tổng, số lần quan sát, giá trị lớn nhất và phân phối bucket."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: DistributionSummary được cấu hình bucket theo kích thước 1 KB, 10 KB, 100 KB nhưng các file tải thực tế thường hơn 10 MB; biểu đồ phần trăm tải vượt 10 MB không đủ phân giải.
+    resolve: "Cập nhật lại cấu hình `serviceLevelObjectives(...)` (hoặc `minimumExpectedValue` / `maximumExpectedValue` kết hợp `publishPercentileHistogram(true)`) trên `DistributionSummary` với các mốc kích thước bao phủ dải dữ liệu thực tế (ví dụ 100 KB, 1 MB, 5 MB, 10 MB, 50 MB, 100 MB) để đo chính xác phân bố tệp trên 10 MB."
+    knowledge: "Khi mọi giá trị thực tế vượt quá ngưỡng bucket lớn nhất đã cấu hình, toàn bộ số quan sát bị dồn vào `+Inf`, làm mất hoàn toàn độ phân giải của biểu đồ phần trăm và hàm `histogram_quantile`."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Nhóm đặt scale factor của DistributionSummary để chuẩn hóa dữ liệu tỷ lệ 0–1 thành phần trăm, nhưng dashboard tiếp tục coi giá trị ghi nhận là tỷ lệ thô; các biểu đồ vượt 100% hoặc có ngưỡng sai.
+    resolve: "Thống nhất quy ước thang đo giữa code và dashboard: hoặc bỏ `.scale(100)` để giữ giá trị tỷ lệ chuẩn `0..1` theo chuẩn Micrometer/Prometheus và định dạng hiển thị phần trăm (`percentunit`) trên Grafana, hoặc giữ scale `0..100` kèm đổi tên/mô tả meter rõ ràng và cập nhật lại toàn bộ ngưỡng biểu đồ tương ứng."
+    knowledge: "Tham số `scale(factor)` của `DistributionSummary` nhân mọi giá trị truyền vào `.record()` với `factor` trước khi lưu vào `_sum`, `_max` và các bucket. Nếu dashboard không biết giá trị đã được nhân tỷ lệ, mọi phép so ngưỡng đều lệch theo hệ số scale."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Service ghi kích thước response vào DistributionSummary tại controller trước khi JSON serialization; khi bật nén gzip, băng thông mạng giảm nhưng metric kích thước vẫn không đổi và đội phát triển chưa phân biệt payload logic với byte truyền đi.
+    resolve: "Di chuyển điểm ghi nhận kích thước response xuống lớp HTTP filter/interceptor đo đếm trực tiếp số byte đã qua nén (gzip) khi ghi ra output stream (hoặc đọc `Content-Length` sau nén), đồng thời đặt tên tách biệt nếu muốn giữ cả hai góc nhìn: `payload.logical.bytes` và `http.response.wire.bytes`."
+    knowledge: "Ghi số đo trước bước serialization và compression chỉ phản ánh kích thước đối tượng logic trong bộ nhớ chứ không phản ánh lượng băng thông mạng thực tế truyền tải."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Nhóm dùng DistributionSummary để đo số món hàng trong giỏ và gắn tag cart_id cho từng giỏ; Prometheus phải lưu chuỗi metric theo từng người dùng trong một chiến dịch flash sale.
+    resolve: "Loại bỏ hoàn toàn tag `cart_id` khỏi `DistributionSummary`; chỉ giữ các tag phân loại hữu hạn như `channel`, `customer_tier` hoặc `region` để thu thập phân phối số món hàng trong giỏ trên toàn bộ người dùng mà không tạo time series riêng cho từng giỏ hàng."
+    knowledge: "`DistributionSummary` được thiết kế để tổng hợp phân phối của nhiều sự kiện tương đồng vào chung một tập chuỗi. Gắn mã định danh duy nhất như `cart_id` làm mất ý nghĩa thống kê phân phối và gây bùng nổ cardinality trong flash sale."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Ứng dụng đo số bytes tải về bằng một Counter nhưng muốn phân tích phân phối kích thước mỗi response; dashboard chỉ có tổng bytes và không trả lời được bao nhiêu request lớn hơn 5 MB.
+    resolve: "Thay thế hoặc bổ sung `Counter` tổng byte bằng `DistributionSummary` cấu hình `.serviceLevelObjectives(5 * 1024 * 1024)` (5 MB) hoặc `.publishPercentileHistogram(true)`, từ đó truy vấn trực tiếp số lượng request vượt 5 MB qua hiệu số `rate(_count[5m]) - rate(_bucket{le=\"5242880\"}[5m])`."
+    knowledge: "Counter chỉ cộng dồn tổng đại lượng nên làm mất thông tin về phân phối từng mẫu riêng lẻ. Để trả lời câu hỏi về ngưỡng hay phân vị kích thước (bao nhiêu request > 5 MB), bắt buộc phải dùng `DistributionSummary` có cấu hình bucket."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 5
+  groupName: Tích hợp Spring Boot, MeterRegistry và Xuất Metrics
+  cases:
+  - index: 0
+    situation: Trong Spring Boot, đội phát triển đã thêm dependency Micrometer nhưng không có registry xuất metrics phù hợp; endpoint Actuator hiển thị một số meter trong ứng dụng nhưng Prometheus không có dữ liệu scrape được.
+    resolve: "Thêm dependency `io.micrometer:micrometer-registry-prometheus` (cùng `spring-boot-starter-actuator` nếu chưa có) vào tệp `pom.xml`/`build.gradle` để Spring Boot tự động cấu hình `PrometheusMeterRegistry` và kích hoạt endpoint xuất định dạng text/OpenMetrics tại `/actuator/prometheus`."
+    knowledge: "Thư viện lõi `micrometer-core` chỉ cung cấp API đo lường và `SimpleMeterRegistry` trong bộ nhớ, không tự chứa định dạng xuất cho Prometheus. Spring Boot chỉ khởi tạo `PrometheusMeterRegistry` và endpoint `/actuator/prometheus` khi có mặt `micrometer-registry-prometheus` trên classpath."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Ứng dụng chạy tốt ở local với endpoint /actuator/prometheus nhưng môi trường production không mở quyền exposure cho endpoint này; Prometheus ghi scrape 404 trong khi health check vẫn xanh.
+    resolve: "Bổ sung `prometheus` vào cấu hình `management.endpoints.web.exposure.include` trên profile production (ví dụ `health,prometheus`), đồng thời cô lập truy cập chỉ cho mạng nội bộ hoặc cổng quản trị riêng thay vì mở rộng `exposure.include=*` ra Internet."
+    knowledge: "Vì lý do bảo mật, Spring Boot Actuator mặc định chỉ expose mỗi endpoint `health` qua HTTP trên cấu hình chuẩn nếu chưa khai báo tường minh `prometheus` trong `exposure.include`, dẫn đến mã lỗi 404 dù registry đã có trên classpath."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Một service chạy Spring Security và bảo vệ mọi đường dẫn bằng yêu cầu đăng nhập; sau bản phát hành, Prometheus bị trả 401 khi gọi /actuator/prometheus dù ứng dụng phục vụ request nghiệp vụ bình thường.
+    resolve: "Cấu hình rule bảo mật riêng trong `SecurityFilterChain` của Spring Security cho phép Prometheus scraper truy cập `/actuator/prometheus` (bằng `EndpointRequest.to(\"prometheus\")` kết hợp kiểm tra dải IP nội bộ / mTLS / service token riêng dành cho giám sát) thay vì mở công khai hoặc chặn toàn bộ bằng form/JWT login người dùng."
+    knowledge: "Spring Security áp dụng chuỗi bộ lọc xác thực thống nhất cho mọi HTTP request nếu không tách matcher riêng cho Actuator. Khi endpoint bị chặn 401/403, Prometheus đánh dấu target `DOWN` dù ứng dụng nghiệp vụ vẫn chạy bình thường."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Prometheus scrape ứng dụng qua Kubernetes Service có port name trỏ tới cổng HTTP nghiệp vụ thay vì cổng management; target báo DOWN dù pod vẫn Ready và có metrics ở cổng khác.
+    resolve: "Kiểm tra và sửa lại trường `endpoints[].port` (hoặc `targetPort`) trong `ServiceMonitor` / `PodMonitor` của Prometheus Operator sao cho khớp chính xác với tên cổng management (`management` / cổng 8081) được khai báo trên Kubernetes Service và Pod spec thay vì tên cổng HTTP nghiệp vụ."
+    knowledge: "ServiceMonitor của Kubernetes dựa vào `port` name trong Service để ánh xạ tới cổng scrape trên Pod. Trỏ nhầm sang cổng nghiệp vụ khi management chạy cổng riêng sẽ khiến Prometheus gọi sai cổng hoặc nhận 404."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Ứng dụng Spring Boot dùng management.server.port tách khỏi server.port, nhưng NetworkPolicy mới chỉ mở cổng nghiệp vụ; scrape metrics timeout còn các API vẫn hoạt động.
+    resolve: "Cập nhật `NetworkPolicy` ingress trên namespace/pod ứng dụng để mở rõ cổng `management.server.port` cho đúng Pod/Namespace của cụm Prometheus scraper; bảo đảm quy tắc firewall cấp mạng cho phép kết nối từ lớp giám sát tới cổng quản trị tách biệt."
+    knowledge: "Tách `management.server.port` ra khỏi `server.port` giúp cô lập bảo mật API quản trị khỏi traffic người dùng, nhưng đòi hỏi hạ tầng mạng (NetworkPolicy, Security Group) phải mở tường minh cổng management riêng cho thành phần thu thập metrics."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Nhóm chuyển đường dẫn Actuator sang base-path mới khi nâng phiên bản Spring Boot; ServiceMonitor tiếp tục scrape path cũ và dashboard ngừng cập nhật sau deploy.
+    resolve: "Đồng bộ lại đường dẫn `metrics_path` / `path` trong cấu hình `ServiceMonitor` hoặc `scrape_configs` của Prometheus khớp với `management.endpoints.web.base-path` mới trong Spring Boot (ví dụ `/internal/actuator/prometheus`), và đưa kiểm tra `up == 0` vào quy trình kiểm chứng ngay sau deploy."
+    knowledge: "Thay đổi `management.endpoints.web.base-path` dịch chuyển toàn bộ URL của các Actuator endpoint gồm `/prometheus`. Nếu Prometheus vẫn gọi đường dẫn mặc định cũ `/actuator/prometheus`, mọi lần scrape sẽ nhận 404."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Một thư viện Java tự tạo MeterRegistry khác với registry do Spring Boot quản lý; metric được ghi trong service không xuất hiện tại endpoint Actuator mà nhóm đang kiểm tra.
+    resolve: "Truyền bean `MeterRegistry` do Spring Boot tự động quản lý vào thư viện Java qua constructor/dependency injection thay vì để thư viện tự khởi tạo `new SimpleMeterRegistry()` hoặc `PrometheusMeterRegistry` cô lập riêng; trường hợp thư viện cũ bắt buộc dùng `Metrics.globalRegistry`, bật cấu hình gắn registry của Spring vào global composite."
+    knowledge: "Spring Boot Actuator endpoint `/actuator/prometheus` chỉ xuất các meter đã đăng ký trong `PrometheusMeterRegistry` của Spring context. Bất kỳ meter nào ghi vào một thực thể `MeterRegistry` tự tạo tách biệt đều vô hình đối với Prometheus."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Ứng dụng đăng ký CompositeMeterRegistry và xuất cùng bộ meter tới Prometheus và một backend đẩy metrics; hai hệ giám sát hiển thị giá trị khác nhau khi chu kỳ thu thập và quy tắc temporality không tương đồng.
+    resolve: "Hiểu rõ mô hình dữ liệu của từng registry trong `CompositeMeterRegistry`: Prometheus dùng mô hình tích lũy (cumulative counter từ lúc khởi động, cần `rate()`/`increase()`), còn một số push backend dùng step/delta (chỉ gửi phần tăng trong từng chu kỳ bước). Chuẩn hóa truy vấn theo đúng bản chất temporality của từng backend thay vì so sánh số liệu thô trực tiếp."
+    knowledge: "`CompositeMeterRegistry` phát cùng sự kiện đo tới nhiều registry con, nhưng mỗi backend triển khai quy tắc đóng gói theo thời gian (cumulative vs delta temporality) và chu kỳ reset nội bộ riêng biệt."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Ứng dụng đẩy metric tới một backend theo chu kỳ bước 60 giây, đồng thời Prometheus scrape registry khác mỗi 15 giây; hai dashboard biểu diễn số sự kiện theo các cửa sổ khác nhau mà đội vận hành lại so sánh từng điểm dữ liệu trực tiếp.
+    resolve: "Chuyển cả hai dashboard về cùng một đơn vị quy đổi chuẩn hóa theo thời gian (như tốc độ trên giây hoặc tổng qua cửa sổ 5 phút: `rate(...[5m])`) thay vì so sánh từng điểm dữ liệu thô giữa chu kỳ đẩy 60 giây và chu kỳ kéo 15 giây."
+    knowledge: "Độ phân giải lấy mẫu khác nhau (15s vs 60s) và cơ chế tích lũy theo bước khác nhau tất yếu tạo ra giá trị từng điểm thời gian không khớp 1-1. Chỉ các đại lượng tốc độ chuẩn hóa trên cùng cửa sổ lớn hơn mới tương đương nhau."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Một nhóm muốn quan sát số task hoàn thành theo phút nhưng lại nhìn vào giá trị Counter tích lũy tại endpoint Prometheus; dashboard liên tục tăng ngay cả khi tốc độ xử lý đang giảm.
+    resolve: "Áp dụng hàm `rate(tasks_completed_total[5m]) * 60` (hoặc `increase(tasks_completed_total[1m])`) trong PromQL trên dashboard thay cho việc vẽ giá trị Counter thô, để quan sát chính xác tốc độ hoàn thành task mỗi phút tăng hay giảm theo thời gian thực."
+    knowledge: "Counter tại `/actuator/prometheus` luôn chứa tổng cộng dồn không giảm từ lúc tiến trình khởi động. Ngay cả khi tốc độ xử lý giảm mạnh xuống 1 task/phút, đường đồ thị giá trị thô vẫn đi lên liên tục."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Prometheus scrape cùng một pod qua hai ServiceMonitor bị trùng và coi hai target như hai series độc lập; phép cộng tổng request của dịch vụ tăng gần gấp đôi sau lần thay đổi cấu hình giám sát.
+    resolve: "Kiểm tra các bộ chọn nhãn (`selector`) của toàn bộ `ServiceMonitor` và `PodMonitor` trong cluster để loại bỏ cấu hình trùng lặp cùng trỏ tới một pod; bảo đảm mỗi pod chỉ được thu thập bởi một target job duy nhất (hoặc nếu cố tình scrape từ hai job khác nhau thì luôn lọc cố định theo một `job` trong truy vấn)."
+    knowledge: "Prometheus phân biệt time series theo bộ nhãn gồm cả `job` và `instance`. Khi hai ServiceMonitor scrape cùng một pod, Prometheus lưu thành hai bộ chuỗi song song với nhãn `job` khác nhau, làm `sum()` cộng đúp gấp đôi giá trị."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 6
+  groupName: Quản lý Tags, CommonTags và Kiểm soát Cardinality
+  cases:
+  - index: 0
+    situation: Ứng dụng dùng tag instance được gắn thủ công là tên máy cố định trong image; khi nhiều replica chạy cùng cấu hình, các series có nhãn trùng nhau và khó xác định từng pod đóng góp số liệu nào.
+    resolve: "Xóa bỏ việc gắn cứng tag `instance` tĩnh bên trong Docker image; tận dụng nhãn `instance` và `pod` mà Prometheus tự động gắn khi scrape từng pod trong Kubernetes service discovery, hoặc nếu cần tag ở tầng ứng dụng thì đọc động từ biến môi trường `POD_NAME`/`HOSTNAME` lúc container khởi chạy."
+    knowledge: "Nhãn `instance` tĩnh giống nhau trên mọi replica vừa gây nhầm lẫn khi truy vết theo pod vừa có thể làm các hệ thống đẩy metrics ghi đè dữ liệu của nhau. Trong mô hình pull Prometheus, định danh từng replica nên đến từ runtime pod metadata hoặc target discovery."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Đội phát triển gắn commonTags environment=staging trước khi triển khai Docker image lên production; dashboard tách theo môi trường cho thấy production thiếu số liệu dù endpoint metrics vẫn trả dữ liệu.
+    resolve: "Không đóng gói cứng giá trị môi trường (`environment=staging`) vào Docker image; truyền cấu hình `management.metrics.tags.environment` qua biến môi trường runtime (`MANAGEMENT_METRICS_TAGS_ENVIRONMENT`) hoặc ConfigMap của từng cụm triển khai (staging vs production), và thêm bước kiểm tra đối chiếu nhãn môi trường sau khi rollout."
+    knowledge: "Docker image cần giữ tính bất biến (immutable artifact) dùng chung qua nhiều môi trường. Đưa thông số `commonTags` gắn cứng vào artifact dẫn đến sai lệch phân tách môi trường khi image được thăng cấp lên production."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Nhóm thêm commonTags sau khi nhiều meter đã được đăng ký trong quá trình startup; một số metric xuất hiện với tag mới còn các meter tạo trước đó lại không có, khiến bộ lọc dashboard bỏ sót dữ liệu.
+    resolve: "Đăng ký toàn bộ `commonTags` và `MeterFilter` thông qua bean `MeterRegistryCustomizer<MeterRegistry>` của Spring Boot để đảm bảo cấu hình được áp dụng *trước* khi bất kỳ auto-configuration hoặc bean ứng dụng nào khởi tạo meter."
+    knowledge: "Trong Micrometer, danh sách `commonTags` và `MeterFilter` chỉ được áp dụng tại thời điểm một meter được đăng ký vào `MeterRegistry`. Thêm `commonTags` muộn sau lúc khởi động không tự động gắn hồi tố vào các meter đã tạo trước đó."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Ứng dụng ghi tag region cho các meter nhưng một nhóm dùng 'ap-southeast-1' và nhóm khác dùng 'singapore'; dashboard phân theo vùng hiển thị hai nhóm cho cùng địa điểm triển khai.
+    resolve: "Chuẩn hóa quy ước tên vùng (`ap-southeast-1`) trong cấu hình nền tảng dùng chung cho mọi dịch vụ, đồng thời bổ sung `MeterFilter.replaceTagValues(...)` hoặc `metric_relabel_configs` ở Prometheus để ánh xạ tạm thời giá trị cũ (`singapore` -> `ap-southeast-1`) cho đến khi toàn bộ dịch vụ đồng bộ theo một chuẩn."
+    knowledge: "Prometheus coi hai giá trị chuỗi khác nhau của cùng một tag là hai nhóm thực thể tách biệt hoàn toàn. Chuẩn hóa danh mục giá trị tag (tag taxonomy) là điều kiện bắt buộc để tổng hợp và so sánh số liệu xuyên dịch vụ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Một service tạo meter tên orders.processed với tag result=success và meter cùng tên với tag result=error, nhưng bộ phận dữ liệu gọi hai metric khác nhau trong biểu đồ và không nhận thấy cùng một quy ước nhãn.
+    resolve: "Thống nhất hợp đồng đặt tên và tag cho `orders.processed` trong tài liệu/catalog metric của đội ngũ, hướng dẫn bộ phận dữ liệu sử dụng đúng một tên metric kết hợp lọc theo nhãn chuẩn (`orders_processed_total{result=\"success\"}` vs `{result=\"error\"}`) và chuẩn hóa dashboard dùng chung."
+    knowledge: "Micrometer khuyến khích dùng một tên meter chung mô tả cùng một loại sự kiện và dùng `Tag` (như `result=success|error`) để phân loại kết quả, giúp dễ tính tổng và tỷ lệ trên cùng một metric mà không phải nối nhiều tên rời rạc."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Một ứng dụng ghi metric cho các loại thanh toán bằng tag provider có vài giá trị cố định, nhưng sau tích hợp đối tác mới tag lại dùng mã transaction do SDK trả về; số chuỗi thời gian tăng theo mỗi giao dịch.
+    resolve: "Ánh xạ mã trả về từ SDK đối tác qua bảng quy đổi cố định (enum/allowlist các tên `provider` hợp lệ, gom giá trị lạ về `unknown`) trước khi gắn vào tag Micrometer, và cấu hình kèm `MeterFilter.maximumAllowableTags(...)` như lớp bảo vệ chống tràn cardinality nếu SDK đối tác thay đổi hành vi."
+    knowledge: "Dữ liệu trả về từ bên thứ ba không kiểm soát chặt có thể chứa ID giao dịch hoặc chuỗi ngẫu nhiên. Tuyệt đối không đưa trực tiếp giá trị động chưa qua chuẩn hóa vào làm giá trị tag metric."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: HTTP server metrics dùng URI thực tế /customers/1847/orders/938 thay vì mẫu /customers/{id}/orders/{orderId}; backend metrics tăng hàng trăm nghìn series sau khi traffic tăng.
+    resolve: "Đảm bảo Spring WebMvc/WebFlux sử dụng mẫu đường dẫn tham số hóa (`/customers/{id}/orders/{orderId}`) cho tag `uri` bằng cách kiểm tra lý do route không khớp `BEST_MATCHING_PATTERN_ATTRIBUTE` (ví dụ filter chạy trước `DispatcherServlet` hoặc cấu hình custom URI provider sai), đồng thời gộp các đường dẫn 404/lạ về `NOT_FOUND` hoặc `UNKNOWN`."
+    knowledge: "Đưa URI thô chứa ID vào tag là nguyên nhân phổ biến nhất gây cardinality explosion trong ứng dụng web Java. Spring Boot Micrometer dựa vào handler pattern matching của framework để giữ số lượng giá trị `uri` ở mức hữu hạn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Một API có endpoint public và endpoint nội bộ nhưng tất cả request bị gắn tag uri=UNKNOWN do quy tắc mapping không khớp; dashboard không còn phân biệt route chậm trong hai nhóm endpoint.
+    resolve: "Rà soát thứ tự các filter/security interceptor đứng trước `DispatcherServlet` và kiểm tra cấu hình `ServerRequestObservationConvention` / `WebMvcTagsProvider`: đảm bảo mọi endpoint hợp lệ (kể cả nội bộ) được ánh xạ qua Spring HandlerMapping để có URI template chính xác, và chỉ giữ `UNKNOWN` cho các request bị từ chối trước khi vào router hoặc 404 thực sự."
+    knowledge: "Khi một filter tự trả response sớm hoặc ném lỗi trước khi Spring MVC khớp được controller pattern, thuộc tính pattern của request bị trống khiến Micrometer tự gán `uri=\"UNKNOWN\"` và gộp chung nhiều route khác nhau."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Nhóm ghi email người dùng vào tag account để phân tích lỗi theo khách hàng; ngoài cardinality tăng, endpoint metrics còn vô tình công bố dữ liệu định danh trong hệ thống giám sát dùng chung.
+    resolve: "Loại bỏ ngay email người dùng khỏi tag `account` trong mã nguồn, dùng `MeterFilter.ignoreTags(\"account\")` (hoặc `labeldrop` ở Prometheus) như biện pháp khẩn cấp để chặn rò rỉ dữ liệu cá nhân (PII), và thay thế bằng tag phân khúc không định danh (như `customer_tier`) trong khi giữ thông tin tra cứu người dùng trong hệ thống log/trace có kiểm soát quyền."
+    knowledge: "Metrics được thiết kế cho phân tích tổng hợp và thường truy cập rộng rãi trong nội bộ hoặc gửi qua bên thứ ba; đưa PII (email, số điện thoại, họ tên) vào tag vừa vi phạm quy định bảo mật/tuân thủ dữ liệu vừa gây bùng nổ cardinality."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: MeterFilter giới hạn 100 giá trị khác nhau cho tag tenant, nhưng khi dịch vụ đạt 101 tenant, metrics của tenant mới không còn được đăng ký như nhóm sản phẩm mong đợi.
+    resolve: "Cân nhắc thiết kế lại ranh giới `MeterFilter.maximumAllowableTags`: hoặc nhóm các tenant nhỏ vào một nhãn gộp chung (ví dụ `tenant=\"other\"`) khi vượt ngưỡng thay vì bỏ rơi hoàn toàn metric của tenant 101, hoặc nâng giới hạn tag tương ứng với ngân sách TSDB nếu số lượng tenant trả phí cần theo dõi riêng vượt 100, kèm cảnh báo khi chạm trần filter."
+    knowledge: "`MeterFilter.maximumAllowableTags` (khi dùng `deny`) bảo vệ bộ nhớ bằng cách từ chối đăng ký thêm các giá trị tag vượt quá hạn mức. Tác dụng phụ là toàn bộ số đo của các đối tượng xuất hiện sau ngưỡng sẽ bị mất im lặng nếu không có cơ chế fallback vào nhóm `other`."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Đội triển khai MeterFilter từ chối metric HTTP có tag uri chứa số để giảm cardinality; sau cập nhật filter, metric của một API hợp lệ cũng biến mất và không có cảnh báo về thiếu dữ liệu.
+    resolve: "Sửa biểu thức lọc trong `MeterFilter` để chỉ từ chối các URI chưa được tham số hóa thực sự (hoặc bỏ qua filter thủ công và sửa tận gốc URI templating tại tầng WebMvc/filter), bảo vệ các route hợp lệ có chữ số như `/api/v2/orders`; đồng thời viết unit test kiểm tra các URI hợp lệ không bị filter từ chối và giám sát khi `MeterFilter` chặn meter."
+    knowledge: "Dùng quy tắc regex thô sơ như chặn mọi `uri` chứa chữ số dễ gây false positive trên các đường dẫn API hợp lệ có phiên bản (`v1`, `v2`) hoặc tên nghiệp vụ chứa số, tạo ra điểm mù giám sát âm thầm."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Một thư viện dùng tag status là số HTTP 200, 404, 500 còn thư viện khác dùng success, error cho meter cùng tên; truy vấn Prometheus trên một tập tag không phản ánh đầy đủ tất cả request.
+    resolve: "Chuẩn hóa quy ước tag thống nhất cho toàn bộ các thư viện dùng chung tên meter: tách rõ `status` cho mã phản hồi cụ thể (như HTTP `200`, `404`, `500`) và `outcome` cho nhóm kết quả khái quát (`SUCCESS`, `CLIENT_ERROR`, `SERVER_ERROR`), dùng `MeterFilter.replaceTagValues` hoặc đổi tên tag để đồng bộ thư viện cũ về cùng chuẩn."
+    knowledge: "Dùng cùng tên tag `status` với hai miền giá trị khác nhau (số vs chữ) làm phân mảnh dữ liệu trên cùng một meter, buộc mọi truy vấn Prometheus phải viết regex phức tạp và dễ bỏ sót dữ liệu."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    situation: Trong quá trình đổi tên tag http.status sang status, nhóm phát hành ứng dụng mới và cũ cùng chạy; dashboard đang lọc theo tag mới chỉ thấy traffic ở các pod vừa được nâng cấp.
+    resolve: "Thực hiện di cư tên tag an toàn theo mô hình 3 bước: (1) dùng `MeterFilter` hoặc tạm thời xuất song song hoặc cập nhật biểu thức dashboard hỗ trợ cả hai nhãn (`{status=\"500\"} or {http_status=\"500\"}`), (2) hoàn tất rolling deployment để toàn bộ pod chạy phiên bản nhãn mới, và (3) dọn bỏ hỗ trợ nhãn cũ sau khi hết cửa sổ dữ liệu lịch sử cần đối chiếu."
+    knowledge: "Trong quá trình rolling update, hai phiên bản schema nhãn cùng tồn tại đồng thời. Nếu dashboard chuyển ngay sang lọc theo tên nhãn mới mà không xử lý tương thích tạm thời, dữ liệu từ các pod chưa nâng cấp sẽ bị bỏ sót."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 13
+    situation: Ứng dụng ghi động mỗi giá trị product_id vào tag của Timer; dù request count mỗi product rất nhỏ, registry giữ ngày càng nhiều meter và bộ nhớ ứng dụng tăng trong phiên dài hạn.
+    resolve: "Xóa bỏ `product_id` khỏi tag của `Timer`, thay thế bằng nhãn phân loại có tập giá trị nhỏ và ổn định như `product_category`, kết hợp `MeterFilter.maximumAllowableTags` để ngăn rò rỉ bộ nhớ nếu có tag động khác phát sinh; phân tích hiệu năng chi tiết theo từng `product_id` chuyển sang log/trace."
+    knowledge: "Mỗi tổ hợp `(meter_name, tags)` được lưu giữ vĩnh viễn trong `Map` nội bộ của `MeterRegistry` cho tới khi bị xóa tường minh hoặc ứng dụng tắt. Ngay cả khi mỗi sản phẩm chỉ nhận 1 request, hàng trăm nghìn `product_id` vẫn gây tăng dần JVM heap không giải phóng (memory leak)."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 14
+    situation: Nhóm quản trị muốn xóa series cũ khi tenant rời hệ thống, nhưng ứng dụng đã tạo meter động gắn tenant_id; các meter và time series lịch sử còn tồn tại sau khi tenant không phát sinh request.
+    resolve: "Không gắn `tenant_id` trực tiếp vào meter tồn tại vĩnh viễn nếu danh sách tenant thay đổi liên tục; nếu bắt buộc đo riêng theo từng tenant giới hạn, xây dựng tác vụ dọn dẹp chủ động gọi `registry.remove(meter)` cho các meter của tenant đã rời hệ thống (hoặc không hoạt động quá hạn), và lưu ý Prometheus TSDB cũng giữ dữ liệu lịch sử tới hết thời gian `retention`."
+    knowledge: "Micrometer `MeterRegistry` không tự động xóa (expire/evict) các meter không còn nhận sự kiện mới. Kết hợp với TSDB của Prometheus, các series gắn `tenant_id` cũ sẽ tiếp tục tồn tại trong bộ nhớ ứng dụng cho đến khi restart hoặc gọi `registry.remove()`."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 15
+    situation: Một API chỉ dùng ba endpoint nhưng có tag exception từ message lỗi chứa địa chỉ file và mã khách; khi hệ thống gặp lỗi khác nhau liên tục, metric cardinality tăng bất thường dù traffic không đổi.
+    resolve: "Chuẩn hóa tag `exception` chỉ lấy tên lớp ngoại lệ (`ex.getClass().getSimpleName()`) hoặc mã lỗi nghiệp vụ hữu hạn, tuyệt đối không đưa chuỗi thông điệp lỗi chứa đường dẫn file hay mã khách hàng vào tag, và bổ sung `MeterFilter.maximumAllowableTags` làm chốt chặn an toàn cho tag `exception`."
+    knowledge: "Cardinality của metric là tích Đề-các của mọi tag đi kèm. Chỉ cần một tag chứa biến số như thông điệp lỗi là đủ nhân số lượng chuỗi thời gian lên hàng chục nghìn lần dù số endpoint cố định chỉ có ba."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 16
+    situation: Nhóm bật histogram cho tất cả Timer và đồng thời nhân mỗi series theo method, status, uri, tenant và pod; cardinality kết hợp khiến số bucket metrics tăng nhanh hơn dự báo.
+    resolve: "Tách riêng các tag cardinality cao khỏi các Timer có bật histogram: chỉ bật `publishPercentileHistogram(true)` trên các endpoint tổng hợp theo `(method, uri, status)` và tắt histogram (hoặc bỏ tag `tenant` và dùng `MeterFilter` lược bớt tag `tenant`/`pod` không cần thiết cho bucket) để chặn bùng nổ hệ số nhân `bucket_count × tags`."
+    knowledge: "Bật histogram nhân tổng số series lên theo số lượng bucket (thường 20–50 lần) cho *mỗi* tổ hợp nhãn `method × status × uri × tenant × pod`. Chỉ cần vài chục tenant và vài chục URI cũng dễ tạo ra hàng triệu time series vượt quá khả năng xử lý của JVM và Prometheus."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 7
+  groupName: Quy ước đặt tên, Chuẩn hóa và Tránh Instrumentation Trùng lặp
+  cases:
+  - index: 0
+    situation: Service ghi metric theo tên kèm dấu chấm và dấu gạch ngang; registry Prometheus chuẩn hóa tên nhưng một dashboard cũ truy vấn tên trước khi chuẩn hóa nên báo không còn số liệu.
+    resolve: "Tuân thủ quy ước đặt tên chuẩn của Micrometer dùng chữ thường phân tách bằng dấu chấm (ví dụ `orders.payment.duration`), kiểm tra tên chuẩn hóa thực tế tại `/actuator/prometheus` (dấu chấm và gạch ngang được chuyển thành dấu gạch dưới `_`) trước khi tạo biểu đồ, và cập nhật đồng bộ các dashboard cũ sang tên metric đã chuẩn hóa."
+    knowledge: "`PrometheusNamingConvention` trong Micrometer tự động chuyển đổi ký tự `.` và `-` sang `_` và gắn hậu tố quy ước (`_total` cho Counter, `_seconds` cho Timer) để hợp lệ với đặc tả tên metric của Prometheus."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Hai meter có tên logic giống nhau nhưng một cái là Counter còn cái khác là Timer sau một lần refactor; hệ thống xuất metrics ghi nhận xung đột về loại hoặc tên và một trong các meter không được hiển thị như kỳ vọng.
+    resolve: "Kiểm tra và đổi tên để tách biệt rõ hai meter theo loại dữ liệu (ví dụ `orders.process.count` cho Counter và `orders.process.duration` cho Timer); tích hợp bài test kiểm tra đăng ký toàn bộ context ứng dụng trong CI để phát hiện ngay lỗi xung đột định nghĩa cùng tên khác loại."
+    knowledge: "Cả Micrometer lẫn Prometheus đều không cho phép tồn tại hai meter cùng tên nhưng khác kiểu (`Counter` vs `Timer`), vì bộ xuất Prometheus sinh tên họ metric trùng nhau hoặc loại bỏ một meter khi gặp xung đột."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Nhóm đặt chung tên meter cho hai DistributionSummary nhưng một loại ghi byte còn một loại ghi số lượng sản phẩm; biểu đồ sum và count trộn hai đại lượng không cùng đơn vị.
+    resolve: "Tách thành hai tên meter riêng biệt kèm `baseUnit` rõ ràng (ví dụ `cart.payload.bytes` với `.baseUnit(\"bytes\")` và `cart.items.count` với `.baseUnit(\"items\")`), tuyệt đối không dùng chung một tên meter cho hai đại lượng vật lý khác đơn vị."
+    knowledge: "Cùng tên meter trong Micrometer sẽ tự động hợp nhất thành một chuỗi Prometheus `_sum` và `_count` duy nhất. Trộn byte và số lượng sản phẩm vào cùng `DistributionSummary` làm mọi phép tính trung bình và phân phối mất hoàn toàn ý nghĩa."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Một thư viện tự động instrument HTTP requests đã được Spring Boot bật sẵn, nhưng nhóm thêm filter thủ công cũng tăng Counter cùng tên cho mỗi request; tổng số lượt gọi tăng gấp đôi sau phát hành.
+    resolve: "Xóa bỏ filter thủ công đang tăng trùng lặp `http.server.requests` và để Spring Boot auto-configuration tự quản lý instrumentation HTTP chuẩn; nếu cần bổ sung tag nghiệp vụ riêng cho HTTP request, mở rộng thông qua `ServerRequestObservationConvention` thay vì tạo filter tăng Counter song song."
+    knowledge: "Spring Boot Actuator tự động gắn `http.server.requests` qua `ServerHttpObservationFilter` / `WebMvcMetricsFilter`. Tự thêm một filter thủ công tăng cùng tên meter khiến mỗi request bị ghi nhận hai lần."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Nhóm bật instrumentation cho JDBC nhưng Timer tùy chỉnh đã đo cả thời gian chờ connection pool; khi cộng duration của hai metric, dashboard báo database chậm hơn thời gian người dùng thực tế trải nghiệm.
+    resolve: "Không cộng trực tiếp duration của hai metric lồng nhau/chồng lấn thời gian trên dashboard; tách biệt rõ biểu đồ theo từng thành phần (`hikaricp.connections.acquire` cho thời gian chờ pool và `jdbc.query.duration` cho thực thi SQL), còn tổng thời gian người dùng trải nghiệm đọc trực tiếp từ `http.server.requests`."
+    knowledge: "Khi một Timer tùy chỉnh bao trùm cả thời gian chờ connection pool lẫn thời gian chạy câu SQL vốn đã được JDBC instrumentation đo riêng, việc cộng tổng hai metric sẽ tính trùng phần giao nhau (double counting)."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Spring Boot có metric JVM threads tự động, nhưng nhóm tạo Gauge threads_active bằng số thread HTTP; dashboard gộp hai metric khác định nghĩa và báo tổng thread không thể đối chiếu với thread dump.
+    resolve: "Đặt tên tách biệt rõ ràng cho thread pool ứng dụng (ví dụ `http.server.threads.active`) hoặc tận dụng trực tiếp các metric có sẵn của servlet container (`tomcat.threads.busy` / `jetty.threads.busy`), và tuyệt đối không cộng gộp hay đặt trùng với metric `jvm.threads.live` vốn đo toàn bộ thread trong JVM."
+    knowledge: "`jvm.threads.live` bao gồm toàn bộ thread hệ thống, GC, daemon và worker của JVM, trong khi số thread xử lý HTTP chỉ là một tập con. Gộp hai định nghĩa khác nhau làm sai lệch hoàn toàn việc đối chiếu với thread dump."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Một ứng dụng dùng Timer recordCallable để đo thao tác gửi email nhưng việc gửi email thực sự xảy ra trên executor sau khi phương thức trả về; duration chỉ ghi thời gian đưa task vào hàng đợi.
+    resolve: "Di chuyển lệnh đo `Timer.Sample` vào bên trong tác vụ thực thi trên `Executor` (bắt đầu trước khi submit nếu muốn đo tổng thời gian chờ + gửi, hoặc bắt đầu ở dòng đầu tiên trong task để đo riêng thời gian gửi email, và luôn dừng `sample.stop(timer)` trong khối `finally` khi việc gửi email thực sự hoàn tất)."
+    knowledge: "`timer.recordCallable` chỉ đo thời gian chạy đồng bộ của thân hàm truyền vào trên luồng gọi. Với các tác vụ đẩy vào `ExecutorService` bất đồng bộ, thân hàm chỉ thực hiện thao tác enqueue mất vài micro-giây rồi trả về ngay."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Nhóm đăng ký Timer cho xử lý batch bằng annotation ở một phương thức được gọi nội bộ trong cùng Spring bean; AOP proxy không đi qua nên metric không tăng dù phương thức chạy thường xuyên.
+    resolve: "Không dùng annotation `@Timed` dựa trên Spring AOP cho lời gọi nội bộ (`this.processBatch()`) trong cùng một bean; thay bằng gọi `Timer`/`Observation` trực tiếp bằng code (programmatic wrapping) bên trong phương thức, hoặc tách phương thức batch sang một Spring bean riêng để AOP proxy chặn được lời gọi."
+    knowledge: "Cơ chế Spring AOP proxy chỉ can thiệp được khi lời gọi đi từ bên ngoài qua proxy bean. Lời gọi nội bộ `self-invocation` đi thẳng vào tham chiếu `this` thực nên bỏ qua hoàn toàn interceptor của `@Timed`."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Một scheduled job được gọi qua đường code không có request HTTP, còn nhóm giám sát chỉ dựa trên http.server.requests; khi job thất bại, dashboard ứng dụng vẫn cho thấy tỷ lệ request web thành công cao.
+    resolve: "Bổ sung instrumentation chuyên biệt cho các scheduled job (kích hoạt hỗ trợ Micrometer cho `@Scheduled` trong Spring Boot tạo `tasks.scheduled.execution`, hoặc bọc Timer/Counter ghi tag `outcome` và Gauge timestamp thành công gần nhất) và thiết lập cảnh báo riêng cho scheduled job độc lập với `http.server.requests`."
+    knowledge: "`http.server.requests` chỉ quan sát các luồng đi qua tầng HTTP server. Các luồng nền như `@Scheduled`, consumer message queue hoặc gRPC cần instrumentation riêng của từng cơ chế kích hoạt tương ứng."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Service ghi một custom Counter cho login failures nhưng endpoint đăng nhập còn có rate limit ở gateway; log gateway có nhiều 429 mà metric ứng dụng không ghi nhận vì request không tới handler.
+    resolve: "Kết hợp dữ liệu metrics từ lớp API Gateway (nơi ghi nhận các mã `429 Too Many Requests` bị chặn trước khi vào backend) cùng metrics nghiệp vụ từ ứng dụng trên cùng dashboard giám sát luồng đăng nhập, để nhận diện đầy đủ cả tấn công brute-force bị chặn ở biên lẫn lỗi xác thực trong backend."
+    knowledge: "Instrumentation tại ứng dụng chỉ nhìn thấy các request vượt qua được các lớp bảo vệ phía trước (CDN, WAF, API Gateway). Quan sát hành trình đầy đủ đòi hỏi tổng hợp telemetry ở cả biên lẫn dịch vụ lõi."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Một dịch vụ Java vừa chuyển từ Spring MVC sang WebFlux; dashboard Timer cũ đặt tại servlet filter không còn ghi đầy đủ các request bất đồng bộ và số lượng sample giảm sau deploy.
+    resolve: "Loại bỏ servlet filter cũ và chuyển sang cơ chế instrumentation reactive chuẩn của Spring Boot WebFlux (dựa trên `WebFilter` / `ServerHttpObservationFilter` của Micrometer Observation) biết gắn hook vào tín hiệu hoàn tất `doFinally` của luồng `Mono`/`Flux` bất đồng bộ."
+    knowledge: "Mô hình reactive WebFlux (Netty) không chạy trên Servlet API và có thể chuyển luồng xử lý qua nhiều event-loop thread trước khi `Mono`/`Flux` hoàn thành. Servlet filter truyền thống không tương thích và không nắm bắt đúng vòng đời phản hồi reactive."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Một thư viện dùng Micrometer Observation để gắn thời gian và tag cho luồng xử lý; nhóm lại bọc cùng đoạn code bằng Timer thủ công nên cùng nghiệp vụ xuất hiện dưới hai tên và bị cộng lặp trong báo cáo.
+    resolve: "Gỡ bỏ `Timer` thủ công bọc trùng lặp đoạn code đã sử dụng `Observation` API; nếu cần bổ sung thêm tag hoặc thay đổi tên metric, tùy chỉnh `ObservationConvention` hoặc `ObservationFilter` thay vì tạo thêm một `Timer` song song gây đo đúp."
+    knowledge: "Trong Micrometer 1.10+, khi có `DefaultMeterObservationHandler` trong registry, mỗi `Observation` tự động tạo ra một `Timer` (khi kết thúc) và một `LongTaskTimer` (khi đang chạy). Tạo thêm Timer thủ công cùng lúc sẽ xuất ra hai bộ metric cho cùng một thao tác."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    situation: Ứng dụng đo một request trải qua nhiều service bằng Timer tại gateway và Timer tại từng backend; dashboard cộng sum duration của các hop song song và kết luận latency end-to-end cao hơn thực tế.
+    resolve: "Đọc độ trễ end-to-end trực tiếp từ `Timer` tại lớp gateway ngoài cùng (sử dụng phân vị histogram của gateway), còn các `Timer` tại từng backend phía sau chỉ dùng để phân rã đóng góp độ trễ của từng hop riêng lẻ; tuyệt đối không cộng tổng `_sum` hoặc p99 giữa gateway và các cuộc gọi backend chạy song song."
+    knowledge: "Độ trễ end-to-end của một fan-out song song bị chi phối bởi nhánh chậm nhất (`max`) chứ không phải tổng (`sum`) thời gian tất cả các nhánh cộng lại. Ngoài ra, Timer của gateway đã bao hàm sẵn toàn bộ thời gian của các lời gọi backend bên trong."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 13
+    situation: Một Counter cho event published tăng trước khi broker xác nhận và Counter event consumed tăng sau khi xử lý; khi broker mất kết nối, số phát hành trên dashboard vẫn tăng dù event chưa tới consumer.
+    resolve: "Chỉ tăng Counter `events.published.success` bên trong callback xác nhận thành công (ACK) từ message broker (và tăng `events.published.failed` khi broker từ chối hoặc timeout) thay vì tăng ngay trước bước gọi `send()`. Nhờ vậy tỷ lệ phát hành và tiêu thụ phản ánh trung thực trạng thái truyền dẫn."
+    knowledge: "Ghi nhận Counter thành công trước khi I/O mạng hoàn tất tạo ra số liệu lạc quan giả tạo khi broker gặp sự cố mất kết nối hoặc đầy bộ đệm."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 8
+  groupName: Kiểm thử Instrumentation và Xác minh Hiệu năng Thu thập
+  cases:
+  - index: 0
+    situation: Trong integration test, nhóm dùng SimpleMeterRegistry kiểm tra Counter tăng khi thanh toán thất bại nhưng assertion chỉ kiểm tra metric tồn tại, không xác minh tag kết quả và số lần increment.
+    resolve: "Bổ sung assertion kiểm tra chính xác cả tên metric, giá trị từng tag bắt buộc và số đếm cụ thể trên `SimpleMeterRegistry` (ví dụ `assertThat(registry.get(\"payments.total\").tag(\"outcome\", \"failure\").counter().count()).isEqualTo(1.0)`), đồng thời xác nhận nhánh thành công không làm tăng bộ đếm lỗi."
+    knowledge: "Chỉ kiểm tra `find(...).counter() != null` không chứng minh được tag được gắn đúng hay số lần gọi `increment()` khớp với hành vi nghiệp vụ mong muốn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Một bài unit test sử dụng registry singleton được dùng chung giữa nhiều test class; Counter tích lũy từ test trước khiến test mới đôi lúc thất bại khi chạy cả suite nhưng chạy riêng lại thành công.
+    resolve: "Khởi tạo một `new SimpleMeterRegistry()` mới hoàn toàn cho mỗi bài test (trong `@BeforeEach` hoặc test method) hoặc cấu hình `@AutoConfigureMetrics` cô lập cho từng test context, tuyệt đối không dùng chung `Metrics.globalRegistry` singleton giữa các test class chạy song song hay nối tiếp."
+    knowledge: "Các giá trị Counter và meter trong một `MeterRegistry` singleton được cộng dồn xuyên suốt vòng đời JVM của bộ test. Chia sẻ trạng thái mutable toàn cục làm kết quả test phụ thuộc vào thứ tự chạy (flaky tests)."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Một test tạo Gauge bằng AtomicInteger trong phương thức setup nhưng không giữ tham chiếu sau khi test chạy; kết quả kiểm tra giá trị gauge thay đổi ngẫu nhiên theo thời điểm garbage collection.
+    resolve: "Lưu trữ biến `AtomicInteger` (hoặc đối tượng được đo) làm field hoặc giữ tham chiếu mạnh trong suốt phạm vi bài test (tương tự cách bean Spring giữ tham chiếu ở production) thay vì biến local dễ bị GC thu hồi sau setup; nếu cố tình test khả năng chống GC, khẳng định tường minh bằng `System.gc()` trong test riêng."
+    knowledge: "Gauge của Micrometer dùng `WeakReference`, nên nếu bài test không giữ strong reference tới đối tượng nguồn sau hàm setup, bộ đếm có thể trả về `NaN` bất ngờ mỗi khi JVM chạy garbage collection."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Nhóm kiểm thử Timer bằng Thread.sleep trên máy CI; test thỉnh thoảng thất bại vì scheduler và tải máy ảo làm duration thực tế vượt giới hạn mong đợi.
+    resolve: "Tiêm `MockClock` vào `new SimpleMeterRegistry(SimpleConfig.DEFAULT, mockClock)` trong unit test và chủ động tịnh tiến thời gian giả lập bằng `mockClock.add(Duration.ofMillis(150))` giữa `Timer.Sample.start(registry)` và `sample.stop(timer)`, loại bỏ hoàn toàn `Thread.sleep` khỏi kiểm thử độ trễ."
+    knowledge: "Thời gian thực của hệ điều hành trên máy CI chịu ảnh hưởng bởi OS thread scheduling và chia sẻ CPU ảo hóa. Dùng `MockClock` của Micrometer giúp kiểm thử Timer xác định 100%, nhanh và không phụ thuộc tải máy."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Một bài kiểm thử instrumentation chỉ đo nhánh thành công của method có exception và timeout; production lại xuất hiện lỗi ở nhánh thất bại, khiến metric failure không được tăng như kỳ vọng.
+    resolve: "Viết đầy đủ test case kiểm chứng instrumentation cho cả các nhánh lỗi: mô phỏng ném exception, timeout từ dependency và lỗi validation, sau đó khẳng định `Timer` vẫn ghi nhận đủ duration (`count == 1`) và gắn đúng tag `outcome=failure` / `exception=...`."
+    knowledge: "Lỗi instrumentation phổ biến nhất ở production thường nằm ở nhánh ngoại lệ chưa được kiểm thử (ví dụ quên stop Timer trong `finally` hoặc quên tag lỗi). Bộ test phải phủ mọi nhánh thoát của hàm."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Một test kiểm tra metric http.server.requests bằng tag URI chứa ID cụ thể, nhưng cấu hình production chuẩn hóa URI thành template; test ở local và dashboard triển khai cho kết quả khác nhau.
+    resolve: "Chạy integration test qua `MockMvc` hoặc `WebTestClient` với đầy đủ cấu hình Spring Boot Actuator/Micrometer giống production (bao gồm `ObservationConvention` và `MeterFilter`) để kiểm chứng tag `uri` được chuẩn hóa đúng thành `/orders/{id}` thay vì viết test đơn vị bỏ qua lớp MVC routing."
+    knowledge: "Lớp chuẩn hóa URI template của Micrometer phụ thuộc vào cơ chế khớp route của Spring MVC/WebFlux và `MeterFilter` cấu hình ở mức context. Unit test thuần túy bỏ qua lớp web sẽ không phát hiện được sai lệch tên tag thực tế."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Trong môi trường staging, Prometheus scrape mỗi 30 giây còn bài kiểm thử smoke test kiểm tra metric ngay sau khi gọi API; truy vấn tức thời không thấy giá trị mới dù endpoint metrics đã cập nhật.
+    resolve: "Trong bài smoke test E2E trên staging, áp dụng cơ chế poll/retry truy vấn API Prometheus tối đa vượt quá một chu kỳ `scrape_interval` (ví dụ chờ tới 35–45 giây cho scrape 30s) trước khi kết luận thiếu metric, hoặc kiểm chứng tức thời trực tiếp trên endpoint `/actuator/prometheus` của ứng dụng."
+    knowledge: "Prometheus hoạt động theo mô hình pull bất đồng bộ theo chu kỳ `scrape_interval`. Dữ liệu mới vừa ghi vào bộ nhớ Micrometer của ứng dụng chỉ xuất hiện trong TSDB Prometheus sau lần scrape kế tiếp."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Một đội muốn kiểm chứng rằng MeterFilter bảo vệ cardinality nhưng test chỉ tạo mười giá trị tag; khi production có hàng nghìn tenant, số series vượt ngân sách chưa được phát hiện từ trước.
+    resolve: "Viết bài kiểm thử áp lực có tham số hóa (parameterized/stress test) sinh vượt ngưỡng giới hạn của `MeterFilter.maximumAllowableTags` (ví dụ tạo 250 giá trị `tenant` khác nhau cho giới hạn 100) và khẳng định số lượng meter đăng ký trong registry không bao giờ vượt quá trần đã thiết kế."
+    knowledge: "Kiểm thử với 10 mẫu không bao giờ chạm tới ngưỡng kích hoạt của `MeterFilter.maximumAllowableTags(100)`. Cơ chế bảo vệ cardinality chỉ được xác minh khi dữ liệu test thực sự vượt qua ranh giới cắt."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Nhóm triển khai custom metric cho kích thước request và quên giới hạn bộ nhớ registry theo tag động; test tải kéo dài 30 phút cho thấy heap tăng dần mặc dù lượng dữ liệu nghiệp vụ được giải phóng.
+    resolve: "Kiểm tra số lượng `registry.getMeters().size()` tăng trưởng tuyến tính trong bài soak test 30 phút để xác định tag động gây rò rỉ; loại bỏ ngay tag cardinality cao khỏi custom metric, áp đặt `MeterFilter.maximumAllowableTags` và chỉ tái sử dụng bộ meter/tag cố định."
+    knowledge: "Mỗi tổ hợp `(name, tags)` mới tạo một đối tượng Meter lưu thường trú trong bộ nhớ của `MeterRegistry` không tự giải phóng. Ngay cả khi đối tượng nghiệp vụ đã được GC, các meter động vẫn làm JVM heap tăng dần tới `OutOfMemoryError`."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Trong một diễn tập load test, metric Prometheus hiển thị rate request thấp hơn công cụ tạo tải; một phần request bị từ chối ở ingress trước khi vào ứng dụng và một phần request ở pod chưa được scrape.
+    resolve: "Đối chiếu số liệu tổng ở cả lớp Ingress/Gateway (nơi ghi nhận các request bị từ chối 429/503 trước khi vào pod) và lớp ứng dụng, đồng thời bảo đảm quy trình tắt pod khi scale-in có `preStop` delay lớn hơn `scrape_interval` (hoặc đo trên cửa sổ ổn định trước khi pod dừng) để không mất phần tăng trưởng cuối của pod trước khi bị xóa."
+    knowledge: "Sự chênh lệch giữa công cụ tạo tải và metric ứng dụng thường xuất phát từ hai điểm mù của mô hình pull trong pod: request bị chặn ở tầng trước ứng dụng và các mẫu sinh ra giữa lần scrape cuối với thời điểm pod bị hủy."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 9
+  groupName: Diễn giải Số đo Vận hành, Bảo mật và Vòng đời Scrape
+  cases:
+  - index: 0
+    situation: Một cảnh báo ghi nhận timer p95 trên mỗi instance cao hơn 500 ms, nhưng báo cáo SLO tính toàn cluster từ histogram; hai biểu đồ cho kết luận trái ngược vì loại dữ liệu và cách tổng hợp khác nhau.
+    resolve: "Thống nhất cả cảnh báo lẫn báo cáo SLO sử dụng cùng một phương pháp tổng hợp từ histogram buckets phía máy chủ Prometheus (`histogram_quantile` hoặc tỷ lệ request dưới ngưỡng từ `_bucket` cộng qua toàn cụm), thay thế cảnh báo dựa trên p95 cục bộ từng instance vốn không phản ánh đúng phân phối toàn dịch vụ."
+    knowledge: "Client-side percentile tính trên từng instance độc lập không thể so sánh hay tổng hợp trực tiếp thành SLO toàn cụm do sự khác biệt về cỡ mẫu và tải giữa các instance."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Nhóm đặt SLO 99% request dưới 300 ms nhưng chỉ có Timer count và sum mà không bật bucket phù hợp; dashboard không thể đếm trực tiếp số request vi phạm ngưỡng đã công bố.
+    resolve: "Bật `.serviceLevelObjectives(Duration.ofMillis(300))` (hoặc bật `publishPercentileHistogram(true)` có bucket bao phủ mốc 300 ms) trên `Timer` tương ứng để Micrometer xuất chuỗi `_bucket{le=\"0.3\"}`, từ đó đếm trực tiếp tỷ lệ request vi phạm ngưỡng 300 ms qua công thức `1 - sum(rate(..._bucket{le=\"0.3\"}[5m])) / sum(rate(..._count[5m]))`."
+    knowledge: "Timer chỉ có `_count` và `_sum` chỉ cho phép tính giá trị trung bình (mean), hoàn toàn không chứa thông tin về hình dạng phân phối để xác định 99% request có dưới 300 ms hay không."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Một bộ metric xuất lên Prometheus có nhãn outcome=SUCCESS nhưng code đặt outcome ngay trước khi gọi dependency cuối; khi dependency đó thất bại, sample lỗi vẫn nằm trong nhóm SUCCESS và alert không kích hoạt.
+    resolve: "Chỉ gán giá trị tag `outcome` và gọi ghi nhận meter *sau khi* toàn bộ các lời gọi dependency đã hoàn tất (bên trong khối `finally` hoặc sau `try-catch`), dựa trên kết quả thực tế cuối cùng thay vì gán mặc định `SUCCESS` trước lúc gọi dependency."
+    knowledge: "Gắn nhãn kết quả lạc quan trước khi thao tác hoàn tất tất yếu ghi nhận sai các lần lỗi/ngoại lệ về nhóm thành công, làm vô hiệu hóa cảnh báo tỷ lệ lỗi."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Ứng dụng trả HTTP 200 chứa lỗi nghiệp vụ trong JSON; metric HTTP tự động ghi status=200, còn Counter business_failure tăng đúng, khiến nhóm trực chưa thống nhất chỉ số nào đại diện cho tỷ lệ giao dịch thất bại.
+    resolve: "Tách rõ hai lớp chỉ số trong hợp đồng giám sát và SLI: giữ `http.server.requests` để theo dõi sức khỏe lớp vận chuyển HTTP, và quy ước sử dụng metric nghiệp vụ (`business_transactions_total{outcome=\"failure\"}` hoặc Observation gắn tag nghiệp vụ từ JSON response) làm nguồn chính thức cho tỷ lệ giao dịch thất bại và cảnh báo SLO."
+    knowledge: "Các giao thức API trả lỗi nghiệp vụ bên trong payload JSON với HTTP `200 OK` khiến instrumentation HTTP tự động nhìn thấy toàn bộ là thành công. Phải có metric tầng ứng dụng phản ánh kết quả nghiệp vụ thực sự."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Một hệ thống có các instance chạy phiên bản ứng dụng khác nhau; cùng một custom Timer tại bản cũ đo từ lúc nhận request, còn bản mới chỉ đo đoạn database; dashboard gộp dữ liệu tạo bước giảm latency giả khi rollout.
+    resolve: "Không thay đổi phạm vi ý nghĩa của một tên metric đang dùng chung qua các phiên bản; tạo một tên metric mới cho phạm vi hẹp hơn (ví dụ `db.query.duration`) trong khi giữ nguyên định nghĩa cũ cho `api.request.duration` (hoặc gắn tag phiên bản/tên mới trong giai đoạn rollout) để không tạo bước nhảy giả trên dashboard."
+    knowledge: "Thay đổi định nghĩa đo lường của cùng một tên metric là thay đổi phá vỡ ngữ nghĩa (semantic breaking change), khiến tổng hợp hỗn hợp giữa pod cũ và mới trong rolling deployment sai lệch hoàn toàn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Sau khi tăng số pod gấp ba, tổng count từ Counter application tăng đột biến trên biểu đồ tích lũy dù rate đầu vào ổn định; nhiều series mới có điểm khởi đầu khác và dashboard chưa phân biệt reset với thay đổi tải.
+    resolve: "Chuyển biểu đồ giám sát tốc độ xử lý từ tổng giá trị Counter tích lũy (`sum(app_count_total)`) sang tổng tốc độ thay đổi (`sum(rate(app_count_total[5m]))`); cách này chuẩn hóa về đơn vị request/giây độc lập với số lượng pod mới khởi tạo hay thời gian chạy của từng pod."
+    knowledge: "Giá trị tuyệt đối của Counter tích lũy phụ thuộc vào thời gian sống (uptime) của mỗi pod, trong khi tốc độ thay đổi (`rate()`) phản ánh lưu lượng xử lý thực tế và xử lý tự nhiên việc các pod mới xuất hiện từ 0."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Nhóm muốn giảm overhead instrumentation và tắt toàn bộ histogram khi CPU tăng; p99 dashboard trở nên không có dữ liệu nhưng nhóm vẫn diễn giải khoảng trống như hiệu năng đã cải thiện.
+    resolve: "Phân biệt rõ 'mất dữ liệu quan sát' với 'hiệu năng tốt' bằng cảnh báo `absent()` cho các chuỗi histogram SLO trọng yếu và đánh dấu thay đổi cấu hình trên biểu đồ; nếu cần giảm chi phí CPU/cardinality, chỉ tắt `publishPercentileHistogram` đầy đủ ở các endpoint ít quan trọng và giữ lại ít mốc `serviceLevelObjectives(...)` cốt lõi thay vì tắt sạch toàn bộ."
+    knowledge: "Tắt hoàn toàn histogram để tiết kiệm CPU tạo ra điểm mù trên biểu đồ phân vị p99. Có thể giảm mạnh chi phí series bằng cách chuyển từ bộ bucket hàm mũ nhiều chục mốc sang 2–4 mốc SLO cụ thể."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Một release thay đổi cấu hình percentiles và SLO của Timer, khiến số bucket thay đổi giữa pod cũ và pod mới trong rolling deployment; truy vấn histogram gộp gặp kết quả không nhất quán trong giai đoạn chuyển tiếp.
+    resolve: "Giữ ổn định ranh giới bucket SLO cốt lõi qua các bản phát hành; trong trường hợp bắt buộc thay đổi tập bucket trên bản mới, lọc truy vấn tách riêng theo nhãn `version` (hoặc dùng tên metric mới cho bộ bucket mới) trong suốt thời gian rolling deployment thay vì cộng gộp hai bộ cấu trúc `le` không tương thích."
+    knowledge: "Khi pod cũ và pod mới xuất ra tập nhãn `le` khác nhau cho cùng một tên Timer histogram, phép `sum by (le)` trên Prometheus sẽ trộn hai tập phân phối không khớp biên, khiến `histogram_quantile` tính sai."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Ứng dụng ghi mỗi HTTP request vào Timer kèm tag tenant và request_type; sau khi bật thêm histograms, endpoint /actuator/prometheus xuất lượng dữ liệu lớn khiến mỗi lần scrape kéo dài hơn lịch đã định.
+    resolve: "Giảm kích thước payload scrape `/actuator/prometheus` bằng cách loại bỏ histogram khỏi các tag cardinality cao (`tenant`, `request_type`) qua `MeterFilter` (chỉ giữ histogram ở mức `uri`/`method` tổng quát hoặc giảm số mốc `serviceLevelObjectives`), bật nén HTTP gzip cho endpoint Actuator và kiểm soát lại `scrape_timeout` phù hợp."
+    knowledge: "Dung lượng phản hồi của `/actuator/prometheus` tăng tuyến tính theo tổng số time series (đặc biệt nhân bội bởi histogram buckets). Scrape kéo dài vượt `scrape_interval` gây rớt mẫu và quá tải bộ nhớ thu thập."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Đội vận hành đặt scrape interval rất ngắn để quan sát spike cỡ mili giây nhưng metric Timer chỉ ghi các lần thực thi hoàn tất; một số request đang treo dài không xuất hiện trong duration cho tới khi chúng kết thúc.
+    resolve: "Kết hợp `Timer` với `LongTaskTimer` (để quan sát thời gian chạy thực tế của các request đang treo chưa hoàn tất ngay tại thời điểm scrape) và một `Gauge` đếm số request đang xử lý (inflight); không cố rút ngắn quá mức `scrape_interval` vì nó không giúp `Timer` ghi nhận tác vụ chưa kết thúc."
+    knowledge: "`Timer` chỉ gọi `.record()` khi tác vụ hoàn tất nên luôn mù trước các request bị treo vô hạn hoặc kéo dài nhiều phút cho tới khi chúng kết thúc/timeout. `LongTaskTimer` cập nhật tiến độ liên tục cho tác vụ đang chạy."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Nhóm tính tốc độ nhập dữ liệu bằng rate của Counter số bytes, trong khi dashboard trình bày đơn vị message/s; sau lần tăng kích thước message, biểu đồ throughput tăng dù số message mỗi giây không đổi.
+    resolve: "Sửa lại truy vấn và nhãn đơn vị trên dashboard khớp đúng bản chất đại lượng nguồn: dùng `rate(messages_count_total[5m])` cho đơn vị `message/s` và `rate(messages_bytes_total[5m])` cho băng thông `bytes/s`, đồng thời ghi rõ đơn vị ở tên metric (`_bytes_total` vs `_total`)."
+    knowledge: "Nhầm lẫn giữa Counter đếm số lượng sự kiện và Counter cộng dồn dung lượng byte làm sai lệch hoàn toàn cách diễn giải lưu lượng khi kích thước trung bình mỗi bản tin thay đổi."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Một service chỉ gặp GC pause lâu trên pod có traffic nhiều, nhưng metric JVM memory gộp theo service che khuất pod bất thường; dashboard chưa liên kết các số đo JVM với tên pod và phiên bản ứng dụng.
+    resolve: "Bảo toàn nhãn `pod` (và `version`) trong các truy vấn và dashboard JVM memory/GC (`jvm_gc_pause_seconds_max`, `jvm_memory_used_bytes`) bằng cách hiển thị giá trị `max by (service, pod)` hoặc top-K pod nóng nhất thay vì gộp trung bình `avg by (service)` làm che khuất pod đang bị nghẽn tải lệch."
+    knowledge: "Tổng hợp trung bình tài nguyên JVM giữa các pod che lấp sự cố phân tải không đều (hot pod), nơi một pod duy nhất chịu áp lực GC pause nghiêm trọng trong khi các pod khác vẫn bình thường."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    situation: Sau khi thay đổi cấu hình MeterFilter, các metric của thư viện bên thứ ba có tiền tố tương tự metric nội bộ bị từ chối; dashboard JDBC pool và HTTP client mất dữ liệu mà không có thay đổi code nghiệp vụ.
+    resolve: "Thu hẹp điều kiện lọc trong `MeterFilter` chỉ nhắm chính xác tiền tố của nhóm metric tùy chỉnh cần kiểm soát (ví dụ `id.getName().startsWith(\"app.custom.\")`), viết integration test xác minh các meter cốt lõi của thư viện bên thứ ba (`hikaricp.*`, `http.client.*`) vẫn tồn tại, và đặt cảnh báo `absent()` cho các metric pool quan trọng."
+    knowledge: "Các quy tắc `MeterFilter.deny()` có tiền tố quá rộng dễ vô tình chặn luôn các auto-configured meter của thư viện như JDBC pool hay HTTP client mà không gây lỗi biên dịch hay runtime."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 13
+    situation: Endpoint Actuator metrics bị mở công khai trong production; người ngoài truy cập có thể đọc tên database pool, đường dẫn API và các nhãn nội bộ dù endpoint không chứa thông tin đăng nhập.
+    resolve: "Tắt public exposure của `/actuator/prometheus` ra ngoài Internet: đẩy toàn bộ Actuator lên cổng nội bộ `management.server.port` riêng, chặn cổng này ở tầng Load Balancer/Ingress ngoài, và bảo vệ bằng `NetworkPolicy` + xác thực riêng cho hệ thống giám sát nội bộ."
+    knowledge: "Dù không chứa mật khẩu, dữ liệu metrics và tag nội bộ (tên database pool, endpoint nội bộ, tên dịch vụ, kiến trúc queue) là thông tin trinh sát giá trị cho kẻ tấn công nếu endpoint Actuator bị lộ công khai."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 14
+    situation: Nhóm tạo custom metric dùng tên người dùng thật trong label để tìm kiếm dễ hơn; khi log và metrics được chuyển sang nhà cung cấp giám sát bên ngoài, chính sách chia sẻ dữ liệu không còn phù hợp với nội dung đã xuất.
+    resolve: "Loại bỏ ngay tên người dùng thật khỏi label trong code ứng dụng và cấu hình `MeterFilter.ignoreTags(...)` hoặc `metric_relabel_configs` `labeldrop` tại Prometheus trước khi đẩy dữ liệu ra nhà cung cấp giám sát bên ngoài; nếu cần phân nhóm khách hàng, chỉ dùng định danh ẩn danh/hash hoặc nhóm hạng dịch vụ không chứa PII."
+    knowledge: "Dữ liệu định danh cá nhân (PII) một khi đi vào chuỗi thời gian và được gửi tới SaaS giám sát bên thứ ba rất khó xóa chọn lọc và vi phạm chính sách bảo mật/tuân thủ dữ liệu."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 15
+    situation: Trong đợt lỗi Prometheus 5 phút, ứng dụng vẫn ghi Counter đều nhưng dashboard có khoảng trống; sau khôi phục, nhóm dùng tổng Counter theo thời gian và giả định mọi lần scrape đã xảy ra đúng lịch.
+    resolve: "Hiểu rằng trong mô hình Counter tích lũy, các sự kiện xảy ra trong 5 phút Prometheus lỗi vẫn được cộng dồn vào bộ đếm trong RAM của ứng dụng (nếu ứng dụng không restart); do đó phép tính `increase(counter[1h])` bao phủ cả khoảng trống sau khi Prometheus chạy lại vẫn phản ánh chính xác tổng số sự kiện đã xảy ra, chỉ mất độ phân giải chi tiết từng phút trong 5 phút gián đoạn."
+    knowledge: "Khác với dữ liệu bị mất hoàn toàn nếu không lưu trữ, Counter nội bộ của Micrometer vẫn giữ nguyên tổng tích lũy qua giai đoạn scraper ngừng hoạt động, nên Prometheus tự động bắt kịp tổng cộng dồn ở lần scrape thành công tiếp theo."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 16
+    situation: Một ứng dụng có Micrometer registry được cấu hình export tới hai hệ thống giám sát; trong lúc một backend đẩy metrics bị chậm, hàng đợi export tăng khiến thread thu thập metric cạnh tranh tài nguyên với luồng xử lý chính.
+    resolve: "Cô lập tác vụ xuất dữ liệu của backend chậm bằng thread pool và hàng đợi giới hạn dung lượng riêng (drop cũ khi đầy) để không cạnh tranh CPU/thread với luồng nghiệp vụ chính; tốt hơn nữa là tách hoàn toàn việc đẩy dữ liệu sang tác nhân ngoài tiến trình (như dùng Prometheus pull tại ứng dụng rồi remote-write từ server/agent ra backend ngoài)."
+    knowledge: "Đưa cơ chế push đồng bộ hoặc không giới hạn hàng đợi vào bên trong `CompositeMeterRegistry` tạo rủi ro nghẽn ngược (backpressure) từ hệ thống giám sát ngoài ảnh hưởng trực tiếp tới tài nguyên xử lý của ứng dụng."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 17
+    situation: Đội chuyển từ push-based registry sang Prometheus pull nhưng vẫn giữ code flush metrics khi shutdown; trong Kubernetes, pod bị terminate quá nhanh trước lần scrape cuối nên một phần biến động cuối vòng đời không được phản ánh trực tiếp.
+    resolve: "Không phụ thuộc vào việc flush metrics thủ công lúc shutdown trong mô hình Prometheus pull; nếu cần giảm thiểu mất mẫu cuối vòng đời pod trên Kubernetes, cấu hình `lifecycle.preStop` sleep nhỉnh hơn `scrape_interval` một chút (cân nhắc đánh đổi thời gian rollout), hoặc chấp nhận phần thất thoát nhỏ cuối vòng đời cho metric dạng `rate()` dài hạn trên nhiều replica; chỉ dùng Pushgateway cho các batch job ngắn hạn thực sự."
+    knowledge: "Trong mô hình pull, Prometheus chủ động kéo theo chu kỳ nên một pod tắt nhanh giữa hai lần scrape có thể không kịp được lấy các mẫu phát sinh trong vài giây cuối đời. Khác với push, code flush nội bộ của ứng dụng không thể ép Prometheus scrape ngay trước khi SIGTERM."
+    answer: ''
+    readmeRelated:
+      anchorList: []

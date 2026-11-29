@@ -1,0 +1,667 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc SAML 2.0, Metadata và Bindings"
+    questions:
+      - index: 0
+        question: "Trong SAML 2.0, vai trò chính của Identity Provider (IdP) và Service Provider (SP) được phân chia thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "SP xác thực người dùng và phát assertion; IdP kiểm tra quyền tài nguyên."
+            explanation: "Sai: Mô tả này đảo ngược vai trò giữa hai bên; SP là ứng dụng cung cấp dịch vụ còn IdP mới là bên xác thực danh tính và phát hành assertion."
+          - id: "B"
+            answer: "IdP lưu phiên ứng dụng; SP chỉ chuyển tiếp mật khẩu tới thư mục doanh nghiệp."
+            explanation: "Sai: Mục tiêu của SSO SAML là SP không thu thập hay chuyển tiếp mật khẩu người dùng; mỗi SP tự quản lý phiên dịch vụ riêng sau khi xác minh assertion."
+          - id: "C"
+            answer: "IdP xác thực và phát assertion; SP xác minh rồi tạo phiên dịch vụ."
+            explanation: "Đúng: Trong mô hình liên kết danh tính SAML 2.0, IdP chịu trách nhiệm xác thực người dùng và ký phát Assertion, còn SP xác minh tin cậy Assertion để cấp phiên truy cập dịch vụ."
+          - id: "D"
+            answer: "SP ký metadata cho IdP; IdP chỉ định tuyến request tới các ứng dụng."
+            explanation: "Sai: Cả IdP và SP đều công bố metadata mô tả thực thể của mình, và IdP đóng vai trò khẳng định danh tính chứ không phải bộ định tuyến request ứng dụng."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Một SAML Response chứa Assertion; khác biệt khái niệm nào mô tả đúng hai đối tượng này?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Response bao thông điệp; Assertion chứa statement về chủ thể và xác thực."
+            explanation: "Đúng: SAML Response là vỏ bọc giao thức chứa Status, Issuer, Destination và InResponseTo, còn Assertion bên trong mang các tuyên bố (AuthnStatement, AttributeStatement) về Subject."
+          - id: "B"
+            answer: "Response chỉ chứa thuộc tính; Assertion chỉ chứa mã trạng thái của giao dịch."
+            explanation: "Sai: Trạng thái giao dịch (StatusCode) thuộc phần tử Response, trong khi các thuộc tính người dùng (AttributeStatement) nằm trong Assertion."
+          - id: "C"
+            answer: "Response là chứng thư ký; Assertion là metadata mô tả endpoint của SP."
+            explanation: "Sai: Cả Response và Assertion đều là thông điệp giao thức trao đổi lúc đăng nhập, không phải chứng thư X.509 hay tệp metadata cấu hình."
+          - id: "D"
+            answer: "Response là phiên cục bộ; Assertion là quyết định phân quyền của SP."
+            explanation: "Sai: Response là thông điệp giao thức do IdP gửi về, còn Assertion cung cấp bằng chứng danh tính và thuộc tính để SP tự ra quyết định tạo phiên và phân quyền."
+        correctAnswerId: "A"
+      - index: 2
+        question: "EntityID trong metadata SAML chủ yếu dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác định người dùng cuối bằng mã nhân viên ổn định qua nhiều ứng dụng."
+            explanation: "Sai: Mã định danh người dùng cuối là NameID hoặc thuộc tính trong Assertion, không phải EntityID."
+          - id: "B"
+            answer: "Chỉ định địa chỉ IP mà trình duyệt phải dùng khi gửi thông điệp SAML."
+            explanation: "Sai: EntityID là định danh logic (thường dạng URI) của thực thể SAML, không phải địa chỉ IP hay cấu hình định tuyến của trình duyệt."
+          - id: "C"
+            answer: "Mã hóa NameID để SP không thể đọc thuộc tính của người dùng."
+            explanation: "Sai: Mã hóa dữ liệu dùng khóa công khai và EncryptedID/EncryptedAssertion, còn EntityID chỉ là tên định danh thực thể."
+          - id: "D"
+            answer: "Định danh thực thể SAML như IdP hoặc SP trong quan hệ tin cậy."
+            explanation: "Đúng: EntityID là định danh duy nhất trên toàn cục của mỗi IdP hoặc SP, được đối chiếu qua Issuer và AudienceRestriction để xác định đúng đối tác tin cậy."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Hai tổ chức trao đổi metadata lần đầu; cách nào thiết lập trust an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác minh nguồn và fingerprint khóa qua kênh tin cậy độc lập."
+            explanation: "Đúng: Đối chiếu nguồn phát hành và dấu vân tay (fingerprint/thumbprint) của chứng thư ký qua kênh out-of-band giúp ngăn giả mạo hoặc chèn khóa lạ khi khởi tạo quan hệ tin cậy."
+          - id: "B"
+            answer: "Tải metadata từ URL do email không xác thực gửi tới rồi tự động tin."
+            explanation: "Sai: Email có thể bị giả mạo dẫn đến tải metadata chứa khóa ký và endpoint của kẻ tấn công."
+          - id: "C"
+            answer: "Chấp nhận khóa mới nếu tên EntityID giống với tên đối tác đã biết."
+            explanation: "Sai: EntityID chỉ là chuỗi tự khai báo trong XML; kẻ tấn công có thể tạo metadata giả với EntityID trùng tên đối tác."
+          - id: "D"
+            answer: "Tin mọi chứng thư trong KeyInfo vì metadata được trao đổi qua HTTPS."
+            explanation: "Sai: HTTPS chỉ bảo vệ kênh truyền tải tại thời điểm tải về, không tự chứng minh nội dung metadata hoặc khóa ký bên trong thực sự thuộc quyền sở hữu hợp lệ."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Chứng thư X.509 dùng để ký thông điệp SAML có ý nghĩa gì so với chứng thư TLS của website?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nó tự động thay thế chứng thư TLS và xác thực mọi kết nối HTTPS của SP."
+            explanation: "Sai: Chứng thư TLS vận hành ở tầng truyền tải HTTPS giữa trình duyệt và máy chủ web, còn chứng thư ký SAML hoạt động ở tầng thông điệp XML."
+          - id: "B"
+            answer: "Xác minh chữ ký SAML theo trust cấu hình; không thay chứng thư TLS."
+            explanation: "Đúng: Chứng thư ký SAML chứng thực tính toàn vẹn và nguồn gốc của XML Response/Assertion dựa trên danh sách tin cậy trong metadata, tách biệt hoàn toàn với chứng thư TLS của web server."
+          - id: "C"
+            answer: "Nó mã hóa toàn bộ lưu lượng trình duyệt giữa người dùng và IdP."
+            explanation: "Sai: Mã hóa kênh truyền là vai trò của TLS; chứng thư ký SAML dùng để tạo và kiểm tra chữ ký số trên thông điệp."
+          - id: "D"
+            answer: "Nó chứng minh danh tính pháp lý của tổ chức theo mọi CA công cộng."
+            explanation: "Sai: SAML thường dùng mô hình tin cậy trực tiếp qua metadata (thậm chí chứng thư tự ký được ghim trước), không bắt buộc phải do CA công cộng cấp."
+        correctAnswerId: "B"
+      - index: 5
+        question: "HTTP Redirect và HTTP POST binding thường chuyển SAML message qua trình duyệt theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Redirect gửi JSON trong cookie; POST đặt XML nén trong query string của GET."
+            explanation: "Sai: SAML 2.0 dùng XML chứ không phải JSON trong cookie, và HTTP POST gửi dữ liệu trong thân biểu mẫu chứ không đặt ở query string của GET."
+          - id: "B"
+            answer: "Redirect mã hóa XML bằng TLS; POST truyền Artifact ID trong header của request."
+            explanation: "Sai: Cả hai binding đều chạy qua HTTPS, nhưng POST binding truyền payload thông điệp trong form HTML chứ không truyền Artifact ID trong header."
+          - id: "C"
+            answer: "Redirect dùng hash không khóa; POST chỉ gửi tên EntityID và ACS endpoint."
+            explanation: "Sai: Thông điệp AuthnRequest/Response đầy đủ phải được truyền đi chứ không chỉ gửi hash hay tên endpoint."
+          - id: "D"
+            answer: "Redirect dùng DEFLATE, Base64 và URL encoding; POST gửi Base64 trong form."
+            explanation: "Đúng: HTTP-Redirect nén XML bằng DEFLATE, mã hóa Base64 rồi URL-encode vào tham số truy vấn GET (thường dùng cho AuthnRequest nhỏ), còn HTTP-POST đặt XML mã hóa Base64 vào input ẩn của form tự submit."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Artifact binding trong một tích hợp SAML hoạt động theo cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trình duyệt nhúng toàn bộ assertion plaintext vào URL để SP đọc trực tiếp."
+            explanation: "Sai: Cách làm này làm lộ thông tin assertion qua lịch sử trình duyệt/proxy và vượt giới hạn độ dài URL, trái ngược với mục đích của Artifact binding."
+          - id: "B"
+            answer: "Trình duyệt chuyển artifact; hai bên phân giải qua kênh back-channel."
+            explanation: "Đúng: Ở HTTP-Artifact binding, trình duyệt chỉ mang một tham chiếu ngắn (SAMLart), sau đó bên nhận gọi trực tiếp qua kênh máy-tới-máy (SOAP back-channel) để lấy thông điệp SAML đầy đủ."
+          - id: "C"
+            answer: "SP không thể kết nối IdP và muốn xác minh người dùng bằng email."
+            explanation: "Sai: Artifact binding đòi hỏi SP phải kết nối mạng trực tiếp được tới Artifact Resolution Service của IdP qua back-channel."
+          - id: "D"
+            answer: "SP bỏ qua metadata và lấy khóa ký từ artifact do trình duyệt gửi."
+            explanation: "Sai: SAMLart chỉ là mã tham chiếu ngắn, không chứa khóa ký hay thay thế metadata tin cậy giữa hai bên."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Luồng SSO, Endpoint ACS và Ánh xạ Danh tính"
+    questions:
+      - index: 0
+        question: "Trong SP-initiated SSO, kiểm tra nào liên kết Response với AuthnRequest đã gửi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "So sánh NameID với EntityID của SP để suy ra request ban đầu."
+            explanation: "Sai: NameID đại diện cho người dùng còn EntityID đại diện cho ứng dụng SP; hai trường này không mang thông tin định danh của từng AuthnRequest."
+          - id: "B"
+            answer: "So sánh Destination với IP trình duyệt để nhận diện phiên yêu cầu."
+            explanation: "Sai: Destination là URL endpoint ACS của SP, không phải địa chỉ IP trình duyệt và không gắn với ID phiên yêu cầu cụ thể."
+          - id: "C"
+            answer: "So InResponseTo với ID request còn hiệu lực phía SP."
+            explanation: "Đúng: Thuộc tính InResponseTo trong Response và SubjectConfirmationData phải khớp với ID của AuthnRequest mà SP đã phát sinh, còn hạn và gắn với đúng phiên trình duyệt đang chờ."
+          - id: "D"
+            answer: "Đối chiếu SessionIndex với mã nhân viên trong hồ sơ HR người dùng."
+            explanation: "Sai: SessionIndex dùng để định danh phiên tại IdP phục vụ Single Logout sau này, không phải mã nhân viên hay ID của AuthnRequest."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Rủi ro đặc trưng của IdP-initiated SSO cần được xem xét là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "AuthnRequest luôn bị gửi lặp vì SP không tạo ID cho request đăng nhập."
+            explanation: "Sai: Trong IdP-initiated SSO, SP không hề gửi AuthnRequest ngay từ đầu."
+          - id: "B"
+            answer: "IdP không thể ký assertion khi SP không gửi metadata trước mỗi lần đăng nhập."
+            explanation: "Sai: Metadata được trao đổi trước khi vận hành để thiết lập tin cậy; IdP không cần nhận lại metadata trong mỗi phiên đăng nhập."
+          - id: "C"
+            answer: "Unsolicited Response có thể tạo login CSRF nếu thiếu ràng buộc ngữ cảnh."
+            explanation: "Đúng: Vì không có AuthnRequest và InResponseTo gắn với phiên trình duyệt ban đầu, kẻ tấn công có thể ép nạn nhân gửi một Response hợp lệ của kẻ tấn công tới ACS (login CSRF) nếu SP không kiểm soát hoặc hạn chế luồng IdP-initiated."
+          - id: "D"
+            answer: "Assertion luôn hết hạn ngay vì Response không có InResponseTo."
+            explanation: "Sai: Thời hạn hiệu lực phụ thuộc vào NotBefore/NotOnOrAfter trong Conditions và SubjectConfirmationData, không tự động hết hạn chỉ vì thiếu InResponseTo."
+        correctAnswerId: "C"
+      - index: 2
+        question: "SP nhận Response tại Assertion Consumer Service (ACS); kiểm tra endpoint nào giúp xác nhận đích nhận?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "So Destination và Recipient với ACS đã đăng ký và request."
+            explanation: "Đúng: SP phải xác minh thuộc tính Destination trên Response và Recipient trong SubjectConfirmationData khớp chính xác với URL ACS thực tế đang tiếp nhận (và khớp AssertionConsumerServiceURL đã gửi nếu có)."
+          - id: "B"
+            answer: "So khớp Issuer với địa chỉ email của người dùng cuối trong assertion."
+            explanation: "Sai: Issuer là EntityID của IdP phát hành thông điệp, hoàn toàn không phải địa chỉ email của người dùng."
+          - id: "C"
+            answer: "So khớp SessionIndex với URL trang chủ mà người dùng mở đầu tiên."
+            explanation: "Sai: SessionIndex là định danh phiên phía IdP cho SLO, không phải URL trang đích hay ACS endpoint."
+          - id: "D"
+            answer: "So khớp NameID với EntityID để xác định endpoint nhận phản hồi."
+            explanation: "Sai: NameID là định danh chủ thể đăng nhập, không thể dùng để kiểm tra URL endpoint ACS nhận phản hồi."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Một người đổi email nhưng vẫn đăng nhập qua cùng IdP; cách chọn NameID và liên kết tài khoản nào ổn định hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng NameID transient làm mã người dùng cố định cho mọi phiên và mọi SP."
+            explanation: "Sai: Định dạng transient được thiết kế thay đổi tạm thời theo từng phiên nên không thể dùng để liên kết tài khoản lâu dài."
+          - id: "B"
+            answer: "Dùng email làm khóa chính vì IdP ký assertion nên email không thể đổi."
+            explanation: "Sai: Chữ ký chỉ xác nhận email đúng tại thời điểm phát hành; khi nhân sự đổi tên hoặc đổi domain email, liên kết bằng email sẽ gãy hoặc gây chiếm đoạt tài khoản nếu email cũ được tái cấp."
+          - id: "C"
+            answer: "Dùng display name để ghép tài khoản vì tên thường ổn định hơn username."
+            explanation: "Sai: Tên hiển thị có thể trùng lặp giữa nhiều người và thay đổi theo thời gian, hoàn toàn không phù hợp làm khóa định danh duy nhất."
+          - id: "D"
+            answer: "Dùng NameID persistent, gắn với issuer IdP đã xác minh."
+            explanation: "Đúng: Định danh bất biến (persistent NameID hoặc immutable ID) kết hợp cặp (Issuer, Subject) bảo đảm liên kết tài khoản duy nhất, không bị trùng giữa các IdP và không vỡ khi email thay đổi."
+        correctAnswerId: "D"
+      - index: 4
+        question: "SP ánh xạ AttributeStatement sang hồ sơ nội bộ; nguyên tắc nào giảm rủi ro cấp quyền quá mức?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chấp nhận mọi attribute và group claim rồi tự chuyển thành quyền admin."
+            explanation: "Sai: Tự động nâng quyền từ bất kỳ claim nào chưa lọc dễ dẫn tới leo thang đặc quyền ngoài ý muốn."
+          - id: "B"
+            answer: "Tin thuộc tính do trình duyệt bổ sung nếu trùng tên claim trong assertion."
+            explanation: "Sai: Dữ liệu ngoài phần tử đã ký (như tham số trình duyệt gửi thêm) có thể bị người dùng tự ý giả mạo."
+          - id: "C"
+            answer: "Chỉ nhận thuộc tính cần thiết từ issuer tin cậy và dùng mapping đã duyệt."
+            explanation: "Đúng: Áp dụng danh sách thuộc tính tối thiểu (allowlist) từ phần Assertion đã xác minh chữ ký của đúng IdP tin cậy và ánh xạ vào các role nội bộ được phê duyệt giúp tránh cấp quyền quá mức."
+          - id: "D"
+            answer: "Dùng mọi giá trị NameID làm role vì IdP đã xác thực người dùng."
+            explanation: "Sai: NameID chỉ định danh chủ thể (authentication), không mang ngữ nghĩa phân quyền (authorization) hay vai trò trong ứng dụng."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Chữ ký XML, Điều kiện Assertion và Chống Replay"
+    questions:
+      - index: 0
+        question: "Response được ký nhưng Assertion bên trong không ký; SP cần chú ý điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác minh Response; chỉ dùng Assertion nằm trong Response đó."
+            explanation: "Đúng: Khi chữ ký đặt ở phần tử Response, SP phải xác minh chữ ký hợp lệ bao phủ chính cây Response đó và chỉ trích xuất Assertion nằm trực tiếp trong phạm vi node đã được tham chiếu ký."
+          - id: "B"
+            answer: "Bỏ kiểm tra chữ ký Response nếu Assertion có đủ NameID và Conditions."
+            explanation: "Sai: Nếu bỏ kiểm tra chữ ký Response trong khi Assertion cũng không ký thì kẻ tấn công có thể tự dựng toàn bộ thông điệp giả mạo."
+          - id: "C"
+            answer: "Tin Assertion bất kỳ trong XML vì chữ ký Response bao phủ mọi tài liệu."
+            explanation: "Sai: Chữ ký XML chỉ bảo vệ phần tử được tham chiếu qua URI/Reference; tin vào Assertion tách rời hoặc nằm ngoài phạm vi tham chiếu sẽ mở lỗ hổng signature wrapping."
+          - id: "D"
+            answer: "Chỉ tin khóa trong KeyInfo rồi chấp nhận mọi Assertion lồng nhau."
+            explanation: "Sai: Khóa nhúng trong KeyInfo không tự đáng tin nếu chưa đối chiếu với trust anchor trong metadata, và chấp nhận Assertion lồng nhau bất kỳ dễ bị chèn node giả."
+        correctAnswerId: "A"
+      - index: 1
+        question: "XML Signature Wrapping có thể đánh lừa SP bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay đổi thời gian hệ thống để NotOnOrAfter luôn nằm trong tương lai."
+            explanation: "Sai: Đây là sai lệch hoặc giả mạo đồng hồ, không phải kỹ thuật XML Signature Wrapping (XSW)."
+          - id: "B"
+            answer: "Mã hóa NameID bằng khóa SP để trình duyệt không đọc được định danh."
+            explanation: "Sai: Mã hóa định danh là tính năng bảo mật hợp lệ của SAML, không phải cách qua mặt chữ ký XML."
+          - id: "C"
+            answer: "Gửi cùng một AuthnRequest nhiều lần để tạo hai phiên độc lập."
+            explanation: "Sai: Gửi lại thông điệp là replay attack chứ không phải thao túng cấu trúc cây XML giữa bước xác minh chữ ký và bước đọc dữ liệu."
+          - id: "D"
+            answer: "Đặt assertion khác vào node ứng dụng đọc, còn chữ ký bảo vệ node khác."
+            explanation: "Đúng: Tấn công XSW khai thác sự bất đồng nhất giữa bộ xác minh chữ ký (kiểm tra phần tử có ID khớp Reference) và logic nghiệp vụ (đọc Assertion đầu tiên hoặc theo đường dẫn XPath khác), cho phép chèn Assertion giả mạo."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Vì sao canonicalization quan trọng khi xác minh XML Signature?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã hóa XML thành ciphertext để bảo vệ bí mật của assertion."
+            explanation: "Sai: Canonicalization (C14N) không mã hóa dữ liệu; nó chỉ biến đổi biểu diễn cú pháp XML về dạng chuẩn."
+          - id: "B"
+            answer: "Thay thế việc kiểm tra chữ ký bằng so sánh chuỗi XML thô."
+            explanation: "Sai: So sánh chuỗi thô không xác minh được tính xác thực mật mã và dễ gãy khi thứ tự thuộc tính hoặc khoảng trắng thay đổi."
+          - id: "C"
+            answer: "Tự động loại bỏ mọi node không hợp lệ theo schema SAML."
+            explanation: "Sai: Chuẩn hóa XML không thực hiện kiểm tra XSD schema hay lọc bỏ các phần tử sai cấu trúc SAML."
+          - id: "D"
+            answer: "Chuẩn hóa XML để hai bên tính chữ ký trên cùng biểu diễn."
+            explanation: "Đúng: XML cho phép nhiều cách viết tương đương về ngữ nghĩa (khoảng trắng, thứ tự thuộc tính, khai báo namespace), nên Canonicalization (như Exclusive C14N) bảo đảm IdP ký và SP xác minh trên cùng chuỗi byte."
+        correctAnswerId: "D"
+      - index: 3
+        question: "SP kiểm tra Conditions của Assertion; cách diễn giải NotBefore và NotOnOrAfter nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "NotBefore là hạn cuối và NotOnOrAfter là thời điểm bắt đầu hiệu lực."
+            explanation: "Sai: Ý nghĩa bị đảo ngược; NotBefore là mốc bắt đầu có hiệu lực còn NotOnOrAfter là mốc hết hiệu lực."
+          - id: "B"
+            answer: "Kiểm tra khoảng hiệu lực và cho phép clock skew có giới hạn."
+            explanation: "Đúng: Assertion chỉ hợp lệ khi thời gian hiện tại thỏa mãn NotBefore <= now < NotOnOrAfter, có thể cộng/trừ một độ lệch đồng hồ (clock skew) nhỏ được cấu hình chặt chẽ."
+          - id: "C"
+            answer: "Hai giá trị chỉ dùng để ghi log, không ảnh hưởng quyết định chấp nhận."
+            explanation: "Sai: Bỏ qua điều kiện thời gian khiến assertion hết hạn từ lâu vẫn có thể bị tái sử dụng vô thời hạn."
+          - id: "D"
+            answer: "Chỉ cần một trong hai mốc hợp lệ là SP có thể chấp nhận assertion."
+            explanation: "Sai: Cả hai điều kiện biên thời gian (nếu xuất hiện) đều phải được thỏa mãn đồng thời để đảm bảo cửa sổ hiệu lực hợp lệ."
+        correctAnswerId: "B"
+      - index: 4
+        question: "AudienceRestriction trong Assertion bảo vệ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giới hạn assertion cho đúng trình duyệt đã gửi AuthnRequest ban đầu."
+            explanation: "Sai: AudienceRestriction kiểm tra định danh ứng dụng SP nhận assertion, không định danh phiên trình duyệt."
+          - id: "B"
+            answer: "Giới hạn assertion cho đúng SP hoặc audience được chỉ định."
+            explanation: "Đúng: Kiểm tra EntityID của SP nằm trong danh sách Audience ngăn kẻ tấn công lấy assertion hợp lệ cấp cho SP A rồi gửi sang SP B (cross-SP replay)."
+          - id: "C"
+            answer: "Xác định nhóm người dùng được phép truy cập từng chức năng của SP."
+            explanation: "Sai: Phân quyền theo nhóm người dùng dựa vào AttributeStatement hoặc chính sách nội bộ của SP, không phải AudienceRestriction."
+          - id: "D"
+            answer: "Chỉ định CA nào được phép phát hành chứng thư TLS cho IdP."
+            explanation: "Sai: AudienceRestriction là điều kiện phạm vi ứng dụng đích trong Assertion, không liên quan tới hạ tầng CA hay TLS."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Với bearer SubjectConfirmationData, SP cần kiểm tra tập điều kiện nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Recipient, thời hạn và InResponseTo nếu có request tương ứng."
+            explanation: "Đúng: Theo hồ sơ Web Browser SSO (bearer), SP bắt buộc kiểm tra Recipient khớp ACS URL của mình, NotOnOrAfter chưa hết hạn, và InResponseTo khớp AuthnRequest đã gửi trong luồng SP-initiated."
+          - id: "B"
+            answer: "Email, display name và nhóm người dùng do trình duyệt gửi kèm."
+            explanation: "Sai: Đây là các thuộc tính hồ sơ người dùng và dữ liệu không đáng tin từ trình duyệt, không thuộc cấu trúc SubjectConfirmationData."
+          - id: "C"
+            answer: "EntityID của IdP, địa chỉ IP và phiên bản trình duyệt người dùng."
+            explanation: "Sai: SubjectConfirmationData cho bearer assertion không dựa vào User-Agent hay ép khớp IP trình duyệt (dễ sai lệch qua NAT/di động)."
+          - id: "D"
+            answer: "KeyInfo, thuật toán nén và thời gian tạo file metadata của đối tác."
+            explanation: "Sai: Các thông tin này thuộc phần chữ ký XML, binding hoặc metadata, không phải điều kiện xác nhận chủ thể bearer."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Cơ chế nào ngăn một Assertion hợp lệ bị gửi lại để tạo thêm phiên đăng nhập?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ kiểm tra chữ ký mỗi lần vì chữ ký hợp lệ ngăn phát lại thông điệp."
+            explanation: "Sai: Chữ ký chỉ chứng minh dữ liệu không bị sửa đổi; một Assertion đã ký vẫn hợp lệ về mặt toán học nếu bị gửi lại trong khoảng NotOnOrAfter."
+          - id: "B"
+            answer: "Xóa Assertion ID ngay sau khi parse để giảm dung lượng bộ nhớ."
+            explanation: "Sai: Nếu không lưu lại các Assertion ID đã tiêu thụ thì SP không có cơ sở nhận biết thông điệp đó đã từng được dùng trước đó."
+          - id: "C"
+            answer: "Lưu Assertion ID đã dùng trong replay cache suốt cửa sổ chấp nhận."
+            explanation: "Đúng: Ghi nhận ID duy nhất của Assertion vào replay cache (TTL tối thiểu bằng thời hạn hiệu lực NotOnOrAfter cộng clock skew) và từ chối mọi ID trùng lặp bảo đảm mỗi Assertion chỉ dùng một lần."
+          - id: "D"
+            answer: "Dùng NameID làm nonce chung cho mọi assertion của cùng người dùng."
+            explanation: "Sai: NameID lặp lại trong mỗi lần đăng nhập của cùng một người dùng, không phải giá trị duy nhất cho từng Assertion."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Phòng vệ RelayState, XML Parser và Vòng đời Tin cậy"
+    questions:
+      - index: 0
+        question: "RelayState được trả về sau SSO; cách nào hạn chế open redirect và sửa đổi trạng thái?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chấp nhận URL tuyệt đối do trình duyệt gửi vì Response đã ký từ IdP."
+            explanation: "Sai: Trong SAML, tham số RelayState nằm ngoài XML Response nên không được bảo vệ bởi chữ ký của IdP và có thể bị chỉnh sửa trên trình duyệt."
+          - id: "B"
+            answer: "Ràng buộc RelayState với phiên/request và đích điều hướng cho phép."
+            explanation: "Đúng: Dùng token tham chiếu ngẫu nhiên gắn với phiên hoặc xác thực chặt RelayState theo allowlist đường dẫn nội bộ/origin hợp lệ giúp chặn open redirect và giả mạo trạng thái điều hướng."
+          - id: "C"
+            answer: "Dùng RelayState làm nơi chứa access token để SP khôi phục phiên."
+            explanation: "Sai: RelayState đi qua trình duyệt dưới dạng tham số URL hoặc form không ký; đặt token nhạy cảm tại đây sẽ gây lộ lọt và chiếm quyền phiên."
+          - id: "D"
+            answer: "Bỏ kiểm tra RelayState vì binding POST luôn bảo đảm tính toàn vẹn của nó."
+            explanation: "Sai: Người dùng hoặc kẻ tấn công vẫn có thể thay đổi giá trị RelayState trong biểu mẫu HTTP POST trước khi gửi về ACS."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Cấu hình XML parser cho endpoint SAML nên làm gì để phòng XXE?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bật external entity nhưng giới hạn số ký tự trong NameID."
+            explanation: "Sai: Giới hạn độ dài NameID không ngăn được parser phân giải các thực thể ngoài đọc tệp cục bộ hoặc thực hiện SSRF."
+          - id: "B"
+            answer: "Cho phép DTD nội bộ và chỉ chặn URL HTTP trong document."
+            explanation: "Sai: DTD nội bộ vẫn cho phép khai báo entity tấn công (như Billion Laughs DoS) hoặc dùng giao thức khác như file:// hay https://."
+          - id: "C"
+            answer: "Tắt DTD và external entity; chặn truy cập tài nguyên ngoài."
+            explanation: "Đúng: Vô hiệu hóa hoàn toàn xử lý DOCTYPE/DTD, external general entities và external parameter entities ngay ở bước cấu hình XML parser trước khi parse payload SAML sẽ triệt tiêu lỗ hổng XXE."
+          - id: "D"
+            answer: "Tải schema từ URL trong XML rồi xác minh chữ ký sau khi parse."
+            explanation: "Sai: Việc parser tự tải schema hoặc tài nguyên từ URL bên ngoài trước khi xác minh chữ ký chính là bề mặt khai thác SSRF và XXE."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Một endpoint SAML nhận XML rất lớn với cây lồng sâu; kiểm soát nào giảm nguy cơ parser DoS?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng timeout vô hạn để parser hoàn tất thông điệp của đối tác."
+            explanation: "Sai: Mở timeout vô hạn khiến worker bị treo lâu hơn khi gặp payload độc hại, làm cạn kiệt tài nguyên dịch vụ nhanh hơn."
+          - id: "B"
+            answer: "Tắt schema validation và signature verification để giảm CPU xử lý."
+            explanation: "Sai: Bỏ qua xác minh chữ ký sẽ phá vỡ hoàn toàn tính bảo mật của SAML để đánh đổi hiệu năng."
+          - id: "C"
+            answer: "Chấp nhận mọi độ sâu XML nếu thông điệp có chứng thư ký hợp lệ."
+            explanation: "Sai: Endpoint phải parse XML trước khi xác minh được chữ ký, nên giới hạn phải áp dụng ngay từ tầng HTTP và XML parser."
+          - id: "D"
+            answer: "Giới hạn kích thước, độ sâu, số node và thời gian xử lý XML."
+            explanation: "Đúng: Áp đặt giới hạn kích thước request body trước khi giải mã/parse, giới hạn độ sâu lồng nhau, số phần tử, entity expansion và timeout xử lý giúp ngăn cạn kiệt CPU/bộ nhớ."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Metadata SAML được tải định kỳ từ đối tác; cách nào giảm nguy cơ trust bị thay đổi trái phép?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự động tin mọi metadata mới vì endpoint tải xuống vẫn dùng HTTPS."
+            explanation: "Sai: Nếu máy chủ phân phối metadata bị xâm nhập hoặc cấu hình sai, HTTPS vẫn phục vụ metadata độc hại chứa khóa ký giả mạo."
+          - id: "B"
+            answer: "Xác minh chữ ký metadata theo trust anchor đã thiết lập."
+            explanation: "Đúng: Yêu cầu metadata được ký số bằng khóa tin cậy đã ghim trước (metadata signing trust anchor), kiểm tra schema/hiệu lực validUntil và cảnh báo khi có thay đổi khóa hoặc endpoint."
+          - id: "C"
+            answer: "Chỉ so sánh EntityID và bỏ qua thay đổi khóa hoặc ACS endpoint."
+            explanation: "Sai: Kẻ tấn công vẫn giữ nguyên EntityID khi chèn ACS URL giả để đánh cắp assertion hoặc thay chứng thư ký mới."
+          - id: "D"
+            answer: "Chấp nhận chứng thư mới nếu metadata có thời điểm cập nhật gần đây."
+            explanation: "Sai: Dấu thời gian cập nhật có thể tự khai báo, không chứng minh được thay đổi đến từ đối tác hợp lệ."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi rollover signing certificate, cách chuyển đổi nào giảm gián đoạn SSO?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa khóa cũ ngay khi tạo khóa mới rồi yêu cầu người dùng đăng nhập lại."
+            explanation: "Sai: Xóa khóa cũ tức thời sẽ làm lỗi toàn bộ assertion đang lưu chuyển hoặc các đối tác chưa kịp cập nhật metadata mới."
+          - id: "B"
+            answer: "Đổi khóa ở SP trước và giữ IdP dùng khóa cũ đến hết quý tiếp theo."
+            explanation: "Sai: Nếu SP chỉ tin khóa mới mà IdP vẫn ký bằng khóa cũ thì toàn bộ luồng đăng nhập sẽ thất bại ngay lập tức."
+          - id: "C"
+            answer: "Công bố khóa mới trước, cho phép chồng lấn và xác nhận hai bên đồng bộ."
+            explanation: "Đúng: Quy trình rollover an toàn công bố đồng thời cả chứng thư cũ và mới trong metadata (giai đoạn dual-cert overlap), xác nhận bên xác minh đã nạp khóa mới, chuyển sang ký bằng khóa mới rồi mới gỡ khóa cũ."
+          - id: "D"
+            answer: "Giữ nguyên khóa cũ vĩnh viễn để mọi assertion lịch sử luôn xác minh được."
+            explanation: "Sai: Giữ khóa cũ vô thời hạn làm tăng rủi ro nếu khóa cũ từng bị lộ hoặc yếu đi theo thời gian; assertion SSO có tuổi thọ rất ngắn và không cần xác minh lâu dài."
+        correctAnswerId: "C"
+  - groupID: 5
+    groupName: "Mã hóa Assertion, Single Logout và Ngữ cảnh Xác thực"
+    questions:
+      - index: 0
+        question: "Encrypted Assertion thường được dùng để bảo vệ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay thế chữ ký để SP không cần xác minh nguồn phát hành assertion."
+            explanation: "Sai: Mã hóa chỉ bảo đảm tính bí mật (confidentiality), không chứng minh được nguồn phát hành nếu thiếu chữ ký số (integrity/authenticity)."
+          - id: "B"
+            answer: "Giữ bí mật assertion khỏi bên trung gian qua trình duyệt."
+            explanation: "Đúng: Vì SAML Response thường đi qua trình duyệt người dùng (front-channel), EncryptedAssertion ngăn người dùng cuối, extension trình duyệt hoặc các bên trung gian đọc được dữ liệu nhạy cảm bên trong."
+          - id: "C"
+            answer: "Ngăn SP đọc NameID sau khi đã giải mã assertion bằng khóa của mình."
+            explanation: "Sai: SP là đích nhận hợp pháp nên sau khi giải mã bằng khóa riêng của mình, SP phải đọc được NameID và thuộc tính để tạo phiên."
+          - id: "D"
+            answer: "Mã hóa metadata để trình duyệt không thể tìm ACS endpoint của SP."
+            explanation: "Sai: EncryptedAssertion bảo vệ phần tử Assertion trong giao dịch SSO, không mã hóa tệp metadata công khai."
+        correctAnswerId: "B"
+      - index: 1
+        question: "SP cần giải mã EncryptedAssertion; khóa hoặc chứng thư nào được dùng cho mục đích này?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Private key khớp với encryption certificate của SP."
+            explanation: "Đúng: IdP dùng khóa công khai trong chứng thư mã hóa (use=\"encryption\") thuộc metadata của SP để bọc khóa phiên, nên SP dùng private key tương ứng của chính mình để giải mã."
+          - id: "B"
+            answer: "Khóa riêng của IdP dùng để ký Response gửi tới ACS endpoint."
+            explanation: "Sai: Khóa riêng của IdP nằm ở phía IdP dùng cho mục đích ký số, không dùng để SP giải mã dữ liệu gửi cho SP."
+          - id: "C"
+            answer: "Chứng thư TLS của trình duyệt dùng trong kết nối HTTPS tới SP."
+            explanation: "Sai: Kết nối HTTPS kết thúc ở tầng truyền tải; chứng thư TLS của server hay client không dùng để giải mã phần tử XML EncryptedAssertion."
+          - id: "D"
+            answer: "Bất kỳ chứng thư ký nào của đối tác có cùng tên EntityID."
+            explanation: "Sai: Chứng thư ký của đối tác không chứa private key của SP và cũng phục vụ mục đích xác minh chữ ký chứ không phải giải mã."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Trong SAML Single Logout, front-channel, back-channel và SessionIndex liên quan thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Front-channel qua browser, back-channel trực tiếp; SessionIndex xác định phiên."
+            explanation: "Đúng: SLO có thể chuyển LogoutRequest/LogoutResponse qua trình duyệt (Redirect/POST) hoặc máy chủ-tới-máy chủ (SOAP back-channel), và SessionIndex xác định đúng phiên đăng nhập cần chấm dứt."
+          - id: "B"
+            answer: "Front-channel dùng XML Signature, back-channel chỉ mã hóa; SessionIndex là Assertion ID."
+            explanation: "Sai: Cả hai kênh đều cần cơ chế bảo vệ toàn vẹn/xác thực, và SessionIndex là định danh phiên tại IdP chứ không phải Assertion ID."
+          - id: "C"
+            answer: "Front-channel dành cho IdP-initiated, back-channel cho SP-initiated; SessionIndex là EntityID."
+            explanation: "Sai: Việc chọn front-channel hay back-channel là lựa chọn binding trong cấu hình SLO cho cả hai chiều, và SessionIndex không phải EntityID."
+          - id: "D"
+            answer: "Cả hai đều xóa tài khoản; SessionIndex xác định group membership cần thu hồi."
+            explanation: "Sai: Single Logout chỉ chấm dứt phiên đăng nhập hiện hành, không xóa tài khoản hay thay đổi nhóm quyền người dùng."
+        correctAnswerId: "A"
+      - index: 3
+        question: "ForceAuthn trong AuthnRequest yêu cầu IdP làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không tương tác với người dùng và chỉ trả kết quả nếu đã có phiên."
+            explanation: "Sai: Mô tả này là hành vi của cờ IsPassive=\"true\", không phải ForceAuthn."
+          - id: "B"
+            answer: "Bỏ qua MFA để hoàn tất đăng nhập nhanh cho ứng dụng SP."
+            explanation: "Sai: ForceAuthn buộc xác thực lại để tăng độ tươi mới của phiên (step-up/fresh auth), không phải để bỏ qua MFA."
+          - id: "C"
+            answer: "Tự động đăng xuất mọi SP khác trước khi xác thực người dùng."
+            explanation: "Sai: ForceAuthn chỉ yêu cầu IdP xác thực lại người dùng cho phiên yêu cầu hiện tại, không thực hiện Single Logout các SP khác."
+          - id: "D"
+            answer: "Xác thực lại người dùng trực tiếp thay vì tái sử dụng phiên IdP cũ."
+            explanation: "Đúng: Khi ForceAuthn=\"true\", IdP phải yêu cầu người dùng thực hiện lại quy trình xác thực (thay vì âm thầm dùng SSO session sẵn có) và SP nên đối chiếu AuthnInstant để xác nhận."
+        correctAnswerId: "D"
+      - index: 4
+        question: "IsPassive khác ForceAuthn như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "IsPassive yêu cầu xử lý không tương tác; ForceAuthn yêu cầu xác thực mới."
+            explanation: "Đúng: IsPassive=\"true\" yêu cầu IdP không hiển thị giao diện tương tác (trả lỗi NoPassive nếu chưa có phiên hợp lệ), trong khi ForceAuthn=\"true\" buộc người dùng xác thực lại từ đầu."
+          - id: "B"
+            answer: "IsPassive buộc xác thực mới; ForceAuthn cấm hiển thị giao diện đăng nhập."
+            explanation: "Sai: Hai khái niệm đã bị hoán đổi hoàn toàn với nhau."
+          - id: "C"
+            answer: "Cả hai đều yêu cầu IdP bỏ qua phiên hiện có và chạy MFA mới."
+            explanation: "Sai: IsPassive thực chất tận dụng phiên IdP đang có mà không tương tác, trái ngược với ForceAuthn."
+          - id: "D"
+            answer: "IsPassive chỉ áp dụng cho logout; ForceAuthn chỉ áp dụng cho metadata."
+            explanation: "Sai: Cả IsPassive và ForceAuthn đều là thuộc tính của phần tử AuthnRequest trong luồng đăng nhập SSO."
+        correctAnswerId: "A"
+      - index: 5
+        question: "SP cần đánh giá mức xác thực được IdP tuyên bố; trường nào có ý nghĩa liên quan?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Attribute NameFormat trong AttributeStatement."
+            explanation: "Sai: NameFormat chỉ mô tả quy ước đặt tên của các thuộc tính người dùng, không biểu thị phương thức hay độ mạnh xác thực."
+          - id: "B"
+            answer: "NameID Format trong SubjectConfirmationData."
+            explanation: "Sai: NameID Format thuộc phần tử Subject/NameID để mô tả loại định danh (như emailAddress, persistent), không biểu thị ngữ cảnh xác thực."
+          - id: "C"
+            answer: "AuthnContextClassRef trong AuthnStatement."
+            explanation: "Đúng: AuthnContextClassRef (nằm trong AuthnStatement/AuthnContext) cho biết phương thức hoặc mức bảo đảm xác thực mà IdP đã sử dụng (ví dụ mật khẩu, chứng thư, MFA)."
+          - id: "D"
+            answer: "Destination trong Response header."
+            explanation: "Sai: Destination chỉ là URL ACS tiếp nhận thông điệp SAML Response."
+        correctAnswerId: "C"
+      - index: 6
+        question: "SP yêu cầu MFA nhưng Assertion chỉ cho biết người dùng đã được xác thực; điều gì cần làm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Suy ra MFA đã dùng vì IdP đã ký Assertion hợp lệ."
+            explanation: "Sai: Chữ ký hợp lệ chỉ chứng minh Assertion do IdP phát hành, không chứng minh người dùng đã đi qua bước xác thực đa yếu tố."
+          - id: "B"
+            answer: "Dùng số lượng AttributeStatement để ước lượng số yếu tố xác thực."
+            explanation: "Sai: Số lượng thuộc tính hồ sơ (tên, phòng ban, email) hoàn toàn không liên quan tới số yếu tố xác thực đã kiểm tra."
+          - id: "C"
+            answer: "Chấp nhận bất kỳ AuthnContext nào nếu NotOnOrAfter còn hiệu lực."
+            explanation: "Sai: Thời hạn hiệu lực của Assertion không thay thế được yêu cầu về độ mạnh xác thực; chấp nhận AuthnContext yếu (như PasswordProtectedTransport) sẽ bỏ qua chính sách MFA."
+          - id: "D"
+            answer: "Đánh giá AuthnContext theo trust và assurance đã thỏa thuận."
+            explanation: "Đúng: SP phải kiểm tra giá trị AuthnContextClassRef (hoặc claim xác thực thỏa thuận trước giữa SP và IdP) khớp với mức assurance yêu cầu MFA, và từ chối hoặc yêu cầu step-up nếu không đạt."
+        correctAnswerId: "D"
+  - groupID: 6
+    groupName: "Đa IdP, Xử lý Lỗi, Vận hành và Kiểm thử Bảo mật"
+    questions:
+      - index: 0
+        question: "Một SP liên kết với nhiều IdP; kiểm tra nào ngăn assertion từ tenant khác được chấp nhận?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chấp nhận mọi issuer đã ký bởi bất kỳ chứng thư nào trong hệ thống."
+            explanation: "Sai: Kho tin cậy dùng chung không ràng buộc khóa với từng Issuer cho phép IdP của tenant A ký giả mạo Assertion nhận làm người dùng của tenant B."
+          - id: "B"
+            answer: "Chỉ kiểm tra email domain vì người dùng cùng domain thuộc một tenant."
+            explanation: "Sai: Nếu không ràng buộc khóa ký theo từng IdP/tenant, bất kỳ IdP tin cậy nào khác vẫn có thể phát hành Assertion mang email thuộc domain nạn nhân (cross-tenant impersonation)."
+          - id: "C"
+            answer: "Ràng buộc issuer, audience, khóa và tenant theo từng IdP."
+            explanation: "Đúng: Trong kiến trúc multi-IdP/multi-tenant, SP phải cô lập cấu hình tin cậy theo từng tenant: xác minh Issuer khớp đúng chứng thư ký riêng của IdP đó, đúng Audience và chỉ ánh xạ người dùng vào đúng tenant tương ứng."
+          - id: "D"
+            answer: "Dùng một khóa chung cho mọi IdP và bỏ qua EntityID trong Response."
+            explanation: "Sai: Chia sẻ khóa và bỏ qua EntityID xóa bỏ hoàn toàn ranh giới cách ly giữa các tổ chức/tenant."
+        correctAnswerId: "C"
+      - index: 1
+        question: "SAML Response có StatusCode báo lỗi từ IdP; SP nên phản ứng thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo phiên hạn chế vì chữ ký Response hợp lệ đã chứng minh người dùng."
+            explanation: "Sai: Response báo lỗi đồng nghĩa quá trình xác thực tại IdP không thành công; tạo bất kỳ phiên nào đều vi phạm logic bảo mật."
+          - id: "B"
+            answer: "Không tạo phiên và xử lý lỗi theo trạng thái đã xác minh."
+            explanation: "Đúng: SP chỉ được tiếp tục xác thực khi StatusCode là Success; với mọi mã lỗi khác (như AuthnFailed, RequestDenied, NoPassive), phải từ chối cấp phiên, ghi log chẩn đoán và hiển thị thông báo an toàn."
+          - id: "C"
+            answer: "Bỏ qua StatusCode nếu Assertion có NameID và AttributeStatement."
+            explanation: "Sai: Khi StatusCode không phải Success, SP tuyệt đối không được tin cậy hay tiêu thụ dữ liệu bên trong để đăng nhập."
+          - id: "D"
+            answer: "Thử dùng Assertion cũ trong replay cache để duy trì trải nghiệm đăng nhập."
+            explanation: "Sai: Tái sử dụng Assertion cũ là lỗi replay nghiêm trọng và cấp quyền trái phép khi IdP vừa từ chối xác thực."
+        correctAnswerId: "B"
+      - index: 2
+        question: "ACS endpoint cần chống flood và thông điệp SAML quá lớn; biện pháp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép mọi request Internet nếu Content-Type là application/samlresponse."
+            explanation: "Sai: Content-Type có thể giả mạo tùy ý và không ngăn được flood request hay payload XML khổng lồ."
+          - id: "B"
+            answer: "Tăng số worker không giới hạn để xử lý mọi burst từ trình duyệt."
+            explanation: "Sai: Mở rộng không giới hạn trước payload độc hại dễ dẫn tới cạn kiệt CPU/RAM hoặc quá tải hệ thống phía sau."
+          - id: "C"
+            answer: "Chỉ giới hạn số lần đăng nhập theo NameID sau khi parse XML hoàn tất."
+            explanation: "Sai: Nếu đợi parse xong XML mới kiểm soát lưu lượng thì kẻ tấn công đã tiêu tốn xong tài nguyên CPU/RAM của XML parser."
+          - id: "D"
+            answer: "Rate limit, giới hạn body và kiểm soát tài nguyên parse."
+            explanation: "Đúng: Bảo vệ ACS từ tầng biên bằng rate limiting, chặn kích thước body/tham số SAMLRequest/SAMLResponse trước khi decode/decompress (chống zip/DEFLATE bomb) và giới hạn tài nguyên XML parser."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Audit log SAML cần hỗ trợ điều tra mà không làm lộ dữ liệu nhạy cảm; nên ghi gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Toàn bộ assertion, NameID, thuộc tính và khóa riêng để tái hiện giao dịch."
+            explanation: "Sai: Ghi toàn bộ assertion/thuộc tính làm lộ PII ra kho log, còn ghi private key là vi phạm nghiêm trọng có thể dẫn tới giải mã/giả mạo toàn bộ hệ thống."
+          - id: "B"
+            answer: "Correlation ID, issuer, kết quả xác minh, thời điểm và mã lỗi."
+            explanation: "Đúng: Nhật ký kiểm toán cần ghi các trường truy vết an toàn gồm correlation/request ID, Assertion ID, Issuer, trạng thái chấp nhận/từ chối, timestamp và mã lý do lỗi mà không chứa secret hay PII thô không cần thiết."
+          - id: "C"
+            answer: "Cookie phiên, RelayState thô và token đăng nhập để tìm nguyên nhân lỗi."
+            explanation: "Sai: Lưu cookie phiên và token trong log cho phép người đọc log hoặc kẻ chiếm được kho log thực hiện session hijacking."
+          - id: "D"
+            answer: "Mật khẩu người dùng cùng payload XML trước và sau khi giải mã."
+            explanation: "Sai: Trong SAML, SP không có mật khẩu người dùng, và việc lưu payload XML giải mã thô gây phơi nhiễm dữ liệu nhạy cảm."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Một đội muốn kiểm thử phòng vệ SAML trước khi tích hợp production; kịch bản kiểm thử nào đánh giá phòng vệ hiệu quả nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thử sai chữ ký, audience, recipient, hết hạn, replay và XML wrapping."
+            explanation: "Đúng: Bộ negative security tests tác động vào chữ ký bị sửa/thiếu, sai Audience/Recipient/Destination, hết hạn NotOnOrAfter, phát lại Assertion ID, XXE và XML Signature Wrapping xác minh trực tiếp các kiểm soát phòng vệ cốt lõi của SP."
+          - id: "B"
+            answer: "Thử đăng nhập thành công với một tài khoản qua nhiều trình duyệt khác nhau."
+            explanation: "Sai: Kiểm thử happy-path chỉ chứng minh tích hợp hoạt động bình thường, không phát hiện được lỗ hổng nếu SP bỏ qua bước xác minh chữ ký hay điều kiện bảo mật."
+          - id: "C"
+            answer: "Thử tải metadata định kỳ và đo thời gian phản hồi tại ACS endpoint."
+            explanation: "Sai: Đo hiệu năng và tải metadata chỉ kiểm tra tính sẵn sàng cơ bản, không đánh giá được khả năng chống giả mạo Assertion."
+          - id: "D"
+            answer: "Thử đổi giao diện đăng nhập SP và kiểm tra phiên sau khi đóng trình duyệt."
+            explanation: "Sai: Kiểm tra giao diện và hành vi cookie trình duyệt không kiểm chứng được các lớp phòng vệ mật mã và cấu trúc XML của SAML."
+        correctAnswerId: "A"

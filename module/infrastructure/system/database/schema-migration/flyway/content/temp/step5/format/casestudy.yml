@@ -1,0 +1,665 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Khởi tạo lịch sử, xung đột phiên bản và bất biến migration"
+    cases:
+      - index: 0
+        situation: "Một nhóm phát triển ứng dụng quản lý bán hàng chuyển từ việc sửa bảng trực tiếp trên MySQL sang Flyway; production đã có hơn 80 bảng và dữ liệu nhiều năm, nên họ cần xây dựng mốc quản lý phiên bản mà không làm hệ thống cố tạo lại các bảng đang tồn tại."
+        resolve: "Trích xuất cấu trúc hiện tại của production thành một bản migration khởi tạo `V1__baseline_schema.sql` (chỉ chứa DDL sạch, không chứa dữ liệu) để các môi trường mới/CI/local dựng đúng nền tảng. Sau đó trên database production đang chạy (chưa có bảng `flyway_schema_history`), thực hiện `flyway baseline` với `baselineVersion=1` (hoặc cấu hình `baseline-on-migrate: true` một lần duy nhất có kiểm soát kèm `baseline-version: 1`) để Flyway tạo bảng lịch sử và đánh dấu `V1` đã áp dụng mà không chạy lại các lệnh `CREATE TABLE`, rồi mọi thay đổi tiếp theo bắt đầu từ `V2__...`."
+        knowledge: "Cơ chế Flyway Baseline (`flyway baseline` / `baselineOnMigrate`), vai trò của `baselineVersion` trong việc đánh dấu mốc lịch sử trên cơ sở dữ liệu đã tồn tại, và quy tắc kết hợp baseline script cho môi trường trống với lịch sử đánh dấu trên production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hai lập trình viên làm việc trên hai nhánh Git độc lập đều tạo migration phiên bản V12 để bổ sung các cột khác nhau; khi hợp nhất vào nhánh chính, pipeline Flyway không thể xác định một chuỗi thay đổi hợp lệ trước ngày phát hành."
+        resolve: "Người merge nhánh vào `main` sau bắt buộc phải đổi số phiên bản file của mình thành phiên bản kế tiếp chưa sử dụng trên `main` (ví dụ `V13__...`) trước khi hợp nhất, đồng thời kiểm tra lại xem có xung đột cột/ràng buộc với `V12` đã vào trước hay không. Để ngăn lỗi lọt qua review, thiết lập CI gate chạy `flyway validate` hoặc kiểm tra trùng tiền tố phiên bản trên mọi Pull Request và cân nhắc đặt phiên bản theo timestamp (`YYYYMMDDHHmmss`) nếu nhiều nhóm phát triển song song mạnh."
+        knowledge: "Quy tắc tính duy nhất của số phiên bản (Version Uniqueness) trong Flyway, xử lý xung đột phiên bản trên nhánh Git bằng đánh số lại trước khi hợp nhất, và đánh đổi giữa đánh số tuần tự (`V1`, `V2`) với timestamp (`V20261128140000`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dự án phát triển liên tục đặt tên migration theo số tăng dần, nhưng bản sửa lỗi khẩn cấp V18 được phát hành trước khi nhánh tính năng V17 nhập vào main; đội phát triển cần đánh giá cách xử lý migration có phiên bản thấp hơn phiên bản đã áp dụng."
+        resolve: "Mặc định Flyway từ chối chạy `V17` khi `V18` đã nằm trong `flyway_schema_history` để bảo vệ thứ tự tuyến tính. Cách xử lý chuẩn và an toàn nhất là đổi tên `V17` trên nhánh tính năng thành `V19` (lớn hơn `V18`) trước khi merge vào `main`, bảo đảm lịch sử luôn tiến về phía trước và dễ tái lập trên mọi môi trường. Chỉ cân nhắc bật `outOfOrder: true` trong tình huống đặc biệt đã kiểm chứng kỹ `V17` hoàn toàn độc lập với `V18` và phải đồng bộ cờ này nhất quán trên mọi môi trường."
+        knowledge: "Khái niệm Out-of-Order Migration (`flyway.outOfOrder`), nguyên nhân Flyway chặn version nhỏ hơn version đã áp dụng để bảo toàn tính xác định của lịch sử nâng cấp, và ưu tiên chiến lược đổi số tiến thay vì bật `outOfOrder`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng thương mại phát hành schema mới mỗi tuần; một file V25 đã chạy ở production bị sửa để thêm giá trị mặc định sau khi kiểm thử, khiến Flyway báo checksum không khớp trong lần khởi động dịch vụ tiếp theo."
+        resolve: "Vi phạm nguyên tắc bất biến của Versioned Migration: Flyway lưu mã băm checksum của file vào `flyway_schema_history` và từ chối chạy khi file đã áp dụng bị sửa đổi. Tuyệt đối không chạy `repair` để hợp thức hóa việc sửa file cũ trên production vì bản sửa sẽ không bao giờ được thực thi lại trên DB đã chạy `V25`, làm production thiếu giá trị mặc định mới! Hãy hoàn nguyên file `V25` về đúng nội dung cũ đã chạy ở production (khớp checksum) và tạo một migration mới `V26__add_default_...sql` để bổ sung giá trị mặc định."
+        knowledge: "Tính Bất Biến (Immutability) của Versioned Migration, cơ chế kiểm chứng toàn vẹn bằng Checksum trong `flyway_schema_history`, và nguyên tắc sửa lỗi bằng migration tiến mới (forward-fix) thay cho chỉnh sửa lịch sử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm vận hành phát hiện migration V31 có lỗi chính tả trong tên cột nhưng đã chạy thành công trên staging và production; việc thay nội dung file cũ được đề xuất như cách sửa nhanh, trong khi lịch sử schema của các môi trường phải được giữ nhất quán."
+        resolve: "Tuyệt đối từ chối sửa lại file `V31` cũ vì `V31` đã thực thi và ghi checksum trên cả staging lẫn production; sửa tại chỗ sẽ phá vỡ `validate` trên các môi trường đã chạy, còn môi trường dựng mới lại mang tên cột khác với môi trường hiện hành. Cách xử lý đúng là giữ nguyên `V31` và phát hành migration mới `V32__rename_column_...sql` (`ALTER TABLE ... RENAME COLUMN ...`, hoặc áp dụng Expand-Contract nếu đã có code đọc ghi cột cũ) để mọi môi trường cùng đạt trạng thái schema đồng nhất."
+        knowledge: "Nguyên lý Forward-Only Schema Evolution trong Flyway: mọi chỉnh sửa sau khi một phiên bản đã rời nhánh phát triển lên môi trường chung phải được thực hiện qua migration mới tuần tự để giữ tính tái lập giữa môi trường cũ và mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Đổi tên script, trùng phiên bản và thứ tự phụ thuộc"
+    cases:
+      - index: 0
+        situation: "Một kỹ sư đổi tên file migration từ V7__create_customer.sql thành V7__create_customers.sql mà không sửa câu lệnh SQL; khi validate, metadata lịch sử và tên script trong bản phát hành mới không còn khớp."
+        resolve: "Flyway không chỉ lưu `version` và `checksum` mà còn lưu chính xác tên file (`script`) và phần mô tả (`description`) vào `flyway_schema_history`; khi `validate` kiểm tra, việc đổi tên file làm Flyway báo lỗi lệch mô tả/script. Khắc phục bằng cách khôi phục lại tên file gốc `V7__create_customer.sql` để giữ khớp 100% lịch sử trên tất cả môi trường đã chạy. Chỉ dùng `flyway repair` đồng bộ tên `script`/`description` trong tình huống tái cấu trúc bắt buộc sau khi xác nhận nội dung SQL và checksum không thay đổi."
+        knowledge: "Cấu trúc metadata trong `flyway_schema_history` (`version`, `description`, `type`, `script`, `checksum`), cơ chế đối chiếu `script` và `description` của lệnh `validate` và rủi ro khi đổi tên file migration đã phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong một dự án có nhiều nhóm cùng làm việc, V42 thêm khóa ngoại vào bảng hóa đơn còn V43 mới tạo cột được tham chiếu; hai migration được đưa vào release sai thứ tự làm việc triển khai dừng giữa chừng."
+        resolve: "Sai thứ tự phụ thuộc giữa hai migration: nếu `V42` chưa từng chạy lên môi trường chung/production nào, hoán đổi số phiên bản để bước tạo cột tham chiếu chạy trước rồi mới thêm khóa ngoại ở phiên bản sau. Nếu `V42` đã chạy và thất bại trên staging/production (trạng thái `success = 0`), kiểm tra DDL nào đã thực thi (nhất là trên MySQL), dọn phần dở dang nếu có, chạy `flyway repair` gỡ bản ghi thất bại, đặt migration tạo cột làm `V42` và tạo `V43` cho lệnh thêm khóa ngoại rồi chạy lại `migrate`."
+        knowledge: "Tính xác định tuần tự theo số phiên bản của Flyway, cách phát hiện lỗi phụ thuộc DDL thông qua kiểm thử trên database sạch từ CI, và quy trình xử lý bản ghi migration thất bại (`success = false`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng Spring Boot được đóng gói từ mã nguồn của ba nhánh và trong artifact có hai file SQL sử dụng cùng một số phiên bản Flyway ở hai thư mục; quá trình khởi động không thể xác định migration nào phải được áp dụng."
+        resolve: "Flyway quét đệ quy toàn bộ các thư mục trong `locations` và kiểm tra tính duy nhất toàn cục theo số phiên bản (`V<N>`), không phân tách namespace theo thư mục con trong cùng một schema history; do đó hai file cùng `V15__...` ở hai thư mục khác nhau sẽ gây lỗi xung đột. Cần rà soát và đặt lại số phiên bản duy nhất cho một trong hai file trước khi đóng gói, đồng thời bổ sung bước chạy `flyway validate` (hoặc script kiểm tra trùng phiên bản trên toàn cây migration) ngay ở bước build CI trước khi tạo artifact."
+        knowledge: "Phạm vi quét đệ quy của `flyway.locations` và ràng buộc duy nhất toàn cục trên Version (không phân tách namespace theo thư mục con trong cùng một bảng lịch sử)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm lập trình quyết định đặt phiên bản migration theo ngày giờ để giảm xung đột giữa nhánh Git; hai thành viên tạo file trong cùng một phút với thứ tự không phản ánh phụ thuộc khóa ngoại, khiến release thất bại sau khi hợp nhất."
+        resolve: "Dùng timestamp ở độ phân giải phút (`YYYYMMDDHHmm`) dễ gây trùng hoặc đảo ngược thứ tự từ điển khi hai người tạo cùng phút hoặc khi PR merge không theo thứ tự tạo file. Khắc phục ngay bằng cách sửa số phiên bản của migration phụ thuộc sau sao cho lớn hơn migration nguồn trước khi hợp nhất, và chuyển chuẩn đặt tên sang timestamp có độ phân giải đến giây (`YYYYMMDDHHmmss`) kết hợp quy tắc: tại thời điểm merge PR vào `main`, người merge sau cập nhật timestamp thành thời điểm merge hiện tại và kiểm thử chạy toàn bộ chuỗi migration trên CI."
+        knowledge: "Đánh đổi giữa đánh số tuần tự và timestamp versioning trong Git multi-branch workflow, nhược điểm của độ phân giải phút và quy tắc kiểm chứng thứ tự phụ thuộc bằng CI clean-database migration run."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Tích hợp Spring Boot, khởi động đa pod, phân quyền và đóng gói module"
+    cases:
+      - index: 0
+        situation: "Công ty có nhiều bản phát hành đang triển khai song song; phiên bản mới của service yêu cầu cột status_code trong khi migration bổ sung cột đó chưa được đẩy tới cơ sở dữ liệu dùng chung, làm các pod mới liên tục gặp lỗi truy vấn."
+        resolve: "Tổ chức pipeline triển khai theo đúng trình tự Migrate-Before-Deploy: tách bước chạy Flyway thành một giai đoạn riêng (ví dụ Kubernetes InitContainer hoặc Pre-deploy CI/CD Job) hoàn tất 100% trước khi bất kỳ pod ứng dụng phiên bản mới nào được khởi chạy và nhận lưu lượng. Đồng thời áp dụng nguyên tắc Backward-Compatible Schema (Expand-Contract) để các pod phiên bản cũ đang chạy song song vẫn hoạt động bình thường với schema mới có cột `status_code`."
+        knowledge: "Mẫu triển khai Schema-First / Migrate-Before-Rollout (Pre-deploy Job hoặc InitContainer), tách rời vòng đời migration khỏi quá trình khởi động web server và tính tương thích ngược giữa schema mới với pod cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong quá trình khởi động 25 pod Spring Boot cùng lúc, mọi pod đều được cấu hình tự chạy Flyway; một số pod chờ khóa lâu, vượt readiness timeout và bị Kubernetes khởi động lại dù database không bị lỗi."
+        resolve: "Dù Flyway dùng khóa bảng trên `flyway_schema_history` để ngăn hai pod chạy trùng migration, việc 25 pod cùng tranh chấp khóa lúc khởi động khiến các pod đến sau bị treo ở bước khởi tạo bean, vượt ngưỡng timeout của Kubernetes Readiness/Liveness Probe và bị khởi động lại liên tục. Giải pháp triệt để là tắt `spring.flyway.enabled=false` trên các pod ứng dụng và đưa Flyway ra chạy một lần duy nhất ở CI/CD pipeline hoặc Kubernetes Job chuyên trách trước khi scale up pod ứng dụng."
+        knowledge: "Cơ chế khóa phân tán mức bảng của Flyway khi khởi động đa instance, hiện tượng CrashLoopBackOff do tranh chấp khóa migration làm quá hạn Kubernetes Readiness/Liveness Probe, và mô hình Dedicated Migration Job."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một tổ chức tách quyền quản lý schema khỏi quyền truy cập dữ liệu; tài khoản chạy ứng dụng Spring Boot chỉ có SELECT, INSERT và UPDATE, khiến Flyway thất bại ngay khi service tự chạy migration thêm index."
+        resolve: "Tách quyền như vậy là thực hành bảo mật chuẩn (Principle of Least Privilege): tài khoản runtime của ứng dụng không nên có quyền DDL (`CREATE`, `ALTER`, `DROP`) để hạn chế thiệt hại nếu lộ kết nối hay SQL Injection. Vì vậy, phải tắt tự động chạy Flyway trong ứng dụng Spring Boot runtime (`spring.flyway.enabled=false`) và sử dụng một tài khoản triển khai riêng có quyền DDL (`flyway_migrator`) chạy ở bước CI/CD hoặc Kubernetes Pre-deploy Job tách biệt."
+        knowledge: "Nguyên tắc đặc quyền tối thiểu (Principle of Least Privilege) tách biệt Migration Role (DDL) khỏi Application Runtime Role (DML), và kiến trúc thực thi Flyway ngoại tuyến khỏi tiến trình ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng Spring Boot dùng Flyway cùng với tính năng Hibernate tự cập nhật bảng; sau một lần deploy, bảng có thêm cột không xuất hiện trong file migration và staging khác production dù hai nơi cùng một phiên bản code."
+        resolve: "Tuyệt đối không dùng `ddl-auto: update` hoặc `create` song song với Flyway vì Hibernate sẽ âm thầm tự sửa bảng ngoài sự kiểm soát của `flyway_schema_history`, tạo ra schema drift không tái lập được và làm lệch môi trường. Phải cấu hình cứng `spring.jpa.hibernate.ddl-auto: validate` (hoặc `none` trên production): Flyway là nguồn sự thật duy nhất thực hiện mọi thay đổi DDL, còn Hibernate lúc khởi động chỉ làm nhiệm vụ đối chiếu xem entity Java có khớp chính xác với schema do Flyway tạo ra hay không."
+        knowledge: "Phân định trách nhiệm giữa Flyway (Schema Evolution) và Hibernate (`ddl-auto=validate`), tác hại của `ddl-auto=update` gây schema drift không kiểm soát khi dùng chung với công cụ migration."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dự án Spring Boot có migration ở thư mục mặc định khi chạy local nhưng dùng đường dẫn khác trong bản container; dịch vụ lên production mà bảng mới chưa xuất hiện, gây lỗi lúc endpoint đầu tiên sử dụng tính năng mới."
+        resolve: "Kiểm tra cấu hình `spring.flyway.locations` trong các profile (`application-prod.yml`, biến môi trường `SPRING_FLYWAY_LOCATIONS` trong Dockerfile/Helm) và kiểm tra đường dẫn bên trong JAR/container (lỗi hay gặp là dùng `filesystem:...` không tồn tại hoặc trỏ sai thư mục). Chuẩn hóa đóng gói mọi migration vào classpath chuẩn (`classpath:db/migration`) bên trong artifact bất biến, đồng thời bật bước xác minh `flyway info` lúc deploy để bảo đảm số migration được phát hiện khớp kỳ vọng thay vì chạy rỗng không báo lỗi."
+        knowledge: "Cơ chế phân giải đường dẫn `spring.flyway.locations` (`classpath:` vs `filesystem:`), rủi ro lệch cấu hình theo Spring Profile giữa local và container, và xác minh nội dung artifact trước khi triển khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Hai microservice cùng sở hữu bảng customer của một database và mỗi service đều có bộ migration Flyway riêng; các phiên bản và cấu trúc schema thay đổi chồng chéo khiến hai pipeline triển khai can thiệp vào nhau."
+        resolve: "Vi phạm nguyên tắc Database-per-Service / Schema Ownership: hai dịch vụ không được dùng chung một bảng `flyway_schema_history` hay cùng sửa một bảng `customer` bằng hai bộ migration độc lập. Giải pháp trước mắt là giao quyền sở hữu bảng `customer` và toàn bộ migration của nó cho một service duy nhất (hoặc tách thành hai schema độc lập trong cùng DB, mỗi schema có `flyway_schema_history` và bảng riêng, giao tiếp qua API/event); về dài hạn, tách thành hai database độc lập hoàn toàn."
+        knowledge: "Nguyên lý Single Schema Ownership trong kiến trúc Microservices, xung đột bảng lịch sử và phụ thuộc chéo khi hai pipeline cùng quản lý chung một schema, cùng lộ trình tách schema/database sở hữu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội kỹ thuật chuyển một ứng dụng lớn sang kiến trúc nhiều module; migration ở module thanh toán chỉ được đóng gói trong artifact phụ và không được Flyway quét lúc chạy, khiến code thanh toán lỗi do thiếu bảng."
+        resolve: "Kiểm tra lại cấu trúc đóng gói đa module và cấu hình `spring.flyway.locations`: bảo đảm artifact phụ của module thanh toán nằm đúng trong classpath đóng gói (`BOOT-INF/lib`) và cấu hình `locations` quét đủ các đường dẫn cần thiết (ví dụ tách thư mục riêng theo module `classpath:db/migration/core,classpath:db/migration/payment` để tránh đụng độ tên file). Lưu ý không để hai module dùng trùng số phiên bản `V<N>` nếu cùng ghi vào một bảng `flyway_schema_history`, hoặc cấu hình mỗi module dùng schema/`table` lịch sử riêng."
+        knowledge: "Cách Flyway quét tài nguyên đa module trên Classpath trong Spring Boot, tổ chức thư mục migration theo module (`locations`) và tùy chọn tách `table` / `schemas` độc lập cho từng bounded context."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Validate, checksum và phát hiện lệch lược đồ (schema drift)"
+    cases:
+      - index: 0
+        situation: "Nhà phát triển chạy Flyway local trên database Docker trống và luôn thành công; tại staging, người quản trị đã tạo một index thủ công trùng tên với index trong migration, khiến deployment dừng và phát lộ sự lệch schema giữa môi trường."
+        resolve: "Nguyên nhân là thay đổi thủ công ngoài luồng (out-of-band DDL) gây schema drift giữa staging và mã nguồn. Trước mắt, đối chiếu định nghĩa index trên staging với file migration: nếu khớp hoàn toàn và an toàn, xóa index thủ công đó (hoặc dùng `CREATE INDEX IF NOT EXISTS` nếu đã kiểm chứng đúng định nghĩa) để migration thực thi qua và được ghi vào lịch sử. Về quy trình, cấm thực hiện DDL thủ công trên mọi môi trường do Flyway quản lý; mọi vá khẩn cấp từ DBA phải được chuyển thành migration chính thức."
+        knowledge: "Khái niệm Schema Drift do thay đổi DDL thủ công ngoài Flyway (out-of-band changes), nguyên tắc Single Source of Truth cho lược đồ và quy trình chuẩn hóa can thiệp khẩn cấp (emergency hotfix -> migration)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ SaaS sử dụng cấu hình Flyway khác nhau cho dev, staging và production; staging chạy một migration sửa dữ liệu thử nghiệm nhưng production không có file đó, khiến validate ở môi trường chung báo migration đã áp dụng nhưng không tìm thấy trong artifact."
+        resolve: "Tuyệt đối không đặt các file migration sửa dữ liệu thử nghiệm chỉ tồn tại ở staging vào cùng chuỗi `V<N>` của `db/migration` chính rồi loại bỏ khi build production, vì bảng `flyway_schema_history` của staging sẽ mãi giữ bản ghi không tồn tại trong artifact chung. Tách rạch ròi dữ liệu thử nghiệm ra khỏi Versioned Migrations lõi (dùng script seed ngoài Flyway hoặc callback sau migration chỉ chạy ở dev/staging); với môi trường staging đã lỡ dính bản ghi thử nghiệm, cần hoàn tác dữ liệu thử nghiệm và đồng bộ/tái tạo lại staging từ snapshot sạch."
+        knowledge: "Quản lý dữ liệu thử nghiệm (Test/Seed Data) tách khỏi Versioned Migrations lõi (`locations` theo môi trường vs. script nạp mẫu/callback), và nguyên nhân lỗi `Detected applied migration not resolved locally` của `flyway validate`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Sau khi giải quyết xung đột Git, một file migration được bỏ khỏi repository dù đã chạy ở production; Flyway báo lịch sử có version không được tìm thấy trong nguồn hiện tại và đội phát triển cần phân biệt trường hợp xóa nhầm với thay đổi có chủ đích."
+        resolve: "Khi `flyway validate` báo thiếu migration đã chạy ở production, bước đầu tiên là kiểm tra lịch sử Git (`git log --stat`) để phân biệt xóa nhầm khi merge conflict với thay đổi có chủ đích. Vì migration đó đã chạy thực tế trên production và tạo cấu trúc đang phục vụ, tuyệt đối không dùng `repair` để xóa bản ghi khỏi lịch sử; phải khôi phục lại chính xác file migration đó từ Git commit cũ vào đúng thư mục để khớp checksum và bảo đảm môi trường dựng mới có đầy đủ cấu trúc như production."
+        knowledge: "Ý nghĩa cảnh báo an toàn của `flyway validate` trước lỗi Deleted/Missing Migration, kỹ thuật truy vết lịch sử Git khôi phục file đã phát hành thay vì ép `repair` làm sai lệch môi trường dựng mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một kỹ sư phát hiện bản ghi lịch sử Flyway bị chỉnh sửa trực tiếp trong database để che một lần migration thất bại; các lần chạy sau báo trạng thái hợp lệ nhưng cấu trúc thực tế không đúng với phiên bản ứng dụng đang sử dụng."
+        resolve: "Sửa tay bảng `flyway_schema_history` phá vỡ toàn bộ cơ chế kiểm chứng của Flyway, khiến metadata báo thành công trong khi DDL thực tế thiếu hụt. Phải xử lý ngay: (1) Thu hồi quyền `INSERT/UPDATE/DELETE` trực tiếp trên bảng `flyway_schema_history` đối với tài khoản con người và tài khoản ứng dụng; (2) Thực hiện Schema Diff so sánh cấu trúc thực tế của database (dump schema-only) với một shadow database dựng sạch từ `V1`, tìm toàn bộ bảng/cột/constraint bị thiếu rồi viết migration mới (hoặc vá có kiểm soát bằng `IF NOT EXISTS`) đưa schema về đúng trạng thái chuẩn."
+        knowledge: "Tính bất khả xâm phạm của `flyway_schema_history` (Schema History Integrity), bảo vệ quyền ghi bảng lịch sử và kỹ thuật Schema Diff đối chiếu DB thực tế với DB tham chiếu sạch để phát hiện lệch ngầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một migration tạo bảng đã được ghi thành công trong schema history nhưng người vận hành sau đó tự xóa bảng qua công cụ quản trị; lệnh validate không phát hiện đủ tình trạng dữ liệu thực tế, khiến nhóm cần thiết kế cách nhận diện schema drift."
+        resolve: "Cần hiểu rõ giới hạn của `flyway validate`: lệnh này chỉ đối chiếu danh sách file migration với metadata trong bảng `flyway_schema_history` (phiên bản, checksum, tên script), chứ không kiểm tra xem các bảng vật lý trong database có bị xóa hay sửa tay sau đó hay không. Để phát hiện physical schema drift, bổ sung bước Schema Diff tự động trong CI/CD (so sánh `pg_dump --schema-only` / `mysqldump --no-data` hoặc `information_schema` của môi trường thực tế với một shadow database vừa chạy sạch toàn bộ chuỗi Flyway) kết hợp bật DDL Audit Log trên database."
+        knowledge: "Giới hạn của `flyway validate` (metadata-only validation vs. physical schema inspection) và giải pháp phát hiện Physical Schema Drift bằng công cụ Schema Diff đối chiếu với shadow database + DDL Audit Logging."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Trong quá trình chuyển repository, một người sửa định dạng SQL và thêm chú thích vào các file versioned migration cũ đã chạy; dù kết quả thực thi không đổi, checksum mới không khớp với bản ghi Flyway tại production."
+        resolve: "Flyway tính checksum dựa trên nội dung văn bản của file SQL (nhạy cảm với khoảng trắng, định dạng và comment). Khi lỡ format hàng loạt file cũ, giải pháp sạch nhất là hoàn nguyên (`git revert`) toàn bộ thay đổi format/comment đối với các file migration đã chạy trên production và thiết lập CI linter chặn sửa file cũ. Trường hợp bắt buộc không thể hoàn nguyên (như chuẩn hóa encoding toàn repo), chỉ sau khi xác minh 100% logic SQL giữ nguyên mới chạy `flyway repair` để cập nhật lại checksum trên các môi trường đã chạy."
+        knowledge: "Cách Flyway tính toán Checksum (nhạy cảm với sửa đổi nội dung, comment, khoảng trắng; chuẩn hóa line-ending), quy tắc bất biến file cũ trước các công cụ auto-formatter và điều kiện sử dụng `flyway repair` an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Sửa lỗi lịch sử (repair), giao dịch DDL và thất bại giữa chừng"
+    cases:
+      - index: 0
+        situation: "Một nhóm coi Flyway repair là phương án xử lý mọi lỗi deploy; sau lần sửa metadata của migration V29, các câu lệnh bị lỗi trước đó vẫn chưa tạo đủ cột và ứng dụng tiếp tục không thể hoạt động."
+        resolve: "Hiểu đúng bản chất của `flyway repair`: lệnh này chỉ thao tác trên bảng metadata `flyway_schema_history` (xóa các bản ghi lỗi `success = 0` và cập nhật lại checksum cho bản ghi đã thành công), tuyệt đối không rollback các lệnh DDL đã chạy dở và không chạy lại các lệnh SQL bị lỗi. Khi `V29` thất bại, trước khi chạy `repair`, bắt buộc phải kiểm tra DB xem phần nào của `V29` đã thực thi để hoàn tác phần dở dang (hoặc sửa `V29` an toàn), chạy `flyway repair` để gỡ bản ghi lỗi, rồi mới chạy lại `flyway migrate` để tạo đủ cột còn thiếu."
+        knowledge: "Chức năng thực sự và giới hạn của `flyway repair` (chỉ sửa bảng metadata `flyway_schema_history`: xóa failed migration entries, cập nhật checksum/description, KHÔNG rollback DDL và KHÔNG tự thực thi lại SQL)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống chạy Flyway trên MySQL gặp lỗi giữa migration tạo ba bảng và sửa khóa ngoại; một phần DDL đã hoàn tất dù migration bị ghi nhận thất bại, khiến nhóm phải khảo sát trạng thái schema trước khi thử lại."
+        resolve: "Trên MySQL, hầu hết lệnh DDL (`CREATE TABLE`, `ALTER TABLE`) gây ra implicit commit (tự động commit ngầm) nên không thể rollback toàn bộ khối DDL khi câu lệnh sau bị lỗi. Vì vậy, hai bảng đầu đã tồn tại thật trong MySQL dù bảng lịch sử đánh dấu migration thất bại (`success = 0`). Quy trình đúng: (1) Khảo sát `SHOW TABLES` / `information_schema` xác định những gì đã được tạo; (2) Hoàn tác thủ công các bảng đã lỡ commit (và tách mỗi file migration MySQL thành một thao tác DDL nguyên tử gọn hơn để giảm vùng lỗi); (3) Chạy `flyway repair` gỡ bản ghi thất bại rồi chạy lại `flyway migrate`."
+        knowledge: "Hạn chế Non-Transactional DDL (Implicit Commit) trên MySQL so với Transactional DDL trên PostgreSQL/SQL Server, hiện tượng partial DDL failure trên MySQL và chiến lược chia nhỏ migration (atomic single-DDL per file)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống PostgreSQL chạy migration chứa nhiều câu lệnh DDL trong transaction nhưng một thao tác tạo chỉ mục yêu cầu chạy bên ngoài transaction; pipeline thất bại do trộn các thao tác có yêu cầu giao dịch khác nhau."
+        resolve: "Trên PostgreSQL, `CREATE INDEX CONCURRENTLY` (cũng như `DROP INDEX CONCURRENTLY`) bắt buộc phải chạy bên ngoài khối transaction (`BEGIN...COMMIT`), nên không thể trộn chung với các lệnh DDL transactional khác trong cùng một file có transaction bật. Cách xử lý chuẩn là tách riêng lệnh `CREATE INDEX CONCURRENTLY` thành một file migration độc lập (ví dụ `V35__create_idx_orders.sql`) và cấu hình chạy file đó ngoài transaction (kèm file `V35__create_idx_orders.sql.conf` đặt `executeInTransaction=false`, hoặc tận dụng cơ chế tự nhận diện non-transactional của Flyway phiên bản mới)."
+        knowledge: "Hành vi Transactional DDL của PostgreSQL và ngoại lệ của `CREATE INDEX CONCURRENTLY`, cách sử dụng file cấu hình theo từng migration (`.sql.conf` với `executeInTransaction=false`) trong Flyway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một release đã tạo index trên bảng giao dịch 250 triệu dòng và bị hủy giữa quá trình chạy vì vượt thời gian deploy; khi thử lại, hệ thống gặp đối tượng index tồn tại một phần và đội vận hành cần xác định trạng thái còn sót trong database."
+        resolve: "Khi `CREATE INDEX CONCURRENTLY` trên PostgreSQL bị hủy giữa chừng do timeout, PostgreSQL để lại một index ở trạng thái `INVALID` (`indisvalid = false`), vừa không phục vụ truy vấn vừa làm chậm ghi và chặn lệnh tạo lại trùng tên. Trước khi thử lại, phải kiểm tra `pg_index` tìm các index `NOT indisvalid`, chạy `DROP INDEX CONCURRENTLY IF EXISTS <idx_name>` để dọn sạch index hỏng còn sót, chạy `flyway repair` gỡ bản ghi migration lỗi, tăng timeout cho job migration và chạy lại `migrate`."
+        knowledge: "Trạng thái `INVALID` Index khi `CREATE INDEX CONCURRENTLY` thất bại giữa chừng trên PostgreSQL, tác động giữ khóa/chậm ghi của index invalid và quy trình dọn dẹp an toàn (`DROP INDEX CONCURRENTLY IF EXISTS`) trước khi thử lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Chiến lược Baseline và tiếp quản cơ sở dữ liệu hiện có"
+    cases:
+      - index: 0
+        situation: "Doanh nghiệp mua lại một phần mềm có database đã tồn tại từ trước nhưng không có lịch sử Flyway; bật baseline không đúng thời điểm khiến các migration tạo bảng ban đầu bị bỏ qua trên môi trường còn trống."
+        resolve: "Phân biệt rõ môi trường trống hoàn toàn và môi trường legacy đã có sẵn bảng: tuyệt đối không chạy `flyway baseline` trên database trống rồi mới chạy `migrate`, vì điều đó khiến Flyway đánh dấu mốc `baselineVersion` đã hoàn tất và bỏ qua toàn bộ các migration tạo bảng ban đầu `<= baselineVersion`! Quy tắc chuẩn: giữ `baselineOnMigrate: false` mặc định; trên môi trường trống, để Flyway chạy tuần tự từ `V1__baseline_schema.sql`; còn trên database cũ đã có đủ cấu trúc tương ứng, chạy `flyway baseline` tường minh đúng một lần duy nhất."
+        knowledge: "Cơ chế hoạt động chính xác của `flyway baseline` và `baselineOnMigrate` (chỉ áp dụng cho non-empty schema chưa có bảng lịch sử), sai lầm thường gặp làm bỏ qua migration gốc trên môi trường mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống có ba khách hàng cũ sử dụng ba phiên bản schema khác nhau; đội di chuyển muốn áp một baseline version cho mọi database nhưng mỗi khách thiếu những cột và constraint khác nhau."
+        resolve: "Không thể áp cùng một `baselineVersion` duy nhất cho 3 database có cấu trúc nền khác nhau vì các migration tiếp theo sẽ lỗi trên khách hàng bị thiếu cột hoặc khác constraint. Quy trình chuẩn gồm 3 bước: (1) Chọn hoặc thiết kế một cấu trúc chuẩn mục tiêu chung (`V1` chuẩn); (2) Chạy một script tiền chuẩn hóa (pre-baseline reconciliation dùng kiểm tra `IF NOT EXISTS` hoặc Schema Diff) đưa cả 3 database về đúng cùng một cấu trúc chuẩn giống hệt nhau; (3) Sau khi cả 3 đã đồng nhất 100%, áp dụng chung `flyway baseline -baselineVersion=1` cho cả 3 và từ `V2` dùng chung một chuỗi migration."
+        knowledge: "Điều kiện tiên quyết để quản lý đa khách hàng bằng Flyway: Canonical Schema Convergence (đồng nhất các bản schema phân mảnh về một trạng thái chuẩn trước khi đặt chung một mốc Baseline)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong môi trường thử nghiệm, đội phát triển bật baselineOnMigrate để giảm thao tác thiết lập; một cấu hình trỏ nhầm sang database production chưa có schema history khiến một phần lịch sử dự kiến được đánh dấu đã tồn tại mà không thực thi."
+        resolve: "Bật sẵn `baselineOnMigrate: true` trong cấu hình chung rất rủi ro vì nếu database đích đã có sẵn bất kỳ bảng nào (như bảng hệ thống hay schema cũ chưa chuẩn) mà chưa có `flyway_schema_history`, Flyway sẽ âm thầm chèn mốc baseline và bỏ qua toàn bộ migration `<= baselineVersion`. Khắc phục bằng cách luôn đặt `baselineOnMigrate: false` trong cấu hình chuẩn và CI/CD; việc baseline một database cũ chỉ được thực hiện tường minh một lần qua CLI `flyway baseline` sau khi kiểm tra kỹ đối tượng đang có trong DB."
+        knowledge: "Rủi ro ẩn của `baselineOnMigrate: true` khi cấu hình chung cho mọi môi trường, nguyên tắc dùng lệnh `flyway baseline` tường minh một lần (explicit one-time baseline) thay cho tự động hóa ngầm trên production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Tổ chức tài chính triển khai Flyway trên một schema đã được quản lý thủ công từ lâu; bản baseline tạo ra không phản ánh chính xác index và ràng buộc hiện có, khiến migration mới thất bại khi gặp đối tượng trùng tên."
+        resolve: "Trước khi đóng băng `V1__baseline.sql` cho một hệ thống tài chính legacy đã sửa tay lâu năm, không viết tay lại từ tài liệu cũ mà phải trích xuất trực tiếp cấu trúc thực tế từ database production (`pg_dump --schema-only` / `mysqldump --no-data`) bao gồm đầy đủ tên bảng, cột, primary key, foreign key, unique constraint và tên index thực sự. Sau đó nạp `V1__baseline.sql` vào một database trống và chạy công cụ Schema Diff so sánh lại với production đến khi đạt 0 sai khác, bảo đảm mọi migration `V2+` biết chính xác tên các ràng buộc đang tồn tại."
+        knowledge: "Quy trình Reverse-Engineering Schema chính xác khi tiếp quản legacy database (`pg_dump --schema-only` / `mysqldump --no-data` + Schema Diff verification) để bảo toàn chính xác tên constraint và index trong Baseline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Quản lý đa schema, đa tenant và bảng flyway_schema_history"
+    cases:
+      - index: 0
+        situation: "Một công ty dùng nhiều schema PostgreSQL và cấu hình schema mặc định không nhất quán giữa các môi trường; bảng lịch sử Flyway nằm ở một schema còn các bảng ứng dụng được tạo nhầm ở schema khác."
+        resolve: "Nguyên nhân là không khai báo tường minh `flyway.defaultSchema` và `flyway.schemas`, khiến Flyway phụ thuộc vào `search_path` mặc định khác nhau của user DB từng môi trường, đồng thời SQL không chỉ rõ schema. Cần cấu hình thống nhất ở mọi môi trường: đặt rõ `flyway.defaultSchema` (nơi đặt `flyway_schema_history` và là schema mặc định) cùng danh sách `flyway.schemas`, đồng bộ `currentSchema` trên JDBC URL ứng dụng và kiểm tra nhất quán tên schema trong file SQL."
+        knowledge: "Cách hoạt động của cấu hình `flyway.defaultSchema` và `flyway.schemas` trên PostgreSQL (liên quan tới `search_path`), vị trí lưu `flyway_schema_history` và phòng ngừa lệch schema giữa các môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống SaaS quản lý mỗi tenant bằng schema riêng; có 2.000 tenant với tốc độ nâng cấp khác nhau và đội vận hành cần xác định cách chạy, theo dõi và xử lý lỗi Flyway khi chỉ một số schema triển khai thành công."
+        resolve: "Xây dựng một Migration Orchestrator sử dụng Flyway Java API (`Flyway.configure().schemas(tenantSchema).load()`) thay vì một lệnh CLI đơn chạy tuần tự không kiểm soát: (1) Duy trì bảng theo dõi trạng thái và phiên bản schema cho từng `tenant_id` (`PENDING`, `SUCCEEDED`, `FAILED`); (2) Triển khai theo làn sóng (canary tenant nội bộ -> nhóm nhỏ -> hàng loạt có giới hạn luồng song song); (3) Cô lập lỗi theo từng tenant — nếu một tenant lỗi dữ liệu bẩn thì giữ nguyên trạng thái `FAILED` riêng cho tenant đó để xử lý và chạy lại riêng, không làm gián đoạn các tenant đã nâng cấp thành công."
+        knowledge: "Kiến trúc Programmatic Multi-Tenant Migration với Flyway Java API (`schemas(tenant)`), mô hình triển khai theo làn sóng (Canary Waves), bảng theo dõi trạng thái cấp tenant và cô lập lỗi cục bộ (blast radius containment)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng bán hàng có khách hàng ở nhiều khu vực pháp lý cần những bảng bổ sung khác nhau; đội lập trình để migration riêng theo quốc gia nhưng một artifact dùng chung vô tình chạy thay đổi của khu vực này vào database khu vực khác."
+        resolve: "Không đóng gói lẫn lộn các file migration đặc thù theo quốc gia vào cùng thư mục chung `db/migration` dùng cho mọi vùng. Tổ chức lại cấu trúc thư mục tách biệt: `db/migration/common` cho lược đồ lõi toàn cầu, và `db/migration/region/<country_code>` cho bảng tuân thủ riêng từng quốc gia. Pipeline triển khai của mỗi khu vực chỉ truyền `flyway.locations` gồm `common` và đúng thư mục `region/<country>` tương ứng (kèm kiểm tra xác nhận vùng trên DB đích trước khi chạy)."
+        knowledge: "Tổ chức đa vị trí `flyway.locations` theo miền chung và phần mở rộng khu vực (`common` vs. `region-specific`), kiểm soát phạm vi phát hành trong CI/CD tránh chạy chéo migration giữa các vùng pháp lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dự án đặt schema history table trên schema không có quyền ghi cho tài khoản deploy; migration SQL có thể chạy nếu thực thi thủ công nhưng Flyway dừng ngay từ bước khởi tạo lịch sử."
+        resolve: "Flyway yêu cầu tài khoản thực thi phải có quyền `CREATE` (lần đầu để tạo bảng), `SELECT`, `INSERT`, `UPDATE`, `DELETE` và khóa bảng trên chính schema đặt `flyway_schema_history` (`defaultSchema`), ngay cả khi file SQL thao tác trên một schema khác. Cần hoặc cấp quyền ghi tối thiểu cho tài khoản deploy trên schema chứa bảng lịch sử, hoặc chuyển `flyway.defaultSchema` sang một schema quản trị chuyên dụng (ví dụ `flyway_meta`) nơi tài khoản deploy có đủ quyền ghi lịch sử."
+        knowledge: "Yêu cầu quyền tối thiểu của tài khoản thực thi Flyway trên `defaultSchema` và bảng `flyway_schema_history`, phân tách schema quản trị lịch sử (`defaultSchema`) với danh sách schema nghiệp vụ (`schemas`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một đội phát triển đổi tên bảng flyway_schema_history để tuân thủ chuẩn quản trị; pipeline cũ và mới dùng hai tên bảng lịch sử khác nhau nên cả hai đều tin rằng mình đang quản lý một database chưa có migration."
+        resolve: "Đổi cấu hình `flyway.table` trên một database đang vận hành mà không di trú bảng lịch sử cũ sẽ làm Flyway tạo bảng lịch sử thứ hai rỗng và chạy lại toàn bộ migration từ `V1`! Để chuyển đổi an toàn: (1) Đóng băng và ngừng hẳn mọi pipeline cũ; (2) Thực hiện chuyển đổi nguyên tử bằng cách đổi tên bảng vật lý trong DB (`ALTER TABLE flyway_schema_history RENAME TO <new_table>`) đồng thời cập nhật `flyway.table=<new_table>` trên toàn bộ pipeline mới; (3) Chạy `flyway validate` xác nhận khớp lịch sử trước khi mở lại `migrate`."
+        knowledge: "Vai trò định danh duy nhất của cấu hình `flyway.table`, hậu quả nghiêm trọng khi tồn tại hai bảng schema history song song trên cùng một schema và quy trình cắt chuyển tên bảng lịch sử an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Repeatable migration: tính lũy đẳng, checksum và phụ thuộc"
+    cases:
+      - index: 0
+        situation: "Nhóm phân tích tạo view doanh thu bằng repeatable migration; sau khi sửa nội dung view để thêm điều kiện lọc, môi trường staging cập nhật đúng nhưng production vẫn dùng phiên bản cũ do file mới không có trong artifact triển khai."
+        resolve: "Khác với Versioned Migration (`V__`) báo lỗi `Missing` khi file biến mất, Repeatable Migration (`R__`) chỉ chạy lại các file hiện diện trong artifact có checksum thay đổi và không tự phát hiện nếu một file `R__` bị thiếu/cũ trong bản đóng gói. Cần rà soát quy trình build CI/CD để bảo đảm mọi file `R__` đều được đóng gói đúng từ cùng một release tag đã kiểm thử trên staging, đồng thời chạy `flyway info` trên môi trường đích trước và sau deploy để xác minh trạng thái `Pending`/`Success` và checksum mới của view."
+        knowledge: "Khác biệt giữa Versioned (`V__`) và Repeatable (`R__`) migrations trong cơ chế kiểm tra `validate` của Flyway: `R__` chạy lại dựa trên thay đổi checksum nhưng không báo lỗi nếu bị thiếu/bỏ sót khỏi artifact mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một công ty dùng repeatable migration để cập nhật stored procedure; khi thủ tục phụ thuộc vào cột vừa thêm bởi versioned migration, thứ tự triển khai trở nên quan trọng và lỗi chỉ xuất hiện trên database được nâng cấp từ phiên bản rất cũ."
+        resolve: "Thứ tự chuẩn của Flyway luôn chạy toàn bộ Versioned Migrations (`V__`) trước rồi mới chạy Repeatable Migrations (`R__`). Lỗi chỉ xảy ra trên DB nâng cấp từ bản rất cũ nếu trước đó thủ tục từng được tạo sớm trong một `V__` cũ trước khi cột mới tồn tại, hoặc thiếu bước kiểm tra đường nâng cấp dài. Giải pháp: giữ mọi thay đổi bảng/cột ở `V__`, chỉ đặt stored procedure/view ở `R__` (xóa bỏ việc tạo thủ tục trung gian trong `V__` mới, giữ sạch phụ thuộc), và bổ sung kiểm thử CI chạy nâng cấp từ bản schema cũ nhất chứ không chỉ test trên DB mới."
+        knowledge: "Thứ tự vòng đời thực thi chuẩn của Flyway (Versioned `V__` luôn chạy trước Repeatable `R__`), và tầm quan trọng của kiểm thử đường nâng cấp từ phiên bản cũ (Upgrade Path Testing) trong CI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội phát triển lưu dữ liệu danh mục quốc gia trong repeatable migration bằng các lệnh INSERT thông thường; mỗi lần nội dung file thay đổi, các dòng cũ bị thêm lần nữa và báo cáo đếm quốc gia bắt đầu sai."
+        resolve: "Mỗi khi checksum thay đổi, Flyway chạy lại toàn bộ file Repeatable Migration (`R__`) từ đầu, nên các lệnh `INSERT` thuần túy sẽ chèn trùng hoặc gây lỗi khóa chính. Mọi file `R__` bắt buộc phải viết theo nguyên tắc lũy đẳng (idempotent): dùng `INSERT ... ON CONFLICT (code) DO UPDATE ...` (PostgreSQL), `INSERT ... ON DUPLICATE KEY UPDATE ...` (MySQL) hoặc `MERGE` (SQL Server/Oracle) để vừa cập nhật thay đổi vừa không nhân đôi bản ghi cũ. Nếu dữ liệu danh mục chỉ thêm mới theo đợt, dùng Versioned Migration `V__`."
+        knowledge: "Nguyên tắc Idempotency (Tính lũy đẳng) bắt buộc cho Repeatable Migrations (`R__`), sử dụng câu lệnh UPSERT (`ON CONFLICT DO UPDATE` / `ON DUPLICATE KEY UPDATE` / `MERGE`) thay cho `INSERT` thuần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một repeatable migration tạo lại view bằng cách xóa rồi tạo mới; trong lúc phát hành, các truy vấn phụ thuộc tạm thời lỗi hoặc mất quyền đã cấp trước đó, khiến đội triển khai phải xem xét an toàn của quá trình thay thế đối tượng."
+        resolve: "Lệnh `DROP VIEW` rồi `CREATE VIEW` tạo khoảng trống gián đoạn truy vấn và làm mất toàn bộ quyền `GRANT` đã cấp trên view (hoặc lỗi đối tượng phụ thuộc). Thay thế bằng `CREATE OR REPLACE VIEW ...` để thay thế tại chỗ mà giữ nguyên quyền hiện có (lưu ý một số DB chỉ cho `REPLACE` nếu giữ nguyên danh sách cột cũ hoặc thêm cột ở cuối); nếu bắt buộc phải `DROP` để đổi chữ ký cột, phải cấp lại đầy đủ các câu lệnh `GRANT` ở cuối chính file `R__` đó và chạy trong cùng transaction (trên PostgreSQL) để không có khoảng hở lỗi."
+        knowledge: "Khác biệt giữa `DROP + CREATE` và `CREATE OR REPLACE` đối với tính liên tục truy vấn (atomic replacement) và bảo toàn phân quyền (`GRANT` preservation) trong Repeatable Migration."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một file repeatable migration chứa giá trị ngày hiện tại được tính tại thời điểm chạy; môi trường staging và production có dữ liệu seed khác nhau dù cả hai cùng áp dụng đúng một commit."
+        resolve: "Mọi migration Flyway phải mang tính xác định (deterministic): kết quả không được phụ thuộc vào thời điểm hay môi trường chạy. Phải loại bỏ các hàm phi xác định (`NOW()`, `CURRENT_DATE`, `RAND()`, `UUID()`) khỏi dữ liệu seed/cấu hình trong file migration; thay bằng giá trị hằng số cố định (mốc thời gian chuẩn hoặc UUID sinh sẵn trong file SQL) để staging và production luôn tạo ra cùng một dữ liệu chuẩn xác từ cùng một Git commit."
+        knowledge: "Tính Xác định và Tái lập (Determinism & Reproducibility) của script migration, loại bỏ hàm thời gian thực/ngẫu nhiên (`NOW()`, `UUID()`) trong dữ liệu tham chiếu và cấu hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhà phát triển thêm một dòng chú thích vào repeatable migration dài hàng nghìn dòng; checksum thay đổi khiến thủ tục tổng hợp dữ liệu đắt đỏ chạy lại trong mỗi môi trường và kéo dài thời gian release."
+        resolve: "Flyway tính checksum trên toàn bộ nội dung file `R__`, nên chỉ một dòng comment mới cũng kích hoạt chạy lại toàn bộ file đó. Để tránh lặp lại các tác vụ nặng không cần thiết: tách riêng các định nghĩa nhẹ (`R__` chỉ chứa `CREATE OR REPLACE VIEW/FUNCTION`) khỏi các tác vụ tổng hợp/biến đổi dữ liệu nặng (những bước nặng chỉ nên chạy một lần bằng `V__` hoặc chuyển sang job ETL/scheduler nền ngoài quá trình deploy); đồng thời tránh chỉnh sửa hình thức trên các file `R__` đã ổn định."
+        knowledge: "Cơ chế kích hoạt lại Repeatable Migration dựa trên thay đổi Checksum, phân tách định nghĩa đối tượng nhẹ (`R__`) khỏi tác vụ xử lý dữ liệu nặng (nên dùng `V__` hoặc background job ngoài deploy)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Repeatable nâng cao: thứ tự thực thi, ràng buộc và tải dữ liệu lớn"
+    cases:
+      - index: 0
+        situation: "Một nhóm muốn dùng repeatable migration để cập nhật cấu hình có chứa mật khẩu riêng cho từng môi trường; nội dung SQL dùng placeholder tạo khác biệt giữa staging và production, gây khó khăn khi kiểm tra thay đổi và bảo vệ thông tin nhạy cảm."
+        resolve: "Tuyệt đối không quản lý mật khẩu, secret hay cấu hình nhạy cảm đặc thù môi trường bằng Flyway SQL migration (kể cả qua placeholder), vì bí mật có thể lộ trong log SQL/bộ nhớ hoặc tạo sai khác checksum khó kiểm chứng giữa các môi trường. Chuyển toàn bộ mật khẩu và cấu hình môi trường sang hệ thống quản lý bí mật chuyên dụng (Vault, Kubernetes Secrets, AWS Secrets Manager) để ứng dụng nạp lúc khởi động; Flyway chỉ quản lý cấu trúc bảng cấu hình và các giá trị mặc định công khai không nhạy cảm."
+        knowledge: "Nguyên tắc tách biệt Schema Migration (Flyway) khỏi Secrets & Runtime Configuration Management, rủi ro rò rỉ thông tin nhạy cảm và biến động nội dung SQL qua placeholders giữa các môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống báo cáo có nhiều repeatable migration tạo các view phụ thuộc nhau; sau khi đổi tên một view nền, một migration khác thất bại do thứ tự thực thi không phù hợp với chuỗi phụ thuộc."
+        resolve: "Flyway chạy tất cả các file `R__` theo thứ tự bảng chữ cái của phần mô tả sau `R__`, nên đổi tên một file view nền có thể đẩy nó xuống chạy sau file view phụ thuộc. Để kiểm soát rõ thứ tự phụ thuộc giữa nhiều file `R__`, đặt tiền tố đánh số thứ bậc theo tầng trong tên file (ví dụ `R__010_base_view.sql`, `R__020_summary_view.sql`) hoặc gộp chuỗi view phụ thuộc chặt vào một file duy nhất có thứ tự câu lệnh rõ ràng, kèm kiểm thử chạy trên database trống ở CI."
+        knowledge: "Quy tắc sắp xếp thực thi Repeatable Migrations theo thứ tự từ điển của tên mô tả (`R__<description>.sql`), kỹ thuật đặt tiền tố số tầng (`R__010_...`, `R__020_...`) để biểu diễn đồ thị phụ thuộc giữa các view/hàm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dự án giữ cả file versioned tạo hàm tính thuế và repeatable migration cập nhật hàm đó; khi chạy trên database mới, một phần ứng dụng dùng hàm cũ trước khi toàn bộ bước triển khai hoàn tất."
+        resolve: "Tránh giữ trùng định nghĩa hàm tính thuế ở cả `V__` lẫn `R__` vì gây dư thừa và dễ nhầm lẫn: đưa toàn bộ định nghĩa hàm tính thuế vào duy nhất một file `R__` (nếu hàm cập nhật thường xuyên) hoặc chỉ quản lý bằng `V__`. Đồng thời, để ứng dụng không bao giờ gọi trúng hàm cũ trong lúc migration đang chạy giữa chừng, bắt buộc chạy Flyway hoàn tất 100% ở bước pre-deploy trước khi mở lưu lượng cho phiên bản ứng dụng mới."
+        knowledge: "Nguyên tắc Single Definition Source (tránh định nghĩa trùng đối tượng ở cả `V__` và `R__`), kết hợp trình tự Migrate-Before-Traffic bảo đảm toàn bộ `V__` và `R__` hoàn tất trước khi ứng dụng xử lý request."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm phát triển sử dụng repeatable migration để xóa rồi nạp lại bảng tham chiếu có khóa ngoại từ dữ liệu giao dịch; trên production, bước nạp lại gặp lỗi ràng buộc dù thao tác này luôn thành công ở database thử nghiệm không có dữ liệu."
+        resolve: "Khi bảng giao dịch trên production đã có khóa ngoại trỏ tới bảng tham chiếu, lệnh `DELETE`/`TRUNCATE` toàn bộ bảng tham chiếu trong `R__` sẽ bị từ chối bởi ràng buộc toàn vẹn tham chiếu — điều mà DB test rỗng không bao giờ phát hiện. Thay thế xóa-nạp bằng `UPSERT` (`INSERT ... ON CONFLICT DO UPDATE` / `MERGE`) chỉ cập nhật hoặc thêm mới, còn các mã cũ ngừng dùng thì đánh dấu `is_active = false` (soft-retire) thay vì xóa cứng. Bổ sung dữ liệu giao dịch có khóa ngoại vào môi trường CI để kiểm thử sát thực tế."
+        knowledge: "Ảnh hưởng của Referential Integrity (Khóa ngoại) lên thao tác `DELETE`/`TRUNCATE` trong `R__`, chiến lược thay thế bằng Idempotent UPSERT + Soft-Deprecation (`is_active`) và yêu cầu kiểm thử trên dữ liệu có quan hệ thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng báo cáo bổ sung materialized view bằng migration Flyway và cần tải dữ liệu lịch sử nhiều terabyte; quá trình deploy kéo dài nhiều giờ và làm tài nguyên database dành cho request trực tuyến bị thiếu hụt."
+        resolve: "Không thực hiện nạp/làm mới nhiều terabyte dữ liệu lịch sử trực tiếp bên trong quá trình chạy Flyway lúc deploy. Tách thành hai bước: (1) Trong migration Flyway, chỉ tạo cấu trúc Materialized View với tùy chọn `WITH NO DATA` (hoàn thành tức thời, không kéo dài deploy); (2) Tác vụ nạp dữ liệu ban đầu và làm mới định kỳ (`REFRESH MATERIALIZED VIEW CONCURRENTLY` để không khóa đọc) giao cho một background job chuyên biệt chạy ngoài giờ cao điểm với giới hạn tài nguyên riêng."
+        knowledge: "Phân tách Tạo cấu trúc DDL (`CREATE MATERIALIZED VIEW ... WITH NO DATA`) khỏi Nạp dữ liệu nặng (`REFRESH MATERIALIZED VIEW CONCURRENTLY`) để giữ thời gian triển khai Flyway nhanh và an toàn cho SLA trực tuyến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Triển khai không gián đoạn (Expand–Contract) và thay đổi bảng lớn"
+    cases:
+      - index: 0
+        situation: "Một nền tảng thanh toán thêm cột currency_code bắt buộc vào bảng 800 triệu giao dịch; code phiên bản cũ vẫn được chạy đồng thời với phiên bản mới trong lúc rollout, khiến thao tác ghi của pod cũ bắt đầu lỗi."
+        resolve: "Áp dụng mẫu Expand-Contract đa pha thay vì thêm ngay cột `NOT NULL` không có giá trị mặc định: (1) Expand: migration đầu thêm `currency_code` cho phép `NULL` (hoặc kèm `DEFAULT` an toàn không rewrite toàn bảng trên phiên bản DB mới) để pod cũ vẫn `INSERT` bình thường; (2) Rollout code mới ghi đủ `currency_code` và chạy batch job backfill dữ liệu cho 800 triệu dòng cũ; (3) Contract: khi 100% pod cũ đã tắt và dữ liệu cũ đã đầy đủ, chạy migration sau đặt `NOT NULL` (dùng `CHECK ... NOT VALID` -> `VALIDATE CONSTRAINT` trên PostgreSQL để tránh khóa lâu)."
+        knowledge: "Mẫu triển khai không gián đoạn Expand-Contract (Parallel Change) cho việc thêm cột bắt buộc, bảo toàn tương thích ngược với phiên bản ứng dụng cũ đang chạy song song (N-1 compatibility)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Doanh nghiệp muốn đổi tên cột customer_name sang full_name trên bảng được nhiều service cùng truy cập; deployment ứng dụng được triển khai cuốn chiếu trong một giờ nên có thời điểm hai phiên bản code cùng đọc ghi các tên cột khác nhau."
+        resolve: "Không chạy `RENAME COLUMN` trực tiếp khi hai phiên bản code chạy song song trong rolling deployment. Thực hiện quy trình 4 bước Expand-Contract: (1) Migration thêm cột mới `full_name` cho phép `NULL`; (2) Phát hành bản trung gian ghi kép (dual-write cả `customer_name` và `full_name`, hoặc dùng trigger DB đồng bộ), đọc ưu tiên `full_name` fallback `customer_name`, và backfill dữ liệu cũ theo lô; (3) Phát hành bản code chỉ đọc/ghi `full_name`; (4) Sau khi toàn bộ service và báo cáo đã chuyển hẳn, chạy migration xóa `customer_name`."
+        knowledge: "Quy trình đổi tên cột không gián đoạn (Zero-Downtime Column Rename) bằng Expand (Add + Dual-Write + Backfill) -> Migrate Readers -> Contract (Drop Old Column) thay cho `RENAME COLUMN` trực tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một bảng hóa đơn đã có nhiều triệu hàng không có mã chi nhánh; migration thêm ràng buộc NOT NULL cho branch_id bị từ chối khi vẫn còn dữ liệu lịch sử thiếu mã."
+        resolve: "Chia làm bước làm sạch dữ liệu trước khi siết ràng buộc: (1) Phát hành code mới bảo đảm mọi hóa đơn mới tạo luôn có `branch_id` hợp lệ; (2) Chạy tác vụ backfill theo lô nhỏ (1.000-5.000 dòng/lô có nghỉ ngắn để không nghẽn khóa hay replication) điền `branch_id` cho hàng triệu dòng lịch sử bị `NULL`; (3) Chỉ chạy migration thêm `NOT NULL` sau khi xác minh không còn dòng `NULL` (trên PostgreSQL dùng `CHECK (branch_id IS NOT NULL) NOT VALID` -> `VALIDATE CONSTRAINT` -> `SET NOT NULL` để tối thiểu thời gian khóa độc quyền)."
+        knowledge: "Tách bước Data Backfill theo lô khỏi bước áp đặt ràng buộc `NOT NULL`, và kỹ thuật hai bước `NOT VALID` + `VALIDATE CONSTRAINT` trên PostgreSQL giảm thiểu thời gian khóa bảng (`ACCESS EXCLUSIVE` lock)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trang thương mại chuẩn bị thêm khóa UNIQUE cho email khách hàng; khi migration chạy ở production mới phát hiện hàng nghìn email trùng do dữ liệu cũ cho phép trùng, làm bản phát hành bị chặn."
+        resolve: "Tạm dừng áp đặt `UNIQUE` trên production và xử lý dữ liệu trùng theo 3 bước: (1) Truy vấn phân tích toàn bộ các nhóm email trùng trên production và thống nhất quy tắc nghiệp vụ xử lý (giữ tài khoản chính, hợp nhất hoặc gắn hậu tố phân biệt cho tài khoản vô hiệu); (2) Chạy tác vụ làm sạch có log đối soát và triển khai code chặn đăng ký email trùng ở tầng ứng dụng; (3) Tạo `UNIQUE INDEX` trực tuyến (`CONCURRENTLY` / `ALGORITHM=INPLACE`) rồi gắn ràng buộc (hoặc dùng Partial Unique Index `WHERE deleted_at IS NULL` nếu nghiệp vụ hỗ trợ xóa mềm)."
+        knowledge: "Quy trình làm sạch dữ liệu trùng trước khi áp đặt `UNIQUE` constraint (Deduplication Strategy), ứng dụng Partial Unique Index cho dữ liệu có xóa mềm (soft delete), và tạo unique index trực tuyến không khóa ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống bán vé thêm foreign key từ booking tới customer; nhiều booking lịch sử đã mất bản ghi khách hàng tương ứng và constraint mới không thể được áp dụng dù các phiên bản code mới đã chuẩn bị xong."
+        resolve: "Không thể ép khóa ngoại kiểm tra toàn bảng nếu còn bản ghi mồ côi (orphan records). Phối hợp xử lý hai bước: (1) Xử lý bản ghi mồ côi theo chính sách kiểm toán (tuyệt đối không xóa booking lịch sử liên quan tài chính; có thể tạo hồ sơ `customer` giữ chỗ ẩn danh để trỏ về nếu cần); (2) Trên PostgreSQL, thêm `FOREIGN KEY ... NOT VALID` để lập tức chặn mọi `INSERT/UPDATE` sai mới từ thời điểm triển khai mà không quét bảng cũ hay khóa bảng lâu, sau đó dọn xong dữ liệu cũ mới chạy `VALIDATE CONSTRAINT` (chỉ giữ khóa nhẹ cho phép đọc ghi bình thường)."
+        knowledge: "Xử lý dữ liệu mồ côi (orphan records) khi bổ sung Foreign Key trên hệ thống cũ, và kỹ thuật `NOT VALID` + `VALIDATE CONSTRAINT` trên PostgreSQL ngăn dữ liệu sai mới phát sinh mà không gây khóa bảng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội vận hành muốn đổi loại dữ liệu order_id từ số nguyên 32 bit sang 64 bit trên bảng lớn; dữ liệu liên quan nằm trong nhiều bảng có khóa ngoại và thao tác DDL có nguy cơ khóa ghi trong giờ cao điểm."
+        resolve: "Lệnh `ALTER COLUMN TYPE BIGINT` trực tiếp sẽ ép viết lại toàn bộ bảng lớn kèm khóa độc quyền hàng giờ và lỗi do phụ thuộc khóa ngoại nhiều bảng. Thực hiện bằng chiến lược Shadow Column / Shadow Table không gián đoạn: (1) Thêm cột `order_id_v2 BIGINT` trên bảng cha và các bảng con; (2) Dùng trigger đồng bộ cho bản ghi mới và chạy backfill theo lô nhỏ từ `order_id` sang `order_id_v2`; (3) Tạo sẵn index và khóa ngoại `NOT VALID` -> `VALIDATE` cho cột mới; (4) Hoán đổi tên cột (atomic rename) trong một giao dịch siêu ngắn ngoài giờ cao điểm (hoặc dùng `gh-ost`/`pt-online-schema-change` trên MySQL)."
+        knowledge: "Nguy cơ Table Rewrite & Exclusive Locking khi đổi kiểu cột (`INT` -> `BIGINT`) trên bảng lớn, mẫu di trú trực tuyến Shadow Column + Trigger Dual-Write + Batch Backfill + Atomic Swap (hoặc `gh-ost`/`pt-osc` trên MySQL)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng nhật ký cần bổ sung index để giảm thời gian lọc theo thời gian; migration chạy khi bảng có hàng tỷ bản ghi, vượt ngân sách thời gian release và khiến API bị chậm do hoạt động tạo index."
+        resolve: "Không dùng `CREATE INDEX` mặc định khóa ghi toàn bảng và không chạy trong giới hạn timeout của deploy ứng dụng thông thường. Sử dụng `CREATE INDEX CONCURRENTLY` trên PostgreSQL (đặt trong file migration riêng với `executeInTransaction=false`) hoặc `ALGORITHM=INPLACE, LOCK=NONE` trên MySQL, chạy vào khung giờ thấp điểm với ngân sách thời gian riêng. Ở quy mô hàng tỷ dòng, cân nhắc đánh Partial Index (chỉ lập chỉ mục cho khoảng dữ liệu/trạng thái gần đây hay lọc) hoặc áp dụng Table Partitioning theo thời gian để build index nhanh trên từng partition nhỏ."
+        knowledge: "Cơ chế tạo chỉ mục trực tuyến không khóa ghi (`CONCURRENTLY` / `LOCK=NONE`), tối ưu chi phí bằng Partial Index và Table Partitioning trên bảng hàng tỷ bản ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Chuyển đổi dữ liệu lớn, kiểm soát lô và giới hạn rollback"
+    cases:
+      - index: 0
+        situation: "Một migration đổi kiểu cột amount từ chuỗi sang số thập phân; production có giá trị nhập liệu như \"12,5\" hoặc \"chưa xác định\" nên việc chuyển kiểu thất bại dù database kiểm thử toàn dữ liệu hợp lệ."
+        resolve: "Không chạy `ALTER COLUMN ... TYPE DECIMAL` trực tiếp trên cột chuỗi tự do ở production khi chưa khảo sát dữ liệu thực tế. Thực hiện quy trình an toàn: (1) Chạy truy vấn chỉ đọc trên bản sao replica để thống kê toàn bộ mẫu giá trị không chuyển đổi được; (2) Thêm cột mới `amount_decimal DECIMAL(18,2)` (hoặc xử lý theo Expand-Contract), chạy tác vụ chuyển đổi có quy tắc làm sạch (`REPLACE(',', '.')`, đưa giá trị `'chưa xác định'` về `NULL` kèm đánh dấu bảng ngoại lệ để nghiệp vụ kiểm tra) thay vì làm sập deploy; (3) Chỉ chuyển ứng dụng sang cột số mới sau khi đã đối soát sạch 100%."
+        knowledge: "Kỹ thuật Data Profiling trước khi Schema Migration, chuyển đổi kiểu dữ liệu không mất mát bằng cột song song (Shadow Column) và xử lý giá trị ngoại lệ (Exception Quarantine) thay cho ép kiểu trực tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nền tảng SaaS cần chuyển dữ liệu địa chỉ dạng văn bản sang các trường tỉnh, quận và đường riêng biệt; dữ liệu không đồng nhất giữa 40 quốc gia và nhóm phát triển phải quyết định cách xử lý bản ghi chưa thể phân tích."
+        resolve: "Tách việc thay đổi schema khỏi tác vụ xử lý dữ liệu đa quốc gia phức tạp: Flyway chỉ thêm các cột mới (`province`, `district`, `street`, cùng cột trạng thái `address_parse_status` như `PENDING`, `PARSED`, `NEEDS_REVIEW`) và giữ nguyên cột gốc `raw_address`. Sau khi deploy, chạy worker/batch job chuyên biệt áp dụng parser theo từng quốc gia trên từng lô nhỏ: bản ghi tách đạt độ tin cậy cao đánh dấu `PARSED`, bản ghi chưa phân tích được đánh dấu `NEEDS_REVIEW` để nghiệp vụ hoặc người dùng chuẩn hóa dần mà không chặn deployment hay mất dữ liệu gốc."
+        knowledge: "Tách biệt Schema Change (Flyway) với Complex Data Transformation Job, giữ nguyên dữ liệu gốc (`raw_address`) và dùng hàng đợi trạng thái (`NEEDS_REVIEW`) để xử lý ngoại lệ an toàn không mất thông tin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm đóng gói cả thay đổi schema và cập nhật 100 triệu dòng dữ liệu trong cùng migration; khi deploy bị timeout sau nhiều giờ, khó xác định số dòng đã chuyển đổi và cách tiếp tục an toàn."
+        resolve: "Chấm dứt chống mẫu Monolithic Data Migration (cập nhật 100 triệu dòng trong một transaction SQL đơn làm phình WAL/undo log, giữ khóa kéo dài và mất tiến độ khi timeout). Tách triệt để: (1) Migration Flyway chỉ thực hiện DDL nhẹ (thêm cột/bảng mới và index hỗ trợ quét lô); (2) Đưa việc cập nhật 100 triệu dòng ra một Batch Backfill Job bên ngoài chạy lặp theo dải khóa chính (`id > last_id ORDER BY id LIMIT 5000`) kèm lưu checkpoint `last_id` sau mỗi lô và nghỉ ngắn kiểm soát tải DB, giúp tiếp tục ngay từ điểm dừng nếu gián đoạn."
+        knowledge: "Chống mẫu cập nhật hàng loạt trong một transaction đơn (Long-Running Migration Transaction), nguyên tắc tách DDL khỏi Chunked Idempotent Backfill Job có Checkpoint và Throttling."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội phát triển tạo migration cập nhật cờ is_active cho mọi khách hàng dựa trên điều kiện nghiệp vụ; sau khi chạy tại production phát hiện quy tắc không đúng với một nhóm khách VIP, nhưng bản backup trước deploy đã cũ."
+        resolve: "Nếu backup đã cũ, kiểm tra ngay hệ thống có bật Binlog/WAL PITR hay bảng Audit Log lịch sử để truy xuất trạng thái `is_active` gốc trước giờ migration cho nhóm khách VIP rồi phát hành migration sửa lỗi mới (`V_next__fix_vip_active.sql`). Để phòng ngừa trong tương lai, trước mọi migration cập nhật dữ liệu hàng loạt, bắt buộc lưu bản chụp cục bộ cột gốc (bảng tạm `customer_is_active_bak` lưu `(customer_id, old_is_active)`) và chạy dry-run kiểm tra số lượng/nhóm đối tượng bị tác động trên bản clone của production."
+        knowledge: "Phòng ngừa rủi ro hỏng dữ liệu hàng loạt trong Data Migration: sao lưu cục bộ giá trị gốc (Pre-Migration Shadow Backup Table), kiểm thử Dry-Run trên bản sao production, và vai trò của PITR (Binlog/WAL) khi khôi phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một migration sao chép thông tin từ bảng đơn cũ sang bảng mới bằng các lệnh cập nhật nhiều lô; lỗi mạng giữa hai lô khiến một phần dữ liệu đã chuyển và cần xác định cách tiếp tục mà không ghi trùng."
+        resolve: "Để tác vụ sao chép theo lô có thể tiếp tục an toàn khi gián đoạn (resumable & idempotent), bắt buộc kết hợp hai kỹ thuật: (1) Duyệt nguồn theo khóa chính tăng dần (`WHERE id > :last_checkpoint ORDER BY id LIMIT 5000`) và lưu bền `last_checkpoint` sau mỗi lô commit thành công; (2) Dùng câu lệnh ghi lũy đẳng ở bảng đích như `INSERT ... ON CONFLICT (id) DO NOTHING` (hoặc `DO UPDATE`, hay `INSERT IGNORE` trên MySQL) dựa trên khóa chính/khóa duy nhất tự nhiên để khi chạy lại lô nghi ngờ đứt mạng sẽ tuyệt đối không tạo bản ghi trùng."
+        knowledge: "Thiết kế Idempotent Batch Backfill (kết hợp Keyset Checkpoint theo khóa chính và `INSERT ... ON CONFLICT` / `UPSERT` chống trùng lặp khi retry lô bị gián đoạn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng tạo migration xóa cột địa chỉ cũ ngay sau khi có cột mới; hệ thống báo cáo chạy phiên bản ứng dụng chưa nâng cấp vẫn cần cột cũ và bắt đầu lỗi ngay trong giờ phát hành."
+        resolve: "Vi phạm pha cuối của Expand-Contract: pha Contract (`DROP COLUMN`) chỉ được thực hiện sau khi xác minh 100% các dịch vụ phụ thuộc (bao gồm báo cáo, ETL, job định kỳ, BI đọc replica) đã chuyển sang cột mới và vận hành ổn định qua một khoảng thời gian đệm (grace period). Trước khi xóa cứng, cần rà soát query log (`pg_stat_statements` / audit log) hoặc tạm thu hồi quyền đọc / đổi tên tạm để bảo đảm không còn hệ thống nào tham chiếu tới cột cũ."
+        knowledge: "Quản trị pha Contract (Safe Column Removal) trong vòng đời schema: khoảng đệm an toàn (deprecation grace period), kiểm toán phụ thuộc đa dịch vụ/ETL (downstream consumer audit) trước khi `DROP COLUMN`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhà vận hành đề nghị dùng rollback tự động để đảo ngược một migration đã xóa cột chứa dữ liệu; nhóm phải đánh giá khả năng khôi phục thực tế khi thay đổi schema đã làm mất thông tin không thể suy ra từ cấu trúc mới."
+        resolve: "Cần khẳng định rõ: không một cơ chế rollback migration tự động nào (kể cả Flyway Undo `U__`) có thể khôi phục dữ liệu đã mất sau lệnh `DROP COLUMN` hay `DROP TABLE` — script rollback chỉ tạo lại được cái vỏ cột trống rỗng (`NULL`), không thể tái sinh dữ liệu của hàng triệu dòng đã xóa. Phương án khôi phục thực tế duy nhất cho thao tác hủy hoại dữ liệu là Restore từ Backup + PITR về thời điểm ngay trước khi chạy lệnh `DROP`; vì vậy luôn áp dụng Soft-Deprecation (đổi tên/ngừng dùng trước, chỉ `DROP` ở bản phát hành sau khi đã backup an toàn)."
+        knowledge: "Giới hạn cơ bản của Undo / Rollback Migration trước thao tác hủy hoại dữ liệu (Destructive DDL: `DROP COLUMN/TABLE`, `TRUNCATE`), phân biệt đảo ngược cấu trúc với khôi phục dữ liệu thực tế qua Backup/PITR."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Tương thích hệ quản trị và kiểm chứng trước phát hành trong CI/CD"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ đang chạy trên MySQL nhưng môi trường kiểm thử Flyway lại dùng H2; migration thêm generated column hoạt động ở môi trường này và thất bại ở môi trường khác do khác biệt cú pháp SQL."
+        resolve: "Ngừng ngay việc dùng H2 (kể cả `MODE=MySQL` vốn không tương thích 100% về cú pháp DDL, index, locking và hàm) để kiểm thử migration viết cho MySQL production. Sử dụng Testcontainers trong CI/CD để khởi chạy đúng container MySQL khớp phiên bản major/minor với production chạy toàn bộ chuỗi Flyway migration; mọi khác biệt cú pháp `GENERATED ALWAYS AS` hay tên khóa ngoại sẽ được phát hiện ngay từ bước PR."
+        knowledge: "Chống mẫu kiểm thử migration trên CSDL nhúng giả lập (H2 Parity Gap), áp dụng Testcontainers chạy đúng engine và phiên bản production để bảo chứng tính chính xác của DDL trong CI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hai dự án dùng cùng bộ migration SQL cho PostgreSQL và MySQL; một thay đổi dùng tính năng index và cú pháp DDL riêng của từng hệ quản trị làm pipeline chỉ thất bại khi triển khai tới nền tảng còn lại."
+        resolve: "Không cố ép một bộ file SQL thuần duy nhất chạy cho cả PostgreSQL và MySQL vì sẽ làm mất tính năng đặc thù (`CONCURRENTLY`, `JSONB`, `GIN`, `UPSERT`, `AUTO_INCREMENT`) hoặc liên tục gãy cú pháp giữa hai hệ quản trị. Tổ chức tách thư mục migration theo từng engine (`db/migration/postgresql` và `db/migration/mysql`, có thể giữ `db/migration/common` cho phần ANSI SQL chuẩn chung) rồi cấu hình `flyway.locations` theo từng dự án/môi trường."
+        knowledge: "Chiến lược Vendor-Specific Migration Locations trong Flyway (`db/migration/{vendor}`), giới hạn của SQL thuần đa nền tảng khi đụng tính năng chuyên biệt của PostgreSQL vs. MySQL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong CI, pipeline kiểm thử Flyway bằng database vừa tạo rỗng và luôn báo thành công; production thường được nâng cấp từ schema ba năm trước với lịch sử versioned và repeatable phức tạp, nên những lỗi chỉ xảy ra trên đường nâng cấp không bị phát hiện."
+        resolve: "Kiểm thử trên DB rỗng chỉ xác nhận đường cài đặt mới (fresh install), bỏ sót các lỗi chỉ phát sinh trên đường nâng cấp từ dữ liệu và lịch sử cũ (dữ liệu bẩn vi phạm constraint mới, xung đột đối tượng cũ). Bổ sung vào CI/CD bài kiểm thử Upgrade Path Testing: định kỳ khôi phục bản sao lược đồ kèm mẫu dữ liệu đã ẩn danh hóa từ production/staging (kể cả các mốc lịch sử cũ) rồi chạy `flyway migrate` lên bản mới nhất để bắt sớm mọi lỗi nâng cấp."
+        knowledge: "Phân biệt Fresh-Install Testing và Upgrade-Path Testing trong CI/CD: tầm quan trọng của việc kiểm thử migration trên bản sao dữ liệu/lược đồ thực tế của production (đã ẩn danh hóa PII)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một tổ chức chạy migration trực tiếp ở bước deploy mà không kiểm tra danh sách thay đổi dự kiến; artifact vô tình chứa file chưa qua review làm production có thêm bảng không nằm trong kế hoạch release."
+        resolve: "Thiết lập cổng kiểm soát nhiều lớp trước khi chạy `migrate` lên production: (1) Bật quy tắc bảo vệ nhánh `main` và cấu hình CODEOWNERS bắt buộc review riêng cho thư mục `db/migration/`; (2) Ở bước tiền kiểm CD, chạy `flyway info` và `flyway validate` in ra danh sách chính xác các migration đang `Pending` để đối chiếu với release ticket trước bước phê duyệt thủ công; (3) Chỉ triển khai từ artifact bất biến đã được build và ký tại bước CI đã qua kiểm duyệt."
+        knowledge: "Quy trình kiểm soát thay đổi lược đồ trong CI/CD: CODEOWNERS Review, bước tiền kiểm `flyway info` + `flyway validate` (Pending Change Preview) và cổng phê duyệt trước khi thực thi lên production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một pipeline CI/CD chạy validate thành công với commit A nhưng deploy ứng dụng từ commit B; file migration giữa hai bản khác nhau khiến database mang schema không tương ứng với bản ứng dụng đang chạy."
+        resolve: "Lỗi phá vỡ tính bất biến của quy trình Build-Once-Deploy-Everywhere: các bước `validate`, `build`, `migrate` và `deploy` bắt buộc phải sử dụng cùng một commit/artifact tag duy nhất. Đóng gói bộ migration SQL gắn chặt với phiên bản code ứng dụng tương ứng (cùng release tag/container image) và thiết lập pipeline chạy `validate` + `migrate` trực tiếp từ chính artifact sắp triển khai lên cụm ứng dụng."
+        knowledge: "Nguyên tắc Build-Once, Deploy-Everywhere (Artifact Immutability) trong CI/CD: bảo đảm bộ migration thực thi và mã nguồn ứng dụng triển khai luôn xuất phát từ cùng một commit/release artifact."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Khi hai pipeline từ hai nhánh cùng được phát hành trong một giờ, mỗi pipeline có danh sách Flyway migration khác nhau và cùng nhắm vào staging; kết quả phụ thuộc thứ tự thực thi khiến các lần chạy sau khó tái lập."
+        resolve: "Không để nhiều nhánh tính năng chưa hợp nhất cùng deploy đè vào một database staging dùng chung, vì danh sách migration riêng của nhánh này sẽ làm nhiễm bảng `flyway_schema_history` và phá hỏng nhánh kia. Giải pháp: (1) Mọi nhánh tính năng/PR chỉ chạy kiểm thử migration trên môi trường tạm cô lập (Testcontainers / Ephemeral DB per PR); (2) Môi trường staging dùng chung chỉ triển khai từ một nhánh tích hợp duy nhất (`main`) với khóa tuần tự (CI concurrency lock) để các đợt deploy không chồng chéo."
+        knowledge: "Cô lập môi trường kiểm thử nhánh (Ephemeral Databases per PR) và tuần tự hóa triển khai trên nhánh tích hợp chung (`main`-only deployment + CI concurrency serialization) để giữ lịch sử staging sạch và tái lập được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một nhóm phát hành tính năng mới chạy Flyway trên staging vào sáng thứ Hai và đạt PASS; trước khi deploy production vào thứ Sáu, DBA thay index trực tiếp vì sự cố hiệu năng, khiến điều kiện thực tế của migration đã khác lúc kiểm thử."
+        resolve: "Thiết lập ba rào chắn tránh lệch trạng thái trước giờ phát hành: (1) Mọi thay đổi khẩn cấp DBA thực hiện trên production phải được đưa ngược vào mã nguồn thành migration chính thức và đồng bộ ngay về staging; (2) Ngay trước bước `flyway migrate` lên production vào thứ Sáu, chạy bước kiểm tra Schema Drift tự động (so sánh schema thực tế của prod với trạng thái kỳ vọng từ nhánh `main`) cùng `flyway validate`; (3) Nếu migration thứ Sáu đụng tên hoặc phụ thuộc index DBA vừa tạo tay, điều chỉnh lại trước khi chạy."
+        knowledge: "Kiểm soát phân kỳ môi trường (Environment Parity & Pre-Flight Drift Check) trước giờ phát hành production và quy trình đồng bộ ngược mọi bản vá khẩn cấp (hotfix backporting) vào kho mã nguồn migration."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Vận hành Flyway trong CI/CD, tách quyền và tối ưu kiểm thử"
+    cases:
+      - index: 0
+        situation: "Công ty chạy Flyway trong job Kubernetes tách khỏi ứng dụng; job bị tự động chạy lại sau timeout trong khi lệnh DDL trên database vẫn còn thực thi, làm bộ phận vận hành không xác định được migration đã dừng hay còn tiếp tục."
+        resolve: "Khi Kubernetes Job bị ngắt do timeout, tiến trình client Flyway dừng nhưng câu lệnh DDL đang chạy trên session database không tự hủy ngay, nên việc K8s tự retry pod mới sẽ đụng khóa hoặc xung đột với phiên cũ. Phải đặt `backoffLimit: 0` cho Kubernetes Migration Job (tuyệt đối không tự retry mù cho DDL job), cấu hình `statement_timeout`/`lock_timeout` hợp lý trên kết nối migration và luôn kiểm tra `pg_stat_activity` / `SHOW PROCESSLIST` trước khi quyết định chờ hoàn tất hay can thiệp chạy lại."
+        knowledge: "Tác hại của tự động retry trên Kubernetes Migration Job (`backoffLimit: 0`), vòng đời phiên DDL mồ côi trên DB khi client ngắt kết nối đột ngột, và tầm quan trọng của kiểm tra `pg_stat_activity`/`PROCESSLIST` trước khi xử lý sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội SRE quan sát thấy production luôn khởi động chậm sau release; mỗi pod kiểm tra migration trên database ở vùng khác qua mạng, khiến readiness probe thất bại dù không có migration mới cần chạy."
+        resolve: "Khi hàng chục pod ở vùng khác nhau cùng kết nối xuyên vùng chạy kiểm tra/lấy lock Flyway lúc khởi động, độ trễ mạng WAN cộng tranh chấp khóa làm chậm quá trình khởi chạy Spring Boot và đánh rớt `readinessProbe`. Giải pháp chuẩn là tắt hoàn toàn Flyway ở runtime pod ứng dụng (`spring.flyway.enabled=false`) và tách sang chạy một lần duy nhất ở bước CI/CD hoặc Migration Job đặt tại vùng gần database trước khi rollout pod ứng dụng mới."
+        knowledge: "Tối ưu thời gian khởi động ứng dụng và độ ổn định Kubernetes Probes bằng cách tách Flyway ra khỏi vòng đời runtime của ứng dụng, tránh độ trễ mạng xuyên vùng và tranh chấp lock khi scale-out pod."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một tổ chức triển khai cơ sở dữ liệu trong mạng riêng chỉ cho phép CI đọc schema; tài khoản CI không thể áp dụng thay đổi nhưng pipeline hiện xem bước validate và migrate như cùng một vai trò, dẫn đến rò rỉ quyền DDL không cần thiết."
+        resolve: "Tách rạch ròi thành hai vai trò và hai giai đoạn với quyền tối thiểu: (1) Giai đoạn CI (Pull Request/Build) chỉ sử dụng tài khoản Read-Only/Validate chỉ có quyền `SELECT` (chủ yếu đọc `flyway_schema_history` và metadata) để chạy `flyway validate` / `info`, tuyệt đối không cấp quyền DDL; (2) Giai đoạn CD (Deploy runner bên trong mạng riêng) mới sử dụng tài khoản Migrator có quyền DDL lấy từ Secret Manager/OIDC ngắn hạn để chạy `flyway migrate`."
+        knowledge: "Phân tách quyền CI Validation (Read-Only) và CD Execution (Scoped DDL Migrator Role) theo nguyên tắc Least Privilege và mô hình bảo mật hạ tầng mạng riêng (Private Network Deployment Runner)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Doanh nghiệp cần phê duyệt thủ công trước các migration thay đổi bảng tài chính; cơ chế CI/CD hiện không phân biệt migration tạo view với migration xóa dữ liệu nên cả hai đều tự chạy trong giờ làm việc."
+        resolve: "Bổ sung bộ phân tích tĩnh SQL (Static SQL Policy Check / Linter) vào bước CI trước deploy: quét các file migration mới đang ở trạng thái `Pending` để phân loại rủi ro theo luật (phát hiện các câu lệnh phá hủy như `DROP`, `TRUNCATE`, `DELETE`, hoặc `ALTER` trên danh sách bảng tài chính nhạy cảm). Các migration tạo view/thêm cột an toàn đi qua luồng chuẩn, còn migration rủi ro cao tự động kích hoạt cổng phê duyệt thủ công (Manual Approval Gate) và chỉ cho phép chạy ngoài giờ cao điểm."
+        knowledge: "Cơ chế SQL Risk Classification & Policy Gate trong CI/CD (kết hợp phân tích cú pháp/regex kiểm tra bảng nhạy cảm và lệnh hủy hoại dữ liệu) để áp dụng cổng phê duyệt thủ công có chọn lọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống quản lý kho sử dụng Flyway để khởi tạo database tại mỗi lần chạy integration test; bộ test cùng lúc tạo hàng trăm database và việc chạy toàn bộ lịch sử migration mất quá nhiều thời gian."
+        resolve: "Tối ưu tốc độ integration test mà vẫn giữ nguyên tính chân thực schema: (1) Tái sử dụng một database container dùng chung (Singleton Testcontainer) chỉ chạy Flyway một lần lúc khởi tạo suite, sau đó cô lập giữa các test bằng Rollback Transaction hoặc dọn bảng nhanh, hoặc dùng `CREATE DATABASE test_n TEMPLATE migrated_template` trên PostgreSQL để nhân bản DB đã migrate xong chỉ trong vài chục mili-giây; (2) Định kỳ gộp hàng trăm migration lịch sử quá cũ thành một Baseline gọn sạch nếu mọi môi trường đã qua mốc đó."
+        knowledge: "Kỹ thuật tối ưu thời gian chạy Flyway trong Integration Test: Singleton Container Pattern, Database Cloning (`TEMPLATE` DB), cô lập test bằng Rollback/Truncate thay cho dựng lại container mới mỗi test, và Baseline Consolidation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nhóm lập trình viết migration chỉ hoạt động khi bảng đã có một số dữ liệu seed từ máy cá nhân; tại môi trường CI mới hoàn toàn, migration lỗi do phụ thuộc vào bản ghi chưa được tạo ở bước trước."
+        resolve: "Mọi migration Flyway phải mang tính tự đủ (self-contained) và chạy thành công trên database trống hoàn toàn từ `V1`. Tuyệt đối không để migration giả định bảng đã có dữ liệu nhập tay ở máy local: nếu dữ liệu tham chiếu là dữ liệu hệ thống bắt buộc (như vai trò mặc định, tiền tệ), phải được chèn chính thức bằng migration Flyway trước đó (dùng `UPSERT` / `ON CONFLICT DO NOTHING`); còn thao tác cập nhật trên dữ liệu nghiệp vụ phải viết an toàn khi bảng trống và tra cứu theo mã tự nhiên thay vì hardcode ID tự tăng cục bộ."
+        knowledge: "Nguyên tắc Self-Contained & Environment-Independent Migrations: tránh phụ thuộc vào dữ liệu cục bộ hoặc ID tự tăng ngầm định (dùng Natural Key lookup), và đưa dữ liệu tham chiếu cốt lõi vào chuỗi migration chính thức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 14
+    groupName: "Cấu hình đa môi trường, Java migration và mất kết nối giữa chừng"
+    cases:
+      - index: 0
+        situation: "Một migration chứa tên bảng viết hoa và được phát triển trên hệ thống có cách xử lý định danh không phân biệt hoa thường; khi chạy trong container Linux với cấu hình khác, câu lệnh không tìm thấy bảng dự kiến."
+        resolve: "Trên MySQL ở Windows/macOS mặc định không phân biệt hoa thường tên bảng (`lower_case_table_names`), khác với Linux mặc định phân biệt hoa thường (`0`), còn PostgreSQL chỉ giữ chữ hoa nếu bọc ngoặc kép. Khắc phục bằng cách: (1) Chuẩn hóa toàn bộ tên bảng, cột, index dùng `snake_case` chữ thường (lowercase) trong mọi migration mới và code ứng dụng; (2) Chạy CI test trên Linux container khớp cấu hình production kèm SQL linter chặn định danh viết hoa; (3) Với bảng cũ trên prod lỡ viết hoa, đối chiếu chính xác tên thực tế trên DB prod."
+        knowledge: "Sự khác biệt xử lý phân biệt hoa thường định danh (Identifier Case Sensitivity) giữa hệ điều hành (`lower_case_table_names` trên MySQL) và chuẩn trích dẫn (`\"...\"` trên PostgreSQL), cùng quy chuẩn đặt tên `snake_case` chữ thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm dùng placeholder cho tên schema trong các file Flyway SQL; giá trị lấy từ biến môi trường bị thiếu trong một lần phát hành và bảng được tạo trong schema mặc định không đúng với ứng dụng."
+        resolve: "Luôn cấu hình fail-fast để cấm chạy migration khi thiếu placeholder: kiểm tra đầy đủ biến môi trường bắt buộc ở bước tiền kiểm CI/CD và không đặt giá trị mặc định mơ hồ cho tên schema môi trường để Flyway tự ném lỗi `No value provided for placeholder` ngay lập tức thay vì âm thầm tạo bảng sai schema. Hạn chế tối đa việc nhúng tên schema động qua placeholder trong câu lệnh SQL bằng cách cấu hình trực tiếp `flyway.defaultSchema` của Flyway."
+        knowledge: "Quản lý Flyway Placeholders (`${placeholder}`) an toàn: nguyên tắc Fail-Fast khi thiếu biến môi trường và ưu tiên cơ chế `defaultSchema` của Flyway thay cho truyền tên schema qua placeholder thủ công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong một hệ thống có hai database độc lập phục vụ thanh toán và giao hàng, pipeline cố chạy một chuỗi migration Flyway duy nhất lên cả hai; migration thành công trên database thứ nhất nhưng bị từ chối trên database thứ hai, khiến release ứng dụng bị chia trạng thái."
+        resolve: "Hai cơ sở dữ liệu độc lập thuộc hai miền nghiệp vụ khác nhau không được dùng chung một chuỗi migration Flyway duy nhất. Phải tách thành hai bộ migration và hai bảng `flyway_schema_history` độc lập (`db/migration/payment` và `db/migration/shipping`), chạy qua hai bước hoặc hai đối tượng cấu hình `Flyway` riêng tương ứng với đúng DB của từng service. Với tính năng cần phối hợp giữa hai service, dùng Expand-Contract để mỗi DB nâng cấp độc lập mà vẫn tương thích lẫn nhau."
+        knowledge: "Nguyên tắc One Migration Chain per Database trong kiến trúc đa cơ sở dữ liệu: tách rời lịch sử và thư mục migration theo từng database độc lập để tránh trạng thái nửa vời xuyên hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một doanh nghiệp phải triển khai ứng dụng trên môi trường khách hàng không cho phép kết nối Internet; bộ migration Flyway đóng gói trong artifact bị thiếu một dependency, khiến quá trình nâng cấp tại chỗ không thể hoàn tất."
+        resolve: "Với triển khai air-gapped (không Internet), build CI bắt buộc phải tạo ra một Self-Contained Immutable Artifact (Fat JAR hoặc Docker image đã đóng gói sẵn Flyway core, module driver theo đúng hệ quản trị DB từ Flyway 10+ như `flyway-mysql`/`flyway-database-postgresql`, và toàn bộ dependency của Java migration), tuyệt đối không chạy công cụ build tải thư viện lúc deploy tại máy khách. Bổ sung bài kiểm thử offline trong môi trường mạng cô lập trước khi bàn giao bản phát hành."
+        knowledge: "Yêu cầu đóng gói Self-Contained Deployment Artifact cho triển khai ngoại tuyến (Air-Gapped / On-Premise), chú ý tách module driver theo DB từ Flyway 10+ (`flyway-database-postgresql`, `flyway-mysql`) và kiểm thử offline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống dùng Java-based migration để chuẩn hóa dữ liệu địa chỉ qua thư viện riêng; khi cập nhật phiên bản thư viện nhưng giữ nguyên tên migration, các môi trường mới và cũ cho kết quả chuyển đổi khác nhau dù cùng một lịch sử phiên bản."
+        resolve: "Đối với Java-based Migration (`BaseJavaMigration`), Flyway mặc định không tự tính checksum (`getChecksum()` trả về `null`) và không biết logic bên trong thư viện phụ thuộc đã thay đổi. Vì vậy phải coi logic của một lớp `V<N>` Java migration đã phát hành là bất biến: không sửa hành vi của lớp cũ bằng cách đổi phụ thuộc ngầm; nếu muốn áp dụng thuật toán chuẩn hóa mới của thư viện mới, phải phát hành một migration mới `V<N+1>` (và cân nhắc cài đặt `getChecksum()` gắn với phiên bản thuật toán để phát hiện thay đổi ngoài ý muốn)."
+        knowledge: "Đặc điểm của Java-based Migration (`BaseJavaMigration`) trong Flyway (mặc định không tự tính checksum cho bytecode/dependency ngoài), rủi ro trôi hành vi khi nâng cấp thư viện và nguyên tắc bất biến logic cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một tổ chức có nhiều môi trường với timezone khác nhau; migration gán thời điểm mặc định khi chuyển dữ liệu lịch sử tạo giá trị ngày khác nhau giữa staging và production dù cùng bản SQL và cùng dữ liệu nguồn."
+        resolve: "Không để migration phụ thuộc vào timezone mặc định của hệ điều hành hoặc session DB. Chuẩn hóa ba điểm: (1) Cố định timezone kết nối JDBC của Flyway và mọi dịch vụ về `UTC` (`serverTimezone=UTC`, `TimeZone=UTC`); (2) Sử dụng kiểu dữ liệu thời gian chuẩn UTC (`TIMESTAMPTZ` ở PostgreSQL hoặc quy ước UTC ở MySQL); (3) Khi gán mốc thời gian cố định cho dữ liệu lịch sử trong SQL, luôn viết rõ hằng số kèm múi giờ UTC tường minh (như `'2026-01-01T00:00:00Z'`) thay vì `NOW()` hay chuỗi không có múi giờ."
+        knowledge: "Chuẩn hóa UTC Timezone trong kết nối JDBC và script migration Flyway, phân biệt `TIMESTAMP` vs `TIMESTAMPTZ` (có/không lưu offset múi giờ) để bảo đảm tính nhất quán thời gian xuyên môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng thương mại mất kết nối giữa lúc chạy Flyway migration; bộ giám sát chỉ nhận lỗi timeout nhưng database vẫn có session DDL đang chạy, khiến quyết định chạy lại hay rollback trở nên rủi ro."
+        resolve: "Tuyệt đối không bấm chạy lại ngay lập tức khi nhận lỗi timeout kết nối, vì phiên DDL cũ trên database vẫn có thể đang chạy và giữ khóa. Quy trình xử lý chuẩn: (1) Truy cập DB kiểm tra các phiên đang thực thi (`pg_stat_activity` hoặc `SHOW PROCESSLIST`) xem session DDL cũ còn sống hay đã kết thúc; (2) Nếu phiên DDL đang chạy an toàn gần xong, chờ hoàn tất rồi kiểm tra lại bảng `flyway_schema_history`; (3) Nếu phiên đó đã chết giữa chừng để lại lỗi, dọn phần DDL dang dở (nếu không tự rollback), chạy `flyway repair` gỡ bản ghi thất bại rồi mới chạy lại."
+        knowledge: "Xử lý In-Flight DDL Session khi mất kết nối client, quy trình chẩn đoán trạng thái phiên thực thi trên DB (`pg_stat_activity` / `PROCESSLIST`) trước khi quyết định chờ hoàn tất, `repair` hoặc chạy lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 15
+    groupName: "An toàn triển khai, khóa metadata, canary và phục hồi sau sự cố"
+    cases:
+      - index: 0
+        situation: "Trong ngày cao điểm, một migration lâu giữ khóa metadata trên bảng customer làm các truy vấn đăng ký mới xếp hàng; nhóm vận hành phải xác định mức độ ảnh hưởng và cách bảo đảm bản phát hành không phá vỡ SLA."
+        resolve: "Hiện tượng này là Lock Queue Amplification: lệnh `ALTER TABLE` chờ lấy metadata/exclusive lock đứng sau một giao dịch đang chạy, khiến toàn bộ truy vấn đọc/ghi mới đến sau nó bị chặn hàng loạt gây sập SLA. Bảo vệ hệ thống bằng hai biện pháp: (1) Thiết lập `lock_timeout` ngắn (ví dụ 2-5 giây) ngay đầu các migration chạm bảng nóng để tự hủy an toàn nếu chưa lấy được khóa (thử lại sau) thay vì làm nghẽn hàng đợi người dùng; (2) Chuyển thao tác DDL nặng ra ngoài giờ cao điểm hoặc dùng kỹ thuật không khóa (Expand-Contract, `CONCURRENTLY`, `gh-ost`/`pt-osc`)."
+        knowledge: "Cơ chế Metadata Lock Queueing (Lock Amplification) trên PostgreSQL và MySQL khi chạy `ALTER TABLE`, giải pháp phòng vệ bắt buộc bằng `lock_timeout` kết hợp Retry có giãn cách và DDL trực tuyến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một lần deploy thêm constraint thất bại sau khi ứng dụng mới đã được rollout cho 30% người dùng; các instance mới yêu cầu cột chưa tồn tại còn instance cũ vẫn chạy ổn, khiến đội vận hành phải phối hợp phục hồi ứng dụng và schema."
+        resolve: "Sự cố do chạy ngược quy trình (rollout app mới trước khi xác minh schema thành công). Phục hồi hiện trường ngay bằng cách rollback 30% instance mới về phiên bản ứng dụng cũ (vì code cũ đang tương thích với schema hiện tại để khôi phục SLA tức thì), sau đó điều tra lỗi dữ liệu khiến constraint thất bại và chạy lại migration riêng. Về quy trình dài hạn, bắt buộc chạy Flyway hoàn tất 100% trước bước canary rollout và duy trì tương thích ngược (Expand-Contract) để rollback app luôn an toàn."
+        knowledge: "Quy tắc vàng Migrate Before Canary Rollout và thiết kế N-1 Backward Compatibility (luôn giữ schema mới tương thích với phiên bản code cũ để có thể rollback ứng dụng tức thì khi gặp lỗi)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội phát triển muốn dùng lệnh clean để đưa database staging về trạng thái rỗng sau mỗi nhánh test; cùng cấu hình Flyway bị đưa nhầm vào production và có nguy cơ xóa toàn bộ đối tượng đang phục vụ."
+        resolve: "Lệnh `flyway clean` xóa sạch toàn bộ bảng, view và dữ liệu trong các schema được quản lý, cực kỳ nguy hiểm nếu lộ lên production. Phải thiết lập khóa bảo vệ 3 lớp: (1) Luôn đặt `cleanDisabled: true` trong cấu hình chung và cấu hình production (mặc định từ Flyway 9+, tuyệt đối không tắt trong config chung); (2) Không dùng chung cấu hình hay thông tin xác thực giữa staging và production; (3) Hạn chế quyền hủy diệt (`DROP SCHEMA`) của tài khoản deploy production khi không cần thiết, chỉ dùng tái tạo container/database mới ở staging thay cho `clean`."
+        knowledge: "Chức năng phá hủy toàn bộ của `flyway clean`, cấu hình bảo vệ bắt buộc `flyway.cleanDisabled=true` và cô lập hoàn toàn thông tin xác thực/quyền giữa môi trường staging và production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một công ty có snapshot database hằng đêm và binlog liên tục nhưng chưa từng diễn tập restore sau migration làm mất dữ liệu; khi một bản phát hành xóa nhầm bảng, mục tiêu phục hồi 30 phút không thể được xác nhận."
+        resolve: "Thiết lập ngay diễn tập khôi phục định kỳ (DR Restore Drill) để đo thực tế thời gian tải snapshot + áp dụng Binlog/WAL Point-in-Time Recovery (PITR) tới đúng LSN/thời điểm ngay trước lệnh xóa nhầm bảng, đối chiếu với ngưỡng RTO 30 phút. Nếu restore toàn cụm mất hơn 30 phút, chuẩn bị sẵn quy trình khôi phục có chọn lọc bảng bị xóa sang cụm tạm rồi chuyển sang, và thay thế thói quen `DROP TABLE`/`DROP COLUMN` trực tiếp bằng Soft-Drop (đổi tên sang `_deprecated_...` giữ vài ngày sau release rồi mới xóa hẳn)."
+        knowledge: "Thực hành Point-in-Time Recovery (PITR) sau lỗi migration phá hủy dữ liệu, đo lường thực tế RTO/RPO qua DR Drill và mẫu phòng ngừa Rename-Before-Drop (Delayed Deletion) giảm thiểu nhu cầu restore toàn cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 16
+    groupName: "Đối soát sau migration, bảo mật script và xử lý lỗi đa tenant"
+    cases:
+      - index: 0
+        situation: "Sau migration thay khóa ngoại trên bảng đơn hàng, ứng dụng chạy ổn với dữ liệu mới nhưng một phần giao dịch lịch sử không còn truy vấn được; nhóm kiểm toán cần đối soát dữ liệu và hành vi nghiệp vụ sau thay đổi lược đồ."
+        resolve: "Thực hiện ngay quy trình Đối soát dữ liệu sau migration (Post-Migration Data Reconciliation): (1) So sánh tổng số bản ghi và tổng giá trị tài chính (`COUNT`, `SUM(amount)`) trước và sau migration để khoanh vùng đúng tập giao dịch lịch sử bị mất liên kết; (2) Kiểm tra các truy vấn `INNER JOIN` mới trên khóa ngoại vừa đổi — những đơn hàng cũ có cột khóa ngoại mới bằng `NULL` hoặc trỏ tới bản ghi đã xóa sẽ bị loại khỏi kết quả nếu không chuyển sang `LEFT JOIN` hoặc backfill giá trị liên kết di sản; (3) Bổ sung kiểm tra đối soát tự động vào bước hậu kiểm CI/CD."
+        knowledge: "Quy trình Post-Migration Data Reconciliation (đối chiếu bảo toàn tổng số bản ghi và tổng giá trị tài chính `COUNT`/`SUM`), phân tích tác động của thay đổi khóa ngoại lên các phép `INNER JOIN` với dữ liệu lịch sử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một migration sửa dữ liệu thanh toán bị gián đoạn sau khi đã commit nhiều lô; bộ phận tài chính không thể chấp nhận việc chạy lại từ đầu nếu có nguy cơ điều chỉnh cùng một giao dịch hai lần."
+        resolve: "Tuyệt đối không chạy lại nguyên văn script sửa dữ liệu không có tính lũy đẳng. Quy trình khắc phục: (1) Điều tra chính xác tập giao dịch đã điều chỉnh ở các lô đầu (qua dấu thời gian cập nhật, log giao dịch hoặc đối chiếu số dư trước/sau); (2) Viết lại phần sửa tiếp theo bảo đảm lũy đẳng tuyệt đối — lọc theo điều kiện `WHERE adjustment_applied_at IS NULL` hoặc ghi nhận `tx_id` đã xử lý vào một bảng đối soát `migration_applied_tx` nằm trong cùng transaction của mỗi lô cập nhật, bảo đảm mỗi giao dịch chỉ bị tác động đúng một lần duy nhất."
+        knowledge: "Thiết kế Idempotent Financial Data Migration: gắn cờ trạng thái hoặc ghi bảng nhật ký đã xử lý (`applied_ids`) trong cùng giao dịch lô để bảo đảm ngữ nghĩa Exactly-Once Effect khi phục hồi sau gián đoạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội bảo mật phát hiện file migration chứa tài khoản quản trị mặc định và mật khẩu viết thẳng trong SQL; artifact được lưu ở nhiều nơi và nhóm vận hành cần đánh giá rủi ro đối với dữ liệu production."
+        resolve: "Thực hiện quy trình xử lý lộ bí mật ngay lập tức: (1) Xoay vòng (rotate) và vô hiệu hóa toàn bộ tài khoản/mật khẩu đã từng xuất hiện trong file SQL trên mọi môi trường, vì chỉ sửa file mới không xóa được dấu vết trong Git history và các bản backup/artifact cũ; (2) Chuyển việc khởi tạo tài khoản quản trị sang hệ thống quản lý danh tính (IdP/SSO) hoặc công cụ cấp phát đọc bí mật từ Vault/Secrets Manager lúc vận hành thay vì nhúng mật khẩu vào Flyway SQL; (3) Tích hợp Secret Scanning (Gitleaks/TruffleHog) vào pre-commit và CI."
+        knowledge: "Quản lý bí mật an toàn trong Schema Migration (No Hardcoded Credentials in SQL), quy trình xử lý lộ secret (Credential Rotation + Secret Scanning trong CI) vì Git và bảng migration mang tính lưu giữ lịch sử lâu dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống nhiều tenant hoàn thành migration cho 1.999 trong số 2.000 schema, nhưng tenant cuối có dữ liệu không hợp lệ; pipeline đánh dấu toàn bộ deploy thất bại trong khi phần lớn tenant đã chạy schema mới và cần tiếp tục phục vụ khách hàng."
+        resolve: "Không thiết kế một job tuần tự all-or-nothing cho 2.000 schema độc lập trên một lần chạy Flyway. Giải pháp chuẩn: (1) Migration Orchestrator phải cô lập lỗi theo từng tenant — ghi nhận 1.999 tenant ở trạng thái `SUCCEEDED` để tiếp tục phục vụ phiên bản mới bình thường, đánh dấu riêng tenant #2000 là `FAILED` (cảnh báo và tạm cách ly luồng tính năng mới của riêng tenant đó nếu cần); (2) Khảo sát, sửa dữ liệu bẩn trên riêng schema #2000, chạy `flyway repair` và `migrate` lại chỉ cho đúng schema #2000; (3) Thiết kế ứng dụng tương thích ngược hoặc định tuyến theo phiên bản schema từng tenant khi cần."
+        knowledge: "Xử lý Partial Failure trong Multi-Tenant Schema Migration: cô lập bán kính ảnh hưởng (Blast Radius Containment) theo từng tenant, quản trị trạng thái nâng cấp độc lập từng schema và vận hành sửa lỗi cục bộ mà không ảnh hưởng các tenant đã thành công."
+        answer: ""
+        readmeRelated:
+          anchorList: []

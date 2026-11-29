@@ -1,0 +1,85 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tư duy sản phẩm nội bộ và nghiên cứu hành trình developer"
+    questions:
+      - index: 0
+        question: "Trong một tổ chức có nhiều nhóm sản phẩm tự xây pipeline và môi trường triển khai, bạn sẽ xác định nhu cầu xây dựng internal developer platform và phân định trách nhiệm giữa platform team với các nhóm ứng dụng như thế nào?"
+        knowledge: "Mô hình Team Topologies (Platform Team cung cấp X-as-a-Service cho Stream-aligned Teams) nhằm giảm tải nhận thức ngoại lai (extraneous cognitive load). Cách nhận diện tín hiệu cần xây dựng IDP (lặp lại công việc hạ tầng, phân mảnh chuẩn bảo mật, thời gian dẫn triển khai dài) và phân ranh giới trách nhiệm theo mô hình chia sẻ: platform sở hữu năng lực nền tảng dùng chung và guardrails, nhóm sản phẩm sở hữu logic nghiệp vụ và vận hành dịch vụ của mình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Trước khi chọn tính năng cho nền tảng, bạn sẽ nghiên cứu những nhóm developer khác nhau và tìm điểm ma sát trong hành trình từ tạo repository đến lần triển khai đầu tiên bằng cách nào?"
+        knowledge: "Phương pháp Product Discovery cho nền tảng nội bộ: phân khúc developer persona theo vai trò và mức độ tự chủ (backend, frontend, data, SRE), kết hợp nghiên cứu định tính (phỏng vấn người dùng, shadowing, usability testing) và định lượng (khảo sát Developer Experience, phân tích telemetry của CI/CD và ticket hỗ trợ). Kỹ thuật Value Stream Mapping để đo lường thời gian chờ, thao tác thủ công và điểm nghẽn từ lúc khởi tạo mã nguồn đến khi chạy production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Self-service, Golden Path, Software Catalog và năng lực chia sẻ"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế luồng self-service tạo và hủy môi trường thử nghiệm như thế nào để developer chủ động thao tác mà vẫn kiểm soát quyền truy cập, hạn mức tài nguyên, chi phí và dấu vết kiểm toán?"
+        knowledge: "Nguyên tắc thiết kế Self-service với Paved Road và Policy-as-Code (guardrails thay vì cổng phê duyệt thủ công): trừu tượng hóa cấu hình hạ tầng qua tham số đầu vào đơn giản kết hợp RBAC/SSO để xác định quyền theo nhóm. Cơ chế quản trị đi kèm gồm quota tài nguyên, TTL tự động thu hồi môi trường nhàn rỗi, cost tagging để phân bổ ngân sách và audit trail bất biến ghi nhận người khởi tạo cùng mọi thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xây dựng golden path cho một dịch vụ mới từ template, build, kiểm thử đến triển khai và giám sát ra sao, đồng thời xác định điều kiện để nhóm sản phẩm sử dụng quy trình khác khi cần?"
+        knowledge: "Khái niệm Golden Path (Paved Road) là lộ trình khuyến nghị có đầy đủ công cụ tích hợp sẵn (software template, CI/CD chuẩn hóa, security scan, deployment pipeline và observability mặc định) giúp giảm ma sát nhưng không ép buộc cứng nhắc. Nguyên tắc thiết kế điểm thoát (escape hatch) minh bạch: xác định tiêu chí ngoại lệ dựa trên yêu cầu kỹ thuật đặc thù và quy định rõ phần trách nhiệm tự vận hành và tuân thủ khi nhóm rời khỏi golden path."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế software catalog để tra cứu service, người sở hữu, API, môi trường và quan hệ phụ thuộc như thế nào, và làm gì để metadata không bị lỗi thời khi hệ thống thay đổi?"
+        knowledge: "Kiến trúc Software Catalog chuẩn hóa mô hình thực thể (Component, System, API, Resource, Owner/Group) để tạo bản đồ sở hữu và dependency graph thống nhất. Nguyên tắc giữ dữ liệu luôn đồng bộ bằng Metadata-as-Code (tệp khai báo như catalog-info.yaml đặt cùng mã nguồn trong Git), tự động đồng bộ qua Git webhook/CI, kết hợp kiểm tra schema (linting) và phát hiện entity mồ côi định kỳ để tránh catalog drift."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi nhiều nhóm cùng cần CI/CD, secrets và observability, bạn sẽ quyết định năng lực nào nên cung cấp tập trung, thiết kế hợp đồng sử dụng và phân chia trách nhiệm vận hành ra sao?"
+        knowledge: "Tiêu chí đánh giá năng lực dùng chung dựa trên tính phổ quát, mức độ chuyên môn hóa, rủi ro bảo mật/tuân thủ và hiệu quả kinh tế theo quy mô (economies of scale). Cách thiết kế hợp đồng giao diện rõ ràng (API/module chuẩn, SLA hỗ trợ, tài liệu tự phục vụ) cùng mô hình RACI phân định rạch ròi: platform team bảo trì nền tảng lõi và khả năng sẵn sàng của công cụ, application team chịu trách nhiệm cấu hình pipeline, secret scope và ngưỡng cảnh báo cho dịch vụ của mình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Bảo mật đa nhóm, nhất quán giao diện và chuyển đổi dịch vụ"
+    questions:
+      - index: 0
+        question: "Bạn sẽ bảo vệ một nền tảng self-service phục vụ nhiều nhóm bằng cơ chế định danh, phân quyền, cách ly tài nguyên và hạn ngạch như thế nào để hạn chế ảnh hưởng chéo giữa các nhóm?"
+        knowledge: "Kiến trúc Multi-tenancy an toàn cho nền tảng nội bộ: liên kết định danh tập trung (SSO/OIDC) ánh xạ sang RBAC và phân quyền theo phạm vi dự án/nhóm. Kỹ thuật cách ly mức điều khiển và mức dữ liệu (namespace isolation, network policy, IAM permission boundary, secret scoping) kết hợp ResourceQuota và rate limiting để chặn blast radius khi cấu hình sai hoặc cạn kiệt tài nguyên từ một tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Giả sử developer có thể dùng portal, CLI hoặc API để triển khai dịch vụ, bạn sẽ duy trì hành vi nhất quán và quản lý phiên bản giao diện như thế nào để công cụ tự động của các nhóm không bị hỏng khi nâng cấp nền tảng?"
+        knowledge: "Nguyên tắc API-first và Control Plane hợp nhất: mọi giao diện (Internal Developer Portal, CLI, Terraform provider) đều gọi về cùng một lõi API và policy engine để bảo đảm hành vi và validation đồng nhất. Chiến lược quản lý vòng đời hợp đồng API gồm Semantic Versioning, chính sách backward compatibility, deprecation notice kèm thời gian chuyển tiếp (migration window) và contract testing trước khi phát hành thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu cần chuyển hàng chục dịch vụ đang triển khai thủ công sang golden path mới, bạn sẽ chọn thứ tự di chuyển, xử lý khác biệt cấu hình và xác nhận từng đợt chuyển đổi an toàn bằng những tiêu chí nào?"
+        knowledge: "Chiến lược di chuyển theo làn sóng (wave-based migration) áp dụng nguyên lý Thinnest Viable Platform: chọn nhóm thí điểm ít rủi ro hoặc sẵn sàng hợp tác để tinh chỉnh golden path trước khi nhân rộng. Kỹ thuật ánh xạ cấu hình cũ sang template mới bằng công cụ hỗ trợ di chuyển tự động (codemod/scaffolding), chạy song song hoặc shadow validation và nghiệm thu bằng tiêu chí định lượng (tính tương đương hành vi, telemetry đầy đủ, khả năng rollback nhanh)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Độ tin cậy nền tảng, đo lường giá trị và quản trị roadmap"
+    questions:
+      - index: 0
+        question: "Khi chức năng self-service cấp phát môi trường thường xuyên thất bại vào giờ cao điểm, bạn sẽ thiết lập SLI, SLO, giám sát, quy trình ứng phó sự cố và giao tiếp với developer như thế nào?"
+        knowledge: "Áp dụng tư duy SRE cho sản phẩm nền tảng nội bộ: định nghĩa SLI đặc thù của luồng self-service (tỷ lệ cấp phát thành công, độ trễ hoàn tất, tỷ lệ lỗi theo bước) và đặt SLO gắn với kỳ vọng của developer thay vì chỉ theo dõi tài nguyên hạ tầng. Thiết lập observability (distributed tracing cho workflow bất đồng bộ, hàng đợi và concurrency metrics), runbook ứng phó sự cố cùng kênh thông báo trạng thái nền tảng minh bạch (status page, incident update)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kết hợp thời gian onboarding, thời gian có bản triển khai đầu tiên, tỷ lệ thành công của yêu cầu self-service và phản hồi người dùng như thế nào để đánh giá giá trị nền tảng mà không bị lệ thuộc vào số lượt truy cập portal?"
+        knowledge: "Phân biệt Vanity Metrics (lượt xem trang, số click) với Outcome Metrics phản ánh năng suất và trải nghiệm thực tế của developer. Cách kết hợp chỉ số hệ thống (Time-to-First-Deployment, Lead Time for Changes, Deployment Frequency, Self-service Success Rate) theo khung DORA/SPACE với khảo sát định kỳ (DevEx CSAT, NPS, mức độ hài lòng tài liệu) để chứng minh tác động kinh doanh và phát hiện nhu cầu cải tiến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một nhóm muốn tính năng riêng làm tăng độ phức tạp của golden path nhưng platform team có nguồn lực hạn chế, bạn sẽ đánh giá nhu cầu, chi phí bảo trì, rủi ro và ưu tiên roadmap nền tảng như thế nào?"
+        knowledge: "Quản trị Platform Product Backlog dựa trên giá trị đa nhóm và tổng chi phí sở hữu (TCO): đánh giá mức độ tái sử dụng của yêu cầu (nhu cầu chung của nhiều nhóm hay bài toán đặc thù đơn lẻ), chi phí bảo trì dài hạn và rủi ro làm phình to bề mặt API của golden path. Áp dụng mô hình ưu tiên (RICE/WSJF) kết hợp cơ chế đóng góp nội bộ (InnerSource) hoặc hướng dẫn tự mở rộng qua điểm thoát thay vì ôm đồm vào lõi nền tảng."
+        answer: ""
+        readmeRelated:
+          anchorList: []

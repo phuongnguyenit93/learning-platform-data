@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Tổ chức Project, IAM, Organization Policy và Mạng VPC"
+    questions:
+      - index: 0
+        question: "Công ty dùng một tổ chức Google Cloud, muốn tách quyền IAM, hạn mức dịch vụ và theo dõi chi phí giữa môi trường dev và prod. Nên tổ chức tài nguyên ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo hai subnet riêng trong cùng một project."
+            explanation: "Sai. Subnet chỉ cô lập không gian địa chỉ mạng lớp 3 bên trong cùng một project; nó không tách biệt ranh giới IAM mặc định, quota dịch vụ hay hóa đơn riêng cho dev và prod."
+          - id: B
+            answer: "Tạo hai project riêng cho dev và prod."
+            explanation: "Đúng. Trong hệ thống phân cấp tài nguyên Google Cloud, project là ranh giới cô lập chuẩn để áp dụng chính sách IAM, hạn mức API/tài nguyên (quotas) và gắn tài khoản thanh toán/báo cáo chi phí tách biệt giữa các môi trường."
+          - id: C
+            answer: "Tạo hai zone riêng trong cùng một project."
+            explanation: "Sai. Zone là đơn vị triển khai vật lý cho tính sẵn sàng cao trong một region, không phải ranh giới quản trị quyền truy cập, quota hay chi phí theo môi trường."
+          - id: D
+            answer: "Tạo hai service account cho dev và prod."
+            explanation: "Sai. Service account chỉ tách danh tính xác thực cho workload, không tách biệt được quota dịch vụ hay ranh giới tài nguyên và chi phí ở cấp dự án."
+        correctAnswerId: B
+      - index: 1
+        question: "Nhóm bảo mật muốn giới hạn việc cấp external IP cho VM trong mọi project thuộc cùng organization. Cơ chế kiểm soát nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "IAM allow policy cấp Compute Viewer cho nhóm."
+            explanation: "Sai. Vai trò Compute Viewer chỉ cấp quyền chỉ đọc cho nhóm kiểm tra chứ không ngăn người khác có quyền tạo VM gắn external IP."
+          - id: B
+            answer: "VPC firewall rule chặn mọi lưu lượng vào VM."
+            explanation: "Sai. Firewall rule kiểm soát gói tin mạng vào/ra chứ không chặn hành vi cấu hình gán địa chỉ external IP khi tạo VM trên các project."
+          - id: C
+            answer: "Cloud NAT chỉ cho VM truy cập Internet chiều ra."
+            explanation: "Sai. Cloud NAT giúp VM không có external IP vẫn ra được Internet, nhưng bản thân Cloud NAT không ngăn người dùng tự gắn external IP lên VM mới."
+          - id: D
+            answer: "Organization Policy constraint về external IP."
+            explanation: "Đúng. Organization Policy áp dụng ở cấp organization cho phép thiết lập guardrail tập trung (như ràng buộc hạn chế external IP cho VM) kế thừa xuống toàn bộ folder và project bên dưới."
+        correctAnswerId: D
+      - index: 2
+        question: "Ứng dụng trong GKE cần đọc một bucket Cloud Storage mà không phân phối JSON key cho pod. Cách cấp danh tính nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu JSON key trong Kubernetes Secret cho pod."
+            explanation: "Sai. Việc tạo và lưu JSON key tĩnh làm tăng rủi ro rò rỉ khóa dài hạn và cần quy trình xoay khóa thủ công, trái với yêu cầu không phân phối JSON key."
+          - id: B
+            answer: "Gán quyền Storage Admin cho node service account."
+            explanation: "Sai. Gán quyền lên node service account khiến mọi pod chạy trên node đó đều thừa hưởng quyền truy cập rộng vào bucket, vi phạm nguyên tắc quyền tối thiểu."
+          - id: C
+            answer: "Dùng Workload Identity Federation for GKE."
+            explanation: "Đúng. Workload Identity Federation for GKE ánh xạ Kubernetes ServiceAccount của pod tới IAM Service Account hoặc quyền IAM trực tiếp qua token ngắn hạn, không cần tạo hay lưu JSON key."
+          - id: D
+            answer: "Gắn OAuth access token cố định vào image."
+            explanation: "Sai. OAuth access token hết hạn nhanh và việc nhúng bí mật vào container image là thực hành mất an toàn nghiêm trọng."
+        correctAnswerId: C
+      - index: 3
+        question: "Hai VM thuộc cùng một VPC Google Cloud nhưng chạy tại hai region; cần subnet riêng ở từng region. Mô tả nào đúng về VPC và subnet?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "VPC là global; mỗi subnet nằm trong một region."
+            explanation: "Đúng. Trên Google Cloud, mạng VPC có phạm vi toàn cầu (global), còn mỗi subnet là tài nguyên cấp vùng (regional) và có thể bao phủ mọi zone trong region đó."
+          - id: B
+            answer: "VPC nằm theo region; subnet là tài nguyên global."
+            explanation: "Sai. Mô tả này đảo ngược phạm vi kiến trúc của Google Cloud: VPC mới là global còn subnet gắn với một region cụ thể."
+          - id: C
+            answer: "Mỗi VPC chỉ được chứa subnet trong một zone."
+            explanation: "Sai. Một VPC có thể chứa nhiều subnet ở nhiều region khác nhau, và bản thân một subnet cũng trải rộng qua tất cả các zone trong cùng region."
+          - id: D
+            answer: "Mỗi subnet trải đồng thời qua nhiều region."
+            explanation: "Sai. Mỗi subnet trên Google Cloud chỉ gắn với một region duy nhất; để đặt tài nguyên ở region khác cần tạo thêm subnet thuộc region đó trong cùng VPC."
+        correctAnswerId: A
+      - index: 4
+        question: "VM chỉ có IP nội bộ trong subnet cần truy cập API Cloud Storage, không triển khai Cloud NAT hay external IP. Cấu hình nào cần bật cho subnet?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bật Private Google Access cho subnet."
+            explanation: "Đúng. Private Google Access cho phép các VM chỉ có địa chỉ IP nội bộ trong subnet gọi tới địa chỉ IP bên ngoài của Google APIs và dịch vụ như Cloud Storage qua mạng nội bộ của Google."
+          - id: B
+            answer: "Bật Cloud NAT và Cloud Router cho subnet."
+            explanation: "Sai. Cloud NAT dùng để VM không có IP công khai đi ra Internet chung và đi ngược điều kiện không triển khai Cloud NAT trong đề bài."
+          - id: C
+            answer: "Tạo VPC Network Peering với Cloud Storage."
+            explanation: "Sai. Cloud Storage là dịch vụ API đa người thuê được truy cập qua Private Google Access hoặc Private Service Connect, không thiết lập VPC Network Peering trực tiếp tới dịch vụ này."
+          - id: D
+            answer: "Gắn external IP tĩnh vào VM trong subnet."
+            explanation: "Sai. Gắn external IP tĩnh vi phạm yêu cầu VM chỉ dùng IP nội bộ và làm lộ máy ảo ra Internet công cộng."
+        correctAnswerId: A
+  - groupID: 2
+    groupName: "Compute Engine, GKE và Cloud Run"
+    questions:
+      - index: 0
+        question: "Tác vụ tính toán theo lô có checkpoint, chấp nhận bị thu hồi và có thể chạy lại; muốn giảm giá VM so với on-demand. Loại Compute Engine nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "VM thường với cam kết chạy liên tục một năm."
+            explanation: "Sai. Cam kết sử dụng (CUD) 1 năm phù hợp cho workload chạy ổn định liên tục, không tối ưu bằng mức giảm giá sâu của Spot VM cho tác vụ batch ngắn hạn chịu gián đoạn."
+          - id: B
+            answer: "Sole-tenant VM dành riêng phần cứng cho app."
+            explanation: "Sai. Sole-tenant node dành riêng máy chủ vật lý cho mục đích tuân thủ hoặc cấp phép phần mềm nên chi phí cao hơn đáng kể so với VM chia sẻ thông thường."
+          - id: C
+            answer: "VM với Persistent Disk và máy luôn hoạt động."
+            explanation: "Sai. Chạy máy thường on-demand luôn bật sẽ chịu đơn giá tiêu chuẩn cao hơn nhiều và không tận dụng được tính chất chịu thu hồi của batch job."
+          - id: D
+            answer: "Spot VM với xử lý gián đoạn và chạy lại."
+            explanation: "Đúng. Spot VM cung cấp công suất dư thừa trên Compute Engine với mức giá thấp hơn đáng kể so với on-demand, rất phù hợp cho tác vụ theo lô có checkpoint và chịu được việc bị preempt."
+        correctAnswerId: D
+      - index: 1
+        question: "Nhóm cần triển khai ứng dụng Kubernetes và trực tiếp quản lý cấu hình node pool, kiểu máy cùng quyền truy cập hệ điều hành nút. Nên chọn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "GKE Autopilot để Google quản lý các node."
+            explanation: "Sai. Ở chế độ Autopilot, Google tự quản lý hoàn toàn hạ tầng node, khóa quyền SSH/truy cập hệ điều hành nút và không cho phép tự cấu hình node pool tùy ý."
+          - id: B
+            answer: "Cloud Run để triển khai container không quản node."
+            explanation: "Sai. Cloud Run là nền tảng serverless chạy container, ẩn hoàn toàn lớp Kubernetes node và không cung cấp quyền truy cập hệ điều hành máy chủ."
+          - id: C
+            answer: "GKE Standard với node pool do nhóm cấu hình."
+            explanation: "Đúng. GKE Standard trao toàn quyền cho người dùng tùy chỉnh kích thước, kiểu máy (machine type) của từng node pool và truy cập quản trị hệ điều hành trên node khi cần."
+          - id: D
+            answer: "App Engine Standard với runtime được quản lý."
+            explanation: "Sai. App Engine Standard là PaaS đóng gói runtime sẵn có, không chạy cụm Kubernetes do nhóm kiểm soát node."
+        correctAnswerId: C
+      - index: 2
+        question: "Ứng dụng chạy trên Cloud Run vừa triển khai bản mới; cần thử 10% yêu cầu với revision mới, 90% ở bản trước. Tính năng nào hỗ trợ trực tiếp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cloud Build trigger cho lần build tiếp theo."
+            explanation: "Sai. Cloud Build trigger dùng để tự động hóa quy trình build và đóng gói mã nguồn, không điều phối tỷ lệ lưu lượng HTTP giữa các revision đang chạy."
+          - id: B
+            answer: "Cloud CDN tạo cache riêng cho mỗi phiên bản."
+            explanation: "Sai. Cloud CDN phục vụ lưu đệm nội dung tĩnh tại edge, không thực hiện phân tách tỷ lệ yêu cầu theo revision cho dịch vụ Cloud Run."
+          - id: C
+            answer: "Cloud Scheduler chạy job theo lịch định kỳ."
+            explanation: "Sai. Cloud Scheduler chỉ dùng để kích hoạt tác vụ định kỳ theo cron, không liên quan đến cân bằng hay chia tỷ lệ lưu lượng giữa các revision."
+          - id: D
+            answer: "Cloud Run chia lưu lượng theo revision."
+            explanation: "Đúng. Cloud Run tích hợp sẵn tính năng traffic splitting cho phép gán chính xác phần trăm lưu lượng (như 10% và 90%) tới từng revision phục vụ kiểm thử canary."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Lưu trữ, Cơ sở dữ liệu và Nhắn tin sự kiện"
+    questions:
+      - index: 0
+        question: "Cơ sở dữ liệu do nhóm tự quản trị trên Compute Engine cần ổ block bền vững, chụp snapshot và vẫn còn dữ liệu khi VM dừng. Chọn loại nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cloud Storage Standard theo mô hình object."
+            explanation: "Sai. Cloud Storage là lưu trữ đối tượng truy cập qua HTTP/API chứ không phải ổ đĩa block gắn trực tiếp vào hệ điều hành để chạy tệp dữ liệu của engine DB."
+          - id: B
+            answer: "Persistent Disk gắn với VM Compute Engine."
+            explanation: "Đúng. Persistent Disk (hoặc Hyperdisk) là ổ block lưu trữ mạng bền vững, hỗ trợ tạo snapshot nhất quán và tách rời vòng đời với VM nên dữ liệu vẫn giữ nguyên khi dừng hoặc khởi động lại VM."
+          - id: C
+            answer: "Local SSD có vòng đời gắn với máy chủ."
+            explanation: "Sai. Local SSD là bộ nhớ tạm gắn vật lý vào máy chủ host; dữ liệu sẽ mất khi dừng VM hoặc máy chủ gặp sự cố phần cứng."
+          - id: D
+            answer: "Filestore cung cấp thư mục qua giao thức NFS."
+            explanation: "Sai. Filestore là hệ thống tệp chia sẻ NFS dành cho lưu trữ tệp dùng chung giữa nhiều client, không phải ổ block chuyên dụng cho cơ sở dữ liệu."
+        correctAnswerId: B
+      - index: 1
+        question: "Object Cloud Storage được đọc thường xuyên trong năm đầu, sau đó hầu như chỉ giữ để kiểm toán nhiều năm. Tự động giảm chi phí lưu bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bật versioning không giới hạn cho mọi object."
+            explanation: "Sai. Bật Object Versioning giữ lại tất cả các phiên bản cũ vô thời hạn, làm tăng dung lượng lưu trữ và chi phí thay vì giảm."
+          - id: B
+            answer: "Dùng Lifecycle chuyển từ Standard sang Archive."
+            explanation: "Đúng. Object Lifecycle Management cho phép tự động hạ lớp lưu trữ (ví dụ sau 365 ngày chuyển từ Standard sang Archive) để giảm mạnh phí lưu trữ dài hạn cho dữ liệu ít đọc."
+          - id: C
+            answer: "Bật CMEK để chuyển dữ liệu sang lớp giá rẻ."
+            explanation: "Sai. CMEK (Customer-Managed Encryption Keys) phục vụ kiểm soát khóa mã hóa dữ liệu trong KMS, không liên quan đến việc chuyển đổi lớp lưu trữ giá rẻ."
+          - id: D
+            answer: "Tăng số bản sao ở các region không cần thiết."
+            explanation: "Sai. Lưu trữ đa vùng (multi-region/dual-region) làm tăng chi phí lưu trữ và sao chép dữ liệu chứ không tiết kiệm chi phí lưu kiểm toán."
+        correctAnswerId: B
+      - index: 2
+        question: "Cloud SQL for PostgreSQL cần tự chuyển sang instance dự phòng khi zone chính lỗi và phục vụ lại với downtime ngắn. Nên dùng cấu hình nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cloud SQL HA với standby ở zone khác."
+            explanation: "Đúng. Cấu hình High Availability (HA) duy trì một standby instance đồng bộ ở zone khác trong cùng region và tự động failover sang standby khi zone chính gặp sự cố."
+          - id: B
+            answer: "Cloud SQL read replica để tăng năng lực đọc."
+            explanation: "Sai. Read replica dùng để giảm tải truy vấn đọc và sao chép bất đồng bộ; nó không tự động failover thay thế primary khi zone chính hỏng."
+          - id: C
+            answer: "Cloud SQL single-zone kèm backup hằng ngày."
+            explanation: "Sai. Single-zone không có standby sẵn sàng nên khi zone lỗi phải phục hồi thủ công từ backup, gây downtime lâu và mất dữ liệu phát sinh sau lần backup cuối."
+          - id: D
+            answer: "Cloud SQL tăng vCPU cho primary instance."
+            explanation: "Sai. Tăng vCPU chỉ mở rộng năng lực xử lý theo chiều dọc trên cùng một instance trong một zone, không tạo khả năng dự phòng khi cả zone gặp sự cố."
+        correctAnswerId: A
+      - index: 3
+        question: "Nhóm phân tích cần chạy SQL tổng hợp trên hàng terabyte log, tách hạ tầng tính toán khỏi máy chủ giao dịch và không tự quản cluster. Chọn dịch vụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cloud SQL PostgreSQL cho giao dịch OLTP."
+            explanation: "Sai. Cloud SQL được thiết kế cho xử lý giao dịch OLTP theo hàng; truy vấn tổng hợp trên hàng terabyte log sẽ chậm và cạnh tranh tài nguyên với dữ liệu giao dịch."
+          - id: B
+            answer: "Firestore lưu document cho ứng dụng web."
+            explanation: "Sai. Firestore là cơ sở dữ liệu NoSQL dạng document phục vụ ứng dụng web/mobile theo thời gian thực, không tối ưu cho truy vấn phân tích SQL quy mô terabyte."
+          - id: C
+            answer: "Bigtable phục vụ truy cập khóa hàng lớn."
+            explanation: "Sai. Cloud Bigtable là kho lưu trữ cột rộng NoSQL tối ưu cho đọc/ghi độ trễ thấp theo row key, không hỗ trợ chạy SQL phân tích phức tạp trực tiếp như kho dữ liệu."
+          - id: D
+            answer: "BigQuery cho truy vấn phân tích SQL."
+            explanation: "Đúng. BigQuery là kho dữ liệu phân tích serverless quy mô petabyte, tách biệt hoàn toàn lưu trữ và tính toán, cho phép chạy SQL tổng hợp lớn mà không cần quản lý cluster."
+        correctAnswerId: D
+      - index: 4
+        question: "Sự kiện đơn hàng phải được gửi tới dịch vụ hóa đơn và dịch vụ thông báo xử lý độc lập, từng bên có tiến độ nhận riêng. Nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cloud Tasks một queue chung cho hai worker."
+            explanation: "Sai. Trong một hàng đợi Cloud Tasks, mỗi task chỉ được giao cho một worker xử lý chứ không phát bản sao độc lập tới nhiều dịch vụ tiêu thụ khác nhau."
+          - id: B
+            answer: "Cloud Scheduler kích hoạt job theo lịch."
+            explanation: "Sai. Cloud Scheduler tạo tác vụ theo lịch thời gian định sẵn chứ không phải hệ thống phân phối sự kiện đơn hàng theo mô hình publish-subscribe."
+          - id: C
+            answer: "Pub/Sub topic với subscription riêng mỗi bên."
+            explanation: "Đúng. Trong Pub/Sub, khi mỗi dịch vụ đăng ký một subscription riêng vào cùng topic đơn hàng, cả hai đều nhận đầy đủ mọi thông điệp và tự theo dõi tiến độ ack độc lập."
+          - id: D
+            answer: "Cloud CDN nhân bản thông báo theo vùng."
+            explanation: "Sai. Cloud CDN lưu đệm phản hồi HTTP/HTTPS cho người dùng cuối, không phải dịch vụ nhắn tin sự kiện bất đồng bộ giữa các microservice."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "Tự động hóa phát hành, Giám sát và Quản lý chi phí"
+    questions:
+      - index: 0
+        question: "Pipeline CI đã build container image cho GKE và Cloud Run, cần nơi lưu image có quản lý phiên bản và quyền IAM để triển khai. Dịch vụ nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cloud Build lưu kết quả build và phân quyền."
+            explanation: "Sai. Cloud Build là dịch vụ thực thi quy trình build CI, không phải kho registry chuyên dụng để lưu trữ và phân phối container image cho GKE hoặc Cloud Run."
+          - id: B
+            answer: "Cloud Deploy lưu bản phát hành dưới dạng image."
+            explanation: "Sai. Cloud Deploy điều phối pipeline phát hành liên tục (CD) qua các môi trường, còn bản thân artifact container image vẫn được lưu trong registry riêng."
+          - id: C
+            answer: "Artifact Registry lưu image và kiểm soát IAM."
+            explanation: "Đúng. Artifact Registry là kho lưu trữ được quản lý của Google Cloud hỗ trợ Docker/OCI container image, gắn tag/digest theo phiên bản và kiểm soát truy cập chi tiết bằng IAM."
+          - id: D
+            answer: "Cloud Storage bucket lưu image dưới dạng tar."
+            explanation: "Sai. GKE và Cloud Run kéo image trực tiếp theo giao thức OCI/Docker registry từ Artifact Registry, không triển khai trực tiếp từ tệp nén tar trong bucket Cloud Storage."
+        correctAnswerId: C
+      - index: 1
+        question: "Một API trên Cloud Run có tỷ lệ phản hồi 5xx cao hơn 2% trong 5 phút. Nhóm muốn tự động cảnh báo theo metric này. Nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cloud Monitoring alert theo metric lỗi."
+            explanation: "Đúng. Cloud Monitoring tự động thu thập metric số lượng yêu cầu theo mã trạng thái HTTP của Cloud Run và cho phép tạo alerting policy bắn thông báo khi tỷ lệ 5xx vượt 2% trong cửa sổ 5 phút."
+          - id: B
+            answer: "Cloud Trace theo dõi từng yêu cầu truy cập."
+            explanation: "Sai. Cloud Trace dùng để phân tích độ trễ từng request xuyên dịch vụ, không phải công cụ thiết lập ngưỡng cảnh báo tỷ lệ lỗi theo chuỗi thời gian."
+          - id: C
+            answer: "Cloud Logging tạo log sink sang BigQuery."
+            explanation: "Sai. Xuất log sang BigQuery phục vụ lưu trữ và truy vấn phân tích sau sự cố, không tự động kích hoạt cảnh báo thời gian thực theo metric 5xx."
+          - id: D
+            answer: "Cloud Profiler ghi biểu đồ CPU theo hàm."
+            explanation: "Sai. Cloud Profiler phân tích mức tiêu thụ CPU và bộ nhớ ở cấp độ hàm trong mã nguồn để tối ưu hiệu năng, không cảnh báo tỷ lệ HTTP 5xx."
+        correctAnswerId: A
+      - index: 2
+        question: "Trưởng nhóm muốn nhận email khi chi phí Google Cloud dự báo của một project vượt 80% ngân sách tháng. Nên cấu hình ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cloud Monitoring uptime check và dashboard."
+            explanation: "Sai. Uptime check kiểm tra khả năng truy cập điểm cuối dịch vụ, không theo dõi ngân sách thanh toán hay dự báo chi phí tháng của project."
+          - id: B
+            answer: "Cloud Billing budget với forecasted alerts."
+            explanation: "Đúng. Cloud Billing Budgets & Alerts hỗ trợ đặt ngưỡng theo chi phí dự báo (forecasted spend) cho từng project và gửi email cảnh báo khi dự báo chạm 80% ngân sách."
+          - id: C
+            answer: "Cloud Quotas tăng giới hạn API requests."
+            explanation: "Sai. Cloud Quotas điều chỉnh hạn mức sử dụng tài nguyên và tần suất gọi API, không cung cấp tính năng cảnh báo ngân sách dự báo."
+          - id: D
+            answer: "Cloud Logging sink xuất log sang bucket."
+            explanation: "Sai. Log sink chỉ định tuyến dữ liệu nhật ký sang nơi lưu trữ dài hạn, không tính toán hay cảnh báo chi phí dự báo trên tài khoản thanh toán."
+        correctAnswerId: B

@@ -1,0 +1,85 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tài khoản, IAM, vùng triển khai và mạng VPC"
+    questions:
+      - index: 0
+        question: "Khi một doanh nghiệp tổ chức nhiều nhóm phát triển và môi trường trên IBM Cloud, bạn sẽ phân chia resource group, IAM access group, vai trò và service ID như thế nào để mỗi nhóm chỉ có quyền cần thiết và có thể truy vết thao tác?"
+        knowledge: "Cần phân biệt Resource Group (đơn vị logic gom tài nguyên theo môi trường hoặc dự án để phân quyền qua Resource Controller và theo dõi chi phí) với mô hình nhiều tài khoản dưới Enterprise khi cần ranh giới thanh toán/cô lập chặt hơn. Nắm cách tổ chức IAM Access Group: gom người dùng theo vai trò nhóm và gán Platform roles (Viewer, Operator, Editor, Administrator) cùng Service roles (Reader, Writer, Manager) trên từng Resource Group thay vì cấp trực tiếp cho cá nhân. Sử dụng Service ID (và Trusted Profile cho workload chạy trên VPC VSI/Kubernetes/Code Engine để loại bỏ API key tĩnh) theo nguyên lý đặc quyền tối thiểu, đồng thời bật Activity Tracker để truy vết danh tính và lịch sử mọi thao tác API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một ứng dụng phục vụ khách hàng ở nhiều quốc gia nhưng dữ liệu cá nhân phải lưu trong khu vực được phép; bạn sẽ lựa chọn IBM Cloud region, availability zone và vị trí đặt dịch vụ dựa trên độ trễ, tuân thủ và khả năng phục hồi như thế nào?"
+        knowledge: "Cần phân biệt IBM Cloud Multi-Zone Region (MZR gồm ba Availability Zones độc lập về điện, mạng, làm mát) với tài nguyên phạm vi toàn cầu (như IAM hoặc COS Cross-Region) để tránh dữ liệu cá nhân rời khỏi phạm vi pháp lý cho phép. Biết cân bằng giữa yêu cầu lưu trú dữ liệu (data residency/compliance) và độ trễ địa lý: đặt cơ sở dữ liệu và lưu trữ dữ liệu định danh trong Region hợp lệ gần nhóm người dùng chính, kết hợp CDN hoặc tầng phục vụ nội dung không nhạy cảm để cải thiện độ trễ quốc tế. Đánh giá khả năng phục hồi theo hai cấp: phân bổ đa Zone trong cùng MZR để chịu lỗi cục bộ một Zone, và chọn Region dự phòng nằm trong cùng khối pháp lý (ví dụ cùng khu vực quy định) khi thiết kế DR."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Với ứng dụng ba tầng chạy trong IBM Cloud VPC, bạn sẽ bố trí subnet, security group, network ACL, public gateway và floating IP ra sao để tầng web có thể tiếp nhận kết nối cần thiết mà cơ sở dữ liệu vẫn được cô lập?"
+        knowledge: "Cần quy hoạch dải IP (Address Prefix) và tách Subnet trải đều các Zone trong IBM Cloud VPC: subnet công khai/biên cho Load Balancer hoặc bastion host, subnet riêng tư cho tầng ứng dụng và tầng cơ sở dữ liệu (không gán Floating IP trực tiếp cho VSI ứng dụng và DB). Hiểu rõ sự khác nhau giữa Public Gateway (gắn ở cấp Subnet để cho phép kết nối outbound SNAT ra Internet tải bản vá mà không cho kết nối chủ động từ ngoài vào) với Floating IP (ánh xạ 1-1 IP công khai trực tiếp vào giao diện mạng). Phối hợp Security Group có trạng thái (stateful, tham chiếu lẫn nhau theo nhóm từ tầng Load Balancer -> ứng dụng -> DB) và Network ACL không trạng thái (stateless, gắn ở mức Subnet, cần mở cả chiều về ephemeral ports) để tạo kiểm soát lưu lượng nhiều lớp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Máy chủ, lưu trữ và dịch vụ cơ sở dữ liệu"
+    questions:
+      - index: 0
+        question: "Khi cần triển khai một API chạy liên tục và tác vụ xử lý ảnh theo từng yêu cầu, bạn sẽ so sánh Virtual Server Instances for VPC với IBM Cloud Code Engine theo mức độ kiểm soát, thời gian khởi động, mở rộng và chi phí như thế nào?"
+        knowledge: "Cần đối chiếu mô hình IaaS (Virtual Server Instances for VPC) với Serverless Container/Job (IBM Cloud Code Engine) trên các tiêu chí vận hành: VSI trao toàn quyền kiểm soát hệ điều hành, kernel, cấu hình mạng VPC và chạy ổn định liên tục không có cold start nhưng đòi hỏi tự quản lý bản vá và trả phí theo thời gian cấp phát; Code Engine trừu tượng hóa hoàn toàn máy chủ cho cả ứng dụng HTTP, job theo lô và function, tự động co giãn kể cả scale-to-zero nhưng giới hạn tùy biến OS, thời gian thực thi request và có thể phát sinh độ trễ khởi động khi mở từ trạng thái nghỉ. Từ đó phân biệt cách chọn: API chạy liên tục tải đều hợp với VSI (hoặc ứng dụng đặt min-instance trên Code Engine khi không cần kiểm soát OS), còn tác vụ xử lý ảnh theo sự kiện hợp với Code Engine để tối ưu chi phí theo tài nguyên tiêu thụ thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một trang thương mại điện tử có lưu lượng đột biến và không được gián đoạn nếu một zone gặp lỗi; bạn sẽ kết hợp IBM Cloud Load Balancer, nhóm virtual server có khả năng mở rộng và triển khai nhiều zone như thế nào, đồng thời kiểm thử những tình huống sự cố nào?"
+        knowledge: "Cần thiết kế kiến trúc đa Zone với IBM Cloud Load Balancer gắn vào các Subnet ở nhiều Zone, cấu hình health check để tự động loại bỏ backend lỗi và bảo đảm ứng dụng chạy phi trạng thái (stateless, tách session và tệp ra kho dùng chung). Kết hợp Instance Group for VPC và Auto Scale dùng Instance Template dựa trên custom image chuẩn hóa sẵn để rút ngắn thời gian khởi tạo VSI mới, thiết lập quy tắc co giãn theo ngưỡng chỉ số (CPU, RAM, mạng), giới hạn min/max và thời gian cooldown phân bổ đều qua các Zone. Xác định các kịch bản kiểm thử thực tế: thử tải đột biến để đo tốc độ scale-out, ngắt tiến trình/làm hỏng health check một VSI và giả lập cô lập một Zone để xác minh cân bằng tải chuyển lưu lượng và Instance Group tự bù năng lực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Một hệ thống cần lưu ảnh người dùng, ổ đĩa cho máy ảo và thư mục chia sẻ giữa nhiều máy chủ; bạn sẽ lựa chọn IBM Cloud Object Storage, Block Storage for VPC và File Storage for VPC dựa trên giao thức truy cập, độ trễ, tính bền vững và chi phí ra sao?"
+        knowledge: "Cần phân biệt ba dịch vụ theo giao thức truy cập và ngữ cảnh sử dụng: IBM Cloud Object Storage (COS) dùng S3/HTTP REST API theo bucket/key phù hợp lưu ảnh và dữ liệu phi cấu trúc; Block Storage for VPC gắn trực tiếp vào VSI làm ổ boot hoặc ổ dữ liệu cần độ trễ thấp và IOPS ổn định; File Storage for VPC gắn qua giao thức NFS để nhiều VSI cùng đọc/ghi đồng thời vào một hệ thống tệp chung. So sánh tính bền vững và chi phí: Block Storage gắn theo phạm vi một Zone với chi phí theo dung lượng và IOPS profile; File Storage chia sẻ qua mạng VPC cho nhiều node; COS cung cấp độ bền cao theo lựa chọn phạm vi (Single Site, Regional đa Zone, Cross-Region) cùng các lớp lưu trữ tối ưu chi phí (như Standard, Smart Tier, Vault, Cold Vault, Archive) nhưng không hỗ trợ chỉnh sửa một phần tệp tại chỗ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi xây dựng dịch vụ đặt hàng sử dụng PostgreSQL, bạn sẽ so sánh IBM Cloud Databases for PostgreSQL với PostgreSQL tự vận hành trên virtual server về sao lưu, cập nhật, tính sẵn sàng cao và khả năng mở rộng như thế nào?"
+        knowledge: "Cần đánh giá đánh đổi giữa dịch vụ quản lý IBM Cloud Databases for PostgreSQL với việc tự cài PostgreSQL trên VSI: dịch vụ quản lý tự động hóa triển khai, vá lỗi bảo mật, nâng cấp phiên bản nhỏ, cung cấp cụm High Availability đa Zone với failover tự động và sao lưu định kỳ kèm khôi phục điểm thời gian (PITR) về COS; trong khi tự vận hành trên VSI cho phép toàn quyền tinh chỉnh OS, tham số kernel hoặc cài đặt extension không được DBaaS hỗ trợ nhưng buộc đội ngũ tự thiết kế cụm HA (replication/failover), tự kiểm thử sao lưu và chịu gánh nặng trực sự cố. Với tải đặt hàng, cần xem xét thêm khả năng mở rộng dọc tài nguyên, tách truy vấn đọc sang read-only replica (kèm replication lag) và cơ chế connection pooling."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Container, Serverless và xử lý sự kiện"
+    questions:
+      - index: 0
+        question: "Một nhóm muốn chạy nhiều microservice và phát hành độc lập, nhưng kinh nghiệm vận hành Kubernetes còn hạn chế; bạn sẽ đánh giá IBM Cloud Kubernetes Service, Red Hat OpenShift on IBM Cloud và Code Engine theo yêu cầu vận hành, mạng, triển khai và mở rộng ra sao?"
+        knowledge: "Cần so sánh ba lựa chọn theo mức độ tự động hóa vận hành và yêu cầu kiểm soát nền tảng: IBM Cloud Kubernetes Service (IKS) quản lý control plane Kubernetes chuẩn nhưng đội ngũ vẫn phải tự cấu hình và bảo trì ingress, mạng, giám sát, bảo mật và nâng cấp worker node; Red Hat OpenShift on IBM Cloud (ROKS) bổ sung bộ công cụ doanh nghiệp tích hợp sẵn (Router, registry nội bộ, Operator, chính sách bảo mật mặc định chặt hơn) giúp giảm việc tự ghép nối nhưng chi phí cao và vẫn đòi hỏi hiểu biết quản trị cluster; Code Engine bỏ qua hoàn toàn lớp quản trị Kubernetes, triển khai nhanh từ container image hoặc source code với tự động định tuyến HTTPS và co giãn tự động (kể cả về 0). Cần cân nhắc lộ trình năng lực vận hành của nhóm, mức độ phức tạp giao tiếp microservice và tính đặc thù của cấu hình mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một hệ thống nhận luồng sự kiện giao dịch qua IBM Event Streams rồi xử lý bất đồng bộ bằng dịch vụ trên Code Engine; bạn sẽ thiết kế consumer, kiểm soát tốc độ, retry và xử lý trùng lặp như thế nào để không làm mất hoặc xử lý sai giao dịch?"
+        knowledge: "Cần nắm cơ chế tiêu thụ luồng từ IBM Event Streams (Apache Kafka quản lý): phân chia topic theo khóa giao dịch để bảo toàn thứ tự trong từng partition, thiết lập Consumer Group (hoặc Event Streams subscription trên Code Engine) và chỉ xác nhận (commit offset) sau khi xử lý thành công để tránh mất giao dịch (at-least-once delivery). Thiết kế kiểm soát tốc độ và chịu lỗi: giới hạn concurrency trên Code Engine để bảo vệ hệ thống hạ lưu, tách lỗi tạm thời (retry kèm backoff) khỏi lỗi dữ liệu hỏng (đẩy sang Dead-Letter Topic/Queue để tránh kẹt cả partition). Bảo đảm xử lý an toàn trước thông điệp trùng lặp bằng thiết kế lũy đẳng (idempotency dựa trên mã giao dịch duy nhất hoặc kiểm tra trạng thái trong cơ sở dữ liệu trước khi ghi nhận)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Bảo mật, giám sát vận hành, tự động hóa và chi phí"
+    questions:
+      - index: 0
+        question: "Với ứng dụng lưu dữ liệu nhạy cảm và cần gọi dịch vụ IBM Cloud khác, bạn sẽ kết hợp IAM, IBM Cloud Secrets Manager, Key Protect và mã hóa khi truyền/lưu ra sao để quản lý thông tin xác thực, vòng đời khóa và phạm vi quyền truy cập?"
+        knowledge: "Cần hiểu cách phối hợp lớp danh tính, quản lý bí mật và quản lý khóa: dùng IAM Trusted Profile hoặc Service ID theo nguyên lý quyền tối thiểu để ứng dụng xác thực tới dịch vụ IBM Cloud mà không lưu API key tĩnh trong mã nguồn; dùng IBM Cloud Secrets Manager tập trung lưu và tự động luân chuyển (rotate) thông tin xác thực như mật khẩu DB, chứng chỉ và khóa API bên thứ ba, kiểm soát truy cập qua IAM; dùng IBM Key Protect (KMS) quản lý vòng đời khóa gốc do khách hàng kiểm soát (Customer-Managed Keys) để mã hóa phong bì dữ liệu lưu trên COS, Block Storage hoặc Databases. Kết hợp bắt buộc mã hóa khi truyền (TLS và sử dụng Private Service Endpoints trong nội mạng) cùng ghi log truy cập qua Activity Tracker để kiểm toán và giới hạn bán kính ảnh hưởng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Sau một lần cập nhật ứng dụng trên IBM Cloud, tỷ lệ lỗi API tăng nhưng CPU vẫn bình thường; bạn sẽ kết hợp IBM Cloud Monitoring, IBM Cloud Logs và bản ghi hoạt động quản trị để xác định nguyên nhân, đặt cảnh báo và chứng minh dịch vụ đã phục hồi như thế nào?"
+        knowledge: "Cần nắm phương pháp điều tra sự cố khi CPU bình thường nhưng lỗi tăng (thường do lỗi cấu hình bản phát hành, nghẽn DB/dịch vụ phụ thuộc, cạn connection pool hoặc timeout): dùng IBM Cloud Monitoring kiểm tra các chỉ số triệu chứng (tỉ lệ lỗi HTTP 5xx/4xx, độ trễ phân vị p95/p99 ở Load Balancer/ứng dụng, RAM, I/O đĩa và trạng thái kết nối DB); dùng IBM Cloud Logs lọc log ứng dụng và ingress quanh thời điểm cập nhật để tìm stack trace, mã lỗi và chuỗi truy vấn lỗi; đối chiếu bản ghi hoạt động quản trị (Activity Tracker) để kiểm tra các thay đổi cấu hình IAM, biến môi trường, mạng hay tài nguyên vừa diễn ra. Thiết lập cảnh báo theo SLI độ trễ/tỉ lệ lỗi và xác nhận phục hồi khi các chỉ số lỗi cùng độ trễ phân vị trở lại ổn định ở mức nền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu hệ thống đang tăng chi phí và cần tái tạo môi trường ở region khác khi có thảm họa, bạn sẽ áp dụng Terraform qua IBM Cloud Schematics, gắn nhãn tài nguyên, kiểm tra bản sao lưu, đặt mục tiêu RTO/RPO và theo dõi chi phí triển khai như thế nào?"
+        knowledge: "Cần nắm cách dùng Infrastructure as Code với Terraform qua IBM Cloud Schematics: chuẩn hóa mã nguồn thành các module tham số hóa theo Region và môi trường, quản lý Terraform state tập trung trên Schematics Workspace để có thể dựng lại toàn bộ VPC, tính toán và kết nối ở Region dự phòng nhằm đáp ứng mục tiêu RTO. Tách rõ phần hạ tầng tái tạo bằng mã với lớp dữ liệu bền vững quyết định RPO (nhân bản COS liên vùng, sao lưu/replica của Databases, snapshot VSI) và định kỳ diễn tập khôi phục từ bản sao lưu để kiểm chứng RTO/RPO thực tế. Kết hợp gắn User Tags đồng bộ ngay trong Terraform cho mọi tài nguyên để phân tích chi phí theo môi trường/dự án trên Billing & Usage, theo dõi chi phí phát sinh và dọn dẹp tài nguyên thử nghiệm DR sau diễn tập."
+        answer: ""
+        readmeRelated:
+          anchorList: []

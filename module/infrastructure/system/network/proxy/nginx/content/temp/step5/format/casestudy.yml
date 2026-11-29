@@ -1,0 +1,649 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Virtual Host (server_name), Default Server và lắng nghe cổng/IPv6"
+    cases:
+      - index: 0
+        situation: "Một công ty đưa ba website lên cùng máy Nginx và cùng địa chỉ IP; request gửi Host không khớp server_name nào vẫn nhận nội dung trang nội bộ mặc định thay vì trang lỗi được đội vận hành dự kiến."
+        resolve: "Khai báo một khối `server` riêng gắn cờ `default_server` trên `listen` (cả HTTP và HTTPS nếu có) để trả mã lỗi như `444` hoặc `403`/`404` và cấu hình chứng chỉ dummy/từ chối handshake TLS cho các `Host` không hợp lệ. Tách khối `server` của trang nội bộ ra khỏi vị trí mặc định để tránh rò rỉ nội dung khi client gửi IP trần hoặc `Host` lạ; áp dụng cho mọi cặp `IP:port` đang lắng nghe."
+        knowledge: "Khi không có `server_name` nào khớp header `Host`, Nginx định tuyến request về khối `server` có `default_server` trên cặp `IP:port` tương ứng. Nếu không khai báo tường minh, khối `server` đầu tiên được nạp theo thứ tự cấu hình (bao gồm thứ tự `include`) sẽ mặc nhiên đóng vai trò `default_server`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Gateway Nginx phục vụ shop.example.com và api.example.com trên cùng cổng 443; sau khi đổi cấu hình virtual host, chỉ người dùng API nhận chứng chỉ TLS của website bán hàng."
+        resolve: "Kiểm tra lại khối `server` của `api.example.com` xem có khai báo đúng `listen 443 ssl`, `server_name api.example.com` và cặp `ssl_certificate`/`ssl_certificate_key` riêng khớp với tên miền đó hay chưa, đồng thời xác minh khối `shop.example.com` không chiếm `default_server` khi thiếu match. Kiểm tra bằng `openssl s_client -connect <IP>:443 -servername api.example.com` để xác nhận SNI trả đúng chuỗi chứng chỉ."
+        knowledge: "Trên cùng một `IP:443`, Nginx dựa vào tiện ích mở rộng SNI (Server Name Indication) trong gói TLS ClientHello để chọn khối `server` và chứng chỉ tương ứng trước khi đọc HTTP `Host`. Nếu `server_name` không khớp (hoặc client không gửi SNI), Nginx rơi về chứng chỉ của khối `default_server` trên cổng 443."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm dùng server_name dạng wildcard cho các subdomain của doanh nghiệp; một subdomain nhiều cấp không khớp với khối server như kỳ vọng nên request bị xử lý bởi virtual host khác."
+        resolve: "Kiểm tra thực tế wildcard `*.example.com` trong Nginx: định dạng này khớp được nhiều cấp con như `a.b.example.com`, nhưng không khớp apex `example.com` và cũng không thể đặt ở giữa chuỗi như `api.*.example.com`. Nếu cần khớp chọn lọc theo cấp hoặc mẫu phức tạp hơn, chuyển sang `server_name` dạng regex (`~^...$`) hoặc liệt kê tường minh các tên miền cụ thể, đồng thời kiểm tra xung đột với một khối `server` dùng tên chính xác hoặc regex ưu tiên cao hơn."
+        knowledge: "Nginx xét `server_name` theo thứ tự ưu tiên cố định: (1) tên khớp chính xác, (2) wildcard dài nhất bắt đầu bằng `*`, (3) wildcard dài nhất kết thúc bằng `*`, (4) biểu thức chính quy (`~`) theo thứ tự xuất hiện trong file cấu hình. Wildcard `*.domain` bắt buộc nằm ở đầu hoặc cuối và chỉ hợp lệ ở biên dấu chấm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trang chủ có cả example.com và www.example.com; sau khi thêm quy tắc chuyển hướng HTTPS, trình duyệt gặp vòng lặp chuyển hướng giữa hai tên miền qua nhiều lớp proxy."
+        resolve: "Tách rõ hai khối `server`: một khối cho tên miền phụ chuyển hướng `301` về tên miền chính và một khối duy nhất phục vụ nội dung cho tên miền chuẩn, tránh vừa redirect từ apex sang `www` ở lớp ngoài vừa redirect ngược lại ở Nginx hoặc backend. Khi Nginx nằm sau CDN/LB kết thúc TLS (TLS termination), kiểm tra header `X-Forwarded-Proto` hoặc cấu hình chế độ SSL của lớp trước thay vì kiểm tra `$scheme` cục bộ."
+        knowledge: "Vòng lặp chuyển hướng xảy ra khi các quy tắc chuẩn hóa tên miền (`example.com` <-> `www.example.com`) hoặc nâng cấp `http` -> `https` ở nhiều tầng (CDN, LB, Nginx, ứng dụng) không đồng nhất điều kiện dừng, đặc biệt khi proxy ngoài gửi HTTP vào cổng 80 của Nginx khiến `$scheme` luôn là `http`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một web server Nginx nghe IPv4 trên cổng 80 nhưng thiếu cấu hình nhận kết nối IPv6; người dùng có mạng ưu tiên bản ghi AAAA gặp lỗi không đồng đều dù truy cập bằng IPv4 bình thường."
+        resolve: "Bổ sung `listen [::]:80;` (và `listen [::]:443 ssl;` cho HTTPS) vào tất cả các khối `server` liên quan, kèm `default_server` nhất quán giữa IPv4 và IPv6 nếu có dùng. Sau đó kiểm tra socket thực tế bằng `ss -tulpn` và test kết nối IPv6 (`curl -6`) trước khi giữ bản ghi DNS AAAA."
+        knowledge: "Trong Nginx, chỉ thị `listen 80;` mặc định chỉ bind socket IPv4 (`0.0.0.0:80`), không tự động lắng nghe IPv6. Khi tên miền có cả bản ghi A và AAAA, hệ điều hành/trình duyệt theo thuật toán Happy Eyeballs có thể ưu tiên IPv6; nếu socket `[::]:80` chưa mở hoặc tường lửa chặn IPv6, kết nối sẽ bị từ chối hoặc trễ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Định tuyến Location, root vs alias, try_files và thứ tự ưu tiên"
+    cases:
+      - index: 0
+        situation: "Một website tĩnh được đặt dưới thư mục mới nhưng Nginx vẫn trả 404 cho tệp có thật; đường dẫn URL với phần root trong khối location tạo ra đường dẫn tệp khác với cấu trúc đĩa."
+        resolve: "Kiểm tra quy tắc ghép đường dẫn của `root`: sửa `root` thành thư mục cha chứa tiền tố URI hoặc chuyển sang `alias` nếu tên thư mục trên đĩa không chứa đoạn tiền tố `location`. Đối chiếu đường dẫn tệp thực tế được Nginx mở qua `error_log` để bảo đảm URL ánh xạ đúng vào file trên đĩa."
+        knowledge: "Chỉ thị `root` nối toàn bộ `$request_uri` (bao gồm phần khớp với `location`) vào sau đường dẫn của `root` (ví dụ `location /static/ { root /var/www; }` sẽ tìm `/var/www/static/...`). Nhầm lẫn giữa `root` và `alias` khiến đường dẫn thư mục bị lặp hoặc lệch cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội kỹ thuật dùng alias để phục vụ ảnh tại /media/ nhưng cấu hình đường dẫn có dấu gạch chéo cuối không phù hợp; một số URL ảnh được ánh xạ sai và trả 404 sau khi chuyển máy chủ."
+        resolve: "Đồng bộ dấu `/` cuối giữa `location` và `alias`: nếu dùng `location /media/ { alias /data/uploads/; }` thì cả hai đều phải có dấu `/` cuối (hoặc đều không có khi cần khớp tiền tố chặt chẽ). Lưu ý trong `location` dạng regex (`~`), `alias` phải tham chiếu capture group đầy đủ tới tệp; kiểm tra thêm trường hợp đường dẫn bị ghép dính tên thư mục."
+        knowledge: "Chỉ thị `alias` thay thế phần URI khớp với `location` bằng chuỗi đường dẫn trong `alias`. Nếu `location` kết thúc bằng `/` mà `alias` thiếu `/` (hoặc ngược lại), phần ghép chuỗi còn lại bị nối trực tiếp gây sai tên thư mục hoặc thiếu dấu phân cách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng SPA sử dụng try_files để trả về index.html cho các đường dẫn frontend; khi backend mất route /api/orders, gateway lại trả HTML với status 200 khiến ứng dụng mobile báo lỗi giải mã JSON."
+        resolve: "Tách các đường dẫn API (`/api/`) vào khối `location` riêng không dùng fallback `index.html`, hoặc dùng `location ^~ /api/` để proxy thẳng về backend và trả lỗi JSON `404`/`502` đúng chuẩn HTTP khi route không tồn tại. Giữ `try_files $uri $uri/ /index.html;` chỉ trong `location /` cho giao diện web."
+        knowledge: "`try_files $uri $uri/ /index.html;` kiểm tra từng tệp/thư mục và luôn fallback nội bộ về `/index.html` (trả HTTP `200`) nếu không khớp `location` nào cụ thể hơn. Khi request API lọt vào khối này do thiếu route khớp hoặc bị rơi về `/`, Nginx trả về mã HTML thay vì JSON `404`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trang web có location tiền tố /images/ và location regex cho các phần mở rộng tệp; một request đến ảnh riêng tư bị xử lý theo nhánh regex chứa chính sách cache công khai khác dự kiến."
+        resolve: "Thêm modifier `^~` vào khối tiền tố (`location ^~ /images/` hoặc nhánh `/images/private/`) để ngăn Nginx tiếp tục tìm và khớp các khối `location` dạng regex (`~` / `~*`). Nếu vẫn cần áp dụng cấu hình riêng theo đuôi tệp trong vùng riêng tư, lồng cấu hình hoặc đặt nhánh regex riêng đứng trước với phạm vi hẹp hơn."
+        knowledge: "Thứ tự ưu tiên khớp `location` của Nginx là: (1) khớp chính xác `=`, (2) khớp tiền tố ưu tiên `^~` (dừng kiểm tra regex nếu đây là tiền tố dài nhất), (3) các khối regex `~` / `~*` theo thứ tự xuất hiện (chặn tiền tố thường), (4) tiền tố thường dài nhất. Do đó `location ~* \\.(jpg|png)$` sẽ thắng `location /images/`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm thêm location khớp chính xác cho /health nhưng vẫn đặt quy tắc chuyển hướng toàn bộ request ở khối server; công cụ kiểm tra sức khỏe nhận 301 thay vì nội dung trạng thái."
+        resolve: "Đưa quy tắc redirect HTTP -> HTTPS từ cấp `server` vào các khối `location` cần thiết, hoặc tạo một khối `server` riêng cho HTTP chỉ redirect ngoại trừ `location = /health` (đặt `return 200 'ok';` bên trong). Điều này bảo đảm bộ kiểm tra sức khỏe nội bộ qua HTTP không bị ép redirect."
+        knowledge: "Các chỉ thị của `ngx_http_rewrite_module` (`return`, `rewrite`, `if`) đặt trực tiếp ở cấp `server` được thực thi ở pha `SERVER_REWRITE` trước khi Nginx lựa chọn khối `location`. Vì vậy `location = /health` không bao giờ được chạm tới nếu lệnh `return 301` ở cấp `server` chạy trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một bản phát hành đổi tên thư mục chứa asset nhưng cấu hình include cũ vẫn tồn tại trong Nginx; nhiều location chồng lấn khiến chỉ một số asset dùng đường dẫn mới."
+        resolve: "Kiểm tra toàn bộ cấu hình đã nạp bằng `nginx -T` (không chỉ đọc từng file rời) để phát hiện các `location` trùng lặp hoặc file cũ còn nằm trong thư mục `conf.d/`/`sites-enabled/`. Xóa hoặc vô hiệu hóa tệp cấu hình cũ trước khi reload và thiết lập quy trình dọn tệp cấu hình theo từng bản phát hành."
+        knowledge: "Nginx hợp nhất tất cả các tệp từ chỉ thị `include` (như `conf.d/*.conf`) vào cây cấu hình chạy. Khi có nhiều `location`, Nginx chọn nhánh theo quy tắc độ dài tiền tố hoặc thứ tự regex trong toàn cấu hình hợp nhất, làm một phần đường dẫn rơi vào khối cũ nếu tệp rác vẫn tồn tại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Phục vụ tệp tĩnh, MIME Type, nén nội dung, quyền tệp và SELinux"
+    cases:
+      - index: 0
+        situation: "Website trả tệp JavaScript với Content-Type không đúng sau khi chuyển sang cấu hình Nginx tối giản; trình duyệt bật kiểm tra MIME nghiêm ngặt và từ chối thực thi script."
+        resolve: "Bổ sung `include /etc/nginx/mime.types;` trong khối `http` (hoặc `server`) và đặt `default_type application/octet-stream;` phù hợp, rồi kiểm tra header `Content-Type` thực tế bằng `curl -I` để bảo đảm tệp `.js` trả về kiểu JavaScript hợp lệ. Áp dụng khi xây dựng file `nginx.conf` tối giản từ đầu."
+        knowledge: "Nếu không nạp bảng ánh xạ `mime.types`, Nginx dùng giá trị `default_type` (mặc định `text/plain`) cho mọi tệp tĩnh. Khi server hoặc trình duyệt áp dụng chính sách chống MIME sniffing (`X-Content-Type-Options: nosniff`), trình duyệt sẽ chặn thực thi script nếu `Content-Type` không phải kiểu JavaScript hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng frontend phát hành các tệp CSS và JavaScript có tên chứa hash, nhưng trình duyệt vẫn dùng index.html được cache rất lâu; sau phát hành người dùng tải trang tham chiếu các asset không còn trên máy chủ."
+        resolve: "Phân tách chính sách `Cache-Control` theo loại tài nguyên: đặt `Cache-Control: no-cache, must-revalidate` (hoặc `max-age=0`) cho `index.html` để trình duyệt luôn kiểm tra bản mới, trong khi giữ `Cache-Control: public, max-age=31536000, immutable` cho các tệp JS/CSS có content-hash. Nếu cần hỗ trợ chuyển tiếp giữa hai phiên bản khi deploy rolling, giữ lại các asset hash cũ một khoảng thời gian ngắn."
+        knowledge: "Trong mô hình cache-busting bằng content-hash, `index.html` là tệp điểm vào giữ danh sách tên tệp hash mới nhất. Nếu `index.html` được cache dài hạn tại trình duyệt hoặc CDN, client tiếp tục đọc danh sách asset của bản phát hành cũ đã bị xóa trên máy chủ dẫn tới lỗi 404."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm bật nén nội dung tại Nginx cho API JSON; băng thông giảm trong thử nghiệm nhưng CPU gateway tăng rõ khi hàng nghìn response lớn được tạo đồng thời."
+        resolve: "Điều chỉnh `gzip_comp_level` xuống mức vừa phải (ví dụ `4`–`5` thay vì `9`), đặt `gzip_min_length` (như `1024`) để bỏ qua payload nhỏ, hoặc bật `gzip_static on;` đối với tài nguyên tĩnh đã nén sẵn lúc build. Với API JSON lưu lượng cực lớn, cân nhắc chuyển sang `zstd` hoặc offload nén về lớp CDN/tầng biên nếu gateway bị nghẽn CPU."
+        knowledge: "Nén động (`gzip on`) thực hiện tính toán trên CPU cho từng response đi qua worker Nginx; mức nén cao (`gzip_comp_level 6–9`) tiêu tốn CPU tăng mạnh theo lưu lượng đồng thời trong khi tỷ lệ tiết kiệm băng thông cải thiện không tương xứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Máy chủ công khai vô tình bật liệt kê thư mục khi không có tệp index; người dùng truy cập một đường dẫn tài nguyên có thể thấy danh sách tên tệp chưa dự định công bố."
+        resolve: "Đặt `autoindex off;` ở cấp `http`/`server` (hoặc gỡ bỏ `autoindex on;` ở các `location` không có nhu cầu công khai danh mục tệp), đồng thời kiểm tra chỉ thị `index` và quyền truy cập để thư mục không có tệp index trả về `403`/`404`. Khối `autoindex on` chỉ nên giữ ở kho lưu trữ tệp công khai có chủ đích."
+        knowledge: "Khi `autoindex on;` được bật và Nginx không tìm thấy bất kỳ tệp nào trong danh sách `index` (như `index.html`), module `ngx_http_autoindex_module` tự động sinh trang HTML liệt kê toàn bộ tệp và thư mục con bên trong thư mục đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Web server Nginx chạy bằng tài khoản dịch vụ ít quyền; sau khi chuyển dữ liệu tĩnh sang ổ đĩa khác, một số ảnh nhận 403 dù tệp vẫn tồn tại và truy cập được bằng tài khoản quản trị."
+        resolve: "Kiểm tra user chạy worker (`user` trong `nginx.conf`, thường là `nginx` hoặc `www-data`), sau đó kiểm tra quyền `r` trên tệp và đặc biệt là quyền thực thi `x` (traverse) trên toàn bộ chuỗi thư mục cha từ gốc mount tới thư mục ảnh. Chạy `namei -l <đường-dẫn-tệp>` để xác định chính xác thư mục nào thiếu quyền cho user dịch vụ."
+        knowledge: "Trên hệ thống POSIX/Linux, để tiến trình worker Nginx đọc được một tệp, tài khoản chạy worker phải có quyền thực thi (`+x`) trên mọi thư mục cha dọc theo đường dẫn để đi qua (traverse) và quyền đọc (`+r`) trên bản thân tệp; nếu mount ổ đĩa mới với `umask`/owner mặc định của `root`, worker sẽ nhận lỗi `Permission denied` và trả `403`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một môi trường Linux có chính sách SELinux áp dụng cho Nginx; sau khi thay vị trí thư mục web và cổng upstream, request trả 403 hoặc 502 dù quyền tệp và kết nối thử từ shell có vẻ hợp lệ."
+        resolve: "Kiểm tra log audit (`/var/log/audit/audit.log` hoặc `ausearch -m avc`) để xác nhận SELinux đang chặn thay vì tắt SELinux: gán nhãn context `httpd_sys_content_t` (`semanage fcontext` + `restorecon -Rv`) cho thư mục web mới và bật boolean `httpd_can_network_connect` (`setsebool -P httpd_can_network_connect 1`) hoặc khai báo cổng `http_port_t` cho cổng upstream mới."
+        knowledge: "SELinux thực thi kiểm soát truy cập bắt buộc (MAC) độc lập với quyền Unix DAC (`chmod`/`chown`). Tiến trình `httpd_t` (Nginx) chỉ được phép đọc tệp mang nhãn được phép (như `httpd_sys_content_t`) và chỉ được kết nối mạng ra các cổng/địa chỉ được chính sách cho phép; nếu thiếu context hoặc boolean, kernel từ chối syscall `open`/`connect` dù shell chạy với user quản trị vẫn thành công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Giới hạn kích thước Request Body và cơ chế Buffering / Streaming"
+    cases:
+      - index: 0
+        situation: "Nginx trả 413 khi người dùng tải ảnh hồ sơ dung lượng 15 MB; backend Spring Boot chấp nhận tệp 20 MB nhưng giới hạn client_max_body_size ở proxy chưa được đối chiếu với backend."
+        resolve: "Tăng `client_max_body_size` lên mức đồng bộ với cấu hình upload của Spring Boot (ví dụ `20m` hoặc cao hơn một chút để tính phần overhead multipart) trong khối `server` hoặc riêng `location` xử lý upload để tránh mở rộng quá mức cho các API khác. Kiểm tra cả header `Content-Length` lẫn trường hợp upload chunked và bảo đảm đồng bộ nếu có thêm CDN/LB phía trước."
+        knowledge: "Nginx áp dụng `client_max_body_size` mặc định là `1m`. Khi kích thước request body vượt ngưỡng này (dựa trên `Content-Length` hoặc lượng dữ liệu đọc vào thực tế), Nginx từ chối ngay ở tầng proxy với mã `413 Request Entity Too Large` mà không chuyển request tới backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Gateway Nginx nhận nhiều bản tải lên dung lượng lớn với proxy_request_buffering đang bật và đệm request body vào tệp tạm trước khi chuyển tiếp; ổ đĩa dành cho dữ liệu tạm gần đầy dù backend còn đủ tài nguyên."
+        resolve: "Đánh giá nhu cầu của backend: nếu upstream hỗ trợ đọc luồng và không cần biết trước `Content-Length` chính xác, tắt `proxy_request_buffering off;` riêng tại `location` upload; nếu vẫn cần đệm để bảo vệ worker backend khỏi client chậm, chuyển `client_body_temp_path` sang phân vùng đĩa đủ lớn và tăng `client_body_buffer_size` hợp lý kèm giới hạn upload đồng thời."
+        knowledge: "Khi `proxy_request_buffering on;` (mặc định), Nginx đọc toàn bộ request body từ client trước khi gửi tới upstream; phần vượt quá `client_body_buffer_size` được ghi xuống tệp tạm tại `client_body_temp_path`, dẫn đến áp lực I/O và đầy đĩa khi nhiều upload lớn chạy song song."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Dịch vụ cần xử lý tệp theo luồng ngay khi client gửi dữ liệu; sau khi đi qua reverse proxy, backend chỉ bắt đầu nhận body muộn hơn đáng kể so với kết nối trực tiếp."
+        resolve: "Đặt `proxy_request_buffering off;` trong `location` phục vụ endpoint streaming upload và dùng `proxy_http_version 1.1;` (cần thiết nếu client gửi `Transfer-Encoding: chunked`). Lưu ý kiểm tra cơ chế timeout (`proxy_read_timeout`, `client_body_timeout`) và tắt retry tự động (`proxy_next_upstream off`) vì request body dạng luồng không thể phát lại khi upstream lỗi giữa chừng."
+        knowledge: "Mặc định `proxy_request_buffering on;` buộc Nginx hoàn tất việc nhận toàn bộ body từ client rồi mới mở hoặc đẩy body sang upstream, tạo độ trễ khởi phát đúng bằng thời gian client upload. Tắt buffering cho phép Nginx chuyển tiếp dữ liệu ngay theo từng chunk khi nhận được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "API xuất dữ liệu trả response lớn theo từng phần, nhưng Nginx bật proxy_buffering và đệm nội dung trước khi đẩy tới trình duyệt; người dùng không thấy dữ liệu tiến triển đều dù backend đã gửi các phần nhỏ."
+        resolve: "Đặt `proxy_buffering off;` tại `location` của endpoint xuất dữ liệu theo luồng (hoặc yêu cầu backend trả header `X-Accel-Buffering: no`), đồng thời cân nhắc tắt gzip ở route này nếu cần từng chunk hiển thị tức thì. Chỉ áp dụng cho route streaming để không làm giữ kết nối backend lâu ở các API thông thường."
+        knowledge: "Với `proxy_buffering on;` (mặc định), Nginx đọc response từ upstream vào các vùng đệm (`proxy_buffers`) và chỉ đẩy xuống client khi đệm đầy hoặc kết thúc phản hồi, nhằm giải phóng worker backend nhanh. Điều này làm mất tính tức thì của response truyền từng phần (chunked/streaming)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống gửi thông báo bằng Server-Sent Events; kết nối HTTP được giữ nhưng sự kiện đến trình duyệt thành từng đợt sau nhiều giây kể từ khi backend phát ra."
+        resolve: "Cấu hình `proxy_buffering off;`, `proxy_cache off;`, `proxy_http_version 1.1;`, `proxy_set_header Connection \"\";` (hoặc backend trả `X-Accel-Buffering: no`) tại `location` của SSE, đồng thời tắt nén động (`gzip off`) nếu bộ nén gom gói và đặt `proxy_read_timeout` cao hơn chu kỳ heartbeat của SSE. Kiểm tra thêm lớp CDN/LB phía trước xem có buffering tương tự không."
+        knowledge: "Server-Sent Events (`text/event-stream`) truyền các bản tin nhỏ liên tục trên một kết nối HTTP dài. Nếu `proxy_buffering`, gzip hoặc proxy cache hoạt động, dữ liệu bị giữ lại trong bộ đệm cho tới khi đủ kích thước khối mới được flush về trình duyệt, khiến sự kiện bị dồn cục theo từng đợt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Reverse Proxy đường dẫn (proxy_pass/rewrite) và chuyển tiếp Header"
+    cases:
+      - index: 0
+        situation: "Ứng dụng chuyển từ chạy trực tiếp sang sau /app/ trên Nginx; đường dẫn proxy_pass có phần URI và dấu gạch chéo cuối khiến backend nhận đường dẫn khác với khi gọi trực tiếp."
+        resolve: "Kiểm tra phần URI sau host:port trong `proxy_pass`: nếu backend mong nhận đường dẫn đã cắt tiền tố `/app/`, dùng `location /app/ { proxy_pass http://backend/; }` (có `/` cuối); nếu backend mong giữ nguyên `/app/...`, bỏ phần URI ở cuối `proxy_pass` (`proxy_pass http://backend;`). Với trường hợp cần kiểm soát chính xác hơn, dùng `rewrite ^/app/(.*)$ /$1 break;` trước `proxy_pass http://backend;`."
+        knowledge: "Trong Nginx, nếu `proxy_pass` chỉ có địa chỉ (`http://upstream` không kèm URI), Nginx giữ nguyên toàn bộ URI gốc gửi tới backend; ngược lại nếu `proxy_pass` có bất kỳ phần URI nào (kể cả chỉ một dấu `/`), Nginx thay thế đoạn khớp với `location` bằng phần URI trong `proxy_pass`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ backend mong nhận /v1/orders còn Nginx rewrite hai lần với tiền tố /api; chỉ route có nhiều cấp đường dẫn gặp 404 sau khi thêm quy tắc chuyển đường dẫn."
+        resolve: "Thay chuỗi nhiều lệnh `rewrite ...` lồng nhau (dễ chạy lại pha location hoặc cắt sai nhóm capture) bằng một quy tắc tường minh duy nhất hoặc chuẩn hóa bằng `location /api/ { proxy_pass http://backend/; }` kết hợp `rewrite ... break;`. Kiểm tra URI thực tế gửi tới upstream bằng cách log `$request_uri` hoặc bật `rewrite_log on;` ở môi trường thử nghiệm."
+        knowledge: "Chỉ thị `rewrite` không có cờ `break` hoặc dùng cờ `last` có thể làm thay đổi URI rồi khởi động lại việc tìm kiếm `location`, khiến rule rewrite chạy lặp hoặc cắt mất tiền tố ở các route nhiều cấp; dùng `break` giữ việc xử lý ở ngay khối `location` hiện tại trước khi `proxy_pass`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng tạo liên kết tuyệt đối dựa trên Host nhận được; sau khi triển khai reverse proxy, email xác nhận chứa địa chỉ tên máy nội bộ của backend thay vì tên miền công khai."
+        resolve: "Thêm `proxy_set_header Host $http_host;` (hoặc `$host` nếu không cần bảo toàn cổng phi chuẩn) trong khối `location` proxy tới backend, đồng thời bảo đảm ở ứng dụng không ghi đè cứng base URL nội bộ. Kiểm tra lại biến cấu hình header tại cấp `location` vì `proxy_set_header` trong khối con sẽ ghi đè toàn bộ danh sách kế thừa từ khối cha."
+        knowledge: "Mặc định Nginx đặt header `Host` gửi tới upstream là giá trị `$proxy_host` (tên upstream/tên máy nội bộ trong `proxy_pass`), không phải `Host` gốc từ trình duyệt. Ngoài ra, nếu một `location` định nghĩa thêm bất kỳ `proxy_set_header` nào, nó sẽ không kế thừa các `proxy_set_header` ở cấp `server`/`http`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Backend nhận request HTTPS từ client qua Nginx nhưng tạo redirect về HTTP; phía Nginx kết thúc TLS rồi chuyển request HTTP mà thông tin giao thức gốc không được chuyển tiếp đúng."
+        resolve: "Thiết lập `proxy_set_header X-Forwarded-Proto $scheme;` (và `X-Forwarded-Port $server_port;`) trên Nginx, đồng thời cấu hình backend (ví dụ cấu hình forward headers trong framework) đọc header chuyển tiếp từ proxy đáng tin cậy. Nếu Nginx không phải điểm TLS đầu tiên, dùng `$http_x_forwarded_proto` có kiểm soát tin cậy từ lớp ngoài."
+        knowledge: "Sau TLS termination ở Nginx, kết nối giữa Nginx và backend chạy trên HTTP thuần nên backend chỉ thấy giao thức `http`. Nếu thiếu `X-Forwarded-Proto` (hoặc backend bỏ qua header này), mọi URL chuyển hướng tuyệt đối do ứng dụng sinh ra sẽ dùng scheme `http`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng xác thực dùng cookie Secure và callback OAuth; sau khi thay reverse proxy, đăng nhập lặp vòng vì backend không xác định chính xác scheme và host phía client."
+        resolve: "Chuyển tiếp đầy đủ `Host` (`$http_host`), `X-Forwarded-Proto` (`$scheme`), `X-Forwarded-Host` (`$http_host`) và `X-Forwarded-Port` (`$server_port`) từ Nginx mới, đồng thời kiểm tra `proxy_redirect` nếu cần viết lại header `Location` và bật cấu hình tin cậy proxy headers ở framework backend. Đối chiếu các header mà reverse proxy cũ từng gửi để bảo đảm URI callback OAuth khớp hoàn toàn danh sách đăng ký ở IdP."
+        knowledge: "Quy trình OAuth và kiểm tra cookie `Secure` phụ thuộc vào scheme/host hiệu lực mà ứng dụng nhận diện để tạo `redirect_uri` và xác định ngữ cảnh HTTPS. Sai lệch ở một trong các header `Host` / `X-Forwarded-*` làm `redirect_uri` đổi sang `http` hoặc host nội bộ, hoặc làm trình duyệt không gửi lại cookie `Secure` gây lặp đăng nhập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm thêm X-Forwarded-For để backend ghi IP người dùng; một client tự gửi sẵn header này và log ghi nhận IP giả do chuỗi proxy tin tưởng đầu vào chưa được xác định."
+        resolve: "Không tin tưởng trực tiếp `X-Forwarded-For` từ client internet: dùng `$proxy_add_x_forwarded_for` kết hợp `ngx_http_realip_module` (`set_real_ip_from`, `real_ip_header X-Forwarded-For`, `real_ip_recursive on`) cho dải proxy tin cậy, hoặc ở proxy biên tiếp xúc trực tiếp client thì đặt thẳng `proxy_set_header X-Forwarded-For $remote_addr;` để loại bỏ giá trị giả mạo. Ở backend, chỉ đọc IP cuối cùng trước chuỗi proxy nội bộ tin cậy."
+        knowledge: "`$proxy_add_x_forwarded_for` chỉ nối `$remote_addr` vào cuối header `X-Forwarded-For` có sẵn từ client, nên phần đầu chuỗi do client tự điền vẫn tồn tại nếu không được lọc ở biên. Cơ chế `realip` với `set_real_ip_from` và `real_ip_recursive on` duyệt ngược từ phải sang trái để bỏ qua các proxy tin cậy và lấy đúng IP client thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nginx nằm sau bộ cân bằng tải nhưng quy tắc cho phép IP nội bộ vẫn dựa vào remote_addr trực tiếp; tất cả request trông như đến từ một IP của load balancer."
+        resolve: "Bật `ngx_http_realip_module`: khai báo `set_real_ip_from <CIDR-của-LB>;` (hoặc giao thức PROXY Protocol `listen ... proxy_protocol;` + `real_ip_header proxy_protocol;`), đặt `real_ip_header X-Forwarded-For;` và `real_ip_recursive on;` để Nginx cập nhật biến `$remote_addr` thành IP thật của client trước khi chạy quy tắc `allow`/`deny`. Lưu ý chỉ tin tưởng dải IP nội bộ của chính load balancer."
+        knowledge: "Ở kết nối TCP trực tiếp, `$remote_addr` là IP nguồn của peer kết nối tới Nginx (tức là IP của load balancer). Chỉ khi cấu hình đúng `set_real_ip_from` và `real_ip_header`, Nginx mới thay thế `$remote_addr` cho các pha kiểm tra truy cập (`allow`/`deny`) và logging."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "CORS, kiểm soát truy cập (auth_request) và xác thực mTLS"
+    cases:
+      - index: 0
+        situation: "Ứng dụng web ở miền khác gửi preflight OPTIONS có Authorization và header tùy chỉnh; browser chặn request trước khi gọi backend vì response CORS do Nginx trả không khớp chính sách."
+        resolve: "Xử lý rõ nhánh `if ($request_method = 'OPTIONS')` tại Nginx (hoặc chuyển tiếp nhất quán xuống một tầng duy nhất) trả về `204` kèm đầy đủ `Access-Control-Allow-Origin` (khớp chính xác origin được phép), `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers` liệt kê `Authorization` và các header tùy chỉnh, cùng `Access-Control-Allow-Credentials: true` nếu có dùng cookie/token. Tránh để cả Nginx và backend cùng xuất lặp `Access-Control-Allow-Origin`."
+        knowledge: "Trình duyệt gửi preflight `OPTIONS` trước request cross-origin có header không đơn giản (như `Authorization` hay `X-Custom-*`). Nếu preflight không nhận được mã `2xx` kèm tập header `Access-Control-Allow-*` cho phép chính xác origin và các header yêu cầu (không được dùng wildcard `*` cho origin khi bật credentials), trình duyệt hủy gọi API chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một API trả lỗi 401 nhưng response thiếu các header CORS vốn chỉ được thêm cho response thành công; trình duyệt hiện lỗi mạng chung và frontend không đọc được nội dung lỗi xác thực."
+        resolve: "Bổ sung tham số `always` vào tất cả các chỉ thị `add_header Access-Control-* ... always;` trên Nginx để header CORS được gắn cả với phản hồi `4xx`/`5xx` (như `401`, `403`, `429`, `500`), đồng thời kiểm tra không có `add_header` con ở `location` làm rơi cấu hình kế thừa."
+        knowledge: "Mặc định chỉ thị `add_header` của Nginx chỉ áp dụng cho các mã trạng thái `200, 201, 204, 206, 301, 302, 303, 304, 307, 308`. Nếu thiếu từ khóa `always`, phản hồi `401` không mang header CORS nên trình duyệt chặn JavaScript truy cập body/status lỗi và báo lỗi CORS/network chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội vận hành chuyển trang quản trị sang đường dẫn /admin và bật xác thực cơ bản ở một location; một đường dẫn khác đi tới cùng backend không nằm trong vùng áp dụng chính sách này."
+        resolve: "Áp dụng `auth_basic` ở cấp phạm vi đủ rộng (như cả khối `server` hoặc các khối `location` bao quát mọi tiền tố nội bộ/API quản trị thay vì chỉ một UI route), hoặc tách hoàn toàn dịch vụ quản trị ra `server`/subdomain riêng có kiểm soát IP và xác thực độc lập. Kiểm tra toàn bộ đường dẫn backend nhận diện bằng `nginx -T`."
+        knowledge: "`auth_basic` chỉ có hiệu lực trong phạm vi khối `server` hoặc `location` nơi nó được khai báo (và khối con không ghi đè `auth_basic off`). Nếu backend vẫn lộ endpoint quản trị qua một `location` khác (như `/api/internal` hoặc `/admin-api`) không nằm dưới khối được bảo vệ, người dùng vẫn truy cập trực tiếp được qua reverse proxy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nginx dùng auth_request gọi dịch vụ kiểm tra quyền trước khi proxy đến backend; khi dịch vụ xác thực phản hồi chậm, latency của mọi API bảo vệ tăng dù upstream nghiệp vụ vẫn khỏe."
+        resolve: "Tối ưu đường dẫn xác thực phụ: bật HTTP keepalive tới upstream dịch vụ auth, giảm timeout chờ ở subrequest, hoặc bật cache kết quả xác thực ngắn hạn hợp lý (ví dụ cache qua `proxy_cache` trong internal location của `auth_request` với `proxy_cache_key` chứa token/method/scope cần thiết) nếu mô hình bảo mật cho phép. Với endpoint tải tĩnh không cần kiểm tra quyền, đặt `auth_request off;`."
+        knowledge: "Chỉ thị `auth_request` thực hiện một subrequest đồng bộ tuần tự trước khi chuyển tiếp request chính tới upstream nghiệp vụ. Do đó tổng độ trễ của mỗi API được bảo vệ bằng tổng thời gian xử lý của dịch vụ xác thực cộng với backend nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Gateway kiểm tra token qua dịch vụ xác thực bên ngoài; khi dịch vụ xác thực ngừng hoạt động, nhiều endpoint trả lỗi ngoài dự kiến và nhóm chưa thống nhất cách báo lỗi tới client."
+        resolve: "Đặt `proxy_connect_timeout` và `proxy_read_timeout` chặt chẽ ở internal location phục vụ `auth_request`, đồng thời cấu hình `error_page 500 502 503 504 = @auth_unavailable;` (theo chính sách fail-closed trả `503`/`401` JSON chuẩn hóa) để client nhận thông điệp thống nhất thay vì trang lỗi HTML mặc định của Nginx. Tránh fail-open trừ các route công khai không yêu cầu xác thực."
+        knowledge: "Theo đặc tả của `ngx_http_auth_request_module`, Nginx chỉ cho phép đi tiếp khi subrequest trả `2xx`, trả `401`/`403` khi auth trả `401`/`403`, và chuyển mọi mã lỗi khác (như `500`, `502`, `504` khi auth sập) thành `500 Internal Server Error` mặc định nếu không ánh xạ lại bằng `error_page`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một đối tác tích hợp dùng chứng chỉ máy khách để xác thực mTLS tại Nginx; sau khi xoay CA phía đối tác, chỉ các request từ hệ thống đó thất bại trước khi backend ghi nhận truy cập."
+        resolve: "Cập nhật tệp `ssl_client_certificate` (hoặc bổ sung chứng chỉ trung gian/CA mới cùng với CA cũ vào cùng một bundle PEM trong giai đoạn chuyển tiếp xoay CA), kiểm tra giá trị `ssl_verify_depth` đủ sâu cho chuỗi chứng chỉ mới và cập nhật CRL nếu có dùng `ssl_crl`. Reload Nginx và xác minh bằng `openssl s_client -cert ... -key ...` trước khi phía đối tác gỡ bỏ chứng chỉ cũ."
+        knowledge: "Trong bắt tay mTLS tại Nginx (`ssl_verify_client on`), chứng chỉ client được kiểm tra chữ ký ngược lên các chứng chỉ trong `ssl_client_certificate` theo độ sâu `ssl_verify_depth` ngay ở pha TLS handshake. Nếu CA mới chưa có trong danh sách tin cậy tại Nginx, kết nối bị từ chối ở tầng TLS (`400 Bad Request` / alert handshake) trước khi tạo request chuyển xuống backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nginx dùng chung mTLS với hai nhóm đối tác nhưng ứng dụng backend phân quyền theo header tên đối tác; một request đi qua tuyến chưa loại bỏ header tự gửi gây nhầm lẫn danh tính được xác thực."
+        resolve: "Không lấy danh tính từ header bên ngoài gửi lên: ở mọi tuyến proxy (hoặc ngay ở cấp `server`), luôn ghi đè tường minh `proxy_set_header X-Partner-ID \"\";` hoặc điền trực tiếp từ biến TLS đã xác thực của Nginx như `$ssl_client_s_dn` / kết quả `map` theo `$ssl_client_fingerprint` khi `$ssl_client_verify = SUCCESS`. Tuyến nào không bật mTLS bắt buộc phải xóa sạch header danh tính này trước khi proxy."
+        knowledge: "Nginx tự động chuyển tiếp các header HTTP do client gửi lên backend trừ khi bị ghi đè hoặc xóa bằng `proxy_set_header <Header> \"\";`. Nếu một `location` không xác thực mTLS hoặc không ghi đè header định danh, client có thể giả mạo header đối tác để vượt qua kiểm tra phân quyền ở tầng ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Giới hạn lưu lượng (Rate Limiting) và kết nối đồng thời (limit_conn)"
+    cases:
+      - index: 0
+        situation: "Trang đăng nhập được giới hạn 20 request mỗi phút theo IP; hàng trăm nhân viên truy cập qua cùng NAT của văn phòng đồng loạt nhận phản hồi 429 mặc dù từng người không thử nhiều lần."
+        resolve: "Chuyển khóa giới hạn của `limit_req_zone` từ `$binary_remote_addr` thuần túy sang khóa kết hợp định danh tài khoản/người dùng (như cặp IP + username trích xuất hoặc device token hợp lệ) hoặc áp dụng danh sách ngoại lệ bằng `geo` + `map` cho dải IP NAT văn phòng đã xác minh kèm mức giới hạn hợp lý hơn. Kết hợp thêm CAPTCHA hoặc khóa theo tài khoản ở tầng ứng dụng thay vì chỉ siết chặt theo IP đơn lẻ."
+        knowledge: "Biến `$binary_remote_addr` chỉ phân biệt địa chỉ IP nguồn sau bước NAT/proxy. Khi nhiều người dùng hợp lệ chia sẻ một IP công cộng (văn phòng, CGNAT mạng di động), toàn bộ lưu lượng của họ dùng chung một xô đếm (leaky bucket), dẫn tới chặn nhầm (false positive)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "API công khai dùng rate limiting theo API key nhưng key không được trích xuất đúng ở một route; nhiều khách hàng bị gom vào cùng bộ đếm và chặn lẫn nhau khi lưu lượng tăng."
+        resolve: "Kiểm tra cách trích xuất API key trong `map` (kiểm tra tên header `$http_x_api_key` hay query `$arg_apikey` có đồng bộ giữa các route hay không) và thiết lập giá trị mặc định/fallback rõ ràng khi key rỗng (như rơi về `$binary_remote_addr` hoặc từ chối sớm `401` trước pha rate limit). Không để nhiều key khác nhau cùng ánh xạ về một hằng số chung."
+        knowledge: "Trong `limit_req_zone <key> zone=...`, mọi request tạo ra cùng một giá trị chuỗi khóa khác rỗng (ví dụ do lỗi map rơi về một giá trị mặc định chung) sẽ dùng chung một bộ đếm trong vùng nhớ dùng chung (shared memory zone), khiến nhiều khách hàng khác nhau bị gộp vào cùng bucket và chặn lẫn nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nginx có hai máy proxy cùng xử lý API nhưng mỗi máy giữ bộ đếm giới hạn lưu lượng riêng; cùng một đối tác gửi tổng số request vượt giới hạn công bố khi traffic chia đều hai máy."
+        resolve: "Tính toán lại ngưỡng cho mỗi node (chia theo số lượng máy nếu traffic cân bằng đều và chấp nhận sai số nhỏ), hoặc chuyển sang dùng bộ đếm tập trung dùng chung qua Redis/Lua (OpenResty/API gateway hỗ trợ distributed rate limit, hoặc `zone_sync` ở bản thương mại) khi cần tuân thủ hạn mức toàn cục chính xác theo hợp đồng đối tác."
+        knowledge: "Vùng nhớ `zone=...` của `limit_req_zone` trong Nginx mã nguồn mở là shared memory cục bộ trong RAM của từng máy chủ, đồng bộ giữa các worker trên cùng một host nhưng không đồng bộ qua mạng giữa nhiều máy Nginx độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm cấu hình rate limiting với vùng đếm và burst nhỏ; một màn hình frontend tải đồng thời nhiều tài nguyên hợp lệ bị giới hạn dù tổng lưu lượng trung bình theo phút không cao."
+        resolve: "Tăng tham số `burst` đủ lớn cho một lượt tải trang đồng thời và kết hợp `nodelay` (hoặc `delay=N`) trong `limit_req zone=... burst=... nodelay;`, đồng thời tách riêng vùng `limit_req` cho API động và tài nguyên tĩnh. Cách này giữ nguyên tốc độ trung bình dài hạn nhưng cho phép các đợt burst ngắn hợp lệ đi qua ngay không bị từ chối hay xếp hàng trễ."
+        knowledge: "`limit_req` dùng thuật toán Leaky Bucket với tốc độ xả cố định (ví dụ `10r/s` tương ứng mỗi `100ms` chỉ qua 1 request). Nếu không có `burst` và `nodelay`, các request đến cùng lúc trong vài chục mili-giây sẽ vượt công suất tức thời của xô và bị từ chối ngay dù lưu lượng trung bình theo phút rất thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Dịch vụ cung cấp kết nối long polling nhiều phút; chính sách giới hạn số kết nối của Nginx áp dụng giống với các request ngắn khiến người dùng mở nhiều tab nhận lỗi dưới tải cao."
+        resolve: "Tách riêng `location` cho endpoint long polling với một `limit_conn_zone` độc lập có ngưỡng lớn hơn hoặc phân biệt theo tài khoản đã đăng nhập thay vì chỉ theo IP, đồng thời điều chỉnh `proxy_read_timeout` phù hợp với chu kỳ poll. Giữ mức `limit_conn` chặt ở các endpoint tải nặng hoặc upload để bảo vệ kết nối chung."
+        knowledge: "`limit_conn` đếm số lượng kết nối đồng thời đang xử lý tại một thời điểm trên một key. Khác với request ngắn kết thúc sau vài chục mili-giây, kết nối long polling giữ socket mở liên tục trong nhiều phút nên số kết nối đồng thời trên mỗi người dùng/tab cộng dồn rất nhanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Máy Nginx trả 503 khi một request bị giới hạn bởi chính sách limit_req mặc định, trong khi client chỉ có xử lý thử lại theo mã 429 mà tài liệu API công bố."
+        resolve: "Cấu hình `limit_req_status 429;` (và `limit_conn_status 429;` nếu dùng giới hạn kết nối) ở cấp `http`, `server` hoặc `location` tương ứng, kèm theo header `Retry-After` qua cấu hình trang lỗi hoặc `add_header ... always` nếu API quy định rõ thời gian chờ thử lại."
+        knowledge: "Theo mặc định của Nginx, cả `limit_req_status` và `limit_conn_status` đều trả mã `503 Service Temporarily Unavailable`. Điều này dễ gây nhầm lẫn với lỗi quá tải upstream và không kích hoạt cơ chế backoff dành riêng cho `429 Too Many Requests` ở client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Upstream, cân bằng tải, Health Check, DNS Upstream và Keepalive"
+    cases:
+      - index: 0
+        situation: "Nginx cân bằng tải round-robin giữa ba phiên bản backend; một instance có CPU yếu xử lý request chậm hơn nhiều, làm p95 dao động theo instance được chọn."
+        resolve: "Gán tham số `weight` tương xứng với năng lực phần cứng của từng `server` trong khối `upstream` (hoặc chuyển sang thuật toán `least_conn;` để tự động giảm tải cho node phản hồi chậm khi số request đang xử lý dồn lại trên node đó). Về dài hạn nên chuẩn hóa cấu hình tài nguyên các instance trong cùng pool."
+        knowledge: "Thuật toán mặc định `round-robin` chia request theo tỷ lệ đều (`weight=1`) bất chấp thời gian phản hồi hay độ lớn tài nguyên của từng backend. Khi một node chậm, request phân vào node đó bị giữ lâu hơn làm kéo dài phân vị p95 của toàn dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Dịch vụ báo cáo có request dài ngắn khác nhau nhưng Nginx phân phối đều theo số request; một upstream giữ nhiều tác vụ nặng trong khi upstream khác phần lớn nhàn rỗi."
+        resolve: "Chuyển chiến lược cân bằng tải trong khối `upstream` sang `least_conn;`, hoặc tách riêng các endpoint xuất báo cáo nặng ra một `upstream` pool riêng biệt để không làm tắc nghẽn đường đi của các request nhẹ trên cùng nhóm server."
+        knowledge: "`least_conn` ưu tiên chọn backend đang có ít kết nối hoạt động nhất (có tính đến `weight`), giúp tránh việc dồn thêm tác vụ mới vào instance đang bận xử lý các báo cáo nặng kéo dài mà `round-robin` thuần túy không nhìn thấy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Phiên mua hàng được lưu cục bộ trong bộ nhớ backend; sau khi Nginx cân bằng tải giữa nhiều instance, giỏ hàng của một số khách biến mất khi request tiếp theo đi đến instance khác."
+        resolve: "Giải pháp căn bản là đưa trạng thái phiên/giỏ hàng ra kho dùng chung bên ngoài (như Redis hoặc database) để mọi backend đều stateless và chịu lỗi tốt khi scale/restart. Trong giai đoạn chuyển tiếp chưa sửa được ứng dụng, có thể tạm dùng `ip_hash;` hoặc `hash $cookie_sessionid consistent;` (lưu ý nhược điểm khi NAT/đổi IP hoặc node hỏng làm mất phiên cục bộ)."
+        knowledge: "Cân bằng tải mặc định phân phối từng request độc lập không gắn kết phiên (stateless). Khi session lưu trong RAM nội bộ của từng tiến trình backend, request tiếp theo đi sang instance khác sẽ không tìm thấy giỏ hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm thêm một backend mới vào nhóm upstream và đưa vào cân bằng tải ngay khi process vừa khởi động; health endpoint trả 200 trước khi kết nối cơ sở dữ liệu sẵn sàng nên một phần request lỗi."
+        resolve: "Chỉnh readiness probe của backend chỉ trả `200` sau khi các phụ thuộc thiết yếu (DB pool, cache, warm-up) đã sẵn sàng nhận tải, kết hợp cơ chế readiness gate của bộ điều phối (như Kubernetes Readiness Probe) trước khi đưa IP backend vào danh sách upstream nhận traffic."
+        knowledge: "Khác biệt giữa liveness (process đang sống) và readiness (đủ điều kiện phục vụ traffic): nếu endpoint kiểm tra chỉ kiểm tra cổng HTTP mà chưa kiểm tra DB/dependency, proxy hoặc bộ điều phối sẽ đẩy traffic thật vào node khi quá trình khởi tạo chưa xong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một upstream ngừng lắng nghe cổng ứng dụng, nhưng vẫn được Nginx đưa vào thử kết nối trong một số khoảng thời gian; client nhìn thấy lỗi 502 ngắt quãng trong khi các instance khác hoạt động."
+        resolve: "Điều chỉnh `max_fails` và `fail_timeout` phù hợp trên dòng `server` (mặc định `max_fails=1 fail_timeout=10s`), cấu hình `proxy_next_upstream error timeout;` cho các request an toàn để Nginx chuyển ngay sang instance khỏe khác trong cùng một lượt gọi thay vì trả `502` về client, và thực hiện rút node khỏi pool trước khi dừng tiến trình (graceful drain)."
+        knowledge: "Nginx mã nguồn mở sử dụng passive health check: chỉ phát hiện upstream chết khi có request thật kết nối lỗi (`max_fails` lần trong `fail_timeout` giây) mới đánh dấu tạm ngừng (`unavailable`). Khi hết `fail_timeout`, Nginx lại đưa node vào thử lại một request thăm dò; nếu không cấu hình `proxy_next_upstream` phù hợp hoặc tắt đột ngột không drain, client có thể nhận `502` ngắt quãng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Dịch vụ có endpoint báo sẵn sàng nhưng Nginx bản triển khai hiện tại chỉ dựa vào lỗi kết nối hoặc phản hồi thực tế để loại bỏ upstream; backend chưa sẵn sàng vẫn thỉnh thoảng được chọn."
+        resolve: "Với Nginx mã nguồn mở vốn không tích hợp active health check HTTP chủ động, chuyển việc kiểm tra `/ready` sang lớp service discovery/orchestrator (như Kubernetes Readiness Probe, Consul hoặc script cập nhật cấu hình động) để chỉ giữ các endpoint thực sự sẵn sàng trong pool upstream; nếu dùng bản thương mại hoặc module bổ sung thì cấu hình `health_check` chủ động theo endpoint `/ready`."
+        knowledge: "Nginx OSS chỉ cung cấp passive health check dựa trên kết quả giao dịch thật (`max_fails`/`fail_timeout`), không tự gửi request định kỳ tới endpoint `/ready`. Do đó, nếu backend vẫn mở cổng và chỉ báo chưa sẵn sàng qua một route kiểm tra riêng, Nginx OSS vẫn định tuyến tải tới cho tới khi phát sinh lỗi thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm dùng tên DNS của dịch vụ trong upstream, sau khi chuyển pod sang địa chỉ mới thì Nginx tiếp tục thử một địa chỉ cũ; các lần gọi trực tiếp tới tên miền từ máy quản trị lại phân giải ra IP mới."
+        resolve: "Khai báo chỉ thị `resolver <DNS-IP> valid=10s;` và đưa tên dịch vụ vào biến trong `proxy_pass` (ví dụ `set $backend \"http://svc.namespace.svc.cluster.local:8080\"; proxy_pass $backend;`) để ép Nginx phân giải lại DNS động theo TTL, hoặc dùng cơ chế cập nhật cấu hình khi endpoint đổi IP (như Ingress controller) và đặt `resolver` rõ ràng."
+        knowledge: "Khi viết tên miền tĩnh trực tiếp trong khối `upstream` hoặc `proxy_pass http://domain;` trên Nginx OSS, Nginx chỉ phân giải DNS một lần duy nhất lúc nạp/reload cấu hình và lưu cứng IP trong bộ nhớ cho tới lần reload tiếp theo, bất chấp TTL của bản ghi DNS đã hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một instance ứng dụng chủ động đóng kết nối keep-alive sớm hơn dự kiến, trong khi Nginx tái sử dụng kết nối upstream; dưới tải có một tỷ lệ nhỏ request trả 502 và retry ngay sau đó thành công."
+        resolve: "Đặt `keepalive_timeout` ở backend lớn hơn giá trị `keepalive_timeout` (cùng `keepalive_time` / `keepalive_requests`) phía Nginx để Nginx luôn là bên chủ động đóng kết nối nhàn rỗi trước backend, tránh race condition. Đồng thời bảo đảm `proxy_http_version 1.1;` và `proxy_set_header Connection \"\";` đi kèm cấu hình `keepalive` hợp lý."
+        knowledge: "Xảy ra race condition đóng kết nối: cùng thời điểm backend gửi gói TCP FIN để đóng socket keep-alive hết hạn, Nginx vừa chọn đúng socket nhàn rỗi đó trong pool để gửi request HTTP mới dẫn đến nhận `RST`/EOF (`upstream prematurely closed connection`) và trả `502`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Gateway mở nhiều kết nối mới tới backend cho mỗi request dù client thường gửi liên tiếp; CPU và số socket ở backend tăng mạnh sau khi nhóm thay đổi cài đặt keep-alive upstream."
+        resolve: "Trong khối `upstream`, thêm chỉ thị `keepalive <số-kết-nối-nhàn-rỗi>;` (ví dụ `keepalive 64;`), kết hợp bắt buộc ở khối `location` với `proxy_http_version 1.1;` và `proxy_set_header Connection \"\";` để xóa header `Connection: close` mặc định mà Nginx gửi lên upstream."
+        knowledge: "Mặc định `proxy_pass` dùng HTTP/1.0 kèm `Connection: close`, buộc đóng kết nối TCP tới backend sau mỗi request (tốn bắt tay TCP/TLS và tạo nhiều socket trạng thái `TIME_WAIT`). Chỉ khi bật đồng bộ `keepalive` trong `upstream`, `proxy_http_version 1.1` và xóa header `Connection`, Nginx mới tái sử dụng được kết nối dài hạn tới backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Chẩn đoán lỗi Proxy-Backend (502, 504, 499 và Retry không idempotent)"
+    cases:
+      - index: 0
+        situation: "Nginx trả 504 sau khi backend không gửi thêm dữ liệu trong khoảng proxy_read_timeout 30 giây cho API tạo báo cáo; backend vẫn tiếp tục chạy công việc hơn một phút và ghi kết quả thành công, khiến người dùng tưởng thất bại rồi gửi lại yêu cầu."
+        resolve: "Chuyển tác vụ tạo báo cáo nặng sang mô hình bất đồng bộ (trả `202 Accepted` kèm mã công việc để client poll trạng thái hoặc nhận thông báo khi xong) thay vì giữ kết nối HTTP đồng bộ quá lâu; nếu bắt buộc giữ đồng bộ trong phạm vi kiểm soát được thì tăng `proxy_read_timeout` tại riêng `location` đó và thiết kế khóa idempotency cho yêu cầu gửi lại."
+        knowledge: "`proxy_read_timeout` (mặc định 60s) giới hạn khoảng thời gian chờ giữa hai lần đọc dữ liệu liên tiếp từ backend, không phải tổng thời gian request. Khi quá hạn, Nginx đóng phía proxy và trả `504 Gateway Timeout`, nhưng tiến trình xử lý đã nhận yêu cầu trên backend vẫn tiếp tục chạy tới xong nếu không tự kiểm tra hủy bỏ kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Client thấy 502 ngay khi gửi request tới endpoint có upstream cấu hình HTTPS; backend lại chỉ phục vụ HTTP trên cổng đó và log ứng dụng không ghi được nội dung request hợp lệ."
+        resolve: "Sửa giao thức trong `proxy_pass` từ `https://...` thành `http://...` cho đúng với giao thức cổng backend đang lắng nghe (hoặc bật TLS ở phía backend nếu chính sách yêu cầu mã hóa đầu cuối). Kiểm tra nhanh từ máy Nginx bằng `curl -v http://<backend>:<port>/...` để đối chiếu giao thức thực tế và xem `error.log` sẽ thấy lỗi SSL handshake."
+        knowledge: "Khi `proxy_pass https://...` kết nối tới một cổng HTTP thuần, Nginx gửi gói TLS `ClientHello` ngay sau bắt tay TCP. Backend HTTP thuần không hiểu dữ liệu nhị phân TLS nên từ chối hoặc trả phản hồi lỗi giao thức khiến Nginx báo `502 Bad Gateway`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một số request trả 502 với thông báo upstream prematurely closed connection trong error log; cùng thời điểm backend bị khởi động lại do thiếu bộ nhớ khi xử lý báo cáo lớn."
+        resolve: "Kiểm tra log hệ thống (`dmesg`, OOM killer, exit code container) ở phía backend để khắc phục nguyên nhân gốc là tràn bộ nhớ (giới hạn kích thước truy vấn, streaming thay vì nạp toàn bộ vào RAM, tăng giới hạn memory hoặc sửa memory leak) thay vì chỉnh tham số Nginx. Sử dụng `$upstream_status` và mốc thời gian trong log Nginx để đối chiếu thời điểm backend crash."
+        knowledge: "Thông báo `upstream prematurely closed connection while reading response header from upstream` cho biết kết nối TCP đã thiết lập thành công nhưng tiến trình backend đột ngột đóng socket trước khi gửi xong phản hồi HTTP (thường do crash, OOM kill hoặc hết hạn timeout ở chính phía backend)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nginx gửi một request cập nhật tới upstream nhưng mất kết nối trước khi nhận response; client thử lại và phát sinh hai tác vụ vì giao dịch đầu đã hoàn tất tại backend."
+        resolve: "Triển khai khóa `Idempotency-Key` ở tầng ứng dụng/API cho mọi thao tác tạo mới hoặc cập nhật không idempotent, đồng thời cấu hình `proxy_next_upstream off;` (và không bật cờ `non_idempotent`) trên Nginx đối với các route ghi dữ liệu để tránh chính proxy tự gửi lại sau khi đã đẩy request đi."
+        knowledge: "Trong mạng phân tán, khi mất kết nối sau khi đã truyền xong yêu cầu ghi dữ liệu, phía gọi không thể phân biệt lỗi xảy ra trước hay sau khi backend cam kết giao dịch. Nếu không có cơ chế idempotency ở ứng dụng, việc retry tất yếu dẫn đến thực thi trùng lặp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm bật cơ chế chuyển sang upstream khác khi có lỗi mạng cho API ghi dữ liệu; đối tác phản ánh số đơn hàng trùng tăng trong giai đoạn backend chập chờn."
+        resolve: "Tắt retry cho các phương thức không idempotent bằng cách loại bỏ cờ `non_idempotent` khỏi `proxy_next_upstream` (hoặc đặt `proxy_next_upstream error timeout;` chỉ cho route đọc an toàn, còn route ghi đặt `proxy_next_upstream off;` nếu backend chưa có idempotency key). Khi backend gặp sự cố ở tầng ghi, trả lỗi cho client đối soát hoặc thử lại an toàn bằng `Idempotency-Key`."
+        knowledge: "Mặc định Nginx không thử lại với `POST`, `LOCK`, `PATCH` khi đã gửi request sang upstream, trừ khi cấu hình thêm cờ `non_idempotent` trong `proxy_next_upstream`. Khi bật `non_idempotent`, request đã được xử lý ở node thứ nhất vẫn có thể được Nginx gửi tiếp sang node thứ hai khi mất phản hồi, gây trùng đơn hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Trình duyệt đóng tab giữa lúc tải báo cáo, Nginx ghi nhận 499 còn backend tiếp tục chạy truy vấn nặng; đội vận hành nhầm mã này là lỗi do upstream trả về."
+        resolve: "Phân loại đúng `499` trong hệ thống giám sát là client ngắt kết nối trước (không tính vào lỗi 5xx của backend), đồng thời tối ưu truy vấn chậm hoặc chuyển sang tạo báo cáo bất đồng bộ để giảm tỷ lệ người dùng bỏ chờ. Đảm bảo giữ `proxy_ignore_client_abort off;` (mặc định) và ở backend lắng nghe tín hiệu ngắt kết nối/cancellation token để dừng truy vấn DB nặng."
+        knowledge: "`499 Client Closed Request` là mã trạng thái nội bộ của Nginx ghi nhận khi phía client đóng kết nối trước khi Nginx nhận xong phản hồi từ upstream để trả về. Backend chỉ dừng truy vấn khi cơ chế phía ứng dụng phát hiện socket đóng hoặc hỗ trợ context cancellation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Proxy cho WebSocket và gRPC (HTTP/2)"
+    cases:
+      - index: 0
+        situation: "Ứng dụng WebSocket kết nối qua Nginx trả phản hồi HTTP thông thường thay vì chuyển giao thức; khi gọi trực tiếp backend thì kết nối được nâng cấp thành công."
+        resolve: "Cấu hình đầy đủ chuyển tiếp nâng cấp giao thức tại `location` WebSocket: đặt `proxy_http_version 1.1;`, `proxy_set_header Upgrade $http_upgrade;` và `proxy_set_header Connection $connection_upgrade;` (kết hợp khối `map $http_upgrade $connection_upgrade` đặt giá trị `upgrade` khi có `$http_upgrade` và `close` khi rỗng)."
+        knowledge: "`Upgrade` và `Connection` là các header hop-by-hop trong HTTP/1.1 nên mặc định Nginx không chuyển tiếp qua `proxy_pass` và sử dụng `proxy_http_version 1.0`. Nếu thiếu các header này, backend không nhận được yêu cầu `101 Switching Protocols` nên trả phản hồi HTTP bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "WebSocket được thiết lập qua Nginx nhưng thường đóng sau khoảng một phút không có tin nhắn; thời gian ping của ứng dụng và ngưỡng chờ đọc từ upstream chưa được điều chỉnh đồng bộ."
+        resolve: "Bật cơ chế heartbeat (ping/pong WebSocket) định kỳ ở ứng dụng với chu kỳ nhỏ hơn ngưỡng timeout (ví dụ mỗi 20–30 giây) hoặc tăng `proxy_read_timeout` và `proxy_send_timeout` tại `location` WebSocket lên mức phù hợp với khoảng nghỉ giữa các tin nhắn. Giữ cơ chế ping/pong là lựa chọn ưu tiên vì giúp phát hiện sớm kết nối chết (half-open) ở cả các tầng NAT/LB bên ngoài."
+        knowledge: "`proxy_read_timeout` mặc định của Nginx là `60s`. Với kết nối WebSocket không phát sinh dữ liệu trong suốt 60 giây ở chiều upstream -> Nginx, Nginx chủ động đóng kết nối vì hết thời gian chờ đọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng chat chạy WebSocket trên Nginx với nhiều worker; sau đợt phát hành, các kết nối mới hoạt động nhưng một số kết nối lâu dài vẫn bị đóng khi proxy reload liên tục."
+        resolve: "Hạn chế tần suất `nginx -s reload` không cần thiết trong giờ cao điểm (gom thay đổi route, dùng service discovery/upstream động nếu có thể), cấu hình `worker_shutdown_timeout` hợp lý để worker cũ có thời gian hoàn tất kết nối, và thiết kế client WebSocket tự động kết nối lại kèm exponential backoff + jitter để tránh bão reconnect."
+        knowledge: "Khi thực hiện `reload`, tiến trình master khởi chạy worker mới với cấu hình mới và gửi tín hiệu `SIGQUIT` để worker cũ ngừng nhận kết nối mới rồi tắt dần. Nếu reload liên tục hoặc chạm `worker_shutdown_timeout`, các kết nối WebSocket dài hạn đang mở trên worker cũ sẽ bị buộc đóng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Backend gRPC dùng HTTP/2 hoạt động khi gọi trực tiếp nhưng không hoạt động qua location dành cho proxy HTTP thông thường; log ghi nhận lỗi giao thức giữa Nginx và upstream."
+        resolve: "Thay chỉ thị `proxy_pass` bằng `grpc_pass` (ví dụ `grpc_pass grpc://backend_grpc;` hoặc `grpcs://...` nếu backend dùng TLS) trong `location` phục vụ gRPC, đồng thời đảm bảo `listen ... http2;` (hoặc `http2 on;` ở Nginx >= 1.25.1) trên khối `server` tiếp nhận từ client. Các tham số timeout cũng chuyển sang họ `grpc_*` như `grpc_read_timeout`."
+        knowledge: "gRPC truyền tải bắt buộc trên HTTP/2 với framing nhị phân và trailers. Chỉ thị `proxy_pass` của Nginx chỉ nói HTTP/1.0 hoặc HTTP/1.1 với upstream nên làm hỏng giao thức HTTP/2 của gRPC; `ngx_http_grpc_module` (`grpc_pass`) mới hỗ trợ chuyển tiếp HTTP/2 đầu-cuối tới backend gRPC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Gateway công bố gRPC qua TLS nhưng một đường route thiếu cấu hình HTTP/2 phù hợp ở phía client; một số SDK nhận lỗi kết nối hoặc không thương lượng được giao thức mong đợi."
+        resolve: "Kiểm tra toàn bộ khối `server` trên cổng `443 ssl` đang phục vụ tên miền gRPC bảo đảm bật HTTP/2 (`http2 on;` trên phiên bản mới hoặc `listen 443 ssl http2;`) và kiểm tra ALPN trả về `h2` qua `openssl s_client -alpn h2 -connect <host>:443`. Xác nhận không có proxy trung gian phía trước hạ cấp xuống HTTP/1.1."
+        knowledge: "Khi chạy gRPC qua TLS, client SDK yêu cầu giao thức `h2` được thương lượng thành công qua tiện ích mở rộng ALPN trong quá trình TLS handshake. Nếu cổng TLS trên Nginx không bật HTTP/2, ALPN chỉ thương lượng `http/1.1` khiến SDK gRPC từ chối kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng gRPC streaming truyền dữ liệu trong nhiều phút; một số luồng bị ngắt khi backend chưa trả thông điệp trong khoảng thời gian Nginx chờ, dù TCP còn kết nối."
+        resolve: "Tăng `grpc_read_timeout` và `grpc_send_timeout` tại `location` gRPC phù hợp với khoảng nghỉ tối đa giữa hai frame dữ liệu, đồng thời bật HTTP/2 keepalive ở tầng gRPC server/client (và `keepalive_timeout` phù hợp phía client) để duy trì kết nối qua tường lửa và phát hiện kết nối treo."
+        knowledge: "Tương tự `proxy_read_timeout`, `grpc_read_timeout` (mặc định 60s) áp dụng cho khoảng thời gian chờ giữa hai lần nhận dữ liệu liên tiếp từ backend gRPC, không phải tổng thời gian sống của stream. Nếu stream gRPC im lặng quá 60s không gửi thông điệp, Nginx đóng luồng đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "TLS/HTTPS đầu cuối, chuỗi chứng chỉ, Upstream TLS và HSTS"
+    cases:
+      - index: 0
+        situation: "Nhóm cập nhật chứng chỉ HTTPS trên một máy Nginx trong cụm; cùng hostname nhưng người dùng nhận chứng chỉ cũ hoặc mới tùy máy cân bằng tải phía trước chọn."
+        resolve: "Triển khai đồng bộ cặp `ssl_certificate` và `ssl_certificate_key` trên toàn bộ các máy Nginx trong cụm thông qua công cụ quản lý cấu hình (Ansible, GitOps, Kubernetes Secret) kèm bước `nginx -t` và `reload` cho từng node, rồi kiểm tra trực tiếp từng IP node trước khi kết thúc phát hành."
+        knowledge: "Mỗi node Nginx độc lập nạp chứng chỉ vào bộ nhớ của riêng mình khi khởi động hoặc reload. Khi bộ cân bằng tải L4/L7 phía trước phân phối kết nối sang các node có tệp chứng chỉ khác nhau, người dùng sẽ nhận chứng chỉ không nhất quán theo từng kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nginx chuyển hướng toàn bộ HTTP sang HTTPS nhưng trang web vẫn tải JavaScript qua URL HTTP tuyệt đối; trình duyệt chặn một phần nội dung vì mixed content sau khi thêm TLS."
+        resolve: "Khắc phục tận gốc bằng cách sửa các đường dẫn tài nguyên trong mã nguồn/CMS thành `https://` hoặc đường dẫn tương đối; nếu cần vá nhanh trong giai đoạn chuyển tiếp khi backend vẫn sinh URL `http://`, cấu hình `X-Forwarded-Proto` đúng để ứng dụng nhận biết HTTPS và tạm thời thêm header `Content-Security-Policy: upgrade-insecure-requests;` ở Nginx sau khi kiểm tra các domain nhúng đều hỗ trợ HTTPS."
+        knowledge: "Mixed content xảy ra khi trang HTML gốc được tải qua HTTPS nhưng nhúng script/CSS/ảnh qua URL `http://` tuyệt đối. Trình duyệt hiện đại chặn mặc định các tài nguyên chủ động (như JavaScript) qua HTTP để tránh tấn công trung gian (MITM), dù Nginx đã bật chuyển hướng 301 từ HTTP sang HTTPS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trang HTTPS hoạt động từ trình duyệt đã truy cập trước đó, nhưng máy mới dùng OpenSSL báo thiếu intermediate CA; chuỗi chứng chỉ mà Nginx gửi chưa đầy đủ."
+        resolve: "Gộp chứng chỉ máy chủ (leaf certificate) và toàn bộ các chứng chỉ trung gian (intermediate CA) theo đúng thứ tự từ leaf lên CA gốc (không cần kèm root CA) vào cùng một tệp được trỏ bởi `ssl_certificate` (như `fullchain.pem`). Kiểm tra lại chuỗi gửi về bằng `openssl s_client -showcerts -connect <host>:443`."
+        knowledge: "Trình duyệt máy tính thường lưu cache intermediate CA từ lần truy cập trước hoặc tự tải theo trường AIA, nên che giấu được lỗi thiếu chuỗi chứng chỉ. Ngược lại, các client dòng lệnh, OpenSSL, SDK hoặc máy mới không làm điều này và sẽ xác minh chuỗi thất bại nếu `ssl_certificate` chỉ chứa mỗi leaf cert."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nginx dùng chứng chỉ có SAN cho tên miền sản phẩm nhưng quản trị viên kiểm tra HTTPS qua IP trực tiếp; quá trình xác minh tên máy chủ thất bại dù chứng chỉ còn hạn."
+        resolve: "Kiểm tra từ máy quản trị bằng tên miền kèm `--resolve <domain>:443:<IP-Nginx>` (với `curl`) hoặc truyền `-servername <domain>` (với `openssl s_client`) để gửi đúng SNI và đối chiếu SAN tên miền, thay vì truy cập trần bằng IP. Chỉ bổ sung địa chỉ IP vào mục SAN của chứng chỉ nếu hệ thống thực sự yêu cầu client gọi thẳng qua IP HTTPS."
+        knowledge: "Kiểm tra danh tính TLS đối chiếu hostname mà client kết nối với trường Subject Alternative Name (SAN) của chứng chỉ. Nếu kết nối trực tiếp tới địa chỉ IP mà chứng chỉ chỉ chứa tên miền DNS trong SAN, việc xác minh hostname thất bại và còn có thể kích hoạt chứng chỉ mặc định do thiếu SNI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nginx proxy đến backend HTTPS sử dụng CA nội bộ; sau khi bật xác minh chứng chỉ upstream, chỉ tuyến này trả 502 vì kho CA tin cậy chưa có chứng chỉ cần thiết."
+        resolve: "Cấu hình `proxy_ssl_trusted_certificate /path/to/internal-ca.pem;` trỏ tới chứng chỉ CA nội bộ (kèm intermediate nếu có), bật `proxy_ssl_verify on;` với `proxy_ssl_verify_depth` phù hợp, đồng thời bảo đảm `proxy_ssl_server_name on;` (và `proxy_ssl_name` nếu tên upstream khác SAN của chứng chỉ backend). Kiểm tra `error.log` để xác nhận hết lỗi xác minh chứng chỉ upstream."
+        knowledge: "Khi bật `proxy_ssl_verify on;`, Nginx đóng vai trò TLS client kiểm tra chữ ký và tên miền trên chứng chỉ của backend HTTPS. Nếu thiếu `proxy_ssl_trusted_certificate` chứa CA nội bộ hoặc tên máy chủ trong SAN không khớp tên gửi qua SNI (`proxy_ssl_name`), bắt tay TLS với upstream thất bại và Nginx trả `502`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nginx tiếp nhận HTTPS từ client nhưng kết nối không mã hóa đến upstream qua một mạng khác vùng tin cậy; nhóm bảo mật phát hiện hành vi khác với yêu cầu mã hóa đầu cuối trên đường truyền."
+        resolve: "Bật TLS trên chặng giữa Nginx và backend bằng cách đổi `proxy_pass https://...;` (tới cổng HTTPS của backend hoặc qua kết nối mTLS nội bộ), thiết lập `proxy_ssl_verify on;`, `proxy_ssl_trusted_certificate` với CA nội bộ và `proxy_ssl_session_reuse on;` để giảm chi phí bắt tay TLS trên kết nối tái sử dụng."
+        knowledge: "Mô hình TLS termination tại Nginx chỉ mã hóa đoạn từ client đến proxy; đoạn từ Nginx tới upstream đi qua hạ tầng mạng trung gian vẫn ở dạng bản rõ nếu dùng `proxy_pass http://...`. Khi traffic đi qua vùng mạng không hoàn toàn tin cậy, cần cấu hình TLS re-encryption (hoặc mTLS) để bảo toàn tính bảo mật đường truyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Doanh nghiệp thay cấu hình TLS để vô hiệu hóa phiên bản và cipher suite yếu; một nhóm thiết bị cũ không còn kết nối được dù máy tính hiện đại vẫn truy cập ổn định."
+        resolve: "Phân tích danh sách giao thức/cipher mà nhóm thiết bị cũ hỗ trợ qua log lỗi TLS và yêu cầu tuân thủ bảo mật: nếu buộc phải hỗ trợ ngắn hạn để chuyển đổi, tách thiết bị cũ sang một tên miền/cổng riêng biệt cô lập với biện pháp kiểm soát bổ sung (như mTLS hoặc IP allowlist) trong khi giữ `TLSv1.2`/`TLSv1.3` và cipher mạnh cho cổng công khai chính; về dài hạn cần nâng cấp thiết bị."
+        knowledge: "Các thiết bị nhúng/OS cũ thường chỉ hỗ trợ TLS 1.0/1.1 hoặc các cipher cũ (như RSA key exchange, CBC) vốn đã bị loại bỏ khỏi cấu hình hiện đại do lỗ hổng bảo mật. Khi `ssl_protocols` và `ssl_ciphers` trên Nginx không còn điểm giao chung với danh sách ClientHello của thiết bị, bắt tay TLS thất bại ngay."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nhóm bật HSTS cho website chính rồi đổi thử sang một máy chủ dự phòng có chứng chỉ hết hạn; người dùng truy cập bằng HTTPS không thể bỏ qua cảnh báo như ở môi trường thử nghiệm."
+        resolve: "Luôn duy trì chứng chỉ hợp lệ và tự động gia hạn (ACME/Certbot/CA nội bộ) trên cả máy chủ dự phòng trước khi điều hướng DNS/LB sang. Khi thử nghiệm HSTS lần đầu, bắt đầu với `max-age` ngắn (ví dụ 300 giây) trước khi tăng lên dài hạn (như `31536000`) và chỉ bật `includeSubDomains`/`preload` khi chắc chắn toàn bộ subdomain và máy dự phòng đều có chứng chỉ hợp lệ."
+        knowledge: "Header `Strict-Transport-Security` (HSTS) yêu cầu trình duyệt lưu chính sách bắt buộc HTTPS trong suốt thời gian `max-age` và cấm người dùng bấm bỏ qua cảnh báo lỗi chứng chỉ. Một khi đã ghi nhớ `max-age` dài hạn trên trình duyệt người dùng, server không thể thu hồi ngay lập tức từ xa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Proxy Cache: Cache Key, Vary, TTL, Stampede và an toàn dữ liệu"
+    cases:
+      - index: 0
+        situation: "Nginx cache kết quả GET thông tin tài khoản nhưng cache key không phân biệt danh tính đã xác thực; người dùng đôi khi nhìn thấy nội dung response của tài khoản khác."
+        resolve: "Không bật `proxy_cache` dùng chung cho các endpoint chứa dữ liệu cá nhân/xác thực (đặt `proxy_cache off;` hoặc `proxy_cache_bypass $http_authorization $cookie_session;` + `proxy_no_cache $http_authorization $cookie_session;`), đồng thời yêu cầu backend trả `Cache-Control: private, no-store` cho dữ liệu tài khoản. Chỉ đưa thông tin định danh vào `proxy_cache_key` khi thực sự cần cache riêng từng người dùng và kiểm soát dung lượng đĩa."
+        knowledge: "Mặc định `proxy_cache_key` của Nginx là `$scheme$proxy_host$request_uri`, không bao gồm header `Authorization` hay `Cookie`. Khi Nginx lưu phản hồi một yêu cầu có xác thực dưới key chỉ phụ thuộc URL, mọi người dùng khác gọi cùng URL sẽ nhận lại bản cache của người đầu tiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "API danh mục sản phẩm có nhiều tham số sắp xếp và lọc; sau khi thêm cache tại Nginx, request có query string khác nhau vẫn trả cùng một tập kết quả do cache key chưa phản ánh các tham số quan trọng."
+        resolve: "Đảm bảo `proxy_cache_key` sử dụng `$request_uri` (hoặc liệt kê tường minh `$uri$is_args$args` hay các tham số lọc quan trọng đã chuẩn hóa thứ tự) thay vì `$uri` vốn đã loại bỏ query string. Với các tham số theo dõi quảng cáo (`utm_*`) không ảnh hưởng kết quả, có thể lọc bỏ trước khi tạo key để giữ tỉ lệ cache HIT cao."
+        knowledge: "Trong Nginx, biến `$uri` chỉ chứa phần đường dẫn đã chuẩn hóa và không bao gồm query string (`$args`), trong khi `$request_uri` giữ nguyên cả đường dẫn và chuỗi truy vấn gốc. Nếu dùng `$uri` trong `proxy_cache_key`, các yêu cầu `?sort=price` và `?sort=newest` sẽ cho ra cùng một khóa cache."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một trang đa ngôn ngữ chọn nội dung theo Accept-Language; sau khi proxy cache được bật, khách dùng tiếng Anh đôi lúc nhận bản tiếng Việt vì biến thể nội dung chưa được phân biệt."
+        resolve: "Chuẩn hóa ngôn ngữ yêu cầu bằng `map $http_accept_language $lang` thành một tập giá trị hữu hạn (như `vi`, `en`) và đưa `$lang` vào `proxy_cache_key` (đồng thời đảm bảo backend trả header `Vary: Accept-Language` chuẩn xác nếu có CDN phía trước). Việc chuẩn hóa qua `map` tránh làm bùng nổ số bản cache cho hàng nghìn chuỗi `Accept-Language` khác nhau của trình duyệt."
+        knowledge: "Mặc định `proxy_cache_key` không phân biệt header đàm phán nội dung như `Accept-Language`, nên nếu không đưa biến ngôn ngữ vào khóa cache (hoặc không có cơ chế phân tách theo `Vary`), bản cache đầu tiên được tạo sẽ phục vụ nhầm cho mọi ngôn ngữ sau đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Cache tĩnh tại Nginx có TTL dài; sau khi backend đổi giá sản phẩm, API vẫn trả nội dung cũ cho một số request dù cập nhật trong cơ sở dữ liệu đã thành công."
+        resolve: "Giảm `proxy_cache_valid` (TTL) xuống mức chấp nhận được cho dữ liệu biến động như giá sản phẩm, hoặc dùng cơ chế `Cache-Control` từ backend (`max-age` ngắn kết hợp `stale-while-revalidate` / cập nhật chủ động qua cache purge khi thay đổi giá). Đối với dữ liệu giá giao dịch thời gian thực, bỏ qua cache ở gateway và dùng cache có eviction chủ động ở tầng ứng dụng."
+        knowledge: "Proxy cache hoạt động theo mô hình TTL độc lập tại tầng proxy và không tự động nhận biết thay đổi trong cơ sở dữ liệu của backend. Trong suốt khoảng thời gian TTL chưa hết hạn, Nginx trả trực tiếp dữ liệu từ đĩa (`HIT`) mà không gửi yêu cầu tới backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Sau khi hết hạn cache của một tài nguyên rất phổ biến, nhiều request đồng thời cùng đổ về backend để lấy lại nội dung; CPU backend tăng đột biến vài giây dù lưu lượng người dùng không đổi."
+        resolve: "Bật `proxy_cache_lock on;` (kèm `proxy_cache_lock_timeout` hợp lý) để chỉ cho phép một request đi tới backend tái tạo cache trong khi các request trùng khóa chờ kết quả đó, kết hợp `proxy_cache_use_stale updating error timeout http_500 http_502 http_503 http_504;` và `proxy_cache_background_update on;` để phục vụ ngay bản cũ trong lúc nền cập nhật bản mới."
+        knowledge: "Hiện tượng Cache Stampede (thundering herd) xảy ra khi một mục cache nóng hết hạn khiến hàng loạt request đồng thời đều gặp `MISS` và cùng xuyên qua proxy đánh xuống backend. Cơ chế khóa (`proxy_cache_lock`) và phục vụ dữ liệu cũ khi đang cập nhật (`use_stale updating` + `background_update`) triệt tiêu tình trạng dồn tải đột biến này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Backend đôi khi trả 500 cho API báo cáo; Nginx đang cache cả một số phản hồi lỗi, khiến nhiều client liên tiếp nhận dữ liệu lỗi sau khi backend đã phục hồi."
+        resolve: "Kiểm tra lại chỉ thị `proxy_cache_valid`: thay `proxy_cache_valid any ...;` bằng cấu hình chỉ định rõ từng mã thành công như `proxy_cache_valid 200 302 5m;` và đặt `proxy_cache_valid 500 502 503 504 0;` (kèm `proxy_cache_use_stale error timeout http_500 http_502 http_503 http_504;` để trả dữ liệu cũ hợp lệ khi backend lỗi). Dọn sạch mục lỗi đang nằm sẵn trong thư mục cache nếu cần khôi phục ngay."
+        knowledge: "Nếu cấu hình `proxy_cache_valid any 1m;` hoặc backend vô tình trả kèm header `Cache-Control: max-age=...` trên phản hồi lỗi `500`, Nginx sẽ lưu phản hồi lỗi đó vào cache như một kết quả hợp lệ và tiếp tục trả `HIT` lỗi cho đến khi hết TTL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm cấu hình proxy cache cho endpoint có cookie phiên; dashboard báo tỉ lệ HIT cao nhưng nội dung phản hồi cá nhân hóa không phù hợp với người dùng mới."
+        resolve: "Kiểm tra cơ chế bỏ qua cache khi có cookie phiên: cấu hình `proxy_cache_bypass $cookie_session;` và `proxy_no_cache $cookie_session;` (không dùng `proxy_ignore_headers` bỏ qua `Set-Cookie`/`Cache-Control: private` một cách tùy tiện). Với nội dung có gắn phiên người dùng, tắt cache dùng chung ở Nginx."
+        knowledge: "Mặc định Nginx không cache phản hồi có header `Set-Cookie`, nhưng vẫn có thể trả `HIT` cho request mang `Cookie` nếu phản hồi đầu tiên tạo cache không chứa `Set-Cookie` hoặc nếu cấu hình đã dùng `proxy_ignore_headers Set-Cookie Cache-Control`. Khi đó tỷ lệ `HIT` cao giả tạo thực chất là đang phục vụ nhầm nội dung cá nhân hóa giữa các người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nhóm bật nén và cache cho ảnh lớn trên Nginx; dung lượng đĩa và I/O ghi tăng, trong khi băng thông giảm ít do nội dung ảnh vốn đã được nén."
+        resolve: "Tắt gzip cho các định dạng ảnh/video đã nén sẵn (chỉ liệt kê các MIME text/JSON/CSS/JS trong `gzip_types`) và đánh giá lại chính sách cache ảnh lớn tại Nginx: chuyển phân phối ảnh tĩnh dung lượng lớn sang CDN/Object Storage hỗ trợ `sendfile`/`Range` hiệu quả hơn. Nếu vẫn cache cục bộ, đặt ngưỡng `proxy_cache_min_uses 2;` để tránh ghi đĩa cho các tệp chỉ được tải một lần."
+        knowledge: "Các định dạng như JPEG, PNG, WebP, MP4 đã được nén nội tại nên nén thêm bằng gzip gần như không giảm kích thước mà chỉ lãng phí CPU. Ngoài ra, lưu cache đĩa cho nhiều tệp lớn ít truy cập lặp lại tiêu tốn băng thông ghi ổ đĩa và không gian cache mà hiệu quả tái sử dụng thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Logging, Metrics, Tài nguyên hệ thống và Vận hành cấu hình Nginx"
+    cases:
+      - index: 0
+        situation: "Đội vận hành cần phân tích lỗi 502 và 504 nhưng cấu hình logging trong access log chỉ ghi status cuối và thời gian tổng, không có thời gian kết nối, thời gian trả lời hoặc status của upstream được chọn."
+        resolve: "Tùy chỉnh `log_format` trong khối `http` bổ sung các biến phân rã upstream gồm `$upstream_addr`, `$upstream_status`, `$upstream_connect_time`, `$upstream_header_time`, `$upstream_response_time`, `$request_time`, `$request_id` và áp dụng cho `access_log` (ưu tiên định dạng JSON chuẩn hóa để dễ truy vấn). Qua đó phân biệt ngay lỗi do kết nối tới upstream hay do backend xử lý quá timeout."
+        knowledge: "`$status` và `$request_time` chỉ phản ánh kết quả tổng phía client (từ lúc đọc byte đầu của request tới khi gửi xong byte cuối của response). Khi có `proxy_next_upstream`, một request có thể thử nhiều backend liên tiếp; các biến `$upstream_*` ghi lại từng địa chỉ, mã phản hồi và độ trễ theo từng chặng để cô lập nút cổ chai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng backend báo tất cả request đến từ IP của Nginx; báo cáo chống gian lận theo IP không chính xác và log chưa xác định được chuỗi proxy đáng tin cậy."
+        resolve: "Cấu hình `set_real_ip_from` cho các lớp proxy tin cậy trước Nginx để phục hồi `$remote_addr` chuẩn, đồng thời thiết lập `proxy_set_header X-Real-IP $remote_addr;` và `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` (hoặc viết đè an toàn nếu là lớp biên), rồi cấu hình ứng dụng/hệ thống log tin cậy đúng IP của Nginx trong chuỗi proxy."
+        knowledge: "Backend chỉ nhìn thấy IP nguồn của kết nối TCP trực tiếp là máy Nginx nếu không đọc và xác thực chuỗi `X-Forwarded-For` / `X-Real-IP`. Nếu không định nghĩa danh sách proxy tin cậy ở cả Nginx và backend, log vừa có thể mất IP người dùng thật vừa có nguy cơ bị client giả mạo header chống gian lận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm dùng toàn bộ URI chứa mã đơn hàng làm nhãn metric theo route; số chuỗi thời gian tăng nhanh khi lưu lượng lớn và hệ thống quan sát tiêu thụ nhiều bộ nhớ."
+        resolve: "Chuẩn hóa nhãn metric (route template) trước khi xuất sang Prometheus/hệ thống quan sát: gộp các tham số động (ID số, UUID, mã đơn hàng) thành mẫu đại diện như `/orders/:id` bằng biến ánh xạ (`map`) trong Nginx hoặc chuẩn hóa ở collector/agent trước khi đẩy metric, chỉ giữ URI chi tiết ở tầng log/trace."
+        knowledge: "Các hệ thống metric chuỗi thời gian (TSDB) tạo một time series mới cho mỗi tổ hợp giá trị nhãn (label) duy nhất. Việc đưa biến có độ phân tán cao (high cardinality) như mã đơn hàng vào nhãn metric gây phình bộ nhớ TSDB và làm chậm truy vấn (cardinality explosion)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nginx ghi toàn bộ header Authorization và cookie vào log để hỗ trợ tìm lỗi đăng nhập; tệp log được chuyển sang hệ thống quan sát mà nhiều đội có thể đọc."
+        resolve: "Loại bỏ ngay `$http_authorization` và `$http_cookie` khỏi `log_format` trên môi trường vận hành; thay vào đó ghi `$request_id` (đồng bộ truyền vào header `X-Request-ID` xuống backend), mã người dùng không nhạy cảm hoặc bản băm ngắn nếu cần đối soát phiên, và dọn/xoay vòng các tệp log cũ đã trót chứa token."
+        knowledge: "Header `Authorization` (Bearer token, Basic auth) và cookie phiên là thông tin xác thực nhạy cảm; ghi bản rõ vào access log tập trung có nhiều đội truy cập tương đương làm lộ bí mật xác thực, vi phạm nguyên tắc tối thiểu dữ liệu nhạy cảm trong quan sát hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Dashboard cho thấy p99 từ client qua Nginx tăng lên 3 giây trong khi p99 backend chỉ 200 ms; nhóm thiếu dữ liệu để phân biệt kết nối phía client, hàng đợi, buffering và thời gian upstream."
+        resolve: "Bổ sung vào `access_log` đầy đủ các mốc `$request_time`, `$upstream_connect_time`, `$upstream_header_time`, `$upstream_response_time`, `$request_length`, `$bytes_sent`, kèm theo dõi metric mạng/hệ thống (listen backlog drops, `stub_status` active/writing/waiting connections, tốc độ đọc/ghi đĩa tạm của proxy buffering). Nếu hiệu số `$request_time - $upstream_response_time` lớn, kiểm tra kết nối client chậm, TLS handshake hay nghẽn đĩa buffering."
+        knowledge: "`$request_time` bao gồm toàn bộ thời gian đọc request từ client (kể cả upload chậm), thời gian chờ kết nối/xử lý upstream, và thời gian đẩy hết response về client qua mạng. Trong khi đó `p99` ở backend thường chỉ đo từ lúc nhận đủ request trong ứng dụng tới khi phát response vào socket nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một container Nginx chạy với giới hạn file descriptor thấp; ở giờ cao điểm, error log xuất hiện lỗi không mở được socket mới dù CPU và bộ nhớ của proxy chưa đạt ngưỡng."
+        resolve: "Tăng giới hạn file descriptor (`ulimit -n` trên container/systemd `LimitNOFILE`) lên mức lớn hơn tổng kết nối tối đa, đồng thời khai báo đồng bộ trong `nginx.conf` giá trị `worker_rlimit_nofile` lớn hơn hoặc bằng ít nhất 2–4 lần `worker_connections` (vì mỗi kết nối proxy mở ít nhất 2 FD cho client và upstream, cộng thêm file log/cache)."
+        knowledge: "Trên Linux, mỗi kết nối TCP (cả phía client lẫn phía upstream), tệp log và tệp tạm cache đều tiêu thụ một file descriptor (FD). Khi đạt trần `RLIMIT_NOFILE` của tiến trình worker hoặc giới hạn của container runtime, Nginx gặp lỗi `Too many open files` (`EMFILE`) dù CPU và RAM còn dư."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm chỉnh sửa tệp cấu hình Nginx thủ công rồi gửi reload ngay; cú pháp sai khiến cấu hình mới không được nạp, nhưng dashboard phát hành vẫn báo thành công và các request tiếp tục chạy theo cấu hình cũ."
+        resolve: "Thay đổi quy trình phát hành: luôn chạy `nginx -t` (hoặc `nginx -T`) để kiểm tra cú pháp và đường dẫn chứng chỉ/include trước, chỉ gửi `nginx -s reload` (hoặc `systemctl reload nginx`) khi mã thoát bằng `0` và kết hợp bước xác nhận sau reload (đối chiếu log master process `error.log` hoặc kiểm tra thay đổi thực tế trên endpoint/checksum cấu hình) để pipeline phát hiện lỗi ngay."
+        knowledge: "Khi tiến trình master Nginx nhận tín hiệu `SIGHUP` (`reload`) nhưng tệp cấu hình mới có lỗi cú pháp hoặc thiếu tệp tham chiếu, master ghi thông báo lỗi vào `error.log` và tiếp tục giữ các worker cũ chạy với cấu hình trước đó để tránh sập dịch vụ; nếu script chỉ bắn lệnh `reload` hoặc không kiểm tra exit code của `nginx -t`, hệ thống triển khai có thể hiểu nhầm là thành công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Hệ thống nhiều máy Nginx dùng cấu hình được phân phối không đồng đều; cùng URL có lúc đi vào route canary, lúc vào route cũ và logs trên mỗi máy phản ánh một phiên bản cấu hình khác nhau."
+        resolve: "Loại bỏ thao tác sửa tay trên từng máy; chuyển sang quản lý cấu hình tập trung dạng bất biến (GitOps / CI/CD sinh tệp cấu hình từ một nguồn chân lý duy nhất, kiểm thử `nginx -t` trên CI trước khi đẩy đồng loạt bằng công cụ điều phối hoặc đóng gói image container mới cho từng bản phát hành). Bổ sung biến phiên bản cấu hình (ví dụ header/log nội bộ) để giám sát độ lệch (drift) giữa các node."
+        knowledge: "Cấu hình phân tán thiếu đồng bộ dẫn đến lệch trạng thái (configuration drift) giữa các node sau các lần cập nhật lẻ tẻ hoặc lỗi cục bộ trên một máy. Khi bộ cân bằng tải phía trước chia traffic qua các node khác nhau, người dùng gặp hành vi định tuyến không nhất quán."
+        answer: ""
+        readmeRelated:
+          anchorList: []

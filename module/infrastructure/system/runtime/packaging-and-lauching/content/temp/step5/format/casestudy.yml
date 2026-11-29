@@ -1,0 +1,486 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Đóng gói JAR, Manifest, Fat JAR và Module Path"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng Java đóng gói thành JAR nhưng manifest thiếu thuộc tính Main-Class, lệnh java -jar báo không tìm thấy main manifest attribute dù class main có trong archive; nhóm phát triển cần kiểm tra cấu trúc và metadata của artifact."
+        resolve: "Kiểm tra nội dung `META-INF/MANIFEST.MF` trong JAR bằng `unzip -p app.jar META-INF/MANIFEST.MF`, bổ sung cấu hình `<mainClass>` vào `maven-jar-plugin` / `spring-boot-maven-plugin` (hoặc `jar { manifest { attributes 'Main-Class': ... } }` trong Gradle) và đảm bảo tệp manifest kết thúc bằng ký tự xuống dòng hợp lệ trước khi đóng gói lại."
+        knowledge: "Lệnh `java -jar` đọc trực tiếp trường `Main-Class` trong `META-INF/MANIFEST.MF` để xác định điểm vào `main(String[])` chứ không tự quét toàn bộ file `.class` trong archive; ngoài ra đặc tả JAR yêu cầu mỗi dòng trong MANIFEST.MF phải kết thúc bằng newline để parser nhận diện đủ thuộc tính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một JAR phụ thuộc thư viện bên ngoài qua thuộc tính Class-Path trong manifest, nhưng các đường dẫn tương đối được tính từ vị trí khác với giả định của script triển khai; đội vận hành cần xác định quy tắc phân giải dependency khi khởi chạy."
+        resolve: "Đặt các đường dẫn trong thuộc tính `Class-Path` của `MANIFEST.MF` (ví dụ `lib/dep-a.jar lib/dep-b.jar`) tương đối so với chính thư mục chứa tệp JAR thực thi thay vì working directory hiện tại, đồng thời kiểm tra script deploy giữ nguyên cấu trúc thư mục tương đối giữa JAR chính và thư mục `lib/` (hoặc chuyển sang dùng `java -cp` tường minh nếu bỏ qua `-jar`)."
+        knowledge: "Theo đặc tả JAR, các đường dẫn tương đối trong header `Class-Path` của `MANIFEST.MF` luôn được JVM phân giải **tương đối so với vị trí của tệp JAR gốc**, hoàn toàn độc lập với thư mục làm việc (`pwd`) nơi gọi lệnh `java -jar`; ngoài ra khi chạy `java -jar`, JVM bỏ qua mọi cờ `-cp` và `CLASSPATH` bên ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng dùng fat JAR chứa hai phiên bản cùng một thư viện, thứ tự đóng gói khiến class cũ được nạp và phát sinh NoSuchMethodError; nhóm build cần kiểm tra dependency convergence và nội dung archive."
+        resolve: "Chạy `mvn dependency:tree` (hoặc Gradle `dependencies`) và bật `maven-enforcer-plugin` quy tắc `dependencyConvergence` / `banDuplicateClasses` để loại trừ dependency trùng ở giai đoạn build, kiểm tra nội dung JAR đích bằng `jar tf` và sử dụng cơ chế đóng gói giữ nguyên JAR lồng (như Spring Boot `BOOT-INF/lib`) hoặc `maven-shade-plugin` với bộ lọc xung đột chặt chẽ."
+        knowledge: "Fat JAR kiểu gộp phẳng (unpack & repack) đặt toàn bộ `.class` vào một không gian tên duy nhất nên khi hai phiên bản thư viện cùng tồn tại, tệp ghi sau sẽ ghi đè tệp ghi trước một phần, tạo ra sự pha trộn lớp cũ-mới gây `NoSuchMethodError` hoặc `IncompatibleClassChangeError`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng dùng ServiceLoader để nạp provider, quá trình shading làm mất hoặc ghi đè META-INF/services nên provider không được tìm thấy trong bản phân phối; nhóm Java cần kiểm tra resource merging."
+        resolve: "Cấu hình `ServicesResourceTransformer` trong `maven-shade-plugin` (hoặc `mergeServiceFiles()` trong Gradle Shadow plugin) để nối nội dung tất cả các tệp trùng tên dưới `META-INF/services/` thay vì cho phép tệp của JAR sau ghi đè tệp của JAR trước, sau đó kiểm tra lại tệp dịch vụ trong fat JAR bằng `unzip -p`."
+        knowledge: "`java.util.ServiceLoader` tìm kiếm các tệp văn bản trong `META-INF/services/<interface>` liệt kê danh sách lớp triển khai. Trong quá trình tạo shaded JAR mặc định, khi hai thư viện cùng cung cấp provider cho một interface, tệp ghi sau sẽ đè mất khai báo của thư viện trước nếu không dùng resource transformer."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "JAR được ký số trước khi chạy qua plugin shading, nội dung archive thay đổi khiến chữ ký không còn hợp lệ và JVM từ chối xác minh; đội phát hành cần xác định thứ tự đóng gói và ký artifact."
+        resolve: "Thực hiện ký số JAR bằng `jarsigner` ở bước cuối cùng sau khi đã hoàn tất shading/đóng gói, đồng thời cấu hình `maven-shade-plugin` lọc bỏ các tệp chữ ký cũ của thư viện bên thứ ba (`META-INF/*.SF`, `META-INF/*.DSA`, `META-INF/*.RSA`) trong quá trình gộp JAR để tránh `SecurityException: Invalid signature file digest`."
+        knowledge: "Chữ ký số JAR (`.SF`/`.RSA` trong `META-INF`) tính mã băm SHA cho từng tệp trong archive; bất kỳ thao tác đóng gói lại hay chỉnh sửa tệp sau khi ký đều làm sai lệch digest, và việc giữ lại chữ ký cũ của dependency khi gộp fat JAR khiến JVM từ chối nạp lớp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng dùng multi-release JAR hoạt động trên JDK mới nhưng lỗi trên JDK cũ vì runtime chọn class implementation khác phiên bản; nhóm nền tảng cần xác minh cấu trúc META-INF/versions và phiên bản Java tối thiểu."
+        resolve: "Kiểm tra thuộc tính `Multi-Release: true` trong `META-INF/MANIFEST.MF`, xác nhận các lớp gốc ở root JAR được biên dịch với target `--release` tương thích phiên bản JDK thấp nhất hỗ trợ còn phần tối ưu mới nằm đúng trong `META-INF/versions/<N>/`, và chạy kiểm thử tự động trên cả JDK thấp nhất lẫn JDK cao nhất trong ma trận hỗ trợ."
+        knowledge: "Multi-Release JAR (JEP 238 từ JDK 9) cho phép chứa phiên bản lớp mặc định ở thư mục gốc và biến thể theo phiên bản ở `META-INF/versions/<version>/`. JDK cũ hơn 9 sẽ bỏ qua hoàn toàn `META-INF/versions` và nạp lớp ở gốc, còn JDK mới chọn phiên bản cao nhất nhỏ hơn hoặc bằng phiên bản runtime."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một ứng dụng module hóa chạy bằng classpath trong máy phát triển nhưng được triển khai trên module path ở production, reflective access tới package không được export gây lỗi; nhóm phát triển cần kiểm tra module descriptor và cách khởi chạy."
+        resolve: "Đồng bộ cách khởi chạy giữa dev, test và production (cùng dùng `--module-path` hoặc cùng dùng `-cp`), khai báo `opens <package> to <module>` trong `module-info.java` cho các framework dùng reflection (Jackson, Hibernate, Spring) hoặc truyền `--add-opens` cụ thể lúc chạy, và kiểm thử smoke test khởi chạy trên module path trong CI."
+        knowledge: "Khi đặt JAR lên `-cp` (classpath), mọi mã nguồn nằm trong `unnamed module` có toàn quyền đọc và reflect lẫn nhau; khi đưa lên `--module-path`, hệ thống module (JPMS) thực thi đóng gói chặt chẽ (strong encapsulation) chặn reflection vào các package chưa được `opens` hoặc `exports` trong `module-info.java`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Đóng gói và triển khai WAR trên Servlet Container"
+    cases:
+      - index: 0
+        situation: "Một WAR được build với Servlet API phiên bản mới hơn container production hỗ trợ, ứng dụng deploy thành công một phần rồi lỗi khi khởi tạo filter; đội vận hành cần đối chiếu target container và dependency API."
+        resolve: "Đối chiếu ma trận tương thích phiên bản Servlet Specification và gói namespace (`javax.servlet` vs `jakarta.servlet`) của Tomcat/Jetty/WildFly trên production với `pom.xml`/`build.gradle`, hạ dependency `jakarta.servlet-api` về đúng phiên bản container hỗ trợ hoặc nâng cấp phiên bản Servlet Container mục tiêu tương ứng."
+        knowledge: "File WAR chạy bên trong vòng đời của Servlet Container nên phải tuân thủ đúng phiên bản Servlet API và gói namespace (`javax.*` cho Servlet <= 4.0 vs `jakarta.*` cho Servlet >= 5.0/Tomcat 10+) mà container cung cấp; lệch phiên bản chỉ bộc lộ khi classloader chạm tới phương thức/lớp mới lúc khởi tạo servlet/filter."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "WAR đóng gói Servlet API trong WEB-INF/lib dù container đã cung cấp API đó, classloader nạp lớp không tương thích và ứng dụng lỗi cast; nhóm build cần phân biệt dependency compile-time với dependency do container cung cấp."
+        resolve: "Đặt scope `<scope>provided</scope>` trong Maven (hoặc `compileOnly` trong Gradle) cho `servlet-api` / `jakarta.servlet-api` và các API do container cung cấp, kiểm tra `WEB-INF/lib` trong tệp `.war` xuất ra bằng `jar tf app.war | grep servlet` để chắc chắn không còn JAR API bị đóng gói kèm."
+        knowledge: "Servlet container sử dụng mô hình phân cấp classloader (thường ưu tiên `WEB-INF/lib` ở child-first hoặc xung đột giữa hai bản `ServletRequest` nạp từ hai classloader khác nhau). Đóng gói trùng API của container vào `WEB-INF/lib` gây lỗi `ClassCastException` hoặc `LinkageError` dù cùng tên lớp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một WAR thiếu file static assets do build profile loại nhầm thư mục frontend, trang ứng dụng trả về 404 sau deploy dù API hoạt động; đội phát triển cần kiểm tra nội dung archive cuối cùng."
+        resolve: "Kiểm tra cấu hình `maven-war-plugin` (`webResources` / `packagingExcludes`) và trình tự thực thi plugin build frontend (`frontend-maven-plugin` / Vite/Webpack copy sang `target/classes/static` hoặc `src/main/webapp`) dưới đúng profile production, sau đó thêm bước kiểm tra tự động trong CI xác nhận danh sách tệp tĩnh (`index.html`, JS/CSS bundle) có mặt trong WAR trước khi phát hành."
+        knowledge: "Đóng gói WAR phụ thuộc vào cấu trúc thư mục web tiêu chuẩn (`src/main/webapp` hoặc `META-INF/resources` trong JAR con) và các bước sinh tệp frontend trước phase `package`. Sai sót ở một profile build có thể tạo WAR hợp lệ về mặt Java nhưng rỗng tài nguyên giao diện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Layout phân phối, thứ tự Classpath và ưu tiên cấu hình"
+    cases:
+      - index: 0
+        situation: "Bản phân phối Java gồm thư mục bin, lib và conf nhưng script chỉ tìm JAR theo đường dẫn của checkout build, khi cài vào thư mục khác service không khởi động; đội phát hành cần xác định layout và cách định vị thư mục ứng dụng."
+        resolve: "Chuẩn hóa cấu trúc phân phối độc lập (`APP_HOME/bin`, `APP_HOME/lib`, `APP_HOME/conf`), trong script khởi chạy luôn tự động tính `APP_HOME` dựa trên vị trí thực tế của chính script (`SCRIPT_DIR=$(cd -- \"$(dirname -- \"${BASH_SOURCE[0]}\")\" && pwd)` hoặc `%~dp0` trên Windows) rồi tham chiếu `${APP_HOME}/lib/*` và `${APP_HOME}/conf` thay cho đường dẫn máy build."
+        knowledge: "Bản phân phối ứng dụng chuẩn (như xuất từ Gradle `application` plugin hoặc `maven-assembly-plugin`) phải có tính tự chứa (relocatable): mọi đường dẫn tới thư viện và cấu hình phải neo theo thư mục gốc cài đặt `APP_HOME` thay vì hardcode đường dẫn workspace CI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng chạy đúng khi classpath được IDE tạo tự động nhưng script production sắp xếp thư viện khác, class cùng tên được nạp từ dependency không mong muốn; nhóm phát triển cần kiểm tra classpath order và nguồn class thực tế."
+        resolve: "Không dùng wildcard `lib/*` nếu có khả năng tồn tại hai JAR trùng lớp với thứ tự chữ cái khác nhau; chạy `-Xlog:class+load=info` hoặc kiểm tra `getProtectionDomain().getCodeSource().getLocation()` để xác định đúng JAR nào đã nạp lớp lỗi, sau đó loại bỏ JAR trùng khỏi thư mục `lib/` ngay ở bước build distribution."
+        knowledge: "Khi có hai lớp trùng tên đầy đủ trên classpath, JVM nạp lớp xuất hiện đầu tiên theo thứ tự danh sách `-cp`; đặc biệt wildcard `lib/*` mở rộng theo thứ tự hệ thống tệp hoặc bảng chữ cái của OS nên rất dễ khác thứ tự dependency mà IDE sắp xếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng đọc application.yml theo đường dẫn tương đối, service được khởi chạy từ thư mục làm việc khác nên nạp nhầm cấu hình mặc định; nhóm vận hành cần tách working directory khỏi vị trí artifact."
+        resolve: "Truyền tường minh đường dẫn tuyệt đối tới cấu hình ngoài qua tham số dòng lệnh hoặc biến môi trường (ví dụ `--spring.config.additional-location=file:/etc/myapp/application.yml` hoặc `-Dconfig.file=${APP_HOME}/conf/app.yml`), đồng thời đặt `WorkingDirectory=` rõ ràng trong systemd unit / Dockerfile `WORKDIR` và kiểm tra log lúc startup xác nhận nguồn config thực tế đã nạp."
+        knowledge: "Đường dẫn tương đối như `./config/application.yml` phụ thuộc hoàn toàn vào `user.dir` (working directory của tiến trình lúc gọi `java`) chứ không phụ thuộc vào thư mục chứa file JAR, dễ dẫn đến nạp cấu hình mặc định bên trong JAR khi khởi chạy từ cron hoặc systemd."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng có profile dev, staging và production nhưng thứ tự ưu tiên giữa command-line arguments, environment variables và file cấu hình không được thống nhất; đội phát triển cần xác định precedence và giá trị hiệu lực."
+        resolve: "Công bố rõ hợp đồng thứ tự ưu tiên cấu hình (ví dụ theo chuẩn Spring Boot: Command-line args > OS Environment Variables > External `application-{profile}.yml` > Packaged `application.yml`), kích hoạt tường minh `--spring.profiles.active` theo từng môi trường và in hoặc kiểm tra endpoint `/actuator/env` (đã che secret) để xác minh nguồn gốc giá trị hiệu lực."
+        knowledge: "Khi cùng một khóa cấu hình xuất hiện ở nhiều lớp (code mặc định, file đóng gói, file ngoài, biến môi trường, tham số dòng lệnh), giá trị hiệu lực được quyết định bởi thứ tự ưu tiên (configuration precedence); không nắm rõ precedence dẫn tới sửa file cấu hình nhưng bị biến môi trường cũ ghi đè."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Tham số JVM, biến môi trường, ngân sách bộ nhớ và bảo mật dòng lệnh"
+    cases:
+      - index: 0
+        situation: "Script triển khai đặt JAVA_OPTS nhưng entrypoint container chỉ đọc JAVA_TOOL_OPTIONS, các tham số heap dự kiến không được áp dụng; nhóm SRE cần kiểm tra biến môi trường mà launcher và JVM thực sự hỗ trợ."
+        resolve: "Kiểm tra script entrypoint xem biến nào đang được nội suy vào lệnh `java` (`JAVA_OPTS`, `CATALINA_OPTS`, `JVM_ARGS`), hoặc dùng biến chuẩn của chính JVM là `JAVA_TOOL_OPTIONS` / `JDK_JAVA_OPTIONS` (vốn được JVM tự động đọc trực tiếp mà không phụ thuộc script wrapper), sau đó xác minh lại bằng `jcmd <pid> VM.flags` lúc chạy."
+        knowledge: "`JAVA_OPTS` là quy ước của một số script wrapper (như Tomcat, Gradle) chứ **bản thân nhị phân `java` không tự đọc `JAVA_OPTS`**; chỉ `JAVA_TOOL_OPTIONS` (mọi phiên bản JDK) và `JDK_JAVA_OPTIONS` (JDK 9+, áp dụng cho launcher `java`) mới được JVM đọc tự động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một môi trường CI đặt JDK_JAVA_OPTIONS toàn cục để bật agent chẩn đoán, production vô tình kế thừa biến này và JVM khởi động với cấu hình không mong muốn; đội nền tảng cần kiểm soát nguồn JVM options."
+        resolve: "Rà soát và làm sạch biến môi trường toàn cục trong base image, runner CI và host environment (`/etc/environment`, Dockerfile `ENV`); tại script khởi chạy production, chủ động `unset JDK_JAVA_OPTIONS JAVA_TOOL_OPTIONS _JAVA_OPTIONS` trước khi đặt tập cờ JVM được phê duyệt tường minh (hoặc kiểm tra dòng log `Picked up JDK_JAVA_OPTIONS:` lúc khởi động)."
+        knowledge: "`JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS` và `_JAVA_OPTIONS` được JVM tự động nạp từ môi trường toàn cục của tiến trình cha, dễ gây hiệu ứng phụ ngoài ý muốn nếu runner build hoặc base image đặt sẵn cờ debug/agent."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng container đặt -Xmx bằng toàn bộ memory limit, sau khi tính metaspace, thread stacks và native buffers tiến trình bị OOMKilled dù heap chưa chạm giới hạn; nhóm SRE cần lập ngân sách tổng bộ nhớ runtime."
+        resolve: "Đặt `-XX:MaxRAMPercentage=70.0` (hoặc tính `-Xmx` chiếm tối đa 65-75% `limits.memory` của container), cố định trần cho các vùng off-heap (`-XX:MaxMetaspaceSize`, `-XX:MaxDirectMemorySize`, `-XX:ReservedCodeCacheSize`) và tính toán dự phòng `ThreadCount * -Xss` cùng bộ nhớ OS/page cache của container."
+        knowledge: "Bộ nhớ tổng của một tiến trình JVM trong container (`RSS`) bằng tổng của `Heap + Metaspace + CodeCache + Thread Stacks + Direct Buffers + GC/JVM Native Overhead`. Đặt `-Xmx` xấp xỉ `limits.memory` bỏ trống hoàn toàn phần off-heap và tất yếu bị cgroup OOM killer chấm dứt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một JVM chạy trong container có nhiều thread và direct buffers nhưng chỉ cấu hình heap size, pod bị vượt memory limit khi tải tăng; đội vận hành cần đánh giá heap, native memory và giới hạn cgroup."
+        resolve: "Giới hạn số lượng thread tối đa trong các pool (hoặc chuyển sang Virtual Threads giảm phụ thuộc `-Xss` 1MB/thread), đặt `-XX:MaxDirectMemorySize` chặt chẽ cho Netty/NIO buffers, bật `-XX:NativeMemoryTracking=summary` để đo phần tiêu thụ ngoài heap dưới tải đỉnh và cân đối lại `limits.memory` của pod theo tổng bộ nhớ thực đo."
+        knowledge: "Heap size (`-Xmx`) không kiểm soát số lượng native thread stacks hay Direct ByteBuffers; khi tải tăng làm mở rộng thread pool và network buffer pool, tổng mức tiêu thụ cgroup tăng vượt `memory.max` bất kể biểu đồ Java Heap vẫn an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Script truyền system property chứa đường dẫn có khoảng trắng nhưng thiếu quote, JVM nhận tham số bị tách thành nhiều phần và không tìm thấy file cấu hình; nhóm phát hành cần kiểm tra quoting và cách truyền arguments."
+        resolve: "Bọc từng tham số chứa đường dẫn trong dấu ngoặc kép đúng cách (ví dụ `\"-Dspring.config.location=/opt/my app/config.yml\"`), trong bash sử dụng mảng (`JVM_ARGS=(\"-Dapp.dir=${APP_DIR}\" \"-Xmx1g\")` rồi truyền `\"${JVM_ARGS[@]}\"`) thay vì ghép chuỗi phẳng, và ưu tiên tránh đặt khoảng trắng trong đường dẫn cài đặt trên server."
+        knowledge: "Shell POSIX tách từ (word splitting) tại khoảng trắng trước khi truyền mảng `argv[]` vào hàm `main` của launcher `java`; một tham số `-Dkey=/my path` không được quote sẽ vỡ thành `-Dkey=/my` và một đối số rời `path` khiến JVM hiểu nhầm `path` là tên Main class."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Launcher truyền password và API token trực tiếp qua command line, người dùng cùng máy có thể xem thông tin qua process inspection; nhóm bảo mật cần chuyển secret sang cơ chế cấp phát phù hợp."
+        resolve: "Ngừng truyền mật khẩu/token qua `-Dpassword=...` hoặc `--api.key=...` trên command line; chuyển sang đọc secret từ tệp mounted với quyền `0400`/`0440` (như Kubernetes Secret volume mount dùng `spring.config.import=configtree:/etc/secrets/`) hoặc thông qua secret manager API / biến môi trường được kiểm soát chặt trong container cô lập."
+        knowledge: "Toàn bộ chuỗi tham số dòng lệnh (`argv[]` trong `/proc/<pid>/cmdline`, `ps aux`, `wmic`, `jcmd VM.command_line`) hiển thị công khai cho người dùng trên cùng host và thường bị ghi lại trong nhật ký khởi động, tạo lỗ hổng lộ thông tin xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Script khởi chạy, quản lý tiến trình, quyền và tín hiệu dừng"
+    cases:
+      - index: 0
+        situation: "Script shell khởi chạy JAR bằng đường dẫn tương đối, khi được gọi từ cron hoặc systemd với working directory khác ứng dụng không tìm thấy file; đội vận hành cần xác định thư mục script độc lập với thư mục gọi lệnh."
+        resolve: "Trong script khởi chạy bash, xác định chính xác đường dẫn tuyệt đối của script bằng `SCRIPT_DIR=\"$(cd -- \"$(dirname -- \"$(readlink -f \"${BASH_SOURCE[0]}\")\")\" && pwd)\"` rồi tham chiếu JAR và file cấu hình theo `${SCRIPT_DIR}/../lib/app.jar`, đồng thời thiết lập `WorkingDirectory=` rõ ràng trong systemd/cron."
+        knowledge: "Cron mặc định chạy với working directory là `$HOME`, còn systemd mặc định chạy ở `/`; do đó bất kỳ đường dẫn tương đối nào như `./app.jar` trong script đều bị lỗi `Unable to access jarfile` nếu không tự neo theo vị trí vật lý của script."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một launcher shell ghép JAVA_OPTS thành một chuỗi rồi mở rộng không quote, tham số chứa khoảng trắng và ký tự đặc biệt bị tách sai; nhóm nền tảng cần xử lý an toàn việc truyền từng argument."
+        resolve: "Thay thế biến chuỗi đơn lẻ bằng Bash array (hoặc truyền các đối số trực tiếp qua `set -- ...` và `exec java \"$@\"` trong POSIX `sh`), kiểm thử kịch bản có tham số chứa khoảng trắng và dấu glob (`*`) để đảm bảo không bị word splitting hay pathname expansion."
+        knowledge: "Trong shell, mở rộng biến không quote (`$JAVA_OPTS`) kích hoạt cả tách từ theo `IFS` lẫn mở rộng ký tự đại diện glob (`*`, `?`), còn bọc ngoặc kép cả chuỗi (`\"$JAVA_OPTS\"`) lại gộp tất cả cờ thành một tham số khổng lồ duy nhất; chỉ mảng `\"${ARGS[@]}\"` mới giữ nguyên ranh giới từng tham số."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "File batch trên Windows dùng ký tự %, ! và dấu ngoặc trong đường dẫn hoặc biến môi trường, lệnh Java bị mở rộng sai khi delayed expansion bật; đội hỗ trợ cần kiểm tra quoting và semantics của cmd.exe."
+        resolve: "Chuyển script khởi chạy Windows phức tạp sang PowerShell (`.ps1`) có cú pháp truyền mảng đối số an toàn (`& $java @jvmArgs`), hoặc trong `.bat` tắt `setlocal DisableDelayedExpansion` khi không cần `!`, bọc biến bằng dấu ngoặc kép chuẩn và tránh ký tự đặc biệt trong tên thư mục cài đặt."
+        knowledge: "Trình thông dịch `cmd.exe` xử lý chuỗi qua nhiều pha thay thế đặc thù: `%VAR%` mở rộng ngay lúc parse khối lệnh, `!VAR!` mở rộng lúc thực thi khi `EnableDelayedExpansion` bật (nuốt mất ký tự `!` trong mật khẩu/tham số), và dấu ngoặc `)` đóng sớm khối `if (...)` nếu không được escape hoặc quote đúng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Script chạy Java dưới dạng tiến trình con nhưng không dùng exec, khi container nhận SIGTERM tín hiệu chỉ tới shell và JVM không dừng đúng hạn; nhóm SRE cần kiểm tra PID 1 và signal forwarding."
+        resolve: "Thêm từ khóa `exec` trước lệnh gọi Java ở dòng cuối cùng của entrypoint script (`exec java \"$@\"`) để tiến trình JVM thay thế hoàn toàn shell và nhận trực tiếp PID 1 cùng tín hiệu `SIGTERM` từ Kubernetes/Docker (hoặc dùng `tini`/`dumb-init` nếu script cần giữ chức năng thu hồi tiến trình con)."
+        knowledge: "Trong Linux, `sh`/`bash` chạy ở PID 1 mặc định không tự chuyển tiếp tín hiệu `SIGTERM` xuống các tiến trình con đang chạy đồng bộ, khiến JVM không kích hoạt shutdown hook và buộc orchestrator phải gửi `SIGKILL` khi hết thời gian chờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Launcher ghi PID vào file nhưng không xóa khi JVM crash, lần deploy sau đọc PID cũ và kết luận ứng dụng vẫn chạy; đội vận hành cần xác minh process identity thay vì chỉ dựa vào PID file."
+        resolve: "Chuyển sang quản lý tiến trình bằng service manager chuẩn (`systemd` / `supervisord` / container runtime) thay cho PID file tự quản; nếu bắt buộc dùng PID file, kiểm tra cả `kill -0 $PID` lẫn đối chiếu `/proc/$PID/cmdline` khớp đúng tên/lệnh JAR của ứng dụng và dùng `flock` trên lock file để tránh PID reuse hoặc stale PID."
+        knowledge: "PID file là tệp tĩnh không tự xóa khi tiến trình bị `SIGKILL` hoặc crash đột ngột, đồng thời hệ điều hành có thể cấp phát lại (PID recycling) con số PID đó cho một tiến trình hoàn toàn khác sau thời gian chạy dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng không khởi động vì cổng HTTP đã được tiến trình cũ chiếm sau lần deploy thất bại, script chỉ kiểm tra PID của service manager; nhóm SRE cần xác định xung đột port và quy trình cleanup."
+        resolve: "Trước khi khởi chạy lại, kiểm tra tiến trình thực sự đang giữ cổng bằng `ss -tulpn | grep :<port>` (hoặc `lsof -i :<port>`), dừng sạch các tiến trình mồ côi còn sót lại (cấu hình `KillMode=control-group` trên systemd để dọn cả tiến trình con khi stop service) và chờ cổng được giải phóng trước khi start bản mới."
+        knowledge: "Nếu tiến trình cũ sinh ra tiến trình con hoặc tự tách nhóm tiến trình mà service manager chỉ theo dõi PID cha (`KillMode=process`), cổng mạng vẫn bị giữ bởi tiến trình mồ côi dù service manager báo đã dừng, gây `BindException: Address already in use` khi khởi động bản mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "JAR chạy được dưới tài khoản developer nhưng service account production không ghi được thư mục log và upload tạm, tiến trình thoát ngay sau startup; đội triển khai cần kiểm tra quyền filesystem và user thực thi."
+        resolve: "Kiểm tra quyền sở hữu và phân quyền (`chown`/`chmod`) của các thư mục ghi dữ liệu (`/var/log/app`, `/var/lib/app`, `/tmp`) khớp với UID/GID của service account production (hoặc `fsGroup` trong Kubernetes `securityContext`), đồng thời kiểm tra cả SELinux context và mount option `noexec`/`ro` nếu có."
+        knowledge: "Môi trường production chạy theo nguyên tắc quyền tối thiểu (non-root service account); việc kiểm thử cục bộ dưới tài khoản developer có quyền rộng thường che giấu lỗi thiếu quyền ghi vào thư mục hệ thống hoặc thư mục cấu hình chỉ đọc của container."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng nhận SIGTERM trong lúc xử lý giao dịch nhưng shutdown hook không flush queue trước khi JVM thoát, một số tác vụ bị mất; nhóm phát triển cần xác định graceful shutdown và thời hạn dừng."
+        resolve: "Bật cấu hình graceful shutdown chuẩn (ví dụ `server.shutdown=graceful` và `spring.lifecycle.timeout-per-shutdown-phase=30s` trong Spring Boot), đảm bảo listener ngừng nhận traffic mới ngay khi nhận `SIGTERM`, đợi các request/queue đang chạy xả xong trong giới hạn timeout, rồi đặt `terminationGracePeriodSeconds` của Pod lớn hơn tổng thời gian đó."
+        knowledge: "Khi nhận `SIGTERM`, JVM chạy toàn bộ các `ShutdownHook` song song; nếu ứng dụng không chặn nhận request mới, không đợi thread pool hoàn tất tác vụ đang xử lý hoặc để `terminationGracePeriodSeconds` ngắn hơn thời gian flush, giao dịch dở dang sẽ bị cắt ngang bởi `SIGKILL`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "File cấu hình ngoài được liên kết bằng symlink tới secret mount, khi container restart mount chưa sẵn sàng và launcher đọc file rỗng; nhóm vận hành cần xác định thứ tự mount và điều kiện readiness trước khi start."
+        resolve: "Sử dụng cơ chế mount Secret/ConfigMap chuẩn của orchestrator (Kubernetes bảo đảm volume mount hoàn tất trước khi container khởi chạy, không chỉnh symlink thủ công bất đồng bộ từ sidecar nếu chưa có đồng bộ hóa), hoặc thêm bước initContainer / kiểm tra tiền điều kiện trong launcher chờ tệp cấu hình tồn tại và khác rỗng trước khi `exec java`."
+        knowledge: "Nếu cấu hình được tạo động qua init/sidecar hoặc hệ thống tệp mạng gắn trễ thay vì volume mount đồng bộ trước start, launcher chạy ngay lập tức sẽ đọc phải liên kết gãy hoặc tệp rỗng và khởi động với cấu hình sai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Custom Runtime với jlink và đóng gói jpackage"
+    cases:
+      - index: 0
+        situation: "Một nhóm dùng jlink tạo custom runtime image nhưng thiếu module jdk.crypto.ec, kết nối TLS tới endpoint yêu cầu thuật toán elliptic curve thất bại; đội build cần xác định module runtime tối thiểu từ dependency thực tế."
+        resolve: "Chạy `jdeps --ignore-missing-deps --print-module-deps` trên toàn bộ JAR và thư viện phụ thuộc để tìm các module được tham chiếu tĩnh, rồi bổ sung tường minh các module nạp động qua `ServiceLoader` (như `jdk.crypto.ec` cho TLS ECDHE, `java.naming`, `java.sql` nếu dùng) vào tham số `--add-modules` của `jlink`, sau đó chạy smoke test kết nối TLS thực tế trên image đã tạo."
+        knowledge: "`jdeps` chỉ phát hiện được các phụ thuộc module tĩnh từ bytecode, không tự nhận diện được các provider bảo mật được nạp động lúc runtime như `jdk.crypto.ec` (ECDSA/ECDHE) hoặc `jdk.localedata`; thiếu các module này làm custom runtime khởi động bình thường nhưng lỗi khi bắt tay TLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Custom runtime được tạo bằng jlink trên JDK khác phiên bản với toolchain compile, ứng dụng khởi động nhưng gặp lỗi tương thích bytecode; nhóm phát hành cần đồng bộ JDK build, target và runtime image."
+        resolve: "Cố định cùng một phiên bản JDK chính thức (ví dụ thông qua Maven Toolchains / Gradle Java Toolchains) cho cả bước biên dịch (`--release`) lẫn bước chạy `jlink`, đảm bảo major version của bytecode ứng dụng không vượt quá phiên bản JDK cung cấp `jmods` cho `jlink`."
+        knowledge: "`jlink` đóng gói chính các file `.jmod` từ JDK đang chạy lệnh tạo runtime (hoặc đường dẫn `--module-path` trỏ vào bộ `jmods` tương ứng); nếu `jlink` dùng `jmods` của JDK 17 trong khi ứng dụng biên dịch cho JDK 21 thì runtime mới tạo sẽ từ chối nạp class."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một gói jpackage chạy được trên máy phát triển nhưng bị hệ điều hành chặn ở máy người dùng vì thiếu code signing hoặc notarization; đội phát hành cần xác định yêu cầu ký và phân phối theo nền tảng."
+        resolve: "Tích hợp chứng chỉ ký số vào pipeline build `jpackage`: trên macOS dùng `--mac-sign`, `--mac-signing-key-user-name` kèm gửi Apple Notarization (`xcrun notarytool`) và `stapler` cho `.dmg`/`.pkg`; trên Windows ký tệp `.exe`/`.msi` bằng `signtool` với chứng chỉ Code Signing EV/OV tin cậy để vượt qua Gatekeeper và SmartScreen."
+        knowledge: "Các hệ điều hành desktop hiện đại (macOS Gatekeeper, Windows Defender SmartScreen) chặn hoặc cảnh báo nguy hiểm đối với tệp thực thi/installer tải từ Internet không có chữ ký số hợp lệ và notarization của nhà phát hành đã xác minh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Doanh nghiệp dùng jpackage để tạo installer, bản cập nhật runtime mới ghi đè cấu hình người dùng và dữ liệu ứng dụng trong thư mục cài đặt; nhóm sản phẩm cần tách immutable application files khỏi user data."
+        resolve: "Thiết kế ứng dụng ghi toàn bộ cấu hình tùy biến, log và dữ liệu người dùng vào thư mục chuẩn của hệ điều hành (`%APPDATA%`/`%LOCALAPPDATA%` trên Windows, `~/Library/Application Support` trên macOS, `$XDG_CONFIG_HOME`/`~/.config` trên Linux) thay vì thư mục cài đặt của `jpackage`, giữ nguyên thư mục ứng dụng chỉ chứa mã nguồn/runtime bất biến."
+        knowledge: "Thư mục cài đặt phần mềm (`Program Files`, `/Applications`, `/opt`) thuộc quyền quản trị viên (thường chỉ đọc với user thường) và bị trình cài đặt xóa/ghi đè toàn bộ khi nâng cấp phiên bản mới; tách user data ra khỏi app bundle là nguyên tắc đóng gói ứng dụng desktop bắt buộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng dùng thư viện native trong custom runtime image, installer chỉ đóng gói binary cho một kiến trúc và không kiểm tra platform khi cài; đội release cần xác định ma trận OS/CPU và cơ chế phát hiện không tương thích."
+        resolve: "Xây dựng ma trận build tách biệt trên từng runner OS/kiến trúc (`linux-x64`, `linux-aarch64`, `win-x64`, `mac-arm64`, `mac-x64`) hoặc đóng gói các thư viện native đa kiến trúc (`.so`/`.dll`/`.dylib`) theo phân nhánh `os.name`/`os.arch`, đặt tên artifact rõ kiến trúc và kiểm tra điều kiện tương thích OS/CPU ngay đầu script/installer."
+        knowledge: "`jlink` và `jpackage` không thể tạo binary chạy chéo kiến trúc một cách toàn diện cho mã native JNI nếu thiếu bộ `jmods` và thư viện native tương ứng; cố chạy native binary sai kiến trúc (ví dụ x86_64 trên ARM64 không có lớp giả lập) sẽ gây `UnsatisfiedLinkError`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Đóng gói và vận hành Container Image cho Java"
+    cases:
+      - index: 0
+        situation: "Docker image Java được build trong một stage nhưng copy nhầm artifact từ build cache cũ ở stage cuối, image mới vẫn chạy phiên bản ứng dụng trước; nhóm DevOps cần xác định nguồn artifact và tính nhất quán giữa stages."
+        resolve: "Trong multi-stage `Dockerfile`, thực hiện `mvn clean package` (hoặc đặt tên artifact duy nhất có version/commit SHA rõ ràng, xóa các JAR cũ trong `target/` trước `COPY --from=builder`), chỉ định chính xác đường dẫn nguồn trong `COPY --from=build /workspace/target/app.jar /app/app.jar` và kiểm tra thông tin `Build-Commit` / `Implementation-Version` trong `MANIFEST.MF` sau build."
+        knowledge: "Khi giữ cache thư mục `target/` hoặc copy bằng wildcard `target/*.jar`, nhiều phiên bản JAR cũ hoặc tệp `-original.jar` có thể tồn tại song song khiến lệnh `COPY` hoặc wildcard lấy nhầm artifact lỗi thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Container image dùng JDK đầy đủ trong production dù chỉ cần runtime, image lớn và có thêm công cụ không cần thiết; nhóm nền tảng cần đánh giá lựa chọn JRE hoặc custom runtime image."
+        resolve: "Chuyển base image stage cuối sang JRE chính thức tối giản (ví dụ `eclipse-temurin:21-jre-alpine`/`jammy`, `distroless/java21`) hoặc tự tạo custom JRE gọn nhẹ bằng `jlink` trong stage builder (kèm `--strip-debug --no-man-pages --no-header-files`) để giảm kích thước image, rút ngắn thời gian pull và thu hẹp bề mặt tấn công."
+        knowledge: "JDK đầy đủ chứa trình biên dịch `javac`, `jdb`, `javadoc` và hàng trăm công cụ phát triển không cần thiết ở production; loại bỏ chúng qua JRE/distroless/jlink giúp giảm mạnh lỗ hổng bảo mật tiềm tàng và kích thước layer container."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng container chạy non-root nhưng JAR và thư mục cấu hình thuộc sở hữu root với quyền đọc bị hạn chế, entrypoint thất bại khi start; đội vận hành cần xác định ownership tối thiểu của file."
+        resolve: "Khi đóng gói trong Dockerfile, dùng `COPY --chown=1001:1001` (hoặc cấp quyền đọc thực thi tối thiểu `0444`/`0555` cho artifact bất biến, chỉ cấp quyền ghi `0750` trên thư mục log/tmp cho user non-root `USER 1001`), và kiểm thử chạy container với `--user 1001` + `--read-only` rootfs trong CI."
+        knowledge: "Quyền mặc định khi `COPY` trong Docker thuộc về `root:root`; nếu tệp cấu hình hoặc secret có mode `0600` thuộc root hay thư mục làm việc không cho phép user non-root đọc/duyệt (`r`/`x`), tiến trình ứng dụng khởi chạy dưới `USER nonroot` sẽ thất bại ngay."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Image distroless không có CA certificates hoặc timezone database cần thiết, ứng dụng lỗi TLS và xử lý thời gian khác môi trường build; nhóm phát triển cần kiểm tra các runtime resources phải đưa vào image."
+        resolve: "Kiểm tra thành phần của base image distroless/custom (`tzdata`, `ca-certificates`, `cacerts` của Java, `libnss`/`fontconfig` nếu xuất PDF/ảnh): bảo đảm copy đúng tệp `/etc/ssl/certs/java/cacerts` hoặc `ca-certificates.crt` và dữ liệu `tzdata` (hoặc cài đặt gói tương ứng trong stage trung gian rồi copy sang distroless), kết hợp đặt biến `TZ=UTC` và kiểm thử TLS + timezone trong CI."
+        knowledge: "Image tối giản kiểu distroless hay scratch cắt bỏ phần lớn gói OS tiêu chuẩn; khi tự đóng gói `jlink` hoặc dùng distroless thiếu `cacerts` / `tzdata`, ứng dụng Java sẽ gặp `PKIX path building failed` khi gọi HTTPS và sai lệch múi giờ `ZoneId`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Dockerfile khai báo ENTRYPOINT và CMD không đúng dạng, arguments do Kubernetes truyền vào thay thế lệnh Java thay vì bổ sung tham số; nhóm nền tảng cần xác định semantics của exec form và command override."
+        resolve: "Khai báo `ENTRYPOINT [\"java\", \"-jar\", \"/app/app.jar\"]` ở dạng JSON exec form và đặt các cờ mặc định ở `CMD [...]`, đồng thời trong Kubernetes sử dụng trường `args:` (thay vì `command:`) khi chỉ muốn truyền thêm hoặc ghi đè đối số ứng dụng mà vẫn giữ nguyên `ENTRYPOINT` của image."
+        knowledge: "Trong quy ước Docker/Kubernetes: `command` trong PodSpec ghi đè `ENTRYPOINT`, còn `args` ghi đè `CMD`. Nếu `Dockerfile` đặt toàn bộ lệnh Java trong `CMD` mà thiếu `ENTRYPOINT`, bất kỳ `args` nào từ Kubernetes đều thay thế hoàn toàn lệnh `java`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Container dùng shell-form ENTRYPOINT, shell giữ PID 1 và không chuyển tiếp tín hiệu tới JVM khi rollout; đội SRE cần kiểm tra cấu trúc process tree và cơ chế shutdown."
+        resolve: "Chuyển sang exec form `ENTRYPOINT [\"java\", ...]` (nếu không cần logic shell khởi đầu), hoặc giữ entrypoint script thì bắt buộc dùng `exec java \"$@\"` ở dòng thực thi cuối cùng để tiến trình JVM chiếm PID 1 và nhận trực tiếp `SIGTERM` từ container runtime."
+        knowledge: "Shell-form (`ENTRYPOINT java -jar app.jar`) khiến Docker tự động bọc lệnh bằng `/bin/sh -c ...`; tiến trình `/bin/sh` giữ PID 1 nhưng không chuyển tiếp tín hiệu `SIGTERM` tới tiến trình con Java, làm ứng dụng bỏ qua shutdown hook và bị `SIGKILL`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Image có script entrypoint tự thêm -Xmx nhưng JAVA_TOOL_OPTIONS từ nền tảng cũng đặt heap size, JVM nhận cấu hình trùng hoặc xung đột; nhóm vận hành cần thống nhất nguồn cấu hình JVM flags."
+        resolve: "Loại bỏ các cờ `-Xmx`/`-Xms` gán cứng khỏi entrypoint script của image (hoặc chỉ đặt giá trị mặc định nếu `JAVA_TOOL_OPTIONS` chưa định nghĩa), thống nhất một nguồn cấu hình duy nhất từ nền tảng triển khai (`JAVA_TOOL_OPTIONS` qua Helm/Deployment env) và kiểm chứng cờ hiệu lực bằng `jcmd <pid> VM.flags`."
+        knowledge: "Khi cùng cờ JVM xuất hiện cả trong `JAVA_TOOL_OPTIONS` lẫn tham số dòng lệnh sau entrypoint, thứ tự áp dụng là `JAVA_TOOL_OPTIONS` được xử lý trước rồi bị các cờ truyền trên dòng lệnh phía sau ghi đè — dễ làm vô hiệu hóa cấu hình bộ nhớ của Kubernetes Deployment."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Production triển khai image bằng tag latest, cùng một manifest chạy ra nội dung khác nhau giữa hai lần rollout do tag bị ghi đè; đội release cần pin image digest và quản lý artifact bất biến."
+        resolve: "Gắn thẻ image theo định danh bất biến duy nhất của mỗi bản build (ví dụ `v1.4.2-<git_sha>`) trong CI, kích hoạt tính năng immutable tags trên container registry, và trong manifest Kubernetes production tham chiếu thẳng theo SHA256 digest (`image: registry/app@sha256:...`) để bảo đảm mọi node luôn chạy đúng cùng một byte image."
+        knowledge: "Tag kiểu `latest` hoặc tag nhánh (`main`, `stable`) là con trỏ có thể bị ghi đè bất cứ lúc nào; khi pod scale out hoặc restart trên một node mới với `imagePullPolicy: Always/IfNotPresent`, các replica có thể kéo về hai phiên bản code hoàn toàn khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Build tái lập, kiểm soát provenance và bảo mật đóng gói"
+    cases:
+      - index: 0
+        situation: "Hai lần build cùng commit tạo JAR khác checksum vì dependency không được khóa phiên bản và repository trả về artifact thay đổi; nhóm build cần thiết lập dependency locking và nguồn tải ổn định."
+        resolve: "Cấm sử dụng `SNAPSHOT` và version range (`[1.0, 2.0)`, `latest.release`) trên nhánh phát hành; bật Gradle Dependency Locking (`gradle.lockfile`) kèm xác minh checksum (`verification-metadata.xml`) hoặc khóa chặt phiên bản qua Maven BOM + Enforcer (`requireReleaseDeps`) và chỉ tải qua artifact proxy nội bộ (Nexus/Artifactory) không cho ghi đè bản release."
+        knowledge: "Một bản build chỉ có tính tái lập (reproducible) và an toàn chuỗi cung ứng khi tập hợp toàn bộ dependency trực tiếp lẫn bắc cầu được cố định chính xác tới từng phiên bản và mã băm SHA-256 bất biến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Build Maven hoặc Gradle cho kết quả khác nhau giữa laptop và CI do plugin version được khai báo dạng range; đội nền tảng cần pin plugin và toolchain versions."
+        resolve: "Khai báo tường minh phiên bản cố định cho mọi Maven plugin trong `<pluginManagement>` (kể cả các plugin lõi như `compiler`, `jar`, `surefire`, `shade`) hoặc Gradle plugin block, dùng Maven Wrapper (`mvnw`) / Gradle Wrapper (`gradlew`) kèm toolchain JDK cố định để đồng bộ 100% môi trường build giữa máy cá nhân và CI."
+        knowledge: "Không chỉ thư viện ứng dụng mà cả phiên bản plugin đóng gói và phiên bản JDK/build tool cũng ảnh hưởng đến bytecode sinh ra, metadata trong JAR và thứ tự đóng gói archive."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "JAR được build ở hai thời điểm có hash khác nhau do timestamp trong archive và metadata build, dù source không đổi; nhóm phát hành cần xác định các nguồn timestamp và quy tắc reproducible archive."
+        resolve: "Cấu hình `<project.build.outputTimestamp>` (ví dụ neo theo timestamp của commit Git cuối cùng) trong Maven (hoặc `isPreserveFileTimestamps = false` + `isReproducibleFileOrder = true` trong Gradle `AbstractArchiveTask`) và loại bỏ thuộc tính động như `Built-By` / `Build-Timestamp` khỏi `MANIFEST.MF` để bảo đảm bit-for-bit reproducibility."
+        knowledge: "Định dạng ZIP/JAR mặc định lưu mốc thời gian sửa đổi của từng entry và thứ tự tệp phụ thuộc vào filesystem; chỉ cần hai lần build cách nhau 1 giây sẽ tạo ra tệp JAR có SHA-256 hoàn toàn khác nhau nếu không cố định `outputTimestamp` và thứ tự sắp xếp entry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Build production dùng profile Maven khác local, resource filtering thay endpoint và tên file cấu hình trong artifact; nhóm QA cần xác minh profile hiệu lực và nội dung gói phát hành."
+        resolve: "Không nhúng cấu hình môi trường cố định (endpoint DB, secret) vào artifact JAR/WAR thông qua Maven profile resource filtering; build duy nhất một artifact bất biến (Build Once, Deploy Anywhere) và nạp cấu hình riêng của dev/staging/production từ bên ngoài lúc khởi chạy, đồng thời kiểm tra nội dung archive qua CI artifact inspection."
+        knowledge: "Sử dụng build profile để tạo ra các JAR khác nhau cho từng môi trường phá vỡ nguyên tắc artifact bất biến, khiến bản artifact đã qua QA ở staging không còn là bản byte-for-byte được triển khai lên production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Build phụ thuộc locale và timezone của máy runner, generated resource có thứ tự hoặc định dạng khác nhau giữa các môi trường; đội build cần chuẩn hóa môi trường và tham số tạo artifact."
+        resolve: "Cố định mã hóa nguồn và môi trường build trong `pom.xml`/`gradle.properties` (`project.build.sourceEncoding=UTF-8`, `LC_ALL=C.UTF-8`, `TZ=UTC`, `-Duser.language=en -Duser.country=US`), sắp xếp tường minh danh sách đầu vào trong các code generator/annotation processor và chạy build trên container runner chuẩn hóa."
+        knowledge: "Các công cụ sinh code hoặc định dạng ngày/số/sắp xếp chuỗi trong quá trình build có thể thay đổi đầu ra theo `Locale.getDefault()`, `Charset.defaultCharset()` hoặc múi giờ của runner CI nếu không ép chuẩn UTF-8/UTC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một pipeline tạo SBOM nhưng không gắn SBOM với đúng digest của JAR và container image được phát hành, đội bảo mật không xác định được thành phần của bản production; nhóm DevSecOps cần liên kết provenance với artifact."
+        resolve: "Sinh SBOM (CycloneDX/SPDX) trực tiếp từ artifact cuối cùng và toàn bộ container image vừa build, gắn kèm SBOM và SLSA provenance attestation trực tiếp vào đúng image digest trên registry bằng `cosign attest` / OCI referrers thay vì lưu rời rạc theo tên nhánh hay số build CI."
+        knowledge: "SBOM chỉ có giá trị kiểm toán và ứng phó lỗ hổng zero-day (như Log4Shell) khi được liên kết mật mã không thể chối bỏ (cryptographic binding) tới đúng SHA-256 digest của artifact thực tế đang chạy trên production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một JAR được phát hành qua registry nhưng checksum không được xác minh khi tải về, artifact bị thay thế mà quy trình deploy vẫn chấp nhận; nhóm release cần thiết kế kiểm tra integrity và chữ ký."
+        resolve: "Lưu và công bố chữ ký số + checksum SHA-256 cho mỗi bản phát hành (dùng Sigstore/Cosign hoặc GPG/artifact signature), bắt buộc pipeline triển khai tải artifact kèm bước kiểm chứng digest/chữ ký khớp chính xác với provenance do CI ký trước khi cho phép giải nén hoặc chạy ứng dụng."
+        knowledge: "Nếu thiếu bước xác minh toàn vẹn (checksum + signature verification) ở phía tiêu thụ trước khi triển khai, bất kỳ hành vi can thiệp vào registry lưu trữ hoặc đường truyền tải đều có thể đưa mã độc thực thi trực tiếp trên production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Docker build copy file .env chứa credential vào image layer rồi xóa ở layer sau, người có image vẫn trích xuất được secret từ layer cũ; đội bảo mật cần chuyển secret ra khỏi build context và image history."
+        resolve: "Thêm `.env`, `*.pem`, `secrets/` vào `.dockerignore`, loại bỏ lệnh `COPY` secret từ Dockerfile và xóa lịch sử image cũ đã lộ kèm xoay vòng toàn bộ credential đó; nếu cần secret lúc build (như token tải private repo) hãy dùng BuildKit secret mount (`RUN --mount=type=secret,id=...`) để không lưu vào bất kỳ layer nào, còn runtime secret thì inject lúc chạy container."
+        knowledge: "Container image là tập hợp các layer chỉ đọc xếp chồng lên nhau (union filesystem); lệnh `RUN rm` ở layer sau chỉ tạo một đánh dấu che khuất (whiteout) chứ không xóa dữ liệu khỏi layer trước đó, nên bất kỳ ai có quyền `docker pull`/`docker history` đều trích xuất lại được `.env`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Image Java chứa base OS cũ với lỗ hổng đã biết, pipeline chỉ scan dependency Maven và bỏ qua packages của hệ điều hành; nhóm DevSecOps cần bao phủ cả application và base image."
+        resolve: "Tích hợp công cụ quét lỗ hổng đa tầng (như Trivy, Grype hoặc Snyk Container) vào CI pipeline quét toàn bộ container image sau khi build (bao gồm cả OS packages lẫn `BOOT-INF/lib` JAR dependencies), kết hợp tự động rebuild định kỳ hàng tuần trên base image mới nhất đã vá lỗi."
+        knowledge: "Công cụ SCA (Software Composition Analysis) ở mức Maven/Gradle chỉ thấy các thư viện Java trong cây phụ thuộc, hoàn toàn bỏ qua lỗ hổng trong thư viện C/hệ điều hành (glibc, OpenSSL, zlib, busybox) nằm trong base image container."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Health Check, Probe và vòng đời Pod trong Orchestrator"
+    cases:
+      - index: 0
+        situation: "Health check container chỉ kiểm tra tiến trình Java tồn tại, ứng dụng chưa hoàn tất nạp cấu hình và kết nối database nhưng orchestrator đánh dấu healthy; nhóm SRE cần phân biệt startup, liveness và readiness."
+        resolve: "Tách bạch 3 loại probe trên Kubernetes theo đúng chức năng: `startupProbe` bảo vệ pha khởi động của JVM; `readinessProbe` kiểm tra endpoint `/actuator/health/readiness` (chỉ trả 200 khi app đã nạp xong cấu hình, kết nối DB/broker sẵn sàng nhận traffic); còn `livenessProbe` gọi `/actuator/health/liveness` kiểm tra trạng thái sống nội tại của JVM (không gắn với DB ngoài để tránh restart dây chuyền khi DB chập chờn)."
+        knowledge: "Kiểm tra tiến trình (`pgrep java`) chỉ chứng minh PID tồn tại chứ không bảo đảm ứng dụng đã khởi tạo xong Spring context và sẵn sàng phục vụ; đồng thời gộp chung DB check vào `livenessProbe` là phản mẫu dễ gây hiệu ứng sập hàng loạt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Readiness probe kiểm tra endpoint HTTP quá sớm khi ứng dụng còn JIT warmup và migration nội bộ, pod nhận traffic trước khi sẵn sàng; đội vận hành cần xác định ngưỡng startup và điều kiện nhận request."
+        resolve: "Kích hoạt `startupProbe` bao phủ toàn bộ thời gian khởi động tối đa (ví dụ `failureThreshold * periodSeconds` đủ cho Flyway/Liquibase migration và warmup), chỉ đánh dấu `readinessProbe` UP sau khi migration, cache warm-up và kiểm tra kết nối thiết yếu hoàn tất (dùng Spring Boot `AvailabilityState` / `ReadinessState.ACCEPTING_TRAFFIC`)."
+        knowledge: "Trong Kubernetes, `readinessProbe` quyết định khi nào Pod IP được thêm vào `Endpoints` của Service để Load Balancer đẩy request vào; mở cổng HTTP quá sớm trước khi migration và warmup hoàn tất sẽ làm loạt request đầu tiên của người dùng gặp lỗi 500 hoặc timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Health check gọi một binary như curl nhưng image tối giản không cài công cụ đó, container bị đánh dấu unhealthy dù ứng dụng hoạt động; nhóm nền tảng cần chọn probe phù hợp với nội dung image."
+        resolve: "Chuyển cấu hình health check trong Kubernetes/Docker từ `exec` gọi `curl`/`wget` sang sử dụng native `httpGet` probe (do kubelet thực hiện trực tiếp qua mạng tới cổng HTTP/management của pod) hoặc `tcpSocket` probe, hoặc nhúng một healthcheck binary tĩnh siêu nhẹ nếu dùng Docker Compose không hỗ trợ native HTTP probe."
+        knowledge: "Các base image bảo mật cao như Distroless không chứa shell (`/bin/sh`), `curl` hay `wget`; dùng `exec` probe gọi công cụ ngoài chắc chắn thất bại với lỗi `executable file not found in $PATH`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Orchestrator restart container mỗi khi liveness probe timeout trong lúc JVM đang thực hiện GC pause dài, ứng dụng rơi vào restart loop; nhóm SRE cần đặt probe threshold và timeout theo đặc tính runtime."
+        resolve: "Tăng `timeoutSeconds` (ví dụ 3-5s), `periodSeconds` (10-15s) và `failureThreshold` (3-5 lần liên tiếp) cho `livenessProbe` lớn hơn thời gian STW pause cực đại chấp nhận được của JVM, đồng thời xử lý nguyên nhân gây pause GC dài (tinh chỉnh G1/ZGC, tăng heap/CPU) thay vì chỉ dùng `livenessProbe` để giết pod giữa lúc đang GC."
+        knowledge: "Stop-The-World GC pause làm toàn bộ request threads trong JVM đóng băng hoàn toàn, không phản hồi được HTTP liveness probe; nếu `timeoutSeconds` và `failureThreshold` quá khắt khe, Kubernetes sẽ `SIGKILL` pod đúng lúc GC sắp dọn xong và đẩy cụm vào vòng xoáy mất dung lượng phục vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Kubernetes gửi SIGTERM nhưng terminationGracePeriodSeconds ngắn hơn thời gian drain request và flush dữ liệu của Java service, pod bị kill cưỡng bức; nhóm vận hành cần phối hợp grace period với shutdown timeout."
+        resolve: "Thiết lập chuỗi thời gian đồng bộ: thêm `preStop` hook ngủ ngắn (`sleep 5-10s` để kube-proxy/Ingress kịp gỡ Pod IP khỏi Endpoints trước khi app đóng cổng), đặt graceful shutdown timeout trong Spring Boot (`spring.lifecycle.timeout-per-shutdown-phase=30s`) nhỏ hơn `terminationGracePeriodSeconds` (ví dụ `60s`) để ứng dụng luôn kịp drain và flush xong trước `SIGKILL`."
+        knowledge: "Trong Kubernetes, việc gửi `SIGTERM` tới container và việc cập nhật `Endpoints` trên các node/ingress diễn ra bất đồng bộ song song; nếu thiếu `preStop` delay và `terminationGracePeriodSeconds` đủ rộng, request mới vẫn tới trong lúc app đang tắt hoặc app bị `SIGKILL` trước khi flush xong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Rolling update thay toàn bộ pod Java quá nhanh, startup của bản mới chậm hơn readiness window nên số replica sẵn sàng giảm dưới mức phục vụ; đội SRE cần điều chỉnh rollout strategy và startup probe."
+        resolve: "Cấu hình `strategy.rollingUpdate` với `maxUnavailable: 0` (hoặc tỷ lệ thấp) và `maxSurge: 1` (hoặc 25%) kết hợp `PodDisruptionBudget` (`minAvailable`), đồng thời sử dụng `startupProbe` và `readinessProbe` chuẩn để Kubernetes chỉ rút pod cũ khi pod mới đã thực sự đạt `Ready` và nhận được tải."
+        knowledge: "Nếu thiếu `startupProbe` hoặc đặt `maxUnavailable` quá cao trong lúc thời gian khởi động JVM lâu, `RollingUpdate` sẽ xóa hàng loạt pod cũ trước khi pod mới vượt qua kiểm tra `Ready`, làm tụt công suất phục vụ toàn cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Nâng cấp có thể quay lui, dịch vụ hệ thống và đồng bộ đa môi trường"
+    cases:
+      - index: 0
+        situation: "Triển khai blue-green tạo phiên bản mới với artifact đúng nhưng dùng nhầm external configuration của môi trường cũ, chuyển traffic làm lỗi kết nối database; nhóm release cần gắn config version với release."
+        resolve: "Quản lý cấu hình bằng immutable ConfigMap/Secret theo tên gắn với phiên bản phát hành hoặc hash nội dung (ví dụ qua Helm/Kustomize `configMapGenerator`), chạy smoke test kiểm chứng kết nối DB và health check trên môi trường Green trước khi chuyển đổi Service selector/Ingress traffic từ Blue sang Green."
+        knowledge: "Chiến lược Blue-Green chỉ an toàn khi bộ đôi `(artifact version, configuration snapshot)` được đóng gói và kiểm thử đồng nhất trên nhánh Green trước lúc cắt traffic; dùng chung một ConfigMap mutable dễ gây xung đột hoặc nhầm cấu hình giữa hai phiên bản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Rollback JAR về phiên bản trước nhưng schema database đã được migration theo chiều không tương thích, ứng dụng cũ không thể khởi động; đội phát triển cần thiết kế migration tương thích ngược và quy trình rollback."
+        resolve: "Áp dụng mẫu thiết kế Expand-and-Contract (Zero-Downtime DB Migration): tách thay đổi phá vỡ schema thành 2 đợt release (đợt 1 thêm cột/bảng mới tương thích ngược cho cả code cũ và code mới cùng chạy; chỉ sau khi code mới ổn định qua cửa sổ rollback mới chạy đợt 2 xóa cột cũ), đảm bảo mọi lần rollback JAR về bản N-1 luôn hoạt động bình thường trên schema hiện hành."
+        knowledge: "Khác với code ứng dụng có thể quay lui nhanh bằng đổi artifact/image, việc rollback schema database đã có dữ liệu mới ghi vào (`DROP COLUMN` / đổi kiểu dữ liệu) rất rủi ro và dễ mất dữ liệu. Do đó tính tương thích ngược của schema là điều kiện bắt buộc để rollback ứng dụng an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Launcher cập nhật symlink current sang release mới trước khi kiểm tra health, khi ứng dụng lỗi script không chuyển symlink về bản cũ và service ngừng hoạt động; nhóm vận hành cần xác định điểm commit release và rollback."
+        resolve: "Thiết kế quy trình triển khai nguyên tử trên bare-metal: giải nén bản mới vào `/opt/app/releases/<version>`, trỏ symlink `current` sang bản mới, khởi động kiểm tra health endpoint cục bộ trong cửa sổ timeout; nếu health check thất bại thì tự động `ln -sfn` trỏ `current` quay lại bản cũ và restart service rồi trả mã lỗi cho pipeline deploy."
+        knowledge: "Cập nhật symlink `ln -sfn` là thao tác nguyên tử ở cấp filesystem, nhưng bản thân quá trình đổi bản chạy chưa hoàn tất cho tới khi tiến trình mới vượt qua bài kiểm tra sức khỏe thực tế; thiếu bước xác minh và auto-revert sẽ biến lỗi khởi động thành downtime kéo dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng Java được cài như Windows Service nhưng wrapper lưu đường dẫn JRE cũ, sau khi cập nhật runtime service không khởi động; đội triển khai cần kiểm tra service image path và quy trình nâng cấp."
+        resolve: "Cấu hình service wrapper (WinSW, NSSM hoặc Apache Commons Daemon `prunsrv`) trỏ qua biến môi trường hoặc symlink cố định (hoặc đính kèm JRE cục bộ theo từng bản phát hành `app/runtime` thay vì phụ thuộc JRE cài đặt toàn hệ thống thay đổi đường dẫn theo patch version), kiểm tra lại giá trị `ImagePath` trong Registry/SCM (`sc qc <ServiceName>`) sau mỗi đợt nâng cấp runtime."
+        knowledge: "Windows Service lưu cố định đường dẫn thực thi và cấu hình JVM của service wrapper trong Registry; khi JRE hệ thống nâng cấp từ thư mục `jdk-17.0.8` sang `jdk-17.0.10` và xóa thư mục cũ, đường dẫn tĩnh lưu trong wrapper sẽ bị gãy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dịch vụ Java chạy bằng systemd nhưng unit file vẫn trỏ đến JAR cũ sau deploy, thư mục release mới đã được giải nén thành công; nhóm Linux cần đồng bộ artifact, launcher và service definition."
+        resolve: "Cấu hình `ExecStart=` trong tệp `.service` trỏ tới đường dẫn ổn định qua symlink `/opt/app/current/bin/start.sh` (hoặc `/opt/app/current/app.jar`) thay vì tên tệp gắn cứng số phiên bản; nếu có chỉnh sửa chính tệp `.service` thì bắt buộc chạy `systemctl daemon-reload` trước `systemctl restart <service>` và xác nhận đường dẫn thực tế qua `systemctl show -p ExecStart`."
+        knowledge: "Systemd lưu bộ nhớ đệm các tệp unit đã nạp; mọi thay đổi trong `/etc/systemd/system/*.service` không có hiệu lực cho tới khi gọi `systemctl daemon-reload`, và việc trỏ thẳng tên JAR kèm version trong `ExecStart` dễ lệch với quy trình giải nén thư mục mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Container chạy với CPU quota thấp, JIT compiler và ứng dụng tranh cùng lượng CPU trong startup khiến readiness probe thất bại nhiều lần; đội SRE cần đánh giá CPU request/limit và thời gian khởi động."
+        resolve: "Bỏ `limits.cpu` chặt hoặc tăng CPU limit đủ rộng để hấp thụ xung tải khởi động của C1/C2 JIT (giữ `requests.cpu` đảm bảo tài nguyên nền), cấu hình `startupProbe` riêng có ngưỡng timeout đủ dài tách khỏi `readinessProbe`, hoặc bật AppCDS (`-XX:SharedArchiveFile`) và `-XX:TieredStopAtLevel=1` nếu ưu tiên thời gian khởi động cực nhanh trên container nhỏ."
+        knowledge: "Quá trình khởi động ứng dụng Java/Spring đòi hỏi nhiều chu kỳ CPU để quét classpath, tạo proxy và biên dịch JIT các phương thức nóng; dưới quota CFS hẹp, container liên tục bị throttling làm kéo dài thời gian khởi động gấp nhiều lần và kích hoạt lỗi probe."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Image đa kiến trúc được build trên máy ARM nhưng manifest registry thiếu platform amd64, một số node không kéo được image tương ứng; nhóm DevOps cần xác minh manifest list và kiến trúc target."
+        resolve: "Sử dụng `docker buildx build --platform linux/amd64,linux/arm64 --push` (kèm đúng artifact native hoặc JDK đa kiến trúc tương ứng cho từng platform) để tạo và đẩy OCI Image Index / multi-arch manifest list hoàn chỉnh, sau đó xác minh bằng `docker manifest inspect <image>` hoặc `crane manifest` xem đã đủ cả `amd64` và `arm64` trước khi deploy."
+        knowledge: "Container image trên máy ARM64 (Apple Silicon / AWS Graviton) mặc định mang kiến trúc `linux/arm64`; nếu không build đa kiến trúc tạo manifest list bao gồm cả `linux/amd64`, các worker node x86_64 sẽ báo lỗi `no matching manifest for linux/amd64 in the manifest list entries`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một release thay đổi tên biến môi trường bắt buộc nhưng manifest Kubernetes và script bare-metal chưa cập nhật đồng bộ, một số môi trường khởi động với giá trị mặc định; nhóm phát hành cần kiểm tra contract cấu hình xuyên môi trường."
+        resolve: "Áp dụng cơ chế fail-fast validation ngay lúc khởi động (ví dụ Spring `@Validated` `@ConfigurationProperties` với `@NotBlank`, không đặt giá trị fallback nguy hiểm cho biến bắt buộc như DB host/secret), giữ hỗ trợ tương thích ngược cho tên biến cũ (alias có cảnh báo deprecated) qua một chu kỳ release và kiểm tra hợp đồng biến môi trường trên mọi repo Helm/bare-metal trong CI checklist."
+        knowledge: "Đổi tên biến cấu hình môi trường là thay đổi phá vỡ giao diện vận hành (breaking operational contract); nếu ứng dụng âm thầm rơi về giá trị mặc định cục bộ khi thiếu biến mới, dịch vụ vẫn khởi động thành công nhưng chạy sai dữ liệu hoặc kết nối nhầm môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []

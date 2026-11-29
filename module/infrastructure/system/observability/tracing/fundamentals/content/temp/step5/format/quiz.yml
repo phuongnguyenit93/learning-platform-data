@@ -1,0 +1,667 @@
+quiz:
+  - groupID: 1
+    groupName: "Mô hình Trace, Span, Context Propagation và Resource"
+    questions:
+      - index: 0
+        question: "Trong distributed tracing, mô tả nào phân biệt trace và span chính xác nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trace gom các span của một request; span mô tả một đơn vị công việc."
+            explanation: "Đúng. Trace biểu diễn toàn bộ hành trình đầu-cuối của một request qua nhiều dịch vụ (tập hợp dạng cây/DAG các span), còn mỗi span là một đơn vị công việc hoặc thao tác cụ thể có thời gian bắt đầu và kết thúc."
+          - id: "B"
+            answer: "Trace là một sự kiện đơn lẻ; span là bản ghi log được gắn với cùng request."
+            explanation: "Sai. Sự kiện đơn lẻ có timestamp bên trong một thao tác là span event hoặc log gắn ngữ cảnh, không phải định nghĩa của trace hay span."
+          - id: "C"
+            answer: "Trace lưu số liệu tổng hợp; span biểu diễn trạng thái hiện tại của một service."
+            explanation: "Sai. Số liệu tổng hợp theo chuỗi thời gian (counter, gauge, histogram) thuộc về metrics, còn tracing theo dõi từng yêu cầu cụ thể qua trace và span."
+          - id: "D"
+            answer: "Trace định danh một service; span là tên endpoint được gọi trong ứng dụng."
+            explanation: "Sai. Tên dịch vụ được mô tả qua resource attribute `service.name`, còn tên endpoint chỉ là một thuộc tính/tên của span chứ không phải toàn bộ khái niệm span."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi service con tạo span cho lời gọi nhận từ service cha, quan hệ nào cần được giữ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Span con dùng cùng trace ID và tham chiếu span cha bằng parent span ID."
+            explanation: "Đúng. Để ghép được thành cây quan hệ cha-con trong cùng một trace, span con kế thừa `trace_id` từ context cha, tự sinh `span_id` mới và đặt `parent_span_id` bằng `span_id` của span cha."
+          - id: "B"
+            answer: "Span con tạo trace ID mới rồi ghi trace ID cha vào baggage của request."
+            explanation: "Sai. Tạo `trace_id` mới sẽ tách thành một trace riêng biệt khiến backend không dựng được waterfall thống nhất; baggage chỉ dùng mang cặp key-value phụ trợ chứ không thay thế quan hệ cha-con."
+          - id: "C"
+            answer: "Span con sao chép span ID của cha để backend tự suy ra quan hệ phân cấp."
+            explanation: "Sai. Nếu sao chép y nguyên `span_id` của cha làm `span_id` của mình, hai span sẽ trùng định danh và mất cấu trúc cha-con."
+          - id: "D"
+            answer: "Span con chỉ lưu tên service cha, không cần context định danh của lời gọi."
+            explanation: "Sai. Tên service cha không xác định được request cụ thể nào trong hàng nghìn request đồng thời; cần có `trace_id` và `parent_span_id` để liên kết chính xác."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Cách phổ biến để truyền trace context qua một lời gọi HTTP tới service tiếp theo là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi trace ID vào log và để service nhận ghép các request theo timestamp."
+            explanation: "Sai. Ghép request giữa các service dựa vào timestamp rất thiếu chính xác do đồng hồ lệch (clock skew) và lưu lượng đồng thời, không thay thế được context propagation."
+          - id: "B"
+            answer: "Đưa span ID vào query string để gateway tạo trace mới ở mỗi chặng."
+            explanation: "Sai. Tạo trace mới ở mỗi chặng làm đứt chuỗi trace đầu-cuối, và đưa context vào query string vừa dễ lộ trên URL/log vừa không phải chuẩn truyền ngữ cảnh HTTP."
+          - id: "C"
+            answer: "Gửi trace context trong body JSON mà không cần inject vào request headers."
+            explanation: "Sai. Không phải mọi HTTP request đều có body (như GET) và thay đổi payload JSON sẽ phá vỡ hợp đồng API của ứng dụng."
+          - id: "D"
+            answer: "Inject và extract W3C Trace Context qua header traceparent của request."
+            explanation: "Đúng. Chuẩn W3C Trace Context (mặc định trong OpenTelemetry) dùng cơ chế `TextMapPropagator` để inject `traceparent` (chứa version, `trace-id`, `parent-id`, `trace-flags`) và tùy chọn `tracestate` vào HTTP headers ở phía gọi rồi extract ở phía nhận."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Phát biểu nào mô tả đúng vai trò của trace ID và span ID?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trace ID thay đổi theo từng span; span ID được dùng chung trong cả trace."
+            explanation: "Sai. Ngược lại hoàn toàn: `trace_id` phải giữ nguyên xuyên suốt cả trace để nhóm các thao tác, còn mỗi span cần `span_id` riêng để phân biệt."
+          - id: "B"
+            answer: "Trace ID nhận diện service; span ID nhận diện request đi vào gateway."
+            explanation: "Sai. `service.name` mới nhận diện dịch vụ, còn `trace_id` định danh một request xuyên hệ thống chứ không định danh service."
+          - id: "C"
+            answer: "Các span trong cùng trace dùng chung trace ID; mỗi span có span ID riêng."
+            explanation: "Đúng. Tất cả các span thuộc một yêu cầu chia sẻ chung một `trace_id` (16 byte), trong khi mỗi span có một `span_id` (8 byte) duy nhất để liên kết `parent_span_id`."
+          - id: "D"
+            answer: "Trace ID chỉ được tạo khi export; span ID chỉ được tạo tại backend nhận."
+            explanation: "Sai. Cả `trace_id` và `span_id` phải được sinh ngay trong ứng dụng khi bắt đầu span để kịp truyền qua context propagation tới các service tiếp theo."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Một tác vụ bất đồng bộ được kích hoạt bởi nhiều message độc lập cần liên kết với các context nguồn. Nên dùng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt tất cả message dưới span cha của message đầu tiên trong batch, bỏ các context còn lại."
+            explanation: "Sai. Bỏ qua context của các message còn lại làm mất mối liên hệ nhân quả tới các trace nguồn khác trong batch."
+          - id: "B"
+            answer: "Tạo một trace ID mới rồi bỏ các context đã được truyền từ message."
+            explanation: "Sai. Tạo trace mới mà không gắn liên kết sẽ cắt đứt hoàn toàn khả năng truy vết từ các producer ban đầu."
+          - id: "C"
+            answer: "Sao chép span ID của message đầu tiên vào mọi span xử lý message."
+            explanation: "Sai. Sao chép `span_id` gây trùng lặp định danh span và không thể hiện được quan hệ nhiều-một từ nhiều trace khác nhau."
+          - id: "D"
+            answer: "Tạo span xử lý và thêm span link tới từng context nguồn liên quan."
+            explanation: "Đúng. Trong OpenTelemetry, một span chỉ có tối đa một `parent_span_id`, nhưng hỗ trợ danh sách `SpanLink` để liên kết một span xử lý batch/fan-in tới `SpanContext` của nhiều message nguồn thuộc các trace khác nhau."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi dùng baggage để truyền metadata qua nhiều service, lựa chọn nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đưa toàn bộ request body và credential vào baggage để downstream dùng lại."
+            explanation: "Sai. Baggage được truyền qua HTTP/message headers ở mọi chặng tiếp theo; nhét body lớn gây phình header, còn nhét credential gây rủi ro rò rỉ bảo mật nghiêm trọng."
+          - id: "B"
+            answer: "Chỉ truyền metadata nhỏ, không nhạy cảm và thực sự cần cho downstream."
+            explanation: "Đúng. W3C Baggage phù hợp cho các thông tin ngữ cảnh gọn nhẹ, không nhạy cảm (như `tenant.tier` hoặc cờ kiểm thử) cần lan truyền qua nhiều hop, tránh phình băng thông hay lộ PII/bí mật."
+          - id: "C"
+            answer: "Dùng baggage thay trace ID và span ID để giảm số header cần gửi."
+            explanation: "Sai. Baggage là dữ liệu key-value tách biệt (header `baggage`) và không cung cấp cấu trúc định danh cha-con của `traceparent` (`trace_id`, `span_id`)."
+          - id: "D"
+            answer: "Lưu trạng thái nghiệp vụ dài hạn vào baggage để các service cùng cập nhật."
+            explanation: "Sai. Baggage chỉ tồn tại trong phạm vi một luồng request nhất thời và truyền một chiều xuôi dòng qua header, không phải kho lưu trữ trạng thái bền vững."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Với ứng dụng có nhiều replica và pod thay đổi sau mỗi lần rollout, giá trị service.name nên đại diện cho điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên pod cụ thể đang xử lý request để phân biệt từng replica sau rollout."
+            explanation: "Sai. Tên pod (như `order-svc-7d9f-x8k2`) thay đổi mỗi lần rollout và làm phân mảnh service map thành hàng chục dịch vụ giả; tên pod nên đặt ở `service.instance.id` hoặc `k8s.pod.name`."
+          - id: "B"
+            answer: "Địa chỉ IP của instance để phân biệt các lần khởi động."
+            explanation: "Sai. Địa chỉ IP thay đổi theo pod/container và không biểu thị vai trò logic của microservice trên đồ thị phụ thuộc."
+          - id: "C"
+            answer: "Tên logic ổn định của dịch vụ qua các replica và lần triển khai."
+            explanation: "Đúng. Resource attribute `service.name` đại diện cho tên logic ổn định của dịch vụ (ví dụ `checkout-service`) để tổng hợp metrics, trace và service graph xuyên suốt các replica và lần rollout."
+          - id: "D"
+            answer: "URL đầy đủ của route đang được gọi trong request hiện tại."
+            explanation: "Sai. URL route là thuộc tính mức request/span (như `url.path` hoặc `http.route`), không phải định danh của toàn bộ dịch vụ ở cấp Resource."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Instrumentation, Span Kind, Status và Semantic Conventions"
+    questions:
+      - index: 0
+        question: "Trong một lời gọi HTTP đồng bộ giữa hai service, cách gán span kind nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Span phía nhận là CLIENT; span phía gọi là SERVER."
+            explanation: "Sai. Bị đảo ngược vai trò: dịch vụ gửi request ra ngoài đóng vai trò `CLIENT`, còn dịch vụ tiếp nhận và xử lý request đóng vai trò `SERVER`."
+          - id: "B"
+            answer: "Span phía nhận là SERVER; span phía gọi là CLIENT."
+            explanation: "Đúng. Trong OpenTelemetry, cặp gọi đồng bộ RPC/HTTP sử dụng `SpanKind.CLIENT` cho span bên gọi và `SpanKind.SERVER` làm span con phía bên nhận để backend vẽ đúng cạnh giao tiếp giữa hai service."
+          - id: "C"
+            answer: "Cả hai span đều là INTERNAL vì cùng thuộc một trace."
+            explanation: "Sai. `INTERNAL` chỉ dành cho thao tác nội bộ trong một tiến trình (không qua ranh giới mạng); dùng `INTERNAL` cho HTTP call khiến backend không nhận diện được liên kết client-server."
+          - id: "D"
+            answer: "Span phía nhận là PRODUCER; span phía gọi là CONSUMER."
+            explanation: "Sai. `PRODUCER` và `CONSUMER` dùng cho giao tiếp bất đồng bộ qua message broker (như Kafka, RabbitMQ), không phải lời gọi HTTP đồng bộ."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Span event phù hợp nhất để biểu diễn loại thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một công việc có start time và end time riêng trong trace."
+            explanation: "Sai. Công việc có khoảng thời gian bắt đầu và kết thúc riêng (duration) cần được biểu diễn bằng một span con (`Span`), không phải `SpanEvent`."
+          - id: "B"
+            answer: "Thuộc tính chung được kế thừa bởi mọi span của resource."
+            explanation: "Sai. Thông tin cố định dùng chung cho toàn bộ tiến trình/service (như `service.name`, `host.name`) nằm ở `Resource` attributes."
+          - id: "C"
+            answer: "Một mẫu đo được tổng hợp vào histogram của service."
+            explanation: "Sai. Mẫu đo định lượng tổng hợp vào phân phối thuộc về Metrics (và liên kết bằng `Exemplar`), không phải SpanEvent."
+          - id: "D"
+            answer: "Một ghi chú có timestamp xảy ra bên trong vòng đời span."
+            explanation: "Đúng. Span event là một bản ghi cấu trúc gắn timestamp (tùy chọn kèm attributes) đánh dấu sự kiện tức thời xảy ra trong suốt thời gian tồn tại của span (như `exception`, cache miss, hay retry attempt)."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Một API trả HTTP 200 nhưng nghiệp vụ thất bại do không thể ghi giao dịch. Instrumentation nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đánh giá kết quả nghiệp vụ và đặt span status ERROR cho thao tác thất bại."
+            explanation: "Đúng. Dù tầng vận chuyển trả HTTP 200, thao tác xử lý giao dịch thực tế đã thất bại nên instrumentation ứng dụng cần chủ động đặt `StatusCode.ERROR` (kèm mô tả lỗi) để cảnh báo và tail sampling bắt được sự cố."
+          - id: "B"
+            answer: "Đặt mọi span có HTTP status 200 thành OK, ngay cả khi nghiệp vụ ghi giao dịch thất bại."
+            explanation: "Sai. Đánh dấu `OK` khi nghiệp vụ lỗi sẽ che khuất sự cố khỏi các bộ lọc lỗi và chính sách tail sampling dựa trên status."
+          - id: "C"
+            answer: "Chỉ đánh dấu ERROR khi transport trả về mã HTTP từ 500 trở lên."
+            explanation: "Sai. Quy tắc mặc định của HTTP instrumentation chỉ phản ánh lỗi tầng giao thức (5xx phía server); các lỗi nghiệp vụ trả về payload lỗi trong HTTP 200 vẫn cần được đánh dấu ở mức ứng dụng."
+          - id: "D"
+            answer: "Để backend suy luận trạng thái từ message log sau khi nhận trace."
+            explanation: "Sai. Backend tracing và tail sampler dựa trực tiếp vào trường `status` của span để lọc và giữ trace lỗi, không tự phân tích ngữ nghĩa log tự do của ứng dụng."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Một request tạo hai server span gần giống nhau sau khi bật cả Java agent và SDK instrumentation. Cách xử lý phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng sampling rate để backend có thêm dữ liệu phân biệt hai span."
+            explanation: "Sai. Tăng sampling rate chỉ làm xuất hiện thêm nhiều trace bị trùng lặp span chứ không loại bỏ nguyên nhân sinh kép ở runtime."
+          - id: "B"
+            answer: "Đổi tên hai span theo service để dashboard không gộp chúng."
+            explanation: "Sai. Đổi tên chỉ che dấu triệu chứng trên giao diện mà vẫn tốn gấp đôi chi phí lưu trữ, làm méo chỉ số request/latency và gây nhiễu cây trace."
+          - id: "C"
+            answer: "Loại bỏ instrumentation chồng lặp và chọn một nguồn tạo span."
+            explanation: "Đúng. Dùng đồng thời auto-instrumentation (Java agent) và manual/framework SDK instrumentation cho cùng HTTP server sẽ sinh hai `SERVER` span lồng nhau; cần giữ một cơ chế chuẩn hoặc tắt bớt instrumentation trùng lặp."
+          - id: "D"
+            answer: "Tắt exporter để backend chỉ nhận span do ứng dụng tự ghi."
+            explanation: "Sai. Tắt exporter sẽ ngưng gửi toàn bộ dữ liệu tracing của ứng dụng ra Collector/backend chứ không chỉ bỏ một span bị trùng."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi nhiều team cần truy vấn HTTP spans nhất quán, nên chuẩn hóa dữ liệu theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đưa mọi thuộc tính vào span name để truy vấn bằng một trường."
+            explanation: "Sai. Nhét giá trị động (như ID, query params) vào span name gây bùng nổ cardinality của tên thao tác; span name nên giữ ngắn gọn có độ phân tách thấp (như `GET /orders/{id}`)."
+          - id: "B"
+            answer: "Tự đặt tên attribute riêng cho từng service để tránh trùng khóa giữa các team."
+            explanation: "Sai. Mỗi team đặt tên khóa riêng (ví dụ `status_code`, `httpCode`, `resStatus`) khiến không thể viết truy vấn hay dashboard dùng chung toàn hệ thống."
+          - id: "C"
+            answer: "Áp dụng semantic conventions và thống nhất phiên bản thuộc tính."
+            explanation: "Đúng. OpenTelemetry Semantic Conventions chuẩn hóa tên và kiểu giá trị thuộc tính (như `http.request.method`, `http.response.status_code`, `http.route`), đồng thời thống nhất schema version giúp mọi team truy vấn đồng nhất."
+          - id: "D"
+            answer: "Ghi metadata của service vào event cuối cùng trong mỗi trace."
+            explanation: "Sai. Đặt metadata vào event cuối vừa khó truy vấn ở cấp span vừa dễ mất nếu span cuối bị rớt hoặc trace kéo dài."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Chiến lược Sampling: Head, Tail và Parent-Based"
+    questions:
+      - index: 0
+        question: "Đặc điểm chính của head sampling là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quyết định lấy mẫu sớm khi trace bắt đầu, trước khi biết kết quả cuối."
+            explanation: "Đúng. Head-based sampling đưa ra quyết định giữ hay bỏ ngay tại điểm khởi tạo root span (dựa trên xác suất hoặc rate limit) trước khi request chạy xong nên chi phí thấp nhưng không biết trước được request có lỗi hay chậm."
+          - id: "B"
+            answer: "Chờ toàn bộ spans hoàn tất rồi mới chọn trace dựa trên lỗi hoặc độ trễ."
+            explanation: "Sai. Việc đợi gom đủ các spans trong trace rồi mới đánh giá lỗi hay latency để quyết định giữ lại là cơ chế của tail-based sampling."
+          - id: "C"
+            answer: "Đọc status cuối từ backend rồi xóa các trace không cần lưu."
+            explanation: "Sai. Head sampling quyết định ngay tại SDK/nguồn trước khi export; các trace không được chọn thậm chí không gửi tới backend."
+          - id: "D"
+            answer: "Chỉ lấy mẫu những span có duration vượt ngưỡng sau khi export."
+            explanation: "Sai. Lọc theo duration sau khi các span đã hoàn tất và đi qua Collector thuộc về tail sampling, không phải head sampling."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Muốn tail sampling đánh giá đầy đủ các spans của cùng một trace, collector cần điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phân phối ngẫu nhiên từng span tới các replica để tăng throughput."
+            explanation: "Sai. Chia ngẫu nhiên kiểu round-robin làm các span cùng một `trace_id` rơi vào các Collector khác nhau, khiến mỗi instance chỉ thấy một phần trace và ra quyết định sai."
+          - id: "B"
+            answer: "Chia spans theo service name để mỗi service tự quyết định lấy mẫu."
+            explanation: "Sai. Chia theo `service.name` tách rời các span của cùng một trace qua nhiều microservice khác nhau, không gom đủ ngữ cảnh để kiểm tra lỗi hoặc độ trễ toàn trace."
+          - id: "C"
+            answer: "Gửi bản sao của mọi span tới tất cả collector đang hoạt động."
+            explanation: "Sai. Phát tán bản sao tới mọi Collector làm nhân bội lưu lượng, bộ nhớ và chi phí xử lý theo số replica, không mở rộng được theo chiều ngang."
+          - id: "D"
+            answer: "Định tuyến các span cùng trace ID tới cùng một sampler instance."
+            explanation: "Đúng. Triển khai hai tầng với `loadbalancing` exporter (hash theo `traceID`) ở tầng gateway giúp mọi span có chung `trace_id` đều đổ về đúng một instance Collector chạy `tail_sampling` processor."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Trong tail sampling, decision_wait chủ yếu được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ trace đã lưu trong backend thêm một khoảng trước khi xóa."
+            explanation: "Sai. Thời gian lưu trữ dữ liệu sau khi ghi xuống backend là chính sách retention của storage, không phải `decision_wait` trong Collector."
+          - id: "B"
+            answer: "Trì hoãn gửi request OTLP để giảm số kết nối mà collector phải xử lý."
+            explanation: "Sai. `decision_wait` không làm trễ kết nối OTLP từ SDK; Collector vẫn nhận span bình thường và giữ chúng trong bộ nhớ nội bộ."
+          - id: "C"
+            answer: "Chờ ứng dụng gửi lại mọi span bị mất trước khi ghi vào queue."
+            explanation: "Sai. OpenTelemetry SDK không lưu trữ để gửi lại từng span riêng lẻ theo yêu cầu tail sampler; `decision_wait` chỉ chờ các span đang trên đường hoàn tất từ các service khác nhau."
+          - id: "D"
+            answer: "Đệm spans theo trace một khoảng thời gian trước khi đánh giá policy."
+            explanation: "Đúng. Vì các span trong cùng trace từ nhiều microservice tới Collector ở các thời điểm khác nhau, `decision_wait` quy định thời gian giữ các span theo `trace_id` trong bộ nhớ trước khi chạy bộ quy tắc quyết định giữ hay bỏ."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Hệ thống dùng head sampling 1% thường bỏ sót các lỗi hiếm. Cách nào giúp ưu tiên giữ trace lỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giảm tỷ lệ sampling tại SDK để dành thêm tài nguyên cho các request khác."
+            explanation: "Sai. Giảm tỷ lệ head sampling dưới 1% sẽ khiến các lỗi hiếm bị bỏ sót nhiều hơn nữa."
+          - id: "B"
+            answer: "Bỏ head sampling loại sớm và dùng tail sampling sau khi Collector nhận đủ spans."
+            explanation: "Đúng. Chuyển sang giữ dữ liệu về tầng Collector (ví dụ `always_on` tại SDK tới Collector) và cấu hình `tail_sampling` với policy ưu tiên `status_code: ERROR` (kết hợp xác suất cho traffic thường) đảm bảo giữ được các trace lỗi hiếm."
+          - id: "C"
+            answer: "Chỉ lấy mẫu root span rồi suy ra lỗi của các service downstream."
+            explanation: "Sai. Nhiều lỗi xảy ra ở downstream có thể được xử lý/che khuất hoặc cần xem chi tiết child span; chỉ giữ root span làm mất dấu vết nguyên nhân gốc."
+          - id: "D"
+            answer: "Tăng thời gian lưu trace đã được lấy mẫu trong backend hiện tại."
+            explanation: "Sai. Kéo dài retention chỉ giữ lâu hơn 1% mẫu đã lọt vào backend chứ không cứu được 99% trace lỗi đã bị drop ở SDK."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Parent-based sampler thường quyết định sampling cho trace mới như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng root sampler cho trace mới và tôn trọng sampled flag của parent."
+            explanation: "Đúng. `ParentBased` sampler kiểm tra ngữ cảnh cha: nếu có parent từ xa (remote parent), nó tuân theo cờ `sampled` trong `traceparent` để giữ trọn vẹn trace; nếu là root span chưa có parent, nó ủy quyền cho `root` sampler (như `TraceIdRatioBased`)."
+          - id: "B"
+            answer: "Luôn lấy mẫu mọi span con dù parent context có sampled flag nào."
+            explanation: "Sai. Nếu bỏ qua cờ `sampled=0` của parent, các service downstream sẽ tạo ra các trace bị cụt đầu (orphan spans) và vô hiệu hóa quyết định tiết kiệm chi phí ở gateway."
+          - id: "C"
+            answer: "Chọn sampling độc lập cho từng span để tăng độ đa dạng dữ liệu."
+            explanation: "Sai. Lấy mẫu độc lập từng span phá vỡ tính toàn vẹn của trace, khiến các trace chỉ còn mảnh ghép rời rạc."
+          - id: "D"
+            answer: "Chờ backend xác nhận trace ID rồi mới áp dụng quyết định của parent."
+            explanation: "Sai. Quyết định sampling diễn ra hoàn toàn cục bộ trong SDK dựa trên `SpanContext` truyền tới, không gọi đồng bộ lên backend."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Xuất OTLP và Pipeline OpenTelemetry Collector"
+    questions:
+      - index: 0
+        question: "Một job Java chạy ngắn kết thúc ngay sau khi xử lý xong nhưng thiếu spans cuối. Biện pháp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tắt BatchSpanProcessor để mọi span được giữ trong heap lâu hơn."
+            explanation: "Sai. Tắt `BatchSpanProcessor` (hoặc giữ span lâu trong heap) không giúp gửi các span còn đọng nếu tiến trình JVM thoát trước khi exporter kịp đẩy ra."
+          - id: "B"
+            answer: "Flush hoặc shutdown SDK có kiểm soát trước khi tiến trình thoát."
+            explanation: "Đúng. `BatchSpanProcessor` gom span theo lô định kỳ trên luồng nền; job ngắn hạn cần gọi `forceFlush()` và `shutdown()` trên `SdkTracerProvider` (kèm chờ hoàn tất) trước khi thoát để đẩy hết spans cuối."
+          - id: "C"
+            answer: "Tăng sampling rate để exporter gửi nhiều bản sao của mỗi span."
+            explanation: "Sai. Sampling rate chỉ quyết định tỷ lệ trace được giữ (không tạo nhiều bản sao của cùng span) và vẫn bị mất spans cuối nếu tiến trình tắt đột ngột."
+          - id: "D"
+            answer: "Tạo trace ID mới trong shutdown hook để gửi phần dữ liệu còn lại."
+            explanation: "Sai. Tạo `trace_id` mới không liên kết được với trace gốc và nếu không flush `BatchSpanProcessor`, span mới tạo trong shutdown hook vẫn có nguy cơ chưa kịp export."
+        correctAnswerId: "B"
+      - index: 1
+        question: "SDK gửi OTLP gRPC nhưng Collector chỉ mở receiver OTLP HTTP. Cách khắc phục đúng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấu hình cùng protocol và endpoint tương ứng ở SDK hoặc receiver."
+            explanation: "Đúng. OTLP gRPC (mặc định cổng `4317`) và OTLP HTTP (mặc định cổng `4318`, đường dẫn `/v1/traces`) khác nhau về giao thức truyền tải; cần cấu hình SDK gửi đúng `http/protobuf` tới cổng HTTP hoặc bật nhánh `protocols: grpc:` trên Collector."
+          - id: "B"
+            answer: "Đổi trace ID sang định dạng khác để receiver nhận diện giao thức."
+            explanation: "Sai. `trace_id` chỉ là trường dữ liệu bên trong payload OTLP, không quyết định giao thức vận chuyển gRPC (HTTP/2) hay HTTP/REST."
+          - id: "C"
+            answer: "Tăng batch size để gộp request gRPC thành payload HTTP lớn hơn."
+            explanation: "Sai. Thay đổi kích thước batch chỉ gom nhiều span hơn trong một request gRPC, hoàn toàn không biến đổi định dạng gRPC thành OTLP HTTP."
+          - id: "D"
+            answer: "Bật sampling tại SDK để giảm số request tới receiver hiện tại."
+            explanation: "Sai. Bất kể số lượng request ít hay nhiều, gửi OTLP gRPC vào cổng chỉ mở OTLP HTTP đều bị từ chối kết nối hoặc lỗi giải mã giao thức."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Exporter queue tăng liên tục khi backend tracing chậm. Cách xử lý nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ mọi giới hạn queue để giữ tất cả spans cho tới khi backend hồi phục."
+            explanation: "Sai. Hàng đợi không giới hạn khiến bộ nhớ Collector tăng không phanh và nhanh chóng dẫn đến OOMKill, làm mất toàn bộ dữ liệu đang đệm."
+          - id: "B"
+            answer: "Tắt retry để collector giải phóng tài nguyên ngay khi gặp lỗi đầu tiên."
+            explanation: "Sai. Tắt retry khiến dữ liệu bị drop ngay khi backend chỉ gián đoạn ngắn hoặc nghẽn tạm thời."
+          - id: "C"
+            answer: "Tăng sampling vô điều kiện để exporter gửi thêm dữ liệu dự phòng."
+            explanation: "Sai. Gửi thêm dữ liệu vào một đường truyền đang nghẽn chỉ làm queue phình to nhanh hơn và gây áp lực lớn hơn lên backend."
+          - id: "D"
+            answer: "Dùng queue hữu hạn, retry có backoff và theo dõi dữ liệu bị drop."
+            explanation: "Đúng. Kết hợp `sending_queue` có dung lượng giới hạn (`queue_size`), `retry_on_failure` với exponential backoff và giám sát metric như `otelcol_exporter_send_failed_spans` giúp Collector ổn định, tự hồi phục và phát hiện kịp thời khi mất dữ liệu."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Một Collector có hai pipeline độc lập cùng export traces, cả hai đều phải loại bỏ dữ liệu nhạy cảm. Cấu hình nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ đặt redaction trong pipeline đầu vì hai pipeline dùng chung receiver."
+            explanation: "Sai. Trong OpenTelemetry Collector, `processors` của từng pipeline chạy độc lập trên dữ liệu đi qua pipeline đó; processor ở pipeline 1 không tự sửa dữ liệu đi sang pipeline 2 dù dùng chung receiver."
+          - id: "B"
+            answer: "Áp dụng redaction trong từng pipeline trước khi dữ liệu tới exporter."
+            explanation: "Đúng. Cần khai báo processor làm sạch/redaction (như `attributes` hoặc `transform` processor) trong danh sách `processors` của cả hai pipeline (hoặc xử lý qua một pipeline trung gian chung trước khi tách nhánh bằng connector) trước bước exporter."
+          - id: "C"
+            answer: "Chỉ che dữ liệu ở giao diện backend sau khi cả hai pipeline gửi xong."
+            explanation: "Sai. Dữ liệu nhạy cảm đã truyền qua mạng và được lưu trữ thô trong database của cả hai backend, vi phạm nguyên tắc bảo vệ quyền riêng tư."
+          - id: "D"
+            answer: "Chỉ lọc trace ID tại receiver để backend không thể tìm span nhạy cảm."
+            explanation: "Sai. Receiver không có cơ chế che attribute theo quy tắc nội dung và lọc `trace_id` không xóa dữ liệu nhạy cảm nằm trong thuộc tính span."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Trong pipeline Collector có memory_limiter, transform và batch processor, thứ tự nào thường phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt memory_limiter đầu pipeline, xử lý transform rồi batch gần cuối."
+            explanation: "Đúng. Đặt `memory_limiter` đầu tiên để chặn tải sớm khi áp lực RAM tăng (tạo backpressure lên receiver), tiếp theo chạy `transform` chuẩn hóa/lọc thuộc tính trên dữ liệu, và đặt `batch` gần cuối để gom lô hiệu quả trước khi đưa vào exporter."
+          - id: "B"
+            answer: "Đặt batch đầu pipeline, memory_limiter sau exporter và transform cuối."
+            explanation: "Sai. Processor trong pipeline Collector chỉ chạy theo thứ tự giữa `receivers` và `exporters`; đặt `batch` trước `memory_limiter` không ngăn được OOM sớm, và không thể đặt processor chạy sau `exporter`."
+          - id: "C"
+            answer: "Đặt transform sau exporter, batch trước receiver và bỏ memory_limiter."
+            explanation: "Sai. Cấu hình pipeline không hỗ trợ đặt processor trước `receiver` hay sau `exporter`, và bỏ `memory_limiter` dễ gây OOMKill khi lưu lượng tăng vọt."
+          - id: "D"
+            answer: "Đặt memory_limiter cuối pipeline để chỉ kiểm tra sau khi gửi dữ liệu."
+            explanation: "Sai. Nếu đặt `memory_limiter` ở cuối, dữ liệu đã chiếm RAM qua các processor nặng như `transform`/`batch` trước khi bị từ chối, làm giảm hiệu quả bảo vệ bộ nhớ."
+        correctAnswerId: "A"
+  - groupID: 5
+    groupName: "Lan truyền ngữ cảnh Bất đồng bộ và Phân tích độ trễ"
+    questions:
+      - index: 0
+        question: "Callback chạy trên ExecutorService riêng bị mất parent context. Cách khắc phục phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu trace ID vào biến static để mọi worker cùng đọc một giá trị."
+            explanation: "Sai. Biến `static` dùng chung toàn JVM sẽ bị ghi đè lẫn lộn giữa hàng loạt request đồng thời trên nhiều thread khác nhau."
+          - id: "B"
+            answer: "Tạo một trace độc lập cho mỗi callback và ghép theo timestamp sau đó."
+            explanation: "Sai. Tạo trace riêng làm đứt mối liên kết cha-con tự động của request ban đầu và không thể dựng biểu đồ thác (waterfall) chính xác theo timestamp."
+          - id: "C"
+            answer: "Capture context khi submit task rồi khôi phục scope khi thực thi callback."
+            explanation: "Đúng. Vì OpenTelemetry Java lưu `Context` hiện tại trong `ThreadLocal`, cần bọc `ExecutorService` (như `Context.taskWrapping(executor)`) hoặc gọi `Context.current().wrap(...)` khi submit để gắn lại `Scope` trên worker thread rồi đóng trong `try-with-resources`."
+          - id: "D"
+            answer: "Chuyển mọi callback về thread gọi ban đầu để không cần truyền context."
+            explanation: "Sai. Ép callback chạy đồng bộ trên thread gọi ban đầu làm mất ý nghĩa xử lý bất đồng bộ, gây nghẽn thread pool chính (như event loop hoặc web request thread)."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Ứng dụng dùng thread pool và MDC để đưa trace_id vào log. Làm gì để tránh context cũ lọt sang request kế tiếp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ MDC sau request để worker có thể tái sử dụng trace ID gần nhất."
+            explanation: "Sai. Giữ lại giá trị MDC cũ trên thread dùng lại (thread pool) chính là nguyên nhân khiến log của request mới bị gắn nhầm `trace_id` của request trước."
+          - id: "B"
+            answer: "Ghi trace_id vào tên thread để logger tự nhận diện request hiện tại."
+            explanation: "Sai. Đổi tên thread liên tục trên thread pool tốn chi phí, không có chuẩn trích xuất tự động và dễ rò rỉ nếu quên khôi phục tên thread."
+          - id: "C"
+            answer: "Chỉ cập nhật MDC khi request có lỗi để giảm chi phí ghi log."
+            explanation: "Sai. Không cập nhật MDC cho request thành công vừa làm mất tương quan log-trace cho đa số request vừa giữ nguyên giá trị MDC bẩn của request lỗi trước đó."
+          - id: "D"
+            answer: "Đặt context theo request và dọn MDC trong khối finally khi kết thúc."
+            explanation: "Đúng. Gắn `trace_id`/`span_id` vào MDC (hoặc thông qua `Scope` của OTel instrumentation) ở đầu vòng đời xử lý trên thread và luôn gọi xóa/khôi phục trong khối `finally` (hoặc `try-with-resources`) đảm bảo không rò rỉ context khi thread quay về pool."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Trong ứng dụng Reactor, cách nào phù hợp để giữ trace context qua scheduler switch?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dựa hoàn toàn vào ThreadLocal vì mỗi signal luôn chạy trên một thread."
+            explanation: "Sai. Trong lập trình reactive (Project Reactor), một chuỗi `Mono`/`Flux` có thể nhảy qua nhiều thread khác nhau qua `publishOn`/`subscribeOn`, khiến `ThreadLocal` thuần bị mất hoặc lẫn context."
+          - id: "B"
+            answer: "Tạo trace mới sau mỗi publishOn để context không cần được truyền."
+            explanation: "Sai. Tạo trace mới mỗi lần đổi scheduler làm vỡ một request thành nhiều mảnh trace rời rạc, mất khả năng theo dõi độ trễ toàn luồng."
+          - id: "C"
+            answer: "Dùng cơ chế context propagation tương thích Reactor Context và instrumentation."
+            explanation: "Đúng. Reactor truyền ngữ cảnh bất biến qua `reactor.util.context.Context` gắn theo từng `Subscriber`; kết hợp thư viện `micrometer-context-propagation` (Hooks/Automatic Context Propagation) hoặc instrumentation Reactor của OpenTelemetry giúp tự động đồng bộ `Context`/`ThreadLocal` qua các chuyển đổi scheduler."
+          - id: "D"
+            answer: "Chỉ truyền trace ID qua biến toàn cục để mọi operator cùng đọc."
+            explanation: "Sai. Biến toàn cục không cô lập được giữa các luồng reactive chạy đồng thời, gây trộn lẫn `trace_id` giữa các người dùng."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Producer gửi message Kafka và consumer cần tiếp tục cùng trace. Context nên được truyền ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Inject trace context vào message headers và extract tại consumer."
+            explanation: "Đúng. Dùng `TextMapSetter`/`TextMapGetter` với Kafka `RecordHeaders` để inject `traceparent` khi `PRODUCER` gửi message và extract khi `CONSUMER` nhận, giữ liên tục trace (dưới dạng quan hệ cha-con hoặc `SpanLink`)."
+          - id: "B"
+            answer: "Ghi trace ID vào tên topic để consumer tự suy ra parent span."
+            explanation: "Sai. Tên topic Kafka cố định theo luồng dữ liệu nghiệp vụ; tạo topic động theo từng `trace_id` là bất khả thi và không mang được `span_id`."
+          - id: "C"
+            answer: "Đưa span ID vào partition key và dùng key đó làm trace ID mới."
+            explanation: "Sai. Partition key quyết định phân bổ partition và đảm bảo thứ tự message theo thực thể nghiệp vụ; nhét `span_id` ngẫu nhiên vào key sẽ phá vỡ thứ tự xử lý và làm sai lệch định danh trace."
+          - id: "D"
+            answer: "Lưu trace context trong log producer rồi tìm lại bằng timestamp."
+            explanation: "Sai. Không thể dựa vào log và timestamp để nối chính xác message bất đồng bộ ở runtime vì độ trễ hàng đợi biến thiên và lưu lượng song song cao."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Consumer nhận một batch gồm message thuộc nhiều trace khác nhau. Cách xử lý nào giữ đúng tương quan?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ context riêng từng message và tạo span xử lý phù hợp cho từng message."
+            explanation: "Đúng. Khi xử lý từng message trong batch, cần extract `SpanContext` riêng từ header của message đó để tạo span con (hoặc tạo một `batch process` span có `SpanLink` tới từng message và giữ ngữ cảnh riêng khi xử lý từng phần tử)."
+          - id: "B"
+            answer: "Dùng context của message đầu tiên làm parent cho toàn bộ batch."
+            explanation: "Sai. Gắn toàn bộ batch vào trace của message đầu tiên khiến tất cả các message khác bị gán sai nguồn gốc và thiếu trace ở các request khởi nguồn còn lại."
+          - id: "C"
+            answer: "Gán cùng một trace ID mới cho mọi message trong batch hiện tại."
+            explanation: "Sai. Ghi đè bằng một `trace_id` mới cắt đứt liên kết với toàn bộ các producer đã tạo ra các message đó."
+          - id: "D"
+            answer: "Bỏ context của message và chỉ ghi batch ID vào resource attributes."
+            explanation: "Sai. Resource attributes cố định theo tiến trình khi khởi tạo, không thể thay đổi theo từng batch và bỏ context message làm mất hoàn toàn tương quan trace."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Một HTTP client retry cùng thao tác nhiều lần trong một request. Cách instrumentation nào hữu ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gộp mọi lần thử vào một span và chỉ ghi thời gian của lần cuối."
+            explanation: "Sai. Chỉ giữ thời gian lần thử cuối sẽ che giấu các lần retry trước đó vốn là nguyên nhân chính khiến tổng độ trễ request tăng cao."
+          - id: "B"
+            answer: "Tạo span riêng cho từng attempt dưới operation span và ghi attempt metadata."
+            explanation: "Đúng. Bao bọc toàn bộ quá trình gọi bằng một operation span cha và sinh từng child `CLIENT` span cho mỗi lần thử kèm attribute (như `http.request.resend_count`, status code/lỗi từng lần) giúp thấy rõ thời gian chờ backoff và lần nào lỗi."
+          - id: "C"
+            answer: "Tạo một trace mới cho mỗi attempt rồi bỏ liên kết với request ban đầu."
+            explanation: "Sai. Tách mỗi lần retry thành một trace độc lập làm mất toàn bộ bức tranh nguyên nhân khiến request gốc bị chậm."
+          - id: "D"
+            answer: "Ghi retry count vào service.name để có thể nhóm các request cùng loại."
+            explanation: "Sai. `service.name` là định danh cố định cấp dịch vụ (Resource), không được chứa số đếm biến thiên theo từng lần retry."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Span database chậm nhưng chưa rõ do chờ connection pool hay thực thi SQL. Nên bổ sung điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi tổng thời gian request vào service.name để so sánh các lần gọi."
+            explanation: "Sai. `service.name` chỉ chứa tên logic cố định của dịch vụ; đưa giá trị thời gian vào đó làm phá vỡ toàn bộ service graph và metrics."
+          - id: "B"
+            answer: "Đo số lượng trace được lấy mẫu trong khoảng thời gian query chạy."
+            explanation: "Sai. Số lượng trace được lấy mẫu phản ánh lưu lượng/sampling chứ không phân tách được thời gian chờ pool với thời gian DB thực thi truy vấn."
+          - id: "C"
+            answer: "Thêm toàn bộ SQL parameters vào span để backend tự suy ra thời gian."
+            explanation: "Sai. Bind parameters không cho biết thời gian chờ cấp phát kết nối trong pool và còn có nguy cơ làm lộ dữ liệu cá nhân (PII)."
+          - id: "D"
+            answer: "Tách thời gian lấy connection khỏi thời gian thực thi câu truy vấn."
+            explanation: "Đúng. Tạo span hoặc span event riêng cho pha `borrow/acquire connection` từ pool (ví dụ HikariCP) và pha thực thi statement SQL giúp xác định ngay độ trễ do cạn pool hay do truy vấn DB chậm."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Một service gọi song song ba backend và cần tìm dependency làm p99 tăng. Cách tạo spans nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng một span chung cho cả fan-out và chỉ ghi backend chậm nhất."
+            explanation: "Sai. Chỉ ghi lại một backend chậm nhất khi xong khiến không thể nhìn thấy sự chồng lấn thời gian, thứ tự trả về hay các lỗi xảy ra ở hai backend còn lại."
+          - id: "B"
+            answer: "Tạo một root trace riêng cho mỗi backend rồi ghép bằng timestamp."
+            explanation: "Sai. Tách thành 3 root trace riêng biệt làm mất quan hệ cha-con trong cùng request và không nhìn thấy được ảnh hưởng lên critical path trên một waterfall duy nhất."
+          - id: "C"
+            answer: "Tạo client span riêng cho từng lời gọi dưới cùng context request."
+            explanation: "Đúng. Tạo 3 `CLIENT` span con độc lập cùng trỏ `parent_span_id` về span xử lý request cha cho phép hiển thị cả ba thanh song song trên timeline waterfall, dễ dàng nhận ra dependency kéo dài critical path ở p99."
+          - id: "D"
+            answer: "Ghi tên ba backend vào một event khi request đã hoàn tất."
+            explanation: "Sai. Một event gắn ở cuối request không có duration riêng cho từng lời gọi nên không thể biết backend nào thực sự chiếm phần lớn thời gian chờ."
+        correctAnswerId: "C"
+  - groupID: 6
+    groupName: "Exemplar, Chi phí Sampling, Quyền riêng tư và Kiểm thử"
+    questions:
+      - index: 0
+        question: "Cách nào liên kết một điểm đo latency trong histogram với trace mẫu mà không tạo label riêng cho mỗi request?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đưa trace ID vào metric name để mỗi request có một metric mới."
+            explanation: "Sai. Tạo tên metric mới theo mỗi `trace_id` sinh ra vô số định danh metric riêng biệt, làm sập hệ thống lưu trữ metrics (cardinality explosion)."
+          - id: "B"
+            answer: "Gắn span ID làm label thường trực cho mọi time series của histogram."
+            explanation: "Sai. `span_id` là giá trị duy nhất cho từng thao tác nên đưa vào label của time series cũng gây bùng nổ cardinality tương tự như `trace_id`."
+          - id: "C"
+            answer: "Dùng exemplar chứa trace context tham chiếu tới một trace mẫu."
+            explanation: "Đúng. Exemplar đính kèm một `trace_id`/`span_id` mẫu lên bucket của histogram (ngoài bộ label của time series), giúp chuyển thẳng từ biểu đồ độ trễ sang trace đại diện mà không làm tăng cardinality của metric."
+          - id: "D"
+            answer: "Sao chép toàn bộ span attributes vào label của metric quan sát."
+            explanation: "Sai. Nhiều span attributes (như URL chi tiết, user ID, error message) có cardinality cao và không phù hợp làm nhãn metric."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Vì sao không nên dùng trace ID làm metric label cho từng request?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trace ID chỉ hợp lệ trong log và không thể xuất hiện trong metric."
+            explanation: "Sai. `trace_id` vẫn có thể xuất hiện trong hệ thống metric thông qua cơ chế `Exemplar`, vấn đề là không được dùng nó làm label phân tách time series."
+          - id: "B"
+            answer: "Mỗi trace ID tạo series riêng, làm cardinality tăng rất nhanh."
+            explanation: "Đúng. Hệ thống time-series DB tạo một chuỗi thời gian (active series) riêng cho mỗi tổ hợp giá trị label; vì `trace_id` gần như duy nhất theo mỗi request, dùng làm label sẽ gây bùng nổ cardinality, cạn RAM và quá tải lưu trữ."
+          - id: "C"
+            answer: "Metric backend tự thay trace ID bằng span ID khi scrape dữ liệu."
+            explanation: "Sai. Backend metric (như Prometheus) không tự đổi giá trị label từ `trace_id` sang `span_id` khi thu thập."
+          - id: "D"
+            answer: "Trace ID làm mất timestamp của mẫu đo trong histogram hiện tại."
+            explanation: "Sai. Sự tồn tại của một label không xóa timestamp của điểm dữ liệu; tác hại chính là tạo ra hàng triệu chuỗi thời gian mới liên tục."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi ước lượng p99 từ trace được lấy mẫu xác suất, cần lưu ý điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "p99 từ trace luôn bằng p99 của toàn bộ request nếu trace ID hợp lệ."
+            explanation: "Sai. Ngay cả khi `trace_id` hợp lệ, việc chỉ giữ lại một tập con mẫu (đặc biệt nếu sampling theo tail bias lỗi/chậm hoặc tỷ lệ quá thấp) sẽ tạo sai số thống kê so với phân phối thực tế."
+          - id: "B"
+            answer: "Tăng retention sẽ tự loại bỏ sai lệch do các request hiếm bị bỏ."
+            explanation: "Sai. Retention chỉ kéo dài thời gian lưu các trace đã được chọn giữ lại, không phục hồi được các request đã bị bỏ qua lúc lấy mẫu."
+          - id: "C"
+            answer: "Dùng span có duration lớn nhất thay cho phân phối request đầy đủ."
+            explanation: "Sai. Giá trị lớn nhất (max/outlier đơn lẻ) nhạy cảm với ngoại lệ cực đoan và không đại diện cho phân vị thứ 99 (p99)."
+          - id: "D"
+            answer: "Mẫu có thể thiếu request hiếm; cần thận trọng khi suy ra percentile tổng thể."
+            explanation: "Đúng. Khi sampling xác suất tỷ lệ thấp (hoặc tail sampling thiên lệch theo điều kiện lỗi/chậm), các điểm dữ liệu hiếm ở đuôi phân phối có thể bị hụt hoặc méo tỷ trọng; tính SLA/p99 chính xác nên dựa vào histogram metrics toàn lượng kết hợp exemplar."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Span database cần hỗ trợ điều tra loại truy vấn nhưng có thể chứa dữ liệu cá nhân. Nên ghi gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu nguyên SQL cùng mọi bind parameter để không mất ngữ cảnh."
+            explanation: "Sai. Bind parameter thường chứa email, số điện thoại, mật khẩu hoặc dữ liệu nhạy cảm của khách hàng (PII), ghi thẳng lên span gây vi phạm quyền riêng tư và quy định bảo mật."
+          - id: "B"
+            answer: "Loại hoặc che literal nhạy cảm và giữ thông tin cấu trúc cần thiết."
+            explanation: "Đúng. Chuẩn hóa câu SQL (ví dụ thay literal/tham số bằng `?` trong `db.query.text` / `db.statement`, giữ `db.operation.name`, tên bảng/collection) vừa giúp phân tích hiệu năng truy vấn vừa không làm rò rỉ dữ liệu cá nhân."
+          - id: "C"
+            answer: "Mã hóa SQL bằng Base64 rồi gửi nguyên chuỗi sang backend tracing."
+            explanation: "Sai. Base64 chỉ là mã hóa biểu diễn (encoding) có thể giải mã ngược dễ dàng trong vài giây, hoàn toàn không bảo vệ dữ liệu nhạy cảm."
+          - id: "D"
+            answer: "Đưa query và dữ liệu khách hàng vào baggage để service khác tra cứu."
+            explanation: "Sai. Nhét dữ liệu khách hàng vào baggage còn phát tán PII qua HTTP headers tới mọi dịch vụ downstream và các file log trung gian."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Một Collector nhận tenant ID từ header do client tự gửi. Cách bảo vệ tenant isolation phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tin tenant ID trong baggage vì trace context đã được chuẩn hóa."
+            explanation: "Sai. W3C Baggage và HTTP headers từ phía client không có chữ ký xác thực; kẻ tấn công có thể giả mạo header để mạo danh tenant khác."
+          - id: "B"
+            answer: "Xác thực danh tính ở ranh giới tin cậy và gắn tenant từ nguồn đáng tin."
+            explanation: "Đúng. Ở edge/gateway hoặc lớp auth nội bộ (trusted boundary), hệ thống phải xác thực token/chứng chỉ (như JWT, mTLS) để trích xuất `tenant_id` đáng tin cậy, ghi đè hoặc bỏ qua header client tự khai báo trước khi đẩy telemetry vào Collector."
+          - id: "C"
+            answer: "Cho phép client chọn tenant rồi chỉ ẩn tenant ID trong dashboard."
+            explanation: "Sai. Chỉ ẩn trên giao diện không ngăn được dữ liệu bị định tuyến hoặc trộn lẫn vào kho lưu trữ của tenant khác khi truy vấn trực tiếp qua API."
+          - id: "D"
+            answer: "Dùng service.name thay tenant ID để backend tự phân chia dữ liệu."
+            explanation: "Sai. `service.name` đại diện cho microservice dùng chung cho nhiều khách hàng, không phân biệt được dữ liệu thuộc tenant nào."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Muốn phát hiện sớm trace propagation bị đứt sau một lần deploy, nên kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ xác nhận process của ứng dụng và Collector đều đang chạy."
+            explanation: "Sai. Ứng dụng và Collector vẫn chạy bình thường ngay cả khi một service quên inject/extract `traceparent`, khiến trace bị tách đôi âm thầm."
+          - id: "B"
+            answer: "Đếm root span ở gateway mà không cần truy vấn backend tracing."
+            explanation: "Sai. Đếm root span ở gateway vẫn thấy số lượng bình thường dù các service phía sau không nối tiếp được `trace_id` của gateway."
+          - id: "C"
+            answer: "Gửi canary request xuyên các service và xác minh các span bắt buộc."
+            explanation: "Đúng. Chạy bài kiểm tra tổng hợp/canary request (hoặc integration test sau deploy) đi qua các service chính, sau đó truy vấn backend tracing kiểm tra xem một `trace_id` duy nhất có chứa đầy đủ các span mong đợi từ đầu đến cuối hay không."
+          - id: "D"
+            answer: "Kiểm tra số log ứng dụng tăng lên sau khi rollout phiên bản mới."
+            explanation: "Sai. Lượng log tăng không chứng minh được ngữ cảnh `trace_id`/`parent_span_id` đã được truyền liên tục qua các service."
+        correctAnswerId: "C"

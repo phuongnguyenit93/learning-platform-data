@@ -1,0 +1,85 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Phân loại Secret & Kỹ thuật phát hiện trong mã nguồn, lịch sử Git"
+    questions:
+      - index: 0
+        question: "Khi rà soát một repository, bạn sẽ phân biệt các rủi ro do API key, access token, mật khẩu và khóa riêng bị lộ như thế nào dựa trên mục đích sử dụng và phạm vi quyền của từng loại?"
+        knowledge: "Đặc tính rủi ro theo loại thông tin nhạy cảm (Credential Taxonomy): phân biệt API key (thường gắn định danh dịch vụ/hạn mức và khó thu hồi từng phần nếu thiếu scope), access token (OAuth/JWT/PAT với thời hạn sống, khả năng thu hồi tức thì và phạm vi permission/scopes), mật khẩu (nguy cơ tái sử dụng đa hệ thống) và khóa riêng (SSH/TLS/GPG/signing private key cho phép mạo danh danh tính hoặc giải mã dữ liệu lịch sử)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kết hợp nhận diện theo định dạng, mẫu biểu thức chính quy, entropy và kiểm chứng theo nhà cung cấp như thế nào để phát hiện secret mà vẫn hạn chế cảnh báo sai và tránh tiết lộ giá trị cần kiểm tra?"
+        knowledge: "Các kỹ thuật cốt lõi của bộ máy Secret Scanning (như Gitleaks, TruffleHog): kết hợp mẫu cấu trúc đặc trưng có prefix/checksum (vendor-specific regex) với phân tích ngữ cảnh biến/tệp tin để giảm nhiễu so với Shannon entropy đơn thuần; cùng nguyên lý validity check (gọi API nhà cung cấp xác minh secret còn hiệu lực hay không) kèm biện pháp an toàn tránh gửi secret nội bộ ra bên ngoài hoặc ghi plaintext vào log báo cáo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Một secret đã bị xóa khỏi phiên bản mã nguồn hiện tại nhưng từng được commit, bạn sẽ xác định phạm vi quét lịch sử Git qua các nhánh, tag và commit như thế nào để đánh giá khả năng nó vẫn bị truy cập?"
+        knowledge: "Mô hình lưu trữ đối tượng bất biến của Git (commit, tree, blob, refs): lý do lệnh xóa ở commit mới không loại bỏ blob chứa secret khỏi lịch sử Git; phạm vi cần quét toàn diện gồm mọi nhánh đang mở, nhánh cũ/feature, Git tags, ghi chú PR/commit và các commit lơ lửng (dangling commits/reflog/cache server) còn truy xuất được bằng SHA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Tích hợp Scanning, Quét Pipeline & Xử lý báo sai"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tích hợp secret scanning tại máy phát triển, pull request và pipeline CI/CD như thế nào để ngăn secret mới bị đưa vào repository nhưng vẫn phát hiện được các giá trị đã tồn tại từ trước?"
+        knowledge: "Kiến trúc phòng vệ đa tầng (Defense-in-Depth) cho Secret Scanning: chặn sớm trước khi rời máy lập trình viên qua pre-commit hook; kiểm soát tại cổng đẩy mã/PR bằng push protection và quét diff commit mới để giữ tốc độ phản hồi nhanh; kết hợp quét toàn bộ lịch sử (full-history/scheduled scan) định kỳ để phát hiện secret tồn đọng hoặc rule nhận diện mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu công cụ báo một chuỗi có entropy cao trong dữ liệu kiểm thử là secret, bạn sẽ điều tra cảnh báo đó dựa trên những bằng chứng nào và thiết kế ngoại lệ ra sao để không bỏ qua những rò rỉ thật về sau?"
+        knowledge: "Quy trình phân loại và xử lý False Positive trong Secret Scanning: kiểm tra ngữ cảnh tệp/biến, tính hợp lệ cấu trúc (checksum, format) và xác minh thực tế liệu chuỗi có kết nối được tới dịch vụ thật hay không; nguyên lý viết ngoại lệ hẹp và an toàn (allowlist theo mã băm SHA/fingerprint của dòng cụ thể hoặc đường dẫn fixture kiểm thử tách biệt, tránh bỏ qua toàn bộ thư mục/rule rộng) kèm phê duyệt và giải trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi pipeline vô tình ghi token vào log, build artifact hoặc cache, bạn sẽ tìm các bản sao có thể tiếp cận được và xác định phạm vi ảnh hưởng như thế nào ngoài việc kiểm tra mã nguồn?"
+        knowledge: "Bề mặt rò rỉ secret ngoài Git repository trong hệ sinh thái CI/CD: rà soát log job build/deploy, workflow/build artifacts (JAR, container image layers, báo cáo debug/env dump), CI cache và bản sao lưu từ hệ thống tổng hợp log (SIEM/log aggregator); đánh giá ai có quyền đọc từng kho lưu trữ đó để xác định phạm vi tiếp xúc thực tế và xóa sạch hoặc cô lập các bản sao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Ưu tiên cảnh báo, Thu hồi & Xoay khóa khi rò rỉ"
+    questions:
+      - index: 0
+        question: "Bạn sẽ ưu tiên xử lý các phát hiện secret scanning như thế nào khi các cảnh báo khác nhau về quyền truy cập, thời gian bị lộ, mức độ công khai và bằng chứng sử dụng trái phép?"
+        knowledge: "Mô hình phân tầng mức độ khẩn cấp (Severity & Triage Matrix) cho secret bị lộ: ưu tiên cao nhất cho secret còn hiệu lực (verified active), lộ trên repository/artifact công khai, có đặc quyền production/admin hoặc có dấu hiệu truy cập bất thường trong audit log; phân biệt rõ với secret đã hết hạn, chỉ thuộc môi trường sandbox cô lập hoặc giá trị giả lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu một access token bị commit lên repository công khai rồi được xóa bằng commit mới, bạn sẽ tổ chức thu hồi, xoay khóa và xử lý lịch sử Git theo thứ tự nào để kiểm soát rủi ro còn sót lại?"
+        knowledge: "Nguyên tắc vàng xử lý sự cố lộ secret trên kho công khai: coi giá trị đã bị sao chép ngay lập tức khi push lên public; ưu tiên thu hồi (revoke) và xoay vòng (rotate) token cũ trước tiên để cắt đứt rủi ro khai thác tức thì, sau đó mới rà soát audit log lạm dụng và cân nhắc viết lại lịch sử Git (git filter-repo/BFG, cảnh báo rủi ro fork/clone đã đồng bộ) cùng dọn dẹp cache/PR."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Một credential đang được nhiều dịch vụ production sử dụng bị phát hiện rò rỉ, bạn sẽ phối hợp thay thế credential và kiểm tra hệ thống như thế nào để giảm nguy cơ gián đoạn và tránh tiếp tục dùng giá trị cũ?"
+        knowledge: "Kỹ thuật xoay khóa không gián đoạn (Zero-Downtime Credential Rotation) trong hệ thống phân tán: áp dụng cơ chế dual-key/overlap window (phát hành credential mới song song, cập nhật dần toàn bộ dịch vụ tiêu thụ qua Secrets Manager và cấu hình reload); giám sát telemetry/audit log xác nhận không còn kết nối nào dùng khóa cũ trước khi thu hồi dứt điểm khóa bị lộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Nếu khóa riêng dùng để ký artifact phát hành bị lộ, bạn sẽ đánh giá tính tin cậy của các bản phát hành đã ký và xác định những hành động khắc phục nào đối với khóa, hệ thống xác minh chữ ký và người dùng?"
+        knowledge: "Hệ quả đặc thù khi lộ khóa ký phần mềm (Code/Artifact Signing Key Compromise): khóa bị lộ không chỉ ảnh hưởng tương lai mà còn khiến kẻ tấn công ký giả mạo phần mềm trông hợp lệ; cần thu hồi chứng chỉ/khóa (CRL/OCSP/trust root update), kiểm toán toàn bộ artifact đã phát hành đối chiếu với build provenance/transparency log từ thời điểm nghi lộ, phát hành khóa ký mới và thông báo cập nhật trust store tới người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Ngăn ngừa tái rò rỉ & Quản trị quy trình Secret Scanning"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế cách cấp thông tin xác thực cho các job CI/CD như thế nào để giảm việc lưu secret dài hạn trong repository, giới hạn quyền của runner và kiểm soát khả năng secret xuất hiện trong log?"
+        knowledge: "Nguyên lý xác thực không dùng bí mật tĩnh (Secretless CI/CD Authentication): thay thế khóa dài hạn bằng liên kết OIDC cấp token ngắn hạn theo ngữ cảnh nhánh/environment; giới hạn phạm vi secrets theo từng environment và tách biệt runner theo mức độ tin cậy; áp dụng cơ chế che giấu tự động trên luồng stdout/stderr (secret masking), tắt debug trace khi xử lý biến nhạy cảm và không truyền secret qua đối số dòng lệnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xây dựng quy trình quản lý cảnh báo secret scanning như thế nào để xác định người chịu trách nhiệm, ghi nhận bằng chứng xử lý, giới hạn thời hạn ngoại lệ và theo dõi liệu secret có bị đưa trở lại mã nguồn?"
+        knowledge: "Mô hình quản trị vòng đời cảnh báo (Alert Governance & Metrics) cho Secret Scanning: gắn quyền sở hữu cảnh báo theo CODEOWNERS/nhóm dịch vụ kèm SLA khắc phục; chuẩn hóa trạng thái đóng cảnh báo yêu cầu bằng chứng thu hồi/xoay khóa; áp dụng ngoại lệ có ngày hết hạn tự động nhắc rà soát; và theo dõi chỉ số MTTR, tỷ lệ tái rò rỉ (regression) để cải tiến đào tạo và rule chặn."
+        answer: ""
+        readmeRelated:
+          anchorList: []

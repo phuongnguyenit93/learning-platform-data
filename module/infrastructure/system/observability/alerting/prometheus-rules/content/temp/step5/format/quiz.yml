@@ -1,0 +1,805 @@
+quiz:
+  - groupID: 1
+    groupName: "Cấu trúc Rule, Ngưỡng và Thời gian Kích hoạt"
+    questions:
+      - index: 0
+        question: "Recording rule của Prometheus được dùng chủ yếu để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi notification trực tiếp khi vượt một threshold"
+            explanation: "Việc phát hiện ngưỡng sự cố và đẩy cảnh báo tới Alertmanager là nhiệm vụ của alerting rule (`alert`), không phải recording rule."
+          - id: B
+            answer: "Thêm relabeling trước khi scrape metric nguồn"
+            explanation: "Relabeling trước khi lưu mẫu (`relabel_configs` hoặc `metric_relabel_configs`) được cấu hình trong `scrape_configs`, không thực hiện bằng recording rule."
+          - id: C
+            answer: "Duy trì trạng thái silence trong Alertmanager"
+            explanation: "Silence được tạo và lưu trữ bởi Alertmanager để tắt thông báo tạm thời, hoàn toàn độc lập với recording rule của Prometheus."
+          - id: D
+            answer: "Tạo time series mới từ biểu thức được tính trước"
+            explanation: "Chính xác. Recording rule định kỳ tính toán các biểu thức PromQL nặng hoặc dùng chung nhiều nơi rồi ghi kết quả thành time series mới trong TSDB để dashboard và alert truy vấn nhanh hơn."
+        correctAnswerId: D
+      - index: 1
+        question: "Một recording rule dùng hai trường YAML cốt lõi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khai báo `receiver` và `expr` trong một rule"
+            explanation: "Trường `receiver` thuộc cấu hình routing trong Alertmanager (`alertmanager.yml`), không nằm trong cú pháp rule của Prometheus."
+          - id: B
+            answer: "Khai báo `scrape` và `expr` trong cùng rule"
+            explanation: "Prometheus không có trường `scrape` trong định nghĩa rule; cấu hình thu thập metric nằm ở `scrape_configs`."
+          - id: C
+            answer: "Khai báo `record` và `expr` trong cùng một rule"
+            explanation: "Chính xác. Trong file rule Prometheus, recording rule bắt buộc dùng `record` (tên metric mới, thường theo quy ước `level:metric:operations`) và `expr` (biểu thức PromQL)."
+          - id: D
+            answer: "Khai báo `alert` và `expr` trong cùng một rule"
+            explanation: "Cặp trường `alert` và `expr` dùng để định nghĩa alerting rule chứ không phải recording rule."
+        correctAnswerId: C
+      - index: 2
+        question: "Một alerting rule được nhận biết bởi những trường YAML nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khai báo `alert` và `expr` cho điều kiện cảnh báo"
+            explanation: "Chính xác. Alerting rule khai báo tên cảnh báo qua trường `alert` cùng biểu thức điều kiện PromQL qua trường `expr` (kèm các trường tùy chọn như `for`, `labels`, `annotations`)."
+          - id: B
+            answer: "Khai báo `route` và `expr` cho điều kiện cảnh báo"
+            explanation: "`route` là khối cấu hình phân luồng thông báo trong Alertmanager, không phải khóa định danh alerting rule trong Prometheus."
+          - id: C
+            answer: "Khai báo `record` và `expr` cho điều kiện cảnh báo"
+            explanation: "Cặp `record` và `expr` xác định một recording rule để tạo chuỗi thời gian mới chứ không sinh ra cảnh báo."
+          - id: D
+            answer: "Khai báo `target` và `expr` cho điều kiện cảnh báo"
+            explanation: "Cấu hình Prometheus rule không sử dụng khóa `target` để khai báo điều kiện cảnh báo."
+        correctAnswerId: A
+      - index: 3
+        question: "Cấu trúc file rule Prometheus tổ chức nhiều rule ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trong `groups`, mỗi nhóm có `name` và `rules`"
+            explanation: "Chính xác. Schema chuẩn của Prometheus rule file có khóa gốc `groups`, chứa danh sách các nhóm với `name` (và tùy chọn `interval`, `limit`) cùng danh sách `rules`."
+          - id: B
+            answer: "Trong `targets`, mỗi nhóm có `name` và `rules`"
+            explanation: "`targets` dùng trong `static_configs` của cấu hình scrape để liệt kê endpoint, không phải khóa gốc của file rule."
+          - id: C
+            answer: "Trong `receivers`, mỗi nhóm có `name` và `rules`"
+            explanation: "`receivers` là cấu hình đích nhận thông báo của Alertmanager, không phải cấu trúc nhóm rule của Prometheus."
+          - id: D
+            answer: "Trong `scrapes`, mỗi nhóm có `name` và `rules`"
+            explanation: "Prometheus không dùng khóa `scrapes` để tổ chức recording hoặc alerting rule."
+        correctAnswerId: A
+      - index: 4
+        question: "Muốn đổi chu kỳ đánh giá riêng cho một rule group, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thiết lập `scrape_timeout` trên rule group"
+            explanation: "`scrape_timeout` quy định thời gian chờ tối đa khi Prometheus scrape HTTP từ target, không áp dụng cho rule group."
+          - id: B
+            answer: "Thiết lập `for` trên rule group được chọn"
+            explanation: "`for` là thuộc tính trên từng alerting rule để giữ trạng thái pending trước khi firing, không đặt ở cấp rule group để đổi chu kỳ đánh giá."
+          - id: C
+            answer: "Thiết lập `interval` trên rule group được chọn"
+            explanation: "Chính xác. Khai báo `interval` ngay trong đối tượng của một group trong `groups` sẽ ghi đè `global.evaluation_interval` riêng cho nhóm rule đó."
+          - id: D
+            answer: "Thiết lập `repeat_interval` trên rule group"
+            explanation: "`repeat_interval` là tham số của Alertmanager route quy định tần suất gửi lại thông báo, không điều khiển chu kỳ đánh giá PromQL."
+        correctAnswerId: C
+      - index: 5
+        question: "`for: 5m` trong alerting rule có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thông báo được lặp mỗi năm phút sau firing"
+            explanation: "Chu kỳ lặp lại thông báo khi alert chưa hết là `repeat_interval` trong Alertmanager, không phải `for` trong Prometheus."
+          - id: B
+            answer: "Điều kiện phải tiếp tục khớp đủ năm phút"
+            explanation: "Chính xác. Với `for: 5m`, sau khi biểu thức `expr` bắt đầu trả kết quả, alert ở trạng thái `pending` và chỉ chuyển sang `firing` nếu điều kiện duy trì liên tục đủ 5 phút."
+          - id: C
+            answer: "Prometheus chỉ đánh giá rule mỗi năm phút"
+            explanation: "Tần suất chạy rule phụ thuộc vào `interval` của group (hoặc `evaluation_interval` toàn cục), không phụ thuộc vào `for`."
+          - id: D
+            answer: "Biểu thức PromQL chỉ đọc dữ liệu năm phút"
+            explanation: "Khoảng thời gian dữ liệu mà PromQL đọc được quyết định bởi range selector (như `[5m]`) trong `expr`, độc lập với thời gian chờ `for`."
+        correctAnswerId: B
+      - index: 6
+        question: "Nếu alerting rule không khai báo `for`, khi nào alert có thể firing?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sau khi Alertmanager gửi notification đầu"
+            explanation: "Alert chuyển sang `firing` tại Prometheus trước rồi mới được đẩy tới Alertmanager để gửi notification, không phải ngược lại."
+          - id: B
+            answer: "Sau khi target được scrape đủ năm phút"
+            explanation: "Thời gian hoạt động hay lịch sử scrape của target không tự động tạo độ trễ 5 phút nếu rule không đặt `for`."
+          - id: C
+            answer: "Sau ít nhất hai lần đánh giá thỏa biểu thức"
+            explanation: "Khi không có `for` (mặc định `0s`), Prometheus không yêu cầu chờ sang chu kỳ đánh giá thứ hai mới firing."
+          - id: D
+            answer: "Ngay tại lần đánh giá đầu tiên thỏa biểu thức"
+            explanation: "Chính xác. Khi bỏ qua `for` (tức `for: 0s`), ngay ở lần đánh giá đầu tiên mà `expr` trả về vector khác rỗng, alert chuyển thẳng sang trạng thái `firing`."
+        correctAnswerId: D
+      - index: 7
+        question: "`keep_firing_for: 3m` trong alerting rule hỗ trợ mục tiêu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lặp notification sau mỗi ba phút không đổi"
+            explanation: "Lặp notification khi alert vẫn đang firing do `repeat_interval` của Alertmanager quyết định."
+          - id: B
+            answer: "Giữ trạng thái firing tạm thời sau khi điều kiện hết"
+            explanation: "Chính xác. `keep_firing_for` giữ alert tiếp tục ở trạng thái `firing` thêm một khoảng thời gian sau khi `expr` ngừng khớp, giúp chống flapping khi chỉ số dao động quanh ngưỡng."
+          - id: C
+            answer: "Chờ ba phút trước khi một alert được firing"
+            explanation: "Chờ trước khi chuyển từ `pending` sang `firing` là chức năng của `for`, ngược với `keep_firing_for` áp dụng lúc điều kiện vừa hết."
+          - id: D
+            answer: "Đánh giá lại rule sau mỗi ba phút liên tục"
+            explanation: "Chu kỳ đánh giá rule được điều chỉnh bởi trường `interval` trên group chứ không phải `keep_firing_for`."
+        correctAnswerId: B
+      - index: 8
+        question: "Trạng thái pending của một alert có `for` được hiểu như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Alertmanager đã gửi thông báo nhưng đang đợi ACK"
+            explanation: "Alert ở trạng thái `pending` chưa được Prometheus gửi sang Alertmanager để phát thông báo."
+          - id: B
+            answer: "Target đã bị xóa khỏi toàn bộ service discovery"
+            explanation: "Việc target biến mất khỏi service discovery thường làm series mất dữ liệu thay vì đưa alert vào trạng thái `pending`."
+          - id: C
+            answer: "Điều kiện đã hết khớp sau khi từng firing trước đó"
+            explanation: "Khi điều kiện hết khớp (và qua cả `keep_firing_for` nếu có), alert chuyển sang trạng thái `inactive`/resolved chứ không phải `pending`."
+          - id: D
+            answer: "Điều kiện đang khớp nhưng chưa đủ thời gian `for`"
+            explanation: "Chính xác. Trạng thái `pending` cho biết biểu thức `expr` đã thỏa cho bộ nhãn đó nhưng thời gian duy trì liên tục chưa đạt ngưỡng `for` để kích hoạt `firing`."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "PromQL cho Cảnh báo và Xử lý Thiếu dữ liệu"
+    questions:
+      - index: 0
+        question: "Biểu thức `up{job=\"api\"} == 0` thường phát hiện trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Target thuộc job api có latency request tăng cao"
+            explanation: "Metric `up` chỉ phản ánh việc Prometheus có scrape thành công endpoint `/metrics` hay không, không đo độ trễ của các API nghiệp vụ."
+          - id: B
+            answer: "Target thuộc job api đã biến mất khỏi cấu hình scrape"
+            explanation: "Nếu target biến mất khỏi cấu hình scrape hoặc service discovery, series `up` không còn được tạo mới và sẽ vắng mặt thay vì mang giá trị 0."
+          - id: C
+            answer: "Target thuộc job api trả về HTTP lỗi ở ứng dụng"
+            explanation: "Các mã lỗi HTTP nghiệp vụ của ứng dụng không làm `up` bằng 0 miễn là endpoint scrape metric vẫn trả về HTTP 200 cho Prometheus."
+          - id: D
+            answer: "Target thuộc job api có lần scrape không thành công"
+            explanation: "Chính xác. Prometheus tự sinh metric `up` cho mỗi target đang cấu hình: `1` nếu scrape thành công và `0` nếu lần scrape gần nhất bị lỗi hoặc timeout."
+        correctAnswerId: D
+      - index: 1
+        question: "Biểu thức `absent(up{job=\"api\"})` hữu ích trong tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có một time series `up` mang giá trị bằng 0"
+            explanation: "Khi tồn tại series `up` với giá trị `0`, time series vẫn có mặt nên `absent(...)` trả về vector rỗng (không kích hoạt)."
+          - id: B
+            answer: "Có một time series `up` mang giá trị bằng 1"
+            explanation: "Khi `up` đang tồn tại với giá trị `1`, bộ lọc có dữ liệu nên `absent(...)` trả về rỗng."
+          - id: C
+            answer: "Không có time series `up` nào khớp job api"
+            explanation: "Chính xác. Hàm `absent()` trả về một vector đơn giá trị `1` khi biểu thức đầu vào không khớp với bất kỳ time series nào (ví dụ job mất sạch target trong service discovery)."
+          - id: D
+            answer: "Có nhiều time series `up` đang đổi instance"
+            explanation: "Miễn vẫn còn ít nhất một series khớp `up{job='api'}`, `absent()` trả về rỗng bất kể các instance đang thay đổi."
+        correctAnswerId: C
+      - index: 2
+        question: "`absent_over_time(foo[10m])` kiểm tra điều kiện nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không có mẫu foo nào trong khoảng mười phút"
+            explanation: "Chính xác. `absent_over_time` đánh giá trên range vector và trả về vector đơn giá trị `1` nếu không có bất kỳ mẫu dữ liệu nào được ghi cho bộ chọn đó trong suốt 10 phút qua."
+          - id: B
+            answer: "Giá trị foo trung bình giảm trong mười phút"
+            explanation: "Để theo dõi xu hướng giảm của giá trị mẫu đang tồn tại, cần dùng các hàm như `deriv` hoặc `delta`, không phải `absent_over_time`."
+          - id: C
+            answer: "Giá trị foo cực đại vượt ngưỡng mười phút"
+            explanation: "Tìm giá trị cực đại trong cửa sổ thời gian là chức năng của `max_over_time`, không phải `absent_over_time`."
+          - id: D
+            answer: "Có mẫu foo bằng không trong mười phút liên tiếp"
+            explanation: "Nếu `foo` có các mẫu mang giá trị `0`, dữ liệu vẫn tồn tại trong TSDB nên `absent_over_time` trả về vector rỗng."
+        correctAnswerId: A
+      - index: 3
+        question: "Vì sao so sánh `http_requests_total == 0` không đủ để nhận biết metric biến mất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Series không tồn tại tự động được Prometheus gán bằng 0"
+            explanation: "Prometheus không tự điền giá trị `0` cho các time series chưa từng tồn tại hoặc đã bị đánh dấu stale."
+          - id: B
+            answer: "Series không tồn tại trả về vector rỗng thay vì giá trị 0"
+            explanation: "Chính xác. Trong PromQL, bộ chọn không khớp series nào sẽ trả về instant vector rỗng; phép toán `== 0` trên vector rỗng vẫn ra vector rỗng nên alert không firing."
+          - id: C
+            answer: "Series không tồn tại tự động chuyển thành alert mức critical"
+            explanation: "Prometheus không tự sinh alert critical khi một metric biến mất trừ khi bạn chủ động viết rule dùng `absent` hoặc `absent_over_time`."
+          - id: D
+            answer: "Series không tồn tại sẽ được Alertmanager bù mẫu mặc định"
+            explanation: "Alertmanager chỉ nhận các alert đã được Prometheus đánh giá và gửi sang, không có quyền tạo hay bù mẫu metric trong TSDB."
+        correctAnswerId: B
+      - index: 4
+        question: "Rủi ro khi dùng `metric or vector(0)` không kiểm soát trong alert là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có thể sửa nhãn instance của metric nguồn"
+            explanation: "Toán tử `or vector(0)` trả về một series không nhãn nếu vế trái rỗng chứ không chỉnh sửa nhãn của các series đang có sẵn."
+          - id: B
+            answer: "Có thể buộc mọi counter quay về giá trị đầu"
+            explanation: "Biểu thức PromQL chỉ thực hiện truy vấn đọc, không làm reset giá trị counter trên target hay trong TSDB."
+          - id: C
+            answer: "Có thể che việc mất metric bằng giá trị mặc định 0"
+            explanation: "Chính xác. Khi metric ngừng thu thập hoặc bị sai tên nhãn, `or vector(0)` ép kết quả về `0` khiến hệ thống trông như có `0 lỗi` thay vì phát hiện mất telemetry."
+          - id: D
+            answer: "Có thể tự tạo lại target không còn được scrape"
+            explanation: "`vector(0)` chỉ tạo giá trị tạm thời ở thời điểm truy vấn, không thể khôi phục target trong service discovery."
+        correctAnswerId: C
+      - index: 5
+        question: "`rate(http_requests_total[5m])` thường ước tính giá trị gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số lượng instance còn healthy trong 5 phút"
+            explanation: "`rate()` tính tốc độ thay đổi trên một counter, không đếm số lượng instance healthy."
+          - id: B
+            answer: "Tổng số request tuyệt đối kể từ khi server chạy"
+            explanation: "Giá trị tích lũy tuyệt đối của chính counter mới biểu thị tổng số request từ lúc tiến trình khởi động (nếu chưa reset); `rate()` chia theo giây."
+          - id: C
+            answer: "Độ trễ trung bình của các request trong 5 phút"
+            explanation: "Tốc độ tăng của `http_requests_total` cho biết throughput (RPS), không phải thời gian phản hồi (latency)."
+          - id: D
+            answer: "Tốc độ tăng counter mỗi giây trên cửa sổ 5 phút"
+            explanation: "Chính xác. Hàm `rate()` tính mức tăng trung bình mỗi giây của một counter trong cửa sổ 5 phút và tự động xử lý trường hợp counter bị reset."
+        correctAnswerId: D
+      - index: 6
+        question: "`increase(errors_total[1h])` chủ yếu dùng để tính gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tốc độ tăng counter mỗi giây của một giờ"
+            explanation: "Tốc độ tăng mỗi giây là kết quả của `rate(errors_total[1h])`, còn `increase` nhân tốc độ đó với số giây trong khoảng `1h`."
+          - id: B
+            answer: "Lượng tăng counter ước tính trong một giờ"
+            explanation: "Chính xác. `increase()` ước tính tổng mức tăng của counter trong toàn bộ khoảng thời gian chỉ định (`1h`), có ngoại suy và bù counter reset."
+          - id: C
+            answer: "Giá trị trung bình gauge trong một giờ"
+            explanation: "Giá trị trung bình theo thời gian cho metric dạng gauge dùng `avg_over_time()`, không dùng `increase()`."
+          - id: D
+            answer: "Số lượng label khác nhau trong một giờ"
+            explanation: "`increase()` tính hiệu số giá trị counter, không đếm cardinality của các nhãn."
+        correctAnswerId: B
+      - index: 7
+        question: "Biểu thức `sum by (job) (rate(requests_total[5m]))` trả về dữ liệu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tốc độ request cộng theo mỗi nhãn job"
+            explanation: "Chính xác. Toán tử `sum by (job)` gộp tất cả các series (qua mọi instance, path...) có cùng giá trị nhãn `job` và giữ lại duy nhất nhãn `job`."
+          - id: B
+            answer: "Trung vị thời gian phản hồi theo mỗi job"
+            explanation: "`requests_total` là bộ đếm số lượng request và phép cộng `sum` tính tổng lưu lượng, không tính trung vị latency."
+          - id: C
+            answer: "Tốc độ request riêng theo mỗi nhãn instance"
+            explanation: "Vì dùng `sum by (job)`, nhãn `instance` đã bị loại bỏ trong quá trình cộng gộp; muốn giữ phải ghi `by (job, instance)`."
+          - id: D
+            answer: "Tổng số request đã ghi theo mỗi nhãn job"
+            explanation: "Bên trong `sum` đang dùng hàm `rate(...[5m])` nên đơn vị kết quả là số request trên giây (RPS) chứ không phải tổng tích lũy tuyệt đối."
+        correctAnswerId: A
+      - index: 8
+        question: "Cách tính tỷ lệ lỗi HTTP 5xx bằng PromQL nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lấy tổng counter 5xx cộng tổng counter 2xx"
+            explanation: "Phép cộng tổng các counter chỉ ra số lượng yêu cầu tuyệt đối chứ không cho ra tỷ lệ lỗi (error ratio)."
+          - id: B
+            answer: "Lấy rate 5xx chia số instance đang healthy"
+            explanation: "Chia rate 5xx cho số instance chỉ ra số lỗi mỗi giây trung bình trên mỗi instance, không phải tỷ lệ lỗi trên tổng số request."
+          - id: C
+            answer: "Lấy tổng latency 5xx chia tổng latency 2xx"
+            explanation: "Chia tổng thời gian phản hồi không đo tỷ lệ số lượng request bị lỗi 5xx trên tổng lưu lượng."
+          - id: D
+            answer: "Lấy tổng rate 5xx chia tổng rate mọi request"
+            explanation: "Chính xác. Chia `sum(rate(http_requests_total{status=~'5..'}[5m]))` cho `sum(rate(http_requests_total[5m]))` cho ra tỷ lệ phần trăm request lỗi chính xác theo thời gian."
+        correctAnswerId: D
+      - index: 9
+        question: "Muốn ước lượng p95 latency bằng histogram cổ điển, dùng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `increase` của metric tổng số request"
+            explanation: "Metric tổng số request (`_count`) chỉ cho biết số lượng yêu cầu chứ không chứa phân bố độ trễ theo các bucket."
+          - id: B
+            answer: "Dùng `histogram_quantile` trên rate bucket cộng gộp"
+            explanation: "Chính xác. Với Prometheus classic histogram, cần lấy `rate(<metric>_bucket[5m])`, cộng gộp theo `le` (`sum by (le, ...)`) rồi truyền vào `histogram_quantile(0.95, ...)`."
+          - id: C
+            answer: "Dùng `quantile` trực tiếp trên metric `_count`"
+            explanation: "Hàm `quantile()` tính phân vị trên các giá trị hiện có của một tập series instant vector chứ không nội suy từ các bucket của histogram."
+          - id: D
+            answer: "Dùng `avg_over_time` trực tiếp trên counter bucket"
+            explanation: "Bucket của histogram là counter tăng đơn điệu (cumulative), nên dùng `avg_over_time` không cho ra phân vị độ trễ p95."
+        correctAnswerId: B
+      - index: 10
+        question: "Khi gom histogram bucket theo service để tính quantile, nhãn nào cần được giữ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ nhãn `service` và loại bỏ nhãn `le`"
+            explanation: "Nếu bỏ nhãn `le` (less than or equal), mọi bucket sẽ bị gộp mất ranh giới và `histogram_quantile` sẽ báo lỗi hoặc không tính được."
+          - id: B
+            answer: "Giữ nhãn `instance` và loại bỏ nhãn `service`"
+            explanation: "Giữ `instance` mà bỏ `service` sẽ tính riêng từng instance (không gom theo service) và đồng thời làm mất nhãn `le` bắt buộc."
+          - id: C
+            answer: "Giữ nhãn `le` cùng với nhãn `service`"
+            explanation: "Chính xác. Biểu thức `sum by (service, le) (rate(..._bucket[5m]))` giữ `le` để `histogram_quantile` nội suy được phân vị và giữ `service` để tách kết quả theo từng dịch vụ."
+          - id: D
+            answer: "Giữ nhãn `le` và loại bỏ nhãn `service`"
+            explanation: "Nếu chỉ giữ `le` mà bỏ `service`, mọi service sẽ bị cộng dồn thành một phân vị chung duy nhất thay vì tính riêng theo service."
+        correctAnswerId: C
+      - index: 11
+        question: "Hàm `avg_over_time(cpu_usage[10m])` phù hợp cho trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tính trung bình gauge CPU trong mười phút"
+            explanation: "Chính xác. `cpu_usage` là metric dạng gauge (giá trị lên xuống tức thời), nên `avg_over_time` tính trung bình cộng tất cả các mẫu thu thập được trong 10 phút."
+          - id: B
+            answer: "Tính tổng số bucket CPU trong mười phút"
+            explanation: "`avg_over_time` tính giá trị trung bình của một range vector chứ không cộng dồn hay đếm bucket histogram."
+          - id: C
+            answer: "Tính tốc độ scrape CPU trong mười phút"
+            explanation: "Tốc độ scrape phụ thuộc `scrape_interval`, không phải giá trị trung bình của bản thân metric `cpu_usage`."
+          - id: D
+            answer: "Tính lượng tăng counter CPU trong mười phút"
+            explanation: "Với metric counter tăng liên tục (như `cpu_seconds_total`), cần dùng `increase` hoặc `rate` thay vì `avg_over_time`."
+        correctAnswerId: A
+      - index: 12
+        question: "Khác nhau chính giữa `for: 10m` và `rate(counter[10m])` là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`for` đổi lịch scrape; `rate` đổi lịch evaluation"
+            explanation: "Cả `for` và `rate` đều không thay đổi `scrape_interval` hay `evaluation_interval` đã cấu hình."
+          - id: B
+            answer: "`for` tính tốc độ cửa sổ; `rate` trì hoãn firing"
+            explanation: "Phát biểu này đảo ngược hoàn toàn vai trò của hai khái niệm: `rate` tính tốc độ theo cửa sổ dữ liệu, còn `for` trì hoãn chuyển sang firing."
+          - id: C
+            answer: "`for` chỉ dùng khi có counter; `rate` chỉ dùng gauge"
+            explanation: "Thực tế ngược lại: `rate` chỉ dùng cho counter (không dùng cho gauge), còn `for` dùng được cho mọi biểu thức alerting rule."
+          - id: D
+            answer: "`for` đòi điều kiện bền; `rate` tính tốc độ cửa sổ"
+            explanation: "Chính xác. `rate(counter[10m])` làm mượt dữ liệu bằng cách tính tốc độ tăng trung bình mỗi giây trên cửa sổ 10 phút, còn `for: 10m` yêu cầu điều kiện cảnh báo duy trì liên tục 10 phút trước khi firing."
+        correctAnswerId: D
+      - index: 13
+        question: "Các rule trong cùng một group Prometheus thường được đánh giá theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đánh giá ngẫu nhiên không theo thứ tự khai báo"
+            explanation: "Prometheus không chạy ngẫu nhiên các rule trong cùng một group vì các rule sau có thể phụ thuộc vào recording rule khai báo phía trên."
+          - id: B
+            answer: "Đánh giá tuần tự theo thứ tự rule trong group"
+            explanation: "Chính xác. Các rule trong cùng một group được thực thi tuần tự từ trên xuống dưới trong mỗi chu kỳ, đảm bảo alerting rule dùng được ngay kết quả của recording rule đặt trước nó."
+          - id: C
+            answer: "Đánh giá theo severity từ thấp đến cao trong group"
+            explanation: "Prometheus thực thi theo vị trí khai báo trong danh sách `rules` chứ không sắp xếp lại dựa trên nhãn `severity`."
+          - id: D
+            answer: "Đánh giá khi Alertmanager yêu cầu từng rule"
+            explanation: "Prometheus chủ động đánh giá các rule theo `interval` rồi đẩy alert sang Alertmanager, không chờ Alertmanager truy vấn theo yêu cầu."
+        correctAnswerId: B
+      - index: 14
+        question: "Nếu điều kiện PromQL hết khớp khi alert vẫn pending, thời gian `for` sẽ thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khoảng chờ pending bị đặt lại cho lần khớp sau"
+            explanation: "Chính xác. Chỉ cần một lần đánh giá mà điều kiện không còn khớp khi đang ở trạng thái `pending`, alert trở về `inactive` và đồng hồ đếm `for` sẽ bắt đầu lại từ đầu ở lần khớp kế tiếp."
+          - id: B
+            answer: "Khoảng chờ pending chuyển sang Alertmanager lưu"
+            explanation: "Alert đang ở trạng thái `pending` hoàn toàn nằm nội bộ trong Prometheus và chưa hề được gửi sang Alertmanager."
+          - id: C
+            answer: "Khoảng chờ pending được tăng gấp đôi khi sai"
+            explanation: "Prometheus không áp dụng exponential backoff cho thời gian `for`; giá trị ngưỡng `for` luôn cố định theo cấu hình rule."
+          - id: D
+            answer: "Khoảng chờ pending tiếp tục cộng qua mọi lần sai"
+            explanation: "`for` yêu cầu điều kiện thỏa liên tục không ngắt quãng, không cộng dồn thời gian rời rạc qua các lần tắt mở."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "Nhãn, Annotation và Tích hợp Alertmanager"
+    questions:
+      - index: 0
+        question: "Nhãn `severity: critical` trên alert thường hữu ích cho việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phân loại và định tuyến cảnh báo theo mức độ"
+            explanation: "Chính xác. Alertmanager sử dụng bộ lọc matchers trên nhãn (như `severity: critical`) trong cây `route` để quyết định gửi tin nhắn khẩn cấp qua PagerDuty/SMS hay chỉ đẩy Slack cho mức `warning`."
+          - id: B
+            answer: "Định nghĩa thời gian đánh giá theo mức độ"
+            explanation: "Chu kỳ đánh giá rule phụ thuộc vào trường `interval` của rule group, không phụ thuộc vào nhãn `severity` gắn trên alert."
+          - id: C
+            answer: "Thay đổi cửa sổ range selector của PromQL"
+            explanation: "Nhãn `labels` được gắn vào kết quả đầu ra sau khi biểu thức `expr` đã thực thi, nên không thay đổi được range selector bên trong `expr`."
+          - id: D
+            answer: "Tự đổi số lần retry scrape theo mức độ"
+            explanation: "Nhãn trên alerting rule không điều khiển hành vi hay số lần thử lại khi Prometheus scrape target."
+        correctAnswerId: A
+      - index: 1
+        question: "Annotation `runbook_url` trong rule nên chứa nội dung gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấu hình scrape job và danh sách target"
+            explanation: "Annotation hiển thị ngữ cảnh xử lý cho người trực on-call, không phải nơi sao chép cấu hình scrape của Prometheus."
+          - id: B
+            answer: "Liên kết hướng dẫn điều tra và xử lý sự cố"
+            explanation: "Chính xác. `runbook_url` cung cấp đường dẫn trực tiếp tới tài liệu SOP/runbook giúp kỹ sư trực nhanh chóng kiểm tra nguyên nhân và thực hiện các bước khắc phục."
+          - id: C
+            answer: "Tên receiver mặc định trong Alertmanager"
+            explanation: "Việc chọn receiver thuộc cấu hình routing của Alertmanager dựa trên `labels`, không cấu hình qua annotation `runbook_url`."
+          - id: D
+            answer: "Giá trị nhãn dùng để phân biệt từng instance"
+            explanation: "Định danh từng instance đã có sẵn qua nhãn `instance` (trong `labels`) chứ không đặt vào `runbook_url`."
+        correctAnswerId: B
+      - index: 2
+        question: "Trong annotation, mẫu `{{ $labels.instance }}` thường dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chèn số lần rule được Prometheus reload"
+            explanation: "Biến template `$labels` truy cập bản đồ các nhãn của từng alert instance đang kích hoạt, không đếm số lần reload cấu hình."
+          - id: B
+            answer: "Chèn giá trị toàn bộ counter ở thời điểm scrape"
+            explanation: "Để hiển thị giá trị kết quả của biểu thức PromQL tại thời điểm đánh giá, template dùng `{{ $value }}` chứ không phải `$labels.instance`."
+          - id: C
+            answer: "Chèn giá trị nhãn instance của alert hiện tại"
+            explanation: "Chính xác. Khi đánh giá alert, Go template `{{ $labels.instance }}` thay thế bằng giá trị cụ thể của nhãn `instance` (như `10.0.1.5:8080`) vào nội dung thông báo."
+          - id: D
+            answer: "Chèn địa chỉ IP của Alertmanager đang chạy"
+            explanation: "`$labels.instance` xuất phát từ nhãn của time series kết quả biểu thức `expr`, không phải địa chỉ của Alertmanager."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi một nhãn nhận diện alert đổi giá trị, hệ quả thường gặp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Alert luôn giữ nguyên danh tính qua mọi nhãn đổi"
+            explanation: "Danh tính (fingerprint) của một alert được băm từ tập hợp tên alert và tất cả các cặp nhãn của nó, nên đổi nhãn sẽ làm đổi danh tính."
+          - id: B
+            answer: "Alert được chuyển thẳng thành recording rule mới"
+            explanation: "Thay đổi nhãn trên một alert đang chạy không bao giờ biến đổi alerting rule thành recording rule."
+          - id: C
+            answer: "Alert tự mất toàn bộ annotation trong cấu hình"
+            explanation: "Annotation vẫn được sinh lại từ template của rule; thay đổi nhãn chỉ ảnh hưởng tới danh tính định danh alert."
+          - id: D
+            answer: "Alert có thể được nhận diện như một thực thể mới"
+            explanation: "Chính xác. Vì Prometheus và Alertmanager định danh alert theo tập nhãn (fingerprint), khi giá trị một nhãn đổi, alert cũ có thể resolved và một alert mới xuất hiện (reset cả đồng hồ `for`)."
+        correctAnswerId: D
+      - index: 4
+        question: "Vì sao không nên dùng giá trị biến động liên tục làm label của alert?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dễ tạo nhiều danh tính alert và notification nhiễu"
+            explanation: "Chính xác. Đưa giá trị thay đổi liên tục (như `$value` hoặc timestamp) vào `labels` làm fingerprint thay đổi ở mỗi chu kỳ, gây tạo hàng loạt alert mới, mất khả năng khử trùng và spam thông báo."
+          - id: B
+            answer: "Buộc Alertmanager tự tăng scrape interval"
+            explanation: "Alertmanager không quản lý việc scrape của Prometheus và nhãn alert không làm thay đổi `scrape_interval`."
+          - id: C
+            answer: "Giúp mọi alert có chung danh tính không đổi"
+            explanation: "Ngược lại, giá trị nhãn biến động liên tục làm chia tách thành nhiều danh tính alert khác nhau thay vì giữ chung một danh tính."
+          - id: D
+            answer: "Làm rule group luôn đánh giá đúng một lần"
+            explanation: "Rule group vẫn chạy đều đặn theo `interval` bất kể nhãn của alert có biến động hay không."
+        correctAnswerId: A
+      - index: 5
+        question: "Vai trò chính của Alertmanager so với Prometheus alerting rules là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đọc biểu thức PromQL và quyết định alert pending"
+            explanation: "Việc thực thi PromQL và theo dõi trạng thái `pending`/`firing` là trách nhiệm của Prometheus server, không phải Alertmanager."
+          - id: B
+            answer: "Thu thập metric nguồn từ các exporter đang chạy"
+            explanation: "Thu thập metric từ các exporter qua HTTP scrape là vai trò của Prometheus server (hoặc agent), không phải Alertmanager."
+          - id: C
+            answer: "Lưu mẫu recording rule thành chuỗi thời gian"
+            explanation: "Recording rule và lưu trữ chuỗi thời gian diễn ra trong Prometheus TSDB."
+          - id: D
+            answer: "Định tuyến, gom nhóm, khử trùng và gửi thông báo"
+            explanation: "Chính xác. Alertmanager nhận các alert đang firing từ Prometheus rồi thực hiện deduplication, grouping, inhibition, silencing và route tới receiver (Slack, Email, PagerDuty...)."
+        correctAnswerId: D
+      - index: 6
+        question: "Silence trong Alertmanager tác động như thế nào đến alert đang firing?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi biểu thức của alerting rule sang giá trị sai"
+            explanation: "Alertmanager không can thiệp hay chỉnh sửa file cấu hình rule bên trong Prometheus."
+          - id: B
+            answer: "Chặn notification khớp nhãn trong khoảng đã đặt"
+            explanation: "Chính xác. Silence dùng bộ khớp nhãn (matchers) và khung thời gian hiệu lực để tạm tắt việc gửi thông báo cho các alert khớp điều kiện, rất hữu ích khi bảo trì."
+          - id: C
+            answer: "Ngừng mọi chu kỳ evaluation trên Prometheus"
+            explanation: "Prometheus vẫn tiếp tục đánh giá các alerting rule theo lịch bình thường dù Alertmanager đang silence alert đó."
+          - id: D
+            answer: "Xóa bản ghi time series gốc khỏi Prometheus"
+            explanation: "Silence chỉ chặn khâu phát thông báo ở Alertmanager, hoàn toàn không xóa dữ liệu metric trong Prometheus TSDB."
+        correctAnswerId: B
+      - index: 7
+        question: "Inhibition trong Alertmanager được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay nhãn service bằng nhãn receiver của nhóm"
+            explanation: "Inhibition không sửa đổi hay ghi đè nhãn `service` trên alert; nó chỉ quyết định việc triệt tiêu thông báo."
+          - id: B
+            answer: "Hoãn toàn bộ việc scrape target đang bị cảnh báo"
+            explanation: "Alertmanager không kiểm soát lịch scrape của Prometheus."
+          - id: C
+            answer: "Xóa rule group khi một alert đã gửi notification"
+            explanation: "Inhibition chỉ ẩn thông báo có điều kiện trong Alertmanager chứ không xóa rule trong Prometheus."
+          - id: D
+            answer: "Ức chế alert phụ khi alert khác thỏa điều kiện"
+            explanation: "Chính xác. `inhibit_rules` giúp tắt thông báo của các alert hệ quả (ví dụ `severity: warning` hoặc `PodNotReady`) khi một alert nguyên nhân gốc (như `ClusterDown`/`NodeDown`) cùng nhãn khớp đang firing."
+        correctAnswerId: D
+      - index: 8
+        question: "Tham số `group_wait` của Alertmanager kiểm soát thời điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khoảng đợi trước khi alerting rule đạt trạng thái firing"
+            explanation: "Khoảng đợi trước khi rule chuyển từ `pending` sang `firing` do `for` của Prometheus quy định, không phải `group_wait`."
+          - id: B
+            answer: "Khoảng lặp thông báo cũ của một nhóm không đổi"
+            explanation: "Thời gian chờ để lặp lại thông báo khi nhóm alert không có thay đổi mới là `repeat_interval`."
+          - id: C
+            answer: "Khoảng đợi trước notification đầu của một nhóm"
+            explanation: "Chính xác. Khi một nhóm alert mới được tạo, Alertmanager chờ khoảng `group_wait` (ví dụ 30s) để gom thêm các alert cùng nhóm phát sinh đồng thời trước khi gửi thông báo đầu tiên."
+          - id: D
+            answer: "Khoảng cách tối thiểu giữa hai lần scrape target"
+            explanation: "Khoảng cách giữa các lần scrape target được điều khiển bởi `scrape_interval` trong Prometheus."
+        correctAnswerId: C
+      - index: 9
+        question: "Tham số `repeat_interval` trong Alertmanager kiểm soát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi recording rule tạo mẫu time series mới"
+            explanation: "Chu kỳ tính toán recording rule do `interval` của rule group trong Prometheus quyết định."
+          - id: B
+            answer: "Khi chuyển alert pending sang trạng thái firing"
+            explanation: "Chuyển từ `pending` sang `firing` thuộc về tham số `for` trong Prometheus alerting rule."
+          - id: C
+            answer: "Khi lặp notification cho một nhóm chưa đổi"
+            explanation: "Chính xác. Nếu một nhóm alert vẫn tiếp tục firing và đã gửi thông báo thành công trước đó mà không có thay đổi nào, Alertmanager sẽ đợi đủ `repeat_interval` mới gửi lại thông báo nhắc."
+          - id: D
+            answer: "Khi bắt đầu scrape lại một target lỗi"
+            explanation: "Alertmanager không điều phối lịch scrape của Prometheus."
+        correctAnswerId: C
+      - index: 10
+        question: "Cấu hình `group_by: ['service']` trong Alertmanager chủ yếu nhằm mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gom time series cùng service để tăng tốc PromQL"
+            explanation: "`group_by` của Alertmanager chỉ áp dụng cho việc gom nhóm thông báo, không tối ưu hay gộp dữ liệu truy vấn PromQL."
+          - id: B
+            answer: "Gom alert có cùng nhãn service vào một nhóm"
+            explanation: "Chính xác. `group_by: ['service']` gộp tất cả alert firing có cùng giá trị nhãn `service` thành một thông báo tổng hợp duy nhất, tránh bão notification khi nhiều instance cùng lỗi."
+          - id: C
+            answer: "Gom rule group cùng service thành một file YAML"
+            explanation: "Cấu trúc file YAML rule do người vận hành tổ chức qua `rule_files`, không phụ thuộc vào `group_by` của Alertmanager."
+          - id: D
+            answer: "Gom target cùng service để thay đổi scrape interval"
+            explanation: "Scrape interval được cấu hình trong `scrape_configs` của Prometheus theo từng job chứ không theo `group_by` của Alertmanager."
+        correctAnswerId: B
+      - index: 11
+        question: "Khi alert bị silence, trạng thái đánh giá của Prometheus thường ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Alert tự động bị xóa khỏi bộ nhớ Prometheus"
+            explanation: "Silence diễn ra tại Alertmanager; Prometheus vẫn lưu trạng thái alert và tiếp tục hiển thị nó ở mục Alerts."
+          - id: B
+            answer: "Alert vẫn có thể firing dù notification bị chặn"
+            explanation: "Chính xác. Prometheus vẫn đánh giá biểu thức PromQL bình thường và giữ trạng thái `firing` (và `ALERTS` metric) trong khi Alertmanager chặn gửi notification ra ngoài."
+          - id: C
+            answer: "Metric nguồn tự đổi về số không trong PromQL"
+            explanation: "Silence không làm thay đổi giá trị của bất kỳ metric nào trong TSDB."
+          - id: D
+            answer: "Prometheus ngừng đánh giá rule tương ứng ngay"
+            explanation: "Prometheus không ngừng đánh giá rule khi có silence trên Alertmanager; bạn vẫn theo dõi được khi nào sự cố tự hết."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Theo dõi SLO và Quản lý Rule qua CI/CD"
+    questions:
+      - index: 0
+        question: "Với mục tiêu availability 99,9%, tỷ lệ lỗi được phép theo ngân sách là bao nhiêu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khoảng 1,0% lượng request trong kỳ SLO"
+            explanation: "1,0% tỷ lệ lỗi tương ứng với mức availability 99,0%, rộng gấp 10 lần ngân sách của SLO 99,9%."
+          - id: B
+            answer: "Khoảng 9,9% lượng request trong kỳ SLO"
+            explanation: "9,9% lỗi sẽ chỉ còn 90,1% availability, thấp hơn rất nhiều so với cam kết 99,9%."
+          - id: C
+            answer: "Khoảng 0,01% lượng request trong kỳ SLO"
+            explanation: "0,01% là ngân sách lỗi dành cho mục tiêu availability 99,99% (bốn số chín), chặt hơn gấp 10 lần so với 99,9%."
+          - id: D
+            answer: "Khoảng 0,1% lượng request trong kỳ SLO"
+            explanation: "Chính xác. Error budget = `100% - SLO` = `100% - 99,9%` = `0,1%` tổng lượng request hợp lệ trong kỳ đánh giá SLO."
+        correctAnswerId: D
+      - index: 1
+        question: "Burn rate bằng 10 đối với error budget SLO biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đang có mười lỗi tuyệt đối trong mỗi phút"
+            explanation: "Burn rate là đại lượng chuẩn hóa theo ngân sách lỗi (tốc độ lỗi hiện tại chia cho tỷ lệ lỗi cho phép), không phải số lượng lỗi tuyệt đối mỗi phút."
+          - id: B
+            answer: "Đang tiêu ngân sách lỗi nhanh gấp mười lần"
+            explanation: "Chính xác. Burn rate = 1 nghĩa là tiêu thụ hết 100% error budget đúng vào cuối kỳ SLO; burn rate = 10 nghĩa là tốc độ lỗi cao gấp 10 lần mức bền vững (sẽ cạn ngân sách trong 1/10 chu kỳ, ví dụ 3 ngày với SLO 30 ngày)."
+          - id: C
+            answer: "Đang có mười phần trăm request lỗi cố định"
+            explanation: "10% request lỗi tương ứng tỷ lệ lỗi tuyệt đối 0,1, còn burn rate 10 sẽ tương ứng 1% lỗi nếu SLO là 99,9%."
+          - id: D
+            answer: "Đang giảm ngân sách lỗi xuống còn mười phần"
+            explanation: "Burn rate đo tốc độ tiêu hao ngân sách theo thời gian thực chứ không cắt giảm hạn mức tổng của ngân sách SLO."
+        correctAnswerId: B
+      - index: 2
+        question: "Multi-window burn-rate alert thường dùng hai cửa sổ dài và ngắn để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ mọi alert ở pending qua toàn bộ chu kỳ SLO"
+            explanation: "Cảnh báo SLO cần phát hiện sớm khi sự cố đang đốt ngân sách nhanh chứ không đợi hết cả chu kỳ SLO."
+          - id: B
+            answer: "Loại bỏ nhu cầu đo tỷ lệ lỗi thực từ các request"
+            explanation: "Tất cả burn-rate alert đều tính trực tiếp dựa trên tỷ lệ lỗi thực tế (SLI) của các request."
+          - id: C
+            answer: "Kết hợp độ bền tín hiệu với phát hiện lỗi đang xảy ra"
+            explanation: "Chính xác. Cửa sổ dài (ví dụ `1h`) xác nhận lượng lỗi tích lũy đủ đáng kể (precision), còn cửa sổ ngắn (ví dụ `5m`) đảm bảo sự cố vẫn đang tiếp diễn lúc cảnh báo kích hoạt và nhanh chóng tắt khi đã khắc phục."
+          - id: D
+            answer: "Bảo đảm mọi sự cố kéo dài dưới một phút đều firing"
+            explanation: "Cảnh báo burn-rate theo SLO được thiết kế để bỏ qua các nhiễu thoáng qua rất ngắn không đe dọa error budget."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi một target biến mất khỏi discovery, cách theo dõi nào giảm nguy cơ bỏ sót?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Theo dõi riêng biểu thức `up == 0` trên từng target"
+            explanation: "Khi target biến mất hẳn khỏi service discovery, Prometheus ngừng scrape nó nên không còn mẫu `up == 0` nào được ghi nhận."
+          - id: B
+            answer: "Thêm annotation chứa hostname của các target cũ"
+            explanation: "Annotation chỉ là văn bản mô tả sau khi alert đã khớp điều kiện `expr`, không giúp phát hiện target bị mất."
+          - id: C
+            answer: "Giám sát cả sự vắng mặt series và lỗi scrape"
+            explanation: "Chính xác. Kết hợp cảnh báo `up == 0` (khi target còn trong danh sách nhưng scrape lỗi) với `absent(...)` hoặc kiểm tra số lượng instance kỳ vọng giúp phát hiện cả trường hợp target biến mất hoàn toàn."
+          - id: D
+            answer: "Tăng mức severity cho những metric đang thu thập"
+            explanation: "Tăng severity không giải quyết được điểm mù khi bản thân time series biến mất và biểu thức ngưỡng thông thường trả về rỗng."
+        correctAnswerId: C
+      - index: 4
+        question: "Lệnh `promtool check rules` dùng trong CI có chức năng chính gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra cú pháp và cấu trúc file rule Prometheus"
+            explanation: "Chính xác. `promtool check rules` phân tích file YAML rule, kiểm tra tính hợp lệ của trường cấu hình và cú pháp PromQL trước khi nạp vào Prometheus."
+          - id: B
+            answer: "Khởi chạy một Alertmanager với cấu hình mặc định"
+            explanation: "`promtool` là công cụ CLI kiểm tra tĩnh và unit test, không chạy daemon Alertmanager phục vụ production."
+          - id: C
+            answer: "Chạy mô phỏng chuỗi mẫu và so đáp án alert"
+            explanation: "Mô phỏng chuỗi mẫu thời gian và khẳng định alert firing mong đợi là chức năng của `promtool test rules`, không phải `check rules`."
+          - id: D
+            answer: "Triển khai rule lên production và gửi notification"
+            explanation: "`promtool check rules` chỉ thực hiện kiểm tra cục bộ trong pipeline CI, không đẩy cấu hình lên production hay phát notification."
+        correctAnswerId: A
+      - index: 5
+        question: "Lệnh `promtool test rules` giúp xác minh khía cạnh nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra file YAML có thể parse hợp lệ hay không"
+            explanation: "Kiểm tra cú pháp YAML và PromQL cơ bản là việc của `promtool check rules`, trong khi `test rules` kiểm thử logic hành vi."
+          - id: B
+            answer: "Tải cấu hình Alertmanager lên môi trường cloud"
+            explanation: "`promtool test rules` chạy unit test độc lập tại chỗ, không triển khai cấu hình lên cloud."
+          - id: C
+            answer: "Chạy test rule trên dữ liệu đầu vào và kỳ vọng"
+            explanation: "Chính xác. `promtool test rules` đọc file unit test chứa `input_series`, thực thi biểu thức theo từng mốc thời gian và đối chiếu kết quả recording/alerting (`exp_alerts`, `exp_samples`) với kỳ vọng."
+          - id: D
+            answer: "Đo mức tiêu thụ CPU của Prometheus khi scrape"
+            explanation: "Đo CPU quá trình scrape thực tế thuộc về giám sát runtime của chính Prometheus chứ không phải unit test của `promtool`."
+        correctAnswerId: C
+      - index: 6
+        question: "Trường `rule_files` trong cấu hình Prometheus có tác dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ định các file chứa recording và alerting rules"
+            explanation: "Chính xác. Khối `rule_files` trong `prometheus.yml` liệt kê danh sách đường dẫn (hoặc glob pattern) tới các file YAML định nghĩa recording rules và alerting rules cần nạp."
+          - id: B
+            answer: "Chỉ định URL receiver của từng nhóm thông báo"
+            explanation: "Đích nhận thông báo (Slack, webhook, email...) và URL receiver được cấu hình trong file của Alertmanager, còn Prometheus chỉ khai báo `alerting.alertmanagers`."
+          - id: C
+            answer: "Chỉ định danh sách endpoint để service discovery"
+            explanation: "Các endpoint hoặc cấu hình service discovery nằm trong `scrape_configs`, không khai báo trong `rule_files`."
+          - id: D
+            answer: "Chỉ định nơi lưu dữ liệu TSDB theo từng block"
+            explanation: "Thư mục lưu dữ liệu TSDB được cấu hình qua cờ khởi động `--storage.tsdb.path` chứ không qua `rule_files`."
+        correctAnswerId: A
+      - index: 7
+        question: "Quy trình CI/CD nào phù hợp nhất trước khi phát hành rule cảnh báo mới?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lint, test rule, review thay đổi và quan sát sau deploy"
+            explanation: "Chính xác. Quy trình chuẩn gồm kiểm tra cú pháp (`promtool check rules`), chạy unit test (`promtool test rules`), peer review ngưỡng/runbook/nhãn, reload an toàn và theo dõi nhiễu sau khi phát hành."
+          - id: B
+            answer: "Đổi tên rule group, tăng ngưỡng alert và deploy thẳng"
+            explanation: "Tùy tiện đổi tên group và tăng ngưỡng mà không chạy `promtool` kiểm tra hay test logic dễ gây lỗi reload hoặc bỏ sót sự cố."
+          - id: C
+            answer: "Deploy thẳng production rồi tắt đánh giá nếu phát sinh nhiễu"
+            explanation: "Đẩy thẳng rule chưa test lên production rồi tắt cả rule khi nhiễu gây rủi ro mất giám sát nghiêm trọng."
+          - id: D
+            answer: "Kiểm tra định dạng tên file rồi gộp chung vào cấu hình cũ"
+            explanation: "Chỉ kiểm tra tên file không xác minh được tính đúng đắn của PromQL, nhãn, thời gian `for` hay runbook đi kèm."
+        correctAnswerId: A

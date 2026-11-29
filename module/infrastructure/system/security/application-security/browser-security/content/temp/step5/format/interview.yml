@@ -1,0 +1,574 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Origin, Same-Site và Same-Origin Policy (SOP)"
+    questions:
+      - index: 0
+        question: "Bạn định nghĩa origin của một trang web theo scheme, host và port như thế nào, và vì sao từng thành phần đều quan trọng?"
+        knowledge: "Nắm định nghĩa chuẩn của một `Origin` theo bộ ba `(scheme, host, port)` (ví dụ `https://app.example.com:443`): khác `scheme` (`http` vs `https` phòng nghe lén/downgrade), khác `host` (`a.example.com` vs `b.example.com` cô lập dịch vụ khác subdomain), hay khác `port` (`:8080` vs `:8443` cô lập dịch vụ khác tiến trình trên cùng host) đều tạo thành hai origin khác nhau và bị trình duyệt cách ly."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt same-origin với same-site và giải thích vì sao hai khái niệm này dẫn đến các quyết định bảo mật khác nhau như thế nào?"
+        knowledge: "Phân tách hai ranh giới cách ly khác nhau của trình duyệt: `same-origin` đòi hỏi trùng khớp hoàn toàn `(scheme, host, port)` — dùng để khóa quyền đọc DOM, storage và response (SOP/CORS); `same-site` dựa trên cặp `(scheme, eTLD+1)` theo Public Suffix List (nên `api.example.com` và `app.example.com` cùng `scheme` là same-site dù khác origin) — chủ yếu dùng cho thuộc tính `SameSite` của cookie và header `Sec-Fetch-Site`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn mô tả Same-Origin Policy giới hạn việc đọc dữ liệu giữa các origin trong DOM, storage và request như thế nào?"
+        knowledge: "Hiểu phạm vi bảo vệ cốt lõi của `Same-Origin Policy (SOP)`: trình duyệt ngăn mã JavaScript ở origin A đọc hoặc thao tác vào DOM của cửa sổ/iframe thuộc origin B, ngăn đọc `localStorage`/`sessionStorage`/`IndexedDB` của origin B, và ngăn đọc nội dung phản hồi (`response`) của các HTTP request (`fetch`/`XHR`) gửi sang origin B nếu không có sự cho phép từ origin B qua CORS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt hành vi gửi một cross-origin request với quyền đọc response của request đó theo SOP như thế nào?"
+        knowledge: "Nắm một trong những điểm dễ hiểu lầm nhất về SOP: SOP **không chặn** việc trình duyệt gửi các request đơn giản (`<img>`, `<script>`, `<form>`, hoặc simple `fetch`) sang origin khác—request vẫn đi qua mạng và server vẫn thực thi nếu không kiểm tra CSRF; điều SOP chặn là **không cho JavaScript phía gọi đọc dữ liệu response** trả về trừ khi server cho phép qua CORS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn giải thích vì sao SOP không phải cơ chế xác thực hoặc phân quyền truy cập API phía máy chủ như thế nào?"
+        knowledge: "Nhận thức rõ SOP/CORS chỉ là cơ chế bảo vệ người dùng bên trong trình duyệt: mọi client ngoài trình duyệt (`curl`, Postman, Python script, bot) đều bỏ qua hoàn toàn SOP và tự ý gắn bất kỳ header `Origin` nào. Vì vậy mọi API phía máy chủ bắt buộc phải tự xác thực danh tính (`Authorization`/session) và phân quyền (RBAC/ABAC) thay vì tin vào `Origin` hay SOP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân tích các trường hợp origin opaque phát sinh từ sandboxed iframe, data URL hoặc tài liệu đặc biệt như thế nào?"
+        knowledge: "Hiểu bản chất `opaque origin` (`null` serialized origin): phát sinh khi tải `iframe sandbox` (không có `allow-same-origin`), `data:` URL, `blob:`/`about:blank` trong ngữ cảnh cô lập hoặc từ file cục bộ `file://`. Hai tài liệu đều có opaque origin vẫn **không** được coi là same-origin với nhau (mỗi cái là duy nhất), không truy cập được storage/cookie của origin gốc và không thỏa điều kiện `Access-Control-Allow-Origin` cụ thể (trừ `*` không credentials)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định tác động của scheme, port và hostname khác nhau đến việc trình duyệt đánh giá hai URL có cùng origin hay không như thế nào?"
+        knowledge: "Áp dụng phép so sánh chính xác ba thành phần của URL sau chuẩn hóa: `http://a.com` và `https://a.com` khác origin (khác scheme); `https://a.com` và `https://www.a.com` khác origin (khác hostname); `https://a.com` (ngầm định port 443) và `https://a.com:8443` khác origin (khác port); trong khi `https://a.com/p1` và `https://a.com/p2` cùng origin vì path không tham gia định nghĩa origin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "CORS: Chính sách, Preflight và Gỡ lỗi"
+    questions:
+      - index: 0
+        question: "Bạn mô tả cách CORS cho phép server công bố quyền truy cập response cho một origin khác như thế nào?"
+        knowledge: "Hiểu cơ chế opt-in nới lỏng có kiểm soát SOP của `CORS` (Cross-Origin Resource Sharing): trình duyệt tự động gắn header `Origin` không thể giả mạo bằng JS vào cross-origin request; server kiểm tra danh sách cho phép rồi trả về các header `Access-Control-Allow-*` để báo cho trình duyệt biết phép đọc response có hợp lệ cho origin đó hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt CORS simple request với preflight request và xác định điều kiện khiến trình duyệt gửi OPTIONS như thế nào?"
+        knowledge: "Nắm ranh giới kỹ thuật kích hoạt `preflight OPTIONS`: `Simple request` chỉ dùng method `GET`/`HEAD`/`POST` và chỉ dùng các CORS-safelisted headers (`Accept`, `Accept-Language`, `Content-Language`, `Content-Type` giới hạn ở `application/x-www-form-urlencoded`, `multipart/form-data`, `text/plain`), nên trình duyệt gửi thẳng request; mọi method khác (`PUT`/`DELETE`/`PATCH`), `Content-Type: application/json`, hoặc custom header (`Authorization`, `X-API-Key`) đều buộc trình duyệt gửi `OPTIONS` preflight hỏi phép trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn giải thích vai trò của Origin, Access-Control-Allow-Origin và Access-Control-Allow-Methods trong quá trình kiểm tra CORS như thế nào?"
+        knowledge: "Hiểu vai trò bộ ba header đối chiếu giữa trình duyệt và server: `Origin` do trình duyệt gắn để khai báo nguồn khởi phát request (và không bao giờ chứa path); `Access-Control-Allow-Origin` (ACAO) từ server xác nhận origin nào được phép đọc response; `Access-Control-Allow-Methods` (ACAM) xuất hiện trong phản hồi `OPTIONS` preflight để liệt kê các HTTP method thực tế được phép gọi sau đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn cách phản hồi Access-Control-Allow-Headers khi client gửi custom header hoặc Authorization header như thế nào?"
+        knowledge: "Cấu hình danh sách header cho phép ở phản hồi preflight: đối chiếu `Access-Control-Request-Headers` từ `OPTIONS` với danh sách allowlist định sẵn (gồm `Authorization`, `Content-Type`, các `X-*` header hợp lệ) rồi trả về chính xác trong `Access-Control-Allow-Headers`; tránh dùng wildcard `*` một cách mù quáng (nhất là lưu ý `Authorization` thường không được bao hàm bởi `*` ở một số trình duyệt/spec cũ và luôn bị chặn nếu đi kèm credentials)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt Access-Control-Allow-Credentials với việc trình duyệt tự động gửi cookie hoặc HTTP authentication như thế nào?"
+        knowledge: "Phân tách hai chiều cho phép đối với request có thông tin xác thực: phía client phải chủ động bật `credentials: 'include'` (fetch) hoặc `withCredentials = true` (XHR) thì trình duyệt mới đính kèm cookie/HTTP auth sang cross-origin (với `SameSite=None; Secure` nếu cross-site); phía server phải trả về `Access-Control-Allow-Credentials: true` (và ACAO cụ thể) thì trình duyệt mới cho phép JS đọc response thay vì vứt bỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn giải thích vì sao Access-Control-Allow-Origin không thể dùng wildcard khi response cho phép credentials như thế nào?"
+        knowledge: "Hiểu quy tắc an toàn cốt lõi của đặc tả Fetch/CORS: nếu server vừa trả `Access-Control-Allow-Credentials: true` vừa cho phép `Access-Control-Allow-Origin: *`, bất kỳ trang web độc hại nào trên internet cũng có thể dùng trình duyệt nạn nhân gọi API kèm cookie phiên đăng nhập và đọc sạch dữ liệu cá nhân/tài chính trả về. Do đó trình duyệt bắt buộc từ chối nếu kết hợp `*` với credentials."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế CORS policy cho API phục vụ nhiều frontend origin đã đăng ký mà không phản chiếu tùy tiện giá trị Origin như thế nào?"
+        knowledge: "Áp dụng mô hình allowlist tĩnh hoặc cấu hình theo môi trường: vì chuẩn CORS chỉ cho phép trả về **một** origin cụ thể hoặc `*` trong header `Access-Control-Allow-Origin`, server đọc header `Origin` gửi đến, so khớp chính xác (exact match, tránh lỗi regex thiếu neo như `example.com` khớp nhầm `evilexample.com`) với danh sách origin đã đăng ký—chỉ khi khớp mới trả lại đúng origin đó trong ACAO kèm `Vary: Origin`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá rủi ro bảo mật khi server phản hồi Access-Control-Allow-Origin bằng mọi origin được gửi lên như thế nào?"
+        knowledge: "Nhận diện lỗ hổng CORS misconfiguration nghiêm trọng (arbitrary origin reflection, đặc biệt khi đi cùng `Access-Control-Allow-Credentials: true` hoặc tin tưởng `Origin: null`): tương đương việc vô hiệu hóa hoàn toàn SOP cho API đó—trang web của attacker có thể đọc dữ liệu nhạy cảm từ trình duyệt người dùng đã đăng nhập (hoặc tấn công API nội bộ trong mạng công ty thông qua máy người dùng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sử dụng Vary: Origin để tránh cache dùng nhầm response CORS giữa các origin khác nhau như thế nào?"
+        knowledge: "Hiểu tương tác giữa CORS động và CDN/reverse proxy/browser cache: khi server trả `Access-Control-Allow-Origin` khác nhau tùy theo header `Origin` đầu vào, nếu thiếu `Vary: Origin`, cache trung gian có thể lưu bản response mang `ACAO: https://app-a.com` và phát lại cho request từ `https://app-b.com` (gây lỗi CORS giả trên client B) hoặc làm lộ response chứa dữ liệu giữa các origin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định vai trò của Access-Control-Max-Age và các giới hạn của việc cache kết quả preflight như thế nào?"
+        knowledge: "Hiểu cơ chế tối ưu độ trễ qua `Access-Control-Max-Age: <giây>`: cho phép trình duyệt lưu cache kết quả preflight `OPTIONS` theo cặp `(origin, url)` để các request tiếp theo bỏ qua bước `OPTIONS` dư thừa. Tuy nhiên mỗi trình duyệt áp đặt mức trần riêng (ví dụ Firefox tối đa 24 giờ, Chromium tối đa 2 giờ) nên giá trị quá lớn vẫn bị cắt ngắn, và cache chỉ áp dụng cho đúng một URL cụ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xử lý tình huống preflight OPTIONS bị reverse proxy hoặc authentication middleware chặn trước khi tới ứng dụng như thế nào?"
+        knowledge: "Nắm quy tắc bất di bất dịch của preflight: trình duyệt **không bao giờ** gửi cookie hay `Authorization` header trong request `OPTIONS` preflight. Nếu middleware xác thực ở ứng dụng hoặc API gateway/WAF chặn `OPTIONS` và trả `401`/`403` (hoặc thiếu header `ACAO`/`ACAM`), toàn bộ request thật phía sau bị trình duyệt hủy. Cần miễn xác thực riêng cho `OPTIONS` và đảm bảo cả lỗi/proxy response đều mang đủ header CORS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn phân biệt lỗi CORS do trình duyệt chặn response với lỗi HTTP thực sự do server trả về như thế nào?"
+        knowledge: "Biết cách đọc dấu hiệu trên Network/Console để không nhầm lỗi 500/404 thành lỗi CORS: khi server gặp lỗi 500 hoặc proxy timeout ở response mà không gắn header `Access-Control-Allow-Origin` vào response lỗi đó, trình duyệt vừa báo HTTP 500 vừa ném thêm lỗi CORS che lấp thông tin lỗi trong JS; cần mở tab Network kiểm tra mã HTTP status thực tế và header của cả request `OPTIONS` lẫn request chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn kiểm tra CORS bằng DevTools Network và console để xác định header hoặc bước preflight bị cấu hình sai như thế nào?"
+        knowledge: "Thực hành gỡ lỗi có hệ thống trong Chrome/Firefox DevTools: kiểm tra thông báo lỗi chính xác trong Console (thiếu ACAO, mismatch ACAO, thiếu header trong `Access-Control-Allow-Headers`, `Allow-Credentials` không phải `true`, hay preflight status không phải 2xx); chuyển sang tab Network lọc theo `Fetch/XHR`, xem cặp request `OPTIONS` và request chính (cùng cột Status và Response Headers) để đối chiếu giá trị server trả về."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn giải thích vì sao Postman hoặc curl gọi API thành công không chứng minh trình duyệt sẽ cho phép JavaScript đọc response như thế nào?"
+        knowledge: "Hiểu ranh giới thực thi của SOP/CORS: `curl` và Postman không thực thi Same-Origin Policy, không tự gửi bước `OPTIONS` preflight để kiểm tra phép và không chặn đọc response dù thiếu `Access-Control-Allow-Origin`. Chỉ có trình duyệt (khi chạy JS từ một origin khác) mới kiểm tra nghiêm ngặt các header CORS; test `curl` chỉ có ích khi tự truyền `-H 'Origin: ...'` hoặc `-X OPTIONS` để kiểm tra header server trả ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Khi một CORS request đi qua redirect, bạn kiểm tra từng response và request tiếp theo để tìm bước không đáp ứng policy ra sao?"
+        knowledge: "Nắm quy tắc kiểm tra CORS qua chuỗi chuyển hướng (redirect 301/302/307/308): nếu bản thân preflight `OPTIONS` nhận redirect thì trình duyệt hủy ngay lập tức (preflight không được phép redirect); đối với request chính, **mọi** hop trong chuỗi redirect (từ URL ban đầu đến URL đích) đều phải trả `ACAO` hợp lệ, và khi redirect sang origin khác trình duyệt đổi header `Origin` thành `null` nên dễ bị chặn ở bước cuối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Cách ly tài nguyên Cross-Origin (CORP, COEP, COOP)"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt CORS policy cho fetch/XHR với các cơ chế kiểm soát việc nhúng ảnh, script, font hoặc iframe từ origin khác như thế nào?"
+        knowledge: "Phân biệt quyền đọc dữ liệu qua JS (`CORS` cho `fetch`/`XHR`/fonts/ES modules) với quyền nhúng hiển thị/thực thi trực tiếp qua thẻ HTML (`<img>`, `<script>`, `<link>`, `<iframe>`): mặc định SOP vẫn cho phép nhúng ảnh/script/iframe từ origin khác mà không cần CORS (dễ dẫn tới tấn công side-channel như Spectre hoặc XS-Leaks), vì vậy trình duyệt bổ sung các header cách ly hiện đại là `CORP`, `COEP`, `COOP` và `CSP`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích vai trò của Cross-Origin Resource Policy, Cross-Origin Embedder Policy và Cross-Origin Opener Policy trong cách ly tài nguyên trình duyệt như thế nào?"
+        knowledge: "Nắm vai trò 3 header phòng vệ cách ly tiến trình/bộ nhớ (Cross-Origin Isolation): `CORP` (`Cross-Origin-Resource-Policy: same-origin | same-site | cross-origin`) cho phép server tài nguyên cấm các trang khác nhúng `<img>`/`<script>` của mình; `COEP` (`require-corp` hoặc `credentialless`) buộc mọi tài nguyên nhúng trên trang phải đồng ý rõ qua CORP hoặc CORS; `COOP` (`same-origin`) tách biệt browsing context group ngăn cửa sổ pop-up truy cập `window.opener`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định khi nào cần cấu hình COOP, COEP và CORP để tạo cross-origin isolation và những hệ quả tương thích nào cần kiểm tra?"
+        knowledge: "Xác định điều kiện kích hoạt `window.crossOriginIsolated === true` (bắt buộc để dùng `SharedArrayBuffer` hay bộ đếm thời gian độ chính xác cao trong WebAssembly/media processing): cần gửi đồng thời `COOP: same-origin` và `COEP: require-corp` (hoặc `credentialless`). Rủi ro tương thích lớn là mọi tài nguyên bên thứ ba (CDN ảnh, script analytics, OAuth pop-up, iframe nhúng) không có header CORP/CORS sẽ bị trình duyệt chặn load hoặc mất giao tiếp `window.opener`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Bảo mật Cookie và Quản lý Phiên trong Trình duyệt"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt cookie host-only với cookie có Domain attribute và đánh giá phạm vi gửi cookie giữa các subdomain như thế nào?"
+        knowledge: "Phân biệt độ hẹp phạm vi gửi cookie theo `Domain` attribute: khi **không** chỉ định `Domain`, trình duyệt tạo `host-only cookie` chỉ gửi về đúng hostname phát hành (ví dụ `app.example.com`, không gửi cho `sub.app.example.com` hay `api.example.com`); khi đặt `Domain=example.com`, cookie được gửi cho `example.com` VÀ **mọi** subdomain của nó—mở rộng bề mặt rủi ro nếu một subdomain kém bảo mật bị XSS hoặc subdomain takeover."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích tác động của Path, Expires, Max-Age, Secure, HttpOnly và SameSite đến hành vi cookie như thế nào?"
+        knowledge: "Nắm chính xác chức năng từng thuộc tính `Set-Cookie`: `Path` giới hạn URL path nhận cookie (không phải ranh giới bảo mật vì cùng origin vẫn đọc DOM được); `Max-Age`/`Expires` xác định thời hạn lưu trên đĩa (thiếu cả hai là session cookie mất khi đóng trình duyệt); `Secure` chỉ gửi qua HTTPS; `HttpOnly` chặn truy cập từ `document.cookie`; `SameSite` kiểm soát việc gửi cookie trong cross-site request."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt SameSite=Strict, Lax và None trong các luồng điều hướng top-level, form submission và embedded request như thế nào?"
+        knowledge: "Nắm ma trận hành vi gửi cookie theo 3 giá trị `SameSite` khi phát sinh từ site khác: `Strict` chặn cookie ở mọi cross-site request kể cả bấm link `<a>` từ email/Google vào trang (gây bất tiện trải nghiệm đăng nhập); `Lax` (mặc định hiện đại) cho phép gửi cookie khi top-level navigation an toàn (GET qua thẻ `<a>`) nhưng chặn ở `POST` form, `fetch`, `<img>`, `<iframe>`; `None` cho phép gửi trong mọi ngữ cảnh cross-site (kể cả iframe/fetch) nhưng bắt buộc kèm `Secure`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định khi nào cookie SameSite=None bắt buộc phải đi cùng Secure và ảnh hưởng của chính sách chặn third-party cookie ra sao?"
+        knowledge: "Hiểu ràng buộc kỹ thuật và xu hướng trình duyệt đối với `SameSite=None`: mọi trình duyệt hiện đại từ chối lưu cookie `SameSite=None` nếu thiếu cờ `Secure` (bắt buộc HTTPS); ngoài ra chính sách hạn chế third-party cookie (Safari ITP, Firefox ETP, Chrome) đang chặn hoặc phân vùng (CHIPS `Partitioned`) cookie `SameSite=None` khi chạy trong ngữ cảnh nhúng bên thứ ba, ảnh hưởng các luồng OIDC silent refresh hoặc widget iframe đa domain."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế cookie phiên đăng nhập an toàn khi frontend và API nằm trên các subdomain hoặc site khác nhau như thế nào?"
+        knowledge: "Áp dụng chiến lược theo mối quan hệ origin/site: nếu `app.example.com` và `api.example.com` cùng `scheme` (`https`), chúng là **same-site** nên cookie đặt `Domain=example.com; Secure; HttpOnly; SameSite=Lax` vẫn được gửi khi `fetch` kèm `credentials: 'include'` (hoặc lý tưởng hơn dùng chung reverse proxy cùng origin để giữ `host-only` cookie); nếu khác hẳn `eTLD+1` (cross-site), buộc dùng `SameSite=None; Secure` (kèm CSRF token) hoặc chuyển sang OAuth2/OIDC BFF/Bearer token tránh phụ thuộc third-party cookie."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Những thuộc tính Secure, Path=/ và việc bỏ Domain tạo ra bảo đảm gì cho tiền tố __Host-, và __Secure- bổ sung ràng buộc nào?"
+        knowledge: "Hiểu cơ chế Cookie Prefixes chống ghi đè/tiêm cookie từ HTTP không mã hóa hoặc subdomain bị chiếm quyền: tiền tố `__Secure-` bắt buộc cookie phải đặt `Secure` và được gửi qua HTTPS; tiền tố `__Host-` mạnh hơn, bắt buộc đồng thời `Secure`, `Path=/` và **tuyệt đối không có** `Domain` attribute (ép thành host-only cookie), đảm bảo không subdomain nào có thể lén cài đè cookie phiên của máy chủ chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt cookie HttpOnly với cơ chế chống XSS và giải thích vì sao HttpOnly không ngăn mọi tác động của XSS như thế nào?"
+        knowledge: "Nhận thức rõ `HttpOnly` chỉ là lớp giảm thiểu thiệt hại (defense-in-depth), không phải biện pháp chống XSS: `HttpOnly` ngăn đoạn mã XSS đọc giá trị cookie thô qua `document.cookie` để mang đi nơi khác sử dụng; nhưng mã XSS đang chạy trực tiếp trong trình duyệt nạn nhân vẫn có thể gọi `fetch()` kèm cookie tự động để thực hiện mọi hành động thay nạn nhân (đổi mật khẩu, chuyển tiền, đọc dữ liệu API) ngay trong phiên đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân tích cách trình duyệt gửi cookie theo domain, path, secure context và SameSite khi request được khởi tạo từ trang khác origin như thế nào?"
+        knowledge: "Theo dõi bộ lọc quyết định gửi cookie của trình duyệt trên mỗi request: trình duyệt đối chiếu lần lượt `Domain` (host-only hoặc domain khớp hậu tố), `Path` (tiền tố path khớp URL), `Secure` (chỉ gửi nếu giao thức là HTTPS), hạn sử dụng (`Max-Age`/`Expires`), và đánh giá mối quan hệ `initiator site` với `target site` (eTLD+1) + loại request (`top-level GET` vs `subresource`/`POST`) để áp quy tắc `SameSite`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá rủi ro session fixation hoặc session hijacking và cách quản lý vòng đời session cookie như thế nào?"
+        knowledge: "Phân tích hai nguy cơ chiếm đoạt phiên và quy tắc quản trị vòng đời: `Session Fixation` (attacker ép nạn nhân dùng sẵn `sessionId` biết trước rồi đợi nạn nhân login) được chặn bằng cách luôn sinh lại `sessionId` mới sau khi xác thực/đổi quyền; `Session Hijacking` (lộ cookie qua HTTP, XSS hoặc thiết bị dùng chung) được phòng bằng `Secure` + `HttpOnly` + `__Host-` prefix, đặt `idle timeout` + `absolute lifetime` hợp lý và hủy hẳn phiên ở server khi logout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Phòng chống XSS, Output Encoding và HTML Sanitization"
+    questions:
+      - index: 0
+        question: "Bạn giải thích XSS xảy ra khi dữ liệu không tin cậy được đưa vào execution context của trình duyệt như thế nào?"
+        knowledge: "Hiểu bản chất cốt lõi của lỗ hổng Cross-Site Scripting (XSS): trình duyệt không phân biệt được đâu là mã HTML/JavaScript hợp lệ của ứng dụng và đâu là chuỗi dữ liệu do người dùng nhập nếu dữ liệu không tin cậy bị nội suy trực tiếp vào ngữ cảnh thực thi (execution context), dẫn đến kẻ tấn công thực thi tùy ý JavaScript dưới origin và quyền hạn của nạn nhân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt reflected XSS, stored XSS và DOM-based XSS qua nguồn dữ liệu và điểm thực thi như thế nào?"
+        knowledge: "Phân loại 3 dạng XSS theo luồng dữ liệu từ `source` tới `sink`: `Reflected XSS` lấy payload từ HTTP request (query/form) và server phản hồi thẳng vào HTML ngay ở response đó; `Stored XSS` lưu payload vào database/storage của server và phát tán lại cho nhiều người dùng sau này; `DOM-based XSS` xảy ra hoàn toàn phía client khi JavaScript đọc source không tin cậy (`location.search`, `location.hash`, `postMessage`) và ghi vào DOM sink nguy hiểm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định các context HTML, attribute, JavaScript, CSS và URL đòi hỏi cách output encoding khác nhau như thế nào?"
+        knowledge: "Nắm nguyên tắc Context-Aware Output Encoding: trình duyệt dùng các bộ parser khác nhau ở từng vị trí trong tài liệu—HTML body cần HTML entity encoding (`<` -> `&lt;`, `&` -> `&amp;`); HTML attribute bắt buộc đặt trong dấu ngoặc kép và encode dấu ngoặc/ký tự đặc biệt; URL attribute (`href`/`src`) phải kiểm tra scheme chỉ cho phép `https:`/`http:` (chặn `javascript:`); JavaScript context cần JSON/Unicode escape (ưu tiên truyền dữ liệu qua `data-*` attribute hoặc JSON script tag thay vì nối chuỗi JS)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn output encoding phù hợp với context thay vì dùng một hàm escape chung cho mọi vị trí như thế nào?"
+        knowledge: "Hiểu lý do một hàm escape HTML cơ bản không bảo vệ được mọi vị trí: ví dụ hàm escape `<` và `>` hoàn toàn vô dụng khi dữ liệu nằm bên trong thuộc tính không có ngoặc kép (`<div class=USER_INPUT>`), nằm trong thuộc tính sự kiện (`onload=...`), hoặc nằm trong thẻ `<a href=USER_INPUT>` với payload `javascript:alert(1)` vốn không hề chứa `<` hay `>`. Phải dùng bộ thư viện template auto-escaping nhận biết ngữ cảnh (hoặc API DOM an toàn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt sanitization HTML với output encoding và xác định khi nào ứng dụng cần từng biện pháp như thế nào?"
+        knowledge: "Phân tách mục đích sử dụng hai kỹ thuật: `Output encoding` biến đổi ký tự đặc biệt thành dạng hiển thị văn bản thuần túy (dùng cho mọi dữ liệu plain text bình thường); `HTML sanitization` phân tích cú pháp cây DOM, loại bỏ toàn bộ thẻ/thuộc tính/scheme nguy hiểm (`<script>`, `onerror`, `javascript:`) nhưng giữ lại các thẻ định dạng an toàn (`<b>`, `<p>`, `<a>`) — chỉ dùng khi ứng dụng thực sự cho phép người dùng nhập rich text/HTML."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế cách xử lý rich text do người dùng nhập để chỉ cho phép markup an toàn mà không mở đường cho XSS như thế nào?"
+        knowledge: "Áp dụng mô hình phòng vệ chuẩn cho Rich Text/Markdown: tuyệt đối không tự viết regex lọc tag (dễ bị bypass bằng biến thể parser hoặc mutation XSS); sử dụng thư viện HTML sanitizer uy tín dựa trên DOM parser theo nguyên tắc allowlist chặt chẽ (như `DOMPurify` phía client hoặc OWASP Java HTML Sanitizer phía server), kết hợp làm sạch ngay trước khi render vào DOM, bật `rel='noopener noreferrer'` cho link ngoài và khóa thêm bằng CSP/Trusted Types."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn nhận diện các DOM sink nguy hiểm như innerHTML, outerHTML, document.write và đánh giá lựa chọn API an toàn hơn như thế nào?"
+        knowledge: "Kiểm kê các `DOM XSS sinks` trực tiếp kích hoạt HTML/JS parser: `element.innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`/`writeln`, `Range.createContextualFragment`, `eval()`, `Function()`, `setTimeout(string)` và gán trực tiếp `element.setAttribute('href', ...)` / event handler `on*`. Thay thế bằng API không parse HTML/script (`textContent`, `createElement`, `setAttribute` an toàn, hoặc `DOMPurify` + Trusted Types)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn giải thích vì sao textContent hoặc createElement thường an toàn hơn khi hiển thị dữ liệu không tin cậy như thế nào?"
+        knowledge: "Hiểu cơ chế xử lý của trình duyệt với `node.textContent` và `document.createTextNode()`: các API này chèn chuỗi thẳng vào một text node trong cây DOM mà **không đi qua trình phân tích HTML** (HTML parser) và không bao giờ diễn giải thẻ `<script>`, `<img>` hay thuộc tính `onerror`. Nhờ vậy dữ liệu thô luôn được hiển thị nguyên văn và miễn nhiễm tự nhiên với DOM XSS ở HTML context."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân tích rủi ro DOM-based XSS qua location, URL fragment, postMessage hoặc dữ liệu lưu trong browser storage như thế nào?"
+        knowledge: "Truy vết các `DOM sources` nằm hoàn toàn ngoài tầm kiểm soát của WAF hay filter phía server: `location.hash` (`#...`) thậm chí không được gửi lên server nhưng JS client lại đọc và đưa vào sink; `window.postMessage` từ cửa sổ ngoài nếu không kiểm tra `event.origin` có thể bơm payload vào DOM; dữ liệu lưu trong `localStorage`/`IndexedDB` nếu bị đầu độc từ một lỗi XSS nhỏ trước đó sẽ biến thành Persistent DOM XSS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn đánh giá giới hạn của việc chỉ dựa vào input validation để phòng chống XSS như thế nào?"
+        knowledge: "Hiểu vì sao input validation chỉ là lớp phụ trợ chứ không thay thế được output encoding: cùng một chuỗi hợp lệ như `O'Connor <3` hay đoạn code/Markdown trong diễn đàn kỹ thuật lại có thể trở nên nguy hiểm tùy thuộc vào ngữ cảnh HTML/JS/URL nơi nó được xuất ra sau này; ngoài ra dữ liệu có thể đến từ nhiều nguồn (DB di sản, API đối tác) không đi qua form kiểm tra đầu vào ban đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Content Security Policy (CSP)"
+    questions:
+      - index: 0
+        question: "Bạn mô tả cách Content Security Policy giảm khả năng thực thi script ngoài ý muốn trong trình duyệt như thế nào?"
+        knowledge: "Hiểu `Content Security Policy (CSP)` như lớp phòng thủ thứ hai (defense-in-depth) chống XSS và data injection: thông qua HTTP response header `Content-Security-Policy`, server chỉ định danh sách các nguồn/cơ chế được phép nạp và thực thi script, style, media, frame và kết nối mạng, buộc trình duyệt chặn mọi inline script tiêm nhiễm trái phép, chặn hàm `eval()` và từ chối tải script từ domain lạ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt CSP report-only với enforce mode và thiết kế lộ trình triển khai policy mới như thế nào?"
+        knowledge: "Nắm quy trình rollout CSP không làm gián đoạn production: dùng header `Content-Security-Policy-Report-Only` trước ở giai đoạn thử nghiệm để trình duyệt chỉ **ghi nhận và gửi báo cáo vi phạm** về endpoint `report-to`/`report-uri` mà vẫn cho phép tài nguyên chạy bình thường; sau khi thu thập báo cáo, tinh chỉnh policy (gỡ false positive, bổ sung nonce/origin hợp lệ) rồi mới chuyển sang `Content-Security-Policy` (enforce mode)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế CSP dùng nonce hoặc hash để cho phép script hợp lệ mà không cần unsafe-inline, đồng thời xử lý cache response như thế nào?"
+        knowledge: "Áp dụng Strict CSP hiện đại thay thế cho `unsafe-inline`: với trang HTML động render từ server (SSR), tạo chuỗi `nonce` ngẫu nhiên mật mã mới cho mỗi request gắn vào header `script-src 'nonce-...'` và thẻ `<script nonce='...'>` (tuyệt đối không để CDN/cache lưu trang HTML chứa nonce dùng lại cho người dùng khác bằng `Cache-Control: no-store`/`private`); với trang tĩnh/SPA có thể dùng `sha256-...` hash của inline script cố định hoặc tách hết sang file JS ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn giải thích tác dụng và rủi ro của unsafe-inline, unsafe-eval và strict-dynamic trong CSP như thế nào?"
+        knowledge: "Đánh giá tác động bảo mật từng từ khóa CSP: `'unsafe-inline'` cho phép mọi thẻ `<script>` nội tuyến và `onload=`/`javascript:` chạy, làm mất hầu như toàn bộ tác dụng chống XSS của CSP; `'unsafe-eval'` mở khóa `eval()`, `new Function()`, `setTimeout(string)` tăng bề mặt DOM XSS; `'strict-dynamic'` đi kèm `nonce`/`hash` cho phép một script đã tin cậy (có nonce) nạp động các script con tiếp theo mà không cần liệt kê whitelist domain phức tạp (cần kết hợp vô hiệu hóa domain allowlist cũ ở trình duyệt mới)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế directive script-src, object-src, base-uri, frame-ancestors và connect-src theo các tài nguyên thực tế của ứng dụng như thế nào?"
+        knowledge: "Áp dụng nguyên tắc tối thiểu trên các directive trọng yếu: `script-src` dùng `nonce`/`hash` + `'strict-dynamic'` (hoặc `'self'` không `'unsafe-inline'`); `object-src 'none'` chặn hoàn toàn plugin lỗi thời (Flash/PDF embed thực thi XSS); `base-uri 'self'` (hoặc `'none'`) chặn tấn công chèn `<base href=...>` đánh cắp script tương đối; `frame-ancestors` chống clickjacking; `connect-src` giới hạn các endpoint API cho `fetch`/`XHR`/`WebSocket` ngăn rò rỉ dữ liệu ra ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn nonce ngẫu nhiên theo từng response và bảo đảm nonce không bị tái sử dụng hoặc lộ qua cache như thế nào?"
+        knowledge: "Đảm bảo tính bất khả đoán của CSP nonce: sinh nonce bằng CSPRNG (tối thiểu 128-bit entropy, mã hóa base64/hex) cho **từng HTTP response**; không dùng `Math.random()`, timestamp hay giá trị tĩnh. Nếu CDN/reverse proxy cache nhầm HTML chứa nonce, kẻ tấn công có thể lấy được nonce từ cache rồi tái sử dụng trong payload XSS phản xạ; do đó phản hồi chứa nonce phải đặt `Cache-Control: no-store` (hoặc sinh lại nonce tại edge worker cho mỗi request)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xử lý CSP khi ứng dụng dùng inline script, third-party analytics, CDN hoặc script loader như thế nào?"
+        knowledge: "Giải quyết xung đột tương thích CSP thực tế: di dời inline event handler (`onclick=...`) và `javascript:` URI sang `addEventListener` trong file JS gắn `nonce`; với third-party analytics/CDN hoặc script loader tự động chèn `<script>` động, dùng `'strict-dynamic'` kết hợp gắn `nonce` cho thẻ script gốc ban đầu (thay vì whitelist hàng loạt domain CDN lớn vốn dễ chứa thư viện JSONP/AngularJS bypass CSP); hoặc kiểm soát danh sách domain tối thiểu kèm SRI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân tích CSP violation report để phân biệt policy quá chặt với hành vi tải script không hợp lệ như thế nào?"
+        knowledge: "Đọc và phân loại trường dữ liệu trong JSON báo cáo CSP (`blocked-uri`, `violated-directive`, `effective-directive`, `document-uri`, `source-file`, `line-number`, `script-sample`): nếu `blocked-uri` là tiện ích mở rộng trình duyệt (`chrome-extension://`, `moz-extension://`) hoặc phần mềm chống virus thì là nhiễu cần lọc bỏ; nếu là domain CDN/analytics hợp lệ của app bị sót thì cập nhật policy; nếu xuất hiện `inline` hoặc domain lạ trùng với input người dùng tại một route cụ thể thì là dấu hiệu thăm dò/khai thác XSS thực sự."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Trusted Types và Kiểm soát DOM XSS Sink"
+    questions:
+      - index: 0
+        question: "Bạn giải thích Trusted Types giúp kiểm soát dữ liệu đi vào DOM XSS sinks như innerHTML như thế nào?"
+        knowledge: "Hiểu cơ chế khóa chặt ở tầng DOM API của `Trusted Types`: khi bật chế độ thực thi, trình duyệt từ chối hoàn toàn việc truyền chuỗi JavaScript thô (`string`) vào các sink nguy hiểm (như `innerHTML`, `document.write`, `eval`, `script.src`). Mọi dữ liệu gán vào sink bắt buộc phải là đối tượng kiểu đặc biệt (`TrustedHTML`, `TrustedScript`, `TrustedScriptURL`) chỉ có thể tạo ra từ một `TrustedTypePolicy` tập trung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn triển khai require-trusted-types-for 'script' và trusted-types policy để giới hạn nơi tạo TrustedHTML hoặc TrustedScript như thế nào?"
+        knowledge: "Kết hợp hai directive trong header CSP: `require-trusted-types-for 'script'` kích hoạt cơ chế bắt buộc kiểm tra kiểu ở mọi DOM XSS sink; `trusted-types <tên-policy-cho-phép>` giới hạn nghiêm ngặt danh sách các policy được phép gọi `trustedTypes.createPolicy(...)` (kèm tùy chọn `'allow-duplicates'` nếu cần, hoặc đặt `default` policy duy nhất cho mã cũ). Nhờ vậy team bảo mật chỉ cần audit đúng vài dòng code tạo policy thay vì hàng nghìn file JS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt Trusted Types với HTML sanitization và giải thích vì sao Trusted Types không tự làm sạch dữ liệu như thế nào?"
+        knowledge: "Nhận thức rõ Trusted Types chỉ là cơ chế **thực thi ranh giới kiểu (type enforcement)** chứ không phải bộ lọc: nếu một developer viết policy ngây thơ `createHTML: (s) => s` không chạy qua sanitizer thì lỗ hổng XSS vẫn xảy ra bình thường. Trusted Types ép buộc dữ liệu phải đi qua một cửa kiểm soát trung tâm (policy), tại cửa đó bắt buộc gọi `DOMPurify.sanitize(...)` hoặc hàm thoát chuỗi an toàn trước khi trả về `TrustedHTML`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế migration sang Trusted Types trong ứng dụng có nhiều thư viện frontend cũ như thế nào?"
+        knowledge: "Áp dụng lộ trình chuyển đổi từng bước không phá vỡ ứng dụng lớn: (1) Bật `require-trusted-types-for 'script'` ở chế độ `Content-Security-Policy-Report-Only` để thu thập toàn bộ vị trí thư viện cũ gán string vào `innerHTML`/sink; (2) Thay các vị trí code nội bộ sang `textContent` hoặc framework template an toàn; (3) Với thư viện thứ ba chưa sửa được ngay, dùng `default` policy chạy qua `DOMPurify.sanitize` có kiểm soát và thu hẹp dần sang policy riêng theo từng module."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định các trình duyệt và phiên bản cần kiểm thử trước khi dựa vào Trusted Types làm lớp bảo vệ như thế nào?"
+        knowledge: "Kiểm tra ma trận hỗ trợ trình duyệt (`Browser Compatibility`): Trusted Types được hỗ trợ tốt trên các trình duyệt nhân Chromium (Chrome/Edge/Opera/Android WebView) nhưng có thể chưa hỗ trợ đầy đủ hoặc mới triển khai ở các phiên bản cũ của Firefox/Safari. Do đó không bao giờ dựa **duy nhất** vào Trusted Types mà vẫn phải duy trì output encoding/DOMPurify chuẩn và CSP `script-src` để bảo vệ người dùng trên mọi trình duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Phòng chống CSRF và Fetch Metadata"
+    questions:
+      - index: 0
+        question: "Bạn giải thích CSRF xảy ra khi trình duyệt tự động gửi thông tin xác thực của người dùng tới một site khác như thế nào?"
+        knowledge: "Hiểu cơ chế khai thác cốt lõi của Cross-Site Request Forgery (CSRF): khi người dùng đang đăng nhập vào site A (bằng cookie phiên hoặc HTTP Basic Auth) và vô tình mở trang độc hại B, trang B kích hoạt trình duyệt tự động gửi HTTP request (`<form>` auto-submit, `<img>`, `fetch`) sang site A. Trình duyệt tự động đính kèm cookie hợp lệ của site A vào request đó, khiến server A thực thi hành động ngoài ý muốn của nạn nhân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt CSRF với XSS về điều kiện khai thác, mục tiêu và cơ chế phòng vệ như thế nào?"
+        knowledge: "Phân tách rõ hai lỗ hổng web kinh điển: `XSS` cho phép attacker chạy trực tiếp mã JS **bên trong** origin nạn nhân (đọc mọi dữ liệu, vượt qua cả CSRF token và `HttpOnly` thao tác trực tiếp); `CSRF` thực thi từ **bên ngoài** (origin khác), không đọc được response (nhờ SOP) mà chỉ lợi dụng trình duyệt tự gửi cookie để ép nạn nhân thực hiện hành động thay đổi trạng thái (state-changing). Phòng XSS bằng encoding/sanitization/CSP; phòng CSRF bằng token/SameSite/Fetch Metadata."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định những request thay đổi trạng thái nào cần CSRF protection và vì sao GET không nên thực hiện thao tác thay đổi dữ liệu như thế nào?"
+        knowledge: "Áp dụng nguyên tắc an toàn của HTTP methods (RFC 9110): `GET`/`HEAD` phải là safe & idempotent (chỉ đọc, không sửa DB/trạng thái) vì trình duyệt rất dễ kích hoạt `GET` chéo trang qua thẻ `<img>`, link `<a>` hay `SameSite=Lax` top-level navigation; mọi thao tác tạo/sửa/xóa/chuyển tiền/đổi quyền bắt buộc dùng `POST`/`PUT`/`PATCH`/`DELETE` và phải được kiểm tra CSRF protection."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế synchronizer token pattern để ràng buộc request thay đổi trạng thái với phiên người dùng như thế nào?"
+        knowledge: "Nắm chuẩn phòng chống CSRF mạnh nhất cho ứng dụng stateful (`Synchronizer Token Pattern`): server sinh một token ngẫu nhiên mật mã gắn liền với phiên người dùng (hoặc ký HMAC theo `sessionId`) và cấp cho client qua HTML form ẩn hoặc endpoint/meta để JS gắn vào custom HTTP header (như `X-CSRF-Token`); khi nhận request thay đổi trạng thái, server so sánh hằng số thời gian (constant-time) token gửi lên với token lưu trong session (mà trang ngoài không đọc được nhờ SOP)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn giải thích double-submit cookie pattern và những điều kiện cần có để tránh việc attacker tự đặt hoặc ghi đè token như thế nào?"
+        knowledge: "Hiểu cơ chế stateless `Double-Submit Cookie` (gửi cùng một token ngẫu nhiên trong cả cookie lẫn request header/body, server kiểm tra hai giá trị khớp nhau mà không cần lưu DB): nhược điểm lớn nếu token chỉ là chuỗi ngẫu nhiên trần thì attacker trên một subdomain bị chiếm quyền hoặc qua HTTP không mã hóa có thể đặt đè cookie giả trùng với form giả. Bắt buộc phải ràng buộc token bằng chữ ký HMAC khóa bí mật server gắn với định danh phiên/user và đặt cookie `__Host-` prefix (`Secure`, không `Domain`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kết hợp SameSite cookie, CSRF token và kiểm tra Origin hoặc Referer theo mô hình threat nào như thế nào?"
+        knowledge: "Xây dựng phòng thủ nhiều lớp (defense-in-depth) chống CSRF: lớp 1 dùng `SameSite=Lax` (hoặc `Strict`) giảm phần lớn bề mặt tấn công tự động; lớp 2 kiểm tra header `Origin`/`Referer` và `Sec-Fetch-Site` tại middleware biên; lớp 3 kiểm tra Synchronizer/Signed CSRF token (hoặc yêu cầu custom header + JSON `Content-Type` kích hoạt CORS preflight cho SPA) để bảo vệ chắc chắn ngay cả khi dùng `SameSite=None`, subdomain dùng chung hay trình duyệt cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá giới hạn của việc chỉ dựa vào SameSite để phòng CSRF khi ứng dụng hỗ trợ trình duyệt cũ hoặc luồng cross-site hợp lệ như thế nào?"
+        knowledge: "Nhận diện 3 lỗ hổng nếu phó mặc hoàn toàn cho `SameSite`: (1) Trình duyệt cũ không hiểu `SameSite` sẽ bỏ qua thuộc tính và vẫn gửi cookie; (2) Các subdomain khác (`sub.example.com`) vẫn được coi là **same-site** với `api.example.com`, nên XSS/takeover trên một subdomain phụ vẫn gửi được cookie `SameSite=Lax`/`Strict` tới API chính; (3) Khi luồng SSO/iframe buộc đặt `SameSite=None`, cookie mất hoàn toàn lớp bảo vệ SameSite."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sử dụng Fetch Metadata headers như Sec-Fetch-Site, Sec-Fetch-Mode và Sec-Fetch-Dest để bổ sung kiểm soát CSRF như thế nào?"
+        knowledge: "Vận dụng `Fetch Metadata Request Headers` (do trình duyệt tự gắn, không thể sửa bằng JS): server có thể xây dựng chính sách tách biệt tài nguyên (Resource Isolation Policy)—cho phép mọi request có `Sec-Fetch-Site` là `same-origin` (hoặc `same-site` nếu tin cậy nội bộ) hay `none` (người dùng tự gõ URL/bookmark); từ chối mọi `cross-site` state-changing request (`POST`/`PUT`/`fetch`) trừ các endpoint công khai/OAuth callback hay điều hướng `Sec-Fetch-Mode: navigate` + `Sec-Fetch-Dest: document` với `GET`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xử lý request API từ mobile client hoặc service-to-service không có browser cookie khi bật CSRF protection như thế nào?"
+        knowledge: "Phân biệt điều kiện phát sinh CSRF dựa trên cơ chế xác thực tự động của trình duyệt: CSRF chỉ xảy ra khi thông tin xác thực được trình duyệt **tự động đính kèm** (Cookie, HTTP Basic/Digest Auth, Client Certificate). Các request từ mobile app hoặc service-to-service xác thực thuần bằng `Authorization: Bearer <token>` (hoặc API key/mTLS riêng, không dùng session cookie) không bị trình duyệt tự gửi nên có thể miễn kiểm tra CSRF token cho tuyến đường dùng Bearer auth (nhưng phải chắc chắn endpoint đó không đồng thời chấp nhận cookie)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định vì sao CORS không tự động ngăn CSRF và những request cross-origin nào vẫn có thể được gửi như thế nào?"
+        knowledge: "Nhắc lại quy tắc sống còn của Fetch/SOP: CORS chỉ chặn JS đọc response, còn đối với **simple requests** (`GET`, `HEAD`, `POST` với `application/x-www-form-urlencoded`, `multipart/form-data`, `text/plain` không custom header—bao gồm toàn bộ `<form>` HTML truyền thống), trình duyệt **không gửi preflight OPTIONS** mà bắn thẳng request kèm cookie (nếu SameSite cho phép) tới server, giúp CSRF thực thi thành công dù server không hề trả về header `Access-Control-Allow-Origin`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm thử CSRF trong các luồng form POST, fetch có credentials và điều hướng cross-site bằng cách nào?"
+        knowledge: "Thiết kế kịch bản kiểm thử tự động từ một origin giả lập khác (`https://attacker.test` trên Playwright/browser thật): thử submit HTML `<form method='POST'>` ẩn trỏ vào endpoint thay đổi trạng thái (không gửi CSRF token hoặc gửi token giả), thử `fetch(..., { method: 'POST', credentials: 'include' })` với `text/plain` và `application/json`, thử điều hướng cross-site tới link nhạy cảm, và xác nhận server đều trả `403` và trạng thái DB không thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Clickjacking, Iframe Sandbox và Giao tiếp postMessage"
+    questions:
+      - index: 0
+        question: "Bạn giải thích clickjacking bằng cách attacker nhúng trang mục tiêu trong iframe và lừa người dùng thao tác như thế nào?"
+        knowledge: "Hiểu cơ chế tấn công `Clickjacking` (UI Redressing): attacker tạo một trang mồi chứa nút bấm hấp dẫn (vd 'Nhận thưởng'), đặt chồng một `<iframe>` trong suốt (`opacity: 0`) tải trang web mục tiêu mà nạn nhân đang đăng nhập và căn chỉnh nút nhạy cảm của trang đích (như 'Xóa tài khoản', 'Chuyển tiền') khớp đúng tọa độ nút mồi, khiến cú click của người dùng kích hoạt hành động ngoài ý muốn trên trang đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn so sánh phạm vi bảo vệ của X-Frame-Options với CSP frame-ancestors và giải thích vì sao frame-ancestors phải được gửi qua HTTP header như thế nào?"
+        knowledge: "So sánh cơ chế chống nhúng frame cũ và hiện đại: `X-Frame-Options` (`DENY`, `SAMEORIGIN`) là header cũ không hỗ trợ danh sách nhiều domain đối tác (`ALLOW-FROM` bị loại bỏ ở nhiều trình duyệt); `CSP frame-ancestors` (`'none'`, `'self'`, hoặc danh sách origin cụ thể) kiểm tra toàn bộ chuỗi tổ tiên frame lồng nhau thay vì chỉ frame cha trực tiếp và ưu tiên ghi đè `X-Frame-Options`. `frame-ancestors` bắt buộc phải gửi qua HTTP header (bị trình duyệt bỏ qua nếu đặt trong thẻ `<meta http-equiv='Content-Security-Policy'>`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế frame-ancestors cho ứng dụng cần được nhúng bởi một số đối tác được tin cậy mà vẫn ngăn clickjacking từ origin khác như thế nào?"
+        knowledge: "Cấu hình allowlist chặt trong HTTP response header `Content-Security-Policy`: dùng `frame-ancestors 'self' https://partner-a.example.com https://portal.partner-b.com` (tránh wildcard rộng như `https://*` hoặc bỏ trống), tách riêng chỉ bật danh sách đối tác trên đúng các route/widget cần nhúng thay vì toàn bộ trang nhạy cảm (như trang đổi mật khẩu/phân quyền vẫn giữ `frame-ancestors 'none'`), kết hợp kiểm tra thêm `X-Frame-Options` cho các route không nhúng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá rủi ro UI redressing đối với các thao tác nhạy cảm như chuyển tiền, đổi email hoặc cấp quyền như thế nào?"
+        knowledge: "Đánh giá mức độ nghiêm trọng khi thao tác nhạy cảm có thể bị thực hiện chỉ bằng 1-2 cú click qua UI lồng ghép (kể cả khi đã có CSRF token, vì người dùng thực sự click thẳng vào giao diện thật của ứng dụng bên trong iframe!): đối với các tác vụ có hậu quả cao như thanh toán, đổi email/2FA hay cấp quyền OAuth, ngoài `frame-ancestors 'none'` cần bổ sung bước xác nhận lại (re-authentication/OTP hoặc WebAuthn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định khi nào sandbox attribute của iframe giúp giới hạn nội dung nhúng và những quyền nào cần cấp lại có kiểm soát như thế nào?"
+        knowledge: "Vận dụng thuộc tính `sandbox` trên `<iframe>` (theo nguyên tắc tước toàn bộ quyền mặc định: biến thành opaque origin, chặn script, form, popup, top-navigation): dùng khi phải nhúng nội dung/preview HTML không hoàn toàn tin cậy từ bên ngoài. Chỉ cấp lại quyền tối thiểu cần thiết qua danh sách (`allow-scripts`, `allow-forms`), và **tránh tuyệt đối** kết hợp đồng thời `allow-scripts` + `allow-same-origin` trên iframe cùng origin vì nội dung bên trong sẽ tự xóa thuộc tính `sandbox` của chính nó qua DOM!"
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế giao tiếp postMessage giữa parent window và iframe để xác minh origin, source và schema của message như thế nào?"
+        knowledge: "Áp dụng kỷ luật bảo mật hai chiều cho `window.postMessage`: ở phía gửi (`targetWindow.postMessage(payload, targetOrigin)`), luôn chỉ định chính xác `targetOrigin` mong muốn thay vì `*`; ở phía nhận (`window.addEventListener('message', handler)`), luôn kiểm tra đầu tiên `if (!ALLOWED_ORIGINS.includes(event.origin)) return;` và đối chiếu `event.source === expectedWindow`, rồi validate kiểu dữ liệu/schema của `event.data` trước khi xử lý hay đưa vào DOM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân tích rủi ro khi dùng targetOrigin là wildcard hoặc chấp nhận message mà không kiểm tra event.origin như thế nào?"
+        knowledge: "Phân tích hai lỗ hổng nghiêm trọng của `postMessage`: (1) đặt `targetOrigin = '*'` ở phía gửi khiến nếu trang nhận bị điều hướng sang một trang độc hại khác, dữ liệu nhạy cảm/token gửi qua `postMessage` sẽ bị trang độc hại đó đọc mất; (2) phía nhận bỏ qua kiểm tra `event.origin` cho phép bất kỳ trang web/iframe lạ nào gửi thông điệp giả mạo kích hoạt hàm xử lý nhạy cảm hoặc dẫn tới DOM XSS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Security Headers và Subresource Integrity (SRI)"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt X-Content-Type-Options nosniff, Referrer-Policy, Permissions-Policy và Strict-Transport-Security theo mục đích bảo vệ như thế nào?"
+        knowledge: "Phân loại chức năng từng HTTP security header cốt lõi: `X-Content-Type-Options: nosniff` ngăn trình duyệt đoán MIME type (MIME sniffing) biến file ảnh/text thành script/CSS thực thi XSS; `Referrer-Policy` kiểm soát lượng thông tin URL gốc gửi kèm header `Referer` khi rời trang; `Permissions-Policy` khóa các API phần cứng/trình duyệt nhạy cảm (camera, mic, geolocation); `Strict-Transport-Security` (HSTS) ép trình duyệt tự động nâng cấp mọi kết nối lên HTTPS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết lập HSTS và lựa chọn includeSubDomains hoặc preload dựa trên khả năng HTTPS của toàn bộ domain như thế nào?"
+        knowledge: "Cẩn trọng với hiệu ứng khóa cứng dài hạn của `Strict-Transport-Security`: bắt đầu triển khai với `max-age` nhỏ (vd 300s) để kiểm thử trước khi nâng lên `31536000` (1 năm) hoặc `63072000`; chỉ bật `includeSubDomains` khi chắc chắn **100% mọi subdomain** (kể cả legacy/intranet) đã chạy HTTPS hoàn chỉnh; và chỉ đăng ký `preload` vào danh sách hardcode của trình duyệt khi chấp nhận cam kết HTTPS vĩnh viễn cho toàn domain vì việc gỡ khỏi preload list mất nhiều tháng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn cấu hình Referrer-Policy để giảm rò rỉ URL hoặc query parameter nhạy cảm khi người dùng điều hướng sang site khác như thế nào?"
+        knowledge: "Chọn chính sách `Referrer-Policy` bảo vệ dữ liệu trên URL (như token đặt lại mật khẩu, ID nội bộ, từ khóa tìm kiếm): giá trị cân bằng khuyến nghị hiện nay là `strict-origin-when-cross-origin` (gửi đầy đủ URL khi cùng origin để analytics/logic nội bộ hoạt động, chỉ gửi `origin` sạch không có path/query khi chuyển sang site HTTPS khác, và không gửi gì khi hạ cấp về HTTP); hoặc `no-referrer` cho các trang chứa token cực nhạy cảm trên URL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn Permissions-Policy để giới hạn camera, microphone, geolocation và các browser feature theo nhu cầu ứng dụng như thế nào?"
+        knowledge: "Áp dụng nguyên tắc least privilege cho các API phần cứng và tính năng trình duyệt qua header `Permissions-Policy`: tắt mặc định toàn bộ tính năng không dùng (`camera=(), microphone=(), geolocation=(), payment=()`) để kể cả một iframe thứ ba được nhúng hoặc mã lạ không thể tự xin quyền phần cứng từ người dùng; chỉ mở `=(self)` hoặc danh sách origin cụ thể trên đúng tính năng mà ứng dụng thực sự sử dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định những security headers nào cần đặt ở application, reverse proxy hoặc CDN để tránh cấu hình xung đột như thế nào?"
+        knowledge: "Phân công điểm gắn header duy nhất (single source of truth) tránh trùng lặp hoặc mâu thuẫn hai giá trị CSP/X-Frame-Options: các header tĩnh mức hạ tầng/domain (`Strict-Transport-Security`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`) phù hợp đặt tập trung ở Reverse Proxy/CDN; các header động gắn chặt với nội dung HTML từng response (như `CSP` dùng `nonce` động hoặc `CORS` theo logic endpoint) phải do tầng ứng dụng/gateway sinh ra và đảm bảo proxy không gắn đè thêm một header CSP thứ hai gây bóp nghẹt hợp giao (intersection)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm tra header thực tế sau redirect, cache và reverse proxy để xác minh policy bảo mật được áp dụng nhất quán như thế nào?"
+        knowledge: "Xác minh trực tiếp đầu ra thực tế ở phía client (end-to-end header inspection): kiểm tra **mọi** loại phản hồi—trang HTML 200, trang lỗi 4xx/5xx, phản hồi redirect 301/302, tài nguyên tĩnh từ CDN và API JSON—qua `curl -I` hoặc DevTools Network để phát hiện trường hợp CDN bỏ sót header bảo mật trên trang lỗi/static hoặc proxy làm trùng lặp hai header `Content-Security-Policy` khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt header bảo mật có hiệu lực ở browser với header chỉ mang tính gợi ý hoặc không được browser thực thi như thế nào?"
+        knowledge: "Kiểm chứng hiệu lực thực thi thực tế của các header trên trình duyệt mục tiêu: các header chuẩn hóa đang được browser thực thi nghiêm ngặt như `Content-Security-Policy`, `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `COOP`/`COEP`/`CORP`; phân biệt với các header lỗi thời bị trình duyệt hiện đại bỏ qua (như `X-XSS-Protection` đã deprecated và có thể gây lỗi XS-Leak nếu đặt sai, hoặc thẻ `<meta>` cho `frame-ancestors` không có hiệu lực) hay các header chỉ mang thông tin server (`Server`, `X-Powered-By`) nên ẩn đi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sử dụng Subresource Integrity (SRI) để xác minh script hoặc stylesheet từ CDN, và khi nào cần thuộc tính crossorigin cùng CORS trên tài nguyên như thế nào?"
+        knowledge: "Hiểu cơ chế toàn vẹn mật mã `Subresource Integrity (SRI)`: gắn thuộc tính `integrity='sha384-...'` vào thẻ `<script>` hoặc `<link rel='stylesheet'>` tải từ CDN bên thứ ba để trình duyệt kiểm tra hash tệp trước khi thực thi (chống tấn công chuỗi cung ứng khi CDN bị chèn mã độc). Khi tài nguyên SRI nằm ở cross-origin, trình duyệt **bắt buộc** phải có thêm `crossorigin='anonymous'` trên thẻ HTML VÀ server CDN phải trả về `Access-Control-Allow-Origin` hợp lệ (tránh rò rỉ thông tin kích thước/nội dung tài nguyên cross-origin qua lỗi hash)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Kiểm thử, Điều tra sự cố và Triển khai Browser Security"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng quy trình kiểm thử browser security bằng DevTools, automated browser tests và security scanner như thế nào?"
+        knowledge: "Kết hợp kiểm thử đa công cụ bám sát hành vi trình duyệt thật: dùng `DevTools` (Network, Application -> Cookies/Storage, Console CSP/CORS warnings) để kiểm tra thủ công chi tiết; dùng `automated browser tests` (Playwright/Cypress/Selenium) kiểm chứng các luồng SOP/CORS/CSRF/clickjacking liên tục trong CI; và dùng `security scanner`/header evaluator (như OWASP ZAP, Mozilla Observatory, CSP Evaluator) để rà soát lỗi cấu hình định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế bộ test chứng minh SOP, CORS, cookie attributes, CSP, Trusted Types và frame protection hoạt động đúng trong trình duyệt mục tiêu như thế nào?"
+        knowledge: "Xây dựng bộ test khẳng định tiêu cực (negative security assertions) chạy trên trình duyệt thật: (1) từ một origin giả lập gọi `fetch` có credentials tới API -> assert bị chặn nếu không nằm trong CORS allowlist; (2) kiểm tra header `Set-Cookie` có đủ `HttpOnly`/`Secure`/`SameSite`/`__Host-` và `document.cookie` không đọc được session; (3) thử tiêm inline script/HTML sink bị chặn và kích hoạt event `securitypolicyviolation` (CSP + Trusted Types); (4) thử nhúng app vào `<iframe>` từ origin khác -> assert bị trình duyệt chặn bởi `frame-ancestors`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn điều tra tình huống API hoạt động với curl nhưng frontend báo CORS error bằng cách lần theo request, preflight và response headers như thế nào?"
+        knowledge: "Thực hiện chuỗi truy vết CORS trên trình duyệt: mở DevTools Console đọc chính xác thông báo lỗi CORS; mở tab Network kiểm tra request `OPTIONS` preflight (nếu có): xác nhận status trả về là `200`/`204` (không bị auth middleware trả `401` hay redirect), kiểm tra sự khớp nhau của `Access-Control-Allow-Origin` (đúng origin gọi, không `*` khi có credentials), `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers` (khớp đủ mọi custom header client gửi) và `Access-Control-Allow-Credentials: true`; cuối cùng kiểm tra request chính (kể cả khi server trả 4xx/5xx) có mang header ACAO và `Vary: Origin` không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý sự cố người dùng bị logout ngẫu nhiên sau khi bật SameSite hoặc thay đổi domain cookie bằng cách kiểm tra luồng browser nào như thế nào?"
+        knowledge: "Kiểm tra dấu vết mất cookie trên trình duyệt sau khi đổi cấu hình cookie: dùng DevTools -> Network -> tab `Cookies` (bật 'show filtered out request cookies') để xem trình duyệt có lưu hoặc gửi cookie hay đã loại bỏ kèm icon cảnh báo vàng (do thiếu `Secure` khi `SameSite=None`, do redirect từ OAuth/cổng thanh toán dùng `POST` bị `SameSite=Lax` chặn gửi cookie, do thay đổi `Domain` tạo ra hai cookie trùng tên gây xung đột, hoặc do cookie vượt giới hạn/prefix `__Host-` sai chuẩn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn điều tra XSS chỉ xuất hiện trên một route hoặc một trình duyệt bằng cách truy vết nguồn dữ liệu, DOM sink, CSP report và phiên bản frontend như thế nào?"
+        knowledge: "Khoanh vùng lỗi XSS cục bộ theo dữ liệu thực tế: thu thập mẫu payload/URL tái hiện trên đúng route đó và đối chiếu CSP violation report (`document-uri`, `source-file`, `line-number`, `script-sample`); kiểm tra sự khác biệt giữa các phiên bản frontend bundle hoặc cache CDN ở từng trình duyệt; truy ngược luồng dữ liệu từ DOM sink (`innerHTML`, template binding, `postMessage`) về nguồn đầu vào (URL fragment, API JSON, storage) và kiểm tra tính tương thích các tính năng bảo vệ như Trusted Types trên đúng trình duyệt gặp lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xây dựng quy trình triển khai security headers theo report-only, đo vi phạm, sửa tương thích và chuyển sang enforce như thế nào?"
+        knowledge: "Triển khai an toàn theo 4 bước có kiểm soát: (1) Kiểm kê toàn bộ tài nguyên/domain/inline script/iframe đối tác đang dùng; (2) Bật `Content-Security-Policy-Report-Only` (kèm Trusted Types / COEP report-only nếu áp dụng) hướng về endpoint thu thập report tập trung; (3) Đo đạc tỷ lệ vi phạm thực tế qua cửa sổ quan sát, lọc nhiễu extension và sửa tương thích (thay inline script bằng `nonce`, bổ sung CORP/CORS); (4) Rollout canary chuyển sang chế độ enforce, tiếp tục giám sát metric lỗi và sẵn sàng rollback nếu phát hiện đứt luồng nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định tiêu chí nghiệm thu end-to-end để chứng minh ứng dụng bảo vệ đúng origin boundary, cookie, XSS, CSRF và clickjacking mà không phá vỡ chức năng hợp lệ như thế nào?"
+        knowledge: "Xác lập bảng tiêu chí nghiệm thu bảo mật trình duyệt (Browser Security Acceptance Gate): (1) Origin/CORS: allowlist chính xác kèm `Vary: Origin`, không phản chiếu tùy tiện và preflight hoạt động đúng trên mọi frontend hợp lệ; (2) Cookie: đủ `HttpOnly`, `Secure`, `SameSite`, `__Host-` prefix và đổi ID sau login không gãy luồng SSO/OAuth; (3) XSS: context-aware encoding/sanitization + Strict CSP (`nonce`/`hash`, không `unsafe-inline`) + Trusted Types pass E2E không có violation hợp lệ; (4) CSRF & Clickjacking: state-changing request kiểm tra CSRF token + `Sec-Fetch-Site` và mọi route nhạy cảm khóa bằng `frame-ancestors` nhưng vẫn giữ đúng luồng nhúng đối tác nếu có."
+        answer: ""
+        readmeRelated:
+          anchorList: []

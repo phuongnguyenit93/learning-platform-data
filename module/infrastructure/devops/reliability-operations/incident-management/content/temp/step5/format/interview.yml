@@ -1,0 +1,73 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Phát hiện, Phân cấp và Tổ chức Incident Command"
+    questions:
+      - index: 0
+        question: "Khi hệ thống cảnh báo tỷ lệ lỗi API tăng nhưng dashboard hạ tầng vẫn bình thường, bạn sẽ dùng tín hiệu người dùng, SLI và bằng chứng quan sát nào để xác nhận sự cố và quyết định thời điểm kích hoạt quy trình ứng phó?"
+        knowledge: "Phân biệt tín hiệu hạ tầng (CPU, RAM, disk) với tín hiệu tầng ứng dụng và trải nghiệm người dùng (SLI tỷ lệ lỗi 4xx/5xx, độ trễ đầu-cuối, synthetic check, log lỗi nghiệp vụ, trace thất bại); nguyên tắc xác thực tính thực chất của cảnh báo qua nhiều nguồn bằng chứng độc lập (corroboration) và tiêu chí kích hoạt quy trình ứng phó dựa trên tác động thực tế hoặc tốc độ tiêu hao SLO."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ xây dựng tiêu chí phân cấp mức độ nghiêm trọng dựa trên phạm vi người dùng bị ảnh hưởng, chức năng kinh doanh, thời gian gián đoạn và nguy cơ mất dữ liệu như thế nào, và khi nào cần nâng hoặc hạ cấp sự cố?"
+        knowledge: "Khung phân loại mức độ nghiêm trọng (Severity Matrix) theo các trục tác động: tỷ lệ người dùng bị ảnh hưởng, mức độ trọng yếu của chức năng nghiệp vụ, tính khả dụng của phương án thay thế (workaround), rủi ro toàn vẹn dữ liệu hoặc bảo mật và thời lượng gián đoạn; cơ chế đánh giá lại liên tục để nâng cấp khi phạm vi lan rộng và hạ cấp khi tác động người dùng đã được kiểm soát."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Trong sự cố kéo dài liên quan đến nhiều nhóm, bạn sẽ chỉ định Incident Commander, người phụ trách điều tra kỹ thuật, truyền thông và ghi chép như thế nào để các quyết định có người chịu trách nhiệm rõ ràng?"
+        knowledge: "Mô hình tổ chức Incident Command System (ICS): tách biệt rạch ròi vai trò Incident Commander (điều phối tổng thể, ra quyết định ưu tiên và giữ nhịp phối hợp), Tech/Operations Lead (dẫn dắt điều tra và thực thi giảm thiểu kỹ thuật), Communications Lead (truyền thông nội bộ và bên ngoài) và Scribe (ghi chép timeline, giả thuyết, quyết định); nguyên tắc chỉ huy thống nhất và mở rộng vai trò theo độ phức tạp sự cố."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Ở những phút đầu của một sự cố production chưa rõ nguyên nhân, bạn sẽ tổ chức kênh phối hợp, ghi nhận mốc thời gian, bảo toàn bằng chứng và phân công hành động ưu tiên như thế nào để tránh thao tác chồng chéo?"
+        knowledge: "Kỷ luật ổn định giai đoạn đầu: tập trung về một kênh điều phối duy nhất (incident channel) kèm tài liệu ghi nhận chung; ưu tiên khôi phục dịch vụ trước khi truy nguyên nhân gốc sâu; bảo toàn bằng chứng dễ mất (log, thread/heap dump, trạng thái container) trước khi khởi động lại; phân rã giả thuyết và giao từng nhiệm vụ có người phụ trách rõ ràng để tránh nhiều người cùng thao tác chồng chéo."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Điều tra và Giảm thiểu tác động sự cố"
+    questions:
+      - index: 0
+        question: "Khi log, metric và trace gợi ý nhiều nguyên nhân khác nhau, bạn sẽ kiểm tra giả thuyết, đối chiếu thời điểm triển khai hoặc thay đổi cấu hình và cập nhật nhận định điều tra như thế nào để tránh kết luận quá sớm?"
+        knowledge: "Phương pháp điều tra theo giả thuyết (hypothesis-driven debugging): đối chiếu mốc thời gian khởi phát triệu chứng với lịch sử thay đổi (phát hành, migration, feature flag, cấu hình hạ tầng, biến động lưu lượng); phân biệt tương quan và nhân quả (correlation vs causation); thiết kế bước kiểm chứng bác bỏ giả thuyết nhanh qua metric, log, trace và cập nhật công khai các giả thuyết đang thử hoặc đã loại trừ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Nếu một bản phát hành mới làm tăng lỗi giao dịch trong khi cơ sở dữ liệu vẫn đang xử lý dữ liệu phát sinh, bạn sẽ lựa chọn rollback, tắt feature flag hay giảm tải dịch vụ theo những tiêu chí nào để giảm tác động mà không gây mất dữ liệu?"
+        knowledge: "Đánh giá chiến lược giảm thiểu tác động nhanh: so sánh giữa tắt feature flag (nhanh, cô lập theo luồng), rollback mã nguồn (cần kiểm tra tính tương thích ngược của schema cơ sở dữ liệu và định dạng dữ liệu mới phát sinh) và giảm tải có chọn lọc (rate limiting, load shedding, circuit breaker); tiêu chí lựa chọn dựa trên tốc độ thực thi, khả năng đảo ngược an toàn và bảo toàn tính toàn vẹn dữ liệu giao dịch."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Khi lỗi của một dịch vụ phụ thuộc lan sang nhiều hệ thống và từng nhóm đều đề xuất cách khắc phục riêng, Incident Commander sẽ phối hợp ưu tiên, quản lý rủi ro của thay đổi khẩn cấp và quyết định thời điểm leo thang như thế nào?"
+        knowledge: "Vai trò điều phối trung tâm của Incident Commander trong sự cố liên nhóm: đánh giá phương án theo ma trận tác động-rủi ro-thời gian phục hồi, tránh thực hiện nhiều thay đổi đồng thời làm nhiễu khả năng kiểm chứng; áp dụng quy tắc phê duyệt thay đổi khẩn cấp có sẵn phương án hoàn nguyên (rollback plan) và tiêu chí leo thang (escalation) tới chuyên gia miền hoặc cấp quản lý khi vượt thẩm quyền hay quá thời hạn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Truyền thông, Điều phối ca trực và Xác nhận khôi phục"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế các bản cập nhật tình trạng sự cố cho nhân viên hỗ trợ, lãnh đạo và khách hàng như thế nào về mức ảnh hưởng, biện pháp đang thực hiện, điều chưa chắc chắn và thời điểm cập nhật tiếp theo?"
+        knowledge: "Nguyên tắc truyền thông sự cố theo từng nhóm đối tượng (hỗ trợ khách hàng, lãnh đạo, người dùng cuối): điều chỉnh ngôn ngữ và mức độ chi tiết kỹ thuật phù hợp; cấu trúc bản tin chuẩn gồm phạm vi và triệu chứng ảnh hưởng hiện tại, biện pháp giảm thiểu đang triển khai, những điểm chưa chắc chắn (tránh suy đoán nguyên nhân gốc khi chưa xác minh), phương án tạm thời và lịch cập nhật cố định tiếp theo."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Nếu hai sự cố nghiêm trọng xảy ra đồng thời và cùng cần một nhóm chuyên gia đang trực, bạn sẽ quyết định ưu tiên nguồn lực, phân quyền chỉ huy và bàn giao thông tin giữa các ca như thế nào?"
+        knowledge: "Quản trị đa sự cố đồng thời và phòng tránh kiệt sức ca trực: tách riêng Incident Commander cho từng sự cố nhưng phối hợp phân bổ chuyên gia khan hiếm theo mức độ tác động nghiệp vụ/SLO; cơ chế huy động tuyến dự phòng (secondary on-call) và chuẩn hóa bàn giao ca trực (shift handoff) gồm tóm tắt hiện trạng, giả thuyết đã kiểm chứng, thay đổi đã áp dụng và bước kế tiếp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Sau khi hệ thống bắt đầu trả kết quả thành công trở lại, bạn sẽ kiểm chứng phục hồi bằng giao dịch thực tế, SLI, hàng đợi tồn đọng và theo dõi tái phát như thế nào trước khi tuyên bố kết thúc sự cố?"
+        knowledge: "Tiêu chí xác nhận khôi phục hoàn toàn: kiểm chứng vượt ra ngoài trạng thái hết cảnh báo bằng giao dịch thực tế đầu-cuối, sự ổn định của các SLI (tỷ lệ lỗi, độ trễ, thông lượng), xử lý an toàn lượng thông điệp tồn đọng (backlog/queue drain không gây quá tải thứ cấp) và giai đoạn theo dõi ổn định (observation/soak window) trước khi tuyên bố đóng sự cố."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Postmortem, Runbook và Diễn tập ứng phó"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thực hiện postmortem không đổ lỗi như thế nào để tái dựng timeline, nhận diện các yếu tố kỹ thuật và tổ chức góp phần gây sự cố, rồi phân công hành động phòng ngừa có thể đo lường và theo dõi đến khi hoàn tất?"
+        knowledge: "Triết lý blameless postmortem (tập trung vào lỗ hổng hệ thống, công cụ và quy trình thay vì quy trách nhiệm cá nhân); kỹ thuật tái dựng dòng thời gian chính xác từ log và bản ghi kênh ứng phó, phân tích đa yếu tố góp phần (kỹ thuật, giám sát và phối hợp); thiết kế hành động phòng ngừa có chỉ số đo lường, người chịu trách nhiệm, hạn hoàn thành và cơ chế theo dõi thực thi đến khi đóng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ thiết kế một buổi diễn tập sự cố giả lập và quy trình cập nhật runbook như thế nào để kiểm chứng khả năng gọi đội trực, điều phối Incident Command, truyền thông và cải thiện thời gian phát hiện lẫn phục hồi?"
+        knowledge: "Thiết kế diễn tập sự cố thực tế (Game Day / Incident Drill): xác định kịch bản giả lập có kiểm soát, mục tiêu kiểm chứng (cảnh báo, gọi trực, phân vai Incident Command, truyền thông, thực hành runbook) và điều kiện dừng an toàn; vòng lặp cải tiến liên tục biến bài học từ sự cố thực tế và diễn tập thành cập nhật runbook kèm đo lường xu hướng MTTD, MTTA và MTTR."
+        answer: ""
+        readmeRelated: {anchorList: []}

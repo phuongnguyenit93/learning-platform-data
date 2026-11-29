@@ -1,0 +1,474 @@
+caseStudy:
+- groupID: 1
+  groupName: VFS, Đường dẫn, Inode, Dentry và Liên kết
+  cases:
+  - index: 0
+    situation: Một tiến trình mở /srv/app/config.yaml trước khi quản trị viên thay filesystem được mount tại /srv/app; lần open theo đường dẫn sau thay đổi thấy nội dung mới, còn file descriptor cũ vẫn trỏ tới đối tượng đã mở trước đó, khiến hai lần đọc cho kết quả khác nhau.
+    resolve: 'Khi thay thế mount point hoặc chuyển đổi filesystem tại /srv/app, bắt buộc gửi tín hiệu reload/restart hoặc đóng và mở lại file descriptor (`close()` + `open()`) ở các tiến trình đang chạy để chúng phân giải lại đường dẫn trên vfsmount mới. Dùng `lsof +f -- /srv/app` hoặc kiểm tra `/proc/<pid>/fd` và `/proc/<pid>/mountinfo` trước khi unmount (tránh `umount -l` nếu muốn buộc đóng sớm) để xác định tiến trình còn giữ descriptor thuộc mount cũ.'
+    knowledge: 'Trong Linux VFS, phép mở tệp (`open`) gắn một `struct file` vào cặp `(vfsmount, dentry, inode)` tại thời điểm phân giải đường dẫn. Khi một filesystem mới được mount chồng lên cùng mount point (hoặc unmount lazy `-l`), dentry mới che phủ mount cũ đối với các lời gọi `open()` sau đó, nhưng file descriptor đã mở từ trước vẫn giữ tham chiếu trực tiếp tới `struct inode` và `vfsmount` cũ cho tới khi đóng.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Một ứng dụng kiểm tra tồn tại của /data/reports/current.csv bằng đường dẫn tương đối; khi cron job chạy với working directory khác, ứng dụng báo thiếu tệp dù dữ liệu vẫn nằm đúng trên filesystem.
+    resolve: 'Chuyển sang dùng đường dẫn tuyệt đối (hoặc đọc biến cấu hình/tham số thư mục gốc rõ ràng), hoặc thiết lập tường minh `WorkingDirectory=` trong systemd service unit / `cd` trước khi chạy trong cron script. Để tránh lỗ hổng TOCTOU và nhầm lẫn thư mục làm việc ở ứng dụng đa luồng, ưu tiên dùng `openat(dirfd, ...)` với `dirfd` mở sẵn tại `/data/reports`.'
+    knowledge: 'VFS phân giải đường dẫn tương đối bắt đầu từ `current->fs->pwd` (Current Working Directory - CWD) của tiến trình tại thời điểm gọi syscall. Cron daemon thường đặt CWD mặc định là thư mục home của user hoặc `/`, khác hoàn toàn với thư mục chạy thử nghiệm tương tác của lập trình viên.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Một máy chủ có hàng triệu tệp nhỏ trong thư mục cache; thao tác liệt kê thư mục ngày càng chậm dù dung lượng đĩa còn trống, khiến nhóm SRE cần xem xét chi phí tra cứu dentry và cấu trúc thư mục.
+    resolve: 'Tái cấu trúc thư mục cache theo phân tầng hash prefix (ví dụ tách `ab/cd/abcdef...` thay vì dồn phẳng hàng triệu entry vào một thư mục duy nhất), thiết lập cơ chế dọn rác TTL định kỳ bằng `find`/`tmpfiles.d` hoặc chuyển cache truy vấn nhanh sang key-value store / bộ nhớ đệm chuyên dụng. Đồng thời kiểm tra chỉ số dentry cache trong `/proc/slabinfo` (`dentry`) và tùy chọn `dir_index` trên ext4 (hoặc B-tree trên XFS).'
+    knowledge: 'Dù các filesystem hiện đại dùng B-tree/HTree (như ext4 `dir_index`, XFS B+tree) để tìm kiếm từng tên tệp theo độ phức tạp gần $O(\log N)$, thao tác liệt kê toàn bộ (`readdir`/`getdents`) vẫn phải đọc tuần tự hàng triệu directory entry và kéo theo hàng triệu `stat()` để kiểm tra metadata, làm phình bộ nhớ dentry cache (dcache) và gây tranh chấp khóa thư mục.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Một tiến trình đọc cùng một đường dẫn nhiều lần nhưng kết quả thay đổi sau khi file được thay thế bằng rename; nhóm phát triển nhầm rằng inode và tên tệp là một định danh cố định nên không xử lý được hành vi file descriptor cũ.
+    resolve: 'Xác định rõ hợp đồng đọc cấu hình của ứng dụng: nếu ứng dụng muốn thấy bản cập nhật sau thao tác atomic `rename(tmp, target)`, cần đóng file descriptor cũ và gọi `open(path)` lại (hoặc theo dõi `inotify` `IN_MOVED_TO` / kiểm tra `stat(path).st_ino != fstat(fd).st_ino` rồi mở lại); ngược lại nếu cần đọc nhất quán một phiên bản xuyên suốt giao dịch, giữ nguyên file descriptor đã mở.'
+    knowledge: 'Trong mô hình POSIX/Linux, tên tệp chỉ là một liên kết (directory entry) trỏ tới một số `inode`, không phải bản thân tệp dữ liệu. Thao tác `rename` nguyên tử trỏ tên tệp sang một `inode` mới hoàn toàn, trong khi các `file descriptor` mở từ trước vẫn tiếp tục đọc nội dung của `inode` cũ cho tới khi đóng.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Một quản trị viên xóa tệp cấu hình rồi tạo tệp mới cùng tên; tiến trình đang chạy vẫn đọc nội dung cũ qua file descriptor mở trước đó, gây nhầm lẫn khi kiểm tra đường dẫn trên shell.
+    resolve: 'Sau khi thay thế tệp bằng `rm` + tạo mới (khuyến nghị dùng ghi file tạm rồi `mv` nguyên tử thay cho xóa trước tạo sau), gửi tín hiệu `SIGHUP`/reload cho tiến trình để tiến trình đóng file descriptor cũ và `open()` lại đường dẫn mới, hoặc kiểm tra bằng `ls -i` kết hợp `stat -L /proc/<pid>/fd/<n>` để chứng minh `fd` đang trỏ vào inode khác (`(deleted)`).'
+    knowledge: 'Lệnh `rm` thực chất gọi syscall `unlink()`, chỉ xóa mục tên trong thư mục và giảm `nlink` (link count) của inode đi 1. Khi `nlink` bằng 0 nhưng số tham chiếu file descriptor mở (`i_count`) vẫn lớn hơn 0, VFS vẫn giữ lại inode và toàn bộ data blocks của tệp cũ cho các tiến trình đang giữ descriptor đọc.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Một dịch vụ ghi log xóa file đã rotate nhưng dung lượng filesystem không giảm; kiểm tra cho thấy tiến trình logger vẫn giữ file descriptor mở tới inode đã unlink, khiến dữ liệu chỉ được giải phóng sau khi đóng descriptor cuối cùng.
+    resolve: 'Dùng `lsof +L1` (hoặc quét `/proc/*/fd` tìm symlink có hậu tố `(deleted)`) để xác định chính xác PID đang giữ inode đã unlink, sau đó gửi tín hiệu chuẩn của dịch vụ (thường là `SIGUSR1` với nginx/logrotate `postrotate`, hoặc `SIGHUP`) để dịch vụ mở lại file log mới và đóng descriptor cũ (hoặc `systemctl reload`/restart nếu dịch vụ không hỗ trợ reopen; trường hợp khẩn cấp tạm thời có thể `truncate -s 0 /proc/<pid>/fd/<n>` nếu chấp nhận mất phần dữ liệu cũ).'
+    knowledge: 'Không gian lưu trữ (data blocks và inode) của một tệp trong POSIX chỉ thực sự được filesystem thu hồi khi đồng thời thỏa mãn hai điều kiện: số liên kết tên tệp trên đĩa `nlink == 0` và số file descriptor/mapping đang mở trong kernel `open_count == 0`. Khi `rm` một tệp đang bị tiến trình giữ mở, `du` không còn thấy tên tệp nhưng `df` vẫn tính các block đang bị chiếm giữ.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Một công cụ đồng bộ phát hiện hai đường dẫn có cùng nội dung và thay một tệp bằng hard link để tiết kiệm dung lượng; khi một ứng dụng chỉnh sửa tại chỗ, nội dung ở đường dẫn còn lại cũng thay đổi ngoài dự kiến.
+    resolve: 'Tránh dùng hard link nếu ứng dụng có thao tác chỉnh sửa trực tiếp tại chỗ (in-place write) mà các đường dẫn cần độc lập logic; thay vào đó dùng Copy-on-Write (`cp --reflink=always` trên XFS/Btrfs) để chia sẻ block vật lý mà vẫn tách rời inode, hoặc cấu hình ứng dụng cập nhật bằng cơ chế tạo file mới rồi `rename` nguyên tử để tách liên kết inode khi chỉnh sửa.'
+    knowledge: 'Hard link tạo hai directory entry khác nhau cùng trỏ trực tiếp vào một số `inode` duy nhất trên cùng một filesystem (cùng data blocks, permissions, owner và `nlink >= 2`). Mọi thao tác `open()` và `write()` tại chỗ qua bất kỳ tên nào đều sửa trực tiếp trên cùng một inode nên phản ánh tức thì ở mọi đường dẫn liên kết tới nó.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Một nhóm phát hành ứng dụng dùng symbolic link current trỏ tới phiên bản mới; sau khi xóa thư mục phiên bản cũ, một số tiến trình còn giữ working directory hoặc đường dẫn con qua symlink và gặp lỗi truy cập.
+    resolve: 'Khi triển khai phát hành kiểu symlink swap (`ln -sfn v2 current_tmp && mv -Tf current_tmp current`), buộc ứng dụng/worker khởi động lại hoặc chuyển working directory sang đường dẫn mới trước khi dọn thư mục phiên bản cũ, đồng thời giữ tối thiểu 1–2 bản phát hành cũ (grace period) và kiểm tra bằng `lsof` xem còn tiến trình nào có `cwd` hoặc `fd` trỏ vào thư mục sắp xóa hay không.'
+    knowledge: 'Khi một tiến trình `chdir()` vào thư mục qua symbolic link, kernel phân giải symlink một lần thành dentry/inode thực của thư mục đích (ví dụ `/releases/v1`). Do đó dù symlink `current` đã đổi sang `/releases/v2`, `cwd` của tiến trình đang chạy vẫn trỏ vào `/releases/v1`; khi xóa `/releases/v1`, các lời gọi mở tệp tương đối sẽ gặp lỗi `ENOENT`.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Một script triển khai tạo symlink tương đối nhưng được gọi từ thư mục làm việc khác; liên kết trở thành dangling dù đường dẫn đích tồn tại ở vị trí mà người vận hành dự kiến.
+    resolve: 'Luôn kiểm tra và tính đường dẫn tương đối của target tính từ vị trí thư mục chứa chính symlink chứ không phải từ thư mục làm việc hiện tại của shell, hoặc dùng `ln -sr <target> <link_name>` (GNU `ln` tự động tính đường dẫn tương đối chuẩn xác từ thư mục đặt symlink), hay dùng đường dẫn tuyệt đối nếu symlink không cần di động qua các điểm mount khác nhau. Kiểm chứng ngay bằng `readlink -f` hoặc `test -e <link>` trong script.'
+    knowledge: 'VFS phân giải đích của một symbolic link tương đối bắt đầu từ thư mục cha nơi tệp symlink nằm, hoàn toàn độc lập với CWD tại thời điểm lệnh `ln -s` được thực thi. Nhầm lẫn giữa CWD lúc tạo symlink và thư mục chứa symlink là nguyên nhân phổ biến gây ra dangling symlink.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Một ứng dụng tạo hàng trăm nghìn tệp nhỏ trong filesystem và chạm giới hạn inode dù df vẫn báo còn nhiều gigabyte trống; dịch vụ không thể tạo file mới và đội trực ban đầu nghi ngờ hết dung lượng block.
+    resolve: 'Kiểm tra ngay bằng `df -i` để xác minh tỷ lệ sử dụng inode (`IUse% = 100%`) và dùng công cụ thống kê số tệp theo thư mục (như `find <dir> -xdev -printf "%h\n" | sort | uniq -c | sort -rn | head`) để tìm thư mục sinh rác nhiều nhất và dọn dẹp/gom tệp. Dài hạn, nếu workload đặc thù nhiều tệp siêu nhỏ trên ext4, format lại phân vùng mới với `mkfs.ext4 -i <bytes-per-inode>` thấp hơn hoặc dùng filesystem cấp phát inode động như XFS/Btrfs.'
+    knowledge: 'Trên các filesystem cấp phát bảng inode tĩnh khi tạo (như ext4), tổng số inode là cố định; mỗi tệp hoặc thư mục đều tiêu tốn 1 inode bất kể kích thước dữ liệu là 0 byte hay vài GB. Khi hết inode, mọi lệnh tạo file/thư mục mới đều thất bại với lỗi `ENOSPC` (No space left on device) dù `df -h` vẫn báo còn nhiều block trống.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 2
+  groupName: Quyền Truy cập, ACL, Special Bits và Ánh xạ Chủ sở hữu
+  cases:
+  - index: 0
+    situation: Một nhóm triển khai ứng dụng bằng tài khoản service nhưng thư mục dữ liệu được tạo bởi root với mode 755; ứng dụng đọc được file nhưng không tạo được file tạm, khiến thao tác cập nhật thất bại.
+    resolve: 'Chuyển quyền sở hữu thư mục dữ liệu cho tài khoản service (`chown <service_user>:<service_group> <dir>`) hoặc cấp quyền ghi cho group sở hữu kết hợp mode `775` (hay dùng POSIX ACL `setfacl -m u:<service_user>:rwx <dir>`) nếu nhiều tài khoản cần ghi, đồng thời kiểm tra script provisioning/systemd `StateDirectory=` để tự động đặt đúng owner khi khởi tạo thư mục.'
+    knowledge: 'Trong POSIX, quyền tạo tệp mới, xóa tệp hoặc đổi tên (`rename`) bên trong một thư mục phụ thuộc vào quyền ghi (`w`) và thực thi (`x`) trên chính thư mục chứa nó chứ không phụ thuộc vào quyền trên các tệp con. Mode `755` thuộc `root:root` chỉ cho phép `other` liệt kê (`r`) và đi qua (`x`) mà từ chối mọi thao tác sửa đổi nội dung thư mục.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Một thư mục chia sẻ được cấp quyền group write nhưng người dùng trong nhóm không thể xóa tệp của nhau do sticky bit; nhóm hỗ trợ cần phân biệt quyền trên thư mục với quyền trên chính tệp.
+    resolve: 'Giải thích và duy trì sticky bit (`chmod 1775` hoặc `1777`, như `/tmp`) trên các thư mục dùng chung nếu chính sách bảo mật yêu cầu không cho phép người dùng xóa/đổi tên tệp của người khác; chỉ bỏ sticky bit (`chmod 0775`) hoặc dùng chung tài khoản/thư mục con riêng theo nhóm làm việc nếu quy trình nghiệp vụ thực sự đòi hỏi thành viên nhóm phải xoay vòng hoặc xóa tệp của nhau.'
+    knowledge: 'Bình thường quyền ghi (`w`) trên thư mục cho phép mọi người dùng có quyền ghi trên thư mục được xóa bất kỳ tệp nào bên trong, ngay cả khi họ không có quyền ghi lên nội dung tệp đó. Khi bật sticky bit (`t` - bit `01000` trên thư mục), kernel hạn chế thao tác `unlink` và `rename` chỉ cho phép chủ sở hữu tệp, chủ sở hữu thư mục hoặc `root` thực hiện.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Một thư mục upload có default ACL cho nhóm vận hành nhưng ứng dụng tạo file với mode giới hạn quyền group; ACL hiệu lực bị giới hạn theo mode và ACL mask, khiến người dùng trong nhóm không đọc được tài liệu như kỳ vọng.
+    resolve: 'Cấu hình ứng dụng truyền `mode` mở rộng cho group (ví dụ `0660`/`0664` trong `open()`) khi tạo file trong thư mục dùng default ACL, hoặc đặt umask phù hợp ở dịch vụ; đồng thời kiểm tra trường `mask` và các mục `#effective:` bằng `getfacl` để cập nhật lại mask bằng `setfacl -m m::rx` (hoặc tái áp dụng `setfacl -R`) khi cần cấp lại quyền đọc thực tế.'
+    knowledge: 'Trong POSIX ACL, khi tạo file mới bên trong thư mục có default ACL, tham số `mode` trong lời gọi `open()`/`creat()` được giao (intersect) với default ACL để tính giá trị `ACL_MASK` ban đầu (chứ không dùng umask). Giá trị `ACL_MASK` đóng vai trò trần quyền tối đa cho toàn bộ user phụ, owning group và named groups; nếu `mode` tạo file là `0600`, quyền nhóm hiệu lực sẽ bị cắt về `---`.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Một ứng dụng cần truy cập thư mục dữ liệu qua nhiều thư mục cha; quyền đọc trên file đã đủ nhưng thiếu execute permission trên một thư mục trong đường dẫn nên open vẫn trả permission denied.
+    resolve: 'Dùng `namei -l <full_path>` để kiểm tra nhanh quyền sở hữu và mode của toàn bộ các thành phần thư mục từ `/` xuống tới tệp đích, phát hiện thư mục cha đang thiếu bit `x` đối với tài khoản ứng dụng và bổ sung quyền thực thi/traverse tối thiểu (`chmod +x` hoặc `setfacl -m u:<user>:x` nếu không muốn mở quyền liệt kê `r`) cho các thư mục trung gian đó.'
+    knowledge: 'Trong Unix/Linux, quyền `r` (read) trên thư mục chỉ cho phép đọc danh sách tên tệp (`readdir`), còn quyền `x` (execute/search) mới cho phép kernel đi qua (traverse) thư mục đó để phân giải tiếp đường dẫn sang inode con. Thiếu `x` ở bất kỳ thư mục tổ tiên nào đều làm mọi syscall theo đường dẫn trả lỗi `EACCES` dù tệp cuối cùng có mode `0777`.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Một thư mục dự án dùng setgid bit để file mới kế thừa group chung; một quy trình triển khai thay mode của thư mục làm mất bit này và các file tạo sau đó thuộc nhóm mặc định của tài khoản chạy.
+    resolve: 'Khôi phục bit setgid trên thư mục bằng `chmod g+s <dir>` (hoặc viết mode 4 chữ số `chmod 2775 <dir>` thay vì 3 chữ số `775`), đồng thời sửa lại group cho các tệp đã tạo nhầm bằng `chgrp -R <project_group> <dir>` và bổ sung `chmod 2775` vào script triển khai để không vô tình xóa mất special bit ở các lần chạy sau.'
+    knowledge: 'Khi setgid bit (`s` - bit `02000`) được bật trên thư mục, mọi tệp mới tạo bên trong sẽ kế thừa GID của thư mục thay vì primary GID của tiến trình tạo, và các thư mục con mới cũng tự động kế thừa bit setgid đó. Dùng lệnh `chmod` dạng số 3 chữ số (như `chmod 775`) sẽ ghi đè nhóm bit đặc biệt về `0` và làm mất setgid.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Một NFS export dùng root_squash nhưng đội backup chạy dưới root và mong giữ nguyên owner của file; sau khi restore, quyền sở hữu bị ánh xạ sang anonymous user và ứng dụng không truy cập được dữ liệu.
+    resolve: 'Không chạy lệnh restore trực tiếp từ client tới NFS export đang bật `root_squash`; thay vào đó thực hiện restore cục bộ trên chính máy chủ lưu trữ NFS hoặc tạm thời bật `no_root_squash` có giới hạn chặt theo đúng IP máy chủ backup trong cửa sổ bảo trì rồi khôi phục lại `root_squash` ngay sau khi hoàn tất (hoặc chạy `chown` sửa quyền sau restore trên server). Với NFSv4, kiểm tra thêm đồng bộ cấu hình `idmapd` giữa client và server.'
+    knowledge: 'Tùy chọn `root_squash` mặc định trên NFS server ánh xạ UID/GID `0` (root) từ client thành `nobody`/`nogroup` (`anonuid`/`anongid`) để ngăn máy khách dùng đặc quyền root địa phương chiếm quyền toàn bộ cây thư mục chia sẻ. Do đó tiến trình chạy bằng `root` trên NFS client không có quyền `chown` gán lại chủ sở hữu ban đầu.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 3
+  groupName: Mount Namespace, Container Storage và Network Filesystem
+  cases:
+  - index: 0
+    situation: Một máy Linux có cùng đường dẫn /data nhưng container nhìn thấy filesystem khác do mount namespace; người vận hành kiểm tra mount ở host và tưởng volume đã được gắn vào container.
+    resolve: 'Kiểm tra bảng mount bên trong chính mount namespace của container bằng `nsenter -t <container_pid> -m cat /proc/self/mountinfo` (hoặc `docker inspect` / `kubectl exec ... -- findmnt /data`), đối chiếu với đường dẫn bind/PVC trong manifest container thay vì kiểm tra `mount` hay `/proc/mounts` ở host namespace.'
+    knowledge: 'Linux cô lập cây mount theo từng `mount namespace` (`CLONE_NEWNS`): một tiến trình bên trong container có bảng `vfsmount` riêng nên đường dẫn `/data` có thể trỏ tới writable layer của OverlayFS hoặc một volume khác hẳn so với `/data` nhìn từ host.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Một service mount bind thư mục cấu hình vào container ở chế độ read-write; ứng dụng trong container sửa file trên host ngoài dự kiến, gây thay đổi cấu hình cho các dịch vụ khác dùng chung thư mục.
+    resolve: 'Gắn mount cấu hình ở chế độ chỉ đọc (`:ro` trong Docker hoặc `readOnly: true` trong Kubernetes `volumeMounts`), chỉ cấp quyền read-write trên một volume dữ liệu riêng biệt cho những thư mục thực sự cần ghi, đồng thời phân tách thư mục cấu hình theo từng dịch vụ thay vì chia sẻ một thư mục read-write chung.'
+    knowledge: 'Một `bind mount` chia sẻ trực tiếp cùng cấu trúc dentry và inode trên filesystem nguồn của host chứ không tạo bản sao cô lập. Nếu mount ở chế độ mặc định read-write, mọi thay đổi, xóa hoặc ghi đè do tiến trình trong container thực hiện đều tác động thẳng xuống cây thư mục gốc trên host và mọi container khác mount cùng thư mục.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Một hệ thống dùng mount propagation private cho thư mục chứa volume; mount con được tạo trong container không xuất hiện ở namespace host, khiến agent giám sát không nhìn thấy filesystem vừa gắn.
+    resolve: 'Cấu hình mount propagation sang `rshared` / `shared` (trong Kubernetes đặt `mountPropagation: Bidirectional` ở container thực hiện mount như CSI node plugin, và `HostToContainer` hoặc `rslave` cho container agent chỉ cần đọc mount mới tạo từ host) kèm đảm bảo thư mục cha trên host đã được đánh dấu `mount --make-rshared`. Chỉ mở Bidirectional cho các daemon hạ tầng đáng tin cậy.'
+    knowledge: 'Trong Linux VFS, mặc định Docker/containerd thiết lập mount propagation là `private` hoặc `rprivate` để cô lập namespace. Ở chế độ `private`, mọi thao tác `mount`/`umount` diễn ra bên trong mount namespace con hoàn toàn không lan truyền ngược ra peer group của host namespace.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Một pod dùng emptyDir dạng tmpfs để lưu dữ liệu tạm nhưng ứng dụng ghi nhiều tệp lớn; bộ nhớ node bị tiêu thụ nhanh dù df của ổ đĩa persistent vẫn còn trống.
+    resolve: 'Đặt tường minh `emptyDir.sizeLimit` (và `memory.limits` cho container/pod) để giới hạn tối đa dung lượng `tmpfs` tiêu thụ RAM, hoặc chuyển `emptyDir.medium` về mặc định đĩa cục bộ (`""`) đối với dữ liệu tạm kích thước lớn không đòi hỏi tốc độ RAM, kết hợp giám sát `container_memory_working_set_bytes` (vốn bao gồm cả `tmpfs` page cache).'
+    knowledge: 'Filesystem `tmpfs` lưu trữ toàn bộ tệp và metadata trực tiếp trong Page Cache trên RAM (và swap nếu có) của kernel chứ không ghi xuống block device persistent. Trong Kubernetes cgroups, dung lượng file ghi vào `emptyDir: { medium: Memory }` được tính trực tiếp vào hạn mức bộ nhớ (working set) của Pod và làm cạn RAM vật lý của node.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Một ứng dụng container dùng OverlayFS và ghi đè một file lớn từ image layer; copy-up tạo bản sao ở upper layer làm dung lượng tăng mạnh dù thay đổi logic chỉ là vài byte.
+    resolve: 'Không đặt các tệp lớn thường xuyên bị ghi sửa (database file, cache, log lớn) vào image layer; chuyển chúng sang một volume mount bên ngoài (`emptyDir` trên đĩa hoặc PVC) nơi I/O đi thẳng vào filesystem gốc không qua OverlayFS copy-up. Nếu chỉ sửa quyền hoặc nội dung file nhỏ lúc build, thực hiện trong cùng một bước `RUN` hoặc tránh `chown -R` trên thư mục dữ liệu lớn của layer trước.'
+    knowledge: 'OverlayFS giữ `lowerdir` (các image layer) ở trạng thái bất biến (read-only). Ngay khi tiến trình mở một file từ `lowerdir` với cờ ghi (`O_WRONLY`/`O_RDWR`), kernel thực hiện `copy-up`: sao chép toàn bộ tệp gốc lên `upperdir` trước khi áp dụng phần sửa đổi vài byte, làm nhân đôi dung lượng đĩa tiêu thụ.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Một nhóm triển khai xóa file trong container image layer để giải phóng dung lượng; OverlayFS tạo whiteout ở upper layer nhưng dữ liệu gốc vẫn nằm trong lower layer, khiến kích thước image không giảm như kỳ vọng.
+    resolve: 'Trong `Dockerfile`, gộp bước tạo và bước xóa tệp tạm/cache vào cùng một lệnh `RUN` duy nhất (ví dụ `apt-get install ... && rm -rf /var/lib/apt/lists/*`), hoặc sử dụng multi-stage builds để chỉ `COPY` các artifact thực sự cần thiết sang stage cuối cùng nhằm không bao giờ đưa dữ liệu tạm vào `lowerdir` của bất kỳ layer trung gian nào.'
+    knowledge: 'Vì các image layer bên dưới (`lowerdir`) chỉ đọc và bất biến, việc chạy `rm` ở một layer `RUN` phía sau không xóa được block vật lý ở layer trước mà chỉ tạo một character device `0/0` gọi là `whiteout` trong `upperdir` để che tệp đó khỏi góc nhìn `merged`. Do đó tổng dung lượng image khi pull/push vẫn bao gồm nguyên vẹn dữ liệu của lower layer.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Một container ghi dữ liệu quan trọng vào writable layer của OverlayFS; khi pod bị thay thế, dữ liệu mất vì layer đó không phải volume bền vững, khiến đội phát triển cần phân biệt filesystem hợp nhất với storage persistent.
+    resolve: 'Gắn `PersistentVolumeClaim` (PVC) được cấp phát bởi CSI driver bền vững (như EBS, Ceph RBD, NFS) vào đúng đường dẫn dữ liệu trạng thái của ứng dụng, kết hợp đặt `readOnlyRootFilesystem: true` trong `securityContext` (chỉ mở volume tạm `emptyDir` cho `/tmp`) để cưỡng chế ứng dụng không thể ghi nhầm dữ liệu quan trọng xuống OverlayFS writable layer.'
+    knowledge: 'Writable layer (`upperdir`) của OverlayFS gắn chặt với vòng đời của một container cụ thể trên một node cụ thể. Khi container bị xóa, nâng cấp hoặc Pod được lập lịch lại sang node khác, toàn bộ `upperdir` bị xóa bỏ cùng container.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Một hệ thống NFS mount thư mục chia sẻ và giữ cache thuộc tính lâu; người dùng ở máy khác đổi quyền file nhưng ứng dụng đọc thấy metadata cũ, gây nhầm lẫn về thời điểm cập nhật và cache consistency.
+    resolve: 'Giảm thời gian cache thuộc tính trên NFS client bằng các tùy chọn mount (`acregmin`, `acregmax`, `acdirmin`, `acdirmax` hoặc `actimeo=1`–`5`, trường hợp bắt buộc đồng bộ tức thời mới dùng `noac` kèm đánh đổi hiệu năng metadata RPC), đồng thời bảo đảm quy trình cập nhật phía server dùng `rename` nguyên tử và client đóng/mở lại file theo chuẩn close-to-open consistency.'
+    knowledge: 'Để giảm RPC `GETATTR` qua mạng, NFS client lưu bộ đệm thuộc tính inode (`mtime`, `size`, `mode`) trong một khoảng thời gian (`acregmin`–`acregmax`, mặc định 3–60 giây). Theo mô hình `close-to-open consistency` của NFS, client chỉ chắc chắn kiểm tra lại với server khi gọi `open()` mới (hoặc sau khi hết hạn attribute cache), chứ không tự thấy ngay thay đổi metadata từ máy khác trên file đang giữ cache.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Một client NFS giữ file handle tới tệp đã bị xóa hoặc thay thế trên server; lần đọc tiếp theo trả stale file handle và nhóm vận hành phải xác định quan hệ giữa inode phía client và đối tượng phía server.
+    resolve: 'Cấu hình ứng dụng bắt lỗi `ESTALE` (`Stale file handle`) để đóng file descriptor cũ và mở lại đường dẫn từ gốc (`open()`) nhằm lấy file handle mới; về phía quy trình vận hành, tránh `rm`/thay thế tệp trên server khi nhiều client đang đọc giữ handle lâu hoặc dùng mẫu cập nhật ít gây xung đột kết hợp kiểm tra xem server có vừa tái export hay thay đổi `fsid` hay không.'
+    knowledge: 'Khác với filesystem cục bộ nơi inode bị `unlink` vẫn sống cho tới khi `open_count == 0`, NFS là giao thức không trạng thái (hoặc trạng thái yếu ở v3): server không theo dõi mọi descriptor đang mở trên các máy khách. Khi đối tượng trên server bị xóa và thu hồi inode, file handle chứa `(fsid, inode, generation)` mà client giữ trở nên vô hiệu và server trả về lỗi `ESTALE`.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Một ứng dụng nhiều máy cùng ghi vào file trên NFS nhưng dựa vào giả định khóa cục bộ; dữ liệu bị ghi đè do các tiến trình không phối hợp locking qua giao thức chia sẻ.
+    resolve: 'Kiểm tra phiên bản NFS và cơ chế khóa đang dùng: với NFSv3 cần bảo đảm `rpc.statd`/`lockd` (`NLM`) hoạt động ở cả server lẫn mọi client và không mount tùy chọn `nolock`; tốt nhất nâng cấp lên NFSv4 (tích hợp khóa stateful trực tiếp trong giao thức) và dùng `fcntl()`/`lockf()` POSIX advisory locks (trên Linux mới `flock` cũng được mô phỏng qua NFS nhưng cần xác minh hỗ trợ toàn cụm), hoặc chuyển cơ chế phối hợp ghi sang database/distributed lock thay cho file lock trên NFS.'
+    knowledge: 'Khóa tệp cục bộ truyền thống (`flock` trên một số cấu hình/phiên bản cũ hoặc mutex trong RAM tiến trình) chỉ có hiệu lực trong phạm vi một kernel đơn lẻ. Trên môi trường nhiều máy truy cập chung NFS, cơ chế khóa phải đi qua giao thức mạng (`NLM` của NFSv3 hoặc cơ chế state/lease của NFSv4) và các client phải đồng bộ `flush`/`fsync` trước khi nhả khóa.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Một nhóm mount NFS với tùy chọn hard và ứng dụng chờ I/O vô thời hạn khi server mất kết nối; dịch vụ bị treo dù CPU thấp và health check không phân biệt được đang chờ filesystem.
+    resolve: 'Cân nhắc sử dụng `hard,intr` (trên kernel cũ; trên Linux hiện đại `hard` đã mặc định kết hợp được ngắt bởi `SIGKILL`, tránh dùng `soft` cho dữ liệu quan trọng vì dễ gây silent data corruption khi timeout), cấu hình readiness/liveness probe có kiểm tra thời gian phản hồi thực tế của thao tác ghi/stat với timeout độc lập ngoài tiến trình bị kẹt trạng thái `D` (Uninterruptible Sleep), và tăng cường tính sẵn sàng cao (HA) cho NFS server.'
+    knowledge: 'Tùy chọn mount `hard` buộc NFS client thử lại yêu cầu RPC vô thời hạn khi server mất kết nối để bảo toàn tính toàn vẹn dữ liệu, khiến tiến trình gọi syscall I/O rơi vào trạng thái `D` (uninterruptible sleep) với tải CPU gần bằng 0. Health check chỉ kiểm tra tiến trình tồn tại hoặc không chạy được trên luồng bị treo sẽ không xử lý được tình trạng kẹt này.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Một hệ thống dùng mount option noatime để giảm ghi metadata; công cụ backup cũ dựa vào access time để quyết định file cần sao lưu và bỏ sót một số tệp được đọc gần đây.
+    resolve: 'Thay tùy chọn `noatime` bằng `relatime` (mặc định của Linux hiện đại: chỉ cập nhật `atime` nếu `atime` cũ hơn `mtime`/`ctime` hoặc đã quá 24 giờ, giúp giảm ghi đĩa mà vẫn phản ánh đọc gần đây), hoặc cấu hình công cụ backup dựa vào `mtime`/`ctime` (thời điểm sửa đổi nội dung/metadata) hoặc snapshot filesystem thay vì dựa vào `atime` vốn rất tốn I/O.'
+    knowledge: 'Mặc định POSIX cập nhật `atime` mỗi lần đọc tệp khiến mọi thao tác đọc đều sinh ra một thao tác ghi metadata trên đĩa. Tùy chọn `noatime` tắt hoàn toàn cập nhật `atime` khi đọc (tốt cho hiệu năng nhưng phá vỡ các phần mềm phụ thuộc `atime` như một số công cụ mail/backup cũ), trong khi `relatime` cân bằng giữa hiệu năng và tính tương thích.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 4
+  groupName: Page Cache, Đồng bộ Bền vững, Journaling và Phục hồi Filesystem
+  cases:
+  - index: 0
+    situation: Một ứng dụng mmap tệp cấu hình ở chế độ MAP_PRIVATE trong khi tiến trình khác cập nhật nội dung file; nhóm vận hành thấy mapping không phản ánh thay đổi như kỳ vọng và cần phân biệt page cache dùng chung với các trang copy-on-write riêng của mapping.
+    resolve: 'Nếu ứng dụng cần nhìn thấy trực tiếp các thay đổi ghi tại chỗ từ tiến trình khác qua vùng nhớ ánh xạ, dùng `MAP_SHARED` (kèm cơ chế đồng bộ/khóa giữa người đọc và người ghi); nếu cập nhật file cấu hình bằng cơ chế tạo file tạm rồi `rename` nguyên tử, ứng dụng bắt buộc phải `munmap()` vùng cũ, đóng `fd` cũ và `open()` + `mmap()` lại đường dẫn mới thay vì giữ mapping cũ.'
+    knowledge: 'Trong Linux, `MAP_PRIVATE` ánh xạ các trang từ Page Cache dùng chung với chế độ copy-on-write (COW): ngay khi tiến trình chạm ghi vào một trang, kernel tách ra một trang ẩn danh riêng (private anonymous page) không đồng bộ với file; hơn nữa nếu file bị thay thế bằng `rename`, cả `MAP_PRIVATE` lẫn `MAP_SHARED` vẫn gắn với inode cũ chứ không tự chuyển sang inode mới. (Ngay cả khi ghi tại chỗ lên cùng inode, hành vi phản ánh thay đổi với các trang chưa COW của `MAP_PRIVATE` là không xác định theo POSIX).'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Một máy chủ có lượng dữ liệu ghi lớn và dirty pages tăng liên tục; write() trả nhanh nhưng writeback phía sau làm I/O dồn cục, khiến latency của các tiến trình khác tăng đột biến.
+    resolve: 'Điều chỉnh tham số writeback trong `sysctl` (`vm.dirty_background_bytes`/`vm.dirty_background_ratio` thấp hơn để flusher thread xả sớm đều đặn và `vm.dirty_bytes`/`vm.dirty_ratio` để kìm tốc độ tạo dirty page của tiến trình ghi nặng trước khi làm nghẽn thiết bị), kết hợp I/O scheduler phù hợp (như `bfq`/`mq-deadline`), cô lập I/O bằng `blkio`/`io.max` trong cgroups v2, hoặc dùng `fsync` định kỳ/Direct I/O cho workload ghi tuần tự lớn.'
+    knowledge: 'Lời gọi `write()` mặc định (buffered I/O) chỉ sao chép dữ liệu từ userspace vào Page Cache trong RAM (đánh dấu trang là dirty) rồi trả về ngay. Khi lượng dirty pages chạm ngưỡng `vm.dirty_ratio`, kernel chuyển sang đồng bộ cưỡng bức (direct throttle) và xả lượng lớn trang xuống hàng đợi thiết bị block cùng lúc, tạo đột biến I/O latency cho toàn hệ thống.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Một ứng dụng ghi dữ liệu giao dịch rồi gọi close() và trả thành công cho khách; sau khi mất điện, phần dữ liệu cuối không có trên đĩa vì close không bảo đảm đồng bộ bền vững như fsync.
+    resolve: 'Bổ sung lệnh gọi `fsync(fd)` (hoặc `fdatasync(fd)` với file đã cấp phát kích thước cố định, kèm `fsync(dir_fd)` nếu là file mới tạo) ngay trước khi đóng file và trước khi trả ACK thành công cho giao dịch khách hàng, đồng thời kiểm tra tắt/đảm bảo tính năng write cache an toàn (BBU/FUA) trên tầng đĩa vật lý.'
+    knowledge: 'Trong POSIX/Linux, syscall `close(fd)` chỉ giải phóng file descriptor khỏi bảng tệp của tiến trình và giảm bộ đếm tham chiếu; nó hoàn toàn không kích hoạt flush dirty pages từ Page Cache xuống thiết bị lưu trữ vật lý. Chỉ `fsync()` (kèm disk write barrier/flush) mới bắt buộc kernel đẩy dữ liệu và metadata xuống lưu trữ bền vững trước khi trả về.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Một nhóm ghi file tạm rồi rename thành file chính để cập nhật cấu hình nguyên tử; sau sự cố mất điện, tên file mới tồn tại nhưng nội dung hoặc directory entry chưa được bảo đảm bền vững vì thiếu đồng bộ thư mục theo yêu cầu.
+    resolve: 'Áp dụng đầy đủ quy trình cập nhật file nguyên tử bền vững (crash-safe atomic update): (1) ghi dữ liệu vào file tạm cùng thư mục đích, (2) gọi `fsync(tmp_fd)` và `close(tmp_fd)`, (3) gọi `rename(tmp_path, target_path)`, và (4) mở `dir_fd` của thư mục cha gọi `fsync(dir_fd)` rồi `close(dir_fd)` để cam kết directory entry mới xuống đĩa.'
+    knowledge: 'Thao tác `rename()` chỉ bảo đảm tính nguyên tử ở mức tên tệp trong VFS/metadata và không tự động flush nội dung tệp tạm lẫn directory entry mới xuống đĩa bền vững. Nếu thiếu `fsync(tmp_fd)` trước `rename`, hệ thống sau mất điện có thể thấy file đích trỏ tới dữ liệu rỗng (0 byte); nếu thiếu `fsync(dir_fd)` sau `rename`, tên file mới có thể biến mất sau khi khôi phục.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Một dịch vụ dùng fdatasync để giảm chi phí ghi và cho rằng mọi metadata đều được đồng bộ; sau crash, nội dung cùng metadata cần thiết để truy xuất dữ liệu đã bền vững nhưng mtime hoặc directory entry của file mới vẫn cần cơ chế đồng bộ phù hợp.
+    resolve: 'Sử dụng `fdatasync()` đúng ngữ cảnh cho việc ghi đè/append vào tệp đã tồn tại sẵn (như WAL đã cấp phát trước bằng `fallocate`) để tiết kiệm I/O cập nhật timestamp không thiết yếu; nhưng đối với tệp mới tạo hoặc khi ứng dụng/backup phụ thuộc `mtime`/kích thước thư mục, bắt buộc dùng `fsync(fd)` kết hợp `fsync(parent_dir_fd)` để đồng bộ đầy đủ cả metadata lẫn mục thư mục.'
+    knowledge: '`fdatasync()` chỉ bảo đảm flush dữ liệu tệp và phần metadata tối thiểu cần thiết để đọc lại được dữ liệu đó (như kích thước tệp tăng thêm và bảng extent/block pointer), bỏ qua các metadata phụ như `atime`/`mtime`. Ngược lại, `fsync()` đồng bộ toàn bộ metadata của inode, nhưng cả hai đều không tự đồng bộ directory entry ở thư mục cha.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Một database ghi WAL vào filesystem ext4 và giả định mọi write đã được flush khi syscall trả về; sau reboot, các transaction cuối bị mất vì ứng dụng không thực hiện chuỗi đồng bộ cần thiết.
+    resolve: 'Cấu hình database bật đồng bộ commit bền vững (ví dụ `synchronous_commit = on` + `fsync = on` trên PostgreSQL hoặc `O_DSYNC`/`O_SYNC` kết hợp `fsync()` cho mỗi chu kỳ commit WAL), kiểm tra tùy chọn mount của ext4 bảo đảm `barrier=1` (mặc định trên kernel hiện đại) và xác minh disk controller không bỏ qua lệnh `FLUSH CACHE`.'
+    knowledge: 'Syscall `write()` thông thường chỉ đưa bản ghi WAL vào Page Cache của OS, nơi dữ liệu có thể nằm hàng chục giây trước khi background writeback đẩy xuống đĩa. Nếu hệ thống sập nguồn trước khi `fsync()`/`fdatasync()` hoàn thành trên tệp WAL, mọi transaction chưa được flush sẽ mất hoàn toàn dù database đã báo commit cho client.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Một máy chủ gặp sự cố nguồn điện khi filesystem đang có nhiều metadata update; journal replay giúp phục hồi cấu trúc nhưng không tự bảo đảm nội dung ứng dụng đã được fsync đúng thời điểm.
+    resolve: 'Hiểu đúng ranh giới bảo vệ của filesystem journal và bắt buộc tầng ứng dụng tự gọi `fsync()`/`fdatasync()` cho dữ liệu quan trọng kèm kiểm tra checksum ứng dụng khi khởi động; với ext4 nếu cần ràng buộc dữ liệu chặt hơn trước metadata trong trường hợp đặc thù, đánh giá chế độ `data=ordered` (mặc định) so với `data=journal` kèm đánh đổi hiệu năng ghi gấp đôi.'
+    knowledge: 'Journaling mặc định ở các filesystem Linux (`ext4` `data=ordered`, `XFS`) ghi nhật ký cho metadata (inode, bitmap, directory, extent tree) chứ không ghi toàn bộ data payload vào journal nhằm tránh suy giảm thông lượng. Journal replay sau mất điện bảo đảm filesystem nhất quán về mặt cấu trúc không bị hỏng cây thư mục, nhưng dữ liệu ứng dụng chưa từng được `fsync()` vẫn có thể mất hoặc chưa ghi xong.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Một volume XFS báo lỗi metadata và được remount read-only; đội vận hành cố chạy thao tác ghi để sửa file nhưng cần đánh giá tình trạng filesystem và công cụ repair phù hợp trước khi tiếp tục.
+    resolve: 'Không cố ép ghi lên volume đang bị lỗi; tiến hành sao lưu block-level (hoặc sao chép đọc dữ liệu quan trọng còn đọc được ở chế độ read-only) trước khi sửa, sau đó `umount` hoàn toàn volume XFS, kiểm tra `dmesg` tìm nguyên nhân phần cứng/storage bên dưới, chạy `xfs_repair -n` (dry-run) để đánh giá mức độ hỏng trước khi chạy `xfs_repair` (chỉ dùng `-L` xóa log như biện pháp cuối nếu không thể mount phục hồi journal trước đó).'
+    knowledge: 'Khi XFS phát hiện bất thường metadata nghiêm trọng (như checksum sai hoặc cấu trúc B+tree hỏng), driver chủ động shutdown hoặc chuyển sang trạng thái lỗi/read-only để ngăn tham nhũng lan rộng. XFS không thể sửa chữa trực tuyến khi đang mount read-write và sử dụng bộ công cụ riêng (`xfs_repair`, `xfs_check`/`xfs_db`) thay cho `fsck`.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Một phân vùng ext4 không mount được sau khi máy tắt đột ngột; nhóm trực muốn chạy fsck ngay khi volume còn được mount read-write, có nguy cơ làm tình trạng filesystem xấu hơn.
+    resolve: 'Tuyệt đối không chạy `fsck`/`e2fsck` để sửa trên filesystem đang được mount ở chế độ read-write; kiểm tra trạng thái mount qua `findmnt` / `/proc/mounts`, đảm bảo `umount` phân vùng (hoặc boot vào chế độ rescue/initramfs nếu đó là root filesystem `/`), sau đó chạy `e2fsck -n` kiểm tra trước rồi mới thực hiện `e2fsck -y` hoặc chạy thủ công từng bước.'
+    knowledge: 'Khi một filesystem đang mount read-write, kernel giữ cấu trúc metadata trong bộ nhớ (inode/dentry/buffer cache) và liên tục ghi xuống đĩa. Chạy `fsck` sửa trực tiếp block device bên dưới tạo ra hai tác nhân cùng chỉnh sửa cấu trúc đĩa mà không đồng bộ với nhau, gần như chắc chắn làm hỏng nặng cấu trúc filesystem.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Một hệ thống XFS bị corruption sau lỗi storage; runbook nội bộ hướng dẫn dùng fsck chung cho mọi filesystem, trong khi XFS cần quy trình kiểm tra và sửa chữa riêng.
+    resolve: 'Cập nhật runbook vận hành cho XFS: không dùng `fsck.xfs` (vốn chỉ là script no-op trả về 0 khi boot); thay vào đó quy trình chuẩn là: (1) sao lưu block/dữ liệu nếu có thể, (2) thử `mount` rồi `umount` ngay để phát lại XFS journal log nếu log còn lành lặn, (3) chạy `xfs_repair` khi đã `umount`, và chỉ dùng `xfs_repair -L` nếu log bị hỏng không thể mount replay.'
+    knowledge: 'Trên Linux, `fsck.xfs` cố tình không thực hiện kiểm tra hay sửa chữa khi khởi động vì XFS thiết kế phục hồi nhanh qua journal replay lúc mount. Công cụ sửa chữa thực sự của XFS là `xfs_repair`, và khác với ext4, `xfs_repair` yêu cầu log sạch hoặc phải chỉ định cờ xóa log `-L` sau khi hiểu rõ rủi ro mất giao dịch metadata gần nhất.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 5
+  groupName: Cấp phát Khối, Sparse Files, Snapshots, Quota và Giới hạn Tài nguyên
+  cases:
+  - index: 0
+    situation: Một máy chủ báo df còn ít dung lượng nhưng du cộng các thư mục không khớp tổng block đã dùng; một phần dung lượng nằm trong file đã unlink nhưng còn mở và một phần do mount point che khuất.
+    resolve: 'Thực hiện chẩn đoán theo hai hướng: (1) chạy `lsof +L1` (hoặc tìm `(deleted)` trong `/proc/*/fd`) để phát hiện các file đã bị xóa tên nhưng tiến trình còn giữ descriptor, rồi reload/restart tiến trình để giải phóng block; (2) tạo một bind mount tạm từ `/` sang `/mnt/root_check` (ví dụ `mount --bind / /mnt/root_check`) để kiểm tra xem có dữ liệu cũ bị các mount point khác (như `/mnt/data` hay `/var/lib/...`) mount đè che khuất trên đĩa gốc hay không rồi dọn dẹp.'
+    knowledge: 'Lệnh `df` đọc thống kê tổng block còn trống và đã dùng trực tiếp từ superblock của filesystem, nên nó phản ánh cả những inode đã bị `unlink` nhưng vẫn còn `open_count > 0` lẫn các tệp nằm dưới thư mục bị mount đè lên. Ngược lại, `du` duyệt cây thư mục nhìn thấy từ VFS hiện tại nên không thể thấy hai nguồn chiếm dung lượng ẩn này.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Một thư mục chứa file lớn được tạo dạng sparse; ls hiển thị kích thước logic hàng trăm gigabyte trong khi du báo dung lượng block nhỏ, khiến nhóm backup nhầm rằng đã sao chép đủ dung lượng vật lý.
+    resolve: 'Sử dụng `du -h` và `stat` (so sánh trường `Size` với `Blocks * 512`) hoặc `du --apparent-size` để phân biệt kích thước logic với dung lượng đĩa thực tế của tệp sparse, và luôn kiểm tra checksum/cấu trúc của bản backup thay vì chỉ đối chiếu số megabyte tiêu tốn trên đĩa. Cấu hình công cụ backup hỗ trợ đọc/bảo toàn hole (`rsync -S`, `tar -S`).'
+    knowledge: 'Sparse file là tệp chứa các khoảng trống (holes) chưa từng được ghi dữ liệu thực tế; filesystem chỉ ghi nhận kích thước logic (`i_size`) trong inode mà không cấp phát block vật lý cho các vùng rỗng đó (khi đọc trả về byte `0x00`). `ls -l` hiển thị kích thước logic (`i_size`), còn `du` mặc định hiển thị số block vật lý thực sự được cấp phát trên đĩa.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Một ứng dụng tạo sparse file để làm ảnh đĩa ảo nhưng công cụ copy không giữ hole và ghi toàn bộ vùng zero; bản sao chiếm đầy filesystem dù nội dung logic giống hệt nguồn.
+    resolve: 'Sử dụng các công cụ và tham số giữ nguyên thuộc tính sparse khi sao chép hoặc đồng bộ: `cp --sparse=always` (hoặc `--reflink=auto` trên XFS/Btrfs), `rsync --sparse` (`-S`), `tar --sparse` (`-S`), hoặc `qemu-img convert` đối với ảnh đĩa VM. Đối với file đã bị chép phình ra toàn zero, chạy `fallocate -d <file>` (dig holes) trên các filesystem hỗ trợ như ext4/XFS/Btrfs để thu hồi các block toàn số 0 thành sparse holes.'
+    knowledge: 'Các công cụ đọc tuần tự đơn giản gọi `read()` (nhận chuỗi byte `0x00` ở các vùng hole) rồi gọi `write()` thông thường sẽ buộc filesystem cấp phát block vật lý thật chứa toàn số 0. Để bảo toàn lỗ hổng, công cụ sao chép phải phát hiện các khối zero hoặc dùng `lseek(SEEK_DATA/SEEK_HOLE)` / `FIEMAP` và bỏ qua không gọi `write()` (dùng `lseek`/`ftruncate`).'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Một filesystem chứa hàng triệu file rất nhỏ nhưng mỗi file vẫn tiêu thụ inode, metadata và phần cấp phát dữ liệu tối thiểu; dung lượng block dùng thực tế lớn hơn tổng kích thước logic mà nhóm ứng dụng cộng lại.
+    resolve: 'Tính toán chi phí lưu trữ theo bội số kích thước block (thường 4 KiB trên ext4/XFS) kết hợp overhead inode/xattr khi dự trù dung lượng cho workload nhiều file nhỏ; để tối ưu thực tế, gom các bản ghi nhỏ vào tệp lớn hơn (như SQLite, archive bundle, RocksDB/object pack) hoặc chọn filesystem có tính năng inline data/tail packing (như ext4 `inline_data` hoặc Btrfs cho file rất nhỏ) nếu tương thích.'
+    knowledge: 'Trong hầu hết các filesystem truyền thống, đơn vị cấp phát không gian tối thiểu trên đĩa là 1 filesystem block (thường 4096 bytes). Một tệp có kích thước logic chỉ 100 bytes vẫn tiêu tốn trọn 1 block 4 KiB trên đĩa (internal fragmentation), cộng thêm 1 inode (256 bytes trên ext4 / 512 bytes trên XFS) và chi phí directory entry.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Một file lớn được mở rộng liên tục và filesystem cấp phát nhiều extent rời rạc; truy cập tuần tự chậm hơn sau thời gian dài dù thiết bị lưu trữ không thay đổi, khiến nhóm cần đánh giá fragmentation và layout.
+    resolve: 'Kiểm tra mức độ phân mảnh extent bằng `filefrag -v <file>` (hoặc `xfs_bmap -v` trên XFS), sau đó tối ưu ở tầng ứng dụng bằng cách cấp phát trước không gian liên tục với `fallocate()` (hoặc `posix_fallocate`) trước khi ghi tăng dần, đồng thời chạy chống phân mảnh trực tuyến cho các file nóng khi cần (`e4defrag` trên ext4, `xfs_fsr` trên XFS, `btrfs filesystem defragment` lưu ý tác động CoW trên snapshot).'
+    knowledge: 'Khi nhiều tiến trình đồng thời append xen kẽ vào các tệp khác nhau mà không cấp phát trước, cơ chế cấp phát chậm (delayed allocation) không thể gom toàn bộ tệp vào một extent liên tiếp, tạo ra hàng nghìn mảnh extent rời rạc. Điều này làm tăng số thao tác tìm kiếm đầu đọc trên HDD hoặc tăng số lượng I/O split và tra cứu extent tree trên SSD/NVMe.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Một volume Btrfs có snapshot giữ các block dùng chung; đội vận hành thấy file đã xóa nhưng dung lượng vẫn không giảm và cần xác định snapshot hoặc subvolume nào còn tham chiếu dữ liệu.
+    resolve: 'Liệt kê toàn bộ subvolume và snapshot hiện có bằng `btrfs subvolume list <mount>`, bật và kiểm tra quota group (`btrfs qgroup show -reF <mount>`) để thấy chính xác dung lượng độc quyền (`exclusive`) mà từng snapshot đang giữ lại nếu xóa, sau đó xóa các snapshot cũ không còn dùng bằng `btrfs subvolume delete` và chờ transaction commit hoặc chạy `btrfs filesystem df` / `usage` xác minh.'
+    knowledge: 'Trong Btrfs (Copy-on-Write filesystem), snapshot chia sẻ các data extents gốc với subvolume chính thông qua cây tham chiếu (reference tree). Lệnh `rm` trên subvolume hiện hành chỉ gỡ liên kết ở cây hiện tại; các block dữ liệu vẫn tiếp tục bị chiếm giữ cho tới khi mọi snapshot cuối cùng còn tham chiếu tới các extent đó bị xóa.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Một nhóm dùng reflink để nhân bản file dữ liệu lớn nhanh chóng; sau nhiều lần sửa các bản sao, copy-on-write tạo thêm extent và dung lượng thực tế tăng dần dù ban đầu các file dùng chung block.
+    resolve: 'Theo dõi mức tiêu thụ vật lý thực tế bằng công cụ nhận thức shared extents (như `btrfs filesystem du` hoặc `xfs_spaceman` / `df`) thay vì giả định các bản sao reflink mãi không tốn thêm đĩa; dự trù dung lượng trống cho các thao tác chỉnh sửa về sau hoặc dùng giải pháp deduplication offline/lưu trữ riêng cho workload có tỷ lệ ghi ngẫu nhiên cao trên nhiều bản sao.'
+    knowledge: 'Reflink (`cp --reflink`, hỗ trợ trên XFS với reflink=1 và Btrfs) tạo inode mới chia sẻ chung các data extent vật lý với file nguồn ngay lập tức với chi phí bằng 0. Tuy nhiên theo cơ chế Copy-on-Write, bất kỳ khối dữ liệu nào bị ghi đè trên một bản sao sẽ cấp phát extent mới riêng biệt cho bản sao đó, khiến tổng dung lượng thực tăng dần theo độ phân kỳ dữ liệu.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Một filesystem có quota theo user và group; một ứng dụng hết quota của service account dù phân vùng còn trống, khiến lỗi ghi bị nhầm thành filesystem full.
+    resolve: 'Kiểm tra trạng thái quota của tài khoản dịch vụ và nhóm bằng `quota -u <user>` / `repquota -a` (trên ext4) hoặc `xfs_quota -x -c "report -h"` (trên XFS) ngay khi ứng dụng báo lỗi `EDQUOT`/`ENOSPC` trong khi `df -h` còn trống, rồi nâng soft/hard limit (`edquota` / `xfs_quota`) hoặc dọn tệp cũ thuộc sở hữu của UID/GID đó.'
+    knowledge: 'Disk quota giới hạn số lượng block và số lượng inode tối đa mà một UID, GID hoặc Project ID được phép sử dụng trên filesystem độc lập với dung lượng trống tổng thể của phân vùng. Khi vượt hard limit (hoặc quá grace period của soft limit), kernel từ chối cấp phát block/inode mới với mã lỗi `EDQUOT` (thường bị ứng dụng thông báo chung chung là không thể ghi đĩa).'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Một nhóm thiết lập project quota cho thư mục upload nhưng file được chuyển bằng rename từ cây thư mục có project ID khác; thao tác bị từ chối hoặc số liệu quota không như dự kiến vì project ID không tự đổi theo đường dẫn mới.
+    resolve: 'Tránh dùng `mv`/`rename` chuyển tệp từ ngoài cây project vào thư mục đích có project quota khác; thay vào đó sao chép dữ liệu mới trực tiếp bên trong thư mục project (`cp` rồi `rm` nguồn, hoặc tạo tệp tạm ngay trong thư mục đích) để tệp mới kế thừa đúng `projid` và tính đúng vào project quota, hoặc trên XFS/ext4 kiểm tra tính năng `projinherit` và cập nhật lại `projid` bằng `chattr -p` / `xfs_quota` khi cần.'
+    knowledge: 'Project quota gắn mã `projid` trực tiếp lên từng inode và bật cờ kế thừa (`PROJINHERIT`) trên thư mục cha. Thao tác `rename()` chỉ di chuyển directory entry sang thư mục khác mà không cấp phát inode mới nên mặc định giữ nguyên `projid` cũ của inode (hoặc kernel trả lỗi `EXDEV` buộc công cụ `mv` phải tự copy sang inode mới nếu cờ thiết lập bắt buộc phân tách theo project).'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Một filesystem dành reserved blocks cho root; ứng dụng chạy user thường hết dung lượng ghi trong khi df vẫn còn một phần dung lượng khả dụng dành cho quản trị, khiến đội trực cần phân biệt free và available blocks.
+    resolve: 'Theo dõi cột `Avail` (hoặc tỷ lệ `Use%` tính trên dung lượng khả dụng cho non-root trong `df`, chứ không chỉ `1K-blocks - Used`), đồng thời trên các phân vùng chỉ chứa dữ liệu thuần (không chứa `/` hay dịch vụ hệ thống của root) có thể giảm tỷ lệ reserved blocks của ext4 từ mặc định 5% xuống 1% hoặc 0% bằng `tune2fs -m 1 /dev/<dev>` để tận dụng không gian hợp lý mà vẫn giữ biên an toàn tối thiểu.'
+    knowledge: 'Filesystem ext4 mặc định giữ lại 5% tổng số block (`reserved blocks`) chỉ dành riêng cho UID 0 (`root`) và các dịch vụ đặc quyền nhằm tránh phân mảnh nặng và bảo đảm quản trị viên vẫn đăng nhập, ghi log/PID để sửa chữa khi user thường làm đầy đĩa. Do đó `df` hiển thị `Avail = Free - Reserved`, khiến ứng dụng non-root gặp `ENOSPC` trước khi tổng dung lượng đạt 100%.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Một tiến trình mở hàng nghìn file nhưng không đóng descriptor; hệ thống báo too many open files dù filesystem còn đủ inode và block, khiến nhóm vận hành cần phân biệt giới hạn file descriptor với dung lượng lưu trữ.
+    resolve: 'Dùng `lsof -p <pid>` hoặc `ls -l /proc/<pid>/fd | wc -l` để xác định rò rỉ file descriptor trong mã nguồn ứng dụng (quên đóng file/socket trong khối `finally`/`with`) và sửa lỗi leak tận gốc; nếu ứng dụng hợp pháp cần nhiều kết nối/file đồng thời, tăng giới hạn tiến trình (`ulimit -n` / `LimitNOFILE=` trong systemd) và kiểm tra giới hạn toàn nhân (`fs.file-max`, `fs.nr_open`) qua `sysctl`.'
+    knowledge: 'Lỗi `EMFILE` (Too many open files in process) xảy ra khi tiến trình vượt giới hạn `RLIMIT_NOFILE` trên bảng file descriptor của riêng nó, còn `ENFILE` xảy ra khi toàn hệ thống vượt `fs.file-max`. Hai giới hạn này thuộc cấu trúc dữ liệu trong kernel RAM (`struct file`), hoàn toàn độc lập với số lượng inode hay block trống trên đĩa của filesystem.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 6
+  groupName: Nhất quán Sao lưu, Vận hành Lưu trữ và Chẩn đoán Sự cố Filesystem
+  cases:
+  - index: 0
+    situation: Một nhóm backup sao chép thư mục database trong khi database vẫn đang ghi; bản sao chứa file dữ liệu và journal ở các thời điểm khác nhau nên không thể phục hồi nhất quán sau khi chuyển sang máy mới.
+    resolve: 'Ngừng dùng `cp`/`tar`/`rsync` trực tiếp lên thư mục dữ liệu database đang chạy; thay vào đó dùng công cụ backup chuyên dụng có nhận thức giao dịch của chính database (`pg_basebackup`, `mysqldump`/`mariabackup`, `mongodump`), hoặc khóa/tạm dừng ghi (`FLUSH TABLES WITH READ LOCK` / `pg_backup_start` + `fsfreeze`) kết hợp tạo snapshot nguyên tử cấp LVM/filesystem rồi mới sao chép từ snapshot đó và kiểm chứng restore định kỳ.'
+    knowledge: 'Quá trình sao chép file thông thường diễn ra tuần tự qua nhiều giây/phút, khiến tệp dữ liệu (datafiles) và tệp nhật ký (WAL/redo log) bị đọc tại các mốc thời gian lệch nhau (fuzzy/inconsistent copy). Không có điểm cắt nhất quán nguyên tử tại một thời điểm (point-in-time snapshot), bản sao không đủ thông tin journal hợp lệ để khôi phục trạng thái nhất quán.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Một ứng dụng cần cập nhật đồng thời nhiều file cấu hình; rename từng file là nguyên tử riêng lẻ nhưng toàn bộ tập file không được cập nhật như một giao dịch, khiến tiến trình đọc thấy phiên bản pha trộn.
+    resolve: 'Gom toàn bộ tập file cấu hình liên quan vào một thư mục phiên bản (ví dụ `/etc/app/releases/v2/`), ghi đầy đủ + `fsync()` mọi file trong thư mục mới, rồi thực hiện chuyển đổi nguyên tử bằng một thao tác trỏ symbolic link (tạo symlink tạm `ln -sfn releases/v2 current_tmp` rồi `mv -Tf current_tmp current` kết hợp `fsync` thư mục cha), đồng thời bảo đảm tiến trình đọc mở mọi file từ một snapshot/version ID cố định trong mỗi lần nạp.'
+    knowledge: 'POSIX/Linux VFS chỉ bảo đảm tính nguyên tử cho từng lời gọi `rename()` đơn lẻ, hoàn toàn không hỗ trợ giao dịch đa tệp (multi-file transaction) xuyên suốt nhiều lời gọi `rename()`. Khi tiến trình đọc lần lượt mở nhiều file trong lúc người ghi thay thế từng file một, người đọc có thể đọc nửa cũ nửa mới (config tearing).'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Một dịch vụ lưu file bằng cách ghi đè trực tiếp nội dung đang được nhiều reader mở; reader thấy file bị truncate trong lúc ghi và trả kết quả rỗng, trong khi phương án tạo file mới rồi rename chưa được áp dụng.
+    resolve: 'Thay đổi cơ chế ghi ở phía writer sang mẫu write-fsync-rename nguyên tử: viết toàn bộ nội dung mới vào file tạm nằm trên cùng filesystem, gọi `fsync(tmp_fd)` + `close()`, rồi gọi `rename(tmp_path, target_path)` (kèm `fsync(dir_fd)`), thay vì mở trực tiếp `target_path` với cờ `O_TRUNC`. Nhờ đó mọi reader đang giữ descriptor cũ tiếp tục đọc trọn vẹn phiên bản cũ và các `open()` mới đọc trọn vẹn phiên bản mới.'
+    knowledge: 'Mở tệp đích với cờ `O_TRUNC` hoặc `fopen(..., "w")` ngay lập tức xóa toàn bộ data blocks của inode hiện tại về 0 byte trước khi dữ liệu mới kịp được ghi vào. Mọi tiến trình đọc đồng thời đang dùng chung inode đó (hoặc vừa mở ngay khoảnh khắc giữa truncate và write) sẽ nhận dữ liệu rỗng hoặc bị cắt cụt (partial read).'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Một nhóm triển khai backup incremental dựa vào mtime nhưng đồng hồ hệ thống thay đổi sau đồng bộ NTP; một số file sửa gần đây có timestamp cũ hơn mốc backup và bị bỏ qua.
+    resolve: 'Chuyển sang dùng cơ chế phát hiện thay đổi độc lập với `mtime` người dùng/đồng hồ hệ thống nếu có thể (như `btrfs send`/`zfs send` snapshot diff, backup theo checksum/nội dung kiểu `restic`/`borg`, hoặc so sánh đồng thời cả `ctime`, `size` và `inode` chứ không chỉ `mtime`), đồng thời duy trì NTP/chrony liên tục với chế độ slewing thay vì nhảy bước đồng hồ lớn trên máy production.'
+    knowledge: 'Trường `mtime` (modification time) dựa trên đồng hồ tường (`wall clock`) của hệ thống tại thời điểm ghi và thậm chí có thể bị ứng dụng đặt lại bằng `utimensat()`. Khi đồng hồ máy chủ bị giật lùi bởi NTP step hoặc phần mềm chỉnh `mtime`, các tệp mới sửa có thể mang `mtime` nhỏ hơn lần backup trước và bị bộ lọc incremental thuần `mtime` bỏ sót.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Một hệ thống cần lưu owner, ACL, xattrs và hard links khi backup; công cụ copy mặc định chỉ giữ nội dung và mode cơ bản nên restore không khôi phục được quyền truy cập và cấu trúc liên kết ban đầu.
+    resolve: 'Sử dụng công cụ sao lưu và tùy chọn bảo toàn đầy đủ metadata hệ thống tệp: `rsync -aHAX --numeric-ids` (`-a` archive giữ mode/time/owner, `-H` giữ hard links, `-A` giữ POSIX ACLs, `-X` giữ extended attributes) hoặc `tar --xattrs --acls --selinux --numeric-owner`, và chạy thao tác sao lưu/khôi phục với đặc quyền đủ lớn (root/CAP_DAC_READ_SEARCH/CAP_CHOWN) trên filesystem đích có bật hỗ trợ ACL/xattr.'
+    knowledge: 'Lệnh `cp` hoặc `tar` mặc định thường bỏ qua POSIX ACLs, extended attributes (`xattrs` như `security.capability`, SELinux context) và tách rời các hard links thành bản sao riêng biệt gây phình dung lượng lẫn mất cấu trúc liên kết. Thiếu các cờ bảo toàn chuyên biệt sẽ làm ứng dụng sau restore thiếu capability hoặc sai quyền truy cập.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Một volume mã hóa bằng fscrypt có tên file được bảo vệ theo policy thư mục; khi restore sang máy khác mà thiếu khóa và cấu hình policy, dữ liệu vẫn hiện diện trên block device nhưng không thể giải mã tên hoặc nội dung.
+    resolve: 'Khi sao lưu dữ liệu đang dùng `fscrypt`, thực hiện backup ở tầng logic (khi khóa đã được mở/unlocked trên hệ thống nguồn) bằng công cụ bảo toàn metadata qua kênh truyền mã hóa (TLS/SSH) hoặc lưu trữ kèm cả key/protector descriptor và metadata policy (nếu backup ở mức block/raw volume). Kiểm thử phục hồi lên máy đích có hỗ trợ kernel `CONFIG_FS_ENCRYPTION` và xác minh nạp đủ key trước khi khởi động dịch vụ.'
+    knowledge: '`fscrypt` mã hóa cả nội dung file lẫn tên file ở tầng filesystem (ext4/f2fs/ubifs) dựa trên khóa gắn với `key_identifier` lưu trong metadata thư mục và keyring của kernel. Khi chưa nạp đúng khóa bảo vệ vào kernel keyring, VFS chỉ nhìn thấy tên tệp bị mã hóa dạng base64/binary và từ chối mở đọc nội dung.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Một máy chủ sử dụng filesystem có checksum và phát hiện lỗi đọc dữ liệu; đội vận hành chỉ thấy I/O error ở ứng dụng nhưng chưa có quy trình scrub hoặc kiểm tra bản sao để xác định block hỏng.
+    resolve: 'Chạy kiểm tra toàn vẹn chủ động bằng `btrfs scrub start -Bd <mount>` (hoặc `zpool scrub` trên ZFS), đọc log kernel (`dmesg`) và bảng thống kê lỗi thiết bị (`btrfs device stats <mount>`, `smartctl -a`) để xác định chính xác file và ổ đĩa vật lý mang block hỏng, sau đó khôi phục file bị ảnh hưởng từ bản sao mirror/RAID lành lặn hoặc từ backup sạch và thay thế ổ đĩa vật lý suy giảm.'
+    knowledge: 'Các filesystem hiện đại có checksum dữ liệu/metadata (Btrfs, ZFS) phát hiện được lỗi hỏng dữ liệu âm thầm (silent data corruption / bit rot) và chủ động trả lỗi `EIO` cho ứng dụng thay vì đưa dữ liệu sai vào xử lý. Quá trình `scrub` đọc toàn bộ block và đối chiếu checksum định kỳ nhằm phát hiện sớm và tự chữa lành (nếu có RAID1/10/mirror) trước khi lỗi lan rộng.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Một hệ thống dùng snapshot storage để backup máy ảo nhưng snapshot được tạo trong khi ứng dụng đang ghi nhiều file liên quan; snapshot chỉ nhất quán ở mức crash và database cần quy trình quiesce hoặc phục hồi journal để đảm bảo tính nhất quán ứng dụng.
+    resolve: 'Cài đặt `qemu-guest-agent` (hoặc VSS trên Windows) với hook `fsfreeze` trước/sau khi chụp snapshot, kết hợp script pre-freeze/post-thaw gọi cơ chế quiesce của ứng dụng/database (như `FLUSH TABLES WITH READ LOCK` hoặc `pg_backup_start` hoặc `sync` bộ đệm ứng dụng) để đưa dữ liệu từ RAM/Page Cache xuống đĩa ở trạng thái nhất quán ứng dụng trước khi hypervisor/SAN chụp snapshot.'
+    knowledge: 'Snapshot ở tầng block/hypervisor chụp ảnh tức thời đĩa tại một thời điểm (crash-consistent, tương đương rút phích điện đột ngột) nhưng không biết dữ liệu đang còn nằm trong buffer RAM của tiến trình hay trạng thái giao dịch nhiều tệp đang ghi dở. Do đó `fsfreeze` đồng bộ Page Cache ở tầng OS, còn application hook bảo đảm trạng thái logic của database có thể phục hồi sạch sẽ.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Một dịch vụ phụ thuộc vào mount network trong boot sequence nhưng systemd không có dependency phù hợp; ứng dụng khởi động trước khi mount sẵn sàng và tạo thư mục dữ liệu trên root filesystem.
+    resolve: 'Khai báo phụ thuộc tường minh trong unit file của dịch vụ bằng `RequiresMountsFor=/mnt/shared` (hoặc `After=remote-fs.target` kết hợp thêm tùy chọn `_netdev,x-systemd.automount` trong `/etc/fstab` và đặt `Requires=mnt-shared.mount`), đồng thời không cấp quyền ghi cho user dịch vụ lên thư mục mount point rỗng trên root `/` (giữ mount point rỗng ở mode `000` hoặc `555` thuộc `root` khi chưa mount) để ứng dụng không bao giờ ghi nhầm xuống root filesystem.'
+    knowledge: 'Nếu unit systemd chỉ phụ thuộc `local-fs.target` hoặc khởi động song song khi mạng chưa sẵn sàng, dịch vụ sẽ chạy trước khi mount point NFS/CIFS hoàn tất gắn kết. Khi mount point chưa được che phủ bởi filesystem đích, mọi thao tác `mkdir` và ghi file của ứng dụng đi thẳng vào phân vùng `/` và về sau bị che khuất hoàn toàn khi mount hoàn tất.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Một nhóm nâng cấp kernel làm thay đổi module filesystem và volume không tự mount sau reboot; thiết bị block vẫn xuất hiện nhưng mount thất bại do filesystem driver hoặc cấu hình mount không tương thích.
+    resolve: 'Kiểm tra `dmesg` và `journalctl -b` để đọc lỗi mount chi tiết (`unknown filesystem type`, `unrecognized mount option` hoặc thiếu module trong `initramfs`), xác minh module bằng `modprobe <fs>` và `/proc/filesystems`, cài đặt lại gói `kernel-modules-extra` / DKMS tương ứng (ví dụ ZFS/CIFS/NFS) hoặc gỡ bỏ mount option deprecated khỏi `/etc/fstab` (luôn dùng `nofail` cho volume không thiết yếu để tránh kẹt ở emergency shell).'
+    knowledge: 'Hỗ trợ filesystem trên Linux phụ thuộc vào module kernel khớp đúng phiên bản nhân đang chạy (và gói `initramfs` nếu mount sớm lúc boot), đồng thời một số bản kernel mới có thể loại bỏ tùy chọn mount cũ hoặc thay đổi hành vi driver bên thứ ba (out-of-tree modules như ZFS nếu chưa build lại qua DKMS).'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Một máy chủ cần điều tra lỗi ghi chậm và nhóm chỉ dùng iostat của thiết bị; không có thông tin về process, filesystem, dirty pages và queue nên không phân biệt được ứng dụng ghi nhiều với writeback bị nghẽn.
+    resolve: 'Kết hợp đa tầng công cụ chẩn đoán khi điều tra I/O chậm: dùng `iotop` / `pidstat -d 1` để biết PID nào đang tạo read/write hoặc chờ I/O; kiểm tra `/proc/meminfo` (`Dirty`, `Writeback`) và `/proc/vmstat` để xem áp lực writeback; dùng công cụ eBPF/bcc (`ext4slower`/`xfsslower`, `biolatency`, `filetop`) để đo độ trễ ngay ở tầng VFS/filesystem tách biệt với độ trễ hàng đợi block device trong `iostat -xz 1`.'
+    knowledge: 'Lệnh `iostat` chỉ đo thống kê ở tầng block device (ổ đĩa vật lý/LUN) chứ không nhìn thấy lời gọi syscall VFS của tiến trình, hit/miss trên Page Cache, khóa inode trong filesystem hay trạng thái nghẽn writeback. Phải phối hợp cả góc nhìn process, VFS/Page Cache và block queue mới khoanh vùng đúng nút cổ chai.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Một filesystem gần đầy và ứng dụng ghi log không có rotation; khi log chiếm hết dung lượng, dịch vụ không thể tạo socket hoặc file trạng thái và gặp lỗi lan sang nhiều thành phần khác.
+    resolve: 'Tách phân vùng/mount point riêng cho thư mục log (`/var/log`) và dữ liệu biến động khỏi root `/` và `/var/run`/`/tmp`, thiết lập `logrotate` (theo dung lượng `maxsize` và số bản giữ `rotate`, kèm nén) hoặc chuyển sang `systemd-journald` có giới hạn `SystemMaxUse=` / ghi qua stdout để collector quản lý, và đặt cảnh báo dung lượng lẫn kiểm soát mức log ở production.'
+    knowledge: 'Khi filesystem chứa `/`, `/var` hoặc `/tmp` đạt 100% dung lượng (hoặc hết inode), không chỉ riêng tiến trình ghi log bị lỗi mà mọi dịch vụ khác dùng chung phân vùng đó cũng thất bại khi tạo PID file, Unix domain socket, tệp tạm hay ghi commit database, gây sụp đổ dây chuyền toàn máy chủ.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    situation: Một nhóm đặt logrotate copytruncate cho log đang được ứng dụng ghi với tốc độ cao; dữ liệu phát sinh giữa lúc copy và truncate bị mất, khiến bằng chứng sự cố không đầy đủ.
+    resolve: 'Thay `copytruncate` bằng cơ chế rotation chuẩn (`create` + `postrotate` gửi tín hiệu `SIGUSR1`/`SIGHUP` để ứng dụng đóng fd cũ và mở tệp mới theo đường dẫn mới sau `rename`), hoặc chuyển ứng dụng sang ghi log ra `stdout`/`stderr` để container runtime/systemd-journald quản lý xoay vòng nguyên tử mà không cần `copytruncate`.'
+    knowledge: 'Chế độ `copytruncate` của `logrotate` gồm hai bước rời nhau: sao chép nội dung tệp sang tệp mới rồi gọi `truncate()` cắt tệp gốc về 0 byte. Trong khoảng thời gian sao chép có thể kéo dài vài trăm mili-giây đến vài giây khi tệp lớn, mọi dòng log mới được ứng dụng ghi thêm vào đuôi tệp nguồn đều bị xóa sạch khi bước truncate thực thi.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 13
+    situation: Một máy chủ có nhiều mount point và cảnh báo disk usage chỉ kiểm tra root filesystem; volume chứa database đầy trước nhưng không tạo alert, dẫn tới lỗi ghi dữ liệu dù dashboard host vẫn xanh.
+    resolve: 'Cấu hình rule cảnh báo tự động phát hiện và giám sát toàn bộ các mount point persistent thực trên host (ví dụ trong Prometheus node_exporter dùng `node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"}` và `node_filesystem_files_free` cho inode theo từng `mountpoint` và `device`), bao gồm cả ngưỡng tỷ lệ % sử dụng và dự báo tốc độ tăng `predict_linear` để cảnh báo trước khi đầy đĩa.'
+    knowledge: 'Trên Linux, mỗi mount point trỏ tới một thiết bị/filesystem riêng biệt có không gian block và bảng inode độc lập. Giám sát chỉ phân vùng `/` sẽ hoàn toàn mù trước trạng thái của các phân vùng dữ liệu gắn tại `/var/lib/postgresql`, `/data` hay `/var/log`.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 14
+    situation: Một ứng dụng dùng symlink để chuyển thư mục dữ liệu sang volume mới nhưng backup agent chỉ theo dõi đường dẫn cũ và không follow symlink; bản sao lưu không chứa dữ liệu đang hoạt động sau migration.
+    resolve: 'Cập nhật cấu hình đường dẫn nguồn của backup agent trỏ thẳng tới vị trí thư mục đích trên volume mới (hoặc dùng `bind mount` thay cho symlink nếu bắt buộc giữ nguyên đường dẫn cũ mà không muốn sửa cấu hình ứng dụng/backup), và luôn kiểm thử phục hồi + đối soát kích thước/danh sách file trong bản backup ngay sau khi di trú storage.'
+    knowledge: 'Nhiều công cụ sao lưu (`tar`, `rsync` mặc định, backup agent) lưu chính đối tượng symlink (chỉ vài chục byte chứa chuỗi đường dẫn đích) thay vì đi theo symlink để sao chép nội dung thư mục đích nhằm tránh vòng lặp symlink và sao lưu trùng. Khi chuyển dữ liệu bằng `ln -s`, cấu hình backup không cập nhật sẽ chỉ sao lưu mỗi liên kết rỗng.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 15
+    situation: Một hệ thống cần xóa an toàn dữ liệu nhạy cảm trên SSD; nhóm vận hành dùng ghi đè nhiều lần lên file rồi cho rằng block đã bị xóa, trong khi wear leveling và copy-on-write có thể giữ bản cũ ở vị trí vật lý khác.
+    resolve: 'Sử dụng mã hóa toàn bộ đĩa hoặc mã hóa cấp filesystem (`LUKS`/`dm-crypt` hoặc `fscrypt`) ngay từ đầu để khi cần hủy dữ liệu chỉ cần hủy khóa mã hóa (cryptographic erasure), kết hợp `fstrim`/`blkdiscard` gửi lệnh TRIM/UNMAP xuống SSD; đối với hủy bỏ thiết bị vật lý chứa dữ liệu tuyệt mật, dùng NVMe Format/Sanitize (`nvme sanitize`) hoặc tiêu hủy vật lý.'
+    knowledge: 'Trên ổ đĩa thể rắn (SSD/NVMe), bộ điều khiển FTL (Flash Translation Layer) thực hiện wear leveling và out-of-place write (giống như Copy-on-Write trên Btrfs/ZFS): thao tác ghi đè lên cùng LBA hoặc cùng file thường ghi dữ liệu mới vào trang flash vật lý khác và đánh dấu trang cũ là stale chứ chưa xóa ngay, nên các công cụ ghi đè kiểu HDD (`shred`) không bảo đảm xóa sạch dữ liệu cũ trên flash.'
+    answer: ''
+    readmeRelated:
+      anchorList: []

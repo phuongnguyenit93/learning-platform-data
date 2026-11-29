@@ -1,0 +1,85 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Quyền sở hữu dịch vụ, SLI/SLO và khả năng chịu lỗi phụ thuộc"
+    questions:
+      - index: 0
+        question: "Trước khi đưa một dịch vụ mới lên production, bạn sẽ xác định chủ sở hữu kỹ thuật, nhóm trực vận hành, trách nhiệm xử lý sự cố và đường leo thang như thế nào để không có khoảng trống hỗ trợ ngoài giờ làm việc?"
+        knowledge: "Mô hình Service Ownership (You Build It, You Run It) kết hợp ma trận RACI trong vận hành: xác định rõ chủ sở hữu kỹ thuật trên danh mục dịch vụ, lịch trực On-call Rotation (Primary/Secondary), SLA phản hồi theo mức độ sự cố và Escalation Policy đa tầng. Nguyên tắc loại bỏ khoảng trống hỗ trợ bằng cách kiểm chứng cấu hình paging và quyền truy cập thực tế trước ngày golive."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một API thanh toán có yêu cầu độ tin cậy cao nhưng chỉ được theo dõi bằng CPU và số lượng request; bạn sẽ xác định hành trình người dùng quan trọng, lựa chọn SLI, thiết lập SLO và sử dụng error budget ra sao trong Operational Readiness Review?"
+        knowledge: "Sự khác biệt giữa chỉ số hạ tầng (cause-based metrics như CPU) với SLI hướng người dùng (symptom-based metrics gắn với Critical User Journey như availability, tỷ lệ giao dịch thành công, độ trễ p95/p99). Cách thiết lập SLO dựa trên dữ liệu thực nghiệm hoặc kỳ vọng nghiệp vụ, và cơ chế dùng Error Budget Policy làm thước đo cân bằng giữa tốc độ phát hành tính năng với độ ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Một ứng dụng phụ thuộc vào cơ sở dữ liệu, hàng đợi và dịch vụ xác thực bên thứ ba; bạn sẽ lập bản đồ phụ thuộc, xác định chế độ lỗi và kiểm chứng cơ chế timeout, retry, circuit breaker cùng suy giảm chức năng như thế nào trước ngày phát hành?"
+        knowledge: "Phân loại phụ thuộc cứng (hard dependency) và phụ thuộc mềm (soft dependency) qua Dependency Mapping và phân tích chế độ lỗi (FMEA). Nguyên tắc thiết kế khả năng phục hồi (timeout phân tầng nhỏ hơn caller, bounded retry kèm exponential backoff và jitter, circuit breaker, bulkhead, graceful degradation) cùng phương pháp kiểm chứng bằng Fault Injection hoặc Chaos Testing trước production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Giám sát cảnh báo hành động được và quy chuẩn Runbook"
+    questions:
+      - index: 0
+        question: "Dashboard của dịch vụ hiển thị nhiều chỉ số nhưng cảnh báo thường xuyên đánh thức người trực dù người dùng không bị ảnh hưởng; bạn sẽ thiết kế tín hiệu giám sát, ngưỡng cảnh báo, mức độ ưu tiên và tuyến nhận thông báo thế nào để cảnh báo thực sự có thể hành động?"
+        knowledge: "Triết lý Actionable Alerting: cảnh báo dựa trên triệu chứng ảnh hưởng người dùng hoặc tốc độ tiêu hao Error Budget (burn rate) thay vì chỉ số nhiễu nội bộ. Phân tầng mức độ cảnh báo và kênh định tuyến (Page khẩn cấp cho sự cố cần can thiệp ngay vs Ticket/Slack cho cảnh báo theo dõi), áp dụng khoảng trễ xác nhận (for-duration/hysteresis) để chống flapping và gắn kèm liên kết dashboard cùng runbook."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi một runbook hướng dẫn xử lý lỗi kết nối cơ sở dữ liệu mới chỉ ghi chung chung là khởi động lại dịch vụ, bạn sẽ yêu cầu bổ sung điều kiện kích hoạt, bước chẩn đoán, thao tác an toàn, phương án quay lui và cách kiểm thử runbook ra sao?"
+        knowledge: "Tiêu chuẩn cấu trúc của một Runbook đạt chuẩn vận hành: điều kiện kích hoạt và phạm vi ảnh hưởng, câu lệnh/dashboard chẩn đoán nguyên nhân gốc (phân biệt lỗi pool, lock, mạng hay DB overload trước khi restart), các bước giảm thiểu an toàn (idempotent, có xác nhận tác động phụ), tiêu chí leo thang, phương án rollback và xác minh tính thực thi qua Game Day hoặc Peer Walkthrough."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Năng lực hệ thống, an toàn phát hành, sao lưu khôi phục và bảo mật"
+    questions:
+      - index: 0
+        question: "Trước chiến dịch có lưu lượng dự kiến gấp ba bình thường, bạn sẽ dùng kết quả kiểm thử tải, p95/p99 latency, mức bão hòa tài nguyên, giới hạn quota và khả năng chịu lỗi một vùng sẵn sàng để đánh giá năng lực dự phòng như thế nào?"
+        knowledge: "Phương pháp thẩm định Capacity Readiness bằng bằng chứng thực nghiệm: đối chiếu kết quả Load/Stress Test với tải mục tiêu cộng biên an toàn, đánh giá độ trễ p95/p99 và ngưỡng bão hòa (CPU, memory, DB connections, IOPS) theo mô hình N+1 (chịu được mất một Availability Zone). Kiểm tra giới hạn cứng (cloud service quota, rate limit, IP subnet, tốc độ auto-scaling) trước chiến dịch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một đợt phát hành có thay đổi schema cơ sở dữ liệu và cấu hình mạng, trong khi rollback mã ứng dụng không khôi phục được dữ liệu đã biến đổi; bạn sẽ xây dựng kế hoạch triển khai theo giai đoạn, tiêu chí dừng, kiểm tra tương thích và phục hồi ra sao?"
+        knowledge: "Chiến lược phát hành an toàn cho thay đổi có trạng thái (Stateful Release): áp dụng mẫu Expand-and-Contract cho schema DB để duy trì tương thích ngược khi mã mới và cũ cùng chạy. Kết hợp triển khai từng bước (Canary/Blue-Green), định nghĩa ngưỡng dừng tự động (rollback trigger dựa trên tỷ lệ lỗi và độ trễ) và chuẩn bị kế hoạch Roll-forward hoặc Data Compensation khi không thể rollback đơn thuần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Hệ thống được quảng bá có RPO 15 phút và RTO 2 giờ nhưng chưa từng diễn tập khôi phục; bạn sẽ kiểm tra lịch sao lưu, tính toàn vẹn dữ liệu, khả năng truy cập khóa mã hóa và kết quả thử khôi phục như thế nào để xác nhận hai mục tiêu này?"
+        knowledge: "Nguyên tắc kiểm chứng Backup và Disaster Recovery dựa trên bằng chứng: đối chiếu chu kỳ backup/WAL archiving với cam kết RPO 15 phút, kiểm tra quyền truy cập bản sao lưu độc lập (cross-region/account) và khóa mã hóa KMS. Đo lường thời gian khôi phục thực tế đến khi dịch vụ hoạt động đầy đủ kèm kiểm tra checksum và tính toàn vẹn dữ liệu để chứng minh đạt RTO 2 giờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Trong buổi Operational Readiness Review, bạn sẽ thu thập bằng chứng nào về IAM, quản lý secret, cấu hình mạng, vá lỗ hổng, ghi nhật ký kiểm toán và quyền truy cập khẩn cấp để chứng minh dịch vụ đủ an toàn khi vận hành?"
+        knowledge: "Danh mục bằng chứng Security và Compliance trong ORR: áp dụng Least Privilege cho IAM/Service Account, quản lý secrets tập trung kèm cơ chế rotation (không hardcode), kiểm soát mạng (TLS/mTLS, security group tối thiểu), kết quả quét lỗ hổng (SAST/DAST/container scan) không còn lỗi nghiêm trọng chặn phát hành, audit logging tập trung chống sửa đổi và quy trình Break-glass access có kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Ứng phó sự cố, quyết định Go/No-Go và bàn giao vận hành"
+    questions:
+      - index: 0
+        question: "Nếu API bắt đầu trả lỗi hàng loạt ngay sau khi được bàn giao cho đội trực, bạn sẽ tổ chức phân loại mức độ sự cố, chỉ huy ứng phó, kênh liên lạc, cập nhật khách hàng và ghi nhận mốc thời gian như thế nào để giảm thời gian khôi phục?"
+        knowledge: "Khung tổ chức ứng phó sự cố chuẩn (Incident Command System): phân loại Severity theo mức độ tác động người dùng, phân vai rõ ràng (Incident Commander, Tech Lead, Communications Lead) để tách điều tra kỹ thuật khỏi truyền thông. Thiết lập kênh điều phối (war room) và cập nhật trạng thái theo nhịp cố định cho nội bộ và khách hàng, đồng thời ghi nhận timeline sự cố phục vụ Blameless Postmortem."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một dịch vụ đạt kiểm thử chức năng nhưng thiếu cảnh báo về lỗi nghiệp vụ và chưa có người chịu trách nhiệm xử lý sự cố dữ liệu; bạn sẽ sử dụng ma trận rủi ro, bằng chứng kiểm chứng, ngoại lệ có thời hạn và tiêu chí go/no-go như thế nào để quyết định có cho lên production?"
+        knowledge: "Cơ chế ra quyết định Go/No-Go dựa trên rủi ro và bằng chứng (Evidence-based Gatekeeping): phân biệt hạng mục chặn phát hành bắt buộc (Blocker như thiếu ownership, thiếu cảnh báo lõi) với hạng mục có thể cấp ngoại lệ có điều kiện (Time-bound Waiver có người phê duyệt, biện pháp giảm thiểu tạm thời và hạn khắc phục). Sử dụng Risk Matrix (Likelihood vs Impact) để minh bạch trách nhiệm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Sau khi dịch vụ vượt qua Operational Readiness Review và chuyển sang vận hành thường xuyên, bạn sẽ thiết kế bàn giao tài liệu, quyền truy cập, lịch trực, diễn tập, theo dõi hành động tồn đọng và chu kỳ đánh giá lại ra sao khi kiến trúc hoặc tải thay đổi?"
+        knowledge: "Quy trình Production Handover và duy trì trạng thái sẵn sàng liên tục (Continuous Operational Readiness): bàn giao đầy đủ tài liệu kiến trúc, runbook, quyền truy cập có kiểm soát, shadow on-call và theo dõi các action item hậu ORR đến khi đóng hoàn toàn. Thiết lập lịch diễn tập định kỳ (Game Day/DR drill) và kích hoạt tái đánh giá ORR khi có thay đổi lớn về kiến trúc, phụ thuộc hoặc mức tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []

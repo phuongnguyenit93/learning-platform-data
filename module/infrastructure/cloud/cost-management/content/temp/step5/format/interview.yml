@@ -1,0 +1,88 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Đọc hóa đơn, Gắn tag & Phân bổ chi phí"
+    questions:
+      - index: 0
+        question: "Khi nhận hóa đơn đám mây tăng so với tháng trước, bạn sẽ đọc và đối chiếu những thành phần nào của chi phí sử dụng, chiết khấu, tín dụng và thuế để xác định nguyên nhân thực sự?"
+        knowledge: "Cấu trúc hóa đơn và dữ liệu chi phí chi tiết (Cost & Usage Report): phân biệt unblended cost (chi phí thực phát sinh theo dòng sử dụng), amortized cost (chi phí cam kết trả trước phân bổ theo ngày) và net cost sau chiết khấu, credit hoặc thuế; đối chiếu biến động giữa giá đơn vị (rate) và khối lượng tiêu thụ (usage quantity) theo từng dịch vụ, region, tài khoản và kỳ thanh toán (kể cả phí trả trước một lần hoặc hết hạn credit)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế quy ước gắn tag cho tài nguyên theo sản phẩm, môi trường, nhóm phụ trách và trung tâm chi phí như thế nào để việc phân bổ chi phí vẫn đáng tin cậy khi có tài nguyên thiếu hoặc sai tag?"
+        knowledge: "Chiến lược quản trị Cost Allocation Tags theo khung FinOps: thiết kế bộ nhãn tối thiểu bắt buộc (product, environment, owner, cost-center) với quy ước đặt tên chuẩn hóa; cơ chế thực thi tự động bằng tag policy, IaC validation và phân tách ranh giới tài khoản/dự án để giảm phụ thuộc vào tag thủ công; xử lý phần chi phí chưa phân bổ (untagged/unallocated) qua ngưỡng tuân thủ, quy tắc phân bổ mặc định và quy trình rà soát khắc phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Với một cụm xử lý và dịch vụ mạng dùng chung cho nhiều nhóm sản phẩm, bạn sẽ xây dựng nguyên tắc phân bổ chi phí và báo cáo showback hoặc chargeback ra sao để các nhóm có thể kiểm chứng?"
+        knowledge: "Phương pháp phân bổ chi phí hạ tầng dùng chung (shared services như Kubernetes cluster, NAT Gateway, Transit Gateway, observability): lựa chọn tiêu chí chia chi phí công bằng và đo được (tỷ lệ CPU/RAM yêu cầu hoặc thực dùng, lưu lượng mạng, số giao dịch) thay cho chia đều cảm tính; phân biệt mô hình showback (minh bạch hóa chi tiêu để thay đổi hành vi) và chargeback (hạch toán nội bộ), kèm dữ liệu nguồn nhất quán để từng nhóm tự đối soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Ngân sách, Dự báo & Phát hiện biến động"
+    questions:
+      - index: 0
+        question: "Khi lập ngân sách đám mây cho quý tới, bạn sẽ kết hợp mức chi hiện tại, kế hoạch mở rộng và biến động theo mùa như thế nào để đặt ngưỡng cảnh báo cùng cách xử lý nguy cơ vượt ngân sách?"
+        knowledge: "Nguyên lý lập ngân sách đám mây linh hoạt (Cloud Budgeting) theo mô hình biến đổi: kết hợp đường cơ sở tiêu thụ hiện tại (run-rate), hệ số tăng trưởng theo lộ trình sản phẩm/lưu lượng và yếu tố mùa vụ; thiết kế ngưỡng cảnh báo đa tầng dựa trên cả chi phí thực tế (actual) lẫn chi phí dự kiến cuối kỳ (forecasted spend); phân biệt chi tiêu vượt ngưỡng hợp lý do tăng trưởng giá trị kinh doanh với lãng phí, cùng quy trình phản ứng không làm gián đoạn workload production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một tính năng mới chưa có lịch sử sử dụng ổn định; bạn sẽ dự báo chi phí theo những giả định và kịch bản nào, đồng thời cập nhật dự báo ra sao khi lưu lượng thực tế thay đổi?"
+        knowledge: "Phương pháp dự báo chi phí dựa trên tác nhân sinh chi phí (driver-based forecasting) cho workload mới: ánh xạ giả định nghiệp vụ (số người dùng hoạt động, tần suất yêu cầu, dung lượng lưu trữ/truyền tải mỗi phiên) thành mô hình tiêu thụ tài nguyên; xây dựng các kịch bản độ nhạy (thấp, cơ sở, cao) và thiết lập vòng phản hồi rolling forecast liên tục hiệu chỉnh mô hình khi dữ liệu telemetry và hóa đơn thực tế xuất hiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi công cụ giám sát báo chi phí của một dịch vụ tăng bất thường trong một ngày, bạn sẽ điều tra và phân biệt thay đổi về mức sử dụng, giá, cấu hình hay cách ghi nhận hóa đơn như thế nào?"
+        knowledge: "Quy trình phát hiện và phân tích nguyên nhân gốc bất thường chi phí (Cost Anomaly Detection & Triage): khoanh vùng theo dịch vụ, region, tài khoản, usage type và operation; đối chiếu dữ liệu sử dụng theo giờ với lịch sử triển khai (CI/CD, thay đổi cấu hình autoscale/tier, tăng retry/log) để tách biệt tăng lưu lượng hợp lệ, lỗi vận hành, thay đổi bảng giá/hết hạn cam kết hay đặc thù ghi nhận kỳ hóa đơn (như phí khởi tạo trả trước hoặc độ trễ dữ liệu billing)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Rightsizing & Xử lý tài nguyên nhàn rỗi"
+    questions:
+      - index: 0
+        question: "Trước khi đề xuất rightsizing cho máy ảo hoặc cơ sở dữ liệu, bạn sẽ phân tích các chỉ số sử dụng, tải cao điểm, xu hướng tăng trưởng và yêu cầu độ tin cậy ra sao để tránh tiết kiệm chi phí bằng cách làm giảm chất lượng dịch vụ?"
+        knowledge: "Nguyên lý Rightsizing an toàn dựa trên dữ liệu đa chiều: thu thập đủ cửa sổ quan sát (bao gồm đỉnh tải tuần/tháng và tác vụ định kỳ) qua các chỉ số CPU, bộ nhớ, IOPS, băng thông mạng và kết nối DB ở phân vị cao (p95/p99/max) thay vì chỉ nhìn trung bình; kiểm tra khoảng đệm dự phòng (headroom), ràng buộc cấp phép/hệ sinh thái instance family và ảnh hưởng lên SLA/khả năng chịu lỗi khi chuyển đổi hoặc thu gọn kích thước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tìm và đánh giá tài nguyên nhàn rỗi như máy ảo, ổ đĩa không gắn, địa chỉ IP hoặc bản sao lưu cũ như thế nào để quyết định nên dừng, thu nhỏ hay loại bỏ mà không gây gián đoạn?"
+        knowledge: "Phương pháp nhận diện và xử lý lãng phí tài nguyên nhàn rỗi (Idle & Orphaned Resources): kết hợp telemetry sử dụng thấp kéo dài với kiểm tra trạng thái gắn kết và phụ thuộc (unattached volumes, unused Elastic IPs, snapshot/AMI mồ côi, load balancer không có target); phân loại theo mức độ rủi ro (tạm dừng theo lịch non-prod, snapshot lưu trữ trước khi xóa, áp dụng lifecycle/retention policy) kèm quy trình xác nhận chủ sở hữu và cửa sổ chờ an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Mô hình giá & Tối ưu chi phí truyền dữ liệu"
+    questions:
+      - index: 0
+        question: "Khi lựa chọn giữa trả theo mức sử dụng, cam kết sử dụng dài hạn và tài nguyên giá ưu đãi có thể bị thu hồi, bạn sẽ dựa vào đặc điểm tải và khả năng chịu gián đoạn nào để tính tổng chi phí và rủi ro?"
+        knowledge: "Khung đánh đổi các mô hình giá cloud (On-Demand, Reserved/Savings Plans, Spot/Preemptible): phân tách tải nền ổn định (steady-state baseline) với tải đỉnh biến động; đánh giá các tham số cam kết (thời hạn 1–3 năm, mức trả trước, độ linh hoạt đổi family/region, tỷ lệ coverage và utilization); kết hợp khả năng stateless, checkpointing và đa dạng hóa pool instance khi dùng tài nguyên có thể bị thu hồi để cân bằng mức chiết khấu với rủi ro gián đoạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu phí truyền dữ liệu giữa các vùng và ra Internet tăng nhanh, bạn sẽ lần theo luồng lưu lượng, kiến trúc triển khai và cấu trúc giá như thế nào để tìm phương án giảm chi phí phù hợp?"
+        knowledge: "Nguyên lý cấu trúc giá truyền dữ liệu (Data Transfer/Egress Pricing) và phân tích luồng mạng: phân biệt chi phí miễn phí/thấp trong cùng AZ với phí cross-AZ, cross-region, NAT Gateway và Internet egress qua VPC flow logs và dữ liệu usage type; các kỹ thuật tối ưu kiến trúc như giữ lưu lượng nội bộ trong cùng AZ khi phù hợp, dùng VPC endpoint/private link thay vì đi qua NAT/Internet, triển khai CDN/caching ở biên và nén hoặc giảm tần suất đồng bộ dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Chi phí theo giá trị sử dụng & Vận hành FinOps"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xây dựng chỉ số chi phí trên mỗi giao dịch hoặc người dùng hoạt động như thế nào để đánh giá hiệu quả tối ưu đám mây cùng với hiệu năng, độ sẵn sàng và giá trị kinh doanh?"
+        knowledge: "Khái niệm Unit Economics (Chi phí đơn vị) trong FinOps: lựa chọn mẫu số phản ánh đúng giá trị nghiệp vụ (cost per transaction, cost per active user, cost per API call) và gắn với tử số là tổng chi phí phân bổ đầy đủ (kể cả hạ tầng dùng chung); nguyên lý đọc chỉ số chi phí đơn vị song hành cùng chỉ số chất lượng (SLO độ trễ, tỷ lệ lỗi, doanh thu biên) để tránh tối ưu chi phí cục bộ làm suy giảm hiệu quả kinh doanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi các nhóm kỹ thuật, sản phẩm và tài chính có ưu tiên khác nhau về chi phí đám mây, bạn sẽ tổ chức quy trình FinOps và cách theo dõi kết quả tối ưu như thế nào để duy trì trách nhiệm và cải tiến liên tục?"
+        knowledge: "Mô hình vận hành FinOps đa chức năng (Engineering, Product, Finance): vòng đời lặp Inform – Optimize – Operate, trao quyền tự chủ gắn với trách nhiệm giải trình (ownership) tại từng nhóm sản phẩm thay vì kiểm duyệt tập trung gây nghẽn; thiết lập nhịp rà soát định kỳ, KPI cân bằng giữa tốc độ phát triển, độ tin cậy và hiệu quả chi phí, cùng cơ chế ghi nhận và chuẩn hóa các thực hành tối ưu vào quy trình phát triển chuẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,972 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Application Log (Log ứng dụng), Log Level và hiệu năng ghi log"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ đặt hàng ghi log INFO 'Order created' ngay trước khi gọi database; khi database timeout, dashboard đếm số đơn tạo thành công từ log cao hơn số hàng thực tế trong bảng orders."
+        resolve: "Di chuyển câu lệnh ghi log sự kiện thành công `OrderCreated` xuống **sau** khi transaction database đã commit thành công, đồng thời tách log ghi nhận ý định (`OrderCreationAttempted` ở `DEBUG` hoặc riêng trạng thái) khỏi log kết quả thực tế đã bền vững trên DB."
+        knowledge: "Log ứng dụng chỉ phản ánh chính xác trạng thái đã hoàn tất nếu đặt tại điểm xác nhận sau thao tác I/O hoặc commit; ghi log lạc quan trước khi gọi lưu trữ biến log thành nguồn dữ liệu sai lệch so với thực trạng DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng Java ghi log DEBUG cho toàn bộ payload thanh toán vào production để tiện điều tra; dung lượng log tăng 30 lần và nhiều bản ghi chứa số thẻ đã nhập trong request."
+        resolve: "Tắt ngay mức `DEBUG` cho các logger ghi payload ở production (đặt mặc định `INFO`/`WARN`), xóa bỏ việc log toàn bộ request body thanh toán và áp dụng lớp che/loại bỏ dữ liệu thẻ (PCI-DSS masking/redaction) ngay tại serializer trước khi ghi log, chỉ giữ `trace_id`, `order_id` và mã kết quả."
+        knowledge: "Mức `DEBUG` trên production không chỉ làm bùng nổ chi phí I/O và lưu trữ (30x) mà còn biến hệ thống log thành kho rò rỉ dữ liệu nhạy cảm (số thẻ PAN, CVV), vi phạm nghiêm trọng chuẩn bảo mật PCI-DSS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một endpoint kiểm tra tồn kho ghi INFO cho từng lần đọc cache với 8.000 request mỗi giây; log của sự kiện cập nhật hàng tồn quan trọng bị chìm giữa hàng triệu dòng truy cập thông thường."
+        resolve: "Hạ mức log cho các thao tác đọc cache tần suất cao xuống `DEBUG` hoặc `TRACE` (chỉ đếm lưu lượng đọc bằng **metrics** như `cache_hits_total`), và giữ mức `INFO` riêng cho các sự kiện thay đổi trạng thái quan trọng (cập nhật tồn kho) hoặc trích xuất sang kênh business/audit event tách biệt."
+        knowledge: "Application log không phải nơi phù hợp để ghi từng thao tác lặp lại tốc độ cao (high-frequency polling/reads); dùng metrics cho số đếm tần suất cao và giữ log mức `INFO` cho các cột mốc vòng đời/thay đổi trạng thái giúp giữ tỷ lệ tín hiệu trên nhiễu cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng ghi WARN khi khách nhập sai mã giảm giá và ERROR khi tiến trình thanh toán thực sự không thể hoàn thành; dashboard cộng cả hai nhóm thành lỗi hệ thống khiến tỷ lệ sự cố bị phóng đại."
+        resolve: "Tách bạch bộ lọc trên dashboard và cảnh báo: chỉ thống kê lỗi kỹ thuật/hệ thống dựa trên `level=ERROR` (hoặc phân loại nhãn `error_category=system`), còn các lỗi do người dùng nhập sai nghiệp vụ (`WARN`/client validation `4xx`) tách sang nhóm thống kê UX/hành vi người dùng riêng."
+        knowledge: "Log level phân cấp ngữ nghĩa rõ ràng: `WARN` biểu thị trạng thái bất thường có thể xử lý hoặc lỗi đầu vào phía người dùng, còn `ERROR` biểu thị thao tác thất bại ngoài kỳ vọng cần kỹ sư chú ý; gộp hai mức này làm sai lệch đánh giá độ ổn định hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một service có log 'Request failed' nhưng không ghi operation, error code hay request ID; khi hai API khác nhau cùng lỗi, đội trực không phân biệt được chức năng nào bị ảnh hưởng."
+        resolve: "Chuẩn hóa mẫu log cấu trúc (structured logging) bắt buộc cho mọi thông báo lỗi gồm các trường: `trace_id`/`request_id`, `operation` (tên API/use-case), `error_code`, `dependency` và thông số định danh an toàn, thay cho chuỗi văn bản chung chung không ngữ cảnh."
+        knowledge: "Một dòng log thiếu danh tính ngữ cảnh (who, what operation, which request, why) không có giá trị khoanh vùng trong hệ thống phục vụ nhiều API đồng thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Hệ thống batch ghi 'Job started' khi nhận lịch chạy nhưng không ghi kết quả cuối hoặc số lượng bản ghi xử lý; sau sự cố, các job đang treo và job đã hoàn tất xuất hiện giống nhau trong log."
+        resolve: "Ghi đủ hai mốc sự kiện cho mọi batch job: `JobStarted` (kèm `job_id`, `run_id`, tham số đầu vào) và sự kiện kết thúc `JobCompleted` / `JobFailed` trong khối `try-finally` (kèm `status`, `duration_ms`, `records_processed`, `records_failed`), kết hợp heartbeat định kỳ với job chạy dài."
+        knowledge: "Log vòng đời tác vụ theo lô đòi hỏi cặp sự kiện mở-đóng (paired lifecycle events) mang chung `run_id`; chỉ ghi sự kiện bắt đầu không cho phép phân biệt tác vụ vẫn đang chạy, đã thoát im lặng (OOM/kill) hay hoàn thành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một luồng xử lý bất đồng bộ ghi 'Email sent' khi đưa message vào queue; broker mất kết nối sau đó và khách không nhận được email dù application log hiển thị gửi thành công."
+        resolve: "Đổi thông điệp log ở bước producer thành chính xác ngữ nghĩa thao tác đã làm là `'EmailJobEnqueued'` (kèm `message_id`), và chỉ ghi sự kiện `'EmailSent'` tại worker sau khi gọi cổng SMTP/Email API trả về xác nhận thành công thực sự."
+        knowledge: "Đặt tên log sai lệch so với ranh giới thực thi (coi việc xếp hàng bất đồng bộ là đã giao hàng thành công) gây ngộ nhận nghiêm trọng khi điều tra sự cố cho khách hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một ứng dụng chạy trên ba phiên bản JVM có logger ghi thời điểm theo múi giờ khác nhau; log của một giao dịch xuất hiện như thể phản hồi xảy ra trước yêu cầu."
+        resolve: "Cấu hình cố định múi giờ xuất timestamp cho mọi JVM và appender logging về **UTC định dạng ISO-8601** (ví dụ `-Duser.timezone=UTC` hoặc pattern `%d{yyyy-MM-dd'T'HH:mm:ss.SSS'Z', UTC}` trong Logback/Log4j2), đồng thời bật đồng bộ NTP/chrony trên toàn bộ máy chủ."
+        knowledge: "Khi các máy chủ hoặc JVM xuất timestamp giờ địa phương không kèm offset rõ ràng (hoặc lệch múi giờ), bộ thu thập log sắp xếp sai trình tự nhân quả giữa các dịch vụ trong cùng một giao dịch phân tán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một nhóm phát triển tăng mức log từ INFO lên TRACE cho toàn bộ service để bắt một lỗi hiếm; CPU, I/O và độ trễ p99 tăng ngay trong giai đoạn quan sát."
+        resolve: "Không bật `TRACE` toàn bộ service trên production; thay vào đó chỉ bật có chọn lọc theo package/class cụ thể (`logging.level.com.example.payment=TRACE`) trong thời gian ngắn, hoặc sử dụng dynamic logging filter theo `trace_id`/user test (như Logback `TurboFilter`) kết hợp async appender."
+        knowledge: "Ghi log đồng bộ mức `TRACE` tạo ra hàng loạt lời gọi format chuỗi, khóa I/O đĩa/stdout và tăng áp lực thu gom rác (GC) trên JVM, trực tiếp gây nghẽn các luồng xử lý request và làm tăng p99."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Ứng dụng chuyển từ logger có phân cấp package sang một mức log chung; khi bật DEBUG cho một thư viện HTTP ồn ào, tất cả request của các thư viện khác cũng được ghi chi tiết không cần thiết."
+        resolve: "Khôi phục cấu hình logger theo **hệ thống phân cấp package** (đặt `root=INFO`, hạ mức riêng cho thư viện ồn ào như `org.apache.http=WARN` và chỉ mở `DEBUG` cho đúng package nghiệp vụ cần chẩn đoán qua Actuator `/loggers` khi cần)."
+        knowledge: "Các framework logging Java (SLF4J/Logback/Log4j2) thiết kế cây logger kế thừa theo tên package để cho phép kiểm soát độ chi tiết cục bộ mà không ảnh hưởng toàn bộ ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một service ghi message lỗi bằng cách nối chuỗi trước khi kiểm tra log level; dưới tải cao, CPU dành cho dựng chuỗi lớn dù level DEBUG đang tắt."
+        resolve: "Sử dụng parameterized logging (`logger.debug(\"Order {} failed for user {}\", orderId, userId)`) hoặc cấu trúc lambda/supplier (`logger.atDebug().log(() -> ...)` trong SLF4J 2.x / Log4j2) hoặc kiểm tra `if (logger.isDebugEnabled())` trước khi thực hiện tính toán tốn kém để serialize payload."
+        knowledge: "Phép nối chuỗi (`\"...\" + obj.toString()`) trong Java được thực thi **trước** khi truyền tham số vào phương thức `logger.debug(...)`, nên tốn CPU và cấp phát bộ nhớ ngay cả khi mức DEBUG bị tắt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Phần mềm xử lý đơn ghi log INFO cho trạng thái thanh toán nhưng không phân biệt kết quả chấp thuận, từ chối nghiệp vụ và lỗi kết nối; báo cáo vận hành phải đọc nội dung tự do để xác định ý nghĩa."
+        resolve: "Chuẩn hóa thành log cấu trúc với các trường phân loại tường minh như `payment_outcome` (`APPROVED`, `BUSINESS_DECLINED`, `GATEWAY_ERROR`), `decline_reason`, `provider` và mức log tương ứng (`INFO` cho kết quả nghiệp vụ bình thường, `ERROR` cho lỗi kết nối hạ tầng)."
+        knowledge: "Log dạng văn bản tự do (unstructured text) buộc hệ thống phân tích phải dùng regex mong manh để suy đoán ngữ nghĩa; tách rõ trường phân loại giúp truy vấn, lọc và cảnh báo chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Access Log (Log truy cập) tại Gateway, CDN và Reverse Proxy"
+    cases:
+      - index: 0
+        situation: "API phục vụ 100.000 request mỗi phút nhưng access log tại Nginx chỉ ghi timestamp, method và status; khi xuất hiện nhiều 504, đội trực không biết host, route hoặc upstream nào xử lý request lỗi."
+        resolve: "Mở rộng `log_format` của Nginx (ưu tiên JSON) để ghi đầy đủ `$host`, `$request_uri` (hoặc route đã chuẩn hóa), `$upstream_addr`, `$upstream_status`, `$upstream_connect_time`, `$upstream_response_time`, `$request_time` và `$request_id` / `$http_traceparent`, giúp khoanh vùng ngay upstream gây timeout 504."
+        knowledge: "Access log ở reverse proxy là điểm quan sát duy nhất ghi lại toàn bộ kết quả đàm phán giữa client và các upstream node. Thiếu `$upstream_addr` và các biến thời gian từng chặng làm mất khả năng cô lập backend bị nghẽn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Khách hàng báo trang tải rất chậm, còn access log chỉ lưu mã 200; đội vận hành không có thời gian xử lý, số byte trả về và thông tin kết nối để phân biệt request chậm với response lớn."
+        resolve: "Bổ sung vào access log các chỉ số hiệu năng truyền tải gồm `$request_time`, `$upstream_header_time`, `$upstream_response_time`, `$bytes_sent`/`$body_bytes_sent`, `$request_length` và trạng thái TLS/HTTP version (`$server_protocol`, `$ssl_protocol`), qua đó phân biệt ngay chậm do backend (`upstream_header_time` lớn) hay chậm do truyền tải payload lớn qua mạng client yếu."
+        knowledge: "Mã `200 OK` chỉ xác nhận thành công về giao thức; thời gian đáp ứng (`request_time` so với `upstream_response_time`) cùng kích thước dữ liệu (`bytes_sent`) mới cho biết nút thắt nằm ở backend hay băng thông phía client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Reverse proxy trả 502 cho một nhóm khách nhưng application log không có request tương ứng; access log thiếu trường upstream address nên chưa xác định được máy backend nào nhận kết nối thất bại."
+        resolve: "Thêm `$upstream_addr` và `$upstream_status` vào access log của proxy và kiểm tra chéo với `error.log` của proxy (thường ghi chi tiết `connect() failed` hoặc `upstream prematurely closed connection` kèm IP:port đích) để tìm chính xác instance backend đang từ chối hoặc sập kết nối."
+        knowledge: "Khi backend chết cổng hoặc đóng socket trước lúc ứng dụng đọc xong HTTP request, application log hoàn toàn trống; chỉ access log (có `$upstream_addr`) và proxy error log mới ghi nhận được node đích bị lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong đợt triển khai canary, một số URL /checkout trả 404 chỉ trên phiên bản mới; access log không chứa nhãn deployment version nên lỗi của hai phiên bản bị trộn chung."
+        resolve: "Gắn thêm thông tin phiên bản/nhánh định tuyến vào access log (như tên `upstream` group, header phản hồi nội bộ `X-Service-Version` được log qua `$upstream_http_x_service_version` rồi xóa trước khi trả client, hoặc nhãn `canary`/`version` từ metadata pod/container) để tách riêng tỷ lệ 404 của phiên bản mới và cũ."
+        knowledge: "Trong triển khai canary/blue-green, hai phiên bản chạy song song trên cùng URL; nếu access log thiếu trường định danh phiên bản đích đã phục vụ request, không thể đánh giá nhanh chất lượng bản phát hành mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "API nằm sau CDN và gateway, nhưng access log ứng dụng chỉ thấy địa chỉ IP của gateway; đội an ninh kết luận nhầm toàn bộ lưu lượng bất thường đến từ một máy nội bộ."
+        resolve: "Cấu hình tin cậy chuỗi proxy tại ứng dụng và reverse proxy (`set_real_ip_from` với dải CIDR của CDN/LB, `real_ip_header`, `real_ip_recursive on`, hoặc `server.forward-headers-strategy` trong Spring) để trích xuất đúng IP client thực, đồng thời giữ tách biệt giữa IP kết nối trực tiếp và IP gốc client trong log."
+        knowledge: "Ở tầng socket TCP, ứng dụng chỉ nhìn thấy IP của thiết bị kết nối trực tiếp ngay trước nó (gateway/LB). Muốn xác định IP gốc của người dùng cuối cần đọc chuỗi chuyển tiếp đáng tin cậy từ các tầng biên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một gateway ghi trực tiếp X-Forwarded-For do client gửi mà không ghi địa chỉ kết nối trực tiếp; khi điều tra gian lận, địa chỉ IP được trình bày như nguồn đáng tin cậy dù có thể bị giả mạo."
+        resolve: "Tại proxy biên tiếp xúc Internet, ghi đè hoặc nối từ phải sang trái chỉ tin cậy dải proxy nội bộ đã xác minh, đồng thời **luôn ghi cả hai trường tách biệt** trong log an ninh/access: `peer_ip` (`$remote_addr` TCP thực tế tại biên) và `forwarded_for_raw`, không dùng phần đầu `X-Forwarded-For` chưa kiểm chứng làm bằng chứng định danh."
+        knowledge: "Header `X-Forwarded-For` có thể bị client tự chèn giá trị giả ngay từ đầu trước khi gửi tới gateway; chỉ phần IP được proxy tin cậy thêm vào ở phía bên phải (và `$remote_addr` ở tầng biên) mới có độ tin cậy chống giả mạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Trình duyệt liên tục thực hiện OPTIONS trước khi gửi POST; access log gộp mọi method khiến nhóm sản phẩm nghĩ số lần khách bấm đặt hàng tăng gấp đôi."
+        resolve: "Lọc riêng theo `method` khi tổng hợp lưu lượng từ access log (loại bỏ `OPTIONS` preflight và `HEAD` khỏi thống kê lượt thao tác), và chuẩn xác hơn là tách số liệu hành động kinh doanh về **business log/event** thay vì đếm trên access log HTTP."
+        knowledge: "Trình duyệt tự động phát thêm một request preflight CORS `OPTIONS` trước mỗi request `POST` cross-origin có header tùy chỉnh; access log ghi nhận tất cả lượt giao thức HTTP nên luôn cao hơn số hành động nghiệp vụ thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một API upload được báo lỗi 413 tại load balancer trước khi tới service; application log trống còn access log ở tầng biên có mã trạng thái và số byte request lớn."
+        resolve: "Phân tích trường hợp này bằng cách ưu tiên kiểm tra **access log tại tầng biên (LB/Ingress)** vốn ghi nhận `status=413` và `$request_length`, đối chiếu cấu hình giới hạn body (`client_max_body_size`) giữa LB và backend để điều chỉnh đồng bộ hoặc trả thông báo lỗi thân thiện kèm `request_id` từ tầng biên."
+        knowledge: "Lỗi kiểm soát giao thức sớm ở tầng biên (như `413 Payload Too Large`, `414 URI Too Long`, `431 Header Too Large`, `400 Bad Request`) bị từ chối trước khi chuyển tiếp xuống ứng dụng, nên chỉ tồn tại trong access log của load balancer/proxy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Đội trực so sánh số HTTP 200 tại gateway với số bản ghi business success tại database và phát hiện chênh lệch; access log tính cả request tra cứu, retry và tạo tài nguyên nhưng báo cáo chưa phân biệt."
+        resolve: "Không dùng số lượt `HTTP 200` trong access log làm chỉ số đếm nghiệp vụ; lọc chính xác theo cặp `method` + `route` chuẩn hóa nếu xem lưu lượng endpoint, còn số lượng giao dịch thành công thực sự phải lấy từ **business events** hoặc cơ sở dữ liệu."
+        knowledge: "Access log phản ánh lưu lượng kỹ thuật ở mức HTTP (bao gồm GET tra cứu, retry từ client, preflight, bot, trùng lặp), còn business log/DB ghi nhận kết quả nghiệp vụ đã hoàn tất và khử trùng lặp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một backend trả HTTP 200 nhưng gateway ghi 504 do hết timeout chờ upstream; access log và application log không dùng chung request ID nên hai nhóm không biết đó là một giao dịch."
+        resolve: "Cấu hình gateway sinh hoặc truyền header `traceparent` / `X-Request-ID` (`$request_id`) xuống backend và ghi mã ID này vào cả **access log của gateway** lẫn **application log của backend**, giúp đối chiếu ngay một giao dịch bị timeout ở gateway nhưng chạy xong chậm ở backend."
+        knowledge: "Trường hợp backend chạy lâu hơn ngưỡng `proxy_read_timeout` của gateway tạo ra hai mã HTTP khác nhau (`504` ở gateway, `200` ở backend sau đó); chỉ khi chia sẻ chung một khóa tương quan (`trace_id`/`request_id`) mới ghép được hai bản ghi này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "CDN cache phản hồi của API sản phẩm, khiến application access log ghi ít request hơn số lượt truy cập thực; báo cáo lưu lượng chỉ dựa vào log origin đánh giá sai nhu cầu người dùng."
+        resolve: "Thu thập **CDN access log** (có trường `cache_status` như `HIT`, `MISS`, `BYPASS`) đưa về hệ thống phân tích tập trung để đo tổng nhu cầu thực tế từ người dùng cuối, còn access log ở origin dùng để đo tải xuyên cache (cache miss ratio) và sức khỏe backend."
+        knowledge: "Origin access log chỉ thấy phần lưu lượng không trúng cache (`MISS`/`BYPASS`) tại CDN. Mọi số liệu về tổng lượt truy cập, phân bố địa lý hay lỗi edge phải thu thập tại tầng ngoài cùng tiếp xúc người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một reverse proxy không ghi User-Agent và client protocol; khi một SDK cũ gây lỗi HTTP/2 sau bản nâng cấp, đội hỗ trợ không khoanh vùng được loại client bị ảnh hưởng."
+        resolve: "Bổ sung `$http_user_agent` (đã làm sạch ký tự điều khiển) và `$server_protocol` (cùng `$ssl_protocol`/`$ssl_cipher` nếu là HTTPS) vào cấu hình access log của reverse proxy để nhanh chóng lọc được phiên bản SDK, trình duyệt hay giao thức gặp lỗi sau các thay đổi hạ tầng."
+        knowledge: "Thông tin `User-Agent` và phiên bản giao thức (`HTTP/1.1`, `HTTP/2`, `TLSv1.2/1.3`) trong access log là chìa khóa chẩn đoán các lỗi tương thích chỉ ảnh hưởng một nhóm thiết bị hoặc phiên bản SDK."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Access log ghi đầy đủ query string của URL tải hóa đơn, bao gồm mã xác thực tạm thời; hệ thống phân tích lưu lượng lưu lại những mã này vượt thời gian hiệu lực nghiệp vụ."
+        resolve: "Thay đổi kiến trúc truyền token tải hóa đơn sang HTTP header (`Authorization`) hoặc một mã ngắn hạn dùng một lần (one-time token) không nằm trên URL, đồng thời cấu hình trên proxy/collector lọc bỏ hoặc **mask các tham số nhạy cảm** (`token`, `sig`, `code`, `password`) khỏi `$request_uri`/`$args` trước khi ghi xuống access log."
+        knowledge: "Query string mặc định được ghi nguyên văn vào `$request` của access log ở cả proxy, CDN và log lịch sử trình duyệt; đặt bí mật xác thực trong query string gây rò rỉ credential dài hạn vào các kho log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Một proxy ghi status 499 khi client ngắt kết nối nhưng dashboard gom tất cả mã khác 2xx vào lỗi server; đội vận hành tăng số pod dù lỗi xuất phát từ thao tác hủy trên trình duyệt."
+        resolve: "Cập nhật bộ lọc trên dashboard và cảnh báo SLA để phân loại tách riêng mã `499` (Client Closed Request) khỏi nhóm lỗi server `5xx`: chỉ theo dõi `499` như chỉ số gián tiếp về độ chậm khiến người dùng bỏ chờ hoặc hành vi mạng yếu, không tính vào lỗi hỏng backend để kích hoạt scale pod."
+        knowledge: "`499` là mã trạng thái riêng của Nginx khi phía client đóng socket trước khi nhận phản hồi; nguyên nhân có thể do người dùng đóng tab/hủy yêu cầu hoặc do backend chậm quá mức chịu đựng của client, không phải lỗi crash backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Error Log (Log lỗi), Stack Trace và ngữ cảnh ngoại lệ"
+    cases:
+      - index: 0
+        situation: "Ứng dụng bắt một lỗi database ở tầng repository, service và controller rồi mỗi tầng ghi ERROR kèm stack trace; một request lỗi tạo ba bản ghi giống nhau, làm số sự cố bị đếm gấp ba."
+        resolve: "Áp dụng nguyên tắc **Log once at the boundary (chỉ ghi log một lần ở ranh giới xử lý tập trung)** như `@ControllerAdvice` / GlobalExceptionHandler: các tầng dưới (`repository`, `service`) chỉ gói thêm ngữ cảnh nghiệp vụ (wrap exception) rồi ném tiếp lên trên chứ không ghi `ERROR` lặp lại."
+        knowledge: "Mẫu phản ứng 'log and rethrow' qua nhiều tầng kiến trúc làm nhân bội số dòng `ERROR`, tốn dung lượng lưu trữ gấp nhiều lần và làm sai lệch thống kê số lượng sự cố thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một worker Java chỉ ghi exception.getMessage mà bỏ stack trace và exception type; hai lỗi NullPointerException và lỗi mạng có message giống nhau trong khi đường xử lý hoàn toàn khác."
+        resolve: "Luôn truyền trực tiếp đối tượng `Throwable` làm tham số cuối cho logger (`logger.error(\"Task {} failed\", taskId, ex)`) thay vì gọi `ex.getMessage()`, và dùng structured log encoder (như Logstash Logback Encoder) tách sẵn trường `exception_class`, `exception_message` và `stack_trace`."
+        knowledge: "`ex.getMessage()` thường trả về `null` (như với `NullPointerException` trên một số cấu hình) hoặc thông điệp ngắn thiếu ngữ cảnh; chỉ có tên lớp ngoại lệ (`exception_class`) và `stack_trace` mới xác định chính xác dòng code và loại lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng ghi toàn bộ stack trace cho lỗi kiểm tra dữ liệu thường gặp với HTTP 400; mỗi ngày hàng triệu dòng ERROR khiến sự cố OutOfMemoryError hiếm bị chìm trong kết quả tìm kiếm."
+        resolve: "Phân biệt rõ ngoại lệ nghiệp vụ/validation (`4xx`) với lỗi kỹ thuật (`5xx`): ghi các lỗi validation đầu vào của người dùng ở mức `INFO` hoặc `DEBUG` dưới dạng một dòng gọn **không kèm stack trace** (`logger.info(\"Invalid input: code={}\", code)`), giữ mức `ERROR` kèm stack trace chỉ cho lỗi hệ thống bất thường."
+        knowledge: "In stack trace cho lỗi nhập liệu hợp lệ vừa gây chi phí CPU (`Throwable.fillInStackTrace()`) rất lớn vừa tạo hàng triệu dòng nhiễu làm chìm các lỗi hệ thống hiếm gặp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một exception bị thư viện thứ ba bọc qua nhiều lớp rồi log chỉ ghi lỗi ngoài cùng 'Processing failed'; thông tin nguyên nhân gốc và chuỗi exception không còn trong bản ghi."
+        resolve: "Ghi log truyền nguyên đối tượng `Throwable` đầy đủ để giữ toàn bộ chuỗi `Caused by` (nested causes), hoặc dùng cấu hình `ThrowableConverter`/`ShortenedThrowableConverter` trong Logback trích xuất thêm trường `root_cause_class` và `root_cause_message` vào log cấu trúc."
+        knowledge: "Ngoại lệ trong Java thường được bọc nhiều lớp (`InvocationTargetException`, `CompletionException`, `DataAccessException`); chỉ log thông điệp lớp ngoài cùng che mất nguyên nhân gốc (`root cause`) nằm ở đáy chuỗi cause."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng retry giao dịch ba lần và log ERROR cho từng attempt dù attempt cuối thành công; cảnh báo hệ thống bùng phát trong khi tỷ lệ request thất bại cuối cùng không đổi."
+        resolve: "Ghi các lần thất bại trung gian có thể thử lại ở mức `WARN` (kèm trường `attempt=1/3`, `will_retry=true`), và chỉ ghi mức `ERROR` một lần duy nhất khi **toàn bộ các lần retry đều thất bại** và giao dịch kết thúc trong trạng thái lỗi."
+        knowledge: "Mức `ERROR` phải phản ánh trạng thái thao tác thất bại thực sự sau khi đã áp dụng các cơ chế tự phục hồi; ghi `ERROR` cho lỗi thoáng qua tự phục hồi làm sai lệch cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "API ném timeout sau khi database commit thành công và log ERROR 'payment failed'; đối chiếu với log nghiệp vụ cho thấy một số giao dịch đã chuyển trạng thái hoàn tất dù client nhận lỗi."
+        resolve: "Sửa thông điệp và phân loại log lỗi thành trung thực với trạng thái thực tế (`'PaymentResponseTimeoutAfterCommit'` hoặc ghi nhận bất định `UNKNOWN_OUTCOME` kèm `transaction_id` để kích hoạt luồng đối soát), không khẳng định cứng `'payment failed'` khi điểm lỗi xảy ra ở khâu trả phản hồi/sau commit."
+        knowledge: "Timeout ở ranh giới mạng/client không đồng nghĩa với giao dịch đã rollback tại database; thông điệp error log gây hiểu nhầm khiến đội vận hành thông báo sai kết quả tài chính cho khách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng Java phát sinh OutOfMemoryError rồi process bị kill trước khi flush log bất đồng bộ; log collector chỉ có các dòng trước sự cố và không có stack trace cuối cùng."
+        resolve: "Cấu hình JVM tham số `-XX:+HeapDumpOnOutOfMemoryError` và `-XX:+ExitOnOutOfMemoryError` (hoặc `-XX:+CrashOnOutOfMemoryError`) kết hợp `ErrorFile` / ghi đồng bộ không đệm cho các lỗi `FATAL`/`Error` nghiêm trọng (như trực tiếp ra `stderr` không qua hàng đợi async lớn) để bảo toàn dấu vết trước khi container bị OOM killer chấm dứt."
+        knowledge: "Async appender đệm log trong bộ nhớ JVM nên khi xảy ra `OutOfMemoryError` hoặc bị `SIGKILL`, phần log nằm trong buffer chưa kịp đẩy ra stdout/file sẽ mất vĩnh viễn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một nền tảng ghi lỗi ERROR tại application log nhưng không kèm pod ID hoặc container name; khi Kubernetes restart các pod liên tiếp, đội trực không gắn được stack trace với lần chạy cụ thể."
+        resolve: "Bổ sung metadata hạ tầng chạy từ Kubernetes Downward API hoặc log collector (Fluent Bit/OTel Collector `k8sattributes` processor) vào mọi bản ghi log: `k8s.namespace`, `k8s.pod.name`, `k8s.pod.uid`, `k8s.container.name`, `k8s.node.name` và `service.version`."
+        knowledge: "Trong môi trường container thay thế liên tục, cùng một service có nhiều pod sống và chết đan xen; `pod.name` và `pod.uid` cho phép gắn chính xác stack trace vào đúng lần chạy bị lỗi hoặc khởi động lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Trong giờ cao điểm, lỗi kết nối Redis được ghi bằng WARN không có nhãn dependency; dashboard chỉ theo dõi ERROR nên không phát hiện tình trạng retry kéo dài gây tăng độ trễ."
+        resolve: "Gắn trường cấu trúc `dependency=\"redis\"` và `error_type` vào mọi log lỗi/cảnh báo kết nối phụ thuộc, đồng thời giám sát sự suy giảm phụ thuộc bằng **metrics chuyên biệt** (tỷ lệ lỗi kết nối Redis, thời gian retry, trạng thái circuit breaker) thay vì chỉ dựa vào bộ đếm dòng `ERROR` trong log."
+        knowledge: "Phát hiện lỗi phụ thuộc tự fallback (như mất cache Redis nhưng fallback đọc DB chậm) không phải lúc nào cũng sinh `ERROR` ở API cuối, nhưng tích tụ độ trễ p99 lớn và cần metric dependency + nhãn phân loại log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một job xử lý dữ liệu lỗi ở bản ghi thứ 300.000; log chỉ có tên file mà không có batch ID hoặc vị trí bản ghi, khiến việc tái hiện và xác nhận phạm vi ảnh hưởng rất khó."
+        resolve: "Bổ sung đầy đủ ngữ cảnh định vị vị trí vào structured error log của batch worker: `batch_id`/`run_id`, `file_name`, `chunk_index`, `record_offset`/`line_number` và mã định danh nghiệp vụ an toàn của bản ghi lỗi (không chứa PII), giúp cô lập chính xác phần dữ liệu hỏng để tái xử lý."
+        knowledge: "Trong xử lý dữ liệu lớn theo lô, thông tin vị trí chính xác (cursor/offset/batch_id) là điều kiện cần để tái hiện cục bộ và thực hiện resume/reprocess mà không phải chạy lại từ đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Application log ghi 'Deadlock detected' trong khi database error log chứa transaction ID và tài nguyên khóa; hai nguồn không dùng chung thời điểm chuẩn và đội điều tra chưa xác định hai dòng có liên quan."
+        resolve: "Đồng bộ thời gian hai hệ thống về **UTC** chuẩn NTP và truyền ngữ cảnh tương quan từ ứng dụng vào database qua comment SQL (`sqlcommenter` / `/* trace_id=..., tx_id=... */`) hoặc `application_name` trên kết nối DB, để database server log in ra được đúng `trace_id` gắn với `transaction_id` bị deadlock."
+        knowledge: "Khi không có khóa liên kết (`trace_id` trong SQL comment hoặc `tx_id` trả về ứng dụng) và lệch múi giờ, việc ghép dòng lỗi `Deadlock detected` ở app với đồ thị khóa trong log DB chỉ mang tính phỏng đoán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Security Log (Log bảo mật), xác thực, kiểm soát truy cập và SIEM"
+    cases:
+      - index: 0
+        situation: "Một hệ thống xác thực ghi security log cho các lần đăng nhập thất bại nhưng không phân biệt mật khẩu sai, tài khoản bị khóa và token hết hạn; hệ thống SIEM đánh đồng lỗi sử dụng thông thường với dấu hiệu tấn công."
+        resolve: "Chuẩn hóa phân loại nguyên nhân lỗi trong security log bằng trường `failure_reason` tách biệt (`INVALID_CREDENTIALS`, `ACCOUNT_LOCKED`, `TOKEN_EXPIRED`, `MFA_FAILED`), giúp SIEM phân tách quy tắc phát hiện brute-force/credential stuffing khỏi lỗi hết hạn phiên bình thường."
+        knowledge: "Phát hiện xâm nhập trên SIEM dựa vào ngữ nghĩa của sự kiện an ninh: mật khẩu sai lặp lại từ một IP hoặc phân tán nhiều tài khoản chỉ ra tấn công dò mật khẩu, trong khi token hết hạn thường là hành vi bình thường của phiên hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "API đăng nhập có hàng nghìn phản hồi 401 từ một dải IP trong năm phút; nhóm chỉ xem application error log và chưa có security event chứa số lần thử, nguồn truy cập và danh tính bị nhắm tới."
+        resolve: "Tạo cấu trúc `SecurityEvent` chuyên biệt cho luồng xác thực với các trường `event_type=AUTH_FAILURE`, `source_ip`, `user_agent`, `target_account` (đã chuẩn hóa/hash nếu cần bảo vệ riêng tư), `auth_method`, `outcome`, và gửi về kênh phân tích SIEM để tạo cảnh báo ngưỡng bất thường."
+        knowledge: "Application error log tập trung vào lỗi code/hạ tầng nên thường bỏ qua phản hồi 401; security log cần ghi nhận mọi sự kiện xác thực và cấp quyền thất bại kèm thông tin nguồn (IP, danh tính mục tiêu) để phát hiện tấn công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội an ninh phát hiện một tài khoản đăng nhập từ hai quốc gia trong một khoảng thời gian ngắn, nhưng security log chỉ ghi địa chỉ IP đã qua NAT và không có thời điểm xác thực chính xác."
+        resolve: "Ghi đầy đủ `client_ip` (lấy đúng theo chuỗi proxy tin cậy), `peer_ip`, `timestamp_utc` chính xác đến mili-giây, `device_id`/`user_agent` và `session_id` vào mọi security event xác thực, đồng thời hỗ trợ phân biệt trường hợp VPN doanh nghiệp với bất thường di chuyển bất khả thi (impossible travel)."
+        knowledge: "Phân tích impossible travel và tương quan dấu vết tấn công đòi hỏi mốc thời gian UTC chính xác kết hợp địa chỉ IP nguồn thực sự trước NAT/proxy nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ ghi SecurityEvent với username và trạng thái xác thực, nhưng khi bật MFA không ghi yếu tố thứ hai đã được xác minh hay thất bại; đội điều tra không xác định được bước nào bị vượt qua."
+        resolve: "Bổ sung chi tiết từng bước xác thực vào security log: `auth_factors_completed` (ví dụ `[\"password\", \"totp\"]`), `mfa_challenge_id`, `mfa_method` và `mfa_outcome` cho riêng từng bước kiểm tra mật khẩu và bước xác minh yếu tố thứ hai."
+        knowledge: "Trong hệ thống xác thực đa nhân tố, ghi trạng thái gộp chung 'login success/failed' làm mất khả năng phát hiện dấu hiệu kẻ tấn công đã có mật khẩu đúng nhưng kẹt ở MFA (hoặc khai thác lỗ hổng bỏ qua bước MFA)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm phát hiện thay đổi quyền quản trị ngay trước khi dữ liệu bị tải hàng loạt; security log chỉ có lần đăng nhập và HTTP status, còn audit log về thay đổi role không được thu thập."
+        resolve: "Thu thập đồng bộ cả **audit log thay đổi phân quyền** (`RoleAssigned`, `PrivilegeEscalated` chứa `actor_id`, `target_user`, `old_role`, `new_role`) và **sự kiện xuất dữ liệu lớn** về cùng hệ thống SIEM để xây dựng rule tương quan chuỗi hành vi leo thang đặc quyền và trích xuất dữ liệu."
+        knowledge: "Security log tập trung vào xác thực/ngăn chặn truy cập, còn audit log ghi lại thay đổi cấu hình/quyền hạn. Điều tra xâm nhập hiệu quả cần kết hợp cả hai nguồn trên cùng một dòng thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Gateway ghi sự kiện access denied do policy nhưng thiếu policy ID và identity của workload; một sự cố phân quyền Kubernetes bị chẩn đoán nhầm thành lỗi ứng dụng 403."
+        resolve: "Bổ sung vào security/access log của gateway hoặc service mesh các trường định danh quyết định truy cập: `enforcement_point` (`gateway`/`mesh`/`app`), `policy_id`/`rule_name`, `caller_identity` (SPIFFE ID/ServiceAccount) và `denial_reason`, giúp phân biệt ngay 403 từ hạ tầng với 403 từ nghiệp vụ."
+        knowledge: "Mã HTTP `403 Forbidden` có thể phát sinh ở nhiều tầng khác nhau (WAF, API Gateway, Service Mesh AuthorizationPolicy, hoặc Spring Security trong app); thiếu `enforcement_point` và `policy_id` khiến việc quy trách nhiệm bị nhầm lẫn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng đẩy toàn bộ giá trị Authorization header vào security log khi token bị từ chối; bộ phận bảo mật tìm thấy bearer token hợp lệ đã được lưu trong hệ thống SIEM có nhiều người truy cập."
+        resolve: "Cấm ghi nguyên văn `Authorization` header hay raw JWT/cookie vào security log; thay vào đó chỉ ghi `token_id` (`jti`), chữ ký băm một chiều (ví dụ 8–12 ký tự đầu của `SHA-256(token)`), `issuer`, `subject` và lý do từ chối (như `EXPIRED`, `INVALID_SIGNATURE`) để vẫn đối soát được mà không làm lộ bearer token."
+        knowledge: "Một bearer token bị từ chối ở endpoint này vẫn có thể còn giá trị tái sử dụng (replay) ở endpoint khác hoặc là token hợp lệ của một hệ thống khác gửi nhầm; lưu nguyên token vào SIEM tạo rủi ro leo thang đặc quyền nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Web application firewall tạo log cho mọi request bị chặn với rule ID nhưng không có URL path hoặc request ID; đội điều tra không biết rule mới có đang chặn nhầm khách hợp lệ."
+        resolve: "Cấu hình WAF log ghi kèm `request_id`/`trace_id`, `http_method`, `uri_path` (đã mask tham số nhạy cảm), `client_ip`, `matched_rule_id` và `matched_location` (như header/body field kích hoạt rule, không in giá trị bí mật), giúp đánh giá nhanh tỷ lệ false positive của rule WAF mới."
+        knowledge: "Log WAF chỉ chứa `rule_id` mà thiếu ngữ cảnh đường dẫn (`uri_path`) và `request_id` khiến đội vận hành không thể phân biệt traffic tấn công thực sự với request hợp lệ của người dùng bị chặn nhầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một tổ chức phát hiện nhiều lần đăng nhập thất bại nhưng không ghi nhận việc tài khoản đã được mở khóa hoặc reset mật khẩu; quá trình điều tra không phân biệt hành vi tự phục hồi với thay đổi của quản trị viên."
+        resolve: "Ghi security/audit event đầy đủ cho toàn bộ vòng đời trạng thái tài khoản: `AccountLocked` (lý do tự động hay thủ công), `PasswordResetRequested`/`Completed` (tự phục hồi qua email/OTP), và `AccountUnlocked` (kèm `actor_id` là quản trị viên hay quy trình tự động)."
+        knowledge: "Điều tra chiếm đoạt tài khoản (account takeover) đòi hỏi theo dõi toàn chuỗi sự kiện chuyển trạng thái tài khoản; khâu reset mật khẩu và mở khóa thường là điểm chuyển tiếp quan trọng của kẻ tấn công hoặc hỗ trợ viên bị lừa đảo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Đội vận hành gắn mọi response HTTP 403 vào security incident; một nhóm request bị chặn bởi quyền nghiệp vụ thông thường làm số cảnh báo xâm nhập tăng mà chưa có bằng chứng tấn công."
+        resolve: "Phân loại lại ngữ nghĩa `403` trong log trước khi đẩy quy tắc cảnh báo SIEM: tách lỗi phân quyền chức năng nghiệp vụ bình thường (ví dụ người dùng xem gói tính năng chưa mua) khỏi các tín hiệu bất thường an ninh thực sự (truy cập trái phép hàng loạt qua IDOR, vượt rào admin endpoint, leo thang vai trò)."
+        knowledge: "Không phải mọi mã HTTP `403` đều là tấn công mạng; cảnh báo SIEM phải dựa vào ngưỡng tần suất, mẫu hành vi bất thường hoặc loại tài nguyên nhạy cảm thay vì coi đơn lẻ từng mã `403` là sự cố xâm nhập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Trong một cuộc điều tra, security log từ identity provider cho biết đăng nhập thành công nhưng application log không có phiên tương ứng; hai hệ thống sử dụng session ID khác và không có khóa liên kết."
+        resolve: "Truyền và ghi nhận một khóa tương quan phiên chung giữa Identity Provider (IdP) và ứng dụng backend: ghi `idp_session_id` / `jti` (hoặc giá trị băm an toàn của session token) và `user_id` nội bộ ổn định (subject `sub`) vào cả security log của IdP lẫn session/application log của backend."
+        knowledge: "IdP phát hành phiên đăng nhập trung tâm (SSO/OIDC) còn mỗi ứng dụng thường tạo phiên cục bộ riêng; thiếu trường liên kết chung (`sub` + `sid`/`jti`) làm đứt mạch truy vết từ lúc xác thực đến lúc thao tác trên ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Ứng dụng phát hành API key mới cho đối tác nhưng không ghi security event khi khóa bị tạo hoặc thu hồi; sau một vụ lộ khóa, đội an ninh chỉ thấy các lần sử dụng mà không biết vòng đời credential."
+        resolve: "Ghi bắt buộc security/audit event cho mọi thao tác vòng đời credential (`ApiKeyCreated`, `ApiKeyRotated`, `ApiKeyRevoked`, `ApiKeyExpired`) kèm `key_id` (prefix/ID công khai, tuyệt đối không log secret key), `owner_partner`, `creator_actor_id`, `scopes` và `expires_at`."
+        knowledge: "Quản lý vòng đời khóa truy cập (API keys, service tokens) cần audit trail đầy đủ từ lúc sinh ra đến lúc thu hồi để xác định ai tạo khóa, phạm vi quyền được cấp và chứng minh khóa đã bị vô hiệu hóa hoàn toàn sau sự cố lộ lọt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Audit Log (Log kiểm toán), tính toàn vẹn và tuân thủ dữ liệu"
+    cases:
+      - index: 0
+        situation: "Một hệ thống quản lý người dùng có nút đổi vai trò từ viewer thành admin; database lưu trạng thái mới nhưng audit log chỉ ghi 'User updated' và không chứa giá trị trước/sau của trường quyền."
+        resolve: "Thiết kế schema cho audit event thay đổi dữ liệu nhạy cảm theo cấu trúc chuẩn: `action=\"USER_ROLE_CHANGED\"`, `actor_id`, `target_id`, `changed_fields=[\"role\"]`, `before={\"role\": \"viewer\"}`, `after={\"role\": \"admin\"}` và `reason`/`ticket_id`."
+        knowledge: "Audit log nhằm chứng minh **ai đã đổi cái gì, từ giá trị nào sang giá trị nào, vào lúc nào**; một thông điệp chung chung như `'User updated'` không đáp ứng giá trị bằng chứng kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhân viên hỗ trợ chỉnh sửa hạn mức thanh toán cho khách hàng; ứng dụng có log INFO về request thành công nhưng không có audit event thể hiện tác nhân, đối tượng, thời điểm và lý do thay đổi."
+        resolve: "Tách riêng lớp ghi **Audit Log** khỏi application `INFO` log, bắt buộc mọi API tác động dữ liệu tài chính/hạn mức ghi nhận đầy đủ 5W: `actor` (nhân viên hỗ trợ + vai trò), `action`, `target` (tài khoản khách hàng), `timestamp_utc`, `source_ip`, `before`/`after` và trường `justification`/`ticket_id` bắt buộc từ giao diện hỗ trợ."
+        knowledge: "Application log phục vụ kỹ sư vận hành có thời hạn lưu ngắn và dễ bị trộn nhiễu; hoạt động tác động quyền lợi/tài chính khách hàng cần bản ghi Audit Log bất biến với đầy đủ thông tin trách nhiệm giải trình (accountability)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống kế toán yêu cầu chứng minh ai phê duyệt giao dịch; log HTTP chỉ cho thấy service account gọi endpoint, trong khi danh tính nhân viên cuối và hành động phê duyệt không được ghi."
+        resolve: "Truyền danh tính người dùng cuối đã được xác thực từ token (ví dụ OIDC JWT `sub` / delegation claim `act`) xuống service kế toán và ghi nhận rõ cả hai trường `end_user_actor` (nhân viên phê duyệt) lẫn `service_actor` (dịch vụ gọi thay) vào audit event phê duyệt."
+        knowledge: "Trong kiến trúc microservice, dịch vụ trung gian thường gọi backend bằng service account chung; nếu không truyền và ghi nhận danh tính chủ thể gốc (originating principal), dấu vết kiểm toán cá nhân bị mất ở ranh giới nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng cho phép quản trị viên xem dữ liệu sức khỏe của khách hàng; audit log chỉ ghi thao tác chỉnh sửa mà không ghi hoạt động truy cập đọc hồ sơ nhạy cảm."
+        resolve: "Mở rộng audit log cho cả các sự kiện **đọc/truy xuất dữ liệu nhạy cảm (Read/Export Audit)** như xem hồ sơ bệnh án, tải báo cáo thông tin cá nhân (`action=\"PHI_VIEWED\"`, `actor_id`, `patient_id`, `fields_accessed`, `purpose`), tuân thủ các chuẩn như HIPAA/GDPR."
+        knowledge: "Với dữ liệu nhạy cảm cao (y tế, tài chính, định danh công dân), hành vi xem trộm hoặc rò rỉ dữ liệu không cần thao tác sửa/xóa (write); kiểm toán bắt buộc phải bao phủ cả thao tác đọc (access audit)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Audit log của một hệ thống lưu ở cùng database với dữ liệu nghiệp vụ và tài khoản quản trị có quyền xóa cả hai; sau sự cố, hồ sơ thao tác cũng biến mất cùng các bản ghi bị xóa."
+        resolve: "Tách hoàn toàn kho lưu trữ audit log ra khỏi database nghiệp vụ: đẩy bản ghi audit ra hệ thống lưu trữ ngoài độc lập có cơ chế **chỉ thêm, không sửa/xóa (append-only / WORM - Write Once Read Many)** như S3 Object Lock hoặc kho audit riêng biệt mà ngay cả DBA hay app admin hệ thống chính cũng không có quyền `DELETE`/`UPDATE`."
+        knowledge: "Tính toàn vẹn của bằng chứng kiểm toán đòi hỏi sự tách biệt quyền hạn (separation of duties) và tính bất biến lưu trữ (immutability) để ngăn chính người gây ra sự cố xóa dấu vết của mình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một dịch vụ ghi audit event trước khi transaction database commit; transaction sau đó rollback nhưng hệ thống kiểm toán vẫn ghi hành động 'đã thay đổi số dư' như sự kiện hoàn tất."
+        resolve: "Không phát audit event ra ngoài trước khi transaction thành công; sử dụng **Transactional Outbox** (ghi bản ghi audit vào bảng `audit_outbox` trong **cùng transaction** DB với thay đổi số dư) hoặc dùng `TransactionSynchronization.afterCommit()`, để nếu DB rollback thì sự kiện audit không bao giờ được xác nhận hoàn tất."
+        knowledge: "Ghi sự kiện kiểm toán ra bên ngoài DB trong khi transaction chưa commit tạo ra hiện tượng 'phantom audit' (ghi nhận thay đổi không hề tồn tại trong thực tế) khi xảy ra deadlock hoặc lỗi constraint lúc commit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng chỉ ghi audit event sau khi commit nhưng message broker bị lỗi ngay trước khi nhận event; bản ghi nghiệp vụ đã thay đổi trong khi hệ thống audit không có sự kiện tương ứng."
+        resolve: "Áp dụng **Transactional Outbox Pattern** (lưu audit event cùng transaction DB vào bảng outbox nội bộ và dùng worker/CDC Debezium đẩy bền bỉ sang hệ thống audit với cơ chế at-least-once + khử trùng lặp bằng `event_id`) thay vì ghi trực tiếp qua mạng sau commit."
+        knowledge: "Bài toán Dual-Write (ghi vào DB rồi gửi sang broker/audit store ngoài transaction phân tán) luôn có cửa sổ lỗi khiến một bên thành công còn bên kia mất dữ liệu; Transactional Outbox bảo đảm tính nguyên tử giữa thay đổi nghiệp vụ và bản ghi kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nhóm xây audit log bằng cách lưu toàn bộ JSON trước và sau của hồ sơ; khi hồ sơ chứa mật khẩu băm, số giấy tờ và địa chỉ cá nhân, kho audit trở thành nguồn dữ liệu nhạy cảm ngoài dự định."
+        resolve: "Áp dụng whitelist các trường được phép ghi vào `before`/`after` của audit log: loại bỏ hoàn toàn password hash, bí mật xác thực; đối với trường PII (số giấy tờ, địa chỉ) chỉ ghi trạng thái đã thay đổi (`\"***changed***\"` hoặc giá trị đã mask/hash không thể đảo ngược) trừ khi quy định pháp lý bắt buộc lưu bằng chứng chi tiết có mã hóa."
+        knowledge: "Audit log lưu dấu vết thay đổi chứ không phải bản sao lưu toàn bộ thực thể database. Lưu nguyên văn đối tượng JSON làm nhân rộng dữ liệu nhạy cảm và tạo gánh nặng tuân thủ bảo mật lên kho log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Hai nhân viên cùng chỉnh sửa một hồ sơ và cả hai thao tác đều thành công; audit log không có version hoặc correlation ID nên không thể dựng lại thứ tự giá trị bị ghi đè."
+        resolve: "Áp dụng khóa lạc quan (**optimistic locking** với cột `version`/`etag`) cho thực thể nghiệp vụ và ghi nhận bắt buộc `entity_version_before`, `entity_version_after` (kèm `request_id`/`tx_id` và `before`/`after` từng trường) vào mỗi bản ghi audit log để tái dựng chính xác chuỗi phiên bản nối tiếp nhau."
+        knowledge: "Khi hai thao tác diễn ra đồng thời trong cùng mili-giây hoặc trên các máy chủ khác nhau, chỉ dựa vào timestamp không đủ để xác định thứ tự ghi đè; số phiên bản đơn điệu (`version`) của thực thể là mốc thứ tự logic chuẩn xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một nhân viên dùng chức năng impersonation để hỗ trợ khách; audit log chỉ ghi danh tính khách hàng cuối cùng, khiến nhóm kiểm toán không biết ai thực sự khởi tạo thao tác."
+        resolve: "Phân tách hai trường danh tính trong mọi bản ghi audit và security log: `actor_id` / `real_actor_id` (nhân viên hỗ trợ đã đăng nhập thật) và `effective_user_id` / `on_behalf_of` (khách hàng được hỗ trợ), kèm `impersonation_session_id` và lý do/ticket phê duyệt."
+        knowledge: "Trong cơ chế mượn danh (impersonation/delegation), chỉ ghi người bị tác động mà bỏ qua tác nhân thực thi làm mất hoàn toàn trách nhiệm giải trình cá nhân và tạo kẽ hở lạm dụng nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Hệ thống yêu cầu lưu bằng chứng về thay đổi chính sách bảo mật trong nhiều năm, nhưng các audit event bị xóa theo chính sách 30 ngày áp dụng chung cho access log."
+        resolve: "Phân tách **pipeline định tuyến và kho lưu trữ theo loại log** (log taxonomy): đẩy audit log sang index/bucket riêng với vòng đời lưu giữ dài hạn theo yêu cầu pháp lý (ví dụ 3–7 năm, chuyển sang cold storage/Glacier để tối ưu chi phí), tách hoàn toàn khỏi chính sách xóa ngắn hạn (14–30 ngày) của access/application log."
+        knowledge: "Mỗi loại log có giá trị khai thác và yêu cầu tuân thủ khác nhau: access/debug log khối lượng lớn cần vòng đời ngắn để tiết kiệm chi phí, còn audit/security log khối lượng nhỏ hơn cần lưu dài hạn để phục vụ kiểm toán và pháp lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một ứng dụng đa tenant ghi audit log có user ID và action nhưng không có tenant ID; khi kiểm toán sự kiện của một khách hàng, kết quả tìm kiếm trộn hành động thuộc nhiều tenant."
+        resolve: "Bắt buộc đưa trường `tenant_id` vào schema chuẩn của mọi bản ghi audit log (lấy từ ngữ cảnh tenant đã xác thực của phiên/request), đánh chỉ mục/phân vùng truy vấn theo `tenant_id` và kiểm tra tự động trong test để không sự kiện nào thiếu `tenant_id`."
+        knowledge: "Trong hệ thống đa tenant (SaaS), `tenant_id` là khóa phân tách phạm vi bắt buộc cho cả tính năng xuất báo cáo kiểm toán cho khách hàng lẫn điều tra sự cố cô lập giữa các tổ chức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Đội kiểm toán phát hiện một thay đổi dữ liệu xảy ra ngoài API thông thường qua script bảo trì; audit log ở tầng ứng dụng không ghi được thao tác do DBA chạy trực tiếp trong database."
+        resolve: "Bật **Database Audit Logging** (như `pgaudit` trên PostgreSQL hoặc audit plugin của hệ quản trị CSDL) ghi lại mọi lệnh DDL/DML nhạy cảm và truy cập trực tiếp bởi tài khoản DBA/admin vào cùng kho SIEM/audit bất biến, đồng thời hạn chế tối đa thao tác sửa trực tiếp trên DB production (áp dụng quy trình break-glass có phê duyệt)."
+        knowledge: "Audit log ở tầng ứng dụng chỉ nhìn thấy lưu lượng đi qua API ứng dụng; mọi truy cập trực tiếp xuống hạ tầng lưu trữ đều tạo điểm mù nếu không thu thập thêm database/infrastructure audit logs."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Nhóm triển khai chữ ký số cho audit record nhưng bộ thu log có thể sửa timestamp và thứ tự event trước khi ký; trong kiểm toán, bằng chứng không chứng minh chính xác lịch sử đã xảy ra."
+        resolve: "Thực hiện ký số/băm chuỗi (hash chaining / cryptographic signature) **ngay tại nguồn phát** (hoặc trong thành phần tạo bản ghi đáng tin cậy) bao phủ cả payload, `sequence_number` đơn điệu và `timestamp` chuẩn trước khi gửi qua collector, kết hợp lưu khóa xác minh công khai tách biệt và đồng bộ thời gian NTP đáng tin cậy."
+        knowledge: "Nếu chữ ký số chỉ được tạo ở bộ thu thập trung gian sau khi dữ liệu có thể bị can thiệp trên đường truyền hoặc trong hàng đợi, chữ ký đó không chứng minh được tính nguyên vẹn từ nguồn phát sinh sự kiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Chính sách quyền riêng tư yêu cầu xóa dữ liệu cá nhân đã hết mục đích xử lý, nhưng audit log được giữ dài hạn chứa email và số điện thoại trực tiếp trong từng event."
+        resolve: "Áp dụng kỹ thuật **pseudonymization** (thay email/số điện thoại trực tiếp trong audit log bằng `user_id` nội bộ dạng UUID không định danh trực tiếp hoặc token hóa) kết hợp cơ chế **crypto-shredding** (mã hóa thông tin định danh phụ trợ bằng khóa riêng theo người dùng; khi hết hạn hoặc có yêu cầu xóa GDPR thì hủy khóa giải mã thay vì sửa bảng audit bất biến)."
+        knowledge: "Có xung đột tự nhiên giữa yêu cầu giữ bằng chứng bất biến của audit log và 'quyền được lãng quên' (GDPR erasure); tách PII khỏi bản ghi audit qua định danh ẩn danh hoặc mã hóa theo khóa hủy được giúp thỏa mãn đồng thời cả hai yêu cầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Business Log (Log nghiệp vụ), sự kiện miền và đảm bảo độ chính xác"
+    cases:
+      - index: 0
+        situation: "Ứng dụng ghi business event 'OrderPlaced' ngay khi nhận request nhưng sau bước giữ tồn kho lại từ chối đơn; dashboard kinh doanh tính cả những request chưa trở thành đơn hợp lệ."
+        resolve: "Chỉ phát sự kiện miền `OrderPlaced` sau khi mọi điều kiện nghiệp vụ cốt lõi (giữ tồn kho, kiểm tra hợp lệ) hoàn tất và đơn hàng được lưu thành công ở trạng thái xác nhận, đồng thời ghi sự kiện tách biệt cho các trường hợp bị từ chối như `OrderRejectedDueToOutOfStock`."
+        knowledge: "Business log phản ánh các sự kiện miền đã thực sự xảy ra (domain facts ở thì quá khứ), không phải ý định đầu vào của API; phát sự kiện trước khi qua các bước kiểm tra nghiệp vụ làm sai lệch số liệu kinh doanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội vận hành dùng số lượng access log HTTP 200 trên /checkout để tính doanh thu; endpoint có thể trả thành công sau khi tạo yêu cầu thanh toán chưa được ngân hàng xác nhận."
+        resolve: "Ngừng dùng HTTP access log để đo doanh thu; chuyển báo cáo doanh thu sang dựa trên **business event xác nhận thanh toán thành công** (`PaymentCaptured`/`OrderPaid`) phát sinh khi nhận xác nhận từ cổng thanh toán hoặc đối soát sổ cái giao dịch."
+        knowledge: "Access log chỉ đo lường giao tiếp kỹ thuật HTTP (`200 OK` cho việc tạo phiên thanh toán), hoàn toàn không nắm được kết quả hoàn tất của quy trình thanh toán bất đồng bộ nhiều bước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một đơn hàng chuyển qua các trạng thái CREATED, PAID, CANCELLED và REFUNDED; business log chỉ ghi trạng thái cuối, khiến bộ phận chăm sóc khách hàng không dựng lại được chuỗi sự kiện."
+        resolve: "Ghi mỗi bước chuyển trạng thái dưới dạng một **sự kiện chuyển tiếp (state-transition event)** bất biến riêng biệt (`OrderCreated`, `OrderPaid`, `OrderCancelled`, `OrderRefunded`) chứa `order_id`, `from_state`, `to_state`, `reason` và `occurred_at_utc` để dựng đầy đủ dòng thời gian vòng đời đơn hàng."
+        knowledge: "Ghi đè hoặc chỉ giữ trạng thái cuối cùng làm mất thông tin lịch sử chuyển trạng thái, khiến CSKH và phân tích nghiệp vụ không biết đơn bị hủy trước hay sau khi thanh toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhân viên mua hàng phản ánh đơn được tính hai lần; business event có cùng order ID nhưng không chứa event ID và idempotency key để phân biệt retry với thao tác đặt hàng mới."
+        resolve: "Bổ sung bắt buộc hai trường `event_id` (UUID duy nhất cho mỗi lần phát sự kiện) và `idempotency_key` (gắn với lượt đặt hàng của người dùng) vào mọi business event, đồng thời thiết lập quy tắc khử trùng lặp (deduplication) theo `event_id`/`idempotency_key` ở pipeline phân tích."
+        knowledge: "Trong hệ thống phân tán truyền dữ liệu theo cơ chế ít nhất một lần (at-least-once) và có retry, thiếu `event_id`/`idempotency_key` khiến tầng tiêu thụ không thể phân biệt giữa bản sao của cùng một giao dịch với hai giao dịch trùng số tiền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một quy trình hoàn tiền ghi 'RefundRequested' và 'RefundCompleted' cùng log level INFO; dashboard lọc theo chữ 'Refund' rồi báo số tiền đã trả cao hơn số tiền thực chi."
+        resolve: "Dùng schema có cấu trúc với trường `event_name` / `event_type` rõ ràng và chỉ tổng hợp tiền đã hoàn từ điều kiện lọc chính xác `event_name == \"RefundCompleted\"` (đồng thời tách tên sự kiện hoặc phân biệt `stage` tường minh thay vì tìm kiếm chuỗi tự do theo từ khóa `'Refund'`)."
+        knowledge: "Tìm kiếm chuỗi văn bản lỏng lẻo trên log `INFO` lẫn lộn giữa sự kiện yêu cầu (pending) và sự kiện hoàn tất (settled), gây tính trùng số liệu tài chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng ghi mỗi lần thêm sản phẩm vào giỏ là một business conversion; trong chương trình khuyến mãi, số conversion tăng gấp năm nhưng số thanh toán thực không tăng tương ứng."
+        resolve: "Định nghĩa lại phễu sự kiện (funnel taxonomy) chuẩn xác giữa các chặng: tách rõ `CartItemAdded`, `CheckoutInitiated` và `OrderPaid`/`ConversionCompleted` để phân tích đúng tỷ lệ rơi (drop-off rate) giữa từng bước trong chiến dịch khuyến mãi."
+        knowledge: "Gán sai định nghĩa sự kiện chuyển đổi (conversion) ở đầu phễu thay vì bước chốt giao dịch làm sai lệch đánh giá hiệu quả chiến dịch kinh doanh và che mất nút thắt ở bước thanh toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Payment service ghi business event khi nhận webhook từ cổng thanh toán; cùng webhook được gửi lại ba lần khiến báo cáo giao dịch cộng ba sự kiện cho một khoản tiền đã xử lý."
+        resolve: "Thực hiện kiểm tra **idempotency trước khi xử lý và phát business event**: lưu `webhook_event_id` / `provider_transaction_id` vào bảng đối soát khi xử lý lần đầu; các webhook gửi lại chỉ ghi log ứng dụng thông tin `'DuplicateWebhookIgnored'` mà không phát lại business event `PaymentSucceeded`."
+        knowledge: "Các cổng thanh toán gửi webhook theo cơ chế at-least-once nên gửi trùng là bình thường. Chỉ được phát business event đại diện cho thay đổi trạng thái thật một lần duy nhất khi chuyển đổi trạng thái hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nhóm sản phẩm triển khai feature flag cho 10% người dùng nhưng business log không có variant; kết quả chiến dịch không thể so sánh nhóm thử nghiệm với nhóm đối chứng."
+        resolve: "Đưa ngữ cảnh thử nghiệm (`experiment_id`, `feature_flag_key`, `variant`) vào các business event phát sinh trong luồng đánh giá flag (ví dụ `CheckoutCompleted` mang `variant=\"new_flow\"`), đồng thời giữ kích thước tập hợp giá trị `variant` thấp để tối ưu truy vấn phân tích."
+        knowledge: "Thử nghiệm A/B và triển khai theo feature flag cần gắn thẻ biến thể (`variant`) trực tiếp tại điểm ra quyết định và bảo toàn thẻ đó đến sự kiện kết quả nghiệp vụ cuối cùng mới đo được tác động chuyển đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một hệ thống đặt vé ghi business event 'SeatReserved' mà không có thời gian hết hạn giữ chỗ; bộ phận báo cáo nhầm ghế đang tạm khóa với ghế đã bán."
+        resolve: "Bổ sung các trường trạng thái giữ chỗ (`reservation_expires_at`, `reservation_status`) vào sự kiện `SeatReserved`, phát thêm các sự kiện kết thúc vòng đời như `SeatReleased`/`ReservationExpired` và `SeatPurchased`, để báo cáo phân biệt rõ ghế tạm giữ với doanh số bán chính thức."
+        knowledge: "Các thao tác giữ chỗ tạm thời (soft lock/hold) có thể hết hạn hoặc bị hủy; nếu chỉ có sự kiện mở mà không có thời hạn và sự kiện giải phóng/chốt giao dịch, số liệu tồn kho khả dụng và doanh số sẽ sai lệch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Quy trình saga giao hàng thực hiện bù trừ sau khi thanh toán thành công nhưng vận chuyển thất bại; business log chỉ có sự kiện thành công đầu tiên và không phản ánh thao tác bù trừ."
+        resolve: "Phát đầy đủ các business event cho nhánh bù trừ của saga (`ShipmentFailed`, `PaymentCompensationInitiated`, `PaymentRefundedByCompensation`) mang cùng `saga_id`/`order_id` với giao dịch ban đầu để phản ánh chính xác số dư ròng và trạng thái cuối cùng."
+        knowledge: "Trong kiến trúc Saga, tính nhất quán cuối cùng đạt được bằng giao dịch bù trừ (compensating transactions). Bỏ qua log cho các bước bù trừ khiến báo cáo kinh doanh chỉ ghi nhận doanh thu mà thiếu khoản hoàn trả đi kèm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một job cập nhật định mức tồn kho thành công ở database nhưng không tạo business event; dashboard kế hoạch sản xuất không phản ánh thay đổi dù application log báo thao tác thành công."
+        resolve: "Tích hợp phát business event `InventoryThresholdUpdated` trực tiếp từ luồng ghi DB (ưu tiên qua Transactional Outbox hoặc CDC từ bảng tồn kho) thay vì chỉ dựa vào application log văn bản rời rạc, và đồng bộ hóa schema sự kiện cho hệ thống kế hoạch sản xuất."
+        knowledge: "Application log phục vụ kỹ sư vận hành nên dễ bị bỏ qua bởi hệ thống phân tích nghiệp vụ; các thay đổi trạng thái miền trọng yếu cần có hợp đồng business event bền vững nối tới data pipeline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Ứng dụng thay đổi schema của business event bằng cách đổi trường amount từ số sang chuỗi có ký hiệu tiền tệ; consumer phân tích log phiên bản cũ không đọc được sự kiện mới."
+        resolve: "Áp dụng quản trị hợp đồng dữ liệu (**Schema Registry / JSON Schema** với kiểm tra tương thích ngược trong CI): giữ nguyên `amount` là kiểu số (hoặc minor units integer như cents/đồng) và tách mã tiền tệ thành trường `currency` riêng (`\"VND\"`, `\"USD\"`), kèm trường `schema_version` nếu cần phát hành phiên bản mới song song."
+        knowledge: "Thay đổi kiểu dữ liệu hoặc ngữ nghĩa trường trên business event là breaking change đối với các consumer hạ nguồn (warehouse, BI, fraud engine); dữ liệu tài chính phải luôn tách riêng giá trị số với đơn vị tiền tệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Infrastructure Log (Log hạ tầng), Kubernetes, OS, Network và DB Server"
+    cases:
+      - index: 0
+        situation: "Máy chủ Kubernetes báo OOMKilled cho pod, còn application log chỉ dừng đột ngột mà không có exception; đội trực chưa đối chiếu container event và memory limit với log của tiến trình."
+        resolve: "Thu thập và đặt trên cùng dashboard điều tra cả **Kubernetes Events / Pod status** (`reason=OOMKilled`, `exitCode=137`) và **kernel `dmesg`/node log** cạnh application log; điều chỉnh `resources.limits.memory` và JVM heap (`-XX:MaxRAMPercentage`) để JVM kích hoạt GC/OutOfMemoryError trước khi vượt trần cgroup."
+        knowledge: "Khi container vượt quá `memory limit` của cgroup, nhân Linux gửi tín hiệu `SIGKILL` (exit 137) kết thúc tiến trình ngay lập tức mà ứng dụng không kịp in exception hay flush buffer log; dấu vết chỉ nằm ở infrastructure log và Kubernetes events."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "API trả 503 sau khi một node Kubernetes mất kết nối mạng; ingress access log có lỗi upstream nhưng node log và kubelet event mới ghi nhận việc pod bị di chuyển."
+        resolve: "Tập trung đồng bộ **Kubernetes cluster events** (`NodeNotReady`, pod eviction, rescheduling), `kubelet` log và ingress access log vào cùng hệ thống tìm kiếm log có gắn nhãn `node_name`, `pod_name` và `service`, giúp dựng lại nhanh chuỗi nhân quả từ sự cố node tới 503 ở ingress."
+        knowledge: "Access log chỉ ghi nhận triệu chứng HTTP `503`, còn nguyên nhân hạ tầng (node mất mạng, kubelet thu hồi pod) nằm ở control plane events và system log của node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một pod Java khởi động chậm và readiness probe liên tục thất bại; infrastructure log của kubelet báo probe timeout còn application log chỉ ghi 'Application started' mà không có trạng thái phụ thuộc."
+        resolve: "Ghi rõ các mốc khởi tạo phụ thuộc trong application startup log (`StartupPhaseCompleted` cho DB pool, cache warm-up, readiness listener) kèm thời lượng từng pha, đồng thời đối chiếu thời điểm kubelet probe timeout với cấu hình `startupProbe`/`readinessProbe` (`initialDelaySeconds`, `timeoutSeconds`) để tách chậm do ứng dụng hay do phụ thuộc."
+        knowledge: "Kubelet chỉ ghi kết quả kiểm tra cổng/HTTP của probe trong infrastructure event; ứng dụng cần log chi tiết các bước khởi tạo bên trong mới giải thích được vì sao endpoint readiness chưa sẵn sàng đúng hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ổ đĩa của node đạt 95% dung lượng do container stdout ghi quá nhiều; infrastructure log của container runtime báo lỗi ghi file trước khi ứng dụng bắt đầu mất log mới."
+        resolve: "Cấu hình giới hạn kích thước và xoay vòng file log container ở cấp kubelet/containerd (`containerLogMaxSize`, `containerLogMaxFiles`), kết hợp giảm lượng log `INFO`/`DEBUG` thừa từ ứng dụng và giám sát cảnh báo từ infrastructure log/disk usage của phân vùng `/var/log` trước khi chạm ngưỡng eviction."
+        knowledge: "Container runtime ghi stdout/stderr thành file trên đĩa node; khi đĩa đầy hoặc hết quota, runtime lỗi ghi tệp và kubelet kích hoạt `DiskPressure` eviction làm mất log và đẩy pod khỏi node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trong giờ cao điểm, log hệ điều hành ghi nhiều network interface drops nhưng application log chỉ có socket timeout; đội vận hành chưa xác định mất gói diễn ra ở node, gateway hay mạng bên ngoài."
+        resolve: "Thu thập log/metrics từ tầng OS và mạng (kernel `netstat`/NIC ring buffer drops, conntrack table full trong `dmesg`, CNI/firewall log) đối chiếu theo mốc thời gian UTC với `upstream_connect_time` của gateway access log và socket timeout trong application log để cô lập lớp vật lý/ảo hóa gây rơi gói."
+        knowledge: "Socket timeout ở ứng dụng là biểu hiện chung của mất gói ở bất kỳ chặng nào; log kernel và interface drop counter giúp xác nhận nút thắt nằm ngay tại NIC/conntrack của máy chủ nguồn hay đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một máy database ghi cảnh báo disk latency cao vào system log nhưng API chỉ bắt đầu trả timeout 20 phút sau; đội điều tra chưa đặt hai chuỗi sự kiện trên cùng timeline."
+        resolve: "Hợp nhất tất cả các lớp log (system/kernel/storage log của DB, DB slow query log, application error log và access log) vào một giao diện điều tra chung theo mốc thời gian chuẩn UTC với các bộ lọc tương quan theo `host`, `cluster` và `service`, giúp nhìn thấy ngay độ trễ đĩa là tín hiệu dẫn trước (leading indicator) của timeout API."
+        knowledge: "Sự cố bão hòa tài nguyên hạ tầng (disk I/O chậm dẫn tới đầy connection pool) thường xuất hiện trong system/DB log trước khi bùng phát thành HTTP timeout ở tầng ứng dụng nhiều phút."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Hệ thống đa vùng ghi log kernel theo UTC và log load balancer theo thời gian địa phương; khi failover xảy ra, bản ghi chuyển tuyến có vẻ đến trước cảnh báo mất kết nối."
+        resolve: "Chuẩn hóa cấu hình tất cả các thiết bị mạng, load balancer, OS kernel và bộ thu thập log xuất timestamp về **UTC**, hoặc cấu hình parser tại collector đọc chính xác offset múi giờ gốc của từng nguồn và quy đổi về UTC trước khi lập chỉ mục."
+        knowledge: "Đặt hai nguồn log có múi giờ khác nhau lên cùng timeline gây đảo ngược thứ tự nhân quả (causal inversion) khi điều tra sự cố failover liên vùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một node bị reboot trong lúc deploy; Kubernetes event cho thấy NodeNotReady, cloud activity log ghi thay máy ảo, còn application log chỉ có hàng loạt lỗi kết nối tới dependency."
+        resolve: "Xây dựng quy trình triage theo tháp hạ tầng từ dưới lên khi thấy lỗi kết nối diện rộng: đối chiếu đồng thời **Cloud Activity/Audit Log** (sự kiện bảo trì/thay VM), **Kubernetes Node Events** (`NodeNotReady`) và **Application Log** trên cùng timeline để nhận ra ngay lỗi hàng loạt là hệ quả của việc thay thế node."
+        knowledge: "Khi hạ tầng bên dưới (VM/node) bị khởi động lại, các pod đang chạy phát sinh đồng loạt lỗi mạng tới dependency; nếu không nhìn vào cloud/K8s event log, kỹ sư dễ chẩn đoán nhầm là lỗi code hoặc lỗi database."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nhóm thu mọi dòng stdout của container dưới loại application log nhưng lẫn cả thông báo health của service mesh proxy; báo cáo lỗi ứng dụng đếm cả lỗi cấu hình mạng ở sidecar."
+        resolve: "Phân tách pipeline thu thập log theo tên container (`k8s.container.name`): gắn `log_type=\"application\"` cho container chính của ứng dụng và `log_type=\"infrastructure\"` (hoặc `proxy_log`) cho container sidecar (`linkerd-proxy`, `istio-proxy`, `envoy`), áp parser và dashboard riêng cho từng loại."
+        knowledge: "Một Pod Kubernetes có nhiều container cùng xuất log ra stdout dưới cùng `pod_name`; trộn chung log sidecar hạ tầng với log ứng dụng làm sai lệch số liệu lỗi ứng dụng và che khuất lỗi cấu hình mesh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Load balancer có access log về HTTP 502 và system log về backend health check DOWN; hai loại log không có trường backend pool thống nhất nên nhóm không liên kết được nguyên nhân."
+        resolve: "Chuẩn hóa tên định danh `backend_pool`, `upstream_name` và `backend_addr` (`IP:port`) trên cả access log và system health check log của load balancer, để một truy vấn theo `upstream_name` trả về đồng thời cả kết quả probe health check lẫn các lượt request gặp 502."
+        knowledge: "Liên kết nguyên nhân `502 Bad Gateway` với sự kiện rút node (`health check DOWN`) đòi hỏi cả hai dòng log của load balancer cùng chia sẻ một khóa định danh backend pool/node nhất quán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Firewall cloud thay đổi rule và nhiều kết nối tới database bị drop; ứng dụng chỉ báo timeout, còn cloud audit log ghi người thay đổi rule nhưng chưa được đưa vào kho điều tra chung."
+        resolve: "Tích hợp **Cloud Provider Audit Logs** (như AWS CloudTrail, GCP Audit Logs, Azure Activity Logs) và **VPC Flow Logs** vào cùng nền tảng SIEM/observability chung với application log, gắn nhãn `environment`/`vpc`/`resource_id` để phát hiện ngay thay đổi firewall tương ứng với thời điểm bắt đầu timeout."
+        knowledge: "Sự cố kết nối do thay đổi rule mạng cloud hầu như không để lại dấu vết ở application/OS log ngoài triệu chứng timeout/packet drop; thiếu Cloud Audit Log và Flow Log làm mất khả năng xác định nguyên nhân do thay đổi cấu hình (change-induced incident)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một cơ sở dữ liệu PostgreSQL có server log ghi deadlock và transaction ID; application log chỉ báo 'Database error' nên nhóm chưa biết request nào giữ khóa gây chờ."
+        resolve: "Bật `log_line_prefix` chuẩn trên PostgreSQL chứa `%t` (UTC), `%p` (PID), `%x` (transaction ID) và `%a` (`application_name` đặt theo service + trace_id nếu phù hợp) kết hợp `sqlcommenter` nhúng `/* trace_id='...' */` vào câu query, đồng thời ở application error log ghi lại `sql_state` (ví dụ `40P01`) và `trace_id`."
+        knowledge: "PostgreSQL server log ghi chi tiết đồ thị khóa deadlock kèm câu SQL và transaction ID; nhúng `trace_id` qua `sqlcommenter` hoặc `application_name` giúp nối trực tiếp phiên DB giữ khóa với đúng request HTTP/worker trong ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một hệ thống chỉ giữ container logs, không thu thập DNS resolver log; sau đợt lỗi phân giải ngắt quãng, mọi ứng dụng đều ghi UnknownHostException nhưng nguyên nhân ở DNS nội bộ vẫn thiếu chứng cứ."
+        resolve: "Bật và thu thập log/metrics của **CoreDNS / NodeLocal DNSCache** (ghi log lỗi `SERVFAIL`, `NXDOMAIN`, `REFUSED` và timeout truy vấn upstream DNS) vào kho hạ tầng log chung để đối chiếu ngay với mốc thời gian phát sinh `UnknownHostException` trên các pod."
+        knowledge: "DNS là phụ thuộc hạ tầng ngầm cho mọi lời gọi dịch vụ; chỉ có log ứng dụng (`UnknownHostException`) không đủ phân biệt lỗi do cấu hình sai tên miền, hết hạn TTL, nghẽn CoreDNS hay đứt kết nối tới DNS upstream."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Định dạng Structured Logging, Schema, Log Level và Cardinality"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng ghi log text với dấu phân cách dấu phẩy trong khi giá trị error message cũng chứa dấu phẩy; pipeline ingest tách nhầm cột và thông tin severity bị chuyển vào trường không đúng."
+        resolve: "Chuyển sang định dạng **Structured JSON Logging** (hoặc định dạng chuẩn có escape rõ ràng như key-value trích dẫn chuẩn) trực tiếp từ ứng dụng thông qua JSON encoder (Logback/Log4j2 JSON layout), loại bỏ định dạng CSV/text tự do dễ vỡ parser."
+        knowledge: "Dữ liệu văn bản không có cấu trúc với ký tự phân cách thô (dấu phẩy, khoảng trắng) bị hỏng cấu trúc ngay khi nội dung trường chứa ký tự đặc biệt; JSON tự động escape chuỗi bảo đảm toàn vẹn ranh giới từng trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm chuyển sang structured JSON logging nhưng một số exception được in nhiều dòng không thuộc object JSON; collector tạo bản ghi rời khiến trace ID chỉ có ở dòng đầu."
+        resolve: "Cấu hình JSON log encoder của ứng dụng tuần tự hóa toàn bộ stack trace thành một **mảng hoặc một chuỗi JSON escaped (`\\n`) nằm gọn bên trong trường `stack_trace`** của chính JSON object duy nhất trên một dòng (single-line NDJSON), thay vì để thư viện ngoài hoặc `e.printStackTrace()` in thô nhiều dòng ra stdout/stderr."
+        knowledge: "Log collector mặc định đọc từng dòng (line-by-line). Nếu một stack trace bị in thành nhiều dòng rời ngoài JSON object, dòng tiêu đề và các dòng `at com.example...` bị tách thành hàng chục bản ghi log rời rạc mất hết `trace_id` và metadata."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Service A dùng trường requestId, service B dùng correlation_id và gateway dùng trace_id; khi điều tra giao dịch đa dịch vụ, truy vấn theo một trường không lấy đủ log liên quan."
+        resolve: "Chuẩn hóa một **Common Log Schema** toàn hệ thống (theo OpenTelemetry Log Data Model hoặc Elastic Common Schema - ECS): thống nhất mọi service và gateway dùng chung tên trường `trace_id` và `span_id`, đồng thời cấu hình collector tạm thời remap/alias các tên cũ (`requestId`, `correlation_id`) sang `trace_id` trong giai đoạn chuyển đổi."
+        knowledge: "Sự không nhất quán tên trường (schema fragmentation) giữa các dịch vụ và tầng gateway làm một câu truy vấn tìm kiếm đơn lẻ bị bỏ sót dữ liệu ở các hệ thống đặt tên khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một pod ghi log JSON có trường timestamp theo epoch millisecond còn collector giả định epoch second; dashboard sắp xếp bản ghi vào tương lai rất xa dù service hoạt động bình thường."
+        resolve: "Chuẩn hóa trường thời gian sang **ISO-8601 UTC kèm đơn vị rõ ràng** (`2026-11-28T08:15:30.123Z`) ngay tại thư viện JSON logging của ứng dụng (hoặc cấu hình rõ định dạng `epoch_millis` trong parser của collector và mapping index trước khi ingest)."
+        knowledge: "Số nguyên epoch thiếu đơn vị tường minh rất dễ gây nhầm lẫn hệ số 1000 lần giữa giây (10 chữ số) và mili-giây (13 chữ số), làm sai lệch hoàn toàn mốc thời gian lập chỉ mục trong kho log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng ghi lỗi với level='ERROR' nhưng pipeline log chuyển tất cả thành severity='INFO' do mapping sai; hệ thống cảnh báo chỉ theo severity không phát hiện sự cố."
+        resolve: "Kiểm tra và sửa lại quy tắc ánh xạ trường (`level` -> `severity_text` / `severity_number`) trong log collector (Fluent Bit/Vector/OTel Collector), và bổ sung bài kiểm thử pipeline với mẫu log JSON thật cho đủ cả 5 mức (`TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR`) để xác minh mapping không rơi về mặc định `INFO`."
+        knowledge: "Khi parser/processor trong pipeline không tìm thấy tên trường nguồn mong đợi (ví dụ tìm `severity` trong khi ứng dụng xuất `level`), bộ chuyển đổi thường gán giá trị mặc định `INFO`, vô hiệu hóa toàn bộ cảnh báo dựa trên severity."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm đưa toàn bộ stack trace vào một string nhưng dashboard chỉ hiển thị 1.024 ký tự đầu; phần 'Caused by' chứa nguyên nhân thực tế nằm ở cuối và không có trong kết quả tìm kiếm."
+        resolve: "Cấu hình JSON layout của Logback/Log4j2 (ví dụ `rootCauseFirst=true` trong `ShortenedThrowableConverter`) để đảo ngược thứ tự in **root cause lên đầu tiên**, đồng thời tách riêng hai trường ngắn gọn `root_cause_class` và `root_cause_message` đã lập chỉ mục ngoài chuỗi `stack_trace` đầy đủ."
+        knowledge: "Trong Java, chuỗi exception bọc nhiều tầng khiến thông tin nguyên nhân gốc (`Caused by`) nằm tận cuối stack trace (thường quá 2–4 KB) nên dễ bị cắt mất bởi giới hạn hiển thị hoặc truncation của công cụ log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một service gắn customer ID vào tên logger thay vì trường dữ liệu có cấu trúc; số tên logger phát sinh tăng nhanh và việc lọc theo khách hàng không nhất quán giữa phiên bản ứng dụng."
+        resolve: "Đặt tên logger cố định theo tên lớp/module (`LoggerFactory.getLogger(OrderService.class)`), và đưa mã định danh (như `tenant_id` hoặc `customer_id` an toàn nếu cần thiết) vào **trường dữ liệu có cấu trúc** qua MDC hoặc structured log argument (`kv(\"tenant_id\", tenantId)`)."
+        knowledge: "Tên logger thường được cache vĩnh viễn trong `LoggerContext` (gây rò rỉ bộ nhớ heap/Metaspace khi sinh động theo từng khách hàng) và dùng để điều khiển log level theo package chứ không phải để mang dữ liệu biến động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Trong một báo cáo, statusCode được lưu dưới dạng chuỗi ở service A và số nguyên ở service B; câu truy vấn điều tra các lỗi 5xx chỉ nhận một phần bản ghi."
+        resolve: "Chuẩn hóa kiểu dữ liệu (data type) của schema log chung (ví dụ `http_status_code` luôn là `integer`, `duration_ms` là `float/long`), kiểm tra schema qua CI/CD hoặc áp đặt template index nghiêm ngặt (Elasticsearch/OpenSearch index template với kiểu cố định) kèm processor ép kiểu ở collector."
+        knowledge: "Hệ thống tìm kiếm log (như Elasticsearch/OpenSearch/Loki) xử lý truy vấn khoảng (`statusCode >= 500`) khác nhau giữa kiểu `keyword`/`string` và kiểu `integer`; xung đột kiểu giữa các service còn gây lỗi `mapper_parsing_exception` làm mất bản ghi khi ingest vào cùng index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nhóm gắn log level FATAL cho mọi lỗi HTTP 400 vì muốn dễ tìm; dashboard ưu tiên xử lý thông báo nhập liệu bình thường hơn lỗi mất kết nối database đang được ghi WARN."
+        resolve: "Xây dựng lại bảng quy chuẩn Log Level thống nhất theo mức độ tác động kỹ thuật: `DEBUG`/`INFO` cho lỗi validation `4xx` phía người dùng (thêm trường `event_outcome=\"client_error\"` hoặc `error_code` để lọc dễ dàng mà không lạm dụng level), `WARN` cho suy giảm tự phục hồi, `ERROR` cho lỗi nghiệp vụ/hệ thống thất bại và `FATAL` chỉ khi tiến trình sắp sập không thể tiếp tục."
+        knowledge: "Dùng sai log level (`FATAL` cho lỗi nhẹ, `WARN` cho lỗi nghiêm trọng) phá vỡ tính phân cấp ưu tiên của mọi công cụ lọc và cảnh báo vận hành; việc dễ tìm kiếm phải thực hiện bằng trường cấu trúc (`error_code`, `http_status`) chứ không phải thổi phồng log level."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một ứng dụng ghi ERROR cho lỗi hợp lệ mà người dùng có thể sửa, còn lỗi mất dữ liệu thanh toán chỉ ghi INFO; on-call phân loại độ nghiêm trọng dựa vào level và xử lý sai thứ tự."
+        resolve: "Rà soát và hiệu chỉnh lại mức log theo quy ước tác động: hạ các lỗi người dùng tự sửa được (như sai định dạng ngày sinh, hết hàng) xuống `INFO`/`WARN`, nâng các lỗi ảnh hưởng toàn vẹn dữ liệu thanh toán hoặc hỏng giao dịch hệ thống lên `ERROR` kèm cảnh báo SLO/business integrity tương ứng."
+        knowledge: "Log level phản ánh mức độ cần can thiệp kỹ thuật: `ERROR` dành cho lỗi hệ thống cần kỹ sư xử lý chứ không phải lỗi thao tác hợp lệ của người dùng cuối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Ứng dụng HTTP ghi đầy đủ request body vào trường message nhưng giới hạn kích thước một bản ghi của collector nhỏ hơn payload; các log lớn bị cắt và parser JSON không đọc được."
+        resolve: "Không ghi nguyên văn request/response body lớn vào trường `message` của log (vừa tốn dung lượng, dễ lộ dữ liệu nhạy cảm vừa làm gãy JSON khi bị cắt cụt tại biên buffer của Docker/kubelet/Fluent Bit); chỉ ghi tóm tắt kích thước `payload_bytes`, mã băm hoặc các trường định danh chính đã chọn lọc với tổng kích thước bản ghi an toàn dưới ngưỡng buffer (ví dụ < 16 KB)."
+        knowledge: "Container runtime và collector chia nhỏ hoặc cắt bớt dòng log vượt quá kích thước buffer (ví dụ 16 KB của Docker json-file/CRI). Khi một chuỗi JSON bị cắt giữa chừng trước dấu `}`, bộ parse JSON thất bại hoàn toàn và mất khả năng truy vấn theo trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Nhóm gắn label user_id cho mọi luồng truy vấn log trên Elasticsearch; số lượng field và index tăng nhanh, làm truy vấn ngày hôm trước chậm dù lượng request không đổi."
+        resolve: "Nếu dùng hệ thống log kiểu **Loki**, tuyệt đối không đặt trường có độ phân tán cao (`user_id`, `request_id`, `trace_id`) làm **index stream label** (chỉ giữ label ít giá trị như `service`, `env`, `level`, còn `user_id`/`trace_id` nằm trong JSON body structured metadata/line); còn trên **Elasticsearch**, hạn chế bùng nổ số lượng field động (dynamic field explosion) bằng template khóa cứng danh sách field được index và đặt `user_id` dạng `keyword` ổn định thay vì tạo key động theo giá trị."
+        knowledge: "Số lượng nhãn/field index tăng không kiểm soát (high cardinality labels hoặc dynamic key explosion) làm bùng nổ số stream/shard/mapping trên cụm lưu trữ log, gây phình RAM chỉ mục và chậm truy vấn toàn cục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Liên kết nhiều nguồn Log (Correlation), Context Thread/Async và Timeline"
+    cases:
+      - index: 0
+        situation: "Java service dùng MDC lưu tenant_id và request_id nhưng không xóa context khi thread trong pool được tái sử dụng; một số log của khách B mang mã khách A dù request khác nhau."
+        resolve: "Bọc bộ lọc/interceptor khởi tạo MDC của request trong khối `try { ... } finally { MDC.clear(); }` (hoặc khôi phục lại map MDC trước đó) ở tầng ngoài cùng nhất của xử lý request và ở mọi decorator tác vụ thread pool."
+        knowledge: "SLF4J `MDC` lưu dữ liệu trong `ThreadLocal` gắn với từng worker thread; khi thread pool tái sử dụng thread cho request sau mà thiếu bước dọn trong `finally`, giá trị của request trước bị rò rỉ sang log của khách hàng khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Luồng xử lý CompletableFuture chuyển sang executor riêng mà không truyền logging context; log tại controller có trace ID nhưng log ở bước thanh toán bất đồng bộ lại thiếu trường này."
+        resolve: "Bọc `Executor` hoặc sử dụng decorator truyền cả OpenTelemetry `Context` và `MDC.getCopyOfContextMap()` lúc submit task bất đồng bộ (hoặc `ContextPropagatingTaskDecorator` của Spring), nhớ lưu và khôi phục MDC cũ trong `finally` trên worker thread sau khi `CompletableFuture` hoàn tất."
+        knowledge: "`CompletableFuture` chuyển thực thi sang pool thread khác (như `ForkJoinPool.commonPool()` hoặc custom `Executor`) không kế thừa `MDC` từ thread gốc nếu thiếu lớp capture và restore snapshot ngữ cảnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng nhận request qua HTTP rồi xuất message vào Kafka; consumer ghi log với message ID nhưng producer không ghi correlation ID, khiến hành trình yêu cầu bị đứt ở ranh giới bất đồng bộ."
+        resolve: "Ghi `traceparent` / `correlation_id` vào **Kafka record headers** ở phía producer ngay lúc tạo message (cùng ghi vào log của producer khi gửi), và ở phía consumer trích xuất header đó đưa vào `MDC`/`Context` trước khi xử lý và ghi log."
+        knowledge: "Ranh giới message broker tách rời hoàn toàn tiến trình gửi và tiến trình nhận; nếu producer không tuần tự hóa khóa tương quan (`trace_id`/`correlation_id`) vào header của message, consumer không có dữ liệu để liên kết log với request HTTP gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Khách gửi một yêu cầu qua CDN, gateway, Java API và database; bốn loại log dùng đồng hồ và thời điểm ghi khác nhau nên số liệu duration không thể trừ trực tiếp giữa các timestamp."
+        resolve: "Đồng bộ thời gian tất cả các tầng về **UTC** qua NTP, sử dụng trực tiếp trường `duration_ms` / `request_time` do chính từng thành phần tự đo bằng **monotonic clock** (`System.nanoTime()` / `Instant` nội bộ) thay vì lấy timestamp tầng này trừ timestamp tầng kia, và ghép các chặng bằng chung `trace_id`/`span_id`."
+        knowledge: "Đồng hồ tường (wall clock) giữa các máy chủ khác nhau luôn có độ lệch (clock skew) và độ trễ ghi log khác nhau; chỉ bộ đếm thời gian đơn điệu nội tại (`duration_ms`) trên cùng một máy mới đo chính xác thời gian thực thi từng chặng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trong một trace có ba attempt HTTP client cho cùng request, application log chỉ ghi correlation ID chung mà không có attempt number; đội trực tưởng ba request độc lập đã xuất hiện."
+        resolve: "Bổ sung các trường `attempt` (`1, 2, 3`), `max_attempts`, `is_retry` và `span_id` riêng cho từng lần thử vào application log của HTTP client/retry handler bên cạnh `trace_id`/`correlation_id` chung, giúp nhận diện rõ đây là chuỗi thử lại của một giao dịch duy nhất."
+        knowledge: "Thiếu số thứ tự `attempt` và `span_id` riêng khi retry khiến các bản ghi lỗi lặp lại trông giống nhiều giao dịch độc lập bị lặp, gây hiểu nhầm về hiện tượng gửi trùng đơn hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một service sử dụng thread pool nhưng log ghi thread name chung là worker-1 của nhiều tiến trình; khi điều tra deadlock, tên thread không đủ để xác định instance hoặc pod gây lỗi."
+        resolve: "Cấu hình bộ thu thập/JSON log luôn kèm định danh máy chủ và tiến trình duy nhất (`host.name`, `k8s.pod.name`, `process.pid`) bên cạnh `thread.name`, đồng thời đặt tên `ThreadFactory` có ý nghĩa rõ ràng cho từng pool (như `payment-exec-1` thay vì tên chung `worker-1`)."
+        knowledge: "Tên thread chỉ có giá trị duy nhất trong phạm vi một JVM; khi tổng hợp log từ hàng chục pod vào một kho tập trung, phân biệt lỗi theo thread bắt buộc phải kết hợp `(pod_name, pid, thread_name)`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một gateway sinh X-Request-ID mới thay vì chuyển tiếp ID từ client; các log ứng dụng và access log đều có ID hợp lệ nhưng không thể nối cùng một request."
+        resolve: "Cấu hình gateway kiểm tra và chuyển tiếp `X-Request-ID` (hoặc chuẩn hóa dùng W3C `traceparent` trên toàn tuyến): nếu ở ranh giới nội bộ tin cậy đã có ID hợp lệ thì giữ nguyên và ghi vào cả access log lẫn header chuyển xuống backend; nếu chưa có (hoặc từ client ngoài không tin cậy) thì sinh một ID mới tại gateway và **tiêm ID đó vào cả access log lẫn request chuyển tiếp**."
+        knowledge: "Lỗi thường gặp ở gateway là vừa sinh một `request_id` riêng cho log của chính nó lại không truyền xuống backend (hoặc truyền một ID khác), làm mất tính nhất quán của khóa nối giữa tầng biên và tầng ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nhóm cố liên kết security log và business log bằng email người dùng, trong khi người dùng có thể đổi email; các giao dịch sau đổi địa chỉ bị tách thành hai danh tính trong báo cáo."
+        resolve: "Sử dụng định danh nội bộ bất biến (immutable surrogate key như `user_id` dạng UUID/long) làm khóa liên kết xuyên suốt mọi loại log (security, audit, business), không dùng các thuộc tính thay đổi được như `email`, `phone` hay `username` để join lịch sử dài hạn (và còn giảm lộ PII trong log)."
+        knowledge: "Email và số điện thoại là thuộc tính định danh có thể thay đổi theo thời gian và mang tính PII nhạy cảm; dùng thuộc tính biến đổi làm khóa ngoại log sẽ làm đứt mạch lịch sử chủ thể ngay khi người dùng cập nhật hồ sơ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Ứng dụng cho phép thao tác hỗ trợ thay khách hàng nhưng log chỉ ghi subject user ID; không thể phân biệt hành động do chủ tài khoản thực hiện với hành động do nhân viên hỗ trợ."
+        resolve: "Chuẩn hóa hai trường danh tính tách biệt trong schema log chung (security, audit, business): `actor_id` (người thực hiện lệnh thực tế, kèm `actor_type`: `USER`/`SUPPORT_STAFF`/`SYSTEM`) và `subject_id` / `target_user_id` (chủ tài khoản bị tác động)."
+        knowledge: "Tách biệt `actor` (ai bấm nút) và `subject` (tài khoản nào chịu tác động) là nguyên tắc cơ bản của logging và kiểm toán để truy vết chính xác các thao tác ủy quyền hoặc hỗ trợ khách hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Người dùng phản ánh số dư sai sau 20 phút, đội điều tra có application log và database audit log nhưng không có transaction ID chung; các ghi thay đổi số dư diễn ra cùng giây khó ghép đúng."
+        resolve: "Sinh và truyền một `business_transaction_id` (kèm `trace_id`) xuyên suốt từ luồng ứng dụng vào câu lệnh/metadata giao dịch database (ví dụ lưu cột `tx_ref` / `trace_id` trong bảng `ledger_entries` và `sqlcommenter`), đồng thời ghi rõ vào cả application log lẫn database audit log để ghép chính xác từng biến động số dư."
+        knowledge: "Trên tài khoản hoặc bảng có nhiều cập nhật đồng thời trong cùng một giây, so khớp dựa vào timestamp gần đúng không đủ độ chính xác; chỉ có khóa giao dịch chia sẻ chung mới xác lập quan hệ 1-1 giữa log ứng dụng và thay đổi sổ cái DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Chính sách lưu giữ (Retention), phân quyền truy cập và bảo vệ dữ liệu nhạy cảm"
+    cases:
+      - index: 0
+        situation: "Đội sản phẩm muốn lưu access log 90 ngày để thống kê nhưng nhóm an ninh cần security log lâu hơn; một chính sách giữ 30 ngày dùng chung khiến dữ liệu phục vụ kiểm tra sự cố cũ không còn."
+        resolve: "Phân loại và định tuyến từng loại log vào các index/bucket riêng với vòng đời lưu trữ độc lập (ILM/retention policy): ví dụ application/debug log giữ ngắn hạn (7–30 ngày), access log giữ 90 ngày trên tầng warm, còn security log và audit log giữ dài hạn 1–7 năm (chuyển sang cold/archive storage sau giai đoạn truy vấn nóng)."
+        knowledge: "Không có một ngưỡng retention phù hợp cho mọi loại log: gom chung vào một chính sách ngắn làm mất bằng chứng an ninh/kiểm toán, còn giữ chung thời hạn dài làm bùng nổ chi phí lưu trữ access/debug log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một tổ chức giữ toàn bộ DEBUG log và HTTP request body trong hai năm nhưng chỉ xem lại vài ngày khi gỡ lỗi; chi phí lưu trữ tăng, trong khi dữ liệu nhạy cảm bị giữ lâu hơn mục đích ban đầu."
+        resolve: "Tắt thu thập `DEBUG` log đại trà ở production, xóa HTTP request body khỏi access/application log, rút ngắn retention của debug/diagnostic log xuống mức vài ngày (hoặc chỉ giữ tạm khi bật debug session) theo đúng nguyên tắc tối thiểu dữ liệu lưu trữ của GDPR/bảo mật."
+        knowledge: "Giữ log chi tiết quá mức cần thiết vừa đội chi phí lưu trữ/index dài hạn vừa mở rộng bề mặt rủi ro rò rỉ dữ liệu nhạy cảm nếu kho log bị xâm phạm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Chính sách log retention của hệ thống quy định xóa sau 60 ngày, nhưng các bản sao đã xuất sang object storage và kho tìm kiếm phụ không nằm trong lịch xóa; dữ liệu cũ vẫn truy xuất được."
+        resolve: "Áp dụng chính sách vòng đời (Lifecycle Rules / TTL) đồng bộ trên **tất cả các bản sao và tầng lưu trữ** gồm hot index, warm/cold object storage (S3/GCS Lifecycle Expiration), snapshot backup và kho phân tích phụ, kèm quy trình kiểm toán xóa định kỳ."
+        knowledge: "Chính sách retention chỉ hiệu lực đầy đủ khi bao phủ toàn bộ đường ống sao lưu và bản sao hạ nguồn; để sót bản sao trên object storage hay snapshot tạo vi phạm tuân thủ lưu giữ dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một cuộc điều tra gian lận cần giữ một nhóm audit record ngoài thời hạn thông thường; job tự động xóa log hằng đêm vẫn loại bỏ các bản ghi đang có yêu cầu bảo toàn bằng chứng."
+        resolve: "Hỗ trợ cơ chế **Legal Hold / Evidence Export** trong quy trình lưu trữ audit log: trước khi tới hạn xóa tự động, sao chép các bản ghi thuộc phạm vi điều tra sang vùng lưu trữ bất biến (WORM/Object Lock với legal hold flag) được miễn trừ khỏi job dọn dẹp hằng đêm cho tới khi đóng vụ việc."
+        knowledge: "Job xóa tự động theo TTL vận hành máy móc theo ngày tạo; khi phát sinh tranh chấp pháp lý hoặc điều tra gian lận, cần cơ chế legal hold bảo vệ tập bằng chứng cụ thể khỏi bị xóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm cho phép nhân viên hỗ trợ đọc mọi loại log để giải quyết ticket; cùng quyền đó mở cả security log chứa IP, audit log chứa thay đổi quyền và lỗi có dữ liệu cá nhân."
+        resolve: "Áp dụng **kiểm soát truy cập theo vai trò (RBAC)** tách biệt theo từng index/loại log: nhân viên hỗ trợ chỉ xem được application/business log đã che PII của dịch vụ phụ trách; chỉ đội Security/SOC xem security log; và audit log được phân quyền riêng với cơ chế kiểm toán truy cập (access to logs is logged)."
+        knowledge: "Các loại log có mức độ nhạy cảm khác nhau; cấp quyền đọc phẳng toàn bộ kho log vi phạm nguyên tắc tối thiểu đặc quyền (least privilege) và tạo nguy cơ lạm dụng nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một dịch vụ mã hóa log khi lưu nhưng truyền log bằng HTTP không mã hóa từ node tới collector; dữ liệu khách hàng xuất hiện trên đoạn mạng nội bộ mà thiết kế bảo mật chưa đánh giá."
+        resolve: "Bật **mã hóa trên đường truyền (TLS/mTLS)** giữa log shipper/agent trên node (Fluent Bit/OTel Collector) tới aggregator/SIEM server, kết hợp loại bỏ dữ liệu nhạy cảm ngay tại nguồn trước khi truyền qua mạng."
+        knowledge: "Bảo mật dữ liệu log đòi hỏi cả encryption-at-rest (mã hóa lưu trữ) lẫn encryption-in-transit (TLS trên mạng); truyền log dạng bản rõ qua mạng nội bộ dễ bị nghe lén nếu mạng bị xâm nhập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng mask trường password trong JSON request nhưng không mask dữ liệu cùng ý nghĩa nằm trong query string và header; access log vẫn có credential dù application log đã được che."
+        resolve: "Áp dụng quy tắc **redaction/masking đa lớp nhất quán** trên cả JSON logger ứng dụng lẫn cấu hình access log ở reverse proxy/collector (che mọi tham số query nhạy cảm `password`, `token`, `secret`, `api_key` và các header xác thực `Authorization`, `Cookie`, `X-Api-Key`), đồng thời sửa thiết kế API không truyền bí mật qua URL query string."
+        knowledge: "Che dữ liệu nhạy cảm chỉ trong một loại log (application log) không bảo vệ được hệ thống nếu cùng thông tin đó đi qua query string/header và bị ghi nguyên văn bởi reverse proxy hoặc WAF access log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Đội triển khai cơ chế ẩn token bằng biểu thức chính quy chỉ nhận chuỗi 'Bearer ' viết đúng hoa thường; các token ở header dạng khác lọt vào log khi xảy ra lỗi xác thực."
+        resolve: "Chuyển cơ chế làm sạch dữ liệu từ regex khớp chuỗi mong manh sang **che theo tên trường cấu trúc (key-based redaction)** kết hợp regex không phân biệt hoa thường (`(?i)bearer\\s+\\S+`, `Basic\\s+\\S+`, `JWT eyJ...`) tại cả lớp ứng dụng và pipeline collector, đồng thời không log toàn bộ map HTTP headers thô."
+        knowledge: "HTTP authentication scheme (`bearer` viết thường, `Basic`, custom API key header) không cố định dạng chữ hoa hay tiền tố `'Bearer '`; dựa vào một regex đơn lẻ dễ làm lọt bí mật xác thực vào log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một nghiệp vụ upload giấy tờ cá nhân tạo exception và ghi nguyên tên tệp, đường dẫn nội bộ cùng metadata người dùng; log ERROR được gửi sang nhà cung cấp giám sát bên ngoài."
+        resolve: "Áp dụng lọc/sanitization trước khi xuất log ra SaaS bên ngoài: thay tên tệp gốc người dùng upload bằng UUID nội bộ khi lưu và log, cấu hình redaction processor trong OpenTelemetry Collector ở vùng nội bộ để cắt bỏ đường dẫn hệ thống nhạy cảm và metadata PII trước khi chuyển ra ngoài biên tổ chức."
+        knowledge: "Tên tệp tải lên (thường chứa tên thật, số CCCD của khách hàng) và đường dẫn nội bộ hệ thống trong exception message có thể vô tình đưa dữ liệu cá nhân (PII) và thông tin hạ tầng ra nhà cung cấp SaaS ngoài tầm kiểm soát dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một log collector nhận thông điệp có nội dung do người dùng nhập và xuất trực tiếp vào trang quản trị log; chuỗi chứa ký tự điều khiển và markup làm giao diện hiển thị sai khi nhóm hỗ trợ mở bản ghi."
+        resolve: "Loại bỏ/escape các ký tự xuống dòng (`\\r`, `\\n`) và ký tự điều khiển ANSI khỏi đầu vào người dùng trước khi ghi vào log (hoặc đóng gói an toàn bên trong trường JSON đã escape), đồng thời đảm bảo giao diện web xem log luôn thực hiện HTML output encoding để chống Log Injection và Stored XSS."
+        knowledge: "Lỗ hổng **Log Injection (CWE-117)** cho phép người dùng chèn ký tự xuống dòng hoặc mã HTML/ANSI giả mạo bản ghi log mới hoặc tấn công trình duyệt của người quản trị khi giao diện xem log không escape dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một công cụ SIEM chỉ cấp quyền xóa cho quản trị viên nhưng không ghi lại thao tác chỉnh sửa index log; sau sự cố, nhóm không chứng minh được ai đã thay đổi thời gian lưu hoặc bộ lọc dữ liệu."
+        resolve: "Bật **meta-audit logging (nhật ký kiểm toán của chính nền tảng SIEM/log)** để ghi lại mọi thay đổi cấu hình retention, xóa index, sửa rule lọc/redaction và truy xuất tìm kiếm nhạy cảm vào một kho tách biệt, đồng thời quản lý cấu hình retention/filter SIEM qua GitOps có phê duyệt."
+        knowledge: "Hệ thống lưu trữ log và SIEM cũng là hạ tầng trọng yếu cần được kiểm toán; không ghi lại thao tác quản trị trên chính kho log sẽ tạo điểm mù khi điều tra hành vi che giấu dấu vết nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Độ tin cậy Pipeline thu thập Log, Rotation và điều tra sự cố đa nguồn"
+    cases:
+      - index: 0
+        situation: "Nhóm cấu hình lấy mẫu 1% cho toàn bộ application log để tiết kiệm chi phí; khi có thanh toán thất bại hiếm, phần lớn log ERROR và audit event của giao dịch không còn được thu thập."
+        resolve: "Không áp dụng lấy mẫu ngẫu nhiên phẳng (flat random sampling) lên mọi loại log: bắt buộc cấu hình pipeline thu thập **100% không lấy mẫu** đối với `audit_log`, `security_log`, `business_event` và log mức `ERROR`/`WARN`, chỉ áp dụng sampling hoặc rút gọn trên các `INFO`/`DEBUG` log lưu lượng lớn có tính lặp lại (hoặc tail-sampling theo `trace_id` lỗi)."
+        knowledge: "Lấy mẫu tỷ lệ thấp trên toàn bộ log phá hủy tính đầy đủ của bằng chứng kiểm toán và làm mất dấu vết các lỗi nghiêm trọng nhưng tần suất xuất hiện thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong đợt flash sale, pipeline log bị nghẽn và bắt đầu bỏ bản ghi INFO; log từ các request thành công thiếu một phần trong khi bộ đếm gateway vẫn đầy đủ, khiến báo cáo doanh thu từ log không chính xác."
+        resolve: "Không dùng application `INFO` log làm nguồn tính doanh thu; tách luồng **business/financial events** qua kênh có độ bền cao (database/Transactional Outbox -> Kafka) độc lập với pipeline log vận hành, và cấu hình mức ưu tiên/disk-buffering cho log pipeline để giảm rơi gói khi tải đột biến."
+        knowledge: "Pipeline log vận hành thường ưu tiên không làm chậm ứng dụng khi nghẽn (best-effort, sẵn sàng drop `INFO` khi backpressure); dùng nguồn dữ liệu có thể bị drop để báo cáo tài chính/doanh thu là sai thiết kế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng dùng asynchronous logger và cấu hình queue nhỏ; khi đột biến lỗi xảy ra, hàng đợi đầy khiến log quan trọng bị drop hoặc thread xử lý request bị chặn trong lúc ghi."
+        resolve: "Tinh chỉnh chính sách hàng đợi của async appender theo loại log: tăng kích thước ring buffer hợp lý (như Log4j2 Disruptor hoặc Logback `AsyncAppender`), đặt `discardingThreshold=0` hoặc ưu tiên giữ `ERROR`/`WARN` (chỉ drop `TRACE`/`DEBUG`/`INFO` khi queue đầy quá 80%), sử dụng `neverBlock=true` cho luồng phục vụ API thời gian thực để không làm treo request thread, còn audit/business event ghi qua Outbox bền vững."
+        knowledge: "Async appender đánh đổi giữa hai chế độ khi queue đầy: chặn luồng ứng dụng (`blocking`) làm tăng latency API, hoặc loại bỏ log (`discarding`) làm mất dữ liệu sự cố; tách tầng xử lý và mức ưu tiên theo severity giải quyết cân bằng này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội vận hành đặt giới hạn lưu trữ 10 GB cho log container nhưng không cấu hình rotation; sau một tuần, node đầy đĩa và ứng dụng không ghi được log mới khi đang có sự cố."
+        resolve: "Thiết lập chính sách **log rotation** theo kích thước và số lượng tệp (ví dụ `max-size: 100m`, `max-file: 5` trên Docker/CRI-O/kubelet hoặc `logrotate` kèm nén gzip cho tệp cũ), đồng thời giám sát dung lượng đĩa phân vùng log và tốc độ đẩy log của collector để cảnh báo sớm trước khi tắc nghẽn."
+        knowledge: "Đặt trần tổng dung lượng mà thiếu cơ chế xoay vòng (rotation) sẽ biến log thành tập tin tăng đơn điệu vô hạn cho tới khi lấp đầy đĩa và làm tê liệt việc ghi log mới đúng lúc hệ thống gặp sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Log rotation đổi tên file đang được collector tail nhưng collector giữ offset cũ; một phần log bị đọc trùng hoặc bỏ sót sau khi file mới cùng tên được tạo."
+        resolve: "Sử dụng chế độ rotation kiểu **`create` (rename & create mới)** thay cho `copytruncate` để collector theo dõi theo **inode** của tệp (như Fluent Bit/Filebeat lưu DB checkpoint theo inode + offset, đọc nốt phần cuối của file đã rename rồi mới chuyển sang file mới tạo), và cấu hình `close_inactive` hợp lý."
+        knowledge: "Cơ chế `copytruncate` tạo race condition: các dòng log mới ghi vào khoảng thời gian giữa lúc sao chép và lệnh cắt file bị mất vĩnh viễn, hoặc nếu file nhỏ hơn offset cũ sẽ khiến collector hiểu nhầm hoặc đọc sai vị trí."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng serverless chỉ sống vài trăm mili giây cho mỗi invocation; log cuối cùng được ghi bất đồng bộ nhưng runtime kết thúc trước khi exporter hoàn thành, khiến sự kiện thất bại không xuất hiện trong kho log."
+        resolve: "Trên môi trường serverless (AWS Lambda, Cloud Functions), ghi đồng bộ structured log ra `stdout`/`stderr` để nền tảng thu thập ngoài runtime (như Lambda Telemetry API / CloudWatch extension) đảm nhận đẩy dữ liệu, hoặc bắt buộc gọi `flush()`/`shutdown()` với timeout ngắn trước khi hàm trả kết quả nếu dùng HTTP log exporter trực tiếp."
+        knowledge: "Runtime serverless đóng băng (freeze) CPU ngay lập tức sau khi handler trả response; bất kỳ background thread nào của async logger/HTTP exporter chưa flush xong sẽ bị tạm dừng và mất dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một pipeline normalize log loại bỏ trường service_version để giảm kích thước; khi phát hành canary 10%, lỗi chỉ xảy ra ở phiên bản mới nhưng dữ liệu tập trung không còn cách phân biệt."
+        resolve: "Giữ lại các trường phân tách phát hành cốt lõi trong whitelist của pipeline normalize (`service.name`, `service.version`, `deployment.environment`, `canary`/`track`), và tiết kiệm dung lượng bằng cách cắt bỏ các trường debug trùng lặp hoặc nén lúc truyền/lưu thay vì xóa metadata phiên bản."
+        knowledge: "Trường `service.version` có cardinality cực thấp nhưng giá trị chẩn đoán rất cao trong triển khai canary/rolling update; xóa trường này làm mất khả năng quy chiếu lỗi về đúng bản commit phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một bộ collector bị cấu hình parse timestamp theo UTC trong khi log đầu vào mang timezone +07:00; các lỗi được đưa vào sai khung giờ và dashboard sự cố dường như bắt đầu bảy giờ trước thực tế."
+        resolve: "Chuẩn hóa ứng dụng xuất timestamp kèm rõ phần bù múi giờ hoặc định dạng UTC (`Z`), đồng thời cấu hình parser của collector khai báo rõ timezone nguồn (hoặc parse offset `%z`/`ISO8601` tự động chuyển về UTC chuẩn) và kiểm thử bằng test ingest trước khi đưa nguồn log mới vào production."
+        knowledge: "Khi chuỗi thời gian nguồn không mang hậu tố múi giờ hoặc parser bị ép cứng `timezone=UTC` đè lên giờ địa phương `+07:00`, dữ liệu bị dịch lệch 7 tiếng so với thời gian thực của sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một hệ thống tập trung nhật ký chỉ cho phép truy vấn theo service name, còn sự cố đi qua API gateway, message broker và hai microservice; mỗi đội tìm log riêng mà không có cách tổng hợp theo giao dịch."
+        resolve: "Triển khai truyền và lập chỉ mục khóa tương quan xuyên suốt (`trace_id` / `correlation_id`) từ API gateway qua HTTP/Kafka tới mọi microservice vào cùng trường chuẩn trên hệ thống log tập trung, cho phép một câu truy vấn duy nhất dựng lại toàn bộ chuỗi log theo giao dịch đa dịch vụ."
+        knowledge: "Tổ chức log rời rạc chỉ theo `service_name` buộc điều tra sự cố phân tán thành thao tác thủ công ghép thời gian trên nhiều dịch vụ; khóa `trace_id` thống nhất là sợi chỉ nối mọi loại log lại với nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một báo cáo post-incident kết luận lỗi do database chỉ vì application log có chữ 'database timeout'; infrastructure log ghi bão hòa network interface trước đó nhưng chưa được đối chiếu vào timeline."
+        resolve: "Thiết lập quy tắc xây dựng **Incident Timeline đa nguồn** trong quy trình điều tra và postmortem: đối chiếu theo trục thời gian UTC đồng thời cả application/error log, access log, database log và infrastructure log (OS/network/K8s events) để xác định nguyên nhân gốc thực sự thay vì dừng ở triệu chứng đầu tiên thấy trong app log."
+        knowledge: "Application log chỉ mô tả góc nhìn từ bên trong tiến trình ứng dụng ('không kết nối được DB'), thường nhầm lẫn giữa lỗi nội tại của DB với lỗi mạng/NIC nằm giữa ứng dụng và DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một khách hàng báo bị từ chối quyền truy cập sau khi nhóm quản trị đổi policy; access log ghi 403, security log ghi policy denial và audit log ghi policy update, nhưng ba nguồn chưa có khóa và mốc giờ để xác nhận quan hệ nhân quả."
+        resolve: "Chuẩn hóa mốc giờ UTC đồng bộ trên cả 3 nguồn, đưa các khóa định danh chung (`tenant_id`, `policy_id`, `actor_id`/`subject_id`, `trace_id`) vào cả access log, security log và audit log để truy vấn theo `(tenant_id, policy_id)` dựng được dòng thời gian: `AuditLog(PolicyUpdated v2)` -> `SecurityLog(PolicyDenied v2)` -> `AccessLog(403)`."
+        knowledge: "Chứng minh quan hệ nhân quả giữa thay đổi cấu hình và lỗi truy cập thực tế đòi hỏi kết hợp 3 góc nhìn log bổ trợ lẫn nhau (Audit = ai đổi gì, Security = luật nào từ chối ai, Access = request HTTP nào nhận 403) thông qua khóa đối tượng chung và đồng bộ thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Ứng dụng trả 500 khi gửi email thất bại, nhưng business event của đơn hàng đã commit; đội trực chỉ xem error log nên thông báo khách chưa đặt hàng dù dữ liệu order và audit chứng minh khác."
+        resolve: "Trong quy trình điều tra sự cố giao dịch, luôn kiểm tra chéo **Business Log / Order State Events** và **Audit/DB Ledger** song song với Error Log khi gặp lỗi 500 trên luồng phức hợp; đồng thời tái thiết kế API để việc gửi email thông báo chạy bất đồng bộ sau khi trả thành công đặt đơn (hoặc phân tách rõ lỗi non-critical phụ trợ khỏi trạng thái giao dịch chính)."
+        knowledge: "Error log ghi nhận sự cố kỹ thuật ở một bước xử lý, nhưng không tự động đại diện cho trạng thái cuối cùng của transaction nghiệp vụ đã commit trước đó; chỉ Business Event và dữ liệu sổ cái mới là nguồn sự thật về kết quả nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []

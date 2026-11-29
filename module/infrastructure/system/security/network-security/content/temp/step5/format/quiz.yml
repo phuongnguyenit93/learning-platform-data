@@ -1,0 +1,664 @@
+quiz:
+  - groupID: 1
+    groupName: "Phân đoạn mạng, Firewall và WAF"
+    questions:
+      - index: 0
+        question: "Mục tiêu chính của phân đoạn mạng (network segmentation) là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn luồng và giảm di chuyển ngang giữa các vùng."
+            explanation: "Đúng. Chia mạng thành các vùng tách biệt (như DMZ, vùng ứng dụng, vùng dữ liệu) kèm kiểm soát truy cập giúp giới hạn luồng hợp lệ và ngăn kẻ tấn công di chuyển ngang (lateral movement) khi một vùng bị xâm nhập."
+          - id: B
+            answer: "Tăng tốc độ định tuyến bằng cách giảm số subnet."
+            explanation: "Sai. Phân đoạn mạng thực tế thường tạo thêm các subnet/VLAN và ranh giới kiểm soát thay vì gộp chung lại."
+          - id: C
+            answer: "Mã hóa toàn bộ gói tin giữa các máy cùng VLAN."
+            explanation: "Sai. Phân đoạn mạng phân tách miền truyền và chính sách định tuyến ở tầng 2/3, không tự động mã hóa nội dung gói tin giữa các máy."
+          - id: D
+            answer: "Thay thế xác thực người dùng bằng địa chỉ IP nội bộ."
+            explanation: "Sai. Phân đoạn mạng bổ sung lớp phòng thủ hạ tầng chứ không thay thế xác thực danh tính và phân quyền ở tầng ứng dụng."
+        correctAnswerId: A
+      - index: 1
+        question: "Firewall stateful khác firewall stateless ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ lọc gói theo địa chỉ MAC ở tầng liên kết."
+            explanation: "Sai. Firewall hoạt động chủ yếu ở tầng mạng và giao vận (IP, TCP/UDP port); lọc theo MAC chỉ là kiểm soát ở tầng 2."
+          - id: B
+            answer: "Luôn giải mã payload TLS trước khi áp dụng chính sách."
+            explanation: "Sai. Kiểm tra theo trạng thái kết nối không đồng nghĩa bắt buộc giải mã TLS (TLS inspection là tính năng riêng ở lớp proxy/NGFW)."
+          - id: C
+            answer: "Tự cấp danh tính người dùng cho mọi kết nối được phép."
+            explanation: "Sai. Theo dõi trạng thái kết nối mạng dựa trên bảng phiên (5-tuple, TCP flags/sequence), không cấp phát danh tính người dùng."
+          - id: D
+            answer: "Theo dõi trạng thái phiên và gói thuộc kết nối."
+            explanation: "Đúng. Stateful firewall duy trì state table cho các kết nối đang mở để tự động cho phép gói phản hồi hợp lệ và phát hiện gói lệch trạng thái, trong khi stateless chỉ xét từng gói độc lập."
+        correctAnswerId: D
+      - index: 2
+        question: "Chính sách default deny nên được hiểu như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép mọi kết nối nội bộ rồi chặn kết nối Internet."
+            explanation: "Sai. Mở toàn bộ kết nối nội bộ đi ngược nguyên tắc quyền tối thiểu vì mối đe dọa cũng có thể xuất phát hoặc lan rộng từ bên trong."
+          - id: B
+            answer: "Chặn mọi gói tin kể cả luồng đã được phê duyệt."
+            explanation: "Sai. Default deny không chặn cả các luồng đã được khai báo cho phép rõ ràng trong allowlist; nó chỉ từ chối những gì không nằm trong danh sách cho phép."
+          - id: C
+            answer: "Chặn lưu lượng không khớp quy tắc cho phép rõ ràng."
+            explanation: "Đúng. Chính sách default deny (implicit deny ở cuối bảng quy tắc) chỉ cho phép những luồng được cấp phép tường minh và mặc định chặn toàn bộ lưu lượng còn lại."
+          - id: D
+            answer: "Chỉ chặn cổng không chuẩn và cho phép cổng phổ biến."
+            explanation: "Sai. Mở sẵn các cổng phổ biến cho mọi nguồn/đích là mô hình blacklist lỏng lẻo, dễ bị lợi dụng qua các dịch vụ hợp lệ."
+        correctAnswerId: C
+      - index: 3
+        question: "Egress filtering giúp giảm rủi ro mạng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ngăn người ngoài quét cổng dịch vụ đang public."
+            explanation: "Sai. Quét cổng từ bên ngoài vào thuộc lưu lượng chiều vào (ingress), không phải kiểm soát chiều ra (egress)."
+          - id: B
+            answer: "Giới hạn kết nối đi ra và kênh exfiltration."
+            explanation: "Đúng. Egress filtering kiểm soát đích đến và giao thức chiều đi ra từ mạng nội bộ, giúp chặn mã độc liên lạc máy chủ điều khiển (C2), tải công cụ tấn công và rò rỉ dữ liệu ra ngoài."
+          - id: C
+            answer: "Mã hóa dữ liệu lưu trong ổ đĩa của máy chủ."
+            explanation: "Sai. Mã hóa dữ liệu lưu trữ (encryption at rest) diễn ra ở tầng lưu trữ/ứng dụng, không phải chức năng lọc gói chiều ra của firewall."
+          - id: D
+            answer: "Thay thế kiểm tra quyền trên API nội bộ."
+            explanation: "Sai. Lọc lưu lượng đi ra không kiểm soát được quyền truy cập nghiệp vụ giữa người dùng/dịch vụ trên API."
+        correctAnswerId: B
+      - index: 4
+        question: "Vì sao NAT không nên được xem là cơ chế bảo mật đầy đủ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "NAT dịch địa chỉ, không tự quyết định quyền truy cập."
+            explanation: "Đúng. Network Address Translation chỉ ánh xạ địa chỉ IP/cổng; nó không kiểm tra định danh, payload hay chính sách phân quyền chi tiết và cũng không ngăn được kết nối khởi tạo từ bên trong hoặc qua port forwarding."
+          - id: B
+            answer: "NAT luôn cho phép mọi gói tin đi vào mạng private."
+            explanation: "Sai. NAT không tự mở mọi gói tin vào mạng private nếu không có ánh xạ trạng thái hoặc rule chuyển tiếp, nhưng bản thân việc dịch địa chỉ không phải kiểm soát chính sách bảo mật."
+          - id: C
+            answer: "NAT mã hóa địa chỉ nguồn nên không thể kiểm toán."
+            explanation: "Sai. NAT không mã hóa địa chỉ IP mà chỉ viết lại địa chỉ trong header; thiết bị NAT vẫn có thể ghi log ánh xạ để truy vết."
+          - id: D
+            answer: "NAT chỉ hoạt động khi mọi kết nối dùng TCP."
+            explanation: "Sai. NAT hỗ trợ cả TCP, UDP và nhiều giao thức khác như ICMP."
+        correctAnswerId: A
+      - index: 5
+        question: "Lưu lượng east-west trong trung tâm dữ liệu là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luồng từ người dùng Internet vào public endpoint."
+            explanation: "Sai. Lưu lượng đi từ bên ngoài Internet vào hệ thống (hoặc từ hệ thống ra ngoài) được gọi là lưu lượng north-south."
+          - id: B
+            answer: "Luồng quản trị đi từ laptop tới mạng văn phòng."
+            explanation: "Sai. Kết nối từ thiết bị người dùng bên ngoài vào hạ tầng nội bộ thuộc hướng north-south đi qua biên mạng."
+          - id: C
+            answer: "Luồng DNS giữa resolver công cộng và authoritative server."
+            explanation: "Sai. Đây là lưu lượng phân giải tên miền đi qua biên mạng Internet (north-south), không phải giao tiếp nội bộ giữa các workload."
+          - id: D
+            answer: "Luồng trao đổi giữa workload hoặc dịch vụ nội bộ."
+            explanation: "Đúng. East-west traffic là lưu lượng đi ngang giữa các máy chủ, container, microservice hoặc cơ sở dữ liệu bên trong trung tâm dữ liệu/VPC."
+        correctAnswerId: D
+      - index: 6
+        question: "Microsegmentation thường thực thi chính sách ở mức nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ theo ranh giới giữa các tòa nhà văn phòng."
+            explanation: "Sai. Phân chia theo tòa nhà là phân đoạn mạng biên hoặc WAN ở mức thô, không phải microsegmentation."
+          - id: B
+            answer: "Chỉ theo lớp địa chỉ IP public được nhà mạng cấp."
+            explanation: "Sai. Microsegmentation tập trung kiểm soát lưu lượng chi tiết bên trong môi trường workload nội bộ (east-west), không chỉ dựa vào dải IP public."
+          - id: C
+            answer: "Áp chính sách theo workload hoặc danh tính dịch vụ."
+            explanation: "Đúng. Microsegmentation gắn quy tắc bảo mật sát từng workload, nhãn (label/tag), host firewall hoặc danh tính mật mã (như mTLS/SPIFFE) để kiểm soát chi tiết tới từng dịch vụ."
+          - id: D
+            answer: "Theo vị trí vật lý của switch trong phòng máy."
+            explanation: "Sai. Vị trí vật lý của switch không phản ánh quan hệ nghiệp vụ hay danh tính của các workload ảo hóa/cloud."
+        correctAnswerId: C
+      - index: 7
+        question: "Next-generation firewall thường mở rộng lọc mạng bằng khả năng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhận diện ứng dụng và ngữ cảnh giao thức sâu hơn."
+            explanation: "Đúng. Ngoài lọc IP/port/state truyền thống, NGFW kết hợp deep packet inspection, nhận diện ứng dụng bất kể cổng, kiểm soát theo danh tính người dùng và tích hợp IPS/threat intelligence."
+          - id: B
+            answer: "Tự động sửa mã nguồn của ứng dụng khi phát hiện lỗi."
+            explanation: "Sai. NGFW kiểm tra và chặn lưu lượng mạng độc hại ở đường truyền, không có chức năng chỉnh sửa mã nguồn ứng dụng."
+          - id: C
+            answer: "Thay thế hệ thống quản lý danh tính và phân quyền."
+            explanation: "Sai. NGFW thường tích hợp với hệ thống danh tính (như AD/IdP) để đọc ngữ cảnh người dùng, không thay thế nền tảng IAM."
+          - id: D
+            answer: "Cấp chứng thư số cho mọi thiết bị nối vào mạng."
+            explanation: "Sai. Cấp phát chứng thư số là vai trò của hạ tầng PKI/CA, không phải chức năng mở rộng chính của NGFW."
+        correctAnswerId: A
+      - index: 8
+        question: "Web application firewall phù hợp nhất để bảo vệ loại lưu lượng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi giao thức IP kể cả lưu lượng không đi qua HTTP."
+            explanation: "Sai. WAF phân tích cú pháp ở tầng ứng dụng web (HTTP/HTTPS), không xử lý các giao thức tầng thấp hoặc không phải HTTP như SSH, SMB hay ICMP."
+          - id: B
+            answer: "HTTP(S) và các mẫu tấn công ở tầng ứng dụng web."
+            explanation: "Đúng. WAF kiểm tra request/response HTTP(S) để phát hiện và chặn các kiểu tấn công web như SQL Injection, XSS, CSRF, path traversal hoặc lạm dụng API."
+          - id: C
+            answer: "Tín hiệu vô tuyến giữa access point và thiết bị Wi-Fi."
+            explanation: "Sai. Bảo vệ lớp vật lý và liên kết không dây do chuẩn WPA2/WPA3 và hệ thống WIDS/WIPS đảm nhiệm."
+          - id: D
+            answer: "Giao thức định tuyến giữa các router lõi."
+            explanation: "Sai. Bảo vệ định tuyến BGP/OSPF thực hiện bằng xác thực phiên định tuyến, RPKI và lọc prefix ở tầng mạng."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Phát hiện xâm nhập (IDS/IPS) và VPN"
+    questions:
+      - index: 0
+        question: "IDS khác IPS chủ yếu ở cách xử lý lưu lượng như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "IDS mã hóa lưu lượng; IPS chỉ giải mã lưu lượng."
+            explanation: "Sai. Cả IDS và IPS đều dùng để phân tích phát hiện hành vi tấn công, không phải thiết bị chuyên mã hóa/giải mã đường truyền."
+          - id: B
+            answer: "IDS chỉ giám sát DNS; IPS chỉ giám sát HTTP."
+            explanation: "Sai. Cả IDS và IPS đều hỗ trợ phân tích nhiều giao thức mạng và giao vận khác nhau (TCP, UDP, HTTP, DNS, SMB...)."
+          - id: C
+            answer: "IDS hoạt động inline; IPS luôn nhận bản sao thụ động."
+            explanation: "Sai. Mô tả này bị đảo ngược: IDS thường chạy thụ động (out-of-band/tap/mirror), còn IPS nằm trên đường đi trực tiếp (inline)."
+          - id: D
+            answer: "IDS phát hiện và cảnh báo; IPS có thể chặn inline."
+            explanation: "Đúng. Intrusion Detection System quan sát bản sao lưu lượng để phát hiện và gửi cảnh báo, còn Intrusion Prevention System đặt nối tiếp (inline) trên đường truyền nên có thể chủ động drop gói hoặc ngắt kết nối."
+        correctAnswerId: D
+      - index: 1
+        question: "Phát hiện dựa trên signature có hạn chế nào đáng chú ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không thể phát hiện byte pattern đã biết trong gói tin."
+            explanation: "Sai. Nhận diện các mẫu byte hay quy tắc giao thức đã biết chính là điểm mạnh nhất của phương pháp signature-based."
+          - id: B
+            answer: "Luôn cần giải mã mọi phiên TLS trước khi so khớp."
+            explanation: "Sai. Dù mã hóa TLS hạn chế việc đọc payload ứng dụng, signature vẫn khớp được trên header IP/TCP/UDP và thông số TLS handshake nếu không giải mã."
+          - id: C
+            answer: "Khó nhận ra mẫu tấn công mới chưa có chữ ký phù hợp."
+            explanation: "Đúng. Signature-based dựa vào cơ sở dữ liệu mẫu tấn công đã biết nên kém hiệu quả trước lỗ hổng zero-day hoặc biến thể né chữ ký chưa từng được cập nhật."
+          - id: D
+            answer: "Không thể áp dụng cho lưu lượng mạng nội bộ."
+            explanation: "Sai. Cảm biến IDS/IPS hoàn toàn có thể đặt tại các phân đoạn nội bộ để phát hiện di chuyển ngang bằng signature."
+        correctAnswerId: C
+      - index: 2
+        question: "Một cảm biến IDS cần quan sát lưu lượng qua switch. SPAN port có rủi ro gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "SPAN tự thay đổi payload trước khi gửi tới cảm biến."
+            explanation: "Sai. Tính năng SPAN/port mirroring sao chép khung dữ liệu chứ không chỉnh sửa nội dung payload ứng dụng."
+          - id: B
+            answer: "Khi switch quá tải, bản sao mirror có thể bị mất gói."
+            explanation: "Đúng. Switch ưu tiên chuyển tiếp lưu lượng sản xuất; khi băng thông cổng SPAN bão hòa hoặc CPU/buffer quá tải, switch có thể bỏ bớt gói mirror khiến IDS bỏ sót sự kiện."
+          - id: C
+            answer: "SPAN chỉ sao chép gói multicast, bỏ qua unicast."
+            explanation: "Sai. SPAN sao chép toàn bộ lưu lượng (bao gồm unicast, multicast, broadcast) trên cổng hoặc VLAN được cấu hình."
+          - id: D
+            answer: "SPAN bắt buộc làm gián đoạn kết nối đang được giám sát."
+            explanation: "Sai. SPAN hoạt động thụ động sao chép lưu lượng, không chen vào đường đi chính hay làm đứt kết nối."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi IPS inline chặn nhầm lưu lượng hợp lệ, cách xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tắt toàn bộ kiểm tra để mọi luồng luôn được thông qua."
+            explanation: "Sai. Tắt hoàn toàn IPS làm mất lớp bảo vệ trước các cuộc tấn công thật sự đã được cấu hình."
+          - id: B
+            answer: "Tăng mức chặn cho mọi chữ ký có cảnh báo tương tự."
+            explanation: "Sai. Siết chặt mù quáng sẽ làm gia tăng thêm tình trạng chặn nhầm (false positive) và gây gián đoạn dịch vụ."
+          - id: C
+            answer: "Bỏ qua phản hồi người dùng vì IPS không có false positive."
+            explanation: "Sai. Bất kỳ hệ thống IPS nào cũng có thể phát sinh false positive khi lưu lượng ứng dụng hợp lệ khớp nhầm chữ ký."
+          - id: D
+            answer: "Xác minh mẫu, tinh chỉnh policy và kiểm soát ngoại lệ."
+            explanation: "Đúng. Cần phân tích gói tin để xác nhận đúng là false positive (không phải tấn công thật), sau đó tinh chỉnh rule theo hướng hẹp (IP, hướng, ngưỡng) hoặc tạo ngoại lệ có kiểm soát và giám sát lại."
+        correctAnswerId: D
+      - index: 4
+        question: "VPN bảo vệ kết nối qua mạng không tin cậy bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Làm cho thiết bị đầu cuối không thể bị malware xâm nhập."
+            explanation: "Sai. VPN chỉ bảo vệ đường truyền giữa hai đầu cuối, không chống được mã độc trên máy trạm hay lỗ hổng phần mềm đầu cuối."
+          - id: B
+            answer: "Cấp quyền truy cập mọi subnet sau khi tunnel hình thành."
+            explanation: "Sai. Kết nối VPN chỉ là đường hầm vận chuyển; vẫn cần áp dụng firewall và phân quyền để giới hạn người dùng/mạng chỉ truy cập đúng tài nguyên được phép."
+          - id: C
+            answer: "Tạo tunnel được xác thực và mã hóa giữa các đầu cuối."
+            explanation: "Đúng. VPN thiết lập đường hầm mật mã (như IPsec hoặc WireGuard/TLS) xác thực lẫn nhau giữa các đầu cuối và mã hóa/bảo vệ toàn vẹn gói tin đi qua mạng công cộng."
+          - id: D
+            answer: "Thay thế firewall và kiểm soát quyền ở từng dịch vụ."
+            explanation: "Sai. VPN không thay thế firewall hay kiểm soát truy cập ứng dụng; trong mô hình hiện đại, mọi kết nối qua VPN vẫn phải qua kiểm soát phân quyền."
+        correctAnswerId: C
+      - index: 5
+        question: "IPsec tunnel mode thường bảo vệ phần nào của gói IP gốc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đóng gói toàn bộ gói IP gốc bên trong gói mới."
+            explanation: "Đúng. Trong IPsec tunnel mode, toàn bộ gói IP gốc (cả header IP gốc lẫn payload) được mã hóa/bảo vệ và đặt bên trong một gói IP mới có header của hai VPN gateway, ẩn địa chỉ nội bộ."
+          - id: B
+            answer: "Chỉ mã hóa payload TCP và giữ nguyên header IP gốc."
+            explanation: "Sai. Giữ nguyên header IP gốc và chỉ bảo vệ phần payload là đặc trưng của IPsec transport mode, không phải tunnel mode."
+          - id: C
+            answer: "Chỉ xác thực địa chỉ MAC của hai router đầu cuối."
+            explanation: "Sai. IPsec hoạt động ở tầng mạng (tầng 3) bảo vệ gói IP, không xác thực địa chỉ MAC tầng 2."
+          - id: D
+            answer: "Chỉ bảo vệ gói DNS được gửi qua tunnel."
+            explanation: "Sai. IPsec bảo vệ mọi lưu lượng IP được định tuyến qua Security Association của tunnel, không giới hạn ở DNS."
+        correctAnswerId: A
+      - index: 6
+        question: "Site-to-site VPN thường kết nối hai phạm vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hai mạng hoặc gateway tại các địa điểm khác nhau."
+            explanation: "Đúng. Site-to-site VPN thiết lập tunnel liên tục giữa hai router/VPN gateway (ví dụ trụ sở chính và chi nhánh hoặc on-premises và cloud VPC) để hai mạng trao đổi an toàn."
+          - id: B
+            answer: "Một trình duyệt cá nhân với một ứng dụng web public."
+            explanation: "Sai. Kết nối từ trình duyệt tới ứng dụng web công khai sử dụng HTTPS (TLS), không phải site-to-site VPN."
+          - id: C
+            answer: "Một access point với các thiết bị không dây trong phòng."
+            explanation: "Sai. Kết nối giữa access point và thiết bị Wi-Fi nằm trong cùng mạng LAN không dây nội bộ, sử dụng bảo mật Wi-Fi như WPA2/WPA3."
+          - id: D
+            answer: "Một user với tài khoản quản trị trên máy chủ database."
+            explanation: "Sai. Kết nối từ một người dùng từ xa vào hệ thống là remote-access VPN (hoặc ZTNA/bastion), không phải site-to-site VPN."
+        correctAnswerId: A
+      - index: 7
+        question: "Split tunneling trong VPN có nghĩa là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã hóa mỗi gói tin bằng hai khóa độc lập cùng lúc."
+            explanation: "Sai. Split tunneling là khái niệm định tuyến lưu lượng, không phải cơ chế mã hóa kép."
+          - id: B
+            answer: "Chỉ định tuyến một phần đích qua tunnel VPN."
+            explanation: "Đúng. Với split tunneling, chỉ các dải mạng/ứng dụng nội bộ được đẩy qua tunnel VPN, còn lưu lượng Internet thông thường đi thẳng ra kết nối mạng cục bộ (cần cân nhắc rủi ro rò rỉ/bypass kiểm soát biên)."
+          - id: C
+            answer: "Chia một kết nối TCP thành nhiều tunnel song song."
+            explanation: "Sai. Split tunneling tách theo địa chỉ đích hoặc ứng dụng chứ không xé nhỏ một phiên TCP qua nhiều tunnel."
+          - id: D
+            answer: "Tách khóa xác thực khỏi khóa mã hóa của IPsec."
+            explanation: "Sai. Việc tách khóa mã hóa và khóa xác thực thuộc thiết kế mật mã của giao thức, không phải ý nghĩa của split tunneling."
+        correctAnswerId: B
+      - index: 8
+        question: "Trong WireGuard, cấu hình peer AllowedIPs thường có vai trò gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chứa private key của mọi peer trong cùng tunnel."
+            explanation: "Sai. Peer chỉ lưu public key của các peer đối tác và private key riêng của chính nó; AllowedIPs là danh sách dải CIDR."
+          - id: B
+            answer: "Xác định thuật toán TLS mà trình duyệt phải sử dụng."
+            explanation: "Sai. WireGuard là giao thức VPN chạy trên UDP với bộ mật mã cố định hiện đại (Noise/ChaCha20-Poly1305), không cấu hình thuật toán TLS trình duyệt."
+          - id: C
+            answer: "Thay thế xác minh public key của peer từ xa."
+            explanation: "Sai. Mọi peer trong WireGuard vẫn được xác thực bằng khóa công khai (cryptokey routing); AllowedIPs kết hợp cùng public key đó để quyết định định tuyến và lọc nguồn."
+          - id: D
+            answer: "Gắn peer với các địa chỉ được định tuyến hoặc chấp nhận."
+            explanation: "Đúng. WireGuard dùng AllowedIPs như bảng định tuyến mật mã (cryptokey routing): chiều đi chọn peer gửi gói tới đích đó, còn chiều đến chỉ chấp nhận gói nếu IP nguồn nằm trong AllowedIPs của peer đã xác thực."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Bảo mật DNS"
+    questions:
+      - index: 0
+        question: "DNSSEC cung cấp bảo đảm bảo mật nào cho dữ liệu DNS?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã hóa nội dung truy vấn để resolver không đọc được."
+            explanation: "Sai. DNSSEC chỉ ký số bản ghi DNS chứ không mã hóa truy vấn hay phản hồi; mã hóa đường truyền DNS là vai trò của DoH hoặc DoT."
+          - id: B
+            answer: "Xác thực nguồn gốc và tính toàn vẹn của bản ghi DNS."
+            explanation: "Đúng. DNSSEC dùng chữ ký số theo chuỗi tin cậy từ root zone xuống từng domain để resolver xác minh bản ghi đến từ authoritative server hợp lệ và không bị giả mạo trên đường truyền."
+          - id: C
+            answer: "Ẩn địa chỉ IP client khỏi authoritative name server."
+            explanation: "Sai. DNSSEC không ẩn địa chỉ IP; thậm chí chính recursive resolver mới đứng ra thay client truy vấn authoritative server."
+          - id: D
+            answer: "Chặn mọi domain độc hại mà không cần chính sách lọc."
+            explanation: "Sai. Kẻ tấn công vẫn có thể ký DNSSEC hợp lệ cho domain độc hại mà chúng sở hữu; DNSSEC chỉ chứng minh tính xác thực bản ghi chứ không đánh giá độ uy tín tên miền."
+        correctAnswerId: B
+      - index: 1
+        question: "DoH và DoT chủ yếu bảo vệ đoạn giao tiếp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Toàn bộ đường đi DNS giữa mọi authoritative server."
+            explanation: "Sai. DoH (DNS over HTTPS) và DoT (DNS over TLS) chủ yếu mã hóa chặng giữa client và recursive resolver, không mặc định mã hóa chặng resolver tới mọi authoritative server."
+          - id: B
+            answer: "Nội dung bản ghi DNS sau khi lưu trong cache công cộng."
+            explanation: "Sai. Dữ liệu trong cache của resolver được giải mã để phục vụ tra cứu; toàn vẹn dữ liệu bản ghi do DNSSEC đảm nhận."
+          - id: C
+            answer: "Kênh từ client hoặc stub resolver tới DNS resolver."
+            explanation: "Đúng. DoH và DoT bọc truy vấn/phản hồi DNS trong TLS (hoặc HTTPS) trên đoạn từ thiết bị người dùng/stub resolver tới recursive resolver để chống nghe lén và sửa đổi gói DNS cục bộ."
+          - id: D
+            answer: "Mọi truy vấn DNS khỏi chính resolver mà client đã chọn."
+            explanation: "Sai. Recursive resolver vẫn nhìn thấy tên miền mà client đang yêu cầu phân giải để xử lý tra cứu."
+        correctAnswerId: C
+      - index: 2
+        question: "Biện pháp nào giúp chống DNS cache poisoning hiệu quả?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác minh DNSSEC và dùng entropy truy vấn phù hợp."
+            explanation: "Đúng. Bật xác thực DNSSEC chặn phản hồi giả mạo bằng chữ ký số, đồng thời ngẫu nhiên hóa UDP source port và transaction ID (kèm DNS cookies/0x20) khiến kẻ tấn công khó đoán trúng gói giả."
+          - id: B
+            answer: "Tắt cache trên mọi resolver và chấp nhận mọi response."
+            explanation: "Sai. Chấp nhận mọi phản hồi không xác minh còn khiến từng truy vấn riêng lẻ dễ bị giả mạo trực tiếp trên đường truyền."
+          - id: C
+            answer: "Chỉ cho phép truy vấn DNS qua UDP cổng bất kỳ."
+            explanation: "Sai. Chỉ dùng cổng bất kỳ mà không ngẫu nhiên hóa source port theo từng truy vấn và không xác minh DNSSEC không ngăn được tấn công đầu độc bộ nhớ đệm."
+          - id: D
+            answer: "Dùng cùng transaction ID cố định để dễ theo dõi truy vấn."
+            explanation: "Sai. Transaction ID cố định giúp kẻ tấn công ngoài đường truyền đoán trước cực dễ để chèn phản hồi giả vào cache resolver."
+        correctAnswerId: A
+      - index: 3
+        question: "DNS rebinding thường khai thác hành vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Resolver ký sai DNSSEC cho mọi bản ghi có TTL thấp."
+            explanation: "Sai. DNS rebinding không dựa vào lỗi ký DNSSEC mà lợi dụng TTL ngắn để thay đổi IP trả về giữa hai lần phân giải."
+          - id: B
+            answer: "Client gửi truy vấn DNS qua HTTPS thay vì UDP."
+            explanation: "Sai. Giao thức vận chuyển DNS (DoH hay UDP) không phải nguyên nhân gây ra tấn công DNS rebinding."
+          - id: C
+            answer: "Máy chủ authoritative trả nhiều địa chỉ IP public hợp lệ."
+            explanation: "Sai. DNS rebinding cố tình chuyển từ IP public của kẻ tấn công sang IP nội bộ (như 127.0.0.1 hoặc 169.254.169.254) để vượt qua Same-Origin Policy hoặc kiểm tra SSRF."
+          - id: D
+            answer: "Tên miền có thể trỏ tới IP nội bộ sau lần phân giải đầu."
+            explanation: "Đúng. Sau lần kiểm tra/tải đầu tiên trả về IP public với TTL cực thấp, lần kết nối tiếp theo tên miền phân giải sang IP nội bộ/loopback để tương tác với dịch vụ nội bộ."
+        correctAnswerId: D
+      - index: 4
+        question: "DNS filtering giúp tổ chức kiểm soát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã hóa dữ liệu ứng dụng trước khi ghi vào database."
+            explanation: "Sai. DNS filtering hoạt động ở lớp phân giải tên miền, không liên quan đến mã hóa dữ liệu trong cơ sở dữ liệu."
+          - id: B
+            answer: "Ngăn mọi kết nối IP không dùng tên miền DNS."
+            explanation: "Sai. Nếu máy trạm kết nối thẳng tới địa chỉ IP mà không tra cứu tên miền, DNS filtering không thấy truy vấn đó; cần kết hợp egress firewall để chặn kết nối IP trực tiếp."
+          - id: C
+            answer: "Truy vấn tới domain độc hại hoặc trái chính sách."
+            explanation: "Đúng. DNS filtering (như RPZ/protective DNS) chặn hoặc chuyển hướng phân giải các tên miền phishing, C2 của mã độc hoặc danh mục bị cấm theo chính sách tổ chức."
+          - id: D
+            answer: "Thay thế xác minh chứng thư TLS của website."
+            explanation: "Sai. Lọc tên miền ở DNS resolver không kiểm tra được chứng thư X.509 hay tính hợp lệ của phiên HTTPS đầu cuối."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "Bảo mật mạng không dây (Wi-Fi)"
+    questions:
+      - index: 0
+        question: "WPA3-Personal cải thiện xác thực Wi-Fi chủ yếu bằng cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng một PSK công khai giống nhau cho mọi mạng."
+            explanation: "Sai. WPA3-Personal không chia sẻ một mật khẩu công khai cho mọi mạng; mỗi mạng vẫn có passphrase riêng bảo vệ bằng SAE."
+          - id: B
+            answer: "Bỏ mã hóa liên kết để giảm độ trễ kết nối."
+            explanation: "Sai. WPA3 vẫn bắt buộc mã hóa liên kết không dây mạnh (như CCMP-128/GCMP) và bảo vệ khung quản lý (PMF)."
+          - id: C
+            answer: "Thay xác thực Wi-Fi bằng DNSSEC trên resolver."
+            explanation: "Sai. DNSSEC bảo vệ dữ liệu phân giải tên miền, không liên quan đến quá trình bắt tay xác thực kết nối Wi-Fi."
+          - id: D
+            answer: "SAE làm giảm khả năng đoán mật khẩu offline."
+            explanation: "Đúng. WPA3-Personal thay cơ chế 4-way handshake dễ bị bắt để dò offline trên WPA2-PSK bằng Simultaneous Authentication of Equals (SAE/Dragonfly), buộc kẻ tấn công phải tương tác trực tiếp cho mỗi lần thử."
+        correctAnswerId: D
+      - index: 1
+        question: "WPA-Enterprise thường dùng thành phần nào để xác thực từng người dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một PSK chung được chia sẻ cho mọi nhân viên."
+            explanation: "Sai. Chia sẻ một PSK chung là mô hình Personal; khi một nhân viên nghỉ việc hoặc lộ mật khẩu thì phải đổi khóa cho toàn công ty."
+          - id: B
+            answer: "802.1X/EAP phối hợp với máy chủ RADIUS."
+            explanation: "Đúng. WPA2/WPA3-Enterprise áp dụng chuẩn IEEE 802.1X làm cổng kiểm soát truy cập, đóng gói EAP qua Access Point tới máy chủ RADIUS để xác thực từng tài khoản hoặc chứng thư riêng."
+          - id: C
+            answer: "DNSSEC để xác minh tên access point nội bộ."
+            explanation: "Sai. DNSSEC không dùng trong quy trình xác thực danh tính người dùng khi truy cập mạng Wi-Fi."
+          - id: D
+            answer: "NAT để ánh xạ MAC của user sang tài khoản."
+            explanation: "Sai. NAT dịch địa chỉ IP chứ không ánh xạ địa chỉ MAC hay thực hiện xác thực người dùng."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi kết nối Wi-Fi doanh nghiệp bằng EAP-TLS, client cần kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "SSID có giống tên mạng công ty được quảng bá."
+            explanation: "Sai. SSID dễ dàng bị kẻ tấn công phát trùng bằng thiết bị giả mạo (evil twin), hoàn toàn không đủ làm bằng chứng tin cậy."
+          - id: B
+            answer: "Địa chỉ MAC của access point có nằm trong DHCP lease."
+            explanation: "Sai. Địa chỉ MAC có thể bị giả mạo và không xác thực được máy chủ RADIUS đứng sau."
+          - id: C
+            answer: "Chứng thư máy chủ xác thực thuộc CA và tên tin cậy."
+            explanation: "Đúng. Client phải cấu hình tin cậy đúng Root/Intermediate CA nội bộ và kiểm tra tên/SAN của máy chủ RADIUS trong EAP-TLS để tránh kết nối vào trạm giả mạo."
+          - id: D
+            answer: "Máy chủ RADIUS có dùng cùng subnet với client."
+            explanation: "Sai. Máy chủ RADIUS thường nằm ở vùng mạng quản trị/xác thực tách biệt với subnet của thiết bị người dùng."
+        correctAnswerId: C
+      - index: 3
+        question: "Evil twin access point là tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "AP hợp lệ phát nhiều beacon do cấu hình roaming."
+            explanation: "Sai. Việc chuyển vùng (roaming) giữa nhiều AP hợp lệ cùng SSID trong hệ thống doanh nghiệp là hoạt động bình thường."
+          - id: B
+            answer: "AP giả mạo SSID hợp lệ để dụ thiết bị kết nối."
+            explanation: "Đúng. Kẻ tấn công dựng một điểm phát Wi-Fi có cùng SSID (và đôi khi kèm deauthentication attack) để đánh lừa thiết bị kết nối vào nhằm nghe lén hoặc đánh cắp thông tin xác thực."
+          - id: C
+            answer: "Client kết nối nhầm băng tần 2.4 GHz thay vì 5 GHz."
+            explanation: "Sai. Chọn băng tần vô tuyến chỉ là hành vi kết nối kỹ thuật trên cùng hệ thống AP, không phải tấn công giả mạo."
+          - id: D
+            answer: "Router cấp hai địa chỉ DHCP cho cùng một thiết bị."
+            explanation: "Sai. Cấp phát trùng lặp hay nhiều IP DHCP là vấn đề cấu hình mạng, không phải khái niệm evil twin."
+        correctAnswerId: B
+      - index: 4
+        question: "Cách nào giúp phát hiện rogue access point trong văn phòng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đối chiếu AP phát hiện với inventory và policy."
+            explanation: "Đúng. Kết hợp quét vô tuyến (WIDS/WIPS), kiểm tra bảng MAC/CDP/LLDP trên cổng switch và đối chiếu danh sách BSSID/thiết bị được cấp phép trong inventory giúp phát hiện AP cắm trái phép."
+          - id: B
+            answer: "Chỉ kiểm tra số lượng client đang dùng Wi-Fi mỗi ngày."
+            explanation: "Sai. Biến động số lượng thiết bị người dùng không xác định được có thiết bị phát sóng trái phép đang gắn vào mạng hay không."
+          - id: C
+            answer: "Tắt DHCP trên mọi switch access để ngăn AP mới."
+            explanation: "Sai. Tắt DHCP sẽ làm gián đoạn cấp IP cho toàn bộ thiết bị hợp lệ trong mạng văn phòng, và AP trái phép vẫn có thể đặt IP tĩnh hoặc làm bridge."
+          - id: D
+            answer: "Chỉ dựa vào SSID vì AP trái phép luôn có tên khác."
+            explanation: "Sai. Rogue AP hoặc evil twin thường cố tình đặt trùng SSID công ty để che giấu và đánh lừa người dùng."
+        correctAnswerId: A
+  - groupID: 5
+    groupName: "Mạng đám mây, Zero Trust, DDoS và phân tích lưu lượng"
+    questions:
+      - index: 0
+        question: "Trong mô hình cloud phổ biến, security group stateful có nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luồng phản hồi được cho phép theo trạng thái kết nối."
+            explanation: "Đúng. Khi security group cho phép lưu lượng đi vào (hoặc đi ra) thiết lập kết nối thành công, lưu lượng trả về của chính kết nối đó tự động được phép đi qua mà không cần mở rule chiều ngược lại."
+          - id: B
+            answer: "Mỗi packet đều cần quy tắc ingress và egress riêng."
+            explanation: "Sai. Yêu cầu khai báo cả hai chiều cho request và response là đặc trưng của bộ lọc stateless (như Network ACL), không phải security group stateful."
+          - id: C
+            answer: "Quy tắc tự áp dụng cho mọi VPC trong cùng tài khoản."
+            explanation: "Sai. Security group gắn ở mức network interface/tài nguyên bên trong một VPC cụ thể, không tự áp lên toàn bộ các VPC khác."
+          - id: D
+            answer: "Security group tự phát hiện malware trong payload ứng dụng."
+            explanation: "Sai. Security group lọc dựa trên địa chỉ/SG tham chiếu, giao thức và cổng ở tầng 3/4, không quét malware trong payload ứng dụng."
+        correctAnswerId: A
+      - index: 1
+        question: "Network ACL stateless thường yêu cầu cấu hình nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ khai báo chiều vào vì chiều ra luôn được theo dõi."
+            explanation: "Sai. Network ACL không lưu trạng thái kết nối nên không tự theo dõi chiều ra cho lưu lượng chiều vào."
+          - id: B
+            answer: "Dùng identity user thay cho địa chỉ và protocol mạng."
+            explanation: "Sai. Network ACL ở ranh giới subnet hoạt động thuần túy theo số thứ tự rule, dải CIDR, giao thức và phạm vi cổng."
+          - id: C
+            answer: "Tự tạo state table dùng chung với mọi security group."
+            explanation: "Sai. Network ACL và security group đánh giá độc lập nhau; Network ACL không dùng state table."
+          - id: D
+            answer: "Quy tắc hai chiều phù hợp cho cả request và response."
+            explanation: "Đúng. Vì stateless đánh giá từng gói tin rời rạc nên cần cấu hình rule cho cả chiều vào và chiều ra (bao gồm dải cổng tạm ephemeral ports cho gói phản hồi)."
+        correctAnswerId: D
+      - index: 2
+        question: "Đặt workload trong private subnet có ý nghĩa bảo vệ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi kết nối outbound tự động được mã hóa đầu cuối."
+            explanation: "Sai. Subnet riêng chỉ quy định bảng định tuyến không mở đường vào trực tiếp từ Internet, không tự động mã hóa lưu lượng ứng dụng."
+          - id: B
+            answer: "Workload không cần firewall vì subnet đã là private."
+            explanation: "Sai. Workload trong private subnet vẫn cần security group, host firewall và kiểm soát east-west để chống di chuyển ngang nếu một máy trong VPC bị xâm nhập."
+          - id: C
+            answer: "Không có route công khai cho kết nối vào trực tiếp."
+            explanation: "Đúng. Private subnet không gắn public IP/route trực tiếp từ Internet Gateway cho chiều vào, giúp giảm bề mặt phơi bày trực tiếp trước tấn công từ Internet."
+          - id: D
+            answer: "Các dịch vụ trong subnet mặc định được xác thực lẫn nhau."
+            explanation: "Sai. Nằm cùng private subnet không tạo ra xác thực danh tính giữa các dịch vụ; các dịch vụ vẫn cần mTLS hoặc token xác thực."
+        correctAnswerId: C
+      - index: 3
+        question: "Zero Trust Network Access nên đưa yếu tố nào vào quyết định truy cập?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ địa chỉ IP nội bộ mà thiết bị đang sử dụng."
+            explanation: "Sai. Zero Trust bác bỏ giả định tin cậy chỉ dựa trên vị trí mạng hay IP nội bộ."
+          - id: B
+            answer: "Chỉ vị trí địa lý của người dùng khi đăng nhập lần đầu."
+            explanation: "Sai. Vị trí địa lý chỉ là một tín hiệu ngữ cảnh phụ, không thể thay thế xác thực danh tính mạnh và kiểm tra trạng thái thiết bị liên tục."
+          - id: C
+            answer: "Xét danh tính, thiết bị, ngữ cảnh và tài nguyên."
+            explanation: "Đúng. ZTNA đánh giá liên tục theo từng phiên/yêu cầu dựa trên danh tính người dùng/workload, tình trạng bảo mật thiết bị (device posture), ngữ cảnh rủi ro và quyền tối thiểu tới đúng ứng dụng đích."
+          - id: D
+            answer: "Chỉ việc thiết bị đã kết nối VPN của tổ chức hay chưa."
+            explanation: "Sai. Kết nối được VPN không chứng minh thiết bị còn đạt chuẩn an toàn hay người dùng được phép truy cập mọi ứng dụng bên trong."
+        correctAnswerId: C
+      - index: 4
+        question: "Với DDoS volumetric, biện pháp giảm thiểu nào thường cần đặt gần upstream?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng kích thước log trên máy chủ ứng dụng bị tấn công."
+            explanation: "Sai. Khi đường truyền vào đã bị bão hòa bởi lưu lượng rác khổng lồ, tăng log trên máy chủ đích không giảm được tải mạng mà còn làm đầy đĩa nhanh hơn."
+          - id: B
+            answer: "Scrubbing lưu lượng upstream trước đường truyền."
+            explanation: "Đúng. Tấn công volumetric làm nghẽn băng thông đường truyền tới hạ tầng, nên cần trung tâm lọc sạch (scrubbing center) hoặc nhà cung cấp CDN/ISP hấp thụ và loại bỏ lưu lượng tấn công trước khi tới đường truyền đích."
+          - id: C
+            answer: "Chỉ đổi cổng dịch vụ sang một số cổng ít phổ biến."
+            explanation: "Sai. Tấn công volumetric bão hòa băng thông mạng (IP/UDP/SYN flood) chứ không phụ thuộc vào cổng ứng dụng đang lắng nghe."
+          - id: D
+            answer: "Chặn mọi request hợp lệ từ một quốc gia cố định."
+            explanation: "Sai. Chặn cứng theo quốc gia vừa làm gián đoạn người dùng thật vừa không ngăn được lưu lượng DDoS phân tán toàn cầu tràn vào đường truyền."
+        correctAnswerId: B
+      - index: 5
+        question: "Network flow logs thường cho biết loại thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Toàn bộ plaintext của mọi phiên TLS đi qua router."
+            explanation: "Sai. Flow logs chỉ tổng hợp metadata của luồng kết nối mạng, không giải mã hay lưu nội dung dữ liệu TLS."
+          - id: B
+            answer: "Mã nguồn và biến môi trường của workload gửi gói tin."
+            explanation: "Sai. Flow logs hoạt động ở tầng mạng, không truy cập được vào bộ nhớ, biến môi trường hay mã nguồn bên trong workload."
+          - id: C
+            answer: "Nội dung file được truyền qua mọi kết nối TCP."
+            explanation: "Sai. Nội dung file thuộc dữ liệu payload tầng ứng dụng, không được ghi lại trong flow logs."
+          - id: D
+            answer: "Metadata địa chỉ, port, protocol, byte và action."
+            explanation: "Đúng. Flow logs (như NetFlow/IPFIX/VPC Flow Logs) ghi lại IP nguồn/đích, cổng nguồn/đích, giao thức, số gói/byte, thời gian và quyết định ACCEPT/REJECT phục vụ giám sát và điều tra."
+        correctAnswerId: D
+      - index: 6
+        question: "Khi phân tích packet capture của phiên HTTPS, điều gì thường đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Toàn bộ nội dung HTTP luôn đọc được mà không cần khóa."
+            explanation: "Sai. Dữ liệu HTTP (URL path, header, body) nằm trong kênh TLS đã mã hóa nên không đọc được trực tiếp từ pcap nếu không có khóa phiên."
+          - id: B
+            answer: "Payload mã hóa; metadata và một phần handshake vẫn thấy được."
+            explanation: "Đúng. Trong file pcap của phiên HTTPS, dữ liệu ứng dụng đã được mã hóa, nhưng người phân tích vẫn thấy IP/port, độ dài/thời gian gói tin và một số thông tin bắt tay chưa mã hóa (như SNI, phiên bản TLS, chứng thư ở TLS 1.2)."
+          - id: C
+            answer: "TLS loại bỏ mọi thông tin IP và port khỏi packet capture."
+            explanation: "Sai. TLS mã hóa ở trên tầng giao vận TCP nên IP header và TCP header (IP, port, flags) vẫn hiển thị rõ để mạng định tuyến gói tin."
+          - id: D
+            answer: "Chỉ cần DNSSEC là có thể giải mã payload TLS đã bắt."
+            explanation: "Sai. DNSSEC xác thực bản ghi tên miền DNS, không liên quan đến khóa phiên bí mật dùng để giải mã lưu lượng TLS."
+        correctAnswerId: B
+      - index: 7
+        question: "Chính sách firewall cho IPv6 cần lưu ý điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ kiểm soát tương đương và ICMPv6 cần thiết."
+            explanation: "Đúng. Cần áp dụng chính sách lọc IPv6 chặt chẽ tương đương IPv4 (tránh bỏ ngỏ nhánh IPv6) đồng thời cho phép các bản tin ICMPv6 thiết yếu như Neighbor Discovery và Packet Too Big (PMTUD)."
+          - id: B
+            answer: "Chặn toàn bộ ICMPv6 vì IPv6 không cần thông điệp này."
+            explanation: "Sai. Chặn toàn bộ ICMPv6 sẽ làm hỏng Neighbor Discovery (thay thế ARP trong IPv4) và Path MTU Discovery, khiến kết nối IPv6 bị đứt hoặc treo."
+          - id: C
+            answer: "Chỉ lọc IPv4 vì IPv6 không thể truy cập Internet."
+            explanation: "Sai. Hệ điều hành và mạng hiện đại thường bật dual-stack mặc định; bỏ qua lọc IPv6 tạo ra lỗ hổng đi vòng qua toàn bộ firewall IPv4."
+          - id: D
+            answer: "Dùng NAT66 thay cho mọi quy tắc ingress và egress."
+            explanation: "Sai. Tương tự IPv4 NAT, dịch địa chỉ NAT66 không thay thế được chính sách kiểm soát lưu lượng ingress và egress của firewall."
+        correctAnswerId: A

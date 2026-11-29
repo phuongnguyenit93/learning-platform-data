@@ -1,0 +1,544 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc KMS, HSM, Ranh giới Tin cậy và Mô hình Triển khai"
+    questions:
+      - index: 0
+        question: "Bạn mô tả vai trò của KMS trong việc quản lý và cung cấp thao tác mật mã cho các ứng dụng như thế nào?"
+        knowledge: "Cần nắm vai trò của Key Management Service như lớp quản trị tập trung vòng đời khóa (tạo, phân quyền, xoay vòng, kiểm toán, hủy khóa) và cung cấp dịch vụ mật mã qua API (mã hóa/giải mã DEK, ký/xác minh) để ứng dụng không phải tự lưu trữ khóa chủ trực tiếp trên máy chủ hay mã nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt trách nhiệm của KMS với HSM trong kiến trúc bảo vệ khóa và thực thi thao tác mật mã ra sao?"
+        knowledge: "Phân biệt rõ hai lớp: KMS phụ trách lớp quản trị dịch vụ (policy truy cập, kiểm toán, quản lý phiên bản khóa, API tích hợp ứng dụng, điều phối envelope encryption); còn Hardware Security Module (HSM) là phần cứng chuyên dụng đóng vai trò ranh giới tin cậy vật lý (root of trust) lưu giữ khóa gốc và thực thi phép toán mật mã bên trong phần cứng chống can thiệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định những chức năng nào nên nằm ở control plane và những chức năng nào thuộc data plane của một nền tảng KMS như thế nào?"
+        knowledge: "Áp dụng nguyên tắc tách biệt mặt phẳng điều khiển và dữ liệu: control plane xử lý tạo khóa, sửa key policy, cấu hình rotation, xóa khóa và quản trị tenant (tần suất thấp, cần phê duyệt/quorum chặt); data plane phục vụ encrypt, decrypt, generate data key và sign (tần suất cao, yêu cầu độ trễ thấp và tính sẵn sàng cao độc lập với lỗi ở control plane)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân tích ranh giới tin cậy giữa ứng dụng gọi KMS, dịch vụ KMS và HSM thực thi thao tác mật mã ra sao?"
+        knowledge: "Hiểu chuỗi ranh giới tin cậy: HSM bảo vệ key material không lộ ra ngoài ngay cả với quản trị viên hệ điều hành; dịch vụ KMS xác thực caller và thực thi kiểm soát truy cập trước khi ủy quyền cho HSM; còn phía ứng dụng là nơi plaintext dữ liệu và plaintext DEK tồn tại trong bộ nhớ khi xử lý, nên cần bảo vệ kênh gọi (mTLS/TLS) và runtime ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá mô hình trách nhiệm chia sẻ giữa nhà cung cấp cloud và khách hàng khi sử dụng cloud KMS như thế nào?"
+        knowledge: "Nắm ranh giới Shared Responsibility trong Cloud KMS: nhà cung cấp chịu trách nhiệm về tính sẵn sàng hạ tầng, bảo mật vật lý HSM nền, phân tách đa khách hàng và vá lỗi dịch vụ KMS; khách hàng chịu trách nhiệm về cấu hình key policy/IAM, phạm vi truy cập workload, encryption context, kế hoạch rotation, hủy khóa và sao lưu dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định mức độ kiểm soát key custody mà tổ chức cần giữ đối với từng loại dữ liệu và workload ra sao?"
+        knowledge: "Phân biệt các mức độ chủ quyền khóa (key custody): provider-managed keys (tiện lợi, rủi ro phụ thuộc cao), customer-managed keys (kiểm soát policy và vòng đời trong cloud KMS), BYOK (tự tạo khóa nguồn rồi import) và HYOK/external key store (khóa nằm hoàn toàn ngoài hạ tầng cloud). Lựa chọn dựa trên yêu cầu pháp lý, rủi ro truy cập ngoài ý muốn và độ nhạy cảm dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn giữa cloud KMS, HSM tự quản lý và mô hình kết hợp dựa trên threat model, tuân thủ và năng lực vận hành nào?"
+        knowledge: "Đánh giá đánh đổi đa chiều: Cloud KMS tối ưu chi phí vận hành, mở rộng và tích hợp sẵn dịch vụ đám mây; HSM tự quản lý (hoặc Dedicated/Cloud HSM) đáp ứng yêu cầu tuân thủ nghiêm ngặt, BYOK/HYOK hoặc giữ toàn quyền kiểm soát vật lý/quorum nhưng đòi hỏi năng lực vận hành HA/DR và bảo trì phần cứng; mô hình hybrid dùng HSM gốc làm root key cho KMS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn quyết định workload nào cần HSM chuyên dụng, HSM dùng chung hoặc KMS managed service dựa trên tiêu chí gì?"
+        knowledge: "Dựa vào tiêu chí mức độ nhạy cảm khóa (như Root CA, khóa ký phát hành phần mềm, xử lý thanh toán PCI), yêu cầu cô lập single-tenant theo quy định pháp lý, thông lượng phép toán bất đối xứng/giây, yêu cầu tùy biến PKCS#11/KMIP và năng lực đội ngũ để chọn giữa dedicated HSM, shared HSM partition hay managed KMS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá rủi ro khi nhiều ứng dụng hoặc tenant dùng chung một cụm KMS như thế nào?"
+        knowledge: "Nhận diện các rủi ro chia sẻ hạ tầng: hiệu ứng hàng xóm ồn ào (noisy neighbor làm cạn kiệt quota/HSM throughput gây gián đoạn diện rộng), lỗi cấu hình policy dẫn tới truy cập chéo tenant (cross-tenant access), bán kính ảnh hưởng lớn nếu tài khoản quản trị cụm bị lộ và khó cô lập dữ liệu audit theo từng đơn vị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế phân tách môi trường development, staging và production trong KMS để tránh dùng nhầm khóa ra sao?"
+        knowledge: "Áp dụng nguyên tắc cô lập cứng theo môi trường: tách riêng tài khoản/dự án KMS, cụm HSM/partition và trust store giữa dev, staging và production; không dùng chung key alias hay policy, chặn dữ liệu production dùng khóa dev/staging thông qua kiểm soát danh tính triển khai và rà soát cấu hình trước khi phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thuộc tính Bảo mật HSM, Partition và Vòng đời Key Material"
+    questions:
+      - index: 0
+        question: "Bạn đánh giá những thuộc tính bảo mật phần cứng nào của HSM quan trọng với hệ thống cần bảo vệ khóa có giá trị cao?"
+        knowledge: "Nắm các đặc tính cốt lõi của HSM: sinh số ngẫu nhiên phần cứng chất lượng cao (TRNG/DRBG), lưu trữ khóa trong bộ nhớ an toàn không cho phép trích xuất dạng bản rõ (non-extractable), xử lý mật mã nội bộ trên chip chuyên dụng, cơ chế xác thực vai trò phần cứng và cơ chế bảo vệ chống phân tích kênh kề hoặc trích xuất vật lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích security boundary của HSM và cách boundary đó giới hạn việc truy cập key material như thế nào?"
+        knowledge: "Hiểu khái niệm cryptographic boundary của HSM: toàn bộ phần cứng và firmware được bao bọc trong ranh giới bảo vệ vật lý/logic, nơi mọi thao tác tạo, lưu trữ và tính toán khóa diễn ra bên trong; giao diện bên ngoài chỉ nhận dữ liệu đầu vào và trả kết quả mã hóa/chữ ký, không bao giờ trả về plaintext private key hay master secret."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá khả năng chống can thiệp vật lý, phát hiện tampering và phản ứng khi HSM phát hiện sự kiện bất thường ra sao?"
+        knowledge: "Phân biệt các cấp độ bảo vệ vật lý của HSM: tamper-evident (niêm phong để lại dấu vết khi mở), tamper-resistant (vỏ bọc/lớp phủ chống khoan, dò mạch) và tamper-responsive (cảm biến nhiệt độ, điện áp, mở nắp kích hoạt xóa tức thì khóa trong bộ nhớ RAM/pin nuôi — zeroization để kẻ tấn công không đọc được key material)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn diễn giải chứng nhận hoặc validation theo tiêu chuẩn như FIPS 140-3 như thế nào khi lựa chọn HSM, và giới hạn của chứng nhận đó là gì?"
+        knowledge: "Hiểu ý nghĩa các mức FIPS 140-2/140-3 (từ Level 1 tới Level 4 về bảo mật vật lý, xác thực vai trò và zeroization) cũng như phạm vi phiên bản firmware/phần cứng cụ thể được chứng nhận. Giới hạn của chứng nhận là chỉ bảo đảm chuẩn mô-đun mật mã trong điều kiện cấu hình FIPS mode, không tự động bảo đảm an toàn cho key policy, mã nguồn ứng dụng hay quy trình vận hành xung quanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn kiến trúc HSM appliance, network HSM, PCIe HSM hoặc cloud HSM dựa trên yêu cầu triển khai nào?"
+        knowledge: "Cân nhắc đặc điểm từng dạng HSM: PCIe HSM gắn trực tiếp vào máy chủ cho độ trễ rất thấp nhưng gắn chặt phần cứng đơn lẻ khó mở rộng; Network HSM appliance phục vụ nhiều ứng dụng qua mạng với quản trị tập trung và HA; Cloud HSM cung cấp phần cứng chuyên dụng trong VPC đám mây giúp giảm công tác bảo trì vật lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế partition hoặc security domain trong HSM để cách ly ứng dụng, tenant và vai trò quản trị như thế nào?"
+        knowledge: "Áp dụng mô hình phân vùng logic bên trong HSM: tách biệt thiết bị tổng thể thành các partition độc lập cho từng ứng dụng hoặc tenant, mỗi partition có không gian khóa, chính sách sử dụng, hạn mức và quản trị viên riêng gắn với một security domain để ngăn truy cập chéo ngay cả trên cùng phần cứng vật lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn tổ chức khởi tạo HSM, thiết lập security domain và bảo vệ thông tin quản trị ban đầu ra sao?"
+        knowledge: "Thực hiện quy trình khởi tạo an toàn (ceremony) trong môi trường kiểm soát vật lý: xác minh tính nguyên vẹn thiết bị trước khi cấu hình, thiết lập Security Officer và Cloning/Security Domain với cơ chế chia sẻ bí mật nhiều người (M-of-N quorum/smart card), đổi ngay thông tin mặc định và lưu trữ thành phần khôi phục phân tán tại két an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế quy trình tạo khóa ngay trong HSM để private key không cần xuất khỏi ranh giới bảo vệ như thế nào?"
+        knowledge: "Áp dụng nguyên tắc sinh khóa tại chỗ (on-board key generation): gọi lệnh tạo cặp khóa/khóa đối xứng trực tiếp bằng bộ sinh ngẫu nhiên phần cứng bên trong HSM với thuộc tính đánh dấu non-extractable ngay lúc khởi tạo, bảo đảm bản rõ của private key chưa từng tồn tại ở bộ nhớ máy chủ bên ngoài hay trên đường truyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xử lý trường hợp phải import key material vào HSM như thế nào để bảo vệ tính bí mật, toàn vẹn và chuỗi bàn giao?"
+        knowledge: "Nắm kỹ thuật Bring Your Own Key (BYOK) / key import an toàn: tạo khóa trong môi trường sạch (offline HSM hoặc lễ tạo khóa có chứng kiến), bọc (wrap) key material bằng public wrapping key do HSM đích phát hành kèm thuật toán toàn vẹn (như RSA-OAEP/AES-KWP), kiểm tra dấu vết trước khi nạp và lưu biên bản chuỗi bàn giao (chain of custody)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn đánh giá khi nào được phép export hoặc wrap key từ HSM, và cần kiểm soát bổ sung nào cho thao tác đó?"
+        knowledge: "Tuân thủ nguyên tắc mặc định cấm xuất khóa (non-exportable) trừ trường hợp bắt buộc cho sao lưu/nhân bản (cloning) trong cùng security domain hoặc di chuyển có kiểm soát. Khi buộc phải wrap/export, cần giới hạn thuộc tính cho phép wrap chỉ tới khóa đích tin cậy, yêu cầu phê duyệt quorum và ghi audit mức cao nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Giao diện Tích hợp KMS/HSM và Xác thực Workload"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn giao diện tích hợp KMS/HSM như API dịch vụ, PKCS#11 hoặc KMIP theo yêu cầu tương thích và ranh giới tin cậy ra sao?"
+        knowledge: "Đánh giá giao diện tích hợp theo hệ sinh thái ứng dụng: REST/gRPC API của dịch vụ KMS phù hợp dịch vụ cloud-native và kiểm soát policy chi tiết theo ngữ cảnh; PKCS#11 phù hợp tích hợp trực tiếp vào phần mềm/web server/CA truyền thống cần giao tiếp mức token HSM; KMIP phù hợp quản lý khóa tập trung cho thiết bị lưu trữ, CSDL và hạ tầng doanh nghiệp đa nhà cung cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt vai trò của PKCS#11, KMIP và API riêng của nhà cung cấp trong kiến trúc tích hợp mật mã như thế nào?"
+        knowledge: "Hiểu bản chất từng chuẩn: PKCS#11 (Cryptoki) là API chuẩn ở mức thư viện C/driver để ứng dụng gửi lệnh thực thi mật mã tới HSM/token; KMIP là giao thức mạng chuẩn hóa của OASIS cho phép các client doanh nghiệp yêu cầu tạo, lấy, đăng ký và quản lý vòng đời đối tượng khóa từ máy chủ KMS; còn provider API cung cấp tích hợp sâu với hệ thống IAM và dịch vụ đám mây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế lớp trừu tượng truy cập KMS để thay nhà cung cấp hoặc HSM mà không làm sai lệch semantics mật mã ra sao?"
+        knowledge: "Vận dụng nguyên tắc tách biệt giao diện nghiệp vụ khỏi nhà cung cấp cụ thể nhưng không che khuất ngữ nghĩa mật mã (crypto semantics): chuẩn hóa hợp đồng về thuật toán, chế độ AEAD, encryption context/AAD, định dạng phiên bản khóa trong metadata ciphertext và xử lý lỗi an toàn (fail-closed) thay vì trừu tượng hóa quá mức làm mất kiểm soát tham số bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xây dựng cơ chế xác thực giữa workload và KMS như thế nào để không phải phân phối credential tĩnh có quyền rộng?"
+        knowledge: "Áp dụng xác thực không bí mật tĩnh cho workload (secretless workload authentication): sử dụng chứng thực danh tính nền tảng do hạ tầng cấp phát ngắn hạn (IAM role gắn với instance/pod, OIDC federation, SPIFFE/mTLS client certificate tự động xoay vòng) kết hợp kênh TLS xác thực hai chiều tới endpoint KMS/HSM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn quản lý danh tính dịch vụ và quyền truy cập KMS theo workload identity, service identity hoặc cơ chế tương đương ra sao?"
+        knowledge: "Gắn mỗi microservice hoặc tác vụ với một workload identity riêng biệt (1 service = 1 identity) thay vì dùng chung tài khoản hệ thống; áp đặt quyền tối thiểu tới đúng khóa (ARN/key ID) và đúng thao tác cần thiết, đồng thời ràng buộc điều kiện ngữ cảnh mạng hoặc thuộc tính cụm chạy để ngăn di chuyển danh tính sang môi trường không tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Phân quyền Truy cập, Least Privilege và Quản trị Quorum/Dual Control"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế key policy và IAM policy để tách quyền quản trị khóa khỏi quyền sử dụng khóa như thế nào?"
+        knowledge: "Áp dụng triệt để nguyên tắc Separation of Duties giữa quản trị và sử dụng: nhóm quản trị viên (Key Admin) được phép tạo, đặt lịch xóa, cấu hình rotation và sửa policy nhưng bị chặn gọi thao tác decrypt/sign; nhóm ứng dụng/workload được phép gọi encrypt/decrypt/generate data key nhưng không được phép sửa policy hay xóa khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt quyền tạo khóa, đọc metadata, mã hóa, giải mã, ký, xác minh chữ ký, rotation và xóa khóa ra sao?"
+        knowledge: "Nắm mô hình phân quyền chi tiết theo từng thao tác mật mã và vòng đời: quyền đọc metadata (describe/list) phục vụ kiểm kê; encrypt/verify có thể cấp rộng hơn cho bên gửi/kiểm tra; decrypt/sign/generate data key là quyền nhạy cảm cần thu hẹp tối đa; còn create/rotate/disable/schedule deletion thuộc quyền quản trị có kiểm soát phê duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sử dụng grant hoặc quyền truy cập tạm thời cho workload như thế nào để giảm quyền dài hạn gắn với key?"
+        knowledge: "Hiểu cơ chế ủy quyền động có phạm vi hẹp (key grants hoặc ephemeral capability tokens): cấp quyền tạm thời cho một principal cụ thể thực hiện tập hành động giới hạn kèm điều kiện encryption context và có thể thu hồi tức thì (revoke grant) ngay khi tác vụ hoàn thành mà không phải chỉnh sửa lặp lại key policy tĩnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm soát truy cập chéo tài khoản hoặc dự án vào khóa như thế nào để ngăn nhầm lẫn principal và resource?"
+        knowledge: "Áp dụng kiểm soát tin cậy hai chiều (two-way trust) cho cross-account KMS access: cả key policy phía sở hữu khóa lẫn IAM policy phía tài khoản gọi đều phải cho phép tường minh, chỉ định chính xác principal ARN cụ thể (tránh wildcard hoặc root account không giới hạn) và kèm điều kiện ràng buộc nguồn gốc yêu cầu để chống tấn công confused deputy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế điều kiện policy dựa trên encryption context, tenant, workload identity hoặc thuộc tính request ra sao?"
+        knowledge: "Vận dụng kiểm soát truy cập dựa trên thuộc tính (ABAC/policy conditions) trên KMS: ràng buộc thao tác mã hóa/giải mã chỉ thành công khi request chứa đúng cặp khóa-giá trị encryption context (như tenant_id hoặc purpose khớp với danh tính workload), xuất phát từ VPC endpoint hoặc dải mạng cho phép và có mức xác thực phù hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn áp dụng least privilege cho thao tác decrypt như thế nào để một ứng dụng chỉ giải mã được dữ liệu thuộc phạm vi cần thiết?"
+        knowledge: "Thu hẹp quyền decrypt theo cả không gian khóa lẫn ngữ cảnh dữ liệu: tách khóa theo từng miền/tenant hoặc nhóm dữ liệu nhạy cảm, kết hợp ràng buộc điều kiện encryption context bắt buộc trên IAM/key policy để dịch vụ chỉ giải mã được ciphertext mang đúng tenant/mục đích mà dịch vụ đó phụ trách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn ngăn workload bị xâm nhập lạm dụng KMS để giải mã hàng loạt dữ liệu hoặc ký thông điệp trái phép như thế nào?"
+        knowledge: "Phối hợp kiểm soát phòng ngừa và phát hiện: áp đặt điều kiện encryption context để chặn giải mã chéo bản ghi/tenant, tách riêng khóa ký với khóa mã hóa, giới hạn tốc độ gọi (throttling/quota) và giám sát bất thường số lượng yêu cầu decrypt/sign trên mỗi workload để tự động cô lập danh tính khi vượt ngưỡng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn triển khai dual control, quorum hoặc multi-party approval cho thao tác quản trị nhạy cảm trong KMS/HSM ra sao?"
+        knowledge: "Thực thi nguyên tắc đồng thuận đa bên (M-of-N quorum / two-person integrity) cho các thao tác tác động cao (khởi tạo HSM, backup/restore khóa, vô hiệu hóa/hủy khóa gốc, thay đổi key policy): yêu cầu tối thiểu hai quản trị viên độc lập xác thực (bằng smart card/PIN hoặc quy trình phê duyệt ngoài luồng) trước khi lệnh có hiệu lực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân tách vai trò security officer, crypto officer, auditor và application operator trong HSM như thế nào?"
+        knowledge: "Hiểu mô hình phân vai chuẩn trong HSM: Security Officer (SO) quản trị thiết bị, khởi tạo partition và chính sách bảo mật nhưng không sử dụng khóa ứng dụng; Crypto Officer (CO) tạo/quản lý khóa trong partition; Crypto User/Application Operator chỉ dùng khóa thực thi mật mã; Auditor chỉ có quyền đọc nhật ký kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn quản lý credential quản trị HSM, smart card, PIN và thông tin kích hoạt security domain ra sao?"
+        knowledge: "Áp dụng kiểm soát vật lý và tách biệt quyền giữ bí mật cho HSM admin artifacts: phân bổ smart card/PED key của một nhóm quorum cho nhiều cá nhân khác nhau, cất giữ ở két an toàn riêng biệt hoặc địa điểm phân tán địa lý, bảo vệ PIN tách rời khỏi thẻ vật lý và ghi nhận nhật ký mỗi lần xuất/nhập thẻ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xử lý việc mất credential quản trị hoặc một người giữ thành phần quorum không còn khả năng tham gia vận hành như thế nào?"
+        knowledge: "Thiết kế ngưỡng quorum hợp lý ngay từ đầu (ví dụ 2-of-3 hoặc 3-of-5) để chịu lỗi mất một phần thành viên mà vẫn vận hành được (fault tolerance). Khi một người giữ thẻ nghỉ việc hoặc mất thẻ, dùng quorum còn lại để xoay vòng/tái tạo tập credential quorum mới và thu hồi hiệu lực thành phần bị mất càng sớm càng tốt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Envelope Encryption, Encryption Context và Quản lý Plaintext DEK"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế envelope encryption qua KMS như thế nào để DEK mã hóa dữ liệu còn KEK bảo vệ DEK?"
+        knowledge: "Nắm nguyên lý Envelope Encryption hai tầng: ứng dụng yêu cầu KMS tạo Data Encryption Key (DEK) gồm bản rõ dùng một lần và bản mã đã được bọc bởi Key Encryption Key (KEK) nằm trong KMS/HSM; ứng dụng dùng plaintext DEK mã hóa dữ liệu lớn cục bộ bằng thuật toán đối xứng nhanh (như AES-GCM), xóa ngay plaintext DEK khỏi RAM và lưu ciphertext kèm wrapped DEK."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn quyết định khi nào nên tạo DEK mới theo từng đối tượng, phiên, tenant hoặc lô dữ liệu trong một dịch vụ dùng KMS ra sao?"
+        knowledge: "Cân bằng giữa giới hạn khối lượng dữ liệu tối đa an toàn trên mỗi khóa/nonce (wear-out limits của AES-GCM), bán kính ảnh hưởng khi lộ DEK và chi phí gọi API KMS: dữ liệu kích thước lớn hoặc độ nhạy cảm cao thường dùng DEK riêng cho từng đối tượng/tập tin; dữ liệu bản ghi nhỏ tần suất cực cao có thể dùng DEK theo tenant/phiên hoặc lô kết hợp IV/nonce duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn encryption context hoặc associated data như thế nào để ràng buộc ciphertext với tenant, record và mục đích sử dụng?"
+        knowledge: "Hiểu vai trò của Encryption Context (đóng vai trò Additional Authenticated Data - AAD trong AEAD): đính kèm metadata bất biến, không chứa bí mật nhạy cảm (như tenant_id, table_name, record_id, purpose) vào thao tác mã hóa/wrap DEK để ràng buộc mật mã học giữa bản mã với đúng ngữ cảnh, ngăn chặn đánh tráo ciphertext giữa các bản ghi hoặc tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý thế nào khi encryption context lúc decrypt khác với context đã dùng khi encrypt?"
+        knowledge: "Nắm cơ chế kiểm tra toàn vẹn xác thực (integrity check): khi encryption context lúc giải mã không khớp hoàn toàn cặp khóa-giá trị lúc mã hóa, KMS/AEAD sẽ từ chối giải mã với lỗi xác thực thẻ (authentication tag failure). Hệ thống phải xử lý thất bại dứt khoát (fail-closed), không thử tự động đoán hay bỏ qua context, và ghi cảnh báo dấu hiệu dữ liệu bị tráo đổi hoặc lỗi ánh xạ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định những thao tác nào nên thực hiện trực tiếp trong HSM và thao tác nào có thể thực hiện ở ứng dụng với DEK đã được bảo vệ?"
+        knowledge: "Áp dụng nguyên tắc phân tầng hiệu năng và ranh giới bảo vệ: thao tác trên khóa gốc có giá trị cao (wrap/unwrap KEK, ký chứng thư CA, ký mã phát hành, mã hóa dữ liệu nhỏ cực nhạy cảm) thực hiện bên trong HSM; còn mã hóa/giải mã dữ liệu dung lượng lớn (streaming, file, DB payload) thực hiện tại ứng dụng thông qua DEK đã được HSM bảo vệ để tránh nghẽn băng thông HSM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm soát thời gian tồn tại của plaintext DEK trong bộ nhớ ứng dụng như thế nào để giảm rủi ro lộ khóa?"
+        knowledge: "Vận dụng thực hành giảm thiểu cửa sổ phơi nhiễm trong RAM: chỉ giải mã DEK ngay trước khi dùng, giới hạn phạm vi biến cục bộ ngắn nhất có thể, chủ động xóa đè vùng nhớ (zeroization) sau khi hoàn tất thao tác, tắt crash dump/core dump và tránh ghi swap ra đĩa để ngăn lộ plaintext key khi bộ nhớ bị trích xuất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế cache cho DEK hoặc kết quả thao tác KMS như thế nào để cân bằng độ trễ, tính sẵn sàng và thời gian phơi nhiễm?"
+        knowledge: "Đánh giá đánh đổi khi dùng local data key caching: giảm đáng kể độ trễ và số lượng cuộc gọi API tới KMS nhưng làm tăng thời gian plaintext DEK lưu trong RAM và độ trễ áp dụng thu hồi quyền. Cần giới hạn chặt chẽ TTL của cache, số lượng bản ghi/byte tối đa mã hóa trên mỗi DEK được cache và buộc kiểm tra lại ngữ cảnh tenant khi tra cứu cache."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Phiên bản Khóa, Rotation, Thu hồi và Hủy Khóa"
+    questions:
+      - index: 0
+        question: "Bạn quản lý phiên bản khóa trong KMS để dữ liệu cũ vẫn giải mã được trong khi dữ liệu mới dùng phiên bản hiện hành ra sao?"
+        knowledge: "Hiểu cơ chế key versioning của KMS: mỗi lần xoay vòng tạo ra một key version mới làm phiên bản mặc định cho các thao tác encrypt/generate data key mới, đồng thời giữ lại các phiên bản cũ ở trạng thái chỉ dùng cho decrypt. Mỗi ciphertext hoặc wrapped DEK cần nhúng metadata chỉ rõ key ID/version đã dùng để KMS tự động chọn đúng phiên bản khi giải mã."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt rotation tự động của KMS với việc rewrap DEK và re-encrypt toàn bộ dữ liệu như thế nào?"
+        knowledge: "Phân biệt ba cấp độ xoay vòng: KMS key rotation tạo KEK version mới cho dữ liệu mới (không tự sửa dữ liệu cũ); DEK rewrap giải mã wrapped DEK cũ bằng KEK cũ rồi bọc lại bằng KEK mới (nhanh, không cần đọc/mã hóa lại payload lớn); re-encrypt toàn bộ dữ liệu sinh DEK mới và mã hóa lại toàn bộ ciphertext (tốn tài nguyên nhất, bắt buộc khi DEK bị lộ hoặc đổi thuật toán)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế quy trình rotation khi KMS tự tạo phiên bản khóa mới nhưng ciphertext hoặc wrapped DEK vẫn tham chiếu phiên bản cũ ra sao?"
+        knowledge: "Xây dựng chiến lược chuyển đổi không gián đoạn: duy trì khả năng decrypt bằng các KEK version cũ trong giai đoạn chuyển tiếp, kết hợp tác vụ nền (background re-wrapping/lazy re-encryption khi dữ liệu được truy cập) để nâng cấp dần các bản mã cũ sang version mới, và theo dõi tỷ lệ sử dụng version cũ trước khi vô hiệu hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý thế nào khi rotation bị gián đoạn giữa chừng hoặc một số dịch vụ chưa nhận biết phiên bản khóa mới?"
+        knowledge: "Thiết kế quy trình rotation có tính idempotent và tương thích ngược: cho phép lưu trữ song song phiên bản cũ và mới trong cửa sổ chuyển tiếp, tách rõ bản mã theo version header để các dịch vụ nhận dạng được khóa cũ/mới mà không đoán mò, đồng thời có khả năng tiếp tục phần việc dở dang dựa trên checkpoint khi tác vụ rewrap gặp sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định thời điểm có thể ngừng dùng phiên bản khóa cũ và điều kiện cần thỏa mãn trước khi xóa nó ra sao?"
+        knowledge: "Áp dụng điều kiện an toàn trước khi loại bỏ phiên bản khóa cũ: xác nhận toàn bộ dữ liệu đang dùng (kể cả bản lưu trữ và backup còn thời hạn giữ) đã được rewrap/re-encrypt sang khóa mới hoặc hết hạn lưu trữ, theo dõi audit log qua nhiều chu kỳ để chắc chắn lưu lượng decrypt bằng phiên bản cũ bằng không, rồi thực hiện disable thử trước khi xóa vĩnh viễn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt disable, schedule deletion, cancel deletion và destroy trong vòng đời khóa của KMS như thế nào?"
+        knowledge: "Nắm rõ các trạng thái chuyển tiếp vòng đời khóa: Disable tạm ngừng mọi thao tác mật mã sử dụng khóa nhưng vẫn giữ nguyên key material để có thể khôi phục tức thì (enable lại); Schedule Deletion đưa khóa vào trạng thái chờ xóa có thời hạn ân hạn (pending deletion) và không thể dùng; Cancel Deletion hủy lịch chờ để quay về trạng thái disabled; Destroy xóa hủy vĩnh viễn key material không thể phục hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế thời gian chờ trước khi xóa khóa để giảm nguy cơ xóa nhầm nhưng vẫn đáp ứng yêu cầu hủy đúng hạn ra sao?"
+        knowledge: "Cân bằng giữa an toàn vận hành và tuân thủ xóa dữ liệu (crypto-shredding): cấu hình cửa sổ chờ (waiting period, ví dụ 7–30 ngày) kèm cảnh báo giám sát và bước chuyển sang disabled trước để phát hiện ứng dụng còn phụ thuộc, đồng thời tính toán thời gian chờ này vào tổng SLA hủy dữ liệu để không vượt hạn cam kết pháp lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xử lý yêu cầu thu hồi khẩn cấp một khóa bị nghi ngờ xâm phạm như thế nào để ngăn sử dụng mới mà không làm mất dấu vết điều tra?"
+        knowledge: "Thực hiện quy trình phong tỏa khẩn cấp thận trọng: ưu tiên thu hồi quyền/policy hoặc chuyển khóa sang trạng thái disabled ngay để chặn mọi thao tác encrypt/sign/decrypt mới, nhưng tránh destroy vĩnh viễn ngay lập tức nếu còn cần giải mã dữ liệu phục vụ điều tra sự cố hoặc khôi phục khẩn; bảo toàn audit log và kích hoạt tạo khóa sạch mới để di chuyển dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá tác động khi disable hoặc revoke một khóa đang bảo vệ dữ liệu production và các bản backup như thế nào?"
+        knowledge: "Nhận thức rõ tính bất khả đảo ngược của việc mất khóa đối với dữ liệu mã hóa (crypto-shredding effect): kiểm kê toàn bộ dịch vụ, bảng CSDL, nhật ký và đặc biệt các bản snapshot/backup lịch sử tham chiếu tới khóa đó trước khi vô hiệu hóa; nếu backup vẫn dùng khóa cũ thì việc xóa khóa sẽ làm mất khả năng khôi phục toàn bộ dữ liệu sao lưu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác minh một khóa đã bị hủy thực sự và không còn bản sao có thể khôi phục trong replica hoặc backup ra sao?"
+        knowledge: "Thực hiện kiểm chứng hủy khóa đầu-cuối (cryptographic erasure verification): kiểm tra trạng thái xóa hoàn tất trên tất cả các vùng đồng bộ (multi-region replicas), các cụm HSM thành viên và thiết bị backup token/smart card; thu thập biên bản chứng thực xóa từ KMS/HSM audit log và chính sách hủy bản sao lưu chứa key material đã wrap."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Backup, Restore, High Availability và Multi-Region Replication"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế backup cho HSM và KMS như thế nào để bảo toàn khả năng phục hồi mà không tạo thêm bản sao khóa không được kiểm soát?"
+        knowledge: "Áp dụng nguyên tắc sao lưu đồng nhất ranh giới bảo vệ: bản sao lưu khóa từ HSM luôn phải được mã hóa (wrapped) bằng khóa bảo vệ gắn với đúng security domain và chỉ có thể giải mã bên trong HSM hợp lệ; kiểm kê số lượng bản sao lưu vật lý/logic, áp dụng kiểm soát truy cập chặt và tránh xuất bản rõ ra môi trường không tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt backup HSM đã được wrap, backup security domain và backup cấu hình hệ thống ra sao?"
+        knowledge: "Hiểu ba thành phần riêng biệt cần cho khôi phục HSM: backup key material (các khóa partition đã được wrap), backup security domain / cloning vector (khóa chia sẻ dùng để thiết lập lại vùng tin cậy chung giữa HSM nguồn và HSM đích), và backup cấu hình hệ thống (chính sách partition, mạng, tài khoản người dùng); thiếu một trong ba thành phần đều có thể khiến khôi phục thất bại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn tổ chức quorum hoặc dual control khi backup và restore HSM như thế nào để không một cá nhân có thể tự khôi phục khóa?"
+        knowledge: "Áp dụng cơ chế phân mảnh quyền lực (M-of-N quorum) cho cả thiết bị sao lưu và quá trình nạp lại: yêu cầu sự có mặt và xác thực đồng thời của tối thiểu M thành viên nắm giữ thẻ/PIN để mở khóa backup token và gắn security domain lên HSM thay thế, ngăn chặn hoàn toàn nguy cơ một cá nhân tự ý nhân bản khóa sang HSM ngoài kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm thử restore khóa và giải mã dữ liệu thực tế trong diễn tập disaster recovery như thế nào?"
+        knowledge: "Thực hiện kiểm thử phục hồi đầu-cuối định kỳ trên môi trường cô lập sạch: nạp lại bản sao lưu vào HSM/KMS dự phòng, xác minh đủ metadata phiên bản khóa và policy, sau đó chạy kiểm thử giải mã dữ liệu và xác minh chữ ký mẫu thực tế (không chỉ dừng ở mức kiểm tra tệp backup tồn tại) để đo lường chính xác RTO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xây dựng cụm HSM high availability ra sao để node hỏng không làm gián đoạn các thao tác mật mã quan trọng?"
+        knowledge: "Thiết kế kiến trúc cụm HSM dự phòng nhiều node đặt phân tán theo rack/Availability Zone với cơ chế cân bằng tải tự động (HA client group / failover routing); khi một node mất kết nối hoặc lỗi phần cứng, lưu lượng mật mã tự động chuyển sang các node còn lại trong cùng security domain mà không làm rớt yêu cầu ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xử lý đồng bộ trạng thái khóa, partition và policy giữa các node HSM trong cụm như thế nào?"
+        knowledge: "Hiểu cơ chế nhân bản trạng thái (HA synchronization/cloning) giữa các node HSM cùng security domain: đồng bộ mọi sự kiện tạo khóa, rotation, thu hồi và thay đổi cấu hình partition theo giao thức mã hóa đầu-cuối, kết hợp cơ chế phát hiện trôi cấu hình (drift detection) và quy trình đồng bộ lại an toàn khi một node mới gia nhập hoặc quay lại cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế multi-region KMS hoặc HSM replication ra sao để cân bằng độ sẵn sàng, độ trễ và yêu cầu chủ quyền dữ liệu?"
+        knowledge: "Đánh giá đánh đổi khi triển khai đa vùng: sử dụng multi-region keys hoặc đồng bộ HSM giữa các vùng để giảm độ trễ cho workload toàn cầu và bảo đảm khả năng failover vùng, nhưng phải đối chiếu quy định lưu trú dữ liệu (data residency) để bảo đảm bản sao khóa không vượt ra ngoài ranh giới pháp lý cho phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xử lý tình huống hai vùng có trạng thái phiên bản khóa hoặc policy không đồng nhất sau khi replication bị gián đoạn như thế nào?"
+        knowledge: "Nhận diện rủi ro split-brain hoặc replication lag trên hệ thống KMS đa vùng: tránh thực hiện thay đổi vòng đời mang tính phá hủy (như xóa khóa hoặc thu hẹp policy đột ngột) khi liên kết đồng bộ đang lỗi; thiết lập quy trình đối soát trạng thái phiên bản khóa hiện hành, cập nhật đồng bộ policy từ nguồn chuẩn (source of truth) và kiểm tra lại quyền trước khi mở lưu lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế failover khi KMS endpoint hoặc HSM cluster không khả dụng mà không tự động chuyển sang một khóa dự phòng yếu hơn ra sao?"
+        knowledge: "Tuân thủ nguyên tắc không hạ cấp bảo mật khi chuyển dự phòng (no security downgrade on failover): mọi điểm dự phòng KMS/HSM phải giữ tương đương về chuẩn phần cứng, độ dài khóa, thuật toán và policy phân quyền; tuyệt đối không cấu hình fallback tự động sang khóa cục bộ lưu thô hoặc thuật toán yếu hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Hiệu năng, Resilience và Xử lý Gián đoạn KMS/HSM"
+    questions:
+      - index: 0
+        question: "Bạn quản lý quota, rate limit và burst traffic của KMS như thế nào để không làm nghẽn luồng mã hóa trong giờ cao điểm?"
+        knowledge: "Tối ưu lưu lượng gọi KMS bằng cách kết hợp envelope encryption và DEK caching có kiểm soát nhằm giảm số lần gọi API ở mức dữ liệu; lập kế hoạch năng lực dựa trên RPS cực đại (đặc biệt với phép toán bất đối xứng/HSM tốn CPU), phân tách hạn mức theo workload trọng yếu và đặt request quota trước cho các đợt tăng tải đột biến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế retry, backoff, timeout và circuit breaker cho client KMS như thế nào để lỗi dịch vụ không khuếch đại thành sự cố dây chuyền?"
+        knowledge: "Áp dụng các mẫu thiết kế bền vững (resilience patterns) cho client gọi KMS: đặt timeout chặt chẽ tránh treo thread pool, chỉ retry các lỗi tạm thời (throttling, 5xx) với exponential backoff kèm full jitter để tránh retry storm, và dùng circuit breaker ngắt sớm khi KMS suy giảm kéo dài nhằm bảo vệ tài nguyên toàn hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định hành vi an toàn của ứng dụng khi KMS không khả dụng và không thể thực hiện decrypt hoặc sign như thế nào?"
+        knowledge: "Thiết kế chiến lược suy giảm có kiểm soát (graceful degradation so với fail-closed): các thao tác đòi hỏi tính xác thực và bảo mật nghiêm ngặt (như ký giao dịch tài chính, giải mã bí mật mới) bắt buộc fail-closed; các tính năng phụ trợ không phụ thuộc khóa hoặc dữ liệu đã có trong phiên hợp lệ có thể tiếp tục vận hành cô lập kèm cảnh báo mức cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn quyết định có cho phép cache key material trong thời gian KMS outage hay phải fail closed dựa trên mức độ nhạy cảm nào?"
+        knowledge: "Đánh giá đánh đổi giữa tính liên tục dịch vụ và rủi ro lộ khóa/chậm thu hồi: với dữ liệu độ nhạy cảm trung bình cần sẵn sàng cao, có thể dùng DEK cache ngắn hạn đã nạp từ trước trong RAM với điều kiện không kéo dài TTL vô hạn; với khóa ký, dữ liệu tối mật hoặc yêu cầu thu hồi tức thì, bắt buộc fail-closed và không lưu giữ bản rõ kéo dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn theo dõi latency, error rate, quota consumption và utilization của HSM/KMS như thế nào để phát hiện suy giảm trước khi ảnh hưởng người dùng?"
+        knowledge: "Xây dựng bộ chỉ số quan sát chuyên sâu cho hạ tầng mật mã: theo dõi độ trễ phân vị cao (p95/p99) theo từng thao tác (encrypt, decrypt, sign), tỷ lệ lỗi throttling/authentication, mức tiêu thụ CPU/kết nối đồng thời trên HSM và phần trăm sử dụng quota API để cảnh báo sớm trước khi chạm ngưỡng nghẽn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Audit Logging, Phát hiện Bất thường và Cảnh báo"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế audit log cho các thao tác tạo, sử dụng, thay đổi policy, import, export, rotation và xóa khóa như thế nào?"
+        knowledge: "Bảo đảm ghi vết đầy đủ cả control plane lẫn data plane trong KMS/HSM: log phải ghi rõ thời điểm chuẩn UTC, danh tính caller/workload, nguồn IP/VPC, key ID/version, loại thao tác, encryption context và kết quả thành công/thất bại, đồng thời tuyệt đối không ghi key material hay dữ liệu bản rõ vào log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn bảo đảm audit trail chống sửa đổi và có thể đối chiếu với danh tính người gọi, workload và ticket phê duyệt ra sao?"
+        knowledge: "Áp dụng mô hình bảo toàn tính toàn vẹn nhật ký: đẩy audit log thời gian thực ra hệ thống SIEM/lưu trữ bất biến (WORM/Object Lock) tách biệt quyền quản trị với quản trị viên KMS/HSM (Separation of Duties), ký hoặc băm chuỗi log (log integrity verification trên HSM) và gắn kèm correlation ID/mã ticket thay đổi cho thao tác quản trị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phát hiện hành vi bất thường như decrypt hàng loạt, ký ngoài giờ hoặc thay đổi key policy trái phép bằng cách nào?"
+        knowledge: "Vận dụng phân tích hành vi và luật phát hiện trên SIEM cho dữ liệu KMS: thiết lập ngưỡng cảnh báo đột biến số lượng lời gọi decrypt/generate data key bất thường từ một workload, phát hiện thao tác ký hoặc xuất hiện caller mới ngoài giờ vận hành chuẩn, và phát cảnh báo ưu tiên cao ngay khi có mọi thay đổi key policy, grant hoặc lịch xóa khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế cảnh báo cho khóa sắp hết hạn, rotation lỗi, HSM tamper event, backup chưa kiểm chứng và chứng thư sắp hết hạn ra sao?"
+        knowledge: "Xây dựng cơ chế giám sát sức khỏe vòng đời mật mã (cryptographic health alerting): cảnh báo sớm đa mốc thời gian trước khi chứng thư/khóa hết hạn, báo động tức thì khi tác vụ rotation thất bại hoặc HSM phát sinh sự kiện tamper/mất đồng bộ HA, và theo dõi SLA kiểm thử khôi phục backup để không tồn tại bản sao lưu hỏng âm thầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Bảo trì Phần cứng HSM, Chuỗi cung ứng và Ứng phó Sự cố"
+    questions:
+      - index: 0
+        question: "Bạn quản lý firmware, phần mềm quản trị và bản vá HSM như thế nào để xác minh nguồn gốc, tính toàn vẹn và giảm downtime?"
+        knowledge: "Thực hiện quy trình cập nhật phần mềm/firmware HSM có kiểm soát chặt: chỉ tải gói cập nhật từ nguồn chính thức, xác minh chữ ký số/checksum của nhà sản xuất trước khi đưa vào mạng nội bộ, kiểm thử trước trên HSM staging, sao lưu đầy đủ trước khi nâng cấp và thực hiện rolling upgrade từng node trong cụm HA để tránh gián đoạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đánh giá rủi ro của firmware update hoặc thay đổi cấu hình HSM đối với key material và khả năng tương thích ra sao?"
+        knowledge: "Đánh giá kỹ tác động trước nâng cấp: kiểm tra release notes xem bản firmware có thay đổi chuẩn chứng nhận FIPS, làm mất hiệu lực tương thích PKCS#11/KMIP client hoặc kích hoạt đặt lại partition hay không; luôn bảo đảm có bản backup được wrap kèm quorum sẵn sàng khôi phục nếu quá trình cập nhật làm zeroize thiết bị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xây dựng quy trình kiểm kê thiết bị HSM, vị trí vật lý, serial, partition, owner và trạng thái bảo trì như thế nào?"
+        knowledge: "Duy trì hồ sơ quản trị tài sản mật mã tập trung (CMDB cho HSM): ghi nhận số sê-ri thiết bị, vị trí tủ rack/data center, phiên bản firmware/FIPS, danh sách partition, chủ sở hữu từng security domain, danh sách người giữ thẻ quorum và lịch sử bảo trì/kiểm định vật lý định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm soát vận chuyển, lắp đặt, thay thế và thanh lý thiết bị HSM ra sao để bảo vệ key material trong toàn bộ chuỗi cung ứng?"
+        knowledge: "Áp dụng kiểm soát chuỗi cung ứng phần cứng (hardware chain of custody): kiểm tra niêm phong chống giả mạo (tamper-evident seals) và xác thực định danh thiết bị khi nhận hàng; khi bảo hành (RMA) hoặc thanh lý HSM cũ, bắt buộc thực hiện zeroization toàn bộ bộ nhớ khóa và hủy các khóa nhân bản/quorum liên quan trước khi thiết bị rời khỏi trung tâm dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn ứng phó thế nào khi HSM phát hiện tampering, bị mất nguồn bất thường hoặc có dấu hiệu bị truy cập vật lý trái phép?"
+        knowledge: "Nắm quy trình ứng phó sự cố vật lý HSM: cô lập thiết bị khỏi cụm HA và mạng ngay lập tức để tránh đồng bộ trạng thái hỏng, kiểm tra xem cơ chế zeroization đã kích hoạt xóa khóa an toàn chưa, thu thập log kiểm toán HSM và nhật ký kiểm soát ra vào phòng máy (CCTV/thẻ từ) để điều tra, sau đó khôi phục dịch vụ trên phần cứng sạch dự phòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá phạm vi ảnh hưởng khi một tài khoản quản trị KMS hoặc một security domain HSM bị xâm phạm như thế nào?"
+        knowledge: "Xác định bán kính ảnh hưởng dựa trên quyền lực của thành phần bị xâm phạm: kiểm tra audit log để biết tài khoản đó có sửa được key policy, cấp thêm grant, xuất/nhân bản khóa hoặc tắt log hay không; phân biệt trường hợp khóa chỉ bị dùng trái phép qua API (cần xoay vòng/re-encrypt) với trường hợp security domain hoặc quorum bị lộ (phải coi toàn bộ khóa trong domain đã mất an toàn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phối hợp vô hiệu hóa quyền, rotation khóa, điều tra audit log và khôi phục dịch vụ sau sự cố lộ key như thế nào?"
+        knowledge: "Thực thi trình tự ứng phó sự cố lộ khóa mật mã: cô lập danh tính/workload nghi lộ và chặn quyền truy cập khóa, thu hồi chứng thư/khóa bị lộ và vô hiệu hóa sử dụng mới, bảo toàn audit log làm bằng chứng, phát hành khóa mới sạch để re-encrypt dữ liệu (với khóa mã hóa) hoặc tái phát hành chữ ký (với khóa ký) rồi mới xác minh khôi phục dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Crypto-Agility, Kiểm thử, Kiểm toán và Vận hành Dài hạn"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế crypto-agility cho nền tảng KMS/HSM để thay thuật toán, key size hoặc nhà cung cấp khi tiêu chuẩn thay đổi ra sao?"
+        knowledge: "Vận dụng nguyên lý Crypto-Agility ở cấp kiến trúc: gắn kèm định danh thuật toán, key ID và version trong envelope/header của mọi bản mã hoặc chữ ký thay vì mã hóa cứng giả định duy nhất; tách biệt giao diện gọi mật mã với logic nghiệp vụ và tự động hóa quy trình tái mã hóa dữ liệu khi nâng cấp chuẩn mật mã."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đánh giá cách hỗ trợ thuật toán hậu lượng tử trong KMS/HSM và lập lộ trình nâng cấp cho dữ liệu cần bảo mật dài hạn như thế nào?"
+        knowledge: "Nhận diện nguy cơ thu thập trước giải mã sau (harvest now, decrypt later) đối với dữ liệu mật dài hạn; kiểm kê các vị trí dùng mật mã bất đối xứng (trao đổi khóa, chữ ký số), theo dõi mức độ sẵn sàng phần cứng/firmware HSM hỗ trợ chuẩn PQC (như ML-KEM, ML-DSA) và ưu tiên chuyển đổi trước cho các lớp dữ liệu có vòng đời bảo mật nhiều năm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xây dựng kiểm thử tích hợp và kiểm thử failover cho các thao tác encrypt, decrypt, sign, verify, wrap và unwrap ra sao?"
+        knowledge: "Thiết kế bộ kiểm thử tự động kiểm chứng cả chức năng mật mã lẫn khả năng chịu lỗi: xác minh tương thích đầy đủ vòng đời encrypt/decrypt (kèm encryption context sai/đúng), sign/verify, wrap/unwrap và key versioning; đồng thời mô phỏng ngắt kết nối node HSM hoặc throttling KMS để kiểm chứng retry, circuit breaker và failover không làm mất dữ liệu hay hạ cấp khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn chứng minh KMS/HSM đáp ứng yêu cầu kiểm toán, phân quyền, lưu vết và khôi phục bằng những loại bằng chứng nào?"
+        knowledge: "Chuyển hóa các kiểm soát KMS/HSM thành bằng chứng kiểm toán kiểm chứng được (cho PCI-DSS, ISO 27001, SOC 2): trích xuất cấu hình key policy chứng minh tách quyền admin/usage, chứng nhận FIPS của HSM, biên bản lễ tạo khóa/quorum (key ceremony), nhật ký rotation định kỳ, audit log bất biến và báo cáo kết quả diễn tập restore DR."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định SLO cho độ sẵn sàng, độ trễ và tỷ lệ thành công của thao tác KMS/HSM theo từng mức độ quan trọng của workload ra sao?"
+        knowledge: "Phân loại workload theo mức độ tới hạn (ví dụ luồng thanh toán thời gian thực so với tác vụ xử lý lô) để đặt chỉ tiêu SLO riêng về availability, p99 latency và error budget cho data plane KMS/HSM, từ đó thiết kế kiến trúc HA, chiến lược DEK caching và ngưỡng cảnh báo tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xây dựng kế hoạch thoát khỏi nhà cung cấp KMS hoặc thay thế HSM mà vẫn giải mã được dữ liệu lưu trữ và xác minh được chữ ký cũ như thế nào?"
+        knowledge: "Giảm thiểu rủi ro khóa chặt nhà cung cấp (vendor lock-in): ưu tiên sử dụng chuẩn mở (PKCS#11/KMIP) hoặc mô hình BYOK giữ quyền kiểm soát bản sao khóa nguồn an toàn trong HSM độc lập; xây dựng lộ trình di chuyển dữ liệu gồm giải mã bằng khóa cũ (hoặc rewrap sang KEK của nền tảng mới) và lưu giữ khóa công khai xác minh chữ ký lịch sử trong giai đoạn chuyển tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn tổ chức diễn tập định kỳ cho sự cố mất khóa, mất HSM, lỗi vùng KMS và thao tác xóa nhầm như thế nào để kiểm chứng năng lực vận hành?"
+        knowledge: "Áp dụng mô hình diễn tập tình huống thực tế (GameDay / Chaos Engineering cho hạ tầng khóa) trên môi trường tách biệt: giả lập mất node/cụm HSM, vùng KMS ngừng phản hồi, kích hoạt nhầm lịch xóa khóa hoặc mất một thẻ quorum để đo lường thời gian phát hiện, xác nhận quy trình khôi phục/cancel deletion hoạt động đúng và cập nhật runbook vận hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []

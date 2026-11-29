@@ -1,0 +1,664 @@
+quiz:
+  - groupID: 1
+    groupName: "Canonical Request, Hash Body và Xác minh Chữ ký"
+    questions:
+      - index: 0
+        question: "HMAC trong xác thực HTTP request cung cấp bảo đảm chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác minh tính toàn vẹn và bên gửi biết shared secret."
+            explanation: "Đúng: HMAC kết hợp shared secret với dữ liệu canonical request để tạo tag MAC, giúp verifier xác minh thông điệp không bị sửa đổi và bên gửi sở hữu secret."
+          - id: B
+            answer: "Ẩn nội dung request khỏi người quan sát trên mạng truyền tải."
+            explanation: "Sai: HMAC chỉ tạo mã xác thực thông điệp (MAC), không mã hóa payload nên nội dung request vẫn đọc được nếu không có TLS."
+          - id: C
+            answer: "Cấp quyền đọc hoặc ghi tài nguyên theo role của client."
+            explanation: "Sai: HMAC chỉ xác thực nguồn gốc và tính toàn vẹn của request (authentication), không định nghĩa chính sách phân quyền theo role (authorization)."
+          - id: D
+            answer: "Chứng minh danh tính người dùng cuối bằng khóa công khai."
+            explanation: "Sai: HMAC dùng khóa đối xứng (shared secret) giữa hai bên, không phải chữ ký khóa công khai hay danh tính người dùng cuối."
+        correctAnswerId: A
+      - index: 1
+        question: "Hai bên cần thống nhất điều gì trước khi triển khai canonical request?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên header chứa MAC cùng dạng Base64URL truyền tải."
+            explanation: "Sai: Thống nhất tên header và định dạng Base64URL chưa đủ nếu hai bên ghép hoặc mã hóa các thành phần canonical request khác nhau."
+          - id: B
+            answer: "Hàm hash của body, còn URI và header để framework tự xử lý."
+            explanation: "Sai: Nếu để framework tự xử lý URI và header, các khác biệt về chuẩn hóa hoặc thêm bớt header qua proxy sẽ làm sai lệch chữ ký."
+          - id: C
+            answer: "Key ID và thời hạn secret, không cần quy định byte được ký."
+            explanation: "Sai: Key ID và thời hạn secret chỉ hỗ trợ tra cứu và vòng đời khóa; muốn xác minh chữ ký, hai bên bắt buộc phải thống nhất chính xác từng trường và byte được ký."
+          - id: D
+            answer: "Quy định chính xác trường và byte được đưa vào HMAC."
+            explanation: "Đúng: Chỉ khi client và server thống nhất chính xác danh sách trường, thứ tự ghép và cách chuẩn hóa từng byte đầu vào thì giá trị HMAC mới khớp nhau."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi ký HTTP method, cách xử lý nào tránh lệch canonicalization?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển method về chữ thường trước khi tính MAC request."
+            explanation: "Sai: Các HTTP method chuẩn như GET hoặc POST dùng chữ hoa; tự đổi sang chữ thường sẽ gây lệch canonical string nếu bên còn lại giữ nguyên theo hợp đồng."
+          - id: B
+            answer: "Lấy method từ access log sau khi proxy đã rewrite route."
+            explanation: "Sai: Access log hoặc route sau khi proxy rewrite có thể thay đổi ngữ cảnh request gốc và không phản ánh đúng byte cần ký ở thời điểm xác thực."
+          - id: C
+            answer: "Giữ method theo hợp đồng; không tự đổi hoa thường."
+            explanation: "Đúng: Giữ đúng biểu diễn HTTP method theo hợp đồng ký ở cả client và server giúp tránh sai khác byte chỉ vì chuẩn hóa hoa thường tự ý."
+          - id: D
+            answer: "Bỏ method khỏi canonical request vì URI đã mô tả thao tác."
+            explanation: "Sai: Bỏ HTTP method khỏi chuỗi ký cho phép kẻ tấn công đổi phương thức (ví dụ từ GET sang DELETE) trên cùng URI mà chữ ký vẫn có thể hợp lệ nếu body rỗng."
+        correctAnswerId: C
+      - index: 3
+        question: "Hai bên nhận URI path có percent-encoding khác nhau. Cách xử lý phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Decode lặp đến khi chuỗi không còn dấu phần trăm nào."
+            explanation: "Sai: Decode lặp nhiều lần dễ gây lỗ hổng double-decoding hoặc lệch giữa chuỗi path dùng để xác minh chữ ký và chuỗi path dùng để định tuyến."
+          - id: B
+            answer: "Dùng cùng chuẩn path và decode đúng một lần ở hai phía."
+            explanation: "Đúng: Hai bên phải áp dụng cùng một quy tắc chuẩn hóa path và thống nhất decode đúng một lần (hoặc cùng giữ dạng raw/normalized) để canonical URI khớp tuyệt đối."
+          - id: C
+            answer: "Bỏ dấu gạch chéo để mọi route có một biểu diễn chung."
+            explanation: "Sai: Xóa dấu gạch chéo làm mất ranh giới giữa các path segment, có thể khiến hai route khác nhau trùng canonical string."
+          - id: D
+            answer: "Dùng path từ log framework mà không công bố quy tắc chuẩn hóa."
+            explanation: "Sai: Dùng path đã qua xử lý nội bộ của framework mà không ghi rõ trong hợp đồng sẽ khiến client không thể tái tạo chính xác chuỗi path mà server ký."
+        correctAnswerId: B
+      - index: 4
+        question: "Canonical query string cần xử lý thế nào với tham số lặp và giá trị rỗng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuẩn hóa encode, thứ tự và cách giữ tham số lặp."
+            explanation: "Đúng: Quy định rõ cách percent-encode, thứ tự sắp xếp cặp key=value và cách giữ nguyên mọi tham số lặp đảm bảo canonical query string nhất quán và không mất dữ liệu."
+          - id: B
+            answer: "Bỏ tham số lặp vì query chỉ nên có một giá trị cho mỗi tên."
+            explanation: "Sai: Nhiều API hợp lệ truyền mảng qua tham số lặp (như tag=a&tag=b); loại bỏ tham số lặp sẽ làm sai lệch dữ liệu được ký so với request thực tế."
+          - id: C
+            answer: "Sắp xếp tên tham số rồi loại bỏ giá trị rỗng khỏi chuỗi ký."
+            explanation: "Sai: Loại bỏ tham số có giá trị rỗng khiến tham số tồn tại và không tồn tại tạo ra cùng chữ ký, làm mất tính toàn vẹn của query string."
+          - id: D
+            answer: "Giữ thứ tự bất kỳ vì HMAC tự chuẩn hóa query string."
+            explanation: "Sai: HMAC chỉ băm chuỗi byte đầu vào chứ không có cơ chế tự sắp xếp hay chuẩn hóa query string; khác thứ tự sẽ tạo ra MAC hoàn toàn khác."
+        correctAnswerId: A
+      - index: 5
+        question: "Khi canonicalize header để ký, quy tắc nào nên được quy định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ ký header đầu tiên và bỏ qua các header trùng tên."
+            explanation: "Sai: Bỏ qua các header trùng tên khi ký tạo kẽ hở để attacker chèn thêm giá trị header thứ hai mà không làm hỏng MAC."
+          - id: B
+            answer: "Giữ nguyên chữ hoa thường của tên theo từng HTTP client."
+            explanation: "Sai: Tên HTTP header không phân biệt hoa thường và proxy có thể đổi kiểu chữ; giữ nguyên chữ hoa thường theo từng client sẽ gây lỗi xác minh."
+          - id: C
+            answer: "Xóa mọi khoảng trắng trong value kể cả khi có ý nghĩa."
+            explanation: "Sai: Xóa toàn bộ khoảng trắng bên trong giá trị header có thể làm hỏng dữ liệu có nghĩa; chuẩn thông thường chỉ trim khoảng trắng đầu/cuối và gộp khoảng trắng dư theo hợp đồng."
+          - id: D
+            answer: "Chuẩn hóa tên và value theo hợp đồng ký."
+            explanation: "Đúng: Hợp đồng ký cần quy định rõ cách chuẩn hóa tên header (thường là chữ thường), sắp xếp và chuẩn hóa giá trị để mọi client và proxy tạo cùng chuỗi byte."
+        correctAnswerId: D
+      - index: 6
+        question: "Nếu hợp đồng yêu cầu ký body, thành phần nào nên được đưa vào canonical request?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số byte body mà reverse proxy ghi trong access log."
+            explanation: "Sai: Kích thước byte trong log chỉ là độ dài chứ không đại diện cho nội dung payload, nên không bảo vệ được tính toàn vẹn dữ liệu."
+          - id: B
+            answer: "Object JSON sau parse và serialize theo mặc định runtime."
+            explanation: "Sai: Parse JSON rồi serialize lại theo runtime có thể đổi thứ tự key, khoảng trắng hoặc định dạng số, làm digest thay đổi dù dữ liệu logic giống nhau."
+          - id: C
+            answer: "Tính digest trên byte body theo hợp đồng ký."
+            explanation: "Đúng: Tính cryptographic digest trực tiếp trên chuỗi byte body theo đúng quy định hợp đồng đảm bảo mọi thay đổi dù một bit trong payload đều làm hỏng chữ ký."
+          - id: D
+            answer: "Tên file tạm do server tạo khi buffer request body."
+            explanation: "Sai: Tên file tạm là chi tiết nội bộ cục bộ của server khi xử lý stream, client không thể biết để đưa vào canonical request."
+        correctAnswerId: C
+      - index: 7
+        question: "HMAC-SHA-256 tạo ra giá trị MAC có đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Digest 32 byte; Base64 chỉ đổi cách biểu diễn."
+            explanation: "Đúng: Hàm băm SHA-256 luôn cho đầu ra cố định 256 bit (32 byte) bất kể kích thước input; Base64 hay Base64URL chỉ là bước mã hóa văn bản để truyền trong HTTP header."
+          - id: B
+            answer: "Digest 64 byte vì SHA-256 trả về 64 byte nhị phân."
+            explanation: "Sai: 64 là số ký tự khi biểu diễn 32 byte ở hệ thập lục phân (hex), còn giá trị digest nhị phân của SHA-256 chỉ dài 32 byte."
+          - id: C
+            answer: "Độ dài thay đổi theo số byte của request body được ký."
+            explanation: "Sai: Độ dài MAC của HMAC-SHA-256 cố định ở 32 byte, không tỷ lệ thuận theo kích thước request body."
+          - id: D
+            answer: "Base64URL làm tăng entropy của MAC so với digest gốc."
+            explanation: "Sai: Base64URL chỉ ánh xạ dữ liệu nhị phân sang tập ký tự an toàn cho URL/header và không bổ sung thêm bất kỳ bit entropy bảo mật nào."
+        correctAnswerId: A
+      - index: 8
+        question: "Cách nào phù hợp để so sánh MAC nhận được với MAC vừa tính?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "So sánh chuỗi thường và dừng tại byte khác đầu tiên."
+            explanation: "Sai: So sánh chuỗi dừng sớm ở byte sai đầu tiên làm thời gian phản hồi thay đổi theo tiền tố khớp, tạo điều kiện cho tấn công timing side-channel."
+          - id: B
+            answer: "Dùng constant-time compare sau khi kiểm tra định dạng."
+            explanation: "Đúng: Kiểm tra đúng định dạng/độ dài trước rồi so sánh toàn bộ byte bằng hàm constant-time giúp ngăn rò rỉ thông tin từng byte qua thời gian xử lý."
+          - id: C
+            answer: "So sánh riêng bốn byte đầu để giảm thời gian xử lý."
+            explanation: "Sai: Chỉ kiểm tra 4 byte đầu làm giảm mạnh độ an toàn của MAC từ 256 bit xuống 32 bit, khiến kẻ tấn công dễ dàng dò trúng bằng brute-force."
+          - id: D
+            answer: "Chuyển MAC thành chữ thường rồi so sánh từng ký tự."
+            explanation: "Sai: Giá trị MAC mã hóa Base64/Base64URL phân biệt hoa thường; ép sang chữ thường làm biến đổi ký tự và phá hỏng phép so sánh chữ ký."
+        correctAnswerId: B
+      - index: 9
+        question: "Key ID trong header xác thực HMAC nên được dùng vào mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay thế MAC để chứng minh request có chữ ký hợp lệ."
+            explanation: "Sai: Key ID là định danh công khai để tra cứu khóa chứ không chứa bằng chứng mật mã nào thay thế cho MAC."
+          - id: B
+            answer: "Cấp quyền admin cho client sở hữu key ID đó."
+            explanation: "Sai: Key ID chỉ xác định khóa nào được dùng để ký; quyền truy cập tài nguyên phải được đánh giá ở tầng phân quyền dựa trên danh tính và chính sách."
+          - id: C
+            answer: "Chứa shared secret đã mã hóa để server giải mã trực tiếp."
+            explanation: "Sai: Nhúng shared secret vào header gửi kèm request là lỗ hổng lộ khóa nghiêm trọng nếu lưu lượng bị chặn đọc hoặc ghi log."
+          - id: D
+            answer: "Dùng key ID để chọn khóa ứng viên cần xác minh."
+            explanation: "Đúng: Verifier dùng Key ID để tra cứu chính xác secret ứng viên tương ứng với client và phiên bản khóa đang hoạt động trước khi xác minh HMAC."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Chống Replay với Timestamp, Nonce và Clock Skew"
+    questions:
+      - index: 0
+        question: "Timestamp trong canonical request chủ yếu giúp kiểm soát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đảm bảo request không thể được gửi lại trong cùng cửa sổ."
+            explanation: "Sai: Trong cùng cửa sổ thời gian hợp lệ, một request bị bắt gói tin vẫn có thể bị phát lại nhiều lần nếu hệ thống chỉ kiểm tra timestamp mà không có nonce."
+          - id: B
+            answer: "Mã hóa thời gian để reverse proxy không thể đọc giá trị."
+            explanation: "Sai: Timestamp thường được gửi ở dạng plaintext trong header và được bảo vệ tính toàn vẹn bằng HMAC chứ không hề được mã hóa để ẩn với proxy."
+          - id: C
+            answer: "Giới hạn tuổi request trong cửa sổ thời gian cho phép."
+            explanation: "Đúng: Timestamp gắn thời điểm tạo request vào chữ ký, cho phép server từ chối các request quá cũ hoặc vượt quá cửa sổ thời gian hợp lệ nhằm thu hẹp phạm vi replay."
+          - id: D
+            answer: "Thay thế bước kiểm tra chữ ký HMAC trên toàn request."
+            explanation: "Sai: Timestamp chỉ là một thành phần dữ liệu đầu vào của canonical request; không có kiểm tra HMAC thì kẻ tấn công có thể tự sửa timestamp tùy ý."
+        correctAnswerId: C
+      - index: 1
+        question: "Nonce giúp chống replay hiệu quả khi server thực hiện bước nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ kiểm tra nonce có đúng độ dài đã quy định."
+            explanation: "Sai: Kiểm tra định dạng hay độ dài chỉ xác nhận cấu trúc chuỗi nonce; nếu không lưu trạng thái đã dùng, attacker vẫn gửi lại được cùng nonce hợp lệ đó."
+          - id: B
+            answer: "Theo dõi nonce đã dùng và từ chối lần xuất hiện lại."
+            explanation: "Đúng: Server phải lưu lại các nonce đã tiếp nhận trong cửa sổ timestamp và từ chối ngay khi cùng phạm vi/nonce xuất hiện lần thứ hai."
+          - id: C
+            answer: "Sinh nonce mới sau khi nghiệp vụ của request hoàn tất."
+            explanation: "Sai: Sinh nonce mới sau khi xử lý xong không ngăn được request hiện tại hoặc request gửi song song bị phát lại trước đó."
+          - id: D
+            answer: "Chấp nhận nonce lặp nếu timestamp vẫn còn hiệu lực."
+            explanation: "Sai: Chấp nhận nonce lặp lại trong cửa sổ timestamp sẽ vô hiệu hóa hoàn toàn mục đích chống replay của cơ chế nonce."
+        correctAnswerId: B
+      - index: 2
+        question: "Request có timestamp còn trong cửa sổ cho phép nhưng đã được gửi trước đó. Điều gì xảy ra nếu chỉ kiểm tra timestamp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Request luôn bị từ chối vì timestamp đã từng được ghi nhận."
+            explanation: "Sai: Nếu hệ thống không lưu vết nonce hay định danh request đã xử lý, việc kiểm tra timestamp đơn thuần không biết request đó đã từng chạy trước đó hay chưa."
+          - id: B
+            answer: "HMAC tự nhận ra request đã được xử lý ở lần trước."
+            explanation: "Sai: HMAC là hàm xác thực không trạng thái (stateless); cùng dữ liệu và secret luôn tạo ra cùng MAC và tự nó không phát hiện được replay."
+          - id: C
+            answer: "Request được xem là mới nếu body không thay đổi."
+            explanation: "Sai: Tính mới của request không được suy ra từ việc body giống hay khác nhau; một request lặp y hệt body vẫn là replay nếu chỉ dựa vào timestamp."
+          - id: D
+            answer: "Replay vẫn có thể xảy ra trong cửa sổ timestamp hợp lệ."
+            explanation: "Đúng: Vì kiểm tra timestamp không lưu trạng thái từng request, mọi bản sao phát lại trong khi timestamp còn hiệu lực đều vượt qua bước xác minh và gây replay."
+        correctAnswerId: D
+      - index: 3
+        question: "Trong hệ thống nhiều replica, nonce store nên bảo đảm đặc tính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi replica giữ danh sách nonce riêng để tránh tranh chấp."
+            explanation: "Sai: Nếu mỗi replica giữ danh sách nonce cục bộ, attacker có thể gửi lại cùng request tới một replica khác mà vẫn qua kiểm tra."
+          - id: B
+            answer: "Nonce chỉ được ghi sau khi nghiệp vụ hoàn tất thành công."
+            explanation: "Sai: Ghi nonce sau khi nghiệp vụ hoàn tất tạo ra race condition: hai request replay gửi song song sẽ cùng vượt qua kiểm tra trước khi bản ghi được lưu."
+          - id: C
+            answer: "Dùng store chung với thao tác check-and-set atomic."
+            explanation: "Đúng: Toàn bộ replica cần chia sẻ một nonce store dùng chung và thực hiện kiểm tra-và-ghi nguyên tử (như SET NX với TTL) để chặn mọi request trùng đồng thời."
+          - id: D
+            answer: "Mỗi node tự đặt TTL khác nhau tùy theo tải hiện tại."
+            explanation: "Sai: Đặt TTL nhỏ hơn cửa sổ timestamp tùy theo tải có thể khiến nonce bị xóa sớm khi timestamp vẫn còn hiệu lực, mở lại lỗ hổng replay."
+        correctAnswerId: C
+      - index: 4
+        question: "Client và server có clock skew nhỏ. Chính sách timestamp nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đồng bộ clock và đặt giới hạn skew rõ ràng."
+            explanation: "Đúng: Đồng bộ đồng hồ hệ thống qua NTP/chrony và cấu hình ngưỡng dung sai clock skew tối thiểu, rõ ràng (cả quá khứ lẫn tương lai gần) để vừa ổn định vừa an toàn."
+          - id: B
+            answer: "Chấp nhận mọi timestamp để tránh lỗi do đồng hồ lệch."
+            explanation: "Sai: Chấp nhận mọi timestamp không giới hạn sẽ mở rộng cửa sổ replay vô hạn, làm vô hiệu tác dụng giới hạn tuổi request."
+          - id: C
+            answer: "Dùng thời gian client làm nguồn chuẩn cho toàn hệ thống."
+            explanation: "Sai: Tin đồng hồ phía client làm chuẩn cho phép kẻ tấn công đặt thời gian tùy ý để vượt qua chính sách hết hạn."
+          - id: D
+            answer: "Tăng cửa sổ vô hạn và chỉ dựa vào HMAC chống replay."
+            explanation: "Sai: HMAC không có khả năng tự chống replay; mở cửa sổ vô hạn khiến request hợp lệ cũ có thể bị phát lại mãi mãi."
+        correctAnswerId: A
+      - index: 5
+        question: "Nonce chống replay và idempotency key có vai trò khác nhau thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nonce chặn request lặp; idempotency key kiểm soát lặp tác vụ."
+            explanation: "Đúng: Nonce thuộc lớp bảo mật nhằm từ chối các HTTP request bị phát lại (replay), còn idempotency key thuộc lớp nghiệp vụ giúp client retry an toàn mà không tạo tác vụ trùng."
+          - id: B
+            answer: "Nonce bảo đảm giao dịch chỉ chạy một lần; idempotency key ký body."
+            explanation: "Sai: Nonce không tự bảo đảm giao dịch chỉ chạy một lần nếu client chủ động retry với request mới, và idempotency key không phải cơ chế ký body."
+          - id: C
+            answer: "Hai giá trị luôn thay thế nhau nếu đều được sinh ngẫu nhiên."
+            explanation: "Sai: Dù đều có thể sinh ngẫu nhiên, mục đích sử dụng trái ngược nhau: retry hợp lệ cần giữ nguyên idempotency key nhưng vẫn phải dùng nonce mới và chữ ký mới."
+          - id: D
+            answer: "Idempotency key xác minh secret còn nonce cấp quyền truy cập."
+            explanation: "Sai: Cả idempotency key lẫn nonce đều không thay thế bước xác minh secret hay làm nhiệm vụ phân quyền truy cập."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "Quản lý Secret, Key Rotation, HKDF và Phân quyền"
+    questions:
+      - index: 0
+        question: "Nơi nào phù hợp để lưu shared secret dùng xác minh HMAC?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trong source repository để mọi replica dễ đồng bộ cấu hình."
+            explanation: "Sai: Lưu secret dạng plaintext trong source repository làm lộ khóa cho mọi người có quyền đọc mã nguồn hoặc lịch sử Git."
+          - id: B
+            answer: "Trong secret manager hoặc HSM với quyền truy cập tối thiểu."
+            explanation: "Đúng: Lưu trữ trong secret manager chuyên dụng hoặc HSM kết hợp kiểm soát truy cập tối thiểu (least privilege) và audit log giúp bảo vệ khóa khỏi rò rỉ."
+          - id: C
+            answer: "Trong query string để proxy chuyển tiếp tới backend xử lý."
+            explanation: "Sai: Đặt shared secret vào query string khiến khóa xuất hiện trong URL, access log của proxy/server và lịch sử trình duyệt, gây lộ khóa trực tiếp."
+          - id: D
+            answer: "Trong log khởi động để hỗ trợ khôi phục khi mất cấu hình."
+            explanation: "Sai: Ghi secret ra log khởi động khiến bất kỳ ai hoặc hệ thống thu thập log nào cũng có thể đọc được khóa bí mật."
+        correctAnswerId: B
+      - index: 1
+        question: "Khi xoay vòng HMAC key, cách triển khai giảm gián đoạn phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay key đồng thời và từ chối mọi request dùng key cũ ngay."
+            explanation: "Sai: Ngắt ngay key cũ cùng lúc phát hành key mới sẽ làm lỗi toàn bộ request đang trên đường truyền hoặc từ client chưa kịp cập nhật cấu hình."
+          - id: B
+            answer: "Chấp nhận mọi key cũ vô thời hạn để tránh lỗi phía client."
+            explanation: "Sai: Giữ key cũ hoạt động vô thời hạn làm mất ý nghĩa của key rotation vì khóa cũ bị lộ hoặc hết chuẩn vẫn tiếp tục bị lạm dụng."
+          - id: C
+            answer: "Dùng một secret chung cho mọi client trong thời gian chuyển đổi."
+            explanation: "Sai: Gom mọi client về một secret chung làm phá vỡ nguyên tắc cô lập khóa và tăng phạm vi ảnh hưởng nếu secret đó bị lộ."
+          - id: D
+            answer: "Hỗ trợ key mới và cũ trong cửa sổ giới hạn rồi thu hồi key cũ."
+            explanation: "Đúng: Áp dụng cửa sổ chuyển tiếp hỗ trợ song song cả key mới và key cũ (phân biệt qua Key ID), chuyển client sang key mới rồi mới thu hồi hẳn key cũ."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi nghi ngờ shared secret đã bị lộ, hành động ưu tiên là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ đổi key ID để giữ nguyên secret đang bị lộ."
+            explanation: "Sai: Chỉ đổi Key ID mà giữ nguyên giá trị secret không loại bỏ được khả năng kẻ tấn công tiếp tục tạo chữ ký hợp lệ bằng secret cũ."
+          - id: B
+            answer: "Thu hồi/thay key, khoanh vùng và điều tra request."
+            explanation: "Đúng: Phải thu hồi ngay khóa bị nghi lộ và cấp khóa thay thế, đồng thời khoanh vùng phạm vi ảnh hưởng và điều tra audit log các request đã dùng khóa đó."
+          - id: C
+            answer: "Tăng timestamp window để client có thêm thời gian cập nhật."
+            explanation: "Sai: Nới rộng timestamp window khi khóa bị lộ càng tạo thêm thời gian và cơ hội cho kẻ tấn công phát lại hoặc gửi request giả mạo."
+          - id: D
+            answer: "Tắt kiểm tra HMAC tạm thời để tránh gián đoạn dịch vụ."
+            explanation: "Sai: Tắt kiểm tra HMAC sẽ bỏ hoàn toàn lớp xác thực, cho phép mọi tác nhân chưa xác thực gửi request vào hệ thống."
+        correctAnswerId: B
+      - index: 3
+        question: "Muốn tạo khóa HMAC riêng cho từng mục đích từ một secret gốc, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng nguyên secret gốc cho mọi giao thức và endpoint."
+            explanation: "Sai: Dùng cùng một secret gốc cho nhiều giao thức hoặc ngữ cảnh khác nhau có nguy cơ nhầm lẫn chữ ký giữa các ngữ cảnh (cross-protocol attack)."
+          - id: B
+            answer: "Nối secret với timestamp mỗi lần request để tạo khóa mới."
+            explanation: "Sai: Tự nối secret với timestamp bằng chuỗi thông thường không phải hàm dẫn xuất khóa chuẩn mật mã (KDF) và khiến server khó quản lý khóa dẫn xuất ổn định."
+          - id: C
+            answer: "Dùng HKDF với context riêng cho từng mục đích."
+            explanation: "Đúng: Sử dụng HKDF (HMAC-based Key Derivation Function) với tham số info/context riêng biệt cho từng mục đích để tách biệt mật mã các khóa con từ một secret gốc."
+          - id: D
+            answer: "Hash secret một lần rồi dùng cùng digest cho mọi client."
+            explanation: "Sai: Băm secret một lần bằng hàm hash thường cho mọi client khiến toàn bộ client dùng chung một khóa dẫn xuất và không đạt được phân tách ngữ cảnh."
+        correctAnswerId: C
+      - index: 4
+        question: "Vì sao nên cấp shared secret riêng cho từng client tích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn blast radius và thu hồi từng client độc lập."
+            explanation: "Đúng: Secret riêng giúp giới hạn phạm vi ảnh hưởng (blast radius) khi một client bị xâm nhập, cho phép thu hồi và xoay vòng khóa độc lập mà không ảnh hưởng client khác."
+          - id: B
+            answer: "Giúp mọi client tạo cùng một MAC cho cùng request."
+            explanation: "Sai: Nếu mọi client tạo ra cùng một MAC cho cùng request thì verifier không thể phân biệt chính xác client nào đã ký gửi request."
+          - id: C
+            answer: "Loại bỏ nhu cầu xác minh key ID khi nhận request."
+            explanation: "Sai: Cấp secret riêng cho từng client vẫn cần Key ID để verifier tra cứu đúng secret tương ứng thay vì thử toàn bộ danh sách khóa."
+          - id: D
+            answer: "Cho phép client tự chia sẻ secret với các tenant khác."
+            explanation: "Sai: Shared secret phải giữ bí mật tuyệt đối cho từng client được cấp, không được chia sẻ ngang hàng giữa các tenant."
+        correctAnswerId: A
+      - index: 5
+        question: "Hai tenant dùng chung HMAC secret. Rủi ro chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "HMAC-SHA-256 không thể xử lý nhiều tenant cùng lúc."
+            explanation: "Sai: Thuật toán HMAC-SHA-256 chỉ xử lý phép tính mật mã trên khóa và dữ liệu, không có giới hạn kỹ thuật nào theo số lượng tenant."
+          - id: B
+            answer: "Timestamp của tenant này tự động làm hết hạn key kia."
+            explanation: "Sai: Timestamp là thành phần gắn theo từng request riêng lẻ để kiểm tra độ mới, không làm hết hạn khóa của tenant khác."
+          - id: C
+            answer: "Query string của hai tenant luôn được chuẩn hóa giống nhau."
+            explanation: "Sai: Quy tắc chuẩn hóa query string phụ thuộc hợp đồng ký chung, không phải rủi ro bảo mật phát sinh từ việc dùng chung secret."
+          - id: D
+            answer: "Lộ secret ở một tenant có thể giả mạo request tenant khác."
+            explanation: "Đúng: Khi dùng chung một secret, nếu một tenant bị lộ khóa hoặc cố ý lạm dụng, kẻ tấn công có thể ký giả mạo request hợp lệ dưới danh nghĩa tenant khác."
+        correctAnswerId: D
+      - index: 6
+        question: "Một request có HMAC hợp lệ chứng minh điều gì về quyền truy cập?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Người dùng cuối đã đăng nhập bằng MFA."
+            explanation: "Sai: Chữ ký HMAC trên HTTP request xác nhận bên gửi biết shared secret (thường là dịch vụ/client), không chứng minh người dùng cuối đã xác thực MFA."
+          - id: B
+            answer: "Client được phép đọc và sửa mọi tài nguyên của hệ thống."
+            explanation: "Sai: Xác thực chữ ký thành công không đồng nghĩa client có toàn quyền đọc/ghi; hệ thống vẫn phải kiểm tra chính sách phân quyền cho từng tài nguyên."
+          - id: C
+            answer: "HMAC chứng minh biết secret, không cấp quyền."
+            explanation: "Đúng: HMAC hợp lệ chỉ giải quyết bài toán xác thực (authentication) và toàn vẹn dữ liệu rằng bên gửi nắm secret; việc cấp quyền (authorization) là bước kiểm tra tách biệt."
+          - id: D
+            answer: "Request được mã hóa và không thể bị đọc trên mạng."
+            explanation: "Sai: HMAC không mã hóa nội dung request; tính bí mật trên đường truyền vẫn phụ thuộc vào giao thức mã hóa như TLS."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "Proxy, Gateway và Chuẩn hóa HTTP Header / Body"
+    questions:
+      - index: 0
+        question: "Nếu Host header và X-Forwarded-Host do client tự gửi, verifier nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tin mọi forwarded header vì proxy thường thêm chúng."
+            explanation: "Sai: Tin mặc định mọi header X-Forwarded-* cho phép client giả mạo header này từ bên ngoài để đánh lừa verifier về host đích."
+          - id: B
+            answer: "Chọn giá trị dài nhất để tránh header bị cắt."
+            explanation: "Sai: Chọn giá trị dài nhất không có cơ sở tin cậy nào và dễ bị kẻ tấn công thao túng bằng cách gửi chuỗi giả mạo dài hơn."
+          - id: C
+            answer: "Dùng Host bất kỳ vì HMAC chỉ phụ thuộc vào body."
+            explanation: "Sai: Nếu Host không được đưa vào canonical request hoặc xử lý nhất quán, request có thể bị chuyển hướng/phát lại sang virtual host khác."
+          - id: D
+            answer: "Chỉ tin proxy tin cậy và quy định header được ký."
+            explanation: "Đúng: Chỉ chấp nhận giá trị forwarded từ các reverse proxy nằm trong danh sách tin cậy đã strip/overwrite input client, và quy định rõ header nào được đưa vào hợp đồng ký."
+        correctAnswerId: D
+      - index: 1
+        question: "Gateway rewrite path trước khi backend xác minh HMAC. Cách thiết kế nào tránh signature mismatch?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Backend tự đoán path ban đầu từ route name nội bộ."
+            explanation: "Sai: Backend tự suy đoán path gốc từ tên route nội bộ rất dễ sai lệch khi có nhiều quy tắc rewrite, tham số động hoặc encoding đặc biệt."
+          - id: B
+            answer: "Chốt điểm canonicalize và dùng cùng path hai phía."
+            explanation: "Đúng: Cần xác định rõ điểm xác minh (tại gateway trước rewrite hoặc truyền canonical path gốc tin cậy xuống backend) để cả bên ký và bên xác minh dùng cùng một chuỗi path."
+          - id: C
+            answer: "Bỏ path khỏi canonical request trong mọi trường hợp."
+            explanation: "Sai: Bỏ path khỏi canonical request khiến kẻ tấn công có thể chuyển chữ ký hợp lệ của endpoint này sang gọi endpoint khác trên cùng server."
+          - id: D
+            answer: "Decode path nhiều lần ở backend để khôi phục chuỗi gốc."
+            explanation: "Sai: Decode path nhiều lần không khôi phục được phần path đã bị gateway rewrite/cắt bỏ và còn gây rủi ro lệch chuẩn encoding."
+        correctAnswerId: B
+      - index: 2
+        question: "Request chứa hai header cùng tên nhưng khác giá trị. Chính sách nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn lấy header cuối vì mọi HTTP server xử lý giống nhau."
+            explanation: "Sai: Các HTTP server và proxy khác nhau có thể chọn header đầu, header cuối hoặc gộp lại; giả định luôn lấy header cuối dẫn tới HTTP header smuggling."
+          - id: B
+            answer: "Ghép hai value bằng dấu phẩy mà không xét semantics."
+            explanation: "Sai: Ghép mọi giá trị bằng dấu phẩy mà không xét ngữ nghĩa có thể làm hỏng hoặc hiểu sai các header đơn trị như Authorization hay Host."
+          - id: C
+            answer: "Từ chối header mơ hồ hoặc chuẩn hóa theo quy tắc."
+            explanation: "Đúng: Hợp đồng xác thực nên từ chối thẳng các request có header được ký bị lặp mơ hồ, hoặc áp dụng quy tắc chuẩn hóa/gộp đồng nhất ở cả verifier và tầng ứng dụng."
+          - id: D
+            answer: "Ký header đầu tiên nhưng ứng dụng lại sử dụng header cuối."
+            explanation: "Sai: Nếu verifier ký header đầu nhưng ứng dụng đọc header cuối, kẻ tấn công có thể chèn giá trị độc hại vào header cuối mà vẫn qua kiểm tra HMAC."
+        correctAnswerId: C
+      - index: 3
+        question: "Proxy giải nén Content-Encoding trước khi backend xác minh body digest. Hợp đồng ký nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ digest body vì proxy đã thay đổi nội dung truyền."
+            explanation: "Sai: Bỏ digest body sẽ mất hoàn toàn khả năng bảo vệ tính toàn vẹn của payload trước hành vi sửa đổi trên đường truyền."
+          - id: B
+            answer: "Quy định rõ ký byte trước hay sau giải nén và giữ nhất quán."
+            explanation: "Đúng: Hợp đồng phải chốt rõ body digest được tính trên byte nén trước khi gửi hay byte sau giải nén, và đặt điểm xác minh phù hợp để proxy không làm lệch dữ liệu."
+          - id: C
+            answer: "Ký kích thước compressed body nhưng xác minh body đã giải nén."
+            explanation: "Sai: Ký kích thước chuỗi nén nhưng đối chiếu với nội dung đã giải nén chắc chắn gây mismatch và không bảo vệ nội dung thực của body."
+          - id: D
+            answer: "Parse body thành object rồi bỏ qua encoding ban đầu."
+            explanation: "Sai: Parse thành object khiến kết quả phụ thuộc vào bộ parser của từng ngôn ngữ và không khớp với chuỗi byte gốc mà client đã hash."
+        correctAnswerId: B
+      - index: 4
+        question: "HTTP chunked transfer encoding ảnh hưởng canonical body thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ký entity body sau khi bỏ framing truyền tải."
+            explanation: "Đúng: Chunked là cơ chế đóng khung ở tầng truyền tải (hop-by-hop) và proxy có thể gộp/chia lại các chunk; do đó chữ ký phải tính trên entity body sau khi gỡ framing."
+          - id: B
+            answer: "Ký từng chunk cùng delimiter do transport tự sinh ra."
+            explanation: "Sai: Ký cả kích thước chunk và ký tự phân cách (CRLF) của transport sẽ làm hỏng chữ ký ngay khi proxy trung gian thay đổi cách phân mảnh gói tin."
+          - id: C
+            answer: "Dùng chunk size làm nonce để tránh request bị gửi lại."
+            explanation: "Sai: Kích thước chunk do lớp truyền tải HTTP tạo ra và dễ dự đoán hoặc bị sửa bởi proxy, hoàn toàn không phải giá trị ngẫu nhiên để làm nonce."
+          - id: D
+            answer: "Loại body khỏi chữ ký vì chunked không có Content-Length."
+            explanation: "Sai: Không có Content-Length không ngăn cản việc đọc trọn entity body để tính digest hay stream-hash phục vụ xác minh chữ ký."
+        correctAnswerId: A
+      - index: 5
+        question: "Tên HTTP header không phân biệt hoa thường. Canonicalization nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuẩn hóa tên header cố định và xử lý value theo quy tắc."
+            explanation: "Đúng: Chuẩn hóa tên header về một dạng cố định (thường là chữ thường) theo hợp đồng, còn giá trị header chỉ xử lý khoảng trắng/thứ tự theo đúng quy tắc để giữ nguyên ngữ nghĩa."
+          - id: B
+            answer: "Chuyển cả tên header và mọi value sang chữ thường."
+            explanation: "Sai: Giá trị của nhiều header (như token, chữ ký, đường dẫn hoặc dữ liệu Base64) phân biệt hoa thường; ép giá trị sang chữ thường sẽ làm hỏng dữ liệu và gây lệch MAC."
+          - id: C
+            answer: "Giữ nguyên byte tên header do từng client gửi lên."
+            explanation: "Sai: Giữ nguyên kiểu viết hoa thường của tên header theo từng client khiến proxy chuẩn hóa tên header sang lowercase/titlecase sẽ làm sai chữ ký."
+          - id: D
+            answer: "Bỏ header khỏi canonical request nếu cách viết hoa khác nhau."
+            explanation: "Sai: Loại bỏ header khỏi chữ ký khi viết hoa khác nhau sẽ vô hiệu hóa việc bảo vệ tính toàn vẹn của các header quan trọng đó."
+        correctAnswerId: A
+      - index: 6
+        question: "Khi ký một tập header, cách chọn header nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ký mọi header hop-by-hop mà proxy có thể tự thay đổi."
+            explanation: "Sai: Các header hop-by-hop (như Connection, Keep-Alive, Transfer-Encoding) thường xuyên bị proxy chỉnh sửa hoặc gỡ bỏ trên đường truyền, gây lỗi chữ ký."
+          - id: B
+            answer: "Chỉ ký User-Agent vì header này xác định phần mềm client."
+            explanation: "Sai: Chỉ ký User-Agent bỏ sót các header định danh quan trọng như Host, Timestamp, Nonce hay Content-Type, khiến chúng dễ bị thay đổi mà không bị phát hiện."
+          - id: C
+            answer: "Ký một header bất kỳ để giảm kích thước canonical request."
+            explanation: "Sai: Chọn ngẫu nhiên một header không bảo vệ được các metadata thiết yếu của request và tạo lỗ hổng chèn hoặc sửa đổi header."
+          - id: D
+            answer: "Liệt kê header cần ký; loại header proxy tự đổi."
+            explanation: "Đúng: Chỉ định rõ danh sách header bắt buộc và tùy chọn được ký (như Host, Timestamp, Nonce, Content-Digest) đồng thời loại trừ các header hop-by-hop do proxy thay đổi."
+        correctAnswerId: D
+  - groupID: 5
+    groupName: "Hardening Verifier, Streaming, Versioning và Tin cậy nội bộ"
+    questions:
+      - index: 0
+        question: "Thông báo lỗi xác minh HMAC nên được thiết kế thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trả MAC kỳ vọng để client tự so sánh và sửa request."
+            explanation: "Sai: Trả về MAC kỳ vọng do server tự tính cho phép kẻ tấn công lấy ngay chữ ký hợp lệ cho bất kỳ request giả mạo nào."
+          - id: B
+            answer: "Phân biệt chi tiết key không tồn tại và MAC sai cho mọi caller."
+            explanation: "Sai: Trả lỗi phân biệt rõ key không tồn tại với sai chữ ký giúp kẻ tấn công dò tìm (enumerate) danh sách Key ID đang hoạt động."
+          - id: C
+            answer: "Trả lỗi chung, log chi tiết có kiểm soát và không lộ secret."
+            explanation: "Đúng: Chỉ trả mã lỗi và thông điệp chung cho client (ví dụ 401 Unauthorized), đồng thời ghi log chẩn đoán có kiểm soát ở nội bộ và tuyệt đối không ghi secret hay MAC kỳ vọng."
+          - id: D
+            answer: "Trả canonical request cùng thông tin secret để tiện debug."
+            explanation: "Sai: Phơi bày canonical request và thông tin secret trong response giúp kẻ tấn công nắm rõ cấu trúc ký và đánh cắp khóa bí mật."
+        correctAnswerId: C
+      - index: 1
+        question: "Client gửi trường thuật toán trong header. Verifier nên chọn thuật toán ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chấp nhận bất kỳ thuật toán nào client khai báo trong request."
+            explanation: "Sai: Tin hoàn toàn vào thuật toán do client khai báo mở ra lỗ hổng algorithm downgrade (chẳng hạn ép server dùng hàm băm yếu đã bị bẻ gãy)."
+          - id: B
+            answer: "Thử lần lượt mọi thuật toán cho tới khi có MAC khớp."
+            explanation: "Sai: Thử lần lượt mọi thuật toán tốn tài nguyên CPU, dễ bị lạm dụng làm tăng độ trễ (DoS) và vẫn có thể chấp nhận nhầm thuật toán yếu."
+          - id: C
+            answer: "Dùng allowlist thuật toán do server quy định."
+            explanation: "Đúng: Verifier phải đối chiếu trường thuật toán (hoặc cấu hình gắn với Key ID) với danh sách allowlist thuật toán mạnh do server quy định và từ chối mọi thuật toán ngoài danh sách."
+          - id: D
+            answer: "Bỏ qua key ID và suy ra thuật toán từ độ dài chữ ký."
+            explanation: "Sai: Bỏ qua Key ID và đoán thuật toán theo độ dài MAC không xác định được đúng khóa và có thể nhầm lẫn giữa các hàm băm cùng độ dài đầu ra."
+        correctAnswerId: C
+      - index: 2
+        question: "Body lớn được truyền dạng stream. Cách xác minh nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác minh MAC từ vài byte đầu rồi xử lý phần body còn lại."
+            explanation: "Sai: Chỉ xác minh vài byte đầu khiến phần lớn dữ liệu body phía sau không được kiểm tra toàn vẹn, cho phép kẻ tấn công chèn nội dung độc hại ở phần đuôi."
+          - id: B
+            answer: "Hash theo stream; chỉ xử lý sau khi xác minh."
+            explanation: "Đúng: Cập nhật bộ băm (streaming hash) hoặc lưu tạm an toàn khi đọc từng chunk, và chỉ chuyển payload sang bước xử lý nghiệp vụ sau khi xác minh xong chữ ký toàn vẹn."
+          - id: C
+            answer: "Bỏ body khỏi chữ ký vì buffer toàn bộ sẽ tốn bộ nhớ."
+            explanation: "Sai: Bỏ body khỏi chữ ký trên request lớn cho phép sửa đổi tự do nội dung payload mà hệ thống không hề phát hiện."
+          - id: D
+            answer: "Tin Content-Length thay cho kiểm tra byte body thực tế."
+            explanation: "Sai: Header Content-Length chỉ khai báo độ dài dự kiến và có thể bị giả mạo nếu không được bảo vệ cùng toàn bộ byte body thực tế."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi dùng thư viện constant-time compare, điều kiện nào vẫn cần kiểm tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không cần kiểm tra định dạng vì thư viện tự chuẩn hóa mọi input."
+            explanation: "Sai: Các hàm constant-time compare thường chỉ bảo đảm không rò rỉ thời gian khi dữ liệu đã được giải mã chuẩn xác và khớp độ dài kỳ vọng."
+          - id: B
+            answer: "Chỉ kiểm tra byte đầu của MAC trước khi gọi thư viện."
+            explanation: "Sai: Kiểm tra riêng byte đầu trước khi gọi constant-time compare làm mất tính constant-time vì nhánh trả về sớm tiết lộ byte đầu đúng hay sai."
+          - id: C
+            answer: "Chuyển MAC thành Unicode string để so sánh không phân biệt hoa."
+            explanation: "Sai: Chuỗi MAC dạng hex/Base64 không nên xử lý kiểu văn bản không phân biệt hoa thường vì làm biến đổi byte giá trị MAC gốc."
+          - id: D
+            answer: "Kiểm tra độ dài và encoding trước constant-time compare."
+            explanation: "Đúng: Phải validate định dạng encoding (Base64/Base64URL/hex), decode về mảng byte và kiểm tra độ dài chuẩn (ví dụ 32 byte với HMAC-SHA-256) trước khi so sánh constant-time."
+        correctAnswerId: D
+      - index: 4
+        question: "Vì sao canonicalization protocol nên có version được ký?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để server tự bỏ qua các trường không tương thích với client."
+            explanation: "Sai: Việc bỏ qua các trường không tương thích sẽ làm sai lệch hợp đồng xác thực thay vì giúp hai bên đồng nhất cách tính chữ ký."
+          - id: B
+            answer: "Để hai phía chọn đúng quy tắc và tránh downgrade chuẩn yếu."
+            explanation: "Đúng: Đưa version giao thức vào dữ liệu được ký giúp hai bên áp dụng đúng quy tắc chuẩn hóa khi nâng cấp hệ thống và ngăn attacker hạ cấp về phiên bản cũ yếu hơn."
+          - id: C
+            answer: "Để tăng độ dài HMAC mà không cần đổi thuật toán."
+            explanation: "Sai: Version là metadata kiểm soát quy tắc canonicalization, hoàn toàn không làm thay đổi độ dài đầu ra của hàm HMAC."
+          - id: D
+            answer: "Để key ID thay thế được timestamp và nonce trong request."
+            explanation: "Sai: Version không có tác dụng tra cứu khóa hay chống replay nên không thể thay thế cho Key ID, timestamp và nonce."
+        correctAnswerId: B
+      - index: 5
+        question: "Gateway đã xác minh HMAC rồi gửi header X-Client-Identity tới backend. Điều kiện nào giúp backend tin header này?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tin header chỉ từ gateway xác thực; chặn truy cập trực tiếp."
+            explanation: "Đúng: Backend phải chặn truy cập trực tiếp từ ngoài (bằng network policy hoặc mTLS) và strip/overwrite mọi header danh tính nội bộ từ client ở lớp gateway."
+          - id: B
+            answer: "Tin header từ mọi nguồn vì tên header khó đoán từ bên ngoài."
+            explanation: "Sai: Tên header nội bộ rất dễ bị đoán hoặc phát hiện; nếu backend nhận request trực tiếp không qua gateway, kẻ tấn công có thể tự giả mạo X-Client-Identity."
+          - id: C
+            answer: "Client được tự gửi header đó nếu HMAC ở gateway hợp lệ."
+            explanation: "Sai: Cho phép client tự gửi header danh tính nội bộ kể cả khi HMAC hợp lệ tạo điều kiện leo thang đặc quyền nếu gateway không ghi đè header đó."
+          - id: D
+            answer: "Bỏ xác thực TLS nội bộ để giảm độ trễ truyền tải giữa dịch vụ."
+            explanation: "Sai: Bỏ xác thực kênh nội bộ (như mTLS) khiến bất kỳ thành phần nào trong mạng nội bộ cũng có thể gửi giả mạo header danh tính tới backend."
+        correctAnswerId: A

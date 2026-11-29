@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Datadog Agent, Integration, Autodiscovery và DogStatsD"
+    questions:
+      - index: 0
+        question: "Datadog Agent trên host thường đảm nhiệm vai trò nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy dashboard query trên host rồi gửi biểu đồ lên Datadog."
+            explanation: "Sai. Truy vấn và dựng biểu đồ dashboard được thực thi trên nền tảng Datadog cloud sau khi dữ liệu đã được gửi lên."
+          - id: B
+            answer: "Thu thập metric và event rồi chuyển dữ liệu lên Datadog."
+            explanation: "Đúng. Datadog Agent chạy trực tiếp trên host hoặc container để thu thập system/integration metrics, logs, traces và events rồi đẩy qua HTTPS lên Datadog intake."
+          - id: C
+            answer: "Đánh giá monitor và gửi thông báo khi metric vượt ngưỡng."
+            explanation: "Sai. Đánh giá điều kiện monitor và gửi cảnh báo tới Slack, email hay PagerDuty diễn ra tập trung trên backend của Datadog."
+          - id: D
+            answer: "Lưu metric và trace dài hạn trên host để Grafana truy vấn."
+            explanation: "Sai. Datadog Agent chỉ tạm giữ dữ liệu ngắn hạn trong bộ nhớ đệm khi gửi lên Datadog chứ không đóng vai trò cơ sở dữ liệu lưu trữ dài hạn."
+        correctAnswerId: B
+      - index: 1
+        question: "Trong kiến trúc Agent, Collector và Forwarder khác nhau thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Collector chạy checks; Forwarder gửi payload tới Datadog."
+            explanation: "Đúng. Collector chịu trách nhiệm thu thập chỉ số hệ thống và thực thi các integration checks, còn Forwarder tiếp nhận payload đó (cùng dữ liệu DogStatsD) và gửi qua HTTPS lên Datadog."
+          - id: B
+            answer: "Collector tạo span; Forwarder tự instrument thư viện ứng dụng."
+            explanation: "Sai. Việc gắn instrumentation và tạo span trong ứng dụng là nhiệm vụ của Datadog APM tracing library (như dd-trace-java), sau đó gửi tới trace-agent."
+          - id: C
+            answer: "Collector gửi payload; Forwarder chạy checks trên host."
+            explanation: "Sai. Lựa chọn này đảo ngược chức năng của hai thành phần: Collector thu thập bằng checks còn Forwarder đảm nhiệm truyền dữ liệu ra ngoài."
+          - id: D
+            answer: "Collector đánh giá monitor; Forwarder gửi cảnh báo tới team."
+            explanation: "Sai. Cả đánh giá monitor lẫn gửi thông báo cảnh báo đều nằm trên phía nền tảng cloud Datadog, không chạy bên trong Agent trên host."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi muốn thu metric từ một database được Datadog hỗ trợ, thường cấu hình gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bật core system check rồi mong nó thu metric database."
+            explanation: "Sai. System check mặc định chỉ đo CPU, RAM, disk, network của hệ điều hành chứ không kết nối vào PostgreSQL hay MySQL để lấy thông số truy vấn."
+          - id: B
+            answer: "Tạo monitor log để Datadog tự sinh metric database."
+            explanation: "Sai. Log monitor chỉ cảnh báo theo dòng log, không kết nối trực tiếp vào database engine để thu thập bộ đếm hiệu năng chuyên sâu."
+          - id: C
+            answer: "Bật integration check phù hợp trong Datadog Agent."
+            explanation: "Đúng. Cần khai báo file cấu hình trong thư mục conf.d (như postgres.d/conf.yaml) với thông tin kết nối giám sát để Agent chạy đúng integration check thu thập metric database."
+          - id: D
+            answer: "Gắn database name thành host tag để Agent tự nhận diện."
+            explanation: "Sai. Host tag chỉ gắn siêu dữ liệu mô tả cho host, không kích hoạt hay cấp thông tin xác thực cho integration check của database."
+        correctAnswerId: C
+      - index: 3
+        question: "Datadog Autodiscovery trong Kubernetes giúp ích điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự cài sidecar riêng cho mỗi container được phát hiện."
+            explanation: "Sai. Datadog Agent thường chạy dưới dạng DaemonSet trên mỗi node và tự quan sát các container qua socket/API chứ không tiêm thêm sidecar vào từng Pod."
+          - id: B
+            answer: "Tạo monitor mới cho từng Kubernetes Service được phát hiện."
+            explanation: "Sai. Autodiscovery phục vụ tự động hóa việc cấu hình thu thập telemetry ở Agent, không tự tạo monitor cảnh báo cho từng Service."
+          - id: C
+            answer: "Chỉ gắn tag pod mà không áp cấu hình integration check."
+            explanation: "Sai. Mục tiêu chính của Autodiscovery là áp dụng động các template kiểm tra integration (như Redis, Nginx, Postgres) ngay khi Pod mới xuất hiện."
+          - id: D
+            answer: "Phát hiện workload và áp cấu hình integration phù hợp."
+            explanation: "Đúng. Autodiscovery theo dõi các sự kiện tạo/dừng container và đọc Pod annotations (hoặc image/tên) để tự điền IP/port động vào integration template mà không cần cấu hình IP tĩnh."
+        correctAnswerId: D
+      - index: 4
+        question: "Muốn Agent thu log từ host, cần chú ý cấu hình nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo log monitor trước khi cấu hình Agent."
+            explanation: "Sai. Tạo log monitor trên UI mà Agent chưa gửi dữ liệu lên thì monitor sẽ không có log để đánh giá."
+          - id: B
+            answer: "Bật log collection và khai báo nguồn log phù hợp."
+            explanation: "Đúng. Trong datadog.yaml cần bật logs_enabled: true (mặc định tắt ở nhiều bản cài đặt) và khai báo khối logs với type, path, service, source cho tệp hoặc container cần thu."
+          - id: C
+            answer: "Chỉ bật APM trace collection trong SDK ứng dụng."
+            explanation: "Sai. Bật APM chỉ giúp gửi trace và tự gắn trace_id vào log (log injection), không tự cấu hình Agent đọc file log và đẩy lên Datadog Logs."
+          - id: D
+            answer: "Chỉ thêm tag service vào metric của host đó."
+            explanation: "Sai. Gắn tag vào metric không kích hoạt thành phần logs-agent đọc và chuyển tiếp các dòng log từ host."
+        correctAnswerId: B
+      - index: 5
+        question: "DogStatsD thường được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phân tích file log và tự tạo index cho từng dòng."
+            explanation: "Sai. Đọc tệp log là việc của logs-agent và lập chỉ mục thuộc về backend Datadog Logs, không phải chức năng của DogStatsD."
+          - id: B
+            answer: "Nhận custom metrics và events từ ứng dụng qua Agent."
+            explanation: "Đúng. DogStatsD là dịch vụ tương thích StatsD tích hợp sẵn trong Datadog Agent (mặc định cổng UDP 8125 hoặc UDS), giúp ứng dụng gửi nhanh custom metrics, distributions và events mà không bị chặn chờ mạng."
+          - id: C
+            answer: "Quản lý API key và quyền truy cập vào Datadog."
+            explanation: "Sai. API key được cấu hình trong datadog.yaml để Forwarder xác thực khi gửi dữ liệu; DogStatsD chỉ nhận số liệu cục bộ từ ứng dụng."
+          - id: D
+            answer: "Lưu trace span rồi hiển thị service map cho APM."
+            explanation: "Sai. Dữ liệu trace span của APM đi qua trace-agent (thường cổng TCP 8126), không đi qua giao thức DogStatsD."
+        correctAnswerId: B
+      - index: 6
+        question: "Một ứng dụng gửi gauge qua DogStatsD nên hiểu giá trị đó thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tổng số sự kiện tích lũy từ lúc process khởi động."
+            explanation: "Sai. Đếm tổng số lần sự kiện tăng dần phù hợp với kiểu count hoặc monotonic counter chứ không phải ý nghĩa của gauge."
+          - id: B
+            answer: "Số request trung bình mỗi giây trong toàn bộ cluster."
+            explanation: "Sai. Một gauge đơn lẻ chỉ phản ánh giá trị tức thời của lần ghi mẫu đó tại thời điểm gửi, không tự tính trung bình cộng dồn toàn cluster theo giây."
+          - id: C
+            answer: "Giá trị đo tại thời điểm gửi, như độ dài queue hiện tại."
+            explanation: "Đúng. Gauge biểu diễn ảnh chụp một đại lượng tức thời có thể tăng hoặc giảm (ví dụ số kết nối mở, độ sâu hàng đợi, mức sử dụng bộ nhớ) tại thời điểm đo."
+          - id: D
+            answer: "Tỷ lệ phần trăm trace được giữ lại sau sampling."
+            explanation: "Sai. Tỷ lệ sampling của APM là cấu hình hoặc metadata của tracer, không phải bản chất chung của kiểu dữ liệu gauge trong DogStatsD."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Unified Service Tagging, Custom Metrics và Kiểm soát Cardinality"
+    questions:
+      - index: 0
+        question: "Unified Service Tagging thường dựa trên ba tag nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "pod, container_id và span_id cho mọi metric."
+            explanation: "Sai. Gắn span_id vào metric sẽ gây nổ cardinality, còn pod và container_id là nhãn hạ tầng chứ không phải ba thẻ cốt lõi của Unified Service Tagging."
+          - id: B
+            answer: "host, region và request_id để phân biệt từng request."
+            explanation: "Sai. Request ID không dùng cho metric tag, và ba thẻ chuẩn của Unified Service Tagging không phải host, region, request_id."
+          - id: C
+            answer: "team, dashboard và monitor để gom tài nguyên."
+            explanation: "Sai. Đây là các thẻ tổ chức quản trị, không phải chuẩn Unified Service Tagging dùng để liên kết telemetry runtime của dịch vụ."
+          - id: D
+            answer: "env, service và version để liên kết telemetry."
+            explanation: "Đúng. Datadog chuẩn hóa ba tag env, service và version (thường cấu hình qua biến DD_ENV, DD_SERVICE, DD_VERSION) để nối liền mạch metrics, logs, APM traces và profiles của cùng một phiên bản dịch vụ."
+        correctAnswerId: D
+      - index: 1
+        question: "Vì sao request_id thường không phù hợp làm metric tag?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nó chỉ được hỗ trợ trong log, không có trong APM."
+            explanation: "Sai. Span tag trong APM hoàn toàn có thể gắn request_id để tìm từng trace; chỉ metric tag mới kỵ giá trị không giới hạn."
+          - id: B
+            answer: "Nó khiến gauge bị chuyển thành counter khi ingest."
+            explanation: "Sai. Giá trị tag không làm biến đổi kiểu metric từ gauge sang counter."
+          - id: C
+            answer: "Nó bị Datadog loại bỏ khỏi mọi metric custom."
+            explanation: "Sai. Datadog không tự động lọc bỏ tag request_id nếu ứng dụng gửi lên, dẫn tới phát sinh lượng lớn time series tính phí."
+          - id: D
+            answer: "Giá trị thay đổi liên tục làm tăng số time series."
+            explanation: "Đúng. Mỗi giá trị request_id duy nhất tạo ra một tổ hợp tag mới và một custom metric time series riêng, khiến cardinality bùng nổ, làm chậm truy vấn và tăng mạnh chi phí."
+        correctAnswerId: D
+      - index: 2
+        question: "Một custom metric time series được phân biệt chủ yếu bởi điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên dashboard cùng khoảng thời gian hiển thị dữ liệu."
+            explanation: "Sai. Dashboard và khung thời gian chỉ xác định cách xem dữ liệu, không tạo nên định danh của chuỗi thời gian (time series)."
+          - id: B
+            answer: "Tên metric cùng tổ hợp giá trị tag của nó."
+            explanation: "Đúng. Trong Datadog, mỗi tên custom metric kết hợp với một tập hợp cụ thể các cặp tag key:value tạo thành một chuỗi time series riêng biệt."
+          - id: C
+            answer: "Địa chỉ IP Agent cùng phiên bản hệ điều hành."
+            explanation: "Sai. Địa chỉ IP hay phiên bản hệ điều hành không phải hai trường định danh chuẩn của custom metric nếu chúng không được gửi như tag."
+          - id: D
+            answer: "Tên monitor cùng người nhận thông báo khi alert."
+            explanation: "Sai. Monitor và kênh thông báo là cấu hình cảnh báo tiêu thụ metric chứ không định nghĩa chuỗi time series."
+        correctAnswerId: B
+      - index: 3
+        question: "Dùng cùng env, service và version trên metrics, logs, traces đem lại lợi ích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự động gắn quyền truy cập giống nhau cho mọi người."
+            explanation: "Sai. Phân quyền truy cập dữ liệu được cấu hình qua RBAC/Restriction Policies, không tự động sinh ra chỉ từ việc đặt tên tag giống nhau."
+          - id: B
+            answer: "Giảm mọi metric cardinality về đúng một time series."
+            explanation: "Sai. Khi deploy nhiều giá trị version hoặc env khác nhau, số time series vẫn phân tách theo từng tổ hợp env, service, version."
+          - id: C
+            answer: "Dễ lọc và đối chiếu tín hiệu của cùng dịch vụ."
+            explanation: "Đúng. Nhờ bộ ba tag đồng nhất, khi xem biểu đồ latency hoặc lỗi của một phiên bản dịch vụ trên APM hay dashboard, người vận hành có thể chuyển ngay sang logs và hạ tầng tương ứng của đúng dịch vụ và phiên bản đó."
+          - id: D
+            answer: "Đảm bảo tất cả log đều có trace tương ứng được giữ lại."
+            explanation: "Sai. Việc giữ lại trace vẫn phụ thuộc vào cấu hình sampling và retention filter của APM, không phụ thuộc vào Unified Service Tagging."
+        correctAnswerId: C
+      - index: 4
+        question: "Host-level tags trong Agent configuration thường có tác dụng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi đè mọi tag do ứng dụng gửi từ tất cả service."
+            explanation: "Sai. Host tags được gộp bổ sung làm ngữ cảnh hạ tầng cho host đó chứ không xóa bỏ toàn bộ tag chi tiết do ứng dụng tự gắn."
+          - id: B
+            answer: "Chỉ dùng để chọn Datadog site mà Agent sẽ kết nối."
+            explanation: "Sai. Datadog site (như datadoghq.com hay datadoghq.eu) được cấu hình qua tham số site/DD_SITE, không phải qua host tags."
+          - id: C
+            answer: "Gắn metadata chung lên telemetry gửi từ host đó."
+            explanation: "Đúng. Các thẻ khai báo ở mục tags trong datadog.yaml (ví dụ role, team, availability-zone) sẽ tự động gắn lên metrics, events và dữ liệu liên quan đến host đó."
+          - id: D
+            answer: "Chỉ thêm tag vào log, không áp dụng cho metric hay trace."
+            explanation: "Sai. Host-level tags được áp dụng rộng rãi cho các metric và thông tin host gửi từ Agent trên máy chủ đó."
+        correctAnswerId: C
+      - index: 5
+        question: "Khi dùng custom metrics, vì sao cần theo dõi cardinality?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhiều tổ hợp tag tạo nhiều time series riêng biệt."
+            explanation: "Đúng. Số lượng time series tăng theo tích Đề-các của các giá trị tag (cardinality), trực tiếp quyết định hóa đơn custom metrics và tốc độ phản hồi của biểu đồ/monitor."
+          - id: B
+            answer: "Cardinality cao làm timestamp của metric bị trễ hơn."
+            explanation: "Sai. Cardinality làm phình số lượng chuỗi thời gian cần lập chỉ mục và tính phí, không làm lệch đồng hồ timestamp của điểm dữ liệu."
+          - id: C
+            answer: "Cardinality chỉ ảnh hưởng kích thước log, không liên quan metric."
+            explanation: "Sai. Khái niệm custom metric cardinality là yếu tố cốt lõi quyết định trực tiếp số lượng time series metric."
+          - id: D
+            answer: "Cardinality quyết định số lần Agent restart mỗi giờ."
+            explanation: "Sai. Số lần Agent restart phản ánh tình trạng tiến trình hoặc bộ nhớ host chứ không được điều khiển trực tiếp bởi giá trị cardinality."
+        correctAnswerId: A
+      - index: 6
+        question: "Metrics without Limits giúp quản lý custom metric theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển custom metric thành log event để giảm chi phí."
+            explanation: "Sai. Metrics without Limits vẫn xử lý và lưu trữ dưới dạng custom metric, không chuyển đổi sang log event."
+          - id: B
+            answer: "Ngừng ingest metric khi một tag không còn được truy vấn."
+            explanation: "Sai. Tính năng này vẫn cho phép nhận dữ liệu từ ứng dụng mà không cần sửa code, chỉ lọc danh sách tag được lập chỉ mục để truy vấn."
+          - id: C
+            answer: "Tự xóa mọi tag khỏi metric ở phía ứng dụng trước khi gửi."
+            explanation: "Sai. Cấu hình diễn ra trên giao diện quản trị Datadog UI ở phía nhận (ingest/index) chứ không sửa mã nguồn ứng dụng."
+          - id: D
+            answer: "Chọn tag nào còn queryable để kiểm soát indexed cardinality."
+            explanation: "Đúng. Metrics without Limits tách phần ingest và phần lập chỉ mục: quản trị viên chọn đúng các tag cần thiết (queryable tags) và phép tổng hợp tương ứng, giúp cắt giảm số indexed custom metrics dư thừa mà không cần sửa lại code phát metric."
+        correctAnswerId: D
+      - index: 7
+        question: "Khi cần thống kê phân phối latency của request, metric type nào thường phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Distribution để phân tích phân bố và percentile."
+            explanation: "Đúng. Khác với histogram tổng hợp cục bộ tại từng Agent, kiểu Distribution gửi dữ liệu mẫu lên máy chủ Datadog để tính chính xác các phân vị toàn cục (p50, p95, p99) trên toàn bộ tập host/pod."
+          - id: B
+            answer: "Count để lưu từng mẫu latency thành một log line."
+            explanation: "Sai. Count chỉ cộng tổng số lượng sự kiện trong khoảng flush, không lưu phân phối hay tính được percentile latency."
+          - id: C
+            answer: "Rate để lưu giá trị latency hiện tại của một request."
+            explanation: "Sai. Rate tính tốc độ thay đổi theo giây của một bộ đếm, không phù hợp để đo phân phối độ trễ."
+          - id: D
+            answer: "Gauge để cộng dồn mọi request từ lúc service khởi động."
+            explanation: "Sai. Gauge chỉ ghi lại giá trị cuối cùng tại thời điểm flush nên sẽ làm mất phân phối của các request trước đó trong cùng chu kỳ."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "Datadog APM, Trace Context, Log Injection và Sampling"
+    questions:
+      - index: 0
+        question: "Trong Datadog APM, trace thường được cấu thành từ những gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các monitor độc lập được nhóm theo trạng thái cảnh báo."
+            explanation: "Sai. Monitor là quy tắc kiểm tra ngưỡng cảnh báo, không phải đơn vị dữ liệu cấu thành một APM trace."
+          - id: B
+            answer: "Các metric point được sắp xếp theo tên host."
+            explanation: "Sai. Chuỗi điểm metric theo host thuộc mảng Infrastructure/Custom Metrics chứ không tạo nên cây gọi phân tán của APM trace."
+          - id: C
+            answer: "Các log index được nối theo thứ tự ingest."
+            explanation: "Sai. Log index là tập chỉ mục lưu trữ log tìm kiếm, không phải thành phần cấu trúc của một trace."
+          - id: D
+            answer: "Các span liên kết thể hiện những chặng xử lý request."
+            explanation: "Đúng. Một distributed trace trong Datadog APM là tập hợp các span có quan hệ cha-con (từ controller, service, HTTP client tới SQL query) cùng chung trace_id để mô tả trọn vẹn thời lượng và lỗi của request."
+        correctAnswerId: D
+      - index: 1
+        question: "Trace context propagation có nhiệm vụ nào trong ứng dụng phân tán?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đưa toàn bộ request body vào tag của span tiếp theo."
+            explanation: "Sai. Đưa cả body vào span tag làm phình kích thước trace và dễ lộ dữ liệu nhạy cảm; propagation chỉ truyền thông tin định danh ngữ cảnh."
+          - id: B
+            answer: "Truyền API key của Datadog qua mọi HTTP request."
+            explanation: "Sai. API key của Datadog chỉ dùng giữa Agent và Datadog intake, tuyệt đối không gắn vào header giao tiếp giữa các microservice."
+          - id: C
+            answer: "Truyền trace và parent span identifiers giữa các service."
+            explanation: "Đúng. Context propagation chèn trace_id, parent_id và thông tin sampling vào HTTP/messaging header (như W3C traceparent hoặc x-datadog-trace-id) để dịch vụ nhận nối tiếp span vào đúng trace gốc."
+          - id: D
+            answer: "Đồng bộ đồng hồ của các host trong cùng một cluster."
+            explanation: "Sai. Đồng bộ đồng hồ giữa các máy chủ là nhiệm vụ của NTP/chrony ở tầng hệ điều hành, không phải chức năng của trace propagation."
+        correctAnswerId: C
+      - index: 2
+        question: "Datadog SDK tự động instrument thường hỗ trợ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo span và truyền trace context cho thư viện được hỗ trợ."
+            explanation: "Đúng. Thư viện APM (như dd-trace-java) tự động gắn instrumentation vào các framework web, HTTP client, JDBC và message queue phổ biến để sinh span, đo thời gian và truyền header context."
+          - id: B
+            answer: "Tự lưu log file vào archive khi request trả về 500."
+            explanation: "Sai. Đẩy log vào archive là cấu hình phía Datadog Logs backend, không phải chức năng của APM tracing SDK."
+          - id: C
+            answer: "Tự cấu hình monitor và ngưỡng cảnh báo theo latency."
+            explanation: "Sai. APM SDK chỉ thu thập dữ liệu trace từ ứng dụng; người dùng tự thiết lập monitor trên Datadog UI hoặc Terraform."
+          - id: D
+            answer: "Tự tạo dashboard cho mọi route mà ứng dụng cung cấp."
+            explanation: "Sai. APM tự cung cấp màn hình Resource page mặc định cho từng endpoint nhưng không tự sinh dashboard tùy chỉnh mới."
+        correctAnswerId: A
+      - index: 3
+        question: "Log injection trong Datadog APM hỗ trợ việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gắn API key vào log để xác định tài khoản gửi dữ liệu."
+            explanation: "Sai. API key không bao giờ được bơm vào nội dung dòng log của ứng dụng."
+          - id: B
+            answer: "Chuyển log thành span và bỏ qua trace sampling."
+            explanation: "Sai. Log injection chỉ bổ sung trường liên kết vào log chứ không biến log thành span hay vô hiệu hóa sampling."
+          - id: C
+            answer: "Thay timestamp log bằng thời gian kết thúc trace."
+            explanation: "Sai. Mỗi dòng log vẫn giữ nguyên timestamp thực tế khi sự kiện log được ghi ra."
+          - id: D
+            answer: "Gắn trace_id và span_id vào log để liên kết trace."
+            explanation: "Đúng. Khi bật log injection (ví dụ dd.logs.injection=true), SDK tự động đưa dd.trace_id, dd.span_id (và dd.env/service/version) vào MDC của logger để Datadog liên kết hai chiều giữa Log Explorer và APM Flame Graph."
+        correctAnswerId: D
+      - index: 4
+        question: "Log và trace đã cấu hình correlation nhưng một trace không tìm thấy. Lý do nào có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Correlation chỉ hoạt động khi trace được lưu trong dashboard."
+            explanation: "Sai. Liên kết log-trace hoạt động trực tiếp trên dữ liệu trong APM và Log Explorer, không phụ thuộc việc có gắn lên dashboard hay không."
+          - id: B
+            answer: "Trace có thể không được ingest do sampling độc lập với log."
+            explanation: "Đúng. Log injection vẫn ghi dd.trace_id vào dòng log ngay cả khi trace đó bị head-based sampling hoặc retention filter loại bỏ không gửi/lưu trên Datadog APM."
+          - id: C
+            answer: "Trace ID trong log luôn bị đổi sau khi log được index."
+            explanation: "Sai. Datadog giữ nguyên giá trị trace_id được log ghi nhận (cùng remapper chuẩn) để khớp với trace tương ứng."
+          - id: D
+            answer: "Datadog chỉ liên kết log nếu mọi span đều có cùng timestamp."
+            explanation: "Sai. Các span và log trong cùng một trace có timestamp xảy ra tuần tự khác nhau; chúng liên kết qua khóa trace_id và span_id chứ không yêu cầu trùng timestamp."
+        correctAnswerId: B
+      - index: 5
+        question: "APM trace metrics về request count, error và latency thường có đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Được tính khi log injection được bật cho tất cả service."
+            explanation: "Sai. Trace metrics (như trace.*.hits, errors, duration) được tính trực tiếp từ luồng span trước khi sampling tại Agent/SDK, không phụ thuộc vào log injection."
+          - id: B
+            answer: "Được tính cho các request đã tạo dashboard widget tương ứng."
+            explanation: "Sai. APM tự động tính sẵn bộ trace metrics cho mọi service và resource bất kể người dùng đã tạo widget dashboard hay chưa."
+          - id: C
+            answer: "Được tính trên những trace đã được giữ trong retention filter."
+            explanation: "Sai. Nếu chỉ tính trên các trace giữ lại sau sampling/retention thì tổng số hits và error rate sẽ bị thiếu chính xác so với lưu lượng thực."
+          - id: D
+            answer: "Được tính từ traffic ứng dụng bất kể trace ingestion sampling."
+            explanation: "Đúng. Datadog Agent tính trace metrics từ 100% span do ứng dụng tạo ra trước khi áp dụng ingestion sampling hay retention filter, nhờ đó số liệu request count, error và latency luôn đầy đủ."
+        correctAnswerId: D
+      - index: 6
+        question: "Service Map trong Datadog APM hữu ích nhất để hiểu điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Danh sách host được cấp API key trong cùng một organization."
+            explanation: "Sai. Danh sách host quản lý nằm ở Infrastructure List, không phải mục đích của APM Service Map."
+          - id: B
+            answer: "Lịch sử thay đổi cấu hình monitor qua từng lần deploy."
+            explanation: "Sai. Lịch sử thay đổi cấu hình monitor được ghi trong Event Management hoặc Audit Trail."
+          - id: C
+            answer: "Số lượng log archive đã được lưu theo từng tenant."
+            explanation: "Sai. Dung lượng log archive thuộc phần quản trị Log Pipelines & Archives."
+          - id: D
+            answer: "Quan hệ giữa các service và tín hiệu hiệu năng liên quan."
+            explanation: "Đúng. Service Map tự động vẽ sơ đồ phụ thuộc từ dữ liệu trace thực tế (service gọi nhau, database, queue) kèm lưu lượng request, tỷ lệ lỗi và độ trễ trên từng nút và cạnh."
+        correctAnswerId: D
+      - index: 7
+        question: "Khi sampling trace, mục tiêu chính thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đảm bảo mọi lỗi hiếm đều có trace được lưu lại."
+            explanation: "Sai. Head sampling thông thường có thể bỏ qua một số trace nếu vượt ngân sách, còn retention filter/error sampling chỉ là một phần chiến lược giữ mẫu; mục tiêu tổng quát của sampling là cân bằng chi phí và độ phủ."
+          - id: B
+            answer: "Giảm trace ingest nhưng vẫn giữ các trace cần thiết."
+            explanation: "Đúng. Sampling giúp kiểm soát băng thông và chi phí lưu trữ span ở hệ thống lưu lượng lớn trong khi vẫn giữ lại mẫu đại diện cùng các trace quan trọng (như trace có lỗi hoặc độ trễ cao)."
+          - id: C
+            answer: "Giảm số request thực sự được ứng dụng xử lý mỗi giây."
+            explanation: "Sai. Sampling chỉ chọn lọc dữ liệu quan sát telemetry được gửi đi, không chặn hay làm giảm lưu lượng request nghiệp vụ của người dùng."
+          - id: D
+            answer: "Thay thế metric request count bằng số span được lưu."
+            explanation: "Sai. Số span được giữ sau sampling chỉ là một phần nhỏ, không thể thay thế số liệu request count toàn phần do trace metrics cung cấp."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Datadog Logs, Pipeline, Index, Archive và Bảo mật"
+    questions:
+      - index: 0
+        question: "Trong Datadog Logs, pipeline thường dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo metric từ host checks trước khi Agent gửi dữ liệu."
+            explanation: "Sai. Host checks do Collector của Datadog Agent thực thi và gửi dưới dạng metric riêng, không qua Datadog Logs pipeline."
+          - id: B
+            answer: "Chọn dashboard folder và phân quyền người xem log."
+            explanation: "Sai. Phân quyền đọc log và quản lý thư mục dashboard thuộc nhóm cấu hình RBAC và Logs Restriction Queries."
+          - id: C
+            answer: "Parse, enrich và chuẩn hóa log trước khi lưu trữ."
+            explanation: "Đúng. Log pipeline gồm chuỗi các processor (Grok parser, Date remapper, Status remapper, Category/Lookup processor) giúp trích xuất thuộc tính và chuẩn hóa dữ liệu trước khi đánh index."
+          - id: D
+            answer: "Lưu trace span và tính toán percentile latency của APM."
+            explanation: "Sai. Lưu trữ span và tính toán APM latency thuộc về hệ thống APM Intake/Trace Search."
+        correctAnswerId: C
+      - index: 1
+        question: "Một Grok parser trong log pipeline thường có nhiệm vụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trích xuất các field có cấu trúc từ log line dạng text."
+            explanation: "Đúng. Grok parser sử dụng các mẫu (pattern) để phân tách các dòng log văn bản phi cấu trúc (như access log Apache/Nginx hoặc log Java text) thành các thuộc tính JSON có cấu trúc phục vụ tìm kiếm và facet."
+          - id: B
+            answer: "Mã hóa toàn bộ log line trước khi gửi lên Datadog."
+            explanation: "Sai. Grok parser chạy trong pipeline xử lý sau khi nhận log để bóc tách trường, không phải công cụ mã hóa đường truyền."
+          - id: C
+            answer: "Tạo trace span từ mỗi từ khóa xuất hiện trong message."
+            explanation: "Sai. Grok parser chỉ trích xuất thuộc tính cho log event, không sinh ra đối tượng span cho Datadog APM."
+          - id: D
+            answer: "Định tuyến log tới host Agent dựa trên giá trị severity."
+            explanation: "Sai. Log đi từ host Agent lên Datadog pipeline chứ không định tuyến ngược lại Agent."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi Java stack trace bị tách thành nhiều log events, cần xử lý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gom các dòng cùng exception thành một log event."
+            explanation: "Đúng. Cấu hình quy tắc multi_line log processing trên Datadog Agent (hoặc xuất log dạng JSON một dòng từ Logback/Log4j2) giúp gộp toàn bộ stack trace vào một sự kiện log duy nhất để dễ tìm và phân tích."
+          - id: B
+            answer: "Gắn từng dòng stack trace vào tag có cardinality cao."
+            explanation: "Sai. Đưa từng dòng stack trace vào tag sẽ làm phình tập tag và không giải quyết việc các dòng bị rời rạc thành nhiều log event."
+          - id: C
+            answer: "Tạo một index riêng cho từng dòng stack trace."
+            explanation: "Sai. Log index dùng để quản lý lưu giữ theo nhóm nghiệp vụ/môi trường, không thể gộp các sự kiện log bị tách rời thành một ngoại lệ hoàn chỉnh."
+          - id: D
+            answer: "Đổi mọi dòng continuation thành metric count của service."
+            explanation: "Sai. Nếu chuyển các dòng chi tiết stack trace thành metric count sẽ làm mất hoàn toàn nội dung dòng code và nguyên nhân lỗi."
+        correctAnswerId: A
+      - index: 3
+        question: "Log index và log archive khác nhau cơ bản thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Index chỉ chứa metrics; archive chỉ chứa trace span."
+            explanation: "Sai. Cả log index và log archive đều là hai tầng lưu trữ phục vụ cho dữ liệu Datadog Logs."
+          - id: B
+            answer: "Index là nơi cấu hình Agent; archive là nơi tạo monitor."
+            explanation: "Sai. Cả hai không phải nơi cấu hình Agent hay trình tạo monitor; chúng là cơ chế lưu giữ log nóng và lưu trữ dài hạn."
+          - id: C
+            answer: "Index giữ bản sao dài hạn; archive phục vụ tìm kiếm tức thời."
+            explanation: "Sai. Lựa chọn này đảo ngược công dụng của hai tầng: Index giữ log ngắn hạn để tìm kiếm nhanh, còn Archive lưu dài hạn trên object storage."
+          - id: D
+            answer: "Index hỗ trợ tìm kiếm; archive lưu log để rehydrate."
+            explanation: "Đúng. Log được đánh vào Index có thể tìm kiếm tức thời trên Log Explorer (thường giữ 3–30 ngày), còn Log Archive xuất toàn bộ log (kể cả phần bị lọc khỏi index) sang S3/GCS/Azure Blob với chi phí thấp và có thể rehydrate lại khi cần điều tra."
+        correctAnswerId: D
+      - index: 4
+        question: "Nếu muốn giảm log volume được index, lựa chọn nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng exclusion filter để bỏ log ít cần tìm khỏi index."
+            explanation: "Đúng. Exclusion filter cho phép loại trừ các log nhiễu (như HTTP 200 từ health check hoặc log DEBUG) khỏi Index để tiết kiệm chi phí lập chỉ mục, trong khi vẫn có thể giữ chúng ở Archive hoặc log-based metrics."
+          - id: B
+            answer: "Tắt Agent hoàn toàn để không còn log nào được thu thập."
+            explanation: "Sai. Tắt Agent sẽ làm mất toàn bộ giám sát hạ tầng, metric và log cần thiết khi xảy ra sự cố."
+          - id: C
+            answer: "Đổi mọi log thành DEBUG để giảm kích thước dữ liệu."
+            explanation: "Sai. Mức DEBUG phát sinh lượng log khổng lồ hơn nhiều so với INFO hoặc WARN/ERROR, làm tăng mạnh chi phí."
+          - id: D
+            answer: "Thêm request_id vào mọi log để gom chúng thành một index."
+            explanation: "Sai. Thêm request_id vào nội dung log không làm giảm số lượng log event được đẩy vào Index."
+        correctAnswerId: A
+      - index: 5
+        question: "Khi log chứa access token, biện pháp nào nên áp dụng trước khi lưu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đưa token thành tag để chỉ admin có thể truy vấn."
+            explanation: "Sai. Lưu token vào tag vừa làm lộ bí mật ra danh sách tag chung vừa gây bùng nổ cardinality."
+          - id: B
+            answer: "Chỉ ẩn token khỏi dashboard nhưng vẫn index giá trị gốc."
+            explanation: "Sai. Nếu vẫn index giá trị gốc, người có quyền vào Log Explorer hoặc dùng API vẫn đọc được access token."
+          - id: C
+            answer: "Che token nhạy cảm trong pipeline trước khi lưu log."
+            explanation: "Đúng. Nên cấu hình log_processing_rules (mask_sequences) ngay tại Datadog Agent trước khi rời host hoặc dùng Sensitive Data Scanner trong pipeline để thay thế token trước khi đánh index."
+          - id: D
+            answer: "Mã hóa token bằng Base64 trước khi gửi và lưu nguyên dạng."
+            explanation: "Sai. Base64 chỉ là mã hóa biểu diễn hai chiều rất dễ giải mã ngược lại, không bảo vệ được access token."
+        correctAnswerId: C
+      - index: 6
+        question: "Facet trong Datadog Log Explorer thường hỗ trợ thao tác nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự sinh trace span cho từng giá trị thuộc tính."
+            explanation: "Sai. Facet chỉ phục vụ phân tích và tìm kiếm trong Log Explorer, không tạo span cho APM."
+          - id: B
+            answer: "Thay thế log index bằng metric time series."
+            explanation: "Sai. Facet hoạt động trên các log đang nằm trong Index để lọc và nhóm dữ liệu chứ không thay thế Index."
+          - id: C
+            answer: "Giữ bản sao archive của mọi log có cùng message."
+            explanation: "Sai. Lưu bản sao dài hạn là vai trò của Log Archive, không phải chức năng của Facet."
+          - id: D
+            answer: "Cho phép lọc và nhóm log theo field đã chọn."
+            explanation: "Đúng. Sau khi một thuộc tính log được đánh dấu là Facet (qualitative hoặc measure), người dùng có thể bấm lọc nhanh ở thanh bên trái hoặc group by thuộc tính đó trên bảng và biểu đồ log."
+        correctAnswerId: D
+      - index: 7
+        question: "Log-based metric trong Datadog được tạo ra nhằm mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gom log phù hợp thành metric để theo dõi service."
+            explanation: "Đúng. Log-based metrics đếm hoặc đo phân phối (distribution) từ toàn bộ luồng log đi qua pipeline (kể cả log bị exclusion khỏi Index) và lưu dưới dạng custom metric dài hạn 15 tháng để vẽ xu hướng và đặt monitor."
+          - id: B
+            answer: "Lưu nguyên văn mọi log trong custom metric index."
+            explanation: "Sai. Custom metric chỉ lưu chuỗi số liệu tổng hợp theo thời gian và tag, không lưu nội dung văn bản đầy đủ của dòng log."
+          - id: C
+            answer: "Tạo trace từ các dòng log đã qua Grok parser."
+            explanation: "Sai. Tạo trace span là công việc của APM SDK; log-based metric chỉ sinh ra các chuỗi dữ liệu metric."
+          - id: D
+            answer: "Thay thế log archive bằng dashboard có thời hạn."
+            explanation: "Sai. Log-based metric không lưu lại nội dung log thô nên không thể thay thế log archive cho nhu cầu kiểm toán hay xem lại từng dòng log."
+        correctAnswerId: A
+  - groupID: 5
+    groupName: "Monitors, Dashboards, Điều tra sự cố và Quản trị Chi phí"
+    questions:
+      - index: 0
+        question: "Monitor metric thường đánh giá điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trạng thái API key của Agent trên từng host."
+            explanation: "Sai. Metric monitor không đọc hay kiểm tra nội dung file API key trên các host."
+          - id: B
+            answer: "Nội dung stack trace của mọi log trong archive."
+            explanation: "Sai. Log archive là dữ liệu lưu trữ lạnh trên object storage và không được truy vấn trực tiếp bởi metric monitor."
+          - id: C
+            answer: "Giá trị metric theo truy vấn và khoảng thời gian cấu hình."
+            explanation: "Đúng. Metric monitor thực thi câu truy vấn metric theo hàm tổng hợp trong cửa sổ đánh giá (evaluation window) đã chọn và so sánh kết quả với ngưỡng alert/warning/recovery."
+          - id: D
+            answer: "Quan hệ cha-con của span trong một distributed trace."
+            explanation: "Sai. Quan hệ cây gọi giữa các span là cấu trúc dữ liệu của APM trace, không phải đối tượng đánh giá của metric monitor."
+        correctAnswerId: C
+      - index: 1
+        question: "Khi monitor được group theo service và region, hệ quả nào thường có?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Monitor bỏ qua các tag không xuất hiện trong dashboard."
+            explanation: "Sai. Đánh giá monitor dựa trực tiếp trên metric query và tập tag của metric đó, độc lập với cấu hình dashboard."
+          - id: B
+            answer: "Metric query tự động chuyển thành truy vấn log."
+            explanation: "Sai. Nhóm dữ liệu theo tag (group by) giữ nguyên loại truy vấn metric chứ không đổi thành truy vấn log."
+          - id: C
+            answer: "Có thể tạo trạng thái cảnh báo riêng cho từng nhóm."
+            explanation: "Đúng. Với multi-alert (group by service, region), Datadog đánh giá ngưỡng và quản lý trạng thái OK/Alert độc lập cho từng cặp giá trị service-region, giúp biết chính xác dịch vụ nào ở vùng nào đang gặp lỗi."
+          - id: D
+            answer: "Mọi nhóm luôn gộp thành một alert duy nhất."
+            explanation: "Sai. Khi đã cấu hình group theo nhiều chiều ở chế độ multi-alert, mỗi nhóm tách biệt sẽ theo dõi và phát trạng thái cảnh báo riêng."
+        correctAnswerId: C
+      - index: 2
+        question: "No Data trên monitor cần được hiểu thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giá trị metric bằng không và chắc chắn hệ thống khỏe."
+            explanation: "Sai. Không có dữ liệu hoàn toàn khác với giá trị đo bằng 0; No Data có thể xảy ra vì Agent đã chết, mạng bị đứt hoặc dịch vụ sập hoàn toàn không phát metric nữa."
+          - id: B
+            answer: "Không có điểm dữ liệu phù hợp trong cửa sổ đánh giá."
+            explanation: "Đúng. Trạng thái No Data báo hiệu trong khoảng thời gian kiểm tra không có dữ liệu gửi lên khớp với truy vấn và scope của monitor (có thể do hết lưu lượng, đổi tên tag hoặc mất kết nối Agent)."
+          - id: C
+            answer: "Metric đã vượt ngưỡng warning nhưng chưa tới critical."
+            explanation: "Sai. Trường hợp giá trị nằm giữa hai ngưỡng warning và critical sẽ đưa monitor vào trạng thái WARN chứ không phải No Data."
+          - id: D
+            answer: "Agent đã xác nhận host bị tắt hoàn toàn."
+            explanation: "Sai. No Data chỉ cho biết monitor không nhận được điểm dữ liệu; cần đối chiếu thêm trạng thái host/Agent để biết do tắt máy, nghẽn mạng hay lỗi nguồn phát."
+        correctAnswerId: B
+      - index: 3
+        question: "Composite monitor thường hữu ích khi muốn làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cộng mọi log event thành một metric gauge."
+            explanation: "Sai. Chuyển đổi log thành chuỗi số liệu metric là chức năng của log-based metrics, không phải composite monitor."
+          - id: B
+            answer: "Kết hợp kết quả các monitor theo điều kiện logic."
+            explanation: "Đúng. Composite monitor gộp trạng thái của nhiều monitor thành phần bằng toán tử logic (AND, OR, NOT) nhằm giảm cảnh báo nhiễu, ví dụ chỉ báo động khi cả tỷ lệ lỗi tăng AND lưu lượng vượt ngưỡng tối thiểu."
+          - id: C
+            answer: "Gộp nhiều dashboard thành một màn hình duy nhất."
+            explanation: "Sai. Composite monitor dùng để tổng hợp điều kiện cảnh báo, không liên quan đến việc gộp bố cục các dashboard."
+          - id: D
+            answer: "Ghép nhiều trace thành một request phân tán."
+            explanation: "Sai. Ghép các span thành một trace phân tán là nhiệm vụ của APM context propagation."
+        correctAnswerId: B
+      - index: 4
+        question: "Dashboard template variable giúp người xem thực hiện thao tác nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi phạm vi dashboard theo giá trị tag env và service."
+            explanation: "Đúng. Template variable cho phép người xem chọn động giá trị của các tag như $env, $service, $version từ menu trên đầu dashboard để tự động lọc lại đồng bộ toàn bộ widget liên quan."
+          - id: B
+            answer: "Tự sửa ngưỡng monitor khi người xem đổi time range."
+            explanation: "Sai. Template variable trên dashboard chỉ lọc dữ liệu hiển thị cho người xem, không thay đổi cấu hình ngưỡng cảnh báo của monitor."
+          - id: C
+            answer: "Xóa log archive theo service đang được chọn."
+            explanation: "Sai. Dashboard chỉ phục vụ quan sát dữ liệu, không có chức năng xóa log archive trên object storage."
+          - id: D
+            answer: "Thay đổi API key của Agent mà không cần restart."
+            explanation: "Sai. Biến giao diện dashboard không tác động tới tệp cấu hình hay API key trên các host Agent."
+        correctAnswerId: A
+      - index: 5
+        question: "Khi dashboard cần hiển thị nhiều tín hiệu, cách bố trí nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kết hợp widget metrics, logs và APM theo câu hỏi vận hành."
+            explanation: "Đúng. Bố trí dashboard theo luồng điều tra (từ chỉ số tổng quan SLI/golden signals trên APM & metrics xuống các widget log lỗi và tài nguyên hạ tầng dùng chung template variable) giúp chẩn đoán nhanh nguyên nhân."
+          - id: B
+            answer: "Chỉ dùng log table vì metrics và traces không thể cùng xem."
+            explanation: "Sai. Datadog dashboard hỗ trợ hiển thị song song widget của cả Metrics, Logs, APM Traces, Monitors và SLO trên cùng một màn hình."
+          - id: C
+            answer: "Tạo dashboard riêng cho từng tag value bất kể nhu cầu."
+            explanation: "Sai. Nhân bản dashboard thủ công cho từng giá trị tag rất khó bảo trì; thay vào đó nên dùng một dashboard chuẩn có template variables."
+          - id: D
+            answer: "Đưa mọi log line vào widget metric query duy nhất."
+            explanation: "Sai. Metric widget dùng để vẽ số liệu tổng hợp, còn hiển thị từng dòng log chi tiết cần dùng Log Stream widget."
+        correctAnswerId: A
+      - index: 6
+        question: "Muốn điều tra latency tăng ở một service, bước đầu nào có ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi tag version để gom trace từ mọi bản triển khai."
+            explanation: "Sai. Gộp chung mọi bản triển khai sẽ xóa mất ranh giới so sánh giữa phiên bản trước và sau khi độ trễ bắt đầu tăng."
+          - id: B
+            answer: "Lọc APM theo env, service, version rồi xem trace chậm."
+            explanation: "Đúng. Khoanh vùng đúng môi trường, dịch vụ, phiên bản (và endpoint có p95/p99 tăng) trên Datadog APM rồi mở các trace chậm cụ thể giúp thấy ngay span nào (SQL, HTTP ngoài hay code nội bộ) chiếm thời gian."
+          - id: C
+            answer: "Tăng trace sampling trước khi xem request bị ảnh hưởng."
+            explanation: "Sai. Tăng sampling chỉ ảnh hưởng dữ liệu thu thập tương lai, không giúp xem lại nguyên nhân ở sự cố vừa xảy ra nếu chưa kiểm tra trace và metrics hiện có."
+          - id: D
+            answer: "Xóa log index của service để giảm dữ liệu tìm kiếm."
+            explanation: "Sai. Xóa log index làm mất thông tin ngữ cảnh lỗi cần thiết phục vụ điều tra."
+        correctAnswerId: B
+      - index: 7
+        question: "Khi chi phí custom metrics tăng đột biến, nên điều tra gì trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số lần monitor gửi thông báo tới email mỗi ngày."
+            explanation: "Sai. Số lần gửi email thông báo của monitor không làm tăng hóa đơn custom metrics."
+          - id: B
+            answer: "Số lượng time series và tổ hợp tag tạo cardinality cao."
+            explanation: "Đúng. Chi phí custom metrics trong Datadog tính theo số lượng distinct time series (tên metric + tổ hợp giá trị tag); kiểm tra Metrics Summary để tìm metric và tag đang bùng nổ cardinality là bước đầu tiên."
+          - id: C
+            answer: "Dung lượng file cấu hình YAML trên các Agent host."
+            explanation: "Sai. Kích thước file cấu hình YAML trên host không ảnh hưởng tới chi phí custom metrics."
+          - id: D
+            answer: "Số dashboard được người dùng mở cùng một thời điểm."
+            explanation: "Sai. Datadog không tính chi phí custom metrics dựa theo lượt mở xem dashboard của người dùng."
+        correctAnswerId: B
+      - index: 8
+        question: "Để kiểm soát chi phí quan sát mà vẫn giữ khả năng điều tra, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tắt metrics, logs và traces của mọi service ít traffic."
+            explanation: "Sai. Tắt hoàn toàn telemetry khiến đội vận hành bị mù thông tin nếu các dịch vụ quan trọng (dù ít traffic như thanh toán hay xác thực) gặp sự cố."
+          - id: B
+            answer: "Giữ toàn bộ log và trace vô thời hạn để tránh mất dữ liệu."
+            explanation: "Sai. Lưu trữ không giới hạn mọi dữ liệu thô trong tầng tìm kiếm nóng đẩy chi phí lên rất cao và không cần thiết."
+          - id: C
+            answer: "Rà cardinality, log volume, retention và trace sampling."
+            explanation: "Đúng. Kết hợp kiểm soát tag cardinality (Metrics without Limits), lọc log nhiễu bằng exclusion filter kèm log archive, đặt retention phù hợp và dùng APM sampling/retention filter hợp lý giúp tối ưu chi phí mà vẫn đủ dữ liệu điều tra."
+          - id: D
+            answer: "Tạo thêm tag riêng cho từng request để dễ lọc chính xác."
+            explanation: "Sai. Thêm tag định danh theo từng request lên metric sẽ làm bùng nổ cardinality và đẩy chi phí tăng vọt thay vì kiểm soát được chi phí."
+        correctAnswerId: C

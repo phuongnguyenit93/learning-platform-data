@@ -1,0 +1,716 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Cấu trúc URI, percent-encoding, query string và fragment"
+    cases:
+      - index: 0
+        situation: "Một API tra cứu hồ sơ nhận đường dẫn chứa tên người dùng tiếng Việt có dấu; trên trình duyệt request thành công nhưng từ một HTTP client tự ghép URI lại nhận 404 do cách mã hóa percent-encoding khác nhau."
+        resolve: "Ưu tiên dùng định danh ASCII bất biến (như ID hoặc slug không dấu) trong path thay cho chuỗi tiếng Việt có dấu; nếu bắt buộc truyền Unicode trong URI, HTTP client phải chuẩn hóa chuỗi (cùng dạng NFC) và thực hiện mã hóa UTF-8 rồi percent-encode đúng chuẩn RFC 3986 trước khi gửi."
+        knowledge: "Trình duyệt tự động chuyển ký tự Unicode thành chuỗi byte UTF-8 kèm percent-encoding (`%xx`), trong khi client tự ghép chuỗi dễ gửi byte thô, sai bảng mã hoặc lệch dạng tổ hợp dấu Unicode (NFC/NFD) khiến router máy chủ không khớp được đường dẫn và trả `404`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng lưu mã sản phẩm chứa dấu gạch chéo bên trong một đoạn path; khi đi qua reverse proxy, một số URI đã mã hóa dấu gạch chéo bị giải mã thành nhiều đoạn và chuyển đến Route khác."
+        resolve: "Không đặt giá trị có chứa dấu `/` vào path segment của URI: chuyển mã sản phẩm sang query parameter (`?code=...`) hoặc mã hóa sang định dạng an toàn không chứa `/` (như Base64URL), đồng thời cấu hình reverse proxy giữ nguyên `%2F` không tự giải mã trước bước định tuyến nếu bắt buộc giữ trong path."
+        knowledge: "Trong cấu trúc URI, `/` đóng vai trò ký tự phân cách phân đoạn đường dẫn; nhiều reverse proxy và web framework tự động giải mã `%2F` thành `/` trước khi khớp Route (hoặc từ chối vì nghi ngờ path traversal), làm chia tách nhầm thành nhiều đoạn path."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Client gửi tham số truy vấn có dấu cộng trong mã khuyến mãi; backend diễn giải dấu cộng thành khoảng trắng nên mã không khớp dù chuỗi hiển thị trên màn hình người dùng giống dữ liệu gốc."
+        resolve: "Mã hóa đầy đủ giá trị tham số query string bằng bộ encode chuẩn (biến dấu `+` thành `%2B`) trước khi ghép vào URL ở client, hoặc truyền mã khuyến mãi có ký tự đặc biệt qua JSON body (`POST`) thay cho query parameter thô."
+        knowledge: "Theo quy ước `application/x-www-form-urlencoded` mà phần lớn bộ phân tích query string áp dụng, dấu `+` được giải mã thành ký tự khoảng trắng (` `), khác với `%2B` biểu thị dấu cộng nguyên văn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một endpoint tìm kiếm nhận nhiều tham số tag cùng tên trong query string; sau khi nâng cấp thư viện HTTP, ứng dụng chỉ nhận giá trị cuối và kết quả lọc thiếu các thẻ đã chọn."
+        resolve: "Kiểm tra cách thư viện mới đọc query string để dùng API trả về danh sách đa giá trị (`MultiValueMap` / `getAll('tag')` thay vì map đơn trị chỉ lấy phần tử cuối), đồng thời quy định rõ chuẩn truyền danh sách trong hợp đồng API kèm kiểm thử hồi quy cho nhiều giá trị cùng khóa."
+        knowledge: "Cấu trúc URI cho phép cùng một tên tham số lặp lại nhiều lần trong query string (`?tag=a&tag=b`), nhưng việc giữ toàn bộ danh sách hay ghi đè giá trị cuối phụ thuộc hoàn toàn vào cấu trúc dữ liệu phân tích của thư viện HTTP phía server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm gắn mã truy cập tạm thời vào query string của URL tải hóa đơn; khi người dùng bấm liên kết, mã xuất hiện trong lịch sử trình duyệt, log reverse proxy và một số bản ghi truy cập."
+        resolve: "Loại bỏ mã truy cập nhạy cảm khỏi query string: truyền thông tin xác thực qua header `Authorization` hoặc cookie `HttpOnly; Secure`; nếu bắt buộc dùng liên kết tải trực tiếp, áp dụng token dùng một lần có thời hạn cực ngắn kèm header `Referrer-Policy: no-referrer` và lọc che tham số nhạy cảm trong log proxy."
+        knowledge: "Toàn bộ URI gồm cả query string được ghi nguyên văn vào lịch sử trình duyệt, access log của reverse proxy/CDN và có thể rò rỉ sang bên thứ ba qua header `Referer` khi người dùng chuyển trang."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Người dùng gửi liên kết có fragment để mở một mục trong tài liệu; backend báo không nhận được giá trị nằm sau dấu thăng trong URL, còn trình duyệt vẫn cuộn đúng mục trên trang."
+        resolve: "Nếu giá trị đó cần máy chủ xử lý, chuyển sang truyền qua path hoặc query parameter (`?section=...`), hoặc để JavaScript phía trình duyệt đọc `window.location.hash` rồi gửi chủ động lên backend thông qua API call."
+        knowledge: "Theo đặc tả URI và HTTP, phần fragment (nằm sau dấu `#`) chỉ dành cho phía client/trình duyệt xử lý cục bộ (như cuộn trang hoặc điều hướng SPA) và không bao giờ được trình duyệt gửi trong thông điệp HTTP request tới máy chủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Ngữ nghĩa phương thức HTTP, tính an toàn và idempotency"
+    cases:
+      - index: 0
+        situation: "Hệ thống có API GET tra cứu đơn hàng nhưng mã backend đồng thời cập nhật số lần sử dụng voucher; sau khi bật crawler và bộ tối ưu tải trang, số lượt sử dụng voucher tăng dù khách hàng không thao tác thanh toán."
+        resolve: "Loại bỏ hoàn toàn mọi thao tác thay đổi dữ liệu/trạng thái khỏi endpoint `GET`: chỉ cho phép `GET` đọc thông tin thuần túy, còn việc ghi nhận hoặc tiêu dùng voucher phải tách sang endpoint `POST` hoặc `PUT`/`PATCH` có xác thực rõ ràng."
+        knowledge: "Phương thức `GET` được định nghĩa là an toàn (safe — chỉ đọc, không gây side-effect); trình duyệt prefetch, CDN, crawler và bộ tăng tốc mạng được phép tự động gọi lại các URL `GET` bất kỳ lúc nào mà không cần hành động chủ đích của người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Frontend dùng HEAD để kiểm tra một file tồn tại trước khi tải; endpoint chỉ cài đặt GET và gateway trả 405, khiến UI báo file không có dù GET trực tiếp vẫn thành công."
+        resolve: "Cấu hình router ứng dụng và gateway cho phép cả `HEAD` trên cùng endpoint `GET` (tận dụng cơ chế tự động của framework xử lý `HEAD` bằng handler `GET` và cắt bỏ phần body chỉ trả về headers như `Content-Length`, `ETag`), hoặc cung cấp endpoint metadata riêng cho UI."
+        knowledge: "`HEAD` mang cùng ngữ nghĩa an toàn và trả về tập header giống hệt `GET` nhưng không gửi response body; nếu danh sách phương thức cho phép tại gateway/router chỉ khai báo `GET` mà bỏ sót `HEAD`, yêu cầu `HEAD` sẽ bị từ chối với `405 Method Not Allowed`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một client tự động thử lại POST tạo đơn hàng khi mất kết nối trước lúc nhận phản hồi; sau đợt mạng chập chờn, hệ thống có hai đơn trùng dù khách hàng chỉ bấm đặt hàng một lần."
+        resolve: "Tắt retry tự động trên phương thức `POST` nếu chưa có cơ chế chống trùng lặp; triển khai header `Idempotency-Key` (mã UUID duy nhất do client sinh cho mỗi lần bấm đặt hàng) để server lưu vết kết quả theo khóa đó và trả về đúng đơn hàng đã tạo cho các lần retry sau."
+        knowledge: "Theo đặc tả HTTP, `POST` không mang tính idempotent nên gửi lại nhiều lần có thể tạo nhiều tài nguyên mới; khi rớt mạng sau lúc server đã nhận và tạo đơn xong, retry tự động sẽ tạo đơn hàng trùng nếu thiếu khóa idempotency."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng cập nhật toàn bộ thông tin người dùng bằng PUT nhưng request chỉ gửi các trường vừa sửa; backend thay thế cả tài nguyên và những trường không gửi bị mất sau mỗi lần cập nhật."
+        resolve: "Chuyển endpoint cập nhật từng phần sang sử dụng phương thức `PATCH` (chỉ sửa những trường có trong payload), hoặc nếu giữ `PUT` thì bắt buộc client gửi đầy đủ toàn bộ các trường của tài nguyên kèm cơ chế kiểm tra phiên bản (`If-Match` / `ETag`) để không xóa nhầm dữ liệu cũ."
+        knowledge: "Ngữ nghĩa của `PUT` là thay thế hoàn toàn (full replacement) biểu diễn tài nguyên tại URI đích bằng payload mới; mọi trường vắng mặt trong body `PUT` được hiểu là bị xóa hoặc đặt lại rỗng, khác với cập nhật cục bộ của `PATCH`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hai thiết bị cùng đọc phiên bản hồ sơ rồi gửi PATCH thay đổi các trường khác nhau; vì endpoint ghi toàn bộ đối tượng từ trạng thái cũ, một thay đổi hợp lệ bị ghi đè sau khi cả hai request đều trả 200."
+        resolve: "Sửa logic backend của `PATCH` để chỉ cập nhật các cột/trường thực sự được gửi trong payload (tránh đọc rồi ghi đè cả đối tượng cũ), đồng thời kết hợp header `ETag` và `If-Match` (trả `412 Precondition Failed` khi phiên bản thay đổi) để phát hiện xung đột khi hai thiết bị sửa đồng thời."
+        knowledge: "`PATCH` hướng tới cập nhật từng phần, nhưng nếu cài đặt phía server vẫn ghi đè trọn vẹn bản ghi theo trạng thái đọc trước đó mà thiếu kiểm soát phiên bản đồng thời (`If-Match`/optimistic locking) thì vẫn phát sinh hiện tượng mất cập nhật (lost update)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Dịch vụ xóa bản ghi bằng DELETE và trả 500 vì ghi audit thất bại sau khi dữ liệu đã bị xóa; client retry cùng URI và nhận 404, còn hệ thống theo dõi lại đánh dấu lần xóa thứ hai là một lỗi mới."
+        resolve: "Đặt thao tác xóa bản ghi và ghi nhận audit/Outbox trong cùng một transaction nhất quán để không trả `500` sau khi đã xóa thật; đồng thời chuẩn hóa hợp đồng `DELETE` idempotent (chấp nhận `204`/`404` ở tầng client retry như trạng thái đã xóa xong chứ không ghi nhận `404` khi retry `DELETE` là lỗi thất bại mới)."
+        knowledge: "`DELETE` có tính idempotent ở kết quả trạng thái tài nguyên đích (dù chạy một hay nhiều lần, tài nguyên đều không còn tồn tại tại URI đó), mặc dù mã trạng thái trả về giữa lần đầu (`200`/`204`) và lần gọi lại (`404`/`410` hoặc `204`) có thể khác nhau theo thiết kế API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Trình duyệt gửi OPTIONS trước POST có header Authorization nhưng API chỉ xử lý GET và POST; trong công cụ kiểm thử POST hoạt động còn từ giao diện web request nghiệp vụ không bao giờ được gửi."
+        resolve: "Cấu hình gateway hoặc middleware CORS tiếp nhận phương thức `OPTIONS` preflight mà không yêu cầu xác thực `Authorization`, phản hồi `200`/`204` kèm đầy đủ các header `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods` và `Access-Control-Allow-Headers: Authorization, Content-Type`."
+        knowledge: "Với request cross-origin có header ngoài danh sách đơn giản (như `Authorization`), trình duyệt tự động gửi trước một yêu cầu `OPTIONS` preflight không mang credential; nếu server từ chối `OPTIONS`, trình duyệt sẽ hủy luôn lệnh `POST` chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Mã trạng thái thành công (2xx) và lỗi định dạng từ client (4xx)"
+    cases:
+      - index: 0
+        situation: "Máy chủ trả 201 cho yêu cầu tạo tài nguyên nhưng không gửi Location; client tạo thành công một báo cáo mà không biết URI nào để truy cập kết quả vừa tạo."
+        resolve: "Bổ sung header `Location` chứa URI đầy đủ của tài nguyên vừa tạo trong mọi phản hồi `201 Created` (kèm ID/đường dẫn trong JSON body nếu cần thuận tiện cho client đọc trực tiếp)."
+        knowledge: "Theo chuẩn HTTP (RFC 9110), mã `201 Created` dùng cho thao tác khởi tạo tài nguyên mới thành công và cần đi kèm header `Location` chỉ định địa chỉ truy xuất chính thức của tài nguyên vừa được tạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "API xử lý yêu cầu xuất dữ liệu trong hàng chục giây và trả 202 ngay lập tức; frontend coi phản hồi đó là tệp đã sẵn sàng nên hiển thị nút tải về trước khi job hoàn tất."
+        resolve: "Trả kèm URI kiểm tra trạng thái job trong header `Location` (hoặc `statusUrl` + `Retry-After` trong JSON) khi phản hồi `202 Accepted`, và cập nhật frontend xử lý riêng trạng thái `202` bằng cách hiển thị tiến trình đang xử lý rồi polling/lắng nghe sự kiện cho tới khi job hoàn thành mới mở nút tải."
+        knowledge: "`202 Accepted` chỉ xác nhận máy chủ đã tiếp nhận yêu cầu xử lý bất đồng bộ chứ kết quả chưa hoàn tất; đánh đồng `202` với `200 OK` sẽ khiến client truy cập nhầm kết quả chưa sẵn sàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một endpoint cập nhật cấu hình trả 204 nhưng vẫn gửi body JSON mô tả kết quả; client HTTP và reverse proxy xử lý không nhất quán khiến một số màn hình chờ nội dung không bao giờ được đọc."
+        resolve: "Loại bỏ hoàn toàn body phản hồi khi sử dụng mã `204 No Content`; nếu API cần trả JSON mô tả trạng thái kết quả cập nhật cho frontend đọc, phải đổi mã trạng thái sang `200 OK`."
+        knowledge: "Đặc tả HTTP cấm tuyệt đối việc gửi message body trong phản hồi `204 No Content` (cũng như `1xx` và `304`); gửi kèm JSON dưới mã `204` làm trình phân tích của proxy/client bỏ qua phần body hoặc làm lệch ranh giới khung thông điệp trên kết nối tái sử dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Dịch vụ tải video hỗ trợ Range nhưng trả 200 cùng toàn bộ file cho mọi yêu cầu lấy một đoạn; người dùng kéo thanh thời gian đến cuối video phải chờ tải lại lượng dữ liệu lớn."
+        resolve: "Xử lý đúng header `Range: bytes=start-end` ở tầng phục vụ tệp hoặc CDN: đọc đúng dải byte yêu cầu và trả mã `206 Partial Content` kèm các header `Content-Range: bytes start-end/total`, `Accept-Ranges: bytes` và `Content-Length` khớp kích thước phân đoạn (hoặc `416` nếu khoảng byte không hợp lệ)."
+        knowledge: "Tính năng tua nhanh (seeking) video dựa vào việc client gửi các yêu cầu `Range` để nhận từng phân đoạn `206 Partial Content`; nếu server trả `200 OK`, tức là bỏ qua `Range` và truyền lại toàn bộ dung lượng tệp từ đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng dùng status 200 cho cả kết quả lỗi xác thực và đóng gói lỗi vào JSON; hệ thống giám sát theo HTTP status báo gần như không có lỗi trong khi nhiều người dùng không thể truy cập."
+        resolve: "Trả đúng mã trạng thái HTTP ngữ nghĩa cho từng loại lỗi (`401 Unauthorized` khi lỗi xác thực, `403 Forbidden` khi thiếu quyền, `400`/`422` khi lỗi đầu vào) kết hợp thân JSON chuẩn hóa (như `application/problem+json`) thay vì gói toàn bộ lỗi vào `200 OK`."
+        knowledge: "Hệ thống giám sát APM, gateway, CDN và công cụ phân tích HTTP chỉ nhận diện lỗi giao thức qua mã `4xx`/`5xx`; trả `200 OK` cho các lỗi xác thực làm mù hệ thống quan sát và khiến proxy/cache có thể xử lý sai phản hồi lỗi như phản hồi thành công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "API xác thực trả 403 cho request chưa có thông tin đăng nhập, còn client chỉ kích hoạt luồng đăng nhập lại khi thấy 401; người dùng bị kẹt ở màn hình lỗi dù phiên đã hết hạn."
+        resolve: "Sửa tầng bảo mật backend trả đúng `401 Unauthorized` (kèm `WWW-Authenticate`) khi request thiếu thông tin xác thực hoặc token hết hạn; chỉ sử dụng `403 Forbidden` khi người dùng đã được xác thực hợp lệ nhưng không có đủ quyền truy cập tài nguyên."
+        knowledge: "HTTP phân biệt rõ `401 Unauthorized` (chưa xác thực hoặc credential không hợp lệ — client có thể khắc phục bằng đăng nhập/làm mới token) với `403 Forbidden` (đã xác thực nhưng bị từ chối quyền truy cập)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một API nhận dữ liệu JSON thiếu trường bắt buộc nhưng trả 500 thay vì phản hồi lỗi phía client; dashboard ghi nhận sự cố máy chủ tăng đúng khi ứng dụng di động bản cũ gửi payload không hợp lệ."
+        resolve: "Bổ sung validation schema/DTO và bộ xử lý ngoại lệ toàn cục (global exception handler) để trả mã `400 Bad Request` hoặc `422 Unprocessable Content` kèm thông báo chi tiết trường thiếu/sai thay vì để văng lỗi runtime thành `500 Internal Server Error`."
+        knowledge: "Mã `500` đại diện cho sự cố nội bộ không mong muốn của máy chủ và kích hoạt cảnh báo vận hành; mọi lỗi do client gửi thiếu dữ liệu bắt buộc hoặc sai định dạng phải được phân loại về nhóm `4xx` (`400`/`422`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Trình duyệt gửi Content-Type là text/plain tới endpoint chỉ nhận application/json; backend báo 415, trong khi cùng nội dung được gửi bằng công cụ REST với media type đúng lại thành công."
+        resolve: "Sửa cấu hình lệnh gọi `fetch`/HTTP client ở frontend để luôn đặt tường minh header `Content-Type: application/json` (kèm bảo đảm server/gateway cho phép header `Content-Type` trong CORS preflight `OPTIONS` nếu là gọi cross-origin)."
+        knowledge: "Mã `415 Unsupported Media Type` cho biết máy chủ từ chối payload vì `Content-Type` của request không nằm trong định dạng được hỗ trợ; hàm `fetch` khi truyền chuỗi JSON mà không khai báo header sẽ mặc định gửi `Content-Type: text/plain;charset=UTF-8`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Mã trạng thái thương lượng nội dung, giới hạn tải và lỗi gateway (4xx/5xx)"
+    cases:
+      - index: 0
+        situation: "Client gửi Accept chỉ cho phép application/xml tới endpoint chỉ xuất JSON; ứng dụng bỏ qua thương lượng nội dung nên phản hồi nhận được không đúng định dạng mà client có thể đọc."
+        resolve: "Triển khai kiểm tra header `Accept` trong quá trình content negotiation ở backend/gateway: hoặc bổ sung serializer xuất `application/xml` nếu hỗ trợ, hoặc trả về đúng mã `406 Not Acceptable` kèm thông báo các định dạng được hỗ trợ khi không đáp ứng được yêu cầu của `Accept`."
+        knowledge: "Header `Accept` khai báo các kiểu media mà client có thể xử lý; bỏ qua thương lượng nội dung và ép trả JSON khi client chỉ chấp nhận `application/xml` khiến client lỗi giải mã thay vì nhận rõ tín hiệu `406 Not Acceptable`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Người dùng sửa thông tin sản phẩm theo phiên bản cũ nhưng API trả 200 và ghi đè bản mới; hệ thống không phân biệt xung đột thay đổi đồng thời với cập nhật hợp lệ."
+        resolve: "Áp dụng kiểm soát phiên bản lạc quan bằng HTTP conditional request: trả `ETag` khi đọc `GET`, bắt buộc gửi `If-Match: <etag>` khi `PUT`/`PATCH`, và trả `412 Precondition Failed` (hoặc `409 Conflict` nếu dùng trường version nghiệp vụ) khi phát hiện bản ghi đã bị sửa bởi người khác để frontend nhắc người dùng tải lại và hợp nhất."
+        knowledge: "Thiếu cơ chế điều kiện `If-Match` (`412`) hoặc kiểm tra xung đột phiên bản (`409`), các thao tác cập nhật từ bản sao cũ sẽ âm thầm ghi đè mất thay đổi trước đó dưới mã `200 OK` (hiện tượng lost update)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một endpoint tìm tài liệu trả 404 cả khi chưa từng có tài liệu và khi tài liệu đã bị gỡ vĩnh viễn; hệ thống thu thập dữ liệu tiếp tục yêu cầu các URI bị xóa qua nhiều tuần."
+        resolve: "Lưu trữ trạng thái xóa vĩnh viễn (tombstone/deleted flag tối giản) cho các tài liệu đã gỡ bỏ để endpoint trả về `410 Gone` thay cho `404 Not Found`, giúp các crawler và client biết tài nguyên đã biến mất vĩnh viễn và ngừng quét lại."
+        knowledge: "Mã `404 Not Found` chỉ cho biết hiện tại không tìm thấy tài nguyên (có thể tạm thời) nên crawler tiếp tục thử lại định kỳ; còn `410 Gone` khẳng định tài nguyên đã bị xóa vĩnh viễn và không bao giờ quay lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "API trả 429 khi vượt giới hạn nhưng không cung cấp thời điểm có thể thử lại; SDK thực hiện retry ngay và khiến lưu lượng yêu cầu trong đợt nghẽn tăng mạnh."
+        resolve: "Bổ sung bắt buộc header `Retry-After` (và các header chuẩn `RateLimit` / `X-RateLimit-Reset`) vào mọi phản hồi `429 Too Many Requests`, đồng thời sửa SDK tôn trọng giá trị `Retry-After` kết hợp exponential backoff + jitter trước khi thử lại."
+        knowledge: "Khi nhận `429 Too Many Requests` mà không có chỉ dẫn `Retry-After`, các SDK tự động retry ngay lập tức sẽ tạo ra cơn bão retry (retry storm) làm tăng tải xử lý trên gateway đúng lúc hệ thống đang bị quá tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một backend đang bảo trì trả 503 có Retry-After nhưng client coi đó là lỗi vĩnh viễn và dừng tất cả công việc; ở hệ thống khác, client lại bỏ qua Retry-After và tiếp tục gửi với tốc độ cũ."
+        resolve: "Chuẩn hóa chính sách xử lý `503 Service Unavailable` ở các client: phân loại `503` là lỗi tạm thời có thể thử lại (với thao tác an toàn/idempotent) nhưng bắt buộc chờ tối thiểu theo giá trị `Retry-After` kèm jitter và giới hạn số lần retry tối đa trước khi tạm dừng/mở circuit breaker."
+        knowledge: "`503 Service Unavailable` báo hiệu dịch vụ tạm thời không sẵn sàng do quá tải hoặc bảo trì kèm hướng dẫn thời gian quay lại qua `Retry-After`; coi là lỗi vĩnh viễn làm mất khả năng phục hồi tự động, còn phớt lờ `Retry-After` gây dồn tải lên backend đang bảo trì."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Gateway trả 502 khi không thể kết nối tới upstream, nhưng đội trực chỉ nhìn mã 5xx chung và nhầm lỗi kết nối với 500 phát sinh trong mã nghiệp vụ."
+        resolve: "Phân tách rõ biểu đồ và cảnh báo theo từng mã trạng thái `500`, `502`, `503`, `504` cùng nguồn phát sinh (gateway vs backend): khi xuất hiện `502 Bad Gateway`, ưu tiên kiểm tra kết nối mạng, cổng lắng nghe, sức khỏe tiến trình upstream hoặc bắt tay TLS tới backend thay vì tìm ngoại lệ nghiệp vụ."
+        knowledge: "`500 Internal Server Error` thường là ngoại lệ chưa xử lý bên trong mã ứng dụng backend, còn `502 Bad Gateway` cho biết proxy/gateway nhận phản hồi lỗi cấu trúc hoặc không giao tiếp hợp lệ được với máy chủ upstream."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "API tạo báo cáo thực thi 40 giây trong khi gateway chờ tối đa 10 giây và trả 504; log backend vẫn báo công việc hoàn tất, còn client không biết có cần tạo lại báo cáo hay không."
+        resolve: "Chuyển endpoint tạo báo cáo 40 giây sang mẫu bất đồng bộ (`POST` trả ngay `202 Accepted` kèm job ID để client theo dõi kết quả), và đồng bộ timeout xử lý của backend/truy vấn ngắn hơn timeout gateway cho các endpoint đồng bộ kết hợp khóa `Idempotency-Key` để tra cứu trạng thái thay vì tạo lại."
+        knowledge: "Mã `504 Gateway Timeout` chỉ nghĩa là gateway ngừng chờ phản hồi từ backend sau 10 giây chứ không tự động hủy giao dịch đang thực thi ở backend, dễ gây trạng thái mơ hồ giữa client và máy chủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng đưa quá nhiều thông tin vào cookie và token, khiến các request tiếp theo gửi header Cookie và Authorization lớn hơn giới hạn của proxy; một số request nhận 431 trước khi đến backend."
+        resolve: "Thu gọn kích thước header: chỉ lưu session ID/subject ID nhỏ gọn trong cookie và JWT (chuyển danh sách quyền chi tiết, dữ liệu giao diện sang tra cứu phía server/Redis hoặc `localStorage` cho phần UI không cần gửi server), đồng thời dọn các cookie dư thừa thay vì chỉ nới giới hạn buffer của proxy."
+        knowledge: "Mọi proxy và web server đều giới hạn tổng kích thước các header đầu vào (thường 4–16 KB); khi `Cookie` và `Authorization` vượt ngưỡng này, proxy từ chối ngay từ biên với mã `431 Request Header Fields Too Large` trước khi chuyển request tới backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Ứng dụng gửi biểu mẫu có ảnh nhúng thành body lớn và nhận 413 từ gateway; backend không ghi nhận request nên nhóm phát triển tìm lỗi trong xử lý upload mà không thấy dấu vết."
+        resolve: "Kiểm tra và bật ghi nhận access log ở tầng gateway cho các mã `4xx` để không mất dấu vết lỗi biên; nếu nghiệp vụ cần nhận kích thước lớn hơn, tăng ngưỡng giới hạn kích thước body tại gateway/proxy tương ứng với backend (hoặc tách luồng ảnh sang upload trực tiếp lên Object Storage qua pre-signed URL kèm nén ảnh ở client)."
+        knowledge: "Mã `413 Content Too Large` (Payload Too Large) được gateway/reverse proxy trả về ngay khi phát hiện `Content-Length` hoặc kích thước body vượt ngưỡng cấu hình, chặn request tại biên nên ứng dụng backend không hề nhận được request."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Backend kiểm tra mã lỗi từ dịch vụ khác rồi luôn trả 500; khi upstream trả 404 có ý nghĩa nghiệp vụ, API bên ngoài vẫn báo sự cố hệ thống khiến client retry một tài nguyên không tồn tại."
+        resolve: "Ánh xạ có phân biệt mã trạng thái từ dịch vụ phụ thuộc: bảo toàn hoặc chuyển đổi hợp lý các lỗi nghiệp vụ như `404`/`400`/`409` ra phản hồi `4xx` cho API ngoài (chỉ dùng `502`/`503`/`504` hoặc `500` khi dịch vụ phụ thuộc gặp sự cố hệ thống thực sự hoặc lỗi kết nối)."
+        knowledge: "Biến mọi lỗi `4xx` từ upstream thành `500` làm mất ngữ nghĩa nguyên nhân, khiến client/SDK có cơ chế tự động retry trên `5xx` lặp lại vô ích các request cho tài nguyên vốn không tồn tại (`404`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "HTTP Headers, ranh giới thông điệp (framing) và nén dữ liệu"
+    cases:
+      - index: 0
+        situation: "Khách hàng gọi cùng API qua api.example.test và địa chỉ IP của máy chủ; tên miền trả đúng nội dung nhưng khi gọi IP với Host khác, reverse proxy phục vụ virtual host mặc định."
+        resolve: "Cấu hình client luôn gọi qua đúng tên miền chuẩn (hoặc gửi kèm chính xác header `Host: api.example.test` và SNI tương ứng nếu kiểm thử vào IP), đồng thời cấu hình server block mặc định trên reverse proxy trả lỗi `404`/`421` khi `Host` không khớp bất kỳ virtual host hợp lệ nào."
+        knowledge: "Reverse proxy phân định các ứng dụng dùng chung địa chỉ IP dựa vào header `Host` trong request HTTP/1.1 (hoặc `:authority` trong HTTP/2); khi `Host` là IP trần hoặc tên miền khác, proxy định tuyến về virtual host mặc định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một HTTP client gửi JSON có Unicode nhưng khai báo sai charset và thư viện backend giải mã theo bộ ký tự khác; chỉ tên khách hàng chứa ký tự đặc biệt bị lỗi dữ liệu."
+        resolve: "Chuẩn hóa client luôn mã hóa payload JSON bằng UTF-8 và gửi header `Content-Type: application/json` (không gắn `charset=ISO-8859-1` hay bảng mã khác, chỉ dùng UTF-8), đồng thời cấu hình bộ giải mã phía backend ép dùng UTF-8 theo chuẩn JSON."
+        knowledge: "Đặc tả JSON (RFC 8259) quy định JSON trao đổi qua mạng dùng UTF-8; nhưng nếu client khai báo sai `charset` trong `Content-Type`, nhiều framework web sẽ dùng bảng mã sai đó để giải mã luồng byte và làm hỏng toàn bộ ký tự Unicode ngoài ASCII."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Máy chủ nhận body JSON với Content-Type hợp lệ nhưng Content-Length khai báo nhỏ hơn số byte thực gửi; một số proxy đóng kết nối còn backend ghi nhận payload bị cắt."
+        resolve: "Để HTTP client chuẩn tự tính toán `Content-Length` dựa trên số lượng byte thực tế sau khi mã hóa UTF-8 (tuyệt đối không gán bằng số ký tự `string.length` khi có chữ Unicode đa byte), hoặc dùng `Transfer-Encoding: chunked` nếu không biết trước tổng số byte."
+        knowledge: "`Content-Length` luôn tính theo số octet (byte) của message body chứ không phải số ký tự; proxy và backend chỉ đọc đúng `Content-Length` byte cho request đó nên các byte còn lại bị cắt bỏ hoặc làm hỏng khung thông điệp kế tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Thiết bị cũ gửi request HTTP/1.1 có cả Content-Length và Transfer-Encoding theo cách mâu thuẫn; hai thành phần trung gian xác định ranh giới request khác nhau và log cho thấy request kế tiếp bị xử lý sai."
+        resolve: "Cấu hình gateway/proxy biên từ chối ngay với mã `400 Bad Request` mọi request HTTP/1.1 chứa đồng thời cả `Content-Length` và `Transfer-Encoding` (hoặc nhiều `Content-Length` lệch nhau), cập nhật firmware thiết bị cũ để chỉ gửi một cơ chế framing chuẩn duy nhất, và ưu tiên nâng cấp giao tiếp nội bộ lên HTTP/2 vốn có framing nhị phân rõ ràng."
+        knowledge: "Khi hai tầng trung gian hiểu khác nhau giữa `Content-Length` và `Transfer-Encoding` trong HTTP/1.1 (`CL.TE` / `TE.CL`), phần dữ liệu dư của request trước tràn sang thành đầu của request sau trên cùng kết nối keep-alive, gây lỗi sai lệch ranh giới và lỗ hổng HTTP Request Smuggling."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng tải dữ liệu qua transfer encoding chunked, nhưng client tự viết giả định luôn có Content-Length nên chờ đến timeout dù response body đã được nhận đầy đủ."
+        resolve: "Thay bộ đọc tự viết bằng HTTP client chuẩn hoặc bổ sung logic phân tích định dạng `Transfer-Encoding: chunked` (đọc lần lượt độ dài hex của từng chunk cho tới chunk kết thúc `0\r\n\r\n`) thay vì đòi hỏi `Content-Length` hay chờ server đóng TCP socket trên kết nối keep-alive."
+        knowledge: "Trong HTTP/1.1, `Transfer-Encoding: chunked` cho phép truyền dữ liệu khi chưa biết trước tổng kích thước nên không gửi kèm `Content-Length`; client chờ đủ `Content-Length` hoặc chờ EOF sẽ treo đến hết timeout trên kết nối keep-alive."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "API phản hồi JSON nén bằng gzip nhưng quên Content-Encoding; browser cố đọc byte nén như văn bản và báo lỗi parse dù status là 200."
+        resolve: "Gắn đầy đủ header `Content-Encoding: gzip` (kèm `Vary: Accept-Encoding` và cập nhật `Content-Length` đúng kích thước đã nén) khi trả dữ liệu nén, hoặc để duy nhất một tầng (reverse proxy/web server) phụ trách nén và quản lý header tự động thay cho code ứng dụng tự nén thủ công."
+        knowledge: "Trình duyệt chỉ kích hoạt giải nén gzip trước khi phân tích JSON khi nhận thấy header `Content-Encoding: gzip`; thiếu header này khiến dữ liệu nhị phân gzip bị diễn giải thành chuỗi JSON lỗi cú pháp dù mã trạng thái là `200`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Client gửi Accept-Encoding chỉ cho phép một số thuật toán nén, còn CDN trả brotli cho một client không hỗ trợ; người dùng nhận nội dung không thể giải mã trên thiết bị cũ."
+        resolve: "Cấu hình CDN và máy chủ gốc kiểm tra đúng danh sách thuật toán trong header `Accept-Encoding` của client trước khi chọn thuật toán nén, và luôn trả kèm `Vary: Accept-Encoding` trên phản hồi để CDN lưu riêng các bản `br`, `gzip` và bản thô không nén."
+        knowledge: "Máy chủ chỉ được phép dùng thuật toán nén (như `br`) nếu client khai báo hỗ trợ trong `Accept-Encoding`; nếu thiếu `Vary: Accept-Encoding`, CDN có thể phục vụ nhầm bản cache nén brotli cho thiết bị cũ chỉ hỗ trợ `gzip` hoặc không nén."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Dịch vụ được tối ưu bằng nén gzip cho tệp JSON nhỏ dưới 200 byte; sau phát hành, độ trễ và CPU tăng nhẹ vì chi phí nén lớn hơn lợi ích băng thông của các payload rất nhỏ."
+        resolve: "Đặt ngưỡng kích thước tối thiểu cho bộ nén trên server/gateway (ví dụ tối thiểu 500–1024 byte như `gzip_min_length 1024` trên Nginx) để chỉ nén các payload văn bản/JSON đủ lớn mang lại lợi ích tiết kiệm băng thông thực sự."
+        knowledge: "Nén gzip trên payload dưới ~200 byte tốn CPU nén/giải nén ở cả hai đầu trong khi phần header/từ điển gzip làm kích thước sau nén hầu như không giảm (thậm chí lớn hơn bản gốc), làm tăng độ trễ và tải CPU."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "API trả Content-Disposition với tên tệp tiếng Việt được mã hóa không nhất quán; các trình duyệt khác nhau tải cùng báo cáo nhưng hiển thị tên tệp sai dấu hoặc bị cắt."
+        resolve: "Định dạng `Content-Disposition` theo đúng chuẩn RFC 6266/5987 bằng cách cung cấp đồng thời tên dự phòng ASCII trong `filename` và tên tiếng Việt đầy đủ UTF-8 qua `filename*=UTF-8''<percent-encoded>` (ví dụ `attachment; filename='bao-cao.pdf'; filename*=UTF-8''b%C3%A1o-c%C3%A1o.pdf`)."
+        knowledge: "HTTP header truyền thống không chuẩn hóa việc đặt UTF-8 thô bên trong `filename`, khiến mỗi trình duyệt tự đoán bảng mã khác nhau; tham số `filename*=UTF-8''...` theo RFC 5987 là cách chuẩn hóa đa trình duyệt cho tên tệp Unicode."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Hệ thống sử dụng Content-Language và Accept-Language để trả thông báo lỗi theo ngôn ngữ; CDN chỉ cache theo URL nên một số khách nhận thông báo bằng ngôn ngữ của khách trước đó."
+        resolve: "Thêm header `Vary: Accept-Language` vào phản hồi (kèm chuẩn hóa giá trị ngôn ngữ tại CDN thành tập hữu hạn để tránh phân mảnh cache), hoặc đưa mã ngôn ngữ vào URL/query string cho dữ liệu công khai có thể cache, còn thông báo lỗi động hoặc cá nhân hóa nên gắn `Cache-Control: no-store` / `private`."
+        knowledge: "CDN mặc định lập khóa cache dựa trên URI; nếu nội dung phản hồi thay đổi theo `Accept-Language` mà không khai báo `Vary: Accept-Language`, cache sẽ phục vụ nhầm bản dịch của người dùng trước cho người dùng sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Cơ chế HTTP Caching, ETag, xác thực lại và Vary"
+    cases:
+      - index: 0
+        situation: "API giá sản phẩm trả Cache-Control public với dữ liệu phụ thuộc quyền chiết khấu của từng khách; sau khi CDN lưu response, khách sau nhìn thấy giá dành cho tài khoản khác."
+        resolve: "Đổi ngay `Cache-Control` của endpoint trả giá theo tài khoản sang `private, no-store` (hoặc `private, max-age=...` nếu chỉ cho trình duyệt riêng của người dùng lưu ngắn hạn và cấm CDN lưu), xóa khẩn cấp cache hiện có trên CDN và tách phần giá niêm yết công khai khỏi phần chiết khấu cá nhân nếu muốn cache ở CDN."
+        knowledge: "Chỉ thị `Cache-Control: public` cho phép các shared cache trung gian (CDN, proxy) lưu và dùng chung một bản phản hồi cho nhiều người dùng khác nhau, gây rò rỉ dữ liệu phụ thuộc danh tính khách hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trang tài khoản trả Cache-Control no-cache nhưng có nội dung cá nhân; một nhóm phát triển hiểu nhầm chỉ thị này có nghĩa tuyệt đối không lưu response nên không kiểm tra cơ chế revalidation của cache trung gian."
+        resolve: "Sử dụng `Cache-Control: no-store` (kèm `private`) cho mọi phản hồi chứa dữ liệu cá nhân không được phép ghi xuống bất kỳ bộ nhớ đệm nào; chỉ dùng `private, no-cache` khi cố ý cho phép trình duyệt lưu bản sao cục bộ nhưng bắt buộc xác thực lại với origin trước khi dùng."
+        knowledge: "`Cache-Control: no-cache` không cấm lưu trữ response vào cache mà chỉ yêu cầu cache phải thực hiện xác thực lại (revalidation với `ETag`/`Last-Modified`) trước khi phục vụ; chỉ có `no-store` mới cấm hoàn toàn việc lưu bản sao response."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một API cung cấp thông tin nhạy cảm và đặt max-age rất ngắn nhưng không có no-store; sau khi người dùng đăng xuất, nội dung vẫn có thể được tìm thấy trong bộ nhớ đệm trình duyệt."
+        resolve: "Gắn bắt buộc `Cache-Control: no-store` cho mọi endpoint chứa thông tin nhạy cảm (và không phụ thuộc vào `max-age` ngắn), đồng thời dọn bộ nhớ đệm cục bộ của ứng dụng/SPA khi người dùng đăng xuất."
+        knowledge: "`max-age` nhỏ (dù chỉ vài giây) vẫn cho phép trình duyệt lưu bản sao response vào disk/memory cache cục bộ, khiến dữ liệu nhạy cảm còn dấu vết trên máy người dùng sau khi đăng xuất nếu thiếu `no-store`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Backend cập nhật giá sản phẩm nhưng CDN vẫn phục vụ bản cũ do response đặt max-age một giờ; nhóm chăm sóc khách hàng thấy kết quả gọi trực tiếp origin đúng còn URL công khai vẫn sai."
+        resolve: "Giảm `max-age`/`s-maxage` cho phù hợp với độ tươi dữ liệu chấp nhận được, tích hợp bước backend phát lệnh chủ động xóa cache CDN (Purge by URL/Cache-Tag) ngay khi giá sản phẩm thay đổi, hoặc dùng `no-cache` + `ETag` để CDN xác thực lại nhanh với origin."
+        knowledge: "Trong suốt thời hạn `max-age` (hoặc `s-maxage` đối với CDN), cache trung gian xem bản lưu trữ là còn mới (`fresh`) và trả thẳng về client mà không kiểm tra lại với máy chủ origin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Endpoint danh mục trả ETag và xử lý If-None-Match; sau khi đổi dữ liệu ở backend, client tiếp tục nhận 304 vì bộ tạo ETag không phản ánh nội dung hiện tại."
+        resolve: "Cập nhật hàm tính `ETag` để bao hàm đầy đủ chữ ký/hash của toàn bộ dữ liệu tạo nên response (bao gồm cả các bản ghi con liên quan, định dạng biểu diễn, ngôn ngữ và mã hóa), hoặc dùng bộ đếm phiên bản/version tổng hợp thay vì trường ngày sửa không đổi của một bảng đơn lẻ."
+        knowledge: "Cơ chế conditional GET với `If-None-Match` tin cậy hoàn toàn vào tính đúng đắn của `ETag`; khi `ETag` không thay đổi dù nội dung đầu ra đã đổi, server sẽ trả sai `304 Not Modified` khiến client giữ mãi bản cache lỗi thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Trình duyệt gửi If-Modified-Since dựa trên Last-Modified của tài liệu; hai cập nhật sát nhau trong cùng một giây khiến bộ kiểm tra thời điểm sửa không phân biệt được phiên bản mới."
+        resolve: "Chuyển từ cơ chế so sánh thời gian `Last-Modified`/`If-Modified-Since` sang dùng `ETag` (tính từ hash nội dung hoặc số phiên bản tăng đơn điệu ở DB) kết hợp `If-None-Match` để phân biệt chính xác mọi thay đổi kể cả trong cùng một mili giây."
+        knowledge: "Định dạng `HTTP-date` trong `Last-Modified` chỉ có độ phân giải theo từng giây, nên nhiều bản cập nhật diễn ra trong cùng một giây tạo cùng giá trị `Last-Modified` và làm `If-Modified-Since` trả nhầm `304`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Client chỉnh sửa tài nguyên và gửi If-Match với ETag đọc trước đó; giữa hai request có người khác cập nhật cùng tài nguyên, API trả 412 nhưng frontend lại hiển thị lỗi mất kết nối thay vì xung đột phiên bản."
+        resolve: "Bổ sung nhánh xử lý riêng mã trạng thái `412 Precondition Failed` (và `409 Conflict`) ở HTTP client của frontend: thông báo rõ cho người dùng biết dữ liệu đã được người khác cập nhật trước, tải lại bản mới nhất cùng `ETag` mới để người dùng xem lại và lưu đè có chủ đích."
+        knowledge: "Trong cập nhật lạc quan qua HTTP, `412 Precondition Failed` là mã chuẩn báo hiệu `ETag` trong `If-Match` không còn khớp với phiên bản hiện tại trên server; gộp chung lỗi `412` vào nhóm lỗi kết nối làm hỏng luồng giải quyết xung đột cho người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "API chỉ phục vụ tệp thay đổi khi client không có bản mới nhất, nhưng khi nhận If-None-Match lại trả 200 với toàn bộ payload; tổng băng thông tăng dù phần lớn client đã cache đúng phiên bản."
+        resolve: "Cài đặt đầy đủ kiểm tra `If-None-Match` ở backend/gateway: so sánh `ETag` client gửi với `ETag` hiện hành, nếu trùng khớp thì trả ngay `304 Not Modified` không kèm body (giữ lại các header `ETag`, `Cache-Control`, `Vary`) thay vì gửi lại toàn bộ payload dưới mã `200`."
+        knowledge: "Mục đích của conditional request `If-None-Match` là tránh truyền lại dữ liệu trùng lặp qua mạng khi bản cache ở client vẫn còn khớp; trả `200 OK` kèm toàn bộ body làm vô hiệu hóa hoàn toàn lợi ích tiết kiệm băng thông của `ETag`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "CDN lưu hai bản HTML có nội dung khác nhau tùy Accept-Encoding nhưng response không có Vary phù hợp; một nhóm client nhận representation nén không tương ứng với yêu cầu của họ."
+        resolve: "Thêm `Vary: Accept-Encoding` vào toàn bộ response HTML/API có nén tại máy chủ gốc hoặc gateway, đồng thời xóa cache cũ thiếu `Vary` trên CDN để CDN phân tách khóa lưu trữ theo thuật toán nén hỗ trợ của từng client."
+        knowledge: "Header `Vary` chỉ định các request header tham gia phân biệt khóa cache; thiếu `Vary: Accept-Encoding` khiến CDN lưu chung một bản (ví dụ bản nén gzip hoặc brotli) cho mọi client bất kể `Accept-Encoding` của họ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Ứng dụng thêm query parameter theo dõi chiến dịch vào URL ảnh tĩnh; cache phân biệt từng URI nên tỷ lệ cache hit giảm mạnh dù byte ảnh phục vụ cho mọi chiến dịch giống hệt nhau."
+        resolve: "Không gắn các query parameter tracking (`utm_*`, `fbclid`) vào URL tài nguyên tĩnh (ảnh/CSS/JS), hoặc cấu hình CDN bỏ qua (strip/ignore) danh sách query parameter theo dõi khỏi cache key trong khi vẫn giữ các tham số định danh phiên bản tệp như `?v=`."
+        knowledge: "Khóa cache HTTP mặc định bao gồm trọn vẹn chuỗi URI cả phần query string; thêm tham số theo dõi khác nhau cho từng chiến dịch biến cùng một tệp ảnh thành hàng nghìn khóa cache rời rạc làm sụt giảm tỷ lệ cache hit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một API báo cáo cho phép cache dùng stale-while-revalidate để giảm độ trễ; trong đợt cao điểm, một nhóm khách thấy dữ liệu cũ hơn SLA mà dashboard chỉ ghi thời gian phản hồi nhanh."
+        resolve: "Thu ngắn giá trị `max-age` và `stale-while-revalidate` nằm gọn trong ngưỡng độ trễ dữ liệu cho phép của SLA (hoặc thay bằng `must-revalidate` cho báo cáo yêu cầu độ tươi nghiêm ngặt), đồng thời bổ sung theo dõi header `Age` / tỷ lệ phục vụ bản stale và độ trễ job làm mới nền tại CDN."
+        knowledge: "`stale-while-revalidate=N` cho phép cache trả ngay bản cũ đã hết hạn tối đa `N` giây trong lúc chạy ngầm yêu cầu cập nhật từ origin; do đó độ trễ phản hồi rất thấp nhưng độ tươi dữ liệu có thể trượt quá SLA nếu cửa sổ cấu hình quá rộng hoặc tải nền chậm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Cookie, phiên đăng nhập và cơ chế xác thực HTTP"
+    cases:
+      - index: 0
+        situation: "Trình duyệt nhận Set-Cookie với Path chỉ là /account; khi người dùng gọi API /checkout, cookie phiên không được gửi dù cả hai endpoint dùng cùng host."
+        resolve: "Đổi thuộc tính `Path` của cookie phiên trong `Set-Cookie` thành `Path=/` (hoặc tiền tố chung bao phủ cả `/account` và `/checkout`), rồi phát hành lại cookie và thu hồi cookie cũ mang `Path=/account` để tránh trùng lặp hai cookie cùng tên."
+        knowledge: "Trình duyệt đối chiếu tiền tố đường dẫn theo thuộc tính `Path` của cookie trước khi gửi; cookie đặt `Path=/account` sẽ không bao giờ được đính kèm vào các request gửi tới `/checkout` dù cùng chung tên miền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng chuyển từ sub.example.test sang api.example.test; cookie host-only của phiên đăng nhập không được trình duyệt gửi sang host mới và người dùng liên tục bị đăng xuất."
+        resolve: "Nếu cả hai subdomain thuộc cùng phạm vi tin cậy, cấu hình `Domain=example.test` trong `Set-Cookie` để chia sẻ cookie qua các subdomain; hoặc tốt hơn là giữ cùng origin/host cho web và API qua reverse proxy (ví dụ `app.example.test/api`) để vừa giữ được cookie host-only chặt chẽ vừa tránh rắc rối CORS."
+        knowledge: "Cookie không khai báo thuộc tính `Domain` là cookie host-only, chỉ được trình duyệt gửi tới đúng hostname đã cấp phát nó (`sub.example.test`) chứ không gửi sang các subdomain khác như `api.example.test`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng web chạy HTTPS nhưng cookie phiên thiếu thuộc tính Secure; khi một liên kết HTTP vẫn truy cập được trên cùng host, nhóm bảo mật phát hiện cookie có thể được gửi qua kết nối không mã hóa."
+        resolve: "Thêm bắt buộc thuộc tính `Secure` vào mọi `Set-Cookie` chứa mã phiên hoặc token (ưu tiên dùng tiền tố tên `__Host-` kèm `Secure; Path=/` không `Domain`), đồng thời bật HSTS và chuyển hướng bắt buộc mọi truy cập HTTP sang HTTPS ở tầng biên."
+        knowledge: "Khi thiếu cờ `Secure`, trình duyệt vẫn đính kèm cookie vào các request HTTP bản rõ trên cùng host, tạo điều kiện cho kẻ tấn công nghe lén trên đường truyền không mã hóa đánh cắp cookie phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một cookie đăng nhập không có HttpOnly và giao diện có lỗi script injection; sau sự cố, nhóm phát hiện mã chạy trong browser có thể đọc giá trị phiên từ cookie."
+        resolve: "Thêm ngay cờ `HttpOnly` vào `Set-Cookie` cho toàn bộ cookie phiên đăng nhập, khắc phục triệt để lỗ hổng XSS (encode đầu ra, áp dụng Content Security Policy) và thu hồi/xoay vòng toàn bộ các phiên hiện hành bị nghi ngờ lộ."
+        knowledge: "Thuộc tính `HttpOnly` chặn hoàn toàn quyền truy cập cookie từ JavaScript (`document.cookie`), giúp bảo vệ giá trị phiên không bị đánh cắp ngay cả khi trang web xuất hiện lỗ hổng XSS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Frontend ở domain khác gọi API bằng fetch có credentials, nhưng cookie SameSite=Lax được cấu hình cho trường hợp yêu cầu cross-site; API luôn phản hồi như người dùng chưa đăng nhập trên trình duyệt."
+        resolve: "Đưa frontend và API về cùng một site (cùng eTLD+1 như `app.example.test` và `api.example.test` hoặc cùng origin qua proxy) để giữ `SameSite=Lax` an toàn và ổn định; nếu bắt buộc giữ hai site khác nhau, đặt `SameSite=None; Secure` kết hợp bảo vệ CSRF và CORS chuẩn, hoặc chuyển sang xác thực Bearer token."
+        knowledge: "`SameSite=Lax` cho phép gửi cookie khi điều hướng cấp cao (`GET` link) nhưng chặn gửi cookie trong các lời gọi nền cross-site như `fetch`/`XHR` từ một domain khác, khiến API thấy request không mang cookie phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng thanh toán nhúng trong iframe của đối tác và dựa vào cookie bên thứ ba; sau cập nhật quyền riêng tư của trình duyệt, luồng xác thực thất bại ở một số thiết bị dù gọi trực tiếp vẫn thành công."
+        resolve: "Không dựa vào third-party cookie bên trong iframe đối tác: chuyển bước xác thực/thanh toán sang cửa sổ popup hoặc chuyển hướng top-level (first-party context) trên chính tên miền thanh toán, hoặc dùng xác thực dựa trên token ngắn hạn truyền qua `Authorization` header (hoặc Storage Access API khi phù hợp)."
+        knowledge: "Các trình duyệt hiện đại mặc định chặn hoặc phân vùng cookie bên thứ ba (third-party cookies) trong ngữ cảnh iframe cross-site để bảo vệ quyền riêng tư, làm hỏng luồng phiên cookie bên trong iframe dù truy cập trực tiếp cùng site vẫn hoạt động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng nhận POST từ một trang ngoài với cookie đăng nhập hợp lệ và cập nhật địa chỉ nhận hàng; backend chỉ dựa vào cookie để xác thực và nhóm phát hiện các yêu cầu thay đổi có thể bị kích hoạt ngoài ý muốn."
+        resolve: "Triển khai phòng thủ chống CSRF đa lớp: bật `SameSite=Lax` (hoặc `Strict`) cho cookie phiên, bắt buộc kiểm tra CSRF token gắn với phiên trên mọi endpoint thay đổi trạng thái (`POST`/`PUT`/`PATCH`/`DELETE`), và kiểm tra `Origin`/`Referer` kết hợp chấp nhận `Content-Type: application/json` chứ không nhận form đơn giản không có token."
+        knowledge: "Vì trình duyệt tự động gửi cookie theo đích nhận ngay cả khi biểu mẫu `POST` xuất phát từ một trang web ngoài, chỉ dựa vào cookie mà thiếu CSRF token hoặc `SameSite` sẽ để lộ lỗ hổng Cross-Site Request Forgery (CSRF)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Cookie phiên có thời hạn phía server là 15 phút nhưng Max-Age trong Set-Cookie là 24 giờ; khi người dùng quay lại sau một giờ, browser vẫn gửi cookie nhưng server trả 401."
+        resolve: "Đồng bộ thời hạn `Max-Age` của cookie khớp với TTL phiên phía server (nếu server gia hạn kiểu sliding window thì phát hành lại `Set-Cookie` cập nhật `Max-Age`), và ở frontend xử lý `401` bằng cách xóa dấu hiệu đăng nhập cục bộ và chuyển người dùng sang trang đăng nhập lại."
+        knowledge: "`Max-Age`/`Expires` chỉ quy định vòng đời lưu trữ cookie ở trình duyệt chứ không gia hạn phiên trên máy chủ; khi phiên phía server đã hết hạn sau 15 phút, trình duyệt vẫn giữ cookie đến hết 24 giờ và liên tục nhận `401`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Ứng dụng đặt nhiều cookie chứa dữ liệu giao diện khiến header Cookie vượt giới hạn của proxy; request đầu phiên hoạt động nhưng sau vài lần chuyển trang bắt đầu bị từ chối trước khi vào backend."
+        resolve: "Chuyển toàn bộ trạng thái giao diện (UI state, bộ lọc, dữ liệu nháp) khỏi cookie sang `localStorage` hoặc `sessionStorage` trên trình duyệt (hoặc lưu phía server), chỉ giữ lại duy nhất cookie định danh phiên nhỏ gọn trong `Set-Cookie`."
+        knowledge: "Trình duyệt tự động đính kèm mọi cookie hợp lệ vào header `Cookie` của tất cả request gửi tới host; tích lũy nhiều cookie giao diện khiến kích thước header tăng dần và chạm trần buffer của reverse proxy (`431`/`400`) sau vài thao tác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "API nhận Authorization Bearer token nhưng frontend gửi token đồng thời trong query string để tiện debug; reverse proxy và dịch vụ analytics lưu lại URI chứa credential qua các lần thử nghiệm."
+        resolve: "Loại bỏ ngay việc đính kèm token trong query string ở frontend và từ chối chấp nhận token qua query parameter ở backend/gateway, chỉ truyền qua header `Authorization: Bearer ...`, thiết lập che lọc log và thu hồi/luân chuyển toàn bộ token đã từng ghi vào log proxy và analytics."
+        knowledge: "Query string là một phần của URL được ghi lại nguyên văn trong access log, hệ thống phân tích (analytics), lịch sử trình duyệt và header `Referer`; gửi Bearer token qua query string gây rò rỉ thông tin xác thực rộng rãi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một client dùng Basic Authentication qua HTTP không mã hóa trên mạng nội bộ; sau khi chuyển qua đường truyền không tin cậy, đội bảo mật phát hiện thông tin đăng nhập được gửi trong mỗi request."
+        resolve: "Bắt buộc mã hóa kênh truyền bằng HTTPS/TLS cho toàn bộ các kết nối xác thực (không chạy HTTP bản rõ trên mạng không tin cậy), chuyển sang dùng token ngắn hạn/OAuth2 hoặc mTLS thay cho gửi mật khẩu tĩnh qua Basic Auth lặp lại, và đổi ngay thông tin đăng nhập đã từng đi qua kênh HTTP."
+        knowledge: "`Basic Authentication` chỉ mã hóa `username:password` bằng Base64 (có thể giải mã ngược tức thì không cần khóa) và gửi kèm trên mọi request; nếu không có lớp mã hóa TLS, toàn bộ thông tin đăng nhập bị lộ dạng rõ trên đường truyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "API yêu cầu JWT với phạm vi read:orders nhưng nhận token chỉ có write:orders; hệ thống phân biệt được người dùng đã xác thực nhưng không đủ quyền, trong khi frontend lại hiện hộp thoại đăng nhập liên tục."
+        resolve: "Backend trả đúng mã `403 Forbidden` (kèm `WWW-Authenticate: Bearer error='insufficient_scope', scope='read:orders'`) khi JWT hợp lệ nhưng thiếu scope phân quyền; đồng thời sửa frontend phân biệt rõ `401` (yêu cầu đăng nhập lại/refresh token) và `403` (hiển thị thông báo thiếu quyền mà không bật lại màn hình đăng nhập)."
+        knowledge: "Trong HTTP và OAuth2, `401` biểu thị lỗi xác thực (thiếu/hết hạn token) còn `403` biểu thị đã xác thực hợp lệ nhưng không đủ quyền (`insufficient_scope`); xử lý nhầm `403` thành luồng đăng nhập lại sẽ tạo vòng lặp đăng nhập vô tận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "CORS (Cross-Origin Resource Sharing) và chuyển hướng Redirect (3xx)"
+    cases:
+      - index: 0
+        situation: "Browser gọi API từ origin khác với cookie phiên và server phản hồi Access-Control-Allow-Origin bằng dấu sao cùng Allow-Credentials true; request được backend xử lý nhưng JavaScript không đọc được phản hồi."
+        resolve: "Cấu hình server kiểm tra `Origin` theo danh sách trắng các tên miền frontend được phép và trả về đúng một `Origin` cụ thể khớp danh sách đó trong `Access-Control-Allow-Origin` (kèm `Vary: Origin`) khi dùng `Access-Control-Allow-Credentials: true`, thay cho dấu sao `*`."
+        knowledge: "Chuẩn CORS của trình duyệt cấm tuyệt đối kết hợp `Access-Control-Allow-Origin: *` với `Access-Control-Allow-Credentials: true`; đối với request không cần preflight, backend vẫn có thể thực thi xong request trước khi trình duyệt chặn không cho JavaScript đọc phản hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Frontend gửi custom header X-Trace-Id và Authorization nhưng preflight chỉ được server cho phép Content-Type; request từ browser thất bại với lỗi CORS còn công cụ dòng lệnh gửi cùng request vẫn thành công."
+        resolve: "Bổ sung đầy đủ `Authorization` và `X-Trace-Id` (cùng `Content-Type`) vào header `Access-Control-Allow-Headers` trong phản hồi preflight `OPTIONS` của server/gateway."
+        knowledge: "Khi request cross-origin có các header tùy chỉnh như `X-Trace-Id` hay `Authorization`, trình duyệt gửi preflight `OPTIONS` hỏi `Access-Control-Request-Headers` và chỉ cho phép gửi request chính nếu mọi header đó đều được server liệt kê trong `Access-Control-Allow-Headers`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "API phản hồi Access-Control-Allow-Origin bằng cách phản chiếu mọi Origin nhận được và cho phép credentials; một trang web bên thứ ba có thể đọc phản hồi cá nhân khi người dùng đang có phiên hợp lệ."
+        resolve: "Loại bỏ ngay logic phản chiếu mù mọi `Origin` nhận được; áp dụng kiểm tra so khớp chính xác (exact match) với danh sách trắng tên miền tin cậy trên server/gateway rồi mới phản hồi `Access-Control-Allow-Origin` kèm `Vary: Origin`, tuyệt đối không cho phép `null` origin hoặc regex lỏng lẻo."
+        knowledge: "Phản chiếu tùy tiện mọi giá trị `Origin` cùng `Access-Control-Allow-Credentials: true` làm mất hoàn toàn hàng rào Same-Origin Policy của trình duyệt, cho phép mọi trang web độc hại đọc dữ liệu nhạy cảm dưới phiên đăng nhập sẵn có của người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Frontend đổi từ GET đơn giản sang POST với Content-Type application/json; sau thay đổi, browser thực hiện preflight và chỉ môi trường production lỗi vì cache hoặc proxy không xử lý OPTIONS tương ứng."
+        resolve: "Cấu hình gateway/CDN trên production hỗ trợ chuyển tiếp hoặc phản hồi trực tiếp `OPTIONS` kèm đủ header CORS (tắt xác thực trên `OPTIONS`, đảm bảo cache CDN phân biệt theo `Origin` và `Access-Control-Request-Method` qua `Vary`), và kiểm thử CORS trên môi trường có lớp proxy/CDN giống production."
+        knowledge: "Yêu cầu `POST` với `Content-Type: application/json` không phải simple request nên kích hoạt bước `OPTIONS` preflight; nếu proxy/CDN ở production chặn `OPTIONS` hoặc trả bản cache thiếu CORS header thì chỉ môi trường production gặp lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Backend chỉ ghi log request POST nhưng CORS preflight bị lỗi ở gateway; đội hỗ trợ không tìm thấy request nghiệp vụ trong log và tưởng client chưa gửi yêu cầu."
+        resolve: "Bật access log tại gateway/CDN cho cả phương thức `OPTIONS` (ghi rõ `Origin`, `Access-Control-Request-Method` và mã phản hồi) để phát hiện ngay lỗi preflight tại biên, đồng thời hướng dẫn đội hỗ trợ kiểm tra tab Network/Console trên trình duyệt của người dùng."
+        knowledge: "Nếu yêu cầu `OPTIONS` preflight thất bại hoặc thiếu header CORS hợp lệ tại gateway, trình duyệt sẽ chặn ngay tại chỗ và không bao giờ gửi request `POST` nghiệp vụ lên máy chủ backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một API trả 302 chuyển người dùng từ form POST sang URL khác; các HTTP client thay đổi phương thức khi đi theo redirect khác nhau và thao tác ghi ở đích có kết quả không đồng nhất."
+        resolve: "Thay mã `302` bằng mã chuyển hướng chuẩn xác theo mục đích: trả `303 See Other` nếu muốn tất cả client chuyển sang `GET` URL kết quả sau khi hoàn tất `POST` (mẫu Post/Redirect/Get), hoặc trả `307 Temporary Redirect` nếu bắt buộc mọi client giữ nguyên phương thức `POST` và body."
+        knowledge: "Mã `302 Found` có lịch sử xử lý thiếu nhất quán giữa các client (trình duyệt thường đổi `POST` thành `GET`, trong khi một số thư viện giữ `POST`); chuẩn HTTP hiện đại tách rõ `303` (ép đổi sang `GET`) và `307`/`308` (giữ nguyên phương thức và body)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng di chuyển endpoint upload sang miền mới và trả 307, nhưng client cũ không tự gửi lại body khi theo redirect; chỉ request upload bị lỗi còn GET tiếp tục hoạt động."
+        resolve: "Cập nhật client cũ để hỗ trợ phát lại body (hoặc dùng endpoint lấy pre-signed upload URL mới trước khi đẩy tệp thay vì phụ thuộc redirect ở lúc đang stream body lớn), đồng thời tạm thời để proxy tại đường dẫn cũ chuyển tiếp nội bộ lên miền mới cho tới khi hết client cũ."
+        knowledge: "Nhiều thư viện HTTP client cũ không lưu đệm hoặc không hỗ trợ gửi lại body dung lượng lớn khi gặp chuyển hướng `307`, chỉ tự động đi theo redirect với các phương thức không có body như `GET`/`HEAD`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Sau khi đổi URI của endpoint gửi biểu mẫu, API trả 308 để giữ nguyên phương thức và body khi chuyển hướng; một nhóm client HTTP cũ không tự theo redirect cho POST nên yêu cầu chỉ thành công trên các client mới."
+        resolve: "Trong giai đoạn chuyển đổi, duy trì proxy nội bộ hoặc giữ endpoint cũ tiếp nhận trực tiếp `POST` song song với endpoint mới (thay vì trả ngay `308` bắt client cũ tự chuyển hướng), phát hành cập nhật URI mới cho ứng dụng client và chỉ trả `308`/`410` sau khi traffic từ client cũ về 0."
+        knowledge: "Mặc dù `308 Permanent Redirect` được định nghĩa để giữ nguyên `POST` và body lâu dài, nhiều thư viện HTTP client cũ chưa hỗ trợ mã `308` hoặc tắt tính năng tự động redirect đối với phương thức ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "HTTPS, bắt tay TLS, SNI, Mixed Content và Forwarded Headers"
+    cases:
+      - index: 0
+        situation: "Máy chủ đưa HSTS vào response HTTPS nhưng người dùng truy cập lần đầu bằng URL HTTP vẫn có nguy cơ đi qua redirect trước khi biết chính sách; nhóm bảo mật cần đánh giá hành vi kết nối ban đầu."
+        resolve: "Cấu hình đầy đủ `Strict-Transport-Security: max-age=31536000; includeSubDomains; preload` và đăng ký tên miền vào danh sách HSTS Preload của trình duyệt (khi chắc chắn 100% subdomain hỗ trợ HTTPS), đồng thời vẫn duy trì redirect `301` từ HTTP sang HTTPS ở tầng biên cho các client không dùng preload list."
+        knowledge: "Header HSTS chỉ được trình duyệt ghi nhớ sau lần kết nối HTTPS thành công đầu tiên (mô hình Trust On First Use); ở lần truy cập đầu tiên khi người dùng gõ `http://`, trình duyệt vẫn gửi gói HTTP bản rõ trước khi thấy redirect/HSTS trừ khi tên miền có trong HSTS Preload."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "CDN kết thúc TLS phía ngoài còn kết nối tới origin dùng HTTP; trang web báo biểu tượng HTTPS nhưng thông tin đăng nhập đi qua chặng nội bộ không mã hóa và tiêu chuẩn nội bộ yêu cầu kiểm tra lại đường truyền."
+        resolve: "Chuyển cấu hình kết nối giữa CDN và origin sang chế độ mã hóa đầu-cuối có xác thực chứng chỉ (Full Strict TLS): cài đặt chứng chỉ TLS hợp lệ trên máy chủ gốc và cấu hình CDN kết nối tới origin hoàn toàn qua HTTPS."
+        knowledge: "Trình duyệt chỉ xác minh kết nối TLS với máy chủ biên (CDN), nên người dùng vẫn thấy ổ khóa HTTPS an toàn ngay cả khi đoạn truyền từ CDN về origin chạy qua HTTP bản rõ có nguy cơ bị nghe lén trên đường truyền trung gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một tên miền API có nhiều backend sau reverse proxy; khi cấp chứng chỉ mới, trình duyệt báo tên chứng chỉ không khớp cho một số request do cấu hình SNI tại một tầng proxy không đúng."
+        resolve: "Bật chuyển tiếp tên máy chủ SNI chính xác ở mọi tầng proxy kết nối TLS tới upstream (như `proxy_ssl_server_name on` và `proxy_ssl_name` khớp với tên miền trên chứng chỉ backend), đồng thời kiểm tra chứng chỉ trên tất cả backend đều bao gồm đúng tên miền trong SAN."
+        knowledge: "Tiện ích mở rộng `SNI` (Server Name Indication) trong gói `ClientHello` của TLS giúp máy chủ đích chọn đúng chứng chỉ trong môi trường nhiều virtual host cùng IP; nếu một tầng proxy tắt hoặc gửi sai SNI, backend sẽ trả chứng chỉ mặc định gây lỗi sai tên miền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng chạy tốt khi gọi HTTPS bằng tên miền nhưng lỗi xác thực chứng chỉ khi truy cập qua địa chỉ IP; URI gọi từ batch job bỏ qua tên máy chủ mà chứng chỉ TLS được cấp."
+        resolve: "Cập nhật URI trong batch job sử dụng đúng tên miền (FQDN) có trong chứng chỉ TLS (dùng DNS nội bộ hoặc phân giải host cục bộ nếu cần trỏ về IP riêng, không gọi thẳng IP trần trong URL HTTPS); chỉ thêm IP SAN vào chứng chỉ nếu thực sự bắt buộc gọi qua địa chỉ IP tĩnh."
+        knowledge: "Quá trình xác thực TLS kiểm tra hostname trong URL có khớp với trường `Subject Alternative Name` (SAN) của chứng chỉ hay không; chứng chỉ cấp cho tên miền không hợp lệ khi truy cập trực tiếp bằng địa chỉ IP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Người dùng ở mạng doanh nghiệp nhìn thấy lỗi TLS sau khi máy chủ ngừng hỗ trợ phiên bản giao thức cũ; truy cập từ thiết bị hiện đại vẫn thành công và đội hỗ trợ cần phân biệt lỗi bắt tay với mã trạng thái HTTP."
+        resolve: "Kiểm tra nhật ký bắt tay TLS ở tầng gateway/LB (`TLS handshake error`, phiên bản giao thức và cipher suite từ chối) để phân biệt rõ với mã lỗi HTTP, giữ chính sách vô hiệu hóa TLS 1.0/1.1 nhằm bảo đảm bảo mật và phối hợp nâng cấp trình duyệt hoặc proxy doanh nghiệp phía người dùng lên TLS 1.2/1.3."
+        knowledge: "Bắt tay TLS diễn ra ở tầng dưới hoàn toàn trước khi HTTP request được gửi đi; khi hai bên không đàm phán được phiên bản giao thức TLS hoặc cipher suite chung, kết nối bị cắt ngay tại pha handshake nên không tồn tại mã trạng thái HTTP (`4xx`/`5xx`) nào được sinh ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng HTTPS nạp script và ảnh từ URL HTTP; browser chặn một số tài nguyên dạng active mixed content nên trang bị lỗi chức năng dù HTML trả status 200."
+        resolve: "Cập nhật toàn bộ liên kết nhúng (script, CSS, font, ảnh, endpoint fetch/XHR) sang `https://` trên máy chủ có chứng chỉ hợp lệ, và cấu hình header `Content-Security-Policy: upgrade-insecure-requests` trong lúc rà soát thay thế triệt để các URL `http://` cũ trong mã nguồn và cơ sở dữ liệu."
+        knowledge: "Trên trang tải bằng HTTPS, trình duyệt mặc định chặn thực thi `active mixed content` (script, stylesheet, XHR/fetch, iframe qua `http://`) để ngăn kẻ tấn công sửa đổi nội dung thực thi dù tài liệu HTML gốc vẫn trả `200 OK`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Reverse proxy đặt X-Forwarded-Proto từ phía client mà không giới hạn proxy tin cậy; ứng dụng tạo redirect và cookie Secure dựa vào giá trị này, dẫn tới các response khác thường cho request bị giả mạo header."
+        resolve: "Cấu hình reverse proxy biên luôn ghi đè (không nối tiếp hoặc tin theo) header `X-Forwarded-Proto`/`Forwarded` gửi từ client bên ngoài, đồng thời cấu hình ứng dụng backend chỉ chấp nhận các header `X-Forwarded-*` khi kết nối trực tiếp từ dải IP/CIDR của reverse proxy tin cậy."
+        knowledge: "Header `X-Forwarded-Proto` do bất kỳ client nào tự chèn vào HTTP request đều có thể bị giả mạo thành `http` hoặc `https`; nếu proxy biên không ghi đè hoặc backend không giới hạn nguồn proxy tin cậy, ứng dụng sẽ sinh redirect sai giao thức hoặc đánh giá sai cờ `Secure`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một dịch vụ cần biết IP thật của client nhưng proxy trung gian chuyển tiếp chuỗi X-Forwarded-For nhiều địa chỉ; hệ thống giới hạn truy cập dựa vào địa chỉ đầu tiên mà không phân biệt phần nào do client tự gửi."
+        resolve: "Đọc chuỗi `X-Forwarded-For` từ phải sang trái và loại bỏ đúng các IP nằm trong danh sách reverse proxy/CDN tin cậy để lấy địa chỉ ngoài cùng không tin cậy đầu tiên (hoặc đọc header do proxy biên khóa chặt như `CF-Connecting-IP` kèm firewall chỉ cho phép traffic từ proxy biên), tuyệt đối không lấy mù phần tử đầu tiên bên trái."
+        knowledge: "Mỗi proxy trung gian nối thêm IP của chặng trước vào cuối chuỗi `X-Forwarded-For`; kẻ tấn công có thể tự gửi sẵn một `X-Forwarded-For` giả ở đầu chuỗi nên chỉ phần cuối chuỗi đi qua các proxy tin cậy mới đáng tin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Vận hành HTTP/1.1, đa luồng HTTP/2 và proxy trung gian"
+    cases:
+      - index: 0
+        situation: "Ứng dụng sử dụng HTTP/1.1 keep-alive nhưng mở một kết nối mới cho mỗi ảnh nhỏ; khi trang chứa hàng trăm tài nguyên, thời gian thiết lập TCP và TLS chiếm phần lớn thời gian tải."
+        resolve: "Sửa cấu hình HTTP client/pool để tái sử dụng kết nối keep-alive hiện có (giữ `Connection: keep-alive`, tăng kích thước pool per-host hợp lý, không đóng kết nối sau mỗi ảnh), hoặc nâng cấp tầng phân phối tài nguyên lên HTTP/2 / HTTP/3 để ghép hàng trăm yêu cầu ảnh lên một kết nối duy nhất."
+        knowledge: "Mở kết nối mới cho từng ảnh nhỏ lặp lại chi phí RTT của bắt tay TCP, bắt tay TLS và TCP slow start, khiến thời gian thiết lập kết nối lớn hơn nhiều lần thời gian truyền vài kilobyte dữ liệu ảnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một client HTTP/1.1 tải tuần tự nhiều đối tượng trên cùng kết nối, trong đó một response lớn đang được truyền; các response nhỏ phía sau phải chờ, khiến waterfall có độ trễ dài dù backend trả kết quả nhanh."
+        resolve: "Nâng cấp giao tiếp lên HTTP/2 hoặc HTTP/3 để các response nhỏ được xen kẽ (multiplex) trả về ngay mà không bị chặn bởi response lớn; nếu client bắt buộc dùng HTTP/1.1, cho phép tải qua nhiều kết nối song song hợp lý hoặc tách tải các đối tượng lớn sang host/luồng riêng."
+        knowledge: "HTTP/1.1 xử lý thông điệp tuần tự trên mỗi kết nối TCP (head-of-line blocking ở tầng ứng dụng); một response dung lượng lớn đang truyền chiếm trọn socket và buộc mọi response nhỏ đứng sau trên cùng kết nối phải chờ hoàn tất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm chuyển API sang HTTP/2 để multiplex các request trên một kết nối nhưng khi có mất gói TCP, nhiều stream cùng chậm đồng thời; biểu đồ cho thấy thời gian xử lý server không thay đổi."
+        resolve: "Triển khai HTTP/3 (trên QUIC/UDP) ở tầng biên phục vụ người dùng cuối qua mạng di động/Wi-Fi dễ mất gói để cô lập các stream độc lập, đồng thời tối ưu thuật toán kiểm soát nghẽn mạng TCP (như BBR) và giảm mất gói trên đường truyền cố định chạy HTTP/2."
+        knowledge: "HTTP/2 giải quyết được HoL blocking ở tầng HTTP nhưng tất cả stream vẫn chia sẻ chung một kết nối TCP duy nhất; một gói tin TCP bị mất buộc hệ điều hành giữ toàn bộ các gói đến sau chờ truyền lại, làm đình trệ đồng thời mọi stream HTTP/2 (TCP Head-of-Line Blocking)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "API streaming qua HTTP/2 bị ngừng khi client không đọc dữ liệu đủ nhanh; cửa sổ flow control còn khả dụng giảm về 0 và server phải chờ trước khi gửi thêm DATA dù kết nối TCP chưa đứt."
+        resolve: "Tối ưu client tiêu thụ và giải phóng bộ đệm đọc bất đồng bộ kịp thời để phát frame `WINDOW_UPDATE` liên tục, đồng thời phía server cài đặt timeout cho các stream bị tắc cửa sổ flow control kéo dài để chủ động ngắt và thu hồi tài nguyên thay vì treo vô hạn."
+        knowledge: "HTTP/2 áp dụng cơ chế flow control ở cả mức từng stream lẫn mức kết nối thông qua các frame `WINDOW_UPDATE`; khi client đọc chậm làm cửa sổ khả dụng của server tụt về `0`, server buộc phải tạm dừng phát frame `DATA` dù TCP socket chưa đóng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trình duyệt tái sử dụng một kết nối HTTP/2 lâu dài nhưng server gửi GOAWAY trong lúc deploy; một nhóm request mới bị lỗi do thư viện client không xử lý việc chuyển sang kết nối khác đúng cách."
+        resolve: "Nâng cấp hoặc cấu hình thư viện client xử lý chuẩn frame `GOAWAY` (ngừng mở stream mới trên kết nối cũ, mở kết nối mới cho request kế tiếp và tự động gửi lại an toàn các stream có ID vượt quá `last_stream_id` mà server chưa xử lý), đồng thời cấu hình server gửi `GOAWAY` hai bước (graceful drain) trước khi đóng hẳn socket lúc deploy."
+        knowledge: "Frame `GOAWAY` báo hiệu kết nối HTTP/2 sắp đóng kèm `last_stream_id` đánh dấu stream cuối cùng server đã tiếp nhận; các request mới hoặc có ID lớn hơn `last_stream_id` chưa được xử lý cần được client chuyển sang kết nối mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một HTTP proxy cũ đứng giữa client HTTP/2 và backend chỉ hỗ trợ HTTP/1.1; sau khi triển khai, một số header và cơ chế stream hoạt động khác so với truy cập trực tiếp, khiến truy vấn dài bị hủy bất thường."
+        resolve: "Nâng cấp proxy trung gian lên phiên bản hỗ trợ chuyển đổi đầy đủ HTTP/2 <-> HTTP/1.1 (lọc sạch các hop-by-hop header không hợp lệ khi chuyển giao thức và đồng bộ các timeout đọc/ghi cho truy vấn dài), hoặc bật HTTP/2 từ proxy vào backend nếu backend đã hỗ trợ."
+        knowledge: "HTTP/2 cấm các header đặc thù của kết nối HTTP/1.1 (như `Connection`, `Keep-Alive`, `Transfer-Encoding`, `Upgrade`) và quản lý vòng đời hủy từng stream độc lập (`RST_STREAM`); các proxy cũ dịch giữa hai phiên bản dễ làm sai lệch header hoặc áp nhầm timeout đóng kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Dịch vụ gRPC được gọi qua HTTP/2 nhưng gateway trung gian chỉ chuyển tiếp như request HTTP/1.1; client nhận lỗi giao thức trước khi thông điệp RPC được backend xử lý."
+        resolve: "Cấu hình gateway trung gian bật giao thức upstream `h2`/`grpc` (HTTP/2 đầu-cuối từ gateway tới backend gRPC) thay vì hạ cấp kết nối backend xuống HTTP/1.1."
+        knowledge: "gRPC phụ thuộc bắt buộc vào khung nhị phân HTTP/2 và trailing headers cuối phản hồi để truyền `grpc-status`; hạ cấp sang HTTP/1.1 ở bất kỳ chặng proxy nào sẽ phá vỡ khung thông điệp và trailer gRPC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một thiết bị IoT dùng HTTP/1.1 trong khi server phát hành tính năng chỉ được kiểm thử trên HTTP/2; sau khi phát hành, request trên thiết bị cũ gặp lỗi do server phụ thuộc ngầm vào một header không phù hợp."
+        resolve: "Sửa mã nguồn server truy cập thuộc tính HTTP qua giao diện trừu tượng chuẩn của framework (không đọc thẳng các pseudo-header HTTP/2 như `:authority` hay `:path` và luôn tra cứu tên header không phân biệt chữ hoa chữ thường), kèm kiểm thử tích hợp trên cả HTTP/1.1 và HTTP/2."
+        knowledge: "HTTP/2 chuẩn hóa toàn bộ tên header thành chữ thường và dùng pseudo-header bắt đầu bằng `:` (`:authority`, `:method`, `:path`, `:scheme`), trong khi HTTP/1.1 gửi request-line và header thường có viết hoa; mã ứng dụng giả định theo cấu trúc HTTP/2 sẽ lỗi trên HTTP/1.1."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Giao thức HTTP/3 (QUIC), fallback và bảo mật 0-RTT"
+    cases:
+      - index: 0
+        situation: "Website bật HTTP/3 nhưng mạng doanh nghiệp chặn UDP 443; trình duyệt chuyển sang HTTP/2 sau một khoảng trễ, còn hệ thống chỉ ghi nhận giao thức cuối cùng nên khó xác định nguyên nhân tải trang chậm."
+        resolve: "Đo lường chi tiết phía client bằng Resource Timing / Navigation Timing (`nextHopProtocol` cùng các mốc thời gian `connectStart`, `secureConnectionStart`, `requestStart`) kết hợp logging mạng ở client để phát hiện độ trễ ở pha thử UDP, và bảo đảm cơ chế Happy Eyeballs đua song song QUIC với TCP/HTTP/2 có độ trễ fallback cực ngắn."
+        knowledge: "HTTP/3 chạy trên QUIC (UDP cổng 443) thường bị tường lửa doanh nghiệp chặn gói UDP; nếu telemetry chỉ lưu giao thức kết nối thành công cuối cùng (`h2`) mà không ghi thời gian kết nối/thử lại, nguyên nhân chậm từ quá trình fallback sẽ bị ẩn mất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Người dùng chuyển từ Wi-Fi sang mạng di động khi tải nội dung qua HTTP/3; phiên truyền có thể tiếp tục với connection ID của QUIC, nhưng ứng dụng giám sát dựa trên cặp IP và cổng coi đó là một phiên mới."
+        resolve: "Cập nhật hệ thống cân bằng tải và giám sát nhận diện/theo dõi phiên HTTP/3 thông qua `QUIC Connection ID` (hoặc định danh phiên tầng ứng dụng) thay vì gộp theo cặp `(IP nguồn, cổng nguồn)`."
+        knowledge: "Không giống TCP buộc chặt kết nối vào bộ 4 địa chỉ IP và cổng, QUIC định danh kết nối bằng `Connection ID` độc lập với mạng vật lý bên dưới, cho phép connection migration liên tục khi thiết bị chuyển đổi giữa Wi-Fi và mạng di động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ phát hành khả năng HTTP/3 qua Alt-Svc nhưng CDN ở một vùng chưa hỗ trợ UDP; client nhận thông tin thay thế từ response trước rồi liên tục thử kết nối không thành công trước khi quay lại HTTP/2."
+        resolve: "Chỉ phát hành header `Alt-Svc: h3=':443'` tại đúng các điểm POP/vùng CDN đã hỗ trợ và mở UDP 443 đầy đủ, và gửi `Alt-Svc: clear` tại các vùng chưa hỗ trợ để xóa thông tin quảng bá cũ trong bộ nhớ đệm của client."
+        knowledge: "Header `Alt-Svc` yêu cầu client lưu cache khả năng chuyển sang HTTP/3 trong khoảng thời gian `ma`; nếu vùng định tuyến tới không hỗ trợ UDP 443, client vẫn lặp lại nỗ lực kết nối QUIC thất bại dựa theo cache `Alt-Svc` trước khi quay về HTTP/2."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "API gửi lệnh thay đổi số dư bằng request có thể được phát lại trong giai đoạn TLS 0-RTT của HTTP/3; khi có request lặp ở tầng transport, ứng dụng thiếu cơ chế nhận diện lệnh nghiệp vụ đã xử lý."
+        resolve: "Từ chối xử lý các request thay đổi trạng thái/không an toàn (như `POST` chuyển tiền) khi đến trong TLS `0-RTT Early Data` (gateway/server trả mã `425 Too Early` buộc client gửi lại trên kết nối 1-RTT đã xác thực đầy đủ, hoặc cấu hình client chỉ dùng 0-RTT cho `GET`/`HEAD`), kết hợp bắt buộc `Idempotency-Key` ở tầng nghiệp vụ."
+        knowledge: "Dữ liệu gửi trong gói `0-RTT` của TLS 1.3 / QUIC không có tính chống phát lại tuyệt đối ở tầng giao vận nên có thể bị mạng hoặc kẻ tấn công gửi lặp; đặc tả HTTP định nghĩa `425 Too Early` để server từ chối xử lý các yêu cầu không idempotent gửi quá sớm trong 0-RTT."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm tối ưu tốc độ chỉ đo protocol HTTP/3 trên mạng ổn định; khi mô phỏng mất gói và RTT cao, p99 của một số endpoint khác HTTP/2 nhưng dashboard hiện chưa chia số liệu theo giao thức và điều kiện mạng."
+        resolve: "Bổ sung phân tách nhãn theo giao thức (`h1`, `h2`, `h3`) và phân đoạn khu vực mạng/chất lượng đường truyền trên dashboard RUM (Real User Monitoring) và bài kiểm thử tải mô phỏng mất gói (1%–5% packet loss, RTT cao) trước khi quyết định tối ưu cấu hình congestion control hoặc bật/tắt HTTP/3 theo vùng."
+        knowledge: "Trên mạng sạch không mất gói, HTTP/2 và HTTP/3 cho kết quả gần tương đương; sự khác biệt thực sự của HTTP/3 trong việc loại bỏ TCP Head-of-Line blocking và cải thiện `p99` chỉ thể hiện rõ khi đo đạc dưới điều kiện có mất gói và RTT cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Phân tích request/response, đo lường timing và chẩn đoán API"
+    cases:
+      - index: 0
+        situation: "Ứng dụng gửi request có X-Request-ID qua CDN, gateway và backend, nhưng mỗi tầng tự thay header bằng giá trị mới; khi khách báo lỗi 504, đội hỗ trợ không liên kết được request/response giữa các lớp."
+        resolve: "Thống nhất quy tắc ở mọi tầng (CDN, gateway, các microservice): nếu request đầu vào đã mang `X-Request-ID` (hoặc `traceparent` chuẩn W3C Trace Context) hợp lệ thì bảo toàn truyền tiếp nguyên vẹn xuống tầng sau thay vì tạo đè giá trị mới, chỉ khởi tạo ở tầng biên ngoài cùng khi thiếu, và ghi log mã này ở cả phản hồi lỗi `504`."
+        knowledge: "Để ghép nối chuỗi nhật ký xuyên suốt nhiều proxy và microservice, mã tương quan (`correlation ID`) phải giữ nguyên giá trị bất biến từ điểm vào đầu tiên cho tới điểm cuối; ghi đè ID mới tại tầng trung gian làm đứt gãy hoàn toàn khả năng truy vết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Chỉ số client hiển thị request mất tám giây trong khi backend log xử lý 80 ms; phân tích HTTP timing cho thấy phần chờ DNS, TCP/TLS, TTFB và truyền body chưa được đo riêng."
+        resolve: "Thu thập phân rã đầy đủ các mốc thời gian HTTP ở client/công cụ đo (`time_namelookup` cho DNS, `time_connect` cho TCP, `time_appconnect` cho TLS, `time_starttransfer` cho TTFB và `time_total - time_starttransfer` cho thời gian truyền body) để xác định chính xác khoảng 7,9 giây đang nằm ở DNS/TLS, hàng đợi gateway hay đường truyền tải payload lớn tới client."
+        knowledge: "Log ứng dụng backend chỉ ghi nhận thời gian từ lúc request vào tới hàm xử lý cho đến lúc bắt đầu trả kết quả; toàn bộ chi phí DNS, bắt tay TCP/TLS, xếp hàng tại proxy trung gian và truyền tải body chậm về client cuối đều cộng thêm vào tổng thời gian client quan sát được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một SDK tự động retry mọi mã 5xx cho cả GET tra cứu và POST tạo giao dịch; khi gateway trả 503 sau khi backend đã nhận thao tác, số lượng giao dịch trùng tăng trong đợt gián đoạn."
+        resolve: "Giới hạn chính sách auto-retry của SDK chỉ áp dụng cho các phương thức an toàn/idempotent (`GET`, `HEAD`, `PUT`, `DELETE`) và tuyệt đối không retry `POST` nếu thiếu `Idempotency-Key` được backend hỗ trợ chống trùng lặp, đồng thời tuân thủ `Retry-After` với exponential backoff + jitter."
+        knowledge: "Mã lỗi `5xx` từ gateway (`502`/`503`/`504`) không bảo đảm thao tác `POST` chưa đến được backend; tự động retry trên phương thức không idempotent tất yếu sinh ra giao dịch lặp trong thời điểm dịch vụ chập chờn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống ghi log body request và response để gỡ lỗi HTTP, bao gồm cookie phiên và Authorization; bản ghi phân tích được chia sẻ giữa nhiều nhóm và quá trình điều tra phải xem xét nguy cơ lộ thông tin xác thực."
+        resolve: "Tắt ngay chế độ ghi log toàn văn payload và các header nhạy cảm trên production, áp dụng bộ lọc redaction/masking bắt buộc cho `Authorization`, `Cookie`, `Set-Cookie` và trường mật khẩu/PII trước khi đẩy log ra hệ thống tập trung, giới hạn quyền truy cập dữ liệu gỡ lỗi cũ và thực hiện luân chuyển khẩn cấp toàn bộ token/phiên có nguy cơ đã lộ."
+        knowledge: "Ghi nguyên văn header `Authorization`, `Cookie` và body chứa dữ liệu nhạy cảm vào hệ thống log chia sẻ rộng rãi tương đương lưu trữ credential dạng bản rõ, tạo rủi ro chiếm dụng phiên và rò rỉ dữ liệu kéo dài sau quá trình gỡ lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []

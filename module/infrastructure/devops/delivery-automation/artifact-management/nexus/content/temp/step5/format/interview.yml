@@ -1,0 +1,85 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc Hosted/Proxy/Group và Định dạng Maven, npm, Docker"
+    questions:
+      - index: 0
+        question: "Trong Sonatype Nexus Repository, hosted, proxy và group repository khác nhau về mục đích và luồng dữ liệu như thế nào, và bạn sẽ phối hợp chúng ra sao cho một nhóm vừa dùng thư viện bên ngoài vừa phát hành artifact nội bộ?"
+        knowledge: "Vai trò và hướng luồng dữ liệu của ba loại repository trong Nexus: hosted (lưu trữ trực tiếp artifact nội bộ được upload/publish), proxy (làm bộ nhớ đệm cục bộ cho kho upstream bên ngoài) và group (điểm truy cập đọc hợp nhất nhiều hosted/proxy theo thứ tự cấu hình nhưng không cho phép publish trực tiếp); cách tách luồng đọc qua group URL và luồng publish trực tiếp vào hosted repository."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tổ chức các repository Maven dành cho snapshot và release như thế nào để quản lý vòng đời phiên bản và ngăn việc vô tình thay đổi một bản phát hành đã được sử dụng?"
+        knowledge: "Phân biệt version policy trong Maven trên Nexus gồm Snapshot (các bản build đang phát triển kèm timestamp, cho phép ghi đè/dọn dẹp định kỳ) và Release (phiên bản bất biến phục vụ kiểm chứng và triển khai); thiết kế deployment policy dạng Disable Redeploy trên Maven hosted release repository để bảo đảm tính bất biến (immutability), kết hợp cấu hình distributionManagement trong pom.xml và tách riêng quyền giữa snapshot với release."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi đưa Nexus vào quy trình npm, bạn sẽ cấu hình nơi cài đặt dependency và nơi publish package nội bộ như thế nào để các package có scope được phân giải đúng nguồn?"
+        knowledge: "Cơ chế phân giải và xác thực trong npm (.npmrc với registry mặc định, scoped registry dạng @scope:registry, token xác thực và npm Bearer Token Realm trong Nexus); nguyên tắc trỏ registry cài đặt về npm group repository để hợp nhất package nội bộ lẫn npmjs upstream, đồng thời trỏ publishConfig hoặc lệnh npm publish vào npm hosted repository và cấu hình routing rule nếu cần ngăn rò rỉ scope nội bộ ra ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế đường truy cập và cơ chế xác thực cho Docker registry trên Nexus ra sao để pipeline có thể push image còn các môi trường triển khai chỉ pull những image được phép?"
+        knowledge: "Cấu hình giao thức Docker Registry API V2 trên Nexus (HTTP/HTTPS connector port riêng cho từng hosted/proxy/group Docker repository hoặc reverse proxy ánh xạ theo subdomain/path) cùng Docker Bearer Token Realm; nguyên tắc tách Docker hosted repository cho từng giai đoạn hoặc phân quyền riêng giữa tài khoản CI push (write/edit) với tài khoản môi trường triển khai chỉ có quyền read/pull trên repository hoặc group được cấp phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Phân giải Artifact, Tích hợp CI/CD và Kiểm soát Proxy Cache"
+    questions:
+      - index: 0
+        question: "Nếu một group repository chứa nhiều nguồn có package trùng tên và phiên bản, bạn sẽ xác định thứ tự ưu tiên và kiểm tra kết quả phân giải như thế nào để tránh lấy nhầm artifact?"
+        knowledge: "Cơ chế phân giải tuần tự từ trên xuống trong danh sách thành viên (member order) của group repository khi tìm thấy artifact khớp đầu tiên; rủi ro dependency confusion khi package nội bộ trùng tên với kho công cộng và cách phòng ngừa bằng đặt hosted repository lên trước proxy, kết hợp Routing Rules (chặn/cho phép theo regex đường dẫn) và kiểm tra metadata/checksum thực tế được trả về."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tích hợp Nexus với pipeline CI/CD như thế nào để chỉ công bố artifact sau khi kiểm thử đạt, lưu được liên hệ với lần build và cho phép triển khai lại đúng phiên bản đã phát hành?"
+        knowledge: "Nguyên tắc cổng kiểm soát chất lượng (quality gate) trong CI/CD: chỉ thực hiện bước publish vào hosted repository sau khi build và automated test vượt qua, hoặc dùng cơ chế staging/promotion tách kho tạm trước khi công bố chính thức; cách gắn thẻ phiên bản bất biến (tránh tag động như latest khi triển khai), lưu vết metadata liên kết commit SHA/build ID và tái sử dụng artifact đã ký/kiểm chứng qua các môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một proxy repository vẫn trả kết quả cũ hoặc không tìm thấy dependency vừa xuất hiện ở upstream, bạn sẽ điều tra cơ chế cache, kết nối và cấu hình proxy theo trình tự nào?"
+        knowledge: "Cơ chế lưu đệm hai lớp của proxy repository trên Nexus gồm Maximum Component Age, Maximum Metadata Age (như maven-metadata.xml, package.json) và Negative Cache TTL (lưu tạm kết quả 404 khiến artifact mới bị ẩn); trình tự kiểm tra từ invalidate cache/negative cache trên Nexus, đối chiếu trạng thái kết nối mạng/TLS/HTTP proxy ra upstream, trạng thái Remote Storage URL và log truy cập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Phân quyền truy cập, Độ tin cậy Artifact và Chính sách lưu giữ"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế quyền truy cập, tài khoản dịch vụ và cách quản lý thông tin xác thực trên Nexus như thế nào để tách quyền đọc, quyền publish và quyền quản trị giữa các nhóm?"
+        knowledge: "Mô hình RBAC trong Nexus gồm Privileges (nx-repository-view-*, nx-repository-admin-*, Content Selectors giới hạn theo định dạng hoặc đường dẫn), Roles và Users/Realms (tích hợp LDAP/SAML hoặc user cục bộ); nguyên tắc tạo service account riêng theo từng pipeline/nhóm với quyền tối thiểu, kích hoạt đúng Realm tương ứng định dạng và cấp phát/luân chuyển credential qua secret manager của CI/CD."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu nhóm bảo mật nghi ngờ một package tải từ repository đã bị thay thế hoặc can thiệp, bạn sẽ thu thập và kiểm chứng những bằng chứng nào từ Nexus và quy trình build để đánh giá độ tin cậy của artifact?"
+        knowledge: "Các bằng chứng kiểm chứng tính toàn vẹn và nguồn gốc artifact: đối chiếu checksum (SHA-1, SHA-256, SHA-512) và chữ ký số (GPG/Cosign) lưu trên Nexus với nguồn gốc hoặc bản ghi build log; kiểm tra lịch sử truy cập/tải lên trong Audit log và Request log của Nexus (ai publish, thời điểm, IP nguồn), kiểm tra deployment policy (có cho phép redeploy ghi đè hay không) và đối chiếu lockfile/SBOM của lần build."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xây dựng chính sách cleanup và lưu giữ cho Maven snapshot, npm package và Docker image như thế nào để kiểm soát dung lượng mà vẫn giữ đủ phiên bản cho rollback và kiểm toán?"
+        knowledge: "Cơ chế giải phóng dung lượng hai giai đoạn trên Nexus: Cleanup Policies (xác định tiêu chí xóa component theo tuổi phát hành, lần tải cuối hoặc regex phiên bản) chỉ xóa tham chiếu metadata, cần chạy tiếp task Admin - Compact blob store để thu hồi dung lượng đĩa thực tế; cách thiết kế chính sách giữ lại N snapshot gần nhất, bảo vệ các release/tag sản xuất đang dùng hoặc phục vụ rollback và loại trừ bản gắn nhãn kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Xử lý sự cố Publish và Sao lưu, Khôi phục hệ thống"
+    questions:
+      - index: 0
+        question: "Một pipeline có thể tải dependency nhưng bị lỗi 403 khi publish lên Nexus; bạn sẽ khoanh vùng nguyên nhân qua repository đích, quyền, thông tin xác thực và log như thế nào?"
+        knowledge: "Các nguyên nhân phổ biến gây lỗi HTTP 403 Forbidden khi publish lên Nexus: cấu hình nhầm URL đích sang group hoặc proxy repository (chỉ hỗ trợ đọc) thay vì hosted repository; thiếu privilege edit/add trên repository hoặc Content Selector; chính sách Disable Redeploy chặn ghi đè phiên bản đã tồn tại; thiếu Realm xác thực (như npm/Docker Bearer Token) hoặc credential gửi lên bị sai/hết hạn khi đối chiếu qua nexus.log và request.log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lập và diễn tập kế hoạch sao lưu, khôi phục Nexus Repository như thế nào để bảo toàn cả metadata, blob store và cấu hình, đồng thời xác nhận các pipeline có thể hoạt động lại sau sự cố?"
+        knowledge: "Kiến trúc lưu trữ của Nexus tách biệt giữa cơ sở dữ liệu metadata (OrientDB hoặc PostgreSQL) với blob store chứa tệp nhị phân và thư mục cấu hình/keystore; yêu cầu đồng bộ thời điểm sao lưu (chạy task Admin - Export databases for backup trước khi snapshot blob store để tránh lệch tham chiếu giữa DB và blob); quy trình diễn tập khôi phục định kỳ vào môi trường kiểm thử và kiểm chứng cả tải lẫn publish qua pipeline."
+        answer: ""
+        readmeRelated:
+          anchorList: []

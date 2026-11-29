@@ -1,0 +1,1246 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Triển khai Datadog Agent, Cluster Agent và Kết nối Telemetry"
+    cases:
+      - index: 0
+        situation: "Một công ty triển khai Datadog để theo dõi 80 microservice trên Kubernetes nhưng dashboard chỉ có CPU và bộ nhớ của node, trong khi ứng dụng thanh toán tăng lỗi HTTP 500; đội SRE cần xác định những tín hiệu còn thiếu để quan sát tác động đến người dùng."
+        resolve: "Bổ sung đủ ba trụ cột quan sát bên cạnh metric hạ tầng: bật Datadog APM (dd-trace-java) và DogStatsD/Micrometer metric trên ứng dụng thanh toán để theo dõi request rate, error rate (5xx) và p95/p99 latency; kích hoạt thu thập logs (kèm trace_id injection) và bổ sung các Synthetics/RUM probes từ góc nhìn người dùng cuối."
+        knowledge: "CPU và RAM của node chỉ phản ánh mức tiêu thụ tài nguyên phần cứng (infrastructure metrics), hoàn toàn mù trước lỗi logic, ngoại lệ ứng dụng (HTTP 500) hay suy giảm trải nghiệm giao dịch của người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm cài Datadog Agent trên máy ảo Linux và thấy host xuất hiện trong Infrastructure, nhưng ứng dụng Java trên máy không có metric nghiệp vụ hay trace; người trực cần phân biệt dữ liệu hạ tầng tự thu thập với dữ liệu cần instrument trong ứng dụng."
+        resolve: "Gắn thư viện Datadog Java Tracer (-javaagent:/path/to/dd-java-agent.jar) vào tham số khởi chạy JVM để tự động thu thập APM trace và JVM runtime metrics (GC, heap, threads), đồng thời tích hợp DogStatsD client (hoặc Micrometer Datadog/StatsD registry) trong mã ứng dụng cho các custom business metrics; mở cổng APM 8126 và DogStatsD UDP 8125 trên Agent cục bộ."
+        knowledge: "Datadog Agent cài trên OS tự động thu thập system metrics (CPU, RAM, disk, network) và integration tiến trình cơ bản, nhưng không tự hiểu logic nghiệp vụ hay ranh giới hàm bên trong JVM nếu thiếu instrumentation (Java agent và DogStatsD SDK) gắn vào ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội DevOps triển khai Datadog Agent dưới dạng DaemonSet lên Kubernetes, nhưng các node mới được thêm sau khi mở rộng không có Agent do quy tắc scheduling; log và metric của workload trên những node này biến mất khỏi hệ thống quan sát."
+        resolve: "Kiểm tra danh sách taints trên các node mới thêm (kubectl describe node) và cập nhật spec.template.spec.tolerations (cùng nodeSelector/affinity) trong DaemonSet/Helm chart của Datadog Agent để cho phép Agent chạy trên toàn bộ các nhóm node mở rộng; đồng thời đặt PriorityClass hệ thống cho pod Agent để không bị đẩy ra khi node thiếu tài nguyên."
+        knowledge: "DaemonSet chỉ tự động lập lịch pod lên các node mới nếu cấu hình tolerations của nó khớp với taints trên node đó; bất kỳ node mới nào mang taint chuyên biệt (như workload pool riêng hoặc spot node) mà DaemonSet không tolerate đều tạo ra vùng mù telemetry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một cluster cài Datadog Cluster Agent và các node Agent nhưng một số metric cấp cluster không xuất hiện; pod ứng dụng vẫn khỏe, khiến đội vận hành cần kiểm tra quyền đọc Kubernetes API và phân chia trách nhiệm giữa các thành phần thu thập."
+        resolve: "Kiểm tra log của Datadog Cluster Agent pod và chạy lệnh agent status để xác nhận kết nối tới Kubernetes API server, kiểm tra ClusterRole RBAC của Cluster Agent đã có quyền get/list/watch đối với các tài nguyên cấp cụm (nodes, deployments, hpa, events, kube-state-metrics) chưa, và kiểm chứng giao tiếp nội bộ (cổng 5005) giữa node Agent với Cluster Agent."
+        knowledge: "Trong kiến trúc Datadog trên Kubernetes, Cluster Agent đảm nhiệm việc thu thập metadata, Cluster Checks, HPA external metrics và giám sát Kubernetes API tập trung để giảm tải cho kube-apiserver, còn node Agent chỉ đọc tài nguyên cục bộ trên từng node và lấy metadata cụm từ Cluster Agent."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nền tảng thanh toán chạy Datadog Agent trên node Kubernetes nhưng một namespace có NetworkPolicy chặn lưu lượng cần thiết tới Agent; các service trong namespace đó không đẩy được custom metric dù các namespace khác vẫn hoạt động."
+        resolve: "Kiểm tra NetworkPolicy egress áp trên namespace thanh toán và bổ sung rule cho phép pod ứng dụng gửi lưu lượng tới Datadog Agent (UDP 8125 cho DogStatsD và TCP 8126 cho APM trace tới IP node host hoặc pod Agent, hoặc chuyển sang dùng Unix Domain Socket mount chung qua hostPath volume để không phụ thuộc mạng IP giữa pod và Agent)."
+        knowledge: "Ứng dụng gửi DogStatsD (UDP/8125) và APM trace (TCP/8126) tới Agent cục bộ qua mạng pod-to-host hoặc UDS; khi bật NetworkPolicy egress mặc định chặn trong namespace mà quên mở cổng tới Agent, mọi custom metric và trace của namespace đó bị chặn ngay ở CNI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một doanh nghiệp chuyển Datadog Agent sang cấu hình endpoint thuộc khu vực tài khoản mới nhưng một nhóm máy vẫn gửi dữ liệu về site cũ; nhân viên trực thấy hai tập host không nhất quán và phải khoanh vùng cấu hình đầu ra."
+        resolve: "Kiểm tra biến môi trường DD_SITE (ví dụ datadoghq.com so với datadoghq.eu hoặc us5.datadoghq.com) và cấu hình site trong datadog.yaml trên toàn bộ các node và Helm values, đảm bảo đồng bộ cả cấu hình của Agent lẫn các integration/forwarder phụ trợ sang đúng site mới rồi khởi động lại Agent trên nhóm máy lệch cấu hình."
+        knowledge: "Datadog vận hành nhiều khu vực dữ liệu (Sites) độc lập hoàn toàn với endpoint tiếp nhận và API key riêng biệt; sai lệch giá trị DD_SITE giữa các nhóm máy làm dữ liệu bị đẩy vào hai vùng tài khoản tách biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một ứng dụng xử lý hóa đơn không xuất hiện trong danh sách service APM sau khi đội hạ tầng cài Agent; kiểm tra cho thấy process Java chạy bình thường nhưng đường gửi trace từ tracer tới Agent chưa được thiết lập phù hợp."
+        resolve: "Kiểm tra biến cấu hình trên cả hai phía: bật nhận APM trên Datadog Agent (DD_APM_ENABLED=true, lắng nghe cổng 8126 trên interface phù hợp với pod hoặc UDS), và trên pod ứng dụng Java xác nhận cờ -javaagent trỏ đúng dd-java-agent.jar kèm biến DD_AGENT_HOST (trỏ tới status.hostIP qua Downward API trên K8s) và DD_TRACE_AGENT_PORT=8126, rồi kiểm tra log khởi động tracer và agent status."
+        knowledge: "Mặc định Java tracer gửi span qua HTTP tới localhost:8126; trong môi trường container Kubernetes có network namespace riêng biệt, nếu không cấu hình DD_AGENT_HOST trỏ ra IP node chạy Agent hoặc UDS socket chung thì tracer không thể giao tiếp với Agent."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một máy ảo có Datadog Agent đã hoạt động nhưng kết nối HTTPS outbound qua proxy doanh nghiệp bị từ chối; nhóm SRE thấy metric dừng cập nhật dù Agent process vẫn Running và tài nguyên máy chưa cạn."
+        resolve: "Cấu hình khối proxy (http/https/no_proxy) trong tệp datadog.yaml của Agent (hoặc biến DD_PROXY_HTTPS) trỏ qua proxy doanh nghiệp kèm thông tin xác thực nếu proxy yêu cầu, mở whitelist các domain endpoint của Datadog site trên proxy, đồng thời chạy lệnh datadog-agent diagnose để kiểm chứng kết nối đầu ra HTTPS thành công."
+        knowledge: "Datadog Agent đẩy telemetry ra Datadog SaaS qua các kết nối HTTPS outbound (cổng 443); trong mạng doanh nghiệp khóa kết nối Internet trực tiếp, Agent bắt buộc phải được cấu hình tường minh HTTP/HTTPS proxy để định tuyến lưu lượng ra ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một tổ chức luân chuyển API key dùng cho Datadog nhưng chỉ cập nhật secret ở một phần cluster; log từ những pod còn lại không đến được nền tảng dù bảng theo dõi Agent ở cluster khác vẫn xanh."
+        resolve: "Kiểm tra kết quả xác thực trong log Agent ở các cụm bị mất dữ liệu (lỗi 403 Invalid API Key), cập nhật đồng bộ Kubernetes Secret chứa DD_API_KEY mới tới toàn bộ tất cả các cụm và restart/reload các DaemonSet Agent bị lỗi; thiết lập quy trình xoay vòng API key hỗ trợ song song hai key hoạt động trong thời gian chuyển đổi trước khi thu hồi key cũ."
+        knowledge: "Datadog cho phép tạo nhiều API key hoạt động đồng thời trong một tổ chức; nếu vô hiệu hóa API key cũ trước khi toàn bộ các cụm Agent cập nhật xong key mới, các Agent giữ key cũ sẽ bị từ chối ingest ngay lập tức bằng HTTP 403."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một đội vận hành thay đổi chính sách TLS inspection của proxy ra Internet; Agent bắt đầu báo lỗi chứng chỉ khi gửi telemetry, trong khi các ứng dụng vẫn gọi được API bên ngoài bằng kết nối riêng của mình."
+        resolve: "Nhập chứng chỉ Root CA nội bộ của proxy TLS inspection vào kho chứng chỉ tin cậy của hệ thống mà Datadog Agent sử dụng (hoặc cấu hình đường dẫn chứng chỉ tin cậy cho Agent, hoặc tốt hơn là cấu hình ngoại lệ bypass TLS inspection trên proxy đối với các endpoint thu thập telemetry của Datadog để giữ hiệu năng và tính toàn vẹn kết nối)."
+        knowledge: "Datadog Agent nhúng bộ thư viện Go/Python với danh sách CA tin cậy riêng tách biệt khỏi keystore của ứng dụng Java; khi proxy chặn giải mã HTTPS bằng chứng chỉ CA doanh nghiệp mà Agent chưa tin cậy (hoặc không bypass), Agent sẽ hủy kết nối vì lỗi xác thực TLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một công ty có hai cluster cùng dùng nhãn cluster_name nhưng ở hai cloud account khác nhau; dashboard theo cluster trộn metric của cả hai và cảnh báo về số pod không rõ cụm nào bị ảnh hưởng."
+        resolve: "Đặt tên kube_cluster_name duy nhất trên toàn tổ chức (ví dụ kết hợp tên môi trường/account/region như prod-aws-us-east-1) trong cấu hình Datadog Agent ở từng cluster và bổ sung thêm tag account_id/cloud_provider vào DD_TAGS, sau đó cập nhật lại các widget dashboard và monitor lọc theo bộ đôi tag cluster_name + account."
+        knowledge: "Datadog tổng hợp dữ liệu theo cặp key:value của tag trong cùng một tổ chức (organization); đặt trùng tên giá trị cluster_name cho hai cụm vật lý khác nhau làm các chuỗi metric của hai cụm gộp vào nhau trên cùng biểu đồ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một doanh nghiệp chạy 100 máy chủ on-premises và nhiều workload cloud nhưng chỉ một nhóm máy có Datadog Agent; bảng tổng quan ghi mức sử dụng tài nguyên thấp hơn thực tế vì một phần hạ tầng không được theo dõi."
+        resolve: "Kiểm kê toàn bộ danh sách máy chủ on-premises và VM cloud đối chiếu với Infrastructure List trên Datadog, tự động hóa cài đặt Datadog Agent thông qua công cụ quản lý cấu hình (Ansible/Terraform/Golden Image) cho toàn bộ máy chủ còn thiếu và bật cảnh báo kiểm tra độ bao phủ Agent định kỳ."
+        knowledge: "Bất kỳ máy chủ nào không cài Agent hoặc không có integration cloud tương ứng đều nằm ngoài mẫu số thống kê của Datadog; tổng hợp tài nguyên chỉ trên một tập con máy chủ dẫn tới đánh giá sai lệch mức tiêu thụ hạ tầng thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Nhóm DevOps nâng cấp Datadog Agent hàng loạt trong giờ cao điểm; các khoảng trống telemetry xuất hiện đồng thời với lỗi ứng dụng và đội SRE cần phân biệt gián đoạn thu thập với sự cố sản phẩm."
+        resolve: "Thực hiện nâng cấp Datadog Agent theo chiến lược RollingUpdate từng đợt nhỏ ngoài giờ cao điểm thay vì cập nhật đồng loạt; khi điều tra sự cố hiện tại, đối chiếu trạng thái metric datadog.agent.running / kubernetes_state.pod.status của chính pod Agent và timestamp sự kiện restart Agent để tách bạch khoảng trống do Agent khởi động lại với thời điểm ứng dụng phát sinh lỗi."
+        knowledge: "Trong lúc Agent dừng để nâng cấp, metric, trace và log cục bộ trên node tạm thời không được gửi lên Datadog SaaS; đối chiếu telemetry tự giám sát của Agent (Agent uptime/events) giúp phân biệt lỗi công cụ quan sát với lỗi dịch vụ nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Một dịch vụ chạy trên node có giới hạn CPU chặt và Agent bắt đầu bị throttling khi lượng log tăng; dashboard Datadog hiển thị dữ liệu đến chậm, trong khi ứng dụng vẫn trả request với độ trễ bình thường."
+        resolve: "Kiểm tra biểu đồ CPU throttling của container datadog-agent và nâng giới hạn CPU/RAM cho DaemonSet Agent tương xứng với lưu lượng log/trace đỉnh trên node; đồng thời tối ưu cắt giảm log nhiễu (DEBUG/health-check) tại ứng dụng hoặc thêm rule loại bỏ bớt log rác ngay trong cấu hình Agent để giảm tải xử lý."
+        knowledge: "Datadog Agent xử lý thu thập metric, nén log và gửi trace bất đồng bộ tách khỏi luồng xử lý của ứng dụng; khi Agent bị giới hạn CPU (CPU throttling), nó vẫn không làm chậm request ứng dụng nhưng gây trễ hàng đợi đẩy telemetry lên nền tảng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Ứng dụng ngân hàng chạy trên container có filesystem chỉ đọc nhưng cấu hình Agent yêu cầu đọc đường log không được mount; lỗi xuất hiện ở stdout song log không có trong Datadog Logs Explorer."
+        resolve: "Đưa ứng dụng ngân hàng ghi toàn bộ log ra stdout/stderr chuẩn của container và cấu hình Datadog Agent trên Kubernetes bật DD_LOGS_CONFIG_CONTAINER_COLLECT_ALL=true kèm mount đúng đường dẫn hostPath của container runtime (/var/log/pods và /var/lib/docker/containers), tránh cấu hình tail tệp log nội bộ nằm riêng trong rootfs chỉ đọc của container."
+        knowledge: "Trên Kubernetes, Agent đọc log stdout của container thông qua các tệp mà container runtime ghi trên đĩa của worker node; cấu hình đọc tệp tùy ý bên trong container không được mount ra ngoài sẽ không thể truy cập được từ pod Agent."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        situation: "Một cluster có hai bộ cài Datadog Agent trong giai đoạn chuyển Helm chart; cả hai thu thập cùng metric và log, khiến biểu đồ đếm sự kiện tăng gấp đôi dù lưu lượng người dùng không thay đổi."
+        resolve: "Kiểm tra danh sách Helm release và DaemonSet đang chạy trên cụm (kubectl get ds -A), gỡ bỏ ngay bộ cài Datadog Agent cũ (hoặc khoanh vùng nodeSelector tách biệt hoàn toàn giữa hai bộ cài nếu cần chạy song song kiểm thử) và thực hiện chuyển đổi cuốn chiếu theo từng node để không thu thập trùng lặp trên cùng workload."
+        knowledge: "Hai Datadog Agent cùng chạy trên một node sẽ đọc cùng socket runtime, cùng tệp log /var/log/pods và cùng đẩy dữ liệu về chung một tổ chức Datadog, dẫn đến nhân đôi số lượng bản ghi log và làm sai lệch bộ đếm sự kiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Integrations Hạ tầng, Cloud và Kubernetes trong Datadog"
+    cases:
+      - index: 0
+        situation: "Một hệ thống áp dụng Agent Autodiscovery dựa trên metadata pod, nhưng annotations của service cơ sở dữ liệu sai tên integration; Agent khỏe nhưng không có metric connection pool hay replication lag cần thiết."
+        resolve: "Kiểm tra đúng tên integration chuẩn của Datadog (ví dụ ad.datadoghq.com/<container_name>.checks với tên khóa như postgres hoặc mysql) trên Pod annotations, chạy lệnh agent configcheck bên trong pod Agent trên cùng node để kiểm tra lỗi cú pháp/tên check Autodiscovery và sửa lại template cấu hình đúng tên container và tên integration."
+        knowledge: "Autodiscovery của Datadog dựa vào tiền tố annotation ad.datadoghq.com/<tên_container>.checks khớp chính xác tên container trong Pod và tên check hợp lệ của Agent; sai lệch nhỏ ở tên container hoặc JSON cấu hình khiến Agent bỏ qua check mà không báo lỗi tổng thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội vận hành tích hợp PostgreSQL với Datadog và chỉ thu thập metric máy chủ; một phiên truy vấn bị lock hàng phút mà CPU vẫn thấp, khiến nhóm phải đánh giá dữ liệu integration nào phản ánh hành vi database."
+        resolve: "Kích hoạt Datadog PostgreSQL integration kết hợp tính năng Database Monitoring (DBM) bằng cách tạo user datadog với quyền đọc các bảng hệ thống pg_stat_activity, pg_stat_statements và bật dbm: true trong cấu hình integration, giúp thu thập đầy đủ số kết nối chờ lock, truy vấn chặn (blocking queries), execution plan và rows returned theo thời gian thực."
+        knowledge: "CPU và RAM máy chủ DB chỉ là tài nguyên thô; các sự cố đặc thù của cơ sở dữ liệu như lock contention, transaction kẹt hay thiếu index xảy ra với mức CPU thấp và chỉ được phát hiện qua các metric/telemetry chuyên sâu từ integration nội tại của database."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một cụm Redis báo CPU bình thường nhưng ứng dụng Java tăng cache miss và độ trễ; dashboard hạ tầng hiện tại không phân biệt tỷ lệ hit, eviction và số connection của dịch vụ cache."
+        resolve: "Kích hoạt Redis integration của Datadog Agent (cấu hình host/port/password qua Autodiscovery hoặc conf.d/redisdb.d) và cập nhật dashboard Redis chuẩn bổ sung các chỉ số redis.stats.keyspace_hits, keyspace_misses (tính cache hit ratio), redis.keys.evicted, used_memory so với maxmemory và connected_clients."
+        knowledge: "Redis có thể đạt trạng thái tràn maxmemory gây đẩy liên tục key (eviction storm) làm tụt tỷ lệ cache hit mà CPU tiến trình Redis vẫn ở mức bình thường; cần theo dõi các metric nội bộ của Redis engine thay vì chỉ nhìn CPU/RAM host."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nền tảng dùng cloud integration để đưa metric load balancer vào Datadog nhưng một tài khoản cloud mới chưa có quyền đọc tài nguyên; ứng dụng vẫn tạo request nhưng panel lưu lượng của account đó trống."
+        resolve: "Thiết lập quyền IAM Role / Service Principal đọc chỉ số cho Datadog AWS/GCP/Azure integration trên tài khoản cloud mới (ví dụ quyền cloudwatch:GetMetricData, cloudwatch:ListMetrics, tag:GetResources trên AWS), xác nhận trạng thái kết nối màu xanh trên trang Integrations của Datadog và kiểm tra bộ lọc tích hợp theo đúng vùng/dịch vụ."
+        knowledge: "Cloud integration hoạt động theo cơ chế Datadog gọi API của nhà cung cấp cloud (polling CloudWatch/Cloud Monitoring); nếu tài khoản cloud mới chưa được cấp IAM role tin cậy cho Datadog, dữ liệu tài nguyên cloud của tài khoản đó sẽ hoàn toàn trống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhóm tích hợp dữ liệu cloud nhưng không gắn tag account và region nhất quán; metric của load balancer production ở nhiều tài khoản được cộng chung khiến việc xác định vùng lỗi mất nhiều thời gian."
+        resolve: "Bật đồng bộ tag tự động từ cloud provider vào Datadog integration (kết hợp gắn chuẩn các tag aws_account/account, region, env lên tất cả tài nguyên cloud qua Terraform/IaC) và thêm rule nhóm by (account, region) trên tất cả dashboard và monitor theo dõi Load Balancer."
+        knowledge: "Không có tag định danh tài khoản và khu vực, các metric cùng tên (như aws.elb.httpcode_elb_5xx) từ nhiều tài khoản và vùng địa lý bị tổng hợp chung, làm mất khả năng định vị điểm lỗi theo từng phân vùng triển khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng có giao diện Datadog cho Kubernetes hiển thị pod Pending nhưng không có thông tin sự kiện scheduling; đội SRE phải nối trạng thái workload với các tín hiệu về node capacity và quota để tìm nguyên nhân."
+        resolve: "Bật thu thập Kubernetes Events trên Datadog Cluster Agent (collect_kubernetes_events: true) để đưa thông điệp FailedScheduling vào Datadog Events Explorer, đồng thời đặt cạnh nhau trên dashboard các metric kubernetes_state.pod.status_phase (Pending), khả năng còn lại của node (kube_node_status_allocatable - requests) và ResourceQuota của namespace."
+        knowledge: "Metric trạng thái pod cho biết hiện tượng Pending nhưng nguyên nhân cụ thể (thiếu CPU/RAM liên tục trên node, vướng affinity/taint hoặc chạm ResourceQuota) nằm trong các bản ghi Kubernetes Events và chỉ số cấp phát tài nguyên cấp node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một cụm Kubernetes có pod liên tục bị OOMKilled nhưng dashboard chỉ lọc memory usage của container đang chạy; dữ liệu trước lần restart không được xem cùng các sự kiện thay thế pod, gây hiểu nhầm rằng không có áp lực bộ nhớ."
+        resolve: "Bổ sung vào dashboard Kubernetes biểu đồ theo dõi số lần restart container (kubernetes.containers.restarts), lý do kết thúc OOMKilled (kubernetes_state.container.status_report.terminated.oomkilled), sự kiện Kubernetes OOMKill và xem đường cong kubernetes.memory.working_set so với kubernetes.memory.limits trong khung thời gian rộng trước lúc pod mới khởi tạo."
+        knowledge: "Container vừa bị OOMKilled lập tức được thay bằng container mới có mức RAM khởi điểm rất thấp; nếu chỉ quan sát mức tiêu thụ hiện tại của pod sống mà bỏ qua sự kiện restart và đường cong working_set trước đó, áp lực bộ nhớ bị che giấu hoàn toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nhóm SRE muốn theo dõi HPA scale-out bằng Datadog nhưng dashboard chỉ biểu diễn số replica hiện tại; một đợt traffic tăng nhanh tạo lỗi trước khi đủ pod mới, khiến đội vận hành phải đánh giá thêm dữ liệu nhu cầu và độ trễ autoscaling."
+        resolve: "Đưa thêm vào dashboard HPA các chỉ số kubernetes_state.hpa.desired_replicas so với current_replicas, giá trị metric kích hoạt scale (CPU/custom metric) so với ngưỡng target của HPA, thời gian pod mới chuyển từ Pending sang Ready và đường request rate/5xx error rate song song để đo chính xác độ trễ phản ứng (scale-out lag) trong đợt tăng tải."
+        knowledge: "Số replica hiện tại chỉ cho thấy kết quả cuối cùng sau khi đã scale; so sánh đường desired_replicas với current_replicas và độ trễ khởi động pod mới giúp phát hiện khoảng trống năng lực phục vụ trong pha tải tăng đột ngột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Quản lý Tag chuẩn hóa và kiểm soát Cardinality"
+    cases:
+      - index: 0
+        situation: "Một đội hạ tầng đặt toàn bộ host tag environment=prod nhưng ứng dụng staging cũng chạy trên một vài node dùng chung; metric của ứng dụng thử nghiệm xuất hiện trong bảng production vì suy luận môi trường chỉ từ host."
+        resolve: "Tách bạch ranh giới môi trường ở cấp workload/Pod thay vì phụ thuộc host tag chung: gắn nhãn Pod/Deployment chuẩn tags.datadoghq.com/env (và biến môi trường DD_ENV trên container) bằng staging hoặc prod cho từng ứng dụng, cấu hình Agent đọc tag từ pod labels/annotations ưu tiên hơn host tag, và tốt hơn là không chạy chung workload staging trên node production."
+        knowledge: "Datadog kế thừa mặc định các host tags xuống toàn bộ metric và log phát sinh từ máy chủ đó; khi một node vật lý chạy hỗn hợp nhiều môi trường, suy luận tag env từ host sẽ làm ô nhiễm dữ liệu production bằng dữ liệu thử nghiệm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một công ty phát hiện Datadog liệt kê cùng một host hai lần sau khi đổi cách đặt hostname của Agent; biểu đồ số máy và ước tính chi phí tăng dù số máy vật lý không đổi."
+        resolve: "Chuẩn hóa quy tắc đặt hostname cố định trên Agent (cấu hình hostname trong datadog.yaml hoặc giữ đúng một chiến lược đồng nhất từ cloud instance ID/FQDN, tránh đổi tên tự động qua cloud-init), đợi host cũ hết chu kỳ TTL hiển thị trên Infrastructure List (thường sau 2–24 giờ không nhận dữ liệu, hoặc tắt/xóa host stale nếu cần) và rà soát đối chiếu số host thực tế với cloud inventory."
+        knowledge: "Datadog định danh và tính phí hạ tầng theo giá trị hostname duy nhất mà Agent gửi lên; thay đổi quy tắc sinh hostname trên cùng một máy khiến hệ thống coi đó là một host mới hoàn toàn trong khi host cũ vẫn tồn tại tới hết thời hạn hết phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nền tảng đặt service tag dựa trên tên deployment sinh mã phiên bản; sau mỗi lần phát hành Datadog APM xuất hiện một service mới, khiến đồ thị độ trễ dài hạn bị chia thành nhiều đối tượng không liên tục."
+        resolve: "Cố định Unified Service Tagging (tags.datadoghq.com/service và biến DD_SERVICE) bằng tên logic ổn định của ứng dụng (như order-service) tách khỏi mã bản phát hành; truyền mã phiên bản/hash vào tag version (DD_VERSION) thay vì nhúng vào tên service."
+        knowledge: "Unified Service Tagging của Datadog tách rạch ròi ba chiều định danh: service (tên logic ổn định), env (môi trường) và version (phiên bản triển khai); trộn lẫn version vào tên service làm gãy lịch sử độ trễ, Service Catalog và các monitor gắn theo service."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống dùng tag env dưới dạng production tại Agent nhưng prod trong Java tracer; metric, log và trace của cùng service không thể lọc bằng một bộ nhãn thống nhất trong Datadog."
+        resolve: "Thống nhất một chuẩn giá trị duy nhất cho bộ tag env trên tất cả các tầng (Agent, Kubernetes pod labels, dd-java-agent DD_ENV và log pipeline — ví dụ đều dùng prod); cập nhật lại cấu hình trên những tầng bị lệch và kiểm tra lại việc chuyển đổi qua lại giữa Infrastructure, APM và Logs đều khớp bộ lọc env:prod."
+        knowledge: "Tính năng liên kết xuyên tín hiệu (correlation) giữa Metrics, APM và Logs trong Datadog dựa trên sự khớp chính xác của cặp tag env, service và version; sai lệch chuỗi giữa prod và production làm đứt kết nối giữa các tab quan sát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hai đội phát triển dùng service tag payment-api và payments cho cùng ứng dụng theo từng môi trường; service catalog và dashboard cho thấy hai thực thể khác nhau, làm việc so sánh phiên bản trước và sau phát hành khó khăn."
+        resolve: "Ban hành quy ước đặt tên service chuẩn hóa toàn tổ chức (ví dụ đồng nhất payment-api trên mọi môi trường dev/staging/prod), cập nhật lại DD_SERVICE và Service Catalog definition file (service.datadog.yaml) trên môi trường bị lệch, đồng thời rà soát sửa các monitor và dashboard tham chiếu về cùng một tên service thống nhất."
+        knowledge: "Service Catalog và đồ thị APM nhóm dữ liệu theo giá trị tag service; dùng tên service khác nhau giữa staging và production phá vỡ khả năng so sánh baseline trước phát hành và tái sử dụng cùng một bộ dashboard/monitor."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một tổ chức thêm version vào log nhưng không truyền version cho tracer; trong lúc canary, đội SRE thấy lỗi tăng ở bản mới mà không thể lọc các trace liên quan theo phiên bản ứng dụng."
+        resolve: "Truyền đồng bộ biến DD_VERSION (hoặc label tags.datadoghq.com/version của Admission Controller Kubernetes) vào cả tiến trình Java tracer lẫn cấu hình log của container để toàn bộ span APM, runtime metrics và logs đều mang chung giá trị version; sử dụng Deployment Tracking trên Datadog APM để lọc lỗi theo đúng phiên bản canary."
+        knowledge: "Tính năng theo dõi triển khai (Deployment Tracking) và so sánh canary trên Datadog APM dựa vào tag version gắn trên từng trace span; chỉ gắn version ở log mà thiếu ở tracer làm mất khả năng cô lập trace của phiên bản mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một ứng dụng Java chạy trong Kubernetes có tag team được lấy từ annotation trong khi CMDB dùng tên nhóm khác; khi alert kích hoạt, thông báo được route tới lịch trực không còn chịu trách nhiệm xử lý."
+        resolve: "Đồng bộ nguồn chân lý ownership bằng Datadog Service Catalog (khai báo team, on-call, Slack/PagerDuty channel chuẩn hóa qua GitOps gắn với CMDB), ép buộc tên team trong Kubernetes pod labels khớp với danh mục CMDB và chuyển monitor routing sang dùng tag team chuẩn hóa từ Service Catalog."
+        knowledge: "Định tuyến cảnh báo dựa vào tag sẽ thất bại nếu tên tag sở hữu trên workload không đồng bộ với hệ thống quản lý lịch trực/CMDB; cần một nguồn chân lý duy nhất (Service Catalog) gắn kết service với đội trực chịu trách nhiệm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một nhóm gắn customer_id vào mọi custom metric Datadog để phân tích từng người dùng; số tổ hợp metric tag tăng rất lớn sau chương trình khuyến mãi, khiến chi phí custom metrics vượt kế hoạch."
+        resolve: "Loại bỏ ngay customer_id khỏi bộ tag của tất cả các custom metric DogStatsD/Micrometer trong code ứng dụng, đồng thời dùng tính năng Metrics Without Limits (chặn/cấu hình lại danh sách tag được giữ lại trên Datadog UI) để cắt bỏ ngay customer_id khỏi việc tính phí custom metrics; chuyển nhu cầu phân tích theo từng customer_id sang Logs hoặc APM span tags."
+        knowledge: "Mỗi tổ hợp giá trị duy nhất của tên metric và các tag tạo ra một custom metric time series riêng bị tính phí trong Datadog; các thuộc tính unbounded cardinality như customer_id làm bùng nổ chi phí nhanh chóng và chỉ nên gắn vào trace spans hoặc logs."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Doanh nghiệp theo dõi số đơn theo order_id như tag metric DogStatsD; mỗi đơn tạo một time series riêng và dashboard toàn dịch vụ tải chậm dù số lượng giao dịch không tăng nhiều."
+        resolve: "Xóa order_id khỏi tag của DogStatsD metric, chỉ giữ các tag có tập giá trị nhỏ ổn định (như payment_method, status, region), và đặt order_id vào span tag của APM trace (span.setTag(\"order.id\", orderId)) hoặc trường JSON trong log để tra cứu chi tiết từng đơn hàng mà không ảnh hưởng hiệu năng tổng hợp metric."
+        knowledge: "DogStatsD metric không được thiết kế để lưu định danh từng giao dịch đơn lẻ; hàng trăm nghìn time series sinh ra từ order_id làm nặng quá trình truy vấn tổng hợp (rollup/aggregation) của Datadog và tăng chi phí custom metrics."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Đội phát triển thêm request_path chứa UUID vào tag latency thay vì route chuẩn hóa; Datadog xuất hiện hàng chục nghìn giá trị path và một truy vấn nhóm theo endpoint không còn có ý nghĩa."
+        resolve: "Thay thế request_path thô chứa UUID bằng đường dẫn route đã tham số hóa (resource_name / http.route như /api/orders/{id}) trước khi đẩy vào custom metric latency, đồng thời dùng Metrics Without Limits để loại bỏ ngay tag request_path cũ ở tầng Datadog nếu cần ngắt cardinality tức thì."
+        knowledge: "Tập giá trị đường dẫn chưa tham số hóa biến mỗi bản ghi thành một chuỗi metric riêng biệt, triệt tiêu khả năng tính p95/p99 theo nhóm endpoint và làm phình số lượng custom metric series."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một hệ thống nhiều tenant sử dụng một tập metric chung nhưng một phần service viết tag tenant bằng chữ hoa, phần còn lại chữ thường; dashboard theo tenant bỏ sót dữ liệu và nhóm SRE khó đánh giá số lỗi toàn tổ chức."
+        resolve: "Lưu ý rằng Datadog tự động chuyển tất cả tag key và value về chữ thường khi ingest (lowercase normalization), tuy nhiên nếu một service mã hóa khác định dạng (dấu gạch dưới vs gạch ngang hoặc khoảng trắng biến thành dấu gạch dưới), hãy chuẩn hóa cùng một định dạng slug chữ thường duy nhất ngay từ mã ứng dụng hoặc cấu hình tag mapper đồng bộ."
+        knowledge: "Datadog chuẩn hóa ký tự trong tag (chuyển về chữ thường và thay một số ký tự đặc biệt thành dấu gạch dưới); mọi sự khác biệt về ký tự phân tách hoặc chính tả giữa các dịch vụ vẫn tạo ra hai tag tách rời làm lệch kết quả lọc và nhóm theo tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một đội đặt các tag service, env, region và az nhưng bỏ cluster; cùng một service chạy trên nhiều cluster trong cùng vùng, khiến alert mức cluster vô tình gộp cả các vùng triển khai độc lập."
+        resolve: "Bổ sung tag kube_cluster_name (hoặc cluster) thống nhất vào cấu hình Datadog Agent ở tất cả các cụm Kubernetes để tự động gắn lên mọi metric, trace và log phát sinh từ cụm đó, sau đó cấu hình multi-alert monitor nhóm theo (service, env, kube_cluster_name) để cô lập cảnh báo đúng từng cụm."
+        knowledge: "Trong kiến trúc đa cụm trên cùng vùng địa lý (region/AZ), tag kube_cluster_name là chiều phân tách bắt buộc để tránh trộn lẫn dữ liệu và ngưỡng cảnh báo giữa các cụm Kubernetes độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một nền tảng phân tích lỗi bằng cách nhóm theo pod_name trong Datadog; khi Kubernetes rollout và tên pod đổi, biểu đồ lịch sử bị phân mảnh và on-call không thấy xu hướng lỗi liên tục ở cấp service."
+        resolve: "Chuyển các biểu đồ chính trên dashboard vận hành và điều kiện multi-alert sang nhóm theo các tag ổn định cấp dịch vụ (service, env, kube_deployment hoặc version) thay vì pod_name; chỉ giữ pod_name làm bộ lọc phụ khi cần khoanh vùng một pod đơn lẻ đang lỗi."
+        knowledge: "Tên Pod được Kubernetes sinh ngẫu nhiên mỗi khi Deployment rollout hoặc scale; nhóm thống kê dài hạn hoặc định nghĩa incident theo pod_name gây phân mảnh biểu đồ và làm mất tính liên tục lịch sử của sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Một nhóm dùng tag exception_message trên custom metric lỗi Java; mỗi thông điệp chứa mã giao dịch khác nhau nên số tổ hợp tag tăng đột biến và cảnh báo theo tên ngoại lệ không còn ổn định."
+        resolve: "Thay thế tag exception_message trên custom metric bằng tên lớp ngoại lệ đơn giản hoặc mã lỗi phân loại hữu hạn (như error_type=TimeoutException hoặc error_code=DB_TIMEOUT); giữ thông điệp đầy đủ chứa mã giao dịch trong log hoặc error tracking của Datadog APM."
+        knowledge: "Thông điệp ngoại lệ động mang giá trị thay đổi theo từng giao dịch; đưa nó vào tag metric vừa gây bùng nổ chi phí custom metrics vừa làm tên chuỗi thay đổi liên tục khiến monitor không thể theo dõi ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Thu thập, tổng hợp Metrics và thiết lập ngưỡng cơ bản"
+    cases:
+      - index: 0
+        situation: "Một service xuất metric từ Micrometer và từ DogStatsD thủ công cho cùng số request; dashboard cộng cả hai nguồn dẫn tới số giao dịch lớn gấp đôi so với dữ liệu nghiệp vụ."
+        resolve: "Kiểm tra danh sách các bộ xuất metric đang bật trong ứng dụng Java và chuẩn hóa sử dụng duy nhất một cơ chế đo cho số request (ưu tiên metric chuẩn từ Datadog APM trace.servlet.request.hits hoặc một bộ đếm Micrometer thống nhất, tắt bộ đếm DogStatsD thủ công trùng lặp), sau đó rà soát lại truy vấn trên dashboard."
+        knowledge: "Thu thập cùng một đại lượng nghiệp vụ qua hai thư viện/kênh khác nhau rồi gộp chung trên biểu đồ gây đếm trùng gấp đôi, làm sai lệch hoàn toàn báo cáo lưu lượng và tỷ lệ lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng đặt hàng dùng counter ghi nhận số request từ lúc process khởi động; đội phát triển vẽ trực tiếp counter làm tốc độ request và thấy đường biểu diễn giảm đột ngột sau mỗi restart pod."
+        resolve: "Chuyển sang gửi metric dạng DogStatsD Count (hoặc Delta count trong Micrometer/OTel) vốn tự động đặt lại sau mỗi chu kỳ flush 10 giây của Agent, hoặc nếu nguồn là monotonic counter kiểu Prometheus/JMX thì áp dụng hàm .as_rate() / diff() xử lý counter reset trên truy vấn Datadog thay vì vẽ trực tiếp giá trị tích lũy."
+        knowledge: "Counter cộng dồn từ lúc khởi động bị reset về 0 mỗi lần pod restart; DogStatsD COUNT chuẩn của Datadog tính tổng gia tăng trong mỗi khoảng flush (rollup) nên phản ánh chính xác lưu lượng theo thời gian mà không bị sụt giảm giả khi restart."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nền tảng theo dõi latency bằng gauge chứa thời gian request cuối cùng; các đỉnh chậm ngắn bị bỏ qua giữa các lần gửi mẫu, khiến dashboard Datadog báo độ trễ thấp hơn phản ánh của người dùng."
+        resolve: "Thay thế hoàn toàn việc gửi latency bằng Gauge sang sử dụng kiểu Distribution Metric của DogStatsD (distribution(...)) để Datadog Agent ghi nhận mọi mẫu và tính chính xác các phân vị p50, p95, p99, max trên toàn cụm dịch vụ mà không bỏ sót đỉnh ngắn."
+        knowledge: "Gauge gửi qua DogStatsD chỉ giữ lại giá trị cuối cùng được ghi nhận trước mốc flush 10 giây của Agent nên làm mất toàn bộ các request chậm ở giữa chu kỳ và không thể tính phân vị p95/p99 chuẩn xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng Java gửi histogram thời gian xử lý tới Datadog nhưng đội sản phẩm muốn đánh giá p95 toàn dịch vụ; một số dashboard đang tính trung bình các p95 theo host và kết quả không phản ánh phân phối chung."
+        resolve: "Chuyển metric độ trễ từ kiểu Histogram cục bộ theo từng Agent (vốn tổng hợp riêng trên từng host nên không cộng gộp chính xác phân vị xuyên nhiều host) sang Distribution Metric chuẩn của Datadog, sau đó dùng truy vấn p95:metric_name{...} (DDSketch aggregation phía server) để tính p95 chính xác toàn dịch vụ."
+        knowledge: "Histogram truyền thống của DogStatsD tính các phân vị ngay tại từng Agent trên mỗi node rồi đẩy lên server nên không thể tổng hợp chính xác p95 toàn cụm bằng phép trung bình; Distribution Metric sử dụng cấu trúc DDSketch cho phép tính toán phân vị chính xác trên mọi tổ hợp tag."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nền tảng thanh toán có 300.000 request mỗi phút và tỷ lệ lỗi tăng lên 1%; một dashboard chỉ hiển thị số lỗi tuyệt đối khiến người trực khó xác định mức độ ảnh hưởng nếu không xét lưu lượng làm mẫu số."
+        resolve: "Bổ sung biểu thức tính tỷ lệ lỗi phần trăm chuẩn (error_count / total_request_count * 100) trên dashboard và sử dụng cùng tỷ lệ đó cho SLO/Monitor (kết hợp hiển thị cả số lượng tuyệt đối lẫn phần trăm), đồng thời đảm bảo mẫu số và tử số sử dụng bộ lọc tag giống hệt nhau."
+        knowledge: "Số lượng lỗi tuyệt đối tăng có thể chỉ do lưu lượng tổng tăng tự nhiên (như giờ cao điểm) chứ không phải dịch vụ suy giảm; tỷ lệ lỗi trên tổng số request là chỉ số chuẩn xác để đánh giá chất lượng phục vụ và mức độ ảnh hưởng người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một dịch vụ API chỉ hoạt động trong giờ hành chính và không có metric request khi hết giờ; monitor Datadog cảnh báo No Data vào ban đêm khiến người trực bị đánh thức dù không có giao dịch phải phục vụ."
+        resolve: "Tắt tùy chọn Notify if data is missing (No Data) đối với monitor tỷ lệ lỗi/độ trễ của dịch vụ chỉ chạy giờ hành chính, hoặc cấu hình lịch Downtime tự động lặp lại cho khung giờ ngoài hành chính và kết hợp điều kiện kiểm tra lưu lượng tối thiểu trong truy vấn monitor (chỉ cảnh báo khi tổng request > ngưỡng tối thiểu)."
+        knowledge: "Nhiều metric dựa trên lưu lượng (event-driven metrics như APM hits/errors) sẽ ngừng phát dữ liệu khi không có người dùng; bật cảnh báo No Data cho loại metric này trên dịch vụ hoạt động theo giờ tạo ra báo động giả đều đặn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một hệ thống thu thập custom metric mỗi phút nhưng monitor được cấu hình cửa sổ quan sát rất ngắn; dữ liệu đến trễ vài chục giây tạo alert nhấp nháy trong các lần triển khai."
+        resolve: "Tăng cửa sổ đánh giá của monitor Datadog tối thiểu bằng 3–5 lần chu kỳ gửi dữ liệu (ví dụ dùng cửa sổ 5 phút cho metric chu kỳ 1 phút) và cấu hình tham số Evaluation Delay (ví dụ trễ 60–90 giây) cho metric tích hợp cloud/batch để Datadog chờ dữ liệu về đủ trước khi đánh giá."
+        knowledge: "Cửa sổ đánh giá ngắn hơn hoặc bằng chu kỳ gửi mẫu làm monitor đánh giá trên các điểm dữ liệu chưa hoàn chỉnh (incomplete buckets), gây hiện tượng alert nhấp nháy (flapping) mỗi khi có trễ nhỏ ở đường truyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Đội vận hành dùng Datadog để theo dõi dung lượng ổ đĩa và đặt ngưỡng 90%; phân vùng chứa dữ liệu database gần đầy còn phân vùng root vẫn thấp, khiến cảnh báo trên host không phản ánh đúng nơi có nguy cơ."
+        resolve: "Chuyển cấu hình monitor system.disk.in_use từ tổng hợp theo host sang multi-alert nhóm theo từng thiết bị/điểm mount (avg by (host, device)) với lọc loại trừ phân vùng ảo (tmpfs/squashfs), đảm bảo bất kỳ phân vùng dữ liệu nào vượt 85–90% đều kích hoạt cảnh báo riêng biệt chỉ rõ tên phân vùng."
+        knowledge: "Một máy chủ có nhiều phân vùng đĩa độc lập; nếu monitor lấy trung bình hoặc không tách theo tag device, phân vùng dữ liệu đầy 98% có thể bị che lấp hoặc báo động chậm vì phân vùng hệ thống vẫn trống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Tín hiệu ứng dụng, hàng đợi và độ chính xác Metrics"
+    cases:
+      - index: 0
+        situation: "Một hệ thống có nhiều phiên bản JVM khác nhau và dashboard chỉ theo dõi heap usage tổng; một service bị Full GC liên tục mà biểu đồ CPU máy chủ không bất thường, khiến đội SRE cần nối metric runtime với độ trễ request."
+        resolve: "Kích hoạt Java Runtime Metrics trên Datadog APM tracer (DD_JMxfetch/DD_RUNTIME_METRICS_ENABLED=true) và thêm các widget JVM chi tiết vào dashboard dịch vụ: jvm.gc.major_collection_count, jvm.gc.parnew.time / pause time, tỷ lệ heap dùng sau GC (jvm.heap_memory sau thu gom) đặt đồng bộ trên cùng trục thời gian với biểu đồ p95/p99 APM latency."
+        knowledge: "Chỉ theo dõi tổng bộ nhớ heap hoặc CPU host không thể phát hiện sớm hiện tượng thrashing của Garbage Collector (Full GC chạy liên tục làm đóng băng thread gây gai p99 dù CPU tổng không báo quá tải)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng Java tạo connection pool tới database nhưng dashboard chỉ có số connection đang mở; thời gian chờ lấy connection tăng mạnh và lỗi timeout xuất hiện trong log trước khi monitor tài nguyên kích hoạt."
+        resolve: "Bật xuất metric chi tiết của connection pool (như HikariCP metrics qua Micrometer/JMX integration trên Datadog Agent: hikaricp.connections.active, pending, max và hikaricp.connections.acquire thời gian chờ) và đặt monitor cảnh báo sớm khi số kết nối active tiệm cận 90% max hoặc xuất hiện threads ở trạng thái pending acquire."
+        knowledge: "Số lượng connection đang mở chỉ thể hiện quy mô phân bổ, không phản ánh mức độ bão hòa hàng đợi; chỉ số pending threads và acquire wait time là tín hiệu dẫn trước cho thấy pool đã hết khả năng cấp phát trước khi ứng dụng ném timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống dùng Datadog integration Kafka để theo dõi queue lag nhưng metric lag được gộp theo topic, không theo consumer group; một nhóm xử lý bị kẹt trong khi dashboard toàn topic vẫn báo trạng thái bình thường."
+        resolve: "Kiểm tra cấu hình Kafka consumer integration (kafka_consumer.d/conf.yaml) bật thu thập đầy đủ consumer_groups kèm giữ tag consumer_group và topic; cập nhật biểu đồ dashboard và monitor nhóm theo (topic, consumer_group) để phát hiện chính xác từng consumer group bị tăng lag."
+        knowledge: "Mỗi consumer group tiêu thụ độc lập một topic với tốc độ và trạng thái offset riêng; gộp chung hoặc thiếu tag phân tách theo consumer_group làm sự cố kẹt của một nhóm xử lý bị che lấp bởi các nhóm bình thường khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng hàng đợi xử lý email trả HTTP 202 khi nhận yêu cầu nhưng worker không tiêu thụ message; Datadog APM báo API thành công trong khi người dùng không nhận email, khiến đội vận hành phải bổ sung tín hiệu kết quả bất đồng bộ."
+        resolve: "Bổ sung bộ giám sát cho toàn bộ chặng bất đồng bộ: theo dõi queue depth, consumer lag và oldest message age trên broker, gắn Datadog APM cho tiến trình worker xử lý email để đo throughput/error rate gửi email, và tạo custom metric nghiệp vụ email.sent.success so với email.queued để phát hiện độ lệch."
+        knowledge: "HTTP 202 Accepted chỉ xác nhận bước đẩy thông điệp vào hàng đợi; hệ thống xử lý bất đồng bộ bắt buộc phải đo lường sức khỏe ở cả đầu ra của worker và độ trễ tồn đọng của hàng đợi thay vì chỉ tin vào APM của API đầu vào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nền tảng ghi giá trị hàng tồn bằng gauge ở tất cả pod và dùng sum theo service trong Datadog; số tồn hiển thị gấp bốn vì cùng dữ liệu được mỗi replica phát một lần."
+        resolve: "Không để nhiều replica cùng phát một chỉ số trạng thái toàn cục dùng chung bằng cách cộng sum; chuyển tác vụ xuất gauge tồn kho sang một singleton job/leader election duy nhất (hoặc gắn tag host/pod và dùng phép tổng hợp avg thay vì sum khi truy vấn giá trị đồng nhất từ các pod, tốt nhất là đọc tập trung từ database integration)."
+        knowledge: "Phép tổng hợp sum() trong Datadog cộng giá trị của tất cả các pod mang cùng bộ tag; nếu nhiều replica cùng phát một đại lượng dùng chung toàn cục (như tồn kho trong DB), kết quả sẽ bị nhân lên theo số lượng replica."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một doanh nghiệp có yêu cầu phát hiện disk sẽ đầy trong hai giờ nhưng monitor chỉ có ngưỡng usage cố định; dung lượng tăng đột biến sau batch khiến khả năng dự báo sự cố kém hơn kỳ vọng."
+        resolve: "Sử dụng tính năng Datadog Forecast Monitor trên metric system.disk.in_use (hoặc metric dung lượng trống còn lại), cấu hình thuật toán dự báo tuyến tính/theo mùa dự đoán trước 2–4 giờ trước khi chạm ngưỡng 100% để cảnh báo sớm ngay khi tốc độ tăng dung lượng bất thường xuất hiện."
+        knowledge: "Threshold monitor tĩnh chỉ phát hiện khi sự cố đã sắp xảy ra (ví dụ đạt 90%), quá muộn nếu tốc độ ghi tăng vọt hàng chục GB mỗi giờ; Forecast Monitor dựa vào đạo hàm xu hướng tăng để ước tính thời điểm chạm ngưỡng trong tương lai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội phát triển thêm metric tỉ lệ thành công theo từng region, nhưng monitor đang đánh giá giá trị toàn cầu; một region nhỏ ngừng nhận request hoàn toàn mà tỷ lệ lỗi toàn hệ thống vẫn dưới ngưỡng."
+        resolve: "Chuyển cấu hình monitor tỷ lệ thành công từ Simple Alert toàn cầu sang Multi Alert nhóm theo region (avg by (region)) kết hợp bổ sung điều kiện phát hiện sụt giảm lưu lượng đột ngột (Anomaly hoặc ngưỡng traffic tối thiểu cho từng region) để bất kỳ vùng nhỏ nào mất lưu lượng hoặc lỗi đều kích hoạt cảnh báo riêng."
+        knowledge: "Chỉ số toàn cầu lấy trung bình có trọng số theo lưu lượng, nên một khu vực nhỏ chiếm 2–5% lưu lượng có thể sập hoàn toàn mà chỉ số tổng vẫn đạt 95–98% và nằm dưới ngưỡng cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nền tảng di động có lượng request thay đổi theo ngày trong tuần; Datadog monitor ngưỡng cố định cho lưu lượng thấp kích hoạt đều mỗi tối Chủ nhật dù ứng dụng không gặp sự cố nào."
+        resolve: "Thay thế monitor ngưỡng tĩnh bằng Datadog Anomaly Detection Monitor (thuật toán agile hoặc seasonal nhận diện chu kỳ ngày/tuần), cấu hình độ nhạy phù hợp theo mùa tuần (weekly seasonality) để chỉ cảnh báo khi lưu lượng thực tế lệch khỏi dải dự đoán lịch sử của đúng khung giờ tối Chủ nhật."
+        knowledge: "Lưu lượng người dùng luôn có tính chu kỳ ngày-đêm và cuối tuần; áp dụng ngưỡng tĩnh cho các chỉ số lưu lượng (throughput/hits) luôn dẫn tới báo động giả vào giờ thấp điểm hoặc bỏ sót sự cố vào giờ cao điểm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một doanh nghiệp dùng cùng một tag env cho staging và production nhưng tách site Datadog cho hai môi trường; nhóm điều tra chỉ mở một site và nhầm rằng dữ liệu production đã mất trong lần rollout."
+        resolve: "Đặt tên chuẩn rõ ràng khác nhau cho tag env (staging vs production) ngay cả khi tách tổ chức/site Datadog, đồng thời tích hợp đánh dấu đường dẫn nhanh và tài liệu vận hành ghi rõ URL Datadog site tương ứng của production và staging (cũng như kiểm tra cấu hình DD_SITE trong CI/CD rollout) để tránh nhầm lẫn lúc điều tra."
+        knowledge: "Nhầm lẫn giữa các tài khoản/site Datadog (như US1 vs EU1 hoặc org staging vs org production) dễ xảy ra khi tag env hiển thị giống nhau trên giao diện; chuẩn hóa định danh env nhất quán và đánh dấu rõ ngữ cảnh môi trường giúp ngăn thao tác sai khi trực chiến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một đội hạ tầng gắn version vào custom metric để so sánh canary nhưng một phần pod không có tag version; biểu đồ so sánh hiển thị số liệu bản cũ thấp bất thường do các series không thể phân loại."
+        resolve: "Đảm bảo 100% Deployment và Pod template đều truyền đầy đủ tag version (qua Unified Service Tagging DD_VERSION hoặc Admission Controller), đồng thời dùng phép lọc bổ sung hoặc biểu đồ hiển thị riêng nhóm N/A (nhóm thiếu tag version) để kiểm tra ngay khi triển khai tránh mất dữ liệu khỏi phép so sánh canary."
+        knowledge: "Khi nhóm biểu đồ theo tag version (group by version), các series không mang tag này bị tách khỏi các nhóm phiên bản chính thức (rơi vào nhóm không xác định hoặc bị loại bởi bộ lọc), làm sai lệch số liệu bản nền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một nhóm phát triển viết metric DogStatsD cho số lỗi theo status_code nhưng các request lỗi nghiệp vụ vẫn trả HTTP 200; bảng sức khỏe dịch vụ không nhận diện được giao dịch thất bại trong luồng thanh toán."
+        resolve: "Bổ sung một custom counter riêng phản ánh trực tiếp kết quả xử lý nghiệp vụ (ví dụ payment.transaction.count với tag outcome:success|failed và failure_reason có cardinality thấp), tách biệt khỏi status_code HTTP, và đưa chỉ số outcome vào bảng sức khỏe thanh toán và SLO chính thức."
+        knowledge: "Mã HTTP 200 chỉ biểu thị giao tiếp truyền tải tầng HTTP thành công; khi hệ thống dùng HTTP 200 để trả kết quả từ chối hoặc lỗi nghiệp vụ bên trong JSON, các metric dựa trên status_code sẽ hoàn toàn bỏ sót lỗi giao dịch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một dịch vụ xử lý dữ liệu chạy trên máy có đồng hồ lệch thời gian; metric và log cập nhật theo thời điểm khác nhau, khiến nhóm SRE không nối được đỉnh CPU với exception phát sinh ngay trước đó."
+        resolve: "Kiểm tra và khôi phục đồng bộ dịch vụ NTP/chrony trên toàn bộ máy chủ và worker node để đưa sai số đồng hồ về mức mili giây, đồng thời kiểm tra chỉ số ntp.offset của Datadog Agent (bật NTP check mặc định) và thiết lập cảnh báo khi đồng hồ host lệch quá vài giây."
+        knowledge: "Datadog sử dụng timestamp gắn từ Agent hoặc log nguồn để sắp xếp chuỗi thời gian khi đối chiếu Metrics, Traces và Logs; đồng hồ hệ thống lệch khiến các sự kiện cùng nguyên nhân bị đẩy lệch vị trí trên trục thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 6
+    groupName: "Tích hợp Datadog APM và truyền ngữ cảnh xuyên dịch vụ"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng Java cài Datadog APM tracer nhưng chỉ endpoint HTTP có span tự động; tác vụ chạy bằng ScheduledExecutorService kéo dài 20 phút không xuất hiện trong APM dù tạo phần lớn tải database."
+        resolve: "Bọc tác vụ chạy định kỳ trong ScheduledExecutorService bằng annotation @Trace(operationName = \"job.process\", resourceName = \"...\") của dd-trace-api hoặc cấu hình GlobalTracer.get().buildSpan(...) thủ công (và đóng scope/finish ở khối finally) để tạo root trace cho mỗi chu kỳ chạy job, giúp toàn bộ các span JDBC/HTTP con bên trong hiển thị đầy đủ trên APM."
+        knowledge: "Auto-instrumentation của Datadog APM tự động tạo root span cho các điểm vào chuẩn (HTTP servlet, @Scheduled của Spring hoặc Kafka consumer); các vòng lặp tự quản lý trên ScheduledExecutorService thuần túy cần được gắn @Trace hoặc span thủ công để khởi tạo trace context."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống Spring Boot gửi HTTP từ service đăng nhập tới service tài khoản; server đích có trace riêng nhưng cây trace không nối hai chặng vì outbound client hoặc proxy không truyền đúng context."
+        resolve: "Kiểm tra danh sách thư viện HTTP client dùng ở service đăng nhập xem có nằm trong danh sách hỗ trợ tự động của dd-java-agent (RestTemplate, WebClient, OkHttp, Apache HttpClient) hoặc bị tắt instrumentation không, kiểm tra header truyền đi tại proxy trung gian đảm bảo không xóa các header x-datadog-* hoặc traceparent, và đối chiếu log debug tracer về propagation style."
+        knowledge: "Distributed tracing nối các microservice thông qua việc injector của service gọi chèn header định danh trace (x-datadog-trace-id/x-datadog-parent-id hoặc W3C traceparent) vào outbound HTTP request; nếu HTTP client không được instrument hoặc proxy xóa header này thì service nhận sẽ tạo một root trace mới độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng thực hiện ba lời gọi bằng CompletableFuture và kết hợp kết quả; các span gọi downstream không còn parent khi đổi Executor, khiến flame graph Datadog không thể hiện phần thời gian chờ của request gốc."
+        resolve: "Đảm bảo executor tùy chỉnh được bọc bằng cơ chế truyền ngữ cảnh của Datadog (hoặc dùng dd-java-agent với instrumentation executor đang bật bằng cờ DD_TRACE_EXECUTORS hoặc truyền Scope/Span thủ công qua AgentTracer/GlobalTracer capture & activate bên trong tác vụ submit) thay vì để CompletableFuture chạy trên thread pool mới thiếu context cha."
+        knowledge: "Datadog Java tracer quản lý span hiện hành qua ThreadLocal ScopeManager; khi đổi sang một custom ExecutorService không nằm trong danh sách mặc định được agent tự động instrument, ngữ cảnh span cha bị mất trên worker thread mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một service được instrument với Java tracer nhưng mã truy vấn SQL dùng JDBC driver không tương thích với cấu hình tự động hiện tại; endpoint hiện chậm ở APM mà không thấy span database để xác định nguyên nhân."
+        resolve: "Cập nhật dd-java-agent lên phiên bản mới hỗ trợ JDBC driver/reactive R2DBC driver đang dùng (hoặc bật Datadog Database Monitoring tích hợp APM), kiểm tra startup logs của Java tracer với chế độ debug xem module jdbc instrumentation có báo lỗi tương thích không, và tạm thời bổ sung @Trace bao bọc lớp repository nếu dùng driver đặc thù chưa hỗ trợ."
+        knowledge: "Java APM tracer dựa vào bytecode hooks cho các lớp chuẩn của JDBC/Connection/Statement; khi dùng driver không chuẩn, wrapper pool đặc biệt hoặc phiên bản dd-java-agent quá cũ, span database sẽ không xuất hiện trên flame graph."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trong quá trình nâng cấp Java tracer, một số pod phát trace với service tag mới còn số còn lại giữ service tag cũ; lỗi APM bị phân tán sang hai service và dashboard so sánh theo version mất tính liên tục."
+        resolve: "Kiểm tra sự thay đổi tên service mặc định giữa hai phiên bản Java tracer (ví dụ cấu hình suy luận tên service mới từ spring.application.name hay DD_TRACE_REMOVE_INTEGRATION_SERVICE_NAMES_ENABLED), khai báo tường minh DD_SERVICE trong Deployment manifest cho 100% pod và sử dụng DD_SERVICE_MAPPING chỉ khi cần điều chỉnh tên phụ thuộc nhất quán trong giai đoạn chuyển tiếp."
+        knowledge: "Các phiên bản dd-java-agent mới có thể thay đổi quy tắc tự suy luận tên service hoặc gộp tên integration con; luôn khai báo cứng DD_SERVICE chuẩn hóa để giữ tên service bất biến qua các lần nâng cấp tracer."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một cổng API gọi nhiều service và chỉ lấy mẫu một phần trace để giảm chi phí; lỗi thanh toán hiếm xuất hiện trong log nhưng không có trace tương ứng, khiến đội trực cần phân biệt thiếu propagation với sampling."
+        resolve: "Kiểm tra thuộc tính sampling trên dòng log (trường dd.trace_id có tồn tại trong log thanh toán hay không và trạng thái priority sampling) để xác định: nếu log vẫn có dd.trace_id khớp nhưng không thấy trong Datadog APM Search thì do bị head-based/ingestion sampling loại bỏ (cần cấu hình retention filter giữ 100% trace có status:error hoặc tăng sampling rate ở cổng vào), còn nếu log hoàn toàn thiếu dd.trace_id thì do lỗi propagation/tracer."
+        knowledge: "Mọi request đi qua dd-java-agent đều được sinh trace_id ở context dù có bị quyết định drop ở bước gửi hay không; dựa vào sự hiện diện của dd.trace_id trong log giúp phân tách ngay tức thì giữa sự cố truyền ngữ cảnh với chính sách lấy mẫu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một tổ chức có trace đi qua HTTP và Kafka, nhưng producer không gắn context vào message; Datadog APM hiển thị request tạo đơn và consumer giao hàng thành hai trace độc lập dù nghiệp vụ thuộc cùng một giao dịch."
+        resolve: "Bật Kafka instrumentation của Datadog Java Tracer (mặc định bật với Kafka clients chuẩn, kiểm tra không tắt DD_TRACE_KAFKA_ENABLED=false và đảm bảo producer/consumer chạy dưới dd-java-agent); nếu dùng wrapper message tùy chỉnh, cấu hình inject/extract headers qua ProducerRecord/ConsumerRecord headers theo Datadog propagation API."
+        knowledge: "Truy vết xuyên hàng đợi Kafka yêu cầu tracer tại producer ghi header trace vào bản tin Kafka và tracer tại consumer đọc lại header đó để liên kết span xử lý (hoặc gắn link) về giao dịch đặt hàng gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một consumer Kafka xử lý một batch từ nhiều giao dịch khác nhau và đội phát triển gắn toàn bộ batch dưới parent trace cuối cùng; service map trông đầy đủ nhưng mối quan hệ nguồn phát của các record bị sai."
+        resolve: "Tái cấu trúc cách xử lý batch consumer: thay vì gán toàn bộ lô dưới một parent duy nhất của bản tin cuối, tạo một consumer span riêng cho tác vụ batch và dùng Span Links (hoặc tách span xử lý con riêng cho từng record ứng với context trích xuất từ chính bản tin đó) để phản ánh đúng nguồn phát từng giao dịch."
+        knowledge: "Một batch Kafka thường gom nhiều sự kiện từ nhiều producer và nhiều trace khác nhau; ép toàn bộ lô vào một parent duy nhất làm méo mó cây quan hệ nhân quả và gán sai thời gian chờ cho giao dịch không liên quan."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nền tảng thanh toán có trace gồm 12 dịch vụ nhưng một middleware chỉ dùng B3 còn các dịch vụ khác dùng W3C Trace Context; truy vấn xuyên hệ thống trong Datadog bị tách khi đi qua middleware này."
+        resolve: "Cấu hình biến môi trường DD_TRACE_PROPAGATION_STYLE_INJECT và DD_TRACE_PROPAGATION_STYLE_EXTRACT (hoặc DD_TRACE_PROPAGATION_STYLE=datadog,tracecontext,b3multi) trên các dịch vụ giao tiếp với middleware để hỗ trợ trích xuất và tiêm đồng thời cả W3C Trace Context lẫn B3, giúp ngữ cảnh thông suốt qua middleware."
+        knowledge: "Datadog Java tracer hỗ trợ đa chuẩn propagation (Datadog, W3C tracecontext, B3 single/multi); khi một thành phần trung gian chỉ hiểu chuẩn B3, cần bật composite propagation style tại các dịch vụ lân cận để nối liền trace xuyên hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Ứng dụng Java có logback gắn trace_id và span_id vào MDC nhưng chỉ một phần log gửi được tới Datadog; log của callback bất đồng bộ thiếu các trường này khiến liên kết từ trace sang log không đầy đủ."
+        resolve: "Kích hoạt DD_LOGS_INJECTION=true trên dd-java-agent (tự động đồng bộ dd.trace_id và dd.span_id vào SLF4J MDC) kết hợp đảm bảo các callback bất đồng bộ chạy trên Executor đã được instrument hoặc bọc truyền context của Datadog để scope luôn active lúc câu lệnh logger được gọi."
+        knowledge: "Trình tiêm log của Datadog (DD_LOGS_INJECTION) chỉ điền được dd.trace_id và dd.span_id vào MDC khi thread hiện tại đang giữ một span active trong Scope; nếu callback chạy ở thread khác mà không truyền Scope thì log phát sinh sẽ mất trường liên kết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một nhóm kích hoạt Datadog APM và Java profiler trong chiến dịch tải cao nhưng không đo lại tài nguyên; p99 tăng nhẹ và container bắt đầu gần giới hạn CPU, khiến đội SRE cần đánh giá chi phí instrumentation."
+        resolve: "Thực hiện kiểm thử đối chứng A/B trên môi trường tải tương đương để đo phần CPU và RAM phụ trội do dd-java-agent và Continuous Profiler tiêu thụ, rà soát nâng nhẹ CPU/memory request/limit cho pod (tránh CFS CPU throttling) và tối ưu tắt các integration instrumentation không cần thiết hoặc điều chỉnh ngưỡng lấy mẫu trace/profiler phù hợp."
+        knowledge: "APM tracer và Continuous Profiler dù được thiết kế tối ưu overhead thấp (~1–3% CPU) vẫn tiêu tốn thêm một phần bộ nhớ đệm span và CPU lấy mẫu; trên các container đặt CPU limit sát ngưỡng đỉnh, phần overhead nhỏ này có thể kích hoạt CPU throttling làm tăng p99."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một giao dịch trải qua gateway, auth, catalog và payment, nhưng Datadog service map hiện thanh toán không có dependency nào; HTTP request thực tế vẫn đến payment và nhóm SRE cần đánh giá coverage của tracer và sampling."
+        resolve: "Kiểm tra trên payment-service xem dd-java-agent đã được gắn vào process JVM chưa, kiểm tra header propagation ở dịch vụ gọi trực tiếp payment (catalog hoặc gateway) có bị lọc mất trên đường truyền không, và xác nhận payment-service đang gửi span tới đúng Agent và cùng môi trường DD_ENV với các dịch vụ còn lại."
+        knowledge: "Service map trong Datadog APM chỉ vẽ được cạnh kết nối giữa hai dịch vụ khi cả hai đầu đều có span mang ngữ cảnh liên kết từ cùng một trace (hoặc client span có tag peer/net đích) và gửi về cùng tag env trong Datadog."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Datadog Logs: Liên kết Trace, Pipeline và Exclusion Filters"
+    cases:
+      - index: 0
+        situation: "Một người trực mở trace của đơn hàng thất bại trong Datadog và muốn xem ngay log tương ứng; log pipeline đã xóa trace_id khỏi bản ghi trước khi lưu nên màn hình trace có span lỗi nhưng không tìm ra thông điệp ứng dụng."
+        resolve: "Kiểm tra các Processor trong Datadog Logs Pipelines (đặc biệt Attribute Remapper / Grok Parser / Exclusion) để khôi phục không xóa trường dd.trace_id và dd.span_id, cấu hình chuẩn Trace ID Remapper trỏ vào đúng trường dd.trace_id (với tên thuộc tính chuẩn) để màn hình Trace View tự động hiển thị danh sách log tương ứng."
+        knowledge: "Tab Logs bên trong màn hình xem chi tiết Trace của Datadog khớp trực tiếp theo thuộc tính trace_id đã được lập chỉ mục chuẩn hóa bởi Trace ID Remapper; làm mất hoặc đổi tên trường này trong Log Pipeline cắt đứt hoàn toàn liên kết từ trace sang log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một service ghi trace_id dưới dạng số thập phân trong log trong khi Datadog APM sử dụng định dạng trace ID khác; nhóm SRE thấy log và span của cùng request nhưng chức năng liên kết tự động không nhận diện được."
+        resolve: "Thống nhất định dạng xuất trace_id theo đúng chuẩn mà dd-java-agent inject vào MDC (hoặc bật 128-bit trace ID / hex nhất quán trên cả tracer và Logback pattern thông qua DD_LOGS_INJECTION=true), đồng thời kiểm tra cấu hình Trace ID Remapper trên Datadog Log Pipeline khớp đúng định dạng thập phân 64-bit hoặc hex 128-bit mà tracer đang dùng."
+        knowledge: "Datadog APM hỗ trợ cả 64-bit decimal (truyền thống của Datadog) lẫn 128-bit hex (tương thích W3C OpenTelemetry); nếu định dạng trace_id trong log không khớp định dạng mà APM đang lưu hoặc thiếu Trace ID Remapper chuẩn, chức năng liên kết tự động không khớp được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm sử dụng log explorer tìm lỗi timeout tại service checkout, nhưng chỉ có log từ pod mới; pod cũ bị thay trong rolling deployment vẫn có lỗi ở APM và nhóm nghi ngờ nguồn thu thập log từ những pod trước đã mất."
+        resolve: "Kiểm tra lại bộ lọc tìm kiếm trong Logs Explorer (xác minh không lọc cứng theo pod_name mới mà lọc theo service:checkout env:prod), đồng thời kiểm tra trên cụm Kubernetes xem log của pod cũ có bị mất trước khi Agent đọc xong lúc rollout không (tăng graceful termination period nếu cần hoặc kiểm tra Agent bị quá tải/lỗi thu thập lúc cao điểm)."
+        knowledge: "Log đã được Datadog Agent gửi lên và index trong Logs Explorer vẫn tồn tại suốt thời gian retention dù Pod Kubernetes đã bị xóa; nguyên nhân không thấy log pod cũ thường do bộ lọc đang dính pod_name hiện tại hoặc Agent chưa kịp đọc trước khi pod bị xóa quá nhanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng Java ghi stack trace đa dòng vào stdout trong Kubernetes; Datadog Logs Explorer hiển thị mỗi frame như một sự kiện riêng khiến việc tìm tất cả log của một ngoại lệ thanh toán trở nên khó khăn."
+        resolve: "Chuyển cấu hình encoder Logback/Log4j2 trong ứng dụng Java sang xuất single-line JSON (gói toàn bộ stack trace vào một trường chuỗi JSON duy nhất), hoặc bật quy tắc auto_multi_line_detection / multiline log processing rules trong cấu hình Datadog Agent trên Kubernetes để gom toàn bộ stack trace về một bản ghi log duy nhất."
+        knowledge: "Nếu không gom dòng (multiline aggregation) tại Agent hoặc xuất JSON một dòng tại nguồn, Datadog coi mỗi dòng xuống hàng của Java stack trace là một log event riêng biệt, làm rời rạc ngữ cảnh lỗi và tốn gấp hàng chục lần số lượng bản ghi log bị index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một service chuyển từ log văn bản sang JSON và đổi tên trường severity thành level; dashboard cũ lọc status:error không còn hiển thị sự kiện mới dù log thực tế vẫn đến Datadog."
+        resolve: "Cập nhật Log Status Remapper trong Datadog Log Pipeline cho service đó để nhận thêm trường level làm nguồn ánh xạ trạng thái chuẩn (status:error/warn/info), hoặc đồng bộ lại tên trường theo chuẩn Datadog trong log JSON để các truy vấn lọc status:error tiếp tục khớp cả dữ liệu cũ và mới."
+        knowledge: "Trong Datadog Logs, thuộc tính hệ thống chuẩn để lọc mức độ log là status chứ không phải level hay severity; Log Status Remapper là bộ xử lý chịu trách nhiệm ánh xạ từ trường nguồn của ứng dụng sang trường status chuẩn của Datadog."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội hạ tầng cấu hình log processing pipeline để lấy timestamp từ JSON, nhưng một số pod ghi thời gian không có timezone; các bản ghi đến đúng lúc mà Datadog hiển thị lệch nhiều giờ so với trace."
+        resolve: "Sửa ứng dụng ghi trường timestamp ở định dạng ISO 8601 kèm hậu tố múi giờ UTC (Z) hoặc offset (+07:00); đồng thời trong Datadog Log Date Remapper cấu hình chỉ định chính xác múi giờ nguồn (Timezone) khớp với múi giờ máy chủ đang ghi hoặc dùng parser định dạng rõ múi giờ thay vì để mặc định UTC."
+        knowledge: "Datadog Log Date Remapper mặc định hiểu các chuỗi thời gian không có thông tin múi giờ là giờ UTC; nếu ứng dụng ghi theo giờ địa phương +07:00 mà thiếu offset, log sẽ bị dịch lệch 7 tiếng so với dữ liệu APM trace vốn dùng đồng hồ chuẩn UTC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một ứng dụng phát log với cả trường http.status và status, nhưng service remapper của pipeline xử lý sai thứ tự; số lỗi theo mức độ trong Logs Explorer thay đổi sau nâng cấp mà số request ứng dụng không đổi."
+        resolve: "Kiểm tra thứ tự các Processor trong Datadog Log Pipeline (Status Remapper đọc theo thứ tự danh sách trường ưu tiên): loại bỏ sự trùng lặp giữa status của mức log (INFO/ERROR) với mã trạng thái HTTP (nên dùng http.status_code cho mã 200/500 và level cho log severity), đặt đúng thứ tự nguồn trong Log Status Remapper và kiểm thử bằng Log Sample Preview trước khi lưu."
+        knowledge: "Các Processor trong Datadog Log Pipeline chạy tuần tự từ trên xuống; nếu trường http.status (chứa số 200/500) vô tình đứng trước hoặc ghi đè lên trường level trong Status Remapper, Datadog có thể ánh xạ sai mức độ log (status) của toàn bộ bản ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một doanh nghiệp đưa tất cả log Java vào cùng service tag default-service; nhân viên trực tìm lỗi theo tên ứng dụng không thấy dữ liệu và phải so sánh cấu hình tag ở Agent, container và log pipeline."
+        resolve: "Gắn đúng Unified Service Tagging (tags.datadoghq.com/service và DD_SERVICE) trên mọi container/pod ứng dụng Java để Datadog Agent tự động đính kèm tag service chính xác khi thu thập log, đồng thời kiểm tra Datadog Log Service Remapper trong pipeline xem có đang ghi đè service bằng giá trị tĩnh default-service hoặc tên trường sai hay không."
+        knowledge: "Tag service trên log trong Datadog được quyết định bởi kết hợp giữa tag từ Agent/Docker/Kubernetes labels với Log Service Remapper trong Pipeline; bỏ sót hoặc đặt cứng giá trị mặc định gom mọi dịch vụ Java vào chung một tên gây mất khả năng phân tách điều tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một ứng dụng có access log từ gateway và business log từ backend cùng được thu thập; nếu nhóm vận hành đếm số dòng ERROR để ước lượng request lỗi, một giao dịch thất bại có thể bị tính hai lần."
+        resolve: "Khi viết truy vấn đếm hoặc tạo monitor trên Logs Explorer, luôn chỉ định rõ nguồn dịch vụ hoặc loại log cụ thể (ví dụ service:gateway http.status_code:[500 TO 599] hoặc lọc theo một logger cố định ở backend), và ưu tiên dùng APM hits/errors hoặc metric chuẩn để tính số request thất bại thay vì đếm chung số dòng status:error trên nhiều tầng."
+        knowledge: "Một request thất bại đi qua nhiều lớp (CDN/Gateway → Backend Service) thường sinh ra cả log lỗi tại Gateway lẫn log exception tại Backend; truy vấn đếm gộp mọi dòng ERROR trên nhiều service sẽ nhân bội số lỗi cho cùng một yêu cầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Nền tảng ghi log audit quan trọng cùng với DEBUG của hàng trăm service; đội tài chính bật exclusion filter để giảm chi phí indexing rồi phát hiện sự kiện audit không còn xuất hiện trong kết quả tìm kiếm lịch sử."
+        resolve: "Tách luồng log audit sang một Datadog Log Index riêng đặt ở vị trí ưu tiên cao hơn (nằm trên các index thông thường trong cấu hình Indexes, khớp bộ lọc như log_type:audit hoặc service:audit-*) với exclusion filter = 0% (giữ 100%) và retention dài hạn; chỉ áp dụng exclusion filter cắt giảm DEBUG/INFO cho index ứng dụng thông thường nằm phía dưới."
+        knowledge: "Các Datadog Log Indexes được đánh giá theo thứ tự từ trên xuống (first-match): một dòng log chỉ đi vào đúng một index đầu tiên có bộ lọc khớp với nó; nếu gộp chung log audit vào cùng index áp exclusion filter diện rộng, dữ liệu audit cũng bị loại khỏi chỉ mục tìm kiếm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một nhóm dùng Datadog Live Tail để xem log ngay khi triển khai nhưng khi tìm lại cùng dòng sau hai ngày thì không thấy; đội SRE phải phân biệt log được xử lý tại thời điểm ingest với phần dữ liệu được index và lưu giữ."
+        resolve: "Kiểm tra lại danh sách Exclusion Filters trên Datadog Log Index khớp với dịch vụ đó xem các dòng log này có đang bị loại khỏi bước index (nhưng vẫn đi qua pipeline và hiện ở Live Tail) hay rơi vào index có retention ngắn hơn 2 ngày; điều chỉnh lại điều kiện exclusion filter hoặc thiết lập Rehydration từ Archive trên S3/GCS nếu cần tra cứu lại lịch sử đã bị loại."
+        knowledge: "Trong mô hình Logging without Limits của Datadog, toàn bộ log đều đi qua bước ingest, xử lý pipeline, Live Tail và có thể sinh log-based metric hoặc đẩy sang Archive; nhưng chỉ những log vượt qua Exclusion Filters của một Index mới được lập chỉ mục để tìm kiếm lại trong Logs Explorer."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Ứng dụng thanh toán có log giao dịch không được index đầy đủ vì sampling; bộ phận hỗ trợ nhận mã đơn của một khách nhưng không tìm thấy bản ghi cụ thể mặc dù dashboard lỗi tổng thể vẫn có số liệu."
+        resolve: "Loại bỏ sampling/exclusion filter ngẫu nhiên đối với các luồng log giao dịch thanh toán cốt lõi cần truy vết đối soát (giữ 100% index cho transaction log quan trọng và chuyển việc cắt giảm chi phí sang lọc log DEBUG/health-check), đồng thời cấu hình Log Archives đẩy 100% bản ghi thô lên S3/GCS để có thể dùng Datadog Log Rehydration khôi phục điều tra khi cần."
+        knowledge: "Log-based metrics vẫn được tạo tại thời điểm ingest trước khi exclusion filter loại log khỏi index nên dashboard tổng thể vẫn có số liệu đầy đủ dù dòng log chi tiết đã bị bỏ qua bởi tỷ lệ lấy mẫu của index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một service tạo số lượng lớn log INFO và một lượng nhỏ ERROR; đội vận hành thay đổi exclusion filter để tiết kiệm nhưng nhiều dòng WARN liên quan tới quá trình retry cũng bị mất khỏi lịch sử điều tra."
+        resolve: "Chỉnh sửa truy vấn của Exclusion Filter trong Datadog Log Index chỉ đích danh các mức độ an toàn để loại bỏ (ví dụ status:(info OR debug) thay vì lọc quá rộng theo trạng thái hoặc loại trừ nhầm status:warn), đồng thời luôn loại trừ sẵn các dòng quan trọng bằng cú pháp -status:(error OR warn) trong exclusion filter để bảo đảm 100% log cảnh báo và lỗi luôn được index."
+        knowledge: "Exclusion filter sử dụng cú pháp tìm kiếm đảo ngược (những log khớp bộ lọc sẽ bị bỏ khỏi index); viết điều kiện exclusion thiếu chặt chẽ dễ vô tình lọc mất các dòng WARN phản ánh trạng thái retry hoặc suy giảm trước khi bùng phát ERROR."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Log-based Metrics, Facets, Bảo mật và Phân tách Index"
+    cases:
+      - index: 0
+        situation: "Đội SRE tạo log-based metric từ các sự kiện thất bại để theo dõi lỗi dài hạn; sau thay đổi log pipeline, metric tăng vọt do sự kiện được ghi hai lần trong khi số giao dịch thực tế không đổi."
+        resolve: "Kiểm tra nguồn phát sinh log trùng lặp (ứng dụng ghi cả stdout lẫn file hoặc hai collector cùng đọc) và truy vấn lọc của log-based metric (xem có bỏ sót bộ lọc service/logger cụ thể sau khi pipeline remapper thay đổi không), sửa lại điểm phát log duy nhất ở nguồn và thu hẹp query của log-based metric khớp chính xác một sự kiện đại diện."
+        knowledge: "Log-based metric đếm số dòng log đi qua tầng ingest thỏa mãn truy vấn bộ lọc (kể cả trước khi bị exclusion filter loại khỏi index); bất kỳ sự nhân đôi dòng log nào ở collector hoặc pipeline đều làm phình số liệu metric dài hạn tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nền tảng sử dụng log-based metric cho tỷ lệ login thất bại nhưng chỉ ghi log khi thất bại; monitor tính phần trăm lỗi không có mẫu số tổng request nên kết quả tăng giảm không phản ánh mức độ ảnh hưởng người dùng."
+        resolve: "Bổ sung metric tổng số lượt login (gồm cả thành công lẫn thất bại) từ DogStatsD/Micrometer hoặc từ APM endpoint đăng nhập làm mẫu số chuẩn cho monitor tỷ lệ thất bại, thay vì cố tính tỷ lệ phần trăm chỉ từ nguồn log thiếu sự kiện thành công; giữ log-based metric chỉ để phân loại chi tiết lý do thất bại."
+        knowledge: "Log-based metric chỉ đếm được những sự kiện thực sự được ghi ra log; khi một hệ thống không ghi log cho các giao dịch thành công để tiết kiệm chi phí, việc dùng log-based metric để tính tỷ lệ phần trăm thất bại là bất khả thi về mặt toán học nếu không ghép thêm mẫu số từ Metrics/APM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng Java gửi log tới Datadog qua Agent và qua thư viện HTTP logging trực tiếp cùng lúc; cùng một stack trace xuất hiện hai bản ghi khiến cảnh báo trên log và báo cáo chi phí tăng bất thường."
+        resolve: "Tắt ngay cấu hình thư viện HTTP log appender gửi thẳng từ ứng dụng Java lên Datadog API (dd-log-appender), chỉ giữ việc xuất JSON ra stdout để Datadog Agent DaemonSet trên node thu thập tập trung qua một kênh duy nhất (hoặc ngược lại trong môi trường serverless không có Agent), sau đó kiểm tra lại số lượng bản ghi log trở về bình thường."
+        knowledge: "Kết hợp song song thu thập stdout qua Agent và gửi trực tiếp từ Logback HTTP appender đẩy hai bản sao độc lập của mỗi dòng log lên Datadog, gây nhân đôi chi phí ingest/index và kích hoạt sai ngưỡng cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm vận hành đưa mã khách hàng vào facet trong Logs Explorer để tra cứu nhanh; giá trị có số lượng rất lớn và dữ liệu nhạy cảm vẫn tồn tại trong log dù không xuất hiện trong tập tag metric."
+        resolve: "Không tạo facet cho các thuộc tính định danh cá nhân hoặc có cardinality cực lớn nếu không cần thống kê nhóm, sử dụng tìm kiếm toàn văn/attribute filter thông thường cho trường hợp hiếm khi cần, và quan trọng nhất là băm/ẩn danh (hash/redact) mã khách hàng nhạy cảm nếu không bắt buộc cho xử lý sự cố kỹ thuật, kết hợp giới hạn quyền xem log cho đúng vai trò."
+        knowledge: "Khác với metric tags, Datadog Facet trong Logs không tính phí thêm theo cardinality nhưng vẫn phơi bày danh sách giá trị phổ biến trên thanh lọc và cho phép thống kê dễ dàng; hơn nữa log chứa thông tin nhận diện khách hàng cần được kiểm soát quyền truy cập và che dữ liệu nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng ghi request body chứa thông tin thanh toán vào log; khi log được chuyển thành searchable attributes, người dùng có quyền truy cập chung có thể xem dữ liệu nhạy cảm không liên quan tới nhiệm vụ của họ."
+        resolve: "Ngừng ghi request body chứa thông tin thanh toán tại mã nguồn ứng dụng, bật Datadog Sensitive Data Scanner (hoặc Log Pipeline scrubbing rules ngay lúc ingest) để tự động che/băm số thẻ và dữ liệu nhạy cảm trước khi lưu trữ, đồng thời áp dụng Log Data Access Controls (Restriction Queries) giới hạn nhóm người dùng chung không được xem các log thuộc dịch vụ thanh toán."
+        knowledge: "Mọi dữ liệu nằm trong log đã được gửi lên Datadog mặc định có thể truy cập được bởi các vai trò có quyền đọc Logs chung nếu không bật Sensitive Data Scanner ở bước ingest và Restriction Queries phân quyền theo nhóm dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nhóm dùng pipeline redaction che password trong các trường JSON nhưng token vẫn xuất hiện ở đường dẫn URL và stack trace tự do; buổi kiểm toán phát hiện dữ liệu bí mật trong kết quả tìm kiếm Datadog."
+        resolve: "Kích hoạt quy tắc Datadog Sensitive Data Scanner toàn diện dùng biểu thức chính quy (bắt JWT, Bearer token, API key, secret trên URL query string và message tự do) kết hợp cấu hình log_processing_rules dạng mask_sequences ngay tại Datadog Agent trước khi dữ liệu rời khỏi máy chủ; đồng thời sửa code ứng dụng không đưa token vào URL."
+        knowledge: "Che dữ liệu cục bộ trên một vài tên trường JSON sẽ để lọt secret nằm trong chuỗi tự do, URL hoặc stack trace; thực thi regex masking ở Datadog Agent (tại nguồn) kết hợp Sensitive Data Scanner tại cloud cung cấp lớp bảo vệ đầy đủ trước khi dữ liệu được lưu index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Doanh nghiệp đưa log người dùng từ nhiều quốc gia vào cùng tổ chức Datadog; bộ phận tuân thủ yêu cầu xác định nơi dữ liệu được xử lý và thời hạn lưu giữ, trong khi cấu hình ingestion chưa phân loại theo khu vực."
+        resolve: "Tách riêng các tổ chức Datadog theo đúng khu vực pháp lý (ví dụ dùng Datadog EU site cho dữ liệu người dùng châu Âu và US site cho châu Mỹ) với cấu hình DD_SITE độc lập trên các cụm khu vực tương ứng, gắn rõ tag region/country cho luồng dữ liệu, thiết lập Log Indexes có retention phù hợp quy định từng vùng và che/ẩn danh PII trước khi đẩy telemetry."
+        knowledge: "Nơi xử lý và lưu trữ dữ liệu trên Datadog SaaS được quyết định ở cấp độ Datadog Site (US1, EU1, AP1...) khi khởi tạo tổ chức chứ không thể chuyển vùng lưu trữ chỉ bằng gắn tag sau khi dữ liệu đã gửi vào cùng một site."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một ứng dụng đa tenant có log gắn tag tenant bằng dữ liệu client gửi; khi khách tự thay tag, dữ liệu của họ xuất hiện trong dashboard tenant khác và đội bảo mật phải phân biệt metadata quan sát với danh tính đã xác thực."
+        resolve: "Gỡ bỏ việc lấy giá trị tag tenant từ header/tham số chưa xác thực của client; chỉ trích xuất và gán tenant_id vào log/span sau khi đã xác thực thành công từ chữ ký JWT/API key nội bộ ở lớp xác thực, đồng thời bật kiểm tra hợp lệ ký tự và không cho phép client tự ghi đè tag quan sát."
+        knowledge: "Dữ liệu quan sát gắn từ đầu vào người dùng chưa qua xác thực có thể bị giả mạo để làm nhiễu dashboard hoặc gây nhầm lẫn dữ liệu giữa các tenant (telemetry spoofing); luôn phải gắn metadata tenant từ ngữ cảnh danh tính đã xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một công ty cấp quyền cho nhiều nhóm xem Logs Explorer nhưng một nhóm chỉ được xem log của hệ thống nội bộ; query do người dùng tự chỉnh không còn bộ lọc service từ dashboard, đặt ra yêu cầu thực thi quyền ở tầng dữ liệu."
+        resolve: "Cấu hình Datadog Logs Restriction Queries kết hợp Role-Based Access Control (RBAC): tạo các Restriction Query gắn trực tiếp với từng Role (ví dụ role-internal chỉ được phép đọc dữ liệu khớp env:prod team:internal) để nền tảng tự động áp đặt bộ lọc này ở cấp API/truy vấn bất kể người dùng chỉnh query trong Logs Explorer."
+        knowledge: "Bộ lọc trên dashboard chỉ mang tính trình bày giao diện; muốn thực thi phân quyền xem log thực sự ở tầng dữ liệu trên Datadog cần sử dụng Logs Restriction Queries gắn vào từng Role."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một tổ chức sử dụng nhiều log index có thời hạn lưu khác nhau; log thanh toán được route nhầm vào index thử nghiệm giữ ba ngày thay vì thời hạn dài phục vụ điều tra, làm thiếu bằng chứng sau sự cố."
+        resolve: "Sắp xếp lại thứ tự ưu tiên các Log Indexes trong Datadog sao cho Index dành cho production/thanh toán (khớp env:prod service:payment-* với retention dài 30–90 ngày) nằm ở trên đầu trước Index thử nghiệm (dev/staging retention 3 ngày), kiểm tra lại bộ lọc của từng Index để không bị trùng chéo và bật Log Archives làm bản lưu dự phòng dài hạn."
+        knowledge: "Datadog đánh giá Log Indexes theo thứ tự từ trên xuống dưới và chỉ ghi log vào Index đầu tiên có điều kiện lọc khớp; đặt một Index thử nghiệm có bộ lọc quá rộng lên phía trên sẽ hút mất log production sang nơi có thời hạn lưu ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một bộ log chứa trường error.type và error.message nhưng các service định nghĩa facet theo những tên thuộc tính khác nhau; khi phân nhóm ngoại lệ trong Logs Explorer, đội SRE nhận được số liệu thiếu nhất quán dù các bản ghi đều đã được ingest."
+        resolve: "Sử dụng Attribute Remapper trong Datadog Log Pipeline ánh xạ mọi tên trường lỗi biến thể (như exception_class, err_type, error.kind) về chung một bộ thuộc tính chuẩn Datadog Standard Attributes (error.kind, error.message, error.stack) và gom facet hiển thị trên đúng chuẩn thống nhất đó."
+        knowledge: "Standard Attributes trong Datadog Logs là quy ước chuẩn giúp các tính năng tích hợp sẵn (như Error Tracking, Log Patterns và Facets dùng chung) hoạt động đồng nhất bất kể các microservice dùng thư viện logging khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một ứng dụng chuyển log từ JSON phẳng sang cấu trúc nested; các saved view của nhóm trực vẫn lọc đường dẫn thuộc tính cũ nên trang điều tra hiện trống dù ứng dụng có hàng nghìn lỗi mới."
+        resolve: "Bổ sung Attribute Remapper trong Datadog Log Pipeline ánh xạ đường dẫn thuộc tính nested mới (như @context.order_id hoặc @error.code) sang thuộc tính cũ (hoặc ngược lại) trong giai đoạn chuyển tiếp để tương thích ngược, đồng thời cập nhật các Saved Views, Facets và Log Monitors sang đường dẫn phân cấp mới."
+        knowledge: "Truy vấn tìm kiếm trên thuộc tính log trong Datadog sử dụng ký pháp dấu chấm theo đúng cấu trúc phân cấp JSON (@parent.child); thay đổi cấu trúc JSON từ phẳng sang lồng nhau làm gãy các Saved Views và Log Monitors đang trỏ tên trường cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Điều tra lỗi, độ trễ với APM Traces và Profiling"
+    cases:
+      - index: 0
+        situation: "Một doanh nghiệp muốn đo tỉ lệ lỗi từ APM và logs cùng lúc; số lượng lỗi theo hai nguồn không bằng nhau vì trace được lấy mẫu, một request ghi nhiều dòng và cả hai nguồn có chính sách lưu giữ khác nhau."
+        resolve: "Thống nhất quy ước sử dụng từng nguồn dữ liệu đúng mục đích: dùng APM trace metrics (vốn được Agent tính từ 100% span trước khi sampling để vẽ biểu đồ hits/errors/latency chuẩn xác) cho tỷ lệ lỗi và SLO tổng thể; dùng Indexed Spans và Logs để điều tra chi tiết từng mẫu lỗi chứ không so sánh đếm tuyệt đối số dòng log với số indexed spans."
+        knowledge: "Trong Datadog APM, Trace Metrics (trace.*) luôn được tính trên 100% lưu lượng span đi qua Agent trước khi áp dụng Ingestion/Retention sampling, trong khi Trace Search chỉ chứa các span được giữ lại theo bộ lọc sampling và không tương ứng 1-1 với số dòng log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng ghi toàn bộ thông tin exception lên trace span và log; Datadog hiển thị cùng lỗi ở hai nơi nhưng dấu thời gian khác nhau do retry bất đồng bộ, khiến người trực tưởng đây là hai sự cố độc lập."
+        resolve: "Kiểm tra liên kết theo dd.trace_id và dd.span_id thay vì chỉ nhìn dấu thời gian lệch nhau giữa span và log, ghi kèm thuộc tính retry_attempt lên từng span/log thử lại và sử dụng Error Tracking trên Datadog (tự động nhóm các stack trace giống nhau thành một Issue duy nhất) để nhìn tổng thể thay vì đếm rời rạc."
+        knowledge: "Trong luồng bất đồng bộ hoặc có retry, thời điểm một span cha ghi nhận lỗi tổng thể có thể cách vài giây so với thời điểm từng log thử lại được phát ra; khóa liên kết trace_id mới là bằng chứng xác định cùng một giao dịch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong giờ cao điểm, Datadog Logs Explorer cho thấy lỗi database tăng nhưng APM chỉ hiển thị latency trung bình ổn định; nhóm SRE phải xác định request nào có lỗi và liệu các transaction chậm có bị sampling bỏ qua."
+        resolve: "Chuyển biểu đồ APM từ latency trung bình (avg) sang xem p95/p99 và phân phối độ trễ (Latency Distribution heatmap), đồng thời mở Datadog Trace Explorer lọc status:error kết hợp Retention Filter đảm bảo giữ 100% các error traces và slow traces (những trace bị lỗi không bao giờ bị mất nếu bật error/slow retention filter trên Datadog hoặc tail sampling ở Agent)."
+        knowledge: "Độ trễ trung bình (avg) che lấp hoàn toàn các cụm lỗi hoặc gai độ trễ ở phần đuôi 1–5% request; đồng thời APM Retention Filters trong Datadog cho phép giữ lại 100% trace lỗi và trace chậm dù tỷ lệ ingest cơ bản thấp hơn 100%."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một giao dịch checkout trải qua nhiều service và phần lớn độ trễ đến từ một database call; APM trace có đầy đủ span nhưng dashboard tổng thể chỉ hiển thị thời gian của gateway, khiến đội kỹ thuật cần phân tích phân rã độ trễ."
+        resolve: "Sử dụng biểu đồ phân rã thời gian theo thành phần trên màn hình Service Page của Datadog APM (Time Spent by Service / Latency Breakdown tách rõ phần trăm thời gian tại Web, Java code, HTTP downstream và Database), đồng thời thêm widget APM phân tách p95 của từng dependency/resource trọng yếu lên dashboard checkout."
+        knowledge: "Thời gian phản hồi tổng tại Gateway chỉ là bức tranh bề mặt; phân rã độ trễ theo tầng (flame graph và service breakdown) dựa trên các span con giúp quy kết chính xác tỷ trọng thời gian thuộc về gateway, logic nghiệp vụ hay truy vấn database."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một API Java thực hiện mười lời gọi downstream nối tiếp nhưng trace APM hiển thị một khoảng trống lớn trong span controller; đội phát triển cần xác minh vùng code chưa được instrument thay vì kết luận server không có tải."
+        resolve: "Bật Datadog Continuous Profiler (DD_PROFILING_ENABLED=true) cho ứng dụng Java và dùng tính năng Code Hotspots / Timeline liên kết trực tiếp từ trace span chậm sang profile stack trace của đúng thread và khoảng thời gian đó (hoặc bổ sung @Trace cho các hàm nội bộ nghi ngờ) để xác định chính xác phần tính toán CPU, lock contention hay I/O diễn ra trong khoảng trống chưa có span."
+        knowledge: "Khoảng trống bên trong một span mà không có span con cho biết thời gian đang tiêu tốn bên trong mã nguồn hoặc chờ khóa nội bộ của chính tiến trình đó; Datadog Continuous Profiler kết hợp Code Hotspots soi thẳng xuống cấp dòng code mà không cần gắn thêm hàng trăm span thủ công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một hệ thống đặt timeout HTTP client thấp hơn thời gian xử lý database; trace cho thấy client nhận lỗi trước khi span database hoàn tất và đội SRE cần xác định chặng nào làm lãng phí tài nguyên sau khi client ngắt."
+        resolve: "Đối chiếu trên Flame Graph độ dài của span HTTP client ở dịch vụ gọi (bị ngắt sớm với lỗi timeout) với span HTTP server và span SQL ở dịch vụ nhận (tiếp tục chạy hoàn tất sau khi client đã đóng kết nối); cấu hình hủy truy vấn/statement timeout ở DB và lan truyền deadline/cancellation từ HTTP client xuống backend để ngắt xử lý thừa khi client đã từ bỏ."
+        knowledge: "Khi client đóng kết nối vì timeout ngắn hơn server/database, backend không tự dừng câu truy vấn đang chạy trừ khi có cơ chế truyền timeout và hủy kết nối DB; flame graph hiển thị rõ span con chạy thò ra ngoài thời gian kết thúc của span cha gọi tới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một service HTTP trả mã 200 nhưng payload chứa trạng thái thanh toán thất bại; Datadog APM báo tỷ lệ thành công cao trong khi log nghiệp vụ ghi nhiều lỗi, khiến nhóm sản phẩm cần đánh giá ý nghĩa trạng thái error của trace."
+        resolve: "Khi ứng dụng phát hiện thất bại nghiệp vụ thực sự (dù HTTP trả 200 theo quy ước đặc thù), sử dụng API của Datadog tracer đánh dấu span nghiệp vụ con (hoặc thêm tag tùy biến payment.status:failed) và đặt MutableSpan.setError(true) một cách chọn lọc nếu đó là lỗi cần theo dõi trong APM Error Tracking, kết hợp metric nghiệp vụ riêng làm nguồn SLO chính."
+        knowledge: "Datadog APM tự động đánh dấu lỗi cho server span dựa vào mã HTTP 5xx hoặc exception chưa bắt; các giao dịch trả HTTP 200 kèm lỗi trong JSON body sẽ được APM tính là thành công nếu không đánh dấu thêm bằng API tracer hoặc metric nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một đội phát triển thêm custom span cho một vòng lặp xử lý từng dòng dữ liệu; mỗi request sinh hàng nghìn span và lượng trace ingest tăng mạnh, trong khi truy vấn APM chậm hơn sau phát hành."
+        resolve: "Xóa ngay việc khởi tạo @Trace/custom span bên trong vòng lặp chi tiết theo từng dòng; thay thế bằng một span tổng cho toàn bộ vòng lặp xử lý kèm gắn tag tổng kết (rows.count, rows.failed) trên span đó, giúp giảm hàng nghìn lần số lượng span được tạo, giữ tốc độ ứng dụng và tiết kiệm chi phí APM."
+        knowledge: "Tạo hàng nghìn custom span vi mô trong một request làm tăng mạnh kích thước payload trace gửi qua cổng 8126, tăng bộ nhớ đệm của tracer/Agent, đẩy chi phí ingested/indexed spans tăng vọt và làm chậm trình dựng Flame Graph."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nền tảng xử lý một batch có hàng trăm message trong Kafka nhưng dùng một trace context của message cuối làm parent; cây trace Datadog gộp các giao dịch độc lập và gây hiểu nhầm về quan hệ nghiệp vụ."
+        resolve: "Khi xử lý lô nhiều bản tin Kafka độc lập, khởi tạo một trace gốc riêng cho tác vụ batch consumer và sử dụng API Span Links của Datadog tracer (từ các phiên bản hỗ trợ Span Links) để liên kết tới từng SpanContext nguồn gốc trong lô, hoặc tạo span xử lý riêng cho từng message tương ứng với context riêng của chính message đó."
+        knowledge: "Gán hàng trăm bản tin từ nhiều người dùng khác nhau vào làm con của duy nhất trace cuối cùng tạo ra một cây trace khổng lồ sai lệch hoàn toàn về quan hệ nhân quả và thời lượng xử lý từng đơn hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Nhóm phát triển chỉ giữ trace lỗi để tiết kiệm indexed spans; khi nghiên cứu p99 latency của request thành công chậm, các trace cần thiết không có trong bộ dữ liệu tìm kiếm đã giữ."
+        resolve: "Bổ sung một Datadog APM Retention Filter riêng theo điều kiện độ trễ cao (ví dụ giữ lại một tỷ lệ phần trăm nhất định các trace có duration:>1s hoặc thuộc các endpoint trọng yếu của dịch vụ thanh toán) bên cạnh filter giữ trace lỗi, giúp luôn có mẫu trace thật để chẩn đoán p99 cho các request thành công nhưng chậm."
+        knowledge: "Giữ lại 100% error traces giúp điều tra lỗi 5xx nhưng bỏ sót hoàn toàn các giao dịch thành công (HTTP 200) chạy chậm ở phần đuôi p99; Retention Filters của Datadog hỗ trợ kết hợp nhiều quy tắc giữ mẫu theo cả lỗi lẫn ngưỡng duration."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một ứng dụng có tỷ lệ lỗi rất thấp và chọn sampling theo tỷ lệ cố định; trong một sự cố ngắn, không có trace của request thất bại dù log và metric đều ghi nhận, khiến việc xác định ngân sách quan sát trở nên khó khăn."
+        resolve: "Giữ head sampling ở Agent/tracer đủ để đảm bảo tỷ lệ lấy mẫu cơ bản hoặc bật Error Span Sampling tại Datadog Agent (DD_APM_ERROR_TPS) và cấu hình Datadog Retention Filter phía server giữ 100% trace có lỗi (status:error); như vậy ngay cả khi lỗi cực hiếm xảy ra, hệ thống vẫn ưu tiên giữ lại trace lỗi trong phạm vi ngân sách kiểm soát được."
+        knowledge: "Sampling cố định hoàn toàn mù trước mức độ quan trọng của từng yêu cầu; kiến trúc lấy mẫu kết hợp của Datadog (Agent-level error sampling + server-side Retention Filters) cho phép giữ gần như toàn bộ trace bất thường mà không phải index 100% lưu lượng bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Đội tài chính thấy số span được index vào Datadog tăng nhanh sau khi thêm rule giữ trace theo service; ứng dụng không tăng lưu lượng nhưng chi phí tìm kiếm trace vẫn vượt mức dự toán."
+        resolve: "Kiểm tra lại danh sách Trace Retention Filters trên Datadog APM Settings: thu hẹp điều kiện lọc từ giữ 100% toàn bộ service (kể cả health-check và request nhanh) sang chỉ giữ tỷ lệ nhỏ (ví dụ 5–10%) cho các request thành công bình thường của service đó (kết hợp loại trừ endpoint /health), chỉ giữ 100% cho lỗi hoặc chậm vượt ngưỡng, và kiểm tra lượng span ingested/indexed trên trang Plan & Usage."
+        knowledge: "Datadog tính phí APM theo cả khối lượng dữ liệu Ingested (GB) và số lượng Indexed Spans (triệu spans được lưu để tìm kiếm 15 ngày); thêm rule Retention Filter giữ 100% cho một service lưu lượng cao sẽ làm bùng nổ chi phí Indexed Spans ngay cả khi traffic ứng dụng không đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một nhóm muốn giữ tất cả trace của giao dịch VIP để phục vụ hỗ trợ; việc xác định VIP dựa trên tag từ request chưa được xác thực gây nguy cơ lạm dụng và tăng chi phí khi nhiều client tự gắn giá trị này."
+        resolve: "Không đọc tag phân loại VIP trực tiếp từ header/tham số thô do client gửi; chỉ gắn span tag tier:vip bên trong backend sau khi đã tra cứu hồ sơ người dùng đã xác thực từ hệ thống nội bộ, đồng thời cấu hình giới hạn tốc độ tối đa (rate limit) trên quy tắc Retention Filter đối với tag tier:vip để bảo vệ ngân sách."
+        knowledge: "Nếu Retention Filter giữ 100% trace dựa trên một giá trị tag mà người dùng cuối tự truyền vào được, bất kỳ client nào cũng có thể ép hệ thống lưu trữ toàn bộ lưu lượng của họ làm tăng đột biến chi phí APM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Một công ty bật theo dõi deployment bằng version tag nhưng nửa số service không phát tag nhất quán; Datadog hiển thị tỷ lệ lỗi tăng sau rollout mà không thể xác định có thực sự chỉ xảy ra ở phiên bản mới."
+        resolve: "Ép buộc thiết lập tag version (DD_VERSION lấy tự động từ image tag/CI commit SHA) trong template Helm/Kustomize dùng chung cho toàn bộ service, bật Datadog Admission Controller tự động tiêm biến DD_VERSION từ pod label xuống container Java, và sử dụng bảng Version Comparison trên Datadog APM để đối chiếu chính xác lỗi theo từng phiên bản."
+        knowledge: "Tính năng so sánh phiên bản và phát hiện hồi quy tự động (Deployment Tracking) trên Datadog APM chỉ hoạt động tin cậy khi toàn bộ các bản triển khai đều phát tag version chuẩn xác qua Unified Service Tagging."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Một ứng dụng gọi API đối tác qua proxy egress không được instrument; APM có span outbound HTTP nhưng không có thông tin chi tiết từ phía đối tác, khiến đội SRE phải phân biệt phạm vi quan sát của mình và service bên ngoài."
+        resolve: "Trên biểu đồ flame graph, sử dụng span outbound HTTP (kèm tag http.url, peer.hostname, http.status_code và thời gian hoàn tất) để xác định tổng thời gian chờ từ lúc rời JVM tới lúc nhận phản hồi; đối chiếu thêm metric mạng/DNS và access log của egress proxy (hoặc đặt Synthetics API test gọi trực tiếp đối tác từ ngoài) để tách thời gian ở proxy egress nội bộ với độ trễ từ phía API đối tác."
+        knowledge: "APM tracer chỉ quan sát được từ điểm gọi đi của ứng dụng trong ranh giới hạ tầng thuộc quyền kiểm soát (outbound client span); mọi xử lý bên trong hệ thống đối tác bên ngoài là hộp đen về mặt trace nội tại và cần được phân tách qua telemetry của proxy biên hoặc synthetic test."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        situation: "Nhóm vận hành phát hiện lỗi 503 trong Datadog APM nhưng log backend không có request; service mesh proxy từ chối kết nối trước khi tới ứng dụng và dashboard chưa hiển thị tín hiệu ở tầng mạng."
+        resolve: "Bật Datadog integration cho proxy sidecar/mesh (như Envoy/Istio integration trên Agent) và thu thập access log của proxy sidecar đẩy vào Datadog Logs (chứa response_flags như UO, UF, UH), đặt biểu đồ tỷ lệ 5xx của Envoy song song với lỗi APM và thiết lập Datadog APM cho chính Envoy proxy nếu cần nối span mạng vào trace."
+        knowledge: "Khi sidecar proxy hoặc ingress cắt kết nối sớm (ví dụ circuit breaker mở hay thiếu endpoint upstream), yêu cầu không bao giờ chạm vào container ứng dụng nên backend APM/log không thấy dấu vết; cần thu thập telemetry từ chính lớp proxy/mesh để nhìn thấy ranh giới lỗi tầng mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        situation: "Một nền tảng triển khai profiling cùng APM để tìm CPU hotspot trong Java; quá trình benchmark cho thấy latency khác giữa staging và production, khiến đội kỹ thuật phải tách tác động cấu hình tải khỏi tác động instrumentation."
+        resolve: "Thực hiện đo đối chứng bài benchmark ngay trên cùng môi trường staging với hai kịch bản tắt/bật profiler dưới cùng tải cố định để định lượng chính xác overhead của Continuous Profiler, sau đó so sánh sự khác biệt về cấu hình JVM, kích thước dữ liệu, số pod và mô hình tải giữa staging và production bằng Continuous Profiler flame graph để giải thích chênh lệch độ trễ."
+        knowledge: "Chênh lệch hiệu năng giữa staging và production phần lớn xuất phát từ kích thước tập dữ liệu, cấu trúc phân phối tải và tài nguyên phần cứng (CPU limit/noisy neighbor) chứ không mặc nhiên do profiler; luôn cần đo kiểm soát biến để phân tách nguyên nhân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 10
+    groupName: "Service Catalog, Dashboards, RUM và Synthetic Tests"
+    cases:
+      - index: 0
+        situation: "Một công ty dùng Datadog Service Catalog để gắn owner và tài liệu cho 200 service; một số service mới chưa có ownership nên khi monitor báo critical, nhóm trực không biết phải liên hệ ai."
+        resolve: "Tích hợp bước kiểm tra bắt buộc khai báo tệp service.datadog.yaml (chứa owner team, on-call channel, link repo/runbook và tier) vào quy trình CI/CD cho mọi microservice mới trước khi deploy lên production, đồng bộ tự động lên Datadog Service Catalog qua GitHub/API và bật monitor kiểm tra các service chưa có metadata ownership."
+        knowledge: "Service Catalog chỉ phát huy tác dụng điều phối sự cố nhanh khi thông tin sở hữu (ownership, liên hệ trực chiến và runbook) được quản lý theo hướng mã nguồn (Metadata-as-Code) và cập nhật đồng bộ ngay từ lúc tạo dịch vụ mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội sản phẩm xây dashboard Datadog cho thanh toán với CPU, heap và số pod, nhưng sự cố thanh toán thất bại không đi kèm biến động hạ tầng; dashboard chưa có SLI kết quả nghiệp vụ nên on-call khó phát hiện mức tác động."
+        resolve: "Thiết kế lại dashboard thanh toán theo mô hình hướng dịch vụ/người dùng: đặt ở hàng đầu tiên các widget SLI nghiệp vụ (tỷ lệ giao dịch thanh toán thành công, số đơn/phút, p95/p99 độ trễ checkout, giá trị giao dịch hoặc lỗi theo cổng đối tác) rồi mới tới tầng APM, DB và tài nguyên pod/JVM phía dưới."
+        knowledge: "CPU, heap và số lượng pod là các chỉ số nguyên nhân tầng hạ tầng (resource metrics); nhiều sự cố nghiêm trọng (lỗi cấu hình, hết hạn key đối tác, bug nghiệp vụ) làm tê liệt thanh toán mà không tạo biến động đáng kể lên tài nguyên máy chủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm tạo dashboard so sánh hai khu vực nhưng metric của vùng A dùng tag region còn vùng B dùng availability_zone; biểu đồ lệch nhau và kỹ sư không biết dữ liệu bị thiếu hay do bộ lọc không khớp."
+        resolve: "Chuẩn hóa tên khóa tag khu vực địa lý trên toàn bộ Agent và cloud integration (vùng A và B đều phải dùng đồng thời cặp tag chuẩn region và availability_zone tương ứng theo quy ước cloud), sau đó đồng nhất biến template variable và biểu thức nhóm trên dashboard dùng đúng khóa tag region."
+        knowledge: "So sánh dữ liệu giữa các vùng chỉ chính xác khi dùng cùng tên khóa tag (tag key) có cùng cấp độ phân cấp (region so với region); so sánh region với availability_zone làm lệch hoàn toàn phép đối chiếu và bộ lọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nền tảng có nhiều dashboard được sao chép từ mẫu cũ; khi đổi service tag, một nửa widget hiển thị số liệu mới còn nửa còn lại bị trống, khiến báo cáo vận hành không đáng tin cậy."
+        resolve: "Quản lý dashboard Datadog dưới dạng Infrastructure-as-Code (Terraform datadog_dashboard hoặc Datadog Dashboard JSON trong Git) dùng template variable $service và $env xuyên suốt toàn bộ widget thay cho sao chép thủ công và ghi cứng tên service cũ; cập nhật lại biến và kiểm thử tự động các widget sau mỗi lần đổi chuẩn tag."
+        knowledge: "Sao chép dashboard thủ công tạo ra các bản sao trôi dạt (configuration drift) với tên metric/tag ghi cứng lỗi thời; quản lý dashboard bằng Terraform/Git và tham số hóa bằng template variable đảm bảo cập nhật đồng bộ trên quy mô lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dashboard hiển thị p95 latency bằng phép trung bình p95 từ từng host; khi một host nhỏ bị chậm, kết quả toàn dịch vụ sai lệch và đội SRE cần đánh giá lại phép tổng hợp dữ liệu phân phối."
+        resolve: "Chuyển metric độ trễ sang dùng Distribution Metric (hoặc APM trace.servlet.request.duration dạng distribution) và chỉnh cấu hình truy vấn widget trên Datadog sử dụng bộ tổng hợp phân vị server-side chuẩn (p95:metric{...} hoặc avg:trace.servlet.request.duration.by.service.p95 thay vì tính trung bình các giá trị p95 từng host)."
+        knowledge: "Phân vị thống kê (p95/p99) không thể cộng hay lấy trung bình cộng qua các host có lưu lượng khác nhau; Datadog hỗ trợ tính phân vị chính xác xuyên suốt toàn bộ các host nhờ cấu trúc DDSketch trên Distribution Metrics."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nhóm xây dashboard Datadog có bộ lọc env=prod ở cấp template nhưng một widget dùng truy vấn hard-code env=staging; trong sự cố thật, biểu đồ của widget không thuộc môi trường người trực đang xem."
+        resolve: "Kiểm tra toàn bộ truy vấn JSON của các widget trên dashboard production, thay thế mọi tag môi trường viết cứng (env:staging) bằng biến template $env (hoặc $env.value) kế thừa từ thanh lọc đầu dashboard, và khóa quyền chỉnh sửa dashboard production qua quy trình review Terraform/Git."
+        knowledge: "Template variables chỉ có tác dụng lên những widget có chèn biến tham chiếu vào truy vấn; một widget gắn cứng tag môi trường khác sẽ phớt lờ bộ lọc đầu trang và đánh lừa người trực bằng dữ liệu sai môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một công ty cho phép nhiều nhóm chỉnh sửa cùng dashboard production; trong một buổi điều tra, một người thay điều kiện lọc để thử nghiệm và làm kênh trực nhìn biểu đồ khác mà không nhận ra."
+        resolve: "Bật tính năng khóa chỉnh sửa (Read-only / Lock dashboard) cho các dashboard trực chiến production, giới hạn quyền sửa chỉ qua pull request trên Terraform/Git, và hướng dẫn kỹ sư sử dụng bộ lọc tạm thời (template variables trên phiên xem) hoặc nhân bản (Clone) sang dashboard cá nhân khi muốn thử nghiệm query mới."
+        knowledge: "Lưu thay đổi trực tiếp trên dashboard dùng chung trong lúc điều tra làm mất cấu hình chuẩn (baseline view) của đội trực; tách biệt giữa dashboard vận hành bất biến (locked/IaC) và không gian thử nghiệm cá nhân giúp đảm bảo tính nhất quán khi phối hợp xử lý sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một nền tảng dùng Datadog service map để xem dependency tới database dùng chung; bản đồ cho thấy quan hệ giữa service và database nhưng không phân biệt endpoint nào tạo phần lớn truy vấn chậm, khiến đội SRE cần tìm thêm dữ liệu ở mức transaction."
+        resolve: "Chuyển từ Service Map sang màn hình Service Page của dịch vụ gọi và của database để xem bảng Resources (liệt kê từng HTTP endpoint và từng mẫu câu truy vấn SQL kèm hits, errors, p95 và % thời gian tiêu thụ), kết hợp Datadog Database Monitoring (DBM) liên kết ngược từ câu SQL chậm về đúng endpoint/trace gọi ra nó."
+        knowledge: "Service Map chỉ biểu diễn đồ thị phụ thuộc ở mức dịch vụ-dịch vụ (service-level topology); để xác định chính xác endpoint hay câu truy vấn nào gây tải lên database dùng chung cần đi sâu xuống cấp Resource/Transaction và APM-DBM correlation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một đội muốn đặt deployment marker cạnh biểu đồ lỗi nhưng pipeline triển khai không gửi sự kiện phát hành cho một nhóm ứng dụng; lỗi tăng vào cùng thời điểm rollout mà dashboard không thể đối chiếu thay đổi phiên bản."
+        resolve: "Tích hợp bước gửi sự kiện deployment tự động vào cuối job deploy trong CI/CD (qua Datadog Events API hoặc datadog-ci / Kubernetes tag version cho Deployment Tracking), gắn chuẩn bộ tag service, env, version và hiển thị sự kiện deployment dưới dạng Event Overlay trên các biểu đồ lỗi và độ trễ của dashboard."
+        knowledge: "Liên kết thay đổi phiên bản (change correlation) bằng deployment markers trên cùng trục thời gian biểu đồ giúp đội trực nhận ra ngay quan hệ nhân quả giữa một đợt phát hành mới với gai lỗi hoặc độ trễ vừa xuất hiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Ứng dụng thương mại có khách ở nhiều quốc gia nhưng dashboard tổng hợp mọi request vào một đường latency; người dùng ở một khu vực phản ánh trang chậm trong khi trung bình toàn hệ thống vẫn thấp."
+        resolve: "Phân tách các biểu đồ độ trễ p95/p99 trên dashboard và dữ liệu Datadog RUM theo quốc gia/khu vực (group by @geo.country hoặc region), bổ sung bản đồ địa lý (Geomap widget) hiển thị p95 theo vùng và đặt Synthetic/RUM theo dõi riêng từng thị trường trọng điểm."
+        knowledge: "Các khu vực có lưu lượng lớn và hạ tầng tốt sẽ kéo mức trung bình toàn cầu xuống thấp, che giấu hoàn toàn sự cố mạng hoặc suy giảm CDN/PoP tại một quốc gia cụ thể có tỷ trọng traffic nhỏ hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một nhóm sử dụng Datadog RUM cho trình duyệt và APM ở backend, nhưng request frontend không được liên kết với trace server; người dùng báo thao tác đăng nhập chậm mà đội SRE không biết thời gian nằm ở mạng hay xử lý máy chủ."
+        resolve: "Cấu hình thuộc tính allowedTracingUrls trong khởi tạo Datadog Browser RUM SDK (liệt kê các domain API backend hợp lệ, kèm cấu hình CORS trên gateway cho phép các header x-datadog-trace-id, x-datadog-parent-id, x-datadog-origin, x-datadog-sampling-priority hoặc traceparent) để nối liền phiên trình duyệt với trace APM backend trong cùng thác thời gian."
+        knowledge: "Mặc định Datadog RUM không tự chèn header tracing vào mọi URL bên ngoài vì lý do bảo mật và CORS; chỉ khi khai báo allowedTracingUrls khớp tên miền API và mở header tương ứng trên CORS preflight thì RUM mới liên kết được với backend APM trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một website có RUM hiển thị trang tải chậm nhưng APM backend không tăng latency; trình duyệt mất phần lớn thời gian tải tài nguyên tĩnh từ CDN và đội vận hành phải phân biệt hai nguồn dữ liệu."
+        resolve: "Phân tích biểu đồ Resources Waterfall trong Datadog RUM để bóc tách thời gian DNS, SSL, TTFB, tải JS/CSS/hình ảnh từ CDN và thời gian thực thi JavaScript trên trình duyệt (Long Tasks) đặt cạnh thời gian API backend trong APM; từ đó tối ưu cấu hình cache CDN, nén tài nguyên tĩnh và chia nhỏ bundle JS thay vì điều tra nhầm vào backend Java."
+        knowledge: "Độ trễ trang web từ góc nhìn người dùng (LCP, page load time trong RUM) chịu chi phối lớn bởi tài nguyên tĩnh, CDN, băng thông di động và render trình duyệt chứ không chỉ phản hồi API backend trong APM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một doanh nghiệp chỉ dùng synthetic test tại một khu vực; khi đường mạng tới điểm kiểm tra gặp lỗi, Datadog báo website down toàn cầu dù phần lớn khách ở các khu vực khác vẫn truy cập bình thường."
+        resolve: "Cấu hình Datadog Synthetic Test chạy từ tối thiểu 3–5 vị trí địa lý khác nhau (locations) và chỉnh điều kiện kích hoạt alert của Synthetic Monitor chỉ báo động khi có từ 2 hoặc 3 locations trở lên cùng thất bại trong 2 lần thử liên tiếp (kết hợp tùy chọn retry tự động trên Synthetic test) để loại bỏ lỗi mạng cục bộ tại một điểm đo."
+        knowledge: "Chạy kiểm tra Synthetic từ một điểm đo duy nhất biến sự cố đường truyền ISP cục bộ của chính điểm đo đó thành báo động sập toàn cầu; đa điểm đo và ngưỡng quorum locations giúp phân biệt lỗi cục bộ với downtime thực sự."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Nền tảng đặt synthetic test kiểm tra trang chủ mỗi năm phút nhưng luồng thanh toán nhiều bước bị lỗi sau thay đổi xác thực; monitor uptime không phát hiện được hành trình khách đang thất bại."
+        resolve: "Bổ sung Datadog Synthetic Multistep API Tests hoặc Browser Tests mô phỏng đầy đủ hành trình người dùng cốt lõi (đăng nhập → chọn sản phẩm → thêm giỏ hàng → xác thực thanh toán trên môi trường thử nghiệm/canary an toàn) kèm assertion kiểm tra nội dung JSON/DOM phản hồi ở mỗi bước, thay vì chỉ kiểm tra mã 200 của trang chủ."
+        knowledge: "Kiểm tra uptime trang chủ tĩnh chỉ chứng minh web server còn phản hồi HTML cơ bản; các sự cố ở luồng xác thực, API phụ thuộc hoặc giao diện đa bước đòi hỏi kiểm thử hành trình tổng hợp (synthetic user journey)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Một ứng dụng có trang đăng nhập dùng mã xác thực thay đổi theo phiên; kịch bản synthetic cũ bị từ chối mỗi lần chạy dù người dùng thật đăng nhập bình thường, khiến cảnh báo không còn phản ánh sản phẩm."
+        resolve: "Cấu hình kịch bản Datadog Synthetic Test sử dụng biến trích xuất động (extract variable từ phản hồi bước lấy CSRF token/nonce hoặc OAuth flow ở bước 1 để truyền vào header/body bước 2), hoặc sử dụng tài khoản kiểm thử chuyên biệt có cấu hình cơ chế xác thực tự động hóa an toàn (bypass MFA/CAPTCHA chỉ cho tài khoản synthetic từ dải IP Datadog Synthetics) thay cho mật khẩu tĩnh lỗi thời."
+        knowledge: "Kịch bản kiểm thử tổng hợp (synthetic test) sẽ bị hỏng giả khi cơ chế bảo mật (CSRF token, OTP, chữ ký phiên) thay đổi theo mỗi lần gọi nếu không trích xuất biến động giữa các bước hoặc cấp luồng xác thực hợp lệ cho bot kiểm thử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        situation: "Một công ty bật Session Replay cùng Datadog RUM để điều tra lỗi giao diện nhưng chưa rà soát chính sách che dữ liệu biểu mẫu; bộ phận bảo mật phát hiện nguy cơ hiển thị thông tin cá nhân ngoài phạm vi cần để đo hiệu năng."
+        resolve: "Thiết lập chế độ bảo mật mặc định của Datadog Session Replay ở mức mask-user-input hoặc mask toàn bộ văn bản nhạy cảm (defaultPrivacyLevel: 'mask-user-input' hoặc 'mask'), bổ sung thuộc tính CSS data-dd-privacy=\"hidden\" cho các vùng chứa thông tin tài khoản/thanh toán trên giao diện, và kiểm tra xác minh lại bản ghi replay trên môi trường staging trước khi bật ở production."
+        knowledge: "Session Replay ghi lại cấu trúc DOM và tương tác nhập liệu của người dùng để tái hiện lỗi giao diện; nếu không cấu hình mức độ che giấu quyền riêng tư chặt chẽ (privacy masking), dữ liệu PII/PCI trên màn hình trình duyệt sẽ bị ghi lại nguyên trạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        situation: "Một nhóm theo dõi lỗi JavaScript ở frontend và lỗi APM backend riêng biệt; sau rollout, cả hai tăng đồng thời nhưng không có khóa liên kết để xác định request backend nào gây lỗi hiển thị."
+        resolve: "Bật liên kết RUM-to-APM (cấu hình allowedTracingUrls trên RUM SDK và CORS header tương ứng) để Datadog tự động gắn trace_id của backend vào từng sự kiện tài nguyên/Fetch/XHR lỗi trong RUM, đồng thời gắn thống nhất tag version/release cho cả frontend RUM và backend APM để tra cứu chéo tức thì từ lỗi giao diện sang flame graph backend."
+        knowledge: "Khi frontend RUM và backend APM chia sẻ chung ngữ cảnh trace_id thông qua header tracing trên lời gọi API, kỹ sư có thể đi thẳng từ một lỗi JavaScript/HTTP 500 trên trình duyệt sang đúng trace và log ngoại lệ trên server Java."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "SLO, Monitors và giảm nhiễu cảnh báo (Alert Fatigue)"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ có SLO 99,9% cho request thành công nhưng monitor chỉ cảnh báo khi CPU trên 90%; trong sự cố logic trả lỗi 500, dashboard SLO giảm mạnh mà pager vẫn không kích hoạt."
+        resolve: "Thay thế (hoặc bổ sung ưu tiên cao hơn) các monitor cảnh báo nguyên nhân hạ tầng như CPU bằng Datadog SLO Burn Rate Alerts và APM Error Rate Monitors đo trực tiếp tỷ lệ lỗi HTTP 5xx trên tổng số request của dịch vụ, bảo đảm mọi sự cố suy giảm trải nghiệm người dùng đều đánh thức on-call."
+        knowledge: "Cảnh báo dựa trên triệu chứng người dùng (Symptom-based alerting gắn với SLO/SLI: tỷ lệ lỗi, độ trễ) phát hiện mọi loại sự cố bất kể nguyên nhân do CPU, bug code hay hỏng phụ thuộc; cảnh báo tài nguyên chỉ nên ở mức thông tin hoặc hỗ trợ lập kế hoạch dung lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một API đạt SLO tính theo HTTP status nhưng nhiều yêu cầu thất bại nghiệp vụ vẫn trả 200; nhóm SRE cần xem lại cách định nghĩa tín hiệu good event trong các metric Datadog đang dùng để tạo SLO."
+        resolve: "Định nghĩa lại Metric-based SLO trên Datadog sử dụng các custom metric kết quả nghiệp vụ thực tế làm tử số good events (ví dụ sum:payment.transaction.count{outcome:success} chia cho tổng sum:payment.transaction.count{*}) thay vì dựa thuần túy vào trace.servlet.request.hits trừ lỗi 5xx, phản ánh đúng tỷ lệ hoàn thành giao dịch thực sự của người dùng."
+        knowledge: "Chất lượng của một SLO phụ thuộc vào tính trung thực của SLI (Service Level Indicator): nếu API bọc lỗi nghiệp vụ bên trong phản hồi HTTP 200, định nghĩa good event theo mã HTTP sẽ tạo ra báo cáo SLO xanh giả tạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm thiết kế monitor Datadog theo tỷ lệ lỗi service nhưng lưu lượng ban đêm rất thấp; chỉ hai request lỗi làm tỷ lệ tăng lên 100% và paging liên tục dù tác động thực tế còn hạn chế."
+        resolve: "Chuyển từ monitor tỷ lệ phần trăm đơn thuần sang sử dụng Datadog SLO Burn Rate Alert (tự động kiểm tra trên nhiều cửa sổ ngắn/dài để đánh giá tốc độ tiêu thụ ngân sách lỗi thực tế) hoặc dùng Composite Monitor kết hợp điều kiện tỷ lệ lỗi > ngưỡng VÀ tổng số lỗi/lưu lượng tối thiểu trong cửa sổ đánh giá (ví dụ errors > 20)."
+        knowledge: "Tỷ lệ phần trăm khi mẫu số nhỏ rất nhạy với nhiễu (2/2 = 100%) nhưng lượng ngân sách lỗi (error budget) tiêu thụ vào ban đêm lại không đáng kể; SLO burn rate hoặc kết hợp ngưỡng lưu lượng tối thiểu giúp loại bỏ báo động giả lúc thấp tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nền tảng xử lý 100.000 giao dịch mỗi phút gặp lỗi 2% trong mười phút; monitor chỉ dựa trên số lỗi tuyệt đối đã được thiết lập cho hệ thống ít tải và không thể phản ánh tốc độ tiêu thụ error budget đúng mục tiêu."
+        resolve: "Thiết lập Datadog Error Budget / Multi-window Burn Rate Monitor gắn trực tiếp với SLO (ví dụ cảnh báo mức cao khi tốc độ đốt ngân sách lỗi trong 1 giờ và 5 phút cùng vượt hệ số 14.4x — tiêu thụ 2% ngân sách tháng trong 1 giờ), thay thế cho ngưỡng đếm lỗi tĩnh lỗi thời không còn phù hợp ở quy mô 100.000 RPM."
+        knowledge: "Ngưỡng đếm tuyệt đối nhanh chóng trở nên lạc hậu khi lưu lượng hệ thống tăng trưởng; Multi-window Multi-burn-rate SLO alerting chuẩn hóa mức độ nghiêm trọng theo tỷ lệ tiêu thụ ngân sách lỗi cho phép ở mọi quy mô lưu lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội SRE dùng cùng ngưỡng latency 500 mili giây cho API đăng nhập và tác vụ tạo báo cáo; một bên bỏ sót sự cố nghiêm trọng còn bên kia báo động thường xuyên trong thời gian thực thi bình thường."
+        resolve: "Tách biệt các monitor độ trễ và định nghĩa SLO theo từng loại endpoint/resource (ví dụ đặt ngưỡng p95 < 150 ms cho API đăng nhập tương tác và p95 < 5 giây cho API xuất báo cáo nặng, hoặc gắn tag slo_tier cho từng nhóm route), thay vì áp dụng một ngưỡng đồng phục cho toàn bộ service."
+        knowledge: "Các endpoint khác nhau có bản chất xử lý và kỳ vọng độ trễ khác nhau hàng chục lần; dùng chung một ngưỡng tĩnh 500 ms vừa gây báo động giả cho tác vụ nặng vừa phản ứng quá chậm với API nhạy độ trễ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một dịch vụ phát lỗi 503 liên tục trong ba phút rồi hồi phục; monitor yêu cầu điều kiện vượt ngưỡng trong mười phút nên không bao giờ alert mặc dù hàng nghìn khách đã bị ảnh hưởng."
+        resolve: "Rút ngắn cửa sổ đánh giá của cảnh báo khẩn cấp xuống mức 3–5 phút (hoặc dùng Multi-window Burn Rate với cặp cửa sổ ngắn 5 phút và dài 1 giờ) và đặt ngưỡng kích hoạt phù hợp với mức độ ảnh hưởng nhanh, đồng thời giữ riêng monitor cảnh báo mức thấp hơn cho xu hướng suy giảm kéo dài."
+        knowledge: "Cửa sổ đánh giá quá dài (10–15 phút) làm mượt các sự cố bùng phát ngắn nhưng nghiêm trọng (short intense outage), khiến monitor không kịp kích hoạt trước khi hàng nghìn giao dịch thất bại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một hệ thống triển khai autoscaling khiến CPU biến động mỗi phút; monitor không có điều kiện ổn định phù hợp nên firing rồi resolved liên tục và on-call nhận hàng trăm notification trong một ca."
+        resolve: "Áp dụng ngưỡng phục hồi trễ (Recovery Threshold trên Datadog Monitor, ví dụ alert khi > 85% và chỉ resolved khi hạ xuống < 70%), mở rộng cửa sổ trượt trung bình (rolling window 10–15 phút cho CPU) hoặc chuyển cảnh báo đánh thức trực chiến sang dựa trên SLO/latency/error rate thay vì biến động CPU ngắn hạn trong lúc autoscaler đang hoạt động."
+        knowledge: "Khi giá trị đo dao động quanh một ngưỡng kích hoạt đơn lẻ (chattering/flapping), thiếu khoảng đệm phục hồi (hysteresis/recovery threshold) và cửa sổ đánh giá đủ dài sẽ tạo ra hàng loạt chu kỳ Alert-Recover gây quá tải kênh thông báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một ứng dụng có hai Datadog monitor cùng báo tăng lỗi và tăng latency, mỗi monitor tạo một incident riêng; người trực không nhận biết đây là hai triệu chứng của cùng một lần database bị mất kết nối."
+        resolve: "Sử dụng Datadog Event Management / Alert Correlation (cấu hình quy tắc gom nhóm các cảnh báo liên quan theo cùng dịch vụ, vùng hoặc khung thời gian gần nhau thành một Incident duy nhất) hoặc chuyển sang Composite Monitor/SLO burn rate, kết hợp bổ sung monitor gốc cho database connection pool và trạng thái kết nối DB để nêu rõ nguyên nhân chung."
+        knowledge: "Một lỗi gốc (như mất kết nối database) thường làm bùng phát đồng thời nhiều triệu chứng thứ cấp (lỗi 5xx, độ trễ cao, đầy thread pool); thiếu cơ chế gom nhóm tương quan cảnh báo tạo ra nhiều incident trùng lặp gây phân tán điều tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Trong một sự cố database toàn cluster, monitor pod, JVM, HTTP error và queue backlog cùng firing; thiếu nhóm hóa theo service và vùng ảnh hưởng khiến kênh on-call bị tràn thông báo không phân biệt được nguyên nhân chung."
+        resolve: "Thiết lập chiến lược phân tầng thông báo và gom nhóm (Alert Grouping & Routing): phân loại rõ monitor nào được phép đánh thức pager (chỉ monitor triệu chứng SLO người dùng và sự cố hạ tầng cốt lõi cấp cluster), đưa các monitor chẩn đoán phụ (pod restart, JVM heap, queue) vào nhóm cảnh báo mức thấp hoặc hiển thị trên dashboard điều tra, và cấu hình gom nhóm thông báo theo tag env/cluster/service trong PagerDuty/Slack."
+        knowledge: "Cơn bão cảnh báo (alert storm) xảy ra khi mọi lớp từ hạ tầng tới ứng dụng đều gửi thông báo trực tiếp với cùng mức ưu tiên mà không có phân cấp nguyên nhân và gom nhóm theo thực thể ảnh hưởng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một nhóm dùng multi-alert monitor theo từng pod và mỗi lần Kubernetes thay pod lại tạo alert mới; cùng một sự cố kéo dài được ghi thành nhiều incident khiến việc đo thời gian khôi phục bị sai."
+        resolve: "Chuyển cấu hình nhóm của multi-alert monitor trên Datadog từ by (pod_name) sang cấp độ logic ổn định hơn là by (service, env, kube_cluster_name) hoặc by (kube_deployment) đối với cảnh báo cấp dịch vụ, và thiết lập tự động đóng nhóm pod cũ đã biến mất (Auto-resolve after X minutes) nếu vẫn cần giữ monitor chi tiết cho từng pod cụ thể."
+        knowledge: "Pod là đơn vị phù du thường xuyên thay đổi tên khi restart hoặc rolling update; nhóm các incident theo pod_name chia cắt một sự cố kéo dài thành nhiều alert mới tinh liên tiếp và làm sai lệch chỉ số MTTR."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một tổ chức route monitor Datadog theo tag owner nhưng service mới chưa được gắn tag này; alert thanh toán nghiêm trọng rơi vào kênh mặc định ít người xem và bị xử lý chậm hơn SLA."
+        resolve: "Kiểm tra và gắn đầy đủ tag team/owner chuẩn lên toàn bộ các service và monitor mới (thông qua Terraform module bắt buộc truyền biến team_handle/pager_channel), sử dụng Datadog Notification Rules hoặc biến điều kiện {{#is_match}} kết hợp tag team từ Service Catalog, và tạo kiểm tra CI chặn tạo monitor/service thiếu thông tin routing."
+        knowledge: "Cơ chế định tuyến cảnh báo tự động dựa trên tag phụ thuộc hoàn toàn vào tính đầy đủ của tag đó tại thời điểm tạo monitor; thiếu tag đẩy thông báo về kênh dự phòng ít được theo dõi và làm vi phạm SLA phản ứng sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một hệ thống gửi mọi alert warning và critical vào cùng kênh điện thoại; các đợt CPU tăng ngắn khiến on-call mất khả năng nhận diện cảnh báo lỗi giao dịch cần hành động tức thì."
+        resolve: "Tách biệt rõ ràng kênh nhận thông báo theo mức độ nghiêm trọng ngay trong phần nội dung thông báo của Datadog Monitor bằng cú pháp điều kiện {{#is_alert}}@pagerduty-critical{{/is_alert}} và {{#is_warning}}@slack-ops-warnings{{/is_warning}}, đảm bảo chỉ các cảnh báo Critical vi phạm SLO mới gọi điện thoại đánh thức on-call."
+        knowledge: "Trộn lẫn cảnh báo thông tin/cảnh báo sớm (Warning) vào cùng kênh đánh thức khẩn cấp (Critical Pager) dẫn tới tình trạng chai lì cảnh báo (alert fatigue) và làm chậm phản ứng trước sự cố thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Nhóm SRE tạo Datadog downtime để bảo trì cluster staging nhưng bộ lọc chỉ theo service và bỏ qua env; monitor production cùng service cũng bị tắt trong đúng lúc người dùng gặp lỗi."
+        resolve: "Luôn đưa tag môi trường đầy đủ (ví dụ scope: env:staging AND service:checkout-api hoặc env:staging AND kube_cluster_name:...) vào mọi cấu hình Datadog Downtime, bật kiểm tra trước danh sách các monitor sẽ bị ảnh hưởng trên giao diện Downtime (hoặc tự động hóa tạo downtime qua API/CI script với phạm vi env khóa chặt), và bổ sung kiểm toán lịch downtime đang hoạt động."
+        knowledge: "Datadog Downtime tạm ngưng thông báo cho toàn bộ các monitor khớp với scope tag được khai báo; bỏ sót bộ lọc env trong scope của Downtime vô tình làm câm lặng cả hệ thống cảnh báo production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Một doanh nghiệp tạo downtime không có người chịu trách nhiệm rà soát sau bảo trì; khi hệ thống quay lại production, monitor disk sắp đầy vẫn bị suppression và không có cảnh báo tới lịch trực."
+        resolve: "Bắt buộc đặt thời điểm kết thúc tường minh (End Date/Time ngắn vừa đủ) cho mọi Datadog Downtime thay vì để vô thời hạn, tích hợp bước tự động hủy Downtime vào cuối pipeline bảo trì, và thiết lập quy trình/báo cáo định kỳ hàng ngày liệt kê mọi Downtime đang còn hiệu lực quá 24 giờ gửi về kênh vận hành."
+        knowledge: "Downtime không có ngày hết hạn rõ ràng hoặc quên gỡ bỏ sau bảo trì tạo ra điểm mù giám sát kéo dài, khiến các cảnh báo dự báo tài nguyên (như đầy đĩa) không bao giờ đến được đội trực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Độ tin cậy Monitor, Routing và kiểm thử cảnh báo"
+    cases:
+      - index: 0
+        situation: "Một hệ thống có monitor chính về mất database và nhiều monitor phụ về lỗi kết nối ứng dụng; khi doanh nghiệp cố giảm alert storm bằng điều kiện phụ thuộc, một lỗi backend độc lập khác cũng bị che mất."
+        resolve: "Thiết kế cẩn trọng điều kiện trong Composite Monitor hoặc phụ thuộc cảnh báo: chỉ triệt tiêu (suppress) đúng các cảnh báo lỗi kết nối DB cụ thể khi monitor DB down đang firing, không gộp chung với các lỗi xử lý nghiệp vụ hoặc lỗi phụ thuộc dịch vụ ngoài khác (tách riêng monitor cho DB connection error và lỗi 5xx tổng quát)."
+        knowledge: "Dùng Composite Monitor dạng (A && !B) để chống bão cảnh báo dễ tạo ra tác dụng phụ che khuất sự cố độc lập nếu phạm vi của cảnh báo phụ A bao trùm quá rộng ngoài nguyên nhân B."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một đội đặt Datadog monitor thành no data critical khi không thấy traffic API sau năm phút; ứng dụng chỉ hoạt động trong giờ hành chính nên điện thoại trực đổ chuông mỗi đêm dù không có lỗi."
+        resolve: "Bỏ cài đặt Notify on No Data cho monitor lưu lượng/tỷ lệ lỗi của API chạy theo giờ hành chính (hoặc gắn lịch Downtime lặp lại ngoài giờ hành chính trên đúng tag dịch vụ đó), đồng thời sử dụng riêng một monitor kiểm tra sức khỏe tiến trình/pod (Host/Agent/Process check) để theo dõi dịch vụ vẫn sống qua đêm mà không cần traffic người dùng."
+        knowledge: "Cảnh báo No Data trên metric phát sinh theo request (traffic-driven) không phân biệt được giữa sự cố sập dịch vụ với trạng thái không có người dùng truy cập vào ban đêm; cần tách biệt giữa kiểm tra sức khỏe hạ tầng và kiểm tra lưu lượng nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nền tảng muốn phát hiện Agent ngừng gửi telemetry nhưng monitor request lỗi chỉ theo dõi các series đang tồn tại; một node biến mất khỏi kết quả mà không tạo alert, khiến khoảng trống giám sát kéo dài."
+        resolve: "Thiết lập Datadog Host Monitor chuyên biệt (hoặc Metric Monitor theo dõi datadog.agent.up nhóm theo host với tùy chọn bật Notify if data is missing sau 5–10 phút), đảm bảo bất kỳ máy chủ hay node Kubernetes nào ngừng gửi heartbeat tới Datadog đều lập tức phát cảnh báo mất Agent."
+        knowledge: "Monitor ngưỡng dựa trên dữ liệu đang có mặc định không báo động khi một host biến mất hoàn toàn trừ khi cấu hình tường minh theo dõi trạng thái Agent heartbeat (Host check / No Data alert trên datadog.agent.up)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một công ty dùng composite monitor để chỉ báo khi CPU cao và error rate tăng; database bị deadlock khiến toàn bộ request thất bại nhưng CPU thấp, làm monitor tổng hợp không kích hoạt."
+        resolve: "Loại bỏ điều kiện ràng buộc AND CPU cao ra khỏi cảnh báo lỗi người dùng; sử dụng trực tiếp monitor tỷ lệ lỗi HTTP/SLO làm điều kiện kích hoạt chính (vì error rate tăng tự nó đã phản ánh tác động tới khách hàng dù CPU thấp hay cao), và chỉ dùng CPU làm dữ liệu tham khảo hoặc nhánh cảnh báo phụ trợ."
+        knowledge: "Kết hợp hai điều kiện bằng phép AND trong Composite Monitor sẽ bỏ sót hoàn toàn các sự cố khiến ứng dụng chết/treo ở trạng thái chờ (deadlock, nghẽn I/O, cạn DB pool) vì khi đó CPU thường giảm thấp chứ không tăng cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm thanh toán cấu hình cảnh báo khi p95 vượt ngưỡng nhưng không kèm link trace, dashboard hay runbook; người trực mới mất 30 phút xác định đúng môi trường và dịch vụ cần kiểm tra."
+        resolve: "Chuẩn hóa mẫu thông báo (Monitor Message Template) cho mọi Datadog monitor: bắt buộc chứa biến ngữ cảnh ({{service.name}}, {{env.name}}, {{value}}), đường dẫn trực tiếp tới dashboard dịch vụ, link tới Datadog Trace Explorer đã lọc sẵn service/env/error trong cửa sổ thời gian xảy ra alert, và link Runbook hướng dẫn các bước khoanh vùng đầu tiên."
+        knowledge: "Thời gian trung bình để phản ứng và khoanh vùng (MTTD/MTTI) giảm đáng kể khi bản tin cảnh báo mang sẵn đầy đủ ngữ cảnh động (template variables), liên kết điều tra nhanh và quy trình xử lý chuẩn (runbook)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội hạ tầng chuyển lịch trực sang nhóm mới nhưng các Datadog monitor vẫn tag owner cũ và gửi đến kênh không còn hoạt động; một sự cố production bị bỏ qua dù monitor đã firing đúng thời điểm."
+        resolve: "Tách thông tin người nhận thông báo khỏi cấu hình cứng trong từng monitor bằng cách dùng Datadog Teams / Notification Handles dùng chung hoặc quản lý tập trung bằng Terraform/Service Catalog, đồng thời kiểm toán rà soát định kỳ các kênh đích và gửi bài test notification kiểm chứng mỗi khi bàn giao quyền sở hữu hệ thống."
+        knowledge: "Để đích thông báo gắn cứng tên kênh/email cá nhân trong hàng trăm monitor riêng lẻ dễ dẫn tới thông báo rơi vào hố đen khi tổ chức thay đổi nhóm trực; cần tham chiếu gián tiếp qua tên team/handle chuẩn hóa được quản lý tập trung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một service mất kết nối với backend do DNS nhưng Agent vẫn gửi metric đầy đủ; đội SRE nhận alert APM về lỗi HTTP mà không có dữ liệu từ tầng DNS, khiến việc điều tra không thể chỉ dựa vào một panel."
+        resolve: "Bổ sung giám sát tầng mạng và DNS vào cùng bộ quan sát của dịch vụ: bật DNS integration check (hoặc Datadog Network Performance Monitoring - NPM và Synthetic DNS tests) theo dõi độ trễ phân giải DNS và tỷ lệ lỗi NXDOMAIN/SERVFAIL/timeout, đặt liên kết từ dashboard APM sang dashboard DNS/NPM để khoanh vùng ngay khi có lỗi kết nối outbound."
+        knowledge: "Lỗi phân giải DNS làm hỏng kết nối outbound của ứng dụng nhưng trên APM thường chỉ hiện thành lỗi kết nối chung hoặc timeout; kết hợp APM với Datadog NPM/DNS check giúp nhìn xuyên suốt từ tầng ứng dụng xuống tầng mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Trong một lần diễn tập, team tắt ứng dụng staging và Datadog monitor chuyển sang alert nhưng không có notification tới hệ thống pager vì routing chưa được kiểm thử đầu cuối."
+        resolve: "Thực hiện kiểm thử tích hợp đầu-cuối đường đi thông báo cảnh báo bằng tính năng Test Notifications của Datadog Monitor (cũng như diễn tập định kỳ kích hoạt cảnh báo thật trên staging có kết nối tới kênh kiểm thử của hệ thống Pager/Slack/Webhook) để xác nhận phân quyền, tag điều kiện và tích hợp đích hoạt động chính xác."
+        knowledge: "Một monitor chuyển sang trạng thái Alert trên giao diện Datadog không đảm bảo bản tin thông báo đã tới được hệ thống trực chiến; chuỗi cấu hình routing webhook, handle và điều kiện {{#is_alert}} phải được kiểm thử đầu-cuối định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một công ty thay webhook gửi cảnh báo Datadog sang hệ thống sự cố mới; monitor vẫn hiển thị trạng thái Alert nhưng việc gửi notification thất bại do credential và đội trực không được báo."
+        resolve: "Kiểm tra nhật ký lỗi tích hợp trên trang Integrations -> Webhooks của Datadog, cập nhật lại token/header xác thực cho webhook đích mới và bật ngay chức năng cảnh báo nội bộ khi gửi notification webhook thất bại (cũng như giữ song song kênh dự phòng như Slack/Email trong lúc chuyển đổi sang hệ thống sự cố mới)."
+        knowledge: "Nếu việc gửi webhook cảnh báo tới hệ thống quản lý sự cố bị lỗi (401/403/5xx), bản thân monitor Datadog vẫn đổi màu đỏ nhưng hoàn toàn im lặng ở đầu nhận; cần kiểm thử và có kênh dự phòng khi thay đổi hạ tầng thông báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một tổ chức đánh giá hiệu quả alerting bằng số monitor firing mỗi tuần; sau khi đổi bộ lọc tag, số cảnh báo giảm nhưng lượng sự cố do khách hàng báo trước lại tăng, khiến mục tiêu giảm nhiễu không phản ánh mức an toàn."
+        resolve: "Đánh giá chất lượng hệ thống cảnh báo bằng bộ đôi chỉ số cân bằng: tỷ lệ cảnh báo có giá trị hành động (Actionable Alert Ratio - giảm nhiễu) đi đôi với tỷ lệ sự cố phát hiện nội bộ trước khách hàng (Internal Detection Rate / MTTD); rà soát lại các thay đổi bộ lọc tag gần đây để khôi phục ngay vùng giám sát bị cắt nhầm khiến lọt sự cố."
+        knowledge: "Chỉ tối ưu giảm số lượng cảnh báo bằng cách siết lọc hoặc nới ngưỡng dễ biến thành tắt nhầm cảnh báo thật (tăng tỷ lệ âm tính giả - false negatives); mục tiêu của quản trị cảnh báo là tối đa hóa độ chính xác (precision và recall) gắn với SLO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một nền tảng có hơn 500 monitor do nhiều nhóm sở hữu; một thay đổi tag env dùng chung khiến hàng chục monitor đột nhiên hiển thị No Data và đội vận hành không xác định được rule nào còn hữu dụng."
+        resolve: "Quản lý toàn bộ 500+ monitor qua Terraform/GitOps để kiểm soát mọi tham chiếu tag qua biến dùng chung, chạy truy vấn/API kiểm kê các monitor đang ở trạng thái No Data kéo dài hoặc trỏ tới tag cũ để dọn dẹp/cập nhật hàng loạt, và áp dụng quy định kiểm thử staging trước khi thay đổi các tag nền tảng dùng chung."
+        knowledge: "Quản trị hàng trăm monitor thủ công qua UI tạo ra nợ kỹ thuật lớn khiến các rule hỏng (stale monitors) tích tụ; Monitoring-as-Code là phương pháp chuẩn để tái cấu trúc đồng bộ và kiểm soát vòng đời monitor."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Đội phát triển triển khai monitor dựa trên logs nhưng một pipeline đổi tên trường error.kind; cảnh báo im lặng sau rollout dù Logs Explorer vẫn có lỗi và CI chưa kiểm thử các truy vấn trên dữ liệu thực."
+        resolve: "Cập nhật lại truy vấn của Log Monitor khớp với tên trường mới (hoặc giữ Attribute Remapper tương thích cho cả hai tên trường trong pipeline), đồng thời xây dựng bước kiểm thử hợp đồng dữ liệu telemetry trong CI/CD (xác minh cấu trúc JSON log đầu ra khớp với danh sách facet/trường mà các Log Monitor đang truy vấn trước khi merge)."
+        knowledge: "Log Monitor phụ thuộc chặt vào tên thuộc tính đã được pipeline phân tích; mọi thay đổi tên trường ở ứng dụng hoặc log pipeline mà không đồng bộ cập nhật monitor sẽ khiến cảnh báo mất tác dụng trong im lặng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Quản trị chi phí thu thập, bảo mật và khôi phục thảm họa"
+    cases:
+      - index: 0
+        situation: "Một công ty muốn giữ mọi custom metric để phục vụ phân tích tương lai, nhưng số tổ hợp tag tăng gấp năm sau một release; nhóm tài chính yêu cầu giải thích chênh lệch chi phí giữa số metric được xuất và số series được tính phí."
+        resolve: "Sử dụng trang Metrics Summary và Plan & Usage trong Datadog để xác định chính xác tên metric và tập tag nào tạo ra lượng tổ hợp (indexed/ingested custom metric combinations) tăng gấp 5 lần, giải thích cơ chế tính phí theo số chuỗi duy nhất (tổ hợp tên metric x giá trị tag) chứ không theo số tên metric, sau đó áp dụng Metrics Without Limits chỉ lập chỉ mục những tag cần thiết cho dashboard/alert."
+        knowledge: "Chi phí custom metrics trong Datadog không tính theo số lượng tên metric (ví dụ 10 tên) mà tính theo tích Đề-các số tổ hợp tag duy nhất được lưu trữ và truy vấn (distinct tag-value combinations)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng Java gửi distribution metric với tag user_id cho từng giao dịch; đội DevOps thấy khoản sử dụng custom metrics tăng mạnh dù server và lượng request giữ nguyên, đặt ra bài toán cắt cardinality mà không mất khả năng điều tra."
+        resolve: "Gỡ bỏ ngay tag user_id khỏi custom distribution metric trong code Java (hoặc dùng Metrics Without Limits tắt tag user_id ở tầng Datadog ngay lập tức), chỉ giữ các tag có cardinality thấp như tier, region, endpoint cho phân tích metric p95/p99, và chuyển trường user_id sang gắn trên APM span tag hoặc log JSON để điều tra theo từng người dùng cụ thể."
+        knowledge: "Mỗi user_id mới trên distribution metric nhân lên số chuỗi thời gian tính phí trên Datadog (và với distribution metric có tính phân vị, chi phí tính theo tổ hợp tag còn cao hơn metric thường); phân tách giữa metric tổng hợp low-cardinality và trace/log high-cardinality giải quyết triệt để chi phí."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm hạ tầng thu thập cả log DEBUG lẫn TRACE trong toàn bộ production; sau hai tuần dữ liệu ingest tăng gấp mười mà tỉ lệ lỗi ứng dụng không đổi, khiến đội SRE phải xác định giá trị của từng mức log so với ngân sách."
+        resolve: "Chuyển cấu hình logger ở production về mức INFO/WARN mặc định (tắt TRACE/DEBUG toàn cụm), cấu hình rule lọc bỏ log mức DEBUG tại Datadog Agent (exclude_at_match) đối với các dịch vụ lỡ bật quên tắt, và thiết lập Log Usage Monitors cảnh báo khi lưu lượng log ingest vượt ngân sách ngày."
+        knowledge: "Datadog Logs tính phí cả ở tầng Ingested (theo GB gửi lên) lẫn tầng Indexed (theo triệu events được lập chỉ mục); thu thập log DEBUG/TRACE tràn lan ở production gây lãng phí kép mà không mang lại thêm giá trị phát hiện lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một công ty muốn giảm chi phí indexed logs nên bật exclusion filter diện rộng; khách yêu cầu tra cứu một giao dịch bảy ngày trước nhưng log đó không được index, khiến nhóm hỗ trợ thiếu bằng chứng khi giải quyết khiếu nại."
+        resolve: "Cấu hình Datadog Log Archives đẩy 100% toàn bộ log thô (kể cả các dòng bị exclusion filter loại khỏi index) sang S3/GCS bucket chi phí thấp ngay lúc ingest, để khi có khiếu nại từ 7 ngày trước có thể dùng Datadog Log Rehydration nạp lại đúng khoảng thời gian và mã giao dịch đó vào index tạm thời để tra cứu."
+        knowledge: "Tính năng Logging without Limits cho phép tách riêng việc thu thập/lưu trữ dài hạn giá rẻ (Log Archives trên object storage) với việc lập chỉ mục đắt đỏ (Log Indexes), đảm bảo cắt giảm được chi phí index mà vẫn giữ được 100% bằng chứng lịch sử để khôi phục khi cần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nền tảng có chính sách giữ log audit lâu hơn log ứng dụng, nhưng cả hai được route vào một index Datadog có thời hạn ngắn; một đợt kiểm toán phát hiện dữ liệu quan trọng không còn được truy vấn."
+        resolve: "Tạo một Datadog Log Index riêng biệt cho dữ liệu kiểm toán đặt ở thứ tự ưu tiên trên cùng (khớp service:audit-* hoặc log_type:audit) với thời hạn retention dài theo quy định (ví dụ 30–365 ngày hoặc kết hợp Log Archives + S3 Object Lock cho lưu giữ nhiều năm) tách khỏi Index mặc định của log ứng dụng."
+        knowledge: "Thời hạn lưu trữ tìm kiếm trực tiếp của log trong Datadog được cấu hình theo từng Log Index; gộp chung dữ liệu audit và dữ liệu ứng dụng vào một index có retention ngắn khiến bằng chứng kiểm toán bị xóa sớm theo chính sách chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm sản phẩm bật RUM cho toàn bộ phiên người dùng mà chưa ước lượng traffic; khi mở chiến dịch marketing, số session được theo dõi và chi phí tăng mạnh dù dịch vụ backend không tăng số host."
+        resolve: "Điều chỉnh tỷ lệ lấy mẫu phiên trên Datadog Browser RUM SDK (sessionSampleRate, ví dụ hạ xuống 10–25% cho lưu lượng phổ thông trong chiến dịch marketing lớn, đồng thời giữ tỷ lệ thấp hơn cho sessionReplaySampleRate) và ưu tiên giữ mẫu cao cho các trang giao dịch cốt lõi hoặc phiên có lỗi, kết hợp đặt RUM usage alert."
+        knowledge: "Chi phí Datadog RUM được tính theo số lượng user sessions (và số phiên Session Replay) chứ không phụ thuộc số lượng máy chủ backend; lưu lượng bùng nổ từ chiến dịch marketing sẽ làm tăng trực tiếp hóa đơn RUM nếu giữ sessionSampleRate ở mức 100%."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội SRE tăng tỷ lệ trace giữ lại để điều tra lỗi hiếm nhưng không đặt ngân sách cho indexed spans; sau một tháng truy vấn tốt hơn song chi phí APM tăng ngoài dự đoán và nhóm phải cân đối lại độ chi tiết cần thiết."
+        resolve: "Sử dụng Datadog APM Retention Filters thay vì tăng tỷ lệ ingestion/index đại trà: giữ 100% trace lỗi và trace chậm vượt ngưỡng p99, hạ tỷ lệ giữ trace thành công nhanh xuống mức thấp (1–5%), cấu hình giới hạn ngân sách (Daily Span Quota / Usage Monitors) và bỏ index các endpoint nhiễu như health-check."
+        knowledge: "Quản trị chi phí APM hiệu quả nằm ở tách biệt hai bước: Trace Metrics vẫn được tính trên 100% lưu lượng để giữ độ chính xác biểu đồ/SLO, trong khi Indexed Spans chỉ cần giữ chọn lọc các mẫu có giá trị chẩn đoán (lỗi, chậm và một tỷ lệ nhỏ lưu lượng bình thường)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một tổ chức thu thập hàng nghìn custom event mỗi request vào Datadog để debug; hệ thống quan sát tiêu tốn nhiều băng thông hơn dữ liệu nghiệp vụ và làm quá trình phản hồi ứng dụng chậm hơn trong giờ cao điểm."
+        resolve: "Ngừng ngay việc gửi custom event/debug telemetry khối lượng lớn trong từng request production; hạ mức chi tiết xuống chuẩn mực (chỉ đếm sự kiện bằng DogStatsD counter, giữ span tổng hợp ở mức hợp lý, chuyển debug chi tiết sang bật có điều kiện cục bộ ở staging hoặc giới hạn cho 1 phiên kiểm thử), và kiểm tra cấu hình bất đồng bộ của thư viện gửi telemetry."
+        knowledge: "Telemetry phục vụ gỡ lỗi ở mức chi tiết quá dày (excessive instrumentation) tiêu tốn CPU serialize, làm nghẽn bộ đệm Agent/network và tạo overhead phản hồi cho chính ứng dụng nghiệp vụ lúc cao điểm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nền tảng vận hành đa cloud muốn phân bổ chi phí quan sát theo team, environment và service; một phần Agent và tracer không truyền owner tag nên báo cáo nội bộ dồn chi phí vào nhóm unknown."
+        resolve: "Chuẩn hóa việc truyền các tag phân bổ chi phí (team, env, service, cost_center) trong toàn bộ manifest Kubernetes, cấu hình Agent VM và AWS/GCP tags, bật tính năng Tag Pipelines trên Datadog để bổ sung ánh xạ các tag thiếu hoặc chuẩn hóa giá trị sai quy ước, và sử dụng Datadog Cost Attribution báo cáo chi phí theo đúng nhóm sở hữu."
+        knowledge: "Quản trị chi phí FinOps cho nền tảng observability đòi hỏi mọi nguồn sinh dữ liệu (host, container, log, APM) đều mang đủ tập tag sở hữu; thiếu tag nhất quán khiến phần lớn hóa đơn bị dồn vào mục không phân loại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một đội phát triển phát hành tính năng mới và thêm 200 metric với các tag động; bảng theo dõi usage Datadog tăng nhưng không có quy trình review instrumentation trước deploy để cảnh báo nguy cơ chi phí."
+        resolve: "Thiết lập quy trình Telemetry Governance: bổ sung checklist review mọi metric/tag mới trong Pull Request (cấm tuyệt đối tag có giá trị không giới hạn như ID/URL thô/message), cấu hình Datadog Usage Monitors cảnh báo tự động ngay khi tổng lượng custom metrics hoặc indexed spans tăng đột biến sau release, và dùng Metrics Without Limits khóa các tag vượt kiểm soát."
+        knowledge: "Bùng nổ chi phí observability thường bắt nguồn từ thay đổi nhỏ trong mã nguồn ứng dụng mà không qua kiểm soát quy trình phát triển; kết hợp kiểm duyệt code trước khi deploy và Usage Monitors cảnh báo sớm giúp chặn kịp thời hóa đơn tăng vọt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một doanh nghiệp bật nhiều cloud integration cùng thu thập metric cho tài nguyên đã được Agent theo dõi; dashboard hiển thị hai nguồn có tên khác nhau và đội tài chính khó xác định sự trùng lặp có thực sự tăng giá trị quan sát."
+        resolve: "Kiểm kê các metric thu thập từ Agent (system.*, docker.*, kubernetes.*) so với cloud integration (aws.ec2.*, gcp.gce.*): vô hiệu hóa thu thập lặp lại ở các dịch vụ cloud không cần thiết thông qua lọc tag trong Cloud Integration settings (ví dụ giữ CloudWatch chỉ cho managed services như RDS/ELB/S3 nơi không cài được Agent, còn EC2/VM đã cài Agent dùng metric chi tiết 10s–15s của Agent)."
+        knowledge: "Cloud integration API (như AWS CloudWatch) có độ phân giải thưa hơn (1–5 phút) và tính phí gọi API cloud bên cạnh phí Datadog; với các máy chủ đã cài Agent độ phân giải 15 giây, việc tắt trùng lặp cloud integration giúp giảm chi phí mà không mất dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một công ty lưu dashboard phản ánh lưu lượng theo quý nhưng retention và resolution dữ liệu metric khác nhau theo thời gian; khi so sánh một ngày năm trước với hiện tại, độ chi tiết thấp gây hiểu nhầm biến động p99."
+        resolve: "Giải thích rõ cơ chế nén độ phân giải theo thời gian (metric rollup) trên Datadog (dữ liệu càng xa quá khứ khoảng gộp rollup càng lớn, làm mịn các đỉnh nhọn ngắn hạn) khi so sánh p99 theo quý/năm; đối với các báo cáo SLO và phân vị dài hạn yêu cầu độ chính xác cao, lưu bản tổng hợp SLO history và báo cáo định kỳ hàng tuần/tháng bằng số liệu tại thời điểm đo."
+        knowledge: "Các nền tảng metric SaaS giảm độ phân giải (downsample/rollup) dữ liệu cũ qua nhiều tháng (từ 10–15 giây thành 5 phút, 1 giờ) để tối ưu lưu trữ; so sánh trực tiếp độ nhọn đỉnh p99 giữa dữ liệu 1 giờ hôm nay với dữ liệu 1 năm trước đã bị làm mịn sẽ tạo sai lệch nhận định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một hệ thống Datadog theo dõi dữ liệu khách hàng ở nhiều quốc gia nhưng quyền xem dashboard, log và trace không thống nhất; một người dùng chỉ được quản lý một vùng vẫn thấy thông tin nhạy cảm từ vùng khác qua một liên kết chung."
+        resolve: "Áp dụng đồng bộ phân quyền Datadog RBAC kết hợp Logs Restriction Queries và tách Dashboard/Organization theo ranh giới quốc gia/vùng pháp lý nếu yêu cầu cô lập nghiêm ngặt, thu hồi các link chia sẻ công khai (Public URLs) và kiểm toán quyền truy cập xuyên tín hiệu (Logs, APM, RUM) đối với từng vai trò người dùng."
+        knowledge: "Bảo mật dữ liệu quan sát phải nhất quán trên mọi trụ cột (Dashboard, Logs, APM, RUM); phân quyền lỏng lẻo ở một trụ cột hoặc dùng link chia sẻ công khai sẽ làm vô hiệu hóa hàng rào kiểm soát của các trụ cột khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Đội bảo mật phát hiện API key Datadog dùng để gửi telemetry đã được ghi vào file cấu hình trong repository; sau khi luân chuyển credential, một số Agent ngừng gửi dữ liệu và nhóm phải cân bằng bảo mật với tính liên tục quan sát."
+        resolve: "Áp dụng quy trình xoay vòng khóa an toàn không gián đoạn: tạo API key mới đưa vào Secret Manager/Kubernetes Secrets triển khai cho toàn bộ Agent và CI/CD (xác nhận toàn bộ traffic chuyển sang key mới qua Usage/Audit logs trên Datadog), sau đó mới thu hồi (revoke) API key bị lộ trong repo và cài pre-commit/secret scanning chặn lộ key về sau."
+        knowledge: "Datadog hỗ trợ nhiều API key song song trong một organization chính để phục vụ luân chuyển khóa không downtime; xóa ngay khóa cũ trước khi cập nhật xong toàn bộ các cụm Agent sẽ làm gián đoạn thu thập telemetry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Nền tảng đặt một tài khoản Datadog chung cho production và staging; một dashboard được chia sẻ công khai trong công ty chứa log và thông tin tenant production, khiến nhóm an ninh phải kiểm tra quyền truy cập và bộ lọc dữ liệu."
+        resolve: "Thu hồi ngay link chia sẻ công khai đối với dashboard chứa log/dữ liệu tenant production, tách biệt rõ quyền truy cập dữ liệu production bằng Logs Restriction Queries và RBAC (hoặc tách riêng Datadog Child Organization cho staging với production), đồng thời thực thi Sensitive Data Scanner che thông tin khách hàng."
+        knowledge: "Chia sẻ tài khoản Datadog giữa staging và production mà không tách Organization hoặc áp dụng Restriction Queries dễ dẫn tới lộ dữ liệu production qua các dashboard chung hoặc tính năng Public Dashboard."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        situation: "Một công ty xây quy trình sự cố dựa hoàn toàn trên Datadog, nhưng khi hệ thống mạng ra Internet gặp lỗi, Agent không gửi được metric và đội trực không nhận thông tin mới dù ứng dụng vẫn tiếp tục phục vụ một phần khách hàng."
+        resolve: "Thiết lập phương án quan sát dự phòng cục bộ độc lập với kết nối Internet ra SaaS cho các thành phần trọng yếu (ví dụ giữ sẵn khả năng kiểm tra cục bộ qua kubectl/Prometheus nội cụm/log stdout tại chỗ và cảnh báo đường ra Internet từ cụm độc lập, kèm cấu hình bộ đệm đĩa mem/disk queue của Agent để không mất log trong lúc đứt mạng tạm thời)."
+        knowledge: "Phụ thuộc 100% vào một nền tảng SaaS bên ngoài qua Internet tạo ra điểm mù đúng lúc hạ tầng mạng biên hoặc đường truyền Internet của doanh nghiệp gặp sự cố; quy trình vận hành sự cố cần có lớp chẩn đoán nội tại dự phòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        situation: "Trong đợt phục hồi thảm họa, dịch vụ được chuyển sang cluster dự phòng nhưng Agent ở cluster đó chưa có tag service và env phù hợp; dashboard và monitor production vẫn chỉ nhìn thấy cluster đã lỗi, làm nhóm trực thiếu dữ liệu đúng lúc nhất."
+        resolve: "Đưa toàn bộ cấu hình Datadog Agent, Cluster Agent, Unified Service Tagging (DD_SERVICE, DD_ENV=prod) và kube_cluster_name vào cùng bộ GitOps/IaC triển khai cho cả cluster chính lẫn cluster dự phòng, đồng thời đảm bảo các dashboard và monitor production lọc theo (service, env:prod) thay vì gắn cứng duy nhất tên cluster chính; đưa bước kiểm tra dữ liệu Datadog vào checklist diễn tập DR định kỳ."
+        knowledge: "Cụm dự phòng DR chỉ sẵn sàng tiếp quản vận hành khi lớp quan sát (Agent, tags env:prod, service) được đồng bộ cấu hình y hệt cụm chính và các monitor production không bị khóa cứng vào định danh hạ tầng của cụm cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []

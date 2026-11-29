@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Thiết kế Image, SBOM, Quét CVE và Bảo vệ Registry"
+    questions:
+      - index: 0
+        question: "Nhóm cần giảm bề mặt tấn công của image Java dùng Maven để build. Cách đóng gói nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ Maven và toàn bộ build cache trong image chạy."
+            explanation: "Sai. Giữ Maven, công cụ build và bộ nhớ đệm cục bộ trong image runtime làm tăng kích thước image, mang theo nhiều gói thư viện không cần thiết và mở rộng bề mặt lỗ hổng CVE."
+          - id: B
+            answer: "Dùng multi-stage, chỉ sao chép JAR vào image runtime."
+            explanation: "Đúng. Multi-stage build tách giai đoạn biên dịch (chứa JDK đầy đủ và Maven) khỏi image runtime tối giản (như JRE-slim hoặc distroless), chỉ copy tệp JAR thành phẩm để loại bỏ công cụ build dư thừa."
+          - id: C
+            answer: "Sao chép toàn bộ mã nguồn vào lớp image cuối."
+            explanation: "Sai. Chứa mã nguồn trong image cuối không chỉ phình dung lượng mà còn có nguy cơ làm lộ cấu trúc mã nguồn hoặc tệp cấu hình nếu image bị trích xuất."
+          - id: D
+            answer: "Chạy Maven ngay khi container production khởi động."
+            explanation: "Sai. Biên dịch trong container production vừa chậm khởi động, vừa yêu cầu cài đủ công cụ build và tải dependency ngoài mạng khi chạy thật."
+        correctAnswerId: B
+      - index: 1
+        question: "Đội kiểm toán cần biết package và phiên bản hiện diện trong image. Tài liệu nào đáp ứng trực tiếp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "SBOM liệt kê thành phần phần mềm và phiên bản."
+            explanation: "Đúng. SBOM (Software Bill of Materials, chuẩn SPDX hoặc CycloneDX) kiểm kê đầy đủ danh sách các gói hệ điều hành, thư viện ứng dụng (như JAR dependency) và phiên bản chính xác có trong image."
+          - id: B
+            answer: "Chữ ký image liệt kê các quyền runtime của pod."
+            explanation: "Sai. Chữ ký image dùng để xác thực nguồn gốc và tính toàn vẹn của artifact, không liệt kê danh sách package phần mềm hay quyền runtime của pod."
+          - id: C
+            answer: "Log registry liệt kê dependency nhúng vào JAR."
+            explanation: "Sai. Registry log chỉ ghi nhận các thao tác pull/push/xác thực ở tầng HTTP API chứ không phân tích nội dung các thư viện nằm bên trong tệp JAR."
+          - id: D
+            answer: "Manifest deployment ghi chi tiết mọi package."
+            explanation: "Sai. Kubernetes Deployment manifest chỉ khai báo cấu hình triển khai (image, replicas, env, securityContext) chứ không chứa bảng kê thành phần thư viện bên trong image."
+        correctAnswerId: A
+      - index: 2
+        question: "Image từng được scan sạch nhưng xuất hiện CVE mới sau phát hành. Hành động nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ quét lại khi một tag mới được tạo cho image."
+            explanation: "Sai. Các lỗ hổng CVE mới liên tục được công bố cho các thư viện cũ đang chạy trong production; nếu chỉ quét lúc build tag mới sẽ bỏ sót rủi ro của image đang hoạt động."
+          - id: B
+            answer: "Quét lại với dữ liệu CVE mới và đánh giá tác động."
+            explanation: "Đúng. Cần quét lại định kỳ (trên registry hoặc từ SBOM đã lưu) bằng cơ sở dữ liệu lỗ hổng cập nhật mới nhất, đối chiếu mức độ ảnh hưởng (EPSS/KEV/mức độ khai thác thực tế) để lập kế hoạch vá."
+          - id: C
+            answer: "Đổi tên tag để công cụ nhận image là bản mới."
+            explanation: "Sai. Đổi tên tag không khắc phục lỗ hổng trong image và không cập nhật cơ sở dữ liệu CVE."
+          - id: D
+            answer: "Bỏ qua vì digest image không thay đổi sau scan."
+            explanation: "Sai. Dù digest (nội dung byte của image) bất biến, hiểu biết về lỗ hổng bảo mật thay đổi theo thời gian khi có CVE mới được phát hiện."
+        correctAnswerId: B
+      - index: 3
+        question: "Tag `release` có thể được gán lại sau kiểm thử. Để triển khai đúng image đã duyệt, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Pull tag `release` theo lịch rồi giữ image cache."
+            explanation: "Sai. Tag có thể bị trỏ sang bản khác giữa các node hoặc các lần kéo image mới, dẫn đến tình trạng các node chạy hai bản image khác nhau dưới cùng một tag."
+          - id: B
+            answer: "Gán thêm tag `stable` nhưng không cố định digest."
+            explanation: "Sai. Mọi tag đều có bản chất khả biến (mutable) nếu không khóa theo digest, vẫn có rủi ro bị ghi đè nhầm."
+          - id: C
+            answer: "Dùng timestamp push mới nhất trong registry đích."
+            explanation: "Sai. Bản được push gần nhất chưa chắc là bản đã qua kiểm thử và phê duyệt, thậm chí có thể là bản thử nghiệm vừa đẩy lên."
+          - id: D
+            answer: "Tham chiếu digest image đã kiểm thử và phê duyệt."
+            explanation: "Đúng. Tham chiếu theo SHA-256 digest (ví dụ image@sha256:...) gắn chặt với nội dung bất biến của image đã qua kiểm thử và ký duyệt, tránh hoàn toàn rủi ro tráo hoặc ghi đè tag."
+        correctAnswerId: D
+      - index: 4
+        question: "Admission policy phải xác định image đúng artifact được publisher tin cậy ký. Bước xác minh nào cần?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ so tên repository với danh sách registry cho phép."
+            explanation: "Sai. Kiểm tra tên registry/repository chỉ xác định vị trí lưu trữ chứ không chứng minh nội dung image chưa bị thay đổi hay đúng do publisher tin cậy tạo ra."
+          - id: B
+            answer: "Chỉ kiểm tra tag trùng mã version của release."
+            explanation: "Sai. Chuỗi tên tag có thể bị gán tùy ý bởi bất kỳ tài khoản nào có quyền push vào repository, không đảm bảo tính xác thực."
+          - id: C
+            answer: "Kiểm chữ ký theo digest và danh tính người ký."
+            explanation: "Đúng. Bộ kiểm soát admission (như Kyverno/Sigstore Policy Controller) cần xác minh chữ ký mật mã gắn với đúng SHA-256 digest của image và đối chiếu khóa công khai/danh tính OIDC của publisher tin cậy."
+          - id: D
+            answer: "Chỉ kiểm tra TLS của đường truyền khi pull image."
+            explanation: "Sai. TLS chỉ bảo vệ dữ liệu trên đường truyền khỏi bị nghe lén hay sửa đổi giữa chừng, không xác nhận nguồn gốc ký duyệt của chính artifact trong registry."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Giới hạn đặc quyền Linux và Chính sách Pod/Kubernetes"
+    questions:
+      - index: 0
+        question: "Ứng dụng Java không cần tài khoản root. `securityContext` nào trực tiếp ép tiến trình chạy non-root?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`runAsNonRoot: true` kèm `runAsUser` khác 0."
+            explanation: "Đúng. Trường runAsNonRoot: true buộc kubelet từ chối khởi chạy container nếu image cố dùng UID 0, và runAsUser (ví dụ 10001) chỉ định cụ thể UID non-root cho tiến trình Java."
+          - id: B
+            answer: "`readOnlyRootFilesystem: true` của container."
+            explanation: "Sai. Thuộc tính readOnlyRootFilesystem chỉ gắn hệ thống tệp gốc ở chế độ chỉ đọc, không thay đổi hay ngăn tiến trình chạy bằng UID 0 (root)."
+          - id: C
+            answer: "`allowPrivilegeEscalation: false` của container."
+            explanation: "Sai. Cờ allowPrivilegeEscalation: false ngăn tiến trình con leo thang thêm đặc quyền qua setuid/capabilities, nhưng nếu container khởi chạy ban đầu bằng UID 0 thì nó vẫn chạy dưới quyền root."
+          - id: D
+            answer: "`automountServiceAccountToken: false` của pod."
+            explanation: "Sai. Trường này chỉ tắt việc gắn token gọi Kubernetes API vào pod, không liên quan tới UID của tiến trình Linux trong container."
+        correctAnswerId: A
+      - index: 1
+        question: "Container chỉ lắng nghe HTTP trên cổng 8080 và không cần quyền Linux đặc biệt. Cách quản lý capability nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ mặc định mọi capability của runtime để ổn định."
+            explanation: "Sai. Bộ capability mặc định của container runtime vẫn bao gồm một số quyền như NET_RAW hay CHOWN không cần thiết cho dịch vụ HTTP cổng 8080."
+          - id: B
+            answer: "Thêm `NET_ADMIN` để bind được cổng HTTP 8080."
+            explanation: "Sai. Cổng 8080 là cổng không đặc quyền (>= 1024) nên người dùng thường bind được bình thường; hơn nữa NET_ADMIN là capability quản trị mạng rất mạnh và không dùng để bind cổng."
+          - id: C
+            answer: "Drop `ALL`, chỉ add lại quyền khi chứng minh cần."
+            explanation: "Đúng. Loại bỏ toàn bộ Linux capabilities bằng drop: [ALL] và chỉ cấp lại tối thiểu những capability thực sự cần (với app Java HTTP 8080 thì thường không cần thêm quyền nào) giúp giảm tối đa rủi ro leo thang đặc quyền."
+          - id: D
+            answer: "Bật `privileged` rồi giới hạn bằng cổng HTTP 8080."
+            explanation: "Sai. Chế độ privileged trao gần như toàn quyền root trên host cho container và không thể bù đắp bằng cách lọc cổng HTTP."
+        correctAnswerId: C
+      - index: 2
+        question: "Pod đã bật `readOnlyRootFilesystem` nhưng ứng dụng cần ghi `/tmp` mà không dùng filesystem của node. Cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tắt `readOnlyRootFilesystem` để ghi được `/tmp`."
+            explanation: "Sai. Tắt readOnlyRootFilesystem cho phép kẻ tấn công ghi đè nhị phân hoặc tải mã độc vào bất kỳ thư mục hệ thống nào trong lớp container."
+          - id: B
+            answer: "Đổi quyền `/tmp` ở Dockerfile sang ghi toàn bộ."
+            explanation: "Sai. Khi readOnlyRootFilesystem: true được bật ở cấp container runtime, toàn bộ root filesystem đều bị mount chỉ đọc bất kể quyền chmod trong Dockerfile."
+          - id: C
+            answer: "Mount hostPath thư mục gốc của host để ghi tạm."
+            explanation: "Sai. Mount hostPath vi phạm yêu cầu không dùng filesystem của node và mở lỗ hổng nghiêm trọng cho phép container đọc/ghi thẳng lên hệ thống tệp máy chủ."
+          - id: D
+            answer: "Mount `emptyDir` tại `/tmp` và giữ rootfs read-only."
+            explanation: "Đúng. Gắn một volume emptyDir riêng vào /tmp (có thể giới hạn sizeLimit) cho phép ứng dụng ghi tệp tạm đúng chỗ cần thiết trong khi phần còn lại của rootfs vẫn bất biến và không chạm vào filesystem host."
+        correctAnswerId: D
+      - index: 3
+        question: "Muốn áp bộ lọc syscall mặc định do container runtime cung cấp cho Pod, trường nào cần cấu hình?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`appArmorProfile.type: Unconfined` trong container."
+            explanation: "Sai. Giá trị Unconfined tắt cấu hình bảo vệ AppArmor và cũng không phải bộ lọc syscall seccomp mặc định của container runtime."
+          - id: B
+            answer: "`seccompProfile.type: Unconfined` của container."
+            explanation: "Sai. Giá trị Unconfined nghĩa là không áp bộ lọc seccomp nào, cho phép mọi lời gọi hệ thống (syscall) thay vì dùng hồ sơ mặc định an toàn."
+          - id: C
+            answer: "`allowPrivilegeEscalation: false` của container."
+            explanation: "Sai. Thuộc tính này đặt cờ no_new_privs của nhân Linux để chặn leo thang đặc quyền, không trực tiếp kích hoạt bộ lọc danh sách syscall seccomp của runtime."
+          - id: D
+            answer: "`seccompProfile.type: RuntimeDefault` của pod."
+            explanation: "Đúng. Cấu hình seccompProfile.type: RuntimeDefault trong securityContext (của pod hoặc container) áp dụng danh sách lọc syscall mặc định của container runtime, chặn các syscall nguy hiểm."
+        correctAnswerId: D
+      - index: 4
+        question: "Cluster đã bật Pod Security Admission. Muốn từ chối Pod vi phạm mức Restricted trong namespace, dùng nhãn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`pod-security.kubernetes.io/audit: restricted`."
+            explanation: "Sai. Chế độ audit chỉ ghi lại sự kiện vi phạm vào audit log của API server chứ vẫn cho phép tạo Pod."
+          - id: B
+            answer: "`pod-security.kubernetes.io/enforce: restricted`."
+            explanation: "Đúng. Nhãn pod-security.kubernetes.io/enforce: restricted yêu cầu Pod Security Admission từ chối (reject) mọi Pod không đáp ứng chuẩn bảo mật Restricted ngay tại bước admission."
+          - id: C
+            answer: "`pod-security.kubernetes.io/warn: restricted`."
+            explanation: "Sai. Chế độ warn chỉ hiển thị cảnh báo tới người dùng/client khi tạo Pod chứ không chặn Pod khởi chạy."
+          - id: D
+            answer: "`pod-security.kubernetes.io/enforce: baseline`."
+            explanation: "Sai. Mức baseline nới lỏng hơn restricted (ví dụ không bắt buộc non-root hay drop ALL capabilities), không đạt yêu cầu từ chối vi phạm mức Restricted."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Bảo vệ Secrets, ServiceAccount và NetworkPolicy"
+    questions:
+      - index: 0
+        question: "Nhóm dùng Kubernetes Secret chứa khóa truy cập database. Nhận định nào đúng về bảo vệ dữ liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cần kiểm soát RBAC và mã hóa Secret ở nơi lưu."
+            explanation: "Đúng. Mặc định Secret lưu trong etcd dưới dạng chưa mã hóa (chỉ mã hóa base64 khi truyền qua API), nên bắt buộc phải bật encryption at rest cho etcd và siết quyền RBAC đối với tài nguyên secrets."
+          - id: B
+            answer: "Dữ liệu base64 của Secret đã được mã hóa an toàn."
+            explanation: "Sai. Base64 chỉ là phép mã hóa biểu diễn chuỗi (encoding), bất kỳ ai đọc được Secret đều giải mã ngược lại tức thì mà không cần khóa."
+          - id: C
+            answer: "Secret mặc định được mount vào mọi Pod trong namespace."
+            explanation: "Sai. Chỉ khi Pod khai báo env/envFrom hoặc volume tham chiếu tới Secret thì Secret đó mới được gắn vào Pod (ngoại trừ token ServiceAccount tự động gắn nếu chưa tắt)."
+          - id: D
+            answer: "Secret luôn được ẩn khỏi log dù ứng dụng in ra."
+            explanation: "Sai. Kubernetes không tự động che lọc stdout/stderr của ứng dụng; nếu ứng dụng in biến môi trường hoặc tệp Secret ra log thì bí mật vẫn bị lộ."
+        correctAnswerId: A
+      - index: 1
+        question: "Pod xử lý ảnh không gọi Kubernetes API. Cách nào giảm nguy cơ lộ API token mặc định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt `automountServiceAccountToken: false` cho Pod."
+            explanation: "Đúng. Đặt automountServiceAccountToken: false (trên Pod spec hoặc ServiceAccount riêng) ngăn Kubernetes gắn tệp token vào /var/run/secrets/kubernetes.io/serviceaccount, loại bỏ bề mặt lộ token nếu container bị xâm nhập."
+          - id: B
+            answer: "Cho ServiceAccount quyền `cluster-admin` để tránh lỗi."
+            explanation: "Sai. Cấp quyền cluster-admin không những không ẩn token mà còn khiến kẻ tấn công chiếm toàn quyền cụm Kubernetes nếu đọc được token từ Pod."
+          - id: C
+            answer: "Ghi token vào Docker image để bỏ mount tự động."
+            explanation: "Sai. Nhúng token vào image làm lộ thông tin xác thực cố định cho mọi bên có quyền kéo image và không ngăn được việc Kubernetes mount token mặc định."
+          - id: D
+            answer: "Đặt `imagePullPolicy: Never` ở container."
+            explanation: "Sai. Thuộc tính imagePullPolicy chỉ điều khiển việc kubelet có tải image từ registry hay dùng bản cục bộ trên node, hoàn toàn không ảnh hưởng đến việc gắn ServiceAccount token."
+        correctAnswerId: A
+      - index: 2
+        question: "Với CNI hỗ trợ NetworkPolicy, muốn chỉ cho Pod API kết nối DB trên cổng 5432. Cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép toàn bộ egress, chỉ lọc qua liveness probe."
+            explanation: "Sai. Liveness probe chỉ kiểm tra sức khỏe tiến trình trong Pod, không có chức năng tường lửa chặn kết nối mạng chiều ra."
+          - id: B
+            answer: "Default-deny egress rồi mở kết nối tới DB:5432."
+            explanation: "Đúng. Áp dụng chính sách mặc định từ chối toàn bộ egress cho Pod API và chỉ mở đúng luồng đích tới Pod/nhãn DB trên cổng TCP/5432 (kèm DNS UDP/TCP 53 nếu phân giải tên) đảm bảo nguyên tắc quyền tối thiểu ở tầng mạng."
+          - id: C
+            answer: "Chặn mọi ingress của API nhưng giữ egress mặc định."
+            explanation: "Sai. Ingress kiểm soát lưu lượng đi vào Pod API; giữ egress mặc định vẫn cho phép Pod API kết nối tự do ra bất kỳ dịch vụ nội bộ hoặc địa chỉ ngoài nào."
+          - id: D
+            answer: "Cấu hình ServiceAccount thay cho chính sách egress."
+            explanation: "Sai. ServiceAccount kiểm soát danh tính gọi Kubernetes API qua RBAC, không giới hạn lưu lượng mạng TCP/IP giữa các Pod."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Giám sát Runtime và Ứng phó sự cố Container"
+    questions:
+      - index: 0
+        question: "Runtime phát hiện Java service bất ngờ tạo shell và gọi ra địa chỉ lạ. Hành động đầu tiên hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ restart pod và bỏ qua tiến trình vừa phát hiện."
+            explanation: "Sai. Restart xóa sạch trạng thái bộ nhớ, danh sách tiến trình và tệp tạm giúp kẻ tấn công che dấu vết, trong khi lỗ hổng vẫn còn nguyên trên Pod mới."
+          - id: B
+            answer: "Tắt rule runtime vì Java có thể khởi tạo shell."
+            explanation: "Sai. Một dịch vụ Java web thông thường không tự sinh shell rồi gọi ra IP lạ; tắt cảnh báo runtime sẽ làm mù khả năng phát hiện xâm nhập thực sự."
+          - id: C
+            answer: "Chỉ scan lại image, giữ pod nghi vấn hoạt động."
+            explanation: "Sai. Tiếp tục giữ Pod nghi bị chiếm quyền chạy trực tiếp trong cụm tạo điều kiện cho kẻ tấn công đánh cắp secret hoặc di chuyển ngang sang dịch vụ khác."
+          - id: D
+            answer: "Cô lập pod, giữ bằng chứng và điều tra kết nối."
+            explanation: "Đúng. Cần cắt cô lập lưu lượng mạng của Pod nghi vấn (qua NetworkPolicy chặn ingress/egress) hoặc tách khỏi Service, thu thập log/danh sách tiến trình/snapshot điều tra trước khi thay thế bằng bản sạch."
+        correctAnswerId: D
+      - index: 1
+        question: "Phát hiện token CI có quyền push lên registry đã lộ. Ưu tiên ứng phó nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi tag của các image mà không thay token bị lộ."
+            explanation: "Sai. Chừng nào token bị lộ chưa được thu hồi, kẻ tấn công vẫn có thể push image độc hại hoặc ghi đè các tag mới lên registry."
+          - id: B
+            answer: "Chỉ tắt pipeline CI, giữ token để điều tra sau."
+            explanation: "Sai. Tắt job CI không vô hiệu hóa token ở phía registry; bên ngoài vẫn dùng được token đó để truy cập và đẩy image."
+          - id: C
+            answer: "Thu hồi token, giới hạn quyền và kiểm tra audit."
+            explanation: "Đúng. Phải thu hồi (revoke) ngay token đã lộ, cấp lại credential mới theo nguyên tắc quyền tối thiểu (tốt nhất là OIDC ngắn hạn) và rà soát audit log registry để phát hiện mọi lượt push/pull trái phép."
+          - id: D
+            answer: "Xóa cache runner để token hết hiệu lực ở registry."
+            explanation: "Sai. Dữ liệu cache trên runner không liên quan đến vòng đời hiệu lực của token được lưu phía máy chủ registry."
+        correctAnswerId: C
+      - index: 2
+        question: "Image production có CVE ở base image và upstream đã phát hành bản vá. Làm gì để xử lý rủi ro?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay tag image cũ bằng version mới mà không build."
+            explanation: "Sai. Đổi tên tag không làm thay đổi các layer hệ điều hành hay thư viện chứa lỗ hổng bên trong image cũ."
+          - id: B
+            answer: "Sửa SBOM để ghi phiên bản base image đã vá rồi deploy."
+            explanation: "Sai. Chỉnh sửa tệp SBOM chỉ làm sai lệch báo cáo kiểm toán trong khi mã thực thi trong container vẫn còn nguyên CVE."
+          - id: C
+            answer: "Rebuild với base đã vá, quét lại và phát hành digest mới."
+            explanation: "Đúng. Cần cập nhật base image lên phiên bản đã vá, dựng lại image (tạo ra digest bất biến mới), quét CVE và ký lại trước khi triển khai thay thế workload production."
+          - id: D
+            answer: "Giữ digest hiện tại, thêm rule NetworkPolicy cho pod."
+            explanation: "Sai. NetworkPolicy chỉ hạn chế kết nối mạng nhưng không loại bỏ thư viện lỗi trong image (vẫn có thể bị khai thác qua luồng hợp lệ được phép mở)."
+        correctAnswerId: C

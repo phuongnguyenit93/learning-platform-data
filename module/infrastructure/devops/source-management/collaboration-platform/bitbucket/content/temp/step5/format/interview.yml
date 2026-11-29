@@ -1,0 +1,85 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổ chức workspace, phân quyền và quản lý nhánh Git"
+    questions:
+      - index: 0
+        question: "Khi nhiều nhóm sản phẩm dùng chung Bitbucket Cloud, bạn sẽ tổ chức workspace, project và repository như thế nào để tách quyền sở hữu mã nguồn, thuận tiện tìm kiếm và vẫn chia sẻ được các thư viện dùng chung?"
+        knowledge: "Cần nắm mô hình phân cấp tổ chức của Bitbucket Cloud (`Workspace` -> `Project` -> `Repository`): dùng Workspace làm ranh giới tổ chức/thanh toán và danh tính chung, dùng Project để nhóm các repository theo miền nghiệp vụ hoặc nhóm sở hữu (thừa kế quyền mặc định và đặt tên chuẩn hóa), đồng thời tách các thư viện dùng chung vào project riêng với quyền đọc mở rộng cho nội bộ nhưng giới hạn quyền ghi/duyệt cho maintainer."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu nhân viên nội bộ, đối tác ngắn hạn và tài khoản tự động cùng cần truy cập repository, bạn sẽ thiết kế phân quyền, vòng đời cấp thu hồi quyền và phương thức xác thực Git như thế nào để tuân thủ nguyên tắc đặc quyền tối thiểu?"
+        knowledge: "Cần hiểu hệ thống phân quyền theo nhóm người dùng (`User groups` với quyền Read/Write/Admin ở mức Project hoặc Repository) kết hợp quy trình cấp/thu hồi truy cập gắn với vòng đời nhân sự (SSO/SCIM cho nội bộ, thời hạn hết hạn cho đối tác). Trọng tâm là tách riêng danh tính cho tự động hóa qua Repository/Project/Workspace Access Tokens thay vì dùng tài khoản cá nhân, và áp dụng SSH keys hoặc API tokens có phạm vi quyền giới hạn cùng chính sách IP allowlisting/2FA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Với nhóm phát hành phần mềm hằng ngày nhưng vẫn phải duy trì phiên bản hỗ trợ dài hạn, bạn sẽ lựa chọn quy ước branch, pull request và tag Git trên Bitbucket như thế nào để giảm xung đột và truy vết được các bản vá?"
+        knowledge: "Cần phân biệt các mô hình phân nhánh Git (Trunk-based development kết hợp release branches vs Gitflow) để chọn chiến lược phù hợp cho vừa phát hành liên tục vừa bảo trì LTS: giữ nhánh chính luôn sạch cho tích hợp hằng ngày, tách nhánh `release/*` cho các phiên bản hỗ trợ dài hạn, gắn Git annotated tags bất biến theo Semantic Versioning cho từng bản phát hành và áp dụng quy trình backport (cherry-pick qua pull request) để truy vết bản vá."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Pull request, code review và merge checks"
+    questions:
+      - index: 0
+        question: "Khi một pull request thay đổi logic thanh toán và cấu hình triển khai, bạn sẽ tổ chức code review, phân công người đánh giá, xử lý nhận xét và xác nhận các vấn đề đã được giải quyết như thế nào trước khi merge?"
+        knowledge: "Cần nắm quy trình đánh giá pull request đa chuyên môn trên Bitbucket: áp dụng cơ chế phân công người review mặc định (`Default reviewers`) theo nhóm sở hữu logic nghiệp vụ và hạ tầng/bảo mật, sử dụng Tasks gắn với comment để theo dõi các điểm bắt buộc phải sửa (thay vì chỉ bình luận rời rạc), và kiểm tra quy tắc tự động hủy phê duyệt khi có commit mới được đẩy lên sau lần approve trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kết hợp branch restrictions và merge checks trong Bitbucket như thế nào để hạn chế push trực tiếp vào nhánh chính, yêu cầu kiểm thử và phê duyệt phù hợp, đồng thời kiểm soát trường hợp người có quyền cao muốn bỏ qua quy trình?"
+        knowledge: "Cần phân biệt hai lớp kiểm soát nhánh trên Bitbucket: `Branch restrictions` (chặn push trực tiếp, chặn force-push/xóa nhánh và giới hạn ai được merge vào nhánh đích) và `Merge checks` (ràng buộc điều kiện trước khi bấm merge như số lượng approval tối thiểu, số build thành công, không còn task chưa giải quyết). Cần lưu ý phân cấp quyền ngoại lệ: chỉ cấp quyền merge trực tiếp hoặc bỏ qua merge checks ở mức ngoại lệ có kiểm toán thay vì mở rộng cho toàn bộ Admin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu hai pull request đều vượt qua CI nhưng pull request được merge sau lại xung đột về hành vi với thay đổi vừa được nhập vào nhánh chính, bạn sẽ thiết kế cách cập nhật nhánh, kiểm tra lại commit cần merge và bảo vệ tính hợp lệ của kết quả build ra sao?"
+        knowledge: "Cần hiểu hạn chế của kết quả CI chạy trên trạng thái nhánh cũ (stale build / semantic conflict dù Git không báo merge conflict văn bản). Trọng tâm là thiết kế cơ chế kiểm thử trên kết quả hòa trộn với nhánh đích mới nhất (cập nhật/rebase nhánh nguồn trước khi merge hoặc chạy pipeline trên merge ref/merge queue), kết hợp merge check yêu cầu build mới nhất từ commit đầu cuối (HEAD) phải xanh trước khi hợp nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Bitbucket Pipelines, quản lý secrets và runner"
+    questions:
+      - index: 0
+        question: "Khi cấu hình Bitbucket Pipelines cho repository có nhiều dịch vụ, bạn sẽ phân biệt pipeline chạy theo branch, pull request và tác vụ kích hoạt thủ công như thế nào để chọn đúng bước kiểm thử, đóng gói và phát hành theo từng sự kiện?"
+        knowledge: "Cần nắm mô hình định tuyến sự kiện trong tệp `bitbucket-pipelines.yml`: phân tách luồng `pull-requests` (chạy kiểm thử nhanh, lint, quét bảo mật trên thay đổi tích hợp), `branches` (đóng gói artifact và triển khai tự động theo từng nhánh môi trường như main/release), `tags` và `custom` (kích hoạt thủ công kèm biến đầu vào cho tác vụ đặc biệt hoặc rollback). Với monorepo nhiều dịch vụ, cần kết hợp điều kiện `condition/changesets` để chỉ kích hoạt step cho dịch vụ bị thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tổ chức các step, cache, artifact và bước chạy song song trong Bitbucket Pipelines như thế nào để rút ngắn thời gian CI mà vẫn bảo đảm artifact đưa sang giai đoạn triển khai chính là sản phẩm đã qua kiểm thử?"
+        knowledge: "Cần phân biệt ranh giới giữa `caches` (lưu các dependency bên ngoài tái sử dụng giữa các lần chạy pipeline khác nhau để tăng tốc nhưng không đảm bảo tính bất biến theo commit) với `artifacts` (truyền đầu ra trung gian từ step build/test sang step deploy trong cùng một lần chạy pipeline). Trọng tâm là tận dụng khối `parallel` cho các bộ kiểm thử độc lập và thiết kế chuỗi build-once sao cho step triển khai chỉ tiêu thụ đúng artifact đã vượt qua toàn bộ bước kiểm thử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi pipeline cần triển khai lên cloud mà không được lưu khóa truy cập dài hạn trong repository, bạn sẽ quản lý deployment variables, secrets, quyền môi trường và cơ chế cấp thông tin xác thực tạm thời như thế nào để hạn chế nguy cơ lộ bí mật?"
+        knowledge: "Cần nắm cấu trúc phân tầng biến môi trường trên Bitbucket Pipelines (Repository variables, Secured variables tự che trong log, và `Deployment environments` tách biệt Test/Staging/Production kèm phân quyền nhánh/admin được phép kích hoạt triển khai). Thay vì lưu static cloud keys, cần vận dụng cơ chế `OIDC` (OpenID Connect) của Bitbucket Pipelines để trao đổi token ngắn hạn lấy quyền tạm thời từ cloud provider (AWS/GCP/Azure) theo đúng môi trường và nhánh thực thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Với tác vụ CI phải kết nối mạng nội bộ và sử dụng công cụ build chuyên biệt, bạn sẽ so sánh hạ tầng chạy Bitbucket Pipelines do nhà cung cấp quản lý với self-hosted runner dựa trên cách ly, quyền truy cập mạng, năng lực thực thi và trách nhiệm vá lỗi như thế nào?"
+        knowledge: "Cần nắm đánh đổi giữa Bitbucket Cloud-hosted runners (quản lý trọn gói, khởi tạo container sạch cô lập từng step nhưng chạy trên mạng công cộng và bị giới hạn tài nguyên/thời gian theo gói) với Self-hosted runners (đặt trong mạng nội bộ/VPC để truy cập tài nguyên riêng tư, tùy biến CPU/RAM/công cụ build hoặc kiến trúc máy chủ). Trọng tâm là trách nhiệm tự bảo mật, cô lập phiên chạy giữa các build và tự cập nhật/vá lỗi hệ điều hành của đội vận hành khi dùng self-hosted runner."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Webhook, truy nguyên sự cố và kiểm soát phát hành"
+    questions:
+      - index: 0
+        question: "Khi Bitbucket gửi webhook về hệ thống quản lý công việc hoặc dịch vụ triển khai nhưng đầu nhận có thể bị ngắt kết nối, bạn sẽ kiểm tra tính xác thực sự kiện, xử lý bản tin trùng lặp và thiết kế cơ chế đối soát sự kiện bị bỏ lỡ ra sao?"
+        knowledge: "Cần hiểu đặc tính phân phối sự kiện bất đồng bộ của webhook (gửi qua mạng công cộng, có thể đến trễ, sai thứ tự hoặc trùng lặp khi retry): phải xác thực chữ ký HMAC (`X-Hub-Signature` với secret chia sẻ) trước khi xử lý, dùng định danh sự kiện/delivery ID để đảm bảo xử lý lũy đẳng (idempotency), và thiết kế cơ chế đối soát định kỳ qua Bitbucket REST API (polling/reconciliation) để bù đắp những sự kiện bị mất khi đầu nhận gián đoạn kéo dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu một bản phát hành production gặp lỗi dù pull request đã được chấp thuận và pipeline báo thành công, bạn sẽ dùng lịch sử commit, merge, pipeline, deployment và quyền phê duyệt trên Bitbucket như thế nào để truy nguyên nguyên nhân, khôi phục phiên bản và cải tiến cổng kiểm soát phát hành?"
+        knowledge: "Cần vận dụng chuỗi dấu vết kiểm toán (audit trail) trên Bitbucket để điều tra hậu sự cố: đối chiếu mã commit/merge trên nhánh chính với log chi tiết của `Pipeline` và lịch sử `Bitbucket Deployments` (xác định artifact, biến môi trường và người phê duyệt bước manual trigger), thực hiện khôi phục an toàn (revert PR qua merge check chuẩn hoặc redeploy bản ổn định trước đó), và phân tích lỗ hổng trong bộ kiểm thử hoặc điều kiện merge check để củng cố cổng kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []

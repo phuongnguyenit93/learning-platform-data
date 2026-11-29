@@ -1,0 +1,523 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan Windows DPAPI và lựa chọn User Scope / Machine Scope"
+    questions:
+      - index: 0
+        question: "Bạn giải thích mục tiêu bảo mật của Windows DPAPI và những loại dữ liệu bí mật phù hợp để bảo vệ bằng cơ chế này như thế nào?"
+        knowledge: "Windows Data Protection API (DPAPI) cung cấp cơ chế bảo vệ dữ liệu bí mật at-rest bằng cách dẫn xuất khóa mã hóa gắn với danh tính Windows (user hoặc machine) để ứng dụng không phải tự lưu trữ khóa mã hóa gốc (key-less encryption cho tầng ứng dụng). Cơ chế này phù hợp bảo vệ secret cục bộ như token, chuỗi kết nối, API key, khóa riêng tư hoặc DEK của ứng dụng desktop và dịch vụ Windows chạy đơn nút; không thay thế cho KMS/vault tập trung khi cần chia sẻ bí mật chéo nhiều máy hoặc chống lại kẻ tấn công đã chạy mã độc dưới chính user token đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt DPAPI user scope và machine scope về danh tính giải mã, phạm vi tin cậy và rủi ro khi nhiều tiến trình dùng chung máy ra sao?"
+        knowledge: "Ở user scope (mặc định), việc giải mã gắn với ngữ cảnh bảo mật của chính Windows user đã mã hóa, nên các user khác trên cùng máy không thể mở được blob (trừ tài khoản đặc quyền cao có thể chiếm ngữ cảnh hoặc sở hữu backup key). Ở machine scope (`CRYPTPROTECT_LOCAL_MACHINE`), việc bảo vệ gắn với khóa của máy chủ cục bộ; mọi tài khoản và tiến trình trên cùng máy đọc được tệp blob đều có thể gọi giải mã thành công, làm mở rộng phạm vi tin cậy nếu thiếu ACL chặt chẽ hoặc tùy chọn entropy bổ sung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn user scope hay machine scope cho ứng dụng desktop, scheduled task và Windows service dựa trên mô hình danh tính chạy ứng dụng như thế nào?"
+        knowledge: "Ứng dụng desktop tương tác chạy theo phiên người dùng cuối nên dùng user scope để cô lập bí mật riêng từng user. Windows service hoặc scheduled task chạy bằng tài khoản dịch vụ chuyên biệt (như gMSA, virtual account hoặc dedicated service account đã nạp profile) nên ưu tiên user scope gắn riêng cho service account đó để cô lập với dịch vụ khác; chỉ dùng machine scope khi ứng dụng bắt buộc chia sẻ blob giữa nhiều user trên cùng máy hoặc chạy trong ngữ cảnh chưa nạp được user profile và phải đi kèm NTFS/registry ACL cực kỳ chặt chẽ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "API CryptProtectData, CryptUnprotectData, quản lý bộ nhớ và ngữ cảnh không tương tác"
+    questions:
+      - index: 0
+        question: "Bạn giải thích vai trò của CryptProtectData và CryptUnprotectData trong vòng đời bảo vệ và khôi phục một blob bí mật như thế nào?"
+        knowledge: "`CryptProtectData` nhận dữ liệu plaintext (`DATA_BLOB`), optional entropy, mô tả (`szDataDescr`) và các flag phạm vi để tạo ra một blob đã được mã hóa và bảo vệ toàn vẹn (gồm header định danh khóa/thuật toán và bản mã) gắn với danh tính Windows hiện tại. `CryptUnprotectData` nhận blob đó (cùng entropy tương ứng nếu đã dùng lúc mã hóa), xác minh ngữ cảnh danh tính và tính toàn vẹn HMAC/chữ ký rồi trả về dữ liệu plaintext và chuỗi mô tả gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn mô tả cấu trúc DATA_BLOB gồm cbData và pbData, đồng thời kiểm soát kích thước và vòng đời bộ nhớ của dữ liệu đầu vào ra sao?"
+        knowledge: "`DATA_BLOB` (tên khác `CRYPTOAPI_BLOB`) chứa `cbData` (số byte dữ liệu kiểu `DWORD`) và `pbData` (con trỏ `BYTE*` trỏ tới buffer). Ứng dụng phải kiểm tra `cbData > 0` (với `pbData != NULL`), đặt ngưỡng kích thước hợp lý trước khi cấp phát/truyền vào để tránh lỗi tràn số nguyên hoặc cạn kiệt bộ nhớ, bảo đảm buffer đầu vào luôn hợp lệ trong suốt lời gọi API và kiểm soát xóa sạch vùng nhớ plaintext đầu vào ngay sau khi `CryptProtectData` hoàn tất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế cách xử lý bộ nhớ do DPAPI cấp phát trả về như thế nào để giải phóng đúng cách và tránh rò rỉ bộ nhớ?"
+        knowledge: "Cả `pDataOut->pbData` (blob mã hóa từ `CryptProtectData` hoặc plaintext từ `CryptUnprotectData`) lẫn chuỗi `*ppszDataDescr` do API xuất ra đều được DPAPI cấp phát trên heap hệ thống bằng `LocalAlloc`. Bên gọi bắt buộc phải giải phóng đúng bằng `LocalFree` (không dùng `free`/`delete` thông thường) trong khối dọn dẹp chắc chắn chạy mọi nhánh lỗi/thành công (RAII/finally) để tránh memory leak nghiêm trọng trên tiến trình chạy dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý dữ liệu nhạy cảm trong RAM sau khi protect hoặc unprotect như thế nào để giảm thời gian tồn tại của plaintext?"
+        knowledge: "Giữ thời gian tồn tại plaintext trên RAM ngắn nhất có thể: thực hiện xóa trắng (zeroize) buffer plaintext nguồn và `pDataOut->pbData` sau `CryptUnprotectData` bằng hàm không bị trình biên dịch tối ưu hóa loại bỏ (như `SecureZeroMemory`) *trước* khi gọi `LocalFree`. Ngoài ra có thể khóa trang bộ nhớ (`VirtualLock`) cho bí mật cực kỳ nhạy cảm để hạn chế đẩy ra `pagefile.sys` và tránh sao chép plaintext sang các chuỗi bất biến khó xóa trong bộ nhớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn cách xử lý lỗi Win32 từ CryptProtectData và CryptUnprotectData như thế nào để phân biệt lỗi dữ liệu, ngữ cảnh và môi trường?"
+        knowledge: "Khi hàm trả về `FALSE`, phải gọi ngay `GetLastError()` trước khi thực hiện thao tác khác để phân loại nguyên nhân: lỗi `ERROR_INVALID_DATA` hoặc `NTE_BAD_DATA` thường do blob hỏng/bị sửa hoặc sai optional entropy; `NTE_BAD_KEY_STATE` / `ERROR_NO_SUCH_LOGON_SESSION` / lỗi truy cập RPC phản ánh sai user context, profile chưa load hoặc hỏng master key; còn `ERROR_NOT_ENOUGH_MEMORY` là lỗi tài nguyên. Cần phân tách xử lý: không retry vô hạn với lỗi dữ liệu/ngữ cảnh vĩnh viễn và không trả chi tiết lỗi nội bộ thô ra ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế luồng protect/unprotect khi ứng dụng cần hoạt động không tương tác và không thể hiển thị hộp thoại như thế nào?"
+        knowledge: "Trong Windows service, daemon hoặc tác vụ tự động chạy ở Session 0 không có desktop tương tác, mọi lời gọi DPAPI bắt buộc phải không phụ thuộc giao diện người dùng (non-interactive). Cần truyền flag `CRYPTPROTECT_UI_FORBIDDEN`, chuẩn bị sẵn tham số `pPromptStruct = NULL` (tránh cấu hình prompt tương tác), bảo đảm user profile/ngữ cảnh khóa của tài khoản chạy đã sẵn sàng trước khi gọi, và ghi lỗi có cấu trúc vào Event Log/telemetry nếu thất bại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá việc sử dụng CRYPTPROTECT_UI_FORBIDDEN trong dịch vụ hoặc ứng dụng chạy nền và cách xử lý khi API cần tương tác người dùng ra sao?"
+        knowledge: "Flag `CRYPTPROTECT_UI_FORBIDDEN` ngăn DPAPI bật hộp thoại nhập thông tin hoặc cảnh báo khiến Windows service bị treo vô thời hạn ở Session 0 hoặc làm kẹt tác vụ chạy nền. Nếu một blob từng được bảo vệ kèm yêu cầu tương tác (`CRYPTPROTECT_PROMPT_*`) hoặc hệ thống cần xác nhận mật khẩu khi khôi phục master key mà bị chặn bởi `CRYPTPROTECT_UI_FORBIDDEN`, lời gọi sẽ thất bại ngay lập tức với mã lỗi rõ ràng thay vì treo tiến trình; ứng dụng cần phát hiện lỗi này và chuyển hướng sang quy trình khôi phục hoặc yêu cầu khởi tạo lại bí mật ở phiên tương tác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Quản lý Blob, Optional Entropy, Flags, ACL và lưu trữ an toàn"
+    questions:
+      - index: 0
+        question: "Bạn xác định khi nào nên dùng CRYPTPROTECT_LOCAL_MACHINE và kiểm soát quyền đọc blob trên filesystem như thế nào để tránh mở rộng phạm vi truy cập?"
+        knowledge: "`CRYPTPROTECT_LOCAL_MACHINE` chỉ nên dùng khi bí mật cần được chia sẻ giữa nhiều danh tính được ủy quyền trên cùng một máy chủ hoặc khi tiến trình không có user profile ổn định (ví dụ dịch vụ hệ thống đặc thù). Vì bản thân machine scope không phân biệt user gọi giải mã, ranh giới bảo vệ thực tế chuyển sang NTFS/Registry ACL: đặt tệp blob trong thư mục riêng của dịch vụ (`ProgramData/<App>` với kế thừa quyền tắt đi) và chỉ cấp quyền đọc cho đúng service account cần thiết cùng SYSTEM/Administrators."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích vì sao machine-scope DPAPI cho phép các tài khoản phù hợp trên cùng máy giải mã blob, và điều đó ảnh hưởng thiết kế ACL ra sao?"
+        knowledge: "Khóa master key của machine scope gắn với danh tính máy (`LocalSystem`/LSA của máy đó) chứ không gắn với SID của từng tài khoản người dùng. Hệ quả là bất kỳ tiến trình hay user nào trên cùng máy (kể cả tài khoản đặc quyền thấp) nếu đọc được bytes của blob thì đều có thể gọi `CryptUnprotectData` thành công; do đó ACL trên tệp/registry chứa blob chính là hàng rào kiểm soát truy cập chính yếu phải thiết kế theo least privilege."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá rủi ro khi lưu machine-scope blob trong thư mục dùng chung mà nhiều service account có quyền đọc như thế nào?"
+        knowledge: "Nếu machine-scope blob nằm trong thư mục công cộng hoặc dùng chung (như `Users\\Public`, thư mục cấu hình chung cấp quyền `Users:Read` hay `Authenticated Users:Read`), bất kỳ dịch vụ hoặc người dùng nào trên máy đó đều có thể đọc blob và giải mã ra plaintext mà không cần leo thang đặc quyền. Cần kiểm tra quyền kế thừa từ thư mục cha, di chuyển blob vào thư mục cô lập theo từng dịch vụ và tắt quyền đọc của nhóm `Users`/`Everyone`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế ACL cho file hoặc registry chứa DPAPI blob như thế nào để giới hạn quyền đọc, ghi, thay thế và xóa theo least privilege?"
+        knowledge: "Thiết kế ACL bằng cách ngắt kế thừa quyền từ đối tượng cha (disable inheritance, remove `Users`/`Authenticated Users`), chỉ cấp quyền Read cho tài khoản chạy ứng dụng đọc secret và Read/Write cho tiến trình quản trị/xoay vòng cấu hình, bên cạnh `SYSTEM` và `Administrators`. Đặc biệt phải kiểm tra quyền `Write`/`Modify`/`Delete`/`TakeOwnership` trên cả tệp lẫn thư mục cha để kẻ tấn công không thể thay thế blob bằng một blob giả mạo do chính kẻ đó tạo bằng machine scope."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn giải thích vai trò của optional entropy trong CryptProtectData và yêu cầu cung cấp đúng entropy tương ứng khi unprotect như thế nào?"
+        knowledge: "Tham số `pOptionalEntropy` truyền thêm một mảng byte bí mật phụ (secondary secret) để trộn vào quá trình dẫn xuất khóa của DPAPI, giúp phân tách phạm vi giải mã giữa các ứng dụng khác nhau chạy dưới cùng một user hoặc trên cùng máy. Khi gọi `CryptUnprotectData`, bên giải mã bắt buộc phải truyền vào chính xác từng byte của giá trị entropy đó (theo thứ tự và độ dài giống hệt); nếu thiếu hoặc sai entropy, hàm sẽ thất bại xác minh toàn vẹn và trả lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá giới hạn của optional entropy khi nó được lưu cùng blob hoặc được nhúng trong cùng ứng dụng như thế nào?"
+        knowledge: "Nếu giá trị entropy được hardcode trong tệp nhị phân của ứng dụng hoặc lưu cạnh blob trên đĩa, kẻ tấn công có quyền truy cập máy hoặc dịch ngược binary có thể trích xuất được entropy đó một cách dễ dàng. Trong trường hợp này, entropy chỉ đóng vai trò chống nhầm lẫn ngữ cảnh nhẹ (domain separation) chứ không tạo thêm rào cản mật mã thực sự trước mã độc hoặc quản trị viên cục bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn quyết định có nên dùng entropy bổ sung hay không dựa trên nguồn bí mật độc lập và khả năng quản lý vòng đời entropy ra sao?"
+        knowledge: "Chỉ nên dùng optional entropy như một yếu tố bảo mật bổ sung thực thụ khi entropy bắt nguồn từ một kênh độc lập không nằm sẵn trên đĩa cùng blob (như PIN/passphrase người dùng nhập lúc mở phiên, khóa từ thiết bị phần cứng ngoài hoặc token lấy từ dịch vụ từ xa). Đồng thời phải cân nhắc chi phí vận hành: nếu mất nguồn entropy hoặc quên phiên bản entropy khi nâng cấp ứng dụng thì blob sẽ không thể giải mã được vĩnh viễn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn quản lý tham số description của DPAPI blob như thế nào để hỗ trợ vận hành mà không đưa thông tin nhạy cảm vào metadata?"
+        knowledge: "Chuỗi `szDataDescr` được DPAPI nhúng trực tiếp vào blob để mô tả mục đích dữ liệu (và có thể tham gia cơ chế audit/nhận diện loại blob khi gọi unprotect). Tuyệt đối không đưa mật khẩu, token, PII hay đường dẫn bí mật vào `szDataDescr` vì mô tả này không nhằm mục đích giữ bí mật cao; chỉ dùng nhãn kỹ thuật chung như tên ứng dụng, mục đích cấu hình hoặc mã phiên bản định dạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn lựa chọn các flag của DPAPI theo yêu cầu UI, audit và phạm vi bảo vệ ra sao, đồng thời tránh dựa vào flag như một cơ chế phân quyền?"
+        knowledge: "Kết hợp flag theo ngữ cảnh: `CRYPTPROTECT_UI_FORBIDDEN` cho dịch vụ/chạy nền không tương tác; `CRYPTPROTECT_LOCAL_MACHINE` khi thực sự cần machine scope; `CRYPTPROTECT_AUDIT` khi muốn ghi nhật ký kiểm toán mỗi lần unprotect (tùy chính sách audit hệ thống); và `CRYPTPROTECT_VERIFY_PROTECTION` nếu cần xác minh mức bảo vệ. Tuy nhiên các flag này không phải rào chắn phân quyền thay thế cho NTFS/Registry ACL hay cô lập tài khoản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế định dạng lưu trữ blob có version, algorithm context và metadata cần thiết như thế nào để hỗ trợ nâng cấp ứng dụng?"
+        knowledge: "Nên bọc DPAPI blob bên trong một phong bì định dạng có cấu trúc rõ ràng (header/envelope metadata) chứa `format_version`, `scope_type` (user/machine/dpapi-ng), `key_context_id` hoặc `entropy_version`, `created_at` và phần payload DPAPI blob (thường mã hóa Base64 khi lưu text/JSON/config hoặc raw binary). Nhờ header phiên bản này, ứng dụng dễ dàng hỗ trợ đọc song song nhiều phiên bản và di cư sang cơ chế mới (ví dụ DPAPI-NG hoặc envelope AES-GCM) không gián đoạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xử lý blob bị cắt cụt, hỏng, sửa đổi hoặc có kích thước bất thường như thế nào trước khi đưa vào CryptUnprotectData?"
+        knowledge: "Trước khi gọi `CryptUnprotectData`, tầng ứng dụng cần kiểm tra độ dài tối thiểu/tối đa hợp lệ, giải mã lớp vỏ (như Base64/header) và xác minh cấu trúc metadata của chính ứng dụng. Dù DPAPI có tích hợp kiểm tra toàn vẹn HMAC bên trong để phát hiện blob bị cắt cụt hay sửa đổi và trả lỗi, ứng dụng vẫn phải kiểm tra biên kích thước đầu vào trước để tránh cấp phát bộ nhớ bất thường hoặc gửi dữ liệu rác tới LSASS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn quyết định giới hạn kích thước blob và số lần unprotect như thế nào để giảm nguy cơ tiêu thụ tài nguyên hoặc lạm dụng API?"
+        knowledge: "Vì `CryptProtectData` và `CryptUnprotectData` thực hiện giao tiếp RPC tới tiến trình LSASS (`lsass.exe`), gửi các blob dung lượng lớn (hàng chục/trăm MB) hoặc gọi unprotect liên tục không kiểm soát sẽ gây áp lực lên bộ nhớ/CPU của LSASS và ảnh hưởng toàn bộ hệ thống xác thực Windows. Cần giới hạn kích thước blob DPAPI chỉ cho bí mật nhỏ hoặc DEK (vài KB), cache an toàn kết quả nếu cần theo TTL ngắn và đặt rate limiting khi gặp lỗi lặp lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn đánh giá rủi ro khi ứng dụng ghi đè blob trực tiếp trong lúc tiến trình khác đang đọc và thiết kế cập nhật nguyên tử ra sao?"
+        knowledge: "Ghi đè trực tiếp lên tệp cấu hình/blob đang dùng có thể khiến tiến trình đọc song song đọc phải tệp bị cắt cụt nửa chừng (partial write), gây hỏng dữ liệu và mất secret. Phải thực hiện cập nhật nguyên tử (atomic write): ghi blob mới vào tệp tạm trên cùng phân vùng với đúng ACL bảo mật chặt chẽ, flush xuống đĩa, rồi thực hiện thao tác đổi tên/thay thế nguyên tử (`ReplaceFile` / `MoveFileEx` với `MOVEFILE_REPLACE_EXISTING`) hoặc dùng khóa đồng bộ giữa các tiến trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn thiết kế bảo vệ blob khi lưu trong file, registry, database hoặc roaming profile như thế nào để giảm nguy cơ bị sao chép và thay thế?"
+        knowledge: "Dù DPAPI blob đã được mã hóa, kẻ tấn công có quyền ghi vẫn có thể xóa hoặc tráo đổi blob cũ (rollback attack) hay sao chép mang sang nơi khác. Cần khóa chặt ACL ghi trên file/registry key chứa blob; nếu lưu nhiều bản ghi trong database hoặc cấu hình chung, gắn kèm định danh bản ghi/ngữ cảnh vào optional entropy (hoặc AAD nếu dùng envelope encryption) để chống tráo đổi blob giữa các bản ghi; và kiểm soát đồng bộ roaming profile qua kênh bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Kiến trúc Master Key, đổi mật khẩu, Domain Backup Key và khôi phục"
+    questions:
+      - index: 0
+        question: "Bạn giải thích cách DPAPI bảo vệ dữ liệu bằng khóa gắn với ngữ cảnh Windows và những thành phần hệ thống nào tham gia vào việc giải mã như thế nào?"
+        knowledge: "Khi ứng dụng gọi DPAPI (`crypt32.dll`), yêu cầu được chuyển qua RPC tới tiến trình hệ thống LSA (`lsass.exe`, dịch vụ `dpapisrv`). LSA sử dụng khóa bí mật dẫn xuất từ thông tin xác thực đăng nhập của người dùng (hoặc bí mật LSA của máy đối với machine scope) để mở Master Key lưu trong hồ sơ, sau đó dùng Master Key kết hợp salt/GUID ngẫu nhiên trong blob và optional entropy để dẫn xuất khóa phiên (session key) mã hóa/giải mã dữ liệu và xác thực HMAC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn mô tả vai trò của user master key trong DPAPI user scope và cách nó liên kết với hồ sơ người dùng ra sao?"
+        knowledge: "User Master Key là khóa đối xứng 512-bit (tạo mới định kỳ, mặc định xoay sau khoảng 90 ngày) dùng làm gốc để sinh khóa cho các DPAPI blob của người dùng đó. Bản thân file Master Key được mã hóa hai lớp bảo vệ bởi mật khẩu/credential của user (kết hợp SID) và (trong môi trường Active Directory) được bọc thêm một bản sao bằng Domain DPAPI Backup Key để hỗ trợ khôi phục, rồi lưu gắn liền trong thư mục hồ sơ người dùng (user profile)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn giải thích nơi lưu trữ master key của người dùng trong profile Windows và những biện pháp ACL nào bảo vệ thư mục này như thế nào?"
+        knowledge: "User Master Key được lưu tại thư mục ẩn/hệ thống `%APPDATA%\\Microsoft\\Protect\\<UserSID>\\` (với file định danh theo GUID của từng Master Key và tệp `Preferred` trỏ tới khóa đang hoạt động; còn machine master key nằm trong thư mục hệ thống thuộc `System32\\Microsoft\\Protect`). Thư mục này có thuộc tính ẩn hệ thống và ACL nghiêm ngặt chỉ cấp quyền truy cập cho chính chủ sở hữu `<UserSID>` và `SYSTEM`, ngăn các tài khoản thường khác trên máy đọc tệp khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân tích ảnh hưởng của việc đổi mật khẩu Windows theo quy trình xác thực bình thường tới khả năng mở master key DPAPI như thế nào?"
+        knowledge: "Khi người dùng tự đổi mật khẩu theo quy trình chuẩn (có nhập mật khẩu cũ hợp lệ), hệ điều hành Windows tự động dùng mật khẩu cũ để giải mã Master Key trong hồ sơ rồi mã hóa lại ngay Master Key đó bằng mật khẩu mới. Nhờ cơ chế re-encrypt đồng bộ này, tất cả các DPAPI blob cũ vẫn tiếp tục được giải mã bình thường mà không cần mã hóa lại từng blob."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xử lý tình huống quản trị viên reset mật khẩu người dùng mà không biết mật khẩu cũ khiến dữ liệu DPAPI cũ không giải mã được ra sao?"
+        knowledge: "Trên máy local/workgroup không có Active Directory, nếu quản trị viên reset mật khẩu mà không có Password Reset Disk hay biết mật khẩu cũ, hệ điều hành không thể mở lại Master Key cũ dẫn tới mất khả năng giải mã DPAPI blob trừ khi người dùng nhớ lại mật khẩu cũ hoặc khôi phục từ backup hệ thống. Trong môi trường Active Directory domain, khi user đăng nhập với mật khẩu vừa bị reset, máy trạm kết nối tới Domain Controller để nhờ Domain DPAPI Backup Key giải mã Master Key cũ và bọc lại theo mật khẩu mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt password change có xác thực bằng thông tin cũ với administrative password reset và tác động khác nhau lên DPAPI như thế nào?"
+        knowledge: "Password change chuẩn xác thực đồng thời cả bí mật cũ và mới ngay lúc thực hiện nên Windows trực tiếp chuyển tiếp quyền mở Master Key cục bộ mà không cần trợ giúp ngoài. Administrative password reset ghi đè hash mật khẩu mới mà không có mật khẩu cũ để mở khóa Master Key, khiến user local mất khả năng mở dữ liệu DPAPI cũ còn user domain bắt buộc phải liên lạc được với Domain Controller để thực hiện quy trình phục hồi qua Domain Backup Key."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn giải thích vai trò của domain DPAPI backup key trong khả năng khôi phục master key của người dùng domain như thế nào?"
+        knowledge: "Trong Active Directory, mỗi Domain Controller lưu trữ cặp khóa bất đối xứng Domain DPAPI Backup Key (bảo vệ bằng LSA secrets của DC). Khi máy trạm tạo Master Key cho user domain, Windows đồng thời bọc một bản sao của Master Key đó bằng public key của Domain Backup Key và nhúng vào tệp Master Key; nhờ vậy khi xảy ra sự cố reset mật khẩu hoặc di chuyển máy có roaming profile, máy trạm gửi bản sao bọc đó qua kênh RPC bảo mật tới DC để DC dùng private backup key giải mã trả lại Master Key."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn quản lý domain backup key như một tài sản đặc quyền ra sao để tránh việc một người có quyền truy cập có thể giải mã dữ liệu của nhiều người dùng?"
+        knowledge: "Domain DPAPI Backup Key là khóa vạn năng có thể mở toàn bộ user Master Key và DPAPI blob của mọi người dùng trong toàn bộ domain (tương đương rủi ro Tier 0). Phải bảo vệ Domain Controller theo mô hình Tier 0 nghiêm ngặt, giới hạn tuyệt đối nhóm Domain Admins/Enterprise Admins, bật Credential Guard/LSA Protection chống trích xuất bộ nhớ LSASS trên DC, giám sát mọi lời gọi RPC giải mã DPAPI backup (`BackupKey` RPC) bất thường và tách biệt quyền quản trị DC với người giữ bản sao lưu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xây dựng quy trình backup, bảo vệ, kiểm soát truy cập và diễn tập khôi phục domain DPAPI backup key như thế nào?"
+        knowledge: "Domain Backup Key nằm trong trạng thái hệ thống (System State) của Domain Controller; cần sao lưu an toàn System State của DC vào kho backup cô lập được mã hóa riêng, kiểm soát chặt quyền tiếp cận file backup (yêu cầu phê duyệt kép khi restore), và diễn tập khôi phục AD/DC trong lab cách ly để bảo đảm khi mất toàn bộ DC vẫn khôi phục được khóa dự phòng và giải mã thành công DPAPI blob của người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn đánh giá tác động khi domain backup key bị lộ và xác định phạm vi dữ liệu DPAPI có thể bị ảnh hưởng ra sao?"
+        knowledge: "Nếu kẻ tấn công trích xuất được private key của Domain DPAPI Backup Key từ một Domain Controller, kẻ tấn công có thể giải mã ngoại tuyến (offline) Master Key và toàn bộ dữ liệu DPAPI user-scope của *mọi người dùng domain* trên tất cả các máy trạm nếu thu thập được tệp Master Key và blob, ngay cả khi đã đổi mật khẩu người dùng. Khi xảy ra sự cố, phải xoay vòng Domain Backup Key mới trên DC, buộc tạo mới Master Key trên máy trạm và xoay vòng toàn bộ bí mật/chứng chỉ/token nhạy cảm đã bảo vệ bằng DPAPI trong domain."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xử lý việc người dùng đăng nhập domain trên máy offline hoặc cached credentials khi ứng dụng cần unprotect dữ liệu như thế nào?"
+        knowledge: "Khi đăng nhập bình thường (chưa bị reset mật khẩu), Windows vẫn mở được Master Key cục bộ bằng cached credential mà không cần kết nối trực tiếp tới Domain Controller. Tuy nhiên nếu tài khoản vừa bị reset mật khẩu bởi admin hoặc mới chuyển sang máy khác khi đang offline, máy trạm không thể liên lạc DC để dùng Domain Backup Key giải mã Master Key cũ, nên lời gọi `CryptUnprotectData` sẽ thất bại cho đến khi kết nối VPN/mạng nội bộ tới DC để hoàn tất đồng bộ khôi phục khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Ngữ cảnh danh tính, Impersonation, Windows Service và Scheduled Task"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế ứng dụng desktop chạy dưới nhiều Windows user profile trên cùng máy để mỗi người chỉ giải mã được dữ liệu của mình ra sao?"
+        knowledge: "Sử dụng DPAPI user scope (không bật `CRYPTPROTECT_LOCAL_MACHINE`) và lưu blob riêng trong thư mục hồ sơ cục bộ của từng người dùng (`%LOCALAPPDATA%` hoặc `HKEY_CURRENT_USER`), nơi hệ điều hành mặc định gắn ACL cô lập theo từng user SID. Không lưu blob ở thư mục dùng chung như `ProgramData` hay `HKEY_LOCAL_MACHINE` bằng machine scope nếu muốn cô lập giữa các user trên cùng máy trạm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xử lý việc ứng dụng chạy bằng impersonation hoặc thay đổi thread token khi gọi DPAPI như thế nào để bảo đảm đúng user context?"
+        knowledge: "DPAPI sử dụng ngữ cảnh bảo mật của thread token hiện tại nếu thread đang impersonate, hoặc process token nếu không impersonate. Khi ứng dụng server thực hiện impersonation (như `ImpersonateLoggedOnUser`), cần xác minh đúng token mục tiêu đang gắn trên thread trước khi gọi `CryptProtectData`/`CryptUnprotectData` (và biết rằng nếu là network logon không có delegation/profile thì có thể không mở được user-scope DPAPI), đồng thời gọi `RevertToSelf` ngay sau khi hoàn tất để tránh rò rỉ ngữ cảnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt process identity, thread impersonation identity và interactive logon context khi xác định danh tính DPAPI sử dụng như thế nào?"
+        knowledge: "Process identity là token chính của toàn tiến trình lúc khởi tạo; thread impersonation identity là token tạm thời gắn lên một luồng xử lý thay mặt client; còn interactive logon context cung cấp đầy đủ thông tin xác thực và user profile đã nạp trên máy. DPAPI ưu tiên kiểm tra thread token trước process token, nhưng để mở được user-scope Master Key, ngữ cảnh đăng nhập đó phải có sẵn quyền mở khóa credential và user profile tương ứng (network logon thuần túy thường thiếu credential để mở user master key cục bộ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn triển khai DPAPI trong Windows service chạy dưới LocalSystem, NetworkService, LocalService hoặc domain service account dựa trên yêu cầu bảo vệ nào?"
+        knowledge: "Không nên chạy dịch vụ ứng dụng bằng `LocalSystem` vì quá nhiều đặc quyền và dùng chung ngữ cảnh với nhiều thành phần hệ thống; `LocalService` và `NetworkService` cũng bị dùng chung giữa nhiều dịch vụ tích hợp sẵn nên cùng chia sẻ khả năng mở user-scope blob trong ngữ cảnh đó. Để cô lập hoàn toàn dữ liệu DPAPI giữa các dịch vụ trên cùng máy, cần gán tài khoản dịch vụ tách biệt cho từng dịch vụ (virtual account, standalone service account hoặc gMSA) kèm kiểm tra hồ sơ/lưu trữ riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá rủi ro khi nhiều dịch vụ cùng chạy dưới một service account và do đó có thể truy cập dữ liệu DPAPI trong cùng ngữ cảnh ra sao?"
+        knowledge: "Nếu dịch vụ A và dịch vụ B chạy chung một service account, cả hai chia sẻ cùng một SID và cùng user-scope Master Key. Khi dịch vụ A bị xâm nhập hoặc gặp lỗi đọc tệp, kẻ tấn công không chỉ đọc được bí mật của A mà còn có thể giải mã mọi DPAPI blob của B (nếu tiếp cận được tệp blob), phá vỡ nguyên tắc least privilege và làm mở rộng blast radius."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn giữa service account riêng, virtual account và group Managed Service Account cho dịch vụ sử dụng DPAPI như thế nào?"
+        knowledge: "Virtual account (`NT SERVICE\\<ServiceName>`) phù hợp dịch vụ cục bộ đơn máy vì tự động có SID riêng cô lập mà không cần quản lý mật khẩu thủ công; gMSA (group Managed Service Account) là lựa chọn tối ưu trong Active Directory vì AD tự động xoay mật khẩu phức tạp 120-byte theo chu kỳ, hỗ trợ cô lập từng dịch vụ và kết hợp tự nhiên với DPAPI-NG khi chia sẻ bí mật nhiều máy. Tránh dùng tài khoản dịch vụ thông thường có mật khẩu tĩnh khó xoay vòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế việc nạp và duy trì user profile cho Windows service cần dùng user-scope DPAPI như thế nào để tránh lỗi khi profile chưa được load?"
+        knowledge: "Windows Service Control Manager (SCM) mặc định không tự động load đầy đủ user profile (`HKCU` và thư mục `%APPDATA%\\Microsoft\\Protect`) khi khởi chạy dịch vụ dưới một số loại tài khoản (ví dụ `LoadUserProfile` bị tắt hoặc trên IIS Application Pool chưa bật `Load User Profile`), dẫn đến lỗi DPAPI user-scope hoặc fallback sang profile mặc định. Cần bật tùy chọn nạp user profile ở tầng host/IIS/SCM hoặc chủ động gọi `LoadUserProfile` trước khi dùng user-scope DPAPI, hoặc dùng DPAPI machine scope kết hợp ACL chặt/DPAPI-NG."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xử lý việc scheduled task chạy khi người dùng chưa đăng nhập hoặc chạy với tùy chọn không lưu mật khẩu như thế nào khi cần unprotect blob?"
+        knowledge: "Trên Windows Task Scheduler, tùy chọn 'Run whether user is logged on or not' kết hợp 'Do not store password' (S4U logon) tạo phiên làm việc không chứa mật khẩu/credential người dùng nên LSA không thể giải mã user-scope Master Key của user đó. Để tác vụ nền giải mã được secret khi user offline, phải chạy dưới service account/gMSA có cấu hình đăng nhập phù hợp (Batch logon) với user profile đã nạp, hoặc chuyển sang machine-scope DPAPI kèm ACL chặt / DPAPI-NG / KMS ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá tác động của việc đổi service account hoặc SID khi triển khai phiên bản mới của dịch vụ đang lưu DPAPI blob ra sao?"
+        knowledge: "Vì user-scope DPAPI gắn chặt vào SID và Master Key của tài khoản chạy dịch vụ cũ, nếu đổi service account (hoặc tạo lại tài khoản làm thay đổi SID) trong bản triển khai mới mà không xử lý trước, dịch vụ mới sẽ không thể giải mã các DPAPI blob cũ và gây lỗi khởi động hàng loạt. Cần đánh giá trước danh sách mọi secret đang bọc bằng DPAPI trong bản nâng cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn lập kế hoạch migration dữ liệu DPAPI khi ứng dụng chuyển sang service account mới hoặc tài khoản cũ bị thu hồi như thế nào?"
+        knowledge: "Quy trình chuyển đổi không mất dữ liệu phải thực hiện trong cửa sổ chuyển tiếp trước khi thu hồi tài khoản cũ: chạy công cụ/tiến trình chuyển đổi dưới ngữ cảnh tài khoản cũ để gọi `CryptUnprotectData` (hoặc cấp lại secret từ nguồn gốc), rồi mã hóa lại bằng `CryptProtectData` dưới ngữ cảnh service account mới (hoặc chuyển sang DPAPI-NG descriptor cho phép cả hai tài khoản trong giai đoạn chuyển giao), kiểm chứng dịch vụ mới đọc thành công rồi mới hủy blob cũ và vô hiệu hóa tài khoản cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Di chuyển, sao lưu, phục hồi DPAPI và Envelope Encryption"
+    questions:
+      - index: 0
+        question: "Bạn giải thích vì sao user-scope DPAPI blob thường không thể di chuyển tùy ý sang tài khoản hoặc máy khác và xác định các ngoại lệ khôi phục nào như thế nào?"
+        knowledge: "User-scope DPAPI blob được bảo vệ bằng Master Key gắn chặt với SID tài khoản, credential người dùng và file Master Key nằm trong profile cục bộ trên máy đó, nên nếu chỉ copy blob sang tài khoản khác hoặc máy workgroup khác sẽ thiếu Master Key tương ứng để giải mã. Các ngoại lệ khôi phục được gồm môi trường Active Directory có Domain DPAPI Backup Key kết hợp roaming profile/chuyển file Master Key cùng user domain, hoặc khi sao lưu đồng bộ cả profile và system state."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế quy trình chuyển máy hoặc thay phần cứng cho ứng dụng desktop sử dụng DPAPI để tránh mất khả năng giải mã dữ liệu đã backup ra sao?"
+        knowledge: "Không thể chỉ sao lưu mỗi tệp cấu hình chứa DPAPI blob khi chuyển máy desktop. Phải thiết kế một trong các chiến lược: (1) Nếu là user domain, giữ nguyên domain account, đồng bộ roaming profile/thư mục `Protect` và bảo đảm kết nối DC để Domain Backup Key mở lại Master Key; (2) Hỗ trợ tính năng Export/Import có bảo vệ bằng mật khẩu mạnh do người dùng nhập (key wrapping ngoài DPAPI) trước khi chuyển máy; hoặc (3) Lấy lại token/secret mới qua tái xác thực trên máy mới thay vì di chuyển bí mật cục bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xây dựng backup cho dữ liệu DPAPI như thế nào để đồng thời bảo toàn blob, profile hoặc thành phần khôi phục cần thiết mà không làm lộ bí mật?"
+        knowledge: "Sao lưu dữ liệu DPAPI phải đi kèm đúng thành phần phục hồi tương ứng: với user-scope domain cần sao lưu đồng bộ blob, user profile (`Microsoft\\Protect\\<SID>`) và đảm bảo System State của Domain Controller có Domain Backup Key; với machine-scope hoặc máy đơn lẻ cần sao lưu toàn bộ ảnh đĩa/System State (giữ LSA secrets và machine Master Key) trong kho backup được mã hóa độc lập. Tuyệt đối không giải mã hàng loạt thành plaintext rồi lưu plaintext vào file backup."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt backup file blob với backup system state hoặc profile chứa thành phần DPAPI cần thiết cho khôi phục như thế nào?"
+        knowledge: "Backup mỗi file blob chỉ giữ được lớp bản mã (ciphertext + GUID của Master Key tham chiếu), hoàn toàn vô dụng nếu thiếu Master Key để mở nó. Backup user profile lưu giữ các tệp Master Key của user (nhưng không chứa LSA secret hay Domain Backup Key), còn backup System State (trên máy chủ hoặc Domain Controller) chứa LSA secrets, machine Master Key và Domain DPAPI Backup Key cần thiết để phục hồi toàn vẹn chuỗi khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm thử restore DPAPI blob trên máy mới, profile mới và domain recovery như thế nào để xác minh quy trình có thể thực hiện thực tế?"
+        knowledge: "Thiết lập bài diễn tập kiểm thử restore trong lab tách biệt cho từng kịch bản: restore blob và profile lên máy mới với tài khoản domain sau khi đã đổi/reset mật khẩu để xác minh kết nối Domain Backup Key hoạt động; thử restore máy chủ dùng machine-scope từ System State backup; và đo thời gian phục hồi thực tế. Nếu bản kiểm thử thất bại (ví dụ thiếu file trong `Protect` hoặc sai SID), cập nhật ngay quy trình backup trước sự cố thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xử lý trường hợp backup được phục hồi nhưng user master key hoặc profile cần thiết không còn sẵn có như thế nào?"
+        knowledge: "Nếu thiếu cả user Master Key lẫn System State/Domain Backup Key tương ứng, về mặt mật mã không thể phá khóa DPAPI blob để lấy lại dữ liệu cũ (DPAPI không có cửa hậu). Hệ thống phải được thiết kế cơ chế graceful recovery: tách dữ liệu có thể tái tạo (như OAuth refresh token, session cache, API key) để hướng dẫn người dùng hoặc dịch vụ đăng nhập/cấp lại, còn với dữ liệu người dùng không thể mất phải sử dụng DEK bọc dự phòng bởi mật khẩu khôi phục (recovery key) hoặc KMS/DPAPI-NG độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định những dữ liệu nào nên được bảo vệ bằng DPAPI trực tiếp và dữ liệu nào nên dùng envelope encryption với DEK riêng như thế nào?"
+        knowledge: "Chỉ nên bảo vệ trực tiếp bằng DPAPI các bí mật kích thước nhỏ, cục bộ trên một nút (như chuỗi kết nối, refresh token, credential cấu hình hoặc DEK dưới vài KB). Với dữ liệu dung lượng lớn (tệp tin, bản ghi database nhiều MB/GB) hoặc dữ liệu cần di chuyển độc lập giữa các máy/thuật toán, phải dùng envelope encryption: mã hóa dữ liệu bằng DEK riêng (AES-256-GCM) và chỉ dùng DPAPI để bọc DEK đó, tránh nghẽn RPC tới LSASS và dễ xoay vòng thuật toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế cách dùng DPAPI để bảo vệ DEK của dữ liệu lớn trong khi thuật toán mã hóa dữ liệu thực tế được quản lý riêng ra sao?"
+        knowledge: "Ứng dụng tự sinh DEK ngẫu nhiên mạnh bằng CSPRNG (`BCryptGenRandom`), mã hóa payload lớn theo phân khối bằng AEAD (như AES-256-GCM kèm nonce duy nhất và AAD), rồi gọi `CryptProtectData` để bọc riêng DEK 32-byte và lưu `wrapped_DEK` cùng header phiên bản cạnh ciphertext. Khi xoay thuật toán mã hóa dữ liệu hoặc xoay DEK, lớp dữ liệu được quản lý độc lập hoàn toàn với giao thức nội bộ của DPAPI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "DPAPI-NG, Protection Descriptor, KDS và chia sẻ bí mật theo Principal"
+    questions:
+      - index: 0
+        question: "Bạn đánh giá giới hạn của DPAPI khi ứng dụng cần chia sẻ bí mật giữa nhiều máy hoặc nhiều danh tính dịch vụ như thế nào?"
+        knowledge: "DPAPI truyền thống bị ràng buộc vào một máy cục bộ (machine scope) hoặc một tài khoản đơn lẻ trên profile máy đó (user scope), nên không hỗ trợ mã hóa một lần để nhiều máy chủ web/service trong cùng cụm hoặc nhiều người dùng khác nhau cùng giải mã. Trong kiến trúc scale-out nhiều nút hoặc dịch vụ phân tán dùng chung cấu hình mã hóa, dùng DPAPI truyền thống buộc phải cấu hình từng bản sao riêng trên mỗi máy hoặc chuyển sang DPAPI-NG / KMS tập trung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn so sánh DPAPI user/machine scope với DPAPI-NG khi yêu cầu chia sẻ bí mật cho một nhóm principal trong domain như thế nào?"
+        knowledge: "DPAPI truyền thống chỉ gắn khóa với đúng 1 user hoặc 1 machine, không có khái niệm phân quyền giải mã theo nhóm Active Directory hay nhiều principal. Ngược lại, DPAPI-NG (CNG DPAPI) cho phép chỉ định một tập hợp các đối tượng bảo mật trong domain (user SID, AD security group, gMSA, hoặc kết hợp logic `AND`/`OR`) để bất kỳ thành viên hợp lệ nào trên bất kỳ máy nào đã gia nhập domain đều giải mã được cùng một blob mà không cần chia sẻ user profile."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn giải thích protection descriptor trong DPAPI-NG và cách nó xác định principal được phép bảo vệ hoặc mở secret ra sao?"
+        knowledge: "Protection Descriptor là chuỗi quy tắc khai báo ai được phép giải mã dữ liệu khi gọi DPAPI-NG (ví dụ `SID=<sid>`, `LOCAL=user`, `LOCAL=machine`, hoặc biểu thức kết hợp `AND`/`OR`). Khi bảo vệ dữ liệu, DPAPI-NG sử dụng descriptor này cùng với khóa dẫn xuất từ Key Distribution Service (KDS) trong Active Directory để bọc khóa phiên đối xứng (CEK) dưới dạng CMS EnvelopedData cho các đối tượng khớp điều kiện và nhúng thông tin descriptor vào blob."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế chính sách DPAPI-NG dựa trên SID người dùng, nhóm domain hoặc máy tính như thế nào để duy trì quyền truy cập khi thành viên thay đổi?"
+        knowledge: "Thay vì gắn cứng danh sách SID của từng cá nhân hoặc từng máy chủ vào protection descriptor (vì khi thêm máy mới hoặc nhân sự mới phải mã hóa lại blob), nên trỏ descriptor vào Security Group trong Active Directory (hoặc nhóm chứa các tài khoản máy tính/gMSA của cụm dịch vụ). Nhờ kiểm tra tư cách thành viên nhóm động khi giải mã tại DC/KDS, việc thêm một node mới vào nhóm giúp node đó giải mã được các secret hiện có mà không phải sửa blob."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá những phụ thuộc hạ tầng domain và dịch vụ khóa cần có để DPAPI-NG hoạt động trong môi trường doanh nghiệp như thế nào?"
+        knowledge: "DPAPI-NG dựa vào Active Directory domain từ Windows Server 2012 trở lên, yêu cầu máy trạm/máy chủ gia nhập domain (domain-joined) và có kết nối mạng tới Domain Controller chạy dịch vụ Key Distribution Service (KDS) khi cần dẫn xuất khóa theo group/SID (trừ descriptor thuần `LOCAL=user`/`LOCAL=machine`). Ngoài ra phải khởi tạo KDS Root Key trên AD trước ít nhất 10 giờ (thời gian đồng bộ nhân bản AD mặc định) trước khi dùng chính thức trong production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn giải thích vai trò của Key Distribution Service (KDS) root key trong việc bảo vệ secret theo principal của domain bằng DPAPI-NG như thế nào?"
+        knowledge: "KDS Root Key là khóa gốc đối xứng lưu trong Active Directory do các Domain Controller sử dụng để dẫn xuất các khóa công khai/riêng tư (group key) theo thời gian và đối tượng SID/group mà không phải lưu trữ khóa riêng cho từng nhóm trên đĩa. Khi bảo vệ secret bằng DPAPI-NG, client liên lạc DC lấy thông tin khóa công khai tương ứng với protection descriptor; khi giải mã, client xác thực Kerberos/AD với DC để KDS kiểm tra quyền thành viên SID/group và cấp khóa giải mã nếu hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sử dụng các API CNG như NCryptCreateProtectionDescriptor, NCryptProtectSecret và NCryptUnprotectSecret trong quy trình DPAPI-NG ra sao?"
+        knowledge: "Quy trình chuẩn dùng CNG DPAPI gồm: (1) Gọi `NCryptCreateProtectionDescriptor` truyền chuỗi descriptor (như `SID=S-1-5-...`) và flag phù hợp để nhận `NCRYPT_DESCRIPTOR_HANDLE`; (2) Gọi `NCryptProtectSecret` với handle đó để mã hóa plaintext tạo ra blob bảo vệ theo chuẩn CMS; (3) Khi cần mở, gọi `NCryptUnprotectSecret` truyền blob (hệ thống tự đọc descriptor bên trong và xác thực với KDS/local provider) để nhận lại plaintext; và giải phóng bộ nhớ bằng `LocalFree` kèm `NCryptCloseProtectionDescriptor`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lựa chọn giữa DPAPI truyền thống và DPAPI-NG cho ứng dụng desktop, dịch vụ domain và chia sẻ secret giữa nhiều máy như thế nào?"
+        knowledge: "Dùng DPAPI truyền thống (`CryptProtectData`) cho ứng dụng desktop đơn máy hoặc máy workgroup không có Active Directory (nhẹ, không cần kết nối DC lúc hoạt động bình thường). Chọn DPAPI-NG cho các dịch vụ doanh nghiệp chạy trên cụm nhiều máy trong AD domain (ví dụ web farm, microservices Windows dùng gMSA/AD Security Group) cần chia sẻ đồng nhất cấu hình hoặc khóa mã hóa qua nhiều node mà vẫn giữ ràng buộc danh tính Windows."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xử lý việc một principal bị xóa khỏi nhóm hoặc rời domain khi secret đã được bảo vệ bằng DPAPI-NG ra sao?"
+        knowledge: "Khi một user hoặc tài khoản dịch vụ bị xóa khỏi AD group được chỉ định trong protection descriptor, nó không còn quyền lấy khóa giải mã cho các blob từ KDS (sau khi phiên/cache Kerberos và khóa tạm hết hiệu lực). Tuy nhiên, cần lưu ý nguyên tắc bảo mật quan trọng: nếu principal đó từng giải mã và lưu bản sao plaintext/blob trước khi rời nhóm thì việc xóa khỏi nhóm không thu hồi được bản sao đã đọc; do đó bắt buộc phải xoay vòng (rotate) lại giá trị secret gốc bên trong sau khi loại thành viên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế migration từ DPAPI user-scope blob sang DPAPI-NG protection descriptor như thế nào để giữ khả năng đọc dữ liệu cũ trong thời gian chuyển đổi?"
+        knowledge: "Thực hiện migration theo mẫu dual-read và bọc header định dạng phiên bản: gắn `format_version` vào cấu trúc lưu trữ để phân biệt blob cũ (`DPAPI_V1`) với blob mới (`DPAPI_NG_V2`). Trong giai đoạn chuyển đổi, ứng dụng đọc header để chọn gọi `CryptUnprotectData` cho dữ liệu cũ hoặc `NCryptUnprotectSecret` cho dữ liệu mới; khi giải mã thành công dữ liệu cũ (hoặc chạy batch migration dưới tài khoản cũ), lập tức mã hóa lại bằng DPAPI-NG descriptor mới rồi cập nhật nguyên tử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác minh quyền truy cập DPAPI-NG trong môi trường test như thế nào để bảo đảm principal ngoài policy không thể unprotect secret?"
+        knowledge: "Tạo bộ kiểm thử tích hợp trong môi trường AD test với ít nhất ba tài khoản/nhóm: thành viên thuộc group trong descriptor, thành viên không thuộc group (negative case) và tài khoản đã từng thuộc group rồi bị gỡ ra (sau khi làm mới ticket Kerberos). Thực hiện `NCryptProtectSecret` bằng một tài khoản được phép, kiểm chứng thành viên hợp lệ gọi `NCryptUnprotectSecret` thành công trên máy khác trong domain, còn principal ngoài policy nhận lỗi từ chối truy cập từ KDS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Giới hạn bảo mật, Threat Model và phòng vệ bổ sung"
+    questions:
+      - index: 0
+        question: "Bạn đánh giá rủi ro khi malware chạy dưới cùng user token với ứng dụng có thể gọi CryptUnprotectData để lấy plaintext như thế nào?"
+        knowledge: "DPAPI bảo vệ bí mật ở trạng thái lưu trữ tĩnh (at rest) chống đọc trộm từ bên ngoài user context, không tạo ranh giới phân tách giữa các ứng dụng khác nhau chạy dưới cùng một Windows user. Bất kỳ tiến trình hoặc mã độc nào thực thi dưới cùng user token (hoặc chạy với quyền đọc tệp blob của user đó) đều có thể gọi trực tiếp `CryptUnprotectData` thông qua LSASS để lấy lại plaintext—đây là rủi ro cốt lõi trong các vụ đánh cắp cookie/mật khẩu trình duyệt trên máy trạm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích vì sao DPAPI không bảo vệ ứng dụng khỏi mã độc đã chiếm quyền thực thi trong chính ngữ cảnh người dùng được phép giải mã ra sao?"
+        knowledge: "Kiến trúc xác thực của DPAPI dựa trên danh tính Windows user hoặc machine (LSASS chỉ kiểm tra token của caller có khớp chủ sở hữu Master Key hay không chứ không xác thực định danh ứng dụng/binary gọi API). Vì vậy nếu kẻ tấn công đã có RCE hoặc chạy payload trong phiên đăng nhập của người dùng đó, hệ điều hành xem mọi lời gọi từ tiến trình độc hại cũng hợp lệ ngang với ứng dụng chính chủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kết hợp DPAPI với Windows Credential Manager, ACL, code signing và bảo vệ tiến trình như thế nào để giảm rủi ro truy cập trái phép?"
+        knowledge: "Để giảm rủi ro trong cùng môi trường máy: chạy từng dịch vụ dưới tài khoản riêng (virtual account/gMSA) và khóa chặt NTFS ACL thư mục chứa blob; ký số toàn bộ mã thực thi (Authenticode code signing) kết hợp AppLocker/WDAC để ngăn mã lạ chạy trong ngữ cảnh user; dùng Protected Process Light (PPL) hoặc tách tiến trình xử lý bí mật qua dịch vụ riêng có đặc quyền biệt lập (hoặc dùng App-Bound Encryption/service proxy); và tận dụng Windows Credential Manager khi cần lưu thông tin đăng nhập chuẩn hóa của OS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá rủi ro từ local administrator, SYSTEM và offline disk access đối với dữ liệu được bảo vệ bằng DPAPI như thế nào?"
+        knowledge: "Tài khoản `Local Administrator` và `SYSTEM` có toàn quyền trên máy cục bộ: họ có thể impersonate user đang đăng nhập, đọc LSA secrets/machine master key, dump bộ nhớ LSASS (nếu thiếu LSA Protection/Credential Guard) hoặc trích xuất blob và tệp Master Key. Đối với tấn công truy cập đĩa ngoại tuyến (offline disk access - tháo ổ cứng đọc trực tiếp), dữ liệu user-scope vẫn bị khóa bởi mật khẩu user nếu không biết mật khẩu, nhưng với machine-scope hoặc khi không có mã hóa toàn ổ đĩa, kẻ tấn công có quyền đọc registry/SAM/SECURITY hive offline có thể trích xuất LSA secrets để giải mã machine-scope DPAPI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế bảo vệ máy trạm bằng BitLocker, Secure Boot và kiểm soát đăng nhập như thế nào để bổ sung cho DPAPI khi thiết bị bị mất?"
+        knowledge: "DPAPI không đủ bảo vệ thiết bị bị mất cắp vật lý trước tấn công offline nếu ổ đĩa chưa mã hóa (đặc biệt với machine-scope DPAPI hoặc user mật khẩu yếu). Cần bật mã hóa toàn ổ đĩa BitLocker gắn với chip TPM + PIN/khôi phục an toàn, bật Secure Boot và Credential Guard để bảo vệ LSA khỏi bị đọc bộ nhớ, áp đặt chính sách mật khẩu mạnh/Windows Hello for Business, tự động khóa màn hình và vô hiệu hóa tự động đăng nhập (auto-logon)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định khi nào DPAPI không phù hợp làm ranh giới bảo mật duy nhất cho secret có giá trị cao hoặc cần chia sẻ xuyên máy như thế nào?"
+        knowledge: "Không nên dùng DPAPI làm cơ chế duy nhất khi: (1) Bí mật phải chia sẻ đồng bộ trên cụm nhiều máy chủ không dùng chung AD hoặc đa nền tảng (Linux/container + Windows); (2) Cần phân tách quyền theo từng ứng dụng trên cùng một user desktop trước mã độc user-mode; (3) Cần audit chi tiết từng lần lấy secret hoặc thu hồi tức thì từ xa; hoặc (4) Giá trị bí mật quá cao cần bảo vệ ở mức phần cứng HSM/KMS ngoài hay yêu cầu nhập xác thực trực tiếp (MFA/passphrase) không lưu trên máy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Xoay vòng, vận hành, Telemetry, Audit và ứng phó sự cố"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng quy trình rotate secret được bọc bằng DPAPI như thế nào khi ứng dụng thay đổi định dạng dữ liệu hoặc thuật toán mã hóa?"
+        knowledge: "Quá trình xoay vòng gồm hai mức: bản thân giá trị secret nghiệp vụ (API key, DB password) cần được xoay tại nguồn cấp rồi bọc lại thành blob mới; còn khi đổi định dạng blob hoặc nâng cấp từ DPAPI lên DPAPI-NG/envelope AES-GCM, cần hỗ trợ cơ chế đọc đa phiên bản (dual-read) dựa trên trường `format_version` trong header. Ứng dụng giải mã blob cũ, bọc lại sang định dạng mới bằng thao tác ghi nguyên tử (atomic replace), kiểm chứng đọc lại thành công rồi mới ngừng hỗ trợ định dạng cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế rollback khi blob mới đã được ghi nhưng phiên bản ứng dụng cũ không thể đọc được như thế nào?"
+        knowledge: "Để có thể rollback an toàn khi hạ cấp ứng dụng, trước khi ghi đè blob định dạng mới phải tạo bản sao dự phòng có kiểm soát (hoặc giữ song song trường/tệp phiên bản cũ trong thời gian canary với cùng ACL nghiêm ngặt), không xóa ngay dữ liệu cũ cho tới khi bản phát hành mới ổn định. Nếu buộc phải rollback về phiên bản ứng dụng cũ, khôi phục cặp cấu hình/blob tương thích của phiên bản đó (hoặc dùng công cụ hạ cấp chạy ở cùng ngữ cảnh danh tính) rồi xóa bản sao dự phòng dư thừa sau khi ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xử lý lỗi unprotect hàng loạt sau một bản cập nhật Windows, thay đổi profile hoặc thay đổi danh tính dịch vụ như thế nào?"
+        knowledge: "Quy trình xử lý sự cố hàng loạt bắt đầu bằng việc phân tách phạm vi (chỉ một máy, một nhóm user hay toàn bộ cụm) và thu thập mã lỗi Win32 `GetLastError()` cùng trạng thái `LoadUserProfile`, SID tiến trình và tính toàn vẹn thư mục `Microsoft\\Protect`. Nếu do đổi service account hoặc chưa load profile, khôi phục cấu hình tài khoản/profile đúng hoặc chạy migration từ ngữ cảnh cũ; nếu do mất Master Key sau cập nhật/rebuild không có backup, kích hoạt quy trình tái cấp phát secret/credential từ hệ thống nguồn thay vì để dịch vụ retry gây nghẽn LSASS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xây dựng telemetry cho lỗi CryptProtectData và CryptUnprotectData như thế nào để chẩn đoán mà không ghi blob, entropy hoặc plaintext vào log?"
+        knowledge: "Telemetry chỉ ghi nhận metadata chẩn đoán an toàn: tên hàm (`CryptProtectData`/`CryptUnprotectData`), mã lỗi Win32/HRESULT, scope đang dùng (user/machine/dpapi-ng), phiên bản định dạng blob, độ dài `cbData`, định danh tài khoản dịch vụ/SID (hoặc tên cấu hình không nhạy cảm) và đường dẫn tệp đích. Tuyệt đối cấm ghi nội dung plaintext, byte thô của blob, chuỗi `szDataDescr` nếu có rủi ro hoặc giá trị optional entropy vào log, crash dump hay telemetry tập trung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế audit cho thao tác bảo vệ và mở secret như thế nào để truy vết ứng dụng, user, máy và thời điểm mà không làm lộ nội dung?"
+        knowledge: "Ở tầng hệ điều hành, có thể bật Windows Security Event Auditing cho sự kiện thao tác DPAPI (như Event ID `4692`/`4693`/`4694`/`4695` liên quan tới backup/recovery/protect/unprotect master key) và kết hợp flag `CRYPTPROTECT_AUDIT` (khi chính sách bảo mật yêu cầu) cùng NTFS Object Access auditing trên thư mục chứa blob. Ở tầng ứng dụng, ghi structured audit log gồm timestamp UTC, tên máy, user/service SID, tên tiến trình và kết quả thành công/thất bại đẩy ra SIEM ngoài, không bao gồm payload bí mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phát hiện hành vi bất thường khi một tiến trình gọi unprotect với tần suất cao hoặc từ vị trí lưu trữ không mong đợi như thế nào?"
+        knowledge: "Kết hợp giám sát EDR/Sysmon và log bảo mật Windows để phát hiện hành vi bất thường: tiến trình lạ (như script engine, trình duyệt không liên quan hoặc binary chưa ký từ thư mục `%TEMP%`) truy cập tệp trong `%APPDATA%\\Microsoft\\Protect\\` hoặc tệp blob của ứng dụng khác; tần suất gọi RPC tới DPAPI/LSASS tăng đột biến; hoặc truy vấn `BackupKey` RPC bất thường tới Domain Controller. Thiết lập cảnh báo SIEM và cô lập tiến trình/máy trạm ngay khi phát hiện dấu hiệu thu thập thông tin xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn ứng phó thế nào khi phát hiện malware đã đọc được plaintext sau khi ứng dụng gọi CryptUnprotectData và cần xác định phạm vi bí mật bị lộ?"
+        knowledge: "Vì DPAPI không ngăn được malware chạy cùng user context, khi phát hiện xâm nhập phải coi *toàn bộ bí mật* mà user/máy đó có quyền giải mã DPAPI (lẫn các blob và tệp Master Key trên máy) đều có nguy cơ đã bị đọc. Quy trình ứng phó gồm: cô lập máy nhiễm và thu thập bằng chứng pháp y, kiểm kê toàn bộ blob/ứng dụng thuộc user hoặc machine scope trên máy đó, thu hồi và xoay vòng ngay mọi API key, mật khẩu, refresh token và chứng chỉ nằm trong các blob đó tại hệ thống đích, rồi mới rebuild máy sạch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Kiểm thử, tài liệu vận hành và tiêu chí đánh giá áp dụng DPAPI"
+    questions:
+      - index: 0
+        question: "Bạn kiểm thử DPAPI trên các phiên bản Windows, loại tài khoản, profile roaming và trạng thái domain khác nhau như thế nào?"
+        knowledge: "Xây dựng ma trận kiểm thử đa cấu hình bao gồm: các phiên bản Windows client/server đang hỗ trợ, tài khoản local vs domain user vs gMSA/virtual account, chế độ roaming profile so với local profile, Windows service ở Session 0 với `LoadUserProfile` bật/tắt, và trạng thái máy kết nối DC trực tiếp so với offline/cached logon. Kiểm thử cả luồng protect, unprotect và hành vi sau khi khởi động lại máy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xây dựng kiểm thử âm tính cho sai user, sai entropy, blob bị sửa, profile thiếu và quyền file không hợp lệ ra sao?"
+        knowledge: "Bộ kiểm thử âm tính (negative testing) cần xác minh hệ thống từ chối an toàn và trả mã lỗi đúng kỳ vọng trong các trường hợp: giải mã user-scope blob từ tài khoản Windows khác, truyền sai hoặc thiếu optional entropy, lật 1 bit hoặc cắt cụt blob để kiểm tra xác thực toàn vẹn, chạy trong tiến trình dịch vụ chưa load profile, và đặt ACL quá rộng hoặc thiếu quyền đọc trên tệp blob để kiểm chứng xử lý lỗi lẫn cảnh báo bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế kiểm thử khôi phục sau password reset, account migration, máy rebuild và domain recovery như thế nào để tìm lỗi trước production?"
+        knowledge: "Diễn tập các kịch bản vòng đời thực tế trên môi trường lab AD: thực hiện user self-service password change so với administrative password reset (cả online lẫn offline trước DC) để kiểm chứng khả năng mở lại Master Key; chạy quy trình chuyển đổi blob khi đổi service account; rebuild lại máy trạm rồi khôi phục profile/System State; và kiểm thử khôi phục Domain Controller từ backup để xác nhận Domain Backup Key vẫn giải mã được dữ liệu cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lập tài liệu vận hành DPAPI như thế nào để đội hỗ trợ phân biệt lỗi API, lỗi profile, lỗi quyền và mất master key?"
+        knowledge: "Runbook vận hành cần lập bảng tra cứu nhanh theo triệu chứng và mã lỗi Win32: phân tách lỗi quyền file/registry (`ERROR_ACCESS_DENIED`), lỗi profile chưa nạp hoặc sai ngữ cảnh dịch vụ (`NTE_BAD_KEY_STATE` / `ERROR_NO_SUCH_LOGON_SESSION`), lỗi blob hỏng/sai entropy (`ERROR_INVALID_DATA`), và lỗi mất Master Key/không liên lạc được DC khi reset mật khẩu. Tài liệu phải hướng dẫn rõ các bước kiểm tra an toàn (kiểm tra ACL, SID, trạng thái `Protect` folder, log DC) và tuyệt đối cấm đề nghị hạ cấp quyền bảo mật để chữa cháy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định tiêu chí chấp nhận DPAPI cho một ứng dụng desktop hoặc dịch vụ dựa trên threat model, khả năng backup và yêu cầu khôi phục nào?"
+        knowledge: "DPAPI chỉ được chấp nhận khi thỏa mãn đồng thời các tiêu chí kiến trúc: bí mật mang tính cục bộ một nút (hoặc dùng DPAPI-NG nếu chạy trên cụm AD domain-joined), threat model chấp nhận ranh giới bảo vệ ở cấp Windows user/machine và có biện pháp chống malware/BitLocker đi kèm, ứng dụng dùng đúng scope kèm ACL least privilege, có chiến lược rõ ràng cho trường hợp đổi tài khoản/reset mật khẩu/chuyển máy, và có khả năng tái cấp phát bí mật nếu mất Master Key."
+        answer: ""
+        readmeRelated:
+          anchorList: []

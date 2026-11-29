@@ -1,0 +1,434 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Xác minh liên tục danh tính, MFA và trạng thái thiết bị"
+    cases:
+      - index: 0
+        situation: "Một tập đoàn có nhiều văn phòng kết nối qua mạng riêng và mặc định cho phép người dùng truy cập mọi máy chủ nội bộ sau khi vào VPN; sau khi một máy trạm bị chiếm quyền, nhóm an ninh phát hiện attacker di chuyển ngang qua nhiều phân đoạn mà không cần xác minh lại danh tính."
+        resolve: "Chuyển từ mô hình cấp quyền theo mạng VPN rộng sang Zero Trust Network Access (ZTNA) cấp quyền theo từng ứng dụng cụ thể dựa trên danh tính người dùng và trạng thái thiết bị: xóa route mặc định vào toàn mạng nội bộ, tách phân đoạn các vùng máy chủ (microsegmentation) và bắt buộc mọi truy cập vào từng ứng dụng nhạy cảm phải đi qua Policy Enforcement Point để xác minh lại token, device posture và quyền sở hữu trước khi cho phép kết nối."
+        knowledge: "Nguyên lý cốt lõi của Zero Trust (NIST SP 800-207) là 'Never Trust, Always Verify' — vị trí trên mạng riêng hay VPN không mang lại sự tin cậy mặc nhiên. Khi cấp quyền phẳng theo kết nối VPN, một máy trạm bị xâm nhập sẽ dễ dàng thực hiện lateral movement sang toàn bộ hạ tầng nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhân viên đăng nhập bằng tài khoản hợp lệ từ laptop cá nhân chưa được quản lý; hệ thống hiện chỉ kiểm tra mật khẩu và vị trí mạng nên không đánh giá mã hóa ổ đĩa, bản vá hay trạng thái bảo vệ thiết bị trước khi cấp quyền truy cập dữ liệu nhạy cảm."
+        resolve: "Triển khai kiểm tra Device Posture kết hợp Conditional Access tại Policy Enforcement Point: tích hợp IdP với hệ thống MDM/UEM và EDR để thu thập tín hiệu thực tế của thiết bị (trạng thái quản lý, mã hóa đĩa, mức bản vá OS, tình trạng EDR/firewall, chứng thư thiết bị). Thiết lập chính sách phân tầng: chặn hoặc chỉ cho phép truy cập ứng dụng mức độ thấp (chỉ xem trên trình duyệt qua VDI/browser isolation không cho tải file) đối với thiết bị chưa quản lý, và bắt buộc thiết bị đạt chuẩn compliant + MFA mạnh mới được chạm dữ liệu nhạy cảm."
+        knowledge: "Xác thực danh tính người dùng mới chỉ chứng minh 'ai đang gọi', chưa chứng minh môi trường thực thi có sạch và an toàn hay không. Trong Zero Trust, quyết định cấp quyền phải đánh giá đồng thời cả User Identity lẫn Device Trust/Posture và mức độ nhạy cảm của tài nguyên đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một tài khoản quản trị bị đánh cắp qua phishing nhưng attacker đăng nhập từ thiết bị chưa từng đăng ký; chính sách hiện tại chỉ yêu cầu MFA một lần khi tạo phiên và không đánh giá lại rủi ro trong phiên quản trị kéo dài."
+        resolve: "Siết chặt chính sách truy cập quản trị: bắt buộc đăng nhập quản trị chỉ từ thiết bị đã đăng ký/quản lý (managed device có chứng thư phần cứng/TPM), rút ngắn thời gian sống của phiên quản trị (short session lifetime), yêu cầu Step-Up MFA cho các thao tác nhạy cảm và bật đánh giá rủi ro liên tục (Continuous Access Evaluation) để tự động thu hồi hoặc ép xác thực lại ngay khi thiết bị, IP hoặc hành vi phiên thay đổi bất thường."
+        knowledge: "Phiên quản trị kéo dài chỉ kiểm tra MFA một lần tại thời điểm đăng nhập (static point-in-time auth) tạo ra cửa sổ rủi ro lớn nếu phiên bị chiếm hoặc đăng nhập từ thiết bị lạ. Nguyên tắc Zero Trust đòi hỏi xác minh liên tục theo ngữ cảnh và rút ngắn thời gian hiệu lực của đặc quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một tổ chức triển khai MFA nhưng vẫn cho phép xác thực bằng mã dùng một lần qua SMS đối với nhóm quản trị; chiến dịch phishing giả mạo trang đăng nhập có thể thu thập thông tin xác thực và mã xác nhận trong cùng một phiên."
+        resolve: "Loại bỏ hoàn toàn SMS OTP (và các phương thức OTP dễ bị chặn/phishing trung gian) khỏi nhóm tài khoản quản trị và người dùng truy cập hệ thống nhạy cảm; bắt buộc chuyển sang MFA chống lừa đảo (Phishing-Resistant MFA) theo chuẩn FIDO2/WebAuthn hoặc chứng thư thiết bị gắn phần cứng (PKI/Smartcard/TPM). Đồng thời tắt tùy chọn hạ cấp về SMS khi đăng nhập và đào tạo nhận diện phishing."
+        knowledge: "SMS OTP không có cơ chế ràng buộc tên miền (origin binding) nên hoàn toàn dễ bị đánh cắp theo thời gian thực qua tấn công Adversary-in-the-Middle (AiTM proxy phishing) hoặc SIM swapping. FIDO2/WebAuthn ký thử thách gắn chặt với đúng origin đích nên vô hiệu hóa trang giả mạo ngay cả khi người dùng bị lừa nhập mật khẩu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một thiết bị được đánh dấu compliant khi kiểm tra buổi sáng nhưng người dùng tắt EDR và thay đổi cấu hình bảo mật vào buổi chiều; cổng truy cập vẫn sử dụng trạng thái cũ trong nhiều giờ do bộ nhớ đệm chưa hết hạn."
+        resolve: "Giảm TTL cache trạng thái device posture tại PEP/IdP xuống mức ngắn phù hợp rủi ro (vài phút thay vì nhiều giờ) và triển khai đường đẩy sự kiện thời gian thực (event-driven webhook/Continuous Access Evaluation - CAE) từ EDR/MDM tới Policy Engine. Ngay khi EDR bị tắt hoặc cấu hình bảo mật lệch chuẩn, sự kiện thay đổi trạng thái lập tức cập nhật mức rủi ro thiết bị tại PIP và kích hoạt thu hồi hoặc hạ quyền các phiên đang mở."
+        knowledge: "Khoảng trễ làm mới trạng thái giữa lúc thiết bị bị thay đổi cấu hình và lúc cổng truy cập phát hiện tạo ra lỗ hổng TOCTOU (Time-of-Check to Time-of-Use) trong kiểm soát truy cập động. Kiến trúc Zero Trust hiệu quả kết hợp cache ngắn hạn với cơ chế phát tín hiệu thu hồi theo sự kiện (push-based posture invalidation)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một laptop công ty bị mất nhưng chứng thư thiết bị vẫn còn hiệu lực và phiên truy cập SaaS chưa bị thu hồi; nhóm hỗ trợ chưa có quy trình liên kết việc báo mất thiết bị với thu hồi danh tính và phiên đang hoạt động."
+        resolve: "Tự động hóa quy trình ứng phó mất thiết bị (Lost Device Playbook) tích hợp giữa ITSM/Helpdesk, MDM, PKI nội bộ và IdP: ngay khi đánh dấu thiết bị là `lost`/`stolen` trên MDM, hệ thống tự động (1) thu hồi chứng thư thiết bị trên CA (đẩy CRL/OCSP), (2) đánh dấu trạng thái thiết bị non-compliant trong PIP, (3) thu hồi toàn bộ SSO session, refresh token và OAuth grant gắn với thiết bị đó trên IdP và các ứng dụng SaaS hỗ trợ CAE/SCIM, đồng thời phát lệnh xóa dữ liệu từ xa (remote wipe)."
+        knowledge: "Nếu mất thiết bị vật lý mà chứng thư số hoặc refresh token vẫn hoạt động, kẻ nhặt/đánh cắp thiết bị có thể tiếp tục truy cập ứng dụng mà không cần đăng nhập lại. Thu hồi liên đới (coordinated revocation) giữa lớp quản lý thiết bị, lớp PKI và lớp phiên danh tính là bắt buộc để chấm dứt rủi ro ngay lập tức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Đánh giá rủi ro phiên liên tục, BYOD và đồng bộ Offboarding"
+    cases:
+      - index: 0
+        situation: "Một doanh nghiệp cho phép BYOD để nhân viên truy cập tài liệu nội bộ nhưng công cụ quản lý thiết bị yêu cầu thu thập quá nhiều dữ liệu cá nhân; nhân viên tìm cách gỡ agent và tổ chức phải cân bằng quyền riêng tư với bằng chứng về posture."
+        resolve: "Áp dụng mô hình quản lý ứng dụng tách biệt dữ liệu (Mobile Application Management - MAM / Work Profile containerization) hoặc truy cập qua trình duyệt doanh nghiệp/VDI cô lập thay vì ép MDM toàn thiết bị (full device enrollment) trên thiết bị cá nhân BYOD. Giới hạn phạm vi thu thập của agent chỉ ở các tín hiệu bảo mật tối thiểu cần thiết cho posture (trạng thái khóa màn hình, mã hóa, phiên bản OS, jailbreak/root, bảo vệ ứng dụng công việc) với thông báo minh bạch và chính sách chỉ cho phép đọc tài liệu trong container được bảo vệ (chặn sao chép/tải xuống vùng cá nhân)."
+        knowledge: "Cân bằng giữa bảo mật và quyền riêng tư giúp tăng mức độ tuân thủ thực tế của người dùng BYOD (tránh tình trạng tìm cách né tránh kiểm soát). Phân tách vùng dữ liệu công việc (work container) kết hợp đánh giá tín hiệu posture tối thiểu vừa bảo vệ tài sản doanh nghiệp vừa không xâm phạm dữ liệu cá nhân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhà thầu chỉ làm việc trong ba tuần nhưng tài khoản, chứng thư thiết bị và quyền truy cập vẫn tồn tại sau khi hợp đồng kết thúc; hệ thống quản lý nhân sự và nền tảng danh tính không đồng bộ sự kiện offboarding."
+        resolve: "Tích hợp tự động hệ thống quản lý nhân sự/hợp đồng (HRIS/Vendor Portal) với IdP và PKI (qua SCIM/IAM workflow): bắt buộc gán `end_date` hữu hạn ngay lúc tạo tài khoản nhà thầu (time-bound access) và kích hoạt tự động workflow offboarding khi hợp đồng hết hạn hoặc chấm dứt sớm để đồng thời khóa tài khoản, xóa quyền nhóm, thu hồi chứng thư thiết bị và hủy tất cả phiên/token đang hoạt động."
+        knowledge: "Quản trị danh tính thủ công dựa vào email thông báo rời đi thường bỏ sót nhà thầu ngắn hạn, tạo ra các tài khoản mồ côi mang quyền truy cập tồn dư. Đồng bộ tự động vòng đời nhân sự (HR-driven IGA) kết hợp cấp quyền có thời hạn (expiration by default) là trụ cột kiểm soát danh tính trong Zero Trust."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một người dùng đăng nhập thành công từ địa điểm quen thuộc nhưng vài phút sau xuất hiện request tải dữ liệu lớn từ một quốc gia khác; hệ thống chỉ đánh giá rủi ro tại thời điểm đăng nhập và không có cơ chế đánh giá hành vi trong phiên."
+        resolve: "Triển khai Đánh giá Rủi ro Liên tục Trong Phiên (In-Session Continuous Risk Evaluation / CAEP): đẩy telemetry từ API gateway, CASB/proxy và DLP về Risk Engine theo thời gian thực để phát hiện các tín hiệu bất thường sau đăng nhập như impossible travel, thay đổi ASN/IP đột ngột, hoặc khối lượng tải dữ liệu tăng vọt bất thường. Khi điểm rủi ro vượt ngưỡng, tự động thu hồi phiên ngay lập tức (terminate session), chặn tải dữ liệu và yêu cầu xác thực lại bằng MFA mạnh trên thiết bị tin cậy."
+        knowledge: "Đánh giá rủi ro chỉ tại thời điểm đăng nhập (authentication-time check) không thể phát hiện hành vi đánh cắp token phiên (session hijacking) hoặc lạm dụng quyền diễn ra sau khi phiên đã thiết lập. Giám sát hành vi liên tục biến quyền truy cập từ trạng thái tĩnh suốt đời phiên thành quyền động có thể thu hồi tức thì."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một phiên truy cập tài chính được tạo khi thiết bị đạt posture tốt; sau đó thiết bị mất kết nối quản lý và người dùng thay đổi mạng liên tục nhưng phiên vẫn giữ nguyên quyền cho đến khi hết hạn cố định."
+        resolve: "Áp dụng chính sách phiên thích ứng theo ngữ cảnh (Adaptive Session Policy) cho hệ thống tài chính: cấu hình thời hạn phiên ngắn, bắt buộc tái đánh giá (re-evaluation) khi thay đổi thuộc tính ngữ cảnh mạng hoặc khi heartbeat trạng thái thiết bị quá ngưỡng timeout (ví dụ mất tín hiệu kiểm tra posture quá 15 phút). Nếu thiết bị mất trạng thái compliant đã xác minh hoặc đổi mạng sang vùng rủi ro cao, hạ cấp ngay quyền phiên sang chỉ đọc hoặc ngắt phiên yêu cầu xác thực lại."
+        knowledge: "Trong kiến trúc Zero Trust, một phiên truy cập được cấp phát không phải là cam kết bất biến cho tới khi hết hạn cố định `exp`. Mức tin cậy của phiên phải tỷ lệ thuận với độ mới và tính liên tục của bằng chứng danh tính, thiết bị và ngữ cảnh mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Kiến trúc PDP/PEP/PIP, Default Deny và chứng thư thiết bị"
+    cases:
+      - index: 0
+        situation: "Một policy decision point đánh giá danh tính, thiết bị và tài nguyên rồi trả quyết định cho policy enforcement point; do cache quyết định quá lâu, quyền vừa bị thu hồi vẫn được áp dụng tại một số cổng truy cập."
+        resolve: "Giảm TTL của decision cache tại các PEP xuống ngưỡng rất ngắn phù hợp với độ nhạy cảm của tài nguyên (hoặc tắt cache đối với thao tác quản trị/tài chính nhạy cảm), đồng thời thiết kế kênh vô hiệu hóa cache chủ động (event-driven policy/session revocation push qua message bus/SSE/CAEP) từ PDP tới tất cả các PEP ngay khi phát sinh sự kiện thu hồi quyền hoặc thay đổi trạng thái người dùng/thiết bị."
+        knowledge: "Trong kiến trúc PDP/PEP (NIST SP 800-207), PEP chịu trách nhiệm thực thi quyết định của PDP tại từng điểm truy cập; cache quyết định dài hạn tại PEP giúp giảm độ trễ nhưng tạo ra cửa sổ trễ thu hồi (revocation lag). Kết hợp bounded short TTL với thông báo đẩy xóa cache bảo đảm tính nhất quán bảo mật trên toàn bộ cổng thực thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một policy information point lấy nhóm người dùng từ thư mục nhân sự và mức rủi ro thiết bị từ hệ thống endpoint; hai nguồn cập nhật không cùng thời điểm khiến chính sách nhận một thuộc tính đã lỗi thời để cấp quyền."
+        resolve: "Bổ sung dấu thời gian làm mới (`last_updated_at`) và ngưỡng tuổi dữ liệu tối đa (freshness SLA / max-age) vào từng thuộc tính mà PIP cung cấp cho PDP: nếu một thuộc tính quan trọng (như trạng thái nhân sự hoặc điểm rủi ro EDR) quá cũ hoặc không đồng bộ kịp, PDP đánh dấu tín hiệu đó là `stale/unknown` và xử lý theo hướng hạ cấp tin cậy (yêu cầu step-up MFA hoặc từ chối đối với tài nguyên cao). Tối ưu đồng bộ giữa HR/directory và endpoint telemetry bằng webhook sự kiện thay vì chỉ polling theo chu kỳ dài."
+        knowledge: "PDP chỉ ra quyết định chính xác khi dữ liệu đầu vào từ các Policy Information Point (PIP) có độ tin cậy và độ mới đồng nhất. Thuộc tính lỗi thời (attribute staleness) do độ trễ đồng bộ bất đối xứng giữa các nguồn dữ liệu là nguyên nhân phổ biến gây cấp quyền sai trong hệ thống ABAC/Zero Trust."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một chính sách Zero Trust được cấu hình theo hướng cho phép nếu không có quy tắc từ chối khớp; khi một ứng dụng mới chưa có policy cụ thể được đưa vào hệ thống, người dùng ngoài nhóm dự kiến vẫn truy cập được."
+        resolve: "Chuyển cấu hình mặc định của Policy Engine sang Deny by Default (Default Deny): mọi tài nguyên hoặc ứng dụng mới khi đưa vào kiểm soát phải bị từ chối mặc định trừ khi tồn tại một quy tắc `Allow` tường minh khớp đồng thời danh tính, thiết bị và ngữ cảnh yêu cầu. Tích hợp kiểm tra tự động trong pipeline CI/CD (Policy-as-Code test) chặn triển khai ứng dụng mới nếu chưa khai báo đầy đủ policy truy cập hợp lệ."
+        knowledge: "Nguyên tắc Default Deny (Fail-Safe Defaults) là điều kiện tiên quyết của Zero Trust: quyền truy cập chỉ được cấp theo danh sách cho phép tường minh (allowlist), không bao giờ theo kiểu mặc định cho phép rồi dùng denylist vá lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng legacy không hỗ trợ xác thực hiện đại cần tiếp tục hoạt động trong khi tổ chức triển khai Zero Trust; nhóm hạ tầng chưa xác định được điểm đặt enforcement phù hợp để bảo vệ ứng dụng mà không thay đổi mã nguồn."
+        resolve: "Đặt một Identity-Aware Proxy (IAP / Zero Trust Reverse Proxy) làm Policy Enforcement Point ngay phía trước ứng dụng legacy và chặn toàn bộ đường mạng truy cập trực tiếp vào ứng dụng (chỉ cho phép kết nối từ IAP tới ứng dụng qua mạng cô lập/host firewall). IAP thực hiện toàn bộ bước xác thực hiện đại (OIDC/SAML + MFA chống phishing), kiểm tra device posture và policy rồi chuyển tiếp lưu lượng đã xác thực kèm danh tính tối thiểu (hoặc credential broker nội bộ được bảo vệ) tới ứng dụng legacy mà không cần sửa mã nguồn."
+        knowledge: "Khi ứng dụng legacy chưa thể nâng cấp xác thực gốc, mô hình Enclave / Identity-Aware Proxy đóng gói bên ngoài cho phép áp đặt các lớp kiểm soát Zero Trust tại ranh giới sát ứng dụng nhất, biến ứng dụng cũ từ mục tiêu phơi nhiễm trực tiếp thành tài nguyên chỉ truy cập được qua PEP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một quyết định truy cập bị từ chối vì posture thiết bị không đạt nhưng log chỉ ghi mã lỗi chung; bộ phận hỗ trợ không thể phân biệt lỗi chứng thư, thiếu bản vá, rủi ro danh tính hay policy sai."
+        resolve: "Chuẩn hóa cấu trúc log quyết định của PDP/PEP theo schema chi tiết nhưng an toàn: ghi lại đầy đủ `decision` (ALLOW/DENY), `matched_policy_id`, `reason_code` cụ thể (ví dụ `DEVICE_PATCH_OUTDATED`, `CERT_REVOKED`, `RISK_SCORE_HIGH`, `MISSING_MFA`, `NO_ALLOW_POLICY`), `user_id`, `device_id`, `resource_id` và `correlation_id`. Hiển thị thông báo hướng dẫn khắc phục rõ ràng (remediation hint) cho người dùng cuối (như yêu cầu bật lại EDR hoặc cập nhật OS) để giảm tải cho helpdesk mà không lộ chi tiết nội bộ nhạy cảm cho bên ngoài."
+        knowledge: "Khả năng quan sát và giải thích quyết định (Policy Observability & Explainability) quyết định thành công vận hành của Zero Trust. Mã lỗi chung chung làm chậm quá trình xử lý sự cố người dùng hợp lệ, khiến các nhóm dễ phản đối hoặc yêu cầu mở ngoại lệ hạ thấp bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một tổ chức dùng vai trò phòng ban để cấp quyền truy cập tài liệu nhưng nhân viên thường xuyên tham gia dự án liên phòng ban; việc thêm vai trò làm tăng quyền quá mức và không phản ánh mức nhạy cảm của từng tài liệu."
+        resolve: "Chuyển từ mô hình RBAC thô theo phòng ban sang kết hợp RBAC + ABAC (Attribute-Based Access Control): đánh nhãn phân loại dữ liệu cho từng tài liệu/không gian dự án (`classification`, `project_id`, `owner`), đồng thời lấy thuộc tính dự án hiện hành và trạng thái thiết bị để cấp quyền động chính xác theo từng dự án có thời hạn kết thúc (project expiration). Nhờ đó nhân viên tham gia dự án liên phòng ban chỉ xem được đúng tài liệu của dự án đó trên thiết bị đạt chuẩn mà không kế thừa toàn bộ tài liệu phòng ban khác."
+        knowledge: "RBAC thuần túy theo chức danh/phòng ban nhanh chóng bùng nổ số lượng vai trò (role explosion) và gây tích lũy đặc quyền khi nhân sự làm việc chéo nhóm. ABAC đánh giá thuộc tính động của chủ thể, tài nguyên và ngữ cảnh môi trường giúp thực thi đặc quyền tối thiểu sát với thực tế nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một thiết bị được xác minh là do công ty sở hữu nhưng người dùng đăng nhập trên thiết bị đó bằng tài khoản cá nhân; hệ thống gộp danh tính thiết bị với danh tính người dùng và cấp quyền dựa trên niềm tin không đúng đối tượng."
+        resolve: "Tách biệt hoàn toàn hai trục xác thực và đánh giá độc lập tại PDP: (1) Device Identity & Posture (xác minh bằng chứng thư thiết bị/TPM do MDM cấp) và (2) User Identity (xác minh tài khoản doanh nghiệp thuộc tenant tổ chức, bắt buộc khớp chính sách không cho phép đăng nhập tài khoản cá nhân công cộng vào tài nguyên công ty hoặc giới hạn tenant restrictions). Quy tắc `Allow` phải yêu cầu cả hai trục đồng thời thỏa mãn (AND logic) thay vì gộp chung hoặc tin cậy một chiều theo thiết bị."
+        knowledge: "Trong Zero Trust, tin cậy thiết bị không thay thế tin cậy người dùng và ngược lại (Independent Verification of User and Device). Gộp hai danh tính khiến một thiết bị công ty hợp lệ có thể trở thành điểm truy cập cho tài khoản cá nhân hoặc tài khoản bên ngoài chưa được ủy quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một nhà sản xuất thiết bị cung cấp attestation chứng minh trạng thái khởi động an toàn nhưng chuỗi chứng thư gốc không được cập nhật sau đợt thay đổi nhà cung cấp; cổng truy cập cần xác định thiết bị nào còn có thể được tin cậy."
+        resolve: "Xây dựng quy trình quản trị Trust Store cho Hardware/Device Attestation: kiểm kê toàn bộ chuỗi Root/Intermediate CA của nhà sản xuất thiết bị và kiểm tra trạng thái thu hồi/hết hạn định kỳ, chỉ giữ trong trust store danh sách các chứng thư gốc nhà cung cấp hiện còn hiệu lực và được phê duyệt. Khi thay đổi nhà cung cấp hoặc phát hiện chuỗi CA cũ ngừng tin cậy, lập tức cập nhật trust store của dịch vụ xác minh attestation và chuyển các thiết bị dùng chuỗi cũ chưa xác minh sang luồng tái cấp chứng thư thiết bị hoặc cách ly hạn chế quyền cho đến khi xác minh lại."
+        knowledge: "Device Attestation dựa vào phần cứng (TPM/Secure Enclave) chỉ đáng tin cậy khi chuỗi chứng thư gốc xác minh chữ ký attestation được duy trì cập nhật và không chứa CA lỗi thời/bị thu hồi. Quản trị trust anchor lỏng lẻo làm sai lệch kết quả đánh giá tính toàn vẹn phần cứng thiết bị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một chứng thư thiết bị hết hạn trong lúc nhân viên đang làm việc từ xa và không thể kết nối mạng nội bộ để gia hạn; quy trình hiện tại không có đường cấp lại chứng thư an toàn khi thiết bị ở ngoài văn phòng."
+        resolve: "Triển khai hạ tầng cấp phát và gia hạn chứng thư qua Internet an toàn thông qua SCEP/EST/ACME proxy hoặc Cloud PKI tích hợp với MDM/IdP: thiết bị từ xa tự động gia hạn chứng thư trước khi hết hạn (khi đạt 70–80% vòng đời) bằng cách xác thực qua chứng thư hiện tại đang còn hạn hoặc xác thực qua phiên MDM/IdP có MFA. Đối với trường hợp chứng thư đã trót hết hạn ở ngoài văn phòng, cung cấp quy trình cấp lại có kiểm soát qua xác thực MFA mạnh của người dùng kết hợp attestation thiết bị trên MDM trước khi cấp chứng thư mới."
+        knowledge: "Kiến trúc Zero Trust xem Internet công cộng là môi trường mặc định cho người dùng làm việc từ xa, nên mọi dịch vụ vòng đời bảo mật thiết bị (MDM check-in, gia hạn chứng thư, đánh giá posture) phải vận hành an toàn qua Internet có xác thực mạnh thay vì phụ thuộc vào kết nối mạng văn phòng nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Bảo vệ Workload, Service Mesh và vi phân đoạn mạng"
+    cases:
+      - index: 0
+        situation: "Một workload chạy trên cloud dùng access key dài hạn được nhúng trong cấu hình triển khai; khi một máy ảo bị xâm nhập, attacker có thể sao chép credential và gọi dịch vụ khác ngoài phạm vi ứng dụng."
+        resolve: "Loại bỏ hoàn toàn access key dài hạn khỏi tệp cấu hình và thay bằng Cloud Managed Identity / IAM Role gắn trực tiếp vào máy ảo hoặc workload (kèm bắt buộc IMDSv2 để chống SSRF đánh cắp metadata token). Thu hẹp chính sách quyền của role đó chỉ gồm đúng tài nguyên và thao tác ứng dụng thực sự cần, đồng thời thu hồi ngay các access key tĩnh cũ đã tồn tại."
+        knowledge: "Access key tĩnh dài hạn vi phạm nguyên tắc credential ngắn hạn và cô lập workload của Zero Trust, khiến việc chiếm quyền một máy ảo kéo theo khả năng sử dụng bí mật đó từ bên ngoài hạ tầng. Workload Identity gắn với hạ tầng cấp token ngắn hạn tự xoay vòng và giảm đáng kể bán kính ảnh hưởng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ cần truy cập tài nguyên ở hai cloud provider nhưng mỗi bên yêu cầu credential riêng; nhóm nền tảng muốn dùng workload identity federation nhưng chưa thiết kế cách ràng buộc subject, audience và thời hạn token."
+        resolve: "Thiết lập chuẩn thiết kế Workload Identity Federation liên đám mây: (1) dùng danh tính gốc đáng tin cậy tại nơi workload chạy (ví dụ SPIFFE SVID hoặc OIDC token của cloud/Kubernetes nguồn), (2) đặt `aud` riêng biệt khớp chính xác với định danh của từng cloud provider đích để ngăn phát lại token giữa hai cloud, (3) trên trust policy của từng cloud đích ràng buộc khớp chặt `iss`, `aud` và chính xác `sub` của đúng workload được phép (không dùng wildcard), và (4) giới hạn thời hạn token ngắn (5–60 phút) kèm quyền tối thiểu trên từng cloud."
+        knowledge: "Workload Identity Federation (OIDC/SPIFFE) thay thế bí mật tĩnh xuyên đám mây bằng cơ chế trao đổi token ngắn hạn dựa trên lòng tin liên kết. Ràng buộc đầy đủ ba tham số `iss`, `aud` và `sub` cùng TTL ngắn bảo đảm không xảy ra nhầm lẫn danh tính hoặc leo thang đặc quyền giữa các môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một API nội bộ yêu cầu mTLS và xác minh chứng thư của dịch vụ gọi đến; tuy nhiên, mọi dịch vụ có chứng thư hợp lệ đều được phép thực hiện thao tác quản trị mà không kiểm tra quyền trên tài nguyên."
+        resolve: "Tách biệt bước Xác thực (mTLS Authentication) với bước Ủy quyền (Service-to-Service Authorization): trích xuất danh tính workload đã xác minh từ trường SAN URI/SPIFFE ID của client certificate và áp dụng AuthorizationPolicy chi tiết theo từng dịch vụ caller, phương thức HTTP và đường dẫn API (ví dụ chỉ `admin-orchestrator` mới được gọi `/admin/*`, các dịch vụ khác bị từ chối mặc định). Tích hợp kiểm tra authorization tại sidecar proxy (service mesh) và cả lớp ứng dụng để bảo đảm phòng vệ chiều sâu."
+        knowledge: "Xác minh chuỗi tin cậy CA trong mTLS chỉ xác nhận caller là một dịch vụ hợp lệ trong hệ thống (Authentication), hoàn toàn không đồng nghĩa caller đó được phép gọi mọi API quản trị (Authorization). Thiếu phân quyền cấp dịch vụ làm lưu lượng east-west vẫn mang rủi ro di chuyển ngang sau khi một dịch vụ bất kỳ bị chiếm quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một service mesh mã hóa lưu lượng east-west bằng sidecar proxy nhưng một workload có thể mở cổng host network để bỏ qua proxy; nhóm vận hành chưa có cơ chế phát hiện và chặn đường giao tiếp ngoài mesh."
+        resolve: "Áp dụng các lớp kiểm soát chặn cứng khả năng bỏ qua sidecar proxy (mesh bypass): (1) dùng Admission Controller / Pod Security Standards cấm chạy pod với `hostNetwork: true`, `CAP_NET_ADMIN` hoặc `CAP_NET_RAW` đối với workload ứng dụng thông thường, (2) bật chế độ `STRICT` mTLS trên toàn mesh để các dịch vụ đích từ chối mọi kết nối plaintext không qua mesh, và (3) cấu hình NetworkPolicy / host firewall chỉ cho phép lưu lượng đi vào cổng ứng dụng từ chính sidecar cục bộ (`127.0.0.1`) hoặc từ proxy thuộc mesh, kết hợp giám sát flow log phát hiện lưu lượng không mã hóa."
+        knowledge: "Nếu sidecar proxy chỉ mang tính tự nguyện (permissive mTLS) hoặc container có quyền sửa mạng/dùng `hostNetwork`, kẻ tấn công chiếm được một pod vẫn có thể gọi thẳng tới IP pod khác mà không qua lớp mã hóa và kiểm soát chính sách của mesh. Phòng vệ đầy đủ đòi hỏi kết hợp chính sách `STRICT` của mesh với kiểm soát tầng mạng và runtime."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một mạng phẳng cho phép mọi máy chủ ứng dụng kết nối trực tiếp tới database, hệ thống backup và máy chủ quản trị; sau khi một dịch vụ web bị khai thác, attacker dùng các kết nối hợp lệ sẵn có để mở rộng phạm vi ảnh hưởng."
+        resolve: "Thực thi vi phân đoạn (Microsegmentation) theo mô hình Default Deny cho toàn bộ lưu lượng east-west: tách riêng vùng ứng dụng web, vùng dữ liệu (database), vùng backup (chỉ cho phép backup agent pull hoặc đẩy một chiều vào kho bất biến) và mặt phẳng quản trị (chỉ truy cập qua PAM/Bastion có MFA). Chỉ mở đường kết nối từ đúng nhóm máy chủ ứng dụng nghiệp vụ tới đúng database của nó trên cổng DB cụ thể với xác thực danh tính riêng; chặn hoàn toàn kết nối ngang giữa các máy chủ web với nhau và với vùng quản trị/backup."
+        knowledge: "Mạng phẳng tạo sẵn đường cao tốc cho kẻ tấn công thực hiện di chuyển ngang (lateral movement) ngay sau điểm xâm nhập đầu tiên (initial foothold). Microsegmentation thu hẹp tối đa các đường giao tiếp được phép xuống đúng những cặp dịch vụ thực sự cần giao tiếp với nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một doanh nghiệp triển khai microsegmentation theo địa chỉ IP tĩnh nhưng workload được tạo và thay thế liên tục; rule nhanh chóng lỗi thời, dẫn tới lúc chặn nhầm dịch vụ hợp lệ và lúc mở rộng quyền ngoài dự kiến."
+        resolve: "Chuyển từ rule microsegmentation dựa trên địa chỉ IP tĩnh sang chính sách dựa trên Danh tính và Thuộc tính Workload (Identity-based / Label-based Microsegmentation): dùng định danh mật mã (SPIFFE ID/mTLS SAN) hoặc cặp thuộc tính đã xác thực (`app`, `tier`, `env`, `namespace`, `service_account`) để viết policy, giao cho control plane của service mesh/CNI tự động cập nhật ánh xạ tới IP động hiện hành của các pod/VM. Bảo vệ nhãn/identity bằng Admission Policy để workload không thể tự gắn nhãn giả mạo."
+        knowledge: "Trong hạ tầng cloud-native đàn hồi (autoscaling, container, serverless), địa chỉ IP là tài nguyên phù du thay đổi liên tục nên rule firewall tĩnh theo IP luôn bị lệch pha (IP drift). Phân đoạn dựa trên danh tính mật mã và metadata đã xác thực giúp chính sách bám sát logic ứng dụng một cách ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một ứng dụng chỉ cần truy cập một dịch vụ nghiệp vụ nhưng VPN hiện cấp route tới toàn bộ subnet nội bộ; nhóm bảo mật cần xác định cách chuyển từ quyền truy cập mạng rộng sang truy cập từng ứng dụng."
+        resolve: "Triển khai chuyển đổi từng bước từ VPN truyền thống sang Zero Trust Network Access (ZTNA) theo ứng dụng: kiểm kê rõ ứng dụng đích và giao thức sử dụng, đặt connector/proxy ZTNA gần ứng dụng và công bố ứng dụng qua identity-aware access broker theo từng FQDN/port cụ thể. Di chuyển từng nhóm người dùng từ VPN subnet rộng sang đường truy cập ZTNA từng ứng dụng (đặt chính sách theo user, device posture và app), sau đó thu hẹp dần rồi xóa route subnet rộng trên VPN."
+        knowledge: "VPN truyền thống hoạt động ở tầng mạng (Layer 3) nên thường mở quyền tiếp cận cả một dải IP/subnet dù người dùng chỉ cần một ứng dụng. ZTNA chuyển điểm thực thi lên tầng ứng dụng/phiên (Layer 7 / per-app tunnel), chỉ nối đường tới đúng ứng dụng đã được ủy quyền sau khi xác minh ngữ cảnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Truy cập đặc quyền JIT, Break-Glass và tách danh tính máy"
+    cases:
+      - index: 0
+        situation: "Một nhà cung cấp hỗ trợ từ xa yêu cầu RDP vào nhiều máy chủ production; tài khoản của nhà cung cấp có quyền truy cập mạng diện rộng và không giới hạn thời gian, trong khi tổ chức cần xác minh từng phiên theo thiết bị và công việc."
+        resolve: "Loại bỏ tài khoản RDP thường trực và quyền mạng diện rộng của nhà cung cấp; chuyển toàn bộ truy cập hỗ trợ từ xa sang cổng Privileged Remote Access / ZTNA PAM không cấp quyền mạng lớp dưới: nhà cung cấp phải xác thực qua IdP liên kết với MFA, sử dụng thiết bị đạt chuẩn bảo mật tối thiểu (hoặc làm việc qua môi trường VDI/jump host cô lập của tổ chức), yêu cầu mở phiên gắn với mã ticket công việc cụ thể, được kỹ sư nội bộ phê duyệt và giới hạn thời gian phiên ngắn (JIT), kèm ghi hình toàn bộ phiên RDP và tự động thu hồi quyền ngay khi hết phiên."
+        knowledge: "Truy cập từ xa của bên thứ ba (Third-Party Remote Access) mang rủi ro cao vì tổ chức không kiểm soát trực tiếp hạ tầng thiết bị và kỷ luật nội bộ của nhà cung cấp. Áp dụng PAM JIT theo phiên, cô lập ở lớp ứng dụng/jump host và giám sát phiên (session recording) loại bỏ đặc quyền thường trực từ bên ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm quản trị cần xử lý sự cố khẩn cấp ngoài giờ nhưng tài khoản đặc quyền luôn có quyền truy cập thường trực; quy trình JIT chưa được tích hợp với phê duyệt, thời hạn tự hết quyền và ghi lại phiên thao tác."
+        resolve: "Xóa bỏ đặc quyền thường trực (Standing Privileges) khỏi tài khoản hàng ngày của quản trị viên; triển khai hệ thống Privileged Identity Management (PIM/PAM) với quy trình Just-In-Time (JIT): mặc định tài khoản chỉ có quyền chuẩn thấp; khi có sự cố ngoài giờ, kỹ sư yêu cầu nâng quyền (elevation) kèm mã incident, xác thực MFA mạnh, được phê duyệt (bởi quản lý trực/on-call peer, hoặc luồng emergency auto-approve có điều kiện kiểm soát chặt với cảnh báo tức thời cho SOC), nhận quyền trong cửa sổ thời gian giới hạn (ví dụ 1–2 giờ) và toàn bộ phiên thao tác được ghi log/recording đầy đủ trước khi tự động hạ quyền."
+        knowledge: "Zero Standing Privileges (ZSP) là nguyên tắc trọng tâm của Zero Trust cho quản trị viên: quyền đặc quyền chỉ tồn tại đúng lúc cần thiết và trong đúng thời gian thực thi tác vụ. Giảm thời gian tồn tại đặc quyền từ 24/7 xuống vài giờ theo sự cố làm giảm tương ứng khả năng kẻ tấn công lợi dụng tài khoản admin khi bị chiếm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một tài khoản break-glass được giữ để dùng khi hệ thống danh tính trung tâm gặp sự cố; mật khẩu không được xoay sau lần sử dụng gần nhất và không có cảnh báo tức thời khi tài khoản đăng nhập."
+        resolve: "Thiết lập quy trình quản trị vòng đời chặt cho tài khoản Break-Glass: (1) lưu giữ credential (mật khẩu cực dài chia mảnh theo quorum hoặc hai khóa phần cứng FIDO2 độc lập) trong két an toàn vật lý/PAM ngoại tuyến, (2) cấu hình cảnh báo mức độ khẩn cấp cao nhất (SIEM + paging trực tiếp đội Security/Lãnh đạo) ngay khi phát sinh bất kỳ sự kiện đăng nhập thành công hay thất bại nào từ tài khoản này, và (3) bắt buộc thực hiện xoay vòng toàn bộ mật khẩu/khóa ngay sau mỗi lần sử dụng (kể cả sau diễn tập DR) kèm báo cáo hậu kiểm giải trình lý do."
+        knowledge: "Tài khoản break-glass vượt qua hệ thống kiểm soát SSO thông thường nên có mức rủi ro đặc biệt cao nếu bị lộ hoặc bị bỏ quên sau khi dùng. Xoay vòng bắt buộc sau mỗi lần kích hoạt và giám sát thời gian thực bảo đảm cửa cứu hộ không biến thành cửa hậu tồn dư."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một service account dùng chung cho backup, giám sát và triển khai phần mềm; mỗi tác vụ chỉ cần một phần quyền nhưng việc tách danh tính máy chưa được thực hiện nên khó xác định tiến trình nào đã sử dụng quyền nhạy cảm."
+        resolve: "Tách service account dùng chung thành ba danh tính máy (Non-Human Identities) độc lập tương ứng với từng chức năng: `sa-backup` (chỉ đọc dữ liệu nguồn và ghi vào kho backup bất biến), `sa-monitoring` (chỉ đọc metric/health endpoint, không đọc dữ liệu nghiệp vụ) và `sa-deploy` (chỉ triển khai artifact trên pipeline, không đọc dữ liệu người dùng). Chuyển dần từng tiến trình sang credential/workload identity riêng, theo dõi log sử dụng cho tới khi tài khoản cũ không còn lưu lượng rồi thu hồi hoàn toàn."
+        knowledge: "Mỗi tác vụ tự động trong Zero Trust phải mang một danh tính riêng biệt gắn với đúng tập quyền tối thiểu của chức năng đó (Single-Purpose Workload Identity). Gom nhiều tác vụ vào một service account dùng chung vừa tạo ra tổng hợp đặc quyền thừa vừa làm mất khả năng truy vết chính xác trong audit log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một cloud role được cấp cho nhóm vận hành để khắc phục sự cố nhưng policy cho phép quản lý cả tài khoản, khóa mã hóa và nhật ký kiểm toán; tổ chức cần thu hẹp quyền theo tác vụ và thời gian sử dụng."
+        resolve: "Phân tách cloud role xử lý sự cố theo từng chức năng chuyên biệt (Troubleshooting Compute/Network Role, IAM Admin Role, Key Management Role, Audit Log Admin) và áp dụng Separation of Duties: kỹ sư trực ca khắc phục sự cố ứng dụng không có quyền sửa IAM policy, không có quyền truy cập/xóa khóa KMS và tuyệt đối không có quyền tắt hoặc xóa audit log. Triển khai cấp role qua JIT có thời hạn ngắn theo ticket, áp dụng Permission Boundaries để chặn leo thang đặc quyền và đẩy toàn bộ hành động sang kho log bất biến ở tài khoản bảo mật riêng."
+        knowledge: "Cấp role quản trị toàn năng cho công việc vận hành thường nhật phá vỡ mọi rào cản phòng vệ nội bộ, cho phép một sai sót hoặc một phiên vận hành bị chiếm quyền có thể tự sửa quyền, lấy khóa giải mã và xóa sạch dấu vết trong audit log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Bảo mật Cloud Storage, Kubernetes và Serverless"
+    cases:
+      - index: 0
+        situation: "Một bucket lưu dữ liệu khách hàng được bảo vệ bằng danh tính người dùng nhưng workload batch có quyền đọc mọi đối tượng trong storage; một job bị chiếm quyền có thể trích xuất dữ liệu của nhiều đơn vị kinh doanh."
+        resolve: "Áp dụng phân tách dữ liệu và quyền truy cập theo đơn vị kinh doanh/tenant cho cả workload tự động lẫn người dùng: chia dữ liệu vào các bucket riêng biệt (hoặc prefix riêng được bảo vệ bởi IAM Policy/ABAC chặt chẽ), cấp cho từng batch job một workload identity riêng chỉ được phép đọc đúng prefix/bucket thuộc đơn vị kinh doanh của job đó. Bổ sung VPC Endpoint policy giới hạn lưu lượng đọc storage chỉ đi qua mạng nội bộ được kiểm soát và bật cảnh báo bất thường theo khối lượng tải đối tượng."
+        knowledge: "Trong Zero Trust, nguyên tắc đặc quyền tối thiểu áp dụng bình đẳng cho cả danh tính người lẫn danh tính máy (batch job, ETL, service). Một bucket chỉ khóa chặt quyền người dùng nhưng mở rộng toàn bộ cho một job tự động vẫn tạo ra rủi ro trích xuất dữ liệu hàng loạt nếu pipeline hoặc job bị khai thác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một control plane API quản lý policy mạng và danh tính chỉ được giới hạn theo dải IP quản trị; thiết bị quản trị bị nhiễm mã độc vẫn có thể thay đổi chính sách trên toàn cụm."
+        resolve: "Không dựa vào mỗi IP allowlist để bảo vệ Control Plane API quản trị: bổ sung xác thực mạnh (mTLS hoặc OIDC token với Phishing-Resistant MFA), kiểm tra device posture compliant trước khi cho phép kết nối vào mặt phẳng quản trị, tách quyền quản trị thành các vai trò hẹp theo namespace/phạm vi và áp dụng phê duyệt đa bên (Dual Control / GitOps Pull Request review) cho mọi thay đổi policy mạng và danh tính toàn cụm. Giám sát và cảnh báo tức thì mọi thay đổi thực hiện trực tiếp ngoài luồng GitOps."
+        knowledge: "IP allowlist chỉ xác nhận vị trí nguồn mạng của gói tin chứ không xác nhận tình trạng sạch của thiết bị hay sự phê duyệt đa bên. Bảo vệ Control Plane trong Zero Trust đòi hỏi xác thực danh tính + posture thiết bị + quy trình kiểm soát thay đổi độc lập (GitOps/Dual Control)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một Kubernetes cluster dùng service account mặc định cho nhiều pod và cấp quyền đọc secret trong namespace; khi một pod bị khai thác, attacker có thể lấy credential của workload khác."
+        resolve: "Loại bỏ ngay mọi quyền RBAC cấp cho ServiceAccount `default` và đặt `automountServiceAccountToken: false` trên tài khoản `default` cùng các pod không cần gọi Kubernetes API. Tạo ServiceAccount riêng cho từng workload, cấu hình RBAC giới hạn chính xác theo `resourceNames` từng Secret cụ thể mà workload đó cần (không cấp quyền `list`/`get` mọi Secret trong namespace), hoặc tốt hơn chuyển sang lấy secret động trực tiếp từ Secret Manager ngoài bằng per-workload identity thay vì lưu rải rác trong Kubernetes Secrets."
+        knowledge: "ServiceAccount `default` dùng chung biến toàn bộ các pod trong cùng namespace thành một vùng tin cậy phẳng đối với Kubernetes API Server và kho Secrets. Cô lập mỗi workload một ServiceAccount với RBAC chi tiết là bước thiết yếu để áp dụng Zero Trust bên trong cluster."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một pod mới được triển khai với nhãn môi trường production nhưng chưa có identity hoặc policy gắn với workload; admission controller vẫn cho phép chạy và network policy mặc định chưa chặn lưu lượng."
+        resolve: "Áp dụng mô hình Fail-Closed ngay tại thời điểm triển khai và mạng trong Kubernetes: (1) cấu hình Policy Engine ở Admission Controller (như OPA Gatekeeper/Kyverno) từ chối mọi pod production nếu thiếu ServiceAccount chuyên biệt, thiếu cấu hình bảo mật chuẩn hoặc chưa có nhãn/policy tương ứng; (2) áp dụng NetworkPolicy `default-deny-all` (chặn cả ingress và egress) làm baseline mặc định cho mọi namespace ngay khi khởi tạo, bảo đảm một pod mới chưa được khai báo policy cho phép tường minh sẽ bị cô lập hoàn toàn."
+        knowledge: "Nếu thiếu cổng kiểm soát tại admission và chính sách mạng mặc định từ chối (default-deny NetworkPolicy), bất kỳ workload mới triển khai hoặc cấu hình thiếu sót nào cũng rơi vào trạng thái mở rộng quyền mặc định (fail-open). Guardrail tự động lúc deploy bảo đảm không có workload 'vô danh' chạy trên production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một workload serverless chỉ tồn tại vài giây nên agent posture không thể cài trực tiếp; nền tảng cần xác minh nguồn triển khai, danh tính workload, quyền cloud và thuộc tính runtime trước khi cho phép truy cập dữ liệu."
+        resolve: "Áp dụng mô hình Zero Trust cho kiến trúc phi máy chủ (Serverless Trust Verification): thay thế agent posture trên OS bằng xác minh chuỗi nguồn gốc triển khai (CI/CD artifact signing, provenance attestation, kiểm tra chỉ deploy mã đã quét bảo mật từ pipeline được phép), gán IAM Role tối thiểu riêng cho từng function (per-function identity), xác thực thuộc tính ngữ cảnh thực thi từ nền tảng cloud (account, VPC/subnet, KMS key context) và chỉ cấp quyền giải mã/đọc dữ liệu khi tất cả điều kiện nguồn và vai trò khớp chính xác."
+        knowledge: "Trên workload ngắn hạn như serverless hoặc FaaS, điểm kiểm soát tin cậy dịch chuyển từ trạng thái hệ điều hành liên tục sang tính toàn vẹn chuỗi cung ứng (supply-chain attestation), định danh hàm độc lập (per-function least privilege) và chính sách ngữ cảnh của nền tảng thực thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Kiểm soát dữ liệu, ngữ cảnh Token và vòng đời danh tính"
+    cases:
+      - index: 0
+        situation: "Một hệ thống lưu trữ tài liệu nhạy cảm phân loại dữ liệu theo phòng ban nhưng chính sách truy cập chỉ xét vai trò người dùng; dữ liệu hạn chế bị sao chép sang không gian chia sẻ có quyền rộng hơn."
+        resolve: "Triển khai bảo vệ gắn trực tiếp với dữ liệu (Data-Centric Security / DRM / Information Protection): gắn nhãn nhạy cảm (sensitivity label) kèm mã hóa và chính sách quyền sử dụng đi theo chính tệp/tài liệu đó (Rights Management — chỉ các chủ thể và thiết bị đáp ứng điều kiện mới giải mã được bất kể tệp được lưu ở đâu), kết hợp chính sách DLP chặn sao chép/di chuyển tài liệu có nhãn mật sang thư mục chia sẻ công cộng hoặc ngoài vùng tin cậy."
+        knowledge: "Kiểm soát truy cập chỉ gắn ở lớp thư mục/hệ thống lưu trữ sẽ mất hiệu lực ngay khi dữ liệu bị sao chép sang vị trí khác ít bảo vệ hơn. Trong Zero Trust, trụ cột Data Security đòi hỏi phân loại dữ liệu và ràng buộc bảo vệ (mã hóa + policy) bám sát theo chính vòng đời của dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhân viên có quyền xem hồ sơ khách hàng hợp lệ nhưng tải hàng nghìn bản ghi xuống thiết bị cá nhân; chính sách Zero Trust chưa kết hợp mục đích sử dụng, khối lượng truy cập và kiểm soát DLP."
+        resolve: "Kết hợp kiểm soát truy cập theo ngữ cảnh với giới hạn tốc độ nghiệp vụ và DLP (Data Loss Prevention): chặn tải hàng loạt (bulk export/download) trên thiết bị cá nhân hoặc không quản lý (chỉ cho xem từng hồ sơ qua giao diện có watermark/chặn copy), áp dụng ngưỡng bất thường theo khối lượng truy vấn hồ sơ trên mỗi giờ/ngày theo vai trò công việc, yêu cầu Step-Up MFA + lý do nghiệp vụ (ticket/customer interaction context) cho thao tác xuất dữ liệu và tự động tạm khóa/cảnh báo SOC khi vượt ngưỡng."
+        knowledge: "Quyền xem một hồ sơ hợp lệ không đồng nghĩa với quyền trích xuất toàn bộ cơ sở dữ liệu khách hàng. Zero Trust mở rộng từ kiểm soát nhị phân (có/không có quyền) sang kiểm soát theo hành vi, khối lượng và mục đích nghiệp vụ (Data Access Governance & UEBA)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một thiết bị được xác minh tốt và người dùng đã qua MFA nhưng request truy cập kho dữ liệu yêu cầu mức bảo vệ cao hơn; tổ chức chưa ràng buộc quyết định truy cập với mã hóa, vị trí lưu trữ và quyền sử dụng dữ liệu."
+        resolve: "Mở rộng Policy Engine (PDP) để đánh giá đầy đủ thuộc tính của trụ cột Dữ liệu và Môi trường (ABAC): kiểm tra nhãn phân loại của kho dữ liệu đích, yêu cầu kết nối qua đường truyền/endpoint mã hóa hợp lệ, áp dụng Encryption Context/key policy gắn với mức bảo mật tương ứng (ví dụ chỉ cho phép giải mã trong vùng lưu trữ/địa lý được phép - data residency) và gắn quyền sử dụng dữ liệu chi tiết (chỉ xem trong phiên, không tải file plaintext, không chia sẻ ngoài)."
+        knowledge: "Xác thực mạnh người dùng và thiết bị chỉ bảo đảm đầu vào phía chủ thể truy cập; quyết định Zero Trust hoàn chỉnh phải kết hợp thêm thuộc tính của dữ liệu đích (classification, residency, encryption state, usage rights) để bảo vệ dữ liệu trong mọi trạng thái."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một access token bị sao chép từ trình duyệt và được dùng từ thiết bị khác; hệ thống chỉ xác minh chữ ký và thời hạn token nên không phát hiện token được phát lại trong ngữ cảnh không phù hợp."
+        resolve: "Chuyển từ Bearer Token thuần túy sang Sender-Constrained Token (như DPoP - RFC 9449 gắn với khóa bí mật lưu an toàn không xuất khẩu trên thiết bị/phiên trình duyệt, hoặc mTLS client certificate-bound token - RFC 8705) và kết hợp kiểm tra ngữ cảnh phiên liên tục (đối chiếu TLS/device fingerprint, IP/ASN bất thường, hoặc mô hình BFF giữ token hoàn toàn trên server và dùng cookie `HttpOnly` gắn chặt với phiên trình duyệt). Rút ngắn thời hạn access token để giảm cửa sổ khai thác."
+        knowledge: "Bearer Token chỉ kiểm tra chữ ký và thời hạn không thể phân biệt người sở hữu hợp pháp với kẻ đánh cắp chuỗi token. Cơ chế Proof-of-Possession (Sender-Constrained Token) ràng buộc mật mã học token với thiết bị/khóa gốc đã được cấp, vô hiệu hóa việc sử dụng token bị sao chép trên máy khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhân viên chuyển từ bộ phận hỗ trợ sang bộ phận tài chính nhưng nhóm cũ vẫn còn trong thư mục danh tính; quyền truy cập cũ được giữ lại vì hệ thống chỉ thêm quyền mới mà không tính lại quyền hiệu lực."
+        resolve: "Tự động hóa quy trình Mover trong hệ thống Identity Governance & Administration (IGA) kết nối với HRIS: khi bộ phận/chức danh thay đổi, hệ thống thực hiện tính toán lại toàn bộ tập quyền hiệu lực theo vai trò mới (role recomputation), tự động gỡ bỏ các nhóm và quyền gắn với bộ phận cũ (chỉ giữ lại qua quy trình xin ngoại lệ có thời hạn nếu cần bàn giao), đồng thời thu hồi phiên/token cũ để buộc cập nhật claim quyền mới và chạy Access Recertification định kỳ."
+        knowledge: "Mô hình cấp quyền chỉ cộng dồn (additive provisioning) tạo ra tích lũy đặc quyền (privilege creep) và vi phạm phân tách nhiệm vụ (SoD) khi nhân sự chuyển phòng ban (ví dụ vừa giữ quyền hỗ trợ vừa có quyền tài chính). Quản trị quyền theo trạng thái khai báo dựa trên vị trí công việc hiện tại loại bỏ quyền tồn dư."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nhân viên nghỉ việc nhưng phiên đăng nhập trên thiết bị di động và token refresh vẫn còn hiệu lực; việc vô hiệu hóa tài khoản tại thư mục trung tâm không lập tức kết thúc các phiên ở dịch vụ SaaS."
+        resolve: "Kết nối đồng bộ quy trình vô hiệu hóa tài khoản tại IdP trung tâm với thu hồi phiên liên hoàn tới ứng dụng đích: triển khai các chuẩn thu hồi phiên phân tán như Continuous Access Evaluation Protocol (CAEP) / Shared Signals Framework (SSF), OIDC Back-Channel Logout và SCIM provisioning để khi tài khoản bị disable, IdP đồng thời thu hồi mọi refresh token của mình và phát tín hiệu đẩy tới các ứng dụng SaaS chấm dứt ngay phiên đang hoạt động trên thiết bị di động/trình duyệt, kết hợp lệnh xóa dữ liệu công ty (enterprise wipe) trên MDM."
+        knowledge: "Vô hiệu hóa tài khoản ở thư mục gốc chỉ chặn các lần đăng nhập mới; các phiên đã thiết lập và refresh token tại từng ứng dụng SaaS độc lập sẽ tiếp tục sống nếu thiếu cơ chế đồng bộ thu hồi phiên (federated session revocation). Kiến trúc Zero Trust yêu cầu lan truyền tín hiệu thu hồi gần như tức thì."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một công ty mua lại doanh nghiệp khác và cần hợp nhất hai hệ thống danh tính; các tài khoản trùng tên, thiết bị không quản lý và chính sách MFA khác nhau khiến việc liên kết danh tính có nguy cơ cấp nhầm quyền."
+        resolve: "Không sáp nhập trực tiếp hai thư mục danh tính theo kiểu tự động ghép tên tài khoản; thực hiện lộ trình M&A Zero Trust từng bước: (1) thiết lập liên kết tạm thời có kiểm soát (identity federation với ranh giới tenant/claim phân biệt rõ nguồn công ty mới sáp nhập, áp dụng Default Deny đối với tài nguyên công ty mẹ), (2) chuẩn hóa định danh duy nhất (immutable employee ID/email đã xác minh) để xử lý xung đột tài khoản trùng tên trước khi hợp nhất, (3) đưa toàn bộ thiết bị của công ty được mua lại vào MDM/EDR và nâng chuẩn lên Phishing-Resistant MFA trước khi mở quyền truy cập vào mạng và dữ liệu lõi."
+        knowledge: "Hợp nhất danh tính trong M&A thường tạo ra lỗ hổng lớn do gộp nhầm tài khoản trùng tên hoặc tin cậy các thiết bị/chính sách xác thực yếu từ hạ tầng chưa kiểm định. Coi hệ thống mới sáp nhập như vùng không tin cậy (untrusted enclave) cho đến khi đạt chuẩn danh tính, MFA và posture giúp ngăn lây lan rủi ro."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một đối tác cung cấp dịch vụ xử lý dữ liệu cần truy cập một API nội bộ; tổ chức tin cậy chứng thư của đối tác nhưng chưa giới hạn audience, scope, tenant và thời hạn của danh tính workload."
+        resolve: "Áp dụng mô hình B2B Workload Zero Trust chặt chẽ: tạo danh tính/client riêng cho đối tác và xác thực qua mTLS kết hợp đối chiếu chính xác SAN/fingerprint chứng thư (chỉ tin cậy CA/chứng thư cụ thể của đối tác chứ không mở cho cả CA công cộng), cấp phát token ngắn hạn có ràng buộc rõ `aud` (chỉ đúng API nội bộ được phép), `scope` tối thiểu (chỉ thao tác dữ liệu cần thiết), `tenant_id` (chỉ phạm vi dữ liệu đối tác được xử lý) và đặt ngày hết hạn hợp đồng cho chứng thư/quyền truy cập kèm giám sát bất thường."
+        knowledge: "Tin cậy chứng thư của đối tác mới giải quyết khâu xác thực danh tính kết nối (Authentication). Để bảo đảm Zero Trust với bên thứ ba, mọi cuộc gọi API phải bị ràng buộc đồng thời bởi `audience`, `scope`, phân vùng `tenant`, thời hạn hiệu lực và kiểm tra đối chiếu ở tầng ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Bảo vệ OT/IoT, DNS/Egress, Telemetry và độ tin cậy Policy"
+    cases:
+      - index: 0
+        situation: "Một hệ thống OT điều khiển thiết bị công nghiệp không thể cài agent hoặc thực hiện MFA tương tác; mạng điều khiển vẫn kết nối với hệ thống văn phòng và cần một mô hình xác minh thiết bị cùng phân đoạn an toàn."
+        resolve: "Áp dụng mô hình Zero Trust cho OT theo kiến trúc Purdue kết hợp vùng đệm DMZ công nghiệp: cô lập hoàn toàn mạng OT khỏi mạng văn phòng IT (chặn kết nối trực tiếp từ máy trạm IT sang PLC/SCADA), ép mọi trao đổi dữ liệu (như historian replication, remote support) đi qua jump host/data diode hoặc proxy trung gian tại IDMZ có xác thực MFA mạnh và kiểm tra giao thức công nghiệp (allowlist lệnh chỉ đọc/cho phép). Đối với thiết bị OT không cài được agent, sử dụng xác minh thụ động kết hợp nhận diện vân tay thiết bị mạng (OT asset discovery, NAC 802.1X/MAC profiling + giám sát hành vi giao thức bất thường)."
+        knowledge: "Zero Trust không đòi hỏi mọi thiết bị đều phải chạy agent phần mềm mới bảo vệ được; đối với thiết bị OT/ICS hạn chế tài nguyên và yêu cầu thời gian thực cao, kiểm soát bù đắp chuyển lên ranh giới phân đoạn (IDMZ/proxy gateway), giám sát thụ động hành vi giao thức và xác thực mạnh ở phía người vận hành truy cập vào vùng OT."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một cảm biến IoT cũ chỉ hỗ trợ giao thức không mã hóa và không có cơ chế cập nhật firmware; nhóm vận hành cần đưa thiết bị vào hệ thống mà không để nó giao tiếp tự do với các workload khác."
+        resolve: "Đưa cảm biến IoT cũ vào một phân đoạn mạng cô lập tuyệt đối (legacy IoT micro-segment/VLAN riêng), chặn hoàn toàn giao tiếp ngang giữa các cảm biến với nhau (client/port isolation) và chặn truy cập ra Internet hoặc các subnet khác. Đặt một IoT Gateway cục bộ sát cảm biến để nhận dữ liệu qua giao thức cũ trên đoạn mạng cô lập ngắn đó, xác thực/kiểm tra định dạng dữ liệu rồi bọc TLS/mTLS gửi tiếp về hệ thống trung tâm, đồng thời giám sát chặt hành vi mạng (lưu lượng/cổng/đích cố định) để phát hiện ngay nếu cảm biến bị giả mạo."
+        knowledge: "Thiết bị IoT legacy không mã hóa và không vá lỗi là bề mặt tấn công cố hữu; biện pháp Zero Trust phù hợp là 'encapsulation & isolation' (cô lập sát thiết bị và đóng gói bảo mật qua gateway trung gian) để giới hạn bán kính ảnh hưởng về mức gần bằng không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một chính sách egress chỉ cho phép kết nối theo hostname nhưng DNS có thể trả nhiều địa chỉ và thay đổi theo thời gian; workload bị xâm nhập có thể lợi dụng tên miền hợp lệ để truy cập địa chỉ không được phép."
+        resolve: "Thay vì lọc egress bằng danh sách IP phân giải định kỳ dễ sai lệch, triển khai L7 Egress Proxy / TLS SNI & HTTP Host Inspector trên đường đi bắt buộc của lưu lượng outbound: proxy kiểm tra trực tiếp tên miền mục tiêu tại tầng ứng dụng (HTTP CONNECT / TLS SNI + xác minh chứng thư server đích) đối chiếu với allowlist FQDN chính xác, kết hợp chặn hoàn toàn kết nối TCP/UDP trực tiếp ra Internet bỏ qua proxy và chặn các dải IP nội bộ/metadata (chống DNS trỏ về IP nội bộ)."
+        knowledge: "Trên hạ tầng cloud và CDN hiện đại, một tên miền hợp pháp có thể xoay vòng nhiều IP (fast-flux/CDN anycast) hoặc chia sẻ IP với dịch vụ khác, khiến firewall lọc IP tầng 3/4 theo DNS cache thiếu chính xác. Kiểm soát egress ở tầng ứng dụng (L7 Proxy + FQDN allowlist + private IP denial) khắc phục giới hạn này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống DNS nội bộ bị cấu hình sai khiến workload production sử dụng resolver công cộng; nhóm bảo mật không thể áp dụng chính sách phân giải theo danh tính và khó phát hiện truy vấn tới hạ tầng độc hại."
+        resolve: "Chặn cứng lưu lượng DNS trực tiếp (UDP/TCP 53 và DoT 853, cũng như các DoH resolver công cộng đã biết) từ các subnet workload ra Internet trên firewall/NetworkPolicy, ép toàn bộ truy vấn DNS phải đi qua DNS nội bộ có Protective DNS / RPZ (Response Policy Zones) và bật ghi log đầy đủ. Gắn ngữ cảnh danh tính workload/subnet vào DNS query logs để vừa chặn tên miền độc hại (C2, phishing) theo chính sách, vừa phát hiện sớm dấu hiệu DNS tunneling."
+        knowledge: "DNS là tầng điều hướng đầu tiên của hầu hết các kết nối mạng và kênh phổ biến cho mã độc liên lạc C2/tuồn dữ liệu. Trong kiến trúc Zero Trust, kiểm soát DNS tập trung (Protective DNS) là điểm thực thi và quan sát quan trọng giúp ngăn kết nối độc hại trước khi phiên TCP/TLS được thiết lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một tổ chức thu thập log truy cập từ gateway, endpoint và cloud nhưng các sự kiện không có định danh người dùng, thiết bị và workload thống nhất; nhóm điều tra không thể dựng lại chuỗi quyết định truy cập."
+        resolve: "Thiết kế mô hình chuẩn hóa Telemetry & Identity Correlation xuyên suốt hạ tầng: chuẩn hóa cùng một bộ định danh chung (`user_id`/`principal_id`, `device_id`, `workload_id`/`spiffe_id`, `session_id`, `request_correlation_id`) được gắn tại PEP/IdP và truyền qua các lớp gateway, dịch vụ, cloud audit và EDR logs. Đẩy toàn bộ về SIEM/Data Lake thống nhất kèm đồng bộ thời gian NTP/UTC để truy vấn dựng lại toàn trình từ thiết bị -> phiên -> quyết định PDP -> tài nguyên đích trong vài giây."
+        knowledge: "Khả năng quan sát toàn diện (Visibility & Analytics) là trụ cột xuyên suốt của mọi mô hình Zero Trust (CISA Zero Trust Maturity Model). Khi dữ liệu log rời rạc thiếu khóa tương quan thống nhất giữa người dùng, thiết bị và workload, tổ chức không thể đánh giá rủi ro động hay điều tra chuỗi tấn công đa tầng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một công cụ phân tích hành vi đánh dấu nhiều lần truy cập ngoài giờ là bất thường dù nhân viên trực ca làm việc theo lịch luân phiên; cảnh báo giả khiến đội SOC bỏ qua các tín hiệu thực sự nguy hiểm."
+        resolve: "Tích hợp ngữ cảnh nghiệp vụ (lịch trực ca từ hệ thống on-call/HR, lịch công tác, danh sách tác vụ bảo trì đã duyệt) làm nguồn dữ liệu đầu vào cho Risk Engine/UEBA để điều chỉnh baseline theo từng nhóm vai trò thay vì áp ngưỡng 'giờ hành chính' cứng nhắc cho toàn công ty. Đồng thời chuyển hành động tự động sang phân tầng: nếu chỉ truy cập ngoài giờ nhưng từ thiết bị quản lý compliant và đúng ứng dụng trực ca thì ghi nhận bình thường hoặc chỉ yêu cầu MFA nhanh nếu kèm tín hiệu rủi ro khác, tập trung cảnh báo SOC vào tổ hợp nhiều dấu hiệu bất thường."
+        knowledge: "Tỷ lệ dương tính giả cao (alert fatigue) làm suy giảm hiệu quả phản ứng sự cố và khiến người dùng/SOC mất niềm tin vào hệ thống Zero Trust. Mô hình đánh giá rủi ro thông minh cần kết hợp ngữ cảnh nghiệp vụ (business context) và tương quan đa tín hiệu thay vì quy tắc đơn lẻ tĩnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một policy engine phụ thuộc dịch vụ đánh giá rủi ro đặt ở region khác; khi dịch vụ này mất kết nối, một số enforcement point tự động cho phép request để duy trì tính sẵn sàng."
+        resolve: "Loại bỏ ngay chế độ mặc định Fail-Open trên các PEP khi mất kết nối tới Risk Engine; triển khai kiến trúc sẵn sàng cao cho PDP và Risk Engine tại từng region (active-active local deployment) để không phụ thuộc gọi mạng xuyên vùng trên đường dẫn đồng bộ. Xác định rõ chính sách suy giảm có kiểm soát (degraded mode) theo mức nhạy cảm tài nguyên: tài nguyên cao bắt buộc Fail-Closed (`Deny`), còn tài nguyên thấp hơn chỉ cho phép tạm thời trong khoảng ngắn nếu vẫn xác minh được danh tính + chữ ký token + thiết bị cục bộ hợp lệ."
+        knowledge: "Kiến trúc Zero Trust đặt thành phần quyết định/đánh giá rủi ro làm điểm chốt bắt buộc trên luồng truy cập, nên bản thân PDP/PEP phải được thiết kế phân tán có độ sẵn sàng cao. Rơi vào trạng thái Fail-Open khi mất kết nối biến một sự cố mạng liên vùng thành đường vượt qua toàn bộ kiểm soát bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một chi nhánh mất kết nối tới control plane trong vài giờ nhưng vẫn cần truy cập hệ thống điều khiển tại chỗ; tổ chức chưa xác định policy nào được cache, thời gian tồn tại và điều kiện từ chối khi không thể xác minh."
+        resolve: "Thiết kế mô hình Survivable Branch / Disconnected Operations cho các PEP cục bộ tại chi nhánh: triển khai PDP/IdP replica cục bộ hoặc cho phép PEP lưu bản sao bất biến có chữ ký của bundle policy và danh sách thu hồi chứng thư (CRL) gần nhất với giới hạn thời gian ngoại tuyến tối đa rõ ràng (ví dụ 4–8 giờ cho tác vụ vận hành thiết yếu tại chỗ). Trong chế độ mất kết nối control plane, chỉ cho phép các truy cập nội bộ chi nhánh đã định nghĩa sẵn dựa trên xác thực chứng thư cục bộ (mTLS/FIDO2/local KDC) và từ chối hoàn toàn các thao tác nhạy cảm cấp cao (đổi policy, xuất dữ liệu lớn); đồng bộ audit log về trung tâm ngay khi có mạng."
+        knowledge: "Hệ thống phân tán thực tế cần cân bằng giữa nguyên tắc xác minh liên tục của Zero Trust với yêu cầu duy trì vận hành sống còn tại biên (edge survivability). Định nghĩa tường minh phạm vi policy được cache, ngưỡng thời gian tối đa và danh sách thao tác bị từ chối khi ngoại tuyến giúp tránh xử lý tùy tiện lúc mất mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Lộ trình chuyển đổi Zero Trust, ZTNA, quản trị Policy và đo lường"
+    cases:
+      - index: 0
+        situation: "Một doanh nghiệp muốn triển khai Zero Trust trên hàng nghìn ứng dụng nhưng chưa có inventory đầy đủ về chủ sở hữu, luồng dữ liệu, giao thức và dependency; việc bật enforcement đồng loạt có thể gây gián đoạn nghiệp vụ."
+        resolve: "Áp dụng lộ trình triển khai Zero Trust từng bước theo phương pháp Protect Surface (xác định từ tài sản trọng yếu nhất — DAAS: Data, Applications, Assets, Services) thay vì bật enforcement đồng loạt toàn hệ thống: (1) tự động khám phá và lập bản đồ phụ thuộc/luồng dữ liệu bằng telemetry mạng (flow logs, service graph, discovery tool) gắn với chủ sở hữu ứng dụng; (2) ưu tiên các nhóm ứng dụng giá trị cao/rủi ro cao trước; (3) luôn chạy mỗi policy mới ở chế độ quan sát/giám sát (audit/dry-run mode) một chu kỳ nghiệp vụ để tinh chỉnh hết ngoại lệ hợp lệ trước khi chuyển sang chặn cứng (enforce mode)."
+        knowledge: "Zero Trust là một hành trình chuyển đổi kiến trúc liên tục chứ không phải công tắc bật một lần. Không có khả năng quan sát luồng thực tế và thử nghiệm ở chế độ giám sát (learning/audit mode) trước khi enforce sẽ dẫn đến gián đoạn dịch vụ diện rộng và bị các nhóm nghiệp vụ phản kháng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dự án Zero Trust ưu tiên mua nền tảng mới nhưng chưa xác định kết quả cần đo; sau sáu tháng, tổ chức chỉ báo cáo số lượng policy và thiết bị đăng ký mà không chứng minh được mức giảm quyền truy cập rộng hay thời gian phát hiện sự cố."
+        resolve: "Chuyển trọng tâm quản trị dự án Zero Trust từ chỉ số triển khai công cụ (vanity metrics) sang chỉ số giảm thiểu rủi ro thực chất (outcome-based metrics): thiết lập mục tiêu đo lường như tỷ lệ giảm bề mặt tấn công/lưu lượng mạng mở rộng (East-West lateral movement paths eliminated), tỷ lệ ứng dụng quan trọng chuyển sang ZTNA/Phishing-Resistant MFA, tỷ lệ giảm tài khoản có quyền thường trực (standing privileges), thời gian thu hồi phiên trung bình khi có rủi ro (MTTR revocation) và thời gian phát hiện bất thường (MTTD)."
+        knowledge: "Mua sắm công cụ hay đếm số policy không phản ánh mức độ trưởng thành bảo mật thực tế (ví dụ hàng trăm policy nhưng toàn quy tắc quá rộng). Chương trình Zero Trust thành công phải gắn với các kết quả đo lường giảm thiểu rủi ro tấn công và tăng tốc độ phản ứng sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng legacy dùng tài khoản dùng chung và giao thức cũ không thể thay đổi ngay; nhóm chuyển đổi cần xác định bước cô lập, proxy enforcement, giám sát và tiêu chí loại bỏ ngoại lệ."
+        resolve: "Xử lý ứng dụng legacy theo mô hình 'Wrap, Isolate, Monitor, and Sunset': (1) cô lập mạng ứng dụng vào enclave riêng biệt chỉ nhận lưu lượng từ một Gateway/Identity-Aware Proxy hoặc Jump Host ở phía trước; (2) áp dụng xác thực hiện đại (MFA + posture) tại lớp proxy trước khi cho vào ứng dụng, sử dụng credential vault/broker để xoay mật khẩu tài khoản dùng chung định kỳ mà người dùng không biết plaintext; (3) bật giám sát tăng cường toàn bộ lưu lượng ra/vào enclave; và (4) ghi nhận đây là ngoại lệ có thời hạn (time-bound exception) kèm tiêu chí kỹ thuật và mốc thời gian bắt buộc nâng cấp hoặc thay thế ứng dụng."
+        knowledge: "Trong doanh nghiệp lớn luôn tồn tại ứng dụng legacy chưa thể tái cấu trúc ngay; Zero Trust cho phép giải quyết bằng kiến trúc bao bọc cô lập (compensating controls) kết hợp quản trị ngoại lệ có thời hạn để không làm tắc nghẽn tiến độ chuyển đổi toàn tổ chức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một tổ chức chuyển từ VPN sang ZTNA theo từng nhóm người dùng nhưng một số ứng dụng cần kết nối máy-máy và truy cập mạng ở tầng thấp; thiết kế mới chưa phân biệt truy cập ứng dụng với yêu cầu kết nối hạ tầng."
+        resolve: "Phân loại rõ hai mô hình truy cập trong kiến trúc tổng thể: (1) truy cập của người dùng tới ứng dụng (User-to-App, đặc biệt HTTP/SSH/RDP/DB client) chuyển sang ZTNA Client/Identity-Aware Proxy ở tầng ứng dụng với đánh giá danh tính + posture liên tục; (2) giao tiếp máy-với-máy (Workload-to-Workload / Service-to-Service hoặc hạ tầng tầng thấp không qua HTTP proxy) chuyển sang Service Mesh mTLS / SPIFFE Workload Identity kết hợp microsegmentation tầng mạng theo danh tính hoặc tunnel mã hóa điểm-điểm có định danh workload (thay cho VPN subnet rộng)."
+        knowledge: "ZTNA tập trung giải quyết bài toán truy cập của người dùng và thiết bị tới ứng dụng, không thay thế hoàn toàn nhu cầu kết nối hạ tầng hoặc giao tiếp giữa các workload ở tầng thấp. Thiết kế Zero Trust hoàn chỉnh kết hợp ZTNA cho User-to-App với Workload Identity/Microsegmentation cho Workload-to-Workload."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một chính sách đánh giá đồng thời danh tính, thiết bị, vị trí, thời gian và mức độ nhạy cảm của dữ liệu có hàng trăm điều kiện; khi thêm ngoại lệ cho nhóm vận hành, các quy tắc chồng lấn tạo quyết định khác nhau giữa các enforcement point."
+        resolve: "Quản trị toàn bộ chính sách theo mô hình Policy-as-Code tập trung với một PDP chuẩn hóa làm nguồn chân lý duy nhất (Single Source of Truth) phân phối tới mọi PEP, tránh tự viết rule rời rạc trên từng cổng. Cấu trúc hóa policy theo phân tầng rõ ràng (quy tắc nền tảng tổ chức không thể ghi đè -> quy tắc theo ứng dụng -> ngoại lệ có thời hạn), áp dụng quy tắc ưu tiên tường minh (`explicit deny overrides allow`), và chạy bộ kiểm thử tự động (policy unit tests, conflict/shadow detection & simulation) trong CI/CD trước khi phát hành chính sách mới."
+        knowledge: "Độ phức tạp của chính sách đa thuộc tính dễ gây mâu thuẫn logic (policy conflict) và trôi lệch thực thi giữa các PEP nếu quản lý thủ công rời rạc. Tập trung hóa định nghĩa chính sách bằng mã (Policy-as-Code) và kiểm thử tự động bảo đảm tính nhất quán và khả năng dự đoán của hệ thống phân quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một doanh nghiệp muốn chứng minh tiến độ Zero Trust qua các chỉ số vận hành nhưng chưa có đường cơ sở về quyền thường trực, phạm vi mạng có thể truy cập, tỷ lệ thiết bị đạt posture và thời gian thu hồi phiên sau khi rủi ro thay đổi."
+        resolve: "Thiết lập bảng đo lường đường cơ sở (Zero Trust Baseline Dashboard) thu thập tự động từ IdP, MDM/EDR, PAM, mạng và SIEM theo từng quý: (1) tỷ lệ tài khoản đặc quyền không còn standing privilege (% JIT adoption), (2) số lượng đường kết nối mạng mở rộng bình quân giữa các phân đoạn/workload (blast radius reduction), (3) tỷ lệ % thiết bị truy cập tài nguyên nhạy cảm đạt trạng thái managed & compliant kèm Phishing-Resistant MFA, và (4) thời gian từ lúc đánh dấu rủi ro/offboarding tới lúc phiên truy cập thực sự bị cắt trên tất cả ứng dụng (Session Revocation Latency p95). Đặt mục tiêu cải thiện theo từng giai đoạn trên khung trưởng thành (như CISA Zero Trust Maturity Model)."
+        knowledge: "Nguyên tắc 'Không đo lường được thì không quản trị được' đặc biệt đúng với chuyển đổi Zero Trust kéo dài nhiều năm. Đường cơ sở định lượng trên cả bốn trụ cột (Identity, Device, Network/Workload, Revocation Speed) giúp ban lãnh đạo đánh giá khách quan mức độ giảm rủi ro thực tế qua từng giai đoạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []

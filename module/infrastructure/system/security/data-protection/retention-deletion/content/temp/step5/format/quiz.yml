@@ -1,0 +1,667 @@
+quiz:
+  - groupID: 1
+    groupName: "Chính sách retention schedule và legal hold"
+    questions:
+      - index: 0
+        question: "Một hồ sơ hợp đồng phải được giữ bảy năm sau khi kết thúc hiệu lực. Mốc tính hạn nào nên dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ngày tạo bản ghi đầu tiên trong hệ thống quản lý hợp đồng."
+            explanation: "Sai: Ngày tạo bản ghi đầu tiên không phản ánh thời điểm kết thúc hợp đồng; hợp đồng kéo dài nhiều năm sẽ bị xóa sớm trước hạn bảy năm sau khi hết hiệu lực."
+          - id: "B"
+            answer: "Ngày file được sao chép vào kho lưu trữ dài hạn."
+            explanation: "Sai: Ngày sao chép sang kho lưu trữ dài hạn phụ thuộc vào lịch vận hành migration/archive chứ không phải sự kiện nghiệp vụ kích hoạt retention."
+          - id: "C"
+            answer: "Ngày nhân viên gần nhất mở hồ sơ trên giao diện."
+            explanation: "Sai: Thời điểm nhân viên mở xem trên giao diện thay đổi tùy tiện theo lượt truy cập, không phải mốc pháp lý hợp lệ để tính thời hạn lưu trữ hợp đồng."
+          - id: "D"
+            answer: "Ngày kết thúc hợp đồng là mốc retention đã phê duyệt."
+            explanation: "Đúng: Mốc bắt đầu đếm retention (trigger event) phải bám sát đúng điều kiện nghiệp vụ/pháp lý đã phê duyệt—ở đây là ngày hợp đồng chính thức kết thúc hiệu lực."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Một hồ sơ phục vụ giao dịch và marketing có hai thời hạn khác nhau. Thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ toàn bộ hồ sơ theo thời hạn dài nhất của mọi mục đích."
+            explanation: "Sai: Giữ toàn bộ dữ liệu theo thời hạn dài nhất (ví dụ giữ dữ liệu marketing theo hạn kế toán) vi phạm nguyên tắc tối thiểu hóa và giới hạn lưu trữ."
+          - id: "B"
+            answer: "Xóa toàn bộ hồ sơ theo thời hạn ngắn nhất để đơn giản vận hành."
+            explanation: "Sai: Xóa toàn bộ theo thời hạn ngắn nhất sẽ phá hủy dữ liệu giao dịch còn đang trong thời hạn lưu giữ bắt buộc theo pháp luật."
+          - id: "C"
+            answer: "Tách mục đích hoặc trường dữ liệu để áp dụng lịch xóa riêng."
+            explanation: "Đúng: Phân tách dữ liệu hoặc gắn thẻ mục đích riêng biệt cho từng tập trường/bản ghi để mỗi phần tuân thủ đúng lịch retention của mục đích tương ứng."
+          - id: "D"
+            answer: "Giữ hồ sơ đến khi cả hai nhóm xác nhận không còn nhu cầu."
+            explanation: "Sai: Phụ thuộc vào xác nhận thủ công không có lịch chuẩn dễ dẫn tới giữ dữ liệu quá hạn khi một nhóm quên rà soát."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Luật tại hai khu vực quy định thời hạn lưu giữ khác nhau cho cùng loại hồ sơ. Cách xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn thời hạn dài nhất cho mọi khu vực để tránh xóa quá sớm."
+            explanation: "Sai: Áp đặt thời hạn dài nhất toàn cầu có thể vi phạm quy định giới hạn lưu trữ nghiêm ngặt hơn tại khu vực yêu cầu xóa sớm."
+          - id: "B"
+            answer: "Xác định nghĩa vụ áp dụng theo phạm vi và ghi nhận quyết định."
+            explanation: "Đúng: Xác định rõ phạm vi áp dụng pháp lý (jurisdiction/data residency) cho từng tập hồ sơ, áp dụng quy tắc retention tương ứng và ghi nhận đầy đủ căn cứ quyết định."
+          - id: "C"
+            answer: "Chọn thời hạn ngắn nhất toàn cầu để giảm chi phí lưu trữ."
+            explanation: "Sai: Chọn thời hạn ngắn nhất toàn cầu có thể khiến dữ liệu tại khu vực kia bị xóa trước khi hết thời hạn lưu giữ bắt buộc theo luật sở tại."
+          - id: "D"
+            answer: "Dùng thời hạn mặc định của nhà cung cấp cloud đang lưu dữ liệu."
+            explanation: "Sai: Cấu hình mặc định của nhà cung cấp cloud không dựa trên nghĩa vụ pháp lý cụ thể của từng loại hồ sơ và khu vực."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Một legal hold chỉ áp dụng cho hồ sơ của một khách hàng trong một khoảng thời gian. Phạm vi đóng băng nên là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ giữ dữ liệu khớp chủ thể, loại hồ sơ và khoảng thời gian hold."
+            explanation: "Đúng: Legal hold phải được khoanh vùng chính xác (scoped hold) theo đúng chủ thể, loại hồ sơ và khoảng thời gian liên quan để bảo toàn chứng cứ mà không giữ tràn lan dữ liệu khác."
+          - id: "B"
+            answer: "Đóng băng toàn bộ tenant để tránh bỏ sót tài liệu liên quan."
+            explanation: "Sai: Đóng băng toàn bộ tenant giữ lại cả dữ liệu không liên quan và có thể cản trở việc thực hiện yêu cầu xóa hợp lệ của các chủ thể khác."
+          - id: "C"
+            answer: "Tạm dừng mọi job retention trong hệ thống cho đến khi hold kết thúc."
+            explanation: "Sai: Dừng toàn bộ job retention hệ thống làm tích tụ hàng loạt dữ liệu hết hạn trên toàn nền tảng chỉ vì một vụ việc đơn lẻ."
+          - id: "D"
+            answer: "Chỉ giữ bản ghi trong database chính và để bản sao tự hết hạn."
+            explanation: "Sai: Chỉ giữ bản ghi ở database chính mà để bản sao/tệp đính kèm hết hạn sẽ làm mất chứng cứ cần bảo toàn cho legal hold."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Một tài liệu thuộc hai legal hold có ngày kết thúc khác nhau. Khi hold đầu tiên được giải phóng, điều gì đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa tài liệu theo ngày kết thúc của hold đầu tiên đã được giải phóng."
+            explanation: "Sai: Xóa ngay khi hold đầu tiên kết thúc sẽ phá hủy tài liệu vẫn đang bị ràng buộc bởi hold thứ hai còn hiệu lực."
+          - id: "B"
+            answer: "Chuyển tài liệu sang archive mới và bắt đầu lịch retention khác."
+            explanation: "Sai: Chuyển sang archive và đặt lịch retention mới làm sai lệch trạng thái pháp lý của hold thứ hai vẫn đang có hiệu lực."
+          - id: "C"
+            answer: "Giữ tài liệu thêm một chu kỳ cố định sau mỗi lần giải phóng hold."
+            explanation: "Sai: Cộng thêm chu kỳ cố định tùy ý sau mỗi lần gỡ hold là sai quy tắc; trạng thái bảo lưu phải căn cứ vào danh sách các hold đang active và lịch retention gốc."
+          - id: "D"
+            answer: "Tiếp tục giữ hồ sơ đến khi mọi hold liên quan được giải phóng hết."
+            explanation: "Đúng: Cơ chế đếm tham chiếu/nhiều hold yêu cầu tài liệu chỉ được gỡ trạng thái đóng băng khi tất cả các legal hold đang áp dụng trên nó đều đã được giải phóng."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Legal hold được giải phóng sau thời gian dài. Retention schedule nên tiếp tục thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt lại ngày bắt đầu retention bằng thời điểm giải phóng hold."
+            explanation: "Sai: Đặt lại mốc retention từ ngày gỡ hold vô tình kéo dài thêm một chu kỳ lưu trữ mới cho dữ liệu vốn đã quá hạn từ lâu."
+          - id: "B"
+            answer: "Xóa ngay toàn bộ dữ liệu vì ngoại lệ lưu giữ đã kết thúc."
+            explanation: "Sai: Xóa ngay toàn bộ mà không tính lại hạn theo policy có thể xóa nhầm dữ liệu vẫn chưa hết hạn retention tính từ trigger gốc."
+          - id: "C"
+            answer: "Tính lại hạn từ trigger gốc theo policy retention hiện hành."
+            explanation: "Đúng: Đánh giá lại hạn lưu giữ từ mốc trigger ban đầu theo chính sách retention hiện hành: nếu đã quá hạn thì đưa vào hàng đợi xóa ngay, nếu chưa hết hạn thì tiếp tục chờ đến hạn gốc."
+          - id: "D"
+            answer: "Giữ dữ liệu vô thời hạn để tránh phát sinh một hold mới."
+            explanation: "Sai: Giữ vô thời hạn sau khi gỡ hold vi phạm trực tiếp nguyên tắc giới hạn lưu trữ và nghĩa vụ xóa dữ liệu hết hạn."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Xử lý yêu cầu xóa, ngoại lệ và bản sao lưu"
+    questions:
+      - index: 0
+        question: "Người dùng yêu cầu xóa nhưng hệ thống có nhiều định danh lịch sử. Bước nào giúp tìm đủ hồ sơ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ tìm theo email hiện tại để tránh khớp nhầm người khác."
+            explanation: "Sai: Chỉ tìm theo email hiện tại sẽ bỏ sót các hồ sơ cũ gắn với email trước khi đổi, số điện thoại cũ hoặc user ID phụ."
+          - id: "B"
+            answer: "Liên kết các định danh đã xác minh qua subject identity map."
+            explanation: "Đúng: Duy trì bảng ánh xạ định danh đã xác minh (subject identity map) liên kết các tài khoản, email lịch sử và mã khách hàng thuộc cùng một chủ thể để thu thập đủ phạm vi xóa mà không xóa nhầm."
+          - id: "C"
+            answer: "Tìm mọi bản ghi có cùng họ tên rồi xóa tất cả kết quả."
+            explanation: "Sai: Tìm theo họ tên có nguy cơ trùng lặp cao giữa nhiều người dùng khác nhau, dẫn tới xóa nhầm dữ liệu của người khác."
+          - id: "D"
+            answer: "Dùng địa chỉ IP gần nhất làm khóa tra cứu chính của yêu cầu."
+            explanation: "Sai: Địa chỉ IP thay đổi liên tục và thường dùng chung qua NAT/VPN, không thể dùng làm khóa tra cứu danh tính chủ thể."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Một phần hồ sơ phải giữ theo nghĩa vụ pháp lý sau yêu cầu xóa. Cách xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Từ chối toàn bộ yêu cầu xóa và tiếp tục dùng hồ sơ như trước."
+            explanation: "Sai: Từ chối toàn bộ yêu cầu xóa chỉ vì một phần nhỏ bắt buộc lưu giữ là không tuân thủ quyền yêu cầu xóa đối với các dữ liệu còn lại."
+          - id: "B"
+            answer: "Giữ phần bắt buộc, khóa mục đích khác và ghi nhận căn cứ ngoại lệ."
+            explanation: "Đúng: Xóa các phần dữ liệu không còn căn cứ lưu giữ, cô lập và khóa mọi mục đích sử dụng khác (như marketing/phân tích) đối với phần bắt buộc giữ, đồng thời ghi rõ căn cứ pháp lý ngoại lệ."
+          - id: "C"
+            answer: "Giữ toàn bộ tài khoản vì một trường dữ liệu còn nghĩa vụ lưu trữ."
+            explanation: "Sai: Giữ lại toàn bộ tài khoản và thông tin phụ trợ khi chỉ cần lưu một phần hóa đơn/giao dịch là lưu giữ dư thừa."
+          - id: "D"
+            answer: "Ẩn hồ sơ khỏi giao diện nhưng vẫn cho mọi dịch vụ nội bộ truy cập."
+            explanation: "Sai: Chỉ ẩn trên UI mà vẫn để các dịch vụ nội bộ khai thác dữ liệu đó cho thấy yêu cầu xóa và hạn chế xử lý chưa được thực thi."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Một bản ghi dùng chung chứa thông tin của nhiều chủ thể. Một người yêu cầu xóa dữ liệu của họ. Nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa toàn bộ bản ghi dùng chung để bảo đảm yêu cầu được đáp ứng."
+            explanation: "Sai: Xóa toàn bộ bản ghi dùng chung làm mất dữ liệu hợp pháp và quyền lợi của các chủ thể đồng sở hữu/liên quan khác."
+          - id: "B"
+            answer: "Từ chối yêu cầu vì dữ liệu có tham chiếu tới chủ thể khác."
+            explanation: "Sai: Từ chối thẳng yêu cầu bỏ qua khả năng tách hoặc ẩn danh phần thông tin riêng của người yêu cầu."
+          - id: "C"
+            answer: "Giữ nguyên bản ghi và chỉ ẩn nó khỏi tài khoản người yêu cầu."
+            explanation: "Sai: Chỉ ẩn hiển thị với tài khoản người yêu cầu không loại bỏ thông tin cá nhân của họ khỏi bản ghi vẫn tồn tại trong hệ thống."
+          - id: "D"
+            answer: "Tách phần dữ liệu riêng, bảo toàn phần dùng chung cần thiết."
+            explanation: "Đúng: Tách hoặc redact/ẩn danh phần thông tin định danh riêng của người yêu cầu trong bản ghi dùng chung (như tin nhắn/hợp đồng nhiều bên) trong khi vẫn bảo toàn cấu trúc dùng chung cần thiết cho các bên còn lại."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Backup bất biến vẫn chứa bản ghi đã xóa. Cách nào ngăn bản ghi quay lại sau restore?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khôi phục backup rồi chờ job retention kế tiếp quét lại toàn bộ."
+            explanation: "Sai: Chờ job retention chạy lại sau khi restore tạo khoảng thời gian dữ liệu đã bị xóa xuất hiện trở lại trong hệ thống sản xuất (đặc biệt với dữ liệu xóa theo yêu cầu chủ thể chứ chưa hết hạn retention)."
+          - id: "B"
+            answer: "Replay deletion ledger hoặc tombstone sau khi khôi phục backup."
+            explanation: "Đúng: Ghi nhận các yêu cầu xóa vào deletion ledger / tombstone bền vững nằm ngoài snapshot để tự động chạy lại (replay) ngay sau khi restore backup và trước khi mở traffic."
+          - id: "C"
+            answer: "Đánh dấu backup đã mã hóa nên bản ghi không thể được truy cập."
+            explanation: "Sai: Mã hóa bảo vệ backup trên kho lưu trữ; một khi đã restore vào hệ thống vận hành, dữ liệu bên trong vẫn được giải mã và truy cập bình thường nếu không replay lệnh xóa."
+          - id: "D"
+            answer: "Tạo backup mới trước restore để bản ghi cũ bị ghi đè tự động."
+            explanation: "Sai: Backup bất biến không bị ghi đè, và tạo backup mới trước khi restore không loại bỏ bản ghi cũ nằm trong snapshot sắp khôi phục."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Một backup phải giữ thêm 60 ngày trước khi hết hạn. Trong thời gian đó cần kiểm soát gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép restore vào production vì backup đã bất biến và được mã hóa."
+            explanation: "Sai: Restore trực tiếp vào production mà không xử lý xóa sẽ làm hồi sinh toàn bộ dữ liệu đã xóa của người dùng."
+          - id: "B"
+            answer: "Xóa metadata về yêu cầu xóa để backup không tạo trạng thái mâu thuẫn."
+            explanation: "Sai: Xóa metadata về yêu cầu xóa làm mất dấu vết để replay lệnh xóa nếu buộc phải restore từ backup đó."
+          - id: "C"
+            answer: "Cô lập backup, giới hạn quyền khôi phục và replay deletion ledger."
+            explanation: "Đúng: Cách ly backup trong môi trường lưu trữ hạn chế, khóa quyền restore chỉ cho quy trình khẩn cấp được phê duyệt và bắt buộc chạy replay deletion ledger khi thực hiện khôi phục trước khi backup tự hết hạn."
+          - id: "D"
+            answer: "Gia hạn backup cho đến khi mọi bản ghi bên trong được xóa vật lý."
+            explanation: "Sai: Gia hạn thời gian sống của backup còn làm kéo dài thêm thời gian tồn tại của các bản ghi đã xóa bên trong backup đó."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Lan truyền xóa trong hệ thống phân tán và cache"
+    questions:
+      - index: 0
+        question: "Primary đã xóa bản ghi nhưng read replica còn lag và API vẫn đọc từ replica. Biện pháp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra trạng thái xóa trước khi phục vụ dữ liệu từ replica."
+            explanation: "Đúng: Kiểm tra trạng thái xóa/tombstone (hoặc điều hướng đọc về primary/kiểm tra bộ lọc xóa tập trung) trước khi trả dữ liệu từ replica đang lag để tránh phục vụ bản ghi đã xóa."
+          - id: "B"
+            answer: "Tăng thời gian chờ của client để replica tự đồng bộ trước khi trả lời."
+            explanation: "Sai: Tăng timeout client làm giảm trải nghiệm và không bảo đảm replica đã kịp đồng bộ trong mọi kịch bản replication lag."
+          - id: "C"
+            answer: "Chỉ xóa bản ghi trên replica khi lag đã giảm về mức bình thường."
+            explanation: "Sai: Xóa trên primary là thao tác tất yếu; trì hoãn xóa replica càng kéo dài thời gian tồn tại của dữ liệu cần xóa."
+          - id: "D"
+            answer: "Ẩn bản ghi ở giao diện nhưng vẫn trả dữ liệu qua API nội bộ."
+            explanation: "Sai: Vẫn trả dữ liệu đã xóa qua API nội bộ khiến các dịch vụ khác tiếp tục sử dụng và nhân bản dữ liệu đã xóa."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Cache phân tán còn giữ dữ liệu sau khi database xóa thành công. Cách nào giảm nguy cơ phục vụ dữ liệu cũ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chờ TTL cache hết hạn rồi mới đánh dấu yêu cầu xóa hoàn tất."
+            explanation: "Sai: Nếu TTL cache kéo dài hàng giờ hoặc hàng ngày, việc chờ hết TTL khiến dữ liệu đã xóa vẫn tiếp tục bị đọc trả về sau khi user nhận thông báo đã xóa."
+          - id: "B"
+            answer: "Phát invalidation và kiểm tra tombstone hoặc version khi đọc."
+            explanation: "Đúng: Phát lệnh xóa/vô hiệu hóa cache (cache invalidation) ngay khi xóa ở DB, kết hợp kiểm tra tombstone/phiên bản khi nạp lại cache để ngăn cache-aside ghi đè dữ liệu cũ (race condition)."
+          - id: "C"
+            answer: "Xóa cache ở một node điều phối và giả định các node khác tự mất key."
+            explanation: "Sai: Xóa cache trên một node cục bộ không tự xóa dữ liệu nằm trong các node cache phân tán khác nếu không dùng cơ chế invalidation đồng bộ/chia sẻ."
+          - id: "D"
+            answer: "Tăng TTL để giảm tải database trong thời gian xử lý deletion."
+            explanation: "Sai: Tăng TTL càng giữ dữ liệu đã xóa tồn tại lâu hơn trong cache."
+        correctAnswerId: "B"
+      - index: 2
+        question: "CDC pipeline chỉ xử lý insert và update, không chuyển delete marker sang warehouse. Cần bổ sung gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy full refresh warehouse mỗi quý để loại dữ liệu đã xóa."
+            explanation: "Sai: Full refresh mỗi quý khiến dữ liệu đã xóa tiếp tục tồn tại trong warehouse suốt nhiều tháng."
+          - id: "B"
+            answer: "Ẩn bản ghi trong báo cáo nhưng giữ nguyên dữ liệu trong warehouse."
+            explanation: "Sai: Chỉ ẩn trong lớp báo cáo BI không xóa dữ liệu khỏi bảng kho dữ liệu (warehouse) nơi các truy vấn trực tiếp vẫn đọc được."
+          - id: "C"
+            answer: "Giảm thời gian lưu của bảng staging mà không đổi luồng CDC."
+            explanation: "Sai: Giảm thời gian lưu bảng staging không xóa các bản ghi đã nạp vào bảng đích của warehouse trước đó."
+          - id: "D"
+            answer: "Phát và xử lý delete event hoặc tombstone xuyên suốt pipeline."
+            explanation: "Đúng: Cấu hình pipeline CDC (Change Data Capture) thu thập đầy đủ delete event hoặc tombstone từ WAL/binlog và áp dụng thao tác xóa tương ứng xuyên suốt đến bảng đích của warehouse."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Một deletion message có thể được giao nhiều lần. Consumer nên được thiết kế thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Từ chối mọi message lặp bằng cách so sánh timestamp nhận."
+            explanation: "Sai: So sánh timestamp nhận không phân biệt được message lặp do retry hợp lệ với message mới, dễ bỏ sót xóa nếu thứ tự giao thay đổi."
+          - id: "B"
+            answer: "Tạo một bản ghi xóa mới cho mỗi lần nhận message từ broker."
+            explanation: "Sai: Tạo bản ghi xóa mới mỗi lần nhận message gây trùng lặp dữ liệu audit hoặc lỗi ràng buộc."
+          - id: "C"
+            answer: "Idempotent theo event ID và trạng thái xóa của đối tượng."
+            explanation: "Đúng: Thiết kế consumer đảm bảo tính idempotent dựa trên event ID hoặc trạng thái đối tượng: nếu đối tượng đã được xóa trước đó thì bỏ qua an toàn và xác nhận (ack) thành công."
+          - id: "D"
+            answer: "Đánh dấu message hoàn tất trước khi thực hiện thao tác xóa."
+            explanation: "Sai: Ack message trước khi xóa thật khiến dữ liệu không bao giờ được xóa nếu consumer gặp sự cố ngay sau khi ack."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Database đã đánh dấu xóa nhưng publish event có thể thất bại. Mẫu nào giúp tránh mất sự kiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi deletion state và outbox event trong cùng transaction."
+            explanation: "Đúng: Sử dụng Transactional Outbox pattern: ghi thay đổi trạng thái xóa và bản ghi sự kiện vào bảng outbox trong cùng một transaction DB, sau đó relay bất đồng bộ đảm bảo event luôn được phát đi."
+          - id: "B"
+            answer: "Publish event trước rồi mới xóa database khi broker xác nhận."
+            explanation: "Sai: Publish event trước khi xóa DB dễ gây sai lệch ngược lại: event đã phát đi nhưng transaction DB có thể rollback khiến hệ thống rơi vào trạng thái không nhất quán."
+          - id: "C"
+            answer: "Dùng cron quét toàn bộ bảng để suy ra các event bị bỏ lỡ."
+            explanation: "Sai: Quét toàn bộ bảng định kỳ vừa tốn tài nguyên lớn vừa không phát hiện được các bản ghi đã xóa cứng (hard delete) nếu không lưu vết outbox/tombstone."
+          - id: "D"
+            answer: "Gọi broker và database trong cùng request để coi như atomic."
+            explanation: "Sai: Database và message broker độc lập không thể thực hiện giao dịch nguyên tử chỉ bằng việc gọi tuần tự trong cùng một HTTP request."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Search index nhận update cũ sau delete mới và làm tài liệu xuất hiện lại. Kiểm soát nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn áp dụng event đến sau cùng vì thứ tự nhận là thứ tự nghiệp vụ."
+            explanation: "Sai: Trong hệ thống phân tán bất đồng bộ, thứ tự nhận message qua mạng không bảo đảm đúng thứ tự phát sinh nghiệp vụ (out-of-order delivery)."
+          - id: "B"
+            answer: "So sánh version và từ chối update cũ hơn tombstone đã ghi."
+            explanation: "Đúng: Lưu phiên bản/timestamp logic (monotonic version) kèm tombstone tại search index và từ chối bất kỳ event cập nhật nào có version nhỏ hơn hoặc bằng version đã xóa."
+          - id: "C"
+            answer: "Tăng refresh interval để index có thời gian gom các event liên quan."
+            explanation: "Sai: Tăng refresh interval chỉ trì hoãn thời điểm dữ liệu xuất hiện trên kết quả tìm kiếm chứ không giải quyết xung đột thứ tự giữa update cũ và delete mới."
+          - id: "D"
+            answer: "Xóa index rồi tạo lại từ bản snapshot gần nhất của database."
+            explanation: "Sai: Tái tạo toàn bộ search index từ snapshot rất tốn kém và không ngăn được các message cập nhật cũ tiếp tục đến muộn sau đó."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Queue giữ payload cá nhân lâu hơn thời hạn nghiệp vụ. Thiết kế nào giảm rủi ro?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ nguyên payload nhưng mã hóa broker bằng khóa dùng chung."
+            explanation: "Sai: Mã hóa bằng khóa dùng chung không giới hạn thời gian tồn tại của dữ liệu cá nhân trong message broker."
+          - id: "B"
+            answer: "Giảm payload nhạy cảm và đặt giới hạn thời gian lưu message."
+            explanation: "Đúng: Áp dụng claim-check pattern hoặc tối thiểu hóa payload nhạy cảm trong message (chỉ truyền ID tham chiếu) kết hợp đặt TTL/retention ngắn cho hàng đợi và DLQ."
+          - id: "C"
+            answer: "Tăng thời gian lưu queue để consumer có thể retry khi quá tải."
+            explanation: "Sai: Kéo dài thời gian lưu queue khiến dữ liệu cá nhân tồn đọng lâu hơn vượt quá mục đích và có thể làm sống lại dữ liệu sau khi user đã xóa tài khoản."
+          - id: "D"
+            answer: "Chỉ xóa message sau khi mọi consumer đã tải payload về local."
+            explanation: "Sai: Việc consumer tải payload về lưu cục bộ càng nhân bản thêm bản sao dữ liệu nhạy cảm ngoài tầm kiểm soát."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Xóa trên kho đối tượng, multi-tenant, thiết bị và mã hóa"
+    questions:
+      - index: 0
+        question: "Object storage bật versioning; thao tác delete chỉ tạo delete marker. Điều gì cần thêm để xóa theo policy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xử lý các version và replica theo lifecycle policy đã định."
+            explanation: "Đúng: Thiết lập lifecycle rule tự động xóa vĩnh viễn các noncurrent version và expired delete marker quá hạn, đồng thời cấu hình đồng bộ xóa sang các bucket replica liên quan."
+          - id: "B"
+            answer: "Xóa delete marker để object cũ biến mất khỏi mọi version."
+            explanation: "Sai: Xóa delete marker chỉ làm khôi phục lại khả năng hiển thị của phiên bản cũ chứ không hề xóa dữ liệu."
+          - id: "C"
+            answer: "Đổi tên object rồi giữ nguyên version cũ trong bucket archive."
+            explanation: "Sai: Đổi tên object và giữ version cũ trong archive vẫn giữ nguyên dữ liệu nhạy cảm trên kho lưu trữ."
+          - id: "D"
+            answer: "Tắt versioning sau khi delete marker được tạo thành công."
+            explanation: "Sai: Tắt versioning sau khi tạo delete marker không xóa các phiên bản cũ (noncurrent versions) đã tồn tại trước đó."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Thiết bị offline nhiều tháng chưa nhận deletion request. Cách kiểm soát nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ dữ liệu offline vì server không thể liên lạc với thiết bị đang tắt."
+            explanation: "Sai: Bỏ mặc dữ liệu cũ trên thiết bị offline tạo ra bản sao tồn tại vĩnh viễn ngoài tầm kiểm soát sau khi thiết bị kết nối lại."
+          - id: "B"
+            answer: "Đồng bộ tombstone và chặn đọc dữ liệu cũ khi thiết bị kết nối lại."
+            explanation: "Đúng: Khi thiết bị trực tuyến trở lại, đồng bộ ngay danh sách tombstone/lệnh thu hồi trước khi cho phép truy cập ứng dụng và xóa sạch cache/lưu trữ cục bộ tương ứng."
+          - id: "C"
+            answer: "Xóa toàn bộ dữ liệu ứng dụng mỗi khi thiết bị khởi động lại."
+            explanation: "Sai: Xóa toàn bộ dữ liệu ứng dụng mỗi lần khởi động lại làm mất dữ liệu hợp lệ của người dùng đang hoạt động bình thường."
+          - id: "D"
+            answer: "Đánh dấu request hoàn tất ngay khi server xóa bản sao trung tâm."
+            explanation: "Sai: Đánh dấu hoàn tất hoàn toàn bỏ qua thiết bị offline khi chưa có cơ chế chặn đọc và đồng bộ xóa lúc kết nối lại."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Một bảng dùng chung được nhiều tenant tham chiếu. Yêu cầu xóa của một tenant cần xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa quan hệ và phần riêng của tenant theo ownership và reference."
+            explanation: "Đúng: Chỉ xóa các bản ghi liên kết (mapping/ownership) và phần dữ liệu thuộc sở hữu riêng của tenant yêu cầu dựa trên tham chiếu tenant_id, giữ nguyên phần dùng chung phục vụ các tenant khác."
+          - id: "B"
+            answer: "Xóa hàng dùng chung để bảo đảm tenant đó không còn tham chiếu."
+            explanation: "Sai: Xóa hàng dùng chung trực tiếp sẽ phá hủy dữ liệu hoặc gây lỗi toàn vẹn tham chiếu cho tất cả các tenant còn lại."
+          - id: "C"
+            answer: "Từ chối mọi thao tác vì bảng có dữ liệu của nhiều tenant khác."
+            explanation: "Sai: Từ chối hoàn toàn yêu cầu xóa của một tenant chỉ vì cấu trúc DB có bảng dùng chung là không đáp ứng nghĩa vụ xóa dữ liệu theo tenant."
+          - id: "D"
+            answer: "Chỉ xóa cache theo tenant và giữ nguyên mọi quan hệ trong database."
+            explanation: "Sai: Chỉ xóa cache không xóa các bản ghi dữ liệu riêng và tham chiếu của tenant đó trong database."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Tổ chức dùng cryptographic erasure nhưng DEK vẫn còn trong bản backup KMS. Kết luận nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Việc xóa khóa chính đã đủ dù backup KMS vẫn giữ cùng DEK."
+            explanation: "Sai: Nếu bản backup KMS còn chứa DEK (hoặc KEK giải bọc được DEK) thì khóa chưa thực sự bị hủy hoàn toàn."
+          - id: "B"
+            answer: "Backup khóa không ảnh hưởng vì ciphertext đã được chuyển sang archive."
+            explanation: "Sai: Dữ liệu chuyển sang archive vẫn giải mã được bình thường nếu còn cả ciphertext lẫn bản sao khóa."
+          - id: "C"
+            answer: "Chỉ cần xóa metadata khóa trong ứng dụng mà không cần xử lý backup."
+            explanation: "Sai: Xóa metadata trong ứng dụng không hủy được khóa vật lý nằm trong backup KMS."
+          - id: "D"
+            answer: "Dữ liệu vẫn có thể giải mã nếu còn bản sao khóa sử dụng được."
+            explanation: "Đúng: Bản chất của cryptographic erasure là làm cho dữ liệu vĩnh viễn không thể giải mã được nữa; chừng nào vẫn còn bản sao khóa giải mã khả dụng (kể cả trong backup KMS), dữ liệu vẫn chưa được xóa về mặt mật mã."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Một khách hàng yêu cầu crypto-erasure độc lập với dữ liệu khách hàng khác. Kiến trúc khóa nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng một DEK chung và xóa khóa khi khách hàng đầu tiên yêu cầu."
+            explanation: "Sai: Dùng một DEK chung khiến hủy khóa cho một khách hàng sẽ làm mất dữ liệu của toàn bộ các khách hàng khác."
+          - id: "B"
+            answer: "Dùng một khóa toàn cục rồi phân biệt khách hàng bằng tên object."
+            explanation: "Sai: Phân biệt bằng tên object trong khi dùng chung một khóa toàn cục không cho phép hủy khóa độc lập theo từng khách hàng."
+          - id: "C"
+            answer: "Lưu một bản sao DEK trong từng record để việc khôi phục dễ hơn."
+            explanation: "Sai: Lưu DEK dạng rõ ngay trong từng bản ghi làm mất tác dụng của mã hóa lẫn crypto-erasure."
+          - id: "D"
+            answer: "Tách DEK hoặc key-encryption key theo phạm vi khách hàng."
+            explanation: "Đúng: Cô lập khóa theo đúng ranh giới xóa (per-tenant DEK hoặc per-tenant KEK): khi hủy khóa của khách hàng nào thì chỉ dữ liệu của đúng khách hàng đó trở nên không thể giải mã."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Một SSD được thanh lý sau khi xóa file thông thường. Bằng chứng sanitization nào đáng tin cậy hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy lệnh delete file rồi kiểm tra thư mục không còn hiển thị."
+            explanation: "Sai: Lệnh xóa file của hệ điều hành chỉ gỡ con trỏ thư mục/metadata, dữ liệu thực tế vẫn nằm trên các block nhớ flash."
+          - id: "B"
+            answer: "Ghi đè một lần lên file logic và giả định mọi cell đã bị thay."
+            explanation: "Sai: Do cơ chế wear-leveling và over-provisioning của SSD, ghi đè một lần trên file logic không bảo đảm ghi đè lên các ô nhớ vật lý chứa dữ liệu cũ."
+          - id: "C"
+            answer: "Dùng quy trình sanitize hoặc crypto erase được thiết bị hỗ trợ và xác nhận."
+            explanation: "Đúng: Thực hiện lệnh sanitization chuẩn phần cứng (như NVMe Format/Sanitize, ATA Secure Erase hoặc crypto erase tích hợp trên SED) theo chuẩn NIST SP 800-88 và lưu biên bản xác nhận kết quả."
+          - id: "D"
+            answer: "Định dạng nhanh phân vùng rồi lưu ảnh chụp màn hình kết quả."
+            explanation: "Sai: Quick format chỉ tạo lại bảng phân vùng/hệ thống tệp mới, giữ nguyên toàn bộ dữ liệu cũ trên các block bộ nhớ."
+        correctAnswerId: "C"
+  - groupID: 5
+    groupName: "Tự động hóa, điều phối và an toàn thực thi job xóa"
+    questions:
+      - index: 0
+        question: "Hai worker retention cùng chọn một tập bản ghi hết hạn và ghi audit khác nhau. Cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép cả hai worker chạy và hợp nhất audit log sau cùng."
+            explanation: "Sai: Để hai worker cùng xóa trùng lặp gây xung đột DB, sai lệch số đếm và ghi nhận audit log mâu thuẫn nhau."
+          - id: "B"
+            answer: "Tăng số lần retry để worker hoàn thành nhanh hơn khi tranh chấp."
+            explanation: "Sai: Tăng số lần retry khi hai worker tranh chấp càng làm tăng xung đột ghi và lặp lại thao tác dư thừa."
+          - id: "C"
+            answer: "Chia danh sách theo thứ tự tên nhưng không lưu trạng thái claim."
+            explanation: "Sai: Chia theo thứ tự tên nhưng không có khóa phân phối (claim/lease) vẫn dẫn đến trùng lặp khi một worker chạy chậm hoặc có worker mới khởi động."
+          - id: "D"
+            answer: "Claim công việc nguyên tử bằng lease hoặc khóa theo partition."
+            explanation: "Đúng: Sử dụng cơ chế phân chia và nhận việc nguyên tử (atomic claim/lease theo partition hoặc SELECT ... FOR UPDATE SKIP LOCKED) để mỗi bản ghi/partition chỉ có duy nhất một worker xử lý tại một thời điểm."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Deletion job timeout giữa các partition. Cơ chế nào giúp tiếp tục an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu checkpoint và xử lý lặp idempotent theo partition."
+            explanation: "Đúng: Lưu checkpoint tiến độ theo từng partition/batch và thiết kế logic xóa idempotent để lần chạy lại có thể tiếp tục từ điểm dừng mà không bỏ sót hoặc hỏng dữ liệu."
+          - id: "B"
+            answer: "Khởi chạy lại toàn bộ job từ đầu và bỏ qua kết quả lần trước."
+            explanation: "Sai: Chạy lại từ đầu mà không lưu tiến độ khiến job lại tiếp tục gặp timeout ở cùng một chỗ khi dữ liệu lớn."
+          - id: "C"
+            answer: "Đánh dấu job hoàn tất nếu phần lớn partition đã phản hồi."
+            explanation: "Sai: Đánh dấu hoàn tất khi vẫn còn partition bị timeout sẽ để lại dữ liệu quá hạn không được xóa."
+          - id: "D"
+            answer: "Tăng timeout toàn cục rồi chạy lại mà không lưu tiến độ."
+            explanation: "Sai: Chỉ tăng timeout toàn cục không giải quyết được vấn đề phục hồi khi gặp lỗi mạng hoặc sự cố node giữa chừng."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Một đợt xóa lớn gây lock kéo dài và ảnh hưởng giao dịch đang chạy. Cách giảm tác động nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa toàn bộ trong một transaction lớn để giảm số lần commit."
+            explanation: "Sai: Xóa toàn bộ trong một transaction khổng lồ giữ lock hàng triệu dòng, gây nghẽn toàn bộ giao dịch người dùng và phình transaction log."
+          - id: "B"
+            answer: "Tăng mức cô lập transaction để các thao tác xóa chạy nhanh hơn."
+            explanation: "Sai: Tăng mức cô lập (như Serializable) làm tăng tranh chấp lock và rollback, khiến hệ thống chậm hơn nữa."
+          - id: "C"
+            answer: "Chia batch, throttling và chọn cửa sổ tải thấp để thực thi."
+            explanation: "Đúng: Chia nhỏ thành các batch kích thước vừa phải, áp dụng điều tiết tốc độ (throttling/sleep giữa các batch) và ưu tiên chạy trong khung giờ tải thấp để tránh giữ lock dài."
+          - id: "D"
+            answer: "Chạy nhiều worker đồng thời tối đa để rút ngắn thời gian xử lý."
+            explanation: "Sai: Đẩy tối đa số worker đồng thời cùng xóa trên một bảng gây bão I/O và deadlock nghiêm trọng cho database."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Retention rule mới có thể chọn nhầm dữ liệu đang legal hold. Gate nào nên có trước khi chạy thật?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy ngay trên production rồi phục hồi từ backup nếu có lỗi."
+            explanation: "Sai: Chạy trực tiếp trên production rồi trông chờ restore từ backup gây gián đoạn nghiêm trọng và rủi ro mất dữ liệu pháp lý."
+          - id: "B"
+            answer: "Dry-run, đối soát hold và phê duyệt phạm vi xóa."
+            explanation: "Đúng: Áp dụng quy trình kiểm soát trước triển khai: chạy thử chế độ dry-run để xuất danh sách/số lượng dự kiến xóa, đối chiếu tự động không trùng vào tập legal hold và yêu cầu phê duyệt trước khi thực thi."
+          - id: "C"
+            answer: "Tắt legal hold trong lúc chạy để policy mới được áp dụng đồng nhất."
+            explanation: "Sai: Tắt legal hold khi chạy job xóa vi phạm trực tiếp nghĩa vụ bảo toàn chứng cứ pháp lý."
+          - id: "D"
+            answer: "Chỉ kiểm tra số lượng bản ghi dự kiến mà không xem danh sách hold."
+            explanation: "Sai: Chỉ xem tổng số lượng dự kiến mà không đối chiếu với danh sách legal hold vẫn có thể xóa nhầm hồ sơ đang bị đóng băng."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Một deletion request đã xóa primary nhưng một số downstream chưa phản hồi. Trạng thái nào phản ánh đúng nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đánh dấu completed ngay khi primary xác nhận đã xóa thành công."
+            explanation: "Sai: Đánh dấu completed sớm khi downstream chưa xóa xong gây sai lệch báo cáo tuân thủ và bỏ sót dữ liệu ở kho phụ."
+          - id: "B"
+            answer: "Đánh dấu failed toàn bộ dù một số hệ thống đã xóa xong."
+            explanation: "Sai: Đánh dấu failed toàn bộ không phản ánh đúng thực tế primary đã xóa xong và gây nhầm lẫn khi retry."
+          - id: "C"
+            answer: "Đóng request rồi để các hệ thống downstream tự đồng bộ khi rảnh."
+            explanation: "Sai: Đóng request sớm khiến hệ thống mất theo dõi và không có cơ chế retry/cảnh báo nếu downstream bị kẹt lỗi."
+          - id: "D"
+            answer: "Giữ trạng thái partial hoặc pending cho tới khi đủ xác nhận."
+            explanation: "Đúng: Giữ trạng thái pending hoặc partial (theo dõi chi tiết từng hệ thống đích) và chỉ chuyển sang completed sau khi nhận đủ xác nhận xóa từ mọi downstream bắt buộc."
+        correctAnswerId: "D"
+  - groupID: 6
+    groupName: "Kiểm toán, chứng minh xóa và ngăn tái xuất hiện dữ liệu"
+    questions:
+      - index: 0
+        question: "Báo cáo chứng minh xóa có nguy cơ tạo thêm bản sao dữ liệu nhạy cảm. Nên lưu bằng chứng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu toàn bộ bản ghi trước khi xóa để kiểm toán có thể xem lại."
+            explanation: "Sai: Lưu toàn bộ bản ghi trước khi xóa để chứng minh xóa là phản tác dụng—nó tạo ra một kho lưu trữ chứa nguyên vẹn dữ liệu nhạy cảm vừa bị yêu cầu xóa."
+          - id: "B"
+            answer: "Lưu payload gốc trong audit log rồi giới hạn quyền truy cập log."
+            explanation: "Sai: Lưu nguyên payload vào audit log cũng biến audit log thành nơi lưu trữ trái phép dữ liệu đã xóa."
+          - id: "C"
+            answer: "Ghi correlation ID, phạm vi xóa, thời điểm và kết quả đối soát."
+            explanation: "Đúng: Chỉ lưu bằng chứng siêu dữ liệu tối thiểu (correlation/request ID, mã định danh ẩn danh/hash đối tượng nếu cần, phạm vi bảng/hệ thống, thời điểm và kết quả đối soát) mà không giữ nội dung dữ liệu nhạy cảm."
+          - id: "D"
+            answer: "Chụp ảnh dữ liệu trước và sau khi xóa để chứng minh thay đổi."
+            explanation: "Sai: Ảnh chụp dữ liệu trước khi xóa vẫn chứa bản sao dữ liệu cá nhân cần phải hủy bỏ."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Một nhà cung cấp kết thúc hợp đồng nhưng bản sao vẫn còn trong backup và tài khoản hỗ trợ. Cần yêu cầu bằng chứng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Email chung xác nhận tenant chính đã bị xóa khỏi giao diện quản trị."
+            explanation: "Sai: Email chung chỉ xác nhận ở mức bề mặt, không cung cấp thông tin về backup, bản sao hoặc subprocessor."
+          - id: "B"
+            answer: "Ảnh chụp màn hình tài khoản không còn xuất hiện trong danh sách user."
+            explanation: "Sai: Ảnh chụp màn hình không còn tên trong danh sách user không chứng minh dữ liệu trong DB, backup hay log hỗ trợ đã được xóa."
+          - id: "C"
+            answer: "Xác nhận theo từng kho, bản sao, subprocessor và thời hạn hết hạn."
+            explanation: "Đúng: Yêu cầu văn bản/nhật ký xác nhận chi tiết theo từng kho lưu trữ, bản sao, tài khoản hỗ trợ, danh sách subprocessor và mốc thời gian hết hạn/tombstone đối với backup bất biến."
+          - id: "D"
+            answer: "Bản kê dung lượng hiện tại thấp hơn trước khi hợp đồng kết thúc."
+            explanation: "Sai: Dung lượng lưu trữ giảm có thể do dọn dẹp tệp khác, không chứng minh được dữ liệu của đúng tenant này đã bị xóa sạch."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Retention policy thay đổi nhưng các job cũ và mới chạy đồng thời. Metadata nào cần quản lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên job và thời điểm deploy gần nhất trên từng máy chủ."
+            explanation: "Sai: Tên job và thời điểm deploy không cho biết từng bản ghi/batch đang được xử lý theo quy tắc retention nào."
+          - id: "B"
+            answer: "Ngày tạo dữ liệu gốc và dung lượng còn lại của mỗi partition."
+            explanation: "Sai: Ngày tạo và dung lượng partition không phản ánh phiên bản chính sách được áp dụng khi chuyển tiếp giữa hai policy."
+          - id: "C"
+            answer: "Số lần retry và thời lượng trung bình của các lần chạy trước."
+            explanation: "Sai: Số lần retry và thời lượng chạy chỉ phục vụ giám sát hiệu năng job, không giải quyết xung đột quy tắc chính sách."
+          - id: "D"
+            answer: "Lưu policy version, effective date và version theo batch."
+            explanation: "Đúng: Phải gắn và theo dõi metadata phiên bản chính sách (policy version), ngày hiệu lực (effective date) và đánh dấu version trên từng batch xử lý/audit để tránh áp dụng chồng chéo."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Một deletion request đến cùng lúc với cập nhật hồ sơ. Cách nào ngăn cập nhật muộn tạo lại dữ liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng tombstone/version và từ chối ghi cũ sau thời điểm xóa."
+            explanation: "Đúng: Ghi nhận tombstone kèm timestamp/version tại thời điểm xóa và cấu hình logic ghi từ chối (hoặc kiểm tra điều kiện version) mọi thao tác update phát sinh cũ hơn hoặc sau thời điểm đối tượng đã bị đánh dấu xóa."
+          - id: "B"
+            answer: "Cho phép update hoàn tất rồi chạy deletion job lại vào cuối ngày."
+            explanation: "Sai: Để update hoàn tất rồi chờ cuối ngày mới xóa lại khiến dữ liệu đã yêu cầu xóa vẫn tồn tại và có thể bị đọc/đồng bộ sang nơi khác trong ngày."
+          - id: "C"
+            answer: "Ưu tiên update vì bản ghi mới hơn thời điểm nhận yêu cầu xóa."
+            explanation: "Sai: Ưu tiên update sẽ làm vô hiệu yêu cầu xóa hợp lệ của người dùng hoặc chính sách retention."
+          - id: "D"
+            answer: "Khóa giao diện chỉnh sửa nhưng không kiểm soát các writer nền."
+            explanation: "Sai: Khóa trên giao diện UI không ngăn được các luồng ghi nền (background writer, sync worker, webhook) cập nhật lại bản ghi."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Import job chạy lại từ file cũ và tạo lại hồ sơ đã xóa. Kiểm soát nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra tombstone hoặc suppression registry trước khi tạo lại."
+            explanation: "Đúng: Trước khi insert/upsert từ luồng import, đối chiếu định danh với bảng tombstone hoặc suppression registry để chặn việc hồi sinh các bản ghi đã bị xóa trước đó."
+          - id: "B"
+            answer: "Tạo record mới với ID khác để tránh xung đột khóa chính."
+            explanation: "Sai: Tạo record mới với ID khác càng nghiêm trọng hơn vì nó nhân bản dữ liệu của người đã bị xóa dưới một định danh mới."
+          - id: "C"
+            answer: "Chỉ kiểm tra ngày file import mà không đối chiếu trạng thái xóa."
+            explanation: "Sai: Chỉ kiểm tra ngày của file import không ngăn được việc file hợp lệ trước đây vẫn chứa hồ sơ của người vừa yêu cầu xóa gần đây."
+          - id: "D"
+            answer: "Tin file import vì dữ liệu đã được phê duyệt trước lần xóa."
+            explanation: "Sai: Phê duyệt trước thời điểm xóa không còn hiệu lực sau khi yêu cầu xóa đã được thực thi."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Dashboard retention chỉ đếm request đã đóng. Bộ chỉ số nào giúp phát hiện suy giảm thực thi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tổng request tạo mới, số user đăng nhập và dung lượng ổ đĩa."
+            explanation: "Sai: Số request tạo mới hay số user đăng nhập phản ánh lưu lượng nghiệp vụ chứ không đo lường tình trạng tồn đọng hay lỗi của pipeline xóa."
+          - id: "B"
+            answer: "Số job đã khởi chạy, CPU trung bình và số dòng log phát sinh."
+            explanation: "Sai: Số job đã khởi chạy và CPU không cho biết có bao nhiêu bản ghi quá hạn chưa xóa được hoặc downstream nào đang lỗi."
+          - id: "C"
+            answer: "Theo dõi backlog age, quá hạn xóa, lỗi downstream và latency."
+            explanation: "Đúng: Theo dõi các chỉ số sức khỏe thực thi: tuổi hàng đợi tồn đọng (backlog age), số lượng bản ghi quá hạn SLA xóa, tỷ lệ lỗi ở từng downstream và độ trễ hoàn tất (end-to-end deletion latency)."
+          - id: "D"
+            answer: "Tổng dữ liệu trong database, số replica và tốc độ ghi mỗi giây."
+            explanation: "Sai: Tổng dung lượng DB và tốc độ ghi chung không phát hiện được tình trạng tác vụ xóa bị tắc nghẽn âm thầm."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Kiểm toán yêu cầu chứng minh xóa mọi bản sao nhưng inventory còn thiếu. Cách báo cáo nào trung thực?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nêu phạm vi đã xác minh và các giới hạn do inventory còn thiếu."
+            explanation: "Đúng: Báo cáo minh bạch đúng phạm vi các hệ thống và bản sao đã xác minh xóa thành công, đồng thời nêu rõ các giới hạn/khoảng trống do inventory chưa đầy đủ kèm kế hoạch khắc phục."
+          - id: "B"
+            answer: "Khẳng định xóa hoàn tất vì database chính không còn bản ghi."
+            explanation: "Sai: Khẳng định đã xóa hoàn toàn trên mọi hệ thống khi chỉ kiểm tra database chính là báo cáo sai sự thật trong kiểm toán."
+          - id: "C"
+            answer: "Dùng kết quả từ một sample nhỏ để đại diện cho mọi kho dữ liệu."
+            explanation: "Sai: Dùng một mẫu nhỏ làm đại diện cho các kho chưa kiểm kê không có giá trị chứng minh việc tuân thủ xóa dữ liệu."
+          - id: "D"
+            answer: "Bỏ qua các hệ thống không có log và chỉ báo cáo phần đã kiểm tra."
+            explanation: "Sai: Cố tình bỏ qua không nhắc đến các hệ thống thiếu log là che giấu thiếu sót phạm vi kiểm soát."
+        correctAnswerId: "A"

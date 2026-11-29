@@ -1,0 +1,493 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Bản chất JWT, JOSE, JWS/JWE và ranh giới với giao thức xác thực"
+    questions:
+      - index: 0
+        question: "JWT giải quyết bài toán truyền tải claims giữa các thành phần như thế nào, và những giới hạn nào khiến nó không nên được xem là cơ chế bảo mật hoàn chỉnh?"
+        knowledge: "JWT (RFC 7519) chuẩn hóa định dạng nhỏ gọn để đóng gói và truyền các khẳng định (claims) giữa hai bên dưới dạng đối tượng JSON được bảo vệ bởi JWS (chữ ký số/MAC) hoặc JWE (mã hóa xác thực). Tuy nhiên JWT chỉ là *định dạng biểu diễn token* chứ không phải giải pháp bảo mật trọn gói: nó không tự giải quyết luồng cấp phát/xác thực người dùng, lưu trữ phía client, chống replay khi truyền dạng bearer, quản lý thu hồi tức thì hay kiểm tra phân quyền chi tiết ở ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "JWT khác OAuth 2.0 và OpenID Connect ở vai trò nào, và vì sao việc dùng JWT không tự tạo ra một giao thức đăng nhập?"
+        knowledge: "OAuth 2.0 là framework ủy quyền (delegated authorization) và OpenID Connect là giao thức xác thực (authentication) quy định các vai trò, endpoint, redirect, state/PKCE/nonce, consent và vòng đời phiên; còn JWT chỉ là một định dạng cấu trúc dữ liệu thường dùng để hiện thực hóa ID token hay access token trong các giao thức đó. Tự phát hành JWT mà thiếu luồng trao đổi an toàn, kiểm soát `state`/`nonce`, cơ chế refresh/logout và chính sách quản lý khóa sẽ dễ dẫn tới lỗ hổng CSRF, mix-up hoặc lộ phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Ba phần của compact JWS gồm những gì, và mỗi phần tham gia vào dữ liệu được xác minh chữ ký như thế nào?"
+        knowledge: "Compact JWS gồm ba chuỗi Base64url ngăn cách bởi dấu chấm: `<Protected Header>.<Payload>.<Signature>`. Trong đó Signing Input là chuỗi ASCII đúng bằng `<Base64url(Header)>.<Base64url(Payload)>`, được đưa vào thuật toán ký/MAC để tính ra `<Signature>`. Nhờ phủ chữ ký lên cả Protected Header lẫn Payload, mọi thay đổi dù một bit ở thuật toán `alg`, `kid`, `typ` hay bất kỳ claim nào trong payload đều làm xác minh chữ ký thất bại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Base64url trong JWT có đặc điểm gì so với Base64 thông thường, và vì sao việc encode không bảo vệ bí mật nội dung?"
+        knowledge: "Base64url (RFC 4648 mục 5) thay hai ký tự `+` và `/` của Base64 chuẩn bằng `-` và `_`, đồng thời lược bỏ dấu đệm `=` để chuỗi an toàn khi đặt trong URL, query hay HTTP header mà không cần percent-encoding. Cần nhấn mạnh Base64url chỉ là phép mã hóa biểu diễn (encoding) hoàn toàn có thể giải mã ngược không cần khóa, nên bất kỳ ai chặn được JWS đều đọc nguyên văn header và payload."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Chữ ký JWS cung cấp những bảo đảm nào về tính toàn vẹn và nguồn phát hành, đồng thời không cung cấp bảo đảm nào về tính bí mật?"
+        knowledge: "JWS bảo đảm tính toàn vẹn (integrity - phát hiện mọi sửa đổi trên header và payload) và xác thực nguồn gốc (authenticity - chứng minh bên sở hữu private key hoặc HMAC secret đã tạo chữ ký; riêng khóa bất đối xứng còn hỗ trợ chống chối bỏ trước bên thứ ba). Tuy nhiên JWS không mã hóa nội dung nên hoàn toàn không cung cấp tính bí mật (confidentiality); mọi dữ liệu nhạy cảm đặt trong JWS payload đều hiển thị công khai cho bất kỳ bên nào cầm token."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi nào nên dùng JWE thay vì JWS, và cần đánh giá thêm những rủi ro nào khi mã hóa claims?"
+        knowledge: "Dùng JWE (RFC 7516) khi payload bắt buộc phải mang thông tin nhạy cảm/PII hoặc bí mật mà các bên trung gian (trình duyệt, API gateway không được ủy quyền đọc, proxy) không được phép nhìn thấy. Khi dùng JWE cần đánh giá chi phí CPU mã hóa/giải mã, độ phức tạp quản lý và xoay vòng decryption key, sự thiếu vắng xác thực người gửi nếu chỉ mã hóa bằng public key người nhận, và tránh nén dữ liệu trước khi mã hóa do rủi ro rò rỉ kênh kề."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Nested JWT kết hợp JWS và JWE theo những thứ tự nào, và thứ tự ký rồi mã hóa có ý nghĩa gì đối với bên nhận?"
+        knowledge: "Nested JWT lồng một JWS và một JWE theo chuẩn `cty: \"JWT\"` trong header lớp ngoài. Theo thực hành tốt nhất (sign-then-encrypt), issuer ký JWS trước để tạo bằng chứng nguồn gốc và toàn vẹn gắn với người gửi, rồi bọc toàn bộ JWS đó làm plaintext của JWE mã hóa bằng khóa của bên nhận; khi nhận, bên nhận giải mã JWE trước để đảm bảo chỉ mình đọc được rồi mới xác minh chữ ký JWS bên trong, đạt đồng thời bí mật, toàn vẹn và xác thực người gửi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "JOSE header và JWT payload có trách nhiệm khác nhau ra sao, và vì sao không nên đặt dữ liệu nhạy cảm vào header?"
+        knowledge: "JOSE header chứa metadata kỹ thuật phục vụ xử lý mật mã và định tuyến token (`alg`, `typ`, `kid`, `enc`, `cty`, `crit`), còn JWT payload chứa các claims nghiệp vụ và xác thực (`iss`, `sub`, `aud`, `exp`, `scope`...). Trong JWE, header vẫn ở dạng plaintext (Protected Header chỉ được xác thực toàn vẹn qua AAD chứ không bị mã hóa); còn trong JWS, header thường bị đọc trước khi xác minh chữ ký—vì vậy tuyệt đối không đặt dữ liệu nhạy cảm hay PII vào JOSE header."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thiết kế hợp đồng Token, Claims và phân loại Token"
+    questions:
+      - index: 0
+        question: "Registered claims, public claims và private claims khác nhau như thế nào trong hợp đồng token?"
+        knowledge: "RFC 7519 chia claims thành ba nhóm: Registered claims là tập tên ngắn chuẩn hóa mang ngữ nghĩa liên vận hành (`iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti`); Public claims là các claim đăng ký công khai trên IANA hoặc dùng tên chống đụng độ dạng URI để nhiều hệ thống hiểu chung; còn Private claims là các claim tùy biến do hai bên phát hành-tiêu thụ thỏa thuận nội bộ trong hợp đồng token riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào đặt tên custom claim để tránh xung đột giữa các issuer hoặc giữa các miền nghiệp vụ?"
+        knowledge: "Áp dụng cơ chế collision-resistant naming theo RFC 7519 bằng cách gắn tiền tố namespace dạng URI hoặc reverse-domain thuộc quyền kiểm soát của tổ chức/dịch vụ (ví dụ `https://auth.example.com/claims/tenant_id` thay vì `tenant` hay `role` chung chung). Việc dùng namespace tránh ghi đè ngoài ý muốn lên registered claims, public claims chuẩn của OIDC hoặc claim cùng tên từ một IdP/ứng dụng khác khi hợp nhất hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ quản trị issuer identifier như thế nào để resource server biết chính xác nguồn phát hành token nào được tin cậy?"
+        knowledge: "Claim `iss` phải là định danh chuẩn hóa, duy nhất và ổn định (thường là HTTPS URI không chứa query/fragment theo OIDC/RFC 9068) gắn với một cấu hình tin cậy cụ thể trên resource server (allowlist các issuer được phép kèm JWKS URI và khóa riêng của từng issuer). Resource server phải so khớp `iss` chính xác từng ký tự trước khi áp dụng bộ khóa và chính sách của issuer đó, tránh gộp chung hay chấp nhận issuer chưa kiểm duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Subject claim nên đại diện cho loại định danh nào, và làm thế nào bảo đảm subject ổn định trong phạm vi một issuer?"
+        knowledge: "Claim `sub` nên biểu diễn định danh bất biến, duy nhất và không bao giờ tái sử dụng của chủ thể (như UUID/immutable user ID hoặc workload SPIFFE ID) trong phạm vi một `iss`, tuyệt đối không dùng email, số điện thoại hay username có thể thay đổi hoặc chuyển nhượng cho người khác làm khóa chính. Trong mô hình liên kết tài khoản, cần khóa liên kết theo cặp `(iss, sub)` để đảm bảo tính duy nhất toàn cục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi aud là một chuỗi hoặc một mảng audience, resource server nên xác định token có được phát hành cho mình như thế nào?"
+        knowledge: "Theo RFC 7519, `aud` có thể là một chuỗi đơn (`StringOrURI`) hoặc một mảng các chuỗi; resource server phải hỗ trợ phân tích cả hai dạng và kiểm tra chính xác định danh tài nguyên của bản thân có nằm trong `aud` (so khớp tuyệt đối, không so khớp chuỗi con hay wildcard). Nếu token thiếu `aud` hoặc không chứa định danh API hiện tại, resource server bắt buộc từ chối để ngăn tấn công token forwarding giữa các API (confused deputy)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ diễn giải exp và thời điểm hết hạn ra sao để tránh chấp nhận token đã hết hạn ở ranh giới thời gian?"
+        knowledge: "Claim `exp` biểu diễn số giây NumericDate (Unix epoch UTC) mà tại hoặc sau thời điểm đó token không còn hợp lệ (`current_time >= exp` là hết hạn, không phải `>`). Khi xác minh cần quy chuẩn xử lý kiểu số nguyên/UTC nhất quán, đặt trần dung sai clock skew nhỏ và bắt buộc phải có `exp` đối với mọi access/ID/action token thay vì chấp nhận token không thời hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "nbf và clock skew ảnh hưởng thế nào đến quyết định chấp nhận token, và làm sao đặt dung sai thời gian có giới hạn?"
+        knowledge: "Claim `nbf` (Not Before) xác định mốc thời gian trước đó token chưa có hiệu lực (`current_time < nbf` thì từ chối), dùng khi phát hành token hẹn giờ hoặc bù trễ kích hoạt. Vì đồng hồ giữa issuer và verifier có thể lệch nhẹ, verifier được phép cộng/trừ một khoảng clock skew leeway cố định rất nhỏ (ví dụ 30–60 giây, không vượt quá vài phút và nhỏ hơn đáng kể so với TTL token) để tránh từ chối nhầm token hợp lệ nhưng vẫn giữ ranh giới thời hạn chặt chẽ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "iat có thể hỗ trợ phát hiện token phát hành trong tương lai hoặc quá cũ như thế nào, và những giả định nào cần được xác minh?"
+        knowledge: "Claim `iat` (Issued At) ghi thời điểm token được tạo ra: nếu `iat` nằm xa trong tương lai (vượt quá giới hạn clock skew) cho thấy lỗi đồng hồ nghiêm trọng hoặc giả mạo thời gian; đồng thời verifier có thể so sánh `iat` với mốc thu hồi toàn cục của user (như thời điểm đổi mật khẩu/thu hồi mọi phiên) hoặc đặt tuổi đời tối đa cho phép. Điều kiện tiên quyết là hạ tầng cả issuer lẫn verifier phải đồng bộ NTP chính xác theo UTC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "jti có thể được dùng để định danh một token ra sao, và trong điều kiện nào nó giúp phát hiện phát lại?"
+        knowledge: "Claim `jti` (JWT ID) cung cấp mã định danh duy nhất cho từng token (ví dụ UUIDv4 ngẫu nhiên sinh bằng CSPRNG) giúp tương quan log/audit không cần ghi nguyên token. Tuy nhiên bản thân `jti` không tự chống replay nếu resource server chỉ xác minh stateless: `jti` chỉ phát hiện và chặn được phát lại khi bên xác minh lưu trạng thái các `jti` đã sử dụng (hoặc đã thu hồi) trong cache/store có TTL tối thiểu bằng thời gian còn lại tới `exp`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ chọn claims nào đưa vào access token để cân bằng giữa nhu cầu xử lý của resource server, kích thước token và tối thiểu hóa dữ liệu?"
+        knowledge: "Tuân thủ nguyên tắc data minimization và hiệu năng HTTP header: chỉ đưa vào access token các claim thực sự cần cho quyết định xác thực và ủy quyền tức thời tại resource server (`iss`, `sub`, `aud`, `exp`, `iat`, `jti`, `scope`, `tenant_id` hoặc nhóm quyền thô). Tránh nhồi danh sách hàng trăm quyền chi tiết hoặc PII (họ tên, địa chỉ, số điện thoại) làm phình kích thước header HTTP và lộ thông tin khi JWS bị đọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Làm thế nào phân biệt claim do issuer xác minh với dữ liệu do client tự gửi, và tránh dùng claim không đáng tin để ra quyết định quyền?"
+        knowledge: "Chỉ tin cậy các claim nằm trong payload của JWT sau khi đã xác minh thành công chữ ký từ issuer tin cậy (và đối với chuỗi ủy quyền, phân biệt claim do IdP xác thực như `sub`/`scope` với thông tin chỉ mang tính gợi ý). Tuyệt đối không tin các tham số từ query string, HTTP body, HTTP header do client tự gửi (như `X-User-Id`, `X-Tenant-Id`) hay dữ liệu chưa xác minh chữ ký trong JOSE header để đưa ra quyết định phân quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Trong hệ thống đa tenant, bạn sẽ ràng buộc tenant claim với issuer, audience và tài nguyên như thế nào để tránh truy cập chéo tenant?"
+        knowledge: "Thiết lập chuỗi ràng buộc đa tầng: issuer chỉ phát hành `tenant_id` mà chủ thể thực sự thuộc về (hoặc dùng issuer riêng theo tenant nếu kiến trúc yêu cầu), resource server xác minh `iss` + `aud` + chữ ký rồi trích xuất `tenant_id` đã xác thực từ token làm điều kiện lọc bắt buộc ở tầng dữ liệu cho mọi truy vấn tài nguyên. Cấm nhận `tenant_id` từ URL/body của client làm nguồn thẩm quyền thay cho `tenant_id` trong token."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Khi quyền của người dùng thay đổi nhưng JWT cũ vẫn còn hạn, bạn sẽ xử lý nguy cơ role hoặc permission claim bị lỗi thời ra sao?"
+        knowledge: "Vì JWT access token phản ánh snapshot tại thời điểm phát hành nên thay đổi quyền sau đó không tự cập nhật vào token đang lưu hành. Để giảm thiểu: giữ TTL access token ngắn (vài phút), ưu tiên chỉ mang `scope`/ngữ cảnh thô trong JWT và để resource server tra cứu quyền/policy chi tiết theo thời gian thực (hoặc qua cache TTL ngắn có invalidation), và kết hợp cơ chế thu hồi tức thì (`iat` vs `permissions_updated_at` hoặc introspection/denylist) cho hành động rủi ro cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "ID Token và access token khác nhau về mục đích, audience và cách consumer sử dụng như thế nào trong OpenID Connect?"
+        knowledge: "ID token dùng cho xác thực danh tính người dùng tại **client** (`aud` là `client_id`), chứa thông tin phiên đăng nhập (`sub`, `auth_time`, `nonce`) và client dùng để lập phiên chứ không gửi lên gọi API nghiệp vụ. Access token dùng để ủy quyền truy cập tại **resource server** (`aud` là định danh API), mang `scope` và có thể ở dạng JWT hoặc opaque; bên nhận phải từ chối nếu client gửi nhầm ID token tới API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ so sánh JWT access token với opaque access token theo khả năng xác minh cục bộ, thu hồi, quan sát và vận hành như thế nào?"
+        knowledge: "JWT access token cho phép resource server xác minh chữ ký cục bộ không cần gọi mạng, giảm độ trễ và tránh điểm nghẽn tập trung tại AS, nhưng khó thu hồi tức thì trước `exp` và dễ lộ cấu trúc claim nếu không dùng JWE. Opaque access token che giấu hoàn toàn dữ liệu nội bộ trước client và hỗ trợ thu hồi gần như ngay lập tức tại AS, nhưng làm tăng phụ thuộc mạng/độ trễ khi gọi introspection endpoint và cần chiến lược cache/HA cho AS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Refresh token cần có vòng đời và biện pháp bảo vệ khác access token ra sao, và khi nào nên chọn refresh token dạng opaque?"
+        knowledge: "Refresh token có thời hạn dài hơn nhiều và chỉ gửi tới token endpoint của authorization server chứ không gửi tới resource server. Vì vậy nó cần được lưu trữ an toàn hơn (server-side BFF hoặc hardware-backed keystore), áp dụng refresh token rotation kèm phát hiện reuse và ràng buộc sender-constrained nếu có. Do chỉ duy nhất authorization server cần đọc và kiểm tra trạng thái thu hồi, hầu hết kiến trúc nên dùng refresh token dạng **opaque** (ngẫu nhiên entropy cao) thay vì JWT."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Vì sao hợp đồng token nên xác định typ hoặc loại token rõ ràng, và cách này giúp ngăn token substitution giữa các ngữ cảnh như thế nào?"
+        knowledge: "Theo RFC 8725 và RFC 9068, nếu nhiều loại JWT (access token, ID token, reset password token, logout token) dùng chung issuer và JWKS, kẻ tấn công có thể lấy token hợp lệ của luồng này nộp vào endpoint của luồng khác (cross-context token substitution). Việc quy định explicit typing qua header `typ` riêng biệt (như `at+jwt`, `secevent+jwt`, `JWT`) kết hợp kiểm tra chặt `aud` và tập claim đặc thù giúp bên xác minh từ chối ngay token sai loại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Thuật toán ký, quản lý khóa, JWK/JWKS và xoay vòng khóa"
+    questions:
+      - index: 0
+        question: "Trong môi trường production, vì sao nên từ chối JWT dùng thuật toán none, kể cả khi thư viện có hỗ trợ định dạng unsecured JWT?"
+        knowledge: "Chuẩn JWS hỗ trợ `alg: \"none\"` (unsecured JWT với phần signature rỗng) cho một số trường hợp rất hiếm khi thông điệp đã được bảo vệ bởi kênh truyền tải khác như TLS trực tiếp trong luồng server-to-server đặc thù. Tuy nhiên nếu bên xác minh chấp nhận `alg: \"none\"` trên API/client thông thường, kẻ tấn công chỉ cần sửa header thành `\"alg\":\"none\"`, sửa tùy ý payload (như đổi `sub`/`role`) và xóa phần chữ ký để vượt qua hoàn toàn bước xác thực; do đó production bắt buộc từ chối `none`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế allowlist thuật toán ký theo issuer và loại khóa như thế nào để không phụ thuộc mù quáng vào alg do token gửi lên?"
+        knowledge: "Không bao giờ dùng giá trị `alg` từ JOSE header chưa xác thực làm tham số điều khiển hàm xác minh. Bên xác minh phải cấu hình tường minh một danh sách trắng thuật toán được phép (allowlist, ví dụ chỉ `RS256`, `ES256` hoặc `EdDSA`) gắn với từng issuer và kiểm tra khóa tra cứu được (qua `kty`/`alg` trong JWK cấu hình sẵn) khớp chính xác với thuật toán mong đợi trước khi thực thi phép toán mật mã."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Thuật toán confusion giữa HMAC và RSA có thể xảy ra như thế nào, và cách ràng buộc thuật toán với loại khóa ngăn được lỗi đó ra sao?"
+        knowledge: "Algorithm confusion xảy ra khi server phát hành token ký bất đối xứng (`RS256`), còn thư viện xác minh tin vào header `alg` của token gửi lên: kẻ tấn công tải public key RSA vốn công khai của server, đổi `alg` trong header thành `HS256`, rồi dùng chính bytes của public key RSA làm secret đối xứng để tính HMAC-SHA256 giả mạo chữ ký. Ràng buộc chặt loại khóa (`RSA`/`EC`/`OKP`) với thuật toán bất đối xứng tương ứng trong allowlist (cấm dùng public key làm HMAC key) sẽ triệt tiêu hoàn toàn lỗ hổng này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Việc dùng HMAC cho JWS tạo ra những yêu cầu gì về chia sẻ secret, phân phối khóa và quyền của các bên xác minh?"
+        knowledge: "HMAC (`HS256`/`HS384`/`HS512`) là thuật toán đối xứng dùng chung một bí mật để cả ký lẫn xác minh. Hệ quả kiến trúc là: (1) Phải có kênh phân phối bí mật an toàn tới mọi resource server cần xác minh token; (2) Mọi bên có khả năng xác minh đều giữ cùng secret nên về mặt mật mã cũng có khả năng tự ký giả mạo token (không tách biệt được người phát hành và người kiểm chứng, thiếu non-repudiation); (3) Xoay khóa hay lộ secret ở một service kéo theo rủi ro toàn bộ cụm. Vì vậy các hệ thống nhiều bên nên ưu tiên chữ ký bất đối xứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá entropy, độ dài và cách lưu trữ HMAC secret như thế nào để chống dò đoán và giảm tác động khi lộ khóa?"
+        knowledge: "Theo RFC 7518, HMAC secret phải có độ dài tối thiểu bằng kích thước đầu ra hàm băm (ít nhất 256 bit / 32 byte cho `HS256`, 512 bit cho `HS512`) và được sinh bởi CSPRNG với entropy đầy đủ để chống tấn công từ điển/brute force ngoại tuyến bằng công cụ bẻ khóa JWT. Secret tuyệt đối không đặt chuỗi ngắn dễ đoán, không hardcode trong mã nguồn/repo mà phải lưu trong KMS/Secrets Manager và tách biệt theo từng môi trường/dịch vụ kèm lịch xoay vòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi lựa chọn RSA, RSA-PSS, ECDSA hoặc EdDSA cho JWS, bạn sẽ cân nhắc khả năng tương thích, hiệu năng và yêu cầu bảo mật nào?"
+        knowledge: "RSA (`RS256` PKCS#1 v1.5) tương thích rộng nhất với các hệ thống cũ nhưng khóa và chữ ký lớn, ký chậm; `PS256` (RSA-PSS) an toàn mật mã hơn về mặt chứng minh so với PKCS#1 v1.5. ECDSA (`ES256`/`ES384`) cho kích thước khóa/chữ ký nhỏ và hiệu năng ký nhanh hơn nhiều, nhưng đòi hỏi CSPRNG cực tốt khi sinh nonce `k` mỗi lần ký (lộ/lặp nonce `k` làm lộ private key). EdDSA (`Ed25519`) sinh chữ ký tất định (deterministic), kháng lỗi nonce và rất nhanh nhưng cần xác minh mức độ hỗ trợ ở các client/gateway cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Đường cong elliptic và kích thước khóa ảnh hưởng thế nào đến mức an toàn, hiệu năng và khả năng hỗ trợ của các bên tham gia?"
+        knowledge: "Lựa chọn đường cong và kích thước khóa phải tuân theo cân bằng bảo mật-hiệu năng-tương thích: RSA tối thiểu 2048 bit (hoặc 3072 bit cho bảo vệ dài hạn tương đương 128-bit security), ECDSA chuẩn NIST P-256 (`ES256`) hoặc P-384 (`ES384`), và Ed25519 cho EdDSA. Trong JWK/JWT, `crv` phải khớp chính xác với thuật toán `alg` (ví dụ `P-256` đi với `ES256`, `P-384` với `ES384`) và kiểm tra tính hợp lệ của điểm trên đường cong để chống tấn công invalid curve."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "kid trong JOSE header được dùng để chọn khóa xác minh như thế nào, và vì sao nó chỉ nên là gợi ý tra cứu trong tập khóa đã tin cậy?"
+        knowledge: "`kid` (Key ID) là chuỗi gợi ý giúp verifier chọn nhanh đúng khóa trong bộ JWKS khi issuer giữ nhiều khóa cùng lúc (ví dụ trong quá trình key rotation). Vì `kid` nằm trong phần header chưa xác thực do caller gửi lên, nó chỉ được dùng làm khóa tra cứu trong tập khóa đã được tải từ nguồn tin cậy (configured JWKS/trust store) chứ không bao giờ dùng `kid` để tự động tin cậy khóa mới từ nguồn lạ hoặc ra quyết định bỏ qua bước xác minh chữ ký."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phòng ngừa path traversal, injection hoặc truy vấn ngoài ý muốn khi xử lý kid do token không đáng tin gửi lên như thế nào?"
+        knowledge: "Nếu ứng dụng ghép trực tiếp chuỗi `kid` vào đường dẫn đọc tệp khóa (`keys/<kid>.pem`), câu truy vấn SQL, lệnh shell hay HTTP URL tra cứu mà không kiểm tra, kẻ tấn công có thể khai thác path traversal (`../../etc/passwd` hoặc trỏ tới file tĩnh có nội dung biết trước như `/dev/null`) hoặc SQL/SQLite injection. Cần validate `kid` theo mẫu ký tự chặt chẽ (allowlist alphanumeric/UUID/dash/underscore, giới hạn độ dài) và chỉ tra cứu `kid` trong bản đồ khóa (in-memory dictionary) đã nạp sẵn từ JWKS/trust store."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Các trường kty, use, key_ops, alg và crv trong JWK giúp xác định điều gì, và cần kiểm tra tính nhất quán giữa chúng ra sao?"
+        knowledge: "Trong JWK (RFC 7517), `kty` xác định họ khóa (`RSA`, `EC`, `OKP`, `oct`), `use` chỉ mục đích tổng quát (`sig` ký/xác minh vs `enc` mã hóa/giải mã), `key_ops` liệt kê phép toán cụ thể (`verify`, `sign`, `encrypt`...), `alg` khóa cứng thuật toán dự kiến và `crv` xác định đường cong elliptic. Verifier phải kiểm tra tính nhất quán: khóa dùng xác minh JWS bắt buộc có `use: \"sig\"` (hoặc `key_ops` chứa `verify`), `kty`/`crv` tương thích với `alg` trong allowlist và không dùng khóa `enc` để xác minh chữ ký."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Resource server nên xác định JWKS endpoint từ nguồn cấu hình hoặc metadata tin cậy như thế nào để tránh SSRF qua jku hoặc x5u do token điều khiển?"
+        knowledge: "Các header `jku` (JWK Set URL), `x5u` (X.509 URL) hoặc `jwk` nhúng trực tiếp trong token là dữ liệu do kẻ tấn công kiểm soát; nếu resource server tự động fetch URL từ token để lấy khóa xác minh, kẻ tấn công vừa có thể tự ký token bằng khóa giả mạo vừa lợi dụng server thực hiện SSRF tới mạng nội bộ hoặc metadata cloud. Resource server phải bỏ qua `jku`/`x5u`/`jwk` từ token không tin cậy và chỉ lấy `jwks_uri` từ cấu hình tĩnh hoặc Discovery metadata tin cậy của `iss` qua HTTPS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ thiết kế cache JWKS theo TTL, refresh khi gặp kid chưa biết và xử lý stale key như thế nào để cân bằng an toàn với tính sẵn sàng?"
+        knowledge: "Nên cache JWKS theo HTTP `Cache-Control`/`max-age` hoặc TTL hợp lý để giảm tải và tránh phụ thuộc từng request vào IdP, đồng thời giữ fallback tạm thời trong cửa sổ an toàn nếu IdP chập chờn. Khi gặp `kid` chưa có trong cache, thực hiện refresh bất đồng bộ có rate limiting/coalescing (ví dụ tối đa 1 lần mỗi vài chục giây hoặc hàng phút) để hỗ trợ key rotation tức thời mà không bị DoS vào JWKS endpoint khi attacker gửi hàng loạt `kid` rác; và loại bỏ khóa cũ khỏi cache khi hết hạn TTL hoặc bị thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Quy trình xoay vòng signing key nên công bố khóa mới, phát hành token và giữ khóa cũ trong khoảng chồng lấn như thế nào?"
+        knowledge: "Xoay khóa không gián đoạn gồm ba pha chồng lấn (graceful overlap): (1) Sinh cặp khóa mới với `kid` mới, công bố public key mới vào JWKS endpoint trước tối thiểu bằng thời gian TTL cache tối đa của các resource server trong khi vẫn ký bằng khóa cũ; (2) Chuyển issuer sang ký token mới bằng khóa mới; (3) Giữ lại public key cũ trong JWKS ít nhất bằng thời hạn `exp` tối đa của các token đã cấp trước đó trước khi gỡ bỏ hoàn toàn khỏi JWKS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Nếu private signing key bị lộ, bạn sẽ phối hợp thu hồi khóa, cập nhật JWKS, vô hiệu token và điều tra token đã phát hành ra sao?"
+        knowledge: "Khi phát hiện signing private key bị lộ, không thể chờ hết khoảng chồng lấn thông thường: lập tức xóa hoặc đánh dấu thu hồi khóa bị lộ khỏi JWKS endpoint và kích hoạt cơ chế đẩy cảnh báo xóa cache JWKS tại các resource server, chuyển sang khóa dự phòng mới để ký tiếp. Đồng thời thu hồi phiên/refresh token liên quan (ép xác thực lại nếu cần đối với token dài hạn) và điều tra audit log phát hiện các token bất thường có thể đã bị ký giả mạo ngoài hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Khi một resource server chấp nhận nhiều issuer, bạn sẽ cô lập trust store, thuật toán, audience và chính sách claims giữa các issuer như thế nào?"
+        knowledge: "Cấu hình theo từng đối tượng tin cậy tách biệt gắn khóa theo `iss` (per-issuer trust profile): mỗi issuer sở hữu riêng `jwks_uri`/trust store, allowlist `alg`, giá trị `aud` kỳ vọng, quy tắc ánh xạ `tenant_id` và `sub`, tuyệt đối không dùng chung một kho khóa gộp (flat JWKS pool) cho mọi issuer. Nhờ cô lập này, khóa của IdP A hoặc tenant A không bao giờ xác minh được token mạo danh `iss` của IdP B/tenant B."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Xử lý Parser, Serialization và các tham số nâng cao của JOSE/JWS"
+    questions:
+      - index: 0
+        question: "Vì sao JWS xác minh trên signing input chính xác của thông điệp, và điều gì có thể sai nếu ứng dụng parse rồi serialize lại JSON trước khi kiểm tra chữ ký?"
+        knowledge: "Chữ ký JWS được tính trên chuỗi byte ASCII chính xác của `<Base64url(Header)>.<Base64url(Payload)>` gốc chứ không phải trên cấu trúc dữ liệu JSON đã giải mã. Nếu ứng dụng giải mã JSON thành object rồi serialize lại trước khi xác minh chữ ký, mọi khác biệt về thứ tự key, khoảng trắng, thoát ký tự Unicode hay định dạng số sẽ làm đổi chuỗi byte, dẫn tới sai chữ ký hoặc tệ hơn là tạo sai lệch giữa dữ liệu đã ký với dữ liệu ứng dụng xử lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Header cần được đọc một phần để chọn khóa trước khi xác minh; bạn sẽ giới hạn việc sử dụng dữ liệu header chưa được xác thực như thế nào?"
+        knowledge: "Trước khi xác minh chữ ký thành công, mọi nội dung trong JOSE header đều là dữ liệu không đáng tin cậy (untrusted input). Chỉ được đọc tối thiểu các trường cần để định vị khóa/kiểm tra sơ bộ (`typ`, `alg`, `kid`, `crit`) và bắt buộc đối chiếu chúng với chính sách tĩnh/allowlist nội bộ (không thực hiện truy vấn mạng ra URL từ token, không đọc file theo `kid` thô, không tin `alg` ngoài danh sách trắng). Mọi xử lý tiếp theo chỉ diễn ra sau khi chữ ký hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "JSON object trong JWT có thể chứa tên member trùng lặp; parser nên xử lý trường hợp này ra sao để tránh khác biệt giữa các thành phần?"
+        knowledge: "Chuẩn RFC 7515/7519 quy định các tên member trong JOSE Header và JWT Claims Set phải duy nhất; nếu gặp JSON chứa key trùng lặp (ví dụ `{\"sub\":\"alice\",\"sub\":\"admin\"}`), parser khác nhau ở gateway và backend có thể chọn giá trị đầu tiên hoặc cuối cùng gây ra sự cố phân quyền (parser differential). Parser bảo mật nên từ chối hoàn toàn JSON có member trùng lặp ở cả header lẫn payload (strict JSON parsing), hoặc bảo đảm mọi thành phần dùng cùng bộ parser thống nhất từ chối key trùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "JOSE header parameter crit có ý nghĩa gì, và consumer nên phản ứng thế nào khi gặp extension bắt buộc mà nó không hiểu?"
+        knowledge: "Tham số `crit` (Critical) trong JOSE header liệt kê danh sách các header extension mà bên phát hành bắt buộc bên nhận phải hiểu và thực thi khi xử lý JWS/JWE. Theo RFC 7515/7516, nếu `crit` chứa bất kỳ tên tham số nào không được hỗ trợ hoặc phần extension tương ứng thiếu trong header (hoặc `crit` là mảng rỗng/chứa tên chuẩn không hợp lệ), bên nhận bắt buộc phải **fail-closed** và từ chối hoàn toàn token đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Trong trường hợp dùng detached payload hoặc b64=false của JWS, hợp đồng ký và cách xác minh cần quy định thêm những gì?"
+        knowledge: "JWS detached payload loại bỏ phần payload khỏi chuỗi truyền (`header..signature`) để ký lên dữ liệu ngoài (như HTTP body lớn trong chuẩn FAPI/OpenBanking); còn `b64: false` (RFC 7797) ký trực tiếp trên payload thô không mã hóa Base64url để giảm chi phí kích thước. Khi dùng các chế độ này, hợp đồng bắt buộc phải khóa chặt `crit: [\"b64\"]` nếu dùng `b64=false`, bảo đảm tính toàn vẹn kênh truyền tải payload tách rời (tránh ký không có `b64` bị chèn dấu chấm `.` làm mơ hồ cấu trúc) và thống nhất chính xác byte đầu vào giữa bên ký và bên xác minh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Cơ chế mã hóa JWE và bảo vệ khóa riêng tư"
+    questions:
+      - index: 0
+        question: "Trong JWE, tham số alg và enc đại diện cho hai lớp thuật toán nào, và vì sao không được nhầm lẫn vai trò của chúng?"
+        knowledge: "JWE sử dụng mô hình mã hóa lai (hybrid encryption) gồm hai lớp thuật toán tách biệt: `alg` (Key Management Algorithm, như `RSA-OAEP-256`, `ECDH-ES+A256KW`, `A256KW`) quy định cách mã hóa hoặc dẫn xuất Content Encryption Key (CEK); còn `enc` (Content Encryption Algorithm, bắt buộc là thuật toán AEAD như `A256GCM` hoặc `A128CBC-HS256`) quy định cách mã hóa và xác thực toàn vẹn phần payload dữ liệu thực tế bằng CEK. Không được nhầm lẫn hai lớp này vì thay đổi `alg` hay `enc` ngoài policy cho phép có thể làm suy yếu bước bảo vệ khóa hoặc phá vỡ AEAD."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Authentication tag của JWE bảo vệ điều gì, và ứng dụng nên xử lý ra sao khi giải mã hoặc xác minh tag thất bại?"
+        knowledge: "Authentication Tag trong JWE được tạo bởi thuật toán AEAD (`enc`) để bảo vệ tính toàn vẹn và xác thực đồng thời cho cả phần ciphertext lẫn dữ liệu xác thực bổ sung (AAD — chính là chuỗi ASCII của Protected Header). Nếu giải mã CEK hoặc kiểm tra Authentication Tag thất bại, ứng dụng bắt buộc phải hủy bỏ ngay thông điệp và trả về một mã lỗi thất bại đồng nhất, tuyệt đối không trả lỗi phân biệt giữa 'sai padding RSA/CEK' với 'sai tag' để tránh tấn công padding oracle / invalid curve."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "JWE mã hóa cho người nhận có tự chứng minh danh tính người gửi hay không, và khi cần xác thực issuer bạn sẽ kết hợp cơ chế nào?"
+        knowledge: "Khi dùng JWE với khóa công khai của người nhận (ví dụ `RSA-OAEP-256` hoặc `ECDH-ES`), bất kỳ ai sở hữu public key công khai của người nhận đều có thể tạo một JWE hợp lệ gửi tới người nhận, nên bản thân JWE bất đối xứng đó **không** chứng minh danh tính người gửi. Để vừa bảo mật nội dung vừa xác thực nguồn phát hành, cần kết hợp Nested JWT theo thứ tự sign-then-encrypt (ký JWS bằng private key của issuer trước rồi bọc JWE bên ngoài)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Việc nén plaintext trước khi mã hóa token có thể tạo ra rủi ro rò rỉ qua side channel nào, và khi nào nên tránh bật compression?"
+        knowledge: "Tham số `zip: \"DEF\"` trong JWE nén plaintext trước khi mã hóa làm cho độ dài bản mã phụ thuộc trực tiếp vào mức độ trùng lặp dữ liệu bên trong. Nếu kẻ tấn công có thể chèn hoặc kiểm soát một phần dữ liệu đầu vào (ví dụ tham số người dùng đưa vào claim) và quan sát được kích thước JWE sau mã hóa, kẻ tấn công có thể suy đoán từng ký tự của bí mật nằm chung trong payload (tấn công kiểu CRIME/BREACH). Vì vậy theo RFC 8725 nên tắt `zip` trong JWE khi payload chứa cả bí mật lẫn dữ liệu do người dùng kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lựa chọn direct encryption, key wrapping hoặc key agreement trong JWE theo mô hình khóa và số lượng người nhận như thế nào?"
+        knowledge: "Direct Encryption (`alg: \"dir\"`) dùng thẳng một shared symmetric key làm CEK cho cặp hệ thống nội bộ kín có chung secret và chỉ 1 người nhận (nhanh nhất nhưng không hỗ trợ nhiều người nhận khác khóa). Key Wrapping (`A256KW`, `RSA-OAEP-256`) bọc một CEK ngẫu nhiên riêng cho từng người nhận, phù hợp cả một hoặc nhiều người nhận (JSON Serialization). Key Agreement (`ECDH-ES` hoặc `ECDH-ES+A256KW`) dẫn xuất khóa bằng cặp khóa EC, cho phép đạt forward secrecy phía gửi với ephemeral key (`epk`) và mở rộng tốt cho đa người nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Private signing key và decryption key cần được bảo vệ, phân quyền, backup và kiểm soát truy cập như thế nào trong suốt vòng đời?"
+        knowledge: "Private signing key chỉ cấp cho Authorization Server/Issuer thực hiện phép ký, còn private decryption key chỉ cấp cho bên giải mã đích (Resource Server/Consumer); hai khóa phải tách biệt hoàn toàn vai trò (separation of duties), không dùng chung một cặp khóa cho cả ký lẫn giải mã. Lưu trữ khóa gốc trong HSM/KMS với thuộc tính không export được, giới hạn quyền IAM ít quyền nhất, bật audit log mọi thao tác ký/giải mã, và áp dụng backup mã hóa độc lập theo quorum cùng kế hoạch xoay/thu hồi định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Chuỗi xác minh Token, chống Token Substitution và chống Replay"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế chuỗi xác minh token từ kiểm tra định dạng, chọn issuer/key, xác minh chữ ký đến kiểm tra claims theo thứ tự nào?"
+        knowledge: "Chuỗi xác minh an toàn tuân theo thứ tự nghiêm ngặt (fail-closed ở mọi bước): (1) Kiểm tra cấu trúc compact JWS/JWE hợp lệ và kích thước tối đa; (2) Giải mã header (chưa tin cậy), kiểm tra `crit` và `typ` mong đợi, đối chiếu `alg` với allowlist cố định (loại bỏ `none`); (3) Nếu JWE thì giải mã trước và xác nhận Nested JWT nếu có; (4) Định vị khóa từ cấu hình tin cậy/JWKS của `iss` (không lấy từ `jku`/`x5u` trên header); (5) Xác minh chữ ký trên raw signing input gốc; (6) Kiểm tra đầy đủ claims: `iss`, `aud` (và `azp` nếu cần), `exp`, `nbf`, `iat`, `nonce`/`jti` và trạng thái thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Đồng hồ giữa issuer và resource server lệch nhau có thể gây lỗi gì cho exp, nbf và iat, và cần giám sát đồng bộ thời gian ra sao?"
+        knowledge: "Nếu đồng hồ resource server chạy nhanh hơn issuer, token vừa cấp có thể bị từ chối sớm ở `exp` hoặc bị coi là hết hạn trước thực tế; ngược lại nếu server chạy chậm hơn issuer, `nbf` và `iat` khiến token hợp lệ bị từ chối vì 'chưa có hiệu lực' hoặc 'phát hành trong tương lai', đồng thời kéo dài cửa sổ chấp nhận token đã hết hạn. Cần đồng bộ NTP/Chrony trên toàn hạ tầng, giám sát chỉ số clock drift để cảnh báo sớm và cấu hình leeway nhỏ có kiểm soát (30–60 giây)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Chữ ký hợp lệ có đủ để cho phép một hành động nghiệp vụ hay không, và bạn sẽ tách xác thực token khỏi quyết định authorization như thế nào?"
+        knowledge: "Chữ ký hợp lệ chỉ chứng minh token nguyên vẹn và do issuer tạo ra, hoàn toàn chưa đủ để cho phép hành động nghiệp vụ (ví dụ token có thể dành cho API khác, đã hết hạn, hoặc người dùng không sở hữu tài nguyên cụ thể). Kiến trúc cần tách lớp: lớp Authentication/Token Verification xác minh chữ ký và các ràng buộc token (`iss`, `aud`, `exp`, `typ`) để trích xuất danh tính tin cậy (`sub`, `scope`, `tenant_id`); sau đó lớp Authorization quyết định quyền dựa trên `scope`, role/policy và kiểm tra quyền sở hữu ở mức đối tượng (BOLA/IDOR)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Resource server nên kiểm tra audience, scope hoặc quyền được cấp cho chính tài nguyên của mình như thế nào trước khi xử lý request?"
+        knowledge: "Trước khi thực thi handler nghiệp vụ, resource server phải xác nhận `aud` chứa đúng định danh của chính service mình, kiểm tra tập `scope` trong token bao phủ đủ quyền tối thiểu mà endpoint/HTTP method yêu cầu, và kết hợp định danh `sub`/`tenant_id` với chính sách phân quyền dữ liệu. Tuyệt đối không chỉ kiểm tra chữ ký hợp lệ rồi bỏ qua `aud` hoặc `scope`, vì điều đó cho phép token của dịch vụ khác hoặc scope chỉ đọc thực hiện thao tác ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Token substitution giữa ID Token, access token, token reset mật khẩu hoặc token cho mục đích khác có thể xảy ra ra sao, và cách ngăn chặn là gì?"
+        knowledge: "Token substitution xảy ra khi một tổ chức dùng chung issuer và signing key để ký nhiều loại JWT có mục đích khác nhau nhưng bên tiêu thụ lại không kiểm tra loại token và audience, khiến attacker lấy ID token hoặc token đăng ký nộp vào API cần access token (hoặc nộp vào endpoint reset mật khẩu). Ngăn chặn bằng cách phân tách bằng header `typ` tường minh (RFC 8725/RFC 9068 như `at+jwt` vs `JWT`), gán `aud` riêng biệt cho từng loại token/endpoint và tách khóa ký riêng theo mục đích khi cần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bearer JWT có thể bị phát lại trong những tình huống nào, và chữ ký hợp lệ không giải quyết được rủi ro replay ra sao?"
+        knowledge: "Bearer JWT hoạt động theo nguyên tắc 'ai cầm được thì dùng được' (like cash): bất kỳ kẻ tấn công nào chặn hoặc đọc được token qua lỗ hổng XSS, log server, browser history, proxy hay thiết bị bị xâm nhập đều có thể gửi lại token đó tới resource server trong suốt thời gian còn `exp`. Chữ ký JWS là cố định trên từng token chứ không gắn với phiên TLS hay HTTP request cụ thể, nên bản thân chữ ký hợp lệ không thể phân biệt người dùng thật với kẻ phát lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế one-time use bằng jti, nonce hoặc trạng thái phía server như thế nào mà không tạo ra điểm nghẽn không cần thiết?"
+        knowledge: "Chỉ áp dụng kiểm tra one-time use (stateful) cho các token đặc biệt cần dùng một lần như token reset mật khẩu, email verification, action token nhạy cảm, DPoP proof hoặc ID token `nonce`, chứ không ép stateful check lên mọi request API thông thường nếu không cần. Dùng kho key-value phân tán tốc độ cao (Redis) lưu `jti` hoặc `nonce` đã tiêu thụ với thao tác nguyên tử (`SET NX EX`) và TTL bằng đúng thời hạn còn lại của token để bộ nhớ tự dọn dẹp và tránh nghẽn dữ liệu dài hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Những biện pháp nào bảo vệ bearer token khi truyền qua mạng, qua proxy và qua các dịch vụ trung gian?"
+        knowledge: "Bắt buộc dùng HTTPS/TLS 1.2+ cho toàn bộ đường truyền; chỉ truyền token trong HTTP header `Authorization: Bearer` (tuyệt đối không đặt trên URL query string hay fragment dễ lộ qua access log, browser history và header `Referer`). Cấu hình redaction trên reverse proxy/API gateway/logging để che header `Authorization`, không chuyển tiếp token vượt quá ranh giới dịch vụ tin cậy (tránh gửi token nội bộ ra bên thứ ba) và đặt thời hạn token ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "DPoP hoặc mutual TLS có thể ràng buộc token với client hay khóa của người gửi như thế nào, và chúng giải quyết giới hạn nào của bearer token?"
+        knowledge: "Cả DPoP (RFC 9449) và mTLS certificate-bound access token (RFC 8705) đều chuyển token từ dạng bearer sang dạng sender-constrained (ràng buộc người gửi) bằng cách nhúng hash khóa công khai/chứng chỉ của client vào claim `cnf` (`cnf.jkt` hoặc `cnf.x5t#S256`) bên trong JWT. Khi gọi API, client phải chứng minh quyền sở hữu private key tương ứng qua DPoP proof JWT ký theo từng HTTP request hoặc qua bắt tay mTLS; nhờ vậy token bị đánh cắp sẽ vô dụng nếu thiếu private key của client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Lưu trữ phía Client, vòng đời phiên, thu hồi và Token Exchange"
+    questions:
+      - index: 0
+        question: "Bạn sẽ đánh giá việc lưu token trong cookie, memory hoặc browser storage theo nguy cơ XSS, CSRF và khả năng khôi phục phiên ra sao?"
+        knowledge: "`localStorage`/`sessionStorage` truy cập trực tiếp từ JavaScript nên dễ bị đọc trộm toàn bộ nếu ứng dụng có lỗ hổng XSS (trong đó `localStorage` tồn tại xuyên suốt sau khi đóng tab). Lưu JWT trong bộ nhớ RAM (closure/in-memory) tránh rò rỉ dai dẳng nhưng bị mất khi reload trang (cần cơ chế làm mới qua cookie/BFF) và vẫn bị mã độc XSS trong phiên lạm dụng. Cookie gắn `HttpOnly` chặn JavaScript đọc token qua XSS, đổi lại trình duyệt tự động gửi kèm request nên phải chống CSRF và chú ý giới hạn kích thước 4KB của cookie."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi token được lưu trong cookie tự động gửi kèm request, bạn sẽ thiết kế SameSite, Secure, HttpOnly và CSRF protection như thế nào?"
+        knowledge: "Cookie chứa token hoặc session ID bắt buộc đặt đồng thời ba cờ: `HttpOnly` (chặn JS đọc), `Secure` (chỉ gửi qua HTTPS) và `SameSite=Lax` hoặc `Strict` (chặn gửi cookie trên hầu hết request cross-site), kết hợp prefix `__Host-` nếu không cần chia sẻ subdomain. Vì `SameSite=Lax` vẫn gửi cookie ở một số ngữ cảnh hoặc nếu có subdomain tin cậy yếu, các request thay đổi trạng thái vẫn nên bổ sung phòng vệ CSRF như anti-CSRF token (double-submit/synchronizer) hoặc kiểm tra header `Origin`/`Sec-Fetch-Site`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "XSS có thể đánh cắp hoặc sử dụng token trong ngữ cảnh người dùng như thế nào, và những lớp phòng vệ nào giúp giảm thiểu tác động?"
+        knowledge: "Nếu trang web dính XSS, script độc hại có thể đọc trực tiếp token từ `localStorage`/`sessionStorage`/DOM để mang ra ngoài dùng lâu dài; ngay cả khi token nằm trong `HttpOnly` cookie hay BFF, script XSS vẫn có thể thực hiện `fetch()` gọi API ngay dưới ngữ cảnh phiên trình duyệt nạn nhân trong lúc tab đang mở. Phòng vệ đa lớp gồm output encoding, Content Security Policy (CSP) chặt chẽ không `unsafe-inline`, dùng kiến trúc BFF giữ refresh token ngoài trình duyệt, giảm TTL access token và yêu cầu step-up auth cho thao tác nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ chọn thời hạn access token dựa trên độ nhạy cảm, mức độ phơi nhiễm, khả năng refresh và yêu cầu trải nghiệm như thế nào?"
+        knowledge: "Access token càng phơi nhiễm nhiều (trên SPA/mobile hoặc truyền qua nhiều service) và truy cập dữ liệu càng nhạy cảm thì TTL càng phải ngắn (thường 5–15 phút, tối đa vài chục phút) để thu hẹp cửa sổ thiệt hại khi token lộ hoặc khi quyền bị thu hồi. Nếu hệ thống hỗ trợ cơ chế refresh mượt mà (BFF session hoặc refresh token rotation an toàn), có thể giữ access token rất ngắn mà không làm gián đoạn trải nghiệm người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Vì sao JWT thường khó thu hồi tức thời hơn opaque token, và các chiến lược thu hồi nào phù hợp với từng yêu cầu?"
+        knowledge: "JWT tự chứa thông tin xác thực và được resource server xác minh cục bộ không cần hỏi lại authorization server, nên một khi đã phát hành thì không tự mất hiệu lực trước `exp`. Tùy yêu cầu nghiệp vụ, có thể áp dụng các chiến lược: (1) Giữ TTL thật ngắn kết hợp thu hồi refresh token (cho phép chấp nhận độ trễ thu hồi vài phút); (2) Denylist `jti`/user revocation timestamp đồng bộ qua cache tốc độ cao cho thao tác đăng xuất/khóa khẩn cấp; hoặc (3) Dùng opaque token/introspection cho API đòi hỏi thu hồi tức thì tuyệt đối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ triển khai denylist theo jti hoặc token hash như thế nào để hỗ trợ thu hồi mà không lưu trữ nguyên token?"
+        knowledge: "Thay vì lưu nguyên văn JWT nhạy cảm vào cơ sở dữ liệu thu hồi, chỉ lưu giá trị `jti` (hoặc SHA-256 hash của token khi token thiếu `jti`) vào bộ nhớ phân tán như Redis với TTL tự hết hạn đúng bằng `exp - now`. Khi người dùng đổi mật khẩu hoặc bị khóa tài khoản toàn cục, có thể lưu thêm mốc `revoked_before` theo `sub` để từ chối mọi token có `iat < revoked_before` mà không cần theo dõi từng `jti` lẻ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Token introspection và kiểm tra JWT cục bộ khác nhau ra sao về độ trễ, tính cập nhật trạng thái, khả năng sẵn sàng và phụ thuộc mạng?"
+        knowledge: "Kiểm tra JWT cục bộ có độ trễ cực thấp (microseconds), mở rộng tuyến tính và vẫn hoạt động khi authorization server tạm thời gián đoạn (nhờ cache JWKS), nhưng đánh đổi bằng độ trễ cập nhật trạng thái thu hồi/thay đổi quyền. Token introspection (RFC 7662) bảo đảm trạng thái `active` cập nhật gần như tức thì tại nguồn, nhưng tạo thêm độ trễ mạng mỗi lần kiểm tra (nếu không cache), tăng tải lên AS và khiến tính sẵn sàng của API phụ thuộc vào AS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Token exchange hoặc delegation nên giới hạn audience, scope, actor và thời hạn như thế nào để tránh quyền lan truyền quá mức?"
+        knowledge: "Khi áp dụng Token Exchange (RFC 8693) giữa các microservice, dịch vụ trung gian không nên cầm token quá rộng: token mới phát hành phải thu hẹp `aud` chỉ tới đúng dịch vụ hạ nguồn kế tiếp (audience downscoping), thu hẹp `scope` xuống mức tối thiểu cho tác vụ đó (không bao giờ leo thang so với token đầu vào), đặt TTL cực ngắn, và ghi rõ chuỗi ủy quyền qua claim `act` (phân biệt delegation với impersonation) kèm giới hạn số bước nhảy cho phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Khi một service gọi service khác, bạn sẽ quyết định chuyển tiếp access token hiện tại hay đổi lấy token mới theo nguyên tắc nào?"
+        knowledge: "Chỉ cân nhắc chuyển tiếp (pass-through) nếu hai service nằm trong cùng ranh giới tin cậy và cùng một `aud` hợp lệ được thiết kế sẵn (nhưng vẫn tăng blast radius nếu service B bị thỏa hiệp). Khi service A gọi sang service B thuộc miền tin cậy khác, có `aud` khác hoặc chỉ cần một phần nhỏ quyền của người dùng, bắt buộc phải đổi lấy token mới thu hẹp `aud`/`scope` (qua Token Exchange hoặc dùng Client Credentials nếu không cần ngữ cảnh người dùng) để ngăn lỗi confused deputy và lộ quyền rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Quan sát, ứng phó sự cố, kiểm thử lỗ hổng và quản trị hợp đồng JWT"
+    questions:
+      - index: 0
+        question: "Log và trace nên ghi những metadata nào để điều tra sự cố JWT mà không làm lộ toàn bộ token hoặc claims nhạy cảm?"
+        knowledge: "Chỉ ghi các metadata không thể dùng để phát lại token hoặc không lộ PII: `correlation_id`, mã lỗi xác minh, `jti` (hoặc 8–12 ký tự cuối của SHA-256 hash token), `kid`, `alg`, `typ`, `iss`, `aud`, `sub` (nếu là ID ẩn danh), `exp`/`iat`, và `client_id`. Tuyệt đối phải che lọc (redact) nguyên chuỗi JWT thô (chứa chữ ký sống) ở header `Authorization`, query string, debug dump và distributed trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế lỗi xác minh token sao cho có thể quan sát và chẩn đoán nhưng không tiết lộ thông tin giúp kẻ tấn công dò cấu hình?"
+        knowledge: "Tách biệt thông tin trả ra ngoài với thông tin ghi nhận nội bộ: phản hồi HTTP gửi về client khi xác minh JWT thất bại chỉ trả mã trạng thái nhất quán (`401 Unauthorized` với `WWW-Authenticate: Bearer error=\"invalid_token\"`) và thông báo chung chung kèm `request_id`, không tiết lộ chi tiết như 'sai chữ ký trên khóa kid X', 'nhận được aud Y thay vì Z' hay 'clock skew lệch N giây'. Ngược lại, log nội bộ ghi rõ nguyên nhân chi tiết để đội vận hành chẩn đoán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xây dựng bộ negative test cho sai chữ ký, sai thuật toán, issuer/audience không khớp, token hết hạn và claim thiếu như thế nào?"
+        knowledge: "Xây dựng suite kiểm thử tự động bao phủ đầy đủ các ca từ chối bắt buộc: chữ ký bị lật 1 bit hoặc ký bằng khóa sai, token hết hạn vượt quá leeway (`exp <= now`) và chưa tới `nbf`, `iss` khác một ký tự hoặc thêm slash cuối, `aud` là chuỗi sai hoặc mảng không chứa API hiện tại, thiếu các claim bắt buộc (`sub`/`exp`/`iss`), và token có `typ` sai loại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Những kiểm thử nào giúp phát hiện algorithm confusion, kid injection, JWKS trust lỗi và token substitution trước khi triển khai?"
+        knowledge: "Thiết kế bộ test tấn công chuyên biệt (security regression tests): gửi token đặt `alg: \"none\"` (cả dạng chữ hoa/thường `None`/`NONE`) và xóa signature; gửi token `HS256` ký bằng public key RSA của server; chèn payload `kid: \"../../etc/passwd\"` hoặc `' OR 1=1--` vào header; chèn `jku`/`x5u`/`jwk` trỏ về server kiểm thử để phát hiện SSRF hoặc tự tin cậy khóa giả; và lấy ID token hợp lệ gửi vào API chỉ chấp nhận access token (`at+jwt`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ fuzz JOSE header, JSON claims và các trường hợp serialization bất thường như thế nào để kiểm tra parser và verifier?"
+        knowledge: "Áp dụng fuzzing đầu vào cho bộ parser/verifier bằng các biến thể dị thường: chuỗi JWT thiếu/thừa dấu chấm, Base64url có padding `=` hoặc ký tự ngoài bảng mã, JSON có key trùng lặp trong header/payload (`sub`, `alg`, `exp`), JSON lồng nhau quá sâu hoặc payload cực lớn (chống DoS parser), Unicode escape bất thường trong tên claim, `exp`/`nbf` là số thực/chuỗi/giá trị âm hoặc tràn số 64-bit, và header `crit` chứa giá trị lạ hoặc mảng rỗng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi access token bị lộ trong log hoặc public repository, các bước containment, revoke, rotation và điều tra nào cần thực hiện theo thứ tự?"
+        knowledge: "Trình tự ứng phó sự cố chuẩn: (1) Containment & Revoke ngay lập tức: đưa `jti`/hash token vào denylist, thu hồi refresh token/phiên liên kết (hoặc xoay khóa ký nếu là token dài hạn không có denylist); (2) Xóa và cô lập dữ liệu rò rỉ khỏi log/telemetry/git history/cache; (3) Investigation: kiểm tra audit log truy cập xem token đã bị lạm dụng từ IP/UA bất thường nào chưa; (4) Root cause & Rotation: vá cơ chế redaction hoặc bộ quét secret ở CI/CD để ngăn tái diễn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phát hiện việc sử dụng JWT bất thường dựa trên issuer, subject, audience, jti, vị trí, tần suất và mẫu truy cập như thế nào?"
+        knowledge: "Tương quan audit log từ gateway và resource server trên SIEM để phát hiện dấu hiệu lạm dụng: cùng một `jti`/`sub` xuất hiện đồng thời từ hai vị trí địa lý hoặc ASN bất khả thi (impossible travel - dấu hiệu đánh cắp bearer token), tần suất lỗi `401` tăng vọt theo mẫu dò quét `aud`/`kid`, token xuất hiện ngoài thời gian TTL hợp lệ hoặc sau khi tài khoản đã khóa, và mẫu gọi API hàng loạt khác biệt hẳn baseline của `client_id`/`sub` đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Làm thế nào giảm dữ liệu cá nhân trong claims, và khi nào JWE thực sự cần thiết thay vì loại bỏ dữ liệu nhạy cảm khỏi token?"
+        knowledge: "Ưu tiên hàng đầu là loại bỏ hoàn toàn PII/dữ liệu nhạy cảm khỏi JWT: chỉ giữ `sub` ẩn danh và để resource server hoặc UserInfo endpoint tra cứu hồ sơ khi cần. Chỉ sử dụng JWE khi kiến trúc bắt buộc phải truyền các claim nhạy cảm qua các thành phần trung gian không được phép đọc (ví dụ qua trình duyệt hoặc edge gateway công cộng) mà bên nhận cuối lại cần đọc trực tiếp ngoại tuyến không thể gọi ngược về issuer."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ kiểm chứng hợp đồng JWT giữa issuer và nhiều resource server qua versioning, backward compatibility và thay đổi claim như thế nào?"
+        knowledge: "Quản trị hợp đồng token như một API contract chính thức: đặt version hợp đồng rõ ràng, kiểm thử tương thích hợp đồng (consumer-driven contract tests) giữa issuer và tất cả resource server trước khi phát hành thay đổi. Khi bổ sung hoặc đổi tên claim, áp dụng chiến lược mở rộng trước (additive changes - giữ song song claim cũ và mới trong giai đoạn chuyển tiếp), không tự ý đổi kiểu dữ liệu/ngữ nghĩa của `sub`/`aud`/`scope`, và chạy kiểm thử tích hợp end-to-end với vector mẫu."
+        answer: ""
+        readmeRelated:
+          anchorList: []

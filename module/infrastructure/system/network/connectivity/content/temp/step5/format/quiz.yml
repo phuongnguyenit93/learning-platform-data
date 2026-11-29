@@ -1,0 +1,814 @@
+quiz:
+  - groupID: 1
+    groupName: "Địa chỉ IPv4/IPv6 và chia mạng Subnet"
+    questions:
+      - index: 0
+        question: "Địa chỉ IPv4 được biểu diễn bằng bao nhiêu bit?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "32 bit cho mỗi địa chỉ IPv4"
+            explanation: "Đúng. Địa chỉ IPv4 dài 32 bit (4 octet, mỗi octet 8 bit, thường viết dạng thập phân có dấu chấm như `192.168.1.1`)."
+          - id: B
+            answer: "64 bit cho mỗi địa chỉ IPv4"
+            explanation: "Sai. 64 bit không phải độ dài địa chỉ IPv4 (64 bit thường là độ dài phần Interface ID hoặc tiền tố `/64` trong IPv6)."
+          - id: C
+            answer: "96 bit cho mỗi địa chỉ IPv4"
+            explanation: "Sai. 96 bit không phải độ dài chuẩn của IPv4 hay IPv6."
+          - id: D
+            answer: "128 bit cho mỗi địa chỉ IPv4"
+            explanation: "Sai. 128 bit là độ dài của địa chỉ IPv6, không phải IPv4."
+        correctAnswerId: A
+      - index: 1
+        question: "Địa chỉ IPv6 có độ dài chuẩn bao nhiêu bit?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "32 bit cho mỗi địa chỉ IPv6"
+            explanation: "Sai. 32 bit là độ dài chuẩn của địa chỉ IPv4."
+          - id: B
+            answer: "64 bit cho mỗi địa chỉ IPv6"
+            explanation: "Sai. 64 bit chỉ tương ứng một nửa địa chỉ IPv6 (phần mạng `/64` hoặc Interface ID), không phải toàn bộ địa chỉ."
+          - id: C
+            answer: "128 bit cho mỗi địa chỉ IPv6"
+            explanation: "Đúng. Địa chỉ IPv6 có độ dài 128 bit, thường viết thành 8 nhóm 16 bit dạng thập lục phân cách nhau bởi dấu hai chấm."
+          - id: D
+            answer: "96 bit cho mỗi địa chỉ IPv6"
+            explanation: "Sai. 96 bit chỉ xuất hiện trong một số tiền tố chuyển đổi như NAT64 (`64:ff9b::/96`), không phải độ dài địa chỉ IPv6."
+        correctAnswerId: C
+      - index: 2
+        question: "Mạng IPv4 /24 thông thường có bao nhiêu địa chỉ host sử dụng được?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "252 địa chỉ host khả dụng"
+            explanation: "Sai. 252 là số host của mạng `/24` nếu trừ nhầm 4 địa chỉ thay vì 2 địa chỉ (mạng và broadcast)."
+          - id: B
+            answer: "254 địa chỉ host khả dụng"
+            explanation: "Đúng. Mạng `/24` còn `32 - 24 = 8` bit host (`2^8 = 256` địa chỉ); trừ 1 địa chỉ mạng (`.0`) và 1 địa chỉ broadcast (`.255`) nên còn `254` địa chỉ host khả dụng."
+          - id: C
+            answer: "255 địa chỉ host khả dụng"
+            explanation: "Sai. 255 mới chỉ trừ đi 1 địa chỉ, thiếu trừ địa chỉ mạng hoặc broadcast."
+          - id: D
+            answer: "256 địa chỉ host khả dụng"
+            explanation: "Sai. 256 là tổng số địa chỉ IP trong khối `/24`, chưa trừ địa chỉ mạng và broadcast."
+        correctAnswerId: B
+      - index: 3
+        question: "Mạng IPv4 /26 thông thường có bao nhiêu địa chỉ host sử dụng được?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "60 địa chỉ host khả dụng"
+            explanation: "Sai. 60 không khớp với công thức `2^(32 - 26) - 2 = 64 - 2 = 62`."
+          - id: B
+            answer: "64 địa chỉ host khả dụng"
+            explanation: "Sai. 64 là tổng số địa chỉ trong subnet `/26`, chưa trừ 2 địa chỉ dành riêng cho network ID và broadcast."
+          - id: C
+            answer: "66 địa chỉ host khả dụng"
+            explanation: "Sai. 66 lớn hơn cả tổng số 64 địa chỉ của mạng `/26`."
+          - id: D
+            answer: "62 địa chỉ host khả dụng"
+            explanation: "Đúng. Mạng `/26` còn `32 - 26 = 6` bit cho phần host (`2^6 = 64` địa chỉ); trừ 2 địa chỉ đầu (network) và cuối (broadcast) còn lại `62` địa chỉ host."
+        correctAnswerId: D
+      - index: 4
+        question: "Dải IPv4 nào thuộc vùng địa chỉ riêng RFC 1918?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`169.254.0.0/16` là mạng private"
+            explanation: "Sai. `169.254.0.0/16` là dải Link-Local (APIPA, RFC 3927) dùng khi thiết bị tự cấp phát trên liên kết cục bộ, không thuộc RFC 1918."
+          - id: B
+            answer: "`198.51.100.0/24` là mạng private"
+            explanation: "Sai. `198.51.100.0/24` là dải `TEST-NET-2` (RFC 5737) dành cho tài liệu và ví dụ kỹ thuật, không phải địa chỉ private RFC 1918."
+          - id: C
+            answer: "`10.0.0.0/8` là mạng private"
+            explanation: "Đúng. RFC 1918 quy định ba dải IPv4 private dùng trong mạng nội bộ là `10.0.0.0/8`, `172.16.0.0/12` và `192.168.0.0/16`."
+          - id: D
+            answer: "`100.64.0.0/10` là mạng private"
+            explanation: "Sai. `100.64.0.0/10` là dải Shared Address Space dành cho Carrier-Grade NAT (CGNAT, RFC 6598), không thuộc RFC 1918."
+        correctAnswerId: C
+      - index: 5
+        question: "Tiền tố IPv6 nào dành cho địa chỉ link-local?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`fe80::/10` dùng cho link-local"
+            explanation: "Đúng. Theo chuẩn IPv6, khối `fe80::/10` dành riêng cho địa chỉ link-local, tự động cấu hình trên mỗi interface để giao tiếp nội bộ trong cùng một phân đoạn mạng L2."
+          - id: B
+            answer: "`ff00::/8` dùng cho link-local"
+            explanation: "Sai. `ff00::/8` là dải địa chỉ multicast trong IPv6, không phải link-local."
+          - id: C
+            answer: "`2000::/3` dùng cho link-local"
+            explanation: "Sai. `2000::/3` là khối địa chỉ Global Unicast IPv6 có thể định tuyến trên Internet."
+          - id: D
+            answer: "`fc00::/7` dùng cho link-local"
+            explanation: "Sai. `fc00::/7` (bao gồm `fd00::/8`) là địa chỉ Unique Local Address (ULA) có thể định tuyến giữa các subnet nội bộ, không phải link-local."
+        correctAnswerId: A
+  - groupID: 2
+    groupName: "Chuyển tiếp L2/L3, Routing và DHCP"
+    questions:
+      - index: 0
+        question: "IPv6 sử dụng cơ chế nào để tìm MAC của hàng xóm trên cùng link?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Name Resolution thông qua DNS"
+            explanation: "Sai. DNS phân giải tên miền sang địa chỉ IP, không phân giải địa chỉ IP sang địa chỉ MAC ở tầng liên kết dữ liệu."
+          - id: B
+            answer: "Path Discovery thông qua TCP"
+            explanation: "Sai. TCP hoạt động ở tầng giao vận (L4) và không làm nhiệm vụ phân giải địa chỉ MAC."
+          - id: C
+            answer: "Neighbor Discovery thông qua ICMPv6"
+            explanation: "Đúng. IPv6 thay thế ARP bằng giao thức Neighbor Discovery Protocol (NDP) chạy trên ICMPv6 (dùng bản tin Neighbor Solicitation và Neighbor Advertisement)."
+          - id: D
+            answer: "Address Resolution thông qua ARP"
+            explanation: "Sai. ARP (Address Resolution Protocol) được sử dụng cho IPv4, còn IPv6 không dùng ARP."
+        correctAnswerId: C
+      - index: 1
+        question: "Khi IPv4 đích nằm ngoài subnet cục bộ, host thường gửi frame đầu tiên đến đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "MAC của DNS resolver trong mạng LAN"
+            explanation: "Sai. DNS resolver chỉ trả về IP từ tên miền; frame dữ liệu vẫn phải đi qua gateway mặc định nếu đích nằm ngoài subnet."
+          - id: B
+            answer: "MAC của DHCP server trong mạng LAN"
+            explanation: "Sai. DHCP server chỉ cấp phát cấu hình mạng ban đầu, không đóng vai trò chuyển tiếp gói tin ra ngoài subnet."
+          - id: C
+            answer: "MAC của chính host đích ở mạng Internet"
+            explanation: "Sai. Địa chỉ MAC chỉ có ý nghĩa trong miền L2 cục bộ; host không thể biết hoặc gửi thẳng frame L2 tới MAC của máy ở mạng ngoài."
+          - id: D
+            answer: "MAC của router next-hop trong mạng LAN"
+            explanation: "Đúng. Khi IP đích không thuộc subnet cục bộ, host tra bảng route để tìm gateway (router next-hop), phân giải MAC của router đó qua ARP và đóng gói frame Ethernet gửi tới MAC của router."
+        correctAnswerId: D
+      - index: 2
+        question: "Một bảng định tuyến có nhiều route cùng khớp IP đích, quy tắc phổ biến nào được ưu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn route có subnet mask nhỏ nhất"
+            explanation: "Sai. Subnet mask nhỏ nhất (ít bit `1` nhất) tương ứng tuyến tổng quát nhất (như `0.0.0.0/0`), chỉ là phương án dự phòng cuối cùng."
+          - id: B
+            answer: "Chọn route có tiền tố mạng ngắn nhất"
+            explanation: "Sai. Tiền tố ngắn nhất có độ đặc hiệu thấp nhất, ngược với nguyên tắc chọn tuyến cụ thể nhất."
+          - id: C
+            answer: "Chọn route có tên interface ngắn nhất"
+            explanation: "Sai. Tên interface không quyết định thứ tự ưu tiên định tuyến IP."
+          - id: D
+            answer: "Chọn route có tiền tố mạng dài nhất"
+            explanation: "Đúng. Bộ định tuyến luôn áp dụng quy tắc Longest Prefix Match: chọn tuyến có độ dài tiền tố mạng (prefix length) lớn nhất vì nó khớp cụ thể nhất với IP đích."
+        correctAnswerId: D
+      - index: 3
+        question: "Mỗi lần router chuyển tiếp gói IPv4, trường TTL thường thay đổi như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt về giá trị mặc định ở mỗi hop"
+            explanation: "Sai. Nếu đặt lại TTL về giá trị mặc định ở mỗi hop thì cơ chế chống vòng lặp định tuyến sẽ mất tác dụng."
+          - id: B
+            answer: "Giảm một đơn vị trên mỗi hop router"
+            explanation: "Đúng. Mỗi router khi nhận và chuyển tiếp gói IPv4 sẽ giảm giá trị `TTL` đi `1`; nếu `TTL` chạm `0`, router hủy gói và thường gửi lại ICMP Time Exceeded để ngăn vòng lặp vô hạn."
+          - id: C
+            answer: "Tăng một đơn vị trên mỗi hop router"
+            explanation: "Sai. Tăng `TTL` sẽ làm gói tin không bao giờ hết hạn khi gặp vòng lặp định tuyến."
+          - id: D
+            answer: "Giữ nguyên qua mọi hop router"
+            explanation: "Sai. Giữ nguyên `TTL` qua các hop router sẽ khiến gói tin chạy mãi nếu bảng route bị loop."
+        correctAnswerId: B
+      - index: 4
+        question: "Trên Linux, lệnh nào xem các tuyến định tuyến hiện tại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`ip link show` hiển thị bảng route"
+            explanation: "Sai. `ip link show` hiển thị trạng thái tầng liên kết của các interface mạng (UP/DOWN, MTU, địa chỉ MAC), không hiển thị bảng định tuyến."
+          - id: B
+            answer: "`ip addr show` hiển thị bảng route"
+            explanation: "Sai. `ip addr show` liệt kê các địa chỉ IP được gắn trên từng interface mạng."
+          - id: C
+            answer: "`ip neigh show` hiển thị bảng route"
+            explanation: "Sai. `ip neigh show` hiển thị bảng hàng xóm (ARP/NDP cache ánh xạ IP sang MAC), không phải bảng định tuyến."
+          - id: D
+            answer: "`ip route show` hiển thị bảng route"
+            explanation: "Đúng. `ip route show` (viết gọn `ip r`) in ra bảng định tuyến hiện hành của kernel Linux, gồm các subnet đích, next-hop gateway và interface ra."
+        correctAnswerId: D
+      - index: 5
+        question: "Trên Linux, lệnh nào xem địa chỉ IP được gán cho các interface?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`ip rule show` liệt kê địa chỉ IP"
+            explanation: "Sai. `ip rule show` hiển thị các quy tắc policy routing chọn bảng định tuyến, không liệt kê địa chỉ IP của interface."
+          - id: B
+            answer: "`ip route show` liệt kê địa chỉ IP"
+            explanation: "Sai. `ip route show` dùng để xem các tuyến định tuyến, không liệt kê toàn bộ cấu hình IP trên interface."
+          - id: C
+            answer: "`ip neigh show` liệt kê địa chỉ IP"
+            explanation: "Sai. `ip neigh show` dùng để xem bảng ánh xạ IP–MAC của các thiết bị lân cận trong LAN."
+          - id: D
+            answer: "`ip addr show` liệt kê địa chỉ IP"
+            explanation: "Đúng. `ip addr show` (viết gọn `ip a`) hiển thị tất cả interface kèm địa chỉ IPv4/IPv6, prefix length và thông tin liên quan."
+        correctAnswerId: D
+      - index: 6
+        question: "Trong DHCPv4, thứ tự trao đổi DORA chuẩn là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Offer → Discover → Request → ACK"
+            explanation: "Sai. Server không thể gửi Offer trước khi client phát bản tin Discover để tìm DHCP server."
+          - id: B
+            answer: "Discover → Offer → Request → ACK"
+            explanation: "Đúng. Tiến trình DORA gồm 4 bước theo thứ tự: Client broadcast `Discover` -> Server đề xuất IP qua `Offer` -> Client chọn và gửi `Request` -> Server xác nhận cấp phát bằng `ACK`."
+          - id: C
+            answer: "Discover → Request → Offer → ACK"
+            explanation: "Sai. Client phải nhận `Offer` từ server trước rồi mới gửi `Request` xác nhận địa chỉ muốn thuê."
+          - id: D
+            answer: "Request → Offer → Discover → ACK"
+            explanation: "Sai. `Discover` luôn là bước mở đầu từ phía client chứ không phải `Request`."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Hệ thống phân giải tên miền DNS"
+    questions:
+      - index: 0
+        question: "Bản ghi DNS loại A thường ánh xạ tên miền thành dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một địa chỉ mạng IPv6 của máy đích"
+            explanation: "Sai. Bản ghi ánh xạ tên miền sang địa chỉ IPv6 là `AAAA`, không phải `A`."
+          - id: B
+            answer: "Một máy chủ thư nhận email tên miền"
+            explanation: "Sai. Bản ghi chỉ định máy chủ nhận email cho tên miền là `MX`."
+          - id: C
+            answer: "Một địa chỉ mạng IPv4 của máy đích"
+            explanation: "Đúng. Bản ghi `A` (Address) ánh xạ tên miền (như `api.example.com`) thành một địa chỉ IPv4 32-bit."
+          - id: D
+            answer: "Một bí danh tên DNS trỏ sang tên khác"
+            explanation: "Sai. Bản ghi tạo bí danh trỏ tên miền này sang tên miền chuẩn khác là `CNAME`."
+        correctAnswerId: C
+      - index: 1
+        question: "Bản ghi DNS loại AAAA thường ánh xạ tên miền thành dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một địa chỉ mạng IPv6 của máy đích"
+            explanation: "Đúng. Bản ghi `AAAA` ánh xạ tên miền thành một địa chỉ IPv6 128-bit (gấp 4 lần độ dài IPv4 của bản ghi `A`)."
+          - id: B
+            answer: "Một địa chỉ mạng IPv4 của máy đích"
+            explanation: "Sai. Ánh xạ sang địa chỉ IPv4 là chức năng của bản ghi `A`."
+          - id: C
+            answer: "Một tên máy chủ thư cho tên miền"
+            explanation: "Sai. Chỉ định máy chủ thư là bản ghi `MX`."
+          - id: D
+            answer: "Một tên bí danh DNS cho tên miền"
+            explanation: "Sai. Tạo tên bí danh trỏ tới tên khác là bản ghi `CNAME`."
+        correctAnswerId: A
+      - index: 2
+        question: "Bản ghi DNS loại PTR thường phục vụ truy vấn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tra cứu địa chỉ IP từ một tên host"
+            explanation: "Sai. Tra cứu địa chỉ IP từ tên host là truy vấn xuôi dùng bản ghi `A` hoặc `AAAA`."
+          - id: B
+            answer: "Tra cứu mail exchanger của domain"
+            explanation: "Sai. Tra cứu máy chủ thư là truy vấn bản ghi `MX`."
+          - id: C
+            answer: "Tra cứu bí danh của một tên host"
+            explanation: "Sai. Tra cứu bí danh của tên host dùng bản ghi `CNAME`."
+          - id: D
+            answer: "Tra cứu tên host từ một địa chỉ IP"
+            explanation: "Đúng. Bản ghi `PTR` (Pointer) phục vụ tra cứu DNS ngược (reverse DNS lookup) trong vùng `in-addr.arpa` hoặc `ip6.arpa` để ánh xạ một địa chỉ IP về tên host tương ứng."
+        correctAnswerId: D
+      - index: 3
+        question: "Recursive DNS resolver có vai trò nào khi chưa có câu trả lời trong cache?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Truy vấn các DNS server để tìm kết quả"
+            explanation: "Đúng. Khi cache miss, recursive DNS resolver thay mặt client đi hỏi tuần tự từ Root server, TLD server đến Authoritative name server của tên miền để lấy kết quả trả về và lưu cache."
+          - id: B
+            answer: "Đóng kết nối TCP khi truy vấn gặp lỗi"
+            explanation: "Sai. Đóng kết nối TCP không phải chức năng phân giải tên miền của resolver."
+          - id: C
+            answer: "Tạo tuyến route mới đến máy chủ đích"
+            explanation: "Sai. Resolver chỉ phân giải tên miền sang IP hoặc bản ghi DNS, không tạo tuyến định tuyến IP."
+          - id: D
+            answer: "Phát DHCP lease để máy khách có IP"
+            explanation: "Sai. Cấp phát IP lease cho máy khách là nhiệm vụ của DHCP server, không phải DNS resolver."
+        correctAnswerId: A
+      - index: 4
+        question: "DNS TTL trên một bản ghi chủ yếu quy định điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thời gian DHCP client được phép giữ địa chỉ IP"
+            explanation: "Sai. Thời gian giữ IP từ DHCP là `lease time`, không phải DNS TTL."
+          - id: B
+            answer: "Thời gian router giữ gói trong hàng đợi"
+            explanation: "Sai. Thời gian gói tin tồn tại qua các router thuộc trường IP `TTL`, không phải bản ghi DNS."
+          - id: C
+            answer: "Thời gian bản ghi được phép lưu trong cache"
+            explanation: "Đúng. DNS TTL (tính bằng giây) quy định khoảng thời gian tối đa một resolver hoặc client được phép giữ bản ghi DNS đó trong bộ nhớ cache trước khi phải truy vấn lại bản mới."
+          - id: D
+            answer: "Thời gian socket TCP được giữ ở trạng thái mở"
+            explanation: "Sai. Thời gian giữ mở socket TCP phụ thuộc keepalive hoặc idle timeout của ứng dụng và hệ điều hành, không phải DNS TTL."
+        correctAnswerId: C
+      - index: 5
+        question: "Mã phản hồi DNS NXDOMAIN thường có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "DNS server báo lỗi nội bộ khi xử lý"
+            explanation: "Sai. Lỗi nội bộ phía DNS server trả về mã `SERVFAIL`, không phải `NXDOMAIN`."
+          - id: B
+            answer: "Truy vấn hoàn tất nhưng không có bản ghi A"
+            explanation: "Sai. Khi tên miền tồn tại nhưng không có loại bản ghi được hỏi (ví dụ hỏi `A` nhưng chỉ có `TXT`), DNS trả về `NOERROR` với phần `ANSWER` rỗng, không phải `NXDOMAIN`."
+          - id: C
+            answer: "Tên được hỏi không tồn tại trong DNS"
+            explanation: "Đúng. `NXDOMAIN` (Non-Existent Domain) thông báo rằng tên miền được truy vấn hoàn toàn không tồn tại trên hệ thống tên miền."
+          - id: D
+            answer: "DNS server từ chối truy vấn của client"
+            explanation: "Sai. Khi DNS server từ chối truy vấn do chính sách bảo mật, mã phản hồi là `REFUSED`."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "Giao thức TCP/UDP và hành vi Socket"
+    questions:
+      - index: 0
+        question: "Thứ tự bắt tay TCP ba bước thường diễn ra thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "SYN → SYN-ACK → ACK từ hai phía"
+            explanation: "Đúng. Thiết lập kết nối TCP chuẩn gồm 3 bước: Client gửi `SYN` -> Server phản hồi `SYN-ACK` -> Client gửi lại `ACK` để hai bên đồng bộ số thứ tự ban đầu."
+          - id: B
+            answer: "SYN → ACK → SYN-ACK từ hai phía"
+            explanation: "Sai. Server phải gửi cờ `SYN` kèm `ACK` (`SYN-ACK`) ở bước thứ hai chứ không gửi `ACK` đơn trước rồi mới `SYN-ACK`."
+          - id: C
+            answer: "SYN-ACK → SYN → ACK từ hai phía"
+            explanation: "Sai. Kết nối luôn mở đầu bằng gói `SYN` từ phía khởi tạo, không thể bắt đầu bằng `SYN-ACK`."
+          - id: D
+            answer: "ACK → SYN-ACK → SYN từ hai phía"
+            explanation: "Sai. Thứ tự bị đảo ngược hoàn toàn so với quy trình bắt tay ba bước."
+        correctAnswerId: A
+      - index: 1
+        question: "Điểm khác biệt cơ bản của UDP so với TCP là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi datagram kèm quy trình bắt tay ba bước"
+            explanation: "Sai. Bắt tay ba bước thiết lập kết nối là đặc trưng của TCP, không có ở UDP."
+          - id: B
+            answer: "Gửi luồng byte có cơ chế xác nhận và truyền lại"
+            explanation: "Sai. Gửi luồng byte đáng tin cậy có ACK và truyền lại gói mất là cơ chế của TCP."
+          - id: C
+            answer: "Gửi datagram không bắt tay thiết lập kết nối"
+            explanation: "Đúng. UDP là giao thức phi kết nối, truyền từng gói datagram độc lập mà không bắt tay ba bước, không đảm bảo thứ tự hay truyền lại tự động, đổi lại độ trễ và overhead rất thấp."
+          - id: D
+            answer: "Gửi luồng byte có cơ chế sắp xếp theo thứ tự"
+            explanation: "Sai. Sắp xếp lại luồng byte theo đúng thứ tự là tính năng của TCP, không có ở tầng UDP."
+        correctAnswerId: C
+      - index: 2
+        question: "Một kết nối TCP thường được phân biệt bằng bộ thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "IP đích, subnet mask, port đích, giao thức"
+            explanation: "Sai. Subnet mask không nằm trong header IP/TCP để định danh một socket kết nối."
+          - id: B
+            answer: "IP nguồn, port nguồn, IP đích, port đích"
+            explanation: "Đúng. Một kết nối TCP được xác định duy nhất bởi bộ 4 thành phần: `(IP nguồn, port nguồn, IP đích, port đích)` (kèm giao thức TCP thành 5-tuple tổng quát)."
+          - id: C
+            answer: "IP nguồn, port nguồn, hostname, giao thức"
+            explanation: "Sai. Tầng giao vận TCP chỉ làm việc với địa chỉ IP và số port, không định danh kết nối bằng hostname."
+          - id: D
+            answer: "IP nguồn, địa chỉ MAC, port đích, TTL"
+            explanation: "Sai. Địa chỉ MAC thay đổi qua từng chặng router và TTL giảm theo mỗi hop nên không dùng để định danh kết nối TCP đầu-cuối."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi host đích trả TCP RST do không có dịch vụ lắng nghe, client thường nhận gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lỗi kết nối bị từ chối (connection refused)"
+            explanation: "Đúng. Khi gói `SYN` tới đúng máy đích nhưng cổng đó không có tiến trình nào ở trạng thái `LISTEN`, nhân hệ điều hành đích trả về gói `TCP RST` và client nhận lỗi `Connection refused` ngay lập tức."
+          - id: B
+            answer: "Lỗi tuyến mạng chưa có (network unreachable)"
+            explanation: "Sai. `Network unreachable` phát sinh từ thông báo ICMP của router hoặc host khi không có tuyến định tuyến tới mạng đích, không phải từ `TCP RST`."
+          - id: C
+            answer: "Lỗi hết thời gian chờ (connection timed out)"
+            explanation: "Sai. `Connection timed out` xảy ra khi `SYN` bị mất hoặc bị firewall âm thầm drop mà không nhận được `SYN-ACK` lẫn `RST`."
+          - id: D
+            answer: "Lỗi tên DNS không tồn tại (NXDOMAIN)"
+            explanation: "Sai. `NXDOMAIN` là lỗi phân giải tên miền ở bước DNS trước khi thiết lập kết nối TCP."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi firewall âm thầm drop SYN mà không phản hồi, biểu hiện nào thường gặp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kết nối TCP tự chuyển sang truyền qua UDP"
+            explanation: "Sai. Hệ điều hành và ứng dụng không tự động chuyển kết nối TCP sang UDP khi bị drop gói `SYN`."
+          - id: B
+            answer: "Kết nối TCP bị timeout sau thời gian chờ"
+            explanation: "Đúng. Vì firewall không gửi lại `TCP RST` hay ICMP từ chối, client tiếp tục thử gửi lại `SYN` cho tới hết ngưỡng chờ và báo lỗi `Connection timed out`."
+          - id: C
+            answer: "Kết nối TCP bị từ chối ngay bằng RST"
+            explanation: "Sai. Bị từ chối ngay (`Connection refused`) chỉ xảy ra khi đích hoặc firewall chủ động gửi trả `TCP RST`, không phải drop âm thầm."
+          - id: D
+            answer: "Kết nối TCP được xác nhận bằng SYN-ACK"
+            explanation: "Sai. `SYN-ACK` là tín hiệu chấp nhận mở kết nối thành công, trái ngược với việc gói `SYN` bị drop."
+        correctAnswerId: B
+      - index: 5
+        question: "Dịch vụ IPv4 chỉ bind `127.0.0.1` sẽ được truy cập từ đâu theo mặc định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các máy khác kết nối qua IP LAN của host"
+            explanation: "Sai. Máy khác kết nối qua IP LAN của host sẽ không khớp với socket chỉ gắn riêng trên địa chỉ loopback `127.0.0.1`."
+          - id: B
+            answer: "Các tiến trình kết nối qua loopback của host"
+            explanation: "Đúng. `127.0.0.1` là địa chỉ loopback nội bộ, nên theo mặc định chỉ các tiến trình chạy ngay trên cùng host đó (cùng network namespace) mới kết nối được tới dịch vụ này."
+          - id: C
+            answer: "Các máy khác kết nối qua public IP của host"
+            explanation: "Sai. Lưu lượng từ bên ngoài đi vào public IP của host không tới được socket chỉ bind `127.0.0.1`."
+          - id: D
+            answer: "Các container khác kết nối qua IP bridge"
+            explanation: "Sai. Container khác kết nối qua IP bridge thuộc network namespace khác và giao tiếp qua interface bridge chứ không qua loopback của host."
+        correctAnswerId: B
+      - index: 6
+        question: "Khi dịch vụ IPv4 bind `0.0.0.0`, hành vi lắng nghe nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lắng nghe riêng trên interface loopback IPv4"
+            explanation: "Sai. Chỉ lắng nghe trên loopback tương ứng với bind `127.0.0.1`, không phải `0.0.0.0`."
+          - id: B
+            answer: "Lắng nghe riêng trên interface có default route"
+            explanation: "Sai. `0.0.0.0` là địa chỉ wildcard, không giới hạn chỉ ở interface có default route."
+          - id: C
+            answer: "Lắng nghe trên các interface IPv4 cục bộ"
+            explanation: "Đúng. Bind vào `0.0.0.0` nghĩa là socket lắng nghe kết nối đến trên tất cả các địa chỉ và interface IPv4 đang có trên host đó."
+          - id: D
+            answer: "Lắng nghe trên các interface IPv6 cục bộ"
+            explanation: "Sai. `0.0.0.0` là địa chỉ wildcard của IPv4; địa chỉ wildcard tương ứng của IPv6 là `::`."
+        correctAnswerId: C
+  - groupID: 5
+    groupName: "Công cụ kiểm tra cổng, đường đi và bắt gói tin"
+    questions:
+      - index: 0
+        question: "Trên Linux, `ss -lntp` chủ yếu giúp kiểm tra thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cổng UDP đang LISTEN cùng process liên quan"
+            explanation: "Sai. Cờ `-t` lọc giao thức TCP, còn UDP dùng cờ `-u`."
+          - id: B
+            answer: "Cổng TCP đã kết nối cùng route tới đích"
+            explanation: "Sai. Cờ `-l` chỉ hiển thị các socket đang lắng nghe (`LISTEN`), không hiển thị toàn bộ kết nối đã thiết lập hay bảng route."
+          - id: C
+            answer: "Cổng UDP đã kết nối cùng route tới đích"
+            explanation: "Sai. Cả loại giao thức (`-t` là TCP) và trạng thái (`-l` là LISTEN) đều khác với mô tả này."
+          - id: D
+            answer: "Cổng TCP đang LISTEN cùng process liên quan"
+            explanation: "Đúng. Trong `ss -lntp`: `-l` xem socket đang `LISTEN`, `-n` hiện số port/IP thô không phân giải DNS, `-t` lọc TCP và `-p` hiển thị tên cùng PID của tiến trình đang giữ cổng."
+        correctAnswerId: D
+      - index: 1
+        question: "Công cụ nào phù hợp để thử phản hồi HTTP và xem quá trình kết nối chi tiết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`curl -v` để kiểm tra request HTTP"
+            explanation: "Đúng. `curl -v` gửi yêu cầu HTTP/HTTPS thực tế và in chi tiết từng bước: phân giải IP, thiết lập TCP, bắt tay TLS, HTTP request headers và response headers/body."
+          - id: B
+            answer: "`dig -v` để kiểm tra request HTTP"
+            explanation: "Sai. `dig` là công cụ truy vấn và kiểm tra bản ghi DNS, không gửi request HTTP."
+          - id: C
+            answer: "`ping -v` để kiểm tra request HTTP"
+            explanation: "Sai. `ping` dùng gói ICMP Echo để kiểm tra thông mạng IP cơ bản, không kiểm tra tầng ứng dụng HTTP."
+          - id: D
+            answer: "`ip -v` để kiểm tra request HTTP"
+            explanation: "Sai. `ip` là lệnh cấu hình hoặc kiểm tra interface, địa chỉ và bảng route trên Linux, không gửi request HTTP."
+        correctAnswerId: A
+      - index: 2
+        question: "Nếu `ping` thành công, điều nào vẫn chưa được đảm bảo?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Máy đích có thể trả ICMP Echo Reply"
+            explanation: "Sai. `ping` thành công đồng nghĩa máy đích (hoặc một node phản hồi thay) đã trả lời ICMP Echo Reply."
+          - id: B
+            answer: "Gói echo có thể quay lại máy nguồn"
+            explanation: "Sai. Kết quả `ping` thành công cho thấy gói Echo Reply đã quay lại được máy nguồn."
+          - id: C
+            answer: "Đường truyền ICMP tới máy đích có phản hồi"
+            explanation: "Sai. Thành công của `ping` xác nhận đường truyền ICMP hai chiều đang thông."
+          - id: D
+            answer: "Cổng TCP 443 của máy đích đang mở"
+            explanation: "Đúng. `ping` chỉ kiểm tra thông kết nối ở tầng mạng bằng ICMP; nó không đảm bảo dịch vụ ứng dụng ở tầng trên (như cổng TCP 443) đang chạy hoặc không bị firewall chặn riêng theo port."
+        correctAnswerId: D
+      - index: 3
+        question: "`traceroute` hoặc `tracepath` thường hỗ trợ nhận diện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các bản ghi DNS còn hiệu lực trong cache"
+            explanation: "Sai. Kiểm tra bản ghi DNS trong cache hoặc từ resolver là nhiệm vụ của `dig` hay `nslookup`, không phải `traceroute`."
+          - id: B
+            answer: "Các container đang chạy trên host đích"
+            explanation: "Sai. `traceroute` không liệt kê các container đang chạy trên máy chủ đích."
+          - id: C
+            answer: "Các listener TCP trên máy chủ đích"
+            explanation: "Sai. Kiểm tra các cổng TCP đang lắng nghe trên máy đích cần công cụ trên host đó (`ss`) hoặc quét port, không phải `traceroute`."
+          - id: D
+            answer: "Các hop router trên đường đi tới đích"
+            explanation: "Đúng. `traceroute` và `tracepath` tăng dần `TTL` từ 1 lên để thu thập thông báo ICMP Time Exceeded từ từng router dọc đường, giúp xác định các hop trung gian và vị trí bị nghẽn hoặc mất gói."
+        correctAnswerId: D
+      - index: 4
+        question: "Lệnh `tcpdump -i eth0 'tcp port 443'` thường thực hiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bắt các gói ICMP cổng 443 trên eth0"
+            explanation: "Sai. Giao thức ICMP không có khái niệm số port như 443, và bộ lọc đã ghi rõ `tcp port 443`."
+          - id: B
+            answer: "Bắt các gói TCP cổng 443 trên eth0"
+            explanation: "Đúng. Tùy chọn `-i eth0` chọn card mạng `eth0` để bắt gói, còn biểu thức BPF `'tcp port 443'` lọc giữ lại các gói TCP có cổng nguồn hoặc cổng đích là 443."
+          - id: C
+            answer: "Bắt các gói ARP cổng 443 trên eth0"
+            explanation: "Sai. ARP hoạt động ở tầng liên kết để phân giải IP–MAC và không dùng cổng TCP 443."
+          - id: D
+            answer: "Bắt các gói UDP cổng 443 trên eth0"
+            explanation: "Sai. Bộ lọc chỉ định rõ `tcp port 443`, nên các gói UDP cổng 443 sẽ bị bỏ qua."
+        correctAnswerId: B
+  - groupID: 6
+    groupName: "NAT, Firewall, Proxy, VPN và MTU"
+    questions:
+      - index: 0
+        question: "Khi NAT thay đổi địa chỉ nguồn của gói tin đi ra ngoài, đó là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "SNAT thay địa chỉ nguồn khi chuyển tiếp"
+            explanation: "Đúng. SNAT (Source NAT) viết lại địa chỉ IP nguồn (và thường kèm port nguồn nếu dùng PAT) khi gói tin đi ra mạng ngoài để lưu lượng phản hồi biết đường quay về gateway."
+          - id: B
+            answer: "PAT chỉ thay địa chỉ đích khi chuyển tiếp"
+            explanation: "Sai. PAT ánh xạ cả địa chỉ và số port (thường cho chiều nguồn đi ra), không phải chỉ đổi địa chỉ đích."
+          - id: C
+            answer: "NAT64 chỉ thay địa chỉ MAC khi chuyển tiếp"
+            explanation: "Sai. NAT64 dịch tiêu đề gói tin giữa mạng IPv6 và IPv4, không chỉ thay địa chỉ MAC."
+          - id: D
+            answer: "DNAT thay địa chỉ nguồn khi chuyển tiếp"
+            explanation: "Sai. DNAT thay đổi địa chỉ đích của gói tin đến, ngược lại với SNAT."
+        correctAnswerId: A
+      - index: 1
+        question: "Một rule chuyển lưu lượng đến public IP:443 vào private IP:8443 chủ yếu dùng cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ARP đổi đích nhận gói đến từ bên ngoài"
+            explanation: "Sai. ARP chỉ phân giải IP sang MAC trong cùng mạng LAN, không chuyển tiếp cổng public sang private IP khác."
+          - id: B
+            answer: "DNAT đổi đích nhận gói đến từ bên ngoài"
+            explanation: "Đúng. DNAT (Destination NAT / port forwarding) thay đổi địa chỉ IP đích và cổng đích từ `public IP:443` sang `private IP:8443` trước khi định tuyến tới máy chủ nội bộ."
+          - id: C
+            answer: "SNAT đổi đích nhận gói đến từ bên ngoài"
+            explanation: "Sai. SNAT thay đổi địa chỉ nguồn của gói tin, không dùng để chuyển hướng đích nhận gói đến."
+          - id: D
+            answer: "DNS đổi đích nhận gói đến từ bên ngoài"
+            explanation: "Sai. DNS chỉ trả về địa chỉ IP cho tên miền, không thực hiện chuyển tiếp gói tin từ port 443 sang port 8443 ở tầng mạng."
+        correctAnswerId: B
+      - index: 2
+        question: "Stateful firewall có thể cho phép gói phản hồi của kết nối đã thiết lập nhờ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Duyệt bảng phân vùng của cơ sở dữ liệu"
+            explanation: "Sai. Firewall hoạt động trên gói tin mạng và bảng trạng thái kết nối, không truy cập bảng phân vùng cơ sở dữ liệu."
+          - id: B
+            answer: "Theo dõi trạng thái các phiên kết nối"
+            explanation: "Đúng. Stateful firewall duy trì bảng theo dõi kết nối (conntrack) ghi nhận trạng thái phiên để tự động cho phép các gói phản hồi hợp lệ thuộc kết nối đã thiết lập."
+          - id: C
+            answer: "Tra cứu DNS TTL của tên máy chủ đích"
+            explanation: "Sai. DNS TTL không chứa thông tin phiên TCP hoặc UDP đang mở."
+          - id: D
+            answer: "Tra cứu subnet mask của host nguồn"
+            explanation: "Sai. Subnet mask chỉ xác định phạm vi mạng, không phân biệt được gói nào thuộc phiên kết nối đã thiết lập hợp lệ."
+        correctAnswerId: B
+      - index: 3
+        question: "Chính sách firewall mặc định từ chối inbound có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ các lưu lượng không có port mới bị chặn"
+            explanation: "Sai. Các giao thức không dùng port hay có port đều tuân theo chính sách chung; không phải chỉ lưu lượng thiếu port mới bị chặn."
+          - id: B
+            answer: "Mọi lưu lượng TCP đều được tự động cho vào"
+            explanation: "Sai. Mặc định từ chối chặn tất cả kết nối vào trừ khi được cho phép tường minh, không tự động cho mọi lưu lượng TCP vào."
+          - id: C
+            answer: "Chỉ lưu lượng khớp rule allow mới vào"
+            explanation: "Đúng. Với mô hình whitelist mặc định từ chối, mọi gói tin đi vào không khớp với quy tắc `ALLOW` nào (và không thuộc kết nối đã thiết lập) đều bị chặn bỏ."
+          - id: D
+            answer: "Mọi gói từ cùng subnet đều được cho phép"
+            explanation: "Sai. Chính sách default deny chặn theo rule đã khai báo, kể cả lưu lượng từ cùng subnet nếu chưa có rule cho phép."
+        correctAnswerId: C
+      - index: 4
+        question: "Forward proxy đặt giữa client và Internet thường xử lý luồng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "DNS server cấp IP cho client qua proxy"
+            explanation: "Sai. Cấp IP cho client là chức năng của DHCP server, không phải forward proxy."
+          - id: B
+            answer: "Internet gửi request vào backend qua proxy"
+            explanation: "Sai. Đứng trước backend nhận request từ Internet thay cho backend là vai trò của reverse proxy."
+          - id: C
+            answer: "Client gửi request ra ngoài qua proxy"
+            explanation: "Đúng. Forward proxy đại diện cho phía client gửi yêu cầu ra Internet (thường dùng để kiểm soát truy cập outbound, lọc nội dung, ẩn IP client hoặc cache)."
+          - id: D
+            answer: "Router gửi ICMP đến client qua proxy"
+            explanation: "Sai. Forward proxy làm việc với lưu lượng ứng dụng của client hướng ra ngoài chứ không thay router chuyển ICMP tới client."
+        correctAnswerId: C
+      - index: 5
+        question: "Reverse proxy trước nhiều backend thường thực hiện công việc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển request của client tới backend"
+            explanation: "Đúng. Reverse proxy tiếp nhận yêu cầu từ client bên ngoài, có thể thực hiện TLS termination, cache hoặc cân bằng tải rồi chuyển tiếp yêu cầu đó vào các máy chủ backend phía sau."
+          - id: B
+            answer: "Nhận DHCP lease rồi phân phối cho client"
+            explanation: "Sai. Phân phối IP qua DHCP lease là nhiệm vụ của DHCP server."
+          - id: C
+            answer: "Nhận bảng route rồi gửi sang router khác"
+            explanation: "Sai. Trao đổi bảng route giữa các router là nhiệm vụ của giao thức định tuyến, không phải reverse proxy."
+          - id: D
+            answer: "Nhận packet capture rồi lưu vào DNS cache"
+            explanation: "Sai. Packet capture là bắt gói tin gỡ lỗi mạng, không liên quan đến DNS cache hay reverse proxy."
+        correctAnswerId: A
+      - index: 6
+        question: "VPN site-to-site dùng IPsec thường bảo vệ dữ liệu mạng bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi hostname thành địa chỉ IP trên từng gateway"
+            explanation: "Sai. Ánh xạ hostname sang IP là công việc của DNS."
+          - id: B
+            answer: "Mã hóa và xác thực lưu lượng giữa các gateway"
+            explanation: "Đúng. VPN site-to-site dùng IPsec thiết lập đường hầm bảo mật giữa hai VPN gateway, sử dụng mật mã để mã hóa dữ liệu và xác thực tính toàn vẹn/nguồn gốc lưu lượng khi đi qua Internet."
+          - id: C
+            answer: "Đánh số port TCP từ thấp lên cao mỗi gateway"
+            explanation: "Sai. IPsec hoạt động ở tầng mạng (L3) bảo vệ toàn bộ gói IP, không phải đánh số port TCP trên gateway."
+          - id: D
+            answer: "Tạo bản ghi DNS khi client gửi lưu lượng"
+            explanation: "Sai. Tạo bản ghi DNS không có tác dụng bảo mật hay mã hóa lưu lượng đường hầm VPN."
+        correctAnswerId: B
+      - index: 7
+        question: "Hiện tượng gói nhỏ đi được nhưng gói lớn bị treo có thể liên quan đến gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "MTU đường đi hoặc cơ chế Path MTU Discovery"
+            explanation: "Đúng. Khi một chặng trên đường đi có MTU nhỏ hơn (ví dụ đường hầm VPN/overlay) và gói bật cờ `DF` nhưng thông báo ICMP `Fragmentation Needed` bị chặn (PMTUD black hole), các gói nhỏ qua được còn gói lớn bị treo."
+          - id: B
+            answer: "Cache DNS cũ hoặc thời gian TTL của tên miền"
+            explanation: "Sai. Lỗi DNS cache hay TTL khiến sai địa chỉ IP ngay từ đầu, không tạo ra hiện tượng gói nhỏ thông còn gói lớn treo."
+          - id: C
+            answer: "Checksum DNS hoặc quyền ghi của DHCP server"
+            explanation: "Sai. Checksum DNS hoặc quyền DHCP server không gây tắc nghẽn phụ thuộc kích thước gói tin."
+          - id: D
+            answer: "Định dạng URL hoặc cấu hình HTTP redirect"
+            explanation: "Sai. Định dạng URL hay HTTP redirect hoạt động ở tầng L7 sau khi kết nối đã thông, không giải thích hiện tượng gói tin bị kẹt theo kích thước."
+        correctAnswerId: A
+  - groupID: 7
+    groupName: "Mạng Container, Kubernetes và Cloud VPC"
+    questions:
+      - index: 0
+        question: "Trong mạng bridge của container trên Linux, veth pair thường có vai trò gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nối container vào bridge mạng trên host"
+            explanation: "Đúng. Một `veth pair` hoạt động như sợi cáp mạng ảo hai đầu: một đầu gắn trong network namespace của container (thường là `eth0`), đầu kia cắm vào Linux bridge trên host."
+          - id: B
+            answer: "Định tuyến tên DNS của container tới public resolver"
+            explanation: "Sai. Phân giải DNS cho container do DNS resolver tích hợp của container runtime đảm nhận, không phải vai trò của `veth pair`."
+          - id: C
+            answer: "Cấp phát chứng chỉ TLS cho các cổng đang publish"
+            explanation: "Sai. `veth pair` chỉ truyền khung dữ liệu L2 giữa namespace container và host bridge, không cấp phát chứng chỉ TLS."
+          - id: D
+            answer: "Ghi bản sao packet capture vào volume của container"
+            explanation: "Sai. `veth pair` là giao diện mạng ảo, không ghi dữ liệu packet capture vào volume."
+        correctAnswerId: A
+      - index: 1
+        question: "Khi chạy Docker với `-p 8080:80`, cổng được chuyển tiếp theo hướng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Host port 8080 chuyển tới container port 8080"
+            explanation: "Sai. Cú pháp `-p <host_port>:<container_port>` ánh xạ cổng `8080` trên host vào cổng `80` trong container, không phải `8080` trong container."
+          - id: B
+            answer: "Host port 8080 chuyển tới container port 80"
+            explanation: "Đúng. Trong cờ `-p 8080:80` của Docker, số đứng trước dấu hai chấm (`8080`) là cổng mở trên máy host, còn số đứng sau (`80`) là cổng đích bên trong container nhận lưu lượng chuyển tiếp."
+          - id: C
+            answer: "Host port 80 chuyển tới container port 80"
+            explanation: "Sai. Cổng trên host trong cấu hình này là `8080`, không phải `80`."
+          - id: D
+            answer: "Host port 80 chuyển tới container port 8080"
+            explanation: "Sai. Bị đảo ngược thứ tự giữa cổng host (`8080`) và cổng container (`80`)."
+        correctAnswerId: B
+      - index: 2
+        question: "Trong Kubernetes, Service loại ClusterIP thường được thiết kế cho mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cung cấp NAT của host thay cho mạng Pod trong cluster"
+            explanation: "Sai. `ClusterIP` tạo một IP ảo ổn định nội bộ (được định tuyến qua kube-proxy/CNI tới các Pod backend) chứ không dùng NAT của host để thay thế mạng Pod."
+          - id: B
+            answer: "Cung cấp cổng vật lý cố định trên mọi node trong cluster"
+            explanation: "Sai. Mở cổng tĩnh trên mọi node trong cluster là chức năng của Service loại `NodePort`, không phải `ClusterIP`."
+          - id: C
+            answer: "Cung cấp IP public trực tiếp lên mọi Pod trong cluster"
+            explanation: "Sai. `ClusterIP` chỉ cấp một địa chỉ IP nội bộ trong cluster, hoàn toàn không gắn IP public lên các Pod."
+          - id: D
+            answer: "Cung cấp endpoint ổn định để truy cập nội bộ cluster"
+            explanation: "Đúng. `ClusterIP` (loại mặc định của Kubernetes Service) cấp một IP ảo và tên DNS nội bộ ổn định để các Pod hoặc dịch vụ khác trong cùng cluster truy cập cân bằng tải tới tập Pod backend động."
+        correctAnswerId: D
+      - index: 3
+        question: "Đối tượng Kubernetes nào dùng để giới hạn luồng mạng giữa các Pod khi CNI hỗ trợ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`StatefulSet` thiết lập quy tắc lưu lượng"
+            explanation: "Sai. `StatefulSet` quản lý vòng đời các Pod có trạng thái và định danh ổn định, không quy định quy tắc tường lửa mạng."
+          - id: B
+            answer: "`PersistentVolume` thiết lập quy tắc lưu lượng"
+            explanation: "Sai. `PersistentVolume` đại diện cho tài nguyên lưu trữ bền vững trong cluster."
+          - id: C
+            answer: "`ConfigMap` thiết lập quy tắc lưu lượng"
+            explanation: "Sai. `ConfigMap` dùng để lưu cặp khóa-giá trị cấu hình cho ứng dụng."
+          - id: D
+            answer: "`NetworkPolicy` thiết lập quy tắc lưu lượng"
+            explanation: "Đúng. `NetworkPolicy` định nghĩa các luật kiểm soát lưu lượng `Ingress` và `Egress` ở mức IP/cổng (chọn lọc theo Pod/Namespace label) để cô lập luồng mạng khi CNI plugin hỗ trợ thực thi."
+        correctAnswerId: D
+      - index: 4
+        question: "Trong cloud VPC, khi một subnet không tới được đích khác mạng, thành phần nào nên kiểm tra sớm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "SQL index, schema database và connection pool"
+            explanation: "Sai. Index SQL hay connection pool là tầng ứng dụng và database, không xử lý định tuyến mạng giữa các subnet trong VPC."
+          - id: B
+            answer: "TLS certificate, HTML header và HTTP cookie"
+            explanation: "Sai. Chứng chỉ TLS, header HTML và cookie chỉ hoạt động sau khi kết nối mạng L3/L4 đã thông."
+          - id: C
+            answer: "Route table, rule firewall và đường next hop"
+            explanation: "Đúng. Khi mất kết nối khác mạng trong VPC, cần kiểm tra ngay `Route Table` gắn với subnet (có tuyến tới gateway/peering/NAT chưa), các rule firewall (`Security Group`, `Network ACL`) và trạng thái thiết bị `next hop`."
+          - id: D
+            answer: "DNS cache, số tab browser và file log ứng dụng"
+            explanation: "Sai. Số tab trình duyệt hay file log ứng dụng không kiểm soát đường đi gói tin giữa các subnet VPC."
+        correctAnswerId: C

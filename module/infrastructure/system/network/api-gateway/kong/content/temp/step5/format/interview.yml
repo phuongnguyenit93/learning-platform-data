@@ -1,0 +1,625 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc Kong Gateway, Chế độ triển khai và Luồng xử lý Request"
+    questions:
+      - index: 0
+        question: "Trong kiến trúc microservice, Kong Gateway giải quyết những nhu cầu nào về định tuyến, bảo mật và quản trị lưu lượng API?"
+        knowledge: "Trong kiến trúc microservice, Kong Gateway đóng vai trò điểm vào thống nhất (North-South API Gateway) xử lý tập trung các vấn đề xuyên suốt: định tuyến động theo host/path/header, xác thực và phân quyền API, giới hạn lưu lượng (rate limiting), cân bằng tải/circuit breaking tới upstream, biến đổi request/response và thu thập metric/log tập trung thay vì lặp lại ở từng service."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt vai trò của Kong Gateway với reverse proxy và service mesh dựa trên những yêu cầu triển khai nào?"
+        knowledge: "Reverse proxy cơ bản (như Nginx thuần) tập trung chuyển tiếp L4/L7 và cân bằng tải tĩnh; Kong Gateway (xây dựng trên Nginx/OpenResty) bổ sung mô hình thực thể API động (Service, Route, Consumer, Plugin) và vòng đời quản trị/bảo mật API; Service Mesh (East-West) quản lý giao tiếp nội bộ giữa các service qua sidecar (mTLS, observability nội bộ), thường phối hợp cùng API Gateway ở biên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Một HTTP request đi qua Kong Gateway từ client đến upstream và quay về theo các bước chính nào?"
+        knowledge: "Client gửi HTTP request tới cổng proxy của Kong -> Kong đối chiếu bảng định tuyến tìm Route và Service đích -> chạy chuỗi plugin pha rewrite/access (xác thực Consumer, phân quyền, rate limit, biến đổi request) -> phân giải Upstream/Target hoặc host và gửi proxy tới backend -> nhận phản hồi, chạy plugin pha header_filter/body_filter/log và trả kết quả về client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn giải thích mối quan hệ giữa Service, Route, Upstream, Target, Consumer và Plugin trong mô hình cấu hình của Kong như thế nào?"
+        knowledge: "Mô hình thực thể của Kong: Route định nghĩa quy tắc khớp request từ client và trỏ tới một Service; Service đại diện cho API backend (có thể trỏ trực tiếp tới host/port hoặc tên của một Upstream); Upstream là cụm cân bằng tải ảo chứa nhiều Target (IP/host:port kèm weight và health check); Consumer đại diện bên gọi API kèm credential; Plugin gắn hành vi bổ sung lên Global, Service, Route hoặc Consumer."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt cổng proxy phục vụ client với Admin API của Kong về mục đích sử dụng và cách giới hạn truy cập như thế nào?"
+        knowledge: "Proxy port (mặc định 8000/8443) tiếp nhận lưu lượng người dùng/client đi vào API với độ trễ thấp; Admin API port (mặc định 8001/8444) dùng để đọc/ghi toàn bộ cấu hình gateway (Service, Route, key, plugin) nên có đặc quyền rất cao—không mở công khai ra Internet mà phải lắng nghe localhost, mạng quản trị riêng, bật mTLS/RBAC hoặc quản lý qua decK/KIC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn cách triển khai Kong có database, DB-less hoặc hybrid dựa trên yêu cầu vận hành nào?"
+        knowledge: "Chế độ Traditional (có PostgreSQL) phù hợp khi cần thay đổi cấu hình động qua Admin API/Manager UI; chế độ DB-less (nạp cấu hình tĩnh YAML/JSON từ bộ nhớ) đơn giản hóa hạ tầng, khởi động nhanh và hợp GitOps/Kubernetes nhưng không dùng các plugin cần lưu trạng thái cục bộ trên DB; chế độ Hybrid tách Control Plane và Data Plane để mở rộng lớn, cô lập DB khỏi tầng xử lý lưu lượng và giảm bề mặt tấn công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Trong chế độ hybrid, bạn mô tả vai trò của control plane và data plane đối với cấu hình và xử lý request như thế nào?"
+        knowledge: "Trong chế độ Hybrid, Control Plane (CP) kết nối với database cấu hình, cung cấp Admin API để nhận thay đổi rồi nén và đẩy snapshot cấu hình qua kết nối WebSocket (mTLS) xuống các Data Plane; Data Plane (DP) không kết nối trực tiếp DB mà giữ bản cấu hình trong bộ nhớ để định tuyến, cân bằng tải và chạy plugin cho toàn bộ lưu lượng API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá ảnh hưởng của việc data plane tạm mất kết nối với control plane đến việc phục vụ lưu lượng ra sao?"
+        knowledge: "Khi Data Plane tạm mất kết nối với Control Plane, DP vẫn tiếp tục phục vụ lưu lượng bình thường dựa trên bản cấu hình gần nhất đã được đồng bộ và lưu trong bộ nhớ cục bộ; tuy nhiên DP sẽ không nhận được các thay đổi Route, Plugin hay Consumer mới và dữ liệu trạng thái đồng bộ về CP sẽ tạm gián đoạn cho tới khi kết nối được khôi phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Cấu hình Service, Route và Chẩn đoán định tuyến API"
+    questions:
+      - index: 0
+        question: "Bạn chuẩn bị những cấu hình tối thiểu nào để đưa một API nội bộ ra ngoài qua Kong?"
+        knowledge: "Bộ cấu hình tối thiểu gồm: một Service khai báo giao thức, host, port (hoặc trỏ tới Upstream + Target) và path gốc của backend; và ít nhất một Route gắn với Service đó khai báo điều kiện khớp (như paths, hosts hoặc methods) để Kong biết cách tiếp nhận request từ cổng proxy và chuyển tiếp tới Service."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định Kong Service đại diện cho hệ thống backend như thế nào và chọn địa chỉ upstream dựa trên tiêu chí gì?"
+        knowledge: "Một Kong Service đại diện cho một dịch vụ hoặc nhóm endpoint backend có cùng đích mạng, timeout và chính sách TLS; khi chọn địa chỉ upstream cần quyết định dùng trực tiếp hostname/Service DNS (khi đã có load balancer hoặc Kubernetes Service ổn định bên dưới) hay dùng thực thể Kong Upstream (khi cần Kong trực tiếp cân bằng tải, trọng số canary và active/passive health check qua nhiều Target)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn tạo một Route khớp theo host, path và phương thức HTTP cho từng nhóm API như thế nào?"
+        knowledge: "Khai báo Route gắn với Service bằng các thuộc tính mảng hosts (tên miền), paths (tiền tố đường dẫn hoặc regex với tiền tố ~) và methods (GET, POST...); hiểu rằng các trường khác nhau trong cùng một Route kết hợp theo logic AND (phải khớp đồng thời host, path và method), còn nhiều giá trị trong cùng một trường mảng kết hợp theo logic OR."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt các trường hợp cần route theo header, host, path hoặc method để tránh nhập nhằng định tuyến ra sao?"
+        knowledge: "Route theo host dùng để tách tenant hoặc domain API (api.a.com so với api.b.com); theo path tách tài nguyên (/orders so với /payments); theo method tách quyền hoặc đích xử lý đọc/ghi trên cùng đường dẫn; theo header (như X-API-Version hoặc canary header) phục vụ định tuyến phiên bản hoặc thử nghiệm có chọn lọc; cần thiết kế tập tiêu chí không chồng chéo và rõ ràng để tránh khớp nhầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn chẩn đoán thế nào khi một request không khớp Route nào và Kong trả phản hồi không mong đợi?"
+        knowledge: "Khi không khớp Route nào, Kong mặc định trả 404 với thông điệp 'no Route matched with those values'; chẩn đoán bằng cách kiểm tra chính xác Host header (kể cả cổng nếu có), URI path thực tế, HTTP method, giao thức (HTTP so với HTTPS), cấu hình regex_priority và kiểm tra xem cấu hình mới đã được đẩy/sync xuống Data Plane hay chưa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi nhiều Route có điều kiện trùng hoặc chồng lấn, bạn kiểm tra cơ chế ưu tiên và quyết định Route khớp như thế nào?"
+        knowledge: "Kong đánh giá thứ tự ưu tiên Route dựa trên: số lượng tiêu chí khớp cụ thể (headers, hosts, methods, paths cụ thể), độ dài tiền tố path (prefix path dài hơn thắng), hoặc regex_priority (với regex route - số lớn hơn ưu tiên trước) và thời điểm tạo nếu bằng mọi tiêu chí; kiểm tra bằng cách gán regex_priority tường minh, tránh chồng lấn regex/prefix mập mờ và kiểm chứng qua test request."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá các ảnh hưởng của strip_path và path_handling đối với URI mà backend nhận được ra sao?"
+        knowledge: "strip_path: true cắt bỏ phần path prefix đã khớp ở Route trước khi gửi sang upstream (ví dụ Route /api/v1 gửi /users tới backend); strip_path: false giữ nguyên toàn bộ path gốc. path_handling (v0 so với v1 trong traditional router) quyết định cách ghép service.path, route.path và hậu tố request để tránh lỗi dư dấu gạch chéo hoặc mất prefix ở backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xử lý tình huống upstream cần đường dẫn khác với đường dẫn public API bằng cách cấu hình Kong như thế nào?"
+        knowledge: "Kết hợp linh hoạt Route paths, strip_path và Service.path: ví dụ bật strip_path: true trên Route (/public/orders) để cắt tiền tố public rồi đặt Service.path thành /internal/v2/orders, hoặc dùng plugin Request Transformer / URL rewrite khi cần ánh xạ tham số đường dẫn động phức tạp hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn lựa chọn giữ hoặc thay đổi Host header khi proxy tới backend dựa trên yêu cầu nào?"
+        knowledge: "Thuộc tính preserve_host trên Route quyết định Host header gửi tới upstream: preserve_host: false (mặc định) ghi đè Host bằng host cấu hình của Service (phù hợp khi backend dùng virtual host hoặc Cloud/Ingress kiểm tra SNI/Host nội bộ); preserve_host: true giữ nguyên Host gốc từ client (cần thiết khi backend tự sinh link tuyệt đối hoặc phân biệt tenant dựa trên domain gốc)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định lúc nào cần chuyển tiếp thông tin client qua các header và làm thế nào để tránh tin dữ liệu do client giả mạo?"
+        knowledge: "Kong tự động thêm hoặc cập nhật các header như X-Forwarded-For, X-Forwarded-Proto, X-Forwarded-Host, X-Real-IP; tuy nhiên nếu proxy đứng trước không đáng tin hoặc client tự gửi giả mạo các header này, cần cấu hình trusted_ips chính xác trong Kong để chỉ tin tưởng các proxy hợp lệ và loại bỏ hoặc ghi đè header từ client không tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn cấu hình và kiểm tra proxy request HTTP, HTTPS hoặc WebSocket trong những điều kiện nào?"
+        knowledge: "Cấu hình protocols trên Route (http, https, ws, wss hoặc grpc/grpcs): chỉ định https/wss khi bắt buộc kết nối mã hóa từ client (hoặc cấu hình https_redirect_status_code để chuyển hướng HTTP sang HTTPS); với WebSocket cần bật ws/wss, kiểm tra proxy giữ kết nối nâng cấp (Upgrade/Connection headers) và tăng read/write timeout phù hợp kết nối dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn tổ chức Route cho nhiều phiên bản API để dịch chuyển client sang phiên bản mới mà không gây gián đoạn như thế nào?"
+        knowledge: "Tách Route theo tiền tố phiên bản (/v1/..., /v2/...) hoặc theo header/host trỏ tới các Service/Upstream tương ứng với v1 và v2; giữ song song Route v1 (có thể gắn cảnh báo deprecation header bằng plugin Response Transformer và theo dõi lưu lượng qua metric/log theo Route) cho tới khi toàn bộ client chuyển sang v2 rồi mới gỡ v1."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn chọn mô hình dùng nhiều Service hay nhiều Route khi một backend phục vụ nhiều giao diện API ra sao?"
+        knowledge: "Dùng một Service kèm nhiều Route khi các nhóm endpoint trỏ về cùng một backend, dùng chung địa chỉ/timeout/TLS nhưng cần điều kiện khớp path/method hoặc chính sách plugin khác nhau theo từng Route; tách thành nhiều Service khi cần Service.path gốc khác nhau, timeout/retry/TLS riêng hoặc muốn tách biệt rõ ràng vòng đời cấu hình và giám sát theo từng API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn thiết kế tên và quy ước gắn tag cho Service, Route và Plugin để dễ kiểm toán cấu hình như thế nào?"
+        knowledge: "Đặt tên duy nhất, nhất quán và có cấu trúc (ví dụ domain-service-svc, domain-service-v1-get-route), kết hợp gắn tags (như team:payments, env:prod, owner:backend, managed-by:deck) để hỗ trợ lọc truy vấn trên Admin API, phân phạm vi đồng bộ decK và tổng hợp metric hoặc kiểm toán tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn điều tra thế nào khi Kong định tuyến thành công nhưng phản hồi của backend có mã trạng thái không như mong đợi?"
+        knowledge: "Kiểm tra theo chuỗi từ gateway vào backend: xác nhận Kong đã khớp đúng Route và Service đích chưa (qua response header/log), kiểm tra URI và Host/headers thực tế gửi tới upstream (xem strip_path hay preserve_host có làm backend trả 404/400 không), kiểm tra plugin request/auth có chặn hoặc biến đổi sai payload không, rồi mới kiểm tra log ứng dụng backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn phân biệt lỗi phát sinh tại gateway với lỗi do upstream trả về bằng log, header và thời gian xử lý như thế nào?"
+        knowledge: "Phân biệt dựa trên dấu hiệu: lỗi phát sinh tại Kong thường có latency rất thấp (chưa tới upstream), trong access log có upstream_status trống hoặc '-', hoặc có header/body đặc trưng của Kong (như Via, X-Kong-Response-Latency và thông báo JSON từ plugin/router); lỗi do upstream trả về có X-Kong-Upstream-Latency và upstream_status ghi nhận mã thực từ backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Upstream, Target, Cân bằng tải, Health Check và Bảo mật TLS"
+    questions:
+      - index: 0
+        question: "Upstream và Target trong Kong giúp tách cấu hình Route khỏi danh sách backend thực tế như thế nào?"
+        knowledge: "Service trỏ tới tên của một Upstream ảo thay vì một IP/hostname cố định; Upstream quản lý tập hợp các Target (IP:port hoặc hostname:port) kèm thuật toán cân bằng tải và health check. Nhờ đó có thể thêm, xóa, thay đổi trọng số Target hoặc failover giữa các instance backend mà không phải sửa lại cấu hình Route hay Service."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn chính sách cân bằng tải cho các Target dựa trên mức tải và đặc tính phiên làm việc như thế nào?"
+        knowledge: "Kong hỗ trợ các thuật toán như round-robin (mặc định theo trọng số, phù hợp backend stateless tải đồng đều), least-connections (phù hợp request có thời gian xử lý chênh lệch lớn), consistent-hashing (băm theo consumer/ip/header/path giúp tối ưu cache cục bộ ở backend hoặc giảm đổi đích khi thay đổi tập target) và latency (chọn target phản hồi nhanh nhất)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân bố trọng số Target để triển khai canary hoặc chuyển dần lưu lượng sang backend mới ra sao?"
+        knowledge: "Gắn nhiều Target thuộc phiên bản ổn định (v1) và phiên bản mới (v2) vào cùng Upstream với thuộc tính weight tương ứng (ví dụ v1 weight 90, v2 weight 10 để chia 10% lưu lượng canary); theo dõi error rate/latency trên v2 rồi tăng dần weight sang 100 hoặc đặt weight = 0 để rút sạch lưu lượng ngay lập tức khi có lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sử dụng health check chủ động và thụ động cho Upstream trong các trường hợp nào?"
+        knowledge: "Active health check định kỳ chủ động gọi endpoint kiểm tra sức khỏe (như GET /health) của từng Target (phát hiện sớm node chết cả khi không có lưu lượng thực, nhưng cần endpoint nhẹ và không làm quá tải backend); Passive health check theo dõi phản hồi lưu lượng thực (timeout, lỗi TCP, 5xx) để cô lập ngay Target lỗi tức thì mà không tốn thêm request kiểm tra (nhưng cần cơ chế đánh dấu khỏe lại thủ công hoặc kết hợp active check)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn chọn ngưỡng thành công, thất bại và khoảng thời gian kiểm tra sức khỏe backend như thế nào?"
+        knowledge: "Cân chỉnh số lần thử thất bại liên tiếp (timeouts, tcp_failures, http_failures) và chu kỳ interval để vừa tránh nhạy cảm quá mức đánh rớt Target khi chỉ gặp nhiễu mạng thoáng qua (flapping), vừa đủ nhanh cô lập node hỏng thật trước khi nhiều request chạm phải; đặt ngưỡng successes vừa đủ để backend thực sự ổn định lại trước khi nhận tải đầy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi Kong đánh dấu một Target không khỏe, bạn điều tra nguyên nhân từ gateway, mạng và ứng dụng backend ra sao?"
+        knowledge: "Kiểm tra theo 3 lớp: (1) trên Kong Admin API xem trạng thái health của Target thuộc Upstream bị đánh dấu unhealthy vì lỗi TCP, timeout hay HTTP status nào; (2) kiểm tra kết nối mạng, firewall, DNS từ node Data Plane tới IP:port Target; (3) kiểm tra log và tài nguyên (CPU, pool DB, OOM, readiness endpoint) trên chính backend Target xem có đang trả 5xx hoặc treo không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn nhận diện sự khác biệt giữa backend phản hồi chậm, backend từ chối kết nối và backend không thể phân giải DNS như thế nào?"
+        knowledge: "Backend từ chối kết nối (connection refused) gây lỗi nhanh ngay lập tức (502 Bad Gateway) do cổng chưa mở hoặc tiến trình chết; backend phản hồi chậm gây hết thời gian đọc/chờ (504 Gateway Timeout) sau đúng khoảng read_timeout; lỗi không thể phân giải DNS thể hiện trong log lỗi resolver (502/503) và xảy ra trước khi mở được socket TCP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá tác động của DNS cache và việc thay đổi địa chỉ backend đến quá trình định tuyến ra sao?"
+        knowledge: "Kong cache kết quả phân giải DNS theo TTL của bản ghi (kết hợp tham số dns_stale_ttl, dns_error_ttl, dns_not_found_ttl); nếu dịch vụ backend thay đổi IP nhanh (autoscaling, blue/green, serverless) mà DNS record có TTL quá cao hoặc Kong giữ kết nối keepalive cũ quá lâu, lưu lượng có thể tiếp tục gửi nhầm về IP cũ gây lỗi kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn cấu hình connect timeout, read timeout và write timeout theo SLA của API như thế nào?"
+        knowledge: "Cấu hình trên Service (connect_timeout, read_timeout, write_timeout tính bằng ms): đặt connect_timeout ngắn (vài trăm ms đến vài giây) để phát hiện nhanh node chết; đặt read_timeout và write_timeout bám sát ngân sách SLA của API và nhỏ hơn timeout của client hoặc load balancer phía trước nhưng đủ lớn cho xử lý hợp lệ của upstream."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn lựa chọn retry cho request thất bại dựa trên phương thức HTTP và khả năng xử lý lặp lại an toàn của backend ra sao?"
+        knowledge: "Thuộc tính retries trên Service quy định số lần thử sang Target khác khi gặp lỗi kết nối/timeout hoặc mã cấu hình; chỉ an toàn khi áp dụng cho các phương thức idempotent (GET, HEAD, PUT, DELETE) và thao tác backend chịu được gọi lại (hoặc có idempotency key), tránh tự động retry POST tạo giao dịch khi chưa biết backend đã xử lý xong hay chưa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm tra nguy cơ retry làm tăng tải lên upstream khi hệ thống đang quá tải như thế nào?"
+        knowledge: "Khi upstream đang quá tải hoặc chậm đồng loạt, cơ chế retry tự động (ví dụ retries=5) nhân bội số lượng request đánh vào backend đang suy yếu (retry storm), đẩy hàng đợi lên cao hơn và làm sập toàn bộ cụm; cần giới hạn số retry rất thấp (1-2 lần cho lỗi kết nối ban đầu), kết hợp passive health check/circuit breaker và giới hạn tải ở lớp ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn giải quyết tình huống backend cần sticky session nhưng hạ tầng phía sau gateway thay đổi liên tục ra sao?"
+        knowledge: "Nếu bắt buộc cần sticky session tạm thời trên hạ tầng động, không gán cứng IP thủ công mà có thể dùng thuật toán consistent-hashing theo cookie hoặc header phiên (giảm xáo trộn khi tập Target thay đổi) hoặc cookie-based affinity; tuy nhiên hướng kiến trúc bền vững nhất vẫn là chuyển trạng thái phiên ra ngoài backend (Redis/JWT) để backend hoàn toàn stateless."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn lập thử nghiệm nào để xác nhận cân bằng tải và chuyển hướng khi một Target bị loại khỏi Upstream?"
+        knowledge: "Dựng bài test cô lập có ít nhất 2 Target trong một Upstream với health check bật sẵn: gửi tải ổn định kiểm tra phân bổ lưu lượng theo weight, sau đó chủ động tắt cổng hoặc cho một Target trả 500/timeout; đo thời gian Kong chuyển Target sang unhealthy (chú ý trạng thái trên từng worker/node DP), xác nhận tỷ lệ lỗi chuyển hướng và xác minh lưu lượng tự quay lại khi Target phục hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn thiết kế cấu hình TLS giữa client và Kong để bảo vệ API công khai như thế nào?"
+        knowledge: "Cấu hình chứng chỉ số (Certificate + SNI) cho các domain public trên Kong proxy (cổng 443/8443): bật chỉ các phiên bản TLS an toàn (TLS 1.2/1.3) và bộ cipher mạnh, vô hiệu TLS cũ yếu, bật HSTS ở lớp phản hồi nếu cần và kiểm tra chuỗi chứng chỉ trung gian (full chain) đầy đủ để mọi client tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn quyết định khi nào cần xác minh chứng chỉ TLS hoặc dùng mTLS giữa Kong và upstream dựa trên mô hình tin cậy nào?"
+        knowledge: "Khi lưu lượng giữa Kong và backend đi qua mạng không tin cậy hoàn toàn hoặc cần tuân thủ zero-trust, dùng HTTPS tới upstream (Service protocol https) kèm tls_verify: true + ca_certificates để Kong xác minh danh tính server backend chống MITM; bật thêm client_certificate (mTLS) trên Service khi backend yêu cầu xác thực ngược lại chính xác gateway được phép gọi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn quản lý vòng đời chứng chỉ, khóa và thay đổi endpoint HTTPS để tránh gián đoạn lưu lượng ra sao?"
+        knowledge: "Quản lý vòng đời chứng chỉ tập trung (dùng cert-manager, Vault hoặc ACME plugin để tự động gia hạn trước hạn), theo dõi cảnh báo ngày hết hạn chứng chỉ, hỗ trợ nạp chứng chỉ mới song song hoặc thay thế mượt qua decK/KIC mà không restart worker, và kiểm tra đường dẫn SNI/CA truststore trước khi xoay chứng chỉ ở cả client-Kong lẫn Kong-upstream."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Consumer, Xác thực và Phân quyền truy cập API"
+    questions:
+      - index: 0
+        question: "Consumer trong Kong thể hiện danh tính của đối tượng sử dụng API như thế nào và khác với người dùng ứng dụng ra sao?"
+        knowledge: "Consumer trong Kong đại diện cho một bên gọi API được định danh (ứng dụng đối tác, dịch vụ client, thiết bị hoặc tài khoản tích hợp) để gắn credential, áp dụng chính sách ACL, rate limiting và theo dõi lưu lượng riêng; khác với end-user của ứng dụng nghiệp vụ (thường có hàng triệu người dùng lưu trong hệ thống Identity/DB và xác thực qua JWT/OIDC claims)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn cơ chế key authentication, basic authentication, JWT hoặc OIDC dựa trên yêu cầu bảo mật nào?"
+        knowledge: "Key-auth phù hợp cho server-to-server nội bộ hoặc đối tác đơn giản (nhưng API key tĩnh ít thông tin ngữ cảnh và rủi ro nếu lộ); Basic-auth chỉ nên dùng cho tích hợp cũ trên kênh TLS; JWT phù hợp kiến trúc stateless mang theo claims/scope và thời hạn ngắn do IdP ký; OIDC chuẩn hóa luồng đăng nhập end-user/OAuth2 đầy đủ (Authorization Code, introspection, refresh token) với Identity Provider."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế quy trình cấp phát, luân chuyển và thu hồi API key cho Consumer như thế nào?"
+        knowledge: "Quy trình chuẩn: không tạo tay trên prod mà cấp credential có thời hạn và mục đích rõ cho từng Consumer, hỗ trợ tồn tại đồng thời ít nhất hai key trong thời gian xoay vòng (grace period) để client cập nhật dần mà không downtime, sau đó thu hồi/xóa key cũ khỏi Consumer và thiết lập kiểm toán định kỳ các key không dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm soát việc truyền và lưu trữ thông tin xác thực để không xuất hiện bí mật trong log hoặc repository ra sao?"
+        knowledge: "Yêu cầu client truyền API key/token qua header chuẩn (Authorization hoặc apikey) trên HTTPS thay vì query string (vì URL dễ lọt vào access log proxy và browser history); tuyệt đối không commit credential thật vào Git (nạp từ secret manager hoặc biến môi trường trong decK/KIC) và cấu hình che mờ/loại bỏ các header nhạy cảm khỏi plugin log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt xác thực danh tính với phân quyền truy cập từng API trong cấu hình Kong như thế nào?"
+        knowledge: "Xác thực (Authentication: key-auth, jwt, oidc) trả lời câu hỏi 'bạn là ai' bằng cách kiểm tra credential hợp lệ và ánh xạ tới Consumer/danh tính; Phân quyền (Authorization: ACL plugin, scope/claims check hoặc OPA) trả lời câu hỏi 'bạn có được phép gọi Route hoặc Service này hay không'."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xây dựng quy tắc phân quyền theo Consumer hoặc nhóm Consumer bằng plugin thích hợp ra sao?"
+        knowledge: "Gắn các Consumer vào một hoặc nhiều nhóm (ACL groups, ví dụ partner-tier-1, internal-admin), sau đó bật plugin ACL trên từng Service hoặc Route tương ứng với danh sách allow (whitelist) hoặc deny (blacklist) các nhóm được phép; nhờ vậy tách biệt quản lý danh sách Consumer khỏi luật truy cập từng API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn giải thích luồng kiểm tra JWT và xử lý token hết hạn hoặc chữ ký không hợp lệ trong gateway như thế nào?"
+        knowledge: "Khi nhận request có Bearer JWT, plugin JWT trích xuất header/payload, tìm khóa công khai/secret khớp với trường iss/kid của Consumer (hoặc JWKS nếu dùng OIDC), xác minh chữ ký số, kiểm tra các claim thời gian (exp, nbf); nếu token hết hạn hoặc chữ ký sai, gateway lập tức từ chối bằng mã 401 Unauthorized trước khi chạm tới upstream."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn cân nhắc xác thực tại Kong và xác thực tiếp tại backend để đáp ứng những ranh giới bảo mật nào?"
+        knowledge: "Thực hiện xác thực lớp biên (API key, JWT signature/exp, token introspection) tại Kong để chặn sớm request trái phép bảo vệ tài nguyên backend; vẫn giữ kiểm tra phân quyền mức tài nguyên chi tiết (object-level authorization, ownership check như user A chỉ xem đơn của user A) và xác nhận chữ ký/mTLS nội bộ tại backend theo nguyên tắc defense-in-depth."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân tích rủi ro khi gateway truyền thông tin người dùng đã xác thực cho backend bằng header như thế nào?"
+        knowledge: "Kong thường chèn các header như X-Consumer-ID, X-Consumer-Username, X-Consumer-Groups hoặc X-Credential-Identifier khi chuyển tiếp sang upstream; rủi ro lớn là nếu client bên ngoài tự gửi sẵn các header này hoặc ai đó gọi thẳng backend bỏ qua gateway, backend có thể bị đánh lừa. Cần đảm bảo Kong xóa/ghi đè sạch header từ client và backend chỉ nhận lưu lượng từ Kong (mTLS/network policy)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn cấu hình bảo vệ một Route riêng mà vẫn cho phép một số Route công khai như thế nào?"
+        knowledge: "Không gắn plugin xác thực ở phạm vi Global nếu có nhiều Route công khai; thay vào đó gắn plugin xác thực (key-auth, jwt, oidc) trực tiếp lên từng Service hoặc từng Route riêng cần bảo vệ (hoặc tách Route công khai ra một Service/Route độc lập không gắn plugin auth và kiểm thử rõ không bị kế thừa nhầm)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thiết kế cách kiểm thử trường hợp thiếu credential, credential sai và Consumer không có quyền như thế nào?"
+        knowledge: "Xây dựng bộ kiểm thử tự động cho mỗi Route được bảo vệ: (1) không gửi credential -> phải nhận 401; (2) gửi key/JWT sai hoặc hết hạn -> phải nhận 401; (3) gửi credential hợp lệ của Consumer không thuộc nhóm ACL được phép -> phải nhận 403 Forbidden; (4) gửi credential đúng quyền -> nhận 2xx và xác nhận backend nhận đúng header định danh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Quản trị Plugin, Rate Limiting và Kiểm soát lưu lượng"
+    questions:
+      - index: 0
+        question: "Plugin của Kong có thể được gắn ở những phạm vi nào và thứ tự áp dụng ảnh hưởng đến request ra sao?"
+        knowledge: "Plugin có thể gắn ở phạm vi Global, Service, Route hoặc Consumer (và kết hợp như Consumer + Route/Service); Kong thực thi các plugin theo thứ tự ưu tiên nội tại (priority) của từng plugin qua các phase (certificate, rewrite, access, header_filter, body_filter, log) chứ không phải theo thứ tự khai báo trong file."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn quyết định gắn plugin ở phạm vi global, Service, Route hoặc Consumer theo chính sách nào?"
+        knowledge: "Gắn Global cho chính sách áp dụng mọi API (như correlation-id, prometheus, log chuẩn); gắn Service cho chính sách chung một hệ thống backend (như auth cơ bản, transformer chung); gắn Route cho luật riêng từng endpoint (như rate limit chặt cho /login, ACL cho endpoint admin); gắn Consumer để áp dụng hạn mức riêng cho từng đối tác hoặc gói cước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi nhiều cấu hình plugin có cùng tên được áp dụng ở các phạm vi khác nhau, bạn xác định cấu hình có hiệu lực như thế nào?"
+        knowledge: "Kong áp dụng quy tắc ghi đè theo độ đặc hiệu (precedence) từ cụ thể đến tổng quát: cấu hình gắn ở cặp Consumer+Route ưu tiên cao nhất, tiếp theo là Consumer+Service, Route, Service, Consumer đơn lẻ và cuối cùng là Global; một tên plugin chỉ chạy một phiên bản cấu hình thắng cuộc cho mỗi request nên cần kiểm tra kỹ để tránh vô tình ghi đè mất luật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn plugin rate limiting để bảo vệ upstream theo IP, Consumer hoặc credential dựa trên mục tiêu nào?"
+        knowledge: "Chọn limit_by theo mục tiêu bảo vệ: theo consumer hoặc credential để quản lý hạn mức theo hợp đồng và gói cước của từng đối tác (chính xác và công bằng nhất); theo ip để chống lạm dụng/DDoS sơ bộ cho các Route công khai chưa đăng nhập; theo header hoặc path khi cần bảo vệ riêng một tài nguyên nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế ngưỡng giới hạn theo giây, phút hoặc khoảng thời gian dài để cân bằng công bằng và trải nghiệm client như thế nào?"
+        knowledge: "Đặt nhiều cửa sổ kết hợp (ví dụ giới hạn theo giây để chặn burst đột ngột làm sập backend, kết hợp giới hạn theo phút/giờ/ngày để kiểm soát tổng mức tiêu thụ công bằng); cân nhắc thuật toán cửa sổ trượt (sliding window) thay vì fixed window để tránh hiện tượng dồn gấp đôi lưu lượng tại ranh giới chuyển phút."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt rate limiting với kiểm soát số kết nối đồng thời hoặc giới hạn tài nguyên backend ra sao?"
+        knowledge: "Rate limiting giới hạn tổng số request đến trong một đơn vị thời gian (requests/second hoặc requests/minute) nhằm chống lạm dụng và kiểm soát lưu lượng đầu vào; kiểm soát đồng thời (concurrency/connection limit) giới hạn số request hoặc socket đang xử lý tại cùng một thời điểm (quan trọng khi API chậm kéo dài thời gian giữ thread/DB pool dù RPS không quá cao)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá độ chính xác của giới hạn lưu lượng khi có nhiều Kong instance hoặc nhiều vùng triển khai như thế nào?"
+        knowledge: "Chính sách local đếm riêng trong bộ nhớ từng Kong instance nên khi scale lên N instance, tổng lưu lượng thực tế lọt qua có thể gấp N lần ngưỡng cấu hình; muốn chính xác toàn cụm phải dùng chính sách cluster (qua DB) hoặc redis (khuyến nghị dùng Redis để giảm độ trễ và tránh dồn tải lên DB cấu hình)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm thử phản hồi khi vượt giới hạn lưu lượng và hướng dẫn client retry một cách phù hợp như thế nào?"
+        knowledge: "Khi vượt ngưỡng, Kong trả mã 429 Too Many Requests kèm các header chuẩn (X-RateLimit-Limit-*, X-RateLimit-Remaining-*, Retry-After); kiểm thử xác minh đúng mã 429 và header trả về ở ngưỡng biên, đồng thời hướng dẫn client đọc Retry-After và dùng exponential backoff + jitter thay vì retry dồn dập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn nhận diện và xử lý trường hợp nhiều client dùng chung IP khiến chính sách rate limit theo IP thiếu công bằng ra sao?"
+        knowledge: "Khi nhiều người dùng hợp lệ đi sau cùng một NAT công ty, proxy doanh nghiệp hoặc mạng di động (chung IP), rate limit theo IP dễ chặn nhầm toàn bộ người dùng khác; khắc phục bằng cách ưu tiên limit_by consumer/JWT user ID cho API đã xác thực, lấy đúng IP thật từ X-Forwarded-For qua trusted_ips, hoặc nâng ngưỡng IP công khai kèm xác thực/WAF."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn lựa chọn plugin CORS cho từng loại API và kiểm tra những origin, method, header được cho phép như thế nào?"
+        knowledge: "Cấu hình CORS plugin cho các API được trình duyệt gọi trực tiếp (SPA/Web): chỉ định danh sách origins cụ thể thay vì dấu * (nhất là khi bật credentials: true), giới hạn đúng methods và headers cần thiết, cấu hình preflight_continue và max_age hợp lý để trình duyệt cache câu trả lời OPTIONS mà không chặn nhầm API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sử dụng plugin biến đổi request hoặc response trong trường hợp nào và phòng tránh làm sai hợp đồng API ra sao?"
+        knowledge: "Dùng Request/Response Transformer khi cần thêm/xóa header nội bộ (như bỏ header nhạy cảm, gắn version/source header) hoặc chuyển đổi nhẹ mà không sửa được legacy backend; tránh biến đổi body phức tạp hoặc nặng ở gateway vì làm tăng độ trễ, tốn CPU/RAM Lua, khó debug và dễ làm lệch hợp đồng OpenAPI giữa client với backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn chọn phương án kiểm soát kích thước request và nội dung gửi lên để giảm rủi ro quá tải backend như thế nào?"
+        knowledge: "Sử dụng plugin Request Size Limiting để chặn payload quá lớn (trả 413 Payload Too Large) trước khi đẩy vào backend, kết hợp cấu hình kích thước body/header tối đa ở tầng Nginx (client_max_body_size) và kiểm tra Content-Type hoặc schema validation nếu cần nhằm bảo vệ bộ nhớ của cả gateway lẫn upstream."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn thiết kế cơ chế correlation ID để theo dõi cùng một request qua gateway và các service phía sau ra sao?"
+        knowledge: "Dùng plugin Correlation ID (hoặc OpenTelemetry/Zipkin tracing) để tự động sinh UUID nếu request đến chưa có header (ví dụ X-Request-ID hoặc traceparent) và giữ nguyên nếu đã có từ hệ thống tin cậy; truyền header này tới upstream và đưa vào log của cả Kong lẫn các microservice phía sau để truy vết xuyên suốt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn lựa chọn plugin ghi log và metric dựa trên yêu cầu truy vết, hiệu năng và bảo vệ dữ liệu nhạy cảm như thế nào?"
+        knowledge: "Chọn plugin log bất đồng bộ (như HTTP Log, File Log, Kafka/Syslog Log) có batching/queue để không làm nghẽn luồng xử lý request và plugin Prometheus cho metric nhẹ ở RAM; tuyệt đối cấu hình lọc bỏ các trường và header nhạy cảm (Authorization, apikey, cookie, password trong body) để tuân thủ bảo mật dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn đánh giá rủi ro và quy trình kiểm thử khi cài plugin tùy biến hoặc plugin bên thứ ba vào Kong ra sao?"
+        knowledge: "Plugin Lua/Go/Python tùy biến chạy trực tiếp trong vòng lặp xử lý request của data plane nên một lỗi memory leak, blocking I/O hoặc vòng lặp nặng có thể làm treo toàn bộ gateway; phải review kỹ mã nguồn, kiểm tra non-blocking, đo benchmark tác động latency/RAM trên môi trường staging dưới tải trước khi đưa lên production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn kiểm tra cách thực thi plugin theo các phase xử lý request và response khi nhiều plugin cùng hoạt động như thế nào?"
+        knowledge: "Hiểu rõ thứ tự phase (certificate -> rewrite -> access -> upstream -> header_filter -> body_filter -> log) và priority số nguyên của từng plugin (ví dụ auth thường chạy trước rate-limiting và request-transformer): khi nhiều plugin cùng gắn trên một Route, kiểm tra bảng priority để đảm bảo xác thực chạy trước khi đếm rate limit theo Consumer hay biến đổi header."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Quản lý cấu hình với decK và Quy trình GitOps"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt cách cấu hình Kong qua Admin API, file khai báo và công cụ decK về khả năng kiểm soát thay đổi như thế nào?"
+        knowledge: "Gọi trực tiếp Admin API dễ gây thay đổi tức thời không có dấu vết review hoặc rollback; file khai báo DB-less nạp tĩnh toàn bộ file lúc khởi động/reload; decK quản lý cấu hình Kong dạng khai báo (declarative YAML/JSON) nhưng giao tiếp với Admin API (hoặc Control Plane hybrid) để tính toán diff, phát hiện drift, sync và đồng bộ lịch sử qua Git."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn tổ chức cấu trúc file cấu hình decK để quản lý Service, Route, Consumer và Plugin dễ review như thế nào?"
+        knowledge: "Tách cấu hình decK thành nhiều file theo miền nghiệp vụ hoặc thực thể (như services/, routes/, consumers/, global-plugins.yaml) rồi dùng lệnh decK để hợp nhất hoặc quản lý theo từng select-tag; đặt tên thực thể thống nhất, giữ file nhỏ gọn để pull request trên Git dễ đọc và giảm xung đột khi nhiều nhóm cùng chỉnh sửa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sử dụng các thao tác diff, validate và sync của decK theo trình tự nào trước khi cập nhật môi trường dùng chung?"
+        knowledge: "Trình tự chuẩn trước khi cập nhật môi trường: (1) chạy 'deck file validate' (kèm kiểm tra schema) để bắt lỗi cú pháp và tham chiếu sai; (2) chạy 'deck gateway diff' để xem trước chính xác thay đổi nào sẽ được tạo, sửa hoặc xóa; (3) chỉ sau khi review diff an toàn mới chạy 'deck gateway sync' lên môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân tích những thay đổi dự kiến bị tạo, cập nhật hoặc xóa từ kết quả diff trước khi chạy sync như thế nào?"
+        knowledge: "Đọc kỹ output của 'deck gateway diff' theo 3 nhóm hành động (+ create, ~ update, - delete): đặc biệt cảnh giác các dòng '-' (xóa Route, Service, Consumer hoặc Credential đang phục vụ lưu lượng thật) và '~' thay đổi plugin bảo mật/rate-limit, xác minh mọi thay đổi đều khớp đúng ý đồ của pull request."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá rủi ro khi đồng bộ một cấu hình decK thiếu tài nguyên đang tồn tại trên gateway ra sao?"
+        knowledge: "Theo mặc định của decK, trạng thái mục tiêu trong file cấu hình là nguồn chân lý duy nhất: bất kỳ Service, Route, Consumer hay Plugin nào tồn tại trên gateway (thuộc phạm vi quản lý) nhưng bị thiếu trong file decK sẽ bị XÓA khỏi gateway khi chạy sync, có thể gây sập diện rộng nếu file thiếu hoặc chạy nhầm phạm vi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sử dụng tag hoặc cơ chế phân phạm vi của decK để các nhóm quản lý những phần cấu hình độc lập như thế nào?"
+        knowledge: "Sử dụng thuộc tính tags kết hợp cờ '--select-tag' trong decK để phân vùng sở hữu: mỗi đội/ứng dụng chỉ gắn tag riêng (ví dụ team-orders) lên các Service/Route/Plugin của mình và chạy sync với --select-tag team-orders; nhờ vậy decK chỉ so sánh và đồng bộ trong phạm vi tag đó mà không đụng chạm hoặc xóa nhầm tài nguyên của nhóm khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế quy trình GitOps cho cấu hình Kong với pull request, kiểm tra tự động và lịch sử triển khai ra sao?"
+        knowledge: "Thiết kế luồng GitOps: mọi thay đổi cấu hình decK đi qua nhánh và Pull Request trên Git -> CI tự động chạy lint/validate và chạy 'deck gateway diff' đăng kết quả lên PR để reviewer kiểm tra -> sau khi merge, CD chạy sync theo thứ tự môi trường (dev -> staging -> prod, có bước duyệt thủ công cho prod) và lưu lịch sử phiên bản gắn với commit SHA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn quản lý giá trị phụ thuộc môi trường và thông tin bí mật trong cấu hình decK để tránh đưa credential lên Git như thế nào?"
+        knowledge: "Không lưu API key, secret JWT, chứng chỉ private hay mật khẩu trực tiếp trong file decK trên Git: dùng placeholder biến môi trường (như ${{ env 'DECK_...' }}) được nạp từ Secret Manager/CI secrets lúc chạy pipeline, hoặc tích hợp Kong Vault/secret references để giữ bí mật nằm ngoài kho mã nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định và xử lý config drift khi cấu hình thực tế bị thay đổi thủ công ngoài pipeline decK như thế nào?"
+        knowledge: "Phát hiện config drift bằng cách chạy định kỳ 'deck gateway diff' (trên lịch cron CI hoặc trước mỗi đợt deploy) để báo động nếu có thay đổi khác với Git; khi xảy ra drift do sửa nóng (hotfix) qua Admin API, xác minh tính hợp lệ của thay đổi rồi cập nhật ngược vào Git (qua dump có chọn lọc và review) hoặc sync đè lại từ Git để khôi phục trạng thái chuẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn tổ chức phát hành và rollback cấu hình Kong để có thể khôi phục Route hoặc Plugin khi bản mới gây lỗi ra sao?"
+        knowledge: "Vì mọi cấu hình đã được quản lý theo phiên bản trong Git (có thể lưu thêm bản dump dự phòng trước mỗi lần sync prod), khi bản mới gây lỗi chỉ cần revert commit cấu hình trên Git (hoặc chạy sync lại từ tag/artifact YAML phiên bản trước đó) để khôi phục chính xác Route, Service và Plugin về trạng thái cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm soát việc chạy đồng thời nhiều pipeline decK trên cùng gateway để tránh ghi đè cấu hình như thế nào?"
+        knowledge: "Nếu hai pipeline decK chạy song song trên cùng một gateway (hoặc cùng select-tag), pipeline chạy sau sẽ ghi đè hoặc xóa mất thay đổi của pipeline chạy trước; khắc phục bằng cơ chế khóa đồng thời trên CI/CD (chỉ cho phép một job deploy decK chạy tại một thời điểm trên mỗi môi trường/tag) và yêu cầu cập nhật nhánh mới nhất trước khi sync."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn cân nhắc sự tương thích giữa phiên bản Kong, plugin và decK trước khi nâng cấp môi trường như thế nào?"
+        knowledge: "Kiểm tra ma trận tương thích trước khi nâng cấp: phiên bản mới của Kong có thể thay đổi cấu trúc trường cấu hình plugin (format_version trong decK), loại bỏ trường cũ (deprecation) hoặc đổi hành vi router; cần chạy 'deck file validate' và thử sync bản nâng cấp lên môi trường staging có cùng phiên bản Kong + decK trước khi nâng cấp production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Tích hợp Kong với Kubernetes và Hạ tầng sẵn sàng cao"
+    questions:
+      - index: 0
+        question: "Bạn mô tả cách Kong Ingress Controller chuyển tài nguyên Kubernetes thành cấu hình gateway như thế nào?"
+        knowledge: "Kong Ingress Controller (KIC) chạy bên trong cụm Kubernetes theo vòng lặp reconciliation: nó theo dõi các tài nguyên K8s (Ingress/Gateway API, Service, Endpoints/EndpointSlice, Secret, KongPlugin, KongConsumer...) qua Kubernetes API Server, biên dịch chúng thành mô hình cấu hình khai báo của Kong và đẩy xuống Kong Data Plane."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt Ingress Controller với Kong Gateway data plane trong kiến trúc Kubernetes ra sao?"
+        knowledge: "Kong Ingress Controller (KIC) là thành phần Control Plane chịu trách nhiệm đọc tài nguyên Kubernetes và chuyển thành cấu hình định tuyến/plugin; Kong Gateway Data Plane là các pod proxy thực sự tiếp nhận lưu lượng mạng từ bên ngoài, thực thi plugin và chuyển tiếp request tới các pod ứng dụng backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn Kubernetes Ingress hay Gateway API để mô tả định tuyến theo yêu cầu ứng dụng như thế nào?"
+        knowledge: "Kubernetes Ingress phù hợp các luật HTTP/HTTPS cơ bản và tích hợp annotation đơn giản (nhưng nhiều tính năng nâng cao phải dựa vào annotation riêng của từng controller); Gateway API (GatewayClass, Gateway, HTTPRoute, GRPCRoute...) chuẩn hóa hơn, tách biệt vai trò hạ tầng (platform) và ứng dụng (developer), hỗ trợ định tuyến nâng cao (header, weight splitting) một cách nguyên bản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn cấu hình Service Kubernetes và luật định tuyến để đưa API đang chạy trong cluster ra ngoài qua Kong như thế nào?"
+        knowledge: "Khai báo Deployment và Kubernetes Service (thường ClusterIP) cho ứng dụng backend, sau đó tạo Ingress (gắn ingressClassName: kong) hoặc HTTPRoute trỏ tới Service đó kèm Secret TLS; KIC tự động lấy danh sách pod IP từ Endpoints/EndpointSlice đưa thành Target của Upstream trong Kong (bỏ qua bước nhảy qua kube-proxy để tối ưu cân bằng tải)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn quản lý plugin trong Kubernetes bằng những tài nguyên cấu hình thích hợp và kiểm tra phạm vi áp dụng ra sao?"
+        knowledge: "Trong Kubernetes, dùng Custom Resource Definition (CRD) như KongPlugin (phạm vi namespace) hoặc KongClusterPlugin (phạm vi toàn cluster), rồi gắn tham chiếu tên plugin qua annotation 'konghq.com/plugins' trên Ingress, HTTPRoute, Service hoặc KongConsumer; kiểm tra trạng thái sự kiện của KIC và cấu hình được sinh ra trên DP để xác minh phạm vi áp dụng đúng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế cách ánh xạ chính sách xác thực của Kong vào các API được khai báo qua Kubernetes như thế nào?"
+        knowledge: "Tạo tài nguyên KongConsumer (và KongConsumerGroup nếu dùng nhóm) kèm Secret Kubernetes chứa API key, JWT hoặc basic credential được gắn nhãn loại credential phù hợp, kết hợp với KongPlugin (key-auth, jwt, acl...) gắn lên Ingress, HTTPRoute hoặc Service cần bảo vệ; giữ các Secret trong namespace được phân quyền RBAC chặt chẽ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định xung đột ownership khi vừa dùng decK vừa dùng Ingress Controller quản lý cùng tài nguyên Kong như thế nào?"
+        knowledge: "Không để cả KIC và decK cùng quản lý không phân tách trên cùng một Kong instance vì KIC coi cấu hình K8s là nguồn chân lý còn decK cũng muốn quản lý trạng thái mục tiêu, dẫn tới hai bên liên tục ghi đè hoặc xóa tài nguyên của nhau; nếu buộc dùng chung phải cô lập ranh giới rõ (dùng select-tag riêng hoặc tách cụm gateway)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá những vấn đề có thể phát sinh khi Kubernetes pod thay đổi địa chỉ, restart hoặc scale nhanh đối với việc định tuyến ra sao?"
+        knowledge: "Khi pod backend scale nhanh, restart hoặc bị thu hồi (terminating), danh sách EndpointSlice thay đổi liên tục; nếu KIC đồng bộ cấu hình chậm hoặc backend không xử lý graceful shutdown (preStop + readinessProbe fail trước khi đóng cổng), Kong có thể vẫn gửi request tới IP pod đã chết gây lỗi 502. Cần tối ưu graceful termination và theo dõi độ trễ sync của KIC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn cấu hình readiness, liveness và tài nguyên cho các thành phần Kong trong cluster theo tải dự kiến như thế nào?"
+        knowledge: "Cấu hình readinessProbe (kiểm tra Kong proxy/status endpoint sẵn sàng nhận lưu lượng trước khi Load Balancer gắn vào) và livenessProbe hợp lý (không đặt quá nhạy khiến pod restart khi tải cao); cấp phát CPU/RAM request và limit đủ cho cả KIC và Data Plane proxy (tính đến tải TLS handshake và bộ nhớ worker Nginx/Lua) kèm HorizontalPodAutoscaler (HPA) theo CPU/request."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn lựa chọn số replica, chiến lược rolling update và phân bố Kong Gateway theo zone để nâng độ sẵn sàng ra sao?"
+        knowledge: "Chạy tối thiểu 2-3 replica Data Plane phân bố qua nhiều Availability Zone (dùng podAntiAffinity hoặc topologySpreadConstraints), cấu hình PodDisruptionBudget (PDB) bảo đảm luôn giữ đủ số pod khi bảo trì node, dùng RollingUpdate với maxUnavailable=0 (hoặc thấp) kết hợp graceful shutdown (terminationGracePeriodSeconds) để không rớt kết nối đang xử lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định cách bảo vệ Admin API và mặt phẳng quản trị Kong khi chạy trong Kubernetes như thế nào?"
+        knowledge: "Không expose Admin API ra Ingress hoặc LoadBalancer công khai; trong Kubernetes chỉ cho phép Admin API lắng nghe nội bộ (localhost giữa container KIC và proxy trong cùng pod hoặc qua Service ClusterIP nội bộ có TLS/mTLS + NetworkPolicy chỉ cho phép pod Control Plane/CI được kết nối) và giới hạn chặt RBAC của tài khoản chạy KIC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Giám sát, Kiểm thử tải và Xử lý sự cố vận hành Gateway"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng bộ metric cho lưu lượng, tỷ lệ lỗi, độ trễ gateway và độ trễ upstream để theo dõi chất lượng API ra sao?"
+        knowledge: "Thu thập bộ metric qua Prometheus plugin (và status endpoint): lưu lượng tổng và theo Service/Route/Consumer (kong_http_requests_total), phân bổ mã trạng thái 2xx/4xx/5xx, độ trễ phân vị p50/p95/p99 tách biệt giữa Kong latency (thời gian gateway xử lý plugin/định tuyến) và Upstream latency (thời gian backend phản hồi), cùng số kết nối đang mở và trạng thái health Target."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sử dụng metric, access log và distributed tracing để truy tìm nguyên nhân một API tăng p99 latency như thế nào?"
+        knowledge: "Kết hợp 3 tín hiệu qua correlation/trace ID: (1) kiểm tra metric p99 trên từng Service/Route để xác định phân khúc bị chậm nằm ở kong_latency hay upstream_latency; (2) tra cứu access log tìm các request rơi vào đuôi p99 kèm mã upstream_status và thời gian xử lý; (3) theo dõi distributed trace qua các span để thấy chính xác plugin nào hoặc bước nào phía sau backend gây nghẽn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt thời gian chờ ở Kong với thời gian xử lý tại upstream để xác định nút thắt như thế nào?"
+        knowledge: "Dựa vào các bộ đếm độ trễ tách biệt của Kong (kong_request_latency_ms so với kong_upstream_latency_ms, tương ứng header X-Kong-Proxy-Latency và X-Kong-Upstream-Latency): nếu kong_latency cao bất thường thì nút thắt ở gateway (plugin nặng, kiểm tra Redis/IdP đồng bộ, thiếu CPU/worker Nginx); nếu upstream_latency cao thì nút thắt nằm ở mạng tới backend hoặc ứng dụng/DB phía sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế dashboard theo Service, Route, Consumer và mã trạng thái để tìm API bị lỗi hoặc bị giới hạn lưu lượng ra sao?"
+        knowledge: "Xây dựng dashboard theo chiều cắt nhiều nhãn (Service, Route, Consumer, Status Code): biểu đồ tỷ lệ lỗi 401/403 theo Consumer/Route để phát hiện lỗi tích hợp client, biểu đồ 429 theo Consumer để phát hiện đối tác vượt hạn mức hoặc bị tấn công, và biểu đồ 5xx/latency theo Service để phát hiện sớm backend suy giảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xây dựng cảnh báo cho upstream không khỏe, lỗi xác thực, rate limit và tăng bất thường 5xx như thế nào?"
+        knowledge: "Thiết lập cảnh báo dựa trên tác động và thời gian duy trì: cảnh báo khi tỷ lệ 5xx vượt ngưỡng (burn rate SLO), khi toàn bộ hoặc đa số Target trong một Upstream chuyển unhealthy, khi tỷ lệ 401/403 tăng đột biến (dấu hiệu xoay key lỗi hoặc tấn công dò credential), và khi tỷ lệ 429 tăng vọt bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi Kong trả 502, 503 hoặc 504, bạn thu thập những dấu hiệu nào để phân biệt lỗi kết nối, thiếu upstream và timeout?"
+        knowledge: "Phân biệt ba mã lỗi 5xx phổ biến tại Kong: 502 Bad Gateway thường do upstream từ chối kết nối, đứt kết nối giữa chừng hoặc lỗi TLS handshake với backend (kiểm tra cổng, chứng chỉ, crash backend); 503 Service Unavailable thường do không còn Target khỏe mạnh nào trong Upstream hoặc lỗi phân giải DNS (kiểm tra health check); 504 Gateway Timeout do backend không phản hồi trong khoảng read_timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm tra tác động của plugin, TLS và logging đến CPU, bộ nhớ và thông lượng gateway dưới tải như thế nào?"
+        knowledge: "Chạy kiểm thử tải so sánh (A/B benchmark) trên môi trường tách biệt: đo thông lượng tối đa, p95/p99 latency, CPU và bộ nhớ Lua/Nginx của Data Plane ở cấu hình tối giản so với cấu hình bật đầy đủ TLS, plugin xác thực/rate-limiting (nhất là plugin có I/O ngoài như Redis/OIDC) và plugin logging để định lượng chi phí từng lớp và định cỡ tài nguyên chuẩn xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế load test để đánh giá khả năng mở rộng số replica Kong khi số kết nối và request đồng thời tăng ra sao?"
+        knowledge: "Thiết kế kịch bản load test mô phỏng sát thực tế (gồm nhiều kết nối đồng thời keepalive, TLS handshake mới, payload kích thước thật và chuỗi plugin thực tế): tăng tải theo từng bậc để tìm điểm bão hòa CPU/socket/file-descriptor của mỗi pod Data Plane, kiểm chứng khả năng scale ngang (HPA) mà không làm suy giảm kết nối tới Control Plane hay Redis rate-limit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kiểm chứng một thay đổi Route, policy bảo mật hoặc upstream bằng canary và phương án rollback như thế nào?"
+        knowledge: "Triển khai thay đổi rủi ro theo từng bước: chia một phần nhỏ lưu lượng qua canary Target weight (hoặc Route khớp header thử nghiệm nội bộ), đối chiếu song song chỉ số lỗi 4xx/5xx và p95/p99 giữa nhóm canary và nhóm ổn định; chuẩn bị sẵn cơ chế hoàn tác tức thì (chỉnh weight về 0, gỡ/tắt plugin hoặc chạy sync lại commit decK cũ từ Git)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn lập quy trình xử lý sự cố khi một bản cấu hình mới làm nhiều API không định tuyến hoặc xác thực được như thế nào?"
+        knowledge: "Quy trình ứng phó sự cố cấu hình gateway: (1) phát hiện nhanh phạm vi ảnh hưởng qua biểu đồ 404/401/403/5xx theo Route/Service; (2) ưu tiên khôi phục dịch vụ tức thì bằng cách revert commit decK/GitOps hoặc chuyển ngược cấu hình KIC về phiên bản ổn định trước đó thay vì sửa thủ công trực tiếp trên prod; (3) xác nhận lưu lượng phục hồi bình thường rồi mới phân tích nguyên nhân gốc qua diff và bổ sung kiểm thử CI chặn lặp lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []

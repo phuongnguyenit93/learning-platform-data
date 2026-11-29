@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Tín hiệu sức khỏe, SLO và Đặt ngưỡng"
+    questions:
+      - index: 0
+        question: "API có nhiều lỗi 5xx nhưng CPU các máy vẫn thấp. Tín hiệu nào nên ưu tiên cảnh báo để phản ánh tác động tới người dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Theo dõi CPU trung bình của cụm dù yêu cầu vẫn thành công."
+            explanation: "Sai vì CPU thấp cho thấy nút nghẽn không nằm ở tài nguyên tính toán; chỉ dựa vào CPU sẽ bỏ sót hoàn toàn lỗi 5xx mà người dùng đang gặp."
+          - id: "B"
+            answer: "Theo dõi số lần pod khởi động lại mà không xét lỗi API."
+            explanation: "Sai vì tiến trình có thể vẫn sống và không khởi động lại trong khi trả về lỗi 5xx (như lỗi phụ thuộc hoặc cấu hình), nên đếm restart không phản ánh đúng trải nghiệm người dùng."
+          - id: "C"
+            answer: "Theo dõi tỷ lệ yêu cầu lỗi và kiểm tra lượng yêu cầu liên quan."
+            explanation: "Đúng vì tỷ lệ lỗi 5xx gắn trực tiếp với triệu chứng người dùng gánh chịu, còn kiểm tra kèm tổng lượng yêu cầu (traffic) giúp đánh giá đúng mức độ ảnh hưởng và tránh báo giả khi lưu lượng quá nhỏ."
+          - id: "D"
+            answer: "Theo dõi dung lượng ổ đĩa khi chưa có dấu hiệu bị đầy."
+            explanation: "Sai vì dung lượng ổ đĩa chưa có dấu hiệu đầy không giải thích hay phát hiện được tình trạng API đang trả lỗi 5xx."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Dịch vụ có SLO khả dụng theo tháng và đang dùng error budget quá nhanh. Cách cảnh báo nào phát hiện nguy cơ vượt SLO sớm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đo tốc độ tiêu hao error budget trên cả cửa sổ ngắn và dài."
+            explanation: "Đúng vì cảnh báo theo tốc độ đốt error budget (multi-window burn rate) kết hợp cửa sổ ngắn và dài giúp phát hiện sớm cả sự cố bùng phát nhanh lẫn suy giảm âm ỉ trước khi cạn ngân sách lỗi."
+          - id: "B"
+            answer: "Chỉ báo khi tỷ lệ lỗi tích lũy cả tháng đã vượt mục tiêu SLO."
+            explanation: "Sai vì đợi đến khi lỗi tích lũy cả tháng vượt mục tiêu SLO mới báo nghĩa là ngân sách lỗi đã cạn, quá muộn để ngăn vi phạm SLO."
+          - id: "C"
+            answer: "Chỉ so số lỗi hôm nay với số lỗi trung bình tuần trước."
+            explanation: "Sai vì so sánh số lỗi hôm nay với tuần trước không xét tới tổng lưu lượng thay đổi hay ngưỡng ngân sách lỗi còn lại của SLO."
+          - id: "D"
+            answer: "Đặt cảnh báo trên CPU bất kể số request thành công."
+            explanation: "Sai vì CPU là chỉ số tài nguyên hạ tầng, không đo lường trực tiếp tỷ lệ thành công hay mức tiêu hao error budget của dịch vụ."
+        correctAnswerId: "A"
+      - index: 2
+        question: "API có mục tiêu 99% yêu cầu hợp lệ hoàn tất dưới 300 ms. SLI nào trực tiếp đo mức đáp ứng mục tiêu độ trễ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng độ trễ trung bình của mọi request trong năm phút."
+            explanation: "Sai vì độ trễ trung bình dễ bị che khuất bởi số đông request nhanh; trung bình vẫn có thể thấp ngay cả khi hơn 1% request chậm vượt quá 300 ms."
+          - id: "B"
+            answer: "Dùng tỷ lệ thời gian CPU nằm dưới mức 80% mỗi giờ."
+            explanation: "Sai vì thời gian CPU dưới 80% đo mức sử dụng tài nguyên máy chủ, không phản ánh thời gian phản hồi thực tế tới người dùng."
+          - id: "C"
+            answer: "Dùng tỷ lệ request hợp lệ hoàn tất dưới ngưỡng 300 ms."
+            explanation: "Đúng vì tỷ lệ request hợp lệ có độ trễ nhỏ hơn 300 ms khớp chính xác với định nghĩa SLI dạng good events / valid events cho mục tiêu phân vị 99%."
+          - id: "D"
+            answer: "Dùng số request thành công nhưng bỏ qua độ trễ thực tế."
+            explanation: "Sai vì chỉ đếm request thành công (availability) mà bỏ qua thời gian xử lý sẽ không phát hiện được tình trạng hệ thống phản hồi chậm."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Cảnh báo hàng đợi bật tắt liên tục khi độ sâu dao động sát ngưỡng 500. Biện pháp nào giảm flapping mà vẫn phát hiện tăng tải?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng ngưỡng sau mỗi lần firing mà không kiểm định nguyên nhân tăng tải."
+            explanation: "Sai vì tự ý nâng ngưỡng mỗi lần cảnh báo kêu sẽ làm mất độ nhạy thực sự và che giấu tình trạng hàng đợi tăng tải nghiêm trọng."
+          - id: "B"
+            answer: "Đặt ngưỡng mở và đóng khác nhau, kèm thời gian duy trì."
+            explanation: "Đúng vì kết hợp trễ ngưỡng (hysteresis: ngưỡng kích hoạt cao hơn ngưỡng giải phóng) với thời gian duy trì giúp lọc nhiễu dao động ngắn mà vẫn bắt được xu hướng tăng tải thật."
+          - id: "C"
+            answer: "Thay mọi cảnh báo queue depth bằng cảnh báo CPU node."
+            explanation: "Sai vì độ sâu hàng đợi có thể tăng vọt do nghẽn I/O, khóa DB hoặc consumer chết dù CPU node vẫn thấp, nên không thể thay bằng cảnh báo CPU."
+          - id: "D"
+            answer: "Chỉ đánh giá ngưỡng một lần vào cuối ngày vận hành."
+            explanation: "Sai vì chỉ kiểm tra một lần vào cuối ngày làm mất khả năng phát hiện và xử lý kịp thời sự cố nghẽn hàng đợi trong ngày."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Giảm nhiễu, Định tuyến và Phân mức Ưu tiên"
+    questions:
+      - index: 0
+        question: "Một lỗi kết nối khiến 40 replica phát cùng cảnh báo trong một phút. Cách cấu hình nào giảm trang gọi trùng mà vẫn giữ chi tiết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo một kênh thông báo riêng cho từng replica của dịch vụ."
+            explanation: "Sai vì tách kênh riêng cho từng replica chỉ phân tán cùng một sự cố ra nhiều nơi và vẫn làm người trực nhận hàng loạt thông báo trùng lặp."
+          - id: "B"
+            answer: "Nhóm theo tên alert và dịch vụ, giữ chi tiết từng replica."
+            explanation: "Đúng vì grouping theo tên alert và dịch vụ gom cả 40 tín hiệu cùng sự cố vào một thông báo duy nhất nhưng vẫn đính kèm danh sách replica bị ảnh hưởng để điều tra."
+          - id: "C"
+            answer: "Tắt mọi cảnh báo của replica còn lại sau khi có một alert đầu tiên."
+            explanation: "Sai vì tắt hẳn cảnh báo của các replica còn lại sẽ làm mất thông tin phạm vi ảnh hưởng (chỉ một phần hay toàn cụm đang lỗi)."
+          - id: "D"
+            answer: "Giảm chu kỳ scrape của replica để làm ít cảnh báo hơn."
+            explanation: "Sai vì giảm tần suất scrape làm tăng độ trễ phát hiện sự cố và giảm độ phân giải dữ liệu giám sát mà không giải quyết gốc rễ việc phát 40 thông báo."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi database mất kết nối, hàng chục API phụ thuộc báo lỗi theo sau. Muốn giữ cảnh báo database nhưng hạn chế paging thứ cấp, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng grouping để gộp mọi cảnh báo mà không xét nguyên nhân."
+            explanation: "Sai vì grouping đơn thuần không xét quan hệ nguyên nhân - hệ quả nên vẫn có thể tiếp tục page cho các cảnh báo API phụ thuộc nếu chúng ở nhóm định tuyến khác."
+          - id: "B"
+            answer: "Giảm độ nhạy của cảnh báo database tới khi API hồi phục."
+            explanation: "Sai vì làm giảm độ nhạy của cảnh báo database sẽ làm chậm hoặc bỏ sót tín hiệu gốc quan trọng nhất cần xử lý."
+          - id: "C"
+            answer: "Tạo silence không thời hạn cho tất cả API đang phụ thuộc."
+            explanation: "Sai vì silence không thời hạn tắt toàn bộ cảnh báo API kể cả khi database bình thường mà API tự lỗi do nguyên nhân riêng."
+          - id: "D"
+            answer: "Dùng inhibition theo nhãn phụ thuộc khi cảnh báo gốc firing."
+            explanation: "Đúng vì quy tắc inhibition dựa trên nhãn quan hệ phụ thuộc sẽ tự động ức chế các cảnh báo hệ quả ở tầng API chỉ trong thời gian cảnh báo gốc từ database đang firing."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Hệ thống có nhiều nhóm trực; cảnh báo của dịch vụ thanh toán nghiêm trọng cần tới đúng nhóm phụ trách ngay. Cấu hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Định tuyến theo nhãn service và severity tới lịch trực sở hữu."
+            explanation: "Đúng vì định tuyến dựa trên nhãn service và severity đưa cảnh báo khẩn của dịch vụ thanh toán thẳng tới lịch trực on-call của đúng đội sở hữu."
+          - id: "B"
+            answer: "Gửi về người phát hành phiên bản mới nhất dù họ không nằm trong lịch trực."
+            explanation: "Sai vì người vừa deploy gần nhất không chắc đang trong ca trực hay đủ quyền/ngữ cảnh xử lý, và sự cố có thể không xuất phát từ lần phát hành đó."
+          - id: "C"
+            answer: "Gửi mọi cảnh báo đến hộp thư chung và chờ phân công."
+            explanation: "Sai vì gửi vào hộp thư chung đòi hỏi kiểm tra và điều phối thủ công, gây chậm trễ nghiêm trọng với cảnh báo khẩn cấp."
+          - id: "D"
+            answer: "Định tuyến theo tên node mà không gắn thông tin sở hữu."
+            explanation: "Sai vì tên node vật lý/ảo không thể hiện dịch vụ nào đang chạy hoặc đội nào sở hữu logic nghiệp vụ của cảnh báo."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Dịch vụ đang đạt SLO, nhưng mức dùng ổ đĩa tăng chậm và dự báo đầy sau ba tuần. Nên xử lý cảnh báo mức độ ưu tiên ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Page đội trực ngay với cùng mức khẩn như dịch vụ ngừng chạy."
+            explanation: "Sai vì ổ đĩa còn ba tuần mới đầy không gây tác động tức thời tới người dùng; paging khẩn cấp gây mệt mỏi cảnh báo (alert fatigue) cho đội trực."
+          - id: "B"
+            answer: "Bỏ qua tới khi ổ đĩa đã đầy để tránh thông báo không cần."
+            explanation: "Sai vì bỏ qua tới lúc đầy mới xử lý sẽ biến một việc bảo trì có kế hoạch thành sự cố sập dịch vụ khẩn cấp."
+          - id: "C"
+            answer: "Định tuyến tới đội bảo mật vì mức dùng lưu trữ tăng dần."
+            explanation: "Sai vì mức dùng ổ đĩa tăng chậm là vấn đề dung lượng vận hành thuộc đội sở hữu dịch vụ/hạ tầng, không phải tín hiệu sự cố bảo mật."
+          - id: "D"
+            answer: "Tạo ticket theo dõi xu hướng thay vì paging khẩn cấp."
+            explanation: "Đúng vì sự cố dự báo dài hạn khi SLO vẫn ổn nên tạo ticket theo dõi xu hướng để xử lý có kế hoạch trong giờ làm việc thay vì đánh thức người trực."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Runbook, Kiểm thử đường truyền và Silence"
+    questions:
+      - index: 0
+        question: "Một cảnh báo độ trễ API lặp lại vào ban đêm, nhưng người trực không biết kiểm tra từ đâu. Runbook cần bổ sung gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các bước xác minh, giảm tác động và leo thang khi chưa xử lý."
+            explanation: "Đúng vì runbook vận hành hiệu quả phải cung cấp quy trình xác minh triệu chứng, biện pháp giảm thiểu tác động nhanh và lộ trình leo thang (escalation) rõ ràng."
+          - id: "B"
+            answer: "Danh sách tất cả máy chủ từng được cấp trong dự án."
+            explanation: "Sai vì danh sách mọi máy chủ từng cấp trong dự án chứa nhiều thông tin lỗi thời và không chỉ ra cách chẩn đoán hay xử lý độ trễ API."
+          - id: "C"
+            answer: "Các sơ đồ thành phần không kèm hướng dẫn phản ứng."
+            explanation: "Sai vì sơ đồ kiến trúc thiếu các lệnh kiểm tra, chỉ số cần xem và bước xử lý cụ thể không giúp người trực hành động nhanh trong đêm."
+          - id: "D"
+            answer: "Báo cáo chi phí hạ tầng năm trước và tên nhà cung cấp."
+            explanation: "Sai vì báo cáo chi phí năm trước và tên nhà cung cấp không phục vụ việc khoanh vùng hay khắc phục sự cố kỹ thuật đang diễn ra."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Đội SRE muốn xác nhận cảnh báo thực sự đi từ hệ thống đo lường tới người trực và cơ chế escalation. Thử nghiệm nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra giao diện dashboard có biểu đồ và dữ liệu mới nhất bình thường."
+            explanation: "Sai vì dashboard hiển thị đúng chỉ chứng minh khâu thu thập và lưu trữ metric hoạt động, không kiểm chứng được luồng đánh giá rule, định tuyến và gọi on-call."
+          - id: "B"
+            answer: "Gửi tin nhắn trực tiếp cho on-call, bỏ qua pipeline alert."
+            explanation: "Sai vì nhắn tin trực tiếp bỏ qua hoàn toàn bộ đánh giá ngưỡng, router và chính sách escalation của pipeline cảnh báo."
+          - id: "C"
+            answer: "Phát cảnh báo thử qua pipeline, kiểm tra nhận và escalation."
+            explanation: "Đúng vì phát cảnh báo thử đi xuyên suốt từ nguồn phát qua pipeline định tuyến để xác nhận người trực nhận được thông báo và cơ chế escalation kích hoạt đúng khi chưa ack."
+          - id: "D"
+            answer: "Xem cấu hình webhook trên Git mà không phát thông báo."
+            explanation: "Sai vì xem tệp cấu hình webhook trên Git chỉ kiểm tra tĩnh, không phát hiện được lỗi credential hết hạn, tường lửa chặn hay sai định dạng payload khi chạy thật."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Bộ giám sát bị mất kết nối nên không còn gửi cảnh báo khi dịch vụ lỗi. Cách nào phát hiện chính đường cảnh báo đang hỏng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giảm ngưỡng CPU của dịch vụ để số alert gửi nhiều hơn."
+            explanation: "Sai vì khi chính bộ giám sát mất kết nối hoặc ngừng gửi tín hiệu, mọi rule ở trong nó dù ngưỡng thấp đến đâu cũng không thể gửi alert ra ngoài."
+          - id: "B"
+            answer: "Chỉ kiểm tra log dịch vụ khi khách hàng báo không truy cập."
+            explanation: "Sai vì chờ khách hàng báo lỗi là phát hiện bị động sau khi sự cố đã lan rộng, không giám sát được sức khỏe của hệ thống cảnh báo."
+          - id: "C"
+            answer: "Tăng số dashboard để có thêm nơi quan sát tình trạng."
+            explanation: "Sai vì thêm nhiều dashboard không tạo ra tín hiệu chủ động báo khi pipeline giám sát ngừng hoạt động."
+          - id: "D"
+            answer: "Gửi heartbeat định kỳ và báo khi hệ thống nhận bị mất tín hiệu."
+            explanation: "Đúng vì cơ chế dead man's switch (gửi heartbeat định kỳ tới hệ thống nhận độc lập) sẽ kích hoạt cảnh báo ngay khi tín hiệu nhịp tim bị gián đoạn."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Trong giờ bảo trì có phê duyệt, một nhóm alert dự kiến firing nhưng các alert khác vẫn phải hoạt động. Cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa các alert rule liên quan rồi khôi phục khi bảo trì xong."
+            explanation: "Sai vì xóa rồi tạo lại alert rule dễ gây sai sót cấu hình, mất lịch sử kiểm toán và có nguy cơ quên khôi phục sau bảo trì."
+          - id: "B"
+            answer: "Tắt tất cả trang gọi của đội trực cho toàn bộ ca bảo trì."
+            explanation: "Sai vì tắt toàn bộ trang gọi của đội trực sẽ làm lọt cả những sự cố nghiêm trọng ngoài phạm vi bảo trì."
+          - id: "C"
+            answer: "Tạo silence giới hạn nhãn, thời hạn, lý do và người chịu trách nhiệm."
+            explanation: "Đúng vì silence có phạm vi nhãn cụ thể, thời gian hết hạn rõ ràng, lý do và chủ sở hữu chỉ chặn đúng các cảnh báo dự kiến trong ca bảo trì mà vẫn giữ nguyên các cảnh báo khác."
+          - id: "D"
+            answer: "Đổi severity của mọi alert đang hoạt động thành thông tin."
+            explanation: "Sai vì hạ severity của tất cả alert đang chạy ảnh hưởng trên diện rộng và vẫn có thể làm mất tín hiệu của các dịch vụ không liên quan."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Phân vùng SLI, Thiếu dữ liệu và Cải tiến chất lượng Cảnh báo"
+    questions:
+      - index: 0
+        question: "Tỷ lệ lỗi toàn cầu của API thấp nhưng riêng một region có gần 100% lỗi. Cách thiết kế cảnh báo nào tránh che khuất sự cố?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ giám sát tỷ lệ lỗi gộp của toàn bộ region theo cửa sổ dài."
+            explanation: "Sai vì gộp chung mọi region làm lưu lượng lớn từ các vùng khỏe pha loãng tỷ lệ lỗi của vùng hỏng, khiến cảnh báo không bao giờ kích hoạt."
+          - id: "B"
+            answer: "Tách SLI và cảnh báo theo region để thấy nơi bị ảnh hưởng."
+            explanation: "Đúng vì phân tách SLI và quy tắc cảnh báo theo từng region (slicing) giúp giữ nguyên tín hiệu lỗi cục bộ tại đúng vùng người dùng đang bị ảnh hưởng."
+          - id: "C"
+            answer: "Chỉ theo dõi CPU vùng chính vì lưu lượng tập trung."
+            explanation: "Sai vì chỉ giám sát CPU ở vùng chính bỏ qua hoàn toàn trạng thái lỗi và sự cố tại các vùng khác."
+          - id: "D"
+            answer: "Đợi tổng lỗi toàn cầu vượt ngưỡng rồi mới phân vùng."
+            explanation: "Sai vì đợi tổng lỗi toàn cầu vượt ngưỡng mới phân vùng thì sự cố tại vùng nhỏ hơn đã gây mất dịch vụ hoàn toàn cho người dùng ở vùng đó từ lâu."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Một exporter dừng gửi metric; biểu đồ trống nhưng không có cảnh báo CPU. Cần kiểm soát nào để phát hiện thiếu dữ liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xem mẫu metric bị thiếu như giá trị 0 rồi coi tất cả máy vẫn khỏe."
+            explanation: "Sai vì coi dữ liệu bị thiếu tương đương giá trị 0 khiến hệ thống đánh giá sai rằng máy vẫn ổn trong khi thực chất đã mất khả năng quan sát."
+          - id: "B"
+            answer: "Bỏ nhãn instance khỏi metric để chuỗi dữ liệu ổn định."
+            explanation: "Sai vì bỏ nhãn instance làm mất khả năng xác định máy nào ngừng gửi dữ liệu và trộn lẫn chuỗi thời gian giữa các máy."
+          - id: "C"
+            answer: "Giảm số lần thu thập để metric không tạo khoảng trống."
+            explanation: "Sai vì giảm số lần thu thập làm khoảng trống dữ liệu rộng hơn và chậm phát hiện hơn khi exporter ngừng chạy."
+          - id: "D"
+            answer: "Cảnh báo khi mất heartbeat hoặc không còn mẫu metric mong đợi."
+            explanation: "Đúng vì thiết lập cảnh báo mất dữ liệu (như hàm absent hoặc kiểm tra trạng thái up/heartbeat của exporter) phát hiện ngay khi chuỗi metric mong đợi biến mất."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Số cảnh báo paging giảm sau khi đổi quy tắc, nhưng đội trực vẫn mất nhiều giờ xử lý cảnh báo vô ích. Chỉ số nào đánh giá chất lượng tốt hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đếm tổng số email và trang gọi được gửi thành công ở tất cả kênh."
+            explanation: "Sai vì tổng số email và trang gọi gửi thành công chỉ đo lưu lượng và khả năng phân phối thông báo, không phản ánh cảnh báo đó có giá trị xử lý hay không."
+          - id: "B"
+            answer: "Tỷ lệ page có hành động thực và tỷ lệ cảnh báo nhiễu."
+            explanation: "Đúng vì đo tỷ lệ cảnh báo dẫn tới hành động khắc phục thực tế (actionable rate) và tỷ lệ cảnh báo nhiễu/giả đánh giá trực tiếp chất lượng và chi phí vận hành cho đội trực."
+          - id: "C"
+            answer: "Tổng số dashboard đã tạo trong tháng của từng nhóm."
+            explanation: "Sai vì số lượng dashboard được tạo không liên quan đến độ chính xác hay mức độ gây nhiễu của các quy tắc cảnh báo."
+          - id: "D"
+            answer: "Số metric mới đưa vào hệ thống giám sát hằng tuần."
+            explanation: "Sai vì số metric thu thập thêm hằng tuần chỉ đo độ mở rộng dữ liệu, không đo lường hiệu quả của quy trình paging."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Lưu lượng batch tăng định kỳ vào nửa đêm làm ngưỡng CPU tĩnh báo động giả, trong khi SLO vẫn ổn. Hướng cải tiến nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dựa vào SLO và baseline theo giờ để hiệu chỉnh ngưỡng cảnh báo."
+            explanation: "Đúng vì gắn cảnh báo với mức độ ảnh hưởng SLO và điều chỉnh theo baseline đặc thù từng khung giờ giúp loại bỏ báo động giả do tải batch hợp lệ mà vẫn bảo vệ trải nghiệm dịch vụ."
+          - id: "B"
+            answer: "Bỏ hoàn toàn cảnh báo CPU vì chỉ số này không ảnh hưởng ứng dụng."
+            explanation: "Sai vì bỏ hẳn mọi giám sát tài nguyên khiến mất ngữ cảnh chẩn đoán nguyên nhân gốc khi hiệu năng dịch vụ suy giảm thật."
+          - id: "C"
+            answer: "Tự nâng ngưỡng CPU sau mỗi lần cảnh báo không cần đánh giá."
+            explanation: "Sai vì nâng ngưỡng tĩnh một cách tùy tiện không dựa trên đánh giá có thể làm bỏ sót tình trạng quá tải bất thường vào khung giờ thấp tải."
+          - id: "D"
+            answer: "Chỉ theo dõi CPU trung bình tháng để tránh đỉnh theo ngày."
+            explanation: "Sai vì trung bình tháng làm phẳng hoàn toàn các đột biến ngắn hạn và trung hạn, khiến cảnh báo mất tác dụng phát hiện sự cố thực tế."
+        correctAnswerId: "A"

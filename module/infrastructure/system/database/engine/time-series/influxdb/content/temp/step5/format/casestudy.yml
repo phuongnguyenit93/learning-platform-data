@@ -1,0 +1,665 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Thiết kế Schema chuỗi thời gian, Tags, Fields và Cardinality"
+    cases:
+      - index: 0
+        situation: "Một nhà máy có hàng nghìn cảm biến nhiệt độ trên nhiều dây chuyền, mỗi cảm biến gửi dữ liệu vài giây một lần; nhóm kỹ thuật cần chọn measurement, tags, fields và timestamp để truy vấn theo nhà máy, dây chuyền và thiết bị."
+        resolve: "Thiết kế một measurement chung là `sensor_temperature` (hoặc `machine_telemetry` nếu gom chung nhóm chỉ số có cùng chu kỳ), đặt các thuộc tính định danh phân nhóm ổn định làm `tags` (`factory`, `line`, `device_id`), đặt giá trị số đo thay đổi liên tục làm `field` (`temperature=72.4`), và dùng thời điểm đo của cảm biến làm `timestamp` theo UTC. Áp dụng cách này để tận dụng chỉ mục đảo ngược trên `tags` cho lọc `WHERE` và `GROUP BY` nhanh mà vẫn giữ `series cardinality` ở mức vài nghìn chuỗi."
+        knowledge: "Trong mô hình dữ liệu InfluxDB, `tags` là chuỗi ký tự được lập chỉ mục (indexed) phục vụ lọc và gom nhóm, tổ hợp `(measurement, bộ cặp tag=giá trị)` định nghĩa một `series` duy nhất; ngược lại `fields` không được lập chỉ mục và chuyên dùng để chứa giá trị đo lường định lượng thay đổi theo thời gian, còn `timestamp` xác định trục thời gian chính của điểm dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Doanh nghiệp điện mặt trời muốn lưu sản lượng theo inverter, trang trại và mã thiết bị, nhưng mã sự kiện duy nhất liên tục tăng khiến số chuỗi dữ liệu phình to; cần xem xét thuộc tính nào nên là tag hay field trong InfluxDB."
+        resolve: "Giữ `farm_id`, `inverter_id` và `device_id` (tập giá trị hữu hạn, ổn định, hay dùng để lọc/nhóm) làm `tags`; bắt buộc chuyển `event_id` (mã sự kiện duy nhất tăng vô hạn theo thời gian) sang làm `field` kiểu chuỗi (`event_id=\"...\"` viết không ngoặc kép trong YAML qua backtick `` `event_id` ``) hoặc loại bỏ nếu không cần tra cứu trong kho time-series. Kiểm tra và dọn các chuỗi cũ sinh ra từ `event_id` trên tag để thu hồi bộ nhớ TSM/TSI đang phình to."
+        knowledge: "Đưa một thuộc tính có số lượng giá trị không giới hạn (unbounded cardinality) như `event_id` hay `trace_id` vào `tag` sẽ tạo ra một `series` mới cho hầu như mỗi bản ghi ghi vào, gây bùng nổ `series cardinality` (cardinality explosion), làm cạn RAM lập chỉ mục và suy giảm nặng hiệu năng compaction/truy vấn trên InfluxDB 1.x/2.x."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hệ thống quan trắc không khí lưu nhiệt độ, độ ẩm và mức bụi cùng một thời điểm, nhưng một số thiết bị chỉ hỗ trợ hai chỉ số; nhóm dữ liệu phải thiết kế field sao cho điểm đo thiếu chỉ số không bị hiểu thành giá trị bằng không."
+        resolve: "Bỏ qua hoàn toàn cặp `field` không được thiết bị hỗ trợ khi tạo chuỗi Line Protocol (chỉ gửi `temp=28.5,humidity=65.2` thay vì gửi `pm25=0`), đồng thời tránh mặc định điền số `0` hoặc giá trị đại diện giả như `-999` ở tầng thu thập. Nếu cần ghi nhận thiết bị bị hỏng cảm biến bụi khác với không hỗ trợ, lưu thêm trạng thái lỗi hoặc giữ giá trị vắng mặt để các hàm `mean()`, `min()` bỏ qua đúng điểm thiếu."
+        knowledge: "InfluxDB lưu dữ liệu dạng thưa (sparse schema theo từng điểm): một điểm không chứa khóa `pm25` thì trường đó mang trạng thái `null`/vắng mặt tại timestamp đó, và các hàm tổng hợp như `mean()` sẽ tự động bỏ qua `null` thay vì tính nhầm `0` làm kéo tụt trung bình và kích hoạt sai ngưỡng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một mạng lưới cảm biến được chuyển giữa các phân xưởng theo từng tháng, trong khi dashboard cũ phải hiển thị đúng vị trí thiết bị tại thời điểm đo; cần xác định cách biểu diễn metadata thay đổi theo thời gian."
+        resolve: "Nếu tần suất chuyển xưởng hiếm (vài tháng một lần) và dashboard bắt buộc lọc/nhóm trực tiếp theo `workshop` tại thời điểm đo, giữ `workshop` làm `tag` trên điểm đo (nhận thêm một series mới cho cặp `(device_id, workshop)` mỗi khi di dời) và chỉ tách sang `device_id` cố định kết hợp bảng ánh xạ lịch sử vị trí ở CSDL ngoài nếu thiết bị di chuyển quá liên tục làm tăng vọt cardinality. Đảm bảo thiết bị hoặc gateway cập nhật ngay metadata `workshop` tại thời điểm chuyển giao."
+        knowledge: "Trong InfluxDB, `tags` gắn liền với từng điểm tại thời điểm ghi nên một điểm lịch sử giữ nguyên giá trị `workshop` lúc nó được đo (tạo thành `series` mới khi `tag` đổi); đổi lại, mỗi lần đổi giá trị tag sẽ nhân thêm số lượng `series` cần quản lý nên chỉ phù hợp với metadata thay đổi chậm theo tháng chứ không phù hợp với vị trí biến thiên từng giây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội vận hành hạ tầng thu thập CPU, RAM, dung lượng đĩa từ hàng nghìn máy chủ, đồng thời muốn lọc theo môi trường, cụm và ứng dụng; cần chọn bộ tag hữu ích mà không tạo cardinality quá cao."
+        resolve: "Chỉ chọn các `tags` có số lượng giá trị ổn định và phục vụ lọc nhóm thực tế trên dashboard (`env`, `cluster`, `app`, `host`), tránh đưa các thuộc tính dễ biến động từng phút hoặc gần trùng lặp như `pid`, `container_start_time`, `ip_ephemeral` hay `kernel_build_date` vào `tags`; giữ các thông tin phụ ít lọc dưới dạng `fields` hoặc tra cứu từ CMDB ngoài khi cần. Theo dõi chỉ số series count theo measurement để bảo đảm tổng tích các tổ hợp tag nằm gọn trong ngân sách RAM của cụm."
+        knowledge: "Tổng số `series` tăng theo tích Đề-các (Cartesian product) của các giá trị `tag` thực tế xuất hiện cùng nhau; giữ bộ `tag` ít chiều, giá trị ổn định giúp chỉ mục đảo ngược TSI nhỏ gọn và truy vấn `GROUP BY` nhanh mà không làm quá tải bộ nhớ của engine lưu trữ TSM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nền tảng thương mại điện tử muốn ghi thời gian phản hồi HTTP kèm đường dẫn API, nhưng đường dẫn chứa mã đơn hàng và mã người dùng khác nhau ở mỗi yêu cầu; nhóm giám sát phải kiểm soát số lượng chuỗi theo tag."
+        resolve: "Chuẩn hóa đường dẫn API thành mẫu route (route template) trước khi gán vào `tag`, ví dụ chuyển `/orders/982341/items` thành `route=/orders/:id/items` ở tầng ứng dụng hoặc bằng processor regex của Telegraf; nếu vẫn cần lưu URL đầy đủ để truy vết sự cố hiếm, đẩy vào `field` dạng chuỗi (chỉ khi thật cần) hoặc đưa sang hệ thống log/tracing chuyên dụng thay vì gắn làm `tag` trong InfluxDB."
+        knowledge: "Đưa tham số động (như `order_id`, `user_id`) vào giá trị `tag` tạo ra hàng triệu hoặc hàng tỷ `series` duy nhất chỉ có 1 điểm dữ liệu, phá vỡ hoàn toàn khả năng nén cột chuỗi thời gian của TSM và gây cạn bộ nhớ chỉ mục; chuẩn hóa route giữ tập giá trị `tag` ở mức vài trăm endpoint ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhà cung cấp dịch vụ IoT có mã cảm biến trùng giữa các khách hàng, khiến dữ liệu đo từ hai tổ chức hiển thị lẫn nhau; thiết kế schema InfluxDB cần xác định định danh thiết bị và ranh giới dữ liệu của từng tenant."
+        resolve: "Thực hiện cô lập ở tầng lưu trữ và định danh: cách ly tốt nhất trên InfluxDB 2.x/3 là cấp cho mỗi tổ chức một `bucket` (hoặc database) riêng kèm token chỉ đọc/ghi trên bucket đó; nếu buộc phải dùng chung bucket, bắt buộc thêm `tag` `tenant_id` (hoặc chuẩn hóa `device_uid = tenant_id + '_' + sensor_id`) vào mọi điểm dữ liệu và buộc mọi truy vấn phải lọc cứng `tenant_id` ở tầng backend proxy thay vì để client tự truyền."
+        knowledge: "InfluxDB xác định một `series` bằng toàn bộ tập `measurement + tags`; nếu hai khách hàng dùng cùng `sensor_id='S01'` trong một bucket mà thiếu `tenant_id` trên tag (hoặc thiếu tách bucket), dữ liệu của hai khách hàng sẽ gộp chung vào một chuỗi vật lý và ghi đè nhau nếu trùng timestamp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Timestamp, Độ chính xác ghi, Điểm trùng lặp và Khoảng trống dữ liệu"
+    cases:
+      - index: 0
+        situation: "Công ty quản lý kho lạnh nhận số đo từ thiết bị gửi bằng giây, mili giây và nano giây tùy firmware, khiến đồ thị có điểm nằm sai nhiều năm; cần xác định quy tắc chuẩn hóa precision của timestamp tại đường ghi."
+        resolve: "Chuẩn hóa thống nhất về một đơn vị precision duy nhất (ví dụ `ms` hoặc `ns`) ngay ở cổng thu thập (Telegraf/API gateway) bằng cách nhận diện hoặc khai báo theo firmware rồi nhân/chia quy đổi về cùng precision, và truyền tham số `precision=` khớp chính xác (như `?precision=ms` hoặc `precision=s`) trên mọi yêu cầu HTTP Write API tới InfluxDB. Thiết lập kiểm tra biên thời gian hợp lệ (reject các điểm có timestamp quá xa trong tương lai/quá khứ như năm 1970 hay 2200) trước khi ghi."
+        knowledge: "InfluxDB Write API mặc định hiểu số nguyên timestamp trong Line Protocol là **nano giây** (`ns`) nếu client không khai báo tham số `precision`; do đó một timestamp tính theo giây (`1700000000`) bị hiểu nhầm thành nano giây sẽ bị đặt về đầu năm 1970 (vài giây sau Unix Epoch), gây sai lệch nhiều thập kỷ trên đồ thị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống tàu điện nhận dữ liệu vị trí từ các thiết bị có đồng hồ lệch vài phút sau khi mất kết nối, gây sai thứ tự hành trình; nhóm kỹ thuật phải cân nhắc giữ thời gian đo, thời gian nhận và cách xử lý clock skew."
+        resolve: "Dùng thời gian đo chuẩn hóa của sự kiện làm `timestamp` chính nếu tàu có đồng bộ NTP/GPS đáng tin cậy, nhưng luôn kèm thêm `ingested_at` (dạng field) hoặc giữ thời gian máy chủ làm mốc kiểm tra khi độ lệch đồng hồ thiết bị quá lớn; bật NTP/PTP trên các bộ điều khiển tàu và thiết lập quy tắc ở gateway phát hiện clock skew vượt ngưỡng (ví dụ > 30 giây tương lai) để hiệu chỉnh theo offset hoặc gắn cờ cảnh báo thiết bị lệch giờ."
+        knowledge: "InfluxDB sắp xếp dữ liệu trong TSM theo `timestamp` của điểm được ghi: dữ liệu có `timestamp` nằm quá xa trong tương lai khiến logic truy vấn `now()` không thấy hoặc làm lệch cửa sổ `last()`; phân tách thời điểm đo (`event time`) và thời điểm nhận (`ingest time`) cùng cơ chế đồng bộ NTP giúp bảo toàn đúng thứ tự hành trình thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhà máy kết nối không ổn định khiến gateway gửi lại cùng một phép đo nhiều lần với cùng timestamp và bộ tag, đôi khi field được hiệu chỉnh; cần xác định cách InfluxDB nhận diện điểm trùng và cách giữ lịch sử sửa đổi."
+        resolve: "Hiểu rõ cơ chế ghi đè tự nhiên (upsert) của InfluxDB để dùng đúng mục đích: nếu gateway gửi lại cùng bản ghi để đảm bảo không mất gói (idempotent retry) thì trùng `(measurement, tags, timestamp)` là an toàn vì InfluxDB giữ bản mới nhất mà không tạo hai dòng; nhưng nếu nghiệp vụ bắt buộc phải lưu vết các lần hiệu chỉnh field mà không ghi đè điểm cũ, phải thêm một `tag` phân biệt phiên bản như `revision=1, 2` (chỉ khi số lần sửa rất ít) hoặc ghi sự kiện chỉnh sửa sang một measurement/audit log riêng."
+        knowledge: "Trong InfluxDB 1.x/2.x, khóa duy nhất của một điểm dữ liệu được xác định bởi tổ hợp `(measurement, bộ tags, timestamp)`: khi ghi một điểm mới trùng hoàn toàn khóa này, giá trị `field` mới sẽ ghi đè (overwrite) hoặc hợp nhất theo tên field vào chính điểm cũ khi compaction mà không sinh ra bản sao trùng lặp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng điện năng ban đầu lưu công suất dưới dạng số nguyên nhưng firmware mới gửi số thực, làm xuất hiện lỗi ghi dữ liệu theo field; cần thiết kế quy tắc kiểu dữ liệu và chuyển đổi khi thay đổi thiết bị."
+        resolve: "Ép kiểu thống nhất về `float64` (số thực, ghi dạng `120.0` thay vì `120i` trong Line Protocol) ngay từ đầu cho tất cả các đại lượng vật lý có khả năng mang phần thập phân; khi đã lỡ tạo shard/file TSM với kiểu `integer` trên InfluxDB 1.x/2.x, khắc phục ngay bằng cách đẩy số thực từ firmware mới sang tên field mới (ví dụ `power_w_f`) hoặc sang measurement/bucket mới có schema `float`, rồi dùng truy vấn gộp hai field/bucket trong giai đoạn chuyển tiếp."
+        knowledge: "InfluxDB 1.x/2.x ràng buộc kiểu dữ liệu của mỗi `field` (`float`, `integer`, `string`, `boolean`) cố định trong phạm vi một `shard` (phân mảnh theo thời gian): nếu một shard đã nhận `power=100i` (`integer`), mọi bản ghi ghi tiếp `power=100.5` (`float`) vào cùng shard đó sẽ bị từ chối với lỗi `field type conflict`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trung tâm dữ liệu thu thập chỉ số dung lượng lưu trữ có đơn vị byte từ một nhóm máy và gigabyte từ nhóm khác; bảng điều khiển hiển thị số liệu sai khi tổng hợp, nên cần xác định đơn vị chuẩn và điểm kiểm tra dữ liệu đầu vào."
+        resolve: "Quy chuẩn một đơn vị SI/nhị phân duy nhất ngay tại tầng thu thập (ví dụ chuyển toàn bộ về `bytes` bằng `converter` hoặc `starlark` processor trong Telegraf trước khi đẩy vào InfluxDB), đặt tên field phản ánh rõ đơn vị (`disk_used_bytes`) và thiết lập quy tắc kiểm tra/cảnh báo tại gateway đối với nguồn mới gửi sai dải giá trị bất thường."
+        knowledge: "InfluxDB không lưu metadata đơn vị đo hay tự quy đổi `GB` sang `bytes` khi chạy hàm `sum()` hoặc `mean()`; nếu cùng một tên field chứa hai đơn vị khác nhau giữa các máy chủ, mọi phép tổng hợp nhóm cụm đều cho ra kết quả vô nghĩa cho tới khi được chuẩn hóa đồng nhất trước khi lưu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Hệ thống đồng hồ nước đo tổng lưu lượng tích lũy nhưng đồng hồ được thay mới và đưa bộ đếm về không, khiến phép tính lượng dùng theo giờ có giá trị âm; nhóm phân tích cần xử lý các lần đặt lại bộ đếm."
+        resolve: "Sử dụng hàm tính hiệu số không âm chuyên dụng trong truy vấn thay cho phép trừ thô: dùng `NON_NEGATIVE_DIFFERENCE()` trong InfluxQL hoặc `difference(nonNegative: true)` / `increase()` trong Flux khi tính sản lượng từ bộ đếm tăng đơn điệu (counter); đồng thời với SQL trên InfluxDB 3, dùng hàm cửa sổ `LAG()` kiểm tra điều kiện nếu `val < prev_val` thì lấy `val` (hoặc đánh dấu sự kiện thay đồng hồ) thay vì `val - prev_val`."
+        knowledge: "Bộ đếm tích lũy (monotonic counter) chỉ tăng trừ khi bị reset về 0 do thay thiết bị hoặc tràn số; khi chạy phép hiệu số thông thường `x[t] - x[t-1]` qua điểm reset, kết quả sẽ âm lớn (`0 - 95000 = -95000`), còn các hàm `non_negative_difference` / `increase` tự động nhận biết sự sụt giảm và bỏ qua bước nhảy âm hoặc cộng phần tăng từ 0."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng giám sát pin xe điện có khoảng thời gian không gửi dữ liệu khi xe vào hầm, dashboard lại nối thẳng các điểm và che giấu sự cố; cần chọn cách nhận biết khoảng trống dữ liệu và hiển thị chúng đúng nghĩa."
+        resolve: "Trong truy vấn gộp theo cửa sổ thời gian (như `GROUP BY time(5m)` ở InfluxQL hoặc `aggregateWindow(every: 5m, createEmpty: true)` ở Flux), bật tạo ô trống cho khoảng không có dữ liệu (`fill(null)` hoặc `createEmpty: true` giữ giá trị `null`), và cấu hình đồ thị Grafana ở chế độ không nối xuyên qua khoảng trống (`Connect null values: Never` hoặc ngưỡng `Disconnect` theo chu kỳ lấy mẫu). Khi cần cảnh báo mất tín hiệu trong hầm kéo dài, kết hợp kiểm tra heartbeat hoặc ngưỡng thời gian ngắt kết nối."
+        knowledge: "Theo mặc định, các công cụ vẽ biểu đồ hoặc hàm gom cửa sổ bỏ qua các ô không có điểm dữ liệu sẽ vẽ một đoạn thẳng nối điểm trước và điểm sau khi mất kết nối, tạo ảo giác pin duy trì ổn định suốt thời gian xe mất tín hiệu trong hầm; giữ nguyên giá trị `null` cho khoảng trống là bắt buộc để phản ánh trung thực trạng thái thiếu dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Chuẩn hóa đầu vào, Line Protocol và Mô hình phép đo"
+    cases:
+      - index: 0
+        situation: "Nhà máy đo rung với tần suất hàng nghìn mẫu mỗi giây nhưng chỉ một số máy cần lưu toàn bộ dạng sóng, phần còn lại cần chỉ số tổng hợp; nhóm dữ liệu phải phân biệt loại dữ liệu phù hợp để ghi trực tiếp vào InfluxDB."
+        resolve: "Chỉ ghi vào InfluxDB chuỗi số liệu phục vụ theo dõi xu hướng và tổng hợp (ví dụ tính sẵn các chỉ số RMS, peak, crest factor theo cửa sổ 1 giây ở edge/PLC cho phần lớn máy, và chỉ thu mẫu tần số cao cho nhóm máy trọng yếu hoặc khi có sự kiện bất thường kích hoạt ghi đệm), còn nếu phải lưu tệp dạng sóng nhị phân/FFT dung lượng lớn dài hạn thì đẩy tệp dạng sóng sang Object Storage (S3/MinIO) và chỉ lưu đường dẫn tham chiếu cùng chỉ số đặc trưng vào InfluxDB."
+        knowledge: "InfluxDB tối ưu cho chuỗi giá trị số theo thời gian với tốc độ ghi cao nhưng việc đẩy liên tục hàng nghìn mẫu/giây × hàng nghìn cảm biến dạng sóng thô khi không dùng hết sẽ làm bùng nổ chi phí I/O, dung lượng lưu trữ và thời gian truy vấn; tiền xử lý đặc trưng ở edge giúp giảm hàng trăm lần lượng điểm mà vẫn giữ đủ thông tin chẩn đoán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống ghi cùng tên measurement cho cả nhiệt độ môi trường và nhiệt độ động cơ, có field trùng tên nhưng đơn vị và ý nghĩa khác nhau; cần thiết kế quy tắc đặt tên tránh tổng hợp nhầm số liệu."
+        resolve: "Tách thành các `measurement` tách biệt theo đúng ngữ nghĩa vật lý (`ambient_temperature` và `motor_temperature`), hoặc đặt tên `field` tường minh theo đại lượng và đơn vị (`ambient_temp_c`, `motor_winding_temp_c`) kèm `tag` phân loại rõ ngữ cảnh (`sensor_role`) để mọi truy vấn không bao giờ cộng gộp nhầm nhiệt độ phòng với nhiệt độ cuộn dây động cơ."
+        knowledge: "Một `measurement` trong InfluxDB đóng vai trò tương đương một bảng khái niệm chứa các chuỗi có cùng ngữ nghĩa đo lường và quy tắc giữ/tổng hợp; gộp hai hiện tượng vật lý khác đơn vị và dải giá trị vào chung một cặp `(measurement, field)` không có bộ lọc bắt buộc sẽ làm sai lệch mọi truy vấn `mean()` hoặc `max()` toàn cục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Thiết bị gửi Line Protocol với tên tag chứa dấu cách, dấu phẩy và ký tự đặc biệt, làm một phần điểm đo bị từ chối; đội thu thập cần xác định cách chuẩn hóa dữ liệu và kiểm tra thông báo lỗi ghi."
+        resolve: "Áp dụng escape đúng chuẩn Line Protocol tại bộ sinh dữ liệu hoặc client library chính thức (escape dấu phẩy `,`, dấu cách ` ` và dấu bằng `=` trong tên measurement, tên/giá trị tag và tên field bằng dấu gạch chéo ngược, và escape dấu ngoặc kép `\"` trong chuỗi field), tốt nhất là chuẩn hóa tên measurement/tag về `snake_case` chỉ gồm `[a-z0-9_]` để tránh ký tự đặc biệt ngay từ đầu. Kiểm tra mã phản hồi HTTP `400 Bad Request` kèm nội dung lỗi từ InfluxDB Write API và log lại các dòng bị từ chối vào dead-letter queue để truy vết."
+        knowledge: "Line Protocol sử dụng dấu phẩy `,`, dấu cách ` ` và dấu bằng `=` làm ký tự phân tách cấu trúc giữa measurement, tập tags, tập fields và timestamp; nếu giá trị tag chứa dấu cách hoặc dấu phẩy mà không được escape hoặc chuẩn hóa, bộ phân tích (parser) của InfluxDB sẽ cắt sai ranh giới trường và từ chối cả điểm (hoặc cả lô) với lỗi cú pháp HTTP 400."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội vận hành muốn dùng tag cho tên người phụ trách máy nhưng tên này đổi thường xuyên, trong khi báo cáo cần so sánh nhóm phụ trách tại từng giai đoạn; cần cân nhắc chi phí cardinality và cách lưu thông tin tổ chức."
+        resolve: "Không đưa tên từng cá nhân đổi liên tục vào `tag` của dữ liệu chuỗi thời gian tần suất cao; thay vào đó lưu `machine_id` (ổn định) và `team_code` (ít thay đổi hơn) làm `tag` trên metrics, còn lịch sử phân công người phụ trách từng máy theo khung thời gian lưu trong cơ sở dữ liệu quan hệ (PostgreSQL/MySQL) hoặc một measurement sự kiện riêng ít bản ghi (`assignment_events`) để kết hợp ở tầng ứng dụng/BI khi làm báo cáo theo giai đoạn."
+        knowledge: "Đưa thuộc tính nhân sự biến động thường xuyên vào `tag` của chuỗi đo từng giây sẽ nhân bản `series cardinality` theo mỗi lần thay người và chia cắt lịch sử liên tục của một máy thành nhiều chuỗi rời rạc; tách metadata nghiệp vụ thay đổi theo thời gian sang kho quan hệ giúp giữ chuỗi đo máy móc liên mạch và nhẹ bộ nhớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm SRE muốn đếm số lỗi theo mã trạng thái HTTP và vùng triển khai mỗi phút, nhưng trường kết quả dạng chuỗi và số đo thời gian phản hồi nằm chung trong một luồng sự kiện; cần chọn cách biểu diễn để truy vấn tổng hợp chính xác."
+        resolve: "Đặt `region` và `status_code` (tập giá trị hữu hạn như `200`, `404`, `500` hoặc `status_class=5xx`) làm `tags` để nhóm và đếm nhanh theo từng phút bằng `count()`, đồng thời lưu `latency_ms` làm `field` số thực để tính trung bình hoặc phân vị; nếu chuỗi lỗi là thông điệp chi tiết tự do (`error_message`), giữ làm `field` chuỗi hoặc gửi sang hệ thống log (Loki/ELK) thay vì đưa vào `tag`."
+        knowledge: "InfluxDB chỉ hỗ trợ `GROUP BY` trực tiếp và hiệu quả trên `tags` chứ không tối ưu cho `GROUP BY` theo `field` chuỗi tự do; tách đúng chiều phân nhóm hữu hạn (`status_code`, `region`) sang `tags` và số đo (`latency_ms`) sang `fields` cho phép vừa đếm số lượng theo mã lỗi vừa tổng hợp độ trễ trong cùng một truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một phòng thí nghiệm lưu kết quả xét nghiệm có ngưỡng phát hiện và trạng thái đo không hợp lệ, nhưng phần mềm cũ biến mọi giá trị không xác định thành số không; cần mô hình hóa dữ liệu thiếu, lỗi và phép đo hợp lệ."
+        resolve: "Ngừng việc ép các phép đo lỗi hoặc dưới ngưỡng phát hiện thành `0`; tách rõ trạng thái chất lượng bằng một `tag` hoặc `field` cờ trạng thái (`quality='VALID' | 'BELOW_LOD' | 'INVALID'`, với `LOD` là ngưỡng phát hiện) và chỉ ghi `value` khi phép đo có giá trị số hợp lệ (hoặc ghi thêm `lod_threshold` khi dưới ngưỡng tùy quy ước phòng lab). Khi truy vấn thống kê trung bình/xu hướng, lọc bắt buộc `quality = 'VALID'` để các mẫu hỏng không làm méo kết quả."
+        knowledge: "Biến giá trị thiếu hoặc lỗi thiết bị thành `0` làm sai lệch hoàn toàn giá trị trung bình, giá trị cực tiểu và kích hoạt sai cảnh báo tụt ngưỡng; trong dữ liệu khoa học chuỗi thời gian, việc lưu kèm trường chất lượng (data quality flag) và giữ nguyên trạng thái thiếu cho số đo không hợp lệ bảo đảm tính trung thực phân tích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Các thế hệ InfluxDB, Ngôn ngữ truy vấn và Tương thích Client"
+    cases:
+      - index: 0
+        situation: "Doanh nghiệp đang chạy InfluxDB 1.x với dashboard InfluxQL, đồng thời triển khai hệ mới dùng InfluxDB 2.x; nhóm dữ liệu cần xác định thay đổi về tổ chức dữ liệu, xác thực và truy vấn để các báo cáo cũ vẫn dùng được."
+        resolve: "Ánh xạ cấu trúc từ InfluxDB 1.x (`database` + `retention policy`) sang InfluxDB 2.x (`organization` + `bucket`, theo quy ước `database/retention_policy` qua **DBRP mapping**), thiết lập DBRP mapping và cấp cặp xác thực tương thích v1 (`v1 auth` với username/password hoặc token) cho các dashboard Grafana đang dùng `InfluxQL` qua endpoint `/query` tương thích v1 trên InfluxDB 2.x; đối với các luồng phát triển mới trên 2.x, dùng trực tiếp `API v2` với `Token`, `org`, `bucket` và viết truy vấn bằng `Flux` hoặc giữ `InfluxQL` chuẩn bị cho nâng cấp về sau."
+        knowledge: "InfluxDB 2.x hợp nhất khái niệm `database` và `retention policy` thành `bucket` nằm trong `organization`, thay xác thực basic/query-param bằng Bearer `Token` và đưa `Flux` làm ngôn ngữ chính; lớp tương thích v1 (DBRP mapping + `/write` và `/query` v1) giúp bảo toàn hệ thống dashboard InfluxQL cũ trong thời gian chuyển đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một đội phân tích đã viết nhiều tác vụ Flux trên InfluxDB 2.x và muốn chuyển sang triển khai InfluxDB 3, nơi hỗ trợ ngôn ngữ truy vấn khác; cần đánh giá khả năng chuyển đổi từng truy vấn và phụ thuộc API trước khi nâng cấp."
+        resolve: "Kiểm kê toàn bộ script `Flux` hiện có (phân loại giữa truy vấn dashboard và `Tasks` chạy nền như downsampling/alerting), vì InfluxDB 3 không còn chạy engine Flux gốc mà sử dụng **SQL** (qua Apache Arrow DataFusion) và hỗ trợ **InfluxQL** cho đọc dữ liệu: viết lại các truy vấn dashboard sang SQL hoặc InfluxQL, đồng thời tách các InfluxDB 2.x Flux `Tasks` (downsampling, cảnh báo, gọi HTTP webhook) ra công cụ ngoài (như Telegraf, Grafana Alerting, Python/Arrow client hoặc tính năng xử lý của hệ thống triển khai v3 tương ứng) trước khi cắt chuyển."
+        knowledge: "InfluxDB 3 chuyển kiến trúc lõi sang Apache Arrow, DataFusion và lưu trữ Parquet trên Object Storage với hai ngôn ngữ truy vấn chính là **SQL** và **InfluxQL** (loại bỏ `Flux` và công cụ `Tasks` tích hợp kiểu v2); hiểu rõ sự khác biệt API và mô hình thực thi này giúp tránh nâng cấp đột ngột làm đứt toàn bộ pipeline Flux đang chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Công ty có ba cụm InfluxDB thuộc các thế hệ khác nhau, cùng phục vụ báo cáo CPU theo nhóm máy; nhóm nền tảng cần chuẩn hóa ý nghĩa phép tổng hợp khi ứng dụng có truy vấn InfluxQL, Flux hoặc SQL tùy cụm."
+        resolve: "Chuẩn hóa hợp đồng ngữ nghĩa (semantic contract) cho từng báo cáo CPU ở tầng ứng dụng/tài liệu: thống nhất rõ múi giờ cắt cửa sổ (UTC hay giờ địa phương), quy ước gán nhãn thời gian đầu cửa sổ hay cuối cửa sổ (`timeSrc: '_start'` vs `'_stop'` trong Flux `aggregateWindow`, `DATE_BIN` trong SQL, `GROUP BY time(...)` trong InfluxQL), cách xử lý khoảng trống (`null` vs `0`) và định nghĩa thuật toán phân vị (`percentile` chính xác hay xấp xỉ). Kiểm thử đối chiếu kết quả trên cùng tập mẫu nhỏ giữa ba ngôn ngữ trước khi đưa vào báo cáo hợp nhất."
+        knowledge: "Cùng một phép tổng hợp theo cửa sổ 5 phút, `InfluxQL` gắn mốc thời gian đầu khoảng (bucket start), `Flux aggregateWindow()` mặc định gắn mốc cuối khoảng (`_stop`), còn `SQL DATE_BIN` trả về mốc đầu khoảng và cách xử lý giá trị trống (`createEmpty`) khác nhau; nếu không chuẩn hóa quy ước chung, biểu đồ giữa các cụm sẽ bị lệch pha một bước thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng Java ghi dữ liệu qua một thư viện client tương thích với triển khai cũ, nhưng bản InfluxDB đích dùng cơ chế kết nối và xác thực khác; nhóm phát triển phải xác định phiên bản client và hợp đồng ghi dữ liệu phù hợp."
+        resolve: "Kiểm tra đúng thế hệ InfluxDB đích để chọn thư viện Java client tương ứng: dùng `influxdb-java` (v1) cho InfluxDB 1.x (hoặc 2.x bật v1 compatibility với DBRP), dùng `influxdb-client-java` (v2) cho InfluxDB 2.x (giao tiếp API `/api/v2/write` dùng `org`, `bucket`, `Token`), và dùng `influxdb3-java` (hỗ trợ ghi Line Protocol v2/v3 và truy vấn SQL/InfluxQL qua Arrow Flight) cho InfluxDB 3. Cô lập thao tác ghi sau một interface nội bộ của ứng dụng để có thể nâng cấp client và đổi endpoint/token mà không sửa code nghiệp vụ."
+        knowledge: "Mỗi thế hệ InfluxDB có hợp đồng giao tiếp và xác thực khác nhau: v1 dùng `/write?db=&rp=` với username/password, v2 dùng `/api/v2/write?org=&bucket=` với `Authorization: Token`, còn v3 bổ sung giao thức Arrow Flight gRPC cho truy vấn SQL tốc độ cao trong khi vẫn tương thích ghi Line Protocol; chọn sai SDK sẽ gây lỗi 401/404 hoặc không khai thác được API truy vấn đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Truy vấn chuỗi thời gian: Múi giờ, Cửa sổ trượt, Phân vị và Kết hợp dữ liệu"
+    cases:
+      - index: 0
+        situation: "Nhóm BI cần báo cáo doanh số theo ngày trong giờ Việt Nam, nhưng dữ liệu sự kiện được ghi bằng UTC và người xem ở nhiều múi giờ; cần xác định ranh giới ngày, thời gian hiển thị và cách truy vấn khoảng thời gian."
+        resolve: "Luôn giữ dữ liệu lưu trong InfluxDB ở chuẩn `UTC`, và chỉ định tường minh múi giờ nghiệp vụ (`Asia/Ho_Chi_Minh`, UTC+7) ngay trong truy vấn tổng hợp ngày: dùng `tz('Asia/Ho_Chi_Minh')` ở cuối câu lệnh InfluxQL (`GROUP BY time(1d) ... tz('Asia/Ho_Chi_Minh')`), `timezone.location(name: \"Asia/Ho_Chi_Minh\")` (hoặc `option location = timezone.location(name: ...)` viết bằng `timezone.location(name: 'Asia/Ho_Chi_Minh')`) trong Flux, hoặc `AT TIME ZONE` + `DATE_BIN` theo offset +07:00 trong SQL để ranh giới ngày luôn cắt tại `00:00` giờ Việt Nam dù người xem dashboard mở trình duyệt từ bất kỳ múi giờ nào."
+        knowledge: "Múi giờ của trình duyệt chỉ làm thay đổi cách hiển thị nhãn trục X chứ không tự dịch ranh giới gom nhóm `1d` từ `00:00 UTC` sang `00:00 +07:00` (tức `17:00 UTC` ngày hôm trước); nếu không khai báo múi giờ trong câu truy vấn `GROUP BY time(1d)` / `aggregateWindow(every: 1d)`, doanh số từ 00:00–07:00 sáng giờ Việt Nam sẽ bị tính nhầm vào ngày hôm trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một công ty logistics muốn tính nhiệt độ trung bình trượt trong mười phút, nhưng thiết bị gửi mẫu không đều và đôi khi ngắt kết nối; nhóm phân tích phải chọn phép gộp phù hợp để không khiến đoạn thiếu dữ liệu bị coi là bình thường."
+        resolve: "Sử dụng hàm tính trung bình trượt theo cửa sổ thời gian thực (`timedMovingAverage(every: 1m, period: 10m)` trong Flux hoặc `RANGE BETWEEN INTERVAL '10 minutes' PRECEDING` trong SQL) kết hợp kiểm tra số lượng điểm tối thiểu (`count() >= min_samples`) trong cửa sổ 10 phút; nếu số điểm trong cửa sổ dưới ngưỡng tối thiểu do thiết bị mất kết nối, trả về `null` (hoặc gắn cờ `insufficient_data`) thay vì dùng `movingAverage(n: ...)` theo số lượng điểm vốn vô tình kéo giãn cửa sổ sang nhiều giờ khi mất sóng."
+        knowledge: "Phép trung bình trượt theo số lượng điểm (`n` mẫu gần nhất) bị biến dạng nghiêm trọng khi tần suất gửi mẫu không đều hoặc mất kết nối vì `10` mẫu có thể trải dài qua nhiều giờ; cửa sổ trượt theo thời gian thực (`timedMovingAverage`) kèm kiểm tra mật độ mẫu tối thiểu đảm bảo kết quả luôn phản ánh đúng độ tin cậy trong khung 10 phút."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội SRE cần so sánh percentile độ trễ giữa các dịch vụ trong khung một giờ, nhưng lấy trung bình các percentile từng phút lại cho kết quả sai lệch; cần thiết kế cách lưu và tổng hợp dữ liệu phục vụ mục tiêu này."
+        resolve: "Ngừng tính `mean()` trên các giá trị P95/P99 đã tổng hợp từng phút; thay vào đó thực hiện một trong hai cách: (1) tính `quantile(q: 0.99)` trực tiếp từ các điểm độ trễ thô trong khung 1 giờ (hoặc khi khối lượng quá lớn, lưu dữ liệu độ trễ dưới dạng **cumulative histogram buckets** theo chuẩn Prometheus/OpenTelemetry như các field `le_10ms`, `le_50ms`, `le_100ms` hoặc cấu trúc t-digest/DDSketch ở tầng thu thập rồi cộng tổng số đếm các bucket qua 60 phút và nội suy phân vị P99 trên histogram tổng)."
+        knowledge: "Về mặt toán học, phân vị (percentile/quantile) là phép toán phi tuyến và **không có tính chất cộng tính** (non-aggregatable): trung bình của 60 giá trị P99 từng phút gần như luôn nhỏ hơn rất nhiều so với P99 thực tế của toàn bộ 1 giờ (đặc biệt khi lưu lượng giữa các phút không đều); chỉ có dữ liệu thô hoặc histogram/sketch giữ thông tin phân phối mới tính đúng được phân vị ở bậc thời gian lớn hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Mạng cảm biến theo dõi mức nước muốn tính mức cao nhất trong một ngày và thời điểm xảy ra đỉnh, đồng thời loại phép đo lỗi; nhóm dữ liệu phải xây dựng điều kiện lọc và cách trả về đủ ngữ cảnh cho điểm cực trị."
+        resolve: "Lọc loại bỏ điểm đo lỗi trước bước tìm cực trị (ví dụ `WHERE water_level >= 0 AND water_level <= max_valid AND status = 'OK'`), sau đó dùng truy vấn giữ nguyên ngữ cảnh thời điểm xảy ra đỉnh: dùng `SELECT max(water_level)` (InfluxQL vốn tự động trả về đúng `time` của điểm cực đại khi chỉ chọn 1 hàm selector), hàm `max()` trong Flux (giữ nguyên cột `_time` và các cột của dòng đạt max) hoặc hàm `FIRST_VALUE` / `ROW_NUMBER() OVER (PARTITION BY day ORDER BY water_level DESC)` trong SQL để lấy đồng thời mức đỉnh, timestamp chính xác và trạm đo."
+        knowledge: "Trong truy vấn tổng hợp thời gian thông thường (như `GROUP BY time(1d)` với `mean`), mốc thời gian trả về là đầu hoặc cuối cửa sổ 1 ngày chứ không phải lúc đỉnh xuất hiện; các hàm selector (`max()`, `min()` trong InfluxQL/Flux khi tách khỏi phép biến đổi làm mất cột, hoặc window function trong SQL) mới giữ nguyên được `_time` gốc của sự kiện cực trị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dashboard hiển thị tốc độ tiêu thụ điện từ chỉ số công tơ tích lũy, nhưng khi thiếu bản ghi vài giờ thì tốc độ tức thời biến động bất thường; cần xác định cách suy ra tốc độ và diễn giải độ tin cậy khi dữ liệu thưa."
+        resolve: "Sử dụng hàm đạo hàm theo đơn vị thời gian thực (`non_negative_derivative(mean(kwh), 1h)` trong InfluxQL hoặc `derivative(unit: 1h, nonNegative: true)` trong Flux, hoặc `(val - prev_val) / EXTRACT(EPOCH FROM (ts - prev_ts)) * 3600` trong SQL) để luôn chia đúng cho khoảng thời gian trôi qua thực tế (`ΔkWh / Δt`), thay vì lấy hiệu số hai bản ghi liên tiếp giả định chu kỳ cố định; đồng thời hiển thị thêm khoảng thời gian giữa hai mẫu (`elapsed`) hoặc ngắt đường nối khi `Δt` vượt ngưỡng tối đa để tránh suy diễn công suất tức thời trên khoảng mất dữ liệu nhiều giờ thành giá trị bình thường."
+        knowledge: "Từ chỉ số công tơ tích lũy (energy kWh), tốc độ tiêu thụ (power kW) là đạo hàm theo thời gian `ΔE / Δt`; nếu chỉ dùng `difference` khi thiếu dữ liệu vài giờ, năng lượng cộng dồn của cả vài giờ sẽ trông như tiêu thụ trong một chu kỳ lấy mẫu, còn ngay cả khi dùng `derivative` chia cho `Δt` thì kết quả cũng chỉ là công suất trung bình trên cả đoạn gián đoạn chứ không phản ánh đỉnh tức thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Doanh nghiệp muốn so sánh cảnh báo máy móc với lịch bảo trì trong cơ sở dữ liệu quan hệ, nhưng metadata không nằm cùng kho time series; nhóm phân tích cần quyết định nơi kết hợp dữ liệu và giới hạn truy vấn đa nguồn."
+        resolve: "Tùy phiên bản và tần suất truy vấn: (1) cách phổ biến và ít nghẽn nhất là đồng bộ định kỳ lịch bảo trì/trạng thái bảo trì sang InfluxDB dưới dạng một measurement sự kiện nhẹ hoặc đẩy kết quả tổng hợp cảnh báo từ InfluxDB về tầng ứng dụng/BI (hoặc Grafana mixed data sources / SQL engine như Trino/DuckDB) để JOIN với CSDL quan hệ theo `machine_id` và khoảng thời gian; (2) nếu dùng Flux trên InfluxDB 2.x, có thể dùng `sql.from()` kéo bảng lịch bảo trì đã lọc gọn theo ngày rồi `join()` trong Flux, nhưng tránh kéo bảng quan hệ quá lớn vì Flux thực hiện join trên RAM của InfluxDB."
+        knowledge: "InfluxDB không phải là cơ sở dữ liệu quan hệ và không có chỉ mục khóa ngoại để thực hiện JOIN lớn hiệu quả trên hàng triệu bản ghi với bảng ngoài; thực hiện ghép nối ở tầng ứng dụng/BI hoặc làm giàu dữ liệu (enrichment) lúc thu thập/đẩy bản tóm tắt sang kho phân tích giúp tránh làm quá tải CPU và bộ nhớ của cụm time-series."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Truy vấn điểm cuối, Trực quan hóa dữ liệu lớn và Căn chỉnh chuỗi"
+    cases:
+      - index: 0
+        situation: "Một nhóm vận hành muốn lấy số đo gần nhất của mỗi cảm biến trong hàng trăm nghìn cảm biến, đồng thời phát hiện thiết bị không còn gửi dữ liệu; cần thiết kế cách truy vấn điểm cuối và phân biệt mất kết nối với giá trị bằng không."
+        resolve: "Thu hẹp cửa sổ tìm kiếm bằng điều kiện thời gian hợp lý (ví dụ `WHERE time > now() - 24h` thay vì quét toàn bộ lịch sử) khi chạy `SELECT last(value) ... GROUP BY sensor_id` (InfluxQL) hoặc `last()` (Flux) hoặc `DISTINCT ON / ORDER BY time DESC` (SQL), và kiểm tra trực tiếp `timestamp` của điểm cuối cùng trả về so với `now()`: nếu `now() - last_time > timeout_threshold` thì đánh dấu thiết bị `OFFLINE / STALE` (phân biệt hoàn toàn với thiết bị vẫn gửi `value = 0` đúng nhịp). Với hàng trăm nghìn cảm biến cần màn hình trạng thái tức thời, duy trì cache điểm cuối (như Redis hoặc `Last-Value Cache` trong InfluxDB 3) khi ghi qua Telegraf/gateway thay vì quét 100.000 series mỗi vài giây."
+        knowledge: "Truy vấn `last()` không giới hạn khoảng thời gian trên hàng trăm nghìn `series` buộc InfluxDB mở tất cả các shard cũ để tìm xem cảm biến đã tắt từ nhiều tháng trước còn dữ liệu hay không, gây chậm nghiêm trọng; đồng thời chỉ khi kiểm tra tuổi của `_time` điểm cuối (thay vì giá trị `0`) mới phân biệt được mất kết nối với số đo bằng không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Dashboard nhiệt độ cần vẽ biểu đồ cả năm nhưng gửi hàng triệu điểm về trình duyệt khiến trang bị treo; nhóm kỹ thuật phải chọn độ phân giải truy vấn theo khoảng thời gian và giữ được các đỉnh nhiệt bất thường."
+        resolve: "Áp dụng tổng hợp động theo độ rộng khung hiển thị (như biến `$__interval` trong Grafana kết hợp `GROUP BY time($__interval)` / `aggregateWindow(every: v.windowPeriod)`) để số điểm trả về trình duyệt luôn nằm trong khoảng 500–2.000 điểm thay vì hàng triệu điểm thô, và truy vấn từ bucket đã downsample cho khung thời gian dài 1 năm. Quan trọng nhất, thay vì chỉ vẽ `mean(temp)` (vốn làm phẳng mất các đỉnh nóng đột biến), hãy tính và vẽ đồng thời **ba đường `min()`, `mean()`, `max()`** (hoặc dùng dải min–max band) trên mỗi cửa sổ thời gian để không bao giờ đánh mất đỉnh bất thường."
+        knowledge: "Độ phân giải màn hình chỉ hiển thị được vài nghìn pixel theo chiều ngang nên trả về hàng triệu điểm dữ liệu thô vừa làm treo trình duyệt vừa vô nghĩa về thị giác; tuy nhiên phép lấy trung bình `mean()` theo cửa sổ lớn (như 6 giờ hoặc 1 ngày) sẽ triệt tiêu các gai nhiệt độ ngắn hạn, nên cần giữ `max()`/`min()` để bảo toàn cực trị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Kỹ sư vận hành cần tính thời gian máy vượt ngưỡng rung cho từng ca làm việc, nhưng ca đêm băng qua hai ngày lịch; cần xử lý cửa sổ thời gian và các lần đo sát biên ca."
+        resolve: "Không nhóm cứng theo ngày lịch UTC (`time(1d)`); thay vào đó xác định biên ca tường minh theo giờ địa phương (ví dụ ca đêm từ `22:00` ngày D đến `06:00` ngày D+1 theo múi giờ nhà máy) bằng cách lọc phạm vi `[start_ca, end_ca)` hoặc dùng `date.truncate` sau khi dịch offset lùi/tiến (ví dụ trừ 6 giờ hoặc 22 giờ để ánh xạ toàn bộ ca đêm về cùng một `shift_date` trước khi `GROUP BY`). Tính thời lượng vượt ngưỡng bằng hàm `stateDuration()` (Flux) hoặc tổng hợp hiệu thời gian giữa các điểm hợp lệ nằm gọn trong ranh giới ca, xử lý cắt biên chính xác tại `22:00` và `06:00`."
+        knowledge: "Các hàm phân nhóm lịch mặc định (`1d`) luôn cắt tại `00:00`, làm một ca đêm bị xé đôi sang hai ngày khác nhau; kỹ thuật dịch trục thời gian theo độ lệch ca (shift offset) hoặc đánh nhãn `shift_id` theo quy tắc biên `[start, end)` nửa mở bảo đảm điểm đo sát biên `22:00` và `06:00` không bị tính trùng hoặc bỏ sót."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống giám sát cần nhóm dữ liệu theo tầng tòa nhà và đo sự chênh lệch giữa cảm biến trong cùng phòng, nhưng không phải cảm biến nào cũng gửi cùng timestamp; nhóm dữ liệu phải xác định cách căn chỉnh chuỗi."
+        resolve: "Trước khi tính hiệu số giữa các cảm biến cùng phòng, căn chỉnh (align) tất cả chuỗi về cùng một lưới thời gian chung bằng cửa sổ rời rạc (ví dụ `aggregateWindow(every: 1m, fn: mean)` trong Flux, `GROUP BY time(1m)` trong InfluxQL, hoặc `DATE_BIN('1 minute', time, ...)` trong SQL) sao cho mọi cảm biến đều có cùng timestamp làm tròn theo phút, rồi mới thực hiện phép `join` / `pivot` theo `(room, _time)` hoặc `spread()` / `max() - min()` trên từng phòng/tầng."
+        knowledge: "Các chuỗi thời gian bất đồng bộ có timestamp lệch nhau vài mili-giây đến vài giây sẽ không khớp nhau khi so sánh trực tiếp theo `_time` (`join` sẽ cho kết quả rỗng); làm tròn về cùng bucket thời gian cố định (time bucketing / resampling) tạo ra trục thời gian đồng bộ để thực hiện các phép toán liên chuỗi theo phòng và tầng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nền tảng gọi video thu thập tỷ lệ mất gói từ nhiều khu vực, các sample đến không đều và có nhiều loại thiết bị; nhóm phân tích cần chọn trọng số tổng hợp để báo cáo không thiên lệch vì thiết bị gửi quá thường xuyên."
+        resolve: "Áp dụng **tổng hợp hai bậc (two-stage aggregation)** thay vì tính trung bình phẳng trên toàn bộ mẫu thô: bước 1 tính tỷ lệ mất gói trung bình của từng thiết bị (hoặc từng phiên gọi) trong cửa sổ thời gian bằng `GROUP BY device_id, time(5m)`; bước 2 mới lấy trung bình (hoặc trung bình có trọng số theo số gói tin gửi đi của mỗi phiên nếu có trường `packets_sent`) giữa các thiết bị trong cùng khu vực (`GROUP BY region`). Như vậy một thiết bị gửi mẫu mỗi 1 giây sẽ có trọng số ngang bằng thiết bị gửi mỗi 30 giây."
+        knowledge: "Khi lấy `mean(packet_loss)` trực tiếp trên tập mẫu thô của cả khu vực, thiết bị gửi 60 mẫu/phút sẽ chi phối gấp 30 lần so với thiết bị gửi 2 mẫu/phút (sampling frequency bias); tổng hợp theo từng thực thể trước rồi mới tổng hợp cấp khu vực (hoặc tính tỷ lệ `sum(lost_packets) / sum(total_packets)`) loại bỏ hoàn toàn sai lệch này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội kỹ thuật dùng Grafana truy vấn InfluxDB cho bảng điều khiển hàng trăm ô, một số ô lại quét toàn bộ lịch sử dù chỉ cần 15 phút gần nhất; cần xác định cách giới hạn khoảng thời gian, tag và độ phân giải của truy vấn."
+        resolve: "Kiểm tra và sửa toàn bộ panel trên Grafana bắt buộc phải chứa bộ lọc thời gian của dashboard (`WHERE $timeFilter` trong InfluxQL, `range(start: v.timeRangeStart, stop: v.timeRangeStop)` trong Flux, hoặc `$__timeFilter(time)` trong SQL) để không ô nào quét toàn bộ lịch sử khi chỉ xem 15 phút; luôn lọc chặt theo `tags` qua biến template (tránh regex `=~ /.*/` rộng khi không cần), dùng `GROUP BY time($__interval)` để giới hạn số điểm trả về, và tắt làm mới quá dày hoặc tách bớt panel ít dùng sang dashboard phụ để giảm tải đồng thời lên InfluxDB."
+        knowledge: "InfluxDB phân vùng lưu trữ vật lý thành các `shard` (hoặc tệp Parquet) theo thời gian; một truy vấn thiếu điều kiện `time >= ...` phải mở toàn bộ các shard lịch sử trên đĩa, và hàng trăm panel chạy đồng thời không có giới hạn độ phân giải sẽ nhanh chóng làm cạn CPU, I/O và gây timeout toàn bộ cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Thu thập dữ liệu với Telegraf: Plugins, Parsers và Bộ đệm mất kết nối"
+    cases:
+      - index: 0
+        situation: "Công ty vận tải muốn nhận metrics hệ điều hành từ hàng trăm máy chủ bằng Telegraf, nhưng mỗi máy có số lượng ổ đĩa và giao diện mạng khác nhau; cần cấu hình thu thập thống nhất mà vẫn phân biệt từng tài nguyên."
+        resolve: "Sử dụng một mẫu cấu hình Telegraf chuẩn (`agent` + các input chuẩn như `inputs.cpu`, `inputs.mem`, `inputs.disk`, `inputs.diskio`, `inputs.net`) không liệt kê cứng từng tên ổ đĩa/card mạng, để các plugin tự động phát hiện mọi thiết bị trên từng máy và gắn định danh tài nguyên vào `tag` (`device`, `mountpoint`, `interface`) kèm `host` và `env`/`region` từ biến môi trường; dùng tham số `ignore_fs` hoặc `interfaces` dạng wildcard/exclude để loại bỏ các ổ ảo (`tmpfs`, `overlay`) hay giao diện loopback nhiễu trên diện rộng."
+        knowledge: "Các plugin hệ thống của Telegraf tự động duyệt tài nguyên cục bộ của mỗi host và xuất ra các chuỗi tách biệt nhờ gắn tên tài nguyên (`device`, `interface`) làm `tag`; kết hợp cấu hình mẫu thống nhất với `global_tags` đọc từ biến môi trường giúp triển khai hàng loạt qua Ansible/Chef/DaemonSet mà không cần cấu hình riêng cho từng máy chủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhà máy muốn dùng Telegraf nhận bản tin MQTT từ hàng nghìn thiết bị, payload có nhiều phiên bản và đôi khi thiếu timestamp; nhóm tích hợp phải thiết kế parser, nhận diện nguồn và quy tắc gán thời gian."
+        resolve: "Cấu hình `inputs.mqtt_consumer` dùng `topic_parsing` để trích xuất định danh thiết bị/khu vực từ cấu trúc topic (như `factory/+/line/+/device/+`) thành `tags` đáng tin cậy; đối với payload JSON đa phiên bản, dùng `json_v2` parser (hoặc chạy nhiều `mqtt_consumer` theo nhánh topic phiên bản `v1`/`v2`) để ánh xạ đúng field và khai báo `timestamp_path` cùng `timestamp_format` cho bản tin có giờ đo, còn với bản tin thiếu timestamp thì để parser/Telegraf gán thời điểm nhận tại broker kèm tag `timestamp_source` nếu cần phân biệt."
+        knowledge: "Parser `json_v2` trong Telegraf cho phép khai báo tường minh từng field, tag và đường dẫn trích xuất timestamp linh hoạt trên cấu trúc lồng nhau, đồng thời `topic_parsing` tận dụng chủ đề MQTT để gắn metadata nguồn chuẩn xác ngay cả khi định dạng payload giữa các phiên bản firmware khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội vận hành mạng cần lấy dữ liệu SNMP từ router nhiều hãng thông qua Telegraf, nhưng tên interface và đơn vị bộ đếm không nhất quán; cần xây dựng cách chuẩn hóa measurement và tags để so sánh các thiết bị."
+        resolve: "Khai báo tường minh `name` và `field.name` thống nhất trong `inputs.snmp` cho từng nhóm thiết bị/vendor (thay vì để tên thô từ MIB khác nhau như `ifHCInOctets` vs tên riêng hãng), đặt `tag` chuẩn `vendor`, `device_model`, `ifName`/`ifAlias`; sử dụng `processors.rename` hoặc `processors.starlark` trong Telegraf để chuẩn hóa tên measurement/field/tag và quy đổi đơn vị bộ đếm (ví dụ từ bit/KB sang `bytes` hoặc `bps`) về cùng chuẩn trước khi ghi vào InfluxDB."
+        knowledge: "Các thiết bị SNMP đa hãng thường trả về tên OID/MIB và đơn vị đếm khác nhau (32-bit vs 64-bit counter, byte vs kilobyte); nếu không chuẩn hóa ở tầng Telegraf processor trước khi ghi vào InfluxDB, mỗi hãng sẽ rơi vào một measurement hoặc field khác nhau và khiến dashboard so sánh toàn mạng bị sai lệch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhà máy có bộ điều khiển công nghiệp cung cấp phép đo qua gateway, nhóm vận hành muốn đưa dữ liệu vào InfluxDB qua Telegraf; cần xác định plugin đầu vào thích hợp, tần suất polling và phương án xử lý khi gateway ngắt kết nối."
+        resolve: "Chọn input plugin khớp giao thức công nghiệp của gateway (`inputs.opcua`, `inputs.modbus` hoặc `inputs.mqtt_consumer` nếu gateway đẩy MQTT), đặt `interval` polling phù hợp với chu kỳ thay đổi của PLC và năng lực tải của gateway (tránh polling quá nhanh làm treo PLC, cấu hình `timeout` nhỏ hơn `interval`), và khi gateway ngắt kết nối thì giữ nguyên cơ chế retry của Telegraf kết hợp xuất metric tự giám sát (`inputs.internal` hoặc trạng thái kết nối gateway) để phát cảnh báo mất kết nối công nghiệp kịp thời (không ghi giá trị giả `0`)."
+        knowledge: "Các bộ điều khiển công nghiệp (PLC/RTU) có tài nguyên CPU và băng thông kết nối rất hạn chế so với máy chủ IT; đặt `interval` và `timeout` hợp lý trên `inputs.modbus`/`inputs.opcua` giúp tránh làm nghẽn chu kỳ quét điều khiển thời gian thực của nhà máy trong khi vẫn phát hiện được sự cố đứt kết nối gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Doanh nghiệp ghi số liệu từ cơ sở dữ liệu giao dịch thành metrics mỗi phút, nhưng truy vấn nguồn chậm dần khi số bản ghi tăng; nhóm kỹ thuật phải thiết kế pipeline Telegraf mà không gây quá tải hệ thống giao dịch."
+        resolve: "Ngừng chạy truy vấn tổng hợp toàn bảng mỗi phút lên primary OLTP: trỏ plugin truy vấn (`inputs.sql` / `inputs.postgresql` / `inputs.mysql`) vào **read replica** của CSDL giao dịch, thu hẹp câu lệnh SQL chỉ quét cửa sổ tăng dần vài phút gần nhất (lọc theo cột thời gian `updated_at` có index) hoặc đọc từ bảng tổng hợp/view nhẹ thay vì `COUNT(*)` toàn bảng; cân nhắc chuyển sang mô hình đẩy sự kiện (push metrics qua StatsD/OpenTelemetry/Kafka khi ứng dụng xử lý giao dịch) nếu tải đọc DB vẫn cao."
+        knowledge: "Các plugin SQL của Telegraf thực thi định kỳ câu lệnh `SELECT` mỗi `interval`; nếu truy vấn không có điều kiện lọc theo thời gian trên cột có index thì thời gian quét sẽ tăng tuyến tính theo kích thước bảng giao dịch, nhanh chóng vượt quá `interval` (chồng chéo truy vấn) và gây nghẽn I/O/CPU cho hệ thống OLTP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nhóm nền tảng thu gom log ứng dụng dạng JSON qua Telegraf, có trường chứa chuỗi và số thay đổi kiểu theo từng bản phát hành; cần xác định parser, type conversion và cách kiểm tra lỗi trước khi ghi."
+        resolve: "Trong Telegraf, cấu hình `json_v2` parser khai báo tường minh kiểu dữ liệu (`field` với `type = \"float\"` / `\"int\"` / `\"string\"` dùng nháy đơn hoặc mô tả kiểu rõ ràng) hoặc kết hợp `processors.converter` để ép kiểu cố định những trường có nguy cơ biến đổi giữa các bản phát hành; đồng thời tách tên trường nếu ngữ nghĩa thay đổi hoàn toàn, bật `inputs.internal` giám sát `internal_write` / `metrics_rejected` và kiểm thử cấu hình trên mẫu log của bản phát hành mới bằng `telegraf --test` trước khi rollout."
+        knowledge: "Nếu để parser tự suy luận kiểu động từ JSON (ví dụ bản v1 gửi `\"code\": 200` kiểu số nhưng bản v2 gửi `\"code\": \"200\"` kiểu chuỗi), InfluxDB sẽ từ chối điểm dữ liệu mới với lỗi `field type conflict` trong cùng shard; ép kiểu cố định ở `processors.converter` và kiểm thử `--test` ngăn chặn rớt dữ liệu im lặng lúc phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhà cung cấp IoT có hàng trăm Telegraf agent đẩy dữ liệu qua mạng di động, đường truyền mất kết nối vài giờ; cần đánh giá bộ đệm, khả năng gửi lại và giới hạn mất dữ liệu khi agent khởi động lại."
+        resolve: "Tăng `metric_buffer_limit` tương ứng với dung lượng RAM cho phép cho khoảng đệm ngắn hạn và kích hoạt **bộ đệm bền vững trên đĩa** (`buffer_strategy = \"disk\"` với `buffer_directory` trên Telegraf bản mới, hoặc cấu hình dung lượng đệm đĩa phù hợp để giữ điểm đo suốt nhiều giờ mất mạng ngay cả khi agent khởi động lại); thiết lập thứ tự gửi lại và giới hạn `metric_batch_size` để khi mạng di động có lại, agent xả dữ liệu tồn theo nhịp vừa phải mà không làm nghẽn băng thông 4G hay đánh sập InfluxDB đích."
+        knowledge: "Mặc định Telegraf sử dụng bộ đệm trong bộ nhớ (`metric_buffer_limit` theo vòng tròn FIFO): khi mất kết nối quá lâu, dữ liệu cũ nhất trong buffer sẽ bị ghi đè mất dần và toàn bộ buffer trong RAM sẽ mất trắng nếu tiến trình Telegraf khởi động lại hoặc thiết bị mất điện; chuyển sang `disk` buffer khắc phục được rủi ro mất dữ liệu khi restart trong giới hạn dung lượng ổ đĩa cục bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Vận hành Telegraf: Batch, Backpressure, Processor và Lọc dữ liệu"
+    cases:
+      - index: 0
+        situation: "Trong giờ cao điểm, Telegraf nhận dữ liệu nhanh hơn tốc độ InfluxDB xử lý, làm hàng đợi nội bộ tăng và metrics tới muộn; nhóm vận hành phải cân bằng batch size, flush interval và khả năng backpressure."
+        resolve: "Tinh chỉnh các tham số `[agent]` và `[[outputs.influxdb_v2]]`: tăng `metric_batch_size` (ví dụ lên 5.000–10.000 điểm mỗi request HTTP thay vì gửi từng gói quá nhỏ), điều chỉnh `flush_interval` + `flush_jitter` để tránh các agent đồng loạt xả dữ liệu cùng mili-giây, bật nén `content_encoding = \"gzip\"` giảm băng thông và kiểm tra `timeout` đầu ra; nếu InfluxDB vẫn là nút nghẽn ở tầng ingest, đặt hàng đợi trung gian (như Kafka) trước cụm Telegraf consumer mở rộng ngang và theo dõi các chỉ số `internal_agent` / `internal_write` để phát hiện tình trạng buffer đầy sớm."
+        knowledge: "Gửi quá nhiều batch nhỏ tạo chi phí overhead HTTP và khóa ghi liên tục ở InfluxDB, trong khi `metric_batch_size` quá lớn gây tăng độ trễ và nguy cơ timeout HTTP khi cụm chậm; cân bằng batch size, thêm `flush_jitter` phân tán tải đỉnh và mở rộng song song đầu ra giúp giải tỏa backpressure hiệu quả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một doanh nghiệp đặt Telegraf ở nhiều khu vực để ghi về cùng InfluxDB, nhưng một số agent gắn sai tag khu vực do cấu hình được sao chép; cần thiết kế nguồn metadata và quy trình phát hiện bản ghi bị phân loại sai."
+        resolve: "Không điền cứng giá trị `region` bằng tay trong tệp cấu hình sao chép giữa các máy; lấy `region`/`az` tự động từ nguồn chân lý tại chỗ (biến môi trường do orchestration/cloud-init cấp, instance metadata service hoặc tệp tag cục bộ sinh từ IaC/Ansible theo đúng inventory), dùng `global_tags` đọc biến môi trường `${REGION}`; đồng thời kiểm tra định kỳ các series có một `host` xuất hiện dưới hai `region` khác nhau để phát hiện và xử lý ngay cấu hình copy nhầm."
+        knowledge: "Sao chép thủ công tệp cấu hình chứa `tag` tĩnh rất dễ tạo ra hai vùng khác nhau mang cùng danh tính hoặc một `host` gửi dữ liệu nhảy qua lại giữa hai `region`, vừa làm sai lệch báo cáo khu vực vừa nhân đôi `series cardinality`; tự động hóa metadata theo nguồn hạ tầng (IaC/env) loại bỏ lỗi cấu hình thủ công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hệ thống Telegraf có nhiều input plugin cùng cung cấp tag tên host nhưng ý nghĩa khác nhau, gây đè giá trị sau xử lý; nhóm tích hợp phải xác định thứ tự processor và quy tắc đổi tên tag."
+        resolve: "Tách biệt nguồn tag bằng cách đặt `namepass` / `tagpass` và thứ tự thực thi tường minh `order` trên từng `[[processors.rename]]` (hoặc cấu hình `override = true` có chọn lọc và `tags` ngay tại input plugin): đổi tên `host` của từng plugin đặc thù thành tên mang ngữ nghĩa rõ ràng (như `target_host`, `broker_host`, `exporter_host`) ngay sau khi thu thập, còn giữ `host` chuẩn của `agent` để định danh máy chạy Telegraf. Kiểm tra kết quả chuỗi Line Protocol đầu ra bằng `telegraf --test`."
+        knowledge: "Mặc định `agent` của Telegraf gắn tag `host` (hostname của máy chạy agent) lên mọi metric trừ khi cấu hình `omit_hostname = true` hoặc input plugin tự sinh tag `host` ghi đè; khi nhiều input cùng dùng tên `host` cho mục đích khác nhau và chạy qua processor không có `order` và `namepass` rõ ràng, giá trị tag sẽ bị ghi đè lẫn lộn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhà cung cấp SaaS muốn thu metrics từ ứng dụng khách hàng mà không để lộ token ghi của toàn bộ tổ chức; cần thiết kế đường nhận dữ liệu, phạm vi quyền và cách xoay vòng thông tin xác thực của Telegraf."
+        resolve: "Không cấp token InfluxDB cấp tổ chức (all-access) cho ứng dụng hay Telegraf phía khách hàng: đặt một **cổng thu thập trung gian (ingestion proxy/gateway hoặc Telegraf tập trung ở phía SaaS)** nhận metrics từ khách hàng bằng API key/mTLS riêng của từng khách hàng và tự gắn tag `tenant_id` xác thực được phía server, rồi chỉ gateway nội bộ mới giữ token ghi InfluxDB có quyền giới hạn đúng vào bucket đích (`write` only). Nếu khách hàng tự chạy Telegraf gửi thẳng, cấp cho mỗi khách hàng một token chỉ có quyền `WRITE` vào đúng `bucket` riêng của họ và dùng secret manager xoay vòng định kỳ."
+        knowledge: "InfluxDB token với quyền ghi phạm vi rộng hoặc chia sẻ chung toàn tổ chức nếu bị rò rỉ từ client khách hàng cho phép kẻ tấn công ghi giả mạo dữ liệu sang tenant khác hoặc gây nhiễu hệ thống; áp dụng đặc quyền tối thiểu (write-only scoped token) kết hợp tầng gateway xác thực tách biệt giúp cô lập hoàn toàn rủi ro lộ thông tin xác thực lõi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội DevOps thay đổi cấu hình Telegraf trong giờ làm việc khiến số đo CPU bị nhân đôi từ hai agent chạy song song; cần có quy trình rollout và cách phát hiện nguồn ghi trùng."
+        resolve: "Chuẩn hóa quy trình triển khai cấu hình qua hệ thống quản lý dịch vụ duy nhất (systemd/Kubernetes DaemonSet) có cơ chế kiểm tra tính hợp lệ (`telegraf --config ... --test`) và `reload`/`restart` nguyên tử (tránh chạy thêm tiến trình thủ công `telegraf &` khi dịch vụ hệ thống vẫn đang chạy); gắn thêm tag `agent_id` hoặc theo dõi `internal_agent` và độ ổn định chu kỳ điểm trong mỗi cửa sổ 1 phút (nếu số điểm trên mỗi series tăng gấp đôi đột ngột so với `interval`, cảnh báo có hai nguồn ghi đồng thời)."
+        knowledge: "Vì InfluxDB cho phép nhiều nguồn ghi vào cùng một `series`, nếu hai tiến trình Telegraf chạy song song trên cùng host với timestamp lệch nhau vài mili-giây hoặc giây, chúng sẽ tạo ra số lượng điểm gấp đôi trên cùng chuỗi (làm tăng gấp đôi giá trị `count()` và sai lệch tốc độ ghi) chứ không tự ghi đè nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một mạng lưới trạm khí tượng gửi dữ liệu hàng giờ theo lô sau khi kết nối vệ tinh được phục hồi, khiến timestamp cũ xuất hiện sau dashboard mới; nhóm xử lý cần thiết kế cơ chế backfill và cách phân biệt lúc đo với lúc nhận."
+        resolve: "Giữ `timestamp` gốc của điểm đo (event time) để dữ liệu lịch sử quay về đúng vị trí theo giờ đo thực tế trên chuỗi thời gian, đồng thời gắn thêm `field` `received_at` (thời điểm nhận tại trạm trung tâm) nếu cần kiểm toán độ trễ truyền vệ tinh; đặt `retention` của bucket đủ dài so với độ trễ vệ tinh tối đa để dữ liệu gửi bù không bị từ chối/xóa, và cấu hình cảnh báo lẫn dashboard cập nhật lại (hoặc chạy tác vụ tổng hợp lại các giờ vừa nhận bổ sung) khi có lô dữ liệu muộn về."
+        knowledge: "InfluxDB chấp nhận ghi các điểm dữ liệu có timestamp trong quá khứ (out-of-order / late-arriving data) miễn là vẫn nằm trong khoảng `retention` của bucket và tự động sắp xếp lại vào đúng `shard` thời gian tương ứng; tuy nhiên các dashboard hoặc task chạy trước thời điểm dữ liệu vệ tinh về sẽ bỏ sót số liệu nếu không có cơ chế nhận biết điểm đến muộn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhà máy dùng Telegraf để thu thông tin nhiều loại cảm biến nhưng chỉ muốn giữ metrics phục vụ vận hành, còn dữ liệu debug có thể bỏ; nhóm kỹ thuật cần cấu hình lọc trước khi ghi để tránh tăng chi phí lưu trữ."
+        resolve: "Cấu hình bộ lọc ngay tại tầng Telegraf bằng `namepass` / `namedrop`, `fieldinclude` / `fieldexclude` và `tagpass` / `tagdrop` trực tiếp trên các `[[inputs.*]]` hoặc `[[outputs.*]]` (ví dụ loại bỏ mọi measurement/field có hậu tố `_debug` hoặc không thuộc danh sách metric vận hành đã duyệt). Đưa cấu hình lọc vào quản lý phiên bản (GitOps) và kiểm tra bằng `telegraf --test` trước khi áp dụng để bảo đảm không cắt nhầm metric dùng cho cảnh báo."
+        knowledge: "Lọc bỏ dữ liệu debug ngay tại Telegraf trước khi đóng gói gửi đi giúp tiết kiệm đồng thời băng thông mạng, tải ghi (write IOPS), dung lượng đĩa lưu trữ và chi phí `series cardinality` của InfluxDB, thay vì ghi hết vào database rồi mới xóa hoặc bỏ qua lúc truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Chính sách lưu giữ (Retention), Downsampling và Truy vấn đa độ phân giải"
+    cases:
+      - index: 0
+        situation: "Công ty đo năng lượng lưu mẫu từng giây để điều khiển thiết bị, nhưng báo cáo kinh doanh chỉ cần tổng hợp mỗi giờ trong nhiều năm; nhóm kiến trúc phải thiết kế retention và downsampling để đáp ứng cả hai nhu cầu."
+        resolve: "Tách thành hai `bucket` (hoặc hai `retention policy`): bucket `energy_raw` lưu mẫu 1 giây với `retention` ngắn (ví dụ 7–30 ngày) phục vụ điều khiển và chẩn đoán chi tiết; bucket `energy_hourly` lưu dữ liệu đã tổng hợp mỗi giờ với `retention` nhiều năm (ví dụ 5 năm hoặc vô hạn). Thiết lập pipeline **downsampling** định kỳ (bằng InfluxDB `Task` chạy Flux trên v2, `Continuous Query` trên v1, hoặc job SQL/Telegraf aggregator trên v3) đọc cửa sổ 1 giờ từ `energy_raw` để tính `sum`/`mean`/`min`/`max` và ghi vào `energy_hourly`."
+        knowledge: "Giữ mẫu 1 giây cho hàng nghìn đồng hồ trong nhiều năm tiêu tốn dung lượng khổng lồ và làm chậm các truy vấn báo cáo năm; mô hình hai tầng `raw (ngắn hạn)` kết hợp `downsampled (dài hạn)` giảm kích thước dữ liệu tới 3.600 lần cho báo cáo kinh doanh mà vẫn giữ nguyên độ mịn 1 giây cho tác vụ điều khiển gần thời gian thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng theo dõi vận tải lưu GPS mỗi vài giây trong 30 ngày, nhưng sau đó chỉ được giữ thống kê hành trình 12 tháng; cần xác định thời hạn dữ liệu thô, dữ liệu tổng hợp và dấu mốc xóa tự động."
+        resolve: "Tạo bucket `gps_raw` đặt `retention = 30d` (kết hợp `shardGroupDuration` 1 ngày nếu dùng v1/v2 để xóa gọn các shard hết hạn mà không tốn I/O từng điểm) và bucket `trip_stats` đặt `retention = 365d` lưu bản ghi tổng hợp theo hành trình/giờ (quãng đường, vận tốc trung bình/tối đa, số điểm dừng) được sinh định kỳ từ `gps_raw` trước khi dữ liệu 30 ngày hết hạn. Kiểm tra độ trễ chạy task downsampling luôn nằm gọn trước mốc 30 ngày để không mất dữ liệu trước khi tổng hợp."
+        knowledge: "Chính sách lưu giữ (`retention`) trong InfluxDB hoạt động bằng cách tự động loại bỏ các `shard` (phân mảnh theo thời gian) khi toàn bộ dữ liệu trong shard đã vượt quá thời hạn; đặt `shardGroupDuration` phù hợp (ví dụ `1d` cho retention `30d`) giúp việc xóa tự động diễn ra sạch sẽ đúng mốc 30 ngày mà không phải giữ dư một khối dữ liệu cũ quá lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Bộ phận vận hành áp cùng chính sách retention cho mọi measurement, khiến metrics giao dịch quan trọng bị xóa sớm hơn yêu cầu kiểm toán; nhóm dữ liệu phải tổ chức bucket hoặc vùng lưu theo vòng đời dữ liệu."
+        resolve: "Phân loại các measurement theo yêu cầu lưu giữ (compliance/SLA) và tách vào các `bucket` riêng biệt (trong InfluxDB 2.x/3) hoặc `retention policy` riêng biệt (trong InfluxDB 1.x), ví dụ `infra_metrics_30d`, `app_perf_90d`, `payment_audit_5y`; cấu hình định tuyến ở Telegraf bằng `namepass` gắn với từng `[[outputs.influxdb_v2]]` trỏ tới đúng bucket đích. Khôi phục dữ liệu giao dịch đã mất từ bản sao lưu gần nhất nếu có."
+        knowledge: "Trong InfluxDB 2.x/3, chính sách `retention` được áp dụng ở cấp độ **bucket** (hoặc database/retention policy ở v1) chứ không áp dụng riêng cho từng `measurement` bên trong cùng một bucket; do đó các dữ liệu có vòng đời lưu giữ và yêu cầu kiểm toán khác nhau bắt buộc phải tách sang các bucket khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống khí tượng đã tổng hợp trung bình theo giờ, nhưng cảnh báo nhiệt độ quá cao phụ thuộc đỉnh trong khoảng vài giây; đội phân tích phải lựa chọn phép downsampling giữ được thông tin về giá trị cực trị."
+        resolve: "Không chỉ lưu một hàm `mean` duy nhất khi downsample theo giờ; sửa pipeline downsampling để xuất đồng thời nhiều field tóm tắt cho cùng một chỉ số: `temp_mean`, `temp_max`, `temp_min`, `temp_count` (và các ngưỡng phân vị nếu cần) vào bucket tổng hợp dài hạn, đồng thời thiết lập cảnh báo nhiệt độ cao chạy trực tiếp trên dữ liệu thô gần thời gian thực (trong bucket ngắn hạn) hoặc dựa trên field `temp_max` thay vì `temp_mean`."
+        knowledge: "Phép lấy trung bình (`mean`) làm mịn dữ liệu và che giấu các gai cực trị ngắn hạn (ví dụ đỉnh nhiệt kéo dài 10 giây có thể bị pha loãng hoàn toàn trong trung bình 3.600 giây); lưu bộ thống kê tổng hợp đa chỉ số (`min`, `max`, `mean`, `count`) lúc downsample bảo toàn chính xác biên độ biến động cực trị cho phân tích dài hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nền tảng quan trắc có dashboard lấy dữ liệu thô cho bảy ngày gần nhất và dữ liệu downsample cho ba năm trước, nhưng đồ thị bị nhảy ở ranh giới nguồn; cần xác định cách truy vấn hai độ phân giải và tránh đếm trùng."
+        resolve: "Thiết lập điểm cắt thời gian cố định và rõ ràng (ví dụ `cutoff = now() - 7d` làm tròn về đầu giờ hoặc đầu ngày để khớp đúng biên cửa sổ downsample): truy vấn bucket `downsample` chỉ trong khoảng `[start, cutoff)` và truy vấn bucket `raw` (có áp dụng hàm tổng hợp tương đồng cùng độ phân giải hiển thị) trong khoảng `[cutoff, stop]`, sau đó nối hai luồng bằng `union()` (Flux/SQL) và **áp dụng cùng một công thức biến đổi/đơn vị** cho cả hai nửa (nhất là cẩn thận nếu dùng `count`/`sum` so với `mean`, không trộn giá trị thô chưa gom nhóm với giá trị đã tổng hợp giờ tại ranh giới)."
+        knowledge: "Đồ thị bị nhảy bậc tại ranh giới 7 ngày thường do hai nguyên nhân: (1) khoảng thời gian truy vấn ở hai bucket chồng lấn làm đếm trùng dữ liệu vùng biên, hoặc (2) một bên lấy giá trị thô/độ phân giải 10 giây còn bên kia lấy giá trị đã gom nhóm theo giờ dẫn đến sự khác biệt về biên độ đỉnh hay tổng tích lũy trên mỗi điểm vẽ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Backfill lịch sử, Lưu trữ lạnh, Xóa dữ liệu và Chuyển đổi đơn vị"
+    cases:
+      - index: 0
+        situation: "Công ty năng lượng cần tính lại dữ liệu tổng hợp của tháng trước vì một trạm gửi muộn hàng nghìn điểm đo; nhóm dữ liệu phải xác định tác động lên dữ liệu đã downsample và cách xử lý các khoảng cần tính lại."
+        resolve: "Khoanh vùng chính xác khoảng thời gian và `station_id` bị ảnh hưởng bởi lô dữ liệu gửi muộn (từ `min_ts` đến `max_ts` của lô), sau đó chạy tác vụ **re-aggregation / backfill** tính lại các cửa sổ giờ/ngày trong đúng khoảng `[min_ts, max_ts]` đó cho `station_id` liên quan và ghi đè lại vào bucket downsample (vì trùng `(measurement, tags, timestamp)` ở bucket downsample sẽ tự động cập nhật giá trị mới thay cho giá trị tổng hợp thiếu trước đó). Lưu ý nếu trạm gửi muộn rơi vào quá khứ vượt quá retention của bucket `raw`, cần nạp tạm vào bucket backfill hoặc tính gộp trước khi dữ liệu thô bị xóa."
+        knowledge: "Các task downsampling chạy định kỳ theo cửa sổ trượt gần `now()` (ví dụ mỗi giờ chạy cho 1–2 giờ vừa qua) sẽ không tự quay lại tính lại dữ liệu tháng trước khi có điểm đến muộn; nhờ cơ chế ghi đè theo cùng `(measurement, tags, timestamp)` của InfluxDB, việc chạy lại truy vấn downsample cho đúng dải thời gian và tag của trạm gửi muộn cho phép vá chính xác kết quả tổng hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đơn vị nghiên cứu muốn nạp lại dữ liệu cảm biến từ file lưu trữ có timestamp cách đây hai năm, nhưng bucket hiện tại chỉ giữ 90 ngày; cần thiết kế khu vực backfill và quy tắc lưu giữ không làm dữ liệu vừa nhập bị xóa ngay."
+        resolve: "Không nạp dữ liệu 2 năm trước vào bucket đang có `retention = 90d` (vì chính sách lưu giữ sẽ từ chối hoặc xóa sạch các điểm cũ quá 90 ngày); tạo một bucket riêng cho dữ liệu lịch sử/backfill (ví dụ `sensors_archive` với `retention = infinite` hoặc `5y` và `shardGroupDuration` lớn hơn như `7d`/`30d` để tránh tạo quá nhiều shard rải rác qua 2 năm), nạp file lưu trữ vào đó và cập nhật truy vấn dashboard nối dữ liệu giữa bucket lịch sử và bucket nóng 90 ngày."
+        knowledge: "InfluxDB kiểm tra và dọn dẹp dữ liệu dựa trên tuổi của `timestamp` điểm dữ liệu so với `now()` chứ không tính từ thời điểm file được nạp vào (ingest time); mọi điểm có timestamp cách đây 2 năm khi đưa vào bucket retention 90 ngày sẽ nằm ngoài cửa sổ giữ liệu hợp lệ và bị loại bỏ ngay."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Doanh nghiệp cần xuất dữ liệu chuỗi thời gian thô ra kho lưu trữ chi phí thấp trước khi xóa khỏi InfluxDB; nhóm hạ tầng phải xác định cách kiểm chứng dữ liệu đã xuất đủ và khôi phục được khi cần."
+        resolve: "Xuất dữ liệu theo từng lát cắt thời gian đóng băng (ví dụ từng tháng hoặc từng ngày đã qua) ra định dạng chuẩn nén gọn (Parquet/CSV hoặc Line Protocol nén gzip trên S3/MinIO), lưu kèm tệp manifest chứa metadata (số dòng, dải thời gian `[start, end)`, danh sách tags/fields, `count()` và `sum()` đối chiếu với kết quả truy vấn trực tiếp trên InfluxDB cho đúng lát cắt đó). Trước khi rút ngắn retention để xóa dữ liệu khỏi InfluxDB, thực hiện kiểm thử khôi phục định kỳ từ kho lạnh vào một bucket tạm và chạy lại truy vấn đối soát checksum/tổng giá trị."
+        knowledge: "Lưu trữ dữ liệu thô nhiều năm trên cụm InfluxDB trực tuyến tốn chi phí đĩa SSD/RAM chỉ mục cao hơn nhiều so với Object Storage (đặc biệt ở InfluxDB 1.x/2.x); xuất theo từng lát cắt thời gian kèm đối chiếu thống kê tổng hợp (`count`, `sum`) và diễn tập restore bảo đảm dữ liệu lạnh luôn toàn vẹn và có thể tra cứu lại khi kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng thành phố thông minh nhận yêu cầu xóa thông tin định danh của một công dân khỏi dữ liệu cảm biến, trong khi tag đã được dùng làm khóa phân nhóm; cần xem xét thiết kế dữ liệu và khả năng truy vết phạm vi xóa."
+        resolve: "Về kiến trúc lâu dài, **không lưu PII/định danh công dân trực tiếp trong `tags` hay `fields` của InfluxDB** — thay bằng mã giả danh (pseudonymized UUID) ánh xạ qua bảng bảo mật ở CSDL quan hệ ngoài để khi nhận yêu cầu xóa GDPR chỉ cần xóa khóa ánh xạ (crypto-shredding/unlink) là vô hiệu hóa ngay định danh. Với dữ liệu cũ đã lỡ lưu định danh trong InfluxDB, dùng API xóa theo predicate (`influx delete --predicate 'citizen_id=\"...\"'` trên v1/v2, lưu ý hiệu năng quét tombstone và compaction tốn kém, hoặc dùng bản v3/viết lại phân vùng sạch không chứa công dân đó)."
+        knowledge: "Cơ chế lưu trữ TSM bất biến của InfluxDB được tối ưu cho ghi nối tiếp và xóa cả shard theo thời gian chứ không tối ưu cho lệnh `DELETE` từng bản ghi theo giá trị tag: thao tác delete tạo tệp tombstone và ép hệ thống phải quét/compact lại dữ liệu trong các shard liên quan, gây tốn I/O lớn và không phù hợp làm thao tác xóa PII thường xuyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhà máy thay đơn vị đo áp suất từ bar sang kPa từ giữa năm, nhưng báo cáo dài hạn vẫn cần một biểu đồ liên tục; nhóm dữ liệu phải lựa chọn cách xử lý dữ liệu lịch sử và metadata về đơn vị."
+        resolve: "Ưu tiên tách tên field mới cho đơn vị mới (`pressure_kpa`) ngay tại thời điểm chuyển đổi (và ghi thêm tag/metadata mô tả đơn vị), sau đó dùng truy vấn hợp nhất (`coalesce` nhân `pressure_bar * 100.0` cho giai đoạn nửa đầu năm với `pressure_kpa` nửa cuối năm) hoặc chạy tác vụ backfill quy đổi toàn bộ dữ liệu nửa đầu năm sang một field/measurement chuẩn `pressure_kpa` thống nhất. Tuyệt đối tránh giữ nguyên tên field `pressure` mà đột ngột đổi đơn vị khiến đồ thị nhảy vọt gấp 100 lần vào giữa năm."
+        knowledge: "Đổi đơn vị đo ngay trên cùng tên `field` mà không đổi tên hay quy đổi dữ liệu cũ làm mất tính liên tục ngữ nghĩa của chuỗi thời gian, khiến mọi hàm tính `mean`, `max` và ngưỡng cảnh báo chạy xuyên qua mốc giữa năm đều cho ra kết quả sai nghiêm trọng (`1 bar = 100 kPa`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Thiết kế cảnh báo: Cửa sổ thời gian, Deadman, Chống nhiễu và Định tuyến"
+    cases:
+      - index: 0
+        situation: "Đội vận hành trung tâm dữ liệu muốn cảnh báo khi CPU vượt ngưỡng trong năm phút liên tiếp thay vì chỉ một điểm đo đột biến; cần xây dựng điều kiện theo cửa sổ thời gian và cách kiểm soát cảnh báo giả."
+        resolve: "Thiết kế rule cảnh báo đánh giá trên toàn bộ cửa sổ 5 phút thay vì một điểm đơn lẻ: trong truy vấn kiểm tra, lọc cửa sổ `range(start: -5m)` và đòi hỏi **mọi điểm** (`min(cpu_usage) > threshold` hoặc tỷ lệ vi phạm 100% cùng `count() >= min_samples`), hoặc dùng tùy chọn `for: 5m` (pending duration) của engine cảnh báo (Grafana Alerting / InfluxDB `monitor.stateChanges`) để chỉ chuyển từ trạng thái `Pending` sang `Firing` sau khi điều kiện giữ liên tục đủ 5 phút. Điều này triệt tiêu hoàn toàn báo động giả từ các gai CPU thoáng qua."
+        knowledge: "Dùng `mean(cpu) > threshold` trong 5 phút có thể bỏ sót trường hợp dao động hoặc bị kích hoạt bởi một gai cực đại quá lớn, trong khi kiểm tra một điểm đơn lẻ dễ gây bão cảnh báo; kết hợp điều kiện mọi điểm vượt ngưỡng (`min > threshold` kèm đủ mẫu) hoặc trạng thái `Pending (for: 5m)` bảo đảm chỉ cảnh báo sự cố bền vững."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Công ty logistics muốn nhận cảnh báo khi nhiệt độ thùng lạnh vượt ngưỡng, nhưng chỉ những chuyến đang vận chuyển mới cần thông báo; nhóm giám sát phải kết hợp chuỗi nhiệt độ với trạng thái chuyến đi hiện hành."
+        resolve: "Đồng bộ trạng thái chuyến đi (`trip_status = 'IN_TRANSIT' | 'IDLE'`) vào luồng metrics ở tầng gateway/Telegraf dưới dạng tag/field trạng thái hiện hành (hoặc truy vấn bảng trạng thái chuyến đi đang hoạt động tại lớp đánh giá cảnh báo trước khi phát thông báo), sau đó thêm điều kiện lọc `trip_status == 'IN_TRANSIT'` vào rule kiểm tra nhiệt độ (hoặc dùng `silence` tự động khi xe về bãi/bảo trì). Tránh để rule nhiệt độ quét mù mọi xe đang tắt máy bảo dưỡng."
+        knowledge: "Cảnh báo chuỗi thời gian thiếu ngữ cảnh nghiệp vụ (contextual metadata như trạng thái vận hành, ca làm việc, chế độ bảo trì) là nguồn gây cảnh báo rác lớn nhất; đưa trạng thái ngữ cảnh vào luồng đánh giá hoặc liên kết tại tầng alert engine giúp chỉ đánh thức đội trực khi xe thực sự đang chở hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trạm bơm nước đôi khi mất điện và không gửi metrics, nhưng cảnh báo hiện tại chỉ phát khi có số đo vượt ngưỡng; cần thiết kế cơ chế phát hiện thiếu dữ liệu và phân biệt trạm không hoạt động theo lịch."
+        resolve: "Bổ sung **Deadman Alert** (cảnh báo mất tín hiệu) kiểm tra theo từng `station_id` danh sách đã đăng ký (không chỉ duyệt các trạm có dữ liệu trong 5 phút qua): dùng hàm `monitor.deadman(t: now() - 5m)` trong Flux hoặc cấu hình `NoDataState: Alerting` trong Grafana kết hợp danh mục trạm hoạt động, đồng thời kiểm tra đối chiếu với bảng lịch vận hành/bảo trì (maintenance window / scheduled downtime) để tự động ức chế thông báo đối với các trạm đang ngừng hoạt động theo lịch."
+        knowledge: "Một rule ngưỡng thông thường (`value > X`) sẽ không bao giờ chạy hoặc trả về rỗng khi thiết bị mất điện và ngừng gửi dữ liệu, dẫn đến mù thông tin sự cố; Deadman Check đảo ngược điều kiện bằng cách giám sát thời gian kể từ điểm dữ liệu cuối cùng (`now() - last_ts`) trên tập thiết bị kỳ vọng đang hoạt động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nền tảng theo dõi máy móc liên tục bật tắt cảnh báo khi độ rung dao động sát ngưỡng, khiến đội trực nhận hàng trăm tin nhắn; cần xác định thời gian chờ, điều kiện hồi phục và cách giảm hiện tượng flapping."
+        resolve: "Áp dụng **Hysteresis (hai ngưỡng kích hoạt và hồi phục tách biệt)** — ví dụ kích hoạt cảnh báo `CRIT` khi độ rung vượt `8.0 mm/s` liên tục trong 3 phút, nhưng chỉ cho phép trở về `OK` khi độ rung giảm xuống dưới `6.5 mm/s` duy trì đủ 5 phút; đồng thời cấu hình `repeat_interval` / nhóm gom thông báo (notification grouping & throttling) ở bộ định tuyến cảnh báo để không gửi lặp tin nhắn mỗi phút khi trạng thái chưa thay đổi thực sự."
+        knowledge: "Hiện tượng nhấp nháy cảnh báo (flapping) xảy ra khi tín hiệu thực tế mang nhiễu dao động quanh một ngưỡng kích hoạt đơn lẻ (`7.99` -> `8.01` -> `7.98`); dùng dải trễ Hysteresis (deadband giữa ngưỡng vào và ngưỡng thoát) kết hợp thời gian giữ ổn định giúp lọc sạch dao động biên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hệ thống giám sát nhiều nghìn thiết bị cần gửi cảnh báo đúng nhóm theo khu vực và loại thiết bị, nhưng thông tin nhóm trực đổi theo ca; cần thiết kế metadata định tuyến cảnh báo và dấu vết xử lý."
+        resolve: "Giữ cố định các `tag` định danh thiết bị mang tính cấu trúc (`region`, `device_type`, `team_owner`) trên chuỗi cảnh báo, còn lịch trực thay đổi theo ca và kênh nhận thông báo (Slack/PagerDuty/SMS) tách ra quản lý ở **tầng định tuyến cảnh báo chuyên dụng (Alertmanager / Grafana Contact Points / On-call system)** dựa trên nhãn `region` và `device_type`; mỗi lần phát, gán `alert_id` và đẩy lịch sử định tuyến/xác nhận sang hệ thống quản lý sự cố để có audit trail rõ ràng mà không phải sửa lại hàng loạt script InfluxDB khi đổi ca trực."
+        knowledge: "Nhúng cứng tên người trực hoặc webhook cá nhân vào bên trong từng tác vụ truy vấn cảnh báo InfluxDB khiến hệ thống rất khó bảo trì khi xoay ca; tách rời khâu **phát hiện triệu chứng (InfluxDB/query)** với khâu **định tuyến theo lịch trực và quản lý vòng đời (On-call/Alertmanager)** là chuẩn thiết kế cho quy mô hàng nghìn thiết bị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nhà cung cấp API muốn cảnh báo độ trễ P99 theo từng vùng nhưng chỉ khi số lượng yêu cầu đủ lớn, tránh báo động từ một vài điểm đo; nhóm SRE phải định nghĩa mẫu tối thiểu và cửa sổ tổng hợp."
+        resolve: "Trong truy vấn tính P99 theo từng `region` trên cửa sổ (ví dụ 5 phút), tính đồng thời `count()` (tổng số request trong cửa sổ) và áp đặt điều kiện kép `p99_latency > sla_threshold AND request_count >= min_sample_size` (ví dụ tối thiểu 200 request/5 phút, hoặc điều chỉnh cửa sổ lên 15 phút cho các vùng lưu lượng thấp). Kiểm tra lại điều kiện khi lưu lượng thấp bất thường bằng rule deadman/traffic-drop riêng để tránh nhầm lẫn giữa vùng ít tải với vùng bị đứt mạng."
+        knowledge: "Thống kê phân vị cao như `P99` trên mẫu rất nhỏ (ví dụ chỉ 5–10 request) hoàn toàn không ổn định về mặt thống kê vì chỉ một request chậm ngẫu nhiên (cold start/GC) cũng đủ đẩy P99 vọt qua ngưỡng; đặt ngưỡng kích thước mẫu tối thiểu (`min_sample_size`) bảo đảm cảnh báo chỉ kích hoạt khi có đủ ý nghĩa thống kê."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Chất lượng dữ liệu cảnh báo, Mức nền động, Độ trễ và Khử trùng lặp"
+    cases:
+      - index: 0
+        situation: "Hệ thống quan trắc môi trường có vài thiết bị gửi giá trị âm không hợp lệ, khiến cảnh báo chất lượng không khí bị vô hiệu; cần xác định bước kiểm tra chất lượng dữ liệu trước khi đánh giá ngưỡng."
+        resolve: "Áp dụng lớp lọc kiểm tra tính hợp lệ vật lý (data sanity check) ngay ở Telegraf processor (loại bỏ hoặc chuyển sang tag `invalid` các giá trị ngoài miền vật lý như `pm25 < 0` hoặc `humidity > 100`) và lặp lại điều kiện lọc hợp lệ (`WHERE pm25 >= 0 AND pm25 <= 1000`) trong chính truy vấn cảnh báo trước khi tính `mean()`/`max()`. Song song đó tạo một rule cảnh báo kỹ thuật riêng đếm tỷ lệ bản ghi không hợp lệ theo từng thiết bị để đội bảo trì đi hiệu chuẩn hoặc thay cảm biến hỏng."
+        knowledge: "Chỉ một vài điểm giá trị âm cực lớn (như `-9999` dùng làm mã lỗi của phần cứng) có thể kéo tụt giá trị trung bình hoặc làm hỏng logic đánh giá ngưỡng của cả trạm quan trắc; tách biệt luồng kiểm tra chất lượng dữ liệu đầu vào (sensor health alert) khỏi luồng cảnh báo môi trường nghiệp vụ ngăn chặn sự cố hỏng thiết bị che lấp cảnh báo ô nhiễm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm bảo trì muốn cảnh báo khi nhiệt độ động cơ tăng nhanh so với mức nền 24 giờ, nhưng mức nền thay đổi theo ca hoạt động; cần thiết kế truy vấn so sánh và điều kiện loại bỏ thời gian máy dừng."
+        resolve: "Không tính đường nền 24 giờ thô bao gồm cả giờ nghỉ máy (vốn kéo mức nền tụt xuống nhiệt độ phòng và gây cảnh báo giả mỗi lúc máy vừa khởi động ca mới); lọc chỉ giữ các khoảng thời gian máy đang chạy (`machine_state = 'RUNNING'` hoặc dòng điện/RPM > ngưỡng chạy, và bỏ qua 10–15 phút làm nóng đầu ca), sau đó so sánh giá trị trung bình 5 phút gần nhất với mức nền động cùng trạng thái vận hành (hoặc cùng khung giờ/ca của 7 ngày trước) bằng phép tính độ lệch tương đối hoặc Z-score."
+        knowledge: "Động cơ có hai chế độ nhiệt ổn định hoàn toàn khác nhau giữa lúc dừng và lúc mang tải; nếu tính mức nền (baseline) gộp cả hai trạng thái hoặc so sánh lúc máy đang chạy với mức nền bị pha loãng bởi giờ dừng máy, mọi bước tăng nhiệt bình thường khi vào ca đều bị nhận nhầm là bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng theo dõi hạ tầng có dữ liệu đến chậm mười phút vào giờ cao điểm, khiến cảnh báo liên tục được phát sau khi sự cố đã hết; nhóm vận hành phải xác định độ trễ có thể chấp nhận và thời điểm đánh giá cảnh báo."
+        resolve: "Khắc phục tận gốc độ trễ ingest 10 phút (tối ưu batch/backpressure ở Telegraf hoặc mở rộng tài nguyên ghi của InfluxDB) để đưa độ trễ dữ liệu xuống dưới SLA cảnh báo (vài chục giây); trong khi còn tồn tại độ trễ truyền tải cố hữu, cấu hình tham số độ trễ đánh giá (`offset` trong Flux `task` hoặc đánh giá cửa sổ `[-15m, -10m)` thay vì `[-5m, now())`) và kiểm tra điều kiện tại `now()` xem lỗi có còn tiếp diễn trước khi gửi tin nhắn, tránh phát cảnh báo cho sự cố đã tự hồi phục 10 phút trước."
+        knowledge: "Đánh giá cảnh báo trên cửa sổ gần `now()` khi dữ liệu đến trễ 10 phút sẽ gặp hai lỗi: ban đầu đọc thấy khoảng trống tưởng là mất dữ liệu (false deadman), và 10 phút sau khi dữ liệu muộn đổ về thì lại kích hoạt báo động muộn cho một đỉnh lỗi ngắn đã kết thúc; dịch `offset` đánh giá hoặc giám sát ingest lag giúp đồng bộ nhịp thu thập với nhịp cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trung tâm vận hành cần ghi nhận ai đã xác nhận, hoãn hoặc đóng mỗi cảnh báo, trong khi InfluxDB đang lưu metrics và sự kiện phát hiện; nhóm dữ liệu phải quyết định nơi lưu trạng thái quy trình xử lý."
+        resolve: "Giữ InfluxDB làm nơi lưu chuỗi thời gian metrics và ghi nhận sự kiện kích hoạt ban đầu (append-only alert events), còn toàn bộ vòng đời xử lý của con người (`acknowledged_by`, `snoozed_until`, `resolved_at`, `incident_notes`, lịch sử chuyển trạng thái) phải lưu trong **hệ thống quản lý sự cố / CSDL quan hệ** (như PagerDuty, Opsgenie, Grafana OnCall hoặc bảng PostgreSQL của trung tâm vận hành). Không dùng InfluxDB làm bảng cập nhật trạng thái workflow liên tục."
+        knowledge: "InfluxDB được tối ưu cho ghi nối tiếp các sự kiện bất biến theo thời gian và không hỗ trợ giao dịch ACID đa bảng hay cập nhật tại chỗ (`UPDATE ... WHERE alert_id = ...`) hiệu quả cho quy trình tương tác của con người; tách rõ kho lưu sự kiện phát hiện và kho quản lý vòng đời sự cố giúp hệ thống vận hành tin cậy và dễ kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một doanh nghiệp có nhiều cảnh báo phụ thuộc nhau như mất mạng, mất tín hiệu thiết bị và dữ liệu cũ; đội vận hành cần hạn chế thông báo trùng và giải thích quan hệ giữa các triệu chứng."
+        resolve: "Thiết lập cây phân cấp ức chế cảnh báo (Alert Inhibition & Grouping) ở tầng bộ định tuyến cảnh báo (Alertmanager / Grafana Alerting): cấu hình luật ức chế dựa trên các nhãn chung (`site`, `gateway_id`) sao cho khi cảnh báo gốc cấp hạ tầng (`site_network_down` hoặc `gateway_offline`) đang ở trạng thái `Firing`, tự động tắt thông báo của hàng loạt cảnh báo hệ quả bên dưới (`sensor_deadman`, `stale_data`) thuộc cùng `site`/`gateway_id`, đồng thời gom các triệu chứng cùng gốc thành một thông báo sự cố duy nhất kèm mô tả nguyên nhân gốc."
+        knowledge: "Khi đường truyền mạng của một nhà máy bị đứt, hàng trăm cảm biến đồng loạt mất tín hiệu và tạo ra bão cảnh báo làm phân tán sự chú ý của người trực khỏi nguyên nhân gốc; phân loại rõ cảnh báo nguyên nhân (root cause) và cảnh báo triệu chứng (symptom) cùng quy tắc `inhibition` theo nhãn hạ tầng giúp giảm tới 90% nhiễu thông báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Tối ưu hiệu năng, Kiểm soát Cardinality, Đỉnh tải ghi và Dung lượng đĩa"
+    cases:
+      - index: 0
+        situation: "Hệ thống thu thập metrics tăng số lượng chuỗi đột biến sau khi ứng dụng thêm tag request_id, làm bộ nhớ và dung lượng lưu trữ tăng mạnh; nhóm vận hành phải xác định nguyên nhân cardinality và quy tắc ngăn schema lỗi tái diễn."
+        resolve: "Xác nhận ngay measurement thủ phạm gây phình chuỗi (`SHOW SERIES CARDINALITY` / `influxdb_tsm1_tsm_series` hoặc kiểm tra danh sách tag keys trong `schema.tagValues`), sửa ứng dụng và cấu hình Telegraf dùng `tagexclude = [\"request_id\"]` để chặn ngay việc tạo chuỗi mới từ `request_id`, và chạy xóa dữ liệu hoặc drop/cách ly dữ liệu bị nhiễm tag `request_id` để thu hồi RAM/đĩa. Ban hành quy tắc quản trị schema (schema lint trong CI + cảnh báo sớm khi tốc độ tăng series mới vượt ngưỡng) cấm tuyệt đối các định danh vô hạn vào `tags`."
+        knowledge: "Mỗi giá trị `request_id` duy nhất gắn vào `tag` tạo ra một `series` mới trong chỉ mục TSI và bảng ánh xạ của shard, khiến mức tiêu thụ RAM và kích thước chỉ mục tăng tuyến tính theo số lượng request thay vì theo số lượng dịch vụ; trên các phiên bản InfluxDB 1.x/2.x, cardinality vượt ngưỡng vài triệu series có thể làm sập node do OOM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một bảng điều khiển InfluxDB phải xử lý truy vấn trên hàng chục triệu điểm, nhiều phép group và sort dẫn tới độ trễ cao; nhóm kỹ thuật cần phân tích filter theo thời gian, tag, cấu trúc phép tổng hợp và giới hạn tài nguyên."
+        resolve: "Tối ưu tuần tự từng bước trên truy vấn: (1) thu hẹp khoảng thời gian `range`/`WHERE time` nhỏ nhất có thể và đẩy bộ lọc `tag` chọn lọc cao (`region`, `service`) lên trước các phép biến đổi hoặc `map`/`sort`; (2) loại bỏ các phép `sort()` hay `pivot()` không cần thiết trên hàng chục triệu điểm thô — luôn thực hiện `aggregateWindow`/`GROUP BY time()` giảm dữ liệu xuống trước rồi mới sắp xếp hoặc top-N; (3) cho khung thời gian dài, chuyển sang truy vấn bucket đã **downsample**, đồng thời đặt giới hạn tài nguyên truy vấn (`query-concurrency`, `max-select-point`, timeout) để bảo vệ cụm."
+        knowledge: "Trong InfluxDB, lọc theo thời gian giúp cắt bỏ toàn bộ các `shard` nằm ngoài khoảng, và lọc theo `tag` giúp thu hẹp nhanh danh sách `series` qua chỉ mục đảo ngược trước khi đọc tệp TSM/Parquet; ngược lại việc chạy `sort()`, `join()` hoặc xử lý hàm trên từng điểm thô trước khi thu gọn độ phân giải buộc engine giữ hàng chục triệu bản ghi trong RAM gây nghẽn toàn cục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hệ thống quan sát ứng dụng gặp đỉnh tải ghi lúc hàng nghìn service khởi động cùng giờ, gây độ trễ ghi tăng và điểm bị gửi lại; cần đánh giá phân bố input, batch, tài nguyên xử lý và tính duy nhất của điểm."
+        resolve: "Phân tán tải đỉnh đồng thời (thundering herd) bằng cách thêm độ trễ ngẫu nhiên (`flush_jitter` trên Telegraf/SDK của hàng nghìn service) để làm phẳng lưu lượng ghi theo từng giây, tăng kích thước batch mỗi lần gửi và bật nén gzip để giảm số lượng request HTTP đồng thời; đảm bảo các node InfluxDB đủ IOPS đĩa (NVMe/SSD tách riêng WAL và TSM/data nếu cần) và cấu hình retry ở client giữ nguyên **timestamp gốc của điểm đo** (thay vì sinh timestamp mới lúc retry) để việc gửi lại do timeout là idempotent nhờ cơ chế upsert trùng `(measurement, tags, timestamp)`."
+        knowledge: "Khi hàng nghìn service đồng loạt gửi batch nhỏ không jitter vào cùng giây, hàng đợi ghi (write queue) và WAL của InfluxDB bị quá tải gây tăng độ trễ và timeout; việc giữ cố định timestamp lúc tạo điểm kết hợp batch size hợp lý và jitter giúp vừa giảm số lần gọi HTTP vừa bảo đảm các lần retry không sinh dữ liệu trùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Máy chủ InfluxDB có ổ đĩa gần đầy dù tổng thời gian retention đã giảm, đội hạ tầng cần xác định phần dung lượng thuộc dữ liệu đang dùng, dữ liệu chờ dọn dẹp và các thành phần lưu trữ khác."
+        resolve: "Kiểm tra phân bố dung lượng chi tiết trên hệ điều hành (`du -sh`) đối chiếu từng thư mục của InfluxDB: (1) dữ liệu TSM/Parquet trong các `shard` cũ chưa chạm mốc `shardGroupDuration` kết thúc nên chưa thể bị retention xóa (chỉ khi **điểm mới nhất** trong cả shard vượt quá retention thì cả shard mới bị drop); (2) tệp tombstone và dữ liệu chưa chạy xong compaction sau các lệnh `DELETE`; (3) tệp WAL (`wal/`) tích tụ lớn khi ghi cao hoặc chưa flush, cùng nhật ký hệ thống và file backup nằm cùng phân vùng. Nếu shard cũ có `shardGroupDuration` quá dài (như 7 ngày dù retention đã giảm xuống 3 ngày), kiểm tra danh sách shard để xóa thủ công các shard đã quá hạn hoặc đợi hết chu kỳ shard, đồng thời chỉnh nhỏ `shardGroupDuration` cho các dữ liệu mới."
+        knowledge: "Giảm `retention` không giải phóng dung lượng đĩa ngay lập tức theo từng giây vì InfluxDB chỉ xóa vật lý cả một thư mục `shard` khi thời gian kết thúc của shard đó (`end_time`) cộng thêm chu kỳ kiểm tra đã trôi qua quá thời hạn retention; ngoài ra thao tác `compact` nhiều cấp độ TSM cũng cần dung lượng trống tạm thời để gộp tệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một cụm InfluxDB vận hành lâu năm có các truy vấn bảng điều khiển chậm bất thường sau thay đổi schema, nhưng CPU trung bình vẫn thấp; đội vận hành phải thiết kế cách thu thập bằng chứng từ truy vấn, tài nguyên và nhật ký."
+        resolve: "Thu thập bằng chứng có hệ thống qua 4 nguồn: (1) kiểm tra nhật ký truy vấn chậm (`query log` / `_monitoring` / Grafana Inspector) để đo `queue_duration`, `compile_duration`, `execute_duration` và số lượng `series`/`points` quét trước khi trả về; (2) đối chiếu `series cardinality` tăng thêm sau thay đổi schema (xem có tạo ra hàng trăm nghìn chuỗi mới hay regex tag rộng hơn không); (3) kiểm tra thông số I/O đĩa (`iostat`, wait I/O, page cache hit) và bộ nhớ RAM/swap để lý giải vì sao CPU thấp (nghẽn chờ đọc đĩa từ nhiều tệp TSM/TSI hoặc chờ hàng đợi truy vấn `query-concurrency`); (4) kiểm tra trạng thái compaction nền có bị nghẽn dẫn đến quá nhiều tệp TSM nhỏ cấp 1 phải mở đồng thời khi truy vấn không."
+        knowledge: "CPU thấp kèm truy vấn chậm trong InfluxDB thường chỉ ra nút cổ chai ở **I/O đĩa ngẫu nhiên** (do mở quá nhiều tệp TSM chưa compact hoặc bộ nhớ cache không đủ giữ chỉ mục TSI sau khi cardinality tăng) hoặc **xếp hàng chờ concurrency** (`query-queue-size`); phân tích profiler của câu truy vấn và chỉ số compaction giúp xác định trúng nguyên nhân thay vì nâng cấp CPU sai chỗ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 14
+    groupName: "Cô lập tải đọc/ghi, Phân tích tăng trưởng chuỗi và Di chuyển thế hệ InfluxDB"
+    cases:
+      - index: 0
+        situation: "Các dashboard của ứng dụng gọi đồng thời hàng nghìn truy vấn với khoảng thời gian rất rộng sau một sự cố, khiến ingestion metrics bị ảnh hưởng; cần xác định kiểm soát tải đọc và ưu tiên ghi khi hệ thống căng thẳng."
+        resolve: "Thiết lập hàng rào bảo vệ tải đọc để bảo vệ đường ghi (ingest path): giới hạn đồng thời và thời gian chạy tối đa cho truy vấn (`query-concurrency`, `query-queue-size`, `query-timeout`, `max-select-point` hoặc `flux-max-concurrent-queries`), tách token/profile giới hạn tốc độ (rate limiting) cho truy vấn ad-hoc và dashboard người dùng cuối, đặt lớp cache truy vấn (như Grafana query caching hoặc proxy cache) cho các biểu đồ sự cố lặp lại giống nhau; về kiến trúc dài hạn, tách cụm/node chuyên phục vụ đọc (read replica / querier tách biệt với ingester trên mô hình phân tán như InfluxDB 3 / Enterprise) để bão truy vấn không bao giờ làm rớt dữ liệu ghi."
+        knowledge: "Trên một instance InfluxDB đơn lẻ (OSS 1.x/2.x), luồng đọc và luồng ghi dùng chung CPU, bộ nhớ RAM và băng thông I/O đĩa; khi hàng nghìn truy vấn khoảng rộng đồng loạt đọc toàn bộ shard lịch sử, chúng chiếm sạch RAM cache và I/O đĩa khiến WAL flush và ghi điểm mới bị nghẽn theo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống giám sát nhận dữ liệu thiết bị lặp timestamp do thiết bị đồng bộ đồng hồ sau khi khởi động lại, khiến các field trong điểm đo thay đổi bất ngờ; nhóm xử lý phải đánh giá dữ liệu nguồn và chiến lược giữ bản sửa."
+        resolve: "Kiểm tra firmware/agent trên thiết bị để bảo đảm thiết bị hoàn tất đồng bộ NTP **trước khi** bắt đầu thu thập và gán timestamp cho số đo mới sau khi khởi động lại (hoặc chuyển sang dùng thời điểm nhận hợp lệ ở gateway nếu thiết bị không có RTC/pin giữ giờ đáng tin cậy). Khi dữ liệu bị nhảy lùi và trùng timestamp với bản ghi cũ đã ghi trước đó, xác định xem điểm cũ hay điểm mới sau đồng bộ là đúng (dựa vào `received_at` hoặc số thứ tự boot `boot_id`): nếu muốn không bị ghi đè nhầm khi đồng hồ lệch, phát hiện và cách ly các điểm có timestamp lệch quá xa ở gateway trước khi ghi vào InfluxDB."
+        knowledge: "InfluxDB dùng `(measurement, tags, timestamp)` làm khóa xác định điểm duy nhất: nếu thiết bị khởi động lại với đồng hồ sai rồi nhảy lùi về đúng thời điểm đã từng ghi trước đó, dữ liệu mới sẽ ghi đè trực tiếp lên các `field` của điểm lịch sử cũ mà không để lại dấu vết nếu không có cơ chế kiểm tra clock skew ở tầng thu thập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội SRE muốn phân biệt tăng dung lượng vì thêm thiết bị với tăng dung lượng do tag cardinality quá cao, nhưng chỉ có thống kê tổng của instance; cần chọn chỉ số và cách phân tích để phát hiện nhóm measurement gây tăng trưởng."
+        resolve: "Không chỉ nhìn tổng dung lượng đĩa hay tổng `series` toàn instance; chạy truy vấn phân rã cardinality chi tiết theo từng `measurement` và từng `tag key` (ví dụ `SHOW SERIES EXACT CARDINALITY ON db` / `SHOW TAG VALUES CARDINALITY` theo measurement trên v1, hoặc hàm `schema.measurements()` kết hợp đếm số series riêng biệt và số giá trị duy nhất từng tag key trên v2, hoặc thống kê kích thước bảng/file Parquet theo từng bảng trên v3). Sau đó đối chiếu tỷ lệ `series_count / active_device_count`: nếu số thiết bị chỉ tăng 10% nhưng `series_count` của một measurement tăng gấp 10 lần và một tag cụ thể có số giá trị duy nhất gần bằng số sự kiện thì tag đó chính là thủ phạm cardinality explosion."
+        knowledge: "Tăng trưởng dung lượng lành mạnh do thêm thiết bị tỷ lệ thuận với số máy và giữ tỷ lệ `series / device` ổn định theo thời gian; ngược lại lỗi tag cardinality khiến tỷ lệ `series / device` tăng vọt ở một vài `measurement` cụ thể, và chỉ có thống kê phân rã theo từng measurement cùng số lượng giá trị duy nhất mỗi `tag key` mới chỉ ra chính xác tag gây phình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một doanh nghiệp dự định chuyển hạ tầng InfluxDB sang bản triển khai thế hệ khác có mô hình lưu trữ khác, nhưng vẫn cần duy trì dashboard và chính sách retention; nhóm kỹ thuật phải đánh giá tính tương thích và cách kiểm chứng sau di chuyển."
+        resolve: "Lập kế hoạch di chuyển theo từng bước kiểm chứng (phased migration + dual-write): (1) ánh xạ đầy đủ schema (`measurement`, `tags`, `fields`, kiểu dữ liệu nghiêm ngặt), chính sách `retention` và danh sách truy vấn/dashboard (Flux sang SQL/InfluxQL nếu lên v3, hoặc InfluxQL sang v2 DBRP); (2) bật ghi song song (dual-write qua Telegraf hai output) vào cụm mới trong thời gian chuyển tiếp và xuất/nạp chuyển dữ liệu lịch sử theo từng lát thời gian bằng công cụ export/import Line Protocol hoặc Parquet; (3) đối chiếu tự động số lượng điểm (`count`), giá trị tổng hợp (`sum`, `min`, `max`, `mean`) theo từng ngày và kiểm tra hiển thị toàn bộ dashboard cùng cảnh báo trên cụm mới trước khi ngừng cụm cũ."
+        knowledge: "Các thế hệ InfluxDB có định dạng lưu trữ vật lý hoàn toàn khác nhau (TSM/TSI trên v1/v2 so với Parquet/Arrow trên Object Storage ở v3), do đó không thể chép thẳng tệp dữ liệu nhị phân giữa các thế hệ mà phải di chuyển qua giao thức trao đổi dữ liệu chuẩn (Line Protocol/Parquet) và kiểm chứng lại sự tương đương của ngôn ngữ truy vấn lẫn chính sách retention."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 15
+    groupName: "Bảo mật đa thuê bao, Quản lý Token, TLS và Sao lưu phục hồi"
+    cases:
+      - index: 0
+        situation: "Nhà cung cấp phần mềm triển khai InfluxDB cho nhiều khách hàng, mỗi khách hàng có yêu cầu thời gian lưu khác nhau và chỉ được xem dữ liệu của mình; cần xác định cách phân quyền truy vấn, ghi và quản lý vùng lưu trữ."
+        resolve: "Áp dụng mô hình cô lập đa thuê bao theo từng `bucket` (hoặc từng `organization` nếu quy mô lớn cần tách biệt hoàn toàn không gian quản trị): mỗi khách hàng sở hữu `bucket` riêng với chính sách `retention` đúng hợp đồng của họ (30 ngày, 1 năm...), cấp các `Token` chỉ giới hạn quyền `READ` hoặc `WRITE` trên đúng `bucket` của khách hàng đó; đối với dashboard SaaS dùng chung, luôn bắt buộc xác thực JWT/phiên ở tầng backend ứng dụng và gắn cứng `bucket` đích từ ngữ cảnh phiên chứ không cho client tự truyền tên bucket hoặc token InfluxDB."
+        knowledge: "Trong InfluxDB, ranh giới phân quyền tự nhiên ở tầng lưu trữ là `organization` và `bucket` (hoặc `database` ở v1) chứ không có cơ chế Row-Level Security chi tiết theo giá trị tag như một số hệ CSDL quan hệ; tách mỗi khách hàng một bucket vừa giải quyết triệt để cô lập bảo mật đọc/ghi vừa cho phép cấu hình `retention` riêng cho từng khách hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một đội vận hành dùng token InfluxDB chung cho agent, dashboard và ứng dụng quản trị, khi cần thu hồi một agent thì mọi thành phần đều bị ảnh hưởng; phải thiết kế phạm vi token và quy trình thay khóa phù hợp."
+        resolve: "Loại bỏ ngay việc dùng chung một token `Operator`/`All-Access`: tách token theo từng vai trò và từng dịch vụ theo nguyên tắc đặc quyền tối thiểu — agent Telegraf chỉ dùng token quyền `WRITE` vào đúng bucket đích (tách theo cụm/nhóm agent để dễ thu hồi cục bộ), dashboard Grafana chỉ dùng token quyền `READ` trên các bucket cần xem, còn token quản trị tạo bucket/user chỉ lưu trong kho bí mật (Vault/KMS) cho tác vụ IaC. Thiết lập quy trình xoay vòng khóa không downtime: tạo token mới có quyền tương đương, cập nhật vào secret manager để agent/dashboard tải lại, xác nhận không còn truy cập bằng token cũ rồi mới `revoke/delete` token cũ."
+        knowledge: "Token InfluxDB hỗ trợ phân quyền chi tiết theo từng tài nguyên (`read`/`write` trên cụ thể từng `bucket`, `tasks`, `dashboards`); tạo token tách biệt theo vai trò và hỗ trợ tồn tại song song token mới-cũ trong giai đoạn chuyển tiếp giúp thu hồi nhanh một agent bị xâm nhập mà không làm gián đoạn dashboard hay các dịch vụ khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Công ty sản xuất truyền dữ liệu cảm biến từ nhà máy qua Internet tới InfluxDB, nhưng thông tin kết nối có thể bị nghe lén hoặc giả mạo; nhóm hạ tầng phải xác định biện pháp bảo vệ giao tiếp và xác thực nguồn."
+        resolve: "Bắt buộc mã hóa đường truyền đầu-cuối bằng **HTTPS/TLS 1.2+** trên cổng API của InfluxDB (hoặc qua reverse proxy/load balancer kết thúc TLS nội bộ an toàn), tắt hoàn toàn HTTP thuần trên mạng công cộng; thiết lập đường hầm VPN / PrivateLink giữa nhà máy và trung tâm dữ liệu nếu có thể, và triển khai **mTLS (Mutual TLS)** để xác thực chứng chỉ số của từng Telegraf gateway nhà máy kết hợp token ghi phạm vi hẹp, kèm whitelist IP tĩnh của nhà máy trên tường lửa và quy trình gia hạn chứng chỉ tự động."
+        knowledge: "Line Protocol và Authorization Token được gửi dưới dạng văn bản thuần trong HTTP payload/header nên nếu không bật TLS trên mạng Internet công cộng, kẻ tấn công có thể nghe lén số đo sản xuất và đánh cắp token ghi để bơm dữ liệu giả mạo; kết hợp TLS mã hóa đường truyền với mTLS hoặc VPN xác thực hai chiều bảo đảm cả tính bí mật lẫn tính xác thực của nguồn gửi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trung tâm nghiên cứu cần sao lưu dữ liệu InfluxDB định kỳ, nhưng chỉ có thể ngừng thu thập trong thời gian rất ngắn; nhóm vận hành phải thiết kế quy trình backup và thử phục hồi có thể đối chiếu số đo sau khôi phục."
+        resolve: "Sử dụng cơ chế **hot/online backup** tích hợp sẵn của InfluxDB (`influx backup` trên v2 hoặc `influxd backup -portable` trên v1 — có hỗ trợ sao lưu tăng dần trên bản thương mại/theo lát thời gian trên OSS) đẩy sang kho lưu trữ ngoài mà **không cần dừng luồng thu thập** (với Telegraf phía trước vẫn giữ buffer cục bộ nếu phải cắt ngắn khi bảo trì); lập lịch diễn tập `restore` định kỳ lên môi trường staging và tự động chạy truy vấn đối chiếu số lượng bản ghi (`count`), giá trị đầu/cuối và tổng (`sum`/`mean`) theo từng bucket/measurement giữa bản khôi phục và cụm gốc."
+        knowledge: "Công cụ `influx backup` sao chép nhất quán ảnh chụp dữ liệu TSM đang đóng băng và metadata hệ thống (tokens, buckets, tasks, dashboards) trong khi dịch vụ vẫn tiếp tục nhận điểm mới vào WAL/shard hiện hành; diễn tập restore kèm đối chiếu thống kê là bước bắt buộc để bảo đảm bản sao lưu không bị hỏng metadata hay thiếu phân mảnh thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 16
+    groupName: "Sẵn sàng cao (HA), Ranh giới dữ liệu, Quản trị Schema và Dự báo chi phí"
+    cases:
+      - index: 0
+        situation: "Hệ thống cảnh báo là dịch vụ quan trọng và cần tiếp tục hoạt động khi một máy InfluxDB gặp sự cố, nhưng các phiên bản và mô hình triển khai hỗ trợ khả năng dự phòng khác nhau; nhóm kiến trúc phải xác định mục tiêu khả dụng và phương án phù hợp."
+        resolve: "Đánh giá rõ giới hạn kiến trúc của từng phiên bản InfluxDB trước khi cam kết SLA: phiên bản **InfluxDB OSS (v1/v2) là đơn node**, không có cơ chế clustering/replication tích hợp sẵn; nếu dùng OSS mà cần chịu lỗi khi một máy hỏng, phải dùng giải pháp ngoài như chạy hai cụm OSS độc lập kèm `dual-write` từ Telegraf (hoặc qua Kafka consumer kép) đặt sau Load Balancer và chấp nhận giới hạn đồng bộ dữ liệu lịch sử khi node chết lâu, hoặc nâng cấp lên phiên bản **phân tán có HA gốc** (InfluxDB Cloud / InfluxDB Enterprise / InfluxDB 3 Clustered có nhiều ingester, querier và dữ liệu lưu trên Object Storage dùng chung) để đạt failover tự động không mất trạng thái."
+        knowledge: "Không thể tự bật tính năng replication hay failover đa node bên trong bản InfluxDB OSS 1.x/2.x vì bản mã nguồn mở đã lược bỏ thành phần clustering; phân biệt rõ mô hình đơn node OSS (chỉ đạt HA mức ứng dụng bằng dual-write + buffer ở Telegraf/Kafka) với kiến trúc phân tán đa node của bản Enterprise/v3 Clustered giúp chọn đúng giải pháp đáp ứng RTO/RPO của hệ thống cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một doanh nghiệp lưu cả metrics, sự kiện bảo trì và hồ sơ thiết bị trong InfluxDB để tiện tra cứu, nhưng thường xuyên phải cập nhật hồ sơ lịch sử và xử lý quan hệ phức tạp; cần xem xét ranh giới giữa dữ liệu time series và cơ sở dữ liệu nghiệp vụ."
+        resolve: "Vẽ lại ranh giới kiến trúc theo mô hình đa kho phù hợp (polyglot persistence): giữ **InfluxDB** chuyên trách lưu trữ metrics cảm biến tần suất cao, nhật ký sự kiện thời gian và tổng hợp chuỗi thời gian; chuyển toàn bộ hồ sơ thiết bị, danh mục linh kiện, hợp đồng bảo trì có quan hệ N-N và nhu cầu `UPDATE`/giao dịch ACID thường xuyên về **CSDL quan hệ** (PostgreSQL/MySQL). Liên kết hai hệ thống bằng một khóa định danh bất biến duy nhất (`device_id`) ở tầng ứng dụng/BI hoặc chỉ đồng bộ một số nhãn phân nhóm ổn định sang InfluxDB."
+        knowledge: "InfluxDB tối ưu cho mô hình ghi nối tiếp bất biến theo thời gian (`append-only`), không hỗ trợ ràng buộc khóa ngoại, giao dịch ACID đa bảng hay cập nhật ngẫu nhiên các bản ghi hồ sơ quá khứ một cách tự nhiên; ép dữ liệu nghiệp vụ quan hệ vào kho time-series làm phát sinh lỗi mất nhất quán và đội chi phí bảo trì truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm nền tảng đưa telemetry từ nhiều nguồn vào InfluxDB và phát hiện tên measurement, đơn vị, tags thay đổi không có thông báo; cần thiết kế quy trình quản trị schema và kiểm tra tương thích trước khi phát hành."
+        resolve: "Áp dụng **Schema Governance (quản trị hợp đồng telemetry)** tập trung: định nghĩa danh mục chuẩn (registry/YAML schema) quy định rõ tên `measurement`, tập `tags` được phép (kèm kiểm tra cardinality), tên `fields` gắn đơn vị và kiểu dữ liệu cố định (`float`/`int`/`string`); tích hợp bước kiểm tra tự động (CI check trên file cấu hình Telegraf hoặc SDK telemetry + môi trường staging chạy `telegraf --test` và kiểm tra xung đột kiểu dữ liệu trên InfluxDB staging) trước khi cho phép phát hành phiên bản mới lên production, kèm quy trình thông báo thay đổi có phiên bản (versioned schema) khi cần đổi đơn vị hoặc tách measurement."
+        knowledge: "Do InfluxDB áp dụng cơ chế schema-on-write linh hoạt (tự động tạo measurement/tag/field mới ngay khi có dòng Line Protocol đầu tiên gửi tới), thiếu kiểm soát schema ở tầng CI/CD sẽ nhanh chóng dẫn đến bùng nổ cardinality, lỗi `field type conflict` và đứt gãy toàn bộ dashboard cùng cảnh báo sản xuất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nền tảng IoT phải dự báo chi phí InfluxDB cho năm tới khi số thiết bị tăng gấp năm và tần suất lấy mẫu có thể thay đổi; nhóm kỹ thuật phải xây dựng mô hình ước lượng số điểm, cardinality, retention và nhu cầu truy vấn."
+        resolve: "Xây dựng bảng tính dự báo dung lượng đa biến dựa trên 4 trụ cột đo lường: (1) **Tốc độ ghi điểm** = `số thiết bị × số measurement/thiết bị × tần suất (điểm/giây)` khi tăng gấp 5 và kịch bản tăng tần suất lấy mẫu; (2) **Series Cardinality** = `số thiết bị × số tổ hợp tag biến thiên` (ước lượng RAM cho chỉ mục TSI/InfluxDB); (3) **Dung lượng lưu trữ theo retention** = `tốc độ ghi × số byte nén trung bình/điểm (thường ~2–5 bytes/giá trị tùy nén và số field) × thời gian giữ raw` cộng thêm phần giữ dài hạn sau downsampling; (4) **Tài nguyên đọc (CPU/IOPS/Query cost)** theo số lượng dashboard, số lần chạy alert task và độ rộng cửa sổ quét. Hiệu chuẩn hệ số nén thực tế từ dữ liệu đang chạy hiện tại của cụm trước khi nhân hệ số tăng trưởng 5x."
+        knowledge: "Chi phí vận hành InfluxDB không chỉ phụ thuộc vào số lượng thiết bị mà nhân theo cấp số nhân với tần suất lấy mẫu, số lượng field trên mỗi điểm, tổng `series cardinality` (quyết định mức RAM tối thiểu) và thời gian lưu dữ liệu thô (`retention` chưa downsample); xây dựng mô hình định lượng giúp tối ưu sớm bằng lọc/downsampling trước khi hạ tầng chạm giới hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []

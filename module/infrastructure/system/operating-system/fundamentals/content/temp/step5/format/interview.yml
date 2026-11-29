@@ -1,0 +1,1027 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc Kernel, Chế độ thực thi, Interrupt và System Call"
+    questions:
+      - index: 0
+        question: "Hệ điều hành giải quyết những vấn đề gì giữa ứng dụng và phần cứng của máy tính?"
+        knowledge: "Vai trò lớp trung gian (abstraction và resource management) của hệ điều hành: trừu tượng hóa phần cứng phức tạp thành giao diện thống nhất (file, process, virtual memory, socket) để ứng dụng chạy độc lập với chi tiết thiết bị, đồng thời điều phối công bằng tài nguyên hữu hạn (CPU, RAM, đĩa, mạng) và cô lập lỗi/bảo mật giữa các chương trình chạy đồng thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt vai trò của kernel, system library và user application trong một hệ thống như thế nào?"
+        knowledge: "Phân tầng thực thi ba lớp: kernel chạy ở chế độ đặc quyền để trực tiếp quản lý phần cứng, bộ nhớ, lập lịch và kiểm soát truy cập; system library (như glibc) chạy ở user space cung cấp API chuẩn hóa (POSIX/Win32), đệm dữ liệu và bọc thao tác gọi system call; user application chạy ở user space sử dụng các thư viện đó để thực thi logic nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ mô tả những thành phần chính của một hệ điều hành hiện đại và mối quan hệ giữa chúng ra sao?"
+        knowledge: "Các phân hệ cốt lõi trong nhân và dịch vụ hệ thống: trình quản lý tiến trình/luồng và CPU scheduler, trình quản lý bộ nhớ ảo (MMU/paging), hệ thống tệp ảo (VFS) và filesystem, ngăn xếp I/O cùng device driver, ngăn xếp mạng (TCP/IP), và tầng IPC/bảo mật; các phân hệ phối hợp chặt qua giao diện nội bộ kernel (ví dụ VFS tương tác với page cache của bộ nhớ và block driver)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ so sánh kiến trúc monolithic kernel và microkernel theo hiệu năng, cô lập lỗi và khả năng mở rộng như thế nào?"
+        knowledge: "Đánh đổi thiết kế nhân: monolithic kernel (như Linux) đặt lập lịch, VFS, mạng và driver trong cùng không gian địa chỉ nhân nên giao tiếp qua lời gọi hàm trực tiếp cho hiệu năng cao nhưng lỗi ở một driver có thể làm sập toàn nhân; microkernel chỉ giữ IPC, lập lịch cơ bản và bộ nhớ tối thiểu trong nhân, đẩy driver/FS ra user space để cô lập lỗi tốt nhưng phát sinh chi phí context switch và truyền message."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích sự khác nhau giữa kernel mode và user mode bằng một tình huống ứng dụng cần truy cập thiết bị ra sao?"
+        knowledge: "Cơ chế vòng bảo vệ phần cứng (CPU privilege rings — ví dụ Ring 0 vs Ring 3 trên x86 hoặc EL1 vs EL0 trên ARM): ứng dụng chạy ở user mode bị chặn thực thi lệnh đặc quyền (như I/O port, chỉnh bảng trang, DMA); khi cần đọc đĩa hoặc mạng, ứng dụng phải kích hoạt system call để CPU chuyển sang kernel mode, thực hiện kiểm tra quyền và gọi device driver rồi trả kết quả về user mode."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Vì sao ứng dụng thông thường không được phép trực tiếp thực hiện mọi thao tác đặc quyền của CPU?"
+        knowledge: "Nguyên lý bảo vệ toàn vẹn và đa nhiệm an toàn: nếu user code được phép trực tiếp chỉnh thanh ghi điều khiển MMU, tắt interrupt, ghi đè bảng vector ngắt hoặc truy cập trực tiếp sector đĩa, một lỗi lập trình hoặc mã độc có thể làm hỏng dữ liệu tiến trình khác, chiếm độc quyền CPU gây treo máy hoặc phá vỡ toàn bộ cơ chế kiểm soát quyền của hệ điều hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ mô tả quá trình khởi động từ firmware đến bootloader, kernel và tiến trình hệ thống đầu tiên ra sao?"
+        knowledge: "Chuỗi tin cậy và chuyển giao quyền điều khiển khi boot: firmware (BIOS/UEFI) kiểm tra phần cứng (POST), đọc cấu hình boot để nạp bootloader (như GRUB); bootloader tải kernel image và initramfs vào RAM rồi chuyển giao CPU; kernel khởi tạo các cấu trúc dữ liệu, phát hiện thiết bị, mount root filesystem và khởi chạy tiến trình đầu tiên ở user space (PID 1 như systemd/init) để dựng toàn bộ dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt kernel space với user space về quyền truy cập bộ nhớ và tài nguyên như thế nào?"
+        knowledge: "Phân tách không gian địa chỉ ảo: kernel space chứa mã nhân, cấu trúc dữ liệu toàn cục và ánh xạ bộ nhớ vật lý/thiết bị, được bảo vệ bằng bit quyền trên page table (supervisor bit) nên user code truy cập trực tiếp sẽ bị CPU bắn lỗi phân đoạn (SIGSEGV); mỗi tiến trình có user space riêng biệt và chỉ tương tác với tài nguyên nhân gián tiếp thông qua system call và handle/descriptor."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ giải thích vai trò của device driver trong việc kết nối kernel với thiết bị phần cứng ra sao?"
+        knowledge: "Vai trò bộ chuyển dịch đặc thù phần cứng của device driver: ẩn giấu sự khác biệt thanh ghi, giao thức bus (PCIe, USB, NVMe) và cơ chế DMA/interrupt của từng dòng phần cứng cụ thể đằng sau giao diện chuẩn của kernel (như block_device_operations hay file_operations trên Linux), giúp phần lõi hệ điều hành và ứng dụng sử dụng đồng nhất qua open/read/write."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xác định khi nào một chức năng nên nằm trong kernel và khi nào nên chạy ở user space theo tiêu chí nào?"
+        knowledge: "Tiêu chí phân bổ ranh giới kernel vs user space: chỉ đưa vào kernel khi cần truy cập trực tiếp phần cứng/ngắt ở độ trễ cực thấp, cần thực thi chính sách cô lập/bảo mật bắt buộc giữa nhiều tiến trình, hoặc tránh chi phí copy dữ liệu qua lại nhiều lần; ngược lại logic nghiệp vụ, parser phức tạp, giao thức tầng ứng dụng hay chính sách linh hoạt nên đặt ở user space để dễ debug, nâng cấp và tránh làm sập hệ thống khi có lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phân tích ảnh hưởng của một lỗi kernel đến toàn bộ hệ thống khác với lỗi của một tiến trình ứng dụng như thế nào?"
+        knowledge: "Sự khác biệt về bán kính ảnh hưởng (blast radius): tiến trình user space chạy trong không gian địa chỉ cô lập nên lỗi (dereference null, hết stack, chia cho 0) chỉ khiến kernel thu hồi tài nguyên và chấm dứt riêng tiến trình đó; ngược lại kernel dùng chung một không gian địa chỉ đặc quyền nên lỗi bộ nhớ hoặc deadlock trong kernel/driver làm mất tính toàn vẹn toàn cục, dẫn tới kernel panic hoặc treo cứng cả máy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ mô tả cách hệ điều hành phân bổ CPU, bộ nhớ, thiết bị và lưu trữ cho nhiều chương trình đồng thời ra sao?"
+        knowledge: "Cơ chế đa hợp không gian và thời gian (time/space multiplexing): CPU được phân chia theo thời gian (time-slicing và preemption của scheduler); RAM được phân chia theo không gian qua virtual memory/paging và page replacement; thiết bị và lưu trữ được điều phối truy cập tuần tự hoặc theo hàng đợi yêu cầu (I/O scheduler, file locks, driver queue) nhằm bảo đảm cô lập và tối ưu tổng thông lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ phân biệt hệ điều hành đa nhiệm, đa người dùng và hệ điều hành thời gian thực theo mục tiêu thiết kế như thế nào?"
+        knowledge: "So sánh mục tiêu tối ưu hóa: hệ điều hành đa nhiệm phổ thông (general-purpose OS) tối ưu thông lượng trung bình, độ công bằng và trải nghiệm tương tác; hệ điều hành đa người dùng bổ sung xác thực, phân quyền cô lập phiên và quota tài nguyên; hệ điều hành thời gian thực (RTOS — hard/soft real-time) ưu tiên tính tất định (determinism) và cận trên độ trễ phản hồi (bounded worst-case latency) hơn là thông lượng tối đa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ giải thích interrupt giúp CPU phản hồi sự kiện từ phần cứng hoặc phần mềm như thế nào?"
+        knowledge: "Cơ chế ngắt bất đồng bộ thay thế polling: khi thiết bị hoàn tất I/O hoặc bộ đếm thời gian điểm nhịp, bộ điều khiển ngắt gửi tín hiệu tới CPU; CPU tạm dừng luồng lệnh hiện tại, lưu ngữ cảnh tối thiểu (PC, flags, thanh ghi), tra bảng vector ngắt (IDT) để nhảy vào Interrupt Service Routine (ISR) xử lý ngắn gọn (thường chia top-half và bottom-half) rồi khôi phục thực thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ phân biệt interrupt, exception và trap trong luồng thực thi của CPU ra sao?"
+        knowledge: "Phân loại các sự kiện làm chuyển đổi luồng điều khiển vào kernel: hardware interrupt phát sinh bất đồng bộ từ thiết bị ngoại vi độc lập với lệnh đang chạy; exception phát sinh đồng bộ ngay trong khi CPU thực thi một lệnh cụ thể (chia làm fault có thể khắc phục và chạy lại như page fault, abort không thể phục hồi, và trap); trap là chuyển quyền có chủ đích do lệnh tạo ra (như breakpoint debug hoặc lệnh gọi system call)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ mô tả đường đi của một system call từ ứng dụng đến kernel và quay lại như thế nào?"
+        knowledge: "Quy trình chuyển ngữ cảnh qua system call: ứng dụng gọi hàm wrapper ở thư viện hệ thống (như libc); wrapper đặt số hiệu system call và tham số vào các thanh ghi quy ước rồi thực thi lệnh phần cứng đặc biệt (`syscall` / `svc` / `int`); CPU chuyển sang kernel mode và kernel stack, kiểm tra bảng system call để chạy handler tương ứng, kiểm tra quyền/con trỏ user space (copy_from_user), đặt giá trị trả về vào thanh ghi rồi chuyển lại user mode."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ giải thích system call khác lời gọi hàm thư viện thông thường về chuyển chế độ thực thi như thế nào?"
+        knowledge: "So sánh chi phí và cơ chế chuyển đổi: lời gọi hàm thư viện thông thường chạy hoàn toàn trong user space, chỉ đẩy địa chỉ trả về và biến cục bộ lên user stack với vài chu kỳ CPU; system call buộc CPU phải chuyển mức đặc quyền sang kernel mode, đổi sang kernel stack, lưu/khôi phục trạng thái thanh ghi, xác thực tham số và thực thi các lớp bảo vệ (như KPTI chống Spectre/Meltdown) nên tốn nhiều chu kỳ hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ lựa chọn những thao tác nào cần system call khi ứng dụng mở file, tạo tiến trình hoặc giao tiếp mạng ra sao?"
+        knowledge: "Nhận diện các điểm bắt buộc vượt ranh giới kernel: mọi thao tác chạm tới tài nguyên dùng chung hoặc phần cứng đều cần system call — mở/đọc/ghi/đóng file (`openat`, `read`, `write`, `close`), tạo/thay thế/chờ tiến trình (`clone`/`fork`, `execve`, `wait4`), cấp phát không gian địa chỉ mới (`mmap`, `brk`) và truyền tin mạng (`socket`, `connect`, `send`, `recv`); còn tính toán biến cục bộ hay đọc buffer đã ánh xạ sẵn trong thư viện không cần system call."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ phân tích chi phí của system call và context switch đối với một ứng dụng có nhiều thao tác I/O nhỏ như thế nào?"
+        knowledge: "Tác động cộng dồn lên hiệu năng: mỗi lần gọi read/write kích thước nhỏ đều tốn chi phí chuyển mode (user <-> kernel), làm nguội L1/L2 CPU cache và TLB nếu dẫn tới chặn và context switch sang tiến trình khác. Các kỹ thuật giảm thiểu gồm gom nhiều thao tác bằng buffering trong user space, dùng vectored I/O (`readv`/`writev`), multiplexing (`epoll`) hoặc cơ chế ring buffer chia sẻ giảm syscall (`io_uring`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ xác định cách xử lý khi system call bị gián đoạn bởi signal hoặc trả về lỗi như thế nào?"
+        knowledge: "Cơ chế kiểm tra lỗi và tái khởi động system call: khi system call thất bại, kernel trả về giá trị lỗi (như -1 và đặt mã lỗi vào `errno` ở POSIX); đặc biệt nếu một blocking syscall bị signal làm ngắt giữa chừng, hệ thống trả về `EINTR` (trừ khi bật cờ `SA_RESTART`), đòi hỏi ứng dụng phải phân biệt lỗi tạm thời (`EINTR`, `EAGAIN`/`EWOULDBLOCK`) để lặp lại an toàn với lỗi thực sự (`EACCES`, `ENOENT`, `ENOMEM`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn sẽ phân biệt mã lỗi của system call với exception do logic ứng dụng gây ra ra sao?"
+        knowledge: "Phân biệt hai cơ chế báo lỗi: mã lỗi của system call (`errno` hoặc NTSTATUS) là kết quả trả về hợp lệ từ kernel khi yêu cầu không thực hiện được về mặt tài nguyên, quyền hoặc trạng thái (ví dụ file không tồn tại, hết descriptor), ứng dụng tự kiểm tra và xử lý; exception của CPU/runtime (như `SIGSEGV`, `SIGFPE` hoặc null pointer) xảy ra khi luồng lệnh vi phạm quy tắc thực thi và thường dẫn tới dừng tiến trình nếu không bắt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn sẽ mô tả cách hệ điều hành dùng file descriptor hoặc handle để đại diện tài nguyên đang mở như thế nào?"
+        knowledge: "Mô hình định danh gián tiếp (indirection table): thay vì trao con trỏ bộ nhớ kernel cho ứng dụng, kernel cấp một số nguyên nhỏ gọi là file descriptor (trên Unix/Linux) hoặc handle (trên Windows) trỏ vào bảng tài nguyên riêng của từng tiến trình; bảng này ánh xạ tới bảng file mở toàn cục và đối tượng kernel (file, pipe, socket, epoll instance), giúp kiểm tra quyền ngay tại thời điểm mở và tự động dọn dẹp khi tiến trình thoát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        question: "Bạn sẽ giải thích vì sao một ứng dụng cần quyền phù hợp trước khi gọi các thao tác hệ thống đặc quyền ra sao?"
+        knowledge: "Thực thi kiểm soát truy cập tại cổng vào của kernel: mọi system call đụng chạm tài nguyên hệ thống (bind cổng <1024, gắn thiết bị, đổi giờ hệ thống, đọc file người khác, ptrace tiến trình khác) đều được kernel kiểm tra định danh tiến trình (UID/GID, Linux capabilities hoặc token bảo mật) và trả lỗi `EPERM`/`EACCES` nếu không đủ quyền nhằm ngăn leo thang đặc quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 23
+        question: "Bạn sẽ xác định thông tin nào của kernel cần quan sát khi điều tra một tiến trình bị treo ở trạng thái kernel wait như thế nào?"
+        knowledge: "Dấu vết chẩn đoán khi tiến trình bị block trong nhân: kiểm tra trạng thái tiến trình (`S` interruptible vs `D` uninterruptible sleep), trường `wchan` (wait channel — hàm kernel nơi tiến trình đang ngủ), kernel stack trace của tiến trình (qua `/proc/<pid>/stack`), danh sách file descriptor đang mở (`/proc/<pid>/fd`) và trạng thái khóa/I/O tương ứng (disk, NFS, futex, socket)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 24
+        question: "Bạn sẽ phân tích vai trò của system call interface trong việc giữ ổn định giao tiếp giữa ứng dụng và kernel như thế nào?"
+        knowledge: "Hợp đồng ABI (Application Binary Interface) ổn định của system call: bằng cách giữ cố định số hiệu, chữ ký tham số và ngữ nghĩa của các system call hiện hữu qua nhiều phiên bản kernel (như nguyên tắc không phá vỡ user space của Linux), các ứng dụng biên dịch cũ có thể tiếp tục chạy ổn định khi nhân hệ điều hành thay đổi thuật toán nội bộ, tối ưu driver hay sửa lỗi bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Process, Thread, Đồng bộ hóa và Deadlock"
+    questions:
+      - index: 0
+        question: "Process là gì, và hệ điều hành quản lý vòng đời của nó qua những trạng thái nào?"
+        knowledge: "Khái niệm thực thể thực thi độc lập: Process là một thể hiện của chương trình đang chạy gồm không gian địa chỉ ảo riêng, mã thực thi, dữ liệu, ngăn xếp, tập tài nguyên (file descriptor) và ngữ cảnh CPU. Hệ điều hành quản lý tiến trình từ khi khởi tạo (New), chờ CPU (Ready), đang chạy (Running), chờ sự kiện/I/O (Blocked/Waiting) cho đến khi kết thúc (Terminated/Zombie)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ mô tả các trạng thái phổ biến của process từ lúc tạo đến khi kết thúc ra sao?"
+        knowledge: "Sơ đồ chuyển trạng thái (State Transition Diagram): tiến trình được tạo ở trạng thái New/Created -> chuyển sang Ready khi đủ tài nguyên chờ scheduler cấp CPU -> chuyển Running khi được dispatch -> có thể quay lại Ready khi hết time slice (preemption), chuyển sang Waiting/Blocked khi gọi I/O hoặc chờ lock -> từ Waiting quay lại Ready khi I/O hoàn tất -> chuyển Terminated khi thoát hoặc bị kill."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt process đang chạy, sẵn sàng chạy và đang chờ I/O bằng những dấu hiệu nào?"
+        knowledge: "Dấu hiệu quan sát của các trạng thái trên hệ thống: Running là tiến trình thực sự đang chiếm giữ lõi CPU tại thời điểm lấy mẫu; Ready (Runnable, ký hiệu `R` trong ps/top) nằm trong run queue sẵn sàng chạy ngay nhưng đang đợi đến lượt CPU; Waiting/Blocked (`S` interruptible hoặc `D` uninterruptible sleep) không dùng CPU vì đang chờ hoàn tất I/O, timer, signal hoặc mutex/futex."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Process control block lưu những thông tin nào để kernel có thể lập lịch và quản lý tiến trình?"
+        knowledge: "Cấu trúc dữ liệu quản lý tiến trình (PCB — ví dụ `task_struct` trên Linux): lưu PID/PPID, trạng thái thực thi hiện tại, bản sao thanh ghi CPU và Program Counter khi tạm dừng, thông tin lập lịch (độ ưu tiên, thời gian CPU đã dùng), con trỏ tới page table (quản lý bộ nhớ), bảng file descriptor đang mở, thông tin chủ sở hữu/quyền hạn (UID/GID/capabilities) và bảng xử lý signal."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ mô tả quá trình tạo process mới và cách tiến trình cha nhận biết kết quả thực thi của tiến trình con ra sao?"
+        knowledge: "Mô hình phân nhánh và thu hồi trạng thái (trên POSIX): tiến trình cha gọi `fork()` (hoặc `clone()`) để kernel cấp PCB mới, sao chép bảng descriptor và chia sẻ page nhớ theo cơ chế Copy-on-Write; tiến trình con nhận giá trị trả về 0 còn cha nhận PID của con; khi con kết thúc bằng `exit(code)`, cha gọi `wait()` / `waitpid()` (hoặc bắt tín hiệu `SIGCHLD`) để đọc exit status và giải phóng bản ghi của con."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt cơ chế tạo process mới với việc thay thế chương trình đang chạy trong cùng process như thế nào?"
+        knowledge: "Phân biệt `fork()` và `execve()` (so sánh với `CreateProcess` gộp cả hai trên Windows): `fork()` nhân bản một tiến trình mới giữ nguyên ảnh bộ nhớ của cha và cấp PID mới; ngược lại `execve()` giữ nguyên PID, bảng file descriptor (trừ `FD_CLOEXEC`) và tiến trình hiện tại, nhưng xóa bỏ không gian địa chỉ cũ để nạp mã thực thi, dữ liệu và stack của một chương trình hoàn toàn mới vào chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ giải thích vì sao process kết thúc nhưng thông tin trạng thái vẫn có thể được giữ lại để tiến trình cha thu nhận ra sao?"
+        knowledge: "Nhu cầu lưu trữ exit code và thống kê tài nguyên: khi tiến trình con kết thúc, hệ điều hành giải phóng phần lớn RAM và file descriptor đang mở của nó, nhưng buộc phải giữ lại tối thiểu mục nhập trong bảng tiến trình (PID, mã thoát exit status, thời gian CPU đã tiêu thụ) cho tới khi tiến trình cha gọi `wait()` đọc lấy kết quả hoặc chính tiến trình cha cũng kết thúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt zombie process và orphan process theo nguyên nhân và cách hệ điều hành xử lý như thế nào?"
+        knowledge: "Khác biệt giữa hai trạng thái bất thường: Zombie (`Z`) là tiến trình con đã kết thúc nhưng tiến trình cha vẫn đang sống mà quên gọi `wait()` để thu nhận trạng thái, không thể `kill -9` trực tiếp mà chỉ biến mất khi cha `wait()` hoặc cha chết; Orphan là tiến trình con vẫn đang chạy trong khi tiến trình cha đã kết thúc trước, được kernel nhận nuôi lại (reparent) về PID 1 (hoặc subreaper) để thu dọn sau này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác định những nguyên nhân khiến một process bị treo hoặc không thể kết thúc bình thường ra sao?"
+        knowledge: "Các nhóm nguyên nhân gây treo hoặc bất tử với tín hiệu dừng: ứng dụng kẹt vòng lặp vô hạn hoặc deadlock ở user space (có thể kill bằng `SIGKILL`), tiến trình đang chặn tất cả signal có thể chặn (trừ `SIGKILL`/`SIGSTOP`), hoặc nghiêm trọng nhất là tiến trình bị kẹt ở trạng thái uninterruptible sleep (`D`) trong kernel/driver (ví dụ thiết bị lưu trữ/NFS mất phản hồi) nên ngay cả `SIGKILL` cũng chỉ có hiệu lực sau khi thao tác kernel trả về."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Khi context switch giữa hai process, hệ điều hành cần lưu và khôi phục những trạng thái nào?"
+        knowledge: "Ngữ cảnh thực thi được hoán đổi bởi dispatcher: các thanh ghi đa dụng CPU, Program Counter (IP), Stack Pointer (SP), thanh ghi cờ trạng thái, thanh ghi FPU/SIMD; ngoài ra khi đổi sang process khác không gian địa chỉ, kernel phải đổi con trỏ gốc page table (ví dụ thanh ghi CR3 trên x86), dẫn tới làm mới/vô hiệu hóa một phần TLB (hoặc dùng ASID/PCID) và làm nguội CPU cache."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ đánh giá chi phí context switch khi hệ thống có quá nhiều process hoạt động đồng thời ra sao?"
+        knowledge: "Chi phí trực tiếp và gián tiếp của context switch quá dày: chi phí trực tiếp là số chu kỳ CPU dành cho kernel scheduler chọn tiến trình và lưu/nạp thanh ghi; chi phí gián tiếp lớn hơn nhiều là mất tính cục bộ của bộ nhớ đệm (L1/L2/L3 cache pollution) và TLB miss tăng vọt ngay sau khi tiến trình mới chạy lại, làm giảm mạnh hiệu suất xử lý thực tế (goodput) dù CPU vẫn báo 100% bận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ phân biệt process với thread về không gian địa chỉ, tài nguyên dùng chung và chi phí quản lý như thế nào?"
+        knowledge: "So sánh đơn vị cô lập vs đơn vị thực thi: mỗi process có không gian địa chỉ ảo, bảng page và bảng tài nguyên riêng biệt nên cô lập cao nhưng tạo mới và chuyển ngữ cảnh tốn kém; các thread trong cùng process dùng chung không gian địa chỉ (code, data, heap) và file descriptor, chỉ tách riêng stack, thanh ghi và thread-local storage, giúp tạo/chuyển đổi nhanh hơn và giao tiếp trực tiếp qua bộ nhớ nhưng dễ làm hỏng nhau nếu thiếu đồng bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ giải thích vì sao các thread trong cùng process có thể chia sẻ heap nhưng vẫn có stack riêng như thế nào?"
+        knowledge: "Tổ chức bộ nhớ phục vụ thực thi song song độc lập: mọi thread đều có chung bảng ánh xạ trang (page table) của process nên cùng nhìn thấy các đối tượng cấp phát động trên heap và biến toàn cục; tuy nhiên mỗi thread có luồng gọi hàm, địa chỉ trả về và biến cục bộ khác nhau tại cùng một thời điểm nên bắt buộc phải có vùng nhớ stack riêng và thanh ghi Stack Pointer riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ mô tả cách tạo và kết thúc thread cùng những tài nguyên cần được giải phóng ra sao?"
+        knowledge: "Vòng đời một thread (ví dụ POSIX `pthread_create` / `clone` với `CLONE_VM`): hệ điều hành/thư viện cấp vùng stack riêng, cấu trúc quản lý thread (TCB) và khởi tạo ngữ cảnh thanh ghi trỏ tới hàm thực thi; khi thread kết thúc (return hoặc `pthread_exit`), cần chú ý cơ chế `join` hoặc `detach` để giải phóng TCB và vùng stack riêng, tránh rò rỉ bộ nhớ ảo nếu tạo nhiều thread mà quên thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ xác định khi nào nên dùng nhiều thread trong một ứng dụng và khi nào nên tách thành nhiều process như thế nào?"
+        knowledge: "Tiêu chí kiến trúc multi-threading vs multi-processing: chọn multi-threading khi các tác vụ cần chia sẻ cấu trúc dữ liệu lớn trong RAM với độ trễ cực thấp và có độ tin cậy mã nguồn cao; chọn multi-processing khi cần cô lập lỗi (crash của một worker không làm chết dịch vụ chính), cô lập bảo mật (sandbox trình duyệt, plugin không tin cậy) hoặc tránh giới hạn khóa toàn cục (như GIL)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ phân tích ưu và nhược điểm của shared memory so với giao tiếp giữa các process bằng message như thế nào?"
+        knowledge: "Đánh đổi giữa hai mô hình IPC: shared memory cho băng thông cao nhất và độ trễ thấp nhất vì không phải sao chép dữ liệu qua kernel ở mỗi lần trao đổi, nhưng đòi hỏi tự quản lý đồng bộ hóa phức tạp (mutex/atomic liên tiến trình), dễ dính race condition và khó mở rộng qua nhiều máy; message passing (pipe, socket, queue) an toàn hơn nhờ cô lập dữ liệu và dễ phân tán qua mạng nhưng tốn chi phí copy và syscall."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ giải thích race condition xuất hiện khi nhiều thread cùng truy cập dữ liệu chia sẻ ra sao?"
+        knowledge: "Cơ chế phát sinh lỗi bất định thời gian: khi nhiều thread thực thi đồng thời chuỗi thao tác không nguyên tử (như read-modify-write: đọc giá trị cũ, cộng 1, ghi lại) trên cùng vùng nhớ chia sẻ và có ít nhất một thao tác ghi, thứ tự xen kẽ (interleaving) của scheduler làm một thread ghi đè lên kết quả của thread khác, khiến trạng thái cuối cùng phụ thuộc vào thời điểm chạy ngẫu nhiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ thiết kế vùng critical section để bảo đảm một thao tác cập nhật trạng thái được thực hiện an toàn như thế nào?"
+        knowledge: "Bốn yêu cầu của vùng găng (Critical Section): loại trừ lẫn nhau (mutual exclusion — tối đa một thread trong vùng tại một thời điểm), tiến triển (progress — không chặn vô lý khi vùng trống) và chờ đợi hữu hạn (bounded waiting — tránh bỏ đói). Trong thực tế thiết kế giữ critical section ngắn nhất có thể (không chứa I/O chậm bên trong), sử dụng mutex/RWLock hoặc phép toán atomic phần cứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ phân biệt mutex, semaphore và condition variable theo mục đích đồng bộ như thế nào?"
+        knowledge: "Vai trò khác biệt của ba công cụ đồng bộ: Mutex là khóa loại trừ lẫn nhau có khái niệm quyền sở hữu (chỉ thread đã lock mới được unlock) để bảo vệ critical section; Semaphore là bộ đếm nguyên dùng cho signaling hoặc giới hạn số lượng truy cập đồng thời N vào bể tài nguyên (không gắn sở hữu); Condition Variable cho phép thread ngủ chờ một điều kiện trạng thái cụ thể (kèm mutex) và được đánh thức khi trạng thái thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ xác định tình huống cần semaphore đếm thay vì mutex khóa độc quyền ra sao?"
+        knowledge: "Ứng dụng của counting semaphore: khi cần giới hạn tối đa N luồng/tiến trình cùng sử dụng một nhóm tài nguyên đồng nhất (như connection pool có N kết nối, giới hạn N tác vụ đồng thời, hoặc mô hình producer-consumer đếm số ô trống và số phần tử sẵn sàng trong bounded buffer) hoặc khi tác vụ báo hiệu hoàn thành được thực hiện từ một thread khác với thread đang chờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn sẽ mô tả deadlock và bốn điều kiện cần có để deadlock có thể xảy ra như thế nào?"
+        knowledge: "Bốn điều kiện Coffman phải thỏa mãn đồng thời để xảy ra deadlock (bế tắc vĩnh viễn): (1) Mutual Exclusion (tài nguyên không thể chia sẻ đồng thời); (2) Hold and Wait (giữ một tài nguyên trong khi chờ lấy thêm tài nguyên khác); (3) No Preemption (tài nguyên không thể bị thu hồi cưỡng bức); (4) Circular Wait (tồn tại chu trình các luồng chờ lẫn nhau tạo thành vòng khép kín)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn sẽ phân biệt deadlock, livelock và starvation bằng một ví dụ cạnh tranh tài nguyên ra sao?"
+        knowledge: "Phân biệt ba trạng thái không tiến triển: trong Deadlock các thread đều bị block đứng yên vĩnh viễn vì giữ khóa chờ chéo nhau; trong Livelock các thread không bị block mà liên tục thay đổi trạng thái để nhường nhau (ví dụ hai thread cùng nhả lock và thử lại đúng nhịp) nên đốt CPU nhưng không tiến lên được; trong Starvation một thread hợp lệ liên tục bị thread ưu tiên cao hơn giành mất tài nguyên nên phải chờ vô hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        question: "Bạn sẽ lựa chọn cách phòng tránh, né tránh hoặc phát hiện deadlock theo đặc điểm hệ thống như thế nào?"
+        knowledge: "Ba chiến lược đối phó deadlock: Phòng tránh (Prevention) phá vỡ ít nhất một trong 4 điều kiện Coffman bằng thiết kế (phổ biến nhất là áp đặt thứ tự lấy khóa toàn cục); Né tránh (Avoidance — như thuật toán Banker) kiểm tra trạng thái an toàn trước khi cấp tài nguyên nếu biết trước nhu cầu tối đa; Phát hiện & Khôi phục (Detection) cho phép xảy ra rồi quét đồ thị chờ (wait-for graph) hoặc dùng timeout để hủy/rollback một giao dịch (phổ biến trong DB)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 23
+        question: "Bạn sẽ xác định một deadlock giữa nhiều thread bằng stack trace và thông tin khóa đang giữ ra sao?"
+        knowledge: "Kỹ thuật điều tra deadlock từ runtime/debugger: lấy thread dump của toàn bộ các thread trong tiến trình khi bị treo; tìm các thread đang ở trạng thái Blocked/Waiting trên hàm chờ lock (`pthread_mutex_lock`, `futex`, `MONITOR`); truy vết xem mỗi thread đang chờ đối tượng khóa nào và sở hữu khóa nào trước đó để dựng đồ thị chờ (wait-for graph) nhằm tìm ra chu trình khép kín."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 24
+        question: "Bạn sẽ thiết kế thứ tự lấy nhiều lock để giảm nguy cơ deadlock như thế nào?"
+        knowledge: "Kỹ thuật Lock Ordering phá vỡ điều kiện Circular Wait: gán một thứ tự toàn cục xác định cho mọi lock (theo cấp bậc logic hoặc địa chỉ bộ nhớ tăng dần) và bắt buộc mọi luồng khi cần nhiều lock phải acquire theo đúng thứ tự từ nhỏ đến lớn; bổ sung lớp kiểm tra trong môi trường debug (lock validator/lockdep) hoặc dùng hàm `try_lock` kèm backoff nếu không thể áp đặt thứ tự tĩnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 25
+        question: "Bạn sẽ giải thích memory visibility và vì sao đồng bộ hóa cần thiết ngay cả khi không có hai thread ghi cùng lúc ra sao?"
+        knowledge: "Tác động của CPU store buffer, cache từng lõi và tối ưu sắp xếp lại lệnh (compiler/CPU reordering): ngay cả khi chỉ có một thread ghi và một thread đọc, giá trị mới có thể nằm trong cache/buffer cục bộ của lõi ghi hoặc trình biên dịch tái sử dụng giá trị cũ trong thanh ghi của lõi đọc; cần cơ chế đồng bộ (mutex hoặc atomic với memory barrier/acquire-release) để đảm bảo quan hệ happens-before và tính nhất quán nhìn thấy giữa các lõi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 26
+        question: "Bạn sẽ phân biệt concurrency và parallelism khi chương trình chạy trên một lõi CPU và nhiều lõi CPU như thế nào?"
+        knowledge: "Khác biệt giữa cấu trúc và thực thi vật lý: Concurrency (tính đồng thời) là khả năng quản lý và tiến triển nhiều tác vụ xen kẽ nhau — có thể chạy tốt ngay trên 1 lõi CPU thông qua time-slicing của scheduler; Parallelism (tính song song) là việc thực thi thực sự nhiều phép tính tại cùng một thời điểm vật lý — bắt buộc phải có nhiều lõi CPU hoặc đơn vị xử lý phần cứng độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Lập lịch CPU, Context Switch và Đánh giá hiệu năng CPU"
+    questions:
+      - index: 0
+        question: "CPU scheduler phải giải quyết những mục tiêu nào khi nhiều process cùng ở trạng thái ready?"
+        knowledge: "Các tiêu chí cân bằng (thường xung đột nhau) của bộ lập lịch CPU: tối đa hóa hiệu suất sử dụng CPU (CPU utilization) và số tác vụ hoàn thành (throughput); tối thiểu hóa thời gian quay vòng (turnaround time), thời gian chờ trong hàng đợi (waiting time) và đặc biệt là thời gian phản hồi ban đầu (response time) cho tác vụ tương tác; đồng thời đảm bảo tính công bằng và tránh bỏ đói."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt preemptive scheduling với cooperative scheduling theo cách CPU được thu hồi ra sao?"
+        knowledge: "Cơ chế giành lại quyền kiểm soát CPU: trong cooperative (non-preemptive) scheduling, tiến trình giữ CPU cho đến khi tự nguyện nhường (thoát hoặc gọi I/O/yield) nên một tiến trình lỗi vòng lặp vô hạn có thể làm treo toàn hệ thống; trong preemptive scheduling, kernel dùng timer interrupt hoặc sự kiện ưu tiên cao hơn để cưỡng bức thu hồi CPU khi hết lượng tử thời gian, bảo đảm tính đa nhiệm đáp ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ so sánh FCFS, shortest-job-first, priority scheduling và round-robin về thời gian chờ và độ công bằng như thế nào?"
+        knowledge: "Đặc tính bốn thuật toán lập lịch kinh điển: FCFS đơn giản, công bằng theo thứ tự đến nhưng mắc hiệu ứng convoy (job ngắn phải chờ sau job rất dài); SJF tối ưu thời gian chờ trung bình nhưng dễ gây starvation cho job dài và khó đoán trước thời lượng CPU burst; Priority scheduling ưu tiên tác vụ quan trọng nhưng cũng có nguy cơ starvation; Round-Robin chia đều theo time quantum mang lại phản hồi tốt và công bằng nhưng chi phí context switch tăng nếu quantum quá nhỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lựa chọn time slice cho round-robin dựa trên tương tác người dùng và chi phí context switch ra sao?"
+        knowledge: "Cân bằng độ dài time quantum: nếu time slice quá lớn, Round-Robin suy biến thành FCFS làm tăng độ trễ phản hồi cho tác vụ tương tác; nếu time slice quá nhỏ (chỉ lớn hơn vài lần thời gian context switch), phần trăm thời gian CPU bị lãng phí vào chuyển ngữ cảnh và cache miss tăng vọt. Nguyên tắc thực tế là chọn quantum đủ lớn để phần lớn CPU burst ngắn hoàn thành trong một lượt nhưng vẫn nằm dưới ngưỡng trễ cảm nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích starvation trong priority scheduling và cách aging có thể giảm vấn đề này như thế nào?"
+        knowledge: "Hiện tượng bỏ đói theo độ ưu tiên và cách khắc phục: khi luồng tác vụ ưu tiên cao liên tục xuất hiện trong hàng đợi, các tiến trình ưu tiên thấp có thể không bao giờ được cấp CPU (starvation). Kỹ thuật Aging tăng dần độ ưu tiên hiệu dụng của một tiến trình tỷ lệ thuận với thời gian nó đã phải nằm chờ trong ready queue, đảm bảo sớm muộn tiến trình đó cũng vượt ngưỡng để được chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt throughput, turnaround time, waiting time và response time khi đánh giá scheduler như thế nào?"
+        knowledge: "Định nghĩa bốn thước đo hiệu năng lập lịch: Throughput là số tiến trình/tác vụ hoàn tất trên một đơn vị thời gian; Turnaround time là tổng thời gian từ lúc gửi tác vụ đến khi kết thúc hoàn toàn (gồm cả chờ và chạy); Waiting time là tổng thời gian nằm chờ trong ready queue; Response time là khoảng thời gian từ lúc gửi yêu cầu đến khi nhận được phản hồi đầu tiên (quan trọng nhất với hệ thống tương tác)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định workload thiên về CPU hay I/O để dự đoán hành vi lập lịch của process như thế nào?"
+        knowledge: "Đặc trưng chu kỳ CPU burst vs I/O burst: CPU-bound process có các đoạn chạy tính toán liên tục rất dài, thường dùng hết time slice bị preempt; I/O-bound process có rất nhiều đoạn chạy CPU cực ngắn rồi tự nguyện block chờ đĩa/mạng (voluntary context switch cao). Hệ điều hành hiện đại (như CFS/EEVDF trên Linux) thường ưu tiên đánh thức nhanh cho các I/O-bound process vì chúng sử dụng rất ít thời gian CPU nhưng nhạy cảm với độ trễ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân tích vì sao một process tương tác có thể cần ưu tiên phản hồi hơn một batch job dài ra sao?"
+        knowledge: "Khác biệt về mục tiêu trải nghiệm và tận dụng I/O: tiến trình tương tác (UI, API request ngắn) chỉ cần vài mili-giây CPU để xử lý rồi tiếp tục chờ người dùng hoặc mạng; nếu bị xếp sau batch job tính toán nặng, độ trễ đuôi của người dùng tăng vọt trong khi tổng thời gian hoàn thành batch job hầu như không được cải thiện bao nhiêu nếu nhường trước vài mili-giây cho tác vụ ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ mô tả cách scheduler xử lý thread trên hệ thống đa lõi và những yếu tố ảnh hưởng đến cân bằng tải như thế nào?"
+        knowledge: "Lập lịch SMP (Symmetric Multiprocessing) với per-CPU run queue: mỗi lõi CPU duy trì hàng đợi riêng để tránh tranh chấp lock toàn cục và tận dụng cache cục bộ (cache warmth); khi một lõi rảnh trong khi lõi khác còn nhiều thread chờ, scheduler thực hiện cân bằng tải (load balancing / work stealing) có tính đến chi phí phá vỡ cache, cấu trúc siêu phân luồng (SMT/Hyper-Threading) và kiến trúc vùng nhớ NUMA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân biệt affinity của thread với việc scheduler tự do di chuyển thread giữa các CPU ra sao?"
+        knowledge: "Đánh đổi của CPU Affinity (gắn cứng thread vào lõi CPU cụ thể qua `sched_setaffinity`): giữ cố định lõi (hard affinity) hoặc ưu tiên mềm (soft affinity của OS) giúp tối đa tỷ lệ hit của L1/L2 cache và hạn chế truy cập RAM chéo node NUMA; tuy nhiên hard affinity ngăn scheduler di chuyển tác vụ sang lõi đang rảnh khi lõi được gán bị quá tải, có thể làm giảm thông lượng chung nếu cấu hình thiếu cân đối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ đánh giá ảnh hưởng của CPU-bound tasks chạy đồng thời lên latency của các tác vụ tương tác như thế nào?"
+        knowledge: "Hiệu ứng hàng đợi khi số runnable threads vượt quá số lõi CPU vật lý: các tác vụ CPU-bound chiếm trọn lượng tử thời gian khiến hàng đợi run queue dài ra, làm tăng thời gian chờ lập lịch (runqueue delay / scheduling latency) cho các tác vụ tương tác nhạy độ trễ khi chúng thức dậy sau I/O; giải pháp gồm phân nhóm tài nguyên (cgroups CPU shares/quota), cấu hình priority (`nice`/real-time) hoặc tách pool lõi riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xác định khi nào context switch quá nhiều là dấu hiệu scheduler hoặc ứng dụng đang có vấn đề ra sao?"
+        knowledge: "Phân biệt hai loại context switch (quan sát qua `vmstat`, `pidstat -w`): voluntary context switch (`nvcswch`) tăng vọt báo hiệu thread liên tục block chờ I/O hoặc tranh chấp mutex/lock (lock contention) ở user space; involuntary context switch (`nivcswch`) tăng cao báo hiệu quá nhiều thread runnable tranh giành ít lõi CPU khiến bị timer thu hồi liên tục, gây hao phí chu kỳ CPU vào đổi ngữ cảnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ phân tích ảnh hưởng của priority inversion và cách priority inheritance có thể xử lý tình huống đó như thế nào?"
+        knowledge: "Cơ chế đảo ngược độ ưu tiên (Priority Inversion): xảy ra khi một tác vụ ưu tiên thấp (L) đang giữ mutex dùng chung bị một tác vụ ưu tiên trung bình (M) chiếm CPU không cho chạy tiếp, khiến tác vụ ưu tiên cao (H) đang cần mutex đó cũng bị kẹt theo vô thời hạn. Giao thức Priority Inheritance tạm thời nâng độ ưu tiên của L lên bằng H cho tới khi L nhả mutex để M không thể chen ngang."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ giải thích vai trò của timer interrupt trong việc cho scheduler cơ hội phân bổ lại CPU ra sao?"
+        knowledge: "Nhịp đồng hồ hệ thống cho preemptive multitasking: bộ định thời phần cứng (APIC timer) phát ngắt định kỳ (hoặc chế độ tickless có tính toán sự kiện tiếp theo) buộc CPU tạm dừng code user space để vào hàm xử lý ngắt của kernel; tại đây kernel cập nhật thời gian thực thi đã tiêu thụ của tiến trình hiện tại, kiểm tra nếu hết ngân sách/time slice hoặc có tác vụ ưu tiên hơn vừa thức dậy thì đặt cờ `need_resched` để đổi tiến trình trước khi quay lại user space."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ phân biệt load average với phần trăm CPU utilization khi đọc tình trạng máy chủ như thế nào?"
+        knowledge: "Hai góc nhìn khác nhau về tải hệ thống: CPU utilization (%) chỉ đo tỷ lệ thời gian các lõi CPU không ở trạng thái idle; trong khi Load Average (trên Linux) là trung bình động số tác vụ nằm ở trạng thái runnable (chờ/đang dùng CPU) CỘNG VỚI số tác vụ ở trạng thái uninterruptible sleep (`D` — thường đang chờ disk/NFS I/O). Do đó máy chủ có thể có load average rất cao dù CPU utilization thấp nếu đang nghẽn I/O."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ xác định nguyên nhân một process có CPU usage thấp nhưng vẫn phản hồi chậm bằng cách nào?"
+        knowledge: "Phân tích thời gian không chạy trên CPU (off-CPU analysis): CPU usage thấp chứng tỏ nút thắt không nằm ở tính toán mà do tiến trình dành phần lớn thời gian bị block chờ các tài nguyên bên ngoài — chẳng hạn nghẽn I/O đĩa hoặc mạng, chờ phản hồi từ dịch vụ downstream/DB, kẹt tranh chấp khóa (mutex/futex contention), bị bóp băng thông CPU bởi cgroup throttling (CFS quota), hoặc bị hoán đổi bộ nhớ ra swap."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ giải thích vì sao CPU utilization cao chưa chắc là dấu hiệu hệ thống hoạt động kém hiệu quả như thế nào?"
+        knowledge: "Phân biệt độ bão hòa khỏe mạnh với quá tải lãng phí: hệ thống xử lý batch hoặc dịch vụ được định cỡ sát tải có CPU utilization 70–90% cho thấy phần cứng đang được khai thác hiệu quả miễn là độ trễ (latency) và runqueue delay vẫn nằm trong SLO; ngược lại CPU cao mới là vấn đề khi đi kèm phần lớn thời gian ở kernel (`%sys`), spinlock bận, GC thrashing hoặc độ trễ hàng đợi tăng phi tuyến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Quản lý bộ nhớ, Virtual Memory, Paging và Bảo vệ bộ nhớ"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả không gian địa chỉ ảo của một process và cách nó được ánh xạ tới bộ nhớ vật lý ra sao?"
+        knowledge: "Cơ chế trừu tượng hóa bộ nhớ của hệ điều hành và MMU: mỗi tiến trình nhìn thấy một dải địa chỉ ảo liên tục riêng biệt (từ 0 đến max address theo kiến trúc 32/64-bit); khi CPU thực thi lệnh đọc/ghi, Memory Management Unit (MMU) phối hợp với cấu trúc Page Table do kernel quản lý dịch địa chỉ ảo sang địa chỉ vật lý thực tế trên RAM (hoặc phát sinh page fault nếu chưa nạp)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt địa chỉ ảo với địa chỉ vật lý khi chương trình đọc hoặc ghi một biến như thế nào?"
+        knowledge: "Vai trò của con trỏ trong user code vs địa chỉ trên bus bộ nhớ: giá trị con trỏ mà chương trình in ra hoặc thao tác hoàn toàn là địa chỉ ảo (chỉ có ý nghĩa trong không gian của tiến trình đó, nên hai tiến trình khác nhau có thể dùng cùng địa chỉ ảo trỏ tới dữ liệu khác nhau); địa chỉ vật lý là vị trí thực trên thanh RAM do MMU dịch tự động ở phần cứng mà ứng dụng thông thường không bao giờ nhìn thấy trực tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích lợi ích của virtual memory đối với cô lập process và sử dụng bộ nhớ linh hoạt ra sao?"
+        knowledge: "Ba giá trị cốt lõi của bộ nhớ ảo: (1) Cô lập và bảo vệ (tiến trình không thể trỏ tới RAM của tiến trình khác vì không nằm trong page table của nó); (2) Không gian liên tục ảo trên RAM vật lý rời rạc (tránh phân mảnh ngoài, cho phép nạp chương trình lớn hơn RAM vật lý qua demand paging); (3) Chia sẻ bộ nhớ an toàn (thư viện dùng chung, shared memory, copy-on-write) bằng cách ánh xạ nhiều địa chỉ ảo vào cùng frame vật lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ mô tả cách paging chia không gian địa chỉ thành page và bộ nhớ vật lý thành frame như thế nào?"
+        knowledge: "Cơ chế phân trang cố định (Paging): không gian địa chỉ ảo của tiến trình được chia đều thành các khối bằng nhau gọi là page (thường 4 KB, hoặc huge pages 2 MB/1 GB), và bộ nhớ vật lý RAM cũng được chia thành các khung kích thước tương ứng gọi là frame. Địa chỉ ảo được tách thành hai phần: số hiệu page ảo (VPN) dùng để tra cứu ra số frame vật lý (PFN), và phần offset giữ nguyên để định vị byte bên trong frame."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt paging với segmentation về cách chia và quản lý không gian địa chỉ ra sao?"
+        knowledge: "So sánh hai mô hình phân chia bộ nhớ: Segmentation chia bộ nhớ theo các đoạn logic có kích thước biến thiên (code, data, stack) phản ánh cấu trúc chương trình nhưng dễ gây phân mảnh ngoài (external fragmentation) khi cấp phát/thu hồi; Paging chia thành các trang kích thước cố định bằng nhau giúp loại bỏ hoàn toàn phân mảnh ngoài và đơn giản hóa hoán đổi ra đĩa, chỉ để lại ít phân mảnh trong ở trang cuối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giải thích page table ánh xạ địa chỉ ảo sang frame vật lý như thế nào?"
+        knowledge: "Cấu trúc bảng trang đa cấp (multi-level page table, ví dụ 4-level/5-level paging trên x86-64): thay vì cấp phát một mảng khổng lồ chứa hàng tỷ mục cho toàn bộ không gian 64-bit, bảng trang tổ chức dạng cây phân cấp (PGD -> P4D -> PUD -> PMD -> PTE) để chỉ tạo nhánh bảng cho các vùng địa chỉ mà tiến trình thực sự sử dụng; mỗi PTE lưu frame vật lý cùng các bit điều khiển (Present, Read/Write, User/Supervisor, Dirty, Accessed, NX)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ mô tả vai trò của TLB trong việc giảm chi phí tra cứu page table ra sao?"
+        knowledge: "Bộ đệm phần cứng Translation Lookaside Buffer (TLB): vì bản thân page table nằm trong RAM, việc duyệt cây 4 cấp cho mỗi lần đọc/ghi biến sẽ làm chậm truy cập bộ nhớ đi nhiều lần. TLB là một bộ nhớ cache liên kết siêu nhanh ngay trong MMU lưu sẵn các ánh xạ VPN -> PFN vừa dùng gần đây, giúp đạt tỷ lệ hit rất cao (thường >99%) chỉ trong một chu kỳ CPU mà không cần đi bộ page table."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "TLB miss diễn ra như thế nào, và khác page fault ở điểm nào?"
+        knowledge: "Phân biệt hai sự kiện tra cứu địa chỉ: TLB miss xảy ra khi ánh xạ của địa chỉ ảo không có trong cache TLB nhưng trang đó thực tế vẫn hợp lệ và đang nằm trong RAM (phần cứng MMU hoặc kernel chỉ cần tra page table trong RAM nạp lại vào TLB tốn vài chục chu kỳ); Page fault nặng hơn nhiều, xảy ra khi PTE đánh dấu trang chưa hiện diện trong RAM hoặc vi phạm quyền, buộc CPU bắn ngắt exception vào kernel xử lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ giải thích page fault xảy ra khi nào và kernel xử lý một page fault hợp lệ theo những bước nào?"
+        knowledge: "Quy trình xử lý page fault hợp lệ của kernel: khi chương trình truy cập trang chưa có bit Present trong PTE (lần đầu chạm vùng `mmap`/`malloc` hoặc trang đã bị swap ra đĩa), CPU kích hoạt exception nhảy vào page fault handler; kernel kiểm tra VMA (Virtual Memory Area) xem địa chỉ có hợp lệ không, cấp phát một frame vật lý trống (hoặc thu hồi trang cũ), xóa trắng trang mới hoặc đọc dữ liệu từ file/swap vào RAM (major fault), cập nhật PTE rồi cho chạy lại đúng lệnh vừa lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân biệt page fault hợp lệ cần nạp dữ liệu với lỗi truy cập bộ nhớ không được phép như thế nào?"
+        knowledge: "Phân biệt minor/major page fault với invalid memory access: lỗi hợp lệ (minor fault chỉ cần gắn frame trống hoặc ánh xạ trang đã có trong page cache; major fault cần đọc từ đĩa/swap) xảy ra trong phạm vi VMA hợp lệ với đúng quyền đọc/ghi; còn truy cập ngoài VMA được cấp phát, ghi vào vùng chỉ đọc (text segment) hoặc chạm vào kernel space từ user mode là vi phạm bảo vệ, dẫn tới kernel bắn tín hiệu `SIGSEGV` kết thúc tiến trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ mô tả demand paging giúp chỉ nạp page khi chương trình thực sự truy cập như thế nào?"
+        knowledge: "Nguyên lý cấp phát lười (Lazy Allocation / Demand Paging): khi nạp file thực thi hoặc gọi `mmap`/`malloc` vùng nhớ lớn, kernel chỉ đăng ký phạm vi địa chỉ ảo hợp lệ (VMA) mà chưa cấp frame vật lý hay đọc dữ liệu ngay từ đĩa; chỉ đến khi lệnh của tiến trình thực sự đọc hoặc ghi vào một page cụ thể mới sinh page fault để nạp đúng page đó, giúp rút ngắn thời gian khởi động và tiết kiệm RAM cho các nhánh mã không bao giờ chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ phân tích ảnh hưởng của page replacement đến hiệu năng khi RAM không đủ chứa working set ra sao?"
+        knowledge: "Tác động phi tuyến khi vượt quá dung lượng RAM vật lý: mỗi tiến trình cần giữ một tập trang hoạt động tích cực (working set) trong RAM để chạy mượt; khi tổng working set vượt RAM khả dụng, kernel phải liên tục chọn nạn nhân (victim page) đẩy xuống swap/giải phóng để nhường chỗ cho trang mới, biến truy cập RAM (nano-giây) thành truy cập đĩa (mili-giây) làm hiệu năng sụt giảm nhiều bậc độ lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ so sánh các thuật toán FIFO, LRU và clock trong việc lựa chọn page cần thay thế như thế nào?"
+        knowledge: "Đánh đổi giữa độ chính xác và chi phí phần cứng: FIFO đơn giản theo thứ tự nạp vào nhưng dễ đẩy nhầm trang đang dùng thường xuyên (và gặp bất thường Belady); LRU (Least Recently Used) tận dụng tốt tính cục bộ thời gian nhưng đòi hỏi ghi nhận dấu thời gian ở mọi truy cập bộ nhớ nên quá đắt cho phần cứng; thuật toán Clock (Second-Chance / biến thể active-inactive list trong Linux) xấp xỉ LRU bằng cách quét bit `Accessed` do MMU đặt sẵn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ giải thích thrashing và những dấu hiệu cho thấy hệ thống dành quá nhiều thời gian xử lý page fault ra sao?"
+        knowledge: "Vòng xoáy suy giảm hiệu năng nghiêm trọng (Thrashing): xảy ra khi nhiều tiến trình đồng thời có tổng working set lớn hơn RAM vật lý, dẫn đến trang vừa bị đẩy ra lại bị nạp lại ngay sau đó; dấu hiệu nhận biết là major page fault rate tăng vọt, swap-in/swap-out I/O bão hòa đĩa, load average cao, trong khi CPU utilization hữu ích (`%user`) sụt giảm thảm hại vì các tiến trình liên tục ngủ chờ nạp trang."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ xác định nguyên nhân process bị chậm do thiếu RAM thay vì do CPU hoặc I/O bằng cách nào?"
+        knowledge: "Dấu hiệu tách biệt nút thắt bộ nhớ (Memory Pressure): kiểm tra bộ đếm major page faults (`minflt` vs `majflt` qua `ps`/`pidstat`), lưu lượng swap (`si`/`so` trong `vmstat`), chỉ số PSI (Pressure Stall Information `/proc/pressure/memory`) và hoạt động của `kswapd` (kernel reclaim daemon); nếu chậm đi kèm `majflt`, swap I/O cao và RAM khả dụng (Available) cạn kiệt thì gốc rễ là thiếu RAM chứ không phải CPU hay I/O ứng dụng bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ phân biệt internal fragmentation và external fragmentation trong quản lý bộ nhớ như thế nào?"
+        knowledge: "Hai dạng lãng phí bộ nhớ khi cấp phát: Internal fragmentation là phần dung lượng bị dư thừa nằm bên trong khối đã cấp cố định mà tiến trình không dùng hết (ví dụ xin 4.1 KB nhưng cấp 2 page 8 KB, hoặc slab/allocator làm tròn lên kích thước bucket); External fragmentation xảy ra khi tổng RAM trống còn nhiều nhưng bị xé lẻ thành các mảnh rời rạc không liên tiếp nhau nên không thỏa mãn được yêu cầu cấp phát khối liên tục lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ giải thích stack, heap, data segment và code segment trong không gian địa chỉ của process ra sao?"
+        knowledge: "Bố cục bộ nhớ ảo chuẩn của tiến trình: Code/Text segment chứa mã máy thực thi (chỉ đọc và có thể chia sẻ giữa nhiều tiến trình chạy cùng binary); Data/BSS segment chứa biến toàn cục và biến tĩnh đã/chưa khởi tạo; Heap mọc lên phía địa chỉ cao dùng cho cấp phát động kích thước tùy biến (`malloc`/`new`); Stack (mỗi thread một vùng riêng) mọc xuống phía địa chỉ thấp lưu khung hàm, tham số và biến cục bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ phân tích các nguyên nhân gây memory leak và cách phân biệt chúng với bộ nhớ được cache có chủ đích như thế nào?"
+        knowledge: "Phân biệt rò rỉ bộ nhớ thực sự với bộ nhớ đệm hợp lệ: Memory leak xảy ra khi đối tượng không còn dùng nữa nhưng vẫn bị giữ tham chiếu (hoặc quên `free`) khiến RSS/heap tăng đơn điệu không trần theo thời gian ngay cả khi tải ổn định và không hồi phục sau GC; ngược lại bộ nhớ cache có chủ đích thường có chính sách giới hạn dung lượng/eviction (LRU, TTL) giúp đường biểu diễn RAM đạt trạng thái bão hòa phẳng (plateau) hoặc có thể bị kernel thu hồi khi thiếu RAM (page cache)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ mô tả memory allocation và deallocation ở mức ứng dụng tương tác với allocator và kernel ra sao?"
+        knowledge: "Kiến trúc hai tầng cấp phát bộ nhớ: ứng dụng gọi `malloc`/`free` (hoặc runtime GC) tương tác với user-space allocator (glibc ptmalloc, jemalloc, tcmalloc); allocator giữ các pool/arena lớn xin sẵn từ kernel qua system call `brk`/`sbrk` hoặc `mmap`, rồi tự chia nhỏ cho các yêu cầu nhỏ nhằm giảm chi phí syscall; khi ứng dụng `free`, bộ nhớ thường được trả về pool của allocator để tái sử dụng trước khi (nếu đủ điều kiện) trả lại kernel bằng `munmap`/`madvise(MADV_DONTNEED)`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ giải thích copy-on-write giúp giảm chi phí sao chép bộ nhớ khi tạo process hoặc chia sẻ page như thế nào?"
+        knowledge: "Tối ưu hóa Copy-on-Write (CoW): khi gọi `fork()`, thay vì sao chép toàn bộ hàng GB RAM của tiến trình cha sang con, kernel chỉ sao chép page table và trỏ cả cha lẫn con vào cùng các frame vật lý, đồng thời đánh dấu toàn bộ các page có thể ghi đó thành chỉ đọc (Read-Only) trong PTE; chỉ khi một trong hai tiến trình thực sự ghi vào một page nào đó, page fault mới nổ ra để kernel nhân bản riêng đúng page 4 KB đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn sẽ phân biệt anonymous memory với file-backed memory trong một process như thế nào?"
+        knowledge: "Phân loại trang nhớ theo nguồn gốc dữ liệu: File-backed memory ánh xạ trực tiếp từ tệp trên đĩa (như mã thực thi binary, thư viện `.so`, file mở qua `mmap`) nên khi thiếu RAM, các trang sạch có thể bị loại bỏ (drop) thẳng vì đã có bản gốc trên đĩa; Anonymous memory không gắn với tệp nào (như stack, heap, vùng `MAP_ANONYMOUS`) nên muốn giải phóng RAM khi áp lực bộ nhớ cao bắt buộc phải ghi tạm xuống phân vùng swap (hoặc không thể thu hồi nếu tắt swap)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn sẽ mô tả memory-mapped file và những trường hợp dùng mmap có lợi so với read/write thông thường ra sao?"
+        knowledge: "Cơ chế `mmap` ánh xạ trực tiếp tệp vào không gian địa chỉ ảo tiến trình (trỏ vào page cache của kernel): giúp loại bỏ một lần sao chép dữ liệu giữa kernel buffer và user buffer (zero-copy với user space), cho phép truy cập ngẫu nhiên các tệp lớn bằng con trỏ như mảng trong RAM nhờ demand paging, và chia sẻ trực tiếp cùng trang vật lý giữa nhiều tiến trình; phù hợp với file database index hoặc đọc ngẫu nhiên lớn, nhưng cần thận trọng xử lý `SIGBUS` và độ trễ page fault bất ngờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        question: "Bạn sẽ giải thích vai trò của swap và những rủi ro khi hệ thống phụ thuộc quá nhiều vào swap như thế nào?"
+        knowledge: "Vai trò bộ đệm an toàn của Swap: cho phép kernel đẩy các trang anonymous ít dùng (cold pages như bộ nhớ khởi tạo lâu không chạm) ra đĩa để giải phóng RAM cho page cache hoặc workload đang hoạt động, đóng vai trò vùng đệm trước khi chạm OOM; rủi ro khi phụ thuộc quá mức vào swap trên workload nóng là tạo ra độ trễ mili-giây cho mỗi truy cập bộ nhớ, gây thrashing và che giấu tình trạng memory leak kéo dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 23
+        question: "Bạn sẽ xác định khi nào kernel reclaim page cache và điều đó ảnh hưởng đến ứng dụng ra sao?"
+        knowledge: "Cơ chế thu hồi bộ nhớ (Memory Reclaim): khi RAM trống giảm xuống dưới ngưỡng watermark (`low`/`min`), `kswapd` (hoặc direct reclaim đồng bộ trên chính thread xin RAM) sẽ quét danh sách LRU để giải phóng các trang sạch trong page cache (và flush trang bẩn trước khi giải phóng nếu cần); hệ quả là các ứng dụng đọc file liên tiếp sau đó sẽ bị cache miss buộc phải đọc lại từ ổ đĩa chậm, làm tăng đột biến disk I/O và latency."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 24
+        question: "Bạn sẽ phân tích page cache giúp tăng tốc truy cập file nhưng cũng có thể làm cách đọc memory usage dễ gây hiểu nhầm như thế nào?"
+        knowledge: "Giải mã thông số bộ nhớ trên Linux (`free -m`): kernel chủ động tận dụng gần như toàn bộ RAM nhàn rỗi làm page cache (hiển thị trong `buff/cache`) để tăng tốc đọc/ghi đĩa mà không gây hại vì bộ nhớ này có thể thu hồi tức thì khi ứng dụng cần; lỗi phổ biến là chỉ nhìn cột `free` thấy gần bằng 0 rồi kết luận nhầm máy chủ sắp hết RAM, trong khi thực chất phải dựa vào chỉ số `available`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 25
+        question: "Bạn sẽ phân biệt virtual memory size, resident set size và shared memory khi đọc mức sử dụng RAM của process ra sao?"
+        knowledge: "Ý nghĩa các cột đo RAM tiến trình (VSZ, RSS, PSS/Shared): Virtual Size (VSZ/VIRT) là toàn bộ không gian địa chỉ ảo đã đăng ký (kể cả vùng cấp phát lười chưa chạm tới hoặc file `mmap`), không phản ánh RAM thật; Resident Set Size (RSS/RES) là tổng số trang thực sự đang nằm trong RAM vật lý của tiến trình nhưng cộng gộp cả thư viện dùng chung; Shared (SHR) là phần bộ nhớ dùng chung với tiến trình khác — để đo công bằng cho nhiều tiến trình nên dùng PSS (Proportional Set Size)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 26
+        question: "Bạn sẽ giải thích memory protection ngăn process truy cập vùng nhớ của process khác bằng cơ chế nào?"
+        knowledge: "Cô lập phần cứng kết hợp phần mềm: mỗi tiến trình sở hữu một cây page table riêng biệt nên địa chỉ ảo của tiến trình A không hề tồn tại ánh xạ tới các frame chứa dữ liệu riêng của tiến trình B; đồng thời các bit quyền trong PTE (`Read/Write`, `User/Supervisor`, `Execute Disable`) được MMU kiểm tra ở mọi chu kỳ truy cập, lập tức phát sinh hardware exception nếu có bất kỳ truy cập trái phép nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 27
+        question: "Bạn sẽ mô tả các cơ chế bảo vệ như NX bit, ASLR và user/kernel separation góp phần giảm rủi ro khai thác như thế nào?"
+        knowledge: "Phòng vệ nhiều lớp chống khai thác lỗi bộ nhớ: NX/XD bit (No-Execute / W^X) đánh dấu vùng dữ liệu (stack/heap) không được thực thi lệnh CPU để chặn chèn shellcode trực tiếp; ASLR (Address Space Layout Randomization) ngẫu nhiên hóa vị trí nạp stack, heap và thư viện mỗi lần chạy để vô hiệu hóa địa chỉ nhảy cố định (ROP); User/Kernel separation (kèm SMEP/SMAP) ngăn kernel vô tình thực thi hoặc đọc ghi nhầm dữ liệu nằm ở user space."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 28
+        question: "Những điều kiện nào có thể khiến hệ điều hành kết thúc một process do vượt giới hạn bộ nhớ?"
+        knowledge: "Hai cấp độ giới hạn bộ nhớ dẫn tới chấm dứt tiến trình: (1) Cấp hệ thống toàn cục (system-wide OOM) khi toàn bộ RAM vật lý và swap cạn kiệt mà không thể reclaim thêm, kernel kích hoạt OOM killer chọn tiến trình có `oom_score` cao nhất gửi `SIGKILL`; (2) Cấp giới hạn riêng của cgroup/container (`memory.max` trên cgroup v2) hoặc `ulimit` khiến cgroup OOM killer chấm dứt tiến trình bên trong container dù máy chủ host vẫn còn nhiều RAM trống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 29
+        question: "Bạn sẽ phân biệt OOM killer với lỗi cấp phát bộ nhớ trả về cho ứng dụng trong tình huống thiếu RAM ra sao?"
+        knowledge: "Hệ quả của cơ chế Memory Overcommit trong Linux: khi ứng dụng gọi `malloc`/`mmap`, mặc định nhân cho phép cam kết nhiều hơn RAM thực (heuristic overcommit) nên lời gọi trả về con trỏ thành công; chỉ tới khi ứng dụng thực sự chạm vào các trang đó (demand paging) mà RAM cạn sạch mới kích hoạt OOM killer giết tiến trình (`SIGKILL`); ngược lại nếu tắt overcommit (`vm.overcommit_memory=2`) hoặc chạm `RLIMIT_AS`, lời gọi `malloc` sẽ nhận ngay `NULL`/`ENOMEM` để ứng dụng tự xử lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Filesystem, Quyền truy cập File, Journaling và Page Cache"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích vai trò của filesystem trong việc tổ chức dữ liệu lâu dài trên thiết bị lưu trữ như thế nào?"
+        knowledge: "Vai trò cấu trúc hóa trên khối lưu trữ tuyến tính: ổ đĩa vật lý chỉ cung cấp mảng các block/sector đánh số phẳng; filesystem tổ chức không gian đó thành hệ phân cấp thư mục và tệp có tên, lưu trữ siêu dữ liệu (kích thước, thời gian, quyền, danh sách khối dữ liệu thuộc về tệp), theo dõi các khối còn trống và bảo đảm tính nhất quán dữ liệu bền vững qua các lần tắt/mở máy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt file, directory, inode hoặc metadata tương đương và file descriptor trong quá trình truy cập như thế nào?"
+        knowledge: "Tách biệt tên gọi, siêu dữ liệu và phiên truy cập: trên POSIX, inode lưu toàn bộ siêu dữ liệu và con trỏ tới các khối dữ liệu của tệp nhưng KHÔNG lưu tên tệp; directory thực chất là một tệp đặc biệt chứa bảng ánh xạ từ tên tệp sang số hiệu inode; file là chuỗi byte gắn với inode đó (có thể có nhiều hard link trỏ tới cùng một inode); còn file descriptor là mã tham chiếu cục bộ tồn tại tạm trong một tiến trình khi mở tệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ mô tả cách đường dẫn tuyệt đối và tương đối được phân giải qua các thư mục ra sao?"
+        knowledge: "Thuật toán phân giải đường dẫn (path traversal / lookup) trong VFS: đường dẫn tuyệt đối bắt đầu từ thư mục gốc `/` (root inode của tiến trình — có thể bị giới hạn bởi `chroot`/mount namespace), còn đường dẫn tương đối bắt đầu từ thư mục làm việc hiện tại (CWD); kernel tách chuỗi theo dấu `/`, lần lượt đọc từng directory entry tìm inode con, kiểm tra quyền thực thi (`x`) trên mỗi thư mục trung gian và xử lý các mục đặc biệt (`.`, `..`, symlink), có tăng tốc bằng dentry cache."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích mount point cho phép kết hợp nhiều filesystem thành một cây thư mục như thế nào?"
+        knowledge: "Cơ chế Virtual File System (VFS) hợp nhất cây thư mục duy nhất: thay vì tách các ký tự ổ đĩa rời rạc, thao tác `mount` gắn gốc của một filesystem (ổ đĩa cục bộ, USB, tmpfs trên RAM hoặc NFS từ xa) vào một thư mục hiện có (mount point) trên cây chính; khi phân giải đường dẫn đi qua mount point, VFS tự động chuyển tiếp lời gọi sang driver của filesystem được gắn tại đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt filesystem cục bộ với network filesystem theo độ trễ, độ tin cậy và ngữ nghĩa truy cập ra sao?"
+        knowledge: "Đánh đổi giữa local FS (ext4/XFS) và network FS (NFS/SMB/CIFS): local FS giao tiếp trực tiếp thiết bị khối có độ trễ thấp (micro-giây đến mili-giây), hỗ trợ đầy đủ ngữ nghĩa POSIX atomic và file locking chặt chẽ; network FS chịu độ trễ mạng, rủi ro mất kết nối (có thể làm tiến trình rơi vào trạng thái `D` sleep treo cứng với NFS hard mount), phụ thuộc cache client gây trễ đồng bộ giữa nhiều máy và thường có ngữ nghĩa khóa/xóa khác biệt (như `.nfs` silly rename)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ mô tả vai trò của permission bits và ownership trong việc kiểm soát đọc, ghi và thực thi file như thế nào?"
+        knowledge: "Mô hình phân quyền POSIX truyền thống trên inode: mỗi file/thư mục lưu chủ sở hữu (UID owner, GID group) và 9 bit quyền cơ bản chia làm 3 bộ Read (`r`), Write (`w`), Execute (`x`) cho User, Group, Other cùng 3 bit đặc biệt (`SUID`, `SGID`, `Sticky bit`); kernel đối chiếu thông tin định danh của tiến trình với các bit này tại thời điểm mở tài nguyên (`open`, `execve`, `unlink`) để quyết định cấp phép hay từ chối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt quyền của file với quyền của directory khi người dùng cần truy cập một đường dẫn ra sao?"
+        knowledge: "Phạm vi kiểm soát tách biệt giữa nội dung tệp và cấu trúc thư mục: quyền trên file quyết định khả năng đọc/sửa nội dung bên trong file đó; còn quyền trên thư mục cha quyết định việc liệt kê danh sách tên file (`r`), tạo mới/đổi tên/XÓA file (`w` + `x`), và đi xuyên qua thư mục (`x`). Đáng chú ý là một người dùng có quyền ghi trên thư mục có thể xóa một file dù họ không có quyền đọc hay ghi trên chính file đó (trừ khi thư mục bật Sticky bit)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ giải thích quyền truy cập theo user, group và other ảnh hưởng đến quyết định mở file như thế nào?"
+        knowledge: "Quy tắc đánh giá thứ bậc một chiều trong POSIX (first-match semantics): khi tiến trình mở file, kernel kiểm tra lần lượt: nếu EUID của tiến trình trùng UID chủ file → chỉ áp dụng bộ bit User (ngay cả khi bộ User hẹp hơn Group/Other); nếu không trùng nhưng EGID/supplementary groups chứa GID của file → chỉ áp dụng bộ Group; chỉ khi không khớp cả hai mới xét tới bộ Other (trừ root/CAP_DAC_OVERRIDE bỏ qua kiểm tra chuẩn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác định vai trò của ACL khi quyền truy cập cần chi tiết hơn mô hình owner/group/other ra sao?"
+        knowledge: "Mở rộng phân quyền với Access Control Lists (POSIX ACL): mô hình 3 nhóm truyền thống chỉ cho phép gán quyền cho đúng 1 user và 1 group duy nhất; ACL cho phép gắn danh sách quyền đọc/ghi/thực thi riêng biệt cho nhiều user cụ thể và nhiều group cụ thể trên cùng một file/thư mục, kèm `default ACL` tự động kế thừa quyền cho các file con mới tạo bên trong thư mục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân biệt quyền thực thi file với quyền tìm kiếm trên directory trong quá trình truy cập như thế nào?"
+        knowledge: "Hai ý nghĩa khác hẳn của bit `x`: trên file thông thường, bit `x` cấp phép cho kernel nạp và chạy tệp đó như một chương trình (hoặc script); trên thư mục, bit `x` đóng vai trò quyền tìm kiếm/đi qua (search/traverse bit) — cho phép truy cập vào inode của các tệp con nếu đã biết trước tên chính xác, còn thiếu bit `x` trên thư mục thì không thể mở hay `stat` bất kỳ file nào bên trong dù có quyền `r`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phân tích rủi ro khi một ứng dụng chạy với quyền quản trị hoặc quyền sở hữu file quá rộng ra sao?"
+        knowledge: "Mở rộng bề mặt tấn công khi vi phạm nguyên tắc quyền tối thiểu: nếu dịch vụ mạng chạy dưới quyền `root` hoặc sở hữu các tệp cấu hình/mã thực thi nhạy cảm (hoặc cấp quyền ghi `777`), chỉ một lỗ hổng ghi tệp (path traversal) hay thực thi lệnh từ xa (RCE) sẽ cho phép kẻ tấn công sửa file hệ thống, đọc bí mật của dịch vụ khác hoặc chèn mã độc leo thang kiểm soát toàn máy chủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ giải thích journaling filesystem giúp phục hồi tính nhất quán metadata sau sự cố mất điện như thế nào?"
+        knowledge: "Cơ chế ghi nhật ký giao dịch (Write-Ahead Journaling trên ext4/XFS/NTFS): một thao tác như tạo hay xóa file đòi hỏi sửa đổi nhiều cấu trúc metadata rời rạc (bitmap khối trống, inode, directory entry); nếu mất điện giữa chừng sẽ làm hỏng cấu trúc cây filesystem. Journaling ghi trước ý định thay đổi vào vùng nhật ký tuần tự (journal); khi khởi động lại, kernel phát lại (replay) hoặc hoàn tác các giao dịch dở dang trong vài giây thay vì phải chạy `fsck` quét toàn bộ ổ đĩa hàng giờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ phân biệt durability của dữ liệu với tính nhất quán của metadata trong filesystem ra sao?"
+        knowledge: "Hai mức bảo đảm khác nhau của journaling mặc định (chế độ `ordered` của ext4): tính nhất quán metadata đảm bảo cấu trúc filesystem không bị lỗi hỏng sau crash (nhưng một tệp vừa tạo có thể rỗng hoặc vẫn chứa dữ liệu cũ chưa kịp flush); trong khi durability của dữ liệu yêu cầu chính các byte nội dung của người dùng thực sự nằm an toàn trên đĩa bền vững, thường đòi hỏi flush dữ liệu trước khi commit metadata và gọi `fsync()` tường minh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ mô tả vai trò của page cache và write-back cache khi ứng dụng ghi dữ liệu vào file như thế nào?"
+        knowledge: "Cơ chế ghi bất đồng bộ qua bộ nhớ đệm của nhân: khi ứng dụng gọi `write()` theo chế độ buffered I/O mặc định, kernel sao chép dữ liệu vào page cache trong RAM, đánh dấu các trang đó là bẩn (dirty pages) và trả về thành công ngay lập tức; một luồng nền (như `flush`/`kworker`) sẽ gom các trang bẩn ghi tuần tự xuống thiết bị lưu trữ sau đó (write-back) theo ngưỡng tỷ lệ `vm.dirty_ratio` / thời gian `dirty_expire_centisecs` để tối ưu thông lượng đĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Vì sao write() trả về thành công chưa bảo đảm dữ liệu đã được ghi bền vững xuống thiết bị?"
+        knowledge: "Hai lớp đệm che khuất tính bền vững tức thì: thứ nhất là buffer nằm ở tầng user space của thư viện (như `stdio`/`BufferedOutputStream`) chưa gọi syscall; thứ hai ngay cả khi `write()` đã hoàn tất, dữ liệu mới chỉ nằm trong page cache RAM của kernel (và sau khi kernel đẩy xuống thiết bị, nó vẫn có thể nằm trong cache RAM dễ bay hơi trên bộ điều khiển ổ đĩa chưa flush xuống flash/phiến từ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ xác định khi nào cần fsync hoặc cơ chế đồng bộ tương đương để bảo đảm dữ liệu quan trọng được lưu ra sao?"
+        knowledge: "Áp dụng đồng bộ bền vững có chọn lọc (như WAL của database, transaction log, cấu hình quan trọng): gọi `fsync(fd)` (hoặc `fdatasync` nếu không cần flush metadata thời gian) buộc kernel đẩy toàn bộ trang bẩn của file đó xuống đĩa và gửi lệnh flush cache phần cứng của ổ đĩa trước khi trả về, và với file mới tạo/đổi tên còn cần `fsync` cả directory cha để giữ entry tên file; không lạm dụng cho log thông thường vì sẽ làm sụt giảm mạnh IOPS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ phân tích ảnh hưởng của file locking khi nhiều process cùng sửa một file như thế nào?"
+        knowledge: "Điều phối truy cập đồng thời trên tệp chia sẻ: nếu nhiều tiến trình cùng ghi mà không phối hợp, dữ liệu trong file sẽ bị đan xen hỏng cấu trúc (interleaved writes) hoặc ghi đè mất cập nhật; cơ chế file lock (`flock`, `fcntl`) giúp phân chia khóa đọc chung (shared lock) và khóa ghi độc quyền (exclusive lock), tuy nhiên lock trên phạm vi rộng sẽ tạo nút thắt tuần tự hóa làm giảm song song và có thể gây treo nếu tiến trình giữ khóa bị kẹt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ phân biệt advisory lock với mandatory lock và giới hạn của mỗi cơ chế ra sao?"
+        knowledge: "Hai mô hình cưỡng chế khóa tệp: Advisory lock (mặc định trên Unix/Linux với `flock`/`fcntl`) hoạt động theo thỏa thuận tự nguyện — kernel chỉ theo dõi trạng thái khóa khi các tiến trình chủ động gọi hàm kiểm tra/xin khóa, nhưng không chặn một tiến trình khác cố tình gọi `write()` thẳng; Mandatory lock buộc kernel kiểm tra khóa ở mọi lệnh `read`/`write` nhưng phức tạp, có rủi ro làm treo tiến trình hệ thống/backup và hiện bị vô hiệu hóa hoặc bỏ trên nhiều hệ điều hành hiện đại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ mô tả cách hệ điều hành xử lý file đang được một process mở khi tên file bị xóa hoặc đổi như thế nào?"
+        knowledge: "Tách rời tên gọi (directory entry) khỏi thực thể dữ liệu (inode) trên POSIX: lệnh `unlink`/`rm` chỉ gỡ bỏ liên kết tên trong thư mục và giảm biến đếm `link count` trên inode; chừng nào vẫn còn ít nhất một tiến trình giữ file descriptor mở tới inode đó (reference count > 0), các thao tác đọc/ghi trên FD cũ vẫn tiếp tục bình thường và dung lượng đĩa chưa bị thu hồi; việc đổi tên (`mv`) trong cùng FS chỉ cập nhật directory entry mà không ảnh hưởng FD đang mở (nguyên lý atomic config/log rotation)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ xác định nguyên nhân dung lượng đĩa vẫn chưa được giải phóng dù file đã bị xóa khỏi directory ra sao?"
+        knowledge: "Hiện tượng file bị xóa nhưng còn mở (deleted open files): khi một dịch vụ vẫn giữ file descriptor trỏ tới file log lớn đã bị `rm`, lệnh `du` quét theo cây thư mục sẽ không thấy file đó (báo dung lượng thấp) trong khi `df` hỏi trực tiếp superblock của filesystem vẫn báo đầy 100%; cần dùng `lsof +L1` hoặc kiểm tra `/proc/<pid>/fd` để tìm tiến trình đang giữ FD `(deleted)`, sau đó reload/restart tiến trình hoặc truncate FD để giải phóng block."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn sẽ phân tích lỗi filesystem đầy inode khác với đầy dung lượng lưu trữ theo byte như thế nào?"
+        knowledge: "Hai giới hạn tài nguyên độc lập của filesystem (như ext4): mỗi file/thư mục mới tiêu tốn 1 cấu trúc inode từ bảng inode (thường cố định khi format); nếu hệ thống tạo hàng triệu file rỗng hoặc file kích thước rất nhỏ (session, cache, mail queue), số lượng inode có thể chạm 100% (`df -i`) dẫn tới lỗi `No space left on device` (`ENOSPC`) dù `df -h` vẫn báo còn hàng trăm GB trống theo byte."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn sẽ lựa chọn cách tổ chức thư mục, file descriptor và quyền truy cập cho một dịch vụ ghi log dung lượng lớn ra sao?"
+        knowledge: "Thiết kế tối ưu cho workload append-only lớn: phân cấp thư mục theo ngày/shard tránh một thư mục chứa hàng trăm nghìn file làm chậm tra cứu directory; dùng cơ chế log rotation an toàn (tạo file mới, gửi signal cho dịch vụ đóng FD cũ mở FD mới thay vì `copytruncate` dễ mất log); mở tệp bằng quyền tối thiểu (service user chỉ có quyền ghi trong thư mục log riêng, người đọc chỉ có quyền read) và đặt ngưỡng disk/inode alert."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Hệ thống I/O, Lưu trữ, Socket và Giao tiếp liên tiến trình (IPC)"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt block device và character device về cách dữ liệu được đọc ghi như thế nào?"
+        knowledge: "Phân loại thiết bị I/O trong kernel: Block device (ổ SSD, HDD, phân vùng đĩa) truyền dữ liệu theo từng khối kích thước cố định (512B/4KB), hỗ trợ truy cập ngẫu nhiên (seek) và đi qua lớp page/buffer cache cùng I/O scheduler; Character device (bàn phím, serial port, `/dev/urandom`, terminal) truyền dữ liệu dưới dạng luồng byte tuần tự không định vị ngẫu nhiên và thường không đệm theo block."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ mô tả đường đi của một thao tác đọc file từ system call qua filesystem đến thiết bị lưu trữ ra sao?"
+        knowledge: "Ngăn xếp I/O lưu trữ nhiều tầng (Storage I/O Stack): ứng dụng gọi `read()` -> lớp VFS kiểm tra FD và quyền -> kiểm tra page cache (nếu cache hit thì copy trả thẳng về user buffer mà không xuống đĩa) -> nếu miss, filesystem ánh xạ offset tệp thành địa chỉ khối logic (LBA) -> tầng Block Layer đóng gói thành `bio` request, qua I/O scheduler sắp xếp/gộp hàng đợi -> device driver gửi lệnh tới bộ điều khiển phần cứng (NVMe/SATA) để DMA đọc vào RAM và phát interrupt hoàn tất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích vai trò của device driver, interrupt và DMA trong một thao tác I/O như thế nào?"
+        knowledge: "Phối hợp phần cứng và phần mềm để giải phóng CPU: device driver lập trình thanh ghi điều khiển của thiết bị, khởi tạo mô tả vùng nhớ đích và kích hoạt truyền; DMA (Direct Memory Access) controller trực tiếp chuyển lượng lớn dữ liệu giữa thiết bị và RAM mà không cần CPU copy từng byte; khi hoàn tất toàn bộ khối, thiết bị phát một hardware interrupt để báo CPU đánh thức tiến trình đang chờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt polling với interrupt-driven I/O theo mức tiêu thụ CPU và độ trễ ra sao?"
+        knowledge: "Đánh đổi giữa kiểm tra chủ động và thông báo bị động: Interrupt-driven I/O cho phép CPU làm việc khác (hoặc tiết kiệm điện) trong khi chờ thiết bị chậm, giảm lãng phí CPU nhưng tốn chi phí chuyển ngữ cảnh vào ISR ở mỗi sự kiện; Polling (busy-waiting) liên tục đọc thanh ghi trạng thái tốn 100% chu kỳ một lõi CPU nhưng loại bỏ độ trễ ngắt, nên được dùng có kiểm soát cho thiết bị cực nhanh như NVMe tốc độ triệu IOPS hoặc card mạng 100GbE (NAPI/DPDK)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "DMA chuyển dữ liệu giữa thiết bị và bộ nhớ như thế nào, và CPU tham gia ở những bước nào?"
+        knowledge: "Quy trình chuyển giao làm chủ bus (Bus Mastering): (1) CPU thông qua driver thiết lập thông số nguồn/đích địa chỉ vật lý (hoặc qua IOMMU) và kích thước truyền vào bộ điều khiển DMA (bảo đảm trang RAM được ghim/pin không bị swap); (2) Bộ điều khiển DMA tự chiếm bus hệ thống đọc/ghi thẳng từng khối giữa thiết bị ngoại vi và RAM trong khi CPU rảnh thực thi tác vụ khác; (3) Sau khi xong, DMA phát interrupt để CPU dọn dẹp và xử lý dữ liệu (kèm đồng bộ CPU cache nếu kiến trúc không tự coherent)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giải thích buffering, caching và spooling giải quyết những vấn đề I/O khác nhau ra sao?"
+        knowledge: "Phân biệt ba kỹ thuật đệm tài nguyên: Buffering là vùng nhớ tạm dùng để cân bằng sự chênh lệch tốc độ giữa bên gửi/bên nhận hoặc chênh lệch kích thước gói truyền; Caching lưu giữ bản sao của dữ liệu đã truy cập gần đây trên phương tiện nhanh hơn (RAM) nhằm tăng tốc các lần đọc lặp lại; Spooling (Simultaneous Peripheral Operations On-line) xếp hàng toàn bộ công việc vào bộ đệm lưu trữ (như hàng đợi in ấn, mail spool) cho thiết bị không thể phục vụ xen kẽ đồng thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt synchronous I/O và asynchronous I/O về thời điểm thread được tiếp tục thực thi như thế nào?"
+        knowledge: "Phân biệt mô hình chờ kết thúc I/O (blocking/non-blocking/async): trong synchronous blocking I/O, thread bị kernel đưa vào trạng thái ngủ và chỉ tiếp tục chạy sau khi dữ liệu đã chuyển xong; trong I/O multiplexing (`epoll`) kết hợp non-blocking, thread không bị treo ở một FD mà chờ thông báo sẵn sàng đọc/ghi rồi vẫn tự gọi syscall copy dữ liệu; trong true asynchronous I/O (như `io_uring` hoặc Windows IOCP), kernel thực hiện toàn bộ truyền dữ liệu vào buffer và báo hoàn tất sau, giúp thread tiếp tục việc khác ngay lập tức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ lựa chọn buffered I/O hay direct I/O dựa trên đặc điểm workload và yêu cầu nhất quán ra sao?"
+        knowledge: "Đánh đổi giữa Buffered I/O (qua page cache) và Direct I/O (`O_DIRECT`): Buffered I/O tận dụng read-ahead, write-back gộp ghi và cache RAM giúp tăng tốc lớn cho workload đọc lặp hoặc ghi nhỏ lẻ; Direct I/O bỏ qua hoàn toàn page cache để truyền thẳng giữa user buffer (căn chỉnh theo block size) và đĩa, phù hợp với hệ quản trị cơ sở dữ liệu tự quản lý buffer pool riêng nhằm tránh double-caching và kiểm soát chặt hành vi flush/IOPS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ mô tả queue I/O của thiết bị lưu trữ ảnh hưởng đến latency và throughput như thế nào?"
+        knowledge: "Hiệu ứng hàng đợi thiết bị (Queue Depth & Little's Law): tăng độ sâu hàng đợi (nhiều request song song tới SSD/NVMe đa kênh) giúp bão hòa các chip flash nội bộ và đẩy throughput (IOPS/MB/s) lên tối đa; tuy nhiên khi vượt quá điểm bão hòa của phần cứng, request mới phải xếp hàng chờ đợi lâu hơn (queueing delay), làm tăng mạnh độ trễ đuôi (tail latency) mà không tăng thêm throughput."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân biệt IOPS, bandwidth và latency khi đánh giá hiệu năng ổ đĩa ra sao?"
+        knowledge: "Ba trục đo hiệu năng lưu trữ: IOPS là số thao tác đọc/ghi hoàn thành mỗi giây (quan trọng với workload ngẫu nhiên block nhỏ 4 KB như database OLTP); Bandwidth/Throughput (MB/s) là lượng byte truyền tải mỗi giây (bằng IOPS × block size, quan trọng với đọc/ghi tuần tự file lớn); Latency là thời gian hoàn thành một thao tác đơn lẻ (từ lúc gửi tới khi xong), quyết định trực tiếp độ nhanh của request đồng bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phân tích vì sao một thiết bị có throughput cao vẫn có thể phục vụ các request nhỏ với latency lớn như thế nào?"
+        knowledge: "Khác biệt giữa băng thông đỉnh và độ trễ từng yêu cầu: throughput cao (ví dụ ghi tuần tự queue depth sâu đạt nhiều GB/s) có thể đạt được nhờ gom batch lớn hoặc song song hóa nhiều luồng; nhưng mỗi yêu cầu nhỏ đơn lẻ (queue depth = 1, sync I/O) vẫn bị chi phối bởi độ trễ vật lý tối thiểu mỗi vòng quay/truy cập flash, chi phí giao thức/driver, hoặc bị kẹt phía sau các lệnh ghi lớn (head-of-line blocking) trong hàng đợi thiết bị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xác định nguyên nhân ứng dụng chậm do I/O wait thay vì CPU saturation bằng những chỉ số nào?"
+        knowledge: "Đối chiếu chỉ số CPU với trạng thái đĩa: trên CPU breakdown (`top`/`mpstat`), `%iowait` cao (lưu ý `%iowait` là thời gian CPU rảnh trong khi có ít nhất một tiến trình đang chờ đĩa) đi kèm `%user` và `%sys` thấp; đồng thời kiểm tra `iostat -xz` thấy `await` (độ trễ I/O trung bình), `aqu-sz` (độ dài hàng đợi) và `%util` chạm đỉnh thiết bị, và trên tiến trình thấy nhiều trạng thái `D` (uninterruptible sleep)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ giải thích cơ chế read-ahead hoặc write-back có thể cải thiện hoặc làm xấu hiệu năng tùy workload như thế nào?"
+        knowledge: "Tính hai mặt của tối ưu hóa suy đoán: Read-ahead tự động nạp trước các trang kế tiếp giúp tăng tốc mạnh khi đọc tuần tự file lớn, nhưng với workload đọc ngẫu nhiên nhỏ (random read) sẽ lãng phí băng thông đĩa và đẩy các trang hữu ích ra khỏi page cache (cache pollution); Write-back giúp ghi burst cực nhanh vào RAM nhưng nếu tích tụ quá nhiều trang bẩn trước khi flush hàng loạt có thể làm nghẽn cứng I/O thiết bị trong nhiều giây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ mô tả cách socket cung cấp giao diện giao tiếp giữa các process trên cùng máy hoặc qua mạng như thế nào?"
+        knowledge: "Trừu tượng hóa Socket như một file descriptor hai chiều: ứng dụng tương tác qua các syscall thống nhất (`socket`, `bind`, `listen`, `accept`, `connect`, `send`/`recv`) bất kể đích nằm trên cùng máy (Unix Domain Socket — `AF_UNIX` truyền thẳng qua bộ đệm kernel bỏ qua phân giải IP/TCP) hay qua mạng (`AF_INET`/`AF_INET6` đi xuống ngăn xếp giao thức TCP/UDP, lớp IP và card mạng NIC)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ phân biệt pipe, named pipe, shared memory, message queue và socket theo cách trao đổi dữ liệu ra sao?"
+        knowledge: "Đặc tính các cơ chế IPC: Anonymous Pipe truyền luồng byte một chiều giữa các tiến trình có quan hệ cha-con; Named Pipe (FIFO) có tên trên filesystem cho phép các tiến trình không liên quan giao tiếp luồng byte cục bộ; Message Queue trao đổi các gói tin có ranh giới rời rạc và hỗ trợ độ ưu tiên; Socket trao đổi hai chiều linh hoạt cả cục bộ lẫn qua mạng; Shared Memory ánh xạ cùng vùng RAM cho nhiều tiến trình không qua bước copy kernel."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ lựa chọn IPC mechanism cho hai process cần truyền lượng dữ liệu lớn với độ trễ thấp như thế nào?"
+        knowledge: "Lựa chọn tối ưu băng thông/độ trễ trên cùng một máy: ưu tiên Shared Memory (kết hợp ring buffer lock-free hoặc semaphore/eventfd báo hiệu) vì đạt truyền tải zero-copy không phải đẩy từng megabyte qua syscall vào kernel buffer; nếu cần ranh giới đóng gói/giao thức đơn giản mà vẫn nhanh hơn TCP loopback thì chọn Unix Domain Socket (kích thước buffer lớn) và cân nhắc kỹ yêu cầu đồng bộ hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ phân tích ảnh hưởng của buffer socket đầy khi phía gửi nhanh hơn phía nhận như thế nào?"
+        knowledge: "Cơ chế điều tiết tự nhiên qua send/receive buffer của kernel: khi ứng dụng nhận đọc chậm làm đầy receive buffer (`SO_RCVBUF`), giao thức TCP hạ cửa sổ nhận (Receive Window) về 0 báo hiệu phía gửi ngừng truyền tiếp; kết quả là send buffer (`SO_SNDBUF`) phía gửi đầy theo — nếu dùng blocking socket thì tiến trình gửi bị ngủ chờ, còn nếu dùng non-blocking socket thì `send()` trả về `EAGAIN`/`EWOULDBLOCK` (hoặc ghi từng phần)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ giải thích backpressure ở tầng I/O và cách ứng dụng có thể phản ứng để tránh tiêu thụ bộ nhớ vô hạn ra sao?"
+        knowledge: "Lan truyền áp lực ngược (Backpressure) từ tầng I/O lên logic ứng dụng: khi nhận `EAGAIN` hoặc hàng đợi ghi vượt ngưỡng, nếu ứng dụng cố nhét toàn bộ dữ liệu chưa gửi được vào mảng hàng đợi vô hạn trong user-space RAM sẽ dẫn tới OOM crash; cách xử lý đúng là dùng bounded queue, tạm ngừng đọc từ nguồn đầu vào (ví dụ tắt sự kiện `EPOLLIN` trên socket nguồn) hoặc áp dụng drop/rate-limit có kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ phân biệt signal dùng để thông báo sự kiện với message dùng để trao đổi dữ liệu như thế nào?"
+        knowledge: "Khác biệt về mục đích và tải trọng: Signal là thông báo ngắt bất đồng bộ ở cấp tiến trình (như `SIGTERM`, `SIGINT`, `SIGSEGV`, `SIGCHLD`) chỉ mang mã định danh sự kiện (và tối đa một trường nhỏ với real-time signal), không phù hợp truyền dữ liệu và không xếp hàng gộp lại nếu trùng lặp (standard signals); Message (qua pipe/queue/socket) là kênh truyền payload dữ liệu có thứ tự và dung lượng lớn được đọc đồng bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ xác định cách xử lý signal an toàn khi process đang thực hiện thao tác quan trọng ra sao?"
+        knowledge: "Nguyên tắc lập trình signal handler an toàn (async-signal-safety): signal có thể cắt ngang tiến trình tại bất kỳ lệnh máy nào (ngay cả khi đang giữ khóa `malloc` ở user space), nên trong handler chỉ được gọi các hàm async-signal-safe và cập nhật biến `volatile sig_atomic_t` hoặc ghi 1 byte vào self-pipe / `eventfd` (`signalfd`), hoặc tạm thời chặn (mask) signal bằng `sigprocmask` trong đoạn mã quan trọng rồi xử lý tuần tự ở vòng lặp chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Bảo mật hệ điều hành, Cô lập tiến trình, Container và Ảo hóa"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả cách hệ điều hành cô lập quyền và tài nguyên giữa các user session như thế nào?"
+        knowledge: "Cơ chế cô lập theo phiên người dùng: mỗi user session được gắn một tập định danh bảo mật (UID, các GID hoặc Security Token/SID) kế thừa từ quá trình đăng nhập (PAM/systemd-logind); kernel kiểm tra định danh này cho mọi truy cập file, IPC, gửi signal (`kill`), tạo socket đặc quyền và giới hạn tài nguyên qua `setrlimit`/`cgroups` (như `user.slice`) để ngăn người dùng này can thiệp tiến trình hay làm cạn kiệt tài nguyên của người dùng khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt authentication và authorization trong việc kiểm soát người dùng truy cập tài nguyên hệ điều hành ra sao?"
+        knowledge: "Hai bước kiểm soát bảo mật tuần tự: Authentication (xác thực — chứng minh bạn là ai qua mật khẩu, SSH key, chứng chỉ, Kerberos, PAM) diễn ra lúc đăng nhập để gắn UID/GID hoặc token vào phiên; Authorization (ủy quyền — kiểm tra bạn được phép làm gì với tài nguyên nào) diễn ra liên tục tại mọi system call bởi kernel dựa trên permission bits, ACL, sudoers, capabilities hoặc MAC (SELinux/AppArmor)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích nguyên tắc least privilege và cách áp dụng cho service account chạy ứng dụng như thế nào?"
+        knowledge: "Nguyên tắc tối thiểu hóa đặc quyền: mỗi dịch vụ chỉ được chạy dưới một tài khoản non-root riêng biệt không có shell đăng nhập (`/usr/sbin/nologin`), chỉ cấp quyền đọc file cấu hình/chứng chỉ của riêng nó, chỉ quyền ghi vào đúng thư mục dữ liệu/log được chỉ định, tước bỏ toàn bộ Linux capabilities không dùng tới và tách biệt tài khoản giữa các dịch vụ để khoanh vùng thiệt hại nếu một dịch vụ bị chiếm quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt user ID, group ID, capability và quyền quản trị toàn cục theo phạm vi đặc quyền ra sao?"
+        knowledge: "Phân rã đặc quyền trong Linux hiện đại: UID/GID xác định quyền sở hữu và chia sẻ đối với tệp, thư mục và tiến trình (cùng phân biệt Real vs Effective UID); thay vì mô hình nhị phân toàn quyền `root` (UID 0), Linux Capabilities chia nhỏ quyền đặc quyền thành các mảnh độc lập (như `CAP_NET_BIND_SERVICE` để mở cổng <1024, `CAP_SYS_ADMIN`, `CAP_NET_RAW`), giúp tiến trình nhận đúng một khả năng cần thiết mà không có quyền quản trị toàn cục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá rủi ro khi một process kế thừa file descriptor hoặc environment chứa thông tin nhạy cảm từ process cha như thế nào?"
+        knowledge: "Lỗ hổng rò rỉ tài nguyên qua `fork()`/`execve()`: mặc định tiến trình con (hoặc tiến trình thay thế qua `execve`) kế thừa toàn bộ biến môi trường (`environ` — dễ lộ API key, DB password khi đọc `/proc/<pid>/environ` hoặc crash dump) và mọi file descriptor đang mở của cha nếu không gắn cờ `FD_CLOEXEC` (`O_CLOEXEC`), cho phép tiến trình con kém tin cậy đọc ghi lén vào file/socket đặc quyền của cha."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ mô tả cơ chế cô lập process bằng namespace và giới hạn tài nguyên bằng control group trong môi trường container ra sao?"
+        knowledge: "Hai trụ cột nhân Linux tạo nên Container (không phải là một thực thể VM trong kernel): Namespaces cô lập tầm nhìn tài nguyên — tiến trình chỉ nhìn thấy cây PID riêng (`pid`), card mạng/IP riêng (`net`), cây mount riêng (`mnt`), hostname (`uts`), IPC và ánh xạ UID (`user`); Control Groups (cgroups v1/v2) thực thi hạn mức và thống kê tiêu thụ tài nguyên vật lý thực sự (CPU quota/shares, memory max, disk I/O, số lượng PID)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt container với virtual machine về mức chia sẻ kernel và ranh giới cô lập như thế nào?"
+        knowledge: "So sánh ranh giới kiến trúc: nhiều Container chạy trên cùng một host dùng chung duy nhất một nhân hệ điều hành (host kernel) và giao tiếp thẳng qua syscall nên khởi động tính bằng mili-giây và overhead gần như bằng 0, nhưng một lỗ hổng kernel hoặc sai cấu hình có thể dẫn tới thoát container (container escape); Virtual Machine chạy mỗi VM một guest kernel độc lập trên phần cứng ảo hóa của hypervisor, cô lập mạnh hơn và chạy được đa hệ điều hành nhưng tốn RAM và thời gian boot hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Hypervisor phân bổ CPU, memory và thiết bị ảo cho nhiều virtual machine theo cơ chế nào?"
+        knowledge: "Cơ chế ảo hóa tài nguyên của Hypervisor: CPU ảo (vCPU) được lập lịch lên các lõi pCPU vật lý nhờ tập lệnh hỗ trợ phần cứng (Intel VT-x / AMD-V) cho phép chạy trực tiếp mã guest ở chế độ non-root và chỉ bẫy (VM Exit) về hypervisor ở lệnh nhạy cảm; bộ nhớ dùng bảng trang hai chiều (EPT/NPT) dịch Guest Virtual -> Guest Physical -> Host Physical; I/O dùng mô hình paravirtualized (VirtIO) hoặc pass-through (SR-IOV/VFIO)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ so sánh hypervisor type 1 và type 2 theo vị trí chạy và mục tiêu triển khai ra sao?"
+        knowledge: "Hai kiến trúc bộ giám sát máy ảo: Type 1 (bare-metal — như VMware ESXi, Xen, hoặc KVM biến Linux kernel thành hypervisor) chạy trực tiếp trên phần cứng không qua tầng hệ điều hành phổ thông thứ hai, tối ưu hiệu năng, bảo mật và quản trị cho trung tâm dữ liệu/cloud; Type 2 (hosted — như VirtualBox, VMware Workstation) chạy như một ứng dụng trên hệ điều hành chủ (Windows/macOS/Linux), phù hợp máy cá nhân phát triển và thử nghiệm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân biệt hardware virtualization, paravirtualization và container isolation về cơ chế hỗ trợ như thế nào?"
+        knowledge: "Phân biệt ba kỹ thuật ảo hóa: Hardware-assisted virtualization (VT-x/AMD-V, EPT) dựa vào phần cứng CPU để chạy guest OS nguyên bản không cần sửa nhân; Paravirtualization (như driver VirtIO) sửa đổi guest OS/driver để gọi trực tiếp hypercall có ý thức về môi trường ảo hóa nhằm giảm chi phí mô phỏng thiết bị; Container isolation không ảo hóa phần cứng mà dùng trực tiếp các tính năng kernel (namespaces, cgroups, seccomp) trên cùng một nhân duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ đánh giá ảnh hưởng của CPU overcommit và memory overcommit khi nhiều VM chạy trên cùng host ra sao?"
+        knowledge: "Rủi ro hiệu năng khi cấp phát vượt ngưỡng vật lý: CPU overcommit (tổng vCPU > pCPU) làm tăng thời gian chờ CPU của VM (CPU steal / ready time), gây giật trễ khi nhiều VM cùng tăng tải; Memory overcommit (tổng RAM cấp phát > RAM host) dựa vào memory ballooning, KSM (gộp trang giống nhau) hoặc host swap — nhưng nếu tất cả VM cùng dùng hết RAM sẽ kích hoạt swap ở tầng host làm sụt giảm nghiêm trọng toàn bộ cụm VM hoặc gây OOM kill cả tiến trình VM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Vì sao số CPU hoặc dung lượng bộ nhớ mà container nhìn thấy có thể khác giới hạn tài nguyên thực tế được cấp?"
+        knowledge: "Sự lệch pha giữa giao diện `/proc` truyền thống và giới hạn `cgroups`: các tệp hệ thống như `/proc/cpuinfo` và `/proc/meminfo` mặc định phản ánh phần cứng của toàn máy chủ host chứ không tự động lọc theo `cgroup` (trừ khi có lớp ảo hóa bổ sung như LXCFS); do đó các runtime cũ (JVM, Go, Python `os.cpu_count()`) đọc nhầm thông số host dẫn tới khởi tạo quá nhiều worker thread hoặc đặt heap vượt `memory.max` gây OOM kill ngay trong container."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ xác định những ranh giới bảo mật cần kiểm tra khi chạy ứng dụng không tin cậy trong container hoặc VM ra sao?"
+        knowledge: "Checklist kiểm tra phòng vệ chiều sâu: với Container tiêu chuẩn phải kiểm tra chạy non-root (kèm user namespace), tước bỏ toàn bộ capabilities (`drop: ALL`), bật `seccomp` lọc system call nguy hiểm, áp dụng `AppArmor`/`SELinux`, đặt `readOnlyRootFilesystem`, cấm `privileged` và không mount socket/hostPath nhạy cảm; với workload đa khách hàng hoàn toàn không tin cậy nên nâng cấp ranh giới sang microVM (Firecracker/Kata Containers) hoặc gVisor thay vì dùng chung host kernel trực tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Chẩn đoán sự cố hệ thống, Kiểm thử hiệu năng và Nghiệm thu môi trường"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt kernel panic, process crash và service failure về phạm vi ảnh hưởng và cách điều tra như thế nào?"
+        knowledge: "Phân cấp sự cố từ tầng nhân lên dịch vụ: Kernel panic làm dừng cứng toàn bộ hệ điều hành (điều tra qua console serial/netconsole, kdump vmcore và dmesg sau khi reboot); Process crash là một tiến trình đơn lẻ tự chấm dứt do lỗi/signal như SIGSEGV hay OOM (điều tra qua exit code, core dump, `journalctl` / `dmesg` tìm OOM killer); Service failure là tình trạng dịch vụ không đáp ứng được hợp đồng nghiệp vụ dù tiến trình vẫn sống hoặc tự restart (điều tra qua application log, health check, metrics và dependency)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xây dựng quy trình điều tra khi máy chủ phản hồi chậm bằng cách kiểm tra CPU, memory, disk I/O và process state ra sao?"
+        knowledge: "Áp dụng phương pháp USE (Utilization, Saturation, Errors) kết hợp kiểm tra nhanh (ví dụ checklist 60 giây trên Linux): kiểm tra `uptime` (load average) -> `dmesg -T` (lỗi kernel/OOM/hardware) -> `vmstat 1` (runqueue `r`, blocked `b`, swap `si/so`, `%us/%sy/%wa`) -> `mpstat -P ALL 1` (lệch tải từng lõi) -> `pidstat 1` (tiến trình ngốn tài nguyên) -> `iostat -xz 1` (độ trễ/bão hòa ổ đĩa) và `sar -n DEV 1` (mạng) để khoanh vùng đúng nút thắt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định nguyên nhân process không thể mở thêm file do giới hạn file descriptor như thế nào?"
+        knowledge: "Chẩn đoán lỗi `Too many open files` (`EMFILE` cấp tiến trình vs `ENFILE` toàn hệ thống): kiểm tra giới hạn soft/hard `RLIMIT_NOFILE` của tiến trình đang chạy (`/proc/<pid>/limits`, lưu ý systemd `LimitNOFILE` khác shell `ulimit -n`); đếm số FD đang mở trong `/proc/<pid>/fd` và dùng `lsof -p <pid>` để phân biệt giữa giới hạn cấu hình quá thấp với lỗi rò rỉ file/socket (FD leak) trong mã nguồn ứng dụng, đồng thời đối chiếu giới hạn toàn cục `fs.file-max`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân tích tình huống máy có RAM còn trống nhưng ứng dụng vẫn không cấp phát được bộ nhớ bằng những giả thuyết nào?"
+        knowledge: "Các giả thuyết kỹ thuật khi `free/available` RAM còn nhưng gặp `ENOMEM`/OOM: (1) Tiến trình chạm trần giới hạn riêng của `cgroup` (`memory.max`) hoặc `ulimit -v` (`RLIMIT_AS`); (2) Chạm giới hạn số vùng ánh xạ bộ nhớ ảo của kernel (`vm.max_map_count` — thường gặp ở Elasticsearch/JVM); (3) Cài đặt `vm.overcommit_memory=2` khiến commit limit hết dù các tiến trình chưa chạm RAM vật lý; (4) Hết không gian địa chỉ 32-bit (nếu chạy app 32-bit) hoặc phân mảnh ngoài khiến không cấp được khối liên tục lớn trong kernel/hugepages."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ điều tra hiện tượng nhiều process ở trạng thái uninterruptible sleep và xác định dependency I/O bị nghẽn ra sao?"
+        knowledge: "Truy vết tiến trình kẹt ở trạng thái `D` (Uninterruptible Sleep): liệt kê toàn bộ tiến trình/thread trạng thái `D` bằng `ps -eo pid,stat,wchan:32,comm`; đọc `wchan` và `/proc/<pid>/stack` để xem hàm kernel chính xác nơi thread đang ngủ (ví dụ `rpc_wait_bit_killable` trỏ tới NFS mất kết nối, `blk_mq_get_tag` trỏ tới block device nghẽn, hoặc hàm locking của driver); đối chiếu với `iostat`, `dmesg` (I/O timeout/reset) và tình trạng kết nối tới storage/SAN/NAS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt CPU saturation, run queue dài và load cao do I/O wait khi chẩn đoán máy chủ như thế nào?"
+        knowledge: "Giải tách nguyên nhân gây tăng Load Average: kiểm tra tỷ lệ `r` (runnable) so với `b` (uninterruptible I/O sleep) trong `vmstat`; nếu `r` lớn hơn nhiều so với số lõi CPU và `%us`/`%sy` gần 100% thì đó là CPU saturation thực sự kèm run queue dài; ngược lại nếu `r` thấp nhưng `b` cao, `%wa` (`%iowait`) cao và `iostat` báo `await`/`%util` đĩa cao vọt thì hệ thống đang nghẽn I/O chứ không thiếu CPU."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ sử dụng log hệ thống, process table và thống kê tài nguyên để tìm nguyên nhân một service liên tục restart ra sao?"
+        knowledge: "Quy trình điều tra vòng lặp crash (crash loop): kiểm tra trạng thái thoát và số lần restart từ service manager (`systemctl status`, `journalctl -u ...`, hoặc `kubectl describe pod` xem `Exit Code` và `Reason` như `OOMKilled`/137, `SIGSEGV`/139, `SIGTERM`/143); rà soát `dmesg` tìm dấu vết OOM killer hoặc segfault; kiểm tra log chuẩn của ứng dụng ngay trước thời điểm chết và đối chiếu biểu đồ tiêu thụ RAM/FD/CPU để xem có tăng đột biến trước khi bị giết hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế thử nghiệm so sánh hiệu năng giữa buffered I/O và asynchronous I/O theo những chỉ số nào?"
+        knowledge: "Phương pháp benchmark I/O công bằng và kiểm soát biến nhiễu: chạy công cụ chuẩn (như `fio` hoặc harness riêng) trên cùng thiết bị đĩa, cùng kích thước block, tỷ lệ đọc/ghi và mẫu truy cập (tuần tự vs ngẫu nhiên); nhớ xóa sạch page cache giữa các lần chạy (`drop_caches`) để đo đúng tác động thực hoặc tách riêng thử nghiệm warm-cache vs cold-cache; đo các chỉ số IOPS, băng thông (MB/s), phân vị độ trễ (p50/p95/p99), mức tiêu thụ CPU (`%usr/%sys`) và độ sâu hàng đợi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ kiểm tra tác động của số thread tăng lên đối với throughput, context switch và memory usage như thế nào?"
+        knowledge: "Khảo sát đường cong mở rộng đa luồng (Concurrency Scaling Curve): tăng dần số thread từ 1, bằng số lõi CPU, rồi vượt gấp nhiều lần số lõi trên cùng workload; theo dõi điểm uốn mà throughput ngừng tăng hoặc bắt đầu giảm do tranh chấp lock và context switch (`pidstat -w` cho `cswch/s` và `nvcswch/s`), cùng chi phí RAM tăng tuyến tính từ vùng stack riêng của mỗi thread và bộ nhớ arena của allocator."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ tạo kịch bản kiểm thử race condition hoặc deadlock có thể lặp lại để đánh giá cơ chế đồng bộ ra sao?"
+        knowledge: "Kỹ thuật tái hiện lỗi đồng thời vốn mang tính bất định: tăng mật độ tranh chấp bằng nhiều thread chạy lặp cường độ cao trên cùng dữ liệu chia sẻ hoặc cố ý chèn độ trễ nhân tạo (`sleep`/yield) vào giữa các thao tác trong critical section/lấy khóa để ép xảy ra cửa sổ xen kẽ xấu; kết hợp chạy bộ kiểm tra động ở tầng biên dịch và runtime (ThreadSanitizer — TSan để phát hiện data race, AddressSanitizer, hoặc công cụ phát hiện chu trình khóa)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xác minh quyền truy cập file trong tình huống process chạy dưới user khác với người tạo file như thế nào?"
+        knowledge: "Kiểm tra đầy đủ chuỗi quyền từ thư mục gốc tới tệp đích: xác định chính xác UID/GID và các supplementary groups mà tiến trình thực sự sở hữu lúc chạy (`/proc/<pid>/status` hoặc `id <service_user>`); dùng `namei -l <path>` để rà soát ownership và permission bits (cả bit `x` trên mọi thư mục cha dọc đường dẫn lẫn quyền trên chính file); kiểm tra thêm ACL (`getfacl`), chính sách MAC (SELinux context/AppArmor) và cờ `no_root_squash`/read-only mount nếu là NFS/volume."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ kiểm tra độ bền dữ liệu sau khi process bị kill hoặc máy bị tắt đột ngột bằng quy trình nào?"
+        knowledge: "Diễn tập kiểm chứng Crash Consistency & Durability: tạo bộ dữ liệu kiểm tra có mã tuần tự và checksum; khi hệ thống đang ghi tích cực, thực hiện cắt đột ngột ở hai mức — `kill -9` (`SIGKILL`) tiến trình ứng dụng (kiểm tra cơ chế flush user buffer/lock) và tắt nguồn cưỡng bức ở mức VM/host (như `sysrq-trigger` hoặc cắt nguồn ảo để kiểm tra page cache, `fsync` và ổ đĩa cache); sau khởi động lại kiểm tra không hỏng cấu trúc filesystem và đối chiếu dữ liệu đã xác nhận thành công có khớp checksum nguyên vẹn không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ xây dựng tiêu chí nghiệm thu về process, scheduling, memory, filesystem, I/O, security, isolation và virtualization cho một môi trường thực thi ứng dụng như thế nào?"
+        knowledge: "Khung nghiệm thu hạ tầng thực thi (OS Readiness Checklist): (1) Process & Scheduling: không rò rỉ zombie/FD, `RLIMIT_NOFILE` và cgroup CPU quota phù hợp, latency lập lịch đáp ứng SLO dưới tải đỉnh; (2) Memory: kiểm soát RSS dưới ngưỡng hạn mức, hiểu rõ tác động swap/overcommit và không OOM crash trong soak test; (3) Filesystem & I/O: dữ liệu quan trọng gọi `fsync` đúng chuẩn, vượt qua bài test mất điện/restart, đạt IOPS/await mục tiêu; (4) Security, Isolation & Virtualization: chạy non-root least privilege, tách namespace/cgroups (hoặc VM) đúng ranh giới, runtime trong container nhận đúng giới hạn CPU/RAM và vượt qua kiểm thử tải lẫn cô lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []

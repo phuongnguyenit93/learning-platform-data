@@ -1,0 +1,883 @@
+quiz:
+  - groupID: 1
+    groupName: "Thiết kế schema, kiểu dữ liệu và ràng buộc"
+    questions:
+      - index: 0
+        question: "Email bắt buộc không được trùng dù khác chữ hoa/thường. Cách ràng buộc PostgreSQL phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng NOT NULL và UNIQUE trên nguyên giá trị của email."
+            explanation: "Sai. Ràng buộc `UNIQUE` trực tiếp trên cột văn bản phân biệt hoa/thường theo collation chuẩn, nên `A@x.com` và `a@x.com` vẫn bị coi là hai giá trị khác nhau."
+          - id: B
+            answer: "Dùng NOT NULL và UNIQUE INDEX trên biểu thức lower(email)."
+            explanation: "Đúng. Kết hợp `NOT NULL` với `CREATE UNIQUE INDEX ... ON users (lower(email))` (hoặc dùng `citext`) buộc giá trị sau chuẩn hóa chữ thường phải duy nhất, chặn trùng khác hoa/thường."
+          - id: C
+            answer: "Dùng NOT NULL và INDEX thường trên biểu thức lower(email)."
+            explanation: "Sai. `INDEX` thông thường chỉ hỗ trợ tìm kiếm nhanh chứ không kiểm tra hay ngăn dữ liệu trùng lặp khi `INSERT`/`UPDATE`."
+          - id: D
+            answer: "Dùng CHECK email khác rỗng và UNIQUE trên email gốc."
+            explanation: "Sai. `CHECK` khác rỗng không đảm bảo tính bắt buộc `NOT NULL` (vì `CHECK` bỏ qua giá trị `NULL`) và `UNIQUE` trên giá trị gốc vẫn cho phép trùng khác hoa/thường."
+        correctAnswerId: B
+      - index: 1
+        question: "Ở PostgreSQL 15+, external_id được phép NULL nhưng tối đa một dòng NULL; giá trị khác NULL phải duy nhất. Chọn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khai báo UNIQUE thông thường trên cột external_id."
+            explanation: "Sai. Mặc định của chuẩn SQL và PostgreSQL (`UNIQUE NULLS DISTINCT`) coi các giá trị `NULL` là khác nhau, nên cho phép nhiều dòng cùng mang `external_id IS NULL`."
+          - id: B
+            answer: "Tạo UNIQUE INDEX chỉ cho external_id IS NOT NULL."
+            explanation: "Sai. Partial unique index `WHERE external_id IS NOT NULL` chỉ đảm bảo các giá trị khác `NULL` không trùng nhau, hoàn toàn không giới hạn số lượng dòng `NULL`."
+          - id: C
+            answer: "Tạo UNIQUE INDEX chỉ cho external_id IS NULL."
+            explanation: "Sai. Partial unique index chỉ trên `external_id IS NULL` chỉ giới hạn được số dòng `NULL` (tối đa 1 dòng) nhưng lại không kiểm tra trùng lặp cho các giá trị khác `NULL`."
+          - id: D
+            answer: "UNIQUE NULLS NOT DISTINCT (external_id) cho cột."
+            explanation: "Đúng. Từ PostgreSQL 15, mệnh đề `UNIQUE NULLS NOT DISTINCT (external_id)` xem mọi giá trị `NULL` là như nhau để kiểm tra duy nhất, nên chỉ cho phép tối đa một dòng `NULL` và mọi giá trị khác `NULL` phải duy nhất."
+        correctAnswerId: D
+      - index: 2
+        question: "Cần tính tổng số tiền chính xác đến hai chữ số thập phân. Nên dùng kiểu cột nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng DOUBLE PRECISION rồi ROUND ở cuối phép tính."
+            explanation: "Sai. `DOUBLE PRECISION` là kiểu dấu phẩy động nhị phân xấp xỉ, dễ phát sinh sai số làm tròn (như `0.1 + 0.2`) trong tính toán tài chính."
+          - id: B
+            answer: "NUMERIC(14,2) cho giá trị tiền thập phân."
+            explanation: "Đúng. `NUMERIC(14,2)` lưu trữ số thập phân chính xác theo cơ số 10 với đúng 2 chữ số sau dấu phẩy, tránh sai số dấu phẩy động khi cộng trừ tiền tệ."
+          - id: C
+            answer: "Dùng REAL rồi ROUND ở cuối câu truy vấn tính tổng."
+            explanation: "Sai. `REAL` là dấu phẩy động độ chính xác đơn (32-bit), còn kém chính xác hơn `DOUBLE PRECISION` và không phù hợp lưu tiền tệ."
+          - id: D
+            answer: "Dùng TEXT rồi CAST khi cộng các dòng số tiền."
+            explanation: "Sai. Lưu số dạng `TEXT` tốn dung lượng, không tự kiểm tra hợp lệ khi ghi, phải ép kiểu lúc truy vấn và không dùng trực tiếp được index số học hiệu quả."
+        correctAnswerId: B
+      - index: 3
+        question: "Kiểu timestamptz thể hiện dữ liệu thời gian thế nào trong PostgreSQL?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu nguyên tên múi giờ gốc kèm mỗi giá trị thời gian."
+            explanation: "Sai. PostgreSQL không lưu tên hay offset múi giờ gốc kèm theo từng giá trị `timestamptz`; mọi giá trị đều được chuẩn hóa về một mốc thời gian thống nhất (UTC nội bộ)."
+          - id: B
+            answer: "Lưu giờ địa phương, không quy đổi thời điểm về UTC."
+            explanation: "Sai. Lưu nguyên giờ địa phương không quy đổi theo múi giờ là hành vi của `timestamp` (without time zone), không phải `timestamptz`."
+          - id: C
+            answer: "Lưu thời điểm và hiển thị theo TimeZone của phiên."
+            explanation: "Đúng. `timestamptz` (`timestamp with time zone`) quy đổi thời điểm đầu vào về mốc UTC để lưu trữ, rồi chuyển đổi và hiển thị theo thiết lập `TimeZone` của phiên truy vấn."
+          - id: D
+            answer: "Lưu múi giờ lúc chèn và không bị ảnh hưởng bởi phiên."
+            explanation: "Sai. Giá trị `timestamptz` khi đọc ra luôn được định dạng lại theo `TimeZone` hiện tại của session đang kết nối."
+        correctAnswerId: C
+      - index: 4
+        question: "Ứng dụng thường lọc cột payload qua toán tử chứa @> trên tài liệu JSON. Lựa chọn nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng cột json và B-tree index hỗ trợ toán tử @>."
+            explanation: "Sai. Kiểu `json` lưu văn bản thô và không hỗ trợ toán tử `@>` hiệu quả như `jsonb`; ngoài ra B-tree chỉ so sánh toàn bộ giá trị chứ không lập chỉ mục cấu trúc lồng nhau cho `@>`."
+          - id: B
+            answer: "Dùng cột jsonb và GIN index hỗ trợ toán tử @>."
+            explanation: "Đúng. Kiểu `jsonb` lưu ở dạng nhị phân đã phân tích cú pháp, hỗ trợ toán tử chứa `@>` và kết hợp tự nhiên với `GIN` index (`jsonb_ops` hoặc `jsonb_path_ops`) để tăng tốc lọc."
+          - id: C
+            answer: "Dùng cột jsonb và BRIN index hỗ trợ toán tử @>."
+            explanation: "Sai. `BRIN` chỉ lưu giá trị min/max theo khối trang vật lý cho dữ liệu có thứ tự tuyến tính, không hỗ trợ toán tử chứa `@>` trên `jsonb`."
+          - id: D
+            answer: "Dùng cột text và GIN index hỗ trợ toán tử @>."
+            explanation: "Sai. Kiểu `text` không có ngữ nghĩa JSON và không hỗ trợ toán tử `@>` trên cấu trúc tài liệu JSON."
+        correctAnswerId: B
+      - index: 5
+        question: "Mã dự án chỉ duy nhất trong mỗi tenant. Task phải tham chiếu Project bằng khóa nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "FOREIGN KEY chỉ theo project_id đến bảng Project."
+            explanation: "Sai. Vì `project_id` chỉ duy nhất trong phạm vi từng tenant chứ không duy nhất toàn bảng `Project`, một mình `project_id` không đủ để xác định duy nhất một dự án cha."
+          - id: B
+            answer: "FOREIGN KEY chỉ theo tenant_id đến bảng Project."
+            explanation: "Sai. `tenant_id` chỉ định danh tenant chứ không trỏ đến một dự án cụ thể trong tenant đó."
+          - id: C
+            answer: "FOREIGN KEY ghép (tenant_id, project_id) đến Project."
+            explanation: "Đúng. `FOREIGN KEY (tenant_id, project_id) REFERENCES project (tenant_id, project_id)` vừa xác định đúng dự án cha, vừa đảm bảo Task và Project thuộc cùng một tenant."
+          - id: D
+            answer: "UNIQUE ghép (tenant_id, project_id) tại bảng Task."
+            explanation: "Sai. Ràng buộc `UNIQUE` tại bảng `Task` không kiểm tra sự tồn tại ở bảng `Project` và còn cấm có nhiều Task cùng thuộc một Project."
+        correctAnswerId: C
+      - index: 6
+        question: "quantity phải là số nguyên dương và không được NULL. Ràng buộc nào thực thi đúng yêu cầu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "INTEGER NOT NULL và CHECK (quantity > 0)."
+            explanation: "Đúng. `NOT NULL` chặn giá trị trống `NULL`, còn `CHECK (quantity > 0)` đảm bảo mọi giá trị nhập vào đều là số nguyên dương lớn hơn 0."
+          - id: B
+            answer: "INTEGER với CHECK (quantity > 0), không có NOT NULL."
+            explanation: "Sai. Trong SQL, nếu thiếu `NOT NULL` thì dòng có `quantity IS NULL` vẫn vượt qua `CHECK (quantity > 0)` vì biểu thức `NULL > 0` cho kết quả `UNKNOWN` (không bị coi là vi phạm CHECK)."
+          - id: C
+            answer: "INTEGER với DEFAULT 1 cùng CHECK (quantity >= 0)."
+            explanation: "Sai. `CHECK (quantity >= 0)` cho phép giá trị `0` (không phải số dương) và thiếu `NOT NULL` nên vẫn cho phép chèn `NULL` tường minh."
+          - id: D
+            answer: "INTEGER với UNIQUE(quantity) và DEFAULT 1 trên cột."
+            explanation: "Sai. `UNIQUE(quantity)` cấm hai dòng có cùng số lượng (vô lý về nghiệp vụ) và cũng không chặn được giá trị âm hay `NULL`."
+        correctAnswerId: A
+      - index: 7
+        question: "Giả sử đã bật btree_gist, muốn cấm hai lượt đặt cùng room_id có tstzrange giao nhau. Chọn ràng buộc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "UNIQUE (room_id, period) trên mọi bản ghi đặt phòng."
+            explanation: "Sai. `UNIQUE (room_id, period)` chỉ chặn hai khoảng thời gian giống hệt nhau hoàn toàn, không phát hiện được hai khoảng thời gian chồng lấn một phần."
+          - id: B
+            answer: "CHECK (lower(period) < upper(period)) trên từng dòng."
+            explanation: "Sai. `CHECK` chỉ kiểm tra hợp lệ trên từng dòng độc lập (như `lower < upper`), không so sánh được giao nhau giữa các dòng khác nhau."
+          - id: C
+            answer: "EXCLUDE USING gist với room_id = và period &&."
+            explanation: "Đúng. Ràng buộc loại trừ `EXCLUDE USING gist (room_id WITH =, period WITH &&)` (nhờ `btree_gist` hỗ trợ `=` trên `room_id`) ngăn mọi cặp dòng cùng phòng có khoảng thời gian giao nhau (`&&`)."
+          - id: D
+            answer: "FOREIGN KEY (room_id) tới bảng liệt kê phòng đang rảnh."
+            explanation: "Sai. `FOREIGN KEY` chỉ kiểm tra tham chiếu khóa ngoại tới bảng khác, không thể kiểm tra điều kiện giao nhau giữa các khoảng thời gian."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Truy vấn SQL nâng cao và xử lý dữ liệu"
+    questions:
+      - index: 0
+        question: "Email có UNIQUE; cần chèn tài khoản hoặc cập nhật tên nếu email đã có. SQL nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "INSERT ... ON CONFLICT (email) DO NOTHING RETURNING id."
+            explanation: "Sai. `DO NOTHING` bỏ qua dòng bị xung đột chứ không cập nhật cột `name` khi email đã tồn tại."
+          - id: B
+            answer: "INSERT ... ON CONFLICT (id) DO UPDATE SET name = ..."
+            explanation: "Sai. Xung đột xảy ra trên cột `email` (có `UNIQUE`), không phải `id`; hơn nữa cột dùng trong `ON CONFLICT (...)` phải khớp với unique index/constraint gây xung đột."
+          - id: C
+            answer: "INSERT ... ON CONFLICT (email) DO UPDATE SET name = ..."
+            explanation: "Đúng. `INSERT ... ON CONFLICT (email) DO UPDATE SET name = EXCLUDED.name` thực hiện upsert: chèn mới nếu chưa có email, hoặc cập nhật `name` nếu xung đột trên `email`."
+          - id: D
+            answer: "INSERT ... ON CONFLICT (email) DO UPDATE SET id = NULL."
+            explanation: "Sai. Gán `id = NULL` khi xung đột không cập nhật `name` và sẽ gây lỗi nếu `id` là khóa chính `NOT NULL`."
+        correctAnswerId: C
+      - index: 1
+        question: "Muốn lấy ID từ dòng vừa INSERT mà không chạy thêm truy vấn đọc bảng. Sử dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "INSERT ... rồi SELECT MAX(id) từ toàn bộ dữ liệu bảng."
+            explanation: "Sai. `SELECT MAX(id)` chạy ở câu truy vấn riêng sau đó, tốn thêm lượt truy vấn và dễ trả về sai ID khi có nhiều phiên cùng `INSERT` đồng thời."
+          - id: B
+            answer: "INSERT ... rồi SELECT id ORDER BY id DESC LIMIT 1."
+            explanation: "Sai. `SELECT id ORDER BY id DESC LIMIT 1` cũng là truy vấn đọc thêm và gặp race condition tương tự khi ghi đồng thời."
+          - id: C
+            answer: "INSERT ... rồi SELECT currval của sequence bất kỳ."
+            explanation: "Sai. Gọi `currval` tốn thêm một truy vấn riêng và đòi hỏi biết chính xác tên sequence gắn với cột."
+          - id: D
+            answer: "INSERT ... RETURNING id ngay tại câu lệnh thêm dữ liệu."
+            explanation: "Đúng. Mệnh đề `RETURNING id` của PostgreSQL trả về trực tiếp giá trị `id` (kể cả giá trị vừa sinh từ `SERIAL`/`IDENTITY`) ngay trong cùng lệnh `INSERT`."
+        correctAnswerId: D
+      - index: 2
+        question: "Một SELECT cần trả tổng số đơn và số đơn paid theo từng khách. Cách tổng hợp nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "COUNT(*) WHERE status='paid' cho số đơn paid cùng nhóm."
+            explanation: "Sai. Cú pháp SQL không cho phép gắn trực tiếp `WHERE` ngay sau một hàm tổng hợp mà không có từ khóa `FILTER`."
+          - id: B
+            answer: "COUNT(DISTINCT status) cho số đơn paid cùng nhóm."
+            explanation: "Sai. `COUNT(DISTINCT status)` chỉ đếm số loại trạng thái khác nhau của khách hàng đó chứ không đếm số đơn có `status = 'paid'`."
+          - id: C
+            answer: "COUNT(*) FILTER (WHERE status='paid') cho số đơn paid."
+            explanation: "Đúng. `COUNT(*) FILTER (WHERE status = 'paid')` là cú pháp tổng hợp có điều kiện chuẩn của PostgreSQL, đếm riêng các dòng thỏa điều kiện trong từng nhóm khách hàng."
+          - id: D
+            answer: "COUNT(*) OVER (PARTITION BY status) cho số đơn paid."
+            explanation: "Sai. `COUNT(*) OVER (PARTITION BY status)` là hàm cửa sổ phân vùng theo `status` chứ không phải tổng hợp theo nhóm từng khách hàng."
+        correctAnswerId: C
+      - index: 3
+        question: "Muốn lấy đơn mới nhất của mỗi khách bằng cú pháp riêng của PostgreSQL. Cách nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "DISTINCT ON (created_at) cùng ORDER BY customer_id, created_at DESC."
+            explanation: "Sai. Biểu thức trong `DISTINCT ON (...)` phải là phần đầu của mệnh đề `ORDER BY`; hơn nữa ở đây cần giữ một dòng cho mỗi `customer_id`, không phải mỗi `created_at`."
+          - id: B
+            answer: "DISTINCT ON (customer_id) ORDER BY customer_id, created_at DESC."
+            explanation: "Đúng. `SELECT DISTINCT ON (customer_id) ... ORDER BY customer_id, created_at DESC` giữ lại đúng dòng đầu tiên cho mỗi `customer_id`, tức là đơn có `created_at` lớn nhất."
+          - id: C
+            answer: "GROUP BY customer_id, created_at và ORDER BY created_at DESC."
+            explanation: "Sai. `GROUP BY customer_id, created_at` trả về nhiều dòng cho cùng một khách nếu khách có nhiều đơn ở các thời điểm khác nhau."
+          - id: D
+            answer: "DISTINCT customer_id cùng ORDER BY created_at DESC, id DESC."
+            explanation: "Sai. `DISTINCT customer_id` chỉ có thể chọn duy nhất cột `customer_id` (hoặc loại trùng toàn bộ danh sách cột chọn), không lấy được toàn bộ thông tin đơn mới nhất."
+        correctAnswerId: B
+      - index: 4
+        question: "Subquery liệt kê mã bị chặn có thể chứa NULL. Lọc mã không bị chặn nên chọn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "NOT IN với subquery có thể trả về các giá trị NULL."
+            explanation: "Sai. Nếu subquery của `NOT IN` trả về dù chỉ một giá trị `NULL`, phép so sánh `x NOT IN (..., NULL)` luôn cho `UNKNOWN`, khiến truy vấn trả về 0 dòng."
+          - id: B
+            answer: "<> ALL với subquery có thể trả về các giá trị NULL."
+            explanation: "Sai. `x <> ALL (subquery)` tương đương hoàn toàn với `NOT IN`, nên cũng bị bẫy trả về rỗng khi subquery có `NULL`."
+          - id: C
+            answer: "LEFT JOIN rồi lọc mã ở bảng bên trái IS NULL."
+            explanation: "Sai. Khi `LEFT JOIN` để tìm dòng không khớp ở bảng bị chặn (bảng phải), ta phải kiểm tra khóa của bảng bên phải `IS NULL`, không phải bảng bên trái."
+          - id: D
+            answer: "NOT EXISTS với điều kiện so sánh khóa tương ứng."
+            explanation: "Đúng. `NOT EXISTS` kiểm tra sự tồn tại theo từng dòng với điều kiện liên kết khóa, không bị ảnh hưởng bởi các dòng `NULL` trong subquery và dễ tối ưu thành anti-join."
+        correctAnswerId: D
+      - index: 5
+        question: "Bảng danh mục có parent_id trỏ về chính bảng, cần lấy mọi cấp con. Câu SQL nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "WITH RECURSIVE gồm phần gốc và bước nối đệ quy."
+            explanation: "Đúng. `WITH RECURSIVE` định nghĩa CTE đệ quy gồm truy vấn neo (gốc) nối `UNION ALL` với bước đệ quy duyệt tiếp các cấp `parent_id` con."
+          - id: B
+            answer: "WITH MATERIALIZED gồm phần gốc và bước nối đệ quy."
+            explanation: "Sai. `WITH ... AS MATERIALIZED` chỉ kiểm soát việc lưu tạm CTE một lần chứ không cho phép CTE tự tham chiếu đệ quy nhiều cấp."
+          - id: C
+            answer: "WINDOW PARTITION BY gồm phần gốc và bước nối đệ quy."
+            explanation: "Sai. `WINDOW PARTITION BY` chỉ tính toán trên các dòng hiện có trong bảng kết quả, không thực hiện duyệt cây phân cấp nhiều tầng."
+          - id: D
+            answer: "GROUPING SETS gồm phần gốc và bước nối đệ quy."
+            explanation: "Sai. `GROUPING SETS` dùng để tạo nhiều cấp tổng hợp nhóm dữ liệu, không dùng cho truy vấn phân cấp cha-con."
+        correctAnswerId: A
+      - index: 6
+        question: "Mỗi khách cần tối đa ba đơn gần nhất trong một truy vấn. JOIN nào giúp chạy subquery theo từng khách?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "LEFT JOIN thường với ORDER BY ngày DESC và LIMIT 3."
+            explanation: "Sai. Subquery trong `LEFT JOIN` thông thường không được phép tham chiếu trực tiếp tới cột của bảng khách hàng đứng trước nó."
+          - id: B
+            answer: "CROSS JOIN chung với ORDER BY ngày DESC và LIMIT 3."
+            explanation: "Sai. `CROSS JOIN` nhân chéo với tập 3 đơn toàn cục chứ không chạy `LIMIT 3` riêng cho từng khách."
+          - id: C
+            answer: "FULL JOIN thường với ORDER BY ngày DESC và LIMIT 3."
+            explanation: "Sai. `FULL JOIN` thông thường không hỗ trợ correlated subquery tham chiếu bảng bên trái như `LATERAL`."
+          - id: D
+            answer: "LEFT JOIN LATERAL với ORDER BY ngày DESC và LIMIT 3."
+            explanation: "Đúng. `LEFT JOIN LATERAL (...) ON true` cho phép subquery bên trong tham chiếu tới từng dòng khách hàng bên ngoài để sắp xếp và lấy `LIMIT 3` riêng cho khách đó."
+        correctAnswerId: D
+      - index: 7
+        question: "Muốn xếp hạng mỗi sản phẩm theo doanh số trong từng category, kể cả khi có hòa điểm. Hàm nào đánh số thứ tự riêng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ROW_NUMBER() OVER (PARTITION BY category ORDER BY sales DESC, id DESC)."
+            explanation: "Đúng. `ROW_NUMBER()` cấp số thứ tự duy nhất liên tiếp (1, 2, 3...) trong từng nhóm `PARTITION BY category`, và thêm `id DESC` giúp thứ tự ổn định khi hòa `sales`."
+          - id: B
+            answer: "ROW_NUMBER() OVER (ORDER BY sales DESC, id DESC)."
+            explanation: "Sai. Thiếu `PARTITION BY category` nên `ROW_NUMBER()` đánh số chung trên toàn bộ sản phẩm thay vì tách riêng từng category."
+          - id: C
+            answer: "RANK() OVER (PARTITION BY category ORDER BY sales DESC)."
+            explanation: "Sai. `RANK()` gán cùng một thứ hạng cho các sản phẩm hòa điểm (ví dụ 1, 1, 3) chứ không đánh số thứ tự riêng cho từng sản phẩm."
+          - id: D
+            answer: "ROW_NUMBER() OVER (PARTITION BY category ORDER BY id DESC)."
+            explanation: "Sai. Sắp xếp chỉ theo `id DESC` mà bỏ qua `sales DESC` sẽ xếp hạng theo ID chứ không theo doanh số."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "Transaction, MVCC và cơ chế khóa"
+    questions:
+      - index: 0
+        question: "Với READ COMMITTED mặc định, hai SELECT liên tiếp trong một transaction có snapshot thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cả transaction dùng snapshot tại SELECT đầu tiên."
+            explanation: "Sai. Dùng chung một snapshot từ đầu transaction là đặc điểm của mức `REPEATABLE READ` (và `SERIALIZABLE`), không phải `READ COMMITTED`."
+          - id: B
+            answer: "Các SELECT đều thấy thay đổi chưa COMMIT của phiên khác."
+            explanation: "Sai. PostgreSQL không cho phép dirty read ngay cả ở mức thấp nhất; `READ COMMITTED` chỉ thấy các thay đổi đã `COMMIT`."
+          - id: C
+            answer: "Cả transaction dùng snapshot chốt từ khi kết nối."
+            explanation: "Sai. Snapshot không gắn cố định với thời điểm kết nối mà được tạo theo từng câu lệnh trong `READ COMMITTED`."
+          - id: D
+            answer: "Mỗi lệnh dùng snapshot riêng khi lệnh đó bắt đầu."
+            explanation: "Đúng. Ở mức `READ COMMITTED`, mỗi câu lệnh trong transaction lấy một snapshot mới tại thời điểm bắt đầu câu lệnh đó, nên `SELECT` sau có thể thấy dữ liệu vừa được phiên khác `COMMIT`."
+        correctAnswerId: D
+      - index: 1
+        question: "PostgreSQL REPEATABLE READ cấp bảo đảm nào với giao dịch nhiều câu lệnh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo snapshot mới ở mỗi SELECT để tránh write skew."
+            explanation: "Sai. `REPEATABLE READ` dùng một snapshot cố định cho cả transaction chứ không tạo snapshot mới ở mỗi `SELECT`."
+          - id: B
+            answer: "Giữ snapshot chung nhưng vẫn có thể gặp write skew."
+            explanation: "Đúng. `REPEATABLE READ` giữ một snapshot nhất quán từ câu lệnh đầu tiên của transaction (tránh non-repeatable read và phantom read trong PostgreSQL), nhưng vẫn có thể xảy ra bất thường `write skew` nếu hai giao dịch đọc chéo rồi sửa các dòng khác nhau."
+          - id: C
+            answer: "Khóa mọi bảng đã đọc nên không có write skew."
+            explanation: "Sai. PostgreSQL dùng MVCC với snapshot isolation thay vì khóa đọc toàn bảng, nên không chặn truy cập đọc/ghi trên các dòng khác nhau."
+          - id: D
+            answer: "Bảo đảm tương đương SERIALIZABLE cho mọi trường hợp."
+            explanation: "Sai. `SERIALIZABLE` dùng thêm cơ chế Serializable Snapshot Isolation (SSI) để phát hiện và ngăn `write skew`, điều mà `REPEATABLE READ` không làm."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi transaction SERIALIZABLE thất bại với SQLSTATE 40001, ứng dụng nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Retry riêng SELECT cuối sau lỗi serialization_failure."
+            explanation: "Sai. Khi gặp lỗi `40001`, toàn bộ transaction hiện tại đã bị đưa vào trạng thái aborted; không thể chỉ retry một câu `SELECT` đơn lẻ bên trong transaction đó."
+          - id: B
+            answer: "Bỏ qua lỗi và COMMIT phần ghi còn lại của transaction."
+            explanation: "Sai. Mọi lệnh sau khi gặp lỗi trong transaction PostgreSQL đều bị từ chối và `COMMIT` sẽ tự động chuyển thành `ROLLBACK`."
+          - id: C
+            answer: "Chỉ chạy VACUUM bảng trước khi COMMIT lại transaction."
+            explanation: "Sai. `VACUUM` dùng để dọn dead tuple, không liên quan đến xung đột tuần tự hóa `40001`."
+          - id: D
+            answer: "Retry toàn transaction khi gặp serialization_failure (40001)."
+            explanation: "Đúng. Trong mô hình lạc quan SSI của PostgreSQL, ứng dụng cần `ROLLBACK` và thử chạy lại (retry) toàn bộ transaction từ đầu khi gặp `serialization_failure` (SQLSTATE `40001`)."
+        correctAnswerId: D
+      - index: 3
+        question: "UPDATE trong PostgreSQL MVCC ảnh hưởng tới phiên bản dòng như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi đè phiên bản cũ ngay và mọi SELECT đều thấy dữ liệu mới."
+            explanation: "Sai. PostgreSQL không ghi đè tại chỗ (in-place update); các phiên khác đang dùng snapshot cũ vẫn phải thấy phiên bản dòng trước khi sửa."
+          - id: B
+            answer: "Xóa phiên bản cũ ngay khi lệnh UPDATE được thực thi."
+            explanation: "Sai. Phiên bản cũ không bị xóa ngay lúc `UPDATE` vì các transaction đang chạy đồng thời có thể vẫn cần đọc nó theo MVCC."
+          - id: C
+            answer: "Sinh phiên bản dòng mới, giữ bản cũ cho snapshot cần thiết."
+            explanation: "Đúng. `UPDATE` trong PostgreSQL tạo một tuple mới với giá trị cập nhật và đánh dấu giới hạn `xmax` trên tuple cũ để giữ lại cho các snapshot cũ trước khi `VACUUM` dọn dẹp."
+          - id: D
+            answer: "Khóa toàn bộ bảng đến khi VACUUM xử lý mọi phiên bản."
+            explanation: "Sai. MVCC cho phép đọc không chặn ghi và ghi không chặn đọc mà không cần khóa toàn bộ bảng chờ `VACUUM`."
+        correctAnswerId: C
+      - index: 4
+        question: "SELECT ... FOR UPDATE trong một transaction tác động tới truy cập song song thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khóa dòng đã chọn trước các thao tác ghi tranh chấp."
+            explanation: "Đúng. `SELECT ... FOR UPDATE` đặt khóa mức dòng (row-level lock) lên các dòng trả về để ngăn các transaction khác sửa, xóa hoặc `FOR UPDATE` cùng dòng đó cho tới khi kết thúc transaction."
+          - id: B
+            answer: "Chặn cả SELECT thông thường trên mọi dòng đã chọn."
+            explanation: "Sai. Theo nguyên tắc MVCC, `SELECT` thông thường không bị chặn bởi khóa dòng từ `SELECT ... FOR UPDATE`."
+          - id: C
+            answer: "Khóa toàn bộ bảng để ngăn truy cập đọc từ phiên khác."
+            explanation: "Sai. Khóa chỉ áp dụng trên các dòng thực sự được chọn, không khóa toàn bộ bảng."
+          - id: D
+            answer: "Giữ khóa dòng kể cả sau khi transaction đã COMMIT."
+            explanation: "Sai. Mọi row lock trong PostgreSQL đều tự động được giải phóng khi transaction kết thúc bằng `COMMIT` hoặc `ROLLBACK`."
+        correctAnswerId: A
+      - index: 5
+        question: "Nhiều worker tranh nhau nhận task ở bảng queue. Cú pháp nào bỏ qua task đã bị khóa?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "SELECT ... FOR UPDATE NOWAIT tự bỏ qua mọi dòng khóa."
+            explanation: "Sai. `NOWAIT` không bỏ qua dòng đang khóa mà ném lỗi ngay lập tức nếu gặp bất kỳ dòng nào đang bị transaction khác khóa."
+          - id: B
+            answer: "SELECT ... FOR SHARE SKIP LOCKED ghi trạng thái nhận task."
+            explanation: "Sai. `FOR SHARE` chỉ lấy khóa chia sẻ (shared lock), cho phép nhiều worker cùng lấy khóa trên một task thay vì lấy độc quyền để xử lý và cập nhật."
+          - id: C
+            answer: "SELECT ... FOR UPDATE SKIP LOCKED để bỏ qua dòng khóa."
+            explanation: "Đúng. `SELECT ... FOR UPDATE SKIP LOCKED` khóa độc quyền các task rảnh và tự động bỏ qua những dòng đang bị worker khác khóa, rất hiệu quả cho mô hình hàng đợi."
+          - id: D
+            answer: "SELECT ... DISTINCT ON để bỏ qua dòng có row lock."
+            explanation: "Sai. `DISTINCT ON` là mệnh đề lọc trùng kết quả truy vấn, hoàn toàn không kiểm tra hay bỏ qua row lock."
+        correctAnswerId: C
+      - index: 6
+        question: "PostgreSQL phát hiện hai transaction chờ khóa lẫn nhau. Hệ thống xử lý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hủy một transaction để phá vòng chờ deadlock."
+            explanation: "Đúng. Bộ phát hiện deadlock của PostgreSQL (chạy sau khoảng `deadlock_timeout`) sẽ chủ động hủy (abort) một trong các transaction tham gia vòng chờ và trả lỗi deadlock để các giao dịch còn lại tiếp tục."
+          - id: B
+            answer: "Cho hai transaction tự COMMIT mà bỏ qua khóa."
+            explanation: "Sai. Không thể tự `COMMIT` khi bỏ qua khóa vì sẽ vi phạm tính nhất quán và cô lập dữ liệu."
+          - id: C
+            answer: "Khóa mọi bảng liên quan cho tới khi cả hai kết thúc."
+            explanation: "Sai. Khóa thêm bảng không giải quyết được vòng chờ đang giữ khóa lẫn nhau mà chỉ làm tắc nghẽn thêm."
+          - id: D
+            answer: "Chuyển hai transaction sang READ UNCOMMITTED để tiếp tục."
+            explanation: "Sai. PostgreSQL không hỗ trợ hành vi dirty read của `READ UNCOMMITTED` và không tự hạ mức cô lập để thoát deadlock."
+        correctAnswerId: A
+      - index: 7
+        question: "Một transaction có savepoint s1, thao tác sau đó lỗi; muốn hủy phần sau s1 nhưng giữ phần trước. Dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ROLLBACK toàn transaction rồi tiếp tục chạy phần trước."
+            explanation: "Sai. `ROLLBACK` toàn transaction hủy bỏ luôn cả các thao tác hợp lệ đã làm trước `s1`."
+          - id: B
+            answer: "ROLLBACK TO SAVEPOINT s1 để hoàn tác phần sau mốc."
+            explanation: "Đúng. `ROLLBACK TO SAVEPOINT s1` khôi phục trạng thái transaction về đúng thời điểm tạo `s1`, hủy toàn bộ thay đổi và trạng thái lỗi phát sinh sau mốc đó."
+          - id: C
+            answer: "RELEASE SAVEPOINT s1 để hoàn tác phần sau mốc."
+            explanation: "Sai. `RELEASE SAVEPOINT s1` xóa bỏ điểm đánh dấu `s1` để gộp phần sau vào transaction hiện tại (chỉ dùng khi phần sau thành công, không dùng để hoàn tác lỗi)."
+          - id: D
+            answer: "COMMIT SAVEPOINT s1 để ghi bền riêng phần trước mốc."
+            explanation: "Sai. PostgreSQL không có lệnh `COMMIT SAVEPOINT`; savepoint chỉ được ghi bền chính thức khi toàn bộ transaction bên ngoài gọi `COMMIT`."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Chỉ mục và phân tích kế hoạch truy vấn"
+    questions:
+      - index: 0
+        question: "Chỉ mục mặc định nào phù hợp khi cột được lọc bằng và theo khoảng, dữ liệu phân bố thông thường?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "GIN cho toán tử so sánh bằng và phép so sánh khoảng."
+            explanation: "Sai. `GIN` là inverted index tối ưu cho dữ liệu phức hợp nhiều phần tử (mảng, `jsonb`, `tsvector`), không phải lựa chọn mặc định cho phép so sánh khoảng thông thường."
+          - id: B
+            answer: "Hash cho toán tử so sánh bằng và phép so sánh khoảng."
+            explanation: "Sai. `Hash` index chỉ hỗ trợ phép so sánh bằng (`=`), hoàn toàn không hỗ trợ các phép so sánh khoảng (`<`, `>`, `BETWEEN`)."
+          - id: C
+            answer: "BRIN cho toán tử so sánh bằng và phép so sánh khoảng."
+            explanation: "Sai. `BRIN` chỉ hiệu quả khi dữ liệu trên đĩa được sắp xếp vật lý tương quan chặt với giá trị cột (ví dụ log tăng theo thời gian) trên bảng rất lớn."
+          - id: D
+            answer: "B-tree cho toán tử so sánh bằng và phép so sánh khoảng."
+            explanation: "Đúng. `B-tree` là loại index mặc định của PostgreSQL, xử lý tốt cả so sánh bằng (`=`), khoảng (`<`, `<=`, `>`, `>=`, `BETWEEN`) lẫn sắp xếp (`ORDER BY`)."
+        correctAnswerId: D
+      - index: 1
+        question: "Truy vấn lọc tenant_id = ... và created_at BETWEEN ... rồi ORDER BY created_at. B-tree nào có lợi thế?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "B-tree trên (created_at, tenant_id) theo thứ tự đó."
+            explanation: "Sai. Đặt cột lọc khoảng `created_at` lên trước cột lọc bằng `tenant_id` khiến phần `created_at` phân mảnh theo từng `tenant_id`, giảm hiệu quả lọc chính xác theo `tenant_id` và mất thứ tự `created_at` liên tục cho một tenant."
+          - id: B
+            answer: "B-tree trên (status, created_at) theo thứ tự đó."
+            explanation: "Sai. Truy vấn lọc theo `tenant_id` và `created_at`, không lọc theo `status`."
+          - id: C
+            answer: "B-tree (tenant_id, created_at) là thứ tự phù hợp."
+            explanation: "Đúng. Quy tắc cột bằng trước, cột khoảng sau: `B-tree(tenant_id, created_at)` định vị thẳng nhánh của `tenant_id`, quét đúng khoảng `created_at` và trả về kết quả đã sắp sẵn theo `created_at`."
+          - id: D
+            answer: "B-tree trên (tenant_id, status) theo thứ tự đó."
+            explanation: "Sai. Thiếu cột `created_at` trong index nên không hỗ trợ lọc khoảng `BETWEEN` và `ORDER BY created_at`."
+        correctAnswerId: C
+      - index: 2
+        question: "Cột search_vector kiểu tsvector thường được truy vấn với @@ tsquery. Chọn index nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "GIN trên search_vector để tăng tốc truy vấn full-text."
+            explanation: "Đúng. `GIN` (Generalized Inverted Index) lập chỉ mục từng lexeme bên trong `tsvector`, là loại index chuẩn và nhanh nhất cho truy vấn full-text với toán tử `@@`."
+          - id: B
+            answer: "B-tree trên search_vector để tăng tốc truy vấn full-text."
+            explanation: "Sai. `B-tree` không hỗ trợ toán tử khớp toàn văn `@@` giữa `tsvector` và `tsquery`."
+          - id: C
+            answer: "Hash trên search_vector để tăng tốc truy vấn full-text."
+            explanation: "Sai. `Hash` index chỉ hỗ trợ so sánh bằng `=`, không hỗ trợ toán tử `@@`."
+          - id: D
+            answer: "BRIN trên search_vector để tăng tốc truy vấn full-text."
+            explanation: "Sai. `BRIN` không phù hợp để đánh chỉ mục các từ khóa riêng lẻ trong `tsvector` cho toán tử `@@`."
+        correctAnswerId: A
+      - index: 3
+        question: "Chỉ 2% ticket ở trạng thái open và thường truy vấn open theo owner_id. Index nào gọn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Partial index ON tickets(owner_id) WHERE status='closed'."
+            explanation: "Sai. Điều kiện `WHERE status='closed'` bao phủ tới 98% dữ liệu và không khớp truy vấn tìm ticket `open`."
+          - id: B
+            answer: "Index thường ON tickets(status) cho toàn bộ trạng thái."
+            explanation: "Sai. Index đầy đủ trên `(status)` lập chỉ mục toàn bộ 100% bảng (kích thước lớn) và cũng không giúp lọc nhanh theo `owner_id`."
+          - id: C
+            answer: "Partial index ON tickets(owner_id) WHERE status='open'."
+            explanation: "Đúng. Partial index `ON tickets(owner_id) WHERE status='open'` chỉ lưu khoảng 2% số dòng đang mở, kích thước rất nhỏ, ít tốn chi phí ghi và tra cứu `owner_id` cực nhanh."
+          - id: D
+            answer: "Index thường ON tickets(created_at) cho toàn bộ trạng thái."
+            explanation: "Sai. Index trên `created_at` cho toàn bảng vừa cồng kềnh vừa không khớp cột lọc `status` và `owner_id`."
+        correctAnswerId: C
+      - index: 4
+        question: "Đọc status theo customer_id thường xuyên, muốn index chứa đủ hai giá trị nhưng chỉ lọc theo customer_id. Chọn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "INDEX (status) INCLUDE (customer_id) trên bảng cần đọc."
+            explanation: "Sai. Đặt `status` làm cột khóa chính của index còn `customer_id` trong `INCLUDE` không thể dùng để tìm kiếm nhanh theo điều kiện lọc `customer_id`."
+          - id: B
+            answer: "INDEX (customer_id, created_at) trên bảng cần đọc."
+            explanation: "Sai. Index `(customer_id, created_at)` không chứa cột `status` nên PostgreSQL vẫn phải truy cập heap table để lấy `status`."
+          - id: C
+            answer: "INDEX (status, created_at) trên bảng cần đọc."
+            explanation: "Sai. Index `(status, created_at)` thiếu hoàn toàn `customer_id` nên không phục vụ được truy vấn này."
+          - id: D
+            answer: "INDEX (customer_id) INCLUDE (status) cho truy vấn."
+            explanation: "Đúng. `INDEX (customer_id) INCLUDE (status)` giữ cây tìm kiếm gọn theo khóa `customer_id`, đồng thời đính kèm `status` ở trang lá để planner thực hiện `Index Only Scan`."
+        correctAnswerId: D
+      - index: 5
+        question: "Tạo index lớn trên bảng vẫn có nhiều ghi, muốn giảm chặn thao tác INSERT/UPDATE. Chọn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "CREATE INDEX thông thường và chạy trong transaction block."
+            explanation: "Sai. `CREATE INDEX` thông thường giữ khóa `SHARE` trên bảng suốt quá trình dựng index, chặn toàn bộ `INSERT`, `UPDATE`, `DELETE`."
+          - id: B
+            answer: "CREATE INDEX CONCURRENTLY và chạy trong transaction block."
+            explanation: "Sai. PostgreSQL không cho phép chạy `CREATE INDEX CONCURRENTLY` bên trong một transaction block (`BEGIN ... COMMIT`)."
+          - id: C
+            answer: "REINDEX thông thường rồi chạy ngoài transaction block."
+            explanation: "Sai. `REINDEX` thông thường dùng để xây lại index đã tồn tại và vẫn khóa ghi bảng trong lúc chạy."
+          - id: D
+            answer: "CREATE INDEX CONCURRENTLY chạy ngoài transaction block."
+            explanation: "Đúng. `CREATE INDEX CONCURRENTLY` dựng index theo nhiều pha với khóa nhẹ hơn để cho phép `INSERT`/`UPDATE` tiếp tục song song, và bắt buộc phải chạy ngoài transaction block."
+        correctAnswerId: D
+      - index: 6
+        question: "EXPLAIN (ANALYZE, BUFFERS) giúp đọc hiệu năng một SELECT như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy câu lệnh và báo thời gian thực cùng thông tin buffer."
+            explanation: "Đúng. `ANALYZE` thực thi thật câu lệnh để đo thời gian thực và số dòng thực tế từng node, còn `BUFFERS` bổ sung số block đọc từ `shared_buffers` (hit), đọc từ đĩa (read) hay ghi."
+          - id: B
+            answer: "Lập kế hoạch ước lượng của planner mà không chạy câu lệnh."
+            explanation: "Sai. Chỉ ước lượng kế hoạch không chạy lệnh là hành vi của `EXPLAIN` khi không có `ANALYZE`."
+          - id: C
+            answer: "Liệt kê danh sách index hiện có mà không chạy câu lệnh."
+            explanation: "Sai. `EXPLAIN (ANALYZE, BUFFERS)` phân tích kế hoạch thực thi và chi phí của câu lệnh, không phải lệnh liệt kê tất cả index hiện có."
+          - id: D
+            answer: "Hiển thị lịch sử lock và wait event của phiên kết nối."
+            explanation: "Sai. Thông tin lock và wait event hiện thời được xem qua `pg_stat_activity` và `pg_locks`, không phải từ `EXPLAIN (ANALYZE, BUFFERS)`."
+        correctAnswerId: A
+      - index: 7
+        question: "Planner ước lượng sai số dòng sau nhiều lần cập nhật dữ liệu. Thao tác nào giúp thống kê mới hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ANALYZE để cập nhật thống kê phân bố của dữ liệu."
+            explanation: "Đúng. `ANALYZE` thu thập mẫu dữ liệu mới trên bảng và cập nhật các bảng thống kê (`pg_statistic`) để planner ước lượng số dòng (cardinality) chính xác hơn."
+          - id: B
+            answer: "REINDEX để cập nhật thống kê phân bố của dữ liệu."
+            explanation: "Sai. `REINDEX` chỉ xây dựng lại cấu trúc cây index bị phình hoặc hỏng, không cập nhật thống kê phân bố dữ liệu bảng."
+          - id: C
+            answer: "CHECKPOINT để cập nhật thống kê phân bố của dữ liệu."
+            explanation: "Sai. `CHECKPOINT` chỉ ghi các trang bẩn từ bộ nhớ xuống đĩa, không thu thập thống kê cho query planner."
+          - id: D
+            answer: "VACUUM FULL để cập nhật thống kê phân bố của dữ liệu."
+            explanation: "Sai. `VACUUM FULL` viết lại toàn bộ bảng để thu hồi dung lượng và khóa độc quyền bảng, tốn kém không cần thiết và không tự cập nhật thống kê nếu không kèm `ANALYZE`."
+        correctAnswerId: A
+  - groupID: 5
+    groupName: "WAL, Checkpoint và VACUUM"
+    questions:
+      - index: 0
+        question: "Write-ahead logging bảo đảm thứ tự ghi bền nào trước khi ghi trang dữ liệu thay đổi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trang dữ liệu được flush trước WAL liên quan đến thay đổi."
+            explanation: "Sai. Nếu flush trang dữ liệu xuống đĩa trước khi ghi WAL mà máy sập giữa chừng, hệ thống có thể lưu dữ liệu dở dang không thể khôi phục nhất quán."
+          - id: B
+            answer: "WAL liên quan được flush trước trang dữ liệu chứa thay đổi."
+            explanation: "Đúng. Nguyên tắc cốt lõi của WAL (Write-Ahead Logging) là mọi bản ghi log mô tả thay đổi phải được flush bền xuống tệp WAL trước khi các trang dữ liệu bẩn tương ứng được ghi ra đĩa."
+          - id: C
+            answer: "WAL chỉ flush sau khi CHECKPOINT đã ghi toàn bộ trang bẩn."
+            explanation: "Sai. WAL luôn được flush ngay khi `COMMIT` (hoặc trước khi đẩy trang bẩn), không đợi đến lúc `CHECKPOINT`."
+          - id: D
+            answer: "WAL chỉ được tạo sau khi VACUUM hoàn tất thu hồi tuple."
+            explanation: "Sai. WAL ghi nhận mọi thay đổi dữ liệu ngay tại thời điểm phát sinh `INSERT`/`UPDATE`/`DELETE`, không đợi `VACUUM`."
+        correctAnswerId: B
+      - index: 1
+        question: "CHECKPOINT tác động thế nào tới I/O của PostgreSQL khi cấu hình quá thường xuyên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa mọi WAL; chạy dày luôn làm I/O giảm rõ rệt."
+            explanation: "Sai. Checkpoint dày không làm giảm I/O; trái lại nó ép ghi trang bẩn và tạo thêm lượng full-page writes vào WAL, khiến tổng I/O tăng lên."
+          - id: B
+            answer: "Đẩy trang bẩn ra đĩa; chạy dày có thể tăng I/O."
+            explanation: "Đúng. Checkpoint đẩy toàn bộ các trang dữ liệu bẩn từ `shared_buffers` xuống đĩa; nếu xảy ra quá dày, các trang hay sửa bị ghi đi ghi lại nhiều lần và phát sinh nhiều full-page image trong WAL làm tăng I/O."
+          - id: C
+            answer: "Dọn dead tuple; chạy dày thay thế được VACUUM."
+            explanation: "Sai. Checkpoint chỉ đồng bộ trang bẩn xuống đĩa để rút ngắn thời gian crash recovery, hoàn toàn không dọn dead tuple thay cho `VACUUM`."
+          - id: D
+            answer: "Chỉ ghi metadata; chạy dày không đụng trang dữ liệu."
+            explanation: "Sai. Nhiệm vụ chính của checkpoint là ghi toàn bộ các trang dữ liệu (heap, index) bị sửa đổi ra đĩa."
+        correctAnswerId: B
+      - index: 2
+        question: "VACUUM thông thường xử lý dead tuple và dung lượng bảng theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỗ trống tái dùng, tệp thường không thu nhỏ ngay."
+            explanation: "Đúng. `VACUUM` thông thường đánh dấu không gian của dead tuple là trống trong Free Space Map để PostgreSQL tái sử dụng cho ghi mới sau này, nhưng thường không cắt nhỏ dung lượng tệp trả ngay về hệ điều hành (trừ các trang trống ở cuối tệp)."
+          - id: B
+            answer: "Luôn hoàn trả không gian tệp trống ngay cho hệ điều hành."
+            explanation: "Sai. Việc viết lại toàn bảng để trả dung lượng trống về hệ điều hành là hành vi của `VACUUM FULL` (có khóa độc quyền bảng), không phải `VACUUM` thông thường."
+          - id: C
+            answer: "Luôn tạo bản sao bảng mới rồi bỏ tệp bảng cũ."
+            explanation: "Sai. `VACUUM` thông thường dọn tại chỗ trên bảng hiện tại, không tạo bản sao bảng mới."
+          - id: D
+            answer: "Xóa toàn bộ index để xây lại bảng từ đầu."
+            explanation: "Sai. `VACUUM` chỉ gỡ bỏ con trỏ tới dead tuple khỏi index, không xóa toàn bộ index để xây lại."
+        correctAnswerId: A
+      - index: 3
+        question: "Autovacuum phục vụ những công việc chính nào khi cơ sở dữ liệu hoạt động lâu dài?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo mới các index và tự động phân vùng những bảng lớn."
+            explanation: "Sai. Autovacuum không tự tạo index hay tự phân vùng (partition) bảng."
+          - id: B
+            answer: "Dọn dead tuple, ANALYZE và hạn chế XID wraparound."
+            explanation: "Đúng. Tiến trình nền autovacuum tự động chạy `VACUUM` để dọn dead tuple chống phình bảng, chạy `ANALYZE` cập nhật thống kê cho planner và thực hiện freeze ngăn chặn lỗi XID wraparound."
+          - id: C
+            answer: "Chép liên tục WAL và giữ bản sao tại một standby node."
+            explanation: "Sai. Việc gửi và nhận WAL cho standby là nhiệm vụ của walsender/walreceiver, không phải autovacuum."
+          - id: D
+            answer: "Khóa toàn bảng lúc backup và kiểm tra cú pháp SQL."
+            explanation: "Sai. Autovacuum là công việc bảo trì nền định kỳ, không khóa bảng phục vụ backup hay kiểm tra cú pháp SQL."
+        correctAnswerId: B
+      - index: 4
+        question: "VACUUM FREEZE giúp giảm nguy cơ nào khi transaction ID tiếp tục tăng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khóa tuple mới để ngăn transaction ID wraparound."
+            explanation: "Sai. `VACUUM FREEZE` đánh dấu các tuple đã commit đủ cũ thành trạng thái frozen (được mọi transaction tương lai nhìn thấy), chứ không khóa các tuple mới."
+          - id: B
+            answer: "Freeze tuple cũ để ngăn transaction ID wraparound."
+            explanation: "Đúng. Vì transaction ID (XID) trong PostgreSQL là số nguyên 32-bit có giới hạn quay vòng, `VACUUM FREEZE` đóng băng các tuple cũ để chúng không bị hiểu nhầm là thuộc tương lai khi XID quay vòng (wraparound)."
+          - id: C
+            answer: "Thu nhỏ WAL để tránh số segment tăng theo thời gian."
+            explanation: "Sai. Việc dọn hay tái chế WAL segment do cơ chế checkpoint và cấu hình `max_wal_size`/archive quyết định, không phải mục tiêu của `VACUUM FREEZE`."
+          - id: D
+            answer: "Ghi lại mọi index để tránh B-tree bị phân mảnh."
+            explanation: "Sai. `VACUUM FREEZE` xử lý tuổi XID của tuple trên bảng; việc xây lại B-tree bị phân mảnh là vai trò của `REINDEX`."
+        correctAnswerId: B
+      - index: 5
+        question: "Vì sao transaction đọc mở rất lâu có thể làm dead tuple tích tụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Snapshot cũ giúp VACUUM thu hồi tuple nhanh hơn bình thường."
+            explanation: "Sai. Snapshot cũ giữ lại ranh giới `xmin` thấp, khiến `VACUUM` bị cản trở chứ không thể thu hồi nhanh hơn."
+          - id: B
+            answer: "Snapshot cũ buộc CHECKPOINT phải xóa dữ liệu mới trên đĩa."
+            explanation: "Sai. Snapshot đọc không ép `CHECKPOINT` xóa dữ liệu mới trên đĩa."
+          - id: C
+            answer: "Snapshot cũ khiến tất cả index tạm dừng cập nhật dữ liệu."
+            explanation: "Sai. Index vẫn tiếp tục được cập nhật cho các lệnh ghi mới; vấn đề nằm ở việc các phiên bản dòng cũ chưa thể bị xóa."
+          - id: D
+            answer: "Snapshot cũ còn cần phiên bản nên VACUUM chưa thu hồi."
+            explanation: "Đúng. Transaction đang mở lâu giữ một snapshot cũ (mốc `xmin` cũ); để bảo đảm transaction đó vẫn đọc được dữ liệu nhất quán theo MVCC, `VACUUM` không thể thu hồi các dead tuple phát sinh sau mốc thời gian đó."
+        correctAnswerId: D
+  - groupID: 6
+    groupName: "Sao lưu, khôi phục, Replication và Giám sát vận hành"
+    questions:
+      - index: 0
+        question: "Chạy pg_dump -Fc để sao lưu một database. Định dạng kết quả phục hồi phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bản sao vật lý dạng cluster, khôi phục bằng pg_basebackup."
+            explanation: "Sai. Sao lưu vật lý toàn cluster là nhiệm vụ của `pg_basebackup`, còn `pg_dump` chỉ xuất logic cho một database cụ thể."
+          - id: B
+            answer: "Bản sao WAL liên tục, khôi phục bằng restore_command."
+            explanation: "Sai. `pg_dump -Fc` tạo ảnh chụp logic tại một thời điểm, không phải luồng WAL liên tục dùng `restore_command`."
+          - id: C
+            answer: "Bản sao logic dạng custom, khôi phục bằng pg_restore."
+            explanation: "Đúng. Tham số `-Fc` (`--format=custom`) tạo tệp sao lưu logic định dạng tùy chỉnh có nén của `pg_dump`, được phục hồi linh hoạt bằng công cụ `pg_restore`."
+          - id: D
+            answer: "Bản sao replica standby, khôi phục bằng streaming WAL."
+            explanation: "Sai. Replica standby được dựng từ bản sao vật lý và streaming WAL, không dùng đầu ra của `pg_dump`."
+        correctAnswerId: C
+      - index: 1
+        question: "Đã có base backup và WAL archive đầy đủ, muốn quay về thời điểm trước lệnh xóa nhầm. Cách nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Base backup rồi replay WAL tới recovery_target_time."
+            explanation: "Đúng. Để thực hiện Point-In-Time Recovery (PITR), ta khôi phục từ bản sao lưu vật lý nền (`base backup`), cấu hình `restore_command` để nạp WAL archive và đặt `recovery_target_time` ngay trước thời điểm xảy ra lệnh xóa nhầm."
+          - id: B
+            answer: "Phục hồi pg_dump và replay WAL đến recovery_target_time."
+            explanation: "Sai. `pg_dump` là bản sao lưu logic không tương thích với việc replay các tệp WAL vật lý."
+          - id: C
+            answer: "Chạy VACUUM FULL và replay WAL đến recovery_target_time."
+            explanation: "Sai. `VACUUM FULL` là lệnh dọn bảng trên DB đang chạy, không thể dùng để khôi phục dữ liệu từ WAL archive."
+          - id: D
+            answer: "Chạy ANALYZE và replay WAL đến recovery_target_time."
+            explanation: "Sai. `ANALYZE` chỉ cập nhật thống kê planner, hoàn toàn không khôi phục dữ liệu hay replay WAL."
+        correctAnswerId: A
+      - index: 2
+        question: "pg_basebackup chủ yếu tạo loại dữ liệu nào để dựng standby PostgreSQL?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bản sao câu lệnh INSERT theo thứ tự khóa chính."
+            explanation: "Sai. Xuất các câu lệnh `INSERT` là dạng plain text của `pg_dump`, không phải `pg_basebackup`."
+          - id: B
+            answer: "Bản sao từng bảng sang tệp CSV dùng để import."
+            explanation: "Sai. Xuất bảng sang CSV là công việc của `COPY`/`\\copy`, không dùng để dựng physical standby."
+          - id: C
+            answer: "Bản sao vật lý cluster, có thể kèm WAL cần thiết."
+            explanation: "Đúng. `pg_basebackup` tạo bản sao lưu vật lý nhất quán của toàn bộ thư mục dữ liệu cluster PostgreSQL (cùng tùy chọn kèm các đoạn WAL cần thiết) làm nền khởi chạy standby."
+          - id: D
+            answer: "Bản sao chỉ gồm role và quyền truy cập toàn cluster."
+            explanation: "Sai. Sao lưu riêng role và thông tin toàn cục là tùy chọn `--globals-only` của `pg_dumpall`, còn `pg_basebackup` chép toàn bộ cluster vật lý."
+        correctAnswerId: C
+      - index: 3
+        question: "Trong streaming physical replication, standby nhận thay đổi từ primary thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhận DDL dạng SQL rồi thực hiện theo lịch định kỳ."
+            explanation: "Sai. Streaming physical replication truyền các bản ghi WAL nhị phân ở mức trang/byte chứ không gửi và chạy lại DDL dạng SQL theo lịch."
+          - id: B
+            answer: "Nhận và replay WAL, có thể chậm hơn dữ liệu primary."
+            explanation: "Đúng. Standby kết nối trực tiếp tới primary qua giao thức streaming để nhận liên tục các bản ghi WAL và replay lại; ở chế độ mặc định (async), dữ liệu trên standby có thể có độ trễ nhỏ sau primary."
+          - id: C
+            answer: "Tự COMMIT mọi lệnh ghi rồi chuyển dữ liệu ngược về primary."
+            explanation: "Sai. Standby chỉ ở chế độ chỉ đọc (read-only), tiếp nhận WAL một chiều từ primary chứ không tự ghi rồi đẩy ngược về primary."
+          - id: D
+            answer: "Chỉ nhận những bảng được khai báo trong publication."
+            explanation: "Sai. Lọc theo từng bảng trong `publication` là cơ chế của logical replication, còn physical replication sao chép toàn bộ cluster."
+        correctAnswerId: B
+      - index: 4
+        question: "Logical replication qua publication/subscription có giới hạn nào đáng lưu ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển đầy đủ role và DDL cùng các thay đổi dòng."
+            explanation: "Sai. Logical replication mặc định chỉ đồng bộ các thay đổi dữ liệu dòng (`INSERT`, `UPDATE`, `DELETE`) của các bảng trong publication, không tự đồng bộ role toàn cục hay các lệnh DDL."
+          - id: B
+            answer: "Chỉ hoạt động khi có bản sao vật lý của toàn cluster."
+            explanation: "Sai. Logical replication hoạt động trên mức logic giữa hai cluster độc lập, không cần bản sao vật lý toàn cluster."
+          - id: C
+            answer: "Luôn replay WAL vật lý giống streaming replication."
+            explanation: "Sai. Subscriber giải mã và áp dụng thay đổi ở mức logic theo bảng chứ không replay trực tiếp WAL vật lý như physical standby."
+          - id: D
+            answer: "Chuyển thay đổi dòng; không tự đồng bộ phần lớn DDL."
+            explanation: "Đúng. Logical replication chỉ truyền thay đổi dữ liệu ở mức dòng cho các bảng đã khai báo và không tự động sao chép hầu hết các lệnh DDL (như `ALTER TABLE`, `CREATE TABLE`) hay thông tin role."
+        correctAnswerId: D
+      - index: 5
+        question: "Replication slot trên primary có thể gây vấn đề gì khi consumer bị chậm rất lâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa WAL chưa gửi, làm consumer thiếu dữ liệu cần thiết."
+            explanation: "Sai. Ngược lại, replication slot được tạo ra chính là để ngăn primary xóa mất WAL mà consumer chưa nhận."
+          - id: B
+            answer: "Tự động giảm số replica khi replay tiến độ không đồng đều."
+            explanation: "Sai. Primary không tự động ngắt hay giảm số lượng replica dựa trên tiến độ replay; nó giữ lại WAL theo slot."
+          - id: C
+            answer: "Chặn toàn bộ giao dịch ghi ngay cả khi async mode bật."
+            explanation: "Sai. Ở chế độ bất đồng bộ, lệnh ghi trên primary không bị chặn chờ replica, nhưng đĩa vẫn có nguy cơ đầy dần do WAL tích tụ."
+          - id: D
+            answer: "Giữ WAL chưa được tiêu thụ khiến đĩa primary tăng dùng."
+            explanation: "Đúng. Vì replication slot buộc primary phải giữ lại toàn bộ WAL kể từ vị trí LSN chưa được consumer xác nhận, nếu consumer chậm hoặc ngừng kết nối lâu ngày, thư mục `pg_wal` trên primary sẽ phình to và có thể làm đầy đĩa."
+        correctAnswerId: D
+      - index: 6
+        question: "Cấu hình synchronous replication có thể ảnh hưởng độ trễ COMMIT thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "COMMIT không đợi standby nên luôn giảm độ trễ so với async."
+            explanation: "Sai. Không đợi standby là cơ chế asynchronous replication; synchronous replication bắt buộc chờ xác nhận từ standby theo `synchronous_commit`."
+          - id: B
+            answer: "COMMIT chờ xác nhận standby tùy chế độ, tăng độ trễ."
+            explanation: "Đúng. Với synchronous replication, giao dịch trên primary chỉ báo `COMMIT` thành công về client sau khi nhận được xác nhận từ standby (đã nhận/flush/apply WAL tùy `synchronous_commit`), làm tăng độ trễ `COMMIT` thêm một vòng mạng và I/O."
+          - id: C
+            answer: "COMMIT chỉ chờ khi client đang đọc trên primary node."
+            explanation: "Sai. Lệnh `SELECT` đọc thông thường không thực hiện `COMMIT` ghi WAL chờ standby; độ trễ tập trung ở các giao dịch ghi."
+          - id: D
+            answer: "COMMIT đợi pg_dump kết thúc trước khi phản hồi ứng dụng."
+            explanation: "Sai. `pg_dump` là tiến trình sao lưu tách biệt, không tham gia vào đường đi xác nhận `COMMIT` của synchronous replication."
+        correctAnswerId: B
+      - index: 7
+        question: "Cần xác định ai đang chặn transaction vì khóa. Nên kiểm tra các nguồn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "pg_stat_activity cùng pg_locks để tìm phiên chặn."
+            explanation: "Đúng. Kết hợp `pg_stat_activity` (xem trạng thái phiên, câu SQL, `wait_event`, hoặc dùng `pg_blocking_pids(pid)`) với `pg_locks` giúp truy ra chính xác phiên nào đang giữ khóa và phiên nào đang bị chặn."
+          - id: B
+            answer: "Ghép pg_roles với pg_tables để tìm phiên đang chặn."
+            explanation: "Sai. `pg_roles` và `pg_tables` chỉ chứa danh mục tài khoản và tên bảng tĩnh, không có thông tin lock đang giữ lúc chạy."
+          - id: C
+            answer: "Ghép pg_database với pg_type để tìm phiên đang chặn."
+            explanation: "Sai. `pg_database` và `pg_type` lưu metadata về database và kiểu dữ liệu, không phản ánh trạng thái chờ khóa."
+          - id: D
+            answer: "Ghép pg_indexes với pg_class để tìm phiên đang chặn."
+            explanation: "Sai. `pg_indexes` và `pg_class` mô tả định nghĩa đối tượng schema (bảng, index), không chứa thông tin transaction đang chặn nhau."
+        correctAnswerId: A
+      - index: 8
+        question: "Muốn tìm nhóm SQL tốn tổng thời gian nhất qua nhiều lần gọi, có extension đã bật. Nên xem gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "pg_stat_statements cho tổng lượt và thời gian SQL."
+            explanation: "Đúng. View `pg_stat_statements` (khi extension `pg_stat_statements` đã bật) tổng hợp số lần gọi (`calls`), tổng thời gian thực thi (`total_exec_time`), I/O và hàng xử lý cho từng mẫu câu truy vấn chuẩn hóa."
+          - id: B
+            answer: "pg_stat_activity chỉ lưu mọi lần gọi lịch sử của câu SQL."
+            explanation: "Sai. `pg_stat_activity` chỉ hiển thị ảnh chụp tức thời các kết nối và truy vấn đang chạy hoặc câu cuối cùng hiện tại, không cộng dồn lịch sử nhiều lần gọi."
+          - id: C
+            answer: "pg_locks lưu tổng thời gian CPU của mỗi nhóm câu SQL."
+            explanation: "Sai. `pg_locks` chỉ liệt kê các khóa đang được nắm giữ hoặc chờ đợi tại thời điểm hiện tại, không thống kê thời gian chạy SQL."
+          - id: D
+            answer: "pg_roles lưu số lần chạy và thời gian của mọi câu SQL."
+            explanation: "Sai. `pg_roles` chỉ lưu thông tin người dùng/vai trò và quyền hạn trong cluster."
+        correctAnswerId: A
+      - index: 9
+        question: "pg_hba.conf quyết định quy tắc xác thực kết nối theo những thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Loại index, database, schema, bảng và kiểu dữ liệu."
+            explanation: "Sai. `pg_hba.conf` kiểm soát quyền kết nối vào server chứ không cấu hình index, schema, bảng hay kiểu dữ liệu."
+          - id: B
+            answer: "Loại WAL, timeline, checkpoint, slot và archive directory."
+            explanation: "Sai. Thông số WAL, timeline, checkpoint hay replication slot thuộc `postgresql.conf` và trạng thái vận hành cluster, không phải bảng quy tắc xác thực của `pg_hba.conf`."
+          - id: C
+            answer: "Loại kết nối, database, user, địa chỉ và kiểu xác thực."
+            explanation: "Đúng. Mỗi dòng quy tắc trong `pg_hba.conf` khớp theo 5 thành phần chính: loại kết nối (`local`/`host`/`hostssl`...), tên database, tên user/role, dải địa chỉ IP nguồn và phương thức xác thực (như `scram-sha-256`, `md5`, `reject`)."
+          - id: D
+            answer: "Loại câu SQL, query ID, mức CPU, địa chỉ và thời gian chạy."
+            explanation: "Sai. `pg_hba.conf` xét duyệt ở bước bắt tay xác thực kết nối trước khi chạy SQL, không dựa vào query ID hay mức CPU của câu truy vấn."
+        correctAnswerId: C

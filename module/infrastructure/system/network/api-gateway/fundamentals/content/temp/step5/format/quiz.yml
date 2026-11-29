@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Vai trò API Gateway, định tuyến và biến đổi request"
+    questions:
+      - index: 0
+        question: "API Gateway giữ vai trò chính nào giữa client và nhiều dịch vụ backend?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tiếp nhận request, xử lý nghiệp vụ rồi ghi trực tiếp vào database."
+            explanation: "Sai vì nếu gateway trực tiếp xử lý nghiệp vụ và ghi database sẽ phá vỡ tính độc lập của các dịch vụ backend và biến gateway thành điểm thắt cổ chai."
+          - id: B
+            answer: "Tiếp nhận request, áp chính sách chung rồi định tuyến đến dịch vụ."
+            explanation: "Đúng vì API Gateway đóng vai trò điểm vào thống nhất xử lý các mối quan tâm cắt ngang (xác thực, rate limit, TLS, logging) và điều phối request tới đúng upstream backend."
+          - id: C
+            answer: "Tiếp nhận request, lưu cache thay cho logic xử lý trong dịch vụ."
+            explanation: "Sai vì cache tại gateway chỉ là tối ưu hóa cho một số endpoint phù hợp, không thể thay thế logic xử lý nghiệp vụ bên trong dịch vụ."
+          - id: D
+            answer: "Tiếp nhận request, chọn backend theo DNS mà bỏ qua chính sách."
+            explanation: "Sai vì giá trị cốt lõi của API Gateway là thực thi chính sách kiểm soát và bảo vệ lưu lượng ở biên chứ không chỉ chuyển tiếp theo DNS."
+        correctAnswerId: B
+      - index: 1
+        question: "Ranh giới trách nhiệm nào phù hợp giữa Gateway và dịch vụ đơn hàng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gateway ghi dữ liệu đơn hàng; dịch vụ chỉ thay đổi đường dẫn."
+            explanation: "Sai vì trách nhiệm ghi dữ liệu đơn hàng thuộc về dịch vụ đơn hàng, còn biến đổi/định tuyến đường dẫn thuộc về gateway."
+          - id: B
+            answer: "Gateway xác thực token; dịch vụ xét quyền sửa đơn cụ thể."
+            explanation: "Đúng vì gateway xử lý xác thực danh tính và chính sách chung ở biên (authn/rate limit), còn phân quyền nghiệp vụ gắn với dữ liệu cụ thể (authz như kiểm tra chủ sở hữu đơn hàng) thuộc về dịch vụ đơn hàng."
+          - id: C
+            answer: "Gateway quyết định quyền sửa đơn; dịch vụ chỉ giải mã token."
+            explanation: "Sai vì gateway không nên giữ trạng thái nghiệp vụ của từng đơn hàng để xét quyền sở hữu chi tiết; việc kiểm tra chữ ký/giải mã token ở biên là việc của gateway."
+          - id: D
+            answer: "Gateway xử lý đơn hoàn tiền; dịch vụ chỉ giới hạn tốc độ API."
+            explanation: "Sai vì hoàn tiền là nghiệp vụ miền thuộc dịch vụ backend, còn giới hạn tốc độ API là chính sách biên của gateway."
+        correctAnswerId: B
+      - index: 2
+        question: "So với reverse proxy cơ bản, API Gateway thường bổ sung vai trò nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ chuyển tiếp request giữa mạng client và dịch vụ nội bộ."
+            explanation: "Sai vì chuyển tiếp request cơ bản là chức năng đã có sẵn ở bất kỳ reverse proxy nào."
+          - id: B
+            answer: "Chỉ cân bằng tải theo số kết nối mà không xét chính sách API."
+            explanation: "Sai vì cân bằng tải thuần tầng L4/L7 không xét chính sách API là vai trò của load balancer hoặc reverse proxy thông thường."
+          - id: C
+            answer: "Quản lý chính sách API như xác thực, quota và quan sát lưu lượng."
+            explanation: "Đúng vì ngoài chuyển tiếp và cân bằng tải, API Gateway cung cấp các năng lực chuyên cho API như xác thực JWT/OAuth/API key, rate limit/quota theo consumer, biến đổi request/response và observability theo từng route/API."
+          - id: D
+            answer: "Chỉ cache phản hồi theo URL mà không quản lý quota từng client."
+            explanation: "Sai vì quản lý quota, khóa truy cập và phân tích theo từng consumer API mới là điểm mở rộng đặc trưng của API Gateway."
+        correctAnswerId: C
+      - index: 3
+        question: "Một request GET /api/orders/42 cần đi tới dịch vụ orders. Gateway nên dựa vào gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khớp path với route để chọn upstream orders phù hợp."
+            explanation: "Đúng vì định tuyến theo đường dẫn (path-based routing) đối chiếu tiền tố hoặc mẫu `/api/orders/...` trong bảng route để chuyển request đến nhóm upstream của dịch vụ orders."
+          - id: B
+            answer: "Đối chiếu cookie affinity mà bỏ qua route theo path cấu hình."
+            explanation: "Sai vì cookie sticky session chỉ chọn instance bên trong một upstream đã định tuyến xong, không xác định được request phải đi tới dịch vụ `orders`."
+          - id: C
+            answer: "Chọn upstream theo status code mà backend đã trả lần gần nhất."
+            explanation: "Sai vì status code phản hồi của lần gọi trước dùng để đánh giá sức khỏe hoặc circuit breaker chứ không dùng để định tuyến theo loại tài nguyên API."
+          - id: D
+            answer: "Chọn backend theo Host nhưng bỏ qua prefix path cần định tuyến."
+            explanation: "Sai vì nếu nhiều dịch vụ dùng chung một domain public (như `api.example.com`), bỏ qua prefix path `/api/orders` sẽ không phân biệt được dịch vụ đích."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi dùng host-based routing, thông tin nào giúp chọn backend?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Query string, được đối chiếu với route theo tham số phiên bản."
+            explanation: "Sai vì khớp theo query string thuộc nhóm parameter routing, không phải host-based routing."
+          - id: B
+            answer: "Tên host yêu cầu, được đối chiếu với cấu hình route của gateway."
+            explanation: "Đúng vì host-based routing kiểm tra header `Host` (hoặc `:authority` trong HTTP/2) của request, ví dụ `orders.api.example.com` so với `users.api.example.com`, để chọn dịch vụ đích."
+          - id: C
+            answer: "HTTP method yêu cầu, được đối chiếu với route theo phương thức."
+            explanation: "Sai vì khớp theo `GET`/`POST` là method-based routing, không phải định tuyến theo tên miền `Host`."
+          - id: D
+            answer: "Đường dẫn URL, được đối chiếu với route theo prefix của dịch vụ."
+            explanation: "Sai vì so khớp tiền tố đường dẫn URL là path-based routing."
+        correctAnswerId: B
+      - index: 5
+        question: "Gateway có thể phân biệt GET và POST trên cùng một path bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dựa vào Content-Type để suy ra phương thức HTTP của request."
+            explanation: "Sai vì `Content-Type` chỉ mô tả định dạng phần thân (body) chứ không xác định phương thức HTTP."
+          - id: B
+            answer: "Dùng cả HTTP method trong điều kiện khớp route gửi upstream."
+            explanation: "Đúng vì gateway cho phép khai báo rule định tuyến kết hợp `path + method` (ví dụ tách `GET /orders` sang read-replica/CQRS query service và `POST /orders` sang command service)."
+          - id: C
+            answer: "Chỉ dựa vào Content-Length để phân biệt yêu cầu đọc và ghi."
+            explanation: "Sai vì một số request `POST` có thể có body rỗng (`Content-Length: 0`) hoặc dùng chunked encoding, nên không thể dùng độ dài body để suy ra phương thức HTTP."
+          - id: D
+            answer: "Chỉ dựa vào port của client để chọn backend cho từng phương thức."
+            explanation: "Sai vì port nguồn phía client là ephemeral port được cấp ngẫu nhiên theo kết nối TCP, không liên quan đến phương thức HTTP."
+        correctAnswerId: B
+      - index: 6
+        question: "Tác dụng hợp lý của việc rewrite /api/v1/items thành /items là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay đổi dữ liệu trong body theo schema bảng của service đích."
+            explanation: "Sai vì path rewrite chỉ biến đổi chuỗi URL path trong request line, không thay đổi nội dung JSON/body."
+          - id: B
+            answer: "Thay method HTTP từ GET sang POST trong khi vẫn giữ nguyên path."
+            explanation: "Sai vì URL rewrite giữ nguyên phương thức HTTP và sửa đường dẫn, không đổi GET thành POST."
+          - id: C
+            answer: "Bỏ bước xác thực vì đường dẫn nội bộ đã được rút gọn."
+            explanation: "Sai vì chính sách xác thực vẫn phải thực thi ở gateway trước khi chuyển tiếp lên đường dẫn nội bộ."
+          - id: D
+            answer: "Giữ đường dẫn public ổn định và chuyển path backend cần nhận."
+            explanation: "Đúng vì path rewrite tách biệt hợp đồng API công khai (`/api/v1/items`) khỏi đường dẫn nội bộ của microservice (`/items`), cho phép tái cấu trúc backend mà không làm vỡ client."
+        correctAnswerId: D
+      - index: 7
+        question: "Tại sao gateway thường gắn X-Request-ID cho request khi chuyển tiếp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để ép backend chỉ chạy một request trong một thời điểm."
+            explanation: "Sai vì `X-Request-ID` là định danh tương quan (correlation ID), không phải cơ chế khóa tuần tự request."
+          - id: B
+            answer: "Để tạo khóa cache duy nhất cho mọi lần gọi chung một endpoint."
+            explanation: "Sai vì nếu đưa giá trị ngẫu nhiên `X-Request-ID` vào khóa cache thì tỷ lệ cache hit sẽ bằng 0."
+          - id: C
+            answer: "Để dùng ID thay token đăng nhập khi xác thực mọi request."
+            explanation: "Sai vì `X-Request-ID` là chuỗi ngẫu nhiên phục vụ theo dõi log, không có giá trị chứng thực danh tính hay quyền hạn."
+          - id: D
+            answer: "Ghép log gateway với backend cho cùng một request."
+            explanation: "Đúng vì gán một `X-Request-ID` duy nhất ở gateway (hoặc giữ nguyên từ client nếu tin cậy/chuẩn hóa) và truyền xuyên qua các dịch vụ giúp tra cứu nhanh toàn bộ log liên quan đến một giao dịch lỗi."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Xác thực, TLS/mTLS và chính sách bảo mật biên"
+    questions:
+      - index: 0
+        question: "Khi gateway chuyển thông tin người dùng cho backend, phương án nào an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác thực token rồi kiểm soát header danh tính chuyển tiếp."
+            explanation: "Đúng vì gateway phải tự xác thực token hợp lệ, xóa bỏ mọi header danh tính giả mạo từ client (strip untrusted headers) trước khi chèn thông tin người dùng đã xác minh (hoặc ký token nội bộ) gửi tới backend."
+          - id: B
+            answer: "Đưa toàn bộ thông tin trong token vào query string công khai."
+            explanation: "Sai vì dữ liệu nhạy cảm trong query string dễ bị lộ trong lịch sử trình duyệt, log proxy và header `Referer`."
+          - id: C
+            answer: "Bỏ quyền truy cập ở backend vì gateway đã xác thực tài khoản."
+            explanation: "Sai vì tuân thủ defense-in-depth, backend vẫn cần kiểm tra quyền sở hữu tài nguyên và bảo đảm kênh nội bộ chỉ nhận lưu lượng hợp lệ từ gateway."
+          - id: D
+            answer: "Tin mọi header danh tính do client cung cấp mà không kiểm tra."
+            explanation: "Sai vì bất kỳ client nào cũng có thể tự giả mạo header `X-User-Id` hay `X-Roles` nếu gateway không xóa và ghi đè sau khi xác thực."
+        correctAnswerId: A
+      - index: 1
+        question: "Trong xác thực JWT tại gateway, kiểm tra nào cần thực hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ giải mã payload Base64 rồi chấp nhận mọi claim kèm theo."
+            explanation: "Sai vì payload JWT chỉ được mã hóa Base64Url chứ không hề mã hóa bảo mật; ai cũng có thể sửa claim nếu không kiểm tra chữ ký."
+          - id: B
+            answer: "Chỉ kiểm tra có header Authorization là cho phép đi tiếp."
+            explanation: "Sai vì một chuỗi rác bất kỳ trong `Authorization` cũng qua được nếu không xác minh chữ ký và các claim bắt buộc."
+          - id: C
+            answer: "Xác minh chữ ký và các claim như expiry, issuer, audience."
+            explanation: "Đúng vì gateway phải xác thực chữ ký mật mã học bằng khóa tin cậy (JWKS/public key), khóa thuật toán `alg` hợp lệ và kiểm tra `exp`, `nbf`, `iss`, `aud` để chống token giả, hết hạn hoặc token cấp cho dịch vụ khác."
+          - id: D
+            answer: "Chỉ so sánh độ dài JWT với độ dài token đã nhận trước đó."
+            explanation: "Sai vì độ dài JWT thay đổi theo dữ liệu claim và hoàn toàn không bảo đảm tính xác thực hay hiệu lực của token."
+        correctAnswerId: C
+      - index: 2
+        question: "Claim aud của JWT giúp gateway kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Token có được truyền qua đường kết nối TLS trong lần gửi hiện tại."
+            explanation: "Sai vì trạng thái TLS là thuộc tính của kênh truyền tải mạng chứ không nằm trong claim `aud` của JWT."
+          - id: B
+            answer: "Token có phải được cấp bởi khóa RSA dài tối thiểu 2048 bit."
+            explanation: "Sai vì thuật toán và khóa ký được xác định qua header `alg`/`kid` và cấu hình khóa xác minh trên gateway, không phải claim `aud`."
+          - id: C
+            answer: "Token có được phát hành cho đúng đối tượng nhận dự kiến hay không."
+            explanation: "Đúng vì claim `aud` (Audience) định danh hệ thống/API đích được phép tiêu thụ token đó, giúp ngăn kẻ tấn công lấy token hợp lệ của một ứng dụng khác đem gọi vào API này (token confusion/replay across services)."
+          - id: D
+            answer: "Token có số lượng quyền hạn phù hợp với toàn bộ hệ thống hay không."
+            explanation: "Sai vì danh sách quyền hoặc phạm vi truy cập thường được biểu diễn qua claim `scope`, `scp` hoặc `roles` chứ không phải `aud`."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi bên cấp token xoay vòng khóa ký JWT, gateway nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng JWKS phù hợp, tra key theo kid và làm mới cache an toàn."
+            explanation: "Đúng vì theo chuẩn OIDC/JWKS, gateway đọc `kid` (Key ID) trong JWT header để tra đúng public key trong tập JWKS đang cache, đồng thời tự động làm mới cache (có giới hạn tần suất tránh DDoS) khi gặp `kid` mới hợp lệ."
+          - id: B
+            answer: "Giữ khóa đã xóa vĩnh viễn để tránh lỗi xác thực request cũ."
+            explanation: "Sai vì khóa bị thu hồi hoặc đã hết hạn xoay vòng cần được loại bỏ khỏi JWKS sau giai đoạn chuyển tiếp để tránh tin cậy khóa đã lộ."
+          - id: C
+            answer: "Đổi toàn bộ token người dùng thành API key cố định tại gateway."
+            explanation: "Sai vì API key cố định không thay thế được JWT theo phiên người dùng và không giải quyết bài toán xoay khóa ký của Identity Provider."
+          - id: D
+            answer: "Tắt xác minh chữ ký cho tới khi mọi client đổi được token."
+            explanation: "Sai vì tắt xác minh chữ ký cho phép kẻ tấn công tự tạo JWT giả với bất kỳ user/quyền nào."
+        correctAnswerId: A
+      - index: 4
+        question: "Trong bảo vệ API, API key thường có hạn chế nào so với token người dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhận diện client hay ứng dụng nhưng có thể thiếu ngữ cảnh user."
+            explanation: "Đúng vì API key thường định danh ứng dụng/project gọi API để tính quota hoặc phân tích mức sử dụng, chứ không mang danh tính người dùng cuối cụ thể, thời hạn ngắn hay phân quyền chi tiết như OAuth/JWT."
+          - id: B
+            answer: "Luôn mang đầy đủ claim người dùng và quyền truy cập từng bản ghi."
+            explanation: "Sai vì API key thông thường là chuỗi ngẫu nhiên tĩnh, không chứa cấu trúc claim người dùng cuối hay quyền chi tiết từng bản ghi."
+          - id: C
+            answer: "Luôn có chữ ký số và thời hạn được xác nhận theo chuẩn JWT."
+            explanation: "Sai vì đặc điểm có chữ ký số tự kiểm chứng kèm `exp` là của JWT, không phải API key thông thường."
+          - id: D
+            answer: "Đảm bảo chính sách quyền theo từng tài nguyên phía backend."
+            explanation: "Sai vì thiếu ngữ cảnh danh tính người dùng khiến backend khó áp dụng kiểm tra quyền sở hữu tài nguyên chi tiết nếu chỉ dựa vào API key."
+        correctAnswerId: A
+      - index: 5
+        question: "Khi áp mTLS giữa client và gateway, chứng chỉ phía client dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giúp gateway tự cấp JWT người dùng mà không cần danh tính."
+            explanation: "Sai vì chứng chỉ client xác thực danh tính của chính ứng dụng/thiết bị kết nối trong bắt tay TLS chứ không tự sinh JWT người dùng cuối vô danh."
+          - id: B
+            answer: "Giúp gateway thay thế toàn bộ kiểm tra quyền theo tài nguyên."
+            explanation: "Sai vì mTLS xác thực ở tầng kết nối (bạn là ai), vẫn cần kết hợp kiểm tra phân quyền ở tầng ứng dụng/API xem client đó được phép gọi tài nguyên nào."
+          - id: C
+            answer: "Dùng chứng chỉ client để xác định quyền với từng bản ghi nghiệp vụ."
+            explanation: "Sai vì phân quyền chi tiết ở mức bản ghi nghiệp vụ thường do backend dựa trên danh tính người dùng/tổ chức, không lưu bên trong chứng chỉ TLS."
+          - id: D
+            answer: "Xác thực danh tính client bằng chứng chỉ được tin cậy."
+            explanation: "Đúng vì trong Mutual TLS (mTLS), ngoài việc client xác minh gateway, gateway còn yêu cầu client xuất trình X.509 certificate do CA tin cậy cấp (và kiểm tra thu hồi/SAN) để xác thực mạnh danh tính client."
+        correctAnswerId: D
+      - index: 6
+        question: "Nếu gateway kết thúc TLS phía client, muốn mã hóa tiếp tới backend cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thiết lập TLS cho kết nối từ gateway tới upstream tương ứng."
+            explanation: "Đúng vì TLS termination ở biên chỉ giải mã lưu lượng từ client tới gateway; muốn bảo vệ đoạn gateway–backend (re-encryption / end-to-end TLS trong Zero Trust), cần cấu hình TLS (hoặc mTLS) trên kết nối upstream."
+          - id: B
+            answer: "Chỉ nén HTTP body là đường truyền nội bộ đã được bảo vệ."
+            explanation: "Sai vì nén dữ liệu (gzip/br) chỉ giảm kích thước gói tin chứ hoàn toàn không có tác dụng mã hóa bảo mật."
+          - id: C
+            answer: "Chỉ thêm header X-Forwarded-Proto mà không cần TLS upstream."
+            explanation: "Sai vì `X-Forwarded-Proto: https` chỉ thông báo cho backend biết client ban đầu đã dùng HTTPS, bản thân kết nối tới upstream vẫn chạy HTTP rõ."
+          - id: D
+            answer: "Chỉ bật HTTPS phía client là dữ liệu tới backend tự mã hóa."
+            explanation: "Sai vì sau khi gateway kết thúc TLS để đọc đường dẫn và chính sách, dữ liệu chuyển tiếp sang backend sẽ là văn bản rõ nếu không mở phiên TLS mới tới upstream."
+        correctAnswerId: A
+      - index: 7
+        question: "Khi trình duyệt gửi CORS preflight OPTIONS, gateway cần xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển OPTIONS thành POST để backend trả nội dung tài nguyên."
+            explanation: "Sai vì trình duyệt gửi `OPTIONS` chỉ để hỏi quyền truy cập chéo nguồn trước khi gửi request thật, không thể tự đổi thành `POST`."
+          - id: B
+            answer: "Cho phép mọi origin mặc định nếu request đã có cookie đăng nhập."
+            explanation: "Sai vì cho phép mọi origin (`*` hoặc phản chiếu bừa bãi) kết hợp `Access-Control-Allow-Credentials: true` mở lỗ hổng đọc dữ liệu chéo trang nghiêm trọng."
+          - id: C
+            answer: "Bỏ CORS trên mọi route để trình duyệt tự quyết định quyền đọc."
+            explanation: "Sai vì khi thiếu các header CORS hợp lệ từ server, chính sách Same-Origin Policy của trình duyệt sẽ chặn ứng dụng web đọc phản hồi."
+          - id: D
+            answer: "Áp chính sách CORS cho origin, method và header được cho phép."
+            explanation: "Đúng vì gateway xử lý trực tiếp preflight `OPTIONS` (hoặc chuyển tiếp nhất quán) bằng cách đối chiếu danh sách whitelist `Origin`, trả về `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers` và `Access-Control-Max-Age` đúng quy định."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Rate limiting, kiểm soát đồng thời và bảo vệ tải"
+    questions:
+      - index: 0
+        question: "Token bucket dùng để rate limit có đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đếm số request theo cửa sổ cố định và reset cùng một thời điểm."
+            explanation: "Sai vì đếm theo các khoảng thời gian cố định và xóa bộ đếm ở mốc chuyển cửa sổ là thuật toán fixed-window counter."
+          - id: B
+            answer: "Mỗi request phải cách đều nhau, không cho phép burst ngắn hạn."
+            explanation: "Sai vì làm phẳng lưu lượng đều đặn tuyệt đối không cho burst là đặc trưng của leaky bucket dạng traffic shaping."
+          - id: C
+            answer: "Token được nạp lại theo thời gian và cho phép burst có giới hạn."
+            explanation: "Đúng vì xô chứa tối đa `capacity` token và được nạp thêm với tốc độ ổn định `refill rate`; mỗi request tiêu tốn token nên chịu được đợt bùng phát ngắn (burst) tối đa bằng dung lượng xô."
+          - id: D
+            answer: "Giới hạn số kết nối TCP thay cho số request vào gateway."
+            explanation: "Sai vì giới hạn số kết nối TCP đồng thời là connection limit ở tầng mạng/L4, không phải thuật toán token bucket cho rate limit HTTP."
+        correctAnswerId: C
+      - index: 1
+        question: "Nhược điểm của bộ đếm fixed-window rate limiting là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Request có thể dồn gần ranh giới giữa hai cửa sổ liên tiếp."
+            explanation: "Đúng vì nếu hạn mức là 100 req/phút, client có thể gửi 100 request ở giây cuối của phút thứ nhất và 100 request ở giây đầu của phút thứ hai, tạo ra 200 request chỉ trong 2 giây (edge burst)."
+          - id: B
+            answer: "Request không thể dùng chung quota trên nhiều instance gateway."
+            explanation: "Sai vì fixed-window counter có thể dùng chung rất dễ dàng qua Redis (`INCR` + `EXPIRE`)."
+          - id: C
+            answer: "Request bắt buộc chờ hết phiên TCP mới được tính vào quota."
+            explanation: "Sai vì bộ đếm fixed-window cộng ngay khi gateway tiếp nhận request chứ không chờ đóng kết nối TCP."
+          - id: D
+            answer: "Request luôn được phép vượt quota ở mọi thời điểm trong cửa sổ."
+            explanation: "Sai vì bên trong từng cửa sổ cố định, fixed-window vẫn chặn các request vượt ngưỡng cho tới khi hết cửa sổ."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi một client vượt quota request, mã HTTP nào thường phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trả 401 Unauthorized vì token của client vừa hết hạn."
+            explanation: "Sai vì `401` biểu thị lỗi thiếu hoặc sai thông tin xác thực chứ không phải lỗi gửi quá tần suất cho phép."
+          - id: B
+            answer: "Trả 404 Not Found vì backend không có route tương ứng."
+            explanation: "Sai vì `404` báo không tìm thấy tài nguyên/route, gây hiểu nhầm cho client và làm hỏng logic retry."
+          - id: C
+            answer: "Trả 409 Conflict vì đã xảy ra xung đột cập nhật bản ghi."
+            explanation: "Sai vì `409` dùng cho xung đột trạng thái tài nguyên ở tầng nghiệp vụ backend."
+          - id: D
+            answer: "Trả 429 Too Many Requests và có thể kèm Retry-After."
+            explanation: "Đúng vì chuẩn HTTP (RFC 6585) quy định mã `429 Too Many Requests` cho trường hợp vượt rate limit, kèm các header như `Retry-After` hoặc `X-RateLimit-Remaining`/`Reset` để client biết thời điểm thử lại."
+        correctAnswerId: D
+      - index: 3
+        question: "Trong hệ gateway chạy nhiều replica, rate limit toàn cục cần lưu ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dựa vào cache trình duyệt để chia quota giữa các replica."
+            explanation: "Sai vì cache phía trình duyệt do client kiểm soát và không chia sẻ trạng thái quota toàn hệ thống giữa các replica gateway."
+          - id: B
+            answer: "Đồng bộ trạng thái đếm hoặc quota giữa các gateway replica."
+            explanation: "Đúng vì nếu không dùng kho đếm chung (như Redis tập trung với Lua script) hoặc thuật toán đồng bộ/ước lượng phân tán, mỗi replica sẽ đếm riêng khiến hạn mức thực tế bị nhân lên theo số lượng replica."
+          - id: C
+            answer: "Tạo một bộ đếm riêng không đồng bộ trên từng gateway replica."
+            explanation: "Sai vì bộ đếm cục bộ hoàn toàn độc lập không áp đặt được hạn mức toàn cục (global quota) khi lưu lượng chia đều qua nhiều node."
+          - id: D
+            answer: "Giảm thời gian timeout của upstream để mỗi replica tự giới hạn."
+            explanation: "Sai vì timeout upstream kiểm soát thời gian chờ backend chứ không đếm hay chia sẻ hạn mức tần suất request của từng client."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi giới hạn theo IP client sau nhiều lớp proxy, gateway nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng địa chỉ của reverse proxy cuối cùng làm IP của mọi client."
+            explanation: "Sai vì nếu lấy IP kết nối trực tiếp của CDN/LB đứng trước làm khóa rate limit thì toàn bộ người dùng thật sẽ bị gộp chung một hạn mức và chặn nhầm lẫn nhau."
+          - id: B
+            answer: "Đọc IP từ query parameter tùy ý do người dùng gửi lên gateway."
+            explanation: "Sai vì người dùng có thể tự sửa tham số trên URL để giả mạo IP bất kỳ và lách hoàn toàn rate limit."
+          - id: C
+            answer: "Chỉ tin IP header do proxy đáng tin cậy chuyển tới."
+            explanation: "Đúng vì cần cấu hình danh sách CIDR/IP của các trusted proxies (CDN, Load Balancer) để bóc tách đúng địa chỉ client từ `X-Forwarded-For` (hoặc giao thức `PROXY protocol`), tránh bị client giả mạo header."
+          - id: D
+            answer: "Tin header X-Forwarded-For bất kể request tới từ mạng nào."
+            explanation: "Sai vì nếu nhận trực tiếp header `X-Forwarded-For` từ client ngoài Internet không qua trusted proxy, kẻ tấn công chỉ cần đổi giá trị header ở mỗi request để vượt qua bộ giới hạn."
+        correctAnswerId: C
+      - index: 5
+        question: "Khác biệt giữa concurrency limit và rate limit là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Concurrency limit chặn số request đang xử lý tại một thời điểm."
+            explanation: "Đúng vì concurrency limit (in-flight limit) giới hạn số lượng request đồng thời chưa trả kết quả ở một thời điểm (bảo vệ thread pool/DB trước các request chậm), trong khi rate limit giới hạn tần suất request theo đơn vị thời gian."
+          - id: B
+            answer: "Concurrency limit tính tổng request trong từng phút cố định."
+            explanation: "Sai vì đếm tổng số request theo phút/giây là định nghĩa của rate limit."
+          - id: C
+            answer: "Concurrency limit chỉ đếm số response lỗi sau khi xử lý."
+            explanation: "Sai vì theo dõi tỷ lệ lỗi sau khi xử lý là đầu vào cho cơ chế circuit breaker chứ không phải concurrency limit."
+          - id: D
+            answer: "Concurrency limit chỉ áp dụng cho những request đã vào cache."
+            explanation: "Sai vì concurrency limit chủ yếu bảo vệ tài nguyên thực thi của upstream đối với các request đang chạy trực tiếp (thường không nằm trong cache)."
+        correctAnswerId: A
+      - index: 6
+        question: "Vì sao nên giới hạn kích thước request body tại gateway?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giúp tất cả request được xử lý đúng thứ tự gửi tới gateway."
+            explanation: "Sai vì giới hạn kích thước payload (`max_body_size`) không điều khiển thứ tự lập lịch xử lý các request."
+          - id: B
+            answer: "Giúp backend tự động kiểm tra logic nghiệp vụ của mỗi request."
+            explanation: "Sai vì gateway kiểm tra ngưỡng kích thước ở mức HTTP chứ không kiểm tra ngữ nghĩa nghiệp vụ bên trong dữ liệu."
+          - id: C
+            answer: "Giảm nguy cơ request lớn chiếm băng thông và tài nguyên xử lý."
+            explanation: "Đúng vì từ chối sớm các payload quá khổ (trả `413 Payload Too Large`) ngay tại biên giúp ngăn cạn kiệt RAM đệm, CPU parse JSON/XML và băng thông chuyển tiếp tới backend."
+          - id: D
+            answer: "Giúp gateway bỏ bước kiểm tra quyền truy cập vào từng tài nguyên."
+            explanation: "Sai vì giới hạn kích thước body chỉ là lớp bảo vệ tài nguyên, không thay thế xác thực hay phân quyền."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "Cân bằng tải, canary rollout và caching"
+    questions:
+      - index: 0
+        question: "Round-robin load balancing thường chọn backend ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn lần lượt các instance đủ điều kiện theo vòng luân phiên."
+            explanation: "Đúng vì thuật toán round-robin xoay vòng tuần tự qua danh sách các upstream instance đang khỏe (có thể kèm trọng số ở weighted round-robin)."
+          - id: B
+            answer: "Chọn instance có số CPU nhàn rỗi lớn nhất theo số liệu thời gian thực."
+            explanation: "Sai vì chọn theo tải CPU thời gian thực là cơ chế load-aware / dynamic resource-based balancing chứ không phải round-robin."
+          - id: C
+            answer: "Chọn instance theo hash của user ID để cố định phiên truy cập."
+            explanation: "Sai vì băm theo user ID/IP là thuật toán consistent hashing hoặc sticky routing, không phải luân phiên round-robin."
+          - id: D
+            answer: "Chọn instance có ít kết nối đang hoạt động nhất tại mọi lúc."
+            explanation: "Sai vì chọn node đang giữ ít kết nối nhất là thuật toán least-connections."
+        correctAnswerId: A
+      - index: 1
+        question: "Least-connections load balancing ưu tiên instance nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Instance có tỷ lệ CPU sử dụng thấp nhất ở lần đo gần đây."
+            explanation: "Sai vì thuật toán least-connections không đọc thông số CPU của máy chủ backend mà dựa trên số lượng kết nối đang mở."
+          - id: B
+            answer: "Instance đang có ít kết nối hoạt động theo bộ đếm của cân bằng tải."
+            explanation: "Đúng vì bộ cân bằng tải theo dõi số kết nối/request đang xử lý trên mỗi backend và ưu tiên chuyển request mới tới instance có số lượng thấp nhất, rất hiệu quả khi thời gian xử lý giữa các request chênh lệch lớn."
+          - id: C
+            answer: "Instance có thời gian phản hồi trung bình thấp nhất vừa đo."
+            explanation: "Sai vì ưu tiên node trả lời nhanh nhất là thuật toán least-response-time / latency-based."
+          - id: D
+            answer: "Instance có tổng request ít nhất trong cửa sổ thời gian cố định."
+            explanation: "Sai vì least-connections đo số kết nối đang hoạt động tại thời điểm hiện tại, không phải tổng số request trong quá khứ."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi một backend instance trượt health check, gateway nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa route public để toàn bộ client nhận 404 cho tới khi phục hồi."
+            explanation: "Sai vì vẫn còn các instance khỏe khác trong upstream pool có thể phục vụ route đó bình thường."
+          - id: B
+            answer: "Tiếp tục gửi đều request vào instance đó để duy trì round-robin."
+            explanation: "Sai vì tiếp tục gửi traffic vào node đã hỏng sẽ làm một phần người dùng liên tục gặp lỗi 502/504."
+          - id: C
+            answer: "Đóng tất cả kết nối đang phục vụ ở mọi instance còn khỏe."
+            explanation: "Sai vì không có lý do gì phải ngắt các kết nối hợp lệ đang chạy trên các instance bình thường khác."
+          - id: D
+            answer: "Tạm loại instance lỗi khỏi danh sách đích được định tuyến mới."
+            explanation: "Đúng vì cơ chế active/passive health check đánh dấu instance đó là unhealthy để tạm thời rút khỏi vòng cân bằng tải cho tới khi nó vượt qua ngưỡng phục hồi."
+        correctAnswerId: D
+      - index: 3
+        question: "Sticky session trong cân bằng tải có đánh đổi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bảo đảm client luôn tìm được instance cũ sau khi instance hỏng."
+            explanation: "Sai vì nếu instance cũ bị sập hoặc scale-in, trạng thái phiên cục bộ trên đó mất đi và sticky session buộc phải chuyển client sang node khác."
+          - id: B
+            answer: "Loại bỏ hoàn toàn nhu cầu kiểm tra sức khỏe của upstream."
+            explanation: "Sai vì vẫn phải kiểm tra health check để phát hiện khi instance đang gắn phiên bị lỗi và chuyển hướng kịp thời."
+          - id: C
+            answer: "Tự biến mọi backend thành stateless nên không cần session store."
+            explanation: "Sai vì ngược lại, người ta thường dùng sticky session để cố định client vào node đang giữ trạng thái cục bộ (stateful) chứ không biến backend thành stateless."
+          - id: D
+            answer: "Duy trì affinity tới instance có thể gây phân bố tải không đều."
+            explanation: "Đúng vì các client có lưu lượng lớn hoặc kết nối dài hạn bị ghim cố định vào một vài instance, làm mất khả năng phân tải đều và gây khó khăn khi rolling restart hoặc auto-scale."
+        correctAnswerId: D
+      - index: 4
+        question: "Khi rollout canary một phiên bản backend mới, gateway có thể làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển toàn bộ traffic tới bản mới trước khi đo tỷ lệ lỗi."
+            explanation: "Sai vì chuyển 100% traffic ngay là nâng cấp kiểu all-at-once (hoặc blue-green switch ngay lập tức), không phải triển khai canary từng bước."
+          - id: B
+            answer: "Bỏ health check trong thời gian chuyển tiếp để tránh nhiễu."
+            explanation: "Sai vì trong quá trình canary càng cần health check và giám sát chặt để nhanh chóng phát hiện lỗi ở phiên bản mới."
+          - id: C
+            answer: "Định tuyến một phần nhỏ traffic tới bản mới rồi quan sát."
+            explanation: "Đúng vì gateway hỗ trợ weighted traffic splitting (hoặc lọc theo header/user thử nghiệm) để đẩy 1–5% lưu lượng sang phiên bản canary, theo dõi lỗi và p95 trước khi tăng dần tỷ trọng."
+          - id: D
+            answer: "Chạy migration dữ liệu bằng cách sao chép mọi request POST."
+            explanation: "Sai vì sao chép request ghi `POST` sang hai phiên bản dễ gây ghi trùng hoặc xung đột dữ liệu nghiệp vụ (shadowing chỉ phù hợp thận trọng với request đọc/idempotent không tác dụng phụ)."
+        correctAnswerId: C
+      - index: 5
+        question: "Khi cache GET ở gateway, cache key cần xét những thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ tên service backend để mọi endpoint dùng cùng một bản cache."
+            explanation: "Sai vì các endpoint và tham số khác nhau trong cùng một service trả về dữ liệu hoàn toàn khác nhau."
+          - id: B
+            answer: "Path, query và ngữ cảnh biến thiên theo header hoặc quyền truy cập."
+            explanation: "Đúng vì nếu bỏ qua query string, `Accept-Encoding`/`Accept-Language` hoặc thông tin phân quyền/tenant (hoặc cache nhầm dữ liệu cá nhân hóa cho mọi người dùng), gateway sẽ trả nhầm dữ liệu nhạy cảm giữa các client."
+          - id: C
+            answer: "Chỉ địa chỉ IP gateway để mọi client chia cùng một response."
+            explanation: "Sai vì IP của gateway là hằng số chung cho mọi endpoint và mọi người dùng, dùng làm cache key sẽ trả cùng một response cho toàn bộ API."
+          - id: D
+            answer: "Chỉ độ dài response body để các dữ liệu bằng kích thước dùng chung."
+            explanation: "Sai vì tại thời điểm nhận request còn chưa có response body, và hai phản hồi khác nội dung hoàn toàn có thể có cùng độ dài."
+        correctAnswerId: B
+      - index: 6
+        question: "Khi backend cập nhật dữ liệu nhưng gateway có cache, vấn đề gì cần giải quyết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chính sách round-robin để mọi cache entry được tạo trên từng node."
+            explanation: "Sai vì round-robin chỉ phân phối request khi gọi upstream chứ không xử lý vấn đề dữ liệu cũ (stale data) trong cache."
+          - id: B
+            answer: "Chính sách nén để nội dung đã cache tự chuyển sang bản mới."
+            explanation: "Sai vì nén HTTP chỉ làm giảm kích thước dữ liệu truyền qua mạng, không cập nhật lại nội dung cũ trong cache."
+          - id: C
+            answer: "Chính sách TTL hoặc invalidation để tránh trả dữ liệu lỗi thời."
+            explanation: "Đúng vì cần đặt thời gian sống (TTL) hợp lý, dùng cơ chế xóa cache chủ động khi ghi (`POST`/`PUT`/`DELETE`), hoặc kiểm chứng `ETag`/`Cache-Control` để cân bằng hiệu năng và độ tươi mới của dữ liệu."
+          - id: D
+            answer: "Chính sách retry GET để sửa dữ liệu ngay trong database gốc."
+            explanation: "Sai vì retry `GET` chỉ đọc lại chứ không sửa dữ liệu trong DB và nếu bị chặn ở lớp cache gateway thì request còn chưa chạm tới DB."
+        correctAnswerId: C
+  - groupID: 5
+    groupName: "Xử lý lỗi, resilience, quan sát và vận hành Gateway"
+    questions:
+      - index: 0
+        question: "Gateway nhận phản hồi không hợp lệ từ upstream và trả 502. Ý nghĩa nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gateway đã chặn request vì client vượt hạn mức quota."
+            explanation: "Sai vì vượt hạn mức quota trả về `429 Too Many Requests` từ chính gateway mà không phải lỗi upstream `502`."
+          - id: B
+            answer: "Gateway không thể xác thực token do claim audience sai."
+            explanation: "Sai vì token sai hoặc không hợp lệ trả mã lỗi phía client (`401 Unauthorized` hoặc `403 Forbidden`)."
+          - id: C
+            answer: "Gateway đã xử lý hoàn tất nhưng trình duyệt từ chối CORS."
+            explanation: "Sai vì từ chối CORS diễn ra ở trình duyệt phía client dựa trên response header, không khiến gateway phát sinh `502 Bad Gateway`."
+          - id: D
+            answer: "Gateway gặp lỗi khi lấy phản hồi hợp lệ từ dịch vụ upstream."
+            explanation: "Đúng vì `502 Bad Gateway` cho biết gateway ở vai trò proxy/gateway đã kết nối tới upstream nhưng nhận được phản hồi lỗi, kết nối bị reset đột ngột hoặc bản tin HTTP không hợp lệ."
+        correctAnswerId: D
+      - index: 1
+        question: "HTTP 504 từ gateway thường gắn với tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gateway hết thời gian chờ phản hồi từ upstream phù hợp."
+            explanation: "Đúng vì `504 Gateway Timeout` xảy ra khi gateway đã chuyển tiếp request thành công nhưng backend upstream xử lý quá chậm vượt quá ngưỡng timeout cấu hình trên gateway."
+          - id: B
+            answer: "Gateway phát hiện client đã gửi quá nhiều request trong phút."
+            explanation: "Sai vì vượt ngưỡng tần suất request trả về `429 Too Many Requests`, không phải `504`."
+          - id: C
+            answer: "Gateway từ chối vì phương thức HTTP không được cấp quyền."
+            explanation: "Sai vì thiếu quyền truy cập trả về `403 Forbidden` (hoặc `405 Method Not Allowed` nếu route không hỗ trợ method)."
+          - id: D
+            answer: "Gateway thiếu cấu hình route cho đường dẫn public đã gọi."
+            explanation: "Sai vì đường dẫn không khớp route nào trên gateway thường trả về `404 Not Found`."
+        correctAnswerId: A
+      - index: 2
+        question: "Nếu không còn backend khỏe để nhận request, gateway thường có thể trả gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "401 Unauthorized vì client chưa gửi bearer token hợp lệ."
+            explanation: "Sai vì `401` chỉ lỗi xác thực của client, không phản ánh tình trạng upstream không khả dụng."
+          - id: B
+            answer: "503 Service Unavailable để báo dịch vụ tạm không phục vụ."
+            explanation: "Đúng vì khi tất cả instance upstream đều trượt health check, mạch ngắt (circuit breaker) đang mở hoặc vượt concurrency limit, gateway trả `503 Service Unavailable` để báo tạm thời không sẵn sàng."
+          - id: C
+            answer: "409 Conflict vì backend vừa sửa dữ liệu ở cùng bản ghi."
+            explanation: "Sai vì `409` là lỗi xung đột dữ liệu do backend trả về, không phải tình trạng hết backend khỏe tại gateway."
+          - id: D
+            answer: "400 Bad Request vì payload không đúng schema nghiệp vụ."
+            explanation: "Sai vì `400` báo lỗi cú pháp/dữ liệu đầu vào từ phía client."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi cấu hình timeout nhiều tầng, nguyên tắc nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để mọi upstream timeout vô hạn để tránh lỗi do mạng chậm."
+            explanation: "Sai vì timeout vô hạn làm các kết nối và thread bị treo vĩnh viễn khi backend sự cố, gây sập dây chuyền toàn gateway."
+          - id: B
+            answer: "Đặt retry timeout dài hơn deadline tổng để yêu cầu chắc thành công."
+            explanation: "Sai vì nếu thời gian thử lại tại tầng trong dài hơn deadline của tầng ngoài, lớp ngoài đã ngắt kết nối (trả 504 cho client) trong khi lớp trong vẫn lãng phí tài nguyên chạy tiếp."
+          - id: C
+            answer: "Chỉ đặt timeout phía trình duyệt và bỏ timeout tại gateway."
+            explanation: "Sai vì trình duyệt ngắt kết nối chưa chắc giải phóng kịp thời công việc đang kẹt giữa gateway và backend nếu gateway không có timeout riêng."
+          - id: D
+            answer: "Phân bổ ngân sách thời gian request nhất quán giữa các hop."
+            explanation: "Đúng vì cần thiết kế chuỗi timeout giảm dần hợp lý (timeout tổng ở gateway > thời gian mỗi lần gọi upstream + các lần retry + backoff) hoặc truyền deadline từ biên xuống để không chạy công việc đã quá hạn."
+        correctAnswerId: D
+      - index: 4
+        question: "Vì sao không nên retry POST tạo đơn hàng tùy ý sau timeout?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Timeout luôn chứng tỏ backend chưa nhận được request ban đầu."
+            explanation: "Sai vì timeout xảy ra ở phía chờ đọc phản hồi; request hoàn toàn có thể đã tới backend, được thực thi xong và commit vào DB trước khi gói tin trả về bị trễ."
+          - id: B
+            answer: "HTTP POST luôn idempotent nên retry không gây tác dụng phụ."
+            explanation: "Sai vì theo đặc tả HTTP, `POST` tạo tài nguyên mới không có tính idempotent mặc định nếu không dùng `Idempotency-Key` ở tầng ứng dụng."
+          - id: C
+            answer: "Request có thể đã thành công, retry dễ tạo bản ghi trùng."
+            explanation: "Đúng vì khi bị timeout lúc chờ response, client/gateway không chắc giao dịch đã chạy hay chưa; tự động retry `POST` không có khóa idempotency sẽ dễ tạo hai đơn hàng hoặc trừ tiền hai lần."
+          - id: D
+            answer: "Gateway sẽ tự rollback lệnh ghi dù backend đã trả thành công."
+            explanation: "Sai vì API Gateway không có cơ chế rollback giao dịch đã commit bên trong database của microservice."
+        correctAnswerId: C
+      - index: 5
+        question: "Circuit breaker tại gateway giúp bảo vệ hệ thống như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự tăng số replica backend khi có bất kỳ request bị lỗi."
+            explanation: "Sai vì tự động mở rộng số replica là việc của autoscaler (như HPA), không phải chức năng của circuit breaker."
+          - id: B
+            answer: "Ngắt gọi tạm thời tới upstream lỗi nhiều để giảm tải dây chuyền."
+            explanation: "Đúng vì khi tỷ lệ lỗi hoặc timeout của một upstream vượt ngưỡng, circuit breaker chuyển sang trạng thái Open để fail-fast (trả 503/fallback ngay), tránh dồn nghẽn connection ở gateway và cho backend thời gian hồi phục."
+          - id: C
+            answer: "Bỏ kiểm tra token khi một dịch vụ cần phục hồi sau sự cố."
+            explanation: "Sai vì circuit breaker không bao giờ tắt kiểm tra xác thực bảo mật khi có sự cố."
+          - id: D
+            answer: "Thay thế mọi health check và luôn giữ một kết nối TCP cố định."
+            explanation: "Sai vì circuit breaker bổ sung cho health check bằng cách phản ứng theo lỗi thực tế của lưu lượng, không thay thế health check hay giữ một kết nối TCP duy nhất."
+        correctAnswerId: B
+      - index: 6
+        question: "Khi truyền traceparent qua gateway, mục đích chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Liên kết các span để theo dõi đường đi request xuyên dịch vụ."
+            explanation: "Đúng vì header `traceparent` theo chuẩn W3C Trace Context chứa `trace-id` và `parent-id` để ghép span tại gateway với các span tiếp theo ở microservice và DB thành một distributed trace hoàn chỉnh."
+          - id: B
+            answer: "Truyền quyền truy cập của user thay cho Authorization header."
+            explanation: "Sai vì `traceparent` chỉ chứa metadata phục vụ distributed tracing, không mang thông tin xác thực hay phân quyền."
+          - id: C
+            answer: "Truyền cấu hình timeout của mọi service dưới dạng token bí mật."
+            explanation: "Sai vì `traceparent` là định danh dấu vết phân tán công khai trong hệ thống observability, không chứa cấu hình timeout hay bí mật."
+          - id: D
+            answer: "Chỉ truyền định danh instance chạy gateway vào backend."
+            explanation: "Sai vì nó truyền ngữ cảnh trace xuyên suốt cả chuỗi gọi nhiều dịch vụ, không chỉ định danh một instance gateway."
+        correctAnswerId: A
+      - index: 7
+        question: "Nếu p95 gateway cao nhưng p95 upstream thấp, nên xem xét thêm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ khoảng TTL của cache backend vì gateway không thể có queue."
+            explanation: "Sai vì bản thân gateway hoàn toàn có thể bị nghẽn hàng đợi connection/worker, TLS handshake hoặc plugin xử lý."
+          - id: B
+            answer: "Chỉ dữ liệu khóa ngoại của database vì upstream luôn là nút thắt."
+            explanation: "Sai vì p95 upstream đo được đã thấp, chứng tỏ nút thắt độ trễ nằm ở chặng tại gateway hoặc giữa client và gateway chứ không phải ở DB upstream."
+          - id: C
+            answer: "Đo queue, thời gian policy và truyền dữ liệu tại gateway."
+            explanation: "Đúng vì độ trễ chênh lệch giữa gateway và upstream thường đến từ hàng đợi worker/connection pool, các plugin nặng (JWT/rate-limit Redis/biến đổi body lớn), TLS handshake hoặc thời gian đọc/gửi payload lớn tới client chậm."
+          - id: D
+            answer: "Chỉ số lượng tài khoản quản trị vì gateway không có latency riêng."
+            explanation: "Sai vì bất kỳ proxy/gateway nào đều có chi phí xử lý và hàng đợi riêng đóng góp trực tiếp vào tổng độ trễ đầu cuối."
+        correctAnswerId: C
+      - index: 8
+        question: "Khi ghi access log Gateway, nguyên tắc nào phù hợp với dữ liệu nhạy cảm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi đầy đủ password trong body để xác định lỗi xác thực."
+            explanation: "Sai vì ghi mật khẩu dạng rõ vào log vi phạm nghiêm trọng tiêu chuẩn bảo mật và có thể làm lộ tài khoản qua hệ thống thu thập log."
+          - id: B
+            answer: "Ghi metadata cần chẩn đoán, che token và dữ liệu cá nhân."
+            explanation: "Đúng vì access log nên ghi method, path đã chuẩn hóa, status, latency, upstream, `X-Request-ID` và che/lược bỏ `Authorization`, `Cookie`, API key cũng như PII trong query string hoặc body."
+          - id: C
+            answer: "Ghi toàn bộ cookie đăng nhập vào log ở mọi môi trường."
+            explanation: "Sai vì session cookie cho phép chiếm quyền phiên đăng nhập của người dùng nếu bị lộ từ kho log."
+          - id: D
+            answer: "Ghi nguyên Authorization header để thuận tiện phát lại request."
+            explanation: "Sai vì bearer token trong `Authorization` vẫn còn hiệu lực cho tới khi hết hạn, lưu nguyên văn trong log tạo rủi ro bị đánh cắp để mạo danh người dùng."
+        correctAnswerId: B
+      - index: 9
+        question: "Để thay đổi routing và policy gateway an toàn, quy trình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay trực tiếp tất cả route production mà không cần kiểm thử."
+            explanation: "Sai vì sửa nhầm một biểu thức route hoặc chính sách xác thực trực tiếp trên production có thể làm gián đoạn toàn bộ API hoặc mở hổng bảo mật."
+          - id: B
+            answer: "Giữ cấu hình riêng từng node và chỉnh tay khi có sự cố."
+            explanation: "Sai vì chỉnh tay riêng lẻ từng node nhanh chóng gây lệch cấu hình (configuration drift), rất khó kiểm soát và khôi phục."
+          - id: C
+            answer: "Chỉ dùng khả năng reload nhanh, không theo dõi lỗi sau rollout."
+            explanation: "Sai vì reload nhanh giúp áp dụng cấu hình không ngắt kết nối nhưng nếu không giám sát tỷ lệ lỗi 4xx/5xx và độ trễ sau rollout sẽ không phát hiện kịp cấu hình sai."
+          - id: D
+            answer: "Version hóa cấu hình, kiểm thử và rollout có giám sát để rollback."
+            explanation: "Đúng vì quản lý cấu hình gateway dạng code (GitOps/declarative config), chạy lint/test kiểm tra route trên staging, triển khai cuốn chiếu/canary kèm giám sát metric lỗi và sẵn sàng rollback về phiên bản trước giúp đảm bảo an toàn vận hành."
+        correctAnswerId: D

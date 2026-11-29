@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "SLI, SLO, SLA và Error Budget"
+    questions:
+      - index: 0
+        question: "Dịch vụ thanh toán có các Pod đều Ready nhưng khách hàng vẫn không hoàn tất giao dịch; SLI nào phản ánh trực tiếp tác động này nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tỷ lệ Pod thanh toán đạt trạng thái Ready trong ngày."
+            explanation: "Sai. Chỉ số `Pod Ready` đo tình trạng hạ tầng container chứ không phát hiện được lỗi logic, lỗi kết nối cổng thanh toán hay giao dịch thất bại ở phía người dùng."
+          - id: "B"
+            answer: "Tỷ lệ giao dịch hoàn tất thành công theo góc nhìn khách hàng."
+            explanation: "Đúng. SLI theo thực hành SRE phải đo trực tiếp trải nghiệm người dùng; tỷ lệ giao dịch hoàn tất thành công phản ánh chính xác việc khách hàng có thanh toán được hay không."
+          - id: "C"
+            answer: "Tỷ lệ API thanh toán trả HTTP 2xx trước khi xác nhận giao dịch."
+            explanation: "Sai. API trả `HTTP 2xx` trước bước xác nhận cuối vẫn có thể che giấu lỗi xử lý bất đồng bộ phía sau khiến giao dịch không hoàn tất."
+          - id: "D"
+            answer: "Tỷ lệ máy chủ thanh toán còn đủ CPU để nhận thêm tải."
+            explanation: "Sai. Dung lượng CPU dư là chỉ số tài nguyên nội bộ, không đo lường liệu các yêu cầu thanh toán của khách hàng có thành công hay không."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Với API tìm kiếm, cách đo SLI độ trễ nào phù hợp nhất để phản ánh thời gian người dùng phải chờ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lấy độ trễ trung bình mọi yêu cầu kể cả tác vụ nền theo giờ."
+            explanation: "Sai. Giá trị trung bình dễ làm mờ các ca chậm nghiêm trọng (tail latency) và việc gộp cả tác vụ nền làm sai lệch trải nghiệm chờ của người dùng cuối."
+          - id: "B"
+            answer: "Lấy độ trễ tại load balancer của một lần kiểm tra sức khỏe."
+            explanation: "Sai. Health check là yêu cầu nhẹ định kỳ từ hệ thống giám sát, không đại diện cho truy vấn tìm kiếm thực tế của người dùng."
+          - id: "C"
+            answer: "Đo tỷ lệ tìm kiếm hợp lệ đạt ngưỡng độ trễ đã đặt."
+            explanation: "Đúng. Trong SRE, SLI độ trễ chuẩn thường biểu diễn bằng tỷ lệ các yêu cầu hợp lệ có thời gian phản hồi nằm dưới ngưỡng mục tiêu (`good events / valid events`), phản ánh sát cảm nhận chờ của người dùng."
+          - id: "D"
+            answer: "Lấy thời gian CPU xử lý một request trên máy chủ trung bình."
+            explanation: "Sai. Thời gian CPU trên máy chủ bỏ qua thời gian chờ mạng, hàng đợi I/O và truy vấn cơ sở dữ liệu mà người dùng thực sự phải chờ."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Phân biệt nào đúng khi nhóm SRE thiết lập SLO còn doanh nghiệp ký SLA cho một dịch vụ trực tuyến?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "SLO là mức phạt hợp đồng, SLA là ngưỡng cảnh báo nội bộ."
+            explanation: "Sai. Điều này bị đảo ngược: SLA mới là hợp đồng bên ngoài kèm chế tài bồi thường, còn SLO là mục tiêu nội bộ để điều phối độ tin cậy."
+          - id: "B"
+            answer: "SLO mô tả CPU mục tiêu, SLA mô tả tài nguyên dự phòng."
+            explanation: "Sai. Cả SLO và SLA đều tập trung vào độ tin cậy và trải nghiệm dịch vụ đối với người dùng, không phải chỉ tiêu phần cứng hay tài nguyên dự phòng."
+          - id: "C"
+            answer: "SLO đặt mục tiêu tin cậy, SLA nêu cam kết với khách hàng."
+            explanation: "Đúng. SLO (Service Level Objective) là mục tiêu độ tin cậy nội bộ (thường chặt hơn SLA để tạo biên an toàn), còn SLA (Service Level Agreement) là cam kết chính thức với khách hàng kèm hệ quả khi vi phạm."
+          - id: "D"
+            answer: "SLO chỉ dùng khi có hợp đồng, SLA chỉ dùng cho nhóm nội bộ."
+            explanation: "Sai. Nhiều dịch vụ nội bộ vẫn dùng SLO mà không cần SLA, trong khi SLA là văn bản cam kết hướng tới khách hàng sử dụng dịch vụ."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi dịch vụ tiêu thụ error budget quá nhanh trong kỳ SLO, chính sách phát hành nào phù hợp tư duy SRE?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giảm nhịp phát hành rủi ro, ưu tiên ổn định dịch vụ."
+            explanation: "Đúng. Error budget đóng vai trò cơ chế cân bằng giữa tốc độ đổi mới và độ ổn định; khi ngân sách lỗi cạn nhanh, nhóm cần siết phát hành tính năng mới để tập trung gia cố độ tin cậy."
+          - id: "B"
+            answer: "Tăng thời gian quan sát SLO để các lỗi cũ bị làm mờ dần."
+            explanation: "Sai. Kéo dài cửa sổ đo chỉ che giấu vấn đề thực tế mà không khôi phục trải nghiệm của người dùng đang bị ảnh hưởng."
+          - id: "C"
+            answer: "Loại các lỗi trong khung cao điểm khỏi ngân sách lỗi của kỳ."
+            explanation: "Sai. Lỗi trong giờ cao điểm ảnh hưởng tới số lượng người dùng lớn nhất; việc loại trừ chúng làm mất ý nghĩa thực chất của SLO và error budget."
+          - id: "D"
+            answer: "Cố định lịch phát hành dù tỷ lệ lỗi và ngân sách kỳ này biến động."
+            explanation: "Sai. Tiếp tục đẩy thay đổi rủi ro bất chấp error budget sắp cạn sẽ đẩy dịch vụ tới nguy cơ vi phạm SLO/SLA nghiêm trọng."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Giám sát, Chẩn đoán Telemetry và Phối hợp sự cố"
+    questions:
+      - index: 0
+        question: "Cảnh báo tốc độ tiêu hao error budget qua nhiều cửa sổ thời gian có ưu điểm nào so với chỉ cảnh báo CPU cao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng chỉ số CPU của toàn cluster để suy ra ngân sách lỗi còn sử dụng."
+            explanation: "Sai. Cảnh báo multi-window burn rate tính trực tiếp trên SLI/SLO (tỷ lệ lỗi hoặc độ trễ), không suy diễn gián tiếp từ CPU của cluster."
+          - id: "B"
+            answer: "Chỉ cảnh báo khi trung bình cả tháng đã vượt ngân sách lỗi."
+            explanation: "Sai. Nếu đợi tới cuối tháng mới báo thì error budget đã hết từ lâu; multi-window burn rate phát hiện sớm ngay khi tốc độ đốt ngân sách vượt ngưỡng."
+          - id: "C"
+            answer: "Thay tỷ lệ lỗi bằng tổng số lần autoscaler thêm replica mới."
+            explanation: "Sai. Hành vi mở rộng của autoscaler phản ánh lưu lượng tăng hợp lệ, không đồng nghĩa với việc người dùng đang gặp lỗi."
+          - id: "D"
+            answer: "Phát hiện cả tốc độ đốt lỗi đột biến và lỗi kéo dài khó thấy."
+            explanation: "Đúng. Kết hợp cửa sổ ngắn và dài (multi-window, multi-burn-rate) vừa bắt nhanh sự cố bùng phát lớn để báo trang kịp thời, vừa phát hiện lỗi âm ỉ ăn mòn ngân sách lỗi."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Dashboard chỉ có CPU và bộ nhớ của máy chủ; bộ chỉ số nào cần bổ sung để theo dõi bốn golden signals của dịch vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Độ trễ, lưu lượng, tỷ lệ lỗi và độ bão hòa ở mức dịch vụ."
+            explanation: "Đúng. Bốn golden signals theo SRE gồm Latency (độ trễ), Traffic (lưu lượng), Errors (tỷ lệ lỗi) và Saturation (độ bão hòa), phản ánh toàn diện cả triệu chứng người dùng lẫn áp lực tài nguyên."
+          - id: "B"
+            answer: "Số node, số Pod, dung lượng ổ đĩa và trạng thái scheduler."
+            explanation: "Sai. Đây là các chỉ số kiểm kê và trạng thái nền tảng hạ tầng Kubernetes, không bao phủ đủ độ trễ, lưu lượng và tỷ lệ lỗi của dịch vụ."
+          - id: "C"
+            answer: "Số lần deploy, commit mỗi ngày, tỷ lệ review và thời gian build."
+            explanation: "Sai. Đây là chỉ số hiệu suất quy trình phát triển/CI-CD, không phải bốn golden signals vận hành runtime."
+          - id: "D"
+            answer: "Số bản backup, thời gian restore, số snapshot và tuổi dữ liệu."
+            explanation: "Sai. Các chỉ số sao lưu và phục hồi phục vụ kế hoạch dự phòng thảm họa (DR), không thay thế giám sát lưu lượng, độ trễ và lỗi thời gian thực."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Sau triển khai, p95 latency tăng nhưng CPU vẫn ổn định; cách kết hợp telemetry nào giúp tìm điểm nghẽn qua nhiều dịch vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra mức dùng CPU rồi thêm replica cho mọi dịch vụ liên quan."
+            explanation: "Sai. CPU vẫn ổn định cho thấy nút thắt cổ chai không nằm ở năng lực tính toán CPU (có thể là lock, pool kết nối hoặc I/O), nên scale mù quáng mọi dịch vụ không giải quyết đúng gốc rễ."
+          - id: "B"
+            answer: "Đọc access log của ingress rồi tăng timeout cho toàn bộ upstream."
+            explanation: "Sai. Access log ở ingress chỉ cho thấy tổng thời gian ở lớp biên, còn tăng timeout mù quáng có thể làm nghẽn thread/connection kéo dài thêm."
+          - id: "C"
+            answer: "Tổng hợp request toàn cluster rồi tăng worker theo cùng một tỷ lệ."
+            explanation: "Sai. Không xác định được dịch vụ hoặc bước xử lý nào đang chậm khiến việc tăng worker đồng loạt vừa tốn tài nguyên vừa có thể tăng tranh chấp tài nguyên dùng chung (như DB)."
+          - id: "D"
+            answer: "Đối chiếu latency theo dịch vụ, trace spans và log theo request."
+            explanation: "Đúng. Kết hợp metrics độ trễ từng dịch vụ, distributed tracing (trace spans) và correlated logs theo request/trace ID giúp định vị chính xác hop hoặc truy vấn gây tăng `p95` latency."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi nhiều nhóm cùng nhận cảnh báo về một sự cố nghiêm trọng, cách phối hợp nào giúp giảm xung đột thao tác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho các nhóm phân tích riêng và chỉ tổng hợp sau khi xử lý."
+            explanation: "Sai. Hoạt động rời rạc dễ dẫn tới việc hai nhóm cùng chỉnh sửa một thành phần hoặc triệt tiêu thay đổi của nhau trong lúc xử lý sự cố."
+          - id: "B"
+            answer: "Chỉ định điều phối, phân vai và dùng chung kênh cập nhật."
+            explanation: "Đúng. Thiết lập vai trò Incident Commander điều phối, phân công rõ người trực tiếp thao tác kỹ thuật, người liên lạc và tập trung thông tin trên một kênh chung giúp tránh dẫm chân nhau."
+          - id: "C"
+            answer: "Đợi xác định nguyên nhân gốc rồi mới thông báo tình trạng."
+            explanation: "Sai. Trong sự cố nghiêm trọng, việc ưu tiên thông báo tác động sớm và điều phối giảm thiểu (mitigation) quan trọng hơn chờ phân tích xong nguyên nhân gốc."
+          - id: "D"
+            answer: "Cho nhiều người cùng thay đổi production để giảm thời gian lỗi."
+            explanation: "Sai. Nhiều người cùng tự ý can thiệp production song song làm tăng nguy cơ gây lỗi chồng chất và khó truy vết trạng thái thay đổi."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Quản lý rủi ro thay đổi và Thiết kế phục hồi"
+    questions:
+      - index: 0
+        question: "Khi triển khai canary, dấu hiệu nào đáng dùng để tạm dừng tăng tỷ lệ lưu lượng vào phiên bản mới?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Image canary nhỏ hơn và tải lên registry nhanh hơn bản cũ."
+            explanation: "Sai. Kích thước image và tốc độ pull chỉ liên quan tới đóng gói/triển khai, không phản ánh chất lượng phục vụ của phiên bản canary."
+          - id: "B"
+            answer: "Canary tăng tỷ lệ lỗi hoặc độ trễ so với ngưỡng đã đặt."
+            explanation: "Đúng. Mục tiêu của canary là so sánh SLI (như tỷ lệ lỗi, độ trễ) của nhóm lưu lượng nhỏ với bản chuẩn; khi vượt ngưỡng an toàn phải dừng mở rộng và rollback ngay."
+          - id: "C"
+            answer: "Pipeline build canary thành công và không có cảnh báo bảo mật."
+            explanation: "Sai. Kết quả pass ở bước build/scan tĩnh không bảo đảm mã mới vận hành ổn định dưới tải thực tế trên môi trường production."
+          - id: "D"
+            answer: "Số Pod canary tăng đều trong khi lượng request đang ổn định."
+            explanation: "Sai. Chỉ tăng số Pod có thể do cấu hình replica chứ không phải tín hiệu suy giảm chất lượng trực tiếp như lỗi hay độ trễ."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Dịch vụ phụ thuộc liên tục timeout; cách thiết kế retry nào hạn chế khuếch đại sự cố cho downstream?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thử lại theo chu kỳ cố định cho đến khi upstream đáp ứng."
+            explanation: "Sai. Retry không giới hạn số lần và cùng chu kỳ cố định khiến lượng yêu cầu chồng chất liên tục, biến sự cố tạm thời thành bão lưu lượng đánh sập downstream."
+          - id: "B"
+            answer: "Dồn mọi request timeout vào hàng đợi để xử lý một lúc."
+            explanation: "Sai. Xả dồn toàn bộ request tồn đọng cùng một lúc sẽ tạo cú sốc lưu lượng (thundering herd) làm downstream quá tải trở lại."
+          - id: "C"
+            answer: "Tăng số request retry khi tỷ lệ timeout của upstream tăng."
+            explanation: "Sai. Tăng thêm số lần retry khi downstream đang yếu chính là cơ chế khuếch đại lỗi kinh điển (retry storm)."
+          - id: "D"
+            answer: "Giới hạn lượt retry, dùng backoff có jitter và xét idempotency."
+            explanation: "Đúng. Giới hạn số lần thử lại, giãn cách bằng exponential backoff kèm jitter để tránh đồng bộ hóa va chạm, và chỉ retry thao tác idempotent để tránh lặp giao dịch."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi downstream liên tiếp trả lỗi, circuit breaker bảo vệ dịch vụ gọi bằng cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng timeout của request mỗi lần downstream trả lỗi."
+            explanation: "Sai. Tăng timeout khiến các luồng gọi bị treo lâu hơn, làm cạn kiệt thread/connection pool của chính dịch vụ gọi."
+          - id: "B"
+            answer: "Tạm ngừng gửi request khi lỗi vượt ngưỡng rồi thử phục hồi."
+            explanation: "Đúng. Khi lỗi vượt ngưỡng, circuit breaker chuyển sang trạng thái Open để fail-fast (không chờ timeout vô ích) nhằm bảo vệ dịch vụ gọi và giảm tải cho downstream, rồi chuyển Half-Open để thăm dò phục hồi."
+          - id: "C"
+            answer: "Khởi động lại Pod downstream sau mỗi lần gặp lỗi mạng."
+            explanation: "Sai. Circuit breaker là mẫu thiết kế chống lỗi ở phía client/caller, không chịu trách nhiệm khởi động lại hạ tầng Pod của downstream."
+          - id: "D"
+            answer: "Chuyển mọi request lỗi sang bộ nhớ đệm trong cùng tiến trình."
+            explanation: "Sai. Bộ nhớ đệm chỉ là một phương án fallback tùy ngữ cảnh đọc dữ liệu, không phải cơ chế ngắt mạch và thăm dò trạng thái của circuit breaker."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Trong kế hoạch phục hồi sau thảm họa, hai mục tiêu RPO và RTO lần lượt giới hạn điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Độ tuổi dữ liệu có thể mất và thời gian tối đa để khôi phục dịch vụ."
+            explanation: "Đúng. RPO (Recovery Point Objective) xác định khoảng thời gian dữ liệu tối đa chấp nhận mất tính từ bản sao lưu gần nhất, còn RTO (Recovery Time Objective) là thời gian tối đa cho phép để khôi phục dịch vụ hoạt động lại."
+          - id: "B"
+            answer: "Mức sẵn sàng của vùng chính và giới hạn CPU trong quá trình failover."
+            explanation: "Sai. Mức sẵn sàng thuộc về SLA/SLO và giới hạn CPU thuộc quy hoạch dung lượng, không phải định nghĩa của RPO và RTO."
+          - id: "C"
+            answer: "Số bản sao lưu cần giữ và dung lượng bản snapshot mới nhất."
+            explanation: "Sai. Số lượng và dung lượng bản lưu thuộc chính sách lưu trữ backup (retention), không phải mục tiêu mất mát dữ liệu tối đa (RPO) và thời gian khôi phục (RTO)."
+          - id: "D"
+            answer: "Độ trễ replication và tỷ lệ request lỗi cho phép mỗi tháng."
+            explanation: "Sai. Độ trễ replication ảnh hưởng tới khả năng đạt RPO còn tỷ lệ lỗi tháng thuộc error budget, không phải định nghĩa trực tiếp của RPO và RTO."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Dịch vụ đề xuất sản phẩm bị chậm trong giờ cao điểm; giải pháp nào giúp giữ luồng mua hàng cốt lõi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giới hạn chờ dịch vụ đề xuất và trả kết quả dự phòng khi quá hạn."
+            explanation: "Đúng. Áp dụng timeout chặt và cơ chế suy giảm mềm (graceful degradation/fallback) giúp trang mua hàng bỏ qua hoặc dùng danh sách gợi ý mặc định khi dịch vụ đề xuất chậm, bảo vệ luồng thanh toán cốt lõi."
+          - id: "B"
+            answer: "Cho giao dịch chờ đề xuất trả đủ dữ liệu trước khi tiếp tục."
+            explanation: "Sai. Chờ đợi không giới hạn khiến độ trễ từ dịch vụ phụ làm tắc nghẽn và sập theo cả luồng mua hàng quan trọng."
+          - id: "C"
+            answer: "Giảm tài nguyên dịch vụ mua hàng nhằm tăng CPU cho xử lý đề xuất."
+            explanation: "Sai. Cắt tài nguyên của dịch vụ cốt lõi để bù cho tính năng phụ trợ sẽ trực tiếp làm suy giảm khả năng xử lý đơn hàng trong giờ cao điểm."
+          - id: "D"
+            answer: "Dừng thanh toán khi đề xuất chưa đáp ứng ngưỡng độ trễ."
+            explanation: "Sai. Gắn chặt tính sẵn sàng của chức năng thanh toán cốt lõi vào một tính năng phụ không thiết yếu làm giảm độ tin cậy tổng thể của hệ thống."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Postmortem, Giảm Toil và Trực vận hành SRE"
+    questions:
+      - index: 0
+        question: "Sau sự cố do thay đổi cấu hình, cách viết postmortem nào tạo nền tảng cải tiến bền vững theo SRE?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi người phê duyệt rồi bổ sung bước xác nhận thủ công ở lần sau."
+            explanation: "Sai. Chỉ thêm bước duyệt thủ công làm tăng gánh nặng vận hành và vẫn dễ lặp lại sai sót con người, thay vì sửa lỗ hổng quy trình hoặc công cụ."
+          - id: "B"
+            answer: "Tổng hợp số phút gián đoạn và yêu cầu tăng thời gian review."
+            explanation: "Sai. Chỉ thống kê thời gian gián đoạn và kéo dài review không giải quyết cơ chế phòng ngừa kỹ thuật như kiểm thử cấu hình tự động hay rollout từng bước."
+          - id: "C"
+            answer: "Lập timeline, phân tích yếu tố hệ thống, gắn chủ sở hữu cải tiến."
+            explanation: "Đúng. Postmortem không đổ lỗi (blameless) của SRE ghi nhận mốc thời gian khách quan, phân tích các yếu tố hệ thống góp phần gây lỗi và giao action item cụ thể có chủ sở hữu theo dõi đến khi hoàn tất."
+          - id: "D"
+            answer: "Chốt tên nhóm gây lỗi rồi bổ sung bước kiểm tra thủ công."
+            explanation: "Sai. Quy kết trách nhiệm cho một nhóm phá vỡ văn hóa blameless, khiến mọi người ngại chia sẻ thông tin thật và không cải thiện được hệ thống."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Công việc nào nên được ưu tiên tự động hóa để giảm toil theo tư duy vận hành SRE?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thiết kế giới hạn chịu lỗi cho một hệ thống mới chưa rõ tải."
+            explanation: "Sai. Thiết kế kiến trúc và mô hình chịu lỗi là công việc kỹ thuật sáng tạo mang tính chiến lược, không phải toil lặp lại."
+          - id: "B"
+            answer: "Phân tích nguyên nhân gốc từ tín hiệu của một sự cố mới."
+            explanation: "Sai. Điều tra một sự cố mới đòi hỏi phán đoán kỹ thuật và tư duy bối cảnh sâu, không thuộc nhóm tác vụ cơ học dễ tự động hóa hoàn toàn."
+          - id: "C"
+            answer: "Đàm phán mức SLO dịch vụ với nhóm sản phẩm và khách hàng."
+            explanation: "Sai. Thống nhất SLO đòi hỏi trao đổi nghiệp vụ giữa các bên liên quan, mang lại giá trị dài hạn và không phải toil."
+          - id: "D"
+            answer: "Khởi chạy tác vụ bảo trì thủ công theo checklist mỗi ngày."
+            explanation: "Đúng. Công việc thủ công, lặp đi lặp lại theo checklist hàng ngày và tăng tỷ lệ thuận theo quy mô dịch vụ chính là toil điển hình cần ưu tiên tự động hóa."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Để hạn chế alert fatigue trong ca trực SRE, cảnh báo nào phù hợp nhất để đánh thức người trực?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Log debug tăng dù người dùng không nhận thấy bất kỳ lỗi nào."
+            explanation: "Sai. Log debug tăng không gây ảnh hưởng người dùng là tín hiệu mức thông tin, nếu dùng để đánh thức người trực sẽ gây mệt mỏi cảnh báo (alert fatigue)."
+          - id: "B"
+            answer: "CPU một node tăng nhẹ trong khi độ trễ API vẫn ổn định."
+            explanation: "Sai. CPU một node tăng nhẹ khi dịch vụ vẫn đáp ứng bình thường không phải sự cố cần can thiệp khẩn cấp giữa đêm."
+          - id: "C"
+            answer: "Error budget bị đốt nhanh và có runbook giảm thiểu rõ ràng."
+            explanation: "Đúng. Cảnh báo đánh thức người trực (pageable alert) phải gắn với tác động thực sự tới trải nghiệm người dùng/SLO (tốc độ đốt error budget cao) và có hành động xử lý cụ thể (actionable) qua runbook."
+          - id: "D"
+            answer: "HPA tăng số replica trong lúc lưu lượng thực tế đi lên."
+            explanation: "Sai. Việc Horizontal Pod Autoscaler mở rộng replica khi lưu lượng tăng là cơ chế tự động vận hành bình thường, không phải lỗi cần gọi người trực."
+        correctAnswerId: "C"

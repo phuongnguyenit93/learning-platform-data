@@ -1,0 +1,514 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Khái niệm, định danh và kiểm kê tài khoản dịch vụ"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt service account với tài khoản người dùng tương tác về mục đích, vòng đời và cách xác thực như thế nào?"
+        knowledge: "Đặc trưng cốt lõi của tài khoản phi con người (non-human identity) so với tài khoản tương tác: phục vụ tiến trình/ứng dụng tự động thay vì đăng nhập thủ công qua trình duyệt/MFA tương tác; gắn với vòng đời workload hoặc tích hợp thay vì vòng đời nhân sự (HR); cơ chế xác thực dựa trên chứng thư, workload identity, OAuth2 client credential hoặc token ngắn hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt danh tính phi con người, principal và credential trong một giao dịch service-to-service ra sao?"
+        knowledge: "Phân tách ba khái niệm trong mô hình định danh: danh tính phi con người (service identity đại diện cho workload/dịch vụ), principal (thực thể đã được xác thực mang quyền trong ngữ cảnh thực thi hoặc policy) và credential (bằng chứng xác thực như khóa bí mật, chứng thư X.509 hay JWT giúp chứng minh danh tính đó)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định khi nào một ứng dụng, tác vụ định kỳ, agent tự động hoặc tích hợp bên ngoài cần một service identity riêng như thế nào?"
+        knowledge: "Tiêu chí phân tách ranh giới danh tính máy: mỗi đơn vị thực thi độc lập có tập quyền riêng, mức độ tin cậy khác nhau, đơn vị sở hữu khác nhau hoặc cần truy vết kiểm toán riêng biệt (microservice, cron job, CI/CD runner, agent giám sát, webhook đối tác) đều cần một service identity riêng để cô lập blast radius."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xây dựng quy ước đặt tên service account để thể hiện owner, workload, môi trường và mục đích mà không làm lộ thông tin nhạy cảm ra sao?"
+        knowledge: "Nguyên tắc chuẩn hóa quy ước đặt tên định danh (như định dạng có cấu trúc gồm môi trường, hệ thống/workload, vai trò chức năng hoặc mã định danh đội sở hữu) kết hợp lưu thông tin chi tiết ở metadata/tag thay vì nhồi dữ liệu nhạy cảm (tên khách hàng, bí mật nghiệp vụ, lỗ hổng kiến trúc) vào tên tài khoản vốn thường xuất hiện trong log và token."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lập inventory service account trên nhiều nền tảng, cloud account, máy chủ, container và SaaS như thế nào?"
+        knowledge: "Phương pháp kiểm kê tập trung danh tính phi con người trên hạ tầng phân tán: kết hợp thu thập tự động qua API/IaC từ IdP, nhà cung cấp cloud, nền tảng điều phối container, máy chủ OS và ứng dụng SaaS (API token/OAuth app) về một kho quản lý danh mục chung có phân loại rủi ro và trạng thái hoạt động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định owner chịu trách nhiệm nghiệp vụ và kỹ thuật cho từng service account ra sao khi workload được nhiều nhóm cùng vận hành?"
+        knowledge: "Mô hình phân công trách nhiệm sở hữu rõ ràng (ownership accountability): gắn chủ sở hữu theo nhóm/vai trò kỹ thuật thay vì cá nhân rời rạc, phân biệt owner kỹ thuật (vận hành, xoay vòng credential) với owner nghiệp vụ (phê duyệt quyền truy cập dữ liệu), và đồng bộ với danh mục dịch vụ hoặc CMDB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn ghi nhận mục đích, phạm vi, dependency và hệ thống được phép truy cập của một service identity như thế nào?"
+        knowledge: "Cấu trúc hồ sơ metadata bắt buộc cho mỗi service identity trong registry/CMDB: mục đích nghiệp vụ, workload sử dụng, hệ thống nguồn/đích được phép gọi, mức độ nhạy cảm dữ liệu, cơ chế xác thực, ngày hết hạn và sơ đồ phụ thuộc nhằm phục vụ đánh giá tác động trước khi thay đổi hoặc thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế service account riêng cho development, staging và production để tránh credential hoặc quyền truy cập bị dùng chéo ra sao?"
+        knowledge: "Nguyên tắc cô lập môi trường (environment isolation): tách biệt hoàn toàn identity, không gian lưu trữ secret, trust policy và phạm vi quyền giữa dev, staging và production; ngăn chặn việc dùng credential không sản xuất truy cập tài nguyên production hoặc cấu hình chung một trust relationship xuyên môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn quyết định khi nào mỗi workload cần identity riêng và khi nào có thể dùng chung một identity theo ranh giới tin cậy nào?"
+        knowledge: "Đánh giá ranh giới tin cậy (trust boundary) và vùng ảnh hưởng (blast radius): tách identity theo từng microservice/workload khác mức độ tin cậy hoặc khác tập tài nguyên cần truy cập; chỉ xem xét dùng chung giữa các replica/instance đồng nhất thuộc cùng một dịch vụ, cùng owner và cùng tập quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn ngăn service account dùng chung giữa nhiều ứng dụng khiến audit không thể quy trách nhiệm cho workload cụ thể như thế nào?"
+        knowledge: "Hệ quả mất khả năng quy trách nhiệm (non-repudiation) và khó thu hồi khi nhiều ứng dụng dùng chung một service account; biện pháp khắc phục gồm tách identity 1-1 theo ứng dụng, gắn ràng buộc danh tính từ môi trường thực thi (workload attestation/OIDC claim) và kiểm tra lưu lượng phát hiện một credential dùng từ nhiều nguồn khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn quản lý service identity cho workload ngắn hạn hoặc tự động tạo theo từng lần chạy mà không để lại tài khoản mồ côi ra sao?"
+        knowledge: "Quản trị danh tính cho workload phù du (ephemeral job, serverless, preview environment): ưu tiên workload identity ngắn hạn gắn trực tiếp với phiên chạy thay vì tạo tài khoản tĩnh, hoặc áp dụng cơ chế TTL tự động xóa/thu hồi gắn với vòng đời tài nguyên cha qua IaC và dọn dẹp định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Quản trị vòng đời cấp phát và thu hồi tài khoản dịch vụ"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế vòng đời service account từ yêu cầu, phê duyệt, cấp phát, kích hoạt, rà soát đến thu hồi như thế nào?"
+        knowledge: "Mô hình quản trị vòng đời đầy đủ (Identity Lifecycle Management) cho tài khoản dịch vụ: chuẩn hóa luồng yêu cầu kèm justification và owner, phê duyệt dựa trên rủi ro, cấp phát tự động, kích hoạt có giám sát, rà soát định kỳ theo chu kỳ và thu hồi dứt điểm khi hết nhu cầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn tự động hóa provisioning service account để bảo đảm cấu hình nhất quán và có thể kiểm toán trên nhiều môi trường ra sao?"
+        knowledge: "Nguyên tắc Infrastructure/Identity as Code và GitOps trong cấp phát danh tính máy: khai báo service account, role binding và chính sách xác thực bằng mẫu chuẩn hóa có kiểm soát phiên bản, kiểm tra tự động trước khi áp dụng và đối chiếu cấu hình thực tế để chống lệch cấu hình (configuration drift)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định thông tin và phê duyệt tối thiểu cần có trước khi cấp một danh tính máy mới như thế nào?"
+        knowledge: "Bộ thông tin đầu vào tối thiểu trước khi cấp phát (owner chịu trách nhiệm, workload nguồn, tài nguyên đích, tập quyền tối thiểu, môi trường, phương thức xác thực và thời hạn sử dụng) cùng ngưỡng phê duyệt phân tầng từ chủ sở hữu tài nguyên đích và bộ phận an toàn thông tin đối với quyền nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đặt thời hạn cho service account hoặc credential ra sao để các danh tính tạm thời không tồn tại vô thời hạn?"
+        knowledge: "Cơ chế giới hạn thời gian sống (TTL/expiration date) cho danh tính tạm thời và chứng thực tĩnh: bắt buộc khai báo ngày hết hạn đối với tác vụ ngắn hạn/migration/đối tác, cảnh báo gia hạn trước khi hết hạn kèm tái phê duyệt, và tự động vô hiệu hóa khi quá hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định sự kiện nào phải kích hoạt thu hồi service account khi ứng dụng ngừng hoạt động, owner rời nhóm hoặc hợp đồng kết thúc như thế nào?"
+        knowledge: "Các sự kiện kích hoạt vòng đời thu hồi/chuyển giao (lifecycle triggers): dịch vụ bị ngừng vận hành trong CMDB/CI/CD, hết hạn hợp đồng đối tác hoặc tích hợp SaaS, sự kiện nhân sự (owner rời tổ chức hoặc chuyển bộ phận cần chuyển giao owner thay vì để tài khoản vô chủ), và thay đổi kiến trúc loại bỏ tích hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phát hiện và xử lý service account không còn owner, không còn workload hoặc không có hoạt động trong thời gian dài ra sao?"
+        knowledge: "Quy trình phát hiện danh tính mồ côi và tài khoản ngủ đông (stale/dormant accounts): đối chiếu chéo danh mục service account với nhật ký xác thực (last-used timestamp), trạng thái workload đang chạy và danh bạ owner; áp dụng quy trình cô lập mềm (tắt tạm thời/giảm quyền) trước khi xóa vĩnh viễn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt tài khoản đã ngừng sử dụng với tài khoản chỉ hoạt động theo lịch hiếm để tránh thu hồi nhầm như thế nào?"
+        knowledge: "Rủi ro gián đoạn nghiệp vụ khi xóa nhầm tác vụ chạy theo chu kỳ dài (báo cáo tháng/quý/năm, sao lưu định kỳ); cách phân biệt dựa trên metadata lịch chạy đã đăng ký, cửa sổ quan sát tối thiểu dài hơn chu kỳ nghiệp vụ, cơ chế vô hiệu hóa tạm thời (disable before delete) và thông báo xác nhận với owner."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế quy trình decommission để thu hồi quyền, credential, token và các quan hệ tin cậy khi một workload bị loại bỏ ra sao?"
+        knowledge: "Trình tự ngừng vận hành an toàn (safe decommission checklist): khóa xác thực trước để kiểm chứng không còn lưu lượng hợp lệ phụ thuộc, thu hồi toàn bộ credential/certificate/secret, gỡ bỏ role binding và trust policy liên kết ở các hệ thống đích, rồi lưu trữ nhật ký kiểm toán trước khi xóa định danh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định dependency của service account trước khi thay đổi hoặc thu hồi để tránh làm gián đoạn các dịch vụ phụ thuộc như thế nào?"
+        knowledge: "Phân tích tác động phụ thuộc (dependency mapping) trước khi thay đổi quyền hoặc xóa tài khoản: kết hợp dữ liệu từ audit log (nguồn gọi, IP/workload, tài nguyên đích đã truy cập gần đây), khai báo IaC/secret reference và thực hiện giai đoạn theo dõi cảnh báo hoặc thử nghiệm trên môi trường tiền sản xuất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Nguyên tắc quyền tối thiểu và kiểm soát truy cập dịch vụ"
+    questions:
+      - index: 0
+        question: "Bạn áp dụng least privilege cho service account bằng cách xác định resource, action và phạm vi truy cập cần thiết ra sao?"
+        knowledge: "Phương pháp xây dựng quyền tối thiểu từ nguyên tắc nhu cầu nghiệp vụ: liệt kê chính xác từng tài nguyên (resource), hành động tối thiểu (action) và điều kiện phạm vi (scope/condition) mà workload thực sự gọi; tinh chỉnh dựa trên nhật ký truy cập thực tế ở giai đoạn thử nghiệm thay vì cấp quyền mở rộng sẵn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế permission riêng cho từng workload thay vì cấp quyền quản trị rộng chỉ để đơn giản hóa triển khai như thế nào?"
+        knowledge: "Chống mô hình quyền thô/wildcard (over-privileged roles): tách vai trò theo chức năng cụ thể của từng dịch vụ thay vì dùng role quản trị mặc định, cung cấp template/module chính sách chuẩn hóa giúp đội phát triển khai báo quyền chi tiết thuận tiện mà không cần mở rộng đặc quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt quyền đọc, ghi, xóa, quản trị và thực thi đối với từng tài nguyên mà service account truy cập ra sao?"
+        knowledge: "Phân tầng mức độ rủi ro của nhóm hành động (Data Plane Read/Write/Delete so với Control Plane Admin/IAM/Execute): hạn chế tối đa quyền xóa, thực thi lệnh hoặc thay đổi chính sách bảo mật cho workload nghiệp vụ thông thường, và tách riêng tài khoản nếu cần cả thao tác đọc lẫn thao tác thay đổi cấu trúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kết hợp role và điều kiện theo thuộc tính hoặc ngữ cảnh để giới hạn quyền service account theo môi trường, tenant và workload như thế nào?"
+        knowledge: "Kết hợp RBAC và ABAC/Condition-based Policy: dùng role xác định nhóm hành động cơ bản và bổ sung điều kiện thuộc tính (như tag môi trường, mã tenant, nguồn mạng nội bộ, thuộc tính tài nguyên) để ngăn truy cập chéo tenant hoặc vượt phạm vi ngữ cảnh ngay cả khi mang cùng một vai trò."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn giới hạn quyền của service account theo namespace, project, subscription hoặc account boundary ra sao?"
+        knowledge: "Áp dụng ranh giới cô lập phân cấp (hierarchical boundaries & permission boundaries): khóa phạm vi hiệu lực của service account trong đúng namespace, project hoặc account đích để dù role được gán bên trong có rộng cũng không thể vượt ra ngoài ranh giới tài nguyên của đơn vị sở hữu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm soát quyền truy cập dữ liệu production từ pipeline CI/CD và môi trường kiểm thử như thế nào?"
+        knowledge: "Cô lập dữ liệu nhạy cảm khỏi môi trường không tin cậy: không cấp quyền đọc dữ liệu production cho pipeline build/test hoặc môi trường dev/staging; dùng dữ liệu giả lập/ẩn danh hóa để kiểm thử, và nếu pipeline deploy cần chạm production thì chỉ cấp quyền triển khai hạ tầng hẹp qua bước phê duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế quyền cho service account cần thực hiện tác vụ quản trị đặc quyền mà vẫn giảm thiểu thời gian và phạm vi sử dụng ra sao?"
+        knowledge: "Mô hình Just-in-Time (JIT) và giới hạn phạm vi cho danh tính máy đặc quyền: tách tác vụ quản trị khỏi tài khoản chạy thường trực, cấp token/quyền tạm thời chỉ trong cửa sổ bảo trì hoặc luồng phê duyệt tự động, giới hạn chính xác loại tài nguyên được phép sửa và ghi log chi tiết toàn bộ phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn tách quyền triển khai workload khỏi quyền đọc dữ liệu nghiệp vụ để một credential bị lộ không thể thực hiện cả hai nhóm hành động như thế nào?"
+        knowledge: "Nguyên tắc phân tách giữa Control Plane (triển khai mã, chỉnh sửa hạ tầng) và Data Plane (đọc/ghi dữ liệu khách hàng/nghiệp vụ): cấp hai service account độc lập cho pipeline CI/CD và runtime ứng dụng, đồng thời ngăn pipeline tự gán hoặc trích xuất credential/quyền của runtime."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn bảo đảm service account chỉ được gọi đúng dịch vụ đích và đúng loại hành động thông qua audience, scope hoặc resource restriction ra sao?"
+        knowledge: "Kiểm soát nhiều lớp ở điểm thực thi: ràng buộc audience (`aud`) để định danh chính xác dịch vụ đích, dùng scope/permission để giới hạn loại thao tác, áp dụng resource restriction tại API gateway/policy engine và cấu hình network policy cho phép kết nối đúng chiều."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế xác thực và phân quyền riêng biệt cho giao tiếp giữa hai workload như thế nào?"
+        knowledge: "Mô hình Zero Trust trong giao tiếp service-to-service: xác thực hai chiều danh tính từng workload (qua mTLS hoặc token có chữ ký) thay vì tin cậy theo IP/mạng nội bộ, kết hợp chính sách phân quyền điểm-tới-điểm định rõ dịch vụ nguồn nào được gọi endpoint/phương thức nào của dịch vụ đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Cơ chế xác thực máy, mTLS và liên kết danh tính workload"
+    questions:
+      - index: 0
+        question: "Bạn sử dụng OAuth 2.0 Client Credentials Grant trong trường hợp nào và quản lý client identity, scope cùng token lifetime ra sao?"
+        knowledge: "Bối cảnh áp dụng Client Credentials Grant (giao tiếp M2M không có ngữ cảnh người dùng cuối, ứng dụng là confidential client có khả năng giữ bí mật hoặc chứng thư); nguyên tắc cấp client_id riêng cho từng caller, giới hạn scope tối thiểu và đặt thời hạn access token ngắn (không phát hành refresh token)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt client secret, private key JWT và mutual TLS khi xác thực ứng dụng với authorization server như thế nào?"
+        knowledge: "So sánh các phương thức xác thực client với Authorization Server: shared `client_secret` (truyền bí mật tĩnh, rủi ro cao nếu lộ), `private_key_jwt` (ký JWT assertion bằng private key bất đối xứng, không truyền bí mật qua mạng) và mTLS (`tls_client_auth` gắn token với chứng thư X.509 của kết nối TLS)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế token exchange hoặc delegation để một workload gọi dịch vụ tiếp theo theo đúng danh tính và quyền được ủy quyền ra sao?"
+        knowledge: "Cơ chế OAuth 2.0 Token Exchange (RFC 8693) và phân biệt Impersonation với Delegation (`act` claim): giúp dịch vụ trung gian đổi token đầu vào thành token có audience phù hợp cho dịch vụ hạ nguồn với phạm vi quyền thu hẹp (downscoping), đồng thời bảo toàn dấu vết cả người khởi tạo lẫn workload trung gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn token ngắn hạn hay credential dài hạn dựa trên khả năng cấp mới, rủi ro lộ lọt và yêu cầu sẵn sàng như thế nào?"
+        knowledge: "Đánh đổi giữa short-lived token (giảm thời gian khai thác nếu bị đánh cắp, không cần cơ chế thu hồi phức tạp nhưng phụ thuộc khả năng cấp phát liên tục của IdP/STS) và long-lived credential (ít phụ thuộc thời gian thực nhưng rủi ro lộ lọt kéo dài và đòi hỏi xoay vòng, thu hồi chủ động)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn giới hạn audience và scope của access token để token dành cho một API không thể bị dùng tại API khác ra sao?"
+        knowledge: "Ngăn chặn tấn công token reuse/confused deputy giữa các dịch vụ: tách định danh audience riêng cho từng API đích, chỉ phát hành scope thuộc API được yêu cầu (downscoping) và bắt buộc resource server từ chối mọi token không chứa đúng giá trị `aud` của mình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác minh chữ ký, issuer, audience, thời hạn và trạng thái token của service identity như thế nào?"
+        knowledge: "Quy trình xác thực token tiêu chuẩn tại dịch vụ tiếp nhận: kiểm tra chữ ký bằng khóa công khai từ nguồn JWKS tin cậy (ràng buộc thuật toán ký an toàn), đối chiếu `iss`, `aud`, `exp`/`nbf` kèm dung sai đồng hồ nhỏ, kiểm tra `scope`/quyền và trạng thái thu hồi (hoặc introspection nếu cần thu hồi tức thời)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế mutual TLS để xác thực danh tính workload ở hai đầu kết nối và ánh xạ certificate sang quyền truy cập ra sao?"
+        knowledge: "Kiến trúc xác thực hai chiều mTLS: cả client và server trình chứng thư X.509 được ký bởi CA nội bộ/PKI tin cậy để xác minh danh tính lẫn nhau ngay tầng truyền tải; trích xuất định danh workload từ trường chứng thư đã xác thực (như SAN URI/DNS) để ánh xạ sang vai trò hoặc chính sách phân quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lựa chọn subject hoặc SAN trong certificate để định danh workload ổn định qua các lần triển khai như thế nào?"
+        knowledge: "Chuẩn hóa định danh mật mã trong Subject Alternative Name (SAN) thay vì gắn cứng vào IP hoặc hostname ephemeral của container/VM; sử dụng định danh logic ổn định gắn với dịch vụ/namespace/môi trường (như chuẩn SPIFFE ID dạng URI trong SAN) để chính sách phân quyền không bị vỡ khi auto-scale hoặc tái triển khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn quản lý vòng đời certificate máy gồm cấp phát, gia hạn, rotation, thu hồi và phân phối trust bundle ra sao?"
+        knowledge: "Vòng đời PKI tự động cho danh tính máy: dùng chứng thư ngắn hạn được cấp và gia hạn tự động qua agent/ACME/workload attestor, cơ chế phân phối trust bundle (CA root/intermediate) hỗ trợ nhiều CA song song khi xoay vòng, và kết hợp thời hạn ngắn với CRL/OCSP khi cần thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sử dụng workload identity federation để cấp quyền cho workload dựa trên danh tính từ môi trường thực thi mà không lưu secret dài hạn như thế nào?"
+        knowledge: "Nguyên lý Workload Identity Federation (secretless authentication): workload nhận chứng thực ngắn hạn do nền tảng thực thi cấp (OIDC ID token từ cloud, Kubernetes hoặc CI/CD), đem đổi lấy access token tạm thời của hệ thống đích thông qua quan hệ tin cậy đã cấu hình sẵn mà không cần lưu secret tĩnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác minh issuer, subject, audience và điều kiện trust khi liên kết danh tính từ CI/CD hoặc cloud workload với tài nguyên đích ra sao?"
+        knowledge: "Cấu hình Trust Policy an toàn khi thiết lập OIDC/Workload Federation: xác thực chính xác URL `iss` của IdP nguồn, ép buộc `aud` khớp hệ thống đích và kiểm tra chặt cấu trúc `sub` cùng các custom claim (tổ chức, repository, nhánh/môi trường triển khai) trước khi cho phép hoán đổi token."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn ngăn workload giả mạo danh tính của một pipeline hoặc môi trường khác trong quy trình federation như thế nào?"
+        knowledge: "Phòng ngừa lỗi cấu hình lỏng lẻo trong federation (như dùng wildcard quá rộng ở claim `sub` cho phép bất kỳ repo hoặc nhánh PR nào giả mạo nhánh chính); bắt buộc ràng buộc theo tenant/organization ID, bảo vệ nhánh phát hành, môi trường triển khai và tách biệt trust policy giữa PR kiểm thử với pipeline production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn quản lý token do nền tảng điều phối container cấp để giới hạn audience, thời hạn và quyền truy cập của từng workload ra sao?"
+        knowledge: "Bảo mật projected/bound service account token trong điều phối container: tắt tự động gắn token mặc định cho pod không cần gọi API nền tảng, dùng token gắn vòng đời workload có chỉ định chính xác `audience` và `expirationSeconds` ngắn thay cho secret token tĩnh vô thời hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn thiết kế cơ chế bootstrap danh tính ban đầu cho máy hoặc workload mới mà không cần nhúng credential gốc vào image như thế nào?"
+        knowledge: "Giải quyết bài toán Secret Zero khi khởi tạo máy/workload mới: tận dụng bằng chứng xác thực do nền tảng hạ tầng cung cấp (cloud instance identity document, TPM attestation, attestation của orchestrator hoặc token khởi tạo dùng một lần có giới hạn TTL) để đổi lấy danh tính và chứng thư vận hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn lựa chọn giữa API key, client secret, certificate và token ngắn hạn cho từng kiểu tích hợp như thế nào?"
+        knowledge: "Ma trận lựa chọn cơ chế xác thực theo năng lực đối tác/hệ thống và mức rủi ro: ưu tiên workload identity/token ngắn hạn hoặc mTLS/private_key_jwt cho hệ thống nội bộ và tích hợp hiện đại; chỉ chấp nhận client secret hoặc API key ở tích hợp kế thừa khi đã kết hợp giới hạn quyền, IP allowlist và xoay vòng định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Lưu trữ, phân phối và bảo vệ bí mật xác thực"
+    questions:
+      - index: 0
+        question: "Bạn lưu trữ secret của service account trong secret manager hoặc vault với quyền truy cập và audit phù hợp ra sao?"
+        knowledge: "Quản trị tập trung bí mật trong Secret Manager/Vault: mã hóa khi lưu trữ (encryption at rest), cấp quyền đọc theo nguyên tắc tối thiểu cho đúng workload identity thay vì cấp quyền đọc toàn bộ kho secret, đánh phiên bản secret để phục vụ xoay vòng và bật nhật ký truy cập mỗi lần đọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn ngăn credential bị hard-code trong source code, file cấu hình, container image hoặc repository lịch sử như thế nào?"
+        knowledge: "Phòng thủ nhiều lớp chống rò rỉ bí mật tĩnh: tách cấu hình và secret ra khỏi mã nguồn, dùng pre-commit hook và secret scanning trên pipeline CI/CD cũng như lịch sử Git, kiểm tra các layer của container image trước khi phát hành, và thiết lập quy trình thu hồi ngay khi phát hiện chuỗi bí mật bị commit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân phối secret tới workload khi khởi động và giới hạn khả năng đọc secret của tiến trình hoặc người vận hành ra sao?"
+        knowledge: "Cơ chế tiêm secret động lúc runtime (secret injection qua agent, CSI driver gắn bộ nhớ tạm tmpfs hoặc API vault xác thực bằng workload identity) nhằm tránh lưu lâu dài trên đĩa; giới hạn quyền hệ điều hành (file permission, user riêng biệt) để tiến trình phụ hoặc người vận hành thông thường không thể đọc trộm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá rủi ro khi truyền secret qua biến môi trường, command-line argument hoặc file tạm trong các môi trường thực thi khác nhau như thế nào?"
+        knowledge: "Phân tích bề mặt lộ lọt theo từng kênh truyền secret: tham số dòng lệnh dễ lộ qua bảng tiến trình (`ps`), biến môi trường có thể bị kế thừa sang tiến trình con hoặc xuất hiện trong crash dump/endpoint chẩn đoán, còn file trên bộ nhớ RAM (tmpfs) kiểm soát quyền truy cập theo UID và dễ làm mới hơn khi xoay vòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn bảo vệ private key và client secret khi lưu trữ, backup và khôi phục bằng KMS, HSM hoặc cơ chế quản lý khóa phù hợp ra sao?"
+        knowledge: "Bảo vệ mật mã cho vật liệu khóa và bí mật: dùng KMS/HSM để bảo vệ khóa gốc (envelope encryption) và thực hiện thao tác ký mà không xuất lộ private key ra ngoài ranh giới phần cứng/dịch vụ khóa; tách quyền khôi phục backup với quyền giải mã để bản sao lưu không trở thành điểm rò rỉ credential."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn tách quyền quản trị secret khỏi quyền sử dụng secret để người vận hành không thể tùy ý đọc credential của mọi workload như thế nào?"
+        knowledge: "Phân tách nhiệm vụ trong Secret Manager/Vault: người quản trị hạ tầng có thể tạo đường dẫn, cấu hình chính sách hoặc kích hoạt xoay vòng (metadata/lifecycle management) nhưng bị chặn quyền đọc giá trị plaintext của secret ứng dụng, trong khi chỉ workload được xác thực mới có quyền giải mã/đọc giá trị thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Xoay vòng credential, xử lý rò rỉ và thu hồi khẩn cấp"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế rotation cho API key hoặc client secret mà không làm gián đoạn workload đang chạy ra sao?"
+        knowledge: "Cơ chế xoay vòng không gián đoạn (zero-downtime rotation): hệ thống phát hành hỗ trợ tồn tại đồng thời ít nhất hai phiên bản credential hợp lệ (dual-credential/grace period), tự động cập nhật secret mới vào kho lưu trữ và thông báo/đồng bộ cho workload tải lại mà không cần dừng dịch vụ đột ngột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn triển khai giai đoạn overlap giữa credential cũ và mới, xác minh consumer đã chuyển đổi rồi thu hồi credential cũ như thế nào?"
+        knowledge: "Quy trình 4 bước trong cửa sổ overlap: (1) tạo và kích hoạt credential mới song song credential cũ, (2) phân phối credential mới và reload consumer theo lô, (3) giám sát log/metric xác nhận lưu lượng chỉ còn dùng key ID mới, và (4) vô hiệu hóa rồi xóa credential cũ sau khi hết lưu lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xoay vòng certificate hoặc key pair khi nhiều instance và vùng triển khai có lịch cập nhật khác nhau như thế nào?"
+        knowledge: "Nguyên tắc xoay vòng khóa bất đối xứng và chứng thư phân tán: cập nhật trước truststore/JWKS chứa cả khóa công khai cũ và mới trên toàn bộ verifier/server ở mọi vùng trước khi phát hành và chuyển sang ký bằng private key mới, sau đó mới gỡ khóa cũ khi mọi chứng thư/token cũ đã hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định tần suất rotation dựa trên thời hạn credential, mức độ nhạy cảm, khả năng phát hiện xâm phạm và chi phí vận hành ra sao?"
+        knowledge: "Tiêu chí cân bằng chu kỳ xoay vòng: mức độ nhạy cảm dữ liệu/đặc quyền của service account, loại credential (ngắn hạn tự động xoay theo giờ/ngày vs tĩnh dài hạn), khả năng tự động hóa không cần can thiệp tay và mức độ phủ của hệ thống phát hiện xâm phạm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xử lý trường hợp credential bị lộ trong repository hoặc log bằng cách thu hồi, thay thế và xác định phạm vi ảnh hưởng như thế nào?"
+        knowledge: "Quy trình ứng phó rò rỉ bí mật: đánh giá tính khẩn cấp để xoay vòng và thu hồi ngay credential bị lộ (kể cả khi đã xóa commit vì dữ liệu có thể đã bị sao chép), rà soát audit log trong suốt khoảng thời gian từ lúc lộ đến lúc thu hồi để xác định truy cập trái phép và dọn sạch lịch sử repository/log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn ngăn secret xuất hiện trong application log, audit event, trace, crash dump và thông báo lỗi như thế nào?"
+        knowledge: "Kỹ thuật chống rò rỉ bí mật qua telemetry: cấu hình lọc/che dấu (redaction/masking) tiêu chuẩn tại thư viện logging, API gateway và pipeline thu thập log cho header Authorization, tham số token/secret; tránh ghi toàn bộ request/env vào log lỗi hoặc trace và giới hạn quyền truy cập dữ liệu crash dump."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt rotation định kỳ với rotation khẩn cấp sau sự cố và xác định bằng chứng cần thu thập trước khi thu hồi ra sao?"
+        knowledge: "Khác biệt giữa xoay vòng định kỳ (có cửa sổ overlap để ưu tiên sẵn sàng) và xoay vòng khẩn cấp khi nghi ngờ xâm phạm (ưu tiên cắt đứt truy cập ngay, bỏ qua overlap); lưu giữ bằng chứng pháp chứng số (log sử dụng bất thường, phiên đang mở, snapshot cấu hình) trước khi xóa trạng thái cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế cơ chế thu hồi tức thời khi service account bị xâm phạm trong khi token hoặc session đã được phát hành vẫn còn hiệu lực như thế nào?"
+        knowledge: "Giới hạn của token tự chứa (stateless JWT) không tự hết hiệu lực trước thời điểm `exp` khi tài khoản bị khóa; biện pháp thu hồi tức thời gồm giữ TTL access token rất ngắn kết hợp Token Introspection/danh sách thu hồi phân tán, nâng phiên bản khóa ký hoặc phát hành cơ chế `not-before` tới gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định cách vô hiệu hóa đồng thời identity, credential, certificate, token và trust relationship khi xảy ra sự cố như thế nào?"
+        knowledge: "Kịch bản cắt đứt toàn diện (kill-switch playbook) cho service identity bị xâm phạm: vô hiệu hóa tài khoản gốc, xóa/thu hồi toàn bộ key và API secret, thu hồi chứng thư trên PKI hoặc rút khỏi trust bundle, hủy token/phiên hiện hành và gỡ bỏ liên kết federation để tránh kẻ tấn công tự cấp lại token mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Giám sát hành vi, kiểm toán và phát hiện lạm dụng"
+    questions:
+      - index: 0
+        question: "Bạn giám sát việc sử dụng service account bằng các thuộc tính actor, workload, resource, action, source và kết quả ra sao?"
+        knowledge: "Mô hình chuẩn hóa log kiểm toán cho danh tính máy: ghi nhận đầy đủ ngữ cảnh gồm định danh service account (`actor`), định danh workload/môi trường gọi, tài nguyên đích (`resource`), thao tác (`action`), địa chỉ nguồn/mạng (`source`) và kết quả cho phép/từ chối để phục vụ truy vết và tương quan sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xây dựng baseline hành vi để phát hiện service account truy cập tài nguyên mới, tăng đột biến hoặc hoạt động ngoài lịch dự kiến như thế nào?"
+        knowledge: "Phát hiện bất thường dựa trên hồ sơ hành vi đặc thù của máy (thường lặp lại và ổn định hơn con người): lập baseline về tập API/tài nguyên quen thuộc, tần suất gọi trung bình và khung giờ chạy (đặc biệt với batch job) để cảnh báo khi có truy cập tài nguyên lạ, tăng vọt lưu lượng hoặc chạy ngoài lịch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phát hiện credential của một workload bị sử dụng từ vị trí, mạng hoặc môi trường thực thi bất thường ra sao?"
+        knowledge: "Kỹ thuật phát hiện đánh cắp và dùng lại credential (credential exfiltration): đối chiếu nguồn gốc yêu cầu (IP nội bộ/VPC, ASN, vùng địa lý, TLS fingerprint hoặc claim môi trường workload) với danh sách mạng được phép của dịch vụ để phát hiện token/key bị mang ra ngoài chạy từ máy trạm hoặc hạ tầng lạ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế cảnh báo cho service account có quyền rộng, credential sắp hết hạn, key cũ còn hoạt động hoặc owner không xác định như thế nào?"
+        knowledge: "Giám sát chủ động vệ sinh danh tính (identity posture monitoring): tự động quét và cảnh báo sớm khi xuất hiện tài khoản có wildcard/admin role mới, credential sắp đến hạn xoay vòng, key cũ vẫn nhận lưu lượng sau khi quá hạn overlap hoặc tài khoản mất thông tin owner hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt lỗi xác thực bình thường với dấu hiệu dò credential, token replay hoặc lạm dụng danh tính máy như thế nào?"
+        knowledge: "Phân tích mẫu hình sự kiện bảo mật: phân biệt lỗi đơn lẻ sau triển khai (sai cấu hình cục bộ) với chuỗi thất bại liên tiếp từ nhiều nguồn (brute-force/spraying), cùng một token ngắn hạn hoặc jti được phát lại từ hai IP khác nhau (token replay) hay mật độ lỗi `403 Forbidden` bất thường khi dò quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn bảo đảm audit log phân biệt được service account với người dùng đã khởi tạo tác vụ và workload thực sự thực hiện hành động ra sao?"
+        knowledge: "Truyền tải chuỗi ngữ cảnh danh tính xuyên suốt chuỗi gọi dịch vụ (causation & correlation): kết hợp correlation ID, danh tính workload thực thi (subject/actor) và danh tính người khởi tạo ban đầu (`act`/delegation claim) vào cấu trúc audit log tại mọi điểm thực thi để tránh mất dấu ai đã kích hoạt tác vụ tự động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Rà soát quyền, tách nhiệm vụ và kiểm soát ranh giới tin cậy"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế access review định kỳ cho service account khi chủ sở hữu ứng dụng, dependency và quyền truy cập thường xuyên thay đổi như thế nào?"
+        knowledge: "Quy trình tái chứng nhận quyền định kỳ (periodic access recertification) cho danh tính phi con người: tự động tổng hợp bảng quyền hiện tại kèm dữ liệu sử dụng thực tế trong kỳ, gửi yêu cầu xác nhận tới owner hiện hành (và cơ chế leo thang nếu owner không phản hồi), rồi tự động thu hồi quyền không được tái phê duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định quyền nào không còn được sử dụng và loại bỏ permission dư thừa mà không làm gián đoạn workload hợp lệ ra sao?"
+        knowledge: "Phương pháp thu hẹp quyền an toàn (right-sizing permissions): đối chiếu quyền được cấp với quyền thực sự được dùng qua audit log trong cửa sổ quan sát đủ dài, mô phỏng/kiểm thử chế độ dry-run hoặc thu hồi từng bước các quyền không dùng đến kèm cơ chế hoàn tác nhanh nếu phát sinh lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn áp dụng separation of duties giữa người yêu cầu, người phê duyệt, người cấp quyền và người vận hành service identity như thế nào?"
+        knowledge: "Nguyên tắc phân tách nhiệm vụ (SoD) ngăn một cá nhân tự tạo tài khoản máy có đặc quyền cao rồi tự sử dụng: tách vai trò người gửi yêu cầu (dev), người phê duyệt quyền (owner dữ liệu/security), cơ chế thực thi cấp phát (pipeline tự động) và người vận hành hạ tầng không được phép đọc secret."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế break-glass access cho tác vụ tự động khẩn cấp và bảo đảm credential đặc quyền được giám sát, giới hạn thời gian ra sao?"
+        knowledge: "Thiết kế cơ chế khẩn cấp (break-glass) cho tự động hóa: tài khoản/quyền dự phòng chỉ kích hoạt khi có sự cố nghiêm trọng qua phê duyệt ngoài luồng hoặc đa chữ ký, cấp thời hạn cực ngắn, kích hoạt cảnh báo thời gian thực tới đội bảo mật, ghi nhận toàn bộ thao tác và bắt buộc xoay vòng credential ngay sau sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm soát việc con người mạo danh hoặc sử dụng trực tiếp service account để tránh né quy trình xác thực cá nhân như thế nào?"
+        knowledge: "Ngăn chặn lạm dụng service account làm tài khoản chia sẻ cho con người: loại bỏ hoàn toàn mật khẩu tương tác, chuyển sang workload identity/mTLS gắn chặt với hạ tầng thực thi, giới hạn nguồn gọi từ mạng/IP của workload, tách quyền đọc secret khỏi lập trình viên và cảnh báo khi credential dùng từ dải IP người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn quản lý ủy quyền khi một workload gọi dịch vụ khác thay mặt người dùng mà vẫn giữ được danh tính người khởi tạo và phạm vi quyền như thế nào?"
+        knowledge: "Mô hình truyền ngữ cảnh ủy quyền (on-behalf-of / delegation) so với mô hình service identity thuần túy: dùng cơ chế token exchange mang cả danh tính người dùng (`sub`) lẫn danh tính dịch vụ trung gian (`act`), kết hợp giao quyền (intersection of user and service permissions) để dịch vụ không thể nâng đặc quyền vượt quá người gọi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xử lý ranh giới tin cậy khi service account truy cập tài nguyên ở một tổ chức, cloud account hoặc tenant khác như thế nào?"
+        knowledge: "Kiểm soát truy cập xuyên ranh giới tổ chức/tenant (cross-account/cross-tenant trust): chỉ cấp quyền qua trust policy tường minh ở phía tài nguyên đích, bắt buộc có điều kiện định danh tenant/external ID chống tấn công confused deputy, từ chối ủy quyền rộng và giám sát độc lập ở cả hai đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm soát service identity của nhà cung cấp và đối tác bên ngoài để credential không tồn tại sau khi tích hợp hoặc hợp đồng kết thúc ra sao?"
+        knowledge: "Quản trị danh tính máy bên thứ ba (third-party machine identity): cấp tài khoản tách biệt theo từng đối tác với quyền tối thiểu và external ID/IP allowlist, bắt buộc gắn ngày hết hạn theo thời hạn hợp đồng hoặc tích hợp, ưu tiên liên kết OAuth/OIDC thay vì API key tĩnh và rà soát thu hồi ngay khi ngừng hợp tác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế quota, rate limit và giới hạn tài nguyên cho service account để credential bị lạm dụng không gây ảnh hưởng diện rộng như thế nào?"
+        knowledge: "Giới hạn bán kính thiệt hại khi danh tính máy bị lạm dụng hoặc gặp lỗi vòng lặp vô hạn: áp dụng rate limiting, quota theo số lượng request/dung lượng dữ liệu/tác vụ xóa trên mỗi client_id hoặc service identity tại API gateway và lớp dịch vụ, kết hợp circuit breaker khi vượt ngưỡng bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Kiểm thử chính sách, bảo vệ CI/CD, ứng phó sự cố và đo lường"
+    questions:
+      - index: 0
+        question: "Bạn kiểm thử authorization của service account bằng các trường hợp truy cập được phép, bị từ chối và vượt ranh giới môi trường ra sao?"
+        knowledge: "Phương pháp kiểm thử chính sách phân quyền tự động: xây dựng bộ test bao phủ ba nhóm ca kiểm thử gồm truy cập hợp lệ (positive), truy cập hành động/tài nguyên ngoài phạm vi (negative) và thử dùng token/identity của môi trường thấp truy cập tài nguyên production (cross-boundary)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm tra cấu hình policy-as-code để phát hiện service account có wildcard permission, quyền quản trị hoặc trust condition quá rộng như thế nào?"
+        knowledge: "Phân tích tĩnh và kiểm soát tuân thủ tự động (Policy-as-Code linting/OPA/static analysis) trong CI/CD: quét các định nghĩa IAM/RBAC/trust policy trước khi merge để chặn wildcard ở action/resource, quyền leo thang đặc quyền (`PassRole`/quản trị IAM) hoặc điều kiện federation thiếu ràng buộc `sub`/`aud`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá rủi ro khi service account credential được đóng gói trong image hoặc artifact có thể bị sao chép sang môi trường không tin cậy ra sao?"
+        knowledge: "Phân tích mô hình đe dọa khi nhúng secret vào artifact build: mọi thực thể có quyền kéo container image hoặc tải artifact từ registry đều có thể giải nén và trích xuất credential, khiến bí mật lan truyền ngoài kiểm soát vòng đời; nguyên tắc tuyệt đối là chỉ tiêm danh tính/secret tại thời điểm runtime."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn bảo vệ danh tính máy trong pipeline build và deploy để một job bị xâm phạm không thể lấy credential của các job khác như thế nào?"
+        knowledge: "Cô lập danh tính trong CI/CD pipeline: tách runner/môi trường thực thi theo từng mức độ tin cậy (PR từ ngoài vs deploy production), cấp secret theo phạm vi job/environment thay vì cấp chung toàn dự án, dùng OIDC token ngắn hạn gắn chặt với branch/environment có cổng phê duyệt và chặn truy cập secret từ các bước build không tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xây dựng quy trình ứng phó khi phát hiện một service account bị dùng trái phép để khoanh vùng workload, thu hồi quyền và bảo toàn bằng chứng ra sao?"
+        knowledge: "Quy trình ứng phó sự cố (Incident Response Playbook) cho danh tính máy bị xâm phạm: cô lập mạng/workload nghi nhiễm, bảo toàn bằng chứng (snapshot bộ nhớ/tiến trình, trích xuất audit log và danh sách token/phiên), thu hồi tức thời danh tính/credential/trust, đánh giá phạm vi dữ liệu bị truy cập và khôi phục bằng danh tính sạch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định các chỉ số để đo chất lượng quản trị service account như tỷ lệ có owner, credential quá hạn, quyền dư thừa và thời gian thu hồi như thế nào?"
+        knowledge: "Hệ thống chỉ số đo lường hiệu quả quản trị danh tính phi con người (IAM KPI/KRI): tỷ lệ service account có owner hợp lệ, tỷ lệ sử dụng xác thực không secret tĩnh (workload federation/mTLS), số lượng credential quá hạn xoay vòng, tỷ lệ quyền dư thừa chưa sử dụng, và thời gian trung bình để phát hiện và thu hồi (MTTD/MTTR) khi sự cố hoặc ngừng dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []

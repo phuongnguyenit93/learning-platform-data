@@ -1,0 +1,1651 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan OpenTelemetry và chiến lược triển khai"
+    questions:
+      - index: 0
+        question: "Bạn giải thích mục tiêu của OpenTelemetry trong việc quan sát một yêu cầu đi qua nhiều dịch vụ như thế nào?"
+        knowledge: "Hiểu mục tiêu chuẩn hóa của OpenTelemetry: cung cấp bộ API, SDK, quy ước đặt tên và giao thức xuất OTLP thống nhất để thu thập traces, metrics, logs có liên kết ngữ cảnh xuyên suốt các dịch vụ đa ngôn ngữ mà không bị khóa chặt vào nhà cung cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt vai trò của traces, metrics và logs khi chẩn đoán sự cố ứng dụng ra sao?"
+        knowledge: "Phân tách thế mạnh từng tín hiệu: metrics đo xu hướng tổng hợp, tỷ lệ lỗi và độ bão hòa với chi phí thấp; traces phác họa đường đi và độ trễ từng hop của một request cụ thể; logs ghi chi tiết ngữ cảnh nghiệp vụ và stack trace tại thời điểm xảy ra sự kiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn điểm instrument ưu tiên trong một luồng nghiệp vụ dựa trên mục tiêu chẩn đoán nào?"
+        knowledge: "Áp dụng nguyên tắc ưu tiên tại các ranh giới hệ thống (ingress/controller, outbound HTTP/gRPC client, database, message broker) và các chặng nghiệp vụ có rủi ro độ trễ hoặc lỗi cao thay vì instrument dàn trải mọi hàm nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn so sánh tự ghi log với triển khai distributed tracing để tìm nguồn gây chậm xuyên dịch vụ ra sao?"
+        knowledge: "Phân biệt log rời rạc (thiếu cấu trúc thời gian cha-con, khó đo song song và khoảng trống giữa hai dịch vụ nếu thiếu propagation đồng bộ) với distributed tracing tự động tính thời lượng từng span, dựng cây phụ thuộc và lộ rõ hop gây nghẽn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn mô tả các thành phần OpenTelemetry API, SDK, instrumentation và Collector liên hệ với nhau như thế nào?"
+        knowledge: "Nắm kiến trúc phân lớp OTel: API định nghĩa interface không phụ thuộc triển khai; SDK thực thi tạo/lọc/gom batch và xuất dữ liệu; thư viện instrumentation gắn vào framework dùng API; và Collector làm trung gian nhận, xử lý, định tuyến OTLP tới backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt telemetry được tạo trong ứng dụng với telemetry được thu nhận và xử lý bởi Collector ra sao?"
+        knowledge: "Phân định ranh giới trách nhiệm: ứng dụng chịu trách nhiệm sinh span/metric/log mang ngữ cảnh thực thi nội bộ và resource cơ bản; Collector tách rời việc nhận đa giao thức, làm giàu/lọc bỏ dữ liệu nhạy cảm, tail-sampling và retry đẩy tới nhiều backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định trường hợp nên dùng auto-instrumentation và trường hợp cần bổ sung instrumentation thủ công như thế nào?"
+        knowledge: "Cân nhắc độ phủ: auto-instrumentation (qua Java agent/starter) bao phủ nhanh tầng framework chuẩn (HTTP, JDBC, Kafka) mà không sửa code; manual instrumentation qua OTel API cần thiết khi muốn thêm custom span nghiệp vụ, business attributes hoặc truyền context qua luồng bất đồng bộ đặc thù."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá chi phí triển khai OpenTelemetry so với giá trị chẩn đoán thu được bằng những tiêu chí nào?"
+        knowledge: "Đánh giá trên hai chiều: chi phí tài nguyên ứng dụng (CPU/RAM agent, độ trễ khởi động), chi phí mạng/lưu trữ backend theo volume trace/cardinality metric, đối chiếu với mức giảm MTTR, khả năng tìm bottleneck liên dịch vụ và chuẩn hóa telemetry toàn tổ chức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn tổ chức kế hoạch đưa tracing vào hệ thống nhiều dịch vụ mà không yêu cầu thay đổi đồng loạt như thế nào?"
+        knowledge: "Vận dụng chiến lược rollout tăng dần (incremental adoption): chuẩn hóa W3C propagation tại gateway và các dịch vụ biên trước, triển khai Java agent cho luồng trọng yếu trước rồi mở rộng dần sang downstream mà vẫn giữ trace liên tục qua các hop đã gắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân biệt tính độc lập với vendor của OpenTelemetry với tính năng riêng của một backend quan sát ra sao?"
+        knowledge: "Hiểu ranh giới giữa lớp thu thập/vận chuyển chuẩn hóa (OTel API/SDK/OTLP giúp đổi backend chỉ bằng thay exporter trên Collector) với lớp lưu trữ, giao diện truy vấn, cảnh báo và phân tích riêng của từng nhà cung cấp backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định những tín hiệu quan sát cần thiết để theo dõi một transaction nghiệp vụ xuyên HTTP, message queue và database như thế nào?"
+        knowledge: "Kết hợp cả ba trụ cột xuyên chuỗi giao tiếp: propagation context qua HTTP headers và message headers (kèm span link nếu batch), span cho HTTP/producer/consumer/DB, metric RED/lag cho từng chặng và log chứa `trace_id` + mã nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn thiết kế quy ước đặt tên và quản lý cấu hình telemetry để nhiều đội cùng áp dụng ra sao?"
+        knowledge: "Dựa trên Semantic Conventions chuẩn của OpenTelemetry cho resource (`service.name`, `service.namespace`, `deployment.environment.name`) và tên attribute, cung cấp cấu hình Collector/starter dùng chung kèm kiểm tra linting trong CI để tránh phân mảnh tên trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xác định trình tự thử nghiệm instrumentation từ development đến production dựa trên các rủi ro nào?"
+        knowledge: "Đi theo từng tầng kiểm soát rủi ro: xác minh cấu trúc span và propagation ở local/test (in-memory exporter), kiểm tra hiệu năng/memory overhead ở staging dưới tải mô phỏng, rồi bật canary ở production với sampling an toàn và cơ chế tắt nhanh fail-open."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Mô hình Trace, Span, Event, Attribute và Span Link"
+    questions:
+      - index: 0
+        question: "Bạn giải thích ý nghĩa của trace, span, trace ID và span ID qua một yêu cầu thực tế như thế nào?"
+        knowledge: "Nắm mô hình đồ thị có hướng không chu trình (DAG) của OpenTelemetry: một Trace đại diện cho hành trình hoàn chỉnh qua `trace_id` 128-bit duy nhất; mỗi Span là một thao tác có `span_id` 64-bit, `parent_span_id`, mốc thời gian và metadata riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt root span với child span trong cấu trúc cây của một distributed trace ra sao?"
+        knowledge: "Phân biệt dựa vào `parent_span_id`: root span là điểm khởi đầu của trace (không có parent span ID, thường tại gateway hoặc job đầu tiên), còn mọi thao tác phát sinh bên trong đều là child span trỏ `parent_span_id` về span gọi nó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn mô tả quan hệ parent-child giữa các span khi một API gọi lần lượt nhiều dịch vụ như thế nào?"
+        knowledge: "Hiểu cơ chế lồng nhau theo thời gian và phân cấp: server span của API là cha của các client span gọi xuống dịch vụ A và B; mỗi client span lại là cha của server span tương ứng ở dịch vụ đích nhờ propagation context."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn giải thích sự khác nhau giữa span duration và thời gian xử lý tổng thể của một transaction ra sao?"
+        knowledge: "Phân biệt thời gian riêng của một đơn vị thao tác (`end_time - start_time` của span) với tổng thời lượng end-to-end của root span (hoặc tổng thời gian bao gồm cả phần đợi bất đồng bộ/queue tách rời qua span link)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định điểm bắt đầu và kết thúc span để thời lượng đo phản ánh đúng thao tác như thế nào?"
+        knowledge: "Nắm nguyên tắc bao trọn vòng đời thực thi: gọi `startSpan()` ngay trước khi tác vụ bắt đầu và đảm bảo gọi `span.end()` trong khối `finally` hoặc callback hoàn tất (sau khi tác vụ bất đồng bộ thực sự xong, không dùng auto-close sớm)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn chọn tên span ổn định và có ý nghĩa để tránh tạo quá nhiều loại span không cần thiết ra sao?"
+        knowledge: "Áp dụng quy tắc low-cardinality cho tên span: dùng tên thao tác khái quát hoặc route template (ví dụ `GET /orders/{id}`, `OrderService.create`) thay vì nhúng ID động hay tham số biến thiên vào span name."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt span name với các attribute mô tả thao tác trong quá trình thiết kế instrumentation như thế nào?"
+        knowledge: "Tách vai trò nhận diện nhóm thao tác (span name dùng để gom nhóm và đọc nhanh trên waterfall) với chi tiết biến thiên cụ thể của từng lần gọi (gắn vào key-value span attributes như `order.id`, `db.system`, `http.response.status_code`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định những thao tác nghiệp vụ nào nên tạo span riêng thay vì tận dụng span hiện có ra sao?"
+        knowledge: "Đánh giá theo giá trị chẩn đoán độ trễ: chỉ tạo child span mới cho ranh giới gọi ngoài, bước xử lý tốn tài nguyên/thời gian đáng kể hoặc nhánh dễ lỗi cần tách riêng timing; các mốc nhỏ tức thời bên trong dùng attribute hoặc event trên span hiện tại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt span kind CLIENT, SERVER, INTERNAL, PRODUCER và CONSUMER theo quan hệ giao tiếp như thế nào?"
+        knowledge: "Hiểu ngữ nghĩa `SpanKind` giúp backend dựng bản đồ phụ thuộc chính xác: `SERVER`/`CLIENT` cho cặp yêu cầu-phản hồi đồng bộ qua mạng; `PRODUCER`/`CONSUMER` cho gửi-nhận bất đồng bộ qua broker; `INTERNAL` cho thao tác nội bộ trong một tiến trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế các span khi một HTTP request đi qua controller, service, repository và database ra sao?"
+        knowledge: "Cân bằng giữa auto-instrumentation (đã có `SERVER` span ở tầng web và `CLIENT` span ở tầng JDBC/DB) với `INTERNAL` span tùy chọn ở tầng service nghiệp vụ trọng yếu, tránh bọc quá nhiều span thừa ở từng hàm getter/mapper."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn giải thích một trace có thể chứa nhiều span chạy song song thay vì chỉ có một chuỗi gọi tuần tự như thế nào?"
+        knowledge: "Hiểu biểu đồ waterfall hỗ trợ thực thi đồng thời: một parent span có thể kích hoạt nhiều child span cùng thời điểm (ví dụ fan-out gọi song song nhiều microservice qua `CompletableFuture`), có khoảng thời gian chồng lấn nhau trên trục thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xác định nguyên nhân thời lượng tổng các span lớn hơn thời lượng của root span ra sao?"
+        knowledge: "Nhận diện hai nguyên nhân chính: các child span chạy song song (thời gian chồng lấn bị cộng nhiều lần khi cộng dồn thô) hoặc thao tác bất đồng bộ fire-and-forget hoàn thành sau khi root span đã trả response kết thúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn phân tích khoảng thời gian trống giữa các span để phát hiện một bước chưa được instrument như thế nào?"
+        knowledge: "Đọc khoảng trắng (uninstrumented gap) trên biểu đồ thác: khoảng trễ giữa lúc cha bắt đầu tới lúc con đầu tiên chạy (hoặc giữa hai con liên tiếp, hay chênh giữa client span và server span) chỉ ra công việc nội bộ chưa instrument, lock/queue hoặc độ trễ mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xác định thời điểm nên tạo span event thay vì tạo thêm child span như thế nào?"
+        knowledge: "Phân biệt điểm thời gian tức thời (point-in-time occurrence không có duration riêng như cache miss, retry attempt, checkpoint, exception) dùng Span Event trên span hiện tại, khác với thao tác có thời lượng đo được cần Child Span."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn thiết kế event cho một thao tác retry để giữ đủ bối cảnh mà không tạo tín hiệu nhiễu ra sao?"
+        knowledge: "Dùng event hoặc child span cho từng lần thử kèm attributes có kiểm soát (`retry.attempt`, `error.type`, `backoff_ms`), tránh tạo hàng trăm event lặp vô nghĩa khi vòng lặp ngắn và giữ số lượng event trong giới hạn SpanLimits."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn phân biệt ghi exception event với đặt span status khi ứng dụng gặp lỗi như thế nào?"
+        knowledge: "Hiểu hai thao tác độc lập trong OTel API: `span.recordException(ex)` ghi lại một event chứa stack trace/class/message phục vụ debug, còn `span.setStatus(StatusCode.ERROR, ...)` mới đánh dấu trạng thái thất bại của span dùng cho lọc lỗi và tính chỉ số."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn quyết định khi nào đánh dấu span status ERROR dựa trên kết quả và ngữ nghĩa của thao tác ra sao?"
+        knowledge: "Vận dụng quy ước OpenTelemetry: chỉ đặt `StatusCode.ERROR` khi thao tác thất bại thực sự về mặt kỹ thuật hoặc hợp đồng dịch vụ không hoàn thành (mặc định là `UNSET`, chỉ đặt `OK` khi muốn khẳng định ghi đè thành công rõ ràng, không dùng cho lỗi nghiệp vụ đã xử lý bình thường)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn đánh giá vì sao một HTTP 4xx không phải lúc nào cũng đồng nghĩa span lỗi hệ thống ra sao?"
+        knowledge: "Theo Semantic Conventions HTTP: ở phía `SERVER` span, mã 4xx thường là lỗi từ đầu vào client (như 400, 404, 401) nên server span giữ status `UNSET` (tránh báo giả sự cố server), trong khi ở phía `CLIENT` span gọi đi nhận 4xx lại thường đánh dấu `ERROR`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sử dụng attribute để mô tả loại thao tác, kết quả và thành phần đích mà không đưa dữ liệu nhạy cảm vào trace như thế nào?"
+        knowledge: "Chọn metadata kỹ thuật và định danh nội bộ an toàn (loại thao tác, mã trạng thái, host/service đích, tenant ID nội bộ) tuân thủ giới hạn độ dài/số lượng attribute của SDK và loại bỏ token, mật khẩu, PII khỏi giá trị attribute."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn xác định các span attribute cần giữ ổn định khi ứng dụng thay đổi phiên bản như thế nào?"
+        knowledge: "Gắn kết khóa attribute theo chuẩn Semantic Conventions hoặc từ điển dữ liệu nội bộ cố định thay vì đặt tên theo tên biến/class nhất thời dễ refactor, giúp các dashboard, truy vấn lọc và tail-sampling rule hoạt động liên tục qua nhiều bản release."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn đánh giá tác động của attribute có cardinality cao lên lưu trữ và khả năng tìm kiếm trace ra sao?"
+        knowledge: "Phân biệt trace với metrics: trace vốn lưu theo từng request nên chấp nhận ID định danh chi tiết trong attribute, nhưng việc gắn quá nhiều attribute biến thiên hoặc index mọi giá trị high-cardinality ở backend vẫn làm phình chỉ mục tìm kiếm và chi phí lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn thiết kế span link để liên hệ các thao tác không có quan hệ parent-child trực tiếp như thế nào?"
+        knowledge: "Hiểu vai trò của `Span Link`: lưu tham chiếu tới `SpanContext` của một hoặc nhiều span khác khi quan hệ là nhiều-một (batch consumer), một-nhiều (fan-out tách rời) hoặc tiếp nối workflow dài qua hàng đợi mà không ép lồng thành một cây đơn lẻ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        question: "Bạn phân biệt span link với parent-child trong trường hợp một job xử lý nhiều thông điệp đầu vào ra sao?"
+        knowledge: "Hiểu giới hạn mô hình cây: mỗi span chỉ có duy nhất một `parent_span_id`, nên khi một batch consumer gộp 50 message từ 50 trace khác nhau, phải tạo trace mới cho batch (hoặc chọn 1) và gắn 50 context đầu vào bằng `Span Link`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 23
+        question: "Bạn tổ chức trace của một batch xử lý nhiều bản ghi để tránh tạo cây span quá lớn như thế nào?"
+        knowledge: "Tránh tạo 1 span cho mỗi bản ghi trong batch hàng nghìn phần tử (gây tràn giới hạn span per trace, tốn RAM/network): chỉ tạo span ở cấp batch hoặc sub-batch, ghi tổng số bản ghi/lỗi qua attributes và chỉ tạo event/span riêng cho các phần tử lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 24
+        question: "Bạn xác định cách thể hiện fan-out và fan-in khi một request khởi chạy nhiều tác vụ song song như thế nào?"
+        knowledge: "Với fan-out đồng bộ (đợi kết quả trả về ngay), mỗi nhánh là một child span cùng chung parent; với fan-out/fan-in bất đồng bộ qua nhiều worker độc lập, bước tổng hợp fan-in tạo span mới liên kết lại các nhánh đã hoàn thành bằng `Span Link`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 25
+        question: "Bạn lựa chọn mức chi tiết của span cho một vòng lặp lớn mà không làm tăng chi phí instrumentation quá mức ra sao?"
+        knowledge: "Áp dụng nguyên tắc gom nhóm thay vì tạo span theo từng vòng lặp (per-iteration): bao trọn vòng lặp trong một span tổng hợp kèm attribute đếm số lần lặp/số bản ghi xử lý, hoặc chỉ đo chi tiết khi vòng lặp có gọi I/O ngoài đáng kể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 26
+        question: "Bạn kiểm tra một trace có phản ánh đúng quan hệ giữa các dịch vụ bằng những dấu hiệu nào?"
+        knowledge: "Kiểm chứng tính toàn vẹn cây trace: chỉ có một root span hợp lệ, mọi child span đều có `parent_span_id` tồn tại trong trace, `SpanKind` đúng cặp (`CLIENT`->`SERVER`, `PRODUCER`->`CONSUMER`), mốc thời gian hợp lý và không có gap bất thường chưa giải thích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Context Propagation qua HTTP, Messaging và Async/Reactive"
+    questions:
+      - index: 0
+        question: "Bạn giải thích context propagation khác gì với việc chỉ gắn cùng trace ID trong log như thế nào?"
+        knowledge: "Phân biệt cơ chế truyền ngữ cảnh thực thi chuẩn hóa (mang đồng thời `trace_id`, `parent_span_id`, `trace_flags` và `tracestate` để dựng đúng cây cha-con và giữ nhất quán quyết định sampling) với việc chỉ chuyển chuỗi correlation ID rời rạc trong log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn mô tả trace context được truyền qua HTTP header giữa client và server ra sao?"
+        knowledge: "Hiểu chu trình `TextMapPropagator`: ở phía gọi (client), `inject` tuần tự hóa `Context` hiện hành thành các cặp header HTTP (`traceparent`, `tracestate`); ở phía nhận (server), `extract` đọc lại header để khởi tạo server span làm con của client span."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn giải thích vai trò của traceparent và tracestate trong W3C Trace Context như thế nào?"
+        knowledge: "Nắm chuẩn W3C Trace Context: `traceparent` mang định danh cốt lõi chuẩn hóa xuyên nền tảng (`version-trace_id-parent_id-trace_flags`), còn `tracestate` là danh sách cặp key-value tùy chọn giúp mang thông tin bổ sung riêng theo hệ thống/vendor dọc theo đường truyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định những trường nào của traceparent cần kiểm tra khi một trace bị đứt giữa hai dịch vụ ra sao?"
+        knowledge: "Kiểm tra định dạng 4 phần của `traceparent` (`00-<32-hex-trace-id>-<16-hex-span-id>-<2-hex-flags>`): xác minh header có tới được downstream không, `trace_id` không toàn số 0, `parent_id` khớp với client span của upstream và cờ sampling (`01` vs `00`) hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt trace ID, parent span ID và trace flags khi nhận một context từ upstream như thế nào?"
+        knowledge: "Hiểu chức năng ba thành phần trong context nhận về: `trace_id` giữ nguyên suốt giao dịch để gom chung vết, `parent_span_id` xác định đúng nút cha trực tiếp ở hop trước, và `trace_flags` (bit sampled) điều khiển quyết định ParentBased sampling."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế bước inject context ở client và extract context ở server trong chuỗi HTTP như thế nào?"
+        knowledge: "Nắm cách dùng `ContextPropagators` kết hợp `TextMapSetter` (ghi header vào outgoing request sau khi start `CLIENT` span) và `TextMapGetter` (đọc case-insensitive header từ incoming request trước khi start `SERVER` span với `setParent(extractedContext)`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định điều gì xảy ra khi downstream không nhận được header propagation từ upstream ra sao?"
+        knowledge: "Hiểu hành vi fallback khi `extract` không tìm thấy context hợp lệ: dịch vụ downstream tự khởi tạo một `trace_id` mới hoàn toàn (root span mới), khiến một giao dịch bị xẻ thành hai trace tách biệt không thể nối chuỗi trên waterfall."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá rủi ro tạo root span mới cho mỗi dịch vụ dù request thực tế thuộc cùng một transaction như thế nào?"
+        knowledge: "Nhận diện tác hại của đứt context: mất khả năng nhìn đường găng end-to-end, không thể biết hop nào ở downstream làm chậm edge, biểu đồ service dependency map bị sai lệch và không thể truy vết lỗi xuyên suốt chỉ từ một `trace_id`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kiểm tra tương thích khi hệ thống đang dùng nhiều định dạng propagation khác nhau bằng cách nào?"
+        knowledge: "Xác định các chuẩn header đang lưu hành giữa các dịch vụ/gateway (W3C `traceparent`, Zipkin `b3`/`X-B3-*`, Jaeger `uber-trace-id`) bằng cách kiểm tra cấu hình `OTEL_PROPAGATORS` và capture HTTP headers thực tế tại ranh giới hai dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn lựa chọn composite propagator để hỗ trợ các dịch vụ đang chuyển đổi định dạng trace context như thế nào?"
+        knowledge: "Hiểu cơ chế `TextMapPropagator.composite(...)` (hoặc liệt kê nhiều giá trị trong `OTEL_PROPAGATORS=tracecontext,baggage,b3multi`): hỗ trợ đọc được nhiều định dạng trong giai đoạn di trú và phát hành dần sang chuẩn W3C thống nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phân biệt trace context và baggage theo mục đích truyền thông tin xuyên dịch vụ ra sao?"
+        knowledge: "Phân tách hai lớp dữ liệu truyền qua mạng: `TraceContext` mang thông tin kỹ thuật định tuyến đồ thị trace (`trace_id`, `span_id`, flags), còn `Baggage` mang cặp key-value ngữ cảnh ứng dụng/nghiệp vụ đi xuyên mọi hop để các dịch vụ sau đọc làm attribute hoặc định tuyến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn quyết định dữ liệu nghiệp vụ nào có thể đặt trong baggage mà không gây rò rỉ hoặc tăng header size như thế nào?"
+        knowledge: "Áp dụng kỷ luật tối giản với baggage: chỉ truyền khóa định danh nội bộ nhỏ gọn cần cho chẩn đoán đa tầng (như `tenant.id`, `canary.group`), giới hạn kích thước tổng header tránh vượt buffer proxy và không đưa PII, email hay token bảo mật vào baggage."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn kiểm soát baggage đến từ client không đáng tin cậy trước khi dùng trong xử lý ứng dụng ra sao?"
+        knowledge: "Hiểu rủi ro bảo mật ở biên (header injection): không cho phép client bên ngoài tự truyền `baggage` qua gateway vào nội bộ (lọc/tước bỏ tại ingress), hoặc xác thực chặt và không bao giờ dùng giá trị baggage cho quyết định phân quyền/logic nghiệp vụ nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn đánh giá ảnh hưởng của header lớn hoặc bị proxy loại bỏ tới propagation như thế nào?"
+        knowledge: "Nhận thức giới hạn kích thước header HTTP ở reverse proxy/CDN/gateway (4KB–8KB) và quy tắc lọc header không chuẩn: `baggage` quá phình to có thể gây lỗi 431 hoặc bị gateway cắt bỏ kèm theo mất cấu hình truyền tiếp `traceparent`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn xác định cách truyền trace context qua Kafka, RabbitMQ hoặc hệ thống nhắn tin có message headers ra sao?"
+        knowledge: "Nắm cơ chế `inject` context vào `RecordHeaders` của Kafka hoặc AMQP properties của RabbitMQ ngay trước khi `PRODUCER` gửi bản tin, tương ứng với bước `extract` từ headers đó ở phía `CONSUMER` khi nhận bản tin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn thiết kế bước extract context khi consumer nhận một message được sản xuất ở dịch vụ khác như thế nào?"
+        knowledge: "Thực hiện `extract` từ headers của từng message nhận được trước khi tạo `CONSUMER` span, đặt `SpanKind.CONSUMER`, liên kết `parent` (nếu xử lý đơn lẻ) hoặc `SpanLink` (nếu xử lý lô), và kích hoạt `Scope` trong quá trình xử lý message."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn phân biệt propagation của một message đơn với propagation trong một batch chứa nhiều message ra sao?"
+        knowledge: "Hiểu sự khác biệt về quan hệ cây: xử lý đơn lẻ dùng quan hệ parent-child 1-1 trực tiếp với producer span; xử lý lô (batch poll nhiều record từ nhiều producer) không thể có nhiều cha cho 1 span xử lý batch nên cần tách dùng Span Link."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sử dụng span links trong tình huống xử lý hàng loạt message có nhiều context cha như thế nào?"
+        knowledge: "Áp dụng chuẩn messaging Semantic Conventions: lặp qua từng record trong batch để `extract` `SpanContext` tương ứng và truyền vào `spanBuilder.addLink(ctx)` của span `process` cấp batch (hoặc span con cho từng bản ghi nếu cần tách lỗi)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn mô tả cách context bị mất khi tác vụ chuyển sang thread mới mà không được truyền tường minh ra sao?"
+        knowledge: "Hiểu nguyên lý `ContextStorage` mặc định trong Java dựa trên `ThreadLocal`: khi ứng dụng nộp Runnable/Callable sang thread pool khác hoặc chạy callback ở worker thread mới, thread đích không có sẵn `Context` của thread gốc nếu không được bọc truyền qua."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn thiết kế truyền context qua ExecutorService và CompletableFuture trong Java như thế nào?"
+        knowledge: "Sử dụng cơ chế bọc context tường minh của OTel API (`Context.current().wrap(executorService)` hoặc `Context.taskWrapping(...)`) để chụp `Context` tại thời điểm submit tác vụ và tự động `makeCurrent()`/`close()` trong suốt quá trình thực thi tác vụ bất đồng bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn kiểm tra ngữ cảnh span hiện hành ở một callback bất đồng bộ bằng cách nào?"
+        knowledge: "Kiểm tra `Span.current().getSpanContext()` (xác nhận `isValid()`, `traceId` và `spanId` có khớp span mong đợi hay đang trả về `InvalidSpanContext` toàn số 0) ngay bên trong thân callback hoặc xác minh MDC `trace_id` ở dòng log đầu tiên của callback."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn xác định rủi ro kết thúc span trước khi một công việc bất đồng bộ thực sự hoàn tất ra sao?"
+        knowledge: "Hiểu lỗi phổ biến dùng `try-with-resources` hoặc kết thúc span ngay sau khi gọi phương thức trả về `CompletableFuture`/`Mono`: span ghi thời lượng vài micro-giây (chỉ đo thời gian khởi tạo future) và bỏ lỡ toàn bộ lỗi/thời gian thực thi xảy ra trong chuỗi `.thenApply`/`.whenComplete`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        question: "Bạn thiết kế quản lý scope và vòng đời span trong Java để tránh context bị giữ hoặc giải phóng sai như thế nào?"
+        knowledge: "Phân tách hai vòng đời độc lập: `Scope` (gắn `Context` vào thread hiện tại, luôn phải đóng đúng trên chính thread đã mở qua `try (Scope scope = span.makeCurrent())`) với `Span` (`span.end()` chỉ gọi khi công việc thực sự hoàn tất, có thể ở thread khác)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 23
+        question: "Bạn phát hiện lỗi context leak giữa các request khi dùng thread pool tái sử dụng như thế nào?"
+        knowledge: "Nhận diện triệu chứng quên đóng `Scope`: một thread được tái sử dụng cho request sau vẫn giữ `Context` cũ khiến span của request B bị gắn nhầm làm con của request A (hoặc dòng log nền mang `trace_id` cũ); bật kiểm tra strict scope / debug context leak của Java agent để phát hiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 24
+        question: "Bạn kiểm tra propagation khi ứng dụng dùng Reactor và thực thi qua nhiều scheduler khác nhau ra sao?"
+        knowledge: "Hiểu thách thức chuyển thread liên tục trong Reactive Streams (`publishOn`/`subscribeOn`): kiểm tra cấu hình `Hooks.enableAutomaticContextPropagation()` (Micrometer Context Propagation + OTel instrumentation) để đảm bảo `Context` được nạp lại mỗi khi operator đổi thread."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 25
+        question: "Bạn phân biệt Java ThreadLocal context với Reactor Context khi instrument luồng phản ứng như thế nào?"
+        knowledge: "Phân biệt cơ chế lưu trữ: `ThreadLocal` gắn theo từng OS thread (dễ gãy khi một luồng xử lý luân phiên nhiều Mono/Flux), còn `Reactor Context` gắn bất biến theo từng `Subscriber` dọc theo chuỗi pipeline reactive và được khôi phục sang ThreadLocal tại điểm thực thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 26
+        question: "Bạn tổ chức trace của một chuỗi reactive không đồng bộ để tránh tạo span không đúng thời điểm ra sao?"
+        knowledge: "Phân biệt thời điểm assembly (lúc dựng đồ thị `Mono`/`Flux`) với thời điểm subscription/execution (lúc dữ liệu thực sự chạy): chỉ khởi tạo span trong `Mono.defer` / `doOnSubscribe` / operator hook và chỉ gọi `span.end()` tại `doFinally` (`onComplete`/`onError`/`cancel`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 27
+        question: "Bạn đánh giá việc thay đổi thread hoặc dùng virtual threads ảnh hưởng tới cách giữ context như thế nào?"
+        knowledge: "Hiểu cách Virtual Threads (Java 21+) tương tác với `ThreadLocal` và `ScopedValue`: mỗi virtual thread vẫn có `ThreadLocal` riêng nhưng số lượng cực lớn dễ làm phình bộ nhớ nếu lưu đối tượng nặng, đồng thời khi nộp tác vụ qua executor vẫn phải dùng context wrapping để truyền sang virtual thread con."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 28
+        question: "Bạn xác định cách kiểm tra propagation qua gRPC metadata trong một ứng dụng Java ra sao?"
+        knowledge: "Kiểm tra tầng `ClientInterceptor` (inject `traceparent` vào `io.grpc.Metadata` của `Metadata.Key`) và `ServerInterceptor` (extract từ incoming `Metadata` và gắn vào gRPC `Context`), hoặc xác nhận thư viện gRPC auto-instrumentation của OTel đang bật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 29
+        question: "Bạn thiết kế truyền context cho scheduled job không có request HTTP khởi đầu như thế nào?"
+        knowledge: "Tạo mới một root span (`SpanKind.INTERNAL`) cho mỗi lần kích hoạt cron/scheduled job, kích hoạt `makeCurrent()` để mọi lời gọi downstream (DB, HTTP, Kafka) và log trong job tự động chia sẻ chung `trace_id`, kèm attributes nhận diện job name và run ID."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 30
+        question: "Bạn xác định cách tạo trace mới hoặc liên kết trace cũ khi một job được chạy lại sau thất bại ra sao?"
+        knowledge: "Cân nhắc thiết kế trace cho retry độc lập/bất đồng bộ: mỗi lần chạy lại nên tạo một trace mới để tránh làm trace cũ kéo dài vô hạn hoặc khó vẽ timeline, đồng thời lưu `SpanContext` của lần chạy trước để gắn qua `Span Link` cùng thuộc tính `job.attempt`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 31
+        question: "Bạn kiểm tra trace context có còn chính xác sau retry và redelivery của message queue như thế nào?"
+        knowledge: "Xác nhận message headers ban đầu (`traceparent`) được giữ nguyên khi broker đưa vào hàng đợi retry hoặc DLQ, và khi consumer nhận lại bản tin redelivered phải phân biệt rõ giữa việc nối tiếp trace gốc (nếu retry nhanh) hay tạo trace mới gắn `Span Link` kèm trạng thái redelivery."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 32
+        question: "Bạn thiết kế định danh nghiệp vụ riêng với trace ID để chẩn đoán giao dịch kéo dài qua nhiều giờ như thế nào?"
+        knowledge: "Tách vai trò hai định danh: `trace_id` dùng cho từng chặng thực thi kỹ thuật ngắn hạn (hàng mili-giây đến phút), còn `business_correlation_id` (như `order.id`, `workflow.id`) gắn làm span/log attribute xuyên suốt nhiều trace rời rạc được nối lại bằng `Span Link`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 33
+        question: "Bạn xác định khi nào không nên cố giữ một trace duy nhất cho một workflow chạy trong nhiều ngày ra sao?"
+        knowledge: "Hiểu giới hạn lưu trữ và hiển thị của backend tracing: một trace kéo dài nhiều giờ/ngày sẽ vượt quá thời gian giữ buffer của tail sampling, khó dựng biểu đồ thác trên UI và dễ chạm giới hạn kích thước; cần tách từng bước thành trace riêng liên kết qua `Span Link` và business ID."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Tích hợp Java Agent, SDK và Instrumentation trong Spring Boot"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt OpenTelemetry Java agent với cấu hình SDK trực tiếp trong mã nguồn như thế nào?"
+        knowledge: "So sánh hai mô hình tích hợp: Java agent dùng bytecode manipulation tại runtime (`-javaagent`) không cần sửa code nhưng khó tùy biến sâu và thêm chi phí startup/classloading; SDK/Starter nhúng trong dependencies giúp kiểm soát cấu hình bằng code, thân thiện GraalVM native image và dễ unit test."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn cách triển khai OpenTelemetry Java agent cho ứng dụng Spring Boot mà giảm thay đổi code ra sao?"
+        knowledge: "Nắm cách gắn `-javaagent:opentelemetry-javaagent.jar` qua `JAVA_TOOL_OPTIONS` hoặc Dockerfile entrypoint kết hợp cấu hình bằng biến môi trường `OTEL_*`, đạt được auto-instrumentation cho HTTP, JDBC, Kafka, logging MDC mà không cần động vào source code."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm tra agent có được nạp đúng lúc JVM khởi động và gắn instrumentation vào các thư viện như thế nào?"
+        knowledge: "Xác minh qua cờ debug/log khởi động của agent (như `OTEL_JAVAAGENT_DEBUG=true`), kiểm tra các dòng log tải extension và match bytecode của các instrumentation module, cũng như đối chiếu dữ liệu span/metric thực tế xuất ra Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định những framework hoặc client nào đã được auto-instrument trước khi viết instrumentation thủ công ra sao?"
+        knowledge: "Kiểm tra danh sách thư viện hỗ trợ chính thức của OTel Java agent/starter (Spring WebMVC/WebFlux, RestTemplate, WebClient, JDBC, Kafka, Redis, Micrometer) và chạy trace thử một luồng end-to-end để thấy phần nào đã có span, phần nào còn khoảng trống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá nguy cơ tạo span trùng lặp khi bật đồng thời Java agent và instrumentation do ứng dụng tự thêm như thế nào?"
+        knowledge: "Nhận diện xung đột double instrumentation: khi chạy Java agent cùng Spring Boot starter hoặc tự viết filter/aspect bọc HTTP/Kafka giống hệt phạm vi agent đã gắn, hệ thống sẽ sinh hai span lồng nhau cho cùng một thao tác; cần tắt module trùng hoặc chỉ dùng OTel API (`GlobalOpenTelemetry`) để gắn thêm span/attribute."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn tổ chức phụ thuộc OpenTelemetry API và SDK trong dự án Maven hoặc Gradle theo hướng tương thích phiên bản ra sao?"
+        knowledge: "Sử dụng BOM (`opentelemetry-bom` / `opentelemetry-instrumentation-bom`) để khóa đồng bộ phiên bản toàn bộ artifact API, SDK, exporter và semantic conventions, tránh lỗi `NoSuchMethodError` hoặc lệch phiên bản khi các thư viện trung gian kéo transitive dependencies khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt sử dụng OpenTelemetry API để tạo span với trách nhiệm cấu hình exporter trong SDK như thế nào?"
+        knowledge: "Tách biệt rõ API vs SDK: mã nghiệp vụ/thư viện chỉ gọi `opentelemetry-api` (`Tracer`, `Span`, `Meter`) để tạo tín hiệu không phụ thuộc triển khai (nếu không có SDK sẽ thành no-op an toàn), còn `opentelemetry-sdk` đảm nhiệm sampler, processor, exporter và tài nguyên hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn quyết định khi nào ứng dụng chỉ phụ thuộc API để tránh gắn chặt vào một SDK cụ thể ra sao?"
+        knowledge: "Áp dụng nguyên tắc thư viện dùng chung và ứng dụng chạy Java agent: các thư viện dùng chung hoặc module nghiệp vụ chỉ nên import `opentelemetry-api` (hoặc `opentelemetry-instrumentation-annotations`) để Java agent/runtime của từng dịch vụ tự cung cấp SDK triển khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn lựa chọn cách sử dụng OpenTelemetry Spring Boot starter thay vì Java agent theo điều kiện triển khai nào?"
+        knowledge: "Cân nhắc các trường hợp ưu tiên Spring Boot starter: môi trường cấm `-javaagent` hoặc dùng GraalVM native image, cần tích hợp bean Spring tùy biến sâu (custom sampler/span processor bằng Java config), hoặc muốn kiểm soát chặt phụ thuộc compile-time."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm tra khả năng kết hợp hoặc xung đột của Spring Boot Actuator, Micrometer và OpenTelemetry như thế nào?"
+        knowledge: "Hiểu kiến trúc Spring Boot 3+ Observation (`micrometer-tracing-bridge-otel` vs `opentelemetry-spring-boot-starter`): kiểm tra xem metric và trace đang xuất qua đường nào (Prometheus scrape endpoint `/actuator/prometheus` hay OTLP push), tránh chạy song song hai cầu nối sinh metric/span trùng tên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thiết kế chiến lược instrumentation cho hệ thống Spring Boot đã dùng Micrometer metrics và tracing ra sao?"
+        knowledge: "Lập lộ trình hội tụ không gián đoạn: tận dụng cầu nối Micrometer-to-OTel (hoặc OTel Micrometer shim của Java agent) để giữ nguyên các custom `MeterRegistry`/`Observation` hiện có trong code, đồng thời chuẩn hóa đầu ra OTLP thống nhất sang Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xác định quy ước tài nguyên service.name và service.namespace để phân biệt các dịch vụ Spring Boot như thế nào?"
+        knowledge: "Đặt `service.name` định danh duy nhất logic của microservice (thường khớp `spring.application.name`, không gắn số pod/host) và `service.namespace` để gom nhóm theo domain/hệ thống, giúp phân biệt cùng tên dịch vụ ở các nhóm nghiệp vụ khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn khai báo service.version và deployment.environment.name phù hợp với quy trình release như thế nào?"
+        knowledge: "Tiêm tự động `service.version` từ artifact/Git SHA lúc build hoặc biến môi trường CI/CD, và `deployment.environment.name` (`dev`/`staging`/`prod`) từ hạ tầng triển khai để lọc trace theo bản phát hành và phát hiện hồi quy ngay sau deploy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn kiểm tra các cấu hình resource qua biến môi trường và cấu hình ứng dụng có được áp dụng đúng ra sao?"
+        knowledge: "Xác minh thứ tự ưu tiên cấu hình giữa `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES`, JVM `-Dotel.*` properties và `application.yml`, rồi kiểm tra resource attributes thực tế trên span/metric đầu tiên nhận được tại Collector hoặc debug log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn đánh giá sự khác nhau giữa cấu hình SDK trong mã nguồn và cấu hình qua biến môi trường ở production như thế nào?"
+        knowledge: "Cân nhắc tính linh hoạt vận hành: cấu hình qua biến môi trường/ConfigMap tuân thủ 12-Factor App giúp đổi endpoint, sampling rate hoặc bật tắt exporter mà không cần build lại jar; cấu hình bằng code phù hợp cho logic phức tạp như custom `SpanProcessor` hoặc bộ lọc riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn thiết kế khả năng bật, tắt hoặc đổi endpoint xuất telemetry mà không phải thay đổi logic nghiệp vụ ra sao?"
+        knowledge: "Tách rời hoàn toàn hạ tầng xuất telemetry khỏi nghiệp vụ qua cấu hình ngoài (`OTEL_SDK_DISABLED`, `OTEL_TRACES_EXPORTER`, `OTEL_EXPORTER_OTLP_ENDPOINT`) hoặc cấu hình endpoint trung gian trỏ tới local Collector gateway để có thể thay đổi đích đến động ở tầng hạ tầng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn xác định tác động khi một thư viện ứng dụng tự khởi tạo OpenTelemetry SDK riêng thay vì dùng cấu hình chung như thế nào?"
+        knowledge: "Nhận diện lỗi kiến trúc đa SDK: thư viện tự gọi `OpenTelemetrySdk.builder().build()` sẽ bỏ qua resource attributes, sampler và exporter chung của ứng dụng (hoặc gây lỗi `GlobalOpenTelemetry` đã được thiết lập), tạo dữ liệu rời rạc và rò rỉ thread exporter."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn kiểm tra global OpenTelemetry instance và tracer provider trong một ứng dụng Java để tránh cấu hình trùng lặp ra sao?"
+        knowledge: "Đảm bảo nguyên tắc single SDK initialization: nếu dùng Java agent hoặc Spring Boot starter thì chỉ lấy `GlobalOpenTelemetry.get()` hoặc inject bean `OpenTelemetry`, tránh gọi `buildAndRegisterGlobal()` nhiều lần gây ngoại lệ khởi tạo hoặc ghi đè cấu hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn chọn tracer name theo tên thư viện hoặc module để giúp người điều tra hiểu nguồn tạo span như thế nào?"
+        knowledge: "Nắm quy ước `InstrumentationScope`: truyền tên package/module/class đại diện (ví dụ `com.company.order.payment`) cùng phiên bản vào `getTracer(name, version)` để trên backend nhìn rõ span đến từ auto-instrumentation hay module nghiệp vụ nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn phân biệt tên instrumentation scope với resource service.name khi đọc dữ liệu trace ra sao?"
+        knowledge: "Phân tách hai khái niệm gắn trên mỗi span: `resource.service.name` cho biết tiến trình/microservice nào phát ra dữ liệu, còn `instrumentation.scope.name` cho biết thành phần/thư viện mã nguồn nào bên trong tiến trình đó đã tạo ra span."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn lựa chọn mức instrumentation tại controller, service, repository và external client theo tín hiệu cần thu thập như thế nào?"
+        knowledge: "Tránh tạo span quá dày làm phình trace: để auto-instrumentation phủ biên vào/ra (controller HTTP, external HTTP client, JDBC repository) và chỉ bổ sung span thủ công ở tầng service cho các nghiệp vụ phức tạp hoặc nhánh xử lý quan trọng cần tách timing."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn tạo custom span cho một thao tác nghiệp vụ quan trọng mà không nhân đôi span của HTTP server ra sao?"
+        knowledge: "Tạo span mới (`SpanKind.INTERNAL`) từ `Tracer` dùng chung gắn làm child của span hiện hành (`Span.current()`), hoặc chỉ gắn attributes/events nghiệp vụ lên chính HTTP server span hiện có nếu thao tác đó trùng khít toàn bộ vòng đời request."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        question: "Bạn xác định cách gắn attribute và event vào current span trong luồng xử lý Spring Boot như thế nào?"
+        knowledge: "Sử dụng `Span.current()` trong luồng đồng bộ (khi Scope đang active) để gọi `.setAttribute(...)` hoặc `.addEvent(...)`, bảo đảm kiểm tra dữ liệu an toàn và không ảnh hưởng nghiệp vụ nếu current span là non-recording/invalid."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 23
+        question: "Bạn tổ chức instrumentation bằng annotation hoặc interceptor khi nhiều phương thức có cùng quy tắc theo dõi ra sao?"
+        knowledge: "Tận dụng `@WithSpan` / `@SpanAttribute` của OpenTelemetry (hoặc Spring AOP interceptor / `@Observed`) để tách cross-cutting concern khỏi code nghiệp vụ, giúp áp dụng đồng nhất quy tắc đặt tên span, bắt exception và gắn tham số."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 24
+        question: "Bạn đánh giá rủi ro instrumentation dựa trên annotation bỏ sót phương thức được gọi nội bộ do cơ chế proxy của Spring như thế nào?"
+        knowledge: "Hiểu giới hạn Spring AOP proxy (self-invocation): khi phương thức A gọi trực tiếp phương thức B được gắn `@WithSpan` trong cùng một bean (`this.methodB()`), lời gọi không đi qua proxy nên Spring AOP bỏ qua (trừ khi dùng AspectJ weaving hoặc Java agent hỗ trợ trực tiếp bytecode `@WithSpan`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 25
+        question: "Bạn thiết kế trace cho request đi qua servlet filter, security filter và controller như thế nào?"
+        knowledge: "Đặt lớp extract context và khởi tạo `SERVER` span ở tầng ngoài cùng trước chuỗi filter bảo mật/logic để đo trọn thời gian (kể cả lỗi 401/403 bị chặn tại SecurityFilterChain), rồi cập nhật tên route (`http.route`) khi Spring MVC phân giải xong controller mapping."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 26
+        question: "Bạn phân biệt xử lý servlet truyền thống với Spring WebFlux khi lựa chọn cách instrument như thế nào?"
+        knowledge: "Phân biệt mô hình thread-per-request (Servlet dùng `ThreadLocal` `Scope` tự nhiên) với mô hình non-blocking reactive (WebFlux nhảy thread liên tục trên Netty event-loop, đòi hỏi Reactor Context Propagation và đóng span tại `doFinally` của `Mono`/`Flux`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 27
+        question: "Bạn xác định nơi đo thời gian transaction database và thời gian xử lý nghiệp vụ khi có JDBC span tự động ra sao?"
+        knowledge: "Phân tích ranh giới `@Transactional`: JDBC span tự động chỉ đo từng câu SQL đơn lẻ tới DB, không đo thời gian chờ acquire connection từ HikariCP hay thời gian commit/rollback hoặc logic Java giữa các câu query; cần span bao quanh hàm `@Transactional` hoặc metric pool để nhìn đủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 28
+        question: "Bạn kiểm tra câu lệnh SQL hoặc tham số nào cần được loại bỏ khỏi telemetry để tránh lộ dữ liệu nhạy cảm như thế nào?"
+        knowledge: "Hiểu cơ chế SQL sanitization mặc định của OTel JDBC instrumentation (thay hằng số literal thành `?` để tạo `db.statement` an toàn), đồng thời kiểm tra tắt việc thu query parameter chi tiết và không gắn dữ liệu PII/thẻ/bí mật từ query vào custom attributes."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 29
+        question: "Bạn đánh giá việc instrument HTTP client như RestTemplate, WebClient hoặc client khác cần kiểm tra propagation ra sao?"
+        knowledge: "Kiểm tra tính nhất quán giữa cách khởi tạo client bean và instrumentation: các client tạo mới bằng `new RestTemplate()`/`WebClient.create()` thay vì qua `RestTemplateBuilder`/`WebClient.Builder` của Spring có thể thiếu interceptor inject header `traceparent` nếu không dùng Java agent."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 30
+        question: "Bạn thiết kế trace khi ứng dụng gọi một API ngoài có timeout rồi retry nhiều lần như thế nào?"
+        knowledge: "Đảm bảo mỗi lần thử (attempt) mạng tạo một `CLIENT` span riêng (lưu mã lỗi/timeout và `http.request.resend_count`) nằm dưới một span cha nghiệp vụ bao trọn toàn bộ thao tác gọi, giúp phân biệt thời gian từng lần thử với tổng thời gian chờ của cả chuỗi retry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 31
+        question: "Bạn xác định cách thể hiện cache hit và cache miss trong trace mà tránh tạo quá nhiều span vô ích ra sao?"
+        knowledge: "Cân nhắc chi phí vs độ rõ: thao tác cache in-memory cực nhanh nên ghi bằng attribute (`cache.hit=true/false`) hoặc span event trên span xử lý hiện tại; chỉ tạo `CLIENT` span riêng khi gọi cache phân tán qua mạng (như Redis/Memcached) có độ trễ đáng kể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 32
+        question: "Bạn tổ chức tracing cho message producer và consumer trong ứng dụng Spring sử dụng Kafka như thế nào?"
+        knowledge: "Đảm bảo cả `KafkaTemplate`/Producer và `@KafkaListener`/Consumer đều tích hợp OTel propagation qua `RecordHeaders`: producer tạo span `PRODUCER` và inject `traceparent`, consumer extract từ header bản ghi để tạo span `CONSUMER` nối tiếp trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 33
+        question: "Bạn phân biệt span của thao tác publish với span xử lý message ở consumer như thế nào?"
+        knowledge: "Tách bạch hai span qua `SpanKind` và thời điểm: span `PRODUCER` chỉ đo thời gian tuần tự hóa và gửi bản tin tới broker ack; khoảng trống thời gian trước khi span `CONSUMER` bắt đầu phản ánh độ trễ nằm trong hàng đợi (queue dwell time / consumer lag)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 34
+        question: "Bạn xác định cách đánh dấu lỗi trong span khi framework bắt exception rồi trả response hợp lệ ra sao?"
+        knowledge: "Hiểu cơ chế `@ControllerAdvice` / fallback handler: nếu ngoại lệ bị bắt và trả HTTP 200 fallback, auto-instrumentation HTTP server không tự thấy lỗi; ứng dụng cần chủ động ghi `recordException` và quyết định đặt `StatusCode.ERROR` hoặc attribute fallback phù hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 35
+        question: "Bạn thiết kế instrumentation cho scheduled task có retry mà vẫn phân biệt các lần thực thi ra sao?"
+        knowledge: "Khởi tạo span riêng cho từng lượt chạy của `@Scheduled` hoặc cơ chế retry job, gắn attributes nhận diện `job.name`, `job.execution_id`, `attempt`, và dùng `Span Link` nối về lần chạy lỗi trước nếu thực hiện retry độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 36
+        question: "Bạn kiểm tra context propagation khi ứng dụng sử dụng @Async hoặc TaskExecutor của Spring như thế nào?"
+        knowledge: "Kiểm tra `TaskDecorator` được gắn vào `ThreadPoolTaskExecutor` (hoặc cấu hình Java agent tự bọc executor) để sao chép OTel `Context` và SLF4J MDC sang worker thread của `@Async`, xác minh bằng test thấy child span thuộc đúng `trace_id` của request cha."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 37
+        question: "Bạn xử lý trường hợp span vẫn còn active sau khi request đã hoàn tất vì callback chưa đóng scope ra sao?"
+        knowledge: "Áp dụng kỷ luật đóng `Scope` ngay trong `try-with-resources` tại điểm mở trên cùng thread, tránh lưu `Scope` qua biến toàn cục hoặc field async; nếu phát hiện rò rỉ context trên thread pool, bật kiểm tra rò rỉ scope trong test và rà soát toàn bộ điểm gọi `makeCurrent()`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 38
+        question: "Bạn thiết kế integration test xác nhận một yêu cầu HTTP tạo đúng server span, client span và quan hệ cha con như thế nào?"
+        knowledge: "Sử dụng `InMemorySpanExporter` (hoặc Testcontainers Collector) kèm mock downstream server (như MockWebServer/WireMock): gửi HTTP request tới ứng dụng, kiểm tra danh sách span thu được có đúng `SpanKind`, `traceId` trùng nhau, `parentSpanId` nối đúng và downstream nhận header `traceparent`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 39
+        question: "Bạn kiểm tra tác động của instrumentation đến thời gian khởi động ứng dụng và khả năng rollback như thế nào?"
+        knowledge: "Đo thời gian startup Spring Boot (`Started ... in X seconds`) và RSS/CPU khi bật so với tắt Java agent/starter, đồng thời thiết kế biến môi trường/flag tắt nhanh (`OTEL_SDK_DISABLED=true` hoặc bỏ `-javaagent`) để hoàn tác ngay không cần sửa code nếu phát sinh sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "OpenTelemetry Metrics API, Cardinality, Temporality và Exemplars"
+    questions:
+      - index: 0
+        question: "Bạn giải thích OpenTelemetry Metrics API khác gì với metric được thu thập bằng Prometheus exporter truyền thống ra sao?"
+        knowledge: "Phân biệt mô hình thiết kế: Prometheus truyền thống gắn chặt vào pull-based scraping và cumulative counters cục bộ; OpenTelemetry Metrics API tách lớp thu thập khỏi giao thức xuất, hỗ trợ đẩy OTLP hoặc kéo Prometheus, hỗ trợ cả cumulative và delta temporality cùng liên kết Exemplars."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn Counter, UpDownCounter, Gauge và Histogram theo ý nghĩa tín hiệu ứng dụng như thế nào?"
+        knowledge: "Ánh xạ ngữ nghĩa bốn loại instrument: `Counter` cho tổng tích lũy chỉ tăng; `UpDownCounter` cho tổng đại lượng có thể cộng trừ (số kết nối đang mở, item trong queue); `Gauge` cho giá trị tức thời đo định kỳ; `Histogram` cho phân bố giá trị như latency hay kích thước payload."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế Counter để đo số thao tác hoàn tất và phân biệt với số thao tác đang xử lý như thế nào?"
+        knowledge: "Sử dụng `Counter` đơn điệu tăng tại thời điểm thao tác kết thúc (kèm nhãn kết quả thành công/lỗi), khác với `UpDownCounter` tăng (+1) lúc bắt đầu và giảm (-1) trong khối `finally` để phản ánh chính xác mức độ đồng thời đang chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt synchronous và asynchronous instruments khi đo trạng thái thay đổi theo thời gian ra sao?"
+        knowledge: "Phân biệt theo cách thu thập: synchronous instrument (`Counter`, `UpDownCounter`, `Histogram`) được ứng dụng gọi trực tiếp theo từng sự kiện request; asynchronous instrument (`ObservableCounter`, `ObservableUpDownCounter`, `ObservableGauge`) đăng ký callback để SDK đọc định kỳ mỗi chu kỳ thu thập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định loại metric phù hợp để theo dõi số tác vụ trong hàng đợi hoặc lượng bộ nhớ hiện tại như thế nào?"
+        knowledge: "Phân biệt số đo tức thời theo trạng thái: dùng `ObservableGauge` cho đại lượng đọc trực tiếp tại thời điểm lấy mẫu (như RAM JVM, CPU, queue depth từ broker) và `UpDownCounter` nếu cộng/trừ đồng bộ ngay tại các điểm vào/ra hàng đợi trong code."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế histogram đo duration của một nghiệp vụ và chọn đơn vị đo phù hợp ra sao?"
+        knowledge: "Tuân thủ Semantic Conventions về đơn vị UCUM chuẩn (dùng giây `s` theo số thực `double` hoặc mili-giây `ms` thống nhất trong tên/unit của `DoubleHistogram`), cấu hình `ExplicitBucketHistogram` hoặc Exponential Histogram khớp với dải latency SLO thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt metric attribute với span attribute về khả năng tổng hợp và mức cardinality cho phép như thế nào?"
+        knowledge: "Hiểu ràng buộc lưu trữ chuỗi thời gian: mỗi tổ hợp giá trị `metric attribute` tạo ra một time series riêng tồn tại lâu dài trong RAM của SDK và TSDB nên phải giữ cardinality thấp, trong khi `span attribute` chỉ gắn theo từng bản ghi trace rời rạc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn chọn nhãn endpoint theo route template thay vì đường dẫn chứa ID để tránh cardinality cao như thế nào?"
+        knowledge: "Sử dụng `http.route` (ví dụ `/api/orders/{orderId}`) thay vì `url.path` (`/api/orders/982314`) để gom toàn bộ các lời gọi vào cùng một tập hữu hạn time series, đồng thời lọc bỏ các route 404 không khớp controller thành một giá trị đại diện chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế metric đo kết quả xử lý theo trạng thái mà không lưu user ID hoặc order ID vào attribute ra sao?"
+        knowledge: "Áp dụng bộ phân loại hữu hạn cho attribute (`status=success|validation_error|timeout`, `payment.method`, `error.type`) trong metric để đếm và cảnh báo tỷ lệ lỗi, còn `user_id`/`order_id` chỉ lưu ở logs và traces (hoặc exemplar) để tra cứu chi tiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân biệt monotonic counter với up-down counter trong một tình huống thực tế như thế nào?"
+        knowledge: "So sánh qua ví dụ cụ thể: tổng số đơn hàng đã tạo hoặc tổng số byte đã truyền từ lúc khởi động chỉ có tăng (`Counter`), trong khi số lượng session đang đăng nhập hoặc số thread đang bận có thể tăng rồi giảm về 0 (`UpDownCounter`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn đánh giá ảnh hưởng của histogram bucket boundary tới độ chính xác của latency percentile như thế nào?"
+        knowledge: "Hiểu cơ chế nội suy tuyến tính trên bucket của histogram: nếu khoảng bucket quá thưa quanh ngưỡng SLO (ví dụ chỉ có mốc 100ms và 1000ms cho dịch vụ 200ms), giá trị p95/p99 tính ra sẽ bị sai số lớn; cần thiết kế `View` đặt biên bucket dày quanh vùng SLO hoặc dùng Exponential Histogram."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xác định cách đo số request và thời lượng để hỗ trợ tính tỷ lệ lỗi và SLO như thế nào?"
+        knowledge: "Kết hợp `Counter` (hoặc tận dụng cặp `_count` và bucket trong `Histogram` gắn nhãn trạng thái thành công/lỗi như `http.response.status_code`) để tính được đồng thời tỷ lệ lỗi trên tổng request và tỷ lệ request đạt ngưỡng thời gian mục tiêu SLO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn phân biệt cumulative temporality và delta temporality khi xuất metrics qua pipeline như thế nào?"
+        knowledge: "Nắm hai mô hình tích lũy giá trị giữa các chu kỳ xuất: `Cumulative` báo cáo tổng cộng dồn từ lúc tiến trình khởi động (phù hợp Prometheus/stateless scrapers), còn `Delta` chỉ báo cáo phần chênh lệch phát sinh trong đúng khoảng export vừa qua (tiết kiệm bộ nhớ SDK cho tập nhãn lớn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn đánh giá hệ quả khi backend nhận temporality khác với cấu hình mà nó mong đợi ra sao?"
+        knowledge: "Nhận diện lỗi sai lệch biểu đồ khi lệch temporality: nếu backend kỳ vọng cumulative (như Prometheus) nhưng nhận delta, công thức `rate()` sẽ hiểu nhầm mỗi lần giá trị giảm là counter reset làm số liệu vọt sai; ngược lại backend kỳ vọng delta nhận cumulative sẽ cộng dồn sai gấp bội."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn kiểm tra metric bị reset khi process khởi động lại và cách hệ thống nhận hiểu reset như thế nào?"
+        knowledge: "Hiểu vai trò của trường `start_time_unix_nano` trong OTLP metric data point: giữ nguyên mốc thời gian khởi động cố định giúp nhận diện counter liên tục, và khi process restart mốc thời gian mới cùng giá trị tụt xuống báo hiệu counter reset cho TSDB xử lý an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn xác định khi nào dữ liệu metric có thể liên kết đến trace bằng exemplar ra sao?"
+        knowledge: "Hiểu điều kiện phát sinh Exemplar trong OpenTelemetry SDK: chỉ khi metric được ghi nhận (`counter.add`/`histogram.record`) trong ngữ cảnh có active span đã được sampled (`TraceFlags.isSampled()`), SDK mới đính kèm `trace_id` và `span_id` vào data point theo ExemplarFilter."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn thiết kế cách giữ liên hệ giữa một điểm dữ liệu có độ trễ bất thường và trace tương ứng như thế nào?"
+        knowledge: "Bật `ExemplarFilter.traceBasedFilter()` trên `SdkMeterProvider`, cấu hình Collector và backend lưu trữ hỗ trợ exemplars (như Prometheus native exemplars + Grafana/Tempo) để từ điểm outlier trên biểu đồ histogram p99 bấm trực tiếp sang trace đại diện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn kiểm tra metric phát sinh trùng lặp khi cùng instrument bằng Micrometer và OpenTelemetry như thế nào?"
+        knowledge: "Rà soát các cầu nối đang hoạt động (`MeterRegistry` của Micrometer vs `SdkMeterProvider` của OTel và agent shim): đối chiếu tên metric trên endpoint scrape và OTLP export để phát hiện một phép đo HTTP/JVM bị ghi hai lần dưới hai tiền tố tên khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn so sánh trách nhiệm của metric reader, exporter và meter provider trong Java SDK như thế nào?"
+        knowledge: "Phân tách ba thành phần của OTel Metrics SDK: `SdkMeterProvider` quản lý các `Meter`, `View` và trạng thái tổng hợp; `MetricReader` (như `PeriodicMetricReader` hoặc `PrometheusHttpServer`) kích hoạt chu kỳ thu thập/tổng hợp; `MetricExporter` đẩy dữ liệu đã đọc ra OTLP/backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn lựa chọn export interval cho metrics theo độ trễ giám sát và mức tiêu thụ tài nguyên ra sao?"
+        knowledge: "Cân bằng giữa độ tươi dữ liệu phát hiện sự cố (ví dụ 15s–60s) với chi phí CPU, băng thông mạng và số lượng data point lưu trữ tại backend, đảm bảo export interval đồng bộ hợp lý với cửa sổ tính `rate()` và ngưỡng thời gian cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn quyết định tổng hợp metric trước khi xuất đến backend khi nào để cân bằng độ chi tiết và chi phí?"
+        knowledge: "Vận dụng `View` API trong SDK (hoặc transform/metric aggregation tại Collector) để loại bỏ các attribute không dùng tới (`attributeFilter`) khi tổng hợp sớm, giảm số lượng chuỗi thời gian bùng nổ theo pod/instance khi chỉ cần theo dõi ở cấp service."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn kiểm soát cardinality của metric attributes trước khi tăng số lượng instance và tenant ra sao?"
+        knowledge: "Áp dụng đánh giá nhân chéo (cardinality = tích số giá trị các nhãn): kiểm tra tác động nhân thêm `pod_name` hoặc `tenant_id` khi scale ngang hàng trăm Pod, đặt giới hạn cardinality trong SDK (`CardinalityLimit`) và kiểm duyệt nhãn mới trong code review."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        question: "Bạn thiết kế giới hạn chi phí telemetry khi có nhiều histogram và tag biến động mạnh như thế nào?"
+        knowledge: "Kết hợp tắt hoặc gộp bớt bucket histogram ở các đường dẫn ít quan trọng qua `View`, chuyển nhãn biến động cao (như user/tenant/route động) sang logs/traces, chọn delta temporality nếu backend hỗ trợ và đặt giới hạn số series ở Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "OpenTelemetry Logs, MDC và tương quan dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn đánh giá sự khác nhau giữa log ứng dụng và OpenTelemetry log record về thông tin ngữ cảnh ra sao?"
+        knowledge: "Phân biệt dòng text log truyền thống rời rạc với `OpenTelemetry LogRecord` chuẩn hóa: mang sẵn cấu trúc `Timestamp`, `TraceId`, `SpanId`, `TraceFlags`, `Severity`, `Body`, `Attributes` và `Resource` đồng nhất với traces và metrics."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định vai trò của OpenTelemetry Logs API và SDK so với các framework logging Java sẵn có như thế nào?"
+        knowledge: "Hiểu định hướng thiết kế của OTel cho Logs: ứng dụng không viết thẳng nghiệp vụ bằng OTel Logs API mà vẫn dùng SLF4J/Logback/Log4j2 như thường lệ; OTel cung cấp appender/bridge thu bắt log event đó để đính `TraceId`/`SpanId` và xuất qua OTLP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn tích hợp SLF4J, Logback hoặc Log4j với thông tin trace context mà không phải tự truyền trace ID vào từng lời gọi log ra sao?"
+        knowledge: "Tận dụng cơ chế tự động tiêm ngữ cảnh của OpenTelemetry Java agent hoặc Logback/Log4j2 instrumentation appender: tự động đồng bộ `trace_id`, `span_id` và `trace_flags` từ active `Context` vào SLF4J MDC (hoặc trực tiếp vào `LogRecord`) tại thời điểm gọi logger."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra trace ID và span ID được bổ sung vào MDC hoặc log record ở đúng thời điểm như thế nào?"
+        knowledge: "Xác nhận thứ tự vòng đời: `Span.makeCurrent()` phải được kích hoạt trước khi gọi `logger.info/error`, kiểm tra tên key MDC cấu hình trong pattern/JSON encoder (`trace_id`, `span_id`) và đối chiếu một log lỗi thực tế xem khớp chính xác với span sinh ra nó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định vì sao log trong CompletableFuture không có trace ID dù log trong controller có như thế nào?"
+        knowledge: "Hiểu nguyên nhân `MDC` trong SLF4J dùng `ThreadLocal` riêng của thread hiện tại: khi `CompletableFuture` chạy tiếp trên thread của `ForkJoinPool` hoặc executor khác mà không bọc `Context.taskWrapping`, worker thread không có active span nên MDC `trace_id` bị rỗng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xử lý nguy cơ MDC còn dữ liệu của request trước khi thread pool tái sử dụng thread ra sao?"
+        knowledge: "Đảm bảo cơ chế `try-finally` xóa/khôi phục MDC hoặc dựa vào `Scope.close()` tự động dọn dẹp OTel context (khi dùng OTel MDC instrumentation gắn với Scope), tránh giữ `trace_id` cũ trên thread khi trả về pool phục vụ request mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế định dạng structured logging để liên kết severity, service, trace ID và thông điệp lỗi như thế nào?"
+        knowledge: "Cấu hình JSON log encoder (như Logstash/ECS JSON layout hoặc OTLP log exporter) chứa các trường cố định: `@timestamp` UTC, `level`, `service.name`, `trace_id`, `span_id`, `logger`, `message` và `exception.stacktrace` tách riêng giúp backend phân tích không cần regex."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt các trường severity, body, attributes và resource của một log record như thế nào?"
+        knowledge: "Nắm mô hình dữ liệu `OTel Log Data Model`: `Resource` mô tả nguồn phát (service, pod, host); `Severity` phân cấp mức độ log; `Body` chứa nội dung thông điệp chính; `Attributes` chứa cặp key-value có cấu trúc phục vụ lọc và thống kê nhanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn quyết định thông tin nào nên xuất hiện trong log body và thông tin nào nên đặt ở attribute ra sao?"
+        knowledge: "Đặt mô tả sự kiện ngắn gọn, dễ đọc cho con người ở `body` (tránh nhồi chuỗi JSON dài lồng nhau), còn các trường truy vấn, gom nhóm và đối chiếu (`order.id`, `tenant.id`, `error.code`, `http.status_code`) đưa vào `attributes` kiểu dữ liệu chuẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xây dựng quy tắc tránh log token, thông tin định danh và dữ liệu nhạy cảm trước khi xuất telemetry như thế nào?"
+        knowledge: "Kết hợp phòng vệ hai lớp: không log nguyên request/response body hay Authorization header ở ứng dụng, áp dụng masking trong log converter/serializer, và dùng Collector `redaction`/`transform` processor quét xóa mẫu nhạy cảm trước khi xuất khỏi cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm tra sự khác biệt giữa thời gian sự kiện trong log và thời gian Collector nhận được log ra sao?"
+        knowledge: "Phân biệt `Timestamp` (thời điểm thực sự dòng log phát sinh trong ứng dụng) với `ObservedTimestamp` (thời điểm agent/Collector đọc và nhận bản ghi): độ lệch lớn giữa hai trường này báo hiệu độ trễ batch, backlog hàng đợi thu thập hoặc lệch đồng hồ node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xác định tình huống log không có active span và cách diễn giải trace correlation như thế nào?"
+        knowledge: "Nhận diện các ngữ cảnh hợp lệ không có `trace_id` (lúc ứng dụng khởi động, background thread hệ thống, health check bị loại trừ) khác với lỗi đứt context trong luồng nghiệp vụ bất đồng bộ cần bổ sung context propagation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn thiết kế log cho background worker để có đủ ngữ cảnh nghiệp vụ khi không có HTTP request ra sao?"
+        knowledge: "Bọc mỗi chu kỳ/task của worker bằng một span nghiệp vụ (kèm liên kết `Span Link` nếu xử lý bản ghi từ queue) và gắn thêm thông tin nghiệp vụ cố định (`job.name`, `batch.id`, `entity.id`) vào MDC/attributes để mọi dòng log trong worker đều truy vết được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn phân biệt lỗi được ghi nhận bằng log, span event và span status để không đếm trùng sự cố như thế nào?"
+        knowledge: "Phân tách mục đích: `Span Status ERROR` dùng để tính tỷ lệ lỗi và đánh dấu span hỏng trên trace; `Span Event` ghi dấu ngoại lệ ngay trong bối cảnh cây span; `Log` lưu chi tiết nghiệp vụ dài hạn; không đếm cộng dồn số dòng log lỗi với số span lỗi thành tổng sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn tổ chức liên kết giữa log, trace và metric trên dashboard để rút ngắn thời gian tìm nguyên nhân gốc như thế nào?"
+        knowledge: "Thiết lập điều hướng hai chiều trên nền tảng quan sát: từ đột biến metric nhảy sang trace via Exemplars, từ span lỗi trong trace truy vấn trực tiếp các dòng log có cùng `trace_id`, và từ log lỗi nhảy ngược ra toàn cảnh cây trace đa dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn xác định giải pháp khi backend log có trace ID nhưng không tìm thấy trace tương ứng do sampling ra sao?"
+        knowledge: "Hiểu bản chất `trace_id` vẫn sinh ra và ghi vào log ngay cả khi span bị head-sampling loại bỏ (cờ `sampled=00`): khắc phục bằng cách chuyển sang tail-sampling (giữ 100% trace có lỗi), log thêm `trace_flags` để nhận biết, hoặc giữ đủ `request.id`/attributes trong log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn kiểm tra log được xuất trùng qua cả agent thu thập stdout và OpenTelemetry log exporter như thế nào?"
+        knowledge: "Kiểm tra cấu hình xuất log song song: nếu ứng dụng vừa in log ra stdout (để FluentBit/Promtail thu từ container) vừa bật `OTEL_LOGS_EXPORTER=otlp` gửi thẳng tới Collector cùng backend thì mỗi sự kiện sẽ lưu 2 lần; cần chọn một kênh xuất duy nhất hoặc tách luồng rõ ràng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn lựa chọn mức log và chính sách giữ log để kiểm soát chi phí và hạn chế nhiễu ra sao?"
+        knowledge: "Phân tầng mức log theo môi trường (production giữ INFO cho sự kiện nghiệp vụ chính và WARN/ERROR kèm stack trace, hạn chế DEBUG/access log health-check thừa), áp dụng lọc bỏ bản ghi nhiễu ở Collector và đặt thời gian retention phân biệt theo mức độ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Resource Attributes và Semantic Conventions"
+    questions:
+      - index: 0
+        question: "Bạn giải thích resource attributes giúp gắn telemetry với dịch vụ và môi trường triển khai như thế nào?"
+        knowledge: "Hiểu khái niệm `Resource` trong OpenTelemetry: tập hợp các thuộc tính bất biến mô tả thực thể sinh ra telemetry (service, phiên bản, môi trường, container/pod/host), giúp gom nhóm và lọc chính xác mọi trace, metric và log từ cùng một nguồn phát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt resource attributes, scope attributes và span attributes khi phân tích dữ liệu ra sao?"
+        knowledge: "Phân cấp ba tầng metadata: `Resource` mô tả thực thể tiến trình chạy (áp dụng chung cho mọi tín hiệu); `InstrumentationScope` mô tả thư viện/module tạo ra tín hiệu; `Span Attributes` mô tả chi tiết riêng của từng thao tác/request cụ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế quy ước service.name, service.namespace và service.instance.id cho hệ thống nhiều dịch vụ như thế nào?"
+        knowledge: "Đặt `service.name` đại diện tên logic thống nhất giữa các replica, `service.namespace` phân nhóm theo đội/hệ thống, và `service.instance.id` duy nhất cho từng tiến trình/Pod (ví dụ Pod UID hoặc hostname) để tách dữ liệu cấp instance khi debug."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định ngữ nghĩa của deployment.environment.name để phân biệt production và staging như thế nào?"
+        knowledge: "Sử dụng thuộc tính chuẩn `deployment.environment.name` (thay cho tên cũ `deployment.environment`) với tập giá trị chuẩn hóa (`prod`, `staging`, `dev`) giúp tách biệt hoàn toàn dữ liệu cảnh báo, service map và chính sách giữ dữ liệu giữa các môi trường trên cùng backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra một dịch vụ bị hiển thị thành unknown service vì thiếu resource attribute bằng cách nào?"
+        knowledge: "Hiểu giá trị mặc định `unknown_service:java` khi SDK không tìm thấy `service.name`: kiểm tra biến môi trường `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES`, thuộc tính Spring `spring.application.name` và thứ tự khởi tạo `Resource` trong SDK."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn thông tin host, container hoặc Kubernetes làm resource attributes theo ranh giới quyền riêng tư như thế nào?"
+        knowledge: "Sử dụng `ResourceDetector` (hoặc `k8sattributes` processor tại Collector) để gắn `k8s.pod.name`, `k8s.namespace.name`, `k8s.node.name`, đồng thời tránh gắn biến môi trường hệ thống chứa secret, đường dẫn cục bộ nhạy cảm hoặc thông tin nội bộ không cần thiết ra ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn giải thích semantic conventions giúp các thành phần có chung tên trường và ý nghĩa đo lường ra sao?"
+        knowledge: "Nắm vai trò của OpenTelemetry Semantic Conventions: quy định chuẩn tên khóa, kiểu dữ liệu, đơn vị và giá trị enum cho HTTP, DB, Messaging, RPC, JVM, giúp dashboard, cảnh báo và công cụ phân tích hoạt động thống nhất xuyên nhiều ngôn ngữ lập trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định các HTTP semantic attributes nên dùng mà không ghi toàn bộ URL chứa tham số nhạy cảm như thế nào?"
+        knowledge: "Tuân thủ HTTP semantic conventions: dùng `http.request.method`, `http.response.status_code`, `http.route`, `url.path`, `server.address`, và loại bỏ hoặc làm sạch `url.query` / HTTP headers chứa token, mật khẩu hay dữ liệu cá nhân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn lựa chọn http.route thay cho đường dẫn thực có ID để đo và nhóm request như thế nào?"
+        knowledge: "Phân biệt `http.route` (mẫu đường dẫn parameterized như `/users/{id}`) với `url.path` (`/users/12345`): dùng `http.route` làm tên span và nhãn metric giúp tránh bùng nổ cardinality và tổng hợp chính xác latency theo từng endpoint API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế attributes cho span database mà bảo đảm tuân theo convention nhưng không lộ nội dung câu SQL nhạy cảm ra sao?"
+        knowledge: "Sử dụng `db.system`, `db.namespace`, `db.operation.name`, `db.collection.name`, và chỉ lưu `db.query.text` đã được tham số hóa/sanitized (thay toàn bộ giá trị literal bằng `?`) để giữ cấu trúc truy vấn phục vụ tối ưu mà không rò rỉ dữ liệu người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định cách biểu diễn messaging system, destination và operation cho các span Kafka hoặc queue như thế nào?"
+        knowledge: "Áp dụng Messaging Semantic Conventions: gắn `messaging.system` (`kafka`/`rabbitmq`), `messaging.destination.name` (tên topic/queue), `messaging.operation.type` (`send`/`receive`/`process`), và `messaging.kafka.offset`/`partition` để truy vết chính xác theo từng hàng đợi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn kiểm tra khả năng một convention đổi tên giữa các phiên bản làm truy vấn dashboard bị hỏng ra sao?"
+        knowledge: "Theo dõi trạng thái ổn định (Stability) của semantic conventions khi nâng cấp Java agent/starter (ví dụ chuyển từ `http.method`/`http.status_code` sang `http.request.method`/`http.response.status_code`): rà soát query PromQL/trace filter trước khi nâng cấp để tránh biểu đồ trống dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn lập kế hoạch nâng cấp semantic conventions cho nhiều ứng dụng mà không tạo hai bộ dữ liệu khó so sánh như thế nào?"
+        knowledge: "Áp dụng chiến lược di trú có chuyển tiếp: tận dụng biến `OTEL_SEMCONV_STABILITY_OPT_IN` (`http/dup` hoặc `database/dup` phát song song tên cũ và mới trong giai đoạn chuyển đổi), cập nhật dần dashboard/alert sang tên mới rồi mới tắt tên cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn phân biệt các convention ổn định và những phần cần bật tùy chọn theo phiên bản instrumentation như thế nào?"
+        knowledge: "Hiểu các mức trưởng thành trong đặc tả OpenTelemetry (`Stable` vs `Experimental`/`Development` vs `Deprecated`): chỉ phụ thuộc lâu dài vào nhóm `Stable` cho hệ thống cảnh báo cốt lõi và kiểm soát việc bật nhóm thử nghiệm qua cờ cấu hình tường minh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn xác định thông tin nào nên là resource attribute chung và thông tin nào phải gắn từng span hoặc metric riêng như thế nào?"
+        knowledge: "Phân loại theo tính bất biến theo tiến trình: dữ liệu cố định suốt vòng đời container/JVM (`service.name`, `service.version`, `k8s.cluster.name`) đặt ở `Resource`; dữ liệu thay đổi theo từng yêu cầu hoặc nghiệp vụ (`tenant.id`, `http.route`, `error.type`) gắn ở `Span`/`Metric` attributes."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn đánh giá tác động của trùng tên attribute nhưng khác kiểu dữ liệu giữa các service lên khả năng truy vấn ra sao?"
+        knowledge: "Nhận diện lỗi xung đột schema ở backend/index (ví dụ một service gửi `order.amount` kiểu string, service khác gửi kiểu double): gây lỗi đánh chỉ mục, bỏ rơi bản ghi hoặc hỏng phép tính tổng/lọc; cần chuẩn hóa kiểu dữ liệu trong thư viện dùng chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn thiết kế bước chuẩn hóa attributes tại Collector khi hai đội dùng tên nhãn khác nhau như thế nào?"
+        knowledge: "Sử dụng `transform` hoặc `attributes` processor trong OpenTelemetry Collector để ánh xạ/đổi tên khóa cũ sang tên chuẩn (`set`/`delete` key hoặc OTTL statements) ngay tại tầng trung gian trong lúc chờ các đội sửa dần mã nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Chiến lược Sampling và kiểm soát lưu lượng Trace"
+    questions:
+      - index: 0
+        question: "Bạn giải thích sampling ảnh hưởng tới độ đầy đủ và chi phí của distributed trace như thế nào?"
+        knowledge: "Hiểu sự đánh đổi cốt lõi của sampling: lưu 100% span ở hệ thống RPS cao tạo áp lực lớn lên băng thông, RAM Collector và chi phí lưu trữ backend, nên cần chọn chiến lược giữ lại các trace đại diện và các trace bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt head sampling với tail sampling về thời điểm quyết định giữ trace ra sao?"
+        knowledge: "Phân tách thời điểm ra quyết định: `Head sampling` quyết định ngay lúc khởi tạo span đầu tiên (dễ triển khai, chi phí thấp nhưng chưa biết request có lỗi/chậm hay không), còn `Tail sampling` chờ toàn bộ span kết thúc mới quyết định tại Collector (giữ được 100% lỗi/chậm nhưng cần bộ nhớ đệm và routing theo trace ID)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế parent-based sampling để các span trong cùng trace nhất quán với quyết định upstream như thế nào?"
+        knowledge: "Nắm cơ chế `ParentBased` sampler trong OTel SDK: nếu có parent context từ upstream (remote hoặc local) thì tuân theo cờ `sampled` của cha (`RecordAndSample` vs `Drop`); chỉ áp dụng root sampler (như `TraceIdRatioBased`) khi span là root chưa có cha."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn giải thích trace flags phản ánh quyết định sampling trong propagated context như thế nào?"
+        knowledge: "Hiểu bit thấp nhất (`01` vs `00`) trong trường `trace-flags` của header `traceparent`: `01` báo cho mọi dịch vụ downstream biết trace này đang được ghi và xuất, còn `00` báo drop đồng bộ toàn tuyến (khi dùng head sampling)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn sampling xác suất cho traffic lớn mà vẫn có đủ dữ liệu phân tích thông thường ra sao?"
+        knowledge: "Dùng `TraceIdRatioBased` kết hợp `ParentBased` dựa trên ngưỡng RPS thực tế (ví dụ 1%–5% ở dịch vụ triệu request/ngày) để đảm bảo mẫu thống kê ngẫu nhiên đủ phân tích hiệu năng trung bình và biểu đồ phân bố mà không vỡ ngân sách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định tác động của sampling tỷ lệ thấp đến khả năng tái hiện lỗi hiếm nhưng nghiêm trọng như thế nào?"
+        knowledge: "Nhận thức điểm mù của head sampling tỷ lệ thấp (như 1%): một lỗi hiếm xảy ra vài lần/giờ có xác suất 99% bị vứt bỏ trước khi kịp hoàn thành, khiến kỹ sư mất hoàn toàn dấu vết trace khi điều tra sự cố nghiêm trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá vì sao sampling theo từng span độc lập có thể tạo trace thiếu quan hệ cha con ra sao?"
+        knowledge: "Hiểu hệ quả của việc không dùng `ParentBased`: nếu mỗi dịch vụ tự tung xúc xắc `TraceIdRatioBased` độc lập, service A giữ span nhưng service B lại drop span con (hoặc ngược lại), tạo ra trace rỗng cha hoặc cụt nhánh vô dụng cho việc chẩn đoán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế chính sách tail sampling ưu tiên trace lỗi hoặc trace chậm theo yêu cầu nào?"
+        knowledge: "Vận dụng `tail_sampling` processor của Collector kết hợp nhiều policy (`status_code: ERROR`, `latency > threshold_ms`, cộng thêm một tỷ lệ nhỏ `probabilistic` cho traffic thành công làm baseline đối chiếu), bảo đảm mọi SDK ứng dụng chạy `AlwaysOn` đẩy đủ dữ liệu về Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn tính toán thời gian chờ và bộ nhớ cần thiết khi Collector quyết định tail sampling sau khi nhận các span như thế nào?"
+        knowledge: "Hiểu hai tham số định cỡ quan trọng của tail sampling: `decision_wait` phải lớn hơn tổng thời gian hoàn thành tối đa của các trace đồng bộ bình thường, và RAM của Collector phải chứa đủ `num_traces` x số span trung bình x kích thước span trong suốt cửa sổ `decision_wait` đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn giải thích vì sao tail sampling thường cần tập trung các span cùng trace ở cùng điểm xử lý ra sao?"
+        knowledge: "Hiểu yêu cầu trạng thái theo `trace_id`: Collector chỉ đánh giá được cả giao dịch có lỗi hoặc vượt ngưỡng thời gian nếu mọi span thuộc cùng một `trace_id` (từ nhiều microservice khác nhau) cùng hội tụ vào bộ nhớ của một instance Collector duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn đánh giá rủi ro dùng nhiều Collector tail-sampling độc lập sau một bộ cân bằng tải thông thường như thế nào?"
+        knowledge: "Nhận diện lỗi chia mảnh trace khi dùng round-robin load balancer: các span cùng `trace_id` từ service A, B, C bị rải sang các Collector khác nhau, khiến mỗi Collector chỉ nhìn thấy mảnh ghép rời rạc và đưa ra quyết định giữ/bỏ mâu thuẫn nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn thiết kế trace-aware routing hoặc tầng Collector thích hợp để hỗ trợ tail sampling phân tán ra sao?"
+        knowledge: "Áp dụng kiến trúc Collector 2 tầng: tầng nhận đầu vào chạy `loadbalancing` exporter băm nhất quán (consistent hashing) theo `traceID` để điều hướng toàn bộ span của cùng một trace về đúng instance tầng Collector thực hiện `tail_sampling` phía sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn kiểm tra một trace bị thiếu span vì Collector quyết định sampling trước khi các span đến đủ như thế nào?"
+        knowledge: "Phân biệt lỗi đứt context với lỗi `decision_wait` quá ngắn: kiểm tra timestamp của span bị thiếu (đặc biệt ở luồng async/queue chậm) so với thời điểm Collector đóng quyết định sampling; nếu span đến muộn hơn `decision_wait` sau khi trace bị quyết định drop hoặc đã flush thì sẽ thiếu mảnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn chọn bộ lọc để giữ trace của endpoint quan trọng mà vẫn kiểm soát tổng lưu lượng xuất ra sao?"
+        knowledge: "Kết hợp rule-based sampling theo `http.route` / `service.name` / attribute nghiệp vụ (giữ 100% cho luồng thanh toán/đăng nhập, 1% cho đọc danh mục, 0% cho health check/metrics scrape) tại custom head sampler hoặc tail-sampling policy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn đánh giá ảnh hưởng của sampling đến việc tính error rate nếu lấy trực tiếp từ số trace được lưu như thế nào?"
+        knowledge: "Nhận diện sai số thống kê nghiêm trọng khi dùng tail sampling: vì tail sampling giữ 100% trace lỗi và chỉ giữ 1–5% trace thành công, tỷ lệ lỗi tính từ tập trace lưu trữ sẽ bị phóng đại sai lệch hoàn toàn so với thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn phân biệt metrics đầy đủ với trace được lấy mẫu khi theo dõi SLO như thế nào?"
+        knowledge: "Phân định nguồn chân lý cho từng mục đích: Metrics (hoặc Span Metrics tạo ra trước bước tail-sampling tại Collector) đếm 100% request để tính SLI/SLO và error rate chính xác, còn Trace sau sampling dùng để giải phẫu chi tiết nguyên nhân của các mẫu đại diện/lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn xử lý log và trace không tương ứng do áp dụng sampling ở các pipeline khác nhau như thế nào?"
+        knowledge: "Hiểu độ lệch giữa log pipeline (thường giữ 100% ERROR/WARN log) và trace pipeline (có sampling): dùng tail sampling giữ trace lỗi đồng bộ với log lỗi, gắn `trace_flags` để biết trace có được sample không, và giữ đủ business attributes trong log phòng khi trace bị drop."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn kiểm tra quyết định sampling có bị thay đổi khi request đi qua các service dùng SDK khác nhau ra sao?"
+        knowledge: "Xác minh đồng nhất cấu hình sampler trên toàn hệ thống (đều dùng `ParentBased`) và kiểm tra tính nhất quán giữa flags trong `traceparent` nhận vào tại service đích với quyết định `isSampled()` thực tế của span được tạo ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn thiết kế sampling policy theo environment để staging dễ chẩn đoán và production kiểm soát chi phí như thế nào?"
+        knowledge: "Phân tách cấu hình qua biến môi trường/Collector config theo `deployment.environment.name`: môi trường dev/staging bật `AlwaysOn` (100%) để debug nhanh mọi luồng test; production dùng `ParentBased` tỷ lệ thấp hoặc tail sampling tập trung vào lỗi và độ trễ cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn xác định khi nào nên giảm volume bằng filtering hoặc aggregation thay vì chỉ tăng sampling ra sao?"
+        knowledge: "Nhận biết loại lưu lượng nhiễu cố định (health checks `/actuator/health`, Prometheus `/metrics`, readiness probe chiếm >50% span vô ích): loại bỏ hoàn toàn qua `filter` processor hoặc gộp thành metrics (`spanmetrics` connector) hiệu quả hơn nhiều so với giảm tỷ lệ sampling chung làm mất dữ liệu thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "OpenTelemetry Collector, Pipeline OTLP và Vận hành"
+    questions:
+      - index: 0
+        question: "Bạn mô tả các vai trò receiver, processor, exporter và connector trong OpenTelemetry Collector như thế nào?"
+        knowledge: "Nắm kiến trúc pipeline của Collector: `Receiver` nhận dữ liệu vào (OTLP, Prometheus, filelog); `Processor` lọc, biến đổi, gom batch hoặc giới hạn RAM; `Exporter` đẩy dữ liệu ra đích; và `Connector` vừa làm exporter cho pipeline này vừa làm receiver cho pipeline khác (ví dụ `spanmetrics`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế pipeline traces, metrics và logs qua Collector theo đích lưu trữ tương ứng như thế nào?"
+        knowledge: "Cấu hình khối `service.pipelines` tách bạch từng tín hiệu (`traces`, `metrics`, `logs`), nối đúng `otlp` receiver qua chuỗi processors phù hợp (memory_limiter, transform, batch) tới từng backend exporter chuyên biệt (Tempo/Jaeger, Prometheus/Mimir, Loki/Elasticsearch)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn mô hình gửi telemetry trực tiếp đến backend hay đi qua Collector theo yêu cầu vận hành ra sao?"
+        knowledge: "Đánh giá lợi ích tầng trung gian Collector: tách ứng dụng khỏi thông tin xác thực/định dạng riêng của vendor backend, tập trung hóa masking PII, lọc nhiễu, tail sampling, retry buffering và fan-out sang nhiều backend mà không phải cấu hình lại hàng trăm microservice."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt triển khai Collector dạng agent sát ứng dụng với dạng gateway tập trung như thế nào?"
+        knowledge: "So sánh hai vai trò triển khai: `Agent` (DaemonSet trên node hoặc sidecar) giải phóng buffer nhanh cho app qua localhost, làm giàu metadata host/K8s cục bộ; `Gateway` (Deployment scale độc lập) xử lý tập trung tail sampling, routing, xác thực token và đẩy về backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế kiến trúc agent và gateway nhiều tầng để giảm tải ứng dụng và kiểm soát traffic ra sao?"
+        knowledge: "Kết hợp mô hình 2 tầng Agent -> Gateway: ứng dụng đẩy OTLP nhanh về DaemonSet Agent trên cùng node (tránh mạng xa và giữ app nhẹ), Agent gom batch nén OTLP chuyển qua tầng Gateway Deployment (dùng loadbalancing theo traceID nếu tail-sampling) rồi mới ra backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn OTLP/gRPC hay OTLP/HTTP dựa trên yêu cầu mạng, tương thích và vận hành ra sao?"
+        knowledge: "So sánh hai giao thức OTLP (mặc định cổng 4317 cho gRPC, 4318 cho HTTP/Protobuf hoặc JSON): `OTLP/gRPC` hiệu năng cao nhờ HTTP/2 multiplexing nhưng đòi hỏi Load Balancer hỗ trợ gRPC HTTP/2 phân tải đúng; `OTLP/HTTP` dễ đi qua proxy/firewall L7 truyền thống và tương thích rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm tra endpoint, protocol và port OTLP khi SDK báo kết nối exporter thất bại ra sao?"
+        knowledge: "Đối chiếu đồng bộ ba thông số giữa SDK và Collector receiver: URL scheme (`http://` vs `https://`), cổng (4317 cho `grpc` vs 4318 kèm đường dẫn `/v1/traces` cho `http/protobuf`), NetworkPolicy/DNS nội bộ và trạng thái listening của `otlp` receiver trên Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt cấu hình OTLP endpoint ở cấp chung với endpoint riêng cho traces, metrics hoặc logs như thế nào?"
+        knowledge: "Hiểu quy tắc chuẩn OTel: `OTEL_EXPORTER_OTLP_ENDPOINT` dùng chung làm gốc (với `http/protobuf` SDK tự nối `/v1/traces`, `/v1/metrics`, `/v1/logs`), còn biến theo từng tín hiệu như `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` ghi đè ưu tiên và yêu cầu ghi đầy đủ path nếu dùng HTTP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định sự khác biệt giữa tín hiệu TLS handshake lỗi và lỗi HTTP khi gửi OTLP tới Collector ra sao?"
+        knowledge: "Đọc log exporter của SDK và Collector: lỗi TLS (`PKIX path building failed`, `UNAVAILABLE: io exception`, mismatch plaintext vs TLS trên cùng port 4317/4318) xảy ra trước khi truyền payload; lỗi HTTP (401/403 sai token, 404 sai `/v1/...` path, 413/429) xảy ra sau khi kết nối TLS thành công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn cấu hình chứng chỉ và xác thực phù hợp giữa ứng dụng, Collector và backend như thế nào?"
+        knowledge: "Phân tầng tin cậy: trong cụm nội bộ dùng mTLS (qua mesh hoặc `tls` config trên receiver/exporter Collector với CA nội bộ); tại ranh giới đẩy ra backend ngoài dùng HTTPS TLS kèm bearer/API key header (`OTEL_EXPORTER_OTLP_HEADERS` hoặc exporter headers trên Collector)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm soát việc cấp secret và token cho exporter mà không lưu thẳng trong mã nguồn như thế nào?"
+        knowledge: "Inject credentials từ Kubernetes Secrets / Vault vào biến môi trường của Collector hoặc file mounted volume, đồng thời tránh đặt token trực tiếp trong `application.yml` commit lên Git hoặc biến môi trường ứng dụng khi Collector gateway đã có thể gắn auth header tập trung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sử dụng batch processor để cân bằng throughput, số lần gửi và độ trễ telemetry ra sao?"
+        knowledge: "Hiểu cơ chế gom lô của `batch` processor: tích trữ spans/metrics/logs tới khi đạt `send_batch_size` (số lượng) hoặc hết `timeout` (thời gian tối đa), giúp giảm mạnh số lần gọi mạng/overhead nén gửi tới backend mà vẫn kiểm soát độ trễ tối đa dữ liệu xuất hiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn đánh giá ảnh hưởng của batch size và timeout lên bộ nhớ và độ trễ xuất trace như thế nào?"
+        knowledge: "Cân đối các tham số `batch`: `send_batch_size` và `send_batch_max_size` quá lớn giữ nhiều dữ liệu trên RAM làm tăng nguy cơ mất lô lớn khi pod restart và chạm trần payload backend; `timeout` quá dài làm tăng độ trễ nhìn thấy trace mới khi lưu lượng thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn thiết kế memory limiter để Collector không cạn RAM khi lưu lượng telemetry tăng đột ngột như thế nào?"
+        knowledge: "Cấu hình `memory_limiter` với `limit_mib` (hoặc `limit_percentage` ~75-80% container memory limit) và `spike_limit_mib`: khi chạm soft limit, Collector ép GC và trả backpressure (refuse data) để receiver từ chối tải mới thay vì bị kernel OOMKill toàn tiến trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn kiểm tra tác động của thứ tự processor khi kết hợp memory limiter, filter, transform và batch ra sao?"
+        knowledge: "Nắm nguyên tắc sắp xếp pipeline trong Collector: `memory_limiter` phải luôn đặt đầu tiên để chặn quá tải trước khi cấp phát thêm bộ nhớ; theo sau là `filter`/`transform`/`attributes` (giảm dữ liệu thừa sớm) và đặt `batch` ở cuối cùng trước exporter."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sử dụng attributes hoặc resource processor để chuẩn hóa metadata theo chính sách chung như thế nào?"
+        knowledge: "Dùng `resource` và `attributes` (hoặc `transform` OTTL) processor tại tầng Collector để điền mặc định các trường bắt buộc (như `deployment.environment.name`, `cluster.name`), thống nhất tên khóa giữa các nhóm và xóa bớt các nhãn nội bộ dư thừa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn lựa chọn filter processor để loại bỏ health-check traces mà không vô tình mất dấu vết lỗi quan trọng ra sao?"
+        knowledge: "Viết điều kiện OTTL chặt chẽ trong `filter` processor: kết hợp kiểm tra đường dẫn `/actuator/health` hoặc `/healthz` đồng thời với điều kiện trạng thái không lỗi (`status.code != STATUS_CODE_ERROR` và `http.response.status_code < 400`) để vẫn giữ lại nếu chính endpoint kiểm tra sức khỏe gặp lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn xử lý dữ liệu nhạy cảm bằng bước xóa hoặc biến đổi attributes trước khi xuất ra backend như thế nào?"
+        knowledge: "Áp dụng `redaction` processor (whitelist các key được phép đi qua hoặc chặn theo pattern regex thẻ tín dụng/JWT/email) hoặc `transform`/`attributes` processor thực hiện `delete` / `hash` trước khi dữ liệu đi qua `batch` và rời khỏi Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn thiết kế routing dữ liệu theo tenant hoặc môi trường mà tránh gửi nhầm telemetry sang nơi không được phép ra sao?"
+        knowledge: "Dùng `routing` connector (hoặc tách Collector gateway riêng theo môi trường/cụm) kiểm tra resource/attribute (`deployment.environment.name`, `tenant.id`) để điều hướng đúng exporter đích, kèm nhánh mặc định an toàn hoặc drop thay vì đẩy nhầm dữ liệu prod sang dev hoặc chéo tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn kiểm tra một receiver đã nhận tín hiệu nhưng pipeline không có exporter phù hợp bằng cách nào?"
+        knowledge: "Kiểm tra khối `service.pipelines` trong cấu hình YAML (xác nhận component có mặt trong cả khai báo cấp trên lẫn danh sách `receivers`/`exporters` của đúng loại tín hiệu `traces`/`metrics`/`logs`) và đối chiếu metric `otelcol_receiver_accepted_*` so với `otelcol_exporter_sent_*`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn thiết kế nhiều exporter cho cùng một pipeline và đánh giá rủi ro khi một đích bị chậm ra sao?"
+        knowledge: "Hiểu cơ chế fan-out đồng bộ giữa các exporter trong cùng pipeline: nếu một exporter chậm hoặc queue đầy gây backpressure ngược lên pipeline, nó có thể làm nghẽn luôn exporter còn lại; khắc phục bằng `sending_queue` độc lập hoặc nhân bản luồng qua connector/tách pipeline riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn phân biệt lỗi SDK không thể gửi telemetry với lỗi Collector không thể đẩy dữ liệu tới backend ra sao?"
+        knowledge: "Khoanh vùng hai chặng: kiểm tra log lỗi exporter ở ứng dụng SDK và metric `otelcol_receiver_accepted_*` (nếu Collector không nhận được tăng lên thì đứt ở chặng App -> Collector); nếu receiver đã nhận nhưng `otelcol_exporter_send_failed_*` tăng thì lỗi nằm ở chặng Collector -> Backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        question: "Bạn đánh giá tác dụng và giới hạn của retry cùng sending queue trong exporter Collector như thế nào?"
+        knowledge: "Nắm cơ chế `retry_on_failure` và `sending_queue`: giúp vượt qua gián đoạn mạng/backend ngắn hạn bằng backoff và hàng đợi trong bộ nhớ, nhưng khi backend sập kéo dài queue sẽ đầy gây drop dữ liệu mới hoặc chạm `memory_limiter`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 23
+        question: "Bạn sử dụng persistent queue khi cần giảm nguy cơ mất dữ liệu lúc Collector khởi động lại như thế nào?"
+        knowledge: "Cấu hình `sending_queue.storage` trỏ tới `file_storage` extension gắn trên đĩa bền vững (PVC trong Kubernetes) để lưu các batch chưa gửi ra đĩa, bảo toàn telemetry khi Collector bị restart hoặc nâng cấp pod, đồng thời cân nhắc chi phí IOPS đĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 24
+        question: "Bạn thiết kế backpressure cho Collector khi backend tạm thời không nhận telemetry ra sao?"
+        knowledge: "Phối hợp thứ tự bảo vệ: `sending_queue` hấp thụ đợt nghẽn ngắn -> khi queue đầy hoặc chạm `memory_limiter`, Collector từ chối nhận batch mới trả lỗi tạm thời về SDK/agent -> SDK/agent tự drop telemetry thừa theo cơ chế fail-open để bảo vệ ứng dụng chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 25
+        question: "Bạn xác định hành vi hệ thống khi sending queue đầy và cần ưu tiên bảo vệ ứng dụng như thế nào?"
+        knowledge: "Đảm bảo nguyên tắc telemetry không bao giờ làm sập nghiệp vụ (bounded queues & fail-open): trong SDK Java `BatchSpanProcessor` dùng hàng đợi kích thước giới hạn (`OTEL_BSP_MAX_QUEUE_SIZE`) và tự drop span mới thay vì block worker thread của request khi Collector/queue đầy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 26
+        question: "Bạn lựa chọn cấu hình giới hạn tài nguyên Collector dựa trên số span, datapoint và log record mỗi giây ra sao?"
+        knowledge: "Định cỡ CPU/RAM Collector dựa trên lưu lượng thực tế (spans/s, metric points/s, logs/s), mức độ nặng của processors (tail_sampling/transform tốn nhiều RAM/CPU hơn batch thuần), thiết lập `GOMEMLIMIT` hoặc `memory_limiter` tương ứng với Kubernetes pod limits."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 27
+        question: "Bạn kiểm tra vì sao số spans xuất ra ít hơn số spans nhận được theo các processor và sampling policy như thế nào?"
+        knowledge: "Đối chiếu chỉ số ở từng tầng pipeline: số spans vào `otelcol_receiver_accepted_spans`, số spans bị drop tại từng processor (`otelcol_processor_dropped_spans`, `tail_sampling` decision drop, `filter` drop) và số spans gửi/lỗi tại exporter."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 28
+        question: "Bạn sử dụng self-observability metrics của Collector để phát hiện dropped telemetry và exporter failure ra sao?"
+        knowledge: "Thu thập endpoint telemetry nội bộ của chính Collector (mặc định cổng 8888): giám sát `otelcol_receiver_refused_*`, `otelcol_processor_dropped_*`, `otelcol_exporter_send_failed_*` và độ sâu `otelcol_exporter_queue_size` so với `queue_capacity`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 29
+        question: "Bạn phân biệt mất dữ liệu do sampling chủ đích với mất dữ liệu do queue overflow hoặc lỗi exporter bằng cách nào?"
+        knowledge: "Phân tách qua nhãn và tên metric nội bộ của Collector: drop từ `tail_sampling` hoặc `filter` processor là loại bỏ chủ đích theo chính sách; drop tại `memory_limiter`, `otelcol_exporter_enqueue_failed_*` hoặc `otelcol_exporter_send_failed_*` là mất dữ liệu sự cố do quá tải/lỗi đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 30
+        question: "Bạn thiết kế cấu hình Collector trong Kubernetes dưới dạng DaemonSet hoặc Deployment theo phạm vi thu thập như thế nào?"
+        knowledge: "Chọn đúng mô hình Kubernetes: `DaemonSet` cho Collector agent chạy trên mỗi node để thu node metrics, kubelet/container logs tại chỗ và nhận OTLP local; `Deployment` (kèm HPA) cho Gateway tập trung xử lý tail sampling, cluster metrics và đẩy ra backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 31
+        question: "Bạn đánh giá tác động khi một Collector pod bị restart tới dữ liệu telemetry đang nằm trong bộ nhớ như thế nào?"
+        knowledge: "Nhận thức dữ liệu nằm trong `batch` và `sending_queue` in-memory (cũng như cửa sổ chờ của `tail_sampling`) sẽ mất nếu pod bị kill đột ngột; giảm thiểu bằng `preStop`/graceful shutdown flush kịp thời, persistent file storage queue và PodDisruptionBudget."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 32
+        question: "Bạn lựa chọn chính sách scale gateway Collector theo lưu lượng thực và mức tiêu thụ bộ nhớ như thế nào?"
+        knowledge: "Thiết lập HPA dựa trên CPU/RAM (với Gateway không trạng thái) hoặc theo tỷ lệ spans/sec, đồng thời lưu ý khi scale ngang Gateway đang chạy `tail_sampling` phải cập nhật danh sách endpoint trong `loadbalancing` exporter của tầng trước để băm đúng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 33
+        question: "Bạn kiểm tra cấu hình Collector hợp lệ và tương thích các component trước khi rollout bằng cách nào?"
+        knowledge: "Chạy kiểm định tĩnh trong CI bằng lệnh `otelcol validate --config=...` trên đúng binary image sẽ deploy để bắt sớm lỗi cú pháp YAML, tên component không tồn tại trong bản build hoặc pipeline hở trước khi đưa lên Kubernetes."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 34
+        question: "Bạn thiết kế pipeline Collector có thể rollback khi thay đổi processor làm rơi trace quan trọng như thế nào?"
+        knowledge: "Quản lý cấu hình Collector ConfigMap bằng GitOps theo phiên bản, triển khai qua canary Gateway nhận một phần traffic trước khi rollout toàn cụm, giám sát ngay metric `dropped`/`sent` của Collector để revert ConfigMap nhanh nếu lượng trace tụt bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 35
+        question: "Bạn xác định phiên bản component và sự khác biệt giữa Collector core và contrib khi lựa chọn cấu hình ra sao?"
+        knowledge: "Phân biệt hai bản phân phối chính thức: `otelcol` (core, gọn nhẹ, chỉ gồm OTLP và vài processor cơ bản) với `otelcol-contrib` (đầy đủ connector, receiver, processor cộng đồng như `tail_sampling`, `k8sattributes`, `transform`, `spanmetrics`), hoặc tự build bằng OpenTelemetry Collector Builder (ocb) chỉ giữ đúng component cần thiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Hiệu năng, Độ tin cậy, Shutdown và Bảo mật Telemetry"
+    questions:
+      - index: 0
+        question: "Bạn đánh giá chi phí và tác động của trace volume, metric cardinality và log volume lên hạ tầng quan sát như thế nào?"
+        knowledge: "Phân tích mô hình chi phí theo từng trụ cột: trace tốn theo số span/s và kích thước attribute; metric tốn theo số unique time series (cardinality); log tốn theo tổng GB/ngày và số trường đánh chỉ mục — từ đó kiểm soát nút phình chi phí lớn nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn các chỉ số để đo overhead của instrumentation lên CPU, bộ nhớ và độ trễ ứng dụng ra sao?"
+        knowledge: "Đo lường định lượng bằng benchmark A/B trên cùng RPS: so sánh % CPU sử dụng, allocation rate/GC pause, RSS và thời gian startup JVM, cộng với chênh lệch p50/p99 latency đầu vào giữa bản chưa gắn và bản đã gắn OpenTelemetry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm thử hiệu năng trước và sau khi bật Java agent trên tải đại diện như thế nào?"
+        knowledge: "Thiết lập bài load test có kiểm soát (warm-up JIT đầy đủ, phân bố endpoint giống production, bật đúng exporter tới Collector thật/mock) và đối chiếu các chỉ số CPU, RAM, GC và p99 latency trước và sau khi thêm cờ `-javaagent`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phát hiện instrumentation tự tạo quá nhiều span do lặp gọi hàm nội bộ bằng cách nào?"
+        knowledge: "Kiểm tra số lượng span trung bình trên mỗi trace (`spans_per_trace`), đọc cây waterfall tìm các khối `@WithSpan` lặp lại hàng trăm lần trong vòng lặp hoặc truy vấn N+1, và kiểm tra giới hạn `SpanLimits` (max attributes/events/links) trên SDK."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định các đoạn code nên loại khỏi instrumentation để giảm overhead nhưng vẫn giữ tín hiệu quan trọng ra sao?"
+        knowledge: "Áp dụng chiến lược tinh gọn có chọn lọc: loại trừ các endpoint kỹ thuật nhiễu (`/health`, `/metrics`, static assets), tắt các instrumentation module không dùng trên Java agent (`OTEL_INSTRUMENTATION_<NAME>_ENABLED=false`) và tránh gắn `@WithSpan` trên hàm tính toán thuần chạy tần suất cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế chiến lược giảm số attribute và span event khi một service phát telemetry quá nhiều như thế nào?"
+        knowledge: "Giới hạn dữ liệu trên mỗi span bằng `SpanLimits` (`OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT`, `OTEL_SPAN_EVENT_COUNT_LIMIT`), chỉ ghi attribute phục vụ lọc/chẩn đoán chính và tránh đính kèm payload JSON lớn hoặc log sự kiện nhỏ lẻ vào span event."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm soát kích thước payload và số lượng attributes trên span để tránh chi phí xuất dữ liệu cao như thế nào?"
+        knowledge: "Áp dụng cắt ngắn độ dài giá trị attribute (`OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT`), chuẩn hóa thông điệp SQL/URL, bật nén gzip/zstd trên OTLP exporter và cấu hình batch processor tối ưu kích thước gói OTLP gửi qua mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xử lý độ lệch đồng hồ giữa hai dịch vụ khi timeline của trace cho thấy span con bắt đầu trước span cha ra sao?"
+        knowledge: "Hiểu nguyên nhân đồng hồ NTP/Chrony giữa các node lệch nhau (gây timestamp lệch vài mili-giây khiến child span hiển thị sớm hơn client span): kiểm tra cấu hình đồng bộ thời gian cấp hạ tầng và dựa vào quan hệ logic `parent_span_id` thay vì chỉ tin tuyệt đối vào mốc đồng hồ chéo máy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt lỗi lệch thời gian với lỗi parent-child relationship khi phân tích một trace không hợp lý như thế nào?"
+        knowledge: "Đối chiếu đồng thời mốc thời gian và liên kết ID: nếu `parent_span_id` trỏ đúng vào span cha trên máy gọi và chỉ bị lệch lùi nhẹ ở node nhận (cùng độ dài hợp lý) thì là clock skew; nếu `parent_span_id` sai hoặc span thuộc ngữ cảnh request khác thì là lỗi propagation/context leak."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn đánh giá tác động của việc Collector hoặc backend bị lỗi tới SLA của ứng dụng theo mô hình fail-open như thế nào?"
+        knowledge: "Đảm bảo nguyên tắc phi chặn (non-blocking & fail-open): SDK xuất bất đồng bộ trên background thread với queue hữu hạn (`BatchSpanProcessor`/`BatchLogRecordProcessor`) và timeout ngắn; khi Collector chết, SDK drop batch thừa và ghi cảnh báo nội bộ mà tuyệt đối không làm chậm hay lỗi request nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn quyết định chính sách flush hoặc shutdown telemetry khi ứng dụng nhận tín hiệu dừng như thế nào?"
+        knowledge: "Cân bằng giữa việc cứu các span/metric cuối cùng trước khi thoát với thời gian `terminationGracePeriodSeconds` của container: gọi `forceFlush()` và `shutdown()` có giới hạn timeout ngắn (ví dụ 2–5 giây) để đẩy nốt batch đang nằm trong RAM mà không làm treo quá trình tắt Pod."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn kiểm tra dữ liệu cuối cùng được xuất trong quá trình graceful shutdown của Spring Boot ra sao?"
+        knowledge: "Kiểm tra thứ tự shutdown hook giữa Spring `Lifecycle`/`DisposableBean` và `OpenTelemetrySdk.close()` (đảm bảo toàn bộ request in-flight và async task hoàn tất trước khi SDK đóng exporter), đồng thời kiểm thử thực tế bằng gửi SIGTERM khi đang có tải và đếm số span tới Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn quản lý quyền truy cập telemetry vì span và log có thể bộc lộ cấu trúc hệ thống như thế nào?"
+        knowledge: "Nhận thức dữ liệu quan sát phản ánh toàn bộ topology, endpoint nội bộ, cấu trúc bảng DB và lỗi bảo mật: áp dụng phân quyền RBAC trên backend theo `deployment.environment.name` và `service.namespace`, tách quyền xem prod/non-prod và kiểm soát truy cập API truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn thiết kế chính sách bảo vệ trace chứa thông tin định danh, header hoặc payload nhạy cảm ra sao?"
+        knowledge: "Áp dụng nguyên tắc không thu mặc định dữ liệu nhạy cảm: cấu hình rõ `OTEL_INSTRUMENTATION_HTTP_CLIENT_CAPTURE_REQUEST_HEADERS` / `SERVER_CAPTURE_*` chỉ cho header an toàn (loại bỏ `Authorization`, `Cookie`, `X-Api-Key`), ẩn PII tại nguồn và lọc lại tại Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn phân định trách nhiệm xóa hoặc biến đổi dữ liệu nhạy cảm giữa ứng dụng và Collector như thế nào?"
+        knowledge: "Thực hiện phòng thủ nhiều lớp: ứng dụng chịu trách nhiệm chính không ghi secret/PII ngay từ lúc tạo span/log (tránh lọt vào bộ nhớ SDK hay đường truyền nội bộ); Collector đóng vai trò chốt chặn dự phòng dùng `redaction`/`transform` processor chuẩn hóa và quét sót trước khi rời cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn kiểm tra việc bật debug exporter hoặc console exporter không làm lộ dữ liệu nhạy cảm trong production ra sao?"
+        knowledge: "Rà soát cấu hình mặc định và CI policy: cấm `logging`/`console` exporter và `OTEL_JAVAAGENT_DEBUG=true` trong manifest/biến môi trường production (vì vừa tạo I/O stdout khổng lồ vừa có thể in toàn bộ span/log attributes ra container logs)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn xây dựng quy tắc giữ dữ liệu và phân quyền theo môi trường cho backend quan sát như thế nào?"
+        knowledge: "Tách tenant/project hoặc chỉ mục lưu trữ riêng cho `prod` và `non-prod`, đặt chính sách TTL phù hợp với từng tín hiệu (trace chi tiết ngắn ngày hơn metrics tổng hợp dài ngày) và giới hạn quyền truy xuất dữ liệu production theo nhu cầu điều tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn giải thích vì sao trace ID không nên được xem là bằng chứng xác thực danh tính hoặc quyền truy cập ra sao?"
+        knowledge: "Hiểu rằng `traceparent` và `trace_id` là metadata quan sát thuần túy có thể bị client ngoài giả mạo hoặc đoán sinh (nếu không được gateway ghi đè), không có chữ ký mật mã hay liên kết danh tính bảo mật như JWT/mTLS nên tuyệt đối không dùng cho authorization hay audit bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Kiểm thử Instrumentation và Xác minh Telemetry"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế unit test cho custom span để kiểm tra tên, loại span, attributes và status như thế nào?"
+        knowledge: "Sử dụng `OpenTelemetryExtension` / `InMemorySpanExporter` trong JUnit 5: gọi phương thức nghiệp vụ trong ngữ cảnh test SDK tách biệt, rồi assert danh sách `SpanData` thu được về `name`, `kind`, các key-value `attributes`, `events` và `status.statusCode`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn tổ chức integration test với in-memory exporter hoặc Collector thử nghiệm để xác minh dữ liệu xuất ra ra sao?"
+        knowledge: "Tách hai cấp kiểm thử: `InMemorySpanExporter`/`InMemoryMetricReader` cho integration test nhanh trong Spring Boot Test kiểm tra logic SDK; và Testcontainers chạy OpenTelemetry Collector thật (xuất ra file/mock backend) để kiểm chứng cấu hình OTLP serialization và Collector processors."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm tra propagation qua HTTP giữa hai ứng dụng Spring Boot bằng cách so sánh trace ID và parent-child như thế nào?"
+        knowledge: "Chạy hai context hoặc mock HTTP server kiểm chứng hai chiều: xác nhận outgoing request mang header `traceparent` chứa đúng `trace_id` và `span_id` của client span, và downstream server span tạo ra có `traceId` trùng khớp cùng `parentSpanId` bằng `clientSpan.getSpanId()`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn tạo kịch bản kiểm thử context mất qua CompletableFuture hoặc Reactor để xác minh cơ chế truyền context như thế nào?"
+        knowledge: "Viết test buộc thực thi trên executor/scheduler khác thread gọi (như `CompletableFuture.supplyAsync(..., customExecutor)` hoặc `Mono.subscribeOn(Schedulers.boundedElastic())`) trong khi có root span active, rồi kiểm tra span con tạo bên trong callback vẫn thuộc cùng `traceId` và log có `trace_id` MDC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra trường hợp nhiều request đồng thời không làm lẫn trace context và log MDC như thế nào?"
+        knowledge: "Thiết kế stress test đa luồng (nhiều request chạy song song qua thread pool cố định nhỏ để ép tái sử dụng thread): gắn `request.id` riêng vào từng request và xác minh không có `SpanData` hay bản ghi log nào bị gắn chéo `trace_id` của request khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xây dựng bộ kiểm thử cho message producer và consumer có retry và redelivery như thế nào?"
+        knowledge: "Dùng embedded broker hoặc Testcontainers Kafka/RabbitMQ: gửi bản tin xác nhận `RecordHeaders` chứa `traceparent`, kích hoạt lỗi ở lần xử lý đầu để xảy ra retry/redelivery và assert rằng các consumer span/link phản ánh đúng ngữ cảnh cha cùng số lần thử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm chứng metrics instrument xuất đúng loại, đơn vị, attributes và temporality mong đợi ra sao?"
+        knowledge: "Dùng `InMemoryMetricReader` (cấu hình rõ `AggregationTemporalitySelector`) gọi `collectAllMetrics()` sau khi chạy kịch bản test, kiểm tra `MetricData` thu được khớp tên, `MetricDataType`, `unit`, `AggregationTemporality` và tập attributes (không lọt nhãn cardinality cao)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra correlation từ trace tới log khi request tạo exception ở một dịch vụ downstream như thế nào?"
+        knowledge: "Kích hoạt request gây lỗi ở downstream trong integration test với `InMemoryLogRecordExporter` (hoặc appender test): đối chiếu `LogRecordData.getSpanContext()` của dòng log exception khớp chính xác `traceId` và `spanId` của span lỗi trên downstream."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế smoke test để xác nhận một deployment mới có service.name và resource attributes chính xác ra sao?"
+        knowledge: "Chạy kiểm tra tự động ngay sau deploy lên staging/canary: phát một request có đánh dấu đặc biệt (hoặc dùng synthetic check), truy vấn backend/Collector log xác nhận sự xuất hiện của các trường `service.name`, `service.version` mới và `deployment.environment.name` đúng môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn tổ chức thử nghiệm tail sampling với trace lỗi, trace chậm và trace hoàn thành trễ như thế nào?"
+        knowledge: "Bơm ba nhóm trace tổng hợp vào pipeline Collector: trace bình thường nhanh (phải bị drop theo tỷ lệ), trace có status ERROR hoặc độ trễ vượt ngưỡng (phải giữ 100%), và trace có span đến sát hoặc vượt `decision_wait` để hiệu chỉnh cửa sổ chờ và routing."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm thử Collector bị mất kết nối backend để đo drop rate, queue growth và ảnh hưởng đến ứng dụng ra sao?"
+        knowledge: "Mô phỏng ngắt kết nối đích backend ở môi trường staging dưới tải ổn định: quan sát độ sâu `sending_queue` và `memory_limiter` của Collector tăng rồi xả khi nối lại (hoặc drop khi đầy), đồng thời đo latency/error rate của ứng dụng chính để xác nhận tính chất fail-open."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Chẩn đoán sự cố Telemetry và Nghiệm thu tích hợp"
+    questions:
+      - index: 0
+        question: "Bạn điều tra trace chỉ có một span tại gateway dù request đã đi qua nhiều dịch vụ như thế nào?"
+        knowledge: "Khoanh vùng theo 3 điểm gãy phổ biến: kiểm tra gateway có inject đúng header `traceparent` hay đang dùng định dạng khác; kiểm tra các dịch vụ phía sau có bật SDK/Java agent và dùng đúng propagator đọc header không; và kiểm tra các span downstream có bị drop/gửi nhầm Collector khác không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn điều tra tình huống span của HTTP client có nhưng span HTTP server downstream không xuất hiện như thế nào?"
+        knowledge: "Kiểm tra chiều xuất và nhận tại downstream: xác nhận dịch vụ downstream có thực sự nhận được request (qua access log), kiểm tra downstream có được instrument hoặc bật sampling đúng không, và kiểm tra kết nối OTLP exporter từ downstream tới Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt thiếu span do auto-instrumentation chưa hỗ trợ với thiếu span do sampling hoặc lỗi exporter ra sao?"
+        knowledge: "Đối chiếu đa nguồn: nếu chỉ một loại thao tác thư viện cụ thể không bao giờ có span dù các span cha-con xung quanh đầy đủ và `sampled=01` thì do chưa hỗ trợ auto-instrumentation; nếu toàn bộ trace mất ngẫu nhiên là sampling; nếu app báo lỗi gửi hoặc metric drop tăng là lỗi exporter."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định nguyên nhân log có trace ID nhưng thuộc trace khác do sai scope hoặc propagation như thế nào?"
+        knowledge: "Truy tìm điểm rò rỉ ngữ cảnh trên thread pool: kiểm tra xem thread ghi log đó có đang chạy tác vụ bất đồng bộ thiếu context wrapper hay không, hoặc có một `Scope` ở request trước quên đóng trong khối `finally` khiến ThreadLocal vẫn giữ `trace_id` cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn điều tra metric tăng đột biến cardinality sau khi thêm nhãn endpoint vào ứng dụng như thế nào?"
+        knowledge: "Kiểm tra các giá trị thực tế đang được xuất ở nhãn đó trên TSDB/Collector: phát hiện liệu ứng dụng đang gắn `url.path` thô chứa ID/UUID hoặc 404 random path thay vì `http.route` template, rồi dùng Collector `transform`/`filter` hoặc SDK `View` để chặn ngay trong khi sửa code."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm tra vì sao trace giữa HTTP và Kafka bị chia thành hai trace không liên hệ bằng cách nào?"
+        knowledge: "Xác nhận việc truyền `RecordHeaders` qua Kafka: kiểm tra ở producer xem `traceparent` có thực sự được ghi vào message headers không (lưu ý batching hoặc serializer tùy biến có làm mất headers), và ở consumer xem listener có extract header trước khi tạo span (hay dùng `Span Link` cho batch) không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định lỗi dữ liệu telemetry bị gửi nhầm môi trường do cấu hình endpoint hoặc resource như thế nào?"
+        knowledge: "Kiểm tra đồng thời hai yếu tố cấu hình deploy: `OTEL_EXPORTER_OTLP_ENDPOINT` (đang trỏ nhầm tới Collector/backend của prod hay staging) và `OTEL_RESOURCE_ATTRIBUTES` (`deployment.environment.name` bị gắn cứng hoặc kế thừa sai từ template)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xử lý trường hợp tất cả span hiển thị service.name giống nhau dù đến từ nhiều ứng dụng ra sao?"
+        knowledge: "Rà soát nơi ghi đè `service.name`: kiểm tra biến môi trường dùng chung trên toàn cluster/ConfigMap (`OTEL_SERVICE_NAME` đặt cứng hoặc `resource` processor ở Collector dùng action `upsert` thay vì `insert` ghi đè mất tên riêng của từng ứng dụng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân tích nguyên nhân trace latency bất thường khi đồng hồ máy chủ không đồng bộ bằng cách nào?"
+        knowledge: "Kiểm tra độ lệch NTP trên từng host phát sinh span có thời gian nghịch lý (child bắt đầu trước parent hoặc kết thúc sau parent vô lý), xác minh tính đúng đắn của `duration` cục bộ từng span (dùng monotonic clock trên cùng máy) và không tin vào phép trừ timestamp chéo hai máy lệch đồng hồ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm tra bộ đệm của SDK và Collector khi mất một phần telemetry lúc tắt dịch vụ như thế nào?"
+        knowledge: "Rà soát hai điểm giữ đệm in-memory khi nhận SIGTERM: kiểm tra cấu hình graceful shutdown timeout của SDK `BatchSpanProcessor`/`BatchLogRecordProcessor` và `terminationGracePeriodSeconds` của Pod, cùng với việc Collector agent/gateway có dùng `sending_queue` bộ nhớ hay persistent queue."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xây dựng runbook điều tra theo chuỗi ứng dụng, SDK, OTLP, Collector và backend khi telemetry biến mất ra sao?"
+        knowledge: "Thiết lập sơ đồ kiểm tra tuần tự 5 chặng: 1) Ứng dụng/Agent có nạp và tạo span không (debug log/in-memory) -> 2) SDK exporter có báo lỗi gửi hoặc queue đầy không -> 3) Mạng/DNS/TLS tới OTLP endpoint có thông không -> 4) Collector metrics (`accepted`/`dropped`/`send_failed`) -> 5) Backend ingest/index/lệch thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn lựa chọn các tiêu chí nghiệm thu cho việc tích hợp OpenTelemetry dựa trên độ đầy đủ của trace, tương quan log/metric, chi phí và khả năng chẩn đoán như thế nào?"
+        knowledge: "Xác định bộ tiêu chí Definition of Done thực tế: 100% đường đi nghiệp vụ trọng yếu nối liền trace (HTTP, async, DB, Kafka); log lỗi mang đủ `trace_id` khớp span; metrics chuẩn Semantic Conventions có cardinality an toàn và Exemplars; không lộ secret/PII; overhead CPU/RAM/latency nằm trong ngân sách và chứng minh giải quyết được bài toán chẩn đoán mẫu."
+        answer: ""
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc Stream, Labels và Kiểm soát Cardinality trong Loki"
+    questions:
+      - index: 0
+        question: "Loki khác hệ tìm kiếm log truyền thống ở cách lập chỉ mục nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ mục toàn bộ token trong message trước khi lưu chunk log."
+            explanation: "Sai. Lập chỉ mục toàn văn (full-text inverted index) cho mọi từ trong message là cách tiếp cận của các hệ thống như Elasticsearch, gây tốn dung lượng và RAM index lớn hơn nhiều so với Loki."
+          - id: B
+            answer: "Chỉ mục chủ yếu theo labels của stream, không index từng dòng log."
+            explanation: "Đúng. Loki lấy cảm hứng từ Prometheus: chỉ lập chỉ mục tập nhãn (labels) xác định stream, còn nội dung các dòng log được nén thành chunk và lọc trực tiếp khi truy vấn."
+          - id: C
+            answer: "Chỉ mục từng byte của stack trace để truy vấn trực tiếp nhanh hơn."
+            explanation: "Sai. Loki không lập chỉ mục chi tiết từng byte hay nội dung stack trace mà chỉ giữ metadata nhãn của stream."
+          - id: D
+            answer: "Chỉ mục duy nhất theo timestamp, bỏ qua mọi label của stream."
+            explanation: "Sai. Nếu không lập chỉ mục theo labels của stream, Loki sẽ không thể khoanh vùng nhanh các tập chunk cần quét theo service hay namespace."
+        correctAnswerId: B
+      - index: 1
+        question: "Label nào thường phù hợp để phân loại log trong Loki?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "timestamp_ms, random_uuid và raw_url riêng cho từng request."
+            explanation: "Sai. Giá trị biến thiên vô hạn theo từng mili-giây hoặc UUID ngẫu nhiên làm số lượng stream phình to không kiểm soát."
+          - id: B
+            answer: "service, environment và cluster với số giá trị hữu hạn."
+            explanation: "Đúng. Các nhãn có cardinality thấp và tập giá trị ổn định như service, env, cluster giúp phân nhóm stream hiệu quả mà vẫn giữ kích thước index nhỏ gọn."
+          - id: C
+            answer: "request_id, user_id và session_id có giá trị thay đổi liên tục."
+            explanation: "Sai. Đưa các định danh có hàng triệu giá trị như request_id hay user_id vào indexed label sẽ gây bùng nổ số stream và suy giảm hiệu năng nghiêm trọng."
+          - id: D
+            answer: "full_message, stack_trace và payload có nội dung không giới hạn."
+            explanation: "Sai. Nội dung log thô và stack trace thuộc phần thân dòng log (hoặc structured metadata có kiểm soát), tuyệt đối không dùng làm label."
+        correctAnswerId: B
+      - index: 2
+        question: "Vì sao không nên đặt request_id làm label của Loki?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi request tạo stream riêng, làm cardinality tăng mạnh."
+            explanation: "Đúng. Vì mỗi tổ hợp giá trị label định nghĩa một stream độc lập, đặt request_id duy nhất làm label sẽ tạo hàng loạt stream nhỏ chứa vài dòng log, làm cạn RAM ingester và phình index."
+          - id: B
+            answer: "Loki chỉ cho phép label có kiểu số nguyên và không nhận chuỗi."
+            explanation: "Sai. Label trong Loki có giá trị dạng chuỗi ký tự (string) bình thường; vấn đề nằm ở số lượng giá trị duy nhất (cardinality) chứ không phải kiểu dữ liệu."
+          - id: C
+            answer: "Request ID làm timestamp của mọi dòng log bị thay đổi."
+            explanation: "Sai. Nhãn label không làm thay đổi timestamp của log entry; tác hại chính của nhãn cardinality cao là làm phình số lượng stream và index."
+          - id: D
+            answer: "Request ID sẽ bị xóa khỏi log line khi collector gửi dữ liệu."
+            explanation: "Sai. Collector không tự động xóa request_id khỏi nội dung dòng log chỉ vì nó được chọn làm label."
+        correctAnswerId: A
+      - index: 3
+        question: "Khi cần giữ user_id có cardinality cao để điều tra, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đưa user_id vào tên tenant để mỗi người dùng có index riêng."
+            explanation: "Sai. Tạo hàng triệu tenant riêng lẻ còn gây quá tải quản trị, bảng định tuyến và bộ nhớ nặng nề hơn cho cụm Loki."
+          - id: B
+            answer: "Tạo một label mới cho từng user rồi xóa sau mỗi truy vấn."
+            explanation: "Sai. Loki lưu stream bất biến theo chunk đã flush và không hỗ trợ cơ chế tạo rồi xóa nhãn động theo từng truy vấn như vậy."
+          - id: C
+            answer: "Đưa user_id vào structured metadata thay cho indexed label."
+            explanation: "Đúng. Structured metadata gắn cặp key-value đi kèm dòng log trong chunk mà không lập chỉ mục tạo stream mới, cho phép lọc chính xác user_id khi điều tra mà không làm nổ cardinality."
+          - id: D
+            answer: "Đưa user_id vào tên stream để Loki tự giới hạn số giá trị."
+            explanation: "Sai. Tên stream được tạo từ tập indexed label; đưa user_id vào làm nhãn vẫn tạo ra high cardinality và sẽ bị chặn bởi giới hạn max_streams_per_user."
+        correctAnswerId: C
+      - index: 4
+        question: "Một Loki stream được xác định chủ yếu bởi yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Truy vấn LogQL gần nhất đã đọc stream đó."
+            explanation: "Sai. Stream được hình thành ngay từ lúc ingest log chứ không phụ thuộc vào câu truy vấn LogQL sau này."
+          - id: B
+            answer: "Bộ label cùng giá trị xác định một stream."
+            explanation: "Đúng. Mỗi tập hợp cặp key=value của các indexed labels duy nhất trong cùng tenant sẽ tương ứng với một log stream riêng biệt."
+          - id: C
+            answer: "Nội dung của dòng log đầu tiên trong một chunk."
+            explanation: "Sai. Nội dung dòng log là dữ liệu payload bên trong chunk, không dùng để định danh stream."
+          - id: D
+            answer: "Tên file cấu hình Alloy đang thu thập log."
+            explanation: "Sai. Tên file cấu hình của Alloy chỉ phục vụ vận hành collector, không phải khóa định danh của stream bên trong Loki."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Truy vấn và Phân tích Log với LogQL"
+    questions:
+      - index: 0
+        question: "Một LogQL query thường bắt đầu bằng thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một hàm unwrap không có selector để tự tìm mọi stream."
+            explanation: "Sai. Hàm unwrap là một stage xử lý sau khi đã chọn được tập stream bằng log stream selector."
+          - id: B
+            answer: "Một biểu thức SQL dùng chọn bảng log trong object storage."
+            explanation: "Sai. LogQL sử dụng cú pháp lấy cảm hứng từ PromQL chứ không dùng truy vấn SQL."
+          - id: C
+            answer: "Log stream selector trong cặp ngoặc nhọn với label matcher."
+            explanation: "Đúng. Mọi truy vấn log LogQL đều bắt buộc mở đầu bằng stream selector đặt trong ngoặc nhọn (ví dụ {namespace=\"prod\", app=\"orders\"}) để khoanh vùng tập stream cần đọc."
+          - id: D
+            answer: "Một pipeline stage json trước khi xác định stream cần đọc."
+            explanation: "Sai. Các stage trong pipeline như | json chỉ chạy sau khi đã có log stream selector ở đầu câu truy vấn."
+        correctAnswerId: C
+      - index: 1
+        question: "Trong LogQL, toán tử |= thường được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lọc các stream theo giá trị label được lập chỉ mục."
+            explanation: "Sai. Việc lọc theo nhãn đã index được thực hiện bên trong cặp ngoặc nhọn {} của stream selector bằng =, !=, =~, !~."
+          - id: B
+            answer: "Chọn log line có chứa chuỗi literal đã chỉ định."
+            explanation: "Đúng. Toán tử line filter |= thực hiện tìm kiếm chuỗi con chính xác (substring match) trên nội dung dòng log, nhanh và ít tốn CPU hơn regex."
+          - id: C
+            answer: "Chuyển trường JSON đã parse thành một metric số."
+            explanation: "Sai. Chuyển trường đã trích xuất thành giá trị số cho metric query là vai trò của | unwrap."
+          - id: D
+            answer: "Đổi nhãn stream thành giá trị có trong dòng log."
+            explanation: "Sai. Gán lại nhãn từ trường đã trích xuất trong LogQL dùng stage | label_format hoặc parser, không phải |=."
+        correctAnswerId: B
+      - index: 2
+        question: "Toán tử |~ trong LogQL khác |= ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "|~ tính tốc độ xuất hiện của chuỗi theo mỗi giây."
+            explanation: "Sai. Tính tốc độ theo giây là chức năng của hàm metric range như rate(), không phải toán tử line filter |~."
+          - id: B
+            answer: "|~ chỉ so khớp label đã index, không đọc log line."
+            explanation: "Sai. Toán tử so khớp regex trên label là =~ bên trong {}, còn |~ đọc và khớp regex trực tiếp trên nội dung log line."
+          - id: C
+            answer: "|~ lọc dòng bằng biểu thức chính quy thay vì chuỗi literal."
+            explanation: "Đúng. Trong LogQL line filter, |= khớp chuỗi literal đơn giản, còn |~ sử dụng regular expression (RE2) để lọc các dòng log khớp mẫu phức tạp hơn."
+          - id: D
+            answer: "|~ chuyển dòng log sang định dạng JSON trước khi lọc."
+            explanation: "Sai. Parse dòng log sang cấu trúc JSON là nhiệm vụ của stage | json, không phải |~."
+        correctAnswerId: C
+      - index: 3
+        question: "Pipeline stage | json trong LogQL chủ yếu thực hiện việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giải nén chunk lưu trữ trước khi chọn tenant của query."
+            explanation: "Sai. Việc chọn tenant và giải nén chunk do tầng truy vấn Loki thực hiện tự động trước khi chạy các pipeline stage trên log line."
+          - id: B
+            answer: "Đổi toàn bộ log line thành metric counter trong Loki."
+            explanation: "Sai. Stage | json chỉ trích xuất các cặp khóa-giá trị từ JSON chứ không tự biến truy vấn thành metric counter."
+          - id: C
+            answer: "Chuyển mọi label hiện có thành một JSON object duy nhất."
+            explanation: "Sai. Stage | json phân tích JSON có sẵn trong nội dung dòng log, không phải đóng gói lại các label thành JSON."
+          - id: D
+            answer: "Parse JSON trong log line thành các extracted fields."
+            explanation: "Đúng. Khi dòng log có định dạng JSON, stage | json tự động giải mã và đưa các khóa JSON thành extracted labels/fields để lọc tiếp, định dạng hoặc tính metric."
+        correctAnswerId: D
+      - index: 4
+        question: "Khi log Java dùng định dạng key=value, stage nào có thể parse phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng | json vì logfmt và JSON có cùng cú pháp dấu ngoặc."
+            explanation: "Sai. Dữ liệu key=value theo chuẩn logfmt không có dấu ngoặc nhọn và dấu hai chấm của JSON nên parser | json sẽ báo lỗi phân tích."
+          - id: B
+            answer: "Dùng | unwrap để phân tích mọi cặp key=value thành số."
+            explanation: "Sai. Stage | unwrap chỉ lấy một trường số đã được trích xuất trước đó chứ không tự parse cả dòng key=value."
+          - id: C
+            answer: "Dùng | line_format để tự nhận diện cấu trúc key=value."
+            explanation: "Sai. Stage | line_format dùng để trình bày lại định dạng dòng log đầu ra từ các trường có sẵn, không phải parser trích xuất trường."
+          - id: D
+            answer: "Dùng | logfmt để trích xuất các trường theo định dạng đó."
+            explanation: "Đúng. Parser | logfmt trong LogQL được thiết kế chuyên biệt để đọc các cặp key=value phân tách bởi khoảng trắng và trích xuất thành trường truy vấn."
+        correctAnswerId: D
+      - index: 5
+        question: "Hàm count_over_time trong LogQL trả về điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Độ trễ trung bình từ lúc Alloy gửi tới Loki."
+            explanation: "Sai. Hàm count_over_time đếm số lượng bản ghi log khớp điều kiện, không đo độ trễ truyền tải từ Alloy."
+          - id: B
+            answer: "Đếm log entry khớp trong cửa sổ thời gian đã chọn."
+            explanation: "Đúng. Hàm range aggregation count_over_time(<log_range>) đếm tổng số dòng log thỏa mãn selector và pipeline trong khoảng thời gian [range] của mỗi bước."
+          - id: C
+            answer: "Tổng số byte đã lưu trong object storage của tenant."
+            explanation: "Sai. Để tính tổng dung lượng byte của dòng log trong cửa sổ thời gian, LogQL dùng hàm bytes_over_time chứ không phải count_over_time."
+          - id: D
+            answer: "Số lượng label khác nhau có trong toàn bộ stream."
+            explanation: "Sai. Đếm số chuỗi kết quả theo nhóm cần hàm tổng hợp như count(...) bên ngoài chứ count_over_time đếm số log entry."
+        correctAnswerId: B
+      - index: 6
+        question: "Trong truy vấn metric từ log, rate thường biểu thị đại lượng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tốc độ log entry xuất hiện trung bình mỗi giây trong range."
+            explanation: "Đúng. Hàm rate() trong LogQL tính số lượng log entry (hoặc giá trị đã unwrap/bytes) trung bình trên mỗi giây trong khoảng thời gian chỉ định."
+          - id: B
+            answer: "Tỷ lệ nén chunk sau khi compactor xử lý dữ liệu."
+            explanation: "Sai. Tỷ lệ nén chunk là thông số vận hành lưu trữ nội bộ của Loki, không phải ý nghĩa của hàm rate() trong LogQL."
+          - id: C
+            answer: "Số byte còn trống trên filesystem của ingester."
+            explanation: "Sai. Truy vấn LogQL phân tích dữ liệu log và metric trích từ log chứ không đọc dung lượng trống đĩa của ingester."
+          - id: D
+            answer: "Tỷ lệ phần trăm label có giá trị duy nhất trong stream."
+            explanation: "Sai. Hàm rate() tính tốc độ theo giây (events/sec hoặc bytes/sec), không tính phần trăm tính duy nhất của label."
+        correctAnswerId: A
+      - index: 7
+        question: "LogQL unwrap thường được dùng khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển label thành tenant ID trước khi truy vấn dữ liệu."
+            explanation: "Sai. Tenant ID được xác định qua HTTP header X-Scope-OrgID khi gửi request, không thể chuyển đổi bằng hàm unwrap trong LogQL."
+          - id: B
+            answer: "Giải mã stack trace nhiều dòng thành một log entry."
+            explanation: "Sai. Gom stack trace nhiều dòng phải thực hiện ở giai đoạn thu thập (như stage.multiline trong Alloy)."
+          - id: C
+            answer: "Loại bỏ mọi label không xuất hiện trong dashboard."
+            explanation: "Sai. Loại bỏ label thừa trong LogQL dùng stage | label_keep hoặc | label_drop chứ không phải | unwrap."
+          - id: D
+            answer: "Đổi extracted field số thành sample cho phép tính."
+            explanation: "Đúng. Sau khi parse trường số (như latency_ms hoặc duration) bằng | json hay | logfmt, | unwrap <field> chuyển giá trị đó thành mẫu số liệu để dùng với sum_over_time, rate hoặc quantile_over_time."
+        correctAnswerId: D
+      - index: 8
+        question: "Muốn lọc theo status đã parse từ JSON, cách viết nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Parse JSON trước rồi lọc extracted field status."
+            explanation: "Đúng. Cần đặt stage | json để trích xuất trường status trước, sau đó dùng label filter | status=\"500\" (hoặc >= 500) ở bước kế tiếp trong pipeline."
+          - id: B
+            answer: "Dùng unwrap status trước khi parse nội dung JSON."
+            explanation: "Sai. Chưa chạy parser | json thì trường status chưa tồn tại để unwrap sử dụng."
+          - id: C
+            answer: "Chỉ dùng selector {status=\"500\"} dù status chưa là label."
+            explanation: "Sai. Bộ chọn {} chỉ khớp được với các indexed labels gắn sẵn lúc ingest; nếu status chỉ nằm trong JSON body thì selector {status=\"500\"} sẽ không trả về dữ liệu."
+          - id: D
+            answer: "Dùng |= \"status\" để so sánh chính xác giá trị số."
+            explanation: "Sai. Line filter |= \"status\" chỉ kiểm tra dòng log có chứa chữ status chứ không thực hiện so sánh giá trị số của trường status."
+        correctAnswerId: A
+      - index: 9
+        question: "Trong LogQL, lọc chuỗi đơn giản trước parser thường có lợi gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển line filter thành index lookup có sẵn trong Loki."
+            explanation: "Sai. Line filter vẫn quét nội dung chunk log chứ không biến đổi dòng log thành dữ liệu trong label index."
+          - id: B
+            answer: "Đảm bảo mọi kết quả query đều được cache vĩnh viễn."
+            explanation: "Sai. Thứ tự các stage không làm thay đổi chính sách TTL của query cache thành vĩnh viễn."
+          - id: C
+            answer: "Buộc parser nhận diện được mọi schema log chưa biết."
+            explanation: "Sai. Lọc chuỗi trước chỉ loại bớt các dòng không liên quan chứ không tự mở rộng khả năng hiểu schema của parser."
+          - id: D
+            answer: "Giảm số dòng cần parse và thường làm query nhẹ hơn."
+            explanation: "Đúng. Đặt line filter (như |= \"ERROR\") trước | json hoặc | logfmt giúp Loki loại nhanh các dòng không khớp ngay ở mức chuỗi thô, tránh tốn CPU parse JSON/regex cho toàn bộ dữ liệu."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Thu thập và Xử lý Log Java/Kubernetes với Grafana Alloy"
+    questions:
+      - index: 0
+        question: "Log Java có stack trace nhiều dòng cần xử lý thế nào khi ingest?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gom các dòng thuộc cùng exception thành một log event."
+            explanation: "Đúng. Cấu hình stage multiline ở collector (nhận diện dòng bắt đầu bằng timestamp hoặc pattern log chuẩn) hoặc xuất log Java dạng JSON một dòng giúp giữ nguyên cả stack trace gắn với log event lỗi gốc."
+          - id: B
+            answer: "Tạo một stream mới cho từng dòng trong stack trace."
+            explanation: "Sai. Tách mỗi dòng thành stream riêng sẽ phá vỡ ngữ cảnh lỗi và làm bùng nổ cardinality."
+          - id: C
+            answer: "Đưa mỗi dòng stack trace thành một label riêng biệt."
+            explanation: "Sai. Nội dung stack trace thay đổi liên tục và rất dài, đưa vào label sẽ gây lỗi quá giới hạn hoặc sập index Loki."
+          - id: D
+            answer: "Loại bỏ các dòng tiếp theo sau dòng đầu của exception."
+            explanation: "Sai. Cắt bỏ thân stack trace sẽ làm mất chính thông tin dòng mã và nguyên nhân gây lỗi để lập trình viên điều tra."
+        correctAnswerId: A
+      - index: 1
+        question: "Grafana Alloy đảm nhiệm vai trò nào trong kiến trúc Loki?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đánh giá alert rule trong Loki và gửi email trực tiếp."
+            explanation: "Sai. Đánh giá luật cảnh báo log là nhiệm vụ của Loki Ruler hoặc Grafana Alerting, không phải vai trò chính của Alloy."
+          - id: B
+            answer: "Thu thập, xử lý log và chuyển chúng tới Loki endpoint."
+            explanation: "Đúng. Grafana Alloy đóng vai trò telemetry collector tại node hoặc pod: khám phá nguồn log, đọc file/Kubernetes log, chạy stage xử lý và đẩy dữ liệu tới Loki qua HTTP push API."
+          - id: C
+            answer: "Lập chỉ mục stream và lưu chunk log trong object storage."
+            explanation: "Sai. Lập chỉ mục và ghi chunk xuống object storage là nhiệm vụ của các thành phần phía server Loki (distributor, ingester)."
+          - id: D
+            answer: "Truy vấn LogQL rồi render panel dashboard cho Grafana."
+            explanation: "Sai. Thực thi LogQL do Loki querier đảm nhận và hiển thị trực quan thuộc về Grafana UI."
+        correctAnswerId: B
+      - index: 2
+        question: "Trong Alloy, component loki.source.kubernetes thường dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thu log từ workload Kubernetes theo cấu hình nguồn."
+            explanation: "Đúng. Component loki.source.kubernetes nhận danh sách target từ discovery.kubernetes (hoặc relabel), đọc log stdout/stderr của các Pod/container và chuyển tiếp sang bước xử lý hoặc ghi."
+          - id: B
+            answer: "Chuyển đổi log line thành truy vấn LogQL cho dashboard."
+            explanation: "Sai. Alloy là agent thu thập chiều đẩy (ingestion), không sinh truy vấn LogQL cho giao diện dashboard."
+          - id: C
+            answer: "Tạo bucket object storage và đặt retention cho tenant."
+            explanation: "Sai. Tạo bucket lưu trữ và quản lý retention thuộc về hạ tầng cloud và cấu hình Loki compactor."
+          - id: D
+            answer: "Đẩy log đã xử lý tới endpoint ghi dữ liệu của Loki."
+            explanation: "Sai. Thành phần đảm nhiệm gửi dữ liệu tới endpoint Loki là loki.write, còn loki.source.kubernetes là điểm thu đầu vào."
+        correctAnswerId: A
+      - index: 3
+        question: "Khi Alloy đọc log từ file trên node, component nào thường phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng loki.write để tail file và lưu vị trí đọc."
+            explanation: "Sai. Component loki.write chỉ làm nhiệm vụ gửi log qua mạng tới Loki endpoint, không đọc file trên đĩa."
+          - id: B
+            answer: "Dùng loki.process để mở file và khám phá pod Kubernetes."
+            explanation: "Sai. Component loki.process chỉ biến đổi các entry nhận được từ source chứ không trực tiếp mở file hay gọi Kubernetes API discovery."
+          - id: C
+            answer: "Dùng discovery.relabel để tự đọc nội dung file log."
+            explanation: "Sai. Component discovery.relabel chỉ sửa đổi nhãn của các target khám phá được, không thực hiện thao tác đọc nội dung file."
+          - id: D
+            answer: "Dùng loki.source.file để tail file log được cấu hình."
+            explanation: "Đúng. Component loki.source.file theo dõi và đọc các tệp log trên filesystem cục bộ theo đường dẫn cấu hình, đồng thời quản lý tệp positions để nhớ offset đã đọc."
+        correctAnswerId: D
+      - index: 4
+        question: "discovery.kubernetes trong Alloy thường cung cấp thông tin gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Query result và label cardinality từ Grafana dashboard."
+            explanation: "Sai. Số liệu truy vấn và cardinality thuộc phía Grafana và Loki, không phải dữ liệu trả về từ Kubernetes service discovery."
+          - id: B
+            answer: "Cung cấp target và metadata Kubernetes cho pipeline."
+            explanation: "Đúng. Component discovery.kubernetes truy vấn Kubernetes API để phát hiện danh sách Pod, node, service kèm các nhãn meta (__meta_kubernetes_*) phục vụ relabeling và thu thập log."
+          - id: C
+            answer: "Nội dung đầy đủ của mọi container log trong cluster."
+            explanation: "Sai. Discovery chỉ trả về danh sách đối tượng mục tiêu và metadata để thu thập, còn việc đọc nội dung log thuộc về loki.source.kubernetes hoặc loki.source.file."
+          - id: D
+            answer: "Index schema và vị trí chunk hiện lưu trên Loki."
+            explanation: "Sai. Index schema và vị trí lưu trữ chunk là cấu hình nội bộ của Loki server, không nằm trong Kubernetes API discovery."
+        correctAnswerId: B
+      - index: 5
+        question: "Component loki.process trong Alloy thường dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phục vụ truy vấn LogQL và trả dữ liệu cho Grafana."
+            explanation: "Sai. Xử lý truy vấn LogQL và trả kết quả cho Grafana là chức năng của Loki querier/query-frontend."
+          - id: B
+            answer: "Quản lý dashboard, alert contact point và data source."
+            explanation: "Sai. Quản lý dashboard và kênh nhận cảnh báo thuộc giao diện và cấu hình của Grafana."
+          - id: C
+            answer: "Khởi tạo tenant, ring và replication factor của Loki."
+            explanation: "Sai. Cấu hình hash ring và replication factor thuộc phía máy chủ Loki, không phải pipeline xử lý ở Alloy."
+          - id: D
+            answer: "Áp dụng stage để parse, xử lý multiline, relabel và lọc log."
+            explanation: "Đúng. Component loki.process định nghĩa chuỗi các stage (như stage.multiline, stage.json, stage.labels, stage.drop, stage.replace) để chuẩn hóa và lọc dữ liệu trước khi đẩy tới loki.write."
+        correctAnswerId: D
+      - index: 6
+        question: "Component loki.write có vai trò nào trong pipeline Alloy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đọc log file từ pod và quản lý vị trí tail trên node."
+            explanation: "Sai. Việc đọc log từ file hay Pod và lưu checkpoint vị trí thuộc về các component loki.source.*."
+          - id: B
+            answer: "Parse JSON, ghép multiline và tạo Kubernetes metadata."
+            explanation: "Sai. Các phép biến đổi nội dung và nhãn thuộc về loki.process và discovery.relabel."
+          - id: C
+            answer: "Gửi log đã xử lý tới một hoặc nhiều Loki endpoint."
+            explanation: "Đúng. Component loki.write đóng vai trò đầu ra của pipeline Alloy: gom lô, gắn tenant header nếu cần, thực hiện retry/backoff và đẩy log qua HTTP tới Loki."
+          - id: D
+            answer: "Hiển thị log stream thành panel trong Grafana Explore."
+            explanation: "Sai. Alloy không render giao diện người dùng; hiển thị dữ liệu là vai trò của Grafana."
+        correctAnswerId: C
+      - index: 7
+        question: "Vì sao collector cần lưu trạng thái vị trí đã đọc file?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giúp Kubernetes giữ nguyên IP pod sau mỗi lần rollout."
+            explanation: "Sai. IP của Pod do CNI và kube-scheduler quản lý, hoàn toàn độc lập với tệp vị trí đọc log của collector."
+          - id: B
+            answer: "Giúp Loki xác định label nào cần index trong mỗi chunk."
+            explanation: "Sai. Nhãn lập chỉ mục được quyết định bởi bộ label gửi kèm mỗi stream, không lấy từ tệp positions cục bộ của agent."
+          - id: C
+            answer: "Giúp Grafana khôi phục biến dashboard sau khi refresh."
+            explanation: "Sai. Biến trên dashboard được lưu trong cấu hình JSON hoặc query string của Grafana."
+          - id: D
+            answer: "Giúp tiếp tục tail file từ offset đã checkpoint sau restart."
+            explanation: "Đúng. Lưu file positions (thường mount persistent trên node) giúp Alloy sau khi khởi động lại đọc tiếp chính xác từ vị trí cũ, tránh bỏ sót hoặc gửi trùng lặp toàn bộ log lịch sử."
+        correctAnswerId: D
+      - index: 8
+        question: "Khi parse log JSON lỗi trong LogQL, trường __error__ hữu ích ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đại diện cho số lần Loki retry ghi chunk vào storage."
+            explanation: "Sai. Số lần retry ghi xuống storage được phản ánh qua metric nội bộ của Loki chứ không gắn vào nhãn __error__ của dòng log."
+          - id: B
+            answer: "Đánh dấu log line đã bị xóa theo retention policy."
+            explanation: "Sai. Dòng log đã hết hạn retention sẽ bị compactor xóa khỏi storage chứ không xuất hiện với nhãn __error__."
+          - id: C
+            answer: "Chứa HTTP status cuối cùng do ứng dụng trả về client."
+            explanation: "Sai. Trường __error__ là nhãn hệ thống do LogQL pipeline sinh ra khi thao tác trích xuất thất bại, không phải mã HTTP của ứng dụng."
+          - id: D
+            answer: "Báo lỗi phát sinh ở một stage trong pipeline xử lý."
+            explanation: "Đúng. Khi | json, | logfmt hoặc | unwrap gặp dòng không đúng định dạng, LogQL vẫn giữ dòng log đó và tự gắn nhãn __error__ (ví dụ JSONParserErr) để người dùng lọc tìm hoặc loại trừ dễ dàng."
+        correctAnswerId: D
+      - index: 9
+        question: "Nên xử lý password hoặc token nhạy cảm ở đâu trong pipeline log?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ ẩn ở dashboard vì log gốc trong Loki vẫn an toàn."
+            explanation: "Sai. Chỉ ẩn trên giao diện dashboard không ngăn được người dùng mở Grafana Explore hoặc gọi API Loki để đọc trực tiếp dữ liệu nhạy cảm đã lưu."
+          - id: B
+            answer: "Base64 dữ liệu trước khi ghi rồi xem như đã được bảo vệ."
+            explanation: "Sai. Base64 chỉ là phép mã hóa biểu diễn dễ dàng giải mã ngược lại, hoàn toàn không có giá trị bảo mật."
+          - id: C
+            answer: "Che hoặc loại bỏ token trước khi gửi log tới Loki."
+            explanation: "Đúng. Nên lọc/mask ngay tại logger ứng dụng hoặc trong stage.replace của Alloy trước khi đẩy ra khỏi node để mật khẩu và token không bao giờ đi vào hệ thống lưu trữ Loki."
+          - id: D
+            answer: "Đưa token vào label riêng để giới hạn người có thể truy vấn."
+            explanation: "Sai. Đưa token vào label vừa làm rò rỉ dữ liệu mật vào index vừa gây bùng nổ cardinality cực mạnh."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "Kiến trúc Loki phân tán, Lưu giữ, Retention và Đa Tenant"
+    questions:
+      - index: 0
+        question: "Trong kiến trúc Loki phân tán, distributor thường đảm nhiệm việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhận log push, kiểm tra và định tuyến tới ingester."
+            explanation: "Đúng. Distributor là dịch vụ stateless tiếp nhận yêu cầu push từ collector, xác thực giới hạn rate limit/nhãn hợp lệ, băm stream theo hash ring và nhân bản gửi tới các ingester tương ứng."
+          - id: B
+            answer: "Thu log stdout của pod bằng Kubernetes API."
+            explanation: "Sai. Thu thập log từ Pod trên node là việc của collector (như Alloy), không phải thành phần distributor của Loki server."
+          - id: C
+            answer: "Lưu trữ lâu dài mọi chunk và index trên object storage."
+            explanation: "Sai. Distributor chỉ chuyển tiếp dữ liệu ngay lập tức, không tự nén chunk hay ghi dữ liệu lâu dài lên object storage."
+          - id: D
+            answer: "Thực thi LogQL và trả kết quả cuối cho Grafana."
+            explanation: "Sai. Thực thi truy vấn đọc LogQL là nhiệm vụ của querier và query-frontend."
+        correctAnswerId: A
+      - index: 1
+        question: "Ingester trong Loki chịu trách nhiệm chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đọc file trên node rồi gắn label Kubernetes vào log."
+            explanation: "Sai. Đọc file log và gắn nhãn Kubernetes diễn ra ở phía collector agent trên node."
+          - id: B
+            answer: "Nhận log, gom thành chunk và ghi theo cấu hình lưu trữ."
+            explanation: "Đúng. Ingester giữ các dòng log mới nhất trong bộ nhớ, sắp xếp/nén thành chunk theo từng stream, ghi WAL để đảm bảo bền vững và flush chunk cùng index xuống object storage định kỳ."
+          - id: C
+            answer: "Xác thực người dùng Grafana và cấp quyền folder."
+            explanation: "Sai. Xác thực tài khoản và phân quyền thư mục dashboard thuộc quyền quản lý của Grafana."
+          - id: D
+            answer: "Phân tích dashboard và tính toán biến truy vấn Grafana."
+            explanation: "Sai. Render giao diện và điền biến template dashboard do Grafana kết hợp querier xử lý, không phải ingester."
+        correctAnswerId: B
+      - index: 2
+        question: "WAL của ingester giúp ích gì khi tiến trình gặp sự cố?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ lịch sử truy vấn LogQL của từng người dùng Grafana."
+            explanation: "Sai. WAL (Write-Ahead Log) ghi nhận luồng dữ liệu log đang ingest, không lưu lịch sử truy vấn của người dùng."
+          - id: B
+            answer: "Thay thế replication giữa các ingester ở nhiều vùng."
+            explanation: "Sai. WAL bảo vệ dữ liệu cục bộ trên đĩa của một ingester khi crash, không thay thế cơ chế sao chép (replication) chống hỏng cả node hoặc cả vùng."
+          - id: C
+            answer: "Khôi phục các log đã nhận nhưng chưa flush thành công."
+            explanation: "Đúng. Vì ingester gom log trong RAM trước khi đẩy lên object storage, nếu pod bị restart đột ngột, WAL cho phép phát lại (replay) các bản ghi chưa flush để tránh mất dữ liệu."
+          - id: D
+            answer: "Lưu cấu hình dashboard khi Grafana bị restart."
+            explanation: "Sai. Cấu hình dashboard Grafana được lưu trong database nội bộ của Grafana (SQLite/PostgreSQL/MySQL), không liên quan tới WAL của Loki ingester."
+        correctAnswerId: C
+      - index: 3
+        question: "Querier của Loki thường làm nhiệm vụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đọc index cùng chunk liên quan để thực thi LogQL query."
+            explanation: "Đúng. Querier tiếp nhận câu truy vấn LogQL (thường qua query-frontend), lấy dữ liệu mới nhất từ ingester và các chunk cũ hơn từ object storage/index rồi lọc, tổng hợp trả kết quả."
+          - id: B
+            answer: "Đặt retention period và xóa dữ liệu hết hạn khỏi bucket."
+            explanation: "Sai. Nhiệm vụ thực thi xóa dữ liệu hết hạn thuộc về thành phần compactor."
+          - id: C
+            answer: "Nhận log mới từ Alloy rồi chia đều sang các ingester."
+            explanation: "Sai. Luồng ghi dữ liệu mới từ Alloy đi qua distributor, không đi qua querier."
+          - id: D
+            answer: "Phát hiện file log mới trên filesystem của Kubernetes node."
+            explanation: "Sai. Phát hiện và đọc file log trên node là nhiệm vụ của collector agent như Alloy."
+        correctAnswerId: A
+      - index: 4
+        question: "Trong triển khai Loki dùng object storage, dữ liệu nào thường được lưu ở đó?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu file positions của Alloy và trạng thái pod Kubernetes."
+            explanation: "Sai. File positions nằm cục bộ trên node chạy Alloy, còn trạng thái Pod do etcd của Kubernetes quản lý."
+          - id: B
+            answer: "Lưu chunk log cùng index theo schema đã cấu hình."
+            explanation: "Đúng. Với schema hiện đại (như TSDB/boltdb-shipper), cả các khối log nén (chunks) lẫn tệp chỉ mục (index) của Loki đều được lưu bền vững tập trung trên object storage (S3, GCS, MinIO)."
+          - id: C
+            answer: "Lưu cache kết quả query còn log gốc giữ trong RAM."
+            explanation: "Sai. Log không thể giữ vĩnh viễn trong RAM của ingester; object storage là tầng lưu trữ chính của toàn bộ chunk log lịch sử."
+          - id: D
+            answer: "Lưu dashboard JSON và datasource YAML của Grafana."
+            explanation: "Sai. Tài nguyên cấu hình của Grafana được lưu trong cơ sở dữ liệu riêng của Grafana hoặc Git provisioning."
+        correctAnswerId: B
+      - index: 5
+        question: "Compactor trong Loki thường tham gia nhiệm vụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xử lý index và thực thi retention hoặc xóa dữ liệu hết hạn."
+            explanation: "Đúng. Compactor gộp các tệp index nhỏ thành tệp lớn tối ưu hơn cho truy vấn và định kỳ đánh dấu/xóa các chunk cùng bản ghi index đã quá thời hạn retention (và yêu cầu xóa theo API)."
+          - id: B
+            answer: "Thu log từ stdout và gắn nhãn namespace cho từng dòng."
+            explanation: "Sai. Thu thập log container và gắn nhãn Kubernetes là nhiệm vụ của collector như Grafana Alloy."
+          - id: C
+            answer: "Chuyển truy vấn LogQL thành PromQL trước khi chạy."
+            explanation: "Sai. Loki có bộ thực thi LogQL riêng trong querier; compactor không xử lý truy vấn thời gian thực."
+          - id: D
+            answer: "Đồng bộ user account giữa Grafana và Kubernetes."
+            explanation: "Sai. Compactor chỉ làm việc với dữ liệu index và chunk lưu trữ của Loki, không quản lý tài khoản người dùng."
+        correctAnswerId: A
+      - index: 6
+        question: "Muốn bật retention cho Loki dùng object storage, cần chú ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấu hình retention cùng compactor và cơ chế xóa phù hợp."
+            explanation: "Đúng. Cần bật retention_enabled trên compactor kèm thời hạn retention_period (và retention_stream theo tenant/selector nếu cần) để đồng bộ việc dọn sạch cả index lẫn chunk thay vì để dữ liệu mồ côi."
+          - id: B
+            answer: "Đặt lifecycle bucket mà không cấu hình index và compactor."
+            explanation: "Sai. Nếu chỉ đặt lifecycle xóa file trên S3/GCS mà bỏ qua compactor, bảng index vẫn trỏ tới các chunk đã bị xóa gây lỗi khi querier truy vấn."
+          - id: C
+            answer: "Giảm TTL của Grafana dashboard để log tự động hết hạn."
+            explanation: "Sai. Grafana dashboard không quyết định vòng đời lưu trữ dữ liệu log bên trong object storage của Loki."
+          - id: D
+            answer: "Xóa label cũ khỏi stream để chunk được giải phóng tự động."
+            explanation: "Sai. Chunk đã lưu là bất biến; xóa label trên cấu hình collector chỉ áp dụng cho log mới chứ không tự xóa log cũ."
+        correctAnswerId: A
+      - index: 7
+        question: "Trong Loki multi-tenant, X-Scope-OrgID thường được dùng làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ định label bắt buộc để mọi log stream được lập chỉ mục."
+            explanation: "Sai. X-Scope-OrgID là HTTP header phân tách logic giữa các tenant, không phải label thông thường bên trong stream."
+          - id: B
+            answer: "Chỉ định tenant đích cho request đọc hoặc ghi dữ liệu Loki."
+            explanation: "Đúng. Khi Loki chạy ở chế độ auth_enabled: true (multi-tenant), mọi HTTP request push từ Alloy hay query từ Grafana đều cần header X-Scope-OrgID để xác định khoanh vùng dữ liệu của tenant nào."
+          - id: C
+            answer: "Chỉ định user đăng nhập Grafana cho mỗi dashboard."
+            explanation: "Sai. Xác thực phiên người dùng trên Grafana dùng cookie/OAuth/SSO của Grafana, không truyền danh tính user cá nhân qua X-Scope-OrgID."
+          - id: D
+            answer: "Chỉ định tên bucket object storage của một cluster Kubernetes."
+            explanation: "Sai. Tên bucket object storage được khai báo trong cấu hình storage của Loki; nhiều tenant thường dùng chung bucket nhưng tách biệt theo tiền tố thư mục."
+        correctAnswerId: B
+      - index: 8
+        question: "Vì sao không nên để client tùy ý tự gửi X-Scope-OrgID tới Loki?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Header này chỉ được dùng để nén log trước khi gửi đi."
+            explanation: "Sai. Nén dữ liệu gửi đi dùng Content-Encoding (như gzip/snappy), không phải header X-Scope-OrgID."
+          - id: B
+            answer: "Tenant ID quyết định timestamp nên client sẽ làm sai thứ tự log."
+            explanation: "Sai. Tenant ID không quyết định timestamp; vấn đề cốt lõi khi tin tưởng header từ client là rủi ro bảo mật truy cập chéo."
+          - id: C
+            answer: "Gateway xác thực tenant để ngăn truy cập chéo."
+            explanation: "Đúng. Bản thân Loki tin tưởng giá trị X-Scope-OrgID nhận được nên nếu để client tự gửi không qua reverse proxy/auth gateway kiểm chứng và ghi đè header, một client có thể đọc hoặc ghi nhầm sang dữ liệu của tenant khác."
+          - id: D
+            answer: "Loki tự bỏ qua header nếu request được gửi qua HTTPS."
+            explanation: "Sai. Loki không bỏ qua header X-Scope-OrgID khi chạy qua HTTPS; ngược lại ở chế độ multi-tenant nó bắt buộc dùng header này."
+        correctAnswerId: C
+      - index: 9
+        question: "Replication factor trong Loki phân tán chủ yếu giúp ích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chia mỗi log line thành nhiều tenant độc lập."
+            explanation: "Sai. Replication sao lưu cùng một dòng log trong cùng một tenant chứ không nhân bản sang các tenant khác."
+          - id: B
+            answer: "Tạo nhiều bản sao dashboard cho các Grafana user khác nhau."
+            explanation: "Sai. Replication factor là cấu hình của distributor/ingester trong Loki, không liên quan đến sao chép dashboard Grafana."
+          - id: C
+            answer: "Giữ bản sao log trên nhiều ingester để chịu lỗi."
+            explanation: "Đúng. Đặt replication_factor (thường là 3) giúp distributor ghi đồng thời bản sao log vào nhiều ingester độc lập, đảm bảo hệ thống vẫn tiếp tục ghi/đọc bình thường khi một ingester gặp sự cố hoặc restart."
+          - id: D
+            answer: "Nhân số label trong index để query chạy nhanh hơn."
+            explanation: "Sai. Replication factor không làm tăng số lượng label trên từng dòng log."
+        correctAnswerId: C
+  - groupID: 5
+    groupName: "Grafana Explore, Dashboard, Cảnh báo và Tối ưu Hiệu năng"
+    questions:
+      - index: 0
+        question: "Grafana Explore thường được dùng trong quy trình nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy LogQL tương tác để tìm và điều tra log stream."
+            explanation: "Đúng. Giao diện Explore cung cấp trình soạn thảo LogQL tương tác, lọc nhãn nhanh, xem ngữ cảnh dòng log xung quanh (show context) và nhảy liên kết sang trace để điều tra sự cố tức thời."
+          - id: B
+            answer: "Tail file container trên node và cập nhật positions Alloy."
+            explanation: "Sai. Đọc tệp log trên node và lưu checkpoint vị trí thuộc về Grafana Alloy, không phải giao diện Explore."
+          - id: C
+            answer: "Đặt retention và compaction policy của object storage."
+            explanation: "Sai. Chính sách retention và compaction được thiết lập trong file cấu hình của Loki compactor."
+          - id: D
+            answer: "Quản lý ring membership và replication của Loki ingester."
+            explanation: "Sai. Quản lý ring membership thuộc hạ tầng nội bộ của các node Loki (qua memberlist/consul/etcd)."
+        correctAnswerId: A
+      - index: 1
+        question: "Khi tạo alert từ Loki, loại truy vấn nào thường phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ mở Explore mà không chạy truy vấn LogQL."
+            explanation: "Sai. Hệ thống cảnh báo cần một biểu thức đánh giá tự động theo lịch chứ không thể vận hành bằng thao tác mở Explore thủ công."
+          - id: B
+            answer: "Truy vấn danh sách label rồi cảnh báo khi có label mới."
+            explanation: "Sai. Theo dõi xuất hiện label mới không phản ánh tỷ lệ lỗi hay sự cố ứng dụng từ nội dung dòng log."
+          - id: C
+            answer: "Dùng LogQL metric query theo cửa sổ thời gian."
+            explanation: "Đúng. Alerting cần giá trị số để so sánh với ngưỡng (threshold), vì vậy phải dùng LogQL metric query như rate(...[5m]) hoặc count_over_time(...[5m]) ở Grafana Alerting hoặc Loki Ruler."
+          - id: D
+            answer: "Truy vấn cấu hình Alloy và cảnh báo khi file thay đổi."
+            explanation: "Sai. Alert log nhằm phát hiện bất thường từ dữ liệu log ứng dụng/hệ thống theo biểu thức LogQL, không phải kiểm tra file cấu hình Alloy."
+        correctAnswerId: C
+      - index: 2
+        question: "Một dashboard Loki có nhiều service, biến nào giúp lọc linh hoạt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Biến đổi trực tiếp tenant ID sau khi query đã chạy xong."
+            explanation: "Sai. Thay đổi tenant phải chọn đúng data source hoặc header trước khi thực thi truy vấn, không phải biến lọc sau khi query chạy xong."
+          - id: B
+            answer: "Biến chứa request_id riêng cho từng log line đã ingest."
+            explanation: "Sai. Danh sách hàng triệu request_id quá lớn và không phù hợp để nạp thành dropdown template variable của dashboard."
+          - id: C
+            answer: "Biến dựa trên nhãn service hoặc namespace để lọc linh hoạt."
+            explanation: "Đúng. Tạo template variables lấy giá trị từ label_values(namespace) hoặc label_values(service) giúp người dùng chuyển nhanh giữa các dịch vụ và môi trường trên cùng một dashboard."
+          - id: D
+            answer: "Biến lưu toàn bộ nội dung stack trace trong URL dashboard."
+            explanation: "Sai. Lưu cả stack trace vào biến URL không khả thi về độ dài và không phục vụ việc chọn lọc các dịch vụ."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi LogQL query chậm trên dữ liệu lớn, bước tối ưu nào nên thử trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng số panel trên dashboard để chia nhỏ kết quả."
+            explanation: "Sai. Thêm nhiều panel phát sinh thêm nhiều truy vấn đồng thời lên Loki querier, dễ làm hệ thống chậm và quá tải hơn."
+          - id: B
+            answer: "Xóa line filter để Loki phải đọc thêm nhiều log hơn."
+            explanation: "Sai. Bỏ line filter khiến Loki phải giữ lại và xử lý nhiều dữ liệu thừa qua các parser phía sau, làm truy vấn chậm thêm."
+          - id: C
+            answer: "Thêm request_id làm label cho mọi stream đang lưu."
+            explanation: "Sai. Thêm label có cardinality cao làm phình index và giảm mạnh tốc độ quét stream của Loki."
+          - id: D
+            answer: "Thu hẹp time range và chọn selector có label phù hợp."
+            explanation: "Đúng. Giảm khoảng thời gian tìm kiếm để quét ít chunk hơn và chỉ định rõ các indexed label đặc trưng trong {} (kèm line filter sớm) là cách hiệu quả nhất để tăng tốc LogQL."
+        correctAnswerId: D
+      - index: 4
+        question: "Muốn giảm chi phí lưu Loki mà vẫn giữ khả năng điều tra, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ mọi log DEBUG vô hạn trong storage nóng có tốc độ cao."
+            explanation: "Sai. Lưu log DEBUG số lượng lớn vô thời hạn trên tầng lưu trữ đắt tiền sẽ đẩy chi phí lưu giữ tăng vọt."
+          - id: B
+            answer: "Tạo label mới cho mỗi request để giảm kích thước chunk."
+            explanation: "Sai. Chia nhỏ stream theo từng request làm nén chunk kém hiệu quả và phình kích thước index cực lớn."
+          - id: C
+            answer: "Tắt compression để giảm CPU mà không xét chi phí lưu trữ."
+            explanation: "Sai. Log dạng text rất dễ nén; tắt nén làm dung lượng lưu trên object storage và băng thông đọc ghi tăng lên gấp nhiều lần."
+          - id: D
+            answer: "Giảm log nhiễu, đặt retention hợp lý và chọn storage tier."
+            explanation: "Đúng. Lọc bỏ các log thừa (như health check thành công hoặc DEBUG ở production) ngay tại Alloy, thiết lập retention phù hợp từng luồng và lưu chunk nén trên object storage chi phí thấp giúp tối ưu ngân sách mà vẫn giữ đủ log phục vụ điều tra."
+        correctAnswerId: D

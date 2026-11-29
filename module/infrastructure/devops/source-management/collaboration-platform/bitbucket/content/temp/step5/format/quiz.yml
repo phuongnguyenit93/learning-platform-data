@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Workspace, phân quyền nhánh, fork và quy trình pull request"
+    questions:
+      - index: 0
+        question: "Một tổ chức muốn quản lý nhiều repository trong cùng phạm vi cộng tác trên Bitbucket Cloud. Cách tổ chức nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt các repository vào workspace và cấp quyền theo nhóm phù hợp."
+            explanation: "Đúng vì trong Bitbucket Cloud, workspace là cấp tổ chức chứa các project/repository dùng chung, cho phép quản lý thành viên theo nhóm (user groups) và áp dụng phân quyền nhất quán trên nhiều kho mã."
+          - id: "B"
+            answer: "Tạo một branch chung để mọi repository dùng cùng cấu hình quyền."
+            explanation: "Sai vì branch là nhánh mã nguồn bên trong từng repository riêng lẻ, không phải đơn vị chứa nhiều repository hay cấu hình phân quyền cấp tổ chức."
+          - id: "C"
+            answer: "Gom repository thành pull request cấp workspace để cùng review."
+            explanation: "Sai vì pull request là luồng đề xuất thay đổi mã trên từng repository chứ không dùng để gom nhiều repository thành một đơn vị quản trị quyền."
+          - id: "D"
+            answer: "Dùng chung một deployment environment thay cho phân quyền kho mã."
+            explanation: "Sai vì deployment environment chỉ phân tách cấu hình/biến khi chạy Bitbucket Pipelines triển khai, không thay thế việc tổ chức kho mã và phân quyền truy cập trong workspace."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Nhóm muốn ngăn push trực tiếp lên main nhưng vẫn cho phép cộng tác qua pull request. Cơ chế nào nên cấu hình?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bật webhook khi push để hệ thống tự từ chối commit mới."
+            explanation: "Sai vì webhook chỉ gửi thông báo sự kiện ra hệ thống bên ngoài sau khi hành động đã xảy ra, không chặn được lệnh `git push` trực tiếp lên nhánh `main`."
+          - id: "B"
+            answer: "Thêm quy định trong README nhưng giữ nguyên quyền ghi nhánh."
+            explanation: "Sai vì quy định ghi trong `README` chỉ mang tính hướng dẫn bằng văn bản, không có cơ chế kỹ thuật ngăn chặn lập trình viên push nhầm lên nhánh chính."
+          - id: "C"
+            answer: "Chỉ đặt main làm default branch trong cài đặt repository."
+            explanation: "Sai vì đặt `main` làm default branch chỉ xác định nhánh mặc định khi clone hoặc mở pull request, không hạn chế quyền push trực tiếp."
+          - id: "D"
+            answer: "Đặt branch restrictions cho main để giới hạn hành vi push."
+            explanation: "Đúng vì cấu hình Branch Restrictions (hạn chế nhánh) cho `main` cho phép chặn push trực tiếp (hoặc chỉ cho phép ghi thông qua pull request đã qua kiểm tra), bảo vệ lịch sử nhánh chính."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Một người đóng góp chỉ có quyền đọc repository chính và muốn sửa lỗi. Quy trình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng repository webhook để ghi commit vào kho chính từ xa."
+            explanation: "Sai vì webhook là cơ chế phát sự kiện HTTP một chiều khi có thay đổi trên repository, không dùng để ghi commit vào kho nguồn."
+          - id: "B"
+            answer: "Tạo branch trong kho chính dù không được cấp quyền ghi mã."
+            explanation: "Sai vì người dùng chỉ có quyền đọc (Read) sẽ bị từ chối khi tạo nhánh hoặc đẩy commit trực tiếp vào repository chính."
+          - id: "C"
+            answer: "Gửi patch bằng pipeline rồi tự merge vào nhánh main của kho."
+            explanation: "Sai vì không có quyền ghi vào kho chính thì cũng không thể chạy pipeline để tự động merge thẳng vào nhánh `main` của kho đó."
+          - id: "D"
+            answer: "Fork repository, tạo branch riêng và mở pull request về nguồn."
+            explanation: "Đúng vì quy trình chuẩn khi chỉ có quyền đọc là fork repository về không gian của mình, tạo nhánh sửa lỗi riêng trên bản fork rồi mở pull request đề xuất hợp nhất về repository nguồn."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi đánh giá thay đổi trước khi hợp nhất trong Bitbucket, lợi ích cốt lõi của pull request là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo bản release và tự gắn tag cho mọi commit của nhánh nguồn."
+            explanation: "Sai vì pull request không tự động tạo bản release hay gắn tag cho mọi commit trên nhánh nguồn; việc gắn tag và phát hành là bước riêng sau khi mã đã đạt kiểm chứng."
+          - id: "B"
+            answer: "Xem diff, trao đổi với reviewer và kiểm chứng thay đổi trước merge."
+            explanation: "Đúng vì pull request là điểm tập trung để hiển thị phần thay đổi (diff), thảo luận bình luận theo từng dòng mã với reviewer và gắn kết các bước kiểm tra tự động trước khi merge."
+          - id: "C"
+            answer: "Đồng bộ toàn bộ nhánh của các repository thuộc workspace."
+            explanation: "Sai vì pull request chỉ đề xuất hợp nhất giữa nhánh nguồn và nhánh đích trong phạm vi liên quan, không đồng bộ toàn bộ nhánh của mọi repository trong workspace."
+          - id: "D"
+            answer: "Cấp quyền admin tạm thời cho tác giả sau khi build thành công."
+            explanation: "Sai vì build thành công trong pull request không cấp quyền admin cho tác giả; phân quyền quản trị vẫn tuân theo cấu hình repository và workspace."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Merge checks, Bitbucket Pipelines, secured variables và runner"
+    questions:
+      - index: 0
+        question: "Nhánh release phải có hai phê duyệt và build thành công trước khi được merge. Cơ chế nào trực tiếp kiểm soát điều kiện này?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thiết lập branch naming rule nhưng không kiểm tra trạng thái build."
+            explanation: "Sai vì quy tắc đặt tên nhánh (branch naming) chỉ kiểm soát định dạng tên nhánh hoặc áp dụng mẫu cho branch restrictions, không kiểm tra số lượng phê duyệt hay trạng thái build."
+          - id: "B"
+            answer: "Thêm mô tả trong pull request và cho tác giả tự đánh dấu hoàn tất."
+            explanation: "Sai vì mô tả PR hay việc tác giả tự đánh dấu hoàn tất mang tính thủ công, không tạo rào chắn ngăn merge khi thiếu approval hoặc build lỗi."
+          - id: "C"
+            answer: "Thiết lập merge checks yêu cầu approval và kết quả build đạt."
+            explanation: "Đúng vì Merge Checks trong cài đặt nhánh của Bitbucket trực tiếp khóa nút merge (hoặc cảnh báo chặn) nếu pull request chưa đủ số lượt phê duyệt tối thiểu (2 approvals) và chưa có kết quả build thành công."
+          - id: "D"
+            answer: "Thiết lập webhook gửi tin nhắn sau khi pull request được tạo."
+            explanation: "Sai vì webhook chỉ gửi thông báo sang dịch vụ ngoài khi PR được tạo, hoàn toàn không kiểm soát điều kiện cho phép merge trên Bitbucket."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Repository muốn dùng Bitbucket Pipelines để chạy kiểm thử khi mã thay đổi. Khai báo pipeline nên nằm ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trong metadata của từng pull request thay vì tệp trong Git."
+            explanation: "Sai vì Bitbucket Pipelines đọc cấu hình dạng Pipeline-as-Code từ tệp trong repository Git, không cấu hình qua metadata riêng lẻ của từng pull request."
+          - id: "B"
+            answer: "Trong Dockerfile của image ứng dụng ở thư mục công cụ build."
+            explanation: "Sai vì `Dockerfile` định nghĩa cách đóng gói container image của ứng dụng, không phải tệp khai báo các bước và điều kiện kích hoạt của Bitbucket Pipelines."
+          - id: "C"
+            answer: "Trong bitbucket-pipelines.yml tại gốc repository được quản lý."
+            explanation: "Đúng vì Bitbucket Pipelines sử dụng tệp `bitbucket-pipelines.yml` đặt tại thư mục gốc của repository để định nghĩa các bước build, test, điều kiện nhánh/PR và môi trường chạy."
+          - id: "D"
+            answer: "Trong cấu hình workspace group dùng để phân quyền repository."
+            explanation: "Sai vì cấu hình workspace group chỉ dùng để quản trị thành viên và quyền truy cập repository, không chứa định nghĩa các bước CI/CD."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Một pipeline cần token để gọi dịch vụ phát hành mà không muốn đưa token vào source control. Cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu token bằng secured variable và giới hạn quyền sử dụng."
+            explanation: "Đúng vì lưu token dưới dạng secured repository/workspace/deployment variable giúp mã hóa giá trị, che giá trị khỏi log pipeline và giới hạn phạm vi sử dụng mà không làm lộ bí mật vào lịch sử Git."
+          - id: "B"
+            answer: "Ghi token vào Dockerfile rồi chỉ xóa ở bước build cuối cùng."
+            explanation: "Sai vì trong Docker image nhiều tầng (layer), tệp hoặc biến ghi ở tầng trước vẫn còn lưu lại trong lịch sử layer dù đã xóa ở bước cuối, và vẫn làm lộ token nếu Dockerfile nằm trong repo."
+          - id: "C"
+            answer: "Commit token trong tệp .env và bổ sung nó vào .gitignore sau."
+            explanation: "Sai vì một khi đã commit tệp `.env` chứa token lên Git thì việc thêm vào `.gitignore` sau đó không xóa được token khỏi lịch sử commit trước đó."
+          - id: "D"
+            answer: "Đặt token trong tham số URL của webhook để truyền giữa các bước."
+            explanation: "Sai vì truyền token qua tham số URL rất dễ bị ghi lại nguyên văn trong nhật ký truy cập (access log) của proxy, máy chủ đích và lịch sử cấu hình webhook."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Pipeline cần chạy kiểm thử trên máy có quyền truy cập mạng nội bộ của công ty. Lựa chọn nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng webhook để gửi mã nguồn đến registry rồi chờ phản hồi."
+            explanation: "Sai vì webhook chỉ gửi payload JSON thông báo sự kiện, không phải môi trường thực thi các bước kiểm thử hay gửi mã nguồn tới registry."
+          - id: "B"
+            answer: "Dùng self-hosted runner có đường mạng và quyền phù hợp."
+            explanation: "Đúng vì Bitbucket Pipelines self-hosted runner chạy trực tiếp trên hạ tầng/mạng nội bộ của công ty, cho phép job kết nối tới các dịch vụ nội bộ mà không cần mở dịch vụ đó ra Internet."
+          - id: "C"
+            answer: "Cho phép mỗi reviewer chạy pipeline qua tài khoản admin."
+            explanation: "Sai vì cấp tài khoản admin cho reviewer không giải quyết được bài toán kết nối mạng nội bộ cho tiến trình chạy pipeline và vi phạm nguyên tắc đặc quyền tối thiểu."
+          - id: "D"
+            answer: "Bắt buộc dùng cloud runner tiêu chuẩn mà không cấu hình kết nối."
+            explanation: "Sai vì cloud runner mặc định chạy trên hạ tầng công cộng của Atlassian nên không tự thấy được tài nguyên trong mạng nội bộ công ty nếu không có đường kết nối hoặc runner nội bộ."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Cache, artifact, deployment environment, webhook và access token"
+    questions:
+      - index: 0
+        question: "Pipeline tải dependency lặp lại và cần chuyển file build sang bước tiếp theo. Cách dùng cache và artifact nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cache và artifact chỉ áp dụng cho runner, không dùng trong pipeline."
+            explanation: "Sai vì cả `caches` và `artifacts` đều là tính năng cốt lõi được khai báo trực tiếp trong `bitbucket-pipelines.yml` của Bitbucket Pipelines, không chỉ giới hạn ở cấu hình runner."
+          - id: "B"
+            answer: "Cache dependency để tái sử dụng, artifact để chuyển đầu ra."
+            explanation: "Đúng vì `caches` lưu lại thư mục dependency (như thư viện Maven/npm) qua các lần chạy pipeline khác nhau để tăng tốc tải, còn `artifacts` truyền tệp đầu ra build từ bước này sang bước kế tiếp trong cùng một lần chạy pipeline."
+          - id: "C"
+            answer: "Cache file đầu ra và dùng secrets để lưu dependency giữa bước."
+            explanation: "Sai vì không dùng `secrets` (secured variables) để lưu dependency giữa các bước, và vai trò giữa `cache` (tăng tốc tái sử dụng) với `artifact` (truyền sản phẩm giữa các step) bị đảo ngược."
+          - id: "D"
+            answer: "Artifact chỉ dùng cho biến môi trường, cache chứa trạng thái PR."
+            explanation: "Sai vì `artifacts` dùng để chuyển tệp tin/thư mục tạo ra ở step trước sang step sau, không phải nơi chứa biến môi trường, còn `cache` không lưu trạng thái PR."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Nhóm cần bước triển khai production được kích hoạt thủ công với biến riêng cho môi trường đó. Thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ bảo vệ nhánh main, rồi dùng chung biến giữa mọi môi trường."
+            explanation: "Sai vì dùng chung một tập biến cho mọi môi trường dễ làm cấu hình staging hoặc test ghi nhầm lên tài nguyên production."
+          - id: "B"
+            answer: "Tạo webhook cho mỗi lần push để tự deploy mà không xác nhận."
+            explanation: "Sai vì tự động deploy thẳng lên production mỗi lần push qua webhook bỏ qua bước kiểm duyệt thủ công và tách biệt biến môi trường của pipeline."
+          - id: "C"
+            answer: "Yêu cầu developer SSH thủ công và bỏ lịch sử deploy của pipeline."
+            explanation: "Sai vì SSH thủ công lên máy chủ phá vỡ tính tái lập của quy trình phát hành và làm mất toàn bộ lịch sử triển khai tập trung trên Bitbucket Deployments."
+          - id: "D"
+            answer: "Dùng bước deploy thủ công và deployment variables của production."
+            explanation: "Đúng vì khai báo `trigger: manual` cho bước deploy gắn với `deployment: production` trong Bitbucket Pipelines giúp yêu cầu xác nhận thủ công trước khi chạy và chỉ nạp đúng bộ deployment variables của môi trường production."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Một hệ thống bên ngoài cần nhận HTTP notification khi Bitbucket có push hoặc pull request mới. Nên cấu hình gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo merge check mới để tự gửi thông điệp ra hệ thống bên ngoài."
+            explanation: "Sai vì merge check dùng để kiểm tra điều kiện hợp nhất pull request bên trong Bitbucket, không phải cơ chế đẩy thông báo sự kiện push/PR ra hệ thống ngoài."
+          - id: "B"
+            answer: "Tăng quyền repository token nhằm kích hoạt callback khi có push."
+            explanation: "Sai vì tăng quyền cho repository token không tự sinh cơ chế gửi HTTP callback khi có sự kiện Git xảy ra."
+          - id: "C"
+            answer: "Đăng ký repository webhook cho những loại sự kiện cần nhận."
+            explanation: "Đúng vì Repository Webhook trong Bitbucket cho phép đăng ký URL đích và chọn chính xác các sự kiện (như `repo:push`, `pullrequest:created`) để Bitbucket gửi HTTP POST payload ngay khi sự kiện phát sinh."
+          - id: "D"
+            answer: "Đặt cache trong Bitbucket Pipelines để chia sẻ các thay đổi Git."
+            explanation: "Sai vì cache của Bitbucket Pipelines chỉ lưu tệp tạm để tăng tốc các bước build, không truyền thông báo sự kiện sang hệ thống bên ngoài."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Một công cụ tích hợp chỉ cần đọc nội dung repository qua API. Cách cấp quyền nào an toàn nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chia sẻ thông tin đăng nhập cá nhân của thành viên với tích hợp."
+            explanation: "Sai vì chia sẻ mật khẩu hoặc thông tin đăng nhập cá nhân làm mất khả năng truy vết riêng cho công cụ tích hợp và mở rộng rủi ro toàn bộ tài khoản người dùng."
+          - id: "B"
+            answer: "Dùng tài khoản quản trị workspace để bảo đảm API luôn truy cập."
+            explanation: "Sai vì dùng tài khoản quản trị workspace cấp quyền admin toàn cục vượt xa nhu cầu chỉ đọc một repository, vi phạm nghiêm trọng nguyên tắc đặc quyền tối thiểu."
+          - id: "C"
+            answer: "Dùng access token có phạm vi chỉ đọc cần thiết cho repository."
+            explanation: "Đúng vì Bitbucket Repository Access Token có phạm vi giới hạn trong đúng repository đó và chỉ cấp quyền đọc (Read) bảo đảm công cụ tích hợp hoạt động đúng chức năng mà không có quyền sửa đổi mã nguồn."
+          - id: "D"
+            answer: "Dùng token có quyền ghi repository để tránh lỗi thiếu quyền API."
+            explanation: "Sai vì cấp thừa quyền ghi repository khiến công cụ tích hợp có thể đẩy mã độc hoặc sửa đổi nhánh nếu token bị rò rỉ."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Bảo mật pipeline fork, review sau commit mới, webhook idempotency và truy vết phát hành"
+    questions:
+      - index: 0
+        question: "Pull request từ fork không tin cậy yêu cầu chạy mã kiểm thử trong pipeline. Biện pháp nào bảo vệ tài khoản phát hành?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không cấp secret nhạy cảm cho mã chưa tin cậy và giới hạn quyền."
+            explanation: "Đúng vì mã từ fork bên ngoài chưa đáng tin cậy có thể sửa file pipeline để in hoặc gửi biến môi trường ra ngoài; do đó cần không truyền deployment/secured secrets vào build từ fork không tin cậy và giới hạn tối đa quyền thực thi."
+          - id: "B"
+            answer: "Cấp mọi deployment secret để pipeline chạy giống nhánh main."
+            explanation: "Sai vì cấp toàn bộ deployment secret cho pipeline chạy mã từ fork sẽ tạo lỗ hổng đánh cắp bí mật ngay khi người ngoài mở pull request sửa `bitbucket-pipelines.yml`."
+          - id: "C"
+            answer: "Dùng cùng credential production để kiểm thử kết nối ngay từ fork."
+            explanation: "Sai vì sử dụng credential production trong môi trường kiểm thử từ fork cho phép mã chưa kiểm duyệt truy cập hoặc phá hoại dữ liệu thật."
+          - id: "D"
+            answer: "Bỏ bước review vì mã đã đi qua nhánh của người đóng góp."
+            explanation: "Sai vì bỏ qua bước review đối với mã từ fork bên ngoài làm tăng nguy cơ hợp nhất mã độc hoặc lỗ hổng bảo mật vào kho chính."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Reviewer đã phê duyệt pull request nhưng tác giả vừa đẩy thêm commit. Quy trình nào hợp lý trước khi merge?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Merge trước, chỉ đánh giá commit mới trong bản phát hành kế tiếp."
+            explanation: "Sai vì hợp nhất mã mới chưa được reviewer xem xét trực tiếp lên nhánh chính sẽ đưa rủi ro chưa kiểm duyệt vào codebase trước khi phát hành."
+          - id: "B"
+            answer: "Đóng pull request và tạo lại branch để tránh kiểm tra thay đổi."
+            explanation: "Sai vì đóng PR và tạo lại nhánh mới chỉ làm mất ngữ cảnh trao đổi review trước đó chứ không giải quyết yêu cầu kiểm tra các commit vừa đẩy thêm."
+          - id: "C"
+            answer: "Dựa hoàn toàn vào phê duyệt cũ và bỏ qua lần push cuối cùng."
+            explanation: "Sai vì commit đẩy thêm sau khi approve có thể thay đổi toàn bộ logic hoặc chèn lỗi mới; tiếp tục giữ phê duyệt cũ mà bỏ qua thay đổi cuối là lỗ hổng kiểm soát."
+          - id: "D"
+            answer: "Xem lại diff mới và xác nhận các kiểm tra liên quan đã chạy."
+            explanation: "Đúng vì khi có commit mới được đẩy lên PR, cần xem lại phần diff vừa bổ sung (hoặc cấu hình reset approvals khi có commit mới) và bảo đảm pipeline kiểm tra lại các commit cuối cùng trước khi merge."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Dịch vụ nhận webhook có thể xử lý cùng một sự kiện hai lần do hệ thống gửi lại. Thiết kế nào giảm lỗi trùng lặp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xử lý idempotent theo sự kiện và xác thực nguồn thông báo."
+            explanation: "Đúng vì webhook có thể được gửi lại khi timeout hoặc lỗi mạng tạm thời; dịch vụ nhận cần kiểm tra định danh duy nhất của lần gửi/sự kiện để xử lý idempotent (tránh thực thi lặp lại) và xác thực chữ ký/nguồn Bitbucket trước khi tin cậy payload."
+          - id: "B"
+            answer: "Dùng tài khoản admin Bitbucket cho mọi lời gọi từ webhook."
+            explanation: "Sai vì sử dụng tài khoản admin Bitbucket không ngăn được việc webhook bị gửi lặp hai lần và làm tăng rủi ro đặc quyền nếu dịch vụ nhận bị khai thác."
+          - id: "C"
+            answer: "Mỗi lần nhận đều tạo bản ghi mới và bỏ qua định danh sự kiện."
+            explanation: "Sai vì bỏ qua định danh sự kiện và luôn tạo bản ghi mới mỗi lần nhận sẽ trực tiếp sinh dữ liệu trùng lặp hoặc kích hoạt pipeline/tác vụ nhiều lần."
+          - id: "D"
+            answer: "Tắt HTTPS để tránh retry khi xác minh kết nối quá chậm."
+            explanation: "Sai vì tắt HTTPS làm dữ liệu webhook truyền ở dạng không mã hóa, dễ bị nghe lén hoặc giả mạo, và không giải quyết bài toán gửi lại (retry) ở tầng ứng dụng."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Nhóm muốn truy vết artifact triển khai về đúng mã nguồn và pipeline đã kiểm thử. Cách làm nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn lấy nhánh main mới nhất mà không lưu phiên bản build."
+            explanation: "Sai vì luôn lấy nhánh `main` mới nhất mà không gắn phiên bản hoặc mã commit khiến khi có sự cố không xác định được bản đang chạy tương ứng với commit nào."
+          - id: "B"
+            answer: "Gắn tag cho commit phát hành và ghi mã định danh artifact."
+            explanation: "Đúng vì gắn Git tag (hoặc ghi lại commit SHA) cho phiên bản phát hành kết hợp lưu mã định danh/checksum của artifact và liên kết tới lần chạy pipeline tương ứng giúp truy vết chính xác từ môi trường chạy ngược về đúng mã nguồn đã kiểm thử."
+          - id: "C"
+            answer: "Tự sao chép file triển khai nhưng không giữ thông tin commit."
+            explanation: "Sai vì sao chép file triển khai rời rạc mà bỏ thông tin commit làm đứt gãy chuỗi truy vết giữa sản phẩm chạy thực tế và mã nguồn."
+          - id: "D"
+            answer: "Chỉ ghi tên môi trường đích mà không giữ kết quả pipeline."
+            explanation: "Sai vì chỉ lưu tên môi trường đích không cho biết bản build nào, commit nào và kết quả kiểm thử nào đã được đưa lên môi trường đó."
+        correctAnswerId: "B"

@@ -1,0 +1,343 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Cơ chế DataSource, tái sử dụng và vòng đời kết nối HikariCP"
+    questions:
+      - index: 0
+        question: "HikariCP giải quyết những chi phí và rủi ro nào khi ứng dụng tạo kết nối JDBC mới cho từng yêu cầu?"
+        knowledge: "Cần nắm chi phí khởi tạo một kết nối JDBC mới (TCP handshake, TLS nếu bật, xác thực người dùng, cấp phát session và bộ nhớ phía DBMS) cũng như tác động lên độ trễ p95/p99 khi tải tăng. Đồng thời cần hiểu rủi ro cạn kiệt cổng mạng (ephemeral ports), vượt ngưỡng `max_connections` của cơ sở dữ liệu và áp lực GC khi đối tượng kết nối bị tạo/hủy liên tục so với cơ chế giữ sẵn và tái sử dụng kết nối của pool."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một connection pool khác gì với việc giữ duy nhất một kết nối JDBC dùng chung cho toàn ứng dụng?"
+        knowledge: "Cần hiểu đặc tính không thread-safe của `java.sql.Connection` và mô hình thực thi tuần tự trên một kết nối duy nhất (các truy vấn và transaction phải chờ nhau, dễ xung đột trạng thái `autoCommit`, mức cô lập hoặc rollback ngoài ý muốn). Từ đó so sánh với connection pool: duy trì nhiều kết nối vật lý độc lập, mỗi luồng mượn riêng một kết nối trong phạm vi giao dịch để xử lý đồng thời mà vẫn giới hạn tổng tải lên cơ sở dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Vai trò của DataSource trong ứng dụng JDBC là gì và HikariCP triển khai vai trò đó như thế nào?"
+        knowledge: "Cần phân biệt `javax.sql.DataSource` là abstraction chuẩn của JDBC thay thế cho `DriverManager` trong việc cung cấp kết nối và cấu hình tập trung, tách biệt mã nghiệp vụ khỏi cơ chế tạo kết nối bên dưới. Với HikariCP, `HikariDataSource` triển khai `DataSource` (và `Closeable`), ủy quyền cho `HikariPool` để quản lý hàng đợi, tái sử dụng kết nối vật lý và cấp phát proxy `Connection`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Điều gì xảy ra từ lúc ứng dụng gọi DataSource.getConnection() đến khi nhận được một kết nối để sử dụng?"
+        knowledge: "Cần nắm luồng xử lý nội bộ khi gọi `HikariDataSource.getConnection()` đi vào `HikariPool`: kiểm tra trạng thái pool, tìm kết nối nhàn rỗi trong `ConcurrentBag` (ưu tiên kết nối gắn với luồng hiện tại hoặc lấy từ danh sách dùng chung/nhường qua cơ chế handoff), kiểm tra tính hợp lệ nếu kết nối đã nhàn rỗi lâu hoặc từng bị nghi ngờ, kích hoạt tạo mới nếu chưa chạm `maximumPoolSize`, hoặc chặn luồng chờ tối đa `connectionTimeout` trước khi ném ngoại lệ timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "HikariCP quản lý kết nối vật lý và đối tượng Connection trả cho ứng dụng khác nhau như thế nào?"
+        knowledge: "Cần phân biệt kết nối vật lý thực sự do JDBC driver tạo ra (được bọc trong `PoolEntry` bên trong `HikariPool`) với đối tượng `Connection` trả về cho caller (là proxy `HikariProxyConnection` sinh ra ở cấp bytecode). Proxy này chặn các lời gọi như `close()`, theo dõi các `Statement` mở trên nó và đặt lại trạng thái kết nối trước khi trả `PoolEntry` về pool mà không đóng socket vật lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi ứng dụng gọi close() trên Connection mượn từ HikariCP, điều gì xảy ra với kết nối trong pool?"
+        knowledge: "Cần hiểu cơ chế proxy của `HikariProxyConnection.close()`: thay vì đóng kết nối TCP vật lý tới cơ sở dữ liệu, HikariCP đóng các `Statement` còn mở, khôi phục các thuộc tính kết nối đã bị thay đổi (như `autoCommit`, `transactionIsolation`, `readOnly`, `catalog`) về cấu hình chuẩn của pool và hoàn trả `PoolEntry` về `ConcurrentBag` ở trạng thái sẵn sàng cho luồng khác mượn. Nếu kết nối đã bị đánh dấu loại bỏ (do lỗi nghiêm trọng hoặc quá `maxLifetime`), pool mới thực sự đóng kết nối vật lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Vì sao ứng dụng vẫn cần đóng Connection đúng cách khi đã sử dụng connection pool?"
+        knowledge: "Cần nắm rằng connection pool chỉ tái sử dụng kết nối khi caller trả lại quyền sở hữu thông qua `close()`. Nếu không gọi `close()` (hoặc thiếu `try-with-resources`/quản lý transaction chuẩn), `PoolEntry` mãi ở trạng thái đang sử dụng (`IN_USE`), không quay lại `ConcurrentBag` và gây cạn kiệt pool (connection leak), khiến các luồng khác treo chờ rồi lỗi `connectionTimeout`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Vòng đời của một kết nối trong HikariCP trải qua những trạng thái và sự kiện nào từ lúc tạo đến lúc bị loại bỏ?"
+        knowledge: "Cần nắm các trạng thái của `PoolEntry` trong `ConcurrentBag` (`NOT_IN_USE`, `IN_USE`, `REMOVED`, `RESERVED`) cùng các sự kiện chuyển trạng thái: khởi tạo kết nối vật lý, được luồng mượn sang `IN_USE`, trả về `NOT_IN_USE` kèm reset trạng thái, kiểm tra keepalive hoặc xác thực khi nhàn rỗi, và cuối cùng bị loại bỏ (`evict`) rồi đóng vật lý khi chạm `maxLifetime`, quá `idleTimeout` (vượt `minimumIdle`), gặp lỗi kết nối nặng hoặc khi shutdown pool."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "HikariCP quyết định tạo thêm kết nối hoặc cho luồng chờ kết nối sẵn có dựa trên những điều kiện nào?"
+        knowledge: "Cần hiểu cách `HikariPool` cân bằng giữa tái sử dụng kết nối sẵn có và mở mới: khi gọi `getConnection()`, luồng trước tiên thử lấy kết nối `NOT_IN_USE` từ `ConcurrentBag`; nếu không có kết nối rảnh, pool kích hoạt tác vụ tạo kết nối bất đồng bộ chỉ khi tổng số kết nối hiện tại nhỏ hơn `maximumPoolSize`, đồng thời luồng gọi vẫn chờ trong giới hạn `connectionTimeout` để nhận kết nối vừa được trả lại hoặc kết nối mới vừa tạo xong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Điều gì xảy ra khi số yêu cầu mượn kết nối đồng thời vượt quá maximumPoolSize?"
+        knowledge: "Cần nắm nguyên tắc chặn có giới hạn của HikariCP: khi tất cả `maximumPoolSize` kết nối đều đang `IN_USE`, pool không mở thêm kết nối vượt trần mà đưa các luồng đến sau vào trạng thái chờ (tăng chỉ số `pending` threads). Nếu một kết nối được trả về hoặc được tạo bù trước khi hết `connectionTimeout`, luồng chờ nhận được kết nối; nếu hết hạn chờ, HikariCP ném ngoại lệ `SQLTransientConnectionException` báo timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Đo lường chỉ số pool và định cỡ kết nối"
+    questions:
+      - index: 0
+        question: "Bốn chỉ số active, idle, pending và total connections biểu thị những trạng thái nào của pool?"
+        knowledge: "Cần phân biệt chính xác định nghĩa của bốn metric do `HikariPoolMXBean` / Micrometer cung cấp: `total` là tổng số kết nối vật lý đang nằm trong pool (gồm cả đang dùng và nhàn rỗi); `active` là số kết nối đang được ứng dụng mượn (`IN_USE`); `idle` là số kết nối đang rảnh trong pool (`NOT_IN_USE`); và `pending` là số luồng ứng dụng đang bị chặn chờ mượn kết nối vì chưa có kết nối khả dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào phân biệt pool thiếu dung lượng với kết nối bị giữ quá lâu chỉ từ xu hướng active, idle và pending?"
+        knowledge: "Cần vận dụng mối quan hệ giữa tốc độ quay vòng kết nối với đường đi của ba chỉ số: nếu pool thiếu dung lượng ở mức tải cao nhưng mỗi lần mượn ngắn, `active` chạm trần và `pending` tăng theo đợt burst rồi tụt nhanh khi tải giảm; ngược lại, nếu kết nối bị giữ quá lâu hoặc rò rỉ, `active` leo dần lên `maximumPoolSize` và giữ ở mức trần kéo dài, `idle` về 0 ngay cả khi lưu lượng giảm, còn `pending` tích tụ liên tục và kéo theo lỗi timeout hàng loạt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Những yếu tố về lưu lượng, thời gian giữ kết nối và mức song song nào cần thu thập trước khi định cỡ pool?"
+        knowledge: "Cần xác định các đầu vào thực nghiệm trước khi đặt `maximumPoolSize`: thông lượng yêu cầu ở giờ cao điểm (RPS/QPS), số lượt mượn kết nối hoặc thời gian giữ kết nối trung bình và p95/p99 (bao gồm cả phạm vi transaction chứ không chỉ thời gian SQL), số lượng core CPU và khả năng I/O của máy chủ cơ sở dữ liệu, giới hạn kết nối tối đa của DBMS, và tổng số instance ứng dụng cùng chia sẻ cơ sở dữ liệu đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Làm thế nào ước tính nhu cầu kết nối dựa trên tốc độ yêu cầu và thời gian trung bình mỗi yêu cầu giữ kết nối?"
+        knowledge: "Cần vận dụng định luật Little (L = lambda * W) áp dụng cho connection pool: số kết nối đồng thời trung bình cần thiết xấp xỉ tích của tốc độ yêu cầu cần truy cập DB (tính theo yêu cầu/giây) nhân với thời gian trung bình mỗi yêu cầu giữ kết nối (tính theo giây), sau đó cộng thêm biên dự phòng cho lưu lượng đột biến (burst và phân vị p95/p99) rồi đối chiếu với trần công suất xử lý song song của cơ sở dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Vì sao tăng maximumPoolSize có thể khiến độ trễ hoặc khả năng chịu tải của cơ sở dữ liệu xấu đi?"
+        knowledge: "Cần nắm nguyên lý tranh chấp tài nguyên trên máy chủ cơ sở dữ liệu: một máy chủ DB chỉ có số nhân CPU và băng thông I/O hữu hạn; khi quá nhiều kết nối thực thi đồng thời, DB phải chuyển ngữ cảnh (context switching) liên tục, tăng tranh chấp lock/latch và áp lực bộ nhớ trên từng session, khiến thời gian hoàn thành mỗi truy vấn tăng lên, làm thông lượng tổng giảm xuống và hiệu ứng hàng đợi lan ngược về ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân bổ ngân sách kết nối cơ sở dữ liệu cho nhiều instance ứng dụng và các dịch vụ khác như thế nào?"
+        knowledge: "Cần hiểu cách lập ngân sách kết nối ở cấp hệ thống: bắt đầu từ ngưỡng `max_connections` an toàn của DBMS, trừ đi phần dự phòng cho tác vụ quản trị, migration, giám sát, replication và các dịch vụ khác dùng chung DB, rồi chia phần còn lại theo trọng số tải cho số replica tối đa (tính cả khi autoscaling) của từng microservice để tổng (replicas * maximumPoolSize) luôn nhỏ hơn trần chịu tải của DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "minimumIdle ảnh hưởng thế nào đến số kết nối nhàn rỗi và hành vi của pool khi tải thay đổi?"
+        knowledge: "Cần nắm vai trò của `minimumIdle`: đây là số kết nối nhàn rỗi tối thiểu mà HikariCP cố gắng duy trì sẵn trong pool để đáp ứng tức thời khi có lưu lượng mới mà không phải chịu độ trễ tạo kết nối TCP/JDBC; khi tải giảm và kết nối vượt quá `minimumIdle` hết hạn `idleTimeout`, pool thu hẹp dần về mức `minimumIdle`, còn khi tải tăng đột biến, pool phải tạo thêm kết nối từ `minimumIdle` lên tới `maximumPoolSize`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Trong trường hợp nào bạn chọn pool có kích thước tương đối cố định thay vì duy trì ít kết nối nhàn rỗi?"
+        knowledge: "Cần hiểu khuyến nghị thiết kế pool kích thước cố định (`minimumIdle == maximumPoolSize` trong HikariCP) dựa trên chi phí tạo mới kết nối, tính ổn định của tải và khả năng chịu tải tức thời: khi ứng dụng có lưu lượng ổn định hoặc thường xuyên xuất hiện spike đột ngột, việc giữ cố định pool giúp loại bỏ độ trễ khởi tạo kết nối giữa lúc cao điểm, tránh bão tạo kết nối đồng thời về phía DB và giảm dao động hiệu năng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Cấu hình timeout, keepalive và kiểm tra hợp lệ kết nối"
+    questions:
+      - index: 0
+        question: "connectionTimeout giới hạn khoảng chờ nào và khác thời gian thực thi truy vấn SQL như thế nào?"
+        knowledge: "Cần phân biệt rạch ròi phạm vi của `connectionTimeout`: nó chỉ giới hạn thời gian tối đa một luồng được phép chờ khi gọi `getConnection()` (bao gồm chờ kết nối rảnh từ pool và thời gian mở/xác thực kết nối mới nếu có) trước khi ném lỗi; nó hoàn toàn không giới hạn thời gian thực thi câu lệnh SQL sau khi đã nhận được `Connection`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một lỗi hết thời gian chờ khi mượn kết nối có thể bắt nguồn từ những nguyên nhân nào ngoài việc maximumPoolSize quá nhỏ?"
+        knowledge: "Cần tổng hợp các nguyên nhân thực tế khiến caller không nhận được kết nối trong thời gian `connectionTimeout`: connection leak làm kết nối không quay về pool, truy vấn SQL hoặc transaction chạy quá lâu (do thiếu index, lock contention hoặc gọi I/O ngoài trong `@Transactional`), cơ sở dữ liệu hoặc mạng phản hồi chậm khiến bước tạo/xác thực kết nối mới kéo dài vượt `connectionTimeout`, hoặc cấu hình `connectionTimeout` đặt quá thấp so với biến động tải bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "idleTimeout ảnh hưởng đến kết nối nhàn rỗi như thế nào khi pool vẫn phải duy trì minimumIdle?"
+        knowledge: "Cần nắm điều kiện áp dụng của `idleTimeout` trong HikariCP: `idleTimeout` chỉ cho phép đóng và loại bỏ những kết nối nhàn rỗi vượt quá thời gian quy định khi tổng số kết nối trong pool lớn hơn `minimumIdle` (và thực tế `idleTimeout` chỉ có hiệu lực khi `minimumIdle < maximumPoolSize`). Khi số kết nối đang rảnh chỉ bằng hoặc ít hơn `minimumIdle`, HikariCP không thu hẹp thêm dù kết nối đã nhàn rỗi quá `idleTimeout`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "maxLifetime giúp kiểm soát vòng đời kết nối ra sao và cần cân nhắc điều gì về giới hạn của máy chủ cơ sở dữ liệu?"
+        knowledge: "Cần hiểu cơ chế xoay vòng kết nối chủ động của `maxLifetime`: HikariCP đóng và thay thế kết nối khi đạt tuổi thọ tối đa (thường khi kết nối đang nhàn rỗi hoặc sau khi trả về pool) để tránh giữ kết nối quá lâu gây rò rỉ bộ nhớ phía driver/DB hoặc bị thiết bị mạng đóng ngầm. Khi cấu hình, `maxLifetime` phải đặt ngắn hơn một khoảng an toàn (thường ít hơn vài giây đến vài chục giây) so với timeout ngắt kết nối phía DB hoặc firewall/load balancer (như `wait_timeout` của MySQL)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "keepaliveTime và maxLifetime giải quyết những vấn đề kết nối khác nhau như thế nào?"
+        knowledge: "Cần phân biệt hai bài toán khác nhau: `maxLifetime` giới hạn tổng tuổi thọ tuyệt đối của một kết nối kể từ lúc tạo để làm mới kết nối định kỳ và tránh hết hạn phía DB; trong khi `keepaliveTime` gửi kiểm tra nhẹ định kỳ khi kết nối đang nhàn rỗi để phát hiện sớm kết nối chết hoặc giữ cho NAT/firewall/DB không xem phiên là bất hoạt và cắt ngang giữa chừng trước khi chạm `maxLifetime`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "validationTimeout liên quan thế nào đến việc xác minh kết nối còn sử dụng được?"
+        knowledge: "Cần nắm cơ chế kiểm tra tính sống của kết nối trong HikariCP: khi kiểm tra qua `Connection.isValid()` (hoặc `connectionTestQuery` với driver cũ), `validationTimeout` quy định thời gian tối đa cho phép thao tác kiểm tra đó hoàn tất trước khi coi kết nối là hỏng và loại bỏ; do đó `validationTimeout` phải luôn nhỏ hơn `connectionTimeout` để luồng chờ mượn kết nối không bị tiêu tốn toàn bộ thời gian vào một lần xác thực bị treo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "initializationFailTimeout ảnh hưởng thế nào đến việc khởi động ứng dụng khi cơ sở dữ liệu chưa sẵn sàng?"
+        knowledge: "Cần nắm ngữ nghĩa các khoảng giá trị của `initializationFailTimeout` khi `HikariDataSource` khởi tạo: giá trị dương đặt thời gian tối đa cố gắng tạo kết nối đầu tiên trước khi làm lỗi quá trình khởi động (fail-fast); giá trị `0` thử tạo kết nối một lần và nếu lỗi vẫn cho phép pool khởi động rồi thử lại khi có yêu cầu; giá trị âm bỏ qua kiểm tra khởi tạo ban đầu để ứng dụng khởi động ngay kể cả khi DB chưa sẵn sàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn chọn các giá trị timeout của HikariCP dựa trên độ trễ mạng, SLA và khả năng phục hồi của hệ thống như thế nào?"
+        knowledge: "Cần biết cách căn chỉnh chuỗi timeout theo SLA đầu-cuối của request và đặc tính mạng/DB: `connectionTimeout` phải nhỏ hơn timeout của HTTP request/caller để fail-fast thay vì xếp hàng vô ích; `validationTimeout` nhỏ hơn `connectionTimeout` nhưng đủ lớn hơn RTT mạng khi có jitter; `maxLifetime` thấp hơn giới hạn phiên của DB/firewall; và `keepaliveTime` phù hợp với idle timeout của hạ tầng mạng để cân bằng giữa chi phí ping và độ tin cậy khi tái sử dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "HikariCP phát hiện và thay thế kết nối không còn hợp lệ trong quá trình vận hành như thế nào?"
+        knowledge: "Cần hiểu các lớp kiểm tra của HikariCP: tránh kiểm tra tốn kém trên mọi lượt mượn nếu kết nối mới được dùng gần đây (dựa trên ngưỡng thời gian từ lần sử dụng cuối), chỉ chạy `isValid()`/`connectionTestQuery` trong giới hạn `validationTimeout` khi kết nối đã nhàn rỗi đủ lâu hoặc theo chu kỳ `keepaliveTime`, đồng thời đánh dấu loại bỏ (`evict`) ngay khi `SQLException` từ driver cho thấy kết nối đã đứt và để tác vụ giữ pool tạo kết nối thay thế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Sự khác biệt giữa timeout phía pool, timeout của driver JDBC và timeout truy vấn có ý nghĩa gì khi chẩn đoán lỗi?"
+        knowledge: "Cần phân tầng các loại timeout trong đường đi dữ liệu để khoanh vùng đúng lớp gây lỗi: timeout phía pool (`connectionTimeout`) xảy ra khi chờ mượn kết nối từ `HikariPool`; timeout của driver JDBC (như `connectTimeout` khi mở socket hay `socketTimeout` khi đọc gói TCP) xảy ra khi thiết lập hoặc giao tiếp mạng với DB; còn timeout truy vấn (`Statement.setQueryTimeout` hoặc `statement_timeout` phía DB) ngắt câu lệnh SQL chạy quá lâu. Nhận diện đúng tầng timeout giúp phân biệt pool cạn với mạng đứt hay SQL chậm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Phát hiện và phòng tránh connection leak"
+    questions:
+      - index: 0
+        question: "Những tình huống nào khiến ứng dụng giữ kết nối lâu hơn thời gian thực hiện truy vấn SQL thực tế?"
+        knowledge: "Cần nhận diện các mẫu code và kiến trúc làm kéo dài thời gian giữ kết nối: mở `Connection` hoặc `@Transactional` bao trùm luôn thao tác gọi HTTP/gRPC/message queue bên ngoài, xử lý tính toán nặng hoặc đọc/ghi file trên tập kết quả lớn trước khi đóng `ResultSet`/`Connection`, giữ kết nối xuyên suốt vòng đời request web (như Open Session in View), hoặc quên đóng kết nối ở một nhánh ngoại lệ/early return."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế phạm vi sử dụng Connection với try-with-resources hoặc cơ chế quản lý tài nguyên tương đương như thế nào?"
+        knowledge: "Cần nắm nguyên tắc thu hẹp tối đa phạm vi sống (scope) của `Connection`, `Statement` và `ResultSet`: chỉ lấy kết nối ngay trước khi thực thi thao tác DB, đặt mọi tài nguyên JDBC `AutoCloseable` trong khối `try-with-resources` (hoặc giao hoàn toàn cho `JdbcTemplate`/transaction manager của Spring), tuyệt đối không lưu `Connection` vào field của singleton bean, biến static hay truyền ra ngoài phạm vi phương thức/luồng hiện tại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "leakDetectionThreshold hỗ trợ phát hiện nghi vấn connection leak ra sao và giới hạn của cảnh báo này là gì?"
+        knowledge: "Cần hiểu cơ chế hoạt động của `leakDetectionThreshold`: khi một kết nối được mượn khỏi pool quá khoảng thời gian cấu hình (tính bằng mili-giây) mà chưa được gọi `close()`, HikariCP ghi log cảnh báo (`Apparent connection leak detected`) kèm stack trace tại thời điểm gọi `getConnection()`. Tuy nhiên, đây chỉ là cảnh báo dựa trên ngưỡng thời gian: các giao dịch hợp lệ chạy lâu hơn ngưỡng vẫn kích hoạt cảnh báo (false positive), và giá trị đặt quá lớn sẽ phát hiện muộn còn quá nhỏ sẽ gây nhiễu log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Làm thế nào phân biệt connection leak thực sự với một giao dịch hợp lệ nhưng kéo dài?"
+        knowledge: "Cần kết hợp theo dõi hành vi trả kết nối và trạng thái hệ thống qua thời gian: một giao dịch hợp lệ kéo dài cuối cùng vẫn gọi `close()`, khiến chỉ số `active` giảm xuống sau khi tác vụ kết thúc và log/trace cho thấy transaction đã commit hoặc rollback; ngược lại, connection leak thực sự khiến kết nối không bao giờ quay lại pool, `active` tăng dần tích lũy không giảm ngay cả khi không còn tác vụ đang chạy tương ứng và luồng từng mượn kết nối đã kết thúc xử lý từ lâu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lần theo log, stack trace và mã nguồn như thế nào để tìm đường đi khiến Connection không được trả về pool?"
+        knowledge: "Cần biết quy trình truy vết từ tín hiệu cảnh báo đến gốc lỗi: bật `leakDetectionThreshold` để lấy stack trace điểm cấp phát kết nối, đối chiếu tên thread/request ID trong log với điểm gọi `DataSource.getConnection()` hoặc ranh giới transaction/`EntityManager`, kiểm tra mọi nhánh `return`/`catch`/vòng lặp hoặc lời gọi bất đồng bộ nơi `Connection` được mở thủ công mà không nằm trong `try-with-resources` hoặc không gắn với Spring `TransactionSynchronizationManager`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Các tác vụ gọi API bên ngoài hoặc xử lý dữ liệu lâu trong một transaction có thể ảnh hưởng đến pool như thế nào?"
+        knowledge: "Cần hiểu cơ chế giữ kết nối gắn với transaction của JDBC/JPA: trong suốt thời gian transaction mở, kết nối vật lý thường bị giữ riêng cho luồng đó và không thể cho luồng khác mượn. Khi nhúng lời gọi API bên ngoài (có độ trễ cao hoặc timeout kéo dài) hoặc xử lý batch nặng vào trong transaction, thời gian giữ mỗi kết nối tăng vọt theo độ trễ dịch vụ ngoài, làm `active` chạm trần và gây sập dây chuyền toàn bộ luồng truy cập DB khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Tích hợp Spring Boot, Spring Data JPA và Hibernate"
+    questions:
+      - index: 0
+        question: "Spring Boot tự cấu hình HikariCP làm DataSource trong những điều kiện nào?"
+        knowledge: "Cần nắm cơ chế Auto-configuration (`DataSourceAutoConfiguration` và `DataSourceConfiguration.Hikari`) của Spring Boot: khi `HikariDataSource` có mặt trên classpath (mặc định qua `spring-boot-starter-jdbc` hoặc `spring-boot-starter-data-jpa`), ứng dụng có cấu hình nguồn dữ liệu hợp lệ (`spring.datasource.url` hoặc embedded DB), và chưa có bean `DataSource` tùy biến nào khác do người dùng tự khai báo (hoặc chưa loại trừ auto-config), Spring Boot sẽ tự động khởi tạo `HikariDataSource` làm bean `DataSource` mặc định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn cấu hình maximumPoolSize, minimumIdle và connectionTimeout bằng thuộc tính Spring Boot như thế nào?"
+        knowledge: "Cần nắm quy ước ánh xạ cấu hình `spring.datasource.hikari.*` trong `application.properties`/`application.yml` sang các thuộc tính của `HikariConfig`: cụ thể `spring.datasource.hikari.maximum-pool-size`, `spring.datasource.hikari.minimum-idle` và `spring.datasource.hikari.connection-timeout` (cùng đơn vị mili-giây và kiểu dữ liệu tương ứng), đồng thời phân biệt các thuộc tính chung ở `spring.datasource.*` với cấu hình riêng của HikariCP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Những vấn đề nào có thể xuất hiện khi ứng dụng có nhiều DataSource nhưng cấu hình pool không được áp dụng đúng cho từng nguồn?"
+        knowledge: "Cần hiểu hành vi tắt auto-configuration khi khai báo bean `DataSource` thủ công và cơ chế bind `DataSourceProperties` / `@ConfigurationProperties`: nếu thiếu tiền tố riêng biệt cho từng pool, đặt nhầm `@Primary`, hoặc khởi tạo trực tiếp `DataSourceBuilder` mà không bind nhánh `hikari.*` riêng, một nguồn dữ liệu có thể rơi về giá trị mặc định của HikariCP (như pool size 10, timeout 30 giây) hoặc dùng nhầm cấu hình của nguồn còn lại, gây cạn pool ở nguồn tải cao hoặc quá tải DB phụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Spring Data JPA và Hibernate lấy, giữ và trả kết nối JDBC thông qua HikariCP như thế nào?"
+        knowledge: "Cần nắm chuỗi phối hợp giữa `JpaTransactionManager` (hoặc `EntityManager`), Hibernate `Session`/`ConnectionProvider` và `HikariDataSource`: khi bắt đầu `@Transactional` hoặc truy vấn cần DB, Hibernate yêu cầu kết nối qua `DataSource.getConnection()` (được điều phối bởi cơ chế đồng bộ transaction của Spring để tái dùng cùng một kết nối trong transaction). Kết nối được giữ gắn với ngữ cảnh transaction (hoặc theo chế độ giải phóng kết nối của Hibernate) và chỉ gọi `close()` trả về `HikariPool` khi transaction kết thúc hoặc `EntityManager` đóng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Ranh giới của @Transactional ảnh hưởng thế nào đến thời gian một kết nối bị chiếm giữ?"
+        knowledge: "Cần hiểu cách proxy AOP của `@Transactional` mở và giữ tài nguyên: khi đi vào phương thức `@Transactional`, `PlatformTransactionManager` khởi tạo transaction và (với cấu hình JPA/JDBC thông thường) giữ một kết nối từ pool gắn với `ThreadLocal` cho tới khi phương thức thoát và `commit`/`rollback` hoàn tất. Do đó ranh giới `@Transactional` càng rộng (chứa logic không cần DB hoặc xử lý lâu) thì thời gian chiếm giữ kết nối càng dài, trực tiếp làm giảm công suất phục vụ của pool."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Các transaction lồng nhau hoặc dùng REQUIRES_NEW có thể làm tăng nhu cầu kết nối đồng thời ra sao?"
+        knowledge: "Cần nắm cơ chế `Propagation.REQUIRES_NEW` trong Spring: khi một luồng đang giữ kết nối cho transaction ngoài lại gọi vào phương thức đánh dấu `REQUIRES_NEW`, Spring tạm treo (suspend) transaction ngoài nhưng không trả kết nối của nó về pool, đồng thời yêu cầu thêm một kết nối thứ hai từ `HikariPool` cho transaction mới. Nếu nhiều luồng cùng chạy mẫu này khi pool gần đầy, mỗi luồng giữ nhiều hơn một kết nối cùng lúc có thể gây tự deadlock toàn bộ pool (`pool exhaustion deadlock`) và hết `connectionTimeout`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Open Session in View có thể ảnh hưởng như thế nào đến việc truy cập dữ liệu và thời điểm sử dụng kết nối?"
+        knowledge: "Cần nắm cơ chế của `OpenEntityManagerInViewInterceptor` (`spring.jpa.open-in-view`, mặc định bật trong Spring Boot): bộ lọc giữ `EntityManager`/Hibernate `Session` mở xuyên suốt vòng đời xử lý HTTP request (bao gồm cả giai đoạn render view hoặc serialize JSON lazy-loading). Điều này khiến truy vấn lazy phát sinh ngoài tầng service vẫn có thể mượn/giữ kết nối từ pool trong lúc trả response mạng chậm, làm kéo dài thời gian chiếm giữ kết nối và che giấu các lỗi thiết kế như N+1 query."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Giám sát, chẩn đoán nghẽn, sự cố mất kết nối và vận hành"
+    questions:
+      - index: 0
+        question: "Bạn dùng Spring Boot Actuator, Micrometer hoặc JMX để theo dõi những chỉ số quan trọng nào của HikariCP?"
+        knowledge: "Cần biết các nguồn phát metric của HikariCP (`registerMbeans` cho JMX và `MeterRegistry` của Micrometer tự tích hợp với Actuator `/actuator/metrics` hoặc Prometheus): các gauge trạng thái pool (`hikaricp.connections.active`, `idle`, `pending`, `max`, `min`), cùng các timer/counter về thời gian chờ mượn kết nối (`hikaricp.connections.acquire`), thời gian sử dụng kết nối (`hikaricp.connections.usage`), thời gian tạo kết nối (`hikaricp.connections.creation`) và số lần timeout (`hikaricp.connections.timeout`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào kết hợp metric của HikariCP với thời gian truy vấn, transaction và chỉ số phía cơ sở dữ liệu để xác định nút thắt?"
+        knowledge: "Cần vận dụng phương pháp đối chiếu chéo theo đường đi request: so sánh `hikaricp.connections.acquire` (thời gian chờ pool) với `hikaricp.connections.usage` (thời gian giữ kết nối), đối chiếu với duration của transaction/HTTP span trên APM và các chỉ số phía DBMS (`pg_stat_activity`/processlist, slow query log, lock wait, CPU, disk I/O) để tách bạch xem nút thắt nằm ở hàng đợi ứng dụng, truy vấn chậm, tranh chấp khóa hay tài nguyên máy chủ DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi active chạm maximumPoolSize, idle bằng không và pending tăng liên tục, bạn sẽ điều tra theo thứ tự nào?"
+        knowledge: "Cần nắm trình tự chẩn đoán hệ thống từ biểu hiện cạn pool về nguyên nhân gốc: trước hết kiểm tra xem lưu lượng tăng đột biến hay thời gian giữ kết nối (`usage` / transaction duration) tăng bất thường; tiếp theo kiểm tra cảnh báo `leakDetectionThreshold` và thread dump để loại trừ leak hoặc luồng bị treo chờ I/O ngoài; sau đó kiểm tra trạng thái phiên và lock/slow query phía DBMS; và cuối cùng mới đánh giá lại tỷ lệ `maximumPoolSize` so với tải thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi pending tăng cao nhưng CPU của cơ sở dữ liệu vẫn thấp, những nguyên nhân nào cần kiểm tra?"
+        knowledge: "Cần hiểu rằng CPU DB thấp khi pool tắc chứng tỏ các phiên kết nối không đang tính toán SQL nặng mà đang bị chặn ở đâu đó: phổ biến nhất là tranh chấp khóa (row/table lock hoặc deadlock trong DB), truy vấn bị nghẽn I/O đĩa hoặc mạng, kết nối bị treo nửa chừng (half-open TCP), hoặc ở phía ứng dụng các luồng đang giữ kết nối trong khi chờ API bên ngoài, chờ GC pause hoặc bị connection leak."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt pool cạn vì truy vấn chậm, chờ khóa dữ liệu, nghẽn mạng và connection leak như thế nào?"
+        knowledge: "Cần đối chiếu dấu hiệu đặc trưng của bốn kịch bản trên metric và công cụ chẩn đoán: truy vấn chậm thể hiện `hikaricp.connections.usage` cao kèm thời gian thực thi câu lệnh tăng trên DB slow log; chờ khóa có trạng thái phiên chờ lock trên DB và thời gian SQL tăng nhưng CPU DB thấp; nghẽn mạng làm tăng `creation`/validation time và lỗi `SocketTimeout`/packet loss; còn connection leak khiến `active` kẹt cứng dù DB ở trạng thái `idle in transaction`/sleep và có stack trace từ `leakDetectionThreshold` hoặc thread dump không còn luồng thực thi tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi dịch vụ tăng số replica đột ngột, bạn kiểm tra tác động lên tổng số kết nối cơ sở dữ liệu ra sao?"
+        knowledge: "Cần tính toán tổng nhu cầu kết nối theo công thức nhân quy mô ngang (số replica * `maximumPoolSize` mỗi replica) và kiểm tra cả hai giai đoạn: lúc khởi động đồng loạt (bão tạo `minimumIdle` kết nối mới gây tăng vọt CPU/xác thực ở DB) và lúc vận hành ở đỉnh tải so với ngưỡng `max_connections` của DBMS (hoặc giới hạn của connection proxy trung gian như PgBouncer/RDS Proxy) để tránh lỗi từ chối kết nối mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Điều gì có thể xảy ra với các kết nối trong pool sau khi cơ sở dữ liệu khởi động lại hoặc chuyển đổi failover?"
+        knowledge: "Cần hiểu hệ quả đối với các kết nối TCP đang lưu sẵn trong `HikariPool` sau khi DB restart hoặc failover sang node khác: các kết nối cũ đã trở nên stale hoặc trỏ về node cũ (thậm chí node read-only nếu failover DNS/endpoint chưa cập nhật hoặc TCP half-open), dẫn đến lỗi ngay khi ứng dụng dùng lại cho đến khi HikariCP phát hiện qua lỗi SQL/`isValid()` và `evict` để mở kết nối mới (hoặc bị treo tới `socketTimeout` nếu thiếu keepalive/validation phù hợp)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xây dựng kịch bản thử nghiệm nào để kiểm tra hành vi của pool khi đường mạng chập chờn hoặc cơ sở dữ liệu tạm ngừng phản hồi?"
+        knowledge: "Cần thiết kế các bài kiểm tra lỗi (fault injection) có kiểm soát ở môi trường staging: mô phỏng tăng độ trễ mạng/mất gói, ngắt kết nối TCP giữa chừng hoặc tạm dừng/restart DB trong lúc chạy tải nền, đồng thời quan sát thời gian phát hiện lỗi qua chuỗi `connectionTimeout` + `validationTimeout` + JDBC `socketTimeout`, tốc độ phục hồi tự động của pool sau khi DB hoạt động lại và tính đúng đắn của cơ chế circuit breaker/retry ở tầng trên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Khi log báo lỗi lấy kết nối từ pool, bạn thu thập những metric, log và thread dump nào để tái dựng sự cố?"
+        knowledge: "Cần liệt kê bộ bằng chứng đồng bộ theo mốc thời gian sự cố: log lỗi `SQLTransientConnectionException` (chú ý các giá trị `total`, `active`, `idle`, `waiting` mà HikariCP in kèm trong thông báo timeout), metric chuỗi thời gian của `active`/`idle`/`pending`/`acquire`/`usage`, cảnh báo `leakDetectionThreshold` hoặc GC log, `thread dump` (để xem các luồng nào đang giữ kết nối và đang chạy stack nào), cùng snapshot `pg_stat_activity`/processlist phía DB tại đúng thời điểm đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn đặt ngưỡng cảnh báo active, pending, lỗi mượn kết nối và thời gian chờ dựa trên tải bình thường như thế nào?"
+        knowledge: "Cần thiết lập ngưỡng cảnh báo dựa trên đường cơ sở (baseline) và độ trễ SLA thay vì con số cảm tính: cảnh báo sớm khi tỷ lệ `active / maximumPoolSize` duy trì trên ngưỡng an toàn (ví dụ 70-80%) trong một cửa sổ thời gian đủ dài để lọc nhiễu burst ngắn; cảnh báo ngay khi `pending > 0` kéo dài hoặc `hikaricp.connections.acquire` p95 tiến sát `connectionTimeout`; và kích hoạt cảnh báo nghiêm trọng ngay khi xuất hiện `hikaricp.connections.timeout` hoặc dấu hiệu leak."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Làm thế nào kiểm chứng rằng thay đổi cấu hình HikariCP thực sự cải thiện thông lượng và độ trễ dưới tải?"
+        knowledge: "Cần áp dụng phương pháp kiểm thử hiệu năng có đối chứng (before/after benchmark): giữ nguyên kịch bản tải, dữ liệu và phần cứng tương đương production, chỉ thay đổi tham số HikariCP cần kiểm chứng, rồi đo song song thông lượng (RPS), phân vị độ trễ ứng dụng (p95/p99), thời gian chờ `acquire`, tỷ lệ lỗi timeout và mức sử dụng CPU/I/O/lock phía cơ sở dữ liệu qua các mốc tải tăng dần (ramp-up và soak test) để chắc chắn không chỉ đẩy nút thắt sang DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn kiểm tra những điểm nào khi một ứng dụng chạy ổn định ở môi trường phát triển nhưng hết kết nối ở môi trường production?"
+        knowledge: "Cần rà soát các khác biệt mang tính hệ thống giữa dev và production: số lượng người dùng đồng thời và số replica cao hơn nhiều, dung lượng dữ liệu lớn khiến truy vấn thiếu index bị chậm gấp bội, độ trễ mạng/firewall/NAT giữa app và DB khác với localhost, cấu hình `spring.datasource.hikari.*` theo profile bị ghi đè hoặc thiếu giới hạn, có tác vụ batch/cron chạy song song, hoặc các leak nhỏ bị che khuất ở dev khi lưu lượng thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ giải thích quyết định giữ nguyên, tăng hoặc giảm kích thước pool cho đội vận hành bằng những bằng chứng nào?"
+        knowledge: "Cần dựa trên bộ số liệu thực chứng gắn với năng lực của DB và SLA của ứng dụng: kết hợp biểu đồ `active`/`pending`/`acquire` time trong giờ cao điểm, tỷ lệ kết nối thực tế trên `max_connections` toàn cụm DB (tính theo tổng replica), chỉ số CPU/I/O/lock contention phía DBMS khi tăng tải, cùng kết quả benchmark hoặc ước lượng theo định luật Little để chứng minh tăng pool sẽ giúp giảm hàng đợi hay ngược lại chỉ làm DB nghẽn nặng hơn và cần giữ nguyên hoặc giảm pool đi kèm tối ưu query/transaction."
+        answer: ""
+        readmeRelated:
+          anchorList: []

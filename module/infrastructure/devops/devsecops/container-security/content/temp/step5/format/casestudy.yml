@@ -1,0 +1,83 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Thiết kế image an toàn, quét lỗ hổng và quản lý SBOM"
+    cases:
+      - index: 0
+        situation: "Một nhóm đóng gói dịch vụ Spring Boot bằng Dockerfile một giai đoạn, sử dụng image JDK đầy đủ và sao chép toàn bộ thư mục dự án từ build context vào image; image cuối chứa cả công cụ biên dịch, tệp thử nghiệm và một thư mục cấu hình nội bộ ngoài JAR cần chạy. Khi image được đưa lên registry cho nhiều nhóm sử dụng, đội bảo mật lo ngại bề mặt tấn công quá lớn. Người học cần phân tích những rủi ro từ cấu trúc image, nội dung được đóng gói và quy trình xây dựng."
+        resolve: "Chuyển sang Dockerfile đa giai đoạn (multi-stage build): dùng full JDK ở giai đoạn `builder` để biên dịch và chạy kiểm thử, sau đó chỉ sao chép duy nhất tệp JAR ứng dụng sang runtime image tối giản ở giai đoạn cuối (như JRE tinh gọn, Alpine hoặc Distroless không chứa shell hay trình quản lý gói). Thiết lập tệp `.dockerignore` để loại bỏ thư mục cấu hình nội bộ, `.git`, tệp thử nghiệm và secret khỏi build context trước khi đóng gói, đồng thời cấu hình chạy dưới người dùng non-root."
+        knowledge: "Image một giai đoạn dùng JDK đầy đủ giữ lại trình biên dịch, công cụ mạng và các thư viện dư thừa làm tăng kích thước và mở rộng bề mặt tấn công (living-off-the-land binaries) nếu container bị xâm nhập. Multi-stage build kết hợp `.dockerignore` và base image Distroless/minimal giúp chỉ mang thành phần thiết yếu vào runtime."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Pipeline phát hành container image của dịch vụ thanh toán bị chặn vì công cụ quét phát hiện lỗ hổng mức critical trong thư viện hệ điều hành thuộc base image; phiên bản ứng dụng không thay đổi, còn một đội khác cho rằng thành phần dễ tổn thương không được ứng dụng gọi trực tiếp nên có thể bỏ qua cảnh báo. Bản vá hệ điều hành đã có nhưng lịch phát hành chỉ còn một ngày. Nhóm cần đánh giá bằng chứng, phạm vi ảnh hưởng và tiêu chí quyết định khi xử lý kết quả quét."
+        resolve: "Không tự ý bỏ qua cảnh báo critical chỉ vì mã ứng dụng không gọi trực tiếp hàm đó; thay vào đó cập nhật ngay base image lên bản đã vá (vì bản vá hệ điều hành đã sẵn sàng và kịp kiểm thử hồi quy trước lịch phát hành). Nếu trong trường hợp bất khả kháng chưa thể vá ngay, phải thu thập bằng chứng phân tích khả năng khai thác (VEX/reachability) xác nhận thành phần không được nạp hoặc bị vô hiệu hóa ở runtime kèm phê duyệt miễn trừ có thời hạn (time-bound exception) từ bộ phận bảo mật chứ không tắt cổng quét toàn cục."
+        knowledge: "Quét lỗ hổng container (image scanning) kiểm tra cả các gói hệ điều hành trong base image lẫn thư viện ứng dụng; một thư viện hệ thống vẫn có thể bị khai thác gián tiếp qua phụ thuộc động, công cụ phụ trợ hoặc chuỗi tấn công sau xâm nhập (post-exploitation). Quyết định miễn trừ lỗ hổng cần dựa trên bằng chứng VEX/khả năng tiếp cận và thời hạn khắc phục rõ ràng thay vì cảm tính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm phát hành image Java kèm SBOM tạo từ danh sách Maven dependencies trước khi đóng gói container. Khi có cảnh báo lỗ hổng trong gói hệ thống của image đang chạy production, hệ thống tra cứu SBOM không thấy gói đó; một vài tag image còn trỏ sang digest khác so với ngày lập báo cáo. Nhóm cần phân tích sự khác biệt giữa thành phần ứng dụng và nội dung image cuối, cũng như cách đối chiếu SBOM với đúng bản đã triển khai."
+        resolve: "Sinh SBOM trực tiếp từ container image hoàn chỉnh sau bước build (sử dụng công cụ như Syft/Trivy theo chuẩn SPDX hoặc CycloneDX) để ghi nhận đầy đủ cả gói hệ điều hành (APK/DPKG/RPM), JVM runtime lẫn thư viện Java trong JAR. Gắn chặt và lưu trữ/ký SBOM theo đúng SHA256 digest của image (OCI referrer/attestation qua Cosign) thay vì theo tag khả biến, bảo đảm mọi truy vấn sự cố trên production luôn đối chiếu đúng artifact đang chạy."
+        knowledge: "SBOM chỉ trích xuất từ `pom.xml` hay Maven dependency tree chỉ phản ánh tầng ứng dụng Java mà bỏ sót hoàn toàn lớp hệ điều hành và runtime trong container image. Để truy vết lỗ hổng chính xác khi sự cố xảy ra, SBOM phải quét trên image cuối cùng và liên kết bất biến với `image@sha256` digest."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Bảo vệ registry, tính bất biến của tag và vòng đời secret khi build"
+    cases:
+      - index: 0
+        situation: "Một registry nội bộ cho phép nhiều pipeline dùng chung tài khoản có cả quyền đẩy và xóa image; ứng dụng production kéo image theo tag `stable`, trong khi nhóm kiểm thử chỉ ghi tag mà không lưu digest. Sau một lần đẩy lại tag, staging và production chạy hai image có nội dung khác nhau dù đều báo cùng phiên bản. Đội DevSecOps cần xác định rủi ro về quyền truy cập, tính bất biến và khả năng chứng minh nguồn gốc image trong đường phân phối."
+        resolve: "Bật chế độ tag bất biến (Immutable Tags) trên repository phát hành của registry và thu hồi quyền xóa/ghi đè tag từ các tài khoản CI thông thường, tách riêng tài khoản theo từng pipeline theo nguyên tắc đặc quyền tối thiểu. Chuyển quy trình kiểm thử và triển khai sang tham chiếu bắt buộc bằng SHA256 digest (`image@sha256:...`), đồng thời triển khai ký và xác minh chữ ký image (như Cosign/Notary + admission controller) để chứng minh nguồn gốc từ pipeline hợp lệ trước khi chạy ở production."
+        knowledge: "Tag container chỉ là con trỏ có thể ghi đè (mutable pointer), nên dùng chung tài khoản có quyền ghi/xóa và triển khai theo tag `stable` sẽ phá vỡ tính nhất quán giữa bản đã kiểm thử và bản sản xuất. Tính bất biến của artifact đòi hỏi khóa ghi đè tag, phân tách quyền theo pipeline và ghim triển khai theo digest kết hợp chữ ký mật mã."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong lúc điều tra sự cố, nhóm phát hiện image của dịch vụ báo cáo từng chứa tệp `.env` có thông tin truy cập kho dữ liệu ở một lớp build; kỹ sư đã xóa tệp ở lớp sau nên tin rằng secret không còn trong image. Image này đã được tải lên registry và nhiều runner CI đã pull về, nhưng chưa rõ có ai truy xuất lớp cũ hay không. Nhóm cần đánh giá phạm vi lộ lọt, bằng chứng cần thu thập và cách xử lý vòng đời secret gắn với build."
+        resolve: "Xem toàn bộ bí mật trong tệp `.env` đã bị lộ hoàn toàn và thực hiện xoay vòng/thu hồi ngay các thông tin truy cập kho dữ liệu, vì lệnh xóa ở layer sau chỉ ẩn tệp trong union filesystem chứ không xóa khỏi lớp dữ liệu trước đó của image. Rà soát nhật ký truy cập registry (pull/manifest logs) và nhật ký truy vấn kho dữ liệu để xác định phạm vi truy xuất trái phép, gỡ bỏ image bị nhiễm khỏi registry và tái cấu trúc Dockerfile không đưa secret vào image (chỉ dùng BuildKit `--mount=type=secret` khi cần lúc build hoặc nạp secret ở runtime)."
+        knowledge: "Hệ thống tệp phân lớp (OverlayFS/OCI layers) mang tính cộng dồn: một tệp được thêm ở layer N rồi xóa bằng `RUN rm` ở layer N+1 vẫn tồn tại nguyên vẹn trong tarball của layer N và bất kỳ ai kéo image đều có thể giải nén đọc lại. Không bao giờ sao chép secret vào layer hoặc truyền qua `ARG`/`ENV` khi build image."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Giới hạn đặc quyền Linux, chính sách Pod Security và bảo vệ secret runtime"
+    cases:
+      - index: 0
+        situation: "Một workload Kubernetes xử lý hình ảnh chạy dưới UID 0, được bật chế độ privileged và mount thư mục thiết bị của node vì thư viện xử lý cần truy cập phần cứng; cùng node còn chạy dịch vụ lưu dữ liệu khách hàng. Công cụ kiểm tra phát hiện container có thể thực hiện những thao tác hệ thống vượt quá nhu cầu ứng dụng, nhưng đội vận hành lo việc giảm đặc quyền sẽ gây lỗi xử lý. Nhóm cần phân tích quyền Linux, khả năng cô lập và những giới hạn vận hành cần kiểm chứng."
+        resolve: "Tắt ngay chế độ `privileged: true` và không chạy tiến trình dưới UID 0; thay vào đó xác định chính xác quyền tối thiểu mà thư viện xử lý cần (chỉ mount duy nhất tệp thiết bị cụ thể qua device plugin hoặc `securityContext.capabilities.add` đúng capability hẹp thay vì mở toàn quyền kernel) và kiểm thử tải thực tế ở môi trường staging. Đồng thời cô lập workload có yêu cầu thiết bị đặc thù lên nhóm node riêng (`nodeSelector`/`taints-tolerations`) tách khỏi các node chứa dịch vụ dữ liệu khách hàng để thu hẹp bán kính thoát ly container."
+        knowledge: "Cờ `privileged: true` tắt hầu hết các cơ chế cô lập nhân Linux (capabilities, seccomp, AppArmor, cgroup device restrictions), cho phép tiến trình trong container gần như toàn quyền tương đương root trên host node. Kết hợp chạy non-root, drop ALL capabilities và tách node pool cho workload nhạy cảm phần cứng giúp ngăn tấn công thoát ly (container escape) lan sang workload dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đơn vị vận hành chuẩn bị áp dụng chính sách Pod Security ở mức restricted cho namespace production. Một Deployment hiện yêu cầu chạy với quyền root để ghi vào thư mục của image, một sidecar dùng hostPath để đọc log của node, và các manifest chưa khai báo seccomp profile; khi thử ở namespace áp chính sách mới, Pod bị từ chối tạo. Nhóm cần đánh giá khác biệt giữa thiết kế workload với ràng buộc của Kubernetes và các tác động khi thực thi chính sách trên diện rộng."
+        resolve: "Sửa đổi từng thành phần để tương thích chuẩn `restricted` trước khi bật chế độ `enforce`: cấu hình `runAsNonRoot: true`, `allowPrivilegeEscalation: false`, `capabilities.drop: [ALL]` và `seccompProfile.type: RuntimeDefault`; với thư mục cần ghi của ứng dụng, gắn `emptyDir` volume hoặc cấp quyền sở hữu thư mục đó cho UID non-root trong lúc build image kèm bật `readOnlyRootFilesystem: true`. Với sidecar đọc log node qua `hostPath`, chuyển sang kiến trúc DaemonSet thu thập log ở namespace hạ tầng riêng có quyền phù hợp hoặc cho ứng dụng ghi trực tiếp ra `stdout`/`stderr` để kubelet/agent nút thu thập thay vì cấp `hostPath` trong namespace ứng dụng."
+        knowledge: "Tiêu chuẩn Pod Security `restricted` của Kubernetes bắt buộc container chạy non-root (`runAsNonRoot: true`), không leo thang đặc quyền, bỏ toàn bộ Linux capabilities, dùng `seccompProfile` (`RuntimeDefault` hoặc `Localhost`) và cấm các volume nhạy cảm như `hostPath`. Thiết kế workload tuân thủ nguyên lý hệ thống tệp gốc chỉ đọc kết hợp volume tạm `emptyDir` và ghi log chuẩn ra stdout đáp ứng cả bảo mật lẫn chuẩn cloud-native."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong cụm Kubernetes đa nhóm, ứng dụng xử lý đơn hàng nhận mật khẩu cơ sở dữ liệu qua biến môi trường và tự động mount token của ServiceAccount; tài khoản này đồng thời có quyền đọc Secret của nhiều namespace. Một lần ghi log chẩn đoán làm lộ giá trị cấu hình và pod của nhóm khác có thể truy cập log tập trung. Nhóm cần phân tích các đường tiếp cận secret ở thời điểm chạy, phạm vi quyền và hậu quả khi thông tin nhạy cảm lọt vào hệ thống quan sát."
+        resolve: "Tắt tự động gắn token ServiceAccount khi ứng dụng không gọi Kubernetes API (`automountServiceAccountToken: false`), thu hẹp RBAC của ServiceAccount xuống tối đa Role cục bộ trong đúng namespace nếu thực sự cần đọc tài nguyên, và không truyền mật khẩu cơ sở dữ liệu qua biến môi trường tĩnh. Chuyển sang cơ chế nạp secret động dạng tệp tạm trên bộ nhớ (Secrets Store CSI Driver / Vault Agent) có xoay vòng tự động, tắt dump biến môi trường trong log chẩn đoán và phân tách quyền truy cập hệ thống log tập trung theo từng nhóm/namespace."
+        knowledge: "Biến môi trường rất dễ bị rò rỉ vô tình qua thông báo lỗi, core dump, màn hình chẩn đoán (`/env`) hoặc tiến trình con, trong khi `automountServiceAccountToken: true` mặc định đặt JWT xác thực vào mỗi Pod và có thể bị lợi dụng leo thang ngang nếu RBAC quá rộng. Phân tách quyền RBAC theo namespace và cách ly luồng log là bắt buộc trong cụm đa người dùng (multi-tenant)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Giám sát runtime và ứng phó sự cố xâm nhập chuỗi phân phối container"
+    cases:
+      - index: 0
+        situation: "Hệ thống giám sát runtime báo một Pod API mới triển khai bất ngờ khởi chạy shell và mở kết nối ra địa chỉ mạng chưa từng xuất hiện, mặc dù image trước đó đã qua quét lỗ hổng và health check vẫn xanh. Pod tự động được thay mới vài phút sau nên dấu vết tiến trình cũ biến mất; lưu lượng tăng chỉ xuất hiện trên một node. Nhóm ứng phó cần xác định cách đối chiếu sự kiện runtime với phiên bản image, workload và bằng chứng còn lại trước khi đánh giá mức độ xâm nhập."
+        resolve: "Không xóa hoặc khởi động lại tay toàn bộ node ngay để tránh phá hủy phần bằng chứng còn lại; trước hết cô lập node bị nghi ngờ bằng `kubectl cordon` và thu thập nhật ký giám sát runtime (Falco/Tetragon/eBPF events), log mạng (CNI/VPC Flow Logs), log điều khiển của Kubernetes API server (`audit.log`) và nhật ký ứng dụng đã đẩy về hệ thống tập trung trước khi Pod bị thay mới. Đối chiếu chính xác `imageID` (`sha256` digest) của Pod phát sinh cảnh báo với bản chuẩn đã duyệt và kiểm tra xem có sự kiện `kubectl exec`, lỗ hổng ứng dụng mới hay lạm dụng cấu hình trên node đó không."
+        knowledge: "Quét lỗ hổng tĩnh trước triển khai không phát hiện được tấn công zero-day, cấu hình sai hoặc thực thi lệnh trái phép ở runtime, còn Pod phù du khi tự thay mới sẽ làm mất trạng thái tiến trình trong bộ nhớ nếu không có giám sát runtime dựa trên eBPF và log tập trung. Lưu trữ bất biến nhật ký sự kiện kernel/mạng và đối chiếu theo digest giúp truy vết nguyên nhân sau khi Pod đã biến mất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Sau khi phát hiện credential đẩy image lên registry bị lộ từ máy build, đội vận hành nhận thấy tag phát hành của dịch vụ xác thực đã được cập nhật vào thời điểm không có lịch release. Ba cụm Kubernetes đang chạy những digest khác nhau, còn một cụm liên tục tạo lại Pod nên có thể kéo phiên bản đáng ngờ. Nhóm DevSecOps cần phân tích cách khoanh vùng phiên bản và môi trường bị ảnh hưởng, xử lý nguy cơ phân phối tiếp, khôi phục dịch vụ và lưu giữ dấu vết sự cố."
+        resolve: "Thu hồi ngay credential đẩy registry bị lộ và đặt trạng thái cách ly/ngăn kéo (quarantine/block pull hoặc xóa quyền ghi) đối với tag đáng ngờ trên registry, đồng thời tạm dừng các cụm Kubernetes tự động kéo lại image bằng cách cố định Deployment trên cả ba cụm về đúng `image@sha256:...` đã xác minh sạch trước sự cố (kết hợp chính sách `imagePullPolicy` phù hợp và Admission Policy chặn image chưa ký). Lưu giữ bản sao image đáng ngờ (manifest, layer, chữ ký), nhật ký registry, audit log của cả ba cụm K8s và máy build để điều tra pháp chứng số (forensics) trước khi khôi phục quy trình build sạch với ký image bắt buộc."
+        knowledge: "Khi khóa đẩy registry bị xâm nhập, kẻ tấn công có thể ghi đè tag hợp lệ bằng image độc hại; các cụm có `imagePullPolicy: Always` hoặc tự động tạo lại Pod theo tag sẽ vô tình tự phát tán mã độc. Phản ứng sự cố chuỗi cung ứng container yêu cầu ngắt nguồn phân phối tức thì, ghim toàn cụm về digest an toàn đã kiểm chứng và bảo toàn hiện vật số phục vụ điều tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []

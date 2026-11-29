@@ -1,0 +1,664 @@
+quiz:
+  - groupID: 1
+    groupName: "Khái niệm ABAC, Kiến trúc PEP/PDP/PIP và Xung đột Policy"
+    questions:
+      - index: 0
+        question: "Mô hình ABAC đưa ra quyết định truy cập chủ yếu dựa trên yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vai trò cố định của người dùng trong một nhóm nghiệp vụ."
+            explanation: "Sai. Dựa chủ yếu vào vai trò cố định là đặc trưng của RBAC (Role-Based Access Control), không phải cách tiếp cận linh hoạt theo thuộc tính của ABAC."
+          - id: "B"
+            answer: "Thuộc tính chủ thể, tài nguyên, hành động và môi trường."
+            explanation: "Đúng. ABAC (Attribute-Based Access Control) đánh giá chính sách dựa trên sự kết hợp bốn nhóm thuộc tính: chủ thể (subject), tài nguyên (resource), hành động (action) và ngữ cảnh/môi trường (environment)."
+          - id: "C"
+            answer: "Quan hệ cha-con giữa tài khoản và tài nguyên được lưu sẵn."
+            explanation: "Sai. Đánh giá quyền dựa trên đồ thị quan hệ cha-con giữa thực thể là đặc trưng của ReBAC (Relationship-Based Access Control)."
+          - id: "D"
+            answer: "Danh sách quyền tĩnh gán trực tiếp cho từng người dùng."
+            explanation: "Sai. Gán danh sách quyền tĩnh trực tiếp cho từng người dùng là mô hình ACL (Access Control List) truyền thống, khó mở rộng theo ngữ cảnh."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Thuộc tính nào sau đây thuộc về tài nguyên trong một quyết định ABAC?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhãn phân loại và chủ sở hữu của tài liệu được yêu cầu."
+            explanation: "Đúng. Nhãn phân loại dữ liệu (ví dụ Confidential, Internal) và chủ sở hữu (owner) gắn trực tiếp với đối tượng bị truy cập nên là thuộc tính của resource."
+          - id: "B"
+            answer: "Phòng ban và cấp độ truy cập của người gửi yêu cầu."
+            explanation: "Sai. Phòng ban và cấp độ truy cập (clearance) mô tả người hoặc dịch vụ gửi yêu cầu, thuộc nhóm thuộc tính chủ thể (subject)."
+          - id: "C"
+            answer: "Hành động đọc hoặc sửa mà ứng dụng muốn thực hiện."
+            explanation: "Sai. Hành động đọc, ghi hoặc sửa là thuộc tính action chứ không phải thuộc tính mô tả bản thân tài nguyên."
+          - id: "D"
+            answer: "Thời gian truy cập và trạng thái thiết bị hiện tại."
+            explanation: "Sai. Thời gian truy cập và trạng thái thiết bị (device posture) phản ánh hoàn cảnh lúc gửi yêu cầu, thuộc nhóm thuộc tính môi trường (environment)."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Bộ quyết định nhận clearance do client tự gửi để xác định mức truy cập. PIP nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lấy clearance từ nguồn có thẩm quyền và xác minh nguồn gốc thuộc tính."
+            explanation: "Đúng. PIP (Policy Information Point) phải truy xuất thuộc tính nhạy cảm như clearance từ nguồn có thẩm quyền (authoritative source như directory/IAM/HR) và xác minh tính xác thực thay vì nhận từ client."
+          - id: "B"
+            answer: "Tin giá trị client gửi nếu kết nối request đã được bảo vệ bằng TLS."
+            explanation: "Sai. TLS chỉ bảo vệ dữ liệu không bị sửa trên đường truyền, không ngăn người dùng/client tự giả mạo giá trị clearance ngay từ đầu gửi lên."
+          - id: "C"
+            answer: "Dùng giá trị đầu tiên trong cache mà không kiểm tra thời điểm cập nhật."
+            explanation: "Sai. Dùng cache cũ không kiểm tra độ tươi (freshness/TTL) dễ khiến người dùng đã bị hạ quyền vẫn dùng clearance cũ."
+          - id: "D"
+            answer: "Suy ra clearance từ tên người dùng để tránh truy vấn nguồn danh tính."
+            explanation: "Sai. Suy diễn mức bảo mật từ tên người dùng là thiếu chính xác, dễ giả mạo và không có căn cứ tin cậy."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Trách nhiệm nào mô tả đúng quan hệ giữa PEP, PDP và PIP?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "PEP quản lý policy; PDP cung cấp thuộc tính; PIP ghi audit log."
+            explanation: "Sai. Quản lý soạn thảo policy là vai trò của PAP, cung cấp thuộc tính là PIP, còn PEP không chỉ để ghi log mà là điểm chặn thực thi."
+          - id: "B"
+            answer: "PEP cấp tài khoản; PDP lưu session; PIP ký token truy cập."
+            explanation: "Sai. Cấp tài khoản, lưu session hay ký token là chức năng của hệ thống IAM/IdP xác thực, không phải định nghĩa vai trò PEP/PDP/PIP trong ABAC."
+          - id: "C"
+            answer: "PEP thi hành; PDP đánh giá policy; PIP cung cấp thuộc tính."
+            explanation: "Đúng. Theo kiến trúc chuẩn ABAC: PEP (Policy Enforcement Point) chặn request và thi hành quyết định; PDP (Policy Decision Point) đánh giá policy để trả kết quả; PIP (Policy Information Point) cung cấp thuộc tính cho PDP."
+          - id: "D"
+            answer: "PEP phê duyệt policy; PDP thực thi tại tài nguyên; PIP tạo user."
+            explanation: "Sai. Phê duyệt policy thuộc về PAP, thực thi tại tài nguyên thuộc về PEP, và tạo user không phải nhiệm vụ của PIP."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Một tổ chức cần PDP dùng chung cho nhiều dịch vụ nhưng tránh điểm lỗi đơn. Thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt policy trong từng client và để mỗi ứng dụng tự diễn giải."
+            explanation: "Sai. Đưa logic policy xuống client cho phép kẻ tấn công bỏ qua hoặc chỉnh sửa logic đánh giá quyền trên thiết bị của mình."
+          - id: "B"
+            answer: "Chuyển quyền quyết định sang PIP để nguồn dữ liệu tự cấp quyền."
+            explanation: "Sai. PIP chỉ làm nhiệm vụ cung cấp dữ liệu thuộc tính đáng tin cậy, không thay thế PDP trong việc đánh giá quy tắc phân quyền."
+          - id: "C"
+            answer: "Chỉ kiểm tra tại gateway và bỏ enforcement trong backend."
+            explanation: "Sai. Chỉ kiểm tra ở gateway tạo rủi ro bypass nếu một dịch vụ nội bộ hoặc kẻ tấn công gọi thẳng vào backend."
+          - id: "D"
+            answer: "Triển khai PDP có khả năng mở rộng, HA và cache được kiểm soát."
+            explanation: "Đúng. Triển khai cụm PDP phân tán/HA có khả năng nhân rộng (hoặc sidecar/local PDP đồng bộ policy) kèm cache quyết định được kiểm soát TTL/invalidation giúp vừa dùng chung vừa tránh single point of failure."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi nhiều policy cùng áp dụng, deny-overrides có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn kết quả của rule đầu tiên khớp theo thứ tự khai báo."
+            explanation: "Sai. Chọn kết quả của rule đầu tiên khớp theo thứ tự khai báo là thuật toán `first-applicable`, không phải `deny-overrides`."
+          - id: "B"
+            answer: "Deny được ưu tiên khi policy áp dụng có kết quả từ chối."
+            explanation: "Đúng. Thuật toán kết hợp `deny-overrides` bảo đảm nếu có bất kỳ policy hoặc rule áp dụng nào trả về Deny thì quyết định cuối cùng luôn là Deny, bất kể các policy khác cho phép."
+          - id: "C"
+            answer: "Ưu tiên Permit nếu có ít nhất một policy cho phép truy cập."
+            explanation: "Sai. Ưu tiên Permit khi có ít nhất một policy cho phép là hành vi của thuật toán `permit-overrides`."
+          - id: "D"
+            answer: "Chỉ trả kết quả khi đúng một policy khớp với request."
+            explanation: "Sai. Yêu cầu chỉ đúng một policy áp dụng (nếu nhiều hơn sẽ lỗi) là đặc trưng của `only-one-applicable`."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Policy cần thuộc tính thiết bị nhưng PIP không thể truy xuất thuộc tính đó. Cách xử lý an toàn là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Suy ra thuộc tính từ role gần nhất của chủ thể đang truy cập."
+            explanation: "Sai. Tự suy đoán thuộc tính thiết bị từ vai trò người dùng làm sai lệch ngữ cảnh bảo mật và có thể bỏ qua yêu cầu kiểm tra thiết bị hợp lệ."
+          - id: "B"
+            answer: "Trả Indeterminate và để PEP áp dụng mặc định từ chối."
+            explanation: "Đúng. Khi thiếu thuộc tính bắt buộc để đánh giá policy, PDP phải trả về `Indeterminate` để PEP áp dụng cơ chế fail-closed (mặc định từ chối truy cập)."
+          - id: "C"
+            answer: "Xem thuộc tính thiếu như wildcard để các điều kiện khác tiếp tục."
+            explanation: "Sai. Coi thuộc tính thiếu như wildcard sẽ biến điều kiện bảo vệ thành luôn đúng (fail-open), gây lỗ hổng leo thang quyền."
+          - id: "D"
+            answer: "Cho phép truy cập nếu các thuộc tính còn lại thỏa policy."
+            explanation: "Sai. Cho phép truy cập khi chưa kiểm chứng được thuộc tính thiết bị cần thiết sẽ làm vô hiệu hóa điều kiện kiểm soát môi trường."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Tin cậy Thuộc tính, Vị trí PEP, Obligation và PAP"
+    questions:
+      - index: 0
+        question: "Vì sao không nên tin thuộc tính subject do client tự gửi trong request?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "TLS bảo vệ đường truyền nên cũng chứng minh client khai báo đúng."
+            explanation: "Sai. TLS bảo mật kênh truyền giữa hai đầu nối, không bảo chứng tính trung thực của dữ liệu do chính client tự điền vào payload/header."
+          - id: "B"
+            answer: "Chỉ cần kiểm tra kiểu dữ liệu mà không cần xác minh nguồn."
+            explanation: "Sai. Kiểm tra đúng định dạng/kiểu dữ liệu không ngăn được client gửi giá trị giả hợp lệ về mặt cú pháp (ví dụ `role=admin`)."
+          - id: "C"
+            answer: "Client có thể sửa giá trị; cần đối chiếu với nguồn đáng tin cậy."
+            explanation: "Đúng. Client nằm ngoài ranh giới tin cậy và có thể tùy ý sửa header, body hay tham số gửi lên; mọi thuộc tính subject phải lấy từ token đã xác minh chữ ký hoặc từ PIP/directory đáng tin cậy."
+          - id: "D"
+            answer: "Thuộc tính client gửi luôn mới hơn dữ liệu trong directory."
+            explanation: "Sai. Dữ liệu do client tự khai báo không có tính thẩm quyền và không được coi là mới hay chuẩn xác hơn nguồn danh tính trung tâm."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Context assertion được chuyển qua nhiều service cần được xác minh thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đưa context vào query string để các service dễ chuyển tiếp."
+            explanation: "Sai. Đưa context vào query string dễ bị lộ qua log/Referer và không chứng minh được tính toàn vẹn hay nguồn phát hành."
+          - id: "B"
+            answer: "Dùng timestamp đơn lẻ để chứng minh nguồn gốc và tính toàn vẹn."
+            explanation: "Sai. Timestamp đơn lẻ không có chữ ký mật mã rất dễ bị kẻ tấn công thay đổi hoặc giả mạo."
+          - id: "C"
+            answer: "Chỉ mã hóa payload mà không xác minh bên phát hành."
+            explanation: "Sai. Chỉ mã hóa mà không kiểm chứng nguồn phát hành/chữ ký không ngăn được bên khác tự tạo assertion hoặc chuyển nhầm ngữ cảnh giữa các dịch vụ."
+          - id: "D"
+            answer: "Kiểm tra chữ ký, issuer, audience và thời hạn của assertion."
+            explanation: "Đúng. Khi truyền context assertion (như JWT đã ký) qua chuỗi microservice, mỗi điểm tin cậy phải xác minh chữ ký mật mã, bên phát hành (`iss`), đối tượng đích (`aud`) và thời hạn hiệu lực (`exp`/`nbf`)."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Cache thuộc tính subject có nguy cơ giữ dữ liệu cũ sau khi nhân sự đổi đơn vị. Cách thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn TTL theo tốc độ thay đổi và hỗ trợ invalidation từ nguồn."
+            explanation: "Đúng. Đặt TTL phù hợp với tần suất thay đổi của từng loại thuộc tính và kết hợp cơ chế cache invalidation theo sự kiện (như khi HR/IAM đổi phòng ban hoặc thu hồi quyền) giúp cân bằng hiệu năng và độ chính xác."
+          - id: "B"
+            answer: "Dùng TTL dài giống nhau cho mọi thuộc tính để giảm tải hệ thống."
+            explanation: "Sai. Thuộc tính nhạy cảm thay đổi đột ngột (như trạng thái khóa tài khoản, đổi đơn vị) không thể dùng chung TTL dài như dữ liệu tĩnh."
+          - id: "C"
+            answer: "Chỉ xóa cache khi PDP khởi động lại sau mỗi lần triển khai."
+            explanation: "Sai. Chỉ xóa cache khi khởi động lại PDP khiến quyền cũ tồn tại kéo dài không kiểm soát sau khi nhân sự luân chuyển."
+          - id: "D"
+            answer: "Cache theo subject mà không xét resource hoặc action trong request."
+            explanation: "Sai. Việc không gắn đúng ngữ cảnh khi cache và thiếu cơ chế làm mới không giải quyết được vấn đề dữ liệu subject bị cũ."
+        correctAnswerId: "A"
+      - index: 3
+        question: "PEP nên được đặt ở đâu trong kiến trúc phân tán?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ ở API gateway vì backend nội bộ luôn được tin cậy."
+            explanation: "Sai. Nếu chỉ đặt PEP ở API gateway, mọi kết nối nội bộ hoặc lời gọi trực tiếp tới microservice/storage có thể bỏ qua kiểm tra phân quyền."
+          - id: "B"
+            answer: "Chỉ ở giao diện người dùng trước khi gửi request tới server."
+            explanation: "Sai. Kiểm tra ở UI/trình duyệt chỉ hỗ trợ trải nghiệm người dùng, hoàn toàn có thể bị qua mặt bằng cách gọi thẳng API."
+          - id: "C"
+            answer: "Tại ranh giới tin cậy nơi truy cập tài nguyên được thực thi."
+            explanation: "Đúng. PEP phải nằm tại ranh giới tin cậy trực tiếp bảo vệ dịch vụ hoặc tài nguyên (service/data boundary) để bảo đảm không có đường truy cập nào đi vòng qua kiểm soát chính sách."
+          - id: "D"
+            answer: "Chỉ trong PDP sau khi policy đã đưa ra quyết định cuối cùng."
+            explanation: "Sai. PDP là thành phần đánh giá logic và trả quyết định, không phải nơi thực thi chặn request tại tài nguyên."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khác biệt nào mô tả đúng obligation và advice trong mô hình policy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cả hai đều bắt buộc và PDP tự thực thi sau khi trả kết quả."
+            explanation: "Sai. PDP chỉ trả về danh sách obligation/advice kèm quyết định; việc thực thi chúng là trách nhiệm của PEP và chỉ `obligation` mới bắt buộc."
+          - id: "B"
+            answer: "Advice là Deny bắt buộc, còn obligation chỉ mang tính gợi ý."
+            explanation: "Sai. Ý nghĩa bị đảo ngược: `obligation` là hành động bắt buộc đi kèm quyết định, còn `advice` chỉ mang tính khuyến nghị."
+          - id: "C"
+            answer: "PEP phải thực hiện obligation; advice chỉ mang tính gợi ý."
+            explanation: "Đúng. PEP bắt buộc phải thực hiện thành công tất cả `obligation` gắn với quyết định (ví dụ ghi audit đặc biệt, che trường dữ liệu), còn `advice` là thông tin gợi ý mà PEP có thể bỏ qua nếu không hỗ trợ."
+          - id: "D"
+            answer: "PEP có thể bỏ qua obligation khi quyết định chính là Permit."
+            explanation: "Sai. Nếu PEP không hiểu hoặc không thực thi được `obligation` đi kèm kết quả `Permit`, PEP không được phép cho qua mà phải từ chối truy cập."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Bộ kết quả nào thường được dùng để biểu diễn quyết định policy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Allow, Block, Retry và Timeout cho mọi policy engine."
+            explanation: "Sai. `Retry` và `Timeout` là trạng thái truyền thông/vận hành mạng, không phải bộ kết quả chuẩn của mô hình đánh giá policy ABAC."
+          - id: "B"
+            answer: "Success, Failure, Pending và Unknown theo trạng thái request."
+            explanation: "Sai. `Success`/`Pending`/`Unknown` là trạng thái tác vụ chung, không phân biệt được trường hợp không có policy nào áp dụng với lỗi thiếu dữ liệu."
+          - id: "C"
+            answer: "Permit, Reject, Skip và Error theo kết quả của PEP."
+            explanation: "Sai. `Skip` hay `Error` không phải tập kết quả chuẩn hóa được dùng trong đặc tả ABAC/XACML."
+          - id: "D"
+            answer: "Permit, Deny, NotApplicable và Indeterminate."
+            explanation: "Đúng. Mô hình ABAC tiêu chuẩn (như XACML) dùng 4 giá trị quyết định: `Permit` (cho phép), `Deny` (từ chối), `NotApplicable` (không có rule/policy nào khớp) và `Indeterminate` (lỗi hoặc thiếu thuộc tính khi đánh giá)."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Vai trò chính của Policy Administration Point (PAP) là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quản lý soạn thảo, duyệt và phát hành policy có version."
+            explanation: "Đúng. PAP (Policy Administration Point) là thành phần dùng để biên soạn, kiểm duyệt, quản lý phiên bản và phát hành chính sách phân quyền tới PDP."
+          - id: "B"
+            answer: "Thực thi quyết định truy cập tại API và kho dữ liệu đích."
+            explanation: "Sai. Thực thi quyết định truy cập tại API và kho dữ liệu là nhiệm vụ của PEP."
+          - id: "C"
+            answer: "Cung cấp thuộc tính runtime từ HR và inventory thiết bị."
+            explanation: "Sai. Truy xuất thuộc tính runtime từ HR hoặc hệ thống quản lý thiết bị là nhiệm vụ của PIP."
+          - id: "D"
+            answer: "Ghi lại session và token để phục vụ điều tra truy cập."
+            explanation: "Sai. Lưu vết session và audit log thuộc hạ tầng xác thực/giám sát, không phải chức năng cốt lõi của PAP."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Kiểm thử Policy, Hiệu năng, Token, Multi-tenant và ReBAC"
+    questions:
+      - index: 0
+        question: "Bộ kiểm thử nào bao phủ tốt một policy ABAC?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra các role chính trên endpoint được dùng thường xuyên."
+            explanation: "Sai. Chỉ kiểm tra các role trên vài endpoint phổ biến bỏ sót tổ hợp thuộc tính tài nguyên, hành động và ngữ cảnh đặc thù."
+          - id: "B"
+            answer: "Bao phủ bốn nhóm thuộc tính và các giá trị biên."
+            explanation: "Đúng. Bộ kiểm thử ABAC hiệu quả phải bao phủ cả 4 nhóm thuộc tính (subject, resource, action, environment), các trường hợp Permit/Deny/Indeterminate/NotApplicable và giá trị biên (thiếu thuộc tính, thời gian chuyển giao)."
+          - id: "C"
+            answer: "Đo thời gian phản hồi PDP với một bộ dữ liệu cố định."
+            explanation: "Sai. Đo hiệu năng trên một bộ dữ liệu tĩnh chỉ đánh giá độ trễ chứ không kiểm chứng tính đúng đắn bảo mật của logic phân quyền."
+          - id: "D"
+            answer: "Kiểm thử các request được Permit để giữ bộ test gọn."
+            explanation: "Sai. Chỉ kiểm thử các ca được Permit sẽ bỏ qua lỗ hổng nghiêm trọng nhất là cho phép nhầm các yêu cầu lẽ ra phải Deny."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Property-based testing hữu ích cho policy ABAC vì lý do nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy lại dữ liệu production mà không lưu kết quả quyết định."
+            explanation: "Sai. Chạy lại log production mà không kiểm chứng bất biến không giúp phát hiện các tổ hợp thuộc tính hiếm chưa từng xuất hiện."
+          - id: "B"
+            answer: "So sánh tên policy và đếm số rule giữa các phiên bản."
+            explanation: "Sai. So sánh tên policy và đếm số rule không kiểm tra ngữ nghĩa thực tế khi đánh giá thuộc tính."
+          - id: "C"
+            answer: "Sinh nhiều tổ hợp thuộc tính để tìm quyết định bất thường."
+            explanation: "Đúng. Property-based testing tự động sinh hàng loạt tổ hợp ngẫu nhiên của 4 nhóm thuộc tính để kiểm chứng các bất biến bảo mật (ví dụ không bao giờ Permit chéo tenant), giúp phát hiện edge case bất thường."
+          - id: "D"
+            answer: "Thay policy bằng mock để chỉ kiểm tra giao diện PEP."
+            explanation: "Sai. Thay policy bằng mock chỉ kiểm tra kết nối của PEP chứ không kiểm thử bản thân tập policy."
+        correctAnswerId: "C"
+      - index: 2
+        question: "PDP không khả dụng trong lúc yêu cầu đọc hồ sơ tài chính nhạy cảm. PEP nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Permit mọi request để duy trì tính sẵn sàng của ứng dụng."
+            explanation: "Sai. Mở cửa toàn bộ (fail-open) khi PDP sự cố sẽ khiến dữ liệu tài chính nhạy cảm bị truy cập trái phép không kiểm soát."
+          - id: "B"
+            answer: "Dùng policy bất kỳ trong bộ nhớ mà không kiểm tra phiên bản."
+            explanation: "Sai. Dùng tùy tiện một bản policy không rõ phiên bản có thể áp dụng quy tắc đã bị thu hồi hoặc sai lệch nghiêm trọng."
+          - id: "C"
+            answer: "Chuyển quyền quyết định sang client để tránh gián đoạn."
+            explanation: "Sai. Client không đáng tin để tự quyết định quyền truy cập thay cho PDP."
+          - id: "D"
+            answer: "Từ chối thao tác khi không thể đánh giá policy tin cậy."
+            explanation: "Đúng. Với tài nguyên nhạy cảm, PEP phải áp dụng nguyên tắc fail-closed: từ chối truy cập khi PDP không khả dụng hoặc trả lỗi không xác định được quyết định tin cậy."
+        correctAnswerId: "D"
+      - index: 3
+        question: "PIP chậm khiến độ trễ quyết định tăng cao. Biện pháp nào cải thiện hiệu năng mà vẫn giữ freshness?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng retry vô hạn và chờ PIP phục hồi trong mỗi request."
+            explanation: "Sai. Retry vô hạn làm nghẽn luồng xử lý, tăng độ trễ dây chuyền và dễ gây sập hệ thống khi PIP suy giảm."
+          - id: "B"
+            answer: "Nới timeout PEP để người dùng không thấy lỗi truy cập."
+            explanation: "Sai. Nới timeout không làm PIP nhanh hơn mà chỉ kéo dài thời gian chờ và cạn kiệt tài nguyên kết nối."
+          - id: "C"
+            answer: "Bỏ truy vấn thuộc tính và dùng giá trị mặc định rộng hơn."
+            explanation: "Sai. Bỏ qua truy vấn thuộc tính và dùng mặc định nới rộng phá vỡ an toàn phân quyền."
+          - id: "D"
+            answer: "Tối ưu truy vấn, cache theo freshness và giới hạn timeout."
+            explanation: "Đúng. Cần tối ưu truy vấn hàng loạt/chỉ mục tới PIP, áp dụng cache với TTL phù hợp yêu cầu độ tươi (freshness) từng thuộc tính và đặt timeout chặt kèm fallback fail-closed an toàn."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Trước khi dùng claim trong token làm thuộc tính ABAC, PDP cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giải mã Base64 payload rồi lấy claim theo tên trường nội bộ."
+            explanation: "Sai. Payload JWT chỉ mã hóa Base64 nên ai cũng tự tạo hoặc sửa được nếu không xác minh chữ ký số."
+          - id: "B"
+            answer: "Xác minh chữ ký, issuer, audience và thời hạn của token."
+            explanation: "Đúng. Trước khi tin bất kỳ claim nào làm thuộc tính subject/ngữ cảnh, phải xác minh chữ ký mật mã (qua khóa công khai/JWKS đáng tin), `iss` (issuer), `aud` (audience) và thời hạn (`exp`, `nbf`)."
+          - id: "C"
+            answer: "Tin claim nếu subject đã tồn tại trong directory của tổ chức."
+            explanation: "Sai. Sự tồn tại của user trong directory không chứng minh token chứa claim đó là thật và do nhà phát hành hợp lệ cấp."
+          - id: "D"
+            answer: "Chỉ kiểm tra tên trường vì token được truyền qua TLS."
+            explanation: "Sai. TLS bảo vệ kênh truyền chứ không chứng minh nội dung token không bị client giả mạo hay lấy nhầm từ ngữ cảnh khác."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Cách nào giúp ngăn truy cập chéo tenant trong policy ABAC?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng tenant_id client gửi làm điều kiện duy nhất của policy."
+            explanation: "Sai. Tin `tenant_id` do client gửi lên là lỗi BOLA/cross-tenant kinh điển vì client có thể thay đổi sang ID của tenant khác."
+          - id: "B"
+            answer: "Ràng buộc tenant subject với tenant resource từ nguồn tin cậy."
+            explanation: "Đúng. Chính sách phải so sánh `subject.tenant_id == resource.tenant_id` trong đó cả hai giá trị đều lấy từ nguồn xác thực/lưu trữ tin cậy, kết hợp lọc dữ liệu theo tenant ở lớp truy vấn."
+          - id: "C"
+            answer: "Chỉ lọc tenant ở giao diện và tin backend không cần kiểm tra."
+            explanation: "Sai. Lọc trên giao diện không ngăn được attacker gọi trực tiếp API backend với tài nguyên của tenant khác."
+          - id: "D"
+            answer: "Permit nếu user có role chung ở bất kỳ tenant nào."
+            explanation: "Sai. Vai trò chung (như `viewer` hay `admin`) mà thiếu ràng buộc ranh giới tenant sẽ cho phép người dùng xem dữ liệu của tenant khác."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Policy cần ngăn người tạo giao dịch tự phê duyệt giao dịch đó. Thuộc tính nào cần so sánh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Danh tính initiator và approver của cùng giao dịch."
+            explanation: "Đúng. Quy tắc phân tách nhiệm vụ (Separation of Duties) yêu cầu so sánh danh tính người khởi tạo (`resource.initiator_id`) khác với danh tính chủ thể phê duyệt (`subject.id`) trên chính giao dịch đó."
+          - id: "B"
+            answer: "Thời điểm tạo giao dịch và thời gian đăng nhập gần nhất."
+            explanation: "Sai. Thời gian tạo giao dịch và thời gian đăng nhập không chứng minh người phê duyệt là người khác với người khởi tạo."
+          - id: "C"
+            answer: "Phòng ban của người phê duyệt và chủ sở hữu tài nguyên."
+            explanation: "Sai. Hai nhân sự khác nhau vẫn có thể ở cùng phòng ban; so sánh phòng ban không ngăn được một người tự duyệt giao dịch của chính mình."
+          - id: "D"
+            answer: "Địa chỉ mạng của người tạo và thiết bị người phê duyệt."
+            explanation: "Sai. Địa chỉ mạng hay thiết bị khác nhau vẫn có thể do cùng một người dùng thực hiện từ hai máy khác nhau."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Khi kết hợp ReBAC với ABAC, cách thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng role toàn cục để mô tả mọi quan hệ giữa các tài nguyên."
+            explanation: "Sai. Role toàn cục không thể biểu diễn gọn các quan hệ động giữa từng người dùng và từng tài nguyên cụ thể (như chủ sở hữu dự án, thành viên nhóm)."
+          - id: "B"
+            answer: "Chuyển mọi thuộc tính thành group để tránh truy vấn quan hệ."
+            explanation: "Sai. Chuyển mọi thuộc tính thành group làm bùng nổ số lượng nhóm (role/group explosion) và mất tính linh hoạt ngữ cảnh."
+          - id: "C"
+            answer: "Chỉ dùng ACL tĩnh, không xét thuộc tính môi trường."
+            explanation: "Sai. ACL tĩnh bỏ qua điều kiện ngữ cảnh động (thời gian, vị trí, trạng thái thiết bị) mà ABAC giải quyết."
+          - id: "D"
+            answer: "Kiểm tra quan hệ liên quan rồi áp thêm điều kiện thuộc tính."
+            explanation: "Đúng. Kết hợp ReBAC và ABAC hiệu quả nhất bằng cách kiểm tra đồ thị quan hệ (ví dụ người dùng thuộc nhóm quản lý tài liệu) rồi áp thêm điều kiện thuộc tính ngữ cảnh và tài nguyên (như nhãn bảo mật, thiết bị đạt chuẩn)."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Thuật toán Kết hợp Policy, Nguồn Thuộc tính và Confused Deputy"
+    questions:
+      - index: 0
+        question: "Policy combining algorithm first-applicable hoạt động thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tổng hợp mọi kết quả và luôn ưu tiên Deny trong mọi trường hợp."
+            explanation: "Sai. Tổng hợp mọi kết quả và luôn ưu tiên Deny là mô tả của `deny-overrides`, không phải `first-applicable`."
+          - id: "B"
+            answer: "Ưu tiên Permit khi có ít nhất một rule cho phép request."
+            explanation: "Sai. Ưu tiên Permit khi có ít nhất một rule cho phép là thuật toán `permit-overrides`."
+          - id: "C"
+            answer: "Dùng kết quả của policy đầu tiên áp dụng theo thứ tự đánh giá."
+            explanation: "Đúng. `first-applicable` đánh giá danh sách policy/rule theo đúng thứ tự khai báo và dừng lại ngay để trả về kết quả của policy đầu tiên cho kết quả Permit hoặc Deny (bỏ qua các policy `NotApplicable`)."
+          - id: "D"
+            answer: "Chỉ hợp lệ khi toàn bộ policy đều trả về cùng kết quả."
+            explanation: "Sai. Không có yêu cầu toàn bộ policy phải trả cùng một kết quả trong `first-applicable`."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi mọi lệnh cấm phải được giữ dù policy khác cho phép, nên chọn thuật toán nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "First-applicable với policy Permit luôn được đặt ở đầu danh sách."
+            explanation: "Sai. Đặt policy Permit ở đầu với `first-applicable` sẽ dừng ngay ở Permit và bỏ qua hoàn toàn các lệnh cấm nằm phía sau."
+          - id: "B"
+            answer: "Permit-overrides để tránh từ chối nhầm người dùng hợp lệ."
+            explanation: "Sai. `permit-overrides` ưu tiên cho phép nếu có bất kỳ policy nào Permit, làm vô hiệu hóa các quy tắc cấm."
+          - id: "C"
+            answer: "Only-one-applicable để bỏ qua các policy cùng khớp request."
+            explanation: "Sai. `only-one-applicable` trả `Indeterminate` khi có từ hai policy cùng khớp trở lên chứ không bảo đảm giữ lệnh cấm."
+          - id: "D"
+            answer: "Deny-overrides để quyết định từ chối có độ ưu tiên cao."
+            explanation: "Đúng. `deny-overrides` bảo đảm bất kỳ kết quả `Deny` nào từ một policy áp dụng đều thắng các kết quả `Permit` khác, phù hợp cho nguyên tắc an toàn tối đa và lệnh cấm bắt buộc."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Một thuộc tính có giá trị khác nhau giữa HR và directory. Cách chọn nguồn nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn nguồn chuẩn theo từng thuộc tính và xác minh provenance."
+            explanation: "Đúng. Cần định nghĩa rõ System of Record (nguồn chuẩn có thẩm quyền) cho từng loại thuộc tính (ví dụ HR làm chuẩn cho trạng thái nhân sự/phòng ban) và xác minh provenance thay vì chọn tùy tiện."
+          - id: "B"
+            answer: "Ưu tiên request mới nhất bất kể caller hoặc nguồn cung cấp."
+            explanation: "Sai. Giá trị từ request gửi đến mới nhất có thể do caller thiếu tin cậy cung cấp và sai lệch với dữ liệu chuẩn."
+          - id: "C"
+            answer: "Lấy nguồn phản hồi nhanh nhất làm nguồn chuẩn cho mọi trường."
+            explanation: "Sai. Tốc độ phản hồi không phản ánh độ chính xác hay thẩm quyền của nguồn dữ liệu."
+          - id: "D"
+            answer: "Dùng nguồn đầu tiên trả lời thành công và bỏ qua xung đột."
+            explanation: "Sai. Chọn ngẫu nhiên nguồn trả lời trước và bỏ qua xung đột dẫn đến quyết định phân quyền không nhất quán, thậm chí mở quyền trái phép."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Làm thế nào để giảm nguy cơ confused deputy khi service có quyền rộng gọi thay caller?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay caller bằng service account rồi chỉ kiểm tra quyền service."
+            explanation: "Sai. Thay caller bằng service account có quyền rộng chính là nguyên nhân trực tiếp gây lỗ hổng confused deputy, cho phép caller mượn quyền của service trung gian."
+          - id: "B"
+            answer: "Xóa thông tin caller để tránh truyền dữ liệu qua service."
+            explanation: "Sai. Xóa thông tin caller làm service đích mất ngữ cảnh người dùng ban đầu để kiểm tra quyền sở hữu/thuộc tính subject."
+          - id: "C"
+            answer: "Chỉ ghi tên người dùng vào log mà không dùng trong quyết định."
+            explanation: "Sai. Chỉ ghi log không ngăn chặn được hành vi truy cập trái phép tại thời điểm thực thi."
+          - id: "D"
+            answer: "Giữ caller gốc và giới hạn quyền ủy quyền của service."
+            explanation: "Đúng. Phải truyền nguyên vẹn danh tính/ngữ cảnh caller gốc (ví dụ qua token ủy quyền có chữ ký như On-Behalf-Of / Token Exchange) kết hợp giới hạn scope ủy quyền của service trung gian và kiểm tra quyền trên cả caller lẫn service."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Trong kiến trúc ABAC, trách nhiệm nào thuộc về PIP?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả Permit hoặc Deny sau khi áp dụng policy cho request."
+            explanation: "Sai. Đánh giá policy để trả Permit hoặc Deny là nhiệm vụ của PDP."
+          - id: "B"
+            answer: "Soạn thảo và phê duyệt phiên bản policy trước khi phát hành."
+            explanation: "Sai. Soạn thảo, phê duyệt và phát hành phiên bản policy là nhiệm vụ của PAP."
+          - id: "C"
+            answer: "Lấy thuộc tính từ các nguồn có thẩm quyền cho PDP đánh giá."
+            explanation: "Đúng. PIP chịu trách nhiệm thu thập và cung cấp các thuộc tính bổ sung (của subject, resource, environment) từ nguồn dữ liệu tin cậy cho PDP trong quá trình đánh giá."
+          - id: "D"
+            answer: "Thực thi quyết định cuối cùng tại ranh giới tài nguyên."
+            explanation: "Sai. Thực thi quyết định cuối cùng tại ranh giới bảo vệ tài nguyên là nhiệm vụ của PEP."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Thuộc tính nào là ví dụ điển hình của environment?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phòng ban và trạng thái nhân sự của người gửi request."
+            explanation: "Sai. Phòng ban và trạng thái nhân sự là thuộc tính gắn với người dùng/chủ thể (subject)."
+          - id: "B"
+            answer: "Thời gian, vị trí mạng và posture thiết bị hiện tại."
+            explanation: "Đúng. Thời gian truy cập, dải mạng/vị trí địa lý và tình trạng bảo mật thiết bị (device posture) phản ánh bối cảnh môi trường (environment) tại thời điểm thực thi yêu cầu."
+          - id: "C"
+            answer: "Nhãn phân loại và chủ sở hữu của tài liệu đích."
+            explanation: "Sai. Nhãn phân loại và chủ sở hữu là thuộc tính của tài nguyên (resource)."
+          - id: "D"
+            answer: "Hành động đọc, cập nhật hoặc xóa được yêu cầu."
+            explanation: "Sai. Đọc, cập nhật, xóa là các giá trị thuộc nhóm hành động (action)."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Làm thế nào để giảm dữ liệu nhạy cảm được chuyển tới policy engine?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gửi toàn bộ thuộc tính sẵn có để PDP có nhiều lựa chọn."
+            explanation: "Sai. Gửi dư thừa toàn bộ thuộc tính (kể cả PII nhạy cảm không dùng trong rule) làm tăng bề mặt lộ dữ liệu và rủi ro tuân thủ."
+          - id: "B"
+            answer: "Chỉ chuyển thuộc tính cần thiết, rồi giới hạn lưu giữ."
+            explanation: "Đúng. Áp dụng nguyên tắc tối thiểu hóa dữ liệu (data minimization): chỉ thu thập và gửi cho PDP đúng tập thuộc tính mà policy đang đánh giá yêu cầu, đồng thời giới hạn thời gian lưu giữ."
+          - id: "C"
+            answer: "Ghi toàn bộ giá trị thuộc tính thô vào log để điều tra."
+            explanation: "Sai. Ghi toàn bộ giá trị thuộc tính thô vào log khiến dữ liệu nhạy cảm bị nhân bản không cần thiết trong hệ thống log."
+          - id: "D"
+            answer: "Sao chép dữ liệu nhạy cảm vào cache lâu dài của từng service."
+            explanation: "Sai. Sao chép dữ liệu nhạy cảm vào cache dài hạn ở nhiều dịch vụ làm tăng nguy cơ rò rỉ và sai lệch dữ liệu."
+        correctAnswerId: "B"
+      - index: 7
+        question: "PEP nên xử lý thế nào nếu không thể thực hiện obligation bắt buộc đi kèm Permit?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ qua obligation vì PDP đã cho phép hành động chính."
+            explanation: "Sai. `Obligation` là điều kiện ràng buộc đi kèm quyết định; bỏ qua nó đồng nghĩa phá vỡ yêu cầu của policy."
+          - id: "B"
+            answer: "Xem obligation như ghi chú dành riêng cho quản trị viên."
+            explanation: "Sai. Ghi chú mang tính tham khảo là `advice`, không phải `obligation`."
+          - id: "C"
+            answer: "Thực hiện obligation trong PDP sau khi PEP đã trả response."
+            explanation: "Sai. PEP chịu trách nhiệm thực thi `obligation` trước/trong khi trả tài nguyên; nếu đợi sau khi đã trả response thì không thể chặn hành động khi obligation thất bại."
+          - id: "D"
+            answer: "Từ chối thao tác nếu obligation không thực thi được."
+            explanation: "Đúng. Theo đúng ngữ nghĩa ABAC, nếu PEP không hiểu hoặc không thực thi được bất kỳ `obligation` bắt buộc nào đi kèm `Permit`, PEP phải từ chối thao tác (fail-closed)."
+        correctAnswerId: "D"
+  - groupID: 5
+    groupName: "Cache Quyết định, Rollout, Audit Log và Chống Bypass"
+    questions:
+      - index: 0
+        question: "Những thành phần nào nên có trong cache key của quyết định truy cập?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng subject, resource, action, context và policy version."
+            explanation: "Đúng. Cache key của quyết định phải phản ánh đầy đủ mọi đầu vào ảnh hưởng tới kết quả: định danh/thuộc tính subject, resource, action, các thuộc tính ngữ cảnh liên quan và phiên bản policy đang áp dụng (`policy_version`)."
+          - id: "B"
+            answer: "Chỉ user ID vì quyền của người dùng không đổi theo request."
+            explanation: "Sai. Chỉ dùng user ID sẽ trả nhầm cùng một quyết định cho mọi tài nguyên, hành động và ngữ cảnh khác nhau."
+          - id: "C"
+            answer: "Chỉ resource ID vì mọi hành động có cùng quyền truy cập."
+            explanation: "Sai. Chỉ dùng resource ID sẽ gộp chung quyền của mọi người dùng và mọi hành động (đọc/xóa) vào một kết quả."
+          - id: "D"
+            answer: "IP và thời gian request làm khóa cho mọi quyết định."
+            explanation: "Sai. Dùng IP và timestamp không định danh đúng tài nguyên/hành động và làm tỷ lệ miss cache hoặc sai lệch quyền rất cao."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Cách rollout policy mới nào giúp phát hiện thay đổi quyết định ngoài dự kiến?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay policy production trực tiếp rồi theo dõi sự cố phát sinh."
+            explanation: "Sai. Đẩy thẳng policy mới lên toàn bộ production mà chưa kiểm chứng dễ gây sự cố gián đoạn diện rộng hoặc hở quyền ngoài ý muốn."
+          - id: "B"
+            answer: "Tắt policy cũ trước khi so sánh kết quả policy mới."
+            explanation: "Sai. Tắt policy cũ trước khi đối chiếu khiến không có dữ liệu baseline để phát hiện sai khác quyết định."
+          - id: "C"
+            answer: "So sánh shadow/canary với quyết định hiện hành."
+            explanation: "Đúng. Chạy policy mới ở chế độ shadow (song song không thi hành) hoặc canary trên một tập lưu lượng nhỏ rồi so sánh diff với quyết định hiện hành giúp phát hiện kịp thời các thay đổi Permit/Deny ngoài dự kiến."
+          - id: "D"
+            answer: "Áp dụng policy cho một user mà không lưu kết quả cũ."
+            explanation: "Sai. Áp dụng cho một user mà không lưu đối chiếu với kết quả cũ không đủ đại diện cho toàn hệ thống và khó truy vết sai lệch."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Decision log hữu ích cho kiểm toán mà vẫn bảo vệ dữ liệu thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi subject, resource, outcome, policy version và che dữ liệu nhạy cảm."
+            explanation: "Đúng. Audit/decision log cần ghi đủ ngữ cảnh truy vết (subject ID, resource ID, action, quyết định, policy version, timestamp, request ID) và che/redact các thuộc tính PII hoặc secret nhạy cảm."
+          - id: "B"
+            answer: "Lưu credential và toàn bộ attribute payload để tái dựng request."
+            explanation: "Sai. Lưu credential và toàn bộ payload thô vào log tạo nguy cơ rò rỉ bí mật xác thực và dữ liệu cá nhân."
+          - id: "C"
+            answer: "Chỉ lưu Permit hoặc Deny mà không ghi resource hay policy."
+            explanation: "Sai. Chỉ ghi Permit/Deny mà thiếu thông tin tài nguyên và phiên bản policy sẽ không thể điều tra ai đã truy cập gì và theo quy tắc nào."
+          - id: "D"
+            answer: "Gửi mọi quyết định tới dịch vụ log công khai để dễ truy cập."
+            explanation: "Sai. Đưa nhật ký quyết định phân quyền lên dịch vụ công khai gây rò rỉ thông tin kiến trúc và dữ liệu truy cập nhạy cảm."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Cách nào bảo vệ audit log khỏi bị sửa bởi người quản trị policy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép policy admin sửa sự kiện cũ khi phát hiện sai sót."
+            explanation: "Sai. Cho phép người quản trị policy tự sửa bản ghi audit cũ làm mất tính toàn vẹn bằng chứng khi có lạm dụng nội bộ."
+          - id: "B"
+            answer: "Dùng lưu trữ append-only và tách quyền quản trị audit."
+            explanation: "Đúng. Lưu trữ nhật ký kiểm toán trên hạ tầng bất biến/append-only (WORM) kết hợp phân tách nhiệm vụ (người quản trị policy không có quyền sửa/xóa audit log) giúp bảo vệ bằng chứng điều tra."
+          - id: "C"
+            answer: "Giữ log trong file tạm cục bộ của từng PDP node."
+            explanation: "Sai. Lưu cục bộ trên file tạm của node PDP dễ bị mất khi restart hoặc bị sửa trực tiếp trên máy chủ."
+          - id: "D"
+            answer: "Xóa log cũ sau mỗi lần phát hành policy để giảm dung lượng."
+            explanation: "Sai. Xóa log cũ mỗi khi phát hành policy mới làm mất lịch sử kiểm toán và không thể truy vết sự cố quá khứ."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Nhóm chỉ số nào giúp phát hiện policy drift hoặc quyết định bất thường?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Theo dõi Permit/Deny, Indeterminate và latency theo policy version."
+            explanation: "Đúng. Theo dõi tỷ lệ Permit/Deny, số lượng kết quả `Indeterminate`/`NotApplicable` và độ trễ đánh giá phân rã theo `policy_version` giúp phát hiện sớm bất thường sau rollout, lỗi PIP hoặc policy drift."
+          - id: "B"
+            answer: "Đếm số file policy mà không đo kết quả hoặc lỗi thực thi."
+            explanation: "Sai. Chỉ đếm số file policy không phản ánh được hành vi quyết định thực tế hay lỗi phát sinh trong runtime."
+          - id: "C"
+            answer: "Đếm tổng người dùng nhưng bỏ qua tài nguyên họ truy cập."
+            explanation: "Sai. Tổng số người dùng không gắn với kết quả đánh giá policy nên không phát hiện được biến động quyết định phân quyền."
+          - id: "D"
+            answer: "Chỉ cảnh báo khi toàn bộ PDP node dừng hoạt động đồng thời."
+            explanation: "Sai. Chỉ cảnh báo khi toàn bộ cụm PDP sập là quá muộn và không phát hiện được lỗi logic policy hay tăng tỷ lệ `Indeterminate`."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Làm thế nào để ngăn backend bị gọi trực tiếp nhằm bypass PEP ở API gateway?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt toàn bộ enforcement trong browser và ẩn nút không được phép."
+            explanation: "Sai. Logic trong browser luôn nằm phía client và dễ dàng bị bỏ qua bằng công cụ gửi HTTP request trực tiếp."
+          - id: "B"
+            answer: "Tin mạng riêng và cho phép truy cập trực tiếp vào data store."
+            explanation: "Sai. Tin tưởng ngầm mạng nội bộ vi phạm mô hình Zero Trust; nếu một dịch vụ bị xâm nhập hoặc cấu hình sai mạng, kẻ tấn công có thể gọi thẳng vào backend/data store."
+          - id: "C"
+            answer: "Enforce tại service/resource boundary và hạn chế đường bypass."
+            explanation: "Đúng. Cần đặt PEP thực thi tại chính ranh giới dịch vụ/tài nguyên (hoặc sidecar bảo vệ từng service) kết hợp xác thực dịch vụ-tới-dịch vụ (mTLS/network policy) để chặn hoàn toàn đường gọi trực tiếp bypass gateway."
+          - id: "D"
+            answer: "Chỉ kiểm tra policy lúc login rồi cache Permit vô thời hạn."
+            explanation: "Sai. Cache quyết định Permit vô thời hạn từ lúc login sẽ không phản ánh các thay đổi quyền, thuộc tính tài nguyên hoặc ngữ cảnh về sau."
+        correctAnswerId: "C"

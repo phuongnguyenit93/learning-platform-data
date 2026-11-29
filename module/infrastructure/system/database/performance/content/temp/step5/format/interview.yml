@@ -1,0 +1,568 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Đo đạc tải, SLO, Baseline và Thu thập bằng chứng hiệu năng"
+    questions:
+      - index: 0
+        question: "Bạn xác định hiệu năng cơ sở dữ liệu tốt hay kém dựa trên những yêu cầu nghiệp vụ và chỉ số kỹ thuật nào?"
+        knowledge: "Gắn kết đánh giá hiệu năng DB với hai lớp tiêu chí: yêu cầu nghiệp vụ (SLO độ trễ người dùng đầu cuối, thông lượng giờ cao điểm, ngân sách lỗi, tính tươi mới dữ liệu) và chỉ số kỹ thuật nội tại (phân vị độ trễ p95/p99, QPS/TPS, tỷ lệ sử dụng CPU/IOPS/RAM, độ dài hàng đợi khóa và mức bão hòa connection pool)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Độ trễ trung bình, p95, p99 và thông lượng phản ánh những khía cạnh khác nhau nào của tải cơ sở dữ liệu?"
+        knowledge: "Trung bình (mean) dễ bị che lấp bởi số lượng lớn truy vấn nhanh; p95 và p99 phản ánh trải nghiệm đuôi của các yêu cầu chậm nhất (tail latency); thông lượng (QPS/TPS) đo công suất xử lý trên đơn vị thời gian. Cần theo dõi đồng thời vì thông lượng có thể còn cao trong khi p99 đã tăng vọt do hàng đợi hoặc khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xây dựng SLO cho truy vấn đọc, truy vấn ghi và transaction dựa trên trải nghiệm người dùng như thế nào?"
+        knowledge: "Phân bổ ngân sách độ trễ từ SLO của API/trải nghiệm người dùng xuống từng thao tác DB: tách riêng mục tiêu cho truy vấn đọc (thường chặt hơn, p95/p99 tính bằng ms), truy vấn ghi (tính đến durability và replication) và transaction nhiều bước, kèm ngưỡng tỷ lệ lỗi hoặc timeout tối đa cho phép trong cửa sổ đánh giá."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thu thập những thông tin nào về tỷ lệ đọc/ghi, mức đồng thời, kích thước dữ liệu và mẫu truy cập trước khi tối ưu?"
+        knowledge: "Thu thập hồ sơ workload thực tế (workload profile): tỷ lệ đọc/ghi (read/write ratio), số kết nối và truy vấn đồng thời, kích thước bảng/index và working set so với RAM, tần suất và phân phối tham số của từng mẫu truy vấn (điểm nóng skew) cùng chu kỳ cao điểm theo giờ/ngày."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết lập baseline hiệu năng có thể so sánh lại giữa các lần thay đổi bằng cách nào?"
+        knowledge: "Ghi nhận bộ số liệu chuẩn (baseline) trước khi can thiệp trong cùng điều kiện dữ liệu và tải: phân vị độ trễ p50/p95/p99, thông lượng, tổng DB Time theo wait events, thống kê top SQL (số lần chạy, CPU, logical/physical reads) và mức tiêu thụ tài nguyên hệ thống để đối chiếu khách quan sau mỗi thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt độ trễ từ ứng dụng, connection pool, mạng và máy chủ cơ sở dữ liệu trong một yêu cầu chậm ra sao?"
+        knowledge: "Phân rã chuỗi thời gian đầu cuối bằng span và instrumentation: tách thời gian xử lý trong mã ứng dụng (serialization, logic, N+1), thời gian chờ lấy kết nối tại connection pool (pool wait), độ trễ truyền mạng RTT giữa app-DB, và thời gian thực thi thuần túy tại máy chủ DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kết hợp tracing, metric và log như thế nào để tìm bước gây chậm trong một luồng xử lý dữ liệu?"
+        knowledge: "Kết hợp ba trụ cột quan sát qua trace ID hoặc correlation ID: dùng distributed tracing để nhìn bức tranh phân bố thời gian qua các tầng và phát hiện N+1; dùng metrics để phát hiện xu hướng bão hòa tài nguyên/pool theo thời gian; dùng slow query log/session log để bắt chi tiết SQL và bind parameters cụ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Vì sao một hệ thống có thông lượng cao vẫn có thể gặp vấn đề nghiêm trọng về độ trễ đuôi?"
+        knowledge: "Theo lý thuyết hàng đợi và hiệu ứng đuôi: dù thông lượng trung bình cao, chỉ cần một phần nhỏ truy vấn gặp tranh chấp khóa cục bộ, đọc tràn khỏi RAM (cache miss), GC/checkpoint spike hoặc chia sẻ tài nguyên với báo cáo nặng sẽ đẩy p99 tăng vọt và tạo hiệu ứng chặn nối đuôi (head-of-line blocking)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn nhận diện thay đổi về lưu lượng, phân bố khóa và tỷ lệ truy vấn có thể khiến benchmark khác production như thế nào?"
+        knowledge: "Benchmark thường sai lệch so với production khi dùng tải tổng hợp phân bố đều (uniform) thay vì phân bố lệch (hot keys), tỷ lệ đọc/ghi khác thực tế, thiếu lưu lượng nền (migration, cron, backup, tranh chấp khóa), dữ liệu quá nhỏ nằm gọn trong RAM hoặc số lượng kết nối đồng thời không khớp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế dữ liệu thử nghiệm đại diện cho số bản ghi, kích thước hàng và độ lệch phân bố của production ra sao?"
+        knowledge: "Tạo dữ liệu kiểm thử phản ánh sát production cả về quy mô dòng (đủ lớn để vượt ngưỡng Buffer Cache nếu thực tế không vừa RAM), kích thước trung bình hàng/LOB, độ phân biệt (cardinality) từng cột và độ lệch phân phối giá trị (data skew) để optimizer sinh kế hoạch thực thi giống thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm soát ảnh hưởng của cache lạnh, cache nóng và giai đoạn warm-up khi đo hiệu năng như thế nào?"
+        knowledge: "Phân biệt hai trạng thái đo: cold cache (dữ liệu phải đọc từ đĩa sau khi khởi động hoặc xả cache) và warm cache (working set nằm trong buffer pool/OS page cache); luôn tách giai đoạn warm-up khỏi số liệu đánh giá ổn định, giữ trạng thái cache đồng nhất giữa các lần chạy và ghi rõ điều kiện cache khi báo cáo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn lựa chọn thời lượng, số lần chạy và tiêu chí ổn định của một phép thử tải như thế nào?"
+        knowledge: "Chọn thời lượng chạy đủ dài để đi qua vài chu kỳ checkpoint/flush/GC (tránh chỉ đo vài giây đầu khi buffer chưa đầy bẩn), lặp lại phép thử nhiều lần để loại bỏ nhiễu ngẫu nhiên và kiểm tra độ ổn định (hệ số biến thiên thấp, không suy giảm dần theo thời gian)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Khi tăng số người dùng đồng thời, bạn xác định tài nguyên nào chạm ngưỡng bão hòa đầu tiên bằng cách nào?"
+        knowledge: "Thực hiện kiểm thử tăng tải bậc thang (step load test) đồng thời theo dõi đồ thị thông lượng, p99 latency và độ bão hòa các tài nguyên (Utilization, Saturation, Errors cho CPU, RAM/cache miss, Disk IOPS/queue depth, Network, Lock waits, Pool pending); tài nguyên chạm 100% hoặc có hàng đợi tăng dựng đứng tại điểm uốn suy giảm thông lượng chính là nút thắt đầu tiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Khi tổng CPU còn thấp nhưng p99 tăng mạnh, bạn sẽ kiểm tra những loại hàng đợi hoặc nút thắt nào?"
+        knowledge: "Khi CPU tổng thể còn thấp mà p99 vọt lên, nút nghẽn nằm ở thời gian chờ thay vì tính toán: kiểm tra hàng đợi khóa dòng/bảng (lock waits), hàng đợi chờ I/O đĩa (iowait/fsync checkpoint), hàng đợi connection pool phía ứng dụng, tắc nghẽn một CPU core đơn lẻ (single-thread bottleneck) hoặc chờ mạng/replication sync."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn dùng các chỉ số thời gian CPU, chờ I/O, chờ khóa và chờ kết nối để phân rã thời gian truy vấn ra sao?"
+        knowledge: "Áp dụng mô hình phân rã thời gian DB (DB Time breakdown): tổng thời gian yêu cầu DB bằng thời gian chờ mượn kết nối cộng thời gian thực thi CPU (parse, filter, join, sort) cộng thời gian chờ I/O đọc đĩa/WAL flush cộng thời gian chờ khóa/đồng thời; tập trung tối ưu thành phần chiếm tỷ trọng lớn nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn xác định các truy vấn có tổng chi phí lớn nhất dựa trên tần suất chạy và độ trễ mỗi lần như thế nào?"
+        knowledge: "Tính tổng chi phí tích lũy (total impact = số lần thực thi trong cửa sổ thời gian nhân với thời gian trung bình hoặc CPU/I/O mỗi lần): một truy vấn chạy 10ms nhưng 5000 lần/giây tiêu tốn nhiều tài nguyên cụm hơn nhiều so với truy vấn chạy 2 giây nhưng chỉ gọi 1 lần mỗi giờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn lựa chọn truy vấn cần tối ưu trước khi có nhiều truy vấn chậm với tần suất và tác động khác nhau ra sao?"
+        knowledge: "Ưu tiên xử lý theo ma trận tác động và chi phí: ưu tiên truy vấn nằm trên đường nóng (critical path) ảnh hưởng trực tiếp SLO người dùng hoặc chiếm phần lớn tổng DB Time/CPU/I/O, kết hợp mức độ rủi ro hệ thống (như giữ khóa lâu) và độ dễ triển khai giải pháp (thêm index/sửa SQL trước khi tái cấu trúc lớn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn dùng slow query log hoặc công cụ thống kê truy vấn để thu thập bằng chứng hiệu năng như thế nào?"
+        knowledge: "Khai thác công cụ thống kê chuẩn hóa truy vấn (như pg_stat_statements, Performance Schema, Query Store, AWR) để xếp hạng theo tổng thời gian, I/O và số lần gọi, kết hợp slow query log có ngưỡng thời gian phù hợp để bắt ngữ cảnh tham số cụ thể và kế hoạch thực thi tại thời điểm chậm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn bảo đảm việc bật logging và profiling không làm sai lệch đáng kể kết quả đo đạc ra sao?"
+        knowledge: "Giảm thiểu hiệu ứng quan sát (observer effect): tránh bật full query logging hay trace chi tiết cho 100% truy vấn ở tải cao vì tốn CPU và I/O ghi log; dùng lấy mẫu (sampling), đặt ngưỡng slow log đủ cao hợp lý, tận dụng bộ đếm tổng hợp nhẹ trong bộ nhớ và đo baseline có/không có profiling trước khi kết luận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Phân tích Execution Plan và Cơ chế truy cập dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn đọc execution plan để tìm các bước scan, join, filter, sort và aggregate tốn tài nguyên như thế nào?"
+        knowledge: "Đọc cây execution plan theo cấu trúc cha-con (từ node lá sâu nhất thực thi trước lên node gốc): nhận diện phương thức quét (Seq/Full Scan so với Index Scan/Only Scan), cách lọc (Filter loại bỏ sau khi đọc so với Index Cond), thuật toán Join, các phép Sort/Hash Aggregate và đối chiếu nút nào tiêu tốn phần lớn thời gian hoặc số trang đọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt chi phí ước lượng trong execution plan với thời gian thực tế đo được như thế nào?"
+        knowledge: "Chi phí ước lượng (estimated cost/rows) do optimizer tính trước khi chạy dựa trên thống kê và mô hình hằng số chi phí nên có thể sai hoàn toàn; thời gian thực tế và số dòng/buffer thực tế (EXPLAIN ANALYZE hoặc execution stats) phản ánh đúng hành vi chạy thực, cần lấy từ kế hoạch thực thi kèm thống kê runtime để kết luận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Số dòng ước lượng chênh lệch lớn với số dòng thực tế có thể dẫn đến lựa chọn kế hoạch truy vấn kém ra sao?"
+        knowledge: "Sai lệch ước lượng số dòng (cardinality misestimation) khiến optimizer đánh giá sai quy mô tập trung gian: ví dụ tưởng chỉ có vài dòng nên chọn Nested Loop (thành lặp hàng triệu lần) thay vì Hash Join, hoặc cấp phát sai bộ nhớ Hash/Sort dẫn tới tràn đĩa tạm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đọc số lần lặp của một operator để phát hiện chi phí bị khuếch đại trong nested loop như thế nào?"
+        knowledge: "Trong Nested Loop, xem trường số lần lặp (loops) của nhánh bên trong (inner node) và nhân với số dòng hoặc thời gian trung bình mỗi lần lặp: nếu loops lên tới hàng chục nghìn hoặc triệu trong khi nhánh trong phải quét bảng hoặc đọc nhiều trang index mỗi vòng, tổng chi phí thực tế bị khuếch đại cực lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Trong những điều kiện dữ liệu và truy vấn nào full table scan có thể hiệu quả hơn index scan?"
+        knowledge: "Full table scan hiệu quả hơn index scan khi truy vấn lấy tỷ lệ lớn số dòng của bảng (selectivity thấp, đọc tuần tự đa block ít tốn I/O hơn nhảy ngẫu nhiên qua index và bảng nhiều lần), khi bảng rất nhỏ nằm gọn trong vài trang, hoặc khi điều kiện lọc không có index phù hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn so sánh nested loop, hash join và merge join theo kích thước tập dữ liệu, bộ nhớ và cách truy cập như thế nào?"
+        knowledge: "Nested Loop chi phí thấp khi tập ngoài nhỏ và tập trong có index lọc nhanh (tốt cho OLTP và LIMIT); Hash Join hiệu quả cho hai tập lớn nối theo điều kiện bằng (=) nếu bảng băm vừa bộ nhớ làm việc; Merge Join tối ưu khi hai đầu vào đã sắp xếp sẵn (qua index hoặc sort) và hỗ trợ tốt phép nối phạm vi hoặc tập rất lớn ít tốn RAM băm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi thứ tự join gây ra tập kết quả trung gian lớn, bạn kiểm tra và chỉnh lại truy vấn theo hướng nào?"
+        knowledge: "Kiểm tra thứ tự join làm phình số dòng trung gian trước khi lọc ở bước sau: đẩy điều kiện lọc chọn lọc nhất xuống sớm nhất (predicate pushdown), xem xét lại cấu trúc subquery/CTE/OR ngăn optimizer đổi thứ tự join, cập nhật thống kê đa cột hoặc bổ sung index cho khóa nối của tập nhỏ sau khi lọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phát hiện phép sort hoặc hash phải ghi dữ liệu tạm ra đĩa từ execution plan và metric như thế nào?"
+        knowledge: "Dấu hiệu tràn bộ nhớ tạm (temp spill): trong execution plan xuất hiện Sort Method kiểu external merge Disk hoặc Hash Batches > 1; trong metrics thấy temp_bytes, temp_files hoặc temp space usage và I/O đĩa tạm tăng vọt. Nguyên nhân do bộ nhớ work_mem/PGA nhỏ hơn tập dữ liệu hoặc ước lượng số dòng sai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Thiết kế Chỉ mục, Thống kê Optimizer và Độ ổn định kế hoạch"
+    questions:
+      - index: 0
+        question: "Bạn xác định một điều kiện lọc có tính chọn lọc cao hay thấp và tác động của nó đến truy vấn ra sao?"
+        knowledge: "Độ chọn lọc (selectivity) đo tỷ lệ số dòng thỏa mãn điều kiện trên tổng số dòng bảng: độ chọn lọc cao (tỷ lệ khớp rất nhỏ, cardinality cao như email hoặc mã đơn) tận dụng index rất hiệu quả; độ chọn lọc thấp (khớp tỷ lệ lớn bảng như trạng thái boolean) thường khiến index kém hiệu quả hơn full scan."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn quyết định tạo B-tree index cho những điều kiện lọc và sắp xếp nào dựa trên tần suất và độ chọn lọc?"
+        knowledge: "Ưu tiên tạo B-tree index cho các điều kiện lọc bằng (=), lọc phạm vi (<, >, BETWEEN), tiền tố LIKE 'abc%' và mệnh đề ORDER BY / GROUP BY có tần suất chạy cao và độ chọn lọc tốt; cân nhắc kết hợp nhiều điều kiện hay đi cùng nhau vào composite index thay vì nhiều single-column index rời rạc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Thứ tự cột trong composite index ảnh hưởng như thế nào đến các truy vấn kết hợp equality, range và ORDER BY?"
+        knowledge: "Sắp xếp cột trong composite index theo quy tắc ESR (Equality - Sort - Range) và nguyên tắc tiền tố trái nhất (leftmost prefix): đặt cột lọc bằng (=) lên đầu, tiếp theo là cột ORDER BY để dữ liệu trả ra đã có thứ tự sẵn (tránh bước Sort), và đặt cột điều kiện phạm vi ở cuối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn chọn covering index hoặc included column khi muốn giảm số lần truy cập bảng gốc theo tiêu chí nào?"
+        knowledge: "Chọn Covering Index (hoặc bổ sung cột bằng INCLUDE tùy hệ quản trị) khi truy vấn đường nóng chạy rất thường xuyên, chỉ cần đọc một vài cột ổn định và chi phí truy cập ngẫu nhiên vào bảng gốc (table/heap lookup) chiếm phần lớn thời gian; đánh đổi bằng kích thước index lớn hơn và chi phí cập nhật khi các cột INCLUDE thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sử dụng partial index để tối ưu tập dữ liệu thường được lọc mà không tăng quá nhiều chi phí ghi như thế nào?"
+        knowledge: "Partial (filtered) index chỉ lập chỉ mục cho tập con bản ghi thỏa điều kiện WHERE cố định (ví dụ status = 'PENDING' hoặc deleted_at IS NULL): giúp kích thước index cực nhỏ, vừa gọn trong RAM và chỉ phát sinh chi phí ghi index khi bản ghi rơi vào tập con đó, đặc biệt hiệu quả với dữ liệu lệch trạng thái."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn cân nhắc expression index khi điều kiện lọc dùng phép biến đổi giá trị cột như thế nào?"
+        knowledge: "Khi truy vấn áp dụng hàm hoặc biểu thức lên cột (như LOWER(email), TRUNC(created_at), trường trích xuất từ JSON) làm vô hiệu index thường trên cột gốc, có thể tạo expression/function-based index trên đúng biểu thức đó (hoặc dùng generated column đánh index) để optimizer khớp trực tiếp kế hoạch Index Scan."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt trường hợp cần index phục vụ tra cứu chính xác, tìm kiếm văn bản hoặc dữ liệu theo thời gian như thế nào?"
+        knowledge: "Phân biệt cấu trúc index theo mẫu truy vấn: B-tree/Hash cho tra cứu điểm, phạm vi và sắp xếp; Full-text / Inverted Index (GIN/FTS) cho tìm kiếm từ khóa, mảng hoặc JSONB; BRIN (Block Range Index) hoặc Partitioning cho dữ liệu thời gian tăng đơn điệu quy mô rất lớn nhằm giảm mạnh dung lượng index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra xem optimizer có thực sự sử dụng index vừa thêm hay không bằng những bằng chứng nào?"
+        knowledge: "Xác nhận bằng cách chạy EXPLAIN (hoặc kiểm tra kế hoạch thực thi từ cache/runtime stats sau khi chạy với tham số thực tế) để thấy rõ Index Scan hoặc Index Only Scan trên đúng tên index mới, đồng thời theo dõi chỉ số index scans tăng lên và độ trễ/buffer reads của câu lệnh giảm xuống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá chi phí cập nhật index, dung lượng lưu trữ và write amplification trước khi thêm index ra sao?"
+        knowledge: "Đánh giá trước khi thêm index: đo số lượng thao tác INSERT/UPDATE/DELETE trên bảng (mọi lệnh ghi phải cập nhật thêm cây B-tree, sinh thêm WAL/redo và giảm cơ hội tối ưu như HOT update), dung lượng đĩa của index và mức độ tranh chấp RAM buffer cache với các index/dữ liệu nóng khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sử dụng những chỉ số và kiểm tra nào để xác định index trùng lặp hoặc ít được dùng trước khi loại bỏ?"
+        knowledge: "Kiểm tra danh sách index hiện có: tìm index có số lần quét bằng 0 qua đủ chu kỳ nghiệp vụ (gồm cả báo cáo cuối tháng), index trùng lặp hoàn toàn hoặc là tiền tố thừa của một composite index khác (ví dụ index trên (A) thường thừa nếu đã có index trên (A, B)), và đối chiếu kích thước để loại bỏ an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Thống kê phân bố dữ liệu và cardinality giúp optimizer chọn access path như thế nào?"
+        knowledge: "Thống kê (số dòng bảng, số trang, số giá trị phân biệt NDV, phân phối tần suất MCV/histogram và tỷ lệ NULL) là đầu vào bắt buộc để optimizer ước lượng selectivity của từng điều kiện, tính chi phí Index Scan so với Seq Scan và chọn thứ tự/thuật toán JOIN tối ưu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn phát hiện thống kê cũ hoặc không phản ánh dữ liệu lệch phân bố từ các dấu hiệu nào?"
+        knowledge: "Dấu hiệu thống kê lỗi thời hoặc lệch phân bố: ước lượng số dòng (estimated rows) trong execution plan sai lệch hàng chục đến hàng trăm lần so với thực tế (actual rows), optimizer chọn nhầm Nested Loop cho tập lớn hoặc chọn Full Scan cho giá trị hiếm, hoặc xuất hiện ngay sau đợt nạp dữ liệu lớn/xóa hàng loạt mà chưa kịp ANALYZE."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn đánh giá hiệu quả của cập nhật thống kê hoặc thống kê nhiều cột khi planner ước lượng sai ra sao?"
+        knowledge: "Chạy cập nhật thống kê (ANALYZE / DBMS_STATS) để làm mới histogram và danh sách giá trị phổ biến; khi sai lệch vẫn xảy ra do hai cột có tương quan phụ thuộc lẫn nhau (khiến optimizer nhân xác suất độc lập ra quá nhỏ), cần tạo thống kê mở rộng đa cột (extended statistics) hoặc tăng kích thước mẫu thống kê."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Vì sao cùng một câu SQL có thể có kế hoạch khác nhau khi tham số đầu vào thay đổi?"
+        knowledge: "Do phân bố dữ liệu không đều (data skew): một giá trị tham số khớp chỉ vài dòng (tối ưu với Index Scan + Nested Loop) trong khi giá trị khác khớp hàng trăm nghìn dòng (tối ưu với Seq Scan + Hash Join); ngoài ra cơ chế plan cache/generic plan có thể dùng chung kế hoạch hoặc đổi kế hoạch sau ngưỡng số lần chạy, gây biến động độ trễ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn điều tra plan regression sau khi triển khai phiên bản mới hoặc dữ liệu tăng mạnh như thế nào?"
+        knowledge: "Quy trình điều tra plan regression: đối chiếu kế hoạch cũ (lưu từ baseline/AWR/Query Store) với kế hoạch mới hiện tại; kiểm tra 4 nhóm nguyên nhân thay đổi gồm (1) bản nâng cấp/thay đổi tham số optimizer hoặc SQL do ORM sinh ra, (2) thống kê mới làm đổi ước lượng, (3) dữ liệu vượt ngưỡng min/max hoặc tăng đột biến, và (4) index bị xóa/hỏng/bloat."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Cải thiện SQL, Mô hình hóa dữ liệu, Partitioning và Caching"
+    questions:
+      - index: 0
+        question: "Bạn biến điều kiện lọc có hàm bao quanh cột hoặc phép ép kiểu thành điều kiện tận dụng index bằng cách nào?"
+        knowledge: "Áp dụng nguyên tắc viết điều kiện sargable: không bọc hàm số học/ngày tháng/chuỗi quanh cột đã đánh index (ví dụ chuyển WHERE YEAR(created_at) = 2026 thành khoảng created_at >= '2026-01-01' AND created_at < '2027-01-01'), và tránh ép kiểu ngầm bằng cách truyền tham số khớp đúng kiểu dữ liệu của cột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn tối ưu truy vấn chỉ cần một vài cột nhưng đang đọc quá nhiều dữ liệu như thế nào?"
+        knowledge: "Thay thế SELECT * bằng danh sách cột thực sự cần thiết để giảm chi phí I/O (đặc biệt tránh kéo các cột TEXT/BLOB/JSON lớn lưu ngoài trang chính), giảm băng thông mạng và bộ nhớ giải mã ở ứng dụng, đồng thời mở ra cơ hội đạt Index-Only / Covering Scan nếu các cột cần thiết đều nằm trong index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xử lý tình huống ORM tạo nhiều truy vấn N+1 khi tải danh sách và các bản ghi liên quan ra sao?"
+        knowledge: "Phát hiện N+1 qua log số lượng câu SQL trên một request hoặc distributed tracing; khắc phục bằng cách tải gộp theo lô trong một hoặc vài truy vấn (JOIN FETCH khi không nhân dòng quá lớn, truy vấn IN / ANY với tập ID duy nhất, hoặc batch fetching theo kích thước lô) kết hợp projection chỉ lấy các trường cần hiển thị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn JOIN, EXISTS hoặc subquery để diễn đạt cùng một nghiệp vụ dựa trên ngữ nghĩa và kế hoạch thực thi như thế nào?"
+        knowledge: "Phân tích ngữ nghĩa và kế hoạch: JOIN dễ làm nhân bản dòng nếu quan hệ 1-N không khử trùng hoặc tổng hợp; EXISTS / NOT EXISTS diễn đạt kiểm tra tồn tại tự nhiên, dừng sớm ngay khi gặp dòng khớp đầu tiên và an toàn trước giá trị NULL (khác với NOT IN trả về rỗng nếu subquery chứa bất kỳ NULL nào); tránh correlated subquery chạy lặp từng dòng khi có thể viết lại thành JOIN/Semi-join."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn dùng aggregation và lọc sớm để giảm số dòng truyền qua các bước truy vấn ra sao?"
+        knowledge: "Đẩy điều kiện lọc (WHERE) xuống càng sớm càng tốt trước khi JOIN hoặc GROUP BY để thu nhỏ tập dữ liệu trung gian, tránh lọc muộn ở HAVING cho các điều kiện cấp dòng, và tổng hợp trước (pre-aggregate) bảng con trong CTE hoặc subquery trước khi JOIN với bảng lớn khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn cải thiện truy vấn phân trang sâu bằng cách so sánh OFFSET/LIMIT với keyset pagination như thế nào?"
+        knowledge: "OFFSET N LIMIT M vẫn phải quét và bỏ qua N bản ghi đầu tiên nên độ trễ tăng tuyến tính khi trang càng sâu và dễ lặp/sót dòng nếu dữ liệu biến động; Keyset pagination (seek method dùng WHERE (sort_col, id) < (:last_sort, :last_id) ORDER BY sort_col DESC, id DESC LIMIT M) giữ chi phí ổn định ở mọi trang nhờ composite index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn cân nhắc dùng batch insert, batch update hoặc bulk load để giảm chi phí round trip khi ghi nhiều bản ghi ra sao?"
+        knowledge: "Thay vì gửi hàng nghìn câu lệnh INSERT/UPDATE rời rạc (tốn chi phí round-trip mạng, parse và commit mỗi lần), gom thành batch INSERT nhiều giá trị/JDBC batch, gộp nhiều thay đổi trong một transaction hợp lý hoặc dùng công cụ bulk load chuyên dụng (COPY, LOAD DATA) cho lượng dữ liệu cực lớn để tối ưu thông lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá khi nào CTE, view hoặc materialized view giúp đơn giản hóa hoặc tăng tốc truy vấn dựa trên những tiêu chí nào?"
+        knowledge: "Dùng CTE để tăng tính rõ ràng và tái sử dụng cấu trúc logic (lưu ý xem optimizer có inline hay materialize gây chặn đẩy điều kiện lọc ở một số phiên bản); dùng View cho đóng gói truy vấn đơn giản (không tự làm nhanh hơn); dùng Materialized View khi cần tính trước kết quả tổng hợp nặng cho tải đọc nhiều chấp nhận độ trễ làm mới định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá đánh đổi giữa dữ liệu chuẩn hóa, phi chuẩn hóa và bảng tổng hợp trước khi thay đổi thiết kế như thế nào?"
+        knowledge: "Cân nhắc chi phí đọc so với chi phí ghi và độ phức tạp nhất quán: chuẩn hóa giữ tính nhất quán tự nhiên và ghi nhanh; phi chuẩn hóa hoặc bảng tổng hợp (rollup table) tăng tốc đọc vượt trội nhưng làm ghi phức tạp hơn và cần cơ chế đồng bộ (transaction, trigger hoặc CDC/eventual consistency); chỉ thay đổi thiết kế khi tối ưu index/SQL vẫn không đạt SLO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn nhận diện tình huống cần tách workload báo cáo nặng khỏi transaction thời gian thực dựa trên dấu hiệu nào?"
+        knowledge: "Dấu hiệu cần tách workload: các truy vấn báo cáo hoặc BI quét toàn bảng làm tràn Buffer Pool đẩy dữ liệu nóng OLTP ra đĩa, chiếm toàn bộ CPU/IOPS, giữ transaction đọc dài gây nghẽn dọn dẹp phiên bản cũ (bloat/undo) hoặc tranh chấp khóa; giải pháp là định tuyến báo cáo sang Read Replica hoặc hệ thống OLAP chuyên dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn đánh giá partition pruning có xảy ra đúng kỳ vọng khi truy vấn bảng phân vùng như thế nào?"
+        knowledge: "Kiểm tra execution plan thực tế để xác nhận Partition Pruning: plan chỉ liệt kê các partition con khớp điều kiện lọc (ví dụ chỉ 1-2 partition tháng hiện tại thay vì quét toàn bộ N partition); kiểm tra cả static pruning (hằng số lúc parse) và dynamic pruning (tham số bind/join lúc chạy), đảm bảo cột partition key được lọc sargable."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Khi một partition lớn hoặc nóng bất thường, bạn điều chỉnh chiến lược phân vùng dựa trên thông tin nào?"
+        knowledge: "Thu thập thông số phân bố kích thước, số dòng và tần suất truy cập trên từng partition: nếu một partition quá lớn hoặc chịu tải ghi/đọc tập trung (hot partition), điều chỉnh lại độ mịn khóa phân vùng (ví dụ chia theo ngày/tuần thay vì tháng/năm) hoặc bổ sung khóa phụ (composite/hash sub-partitioning) để rải đều dữ liệu và tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Những đặc điểm về tần suất đọc, độ mới dữ liệu và chi phí truy vấn nào khiến bạn chọn cache ở tầng ứng dụng?"
+        knowledge: "Áp dụng cache tầng ứng dụng hoặc Redis khi dữ liệu có tần suất đọc rất cao so với tần suất ghi (high read-to-write ratio), chi phí tính toán hoặc truy vấn DB lớn, tập khóa nóng vừa phải và nghiệp vụ chấp nhận khoảng trễ nhất quán nhỏ (TTL ngắn) hoặc có điểm phát sinh sự kiện thay đổi rõ ràng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn kiểm soát tính mới và invalidation của cache để không đánh đổi sai tính đúng đắn dữ liệu ra sao?"
+        knowledge: "Lựa chọn chiến lược invalidation phù hợp độ nhạy dữ liệu: TTL ngắn cho dữ liệu chịu được trễ nhẹ, write-through hoặc chủ động xóa/cập nhật cache sau khi DB commit thành công (kết hợp Outbox/CDC để tránh lệch cache-DB khi lỗi giữa chừng), và bảo vệ DB khỏi cache stampede bằng singleflight hoặc làm mới nền trước khi hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Tranh chấp Giao dịch, Khóa và Quản lý Kết nối"
+    questions:
+      - index: 0
+        question: "Bạn xác định ranh giới transaction hợp lý để giảm thời gian giữ khóa và tài nguyên như thế nào?"
+        knowledge: "Giữ phạm vi transaction ngắn nhất có thể chỉ bao bọc các thao tác DB cần tính nguyên tử: tuyệt đối không gọi HTTP/API bên ngoài, gửi email hay xử lý tệp chậm bên trong transaction đang mở; thực hiện đọc/chuẩn bị dữ liệu trước, mở transaction để ghi nhanh và commit/rollback ngay."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt truy vấn chạy chậm do xử lý dữ liệu với truy vấn chờ transaction khác nhả khóa như thế nào?"
+        knowledge: "Phân biệt qua wait events và trạng thái phiên trên DB: truy vấn chậm do xử lý dữ liệu đang ở trạng thái chạy CPU hoặc chờ User I/O (đọc đĩa); truy vấn chờ khóa đang ở trạng thái bị chặn (waiting/blocked) với wait event đặc trưng (Lock/row lock contention), thời gian chạy kéo dài dù bản thân câu lệnh rất đơn giản và không tiêu tốn CPU."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sử dụng thông tin phiên đang chờ, phiên giữ khóa và thời gian transaction để tìm chuỗi chặn như thế nào?"
+        knowledge: "Truy vấn bảng/view hệ thống quản lý phiên và khóa (như pg_stat_activity + pg_blocking_pids, performance_schema.data_lock_waits, V$SESSION BLOCKING_SESSION): lần ngược từ phiên đang chờ lên phiên giữ khóa gốc (root blocker), kiểm tra tuổi transaction của blocker và câu lệnh SQL gần nhất hoặc trạng thái 'idle in transaction'."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn điều tra deadlock và thay đổi thứ tự thao tác hoặc phạm vi khóa để giảm khả năng tái diễn ra sao?"
+        knowledge: "Thu thập biểu đồ deadlock từ log DB (thường ghi rõ hai câu lệnh, loại khóa và thứ tự tài nguyên đối nghịch); khắc phục bằng cách chuẩn hóa thứ tự khóa tài nguyên (ví dụ luôn khóa và cập nhật các ID theo thứ tự tăng dần), thu hẹp phạm vi dòng khóa (tránh thiếu index gây khóa quét rộng) và rút ngắn transaction."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Các mức cô lập transaction ảnh hưởng đến tranh chấp, khả năng đọc song song và lỗi retry như thế nào?"
+        knowledge: "Mức cô lập càng chặt (Read Committed -> Repeatable Read -> Serializable) càng giảm các bất thường đọc dữ liệu nhưng làm tăng chi phí duy trì snapshot, phạm vi khóa (hoặc predicate lock ở Serializable) và tỷ lệ lỗi serialization/conflict buộc ứng dụng phải retry nhiều hơn dưới tải cạnh tranh cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn giảm tranh chấp khi nhiều transaction cùng cập nhật một hàng hoặc một khóa nóng theo những hướng nào?"
+        knowledge: "Các hướng giảm tranh chấp khóa nóng (hot row/hot key): rút ngắn thời gian giữ khóa trước commit, chuyển từ khóa bi quan (SELECT FOR UPDATE) sang cập nhật nguyên tử có điều kiện hoặc khóa lạc quan (optimistic locking với version), gộp/đệm cập nhật bộ đếm (sharded counters hoặc batch định kỳ) thay vì mọi request sửa chung một dòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phát hiện transaction mở quá lâu làm tăng giữ khóa hoặc giữ lại phiên bản dữ liệu cũ như thế nào?"
+        knowledge: "Giám sát tuổi của các transaction đang mở (oldest active transaction, xact_start, 'idle in transaction'): giao dịch mở lâu dù không chạy câu lệnh nào vẫn giữ khóa đã chiếm và ghim mốc thời gian MVCC/undo ngăn cơ chế dọn dẹp (VACUUM/purge/undo reuse), làm bảng phình to và gây chậm dây chuyền cho mọi truy vấn khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế retry có backoff và bảo đảm idempotency khi gặp deadlock hoặc lỗi tranh chấp như thế nào?"
+        knowledge: "Xác định đúng mã lỗi tạm thời do tranh chấp (deadlock, serialization failure, lock wait timeout) để retry từ đầu toàn bộ phạm vi transaction với exponential backoff + jitter (tránh các luồng đụng độ lại đồng loạt); đảm bảo tính idempotent bằng khóa giao dịch duy nhất hoặc kiểm tra trạng thái để không thực thi nghiệp vụ hai lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt nghẽn vì số kết nối, pool chờ kết nối và số truy vấn thực thi đồng thời quá lớn như thế nào?"
+        knowledge: "Đối chiếu metric từ hai phía: nếu thread ứng dụng chờ lâu trước khi gửi SQL và pool báo pending > 0 trong khi DB nhàn rỗi hoặc còn dư slot thì nghẽn ở sizing pool app hoặc rò rỉ kết nối; nếu tổng session chạm max_connections DB là nghẽn giới hạn kết nối; nếu mọi kết nối đang ACTIVE chạy đồng thời làm CPU/I/O DB quá tải là nghẽn mức đồng thời quá lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn định cỡ connection pool dựa trên năng lực xử lý thực của cơ sở dữ liệu thay vì chỉ dựa vào số request ra sao?"
+        knowledge: "Định cỡ connection pool theo năng lực phục vụ thực sự của DB (số nhân CPU, số trục đĩa/IOPS và mức độ tranh chấp khóa, thường nhỏ hơn nhiều so với số thread web), kết hợp định luật Little (active connections ~ throughput * DB response time) và dùng hàng đợi/semaphore ở tầng ứng dụng hoặc pool proxy thay vì mở hàng nghìn kết nối trực tiếp tới DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Vì sao tăng đồng thời hoặc số kết nối có thể làm thông lượng giảm khi CPU, I/O hoặc khóa đã bão hòa?"
+        knowledge: "Theo quy luật mở rộng tổng quát (Universal Scalability Law): khi CPU, I/O hoặc khóa đã bão hòa, việc mở thêm kết nối/luồng chạy đồng thời không tạo thêm công suất phần cứng mà làm tăng tranh chấp khóa, tranh chấp bộ nhớ đệm và context switching, khiến thời gian mỗi truy vấn kéo dài hơn và tổng thông lượng đi ngang rồi sụt giảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Nút thắt Bộ nhớ, I/O, CPU, Bảo trì và Replication"
+    questions:
+      - index: 0
+        question: "Bạn kết hợp cache hit ratio, số lần đọc đĩa và kích thước working set để kiểm chứng giả thuyết thiếu RAM ra sao?"
+        knowledge: "Kiểm chứng thiếu RAM không chỉ nhìn cache hit ratio đơn thuần (vì truy vấn quét tuần tự tệ cũng có thể làm sai lệch): đối chiếu kích thước working set (dữ liệu và index thường xuyên truy cập) với dung lượng Buffer Pool/OS cache, kết hợp chỉ số đọc vật lý từ đĩa (physical reads/page faults) và tốc độ thay trang (buffer evictions) tăng cao khi tải tăng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt vấn đề do đọc ngẫu nhiên, đọc tuần tự và ghi đồng bộ lên thiết bị lưu trữ ra sao?"
+        knowledge: "Đọc tuần tự (sequential read) tận dụng đọc trước (read-ahead) đạt thông lượng MB/s cao; đọc ngẫu nhiên (random read qua index không nằm trong RAM) phụ thuộc IOPS và độ trễ truy xuất; ghi đồng bộ (fsync cho WAL/redo log lúc commit) nhạy cảm cực cao với write latency của thiết bị lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn dùng latency của ổ đĩa, IOPS, throughput và độ sâu hàng đợi để nhận diện nghẽn I/O như thế nào?"
+        knowledge: "Quan sát đồng thời các chỉ số lưu trữ: độ sâu hàng đợi (queue depth) tăng cao, thời gian chờ mỗi thao tác đĩa (disk await/latency) vượt xa ngưỡng phần cứng (ví dụ > vài ms trên SSD/NVMe) và IOPS hoặc băng thông chạm trần thiết bị là bằng chứng rõ ràng của nghẽn I/O đĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định một truy vấn chậm do phải ghi dữ liệu tạm khi thiếu bộ nhớ cho sort hoặc hash như thế nào?"
+        knowledge: "Kiểm tra execution plan có thao tác external disk sort hoặc multi-batch hash, kết hợp thống kê temp file/temp I/O trên phiên hoặc toàn hệ thống; khắc phục bằng cách tối ưu SQL giảm số dòng cần sort/hash (lọc sớm, tạo index đúng thứ tự ORDER BY để loại bỏ sort) hoặc tăng hợp lý bộ nhớ phiên trong giới hạn an toàn RAM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn cân đối cấu hình bộ nhớ dùng chung với bộ nhớ cấp theo truy vấn khi có nhiều phiên chạy đồng thời ra sao?"
+        knowledge: "Phân chia hợp lý giữa bộ nhớ chia sẻ toàn cục (Buffer Pool / Shared Buffers chứa dữ liệu và index nóng dùng chung) và bộ nhớ cấp riêng cho từng phiên/truy vấn (work_mem / PGA / sort buffer): cấp bộ nhớ per-query quá lớn khi có nhiều kết nối chạy song song (hoặc truy vấn nhiều node sort/hash) dễ gây cạn RAM và kích hoạt OOM Killer."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn nhận diện cạnh tranh CPU do truy vấn tính toán nặng, context switching hoặc quá nhiều worker như thế nào?"
+        knowledge: "Nhận diện nghẽn CPU khi CPU utilization chạm 100%, run queue length vượt nhiều lần số CPU core, wait time trên DB chủ yếu là CPU time thay vì I/O hay Lock, và context switches tăng vọt; nguyên nhân thường từ thiếu index gây quét/lọc tốn CPU, xử lý JSON/regex/tính toán phức tạp, hard parse SQL liên tục hoặc quá nhiều worker chạy song song."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá lợi ích và chi phí của thực thi truy vấn song song trong điều kiện tải đồng thời như thế nào?"
+        knowledge: "Thực thi song song (parallel query) chia nhỏ một truy vấn quét hoặc tổng hợp lớn cho nhiều worker CPU chạy cùng lúc giúp giảm mạnh độ trễ đơn lẻ, nhưng nhân bội mức tiêu thụ CPU, RAM và băng thông I/O; dưới tải OLTP đồng thời cao, bật song song bừa bãi dễ tranh hết CPU của các truy vấn ngắn khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra tác động của checkpoint, WAL flush hoặc cơ chế ghi log bền vững tới độ trễ ghi như thế nào?"
+        knowledge: "Khi commit transaction, log thay đổi (WAL/redo) phải được đẩy đồng bộ (fsync) xuống đĩa để đảm bảo durability, còn checkpoint định kỳ đẩy hàng loạt trang bẩn xuống datafile gây xung I/O ghi; đo độ trễ commit/sync wait events và kiểm soát chu kỳ/làm mượt checkpoint để tránh đột biến độ trễ ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phát hiện hoạt động bảo trì như VACUUM, compaction hoặc rebuild index đang tranh tài nguyên với truy vấn ra sao?"
+        knowledge: "Theo dõi tiến trình bảo trì chạy nền (autovacuum workers, compaction threads, online index rebuild): đối chiếu thời điểm tăng đột biến CPU, I/O đĩa hoặc tranh chấp khóa nhẹ với log bắt đầu/kết thúc bảo trì; cấu hình giới hạn tốc độ (I/O throttling/cost limit) và lập lịch bảo trì nặng ngoài giờ cao điểm nhưng tránh tắt hẳn bảo trì."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn đánh giá mức độ phân mảnh hoặc bloat của dữ liệu và chỉ mục trước khi tiến hành bảo trì như thế nào?"
+        knowledge: "Đánh giá tỷ lệ không gian chết/phân mảnh (dead tuples, bloat trên bảng và index, tỷ lệ lấp đầy trang thấp) qua view thống kê hệ thống hoặc công cụ ước lượng bloat: bloat lớn làm tăng kích thước working set vượt RAM, làm chậm cả Seq Scan lẫn Index Scan; lập kế hoạch dọn dẹp hoặc rebuild online có kiểm soát cho các đối tượng thực sự bị phình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phân biệt độ trễ do replication lag với độ trễ thực thi truy vấn tại replica như thế nào?"
+        knowledge: "Đo riêng hai thành phần: replication lag (chênh lệch thời gian hoặc vị trí LSN/SCN/binlog giữa dữ liệu mới nhất trên primary và dữ liệu đã áp dụng trên replica) so với thời gian thực thi câu lệnh SQL trên chính replica; nếu câu SQL chạy nhanh ở replica nhưng ứng dụng thấy dữ liệu cũ thì vấn đề là replication lag (thường do tải ghi primary lớn, mạng hoặc nghẽn apply/conflict trên replica)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn quyết định chuyển một phần lượt đọc sang replica khi xét đến tải đọc, tính nhất quán và độ trễ replication ra sao?"
+        knowledge: "Chỉ chuyển luồng đọc sang replica cho các truy vấn chấp nhận nhất quán cuối cùng (eventual consistency) như báo cáo, tìm kiếm, xem danh sách không yêu cầu read-your-own-writes ngay lập tức; giữ ngưỡng giám sát replication lag để tự động ngắt định tuyến hoặc fallback về primary khi lag vượt giới hạn và đảm bảo tổng tải replica không gây mất an toàn dự phòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn đánh giá tác động của backup, restore test và tác vụ nền tới cửa sổ cao điểm như thế nào?"
+        knowledge: "Đo mức tiêu thụ I/O đĩa, mạng và CPU (kèm áp lực snapshot/WAL/redo) của backup vật lý/logic và kiểm thử restore trên tải thực tế: lập lịch ngoài khung giờ cao điểm, giới hạn băng thông/tốc độ đọc của tác vụ backup, hoặc thực hiện backup từ một replica/snapshot lưu trữ chuyên biệt để bảo vệ SLO của primary."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Kiểm chứng sau điều chỉnh, Giám sát và Quản trị năng lực"
+    questions:
+      - index: 0
+        question: "Khi tăng số lượng bản ghi làm truy vấn từ nhanh chuyển sang rất chậm, bạn kiểm tra những thay đổi nào về plan và tài nguyên?"
+        knowledge: "Kiểm tra các điểm gãy phi tuyến khi dữ liệu lớn dần: (1) working set/index vượt khỏi dung lượng RAM gây chuyển từ memory-bound sang disk I/O-bound, (2) thay đổi execution plan (plan flip từ Nested Loop/Index sang Full Scan hoặc ngược lại), (3) thuật toán sort/hash tràn ra đĩa tạm, và (4) bảng/partition hoặc khóa cần duyệt sâu hơn (như OFFSET lớn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định nguyên nhân tăng độ trễ sau một migration thêm index hoặc thay đổi kiểu dữ liệu như thế nào?"
+        knowledge: "Phân tích thay đổi ngay sau migration: thêm index làm chậm các thao tác INSERT/UPDATE/DELETE hoặc cản trở tối ưu cập nhật tại chỗ; xây index thiếu tùy chọn online gây khóa bảng; thay đổi kiểu dữ liệu dẫn tới ép kiểu ngầm làm vô hiệu index cũ ở truy vấn đang chạy, hoặc việc viết lại bảng làm thống kê optimizer lỗi thời do chưa ANALYZE."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn dùng load test từng bước để phân biệt ngưỡng bão hòa với đột biến lỗi do cấu hình timeout ra sao?"
+        knowledge: "Chạy load test tăng dần từng bậc (step-up): ở mỗi bậc tải ổn định, quan sát đồng thời độ trễ xử lý thực trên DB và tỷ lệ lỗi; ngưỡng bão hòa thể hiện qua đường độ trễ tăng cong dựng đứng và thông lượng đi ngang hoặc giảm do tài nguyên cạn, trong khi đột biến lỗi ở tải chưa bão hòa tài nguyên thường do cấu hình timeout hoặc pool wait quá ngắn/lệch giữa các tầng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn so sánh các phương án tối ưu theo thông lượng, p95/p99, mức dùng tài nguyên và tỷ lệ lỗi như thế nào?"
+        knowledge: "Không đánh giá dựa trên một con số đơn lẻ: lập bảng đối chiếu trước-sau trên bộ chỉ số cân bằng gồm thông lượng tối đa bền vững (RPS/TPS), phân vị độ trễ p50/p95/p99, tỷ lệ lỗi/timeout và chi phí tài nguyên (CPU, IOPS, RAM, lock wait) để đảm bảo cải thiện p99 không làm tăng lỗi hoặc cạn tài nguyên khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm soát biến số và độ nhiễu khi thực hiện thử nghiệm trước và sau một thay đổi SQL hoặc index như thế nào?"
+        knowledge: "Cô lập biến số thử nghiệm: giữ nguyên cấu hình phần cứng, dữ liệu nền và kịch bản phát tải; chỉ thay đổi một yếu tố tại một thời điểm (ví dụ sửa SQL hoặc thêm index), thực hiện warm-up cache đầy đủ trước khi đo, tránh chạy chung máy hoặc trùng tác vụ nền (backup, cron, compaction) gây nhiễu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định ý nghĩa thống kê và tác động thực tế của một cải thiện hiệu năng từ nhiều lần đo ra sao?"
+        knowledge: "Thực hiện nhiều lần đo độc lập (hoặc kiểm thử A/B / canary theo dõi qua cùng khung giờ tải thực), tính trung vị và các phân vị p95/p99 kèm độ lệch chuẩn/khoảng tin cậy; loại trừ biến thiên ngẫu nhiên nhỏ (trong biên nhiễu) và xác nhận mức cải thiện có ý nghĩa thực tế với SLO nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá một tối ưu giúp truy vấn đọc nhanh hơn nhưng làm giao dịch ghi chậm hơn như thế nào?"
+        knowledge: "Đo lường định lượng sự đánh đổi đọc-ghi trên toàn hệ thống (workload-wide): ví dụ thêm index hoặc materialized view giúp giảm mạnh thời gian đọc nhưng làm tăng độ trễ ghi, tăng dung lượng lưu trữ và replication lag; quyết định dựa trên tỷ lệ đọc/ghi thực tế, SLO của từng luồng và ngân sách tài nguyên tổng thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết lập tiêu chí rollback cho thay đổi cấu hình, index hoặc query rewrite dựa trên những chỉ số nào?"
+        knowledge: "Định nghĩa sẵn tiêu chí rollback định lượng trước khi triển khai (như p99 độ trễ ghi tăng vượt ngưỡng X%, tỷ lệ lỗi/timeout/deadlock tăng, CPU/IOPS chạm mức cảnh báo hoặc replication lag vọt), chuẩn bị sẵn phương án hoàn tác nhanh (xóa hoặc invisible index, khôi phục SQL plan baseline, bật feature flag quay lại luồng cũ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xây dựng dashboard và cảnh báo sớm cho truy vấn chậm, tranh chấp khóa, I/O, RAM và pool chờ kết nối ra sao?"
+        knowledge: "Thiết kế dashboard phân tầng từ triệu chứng tới nguyên nhân gốc: SLO/latency/error ở tầng truy vấn, trạng thái connection pool (active, pending, acquire wait), phân rã DB Time & lock wait chains, top slow SQL, tài nguyên phần cứng (CPU, Buffer hit/eviction, Disk latency/IOPS, temp spill) và replication lag kèm cảnh báo theo ngưỡng kéo dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn dự báo khi nào cần mở rộng năng lực cơ sở dữ liệu dựa trên tăng trưởng dữ liệu, tải và xu hướng thời gian phản hồi như thế nào?"
+        knowledge: "Theo dõi xu hướng dài hạn của tốc độ tăng trưởng dung lượng dữ liệu/index, lưu lượng giờ cao điểm, tỷ lệ sử dụng CPU/IOPS và biên độ dự phòng (headroom) tới điểm bão hòa (thường đặt ngưỡng hoạch định ở 60-70% công suất bền vững); lập kế hoạch nâng cấp (scale-up, tối ưu lưu trữ, archiving/partitioning hoặc scale-out read replica/sharding) trước khi chạm giới hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn trình bày bằng chứng nguyên nhân gốc, giải pháp và kết quả đo sau tối ưu cho đội phát triển và vận hành như thế nào?"
+        knowledge: "Trình bày báo cáo tối ưu ngắn gọn, có tính thuyết phục bằng số liệu: tóm tắt triệu chứng và tác động SLO ban đầu, bằng chứng nguyên nhân gốc (execution plan, wait stats, metrics), thay đổi kỹ thuật đã thực hiện kèm đánh đổi (nếu có), bảng so sánh kết quả đo trước-sau trên môi trường kiểm chứng và khuyến nghị giám sát tiếp theo."
+        answer: ""
+        readmeRelated:
+          anchorList: []

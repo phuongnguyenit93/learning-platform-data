@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiểm kê tài nguyên, phân tách môi trường và trạng thái mong muốn"
+    questions:
+      - index: 0
+        question: "Trong hệ thống có hàng trăm máy ảo và dịch vụ cloud, cách tổ chức inventory nào hỗ trợ truy vết chủ sở hữu và vòng đời tài nguyên tốt nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Duy trì danh sách địa chỉ IP và sửa tay khi có đợt thay đổi tài nguyên."
+            explanation: "Sai vì chỉ lưu danh sách IP tĩnh không gắn chủ sở hữu hay môi trường, IP dễ thay đổi khi cấp phát lại và việc sửa tay dễ bỏ sót tài nguyên."
+          - id: "B"
+            answer: "Ghi định danh, môi trường, chủ sở hữu và đối chiếu định kỳ với cloud."
+            explanation: "Đúng vì định danh duy nhất, nhãn môi trường và chủ sở hữu giúp quy trách nhiệm rõ ràng, còn đối chiếu định kỳ với cloud giữ inventory khớp thực tế và phát hiện tài nguyên mồ côi."
+          - id: "C"
+            answer: "Ghi hostname của mỗi nhóm vào tài liệu riêng và tổng hợp khi kiểm toán."
+            explanation: "Sai vì chia nhỏ danh sách hostname theo từng nhóm và chỉ gom khi kiểm toán làm dữ liệu phân mảnh, lỗi thời và không hỗ trợ theo dõi vòng đời liên tục."
+          - id: "D"
+            answer: "Lấy dữ liệu quét mạng làm danh sách chuẩn cho toàn bộ vòng đời máy chủ."
+            explanation: "Sai vì quét mạng chỉ thấy các thành phần đang phản hồi trên mạng, thiếu thông tin chủ sở hữu, mục đích môi trường và bỏ sót dịch vụ PaaS hoặc tài nguyên đang tắt."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi tổ chức hạ tầng staging và production bằng IaC, phương án nào cô lập quyền và trạng thái để tránh thay đổi nhầm môi trường?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tách state, tài khoản triển khai và cấu hình cho từng môi trường độc lập."
+            explanation: "Đúng vì tách riêng state, thông tin xác thực và cấu hình theo môi trường tạo ranh giới cô lập thực sự, ngăn lệnh chạy ở staging tác động nhầm tới tài nguyên production."
+          - id: "B"
+            answer: "Dùng state chung nhưng đặt thư mục mã khác nhau cho từng môi trường."
+            explanation: "Sai vì dùng chung một state khiến hai môi trường chia sẻ cùng tệp trạng thái; chỉ cần trỏ nhầm cấu hình hoặc chạy lệnh hủy đều có nguy cơ ghi đè hoặc xóa tài nguyên môi trường còn lại."
+          - id: "C"
+            answer: "Dùng chung tài khoản cấp quyền cao và đổi biến môi trường khi chạy."
+            explanation: "Sai vì dùng chung tài khoản quyền cao làm mất ranh giới đặc quyền; chỉ dựa vào biến môi trường rất dễ nhầm ngữ cảnh khi thao tác thủ công hoặc cấu hình pipeline sai."
+          - id: "D"
+            answer: "Dùng một workspace triển khai và đổi tiền tố tên tài nguyên theo môi trường."
+            explanation: "Sai vì đặt chung một workspace triển khai vẫn chia sẻ chung ranh giới thực thi và quyền truy cập; chỉ đổi tiền tố tên không ngăn được lỗi cấu hình tác động chéo giữa các môi trường."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Điểm khác biệt cốt lõi của mô hình khai báo trạng thái mong muốn so với chuỗi lệnh tạo tài nguyên thuần túy là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi lần chạy tạo lại tài nguyên để bảo đảm tất cả cấu hình được mới hóa."
+            explanation: "Sai vì mô hình khai báo không hủy và tạo mới toàn bộ tài nguyên ở mỗi lần chạy, mà chỉ thay đổi những thuộc tính hoặc tài nguyên thực sự khác với trạng thái mục tiêu."
+          - id: "B"
+            answer: "Không cần đọc trạng thái hiện tại khi mã khai báo đã có đủ thuộc tính."
+            explanation: "Sai vì công cụ khai báo vẫn phải đọc trạng thái hiện tại từ state hoặc hạ tầng thực tế để tính toán sai khác cần điều chỉnh, không thể bỏ qua trạng thái đang có."
+          - id: "C"
+            answer: "Thứ tự từng lệnh thực thi là nguồn quyết định duy nhất cho kết quả."
+            explanation: "Sai vì việc dựa vào trình tự từng câu lệnh thực thi là đặc trưng của mô hình mệnh lệnh (imperative), không phải mô hình khai báo trạng thái mong muốn (declarative)."
+          - id: "D"
+            answer: "So sánh trạng thái thực với mục tiêu rồi áp dụng phần chênh lệch."
+            explanation: "Đúng vì mô hình khai báo mô tả trạng thái đích của hạ tầng; công cụ tự đối chiếu trạng thái hiện tại với mục tiêu rồi chỉ thực hiện phần chênh lệch để hội tụ về cấu hình mong muốn."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Vì sao một bước quản lý cấu hình cần có tính idempotent khi được chạy lặp lại trên cùng máy chủ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo bản sao cấu hình ở mỗi lần chạy nhằm giữ toàn bộ lịch sử triển khai."
+            explanation: "Sai vì tính idempotent nhằm bảo đảm kết quả hội tụ nhất quán khi chạy lặp lại, không phải cơ chế sao lưu hay lưu lịch sử phiên bản cấu hình qua từng lần thực thi."
+          - id: "B"
+            answer: "Bỏ qua kiểm tra trạng thái hiện có để mỗi lần thực thi nhanh hơn."
+            explanation: "Sai vì để đạt tính idempotent, công cụ bắt buộc phải kiểm tra trạng thái hiện tại trước khi tác động thay vì bỏ qua bước kiểm tra."
+          - id: "C"
+            answer: "Chạy lại không tạo thay đổi thừa nếu hệ thống đã đạt trạng thái đích."
+            explanation: "Đúng vì khi bước cấu hình có tính idempotent, việc chạy lại để xử lý drift hoặc tiếp tục sau lỗi sẽ không tạo thêm thay đổi thừa hay làm hỏng hệ thống đã đạt trạng thái đích."
+          - id: "D"
+            answer: "Luôn khởi động lại dịch vụ nhằm bảo đảm giá trị mới được tải lại."
+            explanation: "Sai vì tự động khởi động lại dịch vụ ở mỗi lần chạy dù không có thay đổi cấu hình sẽ gây gián đoạn không cần thiết và đi ngược lại hành vi idempotent."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Kiểm soát thay đổi, quản lý state, drift và phụ thuộc IaC"
+    questions:
+      - index: 0
+        question: "Một kế hoạch IaC bất ngờ dự kiến xóa volume chứa dữ liệu quan trọng, quy trình nào phù hợp nhất trước khi apply?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giảm số tác vụ song song rồi apply lại để tránh xóa tài nguyên ngoài ý muốn."
+            explanation: "Sai vì giảm mức độ thực thi song song chỉ thay đổi tốc độ gửi yêu cầu, hoàn toàn không loại bỏ hành động xóa volume đã nằm trong kế hoạch triển khai."
+          - id: "B"
+            answer: "Đổi tên volume trong cấu hình để áp dụng thay đổi với tài nguyên mới."
+            explanation: "Sai vì đổi tên volume trong cấu hình thường khiến công cụ coi đó là tài nguyên mới và vẫn xóa volume cũ, làm tăng nguy cơ mất dữ liệu ngoài ý muốn."
+          - id: "C"
+            answer: "Tạm dừng, kiểm tra diff và phụ thuộc, sửa rồi duyệt kế hoạch mới."
+            explanation: "Đúng vì cần dừng áp dụng ngay, đọc kỹ plan diff và cây phụ thuộc để hiểu nguyên nhân xóa hoặc thay thế, điều chỉnh mã hoặc di chuyển state rồi duyệt lại kế hoạch mới an toàn."
+          - id: "D"
+            answer: "Bỏ volume khỏi file state rồi apply lại để không phát sinh thao tác xóa."
+            explanation: "Sai vì gỡ volume khỏi state chỉ làm công cụ mất theo dõi tài nguyên đó chứ không giải quyết nguyên nhân lệch cấu hình, thậm chí có thể gây lỗi tham chiếu ở các tài nguyên phụ thuộc."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Vì sao cần bảo vệ và khóa thao tác ghi đồng thời trên state của một công cụ Infrastructure as Code?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "State chỉ lưu nhãn tài nguyên nên cần khóa để tránh trùng tên khi build."
+            explanation: "Sai vì state lưu toàn bộ ánh xạ tài nguyên, thuộc tính, phụ thuộc và nhiều thông tin cấu hình quan trọng chứ không chỉ lưu nhãn; khóa state dùng để tránh xung đột ghi chứ không phải chống trùng tên build."
+          - id: "B"
+            answer: "State nên được sao chép cục bộ rồi hợp nhất bằng tay sau mỗi lần apply."
+            explanation: "Sai vì sao chép state cục bộ và hợp nhất bằng tay rất dễ sai sót, mất tính nhất quán và làm lộ dữ liệu nhạy cảm ra máy cá nhân; state chuẩn cần đặt ở backend tập trung có khóa."
+          - id: "C"
+            answer: "State luôn được ghi đè để tránh phải so sánh với tài nguyên hiện hữu."
+            explanation: "Sai vì state là nguồn đối chiếu giữa mã khai báo và hạ tầng hiện hữu, không phải dữ liệu tạm để ghi đè tùy tiện bỏ qua bước so sánh."
+          - id: "D"
+            answer: "State có thể chứa bí mật; ghi đồng thời dễ làm sai lệch dữ liệu."
+            explanation: "Đúng vì file state có thể chứa thông tin nhạy cảm như mật khẩu hoặc khóa truy cập nên cần mã hóa và kiểm soát quyền, đồng thời cơ chế lock ngăn hai tiến trình apply cùng lúc làm hỏng hoặc lệch state."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Nếu có người chỉnh firewall trực tiếp trong cloud console khiến hạ tầng lệch so với IaC, cách xử lý drift nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa rồi tạo lại ngay tài nguyên để bỏ mọi thay đổi không nằm trong mã."
+            explanation: "Sai vì xóa và tạo lại tài nguyên ngay lập tức có thể gây gián đoạn dịch vụ hoặc làm mất các quy tắc mạng khẩn cấp đang bảo vệ hoặc duy trì kết nối hợp lệ."
+          - id: "B"
+            answer: "Cập nhật state bằng tay và giữ nguyên mã khai báo để tránh chạy lại."
+            explanation: "Sai vì sửa state bằng tay mà giữ nguyên mã khai báo chỉ che giấu sự sai lệch; ở lần chạy kế tiếp công cụ vẫn ghi đè lại theo mã cũ và làm mất quy trình review."
+          - id: "C"
+            answer: "Chỉ ghi nhận drift và không điều chỉnh vì thay đổi trực tiếp thường an toàn."
+            explanation: "Sai vì bỏ qua drift làm mã IaC không còn phản ánh hạ tầng thực tế, tích tụ cấu hình bóng mờ và dễ phát sinh sự cố bảo mật hoặc vận hành về sau."
+          - id: "D"
+            answer: "Xác minh ý định thay đổi, đánh giá tác động rồi hòa giải qua mã được duyệt."
+            explanation: "Đúng vì cần xác minh lý do chỉnh sửa thủ công và đánh giá rủi ro bảo mật hoặc gián đoạn trước, sau đó cập nhật mã IaC hoặc hoàn nguyên qua quy trình duyệt thay đổi chuẩn."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi IaC tạo dịch vụ phụ thuộc vào cơ sở dữ liệu và subnet, cách thể hiện thứ tự triển khai nào đáng tin cậy nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chèn thời gian chờ cố định giữa các bước tạo từng thành phần liên quan."
+            explanation: "Sai vì thời gian chờ cố định chỉ mang tính ước lượng; khi cloud phản hồi chậm hoặc lỗi tạm thời, dịch vụ vẫn có thể chạy trước khi cơ sở dữ liệu hay subnet sẵn sàng."
+          - id: "B"
+            answer: "Dùng tham chiếu giữa tài nguyên để công cụ lập đồ thị phụ thuộc."
+            explanation: "Đúng vì tham chiếu trực tiếp thuộc tính đầu ra giữa các tài nguyên giúp công cụ IaC xây dựng đồ thị phụ thuộc (DAG) chính xác, bảo đảm subnet và cơ sở dữ liệu hoàn tất trước khi tạo dịch vụ."
+          - id: "C"
+            answer: "Tạo tất cả tài nguyên song song rồi chạy lại những bước thất bại."
+            explanation: "Sai vì tạo song song không kiểm soát phụ thuộc khiến quá trình triển khai dễ thất bại và để lại trạng thái dở dang khó kiểm soát giữa các lần chạy lại."
+          - id: "D"
+            answer: "Sắp xếp các resource trong file theo thứ tự mong muốn khi thực thi."
+            explanation: "Sai vì công cụ IaC khai báo không thực thi tuần tự theo vị trí dòng trong file, mà dựa trên đồ thị phụ thuộc được suy ra từ các tham chiếu hoặc khai báo phụ thuộc tường minh."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Phân quyền, bảo mật secrets, triển khai an toàn và sao lưu"
+    questions:
+      - index: 0
+        question: "Một pipeline tự động cần cấp phát hạ tầng cloud, phương án xác thực nào phù hợp nguyên tắc đặc quyền tối thiểu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng danh tính ngắn hạn với quyền giới hạn trên tài nguyên cần tạo."
+            explanation: "Đúng vì thông tin xác thực ngắn hạn (như OIDC hoặc token tạm thời) kết hợp quyền giới hạn đúng phạm vi tài nguyên giúp giảm thiểu thiệt hại nếu pipeline bị lộ và tránh quản lý khóa tĩnh."
+          - id: "B"
+            answer: "Dùng khóa quản trị dài hạn để pipeline không bị chặn bởi thiếu quyền."
+            explanation: "Sai vì khóa quản trị dài hạn có phạm vi quyền rộng và tồn tại lâu dài; nếu rò rỉ từ pipeline hoặc biến môi trường, kẻ tấn công có thể chiếm quyền toàn bộ hạ tầng."
+          - id: "C"
+            answer: "Dùng tài khoản chung và kiểm soát quyền thông qua review của nhóm."
+            explanation: "Sai vì dùng chung một tài khoản không phân tách được trách nhiệm và phạm vi quyền giữa các pipeline; bước review thủ công không thay thế được rào chắn phân quyền kỹ thuật."
+          - id: "D"
+            answer: "Dùng quyền toàn cục khi triển khai rồi thu hồi sau khi job kết thúc."
+            explanation: "Sai vì cấp quyền toàn cục dù tạm thời vẫn mở rộng bán kính rủi ro trong suốt thời gian job chạy; nếu job bị khai thác hoặc lệnh thu hồi lỗi, quyền cao vẫn có thể bị lạm dụng."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Cách nào giúp đưa mật khẩu dịch vụ vào quá trình triển khai IaC mà hạn chế nguy cơ lộ thông tin?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng mã hóa Base64 trước khi commit vào repository để pipeline đọc được."
+            explanation: "Sai vì Base64 chỉ là phép mã hóa biểu diễn dữ liệu chứ không phải mã hóa bảo mật; bất kỳ ai đọc được repository đều có thể giải mã ngược lại mật khẩu gốc."
+          - id: "B"
+            answer: "Truyền trực tiếp qua biến và ghi giá trị ra log để kiểm tra trước khi apply."
+            explanation: "Sai vì truyền trực tiếp và in giá trị nhạy cảm ra log CI/CD sẽ lưu lại mật khẩu dưới dạng văn bản thuần trong lịch sử thực thi, dễ bị lộ cho nhiều người xem log."
+          - id: "C"
+            answer: "Đọc từ kho secrets, phân quyền tối thiểu và bảo vệ cả log lẫn IaC state."
+            explanation: "Đúng vì lấy secrets động từ kho quản lý bí mật theo quyền tối thiểu, che giá trị nhạy cảm khỏi log thực thi và mã hóa, giới hạn truy cập backend lưu IaC state giúp khóa kín các điểm rò rỉ phổ biến."
+          - id: "D"
+            answer: "Đặt mật khẩu trong file cấu hình bên cạnh template để tiện dùng lại."
+            explanation: "Sai vì lưu mật khẩu dạng văn bản thuần trong file cấu hình cạnh template khiến bí mật bị đưa vào hệ thống quản lý mã nguồn và dễ phát tán ngoài kiểm soát."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi thay đổi cấu hình hạ tầng có nguy cơ gián đoạn dịch vụ, cách triển khai nào giúp giới hạn phạm vi ảnh hưởng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Áp dụng đồng loạt để mọi vùng sẵn sàng dùng một cấu hình ngay lập tức."
+            explanation: "Sai vì áp dụng đồng loạt lên mọi vùng cùng lúc khiến một lỗi cấu hình hoặc lỗi tương thích sẽ làm gián đoạn toàn bộ hệ thống ngay lập tức, không kịp cô lập."
+          - id: "B"
+            answer: "Thử ở phạm vi nhỏ, theo dõi tín hiệu sức khỏe rồi mở rộng có kiểm soát."
+            explanation: "Đúng vì triển khai từng bước (canary hoặc theo lô nhỏ) kèm theo dõi chỉ số sức khỏe giúp phát hiện bất thường sớm và dừng hoặc rollback trước khi ảnh hưởng diện rộng."
+          - id: "C"
+            answer: "Chạy ở production trước vì môi trường thử nghiệm không phản ánh tải thật."
+            explanation: "Sai vì chạy thử thay đổi rủi ro trực tiếp trên production trước là đi ngược lại kiểm soát thay đổi, đặt người dùng thật vào nguy cơ sự cố mà chưa qua kiểm chứng."
+          - id: "D"
+            answer: "Thực hiện theo thứ tự ngẫu nhiên để tránh nút thắt khi cập nhật hạ tầng."
+            explanation: "Sai vì thứ tự ngẫu nhiên làm khó dự đoán phạm vi tác động và không bảo đảm giới hạn số lượng hoặc vùng ảnh hưởng khi xảy ra lỗi."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Trong kế hoạch sao lưu và phục hồi hệ thống quan trọng, ý nghĩa đúng của RPO và RTO là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "RPO là số bản backup cần giữ, còn RTO là chu kỳ tạo bản backup định kỳ."
+            explanation: "Sai vì số bản sao lưu lưu giữ liên quan đến chính sách lưu trữ (retention), còn chu kỳ tạo bản sao lưu chỉ là lịch chạy backup chứ không phải định nghĩa của RPO hay RTO."
+          - id: "B"
+            answer: "RPO là thời gian chuyển đổi bản sao, còn RTO là số sự cố chấp nhận được."
+            explanation: "Sai vì thời gian chuyển đổi bản sao chỉ là một phần trong quá trình khôi phục, còn RPO không đo số sự cố chấp nhận được mà đo lượng dữ liệu mất tối đa theo thời gian."
+          - id: "C"
+            answer: "RPO là thời gian hệ thống duy trì tải, còn RTO là thời hạn giữ snapshot."
+            explanation: "Sai vì thời gian hệ thống chịu tải thuộc về kiểm thử hiệu năng hoặc độ sẵn sàng, còn thời hạn giữ snapshot là chính sách vòng đời bản sao lưu, không phải ý nghĩa của RPO và RTO."
+          - id: "D"
+            answer: "RPO là mức mất dữ liệu tính theo thời gian, còn RTO là thời gian khôi phục."
+            explanation: "Đúng vì RPO (Recovery Point Objective) xác định khoảng thời gian dữ liệu tối đa có thể mất tính từ bản sao lưu gần nhất trước sự cố, còn RTO (Recovery Time Objective) là thời gian tối đa cho phép để khôi phục hệ thống hoạt động lại."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Giám sát, chuẩn hóa image, guardrail và quản lý vòng đời"
+    questions:
+      - index: 0
+        question: "Khi đánh giá hạ tầng đang vận hành, bộ tín hiệu nào phù hợp nhất để phát hiện dịch vụ suy giảm trước người dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kết hợp độ trễ, lỗi, độ bão hòa và log theo trải nghiệm người dùng."
+            explanation: "Đúng vì kết hợp các tín hiệu vàng (độ trễ, tỷ lệ lỗi, mức độ bão hòa tài nguyên) cùng log theo luồng trải nghiệm người dùng giúp nhận diện sớm tình trạng chậm hoặc lỗi trước khi sự cố lan rộng."
+          - id: "B"
+            answer: "Theo dõi số lượng máy chủ vì hạ tầng nhiều máy thường ổn định hơn."
+            explanation: "Sai vì số lượng máy chủ không phản ánh chất lượng phục vụ; các máy vẫn có thể chạy nhưng ứng dụng bên trong đang lỗi, nghẽn kết nối hoặc trả về độ trễ rất cao."
+          - id: "C"
+            answer: "Dựa vào kết quả IaC apply vì áp dụng thành công là đủ để kết luận."
+            explanation: "Sai vì kết quả IaC apply thành công chỉ xác nhận tài nguyên đã được cấp phát hoặc cấu hình xong ở thời điểm triển khai, không phản ánh trạng thái vận hành thực tế của dịch vụ sau đó."
+          - id: "D"
+            answer: "Theo dõi lưu lượng mạng tổng và bỏ qua các lỗi ứng dụng bên trong."
+            explanation: "Sai vì chỉ nhìn lưu lượng mạng tổng mà bỏ qua lỗi ứng dụng sẽ không phát hiện được các lỗi logic, HTTP 5xx hoặc nghẽn cục bộ khiến người dùng không thể hoàn tất tác vụ."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Vì sao thay thế máy chủ từ image có phiên bản thường dễ kiểm soát hơn sửa cấu hình thủ công từng máy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không cần kiểm thử lại vì image được đóng gói từ một nguồn mã duy nhất."
+            explanation: "Sai vì mọi thay đổi đóng gói thành phiên bản image mới vẫn cần được kiểm thử đầy đủ trước khi phát hành, việc dùng một nguồn mã không miễn trừ bước kiểm thử."
+          - id: "B"
+            answer: "Dùng cùng image đã kiểm thử giúp giảm khác biệt cấu hình giữa các máy."
+            explanation: "Đúng vì tạo máy mới từ cùng một immutable image đã kiểm thử và gắn phiên bản giúp loại bỏ hiện tượng cấu hình trôi dạt (configuration drift) giữa các máy chủ và hỗ trợ rollback nhanh."
+          - id: "C"
+            answer: "Dữ liệu ứng dụng nằm sẵn trong image nên không cần tách volume lưu trữ."
+            explanation: "Sai vì image hệ thống chỉ nên chứa hệ điều hành và phần mềm đã đóng gói; dữ liệu ứng dụng bền vững vẫn phải tách ra hệ thống lưu trữ hoặc volume riêng để tránh mất dữ liệu khi thay thế máy."
+          - id: "D"
+            answer: "Không cần theo dõi thay đổi vì phiên bản image luôn giữ nguyên ứng dụng."
+            explanation: "Sai vì vẫn cần theo dõi phiên bản image, bản vá bảo mật và lịch sử thay đổi để biết máy chủ nào đang chạy bản dựng nào và có kế hoạch nâng cấp kịp thời."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi nhóm phát triển tự tạo tài nguyên bằng IaC, cách áp dụng guardrail nào phù hợp nhất trước khi triển khai?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ kiểm tra chính sách sau khi áp dụng vì đó mới là cấu hình thực tế."
+            explanation: "Sai vì kiểm tra sau khi apply là hậu kiểm, lúc đó tài nguyên sai quyền hoặc mở cổng mạng nguy hiểm đã tồn tại trên cloud và có thể bị khai thác trước khi kịp thu hồi."
+          - id: "B"
+            answer: "Tin mọi template nội bộ và bỏ qua việc đánh giá các tham số được truyền."
+            explanation: "Sai vì ngay cả template chuẩn nội bộ vẫn có thể bị truyền tham số không an toàn (như mở dải IP công khai hoặc cấp quyền quá rộng), nên luôn cần kiểm tra plan đầu ra."
+          - id: "C"
+            answer: "Kiểm tra plan với policy về quyền, mạng và nhãn trước khi cho phép apply."
+            explanation: "Đúng vì áp dụng policy-as-code kiểm tra tự động kết quả plan về quyền truy cập, cấu hình mạng và nhãn chuẩn trước bước apply giúp ngăn chặn cấu hình rủi ro ngay từ đầu mà vẫn giữ tốc độ tự phục vụ."
+          - id: "D"
+            answer: "Chỉ dùng bước review thủ công và không kiểm soát giới hạn tài nguyên."
+            explanation: "Sai vì chỉ review thủ công dễ bỏ sót lỗi tinh vi, chậm quy trình khi nhiều nhóm triển khai và không chặn được việc cấp phát vượt hạn mức tài nguyên nếu thiếu kiểm soát tự động."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi một môi trường thử nghiệm hết hạn, quy trình hủy tài nguyên nào giảm rủi ro xóa nhầm dữ liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Rà soát chủ sở hữu, phụ thuộc và dữ liệu cần giữ rồi duyệt kế hoạch hủy."
+            explanation: "Đúng vì xác nhận với chủ sở hữu, rà soát các phụ thuộc liên môi trường và kiểm tra dữ liệu cần sao lưu hoặc giữ lại trước khi duyệt kế hoạch hủy giúp tránh mất dữ liệu hoặc làm gián đoạn thành phần dùng chung."
+          - id: "B"
+            answer: "Xóa tất cả tài nguyên cùng prefix để nhanh chóng dọn hết phần dư thừa."
+            explanation: "Sai vì xóa hàng loạt theo tiền tố tên dễ quét nhầm tài nguyên dùng chung hoặc tài nguyên đặt tên tương tự của môi trường khác nếu không kiểm tra kỹ cấu hình và phụ thuộc."
+          - id: "C"
+            answer: "Thu hồi quyền người dùng rồi chờ hệ thống cloud tự xóa các tài nguyên."
+            explanation: "Sai vì thu hồi quyền người dùng không làm hệ thống cloud tự dọn tài nguyên; tài nguyên mồ côi vẫn tiếp tục tồn tại, phát sinh chi phí và tiềm ẩn rủi ro bảo mật."
+          - id: "D"
+            answer: "Gỡ các tài nguyên khỏi state trước để thao tác destroy không bị cản."
+            explanation: "Sai vì gỡ tài nguyên khỏi state trước khi destroy làm công cụ IaC không còn quản lý chúng nữa, dẫn đến tài nguyên không được xóa đúng cách hoặc bị bỏ sót dữ liệu liên quan."
+        correctAnswerId: "A"

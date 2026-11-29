@@ -1,0 +1,520 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nền tảng NoSQL, so sánh mô hình và thiết kế theo truy vấn"
+    questions:
+      - index: 0
+        question: "Những đặc điểm nào của dữ liệu và mẫu truy vấn khiến bạn ưu tiên NoSQL hơn cơ sở dữ liệu quan hệ?"
+        knowledge: "Tiêu chí phân biệt khi lựa chọn NoSQL thay cho RDBMS: nhu cầu thông lượng ghi/đọc cực lớn và độ trễ thấp nhờ mở rộng ngang (horizontal scaling) trên nhiều node, dữ liệu phân cấp/bán cấu trúc thay đổi linh hoạt không khớp bảng phẳng cố định, hoặc mô hình truy vấn đơn giản theo khóa/tài liệu/đồ thị không đòi hỏi JOIN đa bảng và giao dịch ACID phức tạp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bốn họ cơ sở dữ liệu NoSQL khóa–giá trị, tài liệu, cột rộng và đồ thị khác nhau như thế nào về mô hình lưu trữ và cách truy vấn?"
+        knowledge: "Bốn mô hình cốt lõi của NoSQL: Key-Value (lưu cặp khóa-giá trị mờ, truy cập O(1) theo khóa chính), Document (lưu tài liệu tự chứa JSON/BSON, cho phép truy vấn/đánh chỉ mục sâu theo trường nội bộ), Wide-Column (nhóm hàng theo partition key và sắp xếp cột/clustering key trên cấu trúc LSM-tree tối ưu ghi lớn và đọc theo dải khóa), và Graph (lưu đỉnh/cạnh theo adjacency tối ưu duyệt quan hệ đa bước)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thu thập những mẫu truy cập dữ liệu nào trước khi chọn loại cơ sở dữ liệu NoSQL cho một hệ thống mới?"
+        knowledge: "Phân tích Access Patterns trước khi chọn mô hình: danh sách truy vấn đọc/ghi trọng yếu kèm tần suất và tỷ lệ đọc/ghi (read/write ratio), độ lớn payload và tốc độ tăng trưởng dữ liệu, yêu cầu lọc theo dải/nhiều thuộc tính hay duyệt đồ thị sâu, cùng yêu cầu SLA về độ trễ (p99) và mức độ nhất quán dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn cân nhắc thế nào giữa yêu cầu đọc nhanh, ghi nhiều, duyệt quan hệ và truy vấn phân tích khi lựa chọn mô hình NoSQL?"
+        knowledge: "Đánh đổi đặc tính vận hành giữa các họ dữ liệu: Key-Value/Document ưu thế đọc nhanh theo aggregate định danh; Wide-Column (LSM-tree) vượt trội tải ghi nối tiếp cực cao; Graph chuyên cho duyệt liên kết nhiều bước không biết trước độ sâu; còn truy vấn phân tích quét rộng (OLAP) thường cần tách sang kho cột phân tích thay vì chạy trực tiếp trên cụm OLTP NoSQL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Những ràng buộc nghiệp vụ nào khiến bạn phải đánh giá hỗ trợ transaction và tính nhất quán trước khi dùng NoSQL?"
+        knowledge: "Nhận diện bất biến nghiệp vụ nhạy cảm với tính nhất quán: trừ tiền/chuyển khoản tài chính, giữ chỗ tồn kho chống bán vượt số lượng (overselling), ràng buộc duy nhất toàn cục trên nhiều thực thể và trạng thái phụ thuộc chéo đa bản ghi — những bài toán đòi hỏi kiểm tra mức hỗ trợ giao dịch (single-document vs multi-document ACID, LWT/conditional writes) trước khi áp dụng NoSQL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá ưu điểm và chi phí của schema linh hoạt trong NoSQL đối với tiến hóa dữ liệu như thế nào?"
+        knowledge: "Ý nghĩa thực chất của Schema-on-Read (schema linh hoạt): giúp phát hành nhanh cấu trúc mới không cần ALTER TABLE khóa bảng lớn trên DB, nhưng đẩy trách nhiệm kiểm chứng tính hợp lệ và hỗ trợ đồng thời nhiều phiên bản dữ liệu lên tầng ứng dụng; nếu thiếu kỷ luật schema validation và version tracking, dữ liệu dễ rơi vào trạng thái hỗn tạp khó truy vấn và bảo trì."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt khả năng mở rộng theo chiều ngang với khả năng tăng tài nguyên trên một máy chủ trong hệ NoSQL như thế nào?"
+        knowledge: "So sánh Vertical Scaling (Scale-Up: nâng CPU/RAM/NVMe trên một node, đơn giản nhưng chạm trần phần cứng và tăng chi phí phi tuyến) với Horizontal Scaling (Scale-Out: chia nhỏ dữ liệu qua nhiều node bằng sharding/partitioning để tăng tuyến tính dung lượng và thông lượng, nhưng kéo theo phức tạp về định tuyến, phân tán dữ liệu lệch và phối hợp nhất quán qua mạng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn chọn cách tổ chức dữ liệu phục vụ truy vấn chủ đạo thay vì tái sử dụng mô hình chuẩn hóa quan hệ như thế nào?"
+        knowledge: "Tư duy Query-First Modeling (Access-Pattern-Driven Design) trong NoSQL: thay vì chuẩn hóa 3NF để tránh lặp dữ liệu rồi dùng JOIN lúc đọc, NoSQL tổ chức dữ liệu theo hình dạng mà câu truy vấn cần (nhúng aggregate hoặc phân bảng theo từng truy vấn đọc), chấp nhận dư thừa có kiểm soát để đạt tốc độ đọc O(1)/tuần tự."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định các thực thể cần đồng tồn tại trong một đơn vị đọc hoặc ghi dựa trên ranh giới nghiệp vụ ra sao?"
+        knowledge: "Khái niệm Aggregate Boundary (từ DDD): gom các thực thể thường xuyên được đọc cùng nhau trong một màn hình và cần thay đổi nguyên tử cùng một giao dịch vào chung một đơn vị lưu trữ (document hoặc partition), tránh tách rời gây nhiều round-trip hay gom quá lớn tạo tranh chấp ghi và phình kích thước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn nhận diện những trường hợp nên duy trì nhiều bản biểu diễn cùng một dữ liệu để phục vụ các truy vấn khác nhau như thế nào?"
+        knowledge: "Mẫu Materialized View / Query-by-Table (nhân bản một thực thể sang nhiều bảng/collection với các khóa phân vùng hoặc sắp xếp khác nhau): áp dụng khi hệ thống có nhiều góc nhìn truy vấn hoàn toàn khác nhau về khóa tra cứu (ví dụ tìm đơn hàng theo user_id lẫn theo seller_id/order_date) mà chỉ mục phụ đơn thuần không đáp ứng hiệu năng ở quy mô phân tán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phân tích rủi ro mất đồng bộ khi denormalization khiến một thay đổi phải cập nhật nhiều bản ghi như thế nào?"
+        knowledge: "Hệ lụy của phi chuẩn hóa đa bản ghi (Write Amplification và Partial Failure): một lần sửa dữ liệu gốc đòi hỏi cập nhật hàng loạt bản sao nếu không cẩn thận sẽ gây lệch dữ liệu giữa các góc nhìn. Cần phân loại dữ liệu tĩnh (chụp nhanh snapshot tại lúc giao dịch) với dữ liệu sống cần đồng bộ qua Outbox/CDC, idempotency và job đối soát sửa lỗi định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Mô hình hóa dữ liệu Khóa–Giá trị (Key-Value)"
+    questions:
+      - index: 0
+        question: "Trong cơ sở dữ liệu khóa–giá trị, bạn thiết kế key để tránh va chạm và vẫn hỗ trợ tra cứu theo nghiệp vụ ra sao?"
+        knowledge: "Quy ước thiết kế khóa tất định và phân cấp (như service:env:entity:identifier:attribute): bảo đảm tính duy nhất toàn cục giữa nhiều dịch vụ/tenant, cho phép ứng dụng tự dựng lại chính xác tên key từ ngữ cảnh nghiệp vụ để tra cứu O(1) mà không cần quét khóa, đồng thời kiểm soát độ dài khóa để tiết kiệm RAM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn mô hình hóa dữ liệu phiên đăng nhập, giỏ hàng hoặc bộ đếm bằng kho khóa–giá trị như thế nào?"
+        knowledge: "Ánh xạ bài toán kinh điển vào cấu trúc Key-Value: Session lưu theo session_id gắn TTL trượt/cố định để thu hồi tức thì; Giỏ hàng lưu theo user_id/guest_id với cấu trúc ánh xạ SKU -> số lượng (hoặc chuỗi đối tượng); Bộ đếm dùng giá trị số nguyên kết hợp lệnh tăng/giảm nguyên tử gắn hậu tố cửa sổ thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn cấu trúc value và kích thước bản ghi trong kho khóa–giá trị dựa trên các thao tác đọc và cập nhật như thế nào?"
+        knowledge: "Đánh đổi cấu trúc Value (chuỗi nhị phân/JSON nguyên khối vs cấu trúc có trường như Hash): nếu luôn đọc và ghi thay thế toàn bộ đối tượng thì chuỗi serialize gọn (Protobuf/MessagePack/JSON nén) cho tốc độ tối ưu; nếu thường xuyên sửa đổi từng thuộc tính nhỏ thì tách trường hoặc chia nhỏ key tránh phải đọc-sửa-ghi cả khối lớn (giảm chi phí mạng và race condition)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi cần tìm kiếm theo một thuộc tính không nằm trong key, bạn đánh giá những giải pháp nào cho mô hình khóa–giá trị?"
+        knowledge: "Chiến lược khắc phục hạn chế tra cứu một chiều của Key-Value: tạo khóa ánh xạ phụ (lookup/inverted index key trỏ từ thuộc tính tìm kiếm sang danh sách ID gốc), sử dụng cấu trúc tập hợp/sorted set nếu engine hỗ trợ, hoặc kết hợp đồng bộ sang hệ chuyên biệt (search engine/RDBMS) khi nhu cầu lọc đa điều kiện phức tạp vượt ngoài phạm vi Key-Value."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn quyết định thời gian TTL và chính sách hết hạn của bản ghi khóa–giá trị để cân bằng tính mới và chi phí bộ nhớ ra sao?"
+        knowledge: "Cân chỉnh TTL và chính sách loại bỏ (eviction policy như LRU/LFU): đặt TTL dựa trên tốc độ biến động dữ liệu nguồn, ngưỡng chịu đựng dữ liệu cũ của nghiệp vụ và chu kỳ truy cập nóng, kết hợp thêm độ lệch ngẫu nhiên (jitter) tránh hết hạn hàng loạt cùng lúc và cấu hình maxmemory phù hợp để tránh lỗi hết bộ nhớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt cache với nguồn dữ liệu chính khi sử dụng hệ thống khóa–giá trị bằng những yêu cầu nào về độ bền và phục hồi?"
+        knowledge: "Ranh giới giữa Cache tạm thời và Primary Store: Cache cho phép mất hoặc tự động đẩy bản ghi khi đầy bộ nhớ (eviction) và tái tạo lại từ DB nguồn; trong khi dùng làm kho lưu trữ chính bắt buộc tắt eviction (noeviction), bật ghi bền vững xuống đĩa (WAL/AOF + snapshot), nhân bản đồng bộ/HA chặt chẽ và kiểm thử phục hồi sao lưu định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xử lý cache miss, cache stampede và dữ liệu cache cũ trong một dịch vụ có lưu lượng cao như thế nào?"
+        knowledge: "Phòng thủ cache tải cao: chống Cache Stampede (nhiều request cùng miss một khóa nóng đồng loạt đánh sập DB) bằng khóa phân tán/singleflight hoặc làm mới sớm trước hạn; chống Penetration (miss liên tục trên ID không tồn tại) bằng negative caching/Bloom Filter; và kiểm soát stale data bằng invalidation sau commit DB kèm phiên bản hoặc TTL giới hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi cập nhật bộ đếm hoặc trạng thái phiên đồng thời, bạn lựa chọn thao tác nguyên tử hay cơ chế đồng bộ nào?"
+        knowledge: "Loại bỏ chu kỳ Read-Modify-Write không an toàn ở ứng dụng: ưu tiên dùng phép toán nguyên tử tích hợp sẵn trên server (như INCR/DECR, Compare-And-Set với phiên bản, hoặc script phía server) cho thao tác đơn giản; chỉ dùng khóa lạc quan (optimistic locking) hoặc khóa phân tán có TTL/fencing khi cần phối hợp điều kiện phức tạp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phát hiện và xử lý hot key khiến một nhóm yêu cầu tập trung vào cùng một bản ghi như thế nào?"
+        knowledge: "Nhận diện Hot Key qua thống kê tần suất truy cập LFU, lấy mẫu lưu lượng client và độ lệch CPU trên một shard; xử lý bằng cách đặt bản sao cục bộ (L1 near-cache trong RAM ứng dụng với TTL vài giây), nhân bản khóa kèm hậu tố phân tán (key_shard_1..N) để rải tải đọc sang nhiều node, hoặc tách luồng đọc sang các replica."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế quy ước version cho giá trị lưu trong kho khóa–giá trị để nâng cấp ứng dụng không gây lỗi đọc ra sao?"
+        knowledge: "Quản trị tiến hóa định dạng value không gián đoạn: gắn mã phiên bản vào tiền tố khóa (như v1/v2) để hai phiên bản ứng dụng chạy song song độc lập hoặc nhúng trường schema_version trong payload kết hợp bộ giải mã tương thích ngược (tránh dùng binary serialization gắn chặt tên lớp ngôn ngữ lập trình như Java Serialization)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Mô hình hóa dữ liệu Tài liệu (Document)"
+    questions:
+      - index: 0
+        question: "Trong cơ sở dữ liệu tài liệu, những tiêu chí nào giúp bạn quyết định nhúng dữ liệu vào document hay tham chiếu sang document khác?"
+        knowledge: "Nguyên tắc Embedding vs Referencing trong Document DB: nhúng (embed) khi quan hệ là 1:1 hoặc 1:ít bị chặn trên, dữ liệu con cùng vòng đời với cha và luôn được đọc cùng nhau; tham chiếu (reference) khi quan hệ 1:rất nhiều hoặc M:N, mảng con tăng không giới hạn, thực thể cần chia sẻ/cập nhật độc lập hoặc tránh nhân bản dữ liệu quá mức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn tổ chức dữ liệu đơn hàng và các dòng hàng trong mô hình document để cân bằng thao tác đọc với cập nhật như thế nào?"
+        knowledge: "Thiết kế Order Aggregate thực tiễn: nhúng danh sách dòng hàng (order_items) và ảnh chụp địa chỉ/giá tại lúc mua vào cùng document Order vì số dòng hàng trên mỗi đơn thường có giới hạn, đọc một lần lấy trọn đơn và ít thay đổi sau khi đặt; tách riêng lịch sử thanh toán hoặc nhật ký vận chuyển dài ra collection khác nếu tăng trưởng liên tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn quản lý sự khác biệt về cấu trúc giữa các document khi ứng dụng thay đổi schema theo thời gian ra sao?"
+        knowledge: "Mẫu Schema Versioning trong Document DB: lưu trường schema_version trong từng document, đặt JSON Schema Validation tại tầng DB cho các bất biến cốt lõi, và xử lý tiến hóa qua lớp chuyển đổi lúc đọc (upcasting/read-repair) kết hợp migration nền theo lô thay vì mặc định mọi document phải có cùng cấu trúc ngay lập tức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế index cho truy vấn lọc theo nhiều trường, sắp xếp và phân trang trong kho tài liệu như thế nào?"
+        knowledge: "Thiết kế Compound Index theo quy tắc Equality-Sort-Range (ESR): đặt trường lọc bằng lên đầu, tiếp đến trường sắp xếp để tránh sort trong RAM và trường lọc khoảng ở cuối; hiểu chi phí của Multikey Index trên mảng nhúng; và ưu tiên phân trang theo con trỏ (cursor/seek-based pagination) thay cho skip/offset sâu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn cân nhắc tác động của document lớn hoặc mảng nhúng tăng liên tục đến hiệu năng cập nhật như thế nào?"
+        knowledge: "Chống mẫu Unbounded Array và Oversized Document: chạm giới hạn kích thước document vật lý (như 16MB trong MongoDB), gây viết lại toàn bộ trang lưu trữ và tăng mạnh chi phí I/O/replication oplog mỗi khi thêm một phần tử; giải pháp là tách sang collection con, dùng Bucket Pattern (gom theo lô thời gian) hoặc Outlier Pattern."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xử lý truy vấn nhiều collection hoặc quan hệ chéo trong cơ sở dữ liệu tài liệu theo hướng nào?"
+        knowledge: "Giới hạn của phép nối ($lookup / application-side join) trong Document DB phân tán: tránh lạm dụng như RDBMS trên dữ liệu lớn vì tốn băng thông và CPU; ưu tiên thiết kế lại mô hình bằng cách nhúng phần trường tóm tắt hay đọc nhất (Extended Reference Pattern) hoặc tách bước truy vấn tuần tự có kiểm soát kích thước tập ID trung gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Những yêu cầu nhất quán nào khiến bạn chọn transaction thay vì xử lý bất đồng bộ khi cập nhật nhiều document?"
+        knowledge: "Tiêu chí dùng Multi-Document ACID Transaction trong Document DB: các thao tác bắt buộc thành công hoặc hủy bỏ cùng lúc không chấp nhận trạng thái trung gian (như chuyển tiền giữa hai ví, trừ tồn kho đồng thời tạo đơn hàng); lưu ý đánh đổi độ trễ, khóa ghi và hiệu năng phân tán so với single-document atomicity hoặc Saga/Outbox bất đồng bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn triển khai thao tác ghi lặp lại an toàn và kiểm soát xung đột cập nhật cùng một document ra sao?"
+        knowledge: "Kết hợp tính lũy đẳng (Idempotency) và kiểm soát đồng thời: gắn khóa định danh yêu cầu/idempotency key để retry mạng không tạo bản ghi trùng hoặc trừ tiền hai lần, dùng các phép cập nhật điều kiện tại chỗ ($inc, $set với bộ lọc điều kiện) và trường version tăng dần (Optimistic Concurrency Control) chống ghi đè mất dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xây dựng chiến lược di chuyển dữ liệu khi đổi định dạng document mà vẫn hỗ trợ phiên bản ứng dụng cũ như thế nào?"
+        knowledge: "Chiến lược chuyển đổi tương thích ngược (Expand-and-Contract cho Document): giữ song song trường cũ và mới trong giai đoạn chuyển tiếp, cập nhật mã đọc ứng dụng hỗ trợ cả hai schema_version, chạy backfill theo lô nhỏ có điều tiết tải cho dữ liệu cũ rồi mới dọn bỏ trường cũ và nâng mức validation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn đánh giá index, bộ nhớ và chi phí ghi khi một collection tăng mạnh về số lượng document như thế nào?"
+        knowledge: "Quản trị tài nguyên theo quy mô collection: bảo đảm tập chỉ mục nóng (working set indexes) nằm gọn trong RAM/cache của engine; cắt bỏ chỉ mục thừa hoặc dùng partial index để giảm khuếch đại ghi (write amplification); và cân nhắc phân mảnh (sharding) hoặc lưu trữ phân tầng theo thời gian (archiving/TTL) khi kích thước vượt sức một replica set."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Mô hình hóa dữ liệu Cột rộng (Wide-Column)"
+    questions:
+      - index: 0
+        question: "Mô hình cột rộng tổ chức partition key, clustering key và các hàng dữ liệu như thế nào để phục vụ truy vấn?"
+        knowledge: "Cấu trúc khóa chính hai tầng của Wide-Column (như Cassandra/ScyllaDB/Bigtable): Partition Key quyết định node lưu trữ dữ liệu qua hàm băm (xác định nơi tìm), còn Clustering Key quyết định thứ tự sắp xếp vật lý các dòng ngay bên trong một partition trên đĩa, cho phép truy vấn quét dải liên tiếp cực nhanh chỉ trên một node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế bảng cột rộng bắt đầu từ truy vấn cần hỗ trợ thay vì bắt đầu từ sơ đồ thực thể như thế nào?"
+        knowledge: "Phương pháp thiết kế Query-Driven Table-per-Query: xuất phát từ câu truy vấn đọc chính xác (mệnh đề WHERE và ORDER BY) để thiết kế riêng một bảng với Partition Key khớp điều kiện lọc bằng và Clustering Key khớp thứ tự sắp xếp/lọc dải, chấp nhận nhân bản dữ liệu qua nhiều bảng thay vì chuẩn hóa một bảng duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Partition key trong cơ sở dữ liệu cột rộng tác động thế nào đến phân phối tải và số node phải tham gia một truy vấn?"
+        knowledge: "Hai yêu cầu vàng của Partition Key: High Cardinality và phân bố đều để rải tải ghi/đọc đồng đều khắp các node trong ring; đồng thời truy vấn phải cung cấp chính xác Partition Key để định tuyến thẳng tới 1 nhóm replica (single-partition query) thay vì phải quét phát tán tất cả node (scatter-gather / ALLOW FILTERING)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn clustering key để hỗ trợ truy vấn theo khoảng thời gian và thứ tự kết quả như thế nào?"
+        knowledge: "Thiết kế Clustering Key: chọn cột làm tiêu chí sắp xếp và lọc phạm vi (ví dụ created_at DESC để lấy N sự kiện mới nhất của một người dùng ở đầu partition mà không cần sắp xếp lại lúc đọc), sắp xếp thứ tự các cột clustering từ lọc bằng đến lọc khoảng và bảo đảm tổ hợp khóa chính là duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn nhận diện các truy vấn phải quét nhiều partition và xác định hướng thiết kế lại mô hình cột rộng ra sao?"
+        knowledge: "Dấu hiệu mô hình sai lệch trên Wide-Column: truy vấn thiếu Partition Key, dùng IN với danh sách lớn, hoặc bật ALLOW FILTERING / secondary index trên cột có độ chọn lọc thấp khiến coordinator phải quét nhiều node làm tăng vọt độ trễ p99. Hướng xử lý là tạo thêm bảng chuyên biệt với Partition Key mới khớp truy vấn đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xử lý hiện tượng partition quá lớn hoặc một partition nhận phần lớn lưu lượng ghi như thế nào?"
+        knowledge: "Xử lý Unbounded Partition và Hot Partition: partition phình to hàng trăm MB làm chậm compaction, tốn heap và khó di chuyển dữ liệu; giải pháp là chia nhỏ bằng khóa ghép nhân tạo (Composite Partition Key kết hợp bucket thời gian hoặc shard suffix ngẫu nhiên/tất định như hash(id) % N) để giới hạn kích thước và dàn đều ghi qua nhiều node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế dữ liệu sự kiện theo thời gian với bucket hoặc phân vùng theo thời gian trong hệ cột rộng như thế nào?"
+        knowledge: "Mẫu Time-Bucket Pattern cho dữ liệu Time-Series: đặt Partition Key là cặp (device_id/tenant_id, time_bucket) (ví dụ theo ngày, tuần hoặc tháng tùy tốc độ sinh sự kiện) và Clustering Key là event_timestamp DESC; giữ mỗi partition ở kích thước lý tưởng (vài chục MB) và phối hợp TTL + Time-Window Compaction Strategy (TWCS) để dọn dữ liệu cũ hiệu quả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Tombstone và cơ chế xóa dữ liệu có thể tác động thế nào đến truy vấn và công việc bảo trì của hệ cột rộng?"
+        knowledge: "Cơ chế Tombstone (bản ghi đánh dấu xóa không xóa ngay trong cấu trúc ghi nối tiếp LSM): thao tác DELETE, ghi đè TTL hết hạn hoặc ghi giá trị NULL vào cột đều tạo tombstone; khi truy vấn đọc phải quét qua hàng loạt tombstone trước khi đạt kết quả thật sẽ làm tăng vọt latency, tốn heap và thậm chí thất bại truy vấn cho đến khi quá trình compaction sau gc_grace_seconds dọn sạch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá đánh đổi giữa ghi nhanh, compaction và độ trễ đọc trong các hệ thống sử dụng cấu trúc LSM như thế nào?"
+        knowledge: "Kiến trúc Log-Structured Merge-Tree (LSM): ghi cực nhanh tuần tự vào Memtable + CommitLog (O(1) không đọc đĩa trước), nhưng khi flush thành nhiều SSTable bất biến trên đĩa sẽ gây khuếch đại đọc (phải kiểm tra Bloom Filter và đọc nhiều SSTable) và buộc nền tảng chạy Compaction gộp tệp gây tiêu tốn CPU/I/O (cần chọn chiến lược compaction phù hợp như STCS, LCS, TWCS)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn chọn mức nhất quán đọc và ghi trong cơ sở dữ liệu cột rộng dựa trên SLA và số replica như thế nào?"
+        knowledge: "Điều chỉnh Tunable Consistency trên từng truy vấn (ONE, QUORUM, LOCAL_QUORUM, ALL): áp dụng công thức R + W > N (với Replication Factor N, thường N=3 dùng LOCAL_QUORUM cho cả đọc và ghi để đạt strong consistency trong một datacenter mà vẫn chịu được mất 1 node); hạ xuống ONE/LOCAL_ONE cho tải ghi telemetry chịu mất nhẹ nhằm ưu tiên độ trễ thấp và tính sẵn sàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Mô hình hóa dữ liệu Đồ thị (Graph)"
+    questions:
+      - index: 0
+        question: "Bạn so sánh mô hình đồ thị với tài liệu và cột rộng khi bài toán cần truy vấn quan hệ nhiều bước như thế nào?"
+        knowledge: "Ưu thế Index-Free Adjacency của Graph DB trong bài toán duyệt quan hệ đa bước (multi-hop/variable-depth traversal như tìm bạn chung 3-5 cấp, phát hiện vòng rửa tiền): chi phí duyệt tỷ lệ với số cạnh thực tế đi qua cục bộ, trong khi Document/Wide-Column phải thực hiện nhiều vòng tra cứu nối ID qua mạng (chậm theo cấp số nhân khi độ sâu tăng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định node, relationship và property từ các quy tắc nghiệp vụ như thế nào để mô hình hóa đồ thị?"
+        knowledge: "Ánh xạ Labeled Property Graph: thực thể độc lập mang danh tính và vòng đời riêng là Node (với Label phân loại vai trò); sự kết nối, hành động hoặc phụ thuộc giữa hai thực thể trở thành Relationship có hướng và tên loại rõ ràng; còn thuộc tính mô tả thực thể hay ngữ cảnh kết nối (trọng số, thời điểm) đặt làm Property trên Node hoặc Relationship."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế truy vấn tìm đường đi hoặc hàng xóm nhiều cấp sao cho tránh duyệt lan rộng không kiểm soát ra sao?"
+        knowledge: "Kiểm soát bùng nổ nhánh duyệt đồ thị (combinatorial explosion): luôn neo điểm bắt đầu bằng chỉ mục chọn lọc cao, giới hạn rõ độ sâu duyệt tối đa (bounded hop depth), lọc theo đúng hướng cạnh và loại quan hệ cụ thể ngay tại mỗi bước duyệt, và ưu tiên tìm kiếm hai chiều (bidirectional search) khi tìm đường đi ngắn nhất giữa hai nút."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phát hiện và giảm ảnh hưởng của supernode khi một đỉnh đồ thị có số lượng quan hệ rất lớn như thế nào?"
+        knowledge: "Bài toán Supernode (nút có hàng triệu cạnh như người nổi tiếng hoặc danh mục gốc): bất kỳ truy vấn nào đi qua nút này đều duyệt lượng cạnh khổng lồ gây nghẽn bộ nhớ/độ trễ. Giải pháp gồm tách loại cạnh cụ thể hơn (theo thời gian/ngữ cảnh), tạo nút trung gian phân tầng (fan-out intermediate nodes), giới hạn bậc duyệt hoặc cắt bỏ bước đi qua supernode không mang nhiều giá trị phân biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá chi phí phân vùng một đồ thị có nhiều cạnh nối xuyên shard so với phân vùng dữ liệu khóa–giá trị như thế nào?"
+        knowledge: "Thách thức phân mảnh ngang đồ thị (Graph Partitioning / Minimum-Cut problem): dữ liệu Key-Value dễ chia đều độc lập theo hash(key), nhưng đồ thị liên kết chặt rất khó cắt mà không tạo nhiều cạnh nối xuyên máy (cross-shard traversals), khiến mỗi bước duyệt phát sinh network hop làm mất ưu thế tốc độ nội bộ; vì vậy nhiều Graph DB ưu tiên scale-up hoặc nhân bản toàn đồ thị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi nghiệp vụ vừa cần truy vấn theo thuộc tính vừa cần duyệt quan hệ, bạn cân nhắc index và mô hình dữ liệu đồ thị ra sao?"
+        knowledge: "Vai trò hai giai đoạn của chỉ mục trong Graph DB: dùng chỉ mục thuộc tính (B-tree/full-text index trên Node Label) ở bước khởi đầu để tìm nhanh tập nút gốc (anchor nodes), sau đó mới chuyển sang duyệt con trỏ cạnh trực tiếp; nếu thuộc tính phân loại hay lọc thường xuyên xuất hiện trong bước duyệt, cân nhắc đưa thành Label hoặc loại cạnh riêng thay vì giữ làm property."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn giữa một cơ sở dữ liệu đồ thị chuyên dụng và mô hình quan hệ trong hệ khác dựa trên những phép đo nào?"
+        knowledge: "Tiêu chí thực nghiệm chọn Graph DB chuyên dụng vs RDBMS (Recursive CTE) / Document: đo p95/p99 latency và độ phức tạp truy vấn ở độ sâu duyệt thực tế (2, 3, 5+ bước), kích thước vùng lân cận và tần suất thay đổi liên kết; nếu chỉ duyệt 1-2 bước cố định hoặc quy mô nhỏ, dùng RDBMS/Document sẵn có thường giảm gánh nặng vận hành hệ mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Phân vùng (Sharding) và nhân bản dữ liệu (Replication)"
+    questions:
+      - index: 0
+        question: "Bạn xác định khóa phân vùng hoặc shard key dựa trên tính phân bố, độ biến động và mẫu truy cập như thế nào?"
+        knowledge: "Ba tiêu chí chọn Shard Key tối ưu: High Cardinality & Uniform Distribution (đủ giá trị phân biệt để chia đều dung lượng và tải ghi), Immutability / Low Volatility (tránh đổi giá trị làm phải di chuyển bản ghi giữa các shard), và Query Isolation (khớp với khóa lọc phổ biến nhất để gom các truy vấn liên quan vào một shard thay vì scatter-gather)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích cách consistent hashing hoặc cơ chế định tuyến shard giúp phân phối dữ liệu và yêu cầu ra sao?"
+        knowledge: "Cơ chế Consistent Hashing (hash ring với virtual nodes) và Metadata-based Routing (range/hash table): khi thêm hoặc bớt một node vật lý, Consistent Hashing chỉ yêu cầu di chuyển khoảng 1/N khóa lân cận thay vì băm lại toàn bộ dữ liệu như phép chia lấy dư (hash % N), đồng thời virtual nodes giúp san đều phần dữ liệu khi năng lực phần cứng hoặc phân bố khóa chưa đồng nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn dự đoán các vấn đề phát sinh khi thêm node hoặc tái phân bố shard trên cụm đang chịu tải như thế nào?"
+        knowledge: "Rủi ro vận hành khi Rebalancing / Resharding dưới tải cao: dòng dữ liệu di chuyển nền tiêu tốn mạnh băng thông mạng, disk I/O và CPU làm tăng độ trễ p99 của lưu lượng sản xuất; có thể xuất hiện lỗi định tuyến tạm thời (stale routing table ở client) hoặc tắc nghẽn nếu điều tiết tốc độ stream dữ liệu (throttling) không phù hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế khóa và chiến lược phân vùng cho dữ liệu có tenant lớn nhỏ rất khác nhau như thế nào?"
+        knowledge: "Giải quyết lệch tải Multi-Tenant (Noisy Neighbor / Whale Tenant): nếu dùng trực tiếp tenant_id làm shard key, tenant khổng lồ sẽ làm tràn một shard; giải pháp gồm dùng khóa ghép (tenant_id + bucket/entity_id) cho phép tenant lớn trải rộng qua nhiều shard (hoặc chỉ áp dụng salt/bucket cho riêng whale tenant), kết hợp tách riêng cụm/shard chuyên biệt cho khách hàng cực lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt replication và sharding về mục đích tăng khả năng sẵn sàng, dung lượng và thông lượng như thế nào?"
+        knowledge: "Phân tách hai khái niệm phân tán: Replication (sao chép cùng dữ liệu lên nhiều node để tăng High Availability, khả năng chịu lỗi mất node và mở rộng thông lượng đọc, nhưng không tăng dung lượng lưu trữ hiệu dụng tổng); Sharding (chia dữ liệu thành các mảnh rời nhau trên nhiều node để mở rộng dung lượng lưu trữ và thông lượng ghi vượt giới hạn một máy)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định giới hạn của việc tăng replica nếu ứng dụng bị nghẽn bởi thao tác ghi hoặc khóa dữ liệu như thế nào?"
+        knowledge: "Điểm bão hòa của Read Replicas: mọi replica đều phải tiếp nhận và áp dụng lại toàn bộ luồng ghi từ leader/primary; khi tải ghi quá lớn hoặc có xung đột khóa cục bộ, việc thêm replica không những không tăng tốc độ ghi mà còn làm tăng độ trễ replication lag, chi phí đồng bộ mạng ở leader và chi phí đồng thuận nếu dùng quorum."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Tính nhất quán phân tán, CAP/PACELC và xử lý xung đột"
+    questions:
+      - index: 0
+        question: "Bạn giải thích CAP theorem trong bối cảnh phân vùng mạng thực tế mà hệ thống phải tiếp tục xử lý yêu cầu như thế nào?"
+        knowledge: "Bản chất thực tế của định lý CAP: trong hệ phân tán, phân vùng mạng (Partition - P) là sự cố không thể tránh khỏi, nên lựa chọn thực chất chỉ diễn ra khi P xảy ra giữa Consistency (CP: từ chối phục vụ hoặc trả lỗi ở nhánh bị cô lập để bảo đảm mọi người dùng thấy cùng dữ liệu mới nhất) và Availability (AP: mọi node còn sống vẫn trả lời yêu cầu dù có thể trả dữ liệu cũ tạm thời)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn dùng PACELC để cân nhắc độ trễ và tính nhất quán khi mạng hoạt động bình thường như thế nào?"
+        knowledge: "Mô hình mở rộng PACELC (nếu có Partition chọn A hoặc C; Else khi mạng bình thường chọn Latency hoặc Consistency): giúp đánh giá hành vi hệ thống ở 99,9% thời gian vận hành bình thường — ví dụ chọn PC/EC (nhất quán chặt kể cả khi không có lỗi mạng, chấp nhận độ trễ đồng bộ qua mạng) hay PA/EL (ưu tiên độ trễ đọc/ghi cục bộ thấp bằng bất đồng bộ, chấp nhận eventual consistency)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt strong consistency, eventual consistency và các bảo đảm nhất quán theo phiên qua tình huống nghiệp vụ nào?"
+        knowledge: "Phổ các mức độ nhất quán: Strong Consistency / Linearizability (mọi người dùng đọc thấy bản ghi mới nhất ngay sau khi ghi hoàn tất — cần cho số dư/tồn kho), Eventual Consistency (các bản sao hội tụ dần theo thời gian — đủ cho lượt thích/bình luận), và Session Guarantees ở giữa như Read-Your-Writes (người vừa đăng bài phải thấy bài của mình) hoặc Monotonic Reads (không bị đọc ngược về quá khứ khi chuyển replica)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi thao tác ghi đã thành công nhưng lượt đọc tiếp theo chưa thấy dữ liệu mới, bạn chẩn đoán nguyên nhân và xử lý ra sao?"
+        knowledge: "Nguyên nhân phổ biến của lỗi không đọc được dữ liệu vừa ghi: đọc từ replica chưa kịp đồng bộ (replication lag), thiết lập quorum chưa thỏa R + W > N, cơ chế cập nhật chỉ mục gần thời gian thực (NRT refresh), hoặc lớp cache chưa được làm mới/xóa; giải pháp gồm định tuyến đọc sau khi ghi về leader/primary, tăng mức nhất quán đọc (quorum/session token) hoặc đọc trực tiếp từ nguồn gốc theo ID."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn cơ chế quorum đọc và ghi theo mục tiêu nhất quán, độ trễ và khả năng chịu lỗi như thế nào?"
+        knowledge: "Cơ chế Dynamo-style Quorum với N bản sao, W nút xác nhận ghi và R nút tham gia đọc: điều kiện W + R > N bảo đảm tập đọc và tập ghi luôn giao nhau ít nhất một bản sao mới nhất; cân chỉnh tỷ lệ (ví dụ ghi nặng dùng W=1, R=N; đọc nặng dùng W=N, R=1; cân bằng dùng W=2, R=2 với N=3) theo SLA độ trễ và ngưỡng chịu lỗi mất node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Trong hệ multi-leader hoặc ghi đồng thời trên nhiều replica, bạn giải quyết xung đột dữ liệu theo quy tắc nghiệp vụ nào?"
+        knowledge: "Chiến lược Conflict Resolution khi ghi phân tán đồng thời: Last-Write-Wins (LWW theo timestamp — đơn giản nhưng rủi ro mất cập nhật âm thầm do lệch đồng hồ NTP/clock skew), Vector Clocks / Version Vectors (phát hiện ghi đồng thời giữ lại các nhánh anh em siblings để tầng ứng dụng hợp nhất theo nghiệp vụ như gộp giỏ hàng), và CRDTs (kiểu dữ liệu hội tụ tự động không xung đột cho bộ đếm/tập hợp)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế phiên bản dữ liệu hoặc optimistic concurrency control để tránh ghi đè mất cập nhật như thế nào?"
+        knowledge: "Cơ chế Optimistic Concurrency Control (CAS / Conditional Write): gắn trường version hoặc ETag cho mỗi bản ghi; khi cập nhật, gửi kèm điều kiện `WHERE version = current_version` và tăng version lên +1 một cách nguyên tử; nếu số bản ghi bị ảnh hưởng bằng 0 (xung đột ghi xen ngang), ứng dụng đọc lại trạng thái mới nhất và thử lại hoặc báo xung đột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt tính nguyên tử trong một bản ghi, một partition và nhiều bản ghi phân tán khi thiết kế transaction như thế nào?"
+        knowledge: "Ba phạm vi nguyên tử hóa trong NoSQL: Single-Record Atomicity (mọi hệ NoSQL đều hỗ trợ cập nhật nguyên tử trong một document/hàng), Single-Partition Transaction (nhiều dòng trong cùng một partition trên một node/shard chạy nhanh), và Distributed Multi-Partition Transaction (đòi hỏi 2PC/Paxos/Raft qua mạng nên tốn độ trễ và dễ tranh chấp khóa, cần thiết kế mô hình dữ liệu để hạn chế tối đa)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xây dựng quy trình bù trừ và idempotency khi một nghiệp vụ phải cập nhật nhiều nguồn dữ liệu không có transaction chung như thế nào?"
+        knowledge: "Mẫu kiến trúc nhất quán cuối cùng đa dịch vụ/đa kho dữ liệu: sử dụng Saga Pattern (chuỗi bước cục bộ kèm giao dịch bù trừ compensating action khi có bước thất bại), Transactional Outbox Pattern (ghi sự kiện đồng bộ vào cùng giao dịch cục bộ trước khi phát sang broker), và yêu cầu mọi bước xử lý đều phải idempotent thông qua idempotency key để an toàn khi retry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân loại những tình huống chấp nhận dữ liệu cũ tạm thời và những tình huống bắt buộc đọc được ghi mới nhất dựa trên tiêu chí nghiệp vụ nào?"
+        knowledge: "Phân loại theo chi phí rủi ro kinh doanh: chấp nhận Eventual Consistency khi sai lệch tạm thời không gây thiệt hại tài chính hay vi phạm pháp lý (lượt xem, gợi ý, danh mục mô tả, thống kê); bắt buộc Strong/Read-Your-Writes Consistency khi liên quan tới quyền truy cập/thu hồi token, số dư tiền, giữ chỗ tài nguyên giới hạn hoặc phản hồi ngay sau thao tác chỉnh sửa của chính người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn lập kịch bản thử nghiệm phân vùng mạng, replica chậm hoặc node mất kết nối để xác nhận hành vi nhất quán ra sao?"
+        knowledge: "Kỹ thuật Chaos / Fault Injection Testing (tương tự Jepsen hoặc Toxiproxy/Chaos Mesh): chủ động tiêm độ trễ mạng bất đối xứng, cắt liên kết giữa leader và một phần replica, hoặc dừng đột ngột node trong khi chạy tải ghi/đọc kiểm chứng bất biến (invariants) để xác nhận liệu hệ thống có mất dữ liệu đã ack, đọc dữ liệu cũ hay bị split-brain như tài liệu cam kết hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Lựa chọn hệ quản trị NoSQL và kiểm thử tải thực tế"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng tiêu chí lựa chọn giữa kho khóa–giá trị, tài liệu, cột rộng và đồ thị cho hệ thống gợi ý, thương mại hoặc phân tích sự kiện như thế nào?"
+        knowledge: "Ánh xạ bài toán thực tế sang họ NoSQL: Thương mại điện tử thường kết hợp Document (catalog linh hoạt) + Key-Value (session/giỏ hàng/cache) + Search; Phân tích sự kiện/IoT tần suất ghi lớn dùng Wide-Column/Time-Series; Hệ thống gợi ý/chống gian lận duyệt liên kết sâu dùng Graph kết hợp Vector/Key-Value — luôn chọn theo mẫu truy cập chi phối và chi phí vận hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đánh giá tính phù hợp của một sản phẩm NoSQL dựa trên truy vấn, công cụ vận hành, SDK, backup và giới hạn dịch vụ như thế nào?"
+        knowledge: "Khung đánh giá công nghệ toàn diện ngoài benchmark tốc độ: độ trưởng thành của mô hình truy vấn/chỉ mục, chất lượng SDK chính thức (hỗ trợ async, connection pool, cluster routing), công cụ giám sát/backup/restore không gián đoạn, giới hạn cứng (kích thước document/item tối đa, số lượng chỉ mục phụ, băng thông shard) và năng lực vận hành của đội ngũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định khối lượng dữ liệu, tốc độ tăng trưởng và kích thước bản ghi đại diện trước khi thử nghiệm sản phẩm như thế nào?"
+        knowledge: "Mô hình hóa dung lượng (Capacity Modeling) trước khi benchmark: ước lượng số lượng bản ghi hiện tại và dự kiến 1-3 năm, phân bố kích thước payload trung bình và p99, kích thước các tập con nóng (working set size) so với tổng dung lượng đĩa, để bảo đảm môi trường test không bị sai lệch do toàn bộ dữ liệu test nằm lọt trong RAM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế workload kiểm thử có tỷ lệ đọc/ghi, phân bố khóa và mức đồng thời giống production như thế nào?"
+        knowledge: "Thiết kế Workload thực tế (như dùng YCSB hoặc script tải tùy biến): mô phỏng đúng tỷ lệ CRUD, trộn cả truy vấn phức tạp/cập nhật mảng bên cạnh đọc đơn giản, áp dụng phân bố truy cập Zipfian (20% khóa nóng chiếm 80% lưu lượng) thay vì Uniform đều tăm tắp, và chạy đủ lâu để kích hoạt các cơ chế nền (compaction, GC, cache eviction)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn chọn các chỉ số throughput, p95/p99 latency, tỷ lệ lỗi và mức dùng tài nguyên để đánh giá phương án NoSQL ra sao?"
+        knowledge: "Bộ chỉ số nghiệm thu benchmark: thông lượng bền vững (ops/sec) tại điểm chưa bão hòa, phân vị độ trễ đuôi p95/p99/p99.9 (tránh chỉ nhìn giá trị trung bình), tỷ lệ lỗi timeout/rejected/throttled, mức bão hòa CPU/RAM/Disk IOPS/Network và biên độ suy giảm hiệu năng khi một node gặp sự cố (degraded mode)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt giới hạn hiệu năng của ứng dụng khách, mạng và cơ sở dữ liệu trong kết quả benchmark như thế nào?"
+        knowledge: "Kiểm soát tính hợp lệ của benchmark (tránh đo nhầm bottleneck từ load generator): theo dõi CPU/GC/thread pool/connection pool của máy sinh tải, đo độ trễ server-side so với client-side, kiểm tra băng thông mạng/PPS và hiện tượng Coordinated Omission (công cụ đo bỏ qua thời gian chờ trong hàng đợi khi hệ thống khựng lại)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn dùng dữ liệu lệch phân bố và hot partition trong benchmark để phát hiện giới hạn mà tải đồng đều che giấu ra sao?"
+        knowledge: "Kiểm thử Skewed Workload: phân bố đều (uniform) chia tải hoàn hảo qua N shard cho kết quả đẹp giả tạo; bằng cách cố tình dồn lưu lượng vào một vài partition/key nóng theo phân bố Zipfian hoặc kịch bản flash-sale, bài test phơi bày ngay giới hạn thông lượng đơn node, điểm nóng khóa và khả năng kích hoạt cơ chế điều tiết (throttling) của engine."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn so sánh độ trễ và thông lượng khi thay đổi consistency level hoặc số replica trong một bài kiểm thử như thế nào?"
+        knowledge: "Thực nghiệm đo chi phí của tính nhất quán (Cost of Consistency): giữ nguyên cấu hình phần cứng và workload, thay đổi lần lượt cấu hình đọc/ghi (ví dụ ONE -> LOCAL_QUORUM -> ALL, hoặc Replication Factor 1 -> 3, hoặc triển khai liên vùng Multi-AZ) để định lượng rõ mức tăng p99 latency và suy giảm thông lượng tối đa cho từng cấp bảo đảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đo tác động của compaction, garbage collection, rebalance và backup lên hiệu năng khi hệ thống đang chịu tải ra sao?"
+        knowledge: "Kiểm thử ổn định dài hạn (Soak Test / Background Interference): chạy tải liên tục qua nhiều chu kỳ để ghi nhận gai độ trễ (latency spikes) do các tác vụ nền tất yếu như LSM compaction, Stop-the-World GC, chụp snapshot sao lưu hoặc thêm/thay thế node gây rebalance shard, từ đó kiểm chứng mức dự phòng tài nguyên (headroom) cần thiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Vận hành, bảo mật, chuyển đổi và nghiệm thu hệ thống NoSQL"
+    questions:
+      - index: 0
+        question: "Bạn lập kế hoạch sao lưu và khôi phục cho hệ phân tán để bảo đảm bản sao có thể phục hồi nhất quán như thế nào?"
+        knowledge: "Thách thức Backup phân tán: mỗi shard giữ một phần dữ liệu thay đổi liên tục nên chụp lệch thời gian giữa các node có thể gây lệch tham chiếu; cần dùng công cụ snapshot phối hợp cấp cụm (như snapshot per-shard + ghi nhận trạng thái đồng nhất/WAL point-in-time), lưu trữ ngoại vi tách biệt cụm chính và diễn tập khôi phục định kỳ để kiểm chứng RPO/RTO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn theo dõi replication lag, dung lượng shard, hot key, lỗi timeout và độ trễ truy vấn để phát hiện nghẽn NoSQL ra sao?"
+        knowledge: "Giám sát vận hành NoSQL đa tầng: theo dõi độ trễ đồng bộ bản sao (replication lag), độ lệch kích thước giữa các shard/partition, tỷ lệ cache miss/eviction, số lượng tombstone quét qua, độ sâu hàng đợi đọc/ghi, tỷ lệ timeout/retry phía client và p99 latency theo từng mẫu truy vấn để phát hiện sớm nút cổ chai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm soát TTL, compaction, retention và tốc độ tăng dung lượng để tránh hệ thống cạn đĩa như thế nào?"
+        knowledge: "Quản trị vòng đời lưu trữ tránh cạn đĩa: cấu hình TTL hoặc chính sách lưu trữ (retention/archiving) cho dữ liệu sự kiện tăng liên tục, giữ mức dùng đĩa an toàn dưới ngưỡng cho phép để dành không gian trống cho quá trình compaction (đặc biệt Size-Tiered Compaction cần tới 50% đĩa trống) và giám sát tốc độ tăng trưởng ròng hàng ngày."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn tổ chức xác thực, phân quyền và mã hóa dữ liệu khi cơ sở dữ liệu NoSQL chạy trên nhiều node hoặc nhiều vùng như thế nào?"
+        knowledge: "Bảo mật cụm NoSQL phân tán: bật mã hóa đường truyền (TLS/mTLS) cho cả giao tiếp client-to-node lẫn liên lạc nội bộ node-to-node xuyên vùng, áp dụng xác thực mạnh và RBAC phân quyền chi tiết theo từng namespace/collection/tiền tố khóa, mã hóa dữ liệu trên đĩa (Encryption at Rest) kèm quản lý khóa KMS và cô lập mạng trong private subnet."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định rủi ro từ việc dùng nhiều hệ quản trị NoSQL trong cùng kiến trúc và cách giảm chi phí đồng bộ dữ liệu như thế nào?"
+        knowledge: "Đánh đổi của Polyglot Persistence (dùng đồng thời nhiều DB chuyên biệt): tối ưu hiệu năng từng bài toán nhưng làm tăng mạnh độ phức tạp vận hành, rủi ro trôi dữ liệu (data drift) giữa các kho và chi phí đào tạo nhân sự; chỉ tách kho mới khi chứng minh kho hiện tại không đáp ứng được, dùng một nguồn sự thật duy nhất (SoR) và đồng bộ bất đồng bộ có kiểm soát qua CDC/Outbox."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi hệ thống gặp lỗi đọc hoặc ghi sau failover, bạn thu thập bằng chứng nào để phân biệt lỗi định tuyến, replica và client retry?"
+        knowledge: "Điều tra sự cố hậu Failover theo 3 lớp: kiểm tra topology và trạng thái thành viên phía cluster (node nào giữ primary/leader mới, replica lag/trạng thái phân bổ shard), kiểm tra bảng định tuyến của client/driver (client còn cache IP node cũ hay chưa làm mới metadata, đọc từ replica chưa kịp đồng bộ), và rà log client về cấu hình timeout, circuit breaker và hành vi retry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế phương án chuyển đổi từ cơ sở dữ liệu hiện tại sang NoSQL với backfill, dual-write và kiểm chứng dữ liệu như thế nào?"
+        knowledge: "Lộ trình di trú dữ liệu không gián đoạn (Zero-Downtime Migration): triển khai lớp ghi kép (dual-write hoặc CDC đồng bộ liên tục sang kho NoSQL mới với thao tác idempotent), chạy backfill dữ liệu lịch sử theo lô nhỏ có kiểm soát tải, bật Shadow Read đối chiếu kết quả giữa nguồn cũ và kho mới để chứng minh khớp dữ liệu trước khi cắt luồng đọc chính thức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xây dựng tiêu chí chấp nhận cuối cùng nào để chứng minh một lựa chọn NoSQL đáp ứng tải thực tế, mức nhất quán và khả năng phục hồi?"
+        knowledge: "Bộ tiêu chí nghiệm thu Production Readiness cho hệ thống NoSQL: đạt thông lượng và p99 latency dưới tải lệch Zipfian thực tế, kiểm chứng hành vi nhất quán và xử lý xung đột qua kịch bản tiêm lỗi/failover (chaos test), xác minh quy trình sao lưu/khôi phục đạt RPO/RTO cam kết, và đầy đủ cảnh báo giám sát bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,304 @@
+quiz:
+  - groupID: 1
+    groupName: "Phân biệt dịch vụ lưu trữ Object, Block và File"
+    questions:
+      - index: 0
+        question: "Ứng dụng cần lưu ảnh sản phẩm và nhật ký dạng tệp, tải từng đối tượng bằng HTTP theo khóa và không sửa ngẫu nhiên từng khối. Nên dùng loại lưu trữ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Block volume gắn vào máy ảo theo thiết bị."
+            explanation: "Sai. Block volume gắn như ổ đĩa thô vào một máy ảo để định dạng hệ thống tệp và phục vụ đọc/ghi theo khối ngẫu nhiên, không truy cập trực tiếp từng đối tượng qua HTTP theo khóa."
+          - id: B
+            answer: "File share truy cập qua thư mục NFS/SMB."
+            explanation: "Sai. File share dùng giao thức NFS/SMB theo cấu trúc thư mục phân cấp cho máy chủ gắn kết, không tối ưu cho truy cập từng đối tượng qua HTTP API theo khóa ở quy mô lớn."
+          - id: C
+            answer: "Object storage dùng API theo khóa."
+            explanation: "Đúng. Object storage lưu dữ liệu thành từng đối tượng kèm metadata, truy cập trực tiếp qua HTTP/HTTPS API theo khóa (key) và phù hợp với tệp tĩnh như ảnh, nhật ký không sửa ngẫu nhiên từng khối."
+          - id: D
+            answer: "Ổ đĩa tạm gắn trực tiếp với máy chủ."
+            explanation: "Sai. Ổ đĩa tạm (ephemeral/instance store) gắn trực tiếp với máy chủ vật lý sẽ mất dữ liệu khi dừng hoặc thay thế máy ảo và không cung cấp giao diện HTTP theo khóa."
+        correctAnswerId: C
+      - index: 1
+        question: "Cơ sở dữ liệu giao dịch trên một máy ảo cần hệ thống tệp, truy cập ngẫu nhiên theo khối với độ trễ thấp. Nên chọn loại lưu trữ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Block volume với IOPS và độ trễ phù hợp."
+            explanation: "Đúng. Block volume cung cấp thiết bị khối độ trễ thấp, hỗ trợ định dạng hệ thống tệp chuẩn và tùy chọn IOPS cao, đáp ứng tốt thao tác đọc/ghi ngẫu nhiên của cơ sở dữ liệu giao dịch trên một máy ảo."
+          - id: B
+            answer: "Object bucket truy cập bằng API theo khóa."
+            explanation: "Sai. Object bucket truy cập qua HTTP REST API ở mức toàn bộ đối tượng, độ trễ cao hơn và không hỗ trợ ghi đè từng khối ngẫu nhiên hay gắn làm hệ thống tệp cho cơ sở dữ liệu giao dịch."
+          - id: C
+            answer: "File share cho nhiều máy khách cùng truy cập."
+            explanation: "Sai. File share qua mạng (NFS/SMB) ưu tiên chia sẻ thư mục giữa nhiều máy khách nên thường có độ trễ cao hơn và không tối ưu cho thao tác ghi ngẫu nhiên hiệu năng cao bằng block volume chuyên dụng."
+          - id: D
+            answer: "Lớp archive tối ưu giữ dữ liệu lâu dài."
+            explanation: "Sai. Lớp archive thiết kế cho lưu trữ dài hạn, hiếm truy cập với thời gian khôi phục tính bằng phút đến giờ, không thể chạy cơ sở dữ liệu giao dịch thời gian thực."
+        correctAnswerId: A
+      - index: 2
+        question: "Ba máy Linux cần cùng đọc và ghi một thư mục dùng chung với quyền POSIX và giao thức NFS. Giải pháp nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Object bucket tải tệp qua URL và REST API."
+            explanation: "Sai. Object bucket làm việc qua REST API theo từng đối tượng chứ không gắn kết như hệ thống tệp dùng chung hỗ trợ quyền POSIX và giao thức NFS cho các tiến trình Linux."
+          - id: B
+            answer: "Block volume không có giao diện chia sẻ tệp."
+            explanation: "Sai. Block volume thông thường chỉ gắn vào một máy ảo tại một thời điểm và không có lớp quản lý giao thức NFS hay khóa tệp để nhiều máy Linux cùng đọc ghi đồng thời một thư mục."
+          - id: C
+            answer: "Snapshot volume tạo bản chụp theo lịch."
+            explanation: "Sai. Snapshot là cơ chế sao lưu trạng thái đĩa theo thời điểm, không phải dịch vụ lưu trữ dùng chung trực tiếp qua NFS cho nhiều máy Linux truy cập đồng thời."
+          - id: D
+            answer: "Dịch vụ file share hỗ trợ NFS và POSIX."
+            explanation: "Đúng. Dịch vụ file share hỗ trợ NFS và chuẩn quyền POSIX cho phép nhiều máy ảo Linux gắn kết cùng một thư mục mạng để đọc, ghi đồng thời với ngữ nghĩa hệ thống tệp thống nhất."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Chính sách vòng đời và quản lý phiên bản"
+    questions:
+      - index: 0
+        question: "Hồ sơ PDF được đọc nhiều trong 30 ngày đầu, sau đó rất hiếm và chấp nhận phục hồi chậm. Biện pháp nào phù hợp để giảm chi phí lưu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo thêm bản sao ở lớp truy cập thường xuyên."
+            explanation: "Sai. Tạo thêm bản sao ở lớp truy cập thường xuyên làm tăng gấp đôi dung lượng tính phí ở mức giá cao thay vì giảm chi phí lưu trữ cho dữ liệu ít đọc."
+          - id: B
+            answer: "Dùng lifecycle chuyển sang lớp ít truy cập."
+            explanation: "Đúng. Chính sách vòng đời (lifecycle) tự động chuyển đối tượng sau 30 ngày sang lớp ít truy cập có đơn giá lưu trữ mỗi GB thấp hơn, phù hợp với hồ sơ hiếm đọc và chấp nhận phục hồi chậm."
+          - id: C
+            answer: "Giữ mọi đối tượng mãi ở lớp truy cập nóng."
+            explanation: "Sai. Giữ toàn bộ tệp ở lớp truy cập nóng khiến chi phí lưu trữ mỗi GB luôn ở mức cao dù tần suất đọc sau 30 ngày rất thấp."
+          - id: D
+            answer: "Tăng số phiên bản lưu giữ không giới hạn."
+            explanation: "Sai. Giữ không giới hạn các phiên bản cũ làm phình dung lượng lưu trữ và tăng chi phí, không phải cơ chế hạ tầng chi phí theo tần suất truy cập."
+        correctAnswerId: B
+      - index: 1
+        question: "Một hóa đơn trong bucket bị ghi đè nhầm; cần lấy lại nội dung trước khi ghi đè mà không phục hồi từ backup. Nên bật cơ chế nào trước đó?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã hóa phía server cho toàn bộ bucket."
+            explanation: "Sai. Mã hóa phía server chỉ bảo vệ dữ liệu khỏi truy cập trái phép ở tầng lưu trữ vật lý, không lưu lại nội dung trước khi đối tượng bị ghi đè."
+          - id: B
+            answer: "Sao chép trạng thái hiện tại sang vùng khác."
+            explanation: "Sai. Nếu chỉ sao chép trạng thái hiện tại mà không có lịch sử phiên bản, thao tác ghi đè nhầm ở nguồn cũng có thể phản ánh sang bản sao và làm mất nội dung cũ."
+          - id: C
+            answer: "Bộ nhớ đệm để giảm lượt đọc đối tượng."
+            explanation: "Sai. Bộ nhớ đệm (cache) chỉ tạm lưu bản sao gần đây để tăng tốc độ đọc và sẽ hết hạn hoặc bị làm mới, không đảm bảo khôi phục an toàn nội dung trước khi ghi đè."
+          - id: D
+            answer: "Versioning để giữ lại các phiên bản cũ."
+            explanation: "Đúng. Bật Versioning giúp bucket giữ lại các phiên bản trước mỗi lần ghi đè hoặc xóa, cho phép lấy lại chính xác phiên bản hóa đơn cũ ngay trong bucket mà không cần khôi phục từ backup."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Kiểm soát quyền truy cập và mã hóa dữ liệu"
+    questions:
+      - index: 0
+        question: "Cần phục vụ ảnh qua CDN nhưng chỉ danh tính của CDN được đọc dữ liệu ở bucket gốc, không cho người dùng truy cập trực tiếp. Nên cấu hình gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn bucket bằng CORS của tên miền CDN."
+            explanation: "Sai. CORS chỉ kiểm soát quyền trình duyệt gọi tài nguyên khác nguồn (cross-origin), không chặn được người dùng hoặc công cụ khác truy cập trực tiếp vào URL gốc của bucket."
+          - id: B
+            answer: "Giới hạn bucket bằng DNS trỏ tới tên CDN."
+            explanation: "Sai. Trỏ DNS tới tên CDN chỉ điều hướng tên miền công khai qua CDN, nhưng nếu bucket vẫn mở quyền đọc công khai thì người dùng vẫn có thể gọi thẳng endpoint gốc của bucket."
+          - id: C
+            answer: "Giới hạn bucket policy cho danh tính CDN."
+            explanation: "Đúng. Cấu hình bucket policy chỉ cấp quyền đọc cho danh tính dịch vụ CDN và từ chối truy cập công khai trực tiếp, đảm bảo mọi yêu cầu tới dữ liệu gốc phải đi qua CDN."
+          - id: D
+            answer: "Giới hạn bucket bằng chuyển hướng HTTPS CDN."
+            explanation: "Sai. Quy tắc chuyển hướng HTTPS không giới hạn danh tính được phép đọc dữ liệu, nên người dùng vẫn có thể tải đối tượng trực tiếp từ bucket nếu quyền đọc vẫn mở."
+        correctAnswerId: C
+      - index: 1
+        question: "Ứng dụng tải tệp từ máy khách lên object storage; yêu cầu ngăn nghe lén dữ liệu trên đường truyền. Cơ chế nào giải quyết trực tiếp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bắt buộc HTTPS/TLS khi tải dữ liệu lên."
+            explanation: "Đúng. Bắt buộc sử dụng HTTPS/TLS mã hóa luồng dữ liệu trên đường truyền giữa máy khách và dịch vụ object storage, ngăn chặn trực tiếp hành vi nghe lén hoặc chỉnh sửa gói tin trên mạng."
+          - id: B
+            answer: "Bật mã hóa bằng KMS cho đối tượng đã lưu."
+            explanation: "Sai. Mã hóa bằng KMS tại server chỉ bảo vệ dữ liệu sau khi dịch vụ lưu trữ đã nhận được tệp (data at rest), không ngăn nghe lén trên đường truyền nếu máy khách gửi qua HTTP không mã hóa."
+          - id: C
+            answer: "Bật kiểm tra checksum trên từng đối tượng."
+            explanation: "Sai. Checksum giúp kiểm tra tính toàn vẹn dữ liệu không bị sai lệch bit khi truyền, nhưng không mã hóa nội dung nên vẫn có thể bị nghe lén trên đường truyền."
+          - id: D
+            answer: "Tạo snapshot bucket sau mỗi lần tải lên."
+            explanation: "Sai. Snapshot bucket chỉ tạo điểm khôi phục dữ liệu đã lưu tại server, không bảo mật kênh truyền khi ứng dụng đang tải tệp lên."
+        correctAnswerId: A
+      - index: 2
+        question: "Bucket lưu hồ sơ nhân sự, tổ chức cần tự quản lý quyền dùng khóa, lịch xoay vòng và nhật ký thao tác khóa. Chọn cách mã hóa nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã hóa phía server bằng khóa do khách quản lý."
+            explanation: "Đúng. Mã hóa phía server bằng khóa do khách hàng quản lý (Customer-Managed Key trên KMS) cho phép tự định nghĩa chính sách dùng khóa, cấu hình lịch xoay vòng và theo dõi nhật ký kiểm toán thao tác khóa."
+          - id: B
+            answer: "Mã hóa phía server bằng khóa mặc định hệ thống."
+            explanation: "Sai. Khóa mặc định do hệ thống đám mây quản lý hoàn toàn ẩn chi tiết phân quyền dùng khóa, không cho tổ chức tự thiết lập lịch xoay vòng hay thu hồi quyền trực tiếp trên khóa."
+          - id: C
+            answer: "Mã hóa đường truyền HTTPS khi gửi đối tượng."
+            explanation: "Sai. HTTPS chỉ mã hóa kênh truyền trong lúc gửi hoặc nhận đối tượng, không đáp ứng yêu cầu quản trị vòng đời khóa mã hóa dữ liệu lưu trữ tại bucket."
+          - id: D
+            answer: "Mã hóa ổ đĩa cục bộ của máy tải tệp."
+            explanation: "Sai. Mã hóa ổ đĩa cục bộ của máy gửi tệp không kiểm soát được khóa mã hóa và nhật ký sử dụng khóa khi hồ sơ đã nằm trên object storage."
+        correctAnswerId: A
+      - index: 3
+        question: "Ứng dụng di động cần quyền tải đúng một ảnh lên bucket trong 5 phút, không được giữ thông tin xác thực dài hạn. Giải pháp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhúng access key của tài khoản lưu trữ vào app."
+            explanation: "Sai. Nhúng access key dài hạn vào ứng dụng di động rất nguy hiểm vì người dùng có thể dịch ngược ứng dụng để lấy khóa và chiếm quyền truy cập rộng hơn mức cần thiết."
+          - id: B
+            answer: "Cấp URL ký trước giới hạn thao tác, thời hạn."
+            explanation: "Đúng. URL ký trước (pre-signed URL) được backend tạo với thời hạn 5 phút và giới hạn đúng thao tác tải lên một khóa đối tượng cụ thể, không cần lưu thông tin xác thực dài hạn trên điện thoại."
+          - id: C
+            answer: "Mở quyền ghi ẩn danh tạm thời trên toàn bucket."
+            explanation: "Sai. Mở quyền ghi ẩn danh trên toàn bucket khiến bất kỳ ai cũng có thể tải lên hoặc ghi đè dữ liệu tùy ý, gây rủi ro bảo mật và chi phí nghiêm trọng."
+          - id: D
+            answer: "Gắn file share SMB trực tiếp cho mọi điện thoại."
+            explanation: "Sai. Giao thức file share SMB không phù hợp để gắn trực tiếp từ thiết bị di động qua Internet và vẫn đòi hỏi thông tin xác thực hoặc mở mạng nội bộ."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Sao lưu, nhân bản và phục hồi dữ liệu"
+    questions:
+      - index: 0
+        question: "Cơ sở dữ liệu trên máy ảo dùng block volume; cần quay lại trạng thái trước khi có lệnh xóa nhầm trong DB. Biện pháp nào hữu ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng IOPS để giảm thời gian ghi của volume."
+            explanation: "Sai. Tăng IOPS chỉ cải thiện tốc độ đọc/ghi của volume hiện tại, không giúp khôi phục lại dữ liệu đã bị câu lệnh xóa nhầm thực thi."
+          - id: B
+            answer: "Bật nhân bản đồng bộ cho volume hiện tại."
+            explanation: "Sai. Nhân bản đồng bộ sẽ đồng bộ cả thao tác xóa nhầm sang bản sao theo thời gian thực nên không dùng để quay lại trạng thái trước khi xảy ra lỗi logic."
+          - id: C
+            answer: "Tăng số volume gắn vào cùng một máy ảo."
+            explanation: "Sai. Gắn thêm nhiều volume mới vào máy ảo không khôi phục được dữ liệu đã bị xóa trên volume đang chứa cơ sở dữ liệu."
+          - id: D
+            answer: "Chụp snapshot định kỳ và thử phục hồi dữ liệu."
+            explanation: "Đúng. Chụp snapshot định kỳ tạo các điểm khôi phục theo thời gian của block volume; kết hợp thử phục hồi định kỳ giúp tạo lại volume ở trạng thái trước khi chạy lệnh xóa nhầm và xác minh tính toàn vẹn."
+        correctAnswerId: D
+      - index: 1
+        question: "Bucket sao chép đối tượng bất đồng bộ sang vùng địa lý khác. Nếu vùng nguồn lỗi ngay sau khi ghi thành công, dữ liệu mới có thể thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn sẵn sàng tại đích vì sao chép đồng bộ."
+            explanation: "Sai. Đề bài nêu rõ cơ chế sao chép bất đồng bộ, nên dữ liệu không được cam kết ghi xong đồng thời ở cả hai vùng trước khi trả về thành công."
+          - id: B
+            answer: "Không thể đọc tại đích nếu chưa gắn CDN."
+            explanation: "Sai. Khả năng tồn tại và đọc được đối tượng ở bucket vùng đích phụ thuộc vào quá trình sao chép và quyền truy cập bucket, không phụ thuộc vào việc gắn CDN."
+          - id: C
+            answer: "Chưa có ở đích vì quá trình sao chép còn trễ."
+            explanation: "Đúng. Với sao chép bất đồng bộ, dữ liệu được ghi ở vùng nguồn trước rồi mới chuyển sang vùng đích sau một khoảng trễ (replication lag), nên nếu vùng nguồn hỏng ngay lập tức thì đối tượng mới có thể chưa kịp tới vùng đích."
+          - id: D
+            answer: "Luôn có ở đích nếu hai vùng dùng cùng lớp lưu trữ."
+            explanation: "Sai. Dùng cùng lớp lưu trữ ở hai vùng chỉ quy định mức giá và tính năng lưu, không làm biến mất độ trễ truyền dữ liệu của cơ chế sao chép bất đồng bộ."
+        correctAnswerId: C
+      - index: 2
+        question: "Kế hoạch khôi phục dữ liệu yêu cầu RPO bằng 15 phút. Chỉ số này biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thời gian tối đa để dịch vụ hoạt động lại."
+            explanation: "Sai. Thời gian tối đa để dịch vụ hoạt động trở lại sau sự cố là RTO (Recovery Time Objective), không phải RPO."
+          - id: B
+            answer: "Mức mất dữ liệu tối đa cho phép theo thời gian."
+            explanation: "Đúng. RPO (Recovery Point Objective) bằng 15 phút biểu thị lượng dữ liệu mất mát tối đa có thể chấp nhận được tính theo thời gian kể từ bản sao lưu hoặc nhân bản gần nhất trước sự cố."
+          - id: C
+            answer: "Thời hạn bắt buộc giữ mọi bản sao lưu tệp."
+            explanation: "Sai. Thời hạn bắt buộc lưu giữ các bản sao lưu được gọi là chính sách lưu giữ (retention policy), không phải chỉ số RPO."
+          - id: D
+            answer: "Thời gian cần để chuyển DNS qua vùng dự phòng."
+            explanation: "Sai. Thời gian chuyển hướng DNS sang vùng dự phòng là một phần của quá trình khôi phục dịch vụ liên quan đến RTO, không phản ánh mức mất dữ liệu RPO."
+        correctAnswerId: B
+      - index: 3
+        question: "Nhóm vận hành cân nhắc lớp archive cho tài liệu rất ít đọc và chấp nhận khôi phục trong vài giờ. Cần đánh giá tiêu chí nào trước khi chuyển lớp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đơn giá mỗi GB, bộ nhớ đệm CDN và cấu hình CORS."
+            explanation: "Sai. Lớp archive dùng cho dữ liệu lạnh ít truy cập nên bộ nhớ đệm CDN hay cấu hình CORS không phải tiêu chí đánh giá chính khi chuyển lớp lưu trữ."
+          - id: B
+            answer: "Hiệu năng IOPS ngẫu nhiên, kích thước block và NFS."
+            explanation: "Sai. IOPS ngẫu nhiên, kích thước block và giao thức NFS thuộc đặc tính của block/file storage cho dữ liệu hoạt động thường xuyên, không phải tiêu chí đánh giá lớp object archive."
+          - id: C
+            answer: "So thời gian khôi phục, phí lấy và kỳ hạn giữ."
+            explanation: "Đúng. Trước khi chuyển sang archive cần đánh giá thời gian khôi phục (restore time), phí truy xuất/lấy dữ liệu (retrieval fee) và thời gian lưu giữ tối thiểu (minimum retention) để tránh phạt phí xóa sớm hoặc chậm đáp ứng nghiệp vụ."
+          - id: D
+            answer: "Số kết nối đồng thời, tên miền riêng và bản ghi DNS."
+            explanation: "Sai. Số kết nối đồng thời, tên miền riêng và bản ghi DNS thuộc tầng mạng và phân phối ứng dụng, không quyết định tính phù hợp của lớp lưu trữ archive."
+        correctAnswerId: C
+      - index: 4
+        question: "Để tài khoản ứng dụng bị chiếm quyền không thể xóa cả dữ liệu đang chạy lẫn mọi bản sao lưu, thiết kế sao lưu nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ backup chung bucket và chung quyền ứng dụng."
+            explanation: "Sai. Lưu backup chung bucket và chung quyền với tài khoản ứng dụng khiến kẻ tấn công khi chiếm được tài khoản ứng dụng có thể xóa sạch cả dữ liệu gốc lẫn bản sao lưu."
+          - id: B
+            answer: "Lưu bản sao bất biến với quyền xóa tách biệt."
+            explanation: "Đúng. Lưu bản sao bất biến (immutable backup/object lock) kèm tài khoản hoặc chính sách quyền xóa tách biệt ngăn tài khoản ứng dụng bị xâm nhập sửa hoặc xóa bản sao lưu trước hạn bảo vệ."
+          - id: C
+            answer: "Tăng tốc độ sao lưu nhưng dùng chung quyền xóa."
+            explanation: "Sai. Tăng tốc độ sao lưu không giải quyết vấn đề phân tách quyền, nên kẻ chiếm quyền vẫn có thể xóa bản sao lưu nếu dùng chung quyền xóa."
+          - id: D
+            answer: "Đổi tên bucket thường xuyên và giữ nguyên quyền."
+            explanation: "Sai. Đổi tên bucket nhưng vẫn giữ nguyên quyền cho tài khoản ứng dụng không ngăn được thao tác liệt kê và xóa các bucket mà tài khoản đó có quyền."
+        correctAnswerId: B
+  - groupID: 5
+    groupName: "Đánh giá hiệu năng và chi phí lưu trữ"
+    questions:
+      - index: 0
+        question: "Hai máy ảo dùng chung file storage qua NFS nhưng truy cập dữ liệu chậm. Trước khi nâng gói lưu trữ, nên kiểm tra nhóm chỉ số nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thông lượng, IOPS, độ trễ và ngưỡng dịch vụ."
+            explanation: "Đúng. Cần kiểm tra thông lượng (throughput), IOPS, độ trễ (latency) và ngưỡng giới hạn/burst credit của dịch vụ file storage để xác định nút thắt nằm ở hạn mức gói lưu trữ hay cách ứng dụng đọc/ghi."
+          - id: B
+            answer: "Số bản ghi DNS đang trỏ tới các máy khách."
+            explanation: "Sai. Số bản ghi DNS trỏ tới máy khách không phản ánh hiệu năng đọc/ghi qua kết nối NFS giữa máy ảo và hệ thống file storage."
+          - id: C
+            answer: "Lượt truy cập CDN phục vụ website công khai."
+            explanation: "Sai. Lượt truy cập CDN phục vụ người dùng cuối là chỉ số tầng phân phối web công khai, không đo trực tiếp hiệu năng truy cập hệ thống tệp nội bộ qua NFS."
+          - id: D
+            answer: "Băng thông Internet từ máy ảo tới người dùng."
+            explanation: "Sai. Băng thông Internet ra ngoài không quyết định tốc độ giao tiếp NFS trong mạng riêng giữa các máy ảo và dịch vụ file storage."
+        correctAnswerId: A
+      - index: 1
+        question: "Ứng dụng sao chép object giữa hai region và trả tệp về người dùng qua Internet. Khi ước tính chi phí ngoài dung lượng lưu, cần tính gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phí IOPS volume cục bộ, bản ghi DNS và chứng chỉ TLS."
+            explanation: "Sai. Giá IOPS volume cục bộ, bản ghi DNS hay chứng chỉ TLS không phải khoản phí phát sinh theo lưu lượng truyền liên vùng và số lượng truy xuất của object storage."
+          - id: B
+            answer: "Phí gắn file share NFS, số vCPU và bộ nhớ máy chủ."
+            explanation: "Sai. File share NFS, vCPU và bộ nhớ máy chủ là chi phí hạ tầng tính toán và file storage khác, không phải chi phí vận hành phát sinh thêm của việc nhân bản và phân phối object."
+          - id: C
+            answer: "Phí mở cổng tường lửa, địa chỉ IP tĩnh và tên miền."
+            explanation: "Sai. Mở cổng tường lửa hay tên miền không phản ánh biến phí theo dung lượng truyền giữa hai region và lượt gọi API đọc/ghi đối tượng."
+          - id: D
+            answer: "Phí truyền liên vùng, egress và số lần request."
+            explanation: "Đúng. Ngoài dung lượng lưu trữ tại hai vùng, việc sao chép object liên vùng phát sinh phí truyền dữ liệu cross-region, trả tệp ra Internet phát sinh phí egress và mỗi thao tác PUT/GET/LIST đều tính phí theo số lần request."
+        correctAnswerId: D

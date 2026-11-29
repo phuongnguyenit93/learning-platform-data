@@ -1,0 +1,86 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Thiết kế SLI khả dụng và độ trễ theo trải nghiệm người dùng"
+    cases:
+      - index: 0
+        situation: "Một nền tảng đặt vé công bố SLO 99,9% cho chức năng hoàn tất đặt chỗ, nhưng dashboard hiện tính mọi phản hồi HTTP dưới 500 là thành công; trong đợt mở bán, nhiều yêu cầu trả HTTP 200 kèm trạng thái giữ chỗ thất bại, còn một số thanh toán bị từ chối hợp lệ do ngân hàng. Nhóm sản phẩm và SRE cần xác định yêu cầu đủ điều kiện đưa vào phép đo, phân biệt lỗi dịch vụ với kết quả nghiệp vụ bình thường và thiết kế SLI phản ánh khả năng đặt vé thực tế."
+        resolve: "Định nghĩa lại SLI khả dụng dựa trên kết quả nghiệp vụ thực tế thay vì chỉ dựa vào mã HTTP dưới 500: tính vào sự kiện tốt (good events) các lượt hoàn tất đặt chỗ hoặc các lượt bị từ chối hợp lệ do ngân hàng/thẻ của người dùng, và xếp vào lỗi dịch vụ mọi phản hồi HTTP 200 nhưng trả trạng thái giữ chỗ thất bại do nghẽn hệ thống hay lỗi phụ thuộc nội bộ. Đồng thời xác định chặt tập sự kiện hợp lệ (valid events) ở mẫu số bằng cách loại trừ lưu lượng bot bị chặn hoặc đầu vào sai định dạng ngay tại tầng biên, giúp SLI phản ánh trung thực khả năng đặt vé của khách hàng thật."
+        knowledge: "SLI khả dụng phải đo trải nghiệm thành công ở mức nghiệp vụ (good events trên valid events) thay vì chỉ kiểm tra mã giao vận HTTP. Việc phân tách rạch ròi lỗi dịch vụ với kết quả nghiệp vụ hợp lệ (như ngân hàng từ chối thanh toán) và nhận diện các lỗi ẩn sau HTTP 200 giúp ngăn tình trạng số liệu ảo che lấp sự cố thực tế trong giờ cao điểm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một API tìm kiếm sản phẩm có yêu cầu 95% lượt tìm kiếm hoàn tất trong 300 ms, nhưng công cụ giám sát chỉ xuất trung bình độ trễ của mỗi máy chủ theo phút. Sau khi bật cache, độ trễ trung bình giảm trong khi khách hàng ở khu vực xa vẫn phản ánh trang tìm kiếm tải chậm, đặc biệt với truy vấn không có trong cache; đội vận hành phải đánh giá vị trí đo, cách tổng hợp phân bố độ trễ, điều kiện lọc yêu cầu và ý nghĩa của ngưỡng SLO đối với người dùng."
+        resolve: "Thay thế chỉ số trung bình từng máy chủ bằng phân bố histogram độ trễ thu thập tại điểm gần người dùng nhất (CDN/API gateway hoặc telemetry phía client) rồi tính phân vị p95 toàn cục nhằm phản ánh cả độ trễ mạng của khách hàng ở xa. Phân tách SLI theo nhóm truy vấn trọng yếu (như cache hit và cache miss) và lọc bỏ các yêu cầu không hợp lệ để tốc độ cao của kết quả từ cache không che khuất độ trễ thực của truy vấn chạm cơ sở dữ liệu. Loại bỏ phép cộng trung bình các giá trị trung bình theo máy chủ vì không bảo toàn được ý nghĩa phân vị đối với trải nghiệm người dùng."
+        knowledge: "Giá trị độ trễ trung bình (mean) và trung bình của nhiều máy chủ không thể hiện được độ trễ đuôi (tail latency) mà người dùng ở xa hoặc nhóm truy vấn cache miss phải chịu. Để đánh giá đúng SLO phân vị (như p95 <= 300 ms), phép đo cần đặt gần biên người dùng, lưu dưới dạng histogram có thể gộp và phân tách theo lớp yêu cầu có đặc tính xử lý khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thiết kế SLI cho hệ thống dữ liệu bất đồng bộ"
+    cases:
+      - index: 0
+        situation: "Một hệ thống quản lý kho gửi sự kiện cập nhật tồn qua hàng đợi rồi xử lý bất đồng bộ để hiển thị trên website; API nhận sự kiện luôn trả thành công trong vài chục mili giây, nhưng giờ khuyến mại có hàng nghìn sự kiện tồn đọng khiến thông tin tồn kho khách hàng xem chậm hơn 20 phút. Nghiệp vụ mong muốn 99% thay đổi được phản ánh trong hai phút, song nhiều nguồn gửi sự kiện có đồng hồ lệch nhau; nhóm phải đánh giá cách định nghĩa SLI độ mới dữ liệu, lựa chọn mốc thời gian và xử lý sự kiện trễ, trùng hoặc thiếu."
+        resolve: "Không dùng độ trễ API tiếp nhận để đại diện cho chất lượng luồng bất đồng bộ; thiết kế SLI độ mới dữ liệu (data freshness) đo khoảng thời gian từ khi sự kiện được tiếp nhận vào hệ thống theo đồng hồ chuẩn hóa tập trung (server ingestion timestamp) đến lúc trạng thái tồn kho mới được cập nhật hiển thị trên website. Xử lý lệch đồng hồ giữa các nguồn gửi bằng mốc thời gian tại cổng tiếp nhận hoặc hiệu chỉnh đồng bộ NTP, đồng thời quy định rõ trong phép đo cách xử lý sự kiện tồn đọng quá ngưỡng hai phút, sự kiện đến trễ, bị mất hoặc bị gửi trùng để phản ánh đúng tỷ lệ dữ liệu mới thực tế."
+        knowledge: "Trong kiến trúc xử lý sự kiện bất đồng bộ, phản hồi nhanh ở API đầu vào không bảo đảm dữ liệu đầu cuối được cập nhật kịp thời. SLI độ mới (freshness) phải đo toàn chặng dựa trên mốc thời gian tin cậy không phụ thuộc đồng hồ thiết bị phân tán, và phải bao hàm cả tác động của độ trễ hàng đợi, thông điệp thất lạc hay trùng lặp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ đối soát giao dịch nhận thông điệp bất đồng bộ và đánh dấu hoàn thành ngay khi thông điệp được xác nhận khỏi hàng đợi; kiểm toán phát hiện vài giao dịch không có bản ghi đích và một số giao dịch bị ghi hai lần sau khi worker thử lại. Dashboard vẫn báo SLO xử lý 99,99% vì chỉ đếm thông điệp đã xác nhận, trong khi đối tác quan tâm dữ liệu đúng và đủ trước giờ chốt sổ; nhóm phải thiết kế phép đo chất lượng kết quả và ranh giới thời gian đánh giá mà không nhầm việc nhận thông điệp với hoàn tất nghiệp vụ."
+        resolve: "Tách chỉ số xác nhận hàng đợi (ack rate) thành metric vận hành nội bộ và thiết kế SLI chất lượng dữ liệu dựa trên kết quả đầu cuối tại hệ thống đích: một giao dịch chỉ được tính là đạt chuẩn khi tồn tại chính xác, duy nhất một bản ghi hợp lệ ở đích (đúng và đủ) trước giờ chốt sổ đối soát. Xây dựng cơ chế đối soát chéo giữa tập giao dịch nguồn với bản ghi đích để cấp số liệu cho SLI độ chính xác và độ đầy đủ, bổ sung khóa khử trùng lặp (idempotency) khi worker thử lại và thiết lập cửa sổ đánh giá khớp với mốc chốt sổ nghiệp vụ của đối tác."
+        knowledge: "Xác nhận thông điệp khỏi hàng đợi (message acknowledgement) chỉ phản ánh trạng thái trung gian của worker, hoàn toàn không chứng minh kết quả dữ liệu ở kho đích là đúng và đủ. Đối với luồng đối soát bất đồng bộ, SLI phải kiểm chứng tính đúng đắn (correctness) và đầy đủ (completeness) trên tập đầu ra thực tế trong ranh giới thời gian chốt sổ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Phân biệt SLI, SLO, SLA và quản trị error budget"
+    cases:
+      - index: 0
+        situation: "Một nhà cung cấp phần mềm ký SLA khả dụng 99,9% theo từng tháng dương lịch cho khách hàng doanh nghiệp, có quy định cụ thể về cửa sổ bảo trì, điểm đo và quyền yêu cầu tín dụng dịch vụ. Nội bộ lại đặt SLO 99,95% trên cửa sổ trượt 28 ngày, còn báo cáo bán hàng dùng tỷ lệ uptime của máy chủ thay cho khả dụng của API; sau một sự cố kéo dài qua nửa đêm cuối tháng, bộ phận pháp lý và SRE cần đối chiếu định nghĩa, kỳ tính, trường hợp loại trừ và nghĩa vụ hợp đồng với chỉ tiêu vận hành."
+        resolve: "Phân định rõ vai trò giữa hợp đồng pháp lý và mục tiêu vận hành: SLA (99,9% theo tháng dương lịch kèm điều khoản loại trừ bảo trì định kỳ, điểm đo thỏa thuận và quy tắc bồi hoàn tín dụng) là cam kết với khách hàng, còn SLO nội bộ chặt hơn (99,95% trên cửa sổ trượt 28 ngày) là ngưỡng cảnh báo sớm giúp SRE xử lý trước khi vi phạm SLA. Chấm dứt việc dùng uptime máy chủ trong báo cáo bán hàng và thống nhất về cùng định nghĩa SLI khả dụng API. Với sự cố vắt qua nửa đêm cuối tháng, tách phần lỗi theo đúng ranh giới tháng dương lịch để tính nghĩa vụ SLA, đồng thời giữ nguyên cửa sổ trượt 28 ngày cho SLO để không làm biến mất rủi ro độ tin cậy ngay khi sang tháng mới."
+        knowledge: "SLI là chỉ số đo lường chất lượng, SLO là mục tiêu nội bộ khắt khe hơn làm kim chỉ nam vận hành, còn SLA là thỏa thuận hợp đồng gắn hậu quả tài chính/pháp lý và có các điều khoản loại trừ riêng. Cửa sổ trượt (rolling window) phản ánh trung thực trạng thái ổn định gần đây cho quản trị kỹ thuật, trong khi cửa sổ tháng dương lịch thường được dùng để đối soát nghĩa vụ hợp đồng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một sàn giao dịch đặt SLO 99,95% yêu cầu đặt lệnh hợp lệ thành công trên cửa sổ trượt 30 ngày; sau hai sự cố trong khung giờ cao điểm, số yêu cầu lỗi tăng nhanh dù tổng thời gian ngừng dịch vụ chỉ hơn 10 phút. Nhóm phát triển muốn triển khai thay đổi cơ sở dữ liệu trước kỳ nghỉ, nhưng ban vận hành cho rằng ngân sách lỗi gần hết và lượng yêu cầu trong ngày biến động mạnh; các bên cần đánh giá mức tiêu thụ error budget theo phép đo đã công bố và mức rủi ro có thể chấp nhận của đợt phát hành."
+        resolve: "Tính toán lại mức tiêu thụ error budget dựa trên tổng số yêu cầu lỗi trên tổng lưu lượng hợp lệ (request-based SLO) thay vì nhìn vào thời lượng 10 phút gián đoạn, bởi sự cố xảy ra đúng giờ cao điểm có mật độ giao dịch lớn đã tiêu hao gần hết ngân sách lỗi 30 ngày. Áp dụng chính sách quản trị error budget đã thống nhất: tạm hoãn thay đổi cơ sở dữ liệu rủi ro cao trước kỳ nghỉ để ưu tiên các tác vụ ổn định và bảo vệ phần ngân sách còn lại. Chỉ cân nhắc triển khai nếu biến động lưu lượng được tính toán vào biên an toàn, thay đổi đã được chia nhỏ có khả năng hoàn nguyên tức thì (rollback/feature flag) và có sự phê duyệt ngoại lệ chính thức giữa sản phẩm và vận hành."
+        knowledge: "Đối với SLO tính theo tỷ lệ yêu cầu (request-based), error budget phụ thuộc trực tiếp vào tỷ trọng lưu lượng tại thời điểm xảy ra sự cố chứ không tỉ lệ thuận với số phút downtime. Chính sách error budget cung cấp thước đo định lượng khách quan để điều tiết nhịp phát hành: khi ngân sách lỗi gần cạn, tổ chức tạm giảm thay đổi rủi ro cao nhằm bảo vệ trải nghiệm người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Cảnh báo burn rate và xử lý lưu lượng thấp"
+    cases:
+      - index: 0
+        situation: "Một nền tảng thanh toán xây dựng cảnh báo burn rate cho SLO thành công 99,9% trong 30 ngày, nhưng cảnh báo hiện kích hoạt chỉ khi tỷ lệ lỗi vượt 1% trong năm phút. Các đợt lỗi ngắn kéo dài ba phút gây mất phần lớn giao dịch giờ cao điểm lại không được cảnh báo, còn nhiều lần lỗi nhỏ kéo dài hàng giờ ở tải thấp khiến đội trực phải kiểm tra thủ công; nhóm SRE cần xem xét các cửa sổ quan sát ngắn và dài, mức tiêu thụ ngân sách lỗi cùng yêu cầu phát hiện nhanh mà vẫn giảm báo động không cần thiết."
+        resolve: "Chuyển từ ngưỡng tĩnh 1% trong 5 phút sang hệ thống cảnh báo burn rate đa cửa sổ (multi-window, multi-burn-rate): thiết lập nhiều bậc cảnh báo theo tốc độ đốt error budget (ví dụ mức khẩn cấp với burn rate cao như 14.4x trên cặp cửa sổ 1 giờ và 5 phút để phát hiện mất giao dịch lớn giờ cao điểm trong vài phút, cùng các bậc 6x trên 6 giờ/30 phút và cảnh báo ticket 1x–3x trên cửa sổ dài). Ràng buộc điều kiện đồng thời trên cả cửa sổ dài và cửa sổ ngắn giúp bắt được sự cố bùng phát nhanh mà vẫn lọc bỏ cảnh báo giả khi lỗi nhỏ hoặc sự cố ngắn đã tự kết thúc."
+        knowledge: "Burn rate biểu thị tốc độ tiêu hao error budget so với mức tiêu thụ đều đặn trong toàn chu kỳ SLO. Thiết kế cảnh báo đa cửa sổ theo burn rate khắc phục nhược điểm của ngưỡng tĩnh bằng cách kết hợp độ nhạy phát hiện nhanh ở cửa sổ ngắn với bộ lọc xác nhận xu hướng ở cửa sổ dài, giảm mệt mỏi cảnh báo (alert fatigue)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một API cấp chứng nhận chỉ nhận vài chục yêu cầu vào ban đêm và hàng chục nghìn yêu cầu ban ngày, với SLO 99,9% lượt gọi hợp lệ thành công; hệ thống cảnh báo lại tính tỷ lệ lỗi riêng từng phút nên chỉ một yêu cầu thất bại lúc 02:00 cũng tạo cảnh báo khẩn cấp, trong khi có những khoảng không có yêu cầu để tính tỷ lệ. Khách hàng vẫn yêu cầu phát hiện tình trạng không truy cập được ngay cả khi ít lưu lượng thực; đội vận hành phải đánh giá ý nghĩa của mẫu nhỏ, khoảng trống dữ liệu và vai trò của phép thử chủ động bên cạnh lưu lượng người dùng."
+        resolve: "Điều chỉnh cơ chế cảnh báo cho khung giờ lưu lượng thấp bằng cách kéo dài cửa sổ tích lũy hoặc đặt ngưỡng số sự kiện tối thiểu (minimum sample/error count) để một lỗi đơn lẻ lúc 02:00 không kích hoạt báo động khẩn cấp sai lệch. Để bảo đảm phát hiện tình trạng API mất kết nối hoàn toàn trong những khoảng trống không có người dùng ban đêm, bổ sung giám sát chủ động (synthetic probing) định kỳ từ nhiều điểm kiểm tra và cảnh báo riêng theo chuỗi lỗi kiểm tra liên tiếp. Tách dữ liệu phép thử chủ động khỏi SLI người dùng thật hoặc quy định minh bạch trong định nghĩa đo lường để tránh làm nhiễu tỷ lệ trải nghiệm khách hàng ban ngày."
+        knowledge: "Tỷ lệ phần trăm tính trên cửa sổ ngắn khi lưu lượng rất thấp dễ bị nhiễu thống kê (small sample bias), biến một lỗi ngẫu nhiên thành báo động 100% lỗi, đồng thời mù thông tin khi lưu lượng bằng 0. Kết hợp làm mượt cửa sổ/ngưỡng mẫu tối thiểu cho lưu lượng thụ động với synthetic monitoring chủ động giúp duy trì khả năng phát hiện mất dịch vụ 24/7 mà không gây nhiễu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Phân đoạn lưu lượng và độ tin cậy của dữ liệu đo lường"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng ngân hàng phục vụ ba khu vực địa lý và nhiều nhóm khách hàng; dashboard tổng hợp toàn bộ yêu cầu báo SLI khả dụng 99,97%, nhưng người dùng ở một khu vực chỉ đạt 97% vì lỗi định tuyến, còn nhóm khách hàng doanh nghiệp có hành trình giao dịch khác với người dùng cá nhân. Ban điều hành muốn một chỉ tiêu chung để báo cáo nhưng các đội sản phẩm cần xác định phạm vi ảnh hưởng và ưu tiên khắc phục; nhóm SRE phải đánh giá cách phân đoạn lưu lượng, nguy cơ trung bình che giấu lỗi và việc đặt SLO phù hợp từng trải nghiệm trọng yếu."
+        resolve: "Duy trì một chỉ số tổng hợp phục vụ báo cáo tổng quan cho ban điều hành nhưng bổ sung bắt buộc các SLO và dashboard phân đoạn theo từng khu vực địa lý, nhóm khách hàng (doanh nghiệp và cá nhân) cùng các hành trình giao dịch trọng yếu. Thiết lập cảnh báo và ngân sách lỗi độc lập trên từng phân đoạn trọng điểm để sự cố định tuyến làm vùng có lưu lượng nhỏ tụt xuống 97% hoặc lỗi ở luồng doanh nghiệp được phát hiện và ưu tiên xử lý ngay, thay vì bị pha loãng bởi lưu lượng lớn của các phân đoạn khỏe mạnh khác."
+        knowledge: "Tổng hợp SLI trên toàn bộ lưu lượng thường tạo hiệu ứng che khuất cục bộ (aggregation masking) khi một khu vực hoặc nhóm khách hàng có tỷ trọng yêu cầu nhỏ bị suy giảm nặng. Phân đoạn lưu lượng (segmentation) theo địa lý, tập khách hàng và hành trình nghiệp vụ giúp gắn SLO sát với trải nghiệm thực tế của từng nhóm người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống bán hàng chuyển từ đo SLI ở load balancer sang gắn metric trong từng dịch vụ, đồng thời triển khai lấy mẫu trace để giảm chi phí quan sát. Sau chuyển đổi, tỷ lệ thành công trên dashboard tăng đột ngột dù số khiếu nại khách hàng không giảm; phép đo mới bỏ qua yêu cầu timeout trước khi tới ứng dụng và gắn nhãn theo mã khách hàng khiến số chuỗi metric tăng mạnh. Đội SRE cần kiểm tra tính đầy đủ của dữ liệu, khả năng so sánh các cửa sổ SLO trước và sau thay đổi cùng tác động tới error budget và cảnh báo phát hành."
+        resolve: "Khôi phục điểm thu thập SLI chính thức về tầng load balancer/biên (hoặc API gateway) để ghi nhận đầy đủ cả các yêu cầu bị lỗi kết nối hoặc timeout trước khi tới dịch vụ ứng dụng, đồng thời bảo đảm metric tính SLO không dựa trên dữ liệu trace đã lấy mẫu (sampled data). Gỡ bỏ ngay nhãn có số lượng giá trị cực lớn như mã khách hàng (high-cardinality label) khỏi metric SLO để ngăn bùng nổ chuỗi thời gian làm rơi dữ liệu và sập hệ thống giám sát; giữ định danh khách hàng ở tầng log hoặc trace có kiểm soát. Ghi nhận điểm đứt gãy phương pháp đo (measurement change marker), không gộp so sánh trực tiếp cửa sổ SLO cũ và mới, đồng thời hiệu chỉnh lại error budget trước khi dùng làm cổng chặn phát hành."
+        knowledge: "Độ chính xác của SLI phụ thuộc vào điểm đo bao phủ được cả lỗi trước ứng dụng và tính đầy đủ không lấy mẫu của chuỗi số liệu. Gắn nhãn high-cardinality lên metric gây tràn chuỗi thời gian và mất dữ liệu, còn việc thay đổi vị trí hay công thức đo làm đứt gãy tính liên tục lịch sử của SLO và error budget."
+        answer: ""
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,486 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Phân biệt Authentication với Authorization và kiểm soát phía Server"
+    cases:
+      - index: 0
+        situation: "Một API kiểm tra access token hợp lệ rồi coi mọi request đã xác thực đều được phép đọc hồ sơ bất kỳ; hệ thống đang nhầm authentication với authorization và không kiểm tra quyền trên tài nguyên cụ thể."
+        resolve: "Bổ sung lớp đánh giá phân quyền (authorization check) rõ ràng phía sau bước xác thực token: trích xuất `subject` và `tenant`/`scope` từ token đã xác minh, đối chiếu quyền thực hiện hành động `read` trên đúng `resource_id` và chỉ trả về dữ liệu nếu chính sách cho phép (deny-by-default)."
+        knowledge: "Authentication chỉ trả lời câu hỏi 'người gọi là ai' (xác minh danh tính), còn Authorization trả lời 'người gọi được làm gì trên tài nguyên nào trong ngữ cảnh nào'; có token hợp lệ không đồng nghĩa có quyền truy cập mọi đối tượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng ẩn nút Delete trong giao diện với người dùng thường nhưng endpoint DELETE vẫn xử lý request trực tiếp; kiểm soát chỉ ở client không ngăn người dùng gọi API bằng công cụ riêng."
+        resolve: "Chuyển toàn bộ kiểm tra quyền bắt buộc vào tầng server (API gateway/service handler/policy engine) cho mọi endpoint thay đổi dữ liệu như `DELETE`, coi việc ẩn/hiện nút trên UI chỉ là tối ưu trải nghiệm người dùng chứ không phải rào chắn bảo mật."
+        knowledge: "Mọi logic chạy trên trình duyệt hoặc ứng dụng di động đều nằm ngoài ranh giới tin cậy của máy chủ; kẻ tấn công có thể gọi trực tiếp HTTP API qua curl, proxy hoặc script mà hoàn toàn bỏ qua giao diện người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một người dùng có role analyst được phép xem báo cáo nhưng endpoint export dữ liệu không áp dụng cùng policy; dữ liệu tải xuống vượt quyền hiển thị trên màn hình."
+        resolve: "Dùng chung một hàm hoặc Policy Decision Point (PDP) để kiểm tra quyền trên cả hai hành động `view` và `export` (hoặc quy định quyền `export` tách biệt chặt hơn nếu cần), đồng thời áp dụng cùng bộ lọc phạm vi dữ liệu/dòng/cột khi truy vấn xuất tệp thay vì chỉ kiểm tra ở màn hình xem trước."
+        knowledge: "Kiểm soát truy cập phải nhất quán trên mọi kênh và định dạng biểu diễn dữ liệu (xem UI, export CSV/PDF, API batch); bỏ sót enforcement ở một nhánh phụ tạo đường vòng lộ dữ liệu ngoài phạm vi cho phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thiết kế RBAC, Role Hierarchy, Separation of Duties và Deny-by-Default"
+    cases:
+      - index: 0
+        situation: "RBAC cấp role admin cho mọi nhân viên vận hành để xử lý sự cố nhanh; quyền quản trị rộng tồn tại cả sau khi nhân viên chuyển nhóm và vi phạm least privilege."
+        resolve: "Phân rã quyền quản trị thành các role tác nghiệp hẹp theo chức năng (như `viewer`, `incident-responder`, `billing-admin`), tách tài khoản vận hành thường ngày khỏi quyền nâng cao dùng cơ chế cấp quyền tạm thời (Just-In-Time elevation), và tích hợp rà soát/thu hồi quyền tự động khi nhân sự chuyển bộ phận."
+        knowledge: "Nguyên tắc đặc quyền tối thiểu (Principle of Least Privilege) yêu cầu chủ thể chỉ nắm giữ đúng quyền cần thiết cho nhiệm vụ hiện tại trong thời gian cần thiết; tích lũy đặc quyền (privilege creep) qua các lần chuyển vai trò làm mở rộng bán kính thiệt hại khi tài khoản bị chiếm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Tổ chức tạo role riêng cho từng tổ hợp phòng ban, khu vực và loại dữ liệu; số role tăng theo cấp số nhân và việc rà soát quyền trở nên khó kiểm soát."
+        resolve: "Chuyển sang mô hình lai RBAC kết hợp ABAC hoặc phân quyền theo phạm vi (scoped roles): giữ tập role chức năng gọn nhẹ ở tầng RBAC (ví dụ `editor`, `auditor`) và đưa các chiều như phòng ban, khu vực, loại dữ liệu thành thuộc tính ngữ cảnh hoặc tham số phạm vi (`scope: region=APAC, dept=HR`) để kiểm tra động."
+        knowledge: "Hiện tượng bùng nổ vai trò (role explosion) xảy ra khi dùng RBAC thuần túy để mô hình hóa cả vai trò chức năng lẫn các chiều ngữ cảnh tổ chức, khiến ma trận phân quyền phình to và dễ cấp sai quyền khi vận hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Role hierarchy cho phép manager kế thừa quyền employee nhưng một role con vô tình kế thừa cả quyền phê duyệt thanh toán; người dùng có quyền quản lý nhân sự lại được duyệt giao dịch."
+        resolve: "Tái cấu trúc cây kế thừa role theo ranh giới nghiệp vụ rõ ràng (tách nhánh `hr-manager` khỏi `finance-approver`), chỉ cho phép kế thừa các quyền nền tảng chung thật sự an toàn và chạy kiểm thử ma trận kế thừa hiệu dụng (effective permissions audit) trước khi triển khai thay đổi hierarchy."
+        knowledge: "Kế thừa vai trò (Role Hierarchy) tạo sự tiện lợi nhưng tiềm ẩn rủi ro kế thừa bắc cầu ngoài ý muốn (unintended transitive permissions); quyền nhạy cảm theo miền nghiệp vụ không nên gắn vào nhánh cha dùng chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhân viên đồng thời giữ hai vai trò requester và approver trong cùng quy trình mua sắm; hệ thống không thực thi separation of duties nên người đó tự tạo và tự phê duyệt yêu cầu."
+        resolve: "Thực thi Separation of Duties (SoD) ở cả hai mức: mức gán vai trò tĩnh (chặn gán đồng thời hai role xung đột `requester` và `approver` nếu chính sách cấm) và mức kiểm tra động theo đối tượng giao dịch (từ chối phê duyệt khi `approver_id == requester_id` ngay tại tầng nghiệp vụ/policy engine)."
+        knowledge: "Nguyên tắc Phân tách nhiệm vụ (Separation of Duties) ngăn chặn gian lận và sai sót đơn phương bằng cách đòi hỏi ít nhất hai chủ thể độc lập hoàn tất một quy trình rủi ro cao (tạo yêu cầu và phê duyệt/giải ngân)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Quyền tạm thời của quản trị viên được cấp để xử lý incident nhưng không có thời điểm hết hạn; tài khoản tiếp tục giữ đặc quyền sau khi sự cố kết thúc."
+        resolve: "Áp dụng mô hình cấp quyền Just-In-Time (JIT) bắt buộc gắn trường `expires_at` (TTL ngắn theo ca trực hoặc ticket sự cố), tự động thu hồi quyền khi hết hạn và kết hợp quét định kỳ các gán quyền tạm thời còn tồn đọng cùng thông báo xác nhận sau sự cố."
+        knowledge: "Đặc quyền đứng yên thường trực (standing privileges) làm tăng rủi ro lạm dụng và tấn công chuỗi cung ứng nội bộ; quyền khẩn cấp hoặc tạm thời phải có vòng đời tự hết hạn (time-bound access) để duy trì trạng thái sạch sau sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Chính sách chỉ khai báo các trường hợp allow mà không có quy tắc deny-by-default; khi policy không khớp hoặc dịch vụ quyết định lỗi, ứng dụng mặc định cho phép truy cập."
+        resolve: "Thiết lập nguyên tắc mặc định từ chối (deny-by-default / fail-closed) ở cuối mọi chuỗi đánh giá policy và tại tầng PEP: mọi yêu cầu không khớp quy tắc cho phép tường minh hoặc gặp lỗi đánh giá policy phải bị trả về `Deny` (403/503 tùy tình huống) thay vì lọt qua."
+        knowledge: "Fail-open hoặc default-allow biến mọi thiếu sót cấu hình, route mới quên khai báo rule hay sự cố mạng tới PDP thành lỗ hổng vượt quyền diện rộng; deny-by-default là nền tảng an toàn bắt buộc của mọi hệ thống phân quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Hai policy cùng áp dụng cho một tài nguyên, một policy allow và một policy deny; policy engine dùng kết quả đầu tiên theo thứ tự không ổn định nên quyết định thay đổi giữa các lần chạy."
+        resolve: "Định nghĩa thuật toán kết hợp quy tắc tất định (deterministic combining algorithm) theo chuẩn `deny-overrides` (một rule `Deny` rõ ràng luôn thắng mọi `Allow`, không phụ thuộc thứ tự tải file hoặc truy vấn DB), đồng thời bổ sung kiểm thử phát hiện xung đột policy trong CI/CD."
+        knowledge: "Thuật toán đánh giá `first-applicable` trên tập quy tắc không có thứ tự cố định gây hành vi bất định (non-deterministic authorization); `explicit-deny-overrides` đảm bảo quy tắc chặn khẩn cấp hoặc cấm ngoại lệ luôn có hiệu lực chắc chắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Phân quyền theo thuộc tính (ABAC) và độ tin cậy của ngữ cảnh"
+    cases:
+      - index: 0
+        situation: "ABAC cho phép xem hồ sơ nếu department của subject bằng department của resource; client có thể tự gửi department trong header và giả mạo thuộc tính chủ thể."
+        resolve: "Chỉ đọc thuộc tính `department` của chủ thể từ nguồn tin cậy phía server (như claim đã ký trong token do IdP phát hành, thư mục danh tính nội bộ hoặc bảng người dùng trong DB), tuyệt đối loại bỏ hoặc bỏ qua mọi header/tham số chứa thuộc tính subject do client tự gửi lên."
+        knowledge: "Quyết định ABAC chỉ an toàn khi các thuộc tính đầu vào (Policy Information Point - PIP) nằm trong ranh giới tin cậy; tin vào dữ liệu không xác thực từ phía client cho phép kẻ tấn công tự gán thuộc tính để thỏa mãn biểu thức policy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Policy ABAC dựa vào classification của tài liệu nhưng metadata được lấy từ request body do người dùng sửa được; tài liệu confidential bị gắn nhãn public để vượt quyền."
+        resolve: "Tra cứu trực tiếp nhãn `classification` và metadata bảo mật của tài nguyên từ nguồn dữ liệu gốc phía server (database/kho lưu trữ) theo `resource_id`, đồng thời tách quyền thay đổi `classification` thành hành động riêng chỉ dành cho chủ sở hữu hợp lệ hoặc quản trị dữ liệu."
+        knowledge: "Thuộc tính của tài nguyên dùng để ra quyết định kiểm soát truy cập không bao giờ được lấy từ payload do người yêu cầu cung cấp; lẫn lộn dữ liệu đầu vào người dùng với trạng thái tài nguyên tin cậy giúp attacker hạ nhãn bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Quy tắc ABAC kiểm tra country của IP để giới hạn truy cập nhưng tin header X-Forwarded-For từ mọi nguồn; attacker tự đặt địa chỉ IP được phép."
+        resolve: "Cấu hình reverse proxy/load balancer biên tin cậy xóa hoặc ghi đè `X-Forwarded-For` từ kết nối ngoài, và phía ứng dụng chỉ tin chuỗi IP chuyển tiếp khi request đi qua đúng danh sách proxy/CDN tin cậy (trusted proxies) theo thứ tự từ phải sang trái thay vì đọc trực tiếp header đầu tiên."
+        knowledge: "HTTP header `X-Forwarded-For` có thể bị client giả mạo tùy ý nếu kết nối đi thẳng tới ứng dụng hoặc proxy không làm sạch đầu vào; xác định IP thật đòi hỏi thiết lập ranh giới tin cậy rõ ràng giữa hạ tầng biên và ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Policy cho phép truy cập trong giờ làm việc theo timestamp client gửi; người dùng chỉnh đồng hồ hoặc sửa request context để vượt giới hạn thời gian."
+        resolve: "Đánh giá quy tắc thời gian hoàn toàn dựa trên đồng hồ chuẩn UTC của máy chủ (đồng bộ qua NTP) và múi giờ cấu hình phía server cho tenant/tài nguyên, bỏ qua mọi timestamp do client tự khai báo trong request."
+        knowledge: "Mọi thuộc tính môi trường (environment attributes) trong ABAC như thời gian hiện tại, vị trí mạng hay kênh kết nối phải được đo đạc từ phía server hoặc nguồn hạ tầng tin cậy vì đồng hồ phía client thuộc quyền kiểm soát của người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng kiểm tra device posture ở lúc đăng nhập rồi cache kết quả nhiều giờ; thiết bị bị đánh dấu compromised sau đó vẫn truy cập dữ liệu nhạy cảm bằng quyết định cũ."
+        resolve: "Rút ngắn thời gian sống của cache device posture xuống ngưỡng phù hợp với độ nhạy dữ liệu, tích hợp cơ chế đẩy sự kiện thu hồi (continuous access evaluation / webhook từ MDM/EDR) để xóa cache và ép đánh giá lại ngay khi thiết bị đổi trạng thái sang không an toàn."
+        knowledge: "Đánh giá ngữ cảnh tĩnh một lần tại thời điểm đăng nhập bỏ qua sự thay đổi rủi ro trong suốt vòng đời phiên; kiểm soát truy cập thích ứng đòi hỏi cập nhật liên tục trạng thái thiết bị đối với các tài nguyên nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "ABAC kiểm tra risk score từ hệ thống fraud nhưng khi dịch vụ đánh giá rủi ro timeout, policy engine coi giá trị thiếu là low risk và cho phép giao dịch."
+        resolve: "Xử lý rõ trạng thái thiếu dữ liệu (`unknown`/`indeterminate`) theo hướng an toàn: không gán mặc định `low risk`; với thao tác nhạy cảm phải từ chối (`fail-closed`) hoặc buộc hạ cấp sang yêu cầu xác thực bổ sung (step-up MFA/phê duyệt thủ công) khi dịch vụ đánh giá rủi ro không phản hồi."
+        knowledge: "Trong logic đánh giá chính sách, giá trị vắng mặt (missing attribute) khác với giá trị an toàn; mặc định diễn giải lỗi hệ thống phụ trợ thành rủi ro thấp sẽ biến sự cố availability hoặc tấn công làm quá tải fraud service thành đường vượt quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Policy engine nhận resource owner từ cache nhưng chủ sở hữu đã thay đổi; cache chưa invalidated nên người dùng cũ tiếp tục truy cập tài nguyên sau khi chuyển quyền."
+        resolve: "Phát sự kiện vô hiệu hóa cache đồng bộ hoặc theo event bus ngay trong luồng chuyển quyền sở hữu tài nguyên, kết hợp đặt TTL ngắn cho cache thuộc tính phân quyền và truy vấn trực tiếp nguồn chân lý (source of truth) đối với các hành động thay đổi trạng thái hoặc xóa."
+        knowledge: "Cache dữ liệu phân quyền tạo ra khoảng trễ nhất quán (consistency window); nếu không có chiến lược invalidation kịp thời tại điểm thay đổi quyền sở hữu, dữ liệu cũ sẽ dẫn tới lỗi cấp quyền sai (stale authorization)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Phân quyền cấp đối tượng (BOLA/IDOR), trường dữ liệu và Mass Assignment"
+    cases:
+      - index: 0
+        situation: "Một API nhận resource ID từ URL và chỉ kiểm tra người gọi đã đăng nhập; thay ID bằng ID của người khác cho phép đọc hoặc sửa bản ghi ngoài quyền, tạo lỗ hổng BOLA/IDOR."
+        resolve: "Bắt buộc kiểm tra quyền cấp đối tượng (object-level authorization) trên mọi endpoint nhận ID: xác minh `subject` (và `tenant_id`) hiện tại có quyền thực hiện đúng hành động trên bản ghi có `resource_id` đó (thông qua câu truy vấn có ràng buộc `owner_id`/`tenant_id` hoặc kiểm tra ACL/ReBAC sau khi tải bản ghi) trước khi trả dữ liệu hay chỉnh sửa."
+        knowledge: "Broken Object Level Authorization (BOLA/IDOR) xảy ra khi hệ thống chỉ kiểm tra vai trò hoặc trạng thái đăng nhập chung mà không xác minh mối quan hệ quyền hạn giữa người gọi và đối tượng cụ thể được tham chiếu qua ID."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Endpoint lấy hóa đơn theo order ID kiểm tra quyền trên order nhưng không kiểm tra invoice thuộc đúng order; attacker thay invoice ID để đọc hóa đơn của giao dịch khác."
+        resolve: "Khi truy cập tài nguyên con theo quan hệ lồng nhau (`/orders/{orderId}/invoices/{invoiceId}`), thực hiện truy vấn ràng buộc cả hai khóa (`WHERE id = :invoiceId AND order_id = :orderId`) đồng thời kiểm tra quyền của chủ thể trên cả order lẫn invoice nếu hóa đơn có chính sách riêng."
+        knowledge: "Kiểm tra quyền chỉ trên đối tượng cha trong URL nhưng truy vấn đối tượng con bằng ID độc lập là dạng lỗ hổng BOLA lồng nhau (nested object traversal); hệ thống phải xác minh tính nhất quán của toàn bộ chuỗi sở hữu trong quan hệ cha-con."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "API cho phép xem project nếu user thuộc organization nhưng không kiểm tra project thực sự thuộc organization trong path; thay organization ID và project ID kết hợp để vượt tenant boundary."
+        resolve: "Luôn lấy `tenant_id`/`organization_id` gắn với phiên/người dùng hợp lệ và ràng buộc quan hệ khóa ngoại `project.organization_id == :orgId` ngay trong truy vấn đọc/sửa project, từ chối mọi yêu cầu khi hai định danh không thuộc cùng một tenant."
+        knowledge: "Xác minh tư cách thành viên tenant ở bước trung gian mà không đối chiếu project đích có thuộc đúng tenant đó tạo ra lỗ hổng rò rỉ dữ liệu xuyên tenant (cross-tenant access)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Query danh sách khách hàng lọc tenant ở endpoint list nhưng endpoint search và autocomplete quên thêm điều kiện tenant; dữ liệu của tenant khác xuất hiện qua tìm kiếm."
+        resolve: "Đưa điều kiện cô lập tenant (`tenant_id = :current_tenant`) vào tầng truy xuất dữ liệu dùng chung (repository/query builder/ORM scope hoặc RLS ở DB) thay vì tự viết tay ở từng controller, bảo đảm mọi endpoint list, search, autocomplete, export đều tự động áp dụng bộ lọc."
+        knowledge: "Ràng buộc phân quyền đặt rải rác ở tầng endpoint rất dễ bị bỏ sót khi thêm tính năng phụ như tìm kiếm nhanh hay gợi ý; cô lập tenant phải được thực thi tập trung ở lớp dữ liệu hoặc bộ lọc bắt buộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Endpoint bulk update nhận mảng object ID và kiểm tra quyền chỉ trên phần tử đầu tiên; attacker thêm ID của tài nguyên không được phép vào cùng batch."
+        resolve: "Kiểm tra quyền hợp lệ trên từng `object_id` trong toàn bộ mảng đầu vào (hoặc thực hiện truy vấn lọc theo danh sách ID kết hợp điều kiện sở hữu/quyền và đối chiếu số bản ghi hợp lệ khớp với số phần tử yêu cầu), từ chối toàn bộ batch (fail-closed) nếu có bất kỳ ID nào không được phép."
+        knowledge: "Thao tác hàng loạt (bulk/batch operations) thường chỉ kiểm tra mẫu phần tử đầu để tiết kiệm hiệu năng, tạo kẽ hở cho tấn công trộn ID trái phép (batch authorization bypass)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "GraphQL resolver kiểm tra quyền ở root query nhưng nested resolver trả về email và payment methods của object con mà không áp dụng authorization riêng."
+        resolve: "Áp dụng kiểm tra phân quyền tại tầng dịch vụ/domain hoặc từng field/node resolver nhạy cảm (đặc biệt với các liên kết như `email`, `paymentMethods`), không chỉ dựa vào kiểm tra ở root query vì GraphQL cho phép đi theo nhiều đồ thị quan hệ khác nhau tới cùng một loại đối tượng."
+        knowledge: "Trong API dạng đồ thị (như GraphQL), một đối tượng có thể được truy cập từ nhiều nhánh lồng nhau (nested paths); bảo vệ chỉ tại điểm vào root sẽ bị vượt qua khi đi vòng qua một field liên kết khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "API hỗ trợ field selection cho phép caller yêu cầu internalNotes hoặc riskFlags; endpoint kiểm tra quyền đọc object nhưng không giới hạn thuộc tính nhạy cảm theo field."
+        resolve: "Thực thi kiểm tra quyền cấp trường (Field-Level Authorization / Broken Object Property Level Authorization) bằng danh sách trường được phép đọc theo từng role/chủ thể (allowlist projection), lọc bỏ các thuộc tính nội bộ như `internalNotes` hay `riskFlags` trước khi serialize phản hồi hoặc từ chối khi client chọn trường ngoài quyền."
+        knowledge: "Quyền xem một đối tượng không đồng nghĩa được xem mọi thuộc tính của đối tượng đó; lỗ hổng BOPLA (Broken Object Property Level Authorization) phát sinh khi API trả thừa dữ liệu hoặc cho phép chọn trường tùy ý không qua kiểm soát theo vai trò."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng bind trực tiếp request JSON vào model domain; caller thêm trường ownerId hoặc tenantId để chuyển quyền sở hữu tài nguyên mà không qua nghiệp vụ được phép."
+        resolve: "Tách riêng DTO/schema đầu vào cho từng thao tác và chỉ ánh xạ tường minh các trường được phép chỉnh sửa (explicit allowlist mapping), bỏ qua hoặc từ chối các trường bất biến/nhạy cảm như `ownerId`, `tenantId`, `role`, `status`; luôn gán `ownerId` và `tenantId` từ ngữ cảnh xác thực tin cậy phía server."
+        knowledge: "Mass Assignment (Auto-binding vulnerability) xảy ra khi hệ thống cho phép đầu vào từ client ghi đè trực tiếp lên các thuộc tính nội bộ của đối tượng domain, cho phép leo thang đặc quyền hoặc chiếm quyền sở hữu tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Người dùng được phép sửa bài viết của mình nhưng endpoint update chỉ kiểm tra quyền trên bản ghi trước khi áp dụng patch; patch thay ownerId rồi lưu khiến lần sau attacker sở hữu bài viết."
+        resolve: "Ngăn chặn chỉnh sửa `ownerId` trong schema update thông thường (chỉ cho phép chuyển quyền sở hữu qua một endpoint chuyên biệt với quyền và xác nhận phù hợp), đồng thời áp dụng kiểm tra bất biến (invariant check) cả trước và sau khi áp dụng patch để đảm bảo `tenantId` và `ownerId` không bị thay đổi trái phép."
+        knowledge: "Nếu quyền sở hữu có thể bị thay đổi trong một thao tác cập nhật thông thường thì bước kiểm tra quyền tiền điều kiện (pre-check) không còn bảo vệ được tính toàn vẹn sau cập nhật, làm thay đổi chủ thể sở hữu đối tượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Quyền chia sẻ, Presigned URL, ACL kế thừa và ReBAC"
+    cases:
+      - index: 0
+        situation: "Chức năng download tạo URL ký sẵn sau khi xác minh quyền một lần; URL sống nhiều ngày và vẫn truy cập được sau khi người dùng bị thu hồi quyền."
+        resolve: "Rút ngắn tối đa thời hạn sống của presigned URL (chỉ vài phút ngay trước lúc tải), không cấp URL dài ngày; đối với tài nguyên cần khả năng thu hồi tức thì, phục vụ tải xuống qua proxy kiểm tra quyền theo thời gian thực hoặc gắn phiên bản quyền/khóa ký xoay vòng để vô hiệu hóa URL khi thu hồi quyền."
+        knowledge: "Presigned URL là một dạng bearer capability token: bất kỳ ai nắm giữ URL trong thời hạn hiệu lực đều truy cập trực tiếp kho lưu trữ mà bỏ qua lớp kiểm tra phân quyền của ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "File chia sẻ qua presigned URL được chuyển sang tenant khác nhưng URL cũ không ràng buộc audience hoặc thời hạn ngắn; người nhận cũ tiếp tục tải file sau khi quyền chia sẻ bị thu hồi."
+        resolve: "Khi chuyển tài nguyên sang tenant khác hoặc thu hồi chia sẻ, di chuyển đối tượng sang đường dẫn/bucket prefix mới thuộc tenant đích (hoặc xóa/đổi khóa đối tượng cũ), đồng thời luôn giới hạn TTL presigned URL ở mức rất ngắn và tránh truyền trực tiếp URL ra ngoài qua bộ nhớ đệm dài hạn."
+        knowledge: "Chữ ký trên presigned URL chỉ xác thực đường dẫn đối tượng và thời hạn lúc ký, không tự nhận biết thay đổi quyền sở hữu hay ranh giới tenant ở tầng nghiệp vụ nếu khóa lưu trữ vật lý vẫn giữ nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng dùng ACL theo object nhưng khi clone tài liệu, quyền của bản gốc được sao chép nguyên trạng; người tạo bản sao vô tình giữ danh sách người đọc và editor cũ."
+        resolve: "Đặt mặc định khi nhân bản (clone) tài liệu là chỉ gán quyền sở hữu cho người thực hiện sao chép (`private to creator`), không tự động sao chép ACL từ bản gốc; nếu nghiệp vụ hỗ trợ chia sẻ lại, hiển thị rõ bước xác nhận danh sách người nhận trước khi áp dụng ACL mới."
+        knowledge: "Sao chép nguyên trạng danh sách kiểm soát truy cập (ACL inheritance on clone) dễ làm rò rỉ dữ liệu ngoài ý muốn khi bản sao được chỉnh sửa thêm thông tin nhạy cảm mà chủ sở hữu mới tưởng rằng tệp đang ở trạng thái riêng tư."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một thư mục cho phép kế thừa quyền xuống mọi file con; khi một file được đánh dấu confidential, hệ thống không ngắt inheritance và người đọc thư mục vẫn mở được file."
+        resolve: "Khi tệp được gắn nhãn `confidential` hoặc nâng mức bảo mật, tự động ngắt kế thừa ACL từ thư mục cha (break inheritance) hoặc áp dụng quy tắc ABAC `explicit deny` kết hợp kiểm tra phân loại tệp ưu tiên hơn quyền kế thừa từ thư mục chứa."
+        knowledge: "Kế thừa quyền từ container cha (folder inheritance) tiện lợi cho quản trị số lượng lớn tệp nhưng có thể xung đột với chính sách bảo mật của từng đối tượng nhạy cảm nếu thiếu cơ chế ngắt kế thừa hoặc explicit-deny."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Quyền chia sẻ theo quan hệ ReBAC dựa trên membership của group; người dùng đã bị xóa khỏi group nhưng cache relationship còn hiệu lực và vẫn được truy cập tài liệu."
+        resolve: "Gắn cơ chế đồng bộ hóa sự kiện xóa thành viên nhóm để invalidate ngay đồ thị/cache ReBAC (hoặc dùng token nhất quán kiểu Zookie/snapshot revision tối thiểu cho các thao tác sau thay đổi membership), đồng thời giữ TTL cache quan hệ ở mức rất ngắn hoặc đọc trực tiếp từ store tin cậy khi thực hiện hành động nhạy cảm."
+        knowledge: "Phân quyền dựa trên quan hệ (ReBAC) phụ thuộc vào tính toàn vẹn của các cạnh đồ thị (relationship tuples); độ trễ đồng bộ hoặc cache cũ trên cạnh `member` khiến đường dẫn truy cập bắc cầu vẫn được tính là hợp lệ sau khi thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Policy cho phép người quản lý xem hồ sơ của cấp dưới dựa trên quan hệ trong HR graph; dữ liệu sơ đồ tổ chức cập nhật chậm sau khi nhân viên chuyển nhóm nên quyền cũ chưa bị thu hồi."
+        resolve: "Thay thế đồng bộ batch theo ngày bằng luồng cập nhật hướng sự kiện (event-driven/CDC) từ hệ thống HR sang kho dữ liệu phân quyền, bổ sung trường hiệu lực thời gian và cơ chế đối chiếu hàng giờ; với thay đổi nhạy cảm như điều chuyển hoặc nghỉ việc, ép làm mới ngay đồ thị quan hệ."
+        knowledge: "Khi chính sách truy cập dựa vào đồ thị tổ chức bên ngoài (HR graph), độ trễ ETL giữa hệ thống nguồn và engine phân quyền chính là cửa sổ rủi ro cho phép quản lý cũ tiếp tục xem dữ liệu của nhân viên đã chuyển bộ phận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Người dùng tạo link chia sẻ công khai cho tài liệu rồi chuyển tài liệu sang chế độ private; link token không bị revoke nên tài liệu vẫn truy cập ẩn danh."
+        resolve: "Ràng buộc đánh giá link chia sẻ công khai với cả trạng thái hiện tại của tài liệu (`visibility == public_link_enabled`), đồng thời tự động thu hồi/vô hiệu hóa mọi share link token đang hoạt động trong cùng giao dịch khi chủ sở hữu chuyển tài liệu về chế độ `private`."
+        knowledge: "Token chia sẻ công khai hoạt động như một khóa truy cập độc lập; nếu việc đổi trạng thái tài nguyên không thu hồi token cũ và chính sách không kiểm tra cả hai điều kiện cùng lúc, liên kết ẩn danh sẽ trở thành cửa hậu bỏ qua thiết lập riêng tư."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng kiểm tra quyền trên resource cha khi tạo comment nhưng không kiểm tra trạng thái resource; comment vẫn được thêm vào hồ sơ đã khóa hoặc lưu trữ."
+        resolve: "Đưa trạng thái vòng đời của tài nguyên (`status: active | locked | archived`) vào biểu thức điều kiện của policy phân quyền đối với mọi hành động ghi (tạo comment, đính kèm tệp, chỉnh sửa), từ chối thao tác khi tài nguyên cha ở trạng thái `locked` hoặc `archived` dù người dùng có quyền sửa thông thường."
+        knowledge: "Phân quyền đầy đủ không chỉ kiểm tra chủ thể và tài nguyên mà còn phải xét trạng thái hợp lệ của tài nguyên (state-based access control) nhằm bảo vệ tính bất biến của hồ sơ đã chốt hoặc lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "API cho phép người dùng sửa metadata tài nguyên nhưng không phân biệt action update-description với update-classification; caller thay mức phân loại từ confidential xuống public."
+        resolve: "Tách quyền chỉnh sửa thành các hành động hạt mịn (fine-grained actions) như `document:update-description` và `document:update-classification`, chỉ cho phép vai trò quản trị dữ liệu hoặc chủ sở hữu đủ thẩm quyền hạ mức `classification` (kèm ghi audit log bắt buộc và kiểm tra quy trình phê duyệt nếu cần)."
+        knowledge: "Gộp chung nhiều thao tác có mức rủi ro khác nhau vào một quyền `update` thô cho phép người dùng được sửa nội dung thông thường thay đổi luôn các thuộc tính kiểm soát bảo mật của chính đối tượng đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Cô lập Tenant ở Database, Search Index và Cache"
+    cases:
+      - index: 0
+        situation: "Row-level security trong database lọc tenant theo session variable nhưng connection pool tái sử dụng connection mà không reset biến; request tiếp theo có thể chạy dưới tenant trước."
+        resolve: "Gắn biến tenant ở phạm vi giao dịch (`SET LOCAL` trong từng transaction thay vì biến cấp session tồn tại lâu) và cấu hình connection pool luôn chạy lệnh reset trạng thái session khi trả kết nối về pool, đồng thời kiểm tra khẳng định `tenant_id` khác rỗng trong chính sách RLS (fail-closed)."
+        knowledge: "Connection pooling chia sẻ kết nối vật lý giữa nhiều request và nhiều tenant; bất kỳ trạng thái phiên nào còn sót lại trên kết nối DB khi tái sử dụng đều có thể gây rò rỉ dữ liệu chéo tenant nghiêm trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng chỉ lọc dữ liệu theo tenant ở tầng API; một báo cáo chạy truy vấn SQL trực tiếp bỏ qua filter và tổng hợp dữ liệu của nhiều tenant."
+        resolve: "Áp dụng phòng vệ nhiều lớp (defense in depth) bằng cách đẩy ranh giới cô lập tenant xuống chính tầng cơ sở dữ liệu (Row-Level Security, schema/database riêng theo tenant, hoặc view bắt buộc) và buộc các công cụ báo cáo/BI kết nối bằng tài khoản dịch vụ bị giới hạn phạm vi tenant thay vì quyền đọc toàn cục."
+        knowledge: "Cô lập tenant chỉ ở lớp API dễ bị phá vỡ khi có truy vấn phân tích, báo cáo, tác vụ ETL hoặc công cụ quản trị kết nối trực tiếp vào dữ liệu nguồn; enforcement ở tầng lưu trữ bảo vệ trước các đường truy cập phụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Search index không mang tenant ID hoặc ACL filter đầy đủ; người dùng tìm kiếm được tài liệu không có quyền dù trang chi tiết từ chối mở."
+        resolve: "Lưu đầy đủ `tenant_id` và thuộc tính phân quyền (`visibility`, `acl_principals`/`group_ids`) vào từng document trong search index, bắt buộc chèn bộ lọc bảo mật từ ngữ cảnh người gọi vào mọi câu truy vấn tìm kiếm phía server (và kiểm tra lại quyền trước khi trả kết quả/snippet nhạy cảm)."
+        knowledge: "Công cụ tìm kiếm (full-text search / vector index) là bản sao dữ liệu tách rời khỏi CSDL chính; nếu không áp dụng quyền lọc ngay trong truy vấn chỉ mục, đoạn trích (snippet), tổng số kết quả và tiêu đề tài liệu sẽ rò rỉ thông tin mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Cache response dùng resource ID làm cache key nhưng không đưa subject, tenant hoặc scope vào khóa; kết quả đã được phép cho user A được trả cho user B."
+        resolve: "Bổ sung đầy đủ các chiều ngữ cảnh phân quyền (`tenant_id`, `subject_id` hoặc nhóm quyền hiệu dụng, `role`/`scope`, `field_set`) vào cache key (hoặc chỉ cache dữ liệu đã phân mảnh ở tầng nội bộ trước bước lọc theo quyền người gọi) và cấu hình header `Cache-Control: private, no-store` trên CDN/reverse proxy cho dữ liệu nhạy cảm."
+        knowledge: "Cache dùng chung mà khóa chỉ dựa vào URL/resource ID sẽ biến một phản hồi đã qua kiểm tra quyền của người dùng hợp lệ thành nguồn rò rỉ dữ liệu cho người dùng khác (Cross-User / Cross-Tenant Cache Poisoning & Exposure)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Thực thi PEP/PDP, Confused Deputy và tác vụ bất đồng bộ"
+    cases:
+      - index: 0
+        situation: "Policy decision point (PDP) timeout khi ứng dụng gọi kiểm tra quyền; policy enforcement point (PEP) fail-open để giữ availability và cho phép request không được đánh giá."
+        resolve: "Cấu hình PEP theo nguyên tắc fail-closed (trả về từ chối/503 khi PDP không phản hồi) đối với mọi tài nguyên bảo mật, đồng thời nâng cao độ sẵn sàng cho PDP bằng cách chạy PDP sidecar/local policy bundle, multi-AZ và timeout/retry ngắn thay vì đánh đổi bằng fail-open."
+        knowledge: "Chế độ fail-open tại PEP tạo động lực trực tiếp cho kẻ tấn công gây quá tải (DoS) vào PDP nhằm vô hiệu hóa toàn bộ lớp kiểm tra phân quyền trên toàn hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "PDP hoạt động bình thường nhưng một service quên gọi PEP ở endpoint mới; policy trung tâm có đầy đủ rule nhưng không được thực thi trên đường truy cập này."
+        resolve: "Áp dụng PEP ở middleware/interceptor mặc định cho toàn bộ router theo hướng opt-out bị cấm hoặc bắt buộc khai báo annotation/metadata phân quyền cho từng route (endpoint nào chưa gắn policy check sẽ bị từ chối lúc khởi động hoặc chặn mặc định lúc runtime), kết hợp kiểm tra tự động trong CI."
+        knowledge: "Trong kiến trúc tách biệt PEP/PDP, điểm yếu thường không nằm ở logic viết trong PDP mà ở việc bỏ sót gắn PEP trên một đường dẫn mới; cơ chế mặc định chặn (default-deny middleware) ngăn ngừa lỗi quên gọi kiểm tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Gateway kiểm tra quyền ở edge nhưng backend cũng có thể truy cập trực tiếp từ mạng nội bộ; caller bỏ qua gateway và đi vào endpoint không có enforcement tương đương."
+        resolve: "Áp dụng Zero Trust nội bộ: khóa mạng để backend chỉ nhận lưu lượng từ gateway tin cậy (mTLS/network policy) VÀ triển khai kiểm tra phân quyền độc lập (ít nhất với tenant, object và hành động) ngay tại service đích hoặc sidecar PEP của từng dịch vụ."
+        knowledge: "Chỉ kiểm tra phân quyền ở API gateway biên tạo ra mô hình 'vỏ cứng ruột mềm'; bất kỳ lỗ hổng SSRF, dịch vụ nội bộ bị xâm nhập hoặc lỗi cấu hình mạng nào cho phép gọi thẳng backend đều vượt qua toàn bộ lớp bảo vệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Microservice A gọi B bằng service identity có quyền rộng; A chuyển yêu cầu của user thường nhưng B chỉ thấy danh tính service và thực hiện hành động vượt quyền user, tạo confused deputy."
+        resolve: "Truyền ngữ cảnh danh tính người dùng cuối (end-user assertion/JWT token hoặc On-Behalf-Of delegation token có chữ ký tin cậy) từ A sang B kết hợp cùng service identity của A, và yêu cầu service B đánh giá quyền dựa trên giao của quyền người dùng cuối và phạm vi cho phép của dịch vụ gọi."
+        knowledge: "Vấn đề Confused Deputy xảy ra khi một dịch vụ trung gian có đặc quyền cao (service A) bị chủ thể quyền thấp lừa thực hiện hành động bằng danh nghĩa của chính dịch vụ A thay vì danh nghĩa và giới hạn quyền của người dùng gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Token delegation truyền subject ban đầu nhưng service downstream chỉ kiểm tra client_id; dịch vụ thực hiện quyền của ứng dụng thay vì quyền được ủy quyền của người dùng."
+        resolve: "Cập nhật logic phân quyền ở service downstream để kiểm tra đồng thời `sub` (người dùng gốc), `act` (actor/service trung gian nếu dùng OAuth 2.0 Token Exchange) và `scope` đã thu hẹp, đảm bảo quyết định cấp quyền luôn lấy quyền của `sub` làm giới hạn trần chứ không nâng lên theo `client_id`."
+        knowledge: "Trong luồng ủy quyền chuỗi (chained delegation), `client_id` chỉ định danh ứng dụng gọi API còn `sub` mới đại diện cho chủ sở hữu tài nguyên/người dùng cuối; bỏ qua `sub` biến token ủy quyền thành quyền ứng dụng toàn cục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Background job được enqueue khi người dùng còn quyền truy cập; trước lúc worker thực thi, quyền đã bị thu hồi nhưng job không kiểm tra lại authorization và vẫn xuất dữ liệu."
+        resolve: "Lưu kèm ngữ cảnh khởi tạo (`subject_id`, `tenant_id`, `action`, `resource_id`, `enqueued_at`) vào payload job nhưng bắt buộc worker gọi kiểm tra lại quyền hiện hành ngay tại thời điểm bắt đầu thực thi (và kiểm tra lại khi ghi kết quả xuất tệp nếu job chạy lâu), hủy job nếu quyền đã bị thu hồi."
+        knowledge: "Hàng đợi bất đồng bộ tạo ra độ trễ giữa lúc yêu cầu (enqueue) và lúc thực thi (execution); phân quyền kiểm tra ở thời điểm xếp hàng không còn giá trị bảo đảm khi trạng thái quyền đã thay đổi trước lúc xử lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Scheduled export chạy bằng service account dùng chung có quyền đọc mọi tenant; cấu hình job thiếu tenant scope nên một lỗi tham số làm export chéo dữ liệu."
+        resolve: "Không dùng tài khoản toàn cục không ràng buộc cho tác vụ định kỳ từng tenant; bắt buộc truyền và xác thực `tenant_id` rõ ràng ở tầng cấu hình job, cấp token/phiên thực thi chỉ giới hạn đúng một `tenant_id` mục tiêu và áp dụng cơ chế cô lập DB theo tenant ngay cả trong tiến trình worker."
+        knowledge: "Tài khoản dịch vụ có quyền đọc xuyên tenant (cross-tenant wildcard privileges) biến một lỗi cấu hình tham số hoặc bug logic nhỏ trong tác vụ nền thành sự cố rò rỉ dữ liệu hàng loạt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "WebSocket xác thực và phân quyền lúc mở kết nối nhưng không kiểm tra lại khi membership hoặc role thay đổi; kết nối tồn tại lâu tiếp tục nhận sự kiện đã mất quyền."
+        resolve: "Thực thi kiểm tra phân quyền định kỳ trên kết nối dài hạn và lắng nghe sự kiện thu hồi quyền/thay đổi membership (qua pub/sub hoặc revocation channel) để ngắt kết nối hoặc hủy đăng ký topic/channel ngay lập tức khi quyền bị thu hồi, đồng thời kiểm tra quyền trước khi đẩy từng sự kiện nhạy cảm."
+        knowledge: "Kết nối WebSocket hoặc stream dài hạn giữ nguyên trạng thái từ lúc handshake ban đầu; nếu chỉ phân quyền một lần lúc kết nối mà không có cơ chế re-evaluate hoặc ngắt kết nối chủ động khi quyền thay đổi, người dùng đã bị thu hồi quyền vẫn nhận được dữ liệu thời gian thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Đồng bộ Policy, Token Claims, TOCTOU và Lộ thông tin lỗi"
+    cases:
+      - index: 0
+        situation: "Policy cache lưu quyết định allow trong thời gian dài; admin thu hồi quyền nhưng các node tiếp tục chấp nhận request tới khi cache hết TTL."
+        resolve: "Rút ngắn TTL của policy decision cache theo mức độ nhạy cảm của tài nguyên (hoặc tắt cache cho hành động ghi/quản trị), đồng thời triển khai cơ chế publish sự kiện thu hồi (pub/sub invalidation hoặc epoch version token) để xóa quyết định `allow` đã cache trên mọi node ngay khi quyền bị thu hồi."
+        knowledge: "Đánh đổi giữa độ trễ kiểm tra phân quyền và độ tươi của trạng thái thu hồi: cache quyết định `allow` quá lâu tạo ra cửa sổ trễ thu hồi (revocation lag) khiến quyền đã bị cắt vẫn còn hiệu lực thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Policy bundle được rollout không đồng bộ giữa các replica; cùng một hành động bị allow ở node cũ và deny ở node mới gây kết quả không nhất quán."
+        resolve: "Phân phối policy bundle gắn phiên bản (immutable versioned bundles) với kiểm tra chữ ký/hash toàn vẹn, dùng readiness gate hoặc đồng bộ đẩy push/long-poll để các node cập nhật đồng loạt trong cửa sổ ngắn, và gắn `policy_version` vào audit log để phát hiện nhanh node bị lệch phiên bản (version skew)."
+        knowledge: "Trong hệ thống phân tán, việc cập nhật bất đồng bộ tập quy tắc phân quyền dẫn tới sai lệch thực thi giữa các replica (policy skew), gây khó dự đoán và có thể khiến kẻ tấn công thử lại request cho tới khi rơi vào node chạy policy cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng lưu quyền trong JWT quá lâu và không kiểm tra policy thay đổi phía server; người dùng giữ token cũ vẫn có đặc quyền sau khi bị hạ role."
+        resolve: "Không nhúng danh sách quyền chi tiết dài hạn vào stateless JWT: giữ thời hạn sống của access token thật ngắn (vài phút), chỉ lưu định danh chủ thể/phiên tối giản trong token và tra cứu quyền hiện hành ở PDP/policy store (hoặc kiểm tra `auth_version` / `permission_epoch` trong cache phân tán khi cần cắt quyền tức thì)."
+        knowledge: "Thông tin quyền nằm trong JWT tự chứa mang tính chụp nhanh (snapshot) tại thời điểm phát hành và không thể thu hồi từ xa trước khi token hết hạn nếu phía server không đối chiếu trạng thái động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Policy engine không phân biệt thuộc tính không xác định với giá trị false; thiếu dữ liệu classification bị diễn giải thành public và cấp quyền ngoài ý muốn."
+        resolve: "Áp dụng logic ba giá trị (`true | false | unknown`) khi đánh giá thuộc tính và xử lý mọi kết quả `unknown`/`missing` theo hướng fail-closed (từ chối truy cập nếu thiếu thuộc tính bắt buộc như `classification` hoặc `owner`), đồng thời ràng buộc schema dữ liệu không cho phép `classification` null ở tầng lưu trữ."
+        knowledge: "Diễn giải giá trị thiếu hoặc rỗng thành mặc định an toàn thấp nhất (ví dụ coi thiếu nhãn là `public`) vi phạm nguyên tắc deny-by-default và biến lỗi dữ liệu hoặc thiếu đồng bộ PIP thành lỗ hổng rò rỉ dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Quy tắc deny chỉ áp dụng cho action read nhưng không áp dụng export, print hoặc share; người dùng bị cấm xem trực tiếp vẫn lấy dữ liệu qua chức năng khác."
+        resolve: "Chuẩn hóa phân cấp hành động (action taxonomy) theo năng lực dữ liệu: mọi hành động tiêu thụ/xuất dữ liệu như `export`, `print`, `share`, `download` phải kế thừa hoặc kiểm tra lại điều kiện `read` cùng chính sách bổ sung riêng, kết hợp kiểm thử ma trận hành động trên cùng tài nguyên để đảm bảo không có hành động dẫn xuất nào vượt qua rule `deny`."
+        knowledge: "Nếu quy tắc từ chối chỉ gắn với một tên hành động đơn lẻ thay vì nhóm hành vi tương đương về mặt lộ dữ liệu, người dùng vẫn trích xuất được cùng dữ liệu thông qua các chức năng phụ khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Kiểm tra quyền diễn ra trước khi cập nhật resource nhưng trạng thái hoặc owner có thể thay đổi trước khi commit; race condition tạo TOCTOU và cho phép thao tác trên đối tượng đã đổi quyền."
+        resolve: "Thực hiện kiểm tra điều kiện phân quyền và cập nhật trạng thái trong cùng một giao dịch nguyên tử (atomic conditional update như `UPDATE ... WHERE id = :id AND owner_id = :actor AND status = 'active'` hoặc khóa lạc quan `version` / khóa bi quan `SELECT ... FOR UPDATE`), từ chối giao dịch nếu số dòng ảnh hưởng bằng 0."
+        knowledge: "Lỗ hổng Time-of-Check to Time-of-Use (TOCTOU) xảy ra khi có khoảng hở thời gian giữa bước kiểm tra quyền và bước ghi dữ liệu, cho phép hai request đồng thời thay đổi trạng thái sở hữu hoặc vòng đời đối tượng ở giữa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "API trả 404 cho object không tồn tại nhưng 403 cho object tồn tại ngoài quyền; attacker dò ID hợp lệ và suy luận sự hiện diện của tài nguyên."
+        resolve: "Trả về mã `404 Not Found` thống nhất (với nội dung lỗi giống hệt nhau và thời gian xử lý tương đương) cho cả trường hợp tài nguyên không tồn tại lẫn trường hợp chủ thể không có quyền thấy sự tồn tại của tài nguyên đó (đặc biệt với tài nguyên đa tenant hoặc ID nhạy cảm), trong khi vẫn ghi log chi tiết nội bộ là `deny: unauthorized`."
+        knowledge: "Sự khác biệt giữa `403 Forbidden` và `404 Not Found` rò rỉ siêu dữ liệu về sự tồn tại của đối tượng (resource existence oracle), giúp kẻ tấn công quét ID hợp lệ hoặc xác nhận sự hiện diện của hồ sơ nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Kiểm toán, Quản lý Policy, Break-Glass và Kiểm thử phân quyền"
+    cases:
+      - index: 0
+        situation: "Audit log chỉ ghi user đăng nhập và endpoint được gọi, không ghi subject, action, resource, policy version và decision; điều tra một lần truy cập trái phép không thể tái dựng lý do allow."
+        resolve: "Chuẩn hóa cấu trúc nhật ký quyết định phân quyền (authorization audit log) ghi nhận đủ `timestamp_utc`, `subject_id`, `tenant_id`, `action`, `resource_type`, `resource_id`, `decision` (`allow`/`deny`), `matched_policy_id`/`policy_version` và `request_id`/`trace_id`, lưu ở kho log chống sửa đổi (append-only/WORM)."
+        knowledge: "Nếu thiếu ngữ cảnh quyết định của PDP trong audit log, đội điều tra sự cố chỉ biết người dùng đã gọi API nào chứ không thể chứng minh rule nào đã cho phép hay chặn hành vi tại thời điểm xảy ra sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm ghi audit log sau khi thực hiện thao tác; nếu ghi log thất bại, hành động nhạy cảm vẫn hoàn tất mà không có dấu vết kiểm toán bắt buộc."
+        resolve: "Đối với thao tác nhạy cảm có yêu cầu tuân thủ nghiêm ngặt (như đổi quyền, truy cập dữ liệu mật, phê duyệt tài chính), đặt bước ghi audit log thành điều kiện bắt buộc theo hướng fail-closed (ghi đồng bộ vào hàng đợi/kho bền vững trước khi commit hoặc trong cùng transaction outbox), không cho phép hoàn tất thao tác nếu không tạo được bằng chứng kiểm toán."
+        knowledge: "Ghi audit log kiểu best-effort sau thao tác mở ra khả năng thực thi hành động nhạy cảm trong trạng thái mù kiểm toán khi hệ thống log gặp sự cố hoặc bị kẻ tấn công cố tình làm nghẽn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Quyền admin khẩn cấp được cấp qua quy trình break-glass nhưng không yêu cầu lý do, phê duyệt sau sự kiện hoặc cảnh báo; cơ chế khẩn cấp trở thành lối tắt đặc quyền thường xuyên."
+        resolve: "Thiết kế quy trình break-glass chặt chẽ: bắt buộc nhập mã ticket/lý do kích hoạt, giới hạn thời hạn tự thu hồi ngắn (ví dụ 1-2 giờ), bắn cảnh báo thời gian thực tới kênh bảo mật và quản lý, ghi lại toàn bộ phiên thao tác chi tiết và bắt buộc quy trình rà soát phê duyệt hậu kiểm (post-incident review) sau mỗi lần kích hoạt."
+        knowledge: "Tài khoản/quyền break-glass tồn tại cho tình huống khẩn cấp mất khả năng truy cập thông thường; nếu thiếu rào cản giải trình, cảnh báo tức thì và hậu kiểm, cơ chế này nhanh chóng bị lạm dụng để né quy trình kiểm soát thay đổi chuẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Policy được chỉnh sửa trực tiếp trong production mà không version control, review hoặc test; thay đổi rule vô tình mở quyền cho nhóm người dùng rộng hơn."
+        resolve: "Áp dụng mô hình Policy-as-Code: lưu toàn bộ policy trong Git với quy trình Pull Request, yêu cầu kiểm duyệt chéo (peer review), chạy bộ unit/regression test phân quyền tự động trên CI trước khi hợp nhất, và triển khai qua pipeline CD có kiểm thử mô phỏng (dry-run/shadow mode) trước khi bật thực thi trên production."
+        knowledge: "Chỉnh sửa quy tắc phân quyền trực tiếp trên môi trường thật không qua kiểm soát phiên bản làm mất khả năng truy vết thay đổi, dễ gây lỗi cấu hình mở rộng quyền và không thể rollback nhanh chóng khi xảy ra sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Kiểm thử authorization chỉ xác nhận user hợp lệ nhận 200; không có negative tests cho user khác tenant, role thấp, object không sở hữu và trạng thái đã revoke."
+        resolve: "Xây dựng bộ kiểm thử phân quyền dạng ma trận (Authorization Test Matrix) trong pipeline CI bao phủ đầy đủ các trường hợp phủ định (negative test cases): người dùng chưa đăng nhập (401), sai role, khác tenant, cùng tenant nhưng không sở hữu object, truy cập field cấm và sau khi quyền vừa bị thu hồi (403/404)."
+        knowledge: "Positive testing chỉ chứng minh hệ thống hoạt động cho người dùng hợp lệ (happy path), hoàn toàn không phát hiện được các lỗi thiếu enforcement, sai logic kiểm tra tenant hoặc bỏ sót kiểm tra thu hồi quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Test suite dùng một admin fixture cho hầu hết endpoint; lỗi thiếu kiểm tra quyền đối với user thường không bị phát hiện vì fixture luôn có quyền cao."
+        resolve: "Tách fixture kiểm thử theo nhiều vai trò tối thiểu (`anonymous`, `low_priv_user_tenant_a`, `low_priv_user_tenant_b`, `editor`, `admin`), mặc định chạy kiểm thử chức năng bằng tài khoản có quyền thấp nhất cần thiết và dành riêng bộ test phân quyền để xác minh người dùng thường bị chặn đúng ở mọi endpoint quản trị."
+        knowledge: "Dùng tài khoản admin làm fixture mặc định che khuất hoàn toàn các endpoint quên gắn kiểm tra quyền hoặc gán sai ngưỡng role, vì tài khoản admin luôn thỏa mãn mọi điều kiện cho phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Fuzzing API thay resource ID nhưng không thay tenant, owner, nested ID và action đồng thời; nhiều tổ hợp BOLA và escalation vẫn chưa được kiểm thử."
+        resolve: "Thiết kế kiểm thử tự động đa biến (multi-actor stateful API fuzzing / differential testing): chạy cùng một tập request với token của nhiều chủ thể khác nhau (khác role, khác tenant, chủ sở hữu cũ), hoán đổi đồng thời path ID, nested ID, query/body ID và HTTP method/action để phát hiện bất thường phản hồi cho phép truy cập ngoài dự kiến."
+        knowledge: "Các lỗ hổng phân quyền phức tạp như nested BOLA, cross-tenant parameter tampering hay leo thang theo hành động thường chỉ bộc lộ khi thay đổi đồng thời nhiều chiều ngữ cảnh chứ không chỉ thay một ID đơn lẻ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Chống gian lận quy tắc nghiệp vụ và thu hồi Consent"
+    cases:
+      - index: 0
+        situation: "Ứng dụng kiểm tra quyền dựa trên tên role hiển thị ở UI thay vì principal và policy claims tin cậy từ server; client sửa giá trị role trong request để nâng quyền."
+        resolve: "Loại bỏ hoàn toàn việc đọc hoặc tin tưởng trường `role`, `permissions` hay `isAdmin` từ request body/query/header phía client; mọi quyết định phân quyền chỉ được phép dựa trên danh tính đã xác thực (`principal_id`) và vai trò/chính sách tra cứu từ kho tin cậy phía server hoặc chữ ký token đã xác minh."
+        knowledge: "Lỗ hổng Client-Side Trust / Parameter Tampering trong phân quyền xảy ra khi server giao phó dữ liệu định danh quyền cho client giữ và gửi lại không có bảo vệ toàn vẹn mật mã."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Policy cho phép approver phê duyệt khoản chi dưới ngưỡng nhưng không kiểm tra tổng các khoản đã chia nhỏ; người yêu cầu tách một giao dịch lớn thành nhiều giao dịch nhỏ để né giới hạn."
+        resolve: "Mở rộng kiểm tra giới hạn ủy quyền theo trạng thái tích lũy (stateful/aggregate authorization): đánh giá cả ngưỡng từng giao dịch lẫn tổng hạn mức trong cửa sổ trượt (rolling window theo ngày/tuần/hóa đơn gốc hoặc cùng người nhận) trong cùng giao dịch khóa đối tượng, yêu cầu nâng cấp phê duyệt bậc cao khi tổng vượt ngưỡng."
+        knowledge: "Phân quyền tĩnh trên từng request đơn lẻ (stateless per-request check) không chống được hành vi chia nhỏ giao dịch (structuring/splitting) nhằm lách ngưỡng hạn mức nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Người dùng có quyền đọc báo cáo tổng hợp nhưng không được xem từng bản ghi; API trả aggregate đúng nhưng endpoint drill-down cho phép suy ngược dữ liệu cá nhân mà không có policy bổ sung."
+        resolve: "Áp dụng policy tách biệt cho endpoint drill-down (từ chối truy cập chi tiết nếu thiếu quyền đọc bản ghi gốc), đồng thời trên báo cáo tổng hợp áp dụng ngưỡng kích thước nhóm tối thiểu (k-anonymity / minimum bucket threshold, ví dụ từ chối trả nhóm có ít hơn 5-10 bản ghi) và hạn chế lọc chéo quá hẹp để chống tấn công suy luận."
+        knowledge: "Kiểm soát truy cập ở mức tổng hợp có thể bị vô hiệu hóa qua hai con đường: thiếu phân quyền đồng bộ ở API xem chi tiết (drill-down) và rò rỉ suy luận (inference attack) khi truy vấn nhóm quá nhỏ cho phép xác định cá nhân cụ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Quyền truy cập dữ liệu nhạy cảm phụ thuộc consent của chủ thể; consent đã bị rút nhưng policy cache hoặc bản sao consent ở dịch vụ downstream chưa cập nhật."
+        resolve: "Gắn sự kiện rút lại consent (consent revocation) vào luồng invalidation thời gian thực tới cả PDP lẫn mọi dịch vụ downstream lưu bản sao, rút ngắn TTL cache consent về mức gần 0 hoặc kiểm tra trực tiếp trạng thái consent còn hiệu lực trước khi phát hành/truy xuất dữ liệu cá nhân nhạy cảm."
+        knowledge: "Trong mô hình phân quyền dựa trên sự đồng thuận (consent-driven authorization), consent là một điều kiện động bắt buộc tương tự thu hồi phiên; độ trễ đồng bộ sau khi người dùng rút consent tạo rủi ro tiếp tục xử lý dữ liệu trái phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,323 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Mô hình hóa dữ liệu Property Graph"
+    cases:
+      - index: 0
+        situation: "Một mạng xã hội lưu người dùng và mối quan hệ theo dõi trong Neo4j; truy vấn danh sách người mà tài khoản A đang theo dõi lại trả cả những người chỉ theo dõi A sau khi đội phát triển thay đổi cách mô hình hóa chiều relationship."
+        resolve: "Kiểm tra lại hướng mũi tên trong mẫu Cypher và thống nhất một quy ước chiều duy nhất trên toàn bộ dịch vụ (ví dụ (:User)-[:FOLLOWS]->(:User) mang nghĩa người đi theo dõi trỏ tới người được theo dõi), sử dụng mẫu có hướng tường minh MATCH (a:User {id: $id})-[:FOLLOWS]->(b:User) thay cho mẫu vô hướng -[:FOLLOWS]-. Nếu dữ liệu đã bị ghi lẫn lộn hai chiều, chạy script kiểm tra và đảo lại các relationship sai chiều trước khi triển khai truy vấn mới."
+        knowledge: "Trong Property Graph của Neo4j, mọi relationship ở tầng lưu trữ đều bắt buộc có hướng xác định từ start node tới end node, nhưng Cypher cho phép viết mẫu không hướng để khớp cả chiều đi lẫn chiều đến. Khi bỏ quên ký hiệu hướng mũi tên hoặc thay đổi quy ước chiều mà không đồng bộ lại truy vấn, hệ thống sẽ trả về cả tập quan hệ đối nghịch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng quản lý chuỗi cung ứng cần biểu diễn nhà cung cấp, linh kiện, nhà máy và hợp đồng trong property graph; cùng một nhà cung cấp có nhiều hợp đồng với thời gian hiệu lực khác nhau nhưng mô hình hiện tại chỉ giữ một thuộc tính giá trên node nhà cung cấp."
+        resolve: "Tách khái niệm hợp đồng thành một node trung gian riêng (ví dụ :Contract lưu đơn giá, ngày bắt đầu, ngày kết thúc và điều khoản) liên kết tới :Supplier, :Part và :Factory, thay vì đặt thuộc tính giá lên node :Supplier hay nhồi nhiều giá trị vào một relationship đơn lẻ. Khi truy vấn giá áp dụng tại một thời điểm, lọc trực tiếp theo khoảng ngày hiệu lực trên các node :Contract."
+        knowledge: "Node thực thể chính hoặc một cạnh hai đầu mút không thể mô hình hóa trọn vẹn mối quan hệ bậc nhiều bên (n-ary) hay lịch sử nhiều thỏa thuận song song theo thời gian. Việc hiện thực hóa hợp đồng thành node trung gian (reification) cho phép gắn thuộc tính theo từng phiên bản hợp đồng và kết nối đồng thời tới nhiều đối tượng liên quan."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hệ thống quản lý nhân sự có một nhân viên đồng thời thuộc nhiều nhóm dự án và từng đổi người quản lý; báo cáo sơ đồ tổ chức ở thời điểm quá khứ bị sai vì relationship hiện tại ghi đè lịch sử."
+        resolve: "Giữ lại các relationship lịch sử (như :REPORTS_TO và :ASSIGNED_TO) kèm thuộc tính validFrom và validTo (hoặc tách thành node trạng thái phân công theo thời gian) thay vì xóa hay ghi đè relationship cũ khi thay đổi người quản lý. Khi dựng báo cáo sơ đồ tổ chức tại mốc thời gian quá khứ, lọc r.validFrom <= $atDate AND (r.validTo IS NULL OR r.validTo > $atDate), đồng thời có thể dùng loại relationship hoặc cờ riêng cho trạng thái hiện hành để tối ưu truy vấn hiện tại."
+        knowledge: "Property Graph mặc định chỉ phản ánh trạng thái hiện tại nếu thao tác cập nhật xóa hoặc ghi đè trực tiếp các cạnh cũ. Mô hình hóa đồ thị theo dòng thời gian (temporal graph) bằng cách đóng dấu khoảng hiệu lực trên từng relationship hoặc node sự kiện giúp bảo toàn cấu trúc tổ chức tại bất kỳ thời điểm quá khứ nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nền tảng học trực tuyến lưu học viên, khóa học và quan hệ đăng ký; nhóm đang cân nhắc đặt tiến độ học trên node khóa học hay trên relationship để phản ánh tiến độ riêng của từng học viên."
+        resolve: "Đặt các thuộc tính tiến độ học tập (như tỷ lệ hoàn thành, trạng thái, ngày bắt đầu và lần truy cập cuối) lên relationship :ENROLLED_IN nối giữa :Student và :Course, hoặc chuyển sang node trung gian :Enrollment nếu tiến độ cần liên kết thêm tới từng bài học hay chứng chỉ; không đặt lên node :Course. Cách làm này giữ cho thông tin khóa học dùng chung độc lập với tiến độ cá nhân hóa của từng học viên."
+        knowledge: "Trong mô hình Property Graph, thuộc tính mô tả đặc điểm cố hữu dùng chung của một thực thể thuộc về node, còn thuộc tính phát sinh từ sự tương tác riêng biệt giữa hai thực thể phải nằm trên relationship nối giữa chúng. Nếu lưu tiến độ trên node :Course, dữ liệu của mọi học viên đăng ký cùng khóa học sẽ ghi đè lẫn nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Truy vấn quan hệ, đường đi và tổng hợp bằng Cypher"
+    cases:
+      - index: 0
+        situation: "Ứng dụng tìm bạn chung chỉ muốn đề xuất các tài khoản cách người dùng hai bước kết nối và chưa kết bạn trực tiếp; kết quả Cypher có hàng loạt bản ghi trùng do hai người có nhiều bạn chung."
+        resolve: "Áp dụng DISTINCT trên node ứng viên được đề xuất (hoặc gom nhóm theo ứng viên và dùng count(DISTINCT friend) để xếp hạng theo số bạn chung) kết hợp điều kiện phủ định NOT (me)-[:FRIEND]-(candidate) và candidate <> me. Nên đặt điều kiện loại trừ bạn trực tiếp ngay sau bước tìm kiếm để tránh xử lý thừa trên các dòng trùng."
+        knowledge: "Cypher khớp mẫu dựa trên đẳng cấu relationship (relationship isomorphism), nghĩa là mỗi đường đi qua một người bạn chung khác nhau được tính là một kết quả khớp hợp lệ riêng lẻ. Vì thế nếu hai người có nhiều bạn chung, ứng viên đó sẽ lặp lại nhiều lần trong tập kết quả nếu thiếu DISTINCT hoặc hàm gom nhóm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một kho kiến thức lưu tài liệu, chủ đề và quan hệ trích dẫn; truy vấn đường đi liên quan từ tài liệu gốc vượt qua nhiều chủ đề trung gian khiến số đường đi trả về tăng đột biến khi dữ liệu lớn lên."
+        resolve: "Giới hạn chặt cận trên số bước duyệt trong mẫu độ dài biến thiên (ví dụ [:CITES|BELONGS_TO*1..3]), chỉ định rõ các loại relationship và hướng hợp lệ thay vì duyệt mọi cạnh, đồng thời ưu tiên lấy tập node đích duy nhất (RETURN DISTINCT target) hoặc dùng shortestPath thay vì liệt kê toàn bộ đường đi. Với Neo4j 5+, sử dụng Quantified Path Patterns để ràng buộc điều kiện lọc ngay trên từng bước mở rộng."
+        knowledge: "Số lượng đường đi trong đồ thị tăng theo cấp số nhân theo độ sâu duyệt và bậc kết nối của các node trung gian (đặc biệt là các node chủ đề có nhiều liên kết). Truy vấn độ dài biến thiên không cận trên hoặc thu thập mọi tổ hợp đường đi sẽ nhanh chóng gây bùng nổ tổ hợp khi dữ liệu tăng trưởng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Dịch vụ giao hàng tìm lộ trình ít chặng nhất giữa hai điểm kho; kết quả Cypher chọn tuyến có ba chặng nhưng tổng thời gian di chuyển lại lâu hơn tuyến có bốn chặng vì thời lượng nằm trên từng relationship."
+        resolve: "Không dùng hàm shortestPath() mặc định của Cypher cho bài toán tối ưu thời gian di chuyển mà chuyển sang thuật toán tìm đường đi ngắn nhất có trọng số như Dijkstra hoặc A* trong Neo4j Graph Data Science (gds.shortestPath.dijkstra với relationshipWeightProperty là thuộc tính thời lượng). Nếu đồ thị con rất nhỏ và chưa cài GDS, có thể duyệt đường đi có giới hạn số chặng tối đa rồi cộng trọng số bằng reduce() và sắp xếp tăng dần."
+        knowledge: "Hàm shortestPath() tích hợp sẵn trong Cypher chỉ thực hiện tìm kiếm theo chiều rộng (BFS) không trọng số, nên luôn chọn đường đi có số lượng relationship ít nhất và bỏ qua hoàn toàn thuộc tính chi phí hay thời gian trên cạnh. Để tối ưu tổng trọng số cạnh như thời gian hoặc quãng đường, cần thuật toán có trọng số như Dijkstra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng chỉ đường cần tránh các đoạn đường đang bảo trì và chỉ đi qua tuyến hợp lệ theo loại phương tiện; kết quả tìm đường hiện tại vẫn bao gồm relationship đã bị đánh dấu ngừng sử dụng."
+        resolve: "Bổ sung vị ngữ kiểm tra toàn bộ các cạnh dọc đường đi bằng all(r IN relationships(p) WHERE r.active = true AND $vehicleType IN r.allowedVehicles) ngay trong mệnh đề WHERE của mẫu đường đi (hoặc đặt điều kiện lọc trực tiếp bên trong Quantified Path Pattern trên Neo4j 5+). Nếu chạy qua Neo4j GDS, chỉ chiếu các relationship đang hoạt động phù hợp loại xe vào graph projection."
+        knowledge: "Điều kiện lọc đặt trên biến node đầu cuối hoặc trên một cạnh đơn lẻ không áp dụng lên các relationship trung gian của mẫu độ dài biến thiên [*1..N]. Hàm vị ngữ all(r IN relationships(p) WHERE ...) hoặc bộ lọc nội tuyến trong Quantified Path Pattern giúp đánh giá điều kiện trên từng cạnh xuyên suốt toàn bộ lộ trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm phát hiện gian lận muốn tìm vòng chuyển tiền quay lại tài khoản ban đầu trong một khoảng thời gian, nhưng truy vấn đường đi không giới hạn số bước khiến thời gian chạy tăng mạnh trên nhóm tài khoản giao dịch dày đặc."
+        resolve: "Giới hạn cận trên độ sâu chu trình hợp lý (ví dụ [:TRANSFER*2..5]), lọc chặt khoảng thời gian giao dịch r.timestamp >= $from AND r.timestamp <= $to và ràng buộc thứ tự thời gian tăng dần giữa các bước chuyển tiền liên tiếp để cắt tỉa nhánh phi logic ngay từ sớm. Nên xuất phát từ các tài khoản có dấu hiệu rủi ro cụ thể thay vì quét toàn bộ đồ thị giao dịch dày đặc."
+        knowledge: "Tìm chu trình không giới hạn bước trên vùng đồ thị có mật độ cạnh cao buộc bộ thực thi liệt kê số lượng đường đi khổng lồ tăng theo lũy thừa độ sâu. Áp đặt giới hạn số bước cùng ràng buộc đơn điệu thời gian trên chuỗi relationship giúp thu hẹp không gian tìm kiếm theo cấp số nhân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Hệ thống quan hệ đối tác coi hợp tác hai chiều là hai relationship có hướng; quá trình nhập dữ liệu đôi khi tạo cả hai chiều, đôi khi chỉ một chiều, khiến thống kê số đối tác giữa các đơn vị không thống nhất."
+        resolve: "Chuẩn hóa mô hình bằng cách chỉ lưu một relationship duy nhất đại diện cho quan hệ đối tác đối xứng và truy vấn bằng mẫu vô hướng (a)-[:PARTNER_WITH]-(b), hoặc nếu bắt buộc giữ hai chiều thì chuẩn hóa dữ liệu bổ sung đủ cặp cạnh ở bước ETL và dùng count(DISTINCT partner) trên mẫu vô hướng khi thống kê. Chạy kiểm tra đối soát định kỳ để loại bỏ trạng thái chỉ tồn tại một chiều."
+        knowledge: "Khi mô hình hóa quan hệ đối xứng bằng hai cạnh ngược chiều nhưng quy trình nhập liệu không đảm bảo tính nguyên tử cho cả hai cạnh, dữ liệu sẽ rơi vào trạng thái bất nhất. Với quan hệ hoàn toàn đối xứng, lưu một relationship duy nhất kết hợp mẫu duyệt vô hướng trong Cypher giúp loại bỏ dư thừa và đảm bảo kết quả thống kê đồng nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Báo cáo danh sách khách hàng cần hiển thị cả người chưa có đơn hàng; sau khi bổ sung điều kiện lọc thuộc tính của đơn hàng trong Cypher, các khách hàng không có quan hệ mua hàng biến mất khỏi kết quả."
+        resolve: "Đưa điều kiện lọc thuộc tính của đơn hàng vào mệnh đề WHERE đi liền ngay sau OPTIONAL MATCH (ví dụ OPTIONAL MATCH (c:Customer)-[:PLACED]->(o:Order) WHERE o.status = 'PAID'), tách biệt hoàn toàn với điều kiện lọc khách hàng ở MATCH (c:Customer) phía trước. Tránh đặt điều kiện lọc trên biến o ở mệnh đề WHERE của một MATCH khác hoặc sau WITH không bảo toàn dòng null."
+        knowledge: "OPTIONAL MATCH giữ nguyên dòng bên trái và gán null cho biến bên phải nếu không tìm thấy khớp mẫu, tương tự LEFT OUTER JOIN trong SQL. Tuy nhiên, nếu điều kiện lọc thuộc tính của biến bên phải nằm sai phạm vi (thuộc một MATCH bắt buộc hay WHERE lọc hậu kiểm sau đó), các dòng có o IS NULL sẽ bị đánh giá không thỏa và bị loại khỏi tập kết quả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Dashboard tính tổng doanh thu theo khu vực bằng cách nối khách hàng, đơn hàng và mặt hàng; một đơn hàng có nhiều dòng chi tiết làm doanh thu bị cộng lặp so với số liệu ở hệ thống nguồn."
+        resolve: "Tách bước tổng hợp theo từng cấp bằng mệnh đề WITH: gom duy nhất từng đơn hàng (WITH region, o) trước khi cộng sum(o.totalAmount) để mỗi đơn chỉ được tính một lần, hoặc tính tổng trực tiếp từ thành tiền của từng mặt hàng/dòng chi tiết (item.price * item.qty) mà không cộng kèm tổng đơn. Có thể tách hai nhánh truy vấn tổng hợp độc lập nếu cần đồng thời cả thông số cấp đơn hàng và cấp mặt hàng."
+        knowledge: "Khi mẫu MATCH nối qua liên kết một-nhiều từ đơn hàng sang nhiều mặt hàng, mỗi mặt hàng sinh ra một dòng kết quả riêng chứa lặp lại toàn bộ thuộc tính của đơn hàng cha. Gọi hàm sum(o.totalAmount) trực tiếp trên tập kết quả đã mở rộng này dẫn tới cộng lặp N lần giá trị của cùng một đơn hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Constraint, chuẩn hóa dữ liệu và Index"
+    cases:
+      - index: 0
+        situation: "Hai luồng đồng thời nhập cùng một khách hàng từ các hệ thống khác nhau; dù đều dùng MERGE, Neo4j xuất hiện nhiều node có cùng mã khách hàng vì cơ sở dữ liệu chưa áp dụng ràng buộc định danh phù hợp."
+        resolve: "Dọn sạch các node trùng mã khách hàng hiện có rồi tạo UNIQUENESS constraint (hoặc NODE KEY constraint trên bản Enterprise nếu cần bắt buộc không null) cho :Customer(customerCode). Trong câu lệnh nạp, chỉ đặt đúng thuộc tính khóa định danh bên trong MERGE (c:Customer {customerCode: $code}) và cập nhật các thuộc tính khác bằng ON CREATE SET / ON MATCH SET."
+        knowledge: "Lệnh MERGE chỉ có tính nguyên tử chống trùng lặp khi đi kèm với UNIQUENESS constraint trên thuộc tính định danh. Khi thiếu constraint, hai giao dịch song song cùng kiểm tra thấy node chưa tồn tại (do giao dịch kia chưa commit) và đều tạo node mới, dẫn tới race condition sinh dữ liệu trùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Dữ liệu sản phẩm có mã sản phẩm trùng hoặc thiếu ở một số bản ghi lịch sử; nhóm chuẩn bị thêm uniqueness constraint nhưng việc triển khai schema thất bại trên dữ liệu đang tồn tại."
+        resolve: "Chạy truy vấn kiểm kê tìm các nhóm node trùng giá trị mã sản phẩm (dùng collect(p) theo p.code và kiểm tra size > 1) cùng các node thiếu mã (p.code IS NULL) để hợp nhất relationship về một node chuẩn hoặc chuyển bản ghi lịch sử lỗi sang nhãn khác (như :LegacyProduct). Chỉ sau khi dữ liệu trên nhãn :Product đã sạch mới thực thi lệnh CREATE CONSTRAINT."
+        knowledge: "Neo4j kiểm tra toàn bộ dữ liệu hiện có thuộc nhãn mục tiêu tại thời điểm tạo constraint và từ chối triển khai schema nếu tồn tại bất kỳ vi phạm nào. Ràng buộc UNIQUENESS chặn các giá trị không null bị trùng lặp, trong khi ràng buộc NOT NULL hoặc NODE KEY còn từ chối cả các node bị thiếu thuộc tính khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một lô nhập hàng triệu node có thuộc tính ngày tháng dưới nhiều kiểu dữ liệu và định dạng khác nhau; truy vấn lọc theo khoảng thời gian trả kết quả thiếu và không ổn định giữa các nguồn."
+        resolve: "Chuẩn hóa toàn bộ trường ngày tháng về đúng một kiểu temporal thống nhất của Cypher (như date() hoặc datetime() chuẩn ISO) ngay trong bước ETL/LOAD CSV trước khi ghi, đồng thời chạy batch chuyển đổi lại các giá trị chuỗi không đồng nhất đã lưu trong đồ thị qua CALL { ... } IN TRANSACTIONS. Trên Neo4j 5+, thiết lập thêm PROPERTY TYPE constraint và RANGE index cho thuộc tính ngày tháng."
+        knowledge: "Neo4j áp dụng kiểu dữ liệu động ở mức từng thuộc tính nên chuỗi văn bản định dạng khác nhau và kiểu date/datetime không cùng thang so sánh thứ tự; phép so sánh lớn hơn/nhỏ hơn khác kiểu trả về rỗng hoặc sai lệch. Chuẩn hóa về một kiểu dữ liệu temporal duy nhất giúp lọc khoảng thời gian chính xác và sử dụng được Range Index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trang tra cứu khách hàng thường lọc node theo mã tài khoản, nhưng profile truy vấn cho thấy quét phần lớn node trước khi trả một kết quả dù tập dữ liệu có hàng chục triệu bản ghi."
+        resolve: "Tạo RANGE index hoặc UNIQUENESS constraint cho :Customer(accountCode), đồng thời kiểm tra câu Cypher đảm bảo không bọc hàm biến đổi lên thuộc tính (như toLower(c.accountCode)) và truyền tham số đúng kiểu dữ liệu với thuộc tính lưu trữ. Chạy lại PROFILE để xác nhận bộ lập kế hoạch đã chuyển từ NodeByLabelScan sang NodeIndexSeek hoặc NodeUniqueIndexSeek."
+        knowledge: "Khi thiếu index trên cặp (Label, property) hoặc viết biểu thức làm mất khả năng dùng index tại vế so sánh, trình thực thi bắt buộc dùng NodeByLabelScan duyệt qua toàn bộ node mang nhãn đó. Tạo index phù hợp giúp tra cứu trực tiếp theo khóa với độ phức tạp logarit, giảm đáng kể db hits trên tập dữ liệu hàng chục triệu bản ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội vận hành đã tạo index cho thuộc tính trạng thái đơn hàng, song truy vấn vẫn chậm khi hầu hết đơn hàng có cùng trạng thái và phần tiếp theo phải mở rộng nhiều relationship."
+        resolve: "Ưu tiên bắt đầu truy vấn từ điều kiện khác có độ chọn lọc cao hơn (như mã khách hàng, mốc thời gian hẹp qua composite index (status, createdAt)), hoặc gắn thêm nhãn phụ chuyên biệt cho tập nhỏ cần xử lý thường xuyên (ví dụ nhãn :ActiveOrder chỉ gắn lên đơn chưa hoàn tất và gỡ đi khi đóng đơn) để thu nhỏ tập khởi đầu. Không phụ thuộc vào index trên thuộc tính có ít giá trị phân biệt làm điểm vào chính."
+        knowledge: "Hiệu quả của index phụ thuộc vào độ chọn lọc (selectivity): nếu 95% số đơn hàng mang cùng trạng thái, việc tìm theo index vẫn trả về gần như toàn bộ bảng và kéo theo chi phí mở rộng hàng triệu relationship ở bước sau. Dùng composite index hoặc tách tập con hiếm gặp thành nhãn phụ giúp giảm mạnh lượng node phải duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Cổng tìm kiếm kiến thức yêu cầu tra cứu gần đúng theo tên bài viết tiếng Việt, còn truy vấn hiện tại dùng điều kiện chứa chuỗi trên hàng triệu node khiến độ trễ tăng theo kích thước kho dữ liệu."
+        resolve: "Khởi tạo FULLTEXT index trên :Article(title) (kèm thuộc tính tên không dấu được chuẩn hóa nếu cần tìm kiếm tiếng Việt không dấu/có dấu linh hoạt) và chuyển truy vấn CONTAINS sang CALL db.index.fulltext.queryNodes('articleSearch', $term) YIELD node, score. Có thể cấu hình analyzer phù hợp và chỉ trả về top K kết quả theo điểm tương đồng cao nhất."
+        knowledge: "RANGE index truyền thống chỉ tối ưu so sánh bằng, khoảng giá trị hoặc tiền tố chuỗi, không thể tăng tốc phép tìm kiếm chuỗi con ở giữa (CONTAINS) hay tìm kiếm mờ theo từ khóa trên hàng triệu node. FULLTEXT index sử dụng Apache Lucene lập chỉ mục theo từng token từ khóa, hỗ trợ truy vấn gần đúng và xếp hạng độ phù hợp với độ trễ ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Tối ưu truy vấn Cypher, bộ nhớ và kế hoạch thực thi"
+    cases:
+      - index: 0
+        situation: "Một node đại diện cho tài khoản quản trị được kết nối với hàng triệu sự kiện; truy vấn thống kê các sự kiện gần đây phải duyệt lượng relationship quá lớn và chậm hơn nhiều so với tài khoản thường."
+        resolve: "Tái cấu trúc mô hình kết nối của tài khoản nhiều sự kiện theo mẫu phân cụm thời gian (time-tree/bucketing), ví dụ chèn node trung gian theo ngày hoặc tháng (:Account)-[:HAS_DAY]->(:EventDay {date})-[:LOGGED]->(:Event) để truy vấn sự kiện gần đây chỉ mở rộng đúng bucket ngày cần thiết. Ngoài ra, có thể kết hợp relationship index trên thuộc tính thời gian (Neo4j 5+) hoặc đẩy log sự kiện mật độ cực cao sang kho lưu trữ chuyên dụng nếu không cần duyệt đồ thị."
+        knowledge: "Node có hàng triệu cạnh (supernode) làm mỗi thao tác mở rộng trực tiếp từ node đó phải duyệt qua danh sách cạnh khổng lồ nếu không phân tách theo loại/hướng relationship. Chèn tầng node trung gian phân nhóm theo thời gian (bucketing) giúp giới hạn số cạnh trên mỗi node ở mức nhỏ và định vị trực tiếp lát cắt sự kiện mới nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Truy vấn gợi ý sản phẩm duyệt nhiều lớp khách hàng, lượt mua và sản phẩm; khi tăng độ sâu tìm kiếm từ hai lên năm bước, số kết quả trung gian và mức dùng bộ nhớ tăng mạnh dù chỉ lấy 20 gợi ý cuối cùng."
+        resolve: "Giữ độ sâu mở rộng ở mức vừa đủ (thường 2 đến 3 bước), áp dụng lọc điều kiện, gom nhóm loại trùng (DISTINCT) và xếp hạng cắt bớt bằng WITH ... ORDER BY ... LIMIT ngay giữa các bước mở rộng thay vì đợi tới tận cuối truy vấn mới đặt LIMIT 20. Bổ sung lọc loại bỏ sớm các sản phẩm quá phổ biến hoặc sản phẩm người dùng đã sở hữu."
+        knowledge: "Mệnh đề LIMIT 20 ở cuối câu Cypher chỉ cắt giảm tập đầu ra sau khi động cơ thực thi đã mở rộng toàn bộ các đường đi qua 5 bước kết nối và thực hiện sắp xếp trong bộ nhớ. Với bậc liên kết lớn, độ sâu 5 bước gây bùng nổ số lượng dòng trung gian và dễ tràn bộ nhớ heap trước khi chạm tới bước LIMIT."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng tìm đường liên hệ giữa các cá nhân nhận nhiều lộ trình có node lặp lại và vòng quay về điểm cũ; người dùng kỳ vọng các đường đi hợp lệ chỉ đi qua mỗi người một lần."
+        resolve: "Sử dụng hàm shortestPath() hoặc thêm điều kiện kiểm tra không lặp node trên đường đi (như kiểm tra mọi phần tử trong nodes(p) chỉ xuất hiện một lần qua biểu thức ALL hoặc dùng Quantified Path Pattern/chế độ đường đi đơn nếu phiên bản hỗ trợ) để loại bỏ mọi lộ trình quay vòng qua cùng một cá nhân. Đồng thời giới hạn số bước tối đa để kiểm soát chi phí thực thi."
+        knowledge: "Ngữ nghĩa khớp mẫu mặc định của Cypher chỉ cấm đi qua cùng một relationship hai lần trong một MATCH (relationship isomorphism), nhưng vẫn cho phép đường đi quay lại cùng một node thông qua các relationship khác. Để thu được đường đi đơn (simple path) không lặp lại cá nhân, câu truy vấn phải ràng buộc tường minh tính duy nhất của danh sách nodes(p)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một truy vấn Cypher ghép hai tập node không có quan hệ liên kết rồi lọc ở phần sau; khi triển khai cho dữ liệu thật, bộ thực thi tạo tích Descartes rất lớn và thời gian phản hồi tăng hàng trăm lần so với dữ liệu thử nghiệm."
+        resolve: "Viết lại truy vấn sao cho hai tập node được nối trực tiếp bằng mẫu relationship trong một mệnh đề MATCH thay vì tách hai mẫu rời rồi mới so sánh điều kiện ở phần sau; nếu bắt buộc xử lý hai tập không có cạnh nối trực tiếp, hãy lọc thật chặt từng tập trước khi kết hợp hoặc gom gọn một vế bằng WITH/collect có chọn lọc cao. Dùng EXPLAIN kiểm tra để loại bỏ toán tử CartesianProduct khỏi kế hoạch thực thi."
+        knowledge: "Khi hai mẫu trong Cypher không chia sẻ biến liên kết hoặc không có relationship nối nhau, bộ lập kế hoạch sinh ra phép toán CartesianProduct nhân toàn bộ kích thước tập trái với tập phải (M × N). Trên tập dữ liệu thử nghiệm nhỏ sự nhân bội này không lộ rõ, nhưng trên dữ liệu thật kích thước trung gian và số db hits tăng theo cấp số nhân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm phát triển tối ưu màn hình đề xuất bằng EXPLAIN và PROFILE; truy vấn được kỳ vọng đi từ một node tìm theo khóa duy nhất nhưng kế hoạch thực thi lại bắt đầu bằng quét nhãn có số lượng node rất lớn."
+        resolve: "Đọc kỹ đầu ra PROFILE tại bước khởi tạo để kiểm tra nguyên nhân không dùng NodeUniqueIndexSeek/NodeIndexSeek: xác nhận đã tạo constraint/index trên đúng cặp nhãn-thuộc tính, kiểu dữ liệu tham số khớp với giá trị lưu trữ, và không có điều kiện OR hay hàm biến đổi bọc quanh thuộc tính khóa. Nếu thống kê index chưa cập nhật sau nạp lớn hoặc planner vẫn chọn sai hướng, thử tách điểm vào qua WITH hoặc kiểm chứng bằng gợi ý USING INDEX."
+        knowledge: "Bộ lập kế hoạch dựa trên chi phí (cost-based planner) của Neo4j quyết định điểm bắt đầu dựa vào sự hiện diện của index, thống kê số lượng bản ghi và cấu trúc biểu thức WHERE. Bất kỳ sự sai khác nào về nhãn, kiểu dữ liệu hoặc biểu thức làm mất tính sargable đều khiến planner rơi về NodeByLabelScan quét toàn bộ nhãn lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một tác vụ phân tích cộng đồng gom hàng trăm nghìn đường đi vào một danh sách lớn trong Cypher; truy vấn hết bộ nhớ trong lúc dựng kết quả dù số dòng trả về cho API cuối cùng khá ít."
+        resolve: "Tránh dùng collect(p) giữ nguyên cả hàng trăm nghìn đối tượng Path hoặc Node trong danh sách bộ nhớ nếu bước sau chỉ cần đếm, tổng hợp hoặc trích xuất vài trường định danh; thực hiện phép tổng hợp trực tiếp theo luồng hoặc chia nhỏ xử lý theo từng nhóm node gốc bằng CALL { ... } IN TRANSACTIONS. Đối với bài toán phân tích cộng đồng quy mô lớn, chuyển sang thuật toán chuyên dụng trong thư viện Neo4j Graph Data Science (GDS)."
+        knowledge: "Hàm collect() buộc máy chủ Neo4j phải cấp phát và giữ toàn bộ cấu trúc đường đi/node trong bộ nhớ transaction memory trước khi chuyển sang toán tử kế tiếp. Khi vượt ngưỡng bộ nhớ giao dịch cấu hình trên server, truy vấn sẽ bị hủy với lỗi OutOfMemory bất kể kết quả sau bước thu gọn cuối cùng nhỏ đến đâu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Nhập dữ liệu, chuyển đổi mô hình và xóa dữ liệu đồ thị"
+    cases:
+      - index: 0
+        situation: "Pipeline dùng LOAD CSV nhập dữ liệu quan hệ giữa sản phẩm và danh mục; sau lần chạy lại vì mất mạng, số relationship tăng gấp đôi trong khi số node không đổi."
+        resolve: "Thay thế CREATE bằng MERGE cho mẫu relationship (ví dụ MERGE (p)-[:IN_CATEGORY]->(c), hoặc gắn mã định danh quan hệ duy nhất vào trong MERGE nếu giữa hai node được phép có nhiều cạnh cùng loại) để pipeline có tính idempotent khi chạy lại. Đồng thời bảo đảm đã có uniqueness constraint trên :Product(id) và :Category(id) trước khi chạy LOAD CSV theo lô với IN TRANSACTIONS."
+        knowledge: "Lệnh CREATE luôn tạo thêm một relationship mới mỗi lần thực thi dù giữa hai node đã tồn tại cạnh giống hệt, khiến việc chạy lại pipeline sau sự cố mạng làm nhân đôi số cạnh. Ngược lại, MERGE kiểm tra sự tồn tại của mẫu liên kết trước khi ghi mới nên an toàn khi thực thi lặp lại nhiều lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống nạp dữ liệu từ nhiều bảng quan hệ cũ sang Neo4j; một số bản ghi liên kết tham chiếu đến node chưa được nhập, khiến các relationship tương ứng bị thiếu trong đồ thị sau khi đối soát."
+        resolve: "Tách quy trình nạp thành hai giai đoạn tuần tự rõ ràng: hoàn tất nạp toàn bộ node từ các bảng thực thể (kèm index/constraint) trước khi chạy các luồng nạp relationship. Bổ sung bước kiểm tra đối soát các khóa ngoại bị thiếu (hoặc ghi ra tệp lỗi để xử lý riêng), và chỉ dùng giải pháp tạo node giữ chỗ (stub node) qua MERGE nếu dữ liệu đến theo luồng bất đồng bộ không đảm bảo thứ tự."
+        knowledge: "Khi dùng MATCH (a {id: ...}), (b {id: ...}) để nối relationship trong Cypher, nếu một trong hai node a hoặc b chưa tồn tại thì câu lệnh chỉ trả về rỗng và âm thầm bỏ qua không tạo cạnh mà không báo lỗi. Thiếu phân pha nạp node trước hoặc thiếu kiểm đếm số dòng rơi rụng sẽ làm đồ thị thiếu liên kết sau khi đối soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội nhập dữ liệu chạy nhiều luồng MERGE cập nhật các node dùng chung, thấy transaction chờ khóa tăng và một số lô bị retry nhiều lần ngay trong giờ người dùng đang truy vấn."
+        resolve: "Gom nhóm và sắp xếp dữ liệu đầu vào theo node dùng chung (chẳng hạn các cạnh cùng trỏ vào một node danh mục hoặc tài khoản lớn) để xử lý tuần tự trên một luồng riêng thay vì để nhiều luồng cùng lúc chạm vào một node, đồng thời giảm kích thước mỗi batch ghi (ví dụ 500–2.000 dòng/giao dịch). Nếu có thể, dời tác vụ nhập liệu lớn ra ngoài giờ cao điểm để giảm tranh chấp khóa với truy vấn người dùng."
+        knowledge: "Để đảm bảo tính nhất quán cấu trúc danh sách cạnh trong Neo4j, bất kỳ thao tác thêm/xóa relationship hay cập nhật thuộc tính trên một node đều phải lấy khóa ghi (write lock) trên node đó (và cả hai đầu mút khi tạo cạnh). Nhiều luồng đồng thời MERGE vào cùng các node dùng chung sẽ tạo ra lock contention và deadlock khiến driver phải liên tục retry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Sản phẩm đang đổi mô hình từ relationship có thuộc tính sang node sự kiện trung gian để lưu lịch sử nhiều lần tương tác; API cũ và API mới cùng ghi dữ liệu trong giai đoạn chuyển đổi, khiến số liệu giữa hai kiểu truy vấn khác nhau."
+        resolve: "Áp dụng lộ trình chuyển đổi nhiều bước có kiểm soát: (1) bật ghi kép (dual-write) cho mô hình mới hoặc đồng bộ liên tục từ mô hình cũ sang node sự kiện trung gian kết hợp chạy batch backfill toàn bộ dữ liệu lịch sử một cách idempotent; (2) đối soát số liệu giữa hai mô hình rồi mới chuyển toàn bộ truy vấn đọc sang cấu trúc node sự kiện; (3) tắt luồng ghi cũ và xóa dần các relationship kiểu cũ."
+        knowledge: "Neo4j không tự động chuyển đổi cấu trúc cạnh cũ thành node trung gian trong thời gian thực, nên nếu API cũ và mới cùng ghi vào hai mô hình song song thì mỗi bên chỉ thấy một phần dữ liệu. Chỉ có cơ chế ghi kép đồng bộ kết hợp backfill lịch sử và đối soát mới đảm bảo tính nhất quán trước khi cắt chuyển hoàn toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Khi yêu cầu xóa hồ sơ người dùng theo quy định lưu trữ, thao tác xóa node thất bại vì node còn nhiều relationship; đội phát triển cần xác định phạm vi các liên kết và dữ liệu liên quan phải xử lý."
+        resolve: "Kiểm kê trước toàn bộ loại relationship và nhãn node liên kết tới hồ sơ người dùng để phân định rõ các node phụ thuộc cần xóa theo (như phiên đăng nhập, tùy chọn cá nhân), các bản ghi pháp lý cần giữ nhưng ẩn danh hóa thông tin định danh (như hóa đơn), và các liên kết chỉ cần cắt đứt. Sau khi dọn hoặc ẩn danh các thực thể liên quan, xóa node người dùng bằng DETACH DELETE (hoặc xóa theo lô nhỏ nếu node có số lượng cạnh rất lớn)."
+        knowledge: "Lệnh DELETE tiêu chuẩn trong Cypher bị từ chối nếu node vẫn còn relationship nhằm ngăn tình trạng relationship mồ côi không có điểm đầu hoặc cuối trong đồ thị. DETACH DELETE tự động gỡ toàn bộ relationship nối với node đó trước khi xóa node, nhưng không tự xóa các node trung gian ở phía bên kia nên cần xác định rõ phạm vi xóa lan truyền theo nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Tích hợp Neo4j Java Driver và Spring Data Neo4j"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng Java tạo Neo4j Driver mới cho mỗi request HTTP và không đóng session trong một số nhánh lỗi; sau giờ cao điểm, số kết nối và tài nguyên mạng tăng dù lượng request đã giảm."
+        resolve: "Khởi tạo Neo4j Driver một lần duy nhất dưới dạng singleton (hoặc Spring bean) chia sẻ suốt vòng đời ứng dụng và chỉ gọi driver.close() khi tắt dịch vụ. Với mỗi thao tác, mở Session trong khối try-with-resources (hoặc ưu tiên dùng driver.executableQuery(...) trên Driver 5+) để chắc chắn đóng session và trả kết nối về pool kể cả khi xảy ra ngoại lệ."
+        knowledge: "Đối tượng Driver trong Neo4j Java Driver quản lý sẵn connection pool Bolt, bộ định tuyến cluster và tài nguyên mạng nền; tạo Driver mới cho từng HTTP request làm phình số pool kết nối và tiêu tốn chi phí bắt tay TCP/TLS liên tục. Việc bỏ sót session.close() ở nhánh lỗi khiến kết nối và trạng thái phiên bị rò rỉ không được giải phóng kịp thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "API tìm kiếm xây câu Cypher bằng cách ghép trực tiếp giá trị tên người dùng nhận từ query string; một đầu vào chứa ký tự đặc biệt làm truy vấn lỗi và nhóm an ninh đặt câu hỏi về khả năng can thiệp cấu trúc truy vấn."
+        resolve: "Chuyển ngay sang sử dụng truy vấn tham số hóa với biến $name thông qua Values.parameters hoặc Map tham số trong Java Driver / @Query của Spring Data Neo4j, tuyệt đối không nối chuỗi dữ liệu người dùng vào câu lệnh Cypher. Nếu có phần động không tham số hóa được như tên nhãn hoặc hướng sắp xếp, phải đối chiếu qua danh sách trắng (allowlist) cố định trong mã nguồn."
+        knowledge: "Ghép chuỗi đầu vào trực tiếp vào câu lệnh Cypher tạo ra lỗ hổng Cypher Injection tương tự SQL Injection, cho phép thay đổi cấu trúc truy vấn để đọc dữ liệu trái phép hoặc thực thi thao tác phá hoại. Tham số hóa bằng $param tách biệt mã lệnh Cypher với dữ liệu đầu vào ở tầng giao thức Bolt, vừa an toàn vừa cho phép Neo4j tái sử dụng query plan cache."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nghiệp vụ Java Driver thực hiện nhiều lần đọc và ghi có phụ thuộc nhau, nhưng mỗi lần dùng một session hoặc transaction riêng; khi bước cuối thất bại, đồ thị còn một phần thay đổi từ các bước trước."
+        resolve: "Gom toàn bộ chuỗi thao tác đọc và ghi phụ thuộc nhau vào bên trong một đơn vị công việc giao dịch duy nhất qua session.executeWrite(tx -> { ... }) (dùng cùng tham số TransactionContext tx cho mọi câu Cypher trong luồng). Khi bước sau ném ngoại lệ hoặc không đạt điều kiện nghiệp vụ, Neo4j sẽ tự động rollback toàn bộ thay đổi của các bước trước đó."
+        knowledge: "Mỗi lệnh session.run() (auto-commit) hoặc mỗi khối executeRead/executeWrite tách biệt tạo thành một transaction ACID riêng và được commit ngay khi kết thúc khối đó. Khi bước cuối thất bại, hệ thống không thể hoàn tác các transaction đã commit trước đó; chỉ gộp chung vào một managed transaction duy nhất mới bảo đảm tính nguyên tử toàn phần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Sau khi tạo relationship mới trên nút ghi của Neo4j cluster, API lập tức đọc qua nút khác và thỉnh thoảng chưa thấy dữ liệu vừa ghi; dịch vụ Java đang thực hiện nhiều request nối tiếp nhưng không truyền ngữ cảnh nhất quán giữa chúng."
+        resolve: "Áp dụng cơ chế Causal Chaining bằng Bookmark của Neo4j Java Driver: thu nhận Bookmark từ session/transaction ghi (hoặc sử dụng BookmarkManager mặc định của driver.executableQuery) và truyền vào SessionConfig.builder().withBookmarks(...) cho phiên đọc tiếp theo. Nếu hai bước nằm trên các HTTP request khác nhau, chuyển tiếp chuỗi bookmark qua header/context hoặc thực hiện đọc qua cùng phiên ghi đối với tác vụ đòi hỏi nhất quán tức thì."
+        knowledge: "Trong Neo4j Cluster, giao dịch ghi thực hiện trên leader rồi sao chép sang các follower hoặc read replica với độ trễ nhất định, nên truy vấn đọc định tuyến sang nút khác ngay lập tức có thể chưa thấy thay đổi vừa commit. Cơ chế Bookmark ép nút phục vụ đọc phải đợi dữ liệu đồng bộ tối thiểu tới mốc giao dịch trước đó, đảm bảo tính nhất quán đọc lại dữ liệu do chính mình vừa ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng Spring Data Neo4j trả danh sách dự án kèm nhiều lớp quan hệ thành viên và nhiệm vụ; truy vấn generated cho màn hình danh sách trở nên nặng khi một dự án có hàng nghìn node liên quan."
+        resolve: "Dùng DTO Projection (interface hoặc class projection chỉ khai báo đúng các trường cần hiển thị ở màn hình danh sách) hoặc viết câu lệnh @Query Cypher tùy biến có phân trang để tránh kéo cả cây quan hệ lớn. Khi người dùng mở chi tiết một dự án, tách danh sách thành viên và nhiệm vụ thành các API phân trang độc lập thay vì hydrate toàn bộ đồ thị con trong một thực thể."
+        knowledge: "Truy vấn tự sinh của Spring Data Neo4j mặc định tải toàn bộ cấu trúc quan hệ được khai báo trên lớp @Node nhằm dựng đầy đủ đồ thị đối tượng Java, dẫn tới thu thập hàng nghìn node và relationship không dùng tới trên màn hình danh sách. Áp dụng projection hoặc @Query tùy biến giới hạn phạm vi dữ liệu đọc đúng với nhu cầu giao diện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một dịch vụ Spring Boot kết nối tới Neo4j có nhiều database; repository Spring Data Neo4j trả tập dữ liệu trống trên production dù Cypher chạy thủ công ở database nghiệp vụ vẫn trả kết quả."
+        resolve: "Kiểm tra và khai báo chính xác thuộc tính spring.data.neo4j.database trong cấu hình production (hoặc cung cấp bean DatabaseSelectionProvider) để trỏ đúng tên database nghiệp vụ thay vì dùng database mặc định. Nếu dịch vụ cần làm việc với nhiều database động theo yêu cầu, triển khai DatabaseSelectionProvider theo ngữ cảnh hoặc dùng Neo4jClient/Driver với SessionConfig.forDatabase(...)."
+        knowledge: "Neo4j hỗ trợ nhiều database trong cùng một DBMS (mặc định là neo4j); khi thiếu cấu hình tên database đích, Spring Data Neo4j kết nối vào database mặc định vốn không chứa dữ liệu nghiệp vụ. Khác với trình duyệt Neo4j Browser nơi quản trị viên có thể đã chuyển ngữ cảnh sang database nghiệp vụ, ứng dụng Spring Boot bắt buộc phải cấu hình định tuyến đúng tên database."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Khi cập nhật aggregate có nhiều quan hệ bằng Spring Data Neo4j, nhóm thấy một số relationship cũ không còn được lưu như kỳ vọng sau khi ghi lại thực thể gốc với tập quan hệ tải chưa đầy đủ."
+        resolve: "Luôn nạp đầy đủ thực thể aggregate từ repository trước khi chỉnh sửa và gọi save(), tuyệt đối không truyền đối tượng thiếu danh sách quan hệ (như entity dựng lại từ DTO một phần hay tải từ projection thiếu cạnh) vào repository.save(). Với các thao tác chỉ thêm/gỡ một vài relationship hoặc cập nhật trường cục bộ trên aggregate lớn, viết câu @Query Cypher hoặc dùng Neo4jClient để tác động trực tiếp lên đúng relationship mục tiêu."
+        knowledge: "Phương thức save() của Spring Data Neo4j thực hiện đồng bộ toàn trạng thái aggregate dựa trên cấu trúc đối tượng Java truyền vào: bất kỳ relationship nào thuộc định nghĩa ánh xạ của @Node nhưng vắng mặt trong tập hợp của đối tượng sẽ bị SDN coi là đã xóa và gỡ bỏ khỏi cơ sở dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Vận hành, bộ nhớ đệm, bảo mật và giám sát hệ thống Neo4j"
+    cases:
+      - index: 0
+        situation: "Một API phân tích đồ thị thực thi Cypher có độ sâu biến đổi tùy đầu vào; ở mức yêu cầu bất thường, truy vấn kéo dài hàng phút và chiếm tài nguyên trong khi các API tra cứu cơ bản bị chậm theo."
+        resolve: "Áp đặt giới hạn cứng độ sâu tìm kiếm tối đa ở tầng kiểm tra đầu vào API và trong mẫu Cypher thay vì cho phép người dùng truyền độ sâu tùy ý, đồng thời thiết lập db.transaction.timeout trên Neo4j (hoặc timeout riêng cho transaction nặng) để tự động hủy các truy vấn chạy quá lâu. Tách lưu lượng phân tích nặng sang read replica riêng hoặc hàng đợi bất đồng bộ để bảo vệ SLA của các API tra cứu OLTP."
+        knowledge: "Truy vấn đường đi có độ sâu lớn không kiểm soát chạy chung trên cùng instance với lưu lượng OLTP sẽ chiếm dụng luồng thực thi và bộ nhớ giao dịch trong thời gian dài, làm suy giảm hiệu năng toàn bộ hệ thống. Giới hạn cận độ sâu, cấu hình timeout giao dịch và cô lập tải đọc nặng sang read replica là các biện pháp bảo vệ cốt lõi khi vận hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Máy chủ Neo4j phục vụ nhiều truy vấn đọc có thời gian ổn định lúc đầu nhưng chậm dần khi dữ liệu vượt xa bộ nhớ; dashboard cho thấy hoạt động I/O đĩa tăng trong giờ cao điểm."
+        resolve: "Nâng cấp RAM vật lý và tinh chỉnh server.memory.pagecache.size đủ lớn để chứa phần dữ liệu đồ thị và index thường xuyên truy cập, đồng thời giữ server.memory.heap.max_size hợp lý để không chiếm hết RAM của page cache và tránh swap. Nếu dữ liệu tiếp tục tăng nhanh, loại bỏ các thuộc tính dữ liệu lớn ít truy vấn ra khỏi đồ thị (chuyển sang object storage/database phù hợp) và bổ sung replica đọc để chia tải."
+        knowledge: "Neo4j đạt tốc độ duyệt đồ thị cao nhờ giữ cấu trúc node, relationship và index trong vùng nhớ Page Cache; khi tập dữ liệu nóng vượt quá pagecache.size, mỗi bước nhảy sang vùng chưa cache đều phát sinh page fault đọc ngẫu nhiên từ đĩa (disk I/O), kéo độ trễ truy vấn tăng mạnh theo tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong đợt tạo index mới cho đồ thị lớn, bộ phận vận hành nhận thấy truy vấn vừa triển khai chưa hưởng lợi ngay và thời gian hoàn tất thay đổi theo khối lượng dữ liệu nền."
+        resolve: "Trong quy trình triển khai schema migration, thực hiện tạo index trước pha phát hành ứng dụng mới và chờ quá trình dựng chỉ mục hoàn tất bằng CALL db.awaitIndexes() hoặc theo dõi SHOW INDEXES cho tới khi trạng thái chuyển thành ONLINE (100%) rồi mới bật lưu lượng cho truy vấn mới."
+        knowledge: "Lệnh CREATE INDEX trong Neo4j trả về ngay còn việc đánh chỉ mục dữ liệu nền chạy bất đồng bộ ở trạng thái POPULATING với thời gian tỷ lệ theo dung lượng đồ thị. Trình lập kế hoạch Cypher chỉ có thể sử dụng index sau khi trạng thái đã đạt ONLINE, nên các truy vấn chạy trong lúc đang populate vẫn phải quét toàn bộ nhãn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một cụm Neo4j vừa được chuyển sang hạ tầng mới; kiểm thử khôi phục bản sao lưu cho thấy số node khớp nhưng một số relationship nghiệp vụ quan trọng chưa được kiểm chứng về tính toàn vẹn."
+        resolve: "Chạy công cụ kiểm tra tính nhất quán neo4j-admin database check (bao gồm kiểm tra store của relationship và index) trên bản khôi phục, kết hợp chạy các truy vấn Cypher đối soát số lượng relationship theo từng type(r) và kiểm thử nghiệp vụ đầu-cuối trước khi chuyển lưu lượng chính thức. Bảo đảm quy trình sao lưu luôn dùng neo4j-admin database backup thay vì sao chép tệp dữ liệu trực tiếp khi database đang chạy."
+        knowledge: "Neo4j lưu trữ node, relationship và index trong các tệp store riêng biệt; việc chỉ đếm tổng số node hoặc sao chép tệp thô khi đang ghi không bảo đảm các con trỏ liên kết relationship còn nguyên vẹn. Kiểm tra nhất quán bằng database check và đối soát số lượng theo từng loại relationship là bước bắt buộc để xác nhận bản khôi phục toàn vẹn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng Java mất kết nối sau đợt thay chứng chỉ TLS cho Neo4j; một số pod khởi động lại truy cập được trong khi các pod còn chạy báo lỗi xác thực máy chủ khi tạo kết nối."
+        resolve: "Cập nhật truststore hoặc chứng chỉ CA tin cậy mới vào cấu hình triển khai và thực hiện rolling restart toàn bộ các pod còn lại để JVM và Neo4j Driver nạp lại truststore mới. Về dài hạn, ký chứng chỉ máy chủ Neo4j bằng CA nội bộ hoặc CA công cộng đã nằm sẵn trong truststore chuẩn của ứng dụng để việc gia hạn chứng chỉ không làm gián đoạn các pod đang chạy."
+        knowledge: "JVM và Neo4j Java Driver đọc danh sách chứng chỉ tin cậy (truststore) tại thời điểm khởi tạo SSLContext của Driver, nên các pod đang chạy giữ chứng chỉ cũ trong bộ nhớ sẽ từ chối bắt tay TLS nếu máy chủ Neo4j đổi sang chứng chỉ ký bởi CA chưa có trong truststore cũ. Các pod khởi động lại nạp truststore mới cập nhật nên kết nối thành công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nền tảng phục vụ nhiều khách hàng doanh nghiệp trong cùng đồ thị; một báo cáo Cypher quên điều kiện phạm vi tenant làm xuất hiện đường đi nối dữ liệu của hai doanh nghiệp khác nhau."
+        resolve: "Với kiến trúc dùng chung database, áp đặt kiểm tra phạm vi tenantId trên mọi node dọc theo đường đi (như all(n IN nodes(p) WHERE n.tenantId = $tenantId)) thông qua lớp truy vấn chuẩn hóa hoặc template kiểm duyệt thay vì viết Cypher tự do. Nếu yêu cầu cách ly dữ liệu nghiêm ngặt, tách mỗi khách hàng sang một database riêng bằng tính năng multi-database của Neo4j hoặc áp dụng RBAC phân quyền đọc theo nhãn/thuộc tính trên Enterprise."
+        knowledge: "Trong đồ thị dùng chung, một truy vấn duyệt nhiều bước không ràng buộc điều kiện tenant trên tất cả các node trung gian có thể dễ dàng bắc cầu qua các node dùng chung hoặc liên kết chéo để nối sang dữ liệu của tenant khác. Cô lập bằng multi-database vật lý hoặc ép lọc phạm vi trên toàn bộ nodes(p) mới ngăn được rò rỉ dữ liệu chéo tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Dashboard vận hành ghi nhận CPU tăng, số transaction đang mở cao và độ trễ Cypher tăng nhưng vẫn thiếu số liệu theo loại truy vấn; nhóm chưa xác định được liệu nghẽn đến từ truy vấn đường đi, nhập dữ liệu hay tranh chấp ghi."
+        resolve: "Kích hoạt query logging với ngưỡng thời gian phù hợp (db.logs.query.enabled và db.logs.query.threshold) kèm ghi nhận thời gian thực thi, chờ khóa và cấp phát bộ nhớ, đồng thời dùng SHOW TRANSACTIONS để quan sát trực tiếp các giao dịch đang treo hoặc chờ khóa theo thời gian thực. Từ phía ứng dụng Java, gắn metadata định danh luồng nghiệp vụ qua TransactionConfig.builder().withMetadata(...) và thu thập metric Neo4j vào dashboard để phân nhóm nghẽn theo từng loại truy vấn."
+        knowledge: "Các chỉ số tài nguyên tổng quan như CPU hay tổng số transaction đang mở không phân biệt được nguyên nhân nghẽn đến từ truy vấn đường đi tốn CPU, lô nhập dữ liệu nặng hay tranh chấp khóa ghi. Kết hợp query log chi tiết, thông tin chờ khóa trong SHOW TRANSACTIONS và metadata giao dịch từ Driver cho phép truy vết chính xác nguồn gốc độ trễ."
+        answer: ""
+        readmeRelated:
+          anchorList: []

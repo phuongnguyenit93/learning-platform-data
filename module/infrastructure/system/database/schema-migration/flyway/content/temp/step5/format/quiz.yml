@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Khái niệm cốt lõi, Quy ước file, Schema History và Lệnh cơ bản"
+    questions:
+      - index: 0
+        question: "Mục tiêu chính của Flyway trong dự án cơ sở dữ liệu là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự điều chỉnh kế hoạch thực thi của câu truy vấn SQL"
+            explanation: "Sai. Tối ưu kế hoạch thực thi truy vấn là nhiệm vụ của query optimizer trong hệ quản trị cơ sở dữ liệu, không phải công cụ migration Flyway."
+          - id: B
+            answer: "Áp dụng thay đổi lược đồ theo phiên bản đã quản lý"
+            explanation: "Đúng. Flyway quản lý và thực thi các thay đổi lược đồ cơ sở dữ liệu (DDL/DML) theo từng phiên bản có kiểm soát, giúp mọi môi trường tiến hóa đồng nhất và có thể truy vết."
+          - id: C
+            answer: "Tự cân bằng các replica giữa những node trong cluster"
+            explanation: "Sai. Cân bằng replica giữa các node cluster là chức năng hạ tầng của hệ quản trị cơ sở dữ liệu hoặc orchestrator."
+          - id: D
+            answer: "Sinh lớp entity từ kết quả truy vấn trên database"
+            explanation: "Sai. Sinh lớp entity từ database là việc của các công cụ ORM/code generator (như Hibernate Tools hoặc jOOQ), không phải mục tiêu chính của Flyway."
+        correctAnswerId: B
+      - index: 1
+        question: "Tên file nào tuân theo quy ước versioned SQL migration của Flyway?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`V3_add_customer_index.sql`"
+            explanation: "Sai. Tên file chỉ có một dấu gạch dưới _ thay vì hai dấu gạch dưới __ phân tách phần phiên bản và phần mô tả."
+          - id: B
+            answer: "`V3__add_customer_index.sql`"
+            explanation: "Đúng. Theo quy ước mặc định của Flyway, versioned SQL migration có dạng V<version>__<description>.sql với tiền tố V, số phiên bản, hai dấu gạch dưới __, mô tả và đuôi .sql."
+          - id: C
+            answer: "`R3__add_customer_index.sql`"
+            explanation: "Sai. Tiền tố R dành cho repeatable migration (vốn không đi kèm số phiên bản), không phải versioned migration."
+          - id: D
+            answer: "`V3--add_customer_index.sql`"
+            explanation: "Sai. Flyway mặc định dùng hai dấu gạch dưới __ làm separator chứ không dùng hai dấu gạch nối --."
+        correctAnswerId: B
+      - index: 2
+        question: "Tên file nào tuân theo quy ước repeatable SQL migration mặc định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`V__refresh_reporting_view.sql`"
+            explanation: "Sai. Tiền tố V dành cho versioned migration và bắt buộc phải có số phiên bản sau V."
+          - id: B
+            answer: "`R4__refresh_reporting_view.sql`"
+            explanation: "Sai. Repeatable migration không có số phiên bản ở giữa tiền tố R và hai dấu gạch dưới __."
+          - id: C
+            answer: "`R_refresh_reporting_view.sql`"
+            explanation: "Sai. Thiếu dấu gạch dưới thứ hai trong bộ phân tách mặc định __ giữa tiền tố R và mô tả."
+          - id: D
+            answer: "`R__refresh_reporting_view.sql`"
+            explanation: "Đúng. Quy ước mặc định của repeatable SQL migration là R__<description>.sql (tiền tố R nối thẳng hai dấu gạch dưới __, không có số phiên bản)."
+        correctAnswerId: D
+      - index: 3
+        question: "Với một versioned migration đã chạy thành công, Flyway thường xử lý ra sao ở lần migrate kế tiếp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy lại phiên bản đó mỗi lần ứng dụng khởi động"
+            explanation: "Sai. Versioned migration chỉ được thiết kế để chạy đúng một lần cho mỗi phiên bản trên một schema; chạy lại mỗi lần khởi động sẽ gây lỗi DDL trùng lặp."
+          - id: B
+            answer: "Bỏ qua phiên bản đó nếu lịch sử đã ghi nhận"
+            explanation: "Đúng. Flyway đối chiếu bảng schema history; nếu phiên bản đã được ghi nhận thành công (success = true) và khớp checksum, Flyway bỏ qua và chỉ chạy các phiên bản mới hơn đang chờ."
+          - id: C
+            answer: "Chạy lại phiên bản đó mỗi khi cấu trúc bảng đổi"
+            explanation: "Sai. Flyway không tự phát hiện thay đổi bảng thủ công để chạy lại versioned migration đã hoàn tất."
+          - id: D
+            answer: "Xóa phiên bản đó khỏi lịch sử sau mỗi lần chạy"
+            explanation: "Sai. Lịch sử trong flyway_schema_history được lưu giữ lâu dài làm bằng chứng kiểm toán và đối chiếu cho các lần chạy sau, không bị xóa sau khi chạy."
+        correctAnswerId: B
+      - index: 4
+        question: "Điều gì khiến repeatable migration được thực thi lại trong lần migrate sau?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nội dung thay đổi làm checksum của file đổi"
+            explanation: "Đúng. Flyway theo dõi checksum của repeatable migration; bất cứ khi nào nội dung file thay đổi làm checksum khác với lần chạy gần nhất trong schema history, file đó sẽ được thực thi lại."
+          - id: B
+            answer: "Số lượng bản ghi của bảng được cập nhật tăng"
+            explanation: "Sai. Số lượng dòng dữ liệu trong bảng nghiệp vụ không kích hoạt chạy lại repeatable migration."
+          - id: C
+            answer: "Thời gian hệ thống vượt quá chu kỳ một ngày"
+            explanation: "Sai. Repeatable migration không chạy theo lịch thời gian cố định mà chạy dựa trên sự thay đổi checksum."
+          - id: D
+            answer: "Phiên bản của một migration khác được tăng"
+            explanation: "Sai. Tăng phiên bản của một versioned migration khác không làm repeatable migration chạy lại nếu file repeatable đó không đổi checksum."
+        correctAnswerId: A
+      - index: 5
+        question: "Flyway dùng schema history để theo dõi thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các kết nối đang hoạt động cùng thời điểm tạo"
+            explanation: "Sai. Danh sách kết nối đang mở thuộc về bảng trạng thái runtime của database (như pg_stat_activity), không phải schema history của Flyway."
+          - id: B
+            answer: "Các phiên giao dịch chưa commit trên các node"
+            explanation: "Sai. Flyway không lưu các giao dịch chưa commit của ứng dụng vào bảng lịch sử."
+          - id: C
+            answer: "Các migration đã xử lý cùng trạng thái thực thi"
+            explanation: "Đúng. Bảng schema history ghi lại từng migration đã áp dụng theo thứ tự cài đặt, gồm version, mô tả, loại, tên script, checksum, người chạy, thời gian và trạng thái thành công/thất bại."
+          - id: D
+            answer: "Các truy vấn đọc chậm cùng kế hoạch tối ưu SQL"
+            explanation: "Sai. Thống kê truy vấn chậm và execution plan thuộc về công cụ giám sát hiệu năng của DB, không nằm trong schema history."
+        correctAnswerId: C
+      - index: 6
+        question: "Tên mặc định của bảng lưu schema history trong Flyway là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`flyway_schema_history`"
+            explanation: "Đúng. Từ Flyway 5 trở đi, bảng lịch sử mặc định mang tên flyway_schema_history (có thể tùy chỉnh qua cấu hình flyway.table)."
+          - id: B
+            answer: "`flyway_schema_version`"
+            explanation: "Sai. schema_version là tên mặc định cũ ở các phiên bản Flyway trước bản 5 (và tên chính xác hiện hành là flyway_schema_history)."
+          - id: C
+            answer: "`flyway_database_history`"
+            explanation: "Sai. flyway_database_history không phải tên bảng mặc định của Flyway."
+          - id: D
+            answer: "`flyway_migration_state`"
+            explanation: "Sai. flyway_migration_state không phải tên bảng mặc định của Flyway."
+        correctAnswerId: A
+      - index: 7
+        question: "Nếu sửa nội dung một versioned migration đã áp dụng, `validate` thường phát hiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bảng schema history tự bị xóa khi chạy validate"
+            explanation: "Sai. Lệnh validate chỉ đọc và đối chiếu chứ không xóa bảng schema history."
+          - id: B
+            answer: "Tất cả migration đã chạy đều được thực thi lại"
+            explanation: "Sai. validate chỉ kiểm tra tính hợp lệ và báo lỗi khi phát hiện sai lệch, không tự thực thi lại migration."
+          - id: C
+            answer: "Phiên bản file tự đổi sang repeatable migration"
+            explanation: "Sai. Flyway không tự chuyển đổi một versioned migration thành repeatable migration."
+          - id: D
+            answer: "Checksum trong file khác checksum đã ghi lịch sử"
+            explanation: "Đúng. validate tính lại checksum của các file migration hiện tại và so sánh với checksum đã ghi trong flyway_schema_history; nếu khác nhau sẽ báo lỗi checksum mismatch để ngăn trôi lệch lược đồ."
+        correctAnswerId: D
+      - index: 8
+        question: "Lệnh `migrate` chủ yếu thực hiện thao tác nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự phục hồi toàn bộ database từ một bản snapshot"
+            explanation: "Sai. Flyway không phải công cụ sao lưu/phục hồi snapshot toàn bộ database."
+          - id: B
+            answer: "Xóa mọi bảng được tạo từ các migration đã chạy"
+            explanation: "Sai. Xóa các đối tượng trong schema là hành vi của lệnh clean, không phải migrate."
+          - id: C
+            answer: "Thay đổi checksum đã lưu mà không thực thi script"
+            explanation: "Sai. Cập nhật checksum/metadata trong bảng lịch sử mà không chạy script là hành vi của repair, không phải migrate."
+          - id: D
+            answer: "Áp dụng các migration còn chờ theo quy tắc Flyway"
+            explanation: "Đúng. Lệnh migrate quét các location cấu hình, đối chiếu với schema history, chạy validation (nếu bật) và thực thi lần lượt các migration còn chờ theo đúng thứ tự phiên bản."
+        correctAnswerId: D
+      - index: 9
+        question: "Lệnh `info` hữu ích nhất khi cần xem điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hiệu suất xử lý chỉ mục của mọi câu truy vấn"
+            explanation: "Sai. Lệnh info không phân tích hiệu năng chỉ mục hay execution plan của truy vấn."
+          - id: B
+            answer: "Trạng thái và thứ tự của các migration Flyway"
+            explanation: "Đúng. flyway info in ra bảng tổng hợp mọi migration đã biết cùng trạng thái (Success, Pending, Failed, Ignored, Outdated...), phiên bản, loại và thời điểm áp dụng."
+          - id: C
+            answer: "Trạng thái bộ nhớ đệm của server cơ sở dữ liệu"
+            explanation: "Sai. Bộ nhớ đệm (buffer pool/shared buffers) của DB không nằm trong phạm vi báo cáo của flyway info."
+          - id: D
+            answer: "Thời gian phản hồi của từng API đang vận hành"
+            explanation: "Sai. Độ trễ API thuộc về công cụ APM/monitoring của ứng dụng."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Baseline, Repair và Xử lý xung đột phiên bản"
+    questions:
+      - index: 0
+        question: "Khi nhận một database có sẵn schema nhưng chưa quản lý Flyway, `baseline` làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đánh dấu mốc khởi đầu vào schema history"
+            explanation: "Đúng. baseline tạo bảng schema history (nếu chưa có) và chèn một bản ghi đánh dấu phiên bản khởi đầu (baselineVersion, mặc định là 1) để Flyway bỏ qua các migration cũ trước mốc đó và chỉ áp dụng các phiên bản mới hơn."
+          - id: B
+            answer: "Xóa schema hiện có rồi áp dụng lại từ phiên bản đầu"
+            explanation: "Sai. baseline được tạo ra chính để giữ nguyên schema hiện có mà không xóa dữ liệu đang vận hành."
+          - id: C
+            answer: "Tự sinh file SQL từ mọi bảng hiện có trên DB"
+            explanation: "Sai. Flyway không tự sinh ngược file SQL DDL từ cấu trúc bảng đang có khi chạy baseline."
+          - id: D
+            answer: "Thực hiện mọi migration cũ theo thứ tự phiên bản"
+            explanation: "Sai. baseline không thực thi các migration có version nhỏ hơn hoặc bằng mốc baseline."
+        correctAnswerId: A
+      - index: 1
+        question: "Sau khi baseline ở version 5, migration version 4 thường được xem như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Được áp dụng lại sau mỗi lần chạy validate"
+            explanation: "Sai. validate chỉ kiểm tra đối chiếu chứ không tự động thực thi bất kỳ migration nào."
+          - id: B
+            answer: "Thuộc sau mốc baseline và sẽ được chạy ngay"
+            explanation: "Sai. Phiên bản 4 nhỏ hơn mốc baseline 5 nên nằm trước mốc baseline, không phải sau."
+          - id: C
+            answer: "Thuộc trước mốc baseline và không được chạy"
+            explanation: "Đúng. Mọi versioned migration có phiên bản nhỏ hơn hoặc bằng baselineVersion (tức V4 <= V5) được xem là đã có sẵn trong mốc baseline (trạng thái Below Baseline) nên Flyway sẽ không thực thi."
+          - id: D
+            answer: "Được chuyển thành repeatable khi chạy migrate"
+            explanation: "Sai. Versioned migration không bị đổi thành repeatable migration."
+        correctAnswerId: C
+      - index: 2
+        question: "Rủi ro khi bật `baselineOnMigrate` không kiểm soát là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có thể tự đánh dấu baseline trên schema có sẵn"
+            explanation: "Đúng. Nếu trỏ nhầm vào một database có sẵn bảng (hoặc schema chưa trống do dịch vụ khác quản lý) mà không có bảng flyway_schema_history, baselineOnMigrate=true sẽ âm thầm đánh dấu baseline và bỏ qua các migration trước baselineVersion thay vì báo lỗi an toàn."
+          - id: B
+            answer: "Có thể tự tạo bản backup trước khi mỗi migration"
+            explanation: "Sai. baselineOnMigrate không tự tạo bản sao lưu database trước khi migrate."
+          - id: C
+            answer: "Có thể tự tăng version cho các migration bị trùng"
+            explanation: "Sai. Flyway sẽ báo lỗi khi phát hiện trùng số phiên bản chứ không tự động tăng version."
+          - id: D
+            answer: "Có thể tự chuyển mọi SQL script sang Java class"
+            explanation: "Sai. baselineOnMigrate không chuyển đổi SQL script sang Java-based migration."
+        correctAnswerId: A
+      - index: 3
+        question: "`repair` nên được hiểu đúng theo phạm vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khôi phục mọi thay đổi DDL đã chạy trên database"
+            explanation: "Sai. repair không hoàn tác hay sửa các bảng/cột DDL đã thay đổi thực tế trong database."
+          - id: B
+            answer: "Phục hồi bản sao database trước khi chạy migrate"
+            explanation: "Sai. repair không có dữ liệu backup để khôi phục database về trạng thái trước lúc migrate."
+          - id: C
+            answer: "Sửa metadata lịch sử theo trạng thái migration"
+            explanation: "Đúng. flyway repair chỉ sửa chữa bảng flyway_schema_history: xóa các bản ghi migration bị đánh dấu failed (trên DB không hỗ trợ transactional DDL sau khi bạn đã dọn tay), cập nhật lại checksum/mô tả theo file hiện tại và đánh dấu lại trạng thái đã xóa."
+          - id: D
+            answer: "Tự tạo migration SQL thay thế các file bị mất"
+            explanation: "Sai. repair không tự sinh lại file SQL migration đã bị mất."
+        correctAnswerId: C
+      - index: 4
+        question: "Sau một lần `repair` thành công, điều nào vẫn cần kiểm tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mức độ phân mảnh cache trên các application node"
+            explanation: "Sai. Phân mảnh cache ứng dụng không liên quan trực tiếp đến cấu trúc bảng do DDL lỗi để lại."
+          - id: B
+            answer: "Phiên bản hệ điều hành trên toàn bộ build agent"
+            explanation: "Sai. Phiên bản hệ điều hành của build agent không phản ánh tính nhất quán của lược đồ database."
+          - id: C
+            answer: "Bộ nhớ trống của máy chạy chương trình quản trị"
+            explanation: "Sai. Bộ nhớ máy chạy lệnh quản trị không chứng minh được cấu trúc bảng trên DB đã sạch sẽ."
+          - id: D
+            answer: "Trạng thái schema thực tế sau lỗi migration cũ"
+            explanation: "Đúng. Vì repair chỉ chỉnh sửa bảng metadata flyway_schema_history chứ không hoàn tác DDL dở dang, kỹ sư bắt buộc phải kiểm tra lại trạng thái bảng, cột, ràng buộc và dữ liệu thực tế trên DB khớp với kỳ vọng trước khi chạy tiếp migrate."
+        correctAnswerId: D
+      - index: 5
+        question: "Khi hai nhánh Git đều tạo `V7__...sql` khác nội dung, nên làm gì trước merge?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chấp nhận cả hai vì Flyway dựa trên tên mô tả"
+            explanation: "Sai. Flyway định danh duy nhất versioned migration bằng số phiên bản (7) chứ không cho phép hai file versioned cùng số phiên bản tồn tại cùng lúc."
+          - id: B
+            answer: "Bỏ phần phiên bản để Flyway chạy song song"
+            explanation: "Sai. Bỏ số phiên bản làm sai cú pháp versioned migration và khiến Flyway bỏ qua hoặc báo lỗi."
+          - id: C
+            answer: "Đổi một version để tránh xung đột định danh"
+            explanation: "Đúng. Cần đổi số phiên bản của nhánh merge sau lên phiên bản mới (ví dụ V8__...sql), đồng thời kiểm tra lại thứ tự phụ thuộc SQL giữa V7 và V8 trước khi hợp nhất vào nhánh chính."
+          - id: D
+            answer: "Đặt cả hai file vào thư mục riêng cùng location"
+            explanation: "Sai. Đặt hai file cùng version V7 trong các thư mục con của cùng location vẫn gây lỗi trùng lặp phiên bản (Found more than one migration with version 7)."
+        correctAnswerId: C
+      - index: 6
+        question: "Flyway xử lý thứ tự `V2` và `V10` theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sắp theo thời điểm tạo file trên hệ thống"
+            explanation: "Sai. Flyway không sắp thứ tự thực thi dựa trên timestamp tạo file của hệ điều hành."
+          - id: B
+            answer: "Sắp theo dung lượng SQL script từ nhỏ đến lớn"
+            explanation: "Sai. Dung lượng file không quyết định thứ tự chạy migration."
+          - id: C
+            answer: "Sắp theo version nên V2 được chạy trước V10"
+            explanation: "Đúng. Flyway phân tích phần phiên bản thành các thành phần số học (semantic/numeric version comparison), nên 2 < 10 và V2 luôn chạy trước V10."
+          - id: D
+            answer: "Sắp theo chuỗi tên nên V10 được chạy trước V2"
+            explanation: "Sai. Nếu so sánh chuỗi từ điển thì 10 đứng trước 2, nhưng Flyway so sánh theo giá trị số của từng đoạn phiên bản nên không mắc lỗi sắp xếp chuỗi này."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Tích hợp Spring Boot, Git và CI/CD"
+    questions:
+      - index: 0
+        question: "Trong Spring Boot, thư mục mặc định cho SQL migration thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`classpath:sql/changes`"
+            explanation: "Sai. classpath:sql/changes không phải đường dẫn cấu hình mặc định của spring.flyway.locations."
+          - id: B
+            answer: "`classpath:db/migration`"
+            explanation: "Đúng. Spring Boot tự động cấu hình Flyway tìm các file migration mặc định tại classpath:db/migration (có thể ghi đè qua thuộc tính spring.flyway.locations)."
+          - id: C
+            answer: "`classpath:sql/migrate`"
+            explanation: "Sai. classpath:sql/migrate không phải thư mục mặc định trong Spring Boot."
+          - id: D
+            answer: "`classpath:db/schema`"
+            explanation: "Sai. classpath:db/schema không phải thư mục mặc định của Flyway trong Spring Boot."
+        correctAnswerId: B
+      - index: 1
+        question: "Thiết lập Spring Boot nào tắt việc tự chạy Flyway khi khởi động?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`spring.flyway.baseline=false`"
+            explanation: "Sai. Không có thuộc tính spring.flyway.baseline=false để tắt auto-configuration của Flyway (thuộc tính liên quan baseline là baseline-on-migrate)."
+          - id: B
+            answer: "`spring.flyway.locations=false`"
+            explanation: "Sai. spring.flyway.locations nhận danh sách đường dẫn chứa file migration chứ không nhận giá trị boolean false để tắt Flyway."
+          - id: C
+            answer: "`spring.flyway.validate=false`"
+            explanation: "Sai. spring.flyway.validate-on-migrate=false chỉ tắt bước validate trước khi migrate chứ không tắt quá trình chạy migration."
+          - id: D
+            answer: "`spring.flyway.enabled=false`"
+            explanation: "Đúng. Đặt spring.flyway.enabled=false vô hiệu hóa FlywayAutoConfiguration trong Spring Boot, thường dùng khi muốn chạy migration qua CI/CD step riêng hoặc trong profile kiểm thử cụ thể."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi dùng Spring Boot với Flyway, migration thường được chạy lúc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi JPA repository thực hiện lần ghi đầu tiên"
+            explanation: "Sai. Nếu chờ tới lúc repository ghi dữ liệu mới chạy migration thì ứng dụng đã khởi tạo JPA/Hibernate validator thất bại vì thiếu bảng."
+          - id: B
+            answer: "Khi khởi tạo ứng dụng, trước khi dùng schema"
+            explanation: "Đúng. FlywayMigrationInitializer chạy sớm trong vòng đời khởi tạo Spring ApplicationContext (sau khi tạo DataSource nhưng trước khi EntityManagerFactory/Hibernate kiểm tra schema hoặc ứng dụng nhận traffic)."
+          - id: C
+            answer: "Khi scheduler chạy cron định kỳ cuối ngày"
+            explanation: "Sai. Migration phải hoàn tất trước khi ứng dụng phục vụ chứ không chờ scheduler cuối ngày."
+          - id: D
+            answer: "Khi REST controller xử lý request đầu tiên"
+            explanation: "Sai. Đợi request đầu tiên mới chạy migration sẽ làm request người dùng chịu độ trễ và có thể lỗi do schema chưa sẵn sàng."
+        correctAnswerId: B
+      - index: 3
+        question: "Tại sao nên quản lý migration SQL chung với mã nguồn trong Git?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để script luôn có thể chạy lại không giới hạn"
+            explanation: "Sai. Versioned migration chỉ chạy một lần chứ không chạy lại không giới hạn; lưu trong Git là để quản lý lịch sử mã nguồn."
+          - id: B
+            answer: "Để Flyway tự tạo chỉ mục cho mọi truy vấn"
+            explanation: "Sai. Flyway chỉ thực thi các câu lệnh SQL do lập trình viên viết, không tự sinh index."
+          - id: C
+            answer: "Để thay đổi schema được review và truy vết"
+            explanation: "Đúng. Đặt file migration cùng code trong Git giúp code review kiểm tra tính tương thích giữa code và schema ngay trong cùng Pull Request, đồng thời bảo đảm mỗi bản build/tag đều có bộ lược đồ tương ứng."
+          - id: D
+            answer: "Để loại bỏ nhu cầu thử migration trên staging"
+            explanation: "Sai. Vẫn luôn cần chạy thử nghiệm migration trên môi trường staging/CI với dữ liệu mô phỏng trước khi đưa lên production."
+        correctAnswerId: C
+      - index: 4
+        question: "Trong CI, bước nào phát hiện sớm migration lỗi trên DB đích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ khởi động ứng dụng mà không kết nối database"
+            explanation: "Sai. Khởi động ứng dụng không kết nối DB (hoặc tắt Flyway) sẽ bỏ qua hoàn toàn việc kiểm tra cú pháp SQL và lịch sử migration."
+          - id: B
+            answer: "Chỉ kiểm tra cú pháp YAML của pipeline"
+            explanation: "Sai. Kiểm tra cú pháp YAML của pipeline chỉ xác nhận file CI hợp lệ chứ không chạy kiểm thử SQL trên database."
+          - id: C
+            answer: "Chạy migrate và validate trên DB thử nghiệm"
+            explanation: "Đúng. Khởi chạy một container database đích sạch (hoặc phục hồi từ schema baseline) trong pipeline CI rồi chạy migrate và validate (kèm kiểm thử tích hợp/JPA schema validation) giúp bắt sớm lỗi cú pháp SQL, xung đột version và sai lệch checksum."
+          - id: D
+            answer: "Chỉ kiểm tra phiên bản JDK của build runner"
+            explanation: "Sai. Phiên bản JDK của runner không phát hiện được lỗi SQL hay xung đột phiên bản migration."
+        correctAnswerId: C
+      - index: 5
+        question: "Vì sao nên thử migration với cùng loại DB và version gần production?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vì cú pháp DDL và giao dịch có thể khác nhau"
+            explanation: "Đúng. Các hệ quản trị (PostgreSQL, MySQL, Oracle...) và thậm chí các phiên bản khác nhau có khác biệt về cú pháp DDL, hành vi khóa bảng, hỗ trợ transactional DDL và từ khóa dự trữ; chạy thử trên H2 in-memory dễ lọt lỗi khi lên production."
+          - id: B
+            answer: "Vì Flyway chỉ hỗ trợ một loại DB mỗi dự án"
+            explanation: "Sai. Flyway hỗ trợ nhiều hệ quản trị cơ sở dữ liệu khác nhau trong cùng một hệ sinh thái hoặc tách thư mục theo vendor."
+          - id: C
+            answer: "Vì tên migration luôn khác theo mỗi môi trường"
+            explanation: "Sai. Quy ước đặt tên file migration giữ thống nhất qua các môi trường chứ không đổi theo từng môi trường."
+          - id: D
+            answer: "Vì checksum phụ thuộc vào phần cứng server"
+            explanation: "Sai. Checksum được tính từ nội dung file SQL (chuẩn hóa xuống dòng) nên không phụ thuộc phần cứng máy chủ."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Triển khai an toàn, Zero-downtime và Giao dịch DDL"
+    questions:
+      - index: 0
+        question: "Phương án nào giúp bổ sung trường mới mà vẫn hỗ trợ app phiên bản cũ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Buộc mọi phiên bản app nâng cấp trong một giao dịch"
+            explanation: "Sai. Trong triển khai rolling update/zero-downtime, phiên bản app cũ và mới chạy song song một khoảng thời gian nên không thể ép nâng cấp tức thời cùng một giao dịch."
+          - id: B
+            answer: "Đổi tên cột cũ ngay khi deploy ứng dụng mới"
+            explanation: "Sai. Đổi tên cột cũ ngay lập tức làm các câu lệnh SQL của app phiên bản cũ bị lỗi thiếu cột."
+          - id: C
+            answer: "Thêm cột nullable hoặc giá trị mặc định phù hợp"
+            explanation: "Đúng. Thêm cột mới ở dạng cho phép NULL hoặc có giá trị DEFAULT ở tầng DB giúp các câu INSERT của app phiên bản cũ (vốn không biết đến cột mới) vẫn chạy thành công mà không bị lỗi ràng buộc."
+          - id: D
+            answer: "Xóa cột cũ trước khi code mới được triển khai"
+            explanation: "Sai. Xóa cột cũ khi code cũ đang chạy sẽ làm vỡ ngay lập tức mọi truy vấn đọc/ghi vào cột đó."
+        correctAnswerId: C
+      - index: 1
+        question: "Khi muốn bỏ cột mà ứng dụng cũ còn đọc, nên triển khai thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa cột trước rồi cập nhật từng instance ứng dụng"
+            explanation: "Sai. Xóa cột trước khi ngừng đọc ở ứng dụng sẽ gây lỗi Unknown column / column does not exist cho mọi instance đang chạy bản cũ."
+          - id: B
+            answer: "Tắt validate để tránh lỗi ở ứng dụng phiên bản cũ"
+            explanation: "Sai. Tắt validate của Flyway không ngăn được lỗi SQL runtime khi ứng dụng truy vấn cột đã bị xóa."
+          - id: C
+            answer: "Ngừng dùng cột ở app trước rồi mới xóa schema"
+            explanation: "Đúng. Theo pha Contract an toàn: trước tiên triển khai code ứng dụng mới không còn đọc/ghi vào cột đó (và đảm bảo không còn instance cũ nào chạy), sau đó mới chạy migration xóa cột khỏi schema."
+          - id: D
+            answer: "Chuyển cột thành repeatable để app cũ vẫn truy cập"
+            explanation: "Sai. Repeatable migration dùng để cập nhật các đối tượng tái tạo như view/procedure, không biến một cột bảng đã xóa thành truy cập được."
+        correctAnswerId: C
+      - index: 2
+        question: "Chiến lược expand–migrate–contract hữu ích vì lý do nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Buộc toàn bộ ứng dụng đổi schema trong một thời điểm"
+            explanation: "Sai. Mục tiêu của chiến lược này là tránh phải cắt dịch vụ hay ép mọi thành phần đổi schema trong cùng một thời điểm duy nhất."
+          - id: B
+            answer: "Thay thế nhu cầu sao lưu trước khi thay đổi dữ liệu"
+            explanation: "Sai. Dù dùng chiến lược này, sao lưu trước khi thay đổi dữ liệu quan trọng vẫn luôn cần thiết."
+          - id: C
+            answer: "Bỏ qua mọi quy tắc tương thích giữa các version"
+            explanation: "Sai. Expand–migrate–contract chính là kỷ luật tuân thủ nghiêm ngặt tính tương thích ngược giữa các đợt deploy."
+          - id: D
+            answer: "Cho phép chuyển dữ liệu qua nhiều đợt triển khai"
+            explanation: "Đúng. Chia nhỏ thay đổi lớn thành các bước tương thích ngược (Expand: thêm cấu trúc mới -> Migrate: backfill và ghi song song -> chuyển đọc -> Contract: dọn cấu trúc cũ) cho phép triển khai an toàn, zero-downtime qua nhiều đợt phát hành độc lập."
+        correctAnswerId: D
+      - index: 3
+        question: "Trong migration cập nhật hàng triệu dòng, cách nào thường giảm rủi ro vận hành?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy một câu UPDATE lớn trong giờ cao điểm"
+            explanation: "Sai. Một câu UPDATE chạm hàng triệu dòng trong giờ cao điểm giữ khóa hàng loạt, làm phình WAL/undo log, tăng replication lag và dễ làm nghẽn hệ thống."
+          - id: B
+            answer: "Chia backfill thành batch nhỏ có thể theo dõi"
+            explanation: "Đúng. Tách phần cập nhật dữ liệu lớn khỏi DDL khóa nhanh và thực hiện backfill theo từng batch nhỏ (có giới hạn kích thước, nghỉ giữa nhịp và theo dõi tải/lag) giúp tránh khóa bảng lâu và giữ ổn định hiệu năng."
+          - id: C
+            answer: "Khóa toàn bộ bảng đến khi mọi bản ghi xong"
+            explanation: "Sai. Khóa toàn bộ bảng cho tới khi cập nhật xong hàng triệu dòng sẽ gây gián đoạn dịch vụ (downtime)."
+          - id: D
+            answer: "Tắt log truy vấn trong suốt thời gian cập nhật"
+            explanation: "Sai. Tắt log truy vấn không giải quyết được vấn đề khóa bản ghi hay quá tải I/O từ câu UPDATE khổng lồ."
+        correctAnswerId: B
+      - index: 4
+        question: "Trước khi chạy ALTER TABLE có thể khóa bảng, cần đánh giá điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thời gian khóa và ảnh hưởng đến giao dịch thật"
+            explanation: "Đúng. Cần kiểm tra cơ chế khóa của phiên bản DB đích (ví dụ thao tác nào cần ACCESS EXCLUSIVE lock, có chặn đọc/ghi không, có chạy online/concurrent được không) và đặt lock_timeout để tránh làm tắc nghẽn toàn bộ giao dịch thật trên production."
+          - id: B
+            answer: "Thứ tự tên file SQL trong thư mục migration"
+            explanation: "Sai. Thứ tự tên file chỉ ảnh hưởng trình tự chạy của Flyway chứ không phản ánh mức độ khóa bảng của câu DDL."
+          - id: C
+            answer: "Checksum của file migration trước khi chạy"
+            explanation: "Sai. Checksum chỉ phục vụ đối chiếu tính toàn vẹn file, không đo thời gian khóa bảng."
+          - id: D
+            answer: "Cấu hình baselineVersion đang áp dụng cho DB"
+            explanation: "Sai. baselineVersion chỉ là mốc khởi đầu lịch sử migration, không liên quan đến khóa bảng lúc ALTER."
+        correctAnswerId: A
+      - index: 5
+        question: "Với cơ sở dữ liệu hỗ trợ transactional DDL, lỗi migration thường được xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Transaction có thể rollback phần DDL chưa commit"
+            explanation: "Đúng. Trên các hệ quản trị hỗ trợ transactional DDL (như PostgreSQL), Flyway bọc mỗi migration trong một transaction; khi xảy ra lỗi giữa script, toàn bộ thay đổi DDL/DML của file đó được rollback sạch sẽ và không ghi trạng thái thành công."
+          - id: B
+            answer: "Flyway luôn chạy một câu undo SQL ngay sau lỗi"
+            explanation: "Sai. Flyway không tự sinh hay tự chạy script undo SQL khi migration thông thường gặp lỗi."
+          - id: C
+            answer: "Những migration cũ đều tự xóa khỏi schema history"
+            explanation: "Sai. Các migration đã chạy thành công trước đó vẫn được giữ nguyên trong flyway_schema_history."
+          - id: D
+            answer: "Mọi bảng đều được backup tự động khi script lỗi"
+            explanation: "Sai. Flyway không tự động tạo backup cho mọi bảng trước khi chạy script."
+        correctAnswerId: A
+      - index: 6
+        question: "Trên DB có DDL không rollback được, khi migration lỗi nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa schema history để bỏ qua việc đối chiếu"
+            explanation: "Sai. Xóa toàn bộ flyway_schema_history làm mất dấu lịch sử toàn bộ các phiên bản đã chạy trước đó và gây lỗi khi chạy lại từ đầu."
+          - id: B
+            answer: "Kiểm tra thay đổi còn sót trước khi chạy lại"
+            explanation: "Đúng. Với hệ quản trị tự động implicit commit sau mỗi câu DDL (như MySQL/Oracle), phần câu lệnh chạy trước điểm lỗi đã có hiệu lực; cần kiểm tra trạng thái schema thực tế, hoàn tất hoặc dọn phần dở dang an toàn, chạy flyway repair để xóa bản ghi failed rồi mới chạy lại."
+          - id: C
+            answer: "Đổi file cũ sang repeatable rồi tiếp tục deploy"
+            explanation: "Sai. Chuyển file versioned đang lỗi sang repeatable không tự dọn được phần DDL đã chạy dở dang."
+          - id: D
+            answer: "Gọi migrate liên tục mà không kiểm tra schema"
+            explanation: "Sai. Gọi migrate liên tục khi chưa xử lý bản ghi failed trong schema history và phần DDL còn sót sẽ tiếp tục thất bại."
+        correctAnswerId: B
+      - index: 7
+        question: "Tại sao không nên sửa tùy tiện migration đã chạy trên production?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ số phiên bản sẽ tự đổi về version thấp hơn"
+            explanation: "Sai. Sửa nội dung file không tự hạ số version xuống thấp hơn."
+          - id: B
+            answer: "Database sẽ tự xóa các bản ghi vừa cập nhật"
+            explanation: "Sai. Sửa file SQL không làm database tự xóa dữ liệu."
+          - id: C
+            answer: "Flyway sẽ tự thêm khóa chính vào mọi bảng"
+            explanation: "Sai. Flyway không tự động thêm khóa chính vào các bảng khi thấy file thay đổi."
+          - id: D
+            answer: "Checksum lệch làm validate phát hiện bất nhất"
+            explanation: "Đúng. Khi một file versioned đã được ghi nhận trong flyway_schema_history trên production/staging, mọi chỉnh sửa nội dung sau đó làm thay đổi checksum khiến validate báo lỗi mismatch giữa mã nguồn và database, đồng thời các môi trường đã chạy rồi sẽ không chạy lại phần sửa đó."
+        correctAnswerId: D
+  - groupID: 5
+    groupName: "Repeatable, OutOfOrder, Đa instance và Phục hồi sự cố"
+    questions:
+      - index: 0
+        question: "Khi cần thay đổi một view theo thời gian, nên cân nhắc loại migration nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Baseline migration dùng để ghi lại mọi view mới"
+            explanation: "Sai. Baseline migration đánh dấu trạng thái khởi đầu của schema có sẵn, không dùng để cập nhật định kỳ định nghĩa view."
+          - id: B
+            answer: "Repair migration tự viết lại định nghĩa của view"
+            explanation: "Sai. repair là lệnh bảo trì bảng lịch sử chứ không phải loại migration để viết lại view."
+          - id: C
+            answer: "Versioned migration luôn chạy lại mỗi lần deploy"
+            explanation: "Sai. Versioned migration chỉ chạy đúng một lần theo từng version, không chạy lại mỗi lần deploy."
+          - id: D
+            answer: "Repeatable migration cho định nghĩa view cập nhật"
+            explanation: "Đúng. Repeatable migration (R__...sql) kết hợp câu lệnh idempotent như CREATE OR REPLACE VIEW rất phù hợp cho view, function hoặc trigger vì bất cứ khi nào định nghĩa thay đổi, Flyway tự động chạy lại file để cập nhật."
+        correctAnswerId: D
+      - index: 1
+        question: "Flyway thường chạy repeatable migration tại thời điểm nào trong `migrate`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trước khi baseline được ghi cho một schema trống"
+            explanation: "Sai. Baseline (nếu cần) phải được thiết lập trước khi chạy bất kỳ migration nào khác."
+          - id: B
+            answer: "Sau các versioned migration còn chờ của lần chạy"
+            explanation: "Đúng. Theo thứ tự thực thi của Flyway, toàn bộ các versioned migration đang chờ sẽ chạy theo thứ tự phiên bản trước để đảm bảo bảng và cột mới đã tồn tại, sau đó mới chạy các repeatable migration có checksum thay đổi."
+          - id: C
+            answer: "Trước toàn bộ versioned migration chưa được chạy"
+            explanation: "Sai. Nếu chạy repeatable trước versioned migration, các câu CREATE OR REPLACE VIEW tham chiếu cột hoặc bảng mới tạo trong versioned migration sẽ bị lỗi thiếu đối tượng."
+          - id: D
+            answer: "Ngay khi ứng dụng thực hiện query vào view bất kỳ"
+            explanation: "Sai. Flyway chạy migration trong pha migrate chứ không kích hoạt theo truy vấn runtime vào view."
+        correctAnswerId: B
+      - index: 2
+        question: "Tùy chọn `outOfOrder` liên quan đến trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy migration version thấp xuất hiện muộn"
+            explanation: "Đúng. Mặc định Flyway từ chối các versioned migration mới có số phiên bản nhỏ hơn phiên bản cao nhất đã chạy (Ignored/Error); bật outOfOrder=true cho phép áp dụng bổ sung những migration có version thấp hơn nhưng bị merge/xuất hiện muộn hơn."
+          - id: B
+            answer: "Chạy nhiều migration cùng version trên một DB"
+            explanation: "Sai. Flyway không bao giờ cho phép hai migration có cùng số phiên bản chạy trên một DB."
+          - id: C
+            answer: "Chạy mọi repeatable trước versioned theo tên"
+            explanation: "Sai. outOfOrder không đảo repeatable lên chạy trước versioned migration."
+          - id: D
+            answer: "Chạy migration không có phiên bản từ file Java"
+            explanation: "Sai. Java-based migration vẫn tuân theo quy tắc đặt tên/phiên bản V<version>__... hoặc R__... chứ không liên quan tới outOfOrder."
+        correctAnswerId: A
+      - index: 3
+        question: "Khi bật `outOfOrder`, việc gì vẫn cần được đánh giá?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tác động của migration đến schema đã nâng cấp"
+            explanation: "Đúng. Một migration có version thấp hơn nhưng chạy sau các version cao hơn có thể xung đột với bảng, cột đã bị đổi tên hoặc xóa ở các version mới hơn, nên cần kiểm tra kỹ tính tương thích và thứ tự phụ thuộc trước khi cho chạy."
+          - id: B
+            answer: "Số lần một repeatable migration chạy trong một ngày"
+            explanation: "Sai. outOfOrder chỉ điều chỉnh quy tắc cho versioned migration, không quy định số lần repeatable chạy theo ngày."
+          - id: C
+            answer: "Số bảng có tên dài hơn giới hạn của file system"
+            explanation: "Sai. Độ dài tên bảng của file system không phải rủi ro chính của outOfOrder."
+          - id: D
+            answer: "Độ trễ mạng giữa IDE và hệ thống quản lý mã nguồn"
+            explanation: "Sai. Độ trễ mạng giữa IDE và Git không liên quan đến tác động lên schema đã nâng cấp."
+        correctAnswerId: A
+      - index: 4
+        question: "Cách nào phù hợp khi nhiều instance có thể khởi động cùng lúc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo một version trùng nhau cho mỗi instance chạy"
+            explanation: "Sai. Tạo version trùng nhau gây lỗi xung đột phiên bản ngay trong cấu hình Flyway."
+          - id: B
+            answer: "Cho từng instance tạo riêng bảng schema history"
+            explanation: "Sai. Tách bảng schema history riêng cho từng instance khiến mỗi instance tự chạy lại toàn bộ migration trên cùng một database."
+          - id: C
+            answer: "Tắt validate ở mọi instance để khởi động nhanh"
+            explanation: "Sai. Tắt validate bỏ qua lớp kiểm tra an toàn chứ không giải quyết tranh chấp khi nhiều instance cùng khởi động."
+          - id: D
+            answer: "Điều phối migrate và giám sát khóa lịch sử schema"
+            explanation: "Đúng. Flyway sử dụng cơ chế khóa trên bảng flyway_schema_history để tuần tự hóa các tiến trình migrate đồng thời; tuy nhiên ở production vẫn nên điều phối chạy migration một lần trong bước deploy/init-job trước khi scale ứng dụng và giám sát tình trạng khóa."
+        correctAnswerId: D
+      - index: 5
+        question: "Tác dụng của snapshot hoặc backup đã thử restore là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đảm bảo migration không bao giờ giữ khóa dài"
+            explanation: "Sai. Backup/snapshot không ngăn câu lệnh DDL giữ khóa lâu trên bảng đang chạy."
+          - id: B
+            answer: "Đảm bảo checksum không thay đổi giữa các môi trường"
+            explanation: "Sai. Backup không liên quan đến việc tính checksum file migration."
+          - id: C
+            answer: "Có đường phục hồi khi thay đổi dữ liệu gây sự cố"
+            explanation: "Đúng. Vì thay đổi dữ liệu hoặc DDL không thể rollback luôn tiềm ẩn rủi ro làm hỏng dữ liệu thật, chỉ có bản snapshot/backup đã kiểm chứng khả năng restore thành công mới bảo đảm phương án phục hồi cuối cùng an toàn."
+          - id: D
+            answer: "Loại bỏ việc phải kiểm thử migration trước deploy"
+            explanation: "Sai. Vẫn phải kiểm thử kỹ migration trên CI/staging trước khi chạy lên production; backup chỉ là lưới an toàn khi sự cố xảy ra."
+        correctAnswerId: C
+      - index: 6
+        question: "Tại sao lệnh `clean` cần được kiểm soát chặt trên môi trường thật?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vì buộc tất cả migration phải tăng version sau chạy"
+            explanation: "Sai. clean không tăng version của các migration."
+          - id: B
+            answer: "Vì có thể xóa các đối tượng trong schema quản lý"
+            explanation: "Đúng. Lệnh flyway clean xóa sạch toàn bộ bảng, view, dữ liệu và cả bảng lịch sử trong các schema được Flyway quản lý, gây mất toàn bộ dữ liệu production nếu bị kích hoạt nhầm (do đó nên đặt cleanDisabled=true ở production)."
+          - id: C
+            answer: "Vì thay đổi mọi migration versioned thành repeatable"
+            explanation: "Sai. clean không biến đổi loại của các file migration."
+          - id: D
+            answer: "Vì đặt lại mật khẩu của mọi tài khoản database"
+            explanation: "Sai. clean xóa các đối tượng trong schema chứ không đặt lại mật khẩu tài khoản DB."
+        correctAnswerId: B
+      - index: 7
+        question: "Sau deploy migration, tín hiệu nào nên được theo dõi đầu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số lượng commit trong Git của các thành viên"
+            explanation: "Sai. Số lượng commit trong Git không phản ánh tình trạng sức khỏe runtime của database sau deploy."
+          - id: B
+            answer: "Số lượng file Java trong module kết nối database"
+            explanation: "Sai. Số lượng file Java trong module kết nối DB là chỉ số tĩnh, không phải tín hiệu vận hành."
+          - id: C
+            answer: "Số lượng API mới được mô tả ở tài liệu thiết kế"
+            explanation: "Sai. Số lượng API trong tài liệu thiết kế không đo lường được sự cố truy vấn sau khi đổi schema."
+          - id: D
+            answer: "Lỗi ứng dụng, latency và trạng thái migration"
+            explanation: "Đúng. Cần theo dõi ngay nhật ký trạng thái migration, tỷ lệ lỗi SQL/ứng dụng (như lỗi thiếu cột/ràng buộc), độ trễ truy vấn (latency), lock wait và tải CPU/I/O của database để phát hiện sớm tác động bất thường."
+        correctAnswerId: D
+      - index: 8
+        question: "Khi cần sửa dữ liệu đã migration sai trên production, hướng xử lý nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo migration bù hoặc khôi phục theo kế hoạch"
+            explanation: "Đúng. Luôn tiến về phía trước (roll-forward) bằng cách tạo một versioned migration mới để bù/sửa dữ liệu theo kế hoạch đã kiểm thử (hoặc khôi phục từ backup/PITR nếu thiệt hại lớn không thể bù)."
+          - id: B
+            answer: "Sửa file version cũ rồi bắt ứng dụng chạy lại"
+            explanation: "Sai. Sửa file version cũ sẽ gây lỗi checksum mismatch và dù có sửa cũng không tự chạy lại trên DB production đã ghi nhận version đó."
+          - id: C
+            answer: "Xóa history để hệ thống tự tái tạo toàn bộ dữ liệu"
+            explanation: "Sai. Xóa flyway_schema_history làm mất toàn bộ dấu vết phiên bản và khiến Flyway cố chạy lại từ V1 trên các bảng đang tồn tại."
+          - id: D
+            answer: "Bật outOfOrder để hoàn tác mọi thay đổi đã làm"
+            explanation: "Sai. outOfOrder chỉ cho phép chạy bổ sung version thấp hơn bị thiếu chứ không có tác dụng hoàn tác thay đổi đã thực hiện."
+        correctAnswerId: A

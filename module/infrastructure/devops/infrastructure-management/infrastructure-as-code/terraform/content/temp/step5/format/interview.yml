@@ -1,0 +1,70 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "HCL, Đồ thị phụ thuộc và Module"
+    questions:
+      - index: 0
+        question: "Khi chuyển một hệ thống đang được tạo thủ công sang Terraform, bạn sẽ mô hình hóa provider, resource, data source, variable và local value trong HCL như thế nào để quản lý trạng thái hạ tầng mong muốn?"
+        knowledge: "Phân biệt vai trò các khối HCL: block terraform và provider (khai báo đích hạ tầng và xác thực), resource (tài nguyên thuộc quyền quản lý vòng đời của cấu hình), data source (truy vấn tài nguyên có sẵn ở chế độ chỉ đọc), input variable (tham số hóa theo môi trường kèm kiểu và giá trị mặc định) và local value (biểu thức trung gian, đặt tên chuẩn hoặc tránh lặp); tư duy khai báo trạng thái đích (declarative) và phân tách ranh giới tài nguyên do Terraform quản lý với tài nguyên dùng chung bên ngoài."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ thiết lập ràng buộc phiên bản Terraform, provider và dependency lock file ra sao để hai kỹ sư chạy cùng cấu hình nhận được kết quả dự đoán được khi nhà cung cấp phát hành phiên bản mới?"
+        knowledge: "Cơ chế ghim phiên bản trong khối terraform với required_version và required_providers (các toán tử ràng buộc như >=, <, ~> pessimistic constraint); vai trò của tệp .terraform.lock.hcl trong việc khóa chính xác phiên bản và mã băm (checksum) của provider theo kiến trúc nền tảng; quy trình nâng cấp có kiểm soát với terraform init -upgrade và đưa tệp lock vào quản lý mã nguồn (Git) để đảm bảo tính lặp lại (reproducibility)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Trong cấu hình tạo mạng, máy chủ và bộ cân bằng tải, Terraform xây dựng đồ thị phụ thuộc dựa trên tham chiếu giữa các resource như thế nào, và khi nào bạn cần khai báo depends_on hoặc xử lý phụ thuộc vòng?"
+        knowledge: "Cách Terraform suy diễn phụ thuộc ngầm (implicit dependency) qua biểu thức tham chiếu thuộc tính giữa các resource/data source để dựng đồ thị có hướng không chu trình (DAG) phục vụ tạo song song và hủy theo thứ tự ngược; trường hợp cần depends_on tường minh khi tồn tại phụ thuộc ẩn ở tầng hạ tầng hoặc IAM không thể hiện qua tham chiếu trực tiếp; kỹ thuật phát hiện và phá vỡ phụ thuộc vòng (circular dependency) bằng tách tài nguyên trung gian hoặc chuyển tham chiếu sang thuộc tính độc lập."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Khi quản lý một tập máy chủ bằng count hoặc for_each, bạn sẽ so sánh cách định danh resource và phân tích tác động của việc thêm, xóa hay sắp xếp lại phần tử tới kế hoạch thay đổi như thế nào?"
+        knowledge: "Cơ chế đánh địa chỉ instance trong state của count (chỉ số mảng số nguyên 0, 1, 2...) so với for_each (khóa định danh ổn định dạng map hoặc set); tác động dịch chỉ số (index shifting) khiến thao tác chèn hoặc xóa phần tử giữa danh sách với count gây sửa hoặc phá hủy-tạo lại hàng loạt resource phía sau; tiêu chí chọn count cho bật/tắt điều kiện hay các bản sao đồng nhất và chọn for_each cho tập tài nguyên có định danh logic riêng biệt."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ thiết kế module Terraform tái sử dụng cho nhiều nhóm và môi trường như thế nào về cấu trúc đầu vào, output, phiên bản module, kiểm tra biến và ranh giới trách nhiệm để tránh phụ thuộc ngầm?"
+        knowledge: "Nguyên tắc thiết kế module chuẩn (phân tách main, variables, outputs, versions); thiết kế giao diện rõ ràng qua input variable có type, description, validation block và output tối thiểu nhưng đủ dùng; cô lập cấu hình provider khỏi child module và tránh đọc trực tiếp tệp hoặc remote state ẩn bên trong module; quản lý phiên bản module qua Git tag hoặc module registry và giữ ranh giới trách nhiệm gắn kết (high cohesion, loose coupling)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Plan/Apply, State, Bảo mật và Tổ chức môi trường"
+    questions:
+      - index: 0
+        question: "Nếu terraform plan cho thấy một cơ sở dữ liệu đang chạy sẽ bị thay thế thay vì cập nhật tại chỗ, bạn sẽ xác định thuộc tính gây thay thế, đánh giá mất dữ liệu hoặc gián đoạn và xem xét các quy tắc lifecycle như thế nào trước khi cho phép apply?"
+        knowledge: "Cách đọc chi tiết kế hoạch thay đổi trong terraform plan (-/+ destroy and replace và dấu hiệu forces replacement trên thuộc tính bất biến của provider); phân tích rủi ro mất dữ liệu, thay đổi endpoint và thời gian gián đoạn; các quy tắc lifecycle gồm prevent_destroy (chặn xóa nhầm), create_before_destroy (tạo bản mới trước khi hủy bản cũ, lưu ý xung đột tên duy nhất) và ignore_changes (bỏ qua thuộc tính trôi ngoài kiểm soát), cùng bước sao lưu snapshot trước khi thực thi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Khi nhiều pipeline và kỹ sư cùng quản lý một môi trường, bạn sẽ chọn và bảo vệ remote backend, sử dụng state locking, xử lý lock bị kẹt và chuẩn bị khôi phục state như thế nào để tránh ghi đè thay đổi?"
+        knowledge: "Vai trò của remote backend lưu state tập trung thay vì tệp cục bộ cùng yêu cầu hỗ trợ ghi nguyên tử, mã hóa truyền tải/lưu trữ và kiểm soát truy cập chặt chẽ; cơ chế state locking ngăn hai thao tác ghi state đồng thời; quy trình xác minh không còn tiến trình chạy thực tế trước khi dùng force-unlock để tránh hỏng state; bật versioning và sao lưu lịch sử tệp state trên backend để có thể khôi phục điểm ổn định khi xảy ra sự cố."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Nếu thông tin kết nối nhạy cảm xuất hiện trong thuộc tính resource được Terraform lưu vào state, bạn sẽ đánh giá giới hạn của sensitive variable và tổ chức lưu trữ, mã hóa, phân quyền, xuất log cùng luân chuyển secrets ra sao?"
+        knowledge: "Giới hạn của đánh dấu sensitive = true trong HCL (chỉ che hiển thị trên CLI/plan/apply, không mã hóa giá trị bên trong tệp state dạng JSON); bảo vệ tệp state như dữ liệu nhạy cảm (encryption at rest/in transit, phân quyền tối thiểu, tách state theo mức độ nhạy cảm); tránh nhúng bí mật dạng plain text vào mã nguồn bằng cách nạp động từ secret manager hoặc cơ chế write-only arguments của provider và thiết lập quy trình xoay vòng mật khẩu định kỳ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ lựa chọn Terraform workspace hay cấu hình root module và state tách biệt cho development, staging và production dựa trên yêu cầu cô lập quyền truy cập, quy trình triển khai và nguy cơ thao tác nhầm như thế nào?"
+        knowledge: "So sánh mô hình CLI workspaces (dùng chung mã nguồn root module, chia tách tệp state theo tên workspace trong cùng backend) với mô hình thư mục/root module và backend tách biệt theo từng môi trường; đánh giá bài toán phân quyền IAM độc lập cho state của production, khác biệt phiên bản module/provider giữa dev và prod (promotion flow), rủi ro chọn nhầm workspace và khả năng thu hẹp bán kính ảnh hưởng (blast radius)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Import/Refactor, Drift và CI/CD cho Terraform"
+    questions:
+      - index: 0
+        question: "Khi đưa tài nguyên đã tồn tại vào Terraform hoặc chuyển resource sang một module mới, bạn sẽ dùng cơ chế import và moved block cùng việc kiểm tra plan ra sao để giữ đúng quan hệ giữa cấu hình, state và hạ tầng thực?"
+        knowledge: "Quy trình đưa hạ tầng có sẵn vào quản lý bằng lệnh terraform import hoặc declarative import block (kết hợp sinh cấu hình tham khảo, đối chiếu toàn bộ thuộc tính và tinh chỉnh mã HCL cho đến khi terraform plan không còn thay đổi ngoài ý muốn); cơ chế moved block khi tái cấu trúc đổi tên resource, chuyển vào module hoặc đổi count sang for_each để cập nhật địa chỉ trong state mà không phá hủy tài nguyên thực; kiểm tra plan sạch (0 to destroy) trước khi áp dụng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Nếu một quản trị viên sửa cấu hình mạng trực tiếp trên cloud console khiến hạ tầng lệch khỏi Terraform, bạn sẽ phát hiện drift, phân biệt thay đổi ngoài ý muốn với thay đổi có chủ đích và quyết định hướng đồng bộ an toàn như thế nào?"
+        knowledge: "Cơ chế phát hiện drift qua bước refresh trạng thái trong terraform plan (hoặc lệnh kiểm tra chỉ đọc định kỳ như plan -refresh-only hay plan -detailed-exitcode); đối chiếu diff giữa state trước đó, hạ tầng thực và mã nguồn HCL kèm nhật ký kiểm toán cloud để phân biệt sửa lỗi khẩn cấp hợp lệ với thay đổi trái phép; lựa chọn giữa ghi đè hạ tầng về mã nguồn (apply), cập nhật ngược mã HCL cho khớp thực tế hoặc dùng -refresh-only để đồng bộ state có kiểm soát."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ xây dựng pipeline CI/CD cho Terraform với các bước định dạng, kiểm tra cấu hình, kiểm thử module, rà soát bảo mật, đánh giá plan và phê duyệt apply như thế nào để bảo đảm bản thay đổi được duyệt chính là bản được triển khai?"
+        knowledge: "Thiết kế luồng CI/CD hai giai đoạn (kiểm tra trên Pull Request và triển khai sau khi hợp nhất): kiểm tra tĩnh (terraform fmt -check, terraform validate), kiểm thử tự động (terraform test hoặc môi trường sandbox), quét bảo mật và chính sách IaC (policy as code/static analysis); tạo và lưu tệp plan nhị phân (terraform plan -out=tfplan) làm artifact bất biến kèm tóm tắt diff để người có thẩm quyền phê duyệt, sau đó thực thi chính xác artifact đã duyệt (terraform apply tfplan) nhằm tránh lệch trạng thái giữa lúc duyệt và lúc chạy."
+        answer: ""
+        readmeRelated: {anchorList: []}

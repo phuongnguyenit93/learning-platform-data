@@ -1,0 +1,581 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Kiến trúc kết thúc TLS, Trust Store và vòng đời chứng chỉ"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ thương mại điện tử chuyển từ HTTP sang HTTPS qua reverse proxy, nhưng API thanh toán giữa proxy và backend vẫn đi qua mạng dùng chung; nhóm bảo mật chưa xác định điểm bắt đầu và kết thúc lớp mã hóa TLS trên từng chặng."
+        resolve: "Phân tích rõ hai mô hình: hiện tại đang dùng TLS Termination (Offloading) tại reverse proxy — kết nối được mã hóa từ client tới proxy, rồi giải mã thành HTTP thuần từ proxy tới backend; mô hình này không an toàn khi chặng proxy-backend đi qua mạng dùng chung hoặc hạ tầng đa người thuê vì dữ liệu thanh toán bị lộ dạng văn bản rõ trên đường truyền nội bộ. Phải chuyển sang TLS Re-encryption (End-to-End TLS / TLS Bridging): proxy vẫn kết thúc TLS ngoài để kiểm tra/cân bằng tải, nhưng mở một kết nối TLS mới (tốt nhất kèm mTLS hoặc xác thực CA nội bộ) từ proxy tới backend thanh toán, hoặc dùng TLS Passthrough cho luồng thanh toán đặc biệt nhạy cảm."
+        knowledge: "Phân biệt 3 kiến trúc TLS trên Reverse Proxy: TLS Termination (giải mã ở biên), TLS Re-encryption / Bridging (mã hóa lại chặng backend trên mạng không tin cậy hoàn toàn) và TLS Passthrough (chuyển thẳng luồng TCP/TLS tới backend)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng Java dùng thư viện HTTP gọi endpoint HTTPS thành công trên staging nhưng production báo lỗi kiểm tra chứng chỉ; môi trường staging tin CA nội bộ còn container production chỉ có kho CA công cộng."
+        resolve: "Lỗi xuất phát từ sự lệch pha Trust Store giữa hai môi trường: chứng chỉ của endpoint production (hoặc proxy trung gian) được ký bởi CA nội bộ chưa có trong file `cacerts` mặc định của container production. Khắc phục theo một trong hai hướng chuẩn: (1) Nếu endpoint là dịch vụ công khai cho người dùng, thay chứng chỉ production bằng chứng chỉ do Public CA uy tín cấp; (2) Nếu endpoint dùng CA nội bộ doanh nghiệp, nạp chứng chỉ Root CA nội bộ vào TrustStore (`keytool -importcert` hoặc cấu hình custom truststore qua `SSLContext` / `-Djavax.net.ssl.trustStore`) trong tiến trình đóng gói/khởi chạy container production."
+        knowledge: "Cơ chế Trust Store Verification trên JVM (`$JAVA_HOME/lib/security/cacerts`) và yêu cầu đồng bộ CA tin cậy giữa môi trường staging và container production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm vận hành tạo CSR với khóa riêng mới rồi triển khai chứng chỉ vừa được cấp cùng tệp khóa riêng cũ; máy chủ web không khởi động TLS sau khi thay chứng chỉ."
+        resolve: "Chứng chỉ mới chứa Public Key khớp với cặp khóa đã tạo CSR, nên khi ghép chung với tệp Private Key cũ không khớp cặp khóa (Key Pair Mismatch), web server sẽ báo lỗi ngay lúc nạp cấu hình (`key values mismatch` trên Nginx/Apache) và không thể mở cổng 443. Kiểm tra khớp cặp khóa bằng OpenSSL (`openssl x509 -noout -modulus -in cert.pem | openssl md5` so với `openssl pkey -pubout -in key.pem`), sau đó tìm và triển khai đúng tệp Private Key mới được sinh cùng lúc với CSR đó; nếu đã làm mất Private Key mới, bắt buộc tạo cặp khóa + CSR mới và yêu cầu CA re-issue lại chứng chỉ."
+        knowledge: "Ràng buộc toán học 1-1 giữa Public Key trong chứng chỉ X.509 (tạo từ CSR) và tệp Private Key tương ứng, cùng cách kiểm tra đối khớp bằng OpenSSL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một website có chứng chỉ X.509 hết hạn lúc nửa đêm; người dùng bắt đầu nhận cảnh báo từ trình duyệt dù DNS, kết nối TCP và tiến trình web đều hoạt động bình thường."
+        resolve: "Chứng chỉ hết hạn không làm ngắt kết nối TCP/HTTP ở tầng dưới mà khiến trình duyệt hủy bắt tay TLS ở bước kiểm tra trường thời hạn `Validity (Not Before / Not After)`. Cần gia hạn/cấp mới chứng chỉ ngay lập tức, nạp lại (graceful reload) cấu hình trên toàn bộ reverse proxy/CDN đang giữ chứng chỉ cũ, và kiểm tra xác minh hạn mới bằng `openssl s_client -connect domain:443`. Về lâu dài, chuyển sang tự động hóa gia hạn (ACME/Certbot/cert-manager) ở mốc còn 30 ngày hiệu lực kết hợp hệ thống giám sát cảnh báo hạn chứng chỉ trước 14-30 ngày."
+        knowledge: "Kiểm tra trường hiệu lực thời gian (`Not Before`/`Not After`) của chứng chỉ X.509 trong TLS Handshake và nguyên tắc tự động hóa + giám sát Certificate Expiration tránh sự cố ngừng dịch vụ đột ngột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Danh tính máy chủ (SAN), Wildcard và SNI trên Gateway"
+    cases:
+      - index: 0
+        situation: "Đội sản phẩm đổi địa chỉ API từ api.example.com sang api-v2.example.com, nhưng chứng chỉ đang cài chỉ có tên miền cũ trong Subject Alternative Name; ứng dụng mobile từ chối kết nối mới."
+        resolve: "Ứng dụng mobile thực hiện kiểm tra Hostname Verification theo RFC 2818/6125 đối chiếu tên miền đang gọi (`api-v2.example.com`) với danh sách tên miền trong trường `SAN` (Subject Alternative Name) của chứng chỉ; vì không khớp nên kết nối bị từ chối. Khắc phục bằng cách cấp lại chứng chỉ TLS mới có liệt kê đầy đủ cả `api.example.com` và `api-v2.example.com` trong extension SAN (hoặc dùng wildcard `*.example.com` nếu phù hợp chính sách bảo mật) rồi triển khai lên API gateway."
+        knowledge: "Cơ chế Hostname Verification trong TLS dựa trên extension `SAN` (Subject Alternative Name) của chứng chỉ X.509: tên miền đích bắt buộc phải xuất hiện chính xác trong danh sách SAN."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm kiểm thử HTTPS trực tiếp qua địa chỉ IP của máy chủ; kết nối tới cùng máy bằng tên miền thành công nhưng truy cập bằng IP báo sai danh tính chứng chỉ dù chứng chỉ còn hạn."
+        resolve: "Các chứng chỉ web thông thường chỉ chứa `SAN` kiểu `DNS:<domain>` chứ không chứa `IP Address:<x.x.x.x>`, nên khi kiểm thử gọi trực tiếp qua địa chỉ IP thì client đối chiếu IP với SAN kiểu DNS và báo lỗi `Hostname/IP mismatch`. Cách kiểm thử chuẩn qua IP cụ thể mà vẫn gửi đúng danh tính tên miền là giữ nguyên URL theo hostname nhưng ánh xạ phân giải IP cục bộ (dùng `curl --resolve api.example.com:443:<IP> https://api.example.com` hoặc `openssl s_client -connect <IP>:443 -servername api.example.com`), hoặc chỉ cấp chứng chỉ có `SAN IP` nếu thực sự có yêu cầu sản phẩm truy cập qua IP tĩnh."
+        knowledge: "Phân biệt hai loại định danh trong `SAN` (`DNS Name` vs. `IP Address`), và kỹ thuật kiểm thử endpoint theo IP đích mà vẫn bảo toàn SNI & Hostname Verification bằng `curl --resolve`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Công ty sử dụng chứng chỉ wildcard cho *.example.com và kỳ vọng bảo vệ cả api.internal.example.com; thiết bị client lại báo lỗi hostname mismatch khi kết nối đến tên miền nhiều cấp."
+        resolve: "Theo chuẩn X.509 TLS, ký tự đại diện `*` trong chứng chỉ Wildcard `*.example.com` chỉ khớp đúng một nhãn (single DNS label) ngay bên trái (như `api.example.com` hay `web.example.com`), hoàn toàn không khớp với tên miền con đa cấp có dấu chấm phụ như `api.internal.example.com`. Để khắc phục, cấp chứng chỉ có thêm cụ thể `api.internal.example.com` hoặc wildcard cấp con `*.internal.example.com` trong danh sách `SAN` của chứng chỉ mới (không dùng cấu trúc sai quy chuẩn `*.*.example.com` vì không được trình duyệt/CA công cộng chấp nhận)."
+        knowledge: "Quy tắc khớp đơn cấp (Single-Level Label Matching) của Wildcard Certificate (`*.example.com` không bao phủ `a.b.example.com`), giải pháp dùng SAN đa giá trị hoặc wildcard theo từng cấp con."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Gateway phục vụ nhiều tên miền HTTPS trên cùng một IP; một client thiết bị cũ không gửi SNI nên gateway chọn chứng chỉ của tên miền mặc định và quá trình xác thực máy chủ thất bại."
+        resolve: "Khi gateway chia sẻ một IP/cổng 443 cho nhiều tên miền, nó bắt buộc dựa vào phần mở rộng `SNI` (Server Name Indication) trong bản tin `ClientHello` để chọn đúng chứng chỉ trước khi trả về `ServerHello`; client cũ không gửi SNI sẽ luôn nhận phải chứng chỉ mặc định (default server block) của gateway nên lỗi khớp tên. Khắc phục: (1) Lý tưởng nhất là nâng cấp thư viện TLS trên thiết bị cũ để bật hỗ trợ SNI (TLS 1.2+ chuẩn); (2) Nếu thiết bị cũ không thể nâng cấp phần cứng/firmware, phải tách riêng một địa chỉ IP/cổng lắng nghe dành riêng cho tên miền của thiết bị cũ đó để không phụ thuộc vào SNI."
+        knowledge: "Cơ chế hoạt động của TLS `SNI` (Server Name Indication) trong `ClientHello` và giới hạn fallback về chứng chỉ mặc định khi client legacy không gửi SNI trên hạ tầng dùng chung IP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống dùng nhiều virtual host trên cùng reverse proxy; sau khi bổ sung tên miền đối tác, một số request TLS nhận chứng chỉ của website khác dù được định tuyến tới đúng địa chỉ IP."
+        resolve: "Nguyên nhân phổ biến trên Nginx/HAProxy/Envoy là khối cấu hình virtual host mới cho tên miền đối tác chưa khai báo đúng `server_name` khớp với SNI gửi tới, hoặc chưa gắn đúng khối `ssl_certificate` riêng trong server block đang lắng nghe `443 ssl`, khiến request rơi nhầm vào một khối `default_server` của website khác trên cùng IP. Cần kiểm tra toàn bộ cấu hình virtual host đang lắng nghe cổng `443` (`nginx -T`), bảo đảm mỗi `server_name` có cặp `ssl_certificate`/`ssl_certificate_key` tương ứng và kiểm chứng từng tên miền qua `openssl s_client -connect <IP>:443 -servername <partner_domain>`."
+        knowledge: "Ánh xạ giữa TLS `SNI` và Virtual Host Matching trên Reverse Proxy: cách xác định `default_server` fallback và kiểm tra sai lệch cấu hình chứng chỉ giữa các server block."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Chuỗi chứng chỉ (Chain of Trust), Intermediate CA và kho tin cậy"
+    cases:
+      - index: 0
+        situation: "Server HTTPS gửi chứng chỉ lá nhưng quên kèm intermediate CA; một số trình duyệt vẫn kết nối được còn công cụ dòng lệnh trên máy mới báo không xây dựng được chuỗi tin cậy."
+        resolve: "Trình duyệt thường có sẵn bộ đệm Intermediate CA đã gặp trước đó hoặc hỗ trợ tự tải chứng chỉ trung gian qua đường dẫn `AIA` (Authority Information Access), trong khi `curl`, OpenSSL, Java hay Go client không tự tải Intermediate CA qua mạng nên lập tức thất bại xác minh chuỗi tin cậy. Khắc phục chuẩn bằng cách ghép chứng chỉ lá (`leaf.crt`) và toàn bộ các chứng chỉ trung gian (`intermediate.crt`) vào một tệp chuỗi đầy đủ (`fullchain.pem` theo thứ tự từ leaf lên tới CA cao nhất ngay dưới Root CA) rồi cấu hình trên web server/gateway."
+        knowledge: "Cấu trúc chuỗi tin cậy TLS (`Leaf -> Intermediate CA -> Root CA`) và yêu cầu bắt buộc gửi kèm Intermediate CA trên server (không dựa vào AIA fetching của trình duyệt)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhà cung cấp chứng chỉ đổi chuỗi trung gian sang CA mới; các thiết bị di động đời cũ ngừng truy cập HTTPS trong khi máy tính cập nhật mới vẫn kết nối thành công."
+        resolve: "Root CA mới nằm ở đỉnh chuỗi trung gian mới chưa có sẵn trong Trust Store cố định của hệ điều hành di động đời cũ không còn nhận bản cập nhật OS, nên thiết bị cũ không thể xác minh lên tới Root CA tin cậy (dù máy tính mới đã có sẵn Root CA đó). Giải pháp: (1) Kiểm tra CA xem họ có cung cấp chuỗi trung gian ký chéo (`Cross-Signed Intermediate Certificate`) bắc cầu về một Root CA cũ lâu năm vẫn nằm trong kho tin cậy của thiết bị cũ hay không để cài đặt lại chuỗi này trên server; (2) Nếu không thể dùng chuỗi ký chéo, chuyển sang một Public CA có Root CA gốc hỗ trợ tương thích rộng với các phiên bản OS cũ."
+        knowledge: "Tác động của quá trình chuyển đổi Root/Intermediate CA lên thiết bị cũ (Trust Store Compatibility), và cơ chế Cross-Signed Certificate bắc cầu độ tin cậy sang Root CA cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Doanh nghiệp dùng private CA để cấp chứng chỉ cho API nội bộ; trình duyệt đã nhập CA gốc nên hoạt động nhưng tiến trình JVM trong container không tin chuỗi chứng chỉ đó."
+        resolve: "Trình duyệt dùng Trust Store của hệ điều hành máy chủ, còn JVM bên trong container đọc chứng chỉ tin cậy từ tệp `$JAVA_HOME/lib/security/cacerts` đóng gói trong container image vốn không chứa Private Root CA của doanh nghiệp. Cần trích xuất chứng chỉ công khai của Private Root CA (định dạng PEM/DER) rồi nhập vào TrustStore mà ứng dụng JVM sử dụng: hoặc build/mount một custom truststore `.jks`/`.p12` (kế thừa từ `cacerts` gốc + bổ sung Private CA bằng `keytool -importcert`) và truyền tham số `-Djavax.net.ssl.trustStore` qua container volume/ConfigMap (hoặc chạy `update-ca-certificates` + liên kết đúng `cacerts` của distro)."
+        knowledge: "Sự độc lập giữa OS Trust Store và Java `cacerts` TrustStore bên trong container, cùng cách mở rộng an toàn JVM TrustStore cho Private CA bằng `keytool` và ConfigMap/Volume Mount."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng chạy trên máy Linux và trong container với cùng phiên bản mã nguồn; phiên bản trên máy chủ kết nối TLS thành công còn container dùng trust store cũ báo unknown CA."
+        resolve: "Container được đóng gói dựa trên một base image cũ chưa cập nhật gói `ca-certificates` (ví dụ Root CA mới của server như Let's Encrypt ISRG Root X1 hoặc CA mới chưa có trong `/etc/ssl/certs/ca-bundle.crt` của image, hoặc ảnh distroless/alpine thiếu hẳn gói chứng chỉ). Khắc phục bằng cách cập nhật base image lên phiên bản mới được bảo trì, cài đặt và chạy lệnh cập nhật gói `ca-certificates` (`apt-get update && apt-get install -y ca-certificates` / `apk add --no-cache ca-certificates` + `update-ca-certificates`) trong Dockerfile, và đưa bước kiểm tra cập nhật base image định kỳ vào pipeline CI/CD."
+        knowledge: "Quản lý gói `ca-certificates` bên trong Container Base Image và lý do image lỗi thời (hoặc minimal/scratch không kèm `ca-certificates`) gặp lỗi `unknown CA` dù chạy cùng mã nguồn với host Linux."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm tích hợp với thiết bị IoT đã triển khai nhiều năm; sau khi chứng chỉ server được cấp lại theo một CA gốc khác, hàng loạt thiết bị cũ chỉ kết nối được tới endpoint thử nghiệm cũ."
+        resolve: "Các thiết bị IoT ngoài thực địa thường nhúng cứng (hardcode) danh sách rất ít Root CA trong firmware và rất khó/chậm cập nhật từ xa. Khi server đổi sang một Root CA hoàn toàn khác, thiết bị cũ không công nhận chuỗi tin cậy mới. Để khôi phục kết nối cho thiết bị hiện hữu: (1) Phát hành lại chứng chỉ server từ đúng CA gốc (hoặc chuỗi cross-sign tới Root CA) mà firmware IoT cũ đã cài sẵn nếu CA đó còn hợp lệ; (2) Nếu buộc phải chuyển đổi CA, triển khai song song endpoint tương thích cho thiết bị cũ trong giai đoạn chuyển tiếp và đẩy bản cập nhật OTA bổ sung Root CA mới vào firmware trước khi ngừng CA cũ."
+        knowledge: "Thách thức Trust Store tĩnh trên thiết bị IoT (Embedded Firmware CA Bundles) và chiến lược chuyển tiếp CA không gián đoạn (Dual-Endpoint / OTA CA Bundle Update trước khi xoay CA)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Mục đích chứng chỉ (Key Usage/EKU), thời gian hệ thống và triển khai đa vùng"
+    cases:
+      - index: 0
+        situation: "Ứng dụng máy khách từ chối một chứng chỉ hợp lệ về thời hạn và tên miền vì chứng chỉ đó chỉ có Extended Key Usage dành cho client authentication thay vì server authentication."
+        resolve: "Extension `Extended Key Usage (EKU)` giới hạn mục đích sử dụng hợp pháp của chứng chỉ; một chứng chỉ chỉ có OID `TLS Web Client Authentication (1.3.6.1.5.5.7.3.2)` bị các trình kiểm tra chuẩn từ chối khi đóng vai trò máy chủ HTTPS vì thiếu OID `TLS Web Server Authentication (1.3.6.1.5.5.7.3.1)`. Phải tạo CSR và yêu cầu CA cấp lại chứng chỉ mới dùng đúng Certificate Profile cho máy chủ (`serverAuth`, hoặc cả `serverAuth` + `clientAuth` nếu dùng cho peer-to-peer service), không dùng lẫn chứng chỉ cấp cho client để gắn lên máy chủ."
+        knowledge: "Chức năng kiểm soát phạm vi của `Extended Key Usage (EKU)` trong X.509 (`id-kp-serverAuth` cho xác thực máy chủ vs. `id-kp-clientAuth` cho xác thực máy khách), ngăn ngừa lạm dụng chéo chứng chỉ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Máy chủ API được cấp một chứng chỉ X.509 có phần mở rộng Key Usage không phù hợp với cách sử dụng khóa trong TLS; các client áp dụng chính sách kiểm tra chặt chẽ từ chối kết nối."
+        resolve: "Kiểm tra extension `Key Usage` trên chứng chỉ máy chủ (`openssl x509 -in cert.pem -text -noout`): chứng chỉ TLS server bắt buộc phải cho phép quyền phù hợp với thuật toán trao đổi khóa và chữ ký (cụ thể cần `Digital Signature` cho cả chữ ký handshake ECDHE/TLS 1.3 và khóa ECDSA; nếu còn dùng TLS 1.2 RSA key exchange cần thêm `Key Encipherment`, trong khi `Key Cert Sign` chỉ dành cho CA). Nếu chứng chỉ bị cấp thiếu bit `Digital Signature` hoặc cấp nhầm Key Usage của CA/ký tài liệu, phải yêu cầu CA thu hồi và cấp lại chứng chỉ với đúng profile Key Usage cho TLS server."
+        knowledge: "Vai trò của extension `Key Usage` trong chứng chỉ X.509 (`Digital Signature` cho ký phiên ECDHE/TLS 1.3, `Key Encipherment` cho RSA key exchange cổ điển) và lỗi sai profile cấp phát từ CA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống cài chuỗi chứng chỉ theo thứ tự không nhất quán và kèm cả chứng chỉ CA không liên quan; một số client xây dựng được đường tin cậy còn client khác báo lỗi xác minh chuỗi."
+        resolve: "Chuẩn hóa lại tệp `fullchain.pem` đúng theo quy tắc RFC 5246/8446: chứng chỉ đầu tiên bắt buộc là End-Entity (Leaf Certificate) của máy chủ, các chứng chỉ theo sau phải nối tiếp chính xác theo thứ tự mỗi chứng chỉ đứng sau là CA trực tiếp ký chứng chỉ ngay trước nó (`Leaf -> Intermediate 1 -> Intermediate 2`), và loại bỏ hoàn toàn các chứng chỉ CA dư thừa không liên quan (cũng không cần gửi kèm Root CA vì client phải lấy từ Trust Store cục bộ). Kiểm chứng thứ tự chuỗi sạch sẽ bằng `openssl s_client -showcerts` hoặc công cụ `openssl verify`."
+        knowledge: "Quy tắc sắp xếp thứ tự chuỗi chứng chỉ theo RFC TLS (`certificate_list`: Leaf đầu tiên, mỗi chứng chỉ kế tiếp ký cho chứng chỉ đứng trước, không chèn chứng chỉ ngoài chuỗi)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một camera mới xuất xưởng có đồng hồ hệ thống chậm vài tháng; sau khi bật HTTPS, camera báo chứng chỉ server chưa có hiệu lực dù cùng URL hoạt động trên laptop."
+        resolve: "Khi đồng hồ cục bộ của camera chậm hơn nhiều tháng (thậm chí về mốc mặc định năm 1970/2000), thời gian hiện tại của camera rơi trước mốc `Not Before` của chứng chỉ TLS máy chủ vừa cấp gần đây, khiến kiểm tra `X.509 Validity` thất bại với lỗi `certificate is not yet valid`. Khắc phục bằng cách cấu hình đồng bộ thời gian qua NTP (UDP/123) trong quá trình khởi động trước khi camera thực hiện các kết nối HTTPS quan trọng, hoặc trang bị pin RTC / fallback sync thời gian an toàn khi thiết bị xuất xưởng."
+        knowledge: "Mối liên hệ bắt buộc giữa đồng hồ hệ thống chính xác (NTP Clock Synchronization) trên thiết bị đầu cuối/IoT với kiểm tra cửa sổ thời gian hợp lệ `[Not Before, Not After]` của TLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trang web dùng chứng chỉ vừa cấp lại nhưng sau rolling deployment một nửa pod phục vụ chứng chỉ cũ đã hết hạn; lỗi TLS chỉ xảy ra ngắt quãng tùy backend được chọn."
+        resolve: "Quá trình rolling deployment hoặc reload cấu hình TLS đã không diễn ra đồng nhất trên toàn bộ các pod/Ingress controller (một số pod vẫn gắn volume Secret cũ trong bộ nhớ hoặc tiến trình web bên trong pod chưa reload tệp chứng chỉ mới khi Secret cập nhật, hoặc lỗi readiness probe chưa loại pod lỗi trước khi xoay vòng). Cần kiểm tra toàn bộ các pod phục vụ TLS (đối chiếu serial chứng chỉ trên từng pod/endpoint), kích hoạt reload/restart sạch toàn bộ các pod cũ còn giữ chứng chỉ hết hạn, và dùng giải pháp tự động như `cert-manager` kết hợp sidecar/reloader tự động đồng bộ Secret và reload worker."
+        knowledge: "Lỗi Certificate Drift trong Rolling Deployment / Kubernetes Secret Mount: tệp Secret cập nhật không tự reload vào bộ nhớ tiến trình đang chạy hoặc một phần replica chưa được khởi động lại đồng đều."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội vận hành xoay chứng chỉ và khóa riêng trên bộ cân bằng tải, nhưng cấu hình mới chỉ được áp dụng ở một vùng; người dùng truy cập từ vùng khác tiếp tục nhận chứng chỉ cũ."
+        resolve: "Trong kiến trúc đa vùng (Multi-Region Load Balancing / Geo-DNS / Anycast), chứng chỉ TLS được terminate tại từng bộ cân bằng tải ở mỗi vùng độc lập, nên việc chỉ cập nhật một vùng làm các vùng còn lại tiếp tục trả chứng chỉ cũ (sắp/đã hết hạn). Khắc phục ngay bằng cách đẩy chứng chỉ + private key mới đồng bộ lên tất cả các vùng cân bằng tải và kiểm chứng từng vùng riêng lẻ bằng lệnh `openssl s_client -connect <region_VIP>:443 -servername <domain>`. Về lâu dài, quản lý chứng chỉ tập trung qua kho Secret liên vùng hoặc pipeline CI/CD/IaC đẩy đồng loạt tới mọi region kèm kiểm tra giám sát riêng từng endpoint vùng."
+        knowledge: "Đồng bộ vòng đời chứng chỉ trong kiến trúc Multi-Region Edge / Load Balancing: cần triển khai và giám sát Certificate Serial/Expiry độc lập theo từng POP/Region chứ không chỉ qua một tên miền tổng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Bảo mật và vận hành Private Key TLS"
+    cases:
+      - index: 0
+        situation: "Nhóm triển khai khóa riêng TLS trong repository để thuận tiện phát hành; sau khi repository được chia sẻ rộng hơn, nhóm cần đánh giá mức độ ảnh hưởng đến các chứng chỉ đang dùng."
+        resolve: "Khóa riêng (Private Key) một khi đã lưu trong Git repository (lịch sử commit tồn tại mãi dù có xóa ở commit mới) và được chia sẻ rộng hơn thì phải coi như ĐÃ BỊ LỘ HOÀN TOÀN (Key Compromise): bất kỳ ai có bản sao repo đều có thể giả mạo máy chủ (MITM) hoặc giải mã lưu lượng TLS cũ nếu dùng cipher RSA không có Forward Secrecy. Phải xử lý khẩn cấp theo 3 bước: (1) Sinh cặp Private Key hoàn toàn mới ngay trên môi trường an toàn/KMS/Vault (không đưa vào Git), tạo CSR mới và phát hành chứng chỉ mới triển khai lên hạ tầng; (2) Gửi yêu cầu CA THU HỒI (Revoke với lý do `keyCompromise`) chứng chỉ cũ ngay sau khi cắt chuyển xong; (3) Loại bỏ tệp khóa khỏi repo/scrub Git history và chuyển sang quản lý khóa bằng Secret Manager (Vault, AWS ACM/Secrets Manager, KMS)."
+        knowledge: "Quy trình ứng phó sự cố lộ Private Key (Private Key Compromise): bắt buộc tạo khóa mới, cấp lại chứng chỉ và thu hồi chứng chỉ cũ tại CA; tuyệt đối không lưu khóa riêng dạng plaintext trong Git."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Máy chủ HTTPS chạy bằng tài khoản dịch vụ ít quyền; sau khi siết quyền đọc tệp chứa private key, tiến trình không thể khởi động listener TLS dù tệp chứng chỉ vẫn tồn tại."
+        resolve: "Khi siết quyền tệp private key (ví dụ đổi owner sang `root` với mode `0600`), nếu web server khởi động trực tiếp dưới tài khoản dịch vụ ít quyền (non-root như `www-data`, `nginx`, hoặc user riêng trong container) và không khởi động master process bằng quyền đủ đọc trước khi hạ quyền worker, tiến trình không thể đọc khóa để mở listener TLS. Giải pháp chuẩn theo nguyên tắc đặc quyền tối thiểu: cấp quyền sở hữu tệp khóa cho đúng tài khoản dịch vụ chạy listener với mode `0400` hoặc `0600` (chỉ đọc bởi đúng user dịch vụ đó, không cấp cho `group`/`other`), hoặc đối với Nginx/Apache kiểu master-worker thì master đọc khóa bằng `root` lúc khởi động rồi hạ quyền worker sang non-root."
+        knowledge: "Phân quyền tệp Private Key theo nguyên tắc Least Privilege (`0400`/`0600` cho đúng service account hoặc master-process privilege dropping), tránh cấp quyền quá chặt làm tiến trình không đọc được khóa hoặc cấp quá rộng (`0644`) gây lộ khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống chạy không tương tác khi khởi động lại ban đêm, nhưng private key mới được mã hóa bằng passphrase cần người nhập; dịch vụ HTTPS dừng ở bước tải khóa sau lần reboot."
+        resolve: "Không dùng tệp Private Key đặt passphrase nhập tay trên các máy chủ/container cần khởi động tự động không có người vận hành, vì khi reboot ban đêm dịch vụ sẽ treo chờ bàn phím. Xử lý: giải mã bỏ passphrase khỏi tệp khóa dùng cho tự động hóa (`openssl pkey -in encrypted.key -out unencrypted.key`) và bảo vệ chặt tệp khóa đó bằng phân quyền hệ thống tệp tối thiểu (`0400`/Secret mount bộ nhớ `tmpfs`) hoặc lưu trong Secret Vault/HSM/KMS tự động cấp quyền theo danh tính máy (IAM/SPIFFE) thay vì nhập mật khẩu thủ công."
+        knowledge: "Đánh đổi vận hành của Passphrase-Protected Private Keys trong môi trường tự động/headless: thay thế bảo vệ bằng passphrase thủ công bằng OS Permission + Ephemeral Secret Injection (Vault/KMS/HSM)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Xác thực lẫn nhau (mTLS) và ranh giới tin cậy nội bộ"
+    cases:
+      - index: 0
+        situation: "Cổng B2B bật mTLS và yêu cầu chứng chỉ client; trình duyệt của nhân viên truy cập được endpoint công khai nhưng request từ chương trình tích hợp thiếu chứng chỉ client bị từ chối trong handshake."
+        resolve: "Cổng B2B đang bật chế độ bắt buộc xác thực hai chiều `mTLS` (`ssl_verify_client on` trên route B2B): trong quá trình bắt tay, máy chủ gửi thông điệp `CertificateRequest` yêu cầu client nộp chứng chỉ hợp lệ; chương trình tích hợp không đính kèm cặp Client Certificate + Private Key khi tạo TLS client nên bị ngắt ngay trong handshake. Khắc phục bằng cách cấp cho chương trình tích hợp một Client Certificate hợp lệ (ký bởi CA mà gateway B2B tin cậy) cùng Private Key tương ứng và cấu hình vào HTTP/TLS client của chương trình đó; đồng thời tách riêng URL/route công khai không bắt buộc mTLS (hoặc dùng `optional` có chủ đích theo path) cho các luồng không cần xác thực thiết bị."
+        knowledge: "Cơ chế bắt tay hai chiều mTLS (Mutual TLS): thông điệp `CertificateRequest` từ server và nghĩa vụ phản hồi `Certificate` + `CertificateVerify` (ký bằng client private key) từ phía client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đối tác đã gửi chứng chỉ client khi truy cập API mTLS nhưng gateway báo unknown CA; chứng chỉ được ký bởi một CA không nằm trong tập CA dành cho xác thực đối tác."
+        resolve: "Khác với xác thực máy chủ dùng kho CA công cộng chung, trong mTLS máy chủ sử dụng một Trust Store riêng (`ssl_client_certificate`) chỉ chứa danh sách các CA được phép cấp danh tính cho đối tác B2B. Lỗi `unknown CA` xảy ra khi chứng chỉ đối tác trình lên được ký bởi CA ngoài danh sách tin cậy này (hoặc đối tác gửi thiếu Intermediate CA nối lên CA tin cậy). Khắc phục: xác minh xem CA phát hành chứng chỉ đối tác có hợp lệ theo thỏa thuận B2B không — nếu hợp lệ (và cần tách phạm vi tin cậy), bổ sung chính xác CA (cùng chuỗi intermediate) vào Client Trust Store của gateway hoặc yêu cầu đối tác dùng chứng chỉ từ đúng CA quy định của cổng B2B."
+        knowledge: "Cơ chế tách biệt Client Trust Store trong mTLS (`ssl_client_certificate`): tuyệt đối chỉ nạp các CA cấp danh tính đối tác được ủy quyền thay vì nạp toàn bộ kho CA công cộng mặc định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Máy khách trình chứng chỉ do CA được tin cậy ký nhưng chứng chỉ thiếu mục đích client authentication; gateway từ chối phiên mTLS dù kiểm tra chữ ký của chứng chỉ thành công."
+        resolve: "Ngoài chữ ký CA hợp lệ và còn hạn, gateway mTLS kiểm tra cả `Extended Key Usage (EKU)` của chứng chỉ client xem có chứa mục đích `TLS Web Client Authentication (id-kp-clientAuth)` và `Key Usage` có `Digital Signature` hay không; nếu chứng chỉ được cấp nhầm bằng template chỉ cho `serverAuth` hoặc ký email/code, gateway sẽ từ chối. Phải yêu cầu CA cấp lại chứng chỉ client mới theo đúng profile Client Authentication (`id-kp-clientAuth` + `Digital Signature`) để thay thế chứng chỉ hiện tại."
+        knowledge: "Yêu cầu kiểm tra EKU `id-kp-clientAuth` và Key Usage `Digital Signature` đối với Client Certificate trong mTLS, độc lập với việc xác minh chữ ký chuỗi CA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đối tác đổi chứng chỉ mTLS hằng năm nhưng một ứng dụng batch vẫn dùng bản cũ; chỉ những lần chạy từ máy batch này thất bại xác thực client sau thời điểm chứng chỉ hết hạn."
+        resolve: "Ứng dụng batch trên máy chủ riêng chưa được cập nhật hoặc còn trỏ vào keystore/tệp chứa chứng chỉ mTLS cũ đã hết hạn, trong khi các luồng khác đã đổi sang chứng chỉ mới. Cần xác định vị trí cấu hình keystore/client-cert trên máy batch, thay thế bằng cặp Client Certificate + Private Key mới vừa xoay vòng, kiểm chứng bằng `openssl s_client -cert client.crt -key client.key` trước khi chạy lại job. Về dài hạn, tự động hóa phân phối chứng chỉ mTLS cho batch server (hoặc dùng vòng đời ngắn kèm cảnh báo hạn chứng chỉ client) để tránh phụ thuộc cập nhật thủ công từng máy."
+        knowledge: "Vận hành xoay vòng Client Certificate trong hệ thống batch phân tán: đồng bộ tất cả consumer độc lập và giám sát hạn dùng riêng cho từng client credential trước ngày hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Gateway chấp nhận chứng chỉ mTLS từ nhiều doanh nghiệp đối tác nhưng backend gán quyền chỉ dựa trên Common Name; hai chứng chỉ khác CA có thông tin tên tương tự gây nhầm lẫn danh tính đối tác."
+        resolve: "Đây là lỗ hổng ủy quyền nghiêm trọng (Authentication Confusion): `Common Name (CN)` không có tính duy nhất toàn cầu giữa các CA khác nhau (CA của đối tác A và CA của đối tác B đều có thể tự cấp chứng chỉ mang `CN=api-client`). Khắc phục triệt để bằng cách: (1) Nếu dùng nhiều CA khác nhau, gắn quyền tại gateway/backend theo cặp `(Issuer Fingerprint/CA ID + Subject DN / SAN URI)` hoặc dùng mã định danh duy nhất gắn trên chứng chỉ (như `Serial Number` / `Certificate Thumbprint SHA-256` đăng ký sẵn cho từng đối tác); (2) Lý tưởng nhất là mỗi đối tác dùng một Intermediate CA riêng biệt hoặc chứng chỉ do chính CA nội bộ của nền tảng cấp với định danh không trùng lặp (ví dụ SPIFFE URI SAN `spiffe://...`)."
+        knowledge: "Rủi ro trùng lặp `Common Name` khi tin cậy nhiều CA trong mTLS: không bao giờ phân quyền chỉ dựa vào trường `CN` mà không ràng buộc với Issuer CA hoặc Fingerprint/Unique SAN đăng ký trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một gateway kết thúc mTLS ở lớp biên rồi chuyển HTTP không mã hóa đến backend; đội backend vẫn đọc header do client tự gửi để xác định danh tính và chưa thiết lập ranh giới tin cậy rõ ràng."
+        resolve: "Nếu gateway biên chấm dứt mTLS rồi chuyển tiếp nguyên vẹn các HTTP header danh tính (như `X-Client-Cert`, `X-Client-Subject`) mà không xóa/ghi đè giá trị cũ do client bên ngoài tự chèn vào (Header Spoofing), hoặc mạng tới backend cho phép kẻ tấn công gọi thẳng bỏ qua gateway, toàn bộ cơ chế xác thực mTLS bị vô hiệu hóa hoàn toàn. Khắc phục theo 3 lớp: (1) Tại gateway, luôn XÓA (strip) mọi header danh tính đến từ phía ngoài trước khi tự điền giá trị xác thực thật từ phiên mTLS; (2) Thiết lập ranh giới mạng/chính sách chỉ cho phép backend nhận lưu lượng từ chính gateway (bằng mTLS nội bộ giữa gateway-backend hoặc firewall/NetworkPolicy nghiêm ngặt); (3) Chỉ đọc danh tính đã được gateway xác thực và ký/xác nhận."
+        knowledge: "Bảo vệ Trust Boundary khi offload mTLS tại Gateway: chống HTTP Identity Header Spoofing (strip và ghi đè ở gateway) và khóa đường truy cập trực tiếp vào backend tránh vượt mặt gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng nội bộ yêu cầu mTLS giữa các service; sau khi thay proxy mesh, luồng từ service A đến B thất bại nhưng luồng trực tiếp tới endpoint kiểm tra sức khỏe vẫn thành công."
+        resolve: "Trong Service Mesh (như Istio/Envoy), các probe kiểm tra sức khỏe từ Kubelet thường đi trực tiếp vào cổng ứng dụng (hoặc được mesh cấu hình ngoại lệ plaintext riêng), còn giao tiếp từ service A đến service B đi qua cặp sidecar proxy thực thi mTLS nghiêm ngặt. Khi vừa thay proxy mesh, cấu hình mTLS giữa hai sidecar thường lỗi do: (1) Hai proxy không chung Root Trust Domain/CA để ký SPIFFE workload certificate; (2) Chính sách `PeerAuthentication` lệch pha (`STRICT` ở B trong khi sidecar A chưa bật mTLS outbound hoặc không được inject sidecar); hoặc (3) Bật sai `ALPN` / cổng protocol naming không đúng trong Service manifest. Cần kiểm tra trạng thái TLS trên sidecar A và B, chứng chỉ SPIFFE hai bên và đồng bộ chế độ mTLS giữa các workload."
+        knowledge: "Cơ chế Service Mesh mTLS (Workload-to-Workload Identity qua Sidecar Proxy) và lý do Health Probe (thường được rewrite/exempt plaintext bởi kubelet) thành công trong khi lưu lượng East-West giữa các service lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Kiểm tra thu hồi chứng chỉ (OCSP và CRL)"
+    cases:
+      - index: 0
+        situation: "Chính sách kiểm tra thu hồi chứng chỉ của client phải truy vấn OCSP responder; tại một mạng không có đường ra Internet, quá trình xác minh chứng chỉ có độ trễ cao hoặc thất bại tùy cấu hình."
+        resolve: "Truy vấn OCSP trực tiếp từ client (OCSP Checking) đòi hỏi đường kết nối HTTP ra địa chỉ OCSP responder của CA ghi trong chứng chỉ (`AIA` extension); trong mạng cô lập (air-gapped/no-Internet), kết nối này treo chờ timeout rồi thất bại (nếu cấu hình Hard-Fail) hoặc làm chậm mọi lần mở phiên mới (nếu cấu hình Soft-Fail). Giải pháp: (1) Đối với chứng chỉ máy chủ gửi ra cho client, bật `OCSP Stapling` trên máy chủ/gateway (máy chủ định kỳ tự lấy phản hồi OCSP đã ký sẵn và đính kèm ngay trong TLS handshake để client không cần ra Internet); (2) Đối với hệ thống nội bộ cô lập dùng mTLS, dựng hạ tầng OCSP Responder / CRL Distribution Point nội bộ có thể truy cập từ trong mạng kín."
+        knowledge: "Hạn chế của Live OCSP Query (độ trễ, rò rỉ riêng tư, phụ thuộc Internet), hành vi Soft-Fail vs. Hard-Fail, và giải pháp OCSP Stapling (RFC 6066) hoặc OCSP/CRL nội bộ cho mạng kín."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một CA nội bộ đã thu hồi chứng chỉ client của nhân viên nghỉ việc, nhưng CRL được các gateway tải về theo lịch quá thưa; cùng chứng chỉ vẫn được chấp nhận ở một số gateway trong thời gian chuyển tiếp."
+        resolve: "CRL (Certificate Revocation List) hoạt động theo cơ chế tải định kỳ nên luôn tồn tại khoảng trễ từ lúc CA thu hồi chứng chỉ cho đến khi toàn bộ gateway cập nhật bản CRL mới (khiến nhân viên nghỉ việc vẫn vào được hệ thống trong khoảng `CRL refresh interval`). Khắc phục bằng nhiều lớp: (1) Rút ngắn chu kỳ tải lại CRL trên tất cả các gateway (ví dụ 5-15 phút) và đồng bộ kích hoạt push/reload CRL ngay trong quy trình offboarding nhân sự; (2) Hoặc chuyển sang dùng OCSP Responder nội bộ (thời gian phản ánh thu hồi tức thì/vài giây); (3) Kết hợp thu hồi quyền truy cập trực tiếp tại tầng ứng dụng/IAM/IdP thay vì chỉ dựa vào việc thu hồi chứng chỉ."
+        knowledge: "Đánh đổi thời gian lan truyền thu hồi của CRL (CRL Caching / Refresh Window Delay) so với OCSP thời gian thực, và nguyên tắc kết hợp thu hồi chứng chỉ với vô hiệu hóa tài khoản tại tầng IAM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội bảo mật yêu cầu kiểm tra trạng thái thu hồi của chứng chỉ server; ứng dụng Java ở một vùng có proxy HTTP bắt buộc không truy cập được OCSP endpoint và lỗi kết nối xuất hiện không đồng đều giữa các vùng."
+        resolve: "Kiểm tra thu hồi chứng chỉ trong JVM (`com.sun.security.enableCRLDP=true`, `ocsp.enable=true`) thực hiện các request HTTP riêng tới URL của CA để tải CRL/OCSP; tại vùng mạng bắt buộc đi qua HTTP Proxy mới ra được Internet, nếu ứng dụng Java chưa cấu hình tham số proxy (`-Dhttp.proxyHost`, `-Dhttp.proxyPort`), các truy vấn OCSP/CRL của JVM sẽ thất bại làm văng lỗi chứng chỉ ở riêng vùng đó (nhất là khi bật chế độ không soft-fail). Khắc phục bằng cách cấu hình đầy đủ proxy cho JVM trên vùng đó (hoặc mở bypass riêng tới OCSP/CRL host của CA, hoặc bật OCSP Stapling ở phía máy chủ đích để giảm phụ thuộc gọi ra ngoài từ JVM)."
+        knowledge: "Tương tác giữa cơ chế kiểm tra OCSP/CRL của JVM (`ocsp.enable` / `enableCRLDP`) và môi trường bắt buộc đi qua HTTP Egress Proxy, gây lỗi không đồng đều theo vùng mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Phiên bản giao thức (TLS 1.0/1.2/1.3) và Cipher Suite"
+    cases:
+      - index: 0
+        situation: "Một service chỉ hỗ trợ TLS 1.3 còn hệ thống đối tác cũ chỉ hỗ trợ TLS 1.2; TCP bắt tay thành công nhưng bước thương lượng phiên bản TLS kết thúc bằng handshake failure."
+        resolve: "Không có giao điểm chung về phiên bản giao thức (Protocol Version Mismatch): server từ chối `ClientHello` của đối tác vì đối tác chỉ hỗ trợ tối đa TLS 1.2 trong khi server khóa cứng chỉ nhận TLS 1.3, dẫn đến bản tin Alert `protocol_version` / `handshake_failure`. Xử lý theo đánh giá rủi ro: (1) Giải pháp tốt nhất là nâng cấp hệ thống phía đối tác lên thư viện hỗ trợ TLS 1.3; (2) Nếu đối tác chưa thể nâng cấp ngay, tạm bật hỗ trợ cả TLS 1.2 (với cấu hình an toàn: chỉ cho phép các bộ cipher suite AEAD dùng ECDHE có Forward Secrecy như `ECDHE-ECDSA/RSA-AES-GCM`) kết hợp TLS 1.3 trên gateway, đồng thời đặt lộ trình tắt TLS 1.2 khi đối tác nâng cấp xong."
+        knowledge: "Cơ chế thương lượng phiên bản giao thức trong TLS Handshake (`supported_versions` extension trên TLS 1.3) và cách cấu hình tương thích an toàn TLS 1.2 + TLS 1.3 khi tích hợp đối tác legacy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Gateway vẫn cho phép TLS 1.0 để hỗ trợ thiết bị lâu năm, trong khi doanh nghiệp chuẩn bị đợt đánh giá bảo mật; log cho thấy một lượng nhỏ kết nối vẫn đang dùng phiên bản giao thức cũ."
+        resolve: "TLS 1.0 (và TLS 1.1) đã bị khai tử (RFC 8996) và không đạt chuẩn tuân thủ bảo mật (PCI-DSS, SOC2, ISO) do các lỗ hổng thiết kế như BEAST, POODLE và thiếu hỗ trợ AEAD/SHA-2. Phải thực hiện kế hoạch loại bỏ an toàn dựa trên dữ liệu log thực tế: (1) Trích xuất chính xác IP/User-Agent/Client ID của nhóm nhỏ thiết bị còn dùng TLS 1.0 để liên hệ nâng cấp firmware/TLS stack (chẳng hạn cập nhật OpenSSL/Java); (2) Nếu một số thiết bị phần cứng đặc thù không thể nâng cấp kịp hạn audit, cô lập chúng vào một endpoint/gateway phụ hoặc đường hầm VPN bảo mật riêng có kiểm soát IP nguồn thay vì mở TLS 1.0 trên gateway chính, rồi tắt hẳn TLS 1.0/1.1 trên hạ tầng chính."
+        knowledge: "Lý do bắt buộc loại bỏ TLS 1.0/1.1 (RFC 8996, tiêu chuẩn tuân thủ bảo mật) và chiến lược phân loại telemetry + cô lập thiết bị legacy khi chuẩn bị đánh giá bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một máy chủ bật TLS 1.2 nhưng bộ cipher suite cho phép không giao nhau với các cipher suite của client cũ; kết nối TCP tới cổng 443 thành công song TLS không thương lượng được thuật toán."
+        resolve: "Trong bắt tay TLS 1.2, client gửi danh sách các Cipher Suite hỗ trợ trong `ClientHello`; server chọn bộ mạnh nhất có trong danh sách cho phép của chính nó — nếu tập giao bằng rỗng (ví dụ server chỉ bật ECDSA/GCM còn client cũ chỉ có RSA/CBC), server lập tức trả về Alert `handshake_failure`. Kiểm tra cụ thể danh sách cipher suite mà client gửi trong `ClientHello` (qua Wireshark hoặc `sslscan`/log) so với cấu hình server (`ssl_ciphers`): nếu client chỉ hỗ trợ các bộ yếu đã bị cấm (như RC4, 3DES, EXPORT, NULL), bắt buộc nâng cấp client; nếu client hỗ trợ bộ TLS 1.2 chấp nhận được (như `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256` hoặc tạm dùng CBC SHA256 trong lộ trình chuyển tiếp ngắn), điều chỉnh cấu hình server khớp với tập an toàn chung."
+        knowledge: "Cơ chế thương lượng Cipher Suite trong TLS 1.2 (tìm giao điểm giữa danh sách `ClientHello` và chính sách máy chủ) và cách chẩn đoán rỗng tập giao bằng Wireshark / `openssl s_client -cipher`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm thay cấu hình cipher suite TLS 1.2 và tưởng các lựa chọn đó cũng kiểm soát đầy đủ TLS 1.3; đợt quét cấu hình sau phát hành ghi nhận các nhóm thuật toán được thương lượng khác dự kiến."
+        resolve: "Trong OpenSSL 1.1.1+/3.x, Nginx (`ssl_ciphers` vs. `ssl_conf_command Ciphersuites`) và nhiều máy chủ web, danh sách cipher suite của TLS 1.2 và TLS 1.3 được cấu hình bằng HAI tham số hoàn toàn tách biệt! Lý do là cipher suite TLS 1.3 đã rút gọn chỉ còn quy định thuật toán mã hóa đối xứng AEAD và hàm băm HKDF (như `TLS_AES_256_GCM_SHA384`, `TLS_CHACHA20_POLY1305_SHA256`, `TLS_AES_128_GCM_SHA256`), tách rời khỏi cơ chế trao đổi khóa (`supported_groups`) và xác thực chứng chỉ. Nếu muốn kiểm soát thuật toán của TLS 1.3, phải cấu hình riêng tham số cipher suite cho TLS 1.3 (và danh sách `groups`/`signature_algorithms`) thay vì chỉ sửa `ssl_ciphers` của TLS 1.2."
+        knowledge: "Sự khác biệt kiến trúc giữa Cipher Suite TLS 1.2 (gộp cả Key Exchange + Authentication + Cipher + MAC) và TLS 1.3 (tách riêng 5 bộ AEAD+Hash khỏi Key Exchange & Signature), cùng cặp tham số cấu hình tách biệt trên server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Nhóm trao đổi khóa, thuật toán chữ ký và thông điệp Handshake"
+    cases:
+      - index: 0
+        situation: "Thiết bị VPN TLS chỉ hỗ trợ tập elliptic curve giới hạn; khi gateway siết danh sách nhóm trao đổi khóa, một số client nhận lỗi trong handshake dù cùng hỗ trợ TLS 1.3."
+        resolve: "TLS 1.3 bắt buộc dùng trao đổi khóa Ephemeral Diffie-Hellman (ECDHE hoặc FFDHE) được thương lượng qua extension `supported_groups` (elliptic curves như `x25519`, `secp256r1/P-256`, `secp384r1`). Khi gateway siết cấu hình `ecdh_curve`/`groups` chỉ giữ `x25519` hoặc `P-384` mà thiết bị VPN chỉ hỗ trợ `P-256` (`secp256r1`), hai bên không có nhóm trao đổi khóa chung nên handshake thất bại. Khắc phục bằng cách đưa `secp256r1` (`prime256v1`) — đường cong chuẩn FIPS an toàn và được hỗ trợ rộng rãi nhất — vào lại danh sách nhóm cho phép trên gateway (ví dụ `X25519:P-256:P-384`), giữ `X25519` ưu tiên hàng đầu."
+        knowledge: "Vai trò của extension `supported_groups` và `key_share` trong trao đổi khóa TLS 1.3, và yêu cầu luôn giữ nhóm an toàn phổ quát như `P-256` bên cạnh `X25519` để bảo đảm tương thích thiết bị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một API gateway cập nhật chính sách thuật toán chữ ký khi nâng cấp TLS; các thiết bị cũ nhận lỗi bắt tay vì không có thuật toán xác minh chữ ký phù hợp với cấu hình máy chủ."
+        resolve: "Trong TLS 1.2/1.3, máy chủ ký lên thông điệp bắt tay (`ServerKeyExchange` hoặc `CertificateVerify`) dựa trên giao điểm của extension `signature_algorithms` từ client và chính sách máy chủ (và loại khóa của chứng chỉ RSA vs. ECDSA). Nếu gateway tắt toàn bộ `rsa_pkcs1_sha256` để chỉ giữ `rsa_pss_rsae_sha256` hoặc `ecdsa_secp256r1_sha256` mà thiết bị cũ chưa hỗ trợ RSA-PSS hoặc ECDSA, handshake sẽ thất bại. Cần kiểm tra extension `signature_algorithms` trong `ClientHello` của thiết bị cũ qua Wireshark; giữ hỗ trợ `rsa_pkcs1_sha256` ở mức TLS 1.2 nếu cần cho client legacy hợp lệ (lưu ý TLS 1.3 bắt buộc `RSA-PSS` hoặc `ECDSA`, không dùng `PKCS#1 v1.5`)."
+        knowledge: "Cơ chế thương lượng thuật toán chữ ký handshake qua extension `signature_algorithms`, sự khác biệt giữa `RSA PKCS#1 v1.5` (chỉ có ở TLS <= 1.2) và `RSA-PSS` / `ECDSA` (bắt buộc trong TLS 1.3)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Wireshark cho thấy phiên TLS 1.3 của một client có bước HelloRetryRequest và tăng thêm một lượt trao đổi trước khi truyền dữ liệu ứng dụng; nhóm đang xác định vì sao chỉ một số thiết bị có độ trễ handshake cao."
+        resolve: "Trong TLS 1.3 (1-RTT), client gửi đoán trước `key_share` (thường dùng `X25519`) ngay trong `ClientHello` đầu tiên; nếu chính sách server không chấp nhận nhóm đó (ví dụ server chỉ cho phép `P-256` hoặc ưu tiên `P-384` bắt buộc), server phải gửi bản tin `HelloRetryRequest` yêu cầu client tính và gửi lại `ClientHello` mới với `key_share` khớp, làm tăng thời gian handshake từ `1-RTT` lên `2-RTT`. Để loại bỏ `HelloRetryRequest` và giữ 1-RTT tối ưu, cấu hình server bổ sung nhóm mặc định phổ biến mà các client hay gửi trước (như `X25519` đứng trước hoặc chấp nhận cả `X25519` và `P-256` không ép chuyển nhóm)."
+        knowledge: "Cơ chế `key_share` dự đoán trước trong TLS 1.3 đạt 1-RTT Handshake và nguyên nhân phát sinh `HelloRetryRequest` (biến bắt tay thành 2-RTT) khi `key_share` của client không khớp nhóm server yêu cầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ở một chi nhánh, gói ClientHello lớn chứa nhiều extension TLS thường không tới được máy chủ qua đường VPN, nhưng kết nối từ mạng nội bộ thành công; nhóm quan sát mất gói và nghi vấn MTU của tuyến."
+        resolve: "Các gói `ClientHello` hiện đại mang nhiều extension (`key_share`, danh sách dài cipher/ALPN/SNI, thậm chí padding hoặc khóa hậu lượng tử PQ `X25519MLKEM768`) có thể vượt quá 1400-1500 byte, lớn hơn Path MTU của đường hầm VPN chi nhánh (~1360-1420 byte), khiến gói `ClientHello` bị rớt khi đường truyền gặp Path MTU Black Hole (lọc gói `ICMP Fragmentation Needed` hoặc lỗi phân mảnh). Khắc phục ở lớp mạng bằng cách bật `TCP MSS Clamping` (~1320-1360 byte) trên thiết bị VPN để chia nhỏ phân đoạn TCP chứa `ClientHello` vừa vặn với MTU đường hầm, đồng thời mở `ICMP Type 3 Code 4` cho PMTUD."
+        knowledge: "Tác động của Path MTU Black Hole lên các thông điệp TLS Handshake kích thước lớn (`ClientHello` nhiều extension/Post-Quantum key share hoặc gói `Certificate` chuỗi dài), và giải pháp `TCP MSS Clamping`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "ALPN, cấu hình TLS đầu cuối, Mixed Content và HSTS"
+    cases:
+      - index: 0
+        situation: "Client gRPC cần HTTP/2 qua TLS nhưng server chỉ thương lượng HTTP/1.1 bằng ALPN; kết nối được mã hóa thành công song các lời gọi gRPC không hoạt động như ở môi trường thử nghiệm."
+        resolve: "Giao thức gRPC bắt buộc sử dụng HTTP/2 (`h2`), vốn được thương lượng trong bước bắt tay TLS thông qua extension `ALPN` (Application-Layer Protocol Negotiation). Khi gateway/load balancer chỉ khai báo hỗ trợ `http/1.1` (hoặc quên bật HTTP/2 ở listener TLS/upstream proxy), bắt tay TLS vẫn thành công nhưng client gRPC từ chối hoặc gửi frame HTTP/2 lỗi. Khắc phục bằng cách bật hỗ trợ HTTP/2 (`h2`) trong danh sách ALPN ở cả reverse proxy tiếp nhận lẫn kết nối upstream tới backend gRPC (ví dụ bật `http2 on` và dùng `grpc_pass grpcs://...` trên Nginx hoặc khai báo giao thức `h2` trên ALB/Envoy)."
+        knowledge: "Vai trò của TLS `ALPN` (Application-Layer Protocol Negotiation) trong thương lượng giao thức ứng dụng (`h2` vs. `http/1.1`) ngay trong handshake, và yêu cầu bắt buộc HTTP/2 đầu-cuối cho gRPC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ chỉ lắng nghe HTTP thuần trên cổng backend, còn proxy upstream cấu hình kết nối TLS tới cổng đó; log proxy báo lỗi handshake và backend chỉ ghi nhận các byte đầu không hợp lệ."
+        resolve: "Đây là lỗi lệch giao thức Plaintext HTTP vs. HTTPS: proxy gửi gói nhị phân `TLS ClientHello` (bắt đầu bằng byte `0x16 0x03 ...`) tới một cổng backend đang chạy HTTP thuần chỉ hiểu văn bản ASCII (`GET /...`), nên backend báo lỗi parse HTTP request (`invalid method` / `400 Bad Request` hay byte rác) còn proxy báo lỗi TLS handshake (`wrong version number`). Khắc phục bằng cách đồng bộ giao thức hai đầu: hoặc đổi cấu hình upstream trên proxy về HTTP thường (chỉ dùng nếu mạng nội bộ thực sự tin cậy/cô lập như localhost/loopback), hoặc bật HTTPS/TLS listener trên backend khớp với cổng proxy gọi tới."
+        knowledge: "Nhận diện lỗi Protocol Mismatch (`TLS ClientHello` `0x16 0x03` đâm vào Plaintext HTTP listener): triệu chứng đặc trưng `wrong version number` ở client/proxy và `invalid HTTP bytes` ở log backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội sản phẩm bật HTTPS cho trang chính nhưng một số ảnh và API vẫn được tải bằng URL HTTP; trình duyệt báo mixed content và chặn các request nhạy cảm dù chứng chỉ trang chính hợp lệ."
+        resolve: "Trang gốc tải qua HTTPS nhưng nhúng tài nguyên con (đặc biệt Active Content như `<script>`, `fetch`/XHR API) qua `http://` gây ra lỗ hổng Mixed Content nên trình duyệt chủ động chặn nhằm tránh bị tấn công MITM chèn mã độc vào trang HTTPS. Khắc phục triệt để bằng cách chuyển toàn bộ URL nội dung, CDN ảnh và endpoint API sang `https://` (hoặc dùng relative URL `/api/...`, chú ý khi ứng dụng backend chạy sau reverse proxy phải nhận header `X-Forwarded-Proto: https` để không sinh nhầm link `http://` trả về trình duyệt), và thêm CSP directive `upgrade-insecure-requests` trong giai đoạn chuyển đổi."
+        knowledge: "Cơ chế bảo vệ Mixed Content của trình duyệt trên trang HTTPS (chặn Active Mixed Content như JS/API `http://`), và vai trò của `X-Forwarded-Proto` khi ứng dụng sinh URL phía sau TLS Termination Proxy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Website bật HSTS sau khi thử nghiệm HTTPS, rồi để chứng chỉ hết hạn trên máy chủ dự phòng; người dùng không thể tiếp tục theo cơ chế bỏ qua cảnh báo chứng chỉ như cách từng làm trên môi trường thử nghiệm."
+        resolve: "Đó chính xác là tính năng bảo vệ chống hạ cấp của `HSTS` (`Strict-Transport-Security`): một khi trình duyệt đã nhận header `Strict-Transport-Security` với `max-age > 0`, nó tự động chuyển hướng mọi truy cập sang HTTPS và ĐÓNG CỨNG nút 'Bỏ qua rủi ro để tiếp tục' nếu chứng chỉ gặp bất kỳ lỗi nào (hết hạn, tự ký, sai tên miền). Không thể bỏ qua từ phía trình duyệt người dùng; cách giải quyết duy nhất là nhanh chóng cài đặt lại chứng chỉ TLS hợp lệ lên máy chủ dự phòng (và lưu ý không bật `HSTS` `max-age` dài trên môi trường thử nghiệm hay trước khi xác minh 100% các node chính/dự phòng đều có tự động hóa gia hạn chứng chỉ ổn định)."
+        knowledge: "Cơ chế cưỡng chế của `HSTS` (HTTP Strict Transport Security): tự động nâng cấp HTTPS và vô hiệu hóa tùy chọn bypass cảnh báo chứng chỉ TLS trên trình duyệt để chống tấn công hạ cấp SSL Stripping."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Xác thực TLS tại Reverse Proxy, tên miền nội bộ và TLS Inspection"
+    cases:
+      - index: 0
+        situation: "Reverse proxy báo 502 khi gọi upstream HTTPS, còn browser kết nối TLS với proxy bình thường; chứng chỉ của upstream vừa đổi sang CA nội bộ chưa có trong trust store của proxy."
+        resolve: "Trình duyệt chỉ xác thực chứng chỉ công khai ở mặt ngoài của Reverse Proxy, còn mã lỗi `502 Bad Gateway` xảy ra ở chặng kết nối TLS phía sau giữa Reverse Proxy và upstream HTTPS: proxy bật xác minh chứng chỉ upstream (`proxy_ssl_verify on`) nhưng chưa được cung cấp Root/Intermediate CA nội bộ mới để kiểm chứng. Khắc phục bằng cách nạp chứng chỉ CA nội bộ mới của upstream vào tệp trust certificate dành cho upstream của proxy (ví dụ `proxy_ssl_trusted_certificate` trên Nginx hoặc truststore của HAProxy/Envoy) và reload proxy."
+        knowledge: "Tách biệt hai phiên TLS độc lập ở Reverse Proxy Bridging (Client <-> Proxy dùng Public Cert, Proxy <-> Upstream dùng Internal Cert & Upstream Trust Store), nguyên nhân `502 Bad Gateway` khi proxy không tin CA upstream."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng Java gọi backend bằng hostname ngắn trong mạng nội bộ nhưng chứng chỉ upstream chỉ chứa tên miền đầy đủ; TLS được định tuyến tới đúng server song xác minh tên máy chủ thất bại."
+        resolve: "Khi ứng dụng Java gọi theo tên ngắn (ví dụ `https://payment-svc:8443`) dù DNS Search Suffix phân giải ra đúng IP máy chủ, bước Hostname Verification trong TLS chỉ đối chiếu đúng chuỗi URL gốc (`payment-svc`) với `SAN` trong chứng chỉ vốn chỉ ghi tên đầy đủ (`payment-svc.prod.internal`), nên báo lỗi không khớp danh tính. Khắc phục bằng một trong hai cách chuẩn: (1) Sửa cấu hình URL đích trong ứng dụng Java dùng tên miền đầy đủ (FQDN) khớp đúng với SAN của chứng chỉ; hoặc (2) Cấp bổ sung chính xác tên dịch vụ ngắn được sử dụng (nếu nằm trong Private CA nội bộ kiểm soát được) vào trường `SAN` của chứng chỉ upstream."
+        knowledge: "Nguyên tắc khớp chính xác chuỗi tên máy chủ gọi trong URL với `SAN` của chứng chỉ TLS (Hostname Verification không tự mở rộng theo DNS Search Suffix)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm tích hợp dùng địa chỉ IP cố định để tránh lỗi DNS nhưng chứng chỉ server chỉ có SAN dạng DNS; ứng dụng báo hostname mismatch sau khi được bật kiểm tra chứng chỉ nghiêm ngặt."
+        resolve: "Bất kỳ thư viện HTTP/TLS chuẩn nào khi bật Hostname Verification đều từ chối kết nối qua IP nếu chứng chỉ chỉ khai báo `SAN DNS` mà thiếu `SAN IP Address` tương ứng. Không được tắt kiểm tra hostname để né lỗi; hãy xử lý bằng cách: (1) Chuyển cấu hình ứng dụng sang gọi bằng đúng tên miền DNS (trỏ ổn định qua DNS nội bộ hoặc `/etc/hosts` nội bộ nếu thực sự cần cố định IP cục bộ để vẫn gửi đúng SNI và khớp SAN); hoặc (2) Nếu kiến trúc bắt buộc gọi bằng địa chỉ IP thuần (như cụm etcd/Kubernetes API nội bộ), cấp lại chứng chỉ TLS có bổ sung đúng `IP:<x.x.x.x>` vào phần mở rộng SAN."
+        knowledge: "Phân biệt `SAN DNS` và `SAN IP` trong chuẩn X.509, và vì sao không nên dùng raw IP thay thế hostname mà không đưa địa chỉ IP đó vào SAN IP của chứng chỉ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Thiết bị an ninh doanh nghiệp giải mã rồi mã hóa lại HTTPS để kiểm tra lưu lượng; trình duyệt công ty tin CA của thiết bị đó nhưng một ứng dụng Java độc lập báo chứng chỉ không tin cậy."
+        resolve: "Thiết bị TLS Inspection (SSL Proxy doanh nghiệp) đóng vai trò Man-in-the-Middle hợp pháp: nó chặn luồng HTTPS đi ra, tự ký động một chứng chỉ cho tên miền đích bằng Enterprise Inspection CA rồi gửi về client. Trình duyệt tin vì Root CA của thiết bị an ninh đã được đẩy xuống OS Trust Store, còn ứng dụng Java độc lập chỉ đọc file `cacerts` riêng của JVM nên chặn kết nối. Khắc phục: (1) Đóng gói hoặc mount bản sao `cacerts` đã import Enterprise Inspection Root CA vào runtime của ứng dụng Java; hoặc (2) Nếu endpoint đích là API tài chính/đối tác nhạy cảm không nên bị giải mã trung gian (hoặc dùng mTLS/pinning), tạo ngoại lệ TLS Bypass trên thiết bị an ninh cho endpoint đó."
+        knowledge: "Cơ chế TLS Inspection / Corporate HTTPS Proxy (Dynamic Certificate Re-signing), tác động lên ứng dụng dùng Trust Store độc lập (Java `cacerts`, Python `certifi`, Node) và ngoại lệ bypass cho mTLS/API nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Certificate Pinning, xoay khóa và nhất quán CDN"
+    cases:
+      - index: 0
+        situation: "Nhóm triển khai certificate pinning trên ứng dụng mobile; sau khi server đổi khóa công khai trong đợt gia hạn chứng chỉ, bản mobile cũ từ chối kết nối dù chứng chỉ mới được CA tin cậy ký."
+        resolve: "Cơ chế Certificate/Public-Key Pinning trong ứng dụng mobile cố định mã băm SPKI (`SubjectPublicKeyInfo`) hoặc toàn bộ chứng chỉ; khi gia hạn chứng chỉ trên server mà sinh khóa riêng/công khai mới thì mã băm SPKI đổi theo, làm toàn bộ bản mobile cũ đã phát hành bị khóa cứng không kết nối được (tự gây DoS). Xử lý khẩn cấp: nếu vẫn còn giữ lại cặp Private/Public Key cũ, cấp lại ngay chứng chỉ mới từ chính cặp khóa cũ (giữ nguyên SPKI) để khôi phục ngay cho bản mobile cũ, đồng thời phát hành bản cập nhật mobile mới bỏ pinning cứng (hoặc chuyển sang pin dự phòng nhiều SPKI / Trust Store chuẩn kèm Certificate Transparency)."
+        knowledge: "Rủi ro tự khóa dịch vụ (Operational Lockout) của Certificate Pinning khi xoay cặp khóa máy chủ: nguyên tắc ghim vào `SPKI Hash` kèm Backup Pin hoặc tái sử dụng cặp khóa có kiểm soát trong cửa sổ chuyển tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng mobile có cấu hình pin dự phòng cho một khóa công khai chưa sử dụng; sau đợt chuyển nhà cung cấp chứng chỉ, nhóm cần đối chiếu các bản client đã phát hành với tập khóa hiện có."
+        resolve: "Trước khi kích hoạt chứng chỉ từ nhà cung cấp mới trên server, phải thực hiện kiểm toán đối khớp (Pin Compatibility Audit) trên mọi phiên bản ứng dụng mobile đang lưu hành ngoài thực địa: trích xuất danh sách toàn bộ mã băm SPKI SHA-256 (cả Primary Pin và Backup Pin) được nhúng trong từng bản app còn người dùng, so sánh với mã băm SPKI của chứng chỉ Leaf mới (hoặc Intermediate/Root mới tùy cấp độ pin). Chỉ được phép chuyển sang chứng chỉ mới nếu SPKI mới khớp với ít nhất một Backup Pin có mặt trong mọi bản mobile đang được hỗ trợ; nếu bản cũ không chứa SPKI mới nào thì phải ép cập nhật app tối thiểu (Force Update) hoặc giữ khóa nằm trong tập Backup Pin trước khi cắt chuyển."
+        knowledge: "Quy trình vận hành Backup Key Pinning (SPKI Hash Rotation Lifecycle): luôn phải có ít nhất 1 Backup Key độc lập đã phát hành trước trên client trước khi xoay cặp khóa hoặc đổi CA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một vùng CDN được cấu hình bằng chứng chỉ khác với các vùng còn lại; cùng hostname cho kết quả xác thực khác nhau theo vị trí người dùng, dù DNS trả về các IP CDN hợp lệ."
+        resolve: "Khi hệ thống CDN phân tán lưu giữ cấu hình TLS không đồng bộ giữa các Edge POP hoặc giữa hai nhà cung cấp CDN trong kiến trúc Multi-CDN (ví dụ một vùng trả chứng chỉ tự ký, hết hạn, hoặc thiếu SAN/Intermediate CA so với các vùng khác), người dùng ở các vị trí địa lý khác nhau phân giải ra các IP Anycast/Geo-DNS khác nhau sẽ gặp lỗi TLS cục bộ khó tái hiện từ văn phòng. Cần chạy kiểm thử giám sát TLS tổng hợp từ nhiều vùng địa lý (hoặc `curl --resolve domain:443:<POP_IP>` lần lượt từng POP IP) để khoanh vùng đúng POP/nhà cung cấp cấu hình lệch và đồng bộ lại quy trình tự động hóa cấp phát chứng chỉ thống nhất trên toàn bộ cấu hình CDN."
+        knowledge: "Chẩn đoán sự cố lệch chứng chỉ theo vị trí địa lý trên CDN / Multi-CDN: kiểm tra từng Edge IP bằng `--resolve` thay vì chỉ kiểm tra tên miền tại một địa điểm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm triển khai mới một TLS terminator và bật chế độ xác thực chứng chỉ backend; luồng từ client tới terminator thành công nhưng kết nối giữa terminator và ứng dụng thất bại do thiếu chuỗi CA tin cậy."
+        resolve: "Khi bật xác thực chứng chỉ backend (`backend TLS verify`) trên TLS terminator mới, chính terminator đó đóng vai trò là TLS Client đối với ứng dụng backend; vì thiếu chuỗi CA (Root/Intermediate CA đã ký chứng chỉ của backend) trong trust store của terminator nên kết nối nội bộ thất bại. Khắc phục bằng cách xuất chuỗi CA tin cậy của backend (thường là Private CA nội bộ hoặc Root+Intermediate CA tương ứng), nạp vào cấu hình `ca-file` / `trusted_certificate` của backend pool trên TLS terminator, và bảo đảm tên miền backend dùng để xác minh SAN khớp với tên mà terminator cấu hình gửi qua SNI (`sni` / `verifyhost`)."
+        knowledge: "Vai trò kép của TLS Terminator khi bật Re-encryption & Backend Verification: đóng vai trò Server với client bên ngoài và đóng vai trò Client bắt buộc phải có Trust Store + Hostname Verification với backend bên trong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Session Resumption, 0-RTT Early Data và tái sử dụng kết nối"
+    cases:
+      - index: 0
+        situation: "Một hệ thống chạy TLS 1.3 được cấu hình session resumption; sau khi các node gateway đổi khóa bảo vệ session ticket không đồng bộ, nhiều phiên tái sử dụng quay lại full handshake và CPU tăng."
+        resolve: "Trong cụm nhiều gateway sau Load Balancer, client nhận TLS Session Ticket (hoặc PSK ticket trong TLS 1.3) do Node A mã hóa bằng Session Ticket Encryption Key (STEK); ở request kế tiếp nếu Load Balancer điều hướng sang Node B vốn đang giữ STEK khác vì xoay khóa không đồng bộ, Node B không giải mã được ticket nên bắt buộc fallback về Full Handshake (làm tăng vọt tải CPU xử lý ECDHE/RSA/ECDSA). Khắc phục bằng cách cấu hình đồng bộ xoay khóa STEK tập trung cho tất cả các node trong cùng cụm gateway (ví dụ chia sẻ cùng tập 2-3 khóa STEK đang hiệu lực: khóa mới để phát hành + khóa cũ gần nhất để giải mã chuyển tiếp qua Redis/Vault/K8s Secret)."
+        knowledge: "Cơ chế TLS Session Tickets (STEK — Session Ticket Encryption Key) trong kiến trúc cụm đa node: bắt buộc đồng bộ STEK qua các node và hỗ trợ cửa sổ đa khóa khi xoay STEK để không phá vỡ Session Resumption."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "API tạo thanh toán bắt đầu cho phép TLS 1.3 early data (0-RTT) để giảm độ trễ; đội thanh toán lo ngại một request thay đổi trạng thái có thể được nhận lại trong điều kiện phát lại dữ liệu."
+        resolve: "Mối lo của đội thanh toán hoàn toàn chính xác: dữ liệu gửi trong `TLS 1.3 0-RTT Early Data` KHÔNG có khả năng chống tấn công phát lại (Replay Attack) ở tầng TLS — kẻ tấn công trên mạng có thể chặn bắt và gửi lại gói ClientHello chứa 0-RTT payload nhiều lần tới cùng server hoặc các server khác trong cụm, dẫn tới trừ tiền/tạo đơn hai lần. Giải pháp chuẩn: (1) Tắt hoàn toàn 0-RTT cho mọi endpoint thay đổi trạng thái (`POST`/`PUT`/`DELETE` thanh toán), chỉ cho phép 0-RTT trên các API đọc thuần túy lũy đẳng (`GET` an toàn); (2) Nếu gateway bật chung 0-RTT, gateway phải gắn header `Early-Data: 1` (RFC 8470) để backend từ chối bằng `425 Too Early` đối với mọi request không idempotent (ép client thử lại trên kết nối 1-RTT đầy đủ), kèm kiểm tra `Idempotency-Key` ở tầng nghiệp vụ."
+        knowledge: "Lỗ hổng Replay Attack đặc thù của `TLS 1.3 0-RTT Early Data`, chuẩn bảo vệ HTTP `425 Too Early` + `Early-Data: 1` (RFC 8470) và nguyên tắc cấm dùng 0-RTT cho thao tác ghi/thanh toán không lũy đẳng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Sau khi bật TLS session resumption, dashboard ghi nhận số full handshake giảm nhưng thời gian phản hồi ứng dụng không cải thiện đáng kể với các client chỉ thực hiện một request mỗi phiên."
+        resolve: "Session Resumption chỉ rút ngắn được 1 RTT bắt tay cho các kết nối MỚI được thiết lập LẦN THỨ HAI trở đi từ cùng một client (và chỉ tiết kiệm phần thời gian bắt tay TLS chứ không giảm thời gian TCP handshake hay thời gian xử lý API phía backend); với client chỉ kết nối đúng một lần (cold client) hoặc khi tỷ trọng độ trễ nằm ở xử lý nghiệp vụ/database, việc bật Session Resumption hầu như không làm thay đổi tổng thời gian phản hồi. Cần phân tách metric từng chặng (`TCP`, `TLS`, `TTFB`) và kết hợp Connection Pooling / HTTP Keep-Alive (hoặc HTTP/2 multiplexing) với các client gọi nhiều lượt thay vì mở-đóng kết nối liên tục."
+        knowledge: "Giới hạn lợi ích của TLS Session Resumption (chỉ áp dụng từ phiên thứ 2 trở đi của cùng client, không bỏ qua được TCP 3-way handshake trừ khi kết hợp keep-alive/pooling) và phân tích tỷ trọng latency từng chặng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong giờ mở bán, CPU gateway tăng đột biến cùng số full TLS handshake mới; hệ thống thường xuyên đóng kết nối thay vì tái sử dụng khiến chi phí bắt tay lấn át thời gian xử lý request."
+        resolve: "Mỗi lần Full TLS Handshake tiêu tốn phép toán mật mã bất đối xứng (ký RSA/ECDSA, tính ECDHE) đắt gấp nhiều lần so với mã hóa đối xứng truyền dữ liệu; việc đóng kết nối ngay sau mỗi request buộc client lặp lại TCP + Full TLS Handshake liên tục làm quá tải CPU gateway. Khắc phục đồng bộ ở cả client và gateway: (1) Bật HTTP Keep-Alive và tăng `keepalive_timeout` + `keepalive_requests` trên gateway (và cấu hình `Connection Pooling` giữ kết nối bền trên các service backend/client nội bộ); (2) Bật TLS 1.3 Session Ticket Resumption đồng bộ STEK; (3) Nếu dùng RSA 2048/4096 quá nặng CPU ký handshake, cân nhắc chuyển sang chứng chỉ ECDSA (P-256) giúp tăng tốc ký xác thực lên nhiều lần."
+        knowledge: "Chi phí CPU bất đối xứng của Full TLS Handshake so với Symmetric Data Encryption; hiệu quả cộng hưởng của HTTP Keep-Alive / Connection Pooling, Session Resumption và chứng chỉ ECDSA dưới tải cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng giữ phiên TLS lâu để truyền dữ liệu telemetry; một số client cũ gặp lỗi ngắt phiên sau khi máy chủ thay đổi chính sách key update của kết nối dài hạn."
+        resolve: "Trong TLS 1.3, việc làm mới khóa phiên định kỳ trên kết nối dài hạn dùng thông điệp `KeyUpdate` (RFC 8446) — nhẹ hơn nhiều so với cơ chế `Renegotiation` đã bị loại bỏ từ TLS 1.2 (vốn tiềm ẩn lỗ hổng); một số client TLS 1.3 sơ khai hoặc thư viện nhúng cũ cài đặt sai hoặc không hỗ trợ nhận `KeyUpdate` (hoặc cấu hình ngược với chính sách TLS 1.2 renegotiation) nên ngắt kết nối khi server chủ động kích hoạt xoay khóa theo ngưỡng byte/thời gian. Khắc phục bằng cách tái lập kết nối mới định kỳ từ phía client (ví dụ xoay vòng kết nối mỗi 12-24 giờ với jitter) để không chạm ngưỡng ép buộc KeyUpdate giữa chừng, đồng thời nâng cấp thư viện TLS của client lên phiên bản chuẩn hỗ trợ đầy đủ `KeyUpdate`."
+        knowledge: "Sự khác biệt giữa `TLS 1.2 Renegotiation` (đã loại bỏ vì rủi ro bảo mật và phức tạp) và `TLS 1.3 Post-Handshake KeyUpdate` (xoay khóa đối xứng nhẹ cho kết nối dài hạn), cùng vấn đề tương thích thư viện nhúng cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 14
+    groupName: "Chẩn đoán sự cố TLS bằng OpenSSL và Wireshark"
+    cases:
+      - index: 0
+        situation: "Đội trực ca bắt được packet capture tại máy khách khi HTTPS lỗi nhưng nội dung HTTP không hiển thị vì đã được TLS mã hóa; nhóm cần phân biệt điều có thể kết luận từ handshake và điều cần thêm dữ liệu ở tầng ứng dụng."
+        resolve: "Từ một file packet capture bình thường (không có khóa giải mã), nhóm VẪN quan sát và kết luận được toàn bộ tầng 4 và phần đầu TLS: (1) TCP bắt tay có thành công không hay bị RST/timeout; (2) `ClientHello` gửi đi SNI, phiên bản TLS, cipher suite, ALPN nào; (3) Server trả về `ServerHello` phiên bản nào (trong TLS 1.2 còn thấy cả chuỗi chứng chỉ rõ); và (4) Phía nào gửi bản tin `TLS Alert` ngắt kết nối tại bước nào. Tuy nhiên, mọi dữ liệu sau bước mã hóa (`Application Data` gồm HTTP URL, header, status code 4xx/5xx, và cả phần Certificate trong TLS 1.3) đều bị mã hóa; muốn xem nội dung tầng ứng dụng cần kết hợp thêm log ứng dụng/access log trên proxy hoặc xuất tạm `SSLKEYLOGFILE` trên môi trường debug để Wireshark giải mã."
+        knowledge: "Giới hạn quan sát được trên packet capture HTTPS chưa giải mã (TCP + ClientHello/ServerHello + Clear-text Alerts vs. Encrypted Application Data) và cách kết hợp `SSLKEYLOGFILE` (trong môi trường test) hoặc Server Access Logs."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Wireshark cho thấy ClientHello và ServerHello của phiên TLS 1.3, nhưng nhóm không nhìn thấy nội dung chứng chỉ trong lưu lượng đã bắt; báo cáo ban đầu nhầm đây là bằng chứng máy chủ không gửi chứng chỉ."
+        resolve: "Đính chính nhận định dựa trên thiết kế giao thức TLS 1.3 (RFC 8446): khác với TLS 1.2 gửi thông điệp `Certificate` ở dạng văn bản rõ, trong TLS 1.3 ngay sau khi trao đổi `ServerHello` (đã chứa `key_share`), toàn bộ các bản tin bắt tay tiếp theo gồm `EncryptedExtensions`, `Certificate`, `CertificateVerify` và `Finished` ĐỀU ĐƯỢC MÃ HÓA bằng handshake traffic key nhằm bảo vệ quyền riêng tư danh tính máy chủ/client! Do đó việc không thấy chứng chỉ dạng rõ trong Wireshark là hành vi bình thường của TLS 1.3; muốn kiểm tra chứng chỉ thực tế server trả về, dùng lệnh `openssl s_client -connect host:443 -servername host -showcerts` hoặc nạp `SSLKEYLOGFILE` vào Wireshark."
+        knowledge: "Thay đổi kiến trúc bảo mật quan trọng của TLS 1.3: mã hóa bản tin `Certificate` và `CertificateVerify` ngay sau `ServerHello` (Handshake Encryption), tránh hiểu nhầm trên Wireshark."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm sử dụng OpenSSL s_client kiểm tra cùng địa chỉ IP của gateway mà không chỉ rõ server name; kết quả trả chứng chỉ mặc định khác với chứng chỉ nhận được khi mở đúng tên miền bằng trình duyệt."
+        resolve: "Khi chạy `openssl s_client -connect <IP>:443` mà bỏ qua tham số `-servername <domain>`, OpenSSL không gửi TLS `SNI` extension trong `ClientHello` (hoặc gửi sai tên), khiến gateway chia sẻ IP trả về chứng chỉ mặc định (`default_server`) thay vì chứng chỉ của tên miền cần kiểm tra như trình duyệt vẫn tự động làm. Khi kiểm tra bất kỳ gateway hỗ trợ SNI nào qua IP cụ thể, bắt buộc phải truyền đầy đủ: `openssl s_client -connect <IP>:443 -servername <domain> -showcerts` để xác minh chính xác chứng chỉ mà người dùng nhận được."
+        knowledge: "Thực hành sử dụng đúng `openssl s_client -connect <IP>:443 -servername <domain>` để mô phỏng chính xác TLS SNI như trình duyệt khi kiểm tra chứng chỉ trên từng IP Edge/Gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một kỹ sư dùng OpenSSL để xác minh chuỗi chứng chỉ của API nội bộ và nhận lỗi issuer; cùng lệnh chạy trên máy đã cài CA doanh nghiệp thì thành công, khiến báo cáo hai môi trường mâu thuẫn."
+        resolve: "Câu lệnh `openssl s_client` / `openssl verify` mặc định đối chiếu chuỗi chứng chỉ nhận được từ server với Trust Store mặc định của máy chạy lệnh đó (`/etc/ssl/certs` trên máy cục bộ). Máy kỹ sư chưa nhập Private Root CA doanh nghiệp nên nhận mã lỗi `Verify return code: 20 (unable to get local issuer certificate)` hoặc `19 (self-signed certificate in certificate chain)`, trong khi máy đã cài CA doanh nghiệp lại trả về `Verify return code: 0 (ok)`. Để kiểm thử đồng nhất không phụ thuộc máy cá nhân, truyền tường minh tệp CA tin cậy vào lệnh (`openssl s_client -connect host:443 -CAfile enterprise-root-ca.pem`) để xác minh chuẩn xác chuỗi chứng chỉ server gửi ra."
+        knowledge: "Giải mã OpenSSL `Verify return code` (`0 (ok)` vs. `20/21 unable to get local issuer certificate`), tầm quan trọng của việc chỉ định tường minh `-CAfile` khi xác minh API dùng Private CA giữa nhiều máy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội hỗ trợ thấy OpenSSL báo alert handshake failure ngay sau ClientHello nhưng không có HTTP status code; nhóm ứng dụng chỉ tìm log request HTTP nên chưa phát hiện nguyên nhân."
+        resolve: "Vì lỗi xảy ra ở bước TLS Handshake (tầng 5-6) trước khi kênh mã hóa được thiết lập và bất kỳ byte HTTP request nào có thể được gửi đi, tiến trình web/backend sẽ KHÔNG BAO GIỜ ghi nhận access log hay trả HTTP status code! Thay vì tìm ở HTTP access log, đội vận hành phải kiểm tra SSL/TLS error log ở tầng termination (Nginx `error.log`, Envoy/HAProxy log) khớp theo mốc thời gian và IP nguồn, đồng thời dùng `openssl s_client -connect host:443 -servername host -msg` hoặc phân tích gói `ClientHello` và mã `TLS Alert` trong Wireshark để tìm nguyên nhân cụ thể (lệch phiên bản TLS, không giao cipher suite, hay thiếu chứng chỉ mTLS)."
+        knowledge: "Ranh giới vòng đời kết nối HTTPS (`TCP Handshake -> TLS Handshake -> HTTP Request/Response`): lỗi xảy ra ở pha TLS Handshake kết thúc bằng `TLS Alert` nên hoàn toàn không sinh HTTP Status Code hay HTTP Access Log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Khi kết nối mTLS lỗi, Wireshark cho thấy server yêu cầu chứng chỉ client còn phía ứng dụng không có chứng chỉ phù hợp để trình; backend không ghi nhận bất kỳ request HTTP nào."
+        resolve: "Trong dấu vết Wireshark của TLS 1.2, dễ thấy server gửi bản tin `CertificateRequest` (chứa danh sách Distinguished Names các CA được phép ký client cert) rồi client trả lại bản tin `Certificate` có độ dài `0` (empty certificate) và kết nối lập tức đứt bằng alert `handshake_failure` hoặc `bad_certificate` trước khi tới pha HTTP. Xử lý: (1) Kiểm tra danh sách CA trong bản tin `CertificateRequest` của server xem có khớp với chuỗi CA của chứng chỉ client đang cấu hình trên ứng dụng không; (2) Kiểm tra phía ứng dụng xem đã cấu hình nạp đủ tệp Client Certificate (kèm intermediate nếu có) + Private Key vào `KeyManager`/`SSLContext` của HTTP client chưa."
+        knowledge: "Nhận diện lỗi thiếu Client Certificate trong mTLS qua Wireshark (`CertificateRequest` từ server -> `Certificate Length: 0` từ client -> `TLS Alert`), giải thích lý do backend không nhận được request HTTP nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một đối tác báo HTTPS không thể kết nối qua proxy của công ty; gói tin cho thấy CONNECT tunnel được lập nhưng TLS handshake đến đích thất bại sau khi proxy áp dụng chính sách kiểm tra chứng chỉ."
+        resolve: "Với giao thức HTTPS qua HTTP Proxy, bước `HTTP CONNECT <host>:<port>` chỉ thiết lập đường ống TCP xuyên qua proxy; sau đó hai khả năng xảy ra khi áp dụng chính sách kiểm tra: (1) Nếu proxy chỉ làm tunnel thụ động, chính sách hoặc firewall trên proxy có thể chặn/đánh rơi dựa trên SNI ở gói `ClientHello` đầu tiên; (2) Nếu proxy bật TLS Inspection (giải mã-mã hóa lại bên trong đường ống CONNECT), proxy chặn đứng tại bước bắt tay tới đích (ví dụ server đích từ chối vì không có mTLS client cert từ proxy, hoặc chứng chỉ server đích không đạt chuẩn chính sách kiểm tra nghiêm ngặt của proxy, hoặc client đối tác không tin Root CA do proxy phát hành lại). Cần tách rõ log trên proxy giữa chặng `Proxy <-> Destination` và chặng `Client <-> Proxy` để xem đầu nào ném `TLS Alert`."
+        knowledge: "Cơ chế `HTTP CONNECT` Tunnel cho HTTPS qua Proxy và chẩn đoán hai chặng TLS độc lập khi Proxy áp dụng TLS Inspection / SNI Policy Filtering."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 15
+    groupName: "Đo lường độ trễ TLS, Forward Secrecy và giới hạn Handshake"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng báo timeout HTTPS bất thường trong vài phần trăm request; metric hiện gộp thời gian DNS, TCP connect, TLS handshake và phản hồi HTTP nên chưa xác định bước gây ra p99 cao."
+        resolve: "Khi gộp chung tổng thời gian request, không thể biết p99 cao đến từ DNS chậm, rớt SYN TCP, TLS handshake bị nghẽn CPU/OCSP, hay xử lý API backend chậm. Cần gắn đo lường tách biệt từng pha kết nối (`dns_lookup_ms`, `tcp_connect_ms`, `tls_handshake_ms`, `ttfb_ms`) ngay trong HTTP client telemetry (hoặc lấy mẫu định kỳ bằng `curl -w` ghi rõ `time_namelookup`, `time_connect`, `time_appconnect`, `time_starttransfer`) kết hợp thu thập theo phân vị p50/p95/p99 để khoanh vùng chính xác pha gây đuôi trễ cao."
+        knowledge: "Phân rã HTTPS Request Latency Breakdown (`DNS Lookup -> TCP Connect -> TLS Handshake -> TTFB -> Transfer`, tương ứng các biến `curl -w`) giúp định vị chính xác nút thắt gây p99 timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Sau khi thêm kiểm tra chứng chỉ thu hồi, p95 thời gian tạo kết nối mới tăng trong khi các kết nối keep-alive đã mở vẫn nhanh; nhóm thiếu metric phân biệt full handshake và request trên phiên tồn tại."
+        resolve: "Các kết nối HTTP Keep-Alive tái sử dụng phiên TLS đã mở nên bỏ qua bước bắt tay và bước kiểm tra thu hồi chứng chỉ; chỉ những kết nối mới (hoặc full handshake) mới phải trả chi phí gọi mạng truy vấn OCSP/CRL từ phía client, làm tăng p95 thời gian khởi tạo kết nối. Giải pháp gồm hai phần: (1) Bổ sung metric phân biệt rõ tỷ lệ `connection_reused` vs. `new_tls_handshake` và riêng `tls_ocsp_check_duration_ms`; (2) Giảm chi phí kiểm tra thu hồi bằng cách bật `OCSP Stapling` trên server đích (loại bỏ bước client gọi ra OCSP responder của CA trong handshake) và cấu hình bộ nhớ đệm cục bộ OCSP/CRL + Connection Pooling tốt hơn phía client."
+        knowledge: "Ảnh hưởng của Synchronous OCSP Checking lên độ trễ khởi tạo kết nối mới (Cold Connection p95) so với kết nối tái sử dụng (Keep-Alive), và vai trò khắc phục của OCSP Stapling + Connection Reuse Telemetry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một thiết bị cũ kết nối HTTPS thất bại khi server tắt các cipher suite dùng trao đổi khóa RSA tĩnh; thiết bị vẫn hỗ trợ TLS 1.2 nhưng không còn bộ cipher phù hợp với chính sách bảo mật mới."
+        resolve: "Việc tắt các bộ cipher TLS 1.2 dùng trao đổi khóa RSA tĩnh (`TLS_RSA_WITH_*`, không có Forward Secrecy) là đúng theo khuyến nghị bảo mật hiện đại. Nếu thiết bị cũ vẫn hỗ trợ TLS 1.2 nhưng lỗi bắt tay, cần kiểm tra xem trong danh sách cipher mà thiết bị gửi ở `ClientHello` có hỗ trợ bất kỳ bộ `ECDHE` (hoặc `DHE`) nào có Forward Secrecy không (như `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256` hay `TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA` nếu chỉ có CBC) — nhiều khi thiết bị cũ có hỗ trợ `ECDHE_RSA` nhưng yêu cầu đường cong `P-256` hoặc chữ ký `SHA1/SHA256` mà server vừa tắt nhầm. Nếu thiết bị thực sự chỉ có đúng `TLS_RSA_WITH_*`, buộc phải cập nhật firmware hoặc đặt một proxy trung gian nội bộ cô lập riêng cho thiết bị cũ đó thay vì mở lại RSA tĩnh trên Internet."
+        knowledge: "Tác động của việc loại bỏ Static RSA Key Exchange (`TLS_RSA_WITH_*`, thiếu Forward Secrecy) đối với client TLS 1.2 cũ, cách kiểm tra `ECDHE` khả dụng trên client và mô hình cô lập proxy nội bộ khi không thể nâng cấp thiết bị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một công ty muốn chứng minh tính bảo mật chuyển tiếp của kết nối cũ; hệ thống vẫn cho phép một số TLS 1.2 cipher suite không sử dụng trao đổi khóa tạm thời và đội bảo mật phát hiện rủi ro khi rà soát cấu hình."
+        resolve: "Các bộ cipher TLS 1.2 không có `ECDHE` hoặc `DHE` (như `TLS_RSA_WITH_AES_256_GCM_SHA384` hay `TLS_RSA_WITH_AES_128_CBC_SHA`) sử dụng trực tiếp Private Key của chứng chỉ máy chủ để giải mã khóa phiên (pre-master secret): nếu Private Key máy chủ bị lộ hoặc đánh cắp trong tương lai, toàn bộ lưu lượng mạng đã ghi âm từ trước đó đều có thể bị giải mã hàng loạt (mất Forward Secrecy — PFS). Để đáp ứng yêu cầu Perfect Forward Secrecy và vượt qua đánh giá bảo mật, bắt buộc rà soát và xóa bỏ toàn bộ các cipher suite `TLS_RSA_WITH_*` trên tất cả cấu hình TLS 1.2, chỉ giữ lại các cipher suite `TLS_ECDHE_*` (và `TLS 1.3` vốn mặc định bắt buộc PFS)."
+        knowledge: "Nguyên lý Perfect Forward Secrecy (PFS) dùng trao đổi khóa tạm thời (`ECDHE`/`DHE`): bảo vệ các phiên ghi âm quá khứ khỏi nguy cơ giải mã ngay cả khi Private Key dài hạn của máy chủ bị lộ về sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Máy chủ bật TLS 1.3 trên cổng 443, nhưng báo cáo kiểm thử chỉ nhìn phiên bản TLS trong một bản ghi tương thích và kết luận nhầm client đã hạ cấp xuống TLS 1.2."
+        resolve: "Đính chính theo chuẩn RFC 8446 của TLS 1.3 (Middlebox Compatibility Mode): để tránh bị các firewall/proxy mạng cũ thả gói nhầm khi thấy số hiệu phiên bản lạ, giao thức TLS 1.3 CỐ TÌNH giữ trường `legacy_version = 0x0303` (tương đương TLS 1.2) ở lớp Record Layer và cả ở phần header chính của `ClientHello`/`ServerHello`! Phiên bản TLS 1.3 thực sự được thương lượng lại nằm bên trong extension `supported_versions` (giá trị `0x0304` = TLS 1.3). Khi kiểm tra kết nối có dùng TLS 1.3 hay không, bắt buộc phải đọc giá trị trong extension `supported_versions` (hoặc output `Protocol : TLSv1.3` của OpenSSL) thay vì nhìn trường legacy record version `0x0303`."
+        knowledge: "Cơ chế `Middlebox Compatibility` của TLS 1.3 (RFC 8446): trường `legacy_version` ở Record/Hello header luôn ghi `0x0303` (TLS 1.2) còn phiên bản thực `TLS 1.3 (0x0304)` nằm trong extension `supported_versions`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Gateway đặt cấu hình giới hạn độ dài phiên handshake; các client gửi chuỗi chứng chỉ mTLS dài thường bị ngắt trước khi xác thực hoàn tất, trong khi client dùng chuỗi ngắn hoạt động ổn định."
+        resolve: "Các client mTLS mang chuỗi chứng chỉ dài nhiều cấp (hoặc mang nhiều thuộc tính/CRL URL lớn trong chứng chỉ, hoặc chạy qua đường truyền chi nhánh chậm) cần tổng kích thước gói tin và thời gian truyền trong pha handshake vượt quá giới hạn `client_header_buffer` / `handshake_timeout` hoặc `max_certificate_chain_bytes` trên gateway. Khắc phục theo hai hướng: (1) Ở phía phát hành chứng chỉ mTLS, rút gọn chuỗi CA trung gian xuống ngắn nhất (1 Intermediate CA) và loại bỏ các extension cồng kềnh không cần thiết khỏi client certificate; (2) Trên gateway, kiểm tra và nới hợp lý giới hạn thời gian handshake (`ssl_handshake_timeout`) và kích thước bộ đệm đọc chuỗi chứng chỉ của client."
+        knowledge: "Ảnh hưởng của kích thước chuỗi chứng chỉ mTLS (`Certificate` message size & chain depth) lên giới hạn bộ đệm và timeout pha TLS Handshake trên Gateway/Proxy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 16
+    groupName: "Chuyển đổi thuật toán, tự động hóa cấp phát và kiểm thử tương thích"
+    cases:
+      - index: 0
+        situation: "Máy chủ sử dụng chứng chỉ RSA cũ và bắt đầu thử nghiệm chứng chỉ ECDSA; một nhóm client legacy gặp lỗi tương thích với chứng chỉ được chọn sau khi thay bộ cân bằng tải."
+        resolve: "Khi thay bộ cân bằng tải chỉ cấu hình duy nhất chứng chỉ ECDSA (thay vì giữ cả RSA), các client legacy chỉ hỗ trợ thuật toán xác thực RSA (hoặc không có đường cong ECC tương ứng) sẽ báo lỗi bắt tay khi nhận chứng chỉ ECDSA. Giải pháp chuyển đổi an toàn không mất tương thích là cấu hình Dual-Certificate Stack (Dual-Cert RSA + ECDSA) ngay trên bộ cân bằng tải (Nginx, HAProxy, Envoy, ALB đều hỗ trợ nạp song song 2 cặp cert/key): bộ cân bằng tải tự động kiểm tra `signature_algorithms` trong `ClientHello` để cấp chứng chỉ ECDSA hiệu năng cao cho client hiện đại và fallback về chứng chỉ RSA 2048-bit cho client cũ."
+        knowledge: "Kiến trúc Dual-Certificate Deployment (phục vụ song song chứng chỉ `ECDSA` + `RSA` trên cùng một listener dựa vào `signature_algorithms` của client) giúp hưởng hiệu năng ECDSA mà không cắt đứt client legacy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm vận hành gia hạn chứng chỉ mỗi 90 ngày bằng quy trình tự động; một instance mới lên nhưng chưa được đồng bộ tệp chứng chỉ và khóa, dẫn đến lỗi HTTPS chỉ sau đợt autoscale."
+        resolve: "Quy trình gia hạn tự động chỉ đẩy tệp chứng chỉ mới lên các instance đang chạy lúc đó mà không cập nhật nguồn chân lý dùng để khởi tạo instance mới khi Autoscale (AMI/Image/Object Storage/Secret Manager), nên instance mới scale ra dùng ảnh cũ hết hạn hoặc thiếu tệp khóa. Phải tái thiết kế kiến trúc lấy chứng chỉ theo mô hình Pull-at-Boot / Shared Secret Source: (1) Lưu cặp chứng chỉ + private key mới gia hạn vào hệ thống quản lý bí mật tập trung (Vault, AWS ACM/Secrets Manager, Kubernetes Secret); (2) Mọi instance mới khi autoscale khởi động phải tự kéo bản mới nhất từ kho tập trung (hoặc terminate TLS tại Load Balancer quản lý tập trung thay vì trên từng app instance)."
+        knowledge: "Nguyên tắc đồng bộ chứng chỉ trong hạ tầng Auto-Scaling (Stateless Nodes + Centralized Secret Pull / Managed Load Balancer TLS Termination) thay cho mô hình Push file tĩnh vào từng máy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Chứng chỉ máy chủ được cấp đúng cho api.example.com nhưng endpoint thử nghiệm của đối tác chỉ truy cập qua alias dev-api.example.net; ứng dụng tích hợp từ chối kết nối sau khi bật xác minh hostname."
+        resolve: "CNAME/DNS alias chỉ giải quyết phần phân giải IP ở tầng DNS; khi ứng dụng tích hợp bật Hostname Verification, nó vẫn đối chiếu tên miền gốc viết trong URL yêu cầu (`dev-api.example.net`) với danh sách `SAN` bên trong chứng chỉ — vốn chỉ có `api.example.com`, nên kết nối bị từ chối. Không được tắt xác minh hostname ở ứng dụng; hãy khắc phục bằng một trong hai cách chuẩn: (1) Cấp riêng chứng chỉ hợp lệ chứa `dev-api.example.net` trong `SAN` cho endpoint thử nghiệm (hoặc thêm vào SAN chứng chỉ chung nếu cùng hệ thống quản trị); (2) Hoặc quy hoạch lại URL thử nghiệm nằm dưới tên miền chính thức đã có trong chứng chỉ (ví dụ `dev-api.example.com`)."
+        knowledge: "Tương tác giữa DNS Alias (`CNAME`) và TLS Hostname Verification: client luôn xác minh tên miền gốc trong URL yêu cầu chứ không xác minh tên đích của CNAME, nên alias ngoài miền bắt buộc phải có mặt trong `SAN`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội trực ca tạm tắt kiểm tra chứng chỉ để xử lý lỗi HTTPS đến hệ thống đối tác; request thành công nhưng ứng dụng không còn xác thực được danh tính máy chủ trên đường truyền."
+        resolve: "Tắt kiểm tra chứng chỉ (`InsecureSkipVerify=true` / `TrustAllCerts` / `verify=False`) biến kết nối HTTPS thành kết nối mã hóa mù dễ bị tấn công Man-in-the-Middle hoàn toàn vì bất kỳ máy chủ giả mạo nào cũng đưa được chứng chỉ giả qua bước bắt tay; việc giữ cấu hình này ngoài ý muốn trên production là lỗ hổng bảo mật nghiêm trọng. Phải khắc phục đúng nguyên nhân gốc (bổ sung CA tin cậy còn thiếu vào TrustStore, sửa `SAN` tên miền cho khớp URL gọi, hoặc yêu cầu đối tác gia hạn chứng chỉ hợp lệ), bật lại đầy đủ kiểm tra chuỗi tin cậy + hostname verification ngay lập tức, và gắn rule SAST/CI linter cấm tuyệt đối code tắt TLS verification hợp nhất vào nhánh chính."
+        knowledge: "Tác hại nghiêm trọng của việc tắt TLS Certificate / Hostname Verification (phá vỡ hoàn toàn khả năng chống MITM dù dữ liệu vẫn mã hóa), và quy tắc kiểm soát trong CI/CD ngăn bỏ qua xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhóm phát hành cấu hình TLS mới mà không kiểm thử từ thiết bị Android, Java và trình duyệt phiên bản cũ đang được khách dùng; sau phát hành chỉ một phần client nhận lỗi bắt tay và thiếu log theo loại client."
+        resolve: "Để không tái diễn sự cố mù thông tin sau mỗi lần siết cấu hình TLS: (1) Trước phát hành, phân tích Telemetry/TLS Handshake Logs hiện có (ghi nhận TLS Version, Cipher Suite, SNI, JA3/User-Agent của từng phiên kết nối thành công và thất bại ở gateway) để định lượng chính xác tỷ lệ thiết bị Android/Java/trình duyệt cũ thực tế còn đang sử dụng; (2) Chạy ma trận kiểm thử tương thích đa client (OpenSSL giả lập từng phiên bản Android/Java/Browser qua công cụ testssl/hệ giả lập) trên staging trước khi đẩy production; (3) Triển khai cấu hình TLS mới theo lộ trình Canary từng bước kèm theo dõi sát biểu đồ `tls_handshake_error_rate` theo phiên bản/nhóm client để rollback nhanh nếu ảnh hưởng người dùng hợp lệ."
+        knowledge: "Quy trình quản trị thay đổi cấu hình TLS an toàn trong Production: thu thập TLS Telemetry (`version`/`cipher`/`alert` theo client), kiểm thử ma trận đa client trước phát hành và triển khai Canary theo dõi tỷ lệ lỗi handshake."
+        answer: ""
+        readmeRelated:
+          anchorList: []

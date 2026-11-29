@@ -1,0 +1,715 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc Jaeger v2, OTLP Ingestion và Pipeline Extensions"
+    questions:
+      - index: 0
+        question: "Đặc điểm kiến trúc nào mô tả đúng Jaeger v2?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Jaeger v2 chỉ là giao diện truy vấn và phải dùng collector v1."
+            explanation: "Sai, Jaeger v2 có kiến trúc thu thập và xử lý riêng dựa trên OpenTelemetry Collector, không phụ thuộc bắt buộc vào collector v1."
+          - id: B
+            answer: "Jaeger v2 dựa trên OTel Collector và hỗ trợ nhiều role."
+            explanation: "Đúng, Jaeger v2 được xây dựng trên nền tảng OpenTelemetry Collector với các extensions và pipeline linh hoạt, cho phép chạy dạng all-in-one hoặc tách riêng các role như collector, query, ingester."
+          - id: C
+            answer: "Jaeger v2 thay thế OpenTelemetry SDK để tự instrument ứng dụng."
+            explanation: "Sai, ứng dụng vẫn cần OpenTelemetry SDK hoặc auto-instrumentation để phát sinh và gửi spans tới Jaeger v2 qua OTLP."
+          - id: D
+            answer: "Jaeger v2 chỉ chạy như một agent sidecar cố định."
+            explanation: "Sai, Jaeger v2 không bị giới hạn làm agent sidecar mà đóng vai trò backend collector/query triển khai linh hoạt theo nhu cầu."
+        correctAnswerId: B
+      - index: 1
+        question: "Trong kiến trúc Jaeger, collector và query đảm nhiệm hai nhiệm vụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Collector dựng service map; query nhận OTLP và ghi spans vào storage."
+            explanation: "Sai, hai vai trò bị đảo ngược vì query phục vụ đọc/truy vấn còn collector mới là thành phần tiếp nhận OTLP và ghi spans vào storage."
+          - id: B
+            answer: "Collector nhận và lưu spans; query cung cấp API cùng Jaeger UI."
+            explanation: "Đúng, collector đảm nhiệm write path (nhận OTLP, chạy pipeline xử lý và ghi spans vào storage), còn query đảm nhiệm read path (đọc trace từ storage qua API và phục vụ Jaeger UI)."
+          - id: C
+            answer: "Collector quản lý SDK sampling; query tự instrument các ứng dụng."
+            explanation: "Sai, query không thực hiện instrumentation ứng dụng và nhiệm vụ chính của collector là nhận/lưu spans chứ không chỉ phát sampling policy."
+          - id: D
+            answer: "Collector lưu metrics; query chuyển logs thành các trace liên quan."
+            explanation: "Sai, Jaeger là hệ thống distributed tracing xử lý trace spans, không phải backend lưu metrics hay bộ chuyển đổi logs thành trace."
+        correctAnswerId: B
+      - index: 2
+        question: "All-in-one Jaeger v2 dùng in-memory storage phù hợp nhất với trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thử nghiệm và phát triển vì dữ liệu mất khi Jaeger restart."
+            explanation: "Đúng, chế độ all-in-one với in-memory storage lưu toàn bộ spans trên RAM của một tiến trình, rất tiện để dev/test nhanh nhưng không bền vững khi restart hoặc scale."
+          - id: B
+            answer: "Production nhiều node vì bộ nhớ được tự động chia sẻ giữa các replica."
+            explanation: "Sai, in-memory storage chỉ nằm cục bộ trong RAM của từng instance và không có cơ chế đồng bộ hay chia sẻ trạng thái giữa các replica."
+          - id: C
+            answer: "Lưu trace dài hạn vì bộ nhớ tự ghi snapshot xuống object storage."
+            explanation: "Sai, in-memory storage của Jaeger không tự động sao lưu snapshot xuống object storage để lưu trữ dài hạn."
+          - id: D
+            answer: "Triển khai đa vùng vì query có thể tái tạo trace từ SDK."
+            explanation: "Sai, SDK chỉ đẩy spans đi và không lưu trữ lịch sử lâu dài để query tái tạo trace sau khi in-memory storage mất dữ liệu."
+        correctAnswerId: A
+      - index: 3
+        question: "Vì sao một hệ thống production có thể tách collector và query thành các role riêng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bắt buộc phải chạy hai loại database cho cùng một trace."
+            explanation: "Sai, collector và query cùng kết nối tới một storage backend chung (như Elasticsearch, OpenSearch hoặc Cassandra) chứ không cần hai database khác nhau cho cùng một trace."
+          - id: B
+            answer: "Chỉ role query mới có thể ghi dữ liệu vào storage backend."
+            explanation: "Sai, role collector (hoặc ingester) mới đảm nhiệm ghi dữ liệu vào storage backend, còn role query chỉ đọc dữ liệu để trả về cho người dùng."
+          - id: C
+            answer: "Tách role giúp bỏ qua yêu cầu về storage bền vững."
+            explanation: "Sai, dù tách role thì production vẫn bắt buộc dùng storage bền vững bên ngoài để collector ghi và query đọc dùng chung."
+          - id: D
+            answer: "Mở rộng độc lập collector write path và query read path."
+            explanation: "Đúng, tách collector và query cho phép scale ngang số replica tiếp nhận OTLP theo lưu lượng ingest mà không cần nhân bản dư thừa tầng query UI/API (hoặc ngược lại)."
+        correctAnswerId: D
+      - index: 4
+        question: "Ứng dụng gửi OTLP tới Jaeger bằng gRPC và HTTP thường dùng cặp cổng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "OTLP gRPC mặc định 4317; OTLP HTTP mặc định 4318."
+            explanation: "Đúng, theo chuẩn OpenTelemetry Protocol, receiver OTLP lắng nghe mặc định trên cổng 4317 cho gRPC và cổng 4318 cho HTTP."
+          - id: B
+            answer: "Jaeger query gRPC dùng 16685; Jaeger UI HTTP dùng 16686."
+            explanation: "Sai, 16685 và 16686 là cặp cổng mặc định của dịch vụ Jaeger Query API (gRPC) và Jaeger Web UI (HTTP), không phải cổng ingest OTLP."
+          - id: C
+            answer: "Legacy Jaeger gRPC dùng 14250; legacy Thrift HTTP dùng 14268."
+            explanation: "Sai, 14250 và 14268 là các cổng nhận giao thức Jaeger cũ trước đây, không phải cặp cổng chuẩn của OTLP."
+          - id: D
+            answer: "Remote sampling gRPC dùng 5779; sampling HTTP endpoint dùng 5778."
+            explanation: "Sai, 5778/5779 là cổng phục vụ remote sampling policy cho client chứ không phải endpoint nhận trace spans qua OTLP."
+        correctAnswerId: A
+      - index: 5
+        question: "Jaeger v2 nhận loại tín hiệu nào qua OTLP receiver?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhận đồng thời metrics, logs và traces rồi lưu cả ba trong Jaeger."
+            explanation: "Sai, dù OTLP hỗ trợ cả ba tín hiệu nhưng Jaeger là hệ thống lưu trữ traces; nếu cấu hình nhận metrics/logs cần xuất sang backend chuyên biệt như Prometheus hay Loki."
+          - id: B
+            answer: "Nhận metrics; trace data phải được đổi thành log trước khi gửi."
+            explanation: "Sai, Jaeger nhận trực tiếp dữ liệu trace spans chuẩn OTLP mà không phải chuyển đổi trace sang log."
+          - id: C
+            answer: "Chỉ nhận trace data; metrics và logs cần backend khác."
+            explanation: "Đúng, pipeline cốt lõi của Jaeger v2 xử lý và lưu trữ dữ liệu truy vết (`traces`), còn các tín hiệu metrics hoặc logs phải chuyển qua backend khác."
+          - id: D
+            answer: "Nhận logs và span events; span chính được lưu ở SDK."
+            explanation: "Sai, toàn bộ span cùng span events thuộc trace đều được SDK gửi về Jaeger để lưu trữ tập trung tại backend."
+        correctAnswerId: C
+      - index: 6
+        question: "Jaeger v2 khác cách cấu hình Jaeger v1 ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đọc YAML pipeline qua --config; file hỗ trợ nội suy biến môi trường."
+            explanation: "Đúng, Jaeger v2 sử dụng mô hình cấu hình YAML của OpenTelemetry Collector truyền qua cờ `--config`, hỗ trợ cấu hình `service.pipelines`, `extensions` và tham chiếu biến môi trường dạng `${env:VAR}`."
+          - id: B
+            answer: "Đọc biến môi trường v1 trực tiếp và không cần file YAML."
+            explanation: "Sai, Jaeger v2 không còn dùng bộ biến môi trường kiểu v1 như `SPAN_STORAGE_TYPE` để tự dựng cấu hình mà dùng file YAML theo chuẩn OTel Collector."
+          - id: C
+            answer: "Chỉ nhận command-line flags và không nhận file cấu hình YAML."
+            explanation: "Sai, ngược lại với Jaeger v1 vốn dựa nhiều vào CLI flags, Jaeger v2 lấy file YAML qua `--config` làm phương thức cấu hình trung tâm."
+          - id: D
+            answer: "Dùng JSON riêng cho mỗi receiver, không khai báo pipeline."
+            explanation: "Sai, cấu hình v2 gom receivers, processors, exporters và extensions vào chung một cấu trúc pipeline YAML thống nhất."
+        correctAnswerId: A
+      - index: 7
+        question: "Trong cấu hình Collector-style, receiver, processor và exporter lần lượt có vai trò nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Receiver nhận data, processor biến đổi, exporter gửi tới đích."
+            explanation: "Đúng, trong một pipeline của Jaeger v2 / OTel Collector, `receivers` tiếp nhận dữ liệu từ nguồn ngoài, `processors` lọc hoặc biến đổi dữ liệu trên luồng, và `exporters` đẩy dữ liệu ra storage hoặc đích tiếp theo."
+          - id: B
+            answer: "Receiver nhận telemetry, lưu schema và cung cấp giao diện truy vấn."
+            explanation: "Sai, việc cung cấp giao diện truy vấn và đọc storage thuộc về `jaeger_query` extension, không phải của receiver, processor hay exporter."
+          - id: C
+            answer: "Xác thực người dùng, chọn tenant và tạo service dependency graph."
+            explanation: "Sai, đây không phải định nghĩa của bộ ba thành phần chuẩn trong pipeline thu thập dữ liệu Collector-style."
+          - id: D
+            answer: "Mở cổng mạng, cấp chứng thư và điều khiển lịch nâng cấp."
+            explanation: "Sai, cấp chứng thư hay điều khiển lịch nâng cấp thuộc về quản trị hạ tầng/Kubernetes chứ không phải vai trò của ba thành phần pipeline."
+        correctAnswerId: A
+      - index: 8
+        question: "Jaeger v2 có jaeger_storage extension để giải quyết nhu cầu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo một queue bền vững giữa SDK và mọi collector replica."
+            explanation: "Sai, `jaeger_storage` là extension định nghĩa cấu hình kết nối tới storage backend, không phải một message queue nằm giữa SDK và collector."
+          - id: B
+            answer: "Tự động instrument ứng dụng và truyền trace context qua HTTP."
+            explanation: "Sai, việc instrument và lan truyền ngữ cảnh qua HTTP header do OpenTelemetry SDK đảm nhiệm ở phía ứng dụng."
+          - id: C
+            answer: "Tổng hợp metrics từ spans và xuất chúng thành dashboard."
+            explanation: "Sai, tổng hợp metrics từ spans là chức năng của `spanmetrics` connector cho Service Performance Monitoring, không phải `jaeger_storage`."
+          - id: D
+            answer: "Đăng ký backend có tên để writer và query cùng tham chiếu."
+            explanation: "Đúng, `jaeger_storage` cho phép khai báo tập trung các backend (như `backends: { some_store: ... }`) với tên định danh để cả `jaeger_storage_exporter` (ghi) và `jaeger_query` (đọc) cùng sử dụng."
+        correctAnswerId: D
+      - index: 9
+        question: "jaeger_storage_exporter thường được cấu hình để làm nhiệm vụ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi spans vào backend đã đăng ký trong storage extension."
+            explanation: "Đúng, `jaeger_storage_exporter` nhận trace spans ở cuối pipeline (`trace_storage: <tên_backend>`) và ghi vào backend tương ứng đã khai báo trong `jaeger_storage` extension."
+          - id: B
+            answer: "Nhận OTLP từ ứng dụng và tự phục vụ Jaeger Web UI."
+            explanation: "Sai, nhận OTLP là việc của `otlp` receiver, còn phục vụ Web UI là nhiệm vụ của `jaeger_query` extension."
+          - id: C
+            answer: "Đọc traces từ backend và tính toán sampling probability."
+            explanation: "Sai, tính toán xác suất lấy mẫu động thuộc về adaptive sampling trong `remote_sampling`, còn `jaeger_storage_exporter` chỉ làm nhiệm vụ ghi dữ liệu."
+          - id: D
+            answer: "Chuyển spans thành metrics rồi xuất tới Prometheus remote storage."
+            explanation: "Sai, xuất spans thành metrics gửi Prometheus sử dụng `spanmetrics` connector và `prometheusremotewrite` exporter, không phải `jaeger_storage_exporter`."
+        correctAnswerId: A
+      - index: 10
+        question: "jaeger_query extension cung cấp chức năng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhận OTLP spans rồi chuyển tiếp chúng vào Kafka topic."
+            explanation: "Sai, nhận OTLP và đẩy vào Kafka thuộc về `otlp` receiver kết hợp `kafka` exporter trong pipeline ingest."
+          - id: B
+            answer: "Cung cấp query APIs và Jaeger UI dùng storage đã cấu hình."
+            explanation: "Đúng, `jaeger_query` extension tham chiếu tới `storage.traces` (và tùy chọn `storage.traces_archive`, `storage.metrics`) trong `jaeger_storage` để phục vụ HTTP/gRPC query APIs và giao diện Jaeger UI."
+          - id: C
+            answer: "Tính adaptive sampling và cung cấp policy cho SDK."
+            explanation: "Sai, cung cấp policy lấy mẫu tập trung cho SDK là chức năng của `remote_sampling` extension."
+          - id: D
+            answer: "Tạo index backend và compact trace blocks theo lịch."
+            explanation: "Sai, `jaeger_query` chỉ thực hiện truy vấn read-only lên storage backend chứ không quản lý compaction hay bảo trì index nội bộ của database."
+        correctAnswerId: B
+      - index: 11
+        question: "Khi cần một Jaeger binary chỉ chứa những component được tổ chức sử dụng, nên tiếp cận thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sửa trực tiếp binary phát hành và loại bỏ component lúc chạy."
+            explanation: "Sai, binary Go được biên dịch tĩnh nên không thể xóa bớt component trực tiếp từ tệp thực thi phát hành sẵn lúc runtime."
+          - id: B
+            answer: "Cài một Jaeger agent riêng cho từng receiver cần sử dụng."
+            explanation: "Sai, chạy tách rời nhiều agent vừa tốn tài nguyên vừa không làm gọn bộ component được biên dịch trong mỗi binary."
+          - id: C
+            answer: "Tạo bản Jaeger tùy biến bằng OTel Collector Builder."
+            explanation: "Đúng, vì Jaeger v2 dựa trên OpenTelemetry Collector nên có thể dùng OTel Collector Builder (`ocb`) với manifest liệt kê đúng các receivers, processors, exporters và extensions cần thiết để build binary gọn nhẹ."
+          - id: D
+            answer: "Chép exporter từ Jaeger v1 vào query extension của v2."
+            explanation: "Sai, Jaeger v1 và v2 có kiến trúc module khác nhau và `jaeger_query` không đóng vai trò chứa exporter của v1."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Pipeline Lưu trữ, Kafka Buffer và Backends"
+    questions:
+      - index: 0
+        question: "Collector ghi thẳng vào storage nhưng lưu lượng tăng đột biến kéo dài. Rủi ro nào cần dự phòng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Storage phải chịu tải đỉnh; queue RAM chỉ hấp thụ spike ngắn hạn."
+            explanation: "Đúng, hàng đợi trong RAM của collector có dung lượng hữu hạn nên chỉ đệm được đợt tăng tải ngắn; nếu spike kéo dài, storage backend sẽ quá tải hoặc queue đầy gây drop spans."
+          - id: B
+            answer: "Query tự động tăng số replica và giữ mọi spans trong RAM vô hạn."
+            explanation: "Sai, dịch vụ query chỉ phục vụ đọc dữ liệu đã lưu chứ không tiếp nhận spans từ write path hay giữ toàn bộ spans trong RAM vô hạn."
+          - id: C
+            answer: "Collector chuyển trace chưa ghi thành metrics để tránh mất dữ liệu."
+            explanation: "Sai, collector không tự động hạ cấp trace chưa ghi thành metrics để lưu thay thế khi storage quá tải."
+          - id: D
+            answer: "Storage sẽ tự điều chỉnh sampling rate của SDK về một trăm phần trăm."
+            explanation: "Sai, tăng sampling lên 100% sẽ làm lưu lượng tăng mạnh hơn nữa, và storage backend cũng không có quyền ép SDK lên 100% khi quá tải."
+        correctAnswerId: A
+      - index: 1
+        question: "Trong kiến trúc dùng Kafka làm buffer giữa collector và storage, luồng thành phần nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ingester nhận OTLP trực tiếp; collector đọc Kafka và phục vụ query."
+            explanation: "Sai, vai trò bị đảo ngược: collector nhận OTLP và đẩy vào Kafka, còn ingester mới đọc từ Kafka để ghi vào storage."
+          - id: B
+            answer: "Query xuất spans vào Kafka; collector đọc topic và tạo UI."
+            explanation: "Sai, query không đẩy spans vào Kafka và Jaeger UI do `jaeger_query` phục vụ từ storage chứ không đọc trực tiếp Kafka topic."
+          - id: C
+            answer: "SDK ghi thẳng vào Kafka; query chuyển từng span sang storage."
+            explanation: "Sai, thông thường SDK gửi OTLP tới collector để xử lý/batch trước khi đẩy vào Kafka, và query chỉ đọc từ storage chứ không chuyển dữ liệu ghi."
+          - id: D
+            answer: "Collector gửi spans vào Kafka; ingester đọc rồi ghi storage."
+            explanation: "Đúng, collector đóng vai trò producer đẩy spans vào Kafka topic làm bộ đệm bền vững khi lưu lượng biến động, còn tầng ingester (consumer) đọc từ Kafka và ghi vào storage theo tốc độ ổn định."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi cần biết chắc span đã được ghi bền vững trước khi xác nhận thành công, điều kiện nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Queue lớn khiến exporter xác nhận ngay khi enqueue."
+            explanation: "Sai, nếu exporter xác nhận ngay lúc đưa vào queue bất đồng bộ thì caller nhận success trước khi dữ liệu thật sự xuống storage, có nguy cơ mất trace nếu collector crash."
+          - id: B
+            answer: "Storage báo lỗi ghi; pipeline chờ kết quả trước khi ACK."
+            explanation: "Đúng, pipeline phải đồng bộ hoặc chờ kết quả ghi thực tế từ storage backend trước khi trả ACK về phía gửi, nhờ đó lỗi ghi được phản hồi ngay để retry hoặc xử lý."
+          - id: C
+            answer: "Batch processor trả success trước khi exporter ghi xong."
+            explanation: "Sai, trả success ngay tại batch processor trước khi exporter hoàn tất ghi đồng nghĩa mất bảo đảm ghi bền vững đầu-cuối."
+          - id: D
+            answer: "Tăng retry count mà không xét thời điểm acknowledge."
+            explanation: "Sai, tăng số lần retry ở exporter không giải quyết được vấn đề nếu ACK đã được trả về cho caller trước khi việc ghi diễn ra."
+        correctAnswerId: B
+      - index: 3
+        question: "Một Jaeger storage queue acknowledge ngay sau khi enqueue. Cấu hình nào giúp caller nhận kết quả ghi thực tế?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng queue_size để mọi batch được xem là đã lưu thành công."
+            explanation: "Sai, tăng `queue_size` chỉ mở rộng sức chứa hàng đợi trong bộ nhớ, không làm caller nhận được trạng thái ghi thực tế từ storage."
+          - id: B
+            answer: "Tắt retry_on_failure để exporter không phải chờ backend."
+            explanation: "Sai, tắt `retry_on_failure` chỉ làm exporter bỏ qua việc thử lại khi ghi lỗi, không buộc hàng đợi phải chờ phản hồi ghi trước khi ACK."
+          - id: C
+            answer: "Bật wait_for_result để chờ kết quả ghi từ storage backend."
+            explanation: "Đúng, tham số `wait_for_result: true` trong cấu hình `sending_queue` của exporter buộc luồng gọi chờ worker ghi xong xuống storage backend và trả về lỗi thật nếu ghi thất bại."
+          - id: D
+            answer: "Thêm batch processor trước exporter để đợi flush hoàn tất."
+            explanation: "Sai, `batch` processor chỉ gom các spans lại theo kích thước hoặc timeout rồi chuyển tiếp vào `sending_queue`, không kiểm soát hành vi ACK bất đồng bộ của queue."
+        correctAnswerId: C
+      - index: 4
+        question: "Trong các backend phân tán được Jaeger hỗ trợ chính, lựa chọn nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Redis, MySQL và MongoDB là các backend phân tán chính."
+            explanation: "Sai, Redis, MySQL và MongoDB không nằm trong danh sách các storage backend phân tán được Jaeger hỗ trợ chính thức."
+          - id: B
+            answer: "Prometheus, Loki và Tempo là các backend trace chính."
+            explanation: "Sai, Prometheus lưu metrics, Loki lưu logs, còn Tempo là một hệ thống tracing khác cạnh tranh/tương đương chứ không phải storage backend của Jaeger."
+          - id: C
+            answer: "Cassandra, Elasticsearch và OpenSearch là backend chính."
+            explanation: "Đúng, cho triển khai production phân tán có khả năng mở rộng ngang và lưu trữ bền vững, Jaeger hỗ trợ chính thức Elasticsearch, OpenSearch và Apache Cassandra."
+          - id: D
+            answer: "SQLite, PostgreSQL và Memcached là các backend mặc định."
+            explanation: "Sai, SQLite/PostgreSQL/Memcached không phải các backend mặc định hay phân tán chính thức của Jaeger."
+        correctAnswerId: C
+      - index: 5
+        question: "Badger storage trong Jaeger phù hợp với đặc tính triển khai nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cụm nhiều node cần phân mảnh dữ liệu và cân bằng tải tự động."
+            explanation: "Sai, Badger là embedded key-value store ghi ra ổ đĩa cục bộ của một tiến trình, không tự phân mảnh hay đồng bộ dữ liệu trên cụm nhiều node."
+          - id: B
+            answer: "Badger dùng cho quy mô vừa, single instance, không scale ngang."
+            explanation: "Đúng, Badger lưu trace bền vững trên filesystem cục bộ, phù hợp cho môi trường đơn giản hoặc quy mô nhỏ/vừa chạy một instance all-in-one khi chưa muốn vận hành cụm Elasticsearch/Cassandra."
+          - id: C
+            answer: "Cloud-native đa vùng cần replication tự động giữa các region."
+            explanation: "Sai, Badger không cung cấp cơ chế replication đa vùng; kịch bản này đòi hỏi backend phân tán như Elasticsearch, OpenSearch hoặc Cassandra."
+          - id: D
+            answer: "Backend quy mô lớn cần scale ngang qua nhiều shard."
+            explanation: "Sai, do gắn với đĩa cục bộ trên một node duy nhất, Badger không thể scale ngang qua nhiều shard cho tải lớn."
+        correctAnswerId: B
+      - index: 6
+        question: "Một tổ chức muốn kết nối Jaeger với storage tự phát triển qua gRPC. Backend cần triển khai những service nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cần TraceReader, DependencyReader và TraceService."
+            explanation: "Đúng, gRPC storage plugin của Jaeger (cùng phiên bản gRPC storage v2) định nghĩa các gRPC service chuẩn gồm `TraceService`/`SpanWriter` để ghi và `TraceReader`, `DependencyReader` để đọc traces cùng service dependencies."
+          - id: B
+            answer: "CollectorService, QueryService và SamplingManager của Jaeger API."
+            explanation: "Sai, `CollectorService`, `QueryService` và `SamplingManager` là các API giao tiếp giữa client/UI với Jaeger chứ không phải hợp đồng gRPC storage plugin."
+          - id: C
+            answer: "Receiver, Processor và Exporter theo giao diện OTLP HTTP."
+            explanation: "Sai, receiver/processor/exporter là các khái niệm thành phần cấu hình bên trong OpenTelemetry Collector chứ không phải gRPC service của storage backend."
+          - id: D
+            answer: "IndexReader, SpanWriter và MetricsQuery theo Prometheus API."
+            explanation: "Sai, Jaeger gRPC storage plugin không dùng `IndexReader` hay `MetricsQuery` theo Prometheus API làm chuẩn kết nối."
+        correctAnswerId: A
+      - index: 7
+        question: "Jaeger primary storage và archive storage khác nhau thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Primary chỉ giữ trace lỗi; archive tự nhận trace thành công."
+            explanation: "Sai, primary storage tiếp nhận mọi trace đã được sample từ collector, không phân biệt lỗi hay thành công, và archive không tự nhận trace thành công."
+          - id: B
+            answer: "Primary nhận trace ingest; archive giữ trace được người dùng lưu riêng."
+            explanation: "Đúng, primary storage lưu các trace thu thập liên tục (thường có TTL ngắn hơn), còn archive storage dùng để lưu trữ dài hạn những trace quan trọng được người dùng chủ động đánh dấu/archive từ UI hoặc API."
+          - id: C
+            answer: "Primary phục vụ query; archive nhận dữ liệu từ collector."
+            explanation: "Sai, primary storage vừa phục vụ ghi từ collector vừa phục vụ query thường nhật, còn archive chỉ ghi khi có thao tác lưu trữ trace cụ thể và vẫn đọc được qua query."
+          - id: D
+            answer: "Primary lưu metrics; archive chứa logs đã chuẩn hóa."
+            explanation: "Sai, cả primary storage và archive storage trong Jaeger đều dùng để lưu trữ dữ liệu distributed traces."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Chiến lược Sampling và Truyền Ngữ cảnh"
+    questions:
+      - index: 0
+        question: "Head-based sampling quyết định giữ trace vào thời điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quyết định sau khi backend đã nhận đủ mọi span của trace."
+            explanation: "Sai, chờ nhận đủ các spans rồi mới đánh giá giữ hay bỏ là cơ chế của tail-based sampling, không phải head-based sampling."
+          - id: B
+            answer: "Quyết định khi query API nhận yêu cầu mở trace trên UI."
+            explanation: "Sai, sampling diễn ra trong quá trình thu thập trước khi lưu trữ, không thực hiện lúc người dùng mở UI truy vấn."
+          - id: C
+            answer: "Quyết định sau khi storage compaction hoàn tất một chu kỳ."
+            explanation: "Sai, compaction là quá trình tối ưu lưu trữ ở database, không liên quan đến quyết định sampling trace."
+          - id: D
+            answer: "Quyết định ở đầu trace, thường tại SDK khi trace bắt đầu."
+            explanation: "Đúng, head-based sampling đưa ra quyết định giữ hay bỏ ngay tại điểm khởi tạo root span ở SDK đầu nguồn rồi lan truyền quyết định đó qua trace context."
+        correctAnswerId: D
+      - index: 1
+        question: "Tail-based sampling khác head-based sampling ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn sau khi đã thu thập các spans trong trace."
+            explanation: "Đúng, tail-based sampling giữ các spans trong bộ nhớ đệm một khoảng thời gian để quan sát kết quả thực tế của cả trace (như lỗi, độ trễ) trước khi quyết định lưu hay loại bỏ."
+          - id: B
+            answer: "Chọn trước khi ứng dụng tạo span đầu tiên."
+            explanation: "Sai, quyết định ngay từ thời điểm bắt đầu span đầu tiên là đặc điểm của head-based sampling."
+          - id: C
+            answer: "Chọn theo tên index khi truy vấn storage."
+            explanation: "Sai, tail sampling chạy ở tầng collector pipeline trước khi ghi vào storage, không phải khi truy vấn index."
+          - id: D
+            answer: "Mỗi service tự quyết định sampling độc lập."
+            explanation: "Sai, nếu mỗi service tự lấy mẫu độc lập thì trace sẽ bị đứt đoạn, hoàn toàn trái với mục tiêu đánh giá toàn trace của tail sampling."
+        correctAnswerId: A
+      - index: 2
+        question: "Jaeger tail sampling processor hữu ích khi muốn giữ trace theo tiêu chí nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ ngẫu nhiên một tỷ lệ spans mà không xét trace hoàn chỉnh."
+            explanation: "Sai, lấy mẫu ngẫu nhiên theo tỷ lệ cố định mà không cần xem toàn trace có thể làm đơn giản bằng head-based sampling ngay tại SDK."
+          - id: B
+            answer: "Giữ mọi span của service có nhiều request nhất trong ngày."
+            explanation: "Sai, giữ toàn bộ traffic của service đông nhất sẽ làm phình chi phí lưu trữ và không tận dụng được lọc theo đặc tính bất thường của trace."
+          - id: C
+            answer: "Giữ trace lỗi hoặc chậm sau khi quan sát toàn trace."
+            explanation: "Đúng, ưu điểm lớn nhất của tail sampling là giữ lại 100% các trace có span lỗi (`status_code = ERROR`) hoặc độ trễ vượt ngưỡng (`latency`), trong khi chỉ lấy mẫu một phần nhỏ các trace bình thường."
+          - id: D
+            answer: "Giữ trace theo thời điểm người dùng mở Jaeger UI."
+            explanation: "Sai, collector đánh giá policy ngay trên luồng dữ liệu đang thu thập, không phụ thuộc thời điểm người dùng mở giao diện Jaeger UI."
+        correctAnswerId: C
+      - index: 3
+        question: "Jaeger remote sampling extension phục vụ mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cung cấp sampling policy tập trung cho SDK hỗ trợ remote."
+            explanation: "Đúng, `remote_sampling` extension mở endpoint (HTTP/gRPC) phân phối chiến lược lấy mẫu tập trung theo từng service/operation để SDK tự động cập nhật mà không cần deploy lại ứng dụng."
+          - id: B
+            answer: "Nhận trace đã sample và ghi trực tiếp vào archive storage."
+            explanation: "Sai, nhận trace và ghi vào storage là nhiệm vụ của pipeline `otlp` receiver và `jaeger_storage_exporter`, không phải `remote_sampling` extension."
+          - id: C
+            answer: "Phân tích service map rồi tự sửa instrumentation của ứng dụng."
+            explanation: "Sai, Jaeger không tự động chỉnh sửa mã nguồn hay cấu hình instrumentation bên trong ứng dụng thông qua service map."
+          - id: D
+            answer: "Cấp quyền truy vấn trace theo service name cho người dùng."
+            explanation: "Sai, phân quyền truy vấn theo service nằm ở lớp proxy/auth trước `jaeger_query`, không liên quan tới `remote_sampling`."
+        correctAnswerId: A
+      - index: 4
+        question: "Adaptive sampling điều chỉnh sampling probability dựa trên cơ sở nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đếm số người dùng mở UI và giới hạn số query mỗi phút."
+            explanation: "Sai, số lượng truy vấn UI của người dùng không phản ánh lưu lượng request thực tế của các microservice gửi trace vào collector."
+          - id: B
+            answer: "Quan sát service/endpoint để đạt target traces mỗi giây."
+            explanation: "Đúng, adaptive sampling đo lưu lượng spans thực tế của từng cặp service/operation và tự động tăng hoặc giảm xác suất lấy mẫu để lưu lượng thu về tiệm cận `target_samples_per_second` đã định."
+          - id: C
+            answer: "Đo dung lượng storage còn trống rồi đặt xác suất chung cho mọi service."
+            explanation: "Sai, adaptive sampling điều chỉnh riêng theo lưu lượng của từng service và operation chứ không đặt một xác suất cào bằng dựa vào dung lượng đĩa trống."
+          - id: D
+            answer: "Theo dõi số lỗi của collector và luôn tăng xác suất khi có lỗi."
+            explanation: "Sai, nếu collector đang lỗi do quá tải mà tăng xác suất lấy mẫu sẽ làm lưu lượng tràn nặng hơn; adaptive sampling tính toán dựa trên throughput mục tiêu."
+        correctAnswerId: B
+      - index: 5
+        question: "Vì sao quyết định head sampling nên được truyền theo trace context giữa các service?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi service chọn tỷ lệ riêng nhằm tăng số trace hoàn chỉnh."
+            explanation: "Sai, nếu mỗi service tự tung đồng xu chọn tỷ lệ riêng thì một nửa trace sẽ bị khuyết parent hoặc child spans, làm giảm chứ không tăng số trace hoàn chỉnh."
+          - id: B
+            answer: "Query service biết endpoint nào đã được instrument trong SDK."
+            explanation: "Sai, cờ sampled trong trace context (như bit `sampled` của W3C `traceparent`) dùng để điều khiển việc ghi nhận span giữa các service, không dùng cho query service liệt kê endpoint."
+          - id: C
+            answer: "Downstream tuân theo quyết định chung để giữ trace nhất quán."
+            explanation: "Đúng, khi root service đánh dấu cờ sampled trong trace context và truyền qua HTTP/gRPC headers, mọi downstream service sẽ cùng giữ hoặc cùng bỏ trace đó để tạo ra trace hoàn chỉnh."
+          - id: D
+            answer: "Storage backend tự suy ra sampling decision từ span duration."
+            explanation: "Sai, storage backend chỉ lưu các spans nhận được và không thể phục hồi những spans đã bị downstream tự ý bỏ qua."
+        correctAnswerId: C
+      - index: 6
+        question: "Khi triển khai tail sampling trên nhiều collector replica, yêu cầu định tuyến nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi span cần tới một replica khác nhau để phân tán tải đều."
+            explanation: "Sai, phân tán ngẫu nhiên theo kiểu round-robin khiến các spans của cùng một trace rơi vào nhiều replica khác nhau, không thể gom đủ ngữ cảnh để đánh giá."
+          - id: B
+            answer: "Root span tới query replica còn child spans gửi vào storage."
+            explanation: "Sai, mọi spans đều phải đi qua tầng collector làm tail sampling trước khi quyết định ghi vào storage, không tách root sang query và child xuống thẳng storage."
+          - id: C
+            answer: "Mọi span phải được gửi tới tất cả collector replica cùng lúc."
+            explanation: "Sai, nhân bản toàn bộ spans tới mọi replica vừa gây lãng phí gấp nhiều lần tài nguyên mạng/RAM vừa tạo dữ liệu trùng lặp xuống storage."
+          - id: D
+            answer: "Các spans cùng trace phải tới cùng shard để sampler đủ ngữ cảnh."
+            explanation: "Đúng, cần dùng lớp cân bằng tải theo `traceID` (như `loadbalancing` exporter) phía trước tầng tail sampling để mọi spans cùng `trace_id` hội tụ về đúng một collector replica."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Chẩn đoán Mất Dữ liệu, Phân tích Trace và Triển khai Kubernetes"
+    questions:
+      - index: 0
+        question: "Khi điều tra vì sao một trace không xuất hiện trong Jaeger, kiểm tra nào nên làm sớm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng số replica query để tự khôi phục spans chưa được gửi."
+            explanation: "Sai, `jaeger_query` chỉ đọc từ storage; tăng số replica query không thể khôi phục những spans chưa từng được SDK phát ra hoặc chưa gửi tới collector."
+          - id: B
+            answer: "Kiểm tra SDK có record và sample trace trước khi soi storage."
+            explanation: "Đúng, bước đầu tiên theo luồng dữ liệu là xác nhận ứng dụng/SDK có tạo span, đánh dấu sampled và export thành công tới đúng endpoint collector hay không trước khi kiểm tra sâu vào storage."
+          - id: C
+            answer: "Xóa index cũ để Jaeger tạo lại dữ liệu trace đang thiếu."
+            explanation: "Sai, xóa index sẽ làm mất dữ liệu lịch sử đang có chứ không giúp Jaeger tái tạo lại các trace chưa được ghi."
+          - id: D
+            answer: "Tắt toàn bộ processor để Jaeger tự sinh trace thay thế."
+            explanation: "Sai, collector không tự tổng hợp hay sinh giả lập trace thay cho ứng dụng khi tắt các processor."
+        correctAnswerId: B
+      - index: 1
+        question: "SDK gửi OTLP bằng HTTP nhưng collector chỉ mở receiver gRPC. Triệu chứng nào có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trace được lưu nhưng query API tự đổi service name."
+            explanation: "Sai, sai lệch giao thức/cổng khiến kết nối export thất bại ngay ở tầng truyền tải, trace không thể được lưu và query API cũng không đổi `service.name`."
+          - id: B
+            answer: "Jaeger tự chuyển HTTP request sang gRPC dù không có listener."
+            explanation: "Sai, nếu receiver OTLP không khai báo khối `http` (cổng 4318) thì không có listener HTTP nào tiếp nhận để chuyển sang gRPC."
+          - id: C
+            answer: "Chỉ span attributes bị mất còn dữ liệu trace vẫn được ghi."
+            explanation: "Sai, đây là lỗi kết nối giao thức giữa HTTP client và gRPC server nên toàn bộ batch export bị từ chối chứ không chỉ mất attributes."
+          - id: D
+            answer: "Export lỗi vì HTTP/gRPC protocol hoặc endpoint không khớp."
+            explanation: "Đúng, OTLP/HTTP (mặc định `/v1/traces` trên cổng 4318) và OTLP/gRPC (mặc định cổng 4317) dùng giao thức và endpoint khác nhau, nên cấu hình lệch sẽ làm exporter báo lỗi kết nối hoặc lỗi HTTP/gRPC."
+        correctAnswerId: D
+      - index: 2
+        question: "Một processor filter loại bỏ child spans theo điều kiện quá rộng. Tác động nào cần lưu ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Jaeger tự tạo lại child spans từ parent span khi query."
+            explanation: "Sai, nếu child spans đã bị `filter` processor loại bỏ trước khi ghi thì storage không có dữ liệu đó để query tái tạo."
+          - id: B
+            answer: "Storage tự suy luận các spans bị lọc từ service dependency graph."
+            explanation: "Sai, service dependency graph được tính từ các spans đã lưu (parent-child links), không phải nguồn để phục hồi lại spans đã bị drop."
+          - id: C
+            answer: "Chỉ metrics bị ảnh hưởng vì filter không tác động trace pipeline."
+            explanation: "Sai, khi đặt `filter` processor trong `service.pipelines.traces`, các điều kiện lọc sẽ drop trực tiếp trace spans."
+          - id: D
+            answer: "Trace có thể mất quan hệ cha-con và khó phân tích khi query."
+            explanation: "Đúng, khi các child spans hoặc span trung gian bị loại nhầm, cây trace bị đứt gãy (xuất hiện orphan spans hoặc thiếu đoạn gọi downstream), làm sai lệch phân tích nguyên nhân gốc rễ."
+        correctAnswerId: D
+      - index: 3
+        question: "Memory limiter trong pipeline Jaeger/Collector giúp xử lý tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng retention và tự nén dữ liệu trace đã ghi."
+            explanation: "Sai, retention và nén dữ liệu lưu trữ thuộc về storage backend, không phải nhiệm vụ của `memory_limiter` processor."
+          - id: B
+            answer: "Phát sampling probability cho endpoint theo remote policy."
+            explanation: "Sai, phát xác suất sampling cho SDK thuộc về `remote_sampling` extension, không phải `memory_limiter`."
+          - id: C
+            answer: "Giới hạn heap và tạo back-pressure khi bộ nhớ gần cạn."
+            explanation: "Đúng, `memory_limiter` theo dõi mức sử dụng RAM định kỳ; khi chạm `limit_mib`/`spike_limit_mib`, nó kích hoạt GC và từ chối dữ liệu mới để tạo back-pressure, ngăn collector bị OOMKill."
+          - id: D
+            answer: "Đẩy query nặng sang Kafka để giảm tải backend."
+            explanation: "Sai, Kafka chỉ dùng để đệm luồng ghi (ingest), không dùng để chuyển tiếp các câu truy vấn đọc nặng của người dùng."
+        correctAnswerId: C
+      - index: 4
+        question: "Attributes processor có thể hỗ trợ công việc nào trong pipeline trace?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo parent-child relationship và sửa trace ID cho spans."
+            explanation: "Sai, `attributes` processor chỉ thao tác trên cặp key-value attributes của span, không tạo quan hệ cha-con (`parent_span_id`) hay sửa `trace_id`."
+          - id: B
+            answer: "Làm giàu span attributes và redact trường nhạy cảm."
+            explanation: "Đúng, `attributes` (hoặc `transform`) processor cho phép chèn, cập nhật, băm (`hash`) hoặc xóa (`delete`) các span attributes chứa PII/token nhạy cảm trước khi ghi vào storage."
+          - id: C
+            answer: "Tạo index storage và tự động xóa spans hết hạn."
+            explanation: "Sai, quản lý index và xóa dữ liệu hết hạn theo TTL là trách nhiệm của storage backend."
+          - id: D
+            answer: "Cấp remote sampling policy và xác minh chữ ký của SDK."
+            explanation: "Sai, phát remote sampling policy thuộc `remote_sampling` extension, còn xác thực kết nối SDK dùng TLS/mTLS hoặc auth extension."
+        correctAnswerId: B
+      - index: 5
+        question: "Jaeger UI cần service dependency graph nhưng dữ liệu quan hệ chưa được tạo. Thành phần nào thường bổ sung việc này?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Query extension tự tạo service graph khi mở UI."
+            explanation: "Sai, `jaeger_query` đọc dữ liệu dependency links đã được tổng hợp sẵn từ storage (hoặc từ metric/pipeline tương ứng), chứ không tự quét toàn bộ raw spans mỗi lần mở UI."
+          - id: B
+            answer: "OTLP receiver tạo graph ngay khi nhận request."
+            explanation: "Sai, `otlp` receiver chỉ tiếp nhận spans thô từ mạng và đưa vào pipeline chứ không tính toán đồ thị phụ thuộc liên dịch vụ."
+          - id: C
+            answer: "Storage exporter tự chuyển span events thành dependency links."
+            explanation: "Sai, `jaeger_storage_exporter` chỉ ghi spans vào backend; đồ thị phụ thuộc cần suy ra từ quan hệ parent-child giữa các spans ở bước tổng hợp riêng."
+          - id: D
+            answer: "Spark dependencies job tổng hợp spans thành dependency links."
+            explanation: "Đúng, theo truyền thống Jaeger dùng `jaeger-spark-dependencies` job chạy định kỳ để duyệt spans trong storage và ghi bảng quan hệ dịch vụ cho Jaeger UI (hoặc kết hợp pipeline `spanmetrics`/service graph connector trong OTel)."
+        correctAnswerId: D
+      - index: 6
+        question: "Service Performance Monitoring của Jaeger cần thêm loại backend nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kafka topic để lưu histogram latency của từng endpoint."
+            explanation: "Sai, Kafka dùng làm buffer cho luồng ghi spans chứ không phải time-series database để truy vấn biểu đồ RED metrics cho SPM."
+          - id: B
+            answer: "Object storage để giữ metric samples cạnh trace blocks."
+            explanation: "Sai, Jaeger không tự đọc trực tiếp metric samples từ object storage thô để hiển thị tab Monitor/SPM."
+          - id: C
+            answer: "Jaeger archive storage để tính RED metrics khi người dùng query."
+            explanation: "Sai, archive storage chỉ giữ các trace được người dùng lưu trữ dài hạn, không tính toán hoặc phục vụ time-series RED metrics."
+          - id: D
+            answer: "Dùng Prometheus-compatible storage để lưu metrics cho SPM."
+            explanation: "Đúng, tính năng SPM (Monitor tab) của Jaeger tạo các RED metrics (Request rate, Error rate, Duration) từ spans qua `spanmetrics` connector và cần hệ thống Prometheus-compatible để lưu trữ và truy vấn PromQL."
+        correctAnswerId: D
+      - index: 7
+        question: "Muốn tra cứu một trace trong Jaeger UI, bộ lọc nào thường giúp thu hẹp kết quả?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Pod restart count, dung lượng image và trạng thái node Kubernetes."
+            explanation: "Sai, các thông số hạ tầng Pod/node thuộc lớp metrics/cluster status, không phải bộ lọc tìm kiếm trace chuẩn trên Jaeger UI (trừ khi bạn tự gắn tag tương ứng)."
+          - id: B
+            answer: "Lọc theo service, operation, time range và các tag phù hợp."
+            explanation: "Đúng, Jaeger UI cung cấp các trường tìm kiếm cốt lõi gồm `Service`, `Operation`, khoảng thời gian (`Lookback`), độ trễ (`Min/Max Duration`) và `Tags` (như `http.status_code=500`, `error=true`)."
+          - id: C
+            answer: "Sampling probability, queue size và số consumer của Kafka."
+            explanation: "Sai, đây là các tham số vận hành nội bộ của collector và Kafka, không phải bộ lọc truy vấn trace trên giao diện Jaeger UI."
+          - id: D
+            answer: "Tên storage extension, phiên bản binary và số query replica."
+            explanation: "Sai, các thông tin triển khai tiến trình Jaeger này không dùng để lọc và tìm các trace nghiệp vụ."
+        correctAnswerId: B
+      - index: 8
+        question: "Jaeger query extension điều chỉnh clock skew giữa các spans nhằm mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đồng bộ đồng hồ hệ điều hành trên tất cả host đang phát spans."
+            explanation: "Sai, đồng bộ đồng hồ hệ điều hành là nhiệm vụ của NTP/chrony trên từng host, `jaeger_query` không can thiệp vào hệ điều hành của dịch vụ."
+          - id: B
+            answer: "Sửa timestamp gốc trong storage để thay đổi thời gian thực tế."
+            explanation: "Sai, clock skew adjustment của Jaeger chỉ thực hiện tính toán lại vị trí hiển thị lúc truy vấn/render trên UI, không ghi đè dữ liệu gốc trong storage."
+          - id: C
+            answer: "Giảm lệch timestamp tương đối và hiển thị cảnh báo điều chỉnh."
+            explanation: "Đúng, khi đồng hồ giữa các máy chủ bị lệch khiến child span có vẻ bắt đầu trước parent span, `jaeger_query`/UI hiệu chỉnh độ lệch tương đối để biểu đồ timeline hợp lý và gắn cảnh báo đã điều chỉnh clock skew."
+          - id: D
+            answer: "Loại bỏ spans có timestamp nằm ngoài khoảng của parent."
+            explanation: "Sai, Jaeger không xóa các spans bị lệch đồng hồ vì làm vậy sẽ mất dữ liệu quan trọng của downstream service."
+        correctAnswerId: C
+      - index: 9
+        question: "Khi chạy Jaeger v2 trên Kubernetes với cấu hình tùy chỉnh, cách cung cấp config nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mount YAML config vào container và chạy Jaeger với --config."
+            explanation: "Đúng, cách chuẩn trên Kubernetes là lưu file YAML vào ConfigMap (và thông tin nhạy cảm vào Secret), mount vào Pod rồi khởi chạy binary Jaeger v2 với tham số `--config=/path/to/config.yaml`."
+          - id: B
+            answer: "Đặt mọi pipeline trong annotation của Pod để Jaeger tự đọc."
+            explanation: "Sai, Jaeger v2 không tự đọc toàn bộ cấu hình pipeline YAML từ Kubernetes Pod annotations lúc khởi động."
+          - id: C
+            answer: "Chỉ đặt biến môi trường v1 vì v2 không cần config file."
+            explanation: "Sai, Jaeger v2 dựa vào OpenTelemetry Collector nên bắt buộc sử dụng cấu hình YAML (hoặc URI config provider) qua `--config`."
+          - id: D
+            answer: "Lưu config trong Jaeger UI và để collector tự tải lúc startup."
+            explanation: "Sai, Jaeger UI là giao diện đọc/truy vấn trace, không cung cấp kho lưu trữ cấu hình pipeline cho collector tải về lúc khởi chạy."
+        correctAnswerId: A
+      - index: 10
+        question: "Cổng health check mặc định của Jaeger v2 healthcheckv2 extension là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "HTTP 16686 với endpoint /api/v3 để tra cứu trace."
+            explanation: "Sai, cổng 16686 phục vụ Jaeger Web UI và API truy vấn trace (`/api/v3`), không phải cổng mặc định của `healthcheckv2` extension."
+          - id: B
+            answer: "gRPC 16685 với endpoint QueryService cho client."
+            explanation: "Sai, cổng 16685 là cổng gRPC của dịch vụ Jaeger Query, không phải endpoint kiểm tra sức khỏe của `healthcheckv2`."
+          - id: C
+            answer: "Dùng healthcheckv2 qua HTTP 13133 tại endpoint /status."
+            explanation: "Đúng, extension `healthcheckv2` mặc định lắng nghe trên cổng HTTP `13133` (tương tự `health_check` của OTel Collector) và cung cấp trạng thái các thành phần tại đường dẫn `/status` phục vụ liveness/readiness probe."
+          - id: D
+            answer: "HTTP 4318 với endpoint /v1/traces để nhận OTLP."
+            explanation: "Sai, cổng 4318 với đường dẫn `/v1/traces` là endpoint nhận trace qua giao thức OTLP/HTTP, không phải health check."
+        correctAnswerId: C
+      - index: 11
+        question: "Khi bảo vệ kết nối từ OpenTelemetry SDK tới Jaeger collector, cơ chế nào được hỗ trợ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Basic authentication qua UDP legacy collector."
+            explanation: "Sai, UDP legacy agent/collector không hỗ trợ TLS hay Basic Auth qua HTTP header và không phải giao thức chuẩn của Jaeger v2."
+          - id: B
+            answer: "Mã hóa payload ở SDK nhưng không bảo vệ transport."
+            explanation: "Sai, việc bảo mật kênh truyền giữa SDK và OTLP receiver cần mã hóa ở tầng transport bằng TLS/mTLS."
+          - id: C
+            answer: "TLS hoặc mTLS trên cả OTLP gRPC lẫn OTLP HTTP."
+            explanation: "Đúng, `otlp` receiver trong Jaeger v2 hỗ trợ cấu hình `tls` (bao gồm `cert_file`, `key_file` và `client_ca_file` cho mTLS) trên cả giao thức `grpc` và `http`."
+          - id: D
+            answer: "mTLS chỉ bảo vệ kết nối query tới storage."
+            explanation: "Sai, mTLS hoàn toàn được hỗ trợ ngay ở lớp ingest OTLP receiver để xác thực cả server lẫn client SDK gửi spans tới collector."
+        correctAnswerId: C

@@ -1,0 +1,568 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Xác minh danh tính, nguồn thẩm quyền và phân loại đối tượng"
+    questions:
+      - index: 0
+        question: "Anh/chị xác định mục tiêu, phạm vi và các loại danh tính thuộc chương trình quản lý vòng đời IAM như thế nào?"
+        knowledge: "Phạm vi quản lý vòng đời IAM (IGA/Identity Lifecycle) không chỉ bao gồm nhân viên chính thức mà phải phủ toàn bộ các loại danh tính có quyền truy cập tài nguyên tổ chức: nhân viên toàn thời gian, bán thời gian/thực tập sinh, nhà thầu/đối tác ngoài, tài khoản khách hàng B2B, tài khoản dịch vụ/máy (workload identity), tài khoản khẩn cấp (break-glass) và tài khoản quản trị đặc quyền. Mục tiêu cốt lõi là bảo đảm đúng người/hệ thống có đúng quyền vào đúng thời điểm, thu hồi kịp thời và duy trì dấu vết kiểm toán xuyên suốt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Anh/chị thiết kế quy trình identity proofing cho nhân viên mới từ xa như thế nào để xác minh đúng người trước khi tạo danh tính số?"
+        knowledge: "Identity proofing từ xa (onboarding remote) phải kiểm chứng được sự liên kết giữa con người thực tế và danh tính số trước khi cấp tài khoản/MFA ban đầu: kết hợp đối chiếu giấy tờ tùy thân có kiểm tra sinh trắc học/liveness qua luồng xác minh tin cậy của HR, xác nhận qua video call trực tiếp với người quản lý/HR, giao thiết bị công ty đã nạp cấu hình hoặc mã kích hoạt ban đầu (TAP - Temporary Access Pass) qua kênh tách biệt với email cá nhân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Những bằng chứng và thuộc tính nào đủ tin cậy để xác minh danh tính của nhân viên, nhà thầu và đối tác trong các mức rủi ro khác nhau?"
+        knowledge: "Áp dụng mô hình phân tầng mức bảo đảm danh tính (Identity Assurance Level - NIST SP 800-63A): với tài khoản rủi ro thấp/hạn chế chỉ cần xác minh hợp đồng và kênh email/điện thoại đã đăng ký trước; với nhân viên truy cập hệ thống nội bộ nhạy cảm đòi hỏi đối chiếu giấy tờ định danh chính thức kèm xác minh sinh trắc học hoặc trực tiếp; còn với đối tác/nhà thầu truy cập môi trường đặc quyền phải xác nhận kép từ đại diện pháp nhân đối tác và người bảo trợ nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Anh/chị xác định nguồn dữ liệu có thẩm quyền cho họ tên, mã nhân sự, đơn vị, quản lý trực tiếp và trạng thái làm việc như thế nào?"
+        knowledge: "Thiết lập nguyên tắc Authoritative Source of Truth (SoT): hệ thống HRIS là nguồn có thẩm quyền duy nhất cho danh tính nhân viên (`employeeId`, họ tên, phòng ban, chức danh, `managerId`, ngày bắt đầu/nghỉ việc, trạng thái làm việc); hệ thống quản lý đối tác/VMS là nguồn thẩm quyền cho nhà thầu. IdP và các thư mục doanh nghiệp chỉ đóng vai trò đồng bộ nhận dữ liệu từ SoT (read-only đối với các thuộc tính HR), tuyệt đối không cho sửa tay rời rạc trên IdP gây lệch trạng thái."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị lựa chọn thuộc tính định danh duy nhất ra sao khi một người có thể đổi tên, email, đơn vị hoặc mã nhân sự?"
+        knowledge: "Không bao giờ dùng email, username hay họ tên làm khóa chính nội bộ của danh tính vì các giá trị này thay đổi theo hôn nhân, đổi đơn vị hoặc tái tuyển dụng. Cần gán một Immutable Internal Subject ID (UUID kỹ thuật bất biến do IAM/IdP sinh và giữ vĩnh viễn cho một cá nhân vật lý) liên kết với `externalId` của nguồn HR; ngay cả khi email hay mã nhân sự đổi hoặc người dùng nghỉ rồi quay lại, định danh nội bộ bất biến giúp không ghép nhầm người và không tạo tài khoản mới đè mất lịch sử audit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Anh/chị phát hiện và xử lý hai hồ sơ danh tính bị tạo trùng trong IdP và nhiều ứng dụng đích như thế nào?"
+        knowledge: "Phát hiện trùng lặp dựa trên đối khớp đa thuộc tính (`externalId`, email cá nhân/công việc, số định danh cá nhân đã chuẩn hóa, ngày sinh) trước khi khởi tạo danh tính mới (pre-provisioning matching) và quét reconciliation định kỳ trên IdP cùng ứng dụng đích. Khi phát hiện trùng, không xóa vội bản ghi đang hoạt động mà phải đối chiếu lịch sử audit/sở hữu dữ liệu, chọn một hồ sơ chính (canonical identity), hợp nhất định danh liên kết và vô hiệu hóa an toàn bản ghi dư thừa sau khi chuyển quyền sở hữu tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Anh/chị liên kết danh tính của cùng một cá nhân giữa nhiều tổ chức hoặc tenant mà vẫn giữ đúng ranh giới quản trị ra sao?"
+        knowledge: "Phân tách định danh xác thực gốc (authentication identity tại IdP trung tâm hoặc B2B federation) với ngữ cảnh ủy quyền riêng tại từng tenant/tổ chức (tenant membership & local role profile). Một cá nhân giữ một hồ sơ xác thực nhưng có các bản ghi quyền hạn, trạng thái hoạt động và chu kỳ kiểm soát độc lập ở mỗi tenant: việc nghỉ việc hoặc thu hồi quyền tại tenant A lập tức cắt quyền ở tenant A mà không ảnh hưởng tenant B (hoặc ngược lại khi tắt danh tính gốc)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Anh/chị thiết kế quy trình xác minh lại danh tính khi người dùng mất thiết bị MFA hoặc yêu cầu khôi phục tài khoản như thế nào?"
+        knowledge: "Khôi phục MFA là mục tiêu tấn công social engineering phổ biến nên tuyệt đối không dựa vào câu hỏi bảo mật yếu hay xác nhận qua email đơn thuần. Quy trình chuẩn yêu cầu: dùng mã dự phòng/thiết bị FIDO2 dự phòng đã đăng ký trước, hoặc phải qua xác minh danh tính đa yếu tố ngoài luồng (out-of-band proofing) gồm video call với bộ phận IT/Security đối chiếu giấy tờ + phê duyệt từ quản lý trực tiếp, sau đó cấp mã đăng nhập tạm thời (TAP) có thời hạn rất ngắn và thu hồi toàn bộ phiên cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Anh/chị xử lý danh tính của nhân viên thời vụ, thực tập sinh, nhà thầu và nhân sự nhà cung cấp khác với nhân viên chính thức ra sao?"
+        knowledge: "Gắn thuộc tính phân loại danh tính (`identityType`: `FTE`, `Intern`, `Contractor`, `Vendor`) ngay từ nguồn HR/VMS để áp dụng chính sách vòng đời và truy cập khác biệt: nhà thầu/thực tập sinh mặc định không nhận nhóm quyền nội bộ rộng của nhân viên chính thức, bị giới hạn thiết bị/mạng (ZTA/VDI), bắt buộc có ngày hết hạn hợp đồng ngắn, và được tách rõ tiền tố/nhãn hiển thị để nhân viên nội bộ nhận biết khi chia sẻ tài liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Anh/chị xác định thời hạn hiệu lực và người bảo trợ chịu trách nhiệm cho danh tính của nhà thầu hoặc đối tác như thế nào?"
+        knowledge: "Mọi tài khoản phi nhân viên (nhà thầu, đối tác, tư vấn) bắt buộc phải gắn hai thuộc tính cứng: `sponsorId` (một nhân viên chính thức đang làm việc chịu trách nhiệm giải trình) và `contractEndDate` tối đa (ví dụ tối đa 90–180 ngày trước khi phải gia hạn). Trước khi hết hạn, hệ thống tự động gửi nhắc nhở yêu cầu `sponsor` xác nhận gia hạn; nếu sponsor không phản hồi hoặc chính sponsor nghỉ việc mà chưa chuyển giao bảo trợ, tài khoản đối tác phải tự động vô hiệu hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Giai đoạn Joiner: Kích hoạt, phê duyệt và cấp phát ban đầu"
+    questions:
+      - index: 0
+        question: "Trong giai đoạn Joiner, sự kiện nào từ HR hoặc hệ thống nguồn nên kích hoạt việc tạo danh tính và bắt đầu cấp quyền?"
+        knowledge: "Không nên kích hoạt provisioning ngay từ trạng thái ứng viên (applicant) hay lúc mới gửi thư mời nhận việc vì ứng viên có thể từ chối. Điểm kích hoạt chuẩn là sự kiện `Pre-hire / Confirmed Offer` (đã ký hợp đồng và vượt qua bước kiểm tra lý lịch, kèm ngày bắt đầu `startDate` xác định): hệ thống tạo trước hồ sơ danh tính ở trạng thái `staged/inactive` để chuẩn bị email và thiết bị, nhưng chỉ chuyển sang `active` và cấp quyền truy cập khi tới `startDate` hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Anh/chị xử lý nhân viên có ngày bắt đầu trong tương lai như thế nào để tài khoản chỉ hoạt động đúng thời điểm được phép?"
+        knowledge: "Áp dụng trạng thái `Staged / Pre-active` trong IdP và các hệ thống đích: cho phép cấp phát trước các tài nguyên cần thời gian chuẩn bị (tạo hộp thư, gán thiết bị, cấu hình quyền cơ bản ở trạng thái bị khóa đăng nhập), nhưng khóa cứng khả năng xác thực SSO và chặn phát hành token cho tới mốc `startDate` (có tính đúng múi giờ làm việc của nhân sự). Nếu ứng viên hủy nhận việc trước `startDate` (`No-show`), HR phát sự kiện hủy để tự động thu hồi toàn bộ tài khoản đã chuẩn bị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị xác định bộ quyền tối thiểu ban đầu theo vị trí công việc, đơn vị và địa điểm làm việc ra sao?"
+        knowledge: "Xây dựng chính sách Birthright Access (quyền mặc định tối thiểu khi gia nhập) dựa trên bảng ánh xạ từ các thuộc tính HR chuẩn hóa (`department`, `jobCode/title`, `location`, `employmentType`) sang các gói vai trò cơ bản trong Role Catalog (ví dụ: tài khoản SSO, email, chat, công cụ nội bộ chung của phòng ban). Mọi quyền đặc thù, quyền truy cập dữ liệu nhạy cảm hay quyền quản trị tuyệt đối không nằm trong birthright mà phải qua quy trình yêu cầu và phê duyệt riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Anh/chị phân biệt dữ liệu hồ sơ nhân sự với quyết định phê duyệt quyền truy cập như thế nào để tránh tự động cấp quyền quá mức?"
+        knowledge: "Thuộc tính nhân sự (HR profile như phòng ban, chức danh) là dữ liệu mô tả ngữ cảnh công việc, không phải lệnh cấp toàn quyền; nếu tự động gán quyền cao chỉ dựa vào tên chức danh dễ dẫn đến cấp nhầm quyền rộng (role bloat) khi tên chức danh không chuẩn hóa. Cần tách biệt: HR attribute chỉ quyết định gói birthright tối thiểu an toàn và gợi ý vai trò phù hợp, còn mọi quyền nhạy cảm hoặc ngoài gói cơ bản đều bắt buộc phải có quyết định phê duyệt tường minh từ chủ sở hữu tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị thiết kế luồng phê duyệt quyền cho nhân viên mới giữa quản lý trực tiếp, chủ sở hữu ứng dụng và bộ phận kiểm soát ra sao?"
+        knowledge: "Áp dụng mô hình phê duyệt đa cấp theo mức độ rủi ro của quyền (Risk-Based Approval Workflow): quản lý trực tiếp xác nhận nhu cầu nghiệp vụ (business need — người này thực sự cần quyền để làm việc); chủ sở hữu ứng dụng/dữ liệu (`Application/Data Owner`) xác nhận phạm vi truy cập kỹ thuật phù hợp trên hệ thống mình quản lý; và bộ phận kiểm soát an ninh/tuân thủ tham gia phê duyệt bổ sung (kèm kiểm tra SoD tự động) đối với quyền đặc quyền hoặc dữ liệu cực nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Anh/chị xác định thứ tự tạo tài khoản giữa HR system, IdP, thư mục doanh nghiệp và các ứng dụng phụ thuộc như thế nào?"
+        knowledge: "Thiết lập chuỗi phụ thuộc (provisioning dependency DAG) tất định: HRIS phát sinh bản ghi nguồn -> IdP / Thư mục doanh nghiệp (Directory) khởi tạo danh tính lõi, tạo khóa định danh bất biến và cấp địa chỉ email doanh nghiệp -> Sau khi có định danh và email hợp lệ mới kích hoạt đồng bộ (qua SCIM/API) sang các ứng dụng SaaS/nội bộ phụ thuộc và gắn nhóm quyền SSO. Việc đảm bảo đúng thứ tự tránh lỗi không tìm thấy user hoặc thiếu email khi ứng dụng downstream tạo hồ sơ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Anh/chị kiểm tra việc tài khoản được tạo thành công và đúng thuộc tính trên tất cả hệ thống đích ra sao?"
+        knowledge: "Không chỉ kiểm tra mã HTTP `200/201` lúc gửi lệnh tạo, mà phải thực hiện xác minh vòng kín (Closed-loop Provisioning Verification): đọc lại trạng thái tài khoản từ hệ thống đích (hoặc nhận webhook/SCIM response) đối chiếu sự khớp nhau của `externalId`, `email`, `active status` và danh sách nhóm quyền; kết hợp trạng thái theo dõi trên từng tác vụ provisioning và báo cáo tổng hợp cho IT/HR trước ngày onboarding để kịp thời xử lý lỗi một phần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Giai đoạn Mover: Thay đổi vai trò và chống tích lũy quyền"
+    questions:
+      - index: 0
+        question: "Trong giai đoạn Mover, những thay đổi nào về vị trí, đơn vị, quản lý hoặc loại hợp đồng cần kích hoạt rà soát quyền?"
+        knowledge: "Cần cấu hình bộ lắng nghe thay đổi thuộc tính trọng yếu (Significant Attribute Change Triggers) từ HR/VMS: đổi phòng ban/đơn vị (`department`), đổi chức danh/cấp bậc (`jobTitle`/`jobCode`), đổi người quản lý (`managerId`), chuyển đổi loại hợp đồng (từ nhà thầu sang chính thức hoặc ngược lại), thay đổi địa điểm làm việc/pháp nhân, hoặc chuyển sang dự án mới. Mọi sự kiện này phải tự động tạo quy trình đánh giá/điều chỉnh quyền thay vì chờ tới kỳ review quý/năm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Anh/chị xác định quyền nào cần giữ, quyền nào cần thu hồi và quyền nào cần cấp mới khi nhân viên chuyển sang vai trò khác như thế nào?"
+        knowledge: "Phân loại quyền theo cấu trúc để tính toán chênh lệch (Entitlement Delta): (1) Quyền phổ quát toàn công ty (email, intranet) được giữ lại; (2) Quyền gắn với vai trò/đơn vị cũ (birthright nhóm cũ, quyền ứng dụng phòng ban cũ) phải tự động thu hồi (hoặc đặt cửa sổ chuyển giao ngắn có hạn nếu cần bàn giao); (3) Quyền birthright của vai trò mới được cấp mới; (4) Các quyền yêu cầu riêng lẻ trước đây không thuộc vai trò mới phải đưa vào danh sách yêu cầu quản lý mới xác nhận giữ hay hủy (mặc định là thu hồi nếu không xác nhận)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị xử lý trường hợp nhân viên đồng thời đảm nhiệm hai vai trò hoặc làm việc cho hai đơn vị có phạm vi quyền khác nhau ra sao?"
+        knowledge: "Mô hình hóa rõ trạng thái kiêm nhiệm (`secondaryAssignment` / `dual-hat`) trong dữ liệu nguồn thay vì cấp tay rời rạc, và gắn thời hạn hiệu lực cho vai trò kiêm nhiệm thứ hai. Trước khi kích hoạt đồng thời hai tập quyền, hệ thống bắt buộc chạy kiểm tra xung đột phân tách nhiệm vụ (SoD check — ví dụ kiêm nhiệm cả bộ phận tạo yêu cầu thanh toán lẫn bộ phận phê duyệt chi trả thì phải chặn hoặc tách ngữ cảnh tài khoản); đồng thời áp dụng quy tắc ngữ cảnh khi chọn vai trò để tránh trộn lẫn dữ liệu hai đơn vị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Anh/chị ngăn quyền cũ tích lũy qua nhiều lần chuyển vị trí bằng quy tắc tái đánh giá quyền như thế nào?"
+        knowledge: "Để triệt tiêu tình trạng privilege creep (quyền phình to theo thâm niên), áp dụng cơ chế tái thiết lập quyền sạch theo vai trò (Role-Based Re-baseline / Mover Access Certification): mỗi khi xảy ra sự kiện Mover sang đơn vị hoặc vị trí mới, hệ thống tự động sinh một chiến dịch micro-certification gửi cho quản lý mới và chủ sở hữu ứng dụng với mặc định 'thu hồi mọi quyền cũ không nằm trong role mới sau X ngày nếu không được phê duyệt lại kèm lý do hợp lệ'."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị quản lý việc chuyển danh tính giữa các tenant, công ty con hoặc pháp nhân khác nhau như thế nào để tránh mang theo quyền không còn phù hợp?"
+        knowledge: "Xem việc chuyển công ty con hoặc pháp nhân (Cross-entity / Cross-tenant Transfer) tương đương như một quy trình `Leaver ở thực thể A + Joiner ở thực thể B` về mặt phân quyền: thu hồi toàn bộ nhóm quyền, ứng dụng và dữ liệu thuộc phạm vi pháp nhân/tenant cũ (trừ thông tin nhân sự cơ bản nếu dùng chung danh tính gốc), đồng thời cấp mới từ đầu theo Role Catalog và quy trình phê duyệt của pháp nhân/tenant đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Anh/chị xử lý thay đổi quản lý trực tiếp khi người quản lý cũ vẫn là người phê duyệt các yêu cầu quyền đang chờ như thế nào?"
+        knowledge: "Khi `managerId` thay đổi tại HR, hệ thống quản trị danh tính phải tự động đồng bộ lại danh sách phê duyệt đang mở (in-flight approval reassignment): chuyển toàn bộ yêu cầu cấp quyền, gia hạn nhà thầu và tác vụ access review đang chờ xử lý từ hàng đợi của quản lý cũ sang quản lý mới (hoặc hủy yêu cầu chờ quá lâu để tạo lại theo ngữ cảnh vai trò mới) nhằm tránh việc người quản lý cũ không còn nắm công việc vẫn bấm duyệt quyền sai mục đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Giai đoạn Leaver, nghỉ dài hạn và tái tuyển dụng"
+    questions:
+      - index: 0
+        question: "Trong giai đoạn Leaver, anh/chị xác định thời điểm thu hồi quyền dựa trên ngày nghỉ, thời điểm chấm dứt hợp đồng và yêu cầu nghiệp vụ ra sao?"
+        knowledge: "Phải phân biệt ngày hành chính cuối cùng và thời điểm hiệu lực chấm dứt quyền thực tế (`effectiveTerminationTime` kèm múi giờ): với nghỉ việc thông thường theo kế hoạch, tài khoản và quyền truy cập bị khóa tự động ngay tại giờ kết thúc ngày làm việc cuối cùng; trường hợp nghỉ sớm hơn ngày trả lương hành chính (garden leave), quyền truy cập hệ thống nghiệp vụ phải bị cắt ngay từ ngày ngừng làm việc thực tế chứ không chờ tới ngày chốt hợp đồng trên bảng lương."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Anh/chị tổ chức thu hồi khẩn cấp khi nhân viên bị chấm dứt hợp đồng vì lý do an ninh như thế nào để giảm cửa sổ truy cập còn lại?"
+        knowledge: "Thiết kế luồng Emergency Offboarding / Immediate Kill-Switch tách khỏi chu kỳ đồng bộ HR theo lô hàng đêm: cho phép HR/Security kích hoạt khóa tức thì trên IdP trong vòng vài giây/phút, đồng thời thực thi song song chuỗi hành động: vô hiệu hóa tài khoản gốc, thu hồi toàn bộ phiên SSO/token đang sống (CAE/revocation), đẩy SCIM deprovision khẩn cấp xuống ứng dụng đích, khóa thiết bị/MDM (remote lock/wipe), và cô lập/đổi mật khẩu mọi shared secret hoặc break-glass credential người đó từng tiếp cận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị phối hợp HR, quản lý, IAM và vận hành hệ thống để bảo đảm mọi ứng dụng nhận được sự kiện nghỉ việc như thế nào?"
+        knowledge: "Xây dựng quy trình offboarding điều phối tập trung từ sự kiện HR làm điểm kích hoạt duy nhất: IdP/IGA tự động đẩy lệnh deprovision qua SCIM/API tới mọi ứng dụng tích hợp; đối với các ứng dụng không hỗ trợ tự động hóa (disconnected apps), workflow tự động mở ticket có SLA nghiêm ngặt giao đích danh cho chủ sở hữu ứng dụng/IT vận hành và theo dõi tới khi có xác nhận đóng tài khoản hoàn tất; đồng thời yêu cầu quản lý hoàn thành checklist thu hồi tài sản vật lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Anh/chị phân biệt vô hiệu hóa tài khoản, khóa đăng nhập, xóa tài khoản và lưu trữ hồ sơ danh tính trong từng tình huống ra sao?"
+        knowledge: "Khóa đăng nhập tạm thời (Lock/Suspend) chặn xác thực tạm thời nhưng giữ nguyên cấu trúc quyền và dữ liệu (phù hợp khi nghi ngờ lộ tài khoản, nghỉ phép dài hoặc điều tra sự cố); Vô hiệu hóa (Disable/Deactivate) cắt hoàn toàn quyền truy cập, thu hồi nhóm quyền và phiên hoạt động nhưng giữ lại bản ghi tài khoản ở trạng thái tắt để phục vụ kiểm toán/gắn tên tác giả lịch sử; Xóa tài khoản (Delete) loại bỏ hoàn toàn bản ghi khi hết thời hạn lưu giữ hoặc theo yêu cầu xóa hợp lệ (chỉ thực hiện sau giai đoạn lưu trữ kiểm toán)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị xử lý mailbox, dữ liệu công việc, quyền sở hữu tài liệu và phê duyệt đang chờ của người rời tổ chức như thế nào?"
+        knowledge: "Trước hoặc ngay khi deprovision tài khoản, quy trình offboarding phải xử lý chuyển giao tài sản nghiệp vụ có kiểm soát: chuyển quyền sở hữu tài liệu/thư mục dùng chung, lịch họp định kỳ và dự án sang người quản lý hoặc người kế nhiệm (tránh làm mất quyền truy cập của nhóm hoặc bỏ sót tài liệu); thiết lập trả lời tự động/chuyển tiếp mailbox có thời hạn (hoặc lưu trữ archive phục vụ tuân thủ/legal hold); và chuyển hướng mọi tác vụ phê duyệt đang mở sang quản lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Anh/chị bảo đảm phiên SSO, refresh token, API token, SSH key và session đang hoạt động bị thu hồi hoặc hết hiệu lực ra sao?"
+        knowledge: "Vô hiệu hóa tài khoản ở IdP đơn thuần không tự động đá người dùng ra khỏi các ứng dụng đang giữ session cookie hoặc access token còn hạn. Cần kết hợp nhiều lớp: phát lệnh thu hồi toàn bộ phiên và `refresh token` tại IdP, gửi sự kiện Universal Logout / Back-Channel Logout / Continuous Access Evaluation (CAE) tới các ứng dụng SSO, rà soát thu hồi PAT/API token cá nhân và xóa SSH public key/certificate người dùng trên hệ thống hạ tầng và Git/CI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Anh/chị thiết kế quy trình tái tuyển dụng một người đã từng làm việc tại tổ chức như thế nào để khôi phục đúng danh tính mà không khôi phục quyền cũ một cách mù quáng?"
+        knowledge: "Khi tái tuyển dụng (Rehire), đối chiếu nhận diện cá nhân để tái sử dụng định danh bất biến nội bộ (tránh tạo hai hồ sơ trùng trong lịch sử audit), nhưng tuyệt đối tách rời định danh với lịch sử quyền cũ: phải xóa sạch toàn bộ nhóm quyền, ngoại lệ và vai trò đặc quyền trước đây trước khi kích hoạt lại, và cho chạy lại quy trình Joiner sạch từ đầu theo vị trí công việc mới (chỉ cấp birthright mới và yêu cầu phê duyệt mới hoàn toàn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Anh/chị xử lý danh tính trong thời gian nghỉ dài hạn, nghỉ thai sản hoặc tạm đình chỉ công việc như thế nào để quyền phù hợp với trạng thái hiện tại?"
+        knowledge: "Đưa trạng thái `Leave of Absence (LOA)` và `Suspended` từ HR vào máy trạng thái IAM: trong thời gian nghỉ dài hạn hoặc đình chỉ, tạm khóa quyền truy cập vào hệ thống nghiệp vụ nhạy cảm, VPN và đặc quyền quản trị để giảm bề mặt tấn công khi tài khoản không được giám sát sử dụng hàng ngày (có thể giữ quyền hạn chế vào cổng nhân sự xem bảng lương nếu là nghỉ phép hợp lệ). Khi kết thúc kỳ nghỉ (`Return from Leave`), yêu cầu kích hoạt lại và rà soát lại quyền trước khi mở quyền nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Đồng bộ từ HR sang IdP và đối soát dữ liệu danh tính"
+    questions:
+      - index: 0
+        question: "Anh/chị xác định nguồn sự thật khi dữ liệu HR, IdP và hệ thống quản lý nhà thầu có trạng thái mâu thuẫn như thế nào?"
+        knowledge: "Xây dựng phân cấp thẩm quyền rõ ràng theo từng loại thuộc tính và đối tượng: HRIS là nguồn sự thật tối cao cho nhân viên, VMS cho nhà thầu; khi IdP hoặc ứng dụng đích có trạng thái mâu thuẫn (ví dụ HR báo đã nghỉ việc nhưng IdP vẫn `active`), hệ thống đối soát phải tin trạng thái thắt chặt hơn theo nguyên tắc fail-safe (ưu tiên trạng thái vô hiệu hóa/thu hồi quyền trước), đóng băng đồng bộ ghi đè mù quáng và đẩy cảnh báo bất thường cho quản trị viên IAM + HR xác minh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Anh/chị thiết kế trigger từ HR đến IdP sao cho sự kiện đến trễ, lặp lại hoặc sai thứ tự không tạo ra quyền truy cập không mong muốn ra sao?"
+        knowledge: "Mọi sự kiện đồng bộ từ HR cần mang `eventVersion` / `sequenceNumber` hoặc `effectiveTimestamp` rõ ràng để IdP xử lý theo thứ tự nhân quả (state ordering): bỏ qua sự kiện cũ hơn trạng thái hiện tại đã xử lý (tránh sự kiện Joiner/Mover đến trễ ghi đè mở lại tài khoản vừa Leaver), thiết kế xử lý idempotent cho message lặp lại, và sử dụng khóa tuần tự theo `personId` (partition key trên message queue) để các thay đổi của cùng một người không chạy đua song song."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị xử lý trường hợp HR phát sự kiện thay đổi nhưng thiếu mã nhân viên, đơn vị hoặc ngày hiệu lực như thế nào?"
+        knowledge: "Áp dụng lớp kiểm tra hợp lệ đầu vào (Schema & Business Rule Validation Gate) trước khi đẩy thay đổi vào IdP: từ chối tự động mọi payload thiếu khóa định danh bất biến (`employeeId`) hoặc thiếu trường bắt buộc phục vụ phân quyền (`department`, `status`, `effectiveDate`), đẩy bản ghi lỗi vào khu vực cách ly (quarantine/error queue) kèm cảnh báo ngay cho nhóm vận hành HR sửa dữ liệu gốc — tuyệt đối không dùng giá trị mặc định tùy tiện hoặc đoán ghép theo tên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Anh/chị bảo đảm quy trình provisioning có thể retry an toàn và không tạo nhiều tài khoản cho cùng một sự kiện như thế nào?"
+        knowledge: "Áp dụng cơ chế Idempotent Provisioning: gắn `correlationId`/`idempotencyKey` cho mỗi yêu cầu cấp phát và thực hiện bước tra cứu trước bằng thuộc tính bất biến (`externalId` hoặc `immutableId`) tại hệ thống đích trước khi gọi lệnh `CREATE`. Nếu hệ thống đích hỗ trợ `PUT`/upsert theo `externalId` hoặc kiểm tra xung đột duy nhất (`409 Conflict` chuyển sang đối khớp và `PATCH` cập nhật), các lần retry sau lỗi mạng sẽ cập nhật đúng tài khoản duy nhất thay vì tạo bản sao trùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị đối soát định kỳ giữa danh tính ở nguồn có thẩm quyền, IdP và các ứng dụng đích bằng cách nào để phát hiện sai lệch?"
+        knowledge: "Chạy tác vụ đối soát toàn phần (Full Identity Reconciliation) theo lịch cố định (hàng ngày/hàng tuần): kéo ảnh chụp trạng thái thực tế của toàn bộ tài khoản từ ứng dụng đích, so khớp với danh tính trong IdP và nguồn HR để phát hiện bốn loại sai lệch (drift): tài khoản mồ côi không có ở nguồn, tài khoản nguồn đã nghỉ việc nhưng đích vẫn `active`, sai lệch thuộc tính (`department`, `manager`), và quyền/nhóm phát sinh trực tiếp ngoài luồng quản trị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Anh/chị xác định khi nào nên dùng provisioning theo sự kiện và khi nào cần reconciliation theo lịch để kiểm soát tính đầy đủ?"
+        knowledge: "Event-driven provisioning (webhook/CDC/real-time queue) bắt buộc phải dùng cho các sự kiện nhạy cảm về thời gian như Leaver khẩn cấp, khóa tài khoản hoặc Mover đổi quyền để rút ngắn cửa sổ rủi ro xuống vài giây/phút. Scheduled reconciliation (theo giờ/ngày) không thay thế được phản ứng tức thời nhưng lại tối quan trọng để vá các sự kiện bị rơi rớt, lỗi mạng hoặc thay đổi thủ công trực tiếp trên ứng dụng đích — kết hợp cả hai tạo thành mô hình đồng bộ tin cậy (hybrid sync)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Anh/chị phân tích nguyên nhân khi một ứng dụng đích không nhận được thay đổi nhóm hoặc trạng thái tài khoản từ IdP như thế nào?"
+        knowledge: "Truy vết theo chuỗi đồng bộ từ đầu tới cuối qua `correlationId`: (1) Kiểm tra nguồn HR có phát sự kiện đúng schema hay bị chặn ở validation gate; (2) Kiểm tra quy tắc ánh xạ/biểu thức lọc (scoping rule) trong IdP có loại nhầm user/nhóm hay không; (3) Kiểm tra provisioning log/DLQ của connector (lỗi token SCIM hết hạn, lỗi `429` rate limit, lỗi validation thuộc tính ở phía đích như username trùng hoặc thiếu trường bắt buộc); (4) Kiểm tra ở ứng dụng đích xem cơ chế sync có bị ghi đè bởi cấu hình cục bộ hay cache phiên cũ không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Chuẩn hóa cấp phát với SCIM"
+    questions:
+      - index: 0
+        question: "Anh/chị lựa chọn SCIM cho hệ thống provisioning dựa trên khả năng hỗ trợ, phạm vi thuộc tính và yêu cầu vận hành nào?"
+        knowledge: "SCIM 2.0 (RFC 7643/7644) là chuẩn REST/JSON mở giúp chuẩn hóa vòng đời User và Group giữa IdP với hàng loạt ứng dụng SaaS/nội bộ mà không phải viết connector riêng lẻ. Khi đánh giá lựa chọn, cần xem xét ứng dụng đích có hỗ trợ đầy đủ cả User lẫn Group endpoints, hỗ trợ `PATCH` và lọc truy vấn (`filter` theo `externalId`), có đáp ứng các thuộc tính mở rộng (Enterprise User Extension cho `employeeNumber`, `department`, `manager`), và giới hạn rate limit chịu tải khi sync quy mô lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Anh/chị thiết kế ánh xạ thuộc tính giữa HR, IdP và SCIM resource để tránh nhầm lẫn giữa username, email và immutable identifier như thế nào?"
+        knowledge: "Phân tách rạch ròi ba trường trong SCIM User schema: `id` (do server SCIM đích tự sinh), `externalId` (bắt buộc ánh xạ tới khóa bất biến từ IdP/HR làm cầu nối liên kết), và `userName`/`emails` (định danh đăng nhập có thể thay đổi theo chính sách). Cần cấu hình quy tắc đối khớp (matching precedence) ưu tiên `externalId` trước `userName`/`emails` để khi nhân viên đổi họ tên hoặc email công ty, SCIM cập nhật đúng tài khoản hiện hữu chứ không tạo nhầm tài khoản thứ hai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị quản lý vòng đời group membership qua SCIM như thế nào khi nhóm là cơ sở cấp quyền cho nhiều ứng dụng?"
+        knowledge: "Đẩy các nhóm chuẩn hóa theo vai trò/chức năng (role groups) từ IdP xuống ứng dụng đích qua SCIM `/Groups` và hạn chế chỉ đồng bộ đúng các nhóm mà ứng dụng đó thực sự sử dụng (app-scoped group push) để giảm nhiễu và tải API. Mọi thay đổi thêm/bớt thành viên trong giai đoạn Mover/Leaver phải dùng thao tác `PATCH` tăng dần (`add`/`remove` từng `member.value`) thay vì ghi đè toàn bộ mảng thành viên nếu nhóm có hàng nghìn người dùng, đồng thời đối soát định kỳ danh sách thành viên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Anh/chị đánh giá tác động của SCIM PATCH và thay thế thuộc tính toàn phần đối với các thuộc tính do nhiều hệ thống cùng quản lý ra sao?"
+        knowledge: "`PUT` thay thế toàn bộ resource nên cực kỳ nguy hiểm nếu ứng dụng đích chứa thêm các thuộc tính cục bộ không do IdP quản lý (chẳng hạn tùy chọn người dùng hoặc vai trò phụ chỉ có ở app) — lệnh `PUT` từ IdP sẽ xóa sạch các giá trị đó. `PATCH` chỉ cập nhật đúng đường dẫn thuộc tính thay đổi nhưng đòi hỏi server đích tuân thủ đúng đặc tả đường dẫn và bộ lọc SCIM; ngoài ra với thuộc tính chia sẻ quyền sở hữu, phải định rõ hệ thống nào là master cho từng field (attribute-level authority)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị xử lý lỗi SCIM một phần, giới hạn tốc độ và phản hồi không nhất quán để tránh trạng thái tài khoản nửa được cấp quyền như thế nào?"
+        knowledge: "Vì SCIM không có giao dịch phân tán giữa tạo User (`POST /Users`) và gán vào nhiều Group (`PATCH /Groups`), một chuỗi thao tác có thể lỗi giữa chừng do `429 Too Many Requests` hoặc timeout. Cần triển khai retry với exponential backoff tôn trọng `Retry-After` header, đánh dấu trạng thái provisioning chi tiết (`PARTIAL_FAILURE`) thay vì coi là thành công, chặn kích hoạt/thông báo hoàn tất cho user nếu nhóm cốt lõi chưa gán xong, và cho reconciliation chạy bù phần còn thiếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Anh/chị xác định hành vi deprovision qua SCIM khi người dùng bị vô hiệu hóa, xóa mềm hoặc cần giữ dữ liệu phục vụ kiểm toán ra sao?"
+        knowledge: "Tùy theo chính sách ứng dụng và nghĩa vụ giữ dấu vết kiểm toán: thông thường thao tác Leaver trước tiên gửi `PATCH` đặt `active: false` (vô hiệu hóa đăng nhập, thu hồi quyền và giải phóng license nhưng vẫn bảo toàn lịch sử người tạo tài liệu/ticket cho audit); chỉ gửi lệnh `DELETE /Users/{id}` khi ứng dụng cần xóa hẳn tài khoản hoặc khi hết hạn retention/có yêu cầu xóa dữ liệu cá nhân hợp lệ (và cần kiểm tra xem `DELETE` ở app đích là xóa mềm hay xóa vĩnh viễn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Anh/chị bảo vệ credential và quyền của SCIM client như thế nào để một connector bị lộ không thể thay đổi danh tính ngoài phạm vi được giao?"
+        knowledge: "SCIM endpoint nắm quyền tạo/sửa/xóa tài khoản hàng loạt nên có mức rủi ro rất cao. Cần bảo vệ bằng: dùng OAuth 2.0 client credentials token ngắn hạn hoặc mTLS thay cho bearer token tĩnh vô thời hạn; giới hạn IP allowlist giữa IdP và SCIM server; áp dụng nguyên tắc least privilege cho SCIM service client (chỉ được quản lý nhóm user/group thuộc phạm vi tích hợp đó, tuyệt đối không cho phép SCIM client sửa đổi tài khoản break-glass hay gán vai trò Super Admin của ứng dụng); và giám sát anomaly khi số lượng lệnh xóa/tạo tăng đột biến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Liên kết danh tính và phiên đăng nhập qua SSO"
+    questions:
+      - index: 0
+        question: "Anh/chị thiết lập trust giữa IdP và ứng dụng nhận SSO như thế nào để chỉ chấp nhận đúng issuer, audience và chữ ký hợp lệ?"
+        knowledge: "Thiết lập niềm tin liên kết (Federated Trust) bằng trao đổi metadata rõ ràng: cấu hình cố định `issuer` (`entityID` trong SAML hoặc `iss` URL trong OIDC) và tập khóa công khai xác minh chữ ký (X.509 certificate trong SAML metadata hoặc `jwks_uri` trong OIDC, tuyệt đối không chấp nhận token chưa ký `alg=none` hay khóa tự nhúng trong token). Ứng dụng bắt buộc kiểm tra chặt `Audience` (`aud` / `<AudienceRestriction>`) khớp chính xác với định danh của chính ứng dụng mình để ngăn token cấp cho ứng dụng A bị tái sử dụng sang ứng dụng B."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Anh/chị đánh giá những điều kiện nào cần kiểm tra trong SAML assertion hoặc OIDC token trước khi thiết lập phiên đăng nhập?"
+        knowledge: "Trước khi tạo phiên ứng dụng từ phản hồi SSO, phải kiểm tra đầy đủ bộ xác thực giao thức: chữ ký số hợp lệ trên toàn bộ assertion/ID token (với SAML phải chống XML Signature Wrapping bằng cách kiểm tra chữ ký bao phủ đúng phần tử gốc assertion); khớp `issuer` và `audience`; kiểm tra cửa sổ thời gian hiệu lực (`exp`/`NotOnOrAfter`, `nbf`/`NotBefore`, `iat` kèm clock skew nhỏ); xác minh `nonce`/`state` (OIDC) hoặc `InResponseTo` (SAML SP-initiated) để chống CSRF và replay; và kiểm tra trạng thái mức xác thực `acr`/`amr` (đã qua MFA nếu ứng dụng yêu cầu)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị lựa chọn và quản lý thuộc tính subject ổn định qua SSO như thế nào để tránh ghép nhầm hai tài khoản khi email hoặc username thay đổi?"
+        knowledge: "Sử dụng định danh bất biến (Immutable Subject Identifier) như `sub` (trong OIDC) hoặc `NameID` dạng `persistent`/gắn với `immutableId` từ IdP làm khóa liên kết SSO tại ứng dụng. Tuyệt đối không dùng trường `email` ( vốn có thể bị đổi hoặc tái cấp phát cho nhân viên mới cùng tên trong tương lai) làm khóa duy nhất để ánh xạ tài khoản SSO, tránh lỗ hổng chiếm tài khoản người tiền nhiệm khi tái sử dụng email."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Anh/chị xử lý account linking khi người dùng đã có tài khoản cục bộ rồi mới đăng nhập qua IdP như thế nào để ngăn chiếm đoạt tài khoản?"
+        knowledge: "Không bao giờ tự động gộp (auto-merge/auto-link) tài khoản cục bộ đã tồn tại chỉ dựa vào việc trùng địa chỉ email trong phản hồi SSO chưa được xác minh quyền sở hữu (nguy cơ pre-account hijacking nếu IdP hoặc người tạo trước đó tự đăng ký email chưa verify). Chỉ liên kết tài khoản cục bộ với danh tính IdP khi: (1) Chủ sở hữu tài khoản cục bộ đăng nhập xác thực vào tài khoản cũ trước rồi chủ động bấm liên kết với IdP; hoặc (2) Email tại cả hai phía đều đã được xác minh chặt chẽ bởi nguồn tin cậy doanh nghiệp (verified corporate domain ownership)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị đánh giá rủi ro của Just-in-Time provisioning so với provisioning có phê duyệt trước như thế nào?"
+        knowledge: "Just-in-Time (JIT) provisioning tạo tài khoản ngay lần đầu người dùng đăng nhập SSO thành công, giúp giảm công sức vận hành đồng bộ trước nhưng mang lại nhiều rủi ro: không thu hồi tài khoản kịp khi người dùng rời tổ chức (vì JIT chỉ chạy lúc đăng nhập chứ không có sự kiện Leaver đẩy xuống), dễ tạo tài khoản thừa cho bất kỳ ai được gán nhầm quyền SSO vào app, và khó kiểm soát phê duyệt trước hay cấp license. Với hệ thống nhạy cảm hoặc cần audit Leaver tức thì, cần ưu tiên SCIM provisioning có kiểm soát kết hợp chính sách phê duyệt trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Anh/chị quản lý group claims và role claims trong token ra sao khi người dùng có số lượng nhóm lớn hoặc quyền vừa thay đổi?"
+        knowledge: "Nhồi toàn bộ hàng trăm nhóm vào JWT/SAML assertion làm phình kích thước HTTP header (vượt giới hạn 4KB–8KB của proxy/browser, gây token overage/lỗi đăng nhập) và khiến quyền mới thay đổi không có hiệu lực cho tới khi token hết hạn hoặc user đăng nhập lại. Giải pháp chuẩn là chỉ đưa vào token tập vai trò/nhóm đã lọc riêng cho ứng dụng đó (app-filtered claims) hoặc dùng ID rút gọn; với quyền thay đổi thường xuyên hay quá lớn, chỉ giữ định danh `sub` trong token và để ứng dụng tra cứu quyền thời gian thực qua SCIM sync cục bộ hoặc UserInfo/PDP API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Anh/chị bảo đảm thay đổi trạng thái người dùng tại IdP được phản ánh lên các phiên SSO đang tồn tại như thế nào?"
+        knowledge: "Mặc định phiên ứng dụng cục bộ sau SSO vẫn sống độc lập kể cả khi user bị khóa ở IdP. Để đồng bộ thu hồi phiên kịp thời, cần kết hợp: giảm thời hạn phiên ứng dụng và access token, triển khai OIDC Back-Channel Logout / Front-Channel Logout hoặc SAML Single Logout (SLO) khi có sự kiện đăng xuất/thu hồi, và áp dụng Continuous Access Evaluation (CAE) / Shared Signals Framework (SSF) để IdP đẩy ngay tín hiệu `session-revoked` hoặc `credential-change` buộc ứng dụng chấm dứt phiên đang hoạt động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Anh/chị phân biệt xác thực qua SSO với quyết định cấp quyền trên từng ứng dụng và từng tài nguyên như thế nào?"
+        knowledge: "SSO chỉ thực hiện bước Authentication (chứng minh danh tính chủ thể thông qua IdP tin cậy) và có thể kiểm tra điều kiện truy cập cấp ứng dụng (ai được phép đăng nhập vào app này). Quyết định cấp quyền chi tiết (Authorization — người dùng được xem dự án nào, sửa bản ghi nào, phê duyệt giao dịch bao nhiêu tiền) vẫn thuộc trách nhiệm của tầng phân quyền bên trong từng ứng dụng dựa trên vai trò, thuộc tính và chính sách cấp đối tượng, tuyệt đối không mặc nhiên tin mọi user SSO đều có quyền sử dụng toàn bộ chức năng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Mô hình phân quyền RBAC, ABAC và phân tách nhiệm vụ"
+    questions:
+      - index: 0
+        question: "Anh/chị xây dựng role catalog và quy tắc gán vai trò theo công việc để giảm role explosion như thế nào?"
+        knowledge: "Role explosion xảy ra khi tạo vai trò riêng lẻ cho từng người dùng hoặc từng tổ hợp ngoại lệ nhỏ. Để kiểm soát, xây dựng Role Catalog theo cấu trúc hai tầng: tách Business Roles (vai trò nghiệp vụ gắn với chức danh/vị trí công việc, do HR/Business định nghĩa) và IT/Technical Entitlements (nhóm quyền kỹ thuật trên từng ứng dụng). Thực hiện role mining trên quyền hiện có để chuẩn hóa các gói quyền chung lõi, còn các nhu cầu đặc thù hiếm gặp xử lý bằng mô hình xin quyền bổ sung theo yêu cầu hoặc chuyển sang điều kiện thuộc tính ABAC thay vì đẻ thêm hàng trăm role tĩnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Anh/chị xác định và kiểm soát xung đột phân tách nhiệm vụ khi một người có nhiều vai trò nhạy cảm ra sao?"
+        knowledge: "Xây dựng ma trận quy tắc Segregation of Duties (SoD) liệt kê các cặp quyền xung đột không được phép cùng nằm trên một chủ thể (ví dụ: 'tạo nhà cung cấp' vs 'duyệt thanh toán'; 'viết code' vs 'tự duyệt merge & deploy production'; 'tạo tài khoản' vs 'duyệt kiểm toán'). Tích hợp kiểm tra SoD mang tính phòng ngừa (preventive check — chặn tự động ngay lúc gửi yêu cầu gán quyền/Mover) và mang tính phát hiện (detective check — quét định kỳ toàn bộ người dùng hiện tại, yêu cầu khắc phục hoặc áp dụng kiểm soát bù trừ có phê duyệt giới hạn thời gian)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị xử lý quyền phát sinh trực tiếp ngoài role catalog như thế nào để phát hiện và đưa chúng về mô hình quản trị chuẩn?"
+        knowledge: "Các quyền gán tay trực tiếp trong ứng dụng đích (out-of-band / ad-hoc entitlements) phá vỡ mô hình RBAC và dễ bị bỏ sót khi Mover/Leaver. Cần bật reconciliation định kỳ đối chiếu danh sách quyền thực tế tại ứng dụng với trạng thái chuẩn trong IGA để gắn cờ mọi quyền ngoài danh mục (`unmanaged/direct assignment`), phân tích tần suất sử dụng để hoặc thu hồi ngay nếu dư thừa, hoặc đóng gói chuẩn hóa vào Role Catalog có owner và luồng phê duyệt hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Anh/chị kết hợp RBAC với thuộc tính như phòng ban, địa điểm, loại hợp đồng và mức phân loại dữ liệu trong ABAC ra sao?"
+        knowledge: "Mô hình kết hợp RBAC + ABAC dùng RBAC để xác định tập hành động chức năng theo vai trò (ví dụ `Support_Agent` được phép xem ticket), và dùng quy tắc ABAC để thu hẹp phạm vi theo ngữ cảnh thuộc tính (`subject.department == resource.department`, `subject.region == resource.dataResidency`, `subject.employmentType == 'FTE'` mới được xem dữ liệu `Confidential`). Cách kết hợp này giảm đáng kể số lượng role phải tạo theo từng khu vực/phòng ban."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị xác định nguồn tin cậy và thời điểm cập nhật của thuộc tính dùng trong chính sách ABAC như thế nào?"
+        knowledge: "Mọi thuộc tính dùng để ra quyết định ABAC (như `department`, `clearanceLevel`, `employmentStatus`, `deviceCompliance`) phải được khai báo rõ nguồn thẩm quyền (Policy Information Point - PIP tin cậy như HRIS, MDM, Data Catalog) chứ không lấy từ input của client. Cần xác định rõ SLA đồng bộ thuộc tính (near real-time cho trạng thái khóa/mức độ tuân thủ thiết bị; theo sự kiện cho phòng ban/vị trí) để thuộc tính cũ trong cache không cho phép truy cập sai chính sách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Anh/chị xử lý quyết định phân quyền khi thuộc tính chủ thể hoặc tài nguyên bị thiếu, cũ hoặc không thể xác minh ra sao?"
+        knowledge: "Áp dụng nguyên tắc Fail-Closed (Default-Deny) khi dữ liệu thuộc tính đầu vào của bộ đánh giá chính sách ABAC bị thiếu (`null`), quá hạn làm mới (stale beyond max age) hoặc dịch vụ cung cấp thuộc tính gặp sự cố không thể xác minh. Tuyệt đối không mặc định coi giá trị thiếu là hợp lệ hay bỏ qua điều kiện kiểm tra; hệ thống phải từ chối truy cập với thông báo chuẩn hóa và kích hoạt cảnh báo thiếu metadata để khắc phục dữ liệu nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Anh/chị kiểm tra chính sách quyền theo ngữ cảnh thời gian, thiết bị, vị trí và mức độ nhạy cảm của hành động như thế nào?"
+        knowledge: "Triển khai kiểm soát truy cập thích ứng theo ngữ cảnh (Context-Aware / Conditional Access): kết hợp tín hiệu thời gian thực lúc yêu cầu truy cập như trạng thái thiết bị được quản lý và đạt chuẩn bảo mật (MDM compliant), vị trí/mạng nguồn (IP tin cậy, phát hiện impossible travel), khung giờ làm việc cho phép (đối với nhân sự hỗ trợ/nhà thầu) và mức độ nhạy cảm của thao tác để tự động từ chối hoặc yêu cầu nâng mức xác thực (step-up MFA/FIDO2) trước khi thực thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Quản lý danh tính máy, tài khoản dịch vụ và quyền đặc quyền"
+    questions:
+      - index: 0
+        question: "Anh/chị quản lý danh tính máy, service account và workload identity khác với danh tính con người như thế nào?"
+        knowledge: "Danh tính máy (Non-Human Identity - NHI: service account, bot, CI/CD runner, workload identity) không có hồ sơ HR, không thể dùng MFA tương tác và thường chạy tự động 24/7 ở tần suất cao. Vì vậy không thể áp dụng luồng Joiner-Mover-Leaver theo HR hay khóa khi vắng người đăng nhập thông thường; thay vào đó vòng đời phải gắn chặt với vòng đời ứng dụng/dịch vụ (service registry), bắt buộc có chủ sở hữu là con người/nhóm rõ ràng, phạm vi quyền tối thiểu tuyệt đối và cơ chế xác thực mật mã tự động không tương tác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Anh/chị xác định owner, mục đích, phạm vi quyền và ngày hết hạn cho từng service account ra sao?"
+        knowledge: "Mỗi service account khi đăng ký tạo mới (qua quy trình IAM/IaC có phê duyệt) bắt buộc phải khai báo đầy đủ metadata trong sổ quản lý NHI: `ownerGroup` (gắn với nhóm kỹ thuật thay vì một cá nhân dễ nghỉ việc), `purpose` & hệ thống nguồn/đích sử dụng, bộ quyền tối thiểu (`least-privilege scopes` chỉ đúng tài nguyên cần gọi), môi trường (`dev`/`staging`/`prod`) và `review/expiration date` để buộc tái xác nhận định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị phát hiện service account không còn owner hoặc không còn workload sử dụng như thế nào?"
+        knowledge: "Liên kết bảng sở hữu service account với hệ thống quản lý vòng đời nhân sự/nhóm: nếu toàn bộ thành viên trong `ownerGroup` hoặc chủ sở hữu cá nhân rời tổ chức (Leaver), cảnh báo ngay lập tức để chuyển giao sở hữu sang người quản lý/nhóm kế nhiệm thay vì để tài khoản vô chủ. Đồng thời thu thập telemetry lần sử dụng token/credential gần nhất (`lastUsedAt`) đối chiếu với danh sách workload đang chạy thực tế để phát hiện các service account không còn phát sinh traffic (dormant NHI) và lập kế hoạch vô hiệu hóa an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Anh/chị lựa chọn giữa secret dài hạn, chứng chỉ và credential ngắn hạn cho workload identity dựa trên những yếu tố nào?"
+        knowledge: "Ưu tiên cao nhất cho Workload Identity Federation / Short-lived Credentials (như OIDC token exchange từ CI/CD/Kubernetes, cloud IAM roles, SPIFFE/SPIRE mTLS certificate sống vài phút/giờ) vì chúng tự động hết hạn, không cần lưu bí mật tĩnh trên đĩa hay trong config và giảm thiểu thiệt hại nếu bị lộ. Chứng chỉ mTLS trung hạn phù hợp hạ tầng nội bộ hỗ trợ auto-rotation; chỉ chấp nhận API key/secret dài hạn cho hệ thống đối tác cũ không hỗ trợ federation, kèm kiểm soát bù trừ chặt (IP allowlist, secret vault, cảnh báo sử dụng bất thường)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị tự động xoay vòng secret, certificate và credential của workload như thế nào để tránh gián đoạn dịch vụ?"
+        knowledge: "Áp dụng mô hình Dual-Credential / Overlapping Validity kết hợp công cụ quản lý bí mật tự động (Secret Manager / Vault Dynamic Secrets / cert-manager): tạo phiên bản secret hoặc chứng chỉ mới song song trong khi phiên bản cũ vẫn còn hiệu lực một khoảng chuyển tiếp (grace period), đẩy hoặc để workload tự nạp động cấu hình mới (hot-reload hoặc khởi động lại theo rolling update), giám sát xác nhận không còn workload nào dùng phiên bản cũ rồi mới thu hồi secret cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Anh/chị ngăn service account dùng chung cho nhiều ứng dụng hoặc nhiều môi trường làm mất khả năng truy vết ra sao?"
+        knowledge: "Áp dụng nguyên tắc `1 Workload / 1 Environment = 1 Identity`: mỗi dịch vụ ở mỗi môi trường riêng biệt (`staging` vs `production`) phải sở hữu một danh tính độc lập. Việc tách riêng vừa giúp phân quyền chính xác tối thiểu, vừa ngăn chặn rủi ro một lỗ hổng ở staging làm lộ quyền truy cập dữ liệu production, vừa bảo đảm audit log phân biệt rõ hành động do dịch vụ nào thực hiện để có thể thu hồi riêng từng dịch vụ khi gặp sự cố mà không làm sập toàn hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Anh/chị kiểm soát việc service account có quyền tương tác đăng nhập như người dùng hoặc truy cập giao diện quản trị như thế nào?"
+        knowledge: "Cấm tuyệt đối service account có khả năng đăng nhập tương tác (interactive login) qua cổng SSO, SSH shell hay giao diện web quản trị: tắt thiết lập mật khẩu đăng nhập người dùng (`passwordless / non-interactive`), chặn loại tài khoản máy ở chính sách Conditional Access của IdP, tách riêng namespace hoặc thuộc tính `accountType=SERVICE`, và kích hoạt cảnh báo bảo mật mức cao ngay lập tức nếu phát hiện lưu lượng trình duyệt/interactive sử dụng credential của service account."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Anh/chị thiết kế quy trình cấp quyền đặc quyền theo thời hạn và theo nhu cầu phát sinh như thế nào?"
+        knowledge: "Loại bỏ quyền quản trị thường trực (Zero Standing Privileges) bằng cơ chế Just-in-Time (JIT) Privileged Access Management (PAM): bình thường kỹ sư chỉ có tài khoản quyền chuẩn hàng ngày; khi cần xử lý sự cố hoặc bảo trì, họ gửi yêu cầu nâng quyền gắn với mã ticket/sự cố hợp lệ, phạm vi tài nguyên hẹp và thời hạn sống ngắn (ví dụ 1–4 giờ). Sau khi qua phê duyệt (tự động với ticket khẩn cấp đã xác minh hoặc duyệt bởi đồng nghiệp) và step-up MFA, hệ thống cấp quyền tạm thời, ghi nhận phiên làm việc và tự động thu hồi khi hết giờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Anh/chị kiểm soát tài khoản break-glass ra sao để vừa sẵn sàng khi IdP gặp sự cố vừa có thể kiểm toán sau sử dụng?"
+        knowledge: "Tài khoản break-glass (khẩn cấp tối cao) dùng khi hệ thống SSO/IdP bị sập không đăng nhập được bình thường nên phải là tài khoản cục bộ độc lập không phụ thuộc IdP ngoài, được bảo vệ bằng mật khẩu cực dài + MFA vật lý cất trong két sắt/vault chia tách theo quy trình mở niêm phong (dual-custody). Hệ thống giám sát phải cấu hình cảnh báo khẩn cấp (real-time alert tới SOC/CISO) mỗi khi tài khoản này được đăng nhập hoặc truy xuất từ vault, bắt buộc giải trình hậu kiểm và xoay vòng mật khẩu ngay sau mỗi lần sử dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Rà soát quyền định kỳ và xử lý tài khoản tồn dư"
+    questions:
+      - index: 0
+        question: "Anh/chị tổ chức access review định kỳ theo mức độ rủi ro, loại tài khoản và độ nhạy cảm của quyền như thế nào?"
+        knowledge: "Không rà soát tất cả tài khoản theo cùng một tần suất gây mệt mỏi cho người duyệt (rubber-stamping). Áp dụng chu kỳ rà soát phân tầng theo rủi ro (Risk-Based Access Certification): quyền đặc quyền/admin, tài khoản break-glass, nhà thầu/đối tác và quyền truy cập dữ liệu cực nhạy cảm rà soát hàng tháng hoặc hàng quý; các vai trò nghiệp vụ chuẩn và service account rà soát nửa năm hoặc hàng năm; kết hợp kích hoạt rà soát tức thì theo sự kiện Mover."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Anh/chị chọn người đánh giá quyền sao cho họ hiểu quan hệ công việc và có đủ thẩm quyền xác nhận quyền còn cần thiết ra sao?"
+        knowledge: "Phân công đúng người rà soát theo bản chất quyền: quản lý trực tiếp (`Line Manager`) đánh giá xem nhân sự thuộc quyền còn làm công việc cần quyền nghiệp vụ đó hay không; chủ sở hữu ứng dụng/dữ liệu (`Application/Data Owner`) rà soát các quyền nhạy cảm chuyên sâu, quyền quản trị hệ thống và tài khoản dịch vụ trong phạm vi của mình; tránh giao hết cho một quản trị IT tổng quát vốn không hiểu ngữ cảnh nghiệp vụ từng phòng ban. Ngoài ra cấm người dùng tự duyệt quyền của chính mình (self-review)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị cung cấp bằng chứng nào cho người rà soát để họ phân biệt quyền cần thiết, quyền ít dùng và quyền bất thường?"
+        knowledge: "Để chống tình trạng bấm 'Duyệt tất cả' một cách mù quáng, giao diện access review cần cung cấp ngữ cảnh giàu thông tin (Decision Support Context): mô tả dễ hiểu bằng ngôn ngữ nghiệp vụ về tác dụng của quyền đó (thay vì mã nhóm khó hiểu), thời điểm sử dụng thực tế gần nhất (`lastUsedAt`), tần suất dùng trong 90 ngày qua, cảnh báo bất thường (quyền ít dùng/dormant, quyền vi phạm SoD, hoặc không khớp nhóm đồng nghiệp cùng chức danh - peer group outlier) và ngày cấp kèm lý do ban đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Anh/chị xử lý trường hợp người quản lý không phản hồi access review đúng hạn như thế nào?"
+        knowledge: "Thiết lập quy trình leo thang và xử lý mặc định an toàn (Escalation & Default-Revoke): gửi nhắc nhở tự động trước hạn kết thúc chiến dịch; nếu quá SLA mà reviewer chưa xử lý, tự động leo thang lên cấp quản lý kế tiếp (`skip-level manager`) hoặc Application Owner. Đối với quyền nhạy cảm/đặc quyền hoặc nhà thầu, áp dụng chính sách mặc định thu hồi khi quá hạn không xác nhận (fail-closed auto-revocation sau thời gian cảnh báo cuối) để tránh lỗ hổng kéo dài vô thời hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị tự động thu hồi quyền khi access review kết luận quyền không còn cần thiết và xác minh kết quả trên hệ thống đích ra sao?"
+        knowledge: "Ngay khi người rà soát chọn `Revoke` trong chiến dịch certification, nền tảng IGA phải tự động kích hoạt quy trình deprovisioning (gửi lệnh SCIM/API gỡ nhóm hoặc hạ quyền, hoặc mở ticket bắt buộc có SLA cho ứng dụng không kết nối tự động) thay vì chỉ xuất file Excel để đó. Sau khi thực thi, hệ thống chạy lại bước đối soát xác nhận quyền đó đã thực sự biến mất khỏi ứng dụng đích và đóng bằng chứng chiến dịch review."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Anh/chị phát hiện tài khoản mồ côi không còn liên kết với nhân sự, nhà thầu hoặc owner hợp lệ bằng cách nào?"
+        knowledge: "Chạy quy trình reconciliation đối chiếu chéo danh sách toàn bộ tài khoản đang tồn tại trên IdP và từng ứng dụng đích với bảng nguồn thẩm quyền (nhân sự đang làm việc tại HRIS, nhà thầu còn hạn tại VMS, chủ sở hữu service account hợp lệ trong Service Registry). Bất kỳ tài khoản nào không ánh xạ được tới một `identity` đang hoạt động hợp lệ (thiếu `externalId`, chủ sở hữu đã nghỉ việc hoặc tài khoản tạo tay cục bộ không rõ nguồn gốc) đều bị gắn nhãn `Orphan Account` để khoanh vùng điều tra và vô hiệu hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Anh/chị xác định tiêu chí tài khoản stale hoặc dormant dựa trên lần đăng nhập, hoạt động đặc quyền và loại workload ra sao?"
+        knowledge: "Xác định ngưỡng không hoạt động (Inactivity Threshold) phân biệt theo từng loại đối tượng: tài khoản nhân viên/nhà thầu không phát sinh đăng nhập hoặc sử dụng token trong 30–90 ngày (loại trừ trường hợp đang nghỉ phép hợp lệ đã đăng ký); quyền đặc quyền/admin không dùng trong 30–60 ngày (nên thu hồi quyền admin nhưng giữ tài khoản thường); còn đối với workload/service account cần xét thêm chu kỳ chạy batch định kỳ (ví dụ job chạy hàng quý/năm) trước khi đánh dấu dormant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Anh/chị điều tra tài khoản vẫn hoạt động sau khi danh tính nguồn đã bị vô hiệu hóa như thế nào?"
+        knowledge: "Đây là sự cố bảo mật nghiêm trọng (Post-Termination Access) cần xử lý theo quy trình ứng phó sự cố ngay lập tức: (1) Khóa tài khoản đích và thu hồi toàn bộ token/phiên/SSH key còn sót ngay lập tức; (2) Kiểm tra audit log của ứng dụng đích để xác định chính xác ai đã đăng nhập từ IP/thiết bị nào và đã đọc/sửa/tải dữ liệu gì kể từ sau thời điểm nghỉ việc; (3) Truy tìm nguyên nhân kỹ thuật khiến lệnh Leaver không tới được ứng dụng (lỗi SCIM, token dài hạn chưa thu hồi, hoặc tài khoản tạo cục bộ ngoài SSO); (4) Vá lỗ hổng đồng bộ và đánh giá tác động rò rỉ dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Anh/chị tìm và xử lý tài khoản cục bộ, tài khoản khẩn cấp hoặc tài khoản nhà cung cấp nằm ngoài luồng provisioning tập trung ra sao?"
+        knowledge: "Thực hiện kiểm kê định kỳ phát hiện shadow accounts: quét định kỳ cấu hình xác thực, danh sách local users trên OS/DB/SaaS, kiểm tra các công cụ SaaS thanh toán qua thẻ công ty chưa tích hợp SSO (Shadow IT discovery), và yêu cầu nhà cung cấp bên ngoài cung cấp danh sách tài khoản hỗ trợ. Chiến lược xử lý là ép chuyển dần toàn bộ sang đăng nhập qua SSO + SCIM tập trung, tắt đăng nhập local password (trừ break-glass đã đăng ký), và đưa các tài khoản đặc thù còn lại vào quy trình quản lý mật khẩu/kiểm kê bắt buộc của PAM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Kiểm toán, ngoại lệ, kiểm thử tự động hóa và giảm quyền tồn dư"
+    questions:
+      - index: 0
+        question: "Anh/chị ghi nhận bằng chứng cho từng bước tạo, thay đổi, phê duyệt, sử dụng đặc quyền và thu hồi danh tính như thế nào?"
+        knowledge: "Mọi chuyển đổi trạng thái trong vòng đời danh tính (Joiner tạo tài khoản, Mover đổi vai trò, phê duyệt quyền, kích hoạt JIT đặc quyền, truy cập tài khoản break-glass, kết quả access review, Leaver thu hồi và xác minh đích) đều phải sinh sự kiện audit có cấu trúc đẩy về kho log tập trung bất biến (append-only/WORM). Lưu đầy đủ `who/actor`, `targetIdentity`, `entitlement/role`, `approvalTicket/justification`, `timestamp UTC`, `sourceSystem` và `outcome` để đáp ứng kiểm toán (SOC 2/ISO 27001)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Anh/chị bảo đảm audit log có thể liên kết yêu cầu quyền, người phê duyệt, tài khoản đích, thời điểm thực thi và kết quả ra sao?"
+        knowledge: "Sử dụng định danh tương quan thống nhất (`correlationId` / `requestId` / `workflowExecutionId`) và khóa danh tính bất biến (`immutableSubjectId`) truyền xuyên suốt từ hệ thống tiếp nhận yêu cầu -> bước phê duyệt -> bộ điều phối IGA -> lệnh SCIM/API tới từng ứng dụng đích -> bước kiểm chứng đóng ticket. Nhờ mô hình liên kết chuỗi khép kín (end-to-end traceability), kiểm toán viên có thể truy vết ngược bất kỳ quyền nào trên ứng dụng đích về đúng phiếu yêu cầu và chữ ký phê duyệt hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị lựa chọn chỉ số để theo dõi thời gian provisioning, thời gian deprovisioning, quyền tồn dư và lỗi đồng bộ như thế nào?"
+        knowledge: "Xây dựng bộ metrics vận hành và an ninh trọng tâm: Mean Time to Provision (MTTP cho Joiner đạt SLA trước ngày làm việc), Mean Time to Deprovision (MTTD cho Leaver thường và khẩn cấp — đo tới tận lúc xác nhận ở ứng dụng đích và thu hồi phiên), tỷ lệ lỗi đồng bộ/DLQ chưa xử lý, số lượng tài khoản mồ côi/dormant phát hiện qua reconciliation, tỷ lệ hoàn tất access review đúng hạn và số lượng vi phạm SoD còn mở."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Anh/chị thiết kế quy trình ngoại lệ khi cần cấp quyền khẩn cấp nhưng người phê duyệt thông thường không sẵn sàng ra sao?"
+        knowledge: "Cấu hình cơ chế phê duyệt dự phòng và khẩn cấp (Fallback & Emergency Access): định nghĩa danh sách người phê duyệt ủy quyền thay thế (delegate/backup approvers) khi quản lý chính vắng mặt; trong tình huống sự cố khẩn cấp ngoài giờ, cho phép cấp quyền tạm thời có giới hạn thời gian rất ngắn (ví dụ 2–4 giờ) kèm bắt buộc chọn mã sự cố (incident ticket) và kích hoạt quy trình hậu kiểm bắt buộc (post-hoc review) ngay ngày làm việc kế tiếp cho người quản lý và Security xác nhận lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị quy định thời hạn, người chịu trách nhiệm, kiểm soát bù trừ và bước rà soát cho một ngoại lệ IAM như thế nào?"
+        knowledge: "Mọi ngoại lệ IAM (ví dụ ngoại lệ giữ quyền xung đột SoD, dùng secret dài hạn hoặc giữ tài khoản sau thời hạn chuẩn) phải ghi vào sổ đăng ký ngoại lệ có cấu trúc: chỉ rõ lý do kỹ thuật/nghiệp vụ, `riskOwner` chịu trách nhiệm giải trình, các biện pháp kiểm soát bù trừ bắt buộc (giám sát log phiên làm việc chi tiết, giới hạn IP, không cho thao tác một mình), ngày hết hạn cứng (time-bound, tối đa 30–90 ngày) và quy trình tự động thu hồi nếu không được gia hạn có thẩm định lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Anh/chị tự động hóa toàn bộ Joiner–Mover–Leaver đến mức nào và xác định bước nào vẫn cần xác minh hoặc phê duyệt của con người ra sao?"
+        knowledge: "Nguyên tắc tự động hóa theo mức độ rủi ro: tự động hóa 100% các thao tác chuẩn hóa, lặp lại và ưu tiên tốc độ đóng chặt (cấp birthright cơ bản lúc Joiner, khóa phiên và thu hồi quyền toàn phần lúc Leaver, đồng bộ thuộc tính từ HR); nhưng giữ bước xác minh/phê duyệt của con người (human-in-the-loop) tại các điểm rủi ro cao như: identity proofing từ xa lúc ban đầu, cấp quyền nhạy cảm ngoài gói cơ bản, xử lý ngoại lệ SoD, kích hoạt break-glass và xóa vĩnh viễn dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Anh/chị kiểm thử workflow IAM trước khi triển khai thay đổi quy tắc provisioning trên diện rộng như thế nào?"
+        knowledge: "Quản lý quy tắc ánh xạ và chính sách IAM dưới dạng cấu hình/Policy-as-Code trong Git và kiểm thử qua môi trường sandbox tích hợp với IdP test/ứng dụng giả lập trước khi đẩy lên production: viết unit test cho các biểu thức ánh xạ nhóm/quyền và kiểm tra SoD; chạy chế độ `dry-run / preview impact` trên ảnh chụp dữ liệu thật để biết chính xác bao nhiêu tài khoản sẽ bị cấp thêm hay bị khóa (chặn ngay bằng circuit breaker nếu phát hiện thay đổi hàng loạt bất thường trước khi áp dụng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Anh/chị xử lý race condition khi sự kiện Mover và Leaver đến gần nhau hoặc được xử lý không đúng thứ tự như thế nào?"
+        knowledge: "Nếu sự kiện Mover đến sau sự kiện Leaver trên hàng đợi song song, hệ thống có thể vô tình kích hoạt lại hoặc gán nhóm mới cho người đã nghỉ việc. Cần xử lý bằng cách: định tuyến tất cả sự kiện của cùng một `immutableSubjectId` vào một partition xử lý tuần tự; gắn `eventTimestamp`/version từ nguồn HR; áp dụng quy tắc ưu tiên an toàn (`Leaver / Terminated` luôn thắng `Mover` nếu cùng khung thời gian hoặc hiệu lực mới hơn, và tuyệt đối không cho phép quy tắc Mover tự động chuyển trạng thái tài khoản từ `Disabled/Terminated` sang `Active`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Anh/chị thiết kế cơ chế rollback hoặc phục hồi khi workflow tự động cấp nhầm quyền cho số lượng lớn danh tính ra sao?"
+        knowledge: "Chuẩn bị sẵn khả năng khắc phục sự cố diện rộng: (1) Lưu ảnh chụp trạng thái quyền trước mỗi đợt thay đổi quy tắc lớn và gắn `batchId`/`correlationId` cho từng lệnh cấp phát hàng loạt; (2) Có cơ chế `kill-switch` dừng ngay workflow đang chạy khi cảnh báo bất thường kích hoạt; (3) Chạy script đối nghịch (compensating action) theo `batchId` để thu hồi chính xác các nhóm/quyền vừa cấp nhầm (hoặc khôi phục về snapshot cũ) kèm xác minh thu hồi phiên SSO nếu quyền cấp nhầm có mức nhạy cảm cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Anh/chị đo lường hiệu quả chương trình identity lifecycle bằng những chỉ số nào ngoài số lượng tài khoản đã provision?"
+        knowledge: "Số lượng tài khoản đã tạo chỉ là chỉ số sản lượng, không phản ánh mức độ an toàn; cần đo các chỉ số hiệu quả giảm thiểu rủi ro (outcome metrics): tỷ lệ % ứng dụng trọng yếu được tích hợp quản trị vòng đời tự động (SSO + SCIM coverage), thời gian thu hồi hoàn tất sau chấm dứt hợp đồng (đạt 100% trong SLA), tỷ lệ giảm quyền đứng thường trực (standing privilege reduction), tỷ lệ tài khoản mồ côi/dormant tiến về 0, tỷ lệ phát hiện sớm vi phạm SoD và tỷ lệ thu hồi quyền thực tế sau các kỳ access review."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Anh/chị xây dựng lộ trình giảm quyền tồn dư và tài khoản không chủ sở hữu dựa trên mức độ rủi ro và khả năng khắc phục như thế nào?"
+        knowledge: "Triển khai lộ trình theo pha ưu tiên tác động rủi ro cao trước: (1) Giai đoạn 1 (Kiểm kê & Ngăn chặn khẩn cấp): rà soát đối chiếu toàn bộ tài khoản đặc quyền, tài khoản truy cập dữ liệu nhạy cảm, tài khoản của người đã nghỉ việc và khóa ngay các orphan account rủi ro cao đang mở; (2) Giai đoạn 2 (Chuẩn hóa & Gán sở hữu): khóa quyền trực tiếp ngoài chuẩn, bắt buộc gán owner cho toàn bộ service account và đưa ứng dụng trọng yếu vào SSO/SCIM; (3) Giai đoạn 3 (Tối ưu liên tục): chuyển đặc quyền sang JIT, tự động hóa JML khép kín và duy trì reconciliation định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []

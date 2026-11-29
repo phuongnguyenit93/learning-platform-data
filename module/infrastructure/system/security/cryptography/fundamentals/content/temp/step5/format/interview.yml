@@ -1,0 +1,461 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Mục tiêu Mật mã, Phân loại Primitive và Nguyên tắc Thiết kế"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt mục tiêu bí mật, toàn vẹn, xác thực nguồn gốc và chống chối bỏ trong thiết kế mật mã như thế nào?"
+        knowledge: "Bốn mục tiêu bảo mật cốt lõi: Confidentiality (bí mật) ngăn bên không có quyền đọc nội dung qua mã hóa; Integrity (toàn vẹn) bảo đảm phát hiện mọi sửa đổi dữ liệu trái phép; Authenticity (xác thực nguồn gốc) chứng minh thông điệp đến từ chủ thể nắm giữ khóa hợp lệ; Non-repudiation (chống chối bỏ) ngăn người gửi phủ nhận việc đã tạo thông điệp trước bên thứ ba (đòi hỏi chữ ký số bất đối xứng chứ khóa đối xứng dùng chung không đáp ứng được)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn lựa chọn primitive mật mã dựa trên mô hình đe dọa và yêu cầu bảo vệ dữ liệu ra sao?"
+        knowledge: "Việc chọn primitive bắt đầu từ threat model (ai là kẻ tấn công: nghe lén thụ động, sửa đổi chủ động trên mạng, hay xâm nhập DB lưu trữ) và thuộc tính cần bảo vệ: cần giấu nội dung kèm chống sửa đổi thì chọn AEAD (AES-GCM/ChaCha20-Poly1305); chỉ cần xác thực toàn vẹn giữa hai bên chia sẻ bí mật thì chọn HMAC; cần kiểm chứng công khai/chống chối bỏ thì chọn chữ ký số (Ed25519/ECDSA); cần lưu mật khẩu thì chọn password KDF (Argon2id)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn phân biệt mã hóa, hàm băm, MAC và chữ ký số về đầu vào, đầu ra và mục tiêu bảo mật như thế nào?"
+        knowledge: "Mã hóa (Encryption) nhận plaintext + key để tạo ciphertext có thể giải mã ngược nhằm bảo mật; Hàm băm (Hash) là hàm một chiều không khóa nhận thông điệp độ dài tùy ý ra digest cố định nhằm kiểm tra toàn vẹn thụ động; MAC nhận thông điệp + khóa đối xứng bí mật ra tag xác thực nguồn gốc và toàn vẹn giữa các bên giữ chung khóa; Chữ ký số nhận thông điệp/digest + private key ra signature để bất kỳ ai có public key đều xác minh được kèm tính chống chối bỏ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn giải thích vì sao mã hóa không tự động bảo đảm dữ liệu không bị sửa đổi như thế nào?"
+        knowledge: "Nhiều chế độ mã hóa thuần túy (unauthenticated encryption như CTR, CBC hay stream cipher) có tính dẻo (malleability): kẻ tấn công không cần giải mã vẫn có thể lật bit trên ciphertext (ví dụ XOR một mask vào khối CBC/CTR) để tạo ra sự thay đổi có chủ đích trên plaintext sau khi giải mã, hoặc khai thác padding oracle attack trên CBC. Do đó phải dùng AEAD hoặc kết hợp Encrypt-then-MAC để bảo đảm tính toàn vẹn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn phân biệt mã hóa đối xứng và bất đối xứng về cách phân phối khóa, hiệu năng và mô hình tin cậy ra sao?"
+        knowledge: "Mã hóa đối xứng (AES, ChaCha20) dùng chung một khóa cho cả mã hóa và giải mã, tốc độ rất cao và xử lý được lượng dữ liệu lớn nhưng gặp bài toán phân phối khóa an toàn giữa nhiều bên (cần O(N^2) khóa cặp). Mã hóa bất đối xứng (RSA-OAEP, ECIES/ECDHE) dùng cặp public/private key giúp phân phối khóa công khai dễ dàng và hỗ trợ mô hình tin cậy công khai (PKI), nhưng chậm hơn hàng nghìn lần và bị giới hạn kích thước dữ liệu đầu vào."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn mô tả cách mã hóa lai kết hợp trao đổi hoặc đóng gói khóa bất đối xứng với mã hóa dữ liệu đối xứng như thế nào?"
+        knowledge: "Mã hóa lai (Hybrid Encryption — nền tảng của TLS, PGP và Envelope Encryption) tận dụng ưu điểm của cả hai thế giới: sinh một khóa phiên đối xứng ngẫu nhiên (DEK/session key) để mã hóa nhanh toàn bộ payload lớn bằng thuật toán AEAD (AES-GCM hoặc ChaCha20-Poly1305), sau đó dùng thuật toán bất đối xứng (như ECDHE key agreement + HKDF hoặc RSA-OAEP key wrapping) để trao đổi hoặc đóng gói an toàn khóa phiên ngắn gọn đó cho bên nhận."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn lựa chọn giữa mã hóa toàn bộ dữ liệu và mã hóa từng trường dựa trên yêu cầu truy cập, tìm kiếm và vận hành nào?"
+        knowledge: "Mã hóa toàn bộ (full-disk/transparent DB encryption hoặc mã hóa nguyên blob) đơn giản, che giấu toàn diện và ít ảnh hưởng schema nhưng không bảo vệ khi ứng dụng/admin DB có quyền đọc bản ghi, còn mã hóa từng trường (field-level/application-layer encryption) bảo vệ chính xác PII/bí mật ngay cả khi DB bị dump hay DBA xem bảng. Tuy nhiên field-level encryption làm mất khả năng tìm kiếm phạm vi/substring thông thường (trừ khi dùng blind index HMAC cho exact-match) và tăng chi phí quản lý khóa."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn phân biệt dữ liệu đang truyền, dữ liệu đang lưu và dữ liệu đang được xử lý về nhu cầu bảo vệ mật mã ra sao?"
+        knowledge: "Data in Transit (trên mạng) cần bảo vệ chống nghe lén, giả mạo và replay qua TLS/mTLS hoặc chữ ký tầng ứng dụng; Data at Rest (trên đĩa, DB, backup, object storage) cần mã hóa đối xứng/envelope encryption gắn với KMS để chống lộ khi mất thiết bị hay đánh cắp bản sao lưu; Data in Use (trong RAM/CPU khi tính toán) không thể dùng mã hóa đĩa hay TLS bảo vệ trực tiếp mà đòi hỏi cách ly tiến trình, xóa bộ nhớ nhạy cảm (zeroization), hoặc phần cứng Confidential Computing/TEE."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn giải thích vì sao không nên tự thiết kế thuật toán hoặc giao thức mật mã riêng khi đã có chuẩn được kiểm chứng như thế nào?"
+        knowledge: "Theo nguyên lý Kerckhoffs và thực tiễn bảo mật (Schneier's Law), độ an toàn của mật mã nằm ở bí mật của khóa chứ không ở việc giấu thuật toán; một thiết kế tự chế chưa qua hàng năm phân tích mật mã học (cryptanalysis) công khai gần như chắc chắn chứa lỗ hổng toán học hoặc side-channel (timing, padding oracle, nonce reuse). Cần luôn sử dụng các chuẩn đã được thẩm định rộng rãi (NIST, IETF RFC) và thư viện mật mã uy tín thay vì tự viết nguyên thủy hay giao thức."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn đánh giá tính phù hợp của thuật toán dựa trên mức độ an toàn hiện tại, khả năng tương thích và vòng đời hệ thống như thế nào?"
+        knowledge: "Đánh giá thuật toán cần cân bằng ba yếu tố: (1) Mức an toàn mật mã học hiện hành (tuân thủ khuyến nghị NIST/OWASP, loại bỏ thuật toán suy yếu như DES, 3DES, RC4, MD5, SHA-1, RSA-1024); (2) Khả năng tương thích phần cứng/hệ sinh thái (AES-NI trên server vs ChaCha20 trên thiết bị di động không có tăng tốc AES); (3) Tính linh hoạt mật mã (crypto-agility) và tuổi thọ dữ liệu (dữ liệu cần giữ bí mật 10–20 năm cần mức an toàn cao hơn, sẵn sàng lộ trình chuyển đổi thuật toán mới)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn phân biệt key size với security strength và xác định vì sao số bit khóa không thể so sánh trực tiếp giữa mọi thuật toán ra sao?"
+        knowledge: "Key size là độ dài vật lý của khóa tính bằng bit, còn security strength là độ khó tính toán (tính theo 2^k phép thử) để phá vỡ thuật toán bằng tấn công tốt nhất đã biết. Do cấu trúc toán học khác nhau (tấn công brute-force trên khóa đối xứng vs phân tích thừa số nguyên/logarit rời rạc trên khóa bất đối xứng), khóa AES 128-bit (~128-bit security) tương đương về độ an toàn với khóa ECC 256-bit (nhờ Pollard's rho) và khóa RSA 3072-bit (nhờ thuật toán sàng trường số GNFS)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Hàm Băm (Hash), Salt/Pepper và Dẫn xuất Khóa (KDF)"
+    questions:
+      - index: 0
+        question: "Bạn giải thích các thuộc tính preimage resistance, second-preimage resistance và collision resistance của hàm băm như thế nào?"
+        knowledge: "Ba thuộc tính bảo mật cốt lõi của hàm băm mật mã `H`: Preimage resistance (một chiều: cho trước digest `h`, bất khả thi tìm lại đầu vào `m` sao cho `H(m) = h`); Second-preimage resistance (cho trước `m1`, bất khả thi tìm `m2 != m1` sao cho `H(m1) = H(m2)`); Collision resistance (bất khả thi tìm bất kỳ cặp `m1 != m2` nào có cùng `H(m1) = H(m2)` — đòi hỏi độ dài bít đầu ra gấp đôi security strength mục tiêu do nghịch lý ngày sinh / birthday bound)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn lựa chọn SHA-256 hoặc SHA-3 cho mục đích integrity checking và xác định giới hạn của checksum không có khóa ra sao?"
+        knowledge: "SHA-256 (họ SHA-2, có tăng tốc phần cứng phổ biến) và SHA3-256 (cấu trúc Keccak sponge kháng length-extension attack tự nhiên) đều cung cấp 128-bit collision resistance cho kiểm tra toàn vẹn tệp tin hay thông điệp. Tuy nhiên, hàm băm không khóa chỉ phát hiện được lỗi truyền dẫn ngẫu nhiên hoặc khi bản thân giá trị hash được bảo vệ trên kênh tin cậy khác; nếu kẻ tấn công sửa được cả dữ liệu lẫn hash đi kèm thì hash thuần không thể phát hiện giả mạo (khi đó phải dùng MAC hoặc chữ ký số)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn phân biệt hash mật mã với checksum hoặc hash không mật mã khi phát hiện sửa đổi có chủ đích như thế nào?"
+        knowledge: "Checksum và hàm băm phi mật mã (CRC32, Adler-32, MurmurHash, xxHash) được tối ưu cho tốc độ và phát hiện lỗi bit ngẫu nhiên của phần cứng/mạng, không có tính kháng tiền ảnh hay kháng va chạm nên kẻ tấn công có thể dễ dàng tính toán chỉnh sửa nội dung mà vẫn giữ nguyên giá trị checksum. Ngược lại, hàm băm mật mã (SHA-256, BLAKE2/3) bảo đảm tính không thể đảo ngược và không thể giả mạo va chạm trước đối thủ tính toán có chủ đích."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn giải thích vì sao MD5 và SHA-1 không còn phù hợp cho các mục đích cần chống va chạm như thế nào?"
+        knowledge: "Cả MD5 (128-bit) và SHA-1 (160-bit) đều đã bị phá vỡ thực tế bằng tấn công va chạm (collision attacks như Flame đối với MD5 và SHAttered đối với SHA-1 với chi phí tính toán khả thi): kẻ tấn công có thể tạo ra hai tệp hoặc hai chứng thư số khác nội dung nhưng cho ra cùng một digest. Do đó MD5 và SHA-1 bị cấm dùng trong chữ ký số, chứng thư TLS/PKI và kiểm tra toàn vẹn chống giả mạo."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn đánh giá nguy cơ collision attack và các tình huống thực tế mà collision resistance quan trọng ra sao?"
+        knowledge: "Collision resistance đặc biệt sống còn trong mọi kịch bản nơi kẻ tấn công có quyền tác động hoặc tạo nội dung đầu vào được ký/chứng thực: ký hợp đồng/tài liệu số (tạo hai bản PDF hợp lệ và độc hại cùng hash rồi tráo đổi sau khi ký), phát hành chứng thư CA, đóng gói phần mềm/container image và deduplication nội dung tin cậy. Nếu hệ thống dùng hàm băm yếu bị va chạm, chữ ký hợp lệ trên tài liệu sạch sẽ trở thành chữ ký hợp lệ trên tài liệu độc hại."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn phân biệt salt, pepper và nonce về mục đích và cách quản lý như thế nào?"
+        knowledge: "Salt là chuỗi ngẫu nhiên công khai, duy nhất cho mỗi bản ghi mật khẩu (lưu kèm với hash trong DB) nhằm vô hiệu hóa rainbow table và ngăn phát hiện hai người dùng chung mật khẩu. Pepper là một bí mật toàn cục bổ sung (lưu tách biệt khỏi DB trong Secret Manager/HSM, không lưu cạnh password hash) giúp ngăn bẻ khóa ngoại tuyến nếu chỉ lộ bản dump DB. Nonce là giá trị chỉ dùng một lần (không nhất thiết bí mật) nhằm bảo đảm tính duy nhất của phép mã hóa AEAD hoặc chống replay giao thức."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn giải thích vai trò của KDF khi dẫn xuất nhiều khóa từ một secret gốc như thế nào?"
+        knowledge: "Key Derivation Function (KDF) chuyển đổi một nguồn bí mật ban đầu (master secret hoặc kết quả trao đổi khóa Diffie-Hellman vốn không phân bố đều) thành một hoặc nhiều khóa mật mã độc lập có phân bố ngẫu nhiên đồng đều và độ dài chuẩn xác. KDF kết hợp thêm ngữ cảnh (salt/info) giúp tách biệt các khóa con cho từng chiều và từng mục đích khác nhau (ví dụ tách khóa mã hóa client-to-server, server-to-client và khóa MAC từ cùng một bí mật phiên)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn phân biệt HKDF với password hashing KDF như Argon2id, scrypt hoặc PBKDF2 về đầu vào và mục tiêu sử dụng ra sao?"
+        knowledge: "HKDF (RFC 5869, gồm bước Extract và Expand) thiết kế cho đầu vào có entropy cao sẵn (như khóa phiên ECDHE hoặc secret ngẫu nhiên) nên chạy cực nhanh để sinh khóa con. Ngược lại, Password-Based KDF (Argon2id, scrypt, PBKDF2) thiết kế cho mật khẩu do con người đặt vốn có entropy thấp và dễ bị đoán: chúng cố tình làm chậm quá trình tính toán qua số vòng lặp và tiêu tốn RAM/CPU (memory-hard như Argon2id, scrypt) để tăng chi phí bẻ khóa brute-force bằng GPU/ASIC."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn lựa chọn KDF dựa trên entropy nguồn bí mật, yêu cầu tương thích và chi phí tính toán như thế nào?"
+        knowledge: "Nếu nguồn đầu vào là key/secret có entropy cao (>=128 bit ngẫu nhiên), chọn HKDF (SHA-256/512) để đạt tốc độ cao mà không gây nghẽn CPU. Nếu đầu vào là mật khẩu người dùng có entropy thấp, ưu tiên Argon2id (kháng cả GPU/ASIC nhờ memory-hard và side-channel tốt), hoặc scrypt; chỉ dùng PBKDF2-HMAC-SHA256/512 với số vòng lặp cao khi môi trường bắt buộc tuân thủ chuẩn FIPS/legacy. Cần benchmark tham số bộ nhớ và thời gian trên hạ tầng thực tế (ví dụ 100–300 ms cho login) để không gây DoS."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn giải thích vì sao password hashing cần salt riêng cho từng mật khẩu và chi phí tính toán phù hợp như thế nào?"
+        knowledge: "Salt ngẫu nhiên duy nhất (tối thiểu 16 byte) cho từng mật khẩu khiến cùng một mật khẩu phổ biến tạo ra các hash hoàn toàn khác nhau, vô hiệu hóa hoàn toàn precomputed rainbow tables và buộc kẻ tấn công phải bẻ khóa từng tài khoản riêng lẻ. Kết hợp với tham số work factor/memory-hardness phù hợp (tăng dần theo phần cứng), tốc độ thử mật khẩu ngoại tuyến của kẻ tấn công bị kìm hãm từ hàng tỷ lần/giây xuống còn vài chục hoặc vài trăm lần/giây."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "MAC, HMAC, Chữ ký số và Trao đổi Khóa"
+    questions:
+      - index: 0
+        question: "Bạn mô tả MAC cung cấp tính toàn vẹn và xác thực thông điệp giữa các bên cùng chia sẻ khóa như thế nào?"
+        knowledge: "Message Authentication Code (MAC) là một hàm mật mã nhận khóa bí mật dùng chung `K` và thông điệp `M` để tạo ra một thẻ xác thực ngắn `T = MAC(K, M)` gửi kèm dữ liệu. Bên nhận giữ cùng khóa `K` sẽ tự tính lại `T' = MAC(K, M)` trên dữ liệu nhận được và đối chiếu với `T`: nếu khớp, bên nhận tin chắc thông điệp không bị sửa đổi trên đường truyền (integrity) và phải xuất phát từ một bên nắm giữ `K` (authenticity)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn phân biệt HMAC với hash thông thường và giải thích vai trò của khóa bí mật trong MAC ra sao?"
+        knowledge: "Hash thông thường không dùng khóa nên bất kỳ ai sửa thông điệp đều tính lại được hash mới khớp với nội dung giả mạo. Ngoài ra, cách ghép khóa ngây thơ `H(key || message)` với các hàm băm cấu trúc Merkle-Damgård (như SHA-256) dễ bị tấn công nối dài thông điệp (length-extension attack). HMAC (RFC 2104) khắc phục triệt để bằng cấu trúc lồng hai lớp `H((K' XOR opad) || H((K' XOR ipad) || message))`, khóa chặt bằng bí mật `K` ở cả lớp trong và ngoài."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn lựa chọn HMAC-SHA-256 cho xác thực thông điệp và xác định cách quản lý khóa dùng chung như thế nào?"
+        knowledge: "HMAC-SHA-256 là chuẩn mặc định tin cậy cao (128-bit collision strength, 256-bit PRF security), được hỗ trợ rộng rãi ở mọi nền tảng và không bị length-extension attack. Khóa dùng cho HMAC cần được sinh từ CSPRNG với độ dài tối thiểu 256 bit (bằng độ dài output SHA-256), lưu giữ an toàn trong Secret Manager/KMS, tách riêng khóa theo từng đối tác/mục đích và hỗ trợ key rotation qua `keyId` định danh."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn phân biệt MAC với chữ ký số về khả năng xác minh của nhiều bên và tính chất chống chối bỏ ra sao?"
+        knowledge: "MAC dùng khóa đối xứng nên cả người gửi và người nhận đều giữ cùng một bí mật và đều có khả năng tạo ra tag hợp lệ giống hệt nhau; vì vậy MAC chỉ phù hợp trong nhóm các bên tin cậy lẫn nhau và không thể dùng làm bằng chứng chống chối bỏ (non-repudiation) trước trọng tài/bên thứ ba. Chữ ký số dùng mật mã bất đối xứng: chỉ người ký giữ private key, còn nhiều bên thứ ba độc lập có thể dùng public key để kiểm chứng nguồn gốc mà không thể tự giả mạo chữ ký."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn giải thích chữ ký số được tạo và xác minh bằng cặp khóa riêng, khóa công khai như thế nào?"
+        knowledge: "Quy trình chữ ký số gồm hai bước bất đối xứng: khi ký (Sign), người gửi dùng `private key` tính chữ ký trên thông điệp (thường là trên digest đã băm của thông điệp) và đính kèm chữ ký; khi xác minh (Verify), người nhận dùng `public key` tương ứng của người gửi cùng thuật toán xác minh kiểm tra cặp `(message, signature)`. Chỉ `private key` mới tạo được chữ ký khớp với `public key`, bảo đảm toàn vẹn, xác thực nguồn gốc và chống chối bỏ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn lựa chọn RSA-PSS, ECDSA hoặc EdDSA theo yêu cầu bảo mật, hiệu năng và khả năng tương thích ra sao?"
+        knowledge: "EdDSA (Ed25519) là lựa chọn hiện đại hàng đầu nhờ tốc độ ký/xác minh nhanh, khóa và chữ ký nhỏ gọn (32/64 byte), tạo chữ ký tất định (không phụ thuộc CSPRNG lúc ký) và thiết kế kháng side-channel. ECDSA (P-256/P-384) được hỗ trợ rộng trong tiêu chuẩn doanh nghiệp/FIPS/TLS nhưng đòi hỏi cực kỳ khắt khe về nonce ngẫu nhiên duy nhất `k` lúc ký (lộ/trùng `k` sẽ làm lộ ngay private key). RSA-PSS (khóa >= 2048/3072 bit, ưu tiên hơn PKCS#1 v1.5 cũ) dùng khi cần tương thích hệ thống cũ hoặc hạ tầng HSM truyền thống, dù kích thước chữ ký lớn và tốc độ ký chậm hơn ECC."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn đánh giá vì sao khóa riêng ký số phải được bảo vệ nghiêm ngặt hơn khóa công khai như thế nào?"
+        knowledge: "Khóa công khai (public key) được thiết kế để công bố rộng rãi chỉ phục vụ xác minh chữ ký (verify) chứ không tạo được chữ ký mới. Ngược lại, nếu khóa riêng (private key) bị rò rỉ, kẻ tấn công có thể mạo danh chủ sở hữu ký mọi giao dịch, phát hành chứng thư hay phần mềm giả mạo mà toàn bộ hệ thống xác minh đều tin là hợp lệ; do đó private key phải được cách ly trong HSM/KMS, giới hạn quyền xuất khóa và có cơ chế thu hồi tức thì nếu nghi bị lộ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn phân biệt chữ ký trên dữ liệu gốc với chữ ký trên digest đã được băm theo chuẩn thuật toán như thế nào?"
+        knowledge: "Trong chuẩn ký số (RSA-PSS, ECDSA), dữ liệu đầu vào thường được băm bằng hàm băm an toàn (SHA-256/512) thành digest cố định trước khi đưa vào phép toán ký để xử lý được payload kích thước bất kỳ và tránh tấn công đại số trực tiếp lên thuật toán bất đối xứng. Lưu ý một số giao thức (như PureEdDSA Ed25519) tự thực hiện bước băm nội bộ theo chuẩn RFC 8032 trên thông điệp gốc, nên người dùng không tự ý pre-hash sai quy chuẩn làm hỏng cấu trúc giao thức hoặc phát sinh lỗ hổng domain separation."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn xác định cách canonicalize hoặc serialize dữ liệu trước khi ký để hai bên xác minh cùng một nội dung như thế nào?"
+        knowledge: "Chữ ký số và MAC hoạt động trên chính xác từng bit của chuỗi byte đầu vào; chỉ cần khác biệt về thứ tự khóa JSON, khoảng trắng, định dạng số thực, chuẩn hóa Unicode hay kết thúc dòng CRLF/LF cũng làm xác minh thất bại. Để tránh mismatch và tấn công nhập nhằng (signature malleability), cần hoặc ký trực tiếp trên chuỗi byte raw bất biến (ví dụ payload đóng gói trước khi truyền), hoặc áp dụng quy tắc canonicalization tất định nghiêm ngặt (như RFC 8785 JCS hay canonical request có length-prefix)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn giải thích vì sao so sánh MAC hoặc chữ ký cần xử lý an toàn về thời gian và định dạng như thế nào?"
+        knowledge: "Phép so sánh chuỗi thông thường dừng ngay khi gặp byte sai đầu tiên sẽ tạo ra chênh lệch thời gian phản hồi cực nhỏ nhưng đủ để kẻ tấn công khai thác qua timing side-channel attack nhằm dò từng byte của MAC hợp lệ. Phải validate định dạng/độ dài chữ ký đúng chuẩn trước, rồi dùng hàm so sánh constant-time (thời gian không phụ thuộc vị trí byte sai) trên toàn bộ mảng byte sau khi giải mã."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn phân biệt mã hóa bằng khóa công khai với ký bằng khóa riêng để tránh nhầm lẫn mục đích của hai thao tác như thế nào?"
+        knowledge: "Mã hóa bất đối xứng dùng `public key của người nhận` để khóa dữ liệu sao cho chỉ `private key của người nhận` mới giải mã được (đạt mục tiêu Bí mật); còn ký số dùng `private key của người gửi` để tạo chữ ký sao cho bất kỳ ai có `public key của người gửi` đều kiểm chứng được (đạt mục tiêu Toàn vẹn và Xác thực). Hai cặp khóa phục vụ hai mục đích khác nhau và tuyệt đối không dùng chung một cặp khóa RSA/ECC cho cả ký lẫn mã hóa để tránh tấn công chéo giao thức."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 11
+        question: "Bạn mô tả trao đổi khóa Diffie-Hellman và ECDHE tạo ra bí mật chung qua kênh công khai như thế nào?"
+        knowledge: "Diffie-Hellman (DH) và phiên bản đường cong elliptic tạm thời (ECDHE) cho phép hai bên tạo ra cùng một shared secret trên kênh mạng công khai mà kẻ nghe lén không tính được: mỗi bên chọn một khóa bí mật tạm thời (`a`, `b`), gửi công khai khóa công khai tương ứng (`g^a mod p` hoặc `a*G`, `b*G`), rồi mỗi bên kết hợp khóa bí mật của mình với khóa công khai của đối phương để thu về cùng giá trị chung (`g^(ab)` hoặc `ab*G`), sau đó đưa qua KDF (như HKDF) để tạo khóa phiên. Cần kết hợp xác thực (chữ ký số/chứng thư TLS) để chống MitM."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 12
+        question: "Bạn giải thích forward secrecy và cách ephemeral key exchange hạn chế ảnh hưởng khi khóa dài hạn bị lộ về sau như thế nào?"
+        knowledge: "Perfect Forward Secrecy (PFS) bảo đảm rằng ngay cả khi khóa riêng dài hạn của máy chủ (long-term private key trên chứng thư TLS) bị đánh cắp trong tương lai, kẻ tấn công đã ghi âm lưu lượng mạng trước đó vẫn không thể giải mã được các phiên cũ. Cơ chế đạt được nhờ dùng trao đổi khóa tạm thời (Ephemeral Diffie-Hellman - ECDHE/DHE): khóa phiên được dẫn xuất từ cặp khóa tạm thời mới cho mỗi kết nối và bị xóa khỏi RAM ngay khi kết thúc phiên, còn khóa dài hạn chỉ dùng để ký xác thực handshake."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 13
+        question: "Bạn phân biệt key transport với key agreement về cách hình thành khóa phiên ra sao?"
+        knowledge: "Trong Key Transport (ví dụ RSA key exchange cũ), một bên (thường là client) tự sinh toàn bộ khóa phiên bí mật, mã hóa nó bằng public key dài hạn của server rồi gửi qua mạng — mô hình này không có forward secrecy vì lộ private key của server là giải mã được toàn bộ các khóa phiên đã truyền trong quá khứ. Trong Key Agreement (ECDHE), cả hai bên đều đóng góp tham số tạm thời để cùng tính toán ra khóa phiên trên đường truyền, bảo đảm không bên nào đơn phương áp đặt khóa và đạt được forward secrecy."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Chế độ Mã hóa Khối, AEAD và Quản lý Nonce/IV"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn chế độ mã hóa khối phù hợp và giải thích vì sao ECB làm lộ mẫu dữ liệu như thế nào?"
+        knowledge: "Chế độ ECB (Electronic Codebook) mã hóa độc lập từng khối dữ liệu cố định (16 byte với AES) bằng cùng một khóa mà không dùng IV/nonce, nên hai khối plaintext giống hệt nhau luôn tạo ra hai khối ciphertext giống hệt nhau — làm lộ rõ cấu trúc, lặp lại và mẫu dữ liệu (như hình ảnh hoặc trường lặp trong DB). Với dữ liệu thông thường, luôn phải chọn chế độ AEAD hiện đại như AES-GCM hoặc ChaCha20-Poly1305."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn phân biệt CBC, CTR và GCM về yêu cầu IV/nonce, khả năng phát hiện sửa đổi và cách sử dụng an toàn ra sao?"
+        knowledge: "CBC yêu cầu IV hoàn toàn ngẫu nhiên và khó đoán (16 byte) cho mỗi lần mã hóa; không tự phát hiện sửa đổi và rất dễ dính lỗi padding oracle nếu không bọc kèm MAC (Encrypt-then-MAC). CTR biến block cipher thành stream cipher nên chỉ cần nonce duy nhất (không được lặp), nhưng hoàn toàn malleable nếu thiếu MAC. GCM kết hợp CTR với hàm xác thực đa thức GHASH (tạo thành chuẩn AEAD) vừa cung cấp bí mật vừa phát hiện sửa đổi ciphertext/AAD, với điều kiện bắt buộc không bao giờ tái sử dụng cặp `(key, nonce)`."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn giải thích authenticated encryption và vai trò của AEAD trong việc kết hợp bí mật với toàn vẹn như thế nào?"
+        knowledge: "Authenticated Encryption with Associated Data (AEAD) tích hợp chặt chẽ cả mã hóa (bí mật) và xác thực (toàn vẹn + nguồn gốc) trong một giao diện nguyên tử duy nhất, tạo ra ciphertext đi kèm authentication tag. Nó loại bỏ các lỗi phối hợp thủ công (như MAC-then-Encrypt dễ dính padding oracle hoặc quên xác minh tag trước khi giải mã) và cho phép gắn thêm dữ liệu không mã hóa (AAD) vào vùng được bảo vệ toàn vẹn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn phân biệt AES-GCM với ChaCha20-Poly1305 về primitive, hiệu năng và môi trường triển khai phù hợp ra sao?"
+        knowledge: "AES-GCM kết hợp block cipher AES ở chế độ CTR với GHASH; đạt hiệu năng cực cao trên CPU có tập lệnh phần cứng AES-NI/CLMUL (server x86/ARMv8 hiện đại) nhưng chậm và dễ dính timing cache attack nếu chạy bằng phần mềm thuần, đồng thời rất mong manh nếu tái sử dụng nonce (lộ khóa GHASH). ChaCha20-Poly1305 dùng ARX stream cipher ChaCha20 và MAC Poly1305, chạy nhanh constant-time thuần phần mềm trên thiết bị di động/IoT không có tăng tốc AES phần cứng và ít nhạy cảm hơn với cache-timing."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn lựa chọn Additional Authenticated Data để xác thực metadata như tenant ID, phiên bản hoặc header mà không mã hóa chúng như thế nào?"
+        knowledge: "Additional Authenticated Data (AAD) là phần dữ liệu đi kèm được đưa vào phép tính authentication tag của AEAD nhưng giữ nguyên dạng plaintext để hệ thống có thể đọc định tuyến hoặc tra cứu trước khi giải mã. Đưa `tenantId`, `recordId`, `keyVersion`, `schemaVersion` hay packet header vào AAD giúp khóa chặt ciphertext với đúng ngữ cảnh của nó: kẻ tấn công không thể cắt ciphertext từ bản ghi/tenant A dán sang bản ghi/tenant B (cut-and-paste attack) mà không bị lỗi xác thực tag."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn xác định điều gì xảy ra khi ciphertext hoặc AAD bị sửa trong một chế độ AEAD và cách ứng dụng phải xử lý lỗi xác thực ra sao?"
+        knowledge: "Nếu bất kỳ bit nào của ciphertext, nonce, authentication tag hoặc AAD bị thay đổi, quá trình xác minh tag ở bước giải mã sẽ thất bại ngay lập tức và thư viện chuẩn sẽ hủy bỏ đầu ra (không trả về plaintext giải mã từng phần). Ứng dụng bắt buộc phải bắt lỗi xác thực này theo nguyên tắc fail-closed: từ chối xử lý dữ liệu, tuyệt đối không dùng plaintext chưa kiểm chứng, ghi log sự cố (không ghi secret/ciphertext nhạy cảm) và không trả chi tiết phân biệt lỗi tag vs lỗi định dạng ra client để tránh oracle."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn giải thích vì sao không được sử dụng lại nonce với cùng một khóa trong AES-GCM hoặc ChaCha20-Poly1305 như thế nào?"
+        knowledge: "Cả AES-GCM và ChaCha20-Poly1305 đều mã hóa dựa trên việc tạo ra dòng khóa (keystream) từ `(key, nonce)` rồi XOR với plaintext: `C1 = P1 XOR K_stream`, `C2 = P2 XOR K_stream`. Nếu dùng lại cùng `(key, nonce)` cho hai thông điệp khác nhau, kẻ tấn công chỉ cần lấy `C1 XOR C2 = P1 XOR P2` để suy ra nội dung plaintext; nghiêm trọng hơn, trong AES-GCM (cũng như Poly1305), việc lặp nonce còn cho phép giải phương trình đại số tìm ra khóa xác thực nội bộ (GHASH H), từ đó giả mạo authentication tag tùy ý cho các thông điệp sau."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn phân biệt nonce cần duy nhất với IV cần ngẫu nhiên theo yêu cầu cụ thể của từng chế độ mã hóa như thế nào?"
+        knowledge: "Không phải mọi chế độ mã hóa đều có cùng yêu cầu đầu vào khởi tạo: chế độ CBC yêu cầu IV phải vừa duy nhất vừa không thể đoán trước (unpredictable/random từ CSPRNG) — nếu dùng bộ đếm tuần tự cho CBC, kẻ tấn công dự đoán được IV tiếp theo có thể phá vỡ tính bảo mật CPA (BEAST attack). Ngược lại, CTR và GCM chỉ yêu cầu nonce phải duy nhất (unique, không bao giờ lặp lại với cùng khóa), nên có thể dùng bộ đếm tăng đơn điệu hoặc giá trị ngẫu nhiên đủ lớn (hoặc XChaCha20-Poly1305 với nonce 192-bit)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn thiết kế cách sinh, lưu hoặc quản lý nonce để tránh trùng lặp khi nhiều instance mã hóa đồng thời ra sao?"
+        knowledge: "Với nonce 96-bit của AES-GCM, sinh ngẫu nhiên thuần túy giữa nhiều instance có giới hạn sinh nhật (birthday bound) khá thấp (~2^32 thông điệp mỗi khóa để giữ xác suất trùng <= 2^-32). Trong hệ thống phân tán nhiều instance cùng dùng một khóa, các phương án an toàn gồm: (1) Chia không gian nonce theo tiền tố cố định riêng của từng instance/luồng kết hợp counter cục bộ; (2) Dùng Envelope Encryption tạo DEK ngẫu nhiên mới riêng cho mỗi đối tượng/tệp (nonce luôn là 0 hoặc random); hoặc (3) Dùng thuật toán có nonce mở rộng như XChaCha20-Poly1305 (192-bit nonce) hoặc AES-GCM-SIV."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn lựa chọn random nonce hay counter-based nonce và đánh giá rủi ro khi process restart hoặc counter bị rollback như thế nào?"
+        knowledge: "Counter-based nonce bảo đảm tính duy nhất tuyệt đối trên một kết nối phiên (như TLS record sequence) và không tốn entropy, nhưng cực kỳ nguy hiểm nếu dùng lưu trữ lâu dài mà tiến trình restart reset counter về 0 hoặc VM bị rollback snapshot mà vẫn dùng lại khóa cũ. Random nonce tránh phụ thuộc trạng thái lưu trữ nhưng bị giới hạn số lần mã hóa an toàn trên một khóa (ví dụ tối đa ~2^32 lần với GCM 96-bit nonce ngẫu nhiên) và phụ thuộc hoàn toàn vào chất lượng CSPRNG sau khởi động/fork."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn xử lý trường hợp nonce bị tái sử dụng đã xảy ra trong production bằng cách đánh giá phạm vi khóa và dữ liệu bị ảnh hưởng như thế nào?"
+        knowledge: "Khi phát hiện nonce reuse trong production với một khóa AES-GCM/ChaCha20-Poly1305: (1) Coi như khóa đó và tính toàn vẹn/bí mật của các bản ghi dùng chung cặp `(key, nonce)` (và trong GCM là khả năng giả mạo tag cho toàn bộ khóa đó) đã bị tổn hại; (2) Ngừng dùng ngay khóa bị ảnh hưởng, sinh khóa mới (hoặc chuyển sang DEK riêng/AES-GCM-SIV/XChaCha20) và mã hóa lại toàn bộ dữ liệu đang lưu bằng khóa và nonce mới; (3) Khoanh vùng dữ liệu bị lặp để đánh giá mức độ lộ thông tin và khắc phục tận gốc cơ chế sinh nonce."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Nguồn Ngẫu nhiên (CSPRNG), Entropy và Seed"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt CSPRNG với PRNG thông thường và xác định vì sao bảo mật cần nguồn ngẫu nhiên mật mã như thế nào?"
+        knowledge: "PRNG thông thường (như LCG, Mersenne Twister) chỉ tối ưu phân bố thống kê và tốc độ cho mô phỏng, nhưng trạng thái nội bộ có thể bị suy ngược hoàn toàn sau khi quan sát một số ít giá trị đầu ra. CSPRNG (Cryptographically Secure PRNG) bảo đảm tính không thể dự đoán (next-bit unpredictability) và kháng suy ngược (backtracking resistance): dù biết lịch sử đầu ra trước đó, kẻ tấn công không có khả năng tính toán để đoán bit tiếp theo hay trạng thái nội bộ — điều kiện bắt buộc cho key, salt, nonce, session ID và token."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn giải thích entropy và cách hệ điều hành cung cấp dữ liệu ngẫu nhiên cho ứng dụng như thế nào?"
+        knowledge: "Entropy là thước đo độ bất định/ngẫu nhiên thực sự thu thập từ các nguồn nhiễu vật lý và sự kiện bất định của phần cứng (CPU jitter, RDRAND/RDSEED, ngắt phần cứng, nhiễu nhiệt). Hệ điều hành gom entropy vào kernel pool và cung cấp CSPRNG chuẩn cho ứng dụng qua các giao diện như `getrandom()` / `/dev/urandom` trên Linux hiện đại hoặc `BCryptGenRandom` trên Windows; ứng dụng nên gọi thẳng CSPRNG của hệ điều hành/runtime chuẩn thay vì tự quản lý seed thủ công."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn đánh giá rủi ro dùng timestamp, UUID không phù hợp hoặc số ngẫu nhiên tự viết để tạo khóa và nonce ra sao?"
+        knowledge: "Timestamp (giây/mili-giây) hoặc UUIDv1/UUIDv7 (chứa thành phần thời gian và định danh node) có không gian dự đoán cực hẹp — kẻ tấn công biết thời điểm tạo khóa chỉ cần thử vài nghìn giá trị lân cận là tìm ra bí mật. Tương tự, dùng hàm `Math.random()`/PRNG không mật mã hay thuật toán tự chế tạo khóa, CSRF token, reset token hoặc nonce đều cho phép đoán trước giá trị và phá vỡ toàn bộ cơ chế bảo mật."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn xác định cách khởi tạo seed và xử lý trạng thái RNG sau fork, snapshot hoặc clone máy ảo như thế nào?"
+        knowledge: "Nếu tiến trình khởi tạo một PRNG trong user-space rồi gọi `fork()`, cả tiến trình cha và con sẽ kế thừa cùng trạng thái bộ nhớ và sinh ra chuỗi số giống hệt nhau; tương tự khi clone một VM/container snapshot đã seed sẵn mà không trộn lại entropy mới, hai instance sẽ tạo trùng khóa/nonce. Để phòng tránh, luôn gọi trực tiếp giao diện CSPRNG của OS vốn tự nhận diện fork/reseed an toàn (hoặc sử dụng cơ chế fork-safe RNG tự động reseed bằng entropy mới từ kernel)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn kiểm tra dấu hiệu entropy yếu hoặc RNG bị lặp giữa các container và instance như thế nào?"
+        knowledge: "Kiểm thử bằng cách khởi chạy song song nhiều container/instance từ cùng một image/snapshot ngay lúc boot sớm để đối chiếu xem khóa, session ID hay nonce tạo ra có bị trùng lặp hoặc tương quan thời gian hay không; kiểm tra việc sử dụng đúng syscall CSPRNG của OS (`getrandom` không bị lỗi fallback về seed tĩnh) và bảo đảm môi trường VM/container được cấp `virtio-rng` hoặc nguồn entropy phần cứng ngay từ lúc khởi động."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn phân biệt random salt, secret key, IV và nonce về yêu cầu bí mật, ngẫu nhiên hoặc duy nhất ra sao?"
+        knowledge: "So sánh bốn khái niệm theo hai trục (Bí mật vs Công khai, Ngẫu nhiên vs Duy nhất): `Secret key` bắt buộc phải bí mật hoàn toàn và có entropy cao từ CSPRNG; `IV` (trong CBC) không cần bí mật nhưng bắt buộc phải ngẫu nhiên, không đoán trước được; `Random salt` (cho password hash/HKDF) không cần bí mật nhưng phải duy nhất và ngẫu nhiên đủ lớn để chống va chạm/bảng tra sẵn; `Nonce` (trong AES-GCM/CTR/HMAC replay) không cần bí mật nhưng bắt buộc phải duy nhất tuyệt đối trên mỗi khóa/phiên (và phải khó đoán nếu dùng làm token chống replay)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Envelope Encryption, Key Hierarchy, KMS/HSM và Phân quyền Khóa"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế envelope encryption với data encryption key và key encryption key để mã hóa dữ liệu quy mô lớn như thế nào?"
+        knowledge: "Envelope Encryption sử dụng hai tầng khóa: mỗi tệp tin, bản ghi hoặc lô dữ liệu lớn được mã hóa cục bộ tốc độ cao bằng một Data Encryption Key (DEK) ngẫu nhiên sinh tại chỗ, sau đó DEK này được mã hóa (wrap) bởi một Key Encryption Key (KEK) nằm tập trung trong KMS/HSM, rồi lưu `encryptedDEK` đi kèm với ciphertext dữ liệu. Thiết kế này giảm tải gọi mạng tới KMS (không phải đẩy hàng GB dữ liệu lên KMS), hỗ trợ xoay vòng KEK nhanh chóng và tách biệt quyền dùng dữ liệu với quyền giải mã khóa."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn phân biệt key wrapping với mã hóa dữ liệu nghiệp vụ trực tiếp bằng master key ra sao?"
+        knowledge: "Key wrapping dùng KEK chuyên dụng (hoặc thuật toán chuẩn như AES-KW / AEAD key wrap) chỉ để mã hóa các khóa DEK ngắn nhằm phân phối/lưu trữ an toàn, giúp hạn chế tối đa lượng ciphertext tạo ra dưới một master key và không để lộ master key ra ngoài KMS/HSM. Ngược lại, mã hóa dữ liệu nghiệp vụ trực tiếp bằng master key khiến toàn bộ dữ liệu phụ thuộc vào một khóa duy nhất, dễ chạm giới hạn an toàn số khối/nonce của khóa và buộc phải giải mã rồi mã hóa lại toàn bộ kho dữ liệu mỗi khi rotation."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn tổ chức key hierarchy và key separation để một khóa không được tái sử dụng cho nhiều mục đích mật mã khác nhau như thế nào?"
+        knowledge: "Hệ thống phân cấp khóa (Root/Master Key -> Key Encryption Key -> Data Encryption Key / Signing Key / MAC Key) giúp cô lập phạm vi ảnh hưởng và giới hạn thời gian phơi nhiễm của từng khóa. Nguyên tắc Key Separation quy định mỗi khóa chỉ phục vụ đúng một mục đích mật mã duy nhất (không dùng cùng một khóa AES cho cả CBC lẫn GCM, hoặc vừa tính HMAC vừa mã hóa dữ liệu, hay vừa ký vừa giải mã RSA) để loại bỏ nguy cơ tấn công tương tác chéo giữa các giao thức."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn giải thích domain separation trong dẫn xuất khóa giúp tránh dùng nhầm cùng một khóa cho các giao thức hoặc mục đích khác nhau ra sao?"
+        knowledge: "Domain separation đưa một chuỗi ngữ cảnh cố định, không nhập nhằng (như tên giao thức, phiên bản, mục đích `enc` vs `mac`, `tenantId`) vào tham số `info`/context của KDF (như HKDF) khi dẫn xuất khóa con từ cùng một bí mật gốc. Nhờ đó các khóa con dẫn xuất cho từng mục đích hay từng môi trường hoàn toàn độc lập về mặt thống kê, ngăn chặn việc lấy khóa hoặc đầu ra của giao thức A đem dùng lạm dụng trong giao thức B."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn xác định vòng đời khóa gồm tạo, phân phối, kích hoạt, xoay vòng, thu hồi, lưu trữ và hủy như thế nào?"
+        knowledge: "Quản lý vòng đời khóa (Cryptographic Key Lifecycle - NIST SP 800-57) kiểm soát từng giai đoạn: (1) Generation bằng CSPRNG đủ entropy trong HSM/KMS; (2) Secure Distribution tới nơi sử dụng qua kênh mã hóa; (3) Activation chỉ cho phép dùng trong mục đích và phạm vi thời gian quy định; (4) Rotation chuyển sang phiên bản khóa mới theo định kỳ/giới hạn dữ liệu; (5) Revocation/Archival ngừng dùng cho mã hóa/ký mới nhưng giữ quyền giải mã/xác minh dữ liệu lịch sử nếu khóa không bị lộ; (6) Destruction xóa an toàn mọi bản sao khi hết hạn lưu trữ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn lựa chọn nơi lưu khóa giữa secret manager, KMS và HSM dựa trên mức độ nhạy cảm cùng yêu cầu kiểm soát nào?"
+        knowledge: "Secret Manager phù hợp lưu trữ cấu hình mật ứng dụng (API key, DB password, HMAC shared secret cần ứng dụng đọc về RAM để dùng); KMS quản lý vòng đời khóa mật mã (KEK, signing key) kèm IAM policy và audit log cho phép gọi API mã hóa/giải mã/ký mà không cần lộ khóa gốc; HSM là phần cứng chuyên dụng chống can thiệp vật lý (FIPS 140-2/3 Level 3+) bắt buộc khi cần bảo vệ Root CA, khóa ký tài chính hoặc tuân thủ quy định nghiêm ngặt không cho phép khóa rời khỏi ranh giới phần cứng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn phân biệt KMS với HSM về chức năng quản lý vòng đời khóa và ranh giới bảo vệ thao tác mật mã như thế nào?"
+        knowledge: "HSM (Hardware Security Module) là thiết bị phần cứng vật lý tập trung vào lưu giữ khóa an toàn chống trích xuất và thực thi phép toán mật mã tốc độ cao trong vùng phần cứng chống giả mạo (tamper-resistant). KMS (Key Management Service) là tầng dịch vụ quản trị logic (thường sử dụng HSM làm gốc tin cậy bên dưới) cung cấp API thống nhất, tích hợp phân quyền IAM, tự động hóa key rotation, phân vùng multi-tenant và audit logging cho ứng dụng cloud/microservices."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn thiết kế quyền truy cập khóa theo least privilege và tách biệt quyền quản trị với quyền sử dụng khóa như thế nào?"
+        knowledge: "Áp dụng Separation of Duties giữa quản trị viên khóa (Key Admin) và ứng dụng sử dụng khóa (Key User): Key Admin được quyền tạo, đặt lịch rotation, gắn chính sách và thu hồi khóa nhưng không có quyền gọi `Decrypt`/`Sign` lên dữ liệu nghiệp vụ; ngược lại, workload ứng dụng chỉ có quyền gọi `Encrypt`/`Decrypt`/`GenerateDataKey` trên đúng ARN/ID khóa được gán kèm điều kiện ràng buộc (như `encryptionContext` khớp `tenantId`), không có quyền sửa policy hay xóa khóa."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 7
+    groupName: "Key Rotation, Phục hồi, Hủy Khóa và Ứng phó Lộ Khóa"
+    questions:
+      - index: 0
+        question: "Bạn tổ chức key rotation để dữ liệu đã mã hóa bằng khóa cũ vẫn giải mã được trong giai đoạn chuyển đổi ra sao?"
+        knowledge: "Mỗi ciphertext phải lưu kèm định danh phiên bản khóa (`keyVersion` / `keyId`) dưới dạng metadata công khai (và đưa vào AAD để bảo vệ toàn vẹn). Khi rotate sang `v2`, khóa `v2` trở thành khóa chính (primary) cho mọi thao tác mã hóa mới, trong khi khóa `v1` vẫn được giữ ở trạng thái chỉ-giải-mã (decrypt-only) trong suốt thời gian chuyển đổi cho tới khi dữ liệu cũ được re-encrypt hết hoặc hết hạn lưu trữ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn phân biệt rotation khóa ký với rotation khóa mã hóa dữ liệu và cách xác minh chữ ký cũ sau khi thay khóa như thế nào?"
+        knowledge: "Với khóa mã hóa, cần giải mã được dữ liệu quá khứ nên giữ khóa cũ ở trạng thái decrypt-only (hoặc re-wrap/re-encrypt dần). Với khóa ký số/MAC, khóa cũ bị ngừng ký mới (và nếu không bị lộ thì chỉ giữ `public key` cũ để xác minh các chữ ký lịch sử đã phát hành trước thời điểm chuyển khóa); cần gắn `kid` vào header chữ ký và kết hợp timestamp tin cậy để biết tại thời điểm ký khóa cũ vẫn còn hiệu lực trước khi bị thay thế."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn xác định khi nào cần re-encrypt dữ liệu và khi nào chỉ cần re-wrap data encryption key như thế nào?"
+        knowledge: "Trong Envelope Encryption, khi thực hiện rotation định kỳ do hết chu kỳ hoặc đổi KEK (không lộ DEK), chỉ cần dùng KEK mới mã hóa lại lớp bọc `encryptedDEK` nhỏ gọn (re-wrap) mà không phải giải mã và mã hóa lại hàng terabyte dữ liệu gốc. Ngược lại, bắt buộc phải re-encrypt toàn bộ dữ liệu gốc bằng DEK mới khi chính DEK bị lộ, thuật toán mã hóa dữ liệu đã lỗi thời cần nâng cấp, dữ liệu chạm ngưỡng nonce/khối an toàn của thuật toán, hoặc xảy ra sự cố nonce reuse."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn xử lý khóa bị lộ hoặc nghi bị lộ bằng quy trình thu hồi, thay thế, đánh giá dữ liệu và điều tra ra sao?"
+        knowledge: "Quy trình ứng phó sự cố lộ khóa (Key Compromise Response): (1) Ngừng dùng và thu hồi (revoke) khóa bị lộ ngay lập tức cho mọi thao tác mã hóa/ký mới, xóa cache khóa trên toàn cụm; (2) Sinh và kích hoạt khóa thay thế an toàn, sau đó thực hiện re-encrypt dữ liệu/tái phát hành chữ ký hoặc chứng thư bị ảnh hưởng; (3) Rà soát audit log KMS/ứng dụng để xác định chính xác ai đã truy cập khóa trong khoảng thời gian phơi nhiễm và khoanh vùng dữ liệu có nguy cơ đã bị giải mã hoặc giả mạo."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn lập kế hoạch backup và recovery khóa để tránh mất khả năng giải mã dữ liệu khi KMS hoặc vùng triển khai gặp sự cố như thế nào?"
+        knowledge: "Mất khóa đồng nghĩa mất vĩnh viễn dữ liệu đã mã hóa, nên khóa phải có chiến lược dự phòng an toàn ngang hàng với mức bảo vệ khóa chính: dùng cơ chế multi-region key replication của KMS, hoặc sao lưu khóa được mã hóa (encrypted key backup/escrow) chia tách theo ngưỡng đa bên (quorum / Shamir's Secret Sharing) lưu ở kho ngoại tuyến an toàn; đồng thời diễn tập định kỳ quy trình phục hồi khóa trên môi trường kiểm thử mà không tạo điểm lộ plaintext tập trung."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn xác định điều kiện hủy khóa an toàn và tác động của cryptographic erasure tới dữ liệu lưu trữ ra sao?"
+        knowledge: "Cryptographic erasure (crypto-shredding) là kỹ thuật hủy bỏ vĩnh viễn khóa mã hóa (KEK/DEK) để biến toàn bộ dữ liệu và bản sao lưu đã mã hóa bằng khóa đó thành rác ngẫu nhiên không thể khôi phục (hữu ích cho quyền được lãng quên GDPR trên backup bất biến). Trước khi hủy khóa, phải bảo đảm mọi dữ liệu vẫn cần giữ hợp pháp đã được re-encrypt sang khóa mới và áp dụng trạng thái chờ hủy (pending deletion window, ví dụ 7–30 ngày kèm cảnh báo/audit) để tránh thao tác nhầm gây mất dữ liệu không thể cứu vãn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 8
+    groupName: "PKI, Chứng thư Số (X.509) và Kiểm tra Thu hồi"
+    questions:
+      - index: 0
+        question: "Bạn giải thích PKI liên kết public key với danh tính thông qua chứng thư số và CA như thế nào?"
+        knowledge: "Public Key Infrastructure (PKI) giải quyết bài toán tin cậy khóa công khai (chống MitM tráo public key): một Tổ chức cấp chứng thư (Certificate Authority - CA) uy tín xác minh danh tính thực tế của chủ thể (tên miền, tổ chức, workload) rồi dùng private key của CA ký lên cấu trúc dữ liệu X.509 chứa `(subject/SAN, public key, validity period, constraints)`. Bất kỳ client nào tin tưởng CA đó đều kiểm chứng được chữ ký trên chứng thư để tin chắc public key thuộc về đúng danh tính khai báo."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn phân biệt root CA, intermediate CA và end-entity certificate trong chuỗi tin cậy ra sao?"
+        knowledge: "Chuỗi tin cậy PKI phân cấp ba tầng để hạn chế rủi ro: Root CA (self-signed, lưu trữ ngoại tuyến cực kỳ bảo mật, cài sẵn trong trust store của OS/browser) ký phát hành các Intermediate CA; Intermediate CA trực tiếp ký cấp phát các End-Entity (leaf) certificate cho server/client. Nếu một Intermediate CA gặp sự cố, Root CA có thể thu hồi riêng Intermediate CA đó mà không làm sụp đổ toàn bộ gốc tin cậy trên hàng tỷ thiết bị."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn kiểm tra certificate chain, validity period, SAN và key usage khi xác minh danh tính máy chủ như thế nào?"
+        knowledge: "Xác minh chứng thư X.509 đầy đủ (RFC 5280) phải kiểm tra tuần tự toàn bộ chuỗi: (1) Xác thực chữ ký số từng bậc ngược về một Root CA nằm trong trust store tin cậy (và kiểm tra `Basic Constraints` `CA:true`/`pathlen` cho các CA trung gian); (2) Kiểm tra thời hạn `notBefore <= now <= notAfter`; (3) Đối chiếu hostname/IP mục tiêu khớp với `Subject Alternative Name` (SAN); (4) Kiểm tra `Key Usage` và `Extended Key Usage` (ví dụ `serverAuth` hoặc `clientAuth`); (5) Kiểm tra trạng thái chưa bị thu hồi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn phân biệt Common Name với Subject Alternative Name và xác định cách kiểm tra hostname hiện đại ra sao?"
+        knowledge: "Trước đây hostname được đặt trong trường `Common Name (CN)` của Subject, nhưng CN chỉ chứa được một giá trị và dễ gây nhập nhằng định dạng. Theo chuẩn RFC 6125 và trình duyệt/TLS client hiện đại, mọi định danh DNS hoặc địa chỉ IP hợp lệ bắt buộc phải khai báo trong phần mở rộng `Subject Alternative Name (SAN)` (hỗ trợ nhiều tên miền và wildcard có giới hạn); các trình xác minh hiện đại bỏ qua hoàn toàn CN nếu thiếu SAN."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn giải thích certificate signing request và vai trò của khóa riêng khi xin cấp chứng thư như thế nào?"
+        knowledge: "Certificate Signing Request (CSR, chuẩn PKCS#10) là gói yêu cầu gửi tới CA chứa thông tin danh tính (Subject, SAN), `public key` cần chứng nhận và chữ ký tạo bằng `private key` tương ứng để chứng minh quyền sở hữu khóa riêng (Proof of Possession). Nhờ cơ chế CSR, chủ thể tự sinh cặp khóa tại chỗ và chỉ gửi public key đi xin cấp chứng thư; private key tuyệt đối không bao giờ phải rời khỏi máy chủ hay HSM của chủ thể."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn phân biệt certificate renewal, reissuance và revocation trong vận hành PKI ra sao?"
+        knowledge: "Renewal là cấp chứng thư mới gia hạn thời hạn hiệu lực khi chứng thư cũ sắp hết hạn (có thể kèm sinh cặp khóa mới theo khuyến nghị); Reissuance là cấp lại chứng thư mới thay thế trước hạn (ví dụ khi thêm SAN mới hoặc đổi thông tin) trong khi chứng thư cũ vẫn có thể chưa hết hạn; Revocation là hành động đánh dấu hủy bỏ hiệu lực chứng thư vĩnh viễn trước thời hạn `notAfter` (do lộ private key hoặc ngừng sử dụng tên miền) và công bố trạng thái thu hồi qua CRL/OCSP."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn lựa chọn CRL hoặc OCSP để kiểm tra trạng thái thu hồi chứng thư và đánh giá hành vi khi dịch vụ kiểm tra không khả dụng như thế nào?"
+        knowledge: "CRL (Certificate Revocation List) tải định kỳ toàn bộ danh sách serial đã thu hồi (dễ phình to gây tốn băng thông và có độ trễ cập nhật), còn OCSP truy vấn trực tiếp trạng thái từng chứng thư theo thời gian thực nhưng gây độ trễ kết nối và rò rỉ lịch sử truy cập cho CA; giải pháp tối ưu là OCSP Stapling (server tự đính kèm phản hồi OCSP có chữ ký CA ngay trong TLS handshake) hoặc CRLite/short-lived certificates. Khi dịch vụ kiểm tra thu hồi không phản hồi, phải cân nhắc trade-off giữa soft-fail (vẫn cho qua nhưng có nguy cơ dùng chứng thư bị lộ) và hard-fail (từ chối an toàn nhưng giảm tính sẵn sàng nếu OCSP responder sập)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 9
+    groupName: "TLS Handshake, TLS 1.3, mTLS và Vận hành TLS"
+    questions:
+      - index: 0
+        question: "Bạn mô tả TLS handshake thiết lập phiên mã hóa và xác thực server hoặc client như thế nào?"
+        knowledge: "TLS handshake thỏa thuận phiên bản giao thức, cipher suite và thiết lập khóa phiên bí mật trước khi truyền dữ liệu ứng dụng: hai bên trao đổi tham số tạm thời (ECDHE) để cùng tính ra khóa phiên đối xứng (đạt forward secrecy), server gửi chuỗi chứng thư X.509 kèm chữ ký trên bản tóm tắt handshake (`CertificateVerify`) để client xác thực danh tính server; nếu dùng mTLS, server gửi `CertificateRequest` để client trình chứng thư và ký xác nhận tương tự."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn phân biệt TLS certificate authentication với xác thực người dùng ở tầng ứng dụng ra sao?"
+        knowledge: "Xác thực bằng chứng thư TLS (mTLS) diễn ra ở tầng transport để xác minh danh tính máy chủ, thiết bị hoặc workload đang mở kết nối TCP, thường gắn với vòng đời hạ tầng dài ngày. Xác thực ở tầng ứng dụng (session, OIDC/OAuth2, passkey, MFA) xác minh con người/người dùng cuối và kiểm soát phạm vi quyền nghiệp vụ ngắn hạn. Hai lớp này bổ trợ nhau: mTLS bảo vệ đường ống giữa các dịch vụ/đối tác, trong khi tầng ứng dụng vẫn cần xác thực và phân quyền người dùng cụ thể."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn giải thích TLS 1.3 thay đổi handshake và loại bỏ các cấu hình mật mã yếu so với phiên bản cũ như thế nào?"
+        knowledge: "TLS 1.3 (RFC 8446) rút gọn handshake xuống còn 1-RTT (mã hóa toàn bộ handshake sau ServerHello để bảo vệ chứng thư và metadata), loại bỏ hoàn toàn các cơ chế yếu và lỗi thời như RSA key transport (không có PFS), DHE tham số yếu, mã hóa CBC, RC4, 3DES, MD5/SHA-1 và nén TLS (CRIME). Mọi cipher suite của TLS 1.3 đều bắt buộc dùng AEAD (AES-GCM, ChaCha20-Poly1305) kết hợp trao đổi khóa ephemeral (ECDHE) để bảo đảm forward secrecy mặc định."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn lựa chọn cipher suite và nhóm trao đổi khóa dựa trên tính tương thích, hiệu năng và chính sách bảo mật ra sao?"
+        knowledge: "Ưu tiên cấu hình TLS 1.3 (và TLS 1.2 nếu bắt buộc hỗ trợ client cũ) với danh sách cipher suite chỉ gồm AEAD + PFS (`TLS_AES_128_GCM_SHA256`, `TLS_AES_256_GCM_SHA384`, `TLS_CHACHA20_POLY1305_SHA256`; ở TLS 1.2 dùng `ECDHE-...-GCM` hoặc `CHACHA20`), ưu tiên nhóm đường cong hiện đại `X25519` và `P-256`. Sắp xếp thứ tự ưu tiên theo hiệu năng phần cứng của nhóm thiết bị mục tiêu và tuân thủ khuyến nghị cập nhật (như Mozilla SSL Configuration)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn xác định rủi ro khi tắt certificate validation hoặc chấp nhận mọi hostname trong HTTP client như thế nào?"
+        knowledge: "Tắt kiểm tra chứng thư (`insecureSkipVerify`, `TrustAllCerts`) hoặc tắt đối chiếu hostname biến TLS thành kết nối mã hóa không xác thực: kẻ tấn công chủ động trên mạng (MitM) chỉ cần chèn một chứng thư tự ký bất kỳ là có thể giải mã, đọc trộm và sửa đổi toàn bộ lưu lượng (gồm mật khẩu, API key, session cookie) mà client vẫn tưởng đang kết nối an toàn. Tuyệt đối cấm tắt validation trong production (kể cả qua biến môi trường hay code tạm để debug)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn phân biệt TLS termination tại load balancer với mã hóa end-to-end giữa các service trong một kiến trúc như thế nào?"
+        knowledge: "TLS termination chấm dứt kết nối HTTPS tại load balancer/edge proxy (giúp giảm tải CPU giải mã, thực hiện WAF/routing L7 và quản lý chứng thư công cộng tập trung), nhưng lưu lượng phía sau vào backend chạy qua mạng nội bộ. Nếu mạng nội bộ không hoàn toàn tin cậy (cloud đa tenant, zero-trust), cần thực hiện TLS re-encryption / mTLS giữa gateway và các backend service (hoặc end-to-end TLS passthrough/application-layer encryption) để không có plaintext lọt trên dây dẫn nội bộ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn thiết kế mutual TLS để xác thực hai đầu kết nối và quản lý danh tính workload như thế nào?"
+        knowledge: "Mutual TLS (mTLS) yêu cầu cả hai phía trình chứng thư X.509 và chứng minh sở hữu private key trong handshake, loại bỏ việc dùng shared API secret tĩnh giữa các dịch vụ. Để vận hành quy mô lớn, sử dụng Private CA nội bộ cấp phát chứng thư ngắn hạn tự động cho từng workload (như mô hình SPIFFE/SPIRE gắn định danh `spiffe://domain/service` vào trường URI SAN), tự động xoay vòng chứng thư không downtime và dùng SAN/identity để làm căn cứ phân quyền dịch vụ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn xác định cách xử lý certificate expiry, clock skew và chain không đầy đủ khi TLS handshake thất bại ra sao?"
+        knowledge: "Ba nguyên nhân phổ biến gây lỗi TLS handshake ở production: (1) Chứng thư hết hạn (khắc phục bằng tự động hóa ACME/cert-manager và cảnh báo sớm trước 15–30 ngày); (2) Lệch đồng hồ hệ thống (clock skew) trên client/server làm chứng thư hợp lệ bị đánh giá là chưa có hiệu lực hoặc đã hết hạn (đồng bộ NTP bắt buộc); (3) Server cấu hình thiếu Intermediate CA trong chuỗi chứng thư gửi đi (incomplete chain), khiến client không có sẵn intermediate trong cache không thể nối chuỗi về Root CA."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn giải thích downgrade attack và cách giao thức hiện đại ngăn hai bên bị ép dùng cấu hình yếu như thế nào?"
+        knowledge: "Downgrade attack xảy ra khi kẻ tấn công MitM can thiệp vào tin nhắn `ClientHello`/`ServerHello` để giả mạo rằng một bên chỉ hỗ trợ giao thức cũ (TLS 1.0/SSLv3) hoặc cipher yếu nhằm dễ bẻ khóa. Các giao thức hiện đại phòng chống bằng hai cơ chế: (1) Tắt hoàn toàn các phiên bản TLS < 1.2 và cipher yếu ở cấu hình server/client; (2) TLS 1.3 tích hợp cơ chế phát hiện hạ cấp mật mã (nhúng chuỗi giá trị sentinel đặc biệt vào trường `ServerHello.random` khi đàm phán phiên bản cũ hơn và bảo vệ toàn bộ bản ghi handshake bằng `Finished` MAC)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 10
+    groupName: "Sai sót Triển khai, Test Vector, Giám sát và Kiểm chứng Production"
+    questions:
+      - index: 0
+        question: "Bạn đánh giá những sai sót phổ biến như hard-code key, ECB mode, nonce reuse, tự viết crypto và log secret ảnh hưởng tới bảo mật ra sao?"
+        knowledge: "Mỗi sai sót triển khai đều có thể làm vô hiệu hoàn toàn thuật toán mạnh bên dưới: hard-code key/secret trong source code hoặc image khiến bất kỳ ai có quyền đọc repo/binary đều giải mã hoặc giả mạo được toàn hệ thống; dùng ECB làm lộ cấu trúc plaintext; nonce reuse trong GCM/CTR làm lộ khóa dòng và cho phép giả mạo tag; tự viết crypto thường dính lỗ hổng toán học hoặc timing attack; còn log secret/plaintext trước mã hóa làm rò rỉ bí mật ra hệ thống quan sát tập trung."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn thiết kế bộ test vector và kiểm thử liên thông để xác minh triển khai mật mã giữa các ngôn ngữ hoặc thư viện khác nhau như thế nào?"
+        knowledge: "Sử dụng Known-Answer Tests (KAT) và test vectors chuẩn (NIST CAVP, Wycheproof, RFC test vectors) cố định đầu vào (`key`, `nonce`, `aad`, `plaintext`, `expectedCiphertext`, `expectedTag`) để chạy kiểm thử chéo giữa các ngôn ngữ/thư viện (ví dụ service A viết bằng Go mã hóa và service B viết bằng Python/Node.js/Rust giải mã). Bổ sung negative test cases cho padding sai, tag bị sửa 1 bit, AAD không khớp, độ dài khóa/nonce không hợp lệ để chắc chắn mọi thư viện đều reject nhất quán."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn lựa chọn dữ liệu và chỉ số nào để giám sát lỗi giải mã, xác minh MAC/chữ ký, rotation và trạng thái chứng thư mà không làm lộ bí mật như thế nào?"
+        knowledge: "Thu thập telemetry ở mức metadata an toàn: đếm tỷ lệ lỗi `DECRYPT_AUTH_FAILED`, `MAC_VERIFY_FAILED`, `TLS_HANDSHAKE_FAILED` theo `keyVersion`, dịch vụ và endpoint (giúp phát hiện sớm tấn công sửa dữ liệu hoặc lệch khóa khi rotation); theo dõi tỷ lệ sử dụng từng `keyVersion` để xác nhận tiến độ rotation; và xuất metric số ngày còn lại trước hạn `notAfter` của chứng thư. Tuyệt đối áp dụng redaction không ghi raw key, DEK, nonce kèm secret, hay plaintext vào log hoặc alert."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn xác định bằng chứng cần có để chứng minh lựa chọn thuật toán, quản lý khóa và triển khai mật mã đáp ứng yêu cầu bảo mật trong production như thế nào?"
+        knowledge: "Hồ sơ chứng minh tuân thủ mật mã trong production gồm: (1) Danh mục kiểm kê mật mã (cryptographic inventory) chỉ rõ mọi thuật toán, độ dài khóa, chế độ AEAD/TLS 1.3 đang dùng khớp chuẩn hiện hành (không còn MD5/SHA-1/ECB/TLS<1.2); (2) Chính sách IAM KMS/HSM chứng minh tách quyền và secret scanning chặn hard-code key trong CI; (3) Bằng chứng chạy test vector liên thông và kiểm thử thất bại tag/chứng thư; (4) Audit log và metrics chứng minh quy trình key rotation, thu hồi và gia hạn chứng thư vận hành thông suốt."
+        answer: ""
+        readmeRelated: {anchorList: []}

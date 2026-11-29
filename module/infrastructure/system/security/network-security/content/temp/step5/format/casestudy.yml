@@ -1,0 +1,375 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Phân đoạn mạng và cách ly vùng DMZ"
+    cases:
+      - index: 0
+        situation: "Một mạng văn phòng phẳng cho phép máy trạm, máy chủ tài chính, máy in và thiết bị IoT truy cập lẫn nhau; sau khi máy in bị chiếm quyền, kẻ tấn công dò được máy chủ chứa dữ liệu nhạy cảm."
+        resolve: "Tái thiết kế kiến trúc phân đoạn mạng (network segmentation) tách riêng các vùng tin cậy: cô lập thiết bị IoT và máy in vào VLAN/subnet riêng không có đường kết nối tới máy chủ tài chính (chỉ cho phép giao tiếp qua print server trung gian ở cổng in ấn cần thiết), tách mạng máy trạm người dùng khỏi phân vùng máy chủ nội bộ và áp dụng firewall policy mặc định deny-all giữa các vùng, kết hợp micro-segmentation hoặc host-based firewall trên máy chủ tài chính."
+        knowledge: "Mạng phẳng (flat network) cho phép mọi thiết bị thấy nhau ở tầng 2/tầng 3, khiến một điểm yếu trên thiết bị ngoại vi ít được vá lỗi (máy in, IoT) trở thành bàn đạp di chuyển ngang (lateral movement) trực tiếp tới tài sản trọng yếu. Phân đoạn theo vùng tin cậy giúp giới hạn bán kính ảnh hưởng và ép lưu lượng liên vùng đi qua điểm kiểm soát chính sách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Doanh nghiệp đã chia VLAN theo phòng ban nhưng các VLAN đều được định tuyến qua một thiết bị core với rule allow-any; nhóm vận hành xem việc tách VLAN là đã hoàn tất phân đoạn bảo mật."
+        resolve: "Chuyển cơ chế định tuyến liên VLAN (inter-VLAN routing) từ trạng thái allow-any sang kiểm soát bằng ACL hoặc Stateful Firewall đặt tại ranh giới L3 giữa các VLAN/VRF (hoặc dùng firewall nội bộ/micro-segmentation). Xây dựng ma trận luồng truy cập hợp lệ theo từng cặp nguồn–đích–cổng–giao thức, áp dụng rule mặc định từ chối ở cuối và bật logging cho các luồng bị chặn để tinh chỉnh trước khi siết chặt."
+        knowledge: "VLAN chỉ tạo phân tách miền quảng bá ở tầng 2 (Layer 2 isolation), hoàn toàn không có tác dụng bảo mật khi thiết bị định tuyến tầng 3 (Layer 3 router/switch core) chuyển tiếp tự do mọi gói tin giữa các VLAN. Phân đoạn bảo mật thực chất đòi hỏi kết hợp tách vùng mạng với kiểm soát truy cập (filtering/inspection) tại mọi ranh giới chuyển tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Máy chủ web ở DMZ cần truy cập một dịch vụ backend nội bộ; firewall hiện cho phép toàn bộ subnet DMZ kết nối tới mọi port của mạng ứng dụng."
+        resolve: "Thu hẹp rule firewall giữa DMZ và mạng ứng dụng theo đúng bộ năm thành phần tối thiểu (5-tuple least privilege): chỉ cho phép đúng IP/security group của các máy chủ web cụ thể (không mở cả subnet DMZ) kết nối tới đúng IP máy chủ backend đích trên đúng một cổng dịch vụ cần thiết (ví dụ HTTPS/gRPC qua TLS/mTLS). Bổ sung kiểm tra tầng ứng dụng/API gateway và chặn hoàn toàn kết nối chiều ngược lại từ vùng ứng dụng ra quản trị hoặc khởi tạo phiên trái phép, đồng thời vô hiệu hóa giao tiếp ngang không cần thiết giữa các máy chủ trong DMZ."
+        knowledge: "Vùng DMZ là vùng đệm tiếp xúc trực tiếp với lưu lượng không tin cậy từ Internet nên có xác suất bị xâm nhập cao hơn mạng nội bộ. Mở toàn bộ subnet và toàn bộ cổng từ DMZ vào mạng ứng dụng biến một lỗ hổng trên bất kỳ máy chủ DMZ nào thành khả năng tấn công mọi dịch vụ nội bộ phía sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Quy tắc Firewall, NAT, ACL và trạng thái kết nối"
+    cases:
+      - index: 0
+        situation: "Một rule firewall tạm thời mở inbound TCP từ Internet tới cổng quản trị để xử lý sự cố; ticket đã đóng nhưng rule không có ngày hết hạn và không còn owner."
+        resolve: "Rà soát và gỡ bỏ ngay rule mở cổng quản trị ra Internet nếu không còn nhu cầu, kiểm tra log kết nối tới cổng đó trong suốt thời gian rule tồn tại để phát hiện truy cập bất thường và chuyển mọi truy cập quản trị khẩn cấp sang qua VPN/Bastion/Zero Trust Access có MFA. Thiết lập quy trình quản trị vòng đời firewall rule bắt buộc gắn `owner`, `ticket_id`, `justification` và `expiry_date` tự động thu hồi/cảnh báo khi quá hạn."
+        knowledge: "Các rule mở tạm thời để xử lý sự cố (emergency firewall rules) nếu thiếu cơ chế tự hết hạn (TTL) và kiểm kê sở hữu sẽ tích tụ thành nợ bảo mật (rule sprawl) với rủi ro đặc biệt cao trên cổng quản trị. Quản trị vòng đời rule theo chính sách khai báo và kiểm toán định kỳ ngăn bề mặt tấn công phình to âm thầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Rule firewall mới được thêm phía trên rule deny-all nhưng bị một rule rộng hơn ở đầu danh sách che khuất; luồng truy cập ngoài dự kiến vẫn được cho phép."
+        resolve: "Kiểm tra lại toàn bộ thứ tự bảng rule từ trên xuống dưới, đặt các rule cụ thể (specific allow/deny) lên trên rule tổng quát và loại bỏ hoặc thu hẹp rule quá rộng đang đứng ở đầu danh sách gây hiệu ứng che khuất (shadowing). Triển khai công cụ phân tích xung đột rule firewall tự động (rule conflict/shadowing analyzer) và kiểm thử lưu lượng mô phỏng trong quy trình thay đổi trước khi áp dụng lên production."
+        knowledge: "Hầu hết firewall truyền thống đánh giá rule theo nguyên tắc khớp đầu tiên (first-match / top-down evaluation): khi một gói tin khớp với rule rộng ở phía trên, bộ lọc dừng đánh giá và không bao giờ chạm tới các rule chi tiết bên dưới. Do đó sai thứ tự rule tạo ra lỗi shadow rule khiến chính sách thắt chặt mới không có hiệu lực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm vận hành dùng NAT để che địa chỉ IP máy chủ và coi đó là biện pháp kiểm soát truy cập; một dịch vụ nội bộ vẫn có thể được truy cập từ các mạng không tin cậy."
+        resolve: "Bổ sung rule firewall lọc gói/stateful rõ ràng trước và sau điểm NAT để chỉ cho phép các IP nguồn, cổng và giao thức được phê duyệt truy cập dịch vụ đích, tuyệt đối không xem việc dịch địa chỉ IP (NAT/PAT) hay dùng địa chỉ RFC 1918 là ranh giới bảo mật. Kiểm tra lại bảng định tuyến và port-forwarding trên thiết bị biên để bảo đảm dịch vụ nội bộ không bị expose ngoài ý muốn qua NAT traversal hoặc rule mặc định."
+        knowledge: "NAT (Network Address Translation) chỉ là cơ chế chuyển đổi địa chỉ IP/cổng ở tầng mạng nhằm tiết kiệm IPv4 hoặc che giấu cấu trúc đánh số nội bộ, không thực hiện xác thực hay kiểm soát phân quyền truy cập. Bất kỳ cấu hình port forwarding hoặc định tuyến khả đạt nào qua thiết bị NAT vẫn cho phép kẻ tấn công tiếp cận dịch vụ nếu thiếu firewall policy chặn tường minh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "ACL stateless chỉ cho phép chiều request nhưng không cho phép gói phản hồi của kết nối hợp lệ; nhóm vận hành mở rộng dải port ephemeral quá rộng để khắc phục."
+        resolve: "Nếu bắt buộc dùng ACL stateless, thu hẹp rule chiều phản hồi bằng cách kết hợp khớp trạng thái cờ TCP `established` (ACK/RST flag) cùng IP nguồn là IP dịch vụ đích và cổng nguồn là đúng cổng dịch vụ (chứ không mở trắng toàn bộ dải port ephemeral cho mọi IP/cổng nguồn). Tốt hơn, sử dụng Stateful Firewall cho ranh giới hướng tới client/Internet để thiết bị tự động theo dõi trạng thái phiên và chỉ cho phép gói phản hồi thuộc kết nối hợp lệ."
+        knowledge: "ACL phi trạng thái (stateless ACL) kiểm tra từng gói tin độc lập mà không lưu bảng trạng thái kết nối, nên chiều phản hồi thường nhắm tới dải ephemeral ports (ví dụ 1024–65535). Mở tùy tiện toàn bộ dải ephemeral mà không ràng buộc cờ `ACK`/`established` và cổng nguồn dịch vụ cho phép kẻ tấn công dùng cổng nguồn cao giả mạo kết nối mới đi qua ACL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Firewall stateful hết bảng connection tracking trong đợt tải cao; các kết nối hợp lệ bị drop và nhóm ứng dụng nhầm sự cố thành lỗi database."
+        resolve: "Giám sát chỉ số sử dụng bảng connection tracking (`conntrack` table utilization, packet drop due to table full) trên hệ thống observability để phân biệt ngay lỗi mạng với lỗi database. Điều chỉnh giá trị timeout hợp lý cho các phiên đã đóng/idle (như `TIME_WAIT`, UDP timeout), tăng kích thước bảng state tương ứng với RAM thiết bị, giảm áp lực bằng rate limiting/SYN cookies trước firewall và loại trừ hoặc tách luồng lưu lượng cực lớn đáng tin cậy/cân bằng tải sang kiến trúc scale-out nếu vượt ngưỡng phần cứng."
+        knowledge: "Stateful Firewall tiêu tốn bộ nhớ để lưu trạng thái cho mọi phiên TCP/UDP đang hoạt động; khi bảng state bị đầy (state table exhaustion) do lưu lượng đỉnh hoặc tấn công SYN/connection flood, firewall buộc phải từ chối mọi kết nối mới hợp lệ. Do gói SYN bị drop âm thầm ở lớp mạng, ứng dụng thường ghi nhận lỗi timeout khi kết nối database hoặc API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Thiết bị firewall có hai đường uplink bất đối xứng; gói request và response đi qua hai node khác nhau khiến stateful inspection loại bỏ kết nối."
+        resolve: "Khắc phục bất đối xứng định tuyến (asymmetric routing) bằng cách bảo đảm gói đi và về của cùng một luồng đi qua cùng một firewall node: triển khai đồng bộ bảng trạng thái (state synchronization) giữa các node firewall trong cụm HA, cấu hình Source NAT (SNAT) trên firewall khi cần hướng traffic quay về đúng node đã khởi tạo, hoặc điều chỉnh giao thức định tuyến/ECMP hashing đối xứng (symmetric 5-tuple hash) và Policy-Based Routing."
+        knowledge: "Stateful Inspection cần quan sát đủ chuỗi bắt tay và gói tin hai chiều của một phiên để duy trì bảng trạng thái hợp lệ. Khi xảy ra định tuyến bất đối xứng (gói request đi qua Node A nhưng response quay về qua Node B chưa có state), Node B sẽ xem gói response là lưu lượng ngoài phiên (out-of-state) và loại bỏ kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một nhóm triển khai IPv6 cho máy chủ nhưng chỉ cập nhật firewall IPv4; dịch vụ quản trị vô tình có thể truy cập qua địa chỉ IPv6 công khai."
+        resolve: "Áp dụng quản trị chính sách song song cho cả hai ngăn xếp giao thức (dual-stack security parity): kiểm tra ngay toàn bộ interface có địa chỉ IPv6 công khai, áp dụng đầy đủ rule firewall/Security Group cho IPv6 (chặn inbound cổng quản trị trên IPv6 tương đương IPv4), hoặc vô hiệu hóa hoàn toàn IPv6 trên hệ điều hành/interface nếu tổ chức chưa sẵn sàng vận hành và giám sát IPv6."
+        knowledge: "Trong môi trường dual-stack, IPv4 và IPv6 là hai ngăn xếp mạng độc lập có bảng định tuyến và bộ lọc gói riêng biệt. Bật IPv6 mà bỏ quên cấu hình firewall IPv6 tạo ra đường vòng ẩn (shadow attack path), làm vô hiệu mọi quy tắc chặn ở firewall IPv4."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Bảo mật VPN, xác thực mTLS và kiểm soát truy cập mạng"
+    cases:
+      - index: 0
+        situation: "VPN remote access cấp cùng một dải mạng và quyền định tuyến cho nhân viên, nhà thầu và quản trị viên; thiết bị cá nhân của nhà thầu bị nhiễm mã độc có thể tiếp cận hệ thống quản trị."
+        resolve: "Phân tách group/profile VPN theo vai trò người dùng: cấp dải IP pool riêng biệt cho nhân viên, nhà thầu và quản trị viên, kết hợp áp dụng dynamic ACL/firewall policy theo group VPN để nhà thầu chỉ truy cập đúng ứng dụng được giao và tuyệt đối bị chặn khỏi phân vùng quản trị. Bắt buộc kiểm tra tư thế thiết bị (device posture/MDM) trước khi cho phép kết nối vào vùng nhạy cảm hoặc chuyển quản trị viên/nhà thầu sang kiến trúc Zero Trust Network Access (ZTNA) cấp quyền theo từng ứng dụng thay vì cấp truy cập lớp mạng."
+        knowledge: "Cấp quyền mạng đồng nhất qua một VPN pool chung vi phạm nguyên tắc đặc quyền tối thiểu và mở đường cho mã độc trên thiết bị bên ngoài (BYOD/nhà thầu) di chuyển ngang vào hệ thống lõi. Phân tách VPN theo vai trò hoặc chuyển sang ZTNA theo ứng dụng giúp cô lập người dùng ngoài khỏi mặt phẳng quản trị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "VPN dùng split tunneling để tối ưu băng thông; laptop đồng thời kết nối Wi-Fi công cộng và mạng công ty, tạo đường chuyển tiếp giữa hai mạng."
+        resolve: "Đối với các hồ sơ người dùng truy cập hệ thống nhạy cảm hoặc trên thiết bị không được kiểm soát chặt, chuyển từ split tunneling sang full tunneling (đẩy toàn bộ lưu lượng qua VPN và firewall/SWG của công ty để kiểm tra) hoặc cấu hình chặt split tunneling có điều kiện kết hợp host firewall chặn tuyệt đối IP forwarding/bridging giữa card mạng Wi-Fi và tunnel interface. Triển khai DNS bảo mật và kiểm soát kết nối cục bộ trên endpoint để ngăn kẻ tấn công trên Wi-Fi công cộng lợi dụng máy trạm làm điểm nhảy."
+        knowledge: "Split tunneling cho phép thiết bị cùng lúc giao tiếp trực tiếp với mạng nội bộ công ty và mạng Internet/LAN không tin cậy (như Wi-Fi công cộng). Nếu thiết bị bị xâm nhập từ mạng công cộng hoặc vô tình bật chia sẻ kết nối/định tuyến cục bộ, nó trở thành cầu nối (dual-homed pivot) xuyên qua hàng rào biên của doanh nghiệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "VPN site-to-site dùng pre-shared key chung cho nhiều chi nhánh; một chi nhánh bị xâm nhập buộc tổ chức phải thay khóa và rà soát toàn bộ tunnel."
+        resolve: "Chuyển cơ chế xác thực VPN site-to-site từ Pre-Shared Key (PSK) dùng chung sang xác thực bằng chứng thư số X.509 riêng cho từng thiết bị/chi nhánh (do PKI nội bộ cấp) hoặc ít nhất thiết lập PSK độc lập ngẫu nhiên có độ entropy cao cho từng cặp tunnel riêng biệt. Ngay trước mắt, thay thế khóa cho chi nhánh bị xâm nhập, cô lập lưu lượng chi nhánh đó và xoay vòng tuần tự cho các tunnel còn lại để chấm dứt dùng chung bí mật."
+        knowledge: "Pre-Shared Key dùng chung trên nhiều tunnel site-to-site tạo ra điểm lỗi đơn mật mã (shared secret blast radius): chỉ một thiết bị chi nhánh bị đọc cấu hình sẽ làm lộ bí mật xác thực của toàn bộ các chi nhánh khác. Dùng chứng thư số độc lập theo từng peer cho phép thu hồi riêng từng chi nhánh qua CRL/OCSP mà không ảnh hưởng toàn mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "VPN vẫn chấp nhận tài khoản chỉ dùng mật khẩu dù hệ thống hỗ trợ MFA; thông tin đăng nhập bị phishing dẫn đến truy cập mạng nội bộ."
+        resolve: "Bắt buộc bật MFA (ưu tiên phương thức chống phishing như FIDO2/WebAuthn hoặc push có đối chiếu mã số/chứng thư thiết bị) cho toàn bộ cấu hình VPN và loại bỏ hoàn toàn chế độ cho phép fallback về đăng nhập chỉ bằng mật khẩu. Kết hợp khóa tài khoản nghi ngờ, thu hồi toàn bộ phiên VPN đang hoạt động và tích hợp VPN với IdP tập trung (SAML/OIDC/RADIUS+MFA) để áp dụng chính sách truy cập có điều kiện (Conditional Access)."
+        knowledge: "Mạng VPN là cổng truy cập trực tiếp vào hạ tầng nội bộ nên xác thực đơn yếu tố (chỉ mật khẩu) rất dễ bị vượt qua bằng phishing, credential stuffing hoặc password spraying. Khi hệ thống hỗ trợ tùy chọn không MFA hoặc fallback yếu, kẻ tấn công sẽ chủ động chọn đường xác thực yếu nhất để xâm nhập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhân viên nghỉ việc nhưng chứng thư client VPN chưa bị thu hồi và thiết bị vẫn giữ profile kết nối; tài khoản danh tính đã khóa nhưng tunnel vẫn được thiết lập bằng certificate cũ."
+        resolve: "Thu hồi ngay chứng thư client của nhân viên đã nghỉ trên CA và cấu hình máy chủ VPN bắt buộc kiểm tra trạng thái thu hồi chứng thư (CRL hoặc OCSP ở chế độ fail-closed/strict check) tại thời điểm thiết lập tunnel. Đồng thời kết hợp xác thực hai lớp giữa chứng thư thiết bị/người dùng với kiểm tra trạng thái tài khoản đang hoạt động trên IdP/directory (ví dụ EAP-TLS kết hợp kiểm tra trạng thái AD/IdP hoặc SAML+device cert) và tích hợp bước thu hồi certificate vào quy trình offboarding tự động."
+        knowledge: "Chứng thư số X.509 là chứng từ tự chứa xác thực bằng chữ ký của CA nên vẫn hợp lệ cho đến ngày hết hạn ngay cả khi tài khoản người dùng trên Active Directory/IdP đã bị khóa, trừ khi máy chủ VPN kiểm tra danh sách thu hồi (CRL/OCSP) hoặc đối chiếu trạng thái tài khoản đồng thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm bảo mật triển khai mTLS giữa các dịch vụ nhưng không kiểm tra SAN hoặc identity trong certificate; mọi certificate được ký bởi CA nội bộ đều có thể gọi API."
+        resolve: "Cập nhật cấu hình xác thực mTLS trên dịch vụ/API gateway để thực hiện bước Ủy quyền danh tính sau xác thực TLS: trích xuất trường Subject Alternative Name (SAN như DNS, URI/SPIFFE ID) hoặc Subject CN từ client certificate đã xác minh chuỗi tin cậy và đối chiếu với allowlist/RBAC các dịch vụ được phép gọi API đó. Bổ sung tách CA trung gian (Intermediate CA) theo môi trường hoặc mục đích để tránh certificate từ môi trường dev/người dùng được tin cậy ở API production."
+        knowledge: "Trong mTLS, kiểm tra chuỗi tin cậy CA (Authentication) chỉ chứng minh client sở hữu một chứng thư hợp lệ do CA nội bộ ký, chứ không chứng minh client đó có quyền gọi dịch vụ đích (Authorization). Thiếu kiểm tra SAN/identity biến mọi thực thể có chứng thư từ cùng CA thành caller hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Certificate của thiết bị VPN sắp hết hạn nhưng không có cảnh báo; tunnel liên chi nhánh mất kết nối ngoài giờ và hệ thống giao dịch bị gián đoạn."
+        resolve: "Thiết lập hệ thống giám sát thời hạn chứng thư tự động (certificate expiry monitoring) quét cả chứng thư thiết bị biên VPN lẫn chứng thư CA trung gian, phát cảnh báo nhiều ngưỡng (60, 30, 14, 7 ngày trước hết hạn). Tự động hóa gia hạn chứng thư qua giao thức chuẩn (SCEP/EST/ACME nội bộ) và quy trình kiểm thử chuyển đổi không gián đoạn (rollover song song trước mốc hết hạn) kèm danh mục tập trung tất cả chứng thư hạ tầng mạng."
+        knowledge: "Chứng thư hết hạn trên thiết bị VPN/IPsec/TLS khiến quá trình bắt tay IKE/TLS thất bại đồng loạt ngay tại mốc thời gian hết hạn, gây gián đoạn hoàn toàn kết nối liên chi nhánh. Theo dõi chủ động và tự động hóa gia hạn giúp loại bỏ sự cố mất kết nối ngoài giờ do lỗi vận hành thủ công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Network Access Control chỉ kiểm tra trạng thái antivirus tại thời điểm kết nối; thiết bị đã được cấp quyền vẫn giữ phiên mạng sau khi posture chuyển sang không đạt."
+        resolve: "Kích hoạt cơ chế đánh giá tư thế thiết bị liên tục (continuous posture assessment) trên NAC kết hợp giao thức Change of Authorization (RADIUS CoA / RFC 5176) để đẩy lệnh chuyển ngay thiết bị sang VLAN cách ly (quarantine) hoặc ngắt phiên khi agent EDR/antivirus báo mất tuân thủ. Giới hạn thời gian sống của phiên mạng (session re-authentication timeout) để buộc thiết bị kiểm tra lại trạng thái định kỳ thay vì chỉ kiểm tra một lần lúc kết nối."
+        knowledge: "Kiểm tra tuân thủ tại thời điểm vào mạng (admission-time NAC) chỉ bảo đảm trạng thái tại giây đầu tiên (Time-of-Check), không ngăn được tình huống người dùng tắt bảo vệ endpoint hoặc thiết bị bị nhiễm mã độc sau khi đã kết nối (Time-of-Use). Đánh giá liên tục và cưỡng chế lại quyền động qua CoA là nguyên lý cốt lõi của mô hình Zero Trust NAC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Phát hiện và ngăn chặn xâm nhập IDS/IPS"
+    cases:
+      - index: 0
+        situation: "IDS phát hiện nhiều cảnh báo port scan từ scanner kiểm thử hợp lệ; nhóm SOC tắt toàn bộ signature liên quan và bỏ lỡ hoạt động trinh sát thật từ một nguồn khác."
+        resolve: "Khôi phục ngay các signature phát hiện port scan và không tắt rule ở cấp toàn cục; thay vào đó áp dụng suppression/thresholding theo điều kiện hẹp (chỉ loại trừ đúng IP nguồn cố định của máy chủ scanner hợp lệ trong đúng khung giờ kiểm thử được phê duyệt theo lịch thay đổi). Định kỳ rà soát lại các ngoại lệ suppression và đối chiếu lưu lượng scanner với lịch quét chính thức để phát hiện trường hợp IP scanner bị lạm dụng."
+        knowledge: "Tắt toàn bộ signature IDS để giảm nhiễu cảnh báo (alert fatigue) tạo ra điểm mù giám sát toàn hệ thống. Quy tắc tinh chỉnh IDS/SIEM chuẩn là dùng bộ lọc ngoại lệ có phạm vi hẹp (scoped tuning/suppression theo nguồn, đích và thời gian) thay vì vô hiệu hóa cơ chế phát hiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "IPS inline dùng signature quá rộng và chặn lưu lượng hợp lệ của ứng dụng tài chính; việc chuyển sang chế độ block không qua giai đoạn quan sát gây gián đoạn nghiệp vụ."
+        resolve: "Chuyển tạm các rule mới hoặc có tỷ lệ dương tính giả cao về chế độ chỉ phát hiện (IDS/alert-only/learning mode) để khôi phục lưu lượng ứng dụng tài chính, thu thập mẫu gói tin gây false positive để tinh chỉnh chính xác signature hoặc thêm ngoại lệ hẹp cho luồng hợp lệ. Xây dựng quy trình triển khai IPS theo giai đoạn (staged rollout): chạy ở chế độ monitor ít nhất một chu kỳ nghiệp vụ, đo tỷ lệ false positive, sau đó mới bật block từng nhóm signature đã kiểm chứng."
+        knowledge: "IPS inline nằm trực tiếp trên đường đi của gói tin nên mọi dương tính giả (false positive) đều chuyển thành sự cố ngừng dịch vụ (availability impact). Do đó việc kiểm thử qua giai đoạn quan sát (passive/detect mode) và tinh chỉnh signature theo ngữ cảnh ứng dụng trước khi chuyển sang prevent/block là bắt buộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Kẻ tấn công chia nhỏ payload và thay đổi thứ tự fragment để né signature IDS; hệ thống chỉ phân tích từng packet mà không tái lắp luồng ở tầng phù hợp."
+        resolve: "Bật và cấu hình chính xác bộ tiền xử lý tái lắp IP fragmentation và TCP stream reassembly trên sensor IDS/IPS theo đúng chính sách hệ điều hành đích (target-based stream reassembly policy như Windows/Linux) nhằm xử lý nhất quán các gói chồng lấn hoặc đảo thứ tự. Kết hợp chuẩn hóa lưu lượng (traffic normalization) ở tầng IPS/firewall biên để loại bỏ hoặc chuẩn hóa các gói fragment bất thường, chồng lấn trước khi chuyển vào mạng nội bộ."
+        knowledge: "Kỹ thuật né tránh IDS/IPS (evasion techniques) như IP fragmentation, TCP segmentation chồng lấn hay đảo thứ tự gói khai thác sự khác biệt giữa cách sensor phân tích từng gói rời rạc và cách hệ điều hành đích tái lắp luồng dữ liệu. Stream reassembly và protocol normalization là thành phần bắt buộc để phát hiện chính xác các mẫu tấn công trải dài qua nhiều gói tin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Lưu lượng mã hóa TLS chiếm phần lớn mạng; IDS không có telemetry endpoint hoặc metadata đủ để phát hiện beaconing và hành vi bất thường."
+        resolve: "Triển khai giám sát đa lớp không phụ thuộc giải mã toàn bộ payload: thu thập metadata mạng chi tiết (NetFlow/IPFIX, Zeek logs ghi lại DNS, SNI, JA3/JA4 TLS client fingerprints, thông số chứng thư, thời lượng và kích thước gói để phát hiện nhịp beaconing của C2), kết hợp telemetry từ EDR/NDR trên endpoint để thấy quy trình thực thi gốc. Đối với các vùng tin cậy cao (như egress qua proxy doanh nghiệp), cân nhắc triển khai TLS inspection có chọn lọc (bỏ qua các danh mục nhạy cảm như ngân hàng/y tế theo quy định) kèm bảo vệ chặt khóa giải mã."
+        knowledge: "Mã hóa TLS che giấu payload tầng ứng dụng trước các signature IDS truyền thống, khiến phân tích sâu gói tin (DPI) không còn đủ hiệu lực. Kết hợp phân tích metadata/hành vi mạng (Encrypted Traffic Analysis - ETA, TLS fingerprinting, chu kỳ kết nối) với telemetry endpoint cho phép phát hiện kênh điều khiển C2 và trích xuất dữ liệu mà không cần phá vỡ mọi kết nối mã hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Sensor IDS đặt sau NAT chỉ thấy địa chỉ nguồn của gateway; nhóm điều tra không thể xác định máy nội bộ nào tạo kết nối đáng ngờ."
+        resolve: "Đặt sensor IDS (hoặc TAP/SPAN/port mirroring) ở phía bên trong trước điểm dịch địa chỉ NAT (pre-NAT internal segment) để nhìn thấy trực tiếp IP nguồn nội bộ thực tế của từng máy trạm/máy chủ. Nếu chỉ đặt được sau NAT hoặc qua proxy, bật đầy đủ NAT translation logs / proxy access logs kèm timestamp đồng bộ (NTP) và đẩy về SIEM để tự động ánh xạ `(NAT_IP, source_port, timestamp)` ngược về IP nội bộ gốc."
+        knowledge: "NAT gộp nhiều địa chỉ nội bộ phía sau một hoặc một nhóm IP công khai, làm mất khả năng quy trách nhiệm thiết bị nguồn (source attribution) đối với các cảm biến giám sát đặt phía ngoài. Vị trí đặt cảm biến (sensor placement) trong kiến trúc mạng quyết định trực tiếp chất lượng điều tra và tốc độ khoanh vùng máy bị nhiễm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Bảo mật DNS và giám sát truy vấn"
+    cases:
+      - index: 0
+        situation: "DNS resolver nội bộ cho phép recursion từ mọi mạng, kể cả guest Wi-Fi; máy chủ có thể bị lợi dụng làm open resolver và tham gia khuếch đại DNS reflection."
+        resolve: "Giới hạn danh sách ACL cho phép truy vấn đệ quy (`allow-recursion` / `access-control`) trên DNS resolver nội bộ chỉ nhận từ các subnet nội bộ tin cậy, chặn truy vấn DNS từ bên ngoài hoặc guest Wi-Fi (cấp cho guest Wi-Fi resolver tách biệt hoặc DNS công cộng có kiểm soát). Triển khai Response Rate Limiting (RRL) trên DNS server, bật BCP 38 (anti-IP spoofing / ingress filtering) tại biên mạng để chặn gói giả mạo IP nguồn và kiểm tra định kỳ xem có port 53 mở ra ngoài Internet hay không."
+        knowledge: "Open DNS Resolver cho phép bất kỳ nguồn nào gửi truy vấn đệ quy, thường bị lợi dụng trong tấn công khuếch đại phản xạ (DNS Amplification/Reflection DDoS) bằng cách giả mạo IP nguồn của nạn nhân để nhận phản hồi lớn gấp hàng chục lần. Giới hạn phạm vi recursion theo mạng tin cậy và lọc giả mạo IP nguồn là biện pháp phòng vệ chuẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một máy trạm nhận phản hồi DNS giả trong cùng mạng LAN; resolver không xác thực nguồn trả lời và cache bản ghi độc hại cho nhiều người dùng."
+        resolve: "Bật ngẫu nhiên hóa triệt để cả Transaction ID lẫn Source Port (Source Port Randomization - RFC 5452) trên DNS resolver, bật DNSSEC validation để xác minh chữ ký các phản hồi từ zone có ký và chặn các máy trạm không phải DNS server chính thức trả lời giả mạo trong LAN bằng Dynamic ARP Inspection / DHCP Snooping / port security / chặn port 53 outbound trực tiếp từ máy trạm (chỉ cho phép tới resolver nội bộ hoặc qua DNS-over-TLS/DNS-over-HTTPS tin cậy)."
+        knowledge: "Tấn công đầu độc bộ nhớ đệm DNS (DNS Cache Poisoning / Spoofing) lợi dụng việc giao thức DNS UDP truyền thống không xác thực danh tính máy chủ trả lời và dễ bị dự đoán port/TXID (hoặc giả mạo trên LAN qua ARP spoofing). Ép lưu lượng DNS đi qua resolver được kiểm soát, bật ngẫu nhiên cổng nguồn và xác thực DNSSEC ngăn chặn cả giả mạo cục bộ lẫn đầu độc cache."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "DNSSEC được bật ở zone công khai nhưng resolver xác thực không đầy đủ hoặc chuyển sang insecure khi gặp lỗi; người dùng vẫn nhận bản ghi giả mà không có cảnh báo."
+        resolve: "Cấu hình DNS resolver thực thi DNSSEC validation nghiêm ngặt ở chế độ trả về `SERVFAIL` khi xác minh chữ ký thất bại hoặc chuỗi DS/DNSKEY bị giả mạo, tắt hoàn toàn chế độ fallback sang `insecure` khi có lỗi xác thực. Đồng thời thiết lập giám sát tỷ lệ lỗi `SERVFAIL` liên quan DNSSEC để phân biệt giữa lỗi cấu hình chữ ký bên domain đối tác với dấu hiệu tấn công can thiệp phản hồi DNS, và quản lý quy trình rollover khóa DNSSEC chuẩn xác cho các zone của tổ chức."
+        knowledge: "DNSSEC bảo đảm tính toàn vẹn và xác thực nguồn gốc dữ liệu DNS thông qua chuỗi chữ ký từ Root Zone đến tên miền đích. Nếu resolver tự động hạ cấp về trạng thái không xác thực (insecure fallback) khi chữ ký lỗi hoặc thiếu bản ghi RRSIG/DS, kẻ tấn công chỉ cần chủ động gây lỗi hoặc cắt chữ ký để vô hiệu hóa hoàn toàn DNSSEC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng cần truy cập domain mới nhưng DNS filter chặn nhầm do rule phân loại; đội vận hành thêm allowlist wildcard rộng, vô tình cho phép nhiều domain độc hại cùng nhóm."
+        resolve: "Xóa ngay các quy tắc allowlist wildcard quá rộng (như `*.s3.amazonaws.com` hoặc cả TLD/nhóm category lớn) khỏi DNS filter/RPZ; thay bằng quy tắc allowlist chính xác theo FQDN cụ thể mà ứng dụng thực sự cần kèm ghi chú ticket, người yêu cầu và thời hạn xem xét lại. Kiểm tra log truy vấn đã đi qua vùng wildcard trong thời gian mở để phát hiện xem có domain lạ/độc hại nào đã được phân giải hay không."
+        knowledge: "Allowlist wildcard quá rộng trên hạ tầng dùng chung (như CDN, cloud storage, dynamic DNS hoặc cả category) cho phép kẻ tấn công đặt hạ tầng độc hại dưới cùng tên miền cha và lách hoàn toàn bộ lọc DNS. Chính sách lọc DNS an toàn phải ưu tiên định danh FQDN cụ thể và kiểm soát ngoại lệ có thời hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Máy chủ bị nhiễm mã độc gửi truy vấn DNS có nhãn dài và tần suất cao; hệ thống giám sát chỉ theo dõi truy vấn thất bại nên bỏ lỡ DNS tunneling."
+        resolve: "Mở rộng giám sát sang toàn bộ DNS query/response logs (kể cả truy vấn thành công `NOERROR` lẫn `NXDOMAIN`) và triển khai phát hiện hành vi DNS tunneling dựa trên: độ dài subdomain/FQDN bất thường, entropy cao trong chuỗi nhãn (dấu hiệu mã hóa base32/hex), tần suất truy vấn tăng đột biến tới một domain gốc hiếm gặp, tỷ lệ cao các bản ghi `TXT`/`NULL`/`CNAME` có kích thước lớn. Chặn máy chủ nội bộ gửi truy vấn DNS trực tiếp ra Internet (ép qua resolver nội bộ/RPZ) và cô lập ngay máy chủ có dấu hiệu tunneling."
+        knowledge: "DNS Tunneling đóng gói dữ liệu C2 hoặc dữ liệu đánh cắp vào tên miền phụ của một domain do kẻ tấn công kiểm soát; máy chủ tên miền của kẻ tấn công trả về mã `NOERROR` hợp lệ nên việc chỉ giám sát `NXDOMAIN` sẽ bỏ lọt hoàn toàn. Phân tích đặc trưng chuỗi truy vấn (entropy, độ dài, tần suất, loại bản ghi) mới phát hiện được kênh ngầm này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Split-horizon DNS trả IP nội bộ cho client VPN và IP công khai cho Internet; cấu hình resolver sai khiến client từ xa nhận địa chỉ nội bộ không thể định tuyến."
+        resolve: "Kiểm tra lại thứ tự phân giải DNS (DNS search order / DNS views) trên thiết bị VPN và máy trạm: chỉ điều hướng các domain nội bộ (conditional forwarding) sang DNS nội bộ khi client đã kết nối thành công vào VPN và có route tới dải IP nội bộ đó. Đối với client không kết nối VPN hoặc đang ở mạng ngoài không định tuyến được vào VLAN nội bộ, bảo đảm resolver công khai không bao giờ trả bản ghi view nội bộ (chỉ định rõ ACL theo IP nguồn/interface trên DNS view) và cân nhắc cấu hình TTL ngắn cho các bản ghi chuyển đổi giữa nội bộ và công khai."
+        knowledge: "Split-horizon (Split-view) DNS phục vụ các địa chỉ IP khác nhau cho cùng một tên miền tùy thuộc nguồn truy vấn thuộc vùng mạng nội bộ hay Internet. Nếu ACL phân tách view bị cấu hình sai hoặc DNS cache của client giữ bản ghi nội bộ sau khi ngắt VPN, người dùng từ xa sẽ nhận IP RFC 1918 không thể định tuyến ngoài Internet."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "DNS cache có TTL dài và bản ghi dịch vụ đã chuyển sang địa chỉ mới; một số client tiếp tục kết nối tới máy chủ cũ đã ngừng được bảo vệ."
+        resolve: "Trước khi chuyển đổi hạ tầng dịch vụ, giảm dần DNS TTL xuống mức ngắn (ví dụ 60–300 giây) đủ sớm trước thời điểm cắt chuyển để các cache trung gian cập nhật kịp thời. Sau khi chuyển sang IP mới, duy trì máy chủ cũ ở trạng thái bảo vệ hoặc trả lỗi/chuyển hướng an toàn trong suốt khoảng thời gian tối đa của TTL cũ (hoặc thu hồi IP/tắt dịch vụ cũ có kiểm soát sau khi xác nhận lưu lượng về 0) thay vì bỏ mặc máy chủ cũ không được vá lỗi."
+        knowledge: "Thời gian sống (TTL) quyết định khoảng thời gian tối đa mà các recursive resolver và hệ điều hành client lưu giữ bản ghi DNS cũ mà không hỏi lại máy chủ gốc. Tắt bảo vệ hoặc thu hồi hạ tầng ở địa chỉ cũ trước khi TTL hết hạn sẽ khiến một bộ phận người dùng kết nối vào máy chủ không còn được kiểm soát hoặc dễ bị chiếm dụng IP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Bảo mật mạng không dây và thiết bị IoT"
+    cases:
+      - index: 0
+        situation: "Wi-Fi khách và mạng nhân viên dùng chung VLAN; thiết bị khách có thể quét và truy cập máy in, NAS cùng dịch vụ nội bộ."
+        resolve: "Tách ngay SSID Wi-Fi khách sang một VLAN và subnet riêng biệt hoàn toàn với mạng nhân viên, bật tính năng Client Isolation (AP/peer-to-peer isolation) trên SSID khách để các thiết bị khách không giao tiếp được với nhau. Trên firewall ranh giới, chỉ cho phép VLAN khách đi thẳng ra Internet (chặn hoàn toàn truy cập tới mọi dải RFC 1918 nội bộ, NAS, máy in và giao diện quản trị AP/switch), đồng thời cấp DNS/DHCP tách biệt."
+        knowledge: "Wi-Fi khách là vùng mạng công cộng không được kiểm soát về mức độ sạch của thiết bị đầu cuối; dùng chung VLAN với mạng nhân viên làm mất hoàn toàn ranh giới cách ly tầng 2/tầng 3. Client Isolation kết hợp tách VLAN và chặn truy cập nội bộ trên firewall bảo vệ tài sản doanh nghiệp khỏi các thiết bị khách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Mạng không dây doanh nghiệp dùng WPA2-PSK chung cho toàn bộ nhân viên; khi một nhân viên rời tổ chức, tổ chức không thể thu hồi riêng quyền truy cập Wi-Fi của người đó."
+        resolve: "Chuyển mạng Wi-Fi doanh nghiệp từ WPA2-PSK (mật khẩu dùng chung) sang WPA2/WPA3-Enterprise (chuẩn IEEE 802.1X kết hợp RADIUS) sử dụng danh tính cá nhân hoặc chứng thư số riêng cho từng thiết bị/nhân viên (như EAP-TLS hoặc PEAP có xác minh chứng thư server). Khi một nhân viên nghỉ việc, khóa tài khoản trên IdP/directory và thu hồi chứng thư thiết bị sẽ lập tức cắt quyền kết nối Wi-Fi của người đó mà không ảnh hưởng tới bất kỳ nhân viên nào khác."
+        knowledge: "Trong mô hình Pre-Shared Key (PSK), mọi người dùng đều biết cùng một khóa bí mật để tính khóa phiên, do đó không thể thu hồi quyền của một cá nhân mà không phải đổi mật khẩu trên toàn bộ thiết bị trong công ty. Xác thực 802.1X Enterprise tách biệt định danh từng người/thiết bị, cho phép cấp và thu hồi quyền truy cập độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Access point giả mạo phát SSID giống mạng doanh nghiệp; nhân viên kết nối nhầm và gửi thông tin xác thực qua captive portal giả."
+        resolve: "Triển khai hệ thống phát hiện và ngăn chặn AP giả mạo (WIDS/WIPS - Wireless Intrusion Detection/Prevention System) quét liên tục phổ sóng quanh khu vực văn phòng để phát hiện và cảnh báo Evil Twin / Rogue AP. Nâng cấp mạng nhân viên sang WPA3-Enterprise / 802.1X sử dụng EAP-TLS (xác thực hai chiều bằng chứng thư số, không dùng captive portal nhập mật khẩu cho mạng nội bộ), bật Management Frame Protection (802.11w) để chống giả mạo khung ngắt kết nối (deauthentication flood) và khóa cứng profile Wi-Fi trên thiết bị công ty qua MDM."
+        knowledge: "Tấn công Evil Twin lợi dụng việc thiết bị tự động kết nối vào SSID quen thuộc hoặc bị ép ngắt kết nối khỏi AP thật để dẫn dụ người dùng sang AP giả mạo. Xác thực bằng chứng thư số hai chiều (EAP-TLS) kết hợp khóa profile MDM và WIPS khiến AP giả không thể giải mã hoặc đánh cắp mật khẩu người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Mạng Wi-Fi dùng WPS và mật khẩu quản trị mặc định trên access point; kẻ ở gần tòa nhà có thể chiếm quyền cấu hình điểm truy cập."
+        resolve: "Vô hiệu hóa ngay tính năng WPS (Wi-Fi Protected Setup) trên toàn bộ access point, đổi toàn bộ mật khẩu quản trị mặc định sang mật khẩu mạnh duy nhất hoặc xác thực tập trung qua controller/RADIUS/TACACS+. Đưa giao diện quản trị (management plane) của các AP vào một Management VLAN riêng không thể truy cập từ bất kỳ SSID người dùng nào, tắt quản trị qua giao diện vô tuyến và nâng cấp firmware mới nhất cho thiết bị mạng."
+        knowledge: "Giao thức WPS (đặc biệt chế độ mã PIN 8 chữ số) tồn tại lỗ hổng thiết kế cho phép tấn công brute-force ngoại tuyến/trực tuyến nhanh chóng để lấy khóa mạng không dây. Kết hợp mật khẩu mặc định và mặt phẳng quản trị không được cô lập cho phép kẻ ở vùng phủ sóng chiếm toàn quyền hạ tầng Wi-Fi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm vận hành tắt xác minh certificate của máy chủ xác thực trong cấu hình Wi-Fi enterprise để khắc phục lỗi kết nối; client có thể gửi credential tới máy chủ giả."
+        resolve: "Bật lại bắt buộc tính năng xác minh chứng thư của máy chủ RADIUS/EAP (`Validate server certificate`) trong cấu hình Wi-Fi trên toàn bộ thiết bị đầu cuối thông qua MDM/GPO, chỉ định rõ Root CA tin cậy và tên FQDN hợp lệ của máy chủ xác thực (không dùng nút tự động tin cậy mọi chứng thư). Khắc phục lỗi kết nối gốc bằng cách cấp chứng thư hợp lệ cho RADIUS server từ PKI nội bộ/công cộng tin cậy và phân phối sẵn Root CA tới thiết bị người dùng, sau đó xoay vòng mật khẩu cho các tài khoản từng kết nối trong thời gian tắt xác minh."
+        knowledge: "Trong các phương thức EAP dựa trên mật khẩu như PEAP/EAP-TTLS, đường hầm TLS bảo vệ mật khẩu chỉ an toàn khi client xác minh danh tính RADIUS server thông qua chứng thư số. Tắt kiểm tra chứng thư server cho phép kẻ tấn công dựng AP và RADIUS giả mạo (Evil Twin) để chặn đứng TLS handshake và thu thập thông tin đăng nhập dạng rõ hoặc hash yếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Thiết bị IoT không hỗ trợ cập nhật firmware vẫn kết nối vào mạng nhân viên; một thiết bị bị chiếm quyền có thể di chuyển ngang sang máy chủ nội bộ."
+        resolve: "Áp dụng chiến lược cô lập compensating controls cho thiết bị legacy/IoT không thể vá lỗi: di chuyển toàn bộ thiết bị IoT sang VLAN/subnet cách ly riêng có xác thực địa chỉ MAC kết hợp profiling thiết bị trên NAC (không tin cậy chỉ MAC đơn lẻ mà giám sát hành vi bất thường), chặn hoàn toàn kết nối từ VLAN IoT tới mạng nhân viên và máy chủ nội bộ (chỉ mở đúng cổng tối thiểu tới một gateway/server thu thập dữ liệu chuyên dụng), đồng thời hạn chế cả giao tiếp ngang giữa các thiết bị IoT với nhau."
+        knowledge: "Thiết bị IoT thường có vòng đời phần mềm ngắn, không nhận được bản vá bảo mật và không cài được agent EDR nên phải được coi là thiết bị không tin cậy vĩnh viễn. Cô lập chặt ở tầng mạng và giới hạn kết nối theo whitelist hẹp nhất là biện pháp bù đắp (compensating control) bắt buộc để ngăn điểm yếu IoT lan sang hạ tầng lõi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Bảo mật mạng đám mây, kết nối Hybrid và biên ứng dụng"
+    cases:
+      - index: 0
+        situation: "Cloud security group cho phép inbound SSH từ `0.0.0.0/0` để tiện quản trị; địa chỉ quản trị không được giới hạn và không có bastion hoặc access broker."
+        resolve: "Gỡ bỏ ngay rule cho phép inbound SSH/RDP từ `0.0.0.0/0` trên các Security Group; tắt public IP trực tiếp trên các máy chủ workload không phục vụ lưu lượng công cộng. Triển khai truy cập quản trị qua Access Broker không mở cổng inbound (như SSM Session Manager / Identity-Aware Proxy / Teleport) hoặc qua Bastion Host trong vùng DMZ quản trị chỉ mở cổng từ dải IP VPN/văn phòng tĩnh với xác thực MFA, ghi nhật ký phiên đầy đủ và bật guardrail tự động chặn/cảnh báo khi có rule mở `0.0.0.0/0` tới cổng quản trị."
+        knowledge: "Mở cổng quản trị (22/SSH, 3389/RDP) ra toàn bộ Internet (`0.0.0.0/0`) khiến máy chủ lập tức bị các botnet quét tự động, dò mật khẩu và khai thác lỗ hổng zero-day ngay sau khi khởi chạy. Mô hình truy cập quản trị an toàn trên cloud loại bỏ hoàn toàn phơi nhiễm cổng quản trị trực tiếp ra Internet công cộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Network ACL stateless của subnet cloud chỉ mở port ứng dụng mà không cho phép return traffic cần thiết; nhóm vận hành mở rộng outbound toàn bộ để khôi phục kết nối."
+        resolve: "Thay vì mở trắng outbound toàn bộ trên Network ACL hoặc bỏ qua kiểm soát egress, cấu hình đúng rule stateless cho chiều phản hồi trên NACL theo dải port ephemeral chuẩn (kèm IP đích hợp lệ) cho các lưu lượng được phép, đồng thời dùng Security Group (vốn hoạt động stateful) để kiểm soát chi tiết từng nhóm workload. Nếu cần lọc sâu hơn theo domain/IP đích ở chiều ra, định tuyến lưu lượng outbound đi qua Cloud Firewall / NAT Egress Firewall stateful có policy cụ thể."
+        knowledge: "Trong mạng cloud, Network ACL cấp subnet thường là stateless (phải khai báo tường minh cả inbound lẫn outbound return traffic trên dải ephemeral ports), trong khi Security Group cấp ENI/instance là stateful. Nhầm lẫn đặc tính giữa hai lớp kiểm soát này thường dẫn tới hành vi mở rộng quá mức để khắc phục sự cố kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Workload trong private subnet có route tới Internet qua NAT gateway nhưng không có egress filtering; máy chủ bị xâm nhập có thể tải payload và gửi dữ liệu ra ngoài."
+        resolve: "Triển khai kiểm soát lưu lượng chiều ra (Egress Filtering): chuyển lưu lượng đi Internet từ private subnet qua Egress Proxy hoặc Network Firewall stateful để lọc theo danh sách domain/FQDN (SNI/HTTP Host) và IP/port được phê duyệt, chặn các giao thức lạ hoặc kết nối tới dải IP bất thường/C2. Kết hợp bật VPC Flow Logs và DNS query logging trên private subnet để phát hiện sớm kết nối chiều ra trái phép (như reverse shell hay exfiltration)."
+        knowledge: "Private subnet không có public IP vẫn có thể chủ động mở kết nối ra Internet thông qua NAT Gateway để tải mã độc giai đoạn hai hoặc tuồn dữ liệu (data exfiltration). Kiểm soát Egress Filtering (theo phương châm deny-by-default cho outbound) là mảnh ghép bắt buộc để hoàn thiện phòng vệ chiều sâu trên đám mây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Peering giữa hai cloud VPC được cấu hình route rộng; một workload ở môi trường development có thể kết nối subnet chứa dữ liệu production."
+        resolve: "Loại bỏ các tuyến đường rộng mặc định toàn CIDR trên bảng định tuyến peering; nếu không có nhu cầu nghiệp vụ thực sự, gỡ bỏ hoàn toàn peering giữa VPC development và VPC production để cô lập tuyệt đối ở tầng mạng. Nếu bắt buộc có một kết nối kiểm soát chặt (ví dụ tới dịch vụ chia sẻ), cấu hình route chỉ tới đúng subnet/IP cụ thể, sử dụng Transit Gateway/Network Firewall ở giữa để kiểm tra mọi gói tin liên VPC và siết chặt Security Group phía production chỉ nhận lưu lượng từ danh tính/IP được phê duyệt."
+        knowledge: "VPC Peering nối thẳng không gian địa chỉ tầng 3 giữa hai VPC như cùng một mạng logic; định tuyến toàn bộ CIDR giữa VPC dev và VPC prod xóa bỏ ranh giới cách ly môi trường. Thiết kế mạng đám mây an toàn cô lập tuyệt đối các môi trường có mức độ tin cậy khác nhau bằng tài khoản riêng, VPC riêng và điểm kiểm soát trung gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "VPN hybrid nối on-premises với cloud nhưng quảng bá route chồng lấn; lưu lượng tới subnet nhạy cảm đi nhầm qua mạng đối tác."
+        resolve: "Kiểm kê và quy hoạch lại dải địa chỉ IPAM toàn doanh nghiệp để loại bỏ chồng lấn CIDR (overlapping IP ranges), đồng thời cấu hình BGP Route Filtering (Prefix Lists / Route Maps) tại cả đầu on-premises, cloud gateway lẫn kết nối đối tác để chỉ nhận và quảng bá đúng các prefix đã phê duyệt (strict ingress/egress prefix filtering). Bật cảnh báo thay đổi bảng định tuyến (BGP route hijack/leak detection) và dùng RPKI hoặc route policy ưu tiên đường nội bộ tin cậy."
+        knowledge: "Trong kết nối mạng hybrid sử dụng định tuyến động (BGP), thiếu bộ lọc prefix cho phép một peer quảng bá dải mạng cụ thể hơn (more-specific prefix) hoặc trùng lặp, khiến bộ định tuyến chuyển hướng lưu lượng nhạy cảm đi nhầm sang mạng đối tác (route leak/hijack). Kiểm soát chặt prefix list là lớp bảo vệ cốt lõi ở tầng định tuyến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Cloud firewall policy được quản lý ở nhiều lớp account, subnet và workload; rule ở lớp rộng hơn vô hiệu hóa ý định deny của nhóm ứng dụng."
+        resolve: "Xác định rõ mô hình phân cấp đánh giá chính sách của nền tảng cloud (ví dụ Firewall Policy cấp Organization/Account chạy trước với quyền `Strict`/`Deny` không thể bị lớp dưới ghi đè, hay thứ tự NACL -> Security Group), chuẩn hóa trách nhiệm: tầng tổ chức/nền tảng quản lý các guardrail chặn cứng (baseline deny) và phân đoạn liên vùng, còn tầng ứng dụng chỉ được phép mở hẹp bên trong phạm vi đã cho phép (Security Group cấp workload). Quản lý toàn bộ rule đa lớp qua Infrastructure as Code kèm công cụ kiểm tra hiệu lực đường đi mạng (network reachability analyzer) trước khi merge."
+        knowledge: "Khi nhiều lớp firewall cùng tồn tại (Org Firewall Policy, Subnet NACL, Workload Security Group), sự thiếu thống nhất về thứ tự ưu tiên (precedence) giữa allow và deny dễ tạo ra kết quả tổng hợp trái với kỳ vọng. Phân định rõ ranh giới thẩm quyền từng lớp và kiểm tra khả năng kết nối thực tế giúp tránh xung đột chính sách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một storage service chỉ được xem là private vì không có public IP, nhưng policy mạng và identity cho phép workload ngoài dự án truy cập qua private endpoint."
+        resolve: "Áp dụng phòng vệ kết hợp cả lớp mạng lẫn lớp định danh cho private endpoint: gắn Endpoint Policy trực tiếp lên VPC Endpoint / Private Link để giới hạn chỉ các principal thuộc tổ chức/dự án được phép gọi qua endpoint đó, đồng thời trên Resource Policy của storage service thêm điều kiện ràng buộc vừa đúng IAM principal/Org ID vừa đúng `SourceVpce`/`SourceVpc` cụ thể (không tin cậy mặc định mọi kết nối đi qua private backbone của cloud)."
+        knowledge: "Không có public IP (private endpoint) chỉ ngăn truy cập trực tiếp từ Internet công cộng, không tự động ngăn truy cập từ các VPC hoặc tài khoản khác trên cùng hạ tầng cloud sử dụng private link/endpoint chéo. Trong kiến trúc cloud hiện đại, ranh giới mạng riêng tư phải đi đôi với ràng buộc chính sách định danh (identity & resource policy perimeter)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Load balancer công khai chuyển tiếp tới backend; firewall backend tin toàn bộ header địa chỉ client do request gửi lên và áp allowlist dựa trên header có thể giả mạo."
+        resolve: "Cấu hình Load Balancer/Reverse Proxy ở biên xóa bỏ (strip) hoặc ghi đè hoàn toàn các header `X-Forwarded-For`, `X-Real-IP`, `Forwarded` đến từ client ngoài trước khi gắn địa chỉ IP kết nối TCP thực tế của client vào header. Trên tầng backend/WAF, khóa mạng sao cho backend chỉ nhận kết nối trực tiếp từ các IP của Load Balancer (trusted proxies) và chỉ đọc phần tử IP cuối cùng do trusted proxy nối thêm vào chuỗi `X-Forwarded-For` chứ không lấy phần tử đầu tiên vốn có thể do attacker chèn sẵn."
+        knowledge: "Header HTTP như `X-Forwarded-For` là dữ liệu do tầng ứng dụng gửi lên nên kẻ tấn công có thể tự điền IP nội bộ giả mạo (ví dụ `127.0.0.1` hoặc IP trong allowlist) vào request gốc. Nếu backend tin phần tử đầu tiên hoặc cho phép kết nối bỏ qua load balancer, mọi cơ chế IP allowlist và rate limit dựa trên header đều bị qua mặt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một dịch vụ bị DDoS ở tầng ứng dụng; firewall chỉ giới hạn số kết nối TCP nên request HTTP đắt đỏ vẫn làm cạn CPU và connection pool backend."
+        resolve: "Triển khai phòng vệ tầng ứng dụng (Layer 7 DDoS protection) phía trước backend gồm WAF, CDN/caching cho tài nguyên tĩnh và rate limiting theo URI/method/client fingerprint (ví dụ chặn hoặc giảm tải riêng các endpoint tốn tài nguyên như tìm kiếm, export, login). Kết hợp áp dụng request timeout chặt, giới hạn kích thước payload, cơ chế challenge (JS challenge/CAPTCHA khi bất thường) và cô lập tài nguyên (circuit breaker/bulkhead) ở backend để ngăn một nhóm request nặng làm sập toàn bộ connection pool."
+        knowledge: "Tấn công DDoS tầng 7 (HTTP Flood / Asymmetric Resource Exhaustion) sử dụng các kết nối TCP hợp lệ với tần suất bình thường ở tầng 4 nhưng gửi truy vấn HTTP kích hoạt tính toán nặng hoặc truy vấn DB đắt đỏ ở tầng 7. Firewall tầng mạng/transport không nhìn thấy ngữ nghĩa HTTP nên không thể phân biệt hay chặn đứng dạng tấn công này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Phân tích lưu lượng, mô hình hóa mối đe dọa và giám sát sự cố"
+    cases:
+      - index: 0
+        situation: "Nhóm SOC phát hiện outbound traffic tăng vào ban đêm nhưng dashboard chỉ tổng hợp theo subnet; không có phân tích theo host, process hoặc đích nên khó khoanh vùng máy bị xâm nhập."
+        resolve: "Nâng cấp khả năng quan sát lưu lượng từ mức tổng hợp subnet lên mức chi tiết từng phiên (granular flow logging như VPC Flow Logs/NetFlow/Zeek kết hợp telemetry EDR gắn `process_name`, `pid`, `user`, `hostname` với kết nối mạng). Xây dựng truy vấn và dashboard lọc theo top talker `src_ip`, `dst_ip`, `dst_port`, tổng byte truyền tải bất thường ngoài giờ làm việc và liên kết trực tiếp với bản ghi DNS để khoanh vùng chính xác máy chủ và tiến trình đang gửi dữ liệu ra ngoài."
+        knowledge: "Giám sát tổng hợp theo subnet che khuất hành vi bất thường của từng máy đơn lẻ (needle in a haystack) và làm chậm quá trình khoanh vùng sự cố (containment). Tương quan giữa network flow log (5-tuple + byte count) và endpoint process telemetry là nền tảng để phát hiện chính xác rò rỉ dữ liệu hoặc mã độc giao tiếp C2."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Packet capture được bật trên mạng sản xuất để điều tra sự cố nhưng lưu cả payload có thông tin xác thực và dữ liệu cá nhân; file capture được chia sẻ không kiểm soát."
+        resolve: "Ngừng lưu full packet capture (PCAP) không giới hạn trên hệ thống sản xuất và chuyển sang chế độ thu thập có chọn lọc: đặt BPF filter đúng host/port/thời gian sự cố cần điều tra, giới hạn độ dài gói (`snaplen` chỉ lấy phần header TCP/IP/TLS metadata khi không cần payload), hoặc ưu tiên dùng flow/protocol metadata (Zeek/NetFlow). Đối với các file PCAP đã tạo bắt buộc phục vụ điều tra pháp lý số, lưu vào kho mã hóa có kiểm soát truy cập RBAC theo ticket, che/lọc dữ liệu nhạy cảm trước khi chia sẻ cho nhóm ngoài và đặt chính sách tự động xóa theo thời hạn."
+        knowledge: "Full packet capture chứa nguyên văn dữ liệu truyền qua mạng (bao gồm token phiên, thông tin đăng nhập chưa mã hóa, nội dung API và PII), nên bản thân file PCAP là tài sản cực kỳ nhạy cảm. Thu thập theo nguyên tắc tối thiểu hóa dữ liệu (data minimization) và quản lý chặt chuỗi lưu giữ PCAP tránh biến công cụ điều tra thành nguồn rò rỉ dữ liệu thứ cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Threat model của hệ thống chỉ xem xét truy cập từ Internet và bỏ qua east-west traffic; kẻ tấn công chiếm một workload nội bộ có thể di chuyển tới control plane."
+        resolve: "Cập nhật Threat Model theo kiến trúc Zero Trust và giả định xâm nhập (Assume Breach): vẽ đầy đủ ranh giới tin cậy cho cả lưu lượng nội bộ (east-west traffic) giữa các microservice, cơ sở dữ liệu và control plane/management plane. Bổ sung các biện pháp phòng vệ cho east-west gồm micro-segmentation/NetworkPolicy chặn mặc định, mTLS xác thực hai chiều giữa mọi dịch vụ, cô lập đường truy cập control plane sang mạng quản trị riêng và bật giám sát bất thường trên các kết nối nội bộ."
+        knowledge: "Mô hình phòng vệ kiểu 'lâu đài và hào nước' (castle-and-moat) chỉ bảo vệ biên ngoài (north-south) sẽ sụp đổ ngay khi kẻ tấn công vượt qua được một điểm ở biên hoặc thông qua lỗ hổng chuỗi cung ứng/phishing. Mô hình hóa mối đe dọa hiện đại luôn phải tính tới kịch bản đối phương đã đứng bên trong mạng nội bộ và tìm cách di chuyển ngang (east-west)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Firewall rule và network route thay đổi trực tiếp khi xử lý sự cố nhưng không có baseline hoặc log thay đổi; sau sự cố nhóm không tái dựng được đường đi của lưu lượng."
+        resolve: "Đưa toàn bộ cấu hình firewall rule và routing table vào quản lý tập trung theo GitOps / Infrastructure as Code (hoặc backup cấu hình tự động trước mỗi thay đổi trên thiết bị mạng) để luôn có baseline đối chiếu. Bật audit logging đầy đủ cho mọi thao tác thay đổi mạng (ai sửa, lúc nào, diff trước–sau), cho phép thay đổi khẩn cấp trong sự cố nhưng bắt buộc gắn mã incident và đối chiếu đồng bộ lại vào baseline Git ngay sau khi khắc phục xong (post-incident reconciliation)."
+        knowledge: "Trong lúc ứng phó sự cố khẩn cấp, các thay đổi mạng tạm thời không được ghi nhận làm mất trạng thái chuẩn (configuration drift) và phá vỡ khả năng tái dựng dòng thời gian kỹ thuật (root cause & path reconstruction). Lưu vết thay đổi cấu hình mạng (Network Change Audit) và baseline hóa giúp khôi phục chính xác trạng thái an toàn sau sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một sự cố lateral movement được phát hiện qua nhiều kết nối nội bộ bất thường; các subnet không có flow log đồng nhất và đồng hồ thiết bị lệch nhau nên không thể dựng timeline đáng tin cậy."
+        resolve: "Chuẩn hóa đồng bộ thời gian trên toàn bộ firewall, router, switch, hypervisor, cloud host và cảm biến qua NTP nội bộ bảo mật (NTS/symmetric key auth, dùng chuẩn UTC thống nhất), kèm giám sát độ lệch đồng hồ (clock skew alerting). Bật flow logging đồng nhất (cùng schema trường dữ liệu và độ chi tiết cả accept lẫn reject) trên mọi subnet và VLAN nội bộ rồi đẩy tập trung về SIEM để có thể dựng lại chính xác chuỗi thời gian di chuyển ngang khi điều tra sự cố."
+        knowledge: "Điều tra chuỗi tấn công lateral movement dựa vào việc ghép nối hàng loạt sự kiện mạng và hệ thống theo trình tự thời gian nhân-quả. Nếu đồng hồ các thiết bị lệch nhau hoặc một số phân vùng thiếu flow log, timeline điều tra sẽ bị đảo lộn hoặc đứt đoạn, làm sai lệch kết luận về điểm xâm nhập ban đầu (patient zero) và phạm vi lan truyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []

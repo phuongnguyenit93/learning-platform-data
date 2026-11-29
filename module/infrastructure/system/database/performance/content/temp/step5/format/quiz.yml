@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Đo lường hiệu năng, Benchmark và Bão hòa tải"
+    questions:
+      - index: 0
+        question: "Khi đánh giá độ trễ truy vấn ở môi trường thật, p95 biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khoảng 95% lượt đo có độ trễ lớn hơn giá trị p95."
+            explanation: "Sai vì ngược lại với định nghĩa phân vị: chỉ khoảng 5% lượt đo chậm nhất mới vượt quá ngưỡng p95."
+          - id: B
+            answer: "Độ trễ trung bình cộng của 95 truy vấn chậm nhất."
+            explanation: "Sai vì p95 là điểm phân vị thứ 95 của toàn bộ tập mẫu đo chứ không phải trung bình cộng của 95 truy vấn chậm nhất."
+          - id: C
+            answer: "Giá trị độ trễ cao nhất trong 95 lượt đo gần nhất."
+            explanation: "Sai vì giá trị lớn nhất trong một cửa sổ mẫu là max latency chứ không phải phân vị p95."
+          - id: D
+            answer: "95% lượt đo có độ trễ không vượt quá ngưỡng p95."
+            explanation: "Đúng vì p95 (95th percentile) là ngưỡng giá trị mà tại đó 95% các truy vấn trong khoảng đo hoàn tất với độ trễ nhỏ hơn hoặc bằng mức này, phản ánh trải nghiệm của đại đa số người dùng."
+        correctAnswerId: D
+      - index: 1
+        question: "Một dịch vụ có throughput ổn định nhưng p99 latency tăng mạnh. Nên kết luận gì trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thời gian thực thi trung bình chắc chắn tăng bằng p99."
+            explanation: "Sai vì p99 chỉ đại diện cho 1% đuôi chậm nhất; 99% request còn lại vẫn nhanh có thể giữ giá trị trung bình hoặc p50 ở mức thấp."
+          - id: B
+            answer: "Mọi truy vấn cơ sở dữ liệu đều chậm đúng cùng tỷ lệ."
+            explanation: "Sai vì nếu mọi truy vấn đều chậm cùng tỷ lệ thì p50, trung bình và p99 đều tăng đồng loạt và throughput cũng sẽ giảm theo."
+          - id: C
+            answer: "Một phần nhỏ yêu cầu ở đuôi phân phối đang chịu độ trễ tăng cao."
+            explanation: "Đúng vì p99 tăng vọt trong khi throughput và đa số request ổn định cho thấy có vấn đề tail latency (như tranh chấp khóa cục bộ, GC pause, I/O spike hoặc một số tenant/tham số dữ liệu lớn bất thường)."
+          - id: D
+            answer: "Tổng số truy vấn mỗi giây đang tăng theo p99 latency."
+            explanation: "Sai vì đề bài nêu rõ throughput đang ổn định, không tăng theo p99."
+        correctAnswerId: C
+      - index: 2
+        question: "Để so sánh hiệu năng SQL trước và sau tối ưu, cần giữ điều kiện nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đo với số phiên khác nhau để tối ưu luôn trông rõ rệt."
+            explanation: "Sai vì thay đổi mức độ đồng thời (số phiên/concurrency) làm thay đổi áp lực tranh chấp và hàng đợi, khiến phép so sánh mất tính khách quan."
+          - id: B
+            answer: "Giữ tải, dữ liệu và điều kiện tài nguyên tương đương."
+            explanation: "Đúng vì nguyên tắc benchmark khoa học là cô lập biến thay đổi (chỉ thay câu SQL hoặc index cần kiểm chứng) trên cùng quy mô dữ liệu, mức tải, phần cứng và trạng thái cache tương đương."
+          - id: C
+            answer: "Đo sau khi đổi cả schema và cấu hình máy chủ cùng lúc."
+            explanation: "Sai vì thay đổi nhiều yếu tố cùng lúc khiến không thể xác định phần cải thiện đến từ câu SQL hay từ cấu hình phần cứng."
+          - id: D
+            answer: "Đo lượt trước khi cache ấm và lượt sau khi cache đã ấm."
+            explanation: "Sai vì so sánh cold cache với warm cache sẽ gây sai lệch lớn do sự chênh lệch tốc độ giữa đọc đĩa và đọc RAM."
+        correctAnswerId: B
+      - index: 3
+        question: "Vì sao chỉ dùng thời gian trung bình có thể bỏ sót sự cố hiệu năng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một số lượt thực thi rất chậm có thể bị nhiều lượt nhanh che khuất."
+            explanation: "Đúng vì độ trễ thường có phân phối lệch phải (long-tail); hàng nghìn truy vấn nhanh vài mili giây sẽ kéo giá trị trung bình xuống thấp dù vài phần trăm request bị treo hàng giây."
+          - id: B
+            answer: "Mọi truy vấn được đưa vào trung bình đều có cùng thời lượng."
+            explanation: "Sai vì thời lượng các truy vấn trên thực tế biến thiên rất rộng tùy lượng dữ liệu, cache hit hay chờ khóa."
+          - id: C
+            answer: "Trung bình luôn bằng với truy vấn chậm nhất của khoảng đo."
+            explanation: "Sai vì giá trị trung bình luôn nhỏ hơn hoặc bằng giá trị lớn nhất (max) và thường nhỏ hơn nhiều khi đa số request chạy nhanh."
+          - id: D
+            answer: "Giá trị trung bình chỉ dùng được cho truy vấn không có index."
+            explanation: "Sai vì phép tính trung bình áp dụng được cho mọi tập số liệu bất kể có dùng index hay không, nhược điểm của nó nằm ở việc nhạy với che khuất tail latency."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi làm benchmark đọc dữ liệu, vì sao cần xét trạng thái cache?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cache ấm khiến mọi câu truy vấn luôn có độ trễ bằng nhau."
+            explanation: "Sai vì ngay cả khi dữ liệu đã nằm trong RAM (warm cache), chi phí CPU tính toán, join hay lượng dòng trả về của mỗi truy vấn vẫn khác nhau."
+          - id: B
+            answer: "Cache ấm làm thay đổi khóa chính của dữ liệu trong bảng."
+            explanation: "Sai vì bộ nhớ đệm buffer pool/OS page cache chỉ lưu bản sao trang dữ liệu chứ không sửa đổi khóa chính hay cấu trúc dữ liệu."
+          - id: C
+            answer: "Cache ấm và cache lạnh có thể cho độ trễ rất khác nhau."
+            explanation: "Đúng vì ở trạng thái cold cache (dữ liệu chưa vào buffer pool/page cache), DB phải đọc I/O từ đĩa chậm hơn gấp nhiều lần so với truy xuất từ RAM khi cache đã ấm."
+          - id: D
+            answer: "Cache lạnh buộc bộ tối ưu không sử dụng chỉ mục hiện hữu."
+            explanation: "Sai vì optimizer chọn kế hoạch thực thi dựa trên cấu trúc index và thống kê dữ liệu chứ không bỏ qua index chỉ vì buffer cache đang lạnh."
+        correctAnswerId: C
+      - index: 5
+        question: "Một phép thử chịu tải chỉ dùng truy vấn đơn giản có hạn chế gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn kích hoạt tranh chấp khóa mạnh hơn mọi workload khác."
+            explanation: "Sai vì các truy vấn đọc đơn giản (như SELECT theo khóa chính) thường ít gây tranh chấp khóa nhất so với các giao dịch ghi phức tạp."
+          - id: B
+            answer: "Tự đảm bảo ngẫu nhiên hóa dữ liệu đọc ở mức ứng dụng."
+            explanation: "Sai vì nhiều bài test đơn giản thường lặp đi lặp lại một vài ID cố định, dẫn tới tỷ lệ cache hit cao giả tạo."
+          - id: C
+            answer: "Không thể ghi nhận băng thông mạng dù có client tạo tải."
+            explanation: "Sai vì công cụ đo tải vẫn đo được lưu lượng mạng phát sinh, vấn đề là lưu lượng và mẫu truy cập đó không đại diện cho thực tế."
+          - id: D
+            answer: "Khó phản ánh tỷ lệ đọc, ghi và độ phức tạp SQL thực tế."
+            explanation: "Đúng vì workload thực tế gồm hỗn hợp đọc/ghi, giao dịch giữ khóa, join/aggregate và phân bố dữ liệu lệch; phép thử quá đơn giản dễ cho kết quả lạc quan giả tạo và bỏ sót điểm nghẽn thật."
+        correctAnswerId: D
+      - index: 6
+        question: "Trong kiểm thử tăng tải, dấu hiệu bão hòa tài nguyên thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Throughput tăng tuyến tính không giới hạn theo số client."
+            explanation: "Sai vì mọi hệ thống đều có trần tài nguyên hữu hạn; không có hệ thống nào mở rộng tuyến tính vô hạn trên một cấu hình cố định."
+          - id: B
+            answer: "Độ trễ và hàng đợi tăng nhanh dù throughput gần như đứng."
+            explanation: "Đúng vì khi tài nguyên nút thắt (CPU, I/O, lock hoặc connection pool) đạt ngưỡng bão hòa (knee point), thông lượng chạm trần không tăng thêm được nữa trong khi yêu cầu dồn vào hàng đợi làm độ trễ tăng vọt."
+          - id: C
+            answer: "Độ trễ giữ nguyên khi lượng request vượt khả năng xử lý."
+            explanation: "Sai vì theo định luật Little, khi lượng công việc chờ tăng lên mà tốc độ xử lý không tăng, thời gian đáp ứng (độ trễ) sẽ tăng nhanh."
+          - id: D
+            answer: "Máy chủ giảm số phiên kết nối trong khi hàng đợi luôn rỗng."
+            explanation: "Sai vì khi quá tải bão hòa, hàng đợi chờ xử lý hoặc chờ kết nối sẽ phình to thay vì luôn rỗng."
+        correctAnswerId: B
+      - index: 7
+        question: "Vì sao cần theo dõi thời gian chờ cùng với CPU khi chẩn đoán chậm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "I/O cao luôn có nghĩa câu truy vấn không bị chờ khóa."
+            explanation: "Sai vì hệ thống hoàn toàn có thể vừa gặp nghẽn I/O đĩa vừa có giao dịch giữ khóa lâu làm các phiên khác xếp hàng chờ khóa."
+          - id: B
+            answer: "Mọi truy vấn chậm luôn tiêu tốn CPU bằng thời gian chờ."
+            explanation: "Sai vì khi một luồng đang ngủ chờ I/O đĩa, chờ mạng hoặc chờ khóa từ giao dịch khác, nó hầu như không tiêu thụ chu kỳ CPU."
+          - id: C
+            answer: "Truy vấn có thể chờ khóa hoặc chờ I/O ngay cả khi CPU còn dư tải."
+            explanation: "Đúng vì chỉ nhìn %CPU dễ kết luận nhầm hệ thống đang rảnh; thực tế thời gian phản hồi chậm có thể nằm phần lớn ở wait events (lock wait, disk I/O wait, network/commit flush wait)."
+          - id: D
+            answer: "CPU thấp chứng tỏ câu SQL đã chọn index tối ưu nhất."
+            explanation: "Sai vì câu SQL thiếu index đang chờ đọc đĩa tuần tự hoặc bị chặn bởi lock cũng khiến CPU ở mức thấp dù truy vấn rất chậm."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Execution Plan, Thống kê dữ liệu và Cơ chế truy cập"
+    questions:
+      - index: 0
+        question: "Execution plan của câu SQL chủ yếu giúp hiểu điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Địa chỉ từng máy khách đang kết nối với cơ sở dữ liệu."
+            explanation: "Sai vì thông tin phiên kết nối của client nằm ở các bảng/view giám sát session, không phải nội dung của execution plan."
+          - id: B
+            answer: "Thứ tự và cách DB truy cập, JOIN rồi xử lý dữ liệu."
+            explanation: "Đúng vì execution plan mô tả cây các toán tử thực thi (như Seq/Full Scan, Index Scan, Nested Loop/Hash/Merge Join, Sort, Aggregate), thứ tự thực hiện và chi phí/số dòng ước lượng (hoặc thực tế)."
+          - id: C
+            answer: "Các thông báo lỗi mạng xuất hiện trước lúc SQL thực thi."
+            explanation: "Sai vì execution plan do query optimizer sinh ra ở máy chủ DB để lập lịch truy cập dữ liệu, không ghi nhận lỗi mạng."
+          - id: D
+            answer: "Lịch sử mọi thay đổi schema trên toàn bộ database."
+            explanation: "Sai vì lịch sử DDL thuộc audit/migration log hoặc data dictionary, không nằm trong execution plan của một câu SQL."
+        correctAnswerId: B
+      - index: 1
+        question: "Nếu estimated rows khác actual rows rất lớn, nên điều tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ tham số timeout của socket giữa ứng dụng và database."
+            explanation: "Sai vì socket timeout không ảnh hưởng tới phép toán ước lượng số dòng (cardinality estimation) của optimizer."
+          - id: B
+            answer: "Chỉ lịch chạy backup và tuổi của file log giao dịch."
+            explanation: "Sai vì lịch backup hay transaction log không liên quan tới mô hình ước lượng dữ liệu của bộ tối ưu."
+          - id: C
+            answer: "Kiểm tra thống kê và phân bố dữ liệu dùng để ước lượng số hàng."
+            explanation: "Đúng vì sai lệch lớn giữa estimated rows và actual rows thường bắt nguồn từ thống kê bảng/index lỗi thời, dữ liệu phân bố lệch chưa có histogram, tương quan giữa các cột hoặc biểu thức lọc khó ước lượng (không sargable)."
+          - id: D
+            answer: "Chỉ số lượng người dùng đang mở dashboard của hệ thống."
+            explanation: "Sai vì số người dùng xem dashboard không giải thích được sai số ước lượng cardinality bên trong một câu SQL."
+        correctAnswerId: C
+      - index: 2
+        question: "Khi bảng có phân bố giá trị lệch mạnh, histogram hỗ trợ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giảm kích thước dữ liệu của mỗi hàng bằng phép nén từ điển."
+            explanation: "Sai vì histogram là metadata thống kê phục vụ optimizer, không phải thuật toán nén lưu trữ dữ liệu bảng."
+          - id: B
+            answer: "Cho biết tần suất không đồng đều giữa các giá trị của một cột."
+            explanation: "Đúng vì thay vì giả định các giá trị phân bố đều nhau, histogram chia dải giá trị cột thành các bucket ghi lại tần suất xuất hiện, giúp optimizer nhận ra giá trị hiếm (nên dùng index) so với giá trị phổ biến (nên quét bảng)."
+          - id: C
+            answer: "Buộc optimizer quét toàn bộ bảng khi gặp điều kiện bằng nhau."
+            explanation: "Sai vì histogram giúp chọn đúng giữa index scan và table scan tùy vào tần suất thực tế của giá trị được lọc."
+          - id: D
+            answer: "Thay mọi index bằng một bảng lưu danh sách SQL đã chạy."
+            explanation: "Sai vì histogram không thay thế index mà chỉ giúp bộ tối ưu sử dụng index hiện có chính xác hơn."
+        correctAnswerId: B
+      - index: 3
+        question: "Nếu thống kê bảng lỗi thời sau nạp dữ liệu lớn, việc nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi tất cả cột số thành chuỗi để thống kê dễ lưu."
+            explanation: "Sai vì ép kiểu số sang chuỗi làm sai lệch ngữ nghĩa sắp xếp/lọc khoảng và không cập nhật lại thống kê sau khi nạp dữ liệu."
+          - id: B
+            answer: "Thu thập lại thống kê để optimizer ước lượng số hàng tốt hơn."
+            explanation: "Đúng vì sau khi nạp hoặc xóa lượng lớn dữ liệu (bulk load), chạy ANALYZE / thu thập statistics giúp optimizer nắm được số dòng và phân bố mới để không chọn nhầm plan (như dùng Nested Loop cho hàng triệu dòng)."
+          - id: C
+            answer: "Tắt thu thập thống kê để tránh thay đổi kế hoạch SQL."
+            explanation: "Sai vì giữ thống kê sai lệch sẽ khiến optimizer tính toán sai chi phí ngày càng nặng khi dữ liệu thực thay đổi."
+          - id: D
+            answer: "Tăng timeout của client để kế hoạch cũ chạy lâu hơn."
+            explanation: "Sai vì tăng timeout chỉ chấp nhận truy vấn chạy chậm lâu hơn thay vì sửa nguyên nhân gốc là plan kém do thiếu thống kê mới."
+        correctAnswerId: B
+      - index: 4
+        question: "Chỉ số rows examined lớn hơn rows returned rất nhiều gợi ý điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi hàng kiểm tra đều được trả về đủ hai lần cho client."
+            explanation: "Sai vì rows examined là số dòng phải đọc/duyệt ở máy chủ DB, không có nghĩa mỗi dòng trả về nhiều lần cho client."
+          - id: B
+            answer: "Truy vấn chắc chắn đã dùng index bao phủ tất cả cột."
+            explanation: "Sai vì nếu thiếu index hoặc điều kiện lọc kém chọn lọc khiến DB phải quét cả bảng hay dải index rộng, rows examined sẽ cao vọt so với số dòng thực sự thỏa điều kiện trả về."
+          - id: C
+            answer: "Đã kiểm tra nhiều hàng ở DB nhưng chỉ trả về một phần nhỏ."
+            explanation: "Đúng vì tỷ lệ `rows_examined / rows_returned` quá cao cho thấy DB tốn nhiều I/O và CPU để đọc rồi loại bỏ phần lớn dữ liệu (thường do thiếu index phù hợp, thứ tự cột composite index chưa tối ưu hoặc OFFSET lớn)."
+          - id: D
+            answer: "Giá trị trả về chắc chắn có đầy đủ trong cache bộ nhớ."
+            explanation: "Sai vì tỷ lệ giữa số dòng kiểm tra và số dòng trả về phản ánh hiệu quả lọc của kế hoạch truy cập, không khẳng định dữ liệu đang nằm hết trong RAM cache."
+        correctAnswerId: C
+      - index: 5
+        question: "Trong plan, full table scan không nhất thiết là lỗi vì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quét bảng luôn bỏ qua mọi dữ liệu đã có trong bộ nhớ đệm."
+            explanation: "Sai vì các trang dữ liệu khi quét bảng vẫn đi qua hoặc tận dụng cơ chế buffer cache của DB/OS (dù một số engine hạn chế để tránh đẩy dữ liệu nóng khỏi cache)."
+          - id: B
+            answer: "Quét bảng luôn nhanh nhất với điều kiện khóa có độ chọn lọc cao."
+            explanation: "Sai vì khi tìm một hoặc vài dòng trên bảng lớn (độ chọn lọc cao), truy cập qua index nhanh hơn rất nhiều so với quét toàn bảng."
+          - id: C
+            answer: "Index luôn được sử dụng khi truy vấn cần ít hơn một hàng."
+            explanation: "Sai vì ngay cả với bảng rất nhỏ (chỉ vài trang dữ liệu), quét toàn bảng thường ít chi phí hơn tra cứu qua nhiều tầng B-tree index."
+          - id: D
+            answer: "Quét bảng có thể rẻ hơn index khi phải lấy nhiều hàng."
+            explanation: "Đúng vì khi tỷ lệ dòng cần đọc lớn (ví dụ >15-20% bảng) hoặc bảng rất nhỏ, đọc tuần tự (sequential I/O) trong full table scan ít tốn chi phí hơn đọc ngẫu nhiên lặp đi lặp lại từ index sang bảng (random I/O)."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Thiết kế Chỉ mục và Điều kiện tìm kiếm"
+    questions:
+      - index: 0
+        question: "B-tree index thường hữu ích nhất với loại điều kiện nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay đổi liên tục hầu hết hàng trong một bảng rất nhỏ."
+            explanation: "Sai vì với bảng rất nhỏ và cập nhật liên tục, chi phí duy trì B-tree index thường lớn hơn lợi ích đọc mang lại."
+          - id: B
+            answer: "Lọc theo biểu thức không liên quan tới các cột của index."
+            explanation: "Sai vì B-tree index chỉ hỗ trợ khi điều kiện lọc/sắp xếp khớp với các cột dẫn đầu hoặc biểu thức đã lập chỉ mục."
+          - id: C
+            answer: "Lọc giá trị chọn lọc hoặc quét một khoảng có thứ tự."
+            explanation: "Đúng vì cấu trúc cây cân bằng có sắp xếp của B-tree cho phép tìm kiếm logarit cho phép so sánh bằng (=) có độ chọn lọc cao, tìm tiền tố và quét khoảng liên tiếp (>, <, BETWEEN, ORDER BY)."
+          - id: D
+            answer: "Đọc gần như mọi hàng của bảng cho báo cáo tổng hợp."
+            explanation: "Sai vì khi đọc gần toàn bộ bảng, quét tuần tự toàn bảng (Sequential/Full Table Scan) thường hiệu quả hơn duyệt qua B-tree index."
+        correctAnswerId: C
+      - index: 1
+        question: "Với index ghép (tenant_id, created_at), truy vấn nào phù hợp hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ lọc created_at mà không cung cấp giá trị tenant_id."
+            explanation: "Sai vì bỏ qua cột dẫn đầu `tenant_id` phá vỡ quy tắc tiền tố trái nhất (leftmost prefix), khiến B-tree index không thể thu hẹp phạm vi tìm trực tiếp theo `created_at`."
+          - id: B
+            answer: "Chỉ lọc status không nằm trong hai cột của chỉ mục."
+            explanation: "Sai vì cột `status` không có mặt trong index `(tenant_id, created_at)`."
+          - id: C
+            answer: "Chỉ lọc order_total không nằm trong hai cột của chỉ mục."
+            explanation: "Sai vì `order_total` không thuộc cấu trúc chỉ mục này."
+          - id: D
+            answer: "Lọc tenant_id trước rồi giới hạn khoảng created_at cần tìm."
+            explanation: "Đúng vì lọc bằng (=) trên cột dẫn đầu `tenant_id` định vị đúng phân đoạn dữ liệu đã được sắp sẵn theo `created_at`, giúp quét khoảng thời gian (Index Range Scan) rất nhanh."
+        correctAnswerId: D
+      - index: 2
+        question: "Điểm mạnh của covering index trong một truy vấn là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ngăn các transaction đồng thời cập nhật hàng khác."
+            explanation: "Sai vì covering index là khái niệm tối ưu truy xuất đọc, không phải cơ chế mở rộng phạm vi khóa giao dịch."
+          - id: B
+            answer: "Buộc trình tối ưu bỏ qua các điều kiện lọc còn lại."
+            explanation: "Sai vì mọi điều kiện lọc trong WHERE vẫn phải được kiểm tra đầy đủ để bảo đảm tính đúng của kết quả."
+          - id: C
+            answer: "Giữ mọi bảng nằm hoàn toàn trong bộ nhớ suốt phiên."
+            explanation: "Sai vì covering index chỉ chứa các cột được khai báo trong index, không ghim toàn bộ dữ liệu các bảng vào RAM."
+          - id: D
+            answer: "Có thể lấy cột cần đọc trực tiếp từ index."
+            explanation: "Đúng vì khi tất cả các cột trong SELECT, WHERE và ORDER BY đều nằm trong index (Index-Only Scan), DB không cần quay lại đọc trang dữ liệu gốc của bảng (tránh random table lookup I/O)."
+        correctAnswerId: D
+      - index: 3
+        question: "Vì sao tạo thêm quá nhiều index có thể làm ghi dữ liệu chậm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi câu INSERT sẽ tự chuyển thành truy vấn toàn bảng."
+            explanation: "Sai vì thao tác INSERT không biến thành full table scan; chi phí tăng đến từ việc cập nhật nhiều cấu trúc index."
+          - id: B
+            answer: "Index buộc toàn bộ DB chạy dưới mức cô lập SERIALIZABLE."
+            explanation: "Sai vì số lượng index không tự động thay đổi mức cô lập giao dịch (isolation level) của hệ quản trị."
+          - id: C
+            answer: "Các index liên quan phải được duy trì khi bản ghi thay đổi."
+            explanation: "Đúng vì mỗi câu INSERT, DELETE hoặc UPDATE chạm tới cột đánh index đều buộc DB cập nhật đồng bộ tất cả cây index liên quan, làm tăng I/O, dung lượng WAL/redo log và khóa trang index."
+          - id: D
+            answer: "Mọi index mới yêu cầu tạo thêm một phiên giao dịch từ client."
+            explanation: "Sai vì việc duy trì các index diễn ra tự động trong cùng transaction ghi của phía DB, không yêu cầu client mở thêm phiên."
+        correctAnswerId: C
+      - index: 4
+        question: "Với cột có rất ít giá trị khác nhau, điều gì cần xét trước khi tạo index?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Độ chọn lọc thực tế và tỉ lệ hàng mà truy vấn phải đọc."
+            explanation: "Đúng vì nếu một giá trị chiếm tới 30-50% số dòng bảng (độ chọn lọc thấp), optimizer thường bỏ qua B-tree index để quét toàn bảng; chỉ nên đánh index nếu truy vấn lọc vào giá trị cực hiếm (kết hợp partial/filtered index) hoặc đặt sau cột chọn lọc hơn trong composite index."
+          - id: B
+            answer: "Chỉ độ dài tên cột và thời điểm tạo khóa chính của bảng."
+            explanation: "Sai vì độ dài tên cột hay thời điểm tạo bảng không quyết định hiệu quả lọc dữ liệu của index."
+          - id: C
+            answer: "Chỉ số lượng connection trong pool phía ứng dụng web."
+            explanation: "Sai vì kích thước pool phía ứng dụng không quyết định độ chọn lọc dữ liệu bên trong bảng."
+          - id: D
+            answer: "Chỉ tốc độ gửi log từ ứng dụng tới nơi tập trung log."
+            explanation: "Sai vì tốc độ ghi log ứng dụng không liên quan tới hiệu quả truy cập index của câu SQL."
+        correctAnswerId: A
+      - index: 5
+        question: "Viết WHERE DATE(created_at)=:d có thể gây bất lợi gì cho index thường trên created_at?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Điều kiện luôn trả mọi hàng bất kể giá trị tham số ngày."
+            explanation: "Sai vì câu điều kiện vẫn lọc đúng các hàng có phần ngày khớp `:d`, vấn đề nằm ở hiệu năng thực thi chứ không phải sai logic kết quả."
+          - id: B
+            answer: "Hàm bọc cột có thể hạn chế việc dùng index cho tìm khoảng."
+            explanation: "Đúng vì bọc cột đã lập index vào hàm (`DATE(created_at)`) biến điều kiện thành không sargable: index B-tree thông thường lưu giá trị gốc `created_at` nên không thể seek trực tiếp (trừ khi viết lại thành lọc khoảng `>=` đầu ngày và `<` ngày kế tiếp hoặc dùng function-based/expression index)."
+          - id: C
+            answer: "Trình tối ưu bắt buộc dùng phép nối hash ở mọi câu truy vấn."
+            explanation: "Sai vì việc mất khả năng seek trên index đơn bảng không ép mọi câu truy vấn phải chuyển thành hash join."
+          - id: D
+            answer: "Cột created_at tự động mất mọi giá trị timestamp đã lưu."
+            explanation: "Sai vì hàm `DATE()` trong WHERE chỉ tính toán khi đọc lọc, không làm biến đổi dữ liệu gốc đang lưu trong bảng."
+        correctAnswerId: B
+      - index: 6
+        question: "Với index B-tree thông thường, LIKE '%abc' thường khó tối ưu bằng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phép tìm kiếm theo tiền tố đầu chuỗi của index B-tree."
+            explanation: "Đúng vì B-tree sắp xếp chuỗi theo thứ tự từ điển tính từ ký tự đầu tiên; mẫu có wildcard `%` ở đầu (`'%abc'`) không có tiền tố cố định nên không thể thực hiện range seek trên B-tree (khác với `'abc%'`), phải quét toàn bộ index hoặc bảng (trừ khi dùng trigram/full-text hoặc đảo chuỗi)."
+          - id: B
+            answer: "Phép nối với bảng nhỏ có index trên khóa ngoại."
+            explanation: "Sai vì mẫu `LIKE '%abc'` nói về khả năng tra cứu chuỗi trên cột đang lọc chứ không phải phép nối khóa ngoại với bảng nhỏ."
+          - id: C
+            answer: "Phép đọc dữ liệu có điều kiện thời gian gần nhất."
+            explanation: "Sai vì điều kiện thời gian gần nhất dùng trên cột thời gian riêng, không giải thích bản chất vấn đề của wildcard ở đầu chuỗi."
+          - id: D
+            answer: "Phép lọc bằng giá trị khóa chính kiểu số nguyên."
+            explanation: "Sai vì lọc khóa chính số nguyên là tìm kiếm chính xác theo số, không liên quan tới chuỗi ký tự và wildcard `%`."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Cải thiện SQL, Phân trang, Partition và Join"
+    questions:
+      - index: 0
+        question: "Vì sao không nên SELECT * trong API chỉ cần vài cột?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Truy vấn nhiều cột luôn khiến khóa chính bị thay đổi."
+            explanation: "Sai vì câu lệnh SELECT là thao tác đọc, không làm thay đổi dữ liệu hay khóa chính."
+          - id: B
+            answer: "Đọc các cột thừa làm tăng truyền dữ liệu và xử lý."
+            explanation: "Đúng vì lấy toàn bộ cột (đặc biệt các cột BLOB/TEXT/JSON lớn) làm tăng I/O đọc bảng (mất cơ hội dùng covering index), tốn băng thông mạng, tốn bộ nhớ buffer và chi phí ánh xạ ORM ở ứng dụng."
+          - id: C
+            answer: "SELECT * tự động vô hiệu hóa mọi ràng buộc trên bảng."
+            explanation: "Sai vì `SELECT *` chỉ chọn mọi cột khi đọc, không tác động gì tới các ràng buộc toàn vẹn của bảng."
+          - id: D
+            answer: "SELECT * bắt buộc tạo transaction ghi cho mỗi request."
+            explanation: "Sai vì câu SELECT thông thường không tạo transaction ghi dữ liệu."
+        correctAnswerId: B
+      - index: 1
+        question: "Mẫu N+1 query thường làm chậm ứng dụng theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự xóa các index sau khi chạy hết các câu SQL có JOIN."
+            explanation: "Sai vì lỗi N+1 là mẫu gọi truy vấn lặp từ mã ứng dụng/ORM, không làm xóa bỏ index trong database."
+          - id: B
+            answer: "Chỉ đọc dữ liệu của N hàng cuối bảng và bỏ hàng đầu."
+            explanation: "Sai vì N+1 vẫn đọc đủ dữ liệu cần thiết nhưng bằng cách chia vụn thành quá nhiều lần gọi qua mạng."
+          - id: C
+            answer: "Luôn dùng đúng một truy vấn duy nhất để tải mọi quan hệ."
+            explanation: "Sai vì dùng 1 truy vấn (JOIN fetch) hoặc 2 truy vấn (batch IN) chính là giải pháp khắc phục N+1 chứ không phải biểu hiện của lỗi N+1."
+          - id: D
+            answer: "Phát sinh nhiều truy vấn nhỏ để lấy quan hệ liên quan."
+            explanation: "Đúng vì ứng dụng chạy 1 câu truy vấn lấy N bản ghi cha rồi lặp qua từng phần tử để chạy thêm N câu truy vấn lẻ lấy dữ liệu con, nhân bội độ trễ round-trip mạng và tải parse/mượn connection."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi lọc điều kiện trước GROUP BY, cách viết nào thường tốt hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt điều kiện trên hàng nguồn trong WHERE khi tương đương."
+            explanation: "Đúng vì mệnh đề WHERE loại bỏ các hàng không đạt yêu cầu trước khi gom nhóm (và có thể tận dụng index), giúp giảm mạnh lượng dữ liệu đi vào bước sắp xếp/hash của GROUP BY thay vì gom xong hết mới lọc bằng HAVING."
+          - id: B
+            answer: "Chỉ đặt các điều kiện lọc trong HAVING dù chưa tổng hợp."
+            explanation: "Sai vì HAVING thực thi sau GROUP BY; đặt điều kiện lọc hàng nguồn ở HAVING buộc DB phải tổng hợp cả các nhóm vô ích rồi mới loại bỏ."
+          - id: C
+            answer: "Đưa điều kiện lọc vào tên bảng để DB tự chọn đúng dữ liệu."
+            explanation: "Sai vì điều kiện lọc dữ liệu phải đặt trong mệnh đề lọc (WHERE/ON/HAVING), không đặt trong tên bảng (trừ trường hợp chủ đích truy vấn thẳng vào một partition cụ thể)."
+          - id: D
+            answer: "Đặt toàn bộ điều kiện hàng nguồn vào ORDER BY sau GROUP BY."
+            explanation: "Sai vì ORDER BY dùng để sắp xếp kết quả chứ không dùng để lọc điều kiện hàng nguồn."
+        correctAnswerId: A
+      - index: 3
+        question: "Vì sao OFFSET rất lớn có thể làm phân trang SQL chậm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "DB luôn phải xoá các hàng bị bỏ qua khỏi bảng nguồn."
+            explanation: "Sai vì `OFFSET` chỉ bỏ qua không trả các hàng đầu tiên trong tập kết quả truy vấn, hoàn toàn không xóa dữ liệu khỏi bảng."
+          - id: B
+            answer: "OFFSET làm mất khóa chính của các hàng được phân trang."
+            explanation: "Sai vì `OFFSET` không làm thay đổi hay mất khóa chính của dữ liệu."
+          - id: C
+            answer: "OFFSET luôn chuyển phép lọc sang giao dịch ghi dữ liệu."
+            explanation: "Sai vì phân trang bằng `LIMIT ... OFFSET ...` là thao tác đọc thuần túy, không phải giao dịch ghi."
+          - id: D
+            answer: "DB phải xử lý nhiều hàng bị bỏ qua trước trang cần lấy."
+            explanation: "Đúng vì với `OFFSET 100000 LIMIT 20`, DB vẫn phải tìm, đọc và sắp xếp đủ 100.020 hàng rồi vứt bỏ 100.000 hàng đầu, khiến độ trễ tăng tuyến tính theo độ sâu trang."
+        correctAnswerId: D
+      - index: 4
+        question: "Khi dữ liệu có thứ tự ổn định, keyset pagination thường giúp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gộp tất cả trang dữ liệu thành một transaction kéo dài."
+            explanation: "Sai vì keyset pagination dùng các câu truy vấn độc lập mang giá trị khóa trang trước làm con trỏ, không giữ transaction mở xuyên suốt các trang."
+          - id: B
+            answer: "Tính tổng số trang bằng cách đọc toàn bộ bảng sau mỗi yêu cầu."
+            explanation: "Sai vì đếm tổng số dòng toàn bảng (`COUNT(*)`) chính là điểm tốn kém mà phân trang kiểu keyset/infinite scroll thường tránh."
+          - id: C
+            answer: "Dùng khóa trang trước để tránh bỏ qua nhiều hàng."
+            explanation: "Đúng vì keyset (cursor) pagination lọc trực tiếp bằng điều kiện như `WHERE (created_at, id) < (:last_ts, :last_id) ORDER BY created_at DESC, id DESC LIMIT 20`, cho phép index seek nhảy thẳng tới vị trí trang kế với độ trễ ổn định O(log N) dù ở trang rất sâu."
+          - id: D
+            answer: "Buộc mọi truy vấn phân trang dùng OFFSET ngày càng lớn hơn."
+            explanation: "Sai vì keyset pagination được dùng chính để thay thế và loại bỏ OFFSET lớn."
+        correctAnswerId: C
+      - index: 5
+        question: "Index trên (status, created_at) có thể hỗ trợ ORDER BY khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi lọc và sắp xếp theo thứ tự các khóa trong index."
+            explanation: "Đúng vì khi truy vấn cố định cột dẫn đầu (như `WHERE status = 'PAID'`) rồi `ORDER BY created_at`, các mục trong B-tree index đã được sắp sẵn theo `created_at` nên DB có thể tránh được bước Sort tốn kém (filesort/external sort)."
+          - id: B
+            answer: "Khi mọi hàng trong bảng được cập nhật cùng một lúc."
+            explanation: "Sai vì việc cập nhật hàng loạt không phải điều kiện để index loại bỏ bước Sort trong truy vấn đọc."
+          - id: C
+            answer: "Khi status có thể nhận giá trị khác nhau trên từng shard."
+            explanation: "Sai vì khi lọc điều kiện khoảng/IN trên cột đầu (`status IN (...)`) hoặc phân tán qua nhiều shard, thứ tự `created_at` giữa các giá trị `status` khác nhau không còn liền mạch trên một dải index nên vẫn cần sort gộp."
+          - id: D
+            answer: "Khi ORDER BY dùng cột không xuất hiện trong chỉ mục nào."
+            explanation: "Sai vì nếu cột trong ORDER BY không nằm trong index đang dùng thì DB buộc phải thực hiện bước sắp xếp riêng trên kết quả đọc ra."
+        correctAnswerId: A
+      - index: 6
+        question: "Với tham số truy vấn có phân bố dữ liệu rất lệch, vì sao một plan có thể kém cho một số giá trị?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Optimizer luôn tạo một plan mới cho mỗi lần đọc một hàng."
+            explanation: "Sai vì nguyên nhân sự cố lại thường đến từ việc dùng lại một plan đã cache (cached plan / parameter sniffing) cho giá trị tham số có tỷ lệ dữ liệu hoàn toàn khác."
+          - id: B
+            answer: "Plan tốt cho giá trị này có thể kém với giá trị khác."
+            explanation: "Đúng vì với dữ liệu lệch (skew), một giá trị hiếm khớp 5 dòng sẽ tối ưu với Index Seek + Nested Loop, nhưng nếu kế hoạch đó được tái sử dụng cho giá trị phổ biến khớp 500.000 dòng thì sẽ chậm hơn nhiều so với Full Scan + Hash Join."
+          - id: C
+            answer: "Giá trị tham số khác nhau tự thay đổi số cột của bảng."
+            explanation: "Sai vì giá trị tham số truyền vào điều kiện lọc không làm thay đổi số cột hay cấu trúc bảng."
+          - id: D
+            answer: "Plan đã biên dịch luôn chọn full scan với mọi điều kiện."
+            explanation: "Sai vì plan biên dịch lần đầu có thể chọn index scan hoặc full scan tùy theo giá trị tham số đầu tiên hoặc ước lượng trung bình, không phải luôn chọn full scan."
+        correctAnswerId: B
+      - index: 7
+        question: "Partition pruning giúp truy vấn cải thiện hiệu năng theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ qua phân vùng không thỏa điều kiện partition key."
+            explanation: "Đúng vì khi câu truy vấn có điều kiện lọc trên khóa phân vùng (ví dụ theo tháng/năm), bộ tối ưu loại trừ các partition không liên quan (cả lúc compile hoặc lúc runtime) để chỉ quét các partition có thể chứa dữ liệu khớp."
+          - id: B
+            answer: "Thay phân vùng không khớp bằng các hàng chứa NULL."
+            explanation: "Sai vì partition pruning loại bỏ hẳn việc đọc các phân vùng không khớp chứ không sinh dữ liệu NULL thay thế."
+          - id: C
+            answer: "Quét mọi phân vùng song song bất kể điều kiện truy vấn."
+            explanation: "Sai vì quét mọi phân vùng là trường hợp thiếu partition pruning (partition key không nằm trong điều kiện lọc), ngược với lợi ích của pruning."
+          - id: D
+            answer: "Chuyển mọi partition sang một bảng chung trước khi lọc."
+            explanation: "Sai vì việc gom mọi partition thành một khối rồi mới lọc sẽ làm mất hoàn toàn lợi ích thu hẹp phạm vi đọc của bảng phân vùng."
+        correctAnswerId: A
+      - index: 8
+        question: "Nếu truy vấn join hai bảng lớn bị chậm, bước điều tra đầu tiên là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn thay INNER JOIN thành CROSS JOIN để tăng song song."
+            explanation: "Sai vì CROSS JOIN tạo tích Đề-các (Cartesian product) làm bùng nổ số dòng và sai ngữ nghĩa nghiệp vụ của câu truy vấn."
+          - id: B
+            answer: "Luôn tăng số connection trong pool trước khi đọc execution plan."
+            explanation: "Sai vì một câu join chậm sẽ tiêu thụ càng nhiều CPU/I/O nếu mở thêm connection chạy song song trước khi hiểu nguyên nhân qua execution plan."
+          - id: C
+            answer: "Luôn thêm index trên mọi cột của cả hai bảng ngay lập tức."
+            explanation: "Sai vì tạo index tràn lan mà không xem plan sẽ làm chậm nặng thao tác ghi mà chưa chắc giải quyết đúng nút thắt của phép join."
+          - id: D
+            answer: "Xem số hàng ước lượng, điều kiện join và thuật toán join."
+            explanation: "Đúng vì kiểm tra execution plan (Nested Loop, Hash Join hay Merge Join), ước lượng vs thực tế số dòng sau bước lọc đầu vào và sự tồn tại của index trên cột join/lọc giúp chẩn đoán đúng điểm chậm."
+        correctAnswerId: D
+  - groupID: 5
+    groupName: "Tranh chấp giao dịch, Pool, I/O, Bộ nhớ và Kiểm chứng"
+    questions:
+      - index: 0
+        question: "Metric lock wait tăng cùng thời gian giao dịch, nguyên nhân đáng kiểm tra là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Transaction giữ khóa lâu khiến truy vấn khác phải chờ."
+            explanation: "Đúng vì các giao dịch kéo dài (do SQL chậm, xử lý batch lớn hoặc chờ I/O ngoài) giữ row/table lock trong suốt thời gian sống đến khi commit/rollback, tạo hiệu ứng xếp hàng chờ khóa cho mọi luồng chạm cùng dữ liệu."
+          - id: B
+            answer: "Cache ứng dụng đang chứa nhiều dữ liệu tĩnh không hết hạn."
+            explanation: "Sai vì cache dữ liệu tĩnh ở tầng ứng dụng giúp giảm đọc DB chứ không gây ra tranh chấp lock wait trên DB."
+          - id: C
+            answer: "Bộ tối ưu luôn chọn index có kích thước nhỏ nhất."
+            explanation: "Sai vì bộ tối ưu chọn index dựa trên chi phí và độ chọn lọc, không mặc định chọn index nhỏ nhất và điều đó không trực tiếp gây lock wait tỷ lệ với thời gian transaction."
+          - id: D
+            answer: "Hệ thống sao lưu đang tự đổi kiểu dữ liệu của bảng."
+            explanation: "Sai vì hệ thống backup không tự thay đổi kiểu dữ liệu cột của bảng."
+        correctAnswerId: A
+      - index: 1
+        question: "Cách nào thường làm giảm thời gian giữ khóa trong giao dịch OLTP?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ transaction ngắn, tránh I/O mạng ngoài khi đang giữ khóa."
+            explanation: "Đúng vì thực hiện mọi lời gọi HTTP/gRPC hoặc tính toán nặng trước khi mở transaction (hoặc sau khi commit) và chỉ gói các thao tác DML cần thiết vào giao dịch ngắn giúp giải phóng khóa nhanh nhất."
+          - id: B
+            answer: "Tăng số bảng bị khóa khi thực hiện cùng một thao tác ghi."
+            explanation: "Sai vì khóa thêm nhiều bảng càng làm mở rộng diện xung đột và tăng nguy cơ nghẽn, deadlock."
+          - id: C
+            answer: "Mở transaction trước mọi phép gọi dịch vụ ngoài để dễ rollback."
+            explanation: "Sai vì giữ transaction DB mở trong lúc chờ dịch vụ ngoài chậm sẽ giam giữ cả connection pool lẫn row lock trên DB rất lâu."
+          - id: D
+            answer: "Giữ kết nối và transaction mở trong suốt phiên người dùng."
+            explanation: "Sai vì phạm vi một phiên người dùng có thể kéo dài hàng phút hoặc hàng giờ (user think time), giữ transaction suốt phiên sẽ làm tê liệt hệ thống."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi hai giao dịch chờ khóa của nhau theo vòng, hiện tượng nào xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cache miss và tất cả query plan bị DB xóa khỏi bộ nhớ."
+            explanation: "Sai vì xung đột khóa vòng tròn không làm xóa plan cache hay gây cache miss hàng loạt."
+          - id: B
+            answer: "Index scan và bộ tối ưu phải chạy lại thống kê toàn bảng."
+            explanation: "Sai vì deadlock là vấn đề đồng bộ khóa giao dịch, không kích hoạt chạy lại thống kê bảng."
+          - id: C
+            answer: "Dirty read và mọi hàng đều tự động bị rollback ngay."
+            explanation: "Sai vì dirty read là đọc dữ liệu chưa commit ở mức cô lập thấp, không phải hiện tượng hai giao dịch chờ khóa vòng tròn lẫn nhau."
+          - id: D
+            answer: "Deadlock và cần xử lý lỗi, có thể thử lại có kiểm soát."
+            explanation: "Đúng vì đây là tình trạng deadlock; DB phát hiện chu trình chờ khóa, chọn một giao dịch làm nạn nhân để rollback/báo lỗi nhằm phá vòng chờ, còn ứng dụng cần bắt lỗi deadlock và thực hiện retry an toàn (kèm backoff, giới hạn số lần) nếu nghiệp vụ cho phép."
+        correctAnswerId: D
+      - index: 3
+        question: "Khi mức cô lập giao dịch được tăng, đánh đổi hiệu năng có thể là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Loại bỏ hoàn toàn mọi chờ khóa ở tất cả hệ quản trị."
+            explanation: "Sai vì nâng mức cô lập thường đòi hỏi cơ chế kiểm soát chặt hơn (khóa rộng hơn/khóa phạm vi hoặc kiểm tra xung đột SSI), không làm biến mất chờ khóa."
+          - id: B
+            answer: "Bắt mọi thao tác ghi hoàn tất mà không cần kiểm tra xung đột."
+            explanation: "Sai vì mức cô lập càng cao càng phải kiểm tra xung đột ghi/đọc nghiêm ngặt hơn (và ném lỗi serialization failure nếu có xung đột)."
+          - id: C
+            answer: "Giảm một số bất thường đọc nhưng tăng tranh chấp hoặc chờ."
+            explanation: "Đúng vì nâng từ READ COMMITTED lên REPEATABLE READ hoặc SERIALIZABLE ngăn được thêm các hiện tượng như non-repeatable read hay phantom read, nhưng đánh đổi bằng chi phí duy trì snapshot lâu hơn, tăng khóa phạm vi hoặc tỷ lệ xung đột phải retry."
+          - id: D
+            answer: "Luôn giảm độ trễ dù các giao dịch chạy đồng thời rất nhiều."
+            explanation: "Sai vì chi phí đồng bộ và tỷ lệ xung đột cao dưới tải đồng thời lớn thường làm độ trễ và số lần retry tăng lên."
+        correctAnswerId: C
+      - index: 4
+        question: "Pool kết nối có active đạt max, idle bằng 0 và nhiều pending. Dấu hiệu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tất cả transaction đã commit và không còn dùng connection."
+            explanation: "Sai vì `active = max` và `idle = 0` chứng tỏ toàn bộ kết nối đang bị giữ bận chứ không hề rảnh."
+          - id: B
+            answer: "Pool đang bão hòa và có request chờ được cấp kết nối."
+            explanation: "Đúng vì tất cả kết nối vật lý trong pool đều đang được mượn (`active = maximumPoolSize`, `idle = 0`) và các luồng mới đang xếp hàng đợi (`pending > 0`), dễ dẫn đến connection acquisition timeout nếu kéo dài."
+          - id: C
+            answer: "Pool có quá nhiều kết nối rảnh cần được thu hồi ngay."
+            explanation: "Sai vì `idle = 0` nghĩa là không còn kết nối rảnh nào trong pool."
+          - id: D
+            answer: "Database đã trả mọi kết quả truy vấn cho ứng dụng."
+            explanation: "Sai vì nếu các truy vấn đã hoàn tất và trả kết nối đúng hạn thì `active` sẽ giảm và `idle` tăng trở lại."
+        correctAnswerId: B
+      - index: 5
+        question: "Vì sao tăng kích thước connection pool có thể làm DB chậm hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Pool lớn sẽ tự tắt cache ở mọi cơ sở dữ liệu quan hệ."
+            explanation: "Sai vì số kết nối nhiều không tắt buffer cache của DB (dù bộ nhớ riêng cho từng session tăng lên có thể thu hẹp phần RAM còn lại)."
+          - id: B
+            answer: "Pool lớn buộc database sử dụng một isolation level chung."
+            explanation: "Sai vì kích thước pool không quyết định isolation level của transaction."
+          - id: C
+            answer: "Nhiều kết nối luôn làm mất mọi index hiện có trên bảng."
+            explanation: "Sai vì số lượng kết nối đồng thời không làm xóa hay mất index của bảng."
+          - id: D
+            answer: "Nhiều truy vấn song song khiến DB tranh chấp nhiều hơn."
+            explanation: "Đúng vì khi số phiên hoạt động vượt quá số nhân CPU và năng lực I/O của máy chủ DB, tăng thêm kết nối chỉ làm tăng context switching, cạnh tranh I/O và tranh chấp khóa/latch, khiến thông lượng tổng giảm xuống."
+        correctAnswerId: D
+      - index: 6
+        question: "Khi đo thấy thời gian đọc đĩa cao và I/O queue tăng, cần kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ số lượng token xác thực của API quản trị database."
+            explanation: "Sai vì số lượng token quản trị API không gây ra nghẽn hàng đợi đọc đĩa trên máy chủ DB."
+          - id: B
+            answer: "Kiểm tra lượt đọc, kiểu truy cập và mức bão hòa I/O."
+            explanation: "Đúng vì hàng đợi I/O tăng kèm độ trễ đọc cao thường xuất phát từ các truy vấn quét lớn thiếu index, tỷ lệ cache miss cao trên buffer pool hoặc giới hạn IOPS/throughput của ổ đĩa đã bão hòa."
+          - id: C
+            answer: "Chỉ kiểu chữ và độ dài nhãn hiển thị trên dashboard."
+            explanation: "Sai vì giao diện dashboard chỉ là phần hiển thị số liệu giám sát, không phải nguyên nhân kỹ thuật ở tầng lưu trữ DB."
+          - id: D
+            answer: "Chỉ thời gian hết hạn của cookie đăng nhập ứng dụng."
+            explanation: "Sai vì thời hạn cookie ở tầng web không tác động tới áp lực đọc đĩa của database."
+        correctAnswerId: B
+      - index: 7
+        question: "Khi phép sort hoặc hash join phải spill ra đĩa, điều này cho biết gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Database chỉ truy vấn được dữ liệu khi không có buffer cache."
+            explanation: "Sai vì spill liên quan tới vùng bộ nhớ làm việc riêng cho thao tác (như `work_mem` trong PostgreSQL hay `sort_buffer`/temp tablespace), khác với buffer cache dùng chung."
+          - id: B
+            answer: "Truy vấn đã tìm được tất cả hàng từ index mà không cần đĩa."
+            explanation: "Sai vì spill ra đĩa đồng nghĩa hệ thống buộc phải ghi và đọc tệp tạm trên đĩa, phát sinh thêm I/O nặng."
+          - id: C
+            answer: "Bộ nhớ làm việc không đủ cho thao tác nên phát sinh I/O phụ."
+            explanation: "Đúng vì kích thước tập dữ liệu cần sắp xếp hoặc bảng băm (hash table) vượt quá giới hạn bộ nhớ làm việc được cấp cho phép toán đó, buộc DB phải xả tạm ra đĩa (temp spill), làm câu SQL chậm đi rõ rệt."
+          - id: D
+            answer: "Datafile đã được nén nên transaction tự động dừng lại."
+            explanation: "Sai vì temp spill vẫn cho phép truy vấn chạy tiếp đến khi hoàn thành chứ không làm transaction tự động dừng do nén datafile."
+        correctAnswerId: C
+      - index: 8
+        question: "Khi chọn tăng buffer cache, điều kiện nào cho thấy có thể hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tập dữ liệu nóng được đọc lại và hiện có nhiều lần đọc đĩa."
+            explanation: "Đúng vì khi working set thường xuyên truy cập lớn hơn buffer cache hiện tại (cache hit ratio thấp, physical reads cao) và máy chủ còn dư RAM vật lý không gây swap, mở rộng buffer cache giúp giữ dữ liệu nóng trong RAM."
+          - id: B
+            answer: "Chỉ có một truy vấn chạy một lần và dữ liệu không được tái dùng."
+            explanation: "Sai vì truy vấn quét một lần không tái sử dụng dữ liệu vẫn phải đọc từ đĩa ở lần đầu nên tăng buffer cache không giúp ích nhiều."
+          - id: C
+            answer: "Bộ nhớ máy chủ đã thiếu và đang swap vì cache chiếm quá nhiều."
+            explanation: "Sai vì nếu máy chủ đã thiếu RAM và phải swap xuống đĩa, tăng thêm buffer cache sẽ khiến tình trạng tráo trang (thrashing) trầm trọng hơn."
+          - id: D
+            answer: "Ứng dụng chậm do khóa dù dữ liệu đang nằm hoàn toàn trong RAM."
+            explanation: "Sai vì khi nút thắt là lock contention (chờ khóa) chứ không phải đọc đĩa, tăng buffer cache không giải quyết được tranh chấp khóa."
+        correctAnswerId: A
+      - index: 9
+        question: "Sau khi tối ưu SQL, cách xác nhận hiệu quả đáng tin cậy nhất là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "So sánh p95, tài nguyên và tính đúng dưới tải tương đương."
+            explanation: "Đúng vì một thay đổi tối ưu chỉ được xem là thành công khi chứng minh được kết quả dữ liệu vẫn đúng hoàn toàn, phân vị độ trễ (p95/p99) và mức tiêu thụ tài nguyên (CPU, I/O, lock) cải thiện rõ trên điều kiện tải và dữ liệu tương đương thực tế."
+          - id: B
+            answer: "Chỉ nhìn một lượt truy vấn nhanh nhất trên máy dev cá nhân."
+            explanation: "Sai vì dữ liệu nhỏ, không có tranh chấp đồng thời và cache ấm cục bộ trên máy dev dễ tạo kết quả sai lệch so với môi trường tải thật."
+          - id: C
+            answer: "Chỉ dựa vào số index mới được tạo mà không đo tải thật."
+            explanation: "Sai vì thêm index không bảo đảm optimizer sẽ chọn nó hay hiệu năng tổng thể (cả đọc và ghi) sẽ tốt hơn nếu không đo kiểm chứng."
+          - id: D
+            answer: "Chỉ so sánh số dòng mã SQL ít đi sau khi được viết lại."
+            explanation: "Sai vì câu SQL ngắn hơn về mặt cú pháp hoàn toàn có thể có execution plan tốn kém hơn nhiều so với câu dài rõ ràng và thân thiện với index."
+        correctAnswerId: A

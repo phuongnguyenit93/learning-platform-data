@@ -1,0 +1,734 @@
+quiz:
+  - groupID: 1
+    groupName: "Định tuyến HTTP và Mapping Servlet"
+    questions:
+      - index: 0
+        question: "Container chọn Servlet nào khi một request khớp nhiều kiểu URL mapping?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn mapping ít wildcard nhất mà không xét loại pattern."
+            explanation: "Sai, đặc tả Jakarta Servlet quy định thứ tự ưu tiên theo nhóm loại pattern cố định chứ không chỉ đếm số ký tự wildcard."
+          - id: "B"
+            answer: "Chọn mapping khai báo sớm nhất trong mọi trường hợp."
+            explanation: "Sai, thứ tự khai báo trong `web.xml` chỉ quyết định cho Filter chain, còn chọn một Servlet đích dựa theo quy tắc khớp URL của đặc tả Servlet."
+          - id: "C"
+            answer: "Ưu tiên extension, rồi exact match, longest path, default mapping."
+            explanation: "Sai, `exact match` và `longest path` luôn được ưu tiên cao hơn `extension mapping`."
+          - id: "D"
+            answer: "Ưu tiên exact match, rồi longest path, extension và default."
+            explanation: "Đúng, quy tắc chuẩn của Jakarta Servlet lần lượt thử: (1) khớp chính xác, (2) khớp prefix đường dẫn dài nhất `/*`, (3) khớp phần mở rộng `*.ext`, và cuối cùng (4) default servlet `/`."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Request /catalog/items.json khớp cả /catalog/* và *.json; mapping nào được chọn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Extension mapping *.json được ưu tiên trước path mapping."
+            explanation: "Sai, trong thứ tự ưu tiên của Servlet container, path mapping (`/catalog/*`) đứng trước extension mapping (`*.json`)."
+          - id: "B"
+            answer: "Container gọi cả hai Servlet theo thứ tự khai báo mapping."
+            explanation: "Sai, chỉ một Servlet đích cuối cùng được chọn để xử lý request (khác với Filter có thể chạy nhiều lớp theo chain)."
+          - id: "C"
+            answer: "Path mapping /catalog/* được ưu tiên trước extension mapping."
+            explanation: "Đúng, vì không có exact match `/catalog/items.json`, container ưu tiên bước longest path prefix match `/catalog/*` trước khi xét tới `*.json`."
+          - id: "D"
+            answer: "Container chọn mapping có thứ tự khai báo trước trong descriptor."
+            explanation: "Sai, thứ tự dòng trong `web.xml` không làm thay đổi độ ưu tiên giữa path mapping và extension mapping."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Ba giá trị context path, servlet path và path info biểu diễn điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Context path chọn Servlet; servlet path là cookie path; path info là fragment."
+            explanation: "Sai, `contextPath` định danh web app được deploy, `servletPath` khớp phần mapping của Servlet, còn URL fragment (`#...`) không được trình duyệt gửi lên server."
+          - id: "B"
+            answer: "Context path là URL pattern; servlet path là hostname; path info là query string."
+            explanation: "Sai, hostname nằm trong header `Host`, còn query string nằm riêng ở `request.getQueryString()`, không nằm trong bộ ba path của URI."
+          - id: "C"
+            answer: "Context path chọn web app; servlet path và path info mô tả phần đường dẫn còn lại."
+            explanation: "Đúng, toàn bộ `requestURI = contextPath + servletPath + pathInfo` (về mặt cấu trúc sau decode cơ bản), trong đó `contextPath` xác định ứng dụng web, `servletPath` là phần khớp mapping Servlet và `pathInfo` là phần đường dẫn phụ phía sau."
+          - id: "D"
+            answer: "Context path là query string; servlet path là port; path info là scheme."
+            explanation: "Sai, scheme (`http`/`https`), port và query string là các thành phần khác của HTTP URL, không phải ý nghĩa của ba thuộc tính đường dẫn Servlet."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Một request tới URL thư mục cần tìm trang mặc định của ứng dụng; cơ chế nào xử lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Default servlet chọn file mới nhất trong thư mục làm trang mặc định."
+            explanation: "Sai, container không tự chọn theo thời gian chỉnh sửa mới nhất của tệp trong thư mục."
+          - id: "B"
+            answer: "Container thử các welcome-file theo thứ tự cấu hình trong web application."
+            explanation: "Đúng, khi request trỏ tới một thư mục hợp lệ, container lần lượt ghép từng mục trong `<welcome-file-list>` (ví dụ `index.html`, `index.jsp`) theo đúng thứ tự khai báo để tìm tài nguyên hoặc Servlet khớp đầu tiên."
+          - id: "C"
+            answer: "Container luôn chuyển request tới index.html trước mọi welcome-file."
+            explanation: "Sai, nếu `<welcome-file-list>` khai báo `home.jsp` đứng trước `index.html` thì `home.jsp` sẽ được thử trước."
+          - id: "D"
+            answer: "Servlet được map vào / tự động tạo trang mặc định cho mọi thư mục."
+            explanation: "Sai, mapping `/` nhận các request không khớp mapping nào khác, nhưng việc phân giải trang mặc định cho URL thư mục dựa vào cấu hình `welcome-file-list`."
+        correctAnswerId: "B"
+
+  - groupID: 2
+    groupName: "Deployment Metadata, Vòng đời và Phạm vi Servlet"
+    questions:
+      - index: 0
+        question: "web.xml đặt metadata-complete=true; ảnh hưởng nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Container không xử lý annotation được dùng để khai báo deployment metadata."
+            explanation: "Đúng, đặt `metadata-complete=\"true\"` trên thẻ `<web-app>` báo cho container coi `web.xml` (và `web-fragment.xml` tương ứng nếu không quét) là nguồn đầy đủ, bỏ qua quét các annotation như `@WebServlet`, `@WebFilter`, `@WebListener` để tăng tốc khởi động."
+          - id: "B"
+            answer: "Container bỏ qua toàn bộ Servlet, Filter và Listener trong web.xml."
+            explanation: "Sai, `metadata-complete=\"true\"` làm container tin cậy hoàn toàn vào `web.xml` thay vì bỏ qua nó."
+          - id: "C"
+            answer: "Container chuyển tất cả annotation thành cấu hình mặc định."
+            explanation: "Sai, các annotation khai báo thành phần web bị bỏ qua hoàn toàn chứ không được chuyển thành cấu hình mặc định."
+          - id: "D"
+            answer: "Container tắt annotation chỉ trong các class nằm ngoài WAR."
+            explanation: "Sai, nó tắt việc quét annotation metadata triển khai trong phạm vi toàn ứng dụng web đó chứ không chỉ các class bên ngoài WAR."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Servlet có load-on-startup bằng 2 và Servlet khác bằng 5; điều gì được mong đợi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Servlet có giá trị 5 được khởi tạo trước vì số lớn ưu tiên hơn."
+            explanation: "Sai, trong đặc tả Jakarta Servlet, giá trị dương nhỏ hơn có độ ưu tiên khởi tạo cao hơn."
+          - id: "B"
+            answer: "Servlet có giá trị 2 được khởi tạo trước Servlet có giá trị 5."
+            explanation: "Đúng, khi `load-on-startup >= 0`, container khởi tạo các Servlet lúc startup theo thứ tự số nguyên tăng dần (ví dụ 0, 1, 2 trước rồi mới tới 5), còn giá trị âm nghĩa là lazy init khi có request đầu tiên."
+          - id: "C"
+            answer: "Container khởi tạo theo alphabet của tên class, bỏ qua giá trị."
+            explanation: "Sai, container phải tuân theo thứ tự số nguyên của `load-on-startup` (chỉ khi hai Servlet có cùng giá trị thì thứ tự mới do container quyết định)."
+          - id: "D"
+            answer: "Cả hai chỉ khởi tạo khi request đầu tiên tới từng Servlet."
+            explanation: "Sai, lazy initialization chỉ áp dụng khi `load-on-startup` không được đặt hoặc có giá trị âm; các số dương đều được khởi tạo ngay lúc startup."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Trong vòng đời Servlet, container gọi các phương thức theo trình tự nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi init cho mỗi request, sau đó gọi service và destroy ngay."
+            explanation: "Sai, `init()` và `destroy()` chỉ chạy một lần trong vòng đời của Servlet instance, không lặp lại theo từng request."
+          - id: "B"
+            answer: "Gọi service trước init, rồi container mới tạo instance và gọi destroy."
+            explanation: "Sai, không thể gọi phương thức `service()` trên một đối tượng chưa được khởi tạo (`new`) và chưa chạy `init(ServletConfig)`."
+          - id: "C"
+            answer: "Khởi tạo instance, gọi init, xử lý request qua service, rồi destroy."
+            explanation: "Đúng, container tạo một instance duy nhất (instantiate), gọi `init()` một lần để nạp cấu hình, gọi `service()` đồng thời cho mọi request đến, và gọi `destroy()` một lần khi ứng dụng shutdown/undeploy."
+          - id: "D"
+            answer: "Gọi destroy trước khi ngừng nhận request, rồi tiếp tục service."
+            explanation: "Sai, container phải chờ các lời gọi `service()` đang chạy hoàn tất (hoặc hết timeout) rồi mới gọi `destroy()`, sau đó không đưa request mới vào nữa."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Một Servlet dùng chung instance và nhiều request có thể chạy đồng thời; thiết kế nào an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu user hiện tại trong field instance vì container tạo instance riêng."
+            explanation: "Sai, mặc định container chỉ tạo một Servlet instance dùng chung cho mọi request nên lưu dữ liệu user trên field instance sẽ gây lộ chéo dữ liệu giữa các người dùng."
+          - id: "B"
+            answer: "Giả định container chỉ gọi service tuần tự trên một thread duy nhất."
+            explanation: "Sai, nhiều worker thread của container gọi đồng thời vào `service()` trên cùng một Servlet instance."
+          - id: "C"
+            answer: "Dùng biến cục bộ cho request và đồng bộ trạng thái chia sẻ."
+            explanation: "Đúng, biến cục bộ nằm trên stack riêng của từng thread nên an toàn tuyệt đối cho dữ liệu theo request, còn mọi trạng thái chia sẻ dùng chung bắt buộc phải immutable hoặc thread-safe."
+          - id: "D"
+            answer: "Dùng một biến static để mỗi request có bản sao dữ liệu riêng."
+            explanation: "Sai, biến `static` dùng chung cho toàn bộ class (và mọi thread), hoàn toàn không tạo bản sao riêng cho từng request."
+        correctAnswerId: "C"
+      - index: 4
+        question: "ServletConfig và ServletContext khác nhau chủ yếu ở phạm vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "ServletConfig chia sẻ toàn server; ServletContext thuộc riêng từng request."
+            explanation: "Sai, phạm vi bị hiểu nhầm hoàn toàn: cả hai đều không gắn với một request đơn lẻ và `ServletConfig` có phạm vi hẹp hơn `ServletContext`."
+          - id: "B"
+            answer: "ServletConfig riêng cho Servlet; ServletContext dùng chung ứng dụng."
+            explanation: "Đúng, mỗi Servlet có một đối tượng `ServletConfig` riêng chứa init-params và tên của chính Servlet đó, còn một web application chỉ có duy nhất một `ServletContext` chia sẻ cho toàn bộ Servlet, Filter và Listener bên trong ứng dụng."
+          - id: "C"
+            answer: "Cả hai đều chỉ tồn tại trong một lần gọi service của Servlet."
+            explanation: "Sai, `ServletConfig` tồn tại suốt vòng đời Servlet từ `init()` tới `destroy()`, còn `ServletContext` tồn tại suốt vòng đời triển khai của toàn web application."
+          - id: "D"
+            answer: "ServletContext chỉ chứa init parameter còn ServletConfig chứa session."
+            explanation: "Sai, ngược lại: `ServletContext` cung cấp ngữ cảnh và attribute dùng chung toàn ứng dụng, còn session nằm trên `HttpServletRequest.getSession()`."
+        correctAnswerId: "B"
+
+  - groupID: 3
+    groupName: "Filter Chain, Wrapper và Encoding"
+    questions:
+      - index: 0
+        question: "Khi nhiều Filter cùng match một request và được khai báo trong web.xml, thứ tự chain dựa trên điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thứ tự Filter được khởi tạo theo giá trị load-on-startup của Servlet."
+            explanation: "Sai, `load-on-startup` chỉ áp dụng cho việc khởi tạo các Servlet lúc startup, không quy định thứ tự thực thi của `FilterChain`."
+          - id: "B"
+            answer: "Theo thứ tự filter-mapping phù hợp được khai báo trong web.xml."
+            explanation: "Đúng, container sắp xếp Filter vào chain theo thứ tự xuất hiện của các thẻ `<filter-mapping>` khớp URL/Servlet (nhóm URL pattern trước rồi tới nhóm Servlet name nếu có)."
+          - id: "C"
+            answer: "Thứ tự alphabet của class name trong các Filter implementation."
+            explanation: "Sai, nếu chỉ dựa vào `@WebFilter` không có `web.xml` thì thứ tự không xác định chuẩn, còn khi khai báo trong `web.xml` sẽ tuân theo thứ tự `<filter-mapping>` chứ không theo tên class."
+          - id: "D"
+            answer: "Thứ tự ngẫu nhiên do container tối ưu dựa trên thời gian xử lý."
+            explanation: "Sai, thứ tự Filter có ý nghĩa nghiệp vụ quan trọng (ví dụ encoding trước authentication) nên không bao giờ được sắp xếp ngẫu nhiên."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Một filter-mapping không khai báo dispatcher type; request nào mặc định làm filter chạy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Filter mặc định chỉ chạy khi container phát sinh ERROR dispatch."
+            explanation: "Sai, muốn Filter chạy với `ERROR` dispatch bắt buộc phải khai báo tường minh `<dispatcher>ERROR</dispatcher>`."
+          - id: "B"
+            answer: "Filter mặc định chỉ chạy với FORWARD và INCLUDE dispatch."
+            explanation: "Sai, `FORWARD` và `INCLUDE` không phải mặc định; Filter chỉ chạy trên chúng khi được liệt kê rõ trong `dispatcherTypes`."
+          - id: "C"
+            answer: "Filter mặc định chạy với mọi dispatcher type của request."
+            explanation: "Sai, nếu Filter chạy ngầm với cả `FORWARD`, `INCLUDE`, `ERROR` và `ASYNC` theo mặc định sẽ gây lặp logic (như log/auth chạy nhiều lần)."
+          - id: "D"
+            answer: "REQUEST là dispatcher type mặc định khi không khai báo."
+            explanation: "Đúng, theo đặc tả Jakarta Servlet, khi không chỉ định `<dispatcher>` (hoặc `dispatcherTypes`), container mặc định chỉ kích hoạt Filter cho các request HTTP trực tiếp từ client (`DispatcherType.REQUEST`)."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Filter muốn từ chối request không hợp lệ trước khi tới Servlet; cách xử lý nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo thread mới để gọi FilterChain sau khi response đã đóng."
+            explanation: "Sai, đã từ chối request thì không cần gọi `FilterChain`, và việc gọi `FilterChain` từ thread khác sau khi response đã đóng là sai vòng đời Servlet."
+          - id: "B"
+            answer: "Gọi Servlet trực tiếp qua RequestDispatcher rồi tiếp tục chain."
+            explanation: "Sai, chuyển tiếp tới Servlet rồi gọi tiếp chain sẽ vẫn cho request đi tới Servlet đích và thực thi hai lần."
+          - id: "C"
+            answer: "Ghi response phù hợp và không gọi FilterChain.doFilter."
+            explanation: "Đúng, để ngắt mạch (short-circuit) trước khi vào Servlet, Filter thiết lập mã trạng thái (như 401/403/400), ghi body lỗi và `return` ngay mà không gọi `chain.doFilter(request, response)`."
+          - id: "D"
+            answer: "Gọi FilterChain.doFilter trước rồi mới thay response bằng lỗi."
+            explanation: "Sai, khi `chain.doFilter` chạy xong, Servlet đích có thể đã thực thi nghiệp vụ và commit response ra mạng nên không thể ngăn chặn hoặc sửa status code nữa."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Muốn Filter được gọi trong lần dispatch có dispatcher type ASYNC, cần cấu hình mapping nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt async timeout lớn hơn để Filter tự được gọi lại."
+            explanation: "Sai, tăng `asyncTimeout` chỉ kéo dài thời gian chờ trước khi hết hạn bất đồng bộ chứ không thay đổi bộ lọc dispatcher type của Filter."
+          - id: "B"
+            answer: "Chuyển Filter thành Servlet listener để nhận async dispatch."
+            explanation: "Sai, `AsyncListener` theo dõi sự kiện hoàn tất/timeout/lỗi của `AsyncContext`, không thay thế cơ chế chặn/lọc request-response của `Filter` khi `AsyncContext.dispatch()`."
+          - id: "C"
+            answer: "Chỉ khai báo dispatcher type REQUEST vì ASYNC luôn kế thừa nó."
+            explanation: "Sai, `DispatcherType.ASYNC` là một kiểu dispatch tách biệt với `REQUEST`, không tự động kế thừa từ cấu hình `REQUEST`."
+          - id: "D"
+            answer: "Khai báo dispatcher type ASYNC trong mapping của Filter."
+            explanation: "Đúng, ngoài việc bật `asyncSupported = true`, Filter cần khai báo thêm `DispatcherType.ASYNC` (cùng `REQUEST` nếu cần) trong `<dispatcher>` hoặc `@WebFilter(dispatcherTypes = ...)`."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Filter đọc request body để ghi log khiến Servlet phía sau không còn dữ liệu; giải pháp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đọc body trong response wrapper để container tự phát lại request."
+            explanation: "Sai, `HttpServletResponseWrapper` bao bọc luồng ghi response ra client chứ không lưu hay phát lại được `ServletInputStream` của request."
+          - id: "B"
+            answer: "Dùng HttpServletRequestWrapper để buffer body với giới hạn kích thước."
+            explanation: "Đúng, vì `ServletInputStream`/`BufferedReader` chỉ đọc được một lần, Filter cần bọc request bằng `HttpServletRequestWrapper` lưu lại byte đã đọc (trong giới hạn dung lượng để tránh OOM) và override `getInputStream()`/`getReader()` trả về stream đọc từ buffer đó."
+          - id: "C"
+            answer: "Chuyển request body thành query parameter trước khi gọi chain."
+            explanation: "Sai, ép JSON/binary payload lớn sang query parameter vừa làm hỏng định dạng API phía Servlet vừa chạm giới hạn độ dài URL."
+          - id: "D"
+            answer: "Đọc lại getInputStream trên request gốc sau khi stream đã được tiêu thụ hết."
+            explanation: "Sai, luồng mạng của request gốc không hỗ trợ reset về đầu sau khi đã đọc cạn EOF."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Ứng dụng nhận tiếng Việt sai khi Servlet đọc request parameter; Filter nên đặt encoding lúc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt character encoding trước lần đầu đọc parameter hoặc body."
+            explanation: "Đúng, phải gọi `request.setCharacterEncoding(\"UTF-8\")` trước bất kỳ lời gọi `getParameter*()`, `getReader()` hay `getInputStream()` đầu tiên nào (kể cả trong các Filter đứng trước), nếu không container sẽ parse dữ liệu theo mã mặc định ISO-8859-1 và bỏ qua lời gọi đổi encoding sau đó."
+          - id: "B"
+            answer: "Chỉ đặt encoding khi request dùng multipart và có file upload."
+            explanation: "Sai, form `application/x-www-form-urlencoded` cũng cần đặt `setCharacterEncoding(\"UTF-8\")` trước khi đọc tham số."
+          - id: "C"
+            answer: "Đặt encoding trong response sau khi request body được parse."
+            explanation: "Sai, `response.setCharacterEncoding` chỉ ảnh hưởng chiều dữ liệu trả về cho client, không sửa lỗi giải mã dữ liệu đầu vào từ request."
+          - id: "D"
+            answer: "Đặt character encoding sau khi Servlet đã gọi getParameter."
+            explanation: "Sai, một khi `getParameter()` đã kích hoạt việc phân tích tham số, mọi thay đổi `setCharacterEncoding` về sau đều không còn tác dụng."
+        correctAnswerId: "A"
+
+  - groupID: 4
+    groupName: "Listener, HttpSession và Bảo mật Phiên"
+    questions:
+      - index: 0
+        question: "ServletContextListener cần khởi tạo tài nguyên trước khi Servlet phục vụ request; callback nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "contextDestroyed chạy trước khi context tạo và trước mọi listener khác."
+            explanation: "Sai, `contextDestroyed()` chỉ được container gọi khi ứng dụng chuẩn bị tắt hoặc undeploy, không phải lúc khởi động."
+          - id: "B"
+            answer: "sessionCreated chạy trước khi container đọc deployment descriptor."
+            explanation: "Sai, `sessionCreated()` thuộc `HttpSessionListener`, chỉ kích hoạt khi có người dùng tạo phiên làm việc lúc runtime sau khi ứng dụng đã chạy."
+          - id: "C"
+            answer: "requestInitialized chạy một lần khi web application được deploy."
+            explanation: "Sai, `requestInitialized()` chạy lặp lại cho mỗi HTTP request đi vào ứng dụng chứ không phải một lần lúc deploy."
+          - id: "D"
+            answer: "contextInitialized chạy trước init của Filter và Servlet."
+            explanation: "Đúng, theo thứ tự khởi tạo của Servlet container, `ServletContextListener.contextInitialized()` luôn chạy khi web app khởi động trước khi bất kỳ Filter hay Servlet nào được `init()` và trước khi nhận request."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Muốn theo dõi vòng đời session và thay đổi thuộc tính session, nên chọn listener nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "HttpSessionIdListener theo dõi mọi lần thêm/xóa thuộc tính session."
+            explanation: "Sai, `HttpSessionIdListener` chỉ nhận thông báo khi session ID bị thay đổi (ví dụ qua `changeSessionId()`), không theo dõi thuộc tính."
+          - id: "B"
+            answer: "HttpSessionAttributeListener theo dõi tạo/hủy; HttpSessionListener theo dõi thuộc tính."
+            explanation: "Sai, tên và vai trò của hai listener bị đảo ngược."
+          - id: "C"
+            answer: "HttpSessionListener theo dõi tạo/hủy; HttpSessionAttributeListener theo dõi thuộc tính."
+            explanation: "Đúng, `HttpSessionListener` cung cấp `sessionCreated`/`sessionDestroyed` cho vòng đời phiên, còn `HttpSessionAttributeListener` cung cấp `attributeAdded`, `attributeRemoved` và `attributeReplaced`."
+          - id: "D"
+            answer: "ServletRequestListener theo dõi session; ServletContextListener theo dõi thuộc tính."
+            explanation: "Sai, `ServletRequestListener` theo dõi vòng đời từng request còn `ServletContextListener` theo dõi vòng đời toàn ứng dụng web."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Hai request đồng thời sửa một object mutable đang lưu trong HttpSession; giả định nào an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đồng bộ object mutable; container không khóa object attribute."
+            explanation: "Đúng, hai tab trình duyệt hoặc hai AJAX request cùng session hoàn toàn có thể chạy song song trên hai thread; container chỉ bảo vệ cấu trúc map bên trong `HttpSession` chứ không khóa các object mutable bạn đặt vào trong đó."
+          - id: "B"
+            answer: "HttpSession chỉ cho phép một request hoạt động tại một thời điểm."
+            explanation: "Sai, Servlet container cho phép nhiều request thuộc cùng một session thực thi đồng thời."
+          - id: "C"
+            answer: "Container khóa toàn bộ session trong suốt mọi request nên không cần đồng bộ."
+            explanation: "Sai, container không đặt mutex trên `HttpSession` suốt thời gian xử lý request vì điều đó sẽ gây nghẽn toàn bộ request đồng thời của cùng người dùng."
+          - id: "D"
+            answer: "Mỗi request tự nhận một bản sao sâu của mọi session attribute."
+            explanation: "Sai, trên cùng một JVM, `session.getAttribute()` trả về tham chiếu trực tiếp tới cùng một instance object trong bộ nhớ."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Sau khi xác thực đăng nhập, ứng dụng muốn giảm nguy cơ session fixation mà giữ attribute hiện có; nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ nguyên session ID vì xác thực đã chứng minh danh tính người dùng."
+            explanation: "Sai, nếu kẻ tấn công đã gài sẵn session ID trước khi nạn nhân đăng nhập mà server giữ nguyên ID cũ, kẻ tấn công sẽ chiếm quyền phiên vừa được xác thực."
+          - id: "B"
+            answer: "Gọi HttpServletRequest.changeSessionId để đổi định danh phiên."
+            explanation: "Đúng, từ Servlet 3.1+, `request.changeSessionId()` cấp phát ngay một session ID ngẫu nhiên mới cho phiên hiện tại (kèm thông báo `HttpSessionIdListener`) mà vẫn giữ nguyên toàn bộ session attributes hợp lệ."
+          - id: "C"
+            answer: "Tạo session mới cho mọi request tiếp theo mà không chuyển trạng thái."
+            explanation: "Sai, tạo session mới mỗi request sẽ xóa sạch dữ liệu đăng nhập vừa xác thực của người dùng."
+          - id: "D"
+            answer: "Xóa cookie session ở client nhưng giữ session ID cũ phía server."
+            explanation: "Sai, nếu giữ nguyên session ID cũ phía server thì kẻ tấn công biết sẵn ID đó vẫn có thể gửi lên sử dụng tiếp."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Cấu hình cookie session nào giúp giảm nguy cơ truy cập từ script và gửi qua kênh không an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bật HttpOnly và Secure, đồng thời chọn SameSite theo luồng sử dụng."
+            explanation: "Đúng, `HttpOnly` ngăn JavaScript (`document.cookie`) đọc trộm cookie khi có XSS, `Secure` chỉ cho phép gửi cookie qua HTTPS, và `SameSite` (`Lax`/`Strict`) giúp giảm thiểu tấn công CSRF."
+          - id: "B"
+            answer: "Bật Domain rộng và Path / để giới hạn cookie chỉ trên HTTPS."
+            explanation: "Sai, mở rộng thuộc tính `Domain` khiến nhiều subdomain kém an toàn hơn cùng đọc được cookie và hoàn toàn không ép buộc HTTPS."
+          - id: "C"
+            answer: "Đặt Max-Age dài và bỏ SameSite để tránh mất phiên đăng nhập."
+            explanation: "Sai, kéo dài `Max-Age` làm tăng thời gian kẻ tấn công lợi dụng được cookie nếu bị lộ, còn bỏ `SameSite` làm yếu phòng thủ trước CSRF."
+          - id: "D"
+            answer: "Tắt HttpOnly để script có thể kiểm tra session, bật Secure tùy chọn."
+            explanation: "Sai, tắt `HttpOnly` để lộ session cookie trực tiếp cho các đoạn mã XSS đánh cắp phiên đăng nhập."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Client không nhận cookie và ứng dụng bật URL rewriting để duy trì session; rủi ro nào cần lưu ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "URL rewriting chỉ thay đổi đường dẫn hiển thị, không mang session ID."
+            explanation: "Sai, URL rewriting chính là gắn trực tiếp định danh như `;jsessionid=...` vào đường dẫn URL."
+          - id: "B"
+            answer: "Session ID có thể lộ trong URL, history, referrer và access log."
+            explanation: "Đúng, khi `jsessionid` nằm trên URL, nó dễ dàng bị lưu lại trong lịch sử trình duyệt, file access log của proxy/server, rò rỉ qua header `Referer` khi bấm link ngoài hoặc bị chia sẻ nhầm qua copy-paste URL."
+          - id: "C"
+            answer: "Session ID được mã hóa tự động nên không thể bị ghi vào log."
+            explanation: "Sai, ngay cả khi ID ngẫu nhiên, bất kỳ ai đọc được chuỗi `jsessionid` từ log hay header `Referer` đều có thể dùng chính giá trị đó để mạo danh phiên."
+          - id: "D"
+            answer: "Container sẽ từ chối mọi request có session ID trong URL."
+            explanation: "Sai, khi bật tracking mode `URL`, container chủ động đọc tham số `jsessionid` từ URL để khôi phục session chứ không từ chối (nên khuyến cáo chỉ bật `COOKIE` ở production)."
+        correctAnswerId: "B"
+      - index: 6
+        question: "HttpSession.setMaxInactiveInterval(900) biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Session hết hạn đúng 900 giây sau khi được tạo, bất kể hoạt động."
+            explanation: "Sai, `maxInactiveInterval` là thời gian nhàn rỗi (idle timeout) được làm mới mỗi lần có request truy cập session, không phải tổng tuổi thọ tuyệt đối từ lúc tạo."
+          - id: "B"
+            answer: "Session chỉ tồn tại tối đa 900 request trước khi bị hủy."
+            explanation: "Sai, tham số truyền vào tính theo đơn vị giây của khoảng thời gian không hoạt động, không đếm số lượng request."
+          - id: "C"
+            answer: "Session hết hạn sau 900 giây không có request nào truy cập session."
+            explanation: "Đúng, giá trị `900` tính bằng giây (15 phút); nếu trong 900 giây liên tiếp không có request nào chạm tới session này, container có quyền hủy (`invalidate`) session."
+          - id: "D"
+            answer: "Session hết hạn sau 900 phút tính từ lần đăng nhập đầu tiên."
+            explanation: "Sai, đơn vị của `setMaxInactiveInterval(int interval)` là giây chứ không phải phút, và tính từ lần truy cập cuối cùng."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Ứng dụng dùng sticky session trên load balancer nhưng người dùng mất phiên khi node hỏng; cần bổ sung gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng thời gian sticky cookie để client quay lại node đã hỏng."
+            explanation: "Sai, khi node đã hỏng hoặc bị thay thế, dữ liệu session trong RAM của node đó đã mất nên sticky cookie không giúp khôi phục phiên."
+          - id: "B"
+            answer: "Tăng số thread trên mỗi node để giữ session trong bộ nhớ lâu hơn."
+            explanation: "Sai, số worker thread không liên quan đến độ bền vững của dữ liệu session khi cả JVM/node bị sự cố."
+          - id: "C"
+            answer: "Session replication hoặc shared session store để chịu lỗi node."
+            explanation: "Đúng, sticky session chỉ định tuyến về một node khi node đó còn sống; để không mất phiên khi failover sang node khác cần bật session replication giữa các node hoặc lưu tập trung vào shared store (như Redis/database)."
+          - id: "D"
+            answer: "Chỉ tăng timeout của session để load balancer tự khôi phục trạng thái."
+            explanation: "Sai, load balancer chỉ định tuyến gói tin mạng chứ không lưu trữ hay tự tái tạo dữ liệu session của ứng dụng Java."
+        correctAnswerId: "C"
+
+  - groupID: 5
+    groupName: "Xử lý Bất đồng bộ (Async Servlet)"
+    questions:
+      - index: 0
+        question: "Servlet gọi startAsync nhưng một Filter trong chain không hỗ trợ async; kết quả nào có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Async processing không được hỗ trợ cho chain và startAsync có thể thất bại."
+            explanation: "Đúng, để `request.startAsync()` hợp lệ, toàn bộ Filter trong chain đi qua lẫn Servlet đích đều phải bật `asyncSupported = true` (nếu thiếu ở bất kỳ thành phần nào, `isAsyncSupported()` là `false` và `startAsync()` ném `IllegalStateException`)."
+          - id: "B"
+            answer: "Filter tự động được chạy trên thread riêng mà không cần cấu hình."
+            explanation: "Sai, container không tự động chạy Filter không khai báo `asyncSupported` trên thread riêng để hỗ trợ async."
+          - id: "C"
+            answer: "Container tự bỏ qua Filter đó rồi tiếp tục async processing."
+            explanation: "Sai, container không bỏ qua kiểm tra hỗ trợ async trên Filter vì hậu xử lý của Filter sau `chain.doFilter()` có thể giả định mô hình đồng bộ."
+          - id: "D"
+            answer: "AsyncContext được tạo nhưng response tự complete ngay lập tức."
+            explanation: "Sai, nếu chuỗi Filter không hỗ trợ async thì `startAsync()` không tạo thành công `AsyncContext` mà sẽ ném ngoại lệ trạng thái không hợp lệ."
+        correctAnswerId: "A"
+      - index: 1
+        question: "AsyncContext.dispatch và AsyncContext.complete khác nhau thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cả hai đều tạo request HTTP mới từ trình duyệt tới container."
+            explanation: "Sai, cả `dispatch()` và `complete()` đều diễn ra nội bộ phía server trong vòng đời request hiện tại, không yêu cầu trình duyệt gửi request HTTP mới."
+          - id: "B"
+            answer: "dispatch đóng response ngay; complete chuyển request sang Servlet khác."
+            explanation: "Sai, vai trò bị đảo ngược hoàn toàn giữa hai phương thức của `AsyncContext`."
+          - id: "C"
+            answer: "complete chỉ flush buffer; dispatch hủy toàn bộ request hiện tại."
+            explanation: "Sai, `complete()` kết thúc và đóng hoàn toàn chu kỳ async response, còn `dispatch()` chuyển tiếp sang một tài nguyên/Servlet khác để xử lý tiếp."
+          - id: "D"
+            answer: "dispatch chạy tiếp tại đích; complete kết thúc async cycle."
+            explanation: "Đúng, `AsyncContext.dispatch()` chuyển request nội bộ sang một container thread mới tại Servlet/JSP đích (với `DispatcherType.ASYNC`), còn `AsyncContext.complete()` kết thúc xử lý và đóng response."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Ứng dụng bắt đầu một async cycle mới sau dispatch và cần AsyncListener tiếp tục nhận callback; nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đăng ký lại listener trong onStartAsync cho async cycle mới."
+            explanation: "Đúng, theo đặc tả Servlet, khi một `AsyncContext` bắt đầu chu kỳ bất đồng bộ mới (sau `dispatch()` rồi gọi lại `startAsync()`), danh sách `AsyncListener` của chu kỳ trước được reset nên phải đăng ký lại trong `onStartAsync(AsyncEvent)`."
+          - id: "B"
+            answer: "Tạo listener mới sau onComplete của cycle trước."
+            explanation: "Sai, `onComplete` chạy khi chu kỳ async kết thúc hoàn toàn và không còn async cycle nào để lắng nghe tiếp sau đó."
+          - id: "C"
+            answer: "Đăng ký listener trong contextDestroyed để nhận callback tiếp theo."
+            explanation: "Sai, `contextDestroyed` chạy khi toàn bộ ứng dụng web bị undeploy, không liên quan tới từng chu kỳ async request."
+          - id: "D"
+            answer: "Giữ listener cũ vì container tự đăng ký lại qua mọi async cycle."
+            explanation: "Sai, đặc tả Servlet quy định rõ container chỉ gọi `onStartAsync()` trên listener cũ để thông báo chu kỳ mới, nhưng không tự chuyển listener sang `AsyncContext` mới nếu không gọi `addListener()` lại."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Trong async mode, Servlet cần đọc dữ liệu không chặn trên connection chậm; API nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng RequestDispatcher.include để đọc dữ liệu theo từng chunk."
+            explanation: "Sai, `RequestDispatcher.include` dùng để gộp đầu ra của một Servlet/JSP nội bộ khác vào response hiện tại, không phải API đọc non-blocking từ client."
+          - id: "B"
+            answer: "Dùng HttpSessionListener để nhận byte mới từ socket."
+            explanation: "Sai, `HttpSessionListener` chỉ theo dõi sự kiện tạo và hủy phiên làm việc `HttpSession`, không đọc dữ liệu I/O từ socket."
+          - id: "C"
+            answer: "Dùng ReadListener và isReady trên ServletInputStream."
+            explanation: "Đúng, từ Servlet 3.1+, trong chế độ async, gọi `inputStream.setReadListener(...)` kết hợp kiểm tra `isReady()` và `isFinished()` cho phép đọc theo sự kiện `onDataAvailable()` mà không giữ thread bị block."
+          - id: "D"
+            answer: "Gọi read blocking trong vòng lặp trên thread xử lý request."
+            explanation: "Sai, đọc blocking trong vòng lặp sẽ giữ chặt thread trên kết nối chậm và làm mất ý nghĩa của Non-blocking I/O."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Nhiều request đồng bộ chờ dịch vụ ngoài chậm làm cạn thread pool container; biện pháp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo thread mới cho mỗi lần gọi dịch vụ và không cần timeout."
+            explanation: "Sai, tạo thread không giới hạn và thiếu timeout sẽ nhanh chóng làm cạn bộ nhớ/CPU hệ thống hoặc treo vô hạn khi dịch vụ ngoài sập."
+          - id: "B"
+            answer: "Tăng session timeout để giải phóng thread đang chờ I/O."
+            explanation: "Sai, `session timeout` chỉ quyết định thời gian sống của `HttpSession`, hoàn toàn không giải phóng request worker thread đang bị block bởi I/O."
+          - id: "C"
+            answer: "Dùng AsyncContext khi chờ I/O, đặt timeout và giới hạn worker xử lý tiếp."
+            explanation: "Đúng, giải phóng HTTP connector thread ngay sau `startAsync()`, dùng non-blocking I/O hoặc bounded worker pool kèm `AsyncContext.setTimeout()` và `AsyncListener.onTimeout()` để tránh cạn kiệt container thread pool."
+          - id: "D"
+            answer: "Tăng thread vô hạn để mọi request luôn có worker riêng."
+            explanation: "Sai, mở rộng thread pool không giới hạn chỉ đẩy nút thắt sang cạn RAM (OOM), quá tải context switching và làm sập dịch vụ ngoài."
+        correctAnswerId: "C"
+
+  - groupID: 6
+    groupName: "ThreadLocal, Classloader Leak, Tài nguyên và Multipart"
+    questions:
+      - index: 0
+        question: "Filter đặt user vào ThreadLocal nhưng không dọn khi request kết thúc; rủi ro nào xuất hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Container tạo thread mới sau mỗi request nên không thể rò rỉ."
+            explanation: "Sai, Servlet container sử dụng thread pool tái sử dụng lại các worker thread qua hàng nghìn request liên tiếp."
+          - id: "B"
+            answer: "Thread tái sử dụng mang dữ liệu cũ sang request sau và gây rò rỉ bộ nhớ."
+            explanation: "Đúng, khi worker thread quay về pool mà không gọi `ThreadLocal.remove()` trong `finally`, request của người dùng tiếp theo trên cùng thread có thể đọc nhầm ngữ cảnh user cũ (cross-request data leak) đồng thời giữ tham chiếu gây memory/classloader leak."
+          - id: "C"
+            answer: "Giá trị ThreadLocal chỉ tồn tại trong ServletContext của ứng dụng."
+            explanation: "Sai, `ThreadLocal` gắn vào `Thread.ThreadLocalMap` của chính worker thread cấp server chứ không tự giới hạn vòng đời trong `ServletContext`."
+          - id: "D"
+            answer: "ThreadLocal tự xóa khi response commit và không thể giữ reference."
+            explanation: "Sai, JVM và Servlet container không tự động dọn `ThreadLocal` của ứng dụng khi commit response (trừ khi bạn chủ động gọi `remove()`)."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Sau nhiều lần redeploy, classloader cũ vẫn còn trong heap; nguyên nhân nào nên kiểm tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "ThreadLocal, static reference hoặc thread nền giữ classloader cũ."
+            explanation: "Đúng, chỉ cần một object thuộc ứng dụng cũ còn bị giữ bởi thread pool của server (`ThreadLocal`), thread nền chưa dừng hoặc đăng ký static toàn cục (như JDBC `DriverManager`), GC sẽ không thể thu hồi `WebappClassLoader` và Metaspace của bản deploy cũ."
+          - id: "B"
+            answer: "Cookie session hết hạn chậm làm JVM giữ mọi class đã tải."
+            explanation: "Sai, khi ứng dụng bị undeploy, container hủy/passivate các session và không giữ nguyên cả `WebappClassLoader` chỉ vì cookie timeout ở client."
+          - id: "C"
+            answer: "URL mapping chính xác khiến container không giải phóng class metadata."
+            explanation: "Sai, cấu hình URL mapping bị gỡ bỏ sạch sẽ cùng context của ứng dụng khi undeploy."
+          - id: "D"
+            answer: "Welcome file được cache trong browser và giữ classloader của server."
+            explanation: "Sai, cache HTTP trên trình duyệt client không giữ bất kỳ tham chiếu bộ nhớ nào tới đối tượng `ClassLoader` bên trong JVM server."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi web application bị undeploy, nơi nào phù hợp để đóng executor và pool do ứng dụng tạo?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Filter.doFilter sau mỗi request để đóng pool toàn ứng dụng."
+            explanation: "Sai, đóng executor/pool dùng chung ngay sau mỗi request sẽ làm hỏng mọi request đồng thời và kế tiếp."
+          - id: "B"
+            answer: "Servlet.init cho từng request để giải phóng tài nguyên dùng chung."
+            explanation: "Sai, `Servlet.init()` chạy lúc khởi tạo chứ không phải lúc tắt, và cũng không chạy theo từng request."
+          - id: "C"
+            answer: "HttpSessionListener.sessionDestroyed vì mọi session hủy cùng lúc."
+            explanation: "Sai, `sessionDestroyed` chạy riêng lẻ theo từng phiên người dùng hết hạn, không phải điểm dọn dẹp tài nguyên dùng chung của toàn ứng dụng."
+          - id: "D"
+            answer: "Đóng executor và pool trong ServletContextListener.contextDestroyed."
+            explanation: "Đúng, `ServletContextListener.contextDestroyed()` chạy một lần khi web app shutdown/undeploy, là nơi chuẩn để gọi `executor.shutdown()`/`awaitTermination()`, dừng background thread và đóng các pool tự quản."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Ứng dụng nhận upload multipart; cấu hình nào cho phép Servlet truy cập Part và giới hạn kích thước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khai báo multipart-config hoặc @MultipartConfig với các giới hạn phù hợp."
+            explanation: "Đúng, đặc tả Servlet yêu cầu gắn `@MultipartConfig` trên Servlet (hoặc `<multipart-config>` trong `web.xml`) với `maxFileSize`, `maxRequestSize`, `fileSizeThreshold` để container phân tích `request.getParts()`/`getPart()` an toàn."
+          - id: "B"
+            answer: "Chỉ cần gọi getInputStream; container tự áp dụng giới hạn upload mặc định."
+            explanation: "Sai, nếu thiếu `multipart-config`, các phương thức `getPart()`/`getParts()` sẽ không được container kích hoạt (ném ngoại lệ hoặc không tách Part), còn tự đọc `getInputStream()` thô không có sẵn parser multipart của Servlet."
+          - id: "C"
+            answer: "Bật async-supported và container tự phân tích mọi body thành Part."
+            explanation: "Sai, `async-supported` chỉ bật xử lý bất đồng bộ cho `startAsync()`, không liên quan đến phân tích dữ liệu `multipart/form-data`."
+          - id: "D"
+            answer: "Đặt welcome-file-list để request body được chuyển thành file upload."
+            explanation: "Sai, `welcome-file-list` chỉ dùng để phân giải tệp mặc định cho URL thư mục khi điều hướng web."
+        correctAnswerId: "A"
+
+  - groupID: 7
+    groupName: "Error Dispatch, Bảo mật Web và CORS"
+    questions:
+      - index: 0
+        question: "Filter cần xử lý cả request gốc lẫn error dispatch tới trang lỗi; mapping nào cần có?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dispatcher ASYNC tự nhận mọi error dispatch khi request timeout."
+            explanation: "Sai, khi quá trình xử lý phát sinh lỗi chuyển tới trang lỗi cấu hình trong `<error-page>`, container phát sinh `DispatcherType.ERROR` chứ không dùng `ASYNC`."
+          - id: "B"
+            answer: "Container gọi Filter cho ERROR dù mapping chỉ ghi REQUEST."
+            explanation: "Sai, Filter chỉ được gọi với `REQUEST` thì container sẽ bỏ qua nó khi chuyển tiếp nội bộ sang trang lỗi."
+          - id: "C"
+            answer: "Dispatcher INCLUDE tự chạy khi container chuyển tới trang lỗi."
+            explanation: "Sai, `INCLUDE` chỉ dùng khi gọi `RequestDispatcher.include()`, còn trang lỗi sử dụng `DispatcherType.ERROR`."
+          - id: "D"
+            answer: "Khai báo dispatcher type REQUEST và ERROR cho Filter."
+            explanation: "Đúng, cần liệt kê cả `DispatcherType.REQUEST` và `DispatcherType.ERROR` trong `<filter-mapping>` hoặc `@WebFilter(dispatcherTypes = ...)` để Filter chạy trong cả hai luồng."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Ứng dụng muốn container áp dụng xác thực và role constraint khai báo trong web.xml; cơ chế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khai báo security-constraint cùng auth-constraint và role mapping."
+            explanation: "Đúng, chuẩn Servlet dùng `<security-constraint>` (chỉ định `web-resource-collection`, `auth-constraint`, tùy chọn `user-data-constraint`), `<login-config>` và `<security-role>` để container chặn và xác thực trước khi vào Servlet."
+          - id: "B"
+            answer: "Đặt welcome-file cho từng role để container tự xác thực người dùng."
+            explanation: "Sai, `welcome-file` chỉ dùng tìm trang mặc định khi truy cập URL thư mục, không phải cơ chế bảo mật hay kiểm tra role."
+          - id: "C"
+            answer: "Dùng session timeout làm chính sách phân quyền theo từng URL."
+            explanation: "Sai, `session-timeout` chỉ kiểm soát thời gian hết hạn của `HttpSession`, không quy định ai được phép truy cập URL nào."
+          - id: "D"
+            answer: "Khai báo error-page cho URL nhạy cảm để thay thế kiểm tra quyền."
+            explanation: "Sai, `<error-page>` chỉ định trang hiển thị khi phát sinh lỗi HTTP/exception chứ không chặn truy cập trái phép trước khi thực thi Servlet."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Browser gửi CORS preflight OPTIONS nhưng Filter yêu cầu session trước khi trả CORS headers; cách xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép mọi origin và mọi header để preflight không bị chặn."
+            explanation: "Sai, mở rộng cho mọi origin và header không giúp vượt qua bước Filter đòi session nếu Filter auth vẫn chặn `OPTIONS`, đồng thời còn làm yếu chính sách CORS."
+          - id: "B"
+            answer: "Chuyển OPTIONS thành POST để browser gửi credential trước."
+            explanation: "Sai, trình duyệt tự động phát yêu cầu preflight `OPTIONS` không kèm cookie/credentials theo chuẩn CORS; server không thể ép trình duyệt đổi preflight thành `POST`."
+          - id: "C"
+            answer: "Tắt CORS ở browser bằng cách trả Access-Control-Allow-Origin wildcard."
+            explanation: "Sai, nếu Filter chặn `OPTIONS` bằng 401/302 trước khi gắn header CORS thì trình duyệt vẫn chặn request; hơn nữa wildcard `*` không dùng chung được với `Access-Control-Allow-Credentials: true`."
+          - id: "D"
+            answer: "Trả CORS preflight theo policy mà không đòi session; request thực tế vẫn xác thực."
+            explanation: "Đúng, đặt CORS Filter chạy trước Filter xác thực (hoặc cho phép `OPTIONS` preflight đi qua) để trả 200/204 kèm `Access-Control-Allow-*` hợp lệ theo whitelist origin, còn các request thực tế (`GET`/`POST`...) vẫn kiểm tra session/token đầy đủ."
+        correctAnswerId: "D"
+
+  - groupID: 8
+    groupName: "Ranh giới Container và Web Framework"
+    questions:
+      - index: 0
+        question: "Filter và Spring MVC HandlerInterceptor khác nhau chủ yếu ở ranh giới nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cả hai chỉ chạy sau khi controller đã chọn handler và tạo response."
+            explanation: "Sai, `Filter` chạy trước khi request chạm tới bất kỳ Servlet nào (kể cả `DispatcherServlet`), còn `preHandle` của `HandlerInterceptor` chạy trước khi controller method thực thi."
+          - id: "B"
+            answer: "HandlerInterceptor chạy trước Filter của container và có thể chặn request trước mọi Servlet."
+            explanation: "Sai, thứ tự bị đảo ngược: `Filter` thuộc lớp Servlet container nên luôn chạy bao ngoài và trước `DispatcherServlet` cũng như mọi `HandlerInterceptor`."
+          - id: "C"
+            answer: "Filter chỉ chạy sau controller; HandlerInterceptor phục vụ static resource."
+            explanation: "Sai, `Filter` chạy trước và sau lời gọi Servlet chứ không chỉ sau controller, còn static resource thường do default servlet hoặc resource handler của framework phục vụ."
+          - id: "D"
+            answer: "Filter bao quanh Servlet; HandlerInterceptor chạy trong Spring MVC handler chain."
+            explanation: "Đúng, `jakarta.servlet.Filter` nằm ở tầng Servlet container bao quanh toàn bộ request trước khi vào `DispatcherServlet`, trong khi `HandlerInterceptor` nằm bên trong Spring MVC nên truy cập được thông tin controller/method (`HandlerMethod`)."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Một ứng dụng map Servlet vào / và cần phục vụ CSS/ảnh tĩnh; cần chú ý điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mapping / luôn để default servlet xử lý file tĩnh trước mọi mapping khác."
+            explanation: "Sai, chính pattern `/` là URL pattern của default servlet; nếu ứng dụng khai báo Servlet riêng map vào `/` thì Servlet đó sẽ thay thế default servlet của container."
+          - id: "B"
+            answer: "Mapping / có thể thay default servlet; cần cấu hình resource handler phù hợp."
+            explanation: "Đúng, khi map front-controller Servlet vào `/`, các yêu cầu CSS/JS/ảnh tĩnh (trừ khi khớp mapping cụ thể hơn như `*.css` hoặc `/assets/*`) sẽ đi vào Servlet đó, nên cần cấu hình static resource handler hoặc ủy quyền về default servlet."
+          - id: "C"
+            answer: "Mapping / chỉ ảnh hưởng POST nên GET static resource không đổi."
+            explanation: "Sai, URL mapping Servlet áp dụng cho mọi HTTP method (GET, POST, PUT...), không phân biệt riêng POST."
+          - id: "D"
+            answer: "Mapping / tự động chuyển mọi static file qua welcome-file list."
+            explanation: "Sai, `welcome-file-list` chỉ áp dụng cho URL thư mục chứ không tự động định tuyến các tệp CSS/ảnh tĩnh."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi Servlet gọi RequestDispatcher.forward thay vì redirect, hành vi nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "forward chuyển nội bộ cùng request; redirect tạo request mới."
+            explanation: "Đúng, `forward()` điều phối nội bộ phía server trong cùng một cặp `request`/`response` (giữ nguyên request attributes và URL trên thanh địa chỉ browser), còn `sendRedirect()` trả mã 3xx với header `Location` để client tự gửi request mới."
+          - id: "B"
+            answer: "Container mở kết nối TCP mới từ browser tới cùng Servlet."
+            explanation: "Sai, `forward()` hoàn toàn không trả phản hồi về trình duyệt hay mở kết nối TCP mới."
+          - id: "C"
+            answer: "Container gửi redirect 302, browser tạo request mới và không giữ nguyên request body."
+            explanation: "Sai, đó là hành vi của `HttpServletResponse.sendRedirect()`, không phải của `RequestDispatcher.forward()`."
+          - id: "D"
+            answer: "Container chuyển request thành INCLUDE và nối thêm response cũ."
+            explanation: "Sai, `forward()` chuyển quyền hoàn toàn cho đích (và xóa buffer chưa commit trước đó nếu có), khác với `include()` dùng để ghép thêm nội dung."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Spring MVC DispatcherServlet tham gia xử lý request như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Là Listener nhận request trước khi container chọn context path."
+            explanation: "Sai, `DispatcherServlet` kế thừa `HttpServlet`, không phải `ServletRequestListener`, và luôn được container chọn sau khi đã phân giải `contextPath` và chạy qua Filter chain."
+          - id: "B"
+            answer: "Container gọi DispatcherServlet như Servlet; nó điều phối tới handler."
+            explanation: "Đúng, đối với Tomcat/Jetty/Undertow, `DispatcherServlet` chỉ là một Jakarta Servlet chuẩn nhận `service()` sau Filter chain, rồi tự tra cứu `HandlerMapping`, `HandlerAdapter` và `ViewResolver` của Spring MVC."
+          - id: "C"
+            answer: "DispatcherServlet là Filter chạy trước mọi mapping của Servlet."
+            explanation: "Sai, `DispatcherServlet` là một `Servlet` đích (Front Controller), không phải `Filter`."
+          - id: "D"
+            answer: "Là thread pool độc lập thay thế connector và Servlet lifecycle."
+            explanation: "Sai, `DispatcherServlet` chạy trực tiếp trên connector thread pool và tuân thủ đầy đủ vòng đời `init`/`service`/`destroy` của Servlet container."
+        correctAnswerId: "B"

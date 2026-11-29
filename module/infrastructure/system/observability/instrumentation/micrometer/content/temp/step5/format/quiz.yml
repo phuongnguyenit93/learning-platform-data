@@ -1,0 +1,805 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc Micrometer và Các loại Meter"
+    questions:
+      - index: 0
+        question: "Micrometer đóng vai trò nào trong ứng dụng Java cần quan sát metrics?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay thế toàn bộ hệ thống lưu trữ time series"
+            explanation: "Micrometer là thư viện instrumentation chạy trong JVM để thu thập và xuất số đo, không phải cơ sở dữ liệu lưu trữ time series lâu dài như Prometheus hay InfluxDB."
+          - id: B
+            answer: "Thực thi truy vấn PromQL tại tiến trình Java"
+            explanation: "PromQL được thực thi trên Prometheus server hoặc backend tương thích khi truy vấn TSDB, không chạy bên trong ứng dụng Java qua Micrometer."
+          - id: C
+            answer: "Cung cấp API đo lường độc lập với backend giám sát"
+            explanation: "Chính xác. Micrometer đóng vai trò facade đo lường (tương tự SLF4J cho logging), cho phép mã ứng dụng ghi metric một lần và xuất sang nhiều hệ thống như Prometheus, Datadog, Graphite hoặc OTLP."
+          - id: D
+            answer: "Đảm nhiệm gửi cảnh báo trực tiếp tới on-call"
+            explanation: "Micrometer chỉ thu thập và expose số liệu; việc đánh giá ngưỡng cảnh báo và gửi thông báo tới on-call thuộc về Prometheus/Alertmanager hoặc nền tảng giám sát."
+        correctAnswerId: C
+      - index: 1
+        question: "Vai trò chính của `MeterRegistry` trong Micrometer là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đăng ký, tra cứu và quản lý các meter của ứng dụng"
+            explanation: "Chính xác. `MeterRegistry` là nơi tạo, lưu giữ, gắn `MeterFilter`/common tags và quản lý vòng đời của toàn bộ các meter (`Counter`, `Gauge`, `Timer`...) để xuất ra backend."
+          - id: B
+            answer: "Khởi tạo mọi span tracing trong hệ phân tán"
+            explanation: "Tạo và lan truyền span tracing là nhiệm vụ của thư viện tracing (như Micrometer Tracing hoặc OpenTelemetry), không phải chức năng của `MeterRegistry`."
+          - id: C
+            answer: "Lưu vĩnh viễn các metric vào ổ đĩa cục bộ"
+            explanation: "`MeterRegistry` giữ trạng thái meter trong bộ nhớ tiến trình để phục vụ scrape hoặc đẩy định kỳ ra backend, không phải kho lưu trữ bền vững trên đĩa."
+          - id: D
+            answer: "Định tuyến mọi HTTP request của ứng dụng Java"
+            explanation: "Định tuyến HTTP request thuộc về web framework (như Spring MVC/WebFlux) hoặc API gateway, không liên quan đến `MeterRegistry`."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi đếm số lần xử lý một đơn hàng thành công, nên dùng meter nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`LongTaskTimer` để tăng số sự kiện đã xảy ra"
+            explanation: "`LongTaskTimer` dùng để theo dõi thời gian trôi qua của các tác vụ kéo dài đang còn chạy, không dùng để tích lũy tổng số sự kiện đã hoàn thành."
+          - id: B
+            answer: "`Counter` để tăng số sự kiện đã xảy ra"
+            explanation: "Chính xác. `Counter` biểu diễn bộ đếm tăng đơn điệu, rất phù hợp để đếm số lượng sự kiện rời rạc như số đơn hàng thành công và kết hợp `rate()` khi truy vấn."
+          - id: C
+            answer: "`Gauge` để tăng số sự kiện đã xảy ra"
+            explanation: "`Gauge` đo giá trị tức thời có thể lên xuống theo trạng thái hiện tại, không thích hợp làm bộ đếm tích lũy sự kiện qua các chu kỳ scrape."
+          - id: D
+            answer: "`Timer` để tăng số sự kiện đã xảy ra"
+            explanation: "`Timer` dùng khi cần đo cả số lần lẫn thời lượng (duration); nếu chỉ cần đếm số lần xảy ra sự kiện thì `Counter` nhẹ và đúng ngữ nghĩa hơn."
+        correctAnswerId: B
+      - index: 3
+        question: "Tính chất nào đúng với `Counter` của Micrometer?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giá trị chỉ tăng khi ghi nhận số dương"
+            explanation: "Chính xác. `Counter` đại diện cho giá trị đơn điệu tăng (hoặc giữ nguyên khi restart bằng 0); phương thức `increment(double amount)` chỉ chấp nhận giá trị không âm và không bao giờ giảm."
+          - id: B
+            answer: "Giá trị có thể tăng và giảm tùy phép đo"
+            explanation: "Số đo có thể tăng lẫn giảm theo thời gian là đặc tính của `Gauge`, không phải `Counter`."
+          - id: C
+            answer: "Giá trị luôn trở về không sau mỗi scrape"
+            explanation: "Với `PrometheusMeterRegistry` (pull model), `Counter` tích lũy liên tục trong suốt vòng đời JVM chứ không tự reset về 0 sau mỗi lần scrape."
+          - id: D
+            answer: "Giá trị luôn bằng số request đang xử lý"
+            explanation: "Số request đang xử lý đồng thời biến thiên tăng giảm liên tục nên phải dùng `Gauge` hoặc `LongTaskTimer`, không phải `Counter`."
+        correctAnswerId: A
+      - index: 4
+        question: "Để hiển thị số phần tử hiện tại trong một hàng đợi, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`DistributionSummary` quan sát độ dài hàng đợi"
+            explanation: "`DistributionSummary` ghi nhận phân bố các giá trị sự kiện theo từng lần `record(...)` (như kích thước payload), không phản ánh trạng thái tức thời của hàng đợi."
+          - id: B
+            answer: "`Counter` quan sát kích thước hàng đợi hiện tại"
+            explanation: "Vì số phần tử trong hàng đợi vừa tăng khi đẩy vào vừa giảm khi lấy ra, `Counter` không thể biểu diễn kích thước hiện tại."
+          - id: C
+            answer: "`Gauge` quan sát kích thước hàng đợi hiện tại"
+            explanation: "Chính xác. `Gauge` đọc trực tiếp giá trị hiện thời từ một hàm (ví dụ `queue::size`) tại thời điểm xuất metric, phản ánh đúng số phần tử đang nằm trong hàng đợi."
+          - id: D
+            answer: "`Timer` quan sát kích thước hàng đợi hiện tại"
+            explanation: "`Timer` đo thời gian thực thi của các thao tác, không đo kích thước hiện tại của cấu trúc dữ liệu."
+        correctAnswerId: C
+      - index: 5
+        question: "Khi gắn `Gauge` vào một object, điều gì cần chú ý về vòng đời object?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa object ngay sau khi đăng ký meter xong"
+            explanation: "Nếu object bị xóa hoặc giải phóng ngay, tham chiếu yếu của `Gauge` sẽ mất đối tượng nguồn và trả về `NaN`."
+          - id: B
+            answer: "Giữ object chỉ trong một hàm static cục bộ"
+            explanation: "Biến cục bộ trong hàm sẽ hết phạm vi và bị GC thu gom ngay khi hàm kết thúc, khiến `Gauge` không còn đọc được giá trị."
+          - id: C
+            answer: "Buộc object thành chuỗi trước khi tạo Gauge"
+            explanation: "`Gauge` nhận object nguồn và hàm cung cấp số (`ToDoubleFunction<T>`), không yêu cầu chuyển đối tượng sang chuỗi ký tự."
+          - id: D
+            answer: "Giữ tham chiếu mạnh nếu cần object tồn tại"
+            explanation: "Chính xác. Mặc định Micrometer giữ `WeakReference` tới đối tượng được theo dõi bởi `Gauge` (hoặc qua `strongReference(true)`), nên ứng dụng phải giữ strong reference thì GC mới không thu gom và làm metric trả về `NaN`."
+        correctAnswerId: D
+      - index: 6
+        question: "Tính năng nào mô tả đúng `Timer` trong Micrometer?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đo số lượng tác vụ hiện vẫn đang chạy"
+            explanation: "Đếm và theo dõi thời gian của các tác vụ đang còn chạy chưa kết thúc là vai trò của `LongTaskTimer`."
+          - id: B
+            answer: "Đo giá trị hiện tại của một biến trong heap"
+            explanation: "Đo giá trị biến trạng thái tức thời là chức năng của `Gauge`, không phải `Timer`."
+          - id: C
+            answer: "Đo số lần và tổng số byte của các payload"
+            explanation: "Đo phân bố độ lớn không phải thời gian (như byte payload) là chức năng của `DistributionSummary`."
+          - id: D
+            answer: "Đo số lần và tổng thời lượng các thao tác"
+            explanation: "Chính xác. `Timer` ghi lại số lần thực thi (`count`), tổng thời gian (`totalTime`), giá trị cực đại (`max`) và tùy chọn histogram phân bố độ trễ cho các thao tác ngắn."
+        correctAnswerId: D
+      - index: 7
+        question: "Cách sử dụng `Timer` nào phù hợp để đo một đoạn xử lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi `registry.clear` trước công việc cần đo"
+            explanation: "`registry.clear()` xóa toàn bộ meter đã đăng ký khỏi registry chứ không dùng để đo thời lượng xử lý."
+          - id: B
+            answer: "Gọi `counter.increment` với thời lượng đo"
+            explanation: "`Counter` chỉ đếm số lượng sự kiện chứ không ghi nhận độ trễ thời gian với đơn vị chuẩn hóa như `Timer`."
+          - id: C
+            answer: "Gọi `timer.record` với công việc cần đo"
+            explanation: "Chính xác. Các overload `timer.record(Runnable/Supplier/Callable)` hoặc `timer.record(Duration)` tự động đo thời gian thực thi đoạn xử lý một cách gọn gàng và an toàn."
+          - id: D
+            answer: "Gọi `gauge.value` với công việc cần đo"
+            explanation: "`gauge.value()` chỉ đọc giá trị tức thời hiện tại của một `Gauge`, không đo khoảng thời gian chạy một hàm."
+        correctAnswerId: C
+      - index: 8
+        question: "`Timer.Sample` phù hợp với trường hợp nào khi ghi duration?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bắt đầu đo rồi chọn timer gắn nhãn khi dừng"
+            explanation: "Chính xác. `Timer.start(registry)` bắt đầu bấm giờ trước khi biết kết quả; khi thao tác kết thúc, `sample.stop(timer)` cho phép gắn thêm tag động (như `status`, `outcome`) dựa trên kết quả vừa xảy ra."
+          - id: B
+            answer: "Bắt đầu đo rồi tự động xóa mọi meter khi dừng"
+            explanation: "`sample.stop(...)` chỉ ghi nhận thời lượng đo vào `Timer` mục tiêu, không xóa các meter khỏi registry."
+          - id: C
+            answer: "Bắt đầu đo rồi tự tạo PromQL rule khi dừng"
+            explanation: "`Timer.Sample` hoạt động hoàn toàn ở phía mã Java để đo duration, không sinh hay chỉnh sửa file PromQL rule."
+          - id: D
+            answer: "Bắt đầu đo rồi đổi thành gauge sau khi dừng"
+            explanation: "`Timer.Sample` dừng lại bằng cách ghi mẫu vào một `Timer`, không chuyển đổi meter sang `Gauge`."
+        correctAnswerId: A
+      - index: 9
+        question: "Muốn đo phân bố kích thước payload theo byte thay vì thời lượng, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`DistributionSummary` ghi các kích thước payload"
+            explanation: "Chính xác. `DistributionSummary` chuyên dùng để theo dõi phân bố các sự kiện có giá trị số không phải thời gian (như kích thước payload, số item mỗi batch), cung cấp `count`, `totalAmount`, `max` và histogram."
+          - id: B
+            answer: "`LongTaskTimer` ghi các kích thước payload"
+            explanation: "`LongTaskTimer` dùng để theo dõi thời gian thực thi của các tác vụ kéo dài đang chạy, không dùng đo kích thước byte."
+          - id: C
+            answer: "`Timer` ghi các kích thước payload"
+            explanation: "`Timer` luôn chuẩn hóa giá trị theo đơn vị thời gian (`baseTimeUnit`), không phù hợp để đo đại lượng kích thước byte."
+          - id: D
+            answer: "`Counter` ghi các kích thước payload"
+            explanation: "`Counter` chỉ lưu tổng số cộng dồn (không giữ phân bố `max` hay histogram bucket theo từng kích thước payload)."
+        correctAnswerId: A
+      - index: 10
+        question: "`LongTaskTimer` khác `Timer` ở nhu cầu quan sát nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Theo dõi tổng số byte phản hồi đã ghi"
+            explanation: "Theo dõi kích thước byte thuộc về `DistributionSummary` hoặc `Counter`, không phải `LongTaskTimer`."
+          - id: B
+            answer: "Theo dõi bộ nhớ heap còn trống hiện tại"
+            explanation: "Dung lượng bộ nhớ heap còn trống được đo bằng `Gauge` (thường qua `JvmMemoryMetrics`), không dùng `LongTaskTimer`."
+          - id: C
+            answer: "Theo dõi tác vụ kéo dài còn đang chạy"
+            explanation: "Chính xác. Trong khi `Timer` chỉ cập nhật số liệu sau khi tác vụ kết thúc, `LongTaskTimer` theo dõi `activeTasks()` và tổng thời gian đã trôi qua ngay trong lúc các job chạy lâu (như batch/ETL) chưa hoàn tất."
+          - id: D
+            answer: "Theo dõi số kết nối TCP đã từng mở"
+            explanation: "Tổng số kết nối TCP đã mở theo thời gian được đếm bằng `Counter`."
+        correctAnswerId: C
+      - index: 11
+        question: "Khi đo kích thước message bằng `DistributionSummary`, base unit phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn `requests` cho kích thước message"
+            explanation: "`requests` là đơn vị đếm số lượt yêu cầu, không phản ánh độ lớn dữ liệu của một message."
+          - id: B
+            answer: "Chọn `threads` cho kích thước message"
+            explanation: "`threads` là đơn vị cho số lượng luồng thực thi, không dùng cho dung lượng message."
+          - id: C
+            answer: "Chọn `bytes` cho kích thước message"
+            explanation: "Chính xác. Thiết lập `.baseUnit(\"bytes\")` giúp backend như Prometheus xuất hậu tố rõ nghĩa (ví dụ `_bytes`) để phân biệt đơn vị kích thước dữ liệu."
+          - id: D
+            answer: "Chọn `seconds` cho kích thước message"
+            explanation: "`seconds` là đơn vị đo thời gian (base unit của `Timer`), không dùng để đo kích thước message."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Tag, Kiểm soát Cardinality và Histogram"
+    questions:
+      - index: 0
+        question: "Một tag trong Micrometer được biểu diễn theo hình thức nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cặp timestamp–sample của một counter"
+            explanation: "Timestamp và giá trị mẫu là dữ liệu chuỗi thời gian theo thời gian thực khi scrape, không phải cấu trúc của một tag trong Micrometer."
+          - id: B
+            answer: "Cặp endpoint–port trong bảng route"
+            explanation: "Endpoint và port là thông tin định danh đích mạng trong bảng routing hoặc service discovery, không phải khái niệm tag của meter."
+          - id: C
+            answer: "Cặp start–stop của một Timer.Sample"
+            explanation: "Mốc bắt đầu và kết thúc của `Timer.Sample` dùng để tính duration, không phải cặp siêu dữ liệu gắn nhãn cho meter."
+          - id: D
+            answer: "Cặp tên–giá trị gắn cùng một meter"
+            explanation: "Chính xác. Trong Micrometer, mỗi `Tag` là một cặp khóa–giá trị (`key`/`value`, ví dụ `status=200`, `method=GET`) để phân chia chiều dữ liệu cho meter."
+        correctAnswerId: D
+      - index: 1
+        question: "Bộ tag nào phù hợp nhất để kiểm soát cardinality cho HTTP metrics?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trace ID và timestamp đổi theo từng lần gọi"
+            explanation: "Mỗi request sinh ra một Trace ID và timestamp riêng biệt, làm bùng nổ số lượng time series không giới hạn (cardinality explosion)."
+          - id: B
+            answer: "Raw URL kèm query token đổi theo từng người dùng"
+            explanation: "Raw URL chứa path variable cụ thể và query token vừa tạo cardinality cực lớn vừa tiềm ẩn nguy cơ lộ thông tin nhạy cảm trong metric."
+          - id: C
+            answer: "Method và route template có tập giá trị hữu hạn"
+            explanation: "Chính xác. Các chiều như `method` (`GET`, `POST`) và route template (`/orders/{id}`) có tập giá trị nhỏ, hữu hạn và cố định theo API."
+          - id: D
+            answer: "User ID và request ID thay đổi liên tục từng lần"
+            explanation: "User ID và request ID có số lượng giá trị tăng tuyến tính theo người dùng/lượt gọi; gắn chúng làm tag sẽ làm quá tải bộ nhớ registry và TSDB."
+        correctAnswerId: C
+      - index: 2
+        question: "Tại sao không nên dùng `userId` làm tag của request counter?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhiều giá trị tag tạo số chuỗi metric tăng mạnh"
+            explanation: "Chính xác. Mỗi tổ hợp giá trị tag riêng biệt tạo ra một time series mới trong `MeterRegistry` và Prometheus TSDB; `userId` có cardinality cao gây tốn RAM và làm chậm truy vấn."
+          - id: B
+            answer: "Counter không được phép dùng bất kỳ tag nào"
+            explanation: "`Counter` hoàn toàn hỗ trợ gắn nhiều tag (như `status`, `outcome`), miễn là tập giá trị của tag được kiểm soát hữu hạn."
+          - id: C
+            answer: "Tag chỉ hỗ trợ giá trị số thay vì chuỗi ký tự"
+            explanation: "Ngược lại, `Tag` trong Micrometer nhận cặp khóa và giá trị kiểu `String`."
+          - id: D
+            answer: "Prometheus luôn gộp mọi giá trị userId làm một"
+            explanation: "Prometheus không tự ý bỏ nhãn khi lưu trữ; mỗi giá trị `userId` khác nhau được lưu thành một series tách biệt trừ khi có relabel drop."
+        correctAnswerId: A
+      - index: 3
+        question: "Với route `/orders/{id}`, chọn giá trị tag `uri` nào nên dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đường dẫn thực `/orders/8391` của request"
+            explanation: "Mỗi ID đơn hàng khác nhau sẽ tạo một time series riêng biệt, nhanh chóng làm nổ cardinality của metric `http.server.requests`."
+          - id: B
+            answer: "Mẫu đường dẫn `/orders/{id}` của endpoint"
+            explanation: "Chính xác. Dùng URI template (`/orders/{id}`) gom mọi request cùng endpoint vào một chuỗi metric duy nhất có độ phân giải thấp và ổn định."
+          - id: C
+            answer: "Toàn bộ URL có access token trong query"
+            explanation: "Đưa toàn bộ URL kèm access token vào tag vừa làm bùng nổ cardinality vừa gây rò rỉ bí mật xác thực ra endpoint `/actuator/prometheus`."
+          - id: D
+            answer: "Mã định danh request biến đổi mỗi lần gọi"
+            explanation: "Dùng mã định danh thay đổi theo từng request cho tag `uri` khiến mỗi lời gọi tạo thêm một series mới và mất khả năng tổng hợp."
+        correctAnswerId: B
+      - index: 4
+        question: "`commonTags` trên registry dùng cho nhu cầu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm tập HTTP header vào mỗi lần exporter scrape"
+            explanation: "`commonTags` không chèn HTTP header vào response scrape; nó bổ sung nhãn vào ID của các meter."
+          - id: B
+            answer: "Thêm tập tag chung vào các meter được đăng ký"
+            explanation: "Chính xác. Cấu hình `registry.config().commonTags(...)` (ví dụ `application`, `env`, `region`) tự động gắn các cặp tag mặc định này lên mọi meter đăng ký qua registry."
+          - id: C
+            answer: "Thêm tập mẫu dữ liệu vào các counter đang tồn tại"
+            explanation: "`commonTags` chỉ định nghĩa chiều nhãn cho metadata của meter, không tự tăng giá trị mẫu của counter."
+          - id: D
+            answer: "Thêm tập alert rule vào file Prometheus cấu hình"
+            explanation: "Alert rule được quản lý ở phía Prometheus server, không được tạo bởi `commonTags` trong mã Java."
+        correctAnswerId: B
+      - index: 5
+        question: "`MeterFilter.deny` thường dùng để thực hiện việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay đổi dữ liệu lịch sử của mọi meter đã xuất"
+            explanation: "`MeterFilter` áp dụng khi đăng ký meter trong JVM, không chỉnh sửa được dữ liệu lịch sử đã lưu trong TSDB."
+          - id: B
+            answer: "Tự động kéo dài mọi timer vượt một ngưỡng"
+            explanation: "`MeterFilter.deny` là bộ lọc từ chối đăng ký meter, không thay đổi thời lượng thực thi của timer."
+          - id: C
+            answer: "Chuyển metric sang một hệ lưu trữ khác"
+            explanation: "Việc xuất dữ liệu sang backend nào do loại `MeterRegistry` (như Prometheus, OTLP) quyết định, không phải `MeterFilter.deny`."
+          - id: D
+            answer: "Ngăn đăng ký những meter khớp chính sách lọc"
+            explanation: "Chính xác. `MeterFilter.deny(...)` (hoặc `denyNameStartsWith(...)`) chặn không cho các meter không cần thiết (như metric của một URI tĩnh hay actuator nội bộ) được đăng ký và xuất ra."
+        correctAnswerId: D
+      - index: 6
+        question: "Khi một tag có quá nhiều giá trị, `MeterFilter.maximumAllowableTags` giúp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi mọi counter sang gauge khi vượt cardinality"
+            explanation: "`maximumAllowableTags` không chuyển đổi kiểu meter từ `Counter` sang `Gauge`."
+          - id: B
+            answer: "Giới hạn lượng giá trị tag được chấp nhận"
+            explanation: "Chính xác. `MeterFilter.maximumAllowableTags(meterNamePrefix, tagKey, maximumTagValues, ...)` đặt trần số lượng giá trị phân biệt cho một `tagKey` để bảo vệ ứng dụng khỏi bùng nổ cardinality."
+          - id: C
+            answer: "Giảm trực tiếp số request HTTP tại gateway"
+            explanation: "`MeterFilter` chỉ bảo vệ hệ thống metric nội bộ trong `MeterRegistry`, không đóng vai trò rate limiter chặn request HTTP ở gateway."
+          - id: D
+            answer: "Tự gom các nhãn thành một time series duy nhất"
+            explanation: "Bộ lọc này từ chối đăng ký thêm tag vượt ngưỡng (thay vì hợp nhất mọi nhãn thành một series mới) hoặc thực thi callback cảnh báo khi chạm giới hạn."
+        correctAnswerId: B
+      - index: 7
+        question: "Hai meter có cùng tên và cùng tập tag trong một registry thường thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Biến đổi sang hai dạng meter type khác nhau"
+            explanation: "Một ID meter (tên + tập tag) trong cùng `MeterRegistry` không thể đồng thời tồn tại dưới hai loại meter khác nhau; đăng ký sai kiểu sẽ gây xung đột."
+          - id: B
+            answer: "Tham chiếu tới cùng một meter đã đăng ký"
+            explanation: "Chính xác. Trong Micrometer, danh tính meter được xác định duy nhất bởi tên và tập tag (`Meter.Id`), nên gọi builder với cùng tên và tag sẽ trả về lại chính instance meter đã đăng ký."
+          - id: C
+            answer: "Tạo hai đối tượng meter tách biệt có cùng ID"
+            explanation: "`MeterRegistry` lưu map theo `Meter.Id` nên không tạo hai meter độc lập trùng ID."
+          - id: D
+            answer: "Ghi một bản ghi metric mới cho mỗi lần gọi"
+            explanation: "Tìm lại hoặc gọi builder với cùng ID chỉ trả về meter hiện có để tiếp tục cập nhật giá trị trên chính meter đó."
+        correctAnswerId: B
+      - index: 8
+        question: "Bật histogram cho `Timer` thường phục vụ mục tiêu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thu số thread để tính active task count"
+            explanation: "Số lượng thread hay tác vụ đang chạy không được đo bằng histogram bucket của `Timer`."
+          - id: B
+            answer: "Thu packet loss để đánh giá đường truyền"
+            explanation: "`Timer` đo thời gian xử lý tại ứng dụng chứ không thu thập tỷ lệ mất gói tin tầng mạng."
+          - id: C
+            answer: "Thu payload byte để gán thành histogram"
+            explanation: "Histogram cho kích thước byte thuộc về `DistributionSummary`, không phải `Timer`."
+          - id: D
+            answer: "Thu bucket để tổng hợp phân bố latency"
+            explanation: "Chính xác. Bật histogram giúp `Timer` ghi nhận số lượng phép đo rơi vào từng ngưỡng thời gian (bucket), cho phép vẽ phân bố và tính p95/p99 latency chính xác trên nhiều instance."
+        correctAnswerId: D
+      - index: 9
+        question: "Ưu điểm của histogram bucket so với percentile tính sẵn từng instance là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Percentile riêng luôn có độ phân giải tốt hơn"
+            explanation: "Percentile tính sẵn tại client (`publishPercentiles`) chỉ có giá trị trên từng JVM đơn lẻ và không cho phép đổi phân vị truy vấn về sau."
+          - id: B
+            answer: "Percentile riêng có thể cộng trực tiếp không sai"
+            explanation: "Về mặt toán học, không thể lấy trung bình hoặc cộng các giá trị percentile từ nhiều instance vì sẽ cho kết quả sai lệch nghiêm trọng."
+          - id: C
+            answer: "Bucket không làm tăng số time series metric"
+            explanation: "Thực tế histogram bucket sinh thêm một chuỗi `_bucket{le=...}` cho mỗi ngưỡng bucket, làm tăng số time series."
+          - id: D
+            answer: "Bucket có thể cộng gộp giữa nhiều instance"
+            explanation: "Chính xác. Vì mỗi bucket là một bộ đếm tích lũy, ta có thể cộng (`sum by (le)`) dữ liệu bucket từ mọi pod/instance rồi dùng `histogram_quantile` để tính p95/p99 toàn cụm."
+        correctAnswerId: D
+      - index: 10
+        question: "Đánh đổi chính khi bật nhiều histogram bucket là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giảm số chuỗi thời gian và bộ nhớ sử dụng"
+            explanation: "Càng nhiều bucket thì càng nhiều chuỗi thời gian được tạo ra cho mỗi bộ tag, khiến bộ nhớ và tải scrape tăng lên chứ không giảm."
+          - id: B
+            answer: "Loại bỏ hoàn toàn chi phí tính toán metrics"
+            explanation: "Duy trì nhiều bucket vẫn tốn chi phí cập nhật bộ đếm và lưu trữ thêm chuỗi trên cả ứng dụng lẫn backend."
+          - id: C
+            answer: "Tăng số chuỗi thời gian và chi phí lưu trữ"
+            explanation: "Chính xác. Mỗi bucket tạo một time series riêng (nhân với số tổ hợp tag), nên bật quá nhiều bucket trên metric nhiều tag sẽ tăng mạnh cardinality và dung lượng TSDB."
+          - id: D
+            answer: "Đổi mọi Counter đang có thành Gauge tự động"
+            explanation: "Cấu hình histogram trên `Timer`/`DistributionSummary` không chuyển đổi loại của các `Counter` khác."
+        correctAnswerId: C
+      - index: 11
+        question: "`publishPercentileHistogram()` trong cấu hình phân phối có tác dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép tự tạo Alertmanager receiver mới"
+            explanation: "Cấu hình phân phối của Micrometer chỉ điều khiển dữ liệu histogram xuất ra từ ứng dụng, không cấu hình Alertmanager receiver."
+          - id: B
+            answer: "Cho phép xuất bucket dùng ước lượng quantile"
+            explanation: "Chính xác. Bật `publishPercentileHistogram()` khiến Micrometer sinh bộ các histogram bucket chuẩn để hệ thống như Prometheus ước lượng quantile phía server bằng `histogram_quantile`."
+          - id: C
+            answer: "Cho phép ghi sample thành log có cấu trúc"
+            explanation: "Histogram bucket là các bộ đếm tổng hợp theo khoảng ngưỡng chứ không xuất từng sample riêng lẻ thành structured log."
+          - id: D
+            answer: "Cho phép tạo bản ghi tracing cho mọi request"
+            explanation: "Xuất histogram bucket là tính năng của metrics, không tự tạo span tracing cho request."
+        correctAnswerId: B
+      - index: 12
+        question: "Các ngưỡng SLO cấu hình cho `Timer` hỗ trợ việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi timeout HTTP cho mọi endpoint liên quan"
+            explanation: "`serviceLevelObjectives(...)` trên `Timer` chỉ cấu hình ngưỡng bucket đo lường, không áp đặt timeout mạng cho HTTP client hay server."
+          - id: B
+            answer: "Đổi điều kiện pending của alert rule Prometheus"
+            explanation: "Điều kiện `for` (pending) nằm trong cấu hình rule của Prometheus, không bị thay đổi bởi `Timer` builder trong Java."
+          - id: C
+            answer: "Đếm mẫu thời lượng nằm trong các bucket ngưỡng"
+            explanation: "Chính xác. Khai báo `serviceLevelObjectives` (ví dụ 100ms, 500ms) tạo các bucket chính xác tại những mốc thời gian đó để theo dõi tỷ lệ request đạt SLO."
+          - id: D
+            answer: "Đếm số người dùng duy nhất theo mỗi service"
+            explanation: "Các bucket SLO đếm số lần thao tác thỏa ngưỡng latency chứ không đếm số lượng người dùng duy nhất."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Tích hợp Spring Boot và Xuất Metrics sang Prometheus"
+    questions:
+      - index: 0
+        question: "Trong Spring Boot, endpoint Actuator nào thường hiển thị danh sách metric và số đo?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`/actuator/env` cung cấp thông tin metric"
+            explanation: "`/actuator/env` hiển thị các thuộc tính môi trường và cấu hình `Environment` của Spring, không liệt kê số đo metric."
+          - id: B
+            answer: "`/actuator/metrics` cung cấp thông tin metric"
+            explanation: "Chính xác. `/actuator/metrics` trả về danh sách tên các meter đang đăng ký trong `MeterRegistry` và hỗ trợ truy vấn chi tiết theo `/actuator/metrics/{name}`."
+          - id: C
+            answer: "`/actuator/beans` cung cấp thông tin metric"
+            explanation: "`/actuator/beans` liệt kê các Spring bean trong `ApplicationContext`, không hiển thị số liệu đo lường hiệu năng."
+          - id: D
+            answer: "`/actuator/health` cung cấp thông tin metric"
+            explanation: "`/actuator/health` báo cáo trạng thái sống và sẵn sàng của ứng dụng và các dependency (DB, Redis...), không dùng để liệt kê danh sách metric."
+        correctAnswerId: B
+      - index: 1
+        question: "Để Prometheus scrape Spring Boot Actuator, endpoint nào thường được dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`/actuator/prometheus` để xuất định dạng scrape"
+            explanation: "Chính xác. Khi có `micrometer-registry-prometheus` trên classpath, Spring Boot Actuator tự động đăng ký `/actuator/prometheus` xuất dữ liệu theo định dạng văn bản Prometheus/OpenMetrics."
+          - id: B
+            answer: "`/actuator/info` để xuất định dạng scrape"
+            explanation: "`/actuator/info` cung cấp thông tin tĩnh về phiên bản build/git của ứng dụng chứ không phải định dạng time series cho Prometheus."
+          - id: C
+            answer: "`/actuator/metrics` để xuất định dạng scrape"
+            explanation: "`/actuator/metrics` trả về JSON dành cho người đọc hoặc công cụ khác chứ không phải exposition format mà Prometheus parser đọc khi scrape."
+          - id: D
+            answer: "`/actuator/health` để xuất định dạng scrape"
+            explanation: "`/actuator/health` chỉ trả trạng thái sức khỏe JSON (UP/DOWN) cho load balancer hoặc Kubernetes probe."
+        correctAnswerId: A
+      - index: 2
+        question: "Thư viện nào thường cần cho ứng dụng Spring Boot xuất metrics sang Prometheus?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dependency `micrometer-registry-influx`"
+            explanation: "`micrometer-registry-influx` dùng để đẩy (push) metrics sang InfluxDB, không tạo endpoint scrape cho Prometheus."
+          - id: B
+            answer: "Dependency `micrometer-registry-statsd`"
+            explanation: "`micrometer-registry-statsd` gửi metrics qua giao thức StatsD (thường qua UDP), không xuất định dạng text cho Prometheus."
+          - id: C
+            answer: "Dependency `micrometer-registry-jmx`"
+            explanation: "`micrometer-registry-jmx` expose metrics dưới dạng JMX MBeans cho công cụ JMX, không phải Prometheus endpoint."
+          - id: D
+            answer: "Dependency `micrometer-registry-prometheus`"
+            explanation: "Chính xác. Dependency `io.micrometer:micrometer-registry-prometheus` cung cấp `PrometheusMeterRegistry` để chuyển đổi meter sang chuẩn Prometheus exposition."
+        correctAnswerId: D
+      - index: 3
+        question: "Nếu endpoint Prometheus của Actuator chưa được web expose, cấu hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`management.endpoints.web.exposure.include=info`"
+            explanation: "Cấu hình này chỉ mở endpoint `/actuator/info` qua HTTP, endpoint `/actuator/prometheus` vẫn bị ẩn."
+          - id: B
+            answer: "`management.endpoints.web.exposure.include=metrics`"
+            explanation: "Cấu hình này chỉ expose `/actuator/metrics` (JSON) chứ chưa mở `/actuator/prometheus`."
+          - id: C
+            answer: "`management.endpoints.web.exposure.include=health`"
+            explanation: "Endpoint `health` vốn được expose mặc định qua web; cấu hình này không mở thêm endpoint `prometheus`."
+          - id: D
+            answer: "`management.endpoints.web.exposure.include=prometheus`"
+            explanation: "Chính xác. Spring Boot mặc định chỉ expose `health` qua web, nên cần thêm `prometheus` (hoặc `health,info,prometheus`) vào `management.endpoints.web.exposure.include`."
+        correctAnswerId: D
+      - index: 4
+        question: "Khi dùng Prometheus pull model với Micrometer registry, dữ liệu được lấy như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ứng dụng luôn push từng counter tới Prometheus"
+            explanation: "Prometheus sử dụng mô hình kéo (pull) làm chuẩn; ứng dụng Java không chủ động push từng giá trị counter vào Prometheus server."
+          - id: B
+            answer: "Prometheus chủ động scrape endpoint metrics"
+            explanation: "Chính xác. Prometheus định kỳ gửi HTTP GET tới endpoint `/actuator/prometheus` của từng instance theo `scrape_interval` để thu thập snapshot số đo mới nhất."
+          - id: C
+            answer: "Alertmanager chủ động scrape ứng dụng Java"
+            explanation: "Alertmanager chỉ nhận cảnh báo được đẩy từ Prometheus server chứ không bao giờ scrape metrics từ ứng dụng."
+          - id: D
+            answer: "Spring Boot bắt buộc gửi metric qua UDP socket"
+            explanation: "Giao tiếp scrape giữa Prometheus và Spring Boot Actuator diễn ra qua HTTP/HTTPS, không dùng UDP socket."
+        correctAnswerId: B
+      - index: 5
+        question: "Tên metric `http.server.requests` khi xuất qua Prometheus thường được chuẩn hóa thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dấu chấm được đổi thành dấu gạch ngang"
+            explanation: "Dấu gạch ngang (`-`) không hợp lệ trong tên metric Prometheus chuẩn; `PrometheusNamingConvention` không đổi dấu chấm thành gạch ngang."
+          - id: B
+            answer: "Dấu chấm được đổi thành dấu gạch dưới"
+            explanation: "Chính xác. Theo quy ước đặt tên Prometheus, dấu chấm `.` được chuyển thành dấu gạch dưới `_` (ví dụ `http_server_requests_seconds_count`), kèm hậu tố đơn vị/loại."
+          - id: C
+            answer: "Dấu chấm được đổi thành dấu hai chấm"
+            explanation: "Dấu hai chấm (`:`) trong Prometheus thường được dành cho quy ước đặt tên recording rules chứ không phải chuẩn hóa mặc định từ Micrometer."
+          - id: D
+            answer: "Dấu chấm được giữ nguyên ở tên metric"
+            explanation: "Dấu chấm không hợp lệ trong tên metric Prometheus classic (`[a-zA-Z_:][a-zA-Z0-9_:]*`), nên Micrometer bắt buộc chuyển đổi."
+        correctAnswerId: B
+      - index: 6
+        question: "Counter xuất theo quy ước Prometheus thường có hậu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hậu tố `_total` cho số đếm tích lũy"
+            explanation: "Chính xác. Theo OpenMetrics và quy ước Prometheus, các bộ đếm tích lũy (counter) được đặt hậu tố `_total` (ví dụ `orders_created_total`)."
+          - id: B
+            answer: "Hậu tố `_created` cho số đếm tích lũy"
+            explanation: "Hậu tố `_created` trong OpenMetrics biểu thị timestamp thời điểm counter được khởi tạo, không phải giá trị đếm tích lũy."
+          - id: C
+            answer: "Hậu tố `_bucket` cho số đếm tích lũy"
+            explanation: "Hậu tố `_bucket` dành riêng cho các ranh giới `le` của histogram."
+          - id: D
+            answer: "Hậu tố `_sum` cho số đếm tích lũy"
+            explanation: "Hậu tố `_sum` biểu diễn tổng giá trị đo được (như tổng thời lượng hoặc tổng kích thước) của `Timer`, `DistributionSummary` hoặc `Histogram`."
+        correctAnswerId: A
+      - index: 7
+        question: "Trong histogram Prometheus dạng classic, chuỗi `_bucket` mô tả điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số mẫu tích lũy không vượt quá ranh giới bucket"
+            explanation: "Chính xác. Classic histogram trong Prometheus là histogram tích lũy (cumulative): mỗi chuỗi `_bucket{le='X'}` đếm tổng số quan sát có giá trị nhỏ hơn hoặc bằng `X`."
+          - id: B
+            answer: "Tổng thời lượng đo của tất cả các request"
+            explanation: "Tổng thời lượng của tất cả quan sát được lưu ở chuỗi `_sum`, không phải chuỗi `_bucket`."
+          - id: C
+            answer: "Tổng số lần metric bị reset kể từ lúc chạy"
+            explanation: "Prometheus không xuất chuỗi `_bucket` để đếm số lần reset metric."
+          - id: D
+            answer: "Số mẫu hiện có đúng trong duy nhất một bucket"
+            explanation: "Trong classic histogram, các bucket mang tính tích lũy (bao gồm cả các bucket nhỏ hơn), không phải số mẫu riêng biệt của riêng khoảng đó."
+        correctAnswerId: A
+      - index: 8
+        question: "`Timer` có thể xuất count và sum để tính trung bình thời lượng bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lấy số label chia cho tổng số phép đo"
+            explanation: "Số lượng label không liên quan gì đến thời lượng xử lý để tính thời gian trung bình."
+          - id: B
+            answer: "Lấy tổng duration chia cho tổng số phép đo"
+            explanation: "Chính xác. Khi truy vấn PromQL, lấy `rate(<timer>_seconds_sum[5m]) / rate(<timer>_seconds_count[5m])` cho biết độ trễ trung bình mỗi thao tác trong cửa sổ thời gian."
+          - id: C
+            answer: "Lấy tổng duration nhân với tổng số phép đo"
+            explanation: "Phép nhân không cho ra giá trị trung bình mà tạo ra đại lượng không đúng thứ nguyên."
+          - id: D
+            answer: "Lấy số bucket chia cho tổng số phép đo"
+            explanation: "Số bucket là cấu hình tĩnh của histogram, chia cho số phép đo không phải là thời lượng trung bình."
+        correctAnswerId: B
+      - index: 9
+        question: "Khi xem counter Prometheus, vì sao thường dùng `rate()` thay cho giá trị thô?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để ước lượng tốc độ tăng theo thời gian"
+            explanation: "Chính xác. Giá trị thô của counter tăng mãi và bị reset về 0 khi restart pod, còn `rate()` tính tốc độ mỗi giây trên một khoảng thời gian và tự động bù trừ counter reset."
+          - id: B
+            answer: "Để xem kích thước hiện tại của hàng đợi"
+            explanation: "Kích thước hàng đợi tức thời là một `Gauge`, không dùng `Counter` hay hàm `rate()`."
+          - id: C
+            answer: "Để lấy giá trị trung bình của gauge tức thời"
+            explanation: "Hàm `rate()` chỉ áp dụng cho counter tăng đơn điệu; trung bình theo thời gian của gauge phải dùng `avg_over_time()`."
+          - id: D
+            answer: "Để đếm số label hiện có trên từng target"
+            explanation: "`rate()` không đếm số lượng nhãn; để đếm số chuỗi hoặc nhóm nhãn thường dùng `count()`."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Kiểm thử Instrumentation và Diễn giải Số đo"
+    questions:
+      - index: 0
+        question: "`rate(counter[5m])` trong PromQL xử lý restart làm counter reset như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn bỏ qua tất cả sample trước lần restart"
+            explanation: "PromQL không vứt bỏ các mẫu trước khi restart; nó phát hiện điểm sụt giảm để bù phần tích lũy trước đó và tiếp tục tính mức tăng từ 0 sau khi khởi động lại."
+          - id: B
+            answer: "Luôn đổi counter thành gauge trước khi tính"
+            explanation: "`rate()` giữ nguyên ngữ nghĩa counter tăng đơn điệu chứ không chuyển đổi sang xử lý như gauge."
+          - id: C
+            answer: "Ước lượng tốc độ có xét trường hợp counter reset"
+            explanation: "Chính xác. Khi phát hiện mẫu kế tiếp nhỏ hơn mẫu trước đó trong cửa sổ 5 phút, `rate()` hiểu rằng tiến trình đã restart (counter reset về 0) và tự động cộng bù để cho ra tốc độ tăng chính xác."
+          - id: D
+            answer: "Coi mọi giá trị giảm là một sự kiện âm thực tế"
+            explanation: "Counter không thể giảm một cách hợp lệ; `rate()` không tạo ra tốc độ âm mà xử lý sự sụt giảm như một lần reset."
+        correctAnswerId: C
+      - index: 1
+        question: "Vì sao Gauge không thích hợp thay Counter để đếm mọi sự kiện đã xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gauge giữ tổng tích lũy của mọi sự kiện"
+            explanation: "Ngược lại, `Counter` mới giữ tổng tích lũy tăng dần; `Gauge` chỉ phản ánh giá trị trạng thái tức thời."
+          - id: B
+            answer: "Gauge phản ánh trạng thái tại lúc lấy mẫu"
+            explanation: "Chính xác. `Gauge` có thể tăng giảm tùy ý và chỉ cho biết giá trị tại thời điểm scrape, nên nếu dùng đếm sự kiện sẽ không phân biệt được reset với giảm tự nhiên và mất dữ liệu nếu dùng `rate()`."
+          - id: C
+            answer: "Gauge chỉ tăng và không bao giờ được giảm"
+            explanation: "Tính chất chỉ tăng không giảm là đặc trưng của `Counter`, không phải `Gauge`."
+          - id: D
+            answer: "Gauge luôn lưu đầy đủ lịch sử từng sự kiện"
+            explanation: "`Gauge` trong JVM không lưu danh sách lịch sử sự kiện; nó chỉ trả về một con số `double` hiện tại khi được đọc."
+        correctAnswerId: B
+      - index: 2
+        question: "Để đo riêng số lần gọi và latency của cùng thao tác, nên bắt đầu với meter nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`Counter` có cả count và thời lượng của thao tác"
+            explanation: "`Counter` chỉ đếm số lần gọi (`count()`), không lưu thông tin thời gian thực thi (latency)."
+          - id: B
+            answer: "`FunctionCounter` có cả count và thời lượng"
+            explanation: "`FunctionCounter` chỉ đọc bộ đếm tăng đơn điệu từ một đối tượng bên ngoài, không ghi nhận tổng thời gian hay phân bố độ trễ."
+          - id: C
+            answer: "`Gauge` có cả count và thời lượng của thao tác"
+            explanation: "`Gauge` chỉ đo một giá trị tức thời đơn lẻ, không gom đồng thời cả số lần gọi lẫn tổng thời gian."
+          - id: D
+            answer: "`Timer` có cả count và thời lượng của thao tác"
+            explanation: "Chính xác. Một `Timer` duy nhất tự động ghi nhận cả số lượt thực thi (`_count`) lẫn tổng thời gian (`_sum`, `max` và histogram bucket) cho cùng thao tác đó."
+        correctAnswerId: D
+      - index: 3
+        question: "Khi chọn tag cho metric lỗi API, tổ hợp nào thường dễ vận hành nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Raw URL và timestamp chính xác từng request"
+            explanation: "Raw URL và timestamp thay đổi liên tục theo từng request, gây nổ cardinality và không thể gom nhóm trên biểu đồ."
+          - id: B
+            answer: "Nội dung stack trace và request ID ngẫu nhiên"
+            explanation: "Stack trace quá dài và request ID là duy nhất cho mỗi lệnh gọi, làm tràn bộ nhớ `MeterRegistry` và hỏng tính năng lọc nhóm."
+          - id: C
+            answer: "Email người dùng và access token thực tế"
+            explanation: "Đưa email và access token vào tag vi phạm nghiêm trọng bảo mật/PII và tạo cardinality không giới hạn."
+          - id: D
+            answer: "Loại lỗi hữu hạn và tên service ổn định"
+            explanation: "Chính xác. Sử dụng các tag có tập giá trị nhỏ, có kiểm soát (như `exception` hoặc `error_type`, `service`, `endpoint` template) giúp vừa chẩn đoán nhanh vừa an toàn cardinality."
+        correctAnswerId: D
+      - index: 4
+        question: "Trong test instrumentation, `SimpleMeterRegistry` hữu ích ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khởi động hẳn một Prometheus server test"
+            explanation: "`SimpleMeterRegistry` chạy hoàn toàn in-memory trong tiến trình JVM, không khởi chạy container hay Prometheus server."
+          - id: B
+            answer: "Chạy toàn bộ truy vấn PromQL trong unit test"
+            explanation: "`SimpleMeterRegistry` là registry tối giản trong bộ nhớ của Micrometer, không chứa engine thực thi ngôn ngữ PromQL."
+          - id: C
+            answer: "Đọc meter và số đo ngay trong unit test"
+            explanation: "Chính xác. `SimpleMeterRegistry` lưu các meter ngay trong bộ nhớ mà không cần backend ngoài, giúp unit test dùng `registry.get(...).counter().count()` kiểm tra nhanh và deterministic."
+          - id: D
+            answer: "Tự cấu hình Alertmanager receiver giả lập"
+            explanation: "`SimpleMeterRegistry` chỉ hỗ trợ kiểm thử đăng ký và ghi nhận số liệu meter, không mô phỏng Alertmanager."
+        correctAnswerId: C
+      - index: 5
+        question: "Muốn xác minh `Counter` tăng hai lần trong test, nên assert dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giá trị `count()` sau hai lần increment"
+            explanation: "Chính xác. Trong Micrometer API, `Counter` cung cấp phương thức `count()` (kiểu `double`) trả về tổng giá trị đã tăng sau các lần gọi `increment()`."
+          - id: B
+            answer: "Giá trị `activeTasks()` sau hai lần increment"
+            explanation: "`activeTasks()` là phương thức của `LongTaskTimer` để xem số tác vụ đang chạy, không tồn tại trên `Counter`."
+          - id: C
+            answer: "Giá trị `totalTime()` sau hai lần increment"
+            explanation: "`totalTime(TimeUnit)` thuộc về `Timer`, không phải phương thức của `Counter`."
+          - id: D
+            answer: "Giá trị `max()` sau hai lần increment"
+            explanation: "`max()` xuất hiện trên `Timer`, `DistributionSummary` hoặc `LongTaskTimer`, không có trên `Counter`."
+        correctAnswerId: A
+      - index: 6
+        question: "Muốn test `Timer` đã ghi một lần đo thành công, nên kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`count()` tăng và `totalTime()` có giá trị"
+            explanation: "Chính xác. Sau khi ghi nhận một phép đo vào `Timer`, `timer.count()` tăng thêm 1 và `timer.totalTime(TimeUnit)` phản ánh tổng thời lượng đã đo được."
+          - id: B
+            answer: "`count()` giảm và `totalTime()` giữ nguyên"
+            explanation: "Cả `count()` lẫn `totalTime()` của `Timer` đều tăng đơn điệu khi có phép đo mới chứ không giảm."
+          - id: C
+            answer: "`count()` giữ nguyên và `activeTasks()` tăng"
+            explanation: "Với `Timer` thông thường (không phải `LongTaskTimer`), `count()` phải tăng sau khi hoàn tất ghi nhận và `Timer` không dùng `activeTasks()`."
+          - id: D
+            answer: "`count()` về không và `max()` chưa được tạo"
+            explanation: "Nếu ghi một lần đo thành công mà `count()` vẫn bằng 0 thì việc instrumentation đã không chạy đúng."
+        correctAnswerId: A
+      - index: 7
+        question: "Khi thêm metric mới vào ứng dụng, kiểm thử cardinality nên tập trung vào điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số lượng response header trên HTTP client"
+            explanation: "Số lượng HTTP response header không quyết định số lượng time series sinh ra trong `MeterRegistry`."
+          - id: B
+            answer: "Số dòng cấu hình được khai báo trong YAML"
+            explanation: "Độ dài file YAML không phản ánh số lượng chuỗi thời gian động được đăng ký khi có nhiều user và request khác nhau."
+          - id: C
+            answer: "Số bộ giá trị tag sinh ra khi tải thực thay đổi"
+            explanation: "Chính xác. Cần kiểm tra xem khi input, URI, mã lỗi hoặc lượng người dùng biến thiên dưới tải thực, số lượng tổ hợp `Tag` (số series trong `registry.getMeters()`) có bị phình không kiểm soát hay không."
+          - id: D
+            answer: "Độ dài chuỗi tên biến Java trong từng lớp"
+            explanation: "Tên biến nội bộ trong mã nguồn Java không xuất hiện trong `Meter.Id` và không ảnh hưởng tới cardinality."
+        correctAnswerId: C
+      - index: 8
+        question: "Khi latency p99 xấu nhưng latency trung bình ổn, nên diễn giải thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tất cả histogram bucket đều đã bị xóa"
+            explanation: "Nếu tất cả histogram bucket bị xóa thì không thể tính được giá trị p99 từ histogram."
+          - id: B
+            answer: "Toàn bộ request đều chậm tương đương nhau"
+            explanation: "Nếu toàn bộ request đều chậm như nhau thì giá trị latency trung bình cũng phải tăng cao tương ứng với p99."
+          - id: C
+            answer: "Các counter chắc chắn bị reset khi server chạy"
+            explanation: "Reset counter không tự tạo ra sự phân kỳ giữa latency trung bình thấp và p99 cao."
+          - id: D
+            answer: "Một nhóm nhỏ request chậm bị trung bình che khuất"
+            explanation: "Chính xác. Phần lớn request vẫn chạy nhanh nên kéo giá trị trung bình xuống thấp, nhưng 1% request chậm ở phần đuôi (do GC pause, lock contention, cold cache hoặc retry) làm p99 tăng vọt."
+        correctAnswerId: D

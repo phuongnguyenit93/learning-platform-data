@@ -1,0 +1,883 @@
+quiz:
+  - groupID: 1
+    groupName: "Cơ sở mật mã trong TLS"
+    questions:
+      - index: 0
+        question: "TLS bảo vệ một kết nối HTTPS bằng các thuộc tính bảo mật cốt lõi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bí mật nội dung, toàn vẹn thông điệp và xác thực đầu xa."
+            explanation: "Đúng. TLS cung cấp 3 bảo đảm nền tảng: tính bí mật (confidentiality qua mã hóa đối xứng), tính toàn vẹn (integrity qua AEAD/MAC chống sửa đổi) và tính xác thực (authentication qua chứng thư X.509 và chữ ký số)."
+          - id: B
+            answer: "Mã hóa nội dung nhưng không bảo vệ thông điệp khỏi sửa đổi."
+            explanation: "Sai. Nếu chỉ mã hóa mà không kiểm tra toàn vẹn (AEAD/MAC), kẻ tấn công vẫn có thể chèn hoặc chỉnh sửa bit trên bản mã (malleability)."
+          - id: C
+            answer: "Xác minh server nhưng không thiết lập khóa mã hóa lưu lượng."
+            explanation: "Sai. Sau khi xác minh server trong handshake, TLS luôn dẫn xuất khóa phiên để mã hóa toàn bộ dữ liệu ứng dụng (không chỉ xác minh rồi gửi rõ)."
+          - id: D
+            answer: "Bảo đảm độ tin cậy TCP và sửa lỗi khi gói mạng bị mất."
+            explanation: "Sai. Độ tin cậy truyền gói và truyền lại khi mất gói là vai trò của tầng Transport (TCP), không phải chức năng của TLS."
+        correctAnswerId: A
+      - index: 1
+        question: "Sau handshake TLS, dữ liệu ứng dụng thường được mã hóa theo cơ chế khóa nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khóa công khai server được dùng trực tiếp cho mọi TLS record."
+            explanation: "Sai. Mật mã bất đối xứng (RSA/ECDSA) quá chậm và không phù hợp để mã hóa khối lượng lớn record dữ liệu ứng dụng trực tiếp."
+          - id: B
+            answer: "Khóa riêng root CA được client dùng cho mọi bản tin gửi đi."
+            explanation: "Sai. Khóa riêng của Root CA được giữ bí mật tuyệt đối để ký chứng thư CA cấp dưới, không bao giờ nằm trên client hay dùng để mã hóa lưu lượng."
+          - id: C
+            answer: "Khóa riêng DNS resolver được cấp theo từng tên miền truy cập."
+            explanation: "Sai. DNS resolver không nắm giữ hay cấp khóa mã hóa cho phiên TLS."
+          - id: D
+            answer: "Khóa đối xứng dẫn xuất riêng cho lưu lượng của phiên TLS."
+            explanation: "Đúng. Mật mã bất đối xứng chỉ dùng trong pha bắt tay (xác thực/trao đổi khóa), sau đó hai bên dẫn xuất khóa đối xứng phiên (traffic keys) riêng biệt cho từng chiều để mã hóa/giải mã dữ liệu ứng dụng ở tốc độ cao."
+        correctAnswerId: D
+      - index: 2
+        question: "Server ký một thông điệp bằng khóa riêng; phía client kiểm tra chữ ký bằng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khóa công khai ứng với khóa riêng đã dùng ký."
+            explanation: "Đúng. Trong mật mã khóa công khai (chữ ký số như ECDSA/RSA-PSS), bên sở hữu khóa riêng ký thông điệp và bất kỳ client nào có khóa công khai tương ứng (lấy từ chứng thư X.509 đã xác minh) đều kiểm chứng được chữ ký."
+          - id: B
+            answer: "Khóa riêng của CA tạo ra chứng thư cho máy chủ TLS."
+            explanation: "Sai. Client không bao giờ có khóa riêng của CA; client chỉ dùng khóa công khai của CA để kiểm tra chữ ký trên chứng thư chứ không kiểm tra chữ ký handshake của server."
+          - id: C
+            answer: "Khóa đối xứng tạo cho dữ liệu ứng dụng sau bắt tay."
+            explanation: "Sai. Khóa đối xứng phiên dùng cho AEAD record layer, không dùng để kiểm tra chữ ký số bất đối xứng."
+          - id: D
+            answer: "Khóa bí mật do browser gắn với hostname trong DNS."
+            explanation: "Sai. Trình duyệt không lấy khóa bí mật từ DNS gắn với hostname để kiểm tra chữ ký TLS."
+        correctAnswerId: A
+      - index: 3
+        question: "Bản thân hàm băm SHA-256 mang lại chức năng mật mã nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bản mã khôi phục được nhờ dùng khóa riêng của server."
+            explanation: "Sai. Hàm băm mật mã là hàm một chiều (one-way / preimage-resistant), không thể giải ngược ra bản rõ gốc như thuật toán mã hóa."
+          - id: B
+            answer: "Chữ ký điện tử xác định người gửi mà không cần khóa."
+            explanation: "Sai. Chỉ hàm băm thuần không có khóa bí mật hay cặp khóa bất đối xứng thì ai cũng tính được mã băm giống nhau, nên không xác định được người gửi như chữ ký số."
+          - id: C
+            answer: "Khóa phiên ngẫu nhiên gửi công khai mà vẫn được bảo mật."
+            explanation: "Sai. SHA-256 không phải cơ chế trao đổi khóa công khai để bảo mật khóa phiên."
+          - id: D
+            answer: "Digest để nhận biết thay đổi, không mã hóa thông điệp."
+            explanation: "Đúng. SHA-256 tạo chuỗi tóm tắt (digest) độ dài cố định 256-bit giúp phát hiện mọi thay đổi dù chỉ 1 bit trên dữ liệu đầu vào (collision/tamper detection), chứ không thực hiện mã hóa che giấu nội dung."
+        correctAnswerId: D
+      - index: 4
+        question: "Tại sao TLS dùng AEAD như AES-GCM để mã hóa bản ghi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo chữ ký CA cho chứng thư trước khi mã hóa bản ghi."
+            explanation: "Sai. Chữ ký CA nằm trên chứng thư X.509 trước lúc kết nối, không do AEAD tạo ra cho từng bản ghi."
+          - id: B
+            answer: "Giấu nội dung và kiểm tra sửa đổi bằng authentication tag."
+            explanation: "Đúng. Thuật toán AEAD (Authenticated Encryption with Associated Data) vừa mã hóa giữ bí mật payload, vừa sinh authentication tag bảo vệ toàn vẹn cả bản mã lẫn dữ liệu liên kết (record header/sequence), giúp phát hiện giả mạo tức thì."
+          - id: C
+            answer: "Đảm bảo mọi IP packet được router gửi đúng thứ tự."
+            explanation: "Sai. Thứ tự các IP packet do TCP Sequence Number quản lý, không phải chức năng của AEAD."
+          - id: D
+            answer: "Cấp khóa riêng X.509 mới trước mỗi application record."
+            explanation: "Sai. AEAD dùng khóa đối xứng phiên (traffic key), không cấp khóa riêng X.509 mới cho mỗi bản ghi."
+        correctAnswerId: B
+      - index: 5
+        question: "ECDHE dùng khóa trao đổi tạm thời trong TLS hỗ trợ đặc tính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khôi phục khóa phiên cũ từ certificate do CA đã phát hành."
+            explanation: "Sai. Khóa phiên không bao giờ được khôi phục từ certificate; mỗi phiên ECDHE sinh cặp khóa tạm thời mới."
+          - id: B
+            answer: "Forward secrecy dù khóa server dài hạn bị lộ về sau."
+            explanation: "Đúng. ECDHE (Elliptic Curve Diffie-Hellman Ephemeral) tạo cặp khóa trao đổi tạm thời cho từng phiên rồi hủy sau handshake, bảo đảm Forward Secrecy (PFS): ngay cả khi khóa riêng dài hạn trên chứng thư server bị lộ sau này, kẻ nghe lén vẫn không giải mã được lưu lượng cũ đã ghi lại."
+          - id: C
+            answer: "Tái sử dụng khóa phiên lâu dài mà không cần bắt tay lại."
+            explanation: "Sai. Tái sử dụng khóa phiên không bắt tay lại là chức năng của Session Resumption (PSK/ticket), không phải ECDHE."
+          - id: D
+            answer: "Thay việc kiểm tra hostname bằng chứng thực DNS server."
+            explanation: "Sai. ECDHE chỉ thực hiện thỏa thuận khóa; client vẫn phải xác thực chứng thư và hostname như bình thường."
+        correctAnswerId: B
+      - index: 6
+        question: "Dùng trùng nonce với cùng khóa khi mã hóa AES-GCM có thể gây tác hại gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giảm khả năng cache chứng thư và tăng truy vấn OCSP."
+            explanation: "Sai. Trùng nonce là lỗi mật mã nghiêm trọng ở tầng record chứ không liên quan đến cache chứng thư hay OCSP."
+          - id: B
+            answer: "Khiến server phải cấp lại chứng thư trước hạn NotAfter."
+            explanation: "Sai. Không tự động ép cấp lại chứng thư trước hạn NotAfter."
+          - id: C
+            answer: "Lộ thông tin và làm yếu nghiêm trọng bảo đảm toàn vẹn."
+            explanation: "Đúng. AES-GCM hoạt động như stream cipher (CTR mode) kết hợp GHASH: nếu dùng lại cùng cặp (key, nonce) cho hai bản ghi khác nhau, kẻ tấn công có thể XOR hai bản mã để thu XOR hai bản rõ và thậm chí khôi phục khóa xác thực GHASH để giả mạo bản tin."
+          - id: D
+            answer: "Làm tăng số lần gửi lại TCP dù đường truyền không nghẽn."
+            explanation: "Sai. Lỗi trùng nonce không tạo thêm việc truyền lại ở tầng TCP."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Chứng chỉ X.509, Chuỗi tin cậy và Xác thực danh tính"
+    questions:
+      - index: 0
+        question: "Trong chứng thư X.509 công khai của server, loại thông tin nào cần có?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khóa công khai, định danh và chữ ký của bên phát hành."
+            explanation: "Đúng. Chứng thư X.509 công khai gắn kết khóa công khai của máy chủ với thông tin định danh (Subject/SAN, thời hạn hiệu lực, Key Usage) và được xác nhận bằng chữ ký số của bên phát hành (Issuer CA)."
+          - id: B
+            answer: "Khóa riêng cùng mật khẩu truy cập máy chủ đang chạy."
+            explanation: "Sai. Khóa riêng (private key) và mật khẩu tuyệt đối phải giữ bí mật trên máy chủ, không bao giờ nằm trong chứng thư công khai."
+          - id: C
+            answer: "Traffic secret để client giải mã dữ liệu của các phiên khác."
+            explanation: "Sai. Traffic secret được sinh động cho từng phiên sau handshake, không chứa trong chứng thư tĩnh."
+          - id: D
+            answer: "Bộ khóa mã hóa đối xứng chung cho toàn bộ trình duyệt."
+            explanation: "Sai. Chứng thư X.509 chứa khóa công khai bất đối xứng của server, không chứa khóa đối xứng dùng chung cho trình duyệt."
+        correctAnswerId: A
+      - index: 1
+        question: "Để khớp hostname khi truy cập HTTPS, client hiện đại kiểm tra phần nào của certificate?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên nhà cấp phát được ghi ở trường Issuer Common Name."
+            explanation: "Sai. Issuer Common Name ghi tên tổ chức cấp phát chứng thư (CA), không phải tên miền của website đang truy cập."
+          - id: B
+            answer: "Địa chỉ IP client trùng với serial number của certificate."
+            explanation: "Sai. Serial number là mã định danh chứng thư do CA cấp, không liên quan đến IP của client."
+          - id: C
+            answer: "Tên DNS khớp trong trường Subject Alternative Name."
+            explanation: "Đúng. Theo RFC 6125 và chuẩn trình duyệt hiện đại (CAB Forum Baseline Requirements), client so khớp tên miền truy cập với danh sách dNSName/iPAddress trong phần mở rộng Subject Alternative Name (SAN)."
+          - id: D
+            answer: "Organization ghi đúng tên doanh nghiệp quản lý website."
+            explanation: "Sai. Trường Organization (O) chứa tên pháp nhân (nếu có trong OV/EV), không dùng để khớp hostname URL."
+        correctAnswerId: C
+      - index: 2
+        question: "Nếu certificate có DNS SAN và CN khác với hostname đang kết nối, điều gì quyết định kiểm tra tên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hostname được so với CN ngay cả khi SAN đã chứa DNS name."
+            explanation: "Sai. Từ lâu các trình duyệt và thư viện TLS hiện đại không quay lại chấp nhận CN khi phần mở rộng SAN đã tồn tại."
+          - id: B
+            answer: "Hostname được so với Organization của bên sở hữu khóa."
+            explanation: "Sai. Trường Organization không dùng để khớp tên miền kỹ thuật khi kết nối HTTPS."
+          - id: C
+            answer: "Hostname được so với SAN, không ưu tiên CN thay cho SAN."
+            explanation: "Đúng. Theo quy tắc RFC 6125 / RFC 9110, khi chứng thư có trường SAN (Subject Alternative Name), client bắt buộc phải đối chiếu hostname với SAN và bỏ qua Common Name (CN); hơn nữa hầu hết client hiện đại từ chối chứng thư nếu thiếu SAN."
+          - id: D
+            answer: "Hostname được so với Issuer của CA ký chứng thư server."
+            explanation: "Sai. Issuer là tên CA cấp phát chứ không phải tên máy chủ đích."
+        correctAnswerId: C
+      - index: 3
+        question: "Chuỗi chứng thư thông thường nối leaf, intermediate và root ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Leaf do intermediate ký; chuỗi dẫn tới root được tin cậy."
+            explanation: "Đúng. Trong PKI phân cấp: Root CA nằm trong trust store của client ký chứng thư Intermediate CA, còn Intermediate CA ký chứng thư Leaf của server; client kiểm tra ngược chữ ký từ Leaf qua Intermediate tới Root tin cậy."
+          - id: B
+            answer: "Root do leaf ký; intermediate lưu khóa riêng cho client."
+            explanation: "Sai. Chiều ký bị đảo ngược hoàn toàn và intermediate certificate không chứa khóa riêng để gửi cho client."
+          - id: C
+            answer: "Intermediate ký root; leaf chỉ chứa khóa đối xứng của TLS."
+            explanation: "Sai. Intermediate không ký Root CA và leaf certificate chứa khóa công khai bất đối xứng chứ không chứa khóa đối xứng."
+          - id: D
+            answer: "Leaf do DNS resolver ký; root được lấy từ gói TCP SYN."
+            explanation: "Sai. DNS resolver không ký leaf certificate và Root CA không lấy từ gói TCP SYN."
+        correctAnswerId: A
+      - index: 4
+        question: "Server quên gửi intermediate cần thiết khi gửi certificate chain. Lỗi nào có thể xuất hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Client không phân giải được DNS A của hostname server."
+            explanation: "Sai. Phân giải DNS xảy ra trước khi kết nối TCP/TLS nên không bị ảnh hưởng bởi thiếu intermediate certificate."
+          - id: B
+            answer: "Client không thể bắt tay TCP vì SYN-ACK thiếu timestamp."
+            explanation: "Sai. Bắt tay TCP hoàn tất trước khi trao đổi thông điệp TLS Certificate."
+          - id: C
+            answer: "Client không xây được chuỗi chữ ký tới trust anchor."
+            explanation: "Đúng. Trust store của client thường chỉ chứa Root CA chứ không chứa sẵn mọi Intermediate CA; nếu server chỉ gửi leaf mà quên kèm intermediate, client (như curl, OpenSSL, Java) không nối được chuỗi chữ ký về trust anchor và báo lỗi unable to get local issuer certificate / PKIX path building failed."
+          - id: D
+            answer: "Client không tính được subnet mask cho địa chỉ IP đích."
+            explanation: "Sai. Subnet mask thuộc cấu hình IP cục bộ, không liên quan đến TLS certificate chain."
+        correctAnswerId: C
+      - index: 5
+        question: "Trust store chứa root CA có vai trò gì khi xác thực HTTPS?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cung cấp trust anchor để client kiểm tra chain đã nhận."
+            explanation: "Đúng. Trust store (của hệ điều hành, trình duyệt hoặc JVM cacerts) chứa danh sách các Root CA tin cậy (trust anchors) làm điểm neo gốc để kiểm tra chữ ký đầu chuỗi chứng thư mà server gửi về."
+          - id: B
+            answer: "Cung cấp private key server để client giải mã dữ liệu TLS."
+            explanation: "Sai. Trust store chỉ chứa chứng thư công khai của các Root CA đáng tin cậy, không chứa private key của server."
+          - id: C
+            answer: "Cung cấp địa chỉ IP router mà server phải gửi gói tin."
+            explanation: "Sai. Trust store không lưu địa chỉ IP của router."
+          - id: D
+            answer: "Cung cấp session ticket chung cho các tên miền cùng CA."
+            explanation: "Sai. Session ticket là bí mật nội bộ của server dùng cho resumption, không nằm trong trust store."
+        correctAnswerId: A
+      - index: 6
+        question: "Đồng hồ client chậm khiến ngày hiện tại sớm hơn NotBefore của certificate. Điều gì xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Client tự tăng NotAfter và tiếp tục xác thực certificate."
+            explanation: "Sai. Client không thể tự sửa mốc thời hạn đã được CA ký số trong chứng thư."
+          - id: B
+            answer: "Server tự phát hành certificate mới để khớp giờ client."
+            explanation: "Sai. Server không tự cấp lại chứng thư chỉ vì đồng hồ một client bị sai."
+          - id: C
+            answer: "DNS resolver đổi bản ghi A để khắc phục sai lệch thời gian."
+            explanation: "Sai. DNS resolver không xử lý sai lệch đồng hồ hệ thống của client."
+          - id: D
+            answer: "Client có thể từ chối vì chứng thư chưa bắt đầu hiệu lực."
+            explanation: "Đúng. Client kiểm tra thời điểm hiện tại theo đồng hồ cục bộ phải nằm trong khoảng [NotBefore, NotAfter]; nếu đồng hồ client bị chạy chậm lùi về trước mốc NotBefore, client sẽ báo lỗi chứng thư chưa có hiệu lực (not yet valid)."
+        correctAnswerId: D
+      - index: 7
+        question: "Extended Key Usage với giá trị serverAuth trong certificate dùng để thể hiện gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quyền của chứng thư được phép ký mọi chứng thư root."
+            explanation: "Sai. Quyền ký chứng thư CA con phụ thuộc vào phần mở rộng Basic Constraints (CA:TRUE) và Key Usage (keyCertSign), không phải serverAuth."
+          - id: B
+            answer: "Dấu hiệu certificate chứa private key của bên phát hành."
+            explanation: "Sai. EKU không chỉ báo việc chứng thư chứa private key của CA."
+          - id: C
+            answer: "Mục đích sử dụng chứng thư cho xác thực máy chủ."
+            explanation: "Đúng. Extended Key Usage (EKU) giới hạn mục đích sử dụng hợp lệ của khóa công khai trong chứng thư; giá trị id-kp-serverAuth cho phép dùng chứng thư đó để xác thực máy chủ TLS (khác với clientAuth cho client mTLS hay codeSigning)."
+          - id: D
+            answer: "Quyền lưu lượng HTTPS được bỏ kiểm tra toàn vẹn bản ghi."
+            explanation: "Sai. EKU không cho phép bỏ qua bước kiểm tra toàn vẹn bản ghi AEAD."
+        correctAnswerId: C
+      - index: 8
+        question: "Với SAN là *.example.com, hostname nào khớp wildcard thông thường?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "example.com, là tên ở gốc không có nhãn phụ nào."
+            explanation: "Sai. Chứng thư wildcard *.example.com không khớp với tên miền gốc (apex domain) example.com trừ khi example.com được liệt kê riêng thêm trong SAN."
+          - id: B
+            answer: "a.b.example.com, chứa hai nhãn bên dưới example.com."
+            explanation: "Sai. Theo quy tắc RFC 6125, dấu * chỉ khớp duy nhất một nhãn (single label) ở phần trái nhất, nên không khớp với tên miền hai cấp con như a.b.example.com."
+          - id: C
+            answer: "api.example.com, tức một nhãn nằm dưới example.com."
+            explanation: "Đúng. Wildcard *.example.com khớp chính xác với các subdomain một cấp nằm trực tiếp dưới example.com như api.example.com hay www.example.com."
+          - id: D
+            answer: "api.example.net, dùng vùng example.net hoàn toàn khác."
+            explanation: "Sai. api.example.net khác hẳn tên miền gốc example.com nên không bao giờ khớp."
+        correctAnswerId: C
+      - index: 9
+        question: "OCSP và CRL hỗ trợ kiểm tra khía cạnh nào trong xác thực certificate?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tình trạng đường TCP có đang bị packet loss hoặc reset."
+            explanation: "Sai. Packet loss và TCP reset thuộc tầng Transport, không phải chức năng của OCSP/CRL."
+          - id: B
+            answer: "Tình trạng bộ mã TLS có được server chọn sau key share."
+            explanation: "Sai. Bộ mã TLS do ServerHello chọn trong handshake, không qua OCSP/CRL."
+          - id: C
+            answer: "Tình trạng DNS resolver có giữ bản ghi A trong cache."
+            explanation: "Sai. Cache DNS bản ghi A không liên quan đến OCSP/CRL."
+          - id: D
+            answer: "Tình trạng chứng thư có bị thu hồi trước ngày hết hạn."
+            explanation: "Đúng. CRL (Certificate Revocation List) và OCSP (Online Certificate Status Protocol, cùng cơ chế OCSP stapling) giúp client kiểm tra xem một chứng thư chưa hết hạn có bị CA thu hồi sớm (ví dụ do lộ khóa riêng) hay không."
+        correctAnswerId: D
+      - index: 10
+        question: "Client kết nối web.example.com, nhưng cert SAN chỉ có api.example.com. Cách xử lý đúng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tin cậy certificate vì chữ ký root CA vẫn còn hiệu lực."
+            explanation: "Sai. Chữ ký Root CA hợp lệ chỉ chứng minh cert đó thật sự do CA cấp cho api.example.com, không chứng minh máy chủ đó là web.example.com."
+          - id: B
+            answer: "Chấp nhận nếu web và api cùng trả về một địa chỉ IPv4."
+            explanation: "Sai. Hai tên miền dùng chung một IP không làm tên api.example.com thay thế được cho web.example.com khi xác thực danh tính TLS."
+          - id: C
+            answer: "Thay bản ghi DNS CNAME rồi bỏ bước xác thực hostname."
+            explanation: "Sai. Đổi CNAME hay bỏ kiểm tra hostname làm mất lớp phòng vệ chống tấn công mạo danh/MITM."
+          - id: D
+            answer: "Từ chối tên không khớp và cấp cert đúng hostname."
+            explanation: "Đúng. Client phải từ chối kết nối vì lỗi không khớp hostname (hostname mismatch), và quản trị viên phải cấp/gắn chứng thư có chứa web.example.com (hoặc *.example.com) trong trường SAN."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Quá trình Handshake TLS 1.3, SNI/ALPN và Dẫn xuất khóa"
+    questions:
+      - index: 0
+        question: "Một server dùng nhiều chứng thư trên một IP và port 443. SNI giúp server làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấp địa chỉ IP riêng cho mỗi tên miền được client yêu cầu."
+            explanation: "Sai. SNI không cấp thêm địa chỉ IP riêng cho từng tên miền mà chính là giải pháp cho nhiều tên miền dùng chung một IP."
+          - id: B
+            answer: "Chọn chứng thư theo tên host client gửi trong ClientHello."
+            explanation: "Đúng. Extension SNI (Server Name Indication) cho phép client gửi rõ tên miền đang muốn kết nối ngay trong bản tin ClientHello đầu tiên, giúp server chọn đúng chứng thư và cấu hình TLS tương ứng trước khi mã hóa phản hồi."
+          - id: C
+            answer: "Chọn phiên bản HTTP bằng cách đọc header Host của request."
+            explanation: "Sai. Header Host của HTTP chỉ được gửi sau khi TLS handshake đã hoàn tất (bên trong luồng mã hóa), nên quá muộn để server chọn chứng thư lúc bắt tay."
+          - id: D
+            answer: "Tự chuyển mỗi luồng HTTPS qua một cổng TCP khác nhau."
+            explanation: "Sai. Tất cả tên miền vẫn kết nối vào chung một cổng 443 nhờ SNI."
+        correctAnswerId: B
+      - index: 1
+        question: "ALPN được dùng trong kết nối TLS để thống nhất thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Địa chỉ IP do DNS A trả về trước khi bắt đầu TCP SYN."
+            explanation: "Sai. Phân giải IP từ DNS hoàn tất trước khi kết nối TCP/TLS bắt đầu."
+          - id: B
+            answer: "Thuật toán cấp phát MAC của switch đang nối với client."
+            explanation: "Sai. ALPN là TLS extension ở lớp trên, không liên quan đến địa chỉ MAC của switch."
+          - id: C
+            answer: "Số lượng router nằm giữa client và hostname của server."
+            explanation: "Sai. Số lượng router trung gian không được thương lượng qua ALPN."
+          - id: D
+            answer: "Giao thức ứng dụng như h2 hoặc http/1.1 của phiên kết nối."
+            explanation: "Đúng. ALPN (Application-Layer Protocol Negotiation) thương lượng giao thức tầng ứng dụng sẽ chạy trên kênh TLS (như h2 cho HTTP/2 hoặc http/1.1) ngay trong handshake để tránh tốn thêm lượt trao đổi sau khi bắt tay."
+        correctAnswerId: D
+      - index: 2
+        question: "ClientHello của TLS 1.3 thường mang các thông tin thương lượng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phiên bản, cipher suites và key share client đề xuất."
+            explanation: "Đúng. Để rút ngắn handshake xuống 1-RTT trong TLS 1.3, ClientHello gửi sẵn phiên bản hỗ trợ (supported_versions), danh sách cipher suites, nhóm đường cong/key share (key_share) dự đoán cùng các extension như SNI, ALPN, signature algorithms."
+          - id: B
+            answer: "Khóa riêng của server cùng dữ liệu HTTP cần mã hóa ngay."
+            explanation: "Sai. Client không bao giờ có khóa riêng của server và cũng chưa gửi dữ liệu HTTP mới khi chưa có key share server (trừ trường hợp 0-RTT PSK)."
+          - id: C
+            answer: "Chứng thư root của máy khách và tất cả TCP sequence number."
+            explanation: "Sai. Client không gửi danh sách Root CA hay toàn bộ TCP sequence number trong ClientHello."
+          - id: D
+            answer: "Lệnh xác minh certificate chain đã hoàn thành tại server."
+            explanation: "Sai. Lệnh xác minh certificate chain của server không thể nằm trong ClientHello khởi đầu."
+        correctAnswerId: A
+      - index: 3
+        question: "ServerHello trong một handshake TLS 1.3 thường có vai trò nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi dữ liệu HTTP đã mã hóa trước khi client chọn suite."
+            explanation: "Sai. Server không gửi dữ liệu HTTP trước khi chọn bộ mã hóa và hoàn tất xác lập khóa handshake."
+          - id: B
+            answer: "Chọn bộ thông số và cung cấp key share phía máy chủ."
+            explanation: "Đúng. ServerHello chốt phiên bản TLS 1.3, chọn một cipher suite tương thích và gửi key_share công khai tạm thời phía server; từ đây hai bên tính được ngay handshake traffic keys để mã hóa các thông điệp handshake tiếp theo."
+          - id: C
+            answer: "Chuyển kết nối TCP đã tạo thành kênh UDP mới cho client."
+            explanation: "Sai. TLS 1.3 chạy trên TCP vẫn giữ nguyên kết nối TCP (không tự chuyển sang UDP); chạy trên UDP là DTLS hoặc QUIC."
+          - id: D
+            answer: "Công bố khóa riêng root CA để client kiểm tra chứng thư."
+            explanation: "Sai. Khóa riêng của Root CA không bao giờ được server gửi hay công bố."
+        correctAnswerId: B
+      - index: 4
+        question: "CertificateVerify của server trong TLS 1.3 chứng minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Server có thể phân giải DNS A của tên miền yêu cầu kết nối."
+            explanation: "Sai. Khả năng phân giải DNS không liên quan đến thông điệp CertificateVerify."
+          - id: B
+            answer: "Server đã lưu đầy đủ bản ghi TCP ACK của mọi request HTTPS."
+            explanation: "Sai. CertificateVerify không chứa bản ghi TCP ACK của các request HTTP."
+          - id: C
+            answer: "Server sở hữu private key qua chữ ký trên handshake transcript."
+            explanation: "Đúng. Trong TLS 1.3, server dùng khóa riêng tương ứng với khóa công khai trong chứng thư vừa gửi để ký lên toàn bộ lịch sử băm các thông điệp handshake (handshake transcript), chứng minh server thực sự sở hữu private key chứ không chỉ sao chép cert công khai của người khác."
+          - id: D
+            answer: "Server gửi private key trong certificate để client đọc được."
+            explanation: "Sai. Private key luôn được giữ bí mật tại server, chỉ chữ ký mới được gửi đi trong CertificateVerify."
+        correctAnswerId: C
+      - index: 5
+        question: "Thông điệp Finished của TLS 1.3 giúp xác nhận điều gì giữa hai bên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tính toàn vẹn handshake transcript qua khóa bí mật dẫn xuất."
+            explanation: "Đúng. Finished chứa mã xác thực HMAC (verify_data) tính trên toàn bộ handshake transcript bằng khóa dẫn xuất từ handshake secret, bảo đảm quá trình thương lượng không bị kẻ trung gian (downgrade/MITM) sửa đổi và cả hai bên đã tính ra cùng một tập khóa."
+          - id: B
+            answer: "Giá trị TTL IP sẽ không bị router thay đổi trên đường đi."
+            explanation: "Sai. Trường TTL IP hoàn toàn do các router trung gian trừ đi ở tầng 3, không nằm trong Finished."
+          - id: C
+            answer: "Root CA đã kiểm tra tình trạng thu hồi trước mỗi HTTP request."
+            explanation: "Sai. Finished không phải xác nhận từ Root CA trước mỗi HTTP request."
+          - id: D
+            answer: "Tên miền DNS được giữ nguyên trong cache tới hết phiên TLS."
+            explanation: "Sai. Finished không điều khiển cache DNS của client hay resolver."
+        correctAnswerId: A
+      - index: 6
+        question: "HKDF trong TLS 1.3 được dùng để đạt mục đích nào về khóa?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ký certificate X.509 bằng khóa đối xứng của trình duyệt."
+            explanation: "Sai. Ký chứng thư X.509 sử dụng thuật toán chữ ký số bất đối xứng của CA, không dùng HKDF với khóa trình duyệt."
+          - id: B
+            answer: "Tạo địa chỉ IP và cổng TCP mới cho từng application record."
+            explanation: "Sai. HKDF không tạo địa chỉ IP hay cổng TCP."
+          - id: C
+            answer: "Mã hóa DNS A record trước khi gửi qua liên kết Ethernet."
+            explanation: "Sai. HKDF không mã hóa bản ghi DNS A trên Ethernet."
+          - id: D
+            answer: "Dẫn xuất secrets và traffic keys từ bí mật của handshake."
+            explanation: "Đúng. TLS 1.3 sử dụng HKDF (HMAC-based Key Derivation Function gồm bước Extract và Expand) để tách và mở rộng bí mật chung từ (EC)DHE/PSK thành cây khóa theo từng giai đoạn: early secret, handshake secret, master secret và các application traffic keys riêng cho chiều gửi/nhận."
+        correctAnswerId: D
+      - index: 7
+        question: "Bộ mã hóa nào phù hợp cho record protection trong TLS 1.3?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "AEAD như AES-GCM hoặc ChaCha20-Poly1305 dùng cho bản ghi."
+            explanation: "Đúng. TLS 1.3 bắt buộc sử dụng các bộ mã AEAD an toàn hiện đại (như TLS_AES_128_GCM_SHA256, TLS_AES_256_GCM_SHA384 hoặc TLS_CHACHA20_POLY1305_SHA256) để bảo vệ tầng bản ghi."
+          - id: B
+            answer: "RSA key transport kết hợp RC4 để mã hóa record trực tiếp."
+            explanation: "Sai. Cả RSA key transport và RC4 đều đã bị loại bỏ hoàn toàn khỏi chuẩn TLS 1.3 vì không an toàn."
+          - id: C
+            answer: "CBC 3DES không có kiểm tra toàn vẹn của phần bản mã."
+            explanation: "Sai. Chế độ CBC cũ (như 3DES-CBC) không được hỗ trợ trong TLS 1.3 vì dễ dính các tấn công padding oracle và không phải AEAD."
+          - id: D
+            answer: "RSA công khai mã hóa từng HTTP body mà không sinh session key."
+            explanation: "Sai. TLS 1.3 không dùng RSA công khai để mã hóa trực tiếp từng HTTP body."
+        correctAnswerId: A
+      - index: 8
+        question: "Trong TLS 1.2, static RSA key transport có yếu điểm nào so với ECDHE?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi phiên TLS 1.2 bắt buộc bỏ qua kiểm tra hostname."
+            explanation: "Sai. Việc kiểm tra hostname trên chứng thư vẫn thực hiện bình thường dù dùng RSA key transport."
+          - id: B
+            answer: "Không có forward secrecy nếu khóa riêng server bị lộ."
+            explanation: "Đúng. Với static RSA key transport trong TLS 1.2, client mã hóa premaster secret bằng khóa công khai tĩnh của chứng thư server; nếu khóa riêng server bị lộ trong tương lai, kẻ tấn công từng nghe lén lưu lượng trước đó có thể giải mã lại toàn bộ các phiên cũ (không có forward secrecy)."
+          - id: C
+            answer: "Bản ghi certificate không dùng được với chữ ký SHA-256."
+            explanation: "Sai. Chứng thư dùng cho static RSA vẫn dùng chữ ký SHA-256 bình thường."
+          - id: D
+            answer: "Client không thể dùng DNS AAAA để kết nối đến server."
+            explanation: "Sai. Thuật toán trao đổi khóa không cản trở việc kết nối qua IPv6 từ bản ghi DNS AAAA."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "mTLS, Session Resumption, 0-RTT và Record Layer"
+    questions:
+      - index: 0
+        question: "mTLS khác TLS chỉ xác thực máy chủ ở điểm quan trọng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Client gửi khóa riêng cho server để giải mã chứng thư CA."
+            explanation: "Sai. Client giữ bí mật khóa riêng của mình (chỉ dùng để ký CertificateVerify), không bao giờ gửi khóa riêng cho server."
+          - id: B
+            answer: "Server cũng xác thực client qua chứng thư do client cung cấp."
+            explanation: "Đúng. Trong Mutual TLS (mTLS), ngoài việc client xác thực chứng thư của server, server cũng gửi yêu cầu CertificateRequest để client xuất trình chứng thư X.509 của mình và chứng minh quyền sở hữu khóa riêng, tạo xác thực hai chiều."
+          - id: C
+            answer: "Server không cần chứng thư nếu client đã đăng nhập ứng dụng."
+            explanation: "Sai. Server vẫn xuất trình chứng thư để client xác thực server như bình thường."
+          - id: D
+            answer: "Client và server bỏ mã hóa bản ghi sau khi kiểm tra identity."
+            explanation: "Sai. Cả hai bên vẫn tiếp tục mã hóa toàn bộ lưu lượng ở record layer sau khi bắt tay mTLS thành công."
+        correctAnswerId: B
+      - index: 1
+        question: "Khi mTLS đã xác minh danh tính của client, dịch vụ còn cần bước bảo mật nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mặc định cấp quyền quản trị vì certificate có chữ ký CA."
+            explanation: "Sai. Chữ ký CA hợp lệ chỉ xác nhận danh tính chứng thư thuộc về một thực thể hợp lệ (Authentication), không đồng nghĩa thực thể đó có quyền quản trị."
+          - id: B
+            answer: "Gán quyền ghi tự động theo Organization của issuer CA."
+            explanation: "Sai. Không nên mặc nhiên cấp quyền ghi chỉ dựa trên trường Organization mà không có ánh xạ phân quyền cụ thể."
+          - id: C
+            answer: "Bỏ kiểm tra role vì mTLS đã thay thế toàn bộ authorization."
+            explanation: "Sai. mTLS giải quyết xác thực (AuthN), không thay thế lớp phân quyền (AuthZ)."
+          - id: D
+            answer: "Phân quyền theo danh tính để quyết định client được thao tác gì."
+            explanation: "Đúng. Sau khi mTLS xác thực danh tính client (ví dụ qua SAN/URI/CN trên client cert), dịch vụ vẫn phải thực hiện Authorization (RBAC/ABAC/policy) để kiểm tra danh tính đó được phép gọi API hoặc thao tác tài nguyên nào."
+        correctAnswerId: D
+      - index: 2
+        question: "Server muốn tin cậy chứng thư client khi bật mTLS thì phải chuẩn bị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trust store chứa các CA phù hợp để xác minh chuỗi client."
+            explanation: "Đúng. Server phải cấu hình trust store chứa chứng thư Root/Intermediate CA (cấp phát cho các client hợp lệ) để kiểm tra chuỗi chữ ký chứng thư client gửi lên trong bước mTLS handshake."
+          - id: B
+            answer: "DNS resolver có bản ghi PTR chính xác của mọi máy khách."
+            explanation: "Sai. Bản ghi DNS PTR phân giải ngược IP không dùng để xác minh chữ ký chuỗi chứng thư client."
+          - id: C
+            answer: "Router biết MAC address của tất cả browser ở mạng từ xa."
+            explanation: "Sai. Địa chỉ MAC của client mạng từ xa không tới được server qua Internet và không liên quan đến xác thực mTLS."
+          - id: D
+            answer: "Session ticket của TLS được công khai giữa mọi máy khách."
+            explanation: "Sai. Không được công khai session ticket cho mọi client; việc đó phá vỡ bảo mật."
+        correctAnswerId: A
+      - index: 3
+        question: "TLS resumption bằng PSK hoặc ticket được dùng chủ yếu để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ hẳn mã hóa bản ghi vì server đã có lịch sử kết nối."
+            explanation: "Sai. Phiên kết nối lại vẫn dẫn xuất khóa traffic keys mới và mã hóa đầy đủ mọi bản ghi ứng dụng."
+          - id: B
+            answer: "Bắt client gửi private key của server trong ClientHello mới."
+            explanation: "Sai. Không bao giờ gửi private key của server trong ClientHello."
+          - id: C
+            answer: "Giảm chi phí handshake khi kết nối lại theo trạng thái đã tin cậy."
+            explanation: "Đúng. Session resumption dùng bí mật PSK đã thiết lập từ phiên trước (qua NewSessionTicket) để nối lại kết nối nhanh hơn (giảm độ trễ và tải CPU trao đổi khóa bất đối xứng mà vẫn có thể kết hợp ECDHE giữ forward secrecy)."
+          - id: D
+            answer: "Tạo root certificate mới cho mỗi phiên HTTPS được nối lại."
+            explanation: "Sai. Resumption không tạo root certificate mới."
+        correctAnswerId: C
+      - index: 4
+        question: "Khi dùng 0-RTT early data trong TLS 1.3, vì sao POST thanh toán có nguy cơ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Early data tự bỏ kiểm tra certificate chain khi kết nối lại."
+            explanation: "Sai. Khi resume phiên qua PSK đã xác thực từ phiên trước, vấn đề của 0-RTT không phải bỏ kiểm tra chain mà là thiếu tính chống phát lại từ phía server."
+          - id: B
+            answer: "Early data có thể bị replay nên thao tác cần chống gửi lặp."
+            explanation: "Đúng. Dữ liệu 0-RTT early data gửi kèm ngay trong ClientHello đầu tiên không có đóng góp ngẫu nhiên mới từ phía server nên kẻ tấn công trên mạng có thể chặn và gửi lại (replay attack); do đó chỉ nên dùng 0-RTT cho yêu cầu idempotent hoặc phải có cơ chế chống replay chặt chẽ."
+          - id: C
+            answer: "Early data chỉ được truyền qua UDP không hỗ trợ ACK của TCP."
+            explanation: "Sai. TLS 1.3 vẫn hoạt động bình thường trên TCP khi dùng 0-RTT."
+          - id: D
+            answer: "Early data luôn khiến server từ chối mọi cookie của browser."
+            explanation: "Sai. 0-RTT không buộc server từ chối cookie trình duyệt."
+        correctAnswerId: B
+      - index: 5
+        question: "Sau handshake, TLS bảo vệ application data ở thành phần giao thức nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "TLS record layer dùng traffic keys để mã hóa và xác thực."
+            explanation: "Đúng. Toàn bộ dữ liệu ứng dụng (HTTP, gRPC...) đi qua TLS record layer: được chia mảnh, nén/đệm (trong TLS 1.3), mã hóa và gắn authentication tag bằng application_traffic_secret tương ứng từng chiều trước khi giao cho TCP."
+          - id: B
+            answer: "DNS resolver dùng public key của root CA để mã hóa response."
+            explanation: "Sai. DNS resolver không tham gia mã hóa lưu lượng sau khi TLS handshake xong."
+          - id: C
+            answer: "Router IP dùng session ticket để mã hóa gói trên mỗi chặng."
+            explanation: "Sai. Router IP chuyển tiếp gói ở tầng 3 mà không biết hay sử dụng session ticket của TLS."
+          - id: D
+            answer: "TCP dùng certificate signature để xác minh từng segment."
+            explanation: "Sai. TCP không biết đến chữ ký chứng thư TLS."
+        correctAnswerId: A
+  - groupID: 5
+    groupName: "Quản lý khóa, Vận hành và Cấu hình giao thức an toàn"
+    questions:
+      - index: 0
+        question: "Khóa riêng của server HTTPS nên được lưu trữ như thế nào trong vận hành?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bản certificate công khai để client có thể xác minh handshake."
+            explanation: "Sai. Bản certificate công khai được gửi ra ngoài cho mọi client, tuyệt đối không chứa private key."
+          - id: B
+            answer: "Bản ghi TXT của DNS để mọi client đều truy cập được khóa."
+            explanation: "Sai. Bản ghi DNS TXT là dữ liệu công khai toàn cầu, đưa khóa riêng lên đó sẽ làm lộ ngay lập tức."
+          - id: C
+            answer: "Access log server để đội vận hành thuận tiện truy vết khóa."
+            explanation: "Sai. Đưa khóa riêng vào access log sẽ làm rò rỉ khóa cho bất kỳ ai đọc log."
+          - id: D
+            answer: "Kho khóa an toàn, giới hạn quyền đọc, không đưa vào repository."
+            explanation: "Đúng. Khóa riêng phải được lưu trong secret manager, HSM/KMS hoặc tệp có quyền đọc tối thiểu trên hệ thống (ví dụ 0600 cho đúng tiến trình sở hữu) và tuyệt đối không commit lên Git repository."
+        correctAnswerId: D
+      - index: 1
+        question: "Chứng thư HTTPS gần hết hạn, quy trình gia hạn nào giảm gián đoạn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đợi NotAfter qua rồi yêu cầu toàn bộ client kết nối lại."
+            explanation: "Sai. Đợi chứng thư hết hạn (NotAfter) rồi mới gia hạn sẽ khiến mọi client ngắt kết nối và báo lỗi bảo mật nghiêm trọng."
+          - id: B
+            answer: "Đổi IP của server mà vẫn tiếp tục sử dụng chứng thư cũ."
+            explanation: "Sai. Đổi địa chỉ IP không kéo dài hiệu lực của chứng thư đã sắp hết hạn."
+          - id: C
+            answer: "Cấp cert mới, triển khai và kiểm tra SAN cùng chain trước hạn."
+            explanation: "Đúng. Cần chủ động gia hạn/cấp mới trước hạn (khuyến nghị tự động qua ACME/cert-manager), kiểm tra kỹ SAN, chuỗi intermediate và ngày hiệu lực, sau đó reload cấu hình server không gián đoạn (graceful reload) và xác minh lại bằng openssl s_client."
+          - id: D
+            answer: "Kéo dài TLS session timeout để bỏ qua NotAfter của cert."
+            explanation: "Sai. Session timeout không thể vượt qua hạn mức NotAfter ghi cứng trong chứng thư X.509."
+        correctAnswerId: C
+      - index: 2
+        question: "Khóa riêng của server đã bị lộ, hướng xử lý sự cố TLS nào là cốt lõi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gia hạn certificate nhưng tiếp tục sử dụng khóa riêng đã lộ."
+            explanation: "Sai. Nếu chỉ xin cấp lại chứng thư mới mà vẫn giữ cặp khóa cũ thì kẻ tấn công đang nắm khóa riêng vẫn giả mạo được server và ký CertificateVerify hợp lệ."
+          - id: B
+            answer: "Chỉnh bản ghi DNS rồi giữ nguyên key pair và trust chain."
+            explanation: "Sai. Đổi DNS trong khi giữ nguyên key pair và chứng thư bị lộ không ngăn được kẻ tấn công mạo danh chứng thư cũ."
+          - id: C
+            answer: "Tăng TLS log verbosity mà không thay chứng thư hoặc khóa."
+            explanation: "Sai. Tăng mức log không thu hồi quyền tin cậy của chứng thư đã bị xâm phạm."
+          - id: D
+            answer: "Thu hồi cert liên quan, tạo khóa mới và triển khai thay thế."
+            explanation: "Đúng. Khi lộ khóa riêng, bắt buộc phải tạo cặp khóa mới hoàn toàn, xin cấp chứng thư mới cho khóa mới, triển khai lên server và gửi yêu cầu CA thu hồi (revoke) ngay chứng thư cũ."
+        correctAnswerId: D
+      - index: 3
+        question: "TLS kết thúc ở reverse proxy, còn proxy gửi HTTP thuần tới backend. Kết luận nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Toàn bộ đường tới backend vẫn được TLS bảo vệ từ client."
+            explanation: "Sai. Vì TLS đã kết thúc (TLS termination) tại reverse proxy nên chặng từ proxy đến backend đi bằng văn bản rõ HTTP."
+          - id: B
+            answer: "TLS tự sinh mTLS giữa proxy và backend mà không cần cấu hình."
+            explanation: "Sai. mTLS nội bộ không tự sinh ra nếu không cấu hình TLS và chứng thư cho backend."
+          - id: C
+            answer: "Đoạn proxy–backend không được TLS bảo vệ khi đi bằng HTTP."
+            explanation: "Đúng. Lưu lượng chỉ được mã hóa ở đoạn client -> reverse proxy; đoạn proxy -> backend qua HTTP không được TLS bảo vệ khỏi nghe lén hoặc giả mạo bên trong mạng nội bộ."
+          - id: D
+            answer: "Backend nhận lại traffic keys từ client để giải mã HTTP."
+            explanation: "Sai. Proxy không chuyển traffic keys phiên client sang backend khi truyền HTTP thuần."
+        correctAnswerId: C
+      - index: 4
+        question: "Cần mã hóa cả kết nối từ reverse proxy tới backend. Thiết kế nào đáp ứng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi HTTP backend qua TCP port 443 nhưng không tạo handshake."
+            explanation: "Sai. Gửi HTTP văn bản rõ qua cổng 443 không tự biến lưu lượng thành mã hóa nếu không có TLS handshake."
+          - id: B
+            answer: "Thiết lập TLS riêng tới backend và xác minh chứng thư của nó."
+            explanation: "Đúng. Proxy thiết lập một kết nối TLS mới (re-encryption / end-to-end TLS) tới backend và xác minh chứng thư của backend qua trust store nội bộ (có thể nâng cấp lên mTLS để backend xác thực ngược proxy)."
+          - id: C
+            answer: "Gắn X-Forwarded-Proto: https vào mọi HTTP request nội bộ."
+            explanation: "Sai. Header X-Forwarded-Proto: https chỉ thông báo cho backend biết client ban đầu đã dùng HTTPS tới proxy, không mã hóa đoạn proxy–backend."
+          - id: D
+            answer: "Giữ TLS đoạn client–proxy và dùng HTTP thuần trong mạng riêng."
+            explanation: "Sai. Dùng HTTP thuần trong mạng riêng không đáp ứng yêu cầu mã hóa đoạn từ proxy tới backend."
+        correctAnswerId: B
+      - index: 5
+        question: "Certificate pinning có thách thức vận hành nào khi thay khóa hợp lệ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Root CA tự đổi DNS A record khi chứng thư được gia hạn."
+            explanation: "Sai. Root CA không thay đổi bản ghi DNS A của ứng dụng."
+          - id: B
+            answer: "Client không thể kiểm tra chữ ký chứng thư khi đã dùng pin."
+            explanation: "Sai. Pinning chỉ bổ sung bước kiểm tra khớp khóa/cert đã ghim, không làm mất khả năng kiểm tra chữ ký CA."
+          - id: C
+            answer: "Client có thể từ chối khóa mới nếu pin chưa được cập nhật."
+            explanation: "Đúng. Nếu ứng dụng client ghim cứng (pin) một khóa công khai/chứng thư cụ thể mà chưa phát hành bản cập nhật chứa pin dự phòng trước khi server xoay vòng khóa (key rotation), các client cũ sẽ từ chối chứng thư mới hợp lệ và mất kết nối."
+          - id: D
+            answer: "TLS sẽ tự tạo lại private key cũ từ session resumption."
+            explanation: "Sai. TLS không thể tái tạo private key cũ từ session resumption."
+        correctAnswerId: C
+      - index: 6
+        question: "Khi client bỏ xác thực chain và hostname để vượt lỗi TLS, nguy cơ nào tăng lên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có thể chấp nhận server giả mạo dù kết nối vẫn mã hóa."
+            explanation: "Đúng. Mã hóa mà không xác thực danh tính đầu xa đồng nghĩa client sẵn sàng thiết lập kênh mã hóa với bất kỳ kẻ tấn công trung gian (MITM) nào đưa ra chứng thư tự ký giả mạo, làm mất hoàn toàn giá trị bảo mật của TLS."
+          - id: B
+            answer: "Client sẽ mất tính năng retransmission của luồng TCP."
+            explanation: "Sai. Bỏ xác thực TLS không làm mất cơ chế truyền lại ở tầng TCP."
+          - id: C
+            answer: "Root CA trong trust store sẽ bị xóa sau lần kết nối đó."
+            explanation: "Sai. Tùy chọn bỏ kiểm tra TLS (như -k / InsecureSkipVerify) không xóa Root CA khỏi trust store hệ thống."
+          - id: D
+            answer: "DNS sẽ tự chuyển toàn bộ bản ghi AAAA thành bản ghi A."
+            explanation: "Sai. Không liên quan đến việc chuyển đổi bản ghi DNS AAAA sang A."
+        correctAnswerId: A
+      - index: 7
+        question: "Cấu hình phiên bản TLS nào phù hợp làm mức nền cho dịch vụ web hiện đại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bật SSL 3.0 và TLS 1.0 để tăng hỗ trợ client cũ."
+            explanation: "Sai. SSL 3.0 (dính lỗ hổng POODLE) và TLS 1.0 đã bị RFC 8996 chính thức lỗi thời và cấm dùng."
+          - id: B
+            answer: "Bật SSL 2.0 kết hợp certificate có public key dài hơn."
+            explanation: "Sai. SSL 2.0 cực kỳ yếu và đã bị khai tử từ lâu; tăng độ dài khóa chứng thư không sửa được lỗi thiết kế giao thức."
+          - id: C
+            answer: "Cho phép TLS 1.2/1.3, vô hiệu TLS 1.0/1.1 đã lỗi thời."
+            explanation: "Đúng. Mức nền tiêu chuẩn hiện nay là chỉ bật TLS 1.2 (với cipher AEAD/ECDHE mạnh) và TLS 1.3, đồng thời vô hiệu hóa hoàn toàn SSLv2/SSLv3, TLS 1.0 và TLS 1.1."
+          - id: D
+            answer: "Dùng TLS 1.1 và tắt TLS 1.3 để giảm chi phí bắt tay."
+            explanation: "Sai. TLS 1.1 đã bị loại bỏ (RFC 8996), còn TLS 1.3 thực tế nhanh hơn nhờ handshake 1-RTT chứ không tốn chi phí bắt tay hơn."
+        correctAnswerId: C
+      - index: 8
+        question: "Đối với cipher suites hiện đại, nhóm thuật toán nào được khuyến nghị?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "RC4-MD5 và 3DES-CBC, ưu tiên cipher ra đời từ trước."
+            explanation: "Sai. RC4 (lệch thống kê khóa), MD5 (đụng độ băm) và 3DES-CBC (Sweet32, padding oracle) đều đã bị coi là không an toàn."
+          - id: B
+            answer: "AES-GCM và ChaCha20-Poly1305, tránh các bộ mã RC4/3DES."
+            explanation: "Đúng. Các bộ mã AEAD hiện đại như AES-GCM (128/256) và ChaCha20-Poly1305 kết hợp trao đổi khóa ECDHE bảo đảm cả tính bí mật, toàn vẹn mạnh mẽ lẫn hiệu năng cao trên cả CPU có/không có AES-NI."
+          - id: C
+            answer: "NULL cipher cho HTTP và chỉ dùng certificate để xác thực."
+            explanation: "Sai. NULL cipher không hề mã hóa nội dung dữ liệu truyền trên mạng."
+          - id: D
+            answer: "RSA-EXPORT cipher dùng khóa ngắn để giảm CPU server."
+            explanation: "Sai. Các bộ mã EXPORT (như RSA-EXPORT 512-bit) có thể bị bẻ khóa nhanh chóng (lỗ hổng FREAK/Logjam)."
+        correctAnswerId: B
+      - index: 9
+        question: "TLS 1.3 thay đổi gì liên quan tới RSA key transport và chữ ký RSA?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ RSA key transport cho mọi suite khi server có cert RSA."
+            explanation: "Sai. TLS 1.3 đã loại bỏ hoàn toàn cơ chế RSA key transport để bắt buộc mọi phiên bắt tay khóa công khai đều có Forward Secrecy."
+          - id: B
+            answer: "Loại RSA key transport nhưng vẫn có thể xác thực bằng chữ ký RSA."
+            explanation: "Đúng. TLS 1.3 loại bỏ RSA key transport (trao đổi bí mật bằng cách mã hóa khóa công khai tĩnh) vì thiếu forward secrecy, nhưng vẫn hỗ trợ chứng thư dùng khóa RSA để ký xác thực thông điệp CertificateVerify (bằng RSA-PSS)."
+          - id: C
+            answer: "Cấm mọi chứng thư có public key RSA làm danh tính máy chủ."
+            explanation: "Sai. Máy chủ vẫn có thể dùng chứng thư chứa khóa công khai RSA trong TLS 1.3 (miễn là dùng RSA-PSS cho chữ ký)."
+          - id: D
+            answer: "Mã hóa toàn bộ HTTP body trực tiếp bằng public key của RSA."
+            explanation: "Sai. Không bao giờ dùng RSA công khai để mã hóa trực tiếp toàn bộ HTTP body trong TLS."
+        correctAnswerId: B
+  - groupID: 6
+    groupName: "Chẩn đoán TLS bằng OpenSSL và Wireshark"
+    questions:
+      - index: 0
+        question: "Muốn xem handshake và SNI của api.example.com qua OpenSSL, lệnh nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "openssl s_client -connect api.example.com:443 -no_tls1_3 -quiet"
+            explanation: "Sai. Cờ -no_tls1_3 ép tắt TLS 1.3 còn -quiet ẩn thông tin chi tiết handshake và chứng thư vốn đang cần quan sát."
+          - id: B
+            answer: "openssl x509 -in api.example.com -text -noout -servername api.example.com"
+            explanation: "Sai. openssl x509 dùng để đọc tệp chứng thư có sẵn trên đĩa (-in), không phải kết nối mạng tới api.example.com:443."
+          - id: C
+            answer: "openssl verify -CAfile api.example.com:443 -servername api.example.com"
+            explanation: "Sai. openssl verify dùng để kiểm tra chuỗi tệp chứng thư cục bộ, không kết nối TCP tới cổng 443."
+          - id: D
+            answer: "openssl s_client -connect api.example.com:443 -servername api.example.com"
+            explanation: "Đúng. openssl s_client -connect api.example.com:443 -servername api.example.com kết nối trực tiếp tới cổng 443 kèm giá trị SNI đúng và in ra đầy đủ chuỗi chứng thư, phiên bản TLS, cipher được chọn và trạng thái verify."
+        correctAnswerId: D
+      - index: 1
+        question: "Có tệp PEM server.pem, muốn xem NotBefore/NotAfter và SAN bằng OpenSSL. Dùng lệnh nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "openssl pkey -in server.pem -noout -dates -ext subjectAltName"
+            explanation: "Sai. openssl pkey dùng cho khóa công khai/riêng chứ không phân tích trường thời hạn hay SAN của chứng thư X.509."
+          - id: B
+            answer: "openssl x509 -in server.pem -noout -dates -ext subjectAltName"
+            explanation: "Đúng. Tiểu lệnh openssl x509 -in server.pem -noout -dates -ext subjectAltName đọc trực tiếp chứng thư X.509 từ tệp PEM và xuất ra ngày bắt đầu/hết hạn (notBefore/notAfter) cùng danh sách SAN."
+          - id: C
+            answer: "openssl dgst -in server.pem -noout -dates -ext subjectAltName"
+            explanation: "Sai. openssl dgst dùng để tính mã băm (digest) hoặc ký/kiểm tra chữ ký tệp, không đọc trường X.509."
+          - id: D
+            answer: "openssl s_client -in server.pem -noout -dates -ext subjectAltName"
+            explanation: "Sai. openssl s_client dùng để kết nối mạng TLS client tới server chứ không dùng để kiểm tra tệp chứng thư tĩnh qua -in server.pem."
+        correctAnswerId: B
+      - index: 2
+        question: "Có root.pem, inter.pem và leaf.pem, lệnh nào kiểm tra chain chữ ký bằng OpenSSL phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "openssl verify -CAfile leaf.pem -untrusted inter.pem root.pem"
+            explanation: "Sai. Lệnh này đặt nhầm leaf.pem làm trust anchor (-CAfile) và truyền root.pem làm chứng thư cần kiểm tra."
+          - id: B
+            answer: "openssl x509 -CAfile root.pem -untrusted inter.pem leaf.pem"
+            explanation: "Sai. openssl x509 chỉ hiển thị hoặc chuyển đổi từng chứng thư đơn lẻ, không hỗ trợ -CAfile và -untrusted để xác minh chuỗi."
+          - id: C
+            answer: "openssl s_client -CAfile root.pem -untrusted inter.pem leaf.pem"
+            explanation: "Sai. openssl s_client là công cụ kết nối mạng TLS, không dùng để verify trực tiếp tệp leaf.pem ngoại tuyến như openssl verify."
+          - id: D
+            answer: "openssl verify -CAfile root.pem -untrusted inter.pem leaf.pem"
+            explanation: "Đúng. openssl verify -CAfile root.pem -untrusted inter.pem leaf.pem chỉ định root.pem làm trust anchor tin cậy, cung cấp chứng thư trung gian inter.pem để xây đường dẫn và xác minh chữ ký cho leaf.pem."
+        correctAnswerId: D
+      - index: 3
+        question: "Trong capture TLS 1.3 không có traffic secrets, Wireshark thường quan sát được gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ClientHello, ServerHello và record; dữ liệu ứng dụng vẫn mã hóa."
+            explanation: "Đúng. Nếu không có khóa phiên (như tệp SSLKEYLOGFILE), Wireshark chỉ đọc được các trường rõ trước khi mã hóa ở ClientHello (SNI, ALPN, cipher đề xuất), ServerHello (cipher chọn, key share) và các TLS record tiêu đề mờ; phần handshake sau đó và dữ liệu ứng dụng đều bị mã hóa."
+          - id: B
+            answer: "HTTP body nằm trong encrypted record sau handshake thành công."
+            explanation: "Sai. Không có traffic secrets (như SSLKEYLOGFILE), Wireshark chỉ thấy các Application Data record đã mã hóa chứ không giải mã để quan sát được HTTP body bên trong."
+          - id: C
+            answer: "Private key máy chủ nằm nguyên trong CertificateVerify."
+            explanation: "Sai. Private key không bao giờ đi qua mạng và bản tin CertificateVerify trong TLS 1.3 thực tế cũng đã được mã hóa bởi handshake traffic key."
+          - id: D
+            answer: "Mật khẩu ứng dụng xuất hiện trong trường hostname của SNI."
+            explanation: "Sai. Trường SNI chỉ chứa tên miền máy chủ kết nối (ví dụ api.example.com), không chứa mật khẩu ứng dụng."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi gặp TLS alert handshake_failure, trình tự chẩn đoán kỹ thuật nên bắt đầu từ đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi DNS A record liên tục để tránh lỗi cipher không tương thích."
+            explanation: "Sai. Đổi bản ghi DNS A liên tục không giải quyết sự không tương thích tham số bắt tay TLS giữa client và server."
+          - id: B
+            answer: "So log, phiên bản TLS, cipher/groups và yêu cầu client cert."
+            explanation: "Đúng. Lỗi handshake_failure thường do không thỏa thuận được thông số chung; cần kiểm tra log server/client, đối chiếu phiên bản TLS hỗ trợ, danh sách cipher suite, nhóm đường cong/signature algorithms và xem server có đang đòi client certificate (mTLS) mà client chưa gửi hay không."
+          - id: C
+            answer: "Tăng TTL IPv4 ở client rồi xem lại kết quả xác thực chứng thư."
+            explanation: "Sai. TTL của gói IPv4 không liên quan đến lỗi thương lượng thông số bắt tay TLS."
+          - id: D
+            answer: "Tắt kiểm tra certificate trên mọi client trước khi kiểm tra log."
+            explanation: "Sai. Tắt kiểm tra certificate không sửa lỗi handshake_failure (thương lượng cipher/phiên bản/mTLS) và làm mất an toàn kết nối."
+        correctAnswerId: B

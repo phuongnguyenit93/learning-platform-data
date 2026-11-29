@@ -1,0 +1,529 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nền tảng Randomness, Entropy và CSPRNG"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt randomness, pseudorandomness và cryptographic randomness theo mục tiêu sử dụng và khả năng dự đoán như thế nào?"
+        knowledge: "Phân biệt ba cấp độ: True Randomness (bắt nguồn từ hiện tượng vật lý bất định), Pseudorandomness thường (thuật toán tất định tối ưu cho mô phỏng/game, phân bố đều nhưng dễ suy ngược trạng thái) và Cryptographic Randomness (CSPRNG/DRBG không thể phân biệt với chuỗi ngẫu nhiên thật và kháng dự đoán ngay cả khi kẻ tấn công quan sát đầu ra trước đó)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích entropy biểu thị mức độ bất định của nguồn ngẫu nhiên và vì sao số byte đầu ra không đồng nghĩa với lượng entropy như thế nào?"
+        knowledge: "Khái niệm Entropy là thước đo độ bất định (số bit ngẫu nhiên thực sự mà kẻ tấn công không đoán được), khác với kích thước biểu diễn đầu ra; ví dụ chuỗi 32 byte sinh từ seed 32-bit hoặc chuỗi có cấu trúc/lặp chỉ mang tối đa 32 bit hoặc ít hơn entropy dù dài 256 bit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt Shannon entropy với min-entropy khi đánh giá nguồn seed cho hệ thống mật mã ra sao?"
+        knowledge: "Khác biệt giữa Shannon Entropy (độ bất định trung bình trên toàn phân bố) và Min-Entropy (độ bất định ở trường hợp xấu nhất: -log2 của xác suất kết quả phổ biến nhất); mật mã học luôn đánh giá nguồn seed theo min-entropy vì kẻ tấn công luôn thử các giá trị xác suất cao nhất trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định những nguồn entropy phù hợp từ hệ điều hành, phần cứng và môi trường vận hành như thế nào?"
+        knowledge: "Các nguồn Entropy tin cậy: jitter phần cứng (CPU cycle/interrupt timing), TRNG tích hợp (CPU instruction hoặc TPM/HSM hardware RNG), thiết bị sinh nhiễu vật lý và giao tiếp truyền entropy từ host sang máy ảo (virtio-rng), được thu thập và điều hòa qua entropy pool của nhân hệ điều hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá rủi ro khi seed được tạo từ timestamp, process ID, counter hoặc các giá trị dễ quan sát ra sao?"
+        knowledge: "Lỗ hổng Low-Entropy / Predictable Seed: timestamp (kể cả mili/micro giây), PID, địa chỉ IP hoặc bộ đếm tuần tự đều nằm trong không gian hẹp và có thể quan sát hoặc ước lượng từ bên ngoài, cho phép kẻ tấn công tái dựng toàn bộ chuỗi khóa, token hay session ID chỉ bằng vài nghìn đến vài triệu phép thử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giải thích vì sao PRNG thông thường có thể tạo chuỗi thống kê tốt nhưng vẫn không an toàn cho khóa và token như thế nào?"
+        knowledge: "Phân tách Tính ngẫu nhiên thống kê (Statistical Uniformity) và Tính kháng mật mã (Cryptographic Unpredictability): các PRNG như LCG, Xorshift hay Mersenne Twister vượt qua bài kiểm tra phân bố đều nhưng tuyến tính hoặc có trạng thái nội nhỏ, khiến kẻ tấn công khôi phục được toàn bộ internal state sau khi quan sát một số đầu ra liên tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ mô tả yêu cầu của CSPRNG về tính không thể dự đoán, khả năng chống khôi phục trạng thái và bảo vệ đầu ra trước quan sát như thế nào?"
+        knowledge: "Các tính chất bảo mật bắt buộc của CSPRNG: Next-bit Unpredictability (không thể đoán bit kế tiếp dù biết toàn bộ bit trước đó), Backtracking Resistance / Forward Security (lộ trạng thái hiện tại cũng không suy ngược được các đầu ra đã phát hành trước đó) và Prediction Resistance khi được reseed từ nguồn entropy mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Kiến trúc DRBG và cơ chế Reseeding"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt entropy source, entropy pool, seed và deterministic random bit generator trong kiến trúc sinh số ngẫu nhiên ra sao?"
+        knowledge: "Chuỗi 4 thành phần trong kiến trúc CSPRNG chuẩn: Entropy Source (sinh dữ liệu vật lý thô có nhiễu), Entropy Pool / Conditioner (trộn, nén và trích xuất entropy đều thành hạt giống chất lượng cao), Seed (vật liệu khởi tạo mật mã đủ min-entropy), và DRBG (thuật toán tất định mở rộng seed thành dòng bit ngẫu nhiên mật mã)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích DRBG mở rộng seed thành chuỗi bit dài và vai trò của reseeding trong duy trì an toàn như thế nào?"
+        knowledge: "Cơ chế hoạt động của DRBG: dùng hàm một chiều/cipher giữ trạng thái nội tại để sinh liên tiếp các khối bit đầu ra và cập nhật trạng thái sau mỗi yêu cầu; Reseeding định kỳ bơm thêm entropy mới vào trạng thái nội tại nhằm phục hồi bảo mật nếu trạng thái trước đó bị suy đoán hoặc rò rỉ (prediction resistance)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ so sánh các họ DRBG dựa trên hash, HMAC và block cipher về cấu trúc và yêu cầu triển khai ra sao?"
+        knowledge: "Ba họ DRBG chuẩn (NIST SP 800-90A): Hash_DRBG (dựa trên hàm băm SHA-256/512, đơn giản, không cần cipher), HMAC_DRBG (dựa trên HMAC, chứng minh bảo mật chặt chẽ và thường dùng sinh deterministic ECDSA nonce RFC 6979), và CTR_DRBG (dựa trên AES-CTR, thông lượng rất cao nhờ AES-NI nhưng cần quản lý chặt giới hạn reseed và tránh lỗi cấu hình như Dual_EC_DRBG cũ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định khi nào CSPRNG cần reseed và lựa chọn giới hạn số byte hoặc số request giữa các lần reseed như thế nào?"
+        knowledge: "Ngưỡng Reseed Interval cho DRBG: kích hoạt reseed khi vượt giới hạn số request hoặc tổng số byte đầu ra theo khuyến nghị chuẩn (reseed counter), sau sự kiện khôi phục snapshot/fork, hoặc định kỳ theo thời gian để bảo đảm ngay cả khi internal state bị lộ cũng chỉ ảnh hưởng một cửa sổ giới hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá rủi ro khi một CSPRNG khởi động với entropy chưa đủ trong giai đoạn boot sớm ra sao?"
+        knowledge: "Lỗ hổng Early-Boot Low Entropy: thiết bị mạng, IoT hoặc VM mới khởi động có ít tương tác I/O nên entropy pool chưa đủ min-entropy; nếu sinh SSH host key, TLS keypair hoặc seed CSPRNG trước khi pool sẵn sàng, nhiều thiết bị khác nhau có thể tạo ra cùng một khóa yếu dễ bị factor/đoán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "API hệ điều hành, SecureRandom và kiểm định CSPRNG"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt API random an toàn của hệ điều hành với hàm random mặc định của thư viện ứng dụng như thế nào?"
+        knowledge: "Ranh giới sử dụng API ngẫu nhiên: hàm tiện ích chung của thư viện chuẩn (như rand(), Math.random(), random thường) dùng thuật toán thống kê nhanh và có thể tái lập bằng seed cố định, tuyệt đối không dùng cho bảo mật; tác vụ mật mã/token/nonce phải gọi trực tiếp CSPRNG hệ điều hành hoặc API bảo mật chuyên dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn API hệ điều hành như getrandom hoặc nguồn CSPRNG tương đương để lấy byte ngẫu nhiên an toàn ra sao?"
+        knowledge: "Lựa chọn OS CSPRNG API chuẩn hiện đại: trên Linux dùng syscall getrandom() (mặc định đọc pool đã khởi tạo và chặn nhẹ chỉ lúc boot sớm chưa đủ entropy, tránh mở /dev/random cũ hay bị cạn kiệt giả) hoặc /dev/urandom sau khi kiểm tra pool sẵn sàng; trên BSD/macOS dùng arc4random_buf; trên Windows dùng BCryptGenRandom."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đánh giá implementation và provider của SecureRandom hoặc API CSPRNG tương đương để xác định nguồn entropy thực tế như thế nào?"
+        knowledge: "Kiểm tra tầng cài đặt thực sự bên dưới API CSPRNG: xác định thuật toán mặc định của runtime/provider (OS-backed non-blocking như NativePRNGNonBlocking/getrandom vs blocking /dev/random vs user-space DRBG), cơ chế tự reseed, tính thread-safe và tránh cấu hình ép seed thủ công làm vô hiệu hóa nguồn entropy hệ điều hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xử lý trường hợp API sinh số ngẫu nhiên chặn trong lúc chờ entropy và ảnh hưởng đến startup hoặc request latency ra sao?"
+        knowledge: "Xử lý Blocking khi chờ khởi tạo Entropy: tránh để từng request người dùng gọi nguồn blocking cổ điển (/dev/random); đảm bảo hệ điều hành đã nạp đủ seed/virtio-rng/jitter entropy trước khi ứng dụng nhận traffic (qua systemd/readiness probe) và dùng CSPRNG non-blocking chuẩn sau khi pool đã initialized."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích vì sao không nên tự xây entropy pool hoặc CSPRNG khi hệ điều hành đã cung cấp primitive đã được kiểm chứng như thế nào?"
+        knowledge: "Nguyên lý dùng OS Primitive đã kiểm chứng: tự thu thập nhiễu ở tầng user-space (thời gian phản hồi HTTP, bộ đếm bộ nhớ) thường dễ bị ước lượng/điều khiển từ xa, dễ mắc lỗi đồng bộ đa luồng, fork safety và side-channel; nhân hệ điều hành có quyền truy cập trực tiếp nhiễu phần cứng và đã được kiểm toán cộng đồng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt kiểm tra chất lượng thống kê với kiểm chứng tính không thể dự đoán của CSPRNG như thế nào?"
+        knowledge: "Giới hạn của Statistical Testing (như NIST STS, Dieharder, TestU01): các bộ test này chỉ kiểm tra đầu ra có đạt phân bố đều, độc lập thống kê hay không — một PRNG không an toàn như Mersenne Twister hoặc AES-CTR dùng khóa cố định biết trước vẫn vượt qua test thống kê, nên tính không thể dự đoán phải được chứng minh qua thiết kế mật mã và kiểm định chuẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ sử dụng bộ kiểm thử thống kê để phát hiện bias hoặc lỗi triển khai mà không kết luận nhầm rằng chuỗi đã an toàn mật mã ra sao?"
+        knowledge: "Vai trò đúng đắn của kiểm thử thống kê: dùng làm bài kiểm tra phát hiện hồi quy/lỗi hiển nhiên (ví dụ thuật toán bị kẹt seed, sai modulo gây lệch phân bố, lỗi đệm bit làm một số bit luôn bằng 0) nhưng luôn đi kèm kiểm tra kiến trúc DRBG và nguồn entropy thay vì coi PASS test thống kê là an toàn mật mã."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ đánh giá entropy source và DRBG theo tiêu chuẩn hoặc quy trình kiểm định như NIST SP 800-90A, 90B và 90C như thế nào?"
+        knowledge: "Bộ ba tiêu chuẩn NIST SP 800-90: 800-90B quy định đánh giá nguồn entropy (ước lượng min-entropy, IID vs non-IID, health tests liên tục), 800-90A chuẩn hóa cấu trúc thuật toán DRBG (Hash/HMAC/CTR_DRBG) và 800-90C xác định cách kết hợp nguồn entropy 90B với DRBG 90A thành bộ sinh RBG hoàn chỉnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Rủi ro trạng thái, Fork, Snapshot và Entropy Starvation"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích nguy cơ state compromise extension khi attacker biết trạng thái DRBG và những điều kiện để hệ thống phục hồi ra sao?"
+        knowledge: "Cơ chế State Compromise Extension: nếu kẻ tấn công đọc được internal state của DRBG (qua lỗ hổng đọc bộ nhớ), họ có thể dự đoán mọi đầu ra tương lai cho đến khi hệ thống thực hiện reseeding bằng một lượng entropy thực sự mới chưa bị quan sát, kết hợp thuật toán cập nhật trạng thái có tính forward secrecy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xử lý fork safety khi tiến trình sinh số ngẫu nhiên bị fork và các tiến trình con có thể thừa hưởng cùng trạng thái như thế nào?"
+        knowledge: "Lỗ hổng Fork Safety trong user-space PRNG/CSPRNG: khi tiến trình cha giữ trạng thái DRBG trong bộ nhớ rồi gọi fork(), hai tiến trình con sao chép nguyên trạng thái giống hệt nhau và sinh cùng chuỗi khóa/token; khắc phục bằng cách đọc trực tiếp OS syscall (getrandom) vốn cô lập theo kernel hoặc đăng ký hook pthread_atfork / kiểm tra PID để reseed ngay sau fork."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đánh giá nguy cơ VM snapshot, container checkpoint hoặc clone image làm nhiều instance sinh cùng chuỗi ngẫu nhiên ra sao?"
+        knowledge: "Rủi ro Snapshot/VM Clones (State Duplication): khi phục hồi hoặc nhân bản nhiều máy ảo/container từ cùng một checkpoint bộ nhớ, cả trạng thái DRBG lẫn entropy pool nhân tạo đều giống hệt nhau tại điểm khôi phục, dẫn đến sinh trùng lặp cặp khóa TLS, session key và AEAD nonce trên nhiều bản sao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế reseed hoặc cơ chế phân biệt instance sau restore snapshot để tránh lặp khóa, nonce và token như thế nào?"
+        knowledge: "Biện pháp chống trùng lặp sau Snapshot Restore: tận dụng tín hiệu hypervisor VM Generation ID (vmgenid) để kernel tự động khuấy lại entropy pool khi VM được clone/restore, không đóng gói sẵn seed/khóa vào golden image, gọi reseeding trước khi sinh bí mật mới và kết hợp định danh duy nhất của instance vào ngữ cảnh nonce."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân tích tác động của entropy starvation trong hệ thống headless, embedded hoặc cloud instance mới khởi động ra sao?"
+        knowledge: "Hệ quả của Entropy Starvation trên môi trường thiếu thiết bị nhập liệu (headless server, container, embedded): hoặc làm dịch vụ treo vô thời hạn nếu gọi nguồn blocking khi pool chưa sẵn sàng, hoặc tạo ra khóa/token có độ bất định thấp nếu fallback sang nguồn giả ngẫu nhiên kém chất lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định cách bảo vệ nguồn entropy trước lỗi phần cứng, cấu hình sai hoặc can thiệp từ môi trường ảo hóa như thế nào?"
+        knowledge: "Phòng vệ đa nguồn Entropy (Defense-in-Depth): không tin mù quáng vào một nguồn ngoài đơn lẻ (như chỉ RDRAND của CPU hay chỉ virtio-rng của hypervisor); trộn nhiều nguồn độc lập qua bộ điều hòa của OS (jitter + hardware RNG), chạy health test liên tục phát hiện nguồn bị kẹt giá trị hằng và chặn thất bại im lặng (fail-closed)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Sinh Token, Định danh và Số ngẫu nhiên trong khoảng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ chọn số bit entropy cần thiết cho session ID, reset token, API key và challenge theo thời hạn cùng mức rủi ro nào?"
+        knowledge: "Quy đổi Entropy theo bề mặt tấn công trực tuyến và ngoại tuyến: challenge/OTP ngắn hạn có rate limit chặt có thể dùng ít bit hơn nếu kiểm soát thử sai, nhưng mọi bearer token không giới hạn thử ngoại tuyến hoặc gắn quyền lâu dài (session ID, reset token, API key, CSRF token) nên đạt tối thiểu 128 bit (khuyến nghị 128–256 bit) entropy từ CSPRNG."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tính xác suất va chạm của token ngẫu nhiên theo số bit và số lượng token được phát hành như thế nào?"
+        knowledge: "Áp dụng nghịch lý ngày sinh (Birthday Paradox): xác suất va chạm xấp xỉ k^2 / (2 * 2^n) với k là số token phát hành đồng thời và n là số bit entropy; do đó không gian cần lớn hơn gấp đôi ngưỡng bảo vệ va chạm mong muốn (ví dụ 128 bit entropy có ngưỡng birthday ở 2^64 token, an toàn tuyệt đối cho thực tế)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế token opaque có entropy đủ lớn, encoding phù hợp và không để lộ dữ liệu nhạy cảm trong cấu trúc token ra sao?"
+        knowledge: "Thiết kế Opaque Secret Token chuẩn: lấy trực tiếp N byte (ví dụ 32 byte = 256 bit) từ CSPRNG, mã hóa bằng URL-safe Base64 (không padding) hoặc hex để truyền an toàn qua HTTP, gắn tiền tố nhận diện loại token (nếu cần phân loại mà không lộ bí mật), tuyệt đối không nhúng user ID/timestamp dễ đoán làm phần thay thế entropy và chỉ lưu hash của token trong DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt UUID ngẫu nhiên dùng làm định danh với token bí mật dùng để cấp quyền truy cập như thế nào?"
+        knowledge: "Phân tách vai trò Identifier vs Capability Secret: UUIDv4 có 122 bit ngẫu nhiên nhưng mục đích chính là định danh duy nhất (primary key, correlation ID) thường xuất hiện trong URL, log, telemetry; Bearer Token là bí mật xác thực cần độ entropy đầy đủ (128–256 bit), lưu hash một chiều trên server và không bao giờ bị ghi log công khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích vì sao UUID hoặc identifier có thể đoán được không nên tự động được xem là credential an toàn như thế nào?"
+        knowledge: "Rủi ro dùng Identifier thay thế Credential: các phiên bản như UUIDv1/v6/v7 chứa timestamp/MAC address hoặc số thứ tự tuần tự hoàn toàn có thể dự đoán; ngay cả UUIDv4 cũng phụ thuộc thư viện sinh có dùng CSPRNG thật không và thiếu cơ chế kiểm soát vòng đời/thu hồi/chống rò rỉ log như credential thực thụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ tránh modulo bias khi chuyển byte ngẫu nhiên thành số trong một khoảng không chia hết cho miền giá trị nguồn như thế nào?"
+        knowledge: "Cơ chế Modulo Bias: khi lấy r % M mà kích thước miền nguồn 2^k không chia hết cho M, các giá trị dư nhỏ hơn (2^k mod M) xuất hiện với xác suất cao hơn phần còn lại; trong mật mã hoặc sinh mã OTP/mật khẩu ngẫu nhiên, sai lệch phân bố này làm giảm entropy thực tế và tạo lợi thế cho tấn công thống kê."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ sử dụng rejection sampling hoặc API bounded random để tạo số nguyên phân bố đều trong một khoảng như thế nào?"
+        knowledge: "Khắc phục bias bằng Rejection Sampling (hoặc API nextInt(bound) dùng thuật toán tương tự): xác định bội số lớn nhất của khoảng đích nằm trong miền nguồn (limit = 2^k - (2^k mod M)), liên tục rút số từ CSPRNG và loại bỏ mọi mẫu >= limit rồi mới thực hiện phép chia lấy dư để bảo đảm phân bố đều tuyệt đối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Thiết kế Nonce, IV, Salt và Challenge"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định khi nào cần random nonce không thể đoán trước và khi nào yêu cầu quan trọng hơn là nonce không bao giờ lặp lại ra sao?"
+        knowledge: "Phân loại yêu cầu Nonce theo ngữ cảnh bảo mật: giao thức chống replay/xác thực (WebAuthn challenge, OIDC nonce) đòi hỏi tính không đoán trước để attacker không thể chuẩn bị trước chữ ký; các chế độ mã hóa dòng/AEAD (CTR, AES-GCM) đòi hỏi tuyệt đối không lặp lại cặp (key, nonce) hơn là tính ngẫu nhiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt nonce uniqueness với unpredictability trong các chế độ mã hóa và giao thức khác nhau như thế nào?"
+        knowledge: "Khác biệt giữa Uniqueness (tính duy nhất — không lặp lại dù có thể đoán được như monotonic counter) và Unpredictability (tính bất định — sinh từ CSPRNG để bên ngoài không đoán trước được); dùng counter cho CBC sẽ bị lộ plaintext qua chosen-plaintext attack, trong khi dùng random 96-bit cho GCM lại bị giới hạn bởi birthday bound (~2^32 bản tin)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích vì sao nonce reuse trong AES-GCM có thể làm lộ thông tin và phá vỡ tính toàn vẹn như thế nào?"
+        knowledge: "Cơ chế phá hủy AES-GCM khi lặp Nonce: lớp mã hóa CTR tạo ra cùng keystream nên XOR hai ciphertext làm lộ trực tiếp XOR hai plaintext; nghiêm trọng hơn, lớp xác thực GHASH bị triệt tiêu phần mặt nạ khiến kẻ tấn công giải được khóa xác thực H và tự tạo authentication tag giả mạo hợp lệ cho thông điệp bất kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lựa chọn cách tạo nonce cho AES-GCM khi có nhiều node mã hóa đồng thời và cần bảo đảm không trùng lặp ra sao?"
+        knowledge: "Giải pháp sinh Nonce an toàn cho AES-GCM đa node: phân chia không gian nonce 96-bit (prefix node_id cố định || monotonic counter cục bộ bền vững qua restart), hoặc dùng mỗi DEK ngẫu nhiên riêng cho từng đối tượng (kèm envelope encryption), hoặc chuyển sang XChaCha20-Poly1305 (nonce 192-bit an toàn để sinh ngẫu nhiên) / AES-GCM-SIV."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt yêu cầu IV của CBC, nonce của CTR/GCM và tweak của XTS để tránh dùng cùng một quy tắc ngẫu nhiên cho mọi chế độ như thế nào?"
+        knowledge: "Đối chiếu yêu cầu theo từng chế độ: CBC IV (128-bit bắt buộc unpredictable từ CSPRNG), CTR/GCM Nonce (96-bit bắt buộc unique tuyệt đối với mỗi key, có thể dùng counter), XTS Tweak (128-bit gắn với số thứ tự sector/block cố định trên đĩa, không cần ngẫu nhiên nhưng không thay thế xác thực toàn vẹn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế generation của salt, nonce, IV và challenge để mỗi giá trị đáp ứng đúng yêu cầu của primitive sử dụng ra sao?"
+        knowledge: "Ánh xạ thiết kế theo Primitive: Password Salt (CSPRNG >= 128-bit riêng mỗi bản ghi để chống trùng lặp/rainbow table), CBC IV (CSPRNG 128-bit), AEAD Nonce (counter/DEK-per-object hoặc 192-bit XChaCha20), và Auth Challenge (CSPRNG >= 128-bit dùng một lần có TTL ngắn lưu phía server)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Khóa đối xứng, KDF và Authenticated Encryption"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tạo khóa đối xứng từ CSPRNG và xác định độ dài khóa phù hợp với AES-128, AES-256 hoặc thuật toán tương ứng như thế nào?"
+        knowledge: "Nguyên tắc sinh Symmetric Key: đọc trực tiếp đúng số byte thô (16 byte cho AES-128, 32 byte cho AES-256 hoặc ChaCha20) từ CSPRNG hệ điều hành hoặc KMS; tránh sinh chuỗi ASCII rồi cắt/ép kiểu làm giảm mật độ entropy trên mỗi byte."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt tạo khóa ngẫu nhiên trực tiếp với dẫn xuất khóa từ secret gốc bằng KDF trong các tình huống khác nhau ra sao?"
+        knowledge: "Khi nào dùng Key Generation vs Key Derivation: sinh trực tiếp từ CSPRNG cho khóa đối xứng độc lập hoặc DEK dùng một lần; dùng KDF khi cần biến đổi shared secret không đồng đều (như đầu ra ECDH), kéo giãn mật khẩu entropy thấp, hoặc sinh nhiều khóa con tất định từ một master key duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ sử dụng HKDF để tách nhiều khóa theo mục đích từ input keying material và context như thế nào?"
+        knowledge: "Vận dụng HKDF (Extract + Expand): truyền Input Keying Material (IKM) và salt tùy chọn vào bước Extract để tạo Pseudorandom Key (PRK) phân bố đều, rồi gọi bước Expand với chuỗi info mô tả rõ mục đích (ví dụ enc-v1, auth-v1, tenant-id) để dẫn xuất các khóa con độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích key separation giúp tránh tái sử dụng cùng một khóa cho encryption, MAC và các giao thức khác như thế nào?"
+        knowledge: "Bảo vệ qua Key Separation: mỗi khóa chỉ thực hiện đúng một vai trò mật mã; nếu dùng chung một khóa cho cả mã hóa và MAC hoặc cho hai giao thức khác nhau, tương tác đại số giữa các thuật toán có thể làm rò rỉ thông tin hoặc tạo lỗ hổng chéo giao thức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt KDF mật mã như HKDF với password-based KDF như Argon2id hoặc PBKDF2 theo đầu vào và mục tiêu bảo vệ ra sao?"
+        knowledge: "Hai dòng KDF khác biệt bản chất: HKDF giả định đầu vào đã có entropy mật mã cao nên chạy rất nhanh để trích xuất/mở rộng khóa; Password-based KDF (Argon2id, scrypt, PBKDF2) xử lý đầu vào do con người đặt có entropy thấp nên cố tình làm chậm và tốn bộ nhớ nhằm chống dò đoán offline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ lựa chọn authenticated encryption như AES-GCM hoặc ChaCha20-Poly1305 thay cho encryption không có kiểm tra toàn vẹn như thế nào?"
+        knowledge: "Ưu tiên AEAD mặc định (AES-GCM, ChaCha20-Poly1305): mã hóa thuần túy (CBC/CTR không MAC) dễ bị lật bit (bit-flipping) và padding oracle tấn công thay đổi nội dung bản rõ; AEAD bảo vệ đồng thời cả bí mật lẫn toàn vẹn trong một giao diện chuẩn khó dùng sai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ giải thích vai trò của associated data trong AEAD và lựa chọn metadata cần được xác thực nhưng không mã hóa ra sao?"
+        knowledge: "Ràng buộc ngữ cảnh bằng Additional Authenticated Data (AAD): đưa các trường đọc công khai như key_version, algorithm_id, record_id, tenant_id hoặc header gói tin vào AAD để hệ thống định tuyến/lựa khóa đọc được trước khi giải mã mà kẻ tấn công không thể hoán đổi hoặc giả mạo ngữ cảnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định cách quản lý key, nonce và tag để quá trình giải mã từ chối dữ liệu bị sửa đổi như thế nào?"
+        knowledge: "Kỷ luật giải mã AEAD an toàn: lưu trữ/truyền kèm phiên bản khóa, nonce và full 128-bit authentication tag; khi giải mã phải tái dựng đúng AAD dự kiến từ ngữ cảnh tin cậy, xác minh tag hằng thời gian hoàn tất trước khi giải phóng hoặc sử dụng bất kỳ byte plaintext nào và trả lỗi chung khi sai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Hash, MAC và Chữ ký số"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt hash, MAC và digital signature về tính toàn vẹn, xác thực nguồn gốc và khả năng chống chối bỏ ra sao?"
+        knowledge: "So sánh 3 cơ chế toàn vẹn: Cryptographic Hash (chỉ phát hiện thay đổi ngẫu nhiên hoặc khi đối chiếu qua kênh tin cậy khác, không xác thực nguồn gốc), MAC/HMAC (dùng khóa bí mật chung bảo đảm toàn vẹn và xác thực đối xứng giữa hai bên tin cậy lẫn nhau), và Digital Signature (dùng private key ký, public key kiểm chứng giúp xác thực nguồn gốc công khai và non-repudiation)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn SHA-256, SHA-3 hoặc hash phù hợp cho fingerprint và integrity check theo yêu cầu nào?"
+        knowledge: "Tiêu chí chọn Cryptographic Hash Function: loại bỏ hoàn toàn MD5 và SHA-1 do đã có va chạm thực tế; ưu tiên SHA-256/SHA-512 (tăng tốc phần cứng phổ biến), SHA-3/BLAKE2/BLAKE3 (kháng length-extension attack tự nhiên và hiệu năng cao) tùy yêu cầu tương thích chuẩn và tốc độ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích vì sao hash nhanh không thể thay thế password hashing function khi đầu vào là mật khẩu như thế nào?"
+        knowledge: "Bất đối xứng tốc độ khi đầu vào là mật khẩu: SHA-256/SHA-3 tối ưu đạt hàng tỷ phép tính mỗi giây trên GPU/ASIC nên mật khẩu ngắn hay trung bình sẽ bị dò tìm offline cực nhanh; mật khẩu bắt buộc phải qua hàm băm chuyên dụng chậm và tốn bộ nhớ (Argon2id, scrypt, bcrypt) kèm salt riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lựa chọn HMAC khi cần xác thực thông điệp bằng secret chung và bảo vệ khóa MAC ra sao?"
+        knowledge: "Sử dụng HMAC (như HMAC-SHA256): miễn nhiễm trước length-extension attack vốn có của SHA-2 thuần, đòi hỏi khóa bí mật sinh từ CSPRNG dài tối thiểu bằng kích thước đầu ra hash (256 bit), dùng so sánh constant-time khi kiểm tra MAC và lưu/xoay vòng khóa tách biệt khỏi khóa mã hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ so sánh RSA-PSS, ECDSA và EdDSA về giả định mật mã, kích thước chữ ký và đặc điểm triển khai như thế nào?"
+        knowledge: "Đối chiếu 3 lược đồ chữ ký số chuẩn: RSA-PSS (dựa trên bài toán phân tích thừa số nguyên lớn, khóa và chữ ký lớn >= 2048 bit, xác minh nhanh nhưng ký chậm), ECDSA (đường cong elliptic, khóa/chữ ký nhỏ gọn nhưng phụ thuộc nghiêm ngặt vào random nonce k từng lần ký), và EdDSA/Ed25519 (ký tất định loại bỏ rủi ro lặp nonce ngẫu nhiên, tốc độ cao và kháng side-channel tốt)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giải thích vì sao ECDSA yêu cầu nonce ký duy nhất và khó đoán, cùng hậu quả khi nonce bị lặp hoặc rò rỉ như thế nào?"
+        knowledge: "Lỗ hổng Nonce k trong ECDSA: nếu ký hai thông điệp khác nhau bằng cùng một khóa riêng d và cùng một nonce k (hoặc k bị thiên lệch vài bit qua side-channel), kẻ tấn công giải hệ phương trình tuyến tính từ hai chữ ký (r, s1) và (r, s2) để khôi phục chính xác private key d; khắc phục bằng RFC 6979 deterministic ECDSA hoặc dùng Ed25519."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đánh giá rủi ro dùng nguồn random yếu trong quá trình sinh khóa RSA hoặc khóa elliptic-curve ra sao?"
+        knowledge: "Hậu quả của Weak CSPRNG khi sinh khóa bất đối xứng: với RSA, hai hệ thống thiếu entropy có thể sinh cặp số nguyên tố p, q trùng một thừa số chung (cho phép dùng thuật toán Euclid tìm GCD bẻ khóa tức thì); với ECDSA/EdDSA, khóa riêng d nằm trong không gian hẹp có thể bị đoán trực tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế quy trình sinh cặp khóa bất đối xứng để bảo đảm private key có entropy đủ và public key được kiểm tra hợp lệ như thế nào?"
+        knowledge: "Quy trình Keypair Generation an toàn: kiểm tra CSPRNG/HSM đã sẵn sàng entropy trước khi sinh, sử dụng thuật toán chuẩn (RSA >= 2048/3072 bit, P-256/Ed25519), thực hiện kiểm tra hợp lệ toán học cho public key (không nằm ở điểm vô cực hoặc nhóm con yếu — small subgroup check) và bảo vệ private key bằng wrapping/HSM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Quản lý khóa, KMS và HSM"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt key generation với key derivation và xác định khi nào cần mỗi cơ chế ra sao?"
+        knowledge: "Phân biệt nguồn gốc khóa: Key Generation tạo khóa mới hoàn toàn độc lập từ nguồn entropy thực/CSPRNG (dùng cho root key, KEK, DEK ngẫu nhiên, keypair); Key Derivation tính toán tất định các khóa con từ một secret gốc và tham số ngữ cảnh qua KDF (dùng để phân tách mục đích sử dụng hoặc dẫn xuất khóa phiên từ ECDH)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế phân cấp khóa gồm root key, key-encryption key và data-encryption key để giới hạn phạm vi ảnh hưởng khi lộ khóa như thế nào?"
+        knowledge: "Kiến trúc Key Hierarchy 3 tầng: Root Key (bảo vệ tối đa trong HSM/off-line để bọc KEK), Key Encryption Key (KEK nằm trong KMS để bọc DEK theo từng dịch vụ/tenant), và Data Encryption Key (DEK giới hạn khối lượng dữ liệu/đối tượng); phân cấp giúp cô lập bán kính nổ (blast radius) và xoay vòng từng tầng hiệu quả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ quản lý khóa trong KMS hoặc HSM để kiểm soát quyền sử dụng, audit, backup và rotation ra sao?"
+        knowledge: "Quản trị KMS/HSM toàn diện: áp đặt IAM/Key Policy theo nguyên tắc least privilege và tách quyền quản trị khỏi quyền giải mã, bật immutable audit logging cho mọi thao tác mật mã, cấu hình lịch xoay vòng tự động kèm version khóa, và bảo vệ bản sao lưu khóa được bọc mật mã với kiểm soát đa bên (quorum)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt envelope encryption với mã hóa dữ liệu trực tiếp bằng master key trong hệ thống lưu trữ như thế nào?"
+        knowledge: "Đánh đổi giữa Envelope Encryption và Direct Master Key Encryption: gọi trực tiếp KMS/HSM cho mọi khối dữ liệu gây nghẽn cổ chai mạng, giới hạn payload (thường vài KB) và độ trễ cao; Envelope Encryption chỉ gọi KMS để bọc/mở DEK nhỏ gọn rồi mã hóa dữ liệu lớn cục bộ, vừa nhanh vừa giữ KEK an toàn trong KMS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lựa chọn quy trình key rotation và key versioning để giải mã dữ liệu cũ trong khi ghi dữ liệu mới bằng khóa mới ra sao?"
+        knowledge: "Cơ chế Key Versioning & Non-disruptive Rotation: mọi ciphertext đều mang key_id và version; khi xoay vòng, phiên bản khóa mới trở thành mặc định cho thao tác mã hóa mới, còn các phiên bản cũ vẫn giữ trạng thái chỉ giải mã (decrypt-only) cho đến khi dữ liệu lịch sử được re-encrypt hoặc hết hạn lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định cách thu hồi, hủy hoặc khôi phục khóa khi nghi ngờ compromise mà vẫn duy trì khả năng phục hồi dữ liệu như thế nào?"
+        knowledge: "Quy trình xử lý compromise an toàn dữ liệu: tránh xóa vĩnh viễn khóa ngay lập tức khiến mất trắng dữ liệu hợp lệ; chuyển khóa nghi lộ sang trạng thái cô lập/chỉ giải mã có giám sát chặt để thực hiện re-encryption dữ liệu còn dùng sang khóa mới, sau đó mới thu hồi và tiêu hủy khóa cũ (kèm đánh giá dữ liệu lịch sử có thể đã bị đọc)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ bảo vệ private key khỏi xuất khỏi HSM hoặc secure enclave và đánh giá giới hạn của non-exportable key ra sao?"
+        knowledge: "Cơ chế Non-exportable Key trong HSM/Secure Enclave: đánh dấu thuộc tính khóa cấm xuất (non-extractable) để mọi phép ký/unwrap diễn ra bên trong phần cứng bảo mật; giới hạn cần cân nhắc là phụ thuộc vào phần cứng/nhà cung cấp (tính sẵn sàng, chi phí, hiệu năng giới hạn và cần chiến lược backup/diễn tập DR hợp lệ từ HSM sang HSM)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "PKI, Certificate và Randomness trong TLS"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích PKI liên kết public key với danh tính thông qua certificate và trust chain như thế nào?"
+        knowledge: "Mô hình Public Key Infrastructure (PKI): Certificate Authority (CA) dùng private key ký chứng thư X.509 gắn public key với danh tính (domain, tổ chức, workload) và thời hạn hiệu lực; thực thể kiểm tra đối chiếu chữ ký theo chuỗi tin cậy từ Leaf Certificate qua Intermediate CA về tới Root CA nằm trong Trust Store tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác minh certificate chain, hostname, validity period, key usage và revocation status trong một kết nối TLS ra sao?"
+        knowledge: "Chuỗi bước xác minh TLS Certificate đầy đủ: xây dựng và kiểm tra chữ ký từng mắt xích tới Root CA tin cậy, kiểm tra khoảng thời gian notBefore/notAfter, đối chiếu chính xác hostname/IP qua Subject Alternative Name (SAN), kiểm tra Key Usage/Extended Key Usage (serverAuth/clientAuth) và trạng thái thu hồi (OCSP Stapling/CRL)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ mô tả TLS sử dụng randomness, nonce và key derivation trong handshake để tạo traffic keys như thế nào?"
+        knowledge: "Vai trò của Randomness và KDF trong TLS Handshake: hai phía trao đổi giá trị ngẫu nhiên tươi (ClientHello/ServerHello random) và khóa trao đổi tạm thời (ECDHE share), đưa qua HKDF cùng handshake transcript hash để dẫn xuất khóa handshake và traffic keys tách biệt cho từng chiều gửi/nhận, kèm sequence number làm nonce AEAD."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích vai trò của client random, server random và ephemeral key exchange trong các phiên bản TLS hiện đại ra sao?"
+        knowledge: "Phối hợp các thành phần tươi trong TLS 1.3: Client Random và Server Random (32 byte từ CSPRNG) ngăn tấn công replay và hạ cấp phiên; Ephemeral Key Exchange (ECDHE bắt buộc trong TLS 1.3) tạo khóa bí mật phiên dùng một lần để bảo đảm Perfect Forward Secrecy ngay cả khi khóa chứng thư dài hạn bị lộ sau này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá vì sao TLS certificate hợp lệ không thể bù đắp cho private key yếu hoặc nguồn random không an toàn như thế nào?"
+        knowledge: "Ranh giới đảm bảo của CA Certificate: chứng thư X.509 chỉ xác nhận một public key thuộc về danh tính nào tại thời điểm cấp; nếu cặp khóa được sinh từ CSPRNG yếu (dẫn đến khóa dễ đoán hoặc trùng thừa số RSA) hoặc CSPRNG lúc handshake bị lặp ephemeral key/nonce, kẻ tấn công vẫn giải mã hoặc giả mạo được phiên TLS dù certificate hoàn toàn hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ lựa chọn TLS 1.3 cipher suite và xác định trách nhiệm của hệ thống đối với certificate, key và random generation ra sao?"
+        knowledge: "Cấu hình TLS 1.3 an toàn: chọn bộ AEAD + PFS chuẩn (TLS_AES_256_GCM_SHA384, TLS_AES_128_GCM_SHA256, TLS_CHACHA20_POLY1305_SHA256 — đã loại bỏ cipher cũ không AEAD/không PFS), đồng thời bảo đảm hệ thống tự động gia hạn certificate, giữ private key cô lập an toàn và cấp nguồn CSPRNG khỏe cho handshake."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân tích hậu quả khi random generator yếu làm lặp ephemeral key hoặc nonce trong giao thức bảo mật như thế nào?"
+        knowledge: "Tác động dây chuyền của lặp Ephemeral Key / Nonce trong giao thức: lặp ECDHE ephemeral key giữa các phiên phá hủy forward secrecy và làm lộ shared secret nếu một phiên bị bẻ; lặp nonce trong bản tin AEAD TLS/QUIC làm lộ XOR plaintext và khóa xác thực GHASH; lặp nonce ECDSA khi ký handshake CertificateVerify làm lộ trực tiếp private key của server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Giám sát, Audit, Kiểm thử và Chẩn đoán sự cố"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế quy trình kiểm tra và giám sát việc tạo khóa, nonce và token để phát hiện giá trị trùng lặp hoặc entropy bất thường ra sao?"
+        knowledge: "Giám sát chất lượng sinh giá trị ngẫu nhiên không lộ bí mật: theo dõi tỷ lệ lỗi nguồn entropy/CSPRNG, kiểm tra va chạm trên định danh công khai hoặc hash của token/key_id (không lưu giá trị thô), đo bất thường phân bố độ dài/tính duy nhất của nonce counter và cảnh báo khi phát hiện khởi tạo lại từ snapshot."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định những sự kiện liên quan đến key generation và random provider cần ghi audit mà không làm lộ seed hoặc secret như thế nào?"
+        knowledge: "Thiết kế Audit Log an toàn cho Random/Key Operations: ghi timestamp, service/instance_id, provider/algorithm được chọn, key_id/key_version, kết quả thành công/thất bại và sự kiện reseed/rotation/fallback; tuyệt đối cấm ghi seed, entropy bytes, private key, symmetric key hay token thô vào log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm thử CSPRNG integration bằng cách kiểm tra API usage, lỗi khởi tạo, fork behavior và snapshot restore như thế nào?"
+        knowledge: "Kiểm thử tích hợp CSPRNG ở cấp hệ thống: rà soát tĩnh (SAST) để cấm gọi PRNG không an toàn cho bảo mật, viết unit/integration test kiểm tra các tiến trình con sau fork() sinh chuỗi khác nhau, kiểm thử hành vi sau clone/restore snapshot và xác minh ứng dụng không âm thầm fallback sang seed yếu khi lỗi khởi tạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xây dựng test để phát hiện nonce reuse trong môi trường nhiều worker hoặc nhiều region như thế nào?"
+        knowledge: "Kiểm thử Nonce Uniqueness phân tán: chạy stress test song song nhiều worker/pod và đa region cùng mã hóa dưới một khóa (nếu dùng chung khóa), thu thập toàn bộ nonce sinh ra kèm node/region ID để khẳng định 0% va chạm, kiểm tra tính bền vững của counter qua restart và mô phỏng đồng hồ lệch (clock skew)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ sử dụng fault injection để đánh giá hành vi khi entropy source, KMS hoặc HSM không khả dụng ra sao?"
+        knowledge: "Fault Injection & Chaos Testing cho lớp mật mã: giả lập lỗi thiếu thiết bị/quyền đọc entropy, KMS timeout, HSM từ chối kết nối hoặc trả lỗi; xác minh hệ thống xử lý fail-closed (từ chối phát hành khóa/token yếu, báo lỗi rõ ràng, không fallback sang giá trị tĩnh hay PRNG thường) và kích hoạt cảnh báo đúng SLA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt lỗi nguồn entropy với lỗi provider, lỗi quyền truy cập thiết bị hoặc lỗi cấu hình thuật toán khi điều tra sự cố như thế nào?"
+        knowledge: "Phân loại nguyên nhân gốc rễ (Root Cause Triage): kiểm tra trạng thái pool kernel (entropy available/initialized) để tách lỗi thiếu entropy hạ tầng; kiểm tra quyền container/sandbox/SELinux đối với thiết bị RNG; kiểm tra danh sách crypto provider của runtime và thông số thuật toán/độ dài khóa không tương thích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Sai lầm mật mã, Tình huống xử lý và Kiến trúc đầu cuối"
+    questions:
+      - index: 0
+        question: "Bạn sẽ nhận diện các sai lầm mật mã phổ biến như tự chế thuật toán, tái sử dụng nonce, hard-code key và dùng random không an toàn ra sao?"
+        knowledge: "Checklist rà soát Anti-patterns mật mã: phát hiện tự cài đặt primitive/PRNG thay vì dùng thư viện chuẩn, tái sử dụng nonce/IV cố định hoặc bộ đếm mất trạng thái, hardcode khóa/salt tĩnh trong mã nguồn hoặc config, dùng PRNG thường (Math.random/rand) cho token, dùng ECB/CBC không MAC và so sánh bí mật không hằng thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu nhiều VM clone từ cùng snapshot sinh ra token hoặc khóa giống nhau, bạn sẽ xác định nguyên nhân và thiết kế phục hồi như thế nào?"
+        knowledge: "Chẩn đoán và khắc phục VM Clone Collision: nguyên nhân do trạng thái DRBG và pool entropy giống hệt nhau tại thời điểm chụp snapshot (thiếu vmgenid hoặc cơ chế reseed sau restore); cần cô lập/thu hồi toàn bộ khóa và token sinh sau thời điểm clone, cấu hình reseed bắt buộc từ nguồn entropy ngoài/vmgenid khi boot/restore và không pre-seed golden image."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu một hệ thống mã hóa phát hiện nonce AES-GCM bị trùng giữa hai instance, bạn sẽ đánh giá phạm vi ảnh hưởng và xử lý khóa ra sao?"
+        knowledge: "Ứng phó sự cố AES-GCM Nonce Collision: hai ciphertext dùng chung (key, nonce) khiến cả tính bí mật (lộ XOR plaintext) lẫn tính toàn vẹn của khóa (có thể giải ra authentication subkey H để giả mạo mọi tag dưới khóa đó) đều bị phá vỡ; phải ngừng ngay khóa bị ảnh hưởng, xoay vòng sang khóa mới, re-encrypt dữ liệu và tái thiết kế cơ chế cấp nonce (DEK riêng hoặc phân vùng node_id/XChaCha20)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Nếu API token có đủ độ dài nhưng được tạo từ timestamp và counter, bạn sẽ đánh giá khả năng đoán và thay thế cơ chế sinh token như thế nào?"
+        knowledge: "Phân tích lỗ hổng Length != Entropy: dù token dài 64 ký tự nhưng phần lớn là timestamp và counter tuần tự thì không gian đoán thực tế rất nhỏ và tương quan theo thời gian; cần thay thế bằng opaque token >= 128–256 bit từ CSPRNG (lưu hash phía server) và lên kế hoạch xoay vòng/thu hồi có lộ trình toàn bộ token cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Nếu ECDSA signature của nhiều giao dịch vô tình dùng lại nonce, bạn sẽ xác định rủi ro lộ private key và kế hoạch thay khóa ra sao?"
+        knowledge: "Xử lý sự cố ECDSA Nonce Reuse: coi như private key đã bị lộ hoàn toàn ngay tại thời điểm phát hiện hai chữ ký dùng chung giá trị r trên cùng khóa (vì bất kỳ ai quan sát chuỗi chữ ký công khai đều tính lại được private key); phải thu hồi chứng thư/khóa cũ ngay lập tức, phát hành keypair mới bằng RFC 6979 hoặc Ed25519 và kiểm toán các giao dịch sau thời điểm sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Nếu dịch vụ khởi động trong môi trường thiếu entropy và request tạo khóa bị treo, bạn sẽ chẩn đoán nguồn random và thiết kế readiness như thế nào?"
+        knowledge: "Chẩn đoán Entropy Blocking khi Startup: kiểm tra cơ chế kernel random initialization, cấu hình virtio-rng/hardware RNG trên VM/container và phân biệt blocking API cũ với getrandom(); thiết kế startup/readiness probe kiểm tra nguồn CSPRNG sẵn sàng trước khi nhận traffic và tuyệt đối không đổi sang PRNG không an toàn để sửa lỗi treo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xây dựng kiến trúc cryptographic randomness đầu cuối cho ứng dụng gồm entropy, CSPRNG, key/nonce/token generation, key management, PKI/TLS và kiểm thử như thế nào?"
+        knowledge: "Kiến trúc đầu cuối cho Cryptographic Randomness: dựa trên OS CSPRNG chuẩn (có virtio-rng/vmgenid chống starvation và clone), sinh token opaque >= 128–256 bit và khóa đối xứng chuẩn xác (tách khóa qua HKDF), dùng AEAD với chiến lược nonce chống trùng lặp, lưu giữ/xoay vòng khóa qua KMS/HSM theo mô hình envelope encryption, chuẩn hóa TLS 1.3/PKI và khóa chặt bằng SAST, fork/clone/fault-injection tests."
+        answer: ""
+        readmeRelated:
+          anchorList: []

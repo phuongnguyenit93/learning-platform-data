@@ -1,0 +1,492 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Reflection, Proxy, Serialization và mô hình Closed-World"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng Java chạy tốt trên JVM nhưng bản GraalVM Native Image khởi động rồi báo không tìm thấy lớp được nạp bằng Class.forName từ tên lấy trong cấu hình; nhóm phát triển cần xác định lớp đó có nằm trong tập reachable tại thời điểm build hay chưa."
+        resolve: "Đăng ký lớp được nạp qua `Class.forName` trong tệp `reflect-config.json` / `reachability-metadata.json` dưới `META-INF/native-image/<group>/<artifact>/` (hoặc dùng `RuntimeHints` trong Spring), và kiểm tra bao phủ bằng GraalVM Tracing Agent trên bộ cấu hình đại diện. Áp dụng khi tên lớp chỉ được xác định từ cấu hình runtime."
+        knowledge: "Theo mô hình **closed-world** của GraalVM Native Image, phân tích tĩnh chỉ giữ lại các lớp có thể suy ra là reachable lúc biên dịch; `Class.forName(dynamicName)` không giữ lại lớp đích nếu thiếu reflection reachability metadata."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một service dùng reflection để gọi method theo tên lấy từ database; native executable build thành công nhưng request đầu tiên thất bại vì static analysis không suy ra được method cần giữ, khiến nhóm phải xác định metadata reflection phù hợp."
+        resolve: "Khai báo đầy đủ tên lớp cùng danh sách `methods` (kèm `parameterTypes` hoặc chỉ định tối thiểu cần dùng) trong `reflect-config.json` / `reachability-metadata.json`, hoặc tái cấu trúc thay việc tra cứu tên method từ database bằng `Map<String, Handler>` / `switch` tĩnh thân thiện với AOT. Áp dụng khi tên method đến từ dữ liệu ngoài."
+        knowledge: "Static analysis tại build time không đọc được dữ liệu nằm trong database; nếu thiếu metadata reflection cho method mục tiêu, trình biên dịch AOT có thể loại bỏ method hoặc chặn gọi qua reflection khi chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một thư viện tạo java.lang.reflect.Proxy cho interface được cấu hình từ plugin; native executable báo lỗi tạo proxy vì các interface proxy chưa được khai báo trong metadata, dù implementation đã được compile vào image."
+        resolve: "Khai báo danh sách các interface dùng cho `Proxy.newProxyInstance` vào `proxy-config.json` (hoặc mục proxy trong `reachability-metadata.json` / `RuntimeHints.proxies().registerJdkProxy(...)`) theo đúng thứ tự interface truyền vào lúc gọi. Áp dụng cho mọi thư viện tạo JDK Dynamic Proxy theo cấu hình plugin."
+        knowledge: "Native Image phải sinh sẵn mã lớp JDK Dynamic Proxy tại thời điểm biên dịch AOT dựa trên proxy metadata; dù các lớp implementation đã có trong image, runtime không được phép định nghĩa mới lớp proxy chưa khai báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng dùng CGLIB hoặc bytecode generation để tạo subclass lúc chạy; mô hình closed-world không cho phép tạo tùy ý loại lớp như trên JVM và nhóm cần đánh giá cơ chế proxy hoặc enhancement tương thích native."
+        resolve: "Chuyển từ cơ chế sinh bytecode lúc chạy (CGLIB/ByteBuddy runtime) sang giải pháp sinh mã hoặc proxy tại **build time / compile time** (như Spring AOT, MapStruct, Dagger, hoặc JDK Dynamic Proxy trên interface đã khai báo trong proxy metadata). Áp dụng khi di trú thư viện dùng CGLIB lên Native Image."
+        knowledge: "Mô hình closed-world không cho phép nạp hoặc sinh lớp bytecode mới (`ClassLoader.defineClass`) sau khi build executable xong, khiến các cơ chế tạo subclass động tại runtime của CGLIB thất bại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một service dùng Jackson polymorphic deserialization để chọn subtype theo trường type trong JSON; native image không nhận diện các subtype chỉ được tham chiếu qua metadata dữ liệu và trả lỗi khi deserialize payload production."
+        resolve: "Đăng ký tất cả các lớp subtype (bao gồm constructors, fields và methods) trong `reflect-config.json` / `reachability-metadata.json`, hoặc gắn `@JsonSubTypes` kết hợp `@RegisterReflectionForBinding` (trong Spring) để công cụ AOT và Jackson nhận diện đủ các lớp con. Áp dụng cho deserialize đa hình."
+        knowledge: "Các subtype chỉ được tham chiếu gián tiếp qua giá trị trường `type` trong chuỗi JSON thường không được phân tích tĩnh đánh dấu giữ lại đủ metadata reflection cho quá trình khởi tạo và gán thuộc tính của Jackson."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng Java dùng thư viện serialize object theo tên lớp và field reflection; bản native chỉ khôi phục được một phần thuộc tính vì constructor, field hoặc serialization metadata chưa được đưa vào executable."
+        resolve: "Khai báo đầy đủ `serialization-config.json` (cho `Serializable`) và bổ sung `allDeclaredConstructors`, `allDeclaredFields` (lẫn lớp cha) vào `reflect-config.json` / `reachability-metadata.json` cho toàn bộ lớp đối tượng được serialize/deserialize. Áp dụng cho các thư viện ánh xạ đối tượng dựa trên reflection."
+        knowledge: "Đọc và khôi phục trạng thái đối tượng bằng reflection hoặc Java Serialization trong Native Image đòi hỏi metadata tường minh cho từng trường và constructor; thiếu metadata khiến các thuộc tính bị bỏ qua hoặc lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một framework đọc annotation lúc runtime để đăng ký handler; native image không giữ annotation cần thiết do cấu hình retention hoặc metadata không đúng, khiến một số endpoint không được đăng ký."
+        resolve: "Kiểm tra định nghĩa annotation có `@Retention(RetentionPolicy.RUNTIME)` và khai báo đầy đủ cả lớp chứa handler lẫn chính lớp annotation trong `reflect-config.json` / `reachability-metadata.json` để giữ lại dữ liệu annotation vào runtime image. Áp dụng cho framework quét annotation lúc khởi động."
+        knowledge: "Native Image chỉ lưu giữ thông tin runtime annotation cho các lớp và phần tử được khai báo reachable/reflection; nếu thiếu metadata, việc đọc annotation lúc chạy trả về rỗng và bỏ sót đăng ký handler."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Tài nguyên (Resources), ServiceLoader, Locale và Charset"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng sử dụng ServiceLoader để nạp implementation theo file META-INF/services; executable không tìm thấy provider vì service descriptor không được đóng gói hoặc không được khai báo như resource cần giữ."
+        resolve: "Khai báo giữ lại các tệp `META-INF/services/*` trong `resource-config.json` / `reachability-metadata.json` đồng thời đăng ký reflection metadata (ít nhất constructor không tham số) cho tất cả các lớp implementation liệt kê bên trong service descriptor. Áp dụng cho mọi cơ chế nạp plugin qua `ServiceLoader`."
+        knowledge: "`ServiceLoader` cần đồng thời hai điều kiện: đọc được tệp mô tả `META-INF/services/<interface>` như một resource và khởi tạo lớp provider qua reflection; thiếu một trong hai bước sẽ không tìm hoặc không tạo được provider."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một service đọc template HTML và file cấu hình từ classpath; native image chạy được nhưng báo thiếu resource vì các file không được đưa vào resource configuration, dù chúng tồn tại trong JAR gốc."
+        resolve: "Khai báo biểu thức pattern khớp các tệp template HTML và file cấu hình cần giữ (ví dụ `templates/.*\\.html$`) trong `resource-config.json` / `reachability-metadata.json` (hoặc `RuntimeHints.resources()`). Áp dụng cho mọi tài nguyên classpath đọc động tại runtime."
+        knowledge: "Để tối ưu kích thước binary, `native-image` mặc định không nhúng tự động tất cả tài nguyên từ JAR vào executable trừ khi được liệt kê rõ ràng trong resource configuration."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng dùng ResourceBundle để tải thông điệp theo locale; native executable chỉ có ngôn ngữ mặc định do bundle cho các locale khác không được giữ trong image, khiến giao diện trả về key thô."
+        resolve: "Liệt kê tên `ResourceBundle` cùng danh sách đầy đủ các `locales` cần hỗ trợ trong mục `bundles` của `resource-config.json` / `reachability-metadata.json` (hoặc dùng cờ `-H:IncludeLocales=...` theo yêu cầu ngôn ngữ). Áp dụng cho ứng dụng đa ngôn ngữ trên Native Image."
+        knowledge: "`ResourceBundle` nạp tệp theo hậu tố locale; nếu không khai báo trước danh sách bundle và các locale mục tiêu trong metadata, Native Image chỉ đóng gói ngôn ngữ mặc định của môi trường build."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng cần giải mã dữ liệu bằng charset ít phổ biến như Shift_JIS; native executable chỉ đưa vào image tập charset được cấu hình, nên môi trường production gặp UnsupportedCharsetException dù bản JVM đầy đủ trên máy phát triển xử lý được."
+        resolve: "Thêm cờ `-H:+AddAllCharsets` vào cấu hình tham số build `native-image` (trong Maven/Gradle plugin) để nhúng đầy đủ bộ charset mở rộng của JDK vào executable. Áp dụng khi ứng dụng xử lý dữ liệu mã hóa vùng ít phổ biến như `Shift_JIS`."
+        knowledge: "Mặc định Native Image chỉ giữ lại một tập nhỏ charset cốt lõi (UTF-8, ASCII, ISO-8859-1) để giảm dung lượng binary; các charset khu vực khác bị loại trừ gây `UnsupportedCharsetException` nếu không bật cờ bổ sung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một service tải chứng chỉ TLS từ file classpath theo tên cấu hình; native executable không tìm thấy trust material vì resource bị loại ở build time, khiến kết nối HTTPS tới đối tác thất bại."
+        resolve: "Khai báo tệp chứng chỉ/keystore trong `resource-config.json` nếu bắt buộc đọc từ classpath, hoặc tốt hơn là nạp trust material từ đường dẫn tệp bên ngoài mount qua Secret/Volume ở runtime để dễ xoay vòng chứng chỉ mà không phải rebuild native binary. Áp dụng cho kết nối TLS/HTTPS."
+        knowledge: "Tài nguyên classpath không có trong `resource-config` sẽ bị loại khỏi executable lúc build; đồng thời việc tách chứng chỉ ra volume ngoài tránh đóng cứng trust material cũ vào binary."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng tạo file tạm và đọc cấu hình theo đường dẫn tương đối; native executable chạy từ thư mục làm việc khác trong container nên không tìm thấy file dù file đã được copy vào image."
+        resolve: "Thay thế đường dẫn tương đối bằng đọc cấu hình từ biến môi trường, đường dẫn tuyệt đối chuẩn hóa hoặc classpath resource đã khai báo trong `resource-config`; tạo file tạm trong `java.io.tmpdir` bằng `Files.createTempFile(...)` và đồng bộ `WORKDIR` trong `Dockerfile`. Áp dụng khi đóng gói native binary vào container."
+        knowledge: "Executable bản địa phân giải đường dẫn tương đối theo thư mục làm việc hiện hành (`WORKDIR`) của container lúc chạy chứ không theo vị trí binary hay cấu trúc thư mục lúc build."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "JNI và liên kết thư viện native"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng dùng JNI để gọi thư viện C xử lý ảnh; native image build thành công nhưng lúc chạy báo không nạp được shared library do đường dẫn thư viện hoặc cấu hình liên kết không phù hợp với môi trường đích."
+        resolve: "Đặt tệp shared library (`.so`) vào đường dẫn thư viện chuẩn trong container (`/usr/lib`, `/usr/local/lib` hoặc truyền `-Djava.library.path` / `LD_LIBRARY_PATH`), chạy `ldconfig` nếu cần và đảm bảo đã khai báo lớp gọi `System.loadLibrary` trong cấu hình JNI/reflection phù hợp. Áp dụng khi tích hợp thư viện C qua JNI."
+        knowledge: "`System.loadLibrary` nạp thư viện động tại runtime theo `java.library.path` và dynamic linker của OS; quá trình build Native Image thành công không tự đóng gói file `.so` rời bên ngoài vào binary."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một thư viện JNI tìm symbol native theo tên và signature được khai báo trong Java; executable thiếu cấu hình JNI cho method được gọi từ native code nên callback vào Java thất bại khi xử lý ảnh."
+        resolve: "Khai báo đầy đủ các lớp, method (kèm chữ ký tham số), field và constructor mà mã C/C++ tra cứu qua JNI (`FindClass`, `GetMethodID`, `GetFieldID`) vào `jni-config.json` (hoặc mục `jni` của `reachability-metadata.json`), sử dụng Tracing Agent chạy thử đầy đủ các luồng xử lý ảnh để thu thập. Áp dụng cho JNI callback."
+        knowledge: "Mã C/C++ gọi ngược vào Java thông qua tên và chữ ký chuỗi ở runtime; nếu thiếu khai báo trong `jni-config.json`, trình phân tích tĩnh AOT không giữ lại symbol và callback JNI sẽ thất bại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng gọi native library phụ thuộc thêm nhiều shared object của hệ điều hành; binary được tạo trên build host nhưng container runtime không có các dependency đó và tiến trình thoát ngay khi khởi động."
+        resolve: "Kiểm tra cây phụ thuộc động bằng `ldd <binary>` và `ldd <lib.so>`, cài đặt đầy đủ các shared library hệ điều hành còn thiếu (`libstdc++`, `zlib`, `libgomp`, ...) vào container image runtime đích, hoặc biên dịch liên kết tĩnh các phụ thuộc đó vào thư viện nếu khả thi. Áp dụng khi chuyển binary từ build host sang container tối giản."
+        knowledge: "Dynamic linker của hệ điều hành yêu cầu mọi `.so` trung gian trong chuỗi phụ thuộc đều phải hiện diện trên runtime container; thiếu một thư viện phụ thuộc làm tiến trình thoát lỗi ngay lúc khởi động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một service dùng JNI callback để native thread gọi ngược vào Java; nhóm phát triển chưa xử lý attach/detach thread và lifetime của reference phù hợp, khiến native executable gặp lỗi hoặc rò rỉ tài nguyên sau thời gian chạy."
+        resolve: "Đảm bảo mọi native thread tự tạo gọi `AttachCurrentThread` trước khi truy cập `JNIEnv` và gọi `DetachCurrentThread` trước khi kết thúc luồng; sử dụng `NewGlobalRef`/`DeleteGlobalRef` đúng vòng đời cho các tham chiếu Java giữ xuyên lệnh gọi hoặc giữa các thread thay vì giữ local reference. Áp dụng cho JNI đa luồng."
+        knowledge: "Con trỏ `JNIEnv*` chỉ gắn với một luồng đã attach vào Substrate VM; bỏ quên detach luồng hoặc lạm dụng local reference quá phạm vi sẽ gây rò rỉ tài nguyên, hỏng GC hoặc crash tiến trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng dùng thư viện mật mã native có hành vi phụ thuộc kiến trúc CPU; image build cho x86_64 được triển khai lên ARM64 và không thể nạp thư viện tương ứng dù mã Java không đổi."
+        resolve: "Cung cấp tệp thư viện native riêng khớp từng kiến trúc mục tiêu và thiết lập pipeline **multi-arch build** chạy `native-image` trực tiếp trên runner/container đúng kiến trúc (`amd64` vs `arm64`), hoặc chuyển sang thư viện Java thuần tương thích đa kiến trúc khi có thể. Áp dụng cho triển khai đa kiến trúc."
+        knowledge: "Cả native executable lẫn thư viện JNI `.so` đều được biên dịch thành mã máy gắn chặt với tập lệnh kiến trúc CPU (ISA) và ABI hệ điều hành; nhị phân x86_64 không chạy trực tiếp được trên ARM64."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Khởi tạo lớp (Build-Time vs Runtime Initialization)"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng có static initializer đọc biến môi trường và ghi giá trị vào static field; class được khởi tạo ở build time nên native executable giữ giá trị của môi trường build thay vì môi trường production."
+        resolve: "Chuyển lớp đọc biến môi trường sang khởi tạo ở runtime (`--initialize-at-run-time=<ClassName>`), và thiết kế đọc cấu hình/biến môi trường trong phương thức khởi động ứng dụng hoặc hàm gọi lúc runtime thay vì trong khối `static {}`. Áp dụng cho mọi lớp đọc cấu hình môi trường."
+        knowledge: "Khi lớp được cấu hình khởi tạo ở build time, khối `static {}` thực thi ngay trên máy build và giá trị `static field` được đóng cứng vào **Image Heap** của executable."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng có class initializer mở kết nối database để tải cấu hình; khi chuyển sang native image, initializer bị thực thi sớm trong build và làm quá trình tạo executable phụ thuộc dịch vụ ngoài."
+        resolve: "Giữ lớp mở kết nối database hoặc tải dữ liệu ngoài ở chế độ `--initialize-at-run-time` (mặc định an toàn cho mã ứng dụng) và chuyển logic kết nối DB ra khỏi khối `static {}` vào pha khởi chạy ứng dụng (`main`/bean lifecycle). Áp dụng để quá trình build độc lập với dịch vụ ngoài."
+        knowledge: "Khối khởi tạo tĩnh của lớp được cấu hình build-time initialization chạy ngay trong bước biên dịch `native-image`, gây lỗi build nếu không chạm được database hoặc đóng băng trạng thái kết nối không hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một service cần giữ class initialization ở runtime vì secret và endpoint khác nhau giữa các môi trường; cấu hình build-time initialization quá rộng khiến dữ liệu nhạy cảm bị đóng vào binary và không thể thay đổi khi triển khai."
+        resolve: "Giới hạn `--initialize-at-build-time` chỉ cho các package/lớp thuần túy không phụ thuộc môi trường; đặt tất cả lớp chứa secret, endpoint hoặc cấu hình triển khai ở `--initialize-at-run-time` và kiểm tra lại danh sách build-time initialization flags. Áp dụng để giữ binary không chứa bí mật và cấu hình được theo từng môi trường."
+        knowledge: "Cấu hình `--initialize-at-build-time` quá rộng kéo theo mọi đối tượng khởi tạo ở pha build bị tuần tự hóa cố định vào Image Heap của file thực thi, vừa lộ dữ liệu nhạy cảm vừa không đổi được khi deploy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng chuyển một số lớp sang build-time initialization để giảm startup; sau khi chạy production, static state chứa thread, clock hoặc random seed từ build environment tạo hành vi sai và khó tái hiện."
+        resolve: "Chuyển các lớp giữ trạng thái `Thread`, `Clock`/timestamp hoặc `Random` seed sang `--initialize-at-run-time` (hoặc tạo mới các đối tượng này tại runtime thay vì lưu tĩnh trong `static final` lúc build). Áp dụng để mỗi lần khởi chạy tiến trình có clock và seed độc lập hợp lệ."
+        knowledge: "Nếu đối tượng `Random`, đồng hồ hoặc luồng được khởi tạo trong pha build time, trạng thái đóng băng trong Image Heap sẽ lặp lại y hệt nhau mỗi khi executable khởi chạy ở production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhóm chuyển cấu hình class initialization từ runtime sang build time để giảm độ trễ khởi động; quá trình build bắt đầu tạo thread hoặc đăng ký shutdown hook và bị Native Image từ chối do side effect không an toàn."
+        resolve: "Giữ các lớp khởi chạy `Thread` nền hoặc đăng ký `ShutdownHook` ở `--initialize-at-run-time`; tách phần hằng số hoặc cấu trúc thuần túy không có side effect ra lớp riêng nếu cần tối ưu build-time initialization. Áp dụng khi gặp lỗi build từ chối side effect không an toàn."
+        knowledge: "GraalVM Native Image từ chối hoàn tất build nếu phát hiện luồng đang chạy, shutdown hook hoặc tài nguyên OS mở còn tồn tại trong heap tại thời điểm kết thúc khởi tạo build time."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng dùng thư viện có static field giữ cache được tạo trong lúc build; nhiều bản executable dùng chung giá trị khởi tạo cũ và kết quả nghiệp vụ không phản ánh cấu hình mới khi process bắt đầu."
+        resolve: "Chuyển lớp giữ cache tĩnh của thư viện sang `--initialize-at-run-time`, hoặc bổ sung bước làm mới/xóa cache lúc khởi động ứng dụng ở runtime để không kế thừa dữ liệu đã tính từ môi trường build. Áp dụng khi các bản chạy production dùng chung cache cũ từ lúc build."
+        knowledge: "Cache nạp trong `static initializer` ở build time được ghi cố định vào Image Heap ban đầu, khiến mọi bản sao executable khi khởi chạy đều đọc cùng một tập cache lỗi thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Thu thập và quản lý Reachability Metadata"
+    cases:
+      - index: 0
+        situation: "Một nhóm dùng Native Image tracing agent để thu metadata khi chạy integration test; các nhánh code ít gặp như lỗi thanh toán và plugin hiếm không được thực thi nên metadata sinh ra chưa bao phủ production."
+        resolve: "Mở rộng bộ test chạy cùng **Native Image Tracing Agent** bao phủ cả các nhánh ngoại lệ, lỗi thanh toán và plugin hiếm, kết hợp hợp nhất với metadata từ GraalVM Reachability Metadata Repository và bổ sung thủ công các hint còn thiếu bằng `RuntimeHints`/JSON cho những lớp khó kích hoạt trong test. Áp dụng để tăng độ phủ metadata."
+        knowledge: "Tracing Agent là công cụ phân tích động chỉ ghi nhận reflection, proxy, resource và JNI trên những đường dẫn mã thực sự được thực thi trong quá trình chạy kiểm thử trên JVM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một repository chứa nhiều file reflect-config và resource-config được sinh từ các môi trường khác nhau; nhóm hợp nhất metadata thủ công làm mất entry cần thiết và native image chỉ lỗi ở một số tính năng."
+        resolve: "Dùng công cụ chính thức **`native-image-configure generate`** (với nhiều `--input-dir`) hoặc chế độ `merge` của Tracing Agent để hợp nhất tự động các bộ metadata từ nhiều kịch bản/môi trường thay vì sửa tay, kèm kiểm thử native integration tự động trong CI. Áp dụng khi tổng hợp metadata từ nhiều nguồn chạy."
+        knowledge: "Hợp nhất thủ công các tệp JSON metadata phức tạp dễ làm sót phương thức/constructor hợp nhất của cùng một lớp hoặc gây lỗi định dạng âm thầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một thư viện bên thứ ba phát hành phiên bản mới và thay đổi class được truy cập bằng reflection; reachability metadata cũ vẫn build được nhưng runtime gặp lỗi vì constructor mới chưa được khai báo."
+        resolve: "Chạy lại Tracing Agent và toàn bộ bộ test native executable như một bước bắt buộc mỗi khi nâng cấp phiên bản thư viện bên thứ ba, đồng thời rà soát và cập nhật tương ứng `reflect-config.json` hoặc `RuntimeHints` cho các lớp/constructor đã thay đổi. Áp dụng trong quy trình quản trị nâng cấp dependency."
+        knowledge: "Thư viện mới đổi tên lớp nội bộ hoặc chữ ký constructor không gây lỗi lúc build nhưng sẽ ném ngoại lệ reflection lúc chạy nếu metadata cũ không còn khớp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dự án dùng metadata từ GraalVM Reachability Metadata Repository nhưng dependency được nâng phiên bản ngoài khoảng đã kiểm chứng; nhóm cần xác định metadata tương ứng với đúng version thư viện thay vì giả định mọi phiên bản đều tương thích."
+        resolve: "Kiểm tra danh sách phiên bản đã kiểm chứng trong GraalVM Reachability Metadata Repository (chú ý cảnh báo lệch version từ Native Build Tools plugin), giữ dependency trong khoảng được hỗ trợ hoặc viết metadata ghi đè cục bộ (`override`) cho phiên bản mới rồi kiểm chứng bằng native integration test. Áp dụng khi dùng metadata cộng đồng."
+        knowledge: "Kho metadata cộng đồng chỉ bảo đảm tính chính xác cho các dải phiên bản đã kiểm thử; dùng cho phiên bản ngoài khoảng kiểm chứng có thể thiếu hoặc sai chữ ký lớp nội bộ mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Framework (Spring Boot, JPA), Logging và Java SPI trong Native Image"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng Spring Boot dùng component scanning và reflection để tạo bean; native executable thiếu bean được đăng ký theo điều kiện runtime vì build-time analysis không thấy cấu hình hoặc hint cần thiết."
+        resolve: "Sử dụng quy trình **Spring AOT** (`process-aot` trong Spring Boot 3+) để chuyển component scanning thành mã đăng ký bean tĩnh ở build time, và bổ sung `RuntimeHintsRegistrar` hoặc `@ImportRuntimeHints` cho các bean hoặc reflection điều kiện đặc thù không thể suy ra tĩnh. Áp dụng cho ứng dụng Spring Boot biên dịch native."
+        knowledge: "Spring AOT phân tích ApplicationContext tại thời điểm build để loại bỏ nhu cầu quét classpath động; tuy nhiên các bean phụ thuộc điều kiện runtime linh hoạt ngoài phạm vi AOT chuẩn cần hint tường minh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một service dùng Spring AOP và dynamic proxy cho transaction; native image chạy được endpoint cơ bản nhưng một số method mất interception vì proxy type hoặc proxy metadata chưa được cấu hình đúng."
+        resolve: "Kích hoạt pha Spring AOT để sinh trước các lớp proxy AOP và `ProxyHints` ở build time, bảo đảm các lớp/method dùng `@Transactional` không khai báo `final` nếu dùng CGLIB proxy, và đăng ký bổ sung `RuntimeHints` cho mọi proxy tự cấu hình ngoài luồng chuẩn của Spring. Áp dụng cho Spring AOP / transaction trên Native Image."
+        knowledge: "Proxy động cho AOP/transaction phải được Spring AOT tạo sẵn bytecode và khai báo metadata lúc build; nếu thiếu, lời gọi method sẽ chạy trực tiếp vào bean gốc mà không đi qua interceptor transaction."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng Spring Data JPA dùng entity proxy và reflection để truy cập field; native image khởi động nhưng truy vấn một entity quan hệ lười tải thất bại do metadata cho proxy hoặc entity access còn thiếu."
+        resolve: "Sử dụng phiên bản Spring Boot 3+ tích hợp Hibernate Build-time Bytecode Enhancement cùng Hibernate/Spring Data AOT hints, kiểm tra các `@Entity`, lớp proxy và quan hệ `LAZY` có đủ reflection/proxy hints (bổ sung `@RegisterReflectionForBinding` nếu cần) và chạy test truy vấn lazy-loading trực tiếp trên native binary. Áp dụng cho Spring Data JPA."
+        knowledge: "JPA lazy-loading dựa vào proxy và reflection truy cập trường của entity; thiếu bytecode enhancement lúc build hoặc thiếu metadata cho entity/proxy sẽ làm thất bại lúc truy xuất quan hệ lười tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một service dùng dependency injection dựa trên annotation và classpath scanning; khi build native, một số bean conditional không được phát hiện vì điều kiện phụ thuộc biến môi trường chỉ có ở runtime."
+        resolve: "Tránh để điều kiện đăng ký bean làm loại bỏ hoàn toàn một implementation khỏi bối cảnh AOT nếu cấu hình chọn bean cần đổi linh hoạt lúc chạy; hãy giữ cả các bean cần thiết trong AOT context (hoặc dùng bean điều phối chọn implementation theo biến môi trường ở runtime) và kiểm thử chuyển đổi profile/env trên cùng một native binary. Áp dụng cho DI đa môi trường."
+        knowledge: "Spring AOT cố định tập bean được tạo tại thời điểm build; các bean bị loại bởi `@Conditional` đánh giá sai lúc build sẽ không tồn tại trong binary để bật lại bằng biến môi trường runtime."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng dùng thư viện logging tải appender theo tên class trong file cấu hình; native executable không tạo được appender tùy chỉnh vì implementation chỉ được tham chiếu qua tên chuỗi."
+        resolve: "Đăng ký lớp appender tùy chỉnh (cùng các lớp cấu hình/encoder liên quan) trong `reflect-config.json` / `RuntimeHints`, hoặc chuyển sang sử dụng các appender chuẩn được Spring Boot/Logback AOT tích hợp sẵn hỗ trợ và kiểm chứng xuất log trực tiếp từ native executable. Áp dụng khi dùng appender logging tùy biến."
+        knowledge: "Thư viện logging đọc file cấu hình XML/YAML lúc chạy và khởi tạo appender từ tên chuỗi qua `Class.forName`; phân tích tĩnh không thấy tên lớp nằm trong tệp cấu hình ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một hệ thống dùng Java SPI cho JDBC driver và crypto provider; driver hoạt động trên JVM nhưng native image không nạp provider do thiếu service descriptor hoặc provider metadata."
+        resolve: "Đưa tệp descriptor `META-INF/services/java.sql.Driver` và các tệp SPI liên quan vào `resource-config.json`, đồng thời khai báo đầy đủ reflection metadata (kèm cấu hình security services/JCA provider phù hợp theo tài liệu GraalVM hoặc lấy từ Reachability Metadata Repository) cho các lớp JDBC driver và crypto provider. Áp dụng cho mọi hệ thống dùng Java SPI."
+        knowledge: "Cơ chế Java SPI kết hợp đọc tài nguyên `META-INF/services` với khởi tạo động lớp provider qua reflection (và xác thực provider mật mã); thiếu một trong hai yếu tố làm `DriverManager` hoặc JCA không tìm thấy provider."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Giới hạn Closed-World với Dynamic Loading, Serialization và Private Reflection"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng dùng dynamic class loading để cài plugin từ thư mục bên ngoài sau khi khởi động; executable native không thể mở rộng tập lớp tùy ý như JVM truyền thống và kiến trúc plugin cần được điều chỉnh."
+        resolve: "Điều chỉnh kiến trúc plugin cho phù hợp closed-world: đóng gói cố định toàn bộ plugin hỗ trợ tại thời điểm build Native Image, chuyển plugin sang mô hình chạy ngoài tiến trình (sidecar/microservice qua gRPC/HTTP hoặc sandbox WebAssembly), hoặc giữ ứng dụng trên JVM truyền thống nếu bắt buộc nạp JAR ngoài động. Áp dụng khi thiết kế hệ thống mở rộng."
+        knowledge: "Giả định closed-world yêu cầu toàn bộ bytecode các lớp Java phải hiện diện và phân tích xong tại thời điểm biên dịch `native-image`; executable bản địa không hỗ trợ nạp thêm lớp mới từ JAR bên ngoài lúc runtime."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng sử dụng Java serialization với lớp được tạo bởi proxy và subclass runtime; native image báo InvalidClassException hoặc thiếu constructor vì các loại lớp và metadata serialization không được giữ."
+        resolve: "Đăng ký đầy đủ tất cả lớp gốc, proxy interfaces và chữ ký serialization vào `serialization-config.json` và `proxy-config.json`, hoặc thay thế Java Serialization mặc định bằng định dạng dữ liệu có cấu trúc rõ ràng (JSON, Protobuf, Avro) thân thiện với AOT. Áp dụng để ổn định việc truyền tải và lưu trữ đối tượng."
+        knowledge: "Java Serialization phụ thuộc vào cơ chế tạo đối tượng không qua constructor thông thường (`ReflectionFactory`) và tên lớp proxy/subclass; thiếu metadata serialization hoặc proxy sẽ gây `InvalidClassException`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một service dùng reflection để truy cập private field của thư viện bên thứ ba; bản native bị chặn truy cập do metadata chỉ khai báo public members, trong khi test trên JVM dùng quyền truy cập reflection rộng hơn."
+        resolve: "Khai báo tường minh `allDeclaredFields` hoặc liệt kê tên trường cụ thể kèm `allowWrite: true` (nếu sửa trường `final`) trong `reflect-config.json` cho lớp thư viện bên thứ ba, đồng thời ưu tiên chuyển sang API công khai của thư viện để tránh gãy khi nâng cấp phiên bản. Áp dụng khi cần truy cập trường không public qua reflection."
+        knowledge: "Quyền khai báo `allPublicFields` chỉ mở truy cập cho thành viên `public`; đọc/ghi `private field` bằng `setAccessible(true)` trong Native Image đòi hỏi khai báo tường minh trường hoặc `allDeclaredFields` trong metadata."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng sử dụng annotation processor để sinh mã tại compile time nhưng nhóm nhầm lẫn với annotation được đọc runtime; native image không thấy class được sinh vì bước build không đưa generated sources vào artifact cuối."
+        resolve: "Đảm bảo cấu hình build Maven/Gradle biên dịch toàn bộ mã nguồn sinh ra ở thư mục `generated-sources` vào tệp `.class` trong artifact đầu ra TRƯỚC bước chạy `native-image`, và kiểm tra sự tồn tại của lớp được sinh trong JAR/classes trước khi gọi compiler native. Áp dụng khi kết hợp annotation processor compile-time với Native Image."
+        knowledge: "Annotation processor chạy trong pha `javac` để tạo tệp `.java` mới, trong khi `native-image` chỉ lấy bytecode `.class` đã biên dịch làm đầu vào chứ không tự chạy lại processor."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Biên dịch mục tiêu nền tảng (OS/Arch/libc) và chi phí tài nguyên build"
+    cases:
+      - index: 0
+        situation: "Một dự án native image build trên Linux x86_64 nhưng cần triển khai trên Alpine Linux dùng musl; binary phụ thuộc glibc và không chạy trong image đích dù kiến trúc CPU giống nhau."
+        resolve: "Biên dịch native binary với cờ `--static --libc=musl` trên môi trường build có `musl` toolchain để chạy được trực tiếp trên Alpine Linux, hoặc chuyển base image runtime sang Debian/Ubuntu slim hay Distroless `cc` sử dụng `glibc` tương thích với build host. Áp dụng để khắc phục lỗi không tương thích thư viện C chuẩn."
+        knowledge: "Native executable liên kết động mặc định phụ thuộc vào dynamic linker và `glibc` của máy build; Alpine Linux dùng `musl libc` nên không thể chạy trực tiếp binary liên kết `glibc`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm build native executable trên máy macOS nhưng triển khai lên Linux container; build host và target OS khác nhau nên binary không thể được dùng trực tiếp như JAR đa nền tảng."
+        resolve: "Chạy bước biên dịch `native-image` bên trong **Linux container** (sử dụng Docker multi-stage build với image GraalVM/Liberica NIK Linux hoặc chạy trên Linux CI runner) khớp với hệ điều hành đích của container production thay vì build trên macOS. Áp dụng bắt buộc cho triển khai container từ máy phát triển macOS/Windows."
+        knowledge: "Khác với file JAR đa nền tảng, `native-image` tạo ra file thực thi định dạng nhị phân riêng của OS build (Mach-O trên macOS vs ELF trên Linux) và không hỗ trợ cross-compile giữa hai hệ điều hành này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một pipeline CI build image trên runner ARM64 nhưng artifact được phát hành cho x86_64; native executable gắn với kiến trúc build và không khởi chạy trên máy đích."
+        resolve: "Thiết lập CI/CD chạy `native-image` trên đúng kiến trúc runner mục tiêu (`x86_64` cho máy chủ amd64, `arm64` cho Graviton/ARM64) hoặc xây dựng matrix pipeline đa kiến trúc riêng biệt, tránh dùng giả lập QEMU cho biên dịch AOT vì rất chậm và tốn tài nguyên. Áp dụng cho phát hành đa kiến trúc."
+        knowledge: "Executable bản địa chứa mã máy gắn chặt với tập lệnh kiến trúc CPU (`x86_64` vs `aarch64`); nhị phân biên dịch trên ARM64 không thể khởi chạy trên CPU x86_64."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm dùng native-image trong CI với giới hạn RAM thấp; quá trình static analysis và compilation bị hệ điều hành kill dù ứng dụng JVM khi chạy chỉ cần ít bộ nhớ, khiến build cần tài nguyên riêng."
+        resolve: "Cấp tài nguyên RAM đủ lớn cho bước build CI (thường 4–8+ GB tùy quy mô ứng dụng), giới hạn heap trình biên dịch bằng `-J-Xmx...` nằm gọn dưới memory limit container (ví dụ `-J-Xmx6g` trên runner 8 GB) và cân nhắc giảm `--parallelism` nếu thiếu RAM thay vì áp đặt giới hạn bộ nhớ nhỏ như lúc chạy runtime. Áp dụng cho hạ tầng CI build native."
+        knowledge: "Pha static points-to analysis và biên dịch AOT toàn bộ mã reachable cần lượng RAM rất lớn lúc build, cao hơn nhiều lần so với bộ nhớ thực tế của executable khi đã chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dự án có hàng nghìn dependency và nhiều đường reflection; thời gian native compilation tăng lên hàng chục phút, làm pipeline release chậm hơn nhiều so với build JAR và nhóm cần phân tích chi phí build."
+        resolve: "Tối giản các dependency không cần thiết, dùng chế độ build nhanh (`-Ob` / quick build) cho vòng lặp phát triển cục bộ hoặc giữ dev test trên JVM và chỉ chạy full native build ở pipeline staging/release, kết hợp build cache và tăng tài nguyên CPU/RAM cho CI runner. Áp dụng để tối ưu tốc độ pipeline phát hành."
+        knowledge: "Thời gian biên dịch AOT tăng theo số lượng lớp, phương thức và đường reflection trong đồ thị reachable; cờ `-Ob` tắt bớt các pha tối ưu hóa sâu giúp rút ngắn đáng kể thời gian build thử nghiệm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nhóm bật nhiều tùy chọn optimization và debug trong cùng native build; binary lớn và thời gian compile tăng mạnh nhưng benchmark runtime không cải thiện đủ để biện minh cho cấu hình."
+        resolve: "Sử dụng mức tối ưu mặc định (`-O2`) cho production (chỉ bật `-O3`/PGO nếu benchmark chứng minh lợi ích rõ ràng trên tác vụ CPU nóng), và tách debug symbols ra tệp riêng (`-H:+StripDebugInfo` hoặc `objcopy --only-keep-debug`) thay vì nhúng nặng trực tiếp vào binary chính. Áp dụng để cân bằng kích thước, thời gian build và hiệu năng."
+        knowledge: "Bật các mức tối ưu hóa sâu và giữ nguyên debug info bên trong binary làm tăng mạnh kích thước file thực thi và thời gian biên dịch mà ít cải thiện hiệu năng với các dịch vụ chủ yếu chờ I/O."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Hiệu năng, bộ nhớ (RSS/Heap), PGO và đánh đổi với JVM"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng native khởi động rất nhanh nhưng throughput xử lý dài hạn thấp hơn JVM JIT sau khi warm-up; đội sản phẩm cần đánh giá workload chủ yếu là cold start hay chạy liên tục trước khi chọn runtime."
+        resolve: "Đánh giá bản chất workload để chọn runtime phù hợp: chọn **Native Image** cho serverless, CLI hoặc microservice cần scale nhanh từ 0 với cold start vài chục ms và RAM nhỏ; chọn **JVM JIT** (hoặc Native Image kèm **PGO** và G1 GC trên GraalVM EE) cho dịch vụ chạy dài 24/7 ưu tiên throughput tối đa. Áp dụng khi ra quyết định kiến trúc runtime."
+        knowledge: "JVM JIT thực hiện tối ưu hóa thích nghi dựa trên profile chạy thực tế (speculative inlining, branch prediction) giúp đạt throughput đỉnh cao hơn sau warm-up so với biên dịch tĩnh AOT mặc định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một service chuyển từ JVM sang native image và thấy RSS giảm nhưng peak memory tăng khi tải đồng thời; số liệu so sánh trước đó chỉ lấy ở idle nên chưa phản ánh chi phí bộ nhớ theo tải thực tế."
+        resolve: "Benchmark bộ nhớ dưới tải đồng thời đỉnh thực tế (stress test) thay vì chỉ đo ở trạng thái idle, tinh chỉnh `-Xmx` cho Native Image, chọn chiến lược GC phù hợp và đặt Kubernetes memory limit dựa trên **peak RSS** quan sát được. Áp dụng để tránh OOMKill khi service chạy tải cao."
+        knowledge: "Native Image có RSS lúc idle rất nhỏ do không mang JIT và Metaspace, nhưng dưới tải cao vẫn tăng RSS đáng kể từ Java heap cấp phát, direct buffer và thread stacks."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm so sánh thời gian startup của native executable và JVM bằng cách chỉ đo lần chạy đầu trên máy khác nhau; cache hệ điều hành, CPU governor và cấu hình container làm kết quả benchmark không công bằng."
+        resolve: "Thực hiện benchmark startup công bằng trên cùng phần cứng/container spec (cố định CPU quota, governor), phân tách đo **cold cache** và **warm cache** qua nhiều lần lặp lấy trung vị/P95, và đo mốc **Time-To-First-Response** (request đầu tiên trả `200 OK`) cho cả Native Image lẫn JVM. Áp dụng để đánh giá hiệu năng khởi động chính xác."
+        knowledge: "Lần chạy đầu tiên trên một máy chịu ảnh hưởng mạnh từ OS page cache lạnh, điều phối CPU và khởi tạo I/O; so sánh trên hai máy khác nhau với cấu hình khác nhau cho kết quả sai lệch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng native có heap nhỏ hơn JVM nhưng vẫn tiêu thụ nhiều RSS do code area, metadata, thread stack và native allocation; dashboard chỉ theo dõi Java heap nên không giải thích được tổng bộ nhớ."
+        resolve: "Theo dõi **tổng RSS** tiến trình (`container_memory_working_set_bytes` / `/proc/<pid>/smaps`) thay vì chỉ nhìn mỗi Java heap, kiểm soát giới hạn direct memory (`-XX:MaxDirectMemorySize`), số lượng thread (`-Xss`) và kích thước binary/Image Heap để giải thích chính xác dấu chân bộ nhớ. Áp dụng khi tối ưu chi phí RAM cho container native."
+        knowledge: "Tổng RSS của native executable gồm cả phân đoạn code + Image Heap ánh xạ vào bộ nhớ, Java heap động, off-heap native allocation (Netty/JNI) và stack của toàn bộ OS threads."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một service có nhiều thread và workload blocking; native image giảm startup nhưng số thread và stack vẫn chiếm bộ nhớ đáng kể, khiến giới hạn container bị chạm khi scale replica."
+        resolve: "Kết hợp Native Image với **Virtual Threads (Java 21+)** hoặc mô hình reactive non-blocking để xử lý đồng thời cao chỉ trên một số ít carrier OS thread, hoặc hạ kích thước thread stack (`-Xss256k`/`-Xss512k` sau khi kiểm thử không `StackOverflowError`) nếu vẫn dùng nhiều platform thread. Áp dụng để giảm chi phí stack khi scale."
+        knowledge: "Mỗi platform OS thread vẫn giữ một vùng stack hệ điều hành riêng (thường 1 MB mặc định); nhiều blocking thread làm bộ nhớ stack chiếm tỷ trọng lớn trong giới hạn container bất kể runtime là JVM hay Native Image."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng cần runtime compilation hoặc dynamic code generation từ biểu thức do người dùng cung cấp; closed-world native executable không hỗ trợ cùng mô hình như JVM và nhóm cần cân nhắc giữ phần này trên JVM hoặc thiết kế lại."
+        resolve: "Thay thế cơ chế biên dịch bytecode động lúc chạy bằng **trình thông dịch biểu thức AST thuần túy** (như SpEL non-compiled mode, CEL, JEXL interpreter), hoặc nhúng runtime động qua GraalVM Polyglot/WebAssembly sandbox, hay tách phần xử lý kịch bản động sang một dịch vụ chạy trên JVM truyền thống. Áp dụng cho hệ thống cho phép người dùng nhập quy tắc/biểu thức."
+        knowledge: "Closed-world native executable không chứa trình biên dịch bytecode và không cho phép sinh/nạp lớp Java mới lúc runtime như JVM truyền thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một nhóm muốn dùng Native Image để chạy tác vụ ngắn trên Kubernetes nhưng native executable không có JIT warm-up; hiệu năng sau khởi động khác JVM đã được tối ưu cho workload dài hạn và cần benchmark theo thời gian chạy thực."
+        resolve: "Đo và so sánh tổng thời gian hoàn thành công việc (`Total = Startup + Execution`) theo đúng độ dài thực tế của tác vụ: chọn Native Image cho job cực ngắn (vài trăm ms – vài giây) cần bỏ chi phí khởi động JVM, và chọn JVM JIT (hoặc Native + PGO) cho batch tính toán nặng chạy kéo dài nhiều phút/giờ. Áp dụng cho thiết kế Kubernetes Job/CronJob."
+        knowledge: "Native Image thắng ở thời gian khởi động gần như tức thì, nhưng với tác vụ tính toán kéo dài, JVM JIT bù lại thời gian warm-up bằng tốc độ thực thi đỉnh cao hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một dự án bật Profile-Guided Optimization nhưng profile thu thập từ luồng truy cập không đại diện; binary tối ưu cho endpoint phổ biến ở staging nhưng chậm ở các luồng quan trọng khác trong production."
+        resolve: "Thu thập file profile PGO (`.iprof`) trên kịch bản tải mô phỏng đầy đủ mọi luồng truy cập và endpoint quan trọng của production (hoặc tổng hợp gộp nhiều file profile từ nhiều kịch bản đại diện) trước khi biên dịch tối ưu bản phát hành. Áp dụng khi sử dụng **Profile-Guided Optimization** trên GraalVM."
+        knowledge: "PGO định hình bố cục mã máy, inline và nhánh nóng dựa hoàn toàn vào dữ liệu ghi nhận trong `.iprof`; profile thiên lệch từ staging sẽ làm trình biên dịch hạ ưu tiên các luồng quan trọng thực tế của production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Chẩn đoán sự cố, Debug Symbols và Core Dump"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng native được build với debug symbols bị loại bỏ để giảm kích thước; khi process crash trong production, stack trace chỉ có địa chỉ và nhóm không thể symbolicate để xác định method gây lỗi."
+        resolve: "Biên dịch native binary với `-g` (`-H:GenerateDebugInfo=1`) kết hợp `-H:+StripDebugInfo` (hoặc `objcopy --only-keep-debug`) để tách riêng tệp `.debug` symbols nhẹ gọn lưu trên symbol server khớp theo ELF Build-ID, vừa giữ container production nhỏ vừa có thể symbolicate stack trace khi crash. Áp dụng cho quy trình build production."
+        knowledge: "Loại bỏ hoàn toàn debug symbols mà không lưu tệp `.debug` tách rời khớp Build-ID khiến các công cụ `addr2line`, `gdb` hay cơ chế in stack trace lúc crash không ánh xạ được địa chỉ bộ nhớ về tên method Java."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một executable native crash trong thư viện C và không có core dump do ulimit hoặc container security policy; đội SRE chỉ có mã thoát và log ứng dụng nên khó xác định lỗi nằm trong Java hay native code."
+        resolve: "Bật cho phép ghi core dump (`ulimit -c unlimited`, cấu hình `kernel.core_pattern` đẩy về volume an toàn và điều chỉnh container security policy tương ứng trên môi trường điều tra/canary), kết hợp bật các cờ chẩn đoán crash của Substrate VM để thu lại trọn vẹn crash log và core dump khi thư viện C sập. Áp dụng cho gỡ lỗi crash native."
+        knowledge: "Cài đặt `ulimit -c 0` mặc định trong container chặn hệ điều hành ghi tệp core dump khi gặp `SIGSEGV`/`SIGABRT`, khiến mất thông tin trạng thái thanh ghi và native call stack."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một service native gặp lỗi segmentation fault sau khi nâng cấp thư viện JNI; log Java không có exception tương ứng và nhóm cần thu thập core dump, symbol cùng phiên bản binary để phân tích native stack."
+        resolve: "Lưu trữ đồng bộ theo từng phiên bản phát hành bộ artifact gồm executable, tệp `.debug` symbols và tệp `.so` JNI kèm debug symbols; khi xảy ra `SIGSEGV`, thu thập core dump và mở bằng `gdb <binary> <core>` (nạp đúng symbols của bản đó) để truy vết chính xác dòng lệnh C/C++ gây lỗi. Áp dụng khi điều tra segfault thư viện JNI."
+        knowledge: "Lỗi segmentation fault trong mã native C/C++ chấm dứt tiến trình ngay ở cấp hệ điều hành mà không kịp ném Java exception vào log, do đó chỉ có thể điều tra qua native stack trong core dump khớp đúng phiên bản binary."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Kiểm thử Native Image và tương thích môi trường Container tối giản"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng dùng reflection hoạt động tốt trên JVM test nhưng test suite không chạy native executable; lỗi metadata chỉ xuất hiện sau khi triển khai image, khiến nhóm cần thêm native integration tests vào pipeline."
+        resolve: "Bổ sung giai đoạn **Native Integration Tests** ngay trong pipeline CI (ví dụ chạy test suite trực tiếp lên chính native executable hoặc container image qua Testcontainers) để kiểm chứng thực tế mọi luồng reflection, proxy, serialization và tài nguyên trước khi phát hành. Áp dụng bắt buộc cho mọi dự án Native Image."
+        knowledge: "Chạy unit/integration test trên JVM truyền thống không kích hoạt ràng buộc closed-world, nên mọi thiếu sót về reachability metadata chỉ bộc lộ khi chạy trực tiếp trên bản native executable."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm kiểm thử native image chỉ trên Linux developer workstation; production chạy trong container distroless thiếu CA certificates và timezone data, khiến kết nối TLS hoặc xử lý ngày giờ thất bại."
+        resolve: "Chạy kiểm thử trực tiếp bên trong chính container image runtime tối giản mục tiêu (distroless/scratch) ở CI/staging thay vì chỉ test trên workstation dev, và đóng gói đầy đủ `ca-certificates` cùng `tzdata` (hoặc chọn variant base image `distroless/cc` có sẵn chứng chỉ và zoneinfo) vào container production. Áp dụng khi đóng gói Native Image vào container tối giản."
+        knowledge: "Các container tối giản như `distroless`/`scratch` loại bỏ mặc định nhiều tệp hệ thống như `/etc/ssl/certs` và `/usr/share/zoneinfo`, làm lỗi kết nối TLS và xử lý múi giờ nếu thiếu bước sao chép bổ sung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng native sử dụng SecureRandom và provider mật mã khác với JVM; sau triển khai container tối giản, khởi tạo secure random chậm hoặc thất bại vì entropy hoặc native crypto dependency chưa sẵn sàng."
+        resolve: "Kiểm tra đầy đủ cấu hình dịch vụ bảo mật GraalVM (`--enable-all-security-services` hoặc metadata cho provider mật mã đang dùng), bảo đảm cung cấp đủ nguồn entropy (`/dev/urandom` chuẩn của OS) và nhúng đủ thư viện hệ thống phụ thuộc nếu dùng native crypto vào container tối giản. Áp dụng khi khởi tạo `SecureRandom` và crypto trong container."
+        knowledge: "Native Image khởi tạo `SecureRandom` và JCA provider theo reachability metadata và phụ thuộc thư viện OS runtime; thiếu metadata provider hoặc thiếu nguồn entropy/SO trong container tối giản sẽ làm chậm hoặc lỗi khởi tạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một service native đọc locale và timezone từ môi trường nhưng container không chứa dữ liệu vùng tương ứng; format ngày giờ trong thông báo khác với JVM base image dù cùng một cấu hình ứng dụng."
+        resolve: "Cài đặt dữ liệu múi giờ (`tzdata` + biến `TZ`) và dữ liệu `locales` cần thiết vào container runtime, đồng thời khai báo đầy đủ `-H:IncludeLocales=...` và `ResourceBundle` khi build `native-image`, kiểm chứng định dạng ngày giờ thực tế trong chính container runtime đích. Áp dụng cho dịch vụ xử lý đa ngôn ngữ và thời gian địa phương."
+        knowledge: "Base image JVM truyền thống thường tích hợp sẵn `tzdata` và bảng locale hệ điều hành, trong khi container tối giản của Native Image và bản build mặc định cắt giảm dữ liệu vùng nếu không khai báo bổ sung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng native dùng DNS và TLS tới endpoint nội bộ; binary chạy trong môi trường build nhưng production dùng trust store và resolver khác, khiến lỗi kết nối chỉ xuất hiện sau khi chuyển runtime."
+        resolve: "Nạp trust store chứng chỉ nội bộ qua volume mount lúc runtime (`-Djavax.net.ssl.trustStore=...` hoặc mount vào `/etc/ssl/certs`) thay vì đóng cứng theo môi trường build, chú ý khác biệt hành vi DNS resolver giữa `glibc` và `musl` (nếu dùng Alpine), và chạy smoke test kết nối TLS/DNS ngay trên môi trường staging giống production."
+        knowledge: "Sự khác biệt về CA trust store, tệp `/etc/resolv.conf` và thư viện phân giải DNS của hệ điều hành giữa máy build và container production làm các lỗi kết nối chỉ xuất hiện sau khi triển khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Triển khai, Kubernetes Probes và đánh giá kiến trúc tổng thể"
+    cases:
+      - index: 0
+        situation: "Một nhóm build native image với static linking để đơn giản hóa triển khai; kích thước binary tăng và cập nhật bản vá thư viện hệ thống đòi hỏi rebuild executable thay vì chỉ cập nhật base image."
+        resolve: "Nếu chọn liên kết tĩnh hoàn toàn (`--static`), phải thiết lập quy trình **quét CVE và tự động rebuild binary** định kỳ mỗi khi thư viện C hệ thống (`musl`, `zlib`, OpenSSL) có bản vá bảo mật; ngược lại nếu muốn vá nhanh thư viện hệ thống qua nâng cấp base image container, hãy cân nhắc dùng `-H:+StaticExecutableWithDynamicLibC` trên base image có cập nhật bảo mật đều đặn."
+        knowledge: "Static linking nhúng mã thư viện hệ điều hành vào thẳng bên trong file thực thi, làm kích thước binary lớn hơn và khiến việc cập nhật base image OS không tự vá được lỗ hổng của thư viện đã nhúng tĩnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một công ty chuyển workload Java từ JVM sang native image để giảm startup cho autoscaling; thời gian build, chi phí CI và số kiến trúc cần phát hành tăng, khiến tổng chi phí vòng đời cao hơn dự tính."
+        resolve: "Đánh giá **Tổng chi phí sở hữu (TCO)** gồm chi phí CI build runner, thời gian phát triển, bảo trì metadata và phát hành đa kiến trúc so với lợi ích runtime; chỉ áp dụng Native Image có chọn lọc cho dịch vụ cần cold-start nhanh hoặc mật độ cao, giữ JVM (kèm AppCDS/CRaC nếu cần) cho các dịch vụ CRUD biến đổi nhanh hoặc không chịu áp lực khởi động tức thì."
+        knowledge: "Native Image dịch chuyển chi phí từ runtime sang pha biên dịch (yêu cầu nhiều RAM/CPU CI, thời gian build lâu, công sức kiểm thử metadata), nên không phải lúc nào cũng kinh tế hơn JVM cho mọi dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng có startup nhanh hơn nhiều sau khi chuyển sang native image nhưng thời gian xử lý request đầu tiên vẫn cao vì phải kết nối database và tải dữ liệu bên ngoài; nhóm cần tách startup runtime khỏi readiness nghiệp vụ."
+        resolve: "Tách rạch ròi thời gian khởi chạy runtime khỏi pha khởi tạo kết nối nghiệp vụ: thực hiện pre-warm connection pool và nạp cấu hình/cache tối thiểu trước khi đánh dấu `readinessProbe` sẵn sàng nhận lưu lượng (hoặc áp dụng khởi tạo bất đồng bộ có kiểm soát), để request đầu tiên của người dùng không phải gánh chi phí kết nối DB."
+        knowledge: "Native Image rút ngắn thời gian khởi động khung ứng dụng xuống hàng chục mili-giây nhưng không loại bỏ được độ trễ mạng vật lý của bắt tay TCP/TLS, xác thực DB hay truy vấn dữ liệu ban đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một Kubernetes liveness probe gọi endpoint trước khi native service hoàn tất khởi tạo dependency; pod bị restart liên tục dù native executable đã khởi động nhanh hơn JVM, do probe không phản ánh trạng thái sẵn sàng thực tế."
+        resolve: "Tách biệt cấu hình probe trên Kubernetes: cấu hình `startupProbe` và `readinessProbe` kiểm tra trạng thái kết nối dependency trước khi điều hướng traffic vào pod, còn `livenessProbe` chỉ kiểm tra sức khỏe nội tại của chính tiến trình ứng dụng để tránh restart dây chuyền khi dependency bên ngoài khởi tạo chậm."
+        knowledge: "Vì native binary mở cổng HTTP cực nhanh trước khi kịp hoàn tất khởi tạo dependency, dùng chung `livenessProbe` kiểm tra dependency sớm sẽ làm kubelet giết và restart pod liên tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dự án chọn native image vì giảm RAM nhưng không đo mức tiêu thụ ở tải đỉnh, thời gian build, throughput và chi phí debug; sau rollout, nhóm phát hiện workload batch dài chạy hiệu quả hơn trên JVM JIT."
+        resolve: "Xây dựng ma trận đánh giá đầy đủ trước khi chọn runtime (đo cold start, peak RSS dưới tải đỉnh, throughput dài hạn, thời gian build CI và chi phí debug/quan sát), và duy trì kiến trúc đa runtime: đặt workload batch dài, tính toán nặng lên JVM JIT (G1/ZGC) và chỉ sử dụng Native Image cho các workload thực sự phù hợp."
+        knowledge: "Mỗi runtime có vùng tối ưu riêng: JVM JIT vượt trội về hiệu năng đỉnh cho batch chạy dài và khả năng chẩn đoán động (JFR, heap dump), còn Native Image ưu thế ở khởi động tức thì và bộ nhớ nền thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []

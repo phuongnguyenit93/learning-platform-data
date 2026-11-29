@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Lựa chọn chiến lược triển khai và tham số Rolling Update"
+    questions:
+      - index: 0
+        question: "Ứng dụng cũ không thể chạy hai phiên bản đồng thời, đội chấp nhận gián đoạn ngắn. Chọn cách triển khai nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Rolling Update duy trì pod cũ khi khởi chạy pod mới."
+            explanation: "Sai vì Rolling Update chạy song song pod cũ và pod mới trong quá trình chuyển đổi, vi phạm ràng buộc không thể chạy hai phiên bản đồng thời."
+          - id: "B"
+            answer: "Recreate dừng phiên bản cũ trước khi chạy bản mới."
+            explanation: "Đúng vì chiến lược Recreate chủ động dừng toàn bộ pod/instance phiên bản cũ trước rồi mới khởi tạo phiên bản mới, chấp nhận một khoảng gián đoạn ngắn để tránh hai phiên bản chạy cùng lúc."
+          - id: "C"
+            answer: "Blue-Green giữ hai môi trường để chuyển lưu lượng."
+            explanation: "Sai vì Blue-Green vận hành đồng thời hai môi trường Blue và Green cùng lúc trước khi chuyển lưu lượng."
+          - id: "D"
+            answer: "Canary cho bản mới nhận một phần yêu cầu song song."
+            explanation: "Sai vì Canary chạy bản mới song song với bản cũ để phục vụ một phần lưu lượng thực, không phù hợp khi hai phiên bản không thể cùng tồn tại."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Có đủ tài nguyên duy trì hai môi trường; cần đổi lưu lượng nhanh sau khi kiểm chứng bản mới. Chọn chiến lược nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Recreate thay toàn bộ instance rồi nhận lại traffic."
+            explanation: "Sai vì Recreate dừng toàn bộ bản cũ trước khi bật bản mới nên gây downtime và không cho phép kiểm chứng bản mới bằng môi trường song song trước khi cắt lưu lượng."
+          - id: "B"
+            answer: "Rolling Update lần lượt thay pod trong cùng cụm."
+            explanation: "Sai vì Rolling Update thay thế dần từng pod trong cùng một tập tài nguyên nên mất thời gian hội tụ lâu hơn và hai phiên bản cùng nhận traffic trong lúc chuyển."
+          - id: "C"
+            answer: "Canary tăng dần tỷ trọng yêu cầu qua nhiều bước."
+            explanation: "Sai vì Canary tăng tỷ trọng lưu lượng dần qua nhiều giai đoạn nhằm giảm rủi ro từng bước, không phải cơ chế chuyển lưu lượng nhanh một lần giữa hai môi trường."
+          - id: "D"
+            answer: "Blue-Green chuyển traffic giữa hai môi trường."
+            explanation: "Đúng vì Blue-Green tận dụng tài nguyên chạy sẵn hai môi trường tách biệt; sau khi kiểm thử bản Green đạt yêu cầu, load balancer hoặc router chuyển toàn bộ traffic từ Blue sang Green gần như tức thì."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Deployment có sáu replica, Rolling Update đặt `maxSurge: 1`, `maxUnavailable: 0`. Điều nào được phép?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số pod khả dụng có thể giảm xuống năm khi thay bản."
+            explanation: "Sai vì `maxUnavailable: 0` yêu cầu luôn duy trì đủ 6 pod sẵn sàng (Ready) trong suốt quá trình Rolling Update, không được giảm xuống 5."
+          - id: "B"
+            answer: "Bắt buộc tạo đủ sáu pod mới cùng một lượt."
+            explanation: "Sai vì `maxSurge: 1` giới hạn tối đa chỉ tạo thêm 1 pod vượt quá 6 replica mong muốn tại một thời điểm (tối đa 7 pod tổng cộng), không tạo đủ 6 pod mới cùng lúc."
+          - id: "C"
+            answer: "Có thể có thêm một pod vượt số replica mong muốn."
+            explanation: "Đúng vì với `replicas: 6` và `maxSurge: 1`, `maxUnavailable: 0`, Kubernetes có thể tạo trước tối đa 1 pod mới (tổng 7 pod, vượt 1 pod so với số mong muốn) rồi chờ pod đó Ready mới xóa 1 pod cũ."
+          - id: "D"
+            answer: "Mọi pod cũ bị xóa hết trước khi tạo pod mới."
+            explanation: "Sai vì xóa hết pod cũ trước khi tạo pod mới là hành vi của chiến lược Recreate, trái ngược với `maxUnavailable: 0` của Rolling Update."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Cụm không đủ chỗ chạy thêm pod; Rolling Update đặt `maxSurge: 0`, `maxUnavailable: 1`. Đánh đổi nào dự kiến?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn phải có hai phiên bản với số pod bằng nhau."
+            explanation: "Sai vì với `maxSurge: 0` và `maxUnavailable: 1`, Kubernetes xóa trước một pod cũ rồi mới tạo một pod mới thay thế, không chia đều hai phiên bản bằng nhau."
+          - id: "B"
+            answer: "Cần thêm node trước khi quá trình có thể bắt đầu."
+            explanation: "Sai vì `maxSurge: 0` được đặt chính là để tổng số pod không vượt quá số replica hiện có nên không bắt buộc phải thêm node mới để tạo pod phụ trội."
+          - id: "C"
+            answer: "Có thể thiếu tạm một pod khả dụng khi cập nhật."
+            explanation: "Đúng vì đặt `maxUnavailable: 1` cho phép giảm tạm thời 1 pod sẵn sàng (ví dụ từ N xuống N-1) để giải phóng tài nguyên cho pod mới khởi chạy khi cụm không đủ chỗ tăng `maxSurge`."
+          - id: "D"
+            answer: "Pod mới bắt buộc nhận toàn bộ traffic ngay lập tức."
+            explanation: "Sai vì pod mới vẫn phải vượt qua readiness probe mới nhận traffic, và phần lưu lượng còn lại vẫn được phục vụ bởi các pod cũ đang chạy."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Canary, readiness probe, rollback Blue-Green và rủi ro Recreate"
+    questions:
+      - index: 0
+        question: "Đội muốn thử bản mới bằng 5% yêu cầu thực và tăng dần nếu đạt ngưỡng chất lượng. Chiến lược nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Recreate dừng toàn bộ pod cũ trước khi phục vụ bản mới."
+            explanation: "Sai vì Recreate dừng hết phiên bản cũ nên không thể chia thử 5% lưu lượng thực song song cho bản mới."
+          - id: "B"
+            answer: "Canary đưa một phần nhỏ traffic sang bản mới trước."
+            explanation: "Đúng vì Canary chuyển một tỷ lệ nhỏ lưu lượng thật (như 5%) vào phiên bản mới để kiểm chứng hành vi thực tế trước khi mở rộng dần sang 100%."
+          - id: "C"
+            answer: "Blue-Green chuyển toàn bộ traffic trong một lần."
+            explanation: "Sai vì Blue-Green chuyển toàn bộ lưu lượng sang môi trường mới trong một lần cắt chứ không chia tỷ lệ tăng dần."
+          - id: "D"
+            answer: "Rolling Update chỉ thay pod tuần tự theo lô."
+            explanation: "Sai vì Rolling Update thay thế tuần tự các pod nhằm nâng cấp toàn bộ cụm, không phải cơ chế giữ tỷ lệ traffic cố định 5% để quan sát dài hơi trước khi quyết định tiếp tục."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Pod mới khởi động nhưng phải tải cache trong 40 giây. Cơ chế nào ngăn gửi request quá sớm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Liveness probe quyết định khi nào restart pod lỗi."
+            explanation: "Sai vì liveness probe kiểm tra xem tiến trình còn sống hay bị treo để kubelet quyết định restart container; nếu dùng liveness cho việc tải cache 40 giây, pod có thể bị restart liên tục trước khi kịp khởi động xong."
+          - id: "B"
+            answer: "Readiness probe chỉ cho route khi ứng dụng sẵn sàng."
+            explanation: "Đúng vì readiness probe quyết định thời điểm pod được thêm vào danh sách endpoint của Service; trong 40 giây tải cache, readiness fail sẽ ngăn Kubernetes gửi request tới pod cho đến khi ứng dụng thực sự sẵn sàng."
+          - id: "C"
+            answer: "Startup probe tự đặt tỷ lệ traffic sang pod mới."
+            explanation: "Sai vì startup probe chỉ tạm hoãn việc chạy liveness/readiness trong lúc ứng dụng khởi động chậm chứ không có chức năng điều chỉnh tỷ lệ phần trăm traffic."
+          - id: "D"
+            answer: "Termination grace period giữ pod sau khi tắt."
+            explanation: "Sai vì `terminationGracePeriodSeconds` quy định thời gian chờ khi pod bị xóa (shutdown), không kiểm soát quá trình đưa pod mới vào nhận lưu lượng."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Blue-Green vừa chuyển LB sang Green, tỷ lệ lỗi tăng; Blue còn khỏe, schema tương thích. Rollback nhanh bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Rebuild Green từ nhánh main rồi triển khai đè."
+            explanation: "Sai vì sửa và build lại từ nhánh `main` mất nhiều thời gian trong khi khách hàng đang gặp lỗi trực tiếp trên production."
+          - id: "B"
+            answer: "Tắt toàn bộ LB trong khi tạo lại cluster Blue."
+            explanation: "Sai vì tắt toàn bộ load balancer và dựng lại Blue sẽ gây gián đoạn hoàn toàn dịch vụ, lãng phí môi trường Blue đang sẵn sàng và khỏe mạnh."
+          - id: "C"
+            answer: "Xóa Blue để tránh ghi dữ liệu trùng giữa hai bản."
+            explanation: "Sai vì xóa Blue ngay lập tức sẽ làm mất luôn đường rollback nhanh khi Green đang gặp lỗi tăng cao."
+          - id: "D"
+            answer: "Chuyển định tuyến về Blue và xác minh dịch vụ."
+            explanation: "Đúng vì lợi thế lớn nhất của Blue-Green khi Blue vẫn còn khỏe và schema tương thích là có thể chuyển định tuyến ở load balancer quay lại Blue ngay lập tức, rồi kiểm tra dịch vụ ổn định trở lại."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Tại sao Recreate có nguy cơ tạo khoảng gián đoạn phục vụ cho ứng dụng web?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Pod cũ bị dừng trước khi bản mới sẵn sàng xử lý."
+            explanation: "Đúng vì trong chiến lược Recreate, bộ điều phối tắt toàn bộ pod phiên bản cũ trước khi khởi tạo và chờ pod phiên bản mới Ready, tạo ra khoảng thời gian không có pod nào phục vụ traffic."
+          - id: "B"
+            answer: "Pod mới luôn chạy song song với toàn bộ pod cũ."
+            explanation: "Sai vì Recreate tuyệt đối không chạy pod mới song song với pod cũ; đó là đặc trưng của Rolling Update, Blue-Green hoặc Canary."
+          - id: "C"
+            answer: "Ingress bắt buộc chia 5% yêu cầu cho bản mới."
+            explanation: "Sai vì Recreate không chia 5% lưu lượng qua Ingress; toàn bộ hệ thống bị dừng rồi khởi động lại với bản mới."
+          - id: "D"
+            answer: "Mọi lần deploy đều phải nhân đôi số node."
+            explanation: "Sai vì Recreate giải phóng pod cũ trước khi chạy pod mới nên thực tế tốn ít tài nguyên đỉnh nhất, không yêu cầu nhân đôi số node."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Giám sát Canary, tương thích schema và định tuyến có trọng số"
+    questions:
+      - index: 0
+        question: "Canary đang nhận 10% yêu cầu; tỷ lệ 5xx vượt ngưỡng rollback được thống nhất. Nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng ngay canary lên 50% để xác nhận sự cố."
+            explanation: "Sai vì tăng lưu lượng canary lên 50% khi lỗi 5xx đã vượt ngưỡng rollback sẽ làm sự cố ảnh hưởng gấp năm lần số người dùng."
+          - id: "B"
+            answer: "Dừng mở rộng và trả lưu lượng về bản ổn định."
+            explanation: "Đúng vì nguyên tắc an toàn của Canary là dừng ngay quá trình mở rộng tỷ trọng và chuyển toàn bộ lưu lượng về bản ổn định (rollback) ngay khi chỉ số lỗi vượt ngưỡng cam kết."
+          - id: "C"
+            answer: "Tắt cảnh báo rồi chờ quá trình rollout kết thúc."
+            explanation: "Sai vì tắt cảnh báo để rollout chạy tiếp sẽ đưa phiên bản lỗi lên 100% người dùng và che khuất sự cố đang diễn ra."
+          - id: "D"
+            answer: "Khôi phục toàn bộ DB dù migration không liên quan."
+            explanation: "Sai vì khôi phục toàn bộ database khi migration không liên quan là thao tác thừa, tốn thời gian downtime và có thể làm mất dữ liệu giao dịch mới phát sinh."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Canary nhận 5% traffic nhưng tỷ lệ lỗi trung bình cả hệ thống không đổi. Cách phát hiện hồi quy nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "So error rate và latency tách riêng theo phiên bản."
+            explanation: "Đúng vì với tỷ trọng nhỏ 5%, lỗi của bản Canary dễ bị pha loãng trong chỉ số trung bình toàn hệ thống; tách metric error rate và latency theo nhãn phiên bản (stable vs canary) mới phát hiện ngay hồi quy."
+          - id: "B"
+            answer: "Kiểm tra trạng thái Deployment sau khi rollout hoàn tất."
+            explanation: "Sai vì trạng thái Deployment hoàn tất chỉ báo các pod đã Ready, không phát hiện được hồi quy nghiệp vụ hoặc lỗi HTTP tăng cục bộ trên nhóm 5% traffic."
+          - id: "C"
+            answer: "Đối chiếu CPU trung bình toàn cụm trước và sau deploy."
+            explanation: "Sai vì CPU trung bình toàn cụm không phản ánh tỷ lệ lỗi hay độ trễ tăng cao trên 5% lưu lượng của bản Canary."
+          - id: "D"
+            answer: "Theo dõi tổng số lần restart của các pod thuộc bản ổn định."
+            explanation: "Sai vì số lần restart của bản ổn định không cho thấy hành vi lỗi đang xảy ra bên trong các pod thuộc phiên bản Canary."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Phiên bản mới dùng cột DB mới nhưng cần rollback ứng dụng cũ. Kế hoạch schema nào an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thêm cột tương thích, chuyển dần rồi mới loại cột cũ."
+            explanation: "Đúng vì mô hình mở rộng-thu hẹp (expand-and-contract) thêm cột mới tương thích ngược trước để cả bản cũ và bản mới đều chạy được song song hoặc rollback an toàn, rồi mới dọn cột cũ sau khi triển khai hoàn tất."
+          - id: "B"
+            answer: "Xóa cột cũ trước khi triển khai phiên bản mới."
+            explanation: "Sai vì xóa cột cũ trước hoặc ngay khi triển khai sẽ làm phiên bản ứng dụng cũ bị lỗi ngay lập tức và không thể rollback nếu bản mới gặp sự cố."
+          - id: "C"
+            answer: "Đổi tên cột ngay rồi rollback bằng khôi phục toàn DB."
+            explanation: "Sai vì đổi tên cột trực tiếp phá vỡ tương thích ngược với bản ứng dụng cũ đang chạy, buộc phải khôi phục toàn bộ DB gây mất dữ liệu mới và downtime."
+          - id: "D"
+            answer: "Dừng database trong suốt thời gian hai bản cùng chạy."
+            explanation: "Sai vì dừng database trong suốt thời gian chuyển đổi sẽ gây gián đoạn toàn bộ dịch vụ, phá vỡ mục tiêu triển khai không gián đoạn."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Hai Deployment cùng được một Kubernetes Service chọn không bảo đảm chia request 90/10. Cần cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chia số replica theo tỷ lệ 9:1 để giữ chính xác 90/10."
+            explanation: "Sai vì chia replica 9:1 chỉ ảnh hưởng phân phối endpoint ngẫu nhiên hoặc vòng tròn ở tầng L4/kube-proxy, không kiểm soát chính xác tỷ lệ request L7 (nhất là khi có HTTP keep-alive hoặc kết nối dài) và không tách riêng theo tỷ trọng độc lập với scale."
+          - id: "B"
+            answer: "Bật cùng cấu hình liveness probe cho cả hai Deployment."
+            explanation: "Sai vì liveness probe chỉ kiểm tra sức khỏe container để khởi động lại khi treo, hoàn toàn không điều phối tỷ lệ chia tải 90/10 giữa hai Deployment."
+          - id: "C"
+            answer: "Dùng ingress, gateway hay service mesh có trọng số."
+            explanation: "Đúng vì Ingress controller, API gateway hoặc service mesh (L7 traffic splitting) hỗ trợ định tuyến có trọng số chính xác (ví dụ 90% sang stable, 10% sang canary) tách biệt với số lượng replica."
+          - id: "D"
+            answer: "Gán cùng nhãn `version: canary` cho tất cả pod."
+            explanation: "Sai vì gán cùng một nhãn cho tất cả pod khiến bộ định tuyến không phân biệt được đâu là bản ổn định và đâu là bản canary để chia tỷ lệ."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Draining kết nối, kiểm chứng phát hành và xử lý rollout kẹt"
+    questions:
+      - index: 0
+        question: "Blue-Green đổi tuyến khi còn nhiều kết nối WebSocket tới môi trường Blue. Cách giảm ngắt phiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tắt Blue ngay sau khi đổi route và xóa pod cũ."
+            explanation: "Sai vì tắt ngang Blue và xóa pod ngay sẽ cắt đứt đột ngột toàn bộ kết nối WebSocket đang mở, gây gián đoạn phiên người dùng."
+          - id: "B"
+            answer: "Chỉ tăng thời gian startup của môi trường Green."
+            explanation: "Sai vì tăng thời gian khởi động của Green chỉ giúp Green sẵn sàng trước khi nhận traffic mới, không xử lý các kết nối WebSocket đang bám vào Blue."
+          - id: "C"
+            answer: "Giữ toàn bộ state phiên trong bộ nhớ pod Blue."
+            explanation: "Sai vì giữ state phiên trong bộ nhớ cục bộ của Blue khiến kết nối chuyển sang Green bị mất ngữ cảnh đăng nhập hoặc trạng thái phiên."
+          - id: "D"
+            answer: "Drain kết nối cũ và bảo đảm state phiên tương thích."
+            explanation: "Đúng vì thực hiện connection draining (ngừng nhận kết nối mới và cho phép kết nối WebSocket cũ hoàn tất hoặc chuyển tiếp êm ái trong thời gian chờ) kết hợp bảo đảm state phiên tương thích (ví dụ lưu ngoài bộ nhớ pod) giúp giảm tối đa ngắt phiên."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Kubernetes báo rollout hoàn tất nhưng khách vẫn không thanh toán được. Cách xác nhận bản phát hành khỏe?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác nhận `kubectl rollout status` báo hoàn tất."
+            explanation: "Sai vì `kubectl rollout status` chỉ xác nhận các pod mới đã khởi chạy và vượt qua probe kỹ thuật ở mức cơ bản, không kiểm chứng được luồng nghiệp vụ thanh toán."
+          - id: "B"
+            answer: "Kiểm tra mọi pod đạt Ready và chưa có lần restart."
+            explanation: "Sai vì pod ở trạng thái Ready và không restart vẫn có thể trả lỗi logic nghiệp vụ, cấu hình sai khóa thanh toán hoặc lỗi kết nối tới cổng thanh toán bên ngoài."
+          - id: "C"
+            answer: "Đối chiếu image digest khớp artifact đã phát hành."
+            explanation: "Sai vì image digest khớp artifact chỉ bảo đảm đúng mã đã đóng gói, không bảo đảm cấu hình môi trường, biến bí mật hay dữ liệu runtime trên production hoạt động đúng."
+          - id: "D"
+            answer: "Kiểm tra giao dịch thật/synthetic, lỗi và độ trễ."
+            explanation: "Đúng vì cần kiểm tra đầu-cuối bằng giao dịch kiểm chứng (synthetic transaction), theo dõi tỷ lệ lỗi và độ trễ của luồng thanh toán thực tế để xác nhận bản phát hành thực sự khỏe."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Rolling Update đặt `maxUnavailable: 0` nhưng pod mới không qua readiness probe. Điều gì có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kubernetes xóa mọi pod cũ để tránh rollout bị kẹt."
+            explanation: "Sai vì Kubernetes tuân thủ nghiêm ngặt `maxUnavailable: 0`, tuyệt đối không xóa các pod cũ đang khả dụng khi pod mới chưa qua readiness probe."
+          - id: "B"
+            answer: "Service định tuyến mọi request sang pod chưa Ready."
+            explanation: "Sai vì Service chỉ đưa vào danh sách endpoint những pod vượt qua readiness probe; các pod chưa Ready sẽ không nhận request từ Service."
+          - id: "C"
+            answer: "Rollout bị kẹt, pod cũ khả dụng vẫn được duy trì."
+            explanation: "Đúng vì khi pod mới không qua readiness probe và `maxUnavailable: 0` không cho phép giảm pod sẵn sàng, rollout sẽ dừng chờ (kẹt ở trạng thái progressing/exceeded deadline) trong khi các pod cũ khỏe mạnh vẫn tiếp tục phục vụ."
+          - id: "D"
+            answer: "Deployment tự rollback revision cũ ngay khi probe lỗi."
+            explanation: "Sai vì Deployment mặc định không tự động rollback về revision cũ khi readiness probe lỗi mà giữ nguyên trạng thái rollout bị chặn trừ khi có công cụ bên ngoài (như Argo Rollouts/Flagger hoặc CI) kích hoạt."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Canary chỉ nhận ba request trong năm phút và chưa lỗi. Trước khi mở lên 100%, cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quan sát đủ mẫu đại diện và xác minh chất lượng đạt ngưỡng."
+            explanation: "Đúng vì chỉ 3 request chưa đủ ý nghĩa thống kê để kết luận bản mới ổn định trên mọi nhánh nghiệp vụ và mức tải; cần chờ đủ cỡ mẫu đại diện và kiểm tra các chỉ số lỗi, độ trễ đạt ngưỡng trước khi mở 100%."
+          - id: "B"
+            answer: "Mở ngay 100% vì ba request chưa lỗi, xem đó là đủ bằng chứng."
+            explanation: "Sai vì vội vàng mở 100% chỉ dựa trên 3 request có thể bỏ lọt lỗi hiếm gặp hoặc lỗi dưới tải cao, làm mất toàn bộ ý nghĩa kiểm soát rủi ro của Canary."
+          - id: "C"
+            answer: "Tắt canary vì ít request chứng tỏ bản mới hỏng."
+            explanation: "Sai vì số request ít trong 5 phút có thể do lưu lượng hệ thống lúc đó thấp hoặc trọng số canary nhỏ, chưa phải bằng chứng cho thấy bản mới bị hỏng."
+          - id: "D"
+            answer: "Bỏ metric theo bản, chỉ xem CPU trung bình của cụm."
+            explanation: "Sai vì bỏ qua metric tách theo phiên bản và chỉ nhìn CPU trung bình toàn cụm sẽ không đánh giá được chất lượng xử lý request của riêng phiên bản Canary."
+        correctAnswerId: "A"

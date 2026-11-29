@@ -1,0 +1,366 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Máy ảo: cấu hình tài nguyên, mạng và bảo mật"
+    cases:
+      - index: 0
+        situation: "Một sàn thương mại điện tử chạy API trên hai máy ảo 2 vCPU và 4 GiB RAM; vào giờ flash sale CPU duy trì trên 95% trong khi RAM còn dư và lượng yêu cầu tăng gấp năm lần trong 20 phút, khiến nhóm vận hành phải đánh giá năng lực tính toán cho đợt cao điểm tiếp theo."
+        resolve: "Chuyển sang mở rộng ngang (Auto Scaling Group) theo ngưỡng CPU hoặc số yêu cầu trên mỗi máy sau bộ cân bằng tải để tăng số lượng máy ảo khi lưu lượng tăng năm lần, thay vì nâng cấp nóng từng máy vốn dễ gây gián đoạn. Thiết lập chính sách mở rộng theo lịch (scheduled scaling) trước giờ flash sale kết hợp chính sách theo tải thực tế nếu API đã thiết kế phi trạng thái; nếu còn lưu phiên cục bộ thì cần tách session ra bộ nhớ đệm dùng chung trước."
+        knowledge: "Khi ứng dụng bị nghẽn CPU (CPU-bound) trong khi RAM còn dư, mở rộng ngang giúp phân tán tải xử lý song song qua nhiều máy ảo sau bộ cân bằng tải và tự thu hồi khi hết đợt cao điểm để tối ưu chi phí. Ngược lại, mở rộng dọc đòi hỏi dừng hoặc khởi động lại máy ảo và bị giới hạn bởi cấu hình phần cứng tối đa của một nút đơn lẻ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng xử lý hóa đơn trên máy ảo 4 vCPU và 2 GiB RAM thường bị hệ điều hành kết thúc tiến trình khi nhập tệp lớn, dù CPU chỉ sử dụng khoảng 25%; đội kỹ thuật cần xác định nhu cầu bộ nhớ trước khi thay đổi kích thước máy."
+        resolve: "Thu thập số liệu sử dụng bộ nhớ thực tế ở cấp hệ điều hành và tiến trình (RSS, mức bộ nhớ đỉnh, swap, nhật ký OOM killer) khi chạy thử với tệp hóa đơn lớn nhất để xác định nhu cầu RAM thực tế kèm khoảng dự phòng an toàn. Sau đó chuyển sang dòng máy ảo tối ưu bộ nhớ có tỉ lệ RAM trên vCPU cao hơn (ví dụ 2 vCPU và 8-16 GiB RAM) thay vì tăng thêm vCPU đang dư thừa, đồng thời cân nhắc đọc tệp theo luồng (streaming) nếu ứng dụng đang nạp toàn bộ tệp vào bộ nhớ cùng lúc."
+        knowledge: "Cơ chế OOM killer của nhân Linux buộc kết thúc tiến trình tiêu thụ nhiều bộ nhớ nhất khi hệ thống cạn kiệt RAM vật lý và không còn không gian hoán đổi đủ dùng. Chọn dòng máy ảo có tỉ lệ vCPU và RAM khớp với đặc tính tải nghẽn bộ nhớ (memory-bound) giúp tránh lãng phí chi phí cho lõi CPU nhàn rỗi và bảo đảm tiến trình không bị ngắt đột ngột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống báo cáo doanh nghiệp thuê máy ảo 16 vCPU và 64 GiB RAM cả tháng nhưng số liệu giám sát cho thấy CPU trung bình 8% và RAM 70%; người quản lý muốn chọn cấu hình hợp lý mà vẫn bảo đảm thời gian lập báo cáo cuối quý."
+        resolve: "Tách nhu cầu vận hành hằng ngày (chỉ cần 2-4 vCPU với khoảng 64 GiB RAM thuộc dòng tối ưu bộ nhớ để đáp ứng mức 70% RAM sử dụng) khỏi giai đoạn tổng hợp báo cáo cuối quý cần nhiều CPU trong thời gian ngắn. Hạ cấu hình máy chạy thường xuyên xuống mức vừa đủ bộ nhớ (right-sizing), và chỉ nâng kích thước tạm thời hoặc bật thêm máy công nhân xử lý song song trong vài ngày cuối quý, đồng thời kiểm tra lại xem mức 70% RAM là bộ nhớ hoạt động thực hay chỉ là page cache có thể giải phóng."
+        knowledge: "Right-sizing là nguyên tắc đối chiếu mức tiêu thụ tài nguyên thực tế (CPU, RAM, I/O ở mức trung bình lẫn đỉnh P95/P99) với cấu hình thuê để loại bỏ năng lực dư thừa. Trên đám mây, năng lực tính toán có tính co giãn theo thời gian nên chi phí cho tải định kỳ theo chu kỳ cuối quý chỉ cần trả theo giờ khi phát sinh thay vì giữ cấu hình đỉnh suốt cả tháng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trang tin tức sử dụng loại máy ảo có cơ chế tích lũy tín dụng CPU; sau vài giờ phát trực tiếp sự kiện, thời gian phản hồi tăng mạnh dù số người xem không thay đổi, buộc nhóm vận hành xem xét tính phù hợp của loại máy này với tải kéo dài."
+        resolve: "Chuyển nhóm máy ảo phục vụ sự kiện trực tiếp từ dòng tích lũy tín dụng (burstable) sang dòng đa dụng (General Purpose) hoặc tối ưu tính toán (Compute-Optimized) có hiệu năng CPU cơ sở ổn định liên tục. Nếu sự kiện chỉ kéo dài vài giờ mỗi tuần, có thể tạm bật chế độ không giới hạn tín dụng (unlimited) nếu chi phí phụ trội thấp hơn, nhưng với tải cao kéo dài thường xuyên thì đổi sang dòng máy ổn định sẽ kinh tế và đáng tin cậy hơn."
+        knowledge: "Máy ảo dạng burstable cấp phát một mức hiệu năng cơ sở thấp và cho phép vượt mức bằng tín dụng CPU tích lũy trong thời gian nhàn rỗi. Khi tải duy trì cao hơn mức cơ sở trong nhiều giờ làm tín dụng cạn kiệt, bộ ảo hóa sẽ bóp xung (CPU throttling) về đúng ngưỡng cơ sở, khiến thời gian phản hồi tăng vọt dù lưu lượng người dùng không đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm phân tích chạy công việc tổng hợp dữ liệu từ 1 giờ đến 5 giờ sáng mỗi ngày trên tám máy ảo nhưng vẫn trả phí cho toàn bộ thời gian còn lại; họ cần đánh giá cách bố trí năng lực tính toán theo lịch mà không bỏ lỡ hạn nộp báo cáo lúc 7 giờ."
+        resolve: "Thiết lập lịch tự động khởi tạo hoặc bật tám máy ảo trước 1 giờ sáng (kèm khoảng đệm 15 phút để khởi động và sẵn sàng), chạy tác vụ tổng hợp rồi tự động dừng hoặc hủy hoàn toàn ngay khi hoàn tất lúc 5 giờ sáng; đặt thêm ngưỡng dừng an toàn kèm cảnh báo trước 7 giờ nếu có lô dữ liệu chạy chậm bất thường. Tách riêng dữ liệu đầu vào và kết quả báo cáo ra kho lưu trữ đối tượng hoặc ổ đĩa mạng bền vững để tránh mất dữ liệu khi thu hồi máy."
+        knowledge: "Chi phí máy ảo tính toán chủ yếu được tính theo thời gian máy ở trạng thái đang chạy (running), trong khi ổ đĩa lưu trữ và địa chỉ IP tĩnh vẫn tính phí riêng khi máy tắt. Tận dụng tự động hóa bật tắt theo lịch (scheduled compute) hoặc tạo cụm xử lý ngắn hạn (ephemeral cluster) cho tải theo lô giúp cắt giảm hơn 80% chi phí so với thuê máy chạy liên tục 24/7."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nền tảng đặt vé cần tăng số máy ảo trong vòng ba phút sau khi mở bán, nhưng một máy mới mất gần bảy phút để khởi động và nạp cấu hình; nhóm hạ tầng cần xử lý độ trễ cấp phát trước sự kiện có lượng truy cập dự báo trước."
+        resolve: "Đóng gói sẵn hệ điều hành, runtime, mã ứng dụng và cấu hình tĩnh vào ảnh máy ảo chuẩn (Golden Image) thay vì tải và cài đặt phần mềm lúc khởi động để rút ngắn thời gian cấp phát xuống dưới 1-2 phút. Kết hợp mở rộng theo lịch (pre-warming) từ 10-15 phút trước giờ mở bán đã biết trước, hoặc duy trì sẵn một nhóm máy ở trạng thái ấm (warm pool) chỉ cần gắn vào bộ cân bằng tải khi lưu lượng tăng đột biến."
+        knowledge: "Tổng thời gian sẵn sàng của một máy ảo mới gồm thời gian cấp phát hạ tầng ảo, khởi động hệ điều hành, chạy kịch bản cấu hình (cloud-init) và vượt qua kiểm tra sức khỏe. Nếu việc cài đặt phụ thuộc được thực hiện lúc chạy (runtime provisioning), độ trễ cấp phát sẽ vượt xa ngưỡng đáp ứng của các đợt tăng tải đột ngột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Dịch vụ quản lý nhân sự chạy liên tục trên một nhóm máy ảo; bản vá bảo mật hệ điều hành được phát hành hằng tháng nhưng quy trình khởi động lại từng máy thường làm rớt các phiên đang sử dụng, đặt ra yêu cầu bảo trì mà không gián đoạn truy cập."
+        resolve: "Áp dụng mô hình thay thế cuốn chiếu bất biến (immutable rolling replacement) sau bộ cân bằng tải: tạo máy ảo mới từ ảnh hệ điều hành đã vá lỗi, chờ vượt qua kiểm tra sức khỏe rồi chuyển hướng kết nối mới sang máy mới, đồng thời bật rút kết nối êm (connection draining) cho máy cũ trước khi tắt. Song song đó cần tách trạng thái phiên đăng nhập ra bộ nhớ đệm dùng chung bên ngoài máy ảo để người dùng không bị mất phiên khi lưu lượng chuyển sang máy mới."
+        knowledge: "Cơ chế rút kết nối êm (connection draining / graceful shutdown) ngăn bộ cân bằng tải gửi yêu cầu mới tới máy sắp bảo trì và cho phép các yêu cầu đang xử lý hoàn tất trong khoảng thời gian chờ. Kết hợp với kiến trúc tầng ứng dụng phi trạng thái (stateless), toàn bộ quy trình vá lỗi hay thay thế máy ảo diễn ra mà không làm rớt phiên người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một công ty cung cấp video đặt máy xử lý tại một vùng đám mây trong khi phần lớn người dùng xem tại vùng khác; hóa đơn lưu lượng truyền ra tăng nhanh hơn chi phí CPU, khiến nhóm phải đánh giá tác động của vị trí triển khai và băng thông mạng."
+        resolve: "Di chuyển cụm máy ảo xử lý hoặc triển khai thêm nút phân phối tại vùng đám mây gần phần lớn người xem hơn, đồng thời đặt mạng phân phối nội dung (CDN) ở biên để lưu đệm các phân đoạn video phổ biến nhằm giảm lưu lượng truyền ra trực tiếp từ máy gốc. Ngoài ra cần thực hiện chuyển mã và nén video ngay trong cùng vùng với kho lưu trữ gốc để tránh truyền tệp thô dung lượng lớn xuyên vùng."
+        knowledge: "Trên đám mây, lưu lượng truyền vào (ingress) thường miễn phí trong khi lưu lượng truyền ra Internet hoặc xuyên vùng (cross-region egress) bị tính phí theo từng GiB và có độ trễ mạng cao hơn. Định vị năng lực tính toán gần nguồn dữ liệu và người dùng cuối, kết hợp bộ nhớ đệm tại CDN, giúp giảm đồng thời chi phí băng thông truyền ra và độ trễ tải video."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Đội trí tuệ nhân tạo phục vụ dự đoán hình ảnh cần độ trễ dưới 120 mili giây mỗi yêu cầu; thử nghiệm sơ bộ trên máy ảo chỉ dùng CPU không đáp ứng được khi có 40 yêu cầu đồng thời, nên đội cần đánh giá loại năng lực tính toán phù hợp với tải suy luận."
+        resolve: "Chuyển sang dòng máy ảo có bộ tăng tốc phần cứng (GPU hoặc chip suy luận chuyên dụng) phù hợp với kích thước mô hình để xử lý song song ma trận nhanh hơn nhiều lần so với CPU đa dụng. Kết hợp gộp lô động (dynamic batching) với cửa sổ chờ rất ngắn vài mili giây, tối ưu mô hình (lượng tử hóa, biên dịch sang TensorRT hoặc ONNX Runtime) và đo kiểm lại độ trễ P95/P99 ở mức 40 yêu cầu đồng thời nhằm bảo đảm dưới 120 mili giây với chi phí hợp lý."
+        knowledge: "Tác vụ suy luận học sâu thực hiện lượng lớn phép tính ma trận song song, nơi bộ tăng tốc GPU có hàng nghìn nhân xử lý và băng thông bộ nhớ cao vượt trội so với vài chục nhân CPU tuần tự. Tuy nhiên, việc cấu hình hàng đợi và kích thước lô vẫn phải được kiểm soát chặt để tối ưu thông lượng mà không làm độ trễ đuôi (tail latency) vượt ngưỡng cam kết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Hệ thống kế toán cũ phụ thuộc giấy phép phần mềm gắn với một máy ảo duy nhất; khi máy này ngừng hoạt động, mọi giao dịch phải đợi khôi phục, buộc doanh nghiệp phân tích khả năng sẵn sàng của ứng dụng có ràng buộc giấy phép."
+        resolve: "Đàm phán với nhà cung cấp để chuyển sang mô hình giấy phép nổi (floating license server) hoặc giấy phép theo cụm nhằm cho phép chạy dự phòng chủ động-bị động (active-passive) trên hai vùng sẵn sàng khác nhau. Nếu giấy phép bắt buộc gắn cứng vào một máy duy nhất không thể đổi, hãy đặt máy trên hạ tầng hỗ trợ tự động khôi phục khi lỗi máy chủ vật lý, sao lưu ảnh chụp nhanh liên tục sang vùng khác và tự động hóa quy trình dựng lại để giảm tối đa thời gian phục hồi (RTO)."
+        knowledge: "Một máy ảo đơn lẻ luôn là điểm lỗi đơn (Single Point of Failure - SPOF) dù nhà cung cấp đám mây có cơ chế tự khởi động lại khi gặp sự cố phần cứng. Tính sẵn sàng cao đòi hỏi ít nhất hai bản sao độc lập phân tán qua nhiều vùng lỗi; mọi ràng buộc cấp phép cứng vào một thực thể máy duy nhất sẽ giới hạn hệ thống ở mức dự phòng nguội thay vì chuyển đổi dự phòng tức thì."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Nhóm dựng hình chạy các tác vụ độc lập kéo dài hai giờ trên máy ảo có thể bị thu hồi để giảm chi phí; việc bị ngắt giữa chừng khiến mỗi tác vụ phải làm lại từ đầu, nên họ cần đánh giá rủi ro gián đoạn và khả năng tiếp tục công việc."
+        resolve: "Chia nhỏ tác vụ dựng hình hai giờ thành các phân đoạn ngắn hơn (ví dụ từng khung hình hoặc lô 5-10 phút) và lưu trạng thái trung gian (checkpointing) định kỳ ra kho lưu trữ đối tượng bên ngoài máy ảo. Khi máy ảo giá rẻ bị thu hồi, hàng đợi công việc tự động giao phần việc còn dở cho máy mới lấy từ điểm lưu gần nhất thay vì chạy lại từ đầu, kết hợp đa dạng hóa nhiều dòng máy ảo trong nhóm để giảm xác suất bị thu hồi đồng loạt."
+        knowledge: "Máy ảo có thể bị thu hồi (Spot hoặc Preemptible VM) tận dụng công suất nhàn rỗi của đám mây với chi phí thấp hơn nhiều so với máy theo nhu cầu, nhưng chỉ gửi cảnh báo ngắn từ 30 giây đến 2 phút trước khi ngắt máy. Mô hình này chỉ hiệu quả khi ứng dụng có kiến trúc phi trạng thái, chia nhỏ được công việc và hỗ trợ lưu điểm kiểm tra (checkpointing) hoặc thử lại bất biến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Dịch vụ tra cứu sản phẩm cần giữ khoảng 60 GiB dữ liệu nóng trong bộ nhớ nhưng CPU rất ít bận; lựa chọn máy ảo theo số vCPU đang khiến chi phí tăng, đặt ra bài toán chọn cấu hình cân đối với đặc tính tải."
+        resolve: "Chuyển từ các dòng máy ảo cân bằng hoặc tính toán thông thường sang dòng máy tối ưu bộ nhớ (Memory-Optimized, thường có tỉ lệ 8 GiB RAM trên 1 vCPU hoặc cao hơn) để đạt ngưỡng trên 64 GiB RAM chỉ với khoảng 8 vCPU thay vì phải thuê 16-32 vCPU không dùng tới. Nếu dữ liệu nóng không bắt buộc nằm trên cùng máy ứng dụng, cân nhắc tách phần bộ nhớ đệm ra dịch vụ cache quản lý riêng để thu gọn cấu hình máy ứng dụng hơn nữa."
+        knowledge: "Nhà cung cấp đám mây chia máy ảo thành nhiều họ (instance families) với tỉ lệ vCPU và RAM cố định như tối ưu tính toán (1:2), đa dụng (1:4) và tối ưu bộ nhớ (1:8 trở lên). Việc chọn đúng họ máy khớp với nút cổ chai thực tế (RAM lớn, CPU thấp) tránh trả tiền cho hàng loạt vCPU nhàn rỗi và bảo đảm toàn bộ tập dữ liệu nóng nằm gọn trong bộ nhớ vật lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một nhóm phát triển mở cổng quản trị từ xa của máy ảo ra toàn bộ Internet để thuận tiện hỗ trợ; sau khi thấy nhiều lượt đăng nhập thất bại, họ cần rà soát cách truy cập quản trị phù hợp cho môi trường sản xuất."
+        resolve: "Đóng ngay quy tắc tường lửa mở cổng 22 hoặc 3389 ra dải 0.0.0.0/0 và gỡ bỏ địa chỉ IP công khai trực tiếp trên các máy ảo sản xuất. Thay thế bằng kênh quản trị an toàn không cần mở cổng vào như công cụ quản lý phiên qua tác nhân (Session Manager hoặc IAP tunnel) có tích hợp IAM và ghi nhật ký phiên, hoặc dùng máy chủ nhảy (Bastion Host) đặt sau VPN và giới hạn dải IP văn phòng kèm khóa xác thực và MFA."
+        knowledge: "Mở cổng quản trị SSH hoặc RDP ra toàn bộ Internet khiến máy ảo liên tục bị bot quét tự động và tấn công dò mật khẩu (brute-force), tạo rủi ro cao bị chiếm quyền hệ thống. Nguyên tắc phòng thủ theo chiều sâu và Zero Trust yêu cầu đưa máy ảo vào mạng con riêng tư và kiểm soát truy cập quản trị dựa trên danh tính xác thực thay vì phơi bày cổng mạng công khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Máy ảo xử lý thanh toán nằm trong mạng riêng và phải gọi API của một đơn vị chống gian lận bên ngoài, nhưng không được phép có địa chỉ IP công khai; nhóm mạng cần thiết kế đường truy cập ra ngoài đáp ứng cả kết nối và yêu cầu bảo mật."
+        resolve: "Giữ máy ảo thanh toán trong mạng con riêng tư không gắn IP công khai, cấu hình bảng định tuyến cho lưu lượng đi ra Internet qua cổng biên dịch địa chỉ mạng (NAT Gateway) đặt tại mạng con công khai để có địa chỉ IP nguồn cố định khai báo với đơn vị chống gian lận. Đồng thời siết chặt quy tắc tường lửa đầu ra (egress rule) chỉ cho phép giao thức HTTPS cổng 443 tới đúng địa chỉ hoặc tên miền của đối tác và chặn mọi kết nối khởi tạo từ ngoài vào."
+        knowledge: "NAT Gateway thực hiện dịch địa chỉ mạng nguồn (SNAT) giúp các máy ảo không có IP công khai chủ động gửi yêu cầu ra Internet và nhận phản hồi, đồng thời chặn đứng mọi kết nối bất ngờ khởi phát từ bên ngoài đi vào mạng riêng. Việc tập trung IP nguồn cố định tại NAT Gateway đáp ứng đồng thời chính sách cô lập máy chủ nội bộ và yêu cầu kiểm soát IP đầu vào từ phía đối tác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Một tác vụ chuyển mã video lưu toàn bộ tệp trung gian trên ổ đĩa cục bộ gắn với máy ảo; sau lần thay thế máy do sự cố phần cứng, dữ liệu dở dang biến mất, khiến nhóm phải đánh giá nơi lưu trạng thái xử lý."
+        resolve: "Di chuyển toàn bộ tệp đầu vào, kết quả hoàn thành và các đoạn kiểm tra trung gian sang kho lưu trữ mạng bền vững (như Object Storage hoặc hệ thống tệp chia sẻ mạng) thay vì ổ đĩa cục bộ gắn chặt với máy chủ vật lý; chỉ dùng ổ đĩa cục bộ làm bộ đệm tạm có thể tái tạo. Nếu bắt buộc cần I/O cục bộ tốc độ rất cao khi chuyển mã, hãy chia video thành các đoạn ngắn và đẩy từng đoạn hoàn chỉnh lên kho lưu trữ bền vững ngay khi xong."
+        knowledge: "Ổ đĩa cục bộ gắn trực tiếp vào máy chủ vật lý (ephemeral hoặc instance store) cho thông lượng cao và độ trễ thấp nhưng dữ liệu gắn chặt với vòng đời phần cứng của máy ảo đó; khi máy dừng, bị thu hồi hoặc chuyển sang phần cứng khác sau sự cố, dữ liệu sẽ mất vĩnh viễn. Phân tách tầng lưu trữ bền vững khỏi lớp tính toán là nguyên tắc cốt lõi giúp hệ thống chịu lỗi phần cứng trên đám mây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Container: tài nguyên, vòng đời, bảo mật và mạng cụm"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng nguyên khối được đóng gói thành container nhưng vẫn ghi ảnh khách hàng vào thư mục cục bộ của từng bản sao; sau khi tăng từ một lên bốn bản sao, người dùng không còn thấy ảnh nhất quán, đặt ra vấn đề quản lý dữ liệu khi mở rộng."
+        resolve: "Tách việc lưu trữ ảnh ra khỏi hệ thống tệp cục bộ của container bằng cách chuyển sang kho lưu trữ đối tượng dùng chung (Object Storage) hoặc gắn hệ thống tệp mạng hỗ trợ đọc-ghi nhiều nút (RWX shared volume) nếu mã nguồn cũ chưa kịp sửa đổi cách truy xuất tệp. Sau khi tách trạng thái, tầng container trở nên hoàn toàn phi trạng thái để cả bốn bản sao cùng phục vụ nhất quán mọi yêu cầu của người dùng."
+        knowledge: "Hệ thống tệp bên trong mỗi container có tính tạm thời và cô lập giữa các bản sao; khi bộ điều phối nhân bản thành nhiều container, yêu cầu từ người dùng được chia đều qua bộ cân bằng tải khiến tệp ghi ở bản sao này không thể đọc từ bản sao khác và sẽ biến mất khi container khởi động lại. Theo nguyên tắc ứng dụng đám mây, mọi dữ liệu bền vững phải được đặt ở dịch vụ lưu trữ bên ngoài độc lập với vòng đời tiến trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "API chạy trong container được cấp giới hạn 500 millicore CPU; trong giờ cao điểm độ trễ tăng gấp ba dù node vẫn còn CPU nhàn rỗi, buộc nhóm vận hành phân tích cấu hình tài nguyên của container."
+        resolve: "Kiểm tra số liệu kìm hãm CPU (như tỷ lệ chu kỳ CFS bị throttled) để xác nhận container bị chặn do chạm trần 500 millicore trong các đợt bùng nổ ngắn dù máy chủ nút vẫn còn tài nguyên trống. Điều chỉnh tăng CPU limit lên mức phù hợp với nhu cầu xử lý đỉnh của một yêu cầu (hoặc gỡ bỏ CPU limit trong cụm đã kiểm soát tốt CPU request nếu chính sách nền tảng cho phép), đồng thời giữ CPU request sát thực tế để bộ lập lịch đặt container lên nút đủ năng lực."
+        knowledge: "Trong cơ chế cgroups CFS của nhân Linux, CPU request dùng để lập lịch và bảo đảm phần tài nguyên tối thiểu khi tranh chấp, còn CPU limit (ví dụ 500m tương ứng tối đa 50ms chạy trong mỗi chu kỳ 100ms) là trần cứng tuyệt đối. Nếu tiến trình cần nhiều CPU bùng nổ trong vài chục mili giây, nhân hệ điều hành sẽ cưỡng bức tạm dừng tiến trình tới chu kỳ tiếp theo ngay cả khi toàn bộ nút còn nhàn rỗi, trực tiếp làm tăng độ trễ đuôi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Container nhận yêu cầu tải tệp lớn thường bị kết thúc vì vượt bộ nhớ khi số yêu cầu đồng thời tăng, trong khi biểu đồ CPU vẫn ổn định; đội phát triển cần xác định mức cấp phát bộ nhớ và khả năng xử lý tải đỉnh."
+        resolve: "Đo đạc mức tiêu thụ bộ nhớ đỉnh khi nhiều yêu cầu tải tệp chạy song song để nâng memory limit kèm khoảng dự phòng an toàn (đặt memory request bằng memory limit để đạt lớp QoS Guaranteed và tránh bị thu hồi khi nút thiếu RAM). Song song đó, sửa cách nhận tệp sang xử lý theo luồng (streaming) với kích thước bộ đệm cố định và đặt giới hạn số yêu cầu tải đồng thời tối đa trên mỗi container để kích hoạt mở rộng thêm bản sao thay vì dồn quá tải vào một tiến trình."
+        knowledge: "Khác với CPU có thể bị kìm hãm tốc độ mà vẫn chạy tiếp, bộ nhớ là tài nguyên không thể nén tức thời: khi container vượt quá memory limit, nhân Linux lập tức gửi tín hiệu OOMKilled (mã thoát 137) để hủy tiến trình nhằm bảo vệ các container khác trên cùng nút. Đặt giới hạn bộ nhớ hợp lý kết hợp xử lý theo luồng giúp ngăn chặn mức tiêu thụ RAM tăng tuyến tính theo kích thước tệp và số kết nối đồng thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một cụm điều phối container còn tổng cộng 40% tài nguyên trống nhưng các bản sao mới liên tục ở trạng thái chờ vì chỉ được đặt lên một nhóm node nhỏ; nhóm nền tảng cần kiểm tra ràng buộc lập lịch đối với khả năng mở rộng."
+        resolve: "Kiểm tra nhật ký sự kiện lập lịch (FailedScheduling) để xác định chính xác điều kiện nào đang khóa bản sao vào nhóm nút nhỏ đó như nodeSelector, nodeAffinity, taints/tolerations, podAntiAffinity quá chặt hoặc ràng buộc vùng của ổ đĩa gắn kèm. Sau đó mở rộng quy mô của nhóm nút phù hợp đó bằng Auto Scaler hoặc nới lỏng ràng buộc cứng (required) thành ưu tiên mềm (preferred) để bộ lập lịch khai thác được 40% tài nguyên nhàn rỗi trên các nút khác."
+        knowledge: "Bộ lập lịch container không xét tổng tài nguyên trống cộng gộp toàn cụm mà lọc từng nút riêng lẻ phải thỏa mãn đồng thời toàn bộ điều kiện về tài nguyên rời rạc, nhãn nút, taint và vị trí lưu trữ gắn kèm. Hiện tượng phân mảnh tài nguyên hoặc ràng buộc vị trí quá chặt khiến cụm vẫn dư tổng công suất nhưng các bản sao mới không tìm được nút đơn lẻ hợp lệ để chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Dịch vụ Java trong container cần khoảng 70 giây để khởi tạo, trong khi hệ thống kiểm tra sức khỏe bắt đầu đánh lỗi sau 10 giây; các bản sao bị khởi động lại liên tục ngay trong lúc triển khai, đặt ra vấn đề phân biệt quá trình khởi động và trạng thái sẵn sàng phục vụ."
+        resolve: "Bổ sung startupProbe với ngưỡng chờ đủ bao phủ quá trình khởi tạo 70 giây (ví dụ kiểm tra mỗi 10 giây và cho phép tối đa 10-12 lần thất bại) để tạm hoãn các kiểm tra khác cho tới khi ứng dụng nạp xong lần đầu; giữ livenessProbe chỉ kiểm tra sau khi startupProbe thành công để phát hiện tình trạng treo thực sự, và cấu hình readinessProbe để quyết định thời điểm nhận lưu lượng. Về dài hạn, tối ưu thêm quá trình khởi động ứng dụng nhằm rút ngắn thời gian sẵn sàng khi mở rộng tải."
+        knowledge: "Bộ điều phối container phân tách ba mục đích kiểm tra sức khỏe: startupProbe bảo vệ ứng dụng khởi động chậm khỏi bị hủy sớm; livenessProbe kích hoạt khởi động lại khi tiến trình rơi vào trạng thái chết lâm sàng; và readinessProbe chỉ gỡ container khỏi điểm cuối nhận tải mà không giết tiến trình. Nhầm lẫn hoặc thiếu startupProbe gây ra vòng lặp khởi động lại liên tục (CrashLoopBackOff) trước khi khung ứng dụng kịp chạy xong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Trong lúc cập nhật container xử lý thanh toán, bản sao cũ bị dừng khi vẫn đang có yêu cầu ghi nhận giao dịch; một số khách hàng nhận lỗi và thử thanh toán lại, khiến nhóm cần đánh giá cách kết thúc phiên xử lý an toàn khi triển khai phiên bản mới."
+        resolve: "Triển khai xử lý tắt êm (graceful shutdown) trong mã ứng dụng khi nhận tín hiệu SIGTERM: ngừng nhận kết nối mới, hoàn tất các giao dịch đang ghi dở rồi mới thoát, đồng thời đặt terminationGracePeriodSeconds lớn hơn thời gian tối đa của một giao dịch. Kết hợp thêm preStop hook tạm chờ vài giây trước khi phát SIGTERM để bộ cân bằng tải và quy tắc định tuyến cụm kịp loại bỏ hoàn toàn bản sao cũ trước khi cổng phục vụ đóng lại."
+        knowledge: "Khi thu hồi một bản sao container, quá trình gửi tín hiệu SIGTERM tới tiến trình và quá trình cập nhật danh sách định tuyến mạng trên cụm diễn ra bất đồng bộ nên một số gói tin vẫn có thể tới trong vài giây đầu. Kết hợp cơ chế trễ rút khỏi mạng (preStop), xử lý SIGTERM và mã khóa chống trùng lặp giao dịch (idempotency key) bảo đảm cập nhật không gián đoạn và ngăn thu tiền hai lần khi người dùng thử lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ảnh container cho dịch vụ nội bộ chứa thư viện có lỗ hổng nghiêm trọng được phát hiện trong lần quét trước triển khai; nhóm phát hành phải đánh giá rủi ro và quy trình cập nhật phụ thuộc khi dịch vụ sắp được sử dụng bởi khách hàng bên ngoài."
+        resolve: "Chặn phát hành ảnh chứa lỗ hổng nghiêm trọng trước khi mở dịch vụ ra bên ngoài, tiến hành nâng cấp thư viện phụ thuộc hoặc chuyển sang ảnh nền tối giản đã vá lỗi (như distroless hoặc bản cập nhật mới nhất) rồi quét lại và chạy kiểm thử hồi quy. Thiết lập cổng kiểm soát bảo mật tự động trong quy trình CI/CD và admission controller trên cụm để chặn triển khai mọi ảnh chứa lỗ hổng mức nghiêm trọng có bản vá."
+        knowledge: "Ảnh container đóng gói cả thư viện hệ điều hành lẫn phụ thuộc ứng dụng; khi đưa dịch vụ nội bộ ra phục vụ khách hàng bên ngoài, bề mặt tấn công mở rộng trực tiếp ra Internet khiến các lỗ hổng đã công bố (CVE) dễ bị rà quét và khai thác tự động. Dùng ảnh nền tối giản, theo dõi danh mục thành phần phần mềm (SBOM) và quét bảo mật tự động trước khi triển khai giúp kiểm soát rủi ro chuỗi cung ứng phần mềm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một container phục vụ tác vụ chuyển đổi tài liệu đang chạy với quyền đặc biệt và gắn thư mục hệ thống của máy chủ; khi cần cho phép nhóm đối tác tải tài liệu lên, đội bảo mật phải đánh giá mức cách ly của tiến trình xử lý nội dung không tin cậy."
+        resolve: "Loại bỏ ngay chế độ đặc quyền (privileged) và gỡ bỏ mọi ánh xạ thư mục hệ thống máy chủ (hostPath), chạy container bằng tài khoản không phải root với hệ thống tệp gốc chỉ đọc (read-only rootfs) và hủy toàn bộ Linux capabilities. Đối với tác vụ phân tích tệp tài liệu không tin cậy từ đối tác, bổ sung lớp cách ly mạnh hơn như sandbox runtime (gVisor hoặc Kata Containers dùng microVM) hoặc tách sang nhóm nút riêng không chứa tài sản nhạy cảm."
+        knowledge: "Container tiêu chuẩn dùng chung nhân hệ điều hành (kernel) của máy chủ thông qua namespaces và cgroups; nếu bật quyền đặc biệt hoặc gắn thư mục máy chủ, một lỗ hổng thực thi mã từ tệp độc hại có thể dẫn tới thoát ly container (container escape) và chiếm quyền toàn bộ nút vật lý. Áp dụng đặc quyền tối thiểu và tăng cường ranh giới cách ly nhân ảo cho tải xử lý đầu vào không tin cậy giúp chặn nguy cơ leo thang đặc quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Hai sản phẩm dùng chung cụm container; công việc phân tích của sản phẩm A chiếm gần hết CPU mỗi đêm khiến API của sản phẩm B chậm bất thường, buộc nhóm nền tảng xác định cách phân bổ tài nguyên giữa các nhóm."
+        resolve: "Tách hai sản phẩm sang hai không gian tên (namespace) độc lập và áp dụng ResourceQuota cùng LimitRange để giới hạn trần tổng tài nguyên sản phẩm A được phép sử dụng. Đồng thời khai báo chính xác CPU request và PriorityClass mức cao cho API sản phẩm B, kết hợp tách tác vụ phân tích lô của sản phẩm A sang nhóm nút riêng (dùng taint và toleration) để không tranh chấp CPU trên cùng máy chủ với API nhạy cảm độ trễ."
+        knowledge: "Trong cụm đa người thuê (multi-tenant cluster), nếu các container thiếu cấu hình requests/limits chuẩn xác hoặc chạy chung nút mà không phân lớp ưu tiên, hiện tượng hàng xóm ồn ào (noisy neighbor) sẽ làm cạn kiệt CPU và băng thông I/O dùng chung. Phân bổ hạn mức theo namespace, phân cấp PriorityClass và cô lập nhóm nút theo tính chất tải (online so với batch) giúp bảo vệ mức cam kết dịch vụ cho API thời gian thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Đội phát triển muốn chuyển một dịch vụ container từ máy x86 sang máy ARM để tối ưu chi phí, nhưng thư viện xử lý hình ảnh hiện dùng tệp nhị phân chỉ dành cho x86; nhóm cần đánh giá khả năng tương thích trước khi thay đổi kiến trúc CPU."
+        resolve: "Kiểm kê toàn bộ phụ thuộc nhị phân và ảnh nền để tìm phiên bản biên dịch gốc cho kiến trúc ARM64 hoặc tự biên dịch lại từ mã nguồn trong quy trình đóng gói ảnh đa kiến trúc (multi-arch build), sau đó chạy kiểm thử chức năng và hiệu năng thực tế trên nút ARM. Nếu thư viện thương mại chỉ có nhị phân x86 và không thể thay thế, giữ riêng dịch vụ xử lý hình ảnh trên nhóm nút x86 thông qua nodeAffinity theo kiến trúc CPU trong khi chuyển các dịch vụ khác sang ARM."
+        knowledge: "Container không phải máy ảo mô phỏng phần cứng mà thực thi trực tiếp tập lệnh máy trên nhân CPU của máy chủ; do đó tệp nhị phân biên dịch cho x86_64 không thể chạy nguyên bản trên bộ xử lý ARM64 (trừ khi qua lớp giả lập có chi phí hiệu năng rất lớn). Ảnh container đa kiến trúc (manifest list) đóng gói các biến thể nhị phân riêng dưới cùng một thẻ tên để bộ điều phối kéo đúng bản khớp với phần cứng nút đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một ứng dụng container ghi log sự cố vào hệ thống tệp bên trong container; sau mỗi lần tự khởi động lại, dữ liệu chẩn đoán biến mất, khiến nhóm vận hành thiếu bằng chứng điều tra sự cố và phải xem xét cách thu thập log."
+        resolve: "Chuyển cấu hình ghi nhật ký của ứng dụng sang xuất toàn bộ log sự cố và lỗi ra luồng chuẩn (stdout và stderr) thay vì tệp nội bộ, đồng thời triển khai tác nhân thu thập log tập trung ở cấp nút (DaemonSet) để đẩy dữ liệu theo thời gian thực về kho lưu trữ log bên ngoài cụm. Nếu ứng dụng cũ bắt buộc ghi ra tệp, gắn một sidecar đọc từ volume tạm dùng chung với container chính để chuyển tiếp ra ngoài trước khi container bị thay thế."
+        knowledge: "Hệ thống tệp ghi đè của container gắn liền với vòng đời của chính container đó; khi container gặp lỗi và được bộ điều phối tái tạo, các tệp ghi cục bộ bên trong đều bị xóa sạch. Đưa nhật ký ra luồng chuẩn để tác nhân nền thu thập tập trung về hệ thống bên ngoài là tiêu chuẩn vận hành container nhằm bảo toàn bằng chứng điều tra sự cố (observability)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một dịch vụ đặt hàng có ba bản sao container và cập nhật dần sang phiên bản mới, nhưng phiên bản mới yêu cầu cấu trúc dữ liệu mà phiên bản cũ chưa hiểu; nhóm cần phân tích rủi ro tương thích trong thời gian hai phiên bản cùng phục vụ."
+        resolve: "Áp dụng chiến lược thay đổi cấu trúc dữ liệu theo mô hình mở rộng rồi thu hẹp (expand-and-contract) qua hai đợt phát hành: bản phát hành đầu vẫn tương thích ngược để cả ba bản sao cũ và mới cùng đọc-hiểu được dữ liệu chung; chỉ sau khi 100% bản sao đã nâng cấp xong mới triển khai đợt kế tiếp chuyển hẳn sang định dạng mới và dọn bỏ trường cũ. Nếu không thể làm tương thích ngược cho quá trình chuyển tiếp, phải tránh cập nhật cuốn chiếu và chuyển sang cắt chuyển Blue/Green tách biệt luồng dữ liệu."
+        knowledge: "Trong quá trình cập nhật cuốn chiếu (rolling update), phiên bản cũ và phiên bản mới đồng thời tồn tại và cùng tương tác với cơ sở dữ liệu hoặc hàng đợi dùng chung. Do đó, mọi thay đổi lược đồ dữ liệu (schema) hay hợp đồng thông điệp giữa các bản sao bắt buộc phải bảo đảm tính tương thích hai chiều giữa hai phiên bản kế tiếp nhau để tránh lỗi giải mã hoặc sai lệch dữ liệu đơn hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Ứng dụng cộng tác có người dùng ở Việt Nam và châu Âu nhưng toàn bộ container được đặt tại một vùng ở châu Á; người dùng châu Âu ghi nhận độ trễ cao khi làm việc theo thời gian thực, đặt ra bài toán vị trí triển khai năng lực tính toán."
+        resolve: "Triển khai thêm cụm container tại một vùng đám mây ở châu Âu và dùng định tuyến DNS theo độ trễ hoặc vị trí địa lý (GeoDNS / latency-based routing) để đưa người dùng châu Âu tới cụm gần nhất. Đồng thời thiết kế cơ chế đồng bộ hoặc phân vùng dữ liệu phiên cộng tác phù hợp (ví dụ đặt trạng thái phòng làm việc gần khu vực người tham gia chính và nhân bản bất đồng bộ những dữ liệu ít thay đổi) để thao tác của người dùng châu Âu không phải truy vấn ngược về cơ sở dữ liệu tại châu Á."
+        knowledge: "Độ trễ truyền dẫn mạng giữa châu Âu và Đông Á bị giới hạn bởi khoảng cách vật lý cáp quang (thường mất 150-250 ms mỗi lượt đi-về), không thể cải thiện bằng cách tăng CPU hay RAM tại chỗ. Triển khai tính toán đa vùng (multi-region compute) đưa lớp xử lý tới gần người dùng cuối, nhưng hiệu quả thực tế phụ thuộc vào việc đặt dữ liệu gần lớp tính toán để không tạo nút cổ chai truy vấn xuyên lục địa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Các container thuộc nhiều hệ thống trong cùng cụm có thể kết nối trực tiếp với nhau dù chỉ một số luồng giao tiếp là hợp lệ; đội bảo mật cần đánh giá kiểm soát lưu lượng nội bộ khi tách môi trường thanh toán và quản trị."
+        resolve: "Phân tách các container thanh toán và quản trị vào các không gian tên (namespace) riêng biệt rồi áp dụng chính sách mạng cụm (NetworkPolicy) theo nguyên tắc mặc định từ chối tất cả lưu lượng vào-ra (default-deny), sau đó chỉ khai báo mở đúng cổng và nguồn đích cho các luồng giao tiếp hợp lệ. Nếu cần xác thực danh tính dịch vụ và mã hóa lưu lượng nội bộ chặt chẽ hơn, bổ sung Service Mesh với mTLS hai chiều hoặc tách hẳn vùng thanh toán sang cụm hoặc VPC riêng."
+        knowledge: "Theo mô hình mạng phẳng mặc định trong các cụm điều phối container (như Kubernetes), mọi pod đều có thể kết nối IP trực tiếp với nhau dù thuộc hệ thống khác nhau, tạo rủi ro di chuyển ngang (lateral movement) nếu một dịch vụ bị xâm nhập. NetworkPolicy thực thi tường lửa vi phân đoạn (micro-segmentation) ở tầng mạng dựa trên nhãn để giới hạn kết nối nội bộ theo đúng ma trận luồng được phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Mở rộng tải tự động và tính sẵn sàng hệ thống"
+    cases:
+      - index: 0
+        situation: "Hệ thống xử lý ảnh bằng container nhận công việc qua hàng đợi; lượng công việc tăng gấp mười nhưng CPU trung bình của các bản sao vẫn thấp vì thời gian chờ dịch vụ ngoài cao, khiến cơ chế tăng bản sao theo CPU không theo kịp thời gian chờ xử lý."
+        resolve: "Thay đổi tín hiệu kích hoạt tự động mở rộng (autoscaling) từ chỉ số CPU sang chỉ số phản ánh đúng áp lực công việc như độ sâu hàng đợi (số thông điệp chờ trên mỗi bản sao) hoặc độ trễ thông điệp cũ nhất (queue lag), thông qua bộ mở rộng theo sự kiện như KEDA hoặc bộ thu thập chỉ số tùy biến. Đồng thời kiểm tra ngưỡng chịu tải của dịch vụ bên ngoài để đặt trần số bản sao tối đa hợp lý, tránh việc tăng vọt container xử lý ảnh lại làm sập ngược API đối tác."
+        knowledge: "Tự động mở rộng theo CPU chỉ chính xác với các tác vụ thuần tính toán (CPU-bound); đối với tác vụ chờ mạng hoặc chờ dịch vụ ngoài (I/O-bound), tiến trình dành phần lớn thời gian ngủ chờ phản hồi nên CPU duy trì thấp ngay cả khi hàng đợi tồn đọng tăng gấp mười. Mở rộng dựa trên tồn đọng công việc (backlog-based scaling) gắn trực tiếp năng lực xử lý với lượng việc chưa giải quyết để bảo đảm thời gian hoàn tất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Dịch vụ tìm kiếm container tự tăng và giảm bản sao liên tục theo những đợt CPU tăng ngắn trong một phút; người dùng trải nghiệm dao động độ trễ và chi phí hạ tầng tăng, buộc nhóm đánh giá hành vi của chính sách co giãn tài nguyên."
+        resolve: "Kéo dài cửa sổ ổn định trước khi thu hẹp (scale-down stabilization window, ví dụ giữ ổn định ít nhất 5-10 phút dưới ngưỡng mới giảm) và sử dụng giá trị trung bình trượt trên khoảng thời gian dài hơn thay vì phản ứng theo đỉnh ngắn một phút. Kết hợp đặt ngưỡng đệm trễ (hysteresis: mở rộng khi vượt 75% nhưng chỉ thu hẹp khi xuống dưới 50%) và giới hạn tốc độ giảm mỗi bước nhỏ để triệt tiêu dao động bật-tắt liên tục."
+        knowledge: "Hiện tượng dao động co giãn (autoscaling flapping hay thrashing) xảy ra khi chu kỳ đánh giá ngắn hơn biến động tức thời của tải hoặc thời gian khởi động của bản sao mới. Thiết kế chính sách bất đối xứng — phản ứng tăng nhanh để giữ độ trễ ổn định nhưng thu hẹp chậm có vùng đệm trễ (cooldown/stabilization window) — giúp giảm chi phí lãng phí từ vòng lặp khởi tạo và giữ trải nghiệm tìm kiếm mượt mà."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "API của ứng dụng ngân hàng tăng từ 10 lên 60 bản sao container trong vài phút, nhưng các node mới phải chờ được cấp phát nên nhiều bản sao không thể chạy ngay; nhóm vận hành cần tính tới năng lực nền của cụm trong kịch bản tải tăng nhanh."
+        resolve: "Duy trì một khoảng công suất dự phòng nóng trên các nút hiện có thông qua các bản sao đệm ưu tiên thấp (over-provisioning pause pods dễ bị đẩy chỗ khi API thật cần tài nguyên) để 50 bản sao API có thể chạy ngay trong vài giây trong lúc bộ mở rộng cụm âm thầm cấp phát máy ảo mới bù lại phần đệm. Kết hợp tối ưu ảnh nút dựng sẵn để rút ngắn thời gian nút mới gia nhập cụm và bật mở rộng trước theo lịch đối với các khung giờ cao điểm dự báo được."
+        knowledge: "Mở rộng container gồm hai vòng lặp có tốc độ chênh lệch lớn: mở rộng bản sao (Pod/HPA) chỉ mất vài giây khi cụm còn chỗ, nhưng mở rộng hạ tầng nút (Cluster Autoscaler) mất vài phút để cấp phát máy ảo, khởi động hệ điều hành và kéo ảnh. Nếu không duy trì khoảng công suất đệm (headroom), độ trễ cấp phát tầng máy chủ sẽ làm nghẽn toàn bộ quá trình mở rộng ứng dụng khi tải tăng đột ngột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng tư vấn trực tuyến có sáu bản sao container nhưng sau một đợt triển khai tất cả bản sao đều nằm trong cùng một vùng sẵn sàng; khi vùng đó gặp sự cố, toàn bộ dịch vụ ngừng hoạt động, đặt ra yêu cầu phân bố năng lực tính toán."
+        resolve: "Cấu hình ràng buộc phân bố vùng (topologySpreadConstraints theo nhãn vùng sẵn sàng hoặc podAntiAffinity kết hợp nhóm nút trải đều đa vùng) để ép bộ lập lịch phân bổ sáu bản sao sang ít nhất hai đến ba vùng sẵn sàng độc lập, mỗi vùng giữ 2-3 bản sao. Đồng thời tính toán công suất dư tối thiểu tại các vùng còn lại để khi một vùng ngừng hoạt động, những vùng còn sống vẫn gánh trọn 100% lưu lượng mà không quá tải dây chuyền."
+        knowledge: "Các vùng sẵn sàng (Availability Zones) trong cùng một vùng đám mây được tách biệt vật lý về nguồn điện, làm mát và kết nối mạng để cô lập sự cố cục bộ; nếu mọi bản sao vô tình dồn vào một vùng duy nhất, hệ thống vẫn mang một điểm lỗi đơn cấp vùng dù có nhiều bản sao. Phân bố năng lực tính toán đều đa vùng (Multi-AZ) là điều kiện bắt buộc để đạt tính sẵn sàng cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống khám bệnh trực tuyến chạy ứng dụng tại hai vùng sẵn sàng nhưng chỉ có một đường tiếp nhận lưu lượng không kiểm tra được lỗi ứng dụng; khi một nhóm máy treo, khách hàng vẫn bị điều hướng tới đó, khiến nhóm phải đánh giá cơ chế phát hiện lỗi và chuyển lưu lượng."
+        resolve: "Chuyển sang sử dụng bộ cân bằng tải tầng ứng dụng (L7 Load Balancer) hỗ trợ kiểm tra sức khỏe chủ động (active HTTP health check) gọi vào endpoint kiểm tra thực chất khả năng xử lý nghiệp vụ và kết nối phụ thuộc cốt lõi, thay vì chỉ kiểm tra mở cổng TCP. Thiết lập chu kỳ kiểm tra ngắn cùng ngưỡng đánh dấu lỗi rõ ràng (ví dụ 2-3 lần thất bại liên tiếp) để tự động loại nhóm máy treo khỏi vòng định tuyến và dồn toàn bộ lưu lượng sang vùng còn khỏe."
+        knowledge: "Kiểm tra sức khỏe ở tầng giao vận (TCP L4) chỉ xác minh hệ điều hành và cổng mạng còn lắng nghe nhưng không phát hiện được tiến trình ứng dụng bị treo khóa (deadlock) hoặc trả lỗi nội bộ hàng loạt. Kiểm tra sức khỏe chủ động ở tầng ứng dụng (L7 health probe) kết hợp cơ chế ngắt mạch loại nút lỗi bảo đảm lưu lượng khách hàng chỉ đi tới các bản sao thực sự sẵn sàng phục vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Hệ thống giao nhận cần hoạt động lại sau sự cố mất toàn bộ vùng đám mây trong vòng 30 phút, trong khi mọi máy ảo và container sản xuất hiện chỉ chạy trong một vùng; nhóm cần thiết kế kịch bản khôi phục năng lực tính toán theo yêu cầu thời gian đã cam kết."
+        resolve: "Thiết kế kiến trúc dự phòng đa vùng đám mây (Multi-Region) theo mô hình Pilot Light hoặc Warm Standby tại vùng thứ hai: nhân bản liên tục cơ sở dữ liệu bất đồng bộ và ảnh ứng dụng sang vùng dự phòng, khai báo sẵn toàn bộ hạ tầng mạng và cấu hình dạng mã (IaC), đồng thời duy trì chạy sẵn phần lõi hoặc tỷ lệ tối thiểu để mở rộng đủ công suất và chuyển hướng DNS tự động trong vài phút, bảo đảm mốc phục hồi dưới 30 phút. Định kỳ diễn tập chuyển đổi vùng thực tế để kiểm chứng hạn mức tài nguyên (quota) và thời gian phục hồi."
+        knowledge: "Một vùng đám mây (Region) tập hợp nhiều AZ ở gần nhau về địa lý nên có thể cùng chịu ảnh hưởng bởi sự cố điều khiển trung tâm hoặc thảm họa diện rộng. Mục tiêu thời gian phục hồi (RTO) 30 phút đòi hỏi năng lực tính toán và dữ liệu phải được chuẩn bị trước ở vùng thứ hai theo hướng Pilot Light hoặc Warm Standby, vì phương án sao lưu và dựng mới hoàn toàn từ đầu (Backup & Restore) thường mất hàng giờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Serverless: hiệu năng, tích hợp và giới hạn thực thi"
+    cases:
+      - index: 0
+        situation: "Một chức năng serverless tạo ảnh thu nhỏ chỉ được gọi nhiều vào giờ nghỉ trưa; các yêu cầu đầu tiên sau thời gian nhàn rỗi có độ trễ gần hai giây, vượt mục tiêu phản hồi 500 mili giây, khiến đội sản phẩm cần phân tích ảnh hưởng của khởi tạo lạnh."
+        resolve: "Bật năng lực khởi tạo sẵn (Provisioned Concurrency) theo lịch chỉ trong khung giờ nghỉ trưa (kích hoạt trước giờ cao điểm khoảng 10-15 phút) để giữ sẵn các phiên bản thực thi ấm đáp ứng mục tiêu dưới 500 mili giây mà không tốn phí duy trì suốt 24 giờ. Song song đó, cắt giảm thư viện thừa trong gói triển khai, chọn runtime khởi động nhanh và đưa phần khởi tạo kết nối tĩnh ra ngoài hàm xử lý chính để giảm thời gian khởi tạo lạnh tự nhiên."
+        knowledge: "Khởi tạo lạnh (cold start) xảy ra khi nền tảng serverless phải cấp phát môi trường thực thi mới, tải gói mã nguồn và khởi chạy runtime lần đầu sau thời gian nhàn rỗi hoặc khi tăng đột biến yêu cầu đồng thời. Độ trễ này tỷ lệ thuận với kích thước gói triển khai và đặc tính runtime; cơ chế Provisioned Concurrency loại bỏ độ trễ cold start bằng cách chuẩn bị sẵn môi trường đã hoàn tất bước khởi tạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng đặt chỗ dùng hàm serverless mở kết nối mới tới cơ sở dữ liệu cho mỗi lần gọi; trong đợt quảng cáo, hàng nghìn lần gọi đồng thời làm cạn giới hạn kết nối dù máy chủ dữ liệu chưa hết CPU, đặt ra bài toán quản lý kết nối khi co giãn nhanh."
+        resolve: "Lưu và tái sử dụng đối tượng kết nối ở phạm vi toàn cục ngoài hàm xử lý trong mỗi môi trường thực thi ấm, đồng thời chèn lớp ủy quyền quản lý nhóm kết nối trung gian (managed DB proxy như RDS Proxy hoặc PgBouncer) giữa hàm serverless và cơ sở dữ liệu để ghép hàng nghìn kết nối từ các hàm vào một nhóm nhỏ kết nối bền vững tới DB. Bổ sung giới hạn đồng thời dành riêng (reserved concurrency) cho hàm hoặc chuyển sang Data API dạng HTTP nếu hệ cơ sở dữ liệu hỗ trợ."
+        knowledge: "Serverless tự động nhân bản hàng nghìn phiên bản thực thi cô lập khi tải tăng đột biến, khiến việc mỗi lần gọi mở một kết nối TCP riêng nhanh chóng làm cạn ngưỡng max_connections và bộ nhớ của cơ sở dữ liệu quan hệ trước khi CPU DB kịp bão hòa. Lớp Connection Proxy tách vòng đời kết nối phù du của FaaS khỏi kết nối vật lý tới máy chủ dữ liệu để bảo vệ tính ổn định khi mở rộng nhanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm truyền thông dùng hàm serverless để xử lý tệp video có thời gian chạy tới 40 phút, nhưng dịch vụ hiện chọn giới hạn mỗi lượt thực thi ở 15 phút; họ cần đánh giá cách tổ chức công việc dài hạn trong ràng buộc thực thi."
+        resolve: "Tái cấu trúc theo mẫu chia để trị (fan-out / fan-in) bằng máy trạng thái điều phối (Workflow/Step Functions): một hàm nhẹ chia tệp video thành các phân đoạn ngắn vài phút để hàng chục hàm serverless xử lý song song trong ngưỡng dưới 15 phút rồi tổng hợp kết quả cuối cùng. Nếu thuật toán xử lý bắt buộc chạy tuần tự trọn vẹn 40 phút trên toàn bộ tệp mà không thể cắt đoạn, hãy chuyển khâu chạy dài đó sang container xử lý lô ngắn hạn (serverless container hoặc batch job) không bị giới hạn 15 phút."
+        knowledge: "Các nền tảng Function-as-a-Service (FaaS) áp đặt trần thời gian thực thi tối đa (thường 15 phút) vì chúng được tối ưu cho tác vụ xử lý sự kiện ngắn, phi trạng thái và tính phí chính xác theo mili giây. Cố chạy tác vụ dài đơn luồng trong một lần gọi FaaS không chỉ gặp lỗi hết giờ (timeout) mà còn mất toàn bộ tiến trình nếu xảy ra lỗi giữa chừng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống thu phí nhận sự kiện thanh toán qua hàm serverless và nguồn sự kiện có thể gửi lại khi chưa nhận xác nhận; một số giao dịch đã bị ghi nhận hai lần, buộc nhóm phân tích cách xử lý sự kiện lặp và trạng thái giao dịch."
+        resolve: "Áp dụng cơ chế xử lý bất biến (idempotency) ở tầng nghiệp vụ: trích xuất mã giao dịch duy nhất từ dữ liệu sự kiện và kiểm tra/ghi khóa giao dịch vào bảng trạng thái có ràng buộc duy nhất nguyên tử (kèm thời gian hết hạn TTL) trước khi thực hiện ghi nhận thu phí. Nếu mã giao dịch đã được đánh dấu hoàn tất trước đó, hàm bỏ qua thao tác ghi số dư và trả về kết quả thành công ngay cho nguồn sự kiện."
+        knowledge: "Phần lớn hàng đợi thông điệp và nguồn kích hoạt serverless vận hành theo cam kết giao nhận ít nhất một lần (at-least-once delivery), dẫn tới khả năng cùng một sự kiện được gửi lại khi mạng chập chờn hoặc trễ xác nhận. Vì không thể loại bỏ hoàn toàn việc gửi trùng từ nguồn, thiết kế hàm có tính bất biến (idempotent) dựa trên khóa duy nhất là bắt buộc để bảo toàn tính chính xác giao dịch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hàm serverless xử lý hóa đơn từ hàng đợi liên tục thất bại với một bản ghi sai định dạng, khiến cùng bản ghi được thử lại nhiều lần và các hóa đơn phía sau bị chậm; nhóm cần đánh giá chiến lược quản lý tác vụ lỗi."
+        resolve: "Cấu hình hàng đợi thư chết (Dead-Letter Queue - DLQ) với số lần thử lại tối đa hợp lý (ví dụ maxReceiveCount từ 3 đến 5 lần) trên hàng đợi nguồn để tự động tách bản ghi sai định dạng ra khỏi luồng xử lý chính. Trong mã hàm, phân biệt rõ lỗi tạm thời (timeout mạng cần trả lỗi để thử lại) với lỗi dữ liệu vĩnh viễn (sai định dạng cần đẩy thẳng sang nơi lưu lỗi hoặc hoàn tất tách lô một phần) nhằm không làm nghẽn các hóa đơn hợp lệ phía sau, kèm cảnh báo giám sát DLQ."
+        knowledge: "Một thông điệp hỏng không thể xử lý thành công (poison pill) nếu bị thử lại liên tục sẽ chiếm dụng suất đồng thời của hàm serverless và gây tắc nghẽn đầu hàng đợi (head-of-line blocking) cho toàn bộ tác vụ phía sau. Kết hợp DLQ, phân loại lỗi vĩnh viễn và cơ chế báo lỗi từng phần theo lô (partial batch failure) giúp cô lập dữ liệu lỗi mà không đình trệ đường ống chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "API đọc dữ liệu sản phẩm có lưu lượng ổn định 24/7 và hàng triệu lượt gọi mỗi ngày; hóa đơn serverless tăng đều theo số lượt gọi, khiến doanh nghiệp phải đánh giá lựa chọn mô hình tính toán theo chi phí thực tế và yêu cầu vận hành."
+        resolve: "So sánh tổng chi phí sở hữu (TCO) giữa mô hình trả theo lượt gọi và thời gian chạy của FaaS với mô hình tính toán giữ chỗ ổn định như container hoặc máy ảo chạy kèm gói cam kết (Savings Plans / Reserved Instances) cho phần tải nền 24/7. Nếu lưu lượng đều đặn ở mức hàng triệu lượt gọi mỗi ngày, chuyển API đọc sang cụm container hoặc VM kết hợp bộ nhớ đệm (CDN hoặc Redis) để cắt mạnh chi phí trên mỗi triệu yêu cầu, chỉ giữ serverless cho các tác vụ đột biến hoặc bất đồng bộ."
+        knowledge: "Serverless phát huy lợi thế chi phí cao nhất với tải gián đoạn, thưa thớt hoặc biến động mạnh vì không tốn phí nhàn rỗi; tuy nhiên đơn giá trên mỗi giây vCPU và phụ phí theo từng triệu lượt gọi (kèm phí API Gateway) cao hơn đáng kể so với tài nguyên thuê liên tục. Khi mức sử dụng tiến tới ổn định 24/7 ở quy mô lớn, điểm hòa vốn nghiêng về container hoặc máy ảo có công suất cố định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Khi một nền tảng thương mại tung mã giảm giá, số lượt kích hoạt hàm serverless tăng hàng trăm lần trong một phút và chạm hạn mức đồng thời của tài khoản; nhiều yêu cầu bị từ chối mặc dù mã ứng dụng không đổi, buộc nhóm kiểm tra giới hạn mở rộng."
+        resolve: "Chủ động gửi yêu cầu tăng hạn mức đồng thời cấp tài khoản (account concurrency quota) với nhà cung cấp trước các chiến dịch lớn và cấu hình mức đồng thời dành riêng (reserved concurrency) để bảo vệ các hàm cốt lõi như đặt hàng, thanh toán không bị hàm phụ chiếm mất suất. Về kiến trúc, đặt thêm hàng đợi đệm trước các bước xử lý hậu kỳ không cần đồng bộ tức thời để làm phẳng đỉnh tải (load leveling) và giảm áp lực chạm trần đồng thời."
+        knowledge: "Mặc dù serverless tự động mở rộng rất nhanh, mỗi tài khoản đám mây đều có giới hạn đồng thời mặc định toàn vùng (account-level concurrency limit) và tốc độ tăng thêm theo phút (burst limit) dùng chung giữa mọi hàm. Khi lưu lượng tăng hàng trăm lần vượt qua ngưỡng này, nền tảng sẽ từ chối bớt yêu cầu (throttling 429) nếu không được nâng hạn mức trước hoặc làm phẳng tải qua hàng đợi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Hàm serverless gửi email giao dịch có quyền đọc và ghi vào mọi kho dữ liệu của doanh nghiệp dù chỉ cần nhận thông báo từ một hàng đợi; nhóm bảo mật cần đánh giá phạm vi quyền truy cập khi tài khoản thực thi bị lộ."
+        resolve: "Tạo một vai trò thực thi (IAM execution role) riêng biệt chỉ gắn cho hàm gửi email này và siết chặt chính sách theo nguyên tắc đặc quyền tối thiểu: chỉ cho phép đọc và xác nhận xóa thông điệp trên đúng định danh (ARN) của một hàng đợi nguồn duy nhất, kèm quyền gọi dịch vụ gửi email và ghi nhật ký của chính hàm đó. Gỡ bỏ toàn bộ quyền đọc ghi vào mọi kho dữ liệu khác khỏi vai trò thực thi."
+        knowledge: "Theo nguyên tắc đặc quyền tối thiểu (Principle of Least Privilege), mỗi hàm serverless phải sở hữu một danh tính thực thi độc lập với phạm vi quyền hẹp nhất đủ để hoàn thành nhiệm vụ. Nhờ mức độ chia nhỏ của kiến trúc serverless, việc cô lập quyền cho từng hàm giúp thu hẹp bán kính ảnh hưởng (blast radius) nếu mã hàm có lỗ hổng hoặc bị lộ thông tin xác thực phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một hàm serverless được kết nối vào mạng riêng để đọc dữ liệu khách hàng, sau thay đổi cấu hình thì không còn gọi được dịch vụ xác thực của đối tác bên ngoài; nhóm cần đánh giá đường đi mạng khi chức năng vừa cần tài nguyên riêng vừa cần kết nối ra ngoài."
+        resolve: "Đặt hàm serverless gắn vào các mạng con riêng tư (private subnets) trong mạng riêng (VPC) có bảng định tuyến chiều đi ra (0.0.0.0/0) trỏ qua NAT Gateway đặt ở mạng con công khai để hàm vừa truy cập được dữ liệu khách hàng nội bộ, vừa kết nối được tới dịch vụ xác thực đối tác trên Internet. Kiểm tra lại quy tắc Security Group đầu ra của hàm và Network ACL để bảo đảm không chặn cổng HTTPS (443) tới đối tác."
+        knowledge: "Khi kết nối vào mạng riêng (VPC), hàm serverless gắn giao diện mạng ảo vào mạng con chỉ định nên không còn đi qua đường ra Internet mặc định của nền tảng đám mây và cũng không tự có địa chỉ IP công khai. Vì vậy, mọi kết nối ra Internet từ hàm chạy trong mạng riêng bắt buộc phải định tuyến qua NAT Gateway (hoặc dùng VPC Endpoint nếu chỉ gọi dịch vụ nội bộ cùng nhà cung cấp)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Khách hàng tải tệp 30 MiB tới một API serverless nhưng điểm tiếp nhận yêu cầu chỉ chấp nhận kích thước nhỏ hơn; nhóm phát triển cần xem xét luồng tiếp nhận tệp lớn mà vẫn giới hạn quyền truy cập dữ liệu."
+        resolve: "Chuyển sang luồng tải trực tiếp qua đường dẫn ký trước (Pre-signed URL): khách hàng gọi API serverless nhẹ để xác thực quyền và nhận một URL tải lên có chữ ký số với thời hạn hiệu lực ngắn (ví dụ 5 phút, giới hạn đúng phương thức PUT, tên tệp đích và kích thước tối đa), rồi tải thẳng tệp 30 MiB lên kho lưu trữ đối tượng (Object Storage). Sau khi tải xong, kho lưu trữ kích hoạt sự kiện gọi hàm serverless xử lý hậu kỳ."
+        knowledge: "Các cổng API (API Gateway) và payload kích hoạt đồng bộ cho hàm serverless đều đặt giới hạn kích thước dữ liệu nghiêm ngặt (thường từ 6 MiB đến 10 MiB) để tránh tiêu tốn bộ nhớ điều phối. Mẫu thiết kế Claim Check kết hợp Pre-signed URL tách luồng truyền tệp nặng ra khỏi tầng tính toán hàm, vừa vượt qua giới hạn payload vừa bảo đảm kiểm soát quyền truy cập chi tiết theo từng tệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một công ty tổ chức đấu giá cần duy trì kết nối thời gian thực với hàng chục nghìn người tham gia trong nhiều giờ; kiến trúc dự kiến chỉ dùng các hàm serverless ngắn hạn, khiến nhóm phải đánh giá tính phù hợp của mô hình xử lý với kết nối kéo dài."
+        resolve: "Không dùng trực tiếp hàm serverless ngắn hạn để giữ kết nối mở liên tục nhiều giờ; thay vào đó sử dụng dịch vụ WebSocket Gateway được quản lý sẵn hoặc cụm container chuyên duy trì kết nối WebSocket ở lớp biên, và chỉ kích hoạt các hàm serverless ngắn theo sự kiện khi có thao tác thực sự như kết nối, đặt giá hoặc ngắt kết nối. Nếu tần suất cập nhật giá đấu giá diễn ra dồn dập từng mili giây, nên giữ logic xử lý giá trong cụm container kết hợp bộ nhớ đệm tốc độ cao."
+        knowledge: "Hàm serverless bị giới hạn thời gian thực thi tối đa vài phút và tính phí liên tục trong suốt thời gian chờ đợi nên hoàn toàn không phù hợp để giữ hàng chục nghìn kết nối TCP/WebSocket nhàn rỗi kéo dài nhiều giờ. Kiến trúc thời gian thực hiệu quả tách riêng lớp giữ kết nối dài hạn (stateful gateway) khỏi lớp xử lý nghiệp vụ theo sự kiện ngắn hạn (stateless compute)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Quản trị vận hành, tuân thủ và hạn mức tài nguyên"
+    cases:
+      - index: 0
+        situation: "Một hệ thống chăm sóc sức khỏe có yêu cầu dữ liệu cá nhân chỉ được xử lý trong phạm vi quốc gia đã chỉ định, nhưng quy trình tự mở rộng hiện có thể đưa tác vụ tính toán sang vùng khác; nhóm nền tảng cần xác định phạm vi triển khai đáp ứng yêu cầu lưu trú dữ liệu."
+        resolve: "Khóa cố định cấu hình triển khai và chính sách tự động mở rộng chỉ nằm trong một vùng đám mây (Region) hợp lệ thuộc quốc gia được chỉ định (tận dụng đa vùng sẵn sàng AZ trong cùng vùng đó để bảo đảm tính sẵn sàng mà không vượt biên giới). Đồng thời áp dụng chính sách quản trị cấp tổ chức (Service Control Policy hoặc chính sách hạn chế vùng) chặn tuyệt đối quyền khởi tạo năng lực tính toán và sao lưu dữ liệu ở mọi vùng ngoài danh sách phê duyệt."
+        knowledge: "Quy định lưu trú dữ liệu (Data Residency / Sovereignty) trong y tế và tài chính bắt buộc toàn bộ quá trình xử lý lẫn lưu trữ dữ liệu cá nhân không được rời khỏi phạm vi lãnh thổ pháp lý cho phép. Nếu không áp đặt hàng rào chính sách từ tầng quản trị tổ chức, các cấu hình mở rộng đa vùng hoặc sao lưu tự động có thể vô tình đưa dữ liệu sang vùng đám mây thuộc quốc gia khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ xử lý đơn hàng tự giảm số máy khi lưu lượng HTTP thấp, trong khi máy đang chạy các tác vụ đối soát kéo dài 20 phút; một số tác vụ bị ngắt khi thu hồi máy, buộc nhóm đánh giá điều kiện giảm năng lực và xử lý công việc đang chạy."
+        resolve: "Tách riêng các tác vụ đối soát kéo dài 20 phút sang nhóm máy công nhân (worker pool) độc lập mở rộng theo độ sâu hàng đợi công việc, thay vì chạy chung trên nhóm máy phục vụ HTTP vốn thu hẹp chỉ dựa trên lưu lượng web. Nếu vẫn phải dùng chung tạm thời hoặc muốn thu hồi máy an toàn, bật cơ chế bảo vệ tắt máy khi đang bận (instance scale-in protection hoặc lifecycle hook) và thiết kế tác vụ đối soát lưu tiến độ theo từng lô để có thể tiếp tục lại khi máy bị dừng."
+        knowledge: "Chính sách tự động thu hẹp (scale-in) mặc định chỉ đánh giá các chỉ số tổng hợp như CPU hay số yêu cầu HTTP nên không nhận biết được tiến trình nền dài hạn đang chạy cục bộ trên từng máy ảo. Phân tách nhóm máy theo tính chất tải (web tương tác so với tác vụ nền dài hạn) kết hợp cơ chế bảo vệ nút bận ngăn chặn mất dữ liệu đối soát khi hệ thống giảm quy mô."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Báo cáo chi phí đám mây phát hiện hàng chục máy ảo thử nghiệm hoạt động suốt cuối tuần nhưng không có nhãn nhóm sở hữu hoặc môi trường; bộ phận vận hành cần xác định nguồn chi phí và trách nhiệm quản lý trước kỳ chốt ngân sách."
+        resolve: "Triển khai chính sách bắt buộc gắn nhãn (Tagging Policy hoặc SCP) yêu cầu đầy đủ các thẻ tối thiểu như owner, team, environment và cost-center ngay tại thời điểm tạo tài nguyên và từ chối mọi yêu cầu khởi tạo thiếu nhãn hợp lệ. Đối với các máy thử nghiệm hiện có, tra cứu nhật ký kiểm toán khởi tạo (CloudTrail hoặc Activity Log) để xác định người tạo, gắn nhãn bổ sung và thiết lập tự động hóa tắt hoặc thu hồi ngoài giờ làm việc và cuối tuần cho toàn bộ tài nguyên môi trường thử nghiệm."
+        knowledge: "Quản trị chi phí đám mây (FinOps) dựa trên hệ thống siêu dữ liệu nhãn (resource tagging) để phân bổ chính xác ngân sách tới từng đội ngũ, sản phẩm và môi trường. Thiếu cơ chế cưỡng chế gắn nhãn tự động từ đầu sẽ phát sinh các tài nguyên mồ côi chạy nhàn rỗi ngoài giờ (zombie resources), gây thất thoát ngân sách mà không có đầu mối chịu trách nhiệm dọn dẹp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trước chiến dịch tiếp thị toàn quốc, kế hoạch tự mở rộng cần bổ sung 80 máy ảo ở một vùng, nhưng hạn mức tài nguyên hiện tại chỉ cho tạo thêm 20 máy; nhóm hạ tầng cần đánh giá khả năng cấp phát thực tế trước thời điểm mở bán."
+        resolve: "Gửi yêu cầu tăng hạn mức dịch vụ (Service Quota increase) ngay cho dòng máy ảo và vùng dự kiến với biên độ an toàn cho đủ 80 máy tăng thêm cộng phần dự phòng, đồng thời rà soát luôn các hạn mức đi kèm như tổng số vCPU, dải địa chỉ IP còn trống trong mạng con (subnet CIDR) và hạn mức ổ đĩa gắn kèm. Chuẩn bị sẵn phương án dự phòng sử dụng đa dạng nhiều dòng máy tương đương trong cấu hình Auto Scaling hoặc phân tải sang vùng thứ hai nếu yêu cầu tăng hạn mức chưa kịp duyệt trước giờ mở bán."
+        knowledge: "Mỗi tài khoản đám mây đều có các hạn mức mềm (soft service quotas) giới hạn số lượng vCPU hoặc máy ảo tối đa theo từng vùng và từng họ máy nhằm kiểm soát rủi ro chi phí và phân bổ công suất hạ tầng. Hệ thống tự mở rộng sẽ không thể vượt qua trần hạn mức này khi tải thực tế ập tới nếu đội hạ tầng không kiểm tra năng lực cấp phát (capacity & quota pre-flight check) từ trước sự kiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []

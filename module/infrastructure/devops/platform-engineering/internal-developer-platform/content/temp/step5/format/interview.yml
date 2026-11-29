@@ -1,0 +1,85 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tư duy sản phẩm nội bộ, kiến trúc IDP và service catalog"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tiếp cận việc thiết kế Internal Developer Platform như một sản phẩm nội bộ như thế nào để xác định nhóm người dùng, hành trình phát triển gặp nhiều trở ngại và thứ tự ưu tiên tính năng tự phục vụ?"
+        knowledge: "Cần vận dụng tư duy Platform as a Product (coi lập trình viên là khách hàng nội bộ, áp dụng mô hình Team Topologies): phân khúc persona (product dev, SRE, security), lập bản đồ hành trình phát triển (developer journey mapping) để nhận diện điểm nghẽn và gánh nặng nhận thức (cognitive load), thu thập tín hiệu định lượng lẫn phỏng vấn người dùng, và ưu tiên xây dựng Thinnest Viable Platform (TVP) dựa trên tác động thực tế thay vì ép buộc áp dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Trong kiến trúc IDP, bạn sẽ phân chia trách nhiệm giữa cổng dành cho lập trình viên, service catalog, lớp điều phối và các hệ thống CI/CD hoặc hạ tầng hiện có như thế nào để nền tảng dễ mở rộng?"
+        knowledge: "Cần nắm kiến trúc phân tầng tách biệt mối quan tâm (separation of concerns) của IDP: lớp trải nghiệm/developer portal xử lý giao diện và khám phá thông tin, service catalog đóng vai trò mô hình dữ liệu thực thể, lớp điều phối nền tảng (platform orchestrator/control plane) điều hợp luồng cấp phát và trừu tượng hóa tài nguyên, còn hệ thống CI/CD, GitOps và IaC thực thi tác vụ cụ thể qua giao diện/plugin lỏng lẻo để dễ thay thế hoặc mở rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế service catalog với những thông tin nào về chủ sở hữu, repository, môi trường chạy, quan hệ phụ thuộc và vòng đời dịch vụ, đồng thời kiểm soát dữ liệu lỗi thời ra sao?"
+        knowledge: "Cần hiểu mô hình dữ liệu đồ thị thực thể của service catalog (component, API, resource, team/owner, system, lifecycle status và liên kết runtime/repository) cũng như nguyên tắc quản trị siêu dữ liệu theo hướng GitOps (như tệp mô tả đặt cạnh mã nguồn làm nguồn sự thật). Trọng tâm là cơ chế đồng bộ tự động từ CI/CD, runtime và kiểm tra tính hợp lệ/chứng thực định kỳ nhằm ngăn dữ liệu bị trôi lệch và lỗi thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Golden path, quản lý template và self-service API"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xây dựng một golden path để lập trình viên tạo và phát hành dịch vụ mới như thế nào, và làm sao cân bằng tính chuẩn hóa với nhu cầu ngoại lệ của các nhóm có yêu cầu đặc thù?"
+        knowledge: "Cần nắm nguyên lý thiết kế golden path (paved road) mang lại cấu hình mặc định an toàn, đầy đủ từ khởi tạo mã, pipeline kiểm thử đến triển khai và quan sát, giúp giảm quyết định lặp lại cho lập trình viên. Đồng thời cần hiểu cơ chế mở rộng có kiểm soát (composable abstractions, escape hatches hoặc lớp cấu hình ghi đè có điều kiện) để các nhóm có nhu cầu đặc thù không bị chặn mà vẫn giữ được các rào chắn bảo mật cốt lõi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi template tạo dịch vụ Java được nâng cấp về cấu trúc dự án hoặc tiêu chuẩn bảo mật, bạn sẽ quản lý phiên bản template và hỗ trợ các dịch vụ đã tạo trước đó tiếp nhận thay đổi ra sao?"
+        knowledge: "Cần phân biệt thách thức Day-1 (khởi tạo dự án từ scaffolder template) với Day-2 (duy trì và nâng cấp hàng loạt dịch vụ đã tách nhánh mã nguồn). Trọng tâm là đánh giá chiến lược phiên bản hóa template (semantic versioning, theo dõi template provenance trong catalog), tách phần lõi dùng chung thành thư viện/parent BOM hoặc shared workflow, và tự động hóa đề xuất nâng cấp (automated PR/migration tool) thay vì sao chép mã một lần rồi bỏ mặc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Một yêu cầu tự phục vụ cần tạo repository, cơ sở dữ liệu và môi trường triển khai nhưng thất bại giữa chừng; bạn sẽ thiết kế API, trạng thái tác vụ và cơ chế xử lý lại như thế nào để tránh tài nguyên bị tạo trùng hoặc bỏ sót?"
+        knowledge: "Cần vận dụng nguyên lý thiết kế hệ thống phân tán cho tác vụ bất đồng bộ kéo dài (long-running provisioning): cung cấp API nhận idempotency key để chống tạo trùng khi retry, quản lý vòng đời tác vụ theo máy trạng thái rõ ràng, tách từng bước cấp phát theo mô hình lũy đẳng hoặc đối chiếu trạng thái thực tế (reconciliation), và áp dụng cơ chế bù trừ/dọn dẹp (compensation/saga hoặc rollback có kiểm soát) khi quy trình lỗi giữa chừng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Phân quyền, chính sách bảo vệ và quản lý secrets"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế quyền truy cập, ranh giới giữa các nhóm và chính sách phê duyệt trên IDP như thế nào để lập trình viên tự phục vụ thuận tiện mà vẫn tuân thủ nguyên tắc đặc quyền tối thiểu?"
+        knowledge: "Cần hiểu cách kết hợp mô hình kiểm soát truy cập theo vai trò/thuộc tính (RBAC/ABAC) gắn với ranh giới nhóm sở hữu dịch vụ (multi-tenancy isolation) và phân tách mức độ rủi ro của thao tác tự phục vụ. Các hành động an toàn trong phạm vi team được tự động phê duyệt bằng chính sách tức thì, trong khi tác vụ ảnh hưởng rộng hoặc production đi qua cơ chế phê duyệt phân cấp mà không cấp trực tiếp quyền quản trị hạ tầng thô cho người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi cho phép nhóm phát triển tự cấp tài nguyên cloud hoặc Kubernetes, bạn sẽ kiểm soát hạn mức, chi phí, cấu hình bảo mật và việc thu hồi tài nguyên không còn sử dụng như thế nào?"
+        knowledge: "Cần nắm các lớp rào chắn bảo vệ tự động (guardrails) trong self-service: áp đặt hạn mức tài nguyên (resource quota/limit range) và ngưỡng ngân sách/gắn thẻ chi phí (FinOps tagging), kiểm tra cấu hình bảo mật tự động bằng Policy as Code trước khi cấp phát, cũng như thiết lập vòng đời tự động cho môi trường tạm thời (TTL, auto-sleep và quy trình phát hiện/thu hồi tài nguyên dư thừa khi dịch vụ ngừng hoạt động)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ quản lý danh tính dịch vụ và secrets trong các quy trình tự phục vụ của IDP ra sao để tác vụ cấp phát và triển khai không làm lộ thông tin xác thực dài hạn?"
+        knowledge: "Cần vận dụng mô hình danh tính khối lượng công việc và thông tin xác thực ngắn hạn (workload identity, OIDC federation, dynamic secrets) thay vì tạo và sao chép secret tĩnh vào repository hay pipeline. Trọng tâm là tích hợp hệ thống quản lý secret tập trung có xoay vòng tự động, phân tách phạm vi đọc secret theo môi trường, và che giấu/kiểm toán truy cập secret trong toàn bộ luồng thực thi của IDP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Tích hợp phát hành, vận hành nền tảng và đo trải nghiệm nhà phát triển"
+    questions:
+      - index: 0
+        question: "Bạn sẽ kết nối golden path với kiểm thử, tạo artifact và triển khai qua nhiều môi trường như thế nào để bảo đảm cùng một phiên bản được truy vết và đi qua các bước kiểm soát phát hành cần thiết?"
+        knowledge: "Cần nắm nguyên lý đường ống phát hành bất biến (build once, promote many): đóng gói artifact định danh duy nhất kèm chữ ký/provenance và SBOM một lần ở bước build, sau đó thúc đẩy chính artifact đó qua các môi trường bằng cơ chế GitOps hoặc cấu hình tách biệt theo môi trường. Mỗi chặng chuyển tiếp gắn liền cổng kiểm tra tự động (chất lượng, bảo mật, smoke test) và lưu vết truy xuất xuyên suốt từ commit đến runtime."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu chức năng tự cấp tài nguyên của IDP bị gián đoạn, bạn sẽ xác định ranh giới trách nhiệm hỗ trợ, thiết kế khả năng quan sát và đặt mục tiêu độ tin cậy như thế nào để giảm ảnh hưởng đến các nhóm phát triển?"
+        knowledge: "Cần phân biệt ranh giới giữa đường dữ liệu ứng dụng (runtime traffic của dịch vụ đang chạy) và mặt phẳng điều khiển của IDP (provisioning/deployment control plane) để thiết kế kiến trúc tách rời sự cố (graceful degradation, cho phép lộ trình dự phòng khi cổng tự phục vụ gián đoạn). Đồng thời cần nắm cách định nghĩa SLI/SLO cho nền tảng nội bộ, mô hình hỗ trợ vận hành có phân cấp và khả năng quan sát đa lớp cho các luồng điều phối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đo lường hiệu quả IDP bằng những chỉ số và phản hồi nào về thời gian tạo dịch vụ, mức độ sử dụng, độ tin cậy và trải nghiệm lập trình viên, đồng thời tránh hiểu sai kết quả khi mức độ áp dụng giữa các nhóm khác nhau?"
+        knowledge: "Cần vận dụng khung đo lường năng suất và trải nghiệm đa chiều (như DORA, SPACE và DevEx): kết hợp dữ liệu hành vi thực tế (adoption rate, tỷ lệ tự phục vụ thành công, thời gian từ khởi tạo đến triển khai đầu tiên) với khảo sát định tính về ma sát và mức độ hài lòng. Trọng tâm là phân tầng số liệu theo mức độ trưởng thành và ngữ cảnh áp dụng của từng nhóm nhằm tránh thiên lệch chọn mẫu (selection bias) hoặc ngộ nhận tương quan."
+        answer: ""
+        readmeRelated:
+          anchorList: []

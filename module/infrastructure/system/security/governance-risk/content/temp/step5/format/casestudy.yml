@@ -1,0 +1,378 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Nhận diện tài sản, phân loại dữ liệu, luồng dữ liệu và chủ sở hữu"
+    cases:
+      - index: 0
+        situation: "Một tập đoàn vừa sáp nhập ba công ty nhưng mỗi đơn vị dùng danh mục tài sản, cách phân loại dữ liệu và chủ sở hữu khác nhau; ban điều hành chưa biết hệ thống nào đang lưu dữ liệu khách hàng quan trọng và ai chịu trách nhiệm cho từng rủi ro."
+        resolve: "Ban hành chuẩn phân loại dữ liệu và mô hình chủ sở hữu thống nhất toàn tập đoàn, thực hiện hợp nhất danh mục tài sản từ ba đơn vị về một kho quản lý tập trung (asset inventory), gắn nhãn phân loại cho các hệ thống lưu dữ liệu khách hàng trọng yếu và chỉ định rõ chủ sở hữu tài sản cùng chủ sở hữu rủi ro cho từng hệ thống."
+        knowledge: "Quản trị rủi ro chỉ khả thi khi tổ chức nhận diện đầy đủ tài sản thông tin, vị trí dữ liệu nhạy cảm và cá nhân chịu trách nhiệm giải trình. Sự phân mảnh phân loại và chủ sở hữu sau M&A tạo ra vùng mù rủi ro khiến nguồn lực bảo vệ không thể phân bổ đúng trọng tâm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nền tảng xử lý đơn hàng được xếp mức quan trọng thấp vì không trực tiếp giữ tiền, nhưng khi ngừng hoạt động thì kho vận, chăm sóc khách hàng và đối soát đều dừng theo; nhóm quản trị cần xác định lại tác động kinh doanh và mức ưu tiên tài sản."
+        resolve: "Thực hiện lại Phân tích Tác động Kinh doanh (BIA) xét đầy đủ chuỗi phụ thuộc liên hệ thống thay vì chỉ dựa trên việc có trực tiếp lưu giữ tiền hay không; nâng hạng mức độ trọng yếu và yêu cầu phục hồi (RTO/RPO) của nền tảng xử lý đơn hàng tương xứng với thiệt hại dây chuyền lên kho vận, chăm sóc khách hàng và đối soát."
+        knowledge: "Mức độ quan trọng của tài sản thông tin không chỉ phụ thuộc vào độ nhạy cảm dữ liệu mà còn vào tính sẵn sàng và mức độ phụ thuộc của các quy trình nghiệp vụ cốt lõi. Bỏ qua phụ thuộc liên hệ thống dẫn đến xếp hạng ưu tiên và đầu tư kiểm soát sai lệch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một phòng ban tự đăng ký nhiều dịch vụ SaaS để chia sẻ tệp và ký hợp đồng, trong đó có dữ liệu nhân sự và thông tin khách hàng; bộ phận an toàn thông tin chỉ phát hiện khi nhà cung cấp gửi thông báo thay đổi điều khoản xử lý dữ liệu."
+        resolve: "Thiết lập cổng kiểm soát mua sắm và đánh giá an ninh bắt buộc trước khi đăng ký dịch vụ SaaS mới, kết hợp triển khai cơ chế phát hiện Shadow IT (qua nhật ký SSO, DNS/proxy, CASB và đối chiếu hóa đơn thanh toán) để kiểm kê các dịch vụ tự phát, đánh giá rủi ro dữ liệu đang lưu và hợp thức hóa kèm điều khoản bảo mật hoặc di trú về nền tảng chuẩn."
+        knowledge: "Shadow IT phát sinh khi thiếu quy trình cấp công cụ thuận tiện và thiếu giám sát sử dụng đám mây, khiến dữ liệu nhân sự và khách hàng bị đưa ra ngoài ranh giới kiểm soát hợp đồng và kỹ thuật của tổ chức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Sơ đồ luồng dữ liệu của hệ thống thanh toán không thể hiện các bản sao log, bản xuất báo cáo và dữ liệu gửi sang nhà cung cấp chống gian lận; đánh giá rủi ro hiện tại chỉ xem luồng giao dịch chính nên có thể bỏ sót nhiều điểm phơi lộ."
+        resolve: "Cập nhật toàn diện sơ đồ luồng dữ liệu (DFD) để bao phủ đầy đủ các kênh phụ trợ và dẫn xuất như bản sao log, tệp xuất báo cáo, bản sao lưu và luồng truyền sang nhà cung cấp chống gian lận, sau đó thực hiện đánh giá rủi ro bổ sung trên toàn bộ các điểm lưu trữ và truyền dẫn mới phát hiện."
+        knowledge: "Rủi ro lộ dữ liệu thường xuất hiện ở các luồng thứ cấp (bản xuất, log, tích hợp bên thứ ba) vốn ít được chú ý kiểm soát hơn luồng giao dịch chính. Sơ đồ luồng dữ liệu đầy đủ là điều kiện tiên quyết để không bỏ sót bề mặt phơi lộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dịch vụ định danh dùng chung cho 40 ứng dụng nội bộ không có chủ sở hữu nghiệp vụ duy nhất; các nhóm tranh luận ai phải chấp nhận rủi ro khi sự cố tại dịch vụ này có thể ảnh hưởng toàn bộ nhân viên."
+        resolve: "Chỉ định một chủ sở hữu nghiệp vụ cấp cao duy nhất (hoặc ban điều hành nền tảng dùng chung với người chịu trách nhiệm cuối cùng theo ma trận RACI) cho dịch vụ định danh dùng chung, phân tách rõ trách nhiệm vận hành kỹ thuật với thẩm quyền phê duyệt và chấp nhận rủi ro cho hạ tầng nền tảng ảnh hưởng toàn tổ chức."
+        knowledge: "Tài sản dùng chung thiếu chủ sở hữu duy nhất rơi vào tình trạng phân tán trách nhiệm (diffused accountability), khiến việc phê duyệt đầu tư kiểm soát và ra quyết định chấp nhận rủi ro bị đình trệ khi xảy ra tranh chấp giữa các nhóm tiêu thụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Đánh giá mối đe dọa, xác suất, tác động và chuẩn hóa thang đo rủi ro"
+    cases:
+      - index: 0
+        situation: "Một tổ chức y tế nhận cảnh báo về nhóm ransomware nhắm vào hệ thống đặt lịch và lưu trữ hồ sơ; nhiều máy chủ còn dùng phần mềm cũ nhưng chưa có bằng chứng cho thấy kẻ tấn công đã khai thác được lỗ hổng."
+        resolve: "Đánh giá rủi ro dựa trên kịch bản kết hợp giữa thông tin tình báo mối đe dọa (nhóm ransomware đang nhắm đúng ngành y tế), lỗ hổng phần mềm cũ hiện hữu và tác động nghiêm trọng tới hồ sơ bệnh nhân; xếp mức rủi ro cao và triển khai ngay các biện pháp giảm thiểu ưu tiên như vá phần mềm, cô lập mạng và bảo vệ sao lưu mà không chờ bằng chứng bị xâm nhập."
+        knowledge: "Xác suất xảy ra sự cố phản ánh sự giao thoa giữa năng lực/ý định của mối đe dọa và lỗ hổng tồn tại trên tài sản. Chờ bằng chứng khai thác thực tế mới xếp hạng rủi ro cao khiến tổ chức mất cơ hội phòng ngừa chủ động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một lỗ hổng có điểm nghiêm trọng cao xuất hiện trên máy chủ thử nghiệm không chứa dữ liệu nhạy cảm, trong khi một lỗ hổng điểm thấp hơn nằm trên cổng VPN công khai; đội vận hành đang xếp lịch khắc phục chỉ theo điểm CVSS."
+        resolve: "Chuyển sang mô hình ưu tiên khắc phục dựa trên rủi ro (risk-based prioritization): kết hợp điểm CVSS với mức độ phơi nhiễm mạng (Internet-facing như cổng VPN), khả năng khai thác thực tế (KEV/EPSS), độ nhạy cảm dữ liệu và kiểm soát bù trừ, qua đó ưu tiên xử lý cổng VPN công khai trước máy chủ thử nghiệm cô lập."
+        knowledge: "CVSS chỉ phản ánh mức độ nghiêm trọng kỹ thuật chung của lỗ hổng chứ không thể hiện bối cảnh phơi nhiễm hay giá trị tài sản. Quản trị lỗ hổng hiệu quả phải dựa trên rủi ro thực tế thay vì sắp xếp máy móc theo điểm số CVSS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một công ty mới thành lập chưa có lịch sử sự cố đủ dài để ước lượng xác suất; các đơn vị đưa ra điểm likelihood rất khác nhau cho cùng một kịch bản chiếm đoạt tài khoản quản trị."
+        resolve: "Ban hành thang hiệu chỉnh xác suất (likelihood rubric) gắn với các tiêu chí khách quan như mức độ phơi nhiễm, dữ liệu sự cố tham chiếu cùng ngành, tình báo mối đe dọa và trạng thái kiểm soát hiện có, kết hợp buổi hiệu chỉnh chéo (calibration workshop) giữa các đơn vị để thống nhất cách chấm điểm."
+        knowledge: "Khi thiếu dữ liệu lịch sử nội bộ, đánh giá xác suất dễ bị sai lệch theo cảm tính cá nhân của từng nhóm. Bộ tiêu chí định tính chuẩn hóa và quy trình hiệu chỉnh chéo giúp đảm bảo tính nhất quán trong đánh giá rủi ro."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hai nhóm đánh giá cùng một rủi ro gián đoạn trung tâm dữ liệu nhưng một nhóm dùng thang tác động tài chính, nhóm kia dùng thời gian ngừng dịch vụ; kết quả xếp hạng khác nhau khiến danh sách ưu tiên đầu tư không thể thống nhất."
+        resolve: "Xây dựng một ma trận tiêu chí tác động chuẩn hóa toàn tổ chức (impact criteria matrix) quy đổi các chiều tác động như tổn thất tài chính, thời gian gián đoạn dịch vụ, vi phạm pháp lý và uy tín về cùng một thang điểm chung (hoặc quy đổi sang giá trị tài chính dự kiến), bắt buộc mọi đơn vị áp dụng thống nhất trước khi xếp hạng ưu tiên đầu tư."
+        knowledge: "So sánh và ưu tiên danh mục rủi ro đòi hỏi một thước đo chung nhất quán. Việc mỗi nhóm tự dùng một đơn vị tác động không quy đổi được khiến kết quả xếp hạng rủi ro mất khả năng đối chiếu ở cấp quản trị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Khẩu vị rủi ro, chấp nhận rủi ro, rủi ro tập trung và lựa chọn ứng phó"
+    cases:
+      - index: 0
+        situation: "Ban lãnh đạo phê duyệt khẩu vị rủi ro ở cấp tổ chức nhưng chưa xác định ngưỡng cho dịch vụ ngân hàng số; nhóm sản phẩm muốn chấp nhận thời gian gián đoạn dài hơn nhóm vận hành và chăm sóc khách hàng."
+        resolve: "Cụ thể hóa khẩu vị rủi ro cấp tổ chức thành các ngưỡng dung sai rủi ro (risk tolerance) định lượng riêng cho dịch vụ ngân hàng số (như thời gian gián đoạn tối đa, tỷ lệ giao dịch lỗi chấp nhận được), tổ chức thống nhất liên phòng ban giữa sản phẩm, vận hành và chăm sóc khách hàng rồi trình cấp thẩm quyền phê duyệt."
+        knowledge: "Khẩu vị rủi ro là định hướng tổng quát ở cấp lãnh đạo, cần được chuyển hóa thành các ngưỡng dung sai cụ thể cho từng dịch vụ trọng yếu để các nhóm vận hành và phát triển sản phẩm ra quyết định nhất quán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một rủi ro rò rỉ dữ liệu được chấp nhận trong sáu tháng để chờ thay nền tảng lưu trữ, nhưng quyết định không có ngày hết hạn, người chịu trách nhiệm hay điều kiện đánh giá lại khi số lượng bản ghi tăng nhanh."
+        resolve: "Chuẩn hóa hồ sơ chấp nhận rủi ro chính thức với đầy đủ: chữ ký phê duyệt đúng thẩm quyền, risk owner chịu trách nhiệm theo dõi, ngày hết hạn cố định (tối đa 6 tháng), các kiểm soát giảm thiểu tạm thời và điều kiện kích hoạt đánh giá lại sớm (chẳng hạn khi số lượng bản ghi nhạy cảm tăng vượt ngưỡng)."
+        knowledge: "Chấp nhận rủi ro là quyết định quản trị có điều kiện và có thời hạn, không phải sự bỏ qua vĩnh viễn. Khi bối cảnh quy mô dữ liệu thay đổi, mức độ tác động thay đổi đòi hỏi phải đánh giá lại ngay thay vì giữ nguyên phê duyệt cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhiều dịch vụ trọng yếu phụ thuộc vào cùng một nhà cung cấp DNS và một vùng cloud; từng hệ thống riêng lẻ đều nằm dưới ngưỡng rủi ro, nhưng chưa ai đánh giá tác động cộng gộp nếu nhà cung cấp gặp sự cố diện rộng."
+        resolve: "Bổ sung đánh giá rủi ro tập trung (concentration risk) vào quy trình quản trị: lập bản đồ các điểm phụ thuộc chung (như nhà cung cấp DNS và vùng cloud duy nhất) giữa tất cả dịch vụ trọng yếu, tính toán tác động cộng gộp khi xảy ra sự cố diện rộng và xây dựng phương án phân tán/dự phòng đa vùng hoặc đa nhà cung cấp nếu vượt khẩu vị rủi ro."
+        knowledge: "Nhiều rủi ro đơn lẻ nằm trong ngưỡng chấp nhận vẫn có thể cộng hưởng thành rủi ro hệ thống vượt quá khẩu vị rủi ro tổ chức nếu cùng phụ thuộc vào một điểm lỗi duy nhất (single point of failure)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một đơn vị muốn mua bảo hiểm an ninh mạng để xử lý rủi ro ransomware, trong khi hợp đồng loại trừ một số sự cố do cấu hình sai và không bù đắp tổn thất uy tín hoặc gián đoạn kéo dài."
+        resolve: "Định vị bảo hiểm an ninh mạng là công cụ chuyển giao một phần rủi ro tài chính bổ trợ chứ không thay thế các biện pháp giảm thiểu kỹ thuật; rà soát kỹ các điều khoản loại trừ hợp đồng và duy trì bắt buộc các kiểm soát phòng ngừa/phục hồi cốt lõi (như MFA, sao lưu bất biến, quản lý cấu hình) để bảo vệ uy tín và giảm phần rủi ro không được bảo hiểm."
+        knowledge: "Chuyển giao rủi ro (risk transfer) qua bảo hiểm chỉ bù đắp thiệt hại tài chính trong phạm vi điều khoản hợp đồng, không ngăn được sự cố gián đoạn vận hành hay tổn thất uy tín, nên luôn cần đi kèm giảm thiểu rủi ro gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ba phương án bảo vệ hệ thống sao lưu gồm nâng cấp thiết bị, thuê dịch vụ immutable backup và tăng nhân lực giám sát có chi phí cùng mức giảm rủi ro khác nhau; ngân sách chỉ đủ triển khai một phương án trong quý hiện tại."
+        resolve: "Thực hiện đánh giá so sánh hiệu quả giảm rủi ro trên đơn vị chi phí (cost-benefit analysis) và mức rủi ro tồn dư sau triển khai của cả ba phương án; lựa chọn triển khai ngay phương án giải quyết trực tiếp nguy cơ mất bản sao lưu với hiệu quả cao nhất trong giới hạn ngân sách quý (thường là immutable backup), đồng thời đưa các phương án còn lại vào lộ trình tiếp theo kèm kiểm soát tạm thời."
+        knowledge: "Ứng phó rủi ro tối ưu đòi hỏi đối chiếu giữa chi phí thực hiện với mức độ giảm thiểu rủi ro thu được trong ràng buộc ngân sách và năng lực vận hành thực tế, thay vì chọn giải pháp theo cảm tính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Kiểm soát, ngoại lệ chính sách, KRI, thay đổi kiến trúc và risk register"
+    cases:
+      - index: 0
+        situation: "Một chính sách yêu cầu rà soát quyền quản trị mỗi quý nhưng báo cáo kiểm toán cho thấy nhiều đơn vị chỉ xác nhận danh sách bằng email mà không đối chiếu quyền thực tế hoặc bằng chứng thay đổi."
+        resolve: "Thay thế việc xác nhận qua email bằng quy trình rà soát dựa trên bằng chứng hệ thống (evidence-based attestation): trích xuất tự động danh sách quyền thực tế từ hệ thống nguồn, yêu cầu phê duyệt giữ/thu hồi trực tiếp trên công cụ quản trị có lưu vết thay đổi và kiểm tra chọn mẫu định kỳ việc thực thi thu hồi."
+        knowledge: "Xác nhận thủ công qua email thiếu liên kết với dữ liệu quyền thực tế trên hệ thống chỉ tạo ra tuân thủ hình thức, không bảo đảm hiệu lực vận hành của kiểm soát (operating effectiveness)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một kiểm soát phân tách mạng đã được ghi nhận là hoàn thành trong hồ sơ dự án, nhưng cấu hình firewall ở môi trường production vẫn cho phép nhiều luồng truy cập rộng hơn thiết kế được phê duyệt."
+        resolve: "Yêu cầu kiểm chứng vận hành thực tế trên production trước khi đóng hạng mục kiểm soát trong dự án: thực hiện đối chiếu tự động cấu hình firewall đang chạy với thiết kế mạng được phê duyệt (configuration drift check), thu hẹp các luồng truy cập dư thừa và thiết lập giám sát thay đổi định kỳ."
+        knowledge: "Sự khác biệt giữa thiết kế kiểm soát (design effectiveness) và trạng thái thực thi thực tế (operating effectiveness / configuration drift) khiến các lỗ hổng tồn tại ngầm dù hồ sơ dự án ghi nhận đã hoàn thành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống legacy không thể hỗ trợ xác thực đa yếu tố và nhà cung cấp đã ngừng phát hành bản vá; đơn vị nghiệp vụ đề xuất tiếp tục sử dụng thêm hai năm nhưng chưa xác định biện pháp bù trừ hoặc mức rủi ro còn lại."
+        resolve: "Thiết lập hồ sơ ngoại lệ có kiểm soát cho hệ thống legacy: bắt buộc triển khai các kiểm soát bù trừ ở lớp xung quanh (cô lập mạng chặt chẽ, ép truy cập qua cổng trung gian có MFA, áp dụng virtual patching/WAF và giám sát log chuyên sâu), đánh giá lại mức rủi ro tồn dư sau bù trừ và trình cấp thẩm quyền phê duyệt kèm lộ trình thay thế rõ ràng."
+        knowledge: "Khi không thể áp dụng kiểm soát chuẩn trực tiếp trên hệ thống cũ hết vòng đời, kiểm soát bù trừ (compensating controls) và đánh giá rủi ro tồn dư là điều kiện bắt buộc trước khi xem xét chấp nhận ngoại lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhiều ngoại lệ chính sách được cấp trong giai đoạn chuyển đổi hệ thống đã quá hạn nhưng vẫn được sử dụng; hồ sơ không có người bảo trợ hiện tại và không ghi nhận liệu điều kiện ban đầu còn đúng hay không."
+        resolve: "Chuẩn hóa quản trị vòng đời ngoại lệ chính sách tập trung: bắt buộc mọi ngoại lệ phải có người bảo trợ hiện hành, ngày hết hạn tự động, quy trình tái thẩm định điều kiện ban đầu trước khi gia hạn và cơ chế leo thang báo cáo cấp quản lý cao hơn khi ngoại lệ quá hạn chưa được đóng."
+        knowledge: "Ngoại lệ quá hạn không có người chịu trách nhiệm bảo trợ sẽ tích tụ thành lỗ hổng thường trực (exception creep), làm suy yếu tính nhất quán và hiệu lực của bộ chính sách an toàn thông tin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "KRI về số tài khoản đặc quyền không hoạt động tăng liên tục ba tháng nhưng vẫn nằm dưới ngưỡng cảnh báo; cùng thời gian đó, tổ chức phát hiện một tài khoản cũ bị dùng để truy cập ngoài giờ."
+        resolve: "Bổ sung quy tắc cảnh báo theo xu hướng tăng liên tiếp (trend-based KRI trigger) song song với ngưỡng tĩnh, hạ ngưỡng dung sai cho chỉ số tài khoản đặc quyền nhàn rỗi và tự động hóa việc vô hiệu hóa hoặc rà soát các tài khoản đặc quyền không hoạt động quá hạn."
+        knowledge: "Key Risk Indicator (KRI) chỉ dùng ngưỡng tĩnh dễ bỏ qua dấu hiệu suy giảm kiểm soát kéo dài trước khi chạm trần. Phân tích xu hướng biến động giúp phát huy vai trò cảnh báo sớm của KRI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một doanh nghiệp thay đổi kiến trúc từ trung tâm dữ liệu riêng sang mô hình hybrid cloud nhưng quy trình quản trị rủi ro chỉ đánh giá lại theo lịch hàng năm, không có sự kiện kích hoạt khi thay đổi kiến trúc hoặc luồng dữ liệu."
+        resolve: "Bổ sung cơ chế đánh giá rủi ro kích hoạt theo sự kiện (event-driven risk assessment) tích hợp trực tiếp vào quy trình quản lý thay đổi (Change Management / Architecture Review), bắt buộc đánh giá lại rủi ro trước khi triển khai các thay đổi lớn về kiến trúc, luồng dữ liệu hoặc nhà cung cấp cloud."
+        knowledge: "Đánh giá rủi ro định kỳ hàng năm không theo kịp nhịp độ thay đổi hạ tầng hiện đại; kích hoạt đánh giá theo sự kiện thay đổi bảo đảm rủi ro mới được nhận diện và xử lý trước khi vận hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Risk register của một công ty logistics có hàng trăm mục nhưng nhiều mục không có risk owner, ngày rà soát gần nhất hoặc liên kết tới kế hoạch xử lý; ban điều hành không thể biết mục nào còn hiệu lực."
+        resolve: "Thực hiện làm sạch và chuẩn hóa quản trị Risk Register: quy định trường bắt buộc cho mỗi mục gồm risk owner, ngày rà soát gần nhất, chu kỳ đánh giá, mức rủi ro gốc/tồn dư và liên kết kế hoạch xử lý hoặc quyết định chấp nhận; đóng các mục lỗi thời và báo cáo định kỳ các mục quá hạn rà soát."
+        knowledge: "Risk Register chỉ hỗ trợ ra quyết định khi là kho dữ liệu sống được cập nhật kỷ luật và gắn trách nhiệm rõ ràng. Hồ sơ phình to thiếu người sở hữu làm mất giá trị điều hành của quản trị rủi ro."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Quản trị rủi ro bên thứ ba, nhà cung cấp SaaS và chuỗi cung ứng"
+    cases:
+      - index: 0
+        situation: "Một nhà cung cấp xử lý dữ liệu khách hàng gửi báo cáo kiểm toán độc lập đã hết hạn và từ chối cung cấp thông tin về các phát hiện chưa khắc phục; bộ phận mua sắm muốn gia hạn hợp đồng vì chi phí chuyển đổi cao."
+        resolve: "Tạm dừng gia hạn vô điều kiện; yêu cầu nhà cung cấp cung cấp báo cáo kiểm toán độc lập còn hiệu lực hoặc bằng chứng khắc phục các phát hiện tồn đọng. Nếu bắt buộc gia hạn do chi phí chuyển đổi cao, phải ràng buộc lộ trình khắc phục kèm chế tài trong phụ lục hợp đồng, giảm thiểu dữ liệu chia sẻ và trình lãnh đạo ký chấp nhận rủi ro có thời hạn."
+        knowledge: "Báo cáo kiểm toán hết hạn không phản ánh trạng thái kiểm soát hiện tại của nhà cung cấp. Chi phí chuyển đổi cao là yếu tố kinh doanh cần cân nhắc, nhưng không thể thay thế thẩm định rủi ro bên thứ ba và phê duyệt chấp nhận rủi ro chính thức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nền tảng SaaS được đánh giá an toàn dựa trên chứng nhận của nhà cung cấp, nhưng hợp đồng không nêu rõ trách nhiệm cấu hình quyền truy cập, thông báo sự cố và hỗ trợ xóa dữ liệu khi chấm dứt dịch vụ."
+        resolve: "Bổ sung Thỏa thuận Xử lý Dữ liệu (DPA) và phụ lục bảo mật vào hợp đồng quy định rõ trách nhiệm cấu hình quyền truy cập phía khách hàng, thời hạn thông báo sự cố, quyền kiểm toán và quy trình xóa/trả dữ liệu khi chấm dứt dịch vụ; đồng thời thiết lập danh sách kiểm tra cấu hình an toàn nội bộ cho đội vận hành SaaS."
+        knowledge: "Chứng nhận an toàn của nhà cung cấp SaaS chỉ bảo chứng cho hạ tầng nền tảng của họ chứ không thay thế nghĩa vụ pháp lý trong hợp đồng hay trách nhiệm cấu hình đúng của tổ chức sử dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhà cung cấp chính thuê dịch vụ hỗ trợ từ bên thứ tư tại quốc gia khác; tổ chức không biết dữ liệu log và bản sao hỗ trợ có được chuyển tới nhà cung cấp phụ hay không."
+        resolve: "Yêu cầu nhà cung cấp chính minh bạch danh sách nhà cung cấp phụ (subprocessors) và vị trí địa lý xử lý dữ liệu trong hợp đồng, quy định nghĩa vụ thông báo trước và quyền phản đối khi thay đổi bên thứ tư, đồng thời yêu cầu che lọc PII khỏi dữ liệu log/hỗ trợ trước khi chuyển ra ngoài."
+        knowledge: "Rủi ro chuỗi cung ứng mở rộng sang bên thứ tư (fourth-party risk): lỗ hổng bảo mật hoặc vi phạm lưu trú dữ liệu tại nhà thầu phụ của nhà cung cấp vẫn gây lộ dữ liệu và trách nhiệm pháp lý trực tiếp cho tổ chức sở hữu dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đơn vị sử dụng cloud cho rằng nhà cung cấp chịu trách nhiệm toàn bộ bảo mật hạ tầng, còn đội cloud chỉ chịu trách nhiệm chi phí; một bucket chứa bản sao dữ liệu khách hàng bị cấu hình công khai do không có cơ chế xác định trách nhiệm shared responsibility."
+        resolve: "Ban hành ma trận phân định trách nhiệm chung (Shared Responsibility Matrix) cụ thể cho từng mô hình cloud, quy định rõ đội cloud chịu trách nhiệm bảo mật cấu hình dữ liệu, IAM và quyền truy cập công khai; triển khai quét cấu hình cloud tự động (CSPM) và chính sách chặn mặc định truy cập công khai trên kho lưu trữ."
+        knowledge: "Mô hình Trách nhiệm Chung phân tách bảo mật của hạ tầng đám mây (nhà cung cấp) với bảo mật trên đám mây (cấu hình tài nguyên, IAM và dữ liệu thuộc khách hàng). Hiểu sai ranh giới này là nguyên nhân phổ biến gây lộ dữ liệu lưu trữ đám mây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hợp đồng dịch vụ quy định nhà cung cấp phải thông báo sự cố trong thời gian ngắn nhưng không xác định thời điểm bắt đầu tính thời hạn, kênh liên lạc khẩn cấp hoặc bằng chứng cần cung cấp; hai bên bất đồng sau khi sự cố xảy ra."
+        resolve: "Chuẩn hóa điều khoản thông báo sự cố trong hợp đồng nhà cung cấp: quy định rõ mốc bắt đầu tính thời hạn (từ lúc phát hiện hoặc nghi ngờ hợp lý sự cố ảnh hưởng dữ liệu), thời hạn tối đa cụ thể, kênh liên lạc khẩn cấp 24/7, đầu mối hai bên và tập bằng chứng tối thiểu cần cung cấp theo từng giai đoạn."
+        knowledge: "Điều khoản hợp đồng mơ hồ về sự cố tạo ra tranh chấp pháp lý và làm chậm quá trình phối hợp ứng cứu sự cố (incident response) khi mỗi bên hiểu khác nhau về mốc thời gian và nghĩa vụ cung cấp thông tin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Khi chấm dứt hợp đồng với nhà cung cấp phân tích dữ liệu, tổ chức nhận được xác nhận xóa dữ liệu nhưng không có bằng chứng về bản sao lưu, dữ liệu cache và bản sao do nhà thầu phụ quản lý."
+        resolve: "Chuẩn hóa quy trình chấm dứt hợp đồng (offboarding): yêu cầu văn bản xác nhận xóa dữ liệu (Certificate of Destruction) nêu rõ phạm vi bao gồm hệ thống chính, bản sao lưu theo lịch hết hạn/xóa khóa mã hóa, cache và xác nhận tương ứng từ tất cả nhà thầu phụ, đồng thời thu hồi toàn bộ khóa API và tài khoản tích hợp."
+        knowledge: "Dữ liệu giao cho bên thứ ba thường được sao chép sang nhiều lớp lưu trữ phụ như cache, backup và subprocessor. Xác nhận xóa chung chung thiếu phạm vi và bằng chứng kiểm chứng khiến dữ liệu tiếp tục tồn tại ngoài kiểm soát sau khi kết thúc hợp đồng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Báo cáo điều hành, chính sách, phân tách trách nhiệm, bằng chứng và kiểm toán"
+    cases:
+      - index: 0
+        situation: "Báo cáo cho hội đồng quản trị liệt kê số lượng lỗ hổng, sự cố và chính sách đã ban hành nhưng không cho thấy xu hướng rủi ro, mức vượt khẩu vị hoặc quyết định cần được phê duyệt."
+        resolve: "Tái thiết kế báo cáo cấp hội đồng quản trị theo hướng hỗ trợ ra quyết định quản trị: trình bày rủi ro trọng yếu gắn với tác động kinh doanh, xu hướng rủi ro qua các kỳ, danh sách mục vượt khẩu vị rủi ro, ngoại lệ quá hạn và các đề xuất cần hội đồng phê duyệt ngân sách hoặc chấp nhận rủi ro."
+        knowledge: "Số lượng lỗ hổng hay số chính sách đã ban hành chỉ là chỉ số hoạt động vận hành, không phản ánh mức độ rủi ro tổng thể so với khẩu vị rủi ro của tổ chức để ban lãnh đạo ra quyết định chiến lược."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một chính sách an toàn thông tin đã được ban hành năm năm trước yêu cầu mọi dữ liệu phải lưu tại trung tâm dữ liệu nội bộ, trong khi chiến lược hiện tại sử dụng cloud và nhà cung cấp SaaS; các đơn vị tự tạo ngoại lệ không theo quy trình."
+        resolve: "Khởi động chu kỳ rà soát và cập nhật chính sách an toàn thông tin đồng bộ với chiến lược chuyển dịch cloud/SaaS: thay quy định cứng phải lưu nội bộ bằng các yêu cầu kiểm soát theo phân loại dữ liệu (mã hóa, lưu trú dữ liệu, kiểm soát truy cập, thẩm định nhà cung cấp) và đưa các trường hợp dùng cloud về đúng quy trình quản trị chuẩn."
+        knowledge: "Chính sách lỗi thời mâu thuẫn với chiến lược công nghệ của tổ chức làm mất hiệu lực tuân thủ và thúc đẩy việc tự ý lách quy trình. Bộ chính sách cần được rà soát định kỳ và khi có thay đổi chiến lược kinh doanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong tổ chức, bộ phận an toàn thông tin vừa thiết kế kiểm soát, tự xác nhận hiệu quả và đóng phát hiện kiểm toán; kiểm toán nội bộ cho rằng mô hình này thiếu độc lập và không phân định trách nhiệm rõ ràng."
+        resolve: "Áp dụng mô hình ba tuyến phòng vệ (Three Lines Model): đơn vị vận hành/CNTT (Tuyến 1) vận hành kiểm soát, bộ phận an toàn thông tin/rủi ro (Tuyến 2) xây dựng chuẩn chính sách và giám sát độc lập, còn kiểm toán nội bộ (Tuyến 3) kiểm thử xác nhận hiệu quả độc lập và có thẩm quyền phê duyệt đóng phát hiện kiểm toán dựa trên bằng chứng khách quan."
+        knowledge: "Tính độc lập trong quản trị và đảm bảo (assurance) nghiêm cấm một bộ phận tự kiểm chứng và tự đóng phát hiện kiểm toán cho các kiểm soát do chính mình thiết kế hoặc vận hành, nhằm loại bỏ xung đột lợi ích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một risk owner là giám đốc đơn vị kinh doanh đồng thời chịu KPI ra mắt sản phẩm đúng hạn; người này liên tục hạ mức tác động trong đánh giá để tránh trì hoãn dự án dù bằng chứng cho thấy dữ liệu nhạy cảm đang bị phơi lộ."
+        resolve: "Thiết lập cơ chế kiểm soát chéo độc lập từ Tuyến 2 (an toàn thông tin/quản trị rủi ro) đối với việc chấm điểm rủi ro có bằng chứng phơi lộ dữ liệu nhạy cảm, tách thẩm quyền hạ mức hoặc chấp nhận rủi ro cao lên cấp lãnh đạo cao hơn không chịu áp lực KPI ra mắt trực tiếp của dự án."
+        knowledge: "Khi chủ sở hữu rủi ro có xung đột lợi ích trực tiếp với tiến độ giao hàng, rủi ro dễ bị đánh giá thấp một cách chủ quan. Khung quản trị cần cơ chế thẩm định độc lập (checks and balances) để bảo đảm tính khách quan của đánh giá rủi ro."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ngân sách bảo mật năm nay bị cắt giảm, trong khi có các đề xuất khắc phục lỗ hổng internet-facing, thay hệ thống sao lưu và triển khai giám sát nhà cung cấp; các nhóm đang tranh luận dựa trên số lượng phát hiện thay vì mức giảm rủi ro."
+        resolve: "Áp dụng phương pháp ưu tiên đầu tư theo mức giảm rủi ro trên đơn vị chi phí (risk-adjusted ROI): định lượng rủi ro gốc và mức giảm rủi ro dự kiến của từng đề xuất đối với tài sản trọng yếu thay vì đếm số lượng phát hiện, từ đó phân bổ ngân sách hạn hẹp vào hạng mục giảm rủi ro tổng thể lớn nhất."
+        knowledge: "Số lượng phát hiện không tỷ lệ thuận với mức độ rủi ro kinh doanh (nhiều phát hiện nhỏ không nguy hiểm bằng một điểm yếu trên hệ thống internet-facing hoặc sao lưu). Quản trị ngân sách an ninh phải dựa trên mức độ giảm thiểu rủi ro thực chất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Kiểm toán phát hiện cùng một lỗi quản lý quyền truy cập lặp lại ở bốn đơn vị trong ba năm; mỗi đơn vị đã đóng phát hiện riêng bằng đào tạo nhân viên nhưng chưa xác định nguyên nhân chung trong quy trình cấp quyền."
+        resolve: "Thực hiện phân tích nguyên nhân gốc rễ (Root Cause Analysis) ở cấp quy trình toàn tổ chức thay vì xử lý cục bộ từng đơn vị bằng đào tạo nhắc nhở; tái thiết kế quy trình cấp và thu hồi quyền tập trung, tự động hóa kiểm soát IAM và kiểm tra tính hiệu quả khắc phục trên diện rộng."
+        knowledge: "Lỗi lặp lại qua nhiều năm ở nhiều đơn vị khác nhau là dấu hiệu của khiếm khuyết mang tính hệ thống trong quy trình hoặc công cụ chứ không phải sai sót cá nhân đơn lẻ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một bộ hồ sơ chứng minh kiểm soát gồm ảnh chụp màn hình và bảng tính do chính người vận hành tạo, không có timestamp đáng tin cậy, lịch sử chỉnh sửa hoặc liên kết tới hệ thống nguồn."
+        resolve: "Chuẩn hóa yêu cầu thu thập bằng chứng kiểm soát: ưu tiên trích xuất tự động từ hệ thống nguồn kèm dấu thời gian không thể chỉnh sửa, ghi rõ câu truy vấn/cấu hình nguồn tạo ra dữ liệu và nhật ký kiểm toán đi kèm, hạn chế tối đa ảnh chụp màn hình hoặc bảng tính chỉnh sửa thủ công."
+        knowledge: "Bằng chứng kiểm toán đáng tin cậy phải chứng minh được tính toàn vẹn, nguồn gốc xác thực (provenance) và thời điểm thu thập chuẩn xác. Tệp thủ công thiếu dấu vết nguồn không bảo đảm tính khách quan khi kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một tổ chức phải đáp ứng nhiều khung tiêu chuẩn và yêu cầu khách hàng khác nhau; mỗi nhóm tuân thủ xây một bộ kiểm soát riêng dẫn tới trùng lặp bằng chứng và các yêu cầu mâu thuẫn."
+        resolve: "Xây dựng Khung Kiểm soát Thống nhất (Common Controls Framework): ánh xạ các yêu cầu từ nhiều khung tiêu chuẩn và hợp đồng khách hàng về một bộ kiểm soát chuẩn duy nhất để thực thi thống nhất và tái sử dụng một bộ bằng chứng cho nhiều cuộc đánh giá."
+        knowledge: "Quản trị tuân thủ rời rạc theo từng tiêu chuẩn tạo ra sự chồng chéo bằng chứng, tốn kém nguồn lực vận hành và phát sinh quy định mâu thuẫn nội bộ. Ánh xạ kiểm soát tập trung giúp hợp nhất quy trình và bằng chứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Quyền riêng tư, liên tục kinh doanh (BCP/RTO) và phản ứng sự cố"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng chăm sóc khách hàng mới muốn thu thập thêm vị trí, lịch sử giao dịch và thông tin thiết bị để cá nhân hóa dịch vụ; nhóm sản phẩm chưa xác định mục đích xử lý, thời hạn lưu giữ và tác động quyền riêng tư."
+        resolve: "Thực hiện Đánh giá Tác động Quyền riêng tư (DPIA/PIA) trước khi phát hành tính năng mới: xác định rõ mục đích xử lý hợp pháp, áp dụng tối thiểu hóa dữ liệu (chỉ thu thập trường thực sự phục vụ cá nhân hóa), quy định thời hạn lưu giữ kèm lịch xóa tự động và cung cấp cơ chế đồng ý/từ chối minh bạch cho người dùng."
+        knowledge: "Nguyên tắc Privacy by Design đòi hỏi mọi hoạt động thu thập và xử lý dữ liệu cá nhân bổ sung phải được đánh giá rủi ro quyền riêng tư, giới hạn mục đích và giới hạn thời gian lưu trữ ngay từ giai đoạn thiết kế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Phân tích tác động kinh doanh xác định hệ thống đặt hàng cần phục hồi trong bốn giờ, nhưng hợp đồng với nhà cung cấp hạ tầng chỉ cam kết khôi phục trong 24 giờ; chưa có phương án thay thế khi vượt RTO."
+        resolve: "Xử lý ngay khoảng lệch giữa RTO nghiệp vụ (4 giờ) và SLA hạ tầng (24 giờ) bằng cách đàm phán nâng cấp gói dự phòng/đa vùng với nhà cung cấp, hoặc triển khai kiến trúc chuyển đổi dự phòng độc lập đạt RTO 4 giờ; nếu chi phí bất khả thi, phải trình cấp lãnh đạo xem xét điều chỉnh lại ngưỡng RTO và phương án vận hành thủ công tạm thời."
+        knowledge: "RTO từ Phân tích Tác động Kinh doanh (BIA) phải khớp với năng lực thực tế của hạ tầng và cam kết SLA của nhà cung cấp. Bỏ ngỏ chênh lệch giữa mục tiêu kinh doanh và hợp đồng kỹ thuật sẽ dẫn đến thất bại kế hoạch liên tục kinh doanh khi sự cố xảy ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một bản sao lưu được báo cáo thành công mỗi đêm nhưng lần diễn tập khôi phục gần nhất thất bại do thiếu khóa mã hóa và tài khoản truy cập; risk register vẫn đánh giá rủi ro mất dữ liệu ở mức thấp."
+        resolve: "Cập nhật ngay mức độ rủi ro mất dữ liệu trong Risk Register lên mức cao phản ánh đúng trạng thái kiểm soát thất bại; khắc phục ngay quy trình quản lý và dự phòng khóa mã hóa cùng tài khoản khôi phục khẩn cấp (lưu tách biệt an toàn), và quy định kiểm soát sao lưu chỉ được công nhận đạt hiệu quả khi diễn tập khôi phục định kỳ thành công."
+        knowledge: "Kiểm soát sao lưu chỉ chứng minh được hiệu lực vận hành thông qua kết quả khôi phục thực tế chứ không phải thông báo chạy job sao lưu hàng đêm. Trạng thái rủi ro trong Risk Register phải phản ánh bằng chứng kiểm thử hiện hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Sau một sự cố gần xảy ra do nhân viên gửi nhầm tệp chứa dữ liệu nhạy cảm, nhóm quản trị chỉ ghi nhận đây là lỗi cá nhân và chưa cập nhật đánh giá rủi ro về quy trình chia sẻ hoặc kiểm soát dữ liệu."
+        resolve: "Thực hiện rà soát lại quy trình chia sẻ dữ liệu và cập nhật Risk Register cho kịch bản rò rỉ dữ liệu qua kênh gửi tệp thủ công; triển khai các kiểm soát phòng ngừa hệ thống như chính sách DLP cảnh báo/chặn, cổng chia sẻ tệp có kiểm soát quyền và thu hồi thay cho việc chỉ dựa vào sự cẩn trọng của cá nhân."
+        knowledge: "Near miss là tín hiệu cảnh báo sớm về lỗ hổng thiết kế quy trình. Quy trách nhiệm hoàn toàn cho lỗi cá nhân mà không cập nhật đánh giá rủi ro và gia cố kiểm soát kỹ thuật sẽ khiến sự cố tương tự lặp lại với thiệt hại thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trong buổi tabletop về ransomware, đội điều hành không thống nhất ai có quyền cô lập hệ thống thanh toán và ai được phép chấp nhận gián đoạn dịch vụ; quyết định bị trì hoãn vì ma trận trách nhiệm chưa rõ."
+        resolve: "Xây dựng và phê duyệt trước ma trận phân quyền quyết định khẩn cấp (RACI/Decision Authority Matrix) trong kế hoạch ứng phó sự cố: quy định rõ người có thẩm quyền ra lệnh cô lập hệ thống thanh toán tức thì khi phát hiện dấu hiệu ransomware, người có thẩm quyền chấp nhận gián đoạn dịch vụ và các tiêu chí kích hoạt định trước."
+        knowledge: "Trong sự cố lan truyền nhanh như ransomware, sự chậm trễ do tranh cãi thẩm quyền ra quyết định làm tăng cấp số nhân phạm vi thiệt hại. Ranh giới quyền hạn cô lập và chấp nhận gián đoạn phải được thiết lập rõ ràng trước khi sự cố xảy ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Thay đổi chiến lược: M&A, sản phẩm mới, thuê ngoài, AI và hạ tầng dự phòng"
+    cases:
+      - index: 0
+        situation: "Một thương vụ mua lại sắp hoàn tất trong sáu tuần nhưng bên mua chưa có danh mục tài sản, hợp đồng nhà cung cấp và lịch sử sự cố của công ty mục tiêu; ban lãnh đạo cần quyết định điều kiện hoàn tất giao dịch."
+        resolve: "Thực hiện ngay thẩm định an ninh thông tin tiền sáp nhập (Cyber M&A Due Diligence) tập trung trong sáu tuần: yêu cầu bên bán cung cấp danh mục tài sản trọng yếu, hợp đồng bên thứ ba và lịch sử sự cố như điều kiện tiên quyết trước khi hoàn tất giao dịch (closing conditions), kèm điều khoản cam kết/bồi thường và kế hoạch khắc phục sau sáp nhập."
+        knowledge: "Mua lại một tổ chức đồng nghĩa với tiếp nhận toàn bộ rủi ro công nghệ, lỗ hổng tiềm ẩn và trách nhiệm pháp lý lịch sử của bên mục tiêu. Thẩm định rủi ro trước khi đóng thương vụ giúp định giá đúng và bảo vệ bên mua."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một sản phẩm tài chính mới dự kiến ra mắt trong hai tháng, các yêu cầu bảo mật mới dừng ở danh sách kiểm tra kỹ thuật và chưa có đánh giá tác động kinh doanh, bên thứ ba hoặc rủi ro vận hành."
+        resolve: "Áp dụng cổng thẩm định rủi ro sản phẩm mới (Product Risk Gate) bắt buộc trước khi ra mắt: thực hiện đánh giá tác động kinh doanh (BIA), thẩm định các bên thứ ba tích hợp, đánh giá rủi ro vận hành/gian lận và kiểm thử an ninh tổng thể, đảm bảo mọi rủi ro tồn dư vượt ngưỡng phải được xử lý hoặc phê duyệt chính thức trước ngày phát hành."
+        knowledge: "Checklist kỹ thuật đơn lẻ không bao phủ được rủi ro gián đoạn kinh doanh, phụ thuộc nhà cung cấp hay quy trình vận hành của sản phẩm tài chính mới. Quản trị rủi ro phát hành đòi hỏi góc nhìn toàn diện từ kỹ thuật đến nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một chức năng hỗ trợ khách hàng được thuê ngoài sang nhà cung cấp ở nước ngoài; hợp đồng thương mại đã ký nhưng chưa đánh giá vị trí dữ liệu, quyền truy cập của nhân viên nhà cung cấp và nghĩa vụ thông báo sự cố."
+        resolve: "Tạm dừng chuyển giao dữ liệu sản xuất cho đến khi hoàn tất đánh giá rủi ro thuê ngoài xuyên biên giới và ký bổ sung phụ lục bảo mật/DPA: xác định rõ vị trí lưu trữ dữ liệu, giới hạn quyền truy cập của nhân sự hỗ trợ theo nguyên tắc đặc quyền tối thiểu và che dữ liệu nhạy cảm, cùng quy định thời hạn thông báo sự cố và tuân thủ pháp lý."
+        knowledge: "Thuê ngoài xuyên biên giới làm phát sinh rủi ro pháp lý về chuyển dữ liệu quốc tế và rủi ro truy cập từ nhân sự bên thứ ba. Mọi yêu cầu bảo vệ dữ liệu phải được thiết lập qua cả phụ lục hợp đồng lẫn kiểm soát truy cập kỹ thuật trước khi vận hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một công cụ AI bên ngoài được nhân viên sử dụng để tóm tắt hợp đồng và hồ sơ khách hàng; tổ chức chưa xác định dữ liệu nào được phép đưa vào, nhà cung cấp lưu prompt bao lâu và ai phê duyệt ngoại lệ."
+        resolve: "Ban hành ngay chính sách sử dụng công cụ AI bên ngoài: cấm đưa dữ liệu khách hàng và hợp đồng mật vào dịch vụ AI công cộng chưa thẩm định; đánh giá nhà cung cấp AI về chính sách lưu giữ prompt và cam kết không dùng dữ liệu đầu vào để huấn luyện mô hình, chỉ cho phép công cụ đạt chuẩn doanh nghiệp kèm quy trình phê duyệt ngoại lệ rõ ràng."
+        knowledge: "Nạp dữ liệu mật vào công cụ AI bên ngoài làm dữ liệu rời khỏi ranh giới kiểm soát của tổ chức, tiềm ẩn rủi ro lưu trữ kéo dài hoặc rò rỉ gián tiếp qua mô hình. Quản trị AI cần phân loại rõ dữ liệu được phép nhập và thẩm định nhà cung cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trung tâm dữ liệu chính nằm trong khu vực thường xuyên ngập lụt, còn trung tâm dự phòng dùng chung nhà cung cấp điện và tuyến viễn thông; kế hoạch liên tục kinh doanh chưa đánh giá rủi ro phụ thuộc chung này."
+        resolve: "Thực hiện phân tích lỗi phụ thuộc chung (common-mode failure analysis) và điều chỉnh kế hoạch liên tục kinh doanh: bổ sung phương án chuyển dự phòng sang vùng địa lý độc lập không dùng chung lưới điện, tuyến viễn thông hay cùng vùng rủi ro ngập lụt với trung tâm chính."
+        knowledge: "Hạ tầng dự phòng chia sẻ cùng điểm phụ thuộc vật lý (điện, viễn thông, vùng thiên tai) với hệ thống chính sẽ mất khả năng hoạt động đồng thời khi sự cố diện rộng xảy ra (correlated failure), làm vô hiệu hóa mục tiêu dự phòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Đảm bảo vận hành kiểm soát, văn hóa rủi ro và rà soát rủi ro tồn dư"
+    cases:
+      - index: 0
+        situation: "Một nhà cung cấp bảo hiểm yêu cầu tổ chức chứng minh kiểm soát MFA, sao lưu bất biến và quản lý lỗ hổng; hồ sơ nội bộ ghi nhận các kiểm soát đã triển khai nhưng không có bằng chứng vận hành theo kỳ."
+        resolve: "Thiết lập quy trình thu thập và lưu trữ bằng chứng vận hành theo kỳ (continuous evidence collection): lưu nhật ký rà soát MFA định kỳ, biên bản kiểm thử khôi phục sao lưu bất biến, báo cáo quét và kết quả xử lý lỗ hổng đúng hạn SLA có dấu thời gian chuẩn để đáp ứng yêu cầu thẩm định của bảo hiểm và kiểm toán."
+        knowledge: "Đánh giá bảo hiểm và kiểm toán không chỉ kiểm tra sự tồn tại ban đầu của kiểm soát mà đòi hỏi bằng chứng vận hành liên tục và nhất quán qua các chu kỳ thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Chỉ số trưởng thành quản trị rủi ro tăng do số chính sách và quy trình được ban hành, nhưng số ngoại lệ quá hạn, phát hiện lặp lại và rủi ro vượt khẩu vị không giảm qua các quý."
+        resolve: "Chuyển đổi bộ thước đo trưởng thành quản trị rủi ro từ chỉ số đầu ra hình thức (số lượng văn bản chính sách) sang chỉ số kết quả thực chất (outcome metrics): đo tỷ lệ giảm ngoại lệ quá hạn, tỷ lệ giảm phát hiện kiểm toán lặp lại, thời gian đưa rủi ro vượt khẩu vị về ngưỡng an toàn và kết quả kiểm thử hiệu lực kiểm soát."
+        knowledge: "Sự gia tăng tài liệu chính sách nhưng không cải thiện tình trạng rủi ro thực tế phản ánh mô hình tuân thủ trên giấy (paper compliance). Thước đo trưởng thành phải gắn trực tiếp với hiệu quả giảm thiểu rủi ro."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhân viên phát hiện một cấu hình sai có thể gây lộ dữ liệu nhưng ngại báo cáo vì các lần trước người báo tin bị quy trách nhiệm; ban lãnh đạo muốn xây dựng văn hóa chia sẻ near miss và học hỏi từ sai sót."
+        resolve: "Xây dựng văn hóa báo cáo an toàn không đổ lỗi (blameless reporting culture): ban hành cam kết bảo vệ người chủ động báo cáo sớm sai sót cấu hình, cung cấp kênh báo cáo thuận tiện và tập trung đánh giá sau sự cố vào cải tiến quy trình, tự động hóa kiểm soát thay vì trừng phạt người phát hiện."
+        knowledge: "Văn hóa quy trách nhiệm triệt tiêu động lực báo cáo sớm, khiến các lỗ hổng cấu hình tồn tại âm thầm cho tới khi bị khai thác. Văn hóa không đổ lỗi giúp tổ chức phát hiện và xử lý rủi ro từ giai đoạn near miss."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một chiến dịch phishing nội bộ tạo nhiều cảnh báo nhưng không gây thiệt hại rõ ràng; các nhóm tranh luận có nên ghi nhận đây là sự cố, near miss hay chỉ là hoạt động đào tạo, khiến dữ liệu xu hướng rủi ro không nhất quán."
+        resolve: "Ban hành quy tắc phân loại chuẩn (incident taxonomy) phân tách rạch ròi giữa sự cố an ninh thực tế, sự kiện suýt xảy ra (near miss) ngoài dự kiến và hoạt động diễn tập/đào tạo nội bộ như chiến dịch phishing mô phỏng, đồng thời lưu tách biệt dữ liệu diễn tập để không làm sai lệch xu hướng sự cố thật."
+        knowledge: "Phân loại nhất quán các loại sự kiện an ninh là điều kiện để số liệu xu hướng rủi ro có độ tin cậy cao qua các kỳ. Gộp kết quả diễn tập đào tạo vào thống kê sự cố thực sẽ làm méo mó đánh giá rủi ro."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dịch vụ trọng yếu có mức rủi ro tồn dư được ban lãnh đạo chấp nhận từ năm trước; sau khi số lượng khách hàng tăng gấp ba và xuất hiện yêu cầu pháp lý mới, quyết định cũ vẫn chưa được xem xét lại."
+        resolve: "Áp đặt cơ chế kích hoạt rà soát lại quyết định chấp nhận rủi ro tồn dư khi có biến động trọng yếu (material change triggers): tự động mở lại đánh giá rủi ro khi quy mô khách hàng/dữ liệu tăng vượt ngưỡng hoặc có quy định pháp lý mới, rồi trình ban lãnh đạo phê duyệt lại hoặc bổ sung biện pháp giảm thiểu."
+        knowledge: "Mức độ rủi ro tồn dư biến đổi theo quy mô tài sản và bối cảnh pháp lý; một quyết định chấp nhận rủi ro hợp lý trong năm trước có thể vượt xa khẩu vị rủi ro hiện tại khi lượng dữ liệu tăng gấp ba và yêu cầu tuân thủ thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []

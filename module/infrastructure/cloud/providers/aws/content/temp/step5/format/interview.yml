@@ -1,0 +1,88 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Hạ tầng Region/AZ, Bảo mật IAM & Mạng VPC"
+    questions:
+      - index: 0
+        question: "Khi triển khai ứng dụng cho khách hàng ở nhiều quốc gia, bạn sẽ lựa chọn AWS Region và phân bố tài nguyên qua các Availability Zone dựa trên độ trễ, yêu cầu lưu trú dữ liệu, khả năng sẵn sàng và chi phí như thế nào?"
+        knowledge: "Kiến trúc hạ tầng toàn cầu AWS: phân biệt phạm vi địa lý của Region, vùng cô lập lỗi vật lý của Availability Zone (AZ) và mạng biên Edge Location/CloudFront; các tiêu chí chọn Region (độ trễ tới người dùng, data residency/tuân thủ pháp lý, danh mục dịch vụ khả dụng và chênh lệch đơn giá giữa các Region); nguyên lý phân tán workload đa AZ gắn với đánh đổi chi phí truyền dữ liệu cross-AZ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế IAM role và policy cho nhóm vận hành, quy trình CI/CD và ứng dụng chạy trên AWS ra sao để tuân thủ quyền tối thiểu, tránh dùng khóa truy cập dài hạn và kiểm tra quyền được cấp?"
+        knowledge: "Mô hình phân quyền AWS IAM: cơ chế cấp phát thông tin xác thực tạm thời (STS) qua IAM Role cho EC2/ECS/Lambda, liên kết định danh qua SSO/Identity Center cho người dùng và OIDC federation cho CI/CD thay cho Access Key dài hạn; nguyên tắc least privilege khi viết identity-based/resource-based policy, giới hạn quyền bằng Permission Boundaries và SCP; cùng công cụ kiểm tra quyền thực tế như IAM Access Analyzer và CloudTrail."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Một ứng dụng ba tầng cần nhận truy cập từ Internet nhưng cơ sở dữ liệu chỉ được kết nối nội bộ; bạn sẽ bố trí VPC, public/private subnet, route table, security group, NAT Gateway và load balancer như thế nào?"
+        knowledge: "Nguyên lý thiết kế mạng Amazon VPC nhiều tầng: phân chia CIDR cho public subnet (có tuyến ra Internet Gateway) và private/isolated subnet; vai trò của Application Load Balancer ở tầng biên, NAT Gateway (hoặc VPC Endpoint) cho lưu lượng đi ra từ private subnet; cơ chế kiểm soát gói tin theo tầng gồm Security Group (stateful, cho phép tham chiếu chéo theo ID) và Network ACL (stateless), cùng bảng định tuyến riêng cho từng nhóm subnet."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Dịch vụ tính toán & Lưu trữ Amazon S3"
+    questions:
+      - index: 0
+        question: "Khi đưa một dịch vụ có lưu lượng biến động lên AWS, bạn sẽ so sánh EC2 Auto Scaling, Amazon ECS trên Fargate và AWS Lambda dựa trên đặc điểm tải, thời gian thực thi, yêu cầu quản trị và chi phí ra sao?"
+        knowledge: "Khung so sánh các mô hình compute trên AWS (EC2 Auto Scaling, ECS on Fargate, AWS Lambda): mức độ trừu tượng hóa hạ tầng và gánh nặng vá lỗi OS/runtime; giới hạn thực thi (timeout 15 phút, bộ nhớ, kích thước gói của Lambda so với tiến trình chạy dài trên ECS/EC2); hành vi mở rộng và cold start; cùng bài toán chi phí giữa trả theo từng lượt gọi (pay-per-invocation) với tải nền ổn định chạy liên tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Với dữ liệu người dùng lưu trên Amazon S3 có tần suất truy cập giảm dần và nguy cơ xóa nhầm, bạn sẽ thiết kế quyền truy cập, mã hóa, versioning, lifecycle và lựa chọn storage class như thế nào?"
+        knowledge: "Kiến trúc lưu trữ an toàn và tối ưu trên Amazon S3: kiểm soát truy cập bằng Block Public Access, Bucket Policy và IAM; cơ chế mã hóa phía máy chủ (SSE-S3, SSE-KMS với quyền quản lý khóa) và mã hóa đường truyền HTTPS; bảo vệ dữ liệu trước xóa nhầm/ghi đè bằng S3 Versioning, MFA Delete hoặc Object Lock; kết hợp S3 Lifecycle Rules và các Storage Class (Standard, Standard-IA, Intelligent-Tiering, Glacier) theo chu kỳ truy cập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Cơ sở dữ liệu trên AWS"
+    questions:
+      - index: 0
+        question: "Một sản phẩm cần xử lý giao dịch quan hệ trong khi tính năng khác chủ yếu truy vấn theo khóa với lưu lượng lớn; bạn sẽ đánh giá Amazon RDS/Aurora và DynamoDB dựa trên mô hình dữ liệu, truy vấn, khả năng mở rộng và tính nhất quán ra sao?"
+        knowledge: "Nguyên lý lựa chọn cơ sở dữ liệu được quản lý trên AWS (Amazon RDS/Aurora so với Amazon DynamoDB): đặc điểm mô hình quan hệ chuẩn hóa, join phức tạp và giao dịch ACID trên RDS/Aurora so với mô hình NoSQL khóa-giá trị/tài liệu tối ưu theo access pattern cố định trên DynamoDB; cơ chế mở rộng chiều dọc/read replica so với phân mảnh ngang (partition key, RCU/WCU, on-demand); và đánh đổi giữa eventual consistency và strongly consistent reads."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi cơ sở dữ liệu RDS phải chịu tải đọc tăng mạnh và vẫn hoạt động nếu một Availability Zone gặp sự cố, bạn sẽ phân biệt vai trò của Multi-AZ, read replica và backup trong thiết kế như thế nào?"
+        knowledge: "Phân biệt ba cơ chế độ tin cậy và hiệu năng trong Amazon RDS: Multi-AZ deployment sử dụng sao chép đồng bộ sang standby ở AZ khác để tự động failover cho tính sẵn sàng cao (HA) nhưng không phục vụ tải đọc (trừ cấu hình Multi-AZ DB cluster); Read Replica sử dụng sao chép bất đồng bộ để giảm tải đọc (và có thể promote khi cần); và Automated Backups/Snapshots phục vụ khôi phục theo thời điểm (PITR) hoặc lỗi logic."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Tích hợp dịch vụ & Kiến trúc Serverless"
+    questions:
+      - index: 0
+        question: "Trong hệ thống đặt hàng bất đồng bộ, bạn sẽ lựa chọn Amazon SQS, SNS hoặc EventBridge để kết nối các dịch vụ ra sao, đồng thời thiết kế retry, xử lý trùng lặp và dead-letter queue như thế nào?"
+        knowledge: "Các mẫu tích hợp bất đồng bộ trên AWS: phân biệt Amazon SQS (hàng đợi point-to-point kéo thông điệp, làm phẳng tải), Amazon SNS (pub/sub fan-out thông lượng lớn) và Amazon EventBridge (event bus định tuyến theo quy tắc nội dung và tích hợp đa nguồn); cơ chế đảm bảo độ tin cậy thông điệp gồm visibility timeout, Standard vs FIFO (deduplication), chính sách retry với exponential backoff và Dead-Letter Queue (DLQ) để cô lập thông điệp lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi xây dựng API tải ảnh lên S3 và xử lý ảnh bằng API Gateway cùng Lambda, bạn sẽ thiết kế xác thực, cơ chế kích hoạt, giới hạn đồng thời, timeout và xử lý lỗi như thế nào?"
+        knowledge: "Mẫu kiến trúc Serverless xử lý file trên AWS: kiểm soát truy cập API Gateway (Cognito/IAM/Lambda Authorizer) và tránh giới hạn payload API Gateway/Lambda bằng S3 Presigned URL tải trực tiếp; kích hoạt xử lý bất đồng bộ qua S3 Event Notifications (trực tiếp hoặc qua SQS để điều tiết tốc độ); quản lý Reserved/Provisioned Concurrency, bộ nhớ và timeout của Lambda, kèm idempotency và DLQ/destinations khi xử lý thất bại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Giám sát, Phục hồi thảm họa & Tối ưu chi phí"
+    questions:
+      - index: 0
+        question: "Sau một lần phát hành, tỷ lệ lỗi HTTP 5xx tăng đột ngột; bạn sẽ dùng Amazon CloudWatch, dấu vết truy cập phân tán và AWS CloudTrail như thế nào để phân biệt lỗi ứng dụng, sự cố hạ tầng và thay đổi cấu hình?"
+        knowledge: "Hệ sinh thái quan sát và kiểm toán trên AWS: sử dụng CloudWatch Metrics/Alarms và CloudWatch Logs Insights để khoanh vùng tỷ lệ lỗi 5xx tại Load Balancer/API Gateway so với ứng dụng; dùng distributed tracing (như AWS X-Ray) để truy tìm điểm nghẽn hoặc ngoại lệ qua từng dịch vụ; và đối chiếu AWS CloudTrail cùng lịch sử triển khai để xác định các thay đổi cấu hình IAM, mạng hoặc tài nguyên diễn ra trước thời điểm sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu một AWS Region ngừng hoạt động, bạn sẽ xác định RTO/RPO, tổ chức sao lưu hoặc sao chép dữ liệu, thiết kế chuyển hướng lưu lượng và diễn tập khôi phục dịch vụ như thế nào?"
+        knowledge: "Thiết kế Disaster Recovery đa Region trên AWS: ánh xạ mục tiêu RTO/RPO sang các chiến lược từ Backup & Restore, Pilot Light, Warm Standby đến Multi-Site Active-Active; cấu hình sao chép dữ liệu liên vùng (S3 Cross-Region Replication, Aurora Global Database, DynamoDB Global Tables, AWS Backup cross-region copy); sử dụng Amazon Route 53 health checks và failover routing để chuyển hướng lưu lượng, kèm kịch bản diễn tập DR (game day) kiểm chứng không phụ thuộc vùng lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi chi phí AWS tăng nhanh sau khi mở rộng hệ thống, bạn sẽ kết hợp Cost Explorer, AWS Budgets, cost allocation tags và các mô hình giá như Savings Plans hoặc Spot để tìm phương án tối ưu mà vẫn đáp ứng yêu cầu độ tin cậy ra sao?"
+        knowledge: "Bộ công cụ quản trị chi phí AWS theo hướng dẫn FinOps: kích hoạt và chuẩn hóa Cost Allocation Tags để phân rã chi phí trên AWS Cost Explorer theo dịch vụ, usage type và nhóm sản phẩm; thiết lập AWS Budgets cảnh báo theo chi phí thực tế và dự báo; kết hợp Compute Optimizer cho rightsizing, chọn Savings Plans/Reserved Instances cho tải nền ổn định và EC2 Spot cho workload chịu gián đoạn, đồng thời đánh giá tác động lên Multi-AZ và khả năng mở rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []

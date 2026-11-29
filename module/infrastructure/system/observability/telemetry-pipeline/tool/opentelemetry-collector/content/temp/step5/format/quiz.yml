@@ -1,0 +1,682 @@
+quiz:
+  - groupID: 1
+    groupName: "Cấu trúc Pipeline, Receivers, Processors và Exporters"
+    questions:
+      - index: 0
+        question: "Trong cấu hình Collector, phần service.pipelines xác định nội dung nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Liệt kê component có sẵn trong bản phân phối."
+            explanation: "Sai vì danh sách component tích hợp sẵn phụ thuộc vào bản build (thường kiểm tra qua lệnh components của binary), không phải nội dung khai báo trong service.pipelines."
+          - id: "B"
+            answer: "Định nghĩa endpoint quản trị mà tiến trình mở."
+            explanation: "Sai vì các endpoint quản trị/giám sát tiến trình như health_check, pprof hoặc zpages được cấu hình trong mục extensions và service.extensions."
+          - id: "C"
+            answer: "Khai báo tín hiệu, component và thứ tự."
+            explanation: "Đúng vì mục service.pipelines gắn kết các receiver, chuỗi processor theo thứ tự thực thi và exporter đã định nghĩa cho từng pipeline theo signal (traces, metrics, logs)."
+          - id: "D"
+            answer: "Khai báo danh tính được phép gửi telemetry."
+            explanation: "Sai vì danh tính và cơ chế xác thực client được cấu hình thông qua authentication extension và gắn vào receiver tương ứng."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Thành phần receiver thực hiện trách nhiệm nào trong pipeline?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu trace và metric lâu dài trong kho lưu trữ."
+            explanation: "Sai vì Collector là lớp thu thập và trung chuyển telemetry, còn lưu trữ dài hạn là nhiệm vụ của các hệ thống backend phía sau exporter."
+          - id: "B"
+            answer: "Nhận dữ liệu telemetry để đưa vào pipeline."
+            explanation: "Đúng vì receiver tiếp nhận dữ liệu từ nguồn đẩy tới (push) hoặc chủ động kéo về (pull/scrape, đọc file) rồi chuyển đổi sang mô hình nội bộ pdata để đẩy vào pipeline."
+          - id: "C"
+            answer: "Đánh giá cảnh báo từ dữ liệu đã thu thập."
+            explanation: "Sai vì việc đánh giá rule cảnh báo dựa trên truy vấn dữ liệu lịch sử hoặc luồng là nhiệm vụ của backend observability hoặc alerting engine."
+          - id: "D"
+            answer: "Gửi dữ liệu đã xử lý đến backend đích."
+            explanation: "Sai vì gửi dữ liệu ra khỏi pipeline tới backend đích là vai trò của exporter, không phải receiver."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Một processor thường được dùng để thực hiện công việc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cung cấp endpoint kiểm tra trạng thái tiến trình."
+            explanation: "Sai vì cung cấp HTTP endpoint kiểm tra trạng thái sống/sẵn sàng của Collector là chức năng của health_check extension."
+          - id: "B"
+            answer: "Mở listener để nhận OTLP từ ứng dụng."
+            explanation: "Sai vì mở cổng lắng nghe gRPC hoặc HTTP cho OTLP là nhiệm vụ của OTLP receiver."
+          - id: "C"
+            answer: "Gửi batch đến backend theo lịch định kỳ."
+            explanation: "Sai vì gửi dữ liệu qua mạng đến backend là trách nhiệm của exporter (processor chỉ gom batch trước khi chuyển tiếp sang exporter)."
+          - id: "D"
+            answer: "Biến đổi hoặc bổ sung dữ liệu telemetry."
+            explanation: "Đúng vì processor nằm ở giữa pipeline để lọc, chuẩn hóa, redact trường nhạy cảm, làm giàu metadata, gom batch hoặc bảo vệ bộ nhớ trước khi export."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Exporter có vai trò chính nào trong một pipeline telemetry?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gửi dữ liệu xử lý đến backend đích."
+            explanation: "Đúng vì exporter nằm ở cuối pipeline, chuyển đổi dữ liệu từ định dạng nội bộ Collector sang giao thức của đích đến (OTLP, Prometheus, Kafka, Loki...) và quản lý queue/retry khi gửi."
+          - id: "B"
+            answer: "Nhận và giải mã telemetry từ nguồn gửi."
+            explanation: "Sai vì tiếp nhận và giải mã dữ liệu đầu vào từ ứng dụng hoặc tệp log là nhiệm vụ của receiver."
+          - id: "C"
+            answer: "Xác định thứ tự các bước xử lý."
+            explanation: "Sai vì thứ tự các bước xử lý được quy định bởi mảng processors trong cấu hình service.pipelines."
+          - id: "D"
+            answer: "Gắn định danh resource cho dữ liệu nguồn."
+            explanation: "Sai vì bổ sung hoặc sửa đổi resource attributes trong Collector do SDK nguồn phát hoặc các processor như resource/resourcedetection/k8sattributes thực hiện."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Một pipeline trong Collector được xác định theo tín hiệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Theo backend đích và chính sách lưu trữ."
+            explanation: "Sai vì một pipeline có thể xuất ra nhiều backend đích khác nhau và cấu hình lưu trữ nằm ở phía backend, không phải khóa phân loại pipeline."
+          - id: "B"
+            answer: "Theo môi trường chạy và số replica."
+            explanation: "Sai vì môi trường chạy và số replica là tham số triển khai hạ tầng của tiến trình Collector, không xác định loại pipeline trong YAML."
+          - id: "C"
+            answer: "Theo giao thức truyền tải mà receiver hỗ trợ."
+            explanation: "Sai vì cùng một giao thức OTLP có thể dùng chung receiver cho cả ba loại pipeline hoặc một pipeline có thể dùng nhiều receiver khác giao thức."
+          - id: "D"
+            answer: "Theo loại logs, metrics, traces."
+            explanation: "Đúng vì trong service.pipelines, mỗi pipeline phải mang tiền tố loại signal chuẩn là traces, metrics hoặc logs (có thể kèm tên hậu tố như traces/app1) để Collector kiểm tra tính tương thích của component."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi khai báo receiver trong service.pipelines, điều gì phải khớp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "ID component phải khớp tên tham chiếu."
+            explanation: "Đúng vì nếu ở mục receivers khai báo otlp hoặc otlp/custom thì trong danh sách receivers của pipeline phải ghi đúng chính xác ID đó, nếu không Collector sẽ báo lỗi cấu hình khi khởi chạy."
+          - id: "B"
+            answer: "Tên extension phải giống tên của receiver."
+            explanation: "Sai vì extension và receiver là hai loại component độc lập; receiver chỉ tham chiếu tới tên extension ở thuộc tính cấu hình như auth hoặc storage nếu cần dùng."
+          - id: "C"
+            answer: "Tên máy chủ phải trùng với địa chỉ exporter."
+            explanation: "Sai vì receiver cấu hình endpoint lắng nghe cục bộ của Collector, hoàn toàn độc lập với địa chỉ backend đích của exporter."
+          - id: "D"
+            answer: "Tên service nguồn phải có trong resource attributes."
+            explanation: "Sai vì resource attributes là dữ liệu runtime bên trong telemetry payload, không liên quan đến việc tham chiếu cấu hình receiver trong service.pipelines."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Thứ tự processor trong một pipeline ảnh hưởng điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thứ tự component được biên dịch vào binary."
+            explanation: "Sai vì thứ tự biên dịch do cấu hình builder (ocb) quyết định lúc tạo binary, không phụ thuộc vào thứ tự liệt kê trong YAML runtime."
+          - id: "B"
+            answer: "Thứ tự record đi qua từng processor."
+            explanation: "Đúng vì Collector thực thi tuần tự theo mảng processors đã khai báo; ví dụ đặt filter hoặc redaction trước batch giúp giảm dữ liệu thừa và bảo vệ bộ nhớ trước khi gom lô."
+          - id: "C"
+            answer: "Thứ tự endpoint được mở trên giao diện mạng."
+            explanation: "Sai vì processor xử lý dữ liệu nội bộ trong bộ nhớ và không mở endpoint mạng nhận dữ liệu."
+          - id: "D"
+            answer: "Thứ tự pipeline được khởi tạo trong tiến trình."
+            explanation: "Sai vì thứ tự trong mảng processors chỉ quy định luồng dữ liệu bên trong chính pipeline đó, không quyết định thứ tự khởi tạo giữa các pipeline khác nhau."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Processors Cốt lõi, OTTL, OTLP, Connectors và Extensions"
+    questions:
+      - index: 0
+        question: "Vì sao memory_limiter thường được đặt gần đầu pipeline?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm soát áp lực bộ nhớ trước các processor khác."
+            explanation: "Đúng vì đặt memory_limiter ngay sau receiver giúp từ chối sớm (refuse) batch mới khi RAM vượt ngưỡng trước khi các processor tiêu tốn nhiều bộ nhớ phía sau như batch hoặc tail_sampling cấp phát thêm và gây OOM."
+          - id: "B"
+            answer: "Chuyển dữ liệu sang exporter trước khi lọc."
+            explanation: "Sai vì memory_limiter không bỏ qua các processor sau để đẩy thẳng tới exporter; nó chỉ kiểm tra ngưỡng bộ nhớ rồi chuyển tiếp hoặc trả lỗi quá tải."
+          - id: "C"
+            answer: "Phát hiện resource attributes thiếu sau enrichment."
+            explanation: "Sai vì memory_limiter chỉ giám sát mức tiêu thụ RAM của tiến trình Collector và kích hoạt GC khi cần, không kiểm tra nội dung hay schema của resource attributes."
+          - id: "D"
+            answer: "Gom dữ liệu thành batch trước khi xử lý."
+            explanation: "Sai vì gom record thành lô là nhiệm vụ của batch processor, thường được đặt gần cuối chuỗi processor chứ không phải ở đầu."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Batch processor chủ yếu cải thiện đặc tính nào của pipeline?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khả năng phục hồi dữ liệu sau khi process restart."
+            explanation: "Sai vì batch processor chỉ đệm dữ liệu ngắn hạn trong bộ nhớ; để phục hồi qua lần restart cần persistent sending queue gắn với storage extension."
+          - id: "B"
+            answer: "Gom record thành batch để giảm overhead gửi đi."
+            explanation: "Đúng vì batch processor tích lũy các record rời rạc theo send_batch_size và timeout thành lô lớn, giúp giảm số lượng RPC/HTTP request, tăng hiệu quả nén và giảm tải cho backend."
+          - id: "C"
+            answer: "Độ chính xác trace context khi request qua nhiều dịch vụ."
+            explanation: "Sai vì truyền trace context giữa các dịch vụ là nhiệm vụ của context propagation trong SDK/instrumentation ứng dụng."
+          - id: "D"
+            answer: "Khả năng xác thực client khi gửi OTLP qua kết nối."
+            explanation: "Sai vì xác thực kết nối client thuộc về TLS hoặc authentication extension trên receiver."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Điểm khác biệt chính giữa attributes processor và resource processor là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một bên nhận OTLP, bên kia gửi dữ liệu backend."
+            explanation: "Sai vì cả attributes và resource đều là processor xử lý dữ liệu ở giữa pipeline, không phải receiver hay exporter."
+          - id: "B"
+            answer: "Một bên lấy mẫu trace, bên kia gom metric thành batch."
+            explanation: "Sai vì lấy mẫu trace là nhiệm vụ của tail_sampling/probabilistic_sampler, còn gom batch là nhiệm vụ của batch processor."
+          - id: "C"
+            answer: "Một bên kiểm tra TLS, bên kia xác thực client."
+            explanation: "Sai vì TLS và xác thực client là cơ chế bảo mật ở lớp truyền tải của receiver/exporter."
+          - id: "D"
+            answer: "Một bên sửa thuộc tính record, bên kia sửa resource."
+            explanation: "Đúng vì attributes processor thao tác trên thuộc tính ở cấp từng span hoặc log record, trong khi resource processor chỉnh sửa/chèn/xóa các thuộc tính chung ở cấp Resource (như service.name, environment)."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Transform processor thường dùng ngôn ngữ nào để mô tả phép biến đổi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "OTTL mô tả điều kiện và phép biến đổi telemetry."
+            explanation: "Đúng vì OpenTelemetry Transformation Language (OTTL) cho phép viết các statement dạng hàm (set, delete_key, replace_pattern...) kèm điều kiện where để biến đổi logs, metrics và traces trong Collector."
+          - id: "B"
+            answer: "TraceQL sửa span và resource attributes."
+            explanation: "Sai vì TraceQL là ngôn ngữ truy vấn trace của Grafana Tempo, không phải ngôn ngữ biến đổi dữ liệu trong OpenTelemetry Collector."
+          - id: "C"
+            answer: "SQL truy vấn dữ liệu trực tiếp trong exporter."
+            explanation: "Sai vì transform processor chạy bằng OTTL trên dữ liệu pdata trong bộ nhớ chứ không chạy câu lệnh SQL ở exporter."
+          - id: "D"
+            answer: "PromQL chọn time series cần cập nhật."
+            explanation: "Sai vì PromQL là ngôn ngữ truy vấn và tổng hợp metrics ở Prometheus/backend chứ không dùng để chỉnh sửa telemetry trong transform processor."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Filter processor thường tác động đến dữ liệu theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu record vào queue bền vững trên đĩa."
+            explanation: "Sai vì lưu queue bền vững xuống đĩa là tính năng của sending_queue kết hợp storage extension ở exporter."
+          - id: "B"
+            answer: "Nén payload trước khi gửi đến exporter."
+            explanation: "Sai vì nén payload (như gzip, zstd) được cấu hình trực tiếp trên exporter khi truyền tải qua mạng."
+          - id: "C"
+            answer: "Loại record thỏa điều kiện lọc đã cấu hình."
+            explanation: "Đúng vì filter processor đánh giá điều kiện (như biểu thức OTTL trên span, log, metric hoặc datapoint) và drop các phần tử khớp điều kiện để giảm nhiễu và chi phí lưu trữ."
+          - id: "D"
+            answer: "Tạo resource attributes từ thông tin máy chủ."
+            explanation: "Sai vì tự động phát hiện thông tin host hoặc cloud để gắn vào resource là chức năng của resourcedetection processor."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Khi viết điều kiện OTTL, vì sao cần chọn đúng context?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác định cấu trúc dữ liệu được tham chiếu."
+            explanation: "Đúng vì OTTL định nghĩa các context riêng biệt (như resource, scope, span, spanevent, log, metric, datapoint); chọn đúng context quyết định các trường hợp lệ có thể đọc hoặc sửa và phạm vi vòng lặp thực thi."
+          - id: "B"
+            answer: "Chọn endpoint mạng mà receiver sẽ mở."
+            explanation: "Sai vì endpoint lắng nghe của receiver được cấu hình bằng giao thức và cổng (ví dụ 0.0.0.0:4317), không liên quan đến OTTL context."
+          - id: "C"
+            answer: "Chọn dung lượng queue của exporter."
+            explanation: "Sai vì dung lượng queue được khai báo bằng queue_size trong mục sending_queue của exporter."
+          - id: "D"
+            answer: "Chọn phiên bản và cách truyền tải OTLP đang dùng."
+            explanation: "Sai vì OTTL thao tác trên mô hình dữ liệu nội bộ sau khi receiver đã giải mã xong, độc lập với phương thức truyền tải gRPC hay HTTP."
+        correctAnswerId: "A"
+      - index: 6
+        question: "OTLP receiver thường có thể tiếp nhận telemetry qua những kiểu truyền tải nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Fluent Forward qua kết nối TCP thô."
+            explanation: "Sai vì giao thức Fluent Forward thuộc về fluentforward receiver, không phải OTLP receiver."
+          - id: "B"
+            answer: "Giao thức gRPC hoặc HTTP chuẩn của OpenTelemetry."
+            explanation: "Đúng vì otlp receiver hỗ trợ đồng thời hai giao thức chuẩn là gRPC (mặc định cổng 4317) và HTTP/protobuf hoặc HTTP/JSON (mặc định cổng 4318)."
+          - id: "C"
+            answer: "Cơ chế scrape kéo định kỳ từ endpoint /metrics."
+            explanation: "Sai vì cơ chế scrape endpoint /metrics theo mô hình pull là chức năng của prometheus receiver."
+          - id: "D"
+            answer: "Giao thức Syslog qua cổng UDP hoặc TCP."
+            explanation: "Sai vì nhận log chuẩn Syslog qua UDP/TCP là nhiệm vụ của syslog receiver."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Connector trong Collector có đặc điểm kiến trúc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay thế receiver và exporter trong mọi pipeline."
+            explanation: "Sai vì pipeline vẫn cần receiver bên ngoài để nhận dữ liệu từ nguồn và exporter ở cuối để xuất dữ liệu ra backend; connector chỉ làm cầu nối nội bộ giữa các pipeline."
+          - id: "B"
+            answer: "Chỉ cung cấp endpoint quản trị ngoài pipeline."
+            explanation: "Sai vì cung cấp chức năng phụ trợ ngoài luồng dữ liệu là vai trò của extension, còn connector tham gia trực tiếp vào luồng chuyển dữ liệu giữa các pipeline."
+          - id: "C"
+            answer: "Nối đầu ra pipeline này với đầu vào pipeline khác."
+            explanation: "Đúng vì connector đóng vai trò kép: vừa là exporter ở cuối pipeline nguồn vừa là receiver ở đầu pipeline đích, cho phép định tuyến hoặc chuyển đổi từ signal này sang signal khác."
+          - id: "D"
+            answer: "Chỉ ghi telemetry vào bộ nhớ tạm của tiến trình."
+            explanation: "Sai vì connector chuyển tiếp hoặc tổng hợp dữ liệu sang một pipeline khác trong service.pipelines chứ không phải nơi lưu trữ tạm."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Extension khác receiver hoặc processor ở điểm cốt lõi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biến đổi từng span trước khi export dữ liệu."
+            explanation: "Sai vì biến đổi span nằm trong luồng xử lý dữ liệu và thuộc trách nhiệm của processor."
+          - id: "B"
+            answer: "Chỉ tiếp nhận metrics từ Prometheus receiver."
+            explanation: "Sai vì tiếp nhận dữ liệu metrics từ Prometheus thuộc về prometheus receiver, không phải extension."
+          - id: "C"
+            answer: "Xác định schema của mọi resource attribute."
+            explanation: "Sai vì schema của resource attributes do OpenTelemetry Semantic Conventions và dữ liệu pdata quy định, không phải chức năng của extension."
+          - id: "D"
+            answer: "Cung cấp chức năng hỗ trợ ngoài pipeline dữ liệu."
+            explanation: "Đúng vì extension không trực tiếp nhận, biến đổi hay xuất telemetry trong service.pipelines mà cung cấp các năng lực bổ trợ cho tiến trình hoặc component khác như health_check, pprof, zpages, auth và storage."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Tail Sampling, Sending Queue, Retry và Fan-out Exporter"
+    questions:
+      - index: 0
+        question: "Tail sampling cần điều kiện định tuyến nào để quyết định đúng theo trace?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi trace phải đi qua một receiver duy nhất."
+            explanation: "Sai vì nhiều gateway replica vẫn có thể chạy song song với nhiều receiver miễn là sau lớp load-balancing, các span cùng trace được gom về cùng một replica giữ trạng thái."
+          - id: "B"
+            answer: "Mỗi service tự quyết định sampling độc lập."
+            explanation: "Sai vì quyết định độc lập tại từng service là head sampling cục bộ, khiến Collector mất toàn bộ bối cảnh của các span khác khi đánh giá tail sampling."
+          - id: "C"
+            answer: "Các span cùng trace phải đến cùng sampler instance."
+            explanation: "Đúng vì tail_sampling processor giữ các span trong bộ nhớ suốt khoảng decision_wait để đánh giá toàn trace (lỗi, độ trễ, thuộc tính), nên toàn bộ span có cùng trace ID bắt buộc phải đi tới cùng một Collector instance."
+          - id: "D"
+            answer: "Mỗi span được gửi đến một exporter riêng."
+            explanation: "Sai vì gửi mỗi span ra exporter riêng không giúp tập hợp các span của cùng trace để đưa ra quyết định sampling thống nhất."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi phân phối trace đến nhiều Collector có tail sampling, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn instance theo kích thước span."
+            explanation: "Sai vì các span trong cùng một trace có kích thước khác nhau nên băm theo kích thước sẽ đẩy chúng vào nhiều Collector khác nhau."
+          - id: "B"
+            answer: "Dùng trace ID làm khóa định tuyến cho trace."
+            explanation: "Đúng vì sử dụng loadbalancing exporter với routing_key: traceID (consistent hashing) đảm bảo mọi span mang cùng trace ID luôn được chuyển tới đúng một gateway replica thực hiện tail sampling."
+          - id: "C"
+            answer: "Chia đều span ngẫu nhiên theo số request."
+            explanation: "Sai vì chia đều ngẫu nhiên hoặc round-robin sẽ xé lẻ các span cùng trace qua nhiều replica, khiến tail sampler đánh giá thiếu span và quyết định sai."
+          - id: "D"
+            answer: "Định tuyến theo tên exporter để cân bằng tải."
+            explanation: "Sai vì tên exporter là hằng số cấu hình tĩnh, không thể phân phối đều các trace qua nhiều Collector replica và vẫn giữ các span cùng trace đi chung."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Exporter sending queue giúp giải quyết vấn đề nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đệm dữ liệu trong queue trước khi gửi đến backend."
+            explanation: "Đúng vì sending_queue tách rời tốc độ xử lý trong pipeline khỏi tốc độ phản hồi của mạng/backend, giúp hấp thụ spike lưu lượng hoặc giữ batch chờ retry khi backend tạm thời chậm."
+          - id: "B"
+            answer: "Chuẩn hóa tên resource trước khi xử lý."
+            explanation: "Sai vì chuẩn hóa tên resource là nhiệm vụ của các processor như transform hoặc resource trước khi dữ liệu tới exporter."
+          - id: "C"
+            answer: "Xác minh chữ ký số của từng span nhận được."
+            explanation: "Sai vì xác thực kết nối/danh tính client diễn ra ở receiver bằng TLS hoặc auth extension, không phải nhiệm vụ của sending queue."
+          - id: "D"
+            answer: "Tự tăng replica khi CPU vượt ngưỡng."
+            explanation: "Sai vì tự động co giãn số pod là vai trò của Kubernetes HPA hoặc cơ chế autoscaling ở tầng orchestration, không phải tính năng của sending queue."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Cơ chế retry của exporter phù hợp nhất với tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Loại record bị policy lọc khỏi pipeline."
+            explanation: "Sai vì record đã bị filter processor loại bỏ thì không bao giờ đi tới exporter để thực hiện retry."
+          - id: "B"
+            answer: "Receiver chưa được khai báo trong pipeline."
+            explanation: "Sai vì thiếu receiver trong service.pipelines là lỗi cấu hình khiến dữ liệu không đi vào pipeline hoặc Collector không khởi động đúng, không liên quan tới retry."
+          - id: "C"
+            answer: "Backend gặp lỗi tạm thời và có thể phục hồi sau."
+            explanation: "Đúng vì retry_on_failure (với exponential backoff) được thiết kế cho các lỗi tạm thời như nghẽn mạng, 429 Too Many Requests hoặc 503 Service Unavailable khi backend có khả năng nhận lại sau đó."
+          - id: "D"
+            answer: "Sửa schema dữ liệu sai trước khi gửi lại."
+            explanation: "Sai vì retry chỉ gửi lại nguyên batch gặp lỗi chứ không biến đổi schema; nếu dữ liệu sai định dạng vĩnh viễn (400 Bad Request) thì retry sẽ tiếp tục thất bại."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Muốn duy trì sending queue qua lần restart, cần bổ sung gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi pipeline sang traces để lưu trạng thái."
+            explanation: "Sai vì sending queue trên RAM của cả logs, metrics và traces đều mất dữ liệu khi tiến trình dừng nếu không gắn storage bền vững."
+          - id: "B"
+            answer: "Dùng storage extension để lưu queue bền vững."
+            explanation: "Đúng vì cấu hình storage: file_storage (hoặc storage extension tương ứng) trong sending_queue giúp ghi các batch chưa gửi xuống đĩa, nhờ đó Collector khôi phục và gửi tiếp sau khi restart."
+          - id: "C"
+            answer: "Tăng batch size để queue ở RAM lâu hơn."
+            explanation: "Sai vì dữ liệu nằm trên RAM sẽ bị xóa sạch khi tiến trình Collector restart hoặc bị kill bất kể kích thước batch lớn hay nhỏ."
+          - id: "D"
+            answer: "Thêm receiver để gửi lại dữ liệu sau restart."
+            explanation: "Sai vì receiver chỉ nhận dữ liệu mới đẩy vào Collector chứ không khôi phục được các batch cũ đang kẹt trong bộ nhớ trước khi restart."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi một pipeline khai báo nhiều exporter, hành vi thông thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi exporter đều nhận bản sao dữ liệu của pipeline."
+            explanation: "Đúng vì Collector mặc định thực hiện fan-out ở cuối pipeline: dữ liệu sau khi qua chuỗi processors được nhân bản (clone/read-only share) tới tất cả các exporter liệt kê trong pipeline đó."
+          - id: "B"
+            answer: "Chỉ exporter cuối nhận dữ liệu sau xử lý."
+            explanation: "Sai vì mọi exporter trong danh sách exporters của pipeline đều nhận dữ liệu song song chứ không bị ghi đè bởi exporter cuối."
+          - id: "C"
+            answer: "Các exporter thay nhau theo trạng thái health."
+            explanation: "Sai vì danh sách exporters trong một pipeline hoạt động theo cơ chế fan-out đồng thời chứ không tự động failover luân phiên theo health."
+          - id: "D"
+            answer: "Dữ liệu chia ngẫu nhiên cho một exporter."
+            explanation: "Sai vì Collector không chia ngẫu nhiên dữ liệu giữa các exporter thông thường trong cùng pipeline; việc định tuyến có chọn lọc cần routing connector hoặc loadbalancing exporter."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Triển khai Agent/Gateway, Bảo mật và Kiểm soát Dữ liệu"
+    questions:
+      - index: 0
+        question: "Trong mô hình agent/gateway, gateway thường đảm nhiệm vai trò nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay thế backend lưu logs, metrics và traces."
+            explanation: "Sai vì Collector gateway chỉ làm tầng tổng hợp, xử lý và chuyển tiếp telemetry chứ không phải cơ sở dữ liệu lưu trữ để truy vấn dài hạn."
+          - id: "B"
+            answer: "Xử lý và chuyển tiếp telemetry tập trung từ nhiều nguồn."
+            explanation: "Đúng vì tầng gateway chạy tập trung như một service độc lập để nhận dữ liệu từ nhiều agent hoặc SDK, thực hiện các tác vụ nặng hoặc cần góc nhìn toàn cục (như tail sampling, routing, redaction chuẩn hóa, quản lý credentials backend) rồi gửi ra các đích."
+          - id: "C"
+            answer: "Chạy một process cạnh từng container ứng dụng."
+            explanation: "Sai vì mô hình chạy cạnh workload hoặc trên từng host/node để thu thập cục bộ là vai trò của tầng agent (sidecar hoặc DaemonSet)."
+          - id: "D"
+            answer: "Chỉ instrument code bên trong ứng dụng."
+            explanation: "Sai vì instrumentation nằm trong mã nguồn hoặc runtime của ứng dụng thông qua SDK/auto-instrumentation, còn gateway là hạ tầng Collector chạy tách biệt."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi triển khai Collector trên Kubernetes, lựa chọn nào phù hợp cho agent mỗi node?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "CronJob đọc dữ liệu từ API theo lịch."
+            explanation: "Sai vì CronJob chỉ chạy định kỳ rồi kết thúc, không thể mở cổng OTLP liên tục hoặc bám theo luồng log thời gian thực trên node."
+          - id: "B"
+            answer: "StatefulSet chỉ chạy một pod cho cả cluster."
+            explanation: "Sai vì một pod duy nhất trên cả cluster không thể đọc trực tiếp file log cục bộ trên tất cả các node khác, mà mô hình đó phù hợp cho gateway hơn."
+          - id: "C"
+            answer: "DaemonSet duy trì pod Collector trên từng node phù hợp."
+            explanation: "Đúng vì DaemonSet đảm bảo mỗi node trong Kubernetes đều có một pod agent chạy thường trực để nhận OTLP cục bộ từ các pod trên node đó, đọc /var/log và thu thập host metrics."
+          - id: "D"
+            answer: "Job chạy xong sau mỗi lần thu thập log."
+            explanation: "Sai vì Collector agent là dịch vụ chạy liên tục 24/7 để tiếp nhận và chuyển tiếp telemetry, không phải tác vụ chạy một lần rồi thoát như Job."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Để bảo vệ OTLP receiver bằng mutual TLS, cấu hình cần đáp ứng điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cả client và server đều xác thực chứng chỉ peer."
+            explanation: "Đúng vì mutual TLS (mTLS) yêu cầu receiver có server cert/key và cấu hình client_ca_file để xác minh chứng chỉ do client xuất trình, đồng thời phía client (SDK hoặc agent exporter) xác minh chứng chỉ của server qua CA tin cậy."
+          - id: "B"
+            answer: "Client chỉ gửi API key trong query string."
+            explanation: "Sai vì gửi API key trong query string không liên quan đến mTLS và còn dễ làm lộ bí mật qua access log trung gian."
+          - id: "C"
+            answer: "Receiver bỏ kiểm tra certificate chain để giảm trễ."
+            explanation: "Sai vì bỏ qua kiểm tra chuỗi chứng chỉ làm mất hoàn toàn mục đích xác thực danh tính đối tác của mutual TLS."
+          - id: "D"
+            answer: "Exporter ký payload nhưng không xác thực kết nối."
+            explanation: "Sai vì mTLS hoạt động ở bước bắt tay TLS cấp kết nối vận chuyển để xác thực hai chiều bằng chứng chỉ X.509, không phải cơ chế ký riêng lẻ từng payload."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Authentication extension được dùng trong pipeline nhằm mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo span metrics từ trace đã nhận."
+            explanation: "Sai vì tạo metrics từ spans là chức năng của spanmetrics connector, không phải authentication extension."
+          - id: "B"
+            answer: "Bổ sung hostname và metadata cloud cho resource."
+            explanation: "Sai vì phát hiện và gắn metadata hạ tầng cho resource là nhiệm vụ của resourcedetection processor."
+          - id: "C"
+            answer: "Cấp cơ chế xác thực cho component hỗ trợ."
+            explanation: "Đúng vì authentication extension (như bearertokenauth, oidc, oauth2client, basicauth) cung cấp logic xác thực dùng chung để gắn vào receiver (xác thực client gửi tới) hoặc exporter (gắn credential khi gọi backend)."
+          - id: "D"
+            answer: "Gom nhiều record thành batch trước khi export."
+            explanation: "Sai vì gom batch là chức năng của batch processor trong chuỗi xử lý dữ liệu."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Muốn loại bỏ trường nhạy cảm trước khi gửi ra ngoài, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Retry lại khi backend báo lỗi tạm thời."
+            explanation: "Sai vì retry chỉ gửi lại dữ liệu nguyên bản khi có lỗi truyền tải chứ không xóa bỏ hay che giấu dữ liệu nhạy cảm."
+          - id: "B"
+            answer: "Mã hóa kết nối nhưng giữ nguyên trường nhạy cảm."
+            explanation: "Sai vì TLS chỉ bảo vệ dữ liệu trên đường truyền, còn bí mật hay PII vẫn bị lưu vào hệ thống backend hoặc lộ ra qua debug exporter."
+          - id: "C"
+            answer: "Đổi tên thuộc tính trước khi gửi sang backend."
+            explanation: "Sai vì chỉ đổi tên key mà vẫn giữ nguyên giá trị nhạy cảm (như token, mật khẩu, số thẻ) thì thông tin bí mật vẫn bị rò rỉ ra ngoài."
+          - id: "D"
+            answer: "Redact trường nhạy cảm trước khi export."
+            explanation: "Đúng vì sử dụng redaction, transform hoặc attributes processor để xóa hoặc che (mask/hash) các trường nhạy cảm ngay trong pipeline đảm bảo dữ liệu mật không bị đẩy ra bất kỳ exporter nào."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Resource detection processor chủ yếu bổ sung loại thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trạng thái retry của từng exporter trong pipeline."
+            explanation: "Sai vì trạng thái retry là dữ liệu vận hành nội bộ của exporter, được phản ánh qua internal metrics chứ không gắn vào resource của telemetry."
+          - id: "B"
+            answer: "Metadata về host, cloud và môi trường chạy."
+            explanation: "Đúng vì resourcedetection processor dò tìm từ hệ điều hành, biến môi trường hoặc metadata API của cloud provider (AWS EC2/ECS, GCP, Azure, Docker, hệ thống host) để điền vào resource attributes."
+          - id: "C"
+            answer: "Nội dung message và exception của log record."
+            explanation: "Sai vì nội dung thông điệp log và stack trace thuộc phần body hoặc attributes của từng log record cụ thể do ứng dụng hoặc parser tạo ra."
+          - id: "D"
+            answer: "Mã trạng thái HTTP của request đầu vào."
+            explanation: "Sai vì mã trạng thái HTTP thuộc về span attributes hoặc log attributes gắn với từng request đơn lẻ, không phải thông tin cấp resource."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Cách nào giúp kiểm soát cardinality cao trong metrics?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng queue để giữ thêm label trong bộ nhớ."
+            explanation: "Sai vì tăng dung lượng sending queue không làm giảm số lượng tổ hợp nhãn và thậm chí làm Collector tốn thêm bộ nhớ khi lưu trữ các chuỗi metric phình to."
+          - id: "B"
+            answer: "Bật sampling cho log trước khi export."
+            explanation: "Sai vì sampling trên pipeline logs không tác động tới số lượng chuỗi time series sinh ra trong pipeline metrics."
+          - id: "C"
+            answer: "Tăng exporter để chia nhỏ cùng một time series."
+            explanation: "Sai vì thêm exporter chỉ nhân bản dữ liệu ra nhiều đích (fan-out) hoặc chia tải gửi chứ không giảm số lượng tổ hợp label duy nhất."
+          - id: "D"
+            answer: "Giảm label có giá trị biến thiên không giới hạn."
+            explanation: "Đúng vì dùng transform/metricstransform/attributes processor để xóa hoặc chuẩn hóa các thuộc tính không giới hạn (như user_id, request_id, URL thô) giúp ngăn bùng nổ time series gây quá tải cho Collector và backend."
+        correctAnswerId: "D"
+  - groupID: 5
+    groupName: "Giám sát Nội bộ, Troubleshooting, Distribution và Kiểm thử"
+    questions:
+      - index: 0
+        question: "Nhóm chỉ số nào hữu ích để giám sát nội bộ Collector?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số request nghiệp vụ thành công của ứng dụng."
+            explanation: "Sai vì số lượng request nghiệp vụ là metric của ứng dụng được Collector thu thập đi qua pipeline, không phản ánh sức khỏe vận hành nội bộ của chính Collector."
+          - id: "B"
+            answer: "Số user và lần đổi mật khẩu backend."
+            explanation: "Sai vì đây là số liệu nghiệp vụ/bảo mật của hệ thống ứng dụng hoặc kho lưu trữ đích, không liên quan đến thông số vận hành của Collector."
+          - id: "C"
+            answer: "Telemetry nhận, từ chối, lỗi gửi."
+            explanation: "Đúng vì bộ internal telemetry của Collector (như otelcol_receiver_accepted_*, otelcol_receiver_refused_*, otelcol_exporter_sent_*, otelcol_exporter_send_failed_*) giúp theo dõi chính xác lưu lượng đi vào, bị chặn và xuất ra theo từng signal."
+          - id: "D"
+            answer: "Số file lưu và dung lượng bucket object storage."
+            explanation: "Sai vì dung lượng bucket object storage chỉ phản ánh trạng thái lưu trữ bên ngoài, không cho biết trạng thái pipeline hay lỗi xử lý bên trong tiến trình Collector."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Health_check extension thường được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Profile CPU và heap cho từng component."
+            explanation: "Sai vì thu thập thông tin profiling CPU và bộ nhớ heap là chức năng của pprof extension."
+          - id: "B"
+            answer: "Lưu checkpoint exporter queue lên đĩa."
+            explanation: "Sai vì lưu trạng thái queue và offset file xuống đĩa là nhiệm vụ của storage extension (như file_storage)."
+          - id: "C"
+            answer: "Định tuyến trace theo trace ID đến sampler."
+            explanation: "Sai vì định tuyến ổn định theo trace ID qua các gateway replica do loadbalancing exporter đảm nhiệm."
+          - id: "D"
+            answer: "Endpoint để kiểm tra trạng thái Collector."
+            explanation: "Đúng vì health_check extension mở một HTTP endpoint (mặc định cổng 13133) để Kubernetes liveness/readiness probe hoặc load balancer kiểm tra xem tiến trình Collector đã sẵn sàng hoạt động hay chưa."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi cần profile CPU hoặc memory của Collector, extension nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "health_check thu stack trace của process."
+            explanation: "Sai vì health_check chỉ trả về mã trạng thái HTTP xác nhận Collector còn sống/sẵn sàng, không xuất dữ liệu CPU/heap profile."
+          - id: "B"
+            answer: "zpages hiển thị trạng thái pipeline và span."
+            explanation: "Sai vì zpages cung cấp trang web chẩn đoán trực quan về tracez và pipelinez đang chạy nhưng không dùng để xuất Go CPU/heap profile chuyên sâu như pprof."
+          - id: "C"
+            answer: "pprof cung cấp dữ liệu profiling."
+            explanation: "Đúng vì pprof extension mở endpoint chuẩn của Go net/http/pprof (mặc định cổng 1777) cho phép thu thập CPU profile, heap allocation, goroutine dump để phân tích điểm nghẽn hoặc rò rỉ bộ nhớ."
+          - id: "D"
+            answer: "file_storage ghi snapshot bộ nhớ ra đĩa."
+            explanation: "Sai vì file_storage dùng để lưu bền vững dữ liệu trạng thái (như checkpoint filelog hoặc sending queue), không phải công cụ profiling."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi backend chậm và queue tăng, biện pháp nào giúp hạn chế cạn bộ nhớ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng số bản sao record trước khi export."
+            explanation: "Sai vì nhân bản thêm record khi backend đang chậm sẽ càng làm tăng lượng dữ liệu tồn đọng và đẩy tiến trình tới OOM nhanh hơn."
+          - id: "B"
+            answer: "Tăng queue để giữ dữ liệu không giới hạn."
+            explanation: "Sai vì hàng đợi không giới hạn trong RAM khi backend chậm kéo dài chắc chắn sẽ tiêu thụ hết bộ nhớ khả dụng và làm Collector bị OOMKill."
+          - id: "C"
+            answer: "Tắt processor để gửi thẳng đến backend."
+            explanation: "Sai vì bỏ qua processor (như batch, filter hoặc memory_limiter) làm mất cơ chế bảo vệ bộ nhớ, tăng số request lẻ gửi tới backend đang yếu và khiến sự cố trầm trọng hơn."
+          - id: "D"
+            answer: "Đặt giới hạn queue và memory limiter."
+            explanation: "Đúng vì giới hạn queue_size (hoặc chuyển queue xuống file_storage) kết hợp với memory_limiter giúp khống chế trần tiêu thụ RAM của Collector và kích hoạt từ chối có kiểm soát thay vì sập tiến trình."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Muốn tìm điểm dữ liệu bị mất, nên đối chiếu những chỉ số nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "So sánh số accepted, dropped và failed."
+            explanation: "Đúng vì đối chiếu các bộ đếm ở receiver (accepted vs refused), ở processor (dropped/refused) và ở exporter (sent vs send_failed/enqueue_failed) cho thấy chính xác dữ liệu đang rơi ở chặng nhận, xử lý hay xuất."
+          - id: "B"
+            answer: "Đối chiếu user, session và login ở backend."
+            explanation: "Sai vì số lượng người dùng hay phiên đăng nhập ở ứng dụng không phản ánh cơ chế nhận, lọc hay lỗi gửi dữ liệu bên trong pipeline Collector."
+          - id: "C"
+            answer: "Đối chiếu CPU client và dung lượng database."
+            explanation: "Sai vì CPU phía client và dung lượng đĩa database không xác định được telemetry bị từ chối ở memory_limiter, rơi ở filter processor hay thất bại tại exporter."
+          - id: "D"
+            answer: "Đối chiếu số pod và lần deploy."
+            explanation: "Sai vì số lượng pod hoặc lịch sử deploy chỉ là bối cảnh vận hành chung, không định lượng được vị trí và nguyên nhân mất dữ liệu trong luồng Collector."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Trước khi triển khai cấu hình mới, bước kiểm tra nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ xác nhận tiến trình cũ vẫn chạy bình thường."
+            explanation: "Sai vì tiến trình cũ chạy ổn không đảm bảo file YAML mới không có lỗi tham chiếu component hoặc sai cấu hình pipeline."
+          - id: "B"
+            answer: "Gửi telemetry production rồi mới quan sát lỗi."
+            explanation: "Sai vì đẩy thẳng cấu hình chưa kiểm chứng vào production có thể làm gián đoạn hoặc mất trắng dữ liệu quan sát của toàn hệ thống."
+          - id: "C"
+            answer: "Chỉ kiểm tra file YAML mở được trong editor."
+            explanation: "Sai vì cú pháp YAML hợp lệ chưa đủ để đảm bảo các thành phần có tồn tại trong binary phân phối hay cấu hình schema từng component đúng hay không."
+          - id: "D"
+            answer: "Dùng validator của bản build rồi chạy thử cấu hình."
+            explanation: "Đúng vì chạy lệnh validate của chính binary Collector (như otelcol validate --config=...) kiểm tra được cả cú pháp, sự tồn tại của component lẫn schema, sau đó chạy thử/canary với dữ liệu mẫu để xác minh luồng thực tế."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Vì sao cùng một cấu hình Collector có thể chạy ở bản phân phối này nhưng lỗi ở bản khác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Receiver biến component chưa có thành extension."
+            explanation: "Sai vì receiver không tự chuyển đổi hay giả lập các component còn thiếu thành extension."
+          - id: "B"
+            answer: "Binary chỉ nạp component có trong bản build."
+            explanation: "Đúng vì OpenTelemetry Collector được biên dịch tĩnh với tập component xác định (ví dụ bản core ít component hơn bản contrib hoặc custom build bằng OCB); nếu YAML tham chiếu component không có trong binary đó thì Collector sẽ từ chối khởi chạy."
+          - id: "C"
+            answer: "Mọi bản phân phối chứa toàn bộ component hiện có."
+            explanation: "Sai vì bản core chỉ chứa thành phần thiết yếu, bản contrib mới chứa nhiều component cộng đồng và các bản custom chỉ đóng gói đúng những gì cần thiết để giảm dung lượng và bề mặt tấn công."
+          - id: "D"
+            answer: "Exporter tự tải component thiếu khi pipeline khởi động."
+            explanation: "Sai vì Collector không tự động tải plugin động lúc runtime khi thiếu component trong cấu hình."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Spanmetrics connector minh họa khả năng nào của connector?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển metric thành log qua pipeline khác."
+            explanation: "Sai vì spanmetrics nhận đầu vào là traces và xuất ra metrics, không chuyển đổi từ metric sang log."
+          - id: "B"
+            answer: "Xác thực chứng chỉ client trước khi nhận trace."
+            explanation: "Sai vì xác thực chứng chỉ client là chức năng của cấu hình TLS/mTLS ở receiver, không phải nhiệm vụ của connector."
+          - id: "C"
+            answer: "Lưu trace theo tenant trong storage."
+            explanation: "Sai vì spanmetrics tính toán các chỉ số RED từ spans chứ không lưu trữ dữ liệu trace theo tenant."
+          - id: "D"
+            answer: "Sinh metrics từ span cho pipeline metrics."
+            explanation: "Đúng vì spanmetrics connector hoạt động như exporter ở cuối pipeline traces để tính số lượng request, lỗi và histogram độ trễ (RED metrics), đồng thời đóng vai trò receiver đẩy các metric đó vào pipeline metrics."
+        correctAnswerId: "D"

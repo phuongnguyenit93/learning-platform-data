@@ -1,0 +1,687 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Kiến trúc Sidecar, Injection, Tài nguyên Pod và Tải Control Plane"
+    cases:
+      - index: 0
+        situation: "Một hệ thống có 18 microservice đang gọi nhau trực tiếp bằng Kubernetes Service; sau khi đưa service mesh vào namespace đơn hàng, các request từ dịch vụ thanh toán vẫn hoạt động nhưng độ trễ tăng và đội kiến trúc chưa biết phần chi phí mới xuất phát từ proxy hay ứng dụng."
+        resolve: "So sánh phân bổ độ trễ ở tầng proxy (thời gian chờ upstream tại client sidecar, chi phí thiết lập TLS và hàng đợi) với thời gian xử lý nội tại của ứng dụng qua distributed tracing và metric data plane; nếu proxy chiếm phần lớn, tối ưu keep-alive/connection pool, tắt telemetry dư thừa hoặc chỉ bật mesh cho dịch vụ thực sự cần chính sách. Chỉ kết luận sau khi đã loại trừ nghẽn CPU hoặc mạng trên node."
+        knowledge: "Trong kiến trúc sidecar, mỗi request đi qua thêm hai hop proxy cục bộ (chặn lưu lượng qua iptables hoặc eBPF) để thực thi mTLS, định tuyến L7 và thu thập metric/trace; chi phí này làm tăng chuyển ngữ cảnh và độ trễ đuôi (p99), đặc biệt rõ khi chuỗi gọi đồng bộ đi qua nhiều dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội phát triển cài control plane của service mesh thành công và dashboard báo khỏe mạnh, nhưng pod backend cũ không được khởi động lại sau khi bật tự động inject sidecar; lưu lượng qua pod này không có chính sách và telemetry như những pod mới."
+        resolve: "Thực hiện rolling restart (ví dụ rollout restart Deployment hoặc StatefulSet) cho các workload đã chạy từ trước khi gắn nhãn injection để Kubernetes tạo lại Pod đi qua mutating webhook; kiểm tra lại số container sẵn sàng chuyển từ 1/1 sang 2/2. Điều kiện áp dụng là dịch vụ có PodDisruptionBudget phù hợp để tránh gián đoạn khi thay thế pod."
+        knowledge: "Cơ chế automatic sidecar injection hoạt động thông qua MutatingAdmissionWebhook của Kubernetes, chỉ can thiệp tại thời điểm Pod mới được tạo trên API server; các Pod đang tồn tại không tự động được chèn thêm container proxy hay cấu hình chuyển hướng lưu lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Namespace staging đã bật sidecar injection nhưng một Deployment dùng cấu hình tắt injection ở cấp pod; khi kiểm thử, chỉ dịch vụ này không có proxy đi kèm và log mesh thiếu các request liên quan."
+        resolve: "Kiểm tra annotation hoặc label tắt injection trong Pod template của Deployment (như sidecar.istio.io/inject: false hoặc tương đương), gỡ bỏ hoặc đặt lại thành true rồi rollout lại pod để nhận proxy. Trước khi bật lại, cần rà soát lý do tắt ban đầu (như xung đột cổng hoặc job ngắn hạn) để tránh phát sinh lỗi vận hành."
+        knowledge: "Cấu hình injection ở cấp Pod template luôn được ưu tiên ghi đè thiết lập mặc định ở cấp Namespace để phục vụ ngoại lệ kỹ thuật; khi tắt injection, pod giao tiếp trực tiếp qua CNI và kube-proxy nên nằm ngoài vùng thu thập telemetry, định tuyến và mTLS của data plane."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một microservice dùng image tối giản và tài nguyên pod được cấp vừa đủ cho tiến trình Java; sau khi thêm sidecar proxy, một số pod bị OOMKilled dưới tải dù heap Java không thay đổi."
+        resolve: "Khai báo requests và limits CPU/RAM riêng cho container sidecar tương xứng với số kết nối đồng thời, kích thước cấu hình xDS và băng thông TLS, đồng thời giữ khoảng đệm bộ nhớ ngoài heap cho JVM (metaspace, direct buffer, thread stack) trên tổng giới hạn Pod. Việc tinh chỉnh hạn mức cần dựa trên đo đạc thực tế ở tải đỉnh."
+        knowledge: "Sidecar proxy chạy chung network namespace nhưng có giới hạn cgroup tài nguyên riêng (hoặc chia sẻ hạn mức cấp Pod); dưới tải cao, proxy tiêu tốn RAM cho bộ đệm request, connection pool, trạng thái TLS và bảng định tuyến lớn, dễ dẫn tới OOMKilled nếu dự toán tài nguyên ban đầu chỉ tính riêng tiến trình ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Khi cluster có hàng nghìn pod, nhóm vận hành cấp quá ít CPU cho control plane; các cấu hình route mới mất nhiều phút mới đến được một phần data plane trong khi proxy đã nhận cấu hình cũ vẫn tiếp tục phục vụ traffic."
+        resolve: "Tăng CPU và số replica cho control plane, đồng thời thu hẹp phạm vi cấu hình đẩy xuống từng proxy (dùng cơ chế cô lập phạm vi như tài nguyên Sidecar giới hạn theo namespace phụ thuộc) để không phát tán toàn bộ đồ thị cluster tới mọi pod; theo dõi metric độ trễ đẩy xDS để kiểm chứng cải thiện."
+        knowledge: "Control plane phải theo dõi biến động từ Kubernetes API, biên dịch đồ thị dịch vụ thành cấu hình xDS và đẩy qua hàng nghìn kết nối gRPC tới data plane; mô hình nhất quán cuối cùng (eventual consistency) khiến tốc độ hội tụ chậm đi rõ rệt khi control plane nghẽn CPU hoặc fan-out quá lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Độ bền Control Plane, Khởi động/Tắt Pod và Chặn lưu lượng (Interception)"
+    cases:
+      - index: 0
+        situation: "Control plane gặp sự cố trong lúc API mua hàng đang chạy; các proxy hiện có tiếp tục xử lý một số tuyến đường nhưng pod mới được tạo không nhận đủ thông tin khám phá dịch vụ và chứng chỉ như mong đợi."
+        resolve: "Triển khai control plane ở chế độ High Availability nhiều replica trải rộng qua các availability zone cùng PodDisruptionBudget, tách riêng hạn mức tài nguyên ổn định và bật cảnh báo lỗi đẩy xDS/CA; trong lúc sự cố đang xảy ra, ưu tiên khôi phục control plane trước khi scale thêm pod mới."
+        knowledge: "Data plane lưu cache cấu hình xDS và chứng chỉ mTLS đang còn hạn nên lưu lượng hiện hữu vẫn tiếp tục chạy khi control plane gián đoạn ngắn; tuy nhiên control plane đóng vai trò cấp phát chứng chỉ mới và phân phối cập nhật endpoint động, nên pod mới sinh lúc mất control plane sẽ thiếu danh tính và bảng định tuyến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một bản nâng cấp control plane thay đổi định dạng cấu hình được phân phối; một nhóm sidecar đang chạy phiên bản cũ từ lâu và không chấp nhận cấu hình mới cho policy giới hạn truy cập."
+        resolve: "Tuân thủ ma trận tương thích phiên bản (version skew policy) khi nâng cấp mesh: nâng cấp control plane theo lộ trình hỗ trợ (ưu tiên mô hình canary control plane nếu có), sau đó rolling restart toàn bộ workload để cập nhật sidecar lên phiên bản tương thích trước khi áp dụng các policy dùng schema mới."
+        knowledge: "Giao thức đồng bộ cấu hình giữa control plane và proxy (như xDS API) chỉ hỗ trợ tương thích ngược trong một cửa sổ phiên bản nhất định; khi sidecar quá cũ không hiểu cấu trúc filter mới, proxy sẽ gửi NACK từ chối bản cập nhật và giữ nguyên cấu hình cũ, gây sai lệch thực thi chính sách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một pod báo Ready theo health probe của ứng dụng nhưng sidecar chưa nhận xong danh sách endpoint; những request đầu tiên tới pod sau khi scale out bị lỗi kết nối dù tiến trình ứng dụng đã nhận cổng."
+        resolve: "Bật tùy chọn giữ tiến trình ứng dụng chờ proxy khởi động xong (như holdApplicationUntilProxyStarts) hoặc điều chỉnh startup/readiness probe sao cho pod chỉ nhận trạng thái Ready khi cả proxy lẫn ứng dụng đã đồng bộ cấu hình ban đầu. Cần đánh giá thêm độ trễ khởi động tổng thể nếu workload yêu cầu scale tức thời."
+        knowledge: "Các container trong cùng một Pod được Kubernetes khởi động song song; nếu container ứng dụng mở cổng hoặc phát request outbound trước khi sidecar hoàn tất bootstrap và nhận bảng cluster/endpoint từ control plane, các kết nối đầu tiên sẽ thất bại do proxy chưa sẵn sàng phục vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong quá trình tắt pod, ứng dụng Java đóng kết nối trước khi proxy sidecar hoàn tất drain; một phần request dài nhận reset kết nối khi Deployment rolling update, trong khi request ngắn thường thành công."
+        resolve: "Đồng bộ vòng đời tắt graceful giữa Pod, sidecar và ứng dụng Java: cấu hình preStop hook hoặc thời gian drain cho proxy dài hơn khoảng thời gian gỡ endpoint trên Kubernetes, đảm bảo ứng dụng ngừng nhận kết nối mới nhưng xử lý xong inflight request trước khi thoát, và đặt terminationGracePeriodSeconds đủ lớn cho request dài nhất."
+        knowledge: "Khi Pod bị chấm dứt, Kubernetes gửi SIGTERM đồng thời cho tất cả container và gỡ IP khỏi bảng endpoint một cách bất đồng bộ; nếu ứng dụng hoặc sidecar đóng socket trước khi request đang chạy hoàn tất hoặc trước khi client ngừng gửi vào pod đang tắt, request dài sẽ nhận lỗi connection reset."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Khi bật transparent traffic interception, một tác vụ batch trong pod không còn kết nối được tới dịch vụ metadata qua địa chỉ link-local; cùng container chạy không có sidecar thì thành công."
+        resolve: "Cấu hình ngoại lệ chuyển hướng lưu lượng (exclude outbound IP range như 169.254.0.0/16 hoặc cổng cụ thể) ở cấu hình mesh hoặc annotation của Pod batch, rồi kiểm tra lại từ trong pod sau khi rollout. Chỉ áp dụng ngoại lệ đúng dải IP hạ tầng tin cậy để tránh mở lỗ hổng bỏ qua chính sách egress."
+        knowledge: "Transparent interception mặc định bắt toàn bộ lưu lượng TCP ra/vào pod qua iptables/eBPF để đẩy vào sidecar; dịch vụ metadata cloud sử dụng địa chỉ link-local không nằm trong service registry của mesh nên dễ bị proxy từ chối hoặc định tuyến sai nếu không được loại trừ khỏi vòng chặn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Phân loại giao thức, Ranh giới Pod/Gateway và Phạm vi Intercept"
+    cases:
+      - index: 0
+        situation: "Ứng dụng truy cập cơ sở dữ liệu bằng giao thức TCP riêng; mesh được cấu hình chính sách dựa trên HTTP cho cổng này nên định tuyến theo path và thống kê mã HTTP không hoạt động như đội phát triển kỳ vọng."
+        resolve: "Khai báo đúng giao thức ở tầng L4 (đặt appProtocol là tcp hoặc tên cổng theo quy ước tcp-*) trên Service của cơ sở dữ liệu, đồng thời thay thế các rule HTTP L7 bằng chính sách hỗ trợ TCP (giới hạn kết nối, mTLS L4, metric byte/connection). Chỉ cấu hình L7 cho các giao thức thực sự là HTTP hoặc gRPC."
+        knowledge: "Proxy chỉ trích xuất được đường dẫn, header hay mã trạng thái khi lưu lượng tuân thủ cấu trúc HTTP/HTTP2; việc ép parser L7 lên giao thức TCP nhị phân riêng khiến bộ giải mã hiểu sai khung dữ liệu, gây đứt kết nối hoặc không thể tạo telemetry HTTP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một service sử dụng giao thức gRPC trên HTTP/2 nhưng cổng Kubernetes được khai báo tên giao thức không phù hợp; mesh áp dụng phân tích giao thức khác dự định và các quy tắc retry theo gRPC status không có hiệu lực."
+        resolve: "Cập nhật khai báo cổng trên Kubernetes Service sử dụng appProtocol: grpc hoặc đặt tiền tố tên cổng theo quy ước của mesh (ví dụ grpc-*), sau đó kiểm tra cấu hình listener trên proxy để chắc chắn đã nhận diện HTTP/2 và gRPC. Kiểm chứng thêm việc retry theo mã gRPC (như unavailable) trong môi trường kiểm thử."
+        knowledge: "Nhiều service mesh dựa vào trường appProtocol hoặc tiền tố tên cổng Kubernetes để chọn bộ lọc giao thức ở data plane; nếu nhận diện nhầm thành TCP hoặc HTTP/1.1, proxy không đọc được khung HTTP/2 và trailer grpc-status nên các chính sách retry hay metric cấp gRPC bị vô hiệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm triển khai mesh tưởng rằng mọi kết nối đều tự động đi qua proxy, nhưng một ứng dụng dùng hostNetwork và đường kết nối đặc biệt không bị chặn; kiểm toán phát hiện lưu lượng ngoài chính sách quan sát."
+        resolve: "Loại bỏ cấu hình hostNetwork: true khỏi các workload nghiệp vụ nếu không bắt buộc ở tầng hạ tầng, kết hợp Kubernetes NetworkPolicy hoặc firewall cấp node để khóa đường đi trực tiếp ngoài mesh và thiết lập kiểm tra định kỳ các pod ngoại lệ. Với daemon hạ tầng bắt buộc dùng hostNetwork, cô lập vào namespace riêng với kiểm soát mạng độc lập."
+        knowledge: "Cơ chế chặn lưu lượng của sidecar gắn với network namespace riêng của từng Pod; khi Pod bật hostNetwork, nó dùng chung không gian mạng với node chủ nên các quy tắc iptables/eBPF của Pod không có hiệu lực, khiến lưu lượng đi thẳng ra card mạng host và thoát khỏi tầm kiểm soát của mesh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống có hai container ứng dụng trong cùng một pod và thêm một sidecar; đội phát triển dựa vào địa chỉ localhost để gọi giữa hai container nhưng một số cuộc gọi bị gán nhầm danh tính ở tầng mesh so với kiến trúc mong đợi."
+        resolve: "Tách hai thành phần ứng dụng có nhu cầu phân tách danh tính và kiểm soát truy cập riêng sang hai Pod độc lập gắn hai ServiceAccount khác nhau; nếu buộc phải giữ chung Pod như một khối thống nhất, coi hai container chung một ranh giới tin cậy và chỉ áp dụng chính sách mesh ở điểm giao tiếp ra ngoài Pod."
+        knowledge: "Trong Kubernetes và service mesh, danh tính mật mã (SPIFFE ID gắn theo ServiceAccount) và ranh giới chặn mạng nằm ở cấp độ Pod chứ không phải từng container riêng lẻ; lưu lượng gọi qua loopback localhost bên trong Pod không đi qua xác thực mTLS giữa hai danh tính tách biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhóm muốn dùng gateway API bên ngoài làm nơi xác thực người dùng, nhưng sau khi triển khai service mesh họ nhầm traffic inbound từ Internet với traffic east-west giữa dịch vụ; một endpoint nội bộ bị mở ra ngoài vì ranh giới trách nhiệm không rõ."
+        resolve: "Tách biệt rạch ròi cấu hình Edge Ingress/API Gateway (chỉ khai báo các đường dẫn công khai, thực thi xác thực người dùng cuối và giới hạn biên) với cấu hình mesh nội bộ (AuthorizationPolicy cho giao tiếp east-west); rà soát ngay các route trên Gateway để thu hồi endpoint nội bộ bị lộ và bổ sung kiểm tra tự động danh sách route công khai."
+        knowledge: "Gateway biên chịu trách nhiệm lưu lượng north-south (từ Internet vào cụm, xác thực người dùng, chống lạm dụng biên), còn service mesh quản trị lưu lượng east-west (mTLS và phân quyền dịch vụ với dịch vụ); trộn lẫn hai tầng dễ dẫn tới việc expose nhầm tài nguyên nội bộ ra bên ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Backend dùng DNS nội bộ để tìm service với tên ngắn trong namespace mặc định; khi chuyển client sang namespace mới có mesh, tên đó được phân giải tới Service khác và request bắt đầu trả nội dung sai nghiệp vụ."
+        resolve: "Chuyển toàn bộ cấu hình gọi dịch vụ trong mã nguồn và các quy tắc định tuyến mesh sang dùng tên miền đầy đủ (FQDN dạng service.namespace.svc.cluster.local), sau đó kiểm tra bảng route/cluster trên proxy client để xác minh đích đến chính xác. Cần thực hiện đồng bộ trước mỗi đợt tách namespace."
+        knowledge: "Cơ chế phân giải DNS của Kubernetes tự động gắn hậu tố namespace hiện tại của Pod vào tên ngắn trước các miền tìm kiếm khác; cả ứng dụng lẫn proxy trong mesh đều phân giải tên ngắn theo ngữ cảnh namespace của nơi gọi, dễ trỏ nhầm sang dịch vụ trùng tên ở namespace mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Khám phá dịch vụ (Service Discovery) và Thuật toán cân bằng tải"
+    cases:
+      - index: 0
+        situation: "Kubernetes Service vẫn có endpoint nhưng bảng khám phá endpoint của một số proxy không được làm mới sau đợt thay đổi label; client liên tục gọi pod đã bị xóa trong khi control plane báo đã cập nhật."
+        resolve: "Kiểm tra trạng thái đồng bộ xDS (CDS/EDS) và log lỗi giữa control plane với các proxy bị lệch, đối chiếu danh sách IP trong EndpointSlice của Kubernetes với bảng endpoint thực tế bên trong proxy (qua công cụ kiểm tra proxy) rồi khôi phục kết nối xDS hoặc khởi động lại pod bị kẹt trạng thái cũ."
+        knowledge: "Proxy trong mesh không dựa vào bảng NAT kube-proxy mà nhận danh sách IP backend trực tiếp từ control plane qua Endpoint Discovery Service (EDS); nếu luồng đồng bộ EDS bị tắc hoặc proxy mất đồng bộ ACK/nonce sau thay đổi selector, proxy tiếp tục gửi tải tới IP pod đã bị xóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một microservice chuyển từ ba sang 30 pod trong thời gian rất ngắn; data plane ở vài node chưa nhận đầy đủ endpoint mới khiến tải tập trung vào những pod cũ dù Kubernetes đã scale thành công."
+        resolve: "Giảm kích thước bản tin đồng bộ bằng cách giới hạn phạm vi khám phá dịch vụ ở mỗi namespace (tài nguyên Sidecar), kiểm tra thời gian gộp sự kiện (debounce) trên control plane và áp dụng cơ chế làm ấm (slow start) hoặc điều chỉnh bước scale HPA hợp lý để tránh nghẽn đẩy EDS đồng loạt."
+        knowledge: "Khi số lượng Pod tăng đột biến, Kubernetes cập nhật Endpoints liên tục và control plane gộp sự kiện trước khi đẩy EDS mới xuống toàn bộ proxy; độ trễ lan truyền cấu hình cùng các kết nối dài đang mở khiến nhóm Pod ban đầu gánh tải vượt tỷ lệ trong giai đoạn quá độ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Mesh cân bằng tải giữa các endpoint dựa vào round robin, nhưng một số request API kéo dài hàng phút còn phần lớn hoàn tất trong mili giây; hai pod bận xử lý request dài trong khi pod khác còn nhiều năng lực."
+        resolve: "Chuyển thuật toán cân bằng tải của dịch vụ đích sang LEAST_REQUEST (chọn endpoint có ít request đang xử lý nhất dựa trên power of two choices), sau đó theo dõi sự cân bằng CPU và độ trễ p99 giữa các pod. Chiến lược này đặc biệt phù hợp khi chi phí xử lý mỗi request chênh lệch lớn."
+        knowledge: "Round robin phân phối đều theo thứ tự request mà không biết thời gian xử lý còn lại trên mỗi backend; với phân phối độ trễ lệch nặng (heavy-tailed), các tác vụ chạy dài dễ tích tụ ngẫu nhiên trên vài pod gây nghẽn cục bộ trong khi các pod khác rảnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm chuyển chiến lược cân bằng sang least-request để giảm p99; sau triển khai, một backend chậm trả request lại bị chọn ít hơn nhưng tổng throughput thay đổi và nhóm chưa tách tác động thuật toán khỏi autoscaling."
+        resolve: "Đo lường đồng thời độ trễ đuôi, số lượng replica từ HPA, tải CPU từng pod và tổng throughput trong điều kiện giữ cố định số lượng pod ở giai đoạn kiểm chứng (hoặc chạy thử A/B song song), kết hợp kiểm tra xem pod chậm có đang gặp lỗi cục bộ để bật outlier detection nếu cần."
+        knowledge: "Least-request tự động đẩy lưu lượng tránh xa các pod đang giữ nhiều request mở do xử lý chậm, làm thay đổi phân bố tải CPU trung bình trên các pod; vì HPA lại dựa vào CPU/tải trung bình để tăng giảm số pod, tác động của thuật toán cân bằng tải và cơ chế autoscaling ảnh hưởng lẫn nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng chat dùng một số kết nối HTTP/2 lâu dài với nhiều request multiplexed; nhóm mong mỗi request tự phân bổ sang pod khác nhau nhưng hành vi chọn endpoint và tái sử dụng kết nối không giống phân bố ở lớp TCP."
+        resolve: "Đảm bảo dịch vụ được khai báo đúng giao thức HTTP/2 hoặc gRPC ở cổng Kubernetes Service để proxy thực hiện cân bằng tải ở tầng L7 cho từng stream/request tới nhiều kết nối upstream khác nhau; nếu dùng TLS passthrough bắt buộc proxy xử lý L4, cần mở nhiều kết nối từ client hoặc chấm dứt TLS tại mesh để chuyển sang cân bằng L7."
+        knowledge: "Ở tầng TCP (L4), cân bằng tải chỉ quyết định một lần khi mở kết nối nên toàn bộ request multiplexed trên một kết nối HTTP/2 bị dính chặt vào một pod duy nhất; khi proxy hiểu được giao thức L7 HTTP/2, nó tách từng stream và phân phối độc lập qua các kết nối upstream tới nhiều pod backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Locality, Multi-Cluster, Workload ngoài Cluster và Egress Gateway"
+    cases:
+      - index: 0
+        situation: "Mesh được cấu hình ưu tiên endpoint cùng vùng để giảm latency; khi vùng đó gần hết CPU, request vẫn dồn vào những endpoint địa phương và p99 tăng dù vùng lân cận còn tài nguyên."
+        resolve: "Cấu hình cơ chế tràn tải hoặc trọng số phân vùng kết hợp ngưỡng sức khỏe (locality weighted load balancing hoặc bật outlier detection/circuit breaking chặt cho endpoint cục bộ) để khi vùng địa phương suy giảm, lưu lượng tự động chuyển bớt sang vùng kế cận; đồng thời scale HPA theo từng zone. Không áp dụng tràn vùng nếu có ràng buộc cư trú dữ liệu."
+        knowledge: "Định tuyến ưu tiên locality mặc định giữ toàn bộ lưu lượng tại vùng cục bộ miễn là các endpoint tại đó vẫn ở trạng thái khỏe mạnh về mặt kiểm tra hạ tầng; proxy không tự cân bằng tải sang vùng khác chỉ vì CPU tăng cao nếu không có cấu hình phân bổ trọng số hoặc cơ chế loại trừ khi quá tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hai cluster Kubernetes ở hai khu vực cùng quảng bá một service name; khi một khu vực mất kết nối WAN, proxy có danh sách endpoint từ cả hai nơi nên các request đôi khi mất nhiều thời gian trước khi chuyển sang endpoint còn sống."
+        resolve: "Đặt connect timeout ngắn hơn cho các kết nối liên vùng, bật passive outlier detection hoặc active health check để nhanh chóng loại bỏ endpoint không phản hồi, và ưu tiên định tuyến locality giữ traffic tại cụm cục bộ trước khi failover sang cụm xa."
+        knowledge: "Trong lưới đa cụm hợp nhất bảng khám phá dịch vụ, proxy nắm giữ đồng thời cả endpoint nội cụm và ngoại cụm; khi đường WAN bị đứt dạng mất gói im lặng (blackhole), proxy phải chờ hết thời gian connect timeout TCP trên endpoint từ xa trước khi phát hiện lỗi và chuyển hướng nếu thiếu cơ chế ejection nhanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm sử dụng service mesh để tự động phát hiện dịch vụ nhưng một workload nằm ngoài Kubernetes không được đăng ký vào cơ chế khám phá; các pod trong mesh gọi IP trực tiếp thành công nhưng không thấy endpoint trong danh sách dịch vụ được quản lý."
+        resolve: "Khai báo tường minh workload ngoại vi vào hệ thống đăng ký của mesh (sử dụng tài nguyên như ServiceEntry hoặc WorkloadEntry trỏ tới địa chỉ IP/DNS và cổng giao thức chuẩn), và cân nhắc cài đặt proxy/agent trên máy chủ ngoài cụm nếu cần quản trị đầy đủ mTLS và policy thống nhất."
+        knowledge: "Registry mặc định của control plane chỉ theo dõi tài nguyên Service và Endpoints bên trong Kubernetes API; các hệ thống chạy ngoài cụm như VM hoặc cơ sở dữ liệu độc lập chỉ tham gia vào quy trình khám phá, định tuyến L7 và telemetry của mesh khi được khai báo bổ sung vào mô hình cấu hình của mesh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng Java gọi API đối tác theo hostname động ngoài cluster; sau khi bật chế độ chỉ cho phép egress đã khai báo, request ra ngoài bị chặn dù DNS vẫn phân giải tên miền bình thường."
+        resolve: "Đăng ký đầy đủ danh sách tên miền hoặc mẫu wildcard của đối tác vào cấu hình egress của mesh (như ServiceEntry với chiến lược phân giải DNS phù hợp và cổng HTTPS/HTTP tương ứng) để control plane cấp phát cluster outbound cho proxy, đồng thời giữ chế độ REGISTRY_ONLY để kiểm soát chặt luồng ra ngoài."
+        knowledge: "Khi mesh bật chính sách outbound chỉ cho phép dịch vụ đã đăng ký (registry-only), proxy sẽ chặn mọi lưu lượng hướng tới đích không tồn tại trong bảng cluster/listener được control plane phân phối bất kể hệ điều hành trong pod vẫn phân giải được DNS của tên miền đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dịch vụ thanh toán yêu cầu đi ra ngoài qua egress gateway để ghi audit; sau thay đổi, một số pod vẫn truy cập được đối tác bằng đường đi trực tiếp và log gateway không ghi nhận toàn bộ request."
+        resolve: "Áp dụng phòng thủ hai tầng: trong mesh đặt outbound policy REGISTRY_ONLY kết hợp rule định tuyến bắt buộc luồng tới đối tác đi qua Egress Gateway; ở tầng mạng Kubernetes, cấu hình NetworkPolicy chặn toàn bộ egress trực tiếp ra Internet từ các Pod thanh toán và chỉ mở luồng tới Pod của Egress Gateway."
+        knowledge: "Định tuyến qua Egress Gateway chỉ có hiệu lực với lưu lượng đi qua sidecar đã được cấu hình đúng; nếu ứng dụng gọi thẳng IP hoặc có đường bypass proxy, kết hợp thêm Kubernetes NetworkPolicy ở tầng L3/L4 là điều kiện bắt buộc để cưỡng chế mọi gói tin phải đi qua điểm kiểm soát audit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Định tuyến Canary, Mirroring, A/B Testing và Nhất quán cấu hình Route"
+    cases:
+      - index: 0
+        situation: "Mesh điều hướng lưu lượng 95% sang phiên bản v1 và 5% sang v2, nhưng dashboard ghi tỷ lệ của toàn hệ thống thấp hơn vì một nhóm client không được đưa vào mesh và vẫn gọi Kubernetes Service theo đường cũ."
+        resolve: "Xác định các client gọi trực tiếp v1/v2 ngoài mesh qua trạng thái sidecar của các namespace nguồn và log truy cập backend, sau đó bật sidecar injection kèm rolling restart cho các client nội bộ hoặc điều hướng client ngoài mesh qua một gateway có thực thi cùng quy tắc chia trọng số 95/5."
+        knowledge: "Cơ chế chia tải theo trọng số của service mesh được thực thi bởi proxy phía client gọi đi hoặc gateway đầu vào; các client không có sidecar chỉ đi qua kube-proxy L4 (chia đều theo số lượng Pod sẵn sàng) nên hoàn toàn bỏ qua trọng số định tuyến L7 của mesh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm thử canary cho phiên bản thanh toán v2 bằng cách định tuyến theo header nội bộ; client bên ngoài có thể tự gửi header này và truy cập phiên bản thử nghiệm ngoài đối tượng được cho phép."
+        resolve: "Tại biên Ingress Gateway hoặc API Gateway, luôn xóa hoặc ghi đè các header định tuyến nội bộ xuất phát từ request bên ngoài trước khi đưa vào mesh, đồng thời kết hợp kiểm tra danh tính/quyền qua JWT claim hoặc AuthorizationPolicy nếu chỉ cho phép nhóm người dùng thử nghiệm truy cập v2."
+        knowledge: "Quy tắc match theo HTTP header chỉ mang tính chất điều hướng lưu lượng chứ không phải cơ chế xác thực hay phân quyền; nếu gateway biên không làm sạch (sanitize) các header tùy biến từ Internet, bất kỳ người dùng nào cũng có thể tự chèn header để truy cập nhầm phiên bản thử nghiệm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Route trong mesh chọn subset có nhãn version=v2 nhưng Deployment mới dùng app-version=v2; yêu cầu canary nhận lỗi không có endpoint phù hợp dù các pod v2 khỏe mạnh."
+        resolve: "Cập nhật nhãn selector của subset trong cấu hình DestinationRule thành app-version=v2 (hoặc chuẩn hóa lại label trên Pod template của Deployment thành version=v2 cho đồng nhất toàn hệ thống), sau đó kiểm tra bảng cluster trên proxy để xác nhận subset v2 đã xuất hiện đầy đủ endpoint."
+        knowledge: "Subset trong service mesh được hình thành bằng cách lọc tập Pod của một Kubernetes Service theo bộ label khai báo trong DestinationRule; nếu nhãn giữa rule và Pod không khớp chính xác, tập endpoint của subset rỗng và proxy trả lỗi 503 no healthy upstream."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một quy tắc định tuyến theo path /checkout được khai báo sau quy tắc catch-all /; khi tải cấu hình, request checkout vẫn đi qua phiên bản mặc định thay vì backend mới."
+        resolve: "Đưa quy tắc match cụ thể cho /checkout (ưu tiên exact hoặc prefix dài) lên trước quy tắc mặc định catch-all / trong danh sách route của cấu hình định tuyến, sau đó áp dụng lại và kiểm tra bảng route thực tế trên proxy đích/gateway. Với các đặc tả Gateway API hiện đại, vẫn cần kiểm tra thứ tự ưu tiên prefix theo chuẩn bộ định tuyến đang dùng."
+        knowledge: "Nhiều bộ cấu hình định tuyến L7 trong service mesh đánh giá các nhánh match tuần tự từ trên xuống dưới theo nguyên tắc khớp đầu tiên thắng (first-match-wins); một rule tổng quát đặt ở phía trên sẽ chặn đứng và xử lý toàn bộ request trước khi các rule chi tiết bên dưới được xét tới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội phát triển bật request mirroring để sao chép traffic production sang hệ thống thử nghiệm, nhưng endpoint thử nghiệm vẫn tạo email xác nhận thực; khách hàng nhận thông báo trùng mặc dù chỉ một request chính được tính vào kết quả trả về."
+        resolve: "Tắt ngay quy tắc request mirroring tại production, chỉ bật lại sau khi cô lập hoàn toàn các tác dụng phụ ở môi trường nhận bản sao (dùng cơ sở dữ liệu tách biệt, tắt hoặc mock dịch vụ gửi email/thanh toán/event bus ngoài) và bổ sung kiểm tra cờ hoặc header nhận biết shadow traffic ở ứng dụng thử nghiệm."
+        knowledge: "Request mirroring nhân bản lưu lượng trực tiếp gửi bất đồng bộ tới hệ thống thử nghiệm và bỏ qua câu trả lời trả về (fire-and-forget); vì payload và ngữ cảnh giống hệt production, mọi tác vụ ghi dữ liệu hoặc gọi dịch vụ bên thứ ba của hệ thống thử nghiệm đều thực thi thật nếu không được cô lập từ đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một doanh nghiệp muốn thử A/B theo từng người dùng, nhưng mesh định tuyến 20% request ngẫu nhiên thay vì duy trì nhóm người dùng ổn định; cùng một khách nhìn thấy hai giao diện ở các lần gọi liên tiếp."
+        resolve: "Thay thế chia trọng số ngẫu nhiên bằng định tuyến gắn kết theo định danh người dùng (khớp cookie phiên, header người dùng được cấp từ tầng đăng nhập hoặc consistent hashing theo thuộc tính user_id tại gateway/proxy) để cùng một tài khoản luôn đi vào đúng phiên bản trong suốt thời gian thử nghiệm."
+        knowledge: "Weighted routing mặc định đánh giá xác suất độc lập trên mỗi HTTP request và không ghi nhớ trạng thái người dùng (stateless); để đảm bảo tính nhất quán trải nghiệm cho A/B testing, cơ chế định tuyến phải gắn kết dựa trên khóa định danh cố định của phiên hoặc người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm phát hành dùng weighted routing 10% cho v2 nhưng chỉ kiểm tra tỷ lệ request; v2 nhận phần lớn request nặng nên CPU của phiên bản mới bão hòa dù tỷ lệ lưu lượng vẫn đúng."
+        resolve: "Kết hợp giám sát độ trễ p99, CPU, RAM và độ sâu hàng đợi trên từng subset v1/v2 khi mở canary, đồng thời đặt giới hạn kết nối/circuit breaker bảo vệ v2 và chuẩn bị cơ chế giảm tỷ lệ tự động khi quá tải; kiểm tra xem số lượng pod của v2 có đủ gánh tỷ lệ phần trăm các request nặng hay không."
+        knowledge: "Phân chia theo tỷ lệ phần trăm request giả định chi phí tài nguyên trên mỗi request là tương đương; trong thực tế, sự chênh lệch lớn về độ phức tạp truy vấn hoặc số lượng pod ít hơn ở tập canary dễ làm bão hòa CPU cục bộ dù tỷ lệ đếm request đúng như cấu hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Thay đổi route được áp dụng vào control plane đúng cú pháp nhưng một proxy từ chối cấu hình do tham chiếu tới cluster endpoint không tồn tại; một số pod sử dụng route cũ và lỗi chỉ xảy ra ngẫu nhiên theo điểm vào."
+        resolve: "Kiểm tra trạng thái đồng bộ cấu hình và log NACK trên control plane, chạy công cụ kiểm định tham chiếu chéo (config analyze) để tìm và tạo lại subset/DestinationRule hoặc Service còn thiếu trước khi áp dụng route; tích hợp bước kiểm tra ngữ nghĩa vào CI/CD nhằm chặn trước cấu hình tham chiếu treo."
+        knowledge: "Cấu hình YAML hợp lệ về mặt cú pháp vẫn có thể gây lỗi ngữ nghĩa khi biên dịch sang xDS nếu trỏ tới cluster hoặc subset chưa tồn tại; khi proxy từ chối (NACK) bản cập nhật lỗi, nó giữ lại bản cấu hình hợp lệ trước đó, tạo ra tình trạng không đồng nhất giữa các proxy trong cùng cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Timeout chuỗi dịch vụ, Idempotency và Retry Amplification"
+    cases:
+      - index: 0
+        situation: "Ứng dụng phụ thuộc API kiểm tra kho cần tối đa hai giây cho mỗi yêu cầu; mesh timeout đặt một giây trong khi nghiệp vụ có đợt xử lý hợp lệ dài hơn, khiến client nhận 504 dù backend đôi khi hoàn tất ngay sau đó."
+        resolve: "Điều chỉnh timeout trên route mesh của API kiểm tra kho lớn hơn thời gian xử lý p99 hợp lệ của nghiệp vụ (ví dụ 2.5 đến 3 giây tính cả biên an toàn), đảm bảo timeout ở tầng gọi đi lớn hơn hoặc bằng backend, đồng thời theo dõi truy vấn kho để tối ưu nếu độ trễ tiếp tục tăng."
+        knowledge: "Proxy cắt đứt luồng xử lý và trả mã 504 Gateway Timeout ngay khi đồng hồ vượt ngưỡng cấu hình tại route mà không chờ tác vụ trong backend kết thúc; ngưỡng timeout phải được tính từ phân phối thời gian xử lý thực tế và SLA của nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một service Java đã thiết lập timeout ba giây và tự retry ba lần; sidecar cũng retry các lỗi kết nối, nên trong đợt backend chậm một request từ người dùng tạo ra nhiều lượt gọi hơn mức đội vận hành dự tính."
+        resolve: "Phân định duy nhất một tầng đảm nhận retry: tắt cơ chế retry ở thư viện HTTP/gRPC trong ứng dụng Java nếu giao quyền cho mesh (hoặc tắt retry trên route mesh nếu ứng dụng cần xử lý logic retry theo ngữ cảnh), đồng thời cấu hình perTryTimeout và tổng timeout nhất quán trên toàn tuyến."
+        knowledge: "Khi cả lớp ứng dụng và lớp sidecar cùng bật retry độc lập, tổng số lần gọi thực tế có thể nhân lên theo tích số lần thử của cả hai tầng; hiện tượng chồng lớp retry làm gia tăng tải đột biến lên backend đang yếu và làm mất kiểm soát tổng thời gian chờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Mesh retry POST tạo hóa đơn khi kết nối backend bị mất sau khi nghiệp vụ đã commit; một yêu cầu hợp lệ có hai hóa đơn vì dịch vụ không có idempotency key và proxy không biết kết quả commit."
+        resolve: "Loại bỏ ngay các thao tác ghi không lũy đẳng (như POST tạo giao dịch) khỏi quy tắc tự động retry ở mesh, chỉ cho phép retry với phương thức an toàn (GET/HEAD) hoặc lỗi kết nối chưa gửi dữ liệu; đồng thời bổ sung thiết kế Idempotency-Key ở API tạo hóa đơn để chống trùng lặp triệt để từ mọi nguồn gọi lại."
+        knowledge: "Proxy mạng chỉ nhận biết lỗi đứt kết nối TCP/HTTP chứ không thể biết giao dịch cơ sở dữ liệu ở backend đã commit trước lúc đứt mạng hay chưa; tự động retry một API không có tính lũy đẳng (non-idempotent) dễ tạo ra bản ghi trùng lặp ngoài ý muốn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một microservice có deadline tổng cộng năm giây, nhưng từng hop trong chuỗi bốn service đều được cấu hình timeout bốn giây độc lập; người dùng chờ lâu hơn SLA trong lúc mỗi hop vẫn báo chưa vượt timeout riêng."
+        resolve: "Áp dụng cơ chế truyền lan deadline từ request gốc (ví dụ gRPC deadline propagation hoặc truyền header thời hạn còn lại trên HTTP) để các hop sau tự cắt ngắn thời gian chờ theo quỹ thời gian còn lại, hoặc phân bổ ngân sách timeout tĩnh giảm dần qua từng hop sao cho tổng cộng cả retry luôn nhỏ hơn 5 giây."
+        knowledge: "Timeout cấu hình tĩnh tại mỗi hop chỉ có giá trị cục bộ cho riêng chặng gọi đó; trong chuỗi gọi đồng bộ nhiều tầng, độ trễ tích tụ qua các hop cùng số lần retry có thể cộng dồn vượt xa SLA tổng của người dùng dù không có hop đơn lẻ nào chạm ngưỡng timeout riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm đặt retry budget cao để che lỗi 503 ngắn hạn; khi backend giảm một nửa năng lực, số lượt retry làm hàng đợi tăng nhanh và hệ thống suy giảm nặng hơn so với lúc không retry."
+        resolve: "Giảm số lần retry tối đa, áp dụng cơ chế giãn cách tăng dần có nhiễu ngẫu nhiên (exponential backoff với jitter) và cấu hình retry budget chặt chẽ (ví dụ chỉ cho phép retry tối đa 10–20% tổng lượng request đang chạy, kết hợp circuit breaker) để tự động hãm retry khi backend suy giảm kéo dài."
+        knowledge: "Retry chỉ hữu ích để vượt qua lỗi thoáng qua trên một tỷ lệ nhỏ request; khi nguyên nhân là quá tải hoặc thiếu năng lực toàn cụm backend, việc gửi lại ồ ạt khuếch đại số lượng request chờ xử lý (retry storm), làm hàng đợi phình to và đẩy hệ thống sụp đổ nhanh hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Circuit Breaking, Outlier Detection, Fault Injection, Bulkhead và Rate Limit"
+    cases:
+      - index: 0
+        situation: "Mesh bật circuit breaking với giới hạn kết nối đồng thời nhỏ hơn peak traffic; API trả lỗi từ chối nhanh ngay cả khi CPU backend còn thấp, khiến nhóm nhầm lỗi chính sách proxy với sự cố tiến trình ứng dụng."
+        resolve: "Kiểm tra metric tràn ngưỡng và cờ phản hồi trong access log của proxy (như UO - upstream overflow) để xác định lỗi do circuit breaker kích hoạt; đo lại tải đỉnh thực tế để nâng các ngưỡng maxConnections, maxPendingRequests và maxRequests lên mức phù hợp kèm biên dự phòng, đồng thời tách cảnh báo lỗi do proxy ngắt mạch khỏi lỗi ứng dụng."
+        knowledge: "Circuit breaking tại proxy bảo vệ backend bằng cách từ chối nhanh request vượt hạn mức kết nối/hàng đợi ngay ở tầng data plane mà không chuyển xuống ứng dụng; đặt ngưỡng thấp hơn tải đỉnh hợp lệ tạo ra lỗi 503 giả tạo trong khi tiến trình backend vẫn còn dư tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Quy tắc outlier detection tự loại backend sau vài phản hồi 5xx, nhưng một chức năng nghiệp vụ đang trả HTTP 500 ngay cả khi dữ liệu client không hợp lệ; những endpoint vẫn khỏe mạnh bị ejected và lưu lượng dồn vào pod còn lại."
+        resolve: "Sửa mã ứng dụng để các lỗi xác thực dữ liệu đầu vào từ client trả về nhóm 4xx (400 hoặc 422) đúng chuẩn HTTP thay vì 500, đồng thời điều chỉnh outlier detection tinh tế hơn (tách nhóm lỗi gateway 502/503/504 khỏi lỗi 500 và đặt giới hạn maxEjectionPercent an toàn để không đẩy toàn bộ pool vào trạng thái cô lập)."
+        knowledge: "Outlier detection coi chuỗi lỗi 5xx liên tiếp là dấu hiệu pod bị hỏng để tạm thời cô lập khỏi nhóm cân bằng tải; khi backend trả HTTP 500 cho lỗi dữ liệu người dùng, proxy đánh đồng pod khỏe thành pod lỗi và dồn toàn bộ tải sang số ít pod còn lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ đối tác chỉ có một endpoint phía sau proxy và bị ejected bởi outlier detection; tất cả request tiếp theo thất bại vì không còn endpoint để chọn trong khi quá trình phục hồi chưa hoàn tất."
+        resolve: "Tắt cơ chế loại bỏ endpoint (hoặc đặt maxEjectionPercent bằng 0) đối với các dịch vụ đơn điểm không có bản dự phòng, thay thế bằng chính sách timeout và xử lý fallback ở ứng dụng; về dài hạn, bổ sung thêm endpoint dự phòng để loại bỏ điểm lỗi đơn (SPOF) nếu dịch vụ đối tác cho phép."
+        knowledge: "Outlier detection chỉ phát huy tác dụng khi pool có nhiều endpoint khỏe khác để gánh thay cho nút bị cô lập; với dịch vụ chỉ có một endpoint duy nhất, việc đẩy nút đó ra khỏi pool khiến 100% request sau đó lập tức thất bại cho tới hết thời gian phạt (baseEjectionTime)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng dùng fault injection ở staging để kiểm thử resilience; một quy tắc gây delay được gắn nhầm vào namespace production và p99 tăng nhưng không có thay đổi code trong các service."
+        resolve: "Xóa ngay rule fault injection đang áp trên namespace production để khôi phục độ trễ, rà soát lại lịch sử Git/pipeline để tìm nguyên nhân cấu hình rò rỉ (thiếu trường namespace hoặc selector chung chung), và thiết lập chính sách kiểm duyệt/admission control chặn triển khai fault rule vào production ngoài khung kiểm thử chaos được phê duyệt."
+        knowledge: "Fault injection là tính năng giả lập lỗi hoặc độ trễ nhân tạo ngay bên trong proxy data plane để kiểm tra khả năng chịu lỗi mà không cần sửa mã nguồn; vì được áp dụng động qua control plane, sai sót nhỏ về phạm vi namespace hoặc nhãn chọn dịch vụ có thể tác động tức thì lên traffic thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội muốn kiểm thử chính sách retry bằng cách giả lập lỗi 503 tại proxy; kết quả đo số lượt request thật đến backend khác kỳ vọng vì lỗi được sinh ở một hop trung gian trước khi gọi backend."
+        resolve: "Chuyển điểm đặt fault injection về đúng proxy phía dịch vụ nhận hoặc sử dụng một backend giả lập trả mã 503 thực tế phía sau hop cần kiểm thử retry, sau đó đối chiếu metric retry attempt tại proxy nguồn với access log tại hop nhận để xác nhận chính sách retry hoạt động đúng."
+        knowledge: "Thứ tự chuỗi HTTP filter trong proxy quyết định fault injection được kích hoạt trước hay sau bộ định tuyến/retry; nếu chèn abort fault ngay trước bước xử lý retry tại cùng một proxy nguồn, proxy sẽ trả 503 ngay lập tức mà không tạo ra các lượt gọi thử lại tới upstream."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một hệ thống dùng bulkhead tại ứng dụng nhưng mesh đặt connection pool chung cho hai tuyến API; dịch vụ báo cáo tiêu thụ gần hết kết nối và API đăng nhập vẫn bị ảnh hưởng dù luồng xử lý trong ứng dụng đã tách."
+        resolve: "Tách riêng hai tuyến API thành hai Kubernetes Service hoặc hai subset/host độc lập để áp dụng cấu hình connectionPool và giới hạn hàng đợi riêng biệt ở tầng proxy cho từng luồng, hoặc tách hẳn deployment cho dịch vụ báo cáo nặng để cô lập tài nguyên hoàn toàn."
+        knowledge: "Bulkhead ở mức ứng dụng chỉ ngăn cạn kiệt thread pool nội bộ; khi hai luồng dùng chung một cluster upstream và connection pool trong sidecar proxy, một luồng chiếm dụng toàn bộ hạn mức kết nối/pending của proxy sẽ gây chặn chéo (head-of-line blocking hoặc từ chối tràn) cho luồng ưu tiên cao còn lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm thiết lập rate limit tại ingress gateway và cho rằng mọi cuộc gọi giữa microservice đều bị giới hạn; một worker nội bộ tạo tải lớn không đi qua ingress nên backend vẫn quá tải."
+        resolve: "Bổ sung cơ chế rate limit tại sidecar của backend đích (local rate limit hoặc global rate limit service) với hạn mức phân tách theo danh tính nguồn gọi để kiểm soát cả lưu lượng nội bộ east-west từ worker, đồng thời điều chỉnh tốc độ tiêu thụ hàng đợi của worker phù hợp năng lực backend."
+        knowledge: "Rate limit cấu hình tại Ingress Gateway chỉ áp dụng cho lưu lượng đi từ ngoài cụm vào; các giao tiếp east-west giữa những pod bên trong Kubernetes (như worker nội bộ gọi trực tiếp tới Service backend) hoàn toàn bỏ qua ingress gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một service nhận lưu lượng gấp năm lần sau khi triển khai retry ở mesh; dashboard chỉ hiển thị số request từ client ngoài cùng, khiến nhóm bỏ lỡ số attempt giữa các hop."
+        resolve: "Bổ sung các biểu đồ quan sát lưu lượng chi tiết tại từng hop service-to-service từ metric data plane (bao gồm tổng số request gửi ra tại proxy nguồn, số lần retry và phân bố mã lỗi giữa từng cặp dịch vụ), đồng thời đặt cảnh báo khi tỷ lệ retry/request tăng bất thường."
+        knowledge: "Một yêu cầu từ người dùng bên ngoài có thể phát sinh hàng loạt lượt gọi lặp lại giữa các sidecar trung gian mà metric tại biên vào không phản ánh được; thiếu quan sát ở cấp độ hop nội bộ làm đội vận hành bỏ lỡ dấu hiệu khuếch đại tải (retry amplification)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Bảo mật mTLS, Trust Root, Xoay vòng chứng chỉ và Phân quyền Namespace"
+    cases:
+      - index: 0
+        situation: "Sau khi bật mTLS ở chế độ strict cho namespace thanh toán, một job cũ không tham gia mesh bắt đầu không kết nối được tới service dù DNS và port vẫn đúng."
+        resolve: "Bật sidecar injection cho job cũ nếu job có thể tham gia mesh (kèm cơ chế tắt sidecar sạch khi job hoàn thành); nếu đây là ngoại lệ chuyển đổi bắt buộc không chạy được sidecar, tạm hạ mức mTLS về PERMISSIVE hoặc mở ngoại lệ có kiểm soát chặt bằng NetworkPolicy cho tới khi nâng cấp xong job, tránh duy trì PERMISSIVE dài hạn ở namespace thanh toán."
+        knowledge: "Chế độ mTLS STRICT yêu cầu proxy đích chỉ chấp nhận các kết nối đã xác thực chứng chỉ workload hợp lệ trong trust domain của mesh; bất kỳ workload nào không có sidecar đều gửi kết nối plaintext nên bị proxy đích đóng ngay trong pha bắt tay."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một namespace chạy mTLS permissive trong giai đoạn chuyển đổi; pod ứng dụng mới có sidecar gọi thành công bằng TLS còn workload cũ vẫn kết nối plaintext, khiến nhóm an ninh hiểu nhầm rằng tất cả kết nối đã được mã hóa."
+        resolve: "Theo dõi metric kết nối theo nhãn chính sách bảo mật (như connection_security_policy phân biệt mutual_tls với none) để phát hiện chính xác các caller còn dùng plaintext, hoàn tất đưa toàn bộ workload vào mesh rồi chuyển PeerAuthentication sang STRICT và bổ sung kiểm tra tuân thủ tự động không để PERMISSIVE kéo dài."
+        knowledge: "Chế độ PERMISSIVE chỉ đóng vai trò cầu nối di chuyển vì proxy chấp nhận song song cả kết nối mã hóa mTLS lẫn plaintext; nếu không kiểm toán tỷ lệ lưu lượng thực tế, trạng thái hoạt động thông suốt ở chế độ này dễ gây ngộ nhận rằng hệ thống đã đạt chuẩn mã hóa đầu cuối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hai proxy mTLS ở hai cluster có trust root khác nhau; sau khi mở kết nối liên vùng, TLS handshake thất bại dù chứng chỉ của từng cluster vẫn còn hạn."
+        resolve: "Thiết lập chuỗi tin cậy chung cho cả hai cụm bằng cách cấu hình hai cụm dùng Intermediate CA được ký từ một Root CA chung (hoặc phân phối trust bundle của cụm này vào trust store của cụm kia), sau đó xoay vòng cấp lại chứng chỉ workload mới để các proxy xác thực chéo được cho nhau."
+        knowledge: "Trong bắt tay mTLS, mỗi proxy kiểm tra chữ ký chứng chỉ của đối phương dựa trên tập Root CA trong trust store của mình; khi hai cụm tự khởi tạo hai Root CA độc lập mà không thiết lập liên kết tin cậy chung, hai bên đều từ chối chứng chỉ của nhau dù thời hạn chứng chỉ vẫn hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Control plane tự động luân chuyển chứng chỉ workload trong lúc một số proxy mất kết nối mạng điều khiển nhiều giờ; những proxy đó bắt đầu từ chối kết nối mTLS sau khi chứng chỉ cũ hết hạn."
+        resolve: "Khắc phục sự cố đường truyền mạng hoặc chứng thực khiến proxy mất kết nối tới control plane/CA agent (SDS), khởi động lại các pod bị mất kết nối lâu nếu token bootstrap đã hết hạn để cấp lại danh tính mới, và thiết lập cảnh báo sớm khi thời hạn chứng chỉ còn lại ở proxy giảm xuống dưới ngưỡng an toàn."
+        knowledge: "Chứng chỉ workload trong mesh thường có thời gian sống ngắn (TTL tính bằng giờ) và được gia hạn liên tục qua giao thức Secret Discovery Service (SDS); nếu kênh kết nối điều khiển bị đứt vượt quá chu kỳ sống còn lại của chứng chỉ, chứng chỉ hết hạn khiến các kết nối mTLS bị từ chối hàng loạt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đồng hồ của một node Kubernetes bị lệch nhiều phút so với các node khác; proxy trên node này báo chứng chỉ workload chưa có hiệu lực trong khi các node cùng namespace vẫn giao tiếp được."
+        resolve: "Khôi phục dịch vụ đồng bộ thời gian NTP hoặc chrony trên tất cả các node Kubernetes để đưa đồng hồ về chuẩn UTC thống nhất và đặt giám sát độ lệch thời gian cụm; nếu pod vẫn giữ chứng chỉ cấp trong lúc lệch giờ, tái tạo pod hoặc chờ qua mốc NotBefore sau khi đồng hồ node đã chuẩn."
+        knowledge: "Mọi chứng chỉ X.509 đều kiểm tra khoảng thời gian hiệu lực giữa NotBefore và NotAfter theo đồng hồ hệ thống của máy chủ xác minh; khi một node bị chạy chậm hơn sai số clock skew cho phép của CA, proxy trên node đó coi chứng chỉ mới phát hành là chưa có hiệu lực và hủy bắt tay TLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Service A ở namespace orders được cấp danh tính workload riêng, nhưng policy cho phép toàn namespace thay vì đúng service account; một pod khác trong namespace có thể gọi endpoint nhạy cảm mà không gặp 403."
+        resolve: "Thu hẹp trường principals trong AuthorizationPolicy từ danh sách toàn namespace sang định danh SPIFFE chính xác của ServiceAccount thuộc Service A (dạng cluster.local/ns/orders/sa/service-a), đảm bảo các workload khác trong namespace dùng ServiceAccount riêng và kiểm thử lại lỗi 403 từ pod khác."
+        knowledge: "Cho phép truy cập ở mức cả namespace tương đương mở cửa cho bất kỳ Pod nào chạy trong namespace đó cùng tiếp cận tài nguyên nhạy cảm; phân quyền đúng nguyên tắc đặc quyền tối thiểu trong service mesh phải gắn chặt vào danh tính ServiceAccount của từng workload cụ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một chính sách authorization được viết để chỉ cho service checkout gọi endpoint thanh toán, nhưng rule được áp vào sai namespace; truy cập từ service không được phép vẫn thành công vì policy không có hiệu lực ở đích."
+        resolve: "Chuyển AuthorizationPolicy vào đúng namespace đang chứa workload đích (dịch vụ thanh toán) với nhãn selector khớp đúng Pod thanh toán, đồng thời kiểm thử xác nhận request từ checkout nhận 200 còn request từ dịch vụ khác nhận 403. Bổ sung kiểm tra đối chiếu namespace đích trong quy trình CI/CD."
+        knowledge: "AuthorizationPolicy được thực thi tại sidecar của workload nhận và phạm vi áp dụng mặc định bị giới hạn trong namespace chứa tài nguyên policy đó (trừ root namespace của mesh); đặt rule nhầm namespace khiến proxy đích không nhận được quy tắc ràng buộc nào và giữ trạng thái cho phép mặc định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nhóm chuyển policy của endpoint từ allow-by-default sang deny-by-default; một job lịch chạy ban đêm chưa được liệt kê trong tập caller hợp lệ và chỉ thất bại sau khi hết giờ triển khai."
+        resolve: "Thu thập đầy đủ danh sách caller từ telemetry, log và kiểm kê tất cả CronJob/tác vụ bảo trì chạy theo chu kỳ dài trước khi chuyển sang deny-by-default; bổ sung ngay ServiceAccount của job ban đêm vào danh sách principals hợp lệ trong policy và chạy thử kiểm chứng ngay sau thay đổi."
+        knowledge: "Chính sách deny-by-default chặn toàn bộ luồng không có luật cho phép tường minh nhằm nâng cao bảo mật; tuy nhiên cách tiếp cận này dễ bỏ sót các tiến trình chạy thưa theo lịch (batch ban đêm, tác vụ cuối tháng) nếu chỉ quan sát dữ liệu lưu lượng trong khung giờ làm việc ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Phân quyền L7, Danh tính người dùng cuối, Cổng phụ và Chính sách Egress"
+    cases:
+      - index: 0
+        situation: "Một API nội bộ cần phân quyền theo đường dẫn /refunds, nhưng kết nối từ client được phân loại là TCP không có nhận biết HTTP; policy dựa trên path không hoạt động như đội bảo mật kỳ vọng."
+        resolve: "Khai báo lại giao thức trên cổng của Kubernetes Service đích thành HTTP (dùng appProtocol: http hoặc tiền tố tên cổng http-*) và chắc chắn luồng không đi qua TLS passthrough trước khi tới sidecar đích; sau khi proxy nhận diện đúng L7 HTTP, xác minh lại AuthorizationPolicy theo path /refunds trả về 403 đúng đối tượng."
+        knowledge: "Chính sách phân quyền cấp L7 (như đường dẫn URL, phương thức HTTP, header hay JWT) chỉ thực thi được khi proxy phân tích được gói tin HTTP; khi kết nối bị xử lý ở chế độ TCP thuần túy, proxy không có ngữ cảnh đường dẫn nên các rule kiểm tra path sẽ mất hiệu lực hoặc dẫn đến chặn sai toàn bộ kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Gateway kiểm tra JWT của người dùng còn sidecar backend dựa trên service identity; một endpoint cần phân biệt người dùng cuối nhưng chỉ biết danh tính microservice gọi tới, dẫn đến thiếu kiểm tra quyền giao dịch."
+        resolve: "Chuyển tiếp JWT hợp lệ (hoặc token nội bộ có chữ ký xác thực từ gateway) trong header Authorization xuyên qua các hop gọi dịch vụ, đồng thời cấu hình xác thực RequestAuthentication kèm AuthorizationPolicy kiểm tra claim người dùng ngay tại sidecar hoặc tầng ứng dụng của dịch vụ đích cần kiểm soát giao dịch."
+        knowledge: "mTLS giữa các sidecar chỉ xác nhận danh tính ở mức workload/microservice (Ai là dịch vụ gọi) chứ không mang danh tính người dùng cuối; nếu gateway cắt bỏ hoặc không chuyển tiếp chứng thực người dùng xuống tầng sau, dịch vụ backend sẽ mất ngữ cảnh để phân quyền theo từng cá nhân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một proxy được cấu hình chuyển tiếp header mang danh tính người dùng từ bên ngoài mà không xác định nguồn tin cậy; ứng dụng backend chấp nhận thông tin này dù request chưa trải qua bước xác thực phù hợp."
+        resolve: "Tại biên Ingress/API Gateway, bắt buộc xóa bỏ (strip) mọi header mang danh tính người dùng từ request bên ngoài và chỉ gán lại sau khi xác thực JWT/OAuth2 thành công; tại backend, bật mTLS STRICT kèm AuthorizationPolicy chỉ cho phép danh tính của Gateway hoặc dịch vụ xác thực được phép gọi vào."
+        knowledge: "Tin tưởng các HTTP header thô không có cơ chế xác thực nguồn gốc dễ bị khai thác lỗ hổng giả mạo header (header spoofing) để leo thang đặc quyền; chỉ khi kết hợp làm sạch header ở biên và khóa nguồn gọi bằng mTLS nội bộ thì thông tin danh tính trung gian mới bảo đảm an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm tạo policy mTLS và authorization ở mesh nhưng backend vẫn mở một cổng quản trị khác ngoài phạm vi intercept; một công cụ nội bộ truy cập cổng đó mà không chịu những chính sách vừa triển khai."
+        resolve: "Rà soát toàn bộ cổng mở trên Pod (quản trị, metrics, debug), cấu hình ứng dụng chỉ lắng nghe các cổng nhạy cảm trên loopback 127.0.0.1 nếu không cần truy cập ngoài Pod, hoặc đưa cổng đó vào phạm vi kiểm soát của mesh/NetworkPolicy kèm AuthorizationPolicy riêng để khóa hoàn toàn đường truy cập trực tiếp."
+        knowledge: "Chính sách bảo mật của mesh chỉ có hiệu lực trên các kết nối đi qua proxy sidecar; bất kỳ cổng nào bị loại trừ khỏi quy tắc intercept hoặc bỏ ngỏ ngoài quản lý của Service đều trở thành lỗ hổng đường vòng cho phép vượt qua cả mTLS lẫn phân quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng thông báo gửi request ra ngoài qua egress gateway; yêu cầu xác minh danh tính đối tác dựa trên TLS server name không phù hợp nên một số kết nối HTTPS thất bại dù HTTP tới cùng IP hoạt động."
+        resolve: "Đối chiếu tên miền (SAN/CN) trong chứng chỉ TLS thực tế của máy chủ đối tác, cập nhật chính xác trường SNI và danh sách hosts trong cấu hình ServiceEntry/TLS origination tại Egress Gateway, đồng thời bảo đảm ứng dụng gọi đối tác bằng đúng tên miền thay vì gọi trực tiếp bằng địa chỉ IP trần."
+        knowledge: "Trong giao thức HTTPS, client hoặc egress proxy gửi tên miền đích trong trường Server Name Indication (SNI) lúc bắt tay TLS để đối tác trả chứng chỉ tương ứng và đối chiếu khớp tên; dùng IP trực tiếp hoặc khai báo sai SNI sẽ làm bước xác thực chứng chỉ thất bại dù kết nối mạng tới IP vẫn thông."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Hệ thống đặt policy deny-all egress để giảm rủi ro; sidecar không còn kết nối được tới endpoint cấp token bên ngoài, khiến nhiều API nội bộ bắt đầu báo lỗi xác thực sau khi token cũ hết hạn."
+        resolve: "Liệt kê tất cả các endpoint ngoại vi thiết yếu phục vụ vận hành và bảo mật (như IdP, endpoint lấy khóa công khai JWKS, máy chủ cấp token, collector quan sát) rồi mở quyền egress tường minh cho đúng các tên miền và cổng đó qua ServiceEntry/NetworkPolicy, sau đó kiểm chứng luồng làm mới token và khóa."
+        knowledge: "Chính sách chặn toàn bộ egress không chỉ ảnh hưởng tới luồng nghiệp vụ gọi đối tác mà còn cắt đứt kết nối phụ trợ của ứng dụng và proxy tới dịch vụ xác thực ngoài (lấy JWKS hoặc làm mới token); sự cố thường bộc lộ muộn khi bộ nhớ đệm khóa/token hiện tại hết hiệu lực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một proxy dùng danh tính service account để cho phép truy cập, nhưng nhóm triển khai dùng chung service account cho năm ứng dụng; policy không phân biệt được ứng dụng báo cáo với ứng dụng quản trị."
+        resolve: "Tạo riêng một ServiceAccount cho từng ứng dụng (tách biệt hẳn ứng dụng báo cáo khỏi ứng dụng quản trị), cập nhật trường serviceAccountName trong từng Deployment và rollout lại pod để proxy nhận chứng chỉ SPIFFE riêng, sau đó viết lại AuthorizationPolicy chính xác theo từng định danh ứng dụng."
+        knowledge: "ServiceAccount của Kubernetes là nền tảng sinh chứng chỉ định danh workload (SPIFFE ID) trong service mesh; việc dùng chung một ServiceAccount cho nhiều ứng dụng có mức độ nhạy cảm khác nhau làm mất ranh giới định danh và vô hiệu hóa phân tách quyền ở tầng mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Quan sát lưu lượng: Metrics, Distributed Tracing, Access Log và Cardinality"
+    cases:
+      - index: 0
+        situation: "Khi có sự cố, đội vận hành chỉ xem log ứng dụng và thấy HTTP client timeout; metric mesh lại ghi kết nối upstream bị reset trước khi tới backend, khiến hai nhóm có kết luận khác nhau về điểm phát sinh lỗi."
+        resolve: "Đối chiếu cùng mốc thời gian và trace ID giữa log ứng dụng client, access log trên cả hai sidecar (client proxy và server proxy) cùng cờ phản hồi (response_flags như URX, UC, UT, UF) để xác định chính xác kết nối bị ngắt do mạng/proxy hay do tiến trình backend chủ động đóng socket."
+        knowledge: "Sidecar proxy đứng ở giữa hai đầu kết nối nên nắm bắt trạng thái TCP/HTTP chi tiết hơn ứng dụng (phân biệt rõ lỗi reset upstream với lỗi ứng dụng chậm); nếu chỉ đọc log ở một đầu ứng dụng mà bỏ qua telemetry và cờ lỗi của proxy, hai đội rất dễ chẩn đoán lệch nguyên nhân gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Service mesh được bật distributed tracing nhưng một số ứng dụng không chuyển tiếp trace context giữa các request; dashboard chỉ hiển thị từng đoạn span rời rạc thay vì toàn bộ hành trình của một giao dịch."
+        resolve: "Bổ sung thư viện hoặc middleware OpenTelemetry trong mỗi microservice để trích xuất và gắn lại nguyên vẹn các header trace context chuẩn (như W3C traceparent/tracestate hoặc B3 headers) từ request đến sang tất cả các cuộc gọi ra ngoài cả đồng bộ lẫn qua message queue."
+        knowledge: "Proxy sidecar tự động ghi nhận span cho các kết nối đi qua nó, nhưng proxy không thể biết một request outbound mới do ứng dụng phát ra thuộc về request inbound nào nếu chính tiến trình ứng dụng không truyền tiếp các header định danh trace qua lời gọi của mình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một request đi qua sáu microservice nhưng hệ thống tracing áp dụng sampling 1%; các giao dịch lỗi hiếm không được ghi đầy đủ nên nhóm hỗ trợ khó tái hiện chuỗi hop gây lỗi."
+        resolve: "Chuyển sang chiến lược tail-based sampling tại tầng collector (thu nhận span tạm thời để lọc giữ lại 100% các giao dịch gặp lỗi 5xx hoặc độ trễ vượt SLA, đồng thời chỉ lấy mẫu thấp với request thành công bình thường), hoặc bật cờ ép ghi trace có kiểm soát cho các phiên gỡ lỗi cụ thể."
+        knowledge: "Head-based sampling quyết định lưu hay bỏ qua một trace ngay tại hop đầu tiên khi kết quả giao dịch chưa xảy ra; với tỷ lệ thấp như 1%, đại đa số các lỗi hiếm phát sinh ở tầng sâu sẽ bị loại bỏ trước khi hoàn tất, làm mất dấu vết tái hiện sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Dashboard mesh đo tỷ lệ thành công theo HTTP status, trong khi một backend luôn trả HTTP 200 với JSON báo lỗi nghiệp vụ; biểu đồ cho thấy API khỏe mạnh dù người dùng không hoàn thành thao tác."
+        resolve: "Chuẩn hóa quy ước API tại backend để trả mã lỗi HTTP đúng ngữ nghĩa cho các lỗi xử lý hệ thống/nghiệp vụ (4xx hoặc 5xx thay vì gói lỗi vào 200 OK), đồng thời bổ sung metric nghiệp vụ từ ứng dụng vào bộ chỉ số SLO/dashboard để phản ánh đúng tỷ lệ giao dịch hoàn thành thực tế."
+        knowledge: "Service mesh chỉ thống kê dựa trên siêu dữ liệu giao thức L7 (HTTP status code, gRPC status) chứ không giải mã nội dung body JSON để tránh ảnh hưởng hiệu năng và bảo mật; do đó các lỗi ứng dụng ẩn sau mã HTTP 200 đều bị dashboard mesh tính là thành công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm thấy p99 của request tại ingress tăng nhưng p99 từng backend thấp; metric của proxy cho thấy thời gian queue, thiết lập kết nối hoặc retry ở các hop chiếm phần lớn độ trễ."
+        resolve: "Phân tích chi tiết các metric độ trễ bên trong proxy (thời gian xếp hàng pending, thời gian mở kết nối và bắt tay TLS, số lần retry) ở từng hop để tìm đúng nút nghẽn; tối ưu tái sử dụng kết nối keep-alive/connection pool, tăng hạn mức pending phù hợp và xử lý nguyên nhân gây retry hoặc đóng mở kết nối liên tục."
+        knowledge: "Độ trễ đầu cuối đo tại cổng vào không chỉ gồm thời gian thực thi bên trong mã nguồn backend mà còn cộng dồn thời gian xếp hàng trong proxy, bắt tay TLS mới và độ trễ các lần retry giữa các hop; đối chiếu metric proxy với metric ứng dụng giúp phát hiện các chi phí ẩn tầng truyền tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Proxy xuất metric gắn nhãn từng user_id và URL chứa mã đơn hàng; số chuỗi thời gian tăng liên tục, khiến Prometheus tiêu thụ nhiều bộ nhớ dù số service của mesh không thay đổi."
+        resolve: "Gỡ bỏ ngay các nhãn có tập giá trị không giới hạn (high cardinality) như user_id, mã đơn hàng hoặc URL thô khỏi cấu hình metric của proxy; chuẩn hóa nhãn đường dẫn theo mẫu route (như /orders/:id) và chuyển nhu cầu truy vết chi tiết từng giao dịch sang distributed tracing hoặc access log có chọn lọc."
+        knowledge: "Cơ sở dữ liệu chuỗi thời gian như Prometheus tạo ra một time series mới trong RAM cho mỗi tổ hợp giá trị label duy nhất; đưa định danh biến động vô hạn vào label metric sẽ gây bùng nổ số chuỗi (cardinality explosion), nhanh chóng làm cạn kiệt bộ nhớ hệ thống giám sát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một hệ thống bật access log ở tất cả sidecar để kiểm toán request; log chứa Authorization và thông tin nhạy cảm từ header, khiến kho quan sát tập trung phải xử lý rủi ro lộ credential."
+        resolve: "Cấu hình lại định dạng access log của proxy để loại bỏ hoặc che mờ toàn bộ header nhạy cảm (Authorization, Cookie, API key), chỉ giữ danh sách trường an toàn cần thiết, tắt access log toàn bộ cho traffic thành công ở production (chỉ ghi mẫu hoặc khi có lỗi) và xử lý xóa/thu hồi dữ liệu nhạy cảm đã lọt vào kho log."
+        knowledge: "Access log trên sidecar có thể ghi lại toàn bộ header request nếu cấu hình định dạng mở rộng quá mức; việc đẩy nguyên trạng các token xác thực vào hạ tầng log tập trung mở rộng phạm vi rò rỉ thông tin nhạy cảm và vi phạm chuẩn an toàn dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nhóm đo lưu lượng mạng qua các proxy và thấy số byte truyền tăng mạnh sau triển khai mesh; một phần traffic đi qua hai chặng TLS và telemetry, trong khi số request nghiệp vụ không đổi."
+        resolve: "Đo tách riêng băng thông dữ liệu nghiệp vụ với lưu lượng telemetry (scrape metric, gửi span tracing, đẩy access log) để xác định nguồn tăng chính; tối ưu cấu hình telemetry (giảm tỷ lệ sampling trace, tắt các metric không dùng, lọc access log) và kiểm tra giữ kết nối TLS lâu dài (session resumption/keep-alive) để giảm gói tin bắt tay."
+        knowledge: "Khi đưa vào mesh, ngoài dữ liệu nghiệp vụ được đóng gói thêm qua hai đầu TLS tại sidecar, hạ tầng mạng còn phải truyền tải thêm lượng lớn dữ liệu quan sát (metric, trace, log) về hệ thống collector; với các giao dịch kích thước nhỏ nhưng tần suất cao, chi phí băng thông phụ trợ tăng rất đáng kể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Đánh giá sự phù hợp của Mesh, Chi phí Sidecar, Probe và Tương tác tầng mạng"
+    cases:
+      - index: 0
+        situation: "Kiểm thử tải cho thấy proxy sidecar chiếm 200 MiB RAM và CPU đáng kể trên mỗi pod; khi chạy hàng trăm worker nhỏ, chi phí tài nguyên tăng quá cao so với lợi ích routing mà nhóm đang sử dụng."
+        resolve: "Đánh giá lại sự cần thiết của mesh trên nhóm worker nhỏ: tắt sidecar injection cho các worker nội bộ không cần định tuyến L7 phức tạp, giới hạn phạm vi cấu hình đẩy vào proxy (tài nguyên Sidecar) để giảm tiêu thụ RAM cho mỗi pod, hoặc cân nhắc chuyển sang kiến trúc mesh không sidecar (ambient/node proxy) nếu quy mô lớn."
+        knowledge: "Mô hình sidecar nhân bản một tiến trình proxy riêng cho mỗi Pod, làm chi phí RAM nền và bộ nhớ cấu hình xDS tăng tuyến tính theo tổng số Pod; đối với các workload nhỏ chạy số lượng lớn, phần tài nguyên tiêu tốn cho proxy có thể lớn hơn giá trị mang lại nếu chỉ dùng tính năng cơ bản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống chỉ có ba microservice trong một cluster, ít thay đổi phiên bản và không yêu cầu mTLS nội bộ; nhóm được yêu cầu triển khai mesh toàn phần nhưng chưa đánh giá chi phí vận hành so với gateway và thư viện ứng dụng hiện có."
+        resolve: "Đề xuất giữ kiến trúc gọn nhẹ thay vì cài đặt service mesh toàn phần: tiếp tục dùng Ingress/API Gateway ở biên ngoài, Kubernetes NetworkPolicy để phân tách mạng cơ bản và thư viện chuẩn trong ứng dụng cho timeout/telemetry; chỉ tái đánh giá triển khai mesh khi hệ thống mở rộng nhiều dịch vụ hoặc có yêu cầu bắt buộc về zero-trust mTLS."
+        knowledge: "Service mesh giải quyết tốt bài toán quản trị lưu lượng, bảo mật và quan sát ở quy mô nhiều microservice phức tạp, nhưng kéo theo chi phí tài nguyên, độ phức tạp gỡ lỗi và công sức bảo trì nâng cấp; áp dụng mesh cho hệ thống nhỏ ít biến động thường là đầu tư dư thừa (over-engineering)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng phụ thuộc thư viện gRPC đã có deadline, retry và telemetry; sau khi thêm mesh, hai lớp cấu hình timeout và retry không được phối hợp làm request có hành vi không ổn định."
+        resolve: "Phân công rành mạch một tầng chịu trách nhiệm cho từng tính năng: giữ nguyên cơ chế deadline và retry gắn sát nghiệp vụ trong thư viện gRPC (hoặc sử dụng chế độ proxyless gRPC) và tắt cấu hình retry/timeout trùng lặp tại sidecar mesh, đồng thời thống nhất định dạng trace để tránh ghi nhận span chồng chéo."
+        knowledge: "Thư viện gRPC tích hợp sẵn nhiều tính năng điều phối L7 ở tầng ứng dụng như truyền lan deadline, cân bằng tải và retry; khi chồng thêm proxy L7 của mesh mà không tắt phần trùng lặp, hai lớp cấu hình xung đột làm sai lệch thời gian timeout và gây khuếch đại retry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm triển khai canary ở mesh nhưng ingress controller cũng có quy tắc weighted routing riêng; traffic bị chọn phiên bản ở hai tầng khác nhau khiến tỷ lệ phiên bản mới khó dự đoán."
+        resolve: "Quy về một đầu mối duy nhất chịu trách nhiệm chia trọng số canary: hoặc thực hiện toàn bộ logic chia tỷ lệ ngay tại Ingress Gateway tích hợp của mesh và tắt weighted routing trên ingress controller ngoài, hoặc để ingress controller đẩy 100% traffic vào một Service thống nhất rồi giao mesh chia trọng số bên trong."
+        knowledge: "Khi hai tầng proxy liên tiếp cùng thực hiện phân chia lưu lượng theo xác suất độc lập, tỷ lệ thực tế tới từng phiên bản bị biến dạng theo phép nhân xác suất hoặc kẹt luồng định tuyến ở tầng sau, làm mất khả năng kiểm soát chính xác tỷ lệ canary."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một cụm Kubernetes sử dụng NetworkPolicy để chặn kết nối giữa namespace; sau khi bật mesh, nhóm cho rằng authorization policy sẽ tự thay thế tất cả kiểm soát tầng mạng và phát hiện pod vẫn có đường đi không được giám sát."
+        resolve: "Duy trì song song cả hai tầng kiểm soát theo nguyên tắc phòng thủ nhiều lớp: giữ nguyên Kubernetes NetworkPolicy chặn kết nối tầng L3/L4 mặc định giữa các namespace (kể cả với pod chưa có sidecar hoặc cổng ngoài mesh), và dùng AuthorizationPolicy để phân quyền chi tiết ở tầng danh tính SPIFFE và L7 HTTP."
+        knowledge: "Kubernetes NetworkPolicy hoạt động ở tầng hạ tầng mạng CNI/kernel (L3/L4) nên có hiệu lực ngay cả khi Pod không có sidecar, trong khi AuthorizationPolicy của mesh thực thi bên trong proxy (L4/L7); hai cơ chế này bổ trợ cho nhau chứ không thay thế hoàn toàn lẫn nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một pod cần truy cập endpoint metadata của cloud provider; khi thêm sidecar, kết nối bị chặn hoặc chuyển hướng không phù hợp, khiến ứng dụng không lấy được thông tin xác thực để khởi động."
+        resolve: "Cấu hình bỏ qua chặn outbound (exclude IP) cho địa chỉ link-local của dịch vụ metadata (như 169.254.169.254/32) cùng tùy chọn đợi proxy khởi động trước ứng dụng, hoặc ưu tiên nâng cấp sang cơ chế cấp quyền định danh Kubernetes trực tiếp lên Cloud IAM (như Workload Identity/IRSA) để loại bỏ phụ thuộc gọi qua IP metadata."
+        knowledge: "Endpoint metadata cloud dùng địa chỉ link-local đặc biệt không thuộc registry của mesh và thường được ứng dụng gọi ngay lúc khởi động; nếu bị proxy chặn khi chưa kịp đồng bộ hoặc chuyển hướng sai qua chế độ registry-only, ứng dụng sẽ thất bại ngay từ bước lấy thông tin xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Kubernetes readiness probe đi trực tiếp tới cổng ứng dụng nhưng chính sách mTLS của mesh yêu cầu kết nối có chứng chỉ; một số pod không bao giờ Ready dù tiến trình đã chạy và sidecar vẫn hoạt động."
+        resolve: "Kích hoạt tính năng viết lại probe tự động (probe rewriting) của service mesh để kubelet gửi yêu cầu health check qua cổng riêng trên sidecar thay vì gọi thẳng vào cổng ứng dụng đang khóa mTLS, hoặc tách cổng health check riêng nếu chính sách bảo mật cho phép miễn mTLS cục bộ cho đường probe."
+        knowledge: "Kubelet chạy trên node không có sidecar và không sở hữu chứng chỉ mTLS của mesh; khi mTLS STRICT buộc mọi kết nối tới cổng ứng dụng phải có chứng chỉ hợp lệ mà không có cơ chế chuyển tiếp probe, toàn bộ kiểm tra sức khỏe từ kubelet sẽ bị từ chối và Pod không thể chuyển sang Ready."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một hệ thống đồng bộ message qua TCP kết nối kéo dài nhiều giờ; khi áp dụng policy route và drain trong mesh, các kết nối cũ vẫn giữ cấu hình trước đó trong khi kết nối mới dùng cấu hình vừa triển khai."
+        resolve: "Thiết lập thời gian sống tối đa cho kết nối (max connection duration) hoặc cơ chế tái kết nối định kỳ ở tầng ứng dụng/client để buộc socket dài hạn làm mới theo chu kỳ; khi thực hiện rolling drain hoặc chuyển dịch tải, cần phối hợp đóng kết nối có kiểm soát ở lớp giao thức ứng dụng thay vì chờ proxy tự chuyển hướng kết nối TCP đang mở."
+        knowledge: "Quyết định chọn tuyến đường và endpoint ở lớp L4 chỉ diễn ra một lần duy nhất lúc khởi tạo kết nối TCP mới; các socket TCP kéo dài nhiều giờ tiếp tục giữ nguyên kết nối tới upstream cũ nên mọi thay đổi trọng số route hay cấu hình mới chỉ tác động lên các kết nối tạo sau thời điểm cập nhật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Multi-Cluster, Diễn tập DR, Đồng bộ Policy và Phóng đại tải nhiều hop"
+    cases:
+      - index: 0
+        situation: "Nhóm triển khai service mesh ở hai cluster với cùng tên service và namespace nhưng danh tính workload khác nhau; một policy cho phép caller theo tên dịch vụ không còn phản ánh chính xác vùng và cụm nguồn."
+        resolve: "Thiết lập Trust Domain riêng hoặc định danh ServiceAccount phân biệt theo từng cụm trong cấu hình multi-cluster, đồng thời cập nhật AuthorizationPolicy dựa trên đầy đủ danh tính mật mã (principals gắn với trust domain/cụm nguồn cụ thể) thay vì dựa vào tên dịch vụ hoặc giả định đồng nhất qua hai cụm."
+        knowledge: "Trùng tên namespace và tên service giữa các cluster là thực tế phổ biến trong triển khai đa cụm; nếu chính sách phân quyền không phân tách rõ nguồn gốc theo định danh mật mã cấp cụm/workload, quyền truy cập có thể bị cấp nhầm cho dịch vụ trùng tên ở cụm khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong diễn tập thảm họa, cluster chính bị mất hoàn toàn và traffic chuyển sang cluster dự phòng; control plane và hệ thống cấp chứng chỉ dự phòng chưa sẵn sàng, nên các pod được tạo mới không thiết lập được mTLS dù backend có dữ liệu khôi phục."
+        resolve: "Bổ sung vào quy trình DR yêu cầu kiểm tra và đảm bảo control plane cùng hệ thống CA/Intermediate CA (dùng chung Trust Root hợp lệ) tại cụm dự phòng luôn ở trạng thái sẵn sàng trước khi phục hồi workload và chuyển hướng traffic; thực hiện diễn tập định kỳ xác minh khả năng cấp phát chứng chỉ độc lập của cụm dự phòng."
+        knowledge: "Chứng chỉ mTLS của Pod mới tạo phụ thuộc hoàn toàn vào hạ tầng control plane và CA đang hoạt động tại thời điểm khởi sinh Pod; trong sự cố thảm họa, việc khôi phục dữ liệu và ứng dụng sẽ vô nghĩa nếu thiếu lớp cấp danh tính và cấu hình xDS khiến mọi giao tiếp nội bộ bị chặn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Control plane phục hồi sau sự cố nhưng vẫn phân phối danh sách endpoint chứa pod đã bị xóa; một nhóm sidecar kết nối lại nhận cấu hình chậm và báo lỗi cho đến khi đồng bộ endpoint hoàn chỉnh."
+        resolve: "Kiểm tra cơ chế đồng bộ khởi động của control plane để chắc chắn đã nạp đủ cache Endpoints/EndpointSlices mới nhất từ Kubernetes API trước khi phục vụ xDS, áp dụng jitter khi proxy kết nối lại để tránh bão đồng bộ, và kích hoạt outlier detection trên data plane nhằm tự loại tạm thời các IP pod chết trong lúc chờ cập nhật."
+        knowledge: "Sau khi phục hồi từ sự cố, control plane cần thời gian đồng bộ lại toàn bộ trạng thái cụm từ Kubernetes API và đẩy lại cấu hình xuống hàng loạt proxy kết nối lại cùng lúc; trong khoảng trễ chuyển tiếp này, danh sách endpoint cũ làm proxy gọi nhầm vào những Pod đã bị xóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm vận hành áp dụng policy chặn mọi request giữa namespace theo giờ bảo trì, nhưng cấu hình được đẩy tới từng proxy không cùng thời điểm; trong một khoảng ngắn, một số đường đi bị chặn còn đường khác vẫn hoạt động."
+        resolve: "Chèn một khoảng thời gian đệm (propagation buffer) sau khi áp dụng policy và xác minh trạng thái đồng bộ cấu hình đạt 100% proxy trước khi thực thi các bước bảo trì nhạy cảm; nếu cần cắt lưu lượng đồng loạt tức thời không có độ trễ lan truyền, thực hiện chặn tại điểm biên tập trung hoặc kết hợp cơ chế bảo trì từ phía ứng dụng."
+        knowledge: "Việc phân phối chính sách từ control plane xuống toàn bộ proxy trong mesh tuân theo mô hình nhất quán cuối cùng (eventual consistency) qua kết nối bất đồng bộ; do đó luôn có độ trễ lệch pha giữa các proxy khi tiếp nhận luật mới chứ không thay đổi trạng thái nguyên tử trên toàn cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng A gọi B qua mesh, B lại gọi C qua mesh và C trả lỗi 503; khi mesh retry ở nhiều hop, lượng request đến C tăng theo cấp số và hệ thống không còn đủ tài nguyên phục vụ request mới."
+        resolve: "Ngắt vòng khuếch đại retry bằng cách chỉ cho phép retry ở tầng biên ngoài cùng hoặc tại hop trực tiếp trước điểm lỗi nhất thời (tắt retry trên các tầng trung gian A→B khi B→C đã retry), áp dụng retry budget và circuit breaker trên tuyến tới C để từ chối nhanh khi C quá tải."
+        knowledge: "Khi chuỗi dịch vụ sâu N hop đều bật retry R lần độc lập trước lỗi 503, số request tới dịch vụ cuối chuỗi tăng theo cấp số nhân (1 + R)^N; hiệu ứng khuếch đại tải nhiều hop này nhanh chóng vắt kiệt tài nguyên của dịch vụ gốc lỗi và kéo sập toàn chuỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm phát triển định tuyến traffic tới endpoint địa phương để đáp ứng yêu cầu dữ liệu không rời khu vực; khi failover, một số request được gửi sang vùng dự phòng nằm ngoài phạm vi được phép do policy placement chưa được xác minh."
+        resolve: "Vô hiệu hóa failover tự động vượt vùng địa lý trong cấu hình locality load balancing đối với các dịch vụ có ràng buộc chủ quyền dữ liệu (chỉ cho phép failover giữa các zone trong cùng một region hợp lệ), kết hợp NetworkPolicy/firewall chặn cứng lưu lượng liên vùng và kiểm thử kịch bản sự cố vùng trước khi nghiệm thu."
+        knowledge: "Tính năng locality failover mặc định ưu tiên tính sẵn sàng của dịch vụ bằng cách đẩy lưu lượng sang khu vực dự phòng kế tiếp khi vùng cục bộ lỗi; nếu không khóa phạm vi vùng đích trong cấu hình mesh và tầng mạng, yêu cầu tuân thủ địa điểm lưu trữ xử lý dữ liệu có thể bị vi phạm trong lúc sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội triển khai policy chỉ cho service thanh toán gọi dịch vụ quản lý khóa, nhưng sidecar của service quản lý khóa chưa được inject vì namespace cấu hình sai; các request tiếp cận backend không qua kiểm tra danh tính như dự kiến."
+        resolve: "Gắn đúng nhãn bật sidecar injection cho namespace chứa dịch vụ quản lý khóa và rollout lại pod để cài proxy đích, đồng thời bật mTLS STRICT và bổ sung Kubernetes NetworkPolicy chỉ cho phép nguồn từ pod thanh toán truy cập vào pod quản lý khóa nhằm đảm bảo lớp bảo vệ kép."
+        knowledge: "Chính sách mTLS và AuthorizationPolicy chiều vào được thực thi tại sidecar của workload nhận; nếu bản thân workload đích không có sidecar, không có thành phần proxy nào đứng ra xác thực chứng chỉ hay kiểm tra quyền, khiến toàn bộ chính sách bảo vệ viết cho dịch vụ đó bị vô hiệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 14
+    groupName: "Gỡ bỏ Mesh, GitOps Drift, CNI, Cron Job ngắn hạn và Hệ thống Legacy"
+    cases:
+      - index: 0
+        situation: "Nhóm tiến hành loại bỏ mesh để giảm overhead nhưng chỉ tắt sidecar injection cho pod mới; một thời gian sau, lưu lượng giữa pod có proxy và pod không proxy gặp lỗi vì policy mTLS strict vẫn được giữ nguyên."
+        resolve: "Thực hiện quy trình gỡ bỏ mesh theo trình tự hai bước an toàn: trước tiên chuyển toàn bộ PeerAuthentication từ STRICT sang PERMISSIVE (hoặc DISABLE) và gỡ bỏ các AuthorizationPolicy dựa trên mTLS trong lúc kiểm tra không phát sinh lỗi kết nối; sau khi proxy đã chấp nhận plaintext mới tắt injection, rollout lại các workload để tháo sidecar rồi dọn dẹp control plane."
+        knowledge: "Trong giai đoạn chuyển tiếp gỡ mesh, cụm chắc chắn tồn tại song song pod còn proxy và pod đã bỏ proxy; giữ nguyên mTLS STRICT khiến các pod không còn sidecar gửi kết nối plaintext và bị các pod còn sidecar từ chối ngay lập tức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Khi triển khai cấu hình mesh qua GitOps, một người sửa trực tiếp route trong dashboard để xử lý sự cố; lần reconcile kế tiếp đưa route về trạng thái cũ và lỗi tái xuất hiện dù thao tác sửa trước đó đã có tác dụng."
+        resolve: "Chuẩn hóa quy trình xử lý sự cố theo GitOps: hạn chế quyền chỉnh sửa trực tiếp tài nguyên mesh trên cluster ở production, mọi thay đổi khẩn cấp cần được commit qua nhánh hotfix vào kho Git (hoặc nếu buộc phải sửa nóng trên cluster thì tạm dừng auto-sync có kiểm soát thời gian và hợp nhất ngay thay đổi về Git)."
+        knowledge: "Bộ điều khiển GitOps liên tục đối chiếu trạng thái cụm với cấu hình khai báo trong Git và tự động ghi đè mọi sửa đổi thủ công (configuration drift) để bảo đảm tính nhất quán; sửa trực tiếp trên dashboard chỉ tồn tại tạm thời tới chu kỳ reconcile tiếp theo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội vận hành dùng một namespace để thử nghiệm policy fault injection nhưng cấu hình chọn workload bằng label app chung trên nhiều namespace; traffic production ở service có cùng label cũng bị tăng độ trễ ngoài ý muốn."
+        resolve: "Gỡ ngay rule fault injection bị tràn phạm vi, ràng buộc chặt phạm vi phát tán của tài nguyên định tuyến bằng trường exportTo giới hạn trong đúng namespace thử nghiệm (.) và gắn selector hoặc tên host đầy đủ kèm namespace riêng cho môi trường thử nghiệm; bổ sung kiểm tra CI/CD ngăn chặn cấu hình thử nghiệm export toàn cụm."
+        knowledge: "Một số tài nguyên định tuyến của mesh mặc định có phạm vi ảnh hưởng trên toàn mesh nếu không giới hạn trường exportTo hoặc dùng tên dịch vụ không kèm namespace; sử dụng bộ chọn nhãn chung chung có thể khiến chính sách thử nghiệm lan sang các namespace production có cùng nhãn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong đợt nâng cấp mạng bằng CNI, cấu hình redirect lưu lượng tới proxy không tương thích với một nhóm node; pod trên các node đó không truy cập được service trong khi pod trên node chưa nâng cấp hoạt động bình thường."
+        resolve: "Tạm dừng rollout nâng cấp CNI trên các node còn lại (cô lập và rút tải khỏi nhóm node lỗi nếu cần khôi phục nhanh), kiểm tra xung đột phiên bản CNI, chế độ iptables/nftables hoặc eBPF hook giữa plugin mạng mới với cơ chế chặn lưu lượng của mesh, sau đó điều chỉnh cấu hình hoặc nâng cấp đồng bộ mesh CNI theo đúng ma trận tương thích."
+        knowledge: "Data plane của service mesh phụ thuộc vào cơ chế chuyển hướng gói tin ở tầng mạng của node (init container iptables hoặc mesh CNI plugin); khi bản nâng cấp CNI của cluster thay đổi cấu trúc chuỗi định tuyến mạng hoặc quyền hạn kernel mà mesh chưa hỗ trợ, lưu lượng pod trên các node đó sẽ bị đứt gãy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một workload cron khởi động chỉ vài giây để gửi dữ liệu rồi thoát; proxy sidecar cần thời gian nhận cấu hình và có thể giữ pod chưa kết thúc, làm thời gian job thực tế tăng mạnh so với không dùng mesh."
+        resolve: "Tắt sidecar injection cho các CronJob ngắn hạn nếu không cần chính sách L7 của mesh (dùng NetworkPolicy để kiểm soát truy cập mạng), hoặc nếu bắt buộc đi qua mesh thì bật cơ chế chờ proxy sẵn sàng khi khởi động kết hợp gọi endpoint kết thúc sidecar (như /quitquitquit) ngay khi container tác vụ hoàn tất xử lý."
+        knowledge: "Sidecar proxy là tiến trình chạy liên tục giống dịch vụ nền chứ không tự thoát theo container chính; Kubernetes chỉ đánh dấu Pod Job hoàn thành khi mọi container đều kết thúc, nên nếu thiếu cơ chế ra hiệu tắt sidecar hoặc không loại trừ injection, vòng đời job ngắn hạn bị kéo dài đáng kể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm kiểm tra khả năng chịu lỗi bằng cách tắt control plane và bắn tải hiện tại; bài thử cho kết quả tốt nhưng khi thêm service mới và scale pod trong lúc mất control plane, một số request bắt đầu thất bại."
+        resolve: "Mở rộng bộ kịch bản kiểm thử chịu lỗi bao gồm cả các biến động động lực học trong lúc mất control plane (như scale out pod, tạo dịch vụ mới, hết hạn chứng chỉ), thiết lập quy trình tạm dừng triển khai/scale khi control plane mất kết nối, và triển khai control plane đa replica phân tán failure domain để nâng độ sẵn sàng."
+        knowledge: "Data plane chỉ chịu đựng được sự cố mất control plane đối với tập endpoint và cấu hình đã lưu đệm trước đó; mọi thay đổi cấu trúc động như khởi tạo Pod mới, quảng bá service mới hay xoay vòng chứng chỉ đều phụ thuộc trực tiếp vào control plane nên bài thử tải tĩnh dễ che khuất rủi ro này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một tổ chức muốn quan sát tất cả request nhưng có ứng dụng legacy chạy trên máy ảo ngoài Kubernetes; việc thu thập trace tại mesh chỉ bao phủ các pod đã tham gia nên báo cáo end-to-end thiếu những hop đi qua hệ thống legacy."
+        resolve: "Mở rộng tầm quan sát ra ngoài cụm bằng cách gắn instrumentation OpenTelemetry trực tiếp vào ứng dụng legacy trên máy ảo (hoặc onboard máy ảo vào mesh thông qua sidecar mở rộng/gateway), đồng thời bảo đảm ứng dụng legacy chuyển tiếp đầy đủ các header trace context chuẩn để nối liền toàn bộ hành trình end-to-end trên dashboard."
+        knowledge: "Service mesh chỉ tự động tạo span và telemetry tại các điểm có proxy thuộc data plane đi qua; những hop nằm trên máy ảo legacy ngoài cụm sẽ tạo ra khoảng trống trên sơ đồ phân tán nếu không được gắn bộ thu thập độc lập hoặc kết nối vào mạng lưới proxy của mesh."
+        answer: ""
+        readmeRelated:
+          anchorList: []

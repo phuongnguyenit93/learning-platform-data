@@ -1,0 +1,847 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Tư duy chẩn đoán dựa trên bằng chứng và đối chiếu tín hiệu"
+    cases:
+      - index: 0
+        situation: "Một API đặt hàng ghi nhận tỷ lệ lỗi tăng từ 0,2% lên 7% trong 20 phút, nhưng dashboard CPU và bộ nhớ của service vẫn bình thường; các log lỗi đến từ ba loại HTTP status khác nhau và chưa có biểu đồ chia theo endpoint."
+        resolve: "Phân tách ngay log và metric lỗi theo từng endpoint, mã trạng thái HTTP (4xx so với 5xx) và các phụ thuộc hạ lưu (DB, cổng thanh toán, dịch vụ kho) trong cửa sổ 20 phút đó để xác định nhóm lỗi tập trung vào một endpoint/dependency cụ thể hay toàn dịch vụ. Bổ sung bảng phân tích error rate theo route và dependency vào dashboard trực chiến."
+        knowledge: "CPU và RAM bình thường chỉ cho thấy tiến trình không bị bão hòa tính toán cục bộ, không loại trừ lỗi nghiệp vụ, lỗi phụ thuộc ngoài hoặc hết connection pool; tổng hợp lỗi ở cấp toàn service che khuất nguyên nhân gốc khi không tách theo endpoint và mã trạng thái."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Khách hàng ở khu vực miền Trung phản ánh màn hình thanh toán chậm vào buổi tối, trong khi số liệu latency gộp của toàn hệ thống vẫn dưới SLO; nhóm trực chưa phân biệt lưu lượng theo vùng, phiên bản ứng dụng và loại kết nối."
+        resolve: "Bổ sung các chiều phân tách (dimensions) theo vùng địa lý, ISP, phiên bản client/app và loại mạng trong metric/RUM/log thanh toán, đồng thời đối chiếu phân bố độ trễ p95/p99 riêng cho lưu lượng từ miền Trung trong khung giờ tối. Khoanh vùng lỗi thuộc PoP CDN, đường truyền ISP hay phiên bản app đang rollout ở khu vực đó."
+        knowledge: "Số liệu SLO gộp toàn hệ thống có thể bị chi phối bởi lưu lượng lớn từ các khu vực bình thường, làm mờ hoàn toàn sự suy giảm nghiêm trọng tại một phân khúc nhỏ (hiện tượng che lấp trung bình); phân cắt đa chiều là điều kiện bắt buộc để phát hiện lỗi cục bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ báo lỗi ngay sau khi deploy nhưng request chạy lại thành công; báo cáo sự cố chỉ ghi thời gian phát hành mà chưa đối chiếu thời điểm thay đổi cấu hình, tăng replica và biến động lưu lượng."
+        resolve: "Dựng lại timeline hợp nhất ghép các sự kiện triển khai (rollout start/ready, thay đổi ConfigMap/Secret, sự kiện HPA scale, kết thúc pod cũ) lên cùng trục thời gian với biểu đồ lỗi và log; kiểm tra đặc biệt quá trình khởi động nguội (warm-up/readiness) và graceful shutdown khi thay thế pod để xử lý triệt để lỗi giao thời lúc deploy."
+        knowledge: "Chẩn đoán sự cố liên quan phát hành đòi hỏi đối chiếu tương quan thời gian đa nguồn (deployment events, config changes, autoscaling và traffic); lỗi xảy ra tức thời khi deploy rồi tự hết thường xuất phát từ pod chưa warm-up kịp nhận tải hoặc pod cũ bị cắt ngang kết nối khi drain."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Người dùng báo không tạo được đơn, còn hệ thống giám sát chỉ báo tỷ lệ HTTP 2xx cao; một số response 200 chứa mã lỗi nghiệp vụ trong JSON mà metric proxy không phân biệt được."
+        resolve: "Bổ sung metric cấp ứng dụng phản ánh trực tiếp kết quả giao dịch thành công/thất bại (ví dụ order_created_total gắn nhãn mã lỗi nghiệp vụ) vào dashboard SLO thay vì chỉ dựa vào HTTP status tại proxy; về chuẩn API, sửa các lỗi hệ thống hoặc từ chối xử lý trả về đúng mã 4xx/5xx chuẩn HTTP."
+        knowledge: "Proxy và load balancer chỉ nhìn được siêu dữ liệu tầng vận chuyển/HTTP (như status 200) mà không giải mã payload JSON; sử dụng HTTP 200 để bọc lỗi nghiệp vụ làm mù hệ thống giám sát hạ tầng và tạo cảm giác hệ thống khỏe mạnh giả tạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một endpoint có độ trễ trung bình 120 ms nhưng p99 vượt 9 giây vào giờ cao điểm; đội phát triển muốn tăng số pod dựa trên giá trị trung bình mà chưa có dữ liệu phân phối độ trễ theo loại request."
+        resolve: "Tạm dừng việc tăng pod theo phỏng đoán; kiểm tra heatmap/histogram phân phối độ trễ và phân tích các trace thuộc nhóm p99 (> 9 giây) để tách theo kích thước payload, tham số truy vấn, user/tenant lớn hoặc khóa DB (lock contention). Chỉ chọn giải pháp (tối ưu query, tách luồng nặng, hoặc scale) dựa trên nguyên nhân thực tế của phần đuôi phân phối."
+        knowledge: "Giá trị trung bình (mean) che giấu phân phối lệch nặng (long-tail latency): 1% request chậm 9 giây có thể chỉ do một loại truy vấn đặc thù hoặc tắc nghẽn cục bộ chứ không phải thiếu CPU toàn cụm, nên tăng replica mù quáng thường không giải quyết được p99."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Dashboard hiển thị tỷ lệ lỗi 50% trong một cửa sổ một phút nhưng chỉ có hai request, trong khi một giờ cao điểm với hàng chục nghìn request lại có 1% lỗi; hai cảnh báo bị xếp cùng mức ưu tiên."
+        resolve: "Thiết kế lại điều kiện kích hoạt cảnh báo dựa trên ngân sách lỗi (burn-rate SLO alerts) hoặc kết hợp ngưỡng tỷ lệ lỗi với ngưỡng lưu lượng tối thiểu (minimum sample volume, ví dụ tổng request > N trong cửa sổ đánh giá) và phân cấp mức độ nghiêm trọng theo tác động người dùng thực tế."
+        knowledge: "Tỷ lệ phần trăm khi mẫu số quá nhỏ dễ bị nhiễu thống kê nghiêm trọng (1/2 = 50%), gây mệt mỏi cảnh báo (alert fatigue); ngược lại 1% lỗi ở lưu lượng hàng chục nghìn request mỗi giờ ảnh hưởng tới hàng trăm giao dịch thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "API tra cứu tồn kho có throughput giảm một nửa sau bảo trì, song số request từ người dùng cũng giảm đúng thời điểm đó; đội vận hành chưa phân biệt suy giảm năng lực phục vụ với thay đổi lưu lượng đầu vào."
+        resolve: "Đối chiếu song song đồ thị RPS đầu vào, độ trễ p95/p99, tỷ lệ lỗi và độ bão hòa tài nguyên (CPU, DB connections) của dịch vụ tồn kho trước và sau bảo trì, đồng thời kiểm tra lưu lượng ở tầng frontend/gateway xem lượng người dùng giảm tự nhiên theo khung giờ hay bị chặn ở một tầng phía trước."
+        knowledge: "Throughput (RPS) giảm không đồng nghĩa dịch vụ chậm hoặc hỏng nếu tỷ lệ lỗi thấp và độ trễ ổn định; trong mô hình bốn tín hiệu vàng (Golden Signals), luôn phải đọc Throughput (Traffic) cùng với Latency, Errors và Saturation để phân biệt sụt cầu tự nhiên với nghẽn cổ chai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nhóm nhận ba cảnh báo CPU, memory và HTTP timeout của cùng service trong vòng 30 giây; mỗi người xử lý một cảnh báo riêng và chưa xác định được thứ tự các tín hiệu trong cùng chuỗi sự cố."
+        resolve: "Gom nhóm các cảnh báo liên quan vào một kênh điều phối chung và dựng dòng thời gian độ phân giải cao (từng vài giây) so sánh dấu mốc khởi phát của CPU, heap/GC, kết nối mở và HTTP timeout; xác định tín hiệu gốc kích hoạt (ví dụ tràn heap gây GC storm dẫn tới tăng CPU rồi mới kéo theo HTTP timeout) để tập trung xử lý đúng nút gốc."
+        knowledge: "Trong hệ thống phân tán, một sự cố đơn lẻ thường tạo ra cơn bão cảnh báo thứ cấp theo hiệu ứng dây chuyền; xử lý rời rạc từng triệu chứng thay vì truy tìm quan hệ nhân quả theo thứ tự thời gian khiến các thành viên sửa chồng chéo hoặc chỉ chữa phần ngọn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một ứng dụng chỉ chậm sau khi người dùng chuyển từ Wi-Fi sang 4G, nhưng bộ đo synthetic luôn chạy từ một máy trong trung tâm dữ liệu; các lần kiểm thử hiện tại chưa đại diện cho đường mạng thực tế."
+        resolve: "Triển khai thu thập Real User Monitoring (RUM) từ ứng dụng người dùng cuối gắn kèm thuộc tính loại kết nối (Wi-Fi/4G/5G), kích thước payload và thời gian các pha mạng, đồng thời bổ sung synthetic probe từ mạng di động/nhiều ISP thực tế hoặc giả lập suy hao/RTT cao (network shaping) khi tái hiện."
+        knowledge: "Synthetic monitoring từ trung tâm dữ liệu có băng thông lớn, RTT cực thấp và không qua mạng di động/CGNAT nên không thể phản ánh vấn đề kích thước payload, số lượt round-trip (TLS/TCP) hay mất gói đặc thù của người dùng di động 4G."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Trong một đợt lỗi phân tán, log database ghi UTC, log ứng dụng ghi giờ Việt Nam và một node Kubernetes lệch đồng hồ 90 giây; các sự kiện của cùng trace có timestamp dường như đảo thứ tự."
+        resolve: "Chuẩn hóa toàn bộ nguồn log và telemetry trên mọi tầng (database, ứng dụng, hạ tầng mạng) xuất timestamp theo chuẩn UTC (ISO 8601) và kiểm tra ép đồng bộ NTP/chrony trên tất cả node Kubernetes; trong cuộc điều tra hiện tại, quy đổi chênh lệch múi giờ (+7h) và sai số 90 giây trước khi dựng timeline sự cố."
+        knowledge: "Việc tái dựng chuỗi nhân quả trong hệ thống phân tán phụ thuộc hoàn toàn vào tham chiếu thời gian thống nhất; lệch múi giờ và clock skew giữa các máy chủ khiến nhật ký sự kiện mất tính thứ tự, dẫn tới suy đoán sai hướng lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một nhóm đánh giá hiệu quả sửa lỗi chỉ bằng việc không còn alert trong năm phút, trong khi lưu lượng tại thời điểm kiểm tra thấp hơn 90% so với lúc sự cố xảy ra."
+        resolve: "Không đóng sự cố dựa trên khoảng lặng ngắn lúc thấp tải; thực hiện kiểm chứng dưới mức tải tương đương giờ cao điểm (qua bài load test có kiểm soát, theo dõi sát hệ thống vào khung giờ cao điểm kế tiếp) và kiểm tra cả các chỉ số bão hòa ngầm (queue depth, GC, connection pool, consumer lag) trước khi kết luận đã khắc phục triệt để."
+        knowledge: "Nhiều sự cố về tắc nghẽn tài nguyên hoặc contention chỉ bộc lộ vượt ngưỡng khi lưu lượng đạt mức đỉnh; sự im lặng của cảnh báo trong 5 phút lúc lưu lượng giảm 90% chỉ chứng minh lỗi không kích hoạt ở mức tải thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Sau khi bật tính năng cache, số lần truy vấn database giảm rõ rệt nhưng p99 của API không cải thiện; trace của một số request chậm vẫn có thời gian chờ trước khi logic nghiệp vụ bắt đầu."
+        resolve: "Phân tích chi tiết các span đầu tiên của những trace p99 chậm (trước khi vào logic xử lý chính) để tìm nút thắt thực sự như hàng đợi thread pool HTTP, chờ lấy kết nối tại proxy/ingress, TLS handshake hoặc GC pause; xử lý đúng điểm nghẽn trước handler thay vì tiếp tục tối ưu lớp database."
+        knowledge: "Theo định luật Amdahl trong tối ưu hiệu năng, tối ưu một thành phần không nằm trên đường găng của phần đuôi phân phối (critical path của p99) sẽ không cải thiện độ trễ tổng thể; distributed tracing giúp định vị chính xác chặng nào chiếm phần lớn thời gian chờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Metrics, độ trễ phân vị và thiết lập cảnh báo"
+    cases:
+      - index: 0
+        situation: "Prometheus ngừng scrape một số pod sau khi đổi nhãn ServiceMonitor, khiến biểu đồ CPU xuất hiện khoảng trống; đội trực nhầm giá trị không thu thập được với việc CPU thực sự bằng không."
+        resolve: "Kiểm tra trang Targets của Prometheus và selector của ServiceMonitor để khôi phục ngay khớp nhãn scrape với các Pod mới, đồng thời cấu hình dashboard phân biệt rõ dữ liệu rỗng (no data / gap) với giá trị 0 thực tế và đặt cảnh báo dựa trên metric up == 0 hoặc absent() cho dịch vụ trọng yếu."
+        knowledge: "Khoảng trống dữ liệu (missing data) trong hệ thống time-series báo hiệu lỗi thu thập telemetry (mất target, đổi nhãn, hỏng exporter) chứ không phải giá trị đo bằng 0; nhầm lẫn hai trạng thái này tạo ra điểm mù hoàn toàn khi sự cố xảy ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một counter số request của service giảm từ 500.000 về 0 ngay khi pod restart; dashboard tính chênh lệch thô giữa hai mẫu tạo giá trị âm và phát cảnh báo lưu lượng bất thường."
+        resolve: "Sửa biểu thức truy vấn PromQL/dashboard từ phép trừ thô sang dùng hàm rate() hoặc increase() chuyên dụng cho kiểu dữ liệu Counter, vì các hàm này tự động phát hiện điểm reset về 0 khi pod restart và tính toán đúng tốc độ tăng trưởng."
+        knowledge: "Counter trong hệ thống metric là bộ đếm tăng đơn điệu theo vòng đời tiến trình và chắc chắn bị đặt lại về 0 mỗi khi tiến trình khởi động lại; lấy hiệu trực tiếp giữa hai điểm dữ liệu sẽ cho kết quả âm sai lệch mỗi lần deploy hoặc crash."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Metric lỗi HTTP được gắn nhãn theo request_id và user_id; số series tăng hàng triệu sau một tuần khiến backend lưu metric tốn bộ nhớ, còn lượng request thực tế gần như không đổi."
+        resolve: "Loại bỏ ngay các nhãn có miền giá trị vô hạn (high cardinality) như request_id, user_id ra khỏi định nghĩa metric, chỉ giữ các nhãn có tập giá trị hữu hạn và nhỏ (endpoint template, status_class, method); chuyển nhu cầu truy vết theo request_id hoặc user_id sang structured logs hoặc distributed tracing."
+        knowledge: "Hệ thống lưu trữ metric chuỗi thời gian (TSDB) tạo một series độc lập trong bộ nhớ và chỉ mục cho mỗi tổ hợp giá trị label duy nhất; gắn định danh có số lượng biến động theo từng người dùng/giao dịch gây bùng nổ cardinality và làm suy sụp bộ nhớ backend metric."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội vận hành lấy trung bình các giá trị p95 từ từng pod để suy ra p95 toàn hệ thống; khi một pod nhận lưu lượng gấp mười lần pod khác, kết quả tổng hợp không phản ánh đúng các request thực tế."
+        resolve: "Ngừng tính trung bình cộng các giá trị quantile đã tổng hợp sẵn từ từng pod; thay vào đó xuất metric dạng histogram bucket (hoặc native histogram/DDSketch), cộng tổng các bucket trên toàn bộ pod trong PromQL (sum by (le) (rate(..._bucket[5m]))) rồi mới áp dụng hàm histogram_quantile(0.95, ...) ở bước cuối cùng."
+        knowledge: "Phân vị (percentile/quantile) không có tính chất cộng tính hoặc lấy trung bình tuyến tính (non-aggregatable): trung bình các p95 của từng máy làm mất trọng số lưu lượng thực tế và cho kết quả sai lệch nghiêm trọng khi tải phân bố không đều."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một API báo latency 90 ms trong histogram còn log client ghi 2 giây; metric server chỉ đo thời gian handler mà không tính DNS, chờ kết nối và thời gian truyền body về thiết bị."
+        resolve: "Đo bổ sung telemetry ở cả hai phía (client-side RUM/SDK timing gồm DNS, TCP, TLS, TTFB, download và metric tại edge proxy/ingress) để đặt cạnh histogram nội tại của ứng dụng server, từ đó nhận diện 1,9 giây chênh lệch nằm ở tầng mạng, kết nối hay truyền tải payload."
+        knowledge: "Điểm đặt bộ đếm (vantage point) quyết định phạm vi thời gian được đo: server metric chỉ phản ánh thời gian từ khi handler bắt đầu chạy tới lúc đẩy xong vào buffer socket server, hoàn toàn bỏ qua độ trễ mạng, bắt tay TLS và tốc độ mạng của client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Trong một dashboard, số request lỗi tăng sau khi bật retry tự động; bộ đếm tại sidecar tính từng attempt, còn bộ đếm ở ingress tính mỗi request của người dùng một lần."
+        resolve: "Tách rõ hai biểu đồ và định nghĩa chỉ số trên dashboard: một nhóm đo trải nghiệm người dùng cuối tại tầng biên (logical user requests tại ingress) và một nhóm đo tải nội bộ giữa các dịch vụ (attempt requests tại sidecar kèm tỷ lệ retry amplification), tránh gộp chung hai mẫu số khác nhau."
+        knowledge: "Khi bật retry ở các hop trung gian, một yêu cầu duy nhất từ người dùng có thể tạo ra nhiều attempt gọi lại nội bộ; hiểu sai định nghĩa điểm đếm giữa các lớp quan sát dễ dẫn tới tính sai tỷ lệ lỗi thực tế của người dùng hoặc bỏ sót hiện tượng retry storm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một histogram latency có bucket lớn nhất là 1 giây nhưng nhiều request kéo dài 30 giây; biểu đồ quantile ước lượng từ bucket không giải thích được đuôi độ trễ quan sát ở log."
+        resolve: "Điều chỉnh lại danh sách ranh giới bucket (le) của histogram bao phủ dải độ trễ thực tế tới mức timeout tối đa (ví dụ thêm các mốc 2s, 5s, 10s, 20s, 35s) hoặc chuyển sang dùng native/exponential histogram nếu backend hỗ trợ; trong lúc chờ deploy bộ bucket mới, đối chiếu trực tiếp phần đuôi qua log/trace và tổng sum/count."
+        knowledge: "Hàm histogram_quantile chỉ nội suy tuyến tính bên trong các bucket đã định nghĩa; mọi request chậm hơn ranh giới bucket lớn nhất (1 giây) đều rơi vào bucket +Inf khiến công thức ước lượng bị kẹt quanh mốc 1 giây và không thể đo được độ trễ 30 giây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một bộ xuất metric JVM chỉ thu thập mỗi 60 giây; các đợt stop-the-world GC kéo dài vài trăm mili giây xuất hiện trong log nhưng không thể hiện rõ trên đồ thị CPU lấy mẫu thưa."
+        resolve: "Rút ngắn chu kỳ scrape metric xuống 10–15 giây cho các dịch vụ nhạy cảm độ trễ, đồng thời sử dụng metric tích lũy (Counter tổng thời gian GC pause_seconds_sum và số lần pause_seconds_count kết hợp phân bố histogram/max pause trong chu kỳ) thay vì chỉ nhìn ảnh chụp tức thời (gauge) tại thời điểm lấy mẫu."
+        knowledge: "Khoảng lấy mẫu thưa (60 giây) làm mịn các gai nhọn ngắn hạn (aliasing/averaging effect) như các đợt pause GC vài trăm mili giây; các bộ đếm tích lũy tổng thời gian và số lần dừng giúp không bỏ sót sự kiện xảy ra giữa hai lần thu thập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một cảnh báo dựa vào giá trị bộ nhớ của container tăng ngay sau khi pod khởi động; biểu đồ không tách được page cache, RSS và lượng heap Java đang sử dụng."
+        resolve: "Thay thế biểu thức cảnh báo dựa trên container_memory_usage_bytes (bao gồm cả page cache có thể thu hồi) bằng container_memory_working_set_bytes (hoặc container_memory_rss) để phản ánh đúng áp lực bộ nhớ thực sự dễ gây OOMKill, đồng thời ghép thêm metric JVM heap/non-heap trên cùng dashboard để phân biệt bộ nhớ ứng dụng với cache nhân hệ điều hành."
+        knowledge: "Trong Linux cgroup, tổng bộ nhớ container tính cả page cache được hệ điều hành giữ lại khi đọc tệp/JAR và sẵn sàng giải phóng khi cần; chỉ dựa vào tổng memory usage thô dễ gây báo động giả ngay cả khi tiến trình Java không hề rò rỉ bộ nhớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Nhóm thiết lập cảnh báo CPU trên trung bình tất cả replica; một pod gặp hotspot đạt 100% CPU liên tục nhưng các pod còn lại nhàn rỗi nên cảnh báo tổng không kích hoạt."
+        resolve: "Bổ sung cảnh báo dựa trên giá trị cực đại theo từng pod (như max by (pod) (...) hoặc cảnh báo nếu bất kỳ pod nào vượt ngưỡng CPU/throttling trong X phút) bên cạnh cảnh báo trung bình toàn deployment, đồng thời điều tra nguyên nhân hotspot trên đúng pod đó (lệch phân tải kết nối dài, shard key nóng hoặc lỗi cục bộ)."
+        knowledge: "Phép trung bình trên tập nhiều replica làm loãng trạng thái bất thường của một nút đơn lẻ; nếu cân bằng tải phân phối không đều hoặc một pod bị treo vòng lặp chiếm 100% CPU, người dùng đi vào pod đó vẫn bị chậm dù trung bình cụm rất thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một dashboard gộp số lượng hàng đợi của nhiều instance bằng phép trung bình; khi một instance có hàng nghìn request chờ và những instance khác bằng không, biểu đồ tổng khiến vấn đề trông nhỏ hơn thực tế."
+        resolve: "Chuyển biểu đồ độ sâu hàng đợi (queue depth) sang hiển thị cả giá trị max và phân vị cao (hoặc tổng theo từng instance có tô nổi bật các nút vượt ngưỡng) thay vì avg(), kết hợp thiết lập cảnh báo kích hoạt trên max theo từng instance để phát hiện ngay tình trạng nghẽn cục bộ."
+        knowledge: "Các chỉ số bão hòa (saturation) như hàng đợi chờ xử lý mang tính chất cục bộ tại mỗi tiến trình; trung bình hóa giữa nút tắc nghẽn và các nút rảnh sẽ che giấu mức độ nghiêm trọng của sự cố nghẽn một phần (partial outage)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một chuỗi metric tồn tại trong staging nhưng biến mất tại production sau khi thêm relabeling; log ứng dụng và traffic vẫn có nhưng cảnh báo phụ thuộc metric đó không còn hoạt động."
+        resolve: "Kiểm tra quy tắc metric_relabel_configs và relabel_configs trong cấu hình Prometheus production (đặc biệt các action drop/keep và regex lọc nhãn) để khôi phục chuỗi metric bị lọc nhầm, đồng thời thêm rule cảnh báo phụ (meta-monitoring / dead-man switch hoặc absent()) phát hiện ngay khi một chuỗi metric trọng yếu biến mất khỏi TSDB."
+        knowledge: "Cấu hình relabeling sai ở Prometheus có thể âm thầm xóa bỏ chuỗi metric trước khi ghi vào cơ sở dữ liệu; nếu thiếu giám sát tính hiện diện của metric, toàn bộ các alert dựa trên ngưỡng của metric đó sẽ không bao giờ kích hoạt khi hệ thống gặp sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một server có tải cao nhưng tỉ lệ lỗi vẫn dưới ngưỡng SLO; nhóm vận hành chưa có cảnh báo về độ trễ, độ bão hòa queue và khả năng chịu thêm lưu lượng trước chiến dịch khuyến mãi."
+        resolve: "Bổ sung nhóm cảnh báo sớm dựa trên tín hiệu bão hòa và suy giảm hiệu năng (p95/p99 latency, độ dài hàng đợi thread pool/DB pool, CPU throttling, tỷ lệ dùng capacity so với ngưỡng bão hòa) cùng bài thử stress test xác định điểm gãy thực tế trước khi bước vào chiến dịch khuyến mãi."
+        knowledge: "Tỷ lệ lỗi là chỉ báo trễ (lagging indicator) thường chỉ bùng phát khi hàng đợi đã tràn hoàn toàn và hệ thống sụp đổ theo kiểu phi tuyến; theo dõi độ bão hòa và độ trễ giúp phát hiện sớm vùng tiệm cận điểm gãy trước khi người dùng gặp lỗi 5xx."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Một cảnh báo dao động giữa OK và CRITICAL mỗi phút do ngưỡng đặt sát giá trị tải tự nhiên; trong cùng thời gian, các request của người dùng không bị ảnh hưởng rõ rệt."
+        resolve: "Tăng khoảng thời gian duy trì điều kiện trước khi phát cảnh báo (mệnh đề for trong Prometheus, ví dụ 5–10 phút), nới rộng cửa sổ tổng hợp rate() để làm mượt nhiễu ngắn hạn, áp dụng ngưỡng trễ phục hồi (hysteresis) hoặc chuyển sang cảnh báo theo tác động SLO người dùng thực tế thay vì ngưỡng tài nguyên quá nhạy."
+        knowledge: "Cảnh báo dao động liên tục (flapping alert) do đặt ngưỡng tĩnh quá sát dao động bình thường và đánh giá trên cửa sổ thời gian quá ngắn tạo ra nhiễu vận hành nghiêm trọng mà không phản ánh sự cố thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Nhóm kiểm tra hiệu năng sau một bản sửa bằng cách so thời gian phản hồi của hai ngày khác nhau; số replica, phân bố endpoint và tỷ lệ cache hit trong hai ngày lại khác đáng kể."
+        resolve: "Chuẩn hóa điều kiện so sánh trước khi đánh giá hiệu năng: đối chiếu theo từng endpoint, kiểm soát tỷ lệ cache hit, số lượng replica và mức RPS tương đương (hoặc dùng triển khai canary chạy song song trên cùng khoảng thời gian thực tế giữa bản cũ và bản mới) thay vì so sánh thô hai ngày có bối cảnh tải khác nhau."
+        knowledge: "Hiệu năng hệ thống phân tán phụ thuộc chặt vào cấu hình tải đầu vào, tỷ lệ cache hit và quy mô cụm; so sánh dữ liệu hai thời điểm thiếu kiểm soát biến nhiễu (confounding variables) dễ dẫn tới kết luận sai lệch về hiệu quả bản sửa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Thu thập, cấu trúc và khai thác Logs"
+    cases:
+      - index: 0
+        situation: "Một bộ thu log bị quá tải và drop 15% bản ghi vào giờ cao điểm; metric request từ gateway vẫn tăng đều trong khi tổng số log truy cập bị giảm, khiến báo cáo tần suất lỗi có vẻ tốt hơn."
+        resolve: "Theo dõi các metric nội bộ của log agent/collector (dropped_records, queue_full, backpressure) trên dashboard, tách việc tính tỷ lệ lỗi SLO sang sử dụng Metrics (không bị rớt theo mẫu log) và nâng năng lực bộ đệm/băng thông của pipeline thu thập log (hoặc giảm log rác cấp INFO ở giờ cao điểm)."
+        knowledge: "Hệ thống thu thập log thường chấp nhận bỏ rơi (drop) bản ghi khi bộ đệm đầy để bảo vệ ứng dụng không bị treo I/O; nếu dùng số lượng bản ghi log làm nguồn tính tỷ lệ lỗi hoặc lưu lượng, dữ liệu sẽ bị méo mó nghiêm trọng đúng vào lúc hệ thống căng thẳng nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng Java ghi log text tự do với ba cách đặt tên transaction ID; khi cần tìm hành trình của một đơn hàng, các bản ghi thuộc cùng giao dịch không thể liên kết bằng truy vấn nhất quán."
+        resolve: "Chuyển đổi định dạng log sang JSON có cấu trúc (structured logging) sử dụng một schema thống nhất toàn hệ thống, ép buộc đặt tên trường khóa chuẩn (như transaction_id, trace_id) thông qua thư viện logging chung và MDC (Mapped Diagnostic Context) để mọi dòng log phát ra đều gắn ngữ cảnh nhất quán."
+        knowledge: "Log dạng chuỗi văn bản tự do với tên trường không đồng nhất phá vỡ khả năng lập chỉ mục và truy vấn liên kết trên các công cụ tìm kiếm log; chuẩn hóa structured logging và MDC là nền tảng để truy vết giao dịch nhanh trong sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong lúc sự cố, một service ghi stack trace liên tục cho cùng exception; khối lượng log tăng gấp 40 lần và truy vấn tìm những sự kiện quan trọng khác trở nên chậm."
+        resolve: "Áp dụng cơ chế giảm nhiễu log (rate-limiting / deduplication cho các lỗi lặp lại theo chu kỳ), tránh log trọn stack trace tại nhiều tầng catch cho cùng một exception (chỉ log stack trace một lần tại tầng ranh giới xử lý lỗi cuối cùng) và dùng metric counter đếm số lần xảy ra ngoại lệ thay vì ghi lặp log."
+        knowledge: "Log storm trong sự cố không chỉ làm nghẽn băng thông đĩa/mạng và làm chậm công cụ tìm kiếm log mà còn tốn lượng lớn CPU của ứng dụng cho việc thu thập chuỗi stack trace đồng bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một đội bật log mức DEBUG cho toàn bộ HTTP body trong production để tái hiện lỗi; hệ thống lưu log chứa token, dữ liệu cá nhân và dung lượng đĩa trên node tăng nhanh."
+        resolve: "Tắt ngay chế độ log DEBUG toàn cục ở production và thực hiện xóa/xoay vòng các tệp log chứa dữ liệu nhạy cảm; áp dụng bộ lọc che giấu thông tin mật (PII/token redaction) tại tầng logging và chỉ kích hoạt ghi log chi tiết có điều kiện (dynamic log level theo request/user thử nghiệm hoặc qua distributed tracing an toàn)."
+        knowledge: "Ghi toàn bộ HTTP body ở mức DEBUG trong production vừa gây bùng nổ chi phí lưu trữ và I/O đĩa, vừa tạo ra lỗ hổng rò rỉ dữ liệu cá nhân (PII) và thông tin xác thực vào kho log tập trung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng báo lỗi database timeout nhưng log chỉ chứa thông điệp 'operation failed' mà thiếu tên thao tác, correlation ID và thời gian chờ; đội trực không biết request nào liên quan tới pool kết nối."
+        resolve: "Cải tiến log ngoại lệ tại lớp truy cập dữ liệu để ghi nhận đầy đủ ngữ cảnh chẩn đoán: correlation_id/trace_id, tên thao tác/truy vấn định danh, thời gian thực tế đã chờ trước khi timeout, trạng thái kích thước connection pool (active/idle/waiting) và tên ngoại lệ gốc (root cause exception)."
+        knowledge: "Một dòng log thiếu ngữ cảnh hành động, định danh giao dịch và thông số đo lường tại thời điểm lỗi khiến kỹ sư không thể liên kết log lỗi với trace, request cụ thể hay phân biệt timeout do lấy connection từ pool với timeout lúc chạy SQL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Log của một batch job ghi 'success' trước khi callback bất đồng bộ hoàn thành; dashboard cho thấy số job thành công cao hơn số bản ghi thực sự xuất hiện trong database."
+        resolve: "Di chuyển điểm ghi log và cập nhật metric hoàn thành công việc vào đúng bên trong nhánh callback xác nhận giao dịch đã commit thành công xuống database (hoặc tách hai sự kiện rõ ràng: job_dispatched và job_persisted), đồng thời bổ sung log rõ ràng cho các nhánh lỗi bất đồng bộ bị nuốt."
+        knowledge: "Trong lập trình bất đồng bộ, lời gọi khởi phát tác vụ trả về ngay khi tác vụ mới được đưa vào hàng đợi hoặc luồng xử lý nền; ghi nhận trạng thái thành công ngay sau lời gọi khởi tạo phản ánh sai kết quả thực thi thực tế của tác vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Trong Kubernetes, log của container trước khi restart không còn được hiển thị qua lệnh xem log mặc định; đội điều tra chỉ thấy tiến trình vừa khởi động lại và bỏ sót exception ở lần chạy trước."
+        resolve: "Sử dụng cờ --previous (kubectl logs <pod> -c <container> --previous) để đọc lại nhật ký của phiên chạy ngay trước khi container bị restart, kết hợp xem mục Last State/Reason trong kubectl describe pod (như OOMKilled hay Error exit code) và triển khai bộ thu thập log tập trung đẩy log ra ngoài node theo thời gian thực để không mất dữ liệu nếu pod bị xóa."
+        knowledge: "Lệnh kubectl logs mặc định chỉ xuất stdout/stderr của container đang chạy hiện tại; khi container crash và được kubelet tạo lại, log cũ chỉ tồn tại tạm thời trên node ở bản ghi trước đó (previous) trước khi bị xoay vòng hoặc xóa khi Pod bị reschedule."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Distributed Tracing và lan truyền ngữ cảnh"
+    cases:
+      - index: 0
+        situation: "Một service chỉ ghi log lỗi cuối cùng ở gateway, trong khi trace cho thấy request đã đi qua bốn hop; mỗi nhóm microservice không có cùng trace_id nên khó xác định hop đầu tiên bắt đầu chậm."
+        resolve: "Tích hợp truyền lan ngữ cảnh chuẩn (W3C Trace Context / OpenTelemetry) thống nhất từ gateway xuyên suốt qua cả bốn microservice và cấu hình thư viện logging tự động nhúng trace_id và span_id vào từng dòng log (log-trace correlation), giúp nhảy trực tiếp từ log lỗi tại gateway sang biểu đồ thác (waterfall) của toàn bộ 4 hop."
+        knowledge: "Sức mạnh của distributed tracing nằm ở khả năng liên kết toàn bộ các dịch vụ tham gia một yêu cầu bằng cùng một trace_id và kết nối giữa logs với traces; thiếu trace_id thống nhất làm từng dịch vụ trở thành một ốc đảo thông tin rời rạc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ gọi API đối tác bằng HTTP client bất đồng bộ nhưng không chuyển tiếp trace context; trace dừng tại request nội bộ còn log đối tác ghi một request cùng thời điểm mà không có quan hệ cha-con."
+        resolve: "Cấu hình HTTP client bất đồng bộ (hoặc bọc bộ truyền ngữ cảnh Context.current() qua các executor/thread pool bất đồng bộ trong Java) để tiêm đầy đủ header traceparent/tracestate vào mọi request đi ra ngoài và khởi tạo span client trước khi phát request; trường hợp đối tác không hỗ trợ tracing chung, ghi thêm request_id/correlation_id làm thuộc tính trên span để đối chiếu log."
+        knowledge: "Trong mô hình thực thi bất đồng bộ, ngữ cảnh trace lưu ở ThreadLocal sẽ bị mất khi tác vụ chuyển sang thread pool khác nếu không được truyền (propagate) tường minh sang executor và header HTTP outbound."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trace sampling được cấu hình chỉ lấy 1% lưu lượng thông thường; một lỗi thanh toán hiếm xảy ra khoảng 20 lần mỗi ngày và phần lớn request lỗi không có trace đầy đủ để phân tích."
+        resolve: "Áp dụng chiến lược tail-based sampling ở tầng OpenTelemetry Collector để giữ lại 100% các trace có chứa lỗi (status ERROR / HTTP 5xx) hoặc độ trễ cao bất thường, trong khi vẫn giữ tỷ lệ lấy mẫu thấp (1%) cho các giao dịch bình thường nhằm tiết kiệm chi phí lưu trữ."
+        knowledge: "Head-based sampling quyết định lấy mẫu ngay từ request đầu vào trước khi biết kết quả giao dịch; với tỷ lệ 1%, 99% các sự cố hiếm phát sinh trong ngày sẽ bị vứt bỏ ngay từ đầu mà không lưu được dấu vết phân tích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống áp dụng tail-based sampling nhưng collector bị thiếu bộ nhớ; những trace kéo dài nhiều phút thường bị mất span hoặc bị loại trước khi quyết định lấy mẫu hoàn tất."
+        resolve: "Cân đối lại tham số decision_wait và num_traces trong tail sampling processor cho tương xứng với dung lượng RAM của collector (tính theo tích của RPS x decision_wait x kích thước trung bình mỗi trace), sử dụng bộ cân bằng tải định tuyến nhất quán theo trace_id (loadbalancing exporter) phân tải sang nhiều collector và giới hạn độ dài giao dịch quá lâu hoặc dùng span link cho tác vụ bất đồng bộ dài."
+        knowledge: "Tail-based sampling buộc collector phải giữ toàn bộ các span của một trace trong RAM cho tới khi hết cửa sổ chờ decision_wait mới ra quyết định lưu hay bỏ; nếu bộ nhớ collector không đủ hoặc các span của cùng trace bị đẩy về nhiều collector khác nhau, trace dài sẽ bị cắt mảnh hoặc rớt trước khi hoàn tất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trong trace, service A mất 3 giây còn tổng duration của các span con chỉ 100 ms; phần thời gian nằm ngoài các span con chưa được instrument và đội phát triển đang quy trách nhiệm cho database."
+        resolve: "Ngừng quy trách nhiệm cho database vì span database nằm trong phần 100 ms đã đo; bổ sung instrumentation cho các đoạn code nghiệp vụ còn trống bên trong service A (hoặc chụp CPU/wall-clock profiler cho service A đúng thời điểm 3 giây đó) để tìm chính xác hàm tính toán, serialization, khóa đồng bộ hoặc GC diễn ra ở khoảng trống 2,9 giây."
+        knowledge: "Khoảng thời gian chênh lệch giữa span cha và tổng thời gian các span con (self-time / uninstrumented gap) nằm ngay bên trong tiến trình cha chứ không thuộc các hệ thống hạ lưu đã được đo span con; profiler là công cụ phù hợp nhất để soi chi tiết khoảng trống nội tại này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Trace hiển thị ba request con chạy song song, mỗi span dài 800 ms; dashboard cộng trực tiếp duration thành 2,4 giây và báo đường đi chậm hơn latency 1 giây mà người dùng quan sát."
+        resolve: "Sửa công thức tính toán thời gian trên dashboard/báo cáo bằng cách dựa vào span cha (hoặc tính hợp khoảng thời gian critical path / wall-clock overlap giữa start_time và end_time) thay vì cộng dồn thuần túy duration của các span con thực thi đồng thời."
+        knowledge: "Khi nhiều lời gọi con chạy bất đồng bộ song song (parallel fan-out), khoảng thời gian của chúng chồng lấp lên nhau trên trục thời gian thực tế; tổng thời lượng cộng dồn phản ánh tổng công sức CPU/I/O (work) chứ không phải độ trễ đầu cuối (wall-clock latency) mà người dùng chờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một chuỗi trace đi qua message broker, nhưng consumer tạo trace gốc mới khi xử lý sự kiện; việc xác định độ trễ từ lúc publish đến khi dữ liệu được cập nhật không thực hiện được bằng trace hiện tại."
+        resolve: "Tiêm trace context của producer vào thuộc tính/header của message khi đẩy lên broker, và tại consumer trích xuất context đó để tạo span con hoặc gắn Span Link (nối tới context của producer) thay vì khởi tạo một trace gốc tách rời; đo khoảng cách từ thời điểm publish tới thời điểm xử lý xong qua timestamp hoặc metric queueing delay."
+        knowledge: "Truyền tải bất đồng bộ qua message broker ngắt kết nối HTTP đồng bộ giữa producer và consumer; nếu không nhúng và trích xuất trace context qua metadata của message, hệ thống tracing xem quá trình tiêu thụ message là một giao dịch hoàn toàn độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Service A gọi B bằng gRPC rồi B gửi sự kiện tới worker C; log có cùng mã đơn hàng nhưng span tại worker C xuất hiện sau vài phút mà không có quan hệ link tới giao dịch ban đầu."
+        resolve: "Khi B đẩy sự kiện vào hàng đợi cho tác vụ nền xử lý trễ hàng phút tại C, truyền kèm trace context của B trong payload/header sự kiện để worker C tạo một root span mới có gắn Span Link trỏ về SpanContext của B (và lưu chung thuộc tính order_id), giúp hiển thị liên kết nhân quả mà không tạo một trace kéo dài hàng phút làm tràn bộ nhớ sampler."
+        knowledge: "Với tác vụ bất đồng bộ có độ trễ hàng phút hoặc xử lý theo lô (batch consumer), sử dụng Span Link tốt hơn quan hệ parent-child trực tiếp vì vừa giữ được liên kết truy vết giữa các giao dịch vừa tránh tạo ra các cây trace sống quá lâu gây khó hiển thị và tràn collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Hệ thống tracing dùng tên span bao gồm ID sản phẩm trong URL; số operation name tăng rất nhanh khiến giao diện thống kê endpoint khó nhóm các request cùng loại."
+        resolve: "Cập nhật cấu hình instrumentation (HTTP server framework / OpenTelemetry semantic conventions) đặt tên span theo mẫu route chuẩn hóa (ví dụ GET /products/{id} thay vì GET /products/12345), đồng thời đưa giá trị cụ thể của ID sản phẩm vào một span attribute riêng (như product.id) để phục vụ lọc chi tiết khi cần."
+        knowledge: "Tên span (operation name) được dùng làm khóa nhóm khi thống kê độ trễ và lưu lượng theo endpoint; nhúng các giá trị động có độ phân giải cao như ID bản ghi vào tên span làm phân mảnh dữ liệu thống kê và gây quá tải bộ lập chỉ mục của backend tracing."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một bộ sưu tập trace có các span timestamp âm so với parent vì hai node lệch đồng hồ; đội điều tra tưởng có lỗi truyền ngược thời gian dù tổng duration được đo bằng đồng hồ monotonic riêng."
+        resolve: "Kiểm tra đồng bộ thời gian NTP/chrony trên các node gây lệch timestamp, áp dụng bộ điều chỉnh hiển thị clock skew trong backend tracing nếu có, và dùng giá trị duration nội tại của từng span (tính bằng đồng hồ monotonic trên từng máy) để đánh giá hiệu năng chính xác thay vì lấy hiệu giữa start_time trên hai máy khác nhau."
+        knowledge: "Độ dài mỗi span đơn lẻ trên cùng một máy được tính bằng đồng hồ monotonic nên chính xác và không bao giờ âm, nhưng mốc thời gian bắt đầu giữa parent và child nằm trên hai máy khác nhau dựa vào đồng hồ tường (wall-clock) nên dễ xuất hiện chồng lấn âm khi có clock skew."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "API p99 tăng sau khi nâng cấp nhưng trace của các request thành công vẫn ngắn; các request timeout bị mất trace vì tiến trình chết trước khi exporter gửi batch span."
+        resolve: "Kiểm tra nguyên nhân khiến tiến trình chết đột ngột (như OOMKill hoặc crash) kết hợp thêm hook shutdown gọi forceFlush() trên TracerProvider khi nhận SIGTERM, giảm kích thước/thời gian chờ của BatchSpanProcessor hoặc kết hợp ghi log/metric ngay lúc request vượt ngưỡng timeout để vẫn còn dữ liệu định vị dù tiến trình gặp sự cố trước khi xả batch."
+        knowledge: "SDK tracing thường gom span vào bộ đệm bất đồng bộ (BatchSpanProcessor) để gửi định kỳ nhằm giảm overhead mạng; nếu tiến trình bị giết đột ngột (SIGKILL/OOMKilled) hoặc không xả bộ đệm lúc tắt, chính những trace của các request đang kẹt lỗi lại bị mất trước khi rời khỏi bộ nhớ tiến trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "OpenTelemetry Collector bị lỗi kết nối với backend lưu trữ trace trong 15 phút; ứng dụng tiếp tục xử lý bình thường nhưng dashboard mất dấu vết và đội trực nhầm là ứng dụng ngừng nhận request."
+        resolve: "Kiểm tra metric nội bộ của OpenTelemetry Collector (otelcol_exporter_send_failed_spans, trạng thái kết nối tới backend trace) song song với metric RPS thực tế tại gateway/ứng dụng để phân biệt sự cố pipeline quan sát với sự cố ứng dụng; thiết lập bộ đệm bền vững/retry trên collector và cảnh báo riêng cho pipeline observability."
+        knowledge: "Kênh telemetry được thiết kế tách biệt và bất đồng bộ để không kéo sập luồng xử lý nghiệp vụ khi backend giám sát gặp trục trặc; luôn phải đối chiếu chéo với metric RPS tại gateway hoặc log cục bộ trước khi kết luận dịch vụ ngừng hoạt động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "JVM, bộ nhớ, đồng thời hóa và Profiling"
+    cases:
+      - index: 0
+        situation: "JVM của dịch vụ hóa đơn có heap usage dao động từ 35% tới 85% sau mỗi vài phút; log GC ghi nhiều young collection nhưng nhóm phát triển chưa phân biệt nhịp thu gom bình thường với áp lực cấp phát bất thường."
+        resolve: "Đọc đồ thị biểu diễn mức heap ngay sau mỗi lần GC (live dataset size sau collection) cùng với tỷ lệ phần trăm thời gian CPU dành cho GC (GC overhead) và độ dài pause time p99 trong log GC/JFR; nếu mức đáy sau GC luôn giữ ổn định quanh 35% và pause time rất ngắn (< 20 ms), đây là nhịp cấp phát/thu gom răng cưa bình thường và không cần can thiệp vội."
+        knowledge: "Biểu đồ heap dạng răng cưa (dao động đều từ đáy lên đỉnh rồi rơi về đúng mức đáy ổn định sau GC) là hoạt động bình thường của bộ thu gom rác theo thế hệ; áp lực bộ nhớ hoặc rò rỉ chỉ xuất hiện khi mức đáy sau mỗi lần GC liên tục dâng cao hoặc tỷ lệ thời gian dừng GC tăng bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Old generation sau mỗi đợt major GC tăng từ 2 GiB lên 5 GiB trong ba giờ; số request không tăng tương ứng và heap dump cho thấy số lượng đối tượng cache của ứng dụng ngày càng lớn."
+        resolve: "Phân tích Dominator Tree và Histogram trong heap dump (bằng Eclipse MAT hoặc JFR) để tìm chính xác lớp cache và chuỗi tham chiếu GC Root đang giữ chặt các đối tượng không được giải phóng; bổ sung giới hạn kích thước tối đa (maxSize/maxWeight) và chính sách hết hạn TTL/LRU cho cấu trúc cache ứng dụng thay vì chỉ tăng -Xmx."
+        knowledge: "Mức dung lượng Old Generation còn lại sau major/full GC tăng đơn điệu theo thời gian không tỷ lệ với tải hiện tại là dấu hiệu điển hình của memory leak (thường do cache không giới hạn kích thước hoặc collection tĩnh tích lũy); tăng -Xmx chỉ trì hoãn thời điểm xảy ra OutOfMemoryError."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một service Java bị OutOfMemoryError: Java heap space sau khi import file lớn; heap dump ghi nhận nhiều mảng byte giữ nội dung file nhưng metric CPU trước sự cố vẫn bình thường."
+        resolve: "Kiểm tra phân tích heap dump xác định luồng code đọc toàn bộ file lớn vào mảng byte[] hoặc cây DOM trong RAM cùng lúc; sửa thiết kế sang xử lý dạng luồng (streaming parser / chunked reading) kết hợp giới hạn kích thước file đầu vào ở tầng API và tách tác vụ import nặng sang worker riêng biệt."
+        knowledge: "Cấp phát đột biến một đối tượng hoặc mảng lớn (humongous allocation) có thể làm tràn Java Heap tức thời mà không gây tăng CPU kéo dài trước đó; trong các API xử lý tệp, việc tải trọn tệp vào bộ nhớ thay vì đọc theo luồng luôn tiềm ẩn nguy cơ OOM theo kích thước đầu vào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Container Java bị OOMKilled ở giới hạn 2 GiB dù -Xmx chỉ đặt 1 GiB; biểu đồ heap dưới 800 MiB nhưng RSS và bộ nhớ ngoài heap tăng đáng kể trước khi pod biến mất."
+        resolve: "Bật Java Native Memory Tracking (-XX:NativeMemoryTracking=summary/detail) để phân tách mức tiêu thụ của từng vùng ngoài heap (Metaspace, Thread stacks, CodeCache, Direct ByteBuffer, JNI/C-heap malloc) kết hợp kiểm tra xem có tiến trình phụ hoặc buffer nén chạy trong container không; giảm số thread tối đa/điều chỉnh MaxDirectMemorySize hoặc tăng giới hạn memory container để chừa đủ khoảng đệm cho non-heap."
+        knowledge: "Tham số -Xmx chỉ giới hạn vùng Java Heap chứ không khống chế tổng bộ nhớ tiến trình JVM tiêu thụ trong cgroup Linux; cộng dồn Metaspace, stack của hàng trăm thread, CodeCache, Direct memory và bộ nhớ native thường chiếm 30–50% trở lên bên ngoài heap, dẫn tới bị kernel OOMKiller giết dù heap vẫn thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng WebFlux trả request bằng direct ByteBuffer và tiêu thụ native memory tăng đều; heap dump không chứa lượng dữ liệu tương ứng, trong khi số kết nối mạng dài hạn cũng tăng theo tải."
+        resolve: "Theo dõi vùng Direct Buffer qua JMX/Micrometer (jvm.buffer.memory.used), Native Memory Tracking (Internal/Other) và kiểm tra rò rỉ Netty ByteBuf bằng cờ -Dio.netty.leakDetection.level=paranoid trên môi trường tái hiện để tìm vị trí quên gọi release() hoặc buffer bị giữ bởi kết nối chậm/chưa giải phóng; đồng thời đặt tường minh -XX:MaxDirectMemorySize phù hợp giới hạn container."
+        knowledge: "Direct ByteBuffer nằm ngoài Java Heap (trong không gian bộ nhớ native được cấp phát bởi OS) nên không xuất hiện trong file heap dump truyền thống; trong Netty/WebFlux, việc không giải phóng ReferenceCounted ByteBuf hoặc tích tụ bộ đệm trên các kết nối chậm làm bộ nhớ native tăng không kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một dịch vụ tự động tải class từ plugin trong lúc hot reload; heap ổn định nhưng Metaspace tiếp tục tăng và ứng dụng gặp lỗi liên quan tới vùng nhớ metadata sau nhiều lần cập nhật."
+        resolve: "Dùng jcmd GC.class_stats / GC.class_histogram hoặc phân tích heap dump kiểm tra các ClassLoader cũ không được thu gom sau mỗi lần hot reload plugin (thường do ThreadLocal, JDBC DriverManager, static cache hoặc thread nền vẫn giữ tham chiếu tới class do ClassLoader cũ nạp); sửa code giải phóng sạch tài nguyên khi unload plugin và đặt -XX:MaxMetaspaceSize để chặn tăng vô hạn."
+        knowledge: "Metadata của class trong Java lưu tại vùng Metaspace (bộ nhớ native); một ClassLoader chỉ được GC thu hồi cùng toàn bộ các class nó đã nạp khi không còn bất kỳ đối tượng, thread hay biến tĩnh nào giữ tham chiếu tới bất kỳ class nào thuộc ClassLoader đó (ClassLoader leak)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Log GC xuất hiện các lần stop-the-world dài 2 giây đúng khi p99 API tăng, nhưng thời điểm CPU tổng hệ thống không tăng; nhóm cần đối chiếu loại GC, kích thước heap và trạng thái các thread trong những khoảng dừng."
+        resolve: "Thu thập và phân tích chi tiết GC log (-Xlog:gc*,safepoint) hoặc JFR trong khoảng thời gian sự cố để phân biệt nguyên nhân pause 2 giây: kiểm tra xem có phải Full GC do thiếu heap/tạo mảnh, thời gian Time To Safepoint (TTSP) bị kẹt do một thread chạy vòng lặp lâu hay do swapping bộ nhớ đĩa trên host; chuyển sang bộ thu gom độ trễ thấp (như G1GC tinh chỉnh hợp lý hoặc ZGC/Shenandoah) và tắt swap."
+        knowledge: "Trong pha Stop-The-World (STW) hoặc chờ đồng bộ Safepoint, các thread ứng dụng bị đóng băng nên CPU không hẳn tăng cao trong khi độ trễ API vọt lên tương ứng đúng thời gian dừng; thậm chí thiếu RAM gây swap đĩa khiến pha quét GC kéo dài hàng giây mà CPU vẫn thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Trong production, allocation rate của JVM tăng gấp bốn sau khi thêm bước serialize JSON; số lượng object sống sau GC gần như không đổi nhưng CPU dành cho GC và tần suất young collection tăng."
+        resolve: "Chạy allocation profiler (async-profiler chế độ -e alloc hoặc JFR ObjectAllocationInNewTLAB) để xác định đúng dòng code serialize JSON tạo ra lượng lớn đối tượng trung gian ngắn hạn (như cấp phát mới ObjectMapper, mảng byte hoặc String tạm mỗi request); tái sử dụng ObjectMapper/buffer dùng chung và tối ưu DTO serialization rồi kiểm chứng lại tỷ lệ cấp phát (MB/s)."
+        knowledge: "Tỷ lệ cấp phát cao (high allocation rate) với các đối tượng chết nhanh không gây rò rỉ bộ nhớ (live set giữ nguyên), nhưng ép Young GC phải chạy liên tục, làm tiêu tốn đáng kể CPU của ứng dụng và dễ gây tràn sớm các đối tượng sang Old Generation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một API tạo báo cáo có chuỗi xử lý dùng nhiều String concatenation; CPU profile hiển thị phần lớn mẫu tại các hàm xây chuỗi còn trace database chỉ chiếm 5% tổng thời gian."
+        resolve: "Dựa vào flame graph CPU đã chụp, tái cấu trúc đoạn code ghép chuỗi (chuyển vòng lặp nối String sang dùng StringBuilder với dung lượng ước lượng trước hoặc ghi trực tiếp theo luồng vào OutputStream/Writer) và bỏ qua việc tối ưu database vốn chỉ chiếm 5%; đo lại CPU profile và độ trễ API sau chỉnh sửa để kiểm chứng."
+        knowledge: "Trong Java, String là bất biến nên ghép chuỗi liên tục trong vòng lặp tạo ra cấp phát bậc hai O(N^2) cả về bộ nhớ lẫn thao tác copy mảng ký tự; flame graph CPU giúp định vị chính xác điểm nóng tính toán trong code thay vì đoán mò vào database."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "JVM có 500 thread nhưng CPU thấp và latency cao; ba lần thread dump cách nhau 10 giây cho thấy nhiều thread ở trạng thái WAITING trên cùng bộ khóa tài nguyên."
+        resolve: "Phân tích chuỗi ba bản thread dump để xác định chính xác thread nào đang giữ khóa (locked monitor/Lock) mà hàng loạt thread khác đang xếp hàng chờ (WAITING/BLOCKED), xem xét hàm mà thread giữ khóa đang thực thi (thường gọi I/O đồng bộ trong vùng synchronized); thu hẹp phạm vi khóa, tách I/O ra khỏi đoạn đồng bộ hoặc dùng cấu trúc dữ liệu không khóa (lock-free)."
+        knowledge: "Chụp nhiều bản thread dump liên tiếp theo thời gian giúp phân biệt khóa tranh chấp thoáng qua với nút cổ chai đồng bộ hóa kéo dài; khi hàng trăm thread bị chặn chờ khóa, mức tiêu thụ CPU giảm thấp trong khi độ trễ tăng vọt theo độ dài hàng đợi chờ khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một ứng dụng nhận request nhưng không phản hồi; thread dump cho thấy hai thread nắm giữ hai monitor theo thứ tự ngược và đều BLOCKED, trong khi health endpoint chạy trên thread pool khác vẫn trả 200."
+        resolve: "Xác nhận ngay sự cố deadlock từ báo cáo Found one Java-level deadlock trong thread dump (chỉ rõ hai thread và hai đối tượng monitor khóa chéo), khởi động lại có kiểm soát pod bị kẹt để khôi phục phục vụ, rồi sửa mã nguồn theo nguyên tắc chuẩn hóa thứ tự khóa toàn cục (lock ordering) hoặc dùng tryLock có timeout; đồng thời cải thiện health check để phản ánh khả năng xử lý của worker pool chính."
+        knowledge: "Deadlock xảy ra khi hai hoặc nhiều thread giữ tài nguyên của nhau theo vòng tròn chờ đợi vĩnh viễn; một endpoint kiểm tra sức khỏe chạy trên thread pool độc lập vẫn có thể trả 200 OK khiến Kubernetes không phát hiện được ứng dụng đã treo nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Pool xử lý HTTP có 200 worker đều chờ CompletableFuture kết quả từ một executor nhỏ đã đầy; metric thread count tăng còn CPU application thấp hơn bình thường trong suốt đợt lỗi."
+        resolve: "Kiểm tra kích thước và độ dài hàng đợi của executor phụ qua metric và thread dump (200 HTTP thread đang WAITING tại CompletableFuture.get()); điều chỉnh kích thước executor tách biệt tương xứng, không gọi .get() chặn đồng bộ trên HTTP worker khi chuỗi bất đồng bộ còn phụ thuộc ngược vào cùng pool (tránh thread pool starvation deadlock), và đặt timeout rõ ràng cho mọi tác vụ bất đồng bộ."
+        knowledge: "Khi các luồng ở tầng ngoài chặn đồng bộ chờ kết quả từ một thread pool bên trong đã bão hòa hoặc dùng chung (thread pool starvation), toàn bộ hệ thống rơi vào đình trệ ở trạng thái chờ mà mức sử dụng CPU lại rất thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Sau khi bật virtual threads ở một thành phần Java, throughput không tăng như kỳ vọng; JFR ghi nhiều sự kiện pinning khi thực hiện I/O trong khối đồng bộ và số carrier thread đang bận tăng."
+        resolve: "Phân tích sự kiện jdk.VirtualThreadPinned trong Java Flight Recorder (JFR) để định vị chính xác các đoạn code đang thực hiện thao tác I/O hoặc chờ đợi bên trong khối synchronized; thay thế synchronized quanh các điểm I/O bằng ReentrantLock (hoặc nâng cấp lên phiên bản JDK mới đã hỗ trợ giải phóng carrier trong synchronized) để không ghim giữ carrier platform thread."
+        knowledge: "Virtual thread chỉ giải phóng carrier thread để phục vụ tác vụ khác khi gặp I/O nếu nó không bị ghim (pinned) vào carrier thread (trước JDK 24, gọi blocking I/O trong khối synchronized hoặc native frame sẽ gây pinning); quá nhiều sự kiện pinning làm cạn kiệt ForkJoinPool carrier threads và triệt tiêu lợi thế mở rộng của virtual threads."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Service Java có nhiều request timeout khi gọi API ngoài; async-profiler ở chế độ CPU chỉ hiển thị ít mẫu, trong khi wall-clock profile lại tập trung vào thời gian chờ socket."
+        resolve: "Chuyển từ CPU profiling sang sử dụng wall-clock profiling (async-profiler -e wall) kết hợp với distributed tracing để định vị chính xác hàm và API ngoài nào đang giữ thread chờ đọc/kết nối socket; từ đó tối ưu timeout, bật xử lý song song hoặc khắc phục độ trễ phía API đối tác."
+        knowledge: "CPU profiler chỉ lấy mẫu các thread đang thực sự chạy (RUNNABLE) trên nhân CPU, nên hoàn toàn mù đối với các thread đang ngủ chờ mạng hoặc chờ khóa (I/O-bound / blocking wait); wall-clock profiler lấy mẫu theo thời gian thực bất kể trạng thái thread nên phát hiện đúng điểm nghẽn chờ mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Một nhóm chụp CPU profile trong 30 giây khi hệ thống nhàn rỗi rồi kết luận backend không có hotspot; sự cố thực tế chỉ xuất hiện khi lượng request tăng gấp sáu trong chiến dịch cuối ngày."
+        resolve: "Thực hiện thu thập profiling đúng trong khung giờ cao điểm xảy ra triệu chứng (hoặc chạy continuous profiling nhẹ ở production / bài kiểm thử tải tái hiện đủ mức tăng gấp 6 lần lưu lượng và cấu trúc dữ liệu thật) để bắt trọn hiện tượng chỉ xuất hiện dưới áp lực tranh chấp tài nguyên hoặc kích thước tập dữ liệu lớn."
+        knowledge: "Nhiều điểm nghẽn hiệu năng (như khóa tranh chấp, cạn kiệt pool, thuật toán O(N^2) khi danh sách lớn, hay GC pressure) không tuyến tính theo tải; chụp profile lúc nhàn rỗi không kích hoạt được đường găng gây sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        situation: "Profiling sản xuất bật thu thập stack trace ở tần suất cao và làm CPU tăng thêm đáng kể; trong lúc điều tra, latency đo được khác với thời điểm chưa bật profiler."
+        resolve: "Giảm tần suất lấy mẫu của profiler (ví dụ chuyển sang chu kỳ 10–20 ms hoặc dùng continuous sampling chi phí thấp dưới 1–2% CPU như JFR/async-profiler native thay vì trình phân tích instrumentation mọi method), tắt ngay profiler nặng sau khi thu thập đủ mẫu tối thiểu và luôn so sánh độ trễ trước/trong/sau khi bật profiler để loại trừ sai số do chính công cụ đo (observer effect)."
+        knowledge: "Bất kỳ công cụ quan sát nào (đặc biệt instrumentation hoặc stack sampling tần suất quá cao) đều tiêu tốn tài nguyên CPU/bộ nhớ; hiệu ứng người quan sát (observer effect) có thể làm sai lệch đặc tính độ trễ và hành vi tranh chấp luồng của hệ thống đang điều tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Tài nguyên hệ thống, CPU throttling và Kubernetes"
+    cases:
+      - index: 0
+        situation: "CPU của pod billing chạm ngưỡng 100% limit dù CPU node vẫn còn nhiều lõi rảnh; metric throttled periods tăng ngay sau khi giới hạn CPU bị giảm trong bản Helm chart mới."
+        resolve: "Kiểm tra chỉ số container_cpu_cfs_throttled_periods_total và tỷ lệ throttled trên tổng chu kỳ CFS; nâng lại CPU limit trong Helm chart tương xứng với tải đỉnh đa luồng (hoặc loại bỏ CPU limit cho workload quan trọng nếu cụm cấu hình Guaranteed/Burstable hợp lý theo chính sách nền tảng), sau đó xác nhận metric throttling giảm về mức gần 0."
+        knowledge: "Cơ chế Linux CFS Bandwidth Control giới hạn CPU của container theo từng chu kỳ 100 ms độc lập với việc node còn dư lõi rảnh; một ứng dụng JVM đa luồng có thể dùng hết quota trong vài chục mili giây đầu rồi bị đóng băng hoàn toàn phần thời gian còn lại của chu kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Biểu đồ CPU usage của container chỉ khoảng 400 millicore nhưng p99 tăng mạnh; CPU quota được cấp 500 millicore và throttling time tăng theo các đợt xử lý đồng thời."
+        resolve: "Đối chiếu chỉ số CPU usage trung bình (tính trên 1 phút) với metric container_cpu_cfs_throttled_seconds_total để thấy rõ các đợt bùng phát vi mô (micro-bursts) vượt mức 500m trong chu kỳ 100 ms; tăng CPU limit lên đủ chứa xung đồng thời (ví dụ 1000m–2000m) hoặc giới hạn số thread song song của JVM/GC (-XX:ActiveProcessorCount) cho khớp với quota."
+        knowledge: "Đồ thị CPU usage trung bình theo phút che lấp hoàn toàn hiện tượng CPU throttling xảy ra ở thang thời gian 100 ms (CFS period): nhiều thread JVM hoặc GC chạy song song trong 20 ms đủ đốt sạch quota 50 millicore-giây và bị kernel tạm dừng 80 ms còn lại, làm p99 tăng mạnh dù trung bình chỉ 400m."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một node Kubernetes có load average cao nhưng tiến trình Java chỉ sử dụng một lõi; hàng đợi runnable tăng và dashboard chưa tách CPU saturation khỏi số thread chờ I/O."
+        resolve: "Dùng công cụ hệ thống (như mpstat -P ALL, pidstat, vmstat và perf/PSI) trên node để tách biệt tỷ lệ CPU bận từng lõi đơn lẻ, số tiến trình đang nằm trong hàng đợi runnable (r) so với tiến trình ngủ không ngắt chờ đĩa/I/O (uninterruptible sleep state D); xử lý đúng điểm nghẽn đơn luồng (single-threaded bottleneck) hoặc nút thắt I/O đĩa trên node."
+        knowledge: "Trên Linux, chỉ số Load Average cộng gộp cả các tiến trình đang chờ chạy trên CPU (runnable) lẫn các tiến trình đang chờ hoàn thành I/O đĩa (state D); đồng thời một tác vụ đơn luồng hoặc kẹt trên một lõi không thể tận dụng các lõi còn lại dù node nhiều CPU."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Máy ảo cloud báo CPU sử dụng cao và request chậm, nhưng metric CPU steal time tăng đúng lúc các workload khác cùng host bùng tải; tiến trình ứng dụng không thay đổi lượng công việc."
+        resolve: "Theo dõi chỉ số %st (CPU steal time) qua top/mpstat hoặc cloud monitoring đúng thời điểm chậm; nếu steal time tăng cao (ví dụ > 5–10%), thực hiện di chuyển (stop/start sang host vật lý khác hoặc đổi loại instance sang dòng dedicated CPU/compute-optimized không chia sẻ vCPU quá mức) và báo nhà cung cấp cloud về hiện tượng noisy neighbor."
+        knowledge: "CPU steal time phản ánh khoảng thời gian máy ảo sẵn sàng chạy lệnh nhưng hypervisor phải nhường lõi CPU vật lý cho máy ảo khác trên cùng host (noisy neighbor); tối ưu mã ứng dụng không giải quyết được vấn đề phần cứng bị tranh chấp này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "CPU user thấp nhưng CPU system tăng mạnh sau khi thêm nhiều kết nối HTTP ngắn; số lần context switch và syscall xử lý network tăng theo throughput."
+        resolve: "Bật HTTP keep-alive và connection pooling để tái sử dụng kết nối TCP dài hạn thay vì đóng/mở socket liên tục, kết hợp dùng profiler kernel/eBPF (hoặc perf top) xác minh chi phí syscall (accept/connect/close/iptables conntrack); tối ưu giảm số syscall trên mỗi request thay vì chỉ tăng kích thước CPU."
+        knowledge: "Mở và đóng hàng nghìn kết nối TCP ngắn mỗi giây (cùng bắt tay TLS hoặc duyệt bảng iptables/conntrack) chuyển phần lớn gánh nặng từ mã ứng dụng (user space) sang nhân hệ điều hành (kernel/system CPU) thông qua tần suất cao các lời gọi hệ thống và chuyển ngữ cảnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một API có độ trễ cao trong lúc iowait của node tăng lên 40%; disk latency và queue depth tăng nhưng bộ xử lý HTTP chỉ ghi mỗi thời gian thực thi handler."
+        resolve: "Kiểm tra bằng iostat -xz, iotop và blktrace trên node để xác định tiến trình nào đang tạo I/O đĩa nặng (ví dụ ghi log đồng bộ quá mức, swap, compaction DB hoặc job backup cùng node) và đo độ trễ thực của ổ đĩa (await); tách dịch vụ nhạy cảm độ trễ sang node có SSD/NVMe riêng với IOPS đảm bảo và chuyển ghi log sang bất đồng bộ."
+        knowledge: "CPU %iowait cao cho biết CPU đang rảnh nhưng phải chờ hoàn tất thao tác đọc/ghi đĩa; nếu handler HTTP thực hiện đồng bộ việc ghi tệp, flush log hoặc đọc dữ liệu đĩa chia sẻ trên node, độ trễ API sẽ tăng đột biến theo disk queue depth dù CPU tính toán thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Server lưu cache dữ liệu trên ổ đĩa, sau khi chạy job sao lưu thì throughput API giảm; disk read/write latency tăng và bộ nhớ page cache biến động dù số request không đổi."
+        resolve: "Giới hạn băng thông I/O (ionice / cgroup blkio throttle) cho job sao lưu hoặc mở tệp sao lưu với cờ tránh làm ô nhiễm page cache (hoặc chạy backup từ bản snapshot/replica tách biệt thay vì đọc trực tiếp đĩa phục vụ API); theo dõi biểu đồ page cache hit ratio và disk await khi chạy backup."
+        knowledge: "Hệ điều hành sử dụng RAM rảnh làm page cache tăng tốc đọc file trên đĩa; một job backup đọc tuần tự hàng trăm GB dữ liệu sẽ đẩy toàn bộ dữ liệu nóng của API ra khỏi page cache (cache thrashing) và làm bão hòa hàng đợi I/O ổ đĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một container bị OOMKilled trong khi node còn nhiều RAM; sự kiện Kubernetes ghi vượt memory limit ở container đó, nhưng cảnh báo hạ tầng chỉ kiểm tra tổng RAM node."
+        resolve: "Thiết lập cảnh báo riêng ở cấp container/pod dựa trên tỷ lệ working_set_bytes so với spec.resources.limits.memory (ví dụ cảnh báo ở mức 85%) và giám sát sự kiện kube_pod_container_status_terminated_reason{reason=\"OOMKilled\"}; điều tra nguyên nhân tăng bộ nhớ bên trong container đó trước khi điều chỉnh memory limit."
+        knowledge: "Kubernetes thực thi giới hạn bộ nhớ thông qua Linux cgroup ở cấp từng container riêng lẻ; một container chạm trần memory limit của chính nó sẽ bị OOMKiller chấm dứt ngay lập tức bất kể node vật lý vẫn còn hàng chục GB RAM trống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Pod chưa bị OOMKilled nhưng thường xuyên nhận memory pressure và bị eviction ở node có nhiều workload; cùng image chạy trên node khác lại không có sự cố."
+        resolve: "Kiểm tra sự kiện NodeCondition MemoryPressure, chênh lệch giữa memory requests và limits (QoS class của pod: Burstable/BestEffort dễ bị kubelet evict trước khi node cạn RAM) và tìm các workload hàng xóm không đặt giới hạn bộ nhớ đang chiếm dụng RAM node; đặt requests = limits (QoS Guaranteed) cho dịch vụ quan trọng để tránh bị evict dây chuyền."
+        knowledge: "Khi tổng bộ nhớ thực tế của các container vượt dung lượng RAM vật lý trên node (memory overcommit do requests nhỏ hơn limits), kubelet kích hoạt eviction đuổi các Pod có độ ưu tiên thấp hoặc dùng vượt requests để bảo vệ sự ổn định của node, khiến pod bị giết ngay cả khi chưa chạm limit riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Ứng dụng bị nghẽn sau khi tăng số pod từ 4 lên 20; metrics cho thấy tất cả pod mới đều dùng CPU thấp nhưng backend database có số connection đạt mức tối đa."
+        resolve: "Giảm kích thước maxPoolSize kết nối DB trên mỗi pod sao cho tổng (số pod tối đa x maxPoolSize) luôn nhỏ hơn giới hạn an toàn của database, hoặc triển khai connection pooler trung gian (như PgBouncer/ProxySQL); kiểm tra thêm nguyên nhân truy vấn chậm khiến mỗi kết nối bị giữ lâu trước khi scale tiếp."
+        knowledge: "Tăng số lượng pod ứng dụng không làm tăng năng lực của database dùng chung phía sau mà trái lại nhân số lượng kết nối đồng thời và áp lực tranh chấp lên DB; khi DB chạm ngưỡng max_connections, mọi pod mới mở thêm đều chỉ nằm chờ I/O với CPU thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "HPA mở rộng từ 5 tới 30 pod khi CPU tăng nhưng latency tiếp tục xấu đi; metric queue ở dịch vụ phía sau tăng theo số pod mới và không có dấu hiệu xử lý tổng thể nhanh hơn."
+        resolve: "Dừng mở rộng mù quáng số pod phía trước và xác định nút thắt thực sự đang nằm ở dịch vụ hạ lưu hoặc database thông qua trace đầu cuối và chỉ số độ dài hàng đợi hạ lưu; áp dụng giới hạn maxReplicas cho HPA phù hợp với năng lực dependency, kết hợp rate limiting/circuit breaker và tập trung mở rộng hoặc tối ưu chính dịch vụ phía sau bị nghẽn."
+        knowledge: "Theo định luật Little và lý thuyết hàng đợi, mở rộng lớp đầu vào khi nút cổ chai thực sự nằm ở tầng hạ lưu chỉ làm tăng tổng áp lực đồng thời đổ dồn xuống điểm nghẽn, kéo dài thời gian xếp hàng và có thể đẩy dịch vụ phía sau vào trạng thái quá tải sụp đổ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Autoscaler không tăng số replica dù request đang backlog; HPA sử dụng CPU utilization nhưng mỗi pod đang WAITING trên kết nối database nên CPU vẫn rất thấp."
+        resolve: "Chuyển cấu hình HPA từ chỉ dựa vào CPU utilization sang sử dụng custom/external metrics phản ánh đúng tải thực tế của ứng dụng I/O-bound (như số request đồng thời đang xử lý trên mỗi pod, độ dài hàng đợi request hoặc RPS/latency), đồng thời xử lý nguyên nhân chậm ở kết nối database để tránh mở rộng vô ích vào điểm nghẽn DB."
+        knowledge: "Các dịch vụ I/O-bound dành phần lớn thời gian ở trạng thái ngủ chờ phản hồi mạng/DB nên mức sử dụng CPU vẫn thấp ngay cả khi toàn bộ worker thread đã bị chiếm dụng và hàng đợi backlog phình to; HPA dựa trên CPU sẽ không bao giờ kích hoạt scale trong tình huống này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Pod mới phải tải mô hình ML mất 90 giây nhưng readiness probe trở thành true ngay sau khi cổng HTTP mở; một phần request được gửi tới pod trước khi dữ liệu sẵn sàng."
+        resolve: "Tách endpoint kiểm tra sẵn sàng (/ready) khỏi trạng thái mở cổng HTTP ban đầu sao cho /ready chỉ trả 200 OK sau khi mô hình ML đã nạp hoàn chỉnh vào bộ nhớ và warm-up xong; kết hợp cấu hình startupProbe với ngưỡng failureThreshold x periodSeconds > 90 giây để kubelet không giết nhầm pod trong lúc tải mô hình."
+        knowledge: "Readiness probe quyết định thời điểm Kubernetes đưa IP của Pod vào danh sách Endpoints của Service để nhận lưu lượng người dùng; nếu probe chỉ kiểm tra mở cổng TCP hoặc trả 200 trước khi quá trình khởi tạo nặng hoàn tất, người dùng sẽ nhận lỗi khi gọi vào pod vừa tạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Liveness probe phụ thuộc vào database và thường thất bại khi DB chậm vài giây; Kubernetes restart hàng loạt pod đúng lúc hệ thống cần giữ kết nối đang có và tỷ lệ lỗi tăng."
+        resolve: "Loại bỏ ngay kiểm tra phụ thuộc ngoài (database, cache, API đối tác) ra khỏi livenessProbe; chỉ giữ livenessProbe kiểm tra tình trạng sống nội tại không thể tự phục hồi của tiến trình (như deadlock hoặc vòng lặp sự kiện bị treo), còn việc báo mất kết nối DB tạm thời để ngắt lưu lượng mới nên đặt vào readinessProbe."
+        knowledge: "Mục đích của liveness probe là phát hiện tiến trình bị treo chết cục bộ để khởi động lại container; gắn phụ thuộc hạ lưu vào liveness probe biến một sự cố chậm DB thoáng qua thành thảm họa khởi động lại toàn cụm ứng dụng (cascading restart storm)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Một Deployment có restart count cao sau khi tăng cấu hình bảo mật; sự kiện pod báo CrashLoopBackOff, nhưng log hiện tại chỉ có những dòng khởi động thành công trước lần crash."
+        resolve: "Kiểm tra nhật ký lần chạy trước bằng kubectl logs <pod> --previous và xem thông tin trạng thái thoát (Last State, Exit Code như 137/139/1, Message) trong kubectl describe pod; đối chiếu với các thay đổi bảo mật vừa áp dụng (như readOnlyRootFilesystem, runAsNonRoot, seccomp hoặc giới hạn capability) khiến tiến trình không ghi được tệp tạm hoặc không bind được cổng thấp rồi sửa quyền/đường dẫn phù hợp."
+        knowledge: "CrashLoopBackOff là trạng thái backoff khi kubelet liên tục khởi động lại một container bị thoát đột ngột; thông tin lỗi thật sự thường nằm ở log của container vừa chết (--previous) hoặc ở Exit Code và Kubernetes Events chứ không nằm ở container mới đang khởi động lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        situation: "Trong một lần nâng cấp node, nhiều pod có trạng thái Pending dù cluster còn CPU tổng; scheduler event cho thấy ràng buộc affinity và tài nguyên từng node không đáp ứng yêu cầu đặt pod."
+        resolve: "Đọc chi tiết phần Events của kubectl describe pod để xem thông báo FailedScheduling cụ thể (như số lượng node bị loại bởi nodeAffinity, podAntiAffinity, taint/toleration hoặc node không còn đủ khối CPU/RAM liên tục trên cùng một máy); điều chỉnh quy tắc affinity/topologySpreadConstraints hoặc bổ sung node có cấu hình phù hợp."
+        knowledge: "Kubernetes Scheduler lập lịch từng Pod lên một node đơn lẻ chứ không ghép mảnh tài nguyên từ nhiều node cộng lại; do đó tổng CPU toàn cụm vẫn dư nhưng Pod vẫn kẹt ở trạng thái Pending nếu không có node đơn lẻ nào thỏa mãn đồng thời yêu cầu tài nguyên requests và các ràng buộc vị trí (affinity/taints)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        situation: "Kubernetes Service trả 503 ngắt quãng mặc dù tất cả pod đều Running; danh sách endpoints thay đổi liên tục vì readiness probe thất bại dưới tải và không tương ứng với trạng thái Running."
+        resolve: "Theo dõi sự kiện Unhealthy trên kubectl describe pod và metric thất bại của readiness probe đúng lúc tải cao để xác định nguyên nhân probe chậm (do timeout probe đặt quá ngắn, CPU throttling hoặc thread pool của ứng dụng bị bão hòa không phục vụ nổi yêu cầu health check); tách đường ưu tiên xử lý health check nhẹ và khắc phục điểm nghẽn quá tải của pod."
+        knowledge: "Trạng thái Pod Running chỉ chứng tỏ container đang tồn tại chứ không đồng nghĩa Pod sẵn sàng (Ready) nằm trong bảng định tuyến EndpointSlice; khi tất cả pod đồng loạt trượt readiness probe dưới tải, danh sách endpoint trở nên rỗng và ingress/kube-proxy trả 503."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Hạ tầng mạng, Proxy, DNS và TLS"
+    cases:
+      - index: 0
+        situation: "Một request từ ingress phải mất 4 giây trước khi vào ứng dụng, nhưng trace của Java chỉ dài 50 ms; log ingress ghi thời gian chờ upstream connection tăng trong cùng khoảng thời gian."
+        resolve: "Kiểm tra số lượng kết nối mở, thời gian chờ trong hàng đợi kết nối và chính sách giữ kết nối (keepalive/upstream pool) giữa ingress controller với các pod ứng dụng, kết hợp kiểm tra backlog accept queue trên pod (ss -lnt) và quy tắc mạng CNI/conntrack; mở rộng giới hạn pool/accept queue hoặc xử lý nghẽn kết nối trên node trung gian."
+        knowledge: "Khi request dành phần lớn thời gian nằm ở chặng chuyển từ ingress vào pod ứng dụng trong khi bản thân trace ứng dụng chỉ 50 ms, nguyên nhân nằm ở tầng truyền tải/hàng đợi kết nối giữa ingress và socket server chứ không phải logic xử lý bên trong mã nguồn Java."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Pod chỉ gặp timeout DNS khi chạy trên hai node nhất định; log CoreDNS chung không thấy lỗi, còn node-local DNS cache tại hai node có số request chờ và lỗi tăng."
+        resolve: "Kiểm tra tình trạng pod/DaemonSet node-local-dns, bảng conntrack và log kernel/dmesg trên đúng hai worker node bị lỗi (tìm dấu hiệu tràn bảng nf_conntrack hoặc lỗi đồng bộ tuyến đường CNI tới CoreDNS upstream); khởi động lại hoặc khắc phục tác nhân DNS cục bộ và nới giới hạn conntrack trên hai node đó."
+        knowledge: "Kiến trúc NodeLocal DNSCache xử lý truy vấn DNS ngay tại từng worker node trước khi chuyển lên CoreDNS; khi một node gặp sự cố cục bộ ở DaemonSet DNS hoặc tràn bảng conntrack của node đó, lỗi chỉ xảy ra với các pod được lập lịch lên đúng node lỗi dù CoreDNS trung tâm vẫn khỏe."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng tăng tỷ lệ lỗi mạng sau khi bật mTLS service mesh; trace tại sidecar kết thúc trước backend, còn log ứng dụng đích không có request và log proxy xuất hiện lỗi TLS handshake."
+        resolve: "Kiểm tra cấu hình PeerAuthentication (chế độ STRICT hay PERMISSIVE), trạng thái inject sidecar của cả pod nguồn lẫn pod đích (đảm bảo cả hai bên đều có proxy nếu bật STRICT), hạn sử dụng/trust root chứng chỉ SDS trên hai proxy và đồng bộ thời gian NTP trên các node liên quan dựa trên mã lỗi cụ thể trong log TLS của sidecar."
+        knowledge: "Trong mô hình sidecar mTLS, quá trình bắt tay và xác thực chứng chỉ diễn ra giữa proxy nguồn và proxy đích trước khi chuyển dữ liệu tới tiến trình ứng dụng; bất kỳ sai lệch nào về chứng chỉ, trust root hoặc việc một phía thiếu sidecar khi bật STRICT đều làm kết nối bị đóng tại proxy mà không chạm tới log ứng dụng đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một proxy sidecar bị nghẽn connection pool sau khi service tăng traffic; CPU Java vẫn thấp, nhưng metric upstream pending requests của proxy tăng và các request bị trả 503."
+        resolve: "Kiểm tra các chỉ số tràn ngưỡng circuit breaker của proxy (như upstream_rq_pending_overflow và cờ UO trong access log sidecar) so với cấu hình DestinationRule connectionPool; điều chỉnh nâng hợp lý maxConnections, maxPendingRequests và http2MaxRequests tương xứng với tải thực tế của service, đồng thời kiểm tra xem backend có xử lý kịp khi mở rộng ngưỡng không."
+        knowledge: "Cơ chế circuit breaking trong sidecar proxy giới hạn số kết nối và số request xếp hàng chờ tối đa tới upstream; khi lưu lượng vượt ngưỡng cấu hình cứng này, proxy tự động cắt nhanh bằng mã 503 ngay tại tầng mạng trong khi CPU của tiến trình ứng dụng phía sau vẫn thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một API chỉ chậm trên một availability zone; các lần traceroute và đo TCP RTT liên vùng cho thấy đường mạng thay đổi đúng lúc p99 tăng nhưng không thấy lỗi trong log handler."
+        resolve: "Bật định tuyến ưu tiên cùng vùng (topology-aware / locality-prioritized routing) để giữ lưu lượng giao tiếp trong cùng availability zone khi các endpoint địa phương vẫn khỏe mạnh, đồng thời phối hợp đội hạ tầng cloud kiểm tra nguyên nhân biến động đường truyền liên AZ và đối chiếu lại độ trễ p99 sau khi cô lập lưu lượng nội vùng."
+        knowledge: "Lưu lượng đi chéo giữa các availability zone không chỉ tốn chi phí truyền tải dữ liệu mà còn nhạy cảm với biến động đường truyền liên vùng; đo TCP RTT và traceroute từ các điểm chạy thực tế giúp phát hiện độ trễ hạ tầng mạng mà log ứng dụng không bao giờ ghi nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "TCP retransmission tăng đột ngột trên đường từ gateway đến database; số SYN thành công không giảm nhiều nhưng các truy vấn lớn chậm rõ rệt hơn truy vấn nhỏ."
+        resolve: "Kiểm tra bộ đếm mất gói trên giao diện mạng và thiết bị giữa gateway với database (ethtool -S, netstat -s), kiểm tra MTU dọc đường truyền (thử ping cờ DF kích thước 1472 byte) và mức độ bão hòa băng thông hoặc lỗi cổng switch/NIC; sửa sự cố mất gói hoặc đồng bộ MTU để chấm dứt truyền lại trên các segment lớn."
+        knowledge: "Tỷ lệ mất gói nhỏ hoặc vấn đề MTU ít ảnh hưởng tới gói SYN ngắn hay các truy vấn vài trăm byte nhưng gây tác động tàn khốc lên các truy vấn trả về tập kết quả lớn nhiều packet vì TCP liên tục gặp Duplicate ACK, giảm một nửa cửa sổ tắc nghẽn và phải truyền lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "DNS lookup cho endpoint đối tác kéo dài 800 ms ở một số pod nhưng gần như tức thì ở pod khác; trace client chỉ có một span HTTP tổng nên đội phát triển đổ lỗi cho thời gian xử lý server đối tác."
+        resolve: "Bổ sung instrumentation phân rã chi tiết từng pha của HTTP client (DNS lookup, TCP connect, TLS handshake, TTFB) vào trace/metric và kiểm tra yếu tố gây chậm DNS ở nhóm pod bị ảnh hưởng (như ndots:5 tạo nhiều truy vấn tìm kiếm thừa trước khi hỏi tên miền ngoài, hoặc chạy trên node lỗi cache DNS); tối ưu tên miền bằng dấu chấm cuối (FQDN) hoặc điều chỉnh dnsConfig ndots."
+        knowledge: "Span HTTP gộp chung từ client che giấu hoàn toàn thời gian phân giải tên miền và thiết lập kết nối; trong Kubernetes, cấu hình ndots:5 mặc định khiến mọi tên miền ngoài dưới 5 dấu chấm phải trải qua nhiều truy vấn DNS nội bộ thất bại trước khi gửi truy vấn ra ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Kết nối TLS tới API ngân hàng mất nhiều thời gian sau khi thay proxy egress; log client chỉ cho thấy timeout, trong khi packet capture ghi nhiều lần handshake lại trước khi có HTTP response."
+        resolve: "Phân tích file pcap ở hai phía của proxy egress để xác định nguyên nhân TLS handshake lặp lại hoặc bị treo (như lỗi TLS session resumption, mất gói ServerHello/Certificate lớn do MTU trên proxy mới, hoặc proxy đóng mở kết nối mới thay vì giữ keep-alive/pool tới ngân hàng); hiệu chỉnh MTU, bật TLS session reuse/connection pool trên proxy egress mới rồi kiểm chứng lại trên pcap."
+        knowledge: "Log ở mức ứng dụng thường chỉ báo lỗi timeout cuối cùng mà không phản ánh quá trình bắt tay lại nhiều lần ở lớp vận chuyển/TLS; phân tích packet capture cho thấy chính xác bản tin TLS nào bị rơi, bị reset hay phải thiết lập lại phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một API nhận HTTP 504 từ gateway còn ứng dụng backend ghi đã xử lý thành công; gateway timeout ngắn hơn thời gian backend hoàn tất và khách hàng gửi retry tạo thêm transaction trùng."
+        resolve: "Chỉnh timeout ở gateway lớn hơn mức timeout xử lý tối đa của backend (hoặc cấu hình ứng dụng dừng xử lý/hủy transaction khi client/gateway đã ngắt kết nối), đồng thời triển khai cơ chế Idempotency-Key bắt buộc cho mọi API ghi giao dịch để chống tạo trùng khi client hoặc proxy thực hiện retry sau timeout."
+        knowledge: "Khi gateway hết hạn chờ và trả 504 cho client, kết nối TCP phía sau có thể vẫn chưa hủy kịp hoặc tiến trình backend đã bước vào pha commit giao dịch; nếu không có idempotency key và sự đồng bộ timeout giữa các tầng, retry từ client sẽ nhân bản giao dịch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Cơ sở dữ liệu, Cache và xử lý bất đồng bộ"
+    cases:
+      - index: 0
+        situation: "Người dùng ở một vùng nhận dữ liệu cũ dù write thành công; log ứng dụng không báo lỗi nhưng metric replication lag tại read replica ở vùng đó tăng lên hàng chục giây."
+        resolve: "Với các luồng đọc yêu cầu tính nhất quán tức thời ngay sau khi ghi (read-your-own-writes), định tuyến tạm thời truy vấn đọc về primary hoặc theo dõi phiên ghi (LSN/GTID tracking), đồng thời điều tra nguyên nhân replication lag tại read replica vùng đó (nghẽn I/O đĩa, mạng liên vùng hoặc truy vấn đọc dài khóa quá trình apply log) để xử lý triệt để."
+        knowledge: "Sao chép dữ liệu bất đồng bộ (asynchronous replication) giữa primary và read replica luôn tồn tại độ trễ nhất quán cuối cùng; khi replication lag tăng cao, mọi giao dịch đọc từ replica vẫn thành công về mặt kỹ thuật (không báo lỗi) nhưng trả về dữ liệu quá khứ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Connection pool JDBC có 50 connection, active đạt 50 và pending acquire tăng lên 300 request; CPU database còn thấp nhưng thread dump Java cho thấy nhiều request chờ lấy connection."
+        resolve: "Kiểm tra ngay bên trong database xem 50 kết nối đang active đó đang làm gì (truy vấn pg_stat_activity / SHOW PROCESSLIST để phân biệt câu SQL bị treo chờ lock, giao dịch giữ mở quá lâu ở trạng thái idle in transaction, hay code Java quên đóng connection/leak); xử lý dứt điểm nguyên nhân giữ kết nối lâu và đặt leakDetectionThreshold cùng thời gian chờ acquire hợp lý trên pool."
+        knowledge: "Cạn kiệt connection pool làm toàn bộ các request mới bị đình trệ ngay tại ứng dụng dù CPU database còn rất nhàn rỗi; thường nguyên nhân không phải thiếu số lượng connection mà do các kết nối hiện có bị giữ quá lâu vì khóa giao dịch, rò rỉ connection hoặc chờ I/O ngoại vi bên trong transaction."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Database CPU tăng ngay sau triển khai tính năng tìm kiếm; slow query log cho thấy hàng nghìn truy vấn gần giống nhau và metric rows scanned tăng trong khi số lượng request frontend không đổi."
+        resolve: "Dùng digest/fingerprint truy vấn trong slow query log hoặc pg_stat_statements để tìm đúng mẫu câu SQL mới có lượng rows scanned cao nhất; kiểm tra kế hoạch thực thi (EXPLAIN ANALYZE), bổ sung index phù hợp (hoặc dùng công cụ tìm kiếm chuyên dụng/full-text index nếu dùng LIKE '%...%') và kiểm tra có vòng lặp gọi dư thừa từ tính năng mới không."
+        knowledge: "Chỉ số rows scanned (số dòng phải quét) tăng vọt trong khi lưu lượng người dùng không đổi là bằng chứng rõ ràng cho thấy truy vấn mới thiếu index hiệu quả (full table scan) hoặc tăng độ phức tạp quét dữ liệu, trực tiếp đốt cháy CPU của database."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một endpoint hiển thị danh sách đơn hàng gọi database hơn 200 lần cho một response; trace thể hiện chuỗi nhiều span SQL ngắn, nhưng tổng duration lớn gấp hàng chục lần một lần truy vấn riêng."
+        resolve: "Xác nhận mẫu hình N+1 query ngay từ danh sách span tuần tự trên distributed trace; sửa mã nguồn ORM/truy vấn dữ liệu sang nạp theo lô (JOIN fetch, truy vấn WHERE id IN (...) hoặc DataLoader batching) để gộp hơn 200 vòng lặp mạng xuống còn 1–2 truy vấn và kiểm chứng lại số span trên trace sau sửa."
+        knowledge: "Lỗi N+1 query khiến tổng thời gian phản hồi bị nhân lên bởi hàng trăm lượt round-trip mạng tuần tự giữa ứng dụng và database; vì từng câu SQL đơn lẻ chạy rất nhanh (vài mili giây), chúng không bao giờ xuất hiện trong slow query log của database mà chỉ lộ rõ trên waterfall của distributed trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Query chậm chỉ xuất hiện với một tenant lớn sau khi thay cấu hình chỉ mục; execution plan ở môi trường test dùng index scan còn tại production planner chọn sequential scan cho dữ liệu của tenant này."
+        resolve: "Chạy EXPLAIN (ANALYZE, BUFFERS) trên production với đúng giá trị tham số của tenant lớn đó và kiểm tra thống kê phân phối dữ liệu (ANALYZE bảng, tăng statistics target nếu phân phối dữ liệu lệch nặng giữa các tenant); bổ sung composite index phù hợp độ chọn lọc của tenant lớn hoặc tối ưu câu truy vấn/phân trang (keyset pagination) thay vì tin vào plan trên dữ liệu test đồng đều."
+        knowledge: "Bộ tối ưu hóa truy vấn (query planner) chọn kế hoạch thực thi dựa trên thống kê phân phối dữ liệu thực tế (data skew); khi một tenant sở hữu tỷ trọng lớn bản ghi (hệ số chọn lọc thấp), planner đánh giá sequential scan rẻ hơn random I/O của index scan dù trên dữ liệu test nhỏ luôn dùng index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một tác vụ cập nhật hàng loạt giữ transaction mở hơn năm phút; metric lock wait time tăng ở các API khác dù số truy vấn và tải CPU database không thay đổi."
+        resolve: "Truy vấn bảng khóa của database (như pg_locks / pg_stat_activity hoặc information_schema.innodb_trx) để tìm đúng transaction đang chạy lâu và chặn các phiên khác; chia nhỏ tác vụ cập nhật hàng loạt thành nhiều batch nhỏ ngắn hạn (commit từng lô 500–1000 dòng kèm khoảng nghỉ nhỏ) và thiết lập lock_timeout/statement_timeout cho các giao dịch trực tuyến."
+        knowledge: "Transaction kéo dài nhiều phút nắm giữ khóa hàng/bảng (row/table locks) cho đến lúc commit hoặc rollback, buộc tất cả các truy vấn ghi/đọc xung đột phải đứng chờ khóa mà không làm tăng tải CPU tính toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng gặp deadlock DB ngắt quãng; log database chỉ ra hai transaction khóa tài nguyên theo thứ tự khác nhau, còn log ứng dụng ghi lỗi HTTP 500 mà không nêu transaction ID."
+        resolve: "Cải thiện log lỗi ở tầng ứng dụng để ghi rõ mã lỗi SQLState/deadlock cùng correlation_id/request_id giúp khớp nhanh với log deadlock của database; đồng thời tái cấu trúc mã nguồn hai luồng nghiệp vụ để khóa các bản ghi theo một thứ tự định danh tăng dần thống nhất (canonical lock ordering) nhằm triệt tiêu khả năng khóa chéo."
+        knowledge: "Deadlock trong cơ sở dữ liệu phát sinh khi hai giao dịch đồng thời giữ khóa tài nguyên này và chờ tài nguyên kia theo thứ tự ngược nhau; database chủ động chọn một giao dịch làm nạn nhân để rollback, nhưng nếu ứng dụng không ghi đủ ngữ cảnh ngoại lệ thì việc truy tìm cặp thao tác xung đột rất khó khăn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một query trả nhanh khi chạy thủ công nhưng endpoint chứa query đó vẫn timeout; trace cho thấy thời gian chờ connection pool lớn hơn thời gian thực thi câu SQL sau khi được cấp connection."
+        resolve: "Không tối ưu nhầm vào câu SQL vốn đã nhanh; kiểm tra toàn diện cấu hình và trạng thái sử dụng connection pool trên ứng dụng (metric active, idle, pending threads, thời gian giữ connection trong các endpoint khác hoặc rò rỉ connection ở các luồng code không đóng giao dịch) để giải phóng nghẽn cấp phát connection."
+        knowledge: "Tổng thời gian một thao tác DB trong ứng dụng gồm thời gian chờ lấy kết nối từ pool (pool acquisition wait) cộng thời gian thực thi SQL; nếu toàn bộ pool đang bị các thao tác chậm hoặc rò rỉ khác chiếm giữ, ngay cả câu truy vấn 1 ms cũng bị timeout khi chờ mượn kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Sau khi tăng pool từ 20 lên 100 connection trên mỗi pod, số timeout ở ứng dụng giảm ngắn hạn nhưng database chạm giới hạn tổng session khi autoscaler tăng số pod."
+        resolve: "Thu nhỏ kích thước pool trên mỗi pod xuống mức hợp lý (tính toán dựa trên công thức tổng pod tối đa x pool size < max_connections của DB và năng lực lõi CPU thực tế của DB), triển khai connection pooling tập trung phía trước DB (như PgBouncer ở chế độ transaction pooling) và bật cơ chế backpressure ở tầng ứng dụng thay vì tăng tràn lan kết nối trực tiếp tới DB."
+        knowledge: "Tăng maxPoolSize cục bộ trên từng pod giúp giảm xếp hàng ngắn hạn tại ứng dụng nhưng đẩy bài toán bùng nổ kết nối (connection storm) sang database khi autoscaler nhân bản pod; ngoài giới hạn session, quá nhiều kết nối active cùng lúc còn làm database suy giảm hiệu năng nặng do tranh chấp khóa và context switch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một hệ thống dùng cache Redis để giảm truy vấn, nhưng khi khóa cache hết hạn đồng loạt, QPS database tăng gấp 30 và nhiều endpoint timeout dù tỷ lệ cache hit trung bình cả ngày vẫn cao."
+        resolve: "Xử lý hiện tượng sập cache đồng loạt (cache stampede / thundering herd): áp dụng cơ chế khóa phân tán/singleflight để chỉ một request đi truy vấn DB nạp lại cache khi hết hạn trong lúc các request khác chờ hoặc dùng dữ liệu cũ tạm thời (stale-while-revalidate), kết hợp thêm nhiễu ngẫu nhiên (jitter) vào thời gian sống TTL của các khóa cache để tránh hết hạn cùng một giây."
+        knowledge: "Tỷ lệ cache hit trung bình cả ngày cao che giấu rủi ro tại thời điểm chuyển giao khi một khóa nóng (hot key) hết hạn hoặc hàng loạt khóa hết hạn cùng lúc; hàng nghìn request đồng thời đều thấy cache miss và đổ thẳng xuống đánh sập database."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Cache của một tenant chứa dữ liệu lớn, dẫn đến thời gian deserialize và áp lực cấp phát heap tăng; metric latency Redis thấp nhưng profile ứng dụng cho thấy thời gian CPU tiêu tốn sau khi nhận response."
+        resolve: "Dựa vào CPU/allocation profiler và kích thước giá trị khóa trên Redis (redis-cli --bigkeys hoặc metric size), chia nhỏ cấu trúc dữ liệu cache theo từng phần tử thay vì nhét một đối tượng khổng lồ vào một khóa, chuyển sang định dạng tuần tự hóa gọn nhẹ hơn (Protobuf/Kryo hoặc nén có chọn lọc) và tối ưu kích thước dữ liệu trả về cho từng nghiệp vụ cụ thể."
+        knowledge: "Redis trả kết quả rất nhanh từ RAM nhưng chi phí truyền tải và giải mã tuần tự (deserialization) trên heap của ứng dụng tỷ lệ thuận với kích thước bản ghi; lưu một blob dữ liệu quá lớn trong cache chuyển nút thắt từ I/O sang CPU và GC của chính ứng dụng client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một job nhập dữ liệu sử dụng batch insert vào database và tạo hàng triệu bản ghi WAL; disk throughput chạm ngưỡng và các request đọc độc lập cũng chậm, dù slow query log không có truy vấn bất thường."
+        resolve: "Đối chiếu biểu đồ disk IOPS/throughput, tốc độ sinh WAL (wal_bytes) và thời điểm chạy job batch insert với độ trễ của các API đọc; điều chỉnh job giảm tốc độ ghi theo nhịp (rate-limiting/smaller batches có khoảng nghỉ giữa các lô), tối ưu bỏ các index không cần thiết trên bảng nhập liệu hoặc tách tải đọc sang read replica độc lập phần cứng đĩa."
+        knowledge: "Ghi hàng loạt sinh lượng lớn Write-Ahead Log (WAL) và đẩy trang bẩn xuống đĩa (checkpoint I/O) làm bão hòa băng thông ổ đĩa dùng chung; hệ quả là mọi thao tác đọc dữ liệu bình thường cần truy xuất đĩa (cache miss) đều bị xếp hàng chậm theo dù bản thân câu SELECT không hề phức tạp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một API phụ thuộc vào message broker, queue depth tăng từ 1.000 lên 80.000 nhưng tỷ lệ HTTP 2xx vẫn bình thường; người dùng thấy dữ liệu cập nhật trễ trong vài chục phút."
+        resolve: "Thiết lập cảnh báo riêng cho consumer lag, queue depth và tuổi của thông điệp cũ nhất chưa xử lý (oldest unconsumed message age) trong hệ thống SLO bất đồng bộ; kiểm tra tốc độ tiêu thụ thực tế của consumer so với tốc độ đẩy vào từ producer, xác định nguyên nhân consumer chậm (nghẽn DB/API ngoài, thiếu partition/concurrency) để tăng khả năng xử lý kịp thời."
+        knowledge: "Trong kiến trúc bất đồng bộ, API tiếp nhận trả HTTP 202/200 ngay khi đẩy xong message vào broker nên tỷ lệ 2xx hoàn toàn không phản ánh trạng thái xử lý phía sau; hàng đợi phình to biến thành độ trễ đầu cuối kéo dài hàng chục phút đối với người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Consumer xử lý sự kiện có CPU thấp nhưng consumer lag tiếp tục tăng; log chứa nhiều lần retry cùng một message và trace của worker cho thấy thời gian chờ dịch vụ thứ ba."
+        resolve: "Xác định chính xác message độc (poison pill) hoặc sự cố ở dịch vụ thứ ba từ trace và log retry, cách ly các message liên tục lỗi sau N lần thử vào Dead Letter Queue (DLQ) thay vì để retry vô hạn làm nghẽn cả partition, áp dụng timeout và circuit breaker cho lời gọi dịch vụ thứ ba, đồng thời tăng mức xử lý song song hoặc tách lô nếu dịch vụ thứ ba cho phép."
+        knowledge: "Khi consumer bị kẹt chờ dịch vụ ngoài chậm hoặc liên tục retry một thông điệp lỗi trong mô hình xử lý tuần tự theo partition, mức sử dụng CPU rất thấp nhưng toàn bộ các thông điệp hợp lệ phía sau đều bị đình trệ gây tăng consumer lag liên tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Một job bất đồng bộ bị xử lý lại sau khi worker crash ngay sau khi commit database; log broker ghi redelivery, còn dashboard nghiệp vụ đếm hai lần hoàn thành cho một job."
+        resolve: "Thiết kế quy trình xử lý của consumer đảm bảo tính lũy đẳng (idempotency) bằng cách lưu khóa idempotency_key/event_id duy nhất trong cùng transaction commit nghiệp vụ xuống database để bỏ qua an toàn các bản tin redelivery, đồng thời cập nhật cách tính dashboard nghiệp vụ dựa trên trạng thái thực tế đã khử trùng trong database thay vì đếm số lần worker chạy."
+        knowledge: "Trong hệ thống phân tán dùng cơ chế giao nhận ít nhất một lần (at-least-once delivery), worker luôn có khả năng sập giữa khoảng thời gian đã commit database nhưng chưa kịp gửi ACK về broker; do đó xử lý trùng lặp là điều tất yếu và bắt buộc phải phòng chống bằng tính lũy đẳng ở phía consumer."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Khoanh vùng điểm nghẽn và kiểm chứng khắc phục"
+    cases:
+      - index: 0
+        situation: "Hệ thống có metric error rate của API ổn định nhưng số request chờ trong thread pool tăng liên tục; khi queue đầy, thời gian đợi bắt đầu chiếm phần lớn độ trễ trước khi handler được thực thi."
+        resolve: "Theo dõi sát độ sâu hàng đợi (executor queue size) và thời gian xếp hàng trước handler (queue wait time) như chỉ số cảnh báo sớm, định cỡ hàng đợi thread pool hữu hạn thay vì dùng hàng đợi vô hạn (unbounded queue) để áp dụng cơ chế từ chối nhanh (fail-fast / backpressure) khi vượt tải, và xử lý nguyên nhân làm các worker đang thực thi bị chậm lại."
+        knowledge: "Hàng đợi quá lớn che giấu tình trạng quá tải dưới dạng độ trễ tăng vọt mà chưa phát sinh lỗi ngay lập tức (queueing delay theo lý thuyết hàng đợi); khi thời gian chờ trong hàng đợi vượt quá timeout của client, hàng loạt request sẽ đồng loạt thất bại dù mới chạm tới ngưỡng đầu handler."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Sau khi thêm một lớp nén phản hồi, bandwidth giảm 35% nhưng CPU backend tăng và p99 của endpoint JSON nhỏ xấu hơn; metric profile cho thấy thời gian CPU tập trung ở xử lý nén."
+        resolve: "Cấu hình ngưỡng kích thước tối thiểu để bật nén (ví dụ chỉ nén phản hồi lớn hơn 1–2 KB), hạ mức độ nén xuống cấp nhanh (như gzip level 1–4 thay vì level cao) hoặc chuyển việc nén sang tầng reverse proxy/CDN biên thay vì nén trong tiến trình backend, rồi đối chiếu lại p99 và CPU trên từng endpoint."
+        knowledge: "Thuật toán nén đòi hỏi chi phí CPU đáng kể cho mỗi luồng dữ liệu; với các payload JSON kích thước nhỏ, lợi ích tiết kiệm băng thông là không đáng kể trong khi chi phí CPU và thời gian nén lại trực tiếp làm tăng độ trễ p99."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một sự cố chỉ xảy ra khi feature flag được bật cho 10% người dùng; metric gộp không cho thấy khác biệt, trong khi log có phiên bản cấu hình flag và nhóm người dùng bị lỗi nhiều hơn."
+        resolve: "Đính kèm tên/trạng thái feature flag (như flag_key và variant) vào cả span attribute của trace lẫn nhãn metric có giới hạn giá trị (low cardinality) hoặc trích xuất đối chiếu tỷ lệ lỗi theo biến thể flag từ structured logs; tắt ngay feature flag gây lỗi để phục hồi tức thì rồi kiểm tra kỹ luồng code của nhánh tính năng mới."
+        knowledge: "Phát hành tính năng từng phần qua feature flag giúp giảm bán kính ảnh hưởng nhưng cũng làm triệu chứng lỗi bị pha loãng trong các biểu đồ gộp 100% lưu lượng; khả năng lọc telemetry theo biến thể cấu hình là chìa khóa phát hiện nhanh lỗi ở nhóm người dùng thử nghiệm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong một đợt rollback ứng dụng, lỗi 5xx giảm nhưng p99 vẫn cao; metric sidecar cho thấy retry attempts tiếp tục tăng và các pod chạy phiên bản cũ vẫn còn trên đường phục vụ."
+        resolve: "Kiểm tra danh sách toàn bộ pod và phiên bản image thực tế đang nằm trong EndpointSlice của Service (kubectl get pods -o wide và trạng thái rollout) để bảo đảm không còn pod lỗi hoặc pod phiên bản gây sự cố bị kẹt ở trạng thái Terminating/cũ vẫn nhận traffic, đồng thời kiểm tra xóa các kết nối dài đang dính hoặc tác nhân gây retry storm từ tầng sidecar."
+        knowledge: "Quá trình rollback không phải lúc nào cũng hoàn tất tức thời trên mọi nút phục vụ; nếu còn sót pod kẹt hoặc chính sách retry giữa các hop vẫn đang duy trì tải khuếch đại trên hệ thống vừa hồi phục, độ trễ đuôi p99 vẫn tiếp tục cao dù tỷ lệ 5xx đã giảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm muốn xác nhận sửa lỗi memory leak sau khi phát hành bản vá; mức heap sau GC giảm trong 30 phút nhưng lưu lượng test thấp hơn production, trong khi bộ nhớ ngoài heap chưa được theo dõi."
+        resolve: "Kéo dài thời gian quan sát kiểm chứng sau bản vá qua đủ chu kỳ tải cao điểm tương đương production (hoặc chạy soak test đủ tải trong nhiều giờ), đồng thời theo dõi toàn diện cả xu hướng live heap sau major GC lẫn các vùng nhớ ngoài heap (RSS, working set, direct memory, metaspace) để xác nhận không có rò rỉ chuyển dịch sang vùng nhớ khác."
+        knowledge: "Đánh giá sửa lỗi rò rỉ bộ nhớ trên khoảng thời gian quá ngắn hoặc dưới tải thấp không đủ để loại trừ tốc độ rò rỉ chậm; đồng thời theo dõi phiến diện chỉ Java Heap có thể bỏ sót rò rỉ ở bộ nhớ native, Metaspace hoặc Direct Buffer."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Sau khi thêm index cho truy vấn chậm, p95 đọc giảm từ 800 ms xuống 90 ms nhưng latency ghi tăng và kích thước WAL lớn hơn; đội triển khai chỉ nhìn cải thiện của một endpoint để đánh giá thay đổi."
+        resolve: "Thực hiện đánh giá cân bằng toàn cục sau mọi thay đổi cơ sở dữ liệu: kiểm tra đồng thời các API đọc, các luồng ghi/cập nhật, tải I/O đĩa, lượng WAL sinh ra và tốc độ nhân bản replica; nếu tác động phụ lên ghi quá lớn, tinh chỉnh lại thiết kế index (giảm cột thừa, dùng partial index cho đúng tập dữ liệu nóng) thay vì chỉ nhìn vào một endpoint đơn lẻ."
+        knowledge: "Mỗi chỉ mục (index) mới được tạo ra đòi hỏi database phải cập nhật thêm cấu trúc cây B-tree và ghi bổ sung bản ghi WAL cho mỗi thao tác INSERT/UPDATE/DELETE; đánh giá hiệu quả khắc phục một phía dễ bỏ qua hiệu ứng phụ (regression) sang các luồng ghi khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một thay đổi timeout làm số phản hồi 504 giảm nhưng các request giao dịch tạo trùng tăng; nhóm vận hành chưa đối chiếu số giao dịch thực với số request và số lần retry ở các hop."
+        resolve: "Khôi phục kiểm soát chặt chính sách retry (tắt tự động retry ở các hop đối với API không lũy đẳng) và triển khai cơ chế Idempotency-Key bắt buộc; trong quy trình kiểm chứng sau thay đổi, luôn kiểm tra bộ chỉ số toàn diện bao gồm tỷ lệ lỗi kỹ thuật, số lượt attempt thực tế giữa các service và tính toàn vẹn số lượng giao dịch nghiệp vụ trong database."
+        knowledge: "Thay đổi tham số timeout và retry làm dịch chuyển hành vi từ lỗi nhanh (504) sang giữ kết nối lâu hơn hoặc tự động phát lại; nếu chỉ nhìn vào biểu đồ giảm mã lỗi HTTP 504 mà không kiểm tra tỷ lệ attempt và tính đúng đắn nghiệp vụ sẽ tạo ra sự cố dữ liệu nghiêm trọng hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Đội phát triển khắc phục sự cố bằng cách tăng giới hạn CPU container; p99 giảm trong bài test đầu nhưng CPU throttling đã hết trong khi queue database tiếp tục tăng ở tải tương đương giờ cao điểm."
+        resolve: "Ghi nhận rằng tăng CPU chỉ gỡ bỏ nút thắt phụ (CPU throttling) giúp request tới được tầng tiếp theo nhanh hơn và bộc lộ ngay nút thắt chính phía sau tại database; tiến hành kiểm chứng dưới tải tương đương cao điểm kết hợp trace và metric queue DB để tối ưu truy vấn/pool database trước khi chốt sự cố đã được xử lý xong."
+        knowledge: "Trong hệ thống nhiều tầng nối tiếp, giải tỏa một điểm nghẽn ở tầng trước thường đẩy tốc độ lưu lượng đổ xuống tầng sau cao hơn, làm lộ hoặc làm trầm trọng hơn điểm nghẽn kế tiếp (shifting bottleneck); kiểm chứng khắc phục bắt buộc phải thực hiện ở mức tải thực tế trên toàn chuỗi phụ thuộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Sau khi đổi chiến lược autoscaling, hệ thống chịu tải bình thường ở 2.000 RPS nhưng lỗi xuất hiện lại ở 4.000 RPS; phép đo kiểm chứng trước đó không bao gồm thời gian scale-out và các dependency phía sau."
+        resolve: "Thiết kế lại bài kiểm thử kiểm chứng bao gồm cả kịch bản tăng tải đột biến (spike test) từ 2.000 lên 4.000 RPS để đo thực tế độ trễ khởi động/warm-up pod mới, thời gian phản ứng của HPA và ngưỡng chịu tải của toàn bộ các dependency phía sau (DB, cache, đối tác); cấu hình trước số lượng replica nền tối thiểu (minReplicas) hoặc scale sớm hơn."
+        knowledge: "Bài kiểm thử tải đều ở mức thấp hơn ngưỡng bùng phát không kiểm chứng được tính động của cơ chế autoscaling (độ trễ phát hiện metric, kéo image, khởi tạo JVM và nạp cache) cũng như giới hạn mở rộng của các thành phần dùng chung phía sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một hotfix chỉ được áp dụng ở một trong hai vùng cloud, nhưng dashboard tổng hiển thị tỷ lệ thành công cải thiện; phân tích theo region cho thấy vùng chưa cập nhật vẫn có cùng mẫu lỗi cũ."
+        resolve: "Kiểm tra phân tách các biểu đồ xác nhận khắc phục theo từng vùng (region), cụm (cluster) và phiên bản triển khai (version) sau mọi đợt vá lỗi; triển khai đồng bộ bản hotfix sang vùng cloud còn lại và bổ sung bước kiểm tra đối chiếu phiên bản toàn cầu vào danh sách kiểm định trước khi đóng sự cố."
+        knowledge: "Biểu đồ tổng hợp toàn cầu tính trung bình cộng cả vùng đã sửa tốt lẫn vùng chưa sửa khiến chỉ số chung trông có vẻ cải thiện và dễ đánh lừa nhóm vận hành kết thúc xử lý sớm trong khi một nửa người dùng vẫn gặp lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một cảnh báo trễ dữ liệu biến mất sau khi tăng số worker, song lag tiếp tục tăng trong các đợt peak mới; chưa có phép đo throughput xử lý bền vững so với tốc độ sự kiện đến."
+        resolve: "Đo lường định lượng tốc độ tiêu thụ bền vững tối đa của mỗi worker (events/giây) và tổng năng lực xử lý so với tốc độ sinh sự kiện tại đỉnh (arrival rate), đồng thời kiểm tra xem việc tăng thêm worker có gặp giới hạn số partition của topic hay nghẽn DB đích không; điều chỉnh lại số partition/kiến trúc xử lý song song và ngưỡng cảnh báo theo tốc độ tăng trưởng lag (lag rate of change)."
+        knowledge: "Hệ thống hàng đợi chỉ ổn định lâu dài khi năng lực xử lý bền vững lớn hơn tốc độ đến trung bình và đủ biên hấp thụ các đợt đỉnh; nếu chỉ tăng worker vượt quá số partition hoặc đụng ngưỡng DB đích, lag vẫn tiếp tục tích lũy khi có đợt peak."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một đội trực kết luận vấn đề do GC sau khi nhìn thấy spike GC đúng lúc lỗi; khi so các trace chậm với log network, nhiều request khác cũng lỗi trong lúc không có pause GC."
+        resolve: "Kiểm tra lại giả thuyết nguyên nhân gốc theo nguyên tắc tương quan chưa phải nhân quả: đối chiếu toàn bộ tập request lỗi với nhật ký pause GC theo từng mili giây trên từng pod cụ thể; khi thấy nhiều request lỗi ngoài cửa sổ GC trùng với lỗi tầng mạng, chuyển hướng điều tra sang hạ tầng mạng/timeout để tìm nguyên nhân thực sự chung cho cả hai nhóm."
+        knowledge: "Tương quan thời gian ngẫu nhiên (correlation) giữa một gai GC với thời điểm bùng phát lỗi dễ tạo ra ngộ nhận thiên kiến xác nhận (confirmation bias); luôn phải kiểm chứng điều kiện cần và đủ bằng cách đối chiếu các sự cố xảy ra ngoài khoảng thời gian của giả thuyết đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Trong một đợt khắc phục, đội vận hành thay đồng thời cấu hình JVM, timeout gateway và số replica; sau khi tỷ lệ lỗi giảm, không có mốc so sánh riêng để xác định thay đổi nào thực sự có tác dụng."
+        resolve: "Trong quy trình khắc phục khẩn cấp đã tạm ổn, rà soát lại từng thay đổi trên môi trường kiểm thử tải có kiểm soát bằng cách cô lập và bật/tắt từng biến một (cấu hình JVM, timeout gateway, số replica) kết hợp đo metric tương ứng; loại bỏ những thay đổi dư thừa hoặc tiềm ẩn rủi ro phụ (như tăng timeout quá cao) trước khi chuẩn hóa thành cấu hình lâu dài."
+        knowledge: "Thay đổi nhiều tham số cùng lúc làm mất khả năng quy kết tác động (attribution) của từng biện pháp, dẫn tới giữ lại những cấu hình không cần thiết hoặc che khuất nguyên nhân gốc thật sự có thể tái phát khi tải thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Một lỗi đã giảm sau thay đổi cấu hình nhưng lại xuất hiện vào cuối tuần khi khối lượng batch cao; quy trình post-incident chưa liên kết runbook, dashboard, log query và các điều kiện tải tái hiện sự cố."
+        resolve: "Hoàn thiện quy trình hậu kiểm (postmortem) với các hạng mục hành động cụ thể: lưu lại chính xác bộ truy vấn log, đường dẫn dashboard phân tách theo tải batch cuối tuần, kịch bản tải tái hiện điều kiện biên và cập nhật runbook chẩn đoán nhanh kèm giải pháp căn cơ cho xung đột giữa job batch cuối tuần với dịch vụ trực tuyến."
+        knowledge: "Mục tiêu của chẩn đoán và kiểm chứng khắc phục không chỉ là dập tắt sự cố trước mắt mà phải hệ thống hóa tri thức vận hành (runbook, dashboard, truy vấn mẫu và điều kiện kích hoạt) để đội trực lần sau khoanh vùng bằng chứng tức thì và ngăn tái diễn ở các chu kỳ tải đặc thù."
+        answer: ""
+        readmeRelated:
+          anchorList: []

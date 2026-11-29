@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc Pipeline Input–Filter–Output trong Logstash"
+    questions:
+      - index: 0
+        question: "Trong pipeline Logstash thông thường, ba giai đoạn chính được thực hiện theo thứ tự nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Filter, input, rồi output."
+            explanation: "Sai vì `filter` chỉ xử lý các event đã được `input` thu nhận, nên không thể chạy trước `input`."
+          - id: B
+            answer: "Output, input, rồi filter."
+            explanation: "Sai vì `output` là giai đoạn cuối để gửi event ra đích sau khi đã thu nhận và xử lý, không thể đứng đầu."
+          - id: C
+            answer: "Input, filter, rồi output."
+            explanation: "Đúng vì luồng chuẩn của pipeline Logstash luôn bắt đầu bằng `input` (thu nhận), qua `filter` (phân tích, chuẩn hóa, tùy chọn), rồi tới `output` (chuyển tiếp)."
+          - id: D
+            answer: "Input, output, rồi filter."
+            explanation: "Sai vì đặt `output` trước `filter` sẽ gửi event ra ngoài trước khi dữ liệu được phân tích và chuẩn hóa."
+        correctAnswerId: C
+      - index: 1
+        question: "Khối `input` trong cấu hình Logstash chịu trách nhiệm chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phân tích message và chuẩn hóa các trường dữ liệu."
+            explanation: "Sai vì việc phân tích message và chuẩn hóa các trường thuộc trách nhiệm của khối `filter`, không phải nhiệm vụ chính của `input`."
+          - id: B
+            answer: "Nhận sự kiện từ nguồn như Beats, file hoặc TCP."
+            explanation: "Đúng vì khối `input` đảm nhiệm việc mở và đọc từ các nguồn dữ liệu như Beats, file, TCP hoặc queue input để tiếp nhận sự kiện vào pipeline."
+          - id: C
+            answer: "Chọn index đích và gửi sự kiện tới Elasticsearch."
+            explanation: "Sai vì chọn index đích và gửi dữ liệu tới Elasticsearch là vai trò của khối `output` (như `elasticsearch` output plugin)."
+          - id: D
+            answer: "Lưu sự kiện vào dashboard để người dùng truy vấn."
+            explanation: "Sai vì Logstash là công cụ thu thập và chuyển tiếp pipeline, không trực tiếp lưu dữ liệu vào dashboard để người dùng truy vấn."
+        correctAnswerId: B
+      - index: 2
+        question: "Một filter plugin trong Logstash thường thực hiện công việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhận kết nối mạng từ shipper và tạo event mới."
+            explanation: "Sai vì việc mở kết nối mạng nhận dữ liệu từ shipper và tạo event ban đầu thuộc về `input` plugin (ví dụ `beats` hoặc `tcp`)."
+          - id: B
+            answer: "Chuẩn hóa hoặc bổ sung dữ liệu cho event."
+            explanation: "Đúng vì `filter` plugin nằm ở tầng giữa để phân tích cú pháp, biến đổi kiểu dữ liệu, lọc bớt hoặc làm giàu thông tin cho event."
+          - id: C
+            answer: "Gửi event đã xử lý tới hệ thống lưu trữ đích."
+            explanation: "Sai vì gửi event đã xử lý sang hệ thống lưu trữ đích là chức năng của `output` plugin."
+          - id: D
+            answer: "Quản lý lịch sử đăng nhập của người vận hành."
+            explanation: "Sai vì filter plugin chỉ biến đổi các event đi qua pipeline, không quản lý lịch sử đăng nhập hay kiểm toán người vận hành."
+        correctAnswerId: B
+      - index: 3
+        question: "Output block trong Logstash có thể làm gì với một event?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi event tới một hoặc nhiều đích phù hợp."
+            explanation: "Đúng vì khối `output` có thể cấu hình một hoặc nhiều output plugin (kết hợp điều kiện rẽ nhánh nếu cần) để đẩy event tới các đích tương ứng."
+          - id: B
+            answer: "Lưu event vào hàng đợi bộ nhớ của riêng input plugin."
+            explanation: "Sai vì hàng đợi bộ nhớ hoặc Persistent Queue nằm ở tầng queue giữa input và worker của pipeline, không phải nơi output lưu trữ riêng cho input."
+          - id: C
+            answer: "Chuyển đổi kiểu dữ liệu của trường thay cho filter plugin."
+            explanation: "Sai vì chuyển đổi kiểu dữ liệu trường là công việc của filter plugin như `mutate` (`convert`), không phải vai trò của `output`."
+          - id: D
+            answer: "Đọc trước cấu hình YAML và bỏ qua event khi runtime."
+            explanation: "Sai vì khối `output` trực tiếp tiếp nhận các batch event đã qua xử lý khi runtime để xuất dữ liệu, không bỏ qua event."
+        correctAnswerId: A
+  - groupID: 2
+    groupName: "Phân tích và Chuẩn hóa Log với Grok, Dissect, Date, Mutate và JSON"
+    questions:
+      - index: 0
+        question: "Grok filter phù hợp nhất với loại dữ liệu đầu vào nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dữ liệu có delimiter ổn định và vị trí trường cố định."
+            explanation: "Sai vì với dữ liệu có delimiter ổn định và vị trí trường cố định, `dissect` filter nhẹ và nhanh hơn nhiều so với biểu thức chính quy của Grok."
+          - id: B
+            answer: "JSON hợp lệ đã được parse thành object trong event."
+            explanation: "Sai vì JSON đã parse thành object sẵn có thể truy cập trực tiếp các trường trong event hoặc dùng `json` filter nếu còn ở dạng chuỗi, không cần Grok."
+          - id: C
+            answer: "Log dạng văn bản có cấu trúc cần phân tích bằng pattern."
+            explanation: "Đúng vì Grok sử dụng các pattern dựa trên regex để trích xuất trường từ log văn bản bán cấu trúc hoặc có nhiều biến thể định dạng."
+          - id: D
+            answer: "Metric số đã được chia thành bucket theo ngưỡng."
+            explanation: "Sai vì metric số đã chia bucket không phải dữ liệu văn bản cần phân tích bằng pattern của Grok."
+        correctAnswerId: C
+      - index: 1
+        question: "Trong Grok, pattern `%{IP:client_ip}` có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bắt địa chỉ IP và lưu vào field `client_ip`."
+            explanation: "Đúng vì cú pháp `%{SYNTAX:SEMANTIC}` trong Grok dùng pattern có sẵn `IP` để khớp địa chỉ IPv4/IPv6 và lưu kết quả vào field `client_ip`."
+          - id: B
+            answer: "Kiểm tra field `client_ip` có tồn tại trong event."
+            explanation: "Sai vì kiểm tra sự tồn tại của field là việc của câu điều kiện Logstash (như `if [client_ip]`), còn Grok pattern dùng để trích xuất giá trị."
+          - id: C
+            answer: "Đổi địa chỉ IP thành tên host trước khi output."
+            explanation: "Sai vì Grok chỉ trích xuất chuỗi IP; muốn phân giải ngược IP thành hostname phải dùng filter chuyên biệt như `dns`."
+          - id: D
+            answer: "Xóa field IP sau khi pattern được áp dụng."
+            explanation: "Sai vì `%{IP:client_ip}` tạo và gán giá trị cho field `client_ip` chứ không xóa field; việc xóa field thực hiện qua `remove_field` hoặc `mutate`."
+        correctAnswerId: A
+      - index: 2
+        question: "Dissect filter thường có lợi thế nào so với Grok?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phân tích tốt hơn khi định dạng log thay đổi tùy ý."
+            explanation: "Sai vì `dissect` dựa vào delimiter cố định nên dễ lỗi khi định dạng log biến đổi linh hoạt; trường hợp đó cần Grok."
+          - id: B
+            answer: "Tự suy luận mọi trường mà không cần khai báo delimiter."
+            explanation: "Sai vì `dissect` bắt buộc khai báo rõ template chứa delimiter và tên trường trong cấu hình `mapping`, không tự suy luận ngầm."
+          - id: C
+            answer: "Tách trường nhanh khi cấu trúc và delimiter ổn định."
+            explanation: "Đúng vì `dissect` không chạy engine regex mà tách chuỗi tuyến tính theo delimiter cố định, giúp giảm tải CPU và tăng tốc đáng kể khi cấu trúc log ổn định."
+          - id: D
+            answer: "Tự chuyển event thành ECS mà không cần mapping."
+            explanation: "Sai vì `dissect` chỉ gán giá trị vào các tên trường do người viết định nghĩa trong template, không tự động ánh xạ sang chuẩn ECS."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi log có cấu trúc thay đổi nhiều và cần pattern linh hoạt, nên ưu tiên gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dissect với vị trí delimiter cố định cho mọi biến thể."
+            explanation: "Sai vì dùng `dissect` với delimiter cố định sẽ thất bại hoặc gán sai trường khi log xuất hiện các biến thể cấu trúc khác nhau."
+          - id: B
+            answer: "Date filter để tự nhận diện toàn bộ cấu trúc log."
+            explanation: "Sai vì `date` filter chỉ phân tích giá trị thời gian từ một trường đã trích xuất sẵn, không phân tích toàn bộ cấu trúc thông điệp log."
+          - id: C
+            answer: "Grok với pattern phù hợp cho các biến thể định dạng."
+            explanation: "Đúng vì Grok hỗ trợ danh sách nhiều pattern hoặc regex linh hoạt cho phép khớp nhiều biến thể định dạng log khác nhau trong cùng một filter."
+          - id: D
+            answer: "Mutate filter để trích xuất trường bằng regex."
+            explanation: "Sai vì `mutate` hỗ trợ sửa chuỗi đơn giản (`gsub`, `split`) nhưng không thiết kế để trích xuất nhiều trường có cấu trúc bằng pattern như Grok."
+        correctAnswerId: C
+      - index: 4
+        question: "Date filter chủ yếu dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi thời điểm scrape của mọi input plugin trong pipeline."
+            explanation: "Sai vì chu kỳ đọc hoặc thu thập dữ liệu được cấu hình tại từng `input` plugin (ví dụ `interval`), không do `date` filter điều khiển."
+          - id: B
+            answer: "Thêm ngày hiện tại vào tên index Elasticsearch."
+            explanation: "Sai vì tên index theo ngày thường được định dạng ở phần `index` của `elasticsearch` output dựa trên `@timestamp`, không phải chức năng chính của `date` filter."
+          - id: C
+            answer: "Sắp xếp event theo thứ tự trước khi chạy output."
+            explanation: "Sai vì `date` filter không sắp xếp thứ tự các event trong pipeline trước khi gửi output."
+          - id: D
+            answer: "Phân tích timestamp trong event và gán vào `@timestamp`."
+            explanation: "Đúng vì `date` filter đọc chuỗi thời gian từ trường nguồn trong log (theo các định dạng `match` khai báo) và chuẩn hóa vào `@timestamp` (hoặc trường đích chỉ định)."
+        correctAnswerId: D
+      - index: 5
+        question: "Mutate filter hỗ trợ thao tác nào với field?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo kết nối Beats và nhận dữ liệu từ shipper."
+            explanation: "Sai vì việc mở cổng và nhận dữ liệu từ shipper thuộc `beats` input plugin, không phải `mutate`."
+          - id: B
+            answer: "Đổi tên, xóa, convert hoặc cập nhật field."
+            explanation: "Đúng vì `mutate` là filter chuyên thực hiện các biến đổi cấp trường như `rename`, `remove_field`, `convert`, `replace`, `lowercase` hay `split`."
+          - id: C
+            answer: "Chạy truy vấn Elasticsearch để cập nhật index mapping."
+            explanation: "Sai vì `mutate` chỉ biến đổi dữ liệu trên event trong bộ nhớ pipeline, không gửi truy vấn tới Elasticsearch để sửa index mapping."
+          - id: D
+            answer: "Nén queue và xác nhận event đã được output."
+            explanation: "Sai vì việc quản lý Persistent Queue và xác nhận ack event là cơ chế nội bộ của pipeline/output, không phải thao tác của `mutate`."
+        correctAnswerId: B
+      - index: 6
+        question: "JSON filter thường được dùng trong tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghép nhiều dòng log thành một event duy nhất."
+            explanation: "Sai vì ghép nhiều dòng log thành một event là chức năng của `multiline` codec ở tầng input hoặc shipper, không phải `json` filter."
+          - id: B
+            answer: "Parse JSON trong field thành cấu trúc event."
+            explanation: "Đúng vì `json` filter nhận một trường chứa chuỗi JSON (ví dụ `message`) và giải mã nó thành các trường có cấu trúc trực tiếp trong event."
+          - id: C
+            answer: "Tách log theo delimiter mà không cần JSON parser."
+            explanation: "Sai vì `json` filter dùng bộ parser JSON thực thụ để xử lý object và mảng lồng nhau, không tách chuỗi theo delimiter thô."
+          - id: D
+            answer: "Gửi JSON trực tiếp tới output mà không tạo event."
+            explanation: "Sai vì `json` filter hoạt động trên event bên trong giai đoạn `filter`, không phải cơ chế đẩy thẳng ra output mà bỏ qua event."
+        correctAnswerId: B
+      - index: 7
+        question: "Điều kiện `if [level] == \"error\"` trong Logstash dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo field `level` mới nếu event chưa có field đó."
+            explanation: "Sai vì biểu thức `==` chỉ đọc và so sánh giá trị hiện có của field `level`, không tự tạo mới field nếu chưa tồn tại."
+          - id: B
+            answer: "Đổi mọi giá trị `level` thành chuỗi error."
+            explanation: "Sai vì phép gán hoặc ghi đè giá trị chuỗi cần dùng `mutate` (`replace`), còn `if [level] == \"error\"` chỉ là biểu thức điều kiện so sánh."
+          - id: C
+            answer: "Dừng pipeline khi gặp event có severity error."
+            explanation: "Sai vì câu điều kiện `if` dùng để chọn lọc các filter hoặc output áp dụng cho event phù hợp, không làm dừng tiến trình pipeline."
+          - id: D
+            answer: "Kiểm tra field `level` có giá trị bằng error để rẽ nhánh."
+            explanation: "Đúng vì cú pháp `if [field] == \"value\"` trong Logstash kiểm tra giá trị của field `level` để quyết định nhánh filter hoặc output nào sẽ thực thi cho event đó."
+        correctAnswerId: D
+      - index: 8
+        question: "Khi Grok không parse được message, tag mặc định thường được dùng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tag `_grokparsefailure` để nhận diện event parse lỗi."
+            explanation: "Đúng vì theo mặc định, tùy chọn `tag_on_failure` của Grok filter gắn tag `_grokparsefailure` vào trường `tags` khi không pattern nào khớp."
+          - id: B
+            answer: "Tag `_jsonparsefailure` để nhận diện event parse lỗi."
+            explanation: "Sai vì `_jsonparsefailure` là tag mặc định do `json` filter gắn khi chuỗi đầu vào không phải JSON hợp lệ."
+          - id: C
+            answer: "Tag `_dateparsefailure` để nhận diện event parse lỗi."
+            explanation: "Sai vì `_dateparsefailure` là tag mặc định do `date` filter gắn khi không phân tích được định dạng timestamp."
+          - id: D
+            answer: "Tag `_elasticsearchfailure` để nhận diện event parse lỗi."
+            explanation: "Sai vì `_elasticsearchfailure` không phải tag mặc định của Grok filter; lỗi ghi Elasticsearch được xử lý qua cơ chế retry hoặc DLQ."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "ECS, Conditional Routing và Elasticsearch Output"
+    questions:
+      - index: 0
+        question: "ECS trong hệ sinh thái Elastic nhằm đạt mục tiêu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuẩn hóa tên field để dữ liệu từ nguồn khác nhau nhất quán."
+            explanation: "Đúng vì Elastic Common Schema (ECS) định nghĩa bộ tên trường và kiểu dữ liệu chuẩn chung, giúp đối chiếu và trực quan hóa log từ nhiều nguồn khác nhau một cách nhất quán."
+          - id: B
+            answer: "Mã hóa toàn bộ event trước khi gửi sang Elasticsearch."
+            explanation: "Sai vì ECS là đặc tả lược đồ dữ liệu (schema), không phải cơ chế mã hóa payload event trước khi gửi."
+          - id: C
+            answer: "Tăng tốc Grok bằng cách thay regex bằng delimiter."
+            explanation: "Sai vì ECS quy chuẩn cấu trúc tên trường (như `source.ip`, `event.original`), không thay đổi thuật toán regex của Grok thành delimiter."
+          - id: D
+            answer: "Định nghĩa thứ tự chạy input, filter và output plugin."
+            explanation: "Sai vì thứ tự chạy input–filter–output do kiến trúc pipeline của Logstash quy định, không phải nhiệm vụ của ECS."
+        correctAnswerId: A
+      - index: 1
+        question: "Field `event.original` theo ECS thường lưu loại dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Timestamp chuẩn hóa được gán sau date filter."
+            explanation: "Sai vì timestamp chuẩn hóa của event được lưu ở `@timestamp` (hoặc các trường thời gian chuyên biệt), không nằm ở `event.original`."
+          - id: B
+            answer: "Tên index mà Elasticsearch output sẽ ghi event."
+            explanation: "Sai vì tên index đích được cấu hình hoặc lưu ở metadata của output/event, không dùng `event.original`."
+          - id: C
+            answer: "Danh sách tag được thêm khi Grok parse thất bại."
+            explanation: "Sai vì các tag lỗi parse được lưu trong mảng `tags`, còn `event.original` giữ nội dung thông điệp thô."
+          - id: D
+            answer: "Bản sao message nguyên bản trước khi parse."
+            explanation: "Đúng vì theo chuẩn ECS, `event.original` lưu bản sao nguyên bản của chuỗi sự kiện trước khi phân tích hoặc biến đổi để phục vụ kiểm toán và tái xử lý."
+        correctAnswerId: D
+      - index: 2
+        question: "Tùy chọn `target` của Grok hoặc JSON filter có thể dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn host Elasticsearch sẽ nhận event sau filter."
+            explanation: "Sai vì danh sách host Elasticsearch đích được khai báo ở tham số `hosts` của `elasticsearch` output plugin."
+          - id: B
+            answer: "Đặt tên pipeline được Logstash khởi chạy."
+            explanation: "Sai vì tên hoặc ID pipeline được định nghĩa trong `pipelines.yml` (`pipeline.id`), không phải qua tham số `target` của filter."
+          - id: C
+            answer: "Chuyển event sang Persistent Queue trước khi parse."
+            explanation: "Sai vì việc sử dụng Persistent Queue được bật qua `queue.type: persisted`, không liên quan đến tùy chọn `target` trong filter."
+          - id: D
+            answer: "Đặt các field được parse vào một namespace đích."
+            explanation: "Đúng vì `target` chỉ định một trường lồng (namespace đích) để chứa toàn bộ các trường được parse bởi Grok hoặc JSON filter, giúp tránh xung đột tên field ở cấp root."
+        correctAnswerId: D
+      - index: 3
+        question: "`pipeline.ecs_compatibility` trong Logstash chủ yếu kiểm soát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên index Elasticsearch được tạo cho từng pipeline."
+            explanation: "Sai vì tên index Elasticsearch được cấu hình ở tham số `index` của output plugin chứ không do `pipeline.ecs_compatibility` đặt."
+          - id: B
+            answer: "Mức độ nén event trước khi ghi vào Persistent Queue."
+            explanation: "Sai vì `pipeline.ecs_compatibility` không điều chỉnh thuật toán hay mức độ nén event trong Persistent Queue."
+          - id: C
+            answer: "Thiết lập ECS mode mặc định cho plugin tương thích."
+            explanation: "Đúng vì `pipeline.ecs_compatibility` thiết lập chế độ tương thích ECS mặc định (`disabled`, `v1`, `v8`) cho các plugin trong pipeline hỗ trợ ECS."
+          - id: D
+            answer: "Thứ tự chạy các filter plugin trong pipeline."
+            explanation: "Sai vì thứ tự thực thi các filter plugin luôn tuân theo thứ tự khai báo trong cấu hình pipeline, không bị đổi bởi thiết lập ECS."
+        correctAnswerId: C
+      - index: 4
+        question: "Nếu muốn route event lỗi parse sang index riêng, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi `@timestamp` để Elasticsearch tự chọn index lỗi."
+            explanation: "Sai vì sửa `@timestamp` chỉ làm thay đổi mốc thời gian hoặc hậu tố ngày của index, không phân tách được event lỗi parse với event hợp lệ."
+          - id: B
+            answer: "Tăng `pipeline.workers` để event lỗi chạy riêng."
+            explanation: "Sai vì `pipeline.workers` chỉ tăng số luồng xử lý song song cho cùng một logic pipeline, không tự tách luồng event lỗi."
+          - id: C
+            answer: "Gắn tag khi parse lỗi rồi dùng conditional trong output."
+            explanation: "Đúng vì các filter như Grok/JSON/Date gắn tag lỗi (ví dụ `_grokparsefailure`) vào `tags`, từ đó có thể dùng điều kiện `if \"_grokparsefailure\" in [tags]` ở khối `output` để định tuyến sang index riêng."
+          - id: D
+            answer: "Dùng Persistent Queue để tự phân loại event theo tag."
+            explanation: "Sai vì Persistent Queue chỉ làm bộ đệm lưu trữ tuần tự trên đĩa để đảm bảo độ bền, không tự phân loại hay định tuyến event theo tag."
+        correctAnswerId: C
+      - index: 5
+        question: "Một Elasticsearch output cấu hình `hosts` thường chỉ định điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Danh sách node Elasticsearch nhận request."
+            explanation: "Đúng vì `hosts` trong `elasticsearch` output khai báo danh sách địa chỉ (URL hoặc IP:port) các node Elasticsearch tiếp nhận yêu cầu ghi dữ liệu và cân bằng tải."
+          - id: B
+            answer: "Tên field chứa message gốc trước khi parse."
+            explanation: "Sai vì trường chứa message gốc thường là `message` hoặc `event.original`, không khai báo qua `hosts`."
+          - id: C
+            answer: "Pattern Grok dùng để tách dữ liệu từ event."
+            explanation: "Sai vì pattern Grok được cấu hình ở `match` trong `grok` filter plugin, không nằm ở `hosts` của output."
+          - id: D
+            answer: "Thư mục lưu Persistent Queue của pipeline."
+            explanation: "Sai vì thư mục lưu Persistent Queue được thiết lập qua `path.queue` trong `logstash.yml` hoặc `pipelines.yml`."
+        correctAnswerId: A
+      - index: 6
+        question: "Tham số `index` trong Elasticsearch output thường quyết định điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên input plugin dùng để nhận event."
+            explanation: "Sai vì tên input plugin được khai báo trực tiếp bằng tên block trong khối `input`."
+          - id: B
+            answer: "Tên index đích mà event được ghi vào."
+            explanation: "Đúng vì `index` xác định tên index (hoặc mẫu tên theo ngày như `logs-%{+YYYY.MM.dd}`) mà Elasticsearch output ghi event vào."
+          - id: C
+            answer: "Tên filter plugin được áp dụng cuối pipeline."
+            explanation: "Sai vì `index` là thuộc tính của output plugin để định vị nơi lưu trữ ở Elasticsearch, không chỉ định tên filter plugin."
+          - id: D
+            answer: "Tên field dùng để parse timestamp."
+            explanation: "Sai vì trường dùng để parse timestamp được chỉ định trong `match` của `date` filter."
+        correctAnswerId: B
+      - index: 7
+        question: "Vì sao Elasticsearch output thường gửi event theo bulk request?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi nhiều document trong một request để giảm overhead."
+            explanation: "Đúng vì `elasticsearch` output gom nhiều event trong batch thành một HTTP `_bulk` request giúp giảm chi phí mở kết nối, round-trip mạng và tăng thông lượng ghi."
+          - id: B
+            answer: "Đảm bảo mỗi document được ghi đồng bộ riêng lẻ."
+            explanation: "Sai vì bulk request gửi nhiều document cùng lúc để tối ưu hiệu năng thay vì ghi đồng bộ từng document riêng lẻ."
+          - id: C
+            answer: "Tránh phải xử lý mapping của index đích."
+            explanation: "Sai vì mọi document trong bulk request vẫn phải tuân theo index mapping của Elasticsearch; nếu sai kiểu dữ liệu, từng item lỗi vẫn bị từ chối."
+          - id: D
+            answer: "Tự động loại bỏ event trùng lặp theo message."
+            explanation: "Sai vì bulk request không tự lọc trùng theo nội dung `message`; muốn chống trùng cần chiến lược `document_id` nhất định."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Persistent Queue và Dead Letter Queue (DLQ)"
+    questions:
+      - index: 0
+        question: "Persistent Queue trong Logstash cung cấp khả năng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu dashboard và lịch sử truy vấn của Kibana."
+            explanation: "Sai vì dashboard và lịch sử truy vấn là dữ liệu của Kibana được lưu trong Elasticsearch, không liên quan đến hàng đợi của Logstash."
+          - id: B
+            answer: "Lưu event trên đĩa để chịu được restart và gián đoạn ngắn."
+            explanation: "Đúng vì Persistent Queue ghi event xuống đĩa giữa tầng input và filter/output, giúp giữ dữ liệu qua các lần restart Logstash hoặc gián đoạn ngắn ở đích."
+          - id: C
+            answer: "Lưu riêng các event bị Elasticsearch từ chối vĩnh viễn."
+            explanation: "Sai vì nơi lưu các event bị Elasticsearch từ chối vĩnh viễn sau khi xử lý là Dead Letter Queue (DLQ), không phải Persistent Queue."
+          - id: D
+            answer: "Tự động sao chép event sang mọi output đã cấu hình."
+            explanation: "Sai vì việc gửi event sang nhiều output phụ thuộc vào cấu hình các plugin trong khối `output`, không phải chức năng nhân bản của Persistent Queue."
+        correctAnswerId: B
+      - index: 1
+        question: "Để bật Persistent Queue cho Logstash, thiết lập nào thường được dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt `dead_letter_queue.enable: true` trong pipeline."
+            explanation: "Sai vì `dead_letter_queue.enable: true` dùng để bật Dead Letter Queue cho các event lỗi ở output, không bật Persistent Queue."
+          - id: B
+            answer: "Đặt `queue.type: persisted` trong cấu hình Logstash."
+            explanation: "Đúng vì thiết lập `queue.type: persisted` trong `logstash.yml` hoặc `pipelines.yml` chuyển hàng đợi từ bộ nhớ (`memory`) sang lưu bền vững trên đĩa."
+          - id: C
+            answer: "Thêm `persistent => true` vào mọi input plugin."
+            explanation: "Sai vì thuộc tính bật Persistent Queue nằm ở cấp cấu hình pipeline/Logstash, không dùng tham số `persistent => true` trong từng input plugin."
+          - id: D
+            answer: "Đặt `queue.type: memory` trong cấu hình Logstash."
+            explanation: "Sai vì `queue.type: memory` là chế độ mặc định chỉ lưu event trên RAM và sẽ mất dữ liệu nếu tiến trình dừng đột ngột."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi Persistent Queue đầy, Logstash thường tạo ra hành vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự xóa event cũ nhất để luôn nhận event mới."
+            explanation: "Sai vì Logstash không tự xóa event cũ trong Persistent Queue khi đầy để tránh âm thầm làm mất log chưa xử lý."
+          - id: B
+            answer: "Chuyển mọi event mới sang Dead Letter Queue."
+            explanation: "Sai vì DLQ chỉ nhận các event thất bại ở bước output (như lỗi mapping), không dùng làm nơi tràn cho Persistent Queue đang đầy."
+          - id: C
+            answer: "Tạo backpressure lên input cho tới khi queue có chỗ trống."
+            explanation: "Đúng vì khi Persistent Queue chạm giới hạn dung lượng cấu hình (`queue.max_bytes`), Logstash ngừng nhận thêm event mới từ input, tạo backpressure ngược lên nguồn gửi."
+          - id: D
+            answer: "Tăng vô hạn dung lượng queue mà không cần cấu hình."
+            explanation: "Sai vì Persistent Queue bị ràng buộc bởi giới hạn `queue.max_bytes` (và `queue.max_events`) để tránh làm tràn ổ đĩa hệ thống."
+        correctAnswerId: C
+      - index: 3
+        question: "Vì sao Persistent Queue không bảo đảm xử lý exactly-once end-to-end?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Queue chỉ lưu metadata, không lưu payload event."
+            explanation: "Sai vì Persistent Queue lưu đầy đủ nội dung payload event trên đĩa để khôi phục khi khởi động lại."
+          - id: B
+            answer: "Output plugin không bao giờ retry khi mất kết nối."
+            explanation: "Sai vì các output plugin như Elasticsearch vẫn thực hiện retry với các lỗi kết nối tạm thời hoặc HTTP 429/503."
+          - id: C
+            answer: "Event bị xóa ngay khi input plugin vừa nhận dữ liệu."
+            explanation: "Sai vì event chỉ được đánh dấu ack và giải phóng khỏi queue sau khi pipeline xử lý và output xác nhận ghi xong, không bị xóa ngay lúc input nhận."
+          - id: D
+            answer: "Có thể phát lại event sau lỗi và tạo duplicate."
+            explanation: "Đúng vì Persistent Queue bảo đảm ngữ nghĩa at-least-once: nếu sự cố xảy ra sau khi output đã ghi nhưng trước khi queue kịp checkpoint/ack, event sẽ được phát lại và tạo bản ghi trùng."
+        correctAnswerId: D
+      - index: 4
+        question: "Dead Letter Queue thường lưu loại event nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi event đã xử lý thành công và được index đầy đủ."
+            explanation: "Sai vì các event đã xử lý và ghi thành công vào Elasticsearch sẽ được ack bình thường, không đưa vào DLQ."
+          - id: B
+            answer: "Event mới nhận nhưng chưa chạy qua filter plugin."
+            explanation: "Sai vì event mới nhận chưa qua filter nằm trong input hoặc Persistent Queue, trong khi DLQ chỉ hoạt động ở giai đoạn sau khi output gặp lỗi không thể retry."
+          - id: C
+            answer: "Mọi event bị drop có chủ đích bởi conditional filter."
+            explanation: "Sai vì các event bị loại bỏ có chủ đích bằng `drop` filter được giải phóng khỏi pipeline ngay lập tức, không chuyển sang DLQ."
+          - id: D
+            answer: "Event lỗi khi ghi output và không thể retry thành công."
+            explanation: "Đúng vì DLQ lưu trữ các event bị output plugin (như `elasticsearch`) từ chối với mã lỗi vĩnh viễn (ví dụ lỗi 400 hoặc 404 không thể retry) để phục vụ kiểm tra và xử lý lại."
+        correctAnswerId: D
+      - index: 5
+        question: "Một lỗi mapping kiểu dữ liệu khi ghi Elasticsearch thường có thể dẫn event vào đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Persistent Queue của pipeline trước khi filter được chạy."
+            explanation: "Sai vì Persistent Queue nằm trước giai đoạn filter và output; khi event đã đến bước ghi Elasticsearch thì nó đã đi qua queue."
+          - id: B
+            answer: "Grok pattern registry để tự sinh pattern mới."
+            explanation: "Sai vì Grok pattern registry chỉ là tập định nghĩa mẫu regex phân tích chuỗi trong Logstash, không nhận event lỗi từ Elasticsearch."
+          - id: C
+            answer: "Dead Letter Queue khi lỗi mapping không thể retry."
+            explanation: "Đúng vì xung đột kiểu dữ liệu mapping (ví dụ gửi chuỗi vào field kiểu `integer`) trả về lỗi HTTP 400 không thể tự khỏi khi retry, nên event sẽ được đưa vào DLQ nếu DLQ đang bật."
+          - id: D
+            answer: "Index template để Elasticsearch tự sửa document."
+            explanation: "Sai vì index template chỉ áp dụng khi tạo index hoặc định nghĩa schema trước, Elasticsearch không tự chuyển đổi hoặc sửa document vi phạm strict mapping để ghi lại."
+        correctAnswerId: C
+      - index: 6
+        question: "Lỗi kết nối Elasticsearch tạm thời hoặc HTTP 429 thường nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Retry lỗi tạm thời theo cơ chế output plugin."
+            explanation: "Đúng vì mất kết nối mạng tạm thời, timeout hoặc HTTP 429 (quá tải/từ chối tạm thời) có khả năng thành công khi thử lại, nên output plugin cần retry với cơ chế backoff thay vì đẩy ngay sang DLQ."
+          - id: B
+            answer: "Chuyển ngay mọi event liên quan sang DLQ."
+            explanation: "Sai vì đẩy ngay các lỗi tạm thời sang DLQ sẽ gây gián đoạn luồng chính không cần thiết trong khi vấn đề thường tự phục hồi sau vài lần retry."
+          - id: C
+            answer: "Drop event để giải phóng worker và queue."
+            explanation: "Sai vì drop event khi gặp lỗi tạm thời sẽ làm mất dữ liệu quan trọng một cách không cần thiết."
+          - id: D
+            answer: "Đổi field mapping của event trước khi retry."
+            explanation: "Sai vì lỗi kết nối hoặc HTTP 429 không xuất phát từ sai lệch field mapping nên việc đổi mapping không giải quyết được nguyên nhân gốc."
+        correctAnswerId: A
+      - index: 7
+        question: "Muốn xử lý lại event trong DLQ, plugin nào có thể đọc chúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Elasticsearch input plugin để đọc lại document."
+            explanation: "Sai vì `elasticsearch` input plugin đọc document từ index trong Elasticsearch, không đọc các file phân đoạn nội bộ của DLQ trên đĩa Logstash."
+          - id: B
+            answer: "Persistent Queue output plugin để nạp event từ disk."
+            explanation: "Sai vì không có `persistent_queue` output plugin dùng để nạp ngược dữ liệu từ DLQ."
+          - id: C
+            answer: "Grok filter plugin để lấy record trong DLQ."
+            explanation: "Sai vì `grok` là filter plugin phân tích chuỗi văn bản, không phải input plugin để đọc file DLQ."
+          - id: D
+            answer: "`dead_letter_queue` input plugin để đọc lại event."
+            explanation: "Đúng vì Logstash cung cấp `dead_letter_queue` input plugin chuyên đọc các event đã lưu trong thư mục DLQ để sửa trường lỗi và gửi lại qua một pipeline khác."
+        correctAnswerId: D
+      - index: 8
+        question: "Vì sao cần giới hạn dung lượng và theo dõi DLQ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "DLQ có thể tăng liên tục và chiếm dung lượng đĩa."
+            explanation: "Đúng vì nếu một lỗi mapping hoặc schema mới xảy ra trên diện rộng, các file DLQ sẽ phình to nhanh chóng và có thể làm đầy ổ đĩa nếu không giới hạn dung lượng (`dead_letter_queue.max_bytes`) và cảnh báo."
+          - id: B
+            answer: "DLQ tự xóa event ngay khi Elasticsearch phục hồi."
+            explanation: "Sai vì DLQ không tự động xóa hay tự động gửi lại event khi Elasticsearch phục hồi; cần pipeline riêng đọc DLQ hoặc cơ chế dọn dẹp theo chính sách lưu trữ."
+          - id: C
+            answer: "DLQ chỉ lưu tên event nên không tiêu tốn đĩa."
+            explanation: "Sai vì DLQ lưu cả payload đầy đủ của event cùng metadata lý do lỗi nên vẫn tiêu tốn dung lượng đĩa đáng kể."
+          - id: D
+            answer: "DLQ tự động nén toàn bộ event theo thời gian."
+            explanation: "Sai vì DLQ ghi dữ liệu theo từng segment tuần tự trên đĩa và không tự nén toàn bộ event cũ vô thời hạn mà vẫn cần giới hạn kích thước."
+        correctAnswerId: A
+  - groupID: 5
+    groupName: "Tối ưu Hiệu năng, Bảo mật và Chẩn đoán Pipeline"
+    questions:
+      - index: 0
+        question: "`pipeline.workers` trong Logstash chủ yếu kiểm soát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số input plugin được phép khai báo trong một file."
+            explanation: "Sai vì số lượng input plugin trong một file cấu hình không bị giới hạn bởi `pipeline.workers`; các input chạy trên luồng riêng biệt trước khi đẩy vào queue."
+          - id: B
+            answer: "Số index Elasticsearch mà một event có thể ghi."
+            explanation: "Sai vì một event ghi vào bao nhiêu index phụ thuộc vào cấu hình các `output` plugin và điều kiện routing."
+          - id: C
+            answer: "Số worker thread xử lý batch trong pipeline."
+            explanation: "Đúng vì `pipeline.workers` xác định số lượng worker thread chạy song song để kéo từng batch event từ queue qua các giai đoạn filter và output."
+          - id: D
+            answer: "Số ngày dữ liệu được giữ trong Persistent Queue."
+            explanation: "Sai vì Persistent Queue được kiểm soát theo giới hạn dung lượng (`queue.max_bytes`) và page size chứ không tính thời gian lưu theo số ngày bằng `pipeline.workers`."
+        correctAnswerId: C
+      - index: 1
+        question: "Tăng `pipeline.batch.size` có thể tạo ra trade-off nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giảm bộ nhớ luôn luôn và không ảnh hưởng latency."
+            explanation: "Sai vì batch lớn hơn buộc mỗi worker giữ nhiều event hơn trong bộ nhớ cùng lúc và có thể làm tăng độ trễ chờ gom đủ batch nếu lưu lượng thấp."
+          - id: B
+            answer: "Tăng độ chính xác Grok mà không đổi tài nguyên."
+            explanation: "Sai vì kích thước batch chỉ ảnh hưởng cách gom nhóm event đi qua worker và bulk output, không làm thay đổi logic khớp regex của Grok."
+          - id: C
+            answer: "Tắt retry của output để xử lý event nhanh hơn."
+            explanation: "Sai vì cơ chế retry của output plugin vẫn hoạt động độc lập với `pipeline.batch.size`."
+          - id: D
+            answer: "Throughput có thể tăng nhưng tốn thêm memory."
+            explanation: "Đúng vì tăng `pipeline.batch.size` giúp xử lý filter và gửi bulk output theo lô lớn hơn để tăng throughput, nhưng đánh đổi bằng việc tiêu tốn thêm heap/memory cho mỗi worker."
+        correctAnswerId: D
+      - index: 2
+        question: "`pipeline.batch.delay` ảnh hưởng chủ yếu đến điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thời gian chờ gom batch và độ trễ xử lý event."
+            explanation: "Đúng vì `pipeline.batch.delay` quy định thời gian tối đa Logstash chờ gom thêm event vào batch trước khi đẩy đi xử lý khi batch chưa đầy, ảnh hưởng trực tiếp tới latency."
+          - id: B
+            answer: "Thời gian giữ event trong DLQ trước khi xóa."
+            explanation: "Sai vì thời gian hoặc dung lượng giữ DLQ được kiểm soát qua các tham số `dead_letter_queue.*`, không dùng `pipeline.batch.delay`."
+          - id: C
+            answer: "Khoảng thời gian Logstash reload file cấu hình."
+            explanation: "Sai vì chu kỳ tự động reload cấu hình pipeline được điều chỉnh bằng `config.reload.interval`."
+          - id: D
+            answer: "Thời gian chờ Elasticsearch tạo index mới."
+            explanation: "Sai vì thời gian tạo index mới phụ thuộc vào chính sách ILM hoặc lịch xoay vòng index bên phía Elasticsearch."
+        correctAnswerId: A
+      - index: 3
+        question: "Khi input nhận event nhanh hơn output xử lý, dấu hiệu nào cần theo dõi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Grok pattern tự động giảm số capture group."
+            explanation: "Sai vì Grok pattern là cấu hình tĩnh do người dùng định nghĩa, không tự động thay đổi hay giảm số capture group khi nghẽn."
+          - id: B
+            answer: "ECS tự đổi tên field để giảm tốc độ input."
+            explanation: "Sai vì ECS là quy chuẩn đặt tên trường, không có cơ chế điều tiết tốc độ (rate limiting) lên input plugin."
+          - id: C
+            answer: "Index Elasticsearch tự chuyển sang chế độ read-only ngay."
+            explanation: "Sai vì Elasticsearch chỉ chuyển index sang read-only khi chạm ngưỡng ổ đĩa (disk watermark) hoặc cấu hình rõ, không phải phản ứng mặc định khi Logstash input nhanh."
+          - id: D
+            answer: "Queue tăng, backpressure và độ trễ event tăng."
+            explanation: "Đúng vì khi tốc độ tiêu thụ của output chậm hơn input, các sự kiện tích tụ trong queue khiến độ dài hàng đợi tăng, tạo backpressure lên input và làm độ trễ đầu-cuối tăng cao."
+        correctAnswerId: D
+      - index: 4
+        question: "Multiline log nên được ghép ở đâu để tránh các dòng của nhiều event bị xen kẽ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trong output Elasticsearch sau khi document đã được ghi."
+            explanation: "Sai vì khi đã ghi thành document trong Elasticsearch, từng dòng log đã bị tách thành các bản ghi độc lập, rất khó ghép lại chính xác."
+          - id: B
+            answer: "Trong Grok filter sau khi mọi worker đã xử lý riêng từng dòng."
+            explanation: "Sai vì ở giai đoạn filter, nhiều `pipeline.workers` xử lý song song các batch khác nhau nên các dòng thuộc cùng một stack trace có thể bị tách rời hoặc xen kẽ."
+          - id: C
+            answer: "Trong Kibana Discover sau khi người dùng mở dữ liệu."
+            explanation: "Sai vì Kibana Discover chỉ là giao diện truy vấn và hiển thị các document đã được index sẵn, không thực hiện ghép multiline log."
+          - id: D
+            answer: "Ở shipper hoặc input phù hợp trước khi xử lý song song."
+            explanation: "Đúng vì ghép multiline ngay tại shipper (như Filebeat) hoặc trong `multiline` codec ở input giúp giữ đúng thứ tự tuần tự theo từng luồng/nguồn trước khi đưa vào xử lý song song."
+        correctAnswerId: D
+      - index: 5
+        question: "Cách nào phù hợp để giữ thông tin xác thực Elasticsearch khỏi file pipeline rõ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt username và password trực tiếp trong trường `message`."
+            explanation: "Sai vì đưa username/password vào field `message` sẽ làm lộ thông tin nhạy cảm vào dữ liệu log được lưu và truy vấn."
+          - id: B
+            answer: "Dùng Logstash keystore hoặc biến môi trường được quản lý."
+            explanation: "Đúng vì sử dụng `logstash-keystore` hoặc biến môi trường được quản lý an toàn cho phép tham chiếu dạng `${VAR}` trong cấu hình mà không lưu plaintext credential trong file pipeline."
+          - id: C
+            answer: "Lưu mật khẩu trong tag để output plugin đọc khi cần."
+            explanation: "Sai vì tag là trường dữ liệu đi theo từng event và có thể bị index vào Elasticsearch, hoàn toàn không dùng để chứa mật khẩu."
+          - id: D
+            answer: "Ghi credential vào comment trong file YAML triển khai."
+            explanation: "Sai vì comment trong file YAML triển khai vẫn là văn bản rõ (plaintext) trong kho mã nguồn và dễ bị rò rỉ."
+        correctAnswerId: B
+      - index: 6
+        question: "Khi bảo vệ luồng Beats đến Logstash và Logstash đến Elasticsearch, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ đổi port mặc định và giữ kết nối không mã hóa."
+            explanation: "Sai vì đổi port mặc định chỉ mang tính che giấu bề mặt và không chống được nghe lén hay giả mạo dữ liệu trên đường truyền."
+          - id: B
+            answer: "Bật TLS và xác minh chứng chỉ ở các kết nối hỗ trợ."
+            explanation: "Đúng vì kích hoạt TLS (mã hóa đường truyền) kết hợp xác minh chứng chỉ CA/mTLS giữa Beats–Logstash và Logstash–Elasticsearch giúp bảo vệ tính bí mật và toàn vẹn dữ liệu."
+          - id: C
+            answer: "Chỉ mã hóa Persistent Queue nhưng không bảo vệ mạng."
+            explanation: "Sai vì mã hóa dữ liệu nghỉ trên đĩa (Persistent Queue) không bảo vệ được lưu lượng mạng đang truyền qua giữa các thành phần."
+          - id: D
+            answer: "Tắt xác thực để shipper có thể gửi event liên tục."
+            explanation: "Sai vì tắt xác thực tạo lỗ hổng nghiêm trọng, cho phép bất kỳ máy khách nào kết nối và đẩy dữ liệu giả hoặc đọc trộm dữ liệu."
+        correctAnswerId: B
+      - index: 7
+        question: "Lệnh nào giúp kiểm tra cấu hình Logstash trước khi chạy pipeline?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`bin/logstash --queue.verify -f pipeline.conf`."
+            explanation: "Sai vì Logstash không có cờ dòng lệnh `--queue.verify`."
+          - id: B
+            answer: "`bin/logstash --grok.test_and_exit -f pipeline.conf`."
+            explanation: "Sai vì Logstash không hỗ trợ cờ `--grok.test_and_exit` để kiểm tra cấu hình."
+          - id: C
+            answer: "`bin/logstash --config.test_and_exit -f pipeline.conf`."
+            explanation: "Đúng vì cờ `--config.test_and_exit` (hoặc `-t`) yêu cầu Logstash phân tích cú pháp toàn bộ file cấu hình pipeline, báo lỗi nếu sai cú pháp rồi thoát mà không chạy xử lý dữ liệu."
+          - id: D
+            answer: "`bin/logstash --elasticsearch.check -f pipeline.conf`."
+            explanation: "Sai vì không tồn tại cờ `--elasticsearch.check` trong CLI của Logstash."
+        correctAnswerId: C
+      - index: 8
+        question: "Để kiểm tra event đã qua filter trông như thế nào trong lúc phát triển, output nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`dead_letter_queue` để ghi mọi event parse thành công."
+            explanation: "Sai vì `dead_letter_queue` chỉ ghi lại các event bị lỗi ở output chứ không in cấu trúc mọi event parse thành công ra màn hình để debug."
+          - id: B
+            answer: "`stdout` với codec `rubydebug` để xem cấu trúc event."
+            explanation: "Đúng vì `stdout { codec => rubydebug }` in chi tiết toàn bộ các field, metadata và kiểu dữ liệu của từng event sau bước filter ra terminal để kiểm chứng dễ dàng."
+          - id: C
+            answer: "`persistent_queue` để in từng field ra terminal."
+            explanation: "Sai vì không có output plugin `persistent_queue` dùng để in event ra terminal."
+          - id: D
+            answer: "`elasticsearch` với index production đang nhận dữ liệu."
+            explanation: "Sai vì gửi thẳng log thử nghiệm vào index production sẽ làm nhiễm bẩn dữ liệu vận hành thực tế và khó cô lập từng event khi debug."
+        correctAnswerId: B
+      - index: 9
+        question: "Khi Grok failure tăng sau một thay đổi ứng dụng nguồn, nên điều tra gì trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mẫu log mới và Grok pattern đang dùng để parse."
+            explanation: "Đúng vì khi ứng dụng nguồn thay đổi định dạng log (thêm field, đổi dấu phân cách, đổi format timestamp), pattern Grok cũ không còn khớp nên cần đối chiếu mẫu log mới và cập nhật Grok pattern trước tiên."
+          - id: B
+            answer: "Kích thước Persistent Queue và lịch checkpoint của nó."
+            explanation: "Sai vì Persistent Queue chỉ đảm bảo lưu đệm sự kiện, không làm thay đổi cấu trúc chuỗi log khiến Grok parse thất bại."
+          - id: C
+            answer: "TLS certificate của Elasticsearch output cluster."
+            explanation: "Sai vì chứng chỉ TLS của Elasticsearch ảnh hưởng đến kết nối ở giai đoạn output, không tác động tới quá trình khớp mẫu chuỗi của Grok ở giai đoạn filter."
+          - id: D
+            answer: "Số lượng dashboard và refresh interval trong Kibana."
+            explanation: "Sai vì dashboard và refresh interval trong Kibana chỉ phục vụ hiển thị dữ liệu đã index, không gây ra `_grokparsefailure` trong Logstash."
+        correctAnswerId: A

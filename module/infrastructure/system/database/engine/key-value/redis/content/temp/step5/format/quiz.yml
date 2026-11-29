@@ -1,0 +1,742 @@
+quiz:
+  - groupID: 1
+    groupName: "String, Hash, Set và Sorted Set"
+    questions:
+      - index: 0
+        question: "Redis String có đặc điểm nào khi lưu giá trị?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu chuỗi byte và có thể dùng cho bộ đếm số nguyên."
+            explanation: "Đúng. Redis String là kiểu nhị phân an toàn (binary-safe) lưu chuỗi byte bất kỳ (tối đa 512 MB) và hỗ trợ các lệnh thao tác số nguyên nguyên tử như INCR/DECR khi giá trị biểu diễn được ở dạng số nguyên 64-bit."
+          - id: B
+            answer: "Chỉ lưu văn bản UTF-8 và từ chối dữ liệu nhị phân."
+            explanation: "Sai. Redis String không giới hạn ở văn bản UTF-8 mà chấp nhận mọi dữ liệu nhị phân như hình ảnh, protobuf hoặc dữ liệu tuần tự hóa."
+          - id: C
+            answer: "Luôn giải mã giá trị thành JSON trước khi ghi key."
+            explanation: "Sai. Redis lưu nguyên chuỗi byte được gửi lên mà không tự giải mã hay ép kiểu sang JSON."
+          - id: D
+            answer: "Tự lập chỉ mục nội dung string để tìm theo từ khóa."
+            explanation: "Sai. Kiểu String thuần của Redis không tự lập chỉ mục toàn văn bản (full-text index) để tìm kiếm theo từ khóa."
+        correctAnswerId: A
+      - index: 1
+        question: "Khi gọi INCR trên một key chứa số nguyên hợp lệ, Redis làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự chuyển giá trị không phải số nguyên thành số hợp lệ."
+            explanation: "Sai. Nếu giá trị hiện tại không thể phân tích thành số nguyên 64-bit có dấu, lệnh INCR trả về lỗi chứ không tự ép kiểu sang số."
+          - id: B
+            answer: "Tăng giá trị số nguyên một cách nguyên tử theo từng lệnh."
+            explanation: "Đúng. Lệnh INCR đọc giá trị số nguyên hiện tại, cộng thêm 1 và ghi lại trong một thao tác nguyên tử đơn lẻ, tránh race condition giữa các client đồng thời."
+          - id: C
+            answer: "Chỉ tăng giá trị khi key đã có một TTL đang còn hiệu lực."
+            explanation: "Sai. INCR hoạt động bình thường trên cả key không có TTL và nếu key chưa tồn tại thì tự khởi tạo bằng 0 trước khi tăng thành 1."
+          - id: D
+            answer: "Tăng đồng thời mọi key có chung một tiền tố trong tên."
+            explanation: "Sai. INCR chỉ tác động lên một key duy nhất được truyền vào, không thao tác hàng loạt theo tiền tố."
+        correctAnswerId: B
+      - index: 2
+        question: "SET key value NX EX 60 có ý nghĩa nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ ghi key đã có TTL và trả lại giá trị vừa được ghi."
+            explanation: "Sai. Tùy chọn NX ngăn ghi đè key đã tồn tại và lệnh SET trả về OK (hoặc nil nếu không ghi được), không trả lại giá trị vừa ghi."
+          - id: B
+            answer: "Chỉ tạo key mới nhưng bỏ qua thời hạn được chỉ định."
+            explanation: "Sai. Tham số EX 60 thiết lập rõ thời gian sống là 60 giây chứ không bỏ qua thời hạn."
+          - id: C
+            answer: "Chỉ tạo key nếu chưa tồn tại và đặt TTL là 60 giây."
+            explanation: "Đúng. NX (Not eXists) chỉ cho phép ghi khi key chưa tồn tại và EX 60 gán TTL 60 giây một cách nguyên tử trong cùng một lệnh, rất hay dùng cho khóa phân tán đơn giản."
+          - id: D
+            answer: "Chỉ ghi key khi đã tồn tại và giữ nguyên TTL trước đó."
+            explanation: "Sai. Chỉ ghi khi đã tồn tại là tùy chọn XX, còn giữ nguyên TTL trước đó là tùy chọn KEEPTTL."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi muốn lưu thuộc tính của đối tượng trong Redis Hash, dùng lệnh nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "SADD để thêm một member vào set tại key tương ứng."
+            explanation: "Sai. SADD dùng để thêm phần tử vào kiểu Set (tập hợp không trùng lặp), không lưu cặp field-value của Hash."
+          - id: B
+            answer: "HSET để ghi một field cùng giá trị trong hash của key."
+            explanation: "Đúng. HSET thiết lập một hoặc nhiều cặp field-value bên trong cấu trúc Redis Hash của key, rất phù hợp để biểu diễn các thuộc tính của một đối tượng."
+          - id: C
+            answer: "ZADD để thêm member và score vào sorted set tại key."
+            explanation: "Sai. ZADD dùng cho Sorted Set để gán điểm số (score) cho từng thành viên nhằm sắp xếp thứ tự."
+          - id: D
+            answer: "LPUSH để đẩy phần tử vào list tại key tương ứng."
+            explanation: "Sai. LPUSH dùng để chèn phần tử vào đầu danh sách kiểu List."
+        correctAnswerId: B
+      - index: 4
+        question: "Vì sao cần cân nhắc khi gọi HGETALL trên hash rất lớn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lệnh tự giới hạn số field theo tham số COUNT mặc định."
+            explanation: "Sai. HGETALL không hỗ trợ phân trang hay giới hạn theo COUNT mặc định; nếu muốn duyệt từng phần cần dùng HSCAN."
+          - id: B
+            answer: "Lệnh chỉ trả field mới chỉnh sửa trong một giao dịch."
+            explanation: "Sai. HGETALL lấy toàn bộ các cặp field-value hiện có trong hash chứ không lọc riêng field mới sửa."
+          - id: C
+            answer: "Lệnh có độ phức tạp hằng số dù số field rất lớn."
+            explanation: "Sai. HGETALL có độ phức tạp O(N) theo số lượng field trong hash, nên hash quá lớn có thể làm nghẽn luồng xử lý đơn của Redis."
+          - id: D
+            answer: "Lệnh trả mọi cặp field-value nên phản hồi có thể lớn."
+            explanation: "Đúng. HGETALL trả về toàn bộ N cặp field-value với độ phức tạp O(N), dễ tạo gói phản hồi lớn, tốn băng thông và chặn các lệnh khác trong thời gian thực thi."
+        correctAnswerId: D
+      - index: 5
+        question: "Tính chất nào đúng với kiểu Set của Redis?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các member luôn có thứ tự truy cập theo lúc thêm vào."
+            explanation: "Sai. Set là tập hợp không có thứ tự nên các phần tử không được lưu theo thứ tự chèn vào."
+          - id: B
+            answer: "Member trùng nhau không được lưu thành nhiều phần tử."
+            explanation: "Đúng. Redis Set là tập hợp các chuỗi không có thứ tự và đảm bảo tính duy nhất, nếu thêm member đã tồn tại thì phần tử đó không bị nhân bản."
+          - id: C
+            answer: "Mỗi member bắt buộc có số thứ tự nguyên để tìm kiếm."
+            explanation: "Sai. Kiểu truy cập theo chỉ số nguyên (index) thuộc về List, không phải Set."
+          - id: D
+            answer: "Member trùng nhau được lưu nếu có các score khác nhau."
+            explanation: "Sai. Khái niệm score gắn với phần tử thuộc về Sorted Set, và ngay cả trong Sorted Set thì tên member vẫn duy nhất."
+        correctAnswerId: B
+      - index: 6
+        question: "Điểm cần lưu ý khi dùng SMEMBERS với set lớn là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lệnh trả toàn bộ member nên có thể tạo phản hồi lớn."
+            explanation: "Đúng. SMEMBERS có độ phức tạp O(N) và trả toàn bộ thành viên trong một lần, dễ gây phản hồi lớn và làm chậm server khi set có hàng trăm nghìn phần tử; nên thay bằng SSCAN."
+          - id: B
+            answer: "Lệnh tự phân trang theo cursor được truyền từ client."
+            explanation: "Sai. SMEMBERS không nhận cursor phân trang; thao tác duyệt theo cursor thuộc về lệnh SSCAN."
+          - id: C
+            answer: "Lệnh chỉ lấy những member được thêm gần đây nhất."
+            explanation: "Sai. Set không lưu mốc thời gian thêm phần tử nên SMEMBERS không lọc theo phần tử mới nhất."
+          - id: D
+            answer: "Lệnh luôn giới hạn kết quả theo thông số COUNT chung."
+            explanation: "Sai. SMEMBERS luôn trả hết toàn bộ phần tử chứ không áp dụng tham số COUNT."
+        correctAnswerId: A
+      - index: 7
+        question: "Trong Sorted Set, ZADD score member hỗ trợ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gán vị trí cố định cho member mà không dùng score."
+            explanation: "Sai. Sorted Set sắp xếp phần tử dựa vào giá trị số thực score chứ không gán vị trí chỉ mục tĩnh."
+          - id: B
+            answer: "Gán điểm cho member để truy vấn theo thứ tự score."
+            explanation: "Đúng. ZADD lưu member kèm giá trị số score (kiểu double) để Redis duy trì thứ tự tăng dần theo score, phục vụ bảng xếp hạng hoặc hàng đợi ưu tiên."
+          - id: C
+            answer: "Gán thời gian sống cho member để lọc theo TTL riêng."
+            explanation: "Sai. Score là trọng số sắp xếp chứ không phải cơ chế TTL riêng cho từng member; Redis TTL mặc định áp dụng ở cấp key."
+          - id: D
+            answer: "Đẩy member vào đầu list theo thứ tự ghi mới nhất."
+            explanation: "Sai. Đẩy phần tử vào đầu List là hành vi của LPUSH, không phải ZADD."
+        correctAnswerId: B
+      - index: 8
+        question: "Muốn lấy các thành viên có score cao trước, có thể dùng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng SMEMBERS vì Set tự giữ member theo score giảm dần."
+            explanation: "Sai. SMEMBERS dùng cho Set thường vốn không lưu score và không có thứ tự."
+          - id: B
+            answer: "Dùng ZRANGE với tùy chọn REV để duyệt điểm giảm dần."
+            explanation: "Đúng. Từ Redis 6.2, ZRANGE hỗ trợ tùy chọn REV (tương đương ZREVRANGE trước đây) để duyệt các thành viên theo thứ tự score giảm dần từ cao xuống thấp."
+          - id: C
+            answer: "Dùng HGETALL vì Hash tự sắp xếp field theo score."
+            explanation: "Sai. HGETALL dùng cho Hash, không có score và không sắp xếp theo điểm."
+          - id: D
+            answer: "Dùng ZRANGE mặc định để duyệt score từ cao xuống thấp."
+            explanation: "Sai. ZRANGE mặc định duyệt theo thứ tự score tăng dần (từ thấp đến cao) nếu không có tùy chọn REV."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Redis Streams và Consumer Group"
+    questions:
+      - index: 0
+        question: "Khi thêm một bản ghi vào Redis Stream, XADD hoạt động ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm entry với một ID mới theo quy tắc thứ tự stream."
+            explanation: "Đúng. XADD nối thêm một entry mới vào cuối stream với ID tăng dần đơn điệu (dạng timestamp-sequence hoặc do Redis tự sinh với dấu *), giữ nguyên thứ tự append-only."
+          - id: B
+            answer: "Sửa entry cũ nếu tên field trùng với entry trước đó."
+            explanation: "Sai. Stream chỉ nối thêm entry mới chứ không ghi đè hoặc sửa entry cũ theo tên field."
+          - id: C
+            answer: "Chỉ đọc entry mới chưa được consumer group xác nhận."
+            explanation: "Sai. Đọc entry chưa xác nhận trong consumer group là nhiệm vụ của XREADGROUP, không phải XADD."
+          - id: D
+            answer: "Tự xóa entry ngay sau khi một consumer đã đọc xong."
+            explanation: "Sai. Redis Stream lưu trữ bền vững entry trong stream cho tới khi cắt bớt bằng MAXLEN/MINID hoặc XDEL, không tự xóa sau khi đọc."
+        correctAnswerId: A
+      - index: 1
+        question: "XREADGROUP phục vụ cơ chế nào khi xử lý Redis Stream?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhóm consumer chỉ xử lý các entry có cùng một field."
+            explanation: "Sai. Consumer group phân phối các entry trong stream theo thứ tự chứ không lọc nhóm theo giá trị field."
+          - id: B
+            answer: "Mỗi consumer của nhóm nhận mọi entry như Pub/Sub."
+            explanation: "Sai. Nếu nhiều consumer cùng thuộc một group, mỗi entry mới được giao cho một consumer trong nhóm để chia tải, không phát trùng như Pub/Sub."
+          - id: C
+            answer: "Các consumer cùng nhóm phối hợp nhận entry để xử lý."
+            explanation: "Đúng. XREADGROUP cho phép các consumer trong cùng một consumer group cùng chia sẻ việc đọc và xử lý các entry mới, đồng thời theo dõi danh sách pending (PEL) riêng cho từng consumer."
+          - id: D
+            answer: "Các entry bị xóa ngay khi consumer đầu tiên đọc được."
+            explanation: "Sai. Entry sau khi đọc vẫn nằm trong stream và chuyển sang trạng thái pending cho tới khi được xác nhận bằng XACK (và cũng không bị tự xóa)."
+        correctAnswerId: C
+      - index: 2
+        question: "Trong Redis Streams, XACK có tác dụng chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự gán entry chưa xử lý cho một consumer khác trong nhóm."
+            explanation: "Sai. Việc chuyển quyền sở hữu entry chưa xử lý sang consumer khác khi một consumer bị treo được thực hiện bằng XCLAIM hoặc XAUTOCLAIM, không phải XACK."
+          - id: B
+            answer: "Xác nhận entry đã xử lý trong consumer group tương ứng."
+            explanation: "Đúng. XACK báo cho Redis biết consumer đã xử lý xong entry và xóa ID entry đó khỏi Pending Entries List (PEL) của consumer group tương ứng."
+          - id: C
+            answer: "Phát lại entry đã đọc cho toàn bộ subscriber đang kết nối."
+            explanation: "Sai. XACK không phát lại message tới các subscriber mà chỉ xác nhận hoàn tất xử lý."
+          - id: D
+            answer: "Xóa nội dung entry khỏi stream cho mọi consumer group."
+            explanation: "Sai. XACK chỉ gỡ trạng thái pending trong phạm vi một consumer group cụ thể, không xóa dữ liệu entry khỏi stream hay ảnh hưởng các group khác."
+        correctAnswerId: B
+      - index: 3
+        question: "Khác biệt quan trọng giữa Redis Stream và Pub/Sub là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Pub/Sub lưu message để client ngắt mạng vẫn đọc lại."
+            explanation: "Sai. Pub/Sub hoạt động theo mô hình fire-and-forget nên không lưu message; client ngắt kết nối sẽ bỏ lỡ toàn bộ tin nhắn gửi trong thời gian đó."
+          - id: B
+            answer: "Stream lưu entry để có thể đọc lại theo ID phù hợp."
+            explanation: "Đúng. Redis Stream lưu giữ các entry trong bộ nhớ và hỗ trợ truy vấn lại theo ID hoặc quản lý tiến độ qua consumer group, ngay cả khi consumer từng ngoại tuyến."
+          - id: C
+            answer: "Stream chỉ gửi entry khi mọi consumer đang trực tuyến."
+            explanation: "Sai. Producer vẫn ghi được entry vào Stream bình thường ngay cả khi chưa có consumer nào đang trực tuyến."
+          - id: D
+            answer: "Pub/Sub tự lưu trạng thái đã đọc cho từng consumer group."
+            explanation: "Sai. Pub/Sub không có khái niệm consumer group và không lưu trạng thái đã đọc."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "TTL, thiết kế khóa và quét keyspace"
+    questions:
+      - index: 0
+        question: "Khi TTL key trả về -1, Redis đang báo điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Key đang được khóa nên không xem được thời gian hết hạn."
+            explanation: "Sai. Redis không có cơ chế khóa key khiến lệnh TTL từ chối đọc thời gian sống."
+          - id: B
+            answer: "Key không còn tồn tại tại thời điểm kiểm tra TTL."
+            explanation: "Sai. Khi key không tồn tại, lệnh TTL trả về giá trị -2."
+          - id: C
+            answer: "Key tồn tại nhưng hiện không được đặt thời gian hết hạn."
+            explanation: "Đúng. Theo quy ước của Redis, TTL trả về -1 nghĩa là key hiện đang tồn tại nhưng chưa được gắn thời gian hết hạn (tồn tại vĩnh viễn cho tới khi bị xóa hoặc ghi đè)."
+          - id: D
+            answer: "Key còn đúng một giây trước khi hết hạn trong Redis."
+            explanation: "Sai. Nếu key còn đúng một giây trước khi hết hạn, lệnh TTL trả về số dương 1."
+        correctAnswerId: C
+      - index: 1
+        question: "Sau SET ghi đè một key đang có TTL, điều gì xảy ra theo mặc định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "TTL cũ được tăng theo thời gian kể từ lần SET trước."
+            explanation: "Sai. Lệnh SET mặc định không cộng dồn hay kéo dài TTL cũ."
+          - id: B
+            answer: "TTL cũ được chuyển sang key được tạo tiếp theo trên Redis."
+            explanation: "Sai. TTL gắn với từng key cụ thể nên không bao giờ bị chuyển sang key khác."
+          - id: C
+            answer: "TTL cũ bị bỏ trừ khi lệnh yêu cầu giữ TTL hiện tại."
+            explanation: "Đúng. Theo mặc định, lệnh SET (kể cả khi không chỉ định EX/PX) sẽ xóa TTL cũ của key và biến key thành không có hạn, trừ khi truyền thêm tùy chọn KEEPTTL hoặc đặt lại TTL mới."
+          - id: D
+            answer: "TTL cũ luôn được giữ nguyên qua mọi lần gọi lệnh SET."
+            explanation: "Sai. Muốn giữ nguyên TTL cũ khi gọi SET, client phải chỉ định rõ tùy chọn KEEPTTL."
+        correctAnswerId: C
+      - index: 2
+        question: "Lệnh EXPIRE session:42 60 dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa mọi key có tiền tố session:42 sau đúng 60 giây."
+            explanation: "Sai. EXPIRE chỉ áp dụng lên đúng một key có tên chính xác là session:42, không dùng tiền tố cho nhiều key."
+          - id: B
+            answer: "Đặt thời gian hết hạn của key session:42 là 60 giây."
+            explanation: "Đúng. Tham số thời gian của lệnh EXPIRE tính bằng giây, nên lệnh này đặt thời gian sống (TTL) cho key session:42 là 60 giây (dùng PEXPIRE nếu muốn tính bằng mili-giây)."
+          - id: C
+            answer: "Đặt thời gian hết hạn của key session:42 là 60 phút."
+            explanation: "Sai. Đơn vị của EXPIRE là giây chứ không phải phút."
+          - id: D
+            answer: "Chỉ xóa key session:42 nếu key đã tồn tại 60 giây."
+            explanation: "Sai. EXPIRE đặt thời điểm hết hạn tính từ lúc gọi lệnh thêm 60 giây chứ không kiểm tra key đã tồn tại bao lâu."
+        correctAnswerId: B
+      - index: 3
+        question: "Cách đặt tên key nào thuận tiện để tra cứu profile người dùng số 42?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng user:42:profile để phân tách loại dữ liệu và ID."
+            explanation: "Đúng. Quy ước phân tách namespace bằng dấu hai chấm như user:42:profile giúp phân biệt rõ thực thể, định danh và thuộc tính, tránh xung đột tên key và dễ tra cứu hoặc quét theo mẫu."
+          - id: B
+            answer: "Dùng user:*:profile làm một key chung cho mọi tài khoản."
+            explanation: "Sai. Dấu * là ký tự đại diện dùng cho mẫu tìm kiếm (như SCAN MATCH), không nên đặt làm tên key cụ thể để lưu một người dùng."
+          - id: C
+            answer: "Dùng profile để nhiều tài khoản cùng chia sẻ một key."
+            explanation: "Sai. Tên key quá chung chung như profile sẽ gây ghi đè dữ liệu giữa các người dùng khác nhau."
+          - id: D
+            answer: "Dùng 42 vì ID đủ để phân biệt mọi kiểu dữ liệu."
+            explanation: "Sai. Chỉ dùng số 42 làm tên key dễ xung đột ngay khi cùng ID 42 tồn tại ở nhiều loại đối tượng như order:42 hay session:42."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi cần duyệt nhiều key trong Redis đang phục vụ traffic, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng SCAN theo cursor để chia nhỏ công việc duyệt key."
+            explanation: "Đúng. SCAN duyệt từng lô nhỏ dựa trên cursor qua nhiều lần gọi mà không giữ luồng xử lý đơn của Redis bị chặn lâu như lệnh KEYS."
+          - id: B
+            answer: "Dùng GET với ký tự đại diện để lấy key theo tiền tố."
+            explanation: "Sai. Lệnh GET chỉ đọc giá trị của một key cụ thể, không hỗ trợ mẫu ký tự đại diện để liệt kê key."
+          - id: C
+            answer: "Dùng EXISTS với ký tự đại diện để trả danh sách key."
+            explanation: "Sai. EXISTS chỉ kiểm tra số lượng key tồn tại theo danh sách tên chính xác được truyền vào, không nhận wildcard và không trả danh sách key."
+          - id: D
+            answer: "Dùng KEYS trong mọi request vì tự phân trang ổn định."
+            explanation: "Sai. Lệnh KEYS * có độ phức tạp O(N) toàn bộ keyspace và chạy chặn đơn luồng (blocking), dễ làm sập hoặc treo hệ thống production đang có traffic."
+        correctAnswerId: A
+      - index: 5
+        question: "Khi keyspace thay đổi trong lúc đang quét SCAN, điều gì có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kết quả luôn là snapshot cố định từ đầu vòng quét."
+            explanation: "Sai. SCAN không tạo snapshot toàn bộ keyspace ở thời điểm bắt đầu nên vẫn phản ánh các thay đổi xảy ra giữa các lần gọi cursor."
+          - id: B
+            answer: "Mỗi key được trả chính xác một lần trên mọi vòng quét."
+            explanation: "Sai. Do bảng băm nội bộ có thể rehash hoặc có key thêm/xóa trong khi quét, SCAN không bảo đảm mỗi key chỉ xuất hiện đúng một lần."
+          - id: C
+            answer: "Các key luôn được sắp xếp theo thứ tự chữ cái."
+            explanation: "Sai. SCAN duyệt theo bucket của bảng băm dựa trên thứ tự đảo bit (reverse binary iteration) chứ không sắp xếp theo chữ cái."
+          - id: D
+            answer: "Một key có thể được trả nhiều lần trong vòng quét."
+            explanation: "Đúng. Vì cấu trúc bảng băm có thể thay đổi kích thước (rehash) trong quá trình duyệt bằng cursor, một key có thể được trả về nhiều hơn một lần, nên logic ứng dụng cần xử lý khử trùng (idempotent)."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Thiết kế cache và chính sách eviction"
+    questions:
+      - index: 0
+        question: "Trong mô hình cache-aside, khi đọc Redis bị cache miss thì xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tái sử dụng giá trị cũ dù lệnh GET đã trả cache miss."
+            explanation: "Sai. Khi cache miss nghĩa là Redis không có dữ liệu (trả về nil), nên không có giá trị cũ nào từ GET để tái sử dụng."
+          - id: B
+            answer: "Chỉ tăng TTL của key không tồn tại rồi gọi lại GET."
+            explanation: "Sai. Không thể tăng TTL cho một key chưa tồn tại trong Redis và việc gọi lại GET vẫn tiếp tục miss."
+          - id: C
+            answer: "Đọc nguồn dữ liệu gốc rồi nạp kết quả vào cache."
+            explanation: "Đúng. Trong mẫu cache-aside (lazy loading), ứng dụng chịu trách nhiệm truy vấn dữ liệu từ nguồn gốc (như DB) khi cache miss, sau đó ghi vào Redis kèm TTL phù hợp trước khi trả kết quả."
+          - id: D
+            answer: "Luôn trả giá trị mặc định mà không kiểm tra dữ liệu gốc."
+            explanation: "Sai. Trả giá trị mặc định mà không đọc DB làm sai lệch dữ liệu nghiệp vụ thực tế."
+        correctAnswerId: C
+      - index: 1
+        question: "Khi cập nhật database gốc, cách nào hạn chế cache bị lỗi thời?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng TTL của cache để tránh ghi lại dữ liệu từ DB."
+            explanation: "Sai. Tăng TTL chỉ kéo dài thời gian dữ liệu cũ tồn tại trong cache sau khi DB đã thay đổi."
+          - id: B
+            answer: "Chỉ cập nhật cache rồi để DB giữ nguyên dữ liệu cũ."
+            explanation: "Sai. Chỉ sửa cache mà không cập nhật DB làm mất dữ liệu gốc khi cache hết hạn hoặc bị evict."
+          - id: C
+            answer: "Giữ cache tới hết TTL để bảo đảm dữ liệu luôn mới nhất."
+            explanation: "Sai. Chờ hết TTL mới làm mới khiến người dùng đọc phải dữ liệu lỗi thời trong suốt khoảng TTL còn lại."
+          - id: D
+            answer: "Xóa hoặc cập nhật entry cache liên quan sau khi ghi DB."
+            explanation: "Đúng. Sau khi ghi thành công vào DB, việc xóa (invalidate) hoặc cập nhật entry cache tương ứng giúp các lần đọc kế tiếp nhận được dữ liệu mới nhất."
+        correctAnswerId: D
+      - index: 2
+        question: "Biện pháp nào giảm cache stampede khi nhiều request cùng miss một key?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo một key ngẫu nhiên mới cho mỗi request bị miss."
+            explanation: "Sai. Tạo key ngẫu nhiên cho từng request khiến tất cả request đều miss và dồn hết xuống DB."
+          - id: B
+            answer: "Gộp lần tái nạp hoặc dùng khóa ngắn hạn cho key."
+            explanation: "Đúng. Dùng cơ chế singleflight (gộp các yêu cầu trùng lặp) hoặc mutex/khóa ngắn hạn để chỉ một request nạp lại dữ liệu từ DB vào cache trong khi các request khác chờ hoặc dùng dữ liệu hợp lệ giảm tải cho DB."
+          - id: C
+            answer: "Tăng số truy vấn tới DB bằng cách chạy song song thêm."
+            explanation: "Sai. Chạy song song thêm truy vấn xuống DB làm tình trạng quá tải (thundering herd) trở nên nghiêm trọng hơn."
+          - id: D
+            answer: "Đặt TTL của mọi key bằng nhau để tái nạp đồng loạt."
+            explanation: "Sai. Đặt cùng một TTL cho mọi key càng khiến nhiều key hết hạn cùng lúc và làm bùng phát cache stampede."
+        correctAnswerId: B
+      - index: 3
+        question: "Tại sao nên thêm jitter khi thiết lập TTL cho nhiều cache entry?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giúp phân tán thời điểm nhiều entry hết hạn đồng loạt."
+            explanation: "Đúng. Cộng hoặc trừ một khoảng ngẫu nhiên (jitter) vào TTL giúp các entry hết hạn rải rác theo thời gian, tránh hiện tượng hàng loạt key hết hạn cùng lúc gây đột biến tải vào database."
+          - id: B
+            answer: "Giúp tránh phải truy cập database ở mọi lần cache miss."
+            explanation: "Sai. Khi cache miss vẫn cần truy cập database để nạp dữ liệu; jitter chỉ rải đều thời điểm các lần miss xảy ra."
+          - id: C
+            answer: "Giúp mọi entry hết hạn cùng lúc để làm nóng cache."
+            explanation: "Sai. Hết hạn cùng lúc chính là nguyên nhân gây sụt áp hoặc quá tải DB chứ không phải cách làm nóng cache an toàn."
+          - id: D
+            answer: "Giúp key không bị loại khỏi bộ nhớ khi Redis đầy."
+            explanation: "Sai. Việc loại bỏ key khi đầy bộ nhớ phụ thuộc vào chính sách maxmemory-policy, jitter trên TTL không ngăn eviction."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi Redis cấu hình allkeys-lru, nhóm key nào có thể bị loại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ key không có TTL, ưu tiên key có score thấp nhất."
+            explanation: "Sai. Chính sách xét tất cả key (cả có và không có TTL) theo tần suất sử dụng gần nhất chứ không theo score."
+          - id: B
+            answer: "Chỉ key kiểu String, ưu tiên key có dung lượng nhỏ nhất."
+            explanation: "Sai. allkeys-lru áp dụng cho mọi kiểu dữ liệu (String, Hash, Set, List...) và xét thời gian truy cập gần đây chứ không xét dung lượng nhỏ nhất."
+          - id: C
+            answer: "Mọi key, ưu tiên gần đúng những key ít dùng gần đây."
+            explanation: "Đúng. Tiền tố allkeys nghĩa là áp dụng trên toàn bộ keyspace (bất kể có TTL hay không), và lru ưu tiên loại các key ít được truy cập gần đây nhất theo thuật toán xấp xỉ của Redis."
+          - id: D
+            answer: "Chỉ key có TTL, ưu tiên key có hạn hết trước nhất."
+            explanation: "Sai. Chỉ xét các key có TTL và ưu tiên key sắp hết hạn là hành vi của chính sách volatile-ttl."
+        correctAnswerId: C
+      - index: 5
+        question: "Chính sách volatile-ttl áp dụng loại bỏ key theo tiêu chí nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ xét key không có TTL và ưu tiên key vừa tạo."
+            explanation: "Sai. Tiền tố volatile chỉ xét các key đã được thiết lập TTL, bỏ qua các key không có TTL."
+          - id: B
+            answer: "Xét mọi key và ưu tiên key ít được truy cập gần đây."
+            explanation: "Sai. Xét mọi key theo ít truy cập gần đây là mô tả của allkeys-lru."
+          - id: C
+            answer: "Xét mọi key và ưu tiên key có bộ nhớ sử dụng lớn nhất."
+            explanation: "Sai. Redis không có chính sách eviction nào chọn loại key theo dung lượng bộ nhớ lớn nhất."
+          - id: D
+            answer: "Chỉ xét key có TTL và ưu tiên key sớm hết hạn."
+            explanation: "Đúng. volatile-ttl chỉ xem xét tập các key đang có thời gian hết hạn (TTL) và ưu tiên loại bỏ những key có thời gian sống còn lại ngắn nhất."
+        correctAnswerId: D
+  - groupID: 5
+    groupName: "Lưu bền dữ liệu, Replication và Cluster"
+    questions:
+      - index: 0
+        question: "RDB persistence trong Redis được hiểu đúng như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đẩy từng key hết hạn vào tệp lưu trữ riêng trên đĩa."
+            explanation: "Sai. RDB lưu toàn bộ tập dữ liệu tại một thời điểm chứ không tách riêng các key hết hạn."
+          - id: B
+            answer: "Ghi nối tiếp các lệnh thay đổi vào log để phát lại."
+            explanation: "Sai. Ghi nối tiếp các lệnh thay đổi vào tệp log là cơ chế của AOF (Append Only File)."
+          - id: C
+            answer: "Chụp snapshot dữ liệu tại các thời điểm lưu nhất định."
+            explanation: "Đúng. RDB tạo ảnh chụp nhanh (point-in-time snapshot) toàn bộ dữ liệu trong bộ nhớ ra tệp nhị phân dump.rdb theo lịch trình cấu hình hoặc lệnh SAVE/BGSAVE."
+          - id: D
+            answer: "Sao chép đồng bộ từng thao tác ghi tới tất cả replica."
+            explanation: "Sai. RDB là cơ chế lưu bền xuống đĩa cục bộ, không phải sao chép đồng bộ qua các replica."
+        correctAnswerId: C
+      - index: 1
+        question: "AOF persistence của Redis lưu thông tin theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ lưu thống kê lệnh đọc để phục hồi bộ đếm cache hit."
+            explanation: "Sai. Lệnh đọc (như GET) không làm thay đổi trạng thái dữ liệu nên không được ghi vào AOF."
+          - id: B
+            answer: "Chỉ lưu tệp cấu hình sau mỗi lần tài khoản đổi quyền."
+            explanation: "Sai. AOF ghi lại các lệnh làm biến đổi dữ liệu chứ không chỉ ghi thay đổi quyền hay tệp cấu hình."
+          - id: C
+            answer: "Chụp snapshot tất cả key ở những mốc thời gian cố định."
+            explanation: "Sai. Chụp snapshot tại các mốc thời gian cố định là cơ chế của RDB, không phải AOF."
+          - id: D
+            answer: "Ghi nhật ký các thao tác thay đổi để phục hồi dữ liệu."
+            explanation: "Đúng. AOF ghi nối tiếp từng lệnh thay đổi dữ liệu mà server nhận được vào tệp log; khi khởi động lại, Redis phát lại các lệnh này để tái dựng trạng thái dữ liệu."
+        correctAnswerId: D
+      - index: 2
+        question: "Với appendfsync everysec, rủi ro nào cần tính đến?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không thể mất bất kỳ lệnh ghi nào đã phản hồi thành công."
+            explanation: "Sai. Chỉ appendfsync always mới đồng bộ mỗi lệnh xuống đĩa trước khi phản hồi, còn everysec đồng bộ định kỳ mỗi giây."
+          - id: B
+            answer: "Mọi ghi đều chờ đồng bộ xuống đĩa trước khi trả kết quả."
+            explanation: "Sai. Chờ fsync sau từng lệnh ghi là hành vi của appendfsync always."
+          - id: C
+            answer: "Chỉ có thể phục hồi dữ liệu từ tệp RDB sau khi sự cố."
+            explanation: "Sai. Khi bật AOF, Redis vẫn dùng tệp AOF (hoặc định dạng kết hợp RDB-AOF) để phục hồi dữ liệu chứ không giới hạn ở RDB."
+          - id: D
+            answer: "Có thể mất dữ liệu gần lần fsync cuối khi xảy ra sự cố."
+            explanation: "Đúng. Vì Redis gọi fsync định kỳ khoảng mỗi giây một lần ở luồng nền, nếu máy chủ sập đột ngột hoặc mất điện, các lệnh ghi trong khoảng tối đa khoảng 1 giây (hoặc hơn chút khi I/O bận) kể từ lần fsync cuối có thể bị mất."
+        correctAnswerId: D
+      - index: 3
+        question: "Đặc điểm nào đúng với replication Redis thông thường?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Replica có thể chậm hơn primary do đồng bộ bất đồng bộ."
+            explanation: "Đúng. Redis replication mặc định chạy bất đồng bộ để đảm bảo độ trễ thấp cho primary, nên replica có thể trễ vài nhịp so với primary (replication lag) và có nguy cơ mất lệnh mới nhất nếu primary sập trước khi đồng bộ xong."
+          - id: B
+            answer: "Replica tự chia key theo hash slot để xử lý ghi phân tán."
+            explanation: "Sai. Chia key theo hash slot là cơ chế sharding của Redis Cluster giữa các primary, không phải vai trò của replica thông thường."
+          - id: C
+            answer: "Replica luôn xác nhận mỗi ghi trước phản hồi của primary."
+            explanation: "Sai. Primary trả phản hồi ngay cho client mà không chờ replica xác nhận (trừ khi dùng thêm lệnh WAIT)."
+          - id: D
+            answer: "Replica chỉ cập nhật khi Sentinel đã chọn primary mới."
+            explanation: "Sai. Replica liên tục nhận luồng cập nhật từ primary theo thời gian thực ngay trong vận hành bình thường."
+        correctAnswerId: A
+      - index: 4
+        question: "Redis Sentinel chủ yếu hỗ trợ khả năng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi snapshot dữ liệu thay cho mọi chính sách persistence."
+            explanation: "Sai. Sentinel không thay thế cơ chế persistence RDB/AOF trên các node Redis."
+          - id: B
+            answer: "Định tuyến từng truy vấn tới slot trong Redis Cluster."
+            explanation: "Sai. Định tuyến truy vấn theo hash slot là cơ chế của Redis Cluster và cluster-aware client."
+          - id: C
+            answer: "Giám sát primary và điều phối failover khi cần thiết."
+            explanation: "Đúng. Redis Sentinel cung cấp tính sẵn sàng cao (High Availability) cho mô hình primary-replica bằng cách theo dõi sức khỏe node, thông báo sự cố và tự động bầu chọn thăng cấp một replica lên làm primary mới khi primary cũ hỏng."
+          - id: D
+            answer: "Chia các key thành hash slot để phân phối giữa shard."
+            explanation: "Sai. Phân mảnh (sharding) theo hash slot là chức năng của Redis Cluster, còn Sentinel quản lý HA cho mô hình không phân mảnh."
+        correctAnswerId: C
+      - index: 5
+        question: "Redis Cluster sử dụng bao nhiêu hash slot để phân phối key?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không gian key được chia thành 16.384 hash slot."
+            explanation: "Đúng. Redis Cluster chia cố định không gian key thành 16.384 hash slot (từ 0 đến 16383), xác định slot của mỗi key bằng CRC16(key) mod 16384 và phân bổ các slot này cho các primary node."
+          - id: B
+            answer: "Không gian key được chia theo số CPU trên từng node."
+            explanation: "Sai. Số lượng hash slot cố định là 16.384, không phụ thuộc số lượng CPU trên node."
+          - id: C
+            answer: "Mỗi primary giữ toàn bộ key của tất cả slot trên cụm."
+            explanation: "Sai. Mỗi primary node chỉ quản lý và lưu giữ một tập con các hash slot được phân công cho shard đó."
+          - id: D
+            answer: "Mỗi kiểu dữ liệu được dành riêng một tập hash slot."
+            explanation: "Sai. Hash slot được tính từ tên key chứ không phân chia theo kiểu dữ liệu của giá trị."
+        correctAnswerId: A
+      - index: 6
+        question: "Trong Redis Cluster, hai key dùng cùng hash tag {user42} sẽ có tính chất gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phần trong ngoặc nhọn được hash nên key cùng slot."
+            explanation: "Đúng. Khi tên key chứa cặp ngoặc nhọn đầu tiên {...} có nội dung không rỗng, Redis Cluster chỉ băm (CRC16) phần chuỗi bên trong ngoặc nhọn nên các key dùng chung {user42} luôn rơi vào cùng một hash slot và cùng một shard."
+          - id: B
+            answer: "Các key cùng kiểu String luôn ở chung một node."
+            explanation: "Sai. Vị trí node của key phụ thuộc hoàn toàn vào hash slot của tên key, không phụ thuộc kiểu dữ liệu String."
+          - id: C
+            answer: "Các key chung tiền tố luôn cùng slot dù tag khác."
+            explanation: "Sai. Nếu phần hash tag trong ngoặc nhọn khác nhau hoặc không có hash tag, việc trùng tiền tố vẫn cho ra các hash slot khác nhau."
+          - id: D
+            answer: "Các key có cùng TTL tự được ánh xạ vào một slot."
+            explanation: "Sai. TTL không ảnh hưởng tới việc tính hash slot của key trong Redis Cluster."
+        correctAnswerId: A
+      - index: 7
+        question: "Lỗi CROSSSLOT thường xuất hiện với lệnh nhiều key khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một trong các key có TTL thấp hơn một giây trên Redis."
+            explanation: "Sai. Giá trị TTL của key không liên quan đến lỗi CROSSSLOT."
+          - id: B
+            answer: "Các key được yêu cầu không nằm cùng một hash slot."
+            explanation: "Đúng. Các thao tác nhiều key (như MGET, MSET, Lua script hoặc transaction MULTI/EXEC) trong Redis Cluster đòi hỏi toàn bộ key tham gia phải nằm trên cùng một hash slot; nếu rơi vào các slot khác nhau, Redis trả về lỗi CROSSSLOT."
+          - id: C
+            answer: "Một key chưa được khai báo trước khi thực thi lệnh GET."
+            explanation: "Sai. GET chỉ thao tác trên một key đơn lẻ nên không bao giờ phát sinh lỗi CROSSSLOT, và Redis không yêu cầu khai báo key trước."
+          - id: D
+            answer: "Các key được yêu cầu trùng một hash slot trên cluster."
+            explanation: "Sai. Nếu các key nằm cùng một hash slot thì lệnh nhiều key thực thi bình thường và không gặp lỗi CROSSSLOT."
+        correctAnswerId: B
+  - groupID: 6
+    groupName: "Pipelining, Transaction và Lua script"
+    questions:
+      - index: 0
+        question: "Pipelining trong Redis giúp giảm chi phí nào của nhiều lệnh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự rollback toàn bộ các lệnh nếu một lệnh gặp lỗi."
+            explanation: "Sai. Pipelining chỉ là kỹ thuật gửi lô lệnh qua mạng chứ không tạo transaction hay rollback nếu có lệnh lỗi."
+          - id: B
+            answer: "Chạy tất cả các lệnh song song trên nhiều lõi của Redis."
+            explanation: "Sai. Redis xử lý thực thi lệnh chính trên một luồng đơn; pipelining không làm các lệnh chạy song song trên nhiều lõi."
+          - id: C
+            answer: "Khóa toàn bộ key trong pipeline tới khi nhận phản hồi."
+            explanation: "Sai. Pipelining không khóa key nào cả; các client khác vẫn có thể thực thi lệnh xen kẽ giữa các lệnh trong pipeline."
+          - id: D
+            answer: "Giảm số lượt trao đổi mạng bằng cách gửi gộp các lệnh."
+            explanation: "Đúng. Thay vì chờ phản hồi của từng lệnh (1 RTT mỗi lệnh), pipelining cho phép client gửi liên tiếp nhiều lệnh qua một kết nối và nhận toàn bộ phản hồi sau đó, giúp giảm đáng kể chi phí vòng khứ hồi mạng (RTT) và syscall đọc/ghi."
+        correctAnswerId: D
+      - index: 1
+        question: "Khi thực hiện MULTI rồi EXEC, Redis xử lý các lệnh xếp hàng ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các lệnh được tự phát lại sau khi Redis khởi động lại."
+            explanation: "Sai. MULTI/EXEC thực thi trong phiên làm việc hiện tại chứ không phải cơ chế tự phát lại sau khi khởi động lại (việc phục hồi phụ thuộc AOF/RDB)."
+          - id: B
+            answer: "Mỗi lệnh được thực thi ngay lúc client đang gọi MULTI."
+            explanation: "Sai. Sau MULTI, các lệnh chỉ được đưa vào hàng đợi (trả về QUEUED) và chưa được chạy cho tới khi EXEC được gọi."
+          - id: C
+            answer: "Nếu một lệnh lỗi runtime thì mọi lệnh trước đều rollback."
+            explanation: "Sai. Redis transaction không hỗ trợ rollback khi có lỗi lúc thực thi (runtime error) như lỗi sai kiểu dữ liệu; các lệnh hợp lệ còn lại vẫn chạy tiếp."
+          - id: D
+            answer: "Các lệnh được thực thi liên tiếp khi client gọi EXEC."
+            explanation: "Đúng. Khi client gọi EXEC, Redis thực thi tuần tự và nguyên tử toàn bộ các lệnh đã xếp hàng trong hàng đợi mà không để lệnh từ client khác chen ngang vào giữa."
+        correctAnswerId: D
+      - index: 2
+        question: "Cơ chế WATCH trong Redis transaction nhằm mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự tạo snapshot key để rollback nếu một lệnh gặp lỗi."
+            explanation: "Sai. WATCH không tạo snapshot để rollback lỗi runtime mà chỉ kiểm tra sự thay đổi trước thời điểm EXEC."
+          - id: B
+            answer: "Buộc các thao tác GET trả kết quả từ secondary Redis."
+            explanation: "Sai. WATCH dùng cho giao dịch kiểm soát đồng thời lạc quan trên node xử lý ghi, không ép đọc từ replica."
+          - id: C
+            answer: "Huỷ EXEC nếu key đang theo dõi đã thay đổi trước đó."
+            explanation: "Đúng. WATCH hiện thực khóa lạc quan (optimistic locking / CAS): nếu bất kỳ key nào đang được theo dõi bị client khác sửa đổi trước khi gọi EXEC, toàn bộ giao dịch MULTI/EXEC sẽ bị hủy (trả về nil) để client thử lại."
+          - id: D
+            answer: "Khóa độc quyền các key cho đến khi giao dịch gọi EXEC."
+            explanation: "Sai. WATCH không khóa độc quyền (pessimistic lock) các key; các client khác vẫn đọc và ghi bình thường vào các key đó."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi Lua script thực thi tại Redis, điều nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Script tự hoàn tác các thao tác ghi nếu một bước lỗi."
+            explanation: "Sai. Giống như MULTI/EXEC, nếu một lệnh bên trong Lua script bị lỗi sau khi đã thực hiện các thao tác ghi trước đó, Redis không tự rollback các thao tác đã ghi."
+          - id: B
+            answer: "Script thực thi từng dòng đồng thời trên nhiều worker."
+            explanation: "Sai. Toàn bộ Lua script chạy tuần tự trong bộ máy thực thi đơn luồng của Redis chứ không chạy song song trên nhiều worker."
+          - id: C
+            answer: "Script được tự chuyển qua node khác khi hết bộ nhớ."
+            explanation: "Sai. Redis không tự di chuyển script sang node khác khi hết bộ nhớ."
+          - id: D
+            answer: "Script chạy nguyên tử so với các lệnh Redis khác."
+            explanation: "Đúng. Toàn bộ Lua script được thực thi như một khối nguyên tử duy nhất trên Redis; không có lệnh hay script của client nào khác có thể chen vào giữa quá trình script đang chạy."
+        correctAnswerId: D
+  - groupID: 7
+    groupName: "Bảo mật ACL, SLOWLOG và Java client"
+    questions:
+      - index: 0
+        question: "Khi cấp ACL cho một ứng dụng Redis, nguyên tắc nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ giới hạn cổng kết nối mà không cấu hình xác thực."
+            explanation: "Sai. Chỉ giới hạn cổng hoặc mạng mà không cấu hình xác thực/ACL vẫn để lộ toàn quyền nếu dịch vụ nội bộ bị xâm nhập hoặc cấu hình nhầm."
+          - id: B
+            answer: "Cấp toàn bộ quyền lệnh để tránh lỗi ứng dụng khi chạy."
+            explanation: "Sai. Cấp toàn bộ lệnh (bao gồm FLUSHALL, CONFIG, DEBUG) vi phạm nguyên tắc đặc quyền tối thiểu và dễ gây sự cố nghiêm trọng nếu ứng dụng lỗi hoặc bị khai thác."
+          - id: C
+            answer: "Giới hạn lệnh và mẫu key theo nhu cầu truy cập thực."
+            explanation: "Đúng. Áp dụng nguyên tắc đặc quyền tối thiểu (least privilege): cấp user riêng cho từng ứng dụng, chỉ cho phép nhóm lệnh cần thiết và giới hạn mẫu key (key pattern) đúng phạm vi dữ liệu của dịch vụ đó."
+          - id: D
+            answer: "Dùng chung user quản trị cho mọi dịch vụ trong hệ thống."
+            explanation: "Sai. Dùng chung tài khoản quản trị khiến không thể cô lập sự cố, thu hồi quyền từng dịch vụ hay kiểm soát ranh giới key giữa các ứng dụng."
+        correctAnswerId: C
+      - index: 1
+        question: "SLOWLOG của Redis ghi lại loại thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi lệnh trả về dữ liệu lớn hơn ngưỡng maxmemory."
+            explanation: "Sai. Ngưỡng kích hoạt SLOWLOG dựa trên thời gian thực thi (tính bằng micro-giây) chứ không dựa trên dung lượng maxmemory."
+          - id: B
+            answer: "Các lần client reconnect mà không thực thi lệnh Redis."
+            explanation: "Sai. SLOWLOG chỉ theo dõi thời gian thực thi lệnh Redis, không ghi nhận sự kiện kết nối lại của client."
+          - id: C
+            answer: "Toàn bộ thời gian truyền dữ liệu từ Redis tới client."
+            explanation: "Sai. SLOWLOG chỉ đo thời gian xử lý thực tế của lệnh bên trong máy chủ Redis, không bao gồm độ trễ mạng hay thời gian truyền I/O tới client."
+          - id: D
+            answer: "Các lệnh có thời gian thực thi vượt ngưỡng được đặt."
+            explanation: "Đúng. SLOWLOG ghi lại các lệnh có thời gian thực thi trên server vượt quá ngưỡng slowlog-log-slower-than (mặc định tính theo micro-giây), giúp phát hiện các lệnh O(N) gây nghẽn."
+        correctAnswerId: D
+      - index: 2
+        question: "Trong ứng dụng Java, cách quản lý Redis client nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tái sử dụng client và cấu hình timeout theo tải thực tế."
+            explanation: "Đúng. Nên tái sử dụng kết nối/client thread-safe (như StatefulRedisConnection trong Lettuce hoặc pool cấu hình hợp lý với Jedis) và đặt connect/command timeout rõ ràng phù hợp SLA để tránh cạn kiệt socket hoặc treo luồng ứng dụng."
+          - id: B
+            answer: "Tạo client mới cho từng GET để tránh cache kết nối cũ."
+            explanation: "Sai. Tạo mới kết nối TCP cho mỗi lệnh GET làm tốn kém bắt tay TCP/TLS, nhanh chóng cạn kiệt file descriptor và cổng ephemeral."
+          - id: C
+            answer: "Dùng một kết nối blocking chung cho tất cả tác vụ nền."
+            explanation: "Sai. Dùng chung một kết nối cho lệnh blocking (như BLPOP/XREAD BLOCK) sẽ chặn toàn bộ các tác vụ khác dùng chung kết nối đó."
+          - id: D
+            answer: "Để timeout vô hạn khi Redis không phản hồi qua mạng."
+            explanation: "Sai. Timeout vô hạn làm các luồng ứng dụng bị treo vĩnh viễn khi xảy ra sự cố mạng hoặc Redis quá tải, dẫn tới hiệu ứng sập dây chuyền."
+        correctAnswerId: A

@@ -1,0 +1,682 @@
+quiz:
+  - groupID: 1
+    groupName: "Thiết kế danh tính dịch vụ và nguyên tắc quyền tối thiểu"
+    questions:
+      - index: 0
+        question: "Service account được thiết kế chủ yếu để đại diện cho đối tượng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhân viên cần đăng nhập tương tác hằng ngày."
+            explanation: "Sai. Nhân viên con người cần dùng tài khoản người dùng cá nhân (user account) kèm MFA để bảo đảm trách nhiệm giải trình, không dùng service account."
+          - id: B
+            answer: "Ứng dụng, workload hoặc tác vụ tự động."
+            explanation: "Đúng. Service account là danh tính phi con người (non-human identity) dùng cho dịch vụ, container, pipeline hoặc job tự động khi xác thực và gọi tài nguyên."
+          - id: C
+            answer: "Nhóm người dùng có cùng phòng ban và chức danh."
+            explanation: "Sai. Tập hợp người dùng theo phòng ban hoặc chức danh được mô hình hóa bằng group hoặc role chứ không phải service account."
+          - id: D
+            answer: "Quản trị viên chịu trách nhiệm phê duyệt truy cập."
+            explanation: "Sai. Người phê duyệt truy cập phải có danh tính cá nhân riêng để ghi nhận dấu vết kiểm toán (audit trail) rõ ràng theo từng người."
+        correctAnswerId: B
+      - index: 1
+        question: "Vì sao mỗi workload nhạy cảm nên có danh tính dịch vụ riêng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để giảm số lượng principal trong hệ thống IAM."
+            explanation: "Sai. Tách riêng danh tính cho từng workload nhạy cảm sẽ làm tăng số lượng principal, nhưng đổi lại đảm bảo cô lập quyền và dễ kiểm soát."
+          - id: B
+            answer: "Để bỏ qua bước rà soát quyền khi triển khai."
+            explanation: "Sai. Mọi service account vẫn phải được rà soát quyền định kỳ theo nguyên tắc đặc quyền tối thiểu, không thể bỏ qua khi triển khai."
+          - id: C
+            answer: "Để cô lập quyền và quy trách nhiệm khi audit."
+            explanation: "Đúng. Mỗi workload có service account riêng giúp giới hạn phạm vi ảnh hưởng (blast radius) khi lộ credential, thu hồi độc lập và truy vết chính xác trong log."
+          - id: D
+            answer: "Để mọi workload dùng chung một bộ credential."
+            explanation: "Sai. Dùng chung một bộ credential là mô hình rủi ro cao cần tránh vì một thành phần bị xâm nhập sẽ kéo theo toàn bộ hệ thống khác."
+        correctAnswerId: C
+      - index: 2
+        question: "Thông tin nào quan trọng nhất trong inventory service account?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ số lần đăng nhập trong kỳ gần nhất."
+            explanation: "Sai. Tần suất sử dụng chỉ phản ánh mức độ hoạt động, không đủ để đánh giá ai chịu trách nhiệm, tài khoản được cấp quyền gì hay dùng cơ chế xác thực nào."
+          - id: B
+            answer: "Owner, mục đích, quyền và credential."
+            explanation: "Đúng. Danh mục quản trị service account cần ghi rõ người/nhóm sở hữu, mục đích nghiệp vụ, phạm vi quyền được cấp và loại/vòng đời credential để phục vụ rà soát và thu hồi."
+          - id: C
+            answer: "Chỉ tên tài khoản và ngày tạo ban đầu."
+            explanation: "Sai. Tên và ngày tạo không cho biết chủ sở hữu hiện tại hay phạm vi quyền hạn để xử lý khi có sự cố hoặc nghỉ sử dụng."
+          - id: D
+            answer: "Chỉ hostname của máy chủ chạy ứng dụng."
+            explanation: "Sai. Hostname có thể thay đổi linh hoạt trong môi trường cloud/container và không thay thế thông tin chủ sở hữu, quyền hay cơ chế xác thực."
+        correctAnswerId: B
+      - index: 3
+        question: "Điểm khác biệt chính giữa service account và user account là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Service account luôn có quyền cao hơn user account."
+            explanation: "Sai. Cả hai đều phải tuân theo nguyên tắc quyền tối thiểu; nhiều service account chỉ được cấp quyền đọc hẹp hơn rất nhiều so với tài khoản quản trị."
+          - id: B
+            answer: "User account không thể dùng token hoặc certificate."
+            explanation: "Sai. Người dùng con người vẫn sử dụng token OIDC, session hoặc chứng thư số cá nhân (như smartcard/mTLS) khi xác thực."
+          - id: C
+            answer: "Service account không cần owner chịu trách nhiệm."
+            explanation: "Sai. Mọi service account đều phải có chủ sở hữu (owner) rõ ràng để chịu trách nhiệm phê duyệt, xoay vòng credential và dọn dẹp khi ngừng dùng."
+          - id: D
+            answer: "Đại diện workload, thường không tương tác."
+            explanation: "Đúng. Service account gắn với phần mềm hoặc tiến trình tự động thực thi không tương tác (non-interactive), khác với user account đại diện cho con người đăng nhập."
+        correctAnswerId: D
+      - index: 4
+        question: "Least privilege cho service account nên bắt đầu từ đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng quyền của người triển khai workload."
+            explanation: "Sai. Người triển khai thường có quyền tạo hạ tầng hoặc quản trị rộng hơn hẳn nhu cầu vận hành thực tế của workload."
+          - id: B
+            answer: "Cho phép mọi API nội bộ để tránh lỗi tích hợp."
+            explanation: "Sai. Mở quyền cho mọi API nội bộ làm tăng mạnh bán kính ảnh hưởng nếu workload bị khai thác lỗ hổng (như SSRF hoặc RCE)."
+          - id: C
+            answer: "Xác định tài nguyên và hành động thật sự cần."
+            explanation: "Đúng. Thiết kế least privilege bắt đầu bằng việc liệt kê chính xác từng tài nguyên đích, thao tác tối thiểu (read/write/invoke) và điều kiện môi trường mà workload cần."
+          - id: D
+            answer: "Cấp role quản trị rồi thu hẹp nếu có cảnh báo."
+            explanation: "Sai. Cấp thừa quyền từ đầu tạo cửa sổ rủi ro kéo dài và thường khó thu hẹp lại sau khi hệ thống đã đi vào vận hành."
+        correctAnswerId: C
+      - index: 5
+        question: "Một workload chỉ cần đọc object trong một prefix thì quyền nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "List và delete trên mọi bucket cùng tenant."
+            explanation: "Sai. Quyền delete và phạm vi trên toàn bộ bucket trong tenant vượt xa nhu cầu đọc một prefix, dễ gây mất dữ liệu hoặc lộ dữ liệu chéo."
+          - id: B
+            answer: "Read-write trên toàn bucket để tránh permission lỗi."
+            explanation: "Sai. Cấp quyền ghi và mở rộng ra toàn bucket tạo nguy cơ workload bị lợi dụng để sửa/xóa dữ liệu hoặc đọc nhầm dữ liệu nhạy cảm ở prefix khác."
+          - id: C
+            answer: "Read-only trên đúng prefix được yêu cầu."
+            explanation: "Đúng. Giới hạn cả hành động (chỉ đọc) lẫn phạm vi tài nguyên (đúng prefix cần thiết) đảm bảo đúng nguyên tắc quyền tối thiểu."
+          - id: D
+            answer: "Administrator trên project chứa bucket dữ liệu."
+            explanation: "Sai. Quyền quản trị project cho phép thay đổi chính sách bảo mật, IAM và toàn bộ tài nguyên khác, hoàn toàn bất tương xứng với tác vụ chỉ đọc object."
+        correctAnswerId: C
+      - index: 6
+        question: "Khi tách quyền deploy khỏi quyền truy cập dữ liệu, lợi ích chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giúp cùng credential dùng được ở nhiều môi trường."
+            explanation: "Sai. Cần cô lập credential theo từng môi trường (dev/staging/prod), không dùng chung credential giữa các môi trường."
+          - id: B
+            answer: "Giảm phạm vi ảnh hưởng khi một credential bị lộ."
+            explanation: "Đúng. Nếu credential của pipeline triển khai bị lộ thì kẻ tấn công không tự động đọc/sửa được dữ liệu runtime, và ngược lại nếu workload runtime bị xâm nhập cũng không sửa được hạ tầng triển khai."
+          - id: C
+            answer: "Loại bỏ nhu cầu theo dõi thay đổi quyền truy cập."
+            explanation: "Sai. Dù đã phân tách nhiệm vụ, các thay đổi IAM trên cả pipeline lẫn runtime vẫn cần giám sát và ghi nhận kiểm toán."
+          - id: D
+            answer: "Cho phép pipeline tự phê duyệt quyền production."
+            explanation: "Sai. Phân tách quyền (separation of duties) nhằm kiểm soát chéo và ngăn một thành phần tự nâng quyền trên production."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Credential, Managed Identity, Federation và Token"
+    questions:
+      - index: 0
+        question: "Credential của service account khác identity ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Identity là secret được gửi tới token endpoint."
+            explanation: "Sai. Identity là định danh logic của thực thể (principal), còn secret gửi tới token endpoint để xác thực chính là credential."
+          - id: B
+            answer: "Credential và identity luôn là cùng một đối tượng."
+            explanation: "Sai. Một identity có thể tồn tại độc lập với các credential gắn vào nó (ví dụ một service account có thể xoay vòng nhiều khóa hoặc không dùng khóa tĩnh)."
+          - id: C
+            answer: "Credential là role mô tả quyền của principal."
+            explanation: "Sai. Role mô tả quyền hạn (authorization), còn credential phục vụ xác thực (authentication) danh tính của workload."
+          - id: D
+            answer: "Credential chứng minh danh tính workload."
+            explanation: "Đúng. Identity cho biết workload là ai (principal), trong khi credential (như key, secret, certificate hoặc token nguồn) là bằng chứng để chứng minh workload đúng là chủ thể của identity đó."
+        correctAnswerId: D
+      - index: 1
+        question: "Khi nền tảng hỗ trợ managed identity, lựa chọn nào thường an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt mật khẩu service account trong file cấu hình."
+            explanation: "Sai. Lưu mật khẩu tĩnh trong file cấu hình dễ bị rò rỉ qua repository, bản sao lưu hoặc quyền đọc file trên máy chủ."
+          - id: B
+            answer: "Dùng danh tính do nền tảng cấp và quản lý."
+            explanation: "Đúng. Managed identity giúp nền tảng tự cấp phát token ngắn hạn qua metadata/workload identity mà không cần tạo, phân phối hay lưu trữ secret tĩnh dài hạn."
+          - id: C
+            answer: "Tạo access key dài hạn rồi lưu trong image."
+            explanation: "Sai. Nhúng access key dài hạn vào container image khiến bất kỳ ai tải hoặc kiểm tra được image đều có thể lấy cắp credential."
+          - id: D
+            answer: "Dùng chung API key giữa các máy chủ ứng dụng."
+            explanation: "Sai. Dùng chung API key làm mất khả năng phân biệt từng workload khi kiểm toán và buộc phải thay đồng loạt nếu một máy chủ bị lộ."
+        correctAnswerId: B
+      - index: 2
+        question: "Rủi ro lớn của access key tĩnh có thời hạn rất dài là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khó giới hạn thời gian lạm dụng sau khi bị lộ."
+            explanation: "Đúng. Nếu access key tĩnh bị rò rỉ mà không bị phát hiện kịp thời, kẻ tấn công có thể tái sử dụng khóa đó trong suốt vòng đời dài của nó cho tới khi bị thu hồi thủ công."
+          - id: B
+            answer: "Không thể dùng để xác thực API từ workload."
+            explanation: "Sai. Access key tĩnh vẫn dùng để xác thực gọi API được, vấn đề của nó là rủi ro vận hành và bảo mật khi quản lý vòng đời dài hạn."
+          - id: C
+            answer: "Không thể phân quyền theo resource hoặc action."
+            explanation: "Sai. Khả năng phân quyền theo resource/action phụ thuộc vào chính sách IAM gắn với principal, không phải do khóa tĩnh hay động."
+          - id: D
+            answer: "Luôn tự hết hiệu lực khi workload được restart."
+            explanation: "Sai. Access key tĩnh tồn tại độc lập với tiến trình workload, không tự động hết hiệu lực khi khởi động lại ứng dụng."
+        correctAnswerId: A
+      - index: 3
+        question: "Workload identity federation thường loại bỏ nhu cầu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu credential dài hạn của tài khoản đích."
+            explanation: "Đúng. Với federation, workload dùng token ngắn hạn từ nền tảng nguồn để đổi lấy quyền truy cập ở hệ thống đích dựa trên quan hệ tin cậy (trust), loại bỏ việc lưu secret tĩnh của đích."
+          - id: B
+            answer: "Ràng buộc subject với workload được tin cậy."
+            explanation: "Sai. Trái lại, workload identity federation bắt buộc phải ràng buộc chặt chẽ claim subject để chỉ đúng workload được phép mới đổi được token."
+          - id: C
+            answer: "Kiểm tra audience của token được cấp."
+            explanation: "Sai. Hệ thống đích vẫn phải xác minh audience của token OIDC nguồn để chống tấn công chuyển tiếp token sai mục đích."
+          - id: D
+            answer: "Xác minh issuer của token nguồn."
+            explanation: "Sai. Xác minh chữ ký và issuer của IdP nguồn là nền tảng bắt buộc của quan hệ tin cậy federation."
+        correctAnswerId: A
+      - index: 4
+        question: "Trust policy cho workload federation nên ràng buộc claim nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ địa chỉ IP public của runner."
+            explanation: "Sai. IP public của runner có thể dùng chung cho nhiều tổ chức hoặc thay đổi động, không đủ để định danh chính xác workload cụ thể."
+          - id: B
+            answer: "Issuer, subject và audience mong đợi."
+            explanation: "Đúng. Kiểm tra đủ iss (đúng IdP nguồn), sub (đúng workload/repo/branch/namespace) và aud (đúng đích trao đổi) giúp ngăn token từ workload khác giả mạo."
+          - id: C
+            answer: "Chỉ tên hiển thị của pipeline hoặc repository."
+            explanation: "Sai. Tên hiển thị không phải định danh bất biến và không kiểm soát được ngữ cảnh thực thi như nhánh, môi trường hay issuer/audience."
+          - id: D
+            answer: "Chỉ thời điểm token được phát hành."
+            explanation: "Sai. Thời điểm phát hành chỉ kiểm tra độ mới của token, không xác định token thuộc về workload nào hay cấp cho hệ thống nào."
+        correctAnswerId: B
+      - index: 5
+        question: "Vì sao audience restriction quan trọng với access token?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ngăn token được dùng tại API ngoài dự kiến."
+            explanation: "Đúng. Claim aud chỉ định rõ resource server được phép chấp nhận token, ngăn chặn việc lấy token cấp cho dịch vụ A đem sang gọi trái phép dịch vụ B (confused deputy / token replay)."
+          - id: B
+            answer: "Làm token có thời hạn dài hơn mà không cần refresh."
+            explanation: "Sai. Thời hạn hiệu lực của token được kiểm soát qua claim exp/nbf và chính sách TTL, không liên quan đến giới hạn audience."
+          - id: C
+            answer: "Ẩn danh tính client khỏi resource server."
+            explanation: "Sai. Audience xác định dịch vụ nhận token chứ không dùng để ẩn danh tính client gọi API."
+          - id: D
+            answer: "Thay thế việc kiểm tra scope của API."
+            explanation: "Sai. Audience xác định đúng dịch vụ đích, còn scope/role xác định hành động cụ thể được phép thực hiện trên dịch vụ đó; cả hai bổ trợ cho nhau."
+        correctAnswerId: A
+      - index: 6
+        question: "Resource server xác minh JWT access token cần kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ kiểm tra token có đúng định dạng JWT."
+            explanation: "Sai. Kiểm tra định dạng cấu trúc 3 phần không chứng minh được token do Authorization Server tin cậy phát hành hay còn hạn sử dụng."
+          - id: B
+            answer: "Chỉ so sánh tên client với tên API đích."
+            explanation: "Sai. Tên client không đồng nghĩa với audience và không xác nhận tính toàn vẹn chữ ký hay thời hạn của JWT."
+          - id: C
+            answer: "Chỉ decode payload rồi đọc subject và scope."
+            explanation: "Sai. Payload JWT chỉ được mã hóa Base64URL chứ không được bảo mật; nếu không xác minh chữ ký thì kẻ tấn công có thể tự sửa bất kỳ claim nào."
+          - id: D
+            answer: "Chữ ký, issuer, audience và thời hạn."
+            explanation: "Đúng. Xác minh chữ ký bằng khóa công khai tin cậy đảm bảo tính toàn vẹn, kết hợp kiểm tra iss, aud và exp/nbf để đảm bảo token hợp lệ cho đúng API tại thời điểm hiện tại."
+        correctAnswerId: D
+      - index: 7
+        question: "Client Credentials Grant phù hợp nhất với trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trình duyệt cần xác thực người dùng bằng passkey."
+            explanation: "Sai. Đăng nhập tương tác trên trình duyệt cần dùng Authorization Code flow kết hợp PKCE, không dùng Client Credentials Grant."
+          - id: B
+            answer: "Workload gọi API bằng identity riêng."
+            explanation: "Đúng. Client Credentials Grant cho phép confidential client hoặc dịch vụ backend tự xác thực bằng credential của mình để lấy token cho giao tiếp máy-tới-máy (M2M)."
+          - id: C
+            answer: "Người dùng đăng nhập và cấp consent cho ứng dụng."
+            explanation: "Sai. Luồng Client Credentials không có sự tham gia của người dùng cuối hay màn hình cấp quyền (consent)."
+          - id: D
+            answer: "Ứng dụng cần khôi phục mật khẩu người dùng."
+            explanation: "Sai. Khôi phục mật khẩu thuộc quy trình quản lý tài khoản người dùng tương tác, không phải mục đích của Client Credentials Grant."
+        correctAnswerId: B
+      - index: 8
+        question: "Khi workload gọi API thay mặt người dùng, cần bảo toàn điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ danh tính service account của proxy trung gian."
+            explanation: "Sai. Chỉ giữ danh tính proxy làm mất thông tin người dùng cuối, khiến API đích không thể kiểm tra quyền theo từng người dùng và khó kiểm toán."
+          - id: B
+            answer: "Chỉ địa chỉ mạng của máy chủ phát request."
+            explanation: "Sai. Địa chỉ IP nội bộ không đại diện cho danh tính người dùng cuối hay phạm vi quyền được ủy thác."
+          - id: C
+            answer: "Một quyền quản trị chung cho toàn bộ downstream."
+            explanation: "Sai. Dùng tài khoản đặc quyền chung cho mọi yêu cầu downstream tạo lỗ hổng leo thang đặc quyền nghiêm trọng."
+          - id: D
+            answer: "Danh tính người dùng và ngữ cảnh ủy quyền."
+            explanation: "Đúng. Cần truyền tải ngữ cảnh danh tính người dùng (ví dụ qua token exchange/delegation) cùng phạm vi quyền thu hẹp để dịch vụ downstream kiểm soát đúng quyền thực thi và ghi log chính xác."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "mTLS, SSH, Secret Management và Bootstrap"
+    questions:
+      - index: 0
+        question: "Mutual TLS giúp xác thực service-to-service bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hai đầu trình bày certificate và xác minh peer."
+            explanation: "Đúng. Trong mTLS, cả server và client đều xuất trình chứng thư số X.509 kèm bằng chứng sở hữu private key trong quá trình TLS handshake để xác thực hai chiều."
+          - id: B
+            answer: "Hai bên dùng chung một API key trong HTTP header."
+            explanation: "Sai. API key trong HTTP header là bí mật đối xứng ở tầng ứng dụng, không phải cơ chế xác thực hai chiều bằng chứng thư của mTLS."
+          - id: C
+            answer: "Client tin mọi certificate được máy chủ gửi tới."
+            explanation: "Sai. Nếu bỏ qua bước xác minh chứng thư máy chủ, kết nối dễ bị tấn công man-in-the-middle và không còn đảm bảo xác thực tin cậy."
+          - id: D
+            answer: "Chỉ máy chủ trình certificate, client gửi mật khẩu."
+            explanation: "Sai. Đó là mô hình TLS một chiều thông thường kết hợp xác thực ứng dụng, khác với mTLS nơi client cũng xác thực bằng chứng thư ở tầng TLS."
+        correctAnswerId: A
+      - index: 1
+        question: "Certificate client của workload cần được kiểm tra thuộc tính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chain tin cậy, thời hạn và danh tính SAN."
+            explanation: "Đúng. Bên nhận phải xác minh chuỗi chứng thư dẫn tới CA tin cậy (và trạng thái thu hồi nếu có), kiểm tra thời hạn hiệu lực cùng định danh workload trong Subject Alternative Name (SAN)."
+          - id: B
+            answer: "Chỉ việc certificate có thể đọc được bằng Base64."
+            explanation: "Sai. Giải mã được Base64 chỉ cho biết cấu trúc mã hóa PEM/DER, hoàn toàn không xác minh được nguồn gốc CA hay danh tính hợp lệ."
+          - id: C
+            answer: "Chỉ Common Name và địa chỉ IP của node."
+            explanation: "Sai. Chuẩn hiện đại dựa vào SAN (URI/DNS/SPIFFE ID) thay cho Common Name cũ, và bỏ qua chain tin cậy hoặc thời hạn sẽ chấp nhận cả chứng thư giả mạo hay hết hạn."
+          - id: D
+            answer: "Chỉ thuật toán mã hóa trong certificate request."
+            explanation: "Sai. CSR không phải chứng thư đã được CA ký phát hành và không thể dùng để xác thực danh tính của workload."
+        correctAnswerId: A
+      - index: 2
+        question: "SSH automation key nên được quản lý theo nguyên tắc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng một private key chung cho mọi máy đích."
+            explanation: "Sai. Dùng chung một SSH key cho mọi máy chủ khiến một máy hoặc pipeline bị lộ sẽ mở đường truy cập vào toàn bộ hạ tầng."
+          - id: B
+            answer: "Sao chép private key vào mọi repository triển khai."
+            explanation: "Sai. Đưa private key vào repository làm phát tán bí mật rộng rãi trong lịch sử Git và máy trạm lập trình viên."
+          - id: C
+            answer: "Không cần rotation nếu key chỉ dùng non-interactive."
+            explanation: "Sai. SSH key tự động hóa thường có quyền thực thi trực tiếp trên máy chủ nên vẫn cần xoay vòng, giới hạn lệnh (command restriction) hoặc thay bằng SSH certificate ngắn hạn."
+          - id: D
+            answer: "Tách key theo workload, đích đến và owner."
+            explanation: "Đúng. Phân tách key riêng theo từng tác vụ, giới hạn máy đích/lệnh được phép chạy và gắn rõ người chịu trách nhiệm giúp cô lập rủi ro và dễ thu hồi."
+        correctAnswerId: D
+      - index: 3
+        question: "Secret manager nên cấp secret cho workload theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng một bootstrap key chung cho toàn tổ chức."
+            explanation: "Sai. Dùng chung một khóa khởi tạo cho cả tổ chức khiến bất kỳ workload nào có khóa đó đều có thể giả danh để lấy secret của hệ thống khác."
+          - id: B
+            answer: "Chỉ workload đã xác thực và được cấp quyền."
+            explanation: "Đúng. Workload phải chứng minh danh tính với secret manager (qua nền tảng, mTLS hoặc federation) và chỉ đọc được đúng những secret thuộc phạm vi chính sách đã cấp."
+          - id: C
+            answer: "Trả secret qua log để workload lấy khi cần."
+            explanation: "Sai. Xuất secret ra log làm rò rỉ bí mật sang hệ thống thu thập log tập trung và mọi công cụ giám sát có quyền đọc log."
+          - id: D
+            answer: "Mọi process cùng namespace đều được đọc mọi secret."
+            explanation: "Sai. Nhiều workload khác mức độ nhạy cảm có thể chạy cùng namespace; cho phép đọc chéo toàn bộ secret phá vỡ nguyên tắc quyền tối thiểu."
+        correctAnswerId: B
+      - index: 4
+        question: "Vì sao hard-code API key trong source code là rủi ro?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Key có thể lưu trong history và artifact."
+            explanation: "Đúng. Secret ghi cứng trong mã nguồn sẽ tồn tại lâu dài trong lịch sử commit, bản clone, gói build và container image, rất khó thu hồi triệt để chỉ bằng một commit xóa."
+          - id: B
+            answer: "Key không thể được dùng từ pipeline CI/CD."
+            explanation: "Sai. Pipeline vẫn có thể đọc được key ghi cứng, nhưng chính việc ghi cứng vào repo mới gây lộ key ra ngoài kiểm soát."
+          - id: C
+            answer: "Key không thể được rotate sau khi phát hành."
+            explanation: "Sai. Key vẫn có thể xoay vòng ở phía nhà cung cấp, nhưng việc ghi cứng khiến mỗi lần xoay vòng phải sửa code và build lại toàn bộ ứng dụng."
+          - id: D
+            answer: "Key tự động hết hạn khi repository được clone."
+            explanation: "Sai. Hệ thống quản lý mã nguồn không làm mất hiệu lực của API key khi có người sao chép repository."
+        correctAnswerId: A
+      - index: 5
+        question: "Truyền secret qua command-line argument có nguy cơ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Secret tự được mã hóa bởi shell trước khi chạy."
+            explanation: "Sai. Shell không mã hóa tham số dòng lệnh; chuỗi tham số được truyền nguyên văn vào bảng tiến trình của hệ điều hành."
+          - id: B
+            answer: "Lộ qua process listing hoặc log."
+            explanation: "Đúng. Các tiến trình hoặc công cụ giám sát hệ thống (như ps, /proc/cmdline), audit command và log khởi chạy có thể đọc toàn bộ tham số dòng lệnh chứa secret."
+          - id: C
+            answer: "Secret chỉ hiển thị với tiến trình đã tạo nó."
+            explanation: "Sai. Trên nhiều hệ thống, thông tin dòng lệnh của tiến trình có thể bị người dùng hoặc công cụ khác trên cùng máy quan sát."
+          - id: D
+            answer: "Secret không thể được đọc từ crash dump."
+            explanation: "Sai. Bộ nhớ tiến trình trong crash dump vẫn có thể lưu giữ tham số và bí mật đã nạp vào ứng dụng."
+        correctAnswerId: B
+      - index: 6
+        question: "Một container image chứa client secret được đẩy lên registry công khai; phản ứng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi tên repository rồi giữ nguyên secret."
+            explanation: "Sai. Đổi tên không vô hiệu hóa secret đã bị tải hoặc lưu trong cache/mirror công khai; kẻ tấn công vẫn sử dụng được secret đó."
+          - id: B
+            answer: "Chờ đến kỳ rotation định kỳ tiếp theo."
+            explanation: "Sai. Secret đã lộ lên registry công khai phải được coi là bị xâm phạm ngay lập tức, không thể chờ lịch xoay vòng định kỳ."
+          - id: C
+            answer: "Chỉ xóa tag image mới nhất khỏi registry."
+            explanation: "Sai. Layer image theo digest có thể vẫn tồn tại hoặc đã bị bên thứ ba kéo về ngay sau khi đẩy lên."
+          - id: D
+            answer: "Thu hồi key, rebuild và scan image."
+            explanation: "Đúng. Cần thu hồi/xoay vòng khẩn cấp secret bị lộ, loại bỏ secret khỏi quá trình build image sạch mới, kiểm tra các layer còn lại bằng công cụ scan và rà soát log truy cập bất thường."
+        correctAnswerId: D
+      - index: 7
+        question: "Bootstrap credential nên được thiết kế như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không cần audit vì chỉ dùng trong lần khởi động."
+            explanation: "Sai. Giai đoạn khởi động là điểm nhạy cảm dễ bị lạm dụng để chiếm danh tính workload; mọi lần dùng bootstrap credential đều phải được ghi log kiểm toán."
+          - id: B
+            answer: "Quyền hẹp, TTL ngắn, chỉ cấp identity."
+            explanation: "Đúng. Bootstrap credential chỉ nên đủ quyền chứng thực ban đầu trong thời gian ngắn (thường dùng một lần hoặc TTL ngắn) để workload nhận danh tính/token chính thức."
+          - id: C
+            answer: "Quyền quản trị rộng để hỗ trợ mọi workload mới."
+            explanation: "Sai. Cấp quyền rộng cho bootstrap credential khiến kẻ tấn công có thể dùng nó truy cập trực tiếp tài nguyên hoặc giả danh bất kỳ workload nào."
+          - id: D
+            answer: "Dùng chung lâu dài cho mọi môi trường triển khai."
+            explanation: "Sai. Dùng chung lâu dài cho nhiều môi trường tạo điểm yếu duy nhất làm sụp đổ ranh giới bảo mật giữa dev và production."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Xoay vòng, Thu hồi và Quản trị vòng đời"
+    questions:
+      - index: 0
+        question: "Khi rotate client secret mà cần tránh gián đoạn, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thu hồi key cũ trước khi tạo key thay thế."
+            explanation: "Sai. Thu hồi ngay khóa cũ trước khi các dịch vụ chuyển sang khóa mới sẽ làm toàn bộ cuộc gọi xác thực hiện tại thất bại."
+          - id: B
+            answer: "Tạo key mới nhưng giữ cả hai vô thời hạn."
+            explanation: "Sai. Giữ khóa cũ hoạt động vô thời hạn làm mất tác dụng bảo mật của quá trình xoay vòng vì khóa cũ vẫn có thể bị lạm dụng."
+          - id: C
+            answer: "Thay secret trong vault mà không kiểm tra consumer."
+            explanation: "Sai. Các ứng dụng đang cache secret hoặc chưa tải lại cấu hình sẽ bị lỗi xác thực nếu không kiểm soát quá trình chuyển đổi của consumer."
+          - id: D
+            answer: "Overlap ngắn, chuyển consumer rồi thu hồi key cũ."
+            explanation: "Đúng. Mô hình dual-key (overlap) cho phép phát hành khóa mới song song khóa cũ trong cửa sổ thời gian ngắn, cập nhật các consumer sang khóa mới rồi thu hồi dứt điểm khóa cũ."
+        correctAnswerId: D
+      - index: 1
+        question: "Credential bị xác nhận lộ cần được xử lý ưu tiên thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ xóa file chứa credential khỏi máy phát hiện."
+            explanation: "Sai. Xóa file cục bộ không vô hiệu hóa credential nếu kẻ tấn công hoặc bản sao lưu đã thu thập giá trị đó trước đó."
+          - id: B
+            answer: "Tắt audit để tránh lộ thêm thông tin điều tra."
+            explanation: "Sai. Ngắt audit làm mất dữ liệu truy vết hành vi lạm dụng và phạm vi ảnh hưởng trong quá trình ứng phó sự cố."
+          - id: C
+            answer: "Revoke, thay mới và điều tra phạm vi."
+            explanation: "Đúng. Phải ưu tiên thu hồi ngay credential bị lộ để chặn truy cập trái phép, cấp credential mới an toàn và kiểm tra log để đánh giá tài nguyên nào đã bị chạm tới."
+          - id: D
+            answer: "Chờ hết cryptoperiod rồi mới thay credential."
+            explanation: "Sai. Chu kỳ xoay vòng định kỳ chỉ áp dụng khi chưa có dấu hiệu xâm phạm; khi đã xác nhận lộ thì phải thu hồi khẩn cấp."
+        correctAnswerId: C
+      - index: 2
+        question: "Access token ngắn hạn giúp giảm rủi ro nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bảo đảm token không thể bị sao chép khỏi process."
+            explanation: "Sai. Thời hạn ngắn không ngăn được tiến trình bị xâm nhập đọc hoặc sao chép token đang lưu trong bộ nhớ."
+          - id: B
+            answer: "Loại bỏ nhu cầu xác minh audience và scope."
+            explanation: "Sai. Dù token có thời hạn ngắn, resource server vẫn phải kiểm tra đầy đủ chữ ký, issuer, audience và scope trên mỗi yêu cầu."
+          - id: C
+            answer: "Ngăn mọi hành vi replay trong thời hạn token."
+            explanation: "Sai. Nếu bearer token bị đánh cắp, kẻ tấn công vẫn có thể sử dụng lại trong khoảng thời gian token chưa hết hạn trừ khi có cơ chế ràng buộc người giữ khóa (sender-constrained)."
+          - id: D
+            answer: "Giới hạn thời gian sử dụng token bị đánh cắp."
+            explanation: "Đúng. TTL ngắn thu hẹp cửa sổ thời gian kẻ tấn công có thể lợi dụng token bị lộ trước khi token tự hết hiệu lực."
+        correctAnswerId: D
+      - index: 3
+        question: "Thu hồi service account cần xem xét thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ xóa tên principal khỏi giao diện quản trị."
+            explanation: "Sai. Cần kiểm tra cả các phiên, token còn hạn, khóa và liên kết tin cậy liên quan chứ không chỉ xóa hiển thị tài khoản."
+          - id: B
+            answer: "Chỉ thu hồi mật khẩu, giữ nguyên token đã phát hành."
+            explanation: "Sai. Các access token, refresh token hoặc certificate đã cấp trước đó vẫn có thể hoạt động cho tới khi hết hạn hoặc bị thu hồi riêng."
+          - id: C
+            answer: "Identity, credential, token và quyền đã cấp."
+            explanation: "Đúng. Quy trình ngưng sử dụng phải vô hiệu hóa principal, thu hồi toàn bộ secret/key/certificate, hủy token/session còn hiệu lực và gỡ bỏ role/trust policy đã gắn."
+          - id: D
+            answer: "Chỉ gỡ workload, không thay đổi trust relationship."
+            explanation: "Sai. Để lại trust relationship và quyền IAM mở sẽ tạo tài khoản mồ côi (orphan account) có thể bị tái sử dụng trái phép."
+        correctAnswerId: C
+      - index: 4
+        question: "Một service account đã nghỉ sử dụng nhưng có batch job theo quý; cách xử lý nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ vô thời hạn vì từng được tạo cho batch job."
+            explanation: "Sai. Giữ tài khoản không kiểm soát mà không rà soát định kỳ dễ tạo điểm mù bảo mật khi job thực tế đã ngừng hoạt động."
+          - id: B
+            answer: "Tăng quyền để job dễ hoạt động khi chạy lại."
+            explanation: "Sai. Tăng quyền cho tài khoản ít sử dụng làm tăng rủi ro đặc quyền dư thừa mà không giải quyết bài toán xác minh nhu cầu thực tế."
+          - id: C
+            answer: "Xác minh lịch và dependency trước khi thu hồi."
+            explanation: "Đúng. Cần đối chiếu với owner, lịch chạy định kỳ (theo quý) và các phụ thuộc hệ thống trước khi khóa/xóa để tránh làm gián đoạn tác vụ hợp lệ hiếm khi chạy."
+          - id: D
+            answer: "Thu hồi ngay nếu 30 ngày không có đăng nhập."
+            explanation: "Sai. Ngưỡng 30 ngày không hoạt động phù hợp với job hằng ngày nhưng có thể phá vỡ tác vụ định kỳ theo quý/năm nếu xóa tự động không kiểm tra."
+        correctAnswerId: C
+      - index: 5
+        question: "Service account có cần quyền đăng nhập tương tác mặc định không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không, nhưng nên cho phép đăng nhập từ xa không hạn chế."
+            explanation: "Sai. Cho phép đăng nhập từ xa không hạn chế đối với tài khoản dịch vụ làm mở rộng bề mặt tấn công cho kẻ xấu truy cập trực tiếp vào máy chủ."
+          - id: B
+            answer: "Có, để operator dễ kiểm tra hoạt động của nó."
+            explanation: "Sai. Operator nên dùng tài khoản cá nhân với quyền giám sát hoặc cơ chế break-glass được kiểm toán, không đăng nhập bằng service account."
+          - id: C
+            answer: "Có, vì mọi service account đều cần shell."
+            explanation: "Sai. Nhiều dịch vụ chạy với shell bị vô hiệu hóa (như nologin) hoặc xác thực qua API/token mà không cần shell tương tác."
+          - id: D
+            answer: "Không; chỉ cấp nếu có nhu cầu được phê duyệt."
+            explanation: "Đúng. Mặc định cần chặn đăng nhập tương tác (interactive login / SSH shell) đối với service account và chỉ mở ngoại lệ có giới hạn thời gian khi được phê duyệt rõ ràng."
+        correctAnswerId: D
+      - index: 6
+        question: "Vì sao không nên cho con người dùng chung service account?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Làm token access không thể được refresh."
+            explanation: "Sai. Cơ chế refresh token không phụ thuộc vào việc tài khoản là dùng chung hay cá nhân, vấn đề nằm ở trách nhiệm giải trình và kiểm soát truy cập."
+          - id: B
+            answer: "Ngăn workload tự động chạy khi không có user."
+            explanation: "Sai. Workload vẫn chạy độc lập được, nhưng khi con người dùng chung tài khoản đó sẽ gây xáo trộn dấu vết thao tác với tiến trình tự động."
+          - id: C
+            answer: "Làm mất khả năng quy hành động về cá nhân."
+            explanation: "Đúng. Khi nhiều người dùng chung một service account, log không thể phân biệt cá nhân nào đã thực hiện thao tác, khó áp dụng MFA cá nhân và khó thu hồi quyền khi một nhân sự rời nhóm."
+          - id: D
+            answer: "Khiến certificate không thể được gia hạn tự động."
+            explanation: "Sai. Gia hạn chứng thư tự động là quy trình PKI của hệ thống, không bị cản trở bởi hành vi dùng chung tài khoản."
+        correctAnswerId: C
+  - groupID: 5
+    groupName: "Ngăn lạm dụng, CI/CD, Kubernetes và Giám sát"
+    questions:
+      - index: 0
+        question: "Khi gateway chuyển tiếp danh tính workload qua header, cần bảo vệ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ tin proxy xác thực, chặn gọi thẳng backend."
+            explanation: "Đúng. Nếu client có thể gọi trực tiếp vào backend hoặc giả mạo header danh tính, kẻ tấn công sẽ tự gán danh tính dịch vụ tùy ý; cần xác thực kết nối từ gateway tin cậy (như mTLS/network policy) và ghi đè header ở biên."
+          - id: B
+            answer: "Cho phép caller tự đặt principal để hỗ trợ delegation."
+            explanation: "Sai. Để caller bên ngoài tự đặt header principal mà không qua token xác thực hoặc chữ ký tin cậy cho phép giả mạo bất kỳ danh tính nào."
+          - id: C
+            answer: "Bỏ xác thực peer nếu header đã có service name."
+            explanation: "Sai. Header chỉ là chuỗi văn bản thuần do bên gửi đặt, không chứng minh được kết nối xuất phát từ gateway hay workload hợp lệ."
+          - id: D
+            answer: "Chấp nhận header từ mọi client trong mạng nội bộ."
+            explanation: "Sai. Trong mô hình Zero Trust, bất kỳ workload nào trong mạng nội bộ bị xâm nhập cũng có thể gửi giả header nếu backend không xác thực đúng gateway."
+        correctAnswerId: A
+      - index: 1
+        question: "Service account có quyền tạo principal mới tạo ra rủi ro nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Duy trì truy cập bằng principal phụ trái phép."
+            explanation: "Đúng. Kẻ tấn công chiếm được service account đó có thể tạo thêm service account, key hoặc user ẩn (persistence) để tiếp tục truy cập ngay cả khi tài khoản gốc bị phát hiện và thu hồi."
+          - id: B
+            answer: "Ngăn quản trị viên xem lịch sử thay đổi policy."
+            explanation: "Sai. Quyền tạo principal không tự động vô hiệu hóa khả năng xem audit log của quản trị viên trừ khi tài khoản đó còn có quyền chỉnh sửa cấu hình logging."
+          - id: C
+            answer: "Chỉ làm tăng số lượng log khi workload chạy."
+            explanation: "Sai. Rủi ro cốt lõi là leo thang đặc quyền và duy trì quyền truy cập trái phép (persistence), không chỉ đơn thuần là tăng dung lượng log."
+          - id: D
+            answer: "Khiến token của service account hết hạn sớm hơn."
+            explanation: "Sai. Quyền IAM gán cho principal không làm thay đổi thời gian sống của access token đang sử dụng."
+        correctAnswerId: A
+      - index: 2
+        question: "Token service account của Kubernetes nên được cấu hình thế nào khi workload không gọi API?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mount token dài hạn để sẵn sàng cho tác vụ mới."
+            explanation: "Sai. Gắn sẵn token không dùng tới (đặc biệt là token dài hạn) vào pod tạo rủi ro lộ credential nếu ứng dụng trong pod bị RCE hoặc đọc tệp tùy ý."
+          - id: B
+            answer: "Dùng token mặc định của node cho mọi pod."
+            explanation: "Sai. Dùng chung quyền ở mức node cho mọi pod phá vỡ hoàn toàn nguyên tắc cô lập quyền giữa các workload trên cluster."
+          - id: C
+            answer: "Không mount token vào workload không cần nó."
+            explanation: "Đúng. Thiết lập automountServiceAccountToken: false ở cấp ServiceAccount hoặc Pod giúp loại bỏ bề mặt tấn công lấy trộm token từ hệ thống tệp của container khi workload không tương tác với Kubernetes API."
+          - id: D
+            answer: "Cấp token cluster-admin để tránh lỗi phân quyền."
+            explanation: "Sai. Quyền cluster-admin trao toàn quyền kiểm soát cluster; cấp cho workload không cần gọi API là vi phạm nghiêm trọng nguyên tắc quyền tối thiểu."
+        correctAnswerId: C
+      - index: 3
+        question: "Tác vụ CI/CD cần quyền production nên lấy identity theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng credential của developer khởi chạy pipeline."
+            explanation: "Sai. Dùng credential cá nhân khiến pipeline phụ thuộc vào quyền cá nhân của từng người, khó kiểm soát đồng nhất và dễ vượt quyền khi developer có quyền rộng hơn pipeline."
+          - id: B
+            answer: "Nhận quyền admin chỉ dựa trên tên project."
+            explanation: "Sai. Chỉ kiểm tra tên project mà không ràng buộc môi trường, nhánh và xác thực OIDC dễ bị lợi dụng từ nhánh thử nghiệm hoặc pull request không tin cậy."
+          - id: C
+            answer: "Federation ràng buộc subject và môi trường."
+            explanation: "Đúng. CI/CD nên dùng OIDC workload identity federation cấp token ngắn hạn, với trust policy khóa chặt đúng repository, nhánh/tag phát hành và môi trường production được phê duyệt."
+          - id: D
+            answer: "Dùng access key production chung trong repository."
+            explanation: "Sai. Lưu key production dùng chung ở cấp repo/tổ chức làm bất kỳ nhánh hoặc pipeline nào trong repo đó cũng có nguy cơ chạm tới production."
+        correctAnswerId: C
+      - index: 4
+        question: "Dấu hiệu nào có thể cho thấy service credential đang bị lạm dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Truy cập mới hoặc tăng đột biến bất thường."
+            explanation: "Đúng. Lưu lượng gọi API tăng vọt bất thường, truy cập từ địa chỉ IP/vùng địa lý lạ, ngoài khung giờ vận hành hoặc gọi các endpoint chưa từng sử dụng là chỉ báo mạnh mẽ của việc credential bị đánh cắp."
+          - id: B
+            answer: "Job hoàn tất trong thời gian và lịch dự kiến."
+            explanation: "Sai. Việc hoàn tất đúng lịch và thời lượng chuẩn là trạng thái vận hành bình thường của workload."
+          - id: C
+            answer: "Workload gia hạn token đúng chu kỳ đã cấu hình."
+            explanation: "Sai. Làm mới token định kỳ theo TTL thiết kế là hành vi hợp lệ bình thường của ứng dụng."
+          - id: D
+            answer: "Service account gọi API đúng audience được cấp."
+            explanation: "Sai. Gọi đúng API nằm trong phạm vi audience dự kiến chưa phải dấu hiệu bất thường nếu tần suất và nguồn gốc vẫn khớp baseline."
+        correctAnswerId: A
+      - index: 5
+        question: "Audit event cho hành động của service account nên ghi gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Principal, workload, resource, action, kết quả."
+            explanation: "Đúng. Bản ghi audit cần đầy đủ ngữ cảnh gồm danh tính service account, nguồn workload/IP, tài nguyên đích, hành động thực hiện, thời gian và kết quả cho phép/từ chối để điều tra chính xác."
+          - id: B
+            answer: "Chỉ tên tài khoản và thời điểm không có resource."
+            explanation: "Sai. Thiếu thông tin tài nguyên và hành động cụ thể khiến đội bảo mật không thể biết dịch vụ đã đọc hoặc sửa dữ liệu nào."
+          - id: C
+            answer: "Chỉ địa chỉ IP mà không có principal hoặc action."
+            explanation: "Sai. IP có thể thay đổi liên tục hoặc dùng chung qua NAT/proxy; không có principal và action thì không thể quy trách nhiệm danh tính."
+          - id: D
+            answer: "Toàn bộ secret và token để tiện tái hiện request."
+            explanation: "Sai. Tuyệt đối không ghi secret, mật khẩu hay token nhạy cảm vào audit log vì sẽ biến chính hệ thống log thành nguồn rò rỉ credential."
+        correctAnswerId: A

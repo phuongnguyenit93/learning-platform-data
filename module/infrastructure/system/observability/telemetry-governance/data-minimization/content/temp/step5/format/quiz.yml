@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Nguyên tắc Data Minimization, Phân loại trường và Vị trí kiểm soát"
+    questions:
+      - index: 0
+        question: "Mục tiêu cốt lõi của data minimization trong observability là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ thu thập trường cần thiết để vận hành và điều tra."
+            explanation: "Đúng. Data minimization yêu cầu giới hạn dữ liệu quan sát ở mức tối thiểu đủ để phát hiện sự cố, chẩn đoán và đo hiệu năng, tránh thu gom dư thừa PII hoặc thông tin nhạy cảm."
+          - id: B
+            answer: "Thu thập mọi trường rồi cấp quyền xem theo nhóm."
+            explanation: "Sai. Chỉ dựa vào phân quyền sau khi đã gom toàn bộ dữ liệu vẫn làm tăng bề mặt rủi ro khi xảy ra rò rỉ dữ liệu, sao lưu ngoài ý muốn hoặc vi phạm nguyên tắc tối thiểu."
+          - id: C
+            answer: "Giữ payload nguyên bản để mọi sự cố đều tái hiện được."
+            explanation: "Sai. Lưu toàn bộ payload thô thường kéo theo mật khẩu, token và thông tin cá nhân không cần thiết, đi ngược lại nguyên tắc tối thiểu hóa dữ liệu."
+          - id: D
+            answer: "Chỉ giảm kích thước dữ liệu sau khi lưu vào kho."
+            explanation: "Sai. Nén hoặc cắt giảm sau khi đã lưu giữ dữ liệu nhạy cảm không ngăn được việc dữ liệu thừa bị truyền qua pipeline và xuất hiện trong hệ thống lưu trữ."
+        correctAnswerId: A
+      - index: 1
+        question: "Trước khi đưa một trường vào log, nhóm nên xác định điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số lượng collector sẽ nhận bản ghi từ ứng dụng."
+            explanation: "Sai. Số lượng collector là thông số quy mô hạ tầng, không quyết định tính hợp lý hay độ an toàn của việc thu thập một trường dữ liệu."
+          - id: B
+            answer: "Độ dài tối đa của chuỗi và kiểu mã hóa trong JSON."
+            explanation: "Sai. Định dạng kỹ thuật như kiểu chuỗi hay độ dài chỉ là khía cạnh tuần tự hóa, chưa trả lời được trường đó có cần thiết và an toàn để thu thập hay không."
+          - id: C
+            answer: "Mức nhạy cảm, mục đích dùng và thời hạn cần giữ."
+            explanation: "Đúng. Phân loại dữ liệu (public, internal, PII, secret), gắn mục đích vận hành cụ thể và xác định thời hạn lưu giữ giúp ngăn đưa nhầm dữ liệu nhạy cảm hoặc vô ích vào log."
+          - id: D
+            answer: "Tên dashboard sẽ hiển thị trường đó cho người trực."
+            explanation: "Sai. Quyết định thu thập trường cần dựa trên yêu cầu vận hành, phân loại bảo mật và thời hạn lưu giữ chứ không phụ thuộc tên dashboard."
+        correctAnswerId: C
+      - index: 2
+        question: "Schema log cần trường tùy chọn theo nguyên tắc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Allowlist trường đã duyệt theo mục đích sử dụng."
+            explanation: "Đúng. Áp dụng allowlist chỉ cho phép ghi những trường đã được thẩm định và phê duyệt tường minh, giúp tránh tình trạng trường mới chứa PII tự động lọt vào log khi object thay đổi."
+          - id: B
+            answer: "Ghi toàn bộ object rồi để người truy vấn tự lọc."
+            explanation: "Sai. Tuần tự hóa toàn bộ object dễ làm lộ thuộc tính nội bộ hoặc dữ liệu cá nhân mới thêm vào lớp domain trong tương lai."
+          - id: C
+            answer: "Đưa mọi trường mới vào log trước khi review."
+            explanation: "Sai. Ghi trước rồi mới review khiến dữ liệu nhạy cảm đã kịp lưu vào kho log, archive và bản sao dự phòng."
+          - id: D
+            answer: "Denylist vài tên khóa phổ biến rồi cho phép phần còn lại."
+            explanation: "Sai. Cách tiếp cận denylist dễ bị bỏ sót khi lập trình viên đặt tên trường mới (như authToken, userEmail, secretKey) không nằm trong danh sách chặn."
+        correctAnswerId: A
+      - index: 3
+        question: "Vị trí nào thường tốt nhất để ngăn dữ liệu thừa phát sinh trong log?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tại ứng dụng, trước khi dữ liệu được ghi ra."
+            explanation: "Đúng. Ngăn chặn ngay tại nguồn phát (ứng dụng/SDK) là hiệu quả nhất vì dữ liệu nhạy cảm không bao giờ chạm tới stdout, đĩa cục bộ hay băng thông mạng tới collector."
+          - id: B
+            answer: "Tại dashboard sau khi log đã được index."
+            explanation: "Sai. Khi log đã vào index thì bất kỳ ai có quyền truy vấn API hoặc Explorer vẫn đọc được dữ liệu thừa trước khi lên dashboard."
+          - id: C
+            answer: "Trong báo cáo cuối tháng sau khi xuất archive."
+            explanation: "Sai. Xử lý muộn ở báo cáo cuối tháng đồng nghĩa dữ liệu nhạy cảm đã nằm trong hệ thống lưu trữ suốt thời gian dài."
+          - id: D
+            answer: "Ở người dùng truy vấn bằng cách bỏ field khỏi bảng."
+            explanation: "Sai. Ẩn cột ở giao diện truy vấn không xóa bỏ dữ liệu đã lưu trong kho telemetry."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi ứng dụng cũ chưa thể sửa, collector có thể hỗ trợ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự xác định mục đích hợp pháp cho mọi trường."
+            explanation: "Sai. Collector chỉ thực thi các quy tắc kỹ thuật được cấu hình sẵn, không có ngữ cảnh pháp lý hay nghiệp vụ để tự phán đoán mục đích hợp pháp."
+          - id: B
+            answer: "Khôi phục secret đã bị ứng dụng mã hóa trong log."
+            explanation: "Sai. Mục tiêu của collector trong data minimization là che giấu hoặc loại bỏ secret chứ không phải giải mã khôi phục secret."
+          - id: C
+            answer: "Che hoặc loại field nhạy cảm trước khi forward."
+            explanation: "Đúng. Collector (như OpenTelemetry Collector, Grafana Alloy hoặc Fluent Bit) đóng vai trò lớp phòng vệ bổ sung giúp redact/drop trường nhạy cảm trước khi dữ liệu rời node hoặc vào kho trung tâm."
+          - id: D
+            answer: "Thay quyền truy cập database của ứng dụng nguồn."
+            explanation: "Sai. Collector chỉ xử lý luồng telemetry phát ra, không quản lý quyền kết nối cơ sở dữ liệu của ứng dụng."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Lọc, Che Secret/PII và Pseudonymization trong Log"
+    questions:
+      - index: 0
+        question: "Một API key xuất hiện trong exception message. Cách xử lý phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã hóa Base64 key để vẫn tìm kiếm được khi cần."
+            explanation: "Sai. Base64 chỉ là phép mã hóa biểu diễn hai chiều rất dễ giải mã ngược lại, hoàn toàn không bảo vệ được API key."
+          - id: B
+            answer: "Chuyển key thành metric tag để giới hạn người xem."
+            explanation: "Sai. Đưa secret vào metric tag vừa làm lộ khóa ra hệ thống metric vừa gây bùng nổ cardinality."
+          - id: C
+            answer: "Chỉ hạ severity xuống DEBUG rồi giữ nguyên chuỗi."
+            explanation: "Sai. Thay đổi mức log sang DEBUG không xóa được API key nếu log DEBUG được thu thập hoặc bật lên khi chẩn đoán."
+          - id: D
+            answer: "Loại secret trước khi ghi hoặc chuyển log đi."
+            explanation: "Đúng. Cần lọc hoặc che chuỗi API key ngay ở trình xử lý ngoại lệ của ứng dụng hoặc ở collector processor trước khi log được gửi đi lưu trữ (và thu hồi/xoay khóa nếu đã từng lộ)."
+        correctAnswerId: D
+      - index: 1
+        question: "Với header Authorization trong access log, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ nguyên header nhưng bỏ tên người dùng khỏi log."
+            explanation: "Sai. Giá trị bearer token hoặc Basic auth trong header Authorization có thể dùng để giả mạo phiên truy cập trực tiếp mà không cần biết tên người dùng."
+          - id: B
+            answer: "Chỉ ghi token khi response trả mã lỗi 5xx."
+            explanation: "Sai. Token còn hiệu lực vẫn nguy hiểm ngang nhau bất kể request đó gặp lỗi 5xx hay thành công 2xx."
+          - id: C
+            answer: "Hash token bằng SHA-1 rồi lưu vào label của metric."
+            explanation: "Sai. Đưa giá trị băm của từng token vào metric label sẽ làm nổ cardinality và không phục vụ mục đích đo lường tổng hợp."
+          - id: D
+            answer: "Loại bỏ giá trị token hoặc thay bằng dấu che."
+            explanation: "Đúng. Nên cấu hình HTTP access log bỏ qua header Authorization (cùng Cookie/Set-Cookie) hoặc thay giá trị bằng chuỗi che như [REDACTED] để tránh rò rỉ credential."
+        correctAnswerId: D
+      - index: 2
+        question: "URL có query parameter chứa email hoặc mã phiên nên được xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển toàn bộ URL thành tag để tìm kiếm nhanh."
+            explanation: "Sai. Biến URL chứa email hoặc mã phiên thành tag vừa làm lộ PII/secret vừa gây high cardinality nghiêm trọng."
+          - id: B
+            answer: "Giữ nguyên URL vì query string không phải dữ liệu cá nhân."
+            explanation: "Sai. Query string thường chứa email, số điện thoại, reset token hoặc mã phiên, thuộc diện dữ liệu cá nhân/nhạy cảm cần bảo vệ."
+          - id: C
+            answer: "Che hoặc bỏ các parameter nhạy cảm trước khi log URL."
+            explanation: "Đúng. Tách phần path template (route) hoặc xóa/che giá trị các query parameter nhạy cảm trước khi ghi log hoặc gắn vào thuộc tính span giúp vẫn chẩn đoán được endpoint lỗi mà không lộ PII."
+          - id: D
+            answer: "Chỉ che hostname và giữ mọi query parameter còn lại."
+            explanation: "Sai. Hostname là thông tin hạ tầng công khai ít nhạy cảm hơn nhiều so với email hay mã phiên nằm trong query parameter."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi cần chẩn đoán lỗi API, cách ghi request body nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi body nguyên vẹn riêng cho request có lỗi 4xx."
+            explanation: "Sai. Request 4xx (như 400/401/403) thường xuyên phát sinh từ các thao tác đăng nhập, đăng ký hoặc thanh toán chứa mật khẩu và thông tin cá nhân trong body."
+          - id: B
+            answer: "Chỉ ghi field allowlist hoặc metadata đã giảm thiểu."
+            explanation: "Đúng. Chỉ trích xuất một vài trường an toàn đã duyệt trong allowlist (như order_type, item_count, validation_error_field) hoặc kích thước payload thay vì dump nguyên JSON request body."
+          - id: C
+            answer: "Chuyển body sang trace baggage để tránh log storage."
+            explanation: "Sai. Trace baggage còn lan truyền dữ liệu qua HTTP header tới mọi service downstream, khiến phạm vi phát tán thông tin nhạy cảm rộng hơn nữa."
+          - id: D
+            answer: "Ghi toàn bộ body rồi dựa vào retention ngắn để bảo vệ."
+            explanation: "Sai. Retention ngắn vẫn không ngăn được việc PII/secret xuất hiện trong log index và bị truy cập trong khoảng thời gian lưu giữ đó."
+        correctAnswerId: B
+      - index: 4
+        question: "Vì sao stack trace cần được xem xét trước khi đưa vào telemetry?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Stack trace luôn bao gồm mật khẩu của mọi kết nối."
+            explanation: "Sai. Stack trace không mặc định chứa mật khẩu kết nối, nhưng thông điệp lỗi (exception message) đi kèm có thể phản chiếu lại chuỗi kết nối hoặc dữ liệu đầu vào."
+          - id: B
+            answer: "Collector không thể xử lý stack trace có nhiều dòng."
+            explanation: "Sai. Các collector hiện đại đều hỗ trợ gom nhiều dòng (multiline stage); vấn đề của data minimization nằm ở nội dung nhạy cảm có thể lọt vào message."
+          - id: C
+            answer: "Stack trace làm mất timestamp của các log lân cận."
+            explanation: "Sai. Stack trace không xóa timestamp của các dòng log xung quanh khi được gom multiline đúng cách."
+          - id: D
+            answer: "Message và giá trị exception có thể chứa dữ liệu nhạy cảm."
+            explanation: "Đúng. Exception message hoặc tham số in kèm trong stack trace (như lỗi parse JSON, SQL query chứa giá trị thật hay HTTP URL có token) rất dễ làm lộ PII và bí mật nếu không rà soát lọc."
+        correctAnswerId: D
+      - index: 5
+        question: "Muốn liên kết sự kiện của cùng người dùng mà không lưu email, nên cân nhắc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng định danh giả ổn định với phạm vi và quyền truy cập rõ."
+            explanation: "Đúng. Sử dụng pseudonym ổn định (như account_id nội bộ không mang thông tin trực tiếp hoặc giá trị HMAC có kiểm soát khóa và quyền truy cập) giúp nối sự kiện cùng người dùng mà không lưu email rõ."
+          - id: B
+            answer: "Tạo ID ngẫu nhiên mới cho từng log line độc lập."
+            explanation: "Sai. Nếu mỗi dòng log có một ID ngẫu nhiên hoàn toàn mới thì không thể liên kết chuỗi hành động của cùng một người dùng."
+          - id: C
+            answer: "Đưa email thô vào metric tag để truy vấn chéo nhanh."
+            explanation: "Sai. Lưu email thô vào metric tag vừa làm lộ PII trực tiếp vừa gây bùng nổ cardinality."
+          - id: D
+            answer: "Dùng IP công khai làm định danh lâu dài cho mọi thiết bị."
+            explanation: "Sai. Địa chỉ IP công khai thường xuyên thay đổi và dùng chung qua NAT/mạng di động, lại vẫn được xếp là dữ liệu có thể định danh cá nhân."
+        correctAnswerId: A
+      - index: 6
+        question: "Hash email đơn thuần có bảo đảm ẩn danh không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có; chỉ cần chuyển chữ thường trước khi hash là đủ."
+            explanation: "Sai. Chuẩn hóa chữ thường không ngăn được kẻ tấn công tính hash hàng loạt trên danh sách email phổ biến để đối chiếu lại."
+          - id: B
+            answer: "Không; email dễ bị dò ngược bằng từ điển."
+            explanation: "Đúng. Địa chỉ email có cấu trúc hữu hạn và dễ đoán; hàm băm không khóa (như SHA-256 đơn thuần) có thể bị tấn công dò từ điển hoặc rainbow table để khôi phục email gốc, nên vẫn là dữ liệu giả danh chứ chưa ẩn danh hoàn toàn."
+          - id: C
+            answer: "Không; vì mọi thuật toán hash đều lưu bản rõ bên cạnh."
+            explanation: "Sai. Hàm băm mật mã là hàm một chiều không lưu bản rõ bên cạnh; điểm yếu ở đây nằm ở khả năng đoán trước không gian đầu vào của email."
+          - id: D
+            answer: "Có; hash luôn không thể liên kết lại với người dùng."
+            explanation: "Sai. Nếu một thực thể biết tập email ứng viên hoặc liên kết được với bảng dữ liệu khác, hash đơn thuần vẫn truy ngược ra đúng cá nhân."
+        correctAnswerId: B
+      - index: 7
+        question: "Khi cần pseudonym ổn định khó dò bằng từ điển, lựa chọn nào phù hợp hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng HMAC với khóa bí mật riêng được bảo vệ."
+            explanation: "Đúng. HMAC-SHA256 dùng một secret key lưu giữ an toàn (ví dụ trong KMS/Vault và xoay vòng theo chính sách) giúp tạo pseudonym nhất quán để tương quan log mà kẻ ngoài không thể tự tính toán dò từ điển."
+          - id: B
+            answer: "Dùng hash không khóa trên email đã chuyển chữ thường."
+            explanation: "Sai. Hash không khóa vẫn dễ bị dò ngược trực tiếp bằng cách băm thử các địa chỉ email đầu vào."
+          - id: C
+            answer: "Dùng Base64 để thay thế chuỗi email trước khi lưu."
+            explanation: "Sai. Base64 có thể giải mã tức thì mà không cần bất kỳ khóa bí mật nào."
+          - id: D
+            answer: "Dùng số thứ tự tăng dần chung cho mọi tenant."
+            explanation: "Sai. Dùng bộ đếm tăng dần tuần tự khó duy trì nhất quán trên hệ phân tán nếu không tra bảng ánh xạ và dễ lộ quy mô dữ liệu."
+        correctAnswerId: A
+      - index: 8
+        question: "Mã hóa dữ liệu nhạy cảm trong kho telemetry có thay thế data minimization không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không; vẫn cần tránh thu thập trường không cần thiết."
+            explanation: "Đúng. Mã hóa giúp bảo vệ dữ liệu khỏi truy cập trái phép ở tầng lưu trữ, nhưng bất kỳ người dùng hoặc dịch vụ nào có quyền đọc qua ứng dụng/dashboard vẫn tiếp cận được; do đó vẫn phải tối thiểu hóa dữ liệu ngay từ lúc thu thập."
+          - id: B
+            answer: "Không; vì dữ liệu mã hóa không thể truy vấn bằng index."
+            explanation: "Sai. Một số hệ thống vẫn hỗ trợ tìm kiếm hoặc giải mã khi đọc; lý do chính khiến mã hóa không thay thế được minimization là rủi ro lưu giữ thừa và lạm dụng truy cập hợp pháp."
+          - id: C
+            answer: "Có; mã hóa đủ mạnh khiến mọi trường đều có thể giữ."
+            explanation: "Sai. Giữ mọi trường nhạy cảm dù có mã hóa vẫn làm tăng trách nhiệm tuân thủ, chi phí lưu trữ và thiệt hại nếu lộ khóa hoặc tài khoản có quyền đọc."
+          - id: D
+            answer: "Có; chỉ cần mã hóa ở ổ đĩa của backend lưu trữ."
+            explanation: "Sai. Mã hóa mức ổ đĩa (encryption at rest) chỉ bảo vệ khi mất đĩa vật lý, không bảo vệ trước truy vấn hợp lệ hay rò rỉ trên đường ống xử lý."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "Tối thiểu hóa Metrics, Traces, Baggage và Sampling"
+    questions:
+      - index: 0
+        question: "Khi thiết kế metric labels, lựa chọn nào thường an toàn và hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng toàn bộ URL và query string làm label metric."
+            explanation: "Sai. URL đầy đủ kèm query string vừa có số giá trị cực lớn gây nổ cardinality vừa có nguy cơ chứa PII/token."
+          - id: B
+            answer: "Dùng timestamp chính xác và UUID cho mỗi request."
+            explanation: "Sai. Mỗi timestamp và UUID đều sinh ra một time series mới chỉ có đúng một mẫu, phá hỏng hệ thống metric."
+          - id: C
+            answer: "Dùng user_id, request_id và session token cho từng mẫu."
+            explanation: "Sai. Đây đều là các định danh biến thiên cao và nhạy cảm, tuyệt đối không đưa vào metric labels."
+          - id: D
+            answer: "Dùng dimension hữu hạn như service, env hoặc region."
+            explanation: "Đúng. Chỉ chọn các thuộc tính phân nhóm có tập giá trị nhỏ, hữu hạn và không chứa PII (như service, env, region, status_class, route template) để vừa phân tích hiệu quả vừa giữ cardinality ổn định."
+        correctAnswerId: D
+      - index: 1
+        question: "Vì sao label cardinality cao làm tăng chi phí metrics?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhiều label khiến timestamp của mẫu metric dài hơn."
+            explanation: "Sai. Kích thước timestamp của từng mẫu là cố định (thường 64-bit), không phình to theo số lượng nhãn."
+          - id: B
+            answer: "Nhiều tổ hợp label tạo thêm time series phải lưu và xử lý."
+            explanation: "Đúng. Mỗi tổ hợp giá trị nhãn duy nhất sinh ra một chuỗi time series riêng biệt cần lập chỉ mục trong RAM/TSDB, làm tăng mạnh chi phí bộ nhớ, lưu trữ và CPU truy vấn."
+          - id: C
+            answer: "Cardinality làm mọi metric chuyển thành log event riêng."
+            explanation: "Sai. Metric vẫn được lưu trữ trong hệ thống metric TSDB chứ không tự động chuyển thành log event."
+          - id: D
+            answer: "Nhiều label buộc Agent tạo thêm một dashboard mỗi lần."
+            explanation: "Sai. Collector/Agent không tự tạo dashboard trên giao diện người dùng dựa theo số lượng nhãn metric."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi cần quan sát số lượt lỗi theo khách hàng, cách giảm thiểu nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu toàn bộ request body cạnh mỗi counter tăng."
+            explanation: "Sai. Counter metric chỉ lưu giá trị số và nhãn, không thể và không nên đính kèm request body."
+          - id: B
+            answer: "Tạo một time series riêng cho từng customer ID."
+            explanation: "Sai. Với hệ thống có hàng trăm nghìn hoặc hàng triệu khách hàng, tạo series theo từng customer ID sẽ làm bùng nổ cardinality và lộ thông tin khách hàng ở tầng metric."
+          - id: C
+            answer: "Tổng hợp theo nhóm cần thiết thay vì giữ ID từng khách."
+            explanation: "Đúng. Có thể nhóm theo hạng khách hàng (tier), vùng hoặc loại lỗi trên metric để theo dõi xu hướng tổng quan, còn việc điều tra chi tiết từng khách hàng cụ thể nên tra cứu có kiểm soát qua log/trace."
+          - id: D
+            answer: "Ghi email khách hàng vào annotation của mọi metric point."
+            explanation: "Sai. Đưa email khách hàng vào dữ liệu metric sẽ làm rò rỉ PII trực tiếp vào hệ thống quan sát hiệu năng."
+        correctAnswerId: C
+      - index: 3
+        question: "Muốn theo dõi phân vị độ trễ mà không giữ ID từng request, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Counter riêng cho mỗi giá trị latency và URL."
+            explanation: "Sai. Dùng giá trị latency và URL làm nhãn Counter sẽ tạo vô số chuỗi thời gian rời rạc."
+          - id: B
+            answer: "Log raw duration cùng toàn bộ payload cho mọi request."
+            explanation: "Sai. Ghi toàn bộ payload cho mọi request vừa dư thừa dữ liệu nhạy cảm vừa tốn rất nhiều chi phí lưu trữ."
+          - id: C
+            answer: "Gauge gắn request_id để giữ mẫu của từng request."
+            explanation: "Sai. Gắn request_id vào Gauge vừa gây nổ cardinality vừa không tổng hợp được phân vị trên toàn dịch vụ."
+          - id: D
+            answer: "Histogram hoặc distribution được tổng hợp phù hợp."
+            explanation: "Đúng. Histogram/distribution nhóm các mẫu độ trễ vào các bucket hoặc sketch thống kê theo route template mà không cần lưu định danh từng request, cho phép tính p50/p95/p99 an toàn."
+        correctAnswerId: D
+      - index: 4
+        question: "Trong span attributes, nguyên tắc tối thiểu hóa nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sao chép toàn bộ request headers vào mọi span."
+            explanation: "Sai. Request headers thường chứa Authorization, Cookie, X-Api-Key và dữ liệu phiên nhạy cảm."
+          - id: B
+            answer: "Đưa nội dung request body vào span để tìm kiếm thuận tiện."
+            explanation: "Sai. Request body thường mang PII, thông tin thanh toán hoặc mật khẩu, không nên sao chép vào span attributes."
+          - id: C
+            answer: "Chỉ thêm thuộc tính cần cho truy vết và phân tích."
+            explanation: "Đúng. Chỉ gắn các span attributes phục vụ điều tra (như http.route, status_code, db.system, mã lỗi nghiệp vụ đã chuẩn hóa) và loại bỏ hoặc che các trường nhạy cảm."
+          - id: D
+            answer: "Thêm mọi biến môi trường của process vào span."
+            explanation: "Sai. Biến môi trường của process thường chứa chuỗi kết nối database, API secret và khóa ký JWT."
+        correctAnswerId: C
+      - index: 5
+        question: "Baggage trong distributed tracing cần được kiểm soát vì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nó thay thế trace_id nên không cần lọc thuộc tính."
+            explanation: "Sai. Baggage là kênh truyền ngữ cảnh bổ sung (key-value), không thay thế trace_id trong traceparent."
+          - id: B
+            answer: "Nó có thể lan truyền dữ liệu qua nhiều service và ranh giới tin cậy."
+            explanation: "Đúng. Baggage được tự động gắn vào HTTP header truyền đi khắp các microservice và có thể lọt ra API đối tác bên ngoài nếu không lọc, đồng thời làm tăng kích thước header trên mọi hop."
+          - id: C
+            answer: "Nó chỉ tồn tại trong process nguồn và không qua network."
+            explanation: "Sai. Ngược lại, mục đích của Baggage chính là lan truyền ngữ cảnh qua mạng giữa các dịch vụ phân tán."
+          - id: D
+            answer: "Nó tự mã hóa mọi giá trị trước khi gửi sang service khác."
+            explanation: "Sai. Chuẩn W3C Baggage truyền cặp key=value dưới dạng văn bản thuần trong HTTP header, không tự mã hóa bảo mật."
+        correctAnswerId: B
+      - index: 6
+        question: "Head-based sampling thường quyết định giữ trace ở thời điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi log index hoàn tất và dashboard được tải lần đầu."
+            explanation: "Sai. Việc lập chỉ mục log hay mở dashboard xảy ra rất lâu sau khi request kết thúc, không liên quan đến head-based sampling."
+          - id: B
+            answer: "Sau khi retention xóa các trace quá thời hạn."
+            explanation: "Sai. Retention chỉ dọn dữ liệu cũ đã lưu, còn sampling quyết định việc có giữ lại trace mới phát sinh hay không."
+          - id: C
+            answer: "Sau khi mọi span kết thúc và đã được gom về một nơi."
+            explanation: "Sai. Chờ mọi span kết thúc và hội tụ về một điểm rồi mới quyết định là cơ chế của tail-based sampling."
+          - id: D
+            answer: "Khi trace bắt đầu, trước khi biết kết quả toàn bộ request."
+            explanation: "Đúng. Head-based sampling quyết định giữ hay bỏ ngay tại đầu vào khi root span được tạo, giúp tiết kiệm tài nguyên tối đa nhưng không biết trước request sau đó có lỗi hay chậm hay không."
+        correctAnswerId: D
+      - index: 7
+        question: "Tail-based sampling hữu ích trong trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quyết định sampling chỉ dựa trên span đầu tiên được tạo."
+            explanation: "Sai. Quyết định chỉ dựa trên span đầu tiên là đặc trưng của head-based sampling."
+          - id: B
+            answer: "Giữ trace chậm hoặc lỗi sau khi quan sát toàn bộ trace."
+            explanation: "Đúng. Nhờ đợi các span hội tụ tại Collector, tail-based sampling có thể giữ 100% các trace có lỗi (StatusCode ERROR/5xx) hoặc độ trễ vượt ngưỡng trong khi loại bỏ phần lớn trace bình thường dư thừa."
+          - id: C
+            answer: "Loại bỏ trace ngay khi request bắt đầu để giảm bộ nhớ."
+            explanation: "Sai. Tail-based sampling thực tế phải đệm (buffer) các span trong bộ nhớ tạm thời để chờ kết thúc trace trước khi ra quyết định."
+          - id: D
+            answer: "Chọn trace theo tên dashboard đang được người dùng mở."
+            explanation: "Sai. Tail sampling đánh giá dựa trên chính sách thuộc tính, mã lỗi và thời lượng của các span trong trace."
+        correctAnswerId: B
+      - index: 8
+        question: "Để tail sampling hoạt động nhất quán, kiến trúc cần lưu ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt sampling rate khác nhau ngẫu nhiên ở mỗi service."
+            explanation: "Sai. Nếu mỗi service tự lấy mẫu độc lập theo tỷ lệ khác nhau thì các trace sẽ bị đứt đoạn, thiếu span con."
+          - id: B
+            answer: "Mỗi collector tự quyết định độc lập cho từng span."
+            explanation: "Sai. Nếu các span cùng một trace đi vào các Collector khác nhau mà không gom về cùng một node quyết định, sẽ có Collector giữ còn Collector khác vứt bỏ."
+          - id: C
+            answer: "Chỉ gửi root span; các child span không cần tập hợp."
+            explanation: "Sai. Lỗi hoặc chặng chậm thường nằm ở các child span downstream nên cần tập hợp đủ các span của trace mới đánh giá chính xác."
+          - id: D
+            answer: "Các span của trace cần tới cùng điểm quyết định sampling."
+            explanation: "Đúng. Cần dùng tầng gateway/loadbalancing collector định tuyến nhất quán theo trace_id (như loadbalancing exporter) để toàn bộ span của cùng một trace hội tụ vào đúng một Collector thực hiện tail sampling."
+        correctAnswerId: D
+      - index: 9
+        question: "Có nên áp dụng sampling ngẫu nhiên giống nhau cho audit events không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có; chỉ cần tăng sample rate khi có incident."
+            explanation: "Sai. Audit event phục vụ kiểm toán bảo mật và tuân thủ; nếu bỏ sót lúc bình thường thì khi điều tra truy vết sau sự cố sẽ không thể khôi phục bằng chứng."
+          - id: B
+            answer: "Không; sự kiện audit bắt buộc cần chính sách lưu giữ riêng."
+            explanation: "Đúng. Sự kiện audit (như đăng nhập, phân quyền, đổi cấu hình, truy cập dữ liệu nhạy cảm) cần được ghi nhận đầy đủ 100% qua luồng tách biệt với chính sách toàn vẹn và lưu giữ riêng, không được lấy mẫu ngẫu nhiên."
+          - id: C
+            answer: "Không; audit events phải được ghi vào metric counter."
+            explanation: "Sai. Metric counter chỉ đếm tổng số sự kiện chứ không ghi nhận được ai đã làm gì, vào lúc nào và trên tài nguyên nào như audit log."
+          - id: D
+            answer: "Có; audit log cũng chỉ là telemetry có thể lấy mẫu."
+            explanation: "Sai. Khác với debug log hay trace hiệu năng cao có thể lấy mẫu thống kê, audit log mang tính pháp lý/tuân thủ nên không cho phép mất mẫu ngẫu nhiên."
+        correctAnswerId: B
+      - index: 10
+        question: "Khi lấy mẫu trace để giảm chi phí, tiêu chí nào có ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ trace lỗi, chậm theo tiêu chí đã cấu hình."
+            explanation: "Đúng. Lấy mẫu có mục tiêu (purposeful sampling) ưu tiên giữ lại các trace bất thường (có lỗi, p99 chậm, endpoint quan trọng) và chỉ giữ tỷ lệ nhỏ cho luồng bình thường lặp lại, vừa giảm chi phí vừa bảo toàn giá trị chẩn đoán."
+          - id: B
+            answer: "Chỉ giữ request có payload lớn nhất trong mỗi phút."
+            explanation: "Sai. Kích thước payload lớn không đồng nghĩa request đang bị lỗi hoặc gặp nghẽn hiệu năng cần điều tra."
+          - id: C
+            answer: "Chỉ giữ trace theo thứ tự đến collector đầu tiên."
+            explanation: "Sai. Lấy mẫu máy móc theo thứ tự đến dễ bỏ sót toàn bộ các trace lỗi xảy ra ở các khoảng thời gian sau."
+          - id: D
+            answer: "Loại trace có status lỗi để giảm dữ liệu nhạy cảm."
+            explanation: "Sai. Loại bỏ trace lỗi sẽ làm mất chính dữ liệu giá trị nhất để sửa sự cố; việc loại bỏ dữ liệu nhạy cảm phải thực hiện bằng allowlist và redaction."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Retention, Phân quyền truy cập, Đa Tenant và Policy as Code"
+    questions:
+      - index: 0
+        question: "Retention cho log, metric và trace nên được thiết kế thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn ngắn nhất có thể mà không cần xem yêu cầu vận hành."
+            explanation: "Sai. Cắt retention quá ngắn bất chấp nhu cầu điều tra sự cố chậm trễ hoặc tuân thủ sẽ khiến đội ngũ không có dữ liệu đối chiếu khi cần."
+          - id: B
+            answer: "Dùng cùng thời hạn tối đa cho mọi dữ liệu để dễ quản lý."
+            explanation: "Sai. Ép mọi debug log hay trace chi tiết giữ lâu ngang bằng metric tổng hợp hoặc audit log sẽ gây lãng phí chi phí và tăng rủi ro lưu giữ dữ liệu nhạy cảm quá lâu."
+          - id: C
+            answer: "Giữ vô thời hạn rồi dựa vào quyền truy cập để hạn chế."
+            explanation: "Sai. Giữ dữ liệu vô thời hạn vi phạm nguyên tắc giới hạn lưu trữ (storage limitation) của data minimization và làm chi phí tăng liên tục."
+          - id: D
+            answer: "Theo mục đích, độ nhạy cảm và nhu cầu điều tra của từng loại."
+            explanation: "Đúng. Cần phân tầng thời hạn lưu giữ riêng biệt: ví dụ trace/debug log ngắn ngày, metric tổng hợp dài hạn hơn để xem xu hướng mùa vụ, còn audit log tuân theo quy định kiểm toán."
+        correctAnswerId: D
+      - index: 1
+        question: "Vì sao nên tách retention cho audit log và debug log?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Debug log bắt buộc lưu lâu hơn để tái hiện sự cố cũ."
+            explanation: "Sai. Thông thường debug log có khối lượng rất lớn và chứa nhiều ngữ cảnh chi tiết nên chỉ giữ ngắn hạn, còn audit log cần lưu dài hạn theo yêu cầu tuân thủ."
+          - id: B
+            answer: "Hai loại log phải cùng retention để tránh lệch timestamp."
+            explanation: "Sai. Retention quyết định thời điểm xóa dữ liệu cũ, không ảnh hưởng tới độ chính xác timestamp của các sự kiện."
+          - id: C
+            answer: "Chúng có mục đích, yêu cầu kiểm soát và thời hạn khác nhau."
+            explanation: "Đúng. Debug log phục vụ xử lý lỗi ngắn hạn với dung lượng lớn, còn audit log ghi dấu vết bảo mật/tuân thủ cần lưu lâu dài và bảo vệ chống sửa xóa (tamper-evident)."
+          - id: D
+            answer: "Audit log luôn ít nhạy cảm hơn debug log trong mọi hệ thống."
+            explanation: "Sai. Audit log ghi nhận hành vi truy cập và thay đổi nhạy cảm của người dùng/admin nên đòi hỏi mức kiểm soát truy cập rất chặt chẽ."
+        correctAnswerId: C
+      - index: 2
+        question: "Khi hết hạn retention, điều gì cần được tính đến ngoài bản dữ liệu chính?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dashboard đang mở tạm thời trên trình duyệt người vận hành."
+            explanation: "Sai. Tab trình duyệt hiển thị tạm thời không phải kho lưu trữ bền vững cần lập chính sách xóa theo vòng đời dữ liệu."
+          - id: B
+            answer: "Bản sao, archive, export và các bản lưu dự phòng liên quan."
+            explanation: "Đúng. Nếu chỉ xóa dữ liệu ở index chính nhưng các bản log archive trên S3, file export hoặc snapshot backup vẫn giữ nguyên vô thời hạn thì dữ liệu nhạy cảm vẫn tồn tại vượt quá chính sách retention."
+          - id: C
+            answer: "Cache DNS của collector và địa chỉ IP nội bộ của host."
+            explanation: "Sai. Cache DNS và IP nội bộ của hạ tầng collector không chứa dữ liệu log hoặc trace đã hết hạn."
+          - id: D
+            answer: "Danh sách metric đã được chuyển thành rule cảnh báo."
+            explanation: "Sai. Rule cảnh báo là định nghĩa cấu hình ngưỡng kiểm tra, không chứa bản ghi dữ liệu nhạy cảm đã hết hạn retention."
+        correctAnswerId: B
+      - index: 3
+        question: "Nguyên tắc cấp quyền truy cập telemetry nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ phân quyền theo tên dashboard, không xét dữ liệu nguồn."
+            explanation: "Sai. Nếu không khóa quyền ở dữ liệu nguồn, người dùng vẫn có thể mở Explore hoặc gọi API truy vấn trực tiếp các log/trace không thuộc phạm vi của mình."
+          - id: B
+            answer: "Cấp quyền đọc toàn bộ log cho mọi kỹ sư để thuận tiện."
+            explanation: "Sai. Mở quyền đọc toàn bộ telemetry vi phạm nguyên tắc đặc quyền tối thiểu, đặc biệt khi có môi trường production, thanh toán hoặc dữ liệu đa tenant."
+          - id: C
+            answer: "Least privilege theo vai trò, mục đích và phạm vi dữ liệu."
+            explanation: "Đúng. Áp dụng nguyên tắc đặc quyền tối thiểu (RBAC kết hợp lọc theo namespace/service/env hoặc tenant) để mỗi nhóm chỉ xem được dữ liệu đúng với trách nhiệm vận hành của mình."
+          - id: D
+            answer: "Dùng chung một tài khoản admin cho collector và người dùng."
+            explanation: "Sai. Dùng chung tài khoản admin làm mất khả năng quy trách nhiệm audit và mở quyền quá mức cho cả tiến trình thu thập lẫn người xem."
+        correctAnswerId: C
+      - index: 4
+        question: "Nếu nhiều khách hàng dùng chung nền tảng observability, cần bảo đảm điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng chung API key cho mọi tenant để đơn giản vận hành."
+            explanation: "Sai. Dùng chung API key khiến không thể tách biệt quyền gửi dữ liệu và làm tăng rủi ro một tenant gửi đè hoặc đọc dữ liệu của tenant khác."
+          - id: B
+            answer: "Ranh giới tenant và kiểm tra quyền ở cả query lẫn ingest."
+            explanation: "Đúng. Cần xác thực thông tin định danh ở gateway/intake để gắn đúng tenant lúc ingest và kiểm soát truy vấn lúc query, bảo đảm cô lập dữ liệu nghiêm ngặt giữa các khách hàng."
+          - id: C
+            answer: "Ẩn tenant_id trên dashboard là đủ ngăn truy cập chéo."
+            explanation: "Sai. Chỉ ẩn bộ lọc trên UI không ngăn được người dùng chỉnh tham số truy vấn hoặc gọi thẳng API truy vấn sang dữ liệu của tenant khác."
+          - id: D
+            answer: "Chỉ đặt tenant_id thành label rồi tin client tự khai báo."
+            explanation: "Sai. Nếu tin hoàn toàn vào header/label do client tự khai báo mà không xác thực ở tầng đáng tin cậy, client có thể giả mạo tenant_id của khách hàng khác."
+        correctAnswerId: B
+      - index: 5
+        question: "Audit trail của thay đổi chính sách data minimization nên ghi gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Toàn bộ secret đã bị che để người review khôi phục."
+            explanation: "Sai. Audit trail tuyệt đối không được lưu lại bản rõ của các secret đã che, vì điều đó biến nhật ký kiểm toán thành nguồn rò rỉ bí mật."
+          - id: B
+            answer: "Chỉ số lượng log bị xóa mà không ghi người thực hiện."
+            explanation: "Sai. Thiếu danh tính người thay đổi và nội dung cấu hình được sửa sẽ không thể truy trách nhiệm khi chính sách bị nới lỏng sai quy định."
+          - id: C
+            answer: "Ai đổi, trường nào đổi, thời điểm và lý do thay đổi."
+            explanation: "Đúng. Nhật ký kiểm toán thay đổi chính sách cần ghi rõ người thực hiện/phê duyệt, cấu hình quy tắc hoặc trường dữ liệu bị chỉnh sửa, mốc thời gian và lý do (ticket/PR) để phục vụ rà soát tuân thủ."
+          - id: D
+            answer: "Nội dung mọi request của người quản trị trong ngày."
+            explanation: "Sai. Ghi bừa bãi toàn bộ payload request của quản trị viên có thể vô tình lưu thêm token phiên hoặc dữ liệu nhạy cảm không liên quan."
+        correctAnswerId: C
+      - index: 6
+        question: "Vì sao mã hóa khi truyền và khi lưu vẫn chưa đủ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nó không ngăn việc thu thập quá mức hoặc cấp quyền sai."
+            explanation: "Đúng. TLS khi truyền và encryption-at-rest không ngăn được ứng dụng ghi thừa PII/secret vào telemetry, cũng không ngăn người hoặc dịch vụ có quyền đọc hợp pháp (nhưng bị cấp quá rộng) xem dữ liệu đó."
+          - id: B
+            answer: "Nó tự loại bỏ dữ liệu cá nhân khỏi trace attributes."
+            explanation: "Sai. Mã hóa bảo vệ dữ liệu trong khi truyền/lưu, hoàn toàn không lọc hay xóa bỏ PII khỏi span attributes."
+          - id: C
+            answer: "Mã hóa làm mọi field nhạy cảm tự biến thành dữ liệu tổng hợp."
+            explanation: "Sai. Sau khi giải mã để đọc hoặc truy vấn, nội dung trường nhạy cảm vẫn giữ nguyên bản gốc chứ không biến thành số liệu tổng hợp."
+          - id: D
+            answer: "Mã hóa khiến retention không còn cần thiết trong telemetry."
+            explanation: "Sai. Dữ liệu dù được mã hóa vẫn phải tuân thủ thời hạn lưu giữ tối thiểu và xóa bỏ khi hết mục đích sử dụng."
+        correctAnswerId: A
+      - index: 7
+        question: "Policy as code hỗ trợ quản trị dữ liệu telemetry ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay thế kiểm thử pipeline bằng một file cấu hình duy nhất."
+            explanation: "Sai. Policy as code không thay thế được việc kiểm thử chạy thực tế qua pipeline (ví dụ kiểm thử canary) mà kết hợp với CI để kiểm tra tự động."
+          - id: B
+            answer: "Đưa quy tắc allowlist, redaction và retention vào kiểm soát phiên bản."
+            explanation: "Đúng. Quản lý các quy tắc lọc, che dữ liệu, sampling và retention dưới dạng mã cấu hình trong Git cho phép review ngang hàng (PR), kiểm thử tự động trong CI và theo dõi lịch sử thay đổi minh bạch."
+          - id: C
+            answer: "Cho phép mọi service tự bỏ qua policy khi có lỗi."
+            explanation: "Sai. Policy as code giúp thực thi nhất quán tiêu chuẩn bảo vệ dữ liệu chứ không mở cơ chế tự ý tắt bỏ quy tắc khi có lỗi."
+          - id: D
+            answer: "Tự quyết định trường nào hợp pháp mà không cần người phụ trách."
+            explanation: "Sai. Việc phân loại tính nhạy cảm và phê duyệt mục đích sử dụng vẫn cần con người (nhóm kỹ thuật và bảo mật/pháp lý) xác nhận trước khi mã hóa thành policy."
+        correctAnswerId: B
+  - groupID: 5
+    groupName: "Kiểm thử Redaction và Xác minh Chất lượng Tín hiệu"
+    questions:
+      - index: 0
+        question: "Cách kiểm tra redaction có hiệu quả trong pipeline là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng dữ liệu khách hàng thật và tìm thủ công trong dashboard."
+            explanation: "Sai. Đưa dữ liệu khách hàng thật vào để kiểm thử tiềm ẩn rủi ro làm lộ thông tin thật nếu quy tắc redaction bị lỗi."
+          - id: B
+            answer: "Chỉ kiểm tra cấu hình regex mà không chạy log qua pipeline."
+            explanation: "Sai. Đọc mắt thường regex rất dễ bỏ sót trường hợp escape, định dạng JSON lồng nhau hoặc thứ tự processor sai."
+          - id: C
+            answer: "Tắt collector rồi xác nhận kho log không nhận dữ liệu mới."
+            explanation: "Sai. Tắt collector làm ngưng toàn bộ luồng telemetry, không kiểm chứng được tính năng lọc và che dữ liệu của pipeline."
+          - id: D
+            answer: "Gửi giá trị canary giả rồi xác nhận không xuất hiện ở đầu ra."
+            explanation: "Đúng. Bơm các mẫu dữ liệu tổng hợp chứa chuỗi nhận diện giả (synthetic canary secrets/PII) đi qua đúng pipeline xử lý và kiểm tra đầu ra đảm bảo mọi mẫu nhạy cảm đều đã bị che hoặc loại bỏ."
+        correctAnswerId: D
+      - index: 1
+        question: "Khi thử nghiệm policy trên telemetry, dữ liệu đầu vào nào nên ưu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dữ liệu tổng hợp hoặc synthetic có giá trị nhạy cảm giả lập."
+            explanation: "Đúng. Dùng dữ liệu giả lập mô phỏng sát cấu trúc thực tế (gồm cả edge case như chuỗi nhiều dòng, JSON lồng nhau, URL query) giúp kiểm thử an toàn mà không phơi bày dữ liệu thật của người dùng."
+          - id: B
+            answer: "Bản sao toàn bộ trace production không giới hạn truy cập."
+            explanation: "Sai. Nhân bản dữ liệu production nhạy cảm không kiểm soát truy cập là vi phạm nghiêm trọng nguyên tắc tối thiểu hóa dữ liệu."
+          - id: C
+            answer: "Bản dump production đầy đủ gồm token và thông tin cá nhân."
+            explanation: "Sai. Dùng dump thật chứa token và PII cho môi trường thử nghiệm làm mở rộng diện rủi ro lộ lọt dữ liệu."
+          - id: D
+            answer: "Dữ liệu thật đã export sang máy cá nhân của người phát triển."
+            explanation: "Sai. Sao chép dữ liệu người dùng thật về máy cá nhân dễ dẫn tới mất kiểm soát và rò rỉ dữ liệu ngoài hệ thống."
+        correctAnswerId: A
+      - index: 2
+        question: "Redaction quá rộng có thể gây tác động nào tới observability?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng độ chính xác trace sampling trong mọi trường hợp."
+            explanation: "Sai. Xóa nhầm nhiều trường thông tin không làm tăng độ chính xác của quyết định sampling."
+          - id: B
+            answer: "Làm mất trường cần để phân loại lỗi và liên kết tín hiệu."
+            explanation: "Đúng. Nếu regex hoặc bộ lọc đặt quá rộng tay (ví dụ xóa nhầm trace_id, status_code, route template hay mã lỗi), hệ thống mất khả năng tương quan log-trace và phân tích nguyên nhân sự cố."
+          - id: C
+            answer: "Làm tăng độ phân giải metric dù đã bỏ label."
+            explanation: "Sai. Bỏ bớt nhãn chỉ làm giảm khả năng phân tách chi tiết chứ không tăng độ phân giải metric."
+          - id: D
+            answer: "Tự giảm latency ứng dụng vì log line ngắn hơn."
+            explanation: "Sai. Việc thay thế chuỗi ở collector không cải thiện đáng kể độ trễ xử lý nghiệp vụ bên trong ứng dụng."
+        correctAnswerId: B
+      - index: 3
+        question: "Sau khi loại bỏ PII, trường nào có thể giữ để hỗ trợ điều tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Toàn bộ cookie, email và payload của request lỗi."
+            explanation: "Sai. Cookie, email và payload đầy đủ đều là dữ liệu nhạy cảm/PII cần loại bỏ chứ không giữ lại."
+          - id: B
+            answer: "Access token đã mã hóa Base64 cùng request body."
+            explanation: "Sai. Token mã hóa Base64 vẫn có thể giải mã lấy lại credential gốc ngay lập tức."
+          - id: C
+            answer: "Mã định danh trực tiếp của khách hàng trong mọi span."
+            explanation: "Sai. Định danh trực tiếp không cần thiết có mặt trên mọi span nếu không phục vụ mục tiêu đã được phê duyệt."
+          - id: D
+            answer: "Status code, service, phiên bản và nhóm lỗi phù hợp."
+            explanation: "Đúng. Các siêu dữ liệu kỹ thuật phi cá nhân như HTTP status code, http.route, service, version, trace_id và mã loại lỗi cho phép khoanh vùng và xử lý sự cố hiệu quả mà không xâm phạm quyền riêng tư."
+        correctAnswerId: D
+      - index: 4
+        question: "Muốn phát hiện collector vô tình ngừng che một trường nhạy cảm, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tắt parse error để tránh báo động khi schema thay đổi."
+            explanation: "Sai. Tắt cảnh báo lỗi parse khi schema log thay đổi sẽ khiến nhóm không biết quy tắc che dữ liệu đã mất tác dụng."
+          - id: B
+            answer: "Chỉ theo dõi CPU của collector và dung lượng ổ đĩa."
+            explanation: "Sai. Thông số CPU hay dung lượng đĩa không phát hiện được việc một trường token bắt đầu lọt qua bộ lọc ở đầu ra."
+          - id: C
+            answer: "Theo dõi kiểm thử canary và kiểm tra đầu ra định kỳ."
+            explanation: "Đúng. Chạy kiểm thử tự động liên tục với chuỗi canary giả lập (kèm cảnh báo ngay nếu phát hiện mẫu nhạy cảm xuất hiện ở đầu ra hoặc parse lỗi) giúp phát hiện sớm sự cố cấu hình collector."
+          - id: D
+            answer: "Tăng thời hạn retention để có nhiều log cho người kiểm tra."
+            explanation: "Sai. Kéo dài retention khi dữ liệu nhạy cảm đang bị lọt qua chỉ làm rủi ro tồn tại lâu hơn."
+        correctAnswerId: C
+      - index: 5
+        question: "Chỉ số nào giúp đánh giá pipeline minimization mà không làm lộ dữ liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nội dung request đầy đủ trước và sau mỗi lần xử lý."
+            explanation: "Sai. Lưu lại nội dung request thô trước xử lý để đối chiếu sẽ làm lộ chính những dữ liệu nhạy cảm đang cần loại bỏ."
+          - id: B
+            answer: "Danh sách email và ID người dùng có xuất hiện trong log."
+            explanation: "Sai. Thu thập danh sách email thật để đo lường chính là hành vi lưu giữ PII trái với data minimization."
+          - id: C
+            answer: "Số trường bị redact, drop và tỷ lệ lỗi xử lý theo nguồn."
+            explanation: "Đúng. Theo dõi các bộ đếm tổng hợp như số dòng bị drop, số lần khớp quy tắc redaction, dung lượng byte tiết kiệm và tỷ lệ lỗi parser theo từng service cho thấy hiệu quả pipeline mà không lưu giá trị nhạy cảm."
+          - id: D
+            answer: "Giá trị bản rõ của token đã bị che trong từng sự kiện."
+            explanation: "Sai. Ghi lại bản rõ của token vào chỉ số đánh giá sẽ vô hiệu hóa toàn bộ nỗ lực che giấu secret."
+        correctAnswerId: C
+      - index: 6
+        question: "Sau khi triển khai policy mới, cách xác minh cân bằng quyền riêng tư và chất lượng tín hiệu là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đo privacy reduction cùng độ phủ tín hiệu cần thiết."
+            explanation: "Đúng. Cần kiểm chứng song song cả hai vế: xác nhận dữ liệu nhạy cảm/dư thừa đã bị loại bỏ thực sự (không lọt canary/PII) và các kịch bản điều tra cốt lõi (trace correlation, golden signals, phân loại lỗi) vẫn hoạt động đầy đủ."
+          - id: B
+            answer: "Chỉ đếm số byte giảm được, không xem nội dung bị mất."
+            explanation: "Sai. Nếu chỉ nhìn số byte giảm mà không kiểm tra chất lượng tín hiệu, có thể vô tình cắt nhầm cả trường cần thiết cho việc xử lý sự cố."
+          - id: C
+            answer: "Chỉ kiểm tra dashboard còn mở mà không đối chiếu log."
+            explanation: "Sai. Dashboard vẫn mở được ngay cả khi log chi tiết hoặc liên kết trace đã bị lọc mất quá mức."
+          - id: D
+            answer: "Giữ nguyên mọi trường để so sánh rồi bỏ qua policy."
+            explanation: "Sai. Giữ nguyên mọi trường là không thực thi chính sách tối thiểu hóa dữ liệu."
+        correctAnswerId: A

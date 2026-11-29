@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Định danh, phiên bản bất biến và chính sách kho artifact"
+    questions:
+      - index: 0
+        question: "Sau khi kiểm thử image `registry/app:1.4`, đội triển khai cần chắc chắn staging và production dùng đúng nội dung đã kiểm thử. Nên lưu tham chiếu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên repository và tag `1.4` đã được gắn lúc build."
+            explanation: "Sai: tag như `1.4` có thể bị ghi đè sang bản image khác sau này, nên không bảo đảm staging và production chạy đúng cùng nội dung byte."
+          - id: "B"
+            answer: "Tên repository và thời điểm image được đẩy vào registry."
+            explanation: "Sai: thời điểm push chỉ là siêu dữ liệu thời gian chứ không phải định danh nội dung được registry dùng để kéo chính xác một manifest bất biến."
+          - id: "C"
+            answer: "Tên repository kèm digest `sha256:...` của image đã kiểm thử."
+            explanation: "Đúng: digest `sha256:...` là hàm băm mật mã của manifest image, bất biến theo nội dung nên bảo đảm kéo đúng bản đã kiểm thử."
+          - id: "D"
+            answer: "Tên repository kèm số pipeline đã chạy thành công."
+            explanation: "Sai: số thứ tự pipeline là thông tin từ hệ CI, không phải định danh địa chỉ nội dung để container runtime kéo đúng image từ registry."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Một bản JAR được xuất bản vào Maven repository. Bộ thông tin nào định danh tọa độ dependency để build tool truy xuất đúng phiên bản?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`groupId`, `artifactId` và `version` đã công bố."
+            explanation: "Đúng: bộ ba tọa độ GAV (`groupId`, `artifactId`, `version`) là chuẩn định danh cốt lõi giúp Maven hoặc Gradle xác định đường dẫn và tải đúng bản JAR."
+          - id: "B"
+            answer: "`groupId`, `packaging` và checksum của tệp JAR."
+            explanation: "Sai: thiếu `artifactId` và `version` thì công cụ build không thể xác định tên artifact và phiên bản cần tải trong cấu trúc thư mục repository."
+          - id: "C"
+            answer: "`artifactId`, tên job và thời điểm build hoàn tất."
+            explanation: "Sai: tên job CI và thời điểm build không nằm trong tọa độ dependency của Maven repository nên build tool không tra cứu được artifact."
+          - id: "D"
+            answer: "`version`, tên nhánh và hash commit của dự án."
+            explanation: "Sai: tên nhánh và commit thuộc hệ thống quản lý mã nguồn Git, không phải bộ tọa độ định danh package trong Maven repository."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Trong repository đã bật chính sách release bất biến, pipeline cố xuất bản một JAR khác vào cùng `groupId:artifactId:version`. Hành vi nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi đè JAR cũ rồi giữ nguyên số phiên bản release."
+            explanation: "Sai: ghi đè tệp khác vào cùng tọa độ release phá vỡ tính bất biến, khiến cùng một số phiên bản nhưng môi trường trước và sau tải về hai tệp khác nhau."
+          - id: "B"
+            answer: "Thay JAR mới và chỉ cập nhật checksum cho phiên bản."
+            explanation: "Sai: thay tệp và sửa lại checksum vẫn là hành vi âm thầm thay đổi nội dung bản release, gây sai lệch kết quả build và vi phạm truy vết."
+          - id: "C"
+            answer: "Chấp nhận JAR mới nếu pipeline lần này chạy thành công."
+            explanation: "Sai: trạng thái pass của pipeline mới không cho phép ghi đè tọa độ release đã công bố khi kho đã bật chính sách bất biến."
+          - id: "D"
+            answer: "Từ chối ghi đè và yêu cầu xuất bản một phiên bản mới."
+            explanation: "Đúng: kho release bất biến phải chặn thao tác ghi đè trùng tọa độ và buộc tăng số `version` để mỗi bản phát hành gắn chặt với một nội dung duy nhất."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Một tag `service:stable` hiện trỏ tới digest mới sau đợt phát hành. Đặc tính nào cần tính đến khi viết manifest triển khai?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tag có thể đổi đích; pin digest để giữ đúng image."
+            explanation: "Đúng: tag chỉ là nhãn trỏ động có thể cập nhật sang digest khác, nên manifest triển khai cần cố định theo digest để tránh kéo nhầm bản mới ngoài ý muốn."
+          - id: "B"
+            answer: "Tag luôn bất biến; pin tên tag là đủ để tái tạo."
+            explanation: "Sai: thực tế tag vừa đổi đích sang digest mới đã chứng minh tag có thể thay đổi, không bảo đảm tái tạo đúng image cũ."
+          - id: "C"
+            answer: "Tag chứa checksum; registry tự xác minh từng container."
+            explanation: "Sai: tag chỉ là chuỗi tên nhãn do người dùng hoặc CI gắn lên manifest, không tự chứa checksum mật mã của nội dung image."
+          - id: "D"
+            answer: "Tag gắn với commit; cùng tag luôn sinh cùng binary."
+            explanation: "Sai: cùng một tên tag như `stable` có thể bị đẩy đè từ nhiều commit khác nhau hoặc từ các lần build khác nhau."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Nhóm dùng một kho chứa snapshot/dev build và release chính thức. Cấu hình nào giảm rủi ro thay nhầm bản release?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép ghi đè mọi phiên bản, kể cả release đã ký."
+            explanation: "Sai: cho phép ghi đè cả bản release đã ký làm mất tính bất biến và dễ dẫn tới thay thế nhầm artifact đang phục vụ production."
+          - id: "B"
+            answer: "Tách chính sách snapshot và khóa ghi đè bản release."
+            explanation: "Đúng: tách biệt vòng đời cho phép cập nhật ở kho/nhánh snapshot trong khi khóa cứng không cho phép ghi đè đối với bản release."
+          - id: "C"
+            answer: "Dùng chung tag latest cho snapshot và release ổn định."
+            explanation: "Sai: dùng chung nhãn `latest` làm lẫn lộn bản thử nghiệm đang thay đổi liên tục với bản phát hành ổn định."
+          - id: "D"
+            answer: "Giữ release theo ngày, xóa snapshot sau mỗi lần build."
+            explanation: "Sai: xóa snapshot ngay sau mỗi build làm gián đoạn quá trình phát triển và giữ release theo ngày vẫn không ngăn được việc ghi đè nhầm release."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Kiểm soát công bố, promotion và chính sách lưu giữ"
+    questions:
+      - index: 0
+        question: "Một hệ CI cần giới hạn quyền ghi vào kho artifact. Khi nào nên cấp quyền publish cho job phát hành release?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sau khi build và kiểm thử đạt, qua job phát hành có quyền riêng."
+            explanation: "Đúng: tách bước publish thành job riêng chạy sau khi build và kiểm thử vượt qua giúp giới hạn chứng chỉ ghi chỉ cấp cho luồng phát hành hợp lệ."
+          - id: "B"
+            answer: "Ngay khi checkout mã nguồn, trước mọi bước kiểm thử."
+            explanation: "Sai: cấp quyền ghi ngay từ bước checkout khiến mã chưa kiểm thử hoặc pull request không tin cậy có nguy cơ đẩy artifact lỗi lên kho release."
+          - id: "C"
+            answer: "Khi developer push commit, bằng token ghi dùng cho mọi job."
+            explanation: "Sai: dùng chung một token có quyền ghi release cho mọi job từ mỗi lần push làm mở rộng quá mức bề mặt lộ quyền phát hành."
+          - id: "D"
+            answer: "Ngay lúc pipeline khởi tạo, dùng chung token trong runner."
+            explanation: "Sai: chia sẻ chung token có quyền ghi trong runner khiến bất kỳ job kiểm thử hoặc nhánh phát triển nào cũng có thể phát hành nhầm vào kho release."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Một đội đã kiểm thử image ở staging và muốn đưa nó lên production mà tránh khác biệt do build lại. Cách promotion nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Build lại từ nhánh chính, giữ nguyên tag đã kiểm thử."
+            explanation: "Sai: build lại từ nhánh chính có thể kéo thêm commit mới hoặc phụ thuộc mới, tạo ra một bản image khác với bản vừa kiểm thử ở staging."
+          - id: "B"
+            answer: "Build lại từ commit cũ, dùng cùng biến môi trường."
+            explanation: "Sai: ngay cả khi dùng lại commit cũ, việc build lại vẫn có thể khác do bản cập nhật dependency ngoài, lớp base image mới hoặc thời điểm build."
+          - id: "C"
+            answer: "Đưa chính image theo digest đã kiểm thử sang kênh production."
+            explanation: "Đúng: promotion artifact theo đúng nguyên tắc build một lần, quảng bá cùng một image bất biến theo digest từ staging sang production."
+          - id: "D"
+            answer: "Đẩy lại Dockerfile, yêu cầu môi trường tự build image."
+            explanation: "Sai: build trực tiếp trên môi trường đích làm mất tính đồng nhất giữa các môi trường và không bảo đảm chạy đúng artifact đã qua kiểm thử."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Kho lưu trữ dọn artifact cũ theo số ngày. Một bản release đang phục vụ production có nguy cơ bị xóa. Quy tắc retention nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa các artifact quá hạn, không xét môi trường hiện đang sử dụng."
+            explanation: "Sai: xóa mù theo số ngày có thể làm mất bản đang chạy trên production khi cần khởi động lại pod hoặc mở rộng thêm instance."
+          - id: "B"
+            answer: "Xóa các artifact chưa tải gần đây, kể cả bản đang chạy."
+            explanation: "Sai: một bản ổn định trên production có thể ít được tải lại nếu đã cache trên node, xóa nhầm sẽ gây lỗi khi cấp phát node mới hoặc rollback."
+          - id: "C"
+            answer: "Chỉ giữ artifact của pipeline mới nhất trên mỗi nhánh."
+            explanation: "Sai: nếu nhánh vừa có bản build mới nhưng chưa phát hành hoặc bị lỗi, quy tắc này sẽ xóa mất phiên bản cũ đang chạy ổn định và bản dự phòng rollback."
+          - id: "D"
+            answer: "Giữ các bản đang được dùng và mốc rollback theo chính sách."
+            explanation: "Đúng: bảo vệ mọi phiên bản đang được triển khai ở các môi trường cùng một số mốc rollback trước khi áp dụng dọn dẹp theo tuổi cho phần còn lại."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Pipeline tải package từ kho nội bộ có proxy lên kho công khai. Kiểm soát nào giảm rủi ro nhận nhầm package trùng tên từ nguồn không tin cậy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho các repo cùng ưu tiên, chọn package có phản hồi nhanh nhất."
+            explanation: "Sai: chọn theo độ trễ phản hồi không kiểm soát nguồn gốc, tạo kẽ hở cho tấn công dependency confusion khi kho công khai phản hồi nhanh hơn."
+          - id: "B"
+            answer: "Chọn phiên bản có số lớn nhất ở bất kỳ repo nào."
+            explanation: "Sai: ưu tiên số phiên bản lớn nhất trên mọi kho là cách kẻ tấn công khai thác bằng cách đẩy gói trùng tên có version thật cao lên kho công khai."
+          - id: "C"
+            answer: "Ưu tiên namespace/kho được phép, khóa nguồn và phiên bản."
+            explanation: "Đúng: định tuyến namespace nội bộ chỉ phân giải từ kho nội bộ kết hợp khóa nguồn gốc và phiên bản (lockfile) ngăn chặn lấy nhầm gói từ kho công khai."
+          - id: "D"
+            answer: "Chọn bản có ngày phát hành gần nhất, bất kể nguồn repo."
+            explanation: "Sai: dựa vào ngày phát hành mới nhất mà bỏ qua nguồn repo vẫn cho phép gói giả mạo mới đăng trên kho công khai ghi đè gói nội bộ."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Toàn vẹn checksum, chữ ký số và SBOM"
+    questions:
+      - index: 0
+        question: "Hai tệp `app.jar` có cùng tên và version nhưng checksum SHA-256 khác nhau. Kết luận nào được hỗ trợ trực tiếp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai tệp chắc chắn được tạo từ hai commit nguồn khác nhau."
+            explanation: "Sai: cùng một commit nguồn vẫn có thể sinh hai tệp khác checksum nếu build không tái lập do khác timestamp, thứ tự đóng gói hoặc môi trường build."
+          - id: "B"
+            answer: "Nội dung byte của hai tệp không hoàn toàn giống nhau."
+            explanation: "Đúng: hàm băm SHA-256 là hàm tất định trên dữ liệu nhị phân, nên hai giá trị băm khác nhau suy ra trực tiếp nội dung byte của hai tệp có sai khác."
+          - id: "C"
+            answer: "Một tệp chắc chắn đã bị chỉnh sửa sau khi ký số."
+            explanation: "Sai: chỉ riêng sự khác nhau của SHA-256 chưa đủ kết luận có hành vi chỉnh sửa sau ký số vì có thể xuất phát từ hai lần đóng gói khác nhau."
+          - id: "D"
+            answer: "Một tệp chắc chắn có lỗ hổng phụ thuộc nghiêm trọng."
+            explanation: "Sai: checksum SHA-256 chỉ phản ánh chuỗi byte của tệp chứ không phân tích được danh sách thư viện hay lỗ hổng CVE bên trong."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Registry cung cấp checksum và chữ ký cho artifact. Xác thực chữ ký bổ sung điều gì so với chỉ đối chiếu checksum?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác định artifact dùng phiên bản phụ thuộc mới nhất."
+            explanation: "Sai: chữ ký số không kiểm tra hay đánh giá độ mới của các thư viện phụ thuộc bên trong artifact."
+          - id: "B"
+            answer: "Xác định artifact đã vượt toàn bộ kiểm thử hiệu năng."
+            explanation: "Sai: kiểm chứng chữ ký số chỉ xác nhận tính xác thực nguồn ký và toàn vẹn, tự nó không chứng minh artifact đã đạt các bài kiểm thử hiệu năng."
+          - id: "C"
+            answer: "Xác định artifact luôn tương thích với môi trường chạy."
+            explanation: "Sai: chữ ký số không kiểm tra tính tương thích cấu hình hệ điều hành, kiến trúc CPU hay biến môi trường lúc triển khai."
+          - id: "D"
+            answer: "Xác định artifact được ký bằng danh tính hoặc khóa tin cậy."
+            explanation: "Đúng: checksum chỉ kiểm tra lỗi truyền tải hoặc khớp dữ liệu, còn chữ ký số xác thực artifact thực sự do đúng khóa hoặc danh tính tin cậy phát hành."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Đội bảo mật muốn tìm image đang chứa bản thư viện có CVE vừa công bố. Dữ liệu nào giúp tra cứu thành phần phụ thuộc hiệu quả nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhật ký triển khai của từng image, gắn với tên môi trường."
+            explanation: "Sai: nhật ký triển khai chỉ cho biết image nào đang chạy ở môi trường nào, không liệt kê các gói thư viện và phiên bản bên trong image."
+          - id: "B"
+            answer: "SBOM của từng image, liên kết với đúng digest phát hành."
+            explanation: "Đúng: SBOM (Software Bill of Materials) lập danh mục đầy đủ các gói phần mềm cùng phiên bản trong image và gắn với digest để truy vấn nhanh các ảnh chịu ảnh hưởng CVE."
+          - id: "C"
+            answer: "Lịch sử tag của từng image, ghi thời điểm đẩy lên registry."
+            explanation: "Sai: lịch sử gắn tag chỉ ghi tên nhãn và thời gian đẩy lên registry, không chứa thông tin thành phần thư viện bên trong."
+          - id: "D"
+            answer: "Báo cáo kiểm thử của từng image, ghi số lượng test đã chạy."
+            explanation: "Sai: báo cáo kết quả test không lưu bảng kê đầy đủ toàn bộ gói phụ thuộc hệ điều hành và thư viện ứng dụng trong image."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Một quy trình tạo SBOM rồi build lại image trước khi deploy. Vì sao cách này có thể làm mất giá trị đối soát của SBOM?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "SBOM đã tạo có thể lệch thành phần của image đem chạy."
+            explanation: "Đúng: lần build lại sau đó có thể kéo bản vá hoặc phiên bản gói khác, khiến SBOM cũ không còn phản ánh đúng thành phần thực tế của image đem deploy."
+          - id: "B"
+            answer: "SBOM đã tạo có thể thiếu tên nhãn release trong registry."
+            explanation: "Sai: giá trị cốt lõi của SBOM là đối soát đúng danh sách thành phần gắn với digest của artifact, không phụ thuộc vào việc đặt tên nhãn release."
+          - id: "C"
+            answer: "SBOM đã tạo có thể có ít trường hơn báo cáo kiểm thử."
+            explanation: "Sai: SBOM phục vụ kiểm kê thành phần phần mềm theo chuẩn như SPDX hoặc CycloneDX, không so sánh số trường dữ liệu với báo cáo test."
+          - id: "D"
+            answer: "SBOM đã tạo có thể thiếu tên môi trường sẽ triển khai."
+            explanation: "Sai: SBOM mô tả cấu phần bên trong artifact bất biến chứ không cần chứa tên môi trường đích nơi artifact sẽ chạy."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Nguồn gốc provenance và cổng xác thực trước triển khai"
+    questions:
+      - index: 0
+        question: "Khi kiểm tra nguồn gốc một image, đội vận hành cần nối artifact về commit và quy trình đã tạo ra nó. Loại bằng chứng nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bản kê dung lượng image, các layer và lịch sử tải."
+            explanation: "Sai: thông số dung lượng, danh sách layer hay lượt tải từ registry không chứng minh image được dựng từ commit nào và trên hệ CI nào."
+          - id: "B"
+            answer: "Attestation provenance ghi source commit, builder và digest."
+            explanation: "Đúng: attestation provenance (như chuẩn SLSA) liên kết có thể kiểm chứng giữa digest đầu ra với source repository, commit cụ thể và danh tính builder đã tạo ra nó."
+          - id: "C"
+            answer: "Danh sách tag image cùng thời gian registry nhận."
+            explanation: "Sai: tên tag và thời gian push dễ bị gắn thủ công hoặc thay đổi, không cung cấp bằng chứng về mã nguồn và quy trình build."
+          - id: "D"
+            answer: "Báo cáo coverage của test suite sau bước build."
+            explanation: "Sai: báo cáo độ phủ kiểm thử chỉ phản ánh mức độ bao phủ mã nguồn của bài test, không đóng vai trò chứng thực xuất xứ builder và source commit."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Một hệ thống xác minh artifact trước deploy. Vì sao cần kiểm tra cả digest lẫn provenance đã được xác thực?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Digest cho biết ai build; provenance cho biết kích thước file artifact."
+            explanation: "Sai: phát biểu bị đảo ngược và sai bản chất; digest là mã băm nội dung byte chứ không cho biết danh tính builder."
+          - id: "B"
+            answer: "Digest kiểm tra lỗ hổng; provenance kiểm tra hiệu năng."
+            explanation: "Sai: cả digest lẫn provenance đều không trực tiếp quét lỗ hổng CVE hay đo hiệu năng chạy ứng dụng."
+          - id: "C"
+            answer: "Digest xác nhận byte; provenance nối byte với build tin cậy."
+            explanation: "Đúng: digest bảo đảm tệp tải về khớp đúng chuỗi byte mong muốn, còn provenance đã xác thực chứng minh chuỗi byte đó xuất phát từ quy trình build và mã nguồn tin cậy."
+          - id: "D"
+            answer: "Digest cấp quyền truy cập; provenance khóa phiên bản."
+            explanation: "Sai: digest không dùng để cấp quyền truy cập IAM, còn provenance là bằng chứng nguồn gốc chứ không phải khóa phiên bản kho."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Deployment manifest đã pin digest `sha256:...`, nhưng image đến từ nguồn chưa xác thực. Trước khi cho phép chạy, cổng policy nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tin cậy image vì digest bất biến, bỏ qua xuất xứ bản build."
+            explanation: "Sai: một image độc hại vẫn có digest `sha256:...` bất biến, nên chỉ pin digest mà bỏ qua kiểm tra xuất xứ sẽ không chặn được artifact không rõ nguồn gốc."
+          - id: "B"
+            answer: "Chỉ tra tên tag cho dễ đọc rồi xác nhận thủ công."
+            explanation: "Sai: tên tag có thể đặt tùy ý và xem thủ công không xác thực được chữ ký số hay chuỗi nguồn gốc bản build."
+          - id: "C"
+            answer: "Chạy smoke test là đủ, không cần kiểm tra danh tính."
+            explanation: "Sai: smoke test chỉ kiểm tra chức năng cơ bản lúc chạy thử, không phát hiện được mã độc cài cắm hoặc bản build từ nguồn không được phép."
+          - id: "D"
+            answer: "Xác thực chữ ký/provenance và đối chiếu policy nguồn build."
+            explanation: "Đúng: cổng policy (admission control) cần kiểm tra chữ ký số, attestation provenance và đối chiếu xem image có đến từ kho nguồn, builder được phê duyệt hay không trước khi cho chạy."
+        correctAnswerId: "D"

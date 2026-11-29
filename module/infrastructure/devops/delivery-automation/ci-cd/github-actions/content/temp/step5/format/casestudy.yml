@@ -1,0 +1,83 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Sự kiện kích hoạt workflow và chiến lược kiểm thử Matrix"
+    cases:
+      - index: 0
+        situation: "Một repository Java có workflow GitHub Actions chạy với cả sự kiện `push` trên mọi nhánh và `pull_request` vào `main`. Mỗi lần lập trình viên đẩy commit lên nhánh đang mở pull request, hai lượt CI gần như giống nhau cùng chạy; một job tạo release candidate còn vô tình được kích hoạt từ nhánh chưa duyệt. Nhóm cần phân tích cách chọn sự kiện, điều kiện thực thi và mức độ trùng lặp trước khi sửa quy trình."
+        resolve: "Tách bạch sự kiện kích hoạt theo mục đích công việc: chỉ giới hạn `push` cho nhánh chính (`branches: [main]`) hoặc thẻ phát hành (`tags: ['v*']`), còn toàn bộ kiểm thử trước khi gộp dùng `pull_request` nhắm vào `main` để loại bỏ tình trạng chạy trùng hai lượt CI cho cùng một commit trên nhánh mở PR. Bổ sung khóa `concurrency` theo nhóm workflow và ref (kèm `cancel-in-progress: true` trên nhánh PR) nhằm tự động hủy lượt chạy cũ khi có commit mới. Với job tạo release candidate, loại khỏi luồng `pull_request` và gắn điều kiện `if: github.event_name == 'push' && github.ref == 'refs/heads/main'` (hoặc tách sang workflow riêng kích hoạt theo tag được bảo vệ)."
+        knowledge: "Trong GitHub Actions, khai báo đồng thời `on: push` không lọc nhánh và `on: pull_request` sẽ kích hoạt hai workflow run song song mỗi khi đẩy code lên nhánh nội bộ đang mở PR. Phân tách luồng kiểm thử PR (`pull_request`) với luồng tích hợp/phát hành (`push` vào nhánh bảo vệ hoặc tag), kết hợp `concurrency` và điều kiện `if` theo `github.ref`, giúp tiết kiệm runner và ngăn phát hành nhầm từ nhánh chưa duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng Spring Boot dùng GitHub Actions để kiểm thử trên JDK 17 và 21, đồng thời chạy trên Ubuntu và Windows bằng matrix. Một tổ hợp thất bại khi xử lý đường dẫn tệp, nhưng nhánh chính vẫn được nhóm phát hành đóng gói JAR vì họ chỉ nhìn kết quả thành công của tổ hợp Ubuntu/JDK 21. Đội kỹ thuật cần xác định tiêu chí kiểm thử bắt buộc và cách diễn giải kết quả các job matrix trước khi cho phép phát hành."
+        resolve: "Thiết lập tiêu chí bắt buộc cho toàn bộ tổ hợp matrix trước khi cho phép đóng gói hoặc merge: không gắn `continue-on-error: true` cho các nền tảng mục tiêu chính thức, giữ kiểm tra đầy đủ (có thể dùng `fail-fast: false` để thu thập hết lỗi trên mọi OS/JDK) và cấu hình job đóng gói/phát hành phụ thuộc toàn bộ matrix (`needs: test-matrix`) để chỉ chạy khi tất cả tổ hợp đều thành công. Trên GitHub Branch Rulesets của nhánh `main`, yêu cầu bắt buộc một job tổng hợp kiểm tra trạng thái thành công của cả matrix; đồng thời khắc phục lỗi đường dẫn trên Windows bằng API chuẩn nền tảng (`java.nio.file.Path`) thay vì bỏ qua thất bại cục bộ."
+        knowledge: "Trong `strategy.matrix`, mỗi tổ hợp tạo ra một job độc lập; nếu quy trình phát hành chỉ dựa vào kết quả xanh của một cấu hình quen thuộc (Ubuntu/JDK 21) thì sẽ bỏ lọt lỗi tương thích hệ điều hành hoặc phiên bản JDK. Sử dụng aggregator job phụ thuộc toàn bộ matrix làm status check bắt buộc trên nhánh bảo vệ giúp đảm bảo mọi biến thể được cam kết hỗ trợ đều phải vượt qua kiểm thử trước khi đóng gói."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Cache phụ thuộc, truyền Artifact và quản trị Runner"
+    cases:
+      - index: 0
+        situation: "Pipeline Maven trên GitHub-hosted runner dùng cache thư mục phụ thuộc để tăng tốc; cache key chỉ dựa vào tên nhánh, trong khi dự án vừa thay đổi `pom.xml`, BOM và phụ thuộc snapshot nội bộ. Sau thay đổi, job CI trên các nhánh cho kết quả khác với máy mới dựng sạch và có lúc lấy bản phụ thuộc cũ. Nhóm cần điều tra ranh giới giữa dữ liệu cache, cơ chế phân giải phụ thuộc và khả năng tái lập bản build."
+        resolve: "Đổi cache key của `actions/cache` (hoặc `setup-java` cache) từ tên nhánh sang khóa gắn với hàm băm các tệp cấu hình phụ thuộc (như `${{ runner.os }}-maven-${{ hashFiles('**/pom.xml') }}`) để tự động làm mới cache ngay khi `pom.xml` hoặc BOM thay đổi. Với các phụ thuộc `-SNAPSHOT` nội bộ có thể cập nhật nội dung ở repository mà `pom.xml` không đổi hash, cần loại trừ thư mục chứa snapshot nội bộ khỏi phạm vi lưu cache (hoặc ép Maven cập nhật snapshot với cờ `-U`), và cấu hình job đóng gói phát hành chạy sạch không phụ thuộc cache cũ nhằm bảo đảm khả năng tái lập bản build (reproducible clean build)."
+        knowledge: "`actions/cache` khôi phục nguyên trạng thư mục `~/.m2/repository` theo cache key hoặc tiền tố `restore-keys`; dùng tên nhánh làm key chính khiến thư viện cũ tích tụ qua nhiều thay đổi `pom.xml`. Cache chỉ phù hợp cho các bản phát hành bất biến (immutable release dependencies), không thích hợp để giữ `-SNAPSHOT` biến đổi liên tục vì làm sai lệch kết quả phân giải phụ thuộc giữa các lần chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong workflow phát hành Java, job `test` kiểm thử một JAR được build từ commit đã duyệt, nhưng job `deploy` trên runner khác lại tự chạy Maven package một lần nữa; checksum JAR triển khai khác checksum bản đã kiểm thử. Hai job có thứ tự phụ thuộc đúng và cùng hiển thị trạng thái thành công. Nhóm cần thiết kế luồng lưu, truyền và xác minh build artifact giữa các job để duy trì đúng danh tính bản phát hành."
+        resolve: "Loại bỏ bước chạy lại `mvn package` trong job `deploy` và thực hiện truyền chính xác tệp JAR đã kiểm thử giữa các job: cuối job dựng/kiểm thử (`test`), tính mã băm `SHA-256` của tệp JAR rồi đẩy cả JAR và tệp checksum lên bằng `actions/upload-artifact`; tại job `deploy` (có `needs: test`), tải lại đúng artifact đó qua `actions/download-artifact` trên runner mới và chạy kiểm chứng `sha256sum -c` trước khi triển khai. Đối với quy trình phát hành chuẩn, kết hợp đẩy artifact lên kho lưu trữ bất biến (như GitHub Packages) và ghi nhận checksum vào hồ sơ triển khai."
+        knowledge: "Mỗi job trong GitHub Actions thực thi trên một máy ảo runner độc lập không chia sẻ ổ đĩa cục bộ; việc đóng gói lại ở job sau tạo ra binary mới có thể khác checksum (do timestamp, plugin đóng gói hoặc phụ thuộc động) và chưa hề qua bước kiểm thử trước đó. Sử dụng Workflow Artifacts (`upload-artifact`/`download-artifact`) truyền tệp nhị phân kèm đối chiếu SHA-256 giúp tuân thủ nguyên tắc Build Once, Deploy Verified."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội DevOps chuyển job đóng gói container sang self-hosted runner để dùng Docker daemon và mạng registry nội bộ; runner này cũng nhận công việc từ pull request do cộng tác viên bên ngoài gửi. Sau vài lần chạy, có tệp tạm và thông tin cấu hình còn sót giữa các job, trong khi các job release thường chờ runner rảnh. Nhóm phải đánh giá việc phân bổ runner, cách ly tác vụ và phạm vi tài nguyên mà workflow có thể truy cập."
+        resolve: "Tách biệt hoàn toàn runner theo ranh giới tin cậy và loại tải: cấm tuyệt đối các pull request từ fork hoặc cộng tác viên bên ngoài chạy trên self-hosted runner có kết nối Docker daemon và mạng registry nội bộ — mọi PR bên ngoài phải chạy trên GitHub-hosted runner cô lập hoàn toàn. Với cụm self-hosted runner nội bộ, chuyển sang cơ chế **ephemeral runner** (tạo mới sạch sẽ và tự hủy sau đúng một job, ví dụ qua Actions Runner Controller hoặc `--ephemeral`) để loại bỏ tệp tạm và thông tin cấu hình sót lại giữa các job, đồng thời phân nhóm Runner Group riêng (`runs-on: self-hosted-release`) để các job release không bị xếp hàng chờ sau các job build thường."
+        knowledge: "Dùng chung self-hosted runner cho PR từ fork bên ngoài tạo lỗ hổng nghiêm trọng vì mã độc trong PR có thể truy cập mạng nội bộ, chiếm quyền Docker socket hoặc cài mã độc tồn lưu trên máy chủ runner giữa các lần chạy. Mô hình Ephemeral Runner kết hợp phân tách Runner Groups theo mức độ tin cậy và độ ưu tiên đảm bảo cách ly môi trường sạch, an toàn và đáp ứng SLA phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Bảo mật Secrets, quyền GITHUB_TOKEN và xác thực OIDC"
+    cases:
+      - index: 0
+        situation: "Workflow kiểm thử tích hợp của dự án Java cần một secret để đăng nhập dịch vụ thử nghiệm và hoạt động ổn định với commit trên nhánh nội bộ. Khi người đóng góp gửi pull request từ fork, các bước dùng secret đồng loạt lỗi xác thực dù bài kiểm thử đơn vị vẫn qua; người bảo trì muốn cấp chung secret cho mọi pull request để tránh lỗi. Nhóm cần phân tích mô hình tin cậy của từng sự kiện và cách tổ chức kiểm thử mà không làm lộ thông tin nhạy cảm."
+        resolve: "Không cấp secret cho các pull request từ fork vì người gửi bên ngoài có thể sửa tệp workflow hoặc mã kiểm thử để xuất trộm secret ra log hay máy chủ ngoài. Thay vào đó, tách quy trình kiểm thử làm hai lớp: trên sự kiện `pull_request` từ fork chỉ chạy unit test và kiểm thử tích hợp cục bộ dùng dịch vụ giả lập/container (Testcontainers) không cần secret thật; chỉ sau khi maintainer kiểm duyệt code an toàn và gộp vào nhánh nội bộ (hoặc chạy workflow kiểm thử nâng cao sau khi PR được merge/gắn cổng phê duyệt trên commit xác định) mới dùng secret kết nối dịch vụ thử nghiệm thật. Tuyệt đối tránh dùng `pull_request_target` để checkout và chạy thẳng code từ nhánh fork."
+        knowledge: "Theo mô hình bảo mật của GitHub Actions, sự kiện `pull_request` từ repository fork luôn chạy với `GITHUB_TOKEN` chỉ đọc và không được giải mã Secrets để chống đánh cắp thông tin nhạy cảm từ mã không tin cậy. Ngược lại, `pull_request_target` chạy trong ngữ cảnh nhánh đích có quyền truy cập Secrets, nên nếu checkout và thực thi mã nguồn từ fork sẽ dẫn tới lỗ hổng rò rỉ secret trực tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một workflow GitHub Actions vừa tải dependencies vừa phát hành gói Maven vào GitHub Packages bằng `GITHUB_TOKEN`. Sau khi tổ chức thay đổi quyền mặc định của token, bước kiểm thử vẫn chạy nhưng lệnh publish gặp lỗi quyền; một thành viên đề nghị bật quyền ghi trên toàn bộ workflow, kể cả job chạy công cụ bên thứ ba. Nhóm cần xác định nhu cầu quyền của từng job và ảnh hưởng bảo mật của cách cấp token."
+        resolve: "Áp dụng nguyên tắc đặc quyền tối thiểu bằng cách đặt `permissions: read-all` (hoặc `contents: read`) ở cấp toàn workflow, sau đó chỉ cấp quyền ghi cục bộ ở đúng job phát hành: job kiểm thử và job chạy công cụ bên thứ ba giữ nguyên quyền tối thiểu chỉ đọc (`contents: read`, thêm `packages: read` nếu tải gói nội bộ), còn riêng job `publish` mới khai báo `contents: read` và `packages: write`. Ngoài ra, ghim các action bên thứ ba theo full commit SHA thay vì tag có thể thay đổi để hạn chế rủi ro chuỗi cung ứng."
+        knowledge: "Khối `permissions` trên `GITHUB_TOKEN` có thể khai báo ở cấp workflow hoặc thu hẹp/mở riêng ở từng job; cấp quyền ghi toàn cục (`write-all`) khiến mọi job phụ — kể cả job chạy công cụ bên thứ ba — đều sở hữu quyền sửa mã nguồn (`contents: write`) và công bố gói (`packages: write`). Tuân thủ quyền mặc định chỉ đọc ở cấp tổ chức và cấp quyền ghi chi tiết theo từng job là chuẩn bảo mật GitHub Actions."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Workflow triển khai Java service lên môi trường đám mây dùng OIDC để đổi lấy thông tin xác thực ngắn hạn; gần đây một workflow thử nghiệm trên nhánh chưa được duyệt cũng nhận được quyền triển khai do chính sách tin cậy ở phía đám mây chấp nhận phạm vi quá rộng. Bản ghi thể hiện cùng repository nhưng khác nhánh và môi trường đích. Nhóm cần rà soát điều kiện cấp quyền dựa trên danh tính của workflow và quan hệ với quy trình phê duyệt phát hành."
+        resolve: "Siết chặt điều kiện `sub` (subject claim) trong Trust Policy ở phía nhà cung cấp đám mây thay vì dùng mẫu đại diện quá rộng cho toàn repository: bắt buộc khớp đúng **GitHub Environment** (ví dụ `repo:org/java-app:environment:production`) hoặc nhánh phát hành được bảo vệ (`repo:org/java-app:ref:refs/heads/main`), kết hợp kiểm tra thêm claim `job_workflow_ref` để chỉ chấp nhận đúng tệp workflow triển khai chuẩn. Đồng thời, trên GitHub cấu hình Environment `production` kèm **Required Reviewers** và **Deployment Branches Policy** chỉ cho phép nhánh `main` (hoặc tag phát hành) triển khai vào môi trường này, ngăn hoàn toàn workflow thử nghiệm trên nhánh khác lấy được token có claim `environment:production`."
+        knowledge: "Xác thực liên kết OIDC cho phép GitHub Actions đổi JWT ngắn hạn lấy credential đám mây mà không cần lưu khóa dài hạn trong Secrets, trong đó `sub` và `job_workflow_ref` là các claim định danh ngữ cảnh thực thi. Nếu chính sách tin cậy phía đám mây cho phép `repo:org/app:*`, mọi nhánh chưa duyệt đều đổi được quyền; phải kết hợp lọc chặt OIDC claims với Protected Environment (Required Reviewers + Deployment Branch restriction) mới khép kín chuỗi kiểm soát phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Phối hợp môi trường triển khai và tái sử dụng Workflow"
+    cases:
+      - index: 0
+        situation: "Hai bản phát hành của ứng dụng Java được tạo gần nhau trong GitHub Actions; job triển khai production của cả hai cùng chờ phê duyệt tại GitHub Environment, rồi lần lượt có người chấp thuận nhưng bước triển khai chạy chồng lấp và bản cũ ghi đè cấu hình của bản mới. Nhóm cần xem xét cách phối hợp phê duyệt, thứ tự thực thi, khả năng hủy chạy và cơ chế xác nhận đúng phiên bản trên môi trường đích."
+        resolve: "Khai báo khóa `concurrency` ở cấp job triển khai (ví dụ `group: deploy-${{ inputs.env || 'production' }}` với `cancel-in-progress: false`) để các lượt triển khai sau khi bấm duyệt tự động xếp hàng thực thi tuần tự thay vì chạy đè lên nhau hoặc bị hủy ngang giữa chừng khi đang cập nhật hạ tầng. Để tránh trường hợp bản cũ được duyệt sau vẫn ghi đè bản mới vừa triển khai xong, bổ sung bước kiểm tra thứ tự phiên bản đơn điệu (so sánh số phiên bản/timestamp phát hành với phiên bản hiện hành trên production trước khi áp dụng, từ chối nếu cũ hơn) và thực hiện bước kiểm chứng hậu triển khai xác nhận đúng phiên bản/digest đang phục vụ."
+        knowledge: "GitHub Environment Protection Rules (Required Reviewers) kiểm soát quyền phê duyệt độc lập cho từng run nhưng không tự động khóa tuần tự hóa thực thi khi nhiều run được duyệt liên tiếp. Kết hợp `concurrency` với `cancel-in-progress: false` cho bước deploy có trạng thái cùng cơ chế kiểm tra đơn điệu phiên bản (monotonic version guard) và smoke check phiên bản đích giúp ngăn chặn race condition và lỗi rollback ngược ngoài ý muốn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Tổ chức đưa bước kiểm thử, đóng gói JAR và công bố bản phát hành vào reusable workflow dùng `workflow_call` để nhiều repository Java tái sử dụng. Repository A gọi thành công, nhưng repository B thiếu secret công bố gói và job publish bị từ chối do quyền token thấp hơn; hai repository cũng trỏ đến các phiên bản khác nhau của workflow chung. Nhóm cần phân tích hợp đồng đầu vào, cách truyền quyền và quản trị phiên bản workflow để tránh phát hành không nhất quán."
+        resolve: "Chuẩn hóa hợp đồng gọi của reusable workflow (`on.workflow_call`): khai báo tường minh tất cả `inputs` bắt buộc và các `secrets` cần dùng với `required: true` để caller workflow báo lỗi sớm ngay khi thiếu cấu hình ở Repository B (hoặc dùng `secrets: inherit` chỉ khi toàn bộ repository thuộc cùng tổ chức tin cậy). Đồng thời, cập nhật caller workflow của Repository B khai báo đủ quyền `permissions` (như `packages: write`, `contents: read`) vì reusable workflow bị giới hạn bởi trần quyền của caller, và chuẩn hóa quản trị phiên bản workflow chung bằng SemVer tags hoặc commit SHA bất biến kèm Dependabot đồng bộ phiên bản giữa các repository."
+        knowledge: "Trong GitHub Actions `workflow_call`, Caller Workflow quyết định giới hạn tối đa cho `permissions` của `GITHUB_TOKEN` và việc truyền Secrets: reusable workflow không thể tự nâng quyền vượt quá caller và mặc định không tự nhận secret nếu không khai báo `secrets` tường minh hoặc `secrets: inherit`. Quản trị phiên bản reusable workflow theo tag phát hành chuẩn hoặc commit SHA giúp đồng bộ quy trình build/publish nhất quán giữa nhiều repository."
+        answer: ""
+        readmeRelated:
+          anchorList: []

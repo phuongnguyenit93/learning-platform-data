@@ -1,0 +1,802 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Phân loại dữ liệu, ranh giới tin cậy và mô hình đe dọa Observability"
+    questions:
+      - index: 0
+        question: "Bạn xác định những loại dữ liệu observability nào cần kiểm soát truy cập khi hệ thống thu thập metrics, logs, traces và profiling?"
+        knowledge: "Phân loại tài sản dữ liệu cần bảo vệ trong hệ sinh thái observability: ngoài 4 luồng telemetry chính (metrics tổng hợp, logs chi tiết, distributed traces, continuous profiles chứa call stack/tên hàm nội bộ), còn phải kiểm soát siêu dữ liệu nhạy cảm (service map, label/attribute schema, dashboard, alert rules, datasource credentials và audit trail)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Telemetry có thể làm lộ những thông tin nhạy cảm nào ngay cả khi ứng dụng không ghi trực tiếp payload nghiệp vụ?"
+        knowledge: "Các kênh rò rỉ gián tiếp (Implicit Leakage) trong telemetry: URL path hoặc query string chứa token/email/ID nhạy cảm; tiêu đề HTTP (`Authorization`, `Cookie`) lọt qua exception/span attribute; tên bảng/cột DB trong câu truy vấn SQL của trace; tên hàm/file nguồn trong profiling flame graph; hoặc biến môi trường/system properties lộ qua metric info."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lập bản đồ luồng dữ liệu từ ứng dụng qua Collector, gateway, kho lưu trữ tới dashboard và API như thế nào?"
+        knowledge: "Mô hình hóa Data Flow Diagram (DFD) hai chiều của nền tảng observability: chiều ghi (Ingest path: App/SDK -> Node Agent -> Collector Gateway -> Storage Backend); chiều đọc (Query path: User/Automation -> Dashboard/Alerting/Explore UI -> Query Gateway -> Storage Backend); và chiều sao lưu/giám sát (Object storage, Backup, Audit sink)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn nhận diện các ranh giới tin cậy trong pipeline telemetry và các điểm có thể bị đọc hoặc ghi trái phép ra sao?"
+        knowledge: "Xác định Trust Boundaries dọc đường đi telemetry: ranh giới từ Workload Pod sang Agent/Collector (nguy cơ giả mạo danh tính gửi dữ liệu hoặc tiêm nhiễu làm tràn quota), ranh giới qua mạng giữa Collector và Storage Backend (nguy cơ nghe lén hoặc rò rỉ chéo tenant), và ranh giới giữa Người dùng/API ngoài với Query/Dashboard (nguy cơ đọc vượt quyền hoặc trích xuất dữ liệu hàng loạt)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt quyền gửi telemetry, quyền truy vấn, quyền quản trị cấu hình và quyền xóa dữ liệu theo các rủi ro nào?"
+        knowledge: "Tách biệt 4 nhóm quyền độc lập theo hồ sơ rủi ro: Write/Ingest (rủi ro đầu độc dữ liệu, giả mạo tenant, DoS làm tràn dung lượng); Read/Query (rủi ro lộ PII/bí mật kinh doanh); Config/Admin (rủi ro tắt lọc PII, đổi đích exporter ra ngoài hoặc tắt cảnh báo); Delete/Retention (rủi ro xóa dấu vết sự cố hoặc phá hủy audit log)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xây dựng mô hình đe dọa cho hệ thống observability dùng chung nhiều nhóm phát triển như thế nào?"
+        knowledge: "Áp dụng khung Threat Modeling (như STRIDE) cho nền tảng quan sát đa nhóm: phân tích Spoofing (workload team A giả danh team B gửi log/metric), Tampering (sửa alert/pipeline), Repudiation (thiếu audit ai đã xem dữ liệu nhạy cảm), Information Disclosure (truy cập chéo tenant qua wildcard query/Explore), DoS (truy vấn nặng hoặc log storm) và Elevation of Privilege (dùng chung credential quản trị datasource)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân loại log chứa request body, trace attribute và metric label theo nguy cơ lộ thông tin như thế nào?"
+        knowledge: "Phân cấp mức độ nhạy cảm theo cấu trúc tín hiệu: Log chứa payload/exception có nguy cơ lộ PII và bí mật cao nhất; Trace span attributes có nguy cơ trung bình-cao (thường chứa SQL statement, HTTP headers, user/tenant metadata); Metric labels tuy cardinality thấp hơn nhưng nếu cấu hình sai vẫn có thể lộ danh sách khách hàng/tenant hoặc endpoint nội bộ qua API khám phá label."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định chủ sở hữu dữ liệu telemetry và người chịu trách nhiệm cấp quyền ở từng giai đoạn vòng đời ra sao?"
+        knowledge: "Mô hình Shared Responsibility & Data Ownership: Team phát triển sở hữu ngữ nghĩa dữ liệu dịch vụ mình phát ra (đảm bảo không phát bí mật, phê duyệt quyền đọc cho thành viên); Platform/Observability team sở hữu hạ tầng Collector/Storage/Gateway và thực thi cô lập kỹ thuật; Security/Compliance team quy định chính sách phân loại, retention tối thiểu và kiểm toán truy cập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn lựa chọn cách bảo vệ dữ liệu quan sát của production khác với staging hoặc development như thế nào?"
+        knowledge: "Phân tầng kiểm soát theo môi trường (Environment Tiering): tách biệt hoàn toàn kho lưu trữ/tenant hoặc cluster giữa Production và Non-prod để không dùng chung đường dẫn hoặc credential; tại Production bắt buộc áp dụng masking PII, quyền tối thiểu chặt chẽ, truy cập tạm thời (JIT) và audit log đầy đủ, trong khi Dev/Staging có thể nới lỏng cho mục đích debug với dữ liệu tổng hợp giả lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Phân quyền tối thiểu, RBAC/ABAC và quản trị vòng đời quyền"
+    questions:
+      - index: 0
+        question: "Bạn xác định nguyên tắc phân quyền tối thiểu cho một kỹ sư chỉ cần xem dashboard sức khỏe dịch vụ như thế nào?"
+        knowledge: "Áp dụng Least Privilege cho Dashboard Viewer: chỉ cấp quyền xem (Read-only) trên đúng thư mục dashboard của dịch vụ hoặc nhóm dịch vụ liên quan, giới hạn mức độ truy vấn vào dữ liệu metrics tổng hợp sức khỏe, không cấp quyền chạy truy vấn tùy ý trên Explore vào log/trace thô chứa dữ liệu nhạy cảm và không cấp quyền sửa panel, datasource hay alert rule."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt authentication với authorization khi một client gửi dữ liệu vào Collector hoặc truy vấn backend ra sao?"
+        knowledge: "Tách bạch hai bước kiểm soát: Authentication (AuthN) xác minh danh tính thực của chủ thể (qua OIDC token, mTLS client cert, Kubernetes ServiceAccount JWT); Authorization (AuthZ) đối chiếu danh tính đã xác thực với chính sách để quyết định chủ thể đó có được phép thực hiện hành động (ingest hay query) lên đúng tài nguyên/tenant mục tiêu hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế vai trò viewer, operator, editor và administrator sao cho quyền không chồng lấn quá mức như thế nào?"
+        knowledge: "Thiết kế ma trận phân tách vai trò rõ ràng: `Viewer` chỉ xem dashboard được chia sẻ; `Operator`/On-call xem dashboard, truy vấn log/trace điều tra trong phạm vi dịch vụ và thao tác silence/acknowledge cảnh báo; `Editor` tạo/sửa dashboard và alert rule trong folder nhóm mình (không đổi datasource hệ thống); `Administrator` quản lý cấu hình nền tảng nhưng bị giới hạn xem dữ liệu nghiệp vụ nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn so sánh RBAC và ABAC khi chính sách cần xét cả nhóm người dùng, tenant, môi trường và mức độ nhạy cảm ra sao?"
+        knowledge: "So sánh RBAC (Role-Based) và ABAC (Attribute-Based): RBAC đơn giản, dễ hiểu cho phân cấp vai trò tĩnh (`viewer`/`editor`/`admin`) nhưng dễ bị bùng nổ số lượng role khi kết hợp nhiều chiều (`team x env x tenant x signal`); ABAC đánh giá linh hoạt trên các thuộc tính động của chủ thể, tài nguyên và ngữ cảnh (ví dụ cho phép truy cập log prod chỉ khi `user.team == resource.owner` và `oncall_shift == true`), hoặc dùng kết hợp RBAC + scope attributes."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định resource và action cần được bảo vệ trong mô hình phân quyền đối với dashboard, datasource, query và API như thế nào?"
+        knowledge: "Mô hình hóa cặp `(Resource, Action)` trong hệ thống Observability: tài nguyên gồm `Folder`, `Dashboard`, `Datasource`, `AlertRule`, `CollectorPipeline`, `TenantData(metrics/logs/traces)` và `AuditLog`; hành động gồm `read`, `query/explore`, `export`, `create/update`, `delete`, `ingest` và `manage_permissions`, tránh gom chung toàn bộ vào quyền đọc/ghi thô."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn tổ chức quyền theo nhóm sở hữu service thay vì cấp quyền trực tiếp cho từng cá nhân như thế nào?"
+        knowledge: "Quản trị quyền dựa trên Group/Team Membership (Group-based RBAC): ánh xạ các nhóm trong Identity Provider (như `team-payments`, `sre-oncall`) với Folder, Alerting scope và Tenant backend; khi nhân sự gia nhập hoặc chuyển đổi nhóm, quyền tự động cập nhật theo danh sách nhóm trên IdP mà không cần chỉnh sửa thủ công từng tài nguyên trong Grafana/backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn hạn chế đặc quyền thay đổi collector pipeline hoặc alerting rule đối với người chỉ được đọc telemetry ra sao?"
+        knowledge: "Cô lập Control Plane và Data Read Path: tách biệt hoàn toàn giao diện/API quản lý hạ tầng Collector (thường quản lý qua GitOps/Kubernetes RBAC riêng, không có UI sửa từ người xem) và khóa quyền sửa Alert Rule/Recording Rule/Datasource về đúng nhóm `Editor`/`Admin` có quy trình review, bảo đảm `Viewer` không thể tắt lọc PII hoặc tạo rule trích xuất dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế nguyên tắc tách biệt nhiệm vụ giữa người quản lý định danh, người phê duyệt quyền và người vận hành kho dữ liệu như thế nào?"
+        knowledge: "Áp dụng Separation of Duties (SoD): đội quản lý IdP kiểm soát tài khoản và nhóm gốc; Service Owner/Data Owner phê duyệt ai được phép đọc telemetry của dịch vụ mình; Platform/Storage Operator vận hành cụm lưu trữ nhưng không tự ý cấp quyền đọc dữ liệu nghiệp vụ cho chính mình nếu không có phê duyệt hoặc lý do sự cố được ghi audit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn lựa chọn thời hạn và phạm vi của quyền truy cập tạm thời khi cần điều tra một sự cố production như thế nào?"
+        knowledge: "Cơ chế Just-In-Time (JIT) Access cho điều tra sự cố: thay vì cấp quyền đọc log/trace production vĩnh viễn cho mọi lập trình viên, cấp quyền tạm thời có thời hạn ngắn (TTL 1-4 giờ) gắn với mã sự cố/ticket, giới hạn đúng phạm vi tenant/service đang gặp lỗi và tự động thu hồi khi hết giờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết lập cơ chế break-glass để xử lý tình huống khẩn cấp mà vẫn có phê duyệt và truy vết ra sao?"
+        knowledge: "Quy trình Break-Glass an toàn cho sự cố nghiêm trọng: chuẩn bị tài khoản hoặc vai trò khẩn cấp tách biệt (bình thường ở trạng thái vô hiệu hóa hoặc khóa sau quy trình kích hoạt nhanh có MFA), kích hoạt tự động phát cảnh báo thời gian thực tới Security/Lead, ghi lại toàn bộ audit log các truy vấn thực hiện và yêu cầu hậu kiểm giải trình sau khi kết thúc sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn quản lý vòng đời cấp, chuyển đổi và thu hồi quyền khi nhân sự đổi nhóm hoặc rời tổ chức như thế nào?"
+        knowledge: "Tích hợp Identity Lifecycle (Joiner-Mover-Leaver): đồng bộ quyền từ hệ thống HR -> IdP (SCIM/OIDC groups) -> hệ thống Observability; khi nhân sự đổi nhóm (`Mover`) tự động gỡ khỏi group team cũ để tránh tích tụ quyền (privilege creep); khi nghỉ việc (`Leaver`) vô hiệu hóa trên IdP lập tức và thu hồi mọi API key/token cá nhân còn tồn tại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn kiểm tra quyền thừa hoặc quyền không còn sử dụng thông qua quy trình rà soát định kỳ như thế nào?"
+        knowledge: "Quy trình Access Certification / Entitlement Review định kỳ (hàng quý): xuất báo cáo danh sách người dùng, service account, API token và quyền gắn trên từng team/tenant; đối chiếu với audit log lần sử dụng gần nhất để phát hiện tài khoản không hoạt động, quyền vượt nhu cầu hiện tại hoặc API key cũ chưa xoay vòng và thực hiện thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn thiết kế kiểm soát quyền riêng cho nhà thầu hoặc bên hỗ trợ ngoài tổ chức khi cần truy cập log sự cố ra sao?"
+        knowledge: "Quản trị truy cập cho bên thứ ba (Contractor/Vendor Access): cấp danh tính riêng có đánh dấu thuộc tính ngoài tổ chức và ngày hết hạn tự động, chỉ cho xem log đã qua bước masking/ẩn dữ liệu nhạy cảm trên môi trường/scope giới hạn (không cho phép truy cập trực tiếp kho dữ liệu thô hoặc export hàng loạt), bắt buộc MFA và giám sát chặt qua audit log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn đánh giá rủi ro khi tài khoản quản trị hệ thống observability đồng thời có quyền xem mọi dữ liệu nhạy cảm như thế nào?"
+        knowledge: "Tách quyền Infrastructure Admin khỏi Data Reader (Zero Standing Access to Sensitive Data): nếu Admin hạ tầng vừa sửa được cấu hình lọc/mã hóa vừa đọc được toàn bộ log sản xuất chứa PII/bí mật thì tạo điểm rủi ro nội gián rất lớn; cần tách quyền quản trị cụm/hệ thống khỏi quyền truy vấn nội dung log nhạy cảm và áp dụng kiểm soát giải mã/phê duyệt khi cần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Xác thực người dùng (SSO), danh tính máy (Workload Identity) và bảo mật kết nối"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn cơ chế đăng nhập tập trung qua OIDC hoặc SAML cho người dùng Grafana dựa trên yêu cầu nào?"
+        knowledge: "Tiêu chí chọn OIDC vs SAML cho SSO trên Grafana/Dashboard: OIDC (trên nền OAuth 2.0/JWT) gọn nhẹ, hiện đại, hỗ trợ tốt cho cả web lẫn API/CLI token và dễ ánh xạ claims/groups; SAML 2.0 thường dùng khi hạ tầng doanh nghiệp (IdP cũ, ADFS, Okta enterprise) chuẩn hóa theo XML assertion và yêu cầu Single Logout hoặc chính sách định danh sẵn có."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sử dụng MFA và chính sách phiên đăng nhập để hạn chế rủi ro chiếm đoạt tài khoản truy cập dashboard như thế nào?"
+        knowledge: "Bảo vệ phiên người dùng (Session Hardening): bắt buộc MFA (ưu tiên FIDO2/WebAuthn) tại IdP trước khi cấp phiên SSO; tắt đăng nhập tài khoản local mật khẩu yếu ở production; thiết lập thời gian sống phiên tối đa (`login_maximum_lifetime_duration`) và timeout không hoạt động (`login_maximum_inactive_lifetime_duration`), kết hợp cookie `HttpOnly; Secure; SameSite`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn ánh xạ nhóm từ nhà cung cấp danh tính sang các vai trò và phạm vi thư mục dashboard như thế nào?"
+        knowledge: "Cấu hình Group-to-Role & Team Mapping: đọc claim `groups` từ ID token/UserInfo OIDC (hoặc SAML attribute), dùng biểu thức ánh xạ (ví dụ `role_attribute_path` / JMESPath trong Grafana) gán chính xác vai trò tổ chức và đồng bộ thành viên vào Grafana Teams (`team_sync`), từ đó tự động kế thừa quyền xem/sửa trên từng Folder và Datasource tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra tình huống người dùng đã rời nhóm nhưng vẫn giữ phiên đăng nhập hoặc quyền đã được cache ra sao?"
+        knowledge: "Xử lý độ trễ thu hồi quyền (Stale Claims & Session Cache): hiểu rằng JWT access/ID token có thể vẫn hợp lệ tới khi hết hạn hoặc Grafana lưu vai trò vào session nội bộ tới lần đăng nhập lại; cần đặt access token TTL ngắn, bật kiểm tra lại quyền/introspection định kỳ (hoặc `token_rotation`), và kiểm thử kịch bản xóa user khỏi nhóm trên IdP để đo thời gian thực tế quyền bị mất hiệu lực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn cách vô hiệu hóa phiên hoặc token khi phát hiện tài khoản của người vận hành bị xâm nhập như thế nào?"
+        knowledge: "Quy trình Session & Token Revocation khẩn cấp: vô hiệu hóa ngay tài khoản trên IdP (thu hồi mọi refresh token), gọi API admin xóa tất cả active user sessions (`DELETE /api/users/:id/auth-tokens` hoặc revoke session store trên Redis/DB) và thu hồi toàn bộ personal API keys/ServiceAccount tokens liên quan thay vì chỉ đổi mật khẩu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt tài khoản con người với service account hoặc workload identity trong hệ thống observability như thế nào?"
+        knowledge: "Tách biệt danh tính Con người (Human Identity) vs Danh tính Máy (Non-Human/Workload Identity): tài khoản con người đăng nhập tương tác qua SSO + MFA gắn với phiên ngắn; Service Account / Workload Identity dành cho Collector, agent, exporter, CI/CD hay alerting bot sử dụng chứng chỉ mTLS/OIDC JWT không tương tác, có phạm vi cực hẹp và không dùng chung với tài khoản cá nhân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn cấp danh tính máy cho Collector, agent và gateway mà không phải chia sẻ một API key chung ra sao?"
+        knowledge: "Cấp danh tính riêng biệt cho từng thành phần máy: mỗi nhóm workload/Collector nhận một định danh độc lập (Kubernetes ServiceAccount riêng theo namespace/service, chứng chỉ SPIFFE/X.509 riêng hoặc OAuth2 Client Credentials riêng); khi một node bị xâm nhập chỉ thu hồi danh tính của node/nhóm đó mà không làm gián đoạn toàn bộ các dịch vụ khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá lợi ích và giới hạn của Kubernetes ServiceAccount khi xác thực một workload gửi telemetry như thế nào?"
+        knowledge: "Đánh giá Projected ServiceAccount Token (Bound JWT) trong Kubernetes: lợi ích là có sẵn trên từng Pod, tự động xoay vòng ngắn hạn bởi kubelet và chứa các claim chuẩn (`kubernetes.io/namespace`, `pod.name`, `serviceaccount.name`) cho phép gateway xác thực qua `TokenReview`/JWKS; giới hạn là token gắn vào Pod K8s (không dùng trực tiếp cho VM ngoài cụm nếu không có federation) và cần ràng buộc đúng `audience`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn lựa chọn workload identity hoặc danh tính dựa trên chứng chỉ ngắn hạn thay cho static credential theo tiêu chí nào?"
+        knowledge: "Ưu thế của Short-lived Workload Identity (SPIFFE/SPIRE, OIDC Federation, AWS IAM Roles for Service Accounts) so với Static API Keys: loại bỏ hoàn toàn mật khẩu tĩnh dài hạn khó xoay vòng, giảm bán kính ảnh hưởng nếu lộ (chứng chỉ/token tự hết hạn sau vài phút/giờ), tự động cấp phát khi Pod scale và gắn chặt danh tính mật mã với hạ tầng chạy thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định phạm vi audience, issuer và thời hạn token để một token chỉ được dùng ở endpoint dự kiến như thế nào?"
+        knowledge: "Ràng buộc bảo mật cho JWT/OIDC Token chống tái sử dụng chéo dịch vụ (Token Confusion): kiểm tra nghiêm ngặt `iss` (chỉ tin đúng IdP/cluster phát hành), `aud` (khớp chính xác định danh của Collector/Observability Gateway—ví dụ projected token riêng cho `otel-collector` chứ không dùng token mặc định của Kubernetes API Server) và `exp` ngắn hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm tra nguyên nhân token hợp lệ về chữ ký nhưng không đủ scope hoặc được cấp cho tài nguyên khác như thế nào?"
+        knowledge: "Gỡ lỗi `403` từ JWT hợp lệ chữ ký: giải mã phần payload (header/claims) của token bị từ chối (tại môi trường debug an toàn), đối chiếu từng trường `iss`, `aud`, `sub`, `scope`/`roles`/`groups` và `exp`/`nbf` với cấu hình `oidc`/`jwt` authenticator và policy của gateway/backend để tìm chính xác claim bị thiếu hoặc sai giá trị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn thiết kế quy trình cấp phát, lưu trữ, luân chuyển và thu hồi bí mật của datasource hoặc exporter ra sao?"
+        knowledge: "Quản lý vòng đời Secret cho Observability (Vault / External Secrets / KMS): lưu trữ tập trung trong Secret Manager thay vì cấu hình tĩnh, cấp quyền truy cập tối thiểu cho Collector/Grafana nạp qua file mount hoặc biến môi trường động, hỗ trợ xoay vòng định kỳ (hoặc dùng dynamic secrets/dual-key overlap) không gây rớt kết nối, và có quy trình thu hồi tức thì."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn tránh đưa access token, API key hoặc chuỗi kết nối nhạy cảm vào repository, manifest hoặc log như thế nào?"
+        knowledge: "Phòng ngừa Secret Sprawl trong mã nguồn và nhật ký: dùng biến tham chiếu/ExternalSecret trong GitOps manifest thay cho giá trị thật, bật secret scanning pre-commit và trên CI (gitleaks/trufflehog), cấu hình trình xuất log/collector không ghi các header `Authorization`/`X-API-Key` và không in URI chứa password/token khi báo lỗi kết nối exporter."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Khi secret bị lộ, bạn xác định các workload, đường truy cập và dữ liệu có thể bị ảnh hưởng theo quy trình nào?"
+        knowledge: "Quy trình ứng phó sự cố lộ Secret Observability: (1) xác định chủ sở hữu và phạm vi quyền của secret bị lộ (chỉ ingest, chỉ query tenant nào hay toàn bộ admin); (2) xoay/thu hồi secret ngay lập tức và triển khai giá trị mới qua Secret Manager; (3) truy vết audit log tìm mọi kết nối từ IP/agent lạ sử dụng secret đó trước thời điểm thu hồi để đánh giá dữ liệu đã bị đọc hoặc giả mạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn áp dụng TLS và xác minh chứng chỉ giữa các thành phần pipeline để ngăn nghe lén hoặc kết nối đến endpoint giả như thế nào?"
+        knowledge: "Bảo mật tầng truyền tải (TLS In-Transit): bật TLS 1.2/1.3 trên mọi chặng OTLP gRPC/HTTP, Prometheus scrape endpoint và kết nối từ Grafana tới backend; cấu hình client luôn xác minh chứng chỉ server thông qua CA bundle nội bộ (`ca_file`) và khớp hostname/SAN (tuyệt đối không dùng `insecure_skip_verify: true` ở production)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn quyết định khi nào yêu cầu mTLS giữa collector, gateway và backend lưu trữ theo ranh giới tin cậy nào?"
+        knowledge: "Tiêu chí bắt buộc Mutual TLS (mTLS): kích hoạt mTLS (cả hai đầu trình và xác minh chứng chỉ X.509) bất cứ khi nào dữ liệu đi qua ranh giới mạng không tin cậy hoàn toàn (cross-cluster, multi-region, từ node/workload agent tới Collector Gateway tập trung, hoặc từ Gateway vào Storage Backend) để vừa mã hóa vừa xác thực mạnh danh tính máy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn thiết lập và vận hành vòng đời chứng chỉ máy nhằm duy trì xác thực khi workload liên tục scale hoặc restart ra sao?"
+        knowledge: "Tự động hóa Machine Certificate Lifecycle: sử dụng cert-manager, SPIRE hoặc Service Mesh CA cấp phát chứng chỉ ngắn hạn gắn theo danh tính dịch vụ/SAN thay vì tên host IP tĩnh; cấu hình các thành phần (OTel Collector, Envoy, storage) tự động nạp lại chứng chỉ mới từ đĩa (hot-reload cert/key) trước khi hết hạn mà không cần restart gây gián đoạn pipeline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Kiểm soát truy cập tại Collector, Gateway và ranh giới mạng"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt xác thực kết nối mạng với ủy quyền gửi dữ liệu của một tenant trong cùng phiên kết nối như thế nào?"
+        knowledge: "Phân tách Transport Authentication vs Tenant-level Ingestion Authorization: một kết nối mTLS hoặc mạng nội bộ hợp lệ chỉ chứng minh danh tính kết nối vật lý (ví dụ từ một gateway hay agent được phép nối vào cổng OTLP); hệ thống vẫn phải kiểm tra tiếp xem danh tính đó có được ủy quyền ghi dữ liệu vào đúng `tenant_id` đang gửi trên từng batch/request hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn hạn chế khả năng endpoint OTLP bị truy cập từ Internet hoặc từ namespace không đáng tin cậy ra sao?"
+        knowledge: "Thu hẹp bề mặt mạng cho OTLP Receiver: mặc định chỉ bind vào interface nội bộ hoặc Expose qua Internal LoadBalancer/ClusterIP (không gắn Public Ingress cho cổng nhận OTLP nếu không phục vụ client ngoài như mobile/RUM); dùng `NetworkPolicy` chỉ cho phép ingress từ các namespace/Pod ứng dụng hợp lệ và đặt xác thực bắt buộc nếu bắt buộc mở cho telemetry từ bên ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn cấu hình kiểm soát truy cập tại điểm nhận dữ liệu của OpenTelemetry Collector dựa trên danh tính nguồn như thế nào?"
+        knowledge: "Thiết lập xác thực ở OTel Collector Receiver: sử dụng các Auth Extension (như `oidc`, `bearertokenauth`, `headers_setter` hoặc xác thực mTLS trên `tlssetting` với `client_ca_file`) gắn vào receiver (`otlp` HTTP/gRPC) để mọi request không có chứng chỉ tin cậy hoặc token hợp lệ bị từ chối ngay tại biên nhận của Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn dựa vào những tín hiệu xác thực và ủy quyền nào để từ chối yêu cầu gửi dữ liệu trước khi Collector xử lý telemetry?"
+        knowledge: "Thực thi Early Rejection (Fail-Fast) tại Receiver/Gateway: kiểm tra chữ ký và hạn dùng token/client cert, khớp `issuer`/`audience`, kiểm tra danh sách allowlist định danh nguồn hoặc gọi policy engine (OPA/ext_authz) ngay ở bước nhận kết nối, trả `401`/`403` trước khi giải mã payload lớn hoặc đẩy vào hàng đợi processor để tránh lãng phí CPU/RAM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt vị trí thực thi policy tại agent, Collector gateway, reverse proxy và backend theo lợi ích và giới hạn như thế nào?"
+        knowledge: "Phân công thực thi kiểm soát theo 4 điểm chạm: Node Agent gắn gần workload (biết rõ ngữ cảnh Pod/OS nhưng không nên tin cậy tuyệt đối nếu node bị chiếm); Reverse Proxy/API Gateway biên kiểm tra AuthN/rate-limit/mTLS nhanh; Collector Gateway thực thi lọc/làm sạch/định tuyến theo tenant; Storage Backend là chốt chặn cuối cùng đảm bảo cô lập dữ liệu khi lưu và truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xử lý tình huống agent có credential hợp lệ nhưng cố gửi dữ liệu nhân danh một service hoặc tenant khác ra sao?"
+        knowledge: "Chống mạo danh giữa các Tenant (Anti-Spoofing): không chấp nhận vô điều kiện trường `tenant_id` hay `service.name` do client tự gửi trong payload hoặc header; đối chiếu danh tính đã xác thực mật mã (`sub`, client cert SAN/CN, hoặc K8s namespace từ `k8sattributes`) với bảng ánh xạ tenant được phép của chính credential đó và từ chối nếu không khớp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế cách gắn thuộc tính tenant từ ngữ cảnh được xác thực thay vì tin giá trị do client tự khai báo như thế nào?"
+        knowledge: "Kỹ thuật Authoritative Tenant Injection: tại Gateway/Collector sau khi xác thực thành công client (từ claim JWT, SAN chứng chỉ mTLS hoặc API key lookup), chính thành phần tin cậy này ghi đè/tiêm header `X-Scope-OrgID` (hoặc resource attribute `tenant.id`) bằng giá trị ánh xạ từ danh tính đã xác thực, xóa mọi giá trị giả mạo từ client trước đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra rủi ro một exporter vô tình chuyển token của tenant A đến backend hoặc endpoint của tenant B ra sao?"
+        knowledge: "Ngăn rò rỉ chéo Credential trong Pipeline Multi-tenant: trong OTel Collector dùng chung nhiều tenant, nếu exporter cấu hình truyền tiếp `auth` context từ request đầu vào hoặc định tuyến sai pipeline (`routing` connector/processor), token hoặc dữ liệu tenant A có thể bị đẩy nhầm endpoint; cần tách riêng exporter theo tenant với credential riêng (hoặc dùng per-tenant secret riêng) và kiểm thử cô lập pipeline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn lựa chọn chính sách giới hạn số nguồn và loại telemetry mà một service account được phép xuất như thế nào?"
+        knowledge: "Giới hạn Scope theo tín hiệu và nguồn phát: thay vì cấp quyền 'ghi mọi thứ', ràng buộc từng service account/token chỉ được phép xuất đúng loại tín hiệu cần thiết (ví dụ một exporter chỉ ghi `metrics`, audit agent chỉ ghi `logs`) và bị giới hạn quota số series/bytes/spans tối đa trên giây để ngăn một dịch vụ lỗi làm ngập toàn cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn chặn việc một workload gửi log giả mạo danh tính service khác bằng những phép kiểm tra nào?"
+        knowledge: "Bảo vệ tính xác thực của `service.name`/`namespace` khi ingest: trên Kubernetes, ưu tiên để DaemonSet agent / Collector gắn `k8sattributes` trực tiếp từ Kubernetes API Server (dựa trên IP/socket Pod thật) hoặc dùng mTLS/SPIFFE cert định danh service, và ghi đè/kiểm tra chéo với nhãn do ứng dụng tự khai báo trong payload log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xử lý tình huống đường truyền nội bộ dùng proxy hoặc gateway làm mất thông tin danh tính của nguồn gửi như thế nào?"
+        knowledge: "Bảo toàn danh tính nguồn qua Proxy/Load Balancer trung gian: nếu proxy chấm dứt TLS khiến Collector phía sau chỉ thấy IP của proxy, cần dùng PROXY protocol hoặc mTLS tại lớp proxy kết hợp chuyển tiếp danh tính đã xác thực qua signed header/JWT nội bộ (chỉ chấp nhận từ proxy tin cậy) hoặc chuyển hẳn bước xác thực và gắn tenant lên chính Gateway biên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sử dụng namespace, network policy và firewall để bổ sung lớp phòng vệ cho các endpoint telemetry ra sao?"
+        knowledge: "Tạo hàng rào phòng vệ mạng phân tầng (Defense in Depth): đặt các thành phần lõi của observability (Collector Gateway, Storage Backend, Grafana) vào namespace chuyên biệt có `NetworkPolicy` default-deny; chỉ mở cổng ingest cho workload hợp lệ, chỉ mở cổng query từ Grafana/Gateway tới Storage, và chặn hoàn toàn kết nối ngang hàng giữa các Pod ứng dụng với cổng nội bộ Storage."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn phân biệt kiểm soát egress của Collector với phân quyền truy cập vào backend đích như thế nào?"
+        knowledge: "Hai đầu kiểm soát khác nhau trên đường ra của Collector: Egress Control (NetworkPolicy/Firewall/Proxy) giới hạn Collector chỉ được phép mở kết nối mạng tới đúng danh sách IP/domain backend đã duyệt (ngăn SSRF/exfiltration nếu Collector bị sửa config); Backend Authorization xác minh credential/mTLS của Collector có được phép ghi dữ liệu vào tenant/index đích hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn bảo vệ endpoint quản trị, debug, health và metric nội bộ của Collector trước những truy cập không cần thiết như thế nào?"
+        knowledge: "Khóa chặt các cổng phụ trợ của OTel Collector (`zpages`, `pprof`, `health_check`, `telemetry.metrics`): không bao giờ expose `zpages` (có thể lộ mẫu span/log nội bộ) hay `pprof` (gây DoS CPU/RAM) ra mạng công cộng hoặc Ingress; bind chúng vào `localhost` hoặc cổng nội bộ chỉ mở cho Prometheus scraper và kubelet probe thông qua NetworkPolicy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn kiểm tra ảnh hưởng của một cấu hình pipeline mới đến quyền nhận và quyền xuất dữ liệu trong từng nhánh như thế nào?"
+        knowledge: "Kiểm thử hồi quy cấu hình Collector Pipeline trước khi triển khai: rà soát sơ đồ `service.pipelines` (receivers -> processors -> exporters) để chắc chắn không nối nhầm pipeline có dữ liệu nhạy cảm sang exporter ít bảo vệ, không vô tình bỏ qua processor xác thực/redaction ở một nhánh mới và chạy test tự động với payload mẫu qua môi trường staging."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Cô lập Tenant (Multi-tenancy) và bảo vệ truy vấn liên dịch vụ"
+    questions:
+      - index: 0
+        question: "Bạn xác định cách cô lập tenant khi nhiều nhóm cùng gửi metrics, logs và traces tới một nền tảng chung ra sao?"
+        knowledge: "Các cấp độ kiến trúc Multi-tenancy cho Observability: từ mức nhẹ (Logical tenancy dùng tenant header `X-Scope-OrgID` như trong Mimir/Loki/Tempo hoặc tách index/project theo tenant), mức trung bình (tách riêng datasource, Collector pipeline và bucket/prefix lưu trữ theo tenant), đến mức cứng (tách cụm/cluster vật lý riêng cho dữ liệu tối mật hoặc tuân thủ pháp lý đặc thù)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt phân tách dữ liệu theo label với cô lập thực sự bằng cơ chế authorization của backend như thế nào?"
+        knowledge: "Khác biệt giữa 'Label convention' và 'Backend-enforced Isolation': lọc theo label (ví dụ `namespace='team-a'` trên một Prometheus chung) rất mong manh vì bất kỳ ai có quyền gọi query API đều có thể đổi selector sang `team-b` hoặc bỏ điều kiện lọc; cô lập thực sự đòi hỏi backend/query proxy bắt buộc áp dụng tenant ID đã xác thực ở tầng lưu trữ/thực thi truy vấn không thể vượt qua từ client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Những yêu cầu cô lập nào khiến bạn chọn kho lưu trữ, tổ chức hoặc cụm riêng thay vì chỉ tách tenant logic?"
+        knowledge: "Tiêu chí nâng cấp lên Physical/Cluster Isolation: khi có yêu cầu tuân thủ pháp lý (PCI-DSS, HIPAA, dữ liệu khách hàng tách biệt vùng địa lý), yêu cầu khóa mã hóa riêng (BYOK/CMEK) theo từng khách hàng, rủi ro 'noisy neighbor' nghiêm trọng về hiệu năng truy vấn/ingestion giữa các nhóm lớn, hoặc mô hình bảo mật không chấp nhận bất kỳ rủi ro chia sẻ bộ nhớ tiến trình chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế quy tắc ánh xạ người dùng, service account và tenant để giảm rủi ro truy cập chéo như thế nào?"
+        knowledge: "Mô hình Mapping tường minh `Identity -> Authorized Tenants`: lưu bảng ánh xạ tập trung (trong IdP claims hoặc policy engine OPA) quy định chính xác mỗi nhóm người dùng/service account được phép `read` hoặc `write` những `tenant_id` nào; gateway/query proxy kiểm tra giao lộ giữa tập tenant được phép và tập tenant yêu cầu, mặc định từ chối nếu không có quyền rõ ràng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra nguy cơ tenant ID được truyền qua header do client kiểm soát và biện pháp xác minh ở gateway ra sao?"
+        knowledge: "Lỗ hổng Header Spoofing với `X-Scope-OrgID` / `X-Tenant-ID`: nếu backend tin trực tiếp header HTTP này mà không có lớp xác thực ở trước, bất kỳ user hoặc workload nào cũng có thể sửa header để đọc trộm hoặc ghi đè dữ liệu của tenant khác. Bắt buộc đặt Auth Gateway xác thực token/mTLS, kiểm tra quyền trên tenant yêu cầu rồi tự ghi đè header tin cậy và chặn truy cập trực tiếp vào backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết lập ranh giới quyền ghi, đọc, quản lý retention và xóa dữ liệu riêng cho từng tenant như thế nào?"
+        knowledge: "Phân tách quyền theo tác vụ bên trong mỗi Tenant: một tenant có token `ingest` chỉ ghi được dữ liệu vào tenant mình (không đọc được); nhóm dev của tenant có quyền `read/query` nhưng không tự sửa được chính sách `retention` hay gọi API xóa dữ liệu (`delete`); thao tác quản trị vòng đời dữ liệu tenant thuộc về vai trò quản trị có kiểm soát và audit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn nhận diện trường hợp một query dùng label selector quá rộng vô tình hiển thị telemetry của tenant khác bằng cách nào?"
+        knowledge: "Kiểm chứng hiện tượng Cross-tenant Query Leakage: rà soát cơ chế thực thi truy vấn (như PromQL/LogQL label injector ở query proxy hoặc Grafana datasource); kiểm thử chủ động với câu truy vấn không chứa bộ lọc (`{__name__=~'.+'}`, `up`, hoặc `{service=~'.*'}`) dưới tài khoản của Tenant A—nếu kết quả trả về series/log của Tenant B hoặc làm lộ tên nhãn hệ thống thì bộ lọc phân tách đang bị hổng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá cách thực thi quyền truy vấn trên metrics, logs và traces khi chúng nằm ở các backend khác nhau ra sao?"
+        knowledge: "Thách thức đồng bộ AuthZ trên 3 backend độc lập (ví dụ Mimir/Prometheus, Loki/OpenSearch, Tempo/Jaeger): mỗi hệ thống có cơ chế tenant header, query language và khả năng lọc mức bản ghi khác nhau; cần thống nhất chuẩn danh tính + tenant mapping qua một Policy/Query Gateway chung hoặc quản lý policy-as-code đồng bộ để tránh tình trạng khóa chặt metrics nhưng lại hở logs hoặc traces."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xử lý tình huống một trace đi qua nhiều tenant và chứa thuộc tính thuộc nhiều ranh giới bảo mật như thế nào?"
+        knowledge: "Xử lý Cross-tenant Distributed Trace: khi một yêu cầu đi qua dịch vụ dùng chung hoặc nhiều tenant, việc lưu chung toàn bộ trace vào một kho có thể làm Tenant A nhìn thấy span chi tiết nội bộ của Tenant B. Giải pháp gồm: tách span theo tenant sở hữu từng service (chỉ nối liên kết qua `trace_id` hoặc span link nếu được phép), hoặc che/cắt bỏ thuộc tính nhạy cảm ở biên chuyển giao giữa các tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn lựa chọn cách ghi nhận và chia sẻ trace liên dịch vụ mà không lộ thông tin nhạy cảm của tenant khác ra sao?"
+        knowledge: "Nguyên tắc chia sẻ Trace an toàn trong điều tra liên nhóm: cấu hình Collector processor loại bỏ PII/payload và thuộc tính nội bộ nhạy cảm trước khi lưu; sử dụng giao diện/quyền truy vấn chỉ trả về phần thông tin cấu trúc (tên thao tác chuẩn, mã lỗi, thời lượng span) cho các hop thuộc dịch vụ dùng chung, hoặc tạo bản xuất ẩn danh (sanitized trace export) khi phối hợp đa nhóm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn bảo vệ metadata, tên service và danh sách label khỏi bị lộ qua API khám phá tài nguyên như thế nào?"
+        knowledge: "Bảo vệ các Metadata Discovery Endpoints (`/api/v1/labels`, `/api/v1/label/*/values`, `/api/v1/series`, `/loki/api/v1/labels`, `/api/search/tags`): các API gợi ý tự động trên UI cũng phải đi qua cùng lớp xác thực và bộ lọc tenant như query API chính, bảo đảm người dùng Tenant A không thể liệt kê tên dịch vụ, tên khách hàng hay tên endpoint nội bộ thuộc Tenant B."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xác định cách giới hạn query federation hoặc truy vấn tổng hợp nhiều tenant để chỉ những danh tính được ủy quyền mới sử dụng ra sao?"
+        knowledge: "Kiểm soát Cross-tenant / Federated Queries: tính năng truy vấn gộp nhiều tenant (như `X-Scope-OrgID: tenantA|tenantB` trong Mimir/Loki/Tempo hoặc Thanos global query) chỉ được mở cho các vai trò/tài khoản vận hành toàn cục (SRE/Platform) đã xác thực rõ ràng trong policy engine, không cho phép người dùng tenant đơn lẻ tự chỉ định danh sách nhiều tenant trong header."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn phân biệt quyền đọc metric tổng hợp toàn hệ thống với quyền xem log chi tiết chứa thông tin người dùng như thế nào?"
+        knowledge: "Phân cấp truy cập theo độ chi tiết tín hiệu (Signal-tiered Access Control): nhóm rộng (Product, Dev, Support) có thể xem metric tổng hợp sức khỏe toàn hệ thống (không chứa PII—RPS, 5xx rate, latency) để nắm tình hình chung; nhưng quyền truy vấn kho Logs và Traces chi tiết chứa ngữ cảnh request cụ thể phải được giới hạn chặt theo chủ sở hữu dịch vụ và quy trình JIT."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn thiết kế quy tắc chỉ cho phép một nhóm xem log của service sở hữu mà vẫn hỗ trợ đội trực sự cố điều tra liên dịch vụ ra sao?"
+        knowledge: "Cân bằng Cô lập dịch vụ vs Cộng tác sự cố: bình thường mỗi team chỉ có quyền query log/trace của nhóm dịch vụ mình sở hữu; đối với đội On-call/SRE trực sự cố toàn cục (hoặc trong phiên sự cố được cấp JIT), cấp vai trò điều tra liên dịch vụ có giới hạn thời gian và bắt buộc ghi audit log toàn bộ truy vấn, hoặc cung cấp các chỉ số RED/Trace tóm tắt đã lọc PII cho việc phối hợp liên team."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn xây dựng trường hợp kiểm thử phủ định chứng minh tenant A không thể ingest, truy vấn hoặc xóa dữ liệu của tenant B như thế nào?"
+        knowledge: "Bộ Negative Security Tests cho Multi-tenancy (chạy tự động trên CI/staging): (1) dùng credential của Tenant A gửi dữ liệu có gắn header/label của Tenant B và khẳng định bị từ chối `403` (hoặc bị ép ghi về Tenant A); (2) dùng token Tenant A gọi query API/Explore/label discovery nhắm tới Tenant B khẳng định trả `403` hoặc rỗng; (3) thử gọi API xóa/sửa retention của Tenant B khẳng định bị chặn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn xem xét nguy cơ rò rỉ dữ liệu qua cache truy vấn, liên kết chia sẻ hoặc kết quả xuất ra file khi nhiều tenant dùng chung dashboard như thế nào?"
+        knowledge: "Chống rò rỉ qua lớp trung gian dùng chung (Shared Cache & Artifacts): bảo đảm `query-frontend` cache luôn đưa `tenant_id` vào cache key (tránh Tenant B nhận kết quả cache từ truy vấn trước đó của Tenant A); vô hiệu hóa hoặc giới hạn chặt snapshot/public link ở môi trường multi-tenant và kiểm soát quyền tải CSV/JSON export."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Kiểm soát truy cập Dashboard, Datasource, Query API và Cảnh báo"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế cấu hình datasource Grafana để credential backend không cho phép vượt qua quyền dự kiến của người xem như thế nào?"
+        knowledge: "Giải quyết bài toán 'Shared Datasource Credential Privilege Escalation': khi Grafana datasource dùng một service account tĩnh có quyền đọc rộng trên backend, bất kỳ ai dùng được datasource đó đều có thể mượn quyền đó truy vấn chéo; khắc phục bằng cách tạo datasource riêng cho từng tenant với credential khóa chặt vào đúng tenant đó, hoặc bật cơ chế chuyển tiếp danh tính người dùng (`Forward OAuth Identity`) xuống query proxy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt quyền mở một dashboard với quyền thực thi truy vấn trực tiếp tới datasource và API lưu trữ ra sao?"
+        knowledge: "Hai lớp kiểm soát độc lập trên Grafana: Dashboard/Folder Permission kiểm soát ai được xem hoặc sửa bố cục panel; Datasource Permission (Grafana Enterprise/LBAC hoặc tách Org/Datasource) kiểm soát ai được phép gửi truy vấn tùy ý xuống backend lưu trữ thông qua `/api/ds/query`—nếu thiếu bảo vệ ở lớp Datasource, người chỉ được xem dashboard vẫn có thể tự chế payload gọi thẳng `/api/ds/query`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm tra trường hợp người dùng chỉ có quyền xem một dashboard nhưng vẫn có thể tìm kiếm dữ liệu ngoài phạm vi qua Explore như thế nào?"
+        knowledge: "Chẩn đoán lỗ hổng qua tính năng Grafana Explore: trong Grafana chuẩn, người dùng vai trò `Viewer` có thể bị ẩn hoặc mở tab Explore tùy cấu hình (`explore_enabled`), và dù UI ẩn nút Explore họ vẫn có thể gọi API datasource nếu datasource dùng chung credential không giới hạn. Cần kiểm chứng bằng tài khoản Viewer thực hiện gọi trực tiếp `/api/ds/query` với selector ngoài phạm vi dashboard và bảo đảm backend/datasource từ chối hoặc khóa theo tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn cấu hình quyền quản lý folder, dashboard, alert rule và datasource theo nhiệm vụ thực tế của từng nhóm ra sao?"
+        knowledge: "Cấu trúc phân quyền tài nguyên Grafana theo Team: gom tài sản mỗi nhóm vào một Folder riêng (nhóm được quyền `Edit` dashboard và `Alerting` rule bên trong folder của mình); tài nguyên `Datasource` do đội Platform quản trị (cung cấp sẵn dạng read-only đã gắn scope tenant cho nhóm sử dụng, không cho team tự tạo datasource trỏ sang tenant khác)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn bảo vệ truy cập đến API tạo datasource hoặc cấu hình plugin có thể thay đổi đích gửi dữ liệu như thế nào?"
+        knowledge: "Khóa chặt API quản trị Datasource và Plugin (`/api/datasources`, `/api/plugins`): chỉ cấp quyền tạo/sửa/xóa datasource cho vai trò Platform Admin (quản lý qua GitOps provisioning trong `/etc/grafana/provisioning` thay vì chỉnh tay UI) để ngăn rủi ro SSRF (trỏ datasource về IP metadata nội bộ) hoặc chèn URL webhook/datasource giả mạo tuồn dữ liệu ra ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt quyền chỉnh sửa truy vấn dashboard với quyền đọc dữ liệu bên dưới khi thiết kế role như thế nào?"
+        knowledge: "Tách quyền biên tập hiển thị khỏi phạm vi dữ liệu được đọc: một `Editor` được phép thay đổi biểu đồ, ngưỡng hiển thị và câu truy vấn trong phạm vi dữ liệu của team mình, nhưng không được phép dùng quyền chỉnh sửa panel để truy vấn vượt sang dữ liệu của team/tenant khác—điều này đòi hỏi phạm vi dữ liệu phải được ép chặt tại tầng Datasource/Backend chứ không chỉ ở giao diện panel."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá nguy cơ dashboard variable, dynamic query hoặc URL parameter mở rộng phạm vi truy vấn ngoài dự kiến ra sao?"
+        knowledge: "Rủi ro 'Query Variable Injection' trên Dashboard: nếu câu truy vấn panel nội suy trực tiếp biến dashboard (như `label_values` hoặc biến text `$service`, `$tenant`) mà không giới hạn bởi backend tenant hoặc không ràng buộc kiểu/regex an toàn, người dùng sửa URL query parameter (`?var-service=.*`) có thể mở rộng truy vấn đọc sang dịch vụ khác hoặc gây truy vấn nặng làm sập backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn quản lý quyền của public dashboard, snapshot và các link chia sẻ để tránh lộ dữ liệu quan sát nội bộ như thế nào?"
+        knowledge: "Kiểm soát tính năng chia sẻ ra ngoài (External Sharing Controls): tắt hoàn toàn tính năng `Public Dashboards` và `External Snapshots` (`[snapshots] external_enabled = false`) ở môi trường chứa dữ liệu nội bộ/nhạy cảm; với snapshot nội bộ, đặt thời hạn tự hủy ngắn và chỉ cho phép chia sẻ trong phạm vi người dùng đã đăng nhập đúng quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kiểm soát khả năng tải xuống CSV, export query result hoặc sao chép log từ giao diện theo loại dữ liệu như thế nào?"
+        knowledge: "Kiểm soát Data Exfiltration từ UI (`Inspect -> Data -> Download CSV`): nhận diện rằng người dùng có quyền xem hoàn toàn có thể tải toàn bộ bảng log/dữ liệu ra máy cá nhân; đối với kho log nhạy cảm cần giới hạn số dòng tối đa mỗi truy vấn, tắt tính năng export hàng loạt hoặc yêu cầu ghi nhận audit event mỗi khi phát sinh tải xuống dữ liệu lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế đường truy cập an toàn cho API truy vấn phục vụ công cụ tự động mà không dùng token của người quản trị như thế nào?"
+        knowledge: "Cấp danh tính riêng cho Automation Query Clients (CI/CD canary gate, autoscaler, reporting bot): tạo Service Account chuyên biệt cho từng công cụ tự động với token gắn chính xác vai trò chỉ đọc tối thiểu (`Viewer` / query-only trên đúng tenant và metric cần thiết), đặt thời hạn luân chuyển token và tách biệt hoàn toàn khỏi token quản trị viên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn áp dụng giới hạn request, timeout hoặc quota cho truy vấn để bảo vệ tài nguyên và hạn chế việc trích xuất dữ liệu hàng loạt ra sao?"
+        knowledge: "Cơ chế Query Guardrails & Rate Limiting tại Gateway/Backend: giới hạn thời gian quét tối đa mỗi query (`max_query_length`), giới hạn số mẫu/dòng trả về (`max_entries_limit`), đặt `query_timeout` và rate limit theo user/tenant để vừa ngăn lỗi truy vấn vô tình gây OOM cho backend vừa cản trở hành vi cào dữ liệu hàng loạt (bulk scraping)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sử dụng quyền read-only ở tầng storage và policy tầng API cùng nhau để giảm rủi ro leo thang đặc quyền như thế nào?"
+        knowledge: "Áp dụng Defense-in-Depth giữa API Gateway và Storage Engine: ngay cả khi policy tại Grafana/API Gateway bị cấu hình nhầm cho phép một yêu cầu ghi/xóa đi qua, tài khoản dịch vụ mà Query Frontend dùng để nối vào kho dữ liệu (SQL/OpenSearch/Object Storage) chỉ được cấp quyền `READ ONLY` thuần túy, chặn triệt để leo thang đặc quyền phá dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xác định ranh giới quyền giữa dashboard người dùng và tài khoản dịch vụ chạy cảnh báo định kỳ như thế nào?"
+        knowledge: "Tách biệt quyền đánh giá Alerting Rule và quyền xem của User: tài khoản dịch vụ chạy Alerting engine cần quyền đọc ổn định 24/7 trên phạm vi quy tắc đã được phê duyệt (kể cả khi chưa có user nào đăng nhập), nhưng không được thừa hưởng quyền sửa dữ liệu hay quyền của admin; đồng thời người dùng thường chỉ được tạo alert rule trong đúng phạm vi tenant/datasource mà mình được phép truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn tránh gửi toàn bộ log nhạy cảm vào email, webhook hoặc kênh chat khi tạo thông báo cảnh báo ra sao?"
+        knowledge: "Ngăn rò rỉ dữ liệu qua Notification Channels (Data Egress via Alerts): email, Slack/Teams và webhook SaaS bên ngoài thường có độ bảo mật thấp hơn kho log nội bộ; chỉ đính kèm siêu dữ liệu tóm tắt (tên alert, severity, service, giá trị tổng hợp, liên kết permalink tới kho log có kiểm soát RBAC) vào template thông báo, tuyệt đối không nhúng nguyên dòng log thô chứa PII/payload."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn phân quyền truy cập đến recording rule, alert rule và notification configuration để tránh sửa nội dung điều tra như thế nào?"
+        knowledge: "Bảo vệ tính toàn vẹn của hệ thống Cảnh báo: chỉ các chủ sở hữu dịch vụ (Editor của folder tương ứng) mới được tạo/sửa alert rule cho dịch vụ của mình nhưng không được tự ý sửa receiver/notification policy toàn cục hoặc kênh gửi tới đội Security/SRE; ưu tiên quản lý rule và cấu hình Alertmanager qua Git có code review."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Bảo vệ kho lưu trữ, mã hóa, sao lưu và tối thiểu hóa dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn kiểm soát quyền đọc và thay đổi retention, compaction hoặc xóa dữ liệu trên backend observability ra sao?"
+        knowledge: "Cô lập API vòng đời dữ liệu (Lifecycle & Delete APIs): các thao tác nhạy cảm như `/api/v1/admin/tsdb/delete_series`, cấu hình `retention` hoặc chỉnh compactor/ruler của Mimir/Loki/Elasticsearch chỉ dành riêng cho vai trò Platform Admin hoặc quy trình tự động có kiểm toán; tắt hoặc chặn các admin/delete endpoint này ở lớp proxy đối với toàn bộ tài khoản người dùng và service account đọc/ghi thông thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giới hạn quyền quản trị object storage hoặc bucket chứa log và trace theo loại tác vụ vận hành như thế nào?"
+        knowledge: "Áp dụng Least Privilege IAM trên Object Storage (S3/GCS/MinIO): tách quyền theo từng thành phần của backend—Ingester/Compactor chỉ được `PutObject`/`GetObject`/`DeleteObject` (cho compaction) trong đúng prefix của cụm; Querier/Store-gateway chỉ được `GetObject`/`ListBucket` (chỉ đọc); tuyệt đối không cấp quyền `s3:*` hay quyền xóa bucket/tắt Object Lock cho tài khoản ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn bảo vệ khóa mã hóa, dữ liệu backup và bản sao lưu telemetry khỏi trở thành đường truy cập vượt policy ra sao?"
+        knowledge: "Chống đường vòng (Backdoor) qua Backup và Encryption Keys: dữ liệu sao lưu/snapshot chứa nguyên vẹn log và trace nhạy cảm; cần mã hóa toàn bộ bản backup bằng khóa riêng có kiểm soát truy cập chặt (IAM/KMS tách biệt khỏi quyền đọc của dev), áp dụng quy tắc retention tương đương dữ liệu gốc và yêu cầu phê duyệt đa bên trước khi restore ra môi trường khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn áp dụng chính sách mã hóa khi lưu và kiểm soát quyền giải mã khi nhóm vận hành cần truy vấn dữ liệu như thế nào?"
+        knowledge: "Encryption at Rest & KMS Key Policy: bật mã hóa SSE-KMS (hoặc CMEK) cho đĩa lưu trữ TSDB, object storage và backup; giới hạn quyền `kms:Decrypt` chỉ cho các service account của backend observability (Querier/Store) chạy trong cụm tin cậy, để bất kỳ ai có quyền copy file vật lý hoặc truy cập bucket thô không có quyền KMS đều không giải mã được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra một account chỉ có quyền đọc có thể thay đổi hoặc xóa dữ liệu thông qua endpoint phụ hay không bằng cách nào?"
+        knowledge: "Kiểm toán bề mặt Endpoint phụ (Secondary Endpoint Audit): rà soát tất cả cổng và route nội bộ của backend (admin port, gRPC nội bộ, Compactor/Ruler API, `_cat`/`_cluster` trên Elasticsearch, `/delete` API trên Loki/Prometheus) và chạy kiểm thử phủ định bằng token read-only/người dùng thường để xác nhận mọi endpoint sửa/xóa đều bị chặn bởi AuthZ và NetworkPolicy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế phân quyền dịch vụ máy cho quá trình backup, restore và replication để tránh cấp đặc quyền lâu dài ra sao?"
+        knowledge: "Bảo vệ tài khoản tự động hóa Backup/DR: cấp vai trò tách biệt giữa Backup job (chỉ được đọc nguồn và ghi vào bucket backup dạng append-only, không có quyền xóa bản backup cũ) và Restore job (chỉ kích hoạt tạm thời qua JIT/IAM role assumption khi diễn tập hoặc khôi phục sự cố, trỏ vào vùng cô lập chứ không ghi đè trực tiếp production)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá chính sách truy cập có còn hiệu lực khi dữ liệu được chuyển sang kho lưu trữ lạnh hoặc hệ thống lưu trữ thứ cấp như thế nào?"
+        knowledge: "Duy trì tính liên tục chính sách (Policy Parity across Tiers): khi dữ liệu di chuyển từ kho nóng (Elasticsearch/Loki) sang kho lạnh (S3 Parquet/Athena/Snowflake) hoặc data lake phân tích, phải tái áp dụng đồng bộ phân tách tenant, phân quyền RBAC và chính sách xóa hết hạn—tránh tình trạng khóa chặt ở Grafana/Loki nhưng mọi người lại đọc thô dễ dàng trên kho lưu trữ lạnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt kiểm soát truy cập với chính sách che giấu hoặc tối thiểu hóa dữ liệu ngay từ nguồn phát như thế nào?"
+        knowledge: "Hai trụ cột bổ trợ: Data Minimization & Masking tại nguồn/Collector loại bỏ hoặc băm dữ liệu bí mật/PII ngay trước khi lưu để giảm giá trị rủi ro nếu hệ thống bị xâm nhập; Access Control kiểm soát ai được quyền tiếp cận phần dữ liệu còn lại sau khi đã làm sạch. Không thể dùng Access Control để biện minh cho việc lưu trữ mật khẩu/token thô trong log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn chọn những trường của log, span attribute và metric label cần mask, drop hoặc giới hạn truy cập dựa trên tiêu chí nào?"
+        knowledge: "Ma trận quyết định Drop vs Mask/Hash vs Restrict Access: **Drop** ngay từ nguồn đối với bí mật xác thực (`password`, `token`, `private_key`) và trường vô ích gây tốn chi phí; **Mask/Keyed-Hash** đối với PII vẫn cần đếm/nối chuỗi (`email`, `phone`, `ip`); **Restrict Access** đối với dữ liệu kỹ thuật ít nhạy cảm hơn nhưng giúp khoanh vùng sâu (`sql_query`, `route`, `tenant_id`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế quyền riêng cho dữ liệu debug có độ nhạy cao so với metric vận hành tổng hợp như thế nào?"
+        knowledge: "Tách luồng dữ liệu Debug nhạy cảm: cấu hình log/trace mức debug chi tiết (khi bật tạm trong điều tra đặc biệt) đẩy vào một tenant/index riêng biệt có thời hạn lưu giữ rất ngắn (TTL 24-72h) và yêu cầu quyền phê duyệt riêng biệt (JIT/elevated role), tách hoàn toàn khỏi kho metric vận hành thông thường mà mọi kỹ sư đều xem được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm tra rủi ro một dashboard tổng hợp vẫn cho phép suy ra thông tin của cá nhân hoặc tenant từ nhóm dữ liệu quá nhỏ ra sao?"
+        knowledge: "Nhận diện rủi ro Suy diễn dữ liệu (Inference / Small-group Leakage): ngay cả khi không hiển thị tên người dùng, một panel tổng hợp lọc theo khoảng thời gian hẹp hoặc kết hợp nhiều bộ lọc (ví dụ `region + plan + status`) mà mẫu chỉ có 1-2 tenant/người dùng sẽ làm lộ hành vi cụ thể của đối tượng đó. Khắc phục bằng cách loại bỏ chiều phân rã quá mịn khỏi metric/dashboard chung và áp dụng ngưỡng tổng hợp tối thiểu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Policy-as-Code, kiểm thử chính sách và quản trị thay đổi quyền"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng chính sách bằng mã cho quyền truy cập telemetry để có thể review, kiểm thử và version control như thế nào?"
+        knowledge: "Mô hình Policy-as-Code cho Observability: biểu diễn toàn bộ quy tắc phân quyền (mapping team-tenant, RBAC Grafana/Terraform, OPA Rego policies, `NetworkPolicy`, IAM) dưới dạng mã khai báo lưu trong Git; mọi thay đổi quyền phải qua Pull Request, review chéo từ chủ sở hữu dữ liệu/Security và kiểm thử tự động trước khi áp dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn cách biểu diễn policy theo vai trò, thuộc tính hoặc điều kiện ngữ cảnh để tránh các ngoại lệ khó kiểm soát ra sao?"
+        knowledge: "Chuẩn hóa cấu trúc Policy sạch tránh 'Rule Sprawl': ưu tiên viết quy tắc tổng quát dựa trên dữ liệu ánh xạ (data-driven policy, ví dụ đọc bảng mapping `team -> [tenants]` tách biệt khỏi logic Rego) thay vì hardcode hàng chục câu `if user == ...` ngoại lệ thủ công; mọi ngoại lệ tạm thời phải gắn hạn dùng (`expires_at`) để tự động hết hiệu lực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn áp dụng policy engine như OPA tại gateway hoặc điểm quản trị theo những yêu cầu kiểm tra quyền nào?"
+        knowledge: "Tích hợp Open Policy Agent (OPA) làm Policy Decision Point (PDP) tại Auth/Query Gateway (qua Envoy `ext_authz` hoặc middleware): đánh giá tập trung mọi yêu cầu ingest/query dựa trên danh tính từ JWT/mTLS, phương thức/đường dẫn API, `X-Scope-OrgID`, loại tín hiệu và các quy tắc ngữ cảnh (như kiểm tra cửa sổ JIT/break-glass) trước khi chuyển vào backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định đầu vào tin cậy của một quyết định policy gồm danh tính, action, resource và tenant như thế nào?"
+        knowledge: "Đảm bảo tính xác thực của Policy Input: tuyệt đối không lấy danh tính hay tenant từ query parameter/header thô chưa kiểm chứng; Policy Engine chỉ nhận đầu vào do lớp xác thực tin cậy trích xuất (JWT claims đã xác minh chữ ký, SAN chứng chỉ mTLS, HTTP method/path đã chuẩn hóa và danh sách tenant được phép từ nguồn mapping nội bộ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra chính sách default-deny và các ngoại lệ bắt buộc trước khi đưa policy mới vào production ra sao?"
+        knowledge: "Nguyên tắc Default-Deny (`default allow = false`) trong Policy-as-Code: bảo đảm mọi yêu cầu không khớp quy tắc `allow` tường minh đều bị từ chối mặc định; rà soát kỹ danh sách ngoại lệ bắt buộc (như `/healthz`, `/readyz` của kubelet probe, scrape `/metrics` nội bộ) để không tự khóa chết hệ thống giám sát khi bật chính sách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế bài kiểm thử cho các trường hợp ALLOW và DENY để phát hiện việc quyền được mở rộng ngoài ý muốn như thế nào?"
+        knowledge: "Kiểm thử đơn vị cho Policy (ví dụ `opa test` trong Rego): viết đầy đủ cả Positive tests (hành vi hợp lệ được `ALLOW`) lẫn Negative tests (truy cập chéo tenant, viewer gọi delete/datasource API, token sai audience, thiếu claim bị `DENY`), đặc biệt kiểm thử khi thay đổi điều kiện phủ định hoặc thêm ngoại lệ mới để phát hiện ngay trường hợp mở rộng quyền ngoài ý muốn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn ngăn xung đột hoặc ghi đè giữa policy của nhóm dịch vụ và policy chung của tổ chức bằng quy tắc nào?"
+        knowledge: "Phân tầng ưu tiên Policy (Organization Guardrails vs Team Policy): áp dụng mô hình đánh giá phân cấp nơi các quy tắc cấm toàn cục của tổ chức (Organization Deny / Security Baseline—như cấm public dashboard, cấm đọc cross-tenant, cấm xóa audit log) có độ ưu tiên cao nhất và không thể bị policy cấp team ghi đè nới lỏng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn tổ chức phê duyệt, kiểm tra tĩnh và triển khai policy-as-code qua CI/CD theo các bước nào?"
+        knowledge: "Pipeline CI/CD cho Policy-as-Code: (1) Lint & Syntax check (`opa check`, `terraform validate`); (2) Chạy bộ Unit Test ALLOW/DENY bắt buộc PASS 100%; (3) Code Review với CODEOWNERS (yêu cầu chữ ký Security/Platform nếu chạm baseline policy); (4) Triển khai trước ở Staging chạy kiểm thử E2E rồi mới promote sang Production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phát hiện policy drift khi quyền thực tế tại Grafana, Collector hoặc backend khác với nội dung đã được phê duyệt như thế nào?"
+        knowledge: "Phát hiện và khắc phục Policy Drift: tắt quyền chỉnh sửa thủ công trực tiếp trên UI cho các tài nguyên đã quản lý bằng mã (Grafana Provisioning / Terraform state), chạy tác vụ đối chiếu định kỳ (scheduled drift detection/reconciliation job) so sánh cấu hình quyền đang chạy thực tế trên API với trạng thái mong muốn trong Git và phát cảnh báo ngay khi có sai lệch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn lập kế hoạch triển khai policy theo từng nhóm nhỏ và kiểm chứng không làm gián đoạn truy cập hợp lệ như thế nào?"
+        knowledge: "Triển khai an toàn theo giai đoạn (Shadow/Dry-run -> Canary Rollout): trước khi bật chế độ chặn thật (enforce), chạy policy mới ở chế độ `audit`/`dry-run` (ghi log các request lẽ ra bị từ chối nhưng vẫn cho đi qua) để phát hiện các luồng hợp lệ bị thiếu ngoại lệ; sau đó bật enforce từng tenant/nhóm nhỏ trước khi mở rộng toàn hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xây dựng cơ chế rollback khi policy mới chặn đường ingest telemetry hoặc truy vấn phục vụ ứng phó sự cố ra sao?"
+        knowledge: "Kế hoạch Rollback tức thì cho Policy: giữ sẵn phiên bản bundle policy tốt gần nhất đã đánh tag, theo dõi ngay sau deploy các chỉ số `401/403` tăng đột biến trên Collector Gateway/Grafana; nếu phát hiện chặn nhầm lưu lượng hợp lệ, thực hiện `git revert` (hoặc chuyển nhanh bundle tag về bản trước qua pipeline khẩn cấp) để khôi phục quyền trong vài phút."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn lựa chọn fail-open hay fail-closed khi dịch vụ cung cấp quyết định phân quyền bị gián đoạn dựa trên những rủi ro nào?"
+        knowledge: "Quyết định Fail-Closed vs Fail-Open khi PDP/IdP gặp sự cố: đối với đường **Read/Query/Admin** chứa dữ liệu nhạy cảm, luôn chọn **Fail-Closed** (từ chối truy cập khi không xác minh được quyền, kết hợp giải pháp dự phòng break-glass an toàn cho on-call); đối với đường **Ingest** nội bộ đã có mTLS mạng bảo vệ, có thể cân nhắc cache quyết định hợp lệ ngắn hạn (grace period) trước khi fail-closed để tránh mất dữ liệu giám sát lúc sự cố lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xác định thời điểm phải thu hồi token hoặc invalidate cache quyền sau khi thay đổi policy như thế nào?"
+        knowledge: "Đồng bộ hiệu lực sau thay đổi Policy: bất cứ khi nào hạ quyền người dùng, xóa quyền tenant của một service account hoặc xử lý nghi ngờ lộ credential, không được chờ hết TTL tự nhiên của cache/token; phải kích hoạt ngay xóa cache quyết định quyền tại gateway/Grafana và thu hồi token/session hiện hữu trên IdP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn thiết kế lịch rà soát quyền và so sánh quyền cấp thực tế với nhu cầu công việc đã được xác nhận ra sao?"
+        knowledge: "Quy trình định kỳ đối chiếu quyền thực tế vs nhu cầu công việc (Periodic Access Audit): đối chiếu bảng định nghĩa quyền trong Git/IdP với cấu trúc team hiện tại, lịch trực on-call và thống kê tần suất sử dụng thực tế từ audit log để cắt bỏ các quyền tạm thời quá hạn, tài khoản dịch vụ bỏ hoang và điều chỉnh phạm vi role cho sát thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Kiểm toán (Audit), điều tra sự cố phân quyền và nghiệm thu"
+    questions:
+      - index: 0
+        question: "Bạn ghi audit event cho các thao tác đăng nhập, truy vấn dữ liệu nhạy cảm, sửa datasource và thay đổi policy như thế nào?"
+        knowledge: "Phạm vi bắt buộc ghi Audit Log trong hạ tầng Observability: thu thập sự kiện ở cả 4 điểm—xác thực IdP/SSO (đăng nhập thành công/thất bại, thu hồi phiên), thao tác quản trị (tạo/sửa dashboard, datasource, alert rule, user role, policy GitOps), luồng truy vấn nhạy cảm (query log/trace, tải CSV, mở Explore) và các yêu cầu ingest/query bị từ chối `401`/`403`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn chọn những trường nào trong audit log để truy vết ai truy cập dữ liệu gì, lúc nào, bằng danh tính nào và kết quả ra sao?"
+        knowledge: "Schema chuẩn cho một bản ghi Access Audit Event: `timestamp` UTC, `actor_id` & `actor_type` (human vs service account), `auth_method` (OIDC/mTLS/API key), `source_ip`, `action` (`query`/`ingest`/`update_datasource`), `target_resource` & `tenant_id`, `query_fingerprint`/khung thời gian truy vấn, `decision` (`ALLOW`/`DENY`), `policy_version` và `request_id`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn bảo vệ audit log khỏi bị sửa, xóa hoặc truy cập bởi chính tài khoản đang bị điều tra như thế nào?"
+        knowledge: "Kiến trúc Audit Log độc lập và bất biến: đẩy ngay audit log ra một hệ thống/bucket riêng biệt (tách khỏi cụm observability chính mà chính Admin vận hành cụm đó cũng không có quyền xóa/sửa), bật WORM / Object Lock (`Compliance mode`) chống xóa trước hạn, và chỉ cấp quyền đọc điều tra cho nhóm Security/Audit độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt audit cho yêu cầu bị từ chối với audit cho truy vấn được cho phép nhưng có lượng dữ liệu bất thường ra sao?"
+        knowledge: "Hai mẫu bất thường cần giám sát trong Audit Log: **Denied events** (`401`/`403`) giúp phát hiện dò quét quyền, cấu hình sai token hoặc nỗ lực truy cập chéo tenant; **Allowed anomalies** (người có quyền hợp lệ nhưng bất ngờ truy vấn khung thời gian cực lớn, xuất hàng loạt log hay tra cứu ngoài giờ trực) giúp phát hiện tài khoản nội bộ bị chiếm quyền hoặc lạm dụng dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn tương quan audit trail ở ingress, Collector, backend và dashboard để điều tra cùng một lần truy cập như thế nào?"
+        knowledge: "Liên kết Audit Trail xuyên suốt các lớp bằng `X-Request-ID` / `trace_id`: bảo đảm Ingress/Grafana/Query Proxy tạo và chuyển tiếp cùng một mã yêu cầu xuống Backend lưu trữ và Policy Engine (OPA); nhờ đó khi điều tra một sự cố truy cập dữ liệu, có thể nối liền từ phiên đăng nhập user tại UI -> quyết định của OPA -> câu truy vấn thực thi tại storage."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xử lý nguy cơ audit log ghi lại token hoặc dữ liệu telemetry nhạy cảm trong lúc mô tả một truy vấn như thế nào?"
+        knowledge: "Làm sạch dữ liệu trong chính Audit Log: không ghi toàn bộ header `Authorization`/cookie/token thô và không lưu nguyên văn kết quả trả về của câu truy vấn log vào audit event; chỉ ghi tóm tắt câu truy vấn (đã mask tham số nhạy cảm nếu có), khung thời gian lọc và số lượng bản ghi/byte trả về."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết lập retention và phân quyền riêng cho audit log để đáp ứng kiểm toán mà không mở rộng rủi ro dữ liệu như thế nào?"
+        knowledge: "Quản trị vòng đời Audit Log: thiết lập retention dài theo chuẩn tuân thủ (ví dụ 1-7 năm trên tầng lưu trữ lạnh bất biến) tách riêng với retention ngắn của application log; áp dụng RBAC chặt chỉ cho phép Security/Internal Audit truy vấn trực tiếp, kết hợp mã hóa khi lưu để dữ liệu audit không trở thành mục tiêu khai thác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xây dựng cảnh báo phát hiện truy cập chéo tenant, dùng token hết hạn hoặc truy vấn dữ liệu hàng loạt không bình thường ra sao?"
+        knowledge: "Security Monitoring & Alerting trên nền tảng Observability: tạo rule cảnh báo khi tỷ lệ `403` vượt ngưỡng tại OPA/Gateway (dấu hiệu quét chéo tenant), cảnh báo `401` lặp lại từ workload (token hết hạn/sai), cảnh báo kích hoạt tài khoản break-glass, thay đổi quyền Admin/Datasource ngoài giờ, hoặc một user tải xuất/truy vấn dữ liệu vượt xa baseline bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt cảnh báo do token không hợp lệ với lỗi mạng hoặc cấu hình backend khi telemetry ingest thất bại như thế nào?"
+        knowledge: "Cô lập nguyên nhân lỗi Ingest trên OTel Collector / Agent: kiểm tra log và metric exporter của Collector (`otelcol_exporter_send_failed_*`) phân theo mã lỗi trả về—mã HTTP `401`/`403` hoặc gRPC `UNAUTHENTICATED`/`PERMISSION_DENIED` chỉ rõ lỗi token/chứng chỉ/policy; trong khi `Connection refused`, `TLS handshake timeout`, `502`/`503` chỉ rõ lỗi mạng, chứng chỉ CA hoặc backend quá tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn điều tra một lỗi 401 hoặc 403 ở API observability bằng cách kiểm tra danh tính, credential, scope và policy theo thứ tự nào?"
+        knowledge: "Trình tự gỡ lỗi `401`/`403` từ gốc đến ngọn: (1) kiểm tra kết nối TLS/mTLS xem client có trình đúng chứng chỉ và được server tin cậy không; (2) kiểm tra token/credential còn hạn, đúng `issuer` và `audience` không (lỗi tại bước 1-2 gây `401`); (3) kiểm tra danh tính đã trích xuất (`sub`/`groups`) và mapping tenant/role trong OPA/RBAC (`403`); (4) kiểm tra điều kiện resource/action cụ thể trong policy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xử lý tình huống Collector gửi metrics thành công nhưng bị từ chối ghi logs hoặc traces do cấu hình quyền không nhất quán như thế nào?"
+        knowledge: "Gỡ lỗi lệch phân quyền giữa các loại tín hiệu trong cùng Collector: kiểm tra từng exporter riêng (`prometheusremotewrite`, `otlphttp/loki`, `otlp/tempo`) xem có dùng chung hay khác credential/audience/tenant header không; đối chiếu chính sách ở backend đích (ví dụ token chỉ có scope `metrics:write` thiếu `logs:write`/`traces:write`, hoặc một pipeline nhánh quên gắn authenticator/header `X-Scope-OrgID`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn kiểm tra nguyên nhân người dùng xem được dashboard nhưng không thấy panel dữ liệu trong khi query API trực tiếp hoạt động ra sao?"
+        knowledge: "Chẩn đoán tình trạng 'Dashboard mở được nhưng panel báo lỗi/trống': kiểm tra DevTools Network trên trình duyệt đối với lời gọi `/api/ds/query` (xem lỗi trả về `401`/`403` từ datasource hay do Grafana không chuyển tiếp được OAuth token của user); kiểm tra cài đặt Datasource (có bật `Forward OAuth Identity` khi backend yêu cầu user token không) và kiểm tra biến dashboard có truyền đúng giá trị tenant/label cho user đó không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn đánh giá tác động của việc luân chuyển credential lên các dashboard, exporter và alerting job đang hoạt động như thế nào?"
+        knowledge: "Quy hoạch Zero-Downtime Credential Rotation: tránh thay thế cứng một lần làm đứt toàn bộ exporter/datasource/alerting job đang chạy; áp dụng cơ chế Dual-Credential Overlap (cấp token/secret mới song song với secret cũ còn sống), cập nhật lần lượt các Collector, Grafana datasource và script tự động hóa, theo dõi metric `401` bằng 0 rồi mới thu hồi secret cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xây dựng kịch bản diễn tập credential bị lộ gồm thu hồi, cấp lại, rà soát audit và xác định phạm vi ảnh hưởng ra sao?"
+        knowledge: "Kịch bản Diễn tập Ứng phó sự cố lộ Credential (Tabletop/GameDay): giả lập một API key của Collector hoặc token truy vấn bị lộ -> đo thời gian phát hiện bất thường từ audit alert -> thực thi thu hồi khẩn cấp và xoay vòng thay thế không làm mất telemetry hợp lệ -> truy vấn audit log xác định chính xác khoảng thời gian, IP lạ, dữ liệu/tenant đã bị truy cập để lập báo cáo phạm vi ảnh hưởng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn xử lý sự cố mất dịch vụ xác thực tập trung mà vẫn duy trì đường truy cập an toàn cho đội ứng phó như thế nào?"
+        knowledge: "Kế hoạch Dự phòng khi IdP tập trung gặp sự cố (Auth Resilience during Outage): không tắt bỏ toàn bộ bảo mật; duy trì cơ chế truy cập dự phòng cho đội trực sự cố (ví dụ break-glass local admin ngắn hạn trên Grafana/Gateway với MFA phần cứng hoặc truy cập qua Bastion/mTLS nội bộ đã cấp sẵn chứng chỉ ngắn hạn), đồng thời Collector dùng workload cert cục bộ vẫn tiếp tục ingest telemetry không phụ thuộc vào IdP web."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn kiểm thử đường truy cập end-to-end từ service gửi telemetry đến operator được ủy quyền truy vấn và người không đủ quyền bị từ chối ra sao?"
+        knowledge: "Bộ kiểm thử E2E Access Control Matrix: (1) Service thuộc Tenant A gửi metric/log/trace bằng workload identity hợp lệ -> xác nhận xuất hiện đúng ở Tenant A (và bị từ chối nếu giả mạo Tenant B); (2) Operator thuộc Tenant A đăng nhập SSO -> xem và truy vấn được dữ liệu Tenant A trên Dashboard/Explore; (3) Kiểm chứng Viewer/User ngoài phạm vi bị từ chối `403` khi truy vấn Tenant A, sửa datasource hoặc gọi API xóa; (4) Xác minh đầy đủ bản ghi trong Audit Log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn đo lường độ trễ, tỷ lệ từ chối sai và overhead của các lớp xác thực, phân quyền đối với pipeline telemetry như thế nào?"
+        knowledge: "Đánh giá hiệu năng và độ tin cậy của lớp Bảo mật Telemetry: đo độ trễ cộng thêm ở Collector/Query Gateway (p95/p99 latency của mTLS handshake, JWT verification và OPA evaluation—thường tối ưu bằng connection reuse và decision caching ngắn hạn), theo dõi CPU/RAM của Auth Gateway và tỷ lệ từ chối sai (false-positive `401`/`403` gây rớt telemetry hợp lệ khi deploy policy mới)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn xác định những tiêu chí nghiệm thu nào chứng minh hệ thống observability bảo vệ metrics, logs và traces bằng quyền tối thiểu, cô lập tenant và audit đầy đủ?"
+        knowledge: "Tiêu chí nghiệm thu Governance & Access Control cho Observability: (1) Xác thực mạnh đầu-cuối (SSO+MFA cho người dùng, short-lived workload identity + mTLS cho máy, zero static secrets trong Git); (2) Phân quyền tối thiểu và Cô lập Tenant cứng được chứng minh bằng bộ Negative Test pass 100% trên cả 3 tín hiệu và Explore/API; (3) Policy-as-Code + CI/CD + Rollback hoàn chỉnh; (4) Audit log bất biến đầy đủ và cảnh báo truy cập bất thường hoạt động."
+        answer: ""
+        readmeRelated:
+          anchorList: []

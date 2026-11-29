@@ -1,0 +1,559 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Vai trò SAML 2.0, Metadata và Thiết lập Trust"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả vai trò của Identity Provider (IdP) và Service Provider (SP) trong một giao dịch SAML 2.0 như thế nào?"
+        knowledge: "Cần nắm phân tách trách nhiệm giữa Identity Provider (nơi xác thực danh tính người dùng và phát hành SAML assertion chứa thông tin định danh/thuộc tính) và Service Provider (nơi tiếp nhận, xác minh assertion để thiết lập phiên và cấp quyền truy cập tài nguyên), trong đó trình duyệt đóng vai trò user agent chuyển tiếp thông điệp mà không cần SP trực tiếp xử lý mật khẩu người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt SAML authentication assertion với authorization decision và các loại statement khác ra sao?"
+        knowledge: "Cần hiểu ba loại statement chuẩn trong SAML 2.0 assertion: AuthnStatement (xác nhận người dùng đã được xác thực khi nào và bằng phương thức nào), AttributeStatement (mang các thuộc tính định danh, vai trò, email) và AuthzDecisionStatement (tuyên bố cho phép/từ chối truy cập tài nguyên cụ thể); trong SSO hiện đại, SP thường dựa vào AuthnStatement kết hợp AttributeStatement để tự quyết định phân quyền cục bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn giải thích mối quan hệ giữa EntityID, metadata, endpoint và khóa ký của một IdP hoặc SP như thế nào?"
+        knowledge: "Nắm cấu trúc mô tả thực thể SAML: EntityID là định danh logic duy nhất (thường dạng URI) đại diện cho IdP hoặc SP trong toàn bộ giao dịch (Issuer/Audience); tài liệu metadata gắn kết EntityID đó với các endpoint giao thức (SSO, ACS, SLO), các binding hỗ trợ và khóa công khai/chứng thư X.509 dùng cho ký số hoặc mã hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế quy trình trao đổi metadata ban đầu giữa hai tổ chức như thế nào để xác minh đúng đối tác và thiết lập trust?"
+        knowledge: "Áp dụng nguyên tắc thiết lập niềm tin ngoài luồng (out-of-band verification) khi khởi tạo liên kết: trao đổi metadata qua kênh xác thực đáng tin cậy, đối chiếu chéo fingerprint chứng thư, EntityID và tên miền endpoint với đầu mối kỹ thuật của đối tác trước khi nạp cấu hình nhằm ngăn ngừa thiết lập nhầm hoặc đánh tráo danh tính ngay từ đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá những trường metadata nào cần kiểm tra trước khi chấp nhận cấu hình liên kết danh tính từ đối tác?"
+        knowledge: "Cần kiểm soát các thành phần trọng yếu trong metadata: EntityID đúng quy ước không trùng lặp, các URL endpoint (ACS, SSO, SLO) sử dụng HTTPS và thuộc tên miền hợp lệ của đối tác, binding phù hợp, KeyDescriptor phân tách rõ mục đích signing và encryption, thuộc tính WantAuthnRequestsSigned/AuthnRequestsSigned và thời hạn validUntil."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn bảo vệ metadata được công bố hoặc trao đổi như thế nào để ngăn kẻ tấn công thay endpoint hay khóa tin cậy?"
+        knowledge: "Bảo đảm tính toàn vẹn và xác thực nguồn gốc của metadata thông qua chữ ký số XML trên tệp metadata, truyền tải qua HTTPS có xác thực chứng thư máy chủ khi tự động tải (metadata URL), giới hạn quyền chỉnh sửa tệp/cấu hình nội bộ và kiểm tra đối chiếu định kỳ giá trị băm hoặc chứng thư."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác minh chữ ký của metadata hoặc metadata aggregate như thế nào, và quản lý trust anchor dùng để xác minh ra sao?"
+        knowledge: "Hiểu cơ chế ký bảo vệ cho metadata đơn lẻ hoặc metadata aggregate (như các liên đoàn danh tính): chỉ tin cậy chữ ký metadata khi xác minh thành công bằng khóa công khai/trust anchor đã được ghim cứng (pinned) và phân phối an toàn từ trước, kết hợp kiểm tra thời hạn validUntil và cacheDuration để từ chối bản cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn quản lý vòng đời metadata, thời hạn cập nhật và phát hiện metadata cũ hoặc bị thay đổi bất thường ra sao?"
+        knowledge: "Vận dụng cơ chế quản lý vòng đời qua validUntil/cacheDuration: cấu hình nạp lại metadata định kỳ có giới hạn tần suất và fallback an toàn khi nguồn tạm thời lỗi, từ chối metadata hết hạn theo chính sách bảo mật, đồng thời giám sát diff và cảnh báo mỗi khi có thay đổi endpoint hoặc chứng thư ngoài lịch bảo trì."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế quy trình rollover chứng thư ký SAML như thế nào để chuyển khóa mới mà không làm gián đoạn đăng nhập?"
+        knowledge: "Nắm kỹ thuật chuyển đổi khóa không gián đoạn (staged certificate rollover): giai đoạn 1 công bố đồng thời cả chứng thư cũ và mới trong metadata của bên ký để bên xác minh nạp trước; giai đoạn 2 chuyển sang ký bằng khóa mới sau thời gian chờ lan truyền; giai đoạn 3 loại bỏ chứng thư cũ khỏi metadata khi chắc chắn không còn sử dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xử lý thế nào khi IdP và SP không đồng bộ thời điểm rollover hoặc một bên vẫn ký bằng chứng thư cũ?"
+        knowledge: "Cần hiểu khả năng hỗ trợ nhiều KeyDescriptor signing song song ở phía SP trong giai đoạn chuyển tiếp, phối hợp cửa sổ thời gian rollover rõ ràng và kế hoạch rollback khẩn cấp về khóa cũ nếu đối tác chưa cập nhật kịp. Nếu khóa cũ hết hạn hoặc bị nghi lộ, ưu tiên thu hồi trust ngay thay vì kéo dài rủi ro."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phân biệt chứng thư X.509 dùng trong metadata SAML với việc xác minh danh tính website theo mô hình TLS PKI thông thường như thế nào?"
+        knowledge: "Cần phân biệt hai mô hình tin cậy khác nhau: TLS PKI tin cậy dựa trên chuỗi chứng thư từ Public CA, kiểm tra tên miền (SAN/CN) và trạng thái thu hồi CRL/OCSP; trong khi SAML metadata thường dùng mô hình direct trust (ghim trực tiếp chứng thư tự ký hoặc khóa công khai cụ thể trong metadata đã xác minh), nên kiểm tra khớp khóa trực tiếp quan trọng hơn chuỗi CA công cộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "SAML Bindings"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn và kiểm soát HTTP Redirect, HTTP POST, HTTP Artifact và các binding SAML khác theo yêu cầu triển khai ra sao?"
+        knowledge: "Nắm đặc tính từng SAML binding để chọn đúng hướng truyền thông điệp: HTTP Redirect dùng cho AuthnRequest/LogoutRequest kích thước nhỏ qua query string; HTTP POST dùng cho Response/Assertion có kích thước lớn hoặc chứa dữ liệu ký XML; HTTP Artifact dùng khi muốn tránh đưa trực tiếp assertion qua trình duyệt bằng cách trao đổi qua kênh back-channel."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích cách HTTP Redirect binding dùng DEFLATE, Base64 và URL encoding, đồng thời ký các tham số query theo quy tắc binding ra sao?"
+        knowledge: "Hiểu đúng thứ tự mã hóa của HTTP Redirect binding: nén XML bằng DEFLATE (không kèm header zlib), mã hóa Base64 rồi URL-encode vào tham số SAMLRequest/SAMLResponse. Khi ký trong Redirect binding, chữ ký không nằm nhúng bên trong XML mà được tính trên chuỗi query chuẩn hóa gồm SAMLRequest/SAMLResponse, RelayState và SigAlg rồi đặt vào tham số Signature."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá ưu điểm và đánh đổi của HTTP POST binding khi gửi response hoặc assertion qua trình duyệt như thế nào?"
+        knowledge: "Cần đánh giá HTTP POST binding: ưu điểm là không bị giới hạn độ dài URL và truyền được trọn vẹn XML có chữ ký/mã hóa qua biểu mẫu HTML tự submit; đánh đổi là assertion đi qua trình duyệt (front-channel) nên dễ lộ trong lịch sử/proxy nếu không mã hóa assertion, cần bảo vệ chống XSS trên trang trung gian và kiểm soát kích thước payload."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn Artifact binding trong tình huống nào và bảo vệ kênh artifact resolution giữa các bên ra sao?"
+        knowledge: "Áp dụng HTTP Artifact binding khi yêu cầu bảo mật cao không muốn dữ liệu nhạy cảm hay assertion đi qua trình duyệt hoặc khi cần giảm tải kích thước thông điệp front-channel. Cần bảo vệ kênh back-channel ArtifactResolve (thường qua SOAP/HTTPS) bằng mTLS hoặc ký số thông điệp, giới hạn thời gian sống của artifact và bảo đảm artifact chỉ dùng một lần với entropy cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Luồng SSO, AuthnRequest và Định tuyến Endpoint"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế luồng SP-initiated SSO từ lúc người dùng truy cập SP đến khi assertion được chấp nhận như thế nào?"
+        knowledge: "Nắm trình tự luồng SP-initiated SSO: người dùng truy cập tài nguyên được bảo vệ trên SP -> SP tạo AuthnRequest kèm ID duy nhất, lưu trạng thái yêu cầu và chuyển hướng tới IdP SSO endpoint -> IdP xác thực người dùng (và MFA nếu cần) -> IdP trả SAML Response về ACS endpoint của SP -> SP xác minh chữ ký, điều kiện, InResponseTo rồi thiết lập phiên cục bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân tích các bước của IdP-initiated SSO và những rủi ro khác biệt so với luồng SP-initiated ra sao?"
+        knowledge: "Hiểu cơ chế IdP-initiated SSO: người dùng bắt đầu từ cổng IdP, chọn ứng dụng và nhận ngay SAML Response gửi tới SP mà không có AuthnRequest trước đó (unsolicited response, không có InResponseTo). Sự thiếu vắng ràng buộc yêu cầu ban đầu làm tăng nguy cơ login CSRF, khó gắn ngữ cảnh truy cập ban đầu và đòi hỏi các kiểm soát bù trừ chặt hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn quyết định có cho phép IdP-initiated SSO hay không dựa trên threat model và nhu cầu nghiệp vụ nào?"
+        knowledge: "Đánh giá đánh đổi giữa tiện ích cổng ứng dụng doanh nghiệp (app launcher) và rủi ro unsolicited assertion/login CSRF trong threat model. Nếu không thực sự cần thiết, ưu tiên tắt IdP-initiated SSO và chuyển về SP-initiated; nếu buộc phải hỗ trợ, cần áp dụng kiểm tra nghiêm ngặt chữ ký, replay cache, giới hạn lifetime ngắn và xác nhận ý định người dùng cho tác vụ nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sử dụng AuthnRequest ID và InResponseTo như thế nào để liên kết response với yêu cầu đăng nhập ban đầu?"
+        knowledge: "Hiểu cơ chế liên kết yêu cầu-phản hồi: SP sinh AuthnRequest ID ngẫu nhiên khó đoán và lưu gắn với phiên/trạng thái trình duyệt trước khi chuyển hướng; khi nhận Response, SP đối chiếu giá trị InResponseTo trong Response và SubjectConfirmationData với danh sách ID hợp lệ đang chờ và xóa ID ngay sau khi dùng để chống tái sử dụng và login CSRF."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn bảo đảm AuthnRequest có tính khó đoán, không bị giả mạo và được kiểm tra đúng theo metadata của đối tác ra sao?"
+        knowledge: "Áp dụng CSPRNG cho AuthnRequest ID để tránh đoán trước, ký số AuthnRequest khi chính sách hoặc metadata yêu cầu (WantAuthnRequestsSigned/AuthnRequestsSigned), gắn chính xác Issuer/AssertionConsumerServiceURL/Destination và bắt buộc IdP xác minh khớp toàn bộ với metadata đã đăng ký của SP để chặn tấn công chuyển hướng phản hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn giải thích vai trò của Destination, AssertionConsumerServiceURL và ACS endpoint trong việc định tuyến response như thế nào?"
+        knowledge: "Phân biệt ba thành phần định tuyến: AssertionConsumerServiceURL (hoặc Index) nằm trong AuthnRequest gợi ý nơi nhận phản hồi; ACS endpoint là URL thực tế trên SP tiếp nhận HTTP POST/Artifact; Destination là thuộc tính trên Response chỉ rõ URL đích mà IdP dự định gửi tới, giúp SP kiểm tra thông điệp không bị chuyển hướng sai chỗ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm tra Recipient và Destination ra sao để ngăn assertion hoặc response bị gửi tới endpoint không được tin cậy?"
+        knowledge: "Thực thi kiểm tra khớp chính xác (exact match hoặc whitelist chuẩn hóa chặt) tại SP: thuộc tính Destination trên Response và thuộc tính Recipient trong SubjectConfirmationData phải trùng khớp hoàn toàn với URL thực tế của ACS endpoint đang nhận request (bao gồm scheme HTTPS, host, port và path), đồng thời từ chối nếu thiếu khi binding yêu cầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xử lý thế nào khi một IdP gửi response tới ACS URL khác với URL đã đăng ký trong metadata?"
+        knowledge: "Nắm nguyên tắc bảo mật không tin cậy động URL từ thông điệp đầu vào: IdP chỉ được gửi response tới các ACS URL nằm trong allowlist của metadata SP đã xác minh, tuyệt đối không chấp nhận tùy ý AssertionConsumerServiceURL chưa đăng ký trong AuthnRequest để ngăn rò rỉ assertion ra miền kẻ tấn công; nếu có sai lệch cấu hình, phải từ chối và ghi log cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Cấu trúc Thông điệp, NameID, Attribute Mapping và Account Linking"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt Response, Assertion, Subject, NameID, Conditions, AuthnStatement và AttributeStatement trong thông điệp SAML như thế nào?"
+        knowledge: "Hiểu cấu trúc phân cấp của thông điệp SAML: Response là vỏ bọc giao thức mang Status, Issuer và một hoặc nhiều Assertion; bên trong Assertion gồm Subject (chứa NameID định danh chủ thể và SubjectConfirmation), Conditions (giới hạn thời gian và Audience), AuthnStatement (ngữ cảnh/thời điểm xác thực) và AttributeStatement (các thuộc tính người dùng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn NameID format persistent, transient hoặc email address theo mục đích liên kết tài khoản ra sao?"
+        knowledge: "Phân biệt đặc tính từng NameID format: persistent là định danh ổn định, mờ đục (opaque) và duy nhất cho cặp IdP-SP nên phù hợp liên kết tài khoản lâu dài; transient thay đổi theo từng phiên dùng cho truy cập ẩn danh/không lưu hồ sơ; emailAddress dễ đọc nhưng có rủi ro khi người dùng đổi email hoặc email bị tái cấp phát cho người khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xử lý thế nào khi email trong assertion thay đổi nhưng định danh ổn định của người dùng vẫn giữ nguyên?"
+        knowledge: "Áp dụng nguyên tắc tách biệt khóa định danh bất biến (immutable subject identifier như persistent NameID, objectGUID hoặc immutable ID) khỏi thuộc tính liên lạc có thể thay đổi như email. Khi email đổi, hệ thống tìm tài khoản qua khóa bất biến rồi cập nhật thuộc tính hồ sơ theo quy tắc kiểm soát, tránh tạo nhầm tài khoản mới hoặc cắt đứt quyền truy cập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế account linking để tránh liên kết nhầm hai tài khoản có cùng email hoặc thuộc hai tenant khác nhau như thế nào?"
+        knowledge: "Vận dụng cơ chế định danh ghép phạm vi (scoped identity): khóa liên kết phải kết hợp (IdP EntityID / Tenant ID, Subject NameID bất biến) thay vì đối chiếu trần theo địa chỉ email. Tránh tự động gộp (auto-link) tài khoản nội bộ có sẵn chỉ dựa trên email chưa xác minh quyền sở hữu nhằm ngăn lỗ hổng chiếm đoạt tài khoản chéo tổ chức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định thuộc tính nào được phép dùng làm định danh chính và thuộc tính nào chỉ nên dùng cho hiển thị hoặc nghiệp vụ ra sao?"
+        knowledge: "Phân loại thuộc tính theo tính ổn định và tính duy nhất được IdP bảo đảm: chỉ dùng định danh bất biến, duy nhất trong phạm vi tenant/IdP làm khóa chính xác định tài khoản; các thuộc tính như tên hiển thị, số điện thoại hay phòng ban chỉ dùng phục vụ hiển thị hoặc logic nghiệp vụ phụ trợ vì chúng có thể trùng lặp hoặc bị người dùng tự sửa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xây dựng quy tắc mapping attribute từ IdP sang hồ sơ nội bộ như thế nào để tránh tin cậy quá mức vào dữ liệu do đối tác cung cấp?"
+        knowledge: "Áp dụng mô hình phòng thủ ranh giới tin cậy: chỉ chấp nhận danh sách thuộc tính trong allowlist đã thỏa thuận theo từng IdP, chuẩn hóa và kiểm tra hợp lệ dữ liệu (canonicalization, format validation, độ dài) trước khi ghi vào hồ sơ nội bộ, đồng thời giới hạn quyền ghi đè để IdP đối tác không thể tự gán các thuộc tính hệ thống nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm soát việc ánh xạ group, role và entitlement từ assertion sang quyền truy cập theo nguyên tắc least privilege ra sao?"
+        knowledge: "Thực thi ánh xạ phân quyền chặt chẽ dựa trên allowlist và scope theo từng IdP: chỉ ánh xạ các group/role cụ thể mà đối tác được phép quản lý sang vai trò nội bộ tương ứng (tránh tin cậy mù quáng mọi tên role gửi lên), đặt mặc định từ chối khi thiếu ánh xạ và kiểm tra tách biệt quyền quản trị hệ thống khỏi dữ liệu bên ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xử lý thuộc tính bị thiếu, trùng lặp, sai kiểu hoặc vượt kích thước mong đợi trong assertion như thế nào?"
+        knowledge: "Vận dụng kiểm tra schema và ràng buộc nghiệp vụ nghiêm ngặt (fail-closed): từ chối xác thực nếu thiếu thuộc tính định danh bắt buộc; xử lý rõ ràng thuộc tính đa giá trị/trùng lặp (không tự ý lấy phần tử đầu/cuối gây nhập nhằng); kiểm tra kiểu dữ liệu, tập ký tự và giới hạn kích thước nhằm tránh tràn bộ đệm, lỗi lưu trữ hoặc tiêm dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Chữ ký XML, Mã hóa Assertion và An toàn Khóa"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế quy trình xác minh chữ ký XML của SAML response và assertion như thế nào để chỉ chấp nhận chữ ký từ khóa đã tin cậy?"
+        knowledge: "Nắm quy trình xác minh XML Signature an toàn: xác định Issuer trước -> tra cứu tập chứng thư signing đáng tin cậy từ metadata của đúng Issuer đó -> xác minh chữ ký bằng chính khóa công khai từ trust store/metadata (không lấy mù quáng từ chữ ký) -> kiểm tra phạm vi phần tử được ký và từ chối mọi thuật toán yếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt trường hợp response được ký, assertion được ký và cả hai cùng được ký; SP cần xác định đối tượng nào đã được bảo vệ ra sao?"
+        knowledge: "Hiểu rõ phạm vi bảo vệ chữ ký trong SAML: ký ở Response bảo vệ toàn bộ thông điệp bao gồm Status và Assertion bên trong; ký ở Assertion chỉ bảo vệ Assertion đó (Response bên ngoài có thể bị thay đổi nếu không ký); ký cả hai bảo vệ toàn diện cả giao thức lẫn dữ liệu danh tính. SP phải kiểm tra đúng đối tượng đã xác minh chữ ký theo chính sách yêu cầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn bảo đảm SP chỉ sử dụng đúng assertion element đã được xác minh chữ ký như thế nào?"
+        knowledge: "Áp dụng nguyên tắc chỉ trích xuất dữ liệu từ nút XML (hoặc bản sao đã canonicalize/trích xuất trực tiếp từ Reference URI) đã vượt qua kiểm tra chữ ký số, thay vì xác minh chữ ký trên một nhánh rồi truy vấn lại toàn bộ tài liệu bằng XPath lỏng lẻo như tìm thẻ Assertion đầu tiên không ràng buộc vị trí."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn giải thích XML Signature Wrapping attack và cách kiểm tra cấu trúc XML để ngăn việc ứng dụng đọc assertion khác với assertion đã ký ra sao?"
+        knowledge: "Hiểu bản chất XML Signature Wrapping (XSW): kẻ tấn công giữ nguyên Assertion đã ký hợp lệ ở một vị trí ẩn/phụ (như Extensions) để vượt qua bước kiểm tra chữ ký, đồng thời chèn một Assertion giả mạo không ký ở vị trí chính để logic ứng dụng đọc nhầm. Phòng vệ bằng cách kiểm tra schema nghiêm ngặt, chỉ cho phép số lượng phần tử đúng chuẩn, kiểm tra Reference URI trỏ đúng phần tử gốc dự kiến và chỉ đọc dữ liệu từ phần tử đã xác minh chữ ký."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn canonicalization và signature transform an toàn như thế nào để tránh khác biệt diễn giải giữa các parser?"
+        knowledge: "Nắm vai trò của Exclusive XML Canonicalization (exc-c14n) trong chữ ký SAML để bảo đảm biểu diễn byte nhất quán bất chấp ngữ cảnh namespace bên ngoài; kiểm soát chặt danh sách Transform được phép (chỉ cho phép enveloped-signature và c14n chuẩn, chặn XSLT hoặc các transform tùy ý gây RCE/DoS hoặc sai lệch nội dung được ký)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá rủi ro khi đối tác còn dùng thuật toán chữ ký yếu hoặc đã lỗi thời, và xây dựng kế hoạch loại bỏ ra sao?"
+        knowledge: "Nhận diện rủi ro đụng độ băm và phá vỡ chữ ký từ các thuật toán yếu như SHA-1 hoặc khóa RSA quá ngắn; cấu hình allowlist thuật toán hiện đại (như RSA-SHA256/ECDSA-SHA256) trên SP, thống kê đối tác còn dùng thuật toán cũ qua log, đặt lộ trình nâng cấp có thời hạn và từ chối chấp nhận thuật toán yếu sau hạn chót."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xử lý KeyInfo trong XML Signature như thế nào để không vô tình tin một khóa do chính thông điệp không đáng tin cậy cung cấp?"
+        knowledge: "Nắm nguyên tắc bất biến: phần tử KeyInfo nằm bên trong thông điệp SAML do bên ngoài gửi tới là dữ liệu chưa được tin cậy, chỉ được dùng như gợi ý chọn khóa (hint) để đối chiếu với danh sách khóa công khai đã cấu hình sẵn trong metadata của Issuer; tuyệt đối không dùng trực tiếp khóa trong KeyInfo để xác minh chữ ký."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế chính sách mã hóa assertion khi thông tin định danh hoặc thuộc tính nhạy cảm đi qua trình duyệt như thế nào?"
+        knowledge: "Áp dụng XML Encryption (EncryptedAssertion) khi assertion đi qua kênh front-channel chứa thuộc tính nhạy cảm hoặc khi yêu cầu bảo mật không để trình duyệt/proxy trung gian đọc được nội dung; sử dụng khóa công khai mã hóa của SP trong metadata kết hợp thuật toán mã hóa hiện đại (như AES-GCM, RSA-OAEP)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt mục đích và thứ tự xử lý giữa ký và mã hóa assertion, đồng thời đánh giá tác động khi giải mã thất bại ra sao?"
+        knowledge: "Hiểu nguyên tắc Sign-then-Encrypt: IdP ký Assertion trước để bảo đảm tính toàn vẹn và nguồn gốc, sau đó mới mã hóa thành EncryptedAssertion để bảo mật nội dung; tại SP phải giải mã trước rồi mới xác minh chữ ký. Lỗi giải mã cần xử lý thất bại an toàn (fail-closed) và không trả về thông báo lỗi chi tiết giúp kẻ tấn công thăm dò kiểu padding oracle."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn quản lý chứng thư mã hóa riêng với chứng thư ký như thế nào để giới hạn phạm vi ảnh hưởng khi một khóa bị lộ?"
+        knowledge: "Tuân thủ nguyên tắc tách khóa theo mục đích mật mã (key separation): gán KeyDescriptor use=\"signing\" và use=\"encryption\" bằng hai cặp khóa/chứng thư riêng biệt; việc này giúp hạn chế tác động khi một khóa bị lộ (lộ khóa giải mã không làm mất khả năng chống giả mạo chữ ký, và ngược lại) đồng thời cho phép xoay vòng độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Xác minh Response, Conditions, Thời hạn và Chống Replay"
+    questions:
+      - index: 0
+        question: "Bạn xác minh Issuer của response và assertion như thế nào khi một SP liên kết với nhiều IdP?"
+        knowledge: "Kiểm tra khớp chính xác giá trị Issuer ở cả cấp Response và cấp Assertion với EntityID của IdP đã cấu hình trong metadata, đồng thời bảo đảm sử dụng đúng khóa ký thuộc về chính IdP đó và khớp với ngữ cảnh yêu cầu ban đầu (nếu là SP-initiated) để tránh nhầm lẫn cross-IdP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm tra StatusCode của SAML response ra sao và xử lý các trạng thái lỗi hoặc trạng thái phụ như thế nào?"
+        knowledge: "Hiểu cấu trúc Status và StatusCode (top-level và nested sub-status) trong SAML Response: chỉ tiếp tục xử lý Assertion khi mã trạng thái chính là Success; mọi trạng thái khác (Requester, Responder, AuthnFailed, NoPassive...) phải từ chối đăng nhập, ghi log chi tiết nội bộ và hiển thị thông báo chung an toàn cho người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác minh Conditions, NotBefore và NotOnOrAfter như thế nào để kiểm soát thời gian hiệu lực của assertion?"
+        knowledge: "Nắm quy tắc đánh giá cửa sổ hiệu lực thời gian trong Conditions: thời điểm hiện tại (có tính biên độ lệch đồng hồ cho phép) phải thỏa mãn NotBefore <= now < NotOnOrAfter (lưu ý NotOnOrAfter là mốc loại trừ nghiêm ngặt). Thiếu mốc thời gian hoặc khoảng thời gian quá dài vượt ngưỡng chính sách đều phải bị coi là không hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn chọn clock skew tolerance ra sao khi các bên có sai lệch đồng hồ, và làm thế nào để tránh mở rộng cửa sổ replay quá mức?"
+        knowledge: "Cần cân bằng giữa khả năng chịu lệch đồng hồ thực tế (khi các hệ thống đồng bộ qua NTP) và rủi ro kéo dài thời gian sống hiệu lực của assertion: giữ clock skew nhỏ (thường vài chục giây đến tối đa vài phút), kết hợp đồng bộ thời gian chặt chẽ và lưu replay cache bao trùm cả khoảng NotOnOrAfter cộng skew."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra AudienceRestriction như thế nào để assertion chỉ được chấp nhận bởi đúng SP dự kiến?"
+        knowledge: "Thực thi kiểm tra AudienceRestriction/Audience trong Conditions: SP bắt buộc xác nhận EntityID (hoặc URI định danh đã đăng ký) của chính mình có mặt trong danh sách Audience của Assertion; thiếu AudienceRestriction hoặc không chứa EntityID của SP phải bị từ chối nhằm ngăn chặn tấn công chuyển tiếp assertion từ SP này sang SP khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn áp dụng các điều kiện OneTimeUse và ProxyRestriction như thế nào khi assertion có chứa những giới hạn này?"
+        knowledge: "Hiểu ngữ nghĩa các phần tử ràng buộc trong Conditions: OneTimeUse yêu cầu SP bảo đảm assertion không bao giờ được chấp nhận lại lần thứ hai và không lưu trữ để tái sử dụng; ProxyRestriction (Count và Audience) giới hạn số lần và đối tượng mà bên nhận được phép chuyển tiếp hoặc phát hành lại assertion thay mặt chủ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác minh SubjectConfirmationData, Recipient, InResponseTo và thời hạn bearer confirmation ra sao?"
+        knowledge: "Nắm quy tắc xác minh phương thức Bearer trong SubjectConfirmation: phải kiểm tra đầy đủ SubjectConfirmationData gồm Recipient khớp URL ACS hiện tại, NotOnOrAfter chưa hết hạn (chặt theo chuẩn bearer), và InResponseTo khớp với AuthnRequest ID đã phát sinh khi chạy luồng SP-initiated."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xây dựng replay cache dựa trên Assertion ID hoặc message ID như thế nào để một assertion không thể được sử dụng nhiều lần?"
+        knowledge: "Thiết kế cơ chế chống phát lại (replay protection) dùng bộ nhớ đệm tập trung (shared cache giữa mọi node SP): lưu cặp khóa duy nhất gồm Issuer và Assertion ID (cùng Response ID nếu cần) theo thao tác nguyên tử check-and-set ngay khi xác minh thành công, từ chối mọi thông điệp lặp lại ID đã tồn tại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định thời gian lưu replay cache phù hợp với cửa sổ hiệu lực assertion và độ lệch đồng hồ như thế nào?"
+        knowledge: "Áp dụng nguyên tắc TTL của mục replay cache phải lớn hơn hoặc bằng thời điểm hết hạn hiệu lực thực tế của assertion (NotOnOrAfter cộng clock skew tolerance) so với thời điểm hiện tại. Nếu xóa cache sớm hơn mốc này, kẻ tấn công có thể phát lại assertion cũ trong khi điều kiện thời gian vẫn còn hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xử lý response đến trễ, response lặp hoặc response đến sau khi phiên đăng nhập đã hết hạn ra sao?"
+        knowledge: "Thực hiện chính sách từ chối an toàn (fail-closed): response hết hạn theo NotOnOrAfter hoặc vượt tuổi phiên chờ đăng nhập phải bị hủy và yêu cầu xác thực lại từ đầu; response lặp trùng Assertion ID hoặc InResponseTo đã tiêu thụ phải bị chặn bởi replay cache và ghi nhận cảnh báo kiểm tra bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Bảo vệ RelayState, ACS Endpoint và XML Parser"
+    questions:
+      - index: 0
+        question: "Bạn bảo vệ RelayState như thế nào để duy trì điều hướng sau đăng nhập mà không tạo open redirect hoặc sửa đổi trạng thái?"
+        knowledge: "Hiểu rủi ro của tham số RelayState do trình duyệt mang qua lại dễ bị sửa đổi thành open redirect hoặc XSS. Cần dùng token mờ đục tham chiếu tới trạng thái lưu phía máy chủ (hoặc ký/MAC toàn vẹn), đồng thời luôn validate URL đích thuộc allowlist tên miền/đường dẫn nội bộ an toàn trước khi chuyển hướng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn liên kết RelayState với request hoặc phiên người dùng ban đầu như thế nào để giảm nguy cơ login CSRF?"
+        knowledge: "Áp dụng cơ chế gắn kết ngữ cảnh phiên đăng nhập (state binding): lưu giá trị ngẫu nhiên/token RelayState và AuthnRequest ID trong phiên hoặc cookie HttpOnly/SameSite của chính trình duyệt khởi tạo yêu cầu, sau đó đối chiếu khớp khi phản hồi quay về ACS để ngăn kẻ tấn công ép nạn nhân đăng nhập vào tài khoản của kẻ tấn công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân tích nguy cơ unsolicited response và login CSRF trong IdP-initiated SSO, rồi lựa chọn biện pháp giảm thiểu ra sao?"
+        knowledge: "Nhận diện kịch bản login CSRF với IdP-initiated SSO: kẻ tấn công lừa trình duyệt nạn nhân gửi SAML Response hợp lệ của kẻ tấn công tới ACS của SP vì không có kiểm tra InResponseTo. Giảm thiểu bằng cách ưu tiên tắt IdP-initiated SSO, hoặc tách luồng xác nhận danh tính trước khi ghi đè phiên hiện tại và bảo vệ các thao tác nhạy cảm bằng re-authentication."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn bảo vệ ACS endpoint trước request giả mạo, flood và thông điệp SAML có kích thước bất thường như thế nào?"
+        knowledge: "Áp dụng phòng thủ nhiều tầng tại ACS endpoint: giới hạn kích thước HTTP body/query trước khi giải mã Base64 hoặc giải nén DEFLATE (chống zip bomb), giới hạn tốc độ (rate limiting/WAF), kiểm tra sơ bộ định dạng và từ chối nhanh các request thiếu tham số bắt buộc trước khi thực hiện thao tác parse XML hay mật mã tốn CPU."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn giới hạn kích thước XML, độ sâu cây, số phần tử và thời gian parse ra sao để giảm nguy cơ denial of service?"
+        knowledge: "Hiểu rủi ro cạn kiệt tài nguyên (CPU/RAM) khi giải nén và dựng cây DOM XML từ đầu vào không tin cậy. Cần đặt ngưỡng cứng cho kích thước sau giải nén, độ sâu lồng thẻ tối đa, số lượng thuộc tính/phần tử và timeout xử lý tại tầng parser/gateway để ngăn chặn tấn công làm treo tiến trình xử lý SAML."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn cấu hình bộ phân tích XML an toàn như thế nào để vô hiệu hóa DTD, external entity và truy cập tài nguyên ngoài?"
+        knowledge: "Nắm nguyên tắc phòng chống XXE (XML External Entity) và SSRF trong bộ phân tích XML: tắt hoàn toàn xử lý DTD (disallow DOCTYPE), vô hiệu hóa general/parameter external entities, tắt nạp thực thể mạng ngoài và cấu hình resolver chặn mọi kết nối ra ngoài khi parse SAML Request/Response/Metadata."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm soát schema validation, XInclude và tải schema từ xa trong quá trình xử lý thông điệp SAML như thế nào?"
+        knowledge: "Thực hiện kiểm tra cấu trúc (XSD schema validation) chỉ bằng bộ tệp schema SAML/XMLDSig/XMLEnc lưu cục bộ đáng tin cậy thay vì tải động qua mạng (ngăn SSRF/tampering), đồng thời vô hiệu hóa XInclude để ngăn chèn tài liệu ngoài hoặc đọc tệp nội bộ trong quá trình parse."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá rủi ro XML entity expansion và các kiểu parser exhaustion khác trong endpoint SAML ra sao?"
+        knowledge: "Nhận diện các dạng tấn công khuếch đại bộ nhớ và CPU như Billion Laughs (nested entity expansion), quadratic blowup hoặc lạm dụng độ sâu namespace/comment trong XML. Đánh giá thông qua kiểm tra giới hạn entity expansion của parser (tốt nhất tắt hoàn toàn DTD/entity), đo mức tiêu thụ tài nguyên trên mỗi request và đặt giới hạn đầu vào trước khi parse."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Xử lý Lỗi, Audit Logging và Ứng phó Sự cố"
+    questions:
+      - index: 0
+        question: "Bạn bảo đảm lỗi xác minh chữ ký hoặc lỗi parse không làm lộ nội dung assertion, khóa, đường dẫn nội bộ hay chi tiết hạ tầng như thế nào?"
+        knowledge: "Áp dụng nguyên tắc xử lý lỗi an toàn (secure error handling): tách biệt thông báo hiển thị cho người dùng (mã lỗi chung kèm mã tham chiếu sự cố) với chi tiết kỹ thuật ghi nhận nội bộ; không phản hồi stack trace, cấu trúc XML thô, lý do chi tiết giúp oracle attack (như phân biệt lỗi giải mã với lỗi chữ ký) hay đường dẫn hệ thống ra HTTP response."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế logging và audit cho giao dịch SAML như thế nào để hỗ trợ điều tra mà không ghi assertion hoặc thuộc tính nhạy cảm quá mức?"
+        knowledge: "Cân bằng giữa khả năng điều tra và bảo vệ dữ liệu cá nhân/bí mật: ghi nhận các metadata giao dịch cốt lõi (thời điểm, Issuer, ACS, kết quả xác minh, mã lỗi, Message/Assertion ID, trạng thái chữ ký) thay vì dump toàn bộ raw XML assertion hay thuộc tính PII nhạy cảm ở mức log thông thường; bảo vệ tính toàn vẹn của audit log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn chọn correlation ID và dữ liệu log nào để nối một lần đăng nhập qua IdP, trình duyệt và SP mà không ghi lại bí mật?"
+        knowledge: "Vận dụng các mã định danh giao dịch chuẩn để truy vết đầu-cuối: AuthnRequest ID kết hợp InResponseTo, Assertion ID, SessionIndex và mã correlation HTTP nội bộ; chuẩn hóa thời gian (UTC) giữa IdP và SP để ghép nối luồng đăng nhập trong SIEM mà không cần ghi nhận mật khẩu, khóa phiên hay nội dung bí mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý sự cố khi signing key của IdP bị lộ như thế nào, từ xác định phạm vi ảnh hưởng đến thu hồi trust và buộc xác thực lại?"
+        knowledge: "Nắm quy trình ứng phó lộ khóa ký IdP: loại bỏ ngay khóa bị lộ khỏi trust store của toàn bộ các SP liên kết (ngăn giả mạo assertion mới), phát hành cặp khóa/metadata mới sạch, thu hồi và buộc xác thực lại toàn bộ phiên SP được tạo trong khoảng thời gian nghi lộ khóa, đồng thời rà soát audit log tìm assertion bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế quy trình ứng phó khi metadata hoặc endpoint của đối tác bị thay đổi trái phép như thế nào?"
+        knowledge: "Thực hiện quy trình ngăn chặn thay đổi tin cậy trái phép: tạm ngừng chấp nhận assertion từ đối tác bị ảnh hưởng (circuit breaker), khôi phục về bản metadata đã xác minh chữ ký/checksum gần nhất, xác minh lại ngoài luồng với đối tác để kiểm tra dấu hiệu xâm nhập hạ tầng và rà soát mọi phiên đăng nhập phát sinh từ thời điểm metadata thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Quản lý Đa IdP và Định tuyến Tenant"
+    questions:
+      - index: 0
+        question: "Bạn quản lý trust với nhiều IdP trong một SP ra sao để tránh nhầm issuer, dùng nhầm khóa hoặc chấp nhận assertion từ tenant khác?"
+        knowledge: "Áp dụng mô hình cô lập tin cậy theo từng tenant/IdP (strict tenant-IdP isolation): mỗi IdP có trust store chứng thư ký, danh sách thuộc tính ánh xạ và cấu hình EntityID riêng biệt; khi xác minh phải ràng buộc chặt cặp (Tenant ngữ cảnh, Issuer, Signing Key) và kiểm tra quyền sở hữu miền người dùng để chặn tấn công cross-tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế tenant discovery và lựa chọn IdP như thế nào để người dùng không thể tự ý chuyển sang một identity provider ngoài dự kiến?"
+        knowledge: "Bảo đảm cơ chế Home Realm Discovery an toàn: ánh xạ cố định miền email/tổ chức hoặc subdomain riêng với đúng IdP đã đăng ký phía máy chủ, không để tham số chọn IdP từ client ghi đè ngữ cảnh tenant, đồng thời kiểm tra lại ở bước callback ACS rằng Issuer trong Assertion thuộc đúng tenant đã khởi tạo yêu cầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xử lý thay đổi domain, đổi EntityID hoặc hợp nhất tổ chức ở phía IdP như thế nào để không chiếm đoạt liên kết tài khoản hiện hữu?"
+        knowledge: "Quản trị thay đổi liên kết danh tính có kiểm soát: yêu cầu xác minh quyền sở hữu miền mới và phê duyệt quản trị trước khi cập nhật mapping domain/EntityID; thực hiện di chuyển định danh bằng bảng ánh xạ chuyển đổi rõ ràng kết hợp xác nhận lại người dùng khi gộp tenant nhằm ngăn chặn kẻ sở hữu miền cũ/mới chiếm đoạt tài khoản có sẵn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Single Logout (SLO) và Quản lý Phiên Sau SSO"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế SAML Single Logout (SLO) và phân biệt luồng front-channel với back-channel như thế nào?"
+        knowledge: "Hiểu cơ chế điều phối phiên của SAML Single Logout: IdP đóng vai trò trung tâm thông báo LogoutRequest tới từng SP trong phiên SSO. Front-channel SLO chuyển tiếp qua trình duyệt người dùng (dễ bị đứt quãng nếu đóng tab hoặc chặn cookie bên thứ ba); Back-channel SLO gọi trực tiếp máy chủ tới máy chủ (SOAP/HTTPS) đáng tin cậy hơn nhưng đòi hỏi kết nối mạng trực tiếp và quản lý trạng thái phiên phía server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xử lý tình huống một SP không nhận được LogoutRequest hoặc LogoutResponse trong quy trình SLO ra sao?"
+        knowledge: "Nhận thức giới hạn cố hữu của SLO phân tán và thiết kế biện pháp bù trừ: luôn hủy phiên cục bộ của SP khởi tạo và phiên IdP trước (tránh để trạng thái chưa đăng xuất tại nguồn), cấu hình timeout hợp lý cho các SP con, sử dụng kết hợp thời gian sống phiên ngắn/refresh kiểm tra và ghi nhận cảnh báo trạng thái đăng xuất không hoàn tất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định phạm vi logout khi một người dùng có nhiều phiên, nhiều SP hoặc nhiều trình duyệt như thế nào?"
+        knowledge: "Hiểu vai trò của SessionIndex và NameID trong việc khoanh vùng phiên đăng xuất: LogoutRequest chứa SessionIndex cụ thể chỉ chấm dứt phiên SSO tương ứng trên các SP tham gia phiên đó trong cùng trình duyệt, còn muốn thu hồi toàn cục trên mọi thiết bị/trình duyệt cần cơ chế hủy phiên toàn tài khoản ở tầng quản lý phiên IdP và SP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác minh chữ ký, Issuer, Destination và SessionIndex trong LogoutRequest như thế nào trước khi kết thúc phiên?"
+        knowledge: "Áp dụng xác minh nghiêm ngặt cho LogoutRequest (và LogoutResponse) tương tự thông điệp đăng nhập để chống DoS ép đăng xuất (forced logout CSRF): bắt buộc xác minh chữ ký số bằng khóa tin cậy của đối tác, kiểm tra Issuer, Destination khớp SLO endpoint, tính hợp lệ thời gian và đối chiếu SessionIndex/NameID thuộc phiên đang tồn tại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xử lý lỗi logout một phần như thế nào để người dùng hiểu trạng thái phiên còn tồn tại ở IdP hoặc SP nào?"
+        knowledge: "Hiểu mã trạng thái PartialLogout trong SAML SLO: khi một hoặc vài SP không phản hồi/lỗi đăng xuất, hệ thống không được báo đăng xuất thành công hoàn toàn mà phải thông báo rõ ràng cho người dùng biết có thể vẫn còn phiên mở tại ứng dụng khác và khuyến nghị đóng trình duyệt, đồng thời ghi log kiểm toán để xử lý ngoại lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn quyết định thời điểm tạo phiên cục bộ và thời điểm cấp quyền truy cập sau khi assertion đã được xác minh như thế nào?"
+        knowledge: "Thực thi nguyên tắc kiểm soát hoàn tất mới cấp phiên: chỉ khởi tạo session identifier mới (kèm thuộc tính HttpOnly, Secure, SameSite) và ánh xạ quyền sau khi toàn bộ chuỗi xác minh mật mã, Conditions, SubjectConfirmation, replay check và account linking thành công 100%, tuyệt đối không tạo phiên tạm có quyền trước khi xác minh xong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn diễn giải AuthnInstant và SessionNotOnOrAfter như thế nào khi quyết định thời hạn phiên xác thực và phiên cục bộ của SP?"
+        knowledge: "Phân biệt hai mốc thời gian phiên: AuthnInstant cho biết thời điểm người dùng thực sự xác thực tại IdP (hữu ích để kiểm tra độ mới của xác thực đối với thao tác nhạy cảm), còn SessionNotOnOrAfter trong AuthnStatement gợi ý/ràng buộc thời hạn tối đa của phiên tại SP nhằm tránh phiên SP tồn tại vượt quá vòng đời phiên tại IdP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn bảo vệ phiên SP sau SSO bằng timeout, thu hồi, xoay session identifier và kiểm soát liên kết với phiên IdP ra sao?"
+        knowledge: "Vận dụng quản lý phiên an toàn sau xác thực: tái tạo session ID mới ngay tại thời điểm hoàn tất SSO (chống session fixation), áp đặt idle timeout và absolute timeout hợp lý, hỗ trợ thu hồi phiên chủ động khi đổi quyền/khóa tài khoản và cân nhắc xác thực lại định kỳ với IdP đối với ứng dụng độ nhạy cảm cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Step-up Authentication, ForceAuthn và Mức độ Đảm bảo (Assurance)"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế quy trình step-up authentication hoặc ForceAuthn khi tài nguyên yêu cầu mức xác thực cao hơn như thế nào?"
+        knowledge: "Hiểu cách SP yêu cầu nâng mức xác thực khi truy cập chức năng nhạy cảm: phát hành AuthnRequest mới tới IdP với ForceAuthn=\"true\" (buộc xác thực lại) và RequestedAuthnContext chỉ định AuthnContextClassRef mức cao hơn (như MFA), rồi xác minh assertion trả về đáp ứng đúng ngữ cảnh trước khi mở khóa tác vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt ForceAuthn và IsPassive, đồng thời xác định trường hợp nào phù hợp với từng yêu cầu nghiệp vụ?"
+        knowledge: "Phân biệt hai cờ điều khiển tương tác trong AuthnRequest: ForceAuthn=\"true\" bắt buộc IdP xác thực trực tiếp lại người dùng dù đang có phiên SSO (dùng cho step-up hoặc thao tác rủi ro cao); IsPassive=\"true\" cấm IdP hiển thị giao diện tương tác và trả lỗi nếu người dùng chưa có phiên hợp lệ (dùng để kiểm tra phiên ngầm)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xử lý AuthnContextClassRef như thế nào để SP đánh giá mức độ xác thực mà IdP tuyên bố?"
+        knowledge: "Nắm vai trò của AuthnContextClassRef trong AuthnStatement: IdP tuyên bố phương thức xác thực đã dùng (như mật khẩu, MFA, smartcard/FIDO). SP cần so sánh giá trị nhận được với bảng mức đảm bảo (assurance policy) đã thống nhất từ trước và từ chối nếu không đạt mức tối thiểu, tránh chấp nhận mù quáng mọi giá trị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác minh yêu cầu MFA hoặc mức assurance trong assertion ra sao thay vì chỉ dựa vào việc người dùng đã đăng nhập thành công?"
+        knowledge: "Thực thi kiểm tra ngữ cảnh xác thực tại SP: ngoài xác minh chữ ký và định danh, SP phải kiểm tra cụ thể AuthnContextClassRef (hoặc thuộc tính AMR/assurance đã ký kết) và AuthnInstant đủ mới để bảo đảm MFA thực sự đã diễn ra, không để lỗ hổng đăng nhập bằng phiên một yếu tố cũ vượt qua yêu cầu bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Kiểm thử Bảo mật, Giám sát và Quản trị Vận hành SAML"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng kiểm thử liên thông giữa các IdP và SP khác nhau như thế nào để phát hiện khác biệt binding, chữ ký, NameID và attribute?"
+        knowledge: "Thiết kế ma trận kiểm thử liên thông (interoperability testing) giữa các triển khai IdP/SP khác nhau về chuẩn: kiểm tra tương thích HTTP Redirect/POST, vị trí chữ ký (Response và/hoặc Assertion), thuật toán băm/ký, định dạng NameID, tên/kiểu thuộc tính trả về, giải mã assertion và luồng SLO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm thử các trường hợp assertion hết hạn, sai audience, sai recipient, issuer không khớp, chữ ký sai và replay như thế nào?"
+        knowledge: "Xây dựng bộ kiểm thử phủ định tự động (negative security testing) tại ACS: gửi các thông điệp cố tình sai lệch từng điều kiện đơn lẻ (NotOnOrAfter quá hạn, Audience trỏ SP khác, Recipient/Destination lệch URL, Issuer giả, chữ ký bị sửa đổi 1 byte, gửi lại cùng Assertion ID lần hai) để xác nhận SP đều từ chối dứt khoát (fail-closed)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế kiểm thử bảo mật cho XML Signature Wrapping, RelayState manipulation, XXE, request tampering và login CSRF ra sao?"
+        knowledge: "Vận dụng kỹ thuật kiểm thử xâm nhập đặc thù SAML: thử các biến thể XSW (chèn Assertion giả trước/sau hoặc trong Extensions cùng Assertion đã ký), chèn DOCTYPE/entity XXE, sửa tham số RelayState thành URL ngoài, thay đổi AuthnRequest/InResponseTo và phát unsolicited response để kiểm chứng phòng tuyến parser và kiểm soát trạng thái."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn quản lý thay đổi cấu hình SAML theo môi trường như thế nào để tránh dùng nhầm EntityID, ACS URL hoặc chứng thư giữa staging và production?"
+        knowledge: "Áp dụng kỷ luật tách biệt cấu hình theo môi trường: sử dụng EntityID, tên miền ACS, chứng thư ký/mã hóa và IdP hoàn toàn tách biệt giữa dev/staging/production (tuyệt đối không dùng chung khóa production ở môi trường thử nghiệm), quản lý cấu hình qua mã hóa/pipeline có bước kiểm tra chéo tự động trước khi phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá mức độ sẵn sàng của liên kết SAML khi IdP ngừng hoạt động, metadata không truy cập được hoặc chứng thư sắp hết hạn ra sao?"
+        knowledge: "Đánh giá tính bền vững vận hành liên kết danh tính: sử dụng bản sao metadata được cache cục bộ có kiểm soát khi nguồn tạm gián đoạn, thiết lập cảnh báo sớm ngày hết hạn chứng thư ký/mã hóa ở cả hai phía, xây dựng quy trình khôi phục/truy cập quản trị dự phòng (break-glass) độc lập với SSO khi IdP gặp sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xây dựng giám sát cho tỷ lệ đăng nhập thành công, lỗi chữ ký, assertion hết hạn, replay bị chặn và lỗi SLO như thế nào?"
+        knowledge: "Thiết lập chỉ số quan sát và cảnh báo bất thường cho giao dịch SAML: theo dõi tỷ lệ đăng nhập thành công/thất bại theo từng IdP, đột biến lỗi xác minh chữ ký hoặc sai Audience/Recipient (dấu hiệu cấu hình lệch hoặc dò quét), lỗi assertion hết hạn (chỉ dấu lệch đồng hồ), lượt chặn replay và tỷ lệ lỗi SLO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định tiêu chí chấp nhận một tích hợp SAML mới và bằng chứng cần lưu để kiểm toán quan hệ tin cậy ra sao?"
+        knowledge: "Xây dựng checklist nghiệm thu bảo mật trước go-live: hoàn tất trao đổi và xác minh metadata/chứng thư ngoài luồng, vượt qua bộ kiểm thử chức năng và kiểm thử phủ định (chữ ký, replay, XXE, XSW, RelayState), thống nhất attribute/least-privilege mapping, kèm lưu trữ biên bản phê duyệt, metadata ban đầu và kết quả kiểm thử phục vụ kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn rà soát định kỳ quyền truy cập, attribute mapping, chứng thư và đối tác liên kết như thế nào để loại bỏ cấu hình không còn cần thiết?"
+        knowledge: "Thực hiện quản trị vòng đời liên kết danh tính định kỳ: kiểm kê các đối tác/IdP đang hoạt động, rà soát tần suất đăng nhập thực tế để vô hiệu hóa các liên kết không còn sử dụng, đối chiếu lại quy tắc ánh xạ role/attribute theo nguyên tắc tối thiểu và kiểm tra lịch thay thế chứng thư sắp hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []

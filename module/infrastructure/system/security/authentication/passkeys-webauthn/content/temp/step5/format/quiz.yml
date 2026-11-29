@@ -1,0 +1,733 @@
+quiz:
+  - groupID: 1
+    groupName: "Nền tảng Passkey, FIDO2/WebAuthn, RP ID, Origin và Ceremony"
+    questions:
+      - index: 0
+        question: "Passkey trong hệ thống đăng nhập hiện đại là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một mật khẩu dài được lưu trong secure cookie và tự đồng bộ giữa các trình duyệt."
+            explanation: "Sai. Passkey không phải mật khẩu dạng chuỗi bí mật dùng chung lưu trong cookie; nó là cặp khóa bất đối xứng FIDO2/WebAuthn mà private key không bao giờ gửi lên máy chủ."
+          - id: "B"
+            answer: "Credential khóa công khai gắn RP, dùng xác thực không cần password."
+            explanation: "Đúng. Passkey là credential khóa công khai chuẩn FIDO2/WebAuthn được ràng buộc với Relying Party (RP), cho phép xác thực không mật khẩu thông qua chữ ký số."
+          - id: "C"
+            answer: "Một mã OTP cố định do authenticator tạo và gửi cho máy chủ mỗi lần đăng nhập."
+            explanation: "Sai. OTP cố định hay mã dùng một lần truyền thống là bí mật chia sẻ (shared secret) dễ bị phishing, không phải cơ chế chữ ký thử thách bất đối xứng của passkey."
+          - id: "D"
+            answer: "Một chứng chỉ TLS của website được cài trên thiết bị người dùng."
+            explanation: "Sai. Chứng chỉ TLS của website dùng để trình duyệt xác thực máy chủ, không phải credential khóa công khai của người dùng gắn với RP trong WebAuthn."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Trong xác thực bằng public-key, máy chủ thường lưu thành phần nào của credential?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Credential ID và public key tương ứng để xác minh assertion."
+            explanation: "Đúng. Máy chủ (Relying Party) lưu Credential ID để định danh khóa và public key để xác minh chữ ký assertion do authenticator tạo ra ở các lần đăng nhập sau."
+          - id: "B"
+            answer: "Private key của authenticator để máy chủ tự ký challenge về sau."
+            explanation: "Sai. Private key luôn nằm an toàn bên trong authenticator (hoặc trình quản lý passkey) và không bao giờ được gửi tới hay lưu trên máy chủ RP."
+          - id: "C"
+            answer: "Mã PIN hoặc dữ liệu sinh trắc học dùng để mở khóa authenticator."
+            explanation: "Sai. Mã PIN và dữ liệu sinh trắc học chỉ phục vụ xác minh người dùng cục bộ (User Verification) trên thiết bị, tuyệt đối không gửi lên máy chủ."
+          - id: "D"
+            answer: "Bản sao toàn bộ secure element để có thể khôi phục credential."
+            explanation: "Sai. Secure element là phần cứng bảo mật trên thiết bị người dùng; máy chủ RP không lưu bản sao secure element."
+        correctAnswerId: "A"
+      - index: 2
+        question: "FIDO2 gồm những thành phần tiêu chuẩn chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "TLS cho trình duyệt và OAuth cho giao tiếp giữa authenticator với máy chủ."
+            explanation: "Sai. TLS bảo mật kênh truyền vận chuyển và OAuth là giao thức ủy quyền; chúng không phải hai thành phần chuẩn cốt lõi định nghĩa kiến trúc FIDO2."
+          - id: "B"
+            answer: "JWT cho credential và TOTP cho giao tiếp giữa client với authenticator."
+            explanation: "Sai. JWT là định dạng token và TOTP là thuật toán OTP theo thời gian; cả hai không thuộc cặp giao thức chuẩn của FIDO2."
+          - id: "C"
+            answer: "SAML đảm nhiệm web API còn LDAP truyền dữ liệu giữa client và authenticator."
+            explanation: "Sai. SAML và LDAP là chuẩn liên kết danh tính và thư mục doanh nghiệp, không phải Web API hay giao thức giao tiếp với authenticator trong FIDO2."
+          - id: "D"
+            answer: "WebAuthn cho tương tác web và CTAP cho giao tiếp client với authenticator."
+            explanation: "Đúng. Kiến trúc FIDO2 kết hợp chuẩn WebAuthn (API phía web giữa RP, trình duyệt và platform) với CTAP/CTAP2 (giao thức giữa client và roaming authenticator)."
+        correctAnswerId: "D"
+      - index: 3
+        question: "RP ID trong WebAuthn xác định phạm vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên miền định danh của relying party mà credential được ràng buộc."
+            explanation: "Đúng. RP ID là tên miền hợp lệ (như example.com hoặc subdomain phù hợp) xác định ranh giới phạm vi mà credential được tạo và phép sử dụng."
+          - id: "B"
+            answer: "URL đầy đủ gồm scheme, port và path của từng trang đăng nhập."
+            explanation: "Sai. RP ID chỉ là định danh tên miền, không bao gồm scheme (https://), số port hay đường dẫn URL cụ thể."
+          - id: "C"
+            answer: "Địa chỉ IP của authenticator được dùng trong lần đăng ký đầu tiên."
+            explanation: "Sai. Authenticator không dùng địa chỉ IP làm RP ID cố định; WebAuthn ràng buộc credential theo tên miền RP ID hợp lệ trên HTTPS."
+          - id: "D"
+            answer: "Tên hiển thị của ứng dụng mà người dùng chọn khi tạo passkey."
+            explanation: "Sai. Tên hiển thị (`rp.name`) chỉ phục vụ hiển thị cho người dùng dễ nhận biết trong giao diện, không dùng để ràng buộc bảo mật phạm vi credential."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Origin của một WebAuthn request được biểu diễn bằng thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Scheme, hostname và port của trang khởi tạo WebAuthn."
+            explanation: "Đúng. Trong mô hình bảo mật Web và `clientDataJSON`, origin là bộ ba scheme, hostname và port của trang web khởi tạo lời gọi WebAuthn."
+          - id: "B"
+            answer: "Chỉ hostname đã bỏ scheme, port và mọi subdomain."
+            explanation: "Sai. Nếu thiếu scheme và port thì không xác định được origin đầy đủ theo Web Origin specification (ví dụ phân biệt HTTP/HTTPS hay cổng khác nhau)."
+          - id: "C"
+            answer: "RP ID, credential ID và public key được lưu ở máy chủ."
+            explanation: "Sai. RP ID, credential ID và public key là thuộc tính của credential và relying party, không phải origin của HTTP request."
+          - id: "D"
+            answer: "Địa chỉ IP của máy chủ DNS phân giải tên relying party."
+            explanation: "Sai. Địa chỉ IP phân giải DNS không phản ánh origin logic dùng để trình duyệt và server kiểm tra chống phishing."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Challenge trong registration hoặc authentication ceremony nên được tạo và quản lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng một chuỗi cố định cho mỗi tài khoản để client dễ ghi nhớ."
+            explanation: "Sai. Dùng challenge cố định khiến kẻ tấn công có thể phát lại (replay) phản hồi assertion đã thu thập trước đó."
+          - id: "B"
+            answer: "Lấy timestamp hiện tại làm challenge và chấp nhận nhiều lần."
+            explanation: "Sai. Timestamp có thể dự đoán được và cho phép dùng nhiều lần sẽ vô hiệu hóa tác dụng chống tấn công replay."
+          - id: "C"
+            answer: "Để authenticator tự chọn challenge mà server không cần lưu."
+            explanation: "Sai. Challenge phải do máy chủ RP sinh ngẫu nhiên và lưu trạng thái chờ xác minh để bảo đảm tính tươi mới của ceremony."
+          - id: "D"
+            answer: "Challenge ngẫu nhiên, gắn phiên, ngắn hạn và dùng một lần."
+            explanation: "Đúng. Challenge cần đủ entropy ngẫu nhiên (CSPRNG), gắn với phiên/giao dịch cụ thể, có TTL ngắn và chỉ được dùng một lần."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Trong registration ceremony, authenticator thực hiện thao tác cốt lõi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo mật khẩu ngẫu nhiên, mã hóa bằng public key của máy chủ rồi gửi lại."
+            explanation: "Sai. Authenticator không tạo hay mã hóa mật khẩu trong quy trình WebAuthn registration."
+          - id: "B"
+            answer: "Tạo session cookie và đồng bộ cookie với mọi authenticator của người dùng."
+            explanation: "Sai. Session cookie là cơ chế quản lý phiên phía web server sau đăng nhập, không do authenticator tạo hay đồng bộ."
+          - id: "C"
+            answer: "Tạo chứng chỉ CA cho RP rồi cài root certificate lên trình duyệt."
+            explanation: "Sai. Authenticator không đóng vai trò cơ quan cấp chứng chỉ (CA) và không cài root certificate cho trình duyệt."
+          - id: "D"
+            answer: "Tạo cặp khóa gắn với RP và trả credential public key cùng dữ liệu registration."
+            explanation: "Đúng. Trong registration ceremony, authenticator sinh cặp khóa bất đối xứng mới gắn với RP ID và trả về public key cùng thông tin đăng ký (attestation object, clientDataJSON)."
+        correctAnswerId: "D"
+      - index: 7
+        question: "clientDataJSON trong phản hồi WebAuthn thường chứa những trường nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Type, challenge, origin và các thông tin ngữ cảnh client liên quan."
+            explanation: "Đúng. `clientDataJSON` chứa ngữ cảnh do trình duyệt/client cung cấp gồm `type` (`webauthn.create`/`webauthn.get`), `challenge`, `origin` và các trường liên quan như `crossOrigin`."
+          - id: "B"
+            answer: "Private key, mã PIN, dữ liệu vân tay và khóa bí mật của RP."
+            explanation: "Sai. Private key, PIN hay dữ liệu sinh trắc học không bao giờ nằm trong `clientDataJSON` gửi về máy chủ."
+          - id: "C"
+            answer: "Credential ID, public key đã lưu và trạng thái thu hồi của tài khoản."
+            explanation: "Sai. Public key đã lưu và trạng thái thu hồi nằm ở cơ sở dữ liệu máy chủ RP, không nằm trong `clientDataJSON`."
+          - id: "D"
+            answer: "RP ID hash, sign counter và toàn bộ attested credential data."
+            explanation: "Sai. `rpIdHash`, `signCount` và `attestedCredentialData` thuộc cấu trúc nhị phân `authenticatorData` do authenticator tạo, không phải `clientDataJSON`."
+        correctAnswerId: "A"
+      - index: 8
+        question: "authenticatorData có thể chứa nhóm thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ username, password, email và trạng thái đăng nhập của người dùng."
+            explanation: "Sai. `authenticatorData` là cấu trúc nhị phân ở tầng FIDO/WebAuthn, không chứa username, password hay email người dùng."
+          - id: "B"
+            answer: "RP ID hash, flags, counter và credential data khi đăng ký."
+            explanation: "Đúng. `authenticatorData` chứa SHA-256 của RP ID (`rpIdHash`), byte cờ (`flags` như UP, UV, BE, BS, AT, ED), bộ đếm `signCount` và `attestedCredentialData` khi đăng ký."
+          - id: "C"
+            answer: "Origin, HTTP cookie, access token và địa chỉ IP của client."
+            explanation: "Sai. Origin nằm trong `clientDataJSON`, còn HTTP cookie, access token và IP thuộc tầng HTTP/ứng dụng chứ không thuộc `authenticatorData`."
+          - id: "D"
+            answer: "Private key, PIN và dữ liệu sinh trắc học của authenticator."
+            explanation: "Sai. Private key, PIN và dữ liệu sinh trắc học được bảo vệ nội bộ trong authenticator và không xuất vào `authenticatorData`."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Vì sao relying party cần kiểm tra `rpIdHash` trong authenticatorData?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng hash để tìm lại private key của authenticator trong server database."
+            explanation: "Sai. `rpIdHash` là giá trị băm SHA-256 của RP ID, hoàn toàn không liên quan đến việc khôi phục private key."
+          - id: "B"
+            answer: "Xác minh hash của origin thay cho kiểm tra origin trong client data."
+            explanation: "Sai. `rpIdHash` kiểm tra RP ID chứ không thay thế bước đối chiếu `origin` trong `clientDataJSON` (hai trường có vai trò bổ sung nhau)."
+          - id: "C"
+            answer: "So sánh hash với địa chỉ IP để phát hiện thiết bị giả mạo."
+            explanation: "Sai. `rpIdHash` không chứa hay ánh xạ địa chỉ IP của thiết bị."
+          - id: "D"
+            answer: "Đối chiếu hash của RP ID mong đợi để ràng buộc response với relying party."
+            explanation: "Đúng. Máy chủ RP phải băm RP ID kỳ vọng của mình bằng SHA-256 và đối chiếu với `rpIdHash` để bảo đảm chữ ký do authenticator tạo đúng cho RP này."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Assertion, Loại Authenticator, Discoverable Credential và Attestation"
+    questions:
+      - index: 0
+        question: "User Presence (UP) và User Verification (UV) khác nhau thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "UP xác minh danh tính bằng sinh trắc học; UV chỉ kiểm tra chạm nút."
+            explanation: "Sai. Ý nghĩa bị đảo ngược: chạm nút/tương tác cơ bản là UP, còn xác minh sinh trắc học/PIN cục bộ là UV."
+          - id: "B"
+            answer: "UP cho biết có tương tác hiện diện; UV cho biết đã xác minh người dùng cục bộ."
+            explanation: "Đúng. User Presence (UP) xác nhận có người thật tương tác hiện diện (như chạm khóa), còn User Verification (UV) xác nhận đã kiểm tra danh tính cục bộ (PIN, vân tay, khuôn mặt)."
+          - id: "C"
+            answer: "UP và UV đều là bằng chứng máy chủ đã xác minh tài khoản."
+            explanation: "Sai. Cả UP và UV đều do authenticator thực hiện và đánh dấu cờ ở thiết bị, không phải bằng chứng xác minh từ phía máy chủ."
+          - id: "D"
+            answer: "UP áp dụng cho đăng ký; UV chỉ được dùng cho TLS client authentication."
+            explanation: "Sai. Cả UP và UV đều áp dụng trong các ceremony WebAuthn (đăng ký và đăng nhập), không giới hạn cho TLS client authentication."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Trong authentication assertion, dữ liệu nào được ký để tạo chữ ký xác thực?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ `clientDataJSON` được ký trực tiếp, không kèm authenticator data."
+            explanation: "Sai. Nếu chỉ ký `clientDataJSON` thì dữ liệu quan trọng trong `authenticatorData` (như `rpIdHash`, flags, counter) sẽ không được bảo vệ toàn vẹn."
+          - id: "B"
+            answer: "Credential ID nối với RP ID rồi mã hóa bằng public key của server."
+            explanation: "Sai. Chữ ký assertion là ký số bằng private key của credential, không phải mã hóa bằng public key của server."
+          - id: "C"
+            answer: "`authenticatorData` nối với hash của `clientDataJSON`."
+            explanation: "Đúng. Theo đặc tả WebAuthn, authenticator tính `clientDataHash = SHA-256(clientDataJSON)` rồi dùng private key ký lên chuỗi nối `authenticatorData || clientDataHash`."
+          - id: "D"
+            answer: "Toàn bộ HTTP request và response body được ký bằng private key."
+            explanation: "Sai. Authenticator chỉ ký dữ liệu WebAuthn (`authenticatorData` và hash của `clientDataJSON`), không nhìn thấy hay ký toàn bộ HTTP body."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Credential ID và public key có vai trò khác nhau ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Credential ID là public key; public key chỉ dùng để tìm tài khoản."
+            explanation: "Sai. Credential ID là định danh tham chiếu khóa, không phải bản thân public key mật mã dùng để kiểm chứng chữ ký."
+          - id: "B"
+            answer: "Credential ID định danh credential; public key dùng xác minh chữ ký assertion."
+            explanation: "Đúng. Credential ID dùng để nhận diện và tra cứu đúng credential cần xác thực, còn public key dùng để xác minh chữ ký số trong assertion."
+          - id: "C"
+            answer: "Credential ID mã hóa private key; public key giải mã challenge."
+            explanation: "Sai. Public key dùng để verify chữ ký assertion chứ không giải mã challenge, và credential ID không mã hóa private key."
+          - id: "D"
+            answer: "Hai giá trị giống nhau và có thể dùng thay thế trong mọi bước."
+            explanation: "Sai. Hai giá trị khác nhau về cấu trúc, kích thước và chức năng nên không thể dùng thay thế cho nhau."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Platform authenticator khác roaming authenticator ở đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Platform authenticator luôn đồng bộ cloud; roaming authenticator không thể backup."
+            explanation: "Sai. Platform authenticator có thể là device-bound không đồng bộ cloud, còn một số giải pháp roaming/provider cũng có cơ chế quản lý khác nhau."
+          - id: "B"
+            answer: "Platform authenticator chỉ dùng PIN; roaming authenticator chỉ dùng sinh trắc học."
+            explanation: "Sai. Cả platform và roaming authenticator đều có thể hỗ trợ PIN hoặc sinh trắc học tùy phần cứng."
+          - id: "C"
+            answer: "Platform authenticator tích hợp thiết bị; roaming authenticator là thiết bị ngoài có thể di chuyển."
+            explanation: "Đúng. Platform authenticator được tích hợp sẵn trong thiết bị (như Secure Enclave/TPM/Windows Hello), còn roaming authenticator là thiết bị rời (security key USB/NFC/BLE hoặc điện thoại qua hybrid) có thể dùng trên nhiều máy."
+          - id: "D"
+            answer: "Platform authenticator xác thực server; roaming authenticator xác thực user."
+            explanation: "Sai. Cả hai đều đóng vai trò xác thực người dùng/thiết bị với Relying Party, không phải platform authenticator xác thực server."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Discoverable credential hỗ trợ kiểu đăng nhập nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đăng nhập bằng mật khẩu được lưu trong authenticator để tự điền."
+            explanation: "Sai. Discoverable credential (resident key) lưu cặp khóa WebAuthn và metadata tài khoản, không lưu mật khẩu để tự điền."
+          - id: "B"
+            answer: "Đăng nhập chỉ bằng chứng chỉ TLS của thiết bị, không cần RP ID."
+            explanation: "Sai. Discoverable credential vẫn gắn chặt với RP ID của Relying Party, không dựa vào chứng chỉ TLS."
+          - id: "C"
+            answer: "Đăng nhập bằng OTP được authenticator gửi qua SMS."
+            explanation: "Sai. WebAuthn không dùng SMS OTP trong cơ chế discoverable credential."
+          - id: "D"
+            answer: "Đăng nhập không cần nhập username trước khi chọn credential phù hợp."
+            explanation: "Đúng. Discoverable credential lưu thông tin định danh tài khoản (`userHandle`) trên authenticator, cho phép đăng nhập không cần nhập username trước (passwordless/usernameless flow)."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Với credential không discoverable, client thường cần dữ liệu nào để chọn credential?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Private key của credential để client chọn đúng khóa bí mật."
+            explanation: "Sai. RP không hề có private key của người dùng nên không thể gửi cho client."
+          - id: "B"
+            answer: "Credential ID được relying party cung cấp qua `allowCredentials`."
+            explanation: "Đúng. Với non-discoverable credential (server-side credential), máy chủ RP phải gửi danh sách Credential ID trong `allowCredentials` sau khi người dùng nhập username để client chọn đúng khóa."
+          - id: "C"
+            answer: "Mã PIN của authenticator để tìm credential trong mọi RP."
+            explanation: "Sai. Mã PIN dùng mở khóa thiết bị cục bộ, không dùng để tìm credential giữa các RP khi authenticator không lưu resident key."
+          - id: "D"
+            answer: "Toàn bộ danh sách credential của mọi website trên thiết bị."
+            explanation: "Sai. Vì bảo vệ quyền riêng tư và giới hạn phần cứng, client không nhận danh sách credential của mọi website khác."
+        correctAnswerId: "B"
+      - index: 6
+        question: "CTAP2 đảm nhiệm vai trò nào trong kiến trúc FIDO2?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giao thức giữa relying party và CA để phát hành certificate."
+            explanation: "Sai. CTAP2 không phải giao thức cấp chứng chỉ giữa Relying Party và Certificate Authority."
+          - id: "B"
+            answer: "Giao thức giữa trình duyệt và DNS để xác minh RP ID."
+            explanation: "Sai. Xác minh tên miền RP ID dựa trên quy tắc origin và DNS/Effective Domain của trình duyệt, không phải nhiệm vụ của CTAP2."
+          - id: "C"
+            answer: "Giao thức client-to-authenticator cho security key."
+            explanation: "Đúng. Client to Authenticator Protocol 2 (CTAP2) chuẩn hóa giao tiếp qua USB, NFC hoặc BLE giữa thiết bị client (trình duyệt/OS) và authenticator rời như security key."
+          - id: "D"
+            answer: "Giao thức đồng bộ credential giữa cloud account và máy chủ RP."
+            explanation: "Sai. Đồng bộ credential thuộc hệ sinh thái trình quản lý passkey/cloud provider, không phải chức năng của CTAP2."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Attestation trong registration có thể cung cấp thông tin gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mật khẩu gốc và danh tính dân sự đã xác minh của người dùng."
+            explanation: "Sai. Attestation không chứa mật khẩu hay giấy tờ định danh dân sự của người dùng."
+          - id: "B"
+            answer: "Quyền truy cập nghiệp vụ mà relying party phải cấp cho tài khoản."
+            explanation: "Sai. Quyền truy cập nghiệp vụ (authorization) do hệ thống ứng dụng quyết định, không do attestation statement quy định."
+          - id: "C"
+            answer: "Bằng chứng về loại hoặc nguồn authenticator theo mô hình attestation."
+            explanation: "Đúng. Attestation cung cấp bằng chứng mật mã (như AAGUID và chữ ký/chứng chỉ nhà sản xuất tùy mức attestation) về model hoặc nguồn gốc phần cứng của authenticator."
+          - id: "D"
+            answer: "Private key thô để relying party sao lưu và dùng lại."
+            explanation: "Sai. Attestation không bao giờ tiết lộ hay xuất private key của credential cho relying party."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Vì sao nhiều hệ thống chọn attestation `none` hoặc hạn chế thu thập attestation?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vì attestation luôn làm mất khả năng xác minh chữ ký assertion."
+            explanation: "Sai. Việc đặt attestation `none` hoàn toàn không ảnh hưởng tới khả năng xác minh chữ ký assertion khi đăng nhập."
+          - id: "B"
+            answer: "Vì attestation bắt buộc tiết lộ private key của authenticator."
+            explanation: "Sai. Mọi mô hình attestation chuẩn đều giữ kín private key trong authenticator."
+          - id: "C"
+            answer: "Vì `none` khiến trình duyệt tự bỏ qua origin và challenge validation."
+            explanation: "Sai. Trình duyệt và máy chủ RP vẫn bắt buộc kiểm tra đầy đủ origin và challenge bất kể attestation conveyance là `none` hay `direct`."
+          - id: "D"
+            answer: "Bảo vệ riêng tư bằng cách hạn chế attestation."
+            explanation: "Đúng. Attestation `none` tránh gửi chứng chỉ định danh model/batch thiết bị, giúp giảm nguy cơ fingerprinting thiết bị và bảo vệ quyền riêng tư người dùng."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Passkey đồng bộ, Đăng nhập liên thiết bị, Chống Phishing và Vòng đời"
+    questions:
+      - index: 0
+        question: "Cờ Backup Eligibility (BE) và Backup State (BS) biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "BE cho biết user đã xác minh; BS cho biết user đang hiện diện."
+            explanation: "Sai. UP (User Presence) và UV (User Verification) là các cờ riêng biệt khác với BE và BS."
+          - id: "B"
+            answer: "BE cho biết credential hết hạn; BS cho biết credential đã bị thu hồi."
+            explanation: "Sai. BE và BS không biểu thị trạng thái hết hạn hay thu hồi credential trên máy chủ RP."
+          - id: "C"
+            answer: "BE báo khả năng backup; BS báo trạng thái backup."
+            explanation: "Đúng. Trong `authenticatorData`, Backup Eligibility (BE) cho biết credential có đủ điều kiện được sao lưu/đồng bộ hay không (multi-device vs single-device), còn Backup State (BS) cho biết hiện tại nó đã được backup hay chưa."
+          - id: "D"
+            answer: "BE và BS lần lượt biểu thị thuật toán và độ dài khóa công khai."
+            explanation: "Sai. Thuật toán và độ dài khóa công khai được mã hóa theo chuẩn COSE trong public key credential, không nằm ở hai cờ BE/BS."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Passkey đồng bộ giữa thiết bị thường được nhận diện qua thuộc tính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi passkey đều gắn duy nhất một thiết bị và không thể đồng bộ."
+            explanation: "Sai. Multi-device passkey có thể được đồng bộ an toàn giữa các thiết bị trong cùng hệ sinh thái tài khoản cloud."
+          - id: "B"
+            answer: "Credential ID thay đổi theo từng lần assertion để xác định bản backup."
+            explanation: "Sai. Credential ID được tạo một lần khi đăng ký và giữ nguyên qua các lần đăng nhập để RP tra cứu public key."
+          - id: "C"
+            answer: "Backup flags biểu thị credential có thể backup và đang backup."
+            explanation: "Đúng. Giá trị cờ BE=1 (và BS=1 khi đã sao lưu) trong `authenticatorData` giúp RP nhận biết đây là multi-device credential đang được đồng bộ."
+          - id: "D"
+            answer: "RP ID hash cho biết passkey đã được lưu trên cloud provider nào."
+            explanation: "Sai. `rpIdHash` chỉ là SHA-256 của RP ID thuộc trang web, không chứa thông tin về cloud provider lưu passkey."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Với passkey đồng bộ, nhận định nào về private key là chính xác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khóa có thể được đồng bộ an toàn giữa thiết bị qua hệ sinh thái provider, tùy chính sách và triển khai."
+            explanation: "Đúng. Passkey đồng bộ cho phép sao lưu và đồng bộ khóa bí mật đầu cuối qua hệ sinh thái của provider (ví dụ iCloud Keychain, Google Password Manager hoặc password manager chuyên dụng) theo chính sách bảo mật của họ."
+          - id: "B"
+            answer: "Private key luôn bị khóa vĩnh viễn trong một secure element và không thể đồng bộ."
+            explanation: "Sai. Chỉ device-bound (single-device) credential mới bị khóa cứng vĩnh viễn trong một phần cứng duy nhất; synced passkey được thiết kế để đồng bộ đa thiết bị."
+          - id: "C"
+            answer: "Máy chủ RP nhận private key từ từng thiết bị để lưu trữ và đồng bộ credential."
+            explanation: "Sai. Máy chủ Relying Party không bao giờ nhận hoặc đồng bộ private key của người dùng."
+          - id: "D"
+            answer: "Mọi passkey đồng bộ đều dùng chung một private key công khai cho tất cả RP."
+            explanation: "Sai. Mỗi cặp khóa đăng ký cho từng RP và từng tài khoản đều là cặp khóa riêng biệt, không dùng chung một private key."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Đăng nhập liên thiết bị bằng điện thoại thường dùng luồng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gửi passkey qua email để thiết bị mới nhập lại credential."
+            explanation: "Sai. Gửi passkey qua email làm mất tính bảo mật và không phải giao thức chuẩn của WebAuthn."
+          - id: "B"
+            answer: "Hybrid flow để điện thoại xác thực cho thiết bị khác."
+            explanation: "Đúng. Hybrid transport (còn gọi là caBLE - Cloud-assisted BLE) cho phép điện thoại chứa passkey xác thực cho trình duyệt trên thiết bị khác ở gần thông qua quét QR và kênh liên lạc bảo mật."
+          - id: "C"
+            answer: "Sao chép cookie đăng nhập từ điện thoại sang máy tính bằng QR."
+            explanation: "Sai. Hybrid flow thực hiện xác thực WebAuthn assertion thật bằng khóa trên điện thoại rồi máy chủ mới cấp phiên cho máy tính, không sao chép cookie."
+          - id: "D"
+            answer: "Chuyển private key qua Bluetooth dưới dạng file để máy tính lưu."
+            explanation: "Sai. Private key không bao giờ được xuất ra dạng file gửi qua Bluetooth sang máy tính."
+        correctAnswerId: "B"
+      - index: 4
+        question: "QR code và Bluetooth trong hybrid authentication hỗ trợ mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thiết lập và hỗ trợ kênh liên thiết bị có xác minh proximity."
+            explanation: "Đúng. Mã QR truyền thông tin thiết lập phiên mã hóa đầu cuối và khóa công khai tạm, còn Bluetooth Low Energy (BLE) giúp xác minh khoảng cách vật lý gần (proximity) để chống tấn công phishing từ xa."
+          - id: "B"
+            answer: "Thay thế challenge server bằng mã QR tĩnh không hết hạn."
+            explanation: "Sai. Challenge vẫn do máy chủ RP sinh ngẫu nhiên ngắn hạn cho từng ceremony; mã QR chỉ dùng ghép nối phiên hybrid tạm thời."
+          - id: "C"
+            answer: "Gửi credential private key qua Bluetooth để server xác minh."
+            explanation: "Sai. Private key luôn nằm lại trong điện thoại để ký assertion, tuyệt đối không truyền sang máy khác hay server."
+          - id: "D"
+            answer: "Đồng bộ password và session cookie giữa hai thiết bị."
+            explanation: "Sai. Hybrid authentication không liên quan đến việc đồng bộ mật khẩu hay session cookie giữa hai thiết bị."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Điều gì tạo nên khả năng chống phishing của WebAuthn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Passkey luôn yêu cầu OTP thứ hai nên phishing không thể thành công."
+            explanation: "Sai. Passkey là phương thức xác thực kháng phishing tự thân ngay ở một bước (single gesture với UP/UV) mà không cần OTP SMS/TOTP bổ sung."
+          - id: "B"
+            answer: "Credential gắn RP ID và phản hồi xác thực được ràng buộc với origin hợp lệ."
+            explanation: "Đúng. Trình duyệt và authenticator ràng buộc chặt chẽ credential theo RP ID và ký lên `origin` thực tế của trang đang mở; trang phishing ở domain giả sẽ không khớp RP ID/origin nên không có chữ ký hợp lệ."
+          - id: "C"
+            answer: "TLS bảo vệ đường truyền nên mọi trang giả mạo đều bị trình duyệt chặn."
+            explanation: "Sai. Trang phishing vẫn có thể mua chứng chỉ TLS hợp lệ cho tên miền giả mạo (như examp1e.com), nên TLS đơn thuần không ngăn được phishing mật khẩu/OTP."
+          - id: "D"
+            answer: "Authenticator xác minh tên miền bằng cách đọc nội dung HTML của website."
+            explanation: "Sai. Authenticator không đọc HTML website; nó dựa vào dữ liệu chuẩn hóa `rpId` và `clientDataJSON.origin` do client (trình duyệt/OS) cung cấp."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Relying party cần xác minh gì ở phía server trước khi chấp nhận assertion?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Challenge, origin, RP ID hash, chữ ký và trạng thái credential."
+            explanation: "Đúng. Máy chủ RP phải xác minh đủ: challenge khớp phiên và chưa hết hạn/chưa dùng lại, `origin` thuộc allowlist hợp lệ, `rpIdHash` khớp RP ID, chữ ký assertion hợp lệ bằng public key đã lưu, và trạng thái credential chưa bị thu hồi."
+          - id: "B"
+            answer: "HTTP status, username hiển thị và địa chỉ IP của client."
+            explanation: "Sai. Username hiển thị, địa chỉ IP hay HTTP status không xác minh được tính hợp lệ mật mã của WebAuthn assertion."
+          - id: "C"
+            answer: "Cờ UP vì chạm authenticator chứng minh phần dữ liệu còn lại."
+            explanation: "Sai. Kiểm tra mỗi cờ UP không ngăn được replay challenge, sai origin hay giả mạo dữ liệu ký."
+          - id: "D"
+            answer: "Credential ID vì ID đã được tạo trong registration ceremony."
+            explanation: "Sai. Credential ID có thể bị kẻ tấn công quan sát hoặc gửi lại; nếu không kiểm chữ ký và challenge/origin thì bất kỳ ai biết ID đều có thể mạo danh."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Sign counter trong authenticatorData nên được diễn giải thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bắt buộc tăng đơn điệu trên mọi lần dùng, nếu không phải từ chối ngay."
+            explanation: "Sai. Nhiều passkey đồng bộ hoặc một số platform authenticator luôn đặt `signCount = 0` hoặc không tăng đồng bộ giữa các bản sao, nên chặn cứng khi không tăng sẽ khóa nhầm người dùng hợp lệ."
+          - id: "B"
+            answer: "Dùng counter như dấu hiệu bổ sung, không tuyệt đối."
+            explanation: "Đúng. Với single-device authenticator có hỗ trợ counter (> 0), việc counter không tăng có thể gợi ý thiết bị bị nhân bản (cloning), nhưng với synced passkey counter thường bằng 0 nên RP chỉ nên dùng nó như tín hiệu rủi ro bổ sung."
+          - id: "C"
+            answer: "Là số lần người dùng nhập sai PIN và phải reset khi đạt ngưỡng."
+            explanation: "Sai. Số lần nhập sai PIN được quản lý nội bộ trên security key để khóa authenticator, không phải trường `signCount` gửi về RP."
+          - id: "D"
+            answer: "Là số lần credential được backup giữa các thiết bị."
+            explanation: "Sai. `signCount` đếm số lần ký assertion (nếu authenticator hỗ trợ), không đếm số lần backup thiết bị."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Khi một người dùng có nhiều thiết bị, cách quản lý credential nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng một credential chung cho mọi thiết bị để giảm chi phí quản lý."
+            explanation: "Sai. Việc chia sẻ một private key thủ công qua các thiết bị tự phát không tuân theo mô hình mỗi thiết bị/provider có credential riêng biệt."
+          - id: "B"
+            answer: "Ghi đè public key cũ mỗi khi người dùng đăng ký thiết bị mới."
+            explanation: "Sai. Ghi đè public key cũ sẽ làm mất quyền đăng nhập của thiết bị cũ mỗi khi người dùng thêm thiết bị mới."
+          - id: "C"
+            answer: "Quản lý nhiều credential và thu hồi riêng từng thiết bị."
+            explanation: "Đúng. RP nên cho phép một tài khoản liên kết nhiều Credential ID (nhiều thiết bị hoặc security key dự phòng) kèm metadata quản lý để có thể thu hồi độc lập từng thiết bị khi bị mất."
+          - id: "D"
+            answer: "Chỉ lưu credential ID mới nhất và bỏ qua các credential còn lại."
+            explanation: "Sai. Chỉ giữ credential mới nhất vô hiệu hóa hoàn toàn lợi ích dự phòng đa thiết bị khi một máy bị hỏng hoặc mất."
+        correctAnswerId: "C"
+      - index: 9
+        question: "Khi người dùng báo mất một thiết bị có passkey, hành động nào nên được ưu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ đổi RP ID để passkey trên thiết bị mất tự mất hiệu lực."
+            explanation: "Sai. Đổi RP ID sẽ làm hỏng toàn bộ credential hiện có của mọi người dùng trên hệ thống, không phải cách xử lý mất một thiết bị."
+          - id: "B"
+            answer: "Thu hồi key của thiết bị và kiểm soát session."
+            explanation: "Đúng. Khi mất thiết bị, cần vô hiệu hóa/xóa credential gắn với thiết bị đó trên tài khoản và thu hồi ngay các session/refresh token đang hoạt động trên thiết bị mất."
+          - id: "C"
+            answer: "Xóa tài khoản người dùng vì credential không thể được thu hồi riêng."
+            explanation: "Sai. WebAuthn hỗ trợ lưu nhiều credential trên một tài khoản và thu hồi riêng từng Credential ID mà không cần xóa tài khoản."
+          - id: "D"
+            answer: "Giữ nguyên credential và chỉ đổi mật khẩu dự phòng."
+            explanation: "Sai. Nếu giữ nguyên credential của thiết bị mất, người nhặt được (hoặc có mã mở máy) vẫn có thể dùng passkey đó để đăng nhập."
+        correctAnswerId: "B"
+      - index: 10
+        question: "Khôi phục tài khoản có thể làm suy yếu bảo mật passkey trong trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi passkey dùng public-key cryptography thay vì shared secret."
+            explanation: "Sai. Sử dụng mật mã khóa công khai chính là điểm mạnh cốt lõi giúp passkey chống phishing và lộ bí mật phía server."
+          - id: "B"
+            answer: "Khi relying party kiểm tra challenge một lần và có thời hạn."
+            explanation: "Sai. Kiểm tra challenge một lần và ngắn hạn là biện pháp bảo vệ chống replay đúng đắn."
+          - id: "C"
+            answer: "Fallback recovery yếu có thể bị khai thác chiếm tài khoản."
+            explanation: "Đúng. Mức bảo mật của hệ thống bằng mắt xích yếu nhất: nếu luồng account recovery cho phép qua mặt passkey chỉ bằng email yếu, SMS hoặc KBA dễ đoán, kẻ tấn công sẽ đánh vào luồng recovery để chiếm tài khoản."
+          - id: "D"
+            answer: "Khi thiết bị mới có platform authenticator thay vì roaming key."
+            explanation: "Sai. Platform authenticator vẫn đạt chuẩn kháng phishing nếu được cấu hình và bảo vệ đúng cách."
+        correctAnswerId: "C"
+      - index: 11
+        question: "Vì sao backup passkey không đồng nghĩa với quy trình account recovery?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Backup credential khác quy trình xác minh lại quyền tài khoản."
+            explanation: "Đúng. Backup passkey giúp người dùng giữ quyền dùng credential trên thiết bị cùng hệ sinh thái cloud, còn account recovery là quy trình xác minh danh tính độc lập khi người dùng mất toàn bộ truy cập vào passkey lẫn hệ sinh thái đó."
+          - id: "B"
+            answer: "Backup và recovery đều là sao lưu private key vào máy chủ RP."
+            explanation: "Sai. Cả backup của provider lẫn recovery của RP đều không sao lưu private key vào máy chủ RP."
+          - id: "C"
+            answer: "Recovery tự động xảy ra khi browser xóa cookie đăng nhập."
+            explanation: "Sai. Xóa cookie chỉ kết thúc phiên trình duyệt; người dùng chỉ cần đăng nhập lại bằng passkey hiện có chứ không phải quy trình recovery."
+          - id: "D"
+            answer: "Backup là bước xác minh danh tính bằng giấy tờ do CA thực hiện."
+            explanation: "Sai. Backup passkey là đồng bộ khóa đã mã hóa ở provider, còn CA không thực hiện xác minh giấy tờ cho recovery người dùng cuối."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Chính sách Bảo mật, Mô hình Đe dọa, Giám sát và Kiểm thử"
+    questions:
+      - index: 0
+        question: "Khi yêu cầu UV cho thao tác nhạy cảm, relying party nên cấu hình thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Yêu cầu cờ UV theo policy cho thao tác đó và kiểm tra flag phía server."
+            explanation: "Đúng. Ở client yêu cầu `userVerification: \"required\"` cho thao tác nhạy cảm, đồng thời phía server RP bắt buộc kiểm tra bit cờ `UV` trong `authenticatorData.flags` phải bằng 1 trước khi chấp nhận."
+          - id: "B"
+            answer: "Chỉ yêu cầu UP vì mọi thao tác chạm authenticator đều xác minh danh tính."
+            explanation: "Sai. Cờ UP chỉ chứng minh có người chạm thiết bị chứ không chứng minh người đó đã vượt qua PIN hay sinh trắc học (UV)."
+          - id: "C"
+            answer: "Bỏ qua UV nếu credential ID đã tồn tại trong database."
+            explanation: "Sai. Credential ID tồn tại trong database không thay thế cho yêu cầu xác minh người dùng tại thời điểm thực hiện giao dịch nhạy cảm."
+          - id: "D"
+            answer: "Chỉ bật UV ở trình duyệt; server không cần kiểm tra authenticator data."
+            explanation: "Sai. Mọi tham số từ phía client đều có thể bị giả mạo; nếu server không kiểm tra bit cờ UV trong `authenticatorData` đã được ký thì chính sách UV không có hiệu lực bảo mật."
+        correctAnswerId: "A"
+      - index: 1
+        question: "WebAuthn được gọi trong cross-origin iframe cần lưu ý kiểm soát nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ cần CORS wildcard vì iframe có thể dùng mọi RP ID."
+            explanation: "Sai. CORS không cấp quyền cho cross-origin iframe gọi WebAuthn và iframe không được tùy tiện dùng mọi RP ID."
+          - id: "B"
+            answer: "Chỉ kiểm tra cookie third-party vì WebAuthn không chịu giới hạn iframe."
+            explanation: "Sai. Trình duyệt áp đặt hạn chế nghiêm ngặt cho WebAuthn bên trong cross-origin iframe (đặc biệt với registration và top-level origin matching)."
+          - id: "C"
+            answer: "Permissions Policy và điều kiện cho phép WebAuthn trong embedded context."
+            explanation: "Đúng. Khi nhúng WebAuthn trong cross-origin iframe, cần cấu hình header/thuộc tính `Permissions-Policy` (`publickey-credentials-get` / `publickey-credentials-create`) và tuân thủ giới hạn ngữ cảnh nhúng cùng kiểm tra `crossOrigin` / `topOrigin` phía server."
+          - id: "D"
+            answer: "Cho phép mọi iframe gọi WebAuthn nếu trang cha đã dùng HTTPS."
+            explanation: "Sai. Dùng HTTPS ở trang cha không tự động cho phép mọi iframe bên thứ ba gọi WebAuthn; trình duyệt chặn mặc định nếu thiếu Permissions Policy hợp lệ."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Vì sao relying party cần allowlist thuật toán chữ ký được hỗ trợ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để server tự chọn bất kỳ thuật toán nào client khai báo trong response."
+            explanation: "Sai. Tin theo bất kỳ thuật toán nào client khai báo sẽ mở đường cho tấn công hạ cấp thuật toán (algorithm downgrade)."
+          - id: "B"
+            answer: "Đảm bảo credential ID luôn có cùng độ dài trên mọi authenticator."
+            explanation: "Sai. Độ dài Credential ID phụ thuộc thiết kế của từng authenticator, không do allowlist thuật toán chữ ký quy định."
+          - id: "C"
+            answer: "Giúp origin và RP ID được mã hóa cùng một thuật toán."
+            explanation: "Sai. Origin và RP ID không được mã hóa bằng thuật toán chữ ký của credential."
+          - id: "D"
+            answer: "Ngăn thuật toán không mong đợi hoặc yếu được chấp nhận khi xác minh chữ ký."
+            explanation: "Đúng. Relying Party chỉ nên khai báo trong `pubKeyCredParams` và kiểm tra ở server một danh sách thuật toán an toàn đã duyệt (ví dụ ES256, EdDSA, RS256 nếu cần) để từ chối các thuật toán yếu hoặc không hỗ trợ."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Challenge đã dùng trong một ceremony cần được xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ challenge dùng lại được đến khi session đăng nhập hết hạn."
+            explanation: "Sai. Giữ challenge dùng lại đến hết phiên cho phép kẻ tấn công tái sử dụng assertion đã ký trong khoảng thời gian đó."
+          - id: "B"
+            answer: "Chấp nhận lại nếu chữ ký assertion hợp lệ và credential chưa thu hồi."
+            explanation: "Sai. Dù chữ ký toán học hợp lệ trên một challenge cũ, RP vẫn phải từ chối vì đây là hành vi replay."
+          - id: "C"
+            answer: "Đánh dấu đã tiêu thụ và từ chối replay trong các ceremony tiếp theo."
+            explanation: "Đúng. Challenge phải được xóa hoặc đánh dấu đã tiêu thụ nguyên tử ngay khi ceremony hoàn tất hoặc hết hạn để chặn mọi nỗ lực replay."
+          - id: "D"
+            answer: "Lưu challenge ở client và không cần kiểm tra phía server."
+            explanation: "Sai. Lưu và kiểm tra challenge phía client là vô nghĩa vì kẻ tấn công có thể bỏ qua logic client."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Kiểm soát nào giúp giảm rủi ro từ việc dò credential hoặc lạm dụng login endpoint?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tắt rate limit để không ảnh hưởng người dùng có nhiều thiết bị."
+            explanation: "Sai. Tắt rate limit tạo điều kiện cho tấn công brute-force, credential enumeration và làm cạn kiệt tài nguyên dịch vụ."
+          - id: "B"
+            answer: "Dùng cùng challenge cho mọi tài khoản để giảm số lần tạo ngẫu nhiên."
+            explanation: "Sai. Dùng chung một challenge cho mọi tài khoản tạo lỗ hổng replay liên tài khoản/phiên nghiêm trọng."
+          - id: "C"
+            answer: "Trả thông báo khác nhau cho từng username để dễ chẩn đoán."
+            explanation: "Sai. Trả thông báo khác nhau cho username tồn tại và không tồn tại giúp kẻ tấn công thực hiện account enumeration."
+          - id: "D"
+            answer: "Giới hạn tốc độ, phát hiện bất thường và tránh tiết lộ tài khoản tồn tại."
+            explanation: "Đúng. Kết hợp rate limiting theo IP/tài khoản, phát hiện hành vi bất thường và thiết kế luồng phản hồi trung tính (hoặc conditional UI hợp lý) giúp ngăn lạm dụng và rò rỉ danh sách tài khoản."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Attestation có chứng minh người dùng là người thật hoặc đã được định danh không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có; attestation luôn chứa danh tính pháp lý đã xác minh của chủ thể."
+            explanation: "Sai. Attestation chỉ liên quan tới phần cứng/nhà sản xuất authenticator (như model thiết bị), hoàn toàn không chứa thông tin định danh cá nhân hay pháp lý của người dùng."
+          - id: "B"
+            answer: "Attestation mô tả authenticator, không định danh dân sự user."
+            explanation: "Đúng. Attestation giúp RP kiểm chứng loại/mẫu authenticator (ví dụ kiểm tra AAGUID thuộc dòng security key được doanh nghiệp duyệt), không có chức năng KYC hay định danh dân sự người dùng."
+          - id: "C"
+            answer: "Có; CA attestation chịu trách nhiệm cấp quyền nghiệp vụ cho user."
+            explanation: "Sai. CA cấp chứng chỉ attestation cho nhà sản xuất authenticator (hoặc batch thiết bị), không cấp quyền nghiệp vụ cho người dùng cuối."
+          - id: "D"
+            answer: "Không; attestation chỉ chứng minh website đã có chứng chỉ TLS."
+            explanation: "Sai. Attestation là khái niệm xác thực nguồn gốc authenticator trong WebAuthn, khác với chứng chỉ TLS của website."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Vì sao kiểm tra origin chính xác vẫn quan trọng khi RP ID là domain cha?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "RP ID và origin luôn là hai chuỗi giống nhau ở mọi deployment."
+            explanation: "Sai. RP ID có thể là domain cha (ví dụ `example.com`) trong khi origin là một subdomain cụ thể kèm scheme và port (như `https://login.example.com`)."
+          - id: "B"
+            answer: "RP ID cha cho phép mọi origin con được chấp nhận mà không cần allowlist."
+            explanation: "Sai. RP ID cha cho phép chia sẻ credential giữa các subdomain hợp lệ, nhưng server vẫn phải đối chiếu `origin` với danh sách allowlist chính xác để tránh bị lợi dụng từ subdomain kém an toàn hoặc bị chiếm dụng."
+          - id: "C"
+            answer: "Origin chỉ cần kiểm tra khi RP ID là địa chỉ IP thay vì domain."
+            explanation: "Sai. RP ID phải là effective domain hợp lệ (không dùng địa chỉ IP thuần theo chuẩn WebAuthn), và kiểm tra `origin` luôn bắt buộc ở mọi môi trường."
+          - id: "D"
+            answer: "RP ID scope credential; origin xác định chính xác nguồn."
+            explanation: "Đúng. RP ID xác định phạm vi tên miền dùng chung credential, còn `origin` xác định chính xác nguồn gốc (scheme, host, port) đã khởi tạo yêu cầu đăng nhập để ngăn subdomain takeover hoặc origin không tin cậy."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Những sự kiện nào nên được giám sát trong vận hành passkey?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vòng đời credential, kết quả xác minh và sự kiện recovery."
+            explanation: "Đúng. Vận hành an toàn cần log và cảnh báo các sự kiện tạo/đổi tên/thu hồi passkey (credential lifecycle), thất bại khi xác minh assertion (sai origin/RP/counter bất thường) và mọi thao tác khôi phục hoặc hạ cấp xác thực."
+          - id: "B"
+            answer: "Số lần tải trang đăng nhập và thời gian phản hồi HTML."
+            explanation: "Sai. Chỉ đo lượt tải trang và tốc độ HTML không phát hiện được tấn công xác thực, dò tài khoản hay lạm dụng recovery."
+          - id: "C"
+            answer: "Số lần challenge được tạo mà bỏ qua kết quả ceremony."
+            explanation: "Sai. Chỉ đếm số challenge được tạo mà bỏ qua kết quả xác minh không cho biết lễ xác thực thành công hay bị tấn công replay/giả mạo."
+          - id: "D"
+            answer: "Phiên bản hệ điều hành và kích thước màn hình của client."
+            explanation: "Sai. Phiên bản OS và kích thước màn hình không đủ để giám sát bảo mật vòng đời passkey và phát hiện chiếm đoạt tài khoản."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Kiểm thử bảo mật passkey nên bao gồm trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đăng nhập thành công với một authenticator trên một trình duyệt."
+            explanation: "Sai. Chỉ kiểm thử happy path trên một trình duyệt bỏ sót các lỗi nghiêm trọng ở lớp kiểm tra bảo mật phía server."
+          - id: "B"
+            answer: "Giao diện autofill và tốc độ hiển thị danh sách passkey."
+            explanation: "Sai. Kiểm tra UI autofill và hiệu năng hiển thị không xác minh được các kiểm soát chống giả mạo và thu hồi credential."
+          - id: "C"
+            answer: "TLS certificate của website mà bỏ qua bước kiểm tra assertion."
+            explanation: "Sai. Bỏ qua bước kiểm tra assertion đồng nghĩa không kiểm thử đúng cơ chế cốt lõi của WebAuthn."
+          - id: "D"
+            answer: "Replay challenge, origin/RP mismatch, credential bị thu hồi và recovery yếu."
+            explanation: "Đúng. Bộ kiểm thử bảo mật passkey phải kiểm chứng các ca tiêu cực: gửi lại challenge cũ (replay), giả mạo origin hoặc RP ID không khớp, dùng credential đã thu hồi, thiếu cờ UV và các đường vòng yếu ở luồng recovery."
+        correctAnswerId: "D"

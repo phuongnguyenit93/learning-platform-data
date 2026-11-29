@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc container, namespaces, cgroups và tài nguyên"
+    questions:
+      - index: 0
+        question: "Trong cùng một máy Linux, điểm khác biệt chính về kernel giữa container và máy ảo thông dụng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Container luôn khởi động kernel riêng trước khi chạy ứng dụng."
+            explanation: "Sai vì container không boot hệ điều hành hay kernel độc lập; tiến trình trong container chạy trực tiếp trên nhân Linux của máy host."
+          - id: B
+            answer: "Container chia sẻ kernel host; máy ảo thường có kernel guest."
+            explanation: "Đúng vì container cô lập ở mức tiến trình bằng namespaces và cgroups trên cùng một kernel host, còn máy ảo chạy qua hypervisor kèm nhân hệ điều hành (guest kernel) riêng."
+          - id: C
+            answer: "Máy ảo dùng chung PID namespace với mọi tiến trình trên host."
+            explanation: "Sai vì máy ảo có hệ điều hành guest và bảng tiến trình tách biệt hoàn toàn với host, không dùng chung PID namespace của kernel host."
+          - id: D
+            answer: "Container cần hypervisor để mô phỏng thiết bị và kernel guest."
+            explanation: "Sai vì mô phỏng phần cứng và chạy guest kernel là cơ chế của máy ảo thông qua hypervisor, không phải cơ chế chạy container Linux chuẩn."
+        correctAnswerId: B
+      - index: 1
+        question: "Một tiến trình có PID 1 bên trong container nhưng PID khác khi xem từ host. Tính năng kernel nào lý giải trực tiếp điều này?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "PID namespace tạo góc nhìn và hệ thống định danh tiến trình riêng."
+            explanation: "Đúng vì PID namespace ánh xạ lại không gian định danh tiến trình: tiến trình gốc trong container thấy mình là PID 1 dù trên host nó mang một PID khác trong cây tiến trình chung."
+          - id: B
+            answer: "Mount namespace cấp ngân sách CPU và RAM cho tập tiến trình."
+            explanation: "Sai vì mount namespace cô lập cây thư mục và điểm gắn hệ thống tệp, còn việc giới hạn CPU/RAM do cgroups đảm nhiệm."
+          - id: C
+            answer: "Cgroup namespace thay đổi PID được hiển thị bên trong container."
+            explanation: "Sai vì cgroup namespace chỉ ẩn cấu trúc đường dẫn cgroup thực của host, không đánh số lại PID tiến trình."
+          - id: D
+            answer: "Network namespace đặt lại ID tiến trình theo giao diện mạng."
+            explanation: "Sai vì network namespace cô lập card mạng, địa chỉ IP, bảng định tuyến và cổng mạng, không liên quan đến đánh số PID."
+        correctAnswerId: A
+      - index: 2
+        question: "Container bị OOM kill dù host vẫn còn RAM trống; ứng dụng đã chạm ngưỡng bộ nhớ được cấp. Cơ chế nào giải thích chính xác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "PID namespace giới hạn RAM theo số tiến trình còn hoạt động."
+            explanation: "Sai vì PID namespace chỉ cô lập không gian định danh tiến trình và có giới hạn số lượng PID (qua pids cgroup), không kiểm soát mức tiêu thụ RAM."
+          - id: B
+            answer: "Memory cgroup áp hạn mức riêng và có thể kích hoạt OOM."
+            explanation: "Đúng vì memory cgroup đặt trần bộ nhớ (như memory.max) cho riêng nhóm tiến trình của container; khi chạm trần và không giải phóng được thêm trang nhớ, kernel kích hoạt cgroup OOM killer ngay cả khi host còn dư RAM."
+          - id: C
+            answer: "Image layer buộc tổng bộ nhớ sử dụng không vượt kích cỡ image."
+            explanation: "Sai vì kích cỡ image trên đĩa không giới hạn dung lượng RAM runtime mà tiến trình được phép cấp phát."
+          - id: D
+            answer: "Network namespace tự thu hồi heap khi băng thông vượt giới hạn."
+            explanation: "Sai vì network namespace quản lý ngăn xếp mạng độc lập, không kiểm soát hay thu hồi vùng nhớ heap của tiến trình."
+        correctAnswerId: B
+      - index: 3
+        question: "Tác vụ CPU-bound của container bị chậm khi chạm CPU quota nhưng không vượt memory limit. Điều gì thường xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kernel kích hoạt OOMKill ngay khi chạm giới hạn CPU."
+            explanation: "Sai vì OOMKill chỉ xảy ra khi vượt giới hạn bộ nhớ (memory cgroup), không xảy ra khi dùng hết hạn mức CPU."
+          - id: B
+            answer: "Runtime tự mở rộng số core host cấp cho container."
+            explanation: "Sai vì cgroup đặt trần cứng (CPU quota/period); runtime không tự nới giới hạn vượt quá cấu hình đã cấp."
+          - id: C
+            answer: "CPU cgroup throttling tiến trình khi dùng hết quota."
+            explanation: "Đúng vì khi container tiêu thụ hết CPU quota trong một chu kỳ CFS (period), CPU cgroup tạm dừng cấp thời gian xử lý (throttling) đến chu kỳ kế tiếp khiến tác vụ CPU-bound chậm lại."
+          - id: D
+            answer: "Writable layer chuyển dữ liệu sang disk để giảm tải CPU."
+            explanation: "Sai vì writable layer thuộc hệ thống tệp overlay của container, không tự động chuyển tính toán CPU xuống ổ đĩa."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Image, layers, Dockerfile và phân phối artifact"
+    questions:
+      - index: 0
+        question: "Một ứng dụng ghi thêm tệp trong container nhưng digest image gốc không đổi. Giải thích nào phù hợp với cơ chế layer?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Digest image chỉ tính metadata mạng nên bỏ qua nội dung tệp."
+            explanation: "Sai vì digest image là mã băm mật mã của manifest và cấu hình/digest các lớp chỉ đọc, phản ánh toàn bộ nội dung bất biến của image."
+          - id: B
+            answer: "Mọi thay đổi được ghi ngược vào registry mà không đổi digest."
+            explanation: "Sai vì registry chỉ lưu image bất biến được push lên; các thao tác ghi trong container đang chạy không tự đồng bộ ngược về registry."
+          - id: C
+            answer: "Thay đổi nằm ở writable layer của container, tách khỏi image."
+            explanation: "Đúng vì các layer của image đều là read-only và bất biến; khi container chạy, engine gắn thêm một writable layer mỏng phía trên (cơ chế copy-on-write) để chứa mọi tệp ghi mới."
+          - id: D
+            answer: "Tệp ghi mới chỉ nằm trong RAM và luôn mất khi tiến trình dừng."
+            explanation: "Sai vì trừ khi ghi vào tmpfs mount, dữ liệu trên writable layer được lưu trên hệ thống tệp của host cho tới khi xóa container (chỉ bị xóa cùng container, không phụ thuộc mỗi tiến trình dừng)."
+        correctAnswerId: C
+      - index: 1
+        question: "Build ứng dụng Go cần compiler và công cụ test, nhưng image chạy chỉ cần binary. Phương án Dockerfile nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Build trong một stage rồi copy binary sang stage runtime tối giản."
+            explanation: "Đúng vì multi-stage build tách biệt stage biên dịch (có Go SDK và công cụ test) khỏi stage chạy cuối cùng (như distroless hoặc scratch/alpine), giúp giảm mạnh kích thước image và bề mặt tấn công."
+          - id: B
+            answer: "Giữ compiler ở image chạy nhưng xóa source trước khi khởi động."
+            explanation: "Sai vì vẫn giữ nguyên Go compiler và các layer công cụ build trong image cuối, vừa nặng vừa tăng rủi ro bảo mật không cần thiết."
+          - id: C
+            answer: "Sao chép toàn bộ source và thư mục cache vào image chạy cuối."
+            explanation: "Sai vì image runtime của Go chỉ cần tệp nhị phân đã biên dịch; đưa theo source và cache làm phình dung lượng và lộ mã nguồn."
+          - id: D
+            answer: "Đổi tag image chạy thành slim để engine tự bỏ các build tool."
+            explanation: "Sai vì đổi tên tag không làm container engine tự động lọc bỏ các gói phần mềm đã cài; tag chỉ là nhãn trỏ tới manifest tương ứng."
+        correctAnswerId: A
+      - index: 2
+        question: "Dockerfile COPY toàn bộ source trước RUN cài dependencies; sửa một tệp ứng dụng làm bước cài dependencies chạy lại. Vì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Docker không cache những lệnh RUN có truy cập hệ thống tệp."
+            explanation: "Sai vì Docker vẫn cache kết quả của lệnh RUN nếu chỉ thị và toàn bộ các layer cha phía trước không thay đổi."
+          - id: B
+            answer: "Registry tự xóa cache khi phát hiện source code thay đổi."
+            explanation: "Sai vì quyết định dùng cache build diễn ra ở build engine dựa trên checksum layer đầu vào, không phải do registry xóa cache."
+          - id: C
+            answer: "Thay đổi ở lớp COPY trước đó làm mất cache của bước kế tiếp."
+            explanation: "Đúng vì build cache hoạt động theo chuỗi layer tuần tự: khi tệp trong lệnh COPY thay đổi, layer đó bị invalidate kéo theo toàn bộ các lệnh phía sau (bao gồm RUN cài dependencies) phải chạy lại."
+          - id: D
+            answer: "Docker runtime luôn build lại toàn bộ image mỗi lần container chạy."
+            explanation: "Sai vì container chạy từ image đã build sẵn chứ không kích hoạt build lại Dockerfile lúc khởi chạy."
+        correctAnswerId: C
+      - index: 3
+        question: "Một tag image trên registry có thể được trỏ sang bản build khác mà không đổi tên. Khi triển khai, cách xác định nội dung artifact nào đáng tin cậy hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dựa vào tên repository và thời gian push gần nhất."
+            explanation: "Sai vì tên repository cộng thời gian push không khóa chặt nội dung byte; bản mới được push đè vẫn thay đổi hoàn toàn mã chạy."
+          - id: B
+            answer: "Dựa vào container name được tạo ở máy triển khai."
+            explanation: "Sai vì container name chỉ là nhãn đặt cho instance đang chạy cục bộ, không xác định hay kiểm chứng được image artifact từ registry."
+          - id: C
+            answer: "Dựa vào tên nhánh Git được ghi trong thông báo release."
+            explanation: "Sai vì tên nhánh Git là tham chiếu di động giống tag và không bảo đảm các byte image được kéo từ registry khớp bản đã kiểm thử."
+          - id: D
+            answer: "Dùng digest của manifest image đã được xác minh."
+            explanation: "Đúng vì digest dạng `sha256:...` là định danh hướng nội dung (content-addressable) bất biến, bảo đảm mọi node tải đúng chính xác manifest và các layer đã kiểm chứng."
+        correctAnswerId: D
+      - index: 4
+        question: "Image chạy trên máy amd64 nhưng gặp exec format error khi chuyển sang arm64. Thông tin nào của artifact cần kiểm tra đầu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lịch healthcheck có khác nhau giữa hai máy host hay không."
+            explanation: "Sai vì healthcheck chỉ chạy định kỳ sau khi container khởi tạo; lỗi `exec format error` xảy ra ngay khi kernel không thực thi được định dạng binary của CPU khác kiến trúc."
+          - id: B
+            answer: "Volume driver có đồng bộ đường dẫn trên CPU arm64 hay không."
+            explanation: "Sai vì volume driver xử lý gắn lưu trữ, không quyết định tập lệnh CPU của tệp nhị phân trong image."
+          - id: C
+            answer: "Manifest image có biến thể phù hợp kiến trúc arm64 hay không."
+            explanation: "Đúng vì `exec format error` xuất hiện khi chạy binary biên dịch cho `linux/amd64` trên nhân CPU `arm64`; cần kiểm tra manifest list / OCI image index xem có hỗ trợ `linux/arm64` hay không."
+          - id: D
+            answer: "Bridge network có bật định tuyến cho phần cứng arm64 hay không."
+            explanation: "Sai vì cấu hình mạng bridge không liên quan đến khả năng giải mã và thực thi tệp nhị phân theo kiến trúc CPU."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Mạng và lưu trữ trong container"
+    questions:
+      - index: 0
+        question: "API và database nằm trong hai container cùng user-defined bridge; API gọi localhost:5432 nên không kết nối được database. Vì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Localhost tham chiếu network namespace của container API."
+            explanation: "Đúng vì mỗi container mặc định có network namespace và giao diện loopback (`127.0.0.1` / `localhost`) riêng, nên gọi `localhost:5432` trong container API chỉ tìm cổng ngay bên trong chính nó thay vì container database."
+          - id: B
+            answer: "Localhost mặc định trỏ tới gateway của bridge network."
+            explanation: "Sai vì `localhost` luôn trỏ vào loopback trong network namespace hiện tại của container API, không trỏ tới IP gateway của bridge network."
+          - id: C
+            answer: "Container chỉ kết nối nhau khi publish port lên host."
+            explanation: "Sai vì các container nằm cùng một user-defined bridge network giao tiếp trực tiếp với nhau qua mạng nội bộ mà không cần publish port ra host."
+          - id: D
+            answer: "Bridge network buộc service dùng địa chỉ IP của host."
+            explanation: "Sai vì user-defined bridge cung cấp DNS nội bộ tích hợp để các container gọi nhau bằng tên service/container thay vì IP của host."
+        correctAnswerId: A
+      - index: 1
+        question: "Hai container cùng user-defined bridge network cần giao tiếp cổng 5432; không muốn mở cổng database ra host. Nhận định nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ dùng được DNS service sau khi bind cổng database lên host."
+            explanation: "Sai vì DNS nội bộ của user-defined bridge hoạt động hoàn toàn trên mạng container ảo mà không phụ thuộc việc publish cổng ra máy host."
+          - id: B
+            answer: "Container phải gọi IP của host và cổng đã được publish."
+            explanation: "Sai vì đi vòng qua IP host yêu cầu mở cổng ra host, trái với mục tiêu giữ database cô lập trong mạng nội bộ."
+          - id: C
+            answer: "Cần chung namespace mạng mới truy cập được cổng database."
+            explanation: "Sai vì dùng chung network namespace chỉ là một tùy chọn đặc biệt, không bắt buộc khi hai container đã kết nối cùng user-defined bridge network."
+          - id: D
+            answer: "Container cùng bridge có thể kết nối trực tiếp qua tên và cổng nội bộ."
+            explanation: "Đúng vì Docker embedded DNS tự phân giải tên container/service trong cùng user-defined bridge sang IP nội bộ của container database ở cổng 5432 mà không cần expose cổng ra host."
+        correctAnswerId: D
+      - index: 2
+        question: "Cơ sở dữ liệu trong container cần giữ dữ liệu sau khi container bị xóa và tạo lại. Lựa chọn lưu trữ nào đáp ứng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Writable layer của container, miễn là tên container không đổi."
+            explanation: "Sai vì writable layer gắn liền với vòng đời của container cụ thể; khi xóa container cũ, writable layer cũng bị xóa theo dù tạo container mới trùng tên."
+          - id: B
+            answer: "Named volume gắn tại thư mục dữ liệu, có vòng đời riêng."
+            explanation: "Đúng vì named volume do container engine quản lý độc lập với vòng đời container, nên dữ liệu vẫn tồn tại nguyên vẹn khi xóa container cũ và gắn lại vào container mới."
+          - id: C
+            answer: "Image layer vì các lần ghi runtime tự cập nhật image gốc."
+            explanation: "Sai vì image layer là chỉ đọc (read-only) và không bao giờ lưu thay đổi dữ liệu phát sinh lúc container đang chạy."
+          - id: D
+            answer: "Tmpfs mount vì dữ liệu vẫn được giữ khi container kết thúc."
+            explanation: "Sai vì tmpfs mount chỉ lưu dữ liệu tạm thời trên bộ nhớ RAM và biến mất ngay khi container dừng hoặc bị xóa."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi bind mount thư mục mã nguồn từ host vào /app, các tệp /app được COPY vào image lúc build dường như biến mất. Vì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cache build của image bị xóa khi engine tạo bind mount."
+            explanation: "Sai vì bind mount chỉ xảy ra khi chạy container và không tác động gì tới build cache hay các layer của image gốc."
+          - id: B
+            answer: "Bind mount che nội dung sẵn có tại điểm mount trong image."
+            explanation: "Đúng vì theo ngữ nghĩa gắn hệ thống tệp Linux (mount), nội dung của thư mục nguồn từ host được gắn đè lên điểm `/app` trong container, che khuất các tệp vốn có tại `/app` của image (không giống volume rỗng có thể copy dữ liệu mồi)."
+          - id: C
+            answer: "Cgroup memory tự giải phóng file khi phát hiện mount mới."
+            explanation: "Sai vì cgroup memory chỉ quản lý giới hạn RAM/swap, không xóa hoặc ẩn tệp trên hệ thống tệp khi mount."
+          - id: D
+            answer: "Bridge network thay đổi quyền sở hữu tệp dưới đường dẫn."
+            explanation: "Sai vì bridge network xử lý tầng mạng, hoàn toàn không liên quan đến mount điểm `/app` hay quyền sở hữu tệp."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Bảo mật và vòng đời vận hành container"
+    questions:
+      - index: 0
+        question: "Một container chạy ứng dụng chỉ nghe cổng 8080 nhưng được cấp privileged và mount Docker socket; rủi ro lớn nhất là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quyền vượt nhu cầu có thể mở rộng tác động khi container bị xâm nhập."
+            explanation: "Đúng vì cờ `--privileged` vô hiệu hóa nhiều lớp cô lập thiết bị/capabilities, còn mount `/var/run/docker.sock` cho phép tạo container mới mount toàn bộ root filesystem của host, biến lỗi ở ứng dụng cổng 8080 thành nguy cơ chiếm quyền toàn máy chủ."
+          - id: B
+            answer: "Container không thể mở cổng 8080 nếu không chạy chế độ privileged."
+            explanation: "Sai vì cổng 8080 là cổng không đặc quyền (>1024), container chạy với user thường và không cần `--privileged` vẫn lắng nghe bình thường."
+          - id: C
+            answer: "Docker socket chỉ cho xem log nên không mở thêm quyền điều khiển host."
+            explanation: "Sai vì Docker socket là kênh API điều khiển toàn bộ Docker daemon với quyền root trên host, không phải giao diện chỉ đọc log."
+          - id: D
+            answer: "Network namespace sẽ vô hiệu nếu container có quyền truy cập Docker socket."
+            explanation: "Sai vì mount Docker socket không tự tắt network namespace của container hiện tại, nhưng cho phép kẻ tấn công khởi tạo container khác dùng `--net=host` hoặc kiểm soát cả host."
+        correctAnswerId: A
+      - index: 1
+        question: "Container web ngừng rất chậm khi nhận SIGTERM; shell script là PID 1 và chạy server ở tiến trình con nhưng không chuyển tiếp tín hiệu. Điểm nào cần xem xét?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Network driver có thể chặn tín hiệu từ host tới container."
+            explanation: "Sai vì tín hiệu POSIX (`SIGTERM`) được kernel gửi trực tiếp tới PID 1 trong container, không đi qua network driver."
+          - id: B
+            answer: "CPU quota thấp khiến SIGTERM không được kernel chuyển giao."
+            explanation: "Sai vì tín hiệu vẫn được gửi tới PID 1; nguyên nhân chậm là shell script làm PID 1 không chuyển tiếp `SIGTERM` xuống tiến trình con nên engine phải đợi hết grace period rồi mới gửi `SIGKILL`."
+          - id: C
+            answer: "Healthcheck có thể thay thế việc xử lý signal khi dừng container."
+            explanation: "Sai vì healthcheck chỉ kiểm tra tình trạng sống khỏe khi container đang chạy, không tham gia xử lý tắt tiến trình êm ái (graceful shutdown) khi nhận `SIGTERM`."
+          - id: D
+            answer: "Tiến trình chính cần nhận và xử lý tín hiệu dừng đúng cách."
+            explanation: "Đúng vì trong Linux PID 1 không có hành vi mặc định kết thúc với `SIGTERM` nếu không đăng ký handler; cần dùng exec form hoặc `exec` trong shell (hoặc tini/init nhỏ) để server nhận trực tiếp `SIGTERM` và thực hiện graceful shutdown."
+        correctAnswerId: D
+      - index: 2
+        question: "Container còn trạng thái Running dù ứng dụng HTTP treo, healthcheck báo unhealthy. Nhận định nào đúng về restart policy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Healthcheck lỗi luôn làm container tự restart ngay theo restart policy."
+            explanation: "Sai vì `restart` policy của Docker Engine chỉ phản ứng khi tiến trình chính của container thoát (exit), không tự restart khi trạng thái chuyển sang `unhealthy`."
+          - id: B
+            answer: "Restart policy luôn khởi tạo container mới khi HTTP healthcheck lỗi."
+            explanation: "Sai vì restart policy khởi động lại chính container khi tiến trình dừng theo điều kiện exit code, còn xử lý `unhealthy` đòi hỏi orchestrator (như Kubernetes livenessProbe) hoặc công cụ giám sát ngoài."
+          - id: C
+            answer: "Trạng thái Running bảo đảm tiến trình đang phục vụ request bình thường."
+            explanation: "Sai vì `Running` chỉ cho biết tiến trình PID 1 chưa thoát; tiến trình vẫn có thể bị deadlock, treo vòng lặp hoặc kẹt thread pool và trả lỗi."
+          - id: D
+            answer: "Unhealthy không tự kích hoạt restart với restart policy mặc định."
+            explanation: "Đúng vì Docker HEALTHCHECK chỉ cập nhật trạng thái sức khỏe của container để orchestrator hoặc load balancer kiểm tra, còn restart policy mặc định chỉ kích hoạt khi tiến trình trong container kết thúc."
+        correctAnswerId: D

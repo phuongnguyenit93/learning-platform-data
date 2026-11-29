@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Mô hình Repository (Hosted, Proxy, Group) và Maven"
+    questions:
+      - index: 0
+        question: "Nhóm phát triển muốn đẩy JAR nội bộ từ pipeline vào Nexus để đồng nghiệp dùng làm dependency Maven. Nên tạo repository nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Maven proxy, trỏ remote đến kho thư viện công khai."
+            explanation: "Sai. Repository kiểu proxy chỉ dùng để lấy và lưu đệm artifact từ kho bên ngoài (upstream), không nhận lệnh deploy/upload trực tiếp từ pipeline nội bộ."
+          - id: B
+            answer: "Maven hosted, nhận JAR do pipeline Maven xuất bản."
+            explanation: "Đúng. Maven hosted là kho lưu trữ do Nexus trực tiếp nắm giữ, hỗ trợ xuất bản (deploy) các gói JAR nội bộ và quản lý đầy đủ tọa độ cùng Maven metadata."
+          - id: C
+            answer: "Maven group, hợp nhất các kho thành URL tải chung."
+            explanation: "Sai. Repository kiểu group chỉ cung cấp URL đọc hợp nhất cho client tải về; Nexus không cho phép deploy trực tiếp artifact vào endpoint group."
+          - id: D
+            answer: "Raw hosted, lưu JAR như tệp không có Maven metadata."
+            explanation: "Sai. Raw hosted chỉ lưu tệp nhị phân thông thường theo đường dẫn tự do, thiếu tệp maven-metadata.xml và POM khiến công cụ Maven không thể phân giải phiên bản chuẩn."
+        correctAnswerId: B
+      - index: 1
+        question: "Máy build thường xuyên tải thư viện từ Maven Central. Đội muốn Nexus lấy từ nguồn đó và giữ bản tải để dùng lại. Cần cấu hình repository nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Maven hosted, để CI upload tất cả thư viện phụ thuộc."
+            explanation: "Sai. Dùng kho hosted để đẩy thủ công toàn bộ thư viện công khai rất tốn công bảo trì và không tự động lấy các dependency bắc cầu mới từ Maven Central."
+          - id: B
+            answer: "Maven group, chỉ gom các repository nội bộ hiện có."
+            explanation: "Sai. Nếu group chỉ gồm các kho nội bộ mà không có proxy trỏ ra ngoài thì Nexus sẽ không thể tự kéo thư viện từ Maven Central."
+          - id: C
+            answer: "Maven hosted, bật chính sách lưu trữ lâu cho release."
+            explanation: "Sai. Chính sách lưu trữ của kho hosted chỉ kiểm soát việc ghi đè release nội bộ, không có chức năng kết nối upstream để lấy gói từ Maven Central."
+          - id: D
+            answer: "Maven proxy, cấu hình remote URL tới Maven Central."
+            explanation: "Đúng. Maven proxy đóng vai trò bộ đệm trung gian tới remote URL của Maven Central: khi nhận yêu cầu lần đầu sẽ tải về, lưu cache cục bộ trong blob store và phục vụ lại cho các lần build sau."
+        correctAnswerId: D
+      - index: 2
+        question: "Ứng dụng dùng JAR nội bộ và dependency từ Maven Central; muốn một endpoint đọc duy nhất cho Maven client. Nexus nên cấp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một Maven hosted dành riêng cho artifact nội bộ phát hành."
+            explanation: "Sai. Kho hosted chỉ chứa artifact nội bộ, nên Maven client không thể tải các thư viện bên thứ ba từ Maven Central qua cùng endpoint đó."
+          - id: B
+            answer: "Một Maven group gồm hosted nội bộ và proxy tới Central."
+            explanation: "Đúng. Maven group gom nhiều repository thành viên (cả hosted nội bộ và proxy tới Maven Central) dưới một URL đọc duy nhất, đơn giản hóa cấu hình settings.xml của client."
+          - id: C
+            answer: "Một Maven proxy chỉ kết nối Maven Central làm upstream."
+            explanation: "Sai. Kho proxy tới Maven Central không chứa các gói JAR nội bộ do nhóm phát triển tự xuất bản."
+          - id: D
+            answer: "Hai URL khác nhau cho hosted và proxy trong cấu hình."
+            explanation: "Sai. Khai báo nhiều URL riêng lẻ buộc mọi dự án phải bảo trì nhiều khối repository trong cấu hình Maven thay vì dùng một endpoint duy nhất."
+        correctAnswerId: B
+      - index: 3
+        question: "CI chạy `mvn deploy` cho phiên bản `3.0.0-SNAPSHOT` nhưng Maven hosted dành cho release chặn upload. Cần thay đổi cấu hình nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm URL snapshot vào `repositories` để Maven tải về."
+            explanation: "Sai. Khối repositories trong Maven chỉ phục vụ tải (resolve) dependency chứ không chỉ định đích upload khi chạy mvn deploy."
+          - id: B
+            answer: "Đặt `distributionManagement` tới Maven hosted snapshot."
+            explanation: "Đúng. Nexus tách riêng hosted repository theo version policy (Release và Snapshot); cần cấu hình khối snapshotRepository trong distributionManagement trỏ tới Maven hosted có policy Snapshot."
+          - id: C
+            answer: "Thêm repository snapshot vào Maven group rồi deploy vào group."
+            explanation: "Sai. Repository kiểu group trên Nexus là chỉ đọc (read-only), không hỗ trợ thao tác upload/deploy từ Maven."
+          - id: D
+            answer: "Bật metadata cache cho proxy đang trỏ tới Maven Central."
+            explanation: "Sai. Maven proxy là kho kéo dữ liệu từ upstream bên ngoài, không dùng để nhận artifact snapshot do CI nội bộ xuất bản."
+        correctAnswerId: B
+      - index: 4
+        question: "Upstream Maven đã công bố phiên bản mới, nhưng Nexus proxy vẫn trả metadata cũ trong lúc truy vấn. Nên kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Policy ghi đè version release trên Maven hosted nội bộ."
+            explanation: "Sai. Version policy trên kho hosted chỉ áp dụng cho artifact nội bộ do đội tự deploy, không ảnh hưởng tới việc cập nhật cache từ upstream của kho proxy."
+          - id: B
+            answer: "URL deploy của Maven CI đã trỏ tới Maven group chưa."
+            explanation: "Sai. Không thể deploy vào Maven group và lỗi ở đây xảy ra khi proxy truy vấn phiên bản mới từ upstream công khai."
+          - id: C
+            answer: "Retry và cache dependency của Maven trong máy runner."
+            explanation: "Sai. Nếu bản thân Nexus proxy vẫn đang trả metadata cũ khi truy vấn thì nguyên nhân nằm ở lớp cache của Nexus proxy trước khi tới máy runner."
+          - id: D
+            answer: "TTL metadata và cơ chế làm mới cache của Maven proxy."
+            explanation: "Đúng. Proxy repository dùng tham số Metadata Max Age (TTL) để quyết định bao lâu mới kiểm tra lại upstream; nếu TTL quá lớn hoặc negative cache còn hiệu lực, cần kiểm tra TTL hoặc vô hiệu hóa/làm mới cache."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Quản lý npm, Docker Registry và Tích hợp CI/CD"
+    questions:
+      - index: 0
+        question: "Developer muốn công bố gói npm nội bộ lên Nexus để các dự án khác cài bằng npm. Địa chỉ publish nên trỏ tới đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "npm hosted có quyền ghi dành cho tài khoản phát hành."
+            explanation: "Đúng. Các gói nội bộ phải được xuất bản (npm publish) trực tiếp vào repository npm hosted kèm xác thực và quyền ghi phù hợp cho tài khoản phát hành."
+          - id: B
+            answer: "npm proxy để lấy gói từ registry công khai và lưu cache."
+            explanation: "Sai. npm proxy chỉ đọc và lưu cache gói từ registry công khai (như registry.npmjs.org), không cho phép publish gói nội bộ lên."
+          - id: C
+            answer: "npm group kết hợp các kho để client tải package."
+            explanation: "Sai. npm group là endpoint tổng hợp chỉ đọc dùng cho thao tác npm install/ci chứ không hỗ trợ lệnh npm publish."
+          - id: D
+            answer: "npm group gồm hosted đứng đầu và proxy phía sau."
+            explanation: "Sai. Dù thứ tự thành viên trong npm group đúng cho việc đọc gói, mọi lệnh publish vẫn bắt buộc phải trỏ trực tiếp tới URL của npm hosted."
+        correctAnswerId: A
+      - index: 1
+        question: "Một npm package đã được publish vào Nexus hosted theo phiên bản release. CI muốn publish nội dung khác nhưng giữ nguyên version. Cách xử lý nào giữ tính bất biến?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi đè bản cũ nếu pipeline chạy lại cùng commit."
+            explanation: "Sai. Cho phép ghi đè release khiến cùng một số phiên bản trả về mã nguồn khác nhau tùy thời điểm tải, phá vỡ tính tái lập của build và làm lệch lockfile."
+          - id: B
+            answer: "Xóa package release rồi publish lại cùng version."
+            explanation: "Sai. Xóa rồi đẩy lại cùng version vẫn thay đổi nội dung gắn với một số phiên bản đã công bố, gây sai lệch checksum integrity trên các máy đã cài hoặc cache trước đó."
+          - id: C
+            answer: "Đổi npm dist-tag nhưng vẫn publish lại cùng version."
+            explanation: "Sai. Một phiên bản npm cụ thể vẫn gắn với cùng một tarball bất kể dist-tag nào trỏ tới, nên việc đẩy lại cùng version vẫn vi phạm tính bất biến."
+          - id: D
+            answer: "Giữ bản release cũ, phát hành bản mới với version khác."
+            explanation: "Đúng. Giữ chính sách Disable Redeploy cho kho release và tăng số phiên bản (semver) khi có nội dung mới đảm bảo mọi bản build luôn truy xuất đúng artifact bất biến."
+        correctAnswerId: D
+      - index: 2
+        question: "Pipeline dùng `docker push` để xuất bản image mới lên Nexus. Repo đích phù hợp, cùng điều kiện kết nối nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Docker hosted có endpoint registry và quyền push image."
+            explanation: "Đúng. Nexus cần một Docker hosted repository đã cấu hình connector cổng/subdomain registry (và Docker Bearer Token Realm nếu cần) cùng quyền ghi cho tài khoản CI thực hiện docker push."
+          - id: B
+            answer: "Docker proxy có remote registry để cache các lần pull."
+            explanation: "Sai. Docker proxy chỉ tiếp nhận lệnh docker pull và lưu cache layer từ registry bên ngoài, không nhận lệnh docker push nội bộ."
+          - id: C
+            answer: "Docker group tổng hợp nhiều kho cho client pull image."
+            explanation: "Sai. Docker group hợp nhất nhiều kho để pull theo một endpoint; mặc định group không dùng làm đích nhận push image mới."
+          - id: D
+            answer: "Raw hosted có đường dẫn lưu trữ file tar của image."
+            explanation: "Sai. Raw hosted không cài đặt Docker Registry HTTP API V2 (manifest/blob endpoints), nên client docker push không thể làm việc trực tiếp."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "Quyền truy cập, Chính sách lưu giữ và Bảo trì Blob Store"
+    questions:
+      - index: 0
+        question: "Job CI chỉ cần đẩy image vào một Docker hosted repo. Nên cấp quyền cho tài khoản automation theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ quyền đọc và ghi cần thiết trên Docker hosted đích."
+            explanation: "Đúng. Áp dụng nguyên tắc quyền tối thiểu (least privilege) bằng cách tạo role chỉ gồm privilege read/add/edit trên đúng Docker hosted đích cho tài khoản CI."
+          - id: B
+            answer: "Quyền quản trị toàn bộ Nexus để tránh lỗi phân quyền."
+            explanation: "Sai. Cấp quyền nx-all cho tài khoản tự động hóa tạo rủi ro lớn nếu token CI bị lộ, có thể dẫn tới sửa cấu hình hoặc xóa toàn bộ kho artifact."
+          - id: C
+            answer: "Quyền quản lý tất cả Docker hosted để dùng chung token giữa các job."
+            explanation: "Sai. Dùng chung token quyền rộng cho mọi repo khiến một pipeline bị xâm nhập có thể ghi đè hoặc phá hỏng image của các dự án khác."
+          - id: D
+            answer: "Quyền xóa mọi component để xử lý trường hợp push lỗi."
+            explanation: "Sai. Quyền xóa (delete) trên tất cả component là dư thừa cho tác vụ push và dễ gây mất dữ liệu phát hành nếu script CI chạy sai."
+        correctAnswerId: A
+      - index: 1
+        question: "Kho Nexus tăng nhanh do artifact từ các pipeline thử nghiệm. Đội muốn dọn theo tuổi mà giữ nguyên release production. Nên cấu hình gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Áp cleanup policy theo tuổi cho mọi repository đang hoạt động."
+            explanation: "Sai. Áp cleanup policy cho cả các repository chứa bản release production có nguy cơ xóa nhầm phiên bản cũ vẫn đang chạy hoặc cần kiểm toán."
+          - id: B
+            answer: "Xóa trực tiếp các blob lớn trong thư mục dữ liệu Nexus."
+            explanation: "Sai. Xóa thủ công tệp trong thư mục blob store làm mất đồng bộ với metadata trong cơ sở dữ liệu Nexus, dẫn tới lỗi hỏng kho và 404 khi tải."
+          - id: C
+            answer: "Tách kho CI và áp cleanup policy cùng tác vụ dọn định kỳ."
+            explanation: "Đúng. Tách riêng repository cho artifact thử nghiệm/snapshot và gắn Cleanup Policy theo tuổi (kèm scheduled task dọn dẹp) giúp giải phóng dữ liệu tạm mà không ảnh hưởng tới kho release production."
+          - id: D
+            answer: "Giảm TTL của các proxy để xóa artifact trong hosted."
+            explanation: "Sai. TTL của kho proxy chỉ chi phối thời gian làm mới cache tải từ bên ngoài, không dọn dẹp các artifact được lưu trong kho hosted."
+        correctAnswerId: C
+      - index: 2
+        question: "Sau khi chạy cleanup policy, artifact đã bị xóa nhưng dung lượng blob store chưa giảm tương ứng. Việc bảo trì nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng dung lượng cache trên các proxy repository hiện có."
+            explanation: "Sai. Tăng dung lượng cache không giải phóng các tệp blob đã được đánh dấu xóa mềm trên đĩa."
+          - id: B
+            answer: "Chạy rebuild index cho các repository vừa cleanup xong."
+            explanation: "Sai. Rebuild index chỉ tái tạo chỉ mục tìm kiếm của repository chứ không thu hồi dung lượng vật lý của các blob đã xóa."
+          - id: C
+            answer: "Chạy tác vụ compact blob store sau khi xóa hợp lệ."
+            explanation: "Đúng. Cleanup policy trên Nexus thực hiện xóa mềm (soft delete) bằng cách đánh dấu blob không còn tham chiếu; cần chạy task Admin - Compact blob store để xóa thật các tệp này và thu hồi dung lượng đĩa."
+          - id: D
+            answer: "Đổi version policy của các repository Maven hosted."
+            explanation: "Sai. Thay đổi version policy không ảnh hưởng tới các blob đã bị xóa mềm trước đó trong blob store."
+        correctAnswerId: C
+      - index: 3
+        question: "Đội chuẩn bị kế hoạch phục hồi Nexus Repository sau sự cố mất máy chủ. Cặp dữ liệu nào cần sao lưu đồng bộ để phục hồi artifact nhất quán?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cơ sở dữ liệu Nexus và blob store ở cùng mốc nhất quán."
+            explanation: "Đúng. Metadata component/asset nằm trong cơ sở dữ liệu của Nexus còn nội dung nhị phân nằm trong blob store; hai phần phải được sao lưu đồng bộ tại cùng mốc thời gian (qua task backup DB kết hợp snapshot blob store) để tránh lệch tham chiếu khi khôi phục."
+          - id: B
+            answer: "Các log của pipeline CI và cache Maven ở máy build."
+            explanation: "Sai. Log CI và cache cục bộ trên runner không lưu đầy đủ lịch sử artifact, cấu hình quyền hay metadata kho của Nexus."
+          - id: C
+            answer: "URL của từng proxy upstream và danh sách người sử dụng."
+            explanation: "Sai. Chỉ có URL upstream và danh sách user không khôi phục được các artifact nội bộ đã phát hành trong các kho hosted."
+          - id: D
+            answer: "Tệp `.npmrc` của developer và script triển khai CI."
+            explanation: "Sai. Đây là các tệp cấu hình phía client/pipeline, không chứa dữ liệu kho lưu trữ của máy chủ Nexus."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Xử lý sự cố Xác thực, Phân phối và Reverse Proxy"
+    questions:
+      - index: 0
+        question: "CI chạy `npm ci` từ Nexus và nhận `E401`, trong khi URL registry đã đúng. Kiểm tra nào hữu ích nhất đầu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Rà phiên bản Node cục bộ và lockfile của dự án."
+            explanation: "Sai. Lỗi E401 (Unauthorized) là mã phản hồi từ máy chủ registry từ chối xác thực, không phải lỗi cú pháp lockfile hay lệch phiên bản Node."
+          - id: B
+            answer: "Rà thứ tự các thành viên npm group trong Nexus đang được dùng."
+            explanation: "Sai. Thứ tự thành viên trong npm group quyết định ưu tiên tìm kiếm gói khi nhiều kho có cùng package, không gây lỗi xác thực 401 ngay ở bước truy cập registry."
+          - id: C
+            answer: "Rà token và URL registry tương ứng trong `.npmrc`."
+            explanation: "Đúng. Lỗi E401 thường xuất phát từ việc thiếu _authToken, token hết hạn/sai hoặc đường dẫn key //host/repository/.../:_authToken trong .npmrc không khớp với URL registry (kèm kiểm tra npm Bearer Token Realm nếu cần)."
+          - id: D
+            answer: "Rà TTL của npm proxy với registry ở upstream."
+            explanation: "Sai. TTL cache của npm proxy không gây lỗi từ chối xác thực E401 giữa client CI và Nexus."
+        correctAnswerId: C
+      - index: 1
+        question: "Pipeline `docker login` thành công nhưng `docker push` tới Nexus nhận HTTP 403. Điều nào cần kiểm tra trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kích thước các layer và dung lượng bộ nhớ của client."
+            explanation: "Sai. Nếu quá giới hạn kích thước tại proxy sẽ trả HTTP 413 chứ không phải HTTP 403 Forbidden (từ chối quyền)."
+          - id: B
+            answer: "TTL cache trên Docker proxy trỏ tới registry upstream."
+            explanation: "Sai. Docker proxy không liên quan tới thao tác docker push vào kho hosted."
+          - id: C
+            answer: "Quyền add/edit trên Docker hosted mà pipeline đang push."
+            explanation: "Đúng. Đăng nhập thành công chứng tỏ xác thực (401) đã qua, còn HTTP 403 là lỗi phân quyền (authorization): tài khoản CI thiếu privilege add/edit trên Docker hosted đích (hoặc đang đẩy nhầm vào endpoint group/proxy chỉ đọc)."
+          - id: D
+            answer: "Thứ tự thành viên Docker group được client dùng để pull."
+            explanation: "Sai. Thứ tự thành viên của Docker group ảnh hưởng đến thao tác pull chứ không kiểm soát quyền push vào Docker hosted."
+        correctAnswerId: C
+      - index: 2
+        question: "Image có trong Docker hosted nhưng client dùng Docker group để pull lại nhận 404. Mục nào nên kiểm tra đầu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "TTL trên Docker proxy đang trỏ đến registry upstream."
+            explanation: "Sai. Image đang nằm trong Docker hosted nội bộ chứ không phải proxy từ upstream, nên TTL của proxy không phải nguyên nhân trực tiếp."
+          - id: B
+            answer: "Chế độ đăng nhập anonymous trên Docker hosted đích."
+            explanation: "Sai. Nếu thiếu quyền xác thực trên endpoint thì thường trả về 401/403 chứ không phải 404 do không tìm thấy manifest trong group."
+          - id: C
+            answer: "Quyền ghi push vào endpoint Docker group đang gọi."
+            explanation: "Sai. Thao tác ở đây là docker pull (đọc image), không liên quan đến quyền ghi push."
+          - id: D
+            answer: "Thành viên của Docker group và quyền đọc image trên hosted."
+            explanation: "Đúng. Khi client pull qua Docker group mà gặp 404 dù image có trên hosted, nguyên nhân phổ biến nhất là Docker hosted đó chưa được thêm vào danh sách thành viên của Docker group (hoặc role của client thiếu quyền đọc trên repo thành viên)."
+        correctAnswerId: D
+      - index: 3
+        question: "Nexus chạy sau reverse proxy; `docker login` được nhưng push image lớn bị HTTP 413. Chỗ nào nên kiểm tra trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "TTL của Docker proxy với registry upstream bên ngoài."
+            explanation: "Sai. HTTP 413 (Payload Too Large) xảy ra khi tải lên layer image lớn, không liên quan đến cấu hình TTL của kho proxy."
+          - id: B
+            answer: "Giới hạn kích thước request tại reverse proxy trước Nexus."
+            explanation: "Đúng. Reverse proxy (như Nginx với client_max_body_size mặc định 1 MB) thường chặn các HTTP PUT/PATCH tải layer Docker lớn trước khi gói tin kịp vào Nexus và trả về lỗi 413 Request Entity Too Large."
+          - id: C
+            answer: "Thứ tự các Docker hosted nằm trong Docker group."
+            explanation: "Sai. Thứ tự thành viên trong Docker group không áp đặt giới hạn kích thước gói tin HTTP khi push."
+          - id: D
+            answer: "Quy tắc cleanup theo tuổi của các image build cũ trong Nexus."
+            explanation: "Sai. Cleanup policy chạy nền dọn artifact cũ trên kho chứ không chặn kích thước payload khi đẩy layer mới qua HTTP."
+        correctAnswerId: B

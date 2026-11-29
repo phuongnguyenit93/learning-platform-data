@@ -1,0 +1,586 @@
+quiz:
+  - groupID: 1
+    groupName: "Nguyên tắc Masking, Phân loại Trường và Rủi ro Dữ liệu Nhạy cảm"
+    questions:
+      - index: 0
+        question: "Mục tiêu chính của masking telemetry là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa mọi trường khỏi mọi tín hiệu telemetry"
+            explanation: "Xóa toàn bộ mọi trường sẽ phá hủy hoàn toàn dữ liệu quan sát (logs, traces, metrics), khiến kỹ sư không còn ngữ cảnh để điều tra sự cố."
+          - id: B
+            answer: "Tăng số nhãn để phân tích chi tiết hơn"
+            explanation: "Tăng thêm nhãn không phải mục tiêu của masking; masking tập trung che hoặc loại bỏ phần thông tin nhạy cảm đang có sẵn."
+          - id: C
+            answer: "Mã hóa metric trước khi thu thập dữ liệu"
+            explanation: "Metric không được mã hóa từng giá trị số trước lúc thu thập để tránh mất khả năng tính toán `rate`/`sum`; masking nhắm tới che PII và bí mật."
+          - id: D
+            answer: "Giảm rò rỉ nhưng giữ ngữ cảnh cần thiết"
+            explanation: "Chính xác. Masking và redaction cân bằng giữa bảo mật (che PII, token, credential) và khả năng gỡ lỗi (giữ nguyên `trace_id`, `service.name`, mã lỗi, và cấu trúc log)."
+        correctAnswerId: D
+      - index: 1
+        question: "Trước khi viết quy tắc masking, bước nào nên thực hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi tên mọi attribute theo một chuẩn"
+            explanation: "Chuẩn hóa tên trường giúp quy tắc thống nhất hơn, nhưng trước tiên vẫn phải rà soát xem trường nào chứa dữ liệu nhạy cảm và có cần giữ cho điều tra không."
+          - id: B
+            answer: "Chọn regex chung cho mọi loại payload"
+            explanation: "Áp dụng một regex mù quáng cho mọi payload dễ bỏ sót ngữ cảnh đặc thù hoặc mask nhầm các mã ID kỹ thuật (như `trace_id` hay `order_id`)."
+          - id: C
+            answer: "Xác định trường nhạy cảm và mục đích xử lý"
+            explanation: "Chính xác. Cần lập danh mục trường nhạy cảm (PII, secret, tài chính) và đối chiếu mục đích sử dụng thực tế để chọn đúng chiến lược (xóa bỏ, mask một phần hay pseudonymize)."
+          - id: D
+            answer: "Tắt các exporter chưa có dashboard"
+            explanation: "Việc có dashboard hay chưa không quyết định mức độ nhạy cảm của trường dữ liệu đang được sinh ra từ hệ thống."
+        correctAnswerId: C
+      - index: 2
+        question: "Log có header `Authorization: Bearer ...` nên được xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đưa token vào label để tiện tìm kiếm"
+            explanation: "Đưa bearer token vào label vừa làm phơi bày khóa xác thực trên mọi công cụ quan sát vừa tạo cardinality cực lớn."
+          - id: B
+            answer: "Che token trước khi log được export"
+            explanation: "Chính xác. Cần redact hoặc thay thế giá trị sau `Bearer ` (ví dụ `Bearer [REDACTED]`) tại tầng ứng dụng hoặc collector trước khi log rời máy chủ sang kho lưu trữ."
+          - id: C
+            answer: "Chỉ ẩn token trên giao diện dashboard"
+            explanation: "Chỉ che trên giao diện dashboard đồng nghĩa token nguyên vẹn vẫn nằm trong backend, bản sao lưu và có thể truy xuất qua API."
+          - id: D
+            answer: "Giữ token nếu log chỉ lưu trong nội bộ"
+            explanation: "Ngay cả kho log nội bộ cũng có nhiều kỹ sư truy cập và có nguy cơ bị xâm nhập; nguyên tắc defense-in-depth yêu cầu không bao giờ lưu secret thô vào log."
+        correctAnswerId: B
+      - index: 3
+        question: "Với log JSON có trường `customer.email`, cách che phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay toàn bộ document bằng chuỗi rỗng"
+            explanation: "Xóa toàn bộ document JSON sẽ làm mất hết thông tin sự cố như thời gian, dịch vụ, mã lỗi và trace ID đi kèm."
+          - id: B
+            answer: "Đổi tên index thay cho xử lý field"
+            explanation: "Đổi tên index lưu trữ không làm thay đổi hay che khuất giá trị email bên trong từng document."
+          - id: C
+            answer: "Mask theo đúng đường dẫn của field"
+            explanation: "Chính xác. Vì dữ liệu log đã có cấu trúc JSON, áp dụng redaction/masking đích danh vào đường dẫn `customer.email` vừa triệt tiêu chính xác PII vừa không làm ảnh hưởng các trường khác và tránh chi phí regex toàn văn."
+          - id: D
+            answer: "Chỉ lọc log khi email xuất hiện trên dashboard"
+            explanation: "Đợi email hiện lên dashboard mới lọc là quá trễ vì PII đã được ghi vào storage và snapshot."
+        correctAnswerId: C
+      - index: 4
+        question: "Pseudonymization khác anonymization ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dữ liệu giả danh không thể liên kết với cá nhân"
+            explanation: "Không thể tái liên kết tới cá nhân dưới mọi cách hợp lý mới là đặc tính của anonymization."
+          - id: B
+            answer: "Dữ liệu giả danh vẫn có thể liên kết lại"
+            explanation: "Chính xác. Pseudonymization thay định danh gốc bằng bí danh nhất quán (như HMAC hoặc token ánh xạ) để giữ khả năng tương quan log/trace theo cùng người dùng, nhưng vẫn tái định danh được nếu có bảng/khóa bổ sung."
+          - id: C
+            answer: "Dữ liệu ẩn danh luôn cần khóa giải mã riêng"
+            explanation: "Anonymization xóa hoặc tổng hợp bất khả nghịch thông tin định danh nên không dùng khóa giải mã."
+          - id: D
+            answer: "Hai cách chỉ thay đổi định dạng lưu trữ"
+            explanation: "Khác biệt cốt lõi nằm ở mức độ bảo vệ danh tính cá nhân và khả năng truy ngược lại người dùng, không phải định dạng file."
+        correctAnswerId: B
+      - index: 5
+        question: "Email băm SHA-256 vẫn có thể là dữ liệu cá nhân khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi dữ liệu được xuất qua giao thức TLS"
+            explanation: "TLS bảo vệ kênh truyền mạng, không làm thay đổi bản chất dữ liệu băm được lưu ở hệ thống đích."
+          - id: B
+            answer: "Khi chuỗi băm được lưu trong file nhị phân"
+            explanation: "Lưu dưới dạng văn bản hay nhị phân đều giữ nguyên giá trị băm SHA-256 có thể đối chiếu lại."
+          - id: C
+            answer: "Khi salt được đặt trong tên dashboard"
+            explanation: "Công khai salt trên tên dashboard khiến bất kỳ ai cũng có thể tính lại hash để dò email gốc."
+          - id: D
+            answer: "Khi vẫn dò hoặc liên kết được với người dùng"
+            explanation: "Chính xác. Nếu hash không có secret salt/HMAC bảo mật hoặc đối chiếu được qua danh sách email sẵn có (rainbow/dictionary attack), chuỗi SHA-256 vẫn có thể liên kết tới đúng cá nhân."
+        correctAnswerId: D
+      - index: 6
+        question: "Giá trị nào nên được xem là secret trong telemetry?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên service không chứa thông tin cá nhân"
+            explanation: "Tên service (`order-service`) là nhãn định danh kỹ thuật công khai nội bộ, không phải thông tin bí mật."
+          - id: B
+            answer: "Thời gian khởi động của một process"
+            explanation: "Thời gian khởi động tiến trình phục vụ theo dõi uptime/restart và không cấp quyền truy cập hệ thống."
+          - id: C
+            answer: "Access token có thể cấp quyền truy cập"
+            explanation: "Chính xác. Access token, refresh token, API key hay cookie phiên đều cho phép truy cập tài nguyên thay mặt chủ thể nên bắt buộc phải mask hoàn toàn khỏi telemetry."
+          - id: D
+            answer: "Mã HTTP 503 của một response"
+            explanation: "Mã trạng thái 503 phản ánh tình trạng sẵn sàng của dịch vụ, không phải dữ liệu xác thực bí mật."
+        correctAnswerId: C
+      - index: 7
+        question: "Log toàn bộ request body có nguy cơ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn làm mất timestamp gốc của sự kiện"
+            explanation: "Ghi thêm trường body không làm mất timestamp sự kiện trong bản ghi log."
+          - id: B
+            answer: "Tự động biến mọi field thành metric label"
+            explanation: "Payload log không tự động chuyển thành metric label trên Prometheus."
+          - id: C
+            answer: "Có thể chứa PII hoặc credential ngoài ý muốn"
+            explanation: "Chính xác. Request body của API thường chứa thông tin đăng nhập, dữ liệu cá nhân, số thẻ hoặc token mà các quy tắc lọc đơn giản ở header không bao quát hết."
+          - id: D
+            answer: "Ngăn collector gửi dữ liệu bằng OTLP"
+            explanation: "Collector vẫn truyền tải payload lớn qua OTLP bình thường; rủi ro thực sự là làm phát tán bí mật và tăng chi phí lưu trữ."
+        correctAnswerId: C
+      - index: 8
+        question: "Vì sao tránh đưa user ID hoặc email vào metric label?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Làm counter tự đổi thành gauge khi scrape"
+            explanation: "Các nhãn gắn vào metric không làm thay đổi kiểu dữ liệu (`Counter` hay `Gauge`) của meter."
+          - id: B
+            answer: "Tăng cardinality và có thể lộ định danh"
+            explanation: "Chính xác. Thêm `userId` hay `email` vào metric label làm bùng nổ số lượng time series trong Prometheus/OTel và làm lộ thông tin cá nhân ra endpoint metrics dùng chung."
+          - id: C
+            answer: "Khiến Prometheus không thể lưu timestamp"
+            explanation: "Prometheus vẫn lưu timestamp của mẫu bình thường, nhưng chi phí bộ nhớ chỉ mục sẽ tăng vọt khi có nhiều nhãn giá trị duy nhất."
+          - id: D
+            answer: "Làm histogram mất các bucket tích lũy"
+            explanation: "Các bucket tích lũy (`le`) vẫn được sinh ra nhưng bị nhân bội số series theo từng cá nhân."
+        correctAnswerId: B
+      - index: 9
+        question: "Trace attribute nào cần xem xét kỹ trước khi export?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên operation span ổn định theo quy ước"
+            explanation: "Tên operation chuẩn hóa (ví dụ `POST /payments`) có tập giá trị hữu hạn và không chứa thông tin cá nhân."
+          - id: B
+            answer: "Tên service và môi trường đã chuẩn hóa"
+            explanation: "Các resource attributes như `service.name` hay `deployment.environment` là siêu dữ liệu hạ tầng an toàn để gom nhóm trace."
+          - id: C
+            answer: "Query string có token hoặc dữ liệu cá nhân"
+            explanation: "Chính xác. Các thuộc tính như `url.query` hoặc `url.full` trên span HTTP dễ mang theo `token`, `otp`, `email` hoặc tham số tìm kiếm nhạy cảm nếu không được sanitize trước khi export."
+          - id: D
+            answer: "Mã trạng thái HTTP chuẩn của response"
+            explanation: "Mã HTTP chuẩn (200, 404, 500...) là chỉ dấu kỹ thuật cần thiết để phát hiện lỗi và không chứa dữ liệu nhạy cảm."
+        correctAnswerId: C
+      - index: 10
+        question: "Profiles có thể lộ thông tin nhạy cảm qua thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tổng thời lượng của span đã kết thúc"
+            explanation: "Tổng thời lượng span thuộc dữ liệu tracing chứ không phải dữ liệu chi tiết bên trong continuous profiling."
+          - id: B
+            answer: "Tên metric và đơn vị đo đã chuẩn hóa"
+            explanation: "Tên metric và đơn vị đo là thông tin tổng hợp của hệ metrics, không nằm trong stack sample của profile."
+          - id: C
+            answer: "Số mẫu CPU được lấy trong mỗi giây"
+            explanation: "Tần suất lấy mẫu CPU chỉ là cấu hình tần số profiler, không làm lộ nội dung dữ liệu hay tên hàm nội bộ."
+          - id: D
+            answer: "Tên hàm, source path hoặc stack context"
+            explanation: "Chính xác. Profiling có thể chứa tên hàm/gói nội bộ, đường dẫn thư mục mã nguồn (source path) hoặc các nhãn ngữ cảnh (custom profiling labels) dễ vô tình gắn thông tin khách hàng/nghiệp vụ."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Áp dụng Masking, Redaction trong OpenTelemetry và Bảo mật Truyền tải"
+    questions:
+      - index: 0
+        question: "OpenTelemetry Collector pipeline thường gồm thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sampler, dashboard và index template"
+            explanation: "Dashboard và index template là thành phần ở backend lưu trữ/hiển thị (như Kibana/Elasticsearch), không phải cấu trúc pipeline của OpenTelemetry Collector."
+          - id: B
+            answer: "Agent, shard và data view"
+            explanation: "Shard và data view thuộc hệ Elastic Stack chứ không phải ba giai đoạn cấu hình pipeline của OTel Collector."
+          - id: C
+            answer: "Router, alert và retention policy"
+            explanation: "Router cảnh báo và retention policy thuộc về Alertmanager và hệ lưu trữ backend."
+          - id: D
+            answer: "Receiver, processor và exporter"
+            explanation: "Chính xác. Pipeline của OpenTelemetry Collector nhận dữ liệu qua `receivers`, thực hiện masking/redaction/lọc tại `processors`, rồi gửi tiếp qua `exporters`."
+        correctAnswerId: D
+      - index: 1
+        question: "Đặt processor loại PII trước exporter mang lại lợi ích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Loại dữ liệu nhạy cảm trước khi export"
+            explanation: "Chính xác. Đặt processor masking/redaction trước `exporters` đảm bảo mọi PII và secret được che hoặc xóa sạch ngay trong Collector trước khi dữ liệu truyền tới backend hoặc bên thứ ba."
+          - id: B
+            answer: "Backend nhận dữ liệu thô để tự quyết định lọc"
+            explanation: "Gửi dữ liệu thô qua mạng tới backend rồi mới lọc làm tăng rủi ro rò rỉ tại các bước trung gian và trong bộ đệm lưu trữ."
+          - id: C
+            answer: "Exporter tự thay đổi quyền truy cập của nguồn"
+            explanation: "Exporter chỉ gửi dữ liệu ra ngoài và không có tác động chỉnh sửa phân quyền tại ứng dụng nguồn."
+          - id: D
+            answer: "Collector bỏ qua kiểm tra cấu hình pipeline"
+            explanation: "Collector luôn kiểm tra tính hợp lệ của toàn bộ `receivers`, `processors` và `exporters` khi khởi động."
+        correctAnswerId: A
+      - index: 2
+        question: "Attributes processor thường có thể thực hiện thao tác nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt thời hạn retention cho mọi index"
+            explanation: "Cấu hình retention thuộc hệ thống lưu trữ đích (như Elasticsearch ILM hoặc Loki retention), không phải tính năng của `attributesprocessor`."
+          - id: B
+            answer: "Xóa hoặc sửa attribute theo policy"
+            explanation: "Chính xác. `attributesprocessor` hỗ trợ các hành động `delete`, `hash`, `update`, `upsert` hoặc `extract` trên khóa attribute để che hoặc loại bỏ trường nhạy cảm theo quy tắc."
+          - id: C
+            answer: "Mã hóa ổ đĩa lưu trữ của backend"
+            explanation: "Mã hóa ổ đĩa lưu trữ (encryption at rest) là lớp bảo vệ hạ tầng ở backend, không do `attributesprocessor` thực hiện."
+          - id: D
+            answer: "Cấp role cho người dùng Kibana"
+            explanation: "Phân quyền RBAC cho người dùng thuộc về nền tảng bảo mật của backend hiển thị."
+        correctAnswerId: B
+      - index: 3
+        question: "OTTL trong transform processor phù hợp với mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo dashboard theo từng giá trị attribute"
+            explanation: "Dựng dashboard là công việc của giao diện trực quan hóa (Grafana/Kibana), không phải ngôn ngữ OTTL."
+          - id: B
+            answer: "Phục hồi dữ liệu đã bị xóa khỏi backend"
+            explanation: "OTTL chỉ biến đổi dữ liệu đang chảy qua Collector pipeline, không thể khôi phục dữ liệu đã xóa ở backend."
+          - id: C
+            answer: "Đổi hoặc xóa telemetry theo điều kiện"
+            explanation: "Chính xác. OTTL (OpenTelemetry Transformation Language) trong `transformprocessor` cung cấp các hàm như `replace_pattern`, `delete_key`, `SHA256` kèm mệnh đề `where` để che hoặc lọc dữ liệu linh hoạt theo điều kiện."
+          - id: D
+            answer: "Cấp chứng chỉ TLS cho từng receiver"
+            explanation: "Cấu hình chứng chỉ TLS nằm trong phần `tls` của receiver/exporter, không viết bằng OTTL."
+        correctAnswerId: C
+      - index: 4
+        question: "Filter processor trong Collector có thể giúp làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay thế mọi metric bằng log tương ứng"
+            explanation: "`filterprocessor` chỉ quyết định giữ hay bỏ các bản ghi telemetry, không chuyển đổi metric thành log."
+          - id: B
+            answer: "Mã hóa payload sau khi exporter gửi đi"
+            explanation: "Processor luôn chạy trước exporter và không thay thế cơ chế mã hóa đường truyền TLS."
+          - id: C
+            answer: "Loại telemetry không đạt điều kiện giữ"
+            explanation: "Chính xác. `filterprocessor` giúp drop hoàn toàn các log/span/metric không cần thiết hoặc vi phạm chính sách thu thập (như endpoint healthcheck hay payload chứa tín hiệu bị cấm) trước khi export."
+          - id: D
+            answer: "Tăng sampling rate cho mọi trace"
+            explanation: "Kiểm soát tỷ lệ lấy mẫu trace là nhiệm vụ của các sampler processor chứ không phải `filterprocessor`."
+        correctAnswerId: C
+      - index: 5
+        question: "Redaction theo allowlist có nguyên tắc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ mọi trường trừ khi backend báo lỗi"
+            explanation: "Giữ mặc định mọi trường làm tăng rủi ro bỏ sót các trường PII mới phát sinh khi ứng dụng thay đổi."
+          - id: B
+            answer: "Chỉ lọc dữ liệu sau khi người dùng truy vấn"
+            explanation: "Lọc muộn ở khâu truy vấn khiến dữ liệu gốc vẫn bị lưu trữ trên đĩa và trong các bản sao lưu."
+          - id: C
+            answer: "Chỉ áp dụng với log, bỏ qua trace và profile"
+            explanation: "Nguyên tắc allowlist cần áp dụng nhất quán cho cả log, trace attributes và profile để tránh rò rỉ chéo kênh."
+          - id: D
+            answer: "Chỉ giữ trường được cho phép rõ ràng"
+            explanation: "Chính xác. Mô hình allowlist (allowed keys) chỉ cho phép xuất những trường đã được rà soát và phê duyệt an toàn, tự động chặn các trường lạ mới thêm vào mã nguồn."
+        correctAnswerId: D
+      - index: 6
+        question: "Vì sao không nên đưa dữ liệu nhạy cảm vào OpenTelemetry Baggage?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Baggage có thể truyền tiếp qua nhiều service"
+            explanation: "Chính xác. OpenTelemetry Baggage được đính kèm vào HTTP header để lan truyền xuyên suốt toàn bộ đồ thị gọi dịch vụ hạ lưu (kể cả bên ngoài), rất dễ bị ghi lộ vào log/trace trung gian."
+          - id: B
+            answer: "Baggage không thể đi cùng trace context"
+            explanation: "Ngược lại, Baggage thường được truyền đi song song cùng trace context trên các yêu cầu phân tán."
+          - id: C
+            answer: "Baggage chỉ tồn tại trong tiến trình đầu tiên"
+            explanation: "Mục đích của Baggage là mang ngữ cảnh xuyên qua nhiều tiến trình từ đầu tới cuối luồng gọi chứ không chỉ nằm ở tiến trình đầu."
+          - id: D
+            answer: "Baggage tự động mã hóa ở mọi hop mạng"
+            explanation: "Theo đặc tả W3C Baggage, dữ liệu truyền dưới dạng chuỗi key-value thuần (chỉ được mã hóa ở lớp TLS nếu kết nối dùng HTTPS) và được các service đọc trực tiếp."
+        correctAnswerId: A
+      - index: 7
+        question: "TLS cho OTLP giữa collector và backend bảo vệ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Secret khỏi người có quyền đọc backend"
+            explanation: "TLS chỉ bảo vệ gói tin khi di chuyển qua mạng; nếu không mask trước, người có quyền đọc backend vẫn thấy toàn bộ nội dung."
+          - id: B
+            answer: "Dữ liệu khỏi retention quá dài"
+            explanation: "Retention là chính sách lưu trữ ở backend và hoàn toàn độc lập với mã hóa đường truyền TLS."
+          - id: C
+            answer: "Dữ liệu khi truyền qua mạng"
+            explanation: "Chính xác. Bật TLS/mTLS cho `otlpexporter` và `otlpreceiver` bảo vệ toàn vẹn và bí mật của luồng dữ liệu telemetry trước nguy cơ nghe lén hoặc tấn công xen giữa (MITM) trên đường mạng."
+          - id: D
+            answer: "PII khỏi việc ghi vào payload nguồn"
+            explanation: "Việc ngăn PII xuất hiện trong payload nguồn phụ thuộc vào instrumentation và processor masking/redaction."
+        correctAnswerId: C
+      - index: 8
+        question: "Mã hóa dữ liệu khi lưu có thay thế việc redaction không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có, vì mã hóa loại bỏ PII khỏi bản ghi"
+            explanation: "Encryption at rest chỉ mã hóa các tệp trên đĩa chứ không xóa PII khỏi nội dung bản ghi sau khi giải mã."
+          - id: B
+            answer: "Không; giải mã vẫn để lộ nội dung nhạy cảm"
+            explanation: "Chính xác. Bất kỳ người dùng hay dịch vụ nào có quyền truy vấn backend đều nhận được dữ liệu đã giải mã; do đó masking/redaction trước khi lưu vẫn là bắt buộc."
+          - id: C
+            answer: "Có, nếu backend hỗ trợ tìm kiếm toàn văn"
+            explanation: "Tìm kiếm toàn văn đòi hỏi backend phải lập chỉ mục giá trị đã giải mã, nên PII và secret vẫn tồn tại ở dạng đọc được."
+          - id: D
+            answer: "Không, nhưng chỉ cần redaction với metric"
+            explanation: "Log và trace chứa nhiều trường tự do và chuỗi văn bản hơn metric nên càng cần phải thực hiện redaction nghiêm ngặt."
+        correctAnswerId: B
+      - index: 9
+        question: "Least privilege khi cấp quyền đọc telemetry nghĩa là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ cấp quyền cần cho vai trò và nhiệm vụ"
+            explanation: "Chính xác. Nguyên tắc đặc quyền tối thiểu giới hạn người dùng hoặc token chỉ truy cập được đúng tập log/trace/metrics của môi trường hoặc dịch vụ thuộc trách nhiệm của họ."
+          - id: B
+            answer: "Cấp quyền quản trị cho mọi kỹ sư vận hành"
+            explanation: "Cấp quyền admin rộng rãi cho mọi kỹ sư làm mất khả năng cô lập phạm vi dữ liệu nhạy cảm."
+          - id: C
+            answer: "Cho mọi người đọc mọi tenant theo mặc định"
+            explanation: "Mở quyền đọc toàn bộ tenant theo mặc định tạo rủi ro rò rỉ dữ liệu chéo giữa các bộ phận hoặc khách hàng."
+          - id: D
+            answer: "Dùng chung một tài khoản cho mọi pipeline"
+            explanation: "Dùng chung tài khoản không thể tách quyền ghi/đọc tối thiểu và làm mất dấu kiểm toán riêng cho từng pipeline."
+        correctAnswerId: A
+      - index: 10
+        question: "Phân tách tenant trong telemetry giúp kiểm soát rủi ro nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ngăn tenant khác truy cập dữ liệu của nhau"
+            explanation: "Chính xác. Tách biệt dữ liệu theo tenant (từ định danh routing đến kho lưu trữ và RBAC) ngăn việc truy vấn nhầm hoặc rò rỉ log/trace chứa thông tin nhạy cảm giữa các tenant."
+          - id: B
+            answer: "Tự rút ngắn retention của mọi log"
+            explanation: "Phân tách tenant cho phép thiết lập chính sách retention linh hoạt theo từng tenant chứ không tự động rút ngắn mọi log."
+          - id: C
+            answer: "Giảm số lượng metric được tạo trong service"
+            explanation: "Số lượng metric phát sinh tại ứng dụng không thay đổi nhờ phân tách tenant ở phía collector/backend."
+          - id: D
+            answer: "Đồng bộ timestamp giữa collector độc lập"
+            explanation: "Đồng bộ thời gian hệ thống là nhiệm vụ của NTP, không phải của cơ chế cô lập tenant."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "Quản trị Lưu giữ, Xử lý Sự cố Rò rỉ và Kiểm thử Hiệu lực Masking"
+    questions:
+      - index: 0
+        question: "Retention policy nên dựa trên yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số dashboard được tạo trong tháng gần nhất"
+            explanation: "Số lượng dashboard đang dùng không phản ánh mức độ rủi ro pháp lý hay nhu cầu điều tra của dữ liệu."
+          - id: B
+            answer: "Tên exporter đang gửi dữ liệu đến backend"
+            explanation: "Tên hoặc loại exporter chỉ liên quan tới giao thức đẩy dữ liệu, không quyết định thời gian lưu giữ."
+          - id: C
+            answer: "Dung lượng ổ đĩa còn trống khi triển khai"
+            explanation: "Dung lượng ổ đĩa cần được cấp phát theo retention policy, không nên dùng làm căn cứ để giữ dữ liệu nhạy cảm vượt quá mức cần thiết."
+          - id: D
+            answer: "Mục đích, độ nhạy và nghĩa vụ lưu giữ"
+            explanation: "Chính xác. Chính sách retention cần cân đối giữa thời gian cần để điều tra sự cố, mức nhạy cảm của dữ liệu (dữ liệu chứa thông tin giảm định danh giữ ngắn hơn metric tổng hợp) và yêu cầu tuân thủ."
+        correctAnswerId: D
+      - index: 1
+        question: "Khi telemetry hết thời hạn lưu giữ, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa theo policy cả bản chính và bản sao"
+            explanation: "Chính xác. Khi hết hạn lưu giữ, dữ liệu cần được xóa hoàn toàn khỏi kho lưu trữ chính, các replica và tuân theo vòng đời xóa của snapshot/backup để tránh lưu trữ quá hạn."
+          - id: B
+            answer: "Chỉ ẩn dữ liệu khỏi dashboard nhưng giữ nguyên"
+            explanation: "Ẩn trên dashboard không xóa dữ liệu khỏi hệ thống lưu trữ; dữ liệu vẫn có thể bị truy vấn qua API hoặc lộ qua bản sao lưu."
+          - id: C
+            answer: "Chuyển dữ liệu hết hạn sang index đang hoạt động"
+            explanation: "Chuyển dữ liệu hết hạn vào index đang hoạt động vừa làm trái chính sách xóa vừa tiêu tốn tài nguyên vùng lưu trữ nóng."
+          - id: D
+            answer: "Giữ lại vô thời hạn để tìm kiếm tương lai"
+            explanation: "Giữ telemetry vô thời hạn làm tích tụ rủi ro bảo mật lâu dài và tăng chi phí lưu trữ không kiểm soát."
+        correctAnswerId: A
+      - index: 2
+        question: "Chia sẻ telemetry với nhà cung cấp cần kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mục đích, dữ liệu và quyền truy cập"
+            explanation: "Chính xác. Trước khi xuất telemetry cho nhà cung cấp ngoài, cần xác minh mục đích sử dụng hợp pháp, kiểm tra các trường đã được masking/sanitization đầy đủ và kiểm soát quyền truy cập tối thiểu."
+          - id: B
+            answer: "Định dạng OTLP và phiên bản collector"
+            explanation: "Định dạng OTLP và phiên bản collector chỉ bảo đảm tương thích kỹ thuật chứ không kiểm soát được việc rò rỉ dữ liệu sang bên thứ ba."
+          - id: C
+            answer: "Giao thức truyền mạng và thời gian timeout"
+            explanation: "Giao thức và timeout chỉ là tham số vận chuyển mạng, không đánh giá được nội dung nhạy cảm hay quyền hạn bên nhận."
+          - id: D
+            answer: "Tên service và nhãn môi trường triển khai"
+            explanation: "Chỉ kiểm tra hai nhãn tên service và môi trường không bảo vệ được các trường PII hay token ẩn trong log và span."
+        correctAnswerId: A
+      - index: 3
+        question: "Audit log cho truy cập telemetry nên ghi thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên span đã bị sampler loại bỏ khỏi trace"
+            explanation: "Thông tin span bị sampler bỏ qua không phản ánh ai đã xem hay xuất dữ liệu từ hệ thống quan sát."
+          - id: B
+            answer: "Giá trị CPU trung bình của collector mỗi phút"
+            explanation: "CPU của collector là chỉ số tài nguyên hạ tầng, không phải nhật ký kiểm toán truy cập dữ liệu."
+          - id: C
+            answer: "Số bucket histogram được tạo trong dashboard"
+            explanation: "Số bucket histogram không ghi nhận chủ thể hay phạm vi dữ liệu đã được truy vấn."
+          - id: D
+            answer: "Ai truy cập dữ liệu nào và vào thời điểm nào"
+            explanation: "Chính xác. Audit log truy cập telemetry cần lưu danh tính người dùng/service account, truy vấn hoặc tập dữ liệu đã xem/tải về và dấu thời gian chính xác."
+        correctAnswerId: D
+      - index: 4
+        question: "Phát hiện secret đã xuất vào log cần xử lý gì trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ nguyên token và xóa cảnh báo phát hiện"
+            explanation: "Xóa cảnh báo mà không xử lý token bị lộ khiến lỗ hổng vẫn còn nguyên vẹn và có thể bị khai thác."
+          - id: B
+            answer: "Thu hồi secret và hạn chế truy cập log"
+            explanation: "Chính xác. Token hoặc mật khẩu đã xuất ra log phải được xem như đã bị lộ: cần thu hồi/xoay vòng secret ngay lập tức, khóa quyền truy cập log liên quan, rồi cập nhật rule masking và sửa mã nguồn."
+          - id: C
+            answer: "Chuyển log sang tenant khác rồi dùng token tiếp"
+            explanation: "Token đã bị ghi ra log ngoài vùng an toàn nên vẫn phải thu hồi ngay dù có di chuyển sang tenant khác."
+          - id: D
+            answer: "Chỉ đổi tên field để secret khó tìm hơn"
+            explanation: "Đổi tên field không vô hiệu hóa giá trị secret thực tế vẫn đang nằm trong nội dung bản ghi log."
+        correctAnswerId: B
+      - index: 5
+        question: "Classification label gắn vào telemetry nên phục vụ mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Truyền mức phân loại để áp policy nhất quán"
+            explanation: "Chính xác. Nhãn phân loại (như mức độ nhạy cảm) giúp pipeline Collector và backend áp dụng đồng bộ các quy tắc masking, tách luồng lưu trữ, RBAC và retention."
+          - id: B
+            answer: "Thay thế mọi attribute nghiệp vụ của ứng dụng"
+            explanation: "Nhãn phân loại chỉ bổ sung thông tin quản trị, không thay thế các attribute kỹ thuật cần cho gỡ lỗi."
+          - id: C
+            answer: "Tạo một time series mới cho mỗi người dùng"
+            explanation: "Nhãn phân loại chỉ gồm một tập giá trị cấp độ nhỏ cố định, không gắn định danh cá nhân."
+          - id: D
+            answer: "Chứa nội dung đầy đủ của dữ liệu nhạy cảm"
+            explanation: "Nhãn phân loại chỉ mô tả cấp độ nhạy cảm của dữ liệu, tuyệt đối không sao chép nội dung nhạy cảm vào giá trị nhãn."
+        correctAnswerId: A
+      - index: 6
+        question: "Vì sao cần đánh giá lại phân loại telemetry định kỳ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nguồn và rủi ro dữ liệu có thể đổi"
+            explanation: "Chính xác. Mã nguồn mới, API mới hoặc định dạng log thay đổi có thể vô tình đưa thêm PII/secret vào telemetry, nên cần rà soát lại phân loại và kiểm tra hiệu lực masking định kỳ."
+          - id: B
+            answer: "Tên metric luôn tự đổi sau mỗi lần scrape"
+            explanation: "Tên metric không tự biến đổi sau mỗi lần scrape; chúng do cấu hình instrumentation quy định."
+          - id: C
+            answer: "Retention policy không thể được chỉnh sửa"
+            explanation: "Chính sách retention hoàn toàn cập nhật được khi yêu cầu lưu trữ thay đổi."
+          - id: D
+            answer: "TLS certificate buộc phân loại đổi mỗi tháng"
+            explanation: "Xoay vòng chứng chỉ TLS bảo mật đường truyền và không làm thay đổi phân loại mức nhạy cảm của dữ liệu."
+        correctAnswerId: A
+      - index: 7
+        question: "Pipeline nhận telemetry thiếu nhãn phân loại nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đưa dữ liệu chưa phân loại vào tenant công khai"
+            explanation: "Đưa dữ liệu chưa rõ nguồn gốc vào tenant công khai có thể làm lộ dữ liệu nhạy cảm ngay lập tức."
+          - id: B
+            answer: "Áp dụng policy mặc định an toàn khi thiếu nhãn"
+            explanation: "Chính xác. Áp dụng nguyên tắc an toàn mặc định (fail-closed/default masking và hạn chế quyền đọc) cho telemetry thiếu nhãn phân loại giúp ngăn rò rỉ trong khi chờ bổ sung metadata."
+          - id: C
+            answer: "Tự gán mức công khai nếu không có metadata"
+            explanation: "Tự động coi dữ liệu thiếu nhãn là công khai sẽ bỏ qua mọi bước sanitization và mở quyền đọc rộng rãi một cách nguy hiểm."
+          - id: D
+            answer: "Cho exporter tự bỏ qua mọi policy bảo vệ"
+            explanation: "Bỏ qua policy bảo vệ khi thiếu nhãn sẽ tạo kẽ hở đưa nguyên dữ liệu thô chưa che ra ngoài."
+        correctAnswerId: B
+      - index: 8
+        question: "Kiểm thử quy tắc bảo vệ telemetry nên xác minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi loại telemetry có cùng kích thước payload"
+            explanation: "Logs, traces và metrics có cấu trúc và kích thước khác nhau hoàn toàn; kiểm thử masking không nhằm làm bằng kích thước chúng."
+          - id: B
+            answer: "Backend luôn nhận đủ mọi trường từ nguồn"
+            explanation: "Nếu backend vẫn nhận đủ nguyên văn cả trường PII và secret thì quy tắc masking đã không có hiệu lực."
+          - id: C
+            answer: "Số lượng trường luôn tăng sau processor"
+            explanation: "Masking/redaction thường giữ nguyên cấu trúc hoặc xóa bớt trường nhạy cảm, không nhắm tới tăng số trường."
+          - id: D
+            answer: "PII và secret mẫu được che trước export"
+            explanation: "Chính xác. Cần test với bộ dữ liệu giả lập (chứa email, token, số thẻ, query string nhạy cảm) để xác nhận processor che đúng giá trị trước exporter nhưng vẫn giữ nguyên `trace_id`, `span_id` và ngữ cảnh tương quan."
+        correctAnswerId: D
+      - index: 9
+        question: "Một trường cần cho điều tra nhưng chứa PII nên xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ nguyên PII ở mọi bản sao để tiện tra cứu"
+            explanation: "Giữ nguyên văn PII ở mọi bản sao làm tăng rủi ro lộ thông tin cá nhân và trái nguyên tắc tối thiểu hóa dữ liệu."
+          - id: B
+            answer: "Giữ dạng giảm định danh nếu vẫn đủ mục đích"
+            explanation: "Chính xác. Dùng masking một phần hoặc pseudonymization nhất quán (như HMAC có khóa bí mật) giúp kỹ sư vẫn nhóm và tương quan được các sự kiện thuộc cùng một thực thể mà không cần thấy PII gốc."
+          - id: C
+            answer: "Xóa toàn bộ telemetry của dịch vụ liên quan"
+            explanation: "Xóa toàn bộ telemetry của cả dịch vụ làm mù hệ thống giám sát dù có thể che riêng trường chứa PII."
+          - id: D
+            answer: "Đưa PII vào tên index để hạn chế truy vấn"
+            explanation: "Gắn PII vào tên index không những không ẩn được dữ liệu mà còn làm lộ thông tin cá nhân ra danh mục index."
+        correctAnswerId: B

@@ -1,0 +1,667 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc Pipeline Collector và Thu nhận Telemetry"
+    questions:
+      - index: 0
+        question: "Một pipeline traces trong OpenTelemetry Collector thực thi các thành phần theo thứ tự nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Receivers gửi thẳng tới exporters, còn processors chạy sau khi export."
+            explanation: "Sai vì dữ liệu đi qua các processors để lọc, chuẩn hóa hoặc gom batch trước khi tới exporters, không chạy processor sau bước export."
+          - id: "B"
+            answer: "Processors nhận dữ liệu trước, rồi receivers và exporters xử lý đầu ra."
+            explanation: "Sai vì receivers là điểm nhận dữ liệu đầu vào từ nguồn, còn processors chỉ xử lý telemetry sau khi receiver đã chuyển đổi sang định dạng nội bộ."
+          - id: "C"
+            answer: "Exporters nhận dữ liệu, receivers chuẩn hóa, rồi processors lưu trữ."
+            explanation: "Sai vì exporters là thành phần đầu ra gửi dữ liệu đi chứ không tiếp nhận đầu vào, và Collector là pipeline trung chuyển chứ không phải hệ thống lưu trữ chính."
+          - id: "D"
+            answer: "Receivers nhận dữ liệu, processors xử lý, rồi exporters gửi đi."
+            explanation: "Đúng vì luồng thực thi chuẩn của một pipeline trong OpenTelemetry Collector luôn đi từ receivers tiếp nhận, qua chuỗi processors theo thứ tự cấu hình, rồi tới exporters đẩy ra đích."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Vai trò chính của receiver trong một pipeline Collector là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gom batch và retry khi backend đích tạm thời không sẵn sàng."
+            explanation: "Sai vì gom batch là nhiệm vụ của batch processor, còn retry và sending queue là cơ chế của exporter."
+          - id: "B"
+            answer: "Nhận telemetry từ nguồn theo giao thức cấu hình."
+            explanation: "Đúng vì receiver mở endpoint hoặc đọc nguồn theo giao thức cấu hình (như OTLP, Fluentd, filelog) để thu nhận và chuyển telemetry vào định dạng nội bộ của Collector."
+          - id: "C"
+            answer: "Định tuyến telemetry sang pipeline khác theo thuộc tính của record."
+            explanation: "Sai vì việc định tuyến giữa các pipeline theo điều kiện thuộc tính do connector (như routing connector) đảm nhiệm."
+          - id: "D"
+            answer: "Chuẩn hóa thuộc tính và loại bỏ những record không đáp ứng chính sách."
+            explanation: "Sai vì chuẩn hóa thuộc tính và lọc bỏ record theo chính sách là chức năng của các processors như transform hoặc filter."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Mô hình agent kết hợp gateway thường đem lại lợi ích kiến trúc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi ứng dụng gửi trực tiếp tới mọi backend để tránh điểm tập trung."
+            explanation: "Sai vì việc mọi ứng dụng gửi thẳng tới mọi backend làm phân tán cấu hình xác thực, định tuyến và không tận dụng được điểm gom tập trung."
+          - id: "B"
+            answer: "Gateway thay thế instrumentation nên ứng dụng không cần tạo telemetry."
+            explanation: "Sai vì gateway chỉ xử lý và chuyển tiếp telemetry đã phát sinh; ứng dụng vẫn cần SDK hoặc cơ chế instrumentation để tạo logs, metrics, traces."
+          - id: "C"
+            answer: "Agent thu gần workload, gateway tập trung xử lý và định tuyến."
+            explanation: "Đúng vì agent chạy sát workload giúp thu thập tài nguyên cục bộ, giảm độ trễ gửi từ app và gắn metadata host/pod, còn gateway gánh các tác vụ nặng như tail sampling, redaction tập trung và định tuyến đa backend."
+          - id: "D"
+            answer: "Agent chỉ lưu dữ liệu cục bộ, gateway chỉ phục vụ truy vấn dashboard."
+            explanation: "Sai vì agent chịu trách nhiệm thu nhận và chuyển tiếp chứ không phải kho lưu trữ dài hạn, và gateway là tầng định tuyến/xử lý chứ không phục vụ truy vấn dashboard."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Vì sao filelog receiver nên lưu checkpoint bằng storage bền vững?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để giữ thứ tự log toàn cụm khi nhiều agent cùng đọc một file."
+            explanation: "Sai vì mỗi agent đọc file cục bộ trên node của nó và storage checkpoint chỉ lưu vị trí đọc của tiến trình đó, không đồng bộ thứ tự log toàn cụm."
+          - id: "B"
+            answer: "Để tự động nén mọi log trước khi parser đọc nội dung."
+            explanation: "Sai vì storage extension cho filelog chỉ ghi nhận trạng thái file và offset đã đọc, không thực hiện nén nội dung log."
+          - id: "C"
+            answer: "Để khôi phục offset sau restart, tránh đọc lại hoặc bỏ sót."
+            explanation: "Đúng vì checkpoint lưu file fingerprint và byte offset đã xử lý xuống storage (như file_storage), giúp Collector tiếp tục đọc đúng vị trí sau khi restart mà không bỏ sót hay đọc trùng."
+          - id: "D"
+            answer: "Để chuyển file log thành metric mà không cần processor bổ sung."
+            explanation: "Sai vì việc trích xuất metric từ log cần connector hoặc processor chuyên biệt, không liên quan tới cơ chế checkpoint offset của filelog receiver."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Cổng mặc định thường dùng cho OTLP gRPC và OTLP HTTP lần lượt là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "9411 cho gRPC và 4317 cho HTTP."
+            explanation: "Sai vì 9411 là cổng mặc định thường gắn với Zipkin, còn 4317 là cổng của OTLP gRPC chứ không phải OTLP HTTP."
+          - id: "B"
+            answer: "55680 cho gRPC và 55681 cho HTTP."
+            explanation: "Sai vì 55680 và 55681 là cặp cổng cũ thời kỳ đầu của OpenCensus/OpenTelemetry trước khi chuẩn hóa sang 4317 và 4318."
+          - id: "C"
+            answer: "4318 cho gRPC và 4317 cho HTTP."
+            explanation: "Sai vì thứ tự bị đảo ngược: 4318 dành cho OTLP HTTP còn 4317 dành cho OTLP gRPC."
+          - id: "D"
+            answer: "4317 cho gRPC và 4318 cho HTTP."
+            explanation: "Đúng vì theo đặc tả OTLP chuẩn của OpenTelemetry, receiver mặc định lắng nghe gRPC trên cổng 4317 và HTTP/protobuf hoặc HTTP/JSON trên cổng 4318."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Processors, Chuẩn hóa OTTL và Làm giàu Ngữ cảnh"
+    questions:
+      - index: 0
+        question: "Batch processor chủ yếu cải thiện hiệu quả pipeline bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã hóa từng record trước khi receiver chuyển vào pipeline."
+            explanation: "Sai vì batch processor chỉ gom nhóm các spans, metrics hoặc logs thành lô lớn hơn, không thực hiện mã hóa payload."
+          - id: "B"
+            answer: "Chọn trace cần giữ dựa trên lỗi và thời gian hoàn thành."
+            explanation: "Sai vì việc chọn giữ trace dựa trên lỗi hoặc độ trễ là chức năng của tail sampling processor, không phải batch processor."
+          - id: "C"
+            answer: "Lưu mọi record vào đĩa trước khi chuyển sang processor kế tiếp."
+            explanation: "Sai vì batch processor giữ dữ liệu tạm thời trong bộ nhớ theo kích thước lô và timeout rồi đẩy tiếp, không ghi toàn bộ record xuống đĩa."
+          - id: "D"
+            answer: "Gom nhiều record thành batch để giảm số lần gửi tới backend."
+            explanation: "Đúng vì gom nhiều record thành một batch giúp giảm số lần gọi mạng, giảm overhead TLS/HTTP và tận dụng nén tốt hơn khi exporter gửi tới backend."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Đặt memory_limiter sớm trong pipeline nhằm đạt mục tiêu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự động nén payload trước khi đưa vào sending queue."
+            explanation: "Sai vì nén payload được thực hiện ở exporter (như gzip/zstd) và sending queue nằm ở tầng exporter, không phải nhiệm vụ của memory_limiter."
+          - id: "B"
+            answer: "Giới hạn bộ nhớ trước khi processor sau giữ thêm dữ liệu."
+            explanation: "Đúng vì đặt memory_limiter ngay sau receiver giúp từ chối sớm (refuse) dữ liệu khi mức dùng RAM vượt ngưỡng trước khi batch, tail sampling hay các processor sau giữ thêm dữ liệu và gây OOM."
+          - id: "C"
+            answer: "Đảm bảo mọi record đều được export trước khi nhận thêm dữ liệu."
+            explanation: "Sai vì memory_limiter chỉ giám sát ngưỡng bộ nhớ heap và chủ động chặn nhận mới hoặc kích hoạt GC, không đồng bộ chờ mọi record export xong mới nhận tiếp."
+          - id: "D"
+            answer: "Thay thế garbage collector bằng cơ chế giới hạn bộ nhớ riêng."
+            explanation: "Sai vì memory_limiter không thay thế garbage collector của Go runtime mà phối hợp theo dõi mức cấp phát để áp dụng backpressure trước khi tiến trình tràn bộ nhớ."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khác biệt chính giữa filter processor và transform processor là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Filter nhận metrics, transform chỉ hỗ trợ logs và traces."
+            explanation: "Sai vì cả filter processor và transform processor đều hỗ trợ xử lý trên cả ba signal là logs, metrics và traces thông qua OTTL."
+          - id: "B"
+            answer: "Filter chỉ chạy ở gateway, transform chỉ chạy ở agent."
+            explanation: "Sai vì cả hai processor đều có thể chạy linh hoạt ở cả tầng agent lẫn tầng gateway tùy vị trí đặt logic lọc hoặc chuẩn hóa."
+          - id: "C"
+            answer: "Filter loại record theo điều kiện, transform sửa nội dung record."
+            explanation: "Đúng vì filter processor dùng điều kiện OTTL để quyết định loại bỏ (drop) các record khớp tiêu chí, còn transform processor giữ lại record nhưng sửa đổi, thêm hoặc xóa trường/thuộc tính bên trong."
+          - id: "D"
+            answer: "Filter chỉ đổi tên thuộc tính, transform chỉ thay đổi sampling rate."
+            explanation: "Sai vì filter không đổi tên thuộc tính mà loại bỏ dữ liệu nhiễu, còn transform dùng để biến đổi dữ liệu chứ không điều chỉnh tỷ lệ sampling."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi viết OTTL condition, điều gì cần xác định trước để tránh truy cập sai dữ liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác định context signal và vị trí thuộc tính cần đọc."
+            explanation: "Đúng vì mỗi câu lệnh OTTL gắn với một context cụ thể (như resource, scope, span, log, metric/datapoint) nên cần xác định đúng signal và đường dẫn thuộc tính để không đọc nhầm hoặc bỏ qua điều kiện."
+          - id: "B"
+            answer: "Tên exporter sẽ gửi record sau khi processor hoàn tất."
+            explanation: "Sai vì OTTL trong processor đánh giá dữ liệu theo mô hình dữ liệu nội bộ (pdata), độc lập với tên exporter ở cuối pipeline."
+          - id: "C"
+            answer: "Kích thước batch tối đa mà backend có thể nhận."
+            explanation: "Sai vì kích thước batch tối đa thuộc cấu hình vận chuyển ở batch processor hoặc exporter, không quyết định cấu trúc đường dẫn trong biểu thức OTTL."
+          - id: "D"
+            answer: "Số replica gateway đang chạy trong mỗi availability zone."
+            explanation: "Sai vì số lượng replica của gateway ảnh hưởng đến năng lực chịu tải và định tuyến cụm, không liên quan tới cú pháp truy cập thuộc tính trong OTTL."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Resource attributes thường mô tả loại thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trạng thái retry hiện tại của exporter trong pipeline."
+            explanation: "Sai vì trạng thái retry thuộc vận hành nội bộ của exporter trong Collector, không phải siêu dữ liệu gắn với nguồn phát telemetry."
+          - id: "B"
+            answer: "Service, host hoặc container phát telemetry."
+            explanation: "Đúng vì Resource trong OpenTelemetry đại diện cho thực thể tạo ra telemetry, thường chứa các thuộc tính như service.name, host.name, k8s.pod.name hoặc container.id."
+          - id: "C"
+            answer: "Nội dung riêng của một log event hoặc một span cụ thể."
+            explanation: "Sai vì dữ liệu riêng của từng sự kiện hoặc thao tác cụ thể nằm ở log record attributes hoặc span attributes, không đặt ở cấp resource."
+          - id: "D"
+            answer: "Kết quả truy vấn được tạo ra bởi dashboard quan sát."
+            explanation: "Sai vì resource attributes được tạo và gắn từ phía nguồn phát hoặc agent thu thập trước khi dữ liệu vào backend, không phải đầu ra của truy vấn dashboard."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Với Kubernetes attributes processor chạy theo mô hình agent, cách ghép pod thường dựa vào điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Pod IP hoặc metadata nguồn của workload."
+            explanation: "Đúng vì agent chạy trên từng node (DaemonSet) có thể dựa vào IP kết nối nguồn của telemetry gửi tới hoặc metadata nhận diện workload (như đường dẫn file log chứa pod UID/tên container) để tra cứu chính xác nhãn Kubernetes của pod."
+          - id: "B"
+            answer: "Tên index backend nơi log của pod được lưu trữ."
+            explanation: "Sai vì tên index của backend là khái niệm lưu trữ ở phía đích sau khi export, không tồn tại khi dữ liệu mới đi vào agent trên node."
+          - id: "C"
+            answer: "Trace ID và span ID được truyền qua HTTP headers."
+            explanation: "Sai vì trace ID và span ID dùng để liên kết ngữ cảnh phân tán giữa các dịch vụ chứ không chứa thông tin định danh pod trên node Kubernetes."
+          - id: "D"
+            answer: "Tên dashboard và namespace đích của exporter."
+            explanation: "Sai vì tên dashboard và namespace của exporter là thông số cấu hình đích xuất dữ liệu, không giúp ánh xạ một telemetry record về đúng pod phát sinh."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Lấy mẫu (Sampling) và Connectors"
+    questions:
+      - index: 0
+        question: "Để tail sampling đưa ra quyết định trên toàn bộ trace, cần bảo đảm điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi span được gửi tới một collector ngẫu nhiên để cân tải."
+            explanation: "Sai vì gửi ngẫu nhiên làm các span của cùng một trace rơi vào các replica Collector khác nhau, khiến mỗi replica chỉ thấy một mảnh trace và quyết định sai."
+          - id: "B"
+            answer: "Gateway chỉ nhận root span và truy vấn child span từ backend."
+            explanation: "Sai vì Collector gateway thu thập span qua luồng ingest theo thời gian thực chứ không truy vấn ngược child span từ backend lưu trữ."
+          - id: "C"
+            answer: "Các span cùng trace ID được định tuyến tới cùng collector."
+            explanation: "Đúng vì tail sampling cần gom đủ các span trong cùng cửa sổ thời gian để đánh giá điều kiện toàn trace (lỗi, độ trễ, thuộc tính), nên mọi span có cùng trace ID phải được định tuyến về cùng một Collector instance."
+          - id: "D"
+            answer: "Mọi service phải tự quyết định sampling độc lập trước khi gửi."
+            explanation: "Sai vì nếu từng service tự quyết định sampling độc lập trước khi gửi thì gateway không còn đủ toàn bộ span để thực hiện tail sampling."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Giới hạn quan trọng của head sampling tại SDK là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nó luôn giữ toàn bộ trace nếu một child span gặp lỗi."
+            explanation: "Sai vì head sampling quyết định ngay tại thời điểm bắt đầu root span khi chưa biết các child span phía sau có phát sinh lỗi hay chạy chậm hay không."
+          - id: "B"
+            answer: "Nó chỉ hoạt động với logs và không hỗ trợ traces."
+            explanation: "Sai vì head sampling là cơ chế lấy mẫu chuẩn áp dụng cho traces tại điểm khởi tạo span, không phải cơ chế chỉ dành cho logs."
+          - id: "C"
+            answer: "Span bị loại trước export không thể được tail sampler phục hồi."
+            explanation: "Đúng vì một khi SDK đã drop span ngay từ đầu dựa trên tỷ lệ hoặc xác suất, dữ liệu đó không bao giờ được export ra ngoài nên tầng gateway phía sau không thể phục hồi lại dù trace đó về sau gặp lỗi."
+          - id: "D"
+            answer: "Nó không thể dùng trace ID để liên kết span giữa dịch vụ."
+            explanation: "Sai vì trace ID vẫn được sinh và lan truyền bình thường qua context propagation đối với các span được giữ lại giữa các dịch vụ."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Một chính sách tail sampling muốn giữ trace chậm nên dựa vào dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Duration trace sau khi đã nhận đủ các span."
+            explanation: "Đúng vì độ trễ tổng thể của một trace chỉ xác định chính xác sau khi tail sampler đã chờ đủ decision_wait để nhận trọn vẹn các span và tính duration từ thời điểm bắt đầu đến kết thúc."
+          - id: "B"
+            answer: "Số lượng resource attributes của service tạo root span."
+            explanation: "Sai vì số lượng resource attributes chỉ phản ánh độ giàu metadata của service phát sinh, không biểu thị thời gian thực thi của request."
+          - id: "C"
+            answer: "Tỷ lệ batch thành công của logs pipeline trong cùng phút."
+            explanation: "Sai vì tỷ lệ batch thành công của pipeline logs là chỉ số vận hành Collector, không liên quan đến độ trễ của một trace cụ thể."
+          - id: "D"
+            answer: "Kích thước queue của exporter ở thời điểm khởi tạo trace."
+            explanation: "Sai vì kích thước sending queue ở thời điểm khởi tạo chỉ phản ánh trạng thái nghẽn tạm thời của exporter, không đo được thời gian xử lý của các span trong trace."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Routing connector thường được dùng để làm gì trong Collector?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nén payload và ghi checkpoint cho filelog receiver."
+            explanation: "Sai vì nén payload do exporter thực hiện và ghi checkpoint thuộc về storage extension kết hợp với filelog receiver."
+          - id: "B"
+            answer: "Tạo span mới cho mọi request đi qua gateway."
+            explanation: "Sai vì connector nối giữa exporter của một pipeline với receiver của pipeline khác để chuyển hướng dữ liệu, không tự sinh span mới cho request."
+          - id: "C"
+            answer: "Đồng bộ đồng hồ giữa các node trước khi ingest."
+            explanation: "Sai vì Collector không có chức năng đồng bộ đồng hồ NTP giữa các node hạ tầng trước khi ingest telemetry."
+          - id: "D"
+            answer: "Chọn pipeline đích theo điều kiện trên telemetry."
+            explanation: "Đúng vì routing connector đánh giá các biểu thức điều kiện (như OTTL) trên logs, metrics hoặc traces để phân nhánh và đẩy dữ liệu sang các pipeline đích tương ứng."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khi dùng spanmetrics connector, yếu tố nào dễ làm cardinality tăng đột biến?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gộp metric theo service thay vì giữ từng instance."
+            explanation: "Sai vì tổng hợp theo service (loại bỏ các nhãn chi tiết theo từng pod hoặc instance) giúp giảm số chuỗi thời gian chứ không làm bùng nổ cardinality."
+          - id: "B"
+            answer: "Giảm số bucket histogram và bỏ nhãn môi trường."
+            explanation: "Sai vì giảm số bucket histogram và bỏ nhãn môi trường làm giảm số lượng tổ hợp nhãn và chuỗi metric sinh ra."
+          - id: "C"
+            answer: "Đặt tên metric ổn định theo quy ước của tổ chức."
+            explanation: "Sai vì tên metric ổn định giúp chuẩn hóa truy vấn và không tạo thêm tổ hợp giá trị nhãn không giới hạn."
+          - id: "D"
+            answer: "Dùng user ID hoặc URL đầy đủ làm dimension."
+            explanation: "Đúng vì spanmetrics chuyển đổi các span attributes thành metric labels; nếu đưa trường có tập giá trị không giới hạn như user ID hoặc URL thô vào dimension sẽ tạo ra hàng triệu time series mới."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Bộ đệm, Retry, Chịu lỗi và Cô lập Pipeline"
+    questions:
+      - index: 0
+        question: "Sending queue của exporter giúp xử lý tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Backend chậm hoặc tạm ngừng, cần đệm dữ liệu trước khi gửi."
+            explanation: "Đúng vì sending queue đóng vai trò vùng đệm giữa pipeline và lời gọi mạng của exporter, giúp hấp thụ các đợt tăng đột biến hoặc khi backend tạm chậm/ngừng mà không chặn ngay các processor phía trước."
+          - id: "B"
+            answer: "Processor cần tra cứu schema của từng resource trước khi chạy."
+            explanation: "Sai vì các processor thao tác trực tiếp trên mô hình dữ liệu pdata có sẵn trong Collector, không tra cứu schema qua sending queue của exporter."
+          - id: "C"
+            answer: "Receiver không mở đúng cổng giao thức để nhận telemetry."
+            explanation: "Sai vì lỗi cấu hình cổng ở receiver ngăn dữ liệu đi vào Collector ngay từ đầu, lúc đó chưa có dữ liệu đi tới exporter."
+          - id: "D"
+            answer: "Ứng dụng chưa tạo trace ID nên cần sinh context thay thế."
+            explanation: "Sai vì việc sinh trace ID hoặc xử lý thiếu context diễn ra ở SDK instrumentation hoặc tầng ingest/processor, không phải chức năng của sending queue."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Muốn queue của exporter tồn tại qua lần restart Collector, cần cấu hình gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng batch processor với timeout dài hơn chu kỳ restart."
+            explanation: "Sai vì batch processor chỉ giữ dữ liệu tạm trong RAM theo timeout ngắn và không lưu trạng thái xuống đĩa khi tiến trình dừng."
+          - id: "B"
+            answer: "Dùng storage extension bền vững cho sending queue."
+            explanation: "Đúng vì mặc định sending queue nằm trên RAM sẽ mất khi restart; gắn một storage extension bền vững (như file_storage) cho queue giúp lưu các batch đang chờ xuống đĩa và khôi phục gửi tiếp sau khi khởi động lại."
+          - id: "C"
+            answer: "Tăng memory limiter để giữ queue trong heap lâu hơn."
+            explanation: "Sai vì memory_limiter chỉ bảo vệ Collector khỏi tràn RAM chứ không giúp dữ liệu trên heap sống sót qua lần khởi động lại tiến trình."
+          - id: "D"
+            answer: "Bật debug exporter để lưu bản sao record ra stdout."
+            explanation: "Sai vì debug exporter chỉ ghi bản sao ra stdout/log phục vụ kiểm tra chứ không phải cơ chế hàng đợi bền vững để retry gửi lại tới backend chính."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi backend tạm trả lỗi, retry policy phù hợp nên có đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo pipeline mới cho từng lần retry để cô lập lỗi."
+            explanation: "Sai vì Collector định nghĩa pipeline tĩnh trong cấu hình khi khởi động, không tự sinh pipeline động cho từng lần retry."
+          - id: "B"
+            answer: "Retry có backoff và jitter để giãn các lần thử."
+            explanation: "Đúng vì exponential backoff kết hợp jitter giúp giãn dần khoảng thời gian chờ và tránh hiện tượng thundering herd khi hàng loạt Collector đồng loạt retry vào backend vừa phục hồi."
+          - id: "C"
+            answer: "Retry liên tục không nghỉ để giảm thời gian gián đoạn."
+            explanation: "Sai vì retry liên tục không nghỉ làm tăng tải vô ích lên cả Collector lẫn backend đang quá tải, dễ kéo dài sự cố."
+          - id: "D"
+            answer: "Tắt queue và loại ngay mọi record chưa gửi thành công."
+            explanation: "Sai vì tắt queue và drop ngay mọi record khi backend lỗi tạm thời sẽ làm mất dữ liệu quan sát đáng lẽ có thể gửi lại thành công sau vài giây."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Backend trả partial success cho một batch OTLP. Collector nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đếm và theo dõi phần bị từ chối, rồi xử lý theo chính sách."
+            explanation: "Đúng vì theo đặc tả OTLP, phản hồi partial success cho biết phần lớn batch đã được nhận nhưng có một số lượng record bị từ chối kèm thông điệp lý do; Collector cần ghi nhận số record bị từ chối và xử lý phần lỗi theo chính sách thay vì gửi lại toàn bộ."
+          - id: "B"
+            answer: "Retry nguyên batch vô hạn mà không xét số record bị từ chối."
+            explanation: "Sai vì retry vô hạn cả batch sẽ gửi trùng lặp hàng loạt record vốn đã được backend ghi nhận thành công trước đó."
+          - id: "C"
+            answer: "Xóa queue hiện tại để tránh gửi trùng dữ liệu đã nhận."
+            explanation: "Sai vì xóa toàn bộ queue sẽ làm mất cả những batch dữ liệu hợp lệ khác đang chờ gửi trong hàng đợi."
+          - id: "D"
+            answer: "Coi toàn bộ batch thành công vì HTTP status không báo lỗi."
+            explanation: "Sai vì dù HTTP status là 200 OK hay gRPC thành công ở tầng vận chuyển, trường partial_success vẫn báo hiệu có dữ liệu bị backend từ chối cần được giám sát và cảnh báo."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Vì sao cơ chế gửi at-least-once có thể tạo bản ghi trùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Collector luôn nhân đôi mọi record trước khi gọi exporter."
+            explanation: "Sai vì Collector chỉ gửi một bản sao cho mỗi batch qua exporter trong điều kiện bình thường, không chủ động nhân đôi dữ liệu."
+          - id: "B"
+            answer: "Backend đã ghi dữ liệu nhưng ACK bị mất nên sender gửi lại."
+            explanation: "Đúng vì trong giao tiếp mạng không đáng tin cậy, nếu backend đã lưu batch nhưng phản hồi ACK bị rớt hoặc timeout trước khi tới exporter, Collector buộc phải retry và dẫn tới dữ liệu bị ghi lần thứ hai."
+          - id: "C"
+            answer: "Batch processor gửi một record qua tất cả exporters cùng lúc."
+            explanation: "Sai vì batch processor chỉ gom batch trong một pipeline; việc gửi tới nhiều exporter chỉ xảy ra nếu người vận hành cố ý cấu hình fan-out ra nhiều đích."
+          - id: "D"
+            answer: "Backend tự tạo thêm record khi nhận request có TLS."
+            explanation: "Sai vì TLS chỉ mã hóa và xác thực kênh truyền vận chuyển, không tự sinh thêm bản ghi telemetry ở phía backend."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi downstream chậm, cách nào giúp giới hạn bộ nhớ và tạo tín hiệu quá tải rõ ràng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng batch size liên tục để không phải tạo thêm queue."
+            explanation: "Sai vì tăng batch size liên tục khiến dữ liệu bị giữ lâu hơn trong RAM với lô ngày càng lớn, làm tăng nguy cơ OOM thay vì kiểm soát bộ nhớ."
+          - id: "B"
+            answer: "Dùng queue giới hạn cùng retry hoặc từ chối có kiểm soát."
+            explanation: "Đúng vì kết hợp sending queue có dung lượng giới hạn với retry có chừng mực và chính sách từ chối/drop khi đầy (cùng memory_limiter) vừa chặn bùng nổ RAM vừa phát tín hiệu áp lực ngược rõ ràng qua metrics và mã lỗi."
+          - id: "C"
+            answer: "Giữ toàn bộ record trong bộ nhớ cho tới khi backend phục hồi."
+            explanation: "Sai vì giữ không giới hạn mọi record trong bộ nhớ khi backend sập lâu sẽ nhanh chóng làm Collector cạn kiệt RAM và crash."
+          - id: "D"
+            answer: "Tắt metric pipeline để dành bộ nhớ cho logs và traces."
+            explanation: "Sai vì tắt cứng pipeline metrics không giải quyết cơ chế đệm và còn làm mất khả năng quan sát chính tình trạng hệ thống khi đang sự cố."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Khi sending queue đầy, quyết định vận hành nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tắt retry để queue được giải phóng dù backend vẫn lỗi."
+            explanation: "Sai vì tắt retry khi backend vẫn lỗi sẽ làm exporter bỏ qua cơ hội phục hồi giao nhận và khiến dữ liệu tiếp tục thất thoát."
+          - id: "B"
+            answer: "Xóa ngay các chunk cũ nhất mà không cần xem loại dữ liệu."
+            explanation: "Sai vì xóa mù quáng các chunk cũ nhất mà không đánh giá mức độ ưu tiên tín hiệu có thể làm mất dữ liệu quan trọng như audit logs hoặc error traces."
+          - id: "C"
+            answer: "Đánh giá tải và chính sách drop hoặc block của queue."
+            explanation: "Đúng vì queue đầy là dấu hiệu tốc độ ingest vượt quá năng lực xuất hoặc backend đang nghẽn; cần đánh giá nguyên nhân tải, năng lực backend và chọn chính sách phù hợp (block để truyền backpressure về nguồn hoặc drop có chọn lọc để giữ ổn định)."
+          - id: "D"
+            answer: "Bỏ qua cảnh báo vì queue đầy chỉ ảnh hưởng dashboard."
+            explanation: "Sai vì queue đầy kéo dài dẫn đến mất dữ liệu hoặc sập pipeline ở tầng thu thập, ảnh hưởng trực tiếp đến cảnh báo vận hành và điều tra sự cố chứ không chỉ dashboard."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Trong Collector, logs, metrics và traces được tổ chức như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi signal bắt buộc dùng chung một receiver và exporter."
+            explanation: "Sai vì các pipeline trong mục service.pipelines được tách riêng theo từng loại signal (traces, metrics, logs), không bắt buộc dùng chung một cặp receiver/exporter duy nhất."
+          - id: "B"
+            answer: "Chỉ traces có pipeline; logs và metrics được suy ra từ spans."
+            explanation: "Sai vì Collector xử lý logs và metrics như các signal độc lập có receiver, processor và exporter riêng, không suy ra tất cả từ spans."
+          - id: "C"
+            answer: "Mỗi signal có pipeline riêng với thành phần phù hợp."
+            explanation: "Đúng vì mỗi signal có pipeline riêng trong cấu hình Collector, cho phép chọn receiver, chuỗi processor và exporter chuyên biệt cho từng loại dữ liệu cũng như cô lập tác động khi một luồng gặp nghẽn."
+          - id: "D"
+            answer: "Mỗi signal chạy ở một process riêng, không thể dùng chung."
+            explanation: "Sai vì một tiến trình OpenTelemetry Collector hoàn toàn có thể chạy đồng thời nhiều pipeline cho cả logs, metrics và traces, thậm chí tái sử dụng cùng một OTLP receiver hoặc connector."
+        correctAnswerId: "C"
+  - groupID: 5
+    groupName: "Bảo mật Pipeline, Redaction, Multi-tenant và Cardinality"
+    questions:
+      - index: 0
+        question: "Khi cấu hình TLS cho exporter OTLP, kiểm soát nào bảo vệ danh tính backend?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác minh certificate chain và hostname của máy chủ đích."
+            explanation: "Đúng vì xác minh chuỗi chứng chỉ (certificate chain) đối chiếu với CA tin cậy và kiểm tra hostname (SAN/CN) giúp đảm bảo exporter đang kết nối đúng backend hợp lệ chứ không bị tấn công giả mạo."
+          - id: "B"
+            answer: "Dùng cùng một certificate cho mọi service mà không xác thực."
+            explanation: "Sai vì dùng chung một chứng chỉ mà bỏ qua bước xác thực không chứng minh được danh tính máy chủ đích và làm tăng rủi ro lộ khóa riêng."
+          - id: "C"
+            answer: "Tắt hostname verification để chấp nhận mọi chứng chỉ."
+            explanation: "Sai vì tắt hostname verification (như insecure_skip_verify) khiến client chấp nhận cả chứng chỉ không khớp tên miền đích, vô hiệu hóa bảo vệ chống giả mạo máy chủ."
+          - id: "D"
+            answer: "Chỉ bật mã hóa nhưng bỏ qua kiểm tra CA và hostname."
+            explanation: "Sai vì mã hóa kênh truyền mà không kiểm tra CA và hostname chỉ chống nghe lén thụ động chứ không ngăn được kẻ tấn công đứng giữa đóng giả backend."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Authentication extension ở receiver thường đảm nhiệm việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác thực client trước khi nhận telemetry."
+            explanation: "Đúng vì auth extension gắn vào receiver (như bearertokenauth, oidc, basicauth) giúp kiểm tra thông tin xác thực của client gửi tới trước khi cho phép telemetry đi vào pipeline."
+          - id: "B"
+            answer: "Ẩn các nhãn có cardinality cao khỏi metrics pipeline."
+            explanation: "Sai vì việc lọc bỏ hoặc biến đổi các nhãn metrics có cardinality cao do processor (như transform hoặc attributes) thực hiện."
+          - id: "C"
+            answer: "Tự động phát hiện service name từ nội dung span."
+            explanation: "Sai vì tự động phát hiện hoặc bổ sung service name thuộc về quá trình instrumentation ở SDK hoặc các processor làm giàu dữ liệu như resourcedetection và k8sattributes."
+          - id: "D"
+            answer: "Mã hóa dữ liệu trong queue trước khi lưu xuống đĩa."
+            explanation: "Sai vì mã hóa dữ liệu trên đĩa thuộc tính năng của storage layer hoặc hệ điều hành, không phải vai trò của authentication extension ở receiver."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Để tránh lộ secret qua debug exporter và các đích bên ngoài, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ che dữ liệu sau khi exporter đã gửi tới backend."
+            explanation: "Sai vì nếu chỉ che dữ liệu sau khi exporter đã gửi đi thì bản thân debug exporter và các backend trung gian đã nhận hoặc ghi ra thông tin nhạy cảm mất rồi."
+          - id: "B"
+            answer: "Bật sampling thấp để giảm xác suất secret xuất hiện."
+            explanation: "Sai vì giảm tỷ lệ sampling chỉ làm giảm tần suất chứ không ngăn được secret bị ghi ra log hoặc gửi sang backend."
+          - id: "C"
+            answer: "Chỉ xóa secret khỏi dashboard nhưng giữ nguyên record gốc."
+            explanation: "Sai vì ẩn ở tầng giao diện dashboard không ngăn việc dữ liệu thô chứa secret vẫn nằm trong bản ghi lưu trữ hoặc stdout của Collector."
+          - id: "D"
+            answer: "Redact dữ liệu nhạy cảm trước khi phân nhánh export."
+            explanation: "Đúng vì phải redact hoặc xóa dữ liệu nhạy cảm (qua redaction/transform processor) ngay trong pipeline trước khi phân nhánh tới bất kỳ exporter nào kể cả debug exporter."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Trong pipeline đa tenant, nguồn nào nên quyết định tenant identity dùng để route dữ liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên exporter được chọn ngẫu nhiên theo từng request."
+            explanation: "Sai vì chọn ngẫu nhiên sẽ đẩy dữ liệu của tenant này sang kho lưu trữ của tenant khác, gây rò rỉ dữ liệu nghiêm trọng."
+          - id: "B"
+            answer: "Danh tính đã xác thực hoặc metadata tin cậy do gateway gán."
+            explanation: "Đúng vì định danh tenant phải xuất phát từ thông tin xác thực đã được kiểm chứng (token/chứng chỉ mTLS) hoặc metadata tin cậy do tầng gateway gắn vào, giúp ngăn client giả mạo header để ghi nhầm sang tenant khác."
+          - id: "C"
+            answer: "Giá trị tenant do payload client tự khai báo mà không kiểm tra."
+            explanation: "Sai vì tin hoàn toàn vào trường tự khai báo trong payload của client mà không xác thực cho phép người gửi tùy ý đổi tenant ID để giả mạo."
+          - id: "D"
+            answer: "Tên namespace của Collector gateway nhận request."
+            explanation: "Sai vì một cụm Collector gateway thường phục vụ chung nhiều tenant cùng lúc, nên tên namespace nơi gateway đang chạy không phân biệt được từng tenant gửi dữ liệu."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Thiết kế nhãn metrics nào giúp kiểm soát cardinality hiệu quả?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng route template và nhãn hữu hạn thay cho ID động."
+            explanation: "Đúng vì chuẩn hóa đường dẫn thành route template (như /orders/{id}) và chỉ giữ tập nhãn hữu hạn giúp chặn bùng nổ số lượng time series, tránh quá tải bộ nhớ của Collector và backend metrics."
+          - id: "B"
+            answer: "Tạo metric name mới cho từng tenant và từng request."
+            explanation: "Sai vì tạo tên metric riêng cho từng tenant và từng request làm số lượng tên metric tăng không giới hạn, phá vỡ khả năng tổng hợp và lưu trữ."
+          - id: "C"
+            answer: "Dùng toàn bộ URL và query string làm dimension truy vấn."
+            explanation: "Sai vì URL đầy đủ kèm query string chứa rất nhiều giá trị biến thiên theo từng yêu cầu, khiến cardinality tăng theo cấp số nhân."
+          - id: "D"
+            answer: "Đưa user ID và request ID vào mọi metric để dễ tra cứu."
+            explanation: "Sai vì user ID và request ID có tập giá trị gần như vô hạn nên phù hợp để gắn vào traces hoặc logs hơn là dùng làm nhãn trong metrics."
+        correctAnswerId: "A"
+  - groupID: 6
+    groupName: "Giám sát Collector, Scaling và Rollout An toàn"
+    questions:
+      - index: 0
+        question: "Khi giám sát Collector, bộ số liệu nào giúp phân biệt nhận, từ chối và gửi telemetry?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "CPU, heap và số thread của tiến trình Collector."
+            explanation: "Sai vì CPU, heap và số thread chỉ phản ánh mức tiêu thụ tài nguyên hệ thống của tiến trình, không cho biết số lượng span, metric hay log đã nhận hoặc bị rơi ở từng chặng."
+          - id: "B"
+            answer: "Dung lượng ổ đĩa và thời gian chạy của node exporter."
+            explanation: "Sai vì dung lượng đĩa và uptime của node exporter đo trạng thái hạ tầng máy chủ chứ không đo lưu lượng telemetry qua pipeline Collector."
+          - id: "C"
+            answer: "Bộ đếm nhận, từ chối, gửi và lỗi theo signal."
+            explanation: "Đúng vì các internal metrics chuẩn của Collector theo dõi số lượng accepted (nhận vào), refused (từ chối), sent (gửi thành công) và send_failed (gửi lỗi) tách bạch theo từng signal giúp định vị chính xác điểm nghẽn hoặc mất mát dữ liệu."
+          - id: "D"
+            answer: "Số pod Ready cùng số lần container restart trong ngày."
+            explanation: "Sai vì trạng thái pod Ready và số lần restart của Kubernetes chỉ cho biết tiến trình còn sống hay bị crash, không phân tách được dữ liệu bị từ chối ở receiver hay lỗi ở exporter."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Ngoài queue size, chỉ số nào giúp nhận biết dữ liệu đang bị giữ quá lâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tỷ lệ CPU idle của node chạy Collector gateway."
+            explanation: "Sai vì CPU idle chỉ đo mức nhàn rỗi của bộ xử lý trên node, không phản ánh thời gian một batch nằm chờ trong queue."
+          - id: "B"
+            answer: "Tuổi của phần tử hoặc chunk cũ nhất đang chờ gửi."
+            explanation: "Đúng vì dù queue size chưa chạm trần nhưng nếu tuổi của phần tử hoặc chunk cũ nhất tăng cao thì chứng tỏ dữ liệu bị tắc nghẽn lâu chưa được đẩy đi, đặc biệt hữu ích khi lưu lượng đầu vào thấp nhưng backend đang treo."
+          - id: "C"
+            answer: "Số lượng service name được ghi trong resource attributes."
+            explanation: "Sai vì số lượng service name trong resource attributes phản ánh độ đa dạng nguồn gửi chứ không đo độ trễ tồn đọng trong bộ đệm."
+          - id: "D"
+            answer: "Số dashboard đang truy vấn backend cùng thời điểm."
+            explanation: "Sai vì số lượng dashboard đang truy vấn backend thuộc tải đọc ở phía lưu trữ, không cho biết độ trễ chờ xuất dữ liệu tại tầng Collector."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Vì sao health endpoint trả 200 chưa đủ chứng minh telemetry pipeline khỏe mạnh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "HTTP 200 đồng nghĩa mọi record đã được lưu bền vững."
+            explanation: "Sai vì health check extension mặc định chỉ kiểm tra tiến trình HTTP đang phản hồi chứ không xác minh từng record đã được ghi xuống đĩa hay gửi tới backend."
+          - id: "B"
+            answer: "Health endpoint chỉ đo cardinality của metrics pipeline."
+            explanation: "Sai vì health endpoint không thực hiện đo hay kiểm soát cardinality của pipeline metrics."
+          - id: "C"
+            answer: "Endpoint chỉ hoạt động khi mọi exporter dùng chung TLS."
+            explanation: "Sai vì health endpoint hoạt động độc lập với cấu hình TLS của các exporter."
+          - id: "D"
+            answer: "Process còn sống dù queue đầy hoặc export lỗi."
+            explanation: "Đúng vì tiến trình Collector vẫn có thể sống và trả HTTP 200 trong khi sending queue đang đầy, memory_limiter đang từ chối dữ liệu hoặc exporter liên tục gặp lỗi không gửi được ra backend."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi tail sampling chạy trên nhiều gateway replica, load balancing nên dựa vào gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trace ID để các span của cùng trace tới một replica."
+            explanation: "Đúng vì dùng load-balancing exporter định tuyến theo trace ID (consistent hashing) đảm bảo mọi span thuộc cùng một trace đều đổ về đúng một gateway replica có bộ nhớ trạng thái của trace đó."
+          - id: "B"
+            answer: "Tên pod nguồn để mọi span của một service cùng replica."
+            explanation: "Sai vì một trace phân tán đi qua nhiều service và pod khác nhau; cân tải theo tên pod nguồn sẽ làm các span của cùng một trace bị xé lẻ sang nhiều replica."
+          - id: "C"
+            answer: "HTTP status để trace lỗi đi tới gateway riêng."
+            explanation: "Sai vì khi root span khởi tạo chưa chắc đã biết mã HTTP status cuối cùng của các span con, và định tuyến theo status sẽ tách rời các span trong cùng trace."
+          - id: "D"
+            answer: "Kích thước batch để phân phối đều từng request."
+            explanation: "Sai vì chia đều theo kích thước batch hay round-robin làm các span cùng trace rơi rải rác qua nhiều replica, khiến tail sampler không có bức tranh đầy đủ để quyết định."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Agent cần tiếp tục gửi telemetry khi gateway tạm mất kết nối. Thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ mọi record trong outage và yêu cầu SDK gửi lại sau."
+            explanation: "Sai vì bỏ qua mọi record khi mất kết nối làm mất dữ liệu quan sát quan trọng ngay trong lúc hệ thống đang có sự cố, và SDK ứng dụng thường không giữ backlog dài hạn."
+          - id: "B"
+            answer: "Chỉ dùng memory queue và giả định pod agent không restart."
+            explanation: "Sai vì chỉ dùng memory queue sẽ khiến toàn bộ dữ liệu đệm bị mất sạch nếu pod agent bị OOM, nâng cấp hoặc restart trong thời gian gateway gián đoạn."
+          - id: "C"
+            answer: "Ghi queue bền vững cục bộ rồi retry khi gateway phục hồi."
+            explanation: "Đúng vì cấu hình persistent sending queue cục bộ (dùng storage extension) kết hợp retry backoff cho phép agent đệm an toàn dữ liệu trên đĩa trong giới hạn dung lượng và tự động gửi bù khi gateway hoạt động lại."
+          - id: "D"
+            answer: "Gửi thẳng tới backend cuối mà không qua chính sách gateway."
+            explanation: "Sai vì gửi thẳng tới backend cuối sẽ bỏ qua các chính sách tập trung tại gateway như redaction, tail sampling hoặc chuẩn hóa chung."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Trước khi rollout cấu hình Collector mới trên toàn cụm, bước nào giảm rủi ro tốt nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tắt health checks và alert để rollout không bị gián đoạn."
+            explanation: "Sai vì tắt health check và cảnh báo khi nâng cấp sẽ làm mù hệ thống giám sát, khiến sự cố mất dữ liệu hoặc crash không được phát hiện kịp thời."
+          - id: "B"
+            answer: "Chỉ kiểm tra YAML parse được rồi bỏ qua component references."
+            explanation: "Sai vì một file YAML hợp lệ về cú pháp vẫn có thể lỗi khi khởi chạy nếu tham chiếu sai tên component trong mục service.pipelines hoặc cấu hình sai địa chỉ backend."
+          - id: "C"
+            answer: "Thay cấu hình đồng thời trên mọi node để tránh lệch phiên bản."
+            explanation: "Sai vì đẩy cấu hình chưa kiểm chứng đồng loạt lên toàn bộ node dễ gây sập toàn bộ hạ tầng quan sát cùng lúc nếu cấu hình có lỗi."
+          - id: "D"
+            answer: "Validate, canary và theo dõi drop cùng lỗi export."
+            explanation: "Đúng vì kiểm tra hợp lệ cấu hình bằng lệnh validate, triển khai thử nghiệm trên nhóm canary nhỏ và theo dõi sát các chỉ số refused, drop, queue và export error giúp phát hiện lỗi trước khi nhân rộng toàn cụm."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Accepted tăng nhưng backend không có dữ liệu mới. Nên kiểm tra điều gì trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ tăng số receiver vì accepted chứng minh exporter khỏe."
+            explanation: "Sai vì accepted chỉ chứng minh receiver đã tiếp nhận dữ liệu vào pipeline, hoàn toàn không khẳng định exporter gửi thành công ra backend."
+          - id: "B"
+            answer: "Tắt processor để mọi record được gửi trực tiếp không kiểm soát."
+            explanation: "Sai vì tắt toàn bộ processor có thể làm lộ dữ liệu nhạy cảm chưa redact, tăng tải đột biến do mất batching/sampling và không giải quyết được nếu lỗi nằm ở tầng mạng hoặc exporter."
+          - id: "C"
+            answer: "Xóa queue để giải phóng bộ nhớ rồi kiểm tra lại dashboard."
+            explanation: "Sai vì xóa queue sẽ làm mất toàn bộ dữ liệu đang chờ xử lý mà không tìm ra nguyên nhân gốc rễ khiến exporter không đẩy được dữ liệu."
+          - id: "D"
+            answer: "Đối chiếu sent, failed, refused, queue và lỗi export."
+            explanation: "Đúng vì khi dữ liệu đã vào receiver nhưng không tới đích, cần đối chiếu chuỗi chỉ số sent, send_failed, refused, trạng thái queue và log lỗi của exporter để xác định dữ liệu đang bị kẹt ở processor, nghẽn ở queue hay bị backend từ chối."
+        correctAnswerId: "D"

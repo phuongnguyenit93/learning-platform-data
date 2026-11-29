@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc Docker Engine, Lưu trữ và Dockerfile cơ bản"
+    questions:
+      - index: 0
+        question: "Trong kiến trúc client-server của Docker Engine, mô tả nào đúng về đường đi của yêu cầu tạo container?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Docker CLI gọi trực tiếp runc để tạo container; dockerd chỉ ghi nhận trạng thái sau khi tiến trình bắt đầu."
+            explanation: "Sai. Docker CLI không gọi trực tiếp `runc`; yêu cầu đi qua REST API tới `dockerd`, sau đó `dockerd` giao cho `containerd` (và `containerd-shim` gọi `runc`)."
+          - id: "B"
+            answer: "containerd nhận lệnh từ CLI và tự quản lý Dockerfile, cấu hình mạng cùng volume của mọi container."
+            explanation: "Sai. Docker CLI giao tiếp với `dockerd` chứ không gửi lệnh trực tiếp tới `containerd`, đồng thời việc quản lý mạng và volume Docker thuộc trách nhiệm của `dockerd`."
+          - id: "C"
+            answer: "dockerd chỉ phục vụ lệnh tương tác; CLI tự tải image và quản lý writable layer của container."
+            explanation: "Sai. Docker CLI chỉ là client gửi yêu cầu API; `dockerd` và `containerd` mới đảm nhiệm kéo image, quản lý lớp lưu trữ (writable layer) và vòng đời container."
+          - id: "D"
+            answer: "CLI gọi Engine API của dockerd; daemon quản lý đối tượng và ủy quyền tạo container cho containerd."
+            explanation: "Đúng. Docker CLI gửi yêu cầu qua Docker Engine API tới `dockerd`; daemon `dockerd` quản lý các đối tượng image, network, volume và ủy quyền phần tạo/chạy container OCI cho `containerd`."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Ứng dụng ghi dữ liệu giao dịch vào /var/lib/app; dữ liệu phải tồn tại độc lập với image và được dùng lại khi container được thay thế; cách nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng docker commit để đóng gói writable layer vào image dùng cho lần tạo kế tiếp."
+            explanation: "Sai. `docker commit` trộn dữ liệu runtime vào lớp image bất biến, làm phình image, không hỗ trợ ghi đồng thời và khiến mỗi bản nâng cấp ứng dụng mất tính tách biệt dữ liệu."
+          - id: "B"
+            answer: "Bật restart policy để Docker giữ nguyên writable layer sau khi container bị xóa."
+            explanation: "Sai. Restart policy chỉ khởi động lại cùng một container khi nó thoát; một khi container bị xóa (`docker rm`), writable layer của container đó sẽ bị hủy."
+          - id: "C"
+            answer: "Gắn named volume vào /var/lib/app để dữ liệu có vòng đời độc lập với container."
+            explanation: "Đúng. Named volume do Docker quản lý tách biệt hoàn toàn khỏi writable layer và image; khi xóa container cũ và tạo container mới gắn cùng volume vào `/var/lib/app`, dữ liệu giao dịch vẫn được giữ nguyên."
+          - id: "D"
+            answer: "Sao chép thư mục dữ liệu vào image bằng docker build sau mỗi lần ứng dụng cập nhật."
+            explanation: "Sai. Đưa dữ liệu giao dịch vào quá trình `docker build` không lưu được dữ liệu phát sinh lúc chạy và làm image gắn chặt với trạng thái dữ liệu."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi viết Dockerfile, nhận định nào mô tả đúng sự khác biệt chính giữa COPY và ADD?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "ADD tự động nén mọi tệp nguồn trước khi ghi thành một layer mới."
+            explanation: "Sai. `ADD` không nén tệp nguồn; ngược lại, nó tự động giải nén các tệp nén `tar` cục bộ khi sao chép vào image."
+          - id: "B"
+            answer: "COPY có thể tải URL và tự giải nén tar giống ADD trong mọi trường hợp."
+            explanation: "Sai. `COPY` chỉ sao chép tệp/thư mục thông thường từ build context (hoặc từ stage khác với `--from`), không hỗ trợ tải URL hay tự giải nén tar."
+          - id: "C"
+            answer: "COPY chép tệp thông thường; ADD còn hỗ trợ URL và giải nén tar cục bộ."
+            explanation: "Đúng. `COPY` thực hiện sao chép tệp minh bạch từ build context/stage, trong khi `ADD` bổ sung khả năng tải từ URL từ xa và tự động giải nén tệp tar cục bộ."
+          - id: "D"
+            answer: "RUN cp có thể đọc tệp bất kỳ trên host, kể cả đường dẫn ngoài build context."
+            explanation: "Sai. Chỉ thị `RUN` thực thi bên trong môi trường container đang dựng, không thể truy cập trực tiếp hệ thống tệp trên host."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Một ứng dụng cần compiler để tạo binary nhưng môi trường chạy chỉ cần binary và thư viện runtime; cách xây dựng image nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biên dịch ở builder stage rồi COPY --from sang runtime stage tối giản."
+            explanation: "Đúng. Multi-stage build tách bước biên dịch ở `builder` stage (có đầy đủ SDK/compiler) rồi chỉ dùng `COPY --from` lấy binary sang image runtime tối giản, giảm mạnh kích thước và bề mặt tấn công."
+          - id: "B"
+            answer: "Cài compiler ở stage cuối rồi xóa bằng RUN để loại compiler khỏi mọi layer."
+            explanation: "Sai. Nếu cài compiler ở một `RUN` trước rồi xóa ở `RUN` sau, dữ liệu compiler vẫn tồn tại trong layer cũ trước đó nên image không nhẹ đi và vẫn còn lịch sử layer."
+          - id: "C"
+            answer: "Dùng docker commit sau khi build để ẩn compiler khỏi lịch sử image."
+            explanation: "Sai. `docker commit` tạo snapshot thủ công khó tái lập qua CI và vẫn giữ lại các thành phần thừa nếu không quản lý sạch từ đầu."
+          - id: "D"
+            answer: "Biên dịch lại mỗi khi container khởi động bằng cách mount compiler từ host."
+            explanation: "Sai. Biên dịch lúc container khởi động làm chậm thời gian startup, phá vỡ tính tự đóng gói (self-contained) của image và tạo phụ thuộc vào môi trường host."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Tối ưu Cache, BuildKit Secret và Build Context"
+    questions:
+      - index: 0
+        question: "Một thay đổi nhỏ trong mã nguồn khiến Docker cài lại toàn bộ dependency ở mỗi lần build; cách sắp xếp Dockerfile nào giúp tận dụng cache tốt hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt mã nguồn thường đổi trước manifest để cache dependency luôn được giữ nguyên."
+            explanation: "Sai. Khi một layer phía trên thay đổi (mã nguồn đổi), Docker vô hiệu hóa cache của toàn bộ các layer phía sau nó, nên bước cài dependency sau đó vẫn phải chạy lại."
+          - id: "B"
+            answer: "Cài dependency trước khi chép manifest, vì cache chỉ dựa vào câu lệnh RUN."
+            explanation: "Sai. Trình quản lý gói cần đọc tệp manifest (như `package.json`, `pom.xml`, `requirements.txt`) để biết cần cài thư viện nào, và cache Docker kiểm tra cả thay đổi nội dung tệp được `COPY` ở layer trước."
+          - id: "C"
+            answer: "Gộp mọi tệp vào một layer COPY để sửa mã không chạy lại bước cài thư viện."
+            explanation: "Sai. Gộp chung manifest và mã nguồn vào một `COPY . .` khiến chỉ cần sửa một dòng mã nguồn là checksum của layer `COPY` thay đổi, làm mất cache của bước cài dependency phía sau."
+          - id: "D"
+            answer: "Chép manifest ổn định, cài dependency rồi chép mã nguồn thường xuyên thay đổi."
+            explanation: "Đúng. Khi `COPY` riêng tệp manifest ít thay đổi và chạy cài dependency trước, rồi mới `COPY` mã nguồn ở dưới, sửa mã nguồn chỉ làm build lại từ bước chép mã nguồn trở xuống."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Build cần tải dependency từ registry riêng bằng token; cách nào giảm nguy cơ token bị lưu trong image layer?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Truyền token qua ARG; giá trị tự bị xóa khỏi mọi layer và build metadata."
+            explanation: "Sai. Giá trị `ARG` tuy không thành biến môi trường runtime nhưng vẫn có thể lộ trong lịch sử build (`docker history`), build metadata/provenance hoặc cache."
+          - id: "B"
+            answer: "Đặt token trong ENV rồi unset ở RUN kế tiếp để xóa giá trị khỏi layer trước."
+            explanation: "Sai. Biến `ENV` được lưu trong cấu hình layer của lệnh `ENV` trước đó; lệnh `unset` ở một `RUN` sau không xóa được giá trị đã ghi ở layer cũ."
+          - id: "C"
+            answer: "Dùng BuildKit secret mount ở bước RUN cần token, tránh ghi secret vào image."
+            explanation: "Đúng. Tùy chọn `RUN --mount=type=secret,...` của BuildKit gắn tệp bí mật tạm thời vào container chỉ trong lúc bước `RUN` đó chạy, không ghi vào bất kỳ image layer hay metadata nào."
+          - id: "D"
+            answer: "COPY token vào builder stage rồi xóa tệp ở lệnh RUN cuối của stage đó."
+            explanation: "Sai. Tệp token vẫn nằm nguyên trong layer `COPY` của builder stage và có thể bị trích xuất nếu stage hoặc cache layer bị truy cập."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Một build context lớn chứa thư mục .git và tệp cấu hình nhạy cảm không cần cho image; biện pháp nào xử lý đúng từ đầu quá trình build?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: ".dockerignore chỉ loại tệp khỏi layer cuối, không thay đổi build context gửi đi."
+            explanation: "Sai. Trình client Docker đọc `.dockerignore` trước khi đóng gói và gửi build context tới daemon/builder, nên nó loại trực tiếp khỏi context ngay từ đầu."
+          - id: "B"
+            answer: "Dùng docker image prune để lọc file không cần thiết khỏi build context."
+            explanation: "Sai. Lệnh `docker image prune` chỉ dọn các image không dùng (dangling/unused) đã nằm trên host, không lọc tệp trong thư mục build context."
+          - id: "C"
+            answer: "Dùng .dockerignore để loại đường dẫn không cần khỏi build context gửi tới builder."
+            explanation: "Đúng. Khai báo `.git` và các tệp nhạy cảm trong `.dockerignore` giúp Docker loại chúng ngay trước khi truyền build context, vừa tăng tốc gửi dữ liệu vừa ngăn vô tình `COPY` tệp nhạy cảm vào image."
+          - id: "D"
+            answer: "Dùng EXPOSE để ngăn builder nhận thư mục không được khai báo trong Dockerfile."
+            explanation: "Sai. Chỉ thị `EXPOSE` chỉ ghi metadata khai báo cổng mạng mà container dự kiến lắng nghe, không liên quan tới việc lọc tệp trong build context."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Bảo mật Runtime, Tài nguyên, Mạng và Volume"
+    questions:
+      - index: 0
+        question: "Một container chạy dịch vụ HTTP không cần quyền quản trị host; cấu hình nào thể hiện nguyên tắc đặc quyền tối thiểu tốt nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy process bằng USER không đặc quyền, bỏ capability thừa và chỉ cấp quyền ghi cần thiết."
+            explanation: "Đúng. Kết hợp chạy dưới user non-root (`USER`), loại bỏ các Linux capabilities không dùng (`--cap-drop=ALL`) và thu hẹp quyền ghi (như `--read-only` kèm tmpfs/volume cần thiết) tuân thủ chặt nguyên tắc đặc quyền tối thiểu."
+          - id: "B"
+            answer: "Giữ USER root nhưng bỏ NET_ADMIN và mount root filesystem read-only để giảm quyền."
+            explanation: "Sai. Chạy tiến trình với `USER root` (UID 0) vẫn giữ nhiều đặc quyền và rủi ro leo thang cao hơn hẳn so với việc chạy dưới user không đặc quyền."
+          - id: "C"
+            answer: "Bật --privileged nhưng chỉ publish cổng cần thiết để hạn chế quyền hệ thống."
+            explanation: "Sai. Cờ `--privileged` cấp gần như toàn bộ capabilities và quyền truy cập thiết bị của host cho container, hoàn toàn phá vỡ ranh giới cách ly bất kể cổng nào được publish."
+          - id: "D"
+            answer: "Mount Docker socket read-only để ứng dụng không thể điều khiển daemon host."
+            explanation: "Sai. Việc mount `/var/run/docker.sock` vào container (ngay cả khi gắn `:ro` trên Unix socket vẫn không chặn được các yêu cầu API qua socket) trao quyền kiểm soát Docker daemon trên host."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi giới hạn tài nguyên container trên một host dùng chung, mô tả nào đúng về các tùy chọn CPU và bộ nhớ của Docker?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "--cpus đặt giới hạn RAM, còn --memory xác định số CPU được cấp riêng."
+            explanation: "Sai. Hai cờ này bị tráo đổi ý nghĩa: `--cpus` giới hạn hạn mức CPU còn `--memory` giới hạn dung lượng RAM."
+          - id: "B"
+            answer: "CPU shares đặt mức quota cố định, còn --cpus chỉ điều chỉnh trọng số tương đối giữa các container."
+            explanation: "Sai. Ngược lại, `--cpus` đặt hạn mức tuyệt đối (CFS quota/period) số lõi CPU tối đa container được dùng, còn `--cpu-shares` chỉ là trọng số tương đối khi có tranh chấp CPU."
+          - id: "C"
+            answer: "--memory chỉ giới hạn page cache nên không ảnh hưởng bộ nhớ tiến trình."
+            explanation: "Sai. Cờ `--memory` giới hạn tổng bộ nhớ sử dụng của cgroup container (gồm bộ nhớ tiến trình và page cache); vượt ngưỡng có thể kích hoạt OOM killer."
+          - id: "D"
+            answer: "Dùng --memory giới hạn RAM, --cpus đặt quota CPU; CPU shares chỉ là trọng số khi tranh chấp."
+            explanation: "Đúng. `--memory` đặt trần bộ nhớ RAM tối đa cho container, `--cpus` giới hạn mức CPU tuyệt đối có thể tiêu thụ, còn `--cpu-shares` chỉ phát huy tác dụng chia tỷ lệ tương đối khi các container cạnh tranh CPU."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Nhiều container cần gọi nhau bằng tên dịch vụ trên cùng Docker host; lựa chọn mạng nào hỗ trợ DNS service discovery tích hợp phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo user-defined bridge network và kết nối các container cần giao tiếp vào mạng đó."
+            explanation: "Đúng. Docker tích hợp máy chủ DNS nội bộ cho mọi user-defined bridge network, cho phép các container cùng mạng phân giải trực tiếp tên container hoặc network alias của nhau."
+          - id: "B"
+            answer: "Dùng default bridge vì mọi container trên mạng này luôn phân giải tên tự động."
+            explanation: "Sai. Mạng `bridge` mặc định không cung cấp phân giải DNS tự động theo tên container (chỉ kết nối qua IP hoặc cờ `--link` đã lỗi thời)."
+          - id: "C"
+            answer: "Dùng host network với namespace riêng cho mỗi container rồi NAT cổng qua bridge."
+            explanation: "Sai. Chế độ `--network host` không tạo network namespace riêng mà dùng chung stack mạng của máy host, không hỗ trợ DNS service discovery theo tên container."
+          - id: "D"
+            answer: "Dùng overlay network vì loại mạng này chỉ hoạt động giữa container cùng một host."
+            explanation: "Sai. Mạng `overlay` được thiết kế cho kết nối đa host (như Docker Swarm), không phải lựa chọn đơn giản phù hợp nhất cho giao tiếp nội bộ trên một host đơn lẻ."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Một dịch vụ trong container cần được truy cập từ máy host nhưng không được mở ra các interface mạng bên ngoài; cách publish nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng -p 127.0.0.1:8080:80 để bind cổng host vào loopback interface."
+            explanation: "Đúng. Chỉ định địa chỉ IP `127.0.0.1` trong `-p 127.0.0.1:8080:80` giới hạn Docker chỉ mở cổng `8080` trên loopback interface của host, ngăn truy cập từ các máy bên ngoài."
+          - id: "B"
+            answer: "Dùng EXPOSE 80 vì chỉ thị này tự mở cổng host và giới hạn truy cập nội bộ."
+            explanation: "Sai. `EXPOSE` trong Dockerfile chỉ mang tính tài liệu/metadata, không tự động publish cổng ra máy host."
+          - id: "C"
+            answer: "Dùng --network host rồi khai báo cổng host 8080 ánh xạ riêng tới cổng container 80."
+            explanation: "Sai. Với `--network host`, container dùng trực tiếp stack mạng của host nên không hỗ trợ ánh xạ/publish cổng `-p` và ứng dụng nghe trên `0.0.0.0` vẫn mở ra ngoài."
+          - id: "D"
+            answer: "Dùng -p 8080:80 vì Docker mặc định chỉ bind cổng host vào loopback."
+            explanation: "Sai. Cú pháp `-p 8080:80` không chỉ định IP nguồn sẽ mặc định bind lên `0.0.0.0` (mọi interface mạng của host), làm lộ dịch vụ ra mạng ngoài."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Một database container cần lưu dữ liệu lâu dài và không phụ thuộc vào vòng đời container; lựa chọn nào mô tả đúng named volume?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bind mount luôn được Docker lưu trong thư mục volume riêng và tự di chuyển khi đổi host."
+            explanation: "Sai. Bind mount gắn trực tiếp một đường dẫn cụ thể trên filesystem host (do người dùng chỉ định) chứ không nằm trong vùng quản lý volume của Docker và không tự di chuyển sang host khác."
+          - id: "B"
+            answer: "Named volume do Docker quản lý và có thể tồn tại độc lập sau khi container bị xóa."
+            explanation: "Đúng. Named volume được Docker tạo và quản lý vòng đời riêng trong khu vực lưu trữ của Docker; khi container bị xóa (`docker rm`), dữ liệu trong named volume vẫn còn nguyên để gắn cho container mới."
+          - id: "C"
+            answer: "Writable layer của container được chia sẻ giữa mọi container tạo từ cùng image."
+            explanation: "Sai. Mỗi container có một writable layer riêng biệt và lớp này bị hủy ngay khi container bị xóa, không dùng để lưu dữ liệu lâu dài."
+          - id: "D"
+            answer: "Named volume chỉ tồn tại trong RAM và tự mất khi máy khởi động lại."
+            explanation: "Sai. Lưu trữ tạm trong RAM là cơ chế của `tmpfs` mount; named volume mặc định lưu bền vững trên đĩa cứng của host."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Docker Compose, Chuỗi cung ứng và Vận hành Container"
+    questions:
+      - index: 0
+        question: "Trong Docker Compose, web cần đợi database sẵn sàng trước khi khởi động; cấu hình nào thể hiện đúng điều kiện chờ sức khỏe?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng depends_on dạng ngắn vì nó luôn đợi ứng dụng phụ thuộc nhận kết nối thành công."
+            explanation: "Sai. Cú pháp `depends_on` dạng danh sách ngắn chỉ đảm bảo thứ tự khởi chạy container (`service_started`), không đợi tiến trình database bên trong sẵn sàng nhận kết nối."
+          - id: "B"
+            answer: "Khai báo healthcheck cho database và depends_on với condition: service_healthy ở web."
+            explanation: "Đúng. Kết hợp `healthcheck` kiểm tra thực chất khả năng sẵn sàng của `database` với `depends_on` dạng dài dùng `condition: service_healthy` buộc Compose đợi `database` đạt trạng thái `healthy` mới khởi động `web`."
+          - id: "C"
+            answer: "Đặt restart: unless-stopped cho database để Compose chờ đến khi database healthy."
+            explanation: "Sai. Thuộc tính `restart: unless-stopped` chỉ quy định chính sách tự khởi động lại khi container `database` thoát, không điều phối thứ tự khởi động hay chờ `healthy` cho dịch vụ `web`."
+          - id: "D"
+            answer: "Dùng ports cho database vì Compose kiểm tra cổng đã publish trước khi chạy web."
+            explanation: "Sai. Mục `ports` chỉ ánh xạ cổng ra host; các dịch vụ trong cùng Compose network giao tiếp nội bộ qua tên dịch vụ và Compose không dùng `ports` để kiểm tra sẵn sàng cho `web`."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Container có HEALTHCHECK liên tục báo unhealthy nhưng tiến trình chính vẫn chạy; nhận định nào đúng về hành vi mặc định của Docker?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Docker gửi SIGKILL và xóa container ngay khi healthcheck thất bại, kể cả khi tiến trình vẫn chạy."
+            explanation: "Sai. Docker Engine độc lập không tự động giết hay xóa container chỉ vì trạng thái `unhealthy`."
+          - id: "B"
+            answer: "Healthcheck failure tự kích hoạt restart policy và tạo một container mới."
+            explanation: "Sai. Restart policy của Docker chỉ kích hoạt dựa trên mã thoát của tiến trình chính (PID 1), không dựa trên kết quả `HEALTHCHECK`."
+          - id: "C"
+            answer: "Healthcheck xóa container khỏi network rồi tạo container thay thế."
+            explanation: "Sai. Việc thay thế hoặc loại bỏ container không khỏe là nhiệm vụ của orchestrator (như Swarm hoặc Kubernetes probes), không phải hành vi mặc định của Docker Engine đơn lẻ."
+          - id: "D"
+            answer: "Healthcheck báo trạng thái sức khỏe; restart policy xử lý khi tiến trình container thoát."
+            explanation: "Đúng. Theo mặc định trên Docker Engine, `HEALTHCHECK` chỉ cập nhật trạng thái (`starting`/`healthy`/`unhealthy`) để công cụ giám sát hoặc Compose theo dõi, còn restart policy chỉ phản ứng khi tiến trình chính thoát."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Một nhóm muốn người nhận image kiểm tra nguồn gốc quá trình build và danh mục thành phần phần mềm; cách nào phù hợp với BuildKit?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một mutable tag xác định duy nhất bytes của image kể cả sau khi build lại."
+            explanation: "Sai. Tag (như `:latest` hoặc `:v1`) có thể bị ghi đè trỏ sang image khác sau mỗi lần build lại; chỉ có image digest (`sha256:...`) mới định danh bất biến nội dung bytes."
+          - id: "B"
+            answer: "BuildKit có thể gắn provenance và SBOM attestations để người nhận kiểm tra."
+            explanation: "Đúng. BuildKit hỗ trợ tạo và đính kèm chứng thực nguồn gốc build (`provenance`) cùng danh mục thành phần phần mềm (`SBOM`) dưới dạng OCI attestations đi cùng image để xác minh chuỗi cung ứng."
+          - id: "C"
+            answer: "docker history xác thực mật mã repository nguồn và danh tính builder cho từng layer."
+            explanation: "Sai. `docker history` chỉ hiển thị thông tin lệnh Dockerfile tạo nên các layer, không chứa chữ ký mật mã hay xác thực nguồn gốc builder."
+          - id: "D"
+            answer: "LABEL và EXPOSE cùng chứng minh image không chứa dependency có lỗ hổng."
+            explanation: "Sai. `LABEL` và `EXPOSE` chỉ là metadata văn bản mô tả thông tin chung và cổng lắng nghe, không cung cấp bằng chứng quét lỗ hổng hay danh mục phần mềm."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Dockerfile cần để tiến trình ứng dụng làm PID 1, nhận SIGTERM và dừng graceful khi Docker stop; cách khai báo ENTRYPOINT nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng shell-form ENTRYPOINT vì shell luôn chuyển tiếp mọi tín hiệu tới tiến trình con."
+            explanation: "Sai. Khi dùng shell-form (`ENTRYPOINT app`), Docker bọc lệnh trong `/bin/sh -c`, khiến shell trở thành PID 1 và thường không chuyển tiếp `SIGTERM` xuống tiến trình ứng dụng."
+          - id: "B"
+            answer: "Dùng exec-form ENTRYPOINT dạng JSON để chạy executable trực tiếp thay vì qua shell."
+            explanation: "Đúng. Exec-form dạng mảng JSON (`ENTRYPOINT [\"./app\"]`) chạy trực tiếp tệp thực thi với PID 1 mà không qua shell trung gian, giúp tiến trình nhận thẳng `SIGTERM` từ `docker stop` để tắt êm (graceful shutdown)."
+          - id: "C"
+            answer: "Dùng CMD dạng shell vì Docker gửi SIGKILL trước khi gửi SIGTERM tới PID 1."
+            explanation: "Sai. Docker gửi `SIGTERM` trước rồi mới gửi `SIGKILL` nếu quá timeout, và `CMD` dạng shell vẫn vướng lớp `/bin/sh -c` làm PID 1 chặn tín hiệu."
+          - id: "D"
+            answer: "Khởi chạy ứng dụng nền bằng dấu & để Docker tự theo dõi mọi tiến trình con."
+            explanation: "Sai. Chạy ứng dụng dưới nền bằng `&` trong script shell khiến shell thoát hoặc làm PID 1 không phải tiến trình ứng dụng, dẫn tới container dừng đột ngột hoặc không nhận đúng tín hiệu tắt."
+        correctAnswerId: "B"

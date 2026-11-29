@@ -1,0 +1,85 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Mô hình trách nhiệm chia sẻ và quản trị chính sách"
+    questions:
+      - index: 0
+        question: "Khi một doanh nghiệp sử dụng máy ảo, cơ sở dữ liệu được quản lý và ứng dụng SaaS từ nhiều nhà cung cấp cloud, bạn sẽ xác định và kiểm chứng trách nhiệm bảo mật của doanh nghiệp với từng nhà cung cấp theo mô hình trách nhiệm chia sẻ như thế nào?"
+        knowledge: "Cần nắm ranh giới trách nhiệm giữa nhà cung cấp (security of the cloud) và khách hàng (security in the cloud) thay đổi theo từng mô hình IaaS (khách hàng vá OS, cấu hình mạng/tường lửa), PaaS/DB quản lý (khách hàng quản trị quyền truy cập, cấu hình mã hóa, bảo vệ dữ liệu) và SaaS (khách hàng quản lý danh tính, phân quyền và cấu hình người dùng). Cần hiểu cách lập ma trận RACI kết hợp rà soát báo cáo kiểm định độc lập (như SOC 2, ISO 27001) để xác nhận phần nhà cung cấp cam kết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xây dựng cấu trúc tài khoản hoặc project, phân công chủ sở hữu tài nguyên và thiết lập chính sách bảo mật chung ra sao để các nhóm sản phẩm có thể tự triển khai mà vẫn chịu trách nhiệm về rủi ro?"
+        knowledge: "Cần nắm kiến trúc đa tài khoản/Landing Zone tách ranh giới cô lập theo môi trường, khối nghiệp vụ và dịch vụ nền tảng dùng chung, kết hợp gắn siêu dữ liệu chủ sở hữu (ownership tagging) và phân cấp chính sách phòng ngừa (guardrails như SCP, Azure Policy, GCP Organization Policy). Cơ chế này cho phép nhóm sản phẩm tự chủ triển khai trong phạm vi hành lang an toàn định sẵn mà không thể vượt rào cản bảo mật cốt lõi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Quản trị danh tính và kiểm soát truy cập đa đám mây"
+    questions:
+      - index: 0
+        question: "Khi nhân viên chuyển nhóm hoặc rời công ty, bạn sẽ kết hợp định danh tập trung, MFA, phân quyền tối thiểu và rà soát quyền đặc quyền như thế nào để ngăn quyền truy cập tồn dư trên nhiều nền tảng cloud?"
+        knowledge: "Cần hiểu vòng đời quản trị danh tính gắn với nguồn nhân sự (Joiner-Mover-Leaver) kết hợp SSO/Identity Federation (SAML/OIDC) và chuẩn đồng bộ SCIM để tự động thu hồi truy cập tập trung trên mọi nhà cung cấp khi trạng thái nhân sự thay đổi. Cần nắm nguyên tắc RBAC/ABAC theo đặc quyền tối thiểu, bắt buộc MFA chống chiếm phiên, cơ chế cấp quyền đặc quyền tức thời (JIT/PAM) và kiểm tra định kỳ quyền tồn dư (access recertification)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Đối với pipeline CI/CD cần triển khai hạ tầng lên hai nhà cung cấp cloud, bạn sẽ thiết kế danh tính workload, liên kết định danh và cấp quyền ngắn hạn như thế nào để giảm phụ thuộc vào khóa truy cập lưu lâu dài?"
+        knowledge: "Cần nắm cơ chế Workload Identity Federation dựa trên giao thức OIDC: pipeline chứng minh danh tính bằng JWT ngắn hạn do hệ thống CI/CD phát hành và trao đổi lấy thông tin xác thực tạm thời (STS/federated token) ở từng nhà cung cấp cloud mà không cần lưu static secret key. Cần kết hợp ràng buộc điều kiện chặt trong trust policy (đúng repository, branch hoặc environment) và giới hạn quyền tối thiểu theo từng môi trường triển khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Bảo vệ dữ liệu, mạng, cấu hình và lỗ hổng"
+    questions:
+      - index: 0
+        question: "Với dữ liệu khách hàng có mức độ nhạy cảm và yêu cầu lưu trú khác nhau, bạn sẽ xây dựng quy tắc phân loại, mã hóa khi lưu và truyền, quản lý khóa cùng kiểm soát vị trí lưu trữ như thế nào?"
+        knowledge: "Cần hiểu khung phân loại dữ liệu (Public, Internal, Confidential, Restricted) làm căn cứ áp dụng biện pháp bảo vệ tương ứng: bắt buộc TLS cho truyền tải (encryption in transit), mã hóa lưu trữ (encryption at rest) với phân biệt giữa khóa do cloud quản lý và khóa do khách hàng tự quản/kiểm soát vòng đời (CMK/BYOK), kết hợp chính sách vùng địa lý (region pinning) để bảo đảm yêu cầu lưu trú dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một dịch vụ nội bộ vô tình được công bố ra Internet sau khi thay đổi cấu hình mạng; bạn sẽ đánh giá các đường truy cập, kiểm soát phân đoạn mạng và xây dựng cơ chế ngăn tái diễn trên nhiều môi trường cloud ra sao?"
+        knowledge: "Cần nắm phương pháp rà soát toàn diện bề mặt phơi bày mạng: kiểm tra bảng định tuyến, cổng Internet/Load Balancer công khai, IP công cộng, quy tắc tường lửa/Security Group và chính sách truy cập ở tầng dịch vụ. Để ngăn tái diễn, cần hiểu cách kết hợp phân đoạn mạng theo vùng tin cậy với rào chắn ngăn tạo tài nguyên công khai (guardrail/policy chặn 0.0.0.0/0 hoặc public IP) và cảnh báo thời gian thực khi thay đổi cấu hình mạng nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ áp dụng policy as code vào quy trình hạ tầng dưới dạng mã như thế nào để phát hiện tài nguyên cấu hình sai, xử lý ngoại lệ hợp lệ và kiểm soát sai lệch cấu hình sau triển khai?"
+        knowledge: "Cần hiểu mô hình kiểm soát đa lớp với Policy as Code (như OPA/Conftest, Checkov): kiểm tra tĩnh trước khi hợp nhất mã và trên bản kế hoạch triển khai (preventive check), kết hợp CSPM/công cụ quét cấu hình định kỳ trên môi trường chạy thật để phát hiện configuration drift do thao tác thủ công. Ngoại lệ hợp lệ cần được khai báo có thời hạn, gắn lý do và kiểm duyệt ngay trong mã chính sách thay vì tắt kiểm tra toàn cục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi phát hiện lỗ hổng nghiêm trọng trong image container đang chạy trên nhiều dịch vụ cloud, bạn sẽ đánh giá phạm vi ảnh hưởng, mức độ phơi lộ và ưu tiên vá lỗi cùng kiểm chứng kết quả như thế nào?"
+        knowledge: "Cần phân biệt đánh giá mức độ nghiêm trọng lý thuyết (điểm CVSS) với rủi ro thực tế dựa trên ngữ cảnh vận hành: tìm mọi container đang chạy có chứa image digest bị ảnh hưởng thông qua SBOM/inventory, kiểm tra gói lỗi có thực sự được nạp trong runtime hay không, dịch vụ có tiếp xúc Internet hoặc dữ liệu nhạy cảm hay không để xếp thứ tự ưu tiên, sau đó tái build image sạch qua pipeline và xác minh bản chạy mới đã thay thế hoàn toàn bản cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Bằng chứng kiểm toán, ứng phó sự cố và quản trị ngoại lệ"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế việc thu thập, đồng bộ thời gian, lưu giữ và bảo vệ log truy cập cùng log thay đổi cấu hình ra sao để tạo bằng chứng kiểm toán đáng tin cậy từ nhiều nhà cung cấp cloud?"
+        knowledge: "Cần hiểu kiến trúc tập trung nhật ký kiểm toán đa đám mây (như CloudTrail, Azure Activity Log, GCP Audit Logs đổ về kho SIEM/log archive tập trung): chuẩn hóa múi giờ UTC và định dạng sự kiện để đối chiếu chéo thời gian, tách kho lưu trữ sang tài khoản bảo mật độc lập với cơ chế chống ghi xóa (WORM/Object Lock) và kiểm tra tính toàn vẹn tệp log nhằm bảo đảm bằng chứng kiểm toán không bị kẻ tấn công hoặc quản trị viên chỉnh sửa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu hệ thống cảnh báo phát hiện một danh tính đặc quyền đang gọi API bất thường ở nhiều tài khoản cloud, bạn sẽ điều tra, cô lập quyền, bảo toàn bằng chứng và phối hợp với các bên liên quan như thế nào?"
+        knowledge: "Cần nắm các giai đoạn cốt lõi của quy trình ứng phó sự cố đám mây (NIST/Cloud IR): phân loại mức độ và khoanh vùng phạm vi qua audit log (IP nguồn, user-agent, hành động tạo quyền/truy cập dữ liệu mới), cô lập danh tính bằng cách thu hồi phiên, vô hiệu hóa khóa hoặc gắn chính sách chặn mà không xóa tài nguyên chứa dấu vết điều tra, thu thập snapshot/log bất biến trước khi khôi phục và thông báo theo kênh pháp lý/tuân thủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi xây dựng kế hoạch phục hồi trước ransomware cho dữ liệu đặt trên nhiều nền tảng cloud, bạn sẽ thiết kế bản sao lưu tách biệt, khả năng chống sửa xóa và kiểm thử khôi phục như thế nào để đáp ứng RPO/RTO?"
+        knowledge: "Cần hiểu nguyên lý bảo vệ bản sao lưu theo mô hình cô lập (air-gapped logic): lưu bản sao ở tài khoản/tenant tách biệt hoàn toàn quyền quản trị với môi trường production (tránh kẻ tấn công có quyền admin production xóa luôn backup), bật cơ chế bất biến (immutable storage/vault lock) chống sửa xóa trước hạn và thiết lập diễn tập khôi phục tự động định kỳ trong môi trường sạch (clean room) để xác thực thời gian đáp ứng thực tế so với RPO/RTO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi một nhóm kinh doanh đề nghị ngoại lệ cho chính sách bảo mật để kịp ra mắt sản phẩm, bạn sẽ đánh giá rủi ro còn lại, xác định người có thẩm quyền chấp thuận, biện pháp bù đắp và thời điểm rà soát ngoại lệ như thế nào?"
+        knowledge: "Cần nắm quy trình quản trị ngoại lệ bảo mật (Security Exception Management): lượng hóa mức độ rủi ro ban đầu và rủi ro còn lại (residual risk) sau khi áp dụng các biện pháp kiểm soát bù đắp tạm thời (compensating controls như giới hạn IP, giám sát tăng cường), trình đúng cấp có thẩm quyền chấp nhận rủi ro (risk owner ở cấp quản lý nghiệp vụ/an ninh, không để kỹ sư tự duyệt) kèm ngày hết hạn bắt buộc để tái đánh giá hoặc khắc phục triệt để."
+        answer: ""
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,85 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Quy tắc SemVer, prerelease và build metadata"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích ý nghĩa của MAJOR, MINOR và PATCH trong Semantic Versioning như thế nào, và cần xác định hợp đồng tương thích nào trước khi áp dụng quy tắc tăng phiên bản?"
+        knowledge: "Cần nắm quy tắc cốt lõi của SemVer 2.0.0 (`MAJOR.MINOR.PATCH`): tăng MAJOR khi có thay đổi phá vỡ tương thích ngược, tăng MINOR khi thêm tính năng vẫn tương thích ngược (và reset PATCH về 0), tăng PATCH khi sửa lỗi giữ nguyên tương thích. Trước khi áp dụng, phải định nghĩa rõ phạm vi Public API (giao diện hàm, lược đồ dữ liệu, định dạng thông điệp, hành vi được cam kết) vì SemVer chỉ có ý nghĩa khi hợp đồng tương thích đó minh bạch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi một API thay đổi kiểu dữ liệu của trường phản hồi, một tính năng mới được bổ sung và một lỗi cũ được sửa, bạn sẽ đánh giá tác động tương thích để chọn mức tăng phiên bản cho từng thay đổi ra sao?"
+        knowledge: "Cần hiểu cách phân tích tác động lên phía người tiêu thụ (consumer) theo từng loại tương thích (source, binary, wire/JSON schema, behavioral compatibility): đổi kiểu dữ liệu trường phản hồi làm hỏng bộ giải mã phía client nên là breaking change (tăng MAJOR); bổ sung trường tùy chọn hoặc endpoint mới không làm hỏng client hiện hữu thuộc nhóm tính năng tương thích ngược (tăng MINOR); sửa sai lệch hành vi về đúng cam kết là PATCH — và khi gộp chung nhiều thay đổi vào một bản phát hành thì mức tăng cao nhất chi phối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Với một thư viện đang ở phiên bản 0.x.y và chưa cam kết API ổn định, bạn sẽ truyền đạt kỳ vọng tương thích cho người dùng và quyết định thời điểm phát hành 1.0.0 như thế nào?"
+        knowledge: "Cần nắm quy ước của SemVer cho giai đoạn phát triển ban đầu `0.y.z`: API công khai chưa ổn định và mọi bản tăng MINOR `0.x` đều có thể chứa breaking change, đòi hỏi truyền đạt rõ qua tài liệu/changelog và khuyến cáo khóa chặt phiên bản khi dùng. Việc nâng lên `1.0.0` đánh dấu cam kết API đã được dùng thực tế trong production, ổn định giao diện công khai và sẵn sàng tuân thủ nghiêm ngặt quy tắc tương thích ngược."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ so sánh thứ tự các bản 2.3.0-alpha.2, 2.3.0-alpha.10, 2.3.0-rc.1 và 2.3.0 theo SemVer ra sao, và áp dụng quy tắc đó khi chọn bản để kiểm thử hoặc phát hành thế nào?"
+        knowledge: "Cần nắm quy tắc ưu tiên (precedence) của SemVer 2.0.0 cho hậu tố prerelease (`-label`): mọi bản prerelease luôn có độ ưu tiên thấp hơn bản chính thức cùng `MAJOR.MINOR.PATCH`; các định danh tách bởi dấu chấm được so sánh từng phần từ trái sang phải theo nguyên tắc định danh chỉ gồm số so sánh theo giá trị số (nên `2 < 10`), định danh chữ so sánh theo thứ tự ASCII (`alpha < rc`), dẫn tới thứ tự tăng dần là `2.3.0-alpha.2 < 2.3.0-alpha.10 < 2.3.0-rc.1 < 2.3.0` và công cụ quản lý gói mặc định không tự nâng cấp vào prerelease nếu không chỉ định rõ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ sử dụng build metadata như mã commit hoặc định danh job CI trong phiên bản theo SemVer như thế nào, và cần lưu ý điều gì khi so sánh độ ưu tiên giữa các phiên bản có metadata khác nhau?"
+        knowledge: "Cần hiểu cú pháp và vai trò của build metadata (nối sau dấu `+`, ví dụ `1.4.2+sha.8f3a1c.build.42`): nó mang thông tin truy vết bản dựng nhưng hoàn toàn bị bỏ qua khi tính thứ tự ưu tiên phiên bản theo SemVer (`1.0.0+build.1` và `1.0.0+build.2` có độ ưu tiên ngang nhau). Do đó không dùng build metadata để phân biệt bản mới hơn hay phát hành lại một phiên bản đã tồn tại, đồng thời lưu ý giới hạn ký tự trên Docker tag (vốn không chấp nhận dấu `+`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Git tag, phiên bản artifact và quản lý tương thích phụ thuộc"
+    questions:
+      - index: 0
+        question: "Git tag, phiên bản khai báo trong mã nguồn và phiên bản artifact có vai trò khác nhau như thế nào, và bạn sẽ bảo đảm chúng cùng trỏ về đúng một bản phát hành bất biến bằng cách nào?"
+        knowledge: "Cần phân biệt ba lớp định danh: Git tag (nhãn bất biến trên commit tạo mốc mã nguồn), phiên bản trong manifest mã nguồn (như `pom.xml`, `build.gradle`, `package.json`), và tên/tag của artifact xuất ra registry. Để giữ tính nhất quán, cần một nguồn chân lý duy nhất (Single Source of Truth, thường suy ra phiên bản từ annotated Git tag hoặc quy trình release automation), cấm ghi đè tag/artifact đã phát hành và dùng tính năng bất biến của repository."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Đối với ứng dụng Java được đóng gói thành JAR và container image, bạn sẽ thiết lập cách đặt phiên bản và ghi nhận định danh artifact như thế nào để đối chiếu chính xác với commit đã build?"
+        knowledge: "Cần hiểu cách nhúng thông tin truy vết ngay vào bên trong artifact thay vì chỉ dựa vào tên tệp bên ngoài: với JAR là tệp `META-INF/MANIFEST.MF` hoặc `git.properties`/Spring Boot `build-info.properties` (chứa version, git commit SHA, build time), còn với container image là các OCI annotations (`org.opencontainers.image.revision`, `version`) kết hợp lưu lại image digest (`sha256:...`) bất biến do Docker tag có thể bị trỏ lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một thư viện phụ thuộc công bố bản MINOR mới nhưng làm hỏng ứng dụng, bạn sẽ điều tra hợp đồng tương thích, ràng buộc phiên bản dependency và chính sách nâng cấp như thế nào?"
+        knowledge: "Cần hiểu khoảng cách giữa lý thuyết SemVer và thực tế hệ sinh thái (nhà phát hành có thể vô tình đưa breaking change hoặc phụ thuộc gián tiếp bị thay đổi hành vi): kiểm tra diff/release note giữa hai phiên bản qua lockfile, hiểu cơ chế giải khoảng phiên bản (version ranges như `^`, `~` so với ghim phiên bản chính xác qua lockfile/BOM), dùng kiểm thử tự động (regression test) trước khi nhận bản nâng cấp và báo cáo/ghim phiên bản an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Quản lý changelog và quy trình phát hành tự động"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xây dựng và rà soát changelog từ commit hoặc pull request như thế nào để người dùng nhận biết thay đổi quan trọng, tính tương thích ngược và các bước di chuyển bắt buộc?"
+        knowledge: "Cần nắm mối liên hệ giữa chuẩn thông điệp commit có cấu trúc (như Conventional Commits với `feat:`, `fix:`, `BREAKING CHANGE:`) với cấu trúc changelog hướng tới người dùng cuối (như Keep a Changelog: Added, Changed, Deprecated, Removed, Fixed, Security). Nhật ký tự động sinh ra từ commit cần được biên tập lại để loại bỏ nhiễu nội bộ, làm nổi bật breaking change và kèm hướng dẫn nâng cấp/migration rõ ràng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế quy trình phát hành tự động từ Git tag trong CI/CD ra sao để kiểm thử, tạo phiên bản, công bố artifact và xử lý an toàn trường hợp job bị chạy lại hoặc hai lần phát hành diễn ra đồng thời?"
+        knowledge: "Cần nắm kiến trúc pipeline phát hành tin cậy theo tag: xác thực định dạng tag SemVer và nguồn gốc nhánh hợp lệ, chạy đầy đủ kiểm thử trên đúng commit của tag trước khi publish, dùng cơ chế khóa đồng thời (concurrency control/lock) ngăn hai pipeline phát hành đè nhau, và thiết kế bước xuất bản lũy đẳng (idempotent: kiểm tra artifact/version đã tồn tại trên registry hay chưa để job retry không ghi đè hoặc báo lỗi mập mờ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Truy vết phiên bản đang triển khai và xử lý rollback, hotfix"
+    questions:
+      - index: 0
+        question: "Khi cần xác định chính xác phiên bản đang chạy trên production, bạn sẽ liên kết thông tin từ deployment, artifact hoặc image digest, Git tag, commit và lịch sử pipeline như thế nào để kiểm chứng nguồn gốc?"
+        knowledge: "Cần hiểu chuỗi liên kết bằng chứng (chain of provenance) từ runtime ngược về mã nguồn: truy xuất từ trạng thái workload đang chạy (image digest hoặc checksum JAR đang nạp + endpoint metadata ứng dụng) → đối chiếu bản ghi triển khai và pipeline CI/CD đã xuất bản digest/checksum đó → kiểm tra chữ ký/SBOM hoặc provenance attestation → xác minh đúng Git commit SHA và Git tag tương ứng trên kho mã nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu phải rollback một bản production bị lỗi rồi phát hành hotfix, bạn sẽ tổ chức phiên bản, tag, changelog và artifact như thế nào để tránh nhầm lẫn giữa bản đã triển khai, bản đã thu hồi và bản sửa mới?"
+        knowledge: "Cần nắm nguyên tắc bất biến của số phiên bản: khi rollback, môi trường chạy quay lại dùng artifact/image của bản ổn định trước đó, tuyệt đối không tái sử dụng hay ghi đè số hiệu của bản bị lỗi. Bản sửa lỗi phải tạo thành một phiên bản PATCH mới (hoặc nhánh bảo trì từ tag ổn định nếu cần bỏ qua tính năng lỗi), đánh dấu rõ bản bị lỗi trong changelog/release note là đã thu hồi/khuyến cáo tránh dùng (yanked/deprecated) và cập nhật đường dẫn nâng cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []

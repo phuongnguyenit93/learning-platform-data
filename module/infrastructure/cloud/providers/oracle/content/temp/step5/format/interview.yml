@@ -1,0 +1,88 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tenancy, Compartment & Bảo mật OCI IAM"
+    questions:
+      - index: 0
+        question: "Khi một doanh nghiệp triển khai nhiều sản phẩm và môi trường trên Oracle Cloud Infrastructure, bạn sẽ tổ chức tenancy, cây compartment và chính sách quản trị như thế nào để phân tách quyền sở hữu tài nguyên và chi phí?"
+        knowledge: "Mô hình phân cấp quản trị trong OCI: phân biệt ranh giới cao nhất của Tenancy (root compartment) với cây Compartment đa tầng (hỗ trợ lồng nhau, phân tách logic tài nguyên bất kể Region); nguyên tắc kế thừa quyền IAM Policy từ compartment cha xuống con, gắn kết cấu trúc compartment với Compartment Quotas, Cost Analysis và Tag Defaults để cô lập quyền quản trị và theo dõi chi phí theo sản phẩm/môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt cách cấp quyền cho người dùng, nhóm và workload bằng OCI IAM policy, dynamic group và instance principal như thế nào để tuân thủ quyền tối thiểu mà không phải lưu khóa API trong ứng dụng?"
+        knowledge: "Cơ chế ủy quyền và xác thực trong OCI IAM: phân biệt Identity Domain/Group cho người dùng với Dynamic Group dựa trên matching rules (theo compartment ID, instance ID, tag) cho tài nguyên tính toán; cơ chế Instance Principal/Resource Principal cấp token ngắn hạn cho ứng dụng chạy trên OCI thay thế API signing key tĩnh; và cú pháp Policy OCI (Allow <group/dynamic-group> to <verb> <resource-type> in <compartment> where <condition>) để kiểm soát quyền theo nguyên tắc least privilege."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Hạ tầng sẵn sàng & Mạng ảo VCN"
+    questions:
+      - index: 0
+        question: "Nếu triển khai dịch vụ yêu cầu độ sẵn sàng cao tại một OCI Region chỉ có một Availability Domain, bạn sẽ tận dụng Fault Domain và Load Balancer như thế nào, và thiết kế sẽ thay đổi ra sao nếu Region có nhiều Availability Domain?"
+        knowledge: "Phân tầng cô lập lỗi hạ tầng OCI: phân biệt Availability Domain (trung tâm dữ liệu vật lý độc lập trong Region) và Fault Domain (3 phân vùng phần cứng/nguồn/mạng độc lập trong mỗi AD); nguyên lý rải node qua nhiều Fault Domain kết hợp Regional Subnet và Flexible Load Balancer ở Region có 1 AD; và mở rộng sang phân tán đa AD cho cả tầng ứng dụng lẫn lưu trữ/DB ở Region có nhiều AD để chịu được sự cố cấp độ toàn AD."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Với ứng dụng ba tầng có cơ sở dữ liệu không được truy cập trực tiếp từ Internet, bạn sẽ thiết kế VCN, subnet, route table, network security group, Internet Gateway, NAT Gateway và Service Gateway như thế nào để kiểm soát đường đi của lưu lượng?"
+        knowledge: "Kiến trúc mạng Virtual Cloud Network (VCN) trên OCI: phân vùng Regional Public và Private Subnet với Route Table riêng; vai trò của Internet Gateway (truy cập hai chiều cho biên công khai), NAT Gateway (kết nối ra ngoài cho private subnet) và Service Gateway (truy cập các dịch vụ công cộng của OCI như Object Storage qua mạng xương sống nội bộ Oracle); cùng đánh đổi giữa Network Security Group (NSG gắn trực tiếp VNIC, linh hoạt cho micro-segmentation) và Security List (áp dụng mức subnet)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi cần kết nối hệ thống tại trung tâm dữ liệu với nhiều VCN trên OCI, bạn sẽ đánh giá Site-to-Site VPN, FastConnect và Dynamic Routing Gateway dựa trên yêu cầu băng thông, định tuyến, bảo mật và dự phòng ra sao?"
+        knowledge: "Giải pháp kết nối lai và liên mạng trên OCI: vai trò trung tâm định tuyến của Dynamic Routing Gateway (DRG v2) khi kết nối on-premises với nhiều VCN (Local/Remote VCN Peering và transit routing); so sánh Site-to-Site VPN (mã hóa IPSec qua Internet công cộng, chi phí thấp, băng thông phụ thuộc đường truyền) với OCI FastConnect (đường truyền riêng băng thông ổn định, độ trễ thấp, tùy chọn mã hóa MACsec/VPN chồng lớp và cặp kết nối dự phòng đa thiết bị)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Compute, Lưu trữ & Dịch vụ Oracle Database"
+    questions:
+      - index: 0
+        question: "Đối với dịch vụ có nhu cầu tính toán tăng giảm theo giờ, bạn sẽ lựa chọn OCI Compute VM, bare metal hoặc flexible shape và thiết kế instance pool cùng autoscaling thế nào để cân bằng hiệu năng, khả năng phục hồi và chi phí?"
+        knowledge: "Đặc tính Compute trên OCI: phân biệt Bare Metal (hiệu năng phần cứng chuyên dụng, không lớp ảo hóa) với VM và Flexible Shapes (tùy chỉnh độc lập số OCPU và RAM theo tỷ lệ tải thực tế, kể cả Burstable hoặc Preemptible VM); cơ chế Instance Configuration, Instance Pool rải đều qua Fault Domain/AD và chính sách Autoscaling theo metric (CPU/RAM) hoặc theo lịch trình để co giãn hợp lý về chi phí và khả năng phục hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một hệ thống cần lưu ảnh người dùng, ổ đĩa cơ sở dữ liệu và thư mục chia sẻ giữa nhiều máy chủ; bạn sẽ chọn OCI Object Storage, Block Volume và File Storage dựa trên mô hình truy cập, độ bền, sao lưu và vòng đời dữ liệu như thế nào?"
+        knowledge: "Phân biệt ba dịch vụ lưu trữ cốt lõi của OCI: Object Storage (lưu trữ đối tượng phi cấu trúc qua HTTP/S3-compatible API, hỗ trợ Standard/Infrequent Access/Archive và Object Lifecycle Management); Block Volume (lưu trữ khối hiệu năng cao gắn iSCSI/paravirtualized cho boot/DB, điều chỉnh VPU động, sao lưu Volume Backup và nhân bản cross-region); và File Storage (NFSv3 quản lý chia sẻ đa máy chủ hỗ trợ snapshot và mã hóa)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi triển khai ứng dụng nghiệp vụ sử dụng Oracle Database, bạn sẽ so sánh Autonomous Database với OCI Base Database Service dựa trên mức độ kiểm soát, tự động hóa vận hành, mở rộng, sao lưu và chi phí ra sao?"
+        knowledge: "Đánh đổi giữa hai mô hình Oracle Database trên OCI: Autonomous Database (ATP/ADW serverless hoặc dedicated) tự động hóa toàn diện việc vá lỗi, tinh chỉnh hiệu năng, sao lưu và auto-scaling ECPU/storage nhưng giới hạn quyền truy cập OS/SYSDBA; so với OCI Base Database Service (VM/Exadata) cho phép kiểm soát sâu hệ điều hành, tham số CDB/PDB và kiến trúc tùy biến nhưng đòi hỏi đội ngũ DBA tự quản trị phần lớn vận hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Tự động hóa hạ tầng & Giám sát vận hành"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tổ chức triển khai hạ tầng OCI bằng Terraform và OCI Resource Manager như thế nào để tách môi trường, quản lý thay đổi, bảo vệ state và phát hiện sai lệch cấu hình sau khi triển khai?"
+        knowledge: "Quản trị Infrastructure as Code trên OCI với Terraform và OCI Resource Manager: tổ chức Stack riêng biệt theo từng môi trường/compartment nhằm cô lập blast radius; tận dụng cơ chế lưu trữ và khóa state tự động (managed state locking) cùng kiểm soát truy cập IAM trên Resource Manager; quy trình chạy Plan trước khi Apply để kiểm duyệt diff, tích hợp Drift Detection phát hiện thay đổi thủ công ngoài IaC và đối soát đồng bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Sau khi phát hành phiên bản mới, độ trễ và tỷ lệ lỗi của API tăng đột biến; bạn sẽ kết hợp OCI Monitoring, Logging, Audit và Notifications như thế nào để phân biệt lỗi ứng dụng với thay đổi hạ tầng và điều phối xử lý sự cố?"
+        knowledge: "Hệ thống quan sát và phản hồi sự cố trên OCI: dùng OCI Monitoring (metrics từ Load Balancer, Compute, API Gateway và Alarms với MQL) để nhận diện điểm bùng phát lỗi/độ trễ; phân tích tập trung Service Logs và Custom Logs qua OCI Logging/Logging Analytics để chẩn đoán lỗi ứng dụng; đối chiếu OCI Audit logs nhằm phát hiện các thao tác API thay đổi cấu hình hạ tầng/IAM/mạng gần thời điểm phát hành; và định tuyến cảnh báo qua OCI Notifications tới kênh trực sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Khôi phục thảm họa & Kiểm soát chi phí OCI"
+    questions:
+      - index: 0
+        question: "Nếu một Availability Domain hoặc cả Region gặp sự cố, bạn sẽ xác định RPO/RTO và thiết kế kiểm thử khôi phục cho Compute, Object Storage và Oracle Database như thế nào, bao gồm cả phương án sao chép hoặc cơ sở dữ liệu dự phòng khi phù hợp?"
+        knowledge: "Thiết kế Disaster Recovery trên OCI theo ngưỡng RPO/RTO: phối hợp OCI Full Stack Disaster Recovery (orchestration chuyển đổi tự động), Cross-Region Replication cho Object Storage và Block Volume Backup/Cross-Region Replica, tạo Custom Image/Instance Pool sẵn sàng tại DR Region cho Compute, và kích hoạt Oracle Data Guard / Autonomous Data Guard cho lớp dữ liệu; kết hợp OCI DNS Traffic Management Steering Policies chuyển hướng lưu lượng và diễn tập DR định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi hóa đơn OCI tăng nhanh nhưng lưu lượng người dùng gần như không đổi, bạn sẽ dùng cost-tracking tags, Cost Analysis, Budgets và thông tin mức sử dụng tài nguyên như thế nào để xác định nguyên nhân và ưu tiên các biện pháp tối ưu mà không vi phạm mục tiêu độ tin cậy?"
+        knowledge: "Thực hành FinOps trên OCI: chuẩn hóa Defined Tags có bật cờ cost-tracking để phân bổ chi phí theo compartment, dịch vụ và SKU trong Cost Analysis; thiết lập OCI Budgets theo dõi mức chi thực tế lẫn dự báo (forecasted) kèm cảnh báo sớm; kết hợp dữ liệu sử dụng Compute/Block Volume/Egress và Cloud Advisor để phát hiện tài nguyên thừa hoặc cấu hình quá mức, ưu tiên tối ưu theo thứ tự ít rủi ro (xóa tài nguyên mồ côi, rightsize OCPU/RAM flexible shape, điều chỉnh VPU/storage tier) trước khi chạm vào dự phòng HA/DR."
+        answer: ""
+        readmeRelated:
+          anchorList: []

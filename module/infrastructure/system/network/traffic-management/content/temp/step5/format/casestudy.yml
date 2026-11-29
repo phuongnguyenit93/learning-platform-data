@@ -1,0 +1,1150 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Định tuyến đường truyền, bất đối xứng và thời gian hội tụ"
+    cases:
+      - index: 0
+        situation: "Một sàn thương mại điện tử có hai đường Internet tới cùng trung tâm dữ liệu, khi đường chính gặp mất gói router vẫn gửi phần lớn request qua đó; đội mạng cần đánh giá tiêu chí lựa chọn đường và cơ chế chuyển tuyến theo chất lượng thực tế."
+        resolve: "Triển khai định tuyến động theo chất lượng đường truyền (Performance-based Routing / SD-WAN) sử dụng các probe đo liên tục tỷ lệ mất gói, độ trễ (RTT) và jitter tới đích thực tế; khi đường chính vượt ngưỡng mất gói cấu hình, chuyển lưu lượng mới sang đường dự phòng kèm cơ chế hysteresis để tránh nhảy tuyến liên tục. Định tuyến tĩnh hoặc BGP thuần không tự phát hiện mất gói nội tuyến nên không đủ cho yêu cầu này."
+        knowledge: "Các giao thức định tuyến truyền thống (static route, BGP mặc định) chỉ dựa vào trạng thái vật lý interface hoặc số hop/AS-path mà mù trước suy giảm chất lượng lớp 3 như packet loss hay nghẽn một phần (brownout). SLA probe liên tục giúp quyết định chuyển tuyến bám sát chất lượng truyền tải thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Doanh nghiệp dùng định tuyến theo prefix dài nhất, nhưng một tuyến cụ thể tới subnet thanh toán bị quảng bá nhầm qua WAN dự phòng có độ trễ cao; nhóm vận hành cần xác định vì sao cùng một cụm dịch vụ chỉ chậm với một nhóm IP."
+        resolve: "Kiểm tra bảng định tuyến để tìm prefix cụ thể (ví dụ `/25` hoặc `/32` của subnet thanh toán) đang bị quảng bá hoặc cấu hình tĩnh qua WAN dự phòng; áp dụng prefix-list/route-map lọc bỏ các quảng bá chi tiết ngoài ý muốn từ đường phụ và chuẩn hóa độ ưu tiên đường chính. Chỉ nên giữ prefix cụ thể trên đường phụ khi có chủ đích cô lập dự phòng kèm kiểm soát metric chặt chẽ."
+        knowledge: "Router luôn áp dụng nguyên tắc Longest Prefix Match (khớp tiền tố dài nhất) trước khi xét tới metric hay administrative distance. Do đó một tuyến hẹp bị quảng bá nhầm qua đường chậm sẽ luôn thắng tuyến tổng hợp rộng hơn đi qua đường chính, gây chậm cục bộ đúng cho dải IP đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng giao dịch có lưu lượng đi và về qua hai ISP khác nhau, stateful firewall trên đường phản hồi không biết phiên đã được thiết lập; đội SRE cần kiểm tra routing bất đối xứng và tác động đến kết nối hợp lệ."
+        resolve: "Khôi phục tính đối xứng cho luồng đi và về bằng cách điều chỉnh chính sách BGP (Local Preference cho chiều ra và AS-path prepending hoặc community cho chiều vào) hoặc áp dụng Source NAT theo từng đường ISP tại biên; trường hợp bất khả kháng phải đi lệch đường, đồng bộ bảng trạng thái giữa các stateful firewall (stateful HA/clustering) hoặc chuyển sang stateless ACL trên đường biên."
+        knowledge: "Stateful firewall theo dõi trạng thái bắt tay TCP và bảng phiên theo từng cặp luồng; nếu gói SYN đi qua ISP A nhưng gói phản hồi quay về qua firewall trên ISP B chưa từng thấy gói mở phiên, firewall sẽ drop gói hợp lệ do vi phạm trạng thái (asymmetric routing)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một công ty vận tải muốn phân phối lưu lượng giữa ba tuyến WAN có băng thông và giá thuê khác nhau, nhưng lưu lượng báo cáo sao lưu đang chiếm tuyến dành cho đơn hàng; cần thiết kế chính sách điều hướng theo loại ứng dụng."
+        resolve: "Thiết lập Policy-Based Routing (PBR) hoặc SD-WAN application steering phân loại lưu lượng đơn hàng và lưu lượng báo cáo sao lưu dựa trên L4/L7 (DSCP, cổng, subnet ứng dụng): gán đơn hàng vào tuyến WAN chính băng thông ổn định độ trễ thấp, đẩy sao lưu sang tuyến rẻ tiền và áp thêm traffic shaping để không tràn sang tuyến chính trừ khi cần failover."
+        knowledge: "Định tuyến thuần túy chỉ dựa trên địa chỉ đích không phân biệt được giá trị nghiệp vụ của từng loại lưu lượng đi cùng đích. Phân tách chính sách theo lớp ứng dụng kết hợp kiểm soát băng thông giúp tối ưu cả chi phí thuê đường truyền lẫn SLO của giao dịch cốt lõi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ngân hàng dùng hai đường kết nối trung tâm dữ liệu với failover tự động, nhưng thời gian hội tụ tuyến dài hơn timeout của dịch vụ chuyển tiền; nhóm hạ tầng phải xác định ngân sách chuyển tuyến và cách đo thời gian gián đoạn."
+        resolve: "Lập ngân sách thời gian hội tụ dưới ngưỡng timeout giao dịch bằng cách bật BFD (Bidirectional Forwarding Detection) với chu kỳ dưới giây để phát hiện đứt đường ngay thay vì chờ hold timer dài của BGP/OSPF, kết hợp Fast Reroute (FRR/PIC) cài sẵn đường dự phòng vào bảng chuyển tiếp (FIB), đồng thời điều chỉnh timeout/retry ứng dụng lớn hơn thời gian hội tụ thực đo."
+        knowledge: "Tổng thời gian gián đoạn khi failover gồm thời gian phát hiện lỗi (detection), thời gian tính toán và lan truyền tuyến mới (control-plane convergence) và thời gian cập nhật phần cứng chuyển tiếp (FIB update). Nếu hold timer định tuyến dài hơn timeout của ứng dụng ngân hàng, giao dịch sẽ đứt trước khi tuyến kịp chuyển."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Điều hướng địa lý, Anycast, BGP và phân phối đa đường (ECMP)"
+    cases:
+      - index: 0
+        situation: "Một nền tảng video đặt máy chủ ở nhiều vùng, DNS điều hướng người xem theo quốc gia nhưng người dùng ở biên giới thường được gửi sang vùng xa; đội kỹ thuật cần đánh giá độ trễ thực, vị trí người dùng và chính sách chọn đích."
+        resolve: "Chuyển từ GeoDNS thô theo biên giới quốc gia sang định tuyến dựa trên độ trễ thực (Latency-based Routing) hoặc Anycast kết hợp EDNS Client Subnet (ECS) và dữ liệu đo thực tế từ người dùng (RUM) để gửi người xem ở vùng biên tới cụm máy chủ có RTT thấp nhất thay vì cụm trong cùng lãnh thổ nhưng xa hơn về mạng."
+        knowledge: "Khoảng cách địa lý hoặc đường biên giới hành chính không tương ứng tuyến tính với đường đi vật lý của cáp quang và quan hệ peering giữa các ISP. Định tuyến theo quốc gia dễ tạo đường vòng qua nhiều mạng trung gian, làm tăng RTT so với cụm gần nhất theo topo mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Doanh nghiệp quảng bá cùng một địa chỉ anycast từ nhiều điểm hiện diện, khi tuyến BGP thay đổi một số kết nối TCP lâu bị ngắt giữa phiên; nhóm kiến trúc phải đánh giá tính ổn định của đường và rủi ro với phiên dài."
+        resolve: "Tách phiên dài khỏi sự biến động BGP biên bằng cách chấm dứt kết nối TCP tại các edge proxy gần người dùng và kết nối về origin qua đường unicast/tunnel ổn định, hoặc ổn định hóa quảng bá BGP Anycast (tránh thay đổi thuộc tính quá nhạy và kiểm soát graceful drain trước bảo trì). Chỉ dùng Anycast trực tiếp tới backend cuối cho các giao thức ngắn hoặc phi trạng thái như DNS/HTTP ngắn."
+        knowledge: "Anycast dựa trên BGP đưa các gói tin có cùng IP đích tới điểm hiện diện gần nhất theo bảng tuyến toàn cầu; khi BGP đổi đường giữa chừng, gói tin của một kết nối TCP đang mở có thể bị chuyển sang POP khác không giữ trạng thái kết nối đó, dẫn tới TCP RST và ngắt phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hai chi nhánh trao đổi dữ liệu qua VPN và đường Internet trực tiếp, chính sách route theo nguồn khiến phản hồi thoát qua đường khác với chiều đi; nhóm mạng cần phân tích bảng route, NAT và trạng thái thiết bị trung gian."
+        resolve: "Rà soát chính sách Policy-Based Routing theo địa chỉ nguồn và bảng NAT tại cả hai chi nhánh để bảo đảm quy tắc đối xứng: mọi lưu lượng đi vào từ giao diện VPN tunnel phải đánh dấu hoặc tra bảng route riêng để gói phản hồi đi ra lại đúng tunnel đó thay vì thoát qua cổng Internet mặc định. Tách vùng định tuyến bằng VRF giúp tránh lẫn lộn route giữa mạng VPN nội bộ và Internet."
+        knowledge: "Khi áp dụng PBR theo địa chỉ nguồn (source-based routing) kết hợp nhiều đường thoát (VPN và DIA), nếu thiếu chính sách ghi nhận giao diện đến hoặc rule phản hồi đối xứng, gói trả về sẽ đi sai đường, gặp NAT không khớp hoặc bị cơ chế kiểm tra uRPF/stateful firewall loại bỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một cụm API công bố nhiều prefix qua BGP nhưng ưu tiên đường dự phòng sai, làm băng thông tuyến phụ bão hòa dù tuyến chính còn trống; nhóm hạ tầng phải phân tích thuộc tính tuyến và hậu quả của thay đổi chính sách."
+        resolve: "Kiểm tra lại các thuộc tính BGP trên từng cụm router biên: đặt `Local Preference` cao hơn cho tuyến chính ở chiều đi (outbound) và điều chỉnh `AS-Path Prepend` / BGP communities hợp lý trên tuyến phụ ở chiều về (inbound), đồng thời phân tách các prefix thành những nhóm có kiểm thử đối chiếu sau khi thay đổi policy. Giám sát lưu lượng từng liên kết ngay sau khi áp dụng để kịp rollback nếu lệch hướng."
+        knowledge: "BGP chọn đường tốt nhất theo chuỗi thuộc tính chuẩn (Weight -> Local Preference -> AS-Path -> Origin -> MED). Cấu hình sai chỉ một thuộc tính ở tầng cao như Local Preference hoặc quảng bá sai community tới ISP có thể đảo ngược toàn bộ chiều lưu lượng của nhiều prefix."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hệ thống đặt phòng có ứng dụng và database ở hai vùng cloud, mỗi lần gọi SQL đi qua gateway kiểm tra tập trung gây tăng RTT; nhóm kiến trúc cần đánh giá đường truyền thực thay vì chỉ so sánh cấu hình máy chủ."
+        resolve: "Đo phân rã độ trễ từng chặng (app -> inspection gateway -> database) để xác định chi phí trombone routing qua gateway tập trung, sau đó triển khai mô hình kiểm tra phân tán tại từng vùng cloud hoặc cho phép kết nối trực tiếp qua VPC peering/PrivateLink nội vùng kèm mã hóa TLS và ACL chặt thay vì bắt mọi truy vấn SQL đi vòng qua điểm kiểm tra trung tâm."
+        knowledge: "Kiến trúc kiểm tra tập trung (centralized inspection / hub-and-spoke) dễ gây hiệu ứng kẹp tóc (tromboning), nhân đôi RTT cho mỗi vòng gọi cơ sở dữ liệu. Với lưu lượng nhạy cảm độ trễ như SQL có nhiều lượt hỏi-đáp tuần tự, độ trễ đường truyền cộng dồn lớn hơn nhiều so với chênh lệch CPU máy chủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội hạ tầng dùng ECMP để chia nhiều luồng qua các đường vật lý, nhưng một tác vụ sao lưu chỉ mở một kết nối TCP lớn nên không tận dụng được toàn bộ băng thông; cần xác định đơn vị phân phối và tiêu chí đo công bằng."
+        resolve: "Cấu hình tác vụ sao lưu sử dụng nhiều kết nối TCP song song (multi-stream transfer hoặc chia nhỏ tệp thành nhiều chunk tải đồng thời) để bộ băm ECMP phân phối các luồng ra nhiều liên kết vật lý; không nên đổi ECMP sang chế độ chia theo từng gói (per-packet) vì sẽ gây đảo thứ tự gói làm TCP giảm cửa sổ tắc nghẽn nghiêm trọng."
+        knowledge: "ECMP chuẩn sử dụng hàm băm dựa trên 5-tuple của mỗi luồng (IP nguồn/đích, port nguồn/đích, protocol) để tất cả gói của cùng một kết nối đi trên một đường vật lý duy nhất. Do đó một luồng TCP đơn lẻ tối đa chỉ dùng hết băng thông của một thành viên trong nhóm ECMP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nền tảng IoT có lưu lượng UDP lớn qua nhiều liên kết song song, một thay đổi cơ chế phân phối làm datagram tới không đúng thứ tự; nhóm mạng cần đánh giá ảnh hưởng của lựa chọn đường tới ứng dụng thời gian thực."
+        resolve: "Chuyển cơ chế phân phối đa liên kết từ per-packet (hoặc round-robin từng gói) về băm theo luồng (per-flow 3-tuple/5-tuple) để giữ thứ tự datagram cho từng cảm biến/phiên IoT; nếu ứng dụng bắt buộc phải gộp băng thông nhiều đường cho một luồng UDP duy nhất, cần bổ sung sequence number và bộ đệm sắp xếp lại (reorder jitter buffer) ở phía nhận."
+        knowledge: "Giao thức UDP không có cơ chế sắp xếp lại thứ tự gói ở tầng vận chuyển. Khi các liên kết song song có độ trễ khác nhau và bộ định tuyến chia gói rời rạc qua nhiều đường, datagram tới đích sẽ bị đảo thứ tự, gây lỗi giải mã hoặc giảm chất lượng ứng dụng thời gian thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Phân loại tuyến, tín hiệu sức khỏe tuyến và chuyển vùng DNS"
+    cases:
+      - index: 0
+        situation: "Một doanh nghiệp muốn đưa riêng lưu lượng quản trị vào tuyến riêng nhưng địa chỉ IP của dịch vụ quản trị lại được dùng chung cho API công khai; đội kỹ thuật phải thiết kế tiêu chí phân loại đủ chính xác để không định tuyến nhầm."
+        resolve: "Tách riêng định danh định tuyến cho lưu lượng quản trị bằng cách dùng dải IP/VIP riêng, VRF/VLAN quản trị độc lập hoặc gắn tiêu chí phân loại L4/L7 (như cặp IP + cổng quản trị riêng, đường dẫn/SNI riêng hoặc tag DSCP từ nguồn tin cậy) trước khi áp dụng policy routing. Tránh định tuyến chỉ dựa trên IP đích khi IP đó phục vụ chung nhiều vai trò."
+        knowledge: "Điều hướng dựa vào IP đích đơn thuần mất hiệu lực khi cùng một địa chỉ IP gánh cả dịch vụ công khai lẫn cổng quản trị. Tiêu chí phân loại lưu lượng (traffic classification) phải khớp chính xác ranh giới dịch vụ bằng tuple đầy đủ hoặc tách biệt địa chỉ logic."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhà bán lẻ mở thêm chi nhánh với dải mạng trùng subnet cũ, chính sách chuyển tuyến dự phòng vô tình gửi traffic nội bộ sang VPN đối tác; nhóm mạng phải đánh giá địa chỉ, bảng route và vùng tin cậy."
+        resolve: "Quy hoạch lại dải IP không trùng lặp (non-overlapping CIDR) cho chi nhánh mới hoặc áp dụng NAT hai chiều (double NAT / prefix translation) tại ranh giới kết nối, đồng thời cài đặt bộ lọc prefix (prefix-list allowlist) nghiêm ngặt trên đường VPN đối tác và bảng định tuyến dự phòng để chặn tuyệt đối subnet nội bộ đi ra ngoài vùng tin cậy."
+        knowledge: "Trùng lặp không gian địa chỉ IP (overlapping subnets) làm bảng định tuyến mất tính đơn trị và khi kết hợp với tuyến dự phòng mặc định hoặc route leak sẽ đẩy lưu lượng nội bộ nhạy cảm sang đường VPN của bên thứ ba."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống quản lý kho tự động chuyển lưu lượng sang đường backup sau ba lần ping thất bại, nhưng dịch vụ vẫn khỏe khi ICMP bị hạn chế; nhóm vận hành cần lựa chọn tín hiệu health của tuyến phù hợp với lưu lượng nghiệp vụ."
+        resolve: "Thay thế tín hiệu kiểm tra ICMP ping bằng đầu dò tầng giao vận/ứng dụng phản ánh đúng dịch vụ nghiệp vụ (như TCP handshake tới cổng API, HTTP/HTTPS GET `/healthz`, hoặc IPSLA tổng hợp kèm ngưỡng failure liên tiếp trước khi chuyển tuyến). Đảm bảo probe đi qua đúng tuyến chính đang cần giám sát bằng cách gắn ràng buộc giao diện ra."
+        knowledge: "Nhiều thiết bị mạng và tường lửa giới hạn tốc độ hoặc chặn gói ICMP echo (rate-limit/drop ICMP) khi tải tăng trong khi vẫn chuyển tiếp TCP/UDP nghiệp vụ bình thường. Dựa vào ICMP làm tín hiệu failover gây chuyển tuyến giả (false failover)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một doanh nghiệp giảm metric của static route trong giờ bảo trì, nhưng một nhóm ứng dụng vẫn giữ phiên trên đường cũ đến khi timeout; cần xác định tác động của thay đổi route với phiên hiện hữu và kết nối mới."
+        resolve: "Hiểu rằng thay đổi metric chỉ áp dụng cho tra cứu route mới hoặc kết nối chưa ghim trạng thái; với các phiên hiện hữu vẫn bám đường cũ do bảng trạng thái conntrack/NAT/session cache của router hoặc firewall, cần kích hoạt dọn có chọn lọc các entry session cũ (hoặc đặt cơ chế re-evaluate route khi đổi metric) nếu bắt buộc cắt phiên đang chạy, hoặc chờ drain tự nhiên trong cửa sổ bảo trì."
+        knowledge: "Trên nhiều thiết bị định tuyến có trạng thái (stateful router/firewall), đường ra và đường vào của một phiên được lưu vào bảng session ngay từ gói đầu tiên để tăng tốc xử lý (fast-path). Do đó cập nhật bảng RIB/metric không tự động bẻ hướng các phiên đã thiết lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội vận hành cloud thêm policy routing để đi qua firewall inspection, nhưng chỉ các gói phản hồi từ instance autoscaling bị rớt; nhóm mạng cần phân tích nguồn địa chỉ và hướng đi của từng nhóm lưu lượng."
+        resolve: "Kiểm tra dải IP CIDR của nhóm instance autoscaling mới so với ACL/prefix trong Policy-Based Routing cả chiều vào và chiều ra tới firewall inspection; đảm bảo các subnet autoscaling đều có rule đối xứng đi qua cùng một cụm firewall (hoặc thực hiện SNAT tại firewall nếu cần) để gói phản hồi không đi vòng trực tiếp hoặc bị chặn bởi kiểm tra trạng thái."
+        knowledge: "Instance sinh mới trong autoscaling thường nằm ở dải IP hoặc subnet mới mở rộng; nếu chính sách PBR chỉ bao phủ dải IP tĩnh cũ ở một chiều, gói phản hồi từ instance mới sẽ đi thẳng ra gateway mà bỏ qua firewall hoặc bị firewall bên kia drop do bất đối xứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Mạng trường đại học dùng QoS trên hai tuyến ISP, nhưng định tuyến theo chi phí thấp nhất khiến mọi luồng video hội nghị tập trung vào một tuyến; đội hạ tầng cần phối hợp quyết định route và giới hạn lưu lượng."
+        resolve: "Kết hợp định tuyến động theo tải thực tế của từng liên kết với chính sách QoS: cấu hình ngưỡng sử dụng băng thông trên tuyến ISP chi phí thấp để khi lưu lượng video hội nghị tiệm cận giới hạn, các luồng mới tự động tràn (spillover) sang tuyến ISP thứ hai, đồng thời áp đặt chính sách phân bổ băng thông tối đa cho từng lớp dịch vụ trên mỗi link."
+        knowledge: "Định tuyến theo chi phí tĩnh (lowest-cost routing) dồn toàn bộ các phiên vào một đường duy nhất mà bỏ qua mức bão hòa băng thông thực tế. QoS chỉ sắp xếp lại thứ tự ưu tiên trên một liên kết chứ không tự mở rộng lưu lượng sang liên kết khác nếu thiếu phối hợp từ tầng định tuyến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một nhà cung cấp SaaS muốn chuyển người dùng giữa hai region khi một region lỗi, trong khi dữ liệu đăng nhập chỉ mới được đồng bộ ở region ban đầu; nhóm kiến trúc phải xem xét điều hướng traffic cùng yêu cầu nhất quán nghiệp vụ."
+        resolve: "Chỉ bật chuyển hướng traffic tự động liên vùng sau khi dữ liệu phiên đăng nhập và trạng thái nghiệp vụ thiết yếu đã được sao chép đa vùng (hoặc chuyển sang dùng token xác thực phi trạng thái như JWT ký khóa dùng chung); trong giai đoạn chuyển tiếp, áp dụng định tuyến gắn kết vùng (session stickiness theo home region) cho phiên đang mở và chỉ chuyển các phiên mới sang region dự phòng."
+        knowledge: "Global traffic management chỉ giải quyết khả năng kết nối mạng tới vùng khỏe mạnh chứ không tự đồng bộ dữ liệu ứng dụng giữa các region. Chuyển hướng người dùng sang region chưa có dữ liệu xác thực sẽ biến lỗi hạ tầng cục bộ thành lỗi nghiệp vụ hoặc mất phiên trên diện rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Doanh nghiệp dùng global traffic manager để chuyển các request mới sang trung tâm khác, nhưng địa chỉ DNS vẫn được client cache lâu hơn dự kiến; nhóm SRE cần xác định giới hạn tốc độ failover bằng DNS."
+        resolve: "Đánh giá TTL thực tế dọc chuỗi resolver trung gian và runtime ứng dụng (như JVM DNS cache), hạ TTL DNS xuống mức cân đối hợp lý (ví dụ 30 giây) trước sự kiện, và đối với dịch vụ cần failover dưới vài giây thì chuyển sang dùng Anycast BGP hoặc lớp reverse proxy/load balancer phía trước thay vì phụ thuộc hoàn toàn vào Global DNS failover."
+        knowledge: "Tốc độ chuyển vùng bằng DNS bị giới hạn dưới bởi giá trị TTL bản ghi, cơ chế giữ cache quá hạn của một số ISP resolver và bộ nhớ đệm tên miền trong trình duyệt/ứng dụng. Do đó DNS failover phù hợp cho mức phút chứ không bảo đảm chuyển mạch tức thời mức giây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Cân bằng tải L4/L7: Health check, thuật toán phân phối và Affinity"
+    cases:
+      - index: 0
+        situation: "Một công ty triển khai load balancer L4 trước cụm thanh toán, port TCP mở thành công nhưng backend không thể xử lý giao dịch vì mất kết nối database; nhóm SRE cần xác định health check phản ánh khả năng phục vụ."
+        resolve: "Chuyển health check trên load balancer từ kiểm tra mở cổng TCP (L4) sang kiểm tra HTTP/HTTPS readiness endpoint (L7) có xác minh trạng thái kết nối tối thiểu tới database và các phụ thuộc cốt lõi cục bộ; nếu buộc phải giữ load balancer L4 thuần túy, thiết kế tiến trình backend tự đóng cổng lắng nghe hoặc dùng health-check agent bên ngoài khi mất DB."
+        knowledge: "Health check tầng L4 chỉ xác thực ngăn xếp TCP của hệ điều hành đang lắng nghe trên cổng mục tiêu. Nó hoàn toàn không phát hiện được các lỗi tầng ứng dụng như mất kết nối cơ sở dữ liệu, cạn thread pool hoặc lỗi cấu hình nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống đặt vé dùng round robin giữa sáu backend, một backend có CPU thấp hơn đáng kể nên nhanh chóng quá tải; đội kiến trúc cần đánh giá phân phối đồng đều số phiên so với năng lực xử lý thực."
+        resolve: "Thay thuật toán Round Robin đồng đều bằng Weighted Round Robin (gán trọng số tỷ lệ với số vCPU/năng lực benchmark của từng máy) hoặc tốt hơn là dùng thuật toán động như Weighted Least Requests hay phản hồi theo độ trễ thực (Peak EWMA) để tự động điều giảm lưu lượng vào máy có CPU yếu."
+        knowledge: "Round Robin chia đều số lượng kết nối/request bất kể cấu hình phần cứng hay tải nền của từng backend. Khi cụm máy không đồng nhất (heterogeneous), các máy yếu hơn sẽ bão hòa hàng đợi và tăng độ trễ trước tiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng ảnh có request xử lý từ vài mili giây đến nhiều phút, thuật toán least connections phân phối không đều khi nhiều kết nối HTTP giữ sống lâu; đội SRE cần xác định chỉ số tải phù hợp hơn số socket."
+        resolve: "Chuyển sang cân bằng tải ở tầng L7 dựa trên số lượng request đang được xử lý thực tế (Least In-flight Requests) hoặc thời gian phản hồi trung bình động có trọng số (Peak EWMA / latency-aware) kết hợp giới hạn thời gian sống của HTTP keep-alive connection. Không dùng số lượng TCP socket mở làm thước đo tải chính khi nhiều kết nối rỗi giữ sống lâu."
+        knowledge: "Với kết nối HTTP keep-alive tồn tại lâu và thời gian xử lý mỗi request dao động lớn (từ vài ms đến nhiều phút), số kết nối TCP mở không tỷ lệ thuận với mức tiêu thụ CPU/IO hiện tại của backend, làm thuật toán Least Connections phân tải sai lệch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Dịch vụ streaming dùng kết nối dài, load balancer L4 gắn một phiên với backend suốt nhiều giờ khiến scale-out không giảm tải cho các máy cũ; nhóm vận hành cần phân tích thời điểm phân phối và vòng đời phiên."
+        resolve: "Chuyển kiến trúc phân phát streaming sang giao thức phân đoạn ngắn qua HTTP (như HLS/DASH) để cân bằng tải theo từng segment/request ở tầng L7, hoặc đặt giới hạn thời gian tối đa của kết nối L4/TCP kèm cơ chế client tự động kết nối lại có jitter để các phiên mới và tái kết nối dần phân bổ sang các backend mới scale-out."
+        knowledge: "Load balancer tầng L4 chỉ ra quyết định chọn backend một lần duy nhất tại thời điểm thiết lập kết nối TCP. Các phiên truyền phát kéo dài nhiều giờ bị ghim chặt vào máy cũ, khiến việc thêm máy mới (scale-out) không thể giảm tải cho các kết nối đang chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nền tảng thương mại có nhiều tenant với mức sử dụng chênh lệch lớn, thuật toán hash theo tenant làm một backend nhận hầu hết traffic từ khách hàng lớn; nhóm kiến trúc phải đánh giá tính ổn định định tuyến và sự cân bằng tải."
+        resolve: "Thay consistent hashing thuần theo `tenant_id` bằng thuật toán Consistent Hashing with Bounded Loads (chuyển bớt sang node kế tiếp khi tải vượt ngưỡng trung bình nhân hệ số C) hoặc áp dụng Shuffle Sharding / tách riêng cụm backend chuyên biệt cho các tenant siêu lớn (whale tenants) để cô lập ảnh hưởng mà vẫn giữ độ ổn định định tuyến."
+        knowledge: "Định tuyến băm cứng theo một khóa có phân phối lệch mạnh (Zipf/hot-key skew) làm phá vỡ cân bằng tải: toàn bộ lưu lượng của khách hàng lớn luôn rơi vào đúng một backend dù các máy khác còn nhàn rỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Trang ngân hàng muốn duy trì session trên một backend bằng cookie affinity, nhưng sau khi backend lỗi khách hàng bị mất trạng thái đăng nhập; nhóm phát triển cần xem xét mối quan hệ giữa sticky session và lưu trạng thái tập trung."
+        resolve: "Loại bỏ sự phụ thuộc vào bộ nhớ cục bộ của backend bằng cách đưa trạng thái session ra kho lưu trữ tập trung có sẵn sàng cao (như cụm Redis) hoặc sử dụng session token ký mã hóa ở phía client; giữ cookie affinity chỉ như một tối ưu hóa cache cục bộ tùy chọn để khi một backend chết, load balancer chuyển người dùng sang máy khác mà không mất phiên đăng nhập."
+        knowledge: "Cookie affinity (sticky session) gắn người dùng vào một backend cụ thể nhưng không tự sao chép trạng thái bộ nhớ của backend đó. Nếu trạng thái đăng nhập chỉ nằm trong RAM máy đích, bất kỳ sự cố hoặc scale-in nào trên máy đó đều làm mất phiên người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một cụm API dùng IP hash để định tuyến client, nhưng hàng nghìn người truy cập qua một proxy doanh nghiệp có cùng IP nguồn nên bị dồn về một máy; đội SRE cần xác định tính phù hợp của khóa affinity."
+        resolve: "Loại bỏ thuật toán IP Hash ở tầng load balancer và thay bằng cân bằng tải L7 không trạng thái (Round Robin / Least Requests) nếu backend đã phi trạng thái, hoặc chuyển khóa affinity sang cookie phiên/token người dùng (hoặc dựa trên header IP thật kết hợp định danh phiên) để phân tán hàng nghìn người dùng sau cùng một NAT doanh nghiệp ra toàn bộ cụm backend."
+        knowledge: "IP Hash gộp toàn bộ lưu lượng có cùng địa chỉ IP nguồn về một backend duy nhất. Trong thực tế mạng doanh nghiệp NAT hoặc mạng di động CGNAT, hàng nghìn người dùng chia sẻ chung một IP công khai, tạo thành điểm nóng nghẽn cục bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Định tuyến L7 trên Reverse Proxy và phân tách vai trò Backend"
+    cases:
+      - index: 0
+        situation: "Doanh nghiệp triển khai hai backend một phiên bản cũ và một phiên bản mới sau load balancer, nhưng frontend dùng API thay đổi không tương thích khiến lỗi chỉ xảy ra ở một phần request; nhóm triển khai cần chọn cách phân vùng traffic."
+        resolve: "Tách hai phiên bản cũ và mới thành hai backend pool riêng biệt trên reverse proxy và điều hướng có chủ đích theo đường dẫn phiên bản (`/api/v1` vs `/api/v2`), header `Accept`/`API-Version`, hoặc cookie cohort để toàn bộ chuỗi request của một phiên frontend tương thích chỉ đi vào một phiên bản nhất quán thay vì trộn ngẫu nhiên trong cùng pool."
+        knowledge: "Đặt hai phiên bản API không tương thích ngược chung trong một target pool khiến load balancer chia xen kẽ các request trong cùng một quy trình người dùng vào hai hợp đồng khác nhau, gây lỗi giải mã và hỏng nghiệp vụ rải rác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống gọi REST có endpoint đọc và endpoint ghi, load balancer vô tình gửi request ghi tới replica chỉ đọc; nhóm kiến trúc phải thiết kế quy tắc routing phù hợp vai trò của backend."
+        resolve: "Cấu hình quy tắc routing L7 trên reverse proxy dựa trên phương thức HTTP và đường dẫn: đưa mọi request thay đổi dữ liệu (`POST`, `PUT`, `PATCH`, `DELETE` hoặc endpoint thuộc nhóm ghi) vào pool Primary/Writer, chỉ điều hướng các request `GET`/`HEAD` an toàn tới pool Read Replica, đồng thời bảo đảm tầng ứng dụng trên replica tự từ chối lệnh ghi như lớp bảo vệ thứ hai."
+        knowledge: "Load balancer không tự phân biệt được vai trò đọc/ghi của backend nếu không được khai báo quy tắc phân tách rõ theo L7 method/path. Gửi lệnh ghi vào read-only replica sẽ làm giao dịch thất bại hoặc gây sai lệch trạng thái nếu replica cấu hình không chặt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng thương mại chạy nhiều dịch vụ cùng cổng 443, proxy dựa trên hostname để chọn backend nhưng client không gửi tên miền dự kiến; đội vận hành phải phân tích SNI, Host và luật điều hướng."
+        resolve: "Kiểm tra và cấu hình đồng bộ khớp cả TLS SNI (ở bước bắt tay TLS) và HTTP `Host` header trên reverse proxy; từ chối hoặc chuyển về trang lỗi chuẩn các request thiếu `Host`/SNI hợp lệ (ngăn lệch SNI/Host), và nếu có client cũ không gửi SNI, cấp riêng địa chỉ IP hoặc cổng cho dịch vụ đó thay vì chia sẻ cổng 443 đa dịch vụ."
+        knowledge: "Trên cổng 443 dùng chung nhiều dịch vụ, proxy dựa vào SNI trong gói TLS ClientHello để chọn chứng chỉ phù hợp và dựa vào HTTP `Host` header để chọn backend. Nếu client bỏ qua SNI hoặc gửi `Host` không khớp quy tắc, proxy sẽ rơi vào default backend sai hoặc lỗi bắt tay TLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nền tảng tin tức đưa API và trang tĩnh qua cùng reverse proxy, cấu hình đường dẫn mới ưu tiên quá rộng nên request API bị đưa vào máy phục vụ HTML; nhóm vận hành cần kiểm tra thứ tự luật và tính đặc hiệu của route."
+        resolve: "Sắp xếp lại thứ tự ưu tiên và tăng độ đặc hiệu của các route trên reverse proxy: đặt các luật khớp chính xác và tiền tố cụ thể cho API (như `/api/` với modifier ưu tiên cao hoặc regex neo đầu) lên trước luật fallback phục vụ trang tĩnh/HTML, đồng thời xây dựng bộ kiểm thử tự động các đường dẫn mẫu trước khi deploy cấu hình proxy."
+        knowledge: "Các reverse proxy (Nginx, Envoy, HAProxy, ALB) đánh giá route theo thứ tự ưu tiên giữa exact match, longest prefix và regex tuần tự. Một quy tắc rộng đặt sai mức ưu tiên có thể nuốt mất lưu lượng API về pool giao diện tĩnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Doanh nghiệp chia load balancer thành lớp public và internal, nhưng một bản cấu hình trỏ nhầm upstream tới địa chỉ không thể định tuyến từ DMZ; nhóm hạ tầng cần kiểm tra khả năng kết nối từng chặng."
+        resolve: "Thiết lập quy trình kiểm tra định tuyến và kết nối từng chặng (DMZ proxy -> internal LB/upstream) trong pipeline CI/CD: xác thực địa chỉ upstream thuộc dải IP có tuyến hợp lệ từ DMZ qua firewall/security group trước khi reload cấu hình, và giữ tách biệt rõ inventory upstream theo từng vùng mạng (public/DMZ vs internal)."
+        knowledge: "Mạng DMZ thường bị cô lập chặt bởi ACL/firewall và chỉ được phép mở đường tới các điểm trung gian hợp lệ như internal load balancer hoặc API gateway nội bộ. Cấu hình upstream trỏ thẳng vào dải IP riêng không định tuyến từ DMZ sẽ khiến mọi request qua tuyến đó bị drop hoặc timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Chuyển mạch Load Balancer, giao thức upstream, tin cậy proxy và giới hạn cổng"
+    cases:
+      - index: 0
+        situation: "Một hệ thống thanh toán có hai load balancer dự phòng, khi máy chính mất kết nối VIP vẫn trỏ tới nó trong một khoảng thời gian; đội mạng cần kiểm tra cơ chế chuyển địa chỉ ảo và thời gian phát hiện lỗi."
+        resolve: "Tinh chỉnh chu kỳ giao thức chuyển mạch dự phòng VRRP/CARP (giảm advertisement interval và dead timer xuống mức phù hợp hoặc gắn BFD để phát hiện lỗi liên kết tức thì), đảm bảo thiết bị dự phòng phát gói Gratuitous ARP ngay khi nhận VIP để cập nhật bảng MAC switch; nếu hạ tầng hỗ trợ, chuyển sang mô hình active-active bằng BGP ECMP/Anycast VIP để rút ngắn thời gian gián đoạn xuống dưới một giây."
+        knowledge: "VIP failover dựa trên VRRP phụ thuộc vào thời gian phát hiện mất gói heartbeat (thường gấp 3 lần advertisement interval) và tốc độ cập nhật bảng ARP/MAC trên switch lớp 2. Trong khoảng thời gian hội tụ này, lưu lượng vẫn bị gửi về node chính đã ngắt kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng dùng TLS termination ở reverse proxy, nhưng một số request gRPC qua HTTP/2 lỗi sau triển khai vì upstream không xử lý cùng giao thức; nhóm SRE cần đánh giá phiên bản giao thức trên mỗi chặng."
+        resolve: "Kiểm tra cấu hình kết nối giữa reverse proxy và upstream pool: bật rõ giao thức HTTP/2 (ALPN `h2` trên TLS tới upstream hoặc `h2c` không mã hóa nếu mạng nội bộ cho phép) thay vì mặc định hạ cấp về HTTP/1.1 sau bước TLS termination, đồng thời xác minh ứng dụng gRPC phía backend lắng nghe đúng chế độ TLS/plaintext tương ứng."
+        knowledge: "gRPC yêu cầu giao thức vận chuyển HTTP/2 (multiplexing, binary framing, trailers). Nhiều reverse proxy khi thực hiện TLS termination ở phía trước sẽ mặc định giao tiếp với upstream bằng HTTP/1.1 trừ khi được cấu hình tường minh HTTP/2 cho chặng kết nối nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nền tảng đặt chỗ yêu cầu client certificate xác thực doanh nghiệp, nhưng sau khi thêm lớp load balancer thì backend không còn biết thông tin chứng chỉ người gọi; nhóm bảo mật phải xác định đường tin cậy khi chuyển tiếp định danh."
+        resolve: "Lựa chọn một trong hai kiến trúc an toàn: (1) chuyển load balancer sang chế độ TLS passthrough (L4) để backend tự xác thực trực tiếp client certificate; hoặc (2) chấm dứt mTLS tại load balancer tin cậy, trích xuất thông tin chứng chỉ đã xác thực (như Subject/SAN/fingerprint qua header `X-Forwarded-Client-Cert`) chuyển tới backend qua kênh mTLS nội bộ riêng, đồng thời bắt buộc proxy xóa bỏ mọi header tương tự do client bên ngoài tự chèn."
+        knowledge: "Chấm dứt TLS tại lớp proxy trung gian làm mất phiên mật mã gốc của client ở tầng TCP/TLS trước khi tới backend. Truyền tiếp danh tính chứng chỉ qua header HTTP đòi hỏi thiết lập ranh giới tin cậy chặt chẽ (header sanitization và xác thực giữa proxy với backend) để chống giả mạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một load balancer gửi header địa chỉ IP người dùng cho backend, nhưng ứng dụng tin giá trị header do bất kỳ client nào tự gửi nên rate limit có thể bị né; nhóm kỹ thuật phải xác định chuỗi proxy đáng tin cậy."
+        resolve: "Cấu hình ứng dụng và lớp rate limit một danh sách CIDR của các proxy đáng tin cậy (trusted proxies) và chỉ tin phần tử IP được proxy tin cậy cuối cùng thêm vào `X-Forwarded-For` (hoặc cấu hình proxy ngoài ghi đè/strip hoàn toàn `X-Forwarded-For`/`X-Real-IP` từ client trước khi chuyển tiếp, hoặc dùng giao thức PROXY Protocol ở L4). Không bao giờ đọc trực tiếp giá trị đầu tiên của `X-Forwarded-For` nếu chưa lọc nguồn proxy."
+        knowledge: "Các HTTP header như `X-Forwarded-For` hoàn toàn có thể bị client giả mạo ngay từ yêu cầu gửi lên. Cơ chế tin cậy chuỗi proxy (right-most trusted extraction) giúp trích xuất đúng IP kết nối thật tới biên mạng đáng tin cậy để rate limit chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hệ thống nhiều máy chủ sau NAT bị giới hạn số kết nối tới một backend vì cạn cổng nguồn trên proxy, dù CPU của proxy chưa cao; đội SRE cần điều tra cách proxy tái sử dụng kết nối và số phiên đồng thời."
+        resolve: "Kích hoạt connection pooling / HTTP keep-alive giữa proxy và các backend để tái sử dụng kết nối đã mở thay vì tạo kết nối mới cho mỗi request; đồng thời cấu hình thêm nhiều địa chỉ IP nguồn (SNAT pool) trên proxy cho từng nhóm đích, mở rộng dải `ip_local_port_range` và tối ưu tái sử dụng socket `TIME_WAIT` một cách an toàn."
+        knowledge: "Mỗi cặp kết nối TCP từ một IP nguồn của proxy tới cùng cặp `(backend_IP, backend_port)` bị giới hạn tối đa bởi không gian cổng nguồn ephemeral (tối đa ~64k cổng, thực tế thường ~28k–32k). Khi nhiều request ngắn tạo kết nối mới liên tục, các cổng rơi vào trạng thái `TIME_WAIT` gây cạn kiệt cổng trước khi proxy cạn CPU."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Khởi động ấm, Drain kết nối, Hysteresis và dung lượng dự phòng N-1"
+    cases:
+      - index: 0
+        situation: "Một cụm máy chủ mới được thêm vào backend pool, health check báo healthy nhưng ứng dụng chưa nạp đủ cache, khiến các request đầu có độ trễ rất lớn; đội triển khai cần xác định thời điểm bắt đầu nhận lưu lượng."
+        resolve: "Bật tính năng khởi động chậm (slow-start / warm-up mode) trên load balancer để tăng dần trọng số nhận traffic từ mức rất nhỏ lên 100% trong một khoảng thời gian (ví dụ 30–120 giây) sau khi máy mới vào pool, kết hợp bước pre-warm cache và biên dịch JIT trước khi endpoint readiness trả về mã 200 healthy."
+        knowledge: "Một máy mới khởi động thường ở trạng thái lạnh (cold cache, chưa tối ưu JIT, connection pool tới DB chưa mở đủ). Đưa ngay 100% tỷ trọng tải vào máy vừa pass health check dễ gây tăng vọt độ trễ đuôi hoặc quá tải tức thời ngay khi vừa gia nhập pool."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong đợt cập nhật rolling, backend được loại khỏi pool nhưng vẫn nhận gói từ kết nối TCP lâu đã mở, dẫn tới mất dữ liệu khi máy tắt; nhóm vận hành cần xây dựng quy trình connection draining."
+        resolve: "Triển khai quy trình connection draining chuẩn trước khi tắt máy: (1) ngừng chọn backend cho kết nối mới (rút khỏi pool / đánh dấu draining), (2) giữ các kết nối TCP/HTTP đang chạy hoạt động trong giới hạn `drain_timeout` đủ cho giao dịch hoàn tất, (3) chủ động gửi `Connection: close` (HTTP/1.1) hoặc khung `GOAWAY` (HTTP/2/gRPC) để client mở kết nối mới sang máy khác, và (4) chỉ gửi tín hiệu dừng tiến trình sau khi drain hoàn tất hoặc hết hạn timeout."
+        knowledge: "Loại bỏ một backend khỏi danh sách phân phối chỉ ảnh hưởng tới các kết nối hoặc yêu cầu mới; các socket TCP đã mở từ trước vẫn tiếp tục truyền dữ liệu cho tới khi đóng êm. Bỏ qua bước draining sẽ cắt ngang các giao dịch đang thực thi dẫn đến mất dữ liệu hoặc lỗi 502."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một máy chủ trả lỗi 503 khi hàng đợi xử lý quá dài nhưng health check vẫn trả 200, load balancer tiếp tục đưa thêm request tới máy đó; nhóm kiến trúc cần xác định ngưỡng phục hồi và điều kiện giảm tải."
+        resolve: "Nâng cấp logic của health check endpoint để phản ánh bão hòa hàng đợi nội bộ (trả 503 ở readiness khi queue vượt ngưỡng) đồng thời kích hoạt cơ chế passive health check (outlier detection) trên load balancer để tạm thời loại máy vừa trả nhiều lỗi 503 liên tiếp. Kết hợp đặt giới hạn số request đồng thời tối đa (circuit breaking / max inflight) tại backend và load balancer."
+        knowledge: "Nếu endpoint `/health` tách rời hoàn toàn khỏi hàng đợi xử lý nghiệp vụ hoặc được ưu tiên bỏ qua giới hạn tải, nó vẫn trả 200 trong lúc dịch vụ thật đã trả 503. Kết hợp tín hiệu lỗi thụ động (passive check) và readiness gắn liền năng lực hàng đợi giúp cắt tải kịp thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội SRE hạ ngưỡng health check quá thấp, chỉ cần một lần timeout ngắn là backend bị loại và thêm lại liên tục; nhóm vận hành cần thiết kế hysteresis để tránh dao động phân phối traffic."
+        resolve: "Thiết kế ngưỡng kiểm tra sức khỏe có tính trễ (hysteresis): đặt số lần thất bại liên tiếp để loại bỏ (ví dụ `unhealthy_threshold: 3`), đặt số lần thành công liên tiếp cao hơn để đưa trở lại (`healthy_threshold: 5`), tăng nhẹ check timeout lớn hơn p99 độ trễ bình thường và cấu hình khoảng nghỉ (cooldown) sau khi eject bằng outlier detection."
+        knowledge: "Đặt ngưỡng 1 lần lỗi hoặc bằng nhau giữa đánh dấu chết và hồi phục trong môi trường có jitter nhẹ tạo ra dao động liên tục (flapping), làm cache và connection pool xáo trộn không ngừng và kéo giảm độ ổn định toàn cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dịch vụ hàng không có một backend tại zone lỗi, các backend còn lại không đủ sức chứa tất cả request được chuyển tới; nhóm hạ tầng phải đánh giá dung lượng N-1 và hậu quả của failover."
+        resolve: "Áp dụng nguyên tắc quy hoạch dung lượng N-1 (hoặc N-Z khi chịu lỗi cả một zone): tổng năng lực xử lý của các zone còn lại ở mức tải đỉnh phải luôn đủ gánh toàn bộ traffic khi mất một zone (ví dụ với 3 zone, mỗi zone bình thường chỉ nên chạy tối đa ~50–60% ngưỡng bão hòa), kết hợp giữ sẵn headroom autoscaling và cơ chế load shedding/rate limit bảo vệ khi dung lượng dự phòng không đủ."
+        knowledge: "Failover không tự sinh ra thêm tài nguyên tính toán mà chỉ dồn toàn bộ lưu lượng từ vùng lỗi sang các vùng sống sót. Nếu không dự phòng dung lượng N-1, sự cố mất một zone sẽ kích hoạt sụp đổ dây chuyền (cascading overload) sang tất cả các zone còn lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nền tảng truyền video điều phối user theo khu vực địa lý, nhưng người dùng đang xem bị chuyển backend khi một node hết tài nguyên, làm phiên phát đứt; nhóm kiến trúc cần cân nhắc session continuity và chuyển tải."
+        resolve: "Chuyển luồng phát video sang mô hình phân đoạn (chunked HTTP như HLS/DASH) với trạng thái phiên và token phát được chia sẻ/phi trạng thái để mọi node đều phục vụ được đoạn kế tiếp liền mạch; đồng thời áp dụng admission control ngăn nhận phiên mới trên node sắp cạn tài nguyên thay vì đột ngột ngắt kết nối của các phiên đang xem."
+        knowledge: "Giữ phiên phát video gắn cứng vào trạng thái nội bộ của một node tạo điểm gãy trải nghiệm khi node quá tải hoặc bảo trì. Kiến trúc phát theo segment không trạng thái giúp chuyển tải minh bạch giữa các backend ở biên từng phân đoạn mà không đứt luồng phát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một hệ thống API thay round robin bằng weighted round robin, nhưng trọng số được chọn theo số vCPU mà không đo độ trễ xử lý thực; đội SRE cần thiết kế phép đo chứng minh việc đổi thuật toán cải thiện kết quả."
+        resolve: "Thiết lập bài đo kiểm chứng đa chiều so sánh trước và sau khi áp dụng Weighted Round Robin: đo phân bố độ trễ p50/p95/p99, tỷ lệ lỗi và mức bão hòa CPU/thread pool trên *từng* backend riêng lẻ thay vì chỉ nhìn trung bình cụm, đồng thời chạy thử nghiệm A/B hoặc canary có kiểm soát; nếu độ trễ các máy vẫn lệch theo chi phí tải khác ngoài vCPU, chuyển sang thuật toán thích ứng theo độ trễ thực."
+        knowledge: "Số vCPU chỉ phản ánh năng lực lý thuyết; hiệu năng thực tế còn phụ thuộc vào loại CPU, dung lượng RAM, I/O đĩa, nhiễu hàng xóm (noisy neighbor) và tính chất từng request. Mọi thay đổi thuật toán phân tải đều cần xác minh bằng chỉ số đuôi (tail latency) và độ đồng đều tải từng node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Chia tỷ lệ lưu lượng, Consistent Hashing, Retry và kết nối giữ sống"
+    cases:
+      - index: 0
+        situation: "Đội triển khai muốn gửi 5% traffic thực sang phiên bản mới để kiểm chứng, nhưng load balancer chọn theo kết nối nên tỷ lệ request lệch nhiều vì keep-alive; nhóm kỹ thuật phải xác định đơn vị chia traffic."
+        resolve: "Chuyển việc chia tỷ lệ 5% canary từ tầng L4 (theo kết nối) sang định tuyến L7 theo từng request (per-request weighted routing trên Envoy, Nginx hoặc Gateway API), đồng thời kiểm soát độ dài giữ kết nối hoặc tách pool kết nối riêng cho luồng canary và baseline để các kết nối keep-alive không khóa lệch tỷ lệ traffic thực."
+        knowledge: "Khi load balancer chia tỷ lệ 5% ở thời điểm thiết lập TCP connection, một client giữ kết nối keep-alive gửi hàng nghìn request có thể dồn toàn bộ vào phiên bản mới hoặc cũ, khiến tỷ lệ mẫu quan sát sai lệch hoàn toàn so với cấu hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống quảng cáo dùng consistent hashing để giữ cache theo key ở từng backend, sau khi thêm node lượng key phải di chuyển làm tỷ lệ cache hit giảm đột ngột; nhóm kiến trúc cần kiểm tra tác động scale-out đến hiệu năng."
+        resolve: "Áp dụng Consistent Hashing sử dụng nhiều nút ảo (virtual nodes / bounded-load / Maglev) để giới hạn tỷ lệ khóa phải di chuyển xuống mức tối thiểu (~1/N khi thêm 1 node trong N node), đồng thời bật cơ chế làm ấm cache (shadow traffic / đọc dự phòng hoặc chuyển trọng số tăng dần) trên node mới và dùng `singleflight` (request coalescing) để tránh bão truy vấn nguồn khi cache miss."
+        knowledge: "Consistent hashing giảm đáng kể số lượng khóa dịch chuyển khi scale-out so với chia modulo (`hash % N`), nhưng vẫn buộc khoảng $1/(N+1)$ tập khóa đổi chủ sang node mới. Nếu node mới hoàn toàn trống cache và nhận lưu lượng ngay lập tức, tỷ lệ cache miss sẽ tăng vọt đột ngột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một API sử dụng retry tự động ở gateway, khi backend chậm gateway tạo nhiều request song song và tải backend tăng gấp ba; đội SRE cần xác định ranh giới retry và cách đo lượng request thực tế."
+        resolve: "Giới hạn số lượt retry ở gateway bằng cơ chế retry budget (ví dụ tỷ lệ retry không vượt quá 10–20% tổng lưu lượng), áp dụng exponential backoff kèm random jitter, chỉ cho phép retry sang backend khác cho các thao tác idempotent và tự động ngưng retry khi phát hiện toàn cụm backend đang chậm (tích hợp circuit breaker)."
+        knowledge: "Retry không kiểm soát trong tình huống backend chậm vì quá tải tạo hiệu ứng khuếch đại lưu lượng (retry amplification): mỗi tầng retry nhân đôi hoặc nhân ba số request xuống hạ tầng đang ngắc ngoải, biến suy giảm cục bộ thành sập hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ file dùng load balancer nhiều lớp, request tải lên lớn bị timeout tại lớp đầu dù backend tiếp tục nhận dữ liệu; nhóm vận hành cần đối chiếu thời gian chờ và cơ chế buffering ở từng lớp."
+        resolve: "Đồng bộ và nới rộng cấu hình timeout theo chuỗi phân tầng từ ngoài vào trong (timeout lớp ngoài luôn lớn hơn lớp trong cộng thêm biên trễ xử lý), tắt chế độ buffer toàn bộ thân request trên ổ đĩa/RAM ở lớp proxy trung gian để chuyển sang truyền streaming trực tiếp cho tệp lớn, hoặc dùng kiến trúc cấp URL ký sẵn (pre-signed URL) tải thẳng lên object storage."
+        knowledge: "Trong chuỗi load balancer nhiều lớp, lớp đầu thường áp đặt `client_body_timeout` hoặc `proxy_read_timeout` tính từ lúc bắt đầu nhận dữ liệu hoặc chờ phản hồi đầu tiên từ backend; nếu lớp trung gian đệm toàn bộ tệp lớn trước khi đẩy tiếp, lớp ngoài có thể hết hạn chờ trong khi dữ liệu vẫn đang chảy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nền tảng bán hàng bật tính năng kết nối HTTP keep-alive để giảm handshake, nhưng backend nhận quá nhiều kết nối rỗi từ các proxy dẫn đến hết file descriptor; nhóm SRE phải phân tích pool và giới hạn phiên."
+        resolve: "Giới hạn kích thước connection pool tối đa từ mỗi proxy tới backend, đặt `idle_timeout` hợp lý (ngắn hơn thời gian giữ kết nối phía backend một chút để tránh race condition đóng socket đồng thời), nâng giới hạn file descriptor (`ulimit -n` / `fs.file-max`) trên máy chủ backend tương ứng tổng công thức `số proxy × max_conns_per_proxy` và cân nhắc dùng HTTP/2 multiplexing để giảm mạnh số socket cần mở."
+        knowledge: "HTTP keep-alive giảm chi phí bắt tay TCP/TLS nhưng tiêu tốn socket và file descriptor liên tục theo số lượng kết nối đồng thời từ toàn bộ cụm proxy. Thiếu giới hạn kích thước pool trên mỗi proxy khiến tổng kết nối rỗi bùng nổ theo phép nhân số lượng proxy × số worker."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một công ty dùng DNS để cân bằng tải giữa hai datacenter, khi một datacenter mất mạng một số resolver vẫn trả IP lỗi do cache, khiến chuyển vùng chậm; nhóm kiến trúc cần đánh giá cơ chế khám phá lỗi và TTL thực."
+        resolve: "Rút ngắn DNS TTL hợp lý cho mục đích GSLB (ví dụ 30–60 giây) kết hợp cơ chế health check đa điểm trước khi rút IP khỏi bản ghi DNS; với yêu cầu chuyển vùng nhanh hơn giới hạn cache DNS của resolver/client, bổ sung lớp BGP Anycast ở biên hoặc chuyển hướng qua cụm reverse proxy/CDN toàn cầu có khả năng failover chủ động trong vài giây."
+        knowledge: "Cân bằng tải dựa trên DNS phụ thuộc vào chu kỳ làm mới cache của nhiều lớp resolver và trình duyệt/ứng dụng trung gian (một số vẫn giữ bản ghi quá TTL). Do đó DNS không thể bảo đảm chuyển vùng tức thời khi một datacenter đứt mạng đột ngột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nền tảng video đưa nội dung gần người dùng qua CDN, nhưng cache miss của một nội dung mới khiến hàng triệu request đổ về origin cùng lúc; nhóm vận hành cần đánh giá điều tiết tải ở edge và origin."
+        resolve: "Kích hoạt cơ chế request collapsing (request coalescing) tại CDN edge để gom hàng loạt yêu cầu đồng thời tới cùng một đối tượng cache miss thành một truy vấn duy nhất về origin, kết hợp tầng Origin Shield (cache trung gian tập trung), chính sách `stale-while-revalidate` / `stale-if-error` và rate limit bảo vệ origin kèm làm ấm cache trước sự kiện lớn."
+        knowledge: "Hiện tượng cache stampede (thundering herd) xảy ra khi một nội dung phổ biến bị cache miss hoặc hết hạn đồng loạt tại hàng trăm POP CDN, đẩy toàn bộ luồng truy vấn đồng thời về thẳng origin thay vì chỉ lấy một bản sao để chia sẻ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Ưu tiên nghiệp vụ, HTTP/2, Kubernetes Ingress/Topology và đa vùng"
+    cases:
+      - index: 0
+        situation: "Một cửa hàng trực tuyến có lượng traffic tăng cao sau chiến dịch quảng cáo, reverse proxy dùng cùng queue cho request thanh toán và tải ảnh nên checkout chậm; đội kỹ thuật cần xác định cách ưu tiên theo giá trị nghiệp vụ."
+        resolve: "Phân tách đường xử lý trên reverse proxy bằng cách tạo hai upstream pool/worker queue riêng biệt (hoặc hai cụm proxy/subdomain tách rời như `checkout.` và `static.`) với hạn mức concurrency và độ ưu tiên cao dành riêng cho luồng thanh toán; đồng thời phục vụ ảnh qua CDN/object storage để không tranh chấp hàng đợi và băng thông với API giao dịch."
+        knowledge: "Dùng chung một hàng đợi hoặc worker pool trên proxy tạo hiện tượng ưu tiên ngược (head-of-line blocking / resource contention): lưu lượng tĩnh dung lượng lớn hoặc đột biến sẽ chiếm hết kết nối và làm chậm các giao dịch có giá trị kinh doanh cao nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Doanh nghiệp chuyển từ HTTP/1.1 sang HTTP/2 ở gateway, số connection giảm nhưng nhiều stream đồng thời tăng khiến backend quá tải; nhóm SRE cần xem xét giới hạn đồng thời ở cấp stream và request."
+        resolve: "Thiết lập giới hạn `MAX_CONCURRENT_STREAMS` phù hợp trên kết nối HTTP/2 ở cả chiều vào và chiều nối tới backend, kết hợp cấu hình giới hạn số request đang xử lý đồng thời (L7 concurrency limit / circuit breaker `max_requests`) ở gateway và kích hoạt auto-scaling hoặc load shedding theo số request thực tế thay vì đếm số TCP connection."
+        knowledge: "HTTP/2 cho phép ghép hàng trăm stream song song trên cùng một kết nối TCP duy nhất (multiplexing). Nếu hệ thống kiểm soát quá tải chỉ giới hạn số lượng TCP connection mà bỏ qua giới hạn cấp stream/request, một vài kết nối HTTP/2 vẫn có thể đẩy backend tới quá tải hoàn toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng sử dụng Kubernetes Service để cân bằng traffic giữa pod, nhưng một kết nối WebSocket dài giữ người dùng trên cùng pod dù pod mới tăng thêm; nhóm vận hành cần đánh giá cân bằng theo phiên và giới hạn scale-out."
+        resolve: "Bổ sung cơ chế làm mới kết nối chủ động có kiểm soát ở tầng ứng dụng: đặt thời hạn sống tối đa cho mỗi phiên WebSocket (ví dụ tái kết nối nhẹ nhàng sau 15–30 phút kèm random jitter) hoặc chủ động đóng dần các kết nối cũ trên những Pod đang tải cao bằng mã đóng chuẩn để client tự kết nối lại qua Kubernetes Service và phân bổ sang các Pod mới vừa scale-out."
+        knowledge: "WebSocket nâng cấp từ HTTP lên kết nối TCP song công tồn tại lâu dài, khiến kube-proxy/Ingress chỉ chọn Pod đích một lần lúc bắt tay ban đầu. Scale-out chỉ san sẻ được các kết nối mới xuất hiện sau đó nếu thiếu cơ chế tái cân bằng phiên định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một Ingress controller Kubernetes bị quá tải khi số TLS handshake tăng đột biến, trong khi pod ứng dụng còn dư CPU; nhóm SRE cần xác định nút nghẽn ở tầng ingress và cách đo năng lực proxy."
+        resolve: "Mở rộng ngang (HPA) cho chính cụm Ingress controller dựa trên CPU và tốc độ bắt tay TLS, bật TLS session resumption (Session Tickets / TLS 1.3 PSK) và ưu tiên thuật toán chữ ký ECDSA nhẹ hơn RSA để giảm chi phí CPU handshake; với quy mô rất lớn, chấm dứt TLS tại lớp biên chuyên dụng (Cloud Load Balancer/CDN có tăng tốc phần cứng) trước khi vào Ingress."
+        knowledge: "Quá trình bắt tay TLS mới (đặc biệt thuật toán bất đối xứng như RSA/ECDHE) tiêu tốn CPU rất lớn ở lớp proxy kết thúc TLS so với việc chuyển tiếp dữ liệu đã mã hóa hoặc xử lý logic đơn giản ở ứng dụng phía sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Doanh nghiệp áp dụng topology-aware routing để ưu tiên pod cùng zone, nhưng một zone chỉ có ít replica và gặp quá tải trong khi zone khác nhàn rỗi; nhóm kiến trúc cần xác định chính sách fallback khi mất cân bằng."
+        resolve: "Bật cơ chế failover/spillover khi sử dụng topology-aware routing (ví dụ kiểm tra ngưỡng chênh lệch tải/replica tối đa của Kubernetes Topology Aware Hints hoặc cấu hình Envoy locality failover để chuyển bớt traffic sang zone khác khi zone cục bộ vượt ngưỡng tải hoặc thiếu replica), kết hợp sử dụng `topologySpreadConstraints` để phân bố đều số Pod ở các zone ngay từ bước lập lịch."
+        knowledge: "Định tuyến ưu tiên cùng zone giúp giảm độ trễ và phí truyền tải liên vùng nhưng giả định số lượng replica và năng lực xử lý ở mỗi zone tỷ lệ thuận với lượng traffic phát sinh tại zone đó. Khi phân bố Pod mất cân bằng, ép cứng cục bộ sẽ gây quá tải cục bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một service mesh thêm chính sách traffic split theo phiên bản, song route của API gateway bên ngoài vẫn đưa phần lớn lưu lượng đến cụm cũ; đội triển khai cần theo dõi các tầng điều hướng để xác định điểm áp dụng tỷ lệ."
+        resolve: "Rà soát chuỗi định tuyến toàn trình từ API gateway bên ngoài qua Ingress vào tới Service Mesh để xác định chính xác lớp nào đang nắm quyền chia tỷ lệ: nếu API gateway ngoài định tuyến thẳng vào từng cụm/IP riêng biệt thì phải chuyển quy tắc weighted routing lên chính gateway ngoài đó, hoặc trỏ gateway vào một Service thống nhất để Service Mesh toàn quyền thực hiện traffic split."
+        knowledge: "Trong kiến trúc phân tầng nhiều lớp proxy (Edge API Gateway -> Ingress -> Service Mesh), quyết định định tuyến ở lớp trên có thể thu hẹp hoặc cố định đích đến trước khi gói tin chạm tới lớp thực thi traffic split bên dưới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nền tảng đa vùng triển khai active-active, nhưng lưu lượng DNS và gateway đều ưu tiên cùng một vùng dẫn tới tải lệch; nhóm kiến trúc phải đánh giá phối hợp giữa global và local load balancing."
+        resolve: "Kết nối hệ thống Global Load Balancing (DNS/Anycast GSLB) với telemetry tải thực tế từ các gateway khu vực để kích hoạt định tuyến phản hồi theo tải (load-feedback / capacity-based GSLB): khi tỷ lệ sử dụng tại vùng chính vượt ngưỡng, GSLB tự động điều chỉnh trọng số hoặc tràn bớt phiên mới sang vùng còn lại; tránh gán cứng ưu tiên địa lý/trọng số tĩnh cho một vùng."
+        knowledge: "Cân bằng tải cục bộ (local LB) chỉ tối ưu phân phối trong phạm vi một vùng, còn phân bố giữa các vùng phụ thuộc vào tầng global load balancing. Thiếu vòng phản hồi tải từ hạ tầng vùng lên lớp điều phối toàn cục sẽ làm vùng ưu tiên bị quá tải trong khi vùng dự phòng rảnh rỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "QoS: phân lớp lưu lượng, hàng đợi ưu tiên, DSCP và Bufferbloat"
+    cases:
+      - index: 0
+        situation: "Một cơ sở y tế dùng đường truyền WAN chung cho hồ sơ bệnh án, cuộc gọi video và backup đêm, giờ cao điểm backup khiến cuộc gọi giật; đội mạng cần xác định lớp traffic và mức ưu tiên QoS theo yêu cầu độ trễ."
+        resolve: "Phân chia lưu lượng trên WAN thành tối thiểu ba lớp QoS rõ ràng: (1) Hàng đợi ưu tiên độ trễ thấp (LLQ / DSCP EF) dành cho cuộc gọi video/thoại với ngưỡng băng thông đảm bảo; (2) Lớp đảm bảo băng thông (AF / CBWFQ) cho ứng dụng hồ sơ bệnh án; và (3) Lớp nền/Scavenger (CS1 / Best-Effort) giới hạn trần băng thông cho tác vụ backup đêm."
+        knowledge: "QoS giải quyết xung đột tài nguyên khi đường truyền bão hòa bằng cách phân loại yêu cầu theo độ nhạy độ trễ và tầm quan trọng nghiệp vụ. Tác vụ backup có đặc tính truyền khối lượng lớn không nhạy độ trễ nên phải bị kìm xuống lớp ưu tiên thấp nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống camera IP tạo hàng chục luồng video liên tục, khi một camera tăng bitrate thì tín hiệu điều khiển thiết bị khác bị chậm; nhóm vận hành cần phân tích hàng đợi và cơ chế phân chia băng thông."
+        resolve: "Tách riêng luồng điều khiển thiết bị và luồng video camera thành hai lớp hàng đợi độc lập dùng CBWFQ kết hợp LLQ: cấp cho tín hiệu điều khiển một hàng đợi ưu tiên độ trễ nhỏ nhưng được bảo đảm, đồng thời áp đặt giới hạn/shaping hoặc policing theo từng luồng camera (per-camera cap) để một camera tăng bitrate đột biến không chiếm hết băng thông chung."
+        knowledge: "Khi mọi luồng chia chung một hàng đợi FIFO, lưu lượng băng thông lớn như video sẽ lấp đầy bộ đệm và đẩy độ trễ xếp hàng của các gói điều khiển nhỏ tăng vọt. Cô lập hàng đợi và giới hạn băng thông lớp video bảo vệ tính kịp thời của tín hiệu điều khiển."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một công ty thoại IP đánh dấu DSCP cho gói RTP tại điện thoại, nhưng switch hoặc router trung gian đặt lại marking khiến cuộc gọi mất ưu tiên trên WAN; đội mạng phải xác minh giá trị DSCP dọc đường truyền."
+        resolve: "Kiểm tra cấu hình `qos trust` trên từng cổng switch truy cập, switch lõi và router biên (ví dụ bật tin cậy DSCP từ dải VLAN thoại hoặc tự động phân loại và gán lại DSCP tại cổng switch truy cập xác thực thiết bị thay vì reset về `0`/Best-Effort), sau đó bắt gói tin ở đầu vào và đầu ra WAN để xác nhận giá trị DSCP được bảo toàn xuyên suốt."
+        knowledge: "Theo mặc định bảo mật trên nhiều thiết bị mạng doanh nghiệp, cổng switch không tin cậy sẽ xóa (remark về DSCP 0) nhãn ưu tiên từ thiết bị đầu cuối để tránh người dùng tự nâng quyền traffic. Nếu không cấu hình vùng tin cậy (trust boundary) đúng chuẩn, chính sách QoS ở lõi và WAN sẽ mất tác dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Doanh nghiệp triển khai QoS cho video hội nghị bằng cách ưu tiên mọi gói UDP, nhưng trò chơi và traffic không quan trọng cũng dùng UDP; nhóm kiến trúc cần thiết kế tiêu chí phân loại chính xác hơn giao thức vận chuyển."
+        resolve: "Thay đổi tiêu chí phân loại QoS từ lọc thô theo giao thức `UDP` sang tiêu chí chính xác theo 5-tuple (dải IP máy chủ hội nghị nội bộ/đối tác, dải cổng RTP/WebRTC xác định), chữ ký nhận diện ứng dụng (NBAR/DPI tại biên tin cậy) hoặc dấu DSCP đã được xác thực từ mạng nội bộ tin cậy."
+        knowledge: "Nhiều loại lưu lượng giải trí, QUIC hoặc UDP không quan trọng cũng sử dụng giao thức UDP. Phân loại QoS theo tiêu chí quá rộng khiến lưu lượng không ưu tiên lọt vào hàng đợi cao cấp, làm pha loãng hiệu quả bảo vệ cho hội nghị trực tuyến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội SRE ưu tiên tất cả request của API lên hàng đợi cao, trong khi tác vụ đồng bộ dữ liệu có payload lớn làm starvation hàng đợi thường; nhóm mạng cần xác định ngân sách ưu tiên và bảo vệ các lớp khác."
+        resolve: "Áp đặt ngân sách băng thông nghiêm ngặt cho hàng đợi ưu tiên cao (Priority Queue chỉ nên chiếm tối đa 20–30% tổng băng thông và chỉ chứa gói nhỏ nhạy độ trễ như thoại/điều khiển), chuyển các tác vụ đồng bộ dữ liệu lớn sang lớp băng thông đảm bảo thấp hơn (AF hoặc Scavenger) sử dụng WFQ/CBWFQ để bảo đảm các lớp thường luôn có băng thông tối thiểu và không bị bỏ đói."
+        knowledge: "Hàng đợi ưu tiên tuyệt đối (Strict Priority Queue) luôn được phục vụ trước cho tới khi rỗng. Nếu đưa lưu lượng lớn hoặc không giới hạn vào hàng đợi này, nó sẽ chiếm trọn băng thông khi nghẽn và gây ra tình trạng bỏ đói hoàn toàn (starvation) đối với mọi lớp lưu lượng khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nhà máy cần truyền lệnh dừng máy trong vài chục mili giây trong khi luồng camera chiếm đa số băng thông, yêu cầu độ trễ khác xa lưu lượng ghi hình; đội vận hành cần phân loại traffic theo tính khẩn cấp."
+        resolve: "Phân loại gói tin lệnh dừng máy khẩn cấp vào hàng đợi ưu tiên nghiêm ngặt (LLQ/EF với độ trễ cực thấp và tỉ lệ mất gói gần 0), còn các luồng camera đặt vào lớp hàng đợi riêng có giới hạn băng thông trần và bật AQM/WRED để thả sớm gói dư khi nghẽn. Trên đường truyền tốc độ thấp, kiểm tra cả kích thước MTU/gói video để tránh độ trễ truyền tuần tự (serialization delay)."
+        knowledge: "Yêu cầu khẩn cấp cấp mili-giây cần đường ưu tiên vượt qua toàn bộ hàng đợi của dữ liệu khối lượng lớn như video giám sát. Phân tách hàng đợi theo tính khẩn cấp bảo đảm lệnh an toàn luôn được truyền ngay cả khi luồng hình ảnh đang bão hòa đường truyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Hệ thống chăm sóc khách hàng dùng weighted fair queuing cho các lớp ứng dụng, nhưng trọng số hiện tại khiến request thoại vẫn chậm khi gửi file lớn; nhóm kỹ thuật phải đo mức phục vụ thực của từng lớp."
+        resolve: "Chuyển lớp thoại ra khỏi hàng đợi chia sẻ WFQ sang hàng đợi ưu tiên độ trễ tuyệt đối (Low Latency Queueing - LLQ) có giới hạn băng thông phù hợp thay vì chỉ tăng trọng số WFQ; đồng thời đo thực tế độ trễ và jitter của lớp thoại trong lúc truyền tệp lớn để xác nhận các gói lớn không gây trễ xếp hàng vượt ngưỡng."
+        knowledge: "Weighted Fair Queueing (WFQ) phân chia băng thông theo tỷ lệ trọng số khi nghẽn nhưng không bảo đảm độ trễ và jitter tức thời ở mức rất nhỏ cho từng gói thoại khi xen kẽ với các gói kích thước MTU lớn. Tín hiệu thoại thời gian thực đòi hỏi cơ chế phục vụ ưu tiên hàng đầu (LLQ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một ISP cấp đường truyền 100 Mbps nhưng router doanh nghiệp có cổng 1 Gbps và hàng đợi bị dồn ở thiết bị nhà cung cấp, tạo bufferbloat; đội mạng cần cân nhắc nơi áp traffic shaping và cách đo RTT dưới tải."
+        resolve: "Triển khai traffic shaping ở chiều ra trên router nội bộ của doanh nghiệp (cổng 1 Gbps) với tốc độ mục tiêu thấp hơn một chút so với băng thông cam kết của ISP (ví dụ 92–95 Mbps cho đường 100 Mbps) kết hợp thuật toán quản lý hàng đợi chủ động thông minh (như FQ-CoDel hoặc CAKE) để giữ quyền xếp hàng tại router nội bộ thay vì để dồn vào bộ đệm sâu của ISP, và kiểm chứng bằng bài đo RTT dưới tải bão hòa."
+        knowledge: "Bufferbloat xảy ra khi bộ đệm quá sâu tại điểm thắt cổ chai (thường ở thiết bị phía ISP khi giao diện nội bộ chạy nhanh hơn đường truyền thuê) tích tụ hàng trăm mili-giây độ trễ khi bão hòa. Tự điều tiết (shaping) thấp hơn ngưỡng thắt một chút kết hợp AQM giúp giữ bộ đệm nông và bảo vệ độ trễ tương tác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Shaping, Policing, hạn mức thời gian và ưu tiên an toàn"
+    cases:
+      - index: 0
+        situation: "Nền tảng sao lưu chạy ban đêm nhưng đôi khi kéo dài sang giờ làm, tiêu tốn băng thông WAN mà ứng dụng kế toán cần; nhóm vận hành phải thiết kế giới hạn theo khung giờ và quy tắc khi chạy quá lịch."
+        resolve: "Cấu hình chính sách QoS và traffic shaping theo khung giờ (time-based QoS): ngoài giờ làm việc cho phép sao lưu dùng băng thông cao, nhưng đến giờ hành chính tự động hạ trần băng thông sao lưu xuống mức tối thiểu trong lớp Scavenger (CS1) hoặc tạm dừng/hạ tốc độ job tại chính ứng dụng sao lưu để nhường trọn băng thông WAN cho kế toán."
+        knowledge: "Cửa sổ bảo trì sao lưu có thể tràn sang giờ cao điểm khi lượng dữ liệu tăng. Kết hợp lịch chạy ứng dụng với hàng đợi ưu tiên thấp (Scavenger QoS) và giới hạn trần theo thời gian bảo đảm lưu lượng nền không bao giờ chèn ép ứng dụng giao dịch ban ngày."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Doanh nghiệp áp dụng policing cho traffic video vượt ngưỡng và thấy packet loss tăng khiến chất lượng cuộc gọi giảm, dù tổng băng thông đã giảm; đội mạng cần đánh giá tác động của loại bỏ gói so với làm trễ có kiểm soát."
+        resolve: "Thay thế cơ chế policing cứng (đánh rơi gói tức thì khi vượt ngưỡng) bằng traffic shaping có bộ đệm nông (làm mượt các xung bitrate ngắn của video thay vì thả gói đột ngột) hoặc nới kích thước burst cho phép (`Bc`), kết hợp đánh dấu hạ cấp DSCP thay cho drop ngay khi đường truyền thực tế vẫn còn dư băng thông và bật thích ứng bitrate (ABR) phía ứng dụng."
+        knowledge: "Policing loại bỏ ngay các gói vượt ngưỡng tốc độ đặt ra, tạo ra packet loss dạng xung gây vỡ khung hình và giật tiếng nghiêm trọng với luồng video thời gian thực. Traffic shaping làm mượt lưu lượng qua hàng đợi nhỏ nên giữ nguyên dữ liệu trong ngưỡng burst hợp lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hệ thống truyền file TCP bị giới hạn tốc độ bằng bộ điều tiết mạng nhưng throughput dao động mạnh và retransmission tăng; nhóm SRE phải đo cả tốc độ nhận thực và độ trễ thay vì chỉ nhìn mức cap."
+        resolve: "Thay bộ điều tiết kiểu drop cứng bằng shaping kết hợp quản lý hàng đợi chủ động (AQM/ECN hoặc FQ-CoDel) và căn chỉnh kích thước burst/buffer phù hợp với Bandwidth-Delay Product (BDP) của luồng TCP để tránh cắt đồng loạt khiến TCP thu hẹp cửa sổ tắc nghẽn đột ngột. Giám sát đồng thời goodput thực tế, tỷ lệ retransmission và RTT thay vì chỉ nhìn biểu đồ throughput cap."
+        knowledge: "Khi bộ điều tiết mạng drop gói đột ngột để ép tốc độ, giao thức TCP phản ứng bằng cách giảm mạnh `cwnd` (cửa sổ tắc nghẽn) rồi tăng lại chậm, tạo ra dao động kiểu răng cưa (TCP sawtooth) và nhiều retransmission làm giảm goodput thực nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhà cung cấp Wi-Fi muốn bảo đảm mỗi phòng khách sạn có băng thông tối thiểu, nhưng vài phòng dùng nhiều thiết bị và chiếm tài nguyên của phòng khác; nhóm mạng cần xác định đơn vị công bằng và cách áp quota."
+        resolve: "Triển khai QoS phân tầng (Hierarchical QoS / HQoS) lấy từng phòng (hoặc VLAN/SSID riêng của phòng) làm đơn vị cấp phát băng thông tối thiểu và trần tối đa ở tầng cha, sau đó mới chia công bằng giữa các thiết bị trong cùng phòng ở tầng con (per-room fair queuing). Tránh chỉ giới hạn phẳng theo từng địa chỉ MAC hay IP thiết bị."
+        knowledge: "Áp đặt giới hạn công bằng theo từng kết nối hoặc từng thiết bị dễ bị lách bằng cách kết nối nhiều thiết bị song song. Định danh đơn vị quota theo ranh giới thuê bao hợp đồng (phòng/VLAN) ở tầng cha giúp bảo vệ công bằng giữa các phòng bất kể số thiết bị bên trong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Mạng trường học dùng QoS cho lớp học trực tuyến nhưng các luồng đã mã hóa nên thiết bị không thể nhận diện ứng dụng từ payload; đội hạ tầng cần xác định thông tin phân loại còn sẵn và độ tin cậy của nhãn."
+        resolve: "Sử dụng các tín hiệu phân loại không phụ thuộc giải mã payload: địa chỉ IP/ASN của nền tảng học trực tuyến, tên miền trong TLS SNI / truy vấn DNS tương ứng, dải cổng, hoặc phân tách SSID/VLAN riêng cho thiết bị học tập và gắn nhãn DSCP tại điểm truy cập tin cậy (AP/switch) chỉ cho luồng đích xác thực."
+        knowledge: "Mã hóa đầu-cuối (TLS/QUIC) vô hiệu hóa phương pháp Deep Packet Inspection (DPI) truyền thống trên nội dung gói tin. Phân loại QoS hiện đại phải dựa vào siêu dữ liệu kết nối (L3/L4 tuple, SNI, DNS correlation) hoặc phân đoạn mạng theo mục đích sử dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nền tảng IoT dùng MPLS để truyền dữ liệu cảm biến và muốn bảo vệ luồng cảnh báo, nhưng nhà cung cấp WAN không giữ nguyên DSCP ở ranh giới; đội mạng cần kiểm tra mapping giữa các lớp ưu tiên."
+        resolve: "Thiết lập bảng ánh xạ (QoS mapping) chuẩn hóa tại ranh giới CE-PE giữa hệ thống DSCP nội bộ của IoT và các lớp dịch vụ CoS/MPLS EXP mà nhà cung cấp WAN cam kết hỗ trợ (ví dụ ánh xạ luồng cảnh báo vào lớp ưu tiên EF/AF tương ứng trong hợp đồng SLA của ISP), đồng thời kiểm thử thực tế ở đầu nhận để xác nhận nhãn ưu tiên được khôi phục hoặc giữ đúng lớp dịch vụ."
+        knowledge: "Mạng lõi MPLS của nhà cung cấp sử dụng bộ lớp dịch vụ CoS (thường 3–6 lớp qua trường EXP/TC) khác với 64 giá trị DSCP nội bộ doanh nghiệp. Nếu không có quy tắc remark/mapping khớp hợp đồng SLA ở biên WAN, nhà cung cấp sẽ hạ toàn bộ traffic về lớp mặc định Best-Effort."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một doanh nghiệp cấu hình priority queue không có giới hạn trên router chi nhánh, khi nhiều cuộc gọi VoIP đồng thời thì truy cập ứng dụng tài chính bị nghẽn; đội vận hành phải phân tích rủi ro ưu tiên tuyệt đối."
+        resolve: "Đặt giới hạn băng thông trần (policer tích hợp trong LLQ, ví dụ tối đa 25–30% băng thông đường truyền) cho hàng đợi ưu tiên VoIP và kết hợp cơ chế kiểm soát tiếp nhận cuộc gọi (Call Admission Control - CAC) để từ chối hoặc chuyển hướng cuộc gọi mới khi vượt ngưỡng, bảo đảm ứng dụng tài chính trong hàng đợi CBWFQ luôn được giữ phần băng thông cam kết."
+        knowledge: "Hàng đợi ưu tiên tuyệt đối không có giới hạn trần sẽ cho phép lưu lượng ưu tiên nuốt trọn 100% băng thông đường truyền khi lưu lượng tăng đột biến, làm tê liệt hoàn toàn mọi lớp ứng dụng quan trọng khác (starvation)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một trường học muốn giới hạn tốc độ tải xuống cho các thiết bị khách nhưng lưu lượng internet quay về đã đi qua đường hẹp trước khi tới router nội bộ; nhóm hạ tầng cần đánh giá vị trí đặt cơ chế shaping."
+        resolve: "Đặt cơ chế kiểm soát/shaping tải xuống tại phía trước điểm thắt cổ chai (phối hợp với ISP thực hiện egress shaping tại PE router phía ngoài đẩy vào trường học, hoặc buộc lưu lượng web đi qua proxy/firewall nội bộ điều tiết tốc độ nhận TCP ACK/window pacing trước khi gửi ra ngoài) để loại bỏ hoặc làm trễ lưu lượng dư trước khi nó kịp lấp đầy đường truyền WAN hẹp."
+        knowledge: "Traffic shaping chỉ kiểm soát trực tiếp chiều đi ra (egress) khỏi một interface. Khi đặt bộ shaping tải xuống ở router nội bộ *phía sau* đường truyền WAN hẹp, các gói tin dư thừa đã tiêu tốn xong băng thông đường hẹp rồi mới bị chặn lại, nên hiệu quả giải nghẽn chiều vào bị hạn chế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Kiểm soát hàng đợi nâng cao, tương thích phần cứng và công bằng luồng"
+    cases:
+      - index: 0
+        situation: "Một hệ thống dự phòng dùng hai link WAN khác RTT, thuật toán chia tải theo phiên làm các luồng ưu tiên thấp phân bố lệch khi một link nghẽn; đội mạng cần điều chỉnh cách gán lưu lượng mà không gây đảo thứ tự gói."
+        resolve: "Giữ nguyên gán lưu lượng theo từng luồng (per-flow) để tránh đảo thứ tự gói, nhưng tách riêng chính sách điều hướng cho các lớp ưu tiên: giữ các luồng nhạy độ trễ trên link RTT thấp ổn định, đồng thời sử dụng SD-WAN/PBR tự động chuyển các *luồng mới* của lớp ưu tiên thấp sang link thứ hai khi độ trễ/mức nghẽn trên link chính vượt ngưỡng."
+        knowledge: "Chuyển hướng từng gói của một phiên đang chạy qua hai link có RTT chênh lệch gây ra out-of-order delivery và làm giảm mạnh hiệu năng TCP. Điều tiết phân tải phải thực hiện ở cấp tạo luồng mới (per-flow admission) kết hợp phân lớp ưu tiên trên từng link."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Doanh nghiệp đổi chính sách QoS trên hàng trăm switch, thử nghiệm phòng lab thành công nhưng production có thiết bị cũ chỉ hỗ trợ một số hàng đợi; nhóm vận hành phải xác định khác biệt phần cứng và kế hoạch kiểm chứng."
+        resolve: "Kiểm kê năng lực hàng đợi phần cứng (4 hàng đợi vs 8 hàng đợi, khả năng LLQ/WRED) trên toàn bộ chủng loại switch ngoài production; thiết kế kiến trúc QoS chuẩn hóa dựa trên mẫu số chung thấp nhất (ví dụ gom gọn về 4 lớp chuẩn: Voice/Control, Interactive/API, Best-Effort, Bulk/Scavenger) hoặc cấu hình bảng ánh xạ gộp lớp tương thích cho các switch đời cũ trước khi triển khai diện rộng."
+        knowledge: "Số lượng hàng đợi phần cứng (hardware egress queues) trên ASIC của switch bị giới hạn cố định theo dòng thiết bị. Áp cấu hình thiết kế cho switch 8 hàng đợi lên switch chỉ có 4 hàng đợi sẽ khiến lệnh bị từ chối hoặc dồn sai lưu lượng vào chung hàng đợi mặc định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ trò chơi cần jitter thấp hơn 20 ms, nhưng hệ thống giám sát chỉ ghi throughput trung bình từng phút nên không phát hiện dao động độ trễ; đội SRE cần chọn cách đo phù hợp mục tiêu chất lượng."
+        resolve: "Bổ sung hệ thống đo lường độ phân giải cao (tính theo giây hoặc từng mẫu gói): thu thập các chỉ số phân bố độ trễ (p95, p99 RTT), chỉ số jitter (độ biến thiên độ trễ giữa các gói liên tiếp), tỷ lệ mất gói vi mô (microburst drops) và độ dài hàng đợi trên giao diện mạng bằng telemetry streaming (gNMI/sFlow/synthetic active probes) thay cho trung bình throughput từng phút."
+        knowledge: "Thống kê trung bình theo cửa sổ 1 phút làm phẳng hoàn toàn các cơn vi bão lưu lượng (microburst) chỉ kéo dài vài chục mili-giây nhưng đủ gây jitter > 20 ms và mất gói cho dịch vụ trò chơi thời gian thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nền tảng ngân hàng dùng mạng chung với luồng replication database khối lượng lớn, một đợt đồng bộ trễ khiến API trả timeout; đội mạng phải xác định tương quan giữa congestion và các lớp traffic."
+        resolve: "Cô lập luồng database replication sang liên kết vật lý/VLAN riêng hoặc áp chính sách QoS chặt chẽ: đưa replication vào lớp băng thông có trần tối đa (shaping/CBWFQ với tỷ lệ khống chế khi nghẽn) và đặt API giao dịch vào lớp ưu tiên cao hơn; đồng thời thiết lập bảng đối chiếu thời gian giữa bộ đếm queue drops/link utilization và biểu đồ latency của API để chứng minh nhân quả."
+        knowledge: "Các tác vụ đồng bộ dữ liệu lớn có khả năng đẩy băng thông TCP lên ngưỡng bão hòa liên tục (bulk transfer filling buffers), gây trễ hàng đợi và mất gói cho các phiên API nhạy thời gian đi chung đường truyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một trung tâm nghiên cứu sử dụng fair queuing để tránh một tải truyền dữ liệu chiếm hết link, nhưng các ứng dụng tạo hàng trăm kết nối song song có lợi thế so với ứng dụng một kết nối; nhóm kỹ thuật cần xác định mức công bằng mong muốn."
+        resolve: "Chuyển đơn vị công bằng của thuật toán hàng đợi từ công bằng theo từng luồng 5-tuple (per-flow) sang công bằng theo từng máy chủ nguồn, subnet hoặc tenant (per-host / per-tenant FQ như `FQ-CoDel` cấu hình hash theo src/dst IP hoặc DRR theo lớp thuê bao). Nhờ đó việc một ứng dụng mở 100 kết nối TCP song song vẫn chỉ nhận tổng phần chia ngang bằng ứng dụng mở 1 kết nối."
+        knowledge: "Fair Queueing dựa trên 5-tuple chia đều băng thông cho mỗi socket TCP; do đó các công cụ truyền tải đa luồng có thể tăng phần băng thông chiếm dụng tuyến tính theo số lượng kết nối mở song song, phá vỡ công bằng giữa các người dùng/ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Rate Limiting: khóa giới hạn, phân tầng gói dịch vụ và xử lý Burst"
+    cases:
+      - index: 0
+        situation: "Đội vận hành đặt rate limit theo địa chỉ IP cho API công khai, nhưng hàng nghìn nhân viên của một khách hàng doanh nghiệp đi qua cùng NAT nên bị chặn dù mỗi người dùng rất ít; nhóm kiến trúc phải xác định khóa giới hạn thích hợp."
+        resolve: "Chuyển khóa áp dụng rate limit chính từ địa chỉ IP sang định danh người dùng hoặc thuê bao đã xác thực (`api_key`, `user_id`, `tenant_id` từ JWT); chỉ giữ ngưỡng giới hạn theo IP ở mức rất cao như lớp bảo vệ chống DDoS thô cho các endpoint chưa xác thực hoặc cấp riêng hạn mức cao hơn cho dải IP NAT doanh nghiệp đã đăng ký."
+        knowledge: "Giới hạn theo IP giả định một IP tương ứng với một người dùng cá nhân. Trong mô hình doanh nghiệp dùng proxy/NAT hoặc nhà mạng di động CGNAT, hàng nghìn người dùng hợp lệ chia sẻ chung một IP công khai nên dễ bị chặn nhầm tập thể (collateral damage)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một cổng đăng nhập nhận lượng yêu cầu từ bot phân tán trên nhiều IP, rule chỉ giới hạn theo IP không ngăn được thử đăng nhập lặp trên cùng tài khoản; đội bảo mật cần cân nhắc mức kiểm soát theo danh tính và hành vi."
+        resolve: "Triển khai phòng thủ đa lớp cho cổng đăng nhập: kết hợp rate limit theo `username`/tài khoản mục tiêu (khóa tạm hoặc exponential backoff sau nhiều lần sai), giới hạn theo IP/dải `/24` hoặc ASN bất thường, kết hợp kiểm tra hành vi/CAPTCHA hoặc xác thực đa yếu tố khi phát hiện bất thường phân tán (credential stuffing)."
+        knowledge: "Tấn công phân tán từ botnet dùng hàng nghìn IP khác nhau làm vô hiệu hóa bộ đếm theo từng IP đơn lẻ. Phải gắn khóa giới hạn theo tài nguyên bị nhắm tới (tài khoản người dùng đích) kết hợp tín hiệu danh tính/hành vi mới chặn được brute-force phân tán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nền tảng thương mại bán vé mở cổng đặt mua lúc 9 giờ, người dùng hợp lệ gửi yêu cầu đột biến vượt rate limit toàn hệ thống; nhóm kỹ thuật phải xác định mức giới hạn bảo vệ backend nhưng vẫn bảo đảm công bằng."
+        resolve: "Thay vì dùng một ngưỡng rate limit toàn cục cắt ngẫu nhiên người dùng lúc 9 giờ, triển khai cơ chế xếp hàng công bằng (Virtual Waiting Room) cấp token vào phiên theo thứ tự cho phép đi vào cụm đặt vé ở tốc độ an toàn cho backend, kết hợp rate limit riêng theo từng người dùng/thiết bị để ngăn đầu cơ tự động và bảo vệ ổn định cơ sở dữ liệu."
+        knowledge: "Trong sự kiện flash sale, lưu lượng tăng vọt hợp pháp vượt năng lực tức thời của backend; cắt bằng 429 thuần túy khiến người dùng bấm thử lại liên tục (tạo thêm áp lực) và mất công bằng thứ tự. Hàng đợi ảo chuyển đỉnh đột biến thành dòng tải ổn định khớp thông lượng xử lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng SaaS cung cấp hạn mức API khác nhau theo gói miễn phí, doanh nghiệp và nội bộ, trong khi gateway dùng chung tất cả yêu cầu vào một quota; nhóm kiến trúc cần xác định phạm vi áp dụng theo tenant và sản phẩm."
+        resolve: "Xác định gói dịch vụ (`tier`: free, enterprise, internal) từ token/API key tại bước xác thực trên gateway, rồi ánh xạ sang các bucket quota độc lập theo cặp `(tenant_id, tier, route_group)` thay vì dùng chung một bucket toàn cục. Đảm bảo nhóm lưu lượng miễn phí không thể tiêu thụ hết ngân sách bảo vệ backend của nhóm khách hàng doanh nghiệp và dịch vụ nội bộ."
+        knowledge: "Cô lập quota theo cấp bậc dịch vụ (tiered rate limiting) bảo vệ SLA cam kết cho khách hàng trả phí và đường gọi nội bộ thiết yếu khi một nhóm người dùng miễn phí phát sinh đột biến hoặc bị lạm dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hệ thống webhook cho đối tác gửi 1000 event mỗi giây trong khoảng ngắn, đối tác cần burst nhưng không được vượt 10.000 event một phút; đội API phải chọn cách diễn giải ngưỡng tốc độ và dung lượng burst."
+        resolve: "Sử dụng thuật toán Token Bucket với tốc độ nạp (refill rate) phản ánh giới hạn trung bình dài hạn (~166 token/giây tương ứng 10.000/phút) và dung lượng xô (`burst capacity`) bằng 1000 token để cho phép đối tác xả tối đa 1000 event trong giây đầu, hoặc kết hợp hai lớp ngưỡng đồng thời (1000/giây và 10.000/phút) và công bố rõ thông số trong tài liệu API."
+        knowledge: "Token Bucket tách bạch hai tham số độc lập: tốc độ nạp ổn định dài hạn (sustained rate) và dung lượng chứa tối đa cho phép đột biến ngắn hạn (burst capacity). Khác với Leaky Bucket ép đều tốc độ ra, Token Bucket phù hợp cho lưu lượng webhook có tính xung ngắn hợp pháp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 14
+    groupName: "Thuật toán Rate Limit: Token Bucket, Window, trạng thái phân tán và chi phí"
+    cases:
+      - index: 0
+        situation: "Nền tảng nhắn tin triển khai token bucket để cho phép gửi đột biến ngắn, nhưng hai gateway riêng giữ bộ đếm riêng nên người dùng vượt quota tổng; nhóm phát triển cần xác định điểm đồng bộ trạng thái giới hạn."
+        resolve: "Chuyển bộ đếm trạng thái Token Bucket từ bộ nhớ cục bộ của từng gateway sang kho lưu trữ dùng chung độ trễ thấp (như Redis với script Lua/atomic để kiểm tra và trừ token nguyên tử); trường hợp lưu lượng quá lớn không muốn gọi Redis mọi request, dùng cơ chế đồng bộ bất đồng bộ định kỳ kết hợp định tuyến nhất quán theo key về cùng cụm gateway."
+        knowledge: "Rate limiter cục bộ không chia sẻ trạng thái khiến hạn mức thực tế bị nhân lên theo số lượng gateway instance ($N \\times \\text{limit}$). Đồng bộ trạng thái phân tán bảo đảm tính chính xác của quota toàn cục nhưng đòi hỏi đánh đổi về độ trễ mạng và tính sẵn sàng của kho đếm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống thanh toán giới hạn theo fixed window mỗi phút, khách hàng nhận thấy có thể gửi gần gấp đôi quota quanh ranh giới hai phút; đội API cần đánh giá hành vi biên cửa sổ và tiêu chí công bằng."
+        resolve: "Thay thế thuật toán Fixed Window bằng Sliding Window Counter (tính trọng số giao thoa giữa cửa sổ trước và cửa sổ hiện tại) hoặc Token Bucket / Sliding Window Log. Giải pháp này triệt tiêu kẽ hở gửi gấp đôi hạn mức tại thời điểm chuyển giao phút (ví dụ giây 59 và giây 01) mà vẫn giữ độ phức tạp lưu trữ thấp (O(1) với Sliding Window Counter)."
+        knowledge: "Thuật toán Fixed Window đặt lại bộ đếm về 0 tại các mốc thời gian cố định, cho phép client dồn toàn bộ quota vào cuối cửa sổ cũ và đầu cửa sổ mới để đạt tốc độ tức thời gấp 2 lần giới hạn trong một khoảng trượt có độ dài bằng một cửa sổ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng giao hàng áp dụng sliding window để chặn truy vấn lặp, nhưng việc lưu từng timestamp request cho hàng triệu thiết bị tạo áp lực bộ nhớ; đội kỹ thuật cần đánh giá độ chính xác và chi phí lưu trạng thái."
+        resolve: "Thay Sliding Window Log (lưu danh sách mọi timestamp từng request) bằng Sliding Window Counter (chỉ lưu 2 số đếm nguyên cho cửa sổ hiện tại và liền trước kèm phép nội suy tuyến tính) hoặc Token Bucket (chỉ lưu 2 giá trị: số token còn lại và timestamp cập nhật cuối), đồng thời gắn TTL tự động xóa cho các khóa không hoạt động để kiểm soát chặt dung lượng RAM."
+        knowledge: "Sliding Window Log cho độ chính xác tuyệt đối nhưng chi phí bộ nhớ tăng tuyến tính theo $O(K \\times R)$ (số khóa nhân với số request trong cửa sổ). Sliding Window Counter và Token Bucket giảm chi phí bộ nhớ xuống $O(1)$ cho mỗi khóa trong khi vẫn giữ sai số rất nhỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một API báo cáo có query nhẹ dưới 100 ms và query nặng hàng chục giây, rate limit đếm mỗi request như nhau nên vài khách vẫn làm quá tải CPU; đội SRE cần xác định quota dựa trên mức tài nguyên tiêu thụ."
+        resolve: "Chuyển sang cơ chế Cost-based Rate Limiting (Weighted Token Bucket): gán trọng số chi phí khác nhau cho từng loại truy vấn (ví dụ query nhẹ tốn 1 token, báo cáo nặng tốn 20–50 token dựa trên ước lượng trước khi chạy hoặc trừ bù sau khi đo thời gian/CPU thực tế), kết hợp đặt giới hạn số lượng truy vấn nặng chạy đồng thời (concurrency limit) cho mỗi khách hàng."
+        knowledge: "Đếm đồng đều theo số request không phản ánh đúng mức tiêu thụ tài nguyên CPU, RAM và I/O khi các endpoint có độ phức tạp chênh lệch hàng trăm lần. Giới hạn dựa trên chi phí (cost-based quota) gắn trực tiếp hạn mức người dùng với năng lực tính toán thực của backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 15
+    groupName: "Phối hợp Rate Limit đa tầng, Retry-After, đồng thời và băng thông"
+    cases:
+      - index: 0
+        situation: "Doanh nghiệp giới hạn 100 request/giây ở edge, nhưng request được retry bởi một lớp proxy bên trong làm backend nhận nhiều hơn giới hạn; nhóm kỹ thuật cần kiểm tra số lượt thử trên toàn chuỗi."
+        resolve: "Đặt một lớp bảo vệ rate limit/concurrency limit ngay tại tầng sát backend (hoặc tại internal proxy sau bước retry) để bảo vệ trực tiếp năng lực xử lý của backend, đồng thời giới hạn chặt số lần retry ở proxy nội bộ bằng retry budget và tính toán công suất backend theo công thức $\\text{edge\\_limit} \\times (1 + \\text{tỷ lệ retry tối đa})$."
+        knowledge: "Rate limit đặt ở biên (edge) chỉ khống chế lưu lượng *đầu vào* từ client bên ngoài, không kiểm soát được lưu lượng *khuếch đại* do các thành phần trung gian bên trong tự động retry khi backend phản hồi chậm hoặc lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống API có bốn gateway triển khai ở bốn zone, khi vùng mạng bị phân chia các gateway không liên lạc được nơi lưu quota dùng chung; đội kiến trúc phải xác định hành vi khi bộ giới hạn không khả dụng."
+        resolve: "Xác định rõ chính sách dự phòng (fail-open vs fail-closed) theo mức độ rủi ro của từng nhóm API khi kho quota dùng chung không truy cập được: với API kinh doanh cốt lõi, chọn fail-open kết hợp fallback về bộ đếm cục bộ trên từng gateway với ngưỡng chia đều (`global_limit / số_gateway`); với API tốn chi phí cao hoặc nhạy cảm bảo mật (gửi SMS, OTP), chọn fail-closed hoặc ngưỡng cục bộ rất thấp."
+        knowledge: "Bộ đếm tập trung tạo ra sự phụ thuộc vào hạ tầng lưu trạng thái khi xảy ra phân vùng mạng (P trong CAP). Nếu không thiết kế chế độ suy giảm cục bộ (local fallback limiter), sự cố mất kết nối tới Redis sẽ làm tê liệt toàn bộ cổng API hoặc mở toang backend cho quá tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nền tảng đặt phòng đặt rate limit quá thấp cho thiết bị di động dùng kết nối không ổn định, những request bị timeout rồi thử lại nhanh tạo thêm 429; nhóm ứng dụng phải phối hợp chính sách retry và giới hạn tốc độ."
+        resolve: "Tăng dung lượng burst hợp lý trên gateway cho thiết bị di động ở vùng mạng yếu, tích hợp `Idempotency-Key` cho thao tác đặt phòng để client có thể retry an toàn mà không xử lý lặp, đồng thời cấu hình ứng dụng di động dùng exponential backoff kèm jitter và không tính lại retry ngay khi mạng chưa ổn định."
+        knowledge: "Mạng di động không ổn định dễ phát sinh timeout ở client sau khi gói tin đã vào tới server và tiêu tốn bộ đếm rate limit. Nếu client thử lại dồn dập không có độ trễ giãn cách (backoff), chính hành vi retry sẽ tự đẩy người dùng vượt ngưỡng 429."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng đối tác nhận HTTP 429 nhưng lập tức thử lại hàng nghìn lần vì không xử lý thời gian chờ, khiến gateway liên tục bị quá tải; nhóm tích hợp cần thiết kế tín hiệu điều tiết mà client có thể tôn trọng."
+        resolve: "Trả về đầy đủ header điều tiết chuẩn trong phản hồi 429 (`Retry-After`, `X-RateLimit-Reset` hoặc chuẩn IETF `RateLimit-*`), cập nhật SDK/hợp đồng tích hợp yêu cầu đối tác tuân thủ backoff theo `Retry-After`, và cấu hình lớp bảo vệ ở biên tự động áp dụng hình phạt ngắn hạn (tạm khóa/tarpit hoặc cắt kết nối ở tầng edge/WAF) đối với client cố tình phớt lờ 429 và spam lặp lại."
+        knowledge: "HTTP 429 chỉ là tín hiệu báo hiệu tầng ứng dụng mang tính hợp tác; nếu client không đọc `Retry-After` mà vòng lặp thử lại tức thì, bản thân việc xử lý và trả về hàng nghìn mã 429 vẫn tiêu tốn CPU và băng thông của gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hệ thống tìm kiếm cho phép người dùng chạy nhiều yêu cầu đồng thời, giới hạn theo request/giây không ngăn việc giữ hàng trăm query nặng đang thực thi; đội SRE cần cân nhắc thêm giới hạn concurrent requests."
+        resolve: "Bổ sung cơ chế giới hạn số yêu cầu thực thi đồng thời (`max_concurrent_requests` / semaphore toàn cục và theo từng người dùng) song song với giới hạn RPS, bởi vì khi độ trễ xử lý một query tăng lên, cùng một mức RPS vẫn tích tụ lượng request đang chạy đồng thời gấp nhiều lần theo định luật Little ($L = \\lambda \\times W$)."
+        knowledge: "Rate limit theo RPS chỉ kiểm soát tốc độ *đến* ($\\lambda$) chứ không chặn được số lượng tác vụ *đang chiếm giữ tài nguyên* ($L$) khi thời gian xử lý ($W$) kéo dài. Giới hạn concurrency là rào chắn trực tiếp chống cạn kiệt thread pool, kết nối DB và RAM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một doanh nghiệp muốn bảo vệ dịch vụ upload khỏi người dùng gửi tệp quá lớn, nhưng rate limit chỉ đếm request và bỏ qua số byte truyền; nhóm kiến trúc phải xác định tiêu chí giới hạn băng thông và kích thước tải."
+        resolve: "Áp đặt giới hạn kích thước tối đa cho mỗi payload (`max_request_body_size`), thêm bộ đếm giới hạn theo lưu lượng dữ liệu (byte-rate / MB mỗi phút theo Token Bucket) kết hợp giới hạn băng thông truyền tải và số lượt upload đồng thời trên mỗi tài khoản, hoặc chuyển luồng upload tệp lớn thẳng qua pre-signed URL tới object storage."
+        knowledge: "Một request có kích thước 1 KB và một request upload 500 MB đều được đếm là 1 đơn vị trong bộ giới hạn theo RPS, nhưng mức tiêu thụ băng thông, bộ nhớ đệm và I/O đĩa chênh lệch hàng trăm nghìn lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nền tảng giáo dục đặt quota API mỗi ngày theo tenant, khách hàng đổi múi giờ khiến thời điểm reset quota bị hiểu khác với hợp đồng; nhóm phát triển cần xác định ranh giới thời gian và quyền truy cập."
+        resolve: "Chuẩn hóa toàn bộ ranh giới reset quota theo múi giờ chuẩn UTC (`00:00:00 UTC`) hoặc sử dụng cửa sổ trượt 24 giờ thay vì theo múi giờ địa phương có thể thay đổi từ cài đặt người dùng; ghi rõ quy tắc múi giờ trong hợp đồng SLA, tách biệt cài đặt hiển thị UI khỏi logic tính quota và luôn trả kèm thời điểm reset chính xác bằng Unix timestamp hoặc số giây còn lại trong header phản hồi."
+        knowledge: "Gắn mốc reset quota theo cấu hình múi giờ thay đổi được của tenant tạo lỗ hổng cho phép người dùng đổi múi giờ để reset hạn mức sớm hơn hợp đồng, đồng thời gây sai lệch kiểm toán giữa gateway và hệ thống tính cước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 16
+    groupName: "Ngoại lệ Rate Limit, đơn vị đo giao thức và hàng đợi vs từ chối"
+    cases:
+      - index: 0
+        situation: "Ứng dụng quản trị ưu tiên truy vấn của nhân viên hỗ trợ trong sự cố, nhưng rule whitelist bỏ qua mọi rate limit cho tài khoản này khiến một script lỗi gây quá tải; nhóm vận hành cần xác định mức ngoại lệ an toàn."
+        resolve: "Thay thế rule whitelist miễn trừ hoàn toàn bằng hạn mức an toàn nâng cao (ví dụ gấp 5–10 lần hạn mức thường, đủ cho thao tác hỗ trợ khẩn cấp nhưng vẫn chặn được script lỗi lặp vô hạn), gắn giới hạn thời gian hiệu lực cho quyền ưu tiên sự cố và bổ sung nút ngắt khẩn cấp (kill switch) theo token nhân viên hỗ trợ."
+        knowledge: "Miễn trừ hoàn toàn (unconditional bypass) loại bỏ lớp bảo vệ cuối cùng trước lỗi phần mềm nội bộ hoặc lộ khóa xác thực. Ngay cả tài khoản quản trị tin cậy vẫn cần ngưỡng trần an toàn (safety guardrail) để tránh tự gây sự cố quá tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhà bán lẻ triển khai rate limit mới, nhưng chỉ một loại request gRPC streaming tiêu thụ nhiều tài nguyên mà gateway tính là một kết nối; nhóm kỹ thuật cần xác định đơn vị đo lưu lượng phù hợp từng giao thức."
+        resolve: "Đo và giới hạn tốc độ ở tầng thông điệp ứng dụng (L7 gRPC interceptor hoặc Envoy rate limit filter áp dụng theo từng message/frame trong stream, số byte truyền và thời gian giữ stream) thay vì chỉ đếm lúc mở kết nối gRPC ban đầu. Kết hợp giới hạn số stream đồng thời tối đa trên mỗi khách hàng."
+        knowledge: "gRPC streaming mở một kết nối/stream duy nhất nhưng có thể truyền hàng triệu thông điệp qua lại trong nhiều phút hoặc nhiều giờ. Bộ đếm chỉ kích hoạt ở bước mở kết nối sẽ hoàn toàn mù trước mức tiêu thụ tài nguyên thực tế bên trong stream."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hệ thống API đang bị quét tự động, rate limiter ghi nhận quá nhiều khóa IP mới khiến nơi lưu bộ đếm tăng đột biến; nhóm bảo mật cần đánh giá chi phí lưu trạng thái và vòng đời khóa."
+        resolve: "Đặt TTL tự động xóa cho các khóa đếm khớp đúng độ dài cửa sổ rate limit (kèm giới hạn bộ nhớ tối đa và chính sách loại bỏ LRU trên Redis/bộ nhớ cục bộ), lọc chặn các dải IP/bot quét rõ ràng ở lớp WAF/L4 trước khi sinh khóa rate limiter, hoặc dùng cấu trúc dữ liệu ước lượng cố định bộ nhớ (Count-Min Sketch) để phát hiện heavy-hitter thay vì cấp phát hash entry cho từng IP quét một lần."
+        knowledge: "Tấn công quét phân tán từ hàng triệu IP giả mạo hoặc botnet tạo ra bài toán bùng nổ độ phân giải khóa (high-cardinality key explosion), có thể làm tràn bộ nhớ hệ thống lưu trạng thái rate limit nhanh hơn cả tải trên backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ thu tiền có hạn mức theo khách hàng và theo toàn hệ thống, nhưng khi giới hạn toàn cục gần cạn thì nhóm khách VIP cần được phục vụ hơn các yêu cầu nền; nhóm sản phẩm cần xác định chính sách ưu tiên rõ ràng."
+        resolve: "Áp dụng mô hình chia ngân sách theo mức độ ưu tiên (priority-based admission): giữ phần dự trữ dung lượng tối thiểu cho nhóm khách VIP (ví dụ luôn dành sẵn 30% giới hạn toàn hệ thống), hoặc cắt sớm các yêu cầu nền (`priority: low`) khi tải toàn cục đạt 70%, cắt nhóm thường ở 90%, và chỉ động vào nhóm VIP khi đạt 100% ngưỡng bảo vệ hạ tầng."
+        knowledge: "Khi mọi loại traffic cùng tranh chấp một hạn mức toàn cục theo nguyên tắc đến trước phục vụ trước (FIFO), các yêu cầu giá trị thấp sẽ làm cạn ngân sách chung trước khi giao dịch VIP quan trọng kịp đi qua."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội vận hành thay rate limit theo tenant rồi nhận khiếu nại khách bị 429 dù dashboard cho thấy tổng tải thấp; cần xác định cách đo quota riêng của tenant và khác biệt giữa tổng tải với giới hạn cục bộ."
+        resolve: "Bổ sung dashboard và metric chi tiết theo từng `tenant_id` (tỷ lệ bị 429, mức sử dụng quota của riêng tenant đó so với trần hợp đồng) để phân biệt rõ giữa giới hạn cục bộ của một khách hàng với tổng tải toàn cụm, đồng thời trả về header `X-RateLimit-Limit`, `X-RateLimit-Remaining` và `Retry-After` giúp khách hàng tự kiểm chứng mức tiêu thụ của mình."
+        knowledge: "Giới hạn theo tenant bảo vệ công bằng đa thuê bao nên có thể kích hoạt 429 ngay cả khi toàn hệ thống đang rất nhàn rỗi. Thiếu quan sát ở cấp độ từng tenant khiến đội vận hành không giải thích được khiếu nại và nhầm lẫn giữa hai tầng giới hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một gateway có thể trả lỗi khi quota hết hoặc đưa request vào hàng đợi chờ xử lý, nhưng ứng dụng thanh toán có timeout ngắn và yêu cầu không được xử lý hai lần; nhóm kiến trúc phải đánh giá lựa chọn phù hợp nghiệp vụ."
+        resolve: "Với API thanh toán có timeout ngắn và yêu cầu không xử lý lặp, chọn chiến lược từ chối nhanh (fail fast trả HTTP 429 kèm `Retry-After`) khi vượt quota thay vì đẩy vào hàng đợi chờ lâu; chỉ nên dùng hàng đợi làm mượt cho các tác vụ bất đồng bộ không bị timeout chặt và có gắn khóa chống trùng lặp (`Idempotency-Key`)."
+        knowledge: "Đưa request thanh toán vào hàng đợi quá lâu khiến client hết timeout và ngắt kết nối hoặc gửi lại lần hai trong lúc request đầu vẫn đang nằm chờ trong queue để rồi bị thực thi muộn, tạo nguy cơ xử lý trùng hoặc sai lệch trạng thái giao dịch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 17
+    groupName: "Kiểm soát quá tải: Queueing, Backpressure và Admission Control"
+    cases:
+      - index: 0
+        situation: "Một hệ thống đặt vé tăng độ dài hàng đợi tại reverse proxy để tránh từ chối ngay khi đông khách, nhưng người dùng phải chờ lâu rồi timeout trước khi request được xử lý; đội SRE cần xác định ngưỡng queue và thời hạn chờ."
+        resolve: "Giữ độ dài hàng đợi trên reverse proxy ở mức nông có kiểm soát (tính theo định luật Little sao cho thời gian chờ tối đa trong queue nhỏ hơn hẳn timeout còn lại của giao dịch), bật cơ chế loại bỏ thông minh theo thời gian chờ trong queue (CoDel / LIFO ưu tiên request mới hoặc kiểm tra deadline trước khi chuyển xuống backend) và trả 503/429 ngay khi hàng đợi chạm ngưỡng."
+        knowledge: "Hàng đợi quá sâu tạo ra độ trễ ẩn (queueing delay) làm người dùng chờ hết timeout rồi bỏ đi, trong khi backend vẫn tốn CPU xử lý những request đã hết hạn (zombie work) và kéo dài thời gian phục hồi sau bão tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng xử lý ảnh có worker tiêu thụ công việc chậm hơn tốc độ tải lên, số job chờ tăng liên tục dù các HTTP request tạo job vẫn trả 202; nhóm vận hành cần xác định điểm áp backpressure vào ingress."
+        resolve: "Đưa tín hiệu độ sâu hàng đợi và tuổi công việc chờ lâu nhất (backlog depth / oldest job age) từ tầng worker ngược về lớp API ingress (backpressure): khi backlog vượt ngưỡng an toàn, API tạo job phải ngừng nhận thêm và trả ngay `429 Too Many Requests` hoặc `503 Service Unavailable` kèm `Retry-After`, kết hợp giới hạn số job chờ tối đa theo từng tenant."
+        knowledge: "Trả 202 Accepted vô điều kiện che giấu sự mất cân đối tốc độ sản xuất-tiêu thụ (producer faster than consumer). Thiếu backpressure từ tầng xử lý về biên tiếp nhận sẽ biến hàng đợi thành điểm tích tụ độ trễ vô hạn và gây tràn bộ nhớ/đĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nền tảng thanh toán tự động retry tất cả lỗi 5xx qua nhiều dịch vụ, khi database chậm lượng request tăng theo cấp số và sự cố kéo dài; nhóm SRE cần đánh giá retry budget, backoff và độ an toàn của thao tác."
+        resolve: "Triệt tiêu tình trạng retry lồng nhau ở nhiều lớp dịch vụ (chỉ cho phép retry ở một lớp an toàn có kiểm soát hoặc tắt retry tự động ở các lớp trung gian), áp dụng retry budget (tối đa 10% lưu lượng), exponential backoff + jitter và chỉ retry với thao tác idempotent đã có `Idempotency-Key`; khi phát hiện lỗi dây chuyền từ database, ngắt sớm bằng circuit breaker."
+        knowledge: "Nếu mỗi dịch vụ trong chuỗi $N$ dịch vụ đều tự retry $r$ lần khi lỗi 5xx, lượng request đổ vào tầng dưới cùng sẽ tăng theo hàm mũ $r^N$ (retry amplification storm), giữ hệ thống kẹt trong trạng thái quá tải ngay cả khi nguyên nhân gốc đã dịu đi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một cụm API phát hiện backend sắp hết connection pool, nhưng lớp ingress vẫn cho phép yêu cầu không giới hạn và dùng hết bộ nhớ; nhóm hạ tầng phải thiết kế cơ chế admission control theo năng lực backend."
+        resolve: "Triển khai Admission Control tại lớp ingress/gateway dựa trên chỉ số bão hòa thực tế của backend: đặt giới hạn `max_connections` và `max_pending_requests` khớp với công suất của `backend_workers × db_connection_pool`, hoặc áp dụng thuật toán kiểm soát đồng thời thích ứng (Adaptive Concurrency Limits như AIMD/Gradient2 tự co ngưỡng khi RTT tăng) để từ chối dư tải trước khi tràn RAM."
+        knowledge: "Khi tốc độ đến vượt tốc độ phục vụ của backend (bị khóa bởi DB connection pool), cho phép request tràn vào bộ nhớ tiến trình sẽ gây áp lực GC, tăng độ trễ đồng loạt và dẫn tới OOMKill. Admission control chặn tải thừa ngay ở cửa vào bảo vệ điểm làm việc tối ưu của backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống có ba loại traffic: đặt đơn, xem báo cáo và đồng bộ tìm kiếm, khi quá tải công ty muốn giữ đặt đơn hoạt động và giảm công việc nền; nhóm kiến trúc cần xác định độ ưu tiên theo mục tiêu kinh doanh."
+        resolve: "Thiết kế hệ thống phân lớp ưu tiên theo giá trị kinh doanh ở cả ingress, queue và worker pool: khi tải tiệm cận ngưỡng, chủ động tạm dừng hoặc giảm tốc tác vụ đồng bộ tìm kiếm (có thể chạy trễ bất đồng bộ), hạ hạn mức truy vấn báo cáo nặng, và dành trọn tài nguyên đã cô lập cho luồng đặt đơn cốt lõi."
+        knowledge: "Trong điều kiện quá tải không thể xử lý tất cả, bảo toàn tính khả dụng của chức năng sinh doanh thu cốt lõi (core business flow) bằng cách hy sinh có chọn lọc các tác vụ nền và tính năng phụ là nguyên tắc thiết yếu của kiểm soát quá tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 18
+    groupName: "Ngăn quá tải dây chuyền: loại bỏ dữ liệu cũ, Circuit Breaker và Autoscaling"
+    cases:
+      - index: 0
+        situation: "Nền tảng đặt xe có hàng nghìn tài xế gửi vị trí liên tục, khi mạng nghẽn dữ liệu vị trí cũ xếp hàng chờ trong khi cập nhật mới quan trọng hơn; đội hệ thống cần đánh giá cơ chế loại dữ liệu quá hạn."
+        resolve: "Áp dụng cơ chế hủy dữ liệu quá hạn (TTL ngắn trên từng bản tin vị trí, hoặc bộ đệm 'giữ bản ghi mới nhất' ghi đè theo `driver_id` ở tầng ingestion/queue, hoặc hàng đợi CoDel/LIFO) để khi mạng nghẽn hay hàng đợi ứ đọng, hệ thống vứt bỏ các tọa độ cũ đã lỗi thời và ưu tiên chuyển phát ngay vị trí mới nhất của tài xế."
+        knowledge: "Với dữ liệu trạng thái liên tục (telemetry/location stream), giá trị của thông điệp giảm nhanh theo tuổi; xử lý hàng loạt tọa độ cũ xếp hàng trước không chỉ vô ích về nghiệp vụ mà còn làm trễ các cập nhật hiện tại (head-of-line staleness)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng ngân hàng dùng circuit breaker để giảm tải backend khi lỗi tăng, nhưng sau khi phục hồi mọi instance client đồng loạt thử lại và gây đỉnh tải mới; nhóm SRE phải kiểm soát khôi phục lưu lượng."
+        resolve: "Bổ sung random jitter vào thời gian mở của circuit breaker trên từng client để các instance không chuyển sang trạng thái `HALF_OPEN` cùng một giây, giới hạn chặt số request thăm dò được phép đi qua ở pha `HALF_OPEN` và dùng cơ chế phục hồi tăng dần (slow-start ramp / adaptive concurrency) thay vì mở toang 100% lưu lượng ngay khi một probe thành công."
+        knowledge: "Nếu hàng trăm client cùng mở circuit breaker theo một timer cố định rồi đồng loạt bắn request thăm dò hoặc mở lại toàn bộ tải tại cùng thời điểm, backend vừa gượng dậy sẽ lập tức bị đánh sập trở lại (thundering herd on recovery)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhà cung cấp SaaS có cache sản phẩm hết hạn đồng loạt, hàng nghìn request truy vấn về database tạo cache stampede dù rate limit khách hàng vẫn ổn; đội vận hành cần xác định nơi điều tiết tải nguồn."
+        resolve: "Thêm jitter ngẫu nhiên vào thời hạn TTL của cache (ví dụ `TTL ± 15%`) để tránh hết hạn đồng loạt, áp dụng khóa đồng bộ hoặc request coalescing (`singleflight`) trên tầng ứng dụng/cache để chỉ một request duy nhất được phép truy vấn database khi cache miss cho cùng một khóa, và kết hợp làm mới nền chủ động (`stale-while-revalidate`) trước khi cache hết hạn hoàn toàn."
+        knowledge: "Cache stampede xảy ra khi hàng nghìn request cùng nhận cache miss tại một thời điểm và đồng thời chạy thẳng xuống database cho cùng một truy vấn nặng. Khóa gom yêu cầu (coalescing) biến $N$ truy vấn trùng thành 1 truy vấn nguồn duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống xử lý video có autoscaling theo CPU, nhưng request bị giữ trong queue rất lâu trước khi CPU worker tăng, làm người dùng timeout; nhóm SRE cần thiết kế tín hiệu mở rộng theo backlog và thời gian chờ."
+        resolve: "Thay đổi tín hiệu kích hoạt autoscaling (HPA/KEDA) từ CPU thuần túy sang các chỉ số dẫn đầu phản ánh tắc nghẽn sớm hơn như độ sâu hàng đợi, tuổi của job lâu nhất chưa xử lý (`oldest_item_age`), hoặc số request đang chờ trong queue kết hợp giữ sẵn một phần dung lượng đệm (warm pool) để kịp hấp thụ tải trong lúc worker mới khởi động."
+        knowledge: "CPU là chỉ số trễ (lagging indicator) khi nghẽn xảy ra ở I/O hoặc khi worker đã đầy slot nhưng chưa kịp đẩy CPU lên ngưỡng; lúc CPU đạt ngưỡng và container mới khởi động xong thì người dùng trong hàng đợi đã timeout hết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 19
+    groupName: "Load Shedding, Graceful Degradation và phối hợp nhiều tầng bảo vệ"
+    cases:
+      - index: 0
+        situation: "Ứng dụng tìm kiếm dùng load shedding khi hàng đợi đạt ngưỡng, nhưng nhiều request của khách VIP và khách thử nghiệm bị từ chối như nhau; nhóm sản phẩm phải xác định chính sách từ chối có kiểm soát và khả năng kiểm toán."
+        resolve: "Gắn nhãn cấp độ ưu tiên rõ ràng ngay từ bước xác thực tại gateway (ví dụ `criticality: VIP`, `standard`, `trial`), thiết lập ngưỡng load shedding phân tầng theo độ sâu hàng đợi (xả bỏ `trial` trước khi chạm ngưỡng 1, tiếp tục giữ `standard` tới ngưỡng 2 và ưu tiên tối đa cho `VIP`) đồng thời ghi log đầy đủ mã lý do, lớp ưu tiên và tỷ lệ bị từ chối để kiểm toán SLA."
+        knowledge: "Load shedding ngẫu nhiên (random drop) khi quá tải đánh đồng mọi nhóm khách hàng và dễ vi phạm hợp đồng SLA với khách hàng trọng điểm. Priority-aware load shedding đảm bảo khi phải từ chối bớt, hệ thống luôn hy sinh lưu lượng có giá trị thấp nhất trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội vận hành bật graceful degradation để trang web vẫn hiển thị danh mục khi dịch vụ gợi ý quá tải, nhưng gateway coi lỗi dịch vụ phụ là lỗi toàn trang; nhóm kiến trúc cần xem xét định tuyến và điều kiện phục vụ tối thiểu."
+        resolve: "Cô lập phụ thuộc của dịch vụ gợi ý ngay trong tầng tổng hợp trang (BFF/aggregator) bằng timeout ngắn riêng và circuit breaker độc lập trả về danh sách rỗng hoặc dữ liệu cache dự phòng khi gợi ý lỗi/quá tải, bảo đảm trang danh mục cốt lõi vẫn trả HTTP 200 cho gateway thay vì lan truyền mã lỗi 5xx ra ngoài."
+        knowledge: "Graceful degradation chỉ có tác dụng khi điểm gọi dịch vụ phụ biết hấp thụ lỗi và trả về kết quả suy giảm hợp lệ ở tầng ứng dụng. Nếu gateway nhìn thấy mã lỗi tổng thể hoặc chia sẻ health check chung, toàn bộ trang vẫn bị đánh dấu lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nền tảng livestream có traffic ổn định trung bình nhưng tăng vọt vào giây bắt đầu trận đấu, hệ thống autoscaling thường chỉ hoàn tất sau khi spike qua đi; đội SRE cần kiểm thử năng lực burst và chiến lược dự phòng."
+        resolve: "Thực hiện dự phòng chủ động trước giờ mở trận đấu: lên lịch pre-scale (scheduled scaling) cụm máy chủ và warm cache trước giờ phát sóng ít nhất 10–15 phút, kết hợp đệm cạnh (CDN caching cho metadata/segment), đặt ngưỡng burst/token bucket + hàng đợi vào phiên công bằng và sẵn sàng tắt tạm các tính năng phụ (comment/analytics thời gian thực) để dồn tài nguyên cho luồng xem chính."
+        knowledge: "Autoscaling phản ứng (reactive scaling) luôn có độ trễ tối thiểu từ vài chục giây đến vài phút (thu thập metric, cấp phát node, kéo image, warm-up), không thể theo kịp các đột biến bước nhảy (step-function spike) diễn ra trong vài giây đầu sự kiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng có hai tầng gateway và service mesh, cả hai cùng giới hạn số request đồng thời dẫn đến 503 ở nhiều vị trí không rõ nguồn; nhóm vận hành cần xác định quyền sở hữu chính sách và truy vết nơi từ chối."
+        resolve: "Phân định rạch ròi quyền sở hữu chính sách giữa hai tầng: API gateway giữ trách nhiệm rate limit theo tenant/API key và bảo vệ biên tổng thể, còn service mesh chịu trách nhiệm bảo vệ từng microservice nội bộ (outlier detection, circuit breaker theo upstream service) với ngưỡng nhất quán; đồng thời gắn header nhận diện nguồn từ chối (như `X-Rejected-By: api-gateway` vs `envoy-mesh`) và tách metric riêng biệt."
+        knowledge: "Chồng chéo nhiều tầng giới hạn thiếu phối hợp dễ gây ra ngưỡng thắt kép khó đoán và che khuất nguyên nhân gốc khi mã 503 phát sinh từ bất kỳ hop nào. Truy vết rõ nguồn phát sinh từ chối và phân công ranh giới chính sách là bắt buộc trong kiến trúc đa tầng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống kiểm soát lỗi tăng circuit breaker threshold theo cảm tính để tránh 503, nhưng sau đó backend sập hoàn toàn vì quá nhiều kết nối; đội SRE cần đánh giá ngưỡng dựa trên năng lực thực và triệu chứng."
+        resolve: "Xác định lại ngưỡng circuit breaker và giới hạn kết nối dựa trên kết quả kiểm thử tải thực tế (tìm điểm gãy throughput/knee-of-curve nơi độ trễ tăng dựng đứng mà throughput không tăng thêm), sử dụng ngưỡng dựa trên tỷ lệ lỗi + độ trễ thích ứng thay vì nới lỏng giới hạn chỉ để che giấu mã 503; chấp nhận trả một phần nhỏ 503 bảo vệ để giữ toàn bộ backend sống."
+        knowledge: "Mục tiêu của circuit breaker và load shedding không phải là xóa bỏ hoàn toàn mã 503 khi quá tải, mà là cắt bớt tải dư thừa có kiểm soát để phần tải còn lại được phục vụ nhanh và ngăn backend sập toàn phần (total collapse)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 20
+    groupName: "Cô lập tài nguyên, ngân sách thời gian chờ và lan truyền độ trễ"
+    cases:
+      - index: 0
+        situation: "Ứng dụng có batch import và request người dùng chung worker pool, một batch lớn giữ hết thread khiến API đơn giản cũng chậm; nhóm thiết kế cần xác định ranh giới tài nguyên và quyền ưu tiên khi tải tăng."
+        resolve: "Áp dụng mô hình Bulkhead (vách ngăn tài nguyên): tách hẳn tác vụ batch import ra worker pool, thread pool, deployment/pod và kết nối database riêng biệt khỏi luồng API tương tác của người dùng; giới hạn CPU/IOPS và concurrency tối đa của cụm batch để ngay cả khi import chạy cực lớn cũng không chiếm dụng bất kỳ slot xử lý nào của API người dùng."
+        knowledge: "Chia sẻ chung một thread pool hoặc connection pool giữa tải nền (batch) và tải tương tác thời gian thực tất yếu dẫn đến contention và starvation. Cô lập tài nguyên theo từng nhóm tính chất tải (Bulkhead pattern) chặn đứng sự lây lan chậm chạp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một doanh nghiệp đặt chính sách ưu tiên trên router nhưng traffic cần ưu tiên đã bị ứng dụng chậm vì đợi cơ sở dữ liệu, thay đổi QoS không cải thiện thời gian phản hồi; đội vận hành phải tách độ trễ mạng và ứng dụng."
+        resolve: "Phân tích phân rã độ trễ (tracing breakdown) để tách riêng thời gian truyền mạng (network RTT) và thời gian xử lý bên trong ứng dụng/database; khi nút nghẽn nằm ở khóa bảng hoặc truy vấn DB chậm, chuyển trọng tâm xử lý sang tối ưu chỉ mục SQL, tách read replica, cache dữ liệu nóng và tối ưu connection pool thay vì tiếp tục chỉnh tham số QoS trên router."
+        knowledge: "QoS mạng chỉ có tác dụng giảm trễ xếp hàng ở giao diện mạng khi băng thông đường truyền bị nghẽn. Nếu 95% thời gian phản hồi nằm ở hàng đợi khóa database hoặc CPU ứng dụng, ưu tiên gói tin trên router không thể cải thiện trải nghiệm người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hệ thống đa tenant bị một khách hàng tạo nhiều truy vấn nặng làm ảnh hưởng tenant khác dù mỗi tenant chưa vượt giới hạn request; nhóm kiến trúc cần thiết kế giới hạn theo chi phí và mức cô lập."
+        resolve: "Bổ sung cơ chế giới hạn theo chi phí tài nguyên (cost-based rate limit tính theo độ phức tạp truy vấn/thời gian CPU DB) và giới hạn số truy vấn nặng đồng thời theo từng `tenant_id`, đồng thời cô lập bằng Shuffle Sharding (gán mỗi tenant vào một tập con nhỏ worker/DB pool khác nhau) hoặc tách riêng shard cho tenant hay chạy tải nặng (noisy neighbor isolation)."
+        knowledge: "Trong hệ thống đa thuê bao dùng chung tài nguyên tính toán, giới hạn số lượng request (RPS) không ngăn được một khách hàng gửi ít request nhưng tiêu tốn toàn bộ CPU/IOPS của cụm (noisy neighbor effect)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ chống gian lận phụ thuộc ba API ngoài, khi một đối tác chậm chuỗi timeout khiến số phiên tới các đối tác còn lại cũng tăng; nhóm SRE cần phân tích ngân sách thời gian chờ và sự lan truyền quá tải."
+        resolve: "Cô lập từng kết nối tới ba đối tác API ngoài bằng Bulkhead (thread/connection pool riêng cho mỗi đối tác) và circuit breaker độc lập, đồng thời áp đặt ngân sách thời gian chờ chặt chẽ (mỗi lời gọi đối tác có timeout nhỏ hơn nhiều so với tổng timeout của dịch vụ chống gian lận) để đối tác 1 chậm bị cắt nhanh mà không làm nghẽn luồng gọi đối tác 2 và 3."
+        knowledge: "Khi nhiều tích hợp ngoài chia sẻ chung worker pool hoặc không có timeout ngắn độc lập, độ trễ của một đối tác đơn lẻ sẽ giữ kẹt toàn bộ thread xử lý, làm cạn kiệt tài nguyên và gián tiếp gây lỗi cho mọi phụ thuộc khỏe mạnh còn lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hệ thống có cơ chế retry random jitter nhưng tất cả client vẫn sử dụng cùng ngưỡng timeout ngắn hơn thời gian phản hồi bình thường trong giờ cao điểm; nhóm phát triển phải xem xét tổng ngân sách request và chính sách retry."
+        resolve: "Điều chỉnh ngưỡng timeout ở client lớn hơn độ trễ bình thường P99 trong giờ cao điểm (hoặc theo ngân sách thời gian từng hop của SLA thực tế) và chỉ kích hoạt retry khi còn đủ ngân sách thời gian tổng (deadline propagation), kết hợp backoff tăng dần + jitter thay vì ép timeout quá ngắn khiến cả những request sắp hoàn tất bị hủy và gửi lại vô ích."
+        knowledge: "Đặt timeout ngắn hơn thời gian xử lý bình thường ở giờ cao điểm tạo ra vòng lặp tự hủy: client hủy các request sắp xong rồi gửi lại yêu cầu mới ngay lập tức, làm tăng gấp nhiều lần lượng công việc dư thừa trên backend đang bận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 21
+    groupName: "Quan sát lưu lượng: đo lường từng node, độ trễ từng chặng và tỷ lệ từ chối"
+    cases:
+      - index: 0
+        situation: "Đội quan sát lưu lượng chỉ dựa trên số request/giây, nhưng sau nâng cấp payload trung bình lớn gấp bốn và link WAN bắt đầu nghẽn; nhóm SRE cần bổ sung chỉ số byte rate và kích thước thông điệp."
+        resolve: "Bổ sung ngay bộ chỉ số lưu lượng theo băng thông (`bytes/sec` chiều vào/ra, mức sử dụng % băng thông từng liên kết WAN) và phân bố kích thước payload (p50, p95, p99 kích thước request/response) song song với RPS. Khi triển khai thay đổi định dạng API hoặc payload, đánh giá đồng thời tác động tới cả CPU lẫn dung lượng đường truyền."
+        knowledge: "RPS chỉ đếm tần suất thông điệp chứ không phản ánh thể tích dữ liệu di chuyển qua mạng ($\\text{Throughput} = \\text{RPS} \\times \\text{Average Payload Size}$). Kích thước gói tin tăng 4 lần làm cạn kiệt liên kết WAN ngay cả khi RPS không đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một doanh nghiệp muốn so sánh thuật toán cân bằng tải trước và sau thay đổi, nhưng dashboard chỉ có mức CPU trung bình toàn cụm và không thấy backend bị quá tải cục bộ; nhóm vận hành cần thiết kế chỉ số theo từng instance."
+        resolve: "Bổ sung dashboard giám sát theo từng backend instance riêng lẻ (CPU, bộ nhớ, số request đang xử lý, độ sâu hàng đợi, p95/p99 độ trễ của từng node) và các chỉ số đo độ phân tán (max/min ratio hoặc độ lệch chuẩn tải giữa các máy). Chỉ dựa vào đó mới chứng minh được thuật toán mới có thực sự chia đều tải thay vì che giấu điểm nóng sau giá trị trung bình."
+        knowledge: "Giá trị trung bình toàn cụm (cluster-wide mean) che mờ hoàn toàn tình trạng mất cân bằng tải cục bộ: một máy đạt 100% bão hòa và chín máy còn lại ở 10% vẫn cho trung bình cụm chỉ 19%."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng API trả nhiều lỗi 429 sau thay đổi chính sách, trong khi tỷ lệ 5xx giảm và độ trễ người dùng tăng; đội sản phẩm phải xác định bộ tiêu chí thành công không chỉ dựa trên số lỗi backend."
+        resolve: "Xây dựng bộ tiêu chí thành công cân bằng (balanced scorecard) bao gồm: tỷ lệ yêu cầu hợp lệ thành công thực tế (goodput 2xx trên tổng yêu cầu người dùng), tỷ lệ từ chối 429 và 5xx cộng gộp, và phân bố độ trễ đầu-cuối phía người dùng. Không coi việc giảm 5xx bằng cách trả tràn lan 429 cho người dùng hợp lệ hoặc kéo dài hàng đợi là thành công."
+        knowledge: "Chính sách điều tiết quá chặt có thể làm đẹp chỉ số 5xx của backend bằng cách đẩy lỗi thành 429 hoặc giữ request chờ lâu ngoài gateway, nhưng trải nghiệm thực tế và tỷ lệ hoàn thành nghiệp vụ của người dùng lại suy giảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm SRE thấy độ trễ P99 tăng sau bật proxy mới, nhưng log ứng dụng cho biết thời gian xử lý nghiệp vụ không thay đổi; cần xác định mốc đo tại client, gateway, hàng đợi và upstream."
+        resolve: "Gắn mốc đo thời gian tại từng chặng dọc đường truyền request: độ trễ client đo tổng thể, thời gian bắt tay TLS/kết nối và thời gian xếp hàng bên trong proxy mới, thời gian truyền từ proxy tới upstream và thời gian xử lý tại ứng dụng. Đối chiếu các mốc này giúp xác định nhanh độ trễ tăng thêm nằm ở hàng đợi kết nối, TLS handshake hay cấu hình pool của lớp proxy."
+        knowledge: "Khi log ứng dụng không đổi nhưng P99 của người dùng tăng vọt, phần trễ phát sinh nằm ở hạ tầng vận chuyển trung gian (xếp hàng kết nối, thiếu worker proxy, nghẽn socket pool hoặc DNS/TLS overhead ở proxy)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hệ thống thương mại dùng NetFlow để xác định tuyến WAN bận, nhưng một số luồng ngắn không được thể hiện chính xác do sampling; nhóm mạng phải đánh giá độ tin cậy của dữ liệu khi quyết định định tuyến."
+        resolve: "Đánh giá sai số lấy mẫu của NetFlow (ví dụ tỷ lệ 1:1000 dễ bỏ sót các luồng ngắn) trước khi dùng cho quyết định tối ưu tuyến; kết hợp dữ liệu tổng dung lượng chính xác từ bộ đếm giao diện (SNMP/gNMI streaming telemetry không sampling) cho bài toán bão hòa băng thông, và giảm tỷ lệ lấy mẫu hoặc bật unsampled flow/IPFIX tại các điểm biên quan trọng."
+        knowledge: "NetFlow lấy mẫu (sampled NetFlow) ước lượng tốt các luồng dài dung lượng lớn (elephant flows) nhưng có phương sai cao và dễ bỏ lọt các luồng ngắn tần suất cao (mice flows), dẫn đến đánh giá sai cơ cấu lưu lượng nếu dùng đơn độc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 22
+    groupName: "Giới hạn thu thập dữ liệu, Correlation ID và phân tách tải theo phân khúc"
+    cases:
+      - index: 0
+        situation: "Một trung tâm dữ liệu dùng packet capture để phân tích nghẽn, công cụ bị rơi nhiều gói vì tải cao nhưng báo cáo lại coi mẫu bắt được là toàn bộ traffic; đội vận hành cần đánh giá giới hạn quan sát."
+        resolve: "Luôn kiểm tra bộ đếm gói tin bị rơi tại kernel/NIC của công cụ bắt gói (`packets dropped by kernel` trong tcpdump/libpcap) trước khi kết luận; dùng bộ lọc BPF thu hẹp đúng luồng cần phân tích, tăng kích thước ring buffer, hoặc sử dụng Network TAP phần cứng / port mirroring chuyên dụng thay vì chạy capture trực tiếp trên máy chủ đang quá tải."
+        knowledge: "Khi tải mạng vượt năng lực I/O hoặc CPU ghi đĩa của tiến trình capture, hệ điều hành sẽ chủ động vứt bỏ gói khỏi vòng đệm bắt gói (capture drops). Phân tích dữ liệu capture bị thiếu mẫu như toàn bộ lưu lượng thực dễ dẫn đến chẩn đoán sai mất gói mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nền tảng API có nhiều tầng proxy, request đi qua ba hop nhưng không có correlation ID, khiến nhóm SRE không biết thời gian chờ phát sinh ở lớp nào; cần thiết kế trace có thể gắn traffic với tuyến thực tế."
+        resolve: "Áp dụng chuẩn truyền thông tin truy vết phân tán (W3C `traceparent` hoặc `X-Request-ID`) được sinh tại proxy biên nếu chưa có và bắt buộc chuyển tiếp nguyên vẹn qua mọi hop proxy cho tới backend; cấu hình structured access log ở cả ba lớp proxy để ghi lại correlation ID kèm địa chỉ upstream đã chọn và thời gian xử lý từng chặng."
+        knowledge: "Nếu thiếu mã tương quan (correlation ID) xuyên suốt chuỗi proxy đa tầng, không thể ghép nối log một giao dịch cụ thể giữa các hop để xác định lớp nào gây trễ hay lỗi, biến việc điều tra thành phỏng đoán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ sử dụng CDN và origin, tỷ lệ cache hit được báo cáo tốt nhưng peak traffic ở origin vẫn vượt khả năng do các nội dung lớn cùng hết hạn; nhóm vận hành phải kết hợp dữ liệu edge và origin khi phân tích."
+        resolve: "Kết hợp phân tích chỉ số ở cả CDN edge và origin: tách tỷ lệ cache hit theo từng nhóm kích thước/đường dẫn thay vì trung bình chung, giám sát đồng thời số lượng và băng thông các kết nối origin fill, bổ sung jitter vào `Cache-Control` TTL để tránh hết hạn đồng loạt các tệp lớn và bật request coalescing + Origin Shield tại CDN."
+        knowledge: "Tỷ lệ cache hit trung bình cao (ví dụ 98%) thường bị chi phối bởi hàng triệu yêu cầu tệp nhỏ, che khuất cơn bão truy vấn origin khi một số ít đối tượng dung lượng rất lớn hết hạn TTL cùng lúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một doanh nghiệp muốn dùng heatmap độ trễ theo vùng để điều chỉnh global load balancing, nhưng số khách ở mỗi vùng rất khác nhau khiến so sánh P99 thiếu tin cậy; nhóm SRE cần xác định mẫu và phân đoạn số liệu."
+        resolve: "Hiển thị kích thước mẫu (`sample count`) đi kèm mọi chỉ số phân vị P99 trên heatmap theo vùng, chỉ kích hoạt quyết định điều chỉnh Global Load Balancing khi vùng đạt ngưỡng mẫu tối thiểu có ý nghĩa thống kê (hoặc tính khoảng tin cậy), và phân đoạn số liệu theo loại mạng/thiết bị để tránh nhiễu từ vài người dùng mạng yếu ở vùng ít khách."
+        knowledge: "Phân vị cao như P99 cực kỳ nhạy cảm với nhiễu khi kích thước mẫu nhỏ: ở vùng chỉ có 50 request, một phiên chập chờn duy nhất đã đại diện cho P98/P99 và làm sai lệch quyết định so sánh chất lượng giữa các vùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng nhận traffic từ mobile, web và bot, tổng RPS ổn định nhưng loại request nặng của mobile tăng mạnh dẫn đến CPU cao; đội vận hành phải phân loại theo endpoint và chi phí xử lý."
+        resolve: "Phân tách telemetry lưu lượng theo chiều loại client (`mobile`, `web`, `bot`), từng endpoint API cụ thể và mức tiêu thụ CPU/DB trung bình của mỗi endpoint thay vì chỉ theo dõi tổng RPS toàn hệ thống. Xây dựng cảnh báo theo cơ cấu tải (weighted RPS / CPU-cost per endpoint) để phát hiện sớm sự dịch chuyển tỷ trọng sang các endpoint nặng."
+        knowledge: "Tổng RPS bằng phẳng không đồng nghĩa tải tính toán ổn định nếu cơ cấu (traffic mix) dịch chuyển từ các endpoint nhẹ (cache hit/static) sang các endpoint phức tạp tốn nhiều CPU và truy vấn cơ sở dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 23
+    groupName: "Kiểm thử Canary, nhóm đối chứng và mô phỏng tải thực tế"
+    cases:
+      - index: 0
+        situation: "Trong một đợt triển khai, đội hạ tầng thay đổi bảng route, trọng số load balancer và rate limit cùng lúc, sau đó conversion giảm nhưng không xác định được nguyên nhân; nhóm vận hành cần thiết kế quy trình thử thay đổi có khả năng quy kết."
+        resolve: "Thực thi quy tắc triển khai thay đổi đơn lẻ tuần tự (one change at a time): tách riêng các thay đổi về bảng route, trọng số load balancer và rate limit thành các bước phát hành độc lập có khoảng quan sát ổn định giữa mỗi bước, gắn cờ đánh dấu thay đổi trên biểu đồ giám sát và chuẩn bị điều kiện rollback tự động cho từng thay đổi."
+        knowledge: "Thay đổi đồng thời nhiều biến số cấu hình mạng và lưu lượng làm mất khả năng quy kết nhân quả (causal attribution). Khi chỉ số kinh doanh sụt giảm, đội vận hành không thể biết thay đổi nào là nguyên nhân và buộc phải rollback mù toàn bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một công ty muốn thử canary cho cấu hình QoS mới trên một chi nhánh, nhưng dữ liệu đo chỉ lấy trước và sau ở toàn hệ thống nên bị tác động bởi lưu lượng mùa vụ; cần xây dựng nhóm đối chứng và tiêu chí chấp nhận."
+        resolve: "Thiết lập phép thử canary có nhóm đối chứng tương đồng (paired control group): giữ một chi nhánh có đặc điểm lưu lượng và khung giờ tương tự không áp dụng cấu hình QoS mới, so sánh mức thay đổi tương đối (difference-in-differences) giữa chi nhánh canary và chi nhánh đối chứng qua tiêu chí chấp nhận rõ ràng (jitter, loss, RTT ứng dụng trọng yếu) trước khi nhân rộng."
+        knowledge: "So sánh trước-sau trên toàn hệ thống chịu nhiễu mạnh bởi tính mùa vụ theo giờ/ngày hoặc sự kiện kinh doanh bất thường. Nhóm đối chứng song song loại bỏ được ảnh hưởng ngoại lai dùng chung để cô lập tác động thực của cấu hình mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội mạng chạy kiểm thử iperf để đo băng thông nhưng không kiểm tra jitter, loss và độ trễ khi đường bão hòa, trong khi sản phẩm chính là họp trực tuyến; nhóm kỹ thuật phải chọn phép kiểm thử phản ánh ứng dụng."
+        resolve: "Bổ sung bài kiểm thử phản ánh đúng đặc tính của ứng dụng họp trực tuyến: chạy bài đo tải hỗn hợp mô phỏng luồng UDP/RTP hai chiều đồng thời tạo tải bão hòa nền trên đường truyền (ví dụ kiểm thử độ trễ dưới tải - loaded latency test) để đo trực tiếp jitter (< 20 ms), tỷ lệ mất gói và độ phình RTT thay vì chỉ chạy `iperf` đo băng thông cực đại thuần túy."
+        knowledge: "Kiểm thử băng thông tối đa như `iperf` TCP mặc định thường làm đầy hàng đợi để tối đa hóa thông lượng mà không đánh giá chất lượng tương tác thời gian thực. Mạng đạt băng thông tối đa vẫn có thể vô dụng cho họp trực tuyến nếu jitter và bufferbloat cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một trung tâm dữ liệu muốn xác nhận failover load balancer không làm gián đoạn thanh toán, nhưng thử nghiệm chỉ gửi request GET không có trạng thái; nhóm QA cần xây dựng kịch bản phiên và giao dịch dài."
+        resolve: "Xây dựng kịch bản kiểm thử failover có trạng thái sát thực tế: mô phỏng luồng giao dịch thanh toán nhiều bước (đăng nhập -> giữ phiên/TLS -> gửi request POST ghi có độ trễ thực) chạy liên tục trong lúc chủ động ngắt load balancer chính, đo tỷ lệ giao dịch đứt giữa chừng, thời gian hồi phục phiên và hành vi retry/idempotency thay vì chỉ bắn GET đơn giản."
+        knowledge: "Request GET không trạng thái hoàn tất rất nhanh nên khó chạm đúng cửa sổ chuyển mạch và không kiểm tra được hành vi kết nối giữ sống (keep-alive), bảng phiên hay quá trình drain giao dịch ghi đang dang dở."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nền tảng thương mại thử nghiệm rate limit trên staging chỉ có một gateway, production có nhiều gateway nên quota bị thực thi không đồng đều; nhóm kỹ thuật cần xác định tải thử và topology tương đương production."
+        resolve: "Chuẩn hóa môi trường staging/pre-prod mô phỏng tương đương topology production với nhiều gateway instance kết nối cùng kho lưu trạng thái quota phân tán (hoặc chạy thử nghiệm tải đồng thời phân tán từ nhiều nguồn), kiểm tra độ trễ đồng bộ trạng thái giữa các gateway và hành vi sai số/race condition dưới cường độ tải cao trước khi ra production."
+        knowledge: "Thử nghiệm rate limit trên một gateway đơn lẻ không bao giờ phát hiện được các lỗi phân tán như bộ đếm cục bộ không đồng bộ, nghẽn khóa Redis tập trung hoặc lệch thời gian đồng hồ giữa nhiều gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một hệ thống định chuyển 20% traffic qua vùng mới, nhưng các request có session dài khiến số request đo được lệch khỏi phần trăm cấu hình; nhóm vận hành cần xác định cách đo mẫu canary và cửa sổ thời gian."
+        resolve: "Đo lường tỷ lệ chia canary trên cả hai trục (tỷ lệ phiên/kết nối mới và tỷ lệ request thực tế) trong cửa sổ thời gian đủ dài lớn hơn thời lượng phiên trung bình; nếu yêu cầu tỷ lệ chính xác 20% theo request ngay tức thì cho API phi trạng thái, chuyển cơ chế chia canary sang định tuyến L7 theo từng request thay vì ghim theo phiên dài."
+        knowledge: "Khi một số ít phiên dài sinh ra lượng request lớn hơn hẳn trung bình, lấy mẫu chia theo phiên/kết nối sẽ gây phương sai cao trên số đếm request trong cửa sổ quan sát ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội SRE thay thuật toán chọn backend và nhận giảm độ trễ trung bình, nhưng P99 của nhóm khách lớn tăng gấp đôi; phải xác định chỉ số guardrail theo tenant và mức độ phân phối tải."
+        resolve: "Bổ sung các chỉ số rào chắn (guardrail metrics) phân tách theo từng phân khúc khách hàng/tenant (đặc biệt P95/P99 của nhóm khách lớn và nhóm nhạy độ trễ) cùng mức độ cân bằng tải trên từng backend vào tiêu chí đánh giá thay đổi thuật toán. Chỉ chấp nhận thuật toán mới khi vừa cải thiện mục tiêu chính vừa không vi phạm guardrail của bất kỳ phân khúc trọng yếu nào."
+        knowledge: "Chỉ số trung bình toàn hệ thống có thể được cải thiện bằng cách vô tình dồn trễ hoặc bỏ đói một nhóm thiểu số khách hàng lớn (tail amplification / starvation). Guardrail theo phân khúc bảo vệ hợp đồng SLA của mọi nhóm người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 24
+    groupName: "Diễn tập bão hòa, xác minh đầu-cuối và triển khai từng bước"
+    cases:
+      - index: 0
+        situation: "Một công ty muốn kiểm thử traffic shaping trong mạng WAN nhưng chạy bài đo với tốc độ thấp hơn giới hạn nên không thấy tác dụng; nhóm hạ tầng cần xây dựng tình huống bão hòa có kiểm soát và phép đo đúng lớp."
+        resolve: "Thiết kế bài diễn tập bão hòa có kiểm soát trên môi trường test hoặc cửa sổ bảo trì: phát lưu lượng nền vượt trần cấu hình shaping (ví dụ đẩy 120 Mbps qua bộ shaper đặt mức 80 Mbps) song song với luồng thăm dò ưu tiên cao để xác minh bộ shaper thực sự kìm tốc độ đầu ra đúng 80 Mbps, kích hoạt hàng đợi/drop theo lớp và giữ RTT của luồng ưu tiên thấp."
+        knowledge: "Traffic shaping và QoS scheduler chỉ kích hoạt tác dụng phân biệt và điều tiết khi lưu lượng thực tế chạm hoặc vượt ngưỡng dung lượng/trần cấu hình. Kiểm thử dưới tải thấp không chứng minh được cấu hình hàng đợi hoạt động đúng lúc nghẽn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống đặt hàng tổ chức diễn tập mất một zone khi traffic đạt mức cao, sau đó các zone còn lại gặp retry storm dù còn CPU; đội vận hành cần phân tích tải chuyển vùng và số yêu cầu phát sinh lại."
+        resolve: "Trong diễn tập mất zone, theo dõi cả tổng lượng request khuếch đại từ retry lẫn tải thực lên các phụ thuộc hạ lưu (database/cache) chứ không chỉ nhìn CPU của lớp web; áp dụng ngay retry budget chặt, backoff + jitter và cơ chế circuit breaker để triệt tiêu retry storm khi một zone chuyển tải sang các zone còn lại."
+        knowledge: "Khi mất một zone ở tải cao, thời gian trễ ngắn lúc chuyển tuyến kích hoạt hàng loạt client retry cùng lúc. Ngay cả khi CPU các zone còn lại vẫn dư, cơn bão retry có thể làm cạn connection pool hoặc nghẽn băng thông nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nền tảng video triển khai chính sách ưu tiên mới trên router, nhưng thiết bị downstream không nhận DSCP và áp cùng một hàng đợi; nhóm mạng cần xác định cách xác minh end-to-end thay vì chỉ đọc cấu hình đầu nguồn."
+        resolve: "Thực hiện xác minh QoS đầu-cuối (end-to-end validation) bằng cách bắt gói tin trực tiếp tại giao diện vào/ra của thiết bị downstream để kiểm tra trường DSCP thực tế trên wire, kết hợp kiểm tra bộ đếm gói tin vào từng hàng đợi trên mọi switch/router dọc đường đi và sửa lại trust/mapping policy ở các hop trung gian đang xóa nhãn."
+        knowledge: "Kiểm tra cấu hình trên router đầu nguồn không bảo đảm chính sách QoS được tôn trọng dọc tuyến đường truyền, vì bất kỳ switch hoặc router downstream nào thiếu `qos trust` đều có thể reset DSCP về 0 hoặc ánh xạ sai hàng đợi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một đội triển khai muốn giảm quota của khách mới theo từng bước, nhưng thay đổi đồng thời trên toàn bộ edge có thể làm mất người dùng hợp lệ; cần xây dựng rollout, giám sát tác động và điều kiện rollback."
+        resolve: "Triển khai giảm quota theo lộ trình an toàn: (1) bật chế độ audit/shadow logging ghi nhận những khách mới nào *sẽ* bị chạm ngưỡng mới để đánh giá tác động thực tế trước khi chặn; (2) áp dụng thực thi theo từng bước (5% POP/vùng -> 25% -> 100%) kèm giám sát tỷ lệ 429 hợp lệ và tỷ lệ đăng ký thành công; (3) thiết lập điều kiện tự động rollback ngay nếu tỷ lệ lỗi người dùng thật vượt ngưỡng."
+        knowledge: "Thay đổi đồng loạt chính sách giới hạn lưu lượng trên toàn hệ thống biên có bán kính ảnh hưởng (blast radius) rất lớn. Shadow mode và canary rollout giúp định lượng chính xác tỷ lệ ảnh hưởng người dùng thật trước khi cắt toàn phần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng SaaS dùng load balancer tại ba region, một region bị lỗi lúc nửa đêm nhưng hệ thống giám sát chỉ cảnh báo tổng tỷ lệ lỗi nên không nhận ra vùng nhỏ gặp sự cố; đội SRE cần thiết kế quan sát theo vùng và route."
+        resolve: "Cấu hình hệ thống cảnh báo phân tách theo từng region, từng route và từng cụm VIP độc lập (ví dụ kích hoạt alert khi tỷ lệ lỗi của riêng region C > 2% với ngưỡng tối thiểu số request hợp lệ) thay vì chỉ đặt cảnh báo trên tỷ lệ lỗi tổng hợp toàn cầu."
+        knowledge: "Cảnh báo dựa trên trung bình toàn cầu sẽ bỏ sót sự cố chết hoàn toàn của một vùng nhỏ hoặc một khung giờ lưu lượng thấp (như nửa đêm), vì mẫu số toàn cầu hoặc ngưỡng tuyệt đối che lấp hoàn toàn tín hiệu lỗi cục bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một sàn thương mại tăng trọng số cho backend mới để giảm tải cụm cũ, nhưng backend mới có lỗi rải rác chỉ xuất hiện khi xử lý payload lớn; nhóm triển khai phải xác định tiêu chí sức khỏe và bước mở rộng traffic."
+        resolve: "Kiểm thử trước phiên bản backend mới với đa dạng kích thước payload (bao gồm payload lớn biên cực đại) và tăng trọng số phân tải từng nấc nhỏ (ví dụ 5% -> 15% -> 35% -> 50% -> 100%) có khoảng thời gian ngâm (soak time) ở mỗi bước; gắn điều kiện sức khỏe theo tỷ lệ lỗi 5xx phân đoạn theo kích thước payload để tự động hạ trọng số nếu lỗi tái xuất hiện."
+        knowledge: "Các lỗi liên quan tới buffer, timeout hoặc giới hạn bộ nhớ chỉ bộc lộ ở phân khúc payload lớn vốn chiếm tỷ lệ nhỏ trong tổng request. Tăng trọng số quá nhanh hoặc dùng health check tổng quát sẽ đưa lượng lớn traffic lỗi lên bản mới trước khi kịp phát hiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 25
+    groupName: "Bảo vệ lưu lượng: WAF, chống DDoS tầng ứng dụng và telemetry an toàn"
+    cases:
+      - index: 0
+        situation: "Doanh nghiệp sử dụng WAF ở trước API, một rule chống bot quá rộng chặn cả trình duyệt hợp lệ khi flash sale dù backend còn dung lượng; nhóm bảo mật phải đánh giá false positive và chỉ số tác động."
+        resolve: "Chuyển các rule chống bot nhạy cảm mới sang chế độ giám sát/đếm (`Count`/Log only) trước khi chặn cứng; thay hành động Block tức thì đối với dấu hiệu mơ hồ bằng thử thách nhẹ theo tầng (JS challenge hoặc invisible challenge) chỉ kích hoạt khi có tín hiệu bất thường kết hợp, đồng thời theo dõi sát tỷ lệ false positive và tỷ lệ chuyển đổi checkout trong giờ flash sale."
+        knowledge: "Lưu lượng flash sale hợp lệ có đặc điểm tần suất cao và đồng loạt rất giống hành vi bot nếu chỉ nhìn tốc độ. Rule WAF quá rộng ở chế độ Block sẽ tự gây từ chối dịch vụ (self-inflicted DoS) đối với khách hàng thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nền tảng thương mại bị DDoS ở tầng ứng dụng với nhiều request hợp lệ về cú pháp, traffic controller không phân biệt được người dùng thật và bot khi chỉ theo IP; đội vận hành cần đánh giá tín hiệu điều tiết an toàn."
+        resolve: "Kết hợp tín hiệu đa chiều ngoài IP để nhận diện bot ở L7: dấu vân tay TLS/HTTP2 (JA3/JA4, thứ tự header), kiểm tra thực thi JavaScript/cookie xác thực phiên hoặc proof-of-work nhẹ, phân tích nhịp độ và đồ thị hành vi điều hướng (chỉ gọi thẳng API thanh toán/tìm kiếm mà bỏ qua tài nguyên phụ), rồi áp dụng điều tiết/challenge có chọn lọc vào nhóm chữ ký đáng ngờ."
+        knowledge: "Tấn công DDoS tầng ứng dụng (L7 flood) dùng các yêu cầu HTTP hợp lệ về cú pháp gửi qua mạng proxy/botnet nhiều IP làm vô hiệu hóa bộ lọc theo IP hay cú pháp đơn giản. Phân biệt người dùng thật và bot đòi hỏi kết hợp vân tay giao thức và hành vi phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một API công khai có lưu lượng tăng mạnh từ một ASN duy nhất, nhóm mạng muốn chặn toàn bộ ASN nhưng có khách hàng quan trọng cùng nhà mạng đó; cần cân bằng chống lạm dụng với khả năng phục vụ hợp lệ."
+        resolve: "Không chặn toàn bộ ASN chứa khách hàng quan trọng; thay vào đó cô lập phân tích trong ASN đó để xác định các dải prefix hoặc endpoint cụ thể đang bị lạm dụng, miễn trừ/ưu tiên lưu lượng đã xác thực của khách hàng hợp lệ (qua API key/JWT/allowlist IP doanh nghiệp cố định) và chỉ áp rate limit chặt hoặc thử thách bot cho phần lưu lượng ẩn danh/bất thường trong ASN."
+        knowledge: "ASN của các nhà mạng lớn hoặc nhà cung cấp cloud chứa đồng thời cả botnet lẫn hàng triệu khách hàng doanh nghiệp hợp lệ. Biện pháp điều tiết chống lạm dụng phải có độ chi tiết đủ hẹp (danh tính/endpoint/prefix) để tránh gây tổn hại dây chuyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Doanh nghiệp chuyển traffic qua trung tâm chống DDoS nhưng latency của giao dịch tăng vì mọi request đi đường vòng, dù cuộc tấn công đã kết thúc; nhóm hạ tầng cần xác định điều kiện bật và tắt tuyến bảo vệ."
+        resolve: "Xác định rõ tiêu chí bật và tắt tuyến chống DDoS (on-demand BGP/DNS diversion): tự động hoặc thủ công kích hoạt chuyển hướng qua scrubbing center khi lưu lượng tấn công vượt ngưỡng cảnh báo, và định nghĩa điều kiện rút tuyến (traffic sạch ổn định dưới ngưỡng trong khoảng thời gian cooldown hysteresis, ví dụ 15–30 phút) để đưa traffic trở lại đường đi trực tiếp tối ưu độ trễ."
+        knowledge: "Định tuyến thường trực qua trung tâm lọc DDoS ở xa tạo hiệu ứng đường vòng (trombone latency) làm tăng RTT cho mọi giao dịch bình thường. Cần cân bằng giữa thời gian phản ứng bảo vệ và chi phí độ trễ bằng quy trình chuyển mạch có điều kiện tắt rõ ràng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hệ thống API nhận traffic quá lớn khiến bộ ghi log rate-limit không theo kịp, một số request bị chặn không có dấu vết; nhóm SRE cần thiết kế telemetry đủ để phân tích mà không tự gây quá tải."
+        resolve: "Chuyển cơ chế telemetry của rate limiter từ ghi log đồng bộ từng request bị chặn sang ghi nhật ký bất đồng bộ có giới hạn hàng đợi (non-blocking ring buffer, sẵn sàng drop log thừa chứ không chặn request), kết hợp tổng hợp bộ đếm (metric counter theo mã lý do/rule/nhóm khóa) và lấy mẫu log (log sampling, ví dụ 1% hoặc ghi tóm tắt theo cửa sổ 5 giây mỗi IP vi phạm)."
+        knowledge: "Ghi log chi tiết đồng bộ cho hàng trăm nghìn request bị từ chối mỗi giây sẽ biến chính hệ thống ghi log/đĩa thành điểm nghẽn đánh sập gateway. Telemetry an toàn dưới tải tấn công phải tách rời khỏi critical path xử lý và dùng cơ chế lấy mẫu/tổng hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 26
+    groupName: "Chống cạn kiệt kết nối, phòng chờ công bằng và quản trị thay đổi lưu lượng"
+    cases:
+      - index: 0
+        situation: "Nhóm vận hành đặt giới hạn số kết nối trên load balancer, nhưng kẻ tấn công mở nhiều kết nối idle giữ slot khiến client thật không thể kết nối; cần đánh giá giới hạn đồng thời và thời hạn phiên theo hành vi."
+        resolve: "Bổ sung các giới hạn thời gian và tốc độ truyền dữ liệu chặt chẽ trên load balancer bên cạnh giới hạn số kết nối: đặt ngắn `client_header_timeout` và `client_body_timeout`, yêu cầu tốc độ truyền tối thiểu (chống Slowloris), giảm `idle_keepalive_timeout` khi tải kết nối tăng cao và áp đặt giới hạn số kết nối đồng thời trên mỗi IP nguồn."
+        knowledge: "Giới hạn tổng kết nối đơn thuần dễ bị vô hiệu hóa bởi tấn công cạn kiệt kết nối chậm (Slowloris / idle connection holding), nơi kẻ tấn công chiếm giữ toàn bộ slot bằng rất ít băng thông. Kết hợp timeout pha đọc và giới hạn mỗi IP giải phóng nhanh các kết nối treo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nền tảng dịch vụ công bị tải đột biến khi mở đăng ký, đội kỹ thuật muốn dùng phòng chờ ảo để bảo vệ database nhưng người dùng không được mất thứ tự đăng ký; nhóm kiến trúc cần xác định cách phân quyền vào và tính công bằng."
+        resolve: "Triển khai phòng chờ ảo có thứ tự công bằng bằng cách cấp phát token xếp hàng gắn dấu thời gian/số thứ tự đơn điệu được ký mật mã (HMAC/JWT) ngay tại biên mạng; người dùng duy trì vị trí qua heartbeat nhẹ định kỳ trong lúc chờ, và khi đến lượt chỉ nhận vé vào cổng có thời hạn ngắn (admission pass) để tương tác trực tiếp với hệ thống đăng ký theo đúng tốc độ chịu tải của database."
+        knowledge: "Phòng chờ ảo (virtual waiting room) công bằng tách bước tiếp nhận hàng triệu kết nối (xử lý nhẹ tại edge/CDN/Redis) khỏi bước ghi giao dịch nặng vào database, bảo toàn thứ tự FIFO hợp lệ mà không làm sụp đổ tầng dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một doanh nghiệp muốn ưu tiên traffic của ứng dụng khẩn cấp trong sự cố WAN, nhưng chính sách được cấu hình bằng danh sách IP tĩnh và instance ứng dụng vừa thay địa chỉ; nhóm mạng cần đánh giá cơ chế phân loại bền vững theo dịch vụ."
+        resolve: "Loại bỏ phụ thuộc vào danh sách IP tĩnh trong chính sách QoS khẩn cấp: đặt các dịch vụ khẩn cấp trong một dải subnet/VLAN/VRF riêng ổn định, hoặc tích hợp bộ điều khiển tự động cập nhật rule phân loại từ service discovery/orchestrator (hoặc cho ứng dụng/sidecar tin cậy tự đánh dấu nhãn DSCP ổn định cho chính dịch vụ đó để router biên nhận diện mà không phụ thuộc IP cụ thể)."
+        knowledge: "Trong hạ tầng đám mây và container có IP thay đổi liên tục, chính sách mạng dựa trên IP tĩnh nhanh chóng bị lỗi thời (configuration drift). Định danh phân loại lưu lượng phải gắn với ranh giới logic (VRF/subnet, nhãn DSCP xác thực hoặc đồng bộ động từ control plane)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội SRE xây dựng runbook điều tiết lưu lượng khi backend trả 503, nhưng không có giới hạn quyền điều chỉnh quota và trọng số nên thay đổi khẩn cấp có thể chặn toàn bộ khách hàng; cần thiết kế phê duyệt và cơ chế quay lui."
+        resolve: "Thiết kế cơ chế kiểm soát thay đổi an toàn cho runbook khẩn cấp: phân quyền RBAC yêu cầu phê duyệt hai người (two-person rule) với các thay đổi diện rộng, đặt rào chắn giới hạn biên độ min/max cứng trên tham số quota/trọng số (không cho phép hạ quota toàn cầu về 0), hiển thị bản xem trước tác động (dry-run) và cung cấp lệnh/nút rollback về trạng thái trước đó trong một thao tác."
+        knowledge: "Các thao tác ứng phó sự cố dưới áp lực thời gian có xác suất sai sót thao tác rất cao. Runbook an toàn cần kết hợp rào cản kỹ thuật (guardrails) và khả năng quay lui tức thì để ngăn lỗi vận hành biến sự cố nhỏ thành mất dịch vụ toàn phần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một tổ chức yêu cầu chứng minh cấu hình load balancing, route và rate limit đã được kiểm thử trước triển khai, nhưng nhiều thay đổi được thực hiện trực tiếp trên giao diện mạng; nhóm vận hành phải thiết kế lịch sử thay đổi và bằng chứng nghiệm thu."
+        resolve: "Áp dụng quy trình quản trị cấu hình mạng và lưu lượng dạng mã (Traffic/Network-as-Code qua GitOps): thu hồi quyền sửa trực tiếp trên giao diện production (chỉ giữ tài khoản break-glass có ghi audit bắt buộc), mọi thay đổi routing, LB và rate limit phải qua Pull Request có kiểm tra cú pháp tự động, chạy bộ test nghiệm thu trên môi trường mô phỏng và lưu lịch sử phiên bản kèm bằng chứng test phục vụ kiểm toán."
+        knowledge: "Thay đổi cấu hình thủ công qua UI (ClickOps) làm mất khả năng truy vết lịch sử, không thể kiểm thử tự động lặp lại và dễ gây sai lệch giữa các môi trường. GitOps bảo đảm mọi thay đổi hạ tầng lưu lượng đều có nguồn chân lý, bằng chứng kiểm thử và khả năng khôi phục chuẩn xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []

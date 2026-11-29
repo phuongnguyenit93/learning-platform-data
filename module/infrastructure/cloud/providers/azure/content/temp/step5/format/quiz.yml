@@ -1,0 +1,298 @@
+quiz:
+  - groupID: 1
+    groupName: "Tổ chức tài nguyên, Danh tính và Bảo mật trên Azure"
+    questions:
+      - index: 0
+        question: "Ứng dụng có VM ở East US và Storage Account ở West Europe, cùng vòng đời trong một subscription. Cách dùng Resource Group nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Buộc hai tài nguyên của nhóm cùng chạy tại một Azure region duy nhất."
+            explanation: "Sai. Resource Group không bắt buộc các tài nguyên bên trong phải cùng một Azure region; bản thân Resource Group lưu metadata ở một region, còn tài nguyên có thể đặt ở nhiều region khác nhau."
+          - id: "B"
+            answer: "Đặt hai tài nguyên vào cùng Resource Group dù chúng khác region."
+            explanation: "Đúng. Resource Group là đơn vị quản lý vòng đời logic trong một subscription và có thể chứa các tài nguyên nằm ở nhiều region khác nhau để triển khai và quản trị đồng bộ."
+          - id: "C"
+            answer: "Dùng Resource Group để chứa tài nguyên từ nhiều subscription."
+            explanation: "Sai. Một Resource Group luôn thuộc về duy nhất một Azure subscription, không thể chứa tài nguyên trải rộng qua nhiều subscription."
+          - id: "D"
+            answer: "Đưa hai tài nguyên vào cùng VNet rồi mới tạo Resource Group."
+            explanation: "Sai. Mọi tài nguyên Azure (kể cả VNet) đều phải được tạo bên trong một Resource Group tồn tại trước; hơn nữa VNet bị giới hạn trong một region duy nhất."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Nhân viên kiểm toán chỉ cần xem cấu hình tài nguyên trong một Resource Group và không được sửa. Cấp quyền nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gán Contributor ở Resource Group để xem toàn bộ cấu hình."
+            explanation: "Sai. Quyền Contributor cho phép tạo, chỉnh sửa và xóa tài nguyên trong Resource Group, vượt quá nhu cầu chỉ xem của nhân viên kiểm toán."
+          - id: "B"
+            answer: "Gán Reader ở subscription để xem mọi Resource Group."
+            explanation: "Sai. Gán Reader ở cấp subscription cho phép xem toàn bộ các Resource Group khác ngoài phạm vi cần kiểm toán, vi phạm nguyên tắc ít quyền nhất."
+          - id: "C"
+            answer: "Gán Reader ở đúng Resource Group cần được kiểm toán."
+            explanation: "Đúng. Gán vai trò Reader tại đúng phạm vi Resource Group cần kiểm toán vừa cho phép xem cấu hình tài nguyên vừa ngăn mọi thao tác sửa đổi hoặc xóa, đúng nguyên tắc ít quyền nhất."
+          - id: "D"
+            answer: "Gán User Access Administrator ở Resource Group đó."
+            explanation: "Sai. Vai trò User Access Administrator cho phép quản lý quyền truy cập RBAC cho người khác, không phù hợp cho nhu cầu chỉ đọc cấu hình để kiểm toán."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Tổ chức muốn ngăn việc tạo Storage Account bật public network access trong subscription. Cơ chế quản trị nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gán Reader ở subscription cho tất cả nhân viên triển khai."
+            explanation: "Sai. Gán Reader ở cấp subscription khiến nhân viên không thể triển khai bất kỳ tài nguyên nào chứ không kiểm soát riêng thuộc tính public network access của Storage Account."
+          - id: "B"
+            answer: "Gán Azure Policy hiệu ứng deny đối với public network access."
+            explanation: "Đúng. Azure Policy đánh giá thuộc tính tài nguyên ở tầng Azure Resource Manager; hiệu ứng Deny chặn ngay yêu cầu tạo hoặc cập nhật Storage Account nếu bật public network access."
+          - id: "C"
+            answer: "Dùng NSG của VNet để chặn truy cập Internet vào các Storage Account."
+            explanation: "Sai. NSG chỉ lọc lưu lượng mạng cấp subnet hoặc NIC cho máy ảo bên trong VNet, không ngăn được thao tác cấu hình bật public network access trên Storage Account."
+          - id: "D"
+            answer: "Tạo Cost Management budget để chặn cấu hình sai."
+            explanation: "Sai. Cost Management budget chỉ theo dõi chi tiêu và gửi cảnh báo khi vượt ngưỡng ngân sách, không kiểm tra hay chặn cấu hình bảo mật tài nguyên."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Web API trên Azure App Service cần đọc secret trong Key Vault mà không lưu client secret trong mã nguồn. Cấu hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu secret trong file cấu hình rồi commit vào repository riêng."
+            explanation: "Sai. Lưu bí mật trong file cấu hình rồi commit vào Git làm lộ thông tin xác thực trong lịch sử mã nguồn và mọi bản sao repository."
+          - id: "B"
+            answer: "Bật managed identity của App Service và cấp quyền đọc Key Vault."
+            explanation: "Đúng. Bật Managed Identity cho App Service giúp nền tảng Azure tự cấp và xoay vòng danh tính trong Entra ID, chỉ cần cấp quyền đọc secret trên Key Vault mà không cần lưu client secret trong mã nguồn."
+          - id: "C"
+            answer: "Bật public network access của Key Vault để API tự lấy secret."
+            explanation: "Sai. Bật public network access trên Key Vault chỉ mở đường kết nối mạng chứ không thay thế cơ chế xác thực và phân quyền để App Service đọc được secret."
+          - id: "D"
+            answer: "Dùng storage account key làm token xác thực với Key Vault."
+            explanation: "Sai. Storage account key dùng để xác thực vào dịch vụ lưu trữ Azure Storage, không dùng làm token xác thực truy cập Azure Key Vault."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Quản trị viên đăng nhập Azure Portal phải xác thực MFA theo chính sách cho một nhóm Entra ID. Nên cấu hình tính năng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng NSG chặn mọi đăng nhập Azure Portal từ ngoài văn phòng."
+            explanation: "Sai. NSG kiểm soát lưu lượng mạng bên trong Virtual Network của Azure, không điều khiển quy trình đăng nhập xác thực vào Azure Portal qua Entra ID."
+          - id: "B"
+            answer: "Dùng Azure Policy để ép MFA khi đăng nhập của quản trị viên."
+            explanation: "Sai. Azure Policy quản trị cấu hình và tuân thủ của các tài nguyên Azure, không ép buộc chính sách MFA khi người dùng đăng nhập Entra ID."
+          - id: "C"
+            answer: "Dùng Entra Conditional Access yêu cầu MFA cho nhóm admin."
+            explanation: "Đúng. Microsoft Entra Conditional Access cho phép đặt chính sách nhắm tới nhóm quản trị viên khi truy cập Azure Portal và bắt buộc xác thực đa yếu tố (MFA)."
+          - id: "D"
+            answer: "Gán Owner ở subscription để buộc quản trị viên dùng MFA."
+            explanation: "Sai. Gán vai trò RBAC Owner cấp toàn quyền quản trị tài nguyên trên subscription chứ tự thân không kích hoạt yêu cầu MFA khi đăng nhập."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Mạng ảo, Tính toán, Lưu trữ và Dữ liệu Azure"
+    questions:
+      - index: 0
+        question: "VM chứa CSDL tại subnet riêng chỉ nên nhận TCP 1433 từ subnet ứng dụng. Cách kiểm soát lưu lượng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt NSG allow từ subnet ứng dụng và deny nguồn khác trên TCP 1433."
+            explanation: "Đúng. Network Security Group (NSG) áp dụng quy tắc inbound theo thứ tự ưu tiên: cho phép (Allow) dải IP của subnet ứng dụng tới đích TCP 1433 và từ chối (Deny) các nguồn khác trên cổng đó."
+          - id: "B"
+            answer: "Thêm outbound NSG rule TCP 1433 từ CSDL tới subnet ứng dụng."
+            explanation: "Sai. Quy tắc outbound từ VM CSDL tới subnet ứng dụng không kiểm soát được kết nối khởi tạo từ bên ngoài đi vào cổng 1433 trên VM CSDL."
+          - id: "C"
+            answer: "Thêm route mặc định của subnet CSDL ra cổng Internet."
+            explanation: "Sai. Thêm route mặc định ra Internet khiến lưu lượng định tuyến ra ngoài, hoàn toàn không chặn kết nối inbound tới TCP 1433 trong mạng nội bộ."
+          - id: "D"
+            answer: "Cho phép inbound TCP 1433 từ 0.0.0.0/0 vào VM chứa CSDL."
+            explanation: "Sai. Mở inbound TCP 1433 cho 0.0.0.0/0 cho phép mọi nguồn kết nối tới cổng cơ sở dữ liệu, trái ngược hoàn toàn với yêu cầu chỉ cho phép subnet ứng dụng."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Các VM phục vụ website cần tự tăng số instance khi CPU cao, giảm khi tải thấp và có cân bằng tải. Nên triển khai gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng Availability Set với số VM cố định sau load balancer."
+            explanation: "Sai. Availability Set chỉ phân tách các VM qua nhiều fault domain và update domain để tăng độ sẵn sàng, không tự động thêm bớt số lượng VM theo CPU."
+          - id: "B"
+            answer: "Dùng Azure Load Balancer tự tạo VM khi CPU vượt ngưỡng."
+            explanation: "Sai. Azure Load Balancer chỉ phân phối lưu lượng mạng tới các máy đang có trong backend pool chứ không tự khởi tạo thêm VM khi CPU tăng."
+          - id: "C"
+            answer: "Dùng Availability Zone tự nhân bản VM khi truy cập tăng."
+            explanation: "Sai. Availability Zone là vùng vật lý độc lập về điện, làm mát và mạng trong một region, không phải dịch vụ tự động nhân bản VM theo tải."
+          - id: "D"
+            answer: "Dùng Virtual Machine Scale Sets, autoscale và load balancing."
+            explanation: "Đúng. Virtual Machine Scale Sets (VMSS) quản lý nhóm VM đồng nhất, kết hợp quy tắc autoscale theo chỉ số CPU để tự tăng giảm instance và tích hợp trực tiếp với Azure Load Balancer."
+        correctAnswerId: "D"
+      - index: 2
+        question: "API .NET cần triển khai mà không quản trị hệ điều hành và muốn thử bản mới qua deployment slot. Nên chọn dịch vụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng Azure App Service với deployment slots cho staging."
+            explanation: "Đúng. Azure App Service là dịch vụ PaaS hỗ trợ trực tiếp .NET mà không cần quản trị OS, đồng thời cung cấp deployment slots để triển khai bản mới lên staging, kiểm thử rồi swap sang production."
+          - id: "B"
+            answer: "Dùng Azure VMs rồi tự quản lý các bản vá hệ điều hành."
+            explanation: "Sai. Azure VMs thuộc mô hình IaaS, bắt buộc đội ngũ tự quản lý và vá lỗi hệ điều hành cũng như tự dựng cơ chế chuyển đổi staging."
+          - id: "C"
+            answer: "Dùng Azure Batch để chạy API như một tác vụ nền."
+            explanation: "Sai. Azure Batch chuyên dùng cho các tác vụ tính toán song song và xử lý hàng loạt chứ không phải nền tảng web API với deployment slot."
+          - id: "D"
+            answer: "Dùng Azure Container Instances rồi tự tạo phiên bản slot."
+            explanation: "Sai. Azure Container Instances chạy container đơn lẻ theo nhu cầu và không có sẵn tính năng deployment slots tích hợp như App Service."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Ứng dụng cần tự tạo ảnh thu nhỏ gần như ngay sau khi có blob mới mà không duy trì VM chạy thường trực. Cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng Timer Trigger quét Blob Storage mỗi giờ để xử lý."
+            explanation: "Sai. Timer Trigger chạy theo lịch cố định mỗi giờ sẽ gây độ trễ xử lý tới một giờ sau khi có blob mới và tốn lượt gọi vô ích khi không có tệp nào tải lên."
+          - id: "B"
+            answer: "Dùng Azure Monitor Activity Log theo dõi thao tác quản trị VM."
+            explanation: "Sai. Azure Monitor Activity Log ghi lại các sự kiện thao tác ở tầng quản lý như tạo hoặc xóa VM, không phát sự kiện tạo blob dữ liệu."
+          - id: "C"
+            answer: "Dùng Event Grid báo BlobCreated để kích hoạt Azure Function."
+            explanation: "Đúng. Azure Event Grid bắt sự kiện BlobCreated theo thời gian thực khi tệp vừa tải lên Blob Storage và đẩy trực tiếp để kích hoạt Azure Functions xử lý serverless không cần duy trì VM."
+          - id: "D"
+            answer: "Dùng NSG flow log gọi hàm khi container có tệp mới."
+            explanation: "Sai. NSG flow log ghi nhận thông tin luồng gói tin mạng qua NSG, không theo dõi sự kiện tạo tệp mới trong Blob container."
+        correctAnswerId: "C"
+      - index: 4
+        question: "AKS cần kéo container image riêng tư từ Azure Container Registry (ACR), tuân thủ quyền tối thiểu. Cấp quyền nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gán AcrPush cho mọi tài khoản người dùng của cluster."
+            explanation: "Sai. AcrPush cấp quyền đẩy image lên registry và gán cho mọi tài khoản người dùng là dư thừa quyền so với nhu cầu chỉ kéo image của cluster."
+          - id: "B"
+            answer: "Gán Owner ở subscription cho tất cả VM node của AKS."
+            explanation: "Sai. Gán Owner ở cấp subscription cho tất cả VM node trao toàn quyền kiểm soát toàn bộ subscription, vi phạm nghiêm trọng nguyên tắc ít quyền nhất."
+          - id: "C"
+            answer: "Bật anonymous pull trên ACR để Pod tải image không cần quyền."
+            explanation: "Sai. Bật anonymous pull cho phép bất kỳ ai truy cập được endpoint đều tải được container image riêng tư mà không cần xác thực."
+          - id: "D"
+            answer: "Gán AcrPull trên ACR cho danh tính kubelet của AKS."
+            explanation: "Đúng. Kubelet trên các node AKS là thành phần thực hiện kéo image về chạy Pod; chỉ gán vai trò AcrPull trên phạm vi ACR cho managed identity của kubelet tuân thủ đúng nguyên tắc ít quyền nhất."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khách hàng chỉ cần tải một file từ private Azure Blob container trong 10 phút, không được cấp account key. Cách chia sẻ nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bật public access cho container rồi khóa lại sau 10 phút."
+            explanation: "Sai. Mở public access trên cả container khiến toàn bộ các blob khác trong container đều bị công khai trong khoảng thời gian đó, gây rủi ro lộ dữ liệu."
+          - id: "B"
+            answer: "Cấp role Storage Blob Data Owner để khách tự tạo link tải."
+            explanation: "Sai. Cấp vai trò RBAC Storage Blob Data Owner trao quyền đọc, ghi, xóa toàn bộ dữ liệu blob và phân quyền, quá dư thừa cho nhu cầu tải một tệp."
+          - id: "C"
+            answer: "Chia sẻ account key của Storage Account qua kết nối HTTPS."
+            explanation: "Sai. Account key có toàn quyền quản trị trên toàn bộ Storage Account và không giới hạn được thời gian 10 phút cho riêng một tệp."
+          - id: "D"
+            answer: "Tạo SAS quyền Read cho blob và đặt hết hạn sau 10 phút."
+            explanation: "Đúng. Shared Access Signature (SAS) ở mức blob với quyền chỉ đọc (Read) và thời gian hết hạn sau 10 phút cấp đúng quyền tối thiểu, có giới hạn thời gian mà không tiết lộ account key."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Tệp trên Azure Blob thường được đọc trong 30 ngày đầu, sau đó rất ít truy cập nhưng phải lưu thêm một năm. Nên giảm chi phí thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển toàn bộ sang Azure Files Premium để lưu trữ lâu dài."
+            explanation: "Sai. Azure Files Premium tối ưu cho file share hiệu năng cao với IOPS lớn, chi phí lưu trữ dài hạn cao hơn rất nhiều so với các tầng lưu trữ lạnh của Blob Storage."
+          - id: "B"
+            answer: "Bật soft delete rồi giữ nguyên lớp Hot trong suốt một năm."
+            explanation: "Sai. Bật soft delete chỉ giúp khôi phục tệp bị xóa nhầm, còn giữ nguyên tầng Hot suốt cả năm khiến chi phí lưu trữ cao không cần thiết."
+          - id: "C"
+            answer: "Đặt lifecycle rule chuyển từ Hot sang Cool sau 30 ngày."
+            explanation: "Đúng. Chính sách quản lý vòng đời tự động chuyển các blob từ tầng Hot sang tầng Cool sau 30 ngày ít truy cập giúp giảm đáng kể chi phí lưu trữ hàng tháng mà vẫn truy xuất tức thời khi cần."
+          - id: "D"
+            answer: "Chuyển toàn bộ tệp sang Archive ngay khi người dùng tải lên."
+            explanation: "Sai. Tầng Archive có thời gian truy xuất (rehydrate) kéo dài nhiều giờ và yêu cầu lưu trữ tối thiểu dài, không phù hợp khi tệp vẫn thường xuyên được đọc trong 30 ngày đầu."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Tính sẵn sàng, Giám sát và Kiểm soát chi phí"
+    questions:
+      - index: 0
+        question: "Azure SQL Database phải phục hồi khi cả region chính gặp sự cố và ứng dụng cần endpoint chuyển sang vùng dự phòng. Cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấu hình failover group với database thứ cấp ở region khác."
+            explanation: "Đúng. Auto-failover group trên Azure SQL Database tự động sao chép dữ liệu sang database thứ cấp ở region khác và cung cấp listener endpoint ổn định để chuyển hướng kết nối sang vùng dự phòng khi region chính sự cố."
+          - id: "B"
+            answer: "Bật zone redundancy cho database chỉ trong region hiện tại."
+            explanation: "Sai. Zone redundancy chỉ nhân bản dữ liệu qua các availability zone trong cùng một region, không bảo vệ được khi cả region chính ngừng hoạt động."
+          - id: "C"
+            answer: "Tăng vCore cho database chính để tránh lỗi mất cả region."
+            explanation: "Sai. Tăng vCore chỉ nâng công suất xử lý trên database hiện tại trong cùng một region, không giúp khôi phục khi sự cố xảy ra ở cấp toàn region."
+          - id: "D"
+            answer: "Dùng long-term retention thay cho bản sao thứ cấp trực tuyến."
+            explanation: "Sai. Long-term retention dùng để lưu trữ bản sao lưu dài hạn phục vụ tuân thủ, không cung cấp bản sao trực tuyến và endpoint failover tức thời."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Đội vận hành đã backup Azure VM hằng ngày và cần xác nhận khả năng phục hồi trong RTO 60 phút. Cách kiểm chứng nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thử restore VM vào mạng cô lập và đo thời gian khôi phục."
+            explanation: "Đúng. Thực hiện diễn tập khôi phục Azure VM từ Recovery Services vault vào một mạng ảo cô lập để không ảnh hưởng hệ thống chạy thật và đo trực tiếp tổng thời gian khôi phục là cách xác thực chính xác nhất cho RTO 60 phút."
+          - id: "B"
+            answer: "Chỉ đọc dashboard backup job và đếm số lần thành công."
+            explanation: "Sai. Backup job thành công chỉ chứng minh bản sao lưu đã được ghi nhận, chưa kiểm chứng thời gian thực tế để dựng lại máy ảo và khởi động dịch vụ có kịp dưới 60 phút hay không."
+          - id: "C"
+            answer: "Tăng số bản backup mỗi ngày trong Recovery Services vault."
+            explanation: "Sai. Tăng tần suất backup mỗi ngày giúp giảm khoảng mất mát dữ liệu (RPO) chứ không tự động rút ngắn hay chứng minh thời gian khôi phục (RTO)."
+          - id: "D"
+            answer: "Tăng retention của bản backup mà không thử phục hồi."
+            explanation: "Sai. Kéo dài thời gian lưu giữ bản backup chỉ giúp giữ bản sao lưu lâu hơn, không kiểm chứng được tốc độ và tính khả dụng khi restore."
+        correctAnswerId: "A"
+      - index: 2
+        question: "API qua nhiều microservice bị tăng độ trễ p95, nhóm muốn tìm bước xử lý chậm trong từng request. Nên dùng công cụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xem Azure Activity Log để tìm trace HTTP xuyên các dịch vụ."
+            explanation: "Sai. Azure Activity Log ghi lại nhật ký thao tác quản lý tài nguyên ở control plane, không theo dõi trace từng HTTP request bên trong ứng dụng."
+          - id: "B"
+            answer: "Dùng Network Watcher để xem thời gian từng hàm ứng dụng."
+            explanation: "Sai. Network Watcher tập trung chẩn đoán tầng mạng như kết nối IP, NSG hay gói tin, không đo thời gian thực thi từng hàm hay dependency ở tầng ứng dụng."
+          - id: "C"
+            answer: "Xem Azure Cost Management để tìm request HTTP lỗi."
+            explanation: "Sai. Azure Cost Management dùng để theo dõi chi phí sử dụng và lập ngân sách, không cung cấp dữ liệu telemetry hay trace hiệu năng HTTP."
+          - id: "D"
+            answer: "Dùng Application Insights xem request, dependency và trace."
+            explanation: "Đúng. Application Insights thu thập distributed tracing cho mỗi request xuyên suốt các microservice, hiển thị chi tiết thời gian gọi dependency và giúp xác định chính xác bước gây tăng độ trễ p95."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Nhiều VM và Storage Account thuộc các dự án khác nhau trong một subscription. Nhóm muốn xem chi phí theo dự án và cảnh báo vượt ngân sách. Nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi tên từng VM theo dự án rồi xem hóa đơn toàn subscription."
+            explanation: "Sai. Đổi tên VM không có tính năng tự động gom nhóm hay phân tích hóa đơn theo dự án trong Azure Cost Management và khó áp dụng nhất quán cho mọi loại tài nguyên."
+          - id: "B"
+            answer: "Gắn tag dự án, nhóm chi phí theo tag và đặt budget alert."
+            explanation: "Đúng. Gắn tag định danh dự án nhất quán lên VM và Storage Account cho phép Azure Cost Management lọc, nhóm chi phí theo từng dự án và cấu hình budget alert theo phạm vi tag để cảnh báo vượt ngân sách."
+          - id: "C"
+            answer: "Tạo NSG riêng từng dự án rồi phân bổ phí dựa trên NSG."
+            explanation: "Sai. NSG là thành phần kiểm soát lưu lượng mạng cho subnet hoặc NIC, không gắn với Storage Account và không dùng để phân bổ chi phí tài chính."
+          - id: "D"
+            answer: "Gán RBAC Contributor để hệ thống tự chia phí theo thành viên."
+            explanation: "Sai. Vai trò RBAC Contributor chỉ cấp quyền tạo và sửa tài nguyên cho người dùng, không phân loại hay tự chia hóa đơn theo từng dự án."
+        correctAnswerId: "B"

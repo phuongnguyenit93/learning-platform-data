@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "HCL, Provider, Phụ thuộc và Thiết kế Module"
+    questions:
+      - index: 0
+        question: "Cần lấy ID của VPC đã tồn tại trên cloud nhưng không muốn Terraform quản lý vòng đời VPC đó; cách khai báo nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Import VPC vào state để quản lý toàn bộ cấu hình của nó."
+            explanation: "Sai vì import đưa VPC vào state để Terraform trực tiếp quản lý vòng đời, có thể sửa hoặc hủy VPC khi cấu hình thay đổi hoặc bị xóa."
+          - id: "B"
+            answer: "Dùng data source để tra cứu VPC mà không nhận quản lý vòng đời."
+            explanation: "Đúng vì data source cho phép truy vấn thông tin VPC hiện có ở chế độ chỉ đọc để tham chiếu ID mà không quản lý hay thay đổi tài nguyên đó."
+          - id: "C"
+            answer: "Tạo resource VPC mới rồi thay ID bằng ID VPC hiện có."
+            explanation: "Sai vì khai báo resource mới sẽ yêu cầu Terraform tạo thêm một VPC khác chứ không tham chiếu VPC sẵn có, và ID thường là thuộc tính chỉ đọc do cloud cấp."
+          - id: "D"
+            answer: "Dùng output ở root module để truy vấn VPC trực tiếp từ provider."
+            explanation: "Sai vì output block chỉ xuất giá trị đã có trong module ra ngoài, không tự thực hiện truy vấn tài nguyên từ provider."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Một nhóm muốn các máy CI dùng cùng phiên bản provider đã kiểm thử khi chạy Terraform; tổ hợp biện pháp nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ khóa phiên bản Terraform CLI và để provider tự nâng cấp."
+            explanation: "Sai vì chỉ khóa phiên bản Terraform CLI không kiểm soát phiên bản provider plugin, nên CI vẫn có thể tải bản provider mới hơn gây sai khác hành vi."
+          - id: "B"
+            answer: "Khóa phiên bản module nhưng luôn tải provider mới nhất."
+            explanation: "Sai vì khóa phiên bản module nhưng luôn tải provider mới nhất vẫn khiến bản dựng CI không tái lập khi provider phát hành bản cập nhật mới."
+          - id: "C"
+            answer: "Chỉ ghi phiên bản provider trong tài liệu và kiểm tra thủ công."
+            explanation: "Sai vì ghi chú trong tài liệu và kiểm tra thủ công không tự động ràng buộc công cụ khi terraform init tải provider trên môi trường CI."
+          - id: "D"
+            answer: "Khai báo version constraint và commit tệp .terraform.lock.hcl."
+            explanation: "Đúng vì ràng buộc phiên bản (version constraint) giới hạn phạm vi hợp lệ còn tệp .terraform.lock.hcl khóa chính xác phiên bản và checksum provider đã kiểm thử."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Terraform thường xác định phụ thuộc ngầm giữa hai resource bằng thông tin nào trong HCL?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tham chiếu thuộc tính resource này trong biểu thức resource kia."
+            explanation: "Đúng vì khi resource này tham chiếu thuộc tính đầu ra của resource kia (ví dụ ID hoặc ARN), Terraform tự dựng cạnh phụ thuộc trong đồ thị thực thi."
+          - id: "B"
+            answer: "Thứ tự khai báo các resource trong cùng một tệp cấu hình."
+            explanation: "Sai vì HCL là ngôn ngữ khai báo (declarative), thứ tự viết các block trong tệp không quyết định thứ tự tạo hay phá hủy tài nguyên."
+          - id: "C"
+            answer: "Tên resource được đặt theo thứ tự tạo mong muốn của nhóm."
+            explanation: "Sai vì tên định danh (label) của resource block chỉ để phân biệt địa chỉ trong cấu hình và state, không tạo ràng buộc thứ tự thực thi."
+          - id: "D"
+            answer: "Việc các resource dùng chung một cấu hình provider."
+            explanation: "Sai vì nhiều resource dùng chung một provider chỉ xác định plugin và vùng làm việc chung, không biểu thị resource nào phải tạo trước resource nào."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Danh sách máy chủ có thể đổi thứ tự nhưng mỗi máy có mã định danh ổn định; cách lặp nào giúp duy trì địa chỉ resource ít bị xáo trộn nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng count theo vị trí phần tử trong danh sách đầu vào."
+            explanation: "Sai vì count đánh địa chỉ theo chỉ số vị trí (0, 1, 2...); khi danh sách đổi thứ tự hoặc chèn/xóa ở giữa, các phần tử phía sau bị đổi chỉ số dẫn đến thay thế nhầm."
+          - id: "B"
+            answer: "Dùng count với số lượng cố định cho toàn bộ các máy chủ."
+            explanation: "Sai vì dùng count với số lượng cố định vẫn gắn resource vào chỉ số số học và không ánh xạ theo định danh từng máy khi danh sách thay đổi."
+          - id: "C"
+            answer: "Dùng for_each với tên hiển thị có thể đổi sau mỗi lần tái triển khai."
+            explanation: "Sai vì dùng tên hiển thị dễ thay đổi làm khóa for_each sẽ làm thay đổi địa chỉ resource trong state mỗi khi tên hiển thị đổi, kéo theo hủy và tạo lại máy."
+          - id: "D"
+            answer: "Dùng for_each trên map khóa bằng mã định danh ổn định của máy."
+            explanation: "Đúng vì for_each trên map với khóa là mã định danh ổn định giữ nguyên địa chỉ từng máy trong state dù thứ tự danh sách hay các máy khác thay đổi."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Để xây dựng module Terraform dùng chung cho nhiều nhóm và môi trường, thiết kế nào giúp hạn chế phụ thuộc ngầm nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho module đọc trực tiếp state của mọi môi trường triển khai."
+            explanation: "Sai vì cho module tự đọc state của mọi môi trường tạo ra liên kết chéo chặt chẽ, phá vỡ tính độc lập và khả năng tái sử dụng của module."
+          - id: "B"
+            answer: "Sao chép nội dung module vào từng root để sửa theo nhu cầu."
+            explanation: "Sai vì sao chép code module vào từng root khiến mỗi nơi sửa một kiểu, mất chuẩn chung và rất khó đồng bộ bản vá."
+          - id: "C"
+            answer: "Gắn cứng region, VPC và tên môi trường trong module dùng chung."
+            explanation: "Sai vì gắn cứng region, VPC và tên môi trường biến module thành cấu hình đơn mục đích, không thể tái sử dụng giữa các nhóm hoặc môi trường khác."
+          - id: "D"
+            answer: "Khai báo input, output rõ ràng và phát hành module theo phiên bản."
+            explanation: "Đúng vì giao tiếp rõ ràng qua input variable và output cùng phát hành theo phiên bản giúp module tự chủ, tách biệt ranh giới và nâng cấp có kiểm soát."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Bảo vệ Tài nguyên, Remote Backend và Bảo mật State"
+    questions:
+      - index: 0
+        question: "Khi plan dự kiến thay thế database có dữ liệu nhưng chưa được phê duyệt, cơ chế nào chặn thao tác hủy nếu resource vẫn còn khai báo?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khai báo ignore_changes cho mọi output ID của database."
+            explanation: "Sai vì ignore_changes bỏ qua sai lệch ở các thuộc tính được liệt kê khi cập nhật, không bảo vệ resource khỏi bị hủy hoàn toàn và không áp dụng cho output."
+          - id: "B"
+            answer: "Đặt prevent_destroy trong lifecycle của resource database."
+            explanation: "Đúng vì prevent_destroy = true trong block lifecycle buộc Terraform báo lỗi ngay ở bước plan/apply nếu kế hoạch có hành động hủy hoặc thay thế resource đó."
+          - id: "C"
+            answer: "Đặt depends_on đến resource snapshot để chặn mọi thao tác hủy."
+            explanation: "Sai vì depends_on chỉ quy định thứ tự thực thi giữa các resource trong đồ thị phụ thuộc, không có chức năng chặn thao tác hủy."
+          - id: "D"
+            answer: "Đánh dấu biến tên database là sensitive trong root module."
+            explanation: "Sai vì sensitive = true chỉ che giá trị biến khỏi đầu ra CLI (plan/apply/output), hoàn toàn không ngăn chặn việc xóa hay thay thế tài nguyên."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Hai pipeline có thể chạy terraform apply đồng thời trên cùng một môi trường; cách nào ngăn ghi đè state do cạnh tranh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng chung workspace nhưng tắt locking để giảm thời gian chờ."
+            explanation: "Sai vì tắt state locking cho phép hai tiến trình cùng đọc rồi ghi đè state lẫn nhau (race condition), làm hỏng tính nhất quán giữa state và hạ tầng thật."
+          - id: "B"
+            answer: "Giữ state riêng trên từng runner rồi gộp lại sau khi apply."
+            explanation: "Sai vì giữ state riêng trên từng runner khiến mỗi pipeline có góc nhìn khác nhau về hạ tầng và việc gộp state thủ công rất dễ sai lệch."
+          - id: "C"
+            answer: "Dùng remote backend hỗ trợ khóa state và tuần tự hóa lượt apply."
+            explanation: "Đúng vì remote backend hỗ trợ locking sẽ cấp khóa độc quyền trong lúc thao tác state, buộc lượt apply thứ hai phải chờ hoặc dừng lại an toàn."
+          - id: "D"
+            answer: "Commit state vào Git rồi dùng merge conflict để kiểm soát ghi."
+            explanation: "Sai vì state không nên quản lý bằng cơ chế merge conflict của Git; việc gộp JSON state bằng tay dễ phá vỡ cấu trúc và làm mất đồng bộ tài nguyên."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Biến mật khẩu đã được khai báo sensitive = true trong Terraform; nhận định nào đúng về dữ liệu trong state?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giá trị được mã hóa riêng bởi sensitive trước khi ghi vào state."
+            explanation: "Sai vì đánh dấu sensitive = true chỉ ẩn giá trị trên giao diện terminal và log đầu ra của Terraform, không tự động mã hóa giá trị đó trước khi lưu state."
+          - id: "B"
+            answer: "Giá trị không thể xuất hiện trong state sau khi resource tạo xong."
+            explanation: "Sai vì bất kỳ thuộc tính nào của resource cần lưu trạng thái (bao gồm mật khẩu truyền vào resource) vẫn được ghi vào tệp state dạng văn bản rõ."
+          - id: "C"
+            answer: "Giá trị chỉ có trong plan và tự biến mất khỏi state sau apply."
+            explanation: "Sai vì giá trị không tự biến mất khỏi state sau apply; state vẫn giữ giá trị thuộc tính của resource để phục vụ so sánh cho các lần plan tiếp theo."
+          - id: "D"
+            answer: "Giá trị vẫn có thể nằm trong state nên phải bảo vệ backend."
+            explanation: "Đúng vì tệp state có thể chứa giá trị nhạy cảm ở dạng đọc được bất kể cờ sensitive, do đó bắt buộc phải mã hóa và kiểm soát chặt quyền truy cập backend."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Muốn tách quyền và giới hạn rủi ro thao tác nhầm giữa dev và production, cách tổ chức state nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng một state chung nhưng đặt tiền tố khác nhau cho resource."
+            explanation: "Sai vì dùng chung một tệp state nghĩa là người hoặc pipeline có quyền áp dụng ở dev cũng chạm vào cùng state với production, dễ xóa hoặc sửa nhầm tài nguyên thật."
+          - id: "B"
+            answer: "Tách state và quyền truy cập backend cho từng môi trường."
+            explanation: "Đúng vì tách riêng tệp state và chính sách phân quyền backend cho từng môi trường giúp cô lập bán kính ảnh hưởng và ngăn dev ghi đè lên production."
+          - id: "C"
+            answer: "Dùng một workspace duy nhất, đổi biến theo tài khoản người chạy."
+            explanation: "Sai vì dùng một workspace duy nhất cho cả dev và production không cô lập được state riêng biệt giữa hai môi trường và dễ gây xung đột khi chạy."
+          - id: "D"
+            answer: "Dùng một provider có quyền admin chung cho tất cả môi trường."
+            explanation: "Sai vì cấp một credential admin chung cho mọi môi trường vi phạm nguyên tắc đặc quyền tối thiểu và không ngăn được thao tác nhầm vào production."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Phát hiện Drift, Import và Di chuyển Địa chỉ State"
+    questions:
+      - index: 0
+        question: "Một quản trị viên đổi cấu hình tài nguyên trực tiếp trên console; cách nào xem thay đổi cần phản ánh vào state mà chưa sửa lại tài nguyên thật?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy terraform validate để tải trạng thái thực và đối chiếu."
+            explanation: "Sai vì terraform validate chỉ kiểm tra cú pháp và tính hợp lệ nội bộ của cấu hình HCL mà không kết nối tới provider hay state."
+          - id: "B"
+            answer: "Chạy terraform fmt để so cấu hình HCL với cấu hình trên cloud."
+            explanation: "Sai vì terraform fmt chỉ định dạng lại mã nguồn HCL theo chuẩn phong cách, không đọc trạng thái tài nguyên trên cloud."
+          - id: "C"
+            answer: "Chạy terraform plan -refresh-only để xem thay đổi state dự kiến."
+            explanation: "Đúng vì terraform plan -refresh-only đối chiếu trạng thái thực tế trên cloud với state hiện tại để hiển thị drift cần cập nhật vào state mà không sửa tài nguyên thật."
+          - id: "D"
+            answer: "Chạy terraform providers lock để tìm khác biệt ngoài cấu hình."
+            explanation: "Sai vì terraform providers lock dùng để cập nhật tệp khóa checksum provider (.terraform.lock.hcl), không liên quan đến kiểm tra drift tài nguyên."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Một máy chủ đã được tạo thủ công đang hoạt động; muốn Terraform quản lý máy đó mà không tạo thêm máy mới, thao tác nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ thêm resource block rồi apply để Terraform tự tìm máy cũ từ ID."
+            explanation: "Sai vì nếu chỉ thêm resource block mà chưa ánh xạ vào state, Terraform xem đó là tài nguyên chưa tồn tại và sẽ tạo một máy chủ mới."
+          - id: "B"
+            answer: "Khai báo resource và import đối tượng thực vào địa chỉ tương ứng."
+            explanation: "Đúng vì cần khai báo resource block khớp cấu hình thực tế rồi dùng cơ chế import (lệnh terraform import hoặc import block) để gắn đối tượng thật vào state."
+          - id: "C"
+            answer: "Dùng data source rồi Terraform tự cấp quyền cập nhật máy cũ."
+            explanation: "Sai vì data source chỉ dùng để đọc thông tin tài nguyên hiện có, không đưa tài nguyên đó vào quyền quản lý vòng đời hay cập nhật của Terraform."
+          - id: "D"
+            answer: "Đưa ID máy vào output block và chạy refresh để nhận quản lý."
+            explanation: "Sai vì output block chỉ xuất giá trị ra ngoài và refresh chỉ cập nhật các tài nguyên vốn đã có trong state, không nhận quản lý tài nguyên mới tạo tay."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Cần chuyển một resource đang quản lý từ root vào module mà không thay thế tài nguyên thực; cơ chế nào biểu diễn việc đổi địa chỉ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khai báo moved block với địa chỉ cũ và địa chỉ mới của resource."
+            explanation: "Đúng vì moved block khai báo ánh xạ từ địa chỉ state cũ sang địa chỉ mới trong module, giúp Terraform cập nhật state trực tiếp mà không hủy và tạo lại tài nguyên."
+          - id: "B"
+            answer: "Thêm depends_on tới module để giữ nguyên ID và địa chỉ resource cũ."
+            explanation: "Sai vì depends_on chỉ thiết lập thứ tự phụ thuộc thực thi, không cho Terraform biết hai địa chỉ resource thực chất là cùng một đối tượng."
+          - id: "C"
+            answer: "Đánh dấu resource bị taint trước khi chuyển sang module mới."
+            explanation: "Sai vì đánh dấu taint là ép Terraform hủy và tạo lại tài nguyên ở lần apply kế tiếp, đi ngược lại yêu cầu giữ nguyên tài nguyên thực."
+          - id: "D"
+            answer: "Đổi tên block trong HCL rồi apply để Terraform tự suy đoán."
+            explanation: "Sai vì Terraform không tự suy đoán việc đổi tên hay di chuyển vào module; nếu không có moved block (hoặc state mv), Terraform sẽ lập kế hoạch xóa tài nguyên cũ và tạo mới."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "CI/CD, Kiểm thử Thay đổi và Vận hành State"
+    questions:
+      - index: 0
+        question: "Trong pipeline triển khai production, cách nào bảo đảm terraform apply dùng đúng bản plan đã qua phê duyệt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu plan thành tệp đã duyệt và dùng chính tệp đó khi apply."
+            explanation: "Đúng vì lưu bản kế hoạch bằng terraform plan -out=... rồi truyền chính tệp nhị phân đó cho terraform apply đảm bảo chỉ các thay đổi đã duyệt mới được thực thi."
+          - id: "B"
+            answer: "Chạy lại plan trên nhánh mới nhất rồi apply không cần xem lại."
+            explanation: "Sai vì chạy lại plan sau khi duyệt có thể tạo ra tập thay đổi khác nếu hạ tầng thực tế hoặc mã nguồn trên nhánh có biến động giữa hai thời điểm."
+          - id: "C"
+            answer: "So sánh số lượng file HCL trước khi cho phép lệnh apply chạy."
+            explanation: "Sai vì số lượng tệp HCL không phản ánh nội dung thay đổi tài nguyên hay drift thực tế trước khi chạy apply."
+          - id: "D"
+            answer: "Dùng apply -auto-approve với các biến môi trường được bảo vệ."
+            explanation: "Sai vì -auto-approve bỏ qua bước xác nhận thủ công và tự tính toán lại kế hoạch mới tại thời điểm apply chứ không khóa theo bản plan đã duyệt trước đó."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi phát hành module Terraform dùng chung, biện pháp nào kiểm tra các kỳ vọng về output qua nhiều bộ input trước khi triển khai thật?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng terraform fmt để đánh giá tính đúng đắn của output."
+            explanation: "Sai vì terraform fmt chỉ kiểm tra và chuẩn hóa định dạng trình bày mã nguồn HCL, không chạy kiểm thử logic hay giá trị output."
+          - id: "B"
+            answer: "Dùng terraform init để thực thi assertions cho từng bộ input."
+            explanation: "Sai vì terraform init chỉ khởi tạo thư mục làm việc, cài đặt provider/module và kết nối backend, không thực thi kịch bản kiểm thử hay assertion."
+          - id: "C"
+            answer: "Dùng terraform test với nhiều case và assertions về output."
+            explanation: "Đúng vì terraform test cho phép định nghĩa nhiều run block với các bộ biến đầu vào khác nhau và kiểm chứng điều kiện mong đợi bằng assert."
+          - id: "D"
+            answer: "Dùng terraform output dù cấu hình chưa có state được tạo."
+            explanation: "Sai vì terraform output đọc các giá trị đã lưu trong state sau khi tạo hạ tầng, không dùng để kiểm thử tự động nhiều kịch bản đầu vào trước triển khai."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Một hệ thống ngoài Terraform tự cập nhật một trường tag, còn các thuộc tính khác vẫn do Terraform quản lý; cách hạn chế plan nhiễu nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt prevent_destroy để Terraform bỏ qua mọi cập nhật tag."
+            explanation: "Sai vì prevent_destroy chỉ chặn hành động phá hủy toàn bộ resource, không ngăn Terraform phát hiện sai lệch và ghi đè lại giá trị tag."
+          - id: "B"
+            answer: "Đặt depends_on đến hệ thống cập nhật tag ở ngoài Terraform."
+            explanation: "Sai vì depends_on chỉ áp dụng cho phụ thuộc giữa các block trong cùng cấu hình Terraform, không điều phối được hệ thống bên ngoài và không bỏ qua sai lệch thuộc tính."
+          - id: "C"
+            answer: "Dùng lifecycle ignore_changes cho đúng trường tag bên ngoài sửa."
+            explanation: "Đúng vì cấu hình ignore_changes trong lifecycle cho đúng trường tag giúp Terraform bỏ qua thay đổi của trường đó khi lập plan nhưng vẫn quản lý bình thường các thuộc tính còn lại."
+          - id: "D"
+            answer: "Dùng replace_triggered_by để ngăn Terraform cập nhật trường tag."
+            explanation: "Sai vì replace_triggered_by dùng để kích hoạt thay thế resource khi giá trị tham chiếu đổi, trái ngược với mục tiêu bỏ qua cập nhật tag."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Một nhóm đang có local state quản lý hạ tầng thật và muốn chuyển sang remote backend; trình tự nào giảm rủi ro mất liên kết state nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sao lưu state, cấu hình backend rồi init -migrate-state có kiểm soát."
+            explanation: "Đúng vì sao lưu local state trước giúp có điểm phục hồi an toàn, sau đó cấu hình remote backend và chạy terraform init -migrate-state để chuyển dữ liệu state có kiểm soát."
+          - id: "B"
+            answer: "Xóa local state, thêm remote backend rồi apply lại toàn bộ hạ tầng."
+            explanation: "Sai vì xóa local state sẽ làm Terraform mất toàn bộ ánh xạ với hạ tầng đang chạy và cố tạo lại mới hoặc gây xung đột toàn bộ tài nguyên."
+          - id: "C"
+            answer: "Commit local state lên Git để pipeline cùng dùng qua từng lần merge."
+            explanation: "Sai vì commit tệp state lên Git không cung cấp cơ chế khóa state đồng thời, dễ gây xung đột merge và có nguy cơ làm lộ dữ liệu nhạy cảm trong lịch sử Git."
+          - id: "D"
+            answer: "Chạy apply -refresh-only để Terraform tự di chuyển state sang backend mới."
+            explanation: "Sai vì apply -refresh-only chỉ đồng bộ trạng thái tài nguyên vào state hiện hành của backend đang cấu hình, không thực hiện di chuyển tệp state từ local sang remote backend."
+        correctAnswerId: "A"

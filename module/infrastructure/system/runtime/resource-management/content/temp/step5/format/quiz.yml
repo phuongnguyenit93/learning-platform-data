@@ -1,0 +1,664 @@
+quiz:
+  - groupID: 1
+    groupName: "Nhận diện nghẽn tài nguyên, Timeout và Giải phóng"
+    questions:
+      - index: 0
+        question: "Một dịch vụ Java trong container có CPU gần quota nhưng throughput giảm và độ trễ tăng. Chỉ số nào giúp phân biệt CPU-bound với CPU throttling?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "CPU user/system cùng số runnable thread của JVM"
+            explanation: "Sai. Các chỉ số này chỉ cho thấy ứng dụng đang dùng CPU và có nhiều thread sẵn sàng chạy, nhưng không phân biệt được có đang bị cgroup cắt quota (throttling) ở tầng kernel hay không."
+          - id: B
+            answer: "Cgroup throttled time cùng CPU usage của JVM"
+            explanation: "Đúng. Đối chiếu `cpu.stat` (`nr_throttled`, `throttled_usec`) với mức CPU sử dụng của JVM cho thấy trực tiếp liệu container có bị CFS/cgroup tạm ngưng cấp CPU khi chạm quota trong chu kỳ hay đang thuần CPU-bound."
+          - id: C
+            answer: "GC CPU time cùng tỷ lệ safepoint theo tải"
+            explanation: "Sai. GC CPU time và safepoint giúp phát hiện nghẽn do thu gom rác bên trong JVM, không đo trực tiếp tình trạng cgroup CPU throttling từ container runtime."
+          - id: D
+            answer: "Load average của node và context switch của process"
+            explanation: "Sai. Load average phản ánh tải tổng toàn node (bao gồm cả I/O wait và các pod khác), không xác định chính xác container này có bị CPU quota throttling hay không."
+        correctAnswerId: B
+      - index: 1
+        question: "Heap JVM ổn định nhưng RSS của process tăng liên tục khi tải xử lý dữ liệu nhị phân tăng. Nhóm chỉ số nào nên kiểm tra trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Heap allocation rate và occupancy sau GC"
+            explanation: "Sai. Vì heap JVM đang ổn định sau GC, nguyên nhân làm phình RSS phải nằm ở các vùng bộ nhớ ngoài heap (off-heap/native)."
+          - id: B
+            answer: "Metaspace usage cùng số class loader"
+            explanation: "Sai. Metaspace tăng khi nạp thêm nhiều lớp hoặc rò rỉ classloader động, ít liên quan trực tiếp đến tải xử lý dữ liệu nhị phân."
+          - id: C
+            answer: "Direct buffer và native memory metrics"
+            explanation: "Đúng. Xử lý dữ liệu nhị phân (Netty/NIO) thường cấp phát `DirectByteBuffer` hoặc bộ nhớ C qua JNI/Unsafe nằm ngoài heap, làm RSS tăng mạnh dù heap metrics vẫn ổn định."
+          - id: D
+            answer: "Thread stack usage và native thread count"
+            explanation: "Sai. Trừ khi số lượng thread tăng vọt liên tục, stack của thread cố định trong pool không làm RSS tăng tỷ lệ thuận theo lượng dữ liệu nhị phân."
+        correctAnswerId: C
+      - index: 2
+        question: "Sau mỗi đợt tải, heap usage tăng rồi giảm khi GC chạy, nhưng mức heap còn sống sau GC tăng dần qua nhiều giờ. Bằng chứng nào phù hợp nhất để điều tra leak?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "So sánh tổng số byte cấp phát giữa hai khoảng tải"
+            explanation: "Sai. Tổng byte cấp phát chỉ đo allocation rate (kể cả object rác ngắn hạn), không cho biết object nào đang bị giữ sống lâu dài."
+          - id: B
+            answer: "Theo dõi số lần minor GC trong mỗi phút"
+            explanation: "Sai. Tần suất minor GC tăng phản ánh tốc độ cấp phát vào Eden, không chỉ ra đối tượng cụ thể nào bị rò rỉ trong Old Gen."
+          - id: C
+            answer: "Retained heap sau GC và đường tham chiếu tới GC root"
+            explanation: "Đúng. Mức live set tăng dần sau mỗi lần Full/Mixed GC là dấu hiệu memory leak; phân tích heap dump qua dominator tree (Retained Heap) và đường dẫn GC roots cho thấy chính xác cấu trúc dữ liệu nào đang giữ các object không cho GC thu hồi."
+          - id: D
+            answer: "Theo dõi số object cấp phát theo lớp trong thời gian tải"
+            explanation: "Sai. Lớp được cấp phát nhiều nhất trong lúc tải thường là buffer/chuỗi ngắn hạn sẽ bị dọn sạch, dễ đánh lạc hướng khỏi object thật sự bị giữ lại sau GC."
+        correctAnswerId: C
+      - index: 3
+        question: "Một thread pool có queue tăng liên tục trong khi worker đều bận và latency tăng. Thay đổi nào kiểm soát tài nguyên tốt nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng queue không giới hạn để tránh từ chối request"
+            explanation: "Sai. Hàng đợi không giới hạn khiến request xếp hàng mãi gây phình RAM (OOM) và tăng độ trễ đến mức caller timeout trước khi tới lượt xử lý."
+          - id: B
+            answer: "Tạo thread mới cho mỗi request đang chờ xử lý"
+            explanation: "Sai. Sinh thêm thread liên tục khi hệ thống đã quá tải làm tốn bộ nhớ stack, tăng lock contention và context switch thrashing."
+          - id: C
+            answer: "Tăng timeout của caller để queue có thêm thời gian"
+            explanation: "Sai. Tăng timeout của caller chỉ giữ kết nối mở lâu hơn và dồn thêm backlog chứ không giải quyết nút thắt năng lực xử lý của worker."
+          - id: D
+            answer: "Giới hạn queue, từ chối sớm hoặc backpressure"
+            explanation: "Đúng. Dùng bounded queue có kích thước hợp lý kết hợp từ chối sớm (load shedding / `RejectedExecutionHandler`) hoặc phản hồi backpressure giúp bảo vệ bộ nhớ, giữ độ trễ của các request được chấp nhận ở mức ổn định."
+        correctAnswerId: D
+      - index: 4
+        question: "Một tiến trình lâu ngày chạm giới hạn mở file dù heap và CPU bình thường. Cách kiểm tra nào xác định đúng loại tài nguyên bị rò rỉ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đếm FD process và phân loại handle đang mở"
+            explanation: "Đúng. Kiểm tra `/proc/<pid>/fd` (hoặc `lsof -p <pid>`) giúp đếm tổng file descriptor và phân loại chính xác phần lớn đang là file thường, pipe, anon_inode hay TCP socket bị quên đóng."
+          - id: B
+            answer: "Theo dõi số thread và native stack theo thời gian"
+            explanation: "Sai. Chạm giới hạn `RLIMIT_NOFILE` (`Too many open files`) là lỗi cạn file descriptor chứ không phải do số lượng thread hay stack."
+          - id: C
+            answer: "Đối chiếu socket state và connection pool usage"
+            explanation: "Sai. Chỉ nhìn trạng thái socket sẽ bỏ sót trường hợp rò rỉ file handle (tệp tin cục bộ, pipe, epoll/inotify fd) không phải socket."
+          - id: D
+            answer: "Đo heap occupancy cùng tốc độ cấp phát object"
+            explanation: "Sai. Số liệu heap không cho biết tiến trình đang mở loại tệp hoặc socket hệ điều hành nào."
+        correctAnswerId: A
+      - index: 5
+        question: "Một API mở nhiều kết nối TCP đến dịch vụ bên ngoài; số socket ở CLOSE_WAIT tăng theo thời gian. Hướng điều tra nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Theo dõi số socket theo peer và tuổi kết nối"
+            explanation: "Sai. Xem theo peer/tuổi giúp khoanh vùng đích gọi, nhưng chưa giải quyết bản chất nguyên nhân `CLOSE_WAIT` xuất hiện từ mã nguồn phía local."
+          - id: B
+            answer: "Đối chiếu TIME_WAIT với tốc độ mở kết nối"
+            explanation: "Sai. `TIME_WAIT` xảy ra ở bên chủ động đóng kết nối trước (active close), khác hoàn toàn với `CLOSE_WAIT`."
+          - id: C
+            answer: "Kiểm tra nơi ứng dụng không đóng socket"
+            explanation: "Đúng. Trạng thái `CLOSE_WAIT` nghĩa là phía remote đã gửi FIN đóng kết nối nhưng ứng dụng local vẫn chưa gọi `close()` trên socket/stream (thường do quên đóng `InputStream`/HTTP response body hoặc thiếu pooling/try-with-resources)."
+          - id: D
+            answer: "Kiểm tra retransmission và lỗi connect trên network"
+            explanation: "Sai. Kết nối đã được thiết lập và đã nhận gói FIN từ peer nên vấn đề không nằm ở lỗi handshake hay retransmission mạng."
+        correctAnswerId: C
+      - index: 6
+        question: "Request thường chờ lâu trước khi lấy được kết nối database dù truy vấn sau khi có kết nối khá nhanh. Nhóm chỉ số nào xác định đúng nút nghẽn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Query execution time và lock wait trong database"
+            explanation: "Sai. Đề bài nêu rõ truy vấn sau khi có kết nối chạy nhanh, nên nút nghẽn nằm ở khâu chờ cấp phát từ pool phía ứng dụng chứ không phải thực thi SQL trong DB."
+          - id: B
+            answer: "Database CPU cùng số active transaction"
+            explanation: "Sai. Khi truy vấn chạy nhanh và DB chưa quá tải, xem CPU DB không phản ánh hàng đợi xin connection tại ứng dụng."
+          - id: C
+            answer: "Network round-trip và socket state tới database"
+            explanation: "Sai. Độ trễ xảy ra trước khi lấy được connection từ pool (pool exhaustion), không phải độ trễ gói tin mạng cho từng query."
+          - id: D
+            answer: "Pool active/idle, pending và acquire latency"
+            explanation: "Đúng. Các chỉ số của connection pool (như HikariCP active connections, idle, threads awaiting connection / pending và thời gian acquire) cho thấy ngay tình trạng cạn pool (size quá nhỏ hoặc connection không được trả kịp)."
+        correctAnswerId: D
+      - index: 7
+        question: "Một ứng dụng dùng buffer pool để xử lý luồng dữ liệu; bộ nhớ sử dụng tăng sau mỗi batch dù số request ổn định. Cần kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng kích thước buffer để giảm số lần cấp phát mới"
+            explanation: "Sai. Nếu buffer đang bị rò rỉ sau mỗi batch, tăng kích thước mỗi buffer chỉ làm bộ nhớ cạn nhanh hơn."
+          - id: B
+            answer: "Chuyển toàn bộ buffer sang heap để GC thu hồi nhanh hơn"
+            explanation: "Sai. Chuyển sang heap không sửa lỗi giữ tham chiếu hay quên giải phóng trong code và có thể làm tăng mạnh áp lực GC."
+          - id: C
+            answer: "Tăng số worker để mỗi buffer được xử lý trong thời gian ngắn"
+            explanation: "Sai. Tăng thêm worker không khắc phục được việc buffer không được thu hồi hoặc trả về pool sau khi xong batch."
+          - id: D
+            answer: "Đảm bảo buffer được trả lại pool sau mỗi batch"
+            explanation: "Đúng. Với pooled buffer (như Netty `ByteBuf` dùng reference counting `release()`), nếu bỏ sót trả về pool ở nhánh lỗi hoặc luồng bất đồng bộ, pool liên tục cấp phát thêm buffer mới gây rò rỉ bộ nhớ."
+        correctAnswerId: D
+      - index: 8
+        question: "Một request gọi qua nhiều dịch vụ phụ thuộc; đôi khi kết nối được nhưng response không bao giờ hoàn tất. Cách đặt timeout nào an toàn nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Connect/read timeout cùng deadline tổng request"
+            explanation: "Đúng. `connectTimeout` chỉ chặn khâu bắt tay TCP; để tránh treo vĩnh viễn sau khi đã kết nối được, phải đặt `readTimeout`/`socketTimeout` (hoặc response timeout) kết hợp deadline tổng xuyên suốt chuỗi gọi dịch vụ."
+          - id: B
+            answer: "Chỉ đặt timeout cho kết nối đầu tiên đến dịch vụ đích"
+            explanation: "Sai. Kết nối đã thiết lập xong nhưng server treo không trả response thì `connectTimeout` không còn tác dụng; hơn nữa các bước gọi tiếp theo cũng cần timeout."
+          - id: C
+            answer: "Đặt một timeout rất dài để tránh hủy request đang xử lý"
+            explanation: "Sai. Timeout quá dài giữ worker thread, socket và connection pool bị kẹt hàng phút khi downstream treo, gây sập dây chuyền."
+          - id: D
+            answer: "Dùng cùng một timeout vô hạn cho mọi loại thao tác I/O"
+            explanation: "Sai. Timeout vô hạn (infinite) khiến một downstream treo làm cạn kiệt tài nguyên vĩnh viễn."
+        correctAnswerId: A
+      - index: 9
+        question: "Một worker đọc file rồi gọi xử lý mạng; khi có exception, file handle và socket đôi khi vẫn bị giữ. Cách quản lý vòng đời nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đóng tài nguyên khi JVM thực hiện lần garbage collection tiếp theo"
+            explanation: "Sai. Thu gom rác (`finalize`/Cleaner) chạy không xác định về thời điểm và hoàn toàn có thể không kịp chạy trước khi chạm giới hạn FD hệ điều hành."
+          - id: B
+            answer: "Dùng try-with-resources hoặc cơ chế tương đương"
+            explanation: "Đúng. Khối `try-with-resources` (hoặc `try/finally` đóng tường minh) đảm bảo `close()` luôn được gọi tự động cho mọi `AutoCloseable` (file stream, socket, response) ngay cả khi phát sinh exception."
+          - id: C
+            answer: "Chỉ đóng tài nguyên khi toàn bộ worker pool dừng hoạt động"
+            explanation: "Sai. Worker pool sống suốt vòng đời dịch vụ; giữ handle tới khi pool dừng tương đương rò rỉ tài nguyên cho tới khi tiến trình chết."
+          - id: D
+            answer: "Tăng giới hạn file descriptor để giảm ảnh hưởng của handle bị giữ"
+            explanation: "Sai. Tăng `ulimit -n` chỉ trì hoãn thời điểm sập chứ không giải quyết gốc rễ việc handle bị rò rỉ."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Bộ nhớ JVM, Thread và Tài nguyên Container"
+    questions:
+      - index: 0
+        question: "Một dịch vụ có allocation rate cao nhưng heap sau GC trở về mức ổn định. Kết luận nào hợp lý nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đây là memory leak vì tổng số byte đã cấp phát tăng liên tục"
+            explanation: "Sai. Tổng số byte cấp phát tích lũy luôn tăng theo thời gian ở mọi ứng dụng xử lý request; dấu hiệu leak là live set (heap còn sống sau GC) tăng dần không thu hồi được."
+          - id: B
+            answer: "Đây là thread leak vì GC phải xử lý nhiều object tạm thời"
+            explanation: "Sai. Tạo nhiều object tạm thời (như DTO/chuỗi xử lý request) là đặc trưng allocation bình thường, không liên quan đến rò rỉ thread."
+          - id: C
+            answer: "Đây là native memory leak vì heap sau GC không giảm về zero"
+            explanation: "Sai. Sau GC, các đối tượng trạng thái nền của ứng dụng/framework vẫn hợp lệ nên heap không bao giờ về 0, và điều này không liên quan native memory leak."
+          - id: D
+            answer: "Allocation cao chưa đủ kết luận leak nếu heap sau GC ổn định"
+            explanation: "Đúng. Nếu đường đáy heap sau mỗi chu kỳ GC giữ ổn định theo đường ngang, GC đang thu hồi sạch các object ngắn hạn; allocation rate cao chỉ cần tối ưu nếu gây tốn CPU GC hoặc pause dài chứ chưa phải memory leak."
+        correctAnswerId: D
+      - index: 1
+        question: "Heap còn nhiều dung lượng nhưng direct memory tăng dần và cuối cùng phát sinh lỗi cấp phát buffer. Cần tập trung vào đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Heap histogram để tìm object buffer còn được giữ"
+            explanation: "Sai. Dung lượng thực của direct memory nằm ngoài heap (`DirectByteBuffer` chỉ giữ một shell object nhỏ trên heap); histogram thông thường không thấy dung lượng off-heap bị chiếm."
+          - id: B
+            answer: "Metaspace usage và class unloading theo thời gian"
+            explanation: "Sai. Metaspace lưu metadata lớp và bytecode đã nạp, không chứa các direct buffer dữ liệu I/O."
+          - id: C
+            answer: "Native thread stack cùng PID limit của container"
+            explanation: "Sai. Lỗi cấp phát direct buffer (`OutOfMemoryError: Direct buffer memory`) xuất phát từ trần `-XX:MaxDirectMemorySize` hoặc cấp phát off-heap của buffer, không phải thread stack."
+          - id: D
+            answer: "Direct buffer pool cùng các tham chiếu còn giữ buffer"
+            explanation: "Đúng. Cần theo dõi chỉ số `BufferPoolMXBean` (Direct/Mapped buffer count và memory used), NMT và kiểm tra nơi giữ tham chiếu `DirectByteBuffer` hoặc quên gọi `release()` trên pooled buffer khiến direct memory không được giải phóng."
+        correctAnswerId: D
+      - index: 2
+        question: "Số thread của JVM tăng đều sau mỗi đợt xử lý và không giảm về mức nền. Bằng chứng nào hữu ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Heap histogram và tỷ lệ object sống sau full GC"
+            explanation: "Sai. Heap histogram chỉ thống kê object theo lớp trên heap, không cho biết các thread còn sống đang đứng ở đâu và do đoạn mã nào tạo ra."
+          - id: B
+            answer: "Thread count theo thời gian kết hợp thread dump và tên nhóm thread"
+            explanation: "Đúng. Biểu đồ thread count xác nhận xu hướng tăng không hồi phục, còn thread dump (`jcmd Thread.print`) nhóm theo tiền tố tên thread và stack trace chỉ đích danh thread pool nào bị tạo mới mỗi lần gọi mà không `shutdown()`."
+          - id: C
+            answer: "Số file descriptor cùng tỷ lệ socket ở trạng thái ESTABLISHED"
+            explanation: "Sai. Số FD và trạng thái socket phản ánh rò rỉ tệp/kết nối mạng chứ không trực tiếp xác định nguồn tạo thread rò rỉ."
+          - id: D
+            answer: "CPU utilization và số lần context switch của từng container"
+            explanation: "Sai. Các thread bị rò rỉ thường ở trạng thái `WAITING` (ngồi chờ trong executor bị bỏ quên) nên gần như không dùng CPU hay tạo context switch."
+        correctAnswerId: B
+      - index: 3
+        question: "Một container tạo quá nhiều platform thread và bị lỗi không thể tạo thread mới dù heap còn trống. Yếu tố nào cần xem xét?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Heap headroom và allocation rate của ứng dụng"
+            explanation: "Sai. Platform thread tiêu tốn bộ nhớ native stack ngoài heap và tài nguyên nhân hệ điều hành; còn nhiều heap trống không giúp tạo thêm OS thread."
+          - id: B
+            answer: "Metaspace usage cùng số class đang được nạp"
+            explanation: "Sai. Metaspace lưu định nghĩa lớp, không cấp phát tài nguyên cho từng OS thread mới."
+          - id: C
+            answer: "Stack mỗi thread và giới hạn PID hệ điều hành"
+            explanation: "Đúng. Lỗi `OutOfMemoryError: unable to create native thread` thường xảy ra khi tổng stack (`-Xss` x số thread) chạm giới hạn native memory/cgroup memory hoặc số lượng thread chạm trần `pids.max` của cgroup / `ulimit -u` (`RLIMIT_NPROC`) trên host."
+          - id: D
+            answer: "File descriptor limit và số socket đang mở"
+            explanation: "Sai. Giới hạn FD (`RLIMIT_NOFILE`) gây lỗi `Too many open files` khi mở file/socket, không phải lỗi từ chối tạo OS thread."
+        correctAnswerId: C
+      - index: 4
+        question: "JVM chạy trong container có memory limit 2 GiB. Cách đặt Xmx nào phản ánh đúng ngân sách bộ nhớ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt Xmx bằng toàn bộ 2 GiB vì heap là vùng duy nhất JVM dùng"
+            explanation: "Sai. Ngoài heap, JVM còn dùng Metaspace, Code Cache, Thread Stacks, GC internal structures và Direct/Native memory; đặt `-Xmx2g` trong container 2 GiB chắc chắn gây OOMKill."
+          - id: B
+            answer: "Chừa ngân sách cho metaspace, thread stack, direct và native memory"
+            explanation: "Đúng. Cần trừ ngân sách cho toàn bộ vùng off-heap (Metaspace, JIT code cache, stack của tất cả thread, DirectByteBuffer, NMT/native libraries và headroom OS) khi tính `-Xmx` (hoặc dùng `-XX:MaxRAMPercentage` phù hợp, thường khoảng 50–75% tùy workload)."
+          - id: C
+            answer: "Đặt Xms bằng 2 GiB và để phần native memory vượt giới hạn container"
+            explanation: "Sai. Ngay khi tổng RSS vượt `memory.limit_in_bytes` / `memory.max` của cgroup (2 GiB), kernel OOM killer sẽ giết container ngay lập tức."
+          - id: D
+            answer: "Chỉ theo dõi heap used vì RSS không liên quan đến giới hạn container"
+            explanation: "Sai. Cgroup thực thi giới hạn bộ nhớ container dựa trên tổng RSS + page cache/kernel memory gắn với container, không chỉ riêng Java heap."
+        correctAnswerId: B
+      - index: 5
+        question: "Pod có CPU request thấp và CPU limit cố định; khi nhiều workload cùng node, latency tăng dù ứng dụng không đổi. Chỉ số nào giải thích rõ nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Process CPU usage và số runnable thread"
+            explanation: "Sai. Thiếu chỉ số cgroup throttling nên không thấy được liệu CPU bị chậm là do chạm CPU limit của chính pod hay do tranh chấp trên node."
+          - id: B
+            answer: "Node load average cùng run queue length"
+            explanation: "Sai. Load average toàn node không tách riêng được tác động của CFS quota throttling áp lên riêng Pod có `limits.cpu` cố định."
+          - id: C
+            answer: "Cgroup throttling và process CPU usage"
+            explanation: "Đúng. Đối chiếu tỷ lệ bị throttle (`container_cpu_cfs_throttled_seconds_total` / `nr_throttled`) cùng CPU usage của Pod và tình trạng cạnh tranh CPU vượt quá `requests.cpu` trên node giải thích chính xác vì sao request bị khựng lại tăng latency."
+          - id: D
+            answer: "GC CPU time và tỷ lệ safepoint của JVM"
+            explanation: "Sai. Đề bài nêu rõ ứng dụng không đổi và nguyên nhân đến từ môi trường nhiều workload trên cùng node với CPU request/limit."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Giới hạn đồng thời, Backpressure và Chống quá tải"
+    questions:
+      - index: 0
+        question: "Một dịch vụ dùng database có giới hạn connection thấp; nhóm vận hành muốn tăng pool size để giảm thời gian chờ. Nguyên tắc nào nên dẫn dắt lựa chọn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt pool bằng số request tối đa để không request nào phải chờ"
+            explanation: "Sai. Nếu đặt pool size quá lớn (lớn hơn số kết nối DB chịu tải được), hàng loạt truy vấn tranh chấp CPU/I/O và lock trong DB sẽ khiến hiệu năng chung tụt dốc hoặc DB từ chối kết nối."
+          - id: B
+            answer: "Cân đối pool với năng lực database và mức đồng thời thực tế"
+            explanation: "Đúng. Pool size tối ưu thường chỉ bằng bội số nhỏ theo số CPU core của DB (theo nguyên lý Little's Law); tăng vượt ngưỡng chịu tải của DB không làm giảm tổng thời gian chờ mà còn gây tranh chấp ở DB và hết slot cho các service khác."
+          - id: C
+            answer: "Đặt pool bằng số thread của JVM để mọi thread có connection riêng"
+            explanation: "Sai. Một JVM có thể có hàng trăm thread nhưng phần lớn không chạy SQL cùng một lúc; cấp connection riêng cho từng thread gây lãng phí kết nối và vượt giới hạn `max_connections` của DB."
+          - id: D
+            answer: "Tăng pool đến khi số connection idle luôn bằng không trong giờ cao điểm"
+            explanation: "Sai. Khi mọi connection đang bận (idle = 0), tiếp tục phình pool lớn hơn năng lực DB chỉ đẩy nút nghẽn từ ứng dụng sang thẳng database."
+        correctAnswerId: B
+      - index: 1
+        question: "Một API nhận burst lớn và hàng đợi xử lý tăng nhanh hơn tốc độ worker tiêu thụ. Thiết kế nào tránh tích lũy bộ nhớ không giới hạn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bounded queue, giới hạn dung lượng và rejection"
+            explanation: "Đúng. Dùng hàng đợi có kích thước hữu hạn (bounded queue) kèm chính sách từ chối nhanh (như `AbortPolicy` trả HTTP 429/503 hoặc `CallerRunsPolicy` đẩy backpressure) giúp khống chế bộ nhớ và giữ thời gian phản hồi dự đoán được."
+          - id: B
+            answer: "Dùng unbounded queue để giữ mọi request đến khi worker rảnh"
+            explanation: "Sai. Hàng đợi không giới hạn (`LinkedBlockingQueue` mặc định) tích tụ payload/context của hàng loạt request trong heap, dẫn tới `OutOfMemoryError` và GC pause dài."
+          - id: C
+            answer: "Tăng timeout queue để request chờ lâu hơn trước khi bị hủy"
+            explanation: "Sai. Tăng thời gian chờ trong queue làm request tồn đọng lâu hơn và tiếp tục phình bộ nhớ khi tốc độ đến lớn hơn tốc độ xử lý."
+          - id: D
+            answer: "Lưu mọi request đang chờ vào heap rồi tăng Xmx khi cần"
+            explanation: "Sai. Tăng `-Xmx` chỉ trì hoãn thời điểm sập; nếu tốc độ burst kéo dài vượt tốc độ xử lý, queue không giới hạn vẫn cạn sạch bộ nhớ."
+        correctAnswerId: A
+      - index: 2
+        question: "Một ứng dụng gọi ba dịch vụ phụ thuộc; dịch vụ báo cáo chậm làm cạn toàn bộ worker và ảnh hưởng cả chức năng đăng nhập. Kiến trúc nào giảm lan truyền nghẽn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng chung một pool lớn để các chức năng chia sẻ worker"
+            explanation: "Sai. Dùng chung một pool khiến một dependency bị chậm/treo chiếm hết toàn bộ worker của hệ thống, làm sập dây chuyền cả những tính năng quan trọng như đăng nhập."
+          - id: B
+            answer: "Tăng retry cho dịch vụ báo cáo để nhanh chóng lấy lại phản hồi"
+            explanation: "Sai. Tăng retry khi dịch vụ báo cáo đang chậm càng giữ worker bận lâu hơn và dồn thêm tải cho dịch vụ báo cáo."
+          - id: C
+            answer: "Tách pool và concurrency budget theo dependency"
+            explanation: "Đúng. Áp dụng mẫu Bulkhead: tách thread pool hoặc semaphore concurrency limit riêng cho từng dependency (báo cáo vs đăng nhập) để sự cố chậm ở dịch vụ báo cáo bị cô lập, không làm cạn worker phục vụ đăng nhập."
+          - id: D
+            answer: "Tăng timeout chung để mọi chức năng có thêm thời gian hoàn tất"
+            explanation: "Sai. Tăng timeout làm các worker bị giữ chặt lâu hơn khi gọi dịch vụ báo cáo chậm, càng đẩy nhanh tình trạng cạn worker toàn ứng dụng."
+        correctAnswerId: C
+      - index: 3
+        question: "Một endpoint xử lý ảnh cần giới hạn tối đa 20 tác vụ đồng thời dù có nhiều request đến. Cơ chế nào thể hiện giới hạn này trực tiếp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Semaphore giới hạn in-flight và trả permit đúng lúc"
+            explanation: "Đúng. `Semaphore(20)` kiểm soát trực tiếp số tác vụ đang thực thi đồng thời (in-flight concurrency); mỗi request lấy 1 permit (`tryAcquire`) khi vào và bắt buộc `release()` trong khối `finally` khi hoàn tất hoặc lỗi."
+          - id: B
+            answer: "Rate limit số request trong mỗi khoảng thời gian"
+            explanation: "Sai. Rate limit (như Token Bucket 20 req/s) giới hạn tốc độ đến theo thời gian, nhưng nếu mỗi tác vụ xử lý ảnh mất 5 giây thì số tác vụ đồng thời vẫn có thể lên tới 100."
+          - id: C
+            answer: "Fixed worker pool nhưng queue không giới hạn"
+            explanation: "Sai. Queue không giới hạn vẫn giữ mọi request vượt quá 20 nằm chờ trong bộ nhớ chứ không từ chối hay kiểm soát tổng in-flight request tiếp nhận."
+          - id: D
+            answer: "Giới hạn connection pool theo số kết nối tối đa"
+            explanation: "Sai. Connection pool giới hạn kết nối outbound tới DB/backend, không trực tiếp giới hạn số tác vụ xử lý ảnh tại endpoint."
+        correctAnswerId: A
+      - index: 4
+        question: "Một pipeline reactive nhận dữ liệu nhanh hơn downstream có thể xử lý. Cách nào thể hiện backpressure đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Propagate demand và giới hạn số phần tử phát ra"
+            explanation: "Đúng. Theo đặc tả Reactive Streams, downstream phát tín hiệu `request(n)` (demand) ngược lên upstream để upstream chỉ phát đúng số lượng phần tử mà downstream đủ sức xử lý, tránh tràn bộ đệm."
+          - id: B
+            answer: "Tạo buffer lớn dần cho đến khi downstream bắt kịp tốc độ"
+            explanation: "Sai. Buffer không giới hạn sẽ nhanh chóng làm cạn RAM khi chênh lệch tốc độ giữa producer và consumer kéo dài."
+          - id: C
+            answer: "Tăng số thread ở upstream mỗi khi queue vượt ngưỡng"
+            explanation: "Sai. Tăng thread ở phía sản xuất (upstream) còn đẩy dữ liệu xuống nhanh hơn nữa trong khi nút nghẽn nằm ở downstream."
+          - id: D
+            answer: "Retry mọi phần tử chưa xử lý cho đến khi có kết quả"
+            explanation: "Sai. Retry liên tục các phần tử chưa xử lý chỉ nhân bội áp lực lên downstream đang bị nghẽn."
+        correctAnswerId: A
+      - index: 5
+        question: "Một dịch vụ gần chạm giới hạn CPU và queue đã đầy; request ưu tiên thấp tiếp tục làm request quan trọng timeout. Cơ chế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng retry cho tất cả request để tận dụng thời gian còn lại"
+            explanation: "Sai. Retry ồ ạt khi CPU đã bão hòa càng làm tình trạng nghẽn nặng hơn và tăng độ trễ của request quan trọng."
+          - id: B
+            answer: "Tăng queue và giữ mọi request cho đến khi CPU rảnh"
+            explanation: "Sai. Giữ thêm request vào hàng đợi khiến request quan trọng phải xếp sau hoặc tranh chấp CPU với request ưu tiên thấp lâu hơn."
+          - id: C
+            answer: "Tăng timeout đồng loạt để giảm số lỗi trả về cho client"
+            explanation: "Sai. Tăng timeout không giải quyết việc CPU đã hết năng lực phục vụ và giữ tài nguyên bị kẹt lâu hơn."
+          - id: D
+            answer: "Load shedding để từ chối sớm request ít ưu tiên"
+            explanation: "Đúng. Load shedding (xả tải theo mức độ ưu tiên) từ chối ngay (HTTP 429/503) các request ít quan trọng ở cửa vào khi hệ thống bão hòa, bảo toàn CPU và queue cho các request nghiệp vụ cốt lõi."
+        correctAnswerId: D
+      - index: 6
+        question: "Một dependency thường xuyên timeout; client tự retry nhiều lần khiến lưu lượng tăng mạnh đúng lúc dependency đang quá tải. Cách nào giảm retry storm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn số retry, exponential backoff và jitter trong ngân sách retry"
+            explanation: "Đúng. Kết hợp giới hạn số lần thử lại tối đa, tăng thời gian chờ theo hàm mũ kèm ngẫu nhiên (jitter), cùng retry budget (ví dụ tối đa phần trăm lưu lượng thêm) giúp phân tán tải và tránh retry storm đánh sập dependency."
+          - id: B
+            answer: "Retry ngay lập tức để tận dụng mọi khoảng trống của dependency"
+            explanation: "Sai. Retry tức thì không độ trễ nhân gấp nhiều lần số request đồng thời dồn vào dependency đang hấp hối."
+          - id: C
+            answer: "Tăng số worker và số connection cho mọi lần retry tiếp theo"
+            explanation: "Sai. Tăng thêm worker và kết nối cho retry chỉ mở rộng quy mô áp lực tự gây ra lên dependency."
+          - id: D
+            answer: "Đặt timeout dài hơn nhưng vẫn retry không giới hạn khi lỗi"
+            explanation: "Sai. Retry không giới hạn vẫn tạo vòng lặp tải vô tận và giữ worker phía client bị treo dài hạn."
+        correctAnswerId: A
+      - index: 7
+        question: "Một dịch vụ phụ thuộc liên tục trả lỗi; ứng dụng vẫn gửi request mới và tiêu tốn worker chờ timeout. Cơ chế nào giúp tạm ngừng gọi dependency?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Circuit breaker mở theo ngưỡng, half-open có kiểm soát"
+            explanation: "Đúng. Khi tỷ lệ lỗi/timeout vượt ngưỡng, Circuit Breaker chuyển sang trạng thái `OPEN` để fail-fast ngay lập tức (không tốn worker chờ timeout), sau khoảng nghỉ sẽ chuyển sang `HALF_OPEN` thử vài request thăm dò trước khi đóng lại."
+          - id: B
+            answer: "Connection pool tăng kích thước khi số request lỗi tăng lên"
+            explanation: "Sai. Tăng connection pool khi backend đang lỗi chỉ tạo thêm kết nối chết và lãng phí tài nguyên cả hai phía."
+          - id: C
+            answer: "Retry mọi request với cùng thời gian chờ cố định"
+            explanation: "Sai. Retry đều đặn mọi request vẫn tiêu tốn worker chờ lỗi và tiếp tục dội lưu lượng vào dịch vụ đang hỏng."
+          - id: D
+            answer: "Cache tất cả response lỗi vô thời hạn để không gọi lại"
+            explanation: "Sai. Cache lỗi vô thời hạn khiến ứng dụng không bao giờ phục hồi ngay cả khi dependency đã hoạt động trở lại bình thường."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Theo dõi chỉ số và Công cụ chẩn đoán JVM/Native"
+    questions:
+      - index: 0
+        question: "Sau khi thay đổi workload, latency tăng theo từng đợt GC và request timeout xuất hiện thành cụm. Bộ chỉ số nào nên đối chiếu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "GC count cùng heap committed trong mỗi khoảng đo"
+            explanation: "Sai. Chỉ đếm số lần GC và dung lượng committed không cho thấy thời lượng mỗi lần tạm dừng (pause time) hay áp lực tốc độ cấp phát gây ra GC."
+          - id: B
+            answer: "GC pause, allocation rate và heap sau GC"
+            explanation: "Đúng. Đối chiếu thời gian dừng Stop-The-World (`GC pause` max/p99) với mốc thời điểm cụm timeout, đồng thời xem `allocation rate` (nguyên nhân kích hoạt GC dày) và `heap sau GC` (dấu hiệu Old Gen đầy gây Full GC) để tìm gốc rễ."
+          - id: C
+            answer: "Metaspace usage và số class loader tồn tại"
+            explanation: "Sai. Metaspace và số classloader chỉ cần xem khi nghi ngờ rò rỉ lớp (Metaspace OOM), không giải thích trực tiếp cụm latency do chu kỳ GC heap theo workload."
+          - id: D
+            answer: "CPU throttling và số lần container restart"
+            explanation: "Sai. Khi đã thấy latency trùng nhịp các đợt GC, cần kiểm tra bộ chỉ số GC và heap trước để xác định nguyên nhân tạm dừng bên trong JVM."
+        correctAnswerId: B
+      - index: 1
+        question: "CPU tăng nhưng chưa rõ do allocation, lock contention hay xử lý tính toán. Công cụ nào cung cấp bằng chứng ở mức runtime?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Heap dump để liệt kê object còn sống tại một thời điểm"
+            explanation: "Sai. Heap dump là ảnh chụp tĩnh bộ nhớ tại một thời điểm (còn gây STW khi dump), không đo được chi phí CPU theo hàm, allocation rate liên tục hay thời gian chờ lock."
+          - id: B
+            answer: "GC log để xem thời điểm và nguyên nhân thu hồi bộ nhớ"
+            explanation: "Sai. GC log chỉ ghi thông tin các pha thu gom rác, không phân tích được CPU do xử lý tính toán nghiệp vụ hay tranh chấp lock."
+          - id: C
+            answer: "JFR cho CPU, allocation và lock events"
+            explanation: "Đúng. Java Flight Recorder (JFR) ghi lại với overhead rất thấp các sự kiện method execution sampling (CPU hot spots), TLAB/object allocation samples và `JavaMonitorEnter`/`ThreadPark` (lock contention) trong cùng một timeline."
+          - id: D
+            answer: "Thread count để đếm số luồng được tạo trong tiến trình"
+            explanation: "Sai. Tổng số lượng thread không cho biết thời gian CPU đang tiêu tốn vào tính toán, cấp phát bộ nhớ hay tranh chấp monitor."
+        correctAnswerId: C
+      - index: 2
+        question: "Một heap dump lớn được thu thập sau khi heap tăng bất thường. Phân tích nào giúp tìm object giữ nhiều bộ nhớ nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Heap histogram theo số lượng object từng lớp"
+            explanation: "Sai. Shallow heap/histogram theo từng lớp dễ gây nhầm lẫn (ví dụ hàng triệu `byte[]` hoặc `char[]` nhỏ) mà không cho thấy đối tượng cha (như `HashMap` cache) đang giữ chúng."
+          - id: B
+            answer: "GC log về heap occupancy trước và sau collection"
+            explanation: "Sai. GC log chỉ cho biết tổng dung lượng trước/sau GC chứ không mở xem được cấu trúc tham chiếu bên trong một file heap dump `.hprof`."
+          - id: C
+            answer: "Dùng dominator tree, retained size và đường dẫn tới GC roots"
+            explanation: "Đúng. Trong công cụ phân tích heap dump (như Eclipse MAT), Dominator Tree sắp xếp theo `Retained Size` tìm ra ngay object giữ khối lượng bộ nhớ lớn nhất nếu bị giải phóng, và `Path to GC Roots` chỉ ra vì sao GC không thu hồi được nó."
+          - id: D
+            answer: "JFR allocation profile theo class và call site"
+            explanation: "Sai. Allocation profile của JFR cho biết nơi tạo ra nhiều rác tạm thời lúc chạy chứ không phân tích được object nào đang bị giữ lại trong file heap dump."
+        correctAnswerId: C
+      - index: 3
+        question: "RSS tăng trong khi heap và metaspace tương đối ổn định. Nhóm công cụ nào phù hợp để phân rã native memory theo loại cấp phát?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "NMT cùng RSS để phân loại native memory"
+            explanation: "Đúng. Bật Native Memory Tracking (`-XX:NativeMemoryTracking=summary/detail`, xem qua `jcmd <pid> VM.native_memory`) phân tách chi tiết vùng nhớ nội bộ JVM (Thread, Code, GC, Internal/Direct, Symbol...) để đối chiếu với tổng RSS từ OS (`pmap`/`smaps`)."
+          - id: B
+            answer: "Heap dump và histogram để tìm retained objects"
+            explanation: "Sai. Heap dump chỉ chụp vùng Java heap (đang ổn định), không hiển thị dung lượng bộ nhớ native do thread stack, JIT code hay `malloc` chiếm giữ."
+          - id: C
+            answer: "JFR allocation events cùng class histogram"
+            explanation: "Sai. JFR object allocation events theo dõi cấp phát đối tượng Java trên heap chứ không phân rã các vùng native memory ngoài heap."
+          - id: D
+            answer: "Thread dump và stack usage theo thread"
+            explanation: "Sai. Thread dump chỉ cho biết danh sách thread và call stack chữ, không thống kê dung lượng các vùng cấp phát native như Direct buffer, GC hay Code Cache."
+        correctAnswerId: A
+  - groupID: 5
+    groupName: "Vòng đời tài nguyên, Cách ly OS và Vận hành thực tế"
+    questions:
+      - index: 0
+        question: "Một dịch vụ tạo file tạm cho mỗi request; sau lỗi xử lý, các file vẫn còn và dung lượng volume tăng. Biện pháp nào xử lý đúng vòng đời?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng dung lượng volume để giữ file lỗi lâu hơn"
+            explanation: "Sai. Tăng kích thước đĩa chỉ kéo dài thời gian trước khi đầy ổ chứ không dọn file rò rỉ."
+          - id: B
+            answer: "Chuyển file tạm sang thư mục log để tiện theo dõi"
+            explanation: "Sai. Đổi thư mục lưu sang thư mục log không giúp giải phóng dung lượng và còn làm phình khu vực ghi log hệ thống."
+          - id: C
+            answer: "Xóa file theo lịch cố định mà không xét job còn hoạt động"
+            explanation: "Sai. Xóa mù theo lịch mà không kiểm tra tuổi file (TTL) hoặc trạng thái xử lý có thể xóa nhầm tệp tạm của request dài đang chạy hợp lệ."
+          - id: D
+            answer: "Cleanup khi xong hoặc lỗi, TTL dọn file mồ côi"
+            explanation: "Đúng. Cần xóa file tạm trong khối `finally` (cả nhánh thành công lẫn exception), kết hợp cơ chế quét dọn định kỳ theo TTL/tuổi file cho các file mồ côi nếu tiến trình bị crash/OOMKill giữa chừng."
+        correctAnswerId: D
+      - index: 1
+        question: "Connection pool thường trả về socket đã bị server đóng sau thời gian idle dài. Cấu hình nào giải quyết phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng pool size để luôn có kết nối thay thế sẵn sàng"
+            explanation: "Sai. Tăng pool size càng tạo ra nhiều kết nối idle để lâu bị firewall/server ngắt âm thầm, khiến tỷ lệ trả về stale connection càng cao."
+          - id: B
+            answer: "Tắt timeout để connection không bị loại khỏi pool"
+            explanation: "Sai. Phía server DB hoặc NAT/firewall vẫn chủ động đóng kết nối idle sau ngưỡng thời gian của họ dù client tắt timeout."
+          - id: C
+            answer: "Max lifetime cùng kiểm tra kết nối idle"
+            explanation: "Đúng. Đặt `maxLifetime` ngắn hơn timeout đóng kết nối của DB/firewall (kèm `idleTimeout`/`keepaliveTime` và kiểm tra kết nối hợp lệ trước khi cấp như `isValid()`) giúp loại bỏ stale connection trước khi ứng dụng dùng."
+          - id: D
+            answer: "Giảm số worker để mọi connection được giữ lâu hơn"
+            explanation: "Sai. Giảm số worker không ngăn được kết nối nhàn rỗi trong pool bị phía server hoặc thiết bị mạng đóng khi quá hạn."
+        correctAnswerId: C
+      - index: 2
+        question: "Một service xử lý message bằng buffer pool; khi tăng throughput, direct memory vượt ngân sách. Tham số nào cần được quản lý cùng nhau?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Heap Xmx, metaspace max và số class loader đang tồn tại"
+            explanation: "Sai. Các tham số này quản lý Java heap và metadata lớp, không kiểm soát ngân sách của pooled direct buffer off-heap."
+          - id: B
+            answer: "Số thread, stack size và thời gian chờ monitor"
+            explanation: "Sai. Thread và stack size ảnh hưởng tới bộ nhớ stack của thread, không quyết định dung lượng bộ nhớ của buffer pool."
+          - id: C
+            answer: "Pool connection, query timeout và số socket outbound"
+            explanation: "Sai. Các tham số DB connection pool không điều chỉnh trực tiếp kích thước chunk và tổng dung lượng direct buffer đang lưu message."
+          - id: D
+            answer: "Buffer size, số buffer đồng thời và direct memory cap"
+            explanation: "Đúng. Tổng nhu cầu direct memory tỷ lệ với (kích thước mỗi buffer x số lượng buffer tối đa giữ đồng thời theo throughput/pool), nên phải cân đối cả ba tham số này với trần `-XX:MaxDirectMemorySize` và memory limit của container."
+        correctAnswerId: D
+      - index: 3
+        question: "Một workload không tin cậy chạy chung node với dịch vụ quan trọng. Cách nào đặt giới hạn tài nguyên ở cấp hệ điều hành/container?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ đặt Xmx và để CPU, PID cùng file descriptor không giới hạn"
+            explanation: "Sai. Để CPU, PID và file descriptor không giới hạn cho phép workload không tin cậy thực hiện fork bomb, chiếm trọn CPU hoặc cạn FD toàn node."
+          - id: B
+            answer: "Chỉ đặt timeout request và theo dõi heap sau mỗi lần GC"
+            explanation: "Sai. Timeout ở mức ứng dụng không ngăn tiến trình không tin cậy chiếm dụng CPU, RAM hoặc PID ở cấp hệ điều hành."
+          - id: C
+            answer: "Tăng số worker để workload hoàn tất trước khi dùng hết tài nguyên"
+            explanation: "Sai. Tăng thêm worker cho workload không tin cậy càng giúp nó tiêu thụ tài nguyên node nhanh hơn."
+          - id: D
+            answer: "Cgroup CPU/memory, PID controller và ulimit nofile"
+            explanation: "Đúng. Cần dùng các cơ chế cách ly ở cấp kernel/container: cgroups giới hạn `cpu`/`memory` (tránh noisy neighbor/OOM toàn node), `pids.max` chặn fork bomb hoặc tạo quá nhiều thread, và `RLIMIT_NOFILE` (`ulimit -n`) giới hạn file descriptor."
+        correctAnswerId: D
+      - index: 4
+        question: "Một ứng dụng cần dừng phiên bản cũ khi triển khai mới nhưng vẫn phải hoàn tất request đang chạy. Trình tự nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kill process ngay rồi để client tự gửi lại mọi request"
+            explanation: "Sai. Gửi `SIGKILL` cắt ngang mọi request đang xử lý dở dang, dễ gây lỗi dữ liệu giao dịch không nhất quán hoặc mất dữ liệu chưa kịp flush."
+          - id: B
+            answer: "Ngừng nhận mới, drain request rồi đóng tài nguyên"
+            explanation: "Đúng. Quy trình graceful shutdown chuẩn: đánh dấu readiness fail/ngừng nhận kết nối mới từ Load Balancer, chờ các request in-flight xử lý xong trong khoảng thời gian chờ (`grace period`), sau đó mới đóng executor, connection pool và thoát tiến trình."
+          - id: C
+            answer: "Xóa queue trước khi thông báo worker ngừng nhận công việc"
+            explanation: "Sai. Xóa hàng đợi đang chứa task làm mất dữ liệu request đã nhận từ client trước khi xử lý xong."
+          - id: D
+            answer: "Đóng database pool trước khi hoàn tất các request hiện tại"
+            explanation: "Sai. Đóng DB pool sớm khiến tất cả request đang chạy dở dang gặp lỗi không kết nối được database."
+        correctAnswerId: B
+      - index: 5
+        question: "Một dịch vụ nghi có leak socket và file handle chỉ xuất hiện sau nhiều giờ. Cách kiểm thử nào cho bằng chứng tốt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy một request đơn lẻ rồi kiểm tra heap ngay sau khi trả kết quả"
+            explanation: "Sai. Một request đơn lẻ khó lộ mức tăng tích lũy theo thời gian, và kiểm tra heap không đo trực tiếp socket/FD rò rỉ ở OS."
+          - id: B
+            answer: "So mức tài nguyên sau cleanup qua nhiều chu kỳ tải"
+            explanation: "Đúng. Chạy soak/endurance test lặp lại nhiều chu kỳ tải kèm khoảng nghỉ cleanup, sau đó đo xu hướng số lượng FD (`/proc/<pid>/fd`) và socket ở trạng thái ổn định; nếu đường đáy tiếp tục đi lên qua các chu kỳ thì chứng minh chắc chắn có leak."
+          - id: C
+            answer: "Tăng giới hạn handle rồi xác nhận dịch vụ không còn báo lỗi"
+            explanation: "Sai. Tăng giới hạn chỉ che giấu lỗi trong thời gian thử nghiệm ngắn chứ không chứng minh được hết rò rỉ."
+          - id: D
+            answer: "Chạy benchmark CPU ngắn và so sánh throughput giữa hai lần"
+            explanation: "Sai. Benchmark CPU ngắn chỉ đo tốc độ xử lý, không phát hiện được rò rỉ handle tích lũy chậm qua nhiều giờ."
+        correctAnswerId: B
+      - index: 6
+        question: "Một nền tảng đa tenant có tenant tạo burst request lớn và chiếm phần lớn worker. Chính sách nào cải thiện fairness?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quota cùng concurrency budget theo từng tenant"
+            explanation: "Đúng. Áp dụng rate limit/quota và giới hạn số worker hoặc tác vụ in-flight tối đa cho từng tenant (hoặc fair scheduling/weighted queue theo tenant) giúp ngăn một noisy tenant chiếm hết worker của toàn hệ thống."
+          - id: B
+            answer: "Dùng một queue chung không giới hạn để mọi tenant được chờ như nhau"
+            explanation: "Sai. Một FIFO queue chung khiến tenant bắn burst lớn lấp đầy hàng đợi và đẩy độ trễ chờ của các tenant khác lên rất cao."
+          - id: C
+            answer: "Cấp pool riêng bằng nhau cho từng tenant bất kể mức sử dụng"
+            explanation: "Sai. Chia cứng pool cố định cho hàng trăm/nghìn tenant (kể cả tenant ít dùng) gây lãng phí cực lớn thread và bộ nhớ (overhead stack)."
+          - id: D
+            answer: "Ưu tiên tenant có nhiều request nhất để giảm queue tổng thể"
+            explanation: "Sai. Ưu tiên tenant đang gửi nhiều request nhất chính là bỏ đói (starvation) các tenant nhỏ còn lại."
+        correctAnswerId: A
+      - index: 7
+        question: "Trong sự cố latency tăng, nhóm vận hành chỉ xem CPU và heap tổng thể nên chưa tìm được nút nghẽn. Cách quan sát nào hữu ích hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ tăng tần suất scrape CPU và bỏ qua số liệu tài nguyên khác"
+            explanation: "Sai. Nếu nghẽn nằm ở cạn connection pool, chờ lock, cgroup throttling hoặc socket timeout, chỉ đo CPU dày hơn vẫn không thấy nút nghẽn."
+          - id: B
+            answer: "Kết hợp CPU, GC, thread, FD, socket, pool pending và trace latency"
+            explanation: "Đúng. Độ trễ cao có thể bắt nguồn từ nhiều lớp tài nguyên khác nhau; kết hợp metrics đa tầng (cgroup CPU throttling, GC pause, trạng thái thread/lock, FD/socket, connection pool pending) cùng distributed trace giúp khoanh vùng đúng chặng gây nghẽn."
+          - id: C
+            answer: "Chỉ chụp heap dump mỗi phút để theo dõi mọi loại tài nguyên"
+            explanation: "Sai. Chụp heap dump liên tục mỗi phút gây STW pause rất nặng (tự làm sập dịch vụ) và chỉ thấy đối tượng heap, không thấy pool pending hay socket/throttling."
+          - id: D
+            answer: "Theo dõi số request tổng và số lần deploy trong cùng khoảng thời gian"
+            explanation: "Sai. Số request tổng và số lần deploy chỉ cho bối cảnh lưu lượng/thay đổi chứ không chỉ ra được tài nguyên runtime nào đang bị nghẽn."
+        correctAnswerId: B

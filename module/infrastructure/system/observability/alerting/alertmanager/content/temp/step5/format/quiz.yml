@@ -1,0 +1,739 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc Alertmanager và Vòng đời Cảnh báo"
+    questions:
+      - index: 0
+        question: "Trong hệ Prometheus, nhiệm vụ chính của Alertmanager là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đánh giá biểu thức PromQL rồi thay thế toàn bộ alert rule."
+            explanation: "Sai vì việc đánh giá biểu thức PromQL của alerting rule do Prometheus server (hoặc Thanos Ruler/Mimir Ruler) thực hiện, không phải Alertmanager."
+          - id: "B"
+            answer: "Nhận alert rồi gom nhóm, khử trùng lặp và gửi thông báo."
+            explanation: "Đúng vì Alertmanager tiếp nhận các cảnh báo đang bắn từ Prometheus qua HTTP API rồi thực hiện khử trùng lặp (deduplication), gom nhóm (grouping), ức chế (inhibition), tạm ẩn (silence) và định tuyến tới receiver."
+          - id: "C"
+            answer: "Thu thập metric trực tiếp từ exporter rồi ghi vào TSDB."
+            explanation: "Sai vì scrape metric từ exporter và lưu chuỗi thời gian vào TSDB là nhiệm vụ của Prometheus server."
+          - id: "D"
+            answer: "Chạy truy vấn dashboard để xác định tình trạng của service."
+            explanation: "Sai vì trực quan hóa dashboard và chạy truy vấn tương tác là vai trò của Grafana hoặc Prometheus UI, không phải Alertmanager."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Thành phần nào thường đánh giá điều kiện của alerting rule trước khi báo Alertmanager?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Template notification tự truy vấn metric để phát hiện lỗi."
+            explanation: "Sai vì notification template chỉ định dạng dữ liệu nhãn và chú thích của cảnh báo đã nhận được từ Prometheus, không tự truy vấn metric."
+          - id: "B"
+            answer: "Alertmanager thực thi PromQL và tự truy vấn dữ liệu metric."
+            explanation: "Sai vì Alertmanager không chứa engine PromQL và không đọc dữ liệu TSDB để đánh giá điều kiện cảnh báo."
+          - id: "C"
+            answer: "Receiver webhook chạy PromQL rồi tự định nghĩa severity."
+            explanation: "Sai vì receiver webhook là điểm nhận thông báo đầu ra sau khi Alertmanager đã xử lý và định tuyến cảnh báo."
+          - id: "D"
+            answer: "Prometheus thực thi rule và chuyển alert đang firing đi."
+            explanation: "Đúng vì Prometheus định kỳ đánh giá biểu thức PromQL theo `evaluation_interval`; khi điều kiện thỏa mãn đủ thời gian `for`, alert chuyển sang `firing` và được đẩy tới Alertmanager."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi muốn định tuyến cảnh báo theo đội phụ trách trong Alertmanager, nên cấu hình theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt biểu thức PromQL vào body webhook để receiver tự suy ra đội."
+            explanation: "Sai vì Alertmanager chỉ định tuyến trên cây `route` trước khi gọi receiver, không dựa vào biểu thức PromQL nhúng trong payload webhook."
+          - id: "B"
+            answer: "Ghi tên đội vào annotation summary để route khớp theo nội dung."
+            explanation: "Sai vì `matchers` trên cây route chỉ đối chiếu trên `labels` của alert chứ không khớp trên `annotations`."
+          - id: "C"
+            answer: "Truyền tên đội qua HTTP header khi Prometheus gửi alert đi."
+            explanation: "Sai vì Alertmanager phân tuyến dựa trên bộ nhãn (`labels`) đi kèm từng đối tượng alert trong JSON payload, không định tuyến theo HTTP header."
+          - id: "D"
+            answer: "Gắn label như team cho alert rồi khớp bằng matcher trên route."
+            explanation: "Đúng vì các rule `route` trong Alertmanager sử dụng `matchers` đối chiếu các cặp khóa-giá trị trong `labels` (ví dụ `team=\"payments\"`) để đưa cảnh báo tới đúng receiver của đội phụ trách."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Trong Alertmanager, thay đổi annotation nhưng giữ nguyên labels có ảnh hưởng gì đến định danh alert?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi annotation không tạo một fingerprint alert mới."
+            explanation: "Đúng vì định danh duy nhất (fingerprint) của một alert trong Alertmanager được băm chỉ từ tập hợp `labels`, còn `annotations` chỉ mang thông tin mô tả hiển thị."
+          - id: "B"
+            answer: "Annotation đổi luôn tạo fingerprint mới để route lại."
+            explanation: "Sai vì `annotations` không tham gia tính fingerprint và cũng không ảnh hưởng đến bước khớp `matchers` của cây định tuyến."
+          - id: "C"
+            answer: "Annotation đổi khiến mọi silence đang chạy hết hạn."
+            explanation: "Sai vì silence đối chiếu bằng `matchers` trên `labels` và hết hạn theo mốc `endsAt`, không bị ảnh hưởng khi sửa `annotations`."
+          - id: "D"
+            answer: "Annotation đổi làm alert được chuyển thành resolved."
+            explanation: "Sai vì trạng thái `firing`/`resolved` phụ thuộc vào thời điểm kết thúc (`endsAt`) do Prometheus cập nhật, không đổi sang resolved chỉ vì sửa nội dung `annotations`."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Trạng thái firing và resolved của alert biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Firing có nhãn severity; resolved không có label nào nữa."
+            explanation: "Sai vì khi chuyển sang `resolved`, alert vẫn giữ nguyên tập `labels` định danh của nó để Alertmanager khớp đúng nhóm và gửi thông báo khắc phục."
+          - id: "B"
+            answer: "Firing được gửi qua email; resolved chỉ được ghi trong TSDB."
+            explanation: "Sai vì cả `firing` và `resolved` đều đi qua cây định tuyến tới các receiver (email, Slack, webhook...) nếu bật `send_resolved`."
+          - id: "C"
+            answer: "Firing đang thỏa điều kiện; resolved là trạng thái đã hết."
+            explanation: "Đúng vì `firing` nghĩa là điều kiện alerting rule vẫn đang kích hoạt (hoặc chưa quá thời hạn timeout `endsAt`), còn `resolved` báo hiệu điều kiện sự cố đã chấm dứt."
+          - id: "D"
+            answer: "Firing là cảnh báo bị silence; resolved là cảnh báo bị inhibit."
+            explanation: "Sai vì silence và inhibition là trạng thái triệt tiêu thông báo (`suppressed`), không phải định nghĩa của `firing` và `resolved`."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Cây Định tuyến và Matcher"
+    questions:
+      - index: 0
+        question: "Root route trong Alertmanager cần được cấu hình theo nguyên tắc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ khớp một namespace và bắt buộc bật continue."
+            explanation: "Sai vì root route là điểm vào cho toàn bộ alert nên không được giới hạn chỉ một namespace và cũng không cần thiết phải bật `continue`."
+          - id: "B"
+            answer: "Không khai báo receiver và để danh sách child route trống."
+            explanation: "Sai vì root route bắt buộc phải có `receiver` mặc định (không được bỏ trống) để làm đích dự phòng khi không khớp child route nào."
+          - id: "C"
+            answer: "Không có matcher và có receiver làm đích mặc định."
+            explanation: "Đúng vì root route không định nghĩa `matchers` để khớp mọi alert đi vào, đồng thời chỉ định một `receiver` mặc định cho các alert không khớp bất kỳ child route nào."
+          - id: "D"
+            answer: "Chỉ khớp severity=critical và không khai báo receiver."
+            explanation: "Sai vì root route không được phép đặt matcher kén chọn hay thiếu `receiver`, nếu không các alert mức khác sẽ không có đường xử lý hợp lệ."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Một child route không khai báo group_wait sẽ lấy giá trị nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn sử dụng group_wait bằng không bất kể route cha."
+            explanation: "Sai vì Alertmanager áp dụng cơ chế kế thừa cấu hình theo cây định tuyến, không tự đặt `group_wait` về 0 ở child route."
+          - id: "B"
+            answer: "Kế thừa giá trị group_wait đã cấu hình ở route cha."
+            explanation: "Đúng vì các thuộc tính như `group_wait`, `group_interval`, `repeat_interval`, `group_by` và `receiver` ở child route sẽ tự động kế thừa từ route cha gần nhất nếu không được ghi đè."
+          - id: "C"
+            answer: "Luôn lấy group_wait từ cấu hình của receiver email."
+            explanation: "Sai vì `group_wait` là tham số thuộc cấp `route`, không phải thuộc tính của cấu hình `receiver`."
+          - id: "D"
+            answer: "Đọc group_wait từ annotation của alert hiện tại."
+            explanation: "Sai vì Alertmanager không đọc tham số thời gian gom nhóm từ trường `annotations` của từng alert."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Hai matcher trong cùng một route được đánh giá theo quy tắc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Matcher thứ hai chỉ kiểm tra khi receiver gửi lỗi."
+            explanation: "Sai vì toàn bộ danh sách `matchers` của route được đánh giá ngay tại bước định tuyến trước khi chọn receiver."
+          - id: "B"
+            answer: "Alert cần thỏa đồng thời các matcher của route."
+            explanation: "Đúng vì các điều kiện trong danh sách `matchers` của một `route` được kết hợp theo logic AND, đòi hỏi alert phải thỏa mãn tất cả."
+          - id: "C"
+            answer: "Chỉ cần thỏa một matcher bất kỳ là được chọn."
+            explanation: "Sai vì `matchers` trong cùng một route không dùng logic OR; muốn logic OR phải dùng regex `=~` trong một matcher hoặc tách nhiều route."
+          - id: "D"
+            answer: "Chỉ matcher cuối cùng quyết định route được chọn."
+            explanation: "Sai vì mọi matcher trong mảng đều có hiệu lực đồng thời, không có chuyện matcher sau bỏ qua matcher trước."
+        correctAnswerId: "B"
+      - index: 3
+        question: 'Matcher service=~"api|web" được dùng cho trường hợp nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khớp label service có tên api và label khác tên web."
+            explanation: "Sai vì toán tử `=~` chỉ so khớp trên một label là `service` với hai giá trị thay thế `api` hoặc `web`, không phải hai label khác nhau."
+          - id: "B"
+            answer: "Khớp chuỗi annotation chứa api hoặc web thay vì label."
+            explanation: "Sai vì matcher trong Alertmanager chỉ đối chiếu giá trị của `labels`, không tìm kiếm trong `annotations`."
+          - id: "C"
+            answer: "Khớp service bằng api hoặc web theo biểu thức regex RE2."
+            explanation: "Đúng vì Alertmanager tự động neo (anchor) biểu thức chính quy RE2 từ đầu đến cuối chuỗi (`^(?:api|web)$`), nên `service=~\"api|web\"` khớp chính xác giá trị `api` hoặc `web`."
+          - id: "D"
+            answer: "Khớp mọi giá trị service có chứa chuỗi api hoặc web ở giữa."
+            explanation: "Sai vì regex trong Alertmanager mặc định khớp toàn bộ chuỗi (full-string anchored), muốn khớp chuỗi con ở giữa phải viết rõ `.*(api|web).*`."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Với hai sibling route cùng khớp, continue: true trên route đầu làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép xét sibling route tiếp để gửi thông báo bổ sung."
+            explanation: "Đúng vì `continue: true` bảo Alertmanager không dừng lại sau khi nhánh route hiện tại khớp mà tiếp tục đánh giá các route anh em (sibling) kế tiếp ở cùng cấp."
+          - id: "B"
+            answer: "Buộc mọi alert luôn đi thẳng tới receiver của root route."
+            explanation: "Sai vì `continue: true` chuyển luồng đánh giá sang sibling route tiếp theo chứ không ép quay về receiver của root route."
+          - id: "C"
+            answer: "Chuyển alert đang firing thành resolved trước khi xét route."
+            explanation: "Sai vì `continue` chỉ điều khiển luồng duyệt cây định tuyến, không thay đổi trạng thái firing của cảnh báo."
+          - id: "D"
+            answer: "Buộc receiver đầu chờ hết retry mới thử route còn lại."
+            explanation: "Sai vì việc duyệt cây định tuyến xác định tất cả route đích trước khi đưa vào từng nhóm thông báo, không chờ receiver đầu retry."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Nếu continue không bật trên child route đã khớp thì điều gì xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ngừng toàn bộ Alertmanager cho tới lần reload kế."
+            explanation: "Sai vì `continue: false` (mặc định) chỉ dừng duyệt thêm các route anh em cho alert hiện tại, tiến trình Alertmanager vẫn chạy bình thường."
+          - id: "B"
+            answer: "Chuyển mọi alert tới tất cả receiver trong cấu hình."
+            explanation: "Sai vì không bật `continue` khiến alert chỉ đi theo nhánh đã khớp đầu tiên chứ không phát tán tới mọi receiver."
+          - id: "C"
+            answer: "Ngừng xét sibling tiếp theo tại cấp route đó."
+            explanation: "Đúng vì mặc định `continue` là `false`, nên ngay khi một child route khớp (sau khi duyệt hết các nhánh con của chính nó nếu có), Alertmanager dừng lại và không xét các sibling kế tiếp."
+          - id: "D"
+            answer: "Bỏ qua child route vừa khớp và dùng receiver root."
+            explanation: "Sai vì child route vừa khớp vẫn được áp dụng (gửi tới receiver của chính nó hoặc nhánh con của nó), chỉ các sibling đứng sau bị bỏ qua."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Gom nhóm và Tham số Thời gian"
+    questions:
+      - index: 0
+        question: "group_by: [alertname, cluster] có tác động nào lên notification?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gom toàn bộ alert đang firing thành một nhóm duy nhất bất kể nhãn."
+            explanation: "Sai vì gom toàn bộ alert bất kể nhãn vào một nhóm là cấu hình `group_by: []` (mảng rỗng), không phải `[alertname, cluster]`."
+          - id: "B"
+            answer: "Tách riêng mỗi alert thành thông báo độc lập dù trùng alertname và cluster."
+            explanation: "Sai vì tách độc lập từng alert theo toàn bộ nhãn là tác dụng của `group_by: ['...']`."
+          - id: "C"
+            answer: "Chỉ áp dụng cho annotation description thay vì nhãn alertname và cluster."
+            explanation: "Sai vì `group_by` hoạt động hoàn toàn trên tên các `labels`, không dùng `annotations`."
+          - id: "D"
+            answer: "Gom các alert có cùng cặp giá trị alertname và cluster vào một nhóm."
+            explanation: "Đúng vì mọi alert đi qua route này có cùng giá trị của hai label `alertname` và `cluster` sẽ được gộp chung vào một notification batch thay vì gửi rời rạc."
+        correctAnswerId: "D"
+      - index: 1
+        question: "group_by: ['...'] có ý nghĩa nào trong routing Alertmanager?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ gộp theo label alertname và bỏ qua các label khác."
+            explanation: "Sai vì chỉ gộp theo `alertname` phải khai báo là `group_by: ['alertname']`."
+          - id: "B"
+            answer: "Chỉ tạo một nhóm duy nhất cho mọi alert đang firing."
+            explanation: "Sai vì gom tất cả alert vào một nhóm duy nhất dùng danh sách rỗng `group_by: []` (hoặc bỏ qua nếu root mặc định), trái ngược với `['...']`."
+          - id: "C"
+            answer: "Nhóm theo mọi label, gần như tắt việc gộp nhiều alert."
+            explanation: "Đúng vì ký hiệu đặc biệt `'...'` chỉ định khóa gom nhóm gồm toàn bộ tập nhãn của alert, khiến mỗi alert có tổ hợp label khác nhau tạo thành một nhóm riêng."
+          - id: "D"
+            answer: "Gộp theo thời gian bắt đầu thay vì theo các alert labels."
+            explanation: "Sai vì `group_by` luôn phân nhóm dựa trên nhãn của alert, không phân nhóm theo dấu thời gian bắt đầu."
+        correctAnswerId: "C"
+      - index: 2
+        question: "group_wait: 30s thường giúp giảm nhiễu bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chờ giữa mọi lần retry gửi cùng một webhook bị lỗi."
+            explanation: "Sai vì `group_wait` là khoảng chờ khi khởi tạo nhóm mới lần đầu, không phải backoff giữa các lần retry gửi webhook."
+          - id: "B"
+            answer: "Chờ nhóm mới một khoảng để gom alert tới gần nhau."
+            explanation: "Đúng vì khi một nhóm alert mới hình thành, Alertmanager chờ `30s` trước khi gửi thông báo đầu tiên để gom thêm các cảnh báo liên quan cùng bùng phát trong sự cố."
+          - id: "C"
+            answer: "Chờ mỗi alert 30 giây rồi tự động đổi sang resolved."
+            explanation: "Sai vì Alertmanager không tự đổi alert sang `resolved` theo `group_wait`; trạng thái này do Prometheus quyết định."
+          - id: "D"
+            answer: "Chờ receiver trả kết quả trước khi áp matcher của route."
+            explanation: "Sai vì việc áp `matchers` trên cây định tuyến diễn ra trước khi phân nhóm và chờ `group_wait`, không phụ thuộc phản hồi từ receiver."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Nếu một alert đã resolved trước khi hết group_wait của nhóm mới, điều gì có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không cần gửi thông báo cho alert chỉ tồn tại rất ngắn."
+            explanation: "Đúng vì nếu toàn bộ alert trong nhóm mới đã chuyển sang `resolved` (hoặc bị tắt) trước khi bộ đếm `group_wait` kết thúc và chưa có thông báo nào được gửi, Alertmanager có thể không phát thông báo nhiễu cho sự cố thoáng qua."
+          - id: "B"
+            answer: "Đổi severity của alert thành info trước khi gửi."
+            explanation: "Sai vì Alertmanager không tự thay đổi giá trị label `severity` của cảnh báo."
+          - id: "C"
+            answer: "Đẩy alert qua route khác mà không xét matcher nữa."
+            explanation: "Sai vì alert đã được gán vào nhóm của route khớp từ đầu, không tự nhảy sang route khác khi hết `group_wait`."
+          - id: "D"
+            answer: "Luôn gửi firing rồi resolved sau khi hết group_wait."
+            explanation: "Sai vì mục tiêu của `group_wait` là tránh gửi thông báo cho các cảnh báo nhấp nháy ngắn đã tự hết trước khi kịp thông báo lần đầu."
+        correctAnswerId: "A"
+      - index: 4
+        question: "group_interval trong Alertmanager điều chỉnh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khoảng chờ ban đầu từ lúc một nhóm vừa xuất hiện."
+            explanation: "Sai vì khoảng chờ ban đầu cho lần gửi đầu tiên của nhóm mới là `group_wait`, không phải `group_interval`."
+          - id: "B"
+            answer: "Thời hạn lưu lịch sử của alert đã resolved trên đĩa."
+            explanation: "Sai vì thời gian lưu giữ trạng thái/log nội bộ được kiểm soát bởi cờ khởi chạy như `--data.retention`, không phải `group_interval`."
+          - id: "C"
+            answer: "Khoảng thời gian Prometheus chạy biểu thức alert rule."
+            explanation: "Sai vì chu kỳ đánh giá rule trong Prometheus là `evaluation_interval`, không cấu hình trong Alertmanager."
+          - id: "D"
+            answer: "Định kỳ xét thay đổi nhóm sau khi gửi thông báo đầu."
+            explanation: "Đúng vì sau khi thông báo đầu tiên của nhóm đã gửi đi, `group_interval` quy định khoảng thời gian chờ tối thiểu trước khi gửi cập nhật nếu có alert mới thêm vào hoặc đổi trạng thái resolved trong nhóm."
+        correctAnswerId: "D"
+      - index: 5
+        question: "repeat_interval khác group_interval như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Điều khiển khoảng scrape metric của Prometheus exporter."
+            explanation: "Sai vì chu kỳ thu thập metric là `scrape_interval` trong cấu hình của Prometheus."
+          - id: "B"
+            answer: "Điều khiển lúc nhắc lại nhóm không có thay đổi mới."
+            explanation: "Đúng vì `group_interval` kích hoạt gửi thông báo khi nhóm có thay đổi (alert mới hoặc resolved), còn `repeat_interval` quy định thời gian tối thiểu để gửi lại thông báo nhắc nhở cho nhóm vẫn đang firing dù không có thay đổi mới."
+          - id: "C"
+            answer: "Điều khiển lúc gom alert mới vào một nhóm chưa gửi lần đầu."
+            explanation: "Sai vì khoảng chờ gom alert cho nhóm chưa từng gửi lần đầu là `group_wait`."
+          - id: "D"
+            answer: "Điều khiển thời gian HTTP request được phép chờ receiver."
+            explanation: "Sai vì `repeat_interval` là chu kỳ nhắc lại cảnh báo đang tồn tại, không phải HTTP client timeout."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Vì sao nên chọn repeat_interval là bội số của group_interval?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vì việc nhắc lại được xét theo nhịp của group_interval."
+            explanation: "Đúng vì vòng lặp kiểm tra gửi thông báo của một nhóm chạy theo chu kỳ `group_interval`; nếu `repeat_interval` không phải bội số (hoặc nhỏ hơn `group_interval`), thông báo nhắc lại thực tế chỉ xảy ra ở lần đánh thức `group_interval` kế tiếp."
+          - id: "B"
+            answer: "Vì repeat_interval ngắn hơn sẽ vô hiệu hóa route tree."
+            explanation: "Sai vì `repeat_interval` ngắn hơn `group_interval` không làm hỏng cây route, chỉ là nó không thể gửi nhanh hơn nhịp `group_interval`."
+          - id: "C"
+            answer: "Vì group_interval chỉ dùng khi repeat_interval là số lẻ."
+            explanation: "Sai vì không có ràng buộc chẵn/lẻ nào giữa `group_interval` và `repeat_interval`."
+          - id: "D"
+            answer: "Vì Alertmanager bắt buộc hai giá trị luôn bằng nhau."
+            explanation: "Sai vì thông thường `repeat_interval` (ví dụ `4h`) lớn hơn nhiều so với `group_interval` (ví dụ `5m`), không bắt buộc phải bằng nhau."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Receiver và Mẫu Thông báo"
+    questions:
+      - index: 0
+        question: "Một receiver Alertmanager có thể được cấu hình thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một receiver luôn chỉ có một địa chỉ email và không có webhook."
+            explanation: "Sai vì một `receiver` có thể cấu hình nhiều tích hợp (email, Slack, PagerDuty, webhook...) cùng danh sách nhiều cấu hình con bên trong."
+          - id: "B"
+            answer: "Một receiver tự động nhận mọi alert dù route không trỏ tới."
+            explanation: "Sai vì receiver chỉ nhận cảnh báo khi có ít nhất một `route` (root hoặc child) tham chiếu tới tên receiver đó."
+          - id: "C"
+            answer: "Một receiver bắt buộc phải có một rule PromQL riêng biệt."
+            explanation: "Sai vì receiver là cấu hình kênh nhận thông báo đầu ra của Alertmanager, hoàn toàn độc lập với file rule PromQL của Prometheus."
+          - id: "D"
+            answer: "Một receiver được đặt tên và có thể chứa nhiều integration."
+            explanation: "Đúng vì mỗi khối trong mục `receivers` có một `name` duy nhất để `route` tham chiếu và có thể kết hợp nhiều integration như `slack_configs`, `email_configs`, `webhook_configs`."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Muốn cảnh báo critical tới kênh pager thay vì email thường, nên cấu hình gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ chỉnh group_by để một nhóm chứa mọi cảnh báo critical."
+            explanation: "Sai vì `group_by` chỉ gộp các cảnh báo thành nhóm chứ không thay đổi đích đến từ email sang kênh pager."
+          - id: "B"
+            answer: "Đổi mọi annotation description thành văn bản critical."
+            explanation: "Sai vì sửa nội dung text trong `annotations` không tác động đến việc định tuyến chọn `receiver`."
+          - id: "C"
+            answer: "Tạo child route khớp severity=critical và receiver pager."
+            explanation: "Đúng vì một child route trong `routes` với matcher `severity=\"critical\"` (hoặc `severity: critical`) và `receiver: pager` sẽ tách luồng cảnh báo nghiêm trọng tới kênh trực sự cố."
+          - id: "D"
+            answer: "Đổi repeat_interval thành 0 để chỉ gửi một lần duy nhất."
+            explanation: "Sai vì `repeat_interval` chỉ chỉnh chu kỳ nhắc lại thông báo và giá trị `0` không hợp lệ/không dùng để định tuyến sang kênh pager."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Muốn gửi thông báo khi alert hết firing, cần kiểm tra tùy chọn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bật continue trên root route của mọi cấu hình."
+            explanation: "Sai vì `continue` trên root route không liên quan đến việc phát thông báo khi cảnh báo chuyển sang trạng thái `resolved`."
+          - id: "B"
+            answer: "Bật source_matchers trong tất cả inhibit rule."
+            explanation: "Sai vì `source_matchers` dùng để định nghĩa cảnh báo gây ức chế trong `inhibit_rules`, không bật thông báo phục hồi."
+          - id: "C"
+            answer: "Bật send_resolved trong integration receiver hỗ trợ."
+            explanation: "Đúng vì hầu hết các integration trong Alertmanager (như `slack_configs`, `email_configs`, `webhook_configs`, `pagerduty_configs`) dùng cờ `send_resolved: true` để quyết định có gửi thông báo khi alert hết firing hay không."
+          - id: "D"
+            answer: "Bật group_by cho từng instance đang được cảnh báo."
+            explanation: "Sai vì `group_by` chỉ quyết định cách phân nhóm alert, không bật/tắt thông báo `resolved`."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Template thông báo Alertmanager được viết chủ yếu bằng cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng Go templates để render dữ liệu của alert group."
+            explanation: "Đúng vì Alertmanager sử dụng hệ thống Go templating (`text/template` và `html/template`) nạp từ các file `.tmpl` qua trường `templates` để định dạng tiêu đề, nội dung thông báo."
+          - id: "B"
+            answer: "Dùng trực tiếp câu truy vấn PromQL để dựng nội dung."
+            explanation: "Sai vì template của Alertmanager chỉ truy cập cấu trúc dữ liệu `Data` của alert group được truyền vào (như `.Alerts`, `.CommonLabels`), không chạy PromQL."
+          - id: "C"
+            answer: "Dùng JavaScript chạy trong browser của người trực ca."
+            explanation: "Sai vì thông báo được Alertmanager render phía server trước khi đẩy tới Slack, email hoặc webhook."
+          - id: "D"
+            answer: "Dùng SQL trigger trên storage của Prometheus metrics."
+            explanation: "Sai vì Prometheus lưu dữ liệu dạng TSDB chứ không dùng SQL trigger để dựng nội dung thông báo."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Trong notification template, .GroupLabels thường biểu diễn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tập label chung đã dùng làm khóa để nhóm alert."
+            explanation: "Đúng vì `.GroupLabels` chứa các cặp khóa-giá trị nhãn được khai báo trong `group_by` dùng để định danh cho nhóm alert đang được render."
+          - id: "B"
+            answer: "Toàn bộ label chỉ xuất hiện ở một alert riêng lẻ."
+            explanation: "Sai vì nhãn riêng của từng alert nằm trong thuộc tính `.Labels` của mỗi phần tử khi duyệt qua `.Alerts`."
+          - id: "C"
+            answer: "Tất cả annotation của alert mới nhất trong nhóm."
+            explanation: "Sai vì annotations nằm trong `.CommonAnnotations` hoặc `.Annotations` của từng alert, không nằm trong `.GroupLabels`."
+          - id: "D"
+            answer: "Danh sách receiver đã thử gửi trong cùng một lượt."
+            explanation: "Sai vì tên receiver được biểu diễn qua biến `.Receiver`, không phải `.GroupLabels`."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Trong template, .CommonLabels khác .GroupLabels ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "CommonLabels chứa toàn bộ annotation summary của từng alert."
+            explanation: "Sai vì annotations dùng biến `.CommonAnnotations`, còn `.CommonLabels` chỉ chứa các `labels`."
+          - id: "B"
+            answer: "CommonLabels bao gồm những label khác nhau giữa các alert."
+            explanation: "Sai vì những label có giá trị khác nhau giữa các alert trong nhóm sẽ bị loại khỏi `.CommonLabels`."
+          - id: "C"
+            answer: "CommonLabels chỉ giữ các label xuất hiện trong group_by."
+            explanation: "Sai vì chỉ giữ các label thuộc `group_by` là mô tả của `.GroupLabels`, không phải `.CommonLabels`."
+          - id: "D"
+            answer: "CommonLabels gồm các label giống nhau ở mọi alert của nhóm."
+            explanation: "Đúng vì `.CommonLabels` tập hợp tất cả nhãn có cùng tên và cùng giá trị trên mọi alert thuộc nhóm đó (kể cả những nhãn không nằm trong `group_by` như `severity` hoặc `team`)."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Biểu thức template .Alerts.Firing hỗ trợ thao tác nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Duyệt toàn bộ rule đang được Prometheus tải vào RAM."
+            explanation: "Sai vì Alertmanager không biết danh sách các rule trong Prometheus; template chỉ duyệt các alert thuộc nhóm thông báo hiện tại."
+          - id: "B"
+            answer: "Duyệt alert còn firing trong nhóm được gửi thông báo."
+            explanation: "Đúng vì `.Alerts.Firing` trả về danh sách các alert trong nhóm hiện tại đang ở trạng thái `firing` để dùng với `range` hoặc `len` trong Go template."
+          - id: "C"
+            answer: "Duyệt các silence đã hết hạn của mọi receiver."
+            explanation: "Sai vì dữ liệu template của một notification group không chứa danh sách các silence đã hết hạn."
+          - id: "D"
+            answer: "Duyệt những alert đã resolved ở các nhóm trước."
+            explanation: "Sai vì các alert đã khắc phục trong nhóm hiện tại được truy cập qua `.Alerts.Resolved`, còn `.Alerts.Firing` chỉ lọc các alert đang `firing`."
+        correctAnswerId: "B"
+  - groupID: 5
+    groupName: "Giảm nhiễu với Inhibition, Silence và Time Intervals"
+    questions:
+      - index: 0
+        question: "Trong inhibition, source_matchers và target_matchers có vai trò nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Source chọn route cha; target chọn thời gian lưu alert."
+            explanation: "Sai vì `inhibit_rules` đối chiếu trực tiếp giữa các alert đang active, không chọn route cha hay thời gian lưu trữ."
+          - id: "B"
+            answer: "Source chọn receiver email; target chọn webhook đích."
+            explanation: "Sai vì inhibition triệt tiêu việc gửi thông báo cho cảnh báo đích ở tầng đánh giá trước receiver, không cấu hình tên receiver trong `source_matchers`/`target_matchers`."
+          - id: "C"
+            answer: "Source chọn Prometheus server; target chọn dashboard metric."
+            explanation: "Sai vì cả hai đều là matcher đối chiếu nhãn của cảnh báo trong Alertmanager."
+          - id: "D"
+            answer: "Source chọn alert gây ức chế; target chọn alert bị ức chế."
+            explanation: "Đúng vì khi tồn tại ít nhất một alert đang active khớp `source_matchers`, mọi alert khớp `target_matchers` (và thỏa điều kiện `equal`) sẽ bị ức chế không gửi thông báo."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Muốn critical kìm warning của cùng service và cluster, equal nên đặt gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "equal gồm service và cluster để bắt buộc trùng hai nhãn này."
+            explanation: "Đúng vì danh sách `equal: ['service', 'cluster']` đảm bảo alert `critical` của một dịch vụ trên một cụm chỉ ức chế alert `warning` có cùng cả `service` và `cluster` đó."
+          - id: "B"
+            answer: "equal gồm service, cluster và instance để đối chiếu cùng một node."
+            explanation: "Sai vì đề bài yêu cầu kìm ở phạm vi cùng `service` và `cluster`; thêm `instance` sẽ khiến alert critical ở cấp service không kìm được warning ở instance khác."
+          - id: "C"
+            answer: "equal gồm severity và cluster để khớp mức độ giữa các cảnh báo."
+            explanation: "Sai vì source có `severity=critical` còn target có `severity=warning`; nếu đưa `severity` vào `equal` thì hai alert không bao giờ bằng nhau để ức chế."
+          - id: "D"
+            answer: "equal gồm alertname và service để bỏ qua sự khác biệt của cluster."
+            explanation: "Sai vì nếu bỏ `cluster` ra khỏi `equal`, một sự cố critical ở cụm staging có thể vô tình kìm luôn cảnh báo warning của cụm production."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Nếu hai alert đều thiếu một label trong equal của inhibition, điều gì đáng chú ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Alert thiếu label luôn bị loại khỏi mọi rule inhibition."
+            explanation: "Sai vì trong Alertmanager, thiếu cùng một label ở cả hai phía đều cho giá trị rỗng như nhau nên vẫn có thể khớp điều kiện `equal`."
+          - id: "B"
+            answer: "Alert thiếu label tự động nhận tên route làm giá trị."
+            explanation: "Sai vì Alertmanager không tự điền tên route vào nhãn bị thiếu khi so sánh `equal`."
+          - id: "C"
+            answer: "Hai alert cùng thiếu label vẫn có thể được coi là bằng."
+            explanation: "Đúng vì khi cả alert nguồn và alert đích đều không có nhãn liệt kê trong `equal`, giá trị nhãn của cả hai đều là chuỗi rỗng nên thỏa điều kiện bằng nhau và vẫn gây ức chế ngoài ý muốn."
+          - id: "D"
+            answer: "Label thiếu làm rule tự chuyển sang silence có thời hạn."
+            explanation: "Sai vì quy tắc inhibition không tự chuyển đổi thành đối tượng silence."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Silence trong Alertmanager thường được tạo dựa trên gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trạng thái filesystem và quota lưu alert trên server."
+            explanation: "Sai vì silence là quy tắc tạm ngừng thông báo do người vận hành hoặc API tạo ra theo ngữ cảnh bảo trì, không dựa trên dung lượng đĩa."
+          - id: "B"
+            answer: "Câu PromQL và số chu kỳ scrape của exporter tương ứng."
+            explanation: "Sai vì silence hoạt động hoàn toàn trên Alertmanager bằng nhãn cảnh báo, không thực thi PromQL."
+          - id: "C"
+            answer: "Dùng matcher label và khoảng thời gian hiệu lực."
+            explanation: "Đúng vì mỗi silence được định nghĩa bởi một hoặc nhiều `matchers` trên nhãn alert kèm mốc thời gian bắt đầu (`startsAt`) và kết thúc (`endsAt`), cùng người tạo và ghi chú lý do."
+          - id: "D"
+            answer: "IP của dashboard và kích thước notification template."
+            explanation: "Sai vì thông số dashboard hay kích thước template không liên quan đến cấu trúc tạo silence."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Cảnh báo đang bị silence có được coi là resolved tự động không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có; silence xóa metric nguồn khỏi Prometheus TSDB."
+            explanation: "Sai vì silence chỉ tác động ở Alertmanager và không can thiệp hay xóa dữ liệu metric trong Prometheus."
+          - id: "B"
+            answer: "Không; silence chặn gửi chứ không đổi trạng thái alert."
+            explanation: "Đúng vì cảnh báo vẫn tiếp tục firing trong Prometheus và Alertmanager ở trạng thái `suppressed`; nếu sự cố chưa hết khi silence hết hạn, thông báo sẽ được gửi lại."
+          - id: "C"
+            answer: "Không; silence chỉ đổi receiver nhưng vẫn gửi như cũ."
+            explanation: "Sai vì silence chặn hẳn việc gửi thông báo tới receiver trong thời gian hiệu lực chứ không chuyển sang receiver khác."
+          - id: "D"
+            answer: "Có; silence gửi yêu cầu đổi rule thành resolved ngay."
+            explanation: "Sai vì Alertmanager không gửi lệnh thay đổi trạng thái đánh giá rule ngược về Prometheus."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Silence và inhibition khác nhau cơ bản ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Silence phụ thuộc alert critical; inhibition dùng lịch tắt thủ công."
+            explanation: "Sai vì mô tả này bị đảo ngược hoàn toàn bản chất của silence và inhibition."
+          - id: "B"
+            answer: "Silence tắt scrape metric; inhibition xóa rule khỏi Prometheus."
+            explanation: "Sai vì cả hai cơ chế đều chỉ chặn thông báo tại Alertmanager, không tắt việc thu thập metric hay xóa rule trên Prometheus."
+          - id: "C"
+            answer: "Silence có matcher/thời hạn; inhibition phụ thuộc alert nguồn."
+            explanation: "Đúng vì silence tạm ẩn thông báo thủ công/API theo matcher nhãn trong một khoảng thời gian xác định, còn inhibition tự động kìm thông báo đích dựa trên sự hiện diện của một alert nguồn đang firing."
+          - id: "D"
+            answer: "Silence thay receiver; inhibition chỉ đổi thông báo sang email."
+            explanation: "Sai vì cả silence và inhibition đều ngăn gửi thông báo chứ không định tuyến sang receiver hay email khác."
+        correctAnswerId: "C"
+      - index: 6
+        question: "mute_time_intervals trên một child route dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Điều chỉnh khoảng scrape của exporter theo giờ trực ca."
+            explanation: "Sai vì `mute_time_intervals` chỉ cấu hình trên cây định tuyến Alertmanager, không tác động tới `scrape_interval` của Prometheus."
+          - id: "B"
+            answer: "Xóa tất cả các alert thuộc route khỏi Prometheus sau mỗi khoảng."
+            explanation: "Sai vì `mute_time_intervals` chỉ tạm ngừng gửi notification chứ không xóa alert ở Prometheus."
+          - id: "C"
+            answer: "Thay đổi nhãn severity của alert theo lịch được cấu hình."
+            explanation: "Sai vì tham số này không chỉnh sửa nhãn của cảnh báo."
+          - id: "D"
+            answer: "Tạm ngừng notification theo lịch đã khai báo trên route."
+            explanation: "Đúng vì `mute_time_intervals` tham chiếu tới danh sách `time_intervals` (như cuối tuần hoặc khung giờ bảo trì định kỳ) để tạm ngừng phát thông báo cho route đó trong khoảng thời gian đã định."
+        correctAnswerId: "D"
+      - index: 7
+        question: "active_time_intervals trên child route có ý nghĩa nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ gửi thông báo khi đang trong khoảng thời gian chỉ định."
+            explanation: "Đúng vì `active_time_intervals` hoạt động theo chiều ngược lại với `mute_time_intervals`: route chỉ được phép phát notification khi thời điểm hiện tại nằm trong ít nhất một khoảng thời gian đã khai báo (ví dụ giờ hành chính)."
+          - id: "B"
+            answer: "Chỉ cho receiver gửi webhook khi Prometheus ở chế độ HA."
+            explanation: "Sai vì `active_time_intervals` áp dụng theo lịch thời gian cho mọi loại receiver, không phụ thuộc chế độ HA của Prometheus."
+          - id: "C"
+            answer: "Bật ghi lại mọi notification trong TSDB ở giờ làm việc."
+            explanation: "Sai vì Alertmanager không ghi lịch sử notification vào Prometheus TSDB theo cấu hình `active_time_intervals`."
+          - id: "D"
+            answer: "Bắt mọi alert mới phải chờ đến cuối một group_interval."
+            explanation: "Sai vì `active_time_intervals` kiểm soát khung giờ được phép thông báo, không thay thế cơ chế `group_wait` hay `group_interval`."
+        correctAnswerId: "A"
+  - groupID: 6
+    groupName: "High Availability, Kiểm thử và Vận hành"
+    questions:
+      - index: 0
+        question: "Trong HA Alertmanager, các instance thường chia sẻ trạng thái bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng cùng file SQLite trên volume của pod primary duy nhất."
+            explanation: "Sai vì Alertmanager HA không dùng kiến trúc primary-SQLite dùng chung mà chạy theo mô hình phân tán ngang hàng."
+          - id: "B"
+            answer: "Gossip chia sẻ silences và notification log giữa các node."
+            explanation: "Đúng vì các node Alertmanager kết nối thành mesh cluster qua giao thức gossip (cổng TCP/UDP 9094 mặc định) để đồng bộ trạng thái `silences` và `nflog` (notification log) nhằm tránh gửi trùng lặp."
+          - id: "C"
+            answer: "Dùng PromQL recording rule để đồng bộ receiver qua TSDB."
+            explanation: "Sai vì recording rule của Prometheus dùng để tính trước chuỗi thời gian metric, không đồng bộ trạng thái giữa các node Alertmanager."
+          - id: "D"
+            answer: "Dùng DNS round-robin để sao chép cấu hình và state liên tục."
+            explanation: "Sai vì DNS round-robin chỉ phân giải tên miền quay vòng giữa các IP, không thực hiện đồng bộ dữ liệu silences hay notification log."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi cấu hình Prometheus gửi alert tới cụm Alertmanager HA, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấu hình gửi riêng tới node leader để tránh trùng lặp."
+            explanation: "Sai vì Alertmanager HA không bầu leader để nhận alert riêng; việc khử trùng lặp do tất cả các node tự phối hợp qua gossip `nflog`."
+          - id: "B"
+            answer: "Đặt một load balancer ở giữa để chia tải đều giữa các node."
+            explanation: "Sai vì khuyến cáo chính thức của Prometheus là cấu hình danh sách toàn bộ các Alertmanager instance trực tiếp trong `alerting.alertmanagers` thay vì đặt qua load balancer."
+          - id: "C"
+            answer: "Ưu tiên gửi vào node có uptime cao nhất làm điểm nhận chính."
+            explanation: "Sai vì gửi vào một node duy nhất sẽ làm mất tính dự phòng tức thời khi node đó gặp sự cố."
+          - id: "D"
+            answer: "Cấu hình Prometheus gửi alert tới tất cả node trong cụm HA."
+            explanation: "Đúng vì Prometheus nên gửi đồng thời cùng danh sách alert tới mọi node Alertmanager trong cụm HA để đảm bảo không mất cảnh báo khi một node chết, trong khi gossip giúp chống gửi trùng."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Nếu cụm Alertmanager HA bị phân vùng mạng, điều gì có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi receiver tự chuyển thành chế độ im lặng vô thời hạn."
+            explanation: "Sai vì thiết kế Alertmanager ưu tiên tính sẵn sàng của cảnh báo (fail-open cho thông báo) hơn là im lặng làm lọt sự cố."
+          - id: "B"
+            answer: "Thông báo có thể bị lặp vì đồng bộ trạng thái chậm."
+            explanation: "Đúng vì khi bị chia cắt mạng (network partition), các node không cập nhật kịp `nflog` qua gossip và mỗi phân vùng đều thấy chưa có ai gửi thông báo nên có thể gửi lặp (at-least-once delivery)."
+          - id: "C"
+            answer: "Mọi rule Prometheus dừng đánh giá tới khi cluster hợp nhất."
+            explanation: "Sai vì Prometheus vẫn tiếp tục đánh giá rule độc lập bất chấp trạng thái kết nối gossip giữa các node Alertmanager."
+          - id: "D"
+            answer: "Mọi alert vẫn được bảo đảm gửi đúng một lần tuyệt đối."
+            explanation: "Sai vì hệ thống phân tán sử dụng gossip không thể đảm bảo exactly-once tuyệt đối khi xảy ra phân vùng mạng."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Trước khi đưa file alertmanager.yml lên production, dùng lệnh nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "promtool tsdb analyze để kiểm tra receiver và inhibit rule."
+            explanation: "Sai vì `promtool tsdb analyze` dùng để phân tích dữ liệu khối TSDB của Prometheus, không kiểm tra cấu hình Alertmanager."
+          - id: "B"
+            answer: "alertmanager --dry-run-migrate để chạy giả lập toàn bộ route."
+            explanation: "Sai vì Alertmanager không sử dụng cờ `--dry-run-migrate` để kiểm thử hợp lệ file `alertmanager.yml`."
+          - id: "C"
+            answer: "promtool test rules để kiểm tra cấu hình SMTP receiver."
+            explanation: "Sai vì `promtool test rules` dùng để chạy unit test cho các alerting/recording rule của Prometheus, không kiểm tra SMTP receiver trong `alertmanager.yml`."
+          - id: "D"
+            answer: "Dùng amtool check-config để kiểm tra file YAML có hợp lệ."
+            explanation: "Đúng vì `amtool check-config alertmanager.yml` xác thực cú pháp YAML, cây định tuyến, các receiver, template tham chiếu và in thống kê cấu hình trước khi áp dụng."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Để xác minh alert có labels cụ thể sẽ vào receiver nào, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "amtool config routes test cùng bộ label của alert."
+            explanation: "Đúng vì lệnh `amtool config routes test --config.file=... <label=value>...` mô phỏng quá trình duyệt cây route và trả về tên receiver sẽ nhận bộ nhãn đó."
+          - id: "B"
+            answer: "alertmanager --version để in cây route và matching receiver."
+            explanation: "Sai vì `--version` chỉ hiển thị thông tin phiên bản của binary Alertmanager rồi thoát."
+          - id: "C"
+            answer: "amtool silence add để kiểm tra routing mà không tạo silence."
+            explanation: "Sai vì `amtool silence add` thực sự tạo một silence mới trên Alertmanager đang chạy chứ không dùng để kiểm thử định tuyến."
+          - id: "D"
+            answer: "promtool query instant để tra notification log của receiver."
+            explanation: "Sai vì `promtool query instant` gửi truy vấn PromQL tới Prometheus API, không kiểm tra cây route hay log thông báo của Alertmanager."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Sau khi chỉnh cấu hình Alertmanager, cách reload được hỗ trợ là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ sửa file trên đĩa và đợi mọi receiver tự reload tức thì."
+            explanation: "Sai vì Alertmanager không tự động theo dõi file (file watch) để nạp lại cấu hình khi chỉ sửa file trên đĩa."
+          - id: "B"
+            answer: "Gửi SIGHUP hoặc POST tới endpoint /-/reload."
+            explanation: "Đúng vì Alertmanager hỗ trợ nạp lại cấu hình không gián đoạn tiến trình thông qua tín hiệu `SIGHUP` (ví dụ `kill -HUP <pid>`) hoặc gửi yêu cầu HTTP `POST /-/reload`."
+          - id: "C"
+            answer: "Gọi HTTP DELETE tới /api/v2/alerts để cập nhật route tree."
+            explanation: "Sai vì `/api/v2/alerts` là endpoint API dùng để truy vấn hoặc đẩy danh sách cảnh báo, không hỗ trợ HTTP DELETE để reload cấu hình."
+          - id: "D"
+            answer: "Xóa mọi active silence để tiến trình tự phát hiện file mới."
+            explanation: "Sai vì thao tác với silence không kích hoạt việc đọc lại file `alertmanager.yml`."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Trong kiểm thử luồng cảnh báo end-to-end, cần kiểm tra tổ hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đúng receiver, grouping, silence/inhibition và trạng thái resolved."
+            explanation: "Đúng vì kiểm thử toàn trình (E2E) phải xác nhận cả chuỗi xử lý: cảnh báo vào đúng kênh receiver, gom nhóm đúng `group_by`, áp dụng silence/inhibition giảm nhiễu và gửi thông báo resolved khi kết thúc."
+          - id: "B"
+            answer: "Cú pháp file YAML, tốc độ ghi TSDB và số lượng scrape target."
+            explanation: "Sai vì tốc độ ghi TSDB và số lượng scrape target là chỉ số vận hành của Prometheus server, không kiểm chứng được luồng định tuyến và giảm nhiễu của Alertmanager."
+          - id: "C"
+            answer: "Biểu thức PromQL, dung lượng bộ nhớ Prometheus và cấu hình exporter."
+            explanation: "Sai vì nhóm kiểm tra này tập trung vào phía thu thập và đánh giá ở Prometheus/exporter mà bỏ qua toàn bộ quy trình xử lý thông báo trên Alertmanager."
+          - id: "D"
+            answer: "Định dạng template email, quyền đọc file cấu hình và trạng thái kết nối DNS."
+            explanation: "Sai vì chỉ kiểm tra định dạng template, quyền đọc file và DNS chưa đủ để xác nhận logic định tuyến, gom nhóm, ức chế và vòng đời firing/resolved."
+        correctAnswerId: "A"

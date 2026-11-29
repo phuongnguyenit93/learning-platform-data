@@ -1,0 +1,661 @@
+quiz:
+  - groupID: 1
+    groupName: "Nhận diện tài sản, Bối cảnh, Khẩu vị và Đánh giá rủi ro"
+    questions:
+      - index: 0
+        question: "Mục đích chính của inventory tài sản trong đánh giá rủi ro là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi tài sản, chủ sở hữu, giá trị và phụ thuộc."
+            explanation: "Đúng. Asset inventory (danh mục tài sản) là nền tảng của đánh giá rủi ro, ghi nhận tài sản thông tin/hệ thống, chủ sở hữu chịu trách nhiệm, phân loại giá trị/độ nhạy và các phụ thuộc liên quan."
+          - id: "B"
+            answer: "Liệt kê mọi lỗ hổng kỹ thuật đã được quét tự động."
+            explanation: "Sai. Liệt kê lỗ hổng kỹ thuật thuộc quy trình vulnerability scanning/management, không phải mục đích cốt lõi của asset inventory."
+          - id: "C"
+            answer: "Ghi lại các sự cố đã xảy ra trong kỳ báo cáo."
+            explanation: "Sai. Ghi nhận các sự cố đã xảy ra là nhiệm vụ của incident log/register."
+          - id: "D"
+            answer: "Lưu danh sách kiểm soát mà kiểm toán viên đã thử."
+            explanation: "Sai. Danh sách kiểm soát kiểm toán viên đã thử thuộc hồ sơ kiểm toán (audit workpapers)."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi xác định phạm vi đánh giá rủi ro, thông tin nào cần làm rõ trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Danh sách nhân sự sẽ trực tiếp thực hiện kiểm thử."
+            explanation: "Sai. Phân công nhân sự kiểm thử chỉ thực hiện sau khi đã xác định rõ ranh giới phạm vi và tiêu chí đánh giá."
+          - id: "B"
+            answer: "Bối cảnh, mục tiêu, phạm vi và tiêu chí đánh giá."
+            explanation: "Đúng. Theo chuẩn quản trị rủi ro (như ISO 27005 / ISO 31000), bước thiết lập bối cảnh (context establishment) phải làm rõ mục tiêu, phạm vi hệ thống/quy trình, các bên liên quan và tiêu chí chấp nhận/đo lường rủi ro trước tiên."
+          - id: "C"
+            answer: "Ngân sách đã chi cho các biện pháp xử lý trước đây."
+            explanation: "Sai. Ngân sách xử lý trước đây chỉ là thông tin tham khảo tài chính, không định nghĩa phạm vi đánh giá rủi ro hiện tại."
+          - id: "D"
+            answer: "Tên công cụ quét và phiên bản của từng máy chủ."
+            explanation: "Sai. Tên công cụ quét và phiên bản máy chủ là chi tiết kỹ thuật triển khai sau khi đã chốt phạm vi đánh giá."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Risk appetite mô tả điều gì trong quản trị rủi ro?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ngưỡng cảnh báo kỹ thuật của từng công cụ giám sát."
+            explanation: "Sai. Ngưỡng cảnh báo kỹ thuật của công cụ giám sát thuộc vận hành SOC/monitoring, không phải khái niệm chiến lược risk appetite."
+          - id: "B"
+            answer: "Mức thiệt hại tối đa đã xảy ra trong năm tài chính."
+            explanation: "Sai. Thiệt hại tối đa đã xảy ra là số liệu tổn thất quá khứ (loss history), không phải mức độ sẵn sàng chấp nhận rủi ro cho tương lai."
+          - id: "C"
+            answer: "Số lượng lỗ hổng có thể để mở trước kỳ kiểm toán."
+            explanation: "Sai. Số lỗ hổng mở trước kỳ kiểm toán chỉ là một chỉ số vận hành cục bộ, không phản ánh toàn diện risk appetite của tổ chức."
+          - id: "D"
+            answer: "Mức rủi ro sẵn sàng chấp nhận để đạt mục tiêu."
+            explanation: "Đúng. Risk appetite (khẩu vị rủi ro) là tổng lượng và loại rủi ro mà tổ chức sẵn sàng chấp nhận hoặc theo đuổi để đạt được các mục tiêu chiến lược và kinh doanh."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Risk tolerance thường được dùng để diễn đạt điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biên độ quanh mức rủi ro mục tiêu đã chọn."
+            explanation: "Đúng. Risk tolerance (ngưỡng chịu đựng rủi ro) diễn đạt biên độ dao động chấp nhận được xung quanh mức rủi ro mục tiêu/khẩu vị rủi ro đã thiết lập (ví dụ ngưỡng sai lệch cho phép trước khi phải hành động)."
+          - id: "B"
+            answer: "Danh sách rủi ro đã được chuyển giao cho nhà bảo hiểm."
+            explanation: "Sai. Danh sách rủi ro chuyển giao cho bảo hiểm thuộc kế hoạch xử lý rủi ro (risk treatment/transfer), không phải định nghĩa risk tolerance."
+          - id: "C"
+            answer: "Mức rủi ro tổng thể mà hội đồng quản trị mong muốn."
+            explanation: "Sai. Mức rủi ro tổng thể mà hội đồng quản trị mong muốn/chấp nhận chính là risk appetite."
+          - id: "D"
+            answer: "Mức độ trưởng thành của quy trình kiểm soát nội bộ."
+            explanation: "Sai. Mức độ trưởng thành quy trình kiểm soát thuộc mô hình đánh giá năng lực (maturity model), không phải risk tolerance."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Trong một risk scenario, threat và vulnerability khác nhau thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Threat là kiểm soát hiện có; vulnerability là chủ sở hữu."
+            explanation: "Sai. Threat và vulnerability là hai yếu tố tạo nên kịch bản rủi ro, không phải tên gọi của kiểm soát hay chủ sở hữu."
+          - id: "B"
+            answer: "Threat là mức thiệt hại; vulnerability là xác suất xảy ra."
+            explanation: "Sai. Mức thiệt hại là impact và xác suất là likelihood; đây là hai chiều đo lường rủi ro, không phải định nghĩa threat và vulnerability."
+          - id: "C"
+            answer: "Threat là tài sản bị ảnh hưởng; vulnerability là hậu quả."
+            explanation: "Sai. Tài sản bị ảnh hưởng là asset và hậu quả là impact/consequence."
+          - id: "D"
+            answer: "Threat gây hại; vulnerability tạo điều kiện khai thác."
+            explanation: "Đúng. Threat (mối đe dọa) là tác nhân hoặc sự kiện có khả năng gây hại cho tài sản, còn vulnerability (lỗ hổng/điểm yếu) là khiếm khuyết ở tài sản hoặc kiểm soát tạo điều kiện cho threat khai thác."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Một đánh giá định tính thường ước lượng risk level bằng cách kết hợp yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số lượng cảnh báo và thời gian phản hồi trung bình."
+            explanation: "Sai. Số lượng cảnh báo và thời gian phản hồi phản ánh vận hành giám sát, không phải hai trục cơ bản của đánh giá mức rủi ro."
+          - id: "B"
+            answer: "Số lượng tài sản và tổng ngân sách kiểm soát hiện tại."
+            explanation: "Sai. Số lượng tài sản và ngân sách không tự xác định mức độ rủi ro của một kịch bản cụ thể."
+          - id: "C"
+            answer: "Khả năng xảy ra và tác động của kịch bản."
+            explanation: "Đúng. Đánh giá rủi ro định tính ước lượng mức rủi ro (thường biểu diễn qua ma trận Low/Medium/High/Critical) bằng cách kết hợp khả năng xảy ra (likelihood) và mức độ tác động (impact) của kịch bản."
+          - id: "D"
+            answer: "Tuổi của hệ thống và số lần kiểm toán đã hoàn thành."
+            explanation: "Sai. Tuổi hệ thống và số lần kiểm toán không phải hai thông số chuẩn để tính risk level."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Inherent risk được hiểu chính xác nhất là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Rủi ro còn lại sau khi mọi kiểm soát đã vận hành."
+            explanation: "Sai. Rủi ro còn lại sau khi các kiểm soát đã vận hành gọi là residual risk."
+          - id: "B"
+            answer: "Rủi ro đã được chấp nhận bởi người có thẩm quyền."
+            explanation: "Sai. Rủi ro đã được phê duyệt chấp nhận là accepted risk (thường là một dạng quyết định đối với residual risk)."
+          - id: "C"
+            answer: "Rủi ro chỉ phát sinh từ nhà cung cấp bên ngoài."
+            explanation: "Sai. Rủi ro từ nhà cung cấp là third-party/vendor risk, có thể đo ở cả mức inherent lẫn residual."
+          - id: "D"
+            answer: "Rủi ro trước khi tính tác động của kiểm soát."
+            explanation: "Đúng. Inherent risk (rủi ro vốn có) là mức rủi ro tự nhiên gắn với hoạt động hoặc tài sản trước khi tính đến tác động giảm thiểu của các kiểm soát hiện có hoặc dự kiến."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Residual risk phản ánh điều gì sau khi triển khai biện pháp xử lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Rủi ro đã được loại bỏ hoàn toàn khỏi hệ thống."
+            explanation: "Sai. Trong thực tế vận hành hiếm khi loại bỏ hoàn toàn 100% rủi ro; luôn tồn tại một phần rủi ro còn lại."
+          - id: "B"
+            answer: "Mức rủi ro của tài sản trước khi xác định chủ sở hữu."
+            explanation: "Sai. Mức rủi ro trước khi áp dụng kiểm soát là inherent risk."
+          - id: "C"
+            answer: "Rủi ro còn lại sau các kiểm soát và biện pháp."
+            explanation: "Đúng. Residual risk (rủi ro còn lại) là phần rủi ro vẫn tồn tại sau khi tổ chức đã triển khai các biện pháp kiểm soát và xử lý rủi ro."
+          - id: "D"
+            answer: "Tổng rủi ro ban đầu trước khi đánh giá kiểm soát."
+            explanation: "Sai. Tổng rủi ro ban đầu trước khi đánh giá kiểm soát là inherent risk."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Phân định vai trò, Phương án ứng phó và Kiểm soát"
+    questions:
+      - index: 0
+        question: "Vai trò chính của risk owner trong risk register là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Theo dõi rủi ro và quyết định ứng phó."
+            explanation: "Đúng. Risk owner là người chịu trách nhiệm giải trình cuối cùng cho một rủi ro cụ thể: theo dõi diễn biến, lựa chọn phương án ứng phó, phê duyệt hoặc đề xuất leo thang chấp nhận rủi ro."
+          - id: "B"
+            answer: "Phê duyệt mọi khoản thanh toán cho nhà cung cấp."
+            explanation: "Sai. Phê duyệt thanh toán nhà cung cấp thuộc quy trình tài chính/mua sắm, không phải nhiệm vụ chính của risk owner."
+          - id: "C"
+            answer: "Trực tiếp cấu hình mọi biện pháp kỹ thuật liên quan."
+            explanation: "Sai. Cấu hình kỹ thuật các biện pháp thuộc đội ngũ vận hành kỹ thuật hoặc control owner/custodian."
+          - id: "D"
+            answer: "Thực hiện độc lập mọi phép thử kiểm soát nội bộ."
+            explanation: "Sai. Kiểm thử độc lập hiệu quả kiểm soát là vai trò của tuyến kiểm toán nội bộ/đánh giá độc lập, không phải của risk owner."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Control owner thường chịu trách nhiệm chính về việc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác định khẩu vị rủi ro cho toàn bộ tổ chức."
+            explanation: "Sai. Xác định khẩu vị rủi ro toàn tổ chức thuộc thẩm quyền của hội đồng quản trị và ban lãnh đạo cấp cao."
+          - id: "B"
+            answer: "Chấp nhận mọi rủi ro còn lại vượt ngưỡng cho phép."
+            explanation: "Sai. Quyền phê duyệt chấp nhận rủi ro còn lại thuộc về risk owner hoặc cấp lãnh đạo có thẩm quyền tương ứng, không mặc nhiên thuộc control owner."
+          - id: "C"
+            answer: "Vận hành kiểm soát và cung cấp bằng chứng."
+            explanation: "Đúng. Control owner chịu trách nhiệm bảo đảm kiểm soát được thiết kế, duy trì vận hành ổn định hằng ngày và thu thập/cung cấp bằng chứng kiểm soát khi đánh giá hoặc kiểm toán."
+          - id: "D"
+            answer: "Quyết định chiến lược kinh doanh của đơn vị sở hữu."
+            explanation: "Sai. Quyết định chiến lược kinh doanh thuộc lãnh đạo đơn vị nghiệp vụ/ban điều hành."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Bốn lựa chọn xử lý rủi ro phổ biến gồm những phương án nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhận diện, phân loại, chấm điểm và xếp hạng rủi ro."
+            explanation: "Sai. Nhận diện, phân loại, chấm điểm, xếp hạng là các bước của giai đoạn đánh giá rủi ro (risk assessment), chưa phải phương án xử lý."
+          - id: "B"
+            answer: "Phòng ngừa, giám sát, kiểm toán và chứng nhận hệ thống."
+            explanation: "Sai. Phòng ngừa, giám sát, kiểm toán, chứng nhận mô tả phân loại hoạt động kiểm soát và đảm bảo."
+          - id: "C"
+            answer: "Tránh, giảm, chuyển giao hoặc chấp nhận rủi ro."
+            explanation: "Đúng. Bốn chiến lược xử lý rủi ro (risk treatment) kinh điển gồm: Tránh (Avoid), Giảm thiểu (Mitigate/Reduce), Chuyển giao/Chia sẻ (Transfer/Share) và Chấp nhận (Accept)."
+          - id: "D"
+            answer: "Phát hiện, điều tra, báo cáo và đóng sự cố."
+            explanation: "Sai. Phát hiện, điều tra, báo cáo, đóng là các bước của quy trình ứng phó sự cố (incident response)."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi nào việc chấp nhận residual risk được xem là có quản trị?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi nhà cung cấp cam kết sẽ tự chịu mọi tổn thất."
+            explanation: "Sai. Cam kết hợp đồng của nhà cung cấp chỉ là một phần chuyển giao trách nhiệm/tài chính, không tự hợp thức hóa việc chấp nhận rủi ro nội bộ nếu thiếu phê duyệt đúng thẩm quyền."
+          - id: "B"
+            answer: "Khi có phê duyệt đúng thẩm quyền và ghi rõ cơ sở."
+            explanation: "Đúng. Risk acceptance có quản trị bắt buộc phải được người có đúng thẩm quyền (tương ứng mức rủi ro và risk appetite) phê duyệt chính thức, kèm hồ sơ ghi rõ lý do, phạm vi, thời hạn và lịch rà soát lại."
+          - id: "C"
+            answer: "Khi nhóm kỹ thuật đã tạo ticket nhưng chưa xử lý xong."
+            explanation: "Sai. Ticket đang chờ xử lý là công việc khắc phục còn tồn đọng (open remediation), không phải quyết định chấp nhận rủi ro."
+          - id: "D"
+            answer: "Khi rủi ro có điểm số thấp hơn mọi rủi ro khác."
+            explanation: "Sai. Điểm số thấp nhất trong danh sách không tự động đồng nghĩa rủi ro nằm trong khẩu vị hoặc đã được phê duyệt chấp nhận."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Mua bảo hiểm an ninh mạng có ý nghĩa gì trong risk treatment?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Loại bỏ nguyên nhân kỹ thuật và mọi khả năng bị tấn công."
+            explanation: "Sai. Bảo hiểm mạng không sửa lỗ hổng kỹ thuật và không ngăn được kẻ tấn công xâm nhập hệ thống."
+          - id: "B"
+            answer: "Chứng minh tổ chức đã đáp ứng toàn bộ yêu cầu tuân thủ."
+            explanation: "Sai. Có hợp đồng bảo hiểm không thay thế việc đáp ứng các nghĩa vụ pháp lý hay tiêu chuẩn tuân thủ an toàn thông tin."
+          - id: "C"
+            answer: "Chuyển một phần tổn thất tài chính theo hợp đồng."
+            explanation: "Đúng. Cyber insurance là hình thức chuyển giao rủi ro (risk transfer) nhằm san sẻ một phần thiệt hại tài chính (chi phí ứng phó sự cố, gián đoạn kinh doanh, bồi thường) theo phạm vi và giới hạn hợp đồng."
+          - id: "D"
+            answer: "Thay thế trách nhiệm của tổ chức đối với dữ liệu khách hàng."
+            explanation: "Sai. Tổ chức vẫn phải chịu trách nhiệm pháp lý và uy tín đối với dữ liệu khách hàng trước cơ quan quản lý và người dùng."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Biện pháp nào thể hiện risk avoidance rõ nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mua bảo hiểm để bù đắp một phần thiệt hại có thể xảy ra."
+            explanation: "Sai. Mua bảo hiểm là chuyển giao rủi ro (risk transfer), không phải tránh rủi ro."
+          - id: "B"
+            answer: "Chấp nhận rủi ro và theo dõi trong kỳ đánh giá tiếp theo."
+            explanation: "Sai. Chấp nhận rủi ro và theo dõi là chiến lược risk acceptance."
+          - id: "C"
+            answer: "Dừng hoạt động tạo ra rủi ro không thể chấp nhận."
+            explanation: "Đúng. Risk avoidance là loại bỏ hoàn toàn nguyên nhân phát sinh rủi ro bằng cách dừng, hủy bỏ hoặc không tham gia vào hoạt động/tính năng tạo ra rủi ro vượt quá khả năng chấp nhận."
+          - id: "D"
+            answer: "Bổ sung giám sát để phát hiện hoạt động bất thường sớm."
+            explanation: "Sai. Bổ sung giám sát để phát hiện sớm là biện pháp giảm thiểu rủi ro (risk mitigation)."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Risk mitigation hướng tới kết quả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bảo đảm kịch bản rủi ro không thể xảy ra trong tương lai."
+            explanation: "Sai. Kiểm soát giảm thiểu làm thấp đi xác suất hoặc tác động, chứ hiếm khi bảo đảm tuyệt đối 100% rủi ro không bao giờ xảy ra."
+          - id: "B"
+            answer: "Chuyển toàn bộ quyền quyết định rủi ro cho kiểm toán."
+            explanation: "Sai. Kiểm toán đánh giá độc lập chứ không nhận chuyển giao quyền quyết định rủi ro."
+          - id: "C"
+            answer: "Xóa hồ sơ rủi ro khỏi register sau khi có kế hoạch."
+            explanation: "Sai. Chỉ mới có kế hoạch mà chưa triển khai kiểm chứng thì không được phép xóa rủi ro khỏi register."
+          - id: "D"
+            answer: "Giảm khả năng xảy ra, mức tác động hoặc cả hai."
+            explanation: "Đúng. Risk mitigation (giảm thiểu rủi ro) triển khai các kiểm soát kỹ thuật, quy trình hoặc con người nhằm hạ thấp khả năng xảy ra (likelihood), giảm thiểu thiệt hại nếu xảy ra (impact), hoặc cả hai."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Design effectiveness và operating effectiveness của control khác nhau ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một bên đo chi phí; bên kia đo lợi nhuận của kiểm soát."
+            explanation: "Sai. Hiệu quả thiết kế và hiệu quả vận hành đều đánh giá chất lượng bảo vệ của kiểm soát, không đo chi phí hay lợi nhuận."
+          - id: "B"
+            answer: "Một bên đánh giá threat; bên kia xác định asset owner."
+            explanation: "Sai. Cả hai khái niệm đều tập trung vào bản thân control chứ không xác định threat hay asset owner."
+          - id: "C"
+            answer: "Một bên xét thiết kế, bên kia xét vận hành."
+            explanation: "Đúng. Design effectiveness đánh giá xem kiểm soát có được thiết kế đúng cách để giải quyết rủi ro mục tiêu trên lý thuyết hay không, còn operating effectiveness kiểm chứng kiểm soát đó có thực sự chạy nhất quán và đúng quy trình trong thực tế qua thời gian hay không."
+          - id: "D"
+            answer: "Một bên áp dụng cho IT; bên kia chỉ áp dụng cho tài chính."
+            explanation: "Sai. Cả kiểm soát IT lẫn kiểm soát tài chính đều cần đánh giá cả design effectiveness và operating effectiveness."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Kiểm soát preventive, detective và corrective được phân biệt thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phân loại tài sản, tính likelihood và xếp hạng impact."
+            explanation: "Sai. Phân loại tài sản, tính likelihood và xếp hạng impact thuộc quy trình đánh giá rủi ro."
+          - id: "B"
+            answer: "Phê duyệt chính sách, đào tạo nhân viên và lưu bằng chứng."
+            explanation: "Sai. Chính sách, đào tạo và bằng chứng là các thành phần quản trị chứ không phải định nghĩa của bộ ba preventive/detective/corrective."
+          - id: "C"
+            answer: "Giảm chi phí, đo hiệu suất và báo cáo mức tuân thủ."
+            explanation: "Sai. Giảm chi phí, đo hiệu suất và báo cáo tuân thủ không phản ánh thời điểm tác động của kiểm soát đối với sự kiện."
+          - id: "D"
+            answer: "Ngăn ngừa, phát hiện và khắc phục sự kiện."
+            explanation: "Đúng. Dựa theo thời điểm tác động lên sự kiện rủi ro: Preventive (ngăn ngừa trước khi sự kiện xảy ra), Detective (phát hiện khi/sau khi sự kiện diễn ra) và Corrective (khắc phục, phục hồi và ngăn tái diễn sau sự kiện)."
+        correctAnswerId: "D"
+      - index: 9
+        question: "Defense in depth giúp giảm rủi ro bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giảm số lượng kiểm soát để quy trình dễ kiểm toán hơn."
+            explanation: "Sai. Phòng thủ theo chiều sâu bổ sung nhiều lớp bảo vệ độc lập chứ không giảm số lớp kiểm soát xuống một lớp."
+          - id: "B"
+            answer: "Kết hợp nhiều lớp kiểm soát bổ trợ nhau."
+            explanation: "Đúng. Defense in depth kết hợp nhiều lớp kiểm soát độc lập và bổ trợ lẫn nhau (ngăn ngừa, phát hiện, phản ứng ở mạng, danh tính, ứng dụng, dữ liệu) để nếu một lớp bị vượt qua, các lớp sau vẫn chặn hoặc phát hiện được."
+          - id: "C"
+            answer: "Dùng một kiểm soát mạnh nhất thay cho mọi lớp còn lại."
+            explanation: "Sai. Đặt cược vào một kiểm soát duy nhất tạo ra điểm thất bại đơn (single point of failure)."
+          - id: "D"
+            answer: "Tập trung ngân sách vào một điểm kiểm soát duy nhất."
+            explanation: "Sai. Tập trung ngân sách vào một điểm duy nhất trái ngược hoàn toàn với tư duy nhiều lớp của defense in depth."
+        correctAnswerId: "B"
+      - index: 10
+        question: "Khi ánh xạ một yêu cầu chính sách sang control, cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gán một mã kiểm soát rồi coi yêu cầu đã hoàn tất."
+            explanation: "Sai. Chỉ gán một mã kiểm soát trên giấy mà không có người chịu trách nhiệm hay bằng chứng thì không bảo đảm thực thi thực tế."
+          - id: "B"
+            answer: "Chọn công cụ phù hợp mà không cần xác định trách nhiệm."
+            explanation: "Sai. Thiếu chủ sở hữu trách nhiệm khiến kiểm soát bị bỏ mặc khi vận hành hoặc thay đổi hệ thống."
+          - id: "C"
+            answer: "Sao chép nguyên văn yêu cầu vào báo cáo kiểm toán."
+            explanation: "Sai. Sao chép văn bản chính sách vào báo cáo kiểm toán không chứng minh yêu cầu đã được triển khai thành kiểm soát cụ thể."
+          - id: "D"
+            answer: "Gắn yêu cầu với control, owner và bằng chứng."
+            explanation: "Đúng. Ánh xạ chính sách hiệu quả phải liên kết từng yêu cầu với các control cụ thể, chỉ định rõ control owner chịu trách nhiệm và xác định bằng chứng kiểm chứng (evidence) cần thu thập định kỳ."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Chỉ số KRI, Phân tích kịch bản, Nhà cung cấp và Tích hợp rủi ro"
+    questions:
+      - index: 0
+        question: "Key Risk Indicator (KRI) được dùng chủ yếu để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác nhận một kiểm soát đã được thực hiện đúng quy trình."
+            explanation: "Sai. Xác nhận tuân thủ quy trình kiểm soát là kết quả kiểm thử kiểm soát (control testing), không phải chức năng chính của KRI."
+          - id: "B"
+            answer: "Tổng hợp chi phí vận hành của hệ thống trong tháng."
+            explanation: "Sai. Tổng hợp chi phí vận hành thuộc quản lý tài chính/FinOps."
+          - id: "C"
+            answer: "Đo khối lượng công việc hoàn thành của một nhóm."
+            explanation: "Sai. Đo khối lượng công việc hoàn thành là chỉ số hiệu suất/năng suất (KPI)."
+          - id: "D"
+            answer: "Theo dõi tín hiệu về mức phơi nhiễm rủi ro."
+            explanation: "Đúng. KRI (Key Risk Indicator) cung cấp các tín hiệu cảnh báo sớm về sự thay đổi mức độ phơi nhiễm rủi ro (ví dụ tỷ lệ hệ thống quá hạn vá lỗ hổng nghiêm trọng, số ngoại lệ chưa đóng), giúp can thiệp trước khi sự cố xảy ra."
+        correctAnswerId: "D"
+      - index: 1
+        question: "KPI khác KRI ở điểm trọng tâm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "KPI đo hiệu suất; KRI theo dõi phơi nhiễm."
+            explanation: "Đúng. KPI (Key Performance Indicator) đo lường hiệu quả đạt mục tiêu hoạt động/hiệu suất của quy trình hoặc dịch vụ, trong khi KRI (Key Risk Indicator) theo dõi xu hướng gia tăng phơi nhiễm rủi ro và cảnh báo sớm khi tiến gần ngưỡng khẩu vị rủi ro."
+          - id: "B"
+            answer: "KPI là chỉ số định tính; KRI luôn là chỉ số định lượng."
+            explanation: "Sai. Cả KPI lẫn KRI đều thường được biểu diễn bằng các chỉ số định lượng cụ thể."
+          - id: "C"
+            answer: "KPI chỉ dùng cho tài chính; KRI chỉ dùng cho kỹ thuật."
+            explanation: "Sai. Cả tài chính, vận hành lẫn an ninh kỹ thuật đều sử dụng đồng thời KPI và KRI."
+          - id: "D"
+            answer: "KPI đo rủi ro còn lại; KRI đo tiến độ dự án."
+            explanation: "Sai. Đo tiến độ dự án là KPI, còn theo dõi rủi ro còn lại/phơi nhiễm là KRI (thứ tự trong câu bị đảo ngược)."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Một KRI vượt ngưỡng cảnh báo đã định trước thì hành động nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa chỉ số khỏi dashboard để tránh báo động lặp lại."
+            explanation: "Sai. Xóa chỉ số để tránh cảnh báo là che giấu vấn đề và phá vỡ hệ thống cảnh báo sớm."
+          - id: "B"
+            answer: "Tự động chấp nhận rủi ro cho đến kỳ rà soát kế tiếp."
+            explanation: "Sai. Tự động chấp nhận khi rủi ro đang vượt ngưỡng cảnh báo đi ngược hoàn toàn mục đích của KRI."
+          - id: "C"
+            answer: "Đánh giá và escalation theo ngưỡng đã đặt."
+            explanation: "Đúng. Khi KRI chạm hoặc vượt ngưỡng (amber/red threshold), phải kích hoạt rà soát nguyên nhân gốc và leo thang (escalation) tới risk owner/lãnh đạo theo quy trình định trước để điều chỉnh biện pháp xử lý."
+          - id: "D"
+            answer: "Đóng risk item vì chỉ số đã được ghi nhận đầy đủ."
+            explanation: "Sai. Ghi nhận chỉ số vượt ngưỡng là lúc rủi ro đang tăng lên cần hành động, tuyệt đối không phải lý do đóng risk item."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Scenario analysis hữu ích nhất trong trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đánh giá tác động từ kịch bản hợp lý chưa xảy ra."
+            explanation: "Đúng. Scenario analysis (phân tích kịch bản) giúp mô phỏng và đánh giá tác động tiềm tàng cũng như độ sẵn sàng ứng phó trước các sự kiện nghiêm trọng hợp lý nhưng chưa có nhiều dữ liệu lịch sử nội bộ (như ransomware toàn diện hay sập nhà cung cấp cloud)."
+          - id: "B"
+            answer: "Chứng minh một sự cố cụ thể chắc chắn sẽ xảy ra."
+            explanation: "Sai. Phân tích kịch bản đánh giá giả định 'nếu xảy ra' để chuẩn bị kiểm soát, không chứng minh chắc chắn sự cố sẽ xảy ra."
+          - id: "C"
+            answer: "Xác định chính xác mọi xác suất với độ tin cậy tuyệt đối."
+            explanation: "Sai. Kịch bản tương lai luôn có độ bất định nên không cho ra xác suất chính xác tuyệt đối."
+          - id: "D"
+            answer: "Thay thế toàn bộ dữ liệu lịch sử bằng một dự báo duy nhất."
+            explanation: "Sai. Dữ liệu lịch sử vẫn là nguồn tham chiếu quan trọng bổ trợ cho phân tích kịch bản, không bị thay thế hoàn toàn."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Business Impact Analysis (BIA) chủ yếu giúp xác định điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mức độ tuân thủ của từng nhà cung cấp theo hợp đồng."
+            explanation: "Sai. Đánh giá tuân thủ hợp đồng của nhà cung cấp là vendor assessment/audit."
+          - id: "B"
+            answer: "Danh sách lỗ hổng kỹ thuật cần vá trong từng máy chủ."
+            explanation: "Sai. Danh sách lỗ hổng từng máy chủ thuộc quản lý lỗ hổng kỹ thuật."
+          - id: "C"
+            answer: "Xác định quy trình trọng yếu và ưu tiên phục hồi."
+            explanation: "Đúng. Business Impact Analysis (BIA) xác định các quy trình nghiệp vụ cốt lõi, đánh giá thiệt hại khi gián đoạn theo thời gian và thiết lập thứ tự ưu tiên cùng mục tiêu phục hồi (RTO, RPO, MTPD)."
+          - id: "D"
+            answer: "Khẩu vị rủi ro cho mọi khoản đầu tư trong tổ chức."
+            explanation: "Sai. Thiết lập khẩu vị rủi ro đầu tư là quyết định quản trị chiến lược cấp hội đồng quản trị."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Due diligence với nhà cung cấp trước khi ký hợp đồng nên tập trung vào đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đánh giá kiểm soát, dữ liệu, phụ thuộc và rủi ro."
+            explanation: "Đúng. Security due diligence trước hợp đồng cần thẩm định thiết kế kiểm soát bảo mật của nhà cung cấp, loại dữ liệu họ xử lý, mức độ phụ thuộc chuỗi cung ứng (fourth-party) và các rủi ro pháp lý/vận hành để đưa vào điều khoản hợp đồng."
+          - id: "B"
+            answer: "Kiểm tra bảng giá dịch vụ và thời hạn thanh toán."
+            explanation: "Sai. Chỉ xem giá và thanh toán bỏ qua toàn bộ rủi ro bảo mật dữ liệu và gián đoạn dịch vụ."
+          - id: "C"
+            answer: "Xác nhận nhà cung cấp có chứng chỉ quảng bá phù hợp."
+            explanation: "Sai. Chứng chỉ mang tính quảng bá hoặc phạm vi chứng nhận không bao phủ dịch vụ sắp mua không bảo đảm an toàn."
+          - id: "D"
+            answer: "Xem xét số lượng nhân viên hỗ trợ kỹ thuật của họ."
+            explanation: "Sai. Quy mô nhân sự hỗ trợ không phản ánh chất lượng kiểm soát bảo mật và bảo vệ dữ liệu của nhà cung cấp."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Vì sao third-party risk cần được theo dõi sau khi ký hợp đồng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vì kiểm soát, dịch vụ và mức phơi nhiễm có thể đổi."
+            explanation: "Đúng. Sau khi ký hợp đồng, kiến trúc nhà cung cấp, nhà thầu phụ (sub-processors), hiệu quả kiểm soát và bối cảnh đe dọa liên tục thay đổi, nên cần giám sát định kỳ và theo sự kiện (continuous/periodic monitoring)."
+          - id: "B"
+            answer: "Vì mọi nhà cung cấp đều tự động trở thành risk owner."
+            explanation: "Sai. Doanh nghiệp thuê dịch vụ vẫn là bên chịu trách nhiệm giải trình (risk owner) đối với dữ liệu và dịch vụ của khách hàng mình, không chuyển hết sang nhà cung cấp."
+          - id: "C"
+            answer: "Vì hợp đồng thay đổi hằng ngày dù không có sự kiện mới."
+            explanation: "Sai. Hợp đồng không tự đổi hằng ngày, mà chính môi trường vận hành, lỗ hổng và tình trạng bảo mật thực tế mới biến động."
+          - id: "D"
+            answer: "Vì đánh giá ban đầu không có giá trị pháp lý sau ký kết."
+            explanation: "Sai. Đánh giá ban đầu có giá trị tại thời điểm ký kết, nhưng thông tin đó sẽ nhanh chóng lỗi thời theo thời gian."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Risk aggregation giúp lãnh đạo hiểu điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số lượng kiểm soát đã triển khai tại từng phòng ban."
+            explanation: "Sai. Đếm số lượng kiểm soát từng phòng ban không cho biết tổng mức độ phơi nhiễm rủi ro của toàn tổ chức."
+          - id: "B"
+            answer: "Danh sách từng lỗ hổng tách rời không có quan hệ."
+            explanation: "Sai. Xem các lỗ hổng tách rời là cách tiếp cận rời rạc, trái ngược với mục tiêu tổng hợp của risk aggregation."
+          - id: "C"
+            answer: "Mức độ hoàn thành của mọi ticket kỹ thuật trong quý."
+            explanation: "Sai. Tỷ lệ đóng ticket kỹ thuật là chỉ số vận hành công việc, không phải bức tranh rủi ro tổng thể."
+          - id: "D"
+            answer: "Tổng thể rủi ro và tương tác giữa các risk item."
+            explanation: "Đúng. Risk aggregation tổng hợp nhiều rủi ro đơn lẻ theo đơn vị, tài sản hoặc mục tiêu kinh doanh để lãnh đạo nhìn thấy tổng mức phơi nhiễm thực tế và tác động cộng hưởng/tương quan giữa các rủi ro."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Risk concentration xuất hiện khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một tài sản có nhiều owner cùng chịu trách nhiệm."
+            explanation: "Sai. Một tài sản có nhiều owner dễ gây chồng chéo trách nhiệm, không phải định nghĩa của risk concentration."
+          - id: "B"
+            answer: "Các dịch vụ cùng phụ thuộc một nhà cung cấp chung."
+            explanation: "Đúng. Risk concentration (tập trung rủi ro) phát sinh khi nhiều quy trình/dịch vụ trọng yếu cùng phụ thuộc vào một điểm chung duy nhất (một nhà cung cấp cloud, một thư viện lõi, một trung tâm dữ liệu), làm tăng bán kính sụp đổ đồng loạt khi điểm đó gặp sự cố."
+          - id: "C"
+            answer: "Một rủi ro có nhiều phương án xử lý độc lập."
+            explanation: "Sai. Có nhiều phương án xử lý độc lập giúp tăng khả năng dự phòng chứ không gây tập trung rủi ro."
+          - id: "D"
+            answer: "Một kiểm soát được kiểm thử bởi nhiều kiểm toán viên."
+            explanation: "Sai. Nhiều kiểm toán viên cùng kiểm thử một kiểm soát không tạo ra risk concentration."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Ngoại lệ rủi ro, Chính sách, Bằng chứng kiểm toán và Báo cáo"
+    questions:
+      - index: 0
+        question: "Một risk exception hợp lệ nên có thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phạm vi, lý do, owner, hạn và phê duyệt."
+            explanation: "Đúng. Hồ sơ ngoại lệ rủi ro (risk exception) hợp lệ phải ghi rõ phạm vi áp dụng, lý do nghiệp vụ/kỹ thuật, kiểm soát bù đắp (compensating controls), chủ sở hữu chịu trách nhiệm, ngày hết hạn cụ thể (time-bound) và chữ ký phê duyệt đúng thẩm quyền."
+          - id: "B"
+            answer: "Mô tả ngắn gọn kiểm soát chưa triển khai trong hệ thống."
+            explanation: "Sai. Chỉ mô tả kiểm soát thiếu mà không có lý do, thời hạn và người phê duyệt thì không có tính ràng buộc quản trị."
+          - id: "C"
+            answer: "Cam kết miệng rằng rủi ro sẽ được xử lý sau."
+            explanation: "Sai. Cam kết miệng không có vết kiểm toán, không có thời hạn và dễ bị lãng quên."
+          - id: "D"
+            answer: "Tên người yêu cầu và ngày tạo ticket trên hệ thống."
+            explanation: "Sai. Tên người yêu cầu và ngày tạo ticket chỉ là thông tin hành chính tối thiểu, không thể hiện sự thẩm định và phê duyệt rủi ro."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi residual risk vượt risk appetite, tổ chức nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển trách nhiệm sang kiểm toán nội bộ mà không báo cáo."
+            explanation: "Sai. Kiểm toán nội bộ đóng vai trò đánh giá độc lập (tuyến 3), không phải nơi nhận chuyển trách nhiệm điều hành rủi ro."
+          - id: "B"
+            answer: "Escalate tới cấp có thẩm quyền quyết định."
+            explanation: "Đúng. Khi residual risk vượt quá ngưỡng risk appetite đã ban hành, phải escalate lên cấp lãnh đạo/ủy ban có thẩm quyền để quyết định bổ sung ngân sách/kiểm soát giảm rủi ro, dừng hoạt động hoặc cấp ngoại lệ chính thức ở cấp cao."
+          - id: "C"
+            answer: "Đổi nhãn mức độ rủi ro để đưa về vùng chấp nhận."
+            explanation: "Sai. Sửa nhãn đánh giá cho nhẹ đi để hợp thức hóa số liệu là hành vi thao túng báo cáo rủi ro cực kỳ nguy hiểm."
+          - id: "D"
+            answer: "Giữ nguyên trạng thái vì risk owner đã ký xác nhận."
+            explanation: "Sai. Risk owner ở cấp thấp không có quyền tự chấp nhận rủi ro vượt khẩu vị chung của toàn tổ chức nếu chưa được cấp trên phê duyệt."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Một policy an toàn thông tin nên được quản trị theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ lưu bản PDF cuối cùng trên một thư mục dùng chung."
+            explanation: "Sai. Chỉ lưu PDF tĩnh trên thư mục chung thiếu theo dõi phiên bản, luồng phê duyệt và trách nhiệm cập nhật định kỳ."
+          - id: "B"
+            answer: "Để mỗi nhóm tự sửa bản riêng mà không cần kiểm soát."
+            explanation: "Sai. Mỗi nhóm tự sửa riêng sẽ phá vỡ tính nhất quán quản trị và chuẩn tuân thủ chung của tổ chức."
+          - id: "C"
+            answer: "Chỉ cập nhật khi xảy ra sự cố nghiêm trọng đã xác nhận."
+            explanation: "Sai. Chờ sự cố nghiêm trọng mới sửa chính sách khiến chính sách luôn lạc hậu trước công nghệ và mối đe dọa mới."
+          - id: "D"
+            answer: "Có owner, phê duyệt, phiên bản và lịch rà soát."
+            explanation: "Đúng. Quản trị vòng đời policy chuẩn yêu cầu xác định rõ policy owner, quy trình phê duyệt cấp thẩm quyền, quản lý phiên bản (versioning), truyền thông áp dụng và lịch rà soát định kỳ (ví dụ hằng năm hoặc khi có thay đổi lớn)."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Bằng chứng kiểm soát phục vụ kiểm toán nên có đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Được tạo sau kiểm toán theo mô tả từ người thực hiện."
+            explanation: "Sai. Tự dựng lại bằng chứng sau khi kiểm toán yêu cầu làm mất tính khách quan và có thể cấu thành giả mạo hồ sơ kiểm toán."
+          - id: "B"
+            answer: "Có nguồn gốc, thời điểm, phạm vi, khả năng kiểm chứng."
+            explanation: "Đúng. Bằng chứng kiểm soát đáng tin cậy (audit-ready evidence) phải truy xuất được nguồn gốc hệ thống tạo ra, có dấu thời gian (timestamp), nêu rõ phạm vi/quần thể đối tượng và cho phép kiểm toán viên kiểm chứng độc lập lại kết quả."
+          - id: "C"
+            answer: "Là nhận xét miệng của control owner về hiệu quả kiểm soát."
+            explanation: "Sai. Lời khẳng định miệng của control owner không đủ tính khách quan làm bằng chứng kiểm toán độc lập."
+          - id: "D"
+            answer: "Chỉ là ảnh chụp màn hình không ghi hệ thống hoặc ngày."
+            explanation: "Sai. Ảnh chụp màn hình trơ trọi thiếu tên hệ thống, URL/nguồn và ngày chụp không chứng minh được phạm vi và thời điểm hiệu lực."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Một phương pháp đánh giá rủi ro nhất quán cần bảo đảm điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ dùng số liệu định lượng dù dữ liệu không đủ tin cậy."
+            explanation: "Sai. Ép dùng số liệu định lượng khi thiếu dữ liệu tin cậy chỉ tạo ra các con số chính xác giả tạo (false precision)."
+          - id: "B"
+            answer: "Thang đo likelihood và impact được định nghĩa rõ."
+            explanation: "Đúng. Tính nhất quán giữa các nhóm và các kỳ đánh giá đòi hỏi phải định nghĩa rõ ràng, chuẩn hóa các bậc thang đo `likelihood` và `impact` (kèm tiêu chí định tính/định lượng tham chiếu cụ thể)."
+          - id: "C"
+            answer: "Mọi nhóm phải dùng cùng một công cụ kỹ thuật để quét."
+            explanation: "Sai. Các hệ thống khác nhau (cloud, mạng, ứng dụng) cần công cụ quét phù hợp, miễn là kết quả đầu vào được quy đổi về chung một thang đánh giá rủi ro."
+          - id: "D"
+            answer: "Mỗi risk owner tự chọn thang điểm theo cảm nhận cá nhân."
+            explanation: "Sai. Mỗi người tự chọn thang điểm theo cảm tính khiến risk register không thể so sánh, xếp hạng ưu tiên hay tổng hợp ở cấp tổ chức."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi hệ thống thay đổi kiến trúc hoặc nhà cung cấp, cần làm gì với risk assessment?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đánh giá lại kịch bản và giả định đã đổi."
+            explanation: "Đúng. Đánh giá rủi ro không phải hoạt động một lần mà gắn với quản lý thay đổi (change management): khi kiến trúc, luồng dữ liệu hoặc nhà cung cấp thay đổi, phải rà soát lại các giả định, bề mặt tấn công và kịch bản rủi ro bị ảnh hưởng."
+          - id: "B"
+            answer: "Giữ nguyên kết quả cũ đến kỳ kiểm toán hằng năm."
+            explanation: "Sai. Chờ đến kỳ kiểm toán hằng năm để lộ khoảng trống rủi ro kéo dài trong suốt thời gian hệ thống mới đã vận hành."
+          - id: "C"
+            answer: "Chỉ cập nhật sơ đồ kiến trúc, không xem lại risk register."
+            explanation: "Sai. Chỉ sửa sơ đồ kiến trúc mà bỏ qua risk register khiến danh sách rủi ro và kiểm soát hiện hành không còn phản ánh thực tế."
+          - id: "D"
+            answer: "Xóa các rủi ro cũ và tạo register mới không cần đối chiếu."
+            explanation: "Sai. Xóa sạch lịch sử rủi ro cũ mà không đối chiếu làm mất dấu vết kế thừa, các ngoại lệ đang mở và tiến độ khắc phục trước đó."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Đáp ứng một yêu cầu compliance có đồng nghĩa rủi ro đã được loại bỏ không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có; chứng nhận còn hiệu lực chứng minh hệ thống an toàn."
+            explanation: "Sai. Chứng nhận tuân thủ chỉ xác nhận tổ chức đáp ứng một tập yêu cầu tối thiểu tại thời điểm đánh giá, không đồng nghĩa an toàn tuyệt đối."
+          - id: "B"
+            answer: "Không; compliance không loại bỏ mọi rủi ro."
+            explanation: "Đúng. Compliance (tuân thủ chuẩn mực/luật định) là đường cơ sở (baseline) cần thiết, nhưng không bao phủ hết mọi threat đặc thù của doanh nghiệp và không loại bỏ hoàn toàn residual risk."
+          - id: "C"
+            answer: "Không; compliance chỉ liên quan tài chính và pháp lý."
+            explanation: "Sai. Tuân thủ an toàn thông tin bao hàm cả kỹ thuật, vận hành, quy trình chứ không chỉ tài chính và pháp lý."
+          - id: "D"
+            answer: "Có; mọi yêu cầu tuân thủ đều bao phủ toàn bộ threat."
+            explanation: "Sai. Không có khung tuân thủ nào có thể lường trước toàn bộ mối đe dọa mới nổi hoặc đặc thù nghiệp vụ riêng của từng tổ chức."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Báo cáo rủi ro cho hội đồng quản trị nên ưu tiên nội dung nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số lượng ticket đã đóng mà không gắn với mục tiêu kinh doanh."
+            explanation: "Sai. Số lượng ticket đóng rời rạc thiếu ngữ cảnh mục tiêu kinh doanh và mức độ rủi ro không giúp hội đồng quản trị ra quyết định chiến lược."
+          - id: "B"
+            answer: "Xu hướng, mức vượt appetite, tác động, quyết định."
+            explanation: "Đúng. Báo cáo rủi ro cấp hội đồng quản trị cần cô đọng ở tầm chiến lược: xu hướng rủi ro trọng yếu theo thời gian, các khu vực đang vượt khẩu vị rủi ro, tác động kinh doanh tiềm tàng và các quyết định/ngân sách cần phê duyệt."
+          - id: "C"
+            answer: "Danh sách đầy đủ mọi cảnh báo kỹ thuật trong ngày."
+            explanation: "Sai. Danh sách toàn bộ cảnh báo kỹ thuật hằng ngày quá nhiễu và không phù hợp cho cấp quản trị điều hành."
+          - id: "D"
+            answer: "Chi tiết cấu hình của từng control trên mỗi máy chủ."
+            explanation: "Sai. Chi tiết cấu hình từng máy chủ thuộc tầng vận hành kỹ thuật, không phải thông tin ưu tiên trong báo cáo hội đồng quản trị."
+        correctAnswerId: "B"

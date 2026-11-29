@@ -1,0 +1,742 @@
+quiz:
+  - groupID: 1
+    groupName: "Tổng quan Observability và 4 Tín hiệu Cốt lõi"
+    questions:
+      - index: 0
+        question: "Observability khác với chỉ kiểm tra health check định kỳ ở điểm cốt lõi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phát hiện process còn phản hồi qua một endpoint kiểm tra đơn lẻ."
+            explanation: "Sai vì chỉ thăm dò một endpoint `/health` để xem tiến trình còn sống hay không là monitoring kiểm tra trạng thái cơ bản, chưa giúp lý giải nguyên nhân các lỗi mới phát sinh bên trong hệ thống."
+          - id: "B"
+            answer: "Suy luận trạng thái nội bộ từ nhiều tín hiệu của hệ thống."
+            explanation: "Đúng vì bản chất của observability (khả năng quan sát) là đánh giá và suy luận được trạng thái nội bộ phức tạp của hệ thống chỉ từ các đầu ra bên ngoài (metrics, logs, traces, profiles) mà không cần sửa hay deploy lại code."
+          - id: "C"
+            answer: "Đếm số lần container được Kubernetes khởi động lại trên node."
+            explanation: "Sai vì chỉ đếm số lần restart container là một chỉ số đơn lẻ phản ánh triệu chứng bên ngoài chứ không giải thích được trạng thái nội bộ hay nguyên nhân gốc rễ."
+          - id: "D"
+            answer: "Tổng hợp số lượng máy chủ đang bật trong từng môi trường."
+            explanation: "Sai vì kiểm kê số lượng máy chủ đang bật chỉ cho biết thông tin hạ tầng ở bề mặt, không giúp lý giải hành vi hoặc sự cố trong ứng dụng."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Trong bộ tín hiệu observability, metrics phù hợp nhất để lưu thông tin gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sự kiện chi tiết từng dòng gắn với message và request."
+            explanation: "Sai vì sự kiện rời rạc chi tiết kèm thông điệp văn bản hoặc JSON thuộc về tín hiệu logs, không phải metrics."
+          - id: "B"
+            answer: "Cây các span mô tả đường đi qua nhiều dịch vụ."
+            explanation: "Sai vì mô tả hành trình yêu cầu qua nhiều microservice bằng cây span là nhiệm vụ của distributed tracing."
+          - id: "C"
+            answer: "Mẫu stack trace thể hiện CPU tiêu thụ trong hàm."
+            explanation: "Sai vì lấy mẫu stack trace cấp hàm để phân tích tiêu thụ CPU hay bộ nhớ thuộc về continuous profiling."
+          - id: "D"
+            answer: "Chuỗi số liệu theo thời gian để theo dõi xu hướng."
+            explanation: "Đúng vì metrics là các giá trị số tổng hợp theo dấu thời gian (time series), tối ưu chi phí lưu trữ và tính toán nhanh để vẽ biểu đồ xu hướng, thiết lập SLO và kích hoạt cảnh báo."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi điều tra một lần request bị từ chối với lỗi cụ thể, logs có ưu thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cung cấp phân phối latency của mọi request trong cả cụm."
+            explanation: "Sai vì thống kê phân phối độ trễ tổng hợp toàn cụm là điểm mạnh của metrics dạng histogram, không phải từng dòng log."
+          - id: "B"
+            answer: "Cung cấp sự kiện và ngữ cảnh chi tiết tại thời điểm lỗi."
+            explanation: "Đúng vì log ghi nhận bản ghi rời rạc với thông điệp lỗi, stack trace, mã lỗi nghiệp vụ và các trường ngữ cảnh tại đúng thời điểm một request bị từ chối."
+          - id: "C"
+            answer: "Cung cấp flame graph CPU của toàn bộ process đang chạy."
+            explanation: "Sai vì flame graph mức CPU của tiến trình được tạo ra từ dữ liệu profiling chứ không phải logs."
+          - id: "D"
+            answer: "Cung cấp tỷ lệ thành công tổng hợp theo khoảng một giờ."
+            explanation: "Sai vì tính toán tỷ lệ thành công gộp theo cửa sổ thời gian hiệu quả hơn nhiều khi dùng metrics."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Distributed trace giúp trả lời câu hỏi nào trong hệ microservices?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "CPU của mọi thread tiêu thụ bao nhiêu chu kỳ mỗi ngày."
+            explanation: "Sai vì đo chu kỳ CPU theo từng thread trong tiến trình là công việc của profiler hoặc hệ điều hành, không phải distributed trace."
+          - id: "B"
+            answer: "Số lỗi tích lũy toàn hệ qua nhiều tuần triển khai."
+            explanation: "Sai vì theo dõi tổng số lỗi tích lũy dài hạn nhiều tuần là thế mạnh của metrics trong TSDB, trong khi trace thường được lấy mẫu và lưu ngắn hạn."
+          - id: "C"
+            answer: "Request đi qua những span nào và thời gian ở từng đoạn."
+            explanation: "Đúng vì distributed trace liên kết các span cha-con xuyên suốt nhiều service theo một `trace_id`, cho thấy luồng gọi, thứ tự phụ thuộc và độ trễ đóng góp của từng chặng."
+          - id: "D"
+            answer: "File cấu hình nào đã bị thay đổi giữa hai bản release."
+            explanation: "Sai vì kiểm tra thay đổi tệp cấu hình giữa các bản phát hành thuộc về quản lý cấu hình/GitOps và audit log triển khai."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Continuous profiling thường cung cấp góc nhìn nào về ứng dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Những client nào tạo nhiều mã HTTP 429 theo thời gian."
+            explanation: "Sai vì thống kê mã HTTP 429 theo client thuộc về access logs hoặc metrics gateway/proxy."
+          - id: "B"
+            answer: "Những request nào có trace ID giống nhau giữa dịch vụ."
+            explanation: "Sai vì đối chiếu `trace_id` xuyên suốt các dịch vụ là vai trò của distributed tracing và logs có liên kết ngữ cảnh."
+          - id: "C"
+            answer: "Những hàm và stack sử dụng CPU hoặc bộ nhớ nhiều nhất."
+            explanation: "Đúng vì continuous profiling lấy mẫu call stack định kỳ với chi phí thấp trên production, giúp chỉ rõ hàm hoặc đoạn mã nào đang ngốn CPU, cấp phát heap hoặc bị nghẽn lock."
+          - id: "D"
+            answer: "Những host nào đang có số lượng kết nối TCP lớn nhất."
+            explanation: "Sai vì số lượng kết nối TCP đang mở theo host thuộc về metrics hạ tầng/mạng (như node_exporter hoặc proxy stats)."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Thiết kế Metrics, Mô hình RED/USE và Cardinality"
+    questions:
+      - index: 0
+        question: "Metric dạng Counter thường thích hợp để ghi nhận loại dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số kết nối đang mở có thể lên xuống từng giây."
+            explanation: "Sai vì số kết nối đang mở có thể vừa tăng vừa giảm tại các thời điểm khác nhau nên phải dùng Gauge, không dùng Counter."
+          - id: "B"
+            answer: "Tổng số request đã xử lý, chỉ tăng trừ lúc reset."
+            explanation: "Đúng vì Counter là bộ đếm tích lũy đơn điệu tăng theo thời gian (chỉ quay về 0 khi tiến trình khởi động lại), rất phù hợp để đếm tổng số request, số lỗi hoặc số byte đã truyền."
+          - id: "C"
+            answer: "Dung lượng RAM khả dụng thay đổi cả tăng lẫn giảm."
+            explanation: "Sai vì dung lượng bộ nhớ khả dụng dao động tăng giảm liên tục nên thuộc kiểu Gauge."
+          - id: "D"
+            answer: "Nhiệt độ CPU biến đổi liên tục theo thời gian."
+            explanation: "Sai vì nhiệt độ CPU là giá trị tức thời có thể tăng hoặc giảm, cần biểu diễn bằng Gauge."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Metric dạng Gauge có đặc điểm nào cần lưu ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giá trị có thể tăng hoặc giảm như số kết nối hiện tại."
+            explanation: "Đúng vì Gauge biểu diễn ảnh chụp tức thời của một đại lượng có thể tăng lên hoặc giảm xuống bất kỳ lúc nào, chẳng hạn độ dài hàng đợi, mức sử dụng RAM hay số kết nối đang mở."
+          - id: "B"
+            answer: "Giá trị chỉ tăng và không bao giờ giảm khi process sống."
+            explanation: "Sai vì tính chất chỉ tăng đơn điệu khi tiến trình còn sống là định nghĩa của Counter, không phải Gauge."
+          - id: "C"
+            answer: "Giá trị luôn biểu diễn tỷ lệ thành công qua một phút."
+            explanation: "Sai vì tỷ lệ thành công trong một phút thường là kết quả tính toán bằng hàm truy vấn trên các Counter chứ không phải bản chất cố định của kiểu Gauge."
+          - id: "D"
+            answer: "Giá trị luôn là tổng số sự kiện tính từ lúc boot."
+            explanation: "Sai vì tổng số sự kiện tích lũy từ lúc khởi động là đặc điểm của Counter."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Vì sao dùng `rate()` trên Counter request thường hữu ích hơn số tích lũy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khôi phục từng log request đã bị xoá khỏi hệ thống ghi log."
+            explanation: "Sai vì `rate()` chỉ tính tốc độ thay đổi trên chuỗi số Counter, không lưu hay khôi phục nội dung dòng log."
+          - id: "B"
+            answer: "Ước tính tốc độ phát sinh request trong một cửa sổ thời gian."
+            explanation: "Đúng vì số tích lũy phụ thuộc vào thời gian tiến trình đã chạy, trong khi `rate()` tính tốc độ trung bình mỗi giây trong khoảng cửa sổ chọn và tự động bù trừ khi Counter bị reset."
+          - id: "C"
+            answer: "Loại bỏ hoàn toàn nhu cầu lưu timestamp của từng sample."
+            explanation: "Sai vì `rate()` bắt buộc phải dựa vào hiệu số thời gian (timestamp) giữa các sample trong cửa sổ để tính tốc độ trên mỗi giây."
+          - id: "D"
+            answer: "Biến số request tích lũy thành thời gian xử lý của một span."
+            explanation: "Sai vì `rate()` trên bộ đếm request cho kết quả là thông lượng (requests/giây), không đo độ trễ của một span."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Histogram latency giúp ích gì khi theo dõi hiệu năng nhiều instance?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ riêng toàn bộ body của mỗi request trong từng bucket."
+            explanation: "Sai vì histogram chỉ đếm số lượng quan sát rơi vào các ngưỡng bucket định sẵn (cùng `_sum` và `_count`), không lưu payload body."
+          - id: "B"
+            answer: "Thay thế trace context khi một request đi qua nhiều service."
+            explanation: "Sai vì histogram là kiểu metric tổng hợp độ trễ, không truyền ngữ cảnh gọi xuyên dịch vụ như trace context."
+          - id: "C"
+            answer: "Đảm bảo latency p99 bằng trung bình các p99 của từng pod."
+            explanation: "Sai về mặt toán học vì trung bình của các phân vị p99 từng Pod không bằng p99 chung của toàn tập request."
+          - id: "D"
+            answer: "Gom phân phối qua bucket để ước lượng quantile tổng hợp."
+            explanation: "Đúng vì các bucket có cùng ranh giới giữa các instance có thể cộng gộp lại theo chiều ngang (`sum by (le)`), sau đó dùng hàm như `histogram_quantile()` để ước lượng p95/p99 toàn dịch vụ."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Vì sao không nên lấy trung bình p99 của từng Pod để suy ra p99 toàn hệ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quantile toàn hệ luôn bằng p99 của Pod có throughput thấp nhất."
+            explanation: "Sai vì p99 toàn hệ phụ thuộc vào phân phối gộp có trọng số theo lưu lượng của tất cả Pod, không phải lúc nào cũng bằng Pod có lưu lượng thấp nhất."
+          - id: "B"
+            answer: "Mỗi Pod thường chỉ ghi nhận request thành công khi đo quantile."
+            explanation: "Sai vì việc đo độ trễ có thể áp dụng cho cả request thành công lẫn lỗi tùy cấu hình, không phải lý do toán học khiến trung bình p99 bị sai."
+          - id: "C"
+            answer: "p99 toàn hệ luôn bằng trung bình latency của tất cả request."
+            explanation: "Sai vì p99 là ngưỡng mà 99% request nhanh hơn, thường lớn hơn rất nhiều so với giá trị trung bình khi phân phối lệch phải."
+          - id: "D"
+            answer: "Quantile riêng lẻ không cộng gộp chính xác bằng phép trung bình."
+            explanation: "Đúng vì phân vị (quantile) là thống kê phi tuyến tính và không có trọng số lưu lượng giữa các Pod; muốn tổng hợp chính xác phải gộp các bucket của histogram hoặc tính trực tiếp trên toàn bộ mẫu."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Nhóm chỉ số RED cho dịch vụ HTTP thường gồm những gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "RAM, Entropy và Disk I/O của hệ điều hành."
+            explanation: "Sai vì RAM và Disk I/O thuộc lớp tài nguyên hạ tầng chứ không phải bộ chỉ số hướng request của mô hình RED."
+          - id: "B"
+            answer: "Retries, Events và Deployments của pipeline."
+            explanation: "Sai vì đây không phải ba trụ cột chuẩn của phương pháp RED cho dịch vụ nhận request."
+          - id: "C"
+            answer: "Rate, Errors và Duration của các request dịch vụ."
+            explanation: "Đúng vì phương pháp RED (của Tom Wilkie) tập trung vào ba góc nhìn trải nghiệm dịch vụ: lưu lượng request mỗi giây (Rate), tỷ lệ lỗi (Errors) và phân phối độ trễ (Duration)."
+          - id: "D"
+            answer: "Requests, Endpoints và Dependencies của API."
+            explanation: "Sai vì chữ viết tắt RED đại diện cho Rate, Errors, Duration chứ không phải Requests, Endpoints, Dependencies."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Mô hình USE thích hợp để kiểm tra tài nguyên theo ba góc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Uptime, Security và Efficiency của ứng dụng."
+            explanation: "Sai vì Uptime, Security, Efficiency không phải ba tiêu chí của phương pháp USE (Brendan Gregg)."
+          - id: "B"
+            answer: "Users, Sessions và Events của trình duyệt."
+            explanation: "Sai vì đây là các khái niệm phân tích hành vi người dùng phía frontend chứ không phải đánh giá tài nguyên phần cứng/hệ thống."
+          - id: "C"
+            answer: "Updates, Signals và Exceptions của service."
+            explanation: "Sai vì phương pháp USE dùng cho từng tài nguyên (CPU, RAM, disk, network, thread pool) theo ba trục Utilization, Saturation, Errors."
+          - id: "D"
+            answer: "Utilization, Saturation, Errors của tài nguyên."
+            explanation: "Đúng vì phương pháp USE kiểm tra nhanh nút cổ chai tài nguyên dựa trên mức độ bận (Utilization), lượng công việc phải xếp hàng chờ (Saturation) và số lỗi phát sinh (Errors)."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Gán `user_id` khác nhau cho mỗi series HTTP request có rủi ro gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Làm histogram tự động hợp nhất hết các giá trị user_id."
+            explanation: "Sai vì TSDB coi mỗi giá trị nhãn `user_id` khác nhau là một time series độc lập chứ không tự động gộp lại."
+          - id: "B"
+            answer: "Giảm độ phân giải metric xuống một sample mỗi ngày."
+            explanation: "Sai vì tần suất lấy mẫu vẫn tuân theo `scrape_interval`, không tự giảm xuống mỗi ngày."
+          - id: "C"
+            answer: "Tăng cardinality nhãn và chi phí lưu trữ hoặc truy vấn."
+            explanation: "Đúng vì `user_id` là nhãn không giới hạn tập giá trị (high cardinality); mỗi `user_id` mới sinh thêm hàng loạt time series riêng trong bộ nhớ TSDB, gây bùng nổ RAM, chậm truy vấn và đội chi phí lưu trữ."
+          - id: "D"
+            answer: "Buộc Collector chuyển toàn bộ metric thành log dạng text."
+            explanation: "Sai vì Collector vẫn xuất dữ liệu dưới dạng metric chứ không tự chuyển đổi sang log text khi cardinality tăng."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Nhãn nào phù hợp hơn cho metric lỗi HTTP có cardinality giới hạn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`request_id` duy nhất của mỗi lần gọi vào endpoint."
+            explanation: "Sai vì `request_id` thay đổi theo từng request riêng lẻ nên tạo ra cardinality vô hạn, làm sập TSDB."
+          - id: "B"
+            answer: "`session_token` của từng người dùng đang đăng nhập."
+            explanation: "Sai vì `session_token` vừa có cardinality rất lớn theo số phiên người dùng vừa làm lộ thông tin xác thực nhạy cảm vào metric."
+          - id: "C"
+            answer: "`raw_url` có query string mang dữ liệu riêng từng lần."
+            explanation: "Sai vì query string và ID động trong `raw_url` làm số lượng chuỗi thời gian phình to không kiểm soát; cần chuẩn hóa thành route template như `/orders/:id`."
+          - id: "D"
+            answer: "`status_class` với các nhóm như `2xx`, `4xx`, `5xx`."
+            explanation: "Đúng vì tập giá trị `status_class` rất nhỏ và cố định (chỉ vài giá trị), giúp kiểm soát chặt cardinality trong khi vẫn phân loại rõ lỗi phía client và server."
+        correctAnswerId: "D"
+      - index: 9
+        question: "Khi process restart làm Counter về 0, truy vấn tốc độ cần xử lý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa tất cả sample trước restart để đảm bảo không lệch."
+            explanation: "Sai vì dữ liệu trước lúc restart vẫn là lịch sử hợp lệ trong TSDB và không cần xóa bỏ."
+          - id: "B"
+            answer: "Nhận diện reset Counter thay vì coi đó là lượng request âm."
+            explanation: "Đúng vì khi giá trị mẫu sau nhỏ hơn mẫu trước, các hàm như `rate()` hay `increase()` trong Prometheus nhận diện đây là sự kiện reset về 0 và cộng dồn phần tăng mới một cách chính xác."
+          - id: "C"
+            answer: "Chuyển Counter thành Gauge không cần phân tích reset."
+            explanation: "Sai vì nếu coi là Gauge và lấy hiệu số trực tiếp sẽ ra tốc độ âm sai lệch mỗi khi ứng dụng khởi động lại."
+          - id: "D"
+            answer: "Coi giá trị reset là request thất bại của toàn hệ."
+            explanation: "Sai vì việc Counter quay về 0 khi restart chỉ là đặc tính vòng đời tiến trình, không đại diện cho số request thất bại."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Structured Logging và Liên kết Ngữ cảnh"
+    questions:
+      - index: 0
+        question: "Structured logging với JSON thường hữu ích hơn log text tự do vì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Log JSON tự động bảo đảm không thể chứa dữ liệu nhạy cảm."
+            explanation: "Sai vì định dạng JSON không tự lọc mật khẩu hay PII; ứng dụng hoặc Collector vẫn phải chủ động che/xóa các trường nhạy cảm."
+          - id: "B"
+            answer: "Log JSON giúp lọc và tổng hợp dễ dàng qua các trường như service, level và trace_id."
+            explanation: "Đúng vì dữ liệu cặp khóa-giá trị có cấu trúc cho phép hệ thống log (Loki, Elasticsearch, OpenSearch...) đánh chỉ mục, lọc chính xác theo `service`, `level`, `trace_id` và thống kê nhanh mà không cần viết regex phức tạp."
+          - id: "C"
+            answer: "Log JSON tự động sinh trace xuyên dịch vụ không cần context."
+            explanation: "Sai vì việc nối kết trace qua nhiều microservice vẫn đòi hỏi cơ chế tạo và truyền tiếp trace context qua giao thức mạng."
+          - id: "D"
+            answer: "Log JSON luôn ít chi phí hơn mọi loại metric time series."
+            explanation: "Sai vì log JSON lặp lại tên khóa trên từng dòng sự kiện nên thường tốn dung lượng lưu trữ và băng thông hơn nhiều so với metrics tổng hợp."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Một log event ở level ERROR nên được dùng khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi có lỗi cần điều tra, kèm ngữ cảnh và mức tác động."
+            explanation: "Đúng vì mức `ERROR` dành cho các sự cố bất thường khiến một tác vụ hoặc yêu cầu không thể hoàn thành như kỳ vọng, cần đính kèm mã lỗi, `trace_id` và ngữ cảnh để kỹ sư phân tích."
+          - id: "B"
+            answer: "Khi ghi mọi request thành công để lập biểu đồ throughput."
+            explanation: "Sai vì ghi log `ERROR` cho các request thành công sẽ làm sai lệch cảnh báo và làm nhiễu hoàn toàn log lỗi thật; request thành công nên đo bằng metrics hoặc log ở mức `INFO`/`DEBUG` có kiểm soát."
+          - id: "C"
+            answer: "Khi ghi định kỳ mọi giá trị Gauge mỗi giây trong service."
+            explanation: "Sai vì các thông số số học định kỳ nên xuất ra hệ thống metrics thay vì đẩy vào log mức `ERROR`."
+          - id: "D"
+            answer: "Khi mô tả hoạt động bình thường không cần xem xét gì thêm."
+            explanation: "Sai vì thông tin hoạt động bình thường thuộc về mức `INFO` hoặc `DEBUG`, dùng `ERROR` sẽ gây báo động giả."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Thông tin nào nên tránh ghi trực tiếp trong log sản xuất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Token đăng nhập, mật khẩu hoặc dữ liệu riêng tư thô."
+            explanation: "Đúng vì ghi thông tin bí mật (JWT, API key, mật khẩu) hoặc PII thô (số thẻ, CCCD) vào log tập trung tạo ra rủi ro rò rỉ dữ liệu nghiêm trọng và vi phạm tuân thủ bảo mật."
+          - id: "B"
+            answer: "Trace ID được tạo theo quy tắc không chứa thông tin mật."
+            explanation: "Sai vì `trace_id` là mã định danh ngẫu nhiên vô hại và cực kỳ cần thiết trong log sản xuất để liên kết sang hệ thống tracing."
+          - id: "C"
+            answer: "Tên service và phiên bản release dùng để đối chiếu lỗi."
+            explanation: "Sai vì tên dịch vụ và phiên bản triển khai là metadata chuẩn giúp khoanh vùng nhanh sự cố sau mỗi đợt release."
+          - id: "D"
+            answer: "HTTP status cùng thời gian xử lý của request đã hoàn tất."
+            explanation: "Sai vì mã trạng thái HTTP và độ trễ xử lý là thông tin kỹ thuật an toàn và hữu ích cho việc chẩn đoán."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Để nối log cùng một request qua nhiều service, cần duy trì gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một request ID mới không liên quan ở từng service."
+            explanation: "Sai vì nếu mỗi dịch vụ tự sinh một ID độc lập không liên kết với ID từ caller thì không thể ghép nối log của cùng một giao dịch xuyên suốt hệ thống."
+          - id: "B"
+            answer: "Giá trị CPU giống nhau trên mọi instance xử lý."
+            explanation: "Sai vì mức sử dụng CPU của máy chủ không giúp nhận diện hay liên kết các dòng log thuộc về cùng một request."
+          - id: "C"
+            answer: "Correlation ID hoặc trace ID nhất quán trong các bước."
+            explanation: "Đúng vì khi tất cả dịch vụ đọc và truyền tiếp cùng một `trace_id` (hoặc `correlation_id`) qua header rồi in vào mọi dòng log, ta có thể truy vấn toàn bộ chuỗi sự kiện của request đó chỉ với một bộ lọc."
+          - id: "D"
+            answer: "Một timestamp tuyệt đối giống hệt nhau ở mọi dòng log."
+            explanation: "Sai vì mỗi bước xử lý ở các service xảy ra nối tiếp nhau theo thời gian và đồng hồ giữa các máy chủ có thể lệch nhẹ, không bao giờ có cùng một timestamp tuyệt đối."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Distributed Tracing, Sampling và Exemplar"
+    questions:
+      - index: 0
+        question: "Trong distributed tracing, span thường đại diện cho điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Toàn bộ những metric thuộc cùng một namespace Kubernetes."
+            explanation: "Sai vì span mô tả một đơn vị thao tác thực thi trong một request cụ thể, không phải tập hợp metric của cả namespace."
+          - id: "B"
+            answer: "Một dòng log text hoàn chỉnh của mọi server đang chạy."
+            explanation: "Sai vì span có cấu trúc thời gian bắt đầu/kết thúc và quan hệ cha-con trong cây trace chứ không phải một dòng log text thô."
+          - id: "C"
+            answer: "Một thao tác có thời gian bắt đầu, kết thúc và thuộc tính."
+            explanation: "Đúng vì theo chuẩn OpenTelemetry, mỗi `span` đại diện cho một công việc cụ thể (như một HTTP call, truy vấn DB, RPC) với tên thao tác, `startTime`, `endTime`, `attributes`, `events` và liên kết `parent_span_id`."
+          - id: "D"
+            answer: "Một đợt deploy chứa tất cả commit của ứng dụng trong ngày."
+            explanation: "Sai vì span gắn với từng thao tác runtime của một yêu cầu, không phải bản ghi đợt phát hành mã nguồn."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Trace ID và Span ID khác nhau thế nào trong một distributed trace?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trace ID chỉ nhận diện Pod; Span ID chỉ nhận diện namespace."
+            explanation: "Sai vì cả Trace ID và Span ID đều định danh cho luồng thực thi request phân tán chứ không phải tài nguyên hạ tầng Pod hay namespace."
+          - id: "B"
+            answer: "Trace ID liên kết toàn trace; Span ID nhận diện từng span."
+            explanation: "Đúng vì mọi span phát sinh trong cùng một yêu cầu đầu-cuối dùng chung một `Trace ID`, còn mỗi bước xử lý riêng lẻ sở hữu một `Span ID` duy nhất và trỏ về `Parent Span ID` của bước gọi nó."
+          - id: "C"
+            answer: "Trace ID luôn thay ở mỗi service; Span ID giữ nguyên toàn bộ."
+            explanation: "Sai vì hoàn toàn ngược lại: `Trace ID` phải được giữ nguyên xuyên suốt toàn bộ hành trình qua các service, còn mỗi service/thao tác tạo ra `Span ID` mới."
+          - id: "D"
+            answer: "Trace ID dùng cho metric; Span ID dùng riêng cho CPU profile."
+            explanation: "Sai vì cả hai đều là thành phần định danh cốt lõi thuộc `SpanContext` trong distributed tracing."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Vì sao cần truyền trace context qua HTTP header hoặc metadata RPC?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để giảm TTL DNS của mọi request truyền qua service mesh."
+            explanation: "Sai vì header trace context (như W3C `traceparent`) phục vụ theo dõi ngữ cảnh ứng dụng, không ảnh hưởng tới cấu hình TTL của DNS."
+          - id: "B"
+            answer: "Để buộc mọi RPC chạy cùng luồng CPU với lời gọi trước."
+            explanation: "Sai vì các dịch vụ chạy trên các tiến trình và máy chủ khác nhau hoàn toàn độc lập về luồng CPU."
+          - id: "C"
+            answer: "Để span tại dịch vụ kế tiếp liên hệ đúng trace đang chạy."
+            explanation: "Đúng vì khi dịch vụ đích trích xuất `trace_id`, `parent_span_id` và cờ lấy mẫu từ header mạng, span mới tạo ra tại dịch vụ đó mới gắn được làm span con trong đúng cây trace ban đầu."
+          - id: "D"
+            answer: "Để loại bỏ hoàn toàn nhu cầu lấy mẫu trace ở backend."
+            explanation: "Sai vì truyền ngữ cảnh giúp giữ tính liên tục của cây trace chứ không xóa bỏ bài toán kiểm soát dung lượng bằng sampling."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Đâu là khác biệt giữa head sampling và tail sampling cho traces?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Head luôn giữ request lỗi; tail luôn chỉ giữ request nhanh."
+            explanation: "Sai vì head sampling quyết định ngay từ đầu khi chưa biết kết quả cuối cùng có lỗi hay chậm hay không, ngược lại tail sampling mới cho phép lọc giữ lại các trace lỗi hoặc chậm."
+          - id: "B"
+            answer: "Head dùng profiler CPU; tail dùng histogram latency."
+            explanation: "Sai vì cả hai đều là chiến lược lấy mẫu distributed trace chứ không dùng profiler hay histogram làm cơ chế phân biệt."
+          - id: "C"
+            answer: "Head quyết định sớm; tail quyết định sau khi có dữ liệu."
+            explanation: "Đúng vì head sampling quyết định giữ hay bỏ ngay tại điểm khởi tạo root span (nhẹ nhưng có thể bỏ lỡ lỗi xảy ra ở bước sau), còn tail sampling gom toàn bộ các span của trace tại Collector rồi mới quyết định giữ lại dựa trên lỗi hoặc độ trễ thực tế."
+          - id: "D"
+            answer: "Head chỉ áp dụng log; tail chỉ áp dụng Gauge trong metric."
+            explanation: "Sai vì head và tail sampling là thuật ngữ đặc trưng cho chiến lược thu thập distributed traces."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi tăng tỷ lệ lấy mẫu traces, đánh đổi điển hình là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giảm số lượng request đi qua gateway ở tầng dữ liệu mạng."
+            explanation: "Sai vì thay đổi tỷ lệ lấy mẫu telemetry không làm giảm lượng truy cập thực tế của người dùng qua gateway."
+          - id: "B"
+            answer: "Thêm dữ liệu điều tra và tốn nhiều tài nguyên lưu trữ."
+            explanation: "Đúng vì giữ lại nhiều trace hơn giúp tăng xác suất bắt được các lỗi hiếm gặp khi điều tra, nhưng đồng thời làm tăng chi phí CPU xử lý, băng thông xuất telemetry và dung lượng lưu trữ backend."
+          - id: "C"
+            answer: "Loại bỏ nhu cầu instrument ứng dụng và propagate trace."
+            explanation: "Sai vì dù lấy mẫu ở tỷ lệ 100%, ứng dụng vẫn bắt buộc phải được instrument và truyền ngữ cảnh qua các dịch vụ."
+          - id: "D"
+            answer: "Giảm dung lượng log mà không đổi cấu hình của logging."
+            explanation: "Sai vì tăng tỷ lệ lấy mẫu trace không tự động làm giảm lượng log được ứng dụng ghi ra."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Exemplar gắn với metric latency thường hỗ trợ điều tra bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Liên kết điểm đo hoặc bucket với trace mẫu có liên quan."
+            explanation: "Đúng vì exemplar đính kèm một `trace_id` (và `span_id`) cụ thể vào một điểm đo metric hoặc bucket histogram tăng vọt, cho phép kỹ sư nhảy trực tiếp từ biểu đồ độ trễ trên dashboard sang trace chi tiết của đúng request bị chậm."
+          - id: "B"
+            answer: "Thay toàn bộ trace storage bằng một giá trị latency trung bình."
+            explanation: "Sai vì exemplar chỉ là cầu nối tham chiếu tới trace đang nằm trong trace storage chứ không thay thế hệ thống lưu trace."
+          - id: "C"
+            answer: "Làm Counter biến thành Gauge mà không mất nhãn hiện có."
+            explanation: "Sai vì exemplar là metadata bổ sung trên sample metric, không làm thay đổi kiểu dữ liệu Counter hay Gauge."
+          - id: "D"
+            answer: "Thay đổi timeout của upstream dựa vào một điểm đo chậm."
+            explanation: "Sai vì exemplar phục vụ quan sát và điều tra nguyên nhân, không tự động điều chỉnh cấu hình timeout mạng."
+        correctAnswerId: "A"
+  - groupID: 5
+    groupName: "Thu thập Telemetry với OpenTelemetry"
+    questions:
+      - index: 0
+        question: "OpenTelemetry SDK trong ứng dụng thường dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Điều phối tất cả Pod thay cho Kubernetes scheduler."
+            explanation: "Sai vì OpenTelemetry SDK là thư viện nhúng trong mã ứng dụng để thu thập dữ liệu quan sát, không liên quan đến lập lịch Pod trong Kubernetes."
+          - id: "B"
+            answer: "Tạo và phát telemetry từ mã đã được instrument."
+            explanation: "Đúng vì OpenTelemetry SDK triển khai các giao diện API OpenTelemetry trong từng ngôn ngữ, thu nhận spans/metrics/logs từ code (thủ công hoặc auto-instrumentation), gom batch và xuất ra ngoài (thường qua OTLP)."
+          - id: "C"
+            answer: "Tự thiết lập database phân tích log trên mọi node."
+            explanation: "Sai vì SDK chỉ phát dữ liệu telemetry tới Collector hoặc backend chứ không cài đặt hay vận hành cơ sở dữ liệu lưu log."
+          - id: "D"
+            answer: "Thay thế toàn bộ endpoint mạng của reverse proxy."
+            explanation: "Sai vì SDK nằm trong tiến trình ứng dụng để tạo tín hiệu đo lường, không đảm nhận định tuyến lưu lượng thay reverse proxy."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Trong OpenTelemetry Collector, ba nhóm thành phần pipeline thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Receivers nhận, processors xử lý, exporters gửi."
+            explanation: "Đúng vì một pipeline trong OpenTelemetry Collector được cấu hình theo luồng chuẩn: `receivers` tiếp nhận dữ liệu (OTLP, Prometheus, syslog...), `processors` lọc/gom batch/che dữ liệu mật và `exporters` đẩy sang các hệ thống lưu trữ đích."
+          - id: "B"
+            answer: "Resolvers nhận, schedulers xử lý và routers gửi."
+            explanation: "Sai vì đây không phải tên ba thành phần cốt lõi trong kiến trúc pipeline của OpenTelemetry Collector."
+          - id: "C"
+            answer: "Reporters nhận, serializers xử lý và loaders gửi."
+            explanation: "Sai vì OpenTelemetry Collector chuẩn hóa pipeline bằng ba khái niệm `receivers`, `processors` và `exporters` (cùng `connectors`/`extensions` hỗ trợ)."
+          - id: "D"
+            answer: "Readers nhận, publishers xử lý và indexes gửi."
+            explanation: "Sai vì đây không phải tên thành phần cấu hình trong file YAML của OpenTelemetry Collector."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Vì sao nên thêm resource attributes như `service.name` vào telemetry?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để thay giao thức RPC thành HTTP trên toàn bộ ứng dụng."
+            explanation: "Sai vì resource attributes là siêu dữ liệu mô tả nguồn phát telemetry, không thay đổi giao thức truyền tải RPC của ứng dụng."
+          - id: "B"
+            answer: "Để đảm bảo mọi sample có timestamp giống hệt nhau."
+            explanation: "Sai vì `service.name` giúp định danh dịch vụ phát sinh dữ liệu chứ không đồng bộ hóa dấu thời gian của mẫu."
+          - id: "C"
+            answer: "Để tự mã hóa mọi trace payload không cần xác thực."
+            explanation: "Sai vì mã hóa đường truyền dùng TLS ở exporter/receiver, không phải tác dụng của thuộc tính `service.name`."
+          - id: "D"
+            answer: "Để phân nhóm telemetry nhất quán theo từng service."
+            explanation: "Đúng vì chuẩn ngữ nghĩa OpenTelemetry dùng `service.name` (cùng `service.version`, `deployment.environment`) để liên kết nhất quán metrics, logs và traces của cùng một dịch vụ trên mọi backend phân tích."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Nếu Collector bị nghẽn khi backend telemetry chậm, điều gì cần quan sát?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kích thước queue, số lần retry, dữ liệu bị drop và tải tài nguyên."
+            explanation: "Đúng vì khi backend đích bị chậm tạo áp lực ngược (backpressure), hàng đợi gửi (`otelcol_exporter_queue_size`) đầy lên, tăng retry/failed items (`otelcol_exporter_send_failed_spans`), kích hoạt `memory_limiter` làm rơi dữ liệu và tăng CPU/RAM của Collector."
+          - id: "B"
+            answer: "Tỷ lệ cache hit của DNS nội bộ và bảng định tuyến của ingress."
+            explanation: "Sai vì những chỉ số mạng chung này không phản ánh trực tiếp tình trạng nghẽn hàng đợi hay rơi dữ liệu bên trong pipeline Collector."
+          - id: "C"
+            answer: "Số lượng certificate trong trust store và thời hạn chứng chỉ TLS."
+            explanation: "Sai vì lỗi chứng chỉ TLS sẽ làm hỏng hoàn toàn kết nối ngay lập tức chứ không đặc trưng cho hiện tượng nghẽn hàng đợi do backend chậm."
+          - id: "D"
+            answer: "Tổng dung lượng image container và số lượng Pod đã hoàn tất job."
+            explanation: "Sai vì kích thước image và trạng thái các Job không cho thấy tình trạng quá tải bộ đệm hay rớt dữ liệu trong Collector."
+        correctAnswerId: "A"
+  - groupID: 6
+    groupName: "SLI, SLO, Error Budget và Cảnh báo"
+    questions:
+      - index: 0
+        question: "SLI cho availability của API có thể được xác định theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tổng số Pod đang chạy bất kể request có lỗi."
+            explanation: "Sai vì các Pod vẫn có thể ở trạng thái Running nhưng trả lỗi 500 hàng loạt cho người dùng, nên số Pod không đo được tính khả dụng thực tế của API."
+          - id: "B"
+            answer: "Thời gian trung bình người dùng mở trang dashboard."
+            explanation: "Sai vì thời gian mở dashboard nội bộ không liên quan đến tỷ lệ phục vụ thành công các yêu cầu API của người dùng."
+          - id: "C"
+            answer: "Số lượt deploy thành công trong kho mã nguồn."
+            explanation: "Sai vì số lượt phát hành phản ánh tần suất CI/CD chứ không phải chỉ số đo chất lượng phục vụ (Service Level Indicator) của API."
+          - id: "D"
+            answer: "Tỷ lệ request hợp lệ đáp ứng tiêu chí thành công."
+            explanation: "Đúng vì theo định nghĩa chuẩn SRE, SLI tính khả dụng được biểu diễn bằng tỷ số `số sự kiện tốt / tổng số sự kiện hợp lệ` (ví dụ request không trả 5xx trên tổng số request hợp lệ)."
+        correctAnswerId: "D"
+      - index: 1
+        question: "SLO 99,9% request thành công trong 30 ngày nói lên điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tối đa 0,1% request đo được phép không thành công."
+            explanation: "Đúng vì với mục tiêu độ tin cậy 99,9% trong cửa sổ 30 ngày, phần sai lệch tối đa được phép (error budget) là `100% - 99,9% = 0,1%` trên tổng số request hợp lệ."
+          - id: "B"
+            answer: "Mục tiêu mọi request có latency dưới đúng 0,1 giây."
+            explanation: "Sai vì con số 99,9% request thành công là SLO cho tỷ lệ thành công (availability), không quy định ngưỡng độ trễ 0,1 giây."
+          - id: "C"
+            answer: "Mục tiêu tổng số request phải tăng ít nhất 99,9%."
+            explanation: "Sai vì SLO đặt mục tiêu về độ tin cậy chất lượng dịch vụ, không phải chỉ tiêu tăng trưởng lưu lượng người dùng."
+          - id: "D"
+            answer: "Mục tiêu uptime của từng máy chủ đều phải là 100%."
+            explanation: "Sai vì hệ thống phân tán cho phép bảo trì/lỗi từng máy chủ riêng lẻ miễn sao dịch vụ tổng thể vẫn đạt 99,9% request thành công."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Error budget trong quản trị SLO được hiểu thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tổng dung lượng ổ đĩa dành riêng cho access log."
+            explanation: "Sai vì dung lượng lưu trữ log là bài toán tài nguyên hạ tầng, không phải khái niệm error budget trong SRE."
+          - id: "B"
+            answer: "Số lượng exception tối đa một Pod được phép ghi."
+            explanation: "Sai vì error budget được tính trên tỷ lệ sự cố ảnh hưởng SLI người dùng trong cửa sổ đánh giá SLO, không đếm theo số dòng exception của một Pod."
+          - id: "C"
+            answer: "Khoản ngân sách mua thêm máy chủ để tăng throughput."
+            explanation: "Sai vì error budget là hạn mức rủi ro độ tin cậy chứ không phải ngân sách tài chính mua phần cứng."
+          - id: "D"
+            answer: "Phần sai lệch được phép so với mục tiêu độ tin cậy."
+            explanation: "Đúng vì error budget (`100% - SLO`) là quỹ lỗi/gián đoạn tối đa chấp nhận được trong kỳ đánh giá, giúp cân bằng giữa tốc độ ra tính năng mới và việc ưu tiên công việc gia cố độ ổn định."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Vì sao cảnh báo theo burn rate của error budget thường hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cảnh báo mọi log WARN kể cả khi người dùng không bị ảnh hưởng."
+            explanation: "Sai vì báo động theo mọi log WARN gây quá tải nhiễu (alert fatigue), đi ngược lại mục tiêu của cảnh báo dựa trên SLO."
+          - id: "B"
+            answer: "Phát hiện tốc độ tiêu hao ngân sách lỗi vượt ngưỡng."
+            explanation: "Đúng vì burn rate đo tốc độ đốt error budget nhanh gấp bao nhiêu lần mức bình thường (ví dụ burn rate = 14,4 sẽ đốt sạch ngân sách 30 ngày trong ~50 giờ), giúp báo động sớm khi lỗi ảnh hưởng nghiêm trọng đến SLO."
+          - id: "C"
+            answer: "Đếm mọi request thành công để luôn giữ tỷ lệ alert cố định."
+            explanation: "Sai vì burn rate phản ánh mức độ nghiêm trọng của sự cố đang tiêu hao quỹ lỗi chứ không nhằm giữ tỷ lệ cảnh báo cố định."
+          - id: "D"
+            answer: "Phát hiện duy nhất tình trạng ổ đĩa sắp hết dung lượng."
+            explanation: "Sai vì cảnh báo burn rate áp dụng trực tiếp cho các SLI dịch vụ (availability, latency), không phải chỉ để theo dõi dung lượng ổ đĩa."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Dùng cửa sổ ngắn và dài cùng lúc khi cảnh báo SLO giúp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bắt lỗi nhanh nhưng giảm nhiễu từ biến động ngắn hạn."
+            explanation: "Đúng vì điều kiện đa cửa sổ (multi-window burn rate, ví dụ 1h VÀ 5m cùng vượt ngưỡng) đảm bảo sự cố vừa mới xảy ra đủ nghiêm trọng để báo động nhanh, đồng thời tránh báo giả khi lỗi đã tự hết hoặc chỉ là gai nhiễu ngắn."
+          - id: "B"
+            answer: "Bỏ qua mọi sự cố kéo dài hơn một lần scrape metrics."
+            explanation: "Sai vì mục đích của đa cửa sổ là phát hiện kịp thời sự cố thật sự nghiêm trọng chứ không bỏ qua các sự cố kéo dài."
+          - id: "C"
+            answer: "Đảm bảo tất cả cảnh báo đều chỉ kích hoạt sau một tháng."
+            explanation: "Sai vì nếu chờ hết cả tháng mới cảnh báo thì error budget đã cạn sạch từ lâu và không thể ứng phó sự cố kịp thời."
+          - id: "D"
+            answer: "Tự phân tích root cause mà không cần logs hoặc traces."
+            explanation: "Sai vì cảnh báo SLO chỉ báo hiệu triệu chứng tác động người dùng, vẫn cần logs/traces/profiles để tìm nguyên nhân gốc rễ."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Cảnh báo nào có xu hướng gắn trực tiếp với tác động người dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một Pod từng restart nhưng toàn bộ request vẫn tốt."
+            explanation: "Sai vì nếu hệ thống tự phục hồi và mọi request của người dùng đều thành công bình thường thì đây là cảnh báo nguyên nhân nội bộ không cần đánh thức on-call."
+          - id: "B"
+            answer: "Số lượng container image cũ còn nằm trên worker node."
+            explanation: "Sai vì rác container image trên node là việc bảo trì dọn dẹp hạ tầng, không trực tiếp gây lỗi cho người dùng cuối."
+          - id: "C"
+            answer: "Một dòng log DEBUG được ghi khi ứng dụng khởi động."
+            explanation: "Sai vì log DEBUG lúc khởi động là thông tin chẩn đoán thông thường, không phản ánh sự cố tác động tới người dùng."
+          - id: "D"
+            answer: "Tỷ lệ lỗi API vượt SLO trong một khoảng thời gian."
+            explanation: "Đúng vì tỷ lệ lỗi API tăng cao trực tiếp đồng nghĩa người dùng thật đang gặp thất bại khi gọi dịch vụ, cần ưu tiên ứng phó sự cố ngay (symptom-based alerting)."
+        correctAnswerId: "D"
+  - groupID: 7
+    groupName: "Dashboard, Điều tra Sự cố và Quản trị Telemetry"
+    questions:
+      - index: 0
+        question: "Dashboard dành cho on-call nên ưu tiên nhóm thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Traffic, error rate, latency, saturation, mốc deploy."
+            explanation: "Đúng vì khi ứng phó sự cố, kỹ sư cần thấy ngay các tín hiệu vàng (lưu lượng, lỗi, độ trễ, độ bão hòa tài nguyên) đặt cạnh các đường đánh dấu release/deploy để nhanh chóng khoanh vùng tác động và thay đổi gần nhất."
+          - id: "B"
+            answer: "Tên từng session người dùng và toàn bộ request body."
+            explanation: "Sai vì hiển thị dữ liệu phiên và request body thô lên dashboard vừa gây quá tải không nhìn ra xu hướng vừa làm lộ dữ liệu nhạy cảm."
+          - id: "C"
+            answer: "Số lượt đăng nhập trang dashboard và lịch sử đổi mật khẩu quản trị."
+            explanation: "Sai vì đây là dữ liệu kiểm toán truy cập công cụ giám sát, không giúp chẩn đoán sự cố của dịch vụ production."
+          - id: "D"
+            answer: "Thông số CPU và dung lượng đĩa của một Pod đơn lẻ trong cụm."
+            explanation: "Sai vì chỉ nhìn tài nguyên phần cứng của một Pod đơn lẻ dễ bỏ sót lỗi ứng dụng, phụ thuộc mạng hay vấn đề trên các dịch vụ khác."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi p99 latency tăng nhưng trung bình gần như không đổi, nên suy ra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không có request nào bị chậm vì giá trị trung bình ổn."
+            explanation: "Sai vì giá trị trung bình dễ che khuất một nhóm nhỏ (1%) các request bị chậm rất nặng ở phần đuôi phân phối."
+          - id: "B"
+            answer: "Độ trễ đo được chắc chắn do trình duyệt dùng DNS cũ."
+            explanation: "Sai vì độ trễ đuôi tăng có thể do nhiều nguyên nhân như GC pause, nghẽn DB lock, cache miss hoặc retry ở backend chứ không thể kết luận ngay do DNS trình duyệt."
+          - id: "C"
+            answer: "Đuôi phân phối có request chậm dù trung bình vẫn ổn."
+            explanation: "Đúng vì p99 tăng vọt trong khi mean/p50 giữ nguyên cho thấy phần lớn request vẫn nhanh nhưng 1% request chậm nhất (long-tail latency) đang gặp bất thường nặng, cần lọc trace chậm để điều tra."
+          - id: "D"
+            answer: "Phần lớn request đã chuyển sang một protocol mới."
+            explanation: "Sai vì nếu phần lớn request thay đổi cách xử lý gây chậm thì cả giá trị trung bình và p50 cũng sẽ biến động theo."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Muốn tìm nguyên nhân độ trễ tăng sau release, thứ tự điều tra nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa toàn bộ dashboard trước để tránh bias khi điều tra."
+            explanation: "Sai vì xóa dashboard làm mất toàn bộ công cụ quan sát trực quan đang cần thiết trong lúc xử lý sự cố."
+          - id: "B"
+            answer: "Khởi động lại tất cả Pod trước khi chụp dữ liệu hoạt động."
+            explanation: "Sai vì khởi động lại hàng loạt trước khi thu thập bằng chứng sẽ làm mất trạng thái lỗi (memory leak, deadlock, profile) và có thể gây gián đoạn diện rộng."
+          - id: "C"
+            answer: "Tăng timeout toàn hệ rồi mặc định lỗi đã được giải quyết."
+            explanation: "Sai vì tăng timeout chỉ che dấu triệu chứng tạm thời thậm chí làm cạn kiệt thread pool nhanh hơn mà không xử lý nguyên nhân làm chậm."
+          - id: "D"
+            answer: "Xem SLI, mốc deploy, trace chậm rồi log liên quan."
+            explanation: "Đúng vì quy trình điều tra dựa trên bằng chứng đi từ tổng quan đến chi tiết: xác nhận mức độ ảnh hưởng qua SLI, đối chiếu mốc deploy, dùng trace chậm (hoặc exemplar) khoanh vùng span nghẽn và đọc log có `trace_id` đó."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi một span thiếu liên hệ với trace cha, nguyên nhân kỹ thuật nào đáng kiểm tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Context định danh không được truyền hoặc trích xuất đúng giữa các service."
+            explanation: "Đúng vì nếu client quên chèn header ngữ cảnh (như `traceparent`), proxy trung gian lọc mất header, hoặc server nhận quên extract/propagate sang luồng bất đồng bộ thì span con sẽ bị tách thành một trace mới mồ côi."
+          - id: "B"
+            answer: "Thời gian scrape metrics lớn hơn TTL của bản ghi DNS."
+            explanation: "Sai vì chu kỳ thu thập metrics của Prometheus và DNS TTL không tham gia vào việc liên kết quan hệ cha-con của span trong tracing."
+          - id: "C"
+            answer: "Thư mục chứa profile CPU không có quyền ghi mới."
+            explanation: "Sai vì quyền ghi thư mục lưu dữ liệu CPU profiling không liên quan đến việc đứt gãy ngữ cảnh trong distributed trace."
+          - id: "D"
+            answer: "Histogram latency có bucket không cùng độ rộng."
+            explanation: "Sai vì cấu hình ranh giới bucket của histogram metrics không ảnh hưởng đến trường `parent_span_id` của distributed traces."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Với telemetry có dữ liệu nhạy cảm và chi phí lưu lớn, thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bật ghi toàn bộ header và payload mà không giới hạn."
+            explanation: "Sai vì ghi toàn bộ header và body thô vừa làm phình to chi phí lưu trữ vừa làm lộ token, cookie và thông tin cá nhân."
+          - id: "B"
+            answer: "Gắn user ID duy nhất vào mọi metric để dễ phân tích."
+            explanation: "Sai vì gắn nhãn `user_id` vào metric tạo bùng nổ cardinality trong TSDB và vi phạm nguyên tắc kiểm soát chi phí cũng như quyền riêng tư."
+          - id: "C"
+            answer: "Lọc dữ liệu mật và giới hạn thời gian lưu telemetry."
+            explanation: "Đúng vì kết hợp che/xóa PII và bí mật tại SDK/Collector (`attributes`/`redaction` processor), kiểm soát sampling/cardinality và đặt chính sách retention hợp lý sẽ vừa bảo đảm tuân thủ an toàn vừa tối ưu ngân sách."
+          - id: "D"
+            answer: "Đẩy tất cả trace thô vào log tập trung vô thời hạn."
+            explanation: "Sai vì lưu toàn bộ dữ liệu thô vô thời hạn làm chi phí lưu trữ tăng không kiểm soát và gia tăng rủi ro bảo mật dữ liệu."
+        correctAnswerId: "C"

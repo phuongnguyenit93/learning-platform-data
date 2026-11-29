@@ -1,0 +1,808 @@
+quiz:
+  - groupID: 1
+    groupName: "Truy vấn SELECT, lọc điều kiện và sắp xếp"
+    questions:
+      - index: 0
+        question: "Muốn chỉ đọc hai cột `id` và `name` từ customers, câu SQL nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`SELECT id, name FROM customers`"
+            explanation: "Đúng. Cú pháp chuẩn của `SELECT` liệt kê danh sách cột cách nhau bởi dấu phẩy ngay sau `SELECT`, rồi chỉ định tên bảng sau từ khóa `FROM`."
+          - id: B
+            answer: "`SELECT customers FROM id, name`"
+            explanation: "Sai. Bị đảo ngược vị trí giữa tên bảng (`customers`) và danh sách cột (`id, name`)."
+          - id: C
+            answer: "`SELECT id AND name FROM customers`"
+            explanation: "Sai. Danh sách cột trong `SELECT` phân tách bằng dấu phẩy `,`, không dùng toán tử logic `AND`."
+          - id: D
+            answer: "`SELECT FROM customers id, name`"
+            explanation: "Sai. Mệnh đề `FROM <tên_bảng>` phải đứng sau danh sách cột của `SELECT`, không thể đứng trước danh sách cột."
+        correctAnswerId: A
+      - index: 1
+        question: "Bảng customers có nhiều dòng cùng city; câu nào lấy các city không trùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`SELECT city FROM customers`"
+            explanation: "Sai. Thiếu từ khóa `DISTINCT`, câu lệnh trả về toàn bộ dòng của cột `city` kể cả các giá trị lặp lại."
+          - id: B
+            answer: "`SELECT DISTINCT city, id FROM customers`"
+            explanation: "Sai. `DISTINCT city, id` khử trùng theo cả cặp `(city, id)`; vì `id` thường duy nhất cho mỗi khách hàng nên các `city` giống nhau vẫn xuất hiện nhiều lần."
+          - id: C
+            answer: "`SELECT DISTINCT city FROM customers`"
+            explanation: "Đúng. `SELECT DISTINCT city FROM customers` loại bỏ mọi giá trị `city` trùng lặp và chỉ giữ mỗi thành phố một dòng trong kết quả."
+          - id: D
+            answer: "`SELECT ALL city FROM customers`"
+            explanation: "Sai. `ALL` là hành vi mặc định (đối lập với `DISTINCT`), giữ nguyên tất cả các dòng trùng lặp."
+        correctAnswerId: C
+      - index: 2
+        question: "Mệnh đề nào lọc từng dòng trước khi dữ liệu được GROUP BY?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `GROUP BY` để lọc từng dòng dữ liệu"
+            explanation: "Sai. `GROUP BY` dùng để gom nhóm các dòng có cùng khóa phân nhóm, không dùng để lọc điều kiện."
+          - id: B
+            answer: "Dùng `WHERE` để lọc từng dòng dữ liệu"
+            explanation: "Đúng. Mệnh đề `WHERE` được đánh giá trước `GROUP BY` để lọc bỏ từng dòng không thỏa điều kiện trước khi các nhóm tổng hợp được tạo."
+          - id: C
+            answer: "Dùng `HAVING` để lọc từng dòng dữ liệu"
+            explanation: "Sai. `HAVING` chạy sau `GROUP BY` và lọc trên các nhóm đã tổng hợp chứ không lọc từng dòng thô ban đầu."
+          - id: D
+            answer: "Dùng `ORDER BY` để lọc từng dòng dữ liệu"
+            explanation: "Sai. `ORDER BY` chạy ở bước sau cùng để sắp xếp kết quả trả về, không lọc dữ liệu."
+        correctAnswerId: B
+      - index: 3
+        question: "Muốn tìm dòng có `deleted_at` là SQL NULL, điều kiện nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`deleted_at = NULL`"
+            explanation: "Sai. Trong logic ba trị của SQL, phép so sánh `deleted_at = NULL` luôn trả về `UNKNOWN` (không bao giờ `TRUE`), kể cả khi `deleted_at` thực sự là `NULL`."
+          - id: B
+            answer: "`deleted_at IN (NULL)`"
+            explanation: "Sai. `deleted_at IN (NULL)` tương đương `deleted_at = NULL`, nên cũng trả về `UNKNOWN` và không khớp dòng nào."
+          - id: C
+            answer: "`deleted_at IS NULL`"
+            explanation: "Đúng. Trong SQL, kiểm tra giá trị rỗng `NULL` bắt buộc phải dùng toán tử đặc biệt `IS NULL` (hoặc `IS NOT NULL` cho trường hợp ngược lại)."
+          - id: D
+            answer: "`deleted_at LIKE NULL`"
+            explanation: "Sai. `LIKE` dùng để so khớp mẫu chuỗi; so với `NULL` vẫn cho kết quả `UNKNOWN` và không khớp dòng `NULL`."
+        correctAnswerId: C
+      - index: 4
+        question: "Với SQL LIKE, điều kiện nào khớp mọi name bắt đầu bằng `An`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`name LIKE 'An_'`"
+            explanation: "Sai. Ký tự `_` trong `LIKE` chỉ đại diện cho đúng 1 ký tự đơn lẻ, nên `'An_'` chỉ khớp chuỗi có đúng 3 ký tự bắt đầu bằng `An`."
+          - id: B
+            answer: "`name LIKE 'An%'`"
+            explanation: "Đúng. Ký tự `%` trong `LIKE` đại diện cho 0 hoặc nhiều ký tự bất kỳ, nên `'An%'` khớp mọi chuỗi bắt đầu bằng `An` (như `'An'`, `'Anh'`, `'An Bình'`)."
+          - id: C
+            answer: "`name LIKE '%An'`"
+            explanation: "Sai. `'%An'` khớp các chuỗi kết thúc bằng `An` chứ không phải bắt đầu bằng `An`."
+          - id: D
+            answer: "`name LIKE '%An%'`"
+            explanation: "Sai. `'%An%'` khớp mọi chuỗi có chứa `An` ở bất kỳ vị trí nào (đầu, giữa hoặc cuối), rộng hơn yêu cầu bắt đầu bằng `An`."
+        correctAnswerId: B
+      - index: 5
+        question: "Muốn sắp created_at từ mới nhất đến cũ nhất, viết thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`ORDER BY created_at ASC`"
+            explanation: "Sai. `ASC` sắp xếp tăng dần (từ giá trị thời gian nhỏ nhất/cũ nhất đến lớn nhất/mới nhất)."
+          - id: B
+            answer: "`ORDER BY created_at DESC`"
+            explanation: "Đúng. `ORDER BY created_at DESC` sắp xếp giảm dần theo thời gian, đưa các bản ghi mới nhất (timestamp lớn nhất) lên đầu."
+          - id: C
+            answer: "`ORDER BY created_at`"
+            explanation: "Sai. Khi không ghi rõ chiều sắp xếp, SQL mặc định dùng `ASC` (từ cũ nhất đến mới nhất)."
+          - id: D
+            answer: "`ORDER BY created_at, id`"
+            explanation: "Sai. Viết `ORDER BY created_at, id` không kèm `DESC` vẫn sắp xếp tăng dần mặc định (`ASC`)."
+        correctAnswerId: B
+      - index: 6
+        question: "Trong SQL chuẩn, `score BETWEEN 10 AND 20` bao gồm giá trị biên nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ 20 được tính vào khoảng"
+            explanation: "Sai. `BETWEEN` bao gồm cả hai đầu mút, không chỉ riêng cận trên 20."
+          - id: B
+            answer: "Cả 10 và 20 đều bị loại"
+            explanation: "Sai. `BETWEEN` là khoảng đóng (inclusive), không phải khoảng mở loại trừ hai đầu."
+          - id: C
+            answer: "Cả 10 và 20 đều được tính"
+            explanation: "Đúng. Trong SQL chuẩn, `x BETWEEN a AND b` tương đương hoàn toàn với `x >= a AND x <= b`, nên cả hai giá trị biên `10` và `20` đều được bao gồm."
+          - id: D
+            answer: "Chỉ 10 được tính vào khoảng"
+            explanation: "Sai. Không chỉ cận dưới 10 mà cả cận trên 20 cũng nằm trong khoảng."
+        correctAnswerId: C
+      - index: 7
+        question: "Điều kiện nào lọc status bằng `new` hoặc `paid` theo một danh sách?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`status BETWEEN 'new' AND 'paid'`"
+            explanation: "Sai. `BETWEEN 'new' AND 'paid'` lọc cả một dải chữ cái nằm giữa `'new'` và `'paid'` theo thứ tự từ điển (ví dụ `'open'`), không phải chỉ hai giá trị rời rạc."
+          - id: B
+            answer: "`status = ('new', 'paid')`"
+            explanation: "Sai. Toán tử `=` chỉ so sánh với một giá trị đơn lẻ, không dùng trực tiếp với danh sách giá trị trong ngoặc."
+          - id: C
+            answer: "`status LIKE ('new', 'paid')`"
+            explanation: "Sai. Toán tử `LIKE` nhận một chuỗi mẫu đơn lẻ bên phải, không nhận danh sách nhiều phần tử."
+          - id: D
+            answer: "`status IN ('new', 'paid')`"
+            explanation: "Đúng. Toán tử `IN ('new', 'paid')` kiểm tra `status` có trùng với bất kỳ phần tử nào trong danh sách hay không (tương đương `status = 'new' OR status = 'paid'`)."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "JOIN, GROUP BY, HAVING và hàm tổng hợp"
+    questions:
+      - index: 0
+        question: "INNER JOIN theo điều kiện khóa trả về tập dòng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ các cặp hàng khớp điều kiện JOIN"
+            explanation: "Đúng. `INNER JOIN` đối chiếu hai bảng theo điều kiện ở mệnh đề `ON` và chỉ giữ lại các cặp hàng có giá trị khớp ở cả hai bảng."
+          - id: B
+            answer: "Mọi hàng bên phải dù không có bản ghi khớp"
+            explanation: "Sai. Giữ mọi hàng bảng phải dù không có bản ghi khớp là hành vi của `RIGHT JOIN`."
+          - id: C
+            answer: "Tất cả cặp hàng bất kể điều kiện JOIN"
+            explanation: "Sai. Trả về tất cả cặp hàng bất kể điều kiện là tích Đề-các (`CROSS JOIN`), không phải `INNER JOIN`."
+          - id: D
+            answer: "Mọi hàng bên trái dù không có bản ghi khớp"
+            explanation: "Sai. Giữ mọi hàng bảng trái dù không có bản ghi khớp là hành vi của `LEFT JOIN`."
+        correctAnswerId: A
+      - index: 1
+        question: "LEFT JOIN giữ những dòng nào khi hai bảng không có hàng khớp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ giữ các hàng không khớp ở hai bảng"
+            explanation: "Sai. `LEFT JOIN` vẫn trả về các cặp hàng khớp bình thường, đồng thời giữ thêm các hàng bảng trái chưa khớp (chứ không chỉ giữ hàng không khớp ở cả hai bảng)."
+          - id: B
+            answer: "Giữ mọi hàng bảng phải, phần trái có thể NULL"
+            explanation: "Sai. Giữ mọi hàng bảng phải và điền `NULL` cho bảng trái là hành vi của `RIGHT JOIN`."
+          - id: C
+            answer: "Chỉ giữ cặp hàng có khóa khớp ở hai bảng"
+            explanation: "Sai. Chỉ giữ các cặp hàng khớp ở cả hai bảng là `INNER JOIN`, không phải `LEFT JOIN`."
+          - id: D
+            answer: "Giữ mọi hàng bảng trái, phần phải có thể NULL"
+            explanation: "Đúng. `LEFT JOIN` bảo toàn toàn bộ các hàng của bảng bên trái; với những hàng không tìm được bản ghi khớp bên phải, các cột của bảng phải sẽ mang giá trị `NULL`."
+        correctAnswerId: D
+      - index: 2
+        question: "Với a.id và b.a_id là các khóa không NULL, phép nối nào tìm a không có b tương ứng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`LEFT JOIN b ON a.id=b.a_id WHERE b.a_id IS NULL`"
+            explanation: "Đúng. `LEFT JOIN` giữ lại mọi hàng của `a`; những hàng `a` không có bản ghi khớp ở `b` sẽ có `b.a_id` mang giá trị `NULL`, nên điều kiện `WHERE b.a_id IS NULL` lọc chính xác tập `a` chưa có `b`."
+          - id: B
+            answer: "`LEFT JOIN b ON a.id=b.a_id WHERE b.a_id IS NOT NULL`"
+            explanation: "Sai. `WHERE b.a_id IS NOT NULL` lọc ngược lại các hàng `a` đã có bản ghi khớp ở `b`."
+          - id: C
+            answer: "`INNER JOIN b ON a.id=b.a_id WHERE b.a_id IS NULL`"
+            explanation: "Sai. `INNER JOIN` chỉ giữ các cặp khớp nhau mà `b.a_id` vốn không `NULL`, nên `WHERE b.a_id IS NULL` luôn trả về rỗng."
+          - id: D
+            answer: "`INNER JOIN b ON a.id=b.a_id WHERE b.a_id IS NOT NULL`"
+            explanation: "Sai. `INNER JOIN` kèm `b.a_id IS NOT NULL` trả về các hàng `a` có `b` tương ứng, trái ngược yêu cầu."
+        correctAnswerId: A
+      - index: 3
+        question: "Một customer có ba orders; INNER JOIN customers với orders theo customer_id tạo bao nhiêu dòng cho khách đó?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ba dòng, tương ứng ba đơn hàng"
+            explanation: "Đúng. Khi nối một khách hàng với 3 đơn hàng có cùng `customer_id`, `INNER JOIN` ghép dòng khách hàng đó với từng đơn hàng trong 3 đơn, tạo ra đúng 3 dòng kết quả."
+          - id: B
+            answer: "Hai dòng, do chỉ cần hai khóa nối"
+            explanation: "Sai. Không giới hạn ở 2 dòng; mọi đơn hàng khớp khóa đều tạo thành một dòng ghép."
+          - id: C
+            answer: "Bốn dòng, cộng thêm dòng khách gốc"
+            explanation: "Sai. `INNER JOIN` không tạo thêm một dòng khách gốc riêng lẻ ngoài các cặp khớp với bảng `orders`."
+          - id: D
+            answer: "Một dòng, mỗi khách chỉ một dòng"
+            explanation: "Sai. Nếu không dùng `GROUP BY` hay `DISTINCT`, phép `JOIN` một-nhiều nhân bản thông tin khách hàng theo số lượng đơn hàng khớp."
+        correctAnswerId: A
+      - index: 4
+        question: "Muốn tính SUM(amount) theo từng category, thành phần nào cần dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`GROUP BY amount`"
+            explanation: "Sai. Gom nhóm theo `amount` sẽ nhóm các dòng có cùng số tiền chứ không phải theo từng `category`."
+          - id: B
+            answer: "`ORDER BY category`"
+            explanation: "Sai. `ORDER BY category` chỉ sắp xếp thứ tự dòng kết quả chứ không gộp nhóm để tính `SUM(amount)` theo từng danh mục."
+          - id: C
+            answer: "`PARTITION BY category`"
+            explanation: "Sai. `PARTITION BY category` dùng bên trong mệnh đề `OVER (...)` của window function (giữ nguyên số dòng gốc) chứ không thay thế `GROUP BY`."
+          - id: D
+            answer: "`GROUP BY category`"
+            explanation: "Đúng. `GROUP BY category` gom các dòng có cùng `category` thành một nhóm và `SUM(amount)` tính tổng số tiền cho từng nhóm đó."
+        correctAnswerId: D
+      - index: 5
+        question: "Sau GROUP BY, muốn chỉ giữ nhóm có SUM(amount) > 100, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`ORDER BY SUM(amount) > 100`"
+            explanation: "Sai. `ORDER BY` dùng để sắp xếp các nhóm đầu ra, không nhận biểu thức lọc điều kiện như `HAVING`."
+          - id: B
+            answer: "`HAVING SUM(amount) > 100`"
+            explanation: "Đúng. Mệnh đề `HAVING` được thiết kế để lọc kết quả sau khi `GROUP BY` và cho phép sử dụng các hàm tổng hợp như `SUM(amount) > 100`."
+          - id: C
+            answer: "`GROUP BY SUM(amount) > 100`"
+            explanation: "Sai. `GROUP BY` chỉ nhận cột hoặc biểu thức phân nhóm, không lọc nhóm theo điều kiện tổng hợp."
+          - id: D
+            answer: "`WHERE SUM(amount) > 100`"
+            explanation: "Sai. `WHERE` chạy trước khi nhóm nên SQL không cho phép đặt hàm tổng hợp như `SUM(amount)` trong mệnh đề `WHERE`."
+        correctAnswerId: B
+      - index: 6
+        question: "Với các giá trị x: 1, NULL, 2, `COUNT(x)` trả về điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "0 vì có giá trị NULL trong cột"
+            explanation: "Sai. Hàm tổng hợp `COUNT(x)` bỏ qua `NULL` chứ không trả về 0 khi gặp giá trị `NULL`."
+          - id: B
+            answer: "2 vì chỉ đếm x khác NULL"
+            explanation: "Đúng. Khác với `COUNT(*)` đếm mọi hàng, `COUNT(x)` chỉ đếm các hàng có `x IS NOT NULL`; với `1, NULL, 2`, có đúng 2 giá trị khác `NULL`."
+          - id: C
+            answer: "3 vì đếm tất cả các hàng"
+            explanation: "Sai. `3` là kết quả của `COUNT(*)`, không phải `COUNT(x)` vì `x` có một giá trị `NULL`."
+          - id: D
+            answer: "1 vì chỉ đếm giá trị 1"
+            explanation: "Sai. `COUNT(x)` đếm mọi giá trị khác `NULL` (`1` và `2`), không chỉ đếm giá trị `1`."
+        correctAnswerId: B
+      - index: 7
+        question: "Muốn đếm user_id phân biệt và bỏ qua NULL, biểu thức nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `COUNT(ALL user_id)`"
+            explanation: "Sai. `COUNT(ALL user_id)` (mặc định của `COUNT(user_id)`) vẫn đếm cả các giá trị `user_id` trùng lặp."
+          - id: B
+            answer: "Dùng `COUNT(user_id)` trực tiếp"
+            explanation: "Sai. `COUNT(user_id)` bỏ qua `NULL` nhưng không loại bỏ các `user_id` xuất hiện nhiều lần."
+          - id: C
+            answer: "Dùng `COUNT(DISTINCT user_id)`"
+            explanation: "Đúng. `COUNT(DISTINCT user_id)` vừa loại bỏ các giá trị `user_id` trùng nhau vừa tự động bỏ qua các dòng có `user_id IS NULL`."
+          - id: D
+            answer: "Dùng `SUM(DISTINCT user_id)`"
+            explanation: "Sai. `SUM(DISTINCT user_id)` cộng tổng giá trị số của `user_id` chứ không đếm số lượng người dùng."
+        correctAnswerId: C
+      - index: 8
+        question: "Với x có các giá trị 10, 20, NULL, `AVG(x)` cho kết quả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "NULL, vì có một giá trị NULL"
+            explanation: "Sai. Hàm tổng hợp như `AVG(x)` bỏ qua `NULL` thay vì lan truyền `NULL` như phép cộng số học `10 + 20 + NULL`."
+          - id: B
+            answer: "15, vì bỏ qua giá trị NULL"
+            explanation: "Đúng. Trong SQL chuẩn, `AVG(x)` bỏ qua giá trị `NULL` ở cả tử số lẫn mẫu số, nên tính `(10 + 20) / 2 = 15`."
+          - id: C
+            answer: "10, vì xem NULL như số 0"
+            explanation: "Sai. `NULL` không bị ép thành `0` trong `AVG(x)` (nếu tính như `0` thì mẫu số thành 3 và ra 10, đây là hiểu nhầm phổ biến)."
+          - id: D
+            answer: "30, vì cộng các số khác NULL"
+            explanation: "Sai. `30` là kết quả của `SUM(x)` chứ không phải giá trị trung bình `AVG(x)`."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "CTE, Subquery, phép tập hợp và hàm cửa sổ"
+    questions:
+      - index: 0
+        question: "Từ khóa nào bắt đầu một common table expression (CTE)?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`VIEW recent AS (...)`"
+            explanation: "Sai. `CREATE VIEW` tạo một view lưu trong schema, không phải cú pháp bắt đầu CTE tạm thời trong câu truy vấn."
+          - id: B
+            answer: "`JOIN recent AS (...)`"
+            explanation: "Sai. `JOIN` dùng để nối nguồn dữ liệu trong `FROM`, không khai báo CTE."
+          - id: C
+            answer: "`FROM recent AS (...)`"
+            explanation: "Sai. `FROM` là mệnh đề đọc bảng hoặc subquery/CTE đã khai báo trước đó."
+          - id: D
+            answer: "`WITH recent AS (...)`"
+            explanation: "Đúng. Một CTE (Common Table Expression) luôn được khai báo ở đầu câu lệnh bằng từ khóa `WITH <tên_cte> AS (...)`."
+        correctAnswerId: D
+      - index: 1
+        question: "Recursive CTE thường dùng với cấu trúc dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bảng thống kê có tổng đã tính sẵn"
+            explanation: "Sai. Bảng tổng hợp tính sẵn chỉ cần truy vấn `SELECT` trực tiếp, không cần đệ quy."
+          - id: B
+            answer: "Bảng cache chỉ truy xuất theo khóa"
+            explanation: "Sai. Bảng cache tra cứu theo khóa chỉ cần lọc khóa chính hoặc `JOIN` đơn giản."
+          - id: C
+            answer: "Bảng lookup chỉ có một khóa chính"
+            explanation: "Sai. Bảng lookup phẳng một cấp không có liên kết tự tham chiếu nhiều tầng."
+          - id: D
+            answer: "Cây phân cấp có quan hệ cha–con"
+            explanation: "Đúng. Recursive CTE gồm phần neo và phần đệ quy tự tham chiếu chính nó, rất phù hợp để duyệt cây phân cấp cha–con (cơ cấu tổ chức, danh mục lồng nhau) hoặc đồ thị."
+        correctAnswerId: D
+      - index: 2
+        question: "Biểu thức nào đúng khi cần kiểm tra subquery trả ít nhất một dòng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`EXISTS (SELECT 1 FROM ...)`"
+            explanation: "Đúng. Toán tử `EXISTS (subquery)` trả về `TRUE` ngay khi subquery tìm thấy ít nhất một dòng kết quả (và `FALSE` nếu subquery rỗng), không phụ thuộc giá trị bên trong dòng đó là `NULL` hay không."
+          - id: B
+            answer: "`ANY (SELECT 1 FROM ...)`"
+            explanation: "Sai. `ANY` phải đi kèm một biểu thức so sánh bên trái (như `x = ANY (...)`), không đứng độc lập kiểm tra tồn tại dòng."
+          - id: C
+            answer: "`IN (SELECT 1 FROM ...)`"
+            explanation: "Sai. `IN` cũng cần giá trị so sánh bên trái (`x IN (...)`) chứ không tự kiểm tra subquery có ít nhất một dòng."
+          - id: D
+            answer: "`ALL (SELECT 1 FROM ...)`"
+            explanation: "Sai. `ALL` dùng để so sánh một giá trị bên trái với mọi phần tử trong subquery (`x > ALL (...)`), không kiểm tra tính khác rỗng."
+        correctAnswerId: A
+      - index: 3
+        question: "Kết hợp hai kết quả SELECT và muốn giữ nguyên dòng trùng, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng toán tử `INTERSECT`"
+            explanation: "Sai. `INTERSECT` chỉ lấy phần giao (các dòng xuất hiện ở cả hai tập kết quả) và mặc định loại bỏ dòng trùng."
+          - id: B
+            answer: "Dùng toán tử `UNION ALL`"
+            explanation: "Đúng. `UNION ALL` nối trực tiếp tập kết quả của hai câu `SELECT` lại với nhau mà không chạy bước sắp xếp hay khử trùng lặp, giữ nguyên toàn bộ các dòng trùng."
+          - id: C
+            answer: "Dùng toán tử `EXCEPT`"
+            explanation: "Sai. `EXCEPT` lấy hiệu hai tập hợp: giữ dòng thuộc tập thứ nhất nhưng không có ở tập thứ hai."
+          - id: D
+            answer: "Dùng toán tử `UNION`"
+            explanation: "Sai. `UNION` (không có `ALL`) gộp hai tập kết quả nhưng tự động loại bỏ các dòng trùng lặp."
+        correctAnswerId: B
+      - index: 4
+        question: "Muốn đánh số hàng theo salary giảm dần, bắt đầu lại ở mỗi department_id, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`ROW_NUMBER() OVER (PARTITION BY department_id ORDER BY salary ASC)`"
+            explanation: "Sai. `ORDER BY salary ASC` sắp xếp lương tăng dần (từ thấp đến cao) thay vì giảm dần."
+          - id: B
+            answer: "`ROW_NUMBER() OVER (ORDER BY department_id, salary DESC)`"
+            explanation: "Sai. Không có `PARTITION BY department_id` nên `ROW_NUMBER()` đánh số liên tục trên toàn bộ công ty thay vì reset lại từ 1 cho mỗi phòng ban."
+          - id: C
+            answer: "`ROW_NUMBER() OVER (PARTITION BY salary ORDER BY department_id)`"
+            explanation: "Sai. `PARTITION BY salary ORDER BY department_id` phân nhóm theo mức lương thay vì theo phòng ban."
+          - id: D
+            answer: "`ROW_NUMBER() OVER (PARTITION BY department_id ORDER BY salary DESC)`"
+            explanation: "Đúng. `PARTITION BY department_id` chia cửa sổ theo từng phòng ban để reset bộ đếm về 1, và `ORDER BY salary DESC` sắp xếp lương từ cao xuống thấp trong mỗi phòng ban."
+        correctAnswerId: D
+      - index: 5
+        question: "Với lương 100,100,90 giảm dần, `RANK()` trả thứ hạng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "1,1,2 vì không bỏ vị trí sau hòa"
+            explanation: "Sai. `1, 1, 2` là kết quả của `DENSE_RANK()` vì không bỏ trống bậc thứ hạng sau khi hòa."
+          - id: B
+            answer: "1,2,3 vì mỗi hàng một thứ hạng"
+            explanation: "Sai. `1, 2, 3` là kết quả của `ROW_NUMBER()`, đánh số khác nhau ngay cả khi bằng giá trị."
+          - id: C
+            answer: "1,1,3 vì bỏ vị trí sau hòa"
+            explanation: "Đúng. `RANK()` gán cùng hạng `1` cho hai giá trị `100` bằng nhau, rồi bỏ qua hạng `2` (vì đã có 2 người đứng trước) và gán hạng `3` cho `90`."
+          - id: D
+            answer: "1,2,2 vì hòa ở các vị trí cuối"
+            explanation: "Sai. Ở đây hai mức lương đầu (`100, 100`) mới bằng nhau chứ không phải hai mức cuối."
+        correctAnswerId: C
+      - index: 6
+        question: "Với lương 100,100,90 giảm dần, `DENSE_RANK()` trả thứ hạng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "1,1,2 vì không bỏ bậc sau hòa"
+            explanation: "Đúng. `DENSE_RANK()` gán hạng `1` cho hai giá trị `100` bằng nhau và vẫn giữ thứ hạng liền kề tiếp theo là `2` cho `90` (không tạo khoảng trống)."
+          - id: B
+            answer: "1,2,3 vì gán thứ tự mỗi hàng"
+            explanation: "Sai. `1, 2, 3` là hành vi của `ROW_NUMBER()`, không gán đồng hạng cho hai giá trị `100`."
+          - id: C
+            answer: "1,2,2 vì hòa ở hai vị trí cuối"
+            explanation: "Sai. Hai giá trị hòa nhau nằm ở vị trí đầu (`100, 100`), không phải hai vị trí cuối."
+          - id: D
+            answer: "1,1,3 vì có khoảng trống sau hòa"
+            explanation: "Sai. `1, 1, 3` là kết quả của `RANK()` có bỏ bậc, khác với `DENSE_RANK()`."
+        correctAnswerId: A
+      - index: 7
+        question: "Điểm khác biệt quan trọng giữa window aggregate và GROUP BY thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ các hàng gốc và tính giá trị cửa sổ"
+            explanation: "Đúng. Hàm cửa sổ (`SUM(...) OVER (...)`, `AVG(...) OVER (...)`) tính toán trên phân vùng cửa sổ nhưng giữ nguyên từng dòng chi tiết gốc, trong khi `GROUP BY` thu gọn nhiều dòng thành một dòng đại diện cho mỗi nhóm."
+          - id: B
+            answer: "Gộp các hàng gốc thành một hàng cho mỗi nhóm"
+            explanation: "Sai. Gộp nhiều dòng thành một dòng duy nhất cho mỗi nhóm là hành vi của `GROUP BY`, không phải window aggregate."
+          - id: C
+            answer: "Chỉ đọc cột dùng làm khóa trong phép nối"
+            explanation: "Sai. Window function có thể đọc và tính trên bất kỳ cột hay biểu thức nào trong phạm vi truy vấn, không giới hạn ở cột khóa nối."
+          - id: D
+            answer: "Chỉ xử lý các hàng đã cập nhật bằng DML"
+            explanation: "Sai. Cả window function và `GROUP BY` đều áp dụng cho tập dữ liệu kết quả trong `SELECT`, không liên quan đến trạng thái DML."
+        correctAnswerId: A
+      - index: 8
+        question: "Muốn cộng dồn theo thời gian trong cửa sổ đã ORDER BY timestamp, ROWS frame nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`ROWS BETWEEN 1 PRECEDING AND CURRENT ROW`"
+            explanation: "Sai. `1 PRECEDING AND CURRENT ROW` chỉ tính tổng của tối đa 2 dòng gần nhất (dòng ngay trước và dòng hiện tại), không phải cộng dồn từ đầu."
+          - id: B
+            answer: "`ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING`"
+            explanation: "Sai. `CURRENT ROW AND UNBOUNDED FOLLOWING` tính tổng từ dòng hiện tại về cuối phân vùng (cộng dồn ngược), không phải cộng dồn tích lũy từ đầu tới hiện tại."
+          - id: C
+            answer: "`ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`"
+            explanation: "Đúng. `ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW` lấy toàn bộ các dòng từ đầu cửa sổ (quá khứ xa nhất) cho tới đúng dòng hiện tại để tính tổng cộng dồn."
+          - id: D
+            answer: "`ROWS BETWEEN CURRENT ROW AND 1 FOLLOWING`"
+            explanation: "Sai. `CURRENT ROW AND 1 FOLLOWING` chỉ xét dòng hiện tại và 1 dòng kế tiếp trong tương lai."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "DML, DDL và ràng buộc toàn vẹn"
+    questions:
+      - index: 0
+        question: "Câu SQL nào thêm khách hàng id=7, name='Lan' vào hai cột tương ứng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`MERGE INTO customers(id,name) VALUES(7,'Lan')`"
+            explanation: "Sai. Cú pháp `MERGE INTO` dùng cho hợp nhất dữ liệu có điều kiện khớp (`USING ... ON ...`), không viết trực tiếp dạng `VALUES(...)` như `INSERT INTO`."
+          - id: B
+            answer: "`INSERT customers(id,name) VALUES(7,'Lan')`"
+            explanation: "Sai. Thiếu từ khóa `INTO` sau `INSERT` không hợp lệ theo cú pháp SQL chuẩn (dù một vài hệ quản trị cho phép tùy chọn, `INSERT INTO` mới là chuẩn chung)."
+          - id: C
+            answer: "`UPDATE customers(id,name) VALUES(7,'Lan')`"
+            explanation: "Sai. `UPDATE` dùng để sửa dòng đã tồn tại với mệnh đề `SET`, không dùng cú pháp `VALUES(...)` để chèn mới."
+          - id: D
+            answer: "`INSERT INTO customers(id,name) VALUES(7,'Lan')`"
+            explanation: "Đúng. `INSERT INTO customers(id,name) VALUES(7,'Lan')` là cú pháp SQL chuẩn để chèn một dòng mới với giá trị khớp đúng thứ tự các cột đã chỉ định."
+        correctAnswerId: D
+      - index: 1
+        question: "Muốn cập nhật status='paid' cho order id=5, câu SQL nào giới hạn đúng dòng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`UPDATE orders SET status='paid' WHERE id=5`"
+            explanation: "Đúng. Cú pháp `UPDATE orders SET status='paid' WHERE id=5` chỉ định bảng cần sửa, giá trị mới sau `SET` và giới hạn đúng bản ghi cần cập nhật qua `WHERE id=5`."
+          - id: B
+            answer: "`UPDATE orders SET status='paid'`"
+            explanation: "Sai. Thiếu mệnh đề `WHERE` sẽ cập nhật `status='paid'` cho toàn bộ mọi đơn hàng trong bảng `orders`."
+          - id: C
+            answer: "`UPDATE orders WHERE id=5 SET status='paid'`"
+            explanation: "Sai. Sai thứ tự mệnh đề SQL: `SET` bắt buộc phải đứng trước `WHERE` trong câu lệnh `UPDATE`."
+          - id: D
+            answer: "`ALTER orders SET status='paid' WHERE id=5`"
+            explanation: "Sai. `ALTER` dùng để thay đổi cấu trúc DDL của bảng (`ALTER TABLE`), không dùng để cập nhật giá trị dữ liệu trong dòng."
+        correctAnswerId: A
+      - index: 2
+        question: "Câu SQL nào chỉ xóa order có id=5?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`DROP FROM orders WHERE id=5`"
+            explanation: "Sai. `DROP` là lệnh DDL xóa đối tượng (như `DROP TABLE`), không dùng cú pháp `DROP FROM ... WHERE` để xóa dòng."
+          - id: B
+            answer: "`DELETE orders WHERE id=5`"
+            explanation: "Sai. Theo SQL chuẩn (và PostgreSQL/SQLite), `DELETE` cần từ khóa `FROM` trước tên bảng (`DELETE FROM orders ...`)."
+          - id: C
+            answer: "`DELETE FROM orders WHERE id=5`"
+            explanation: "Đúng. `DELETE FROM orders WHERE id=5` là cú pháp SQL chuẩn để xóa duy nhất các hàng thỏa điều kiện `id=5`."
+          - id: D
+            answer: "`TRUNCATE orders WHERE id=5`"
+            explanation: "Sai. `TRUNCATE TABLE` xóa nhanh toàn bộ mọi dòng của bảng và không hỗ trợ mệnh đề `WHERE` để lọc từng dòng."
+        correctAnswerId: C
+      - index: 3
+        question: "DDL nào khai báo một bảng customers mới?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`ALTER TABLE customers (...)`"
+            explanation: "Sai. `ALTER TABLE` dùng để chỉnh sửa cấu trúc của một bảng đã tồn tại từ trước."
+          - id: B
+            answer: "`INSERT INTO customers (...)`"
+            explanation: "Sai. `INSERT INTO` là lệnh DML dùng để thêm dữ liệu vào bảng đã có, không phải DDL tạo bảng."
+          - id: C
+            answer: "`CREATE TABLE customers (...)`"
+            explanation: "Đúng. `CREATE TABLE customers (...)` là câu lệnh DDL chuẩn để định nghĩa một bảng mới cùng các cột, kiểu dữ liệu và ràng buộc của nó."
+          - id: D
+            answer: "`CREATE VIEW customers (...)`"
+            explanation: "Sai. `CREATE VIEW` tạo một bảng ảo (truy vấn lưu tên), không tạo bảng vật lý lưu dữ liệu mới."
+        correctAnswerId: C
+      - index: 4
+        question: "Thao tác DDL nào bổ sung cột vào một bảng đang tồn tại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `CREATE INDEX` với mệnh đề thêm cột"
+            explanation: "Sai. `CREATE INDEX` chỉ tạo chỉ mục tăng tốc truy vấn trên các cột sẵn có, không thêm cột mới vào bảng."
+          - id: B
+            answer: "Dùng `DELETE FROM` với mệnh đề thêm cột"
+            explanation: "Sai. `DELETE FROM` là lệnh DML xóa dòng dữ liệu, không sửa cấu trúc bảng."
+          - id: C
+            answer: "Dùng `UPDATE TABLE` với mệnh đề thêm cột"
+            explanation: "Sai. Trong SQL không có câu lệnh DDL `UPDATE TABLE` để thay đổi cấu trúc bảng."
+          - id: D
+            answer: "Dùng `ALTER TABLE` với mệnh đề thêm cột"
+            explanation: "Đúng. `ALTER TABLE <tên_bảng> ADD [COLUMN] ...` là cú pháp DDL chuẩn để bổ sung cột mới vào bảng đang tồn tại."
+        correctAnswerId: D
+      - index: 5
+        question: "PRIMARY KEY theo SQL chuẩn có thuộc tính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giá trị duy nhất và không được NULL"
+            explanation: "Đúng. Theo chuẩn SQL, `PRIMARY KEY` bắt buộc hai điều kiện đồng thời: mọi giá trị phải duy nhất (`UNIQUE`) và không được phép rỗng (`NOT NULL`)."
+          - id: B
+            answer: "Giá trị tự tăng trên mọi hệ quản trị"
+            explanation: "Sai. Tự tăng (như `AUTO_INCREMENT`, `IDENTITY`, `SERIAL`) là tính năng tùy chọn bổ sung cho cột số, không phải thuộc tính bắt buộc của mọi `PRIMARY KEY`."
+          - id: C
+            answer: "Giá trị duy nhất nhưng được phép NULL"
+            explanation: "Sai. Chỉ `UNIQUE` thông thường mới có thể cho phép `NULL`, còn `PRIMARY KEY` tuyệt đối cấm `NULL`."
+          - id: D
+            answer: "Giá trị trùng nhau nếu các hàng khác"
+            explanation: "Sai. `PRIMARY KEY` không bao giờ cho phép hai hàng trong cùng bảng có giá trị khóa chính giống nhau."
+        correctAnswerId: A
+      - index: 6
+        question: "FOREIGN KEY chủ yếu đảm bảo điều gì trong quan hệ hai bảng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giá trị trong cột phải được mã hóa trước khi ghi"
+            explanation: "Sai. Khóa ngoại kiểm tra tính toàn vẹn liên kết giữa hai bảng chứ không thực hiện mã hóa dữ liệu."
+          - id: B
+            answer: "Giá trị trong cột phải khác mọi cột cùng bảng"
+            explanation: "Sai. Khóa ngoại tham chiếu tới khóa ở bảng đích (hoặc chính nó trong tự tham chiếu), không ép giá trị phải khác mọi cột khác cùng bảng."
+          - id: C
+            answer: "Giá trị trong cột phải tăng dần theo thời gian"
+            explanation: "Sai. Khóa ngoại không yêu cầu giá trị phải tăng dần theo thời gian."
+          - id: D
+            answer: "Giá trị tham chiếu phải hợp lệ theo khóa đích"
+            explanation: "Đúng. `FOREIGN KEY` bảo đảm toàn vẹn tham chiếu: mọi giá trị khác `NULL` ở bảng con đều phải tồn tại tương ứng trong cột khóa chính hoặc khóa duy nhất của bảng đích."
+        correctAnswerId: D
+      - index: 7
+        question: "CHECK (quantity >= 0) chủ yếu ngăn trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi hoặc cập nhật giá trị quantity âm"
+            explanation: "Đúng. Biểu thức `quantity >= 0` đánh giá thành `FALSE` với mọi số âm (`< 0`), nên hệ quản trị sẽ từ chối `INSERT` hoặc `UPDATE` đưa giá trị âm vào `quantity`."
+          - id: B
+            answer: "Đặt quantity bằng một giá trị từ sequence"
+            explanation: "Sai. Ràng buộc `CHECK` không ngăn việc gán giá trị sinh từ sequence (thường dương)."
+          - id: C
+            answer: "Để quantity trùng với khóa chính của bảng"
+            explanation: "Sai. `CHECK (quantity >= 0)` không kiểm tra hay cấm `quantity` trùng với khóa chính."
+          - id: D
+            answer: "Ghi quantity là NULL trên mọi hệ quản trị"
+            explanation: "Sai. Trong SQL chuẩn, `NULL >= 0` cho kết quả `UNKNOWN` (không phải `FALSE`), nên `CHECK` không tự chặn `NULL`; muốn cấm `NULL` phải thêm `NOT NULL`."
+        correctAnswerId: A
+  - groupID: 5
+    groupName: "Giao dịch, chỉ mục, kế hoạch thực thi và SQL an toàn"
+    questions:
+      - index: 0
+        question: "Trong giao dịch đang mở, lệnh `COMMIT` thường có tác dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hoàn tác các thay đổi của giao dịch"
+            explanation: "Sai. Hoàn tác các thay đổi của giao dịch là tác dụng của `ROLLBACK`, ngược lại với `COMMIT`."
+          - id: B
+            answer: "Chỉ tạo điểm lưu trong giao dịch"
+            explanation: "Sai. Tạo điểm lưu cục bộ bên trong giao dịch là lệnh `SAVEPOINT`, không phải `COMMIT`."
+          - id: C
+            answer: "Xác nhận các thay đổi của giao dịch"
+            explanation: "Đúng. `COMMIT` kết thúc giao dịch hiện tại và xác nhận lưu bền vững toàn bộ các thay đổi đã thực hiện để các giao dịch khác có thể nhìn thấy."
+          - id: D
+            answer: "Đổi mức cô lập của giao dịch hiện tại"
+            explanation: "Sai. Đổi mức cô lập dùng lệnh `SET TRANSACTION ISOLATION LEVEL`, không phải `COMMIT`."
+        correctAnswerId: C
+      - index: 1
+        question: "Trong giao dịch đang mở, `ROLLBACK` toàn giao dịch thực hiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo một savepoint để quay lại sau"
+            explanation: "Sai. Tạo savepoint là lệnh `SAVEPOINT <tên>`; còn `ROLLBACK` (không kèm `TO SAVEPOINT`) hủy toàn bộ giao dịch."
+          - id: B
+            answer: "Hoàn tác các thay đổi chưa commit"
+            explanation: "Đúng. `ROLLBACK` hoàn tác toàn bộ các thay đổi chưa commit trong giao dịch hiện tại, đưa cơ sở dữ liệu trở về trạng thái nhất quán trước khi giao dịch bắt đầu."
+          - id: C
+            answer: "Chuyển giao dịch sang chế độ chỉ đọc"
+            explanation: "Sai. Chuyển sang chế độ chỉ đọc là thiết lập thuộc tính giao dịch (`READ ONLY`), không phải chức năng của `ROLLBACK`."
+          - id: D
+            answer: "Lưu vĩnh viễn các thay đổi vừa ghi"
+            explanation: "Sai. Lưu vĩnh viễn các thay đổi là chức năng của `COMMIT`, ngược lại với `ROLLBACK`."
+        correctAnswerId: B
+      - index: 2
+        question: "Trong ACID, atomicity của transaction có nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi transaction đều đọc dữ liệu mới nhất"
+            explanation: "Sai. Việc nhìn thấy dữ liệu mới nhất liên quan đến Isolation (cô lập), không phải Atomicity."
+          - id: B
+            answer: "Mỗi transaction chạy độc lập trên một CPU"
+            explanation: "Sai. Atomicity không quy định mỗi transaction phải chạy trên một CPU riêng biệt."
+          - id: C
+            answer: "Toàn bộ thay đổi cùng thành công hoặc cùng hủy"
+            explanation: "Đúng. Atomicity (tính nguyên tử) bảo đảm nguyên tắc tất cả hoặc không có gì: mọi thao tác trong transaction hoặc cùng được xác nhận thành công, hoặc cùng bị hủy bỏ hoàn toàn nếu có lỗi."
+          - id: D
+            answer: "Thứ tự transaction không bao giờ thay đổi"
+            explanation: "Sai. Atomicity nói về tính trọn vẹn của một transaction chứ không cố định thứ tự giữa các transaction."
+        correctAnswerId: C
+      - index: 3
+        question: "Mức cô lập READ COMMITTED theo SQL chuẩn ngăn hiện tượng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đọc thêm hàng thỏa điều kiện truy vấn cũ"
+            explanation: "Sai. Xuất hiện thêm hàng mới khi chạy lại truy vấn là phantom read; `READ COMMITTED` không ngăn hiện tượng này."
+          - id: B
+            answer: "Đọc dữ liệu chưa được transaction khác commit"
+            explanation: "Đúng. `READ COMMITTED` bảo đảm một giao dịch chỉ đọc được dữ liệu đã được các giao dịch khác `COMMIT`, nhờ đó loại bỏ hoàn toàn hiện tượng dirty read."
+          - id: C
+            answer: "Hai transaction cùng muốn cập nhật một hàng"
+            explanation: "Sai. Hai giao dịch vẫn có thể cùng cố gắng cập nhật một hàng (giao dịch sau sẽ phải chờ khóa dòng từ giao dịch trước)."
+          - id: D
+            answer: "Đọc lại cùng hàng thấy giá trị đã thay đổi"
+            explanation: "Sai. Đọc lại cùng hàng thấy giá trị đã thay đổi do giao dịch khác commit (non-repeatable read) vẫn có thể xảy ra ở mức `READ COMMITTED`."
+        correctAnswerId: B
+      - index: 4
+        question: "Có index B-tree (tenant_id, created_at), bộ lọc nào tận dụng tiền tố chỉ mục tốt nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`WHERE status = 'paid'`"
+            explanation: "Sai. Cột `status` không nằm trong chỉ mục ghép `(tenant_id, created_at)`."
+          - id: B
+            answer: "`WHERE tenant_id = 7`"
+            explanation: "Đúng. Theo quy tắc tiền tố trái nhất của B-tree ghép `(tenant_id, created_at)`, cây chỉ mục sắp xếp trước tiên theo `tenant_id`, nên `WHERE tenant_id = 7` tận dụng trực tiếp việc tìm kiếm trên cây chỉ mục."
+          - id: C
+            answer: "`WHERE created_at >= 7`"
+            explanation: "Sai. `created_at` là cột đứng thứ hai trong chỉ mục ghép, nên lọc chỉ riêng `created_at` thiếu `tenant_id` thường không dùng được index seek theo tiền tố đầu."
+          - id: D
+            answer: "`WHERE amount > 100`"
+            explanation: "Sai. Cột `amount` không thuộc chỉ mục `(tenant_id, created_at)`."
+        correctAnswerId: B
+      - index: 5
+        question: "Muốn xem kế hoạch thực thi SQL trước khi tối ưu SELECT, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `ANALYZE` để tạo thống kê cột"
+            explanation: "Sai. `ANALYZE` cập nhật thống kê phân bố dữ liệu để hỗ trợ bộ tối ưu hóa, không hiển thị kế hoạch thực thi cho một câu `SELECT` cụ thể."
+          - id: B
+            answer: "Dùng `VACUUM` để xử lý dữ liệu chết"
+            explanation: "Sai. `VACUUM` dùng để thu hồi dead tuple trong PostgreSQL, không xem execution plan."
+          - id: C
+            answer: "Dùng `COMMIT` để kết thúc giao dịch"
+            explanation: "Sai. `COMMIT` dùng để kết thúc và xác nhận giao dịch."
+          - id: D
+            answer: "Dùng `EXPLAIN` để xem kế hoạch truy vấn"
+            explanation: "Đúng. `EXPLAIN` hiển thị kế hoạch thực thi (sequential scan, index scan, kiểu join, ước lượng chi phí và số dòng) mà query planner lựa chọn cho câu SQL."
+        correctAnswerId: D
+      - index: 6
+        question: "Muốn giảm SQL injection khi lọc theo email người dùng nhập, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra độ dài rồi nối email vào SQL"
+            explanation: "Sai. Kiểm tra độ dài vẫn không ngăn được chuỗi độc hại ngắn chứa ký tự nháy đơn và toán tử SQL (như `' OR '1'='1`)."
+          - id: B
+            answer: "Nối chuỗi email vào văn bản SQL trực tiếp"
+            explanation: "Sai. Nối trực tiếp chuỗi đầu vào của người dùng vào câu SQL chính là nguyên nhân gốc rễ gây lỗ hổng SQL injection."
+          - id: C
+            answer: "Thay khoảng trắng trong email trước khi nối"
+            explanation: "Sai. Chỉ xóa khoảng trắng không vô hiệu hóa được payload SQL injection vì kẻ tấn công có thể dùng comment hoặc toán tử không cần khoảng trắng."
+          - id: D
+            answer: "Sử dụng placeholder và bind parameter"
+            explanation: "Đúng. Dùng placeholder và bind parameter (`PreparedStatement` / parameterized query) giúp tách biệt hoàn toàn cấu trúc câu lệnh SQL với giá trị dữ liệu người dùng nhập."
+        correctAnswerId: D
+      - index: 7
+        question: "Trước UPDATE nhiều hàng, cách nào giảm nguy cơ sửa sai phạm vi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa khóa chính rồi chạy UPDATE trên bảng"
+            explanation: "Sai. Xóa khóa chính phá vỡ cấu trúc định danh và toàn vẹn dữ liệu, không giúp kiểm tra phạm vi `UPDATE`."
+          - id: B
+            answer: "Chạy SELECT với cùng điều kiện WHERE trước"
+            explanation: "Đúng. Chạy trước một câu `SELECT` với đúng điều kiện `WHERE` dự kiến (kèm bọc `UPDATE` trong transaction để kiểm tra số dòng ảnh hưởng trước khi `COMMIT`) giúp xác nhận chính xác tập dòng sẽ bị sửa."
+          - id: C
+            answer: "Tắt constraint trước khi UPDATE hàng loạt"
+            explanation: "Sai. Tắt constraint làm tăng nguy cơ ghi dữ liệu sai hỏng thay vì bảo vệ phạm vi cập nhật."
+          - id: D
+            answer: "Bỏ WHERE và dựa vào transaction để giới hạn"
+            explanation: "Sai. Bỏ `WHERE` làm `UPDATE` sửa toàn bộ bảng; luôn cần `WHERE` chính xác (và kiểm chứng trước) dù có dùng transaction."
+        correctAnswerId: B
+      - index: 8
+        question: "Khi hỗ trợ nhiều hệ quản trị SQL, phần nào dễ cần điều chỉnh nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cú pháp upsert và kiểu dữ liệu đặc thù"
+            explanation: "Đúng. Các hệ quản trị khác nhau đáng kể ở cú pháp upsert (`ON CONFLICT` ở PostgreSQL/SQLite, `ON DUPLICATE KEY UPDATE` ở MySQL, `MERGE` ở SQL Server/Oracle) và tên kiểu dữ liệu đặc thù."
+          - id: B
+            answer: "Điều kiện bằng của biểu thức so sánh"
+            explanation: "Sai. Toán tử so sánh bằng `=` là chuẩn SQL phổ thông giống nhau trên hầu hết mọi hệ quản trị."
+          - id: C
+            answer: "Dấu phẩy phân cách các cột SELECT"
+            explanation: "Sai. Dấu phẩy `,` ngăn cách cột trong `SELECT` là cú pháp chuẩn chung không thay đổi giữa các hệ quản trị."
+          - id: D
+            answer: "Cú pháp SELECT và tên cột theo chuẩn"
+            explanation: "Sai. Cú pháp `SELECT col1, col2 FROM table` theo chuẩn ANSI SQL có tính tương thích cao nhất giữa các hệ quản trị."
+        correctAnswerId: A
+      - index: 9
+        question: "Thêm chỉ mục phụ trên bảng ghi nhiều thường tạo đánh đổi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "SELECT không đổi và INSERT không chịu ảnh hưởng"
+            explanation: "Sai. Chỉ mục phụ giúp tăng tốc `SELECT` theo điều kiện phù hợp nhưng đồng thời làm tăng chi phí bảo trì cho mọi lệnh ghi `INSERT`."
+          - id: B
+            answer: "SELECT luôn nhanh hơn và INSERT luôn nhanh hơn"
+            explanation: "Sai. `INSERT` không thể nhanh hơn khi có thêm chỉ mục phụ vì ngoài ghi dữ liệu bảng còn phải chèn thêm khóa vào từng cây chỉ mục."
+          - id: C
+            answer: "SELECT có thể nhanh hơn nhưng INSERT tốn thêm chi phí"
+            explanation: "Đúng. Thêm chỉ mục giúp tăng tốc các truy vấn `SELECT` lọc hoặc sắp xếp đúng khóa chỉ mục, nhưng đánh đổi bằng chi phí CPU, I/O và dung lượng lưu trữ khi `INSERT`, `UPDATE`, `DELETE` phải cập nhật thêm các chỉ mục đó."
+          - id: D
+            answer: "SELECT luôn chậm hơn nhưng INSERT nhanh hơn"
+            explanation: "Sai. Chỉ mục được thêm để tăng tốc đọc (`SELECT`) chứ không làm `INSERT` nhanh hơn."
+        correctAnswerId: C

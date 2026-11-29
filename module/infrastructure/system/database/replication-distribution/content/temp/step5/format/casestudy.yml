@@ -1,0 +1,490 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Single-leader Replication, độ trễ và lịch sử log"
+    cases:
+      - index: 0
+        situation: "Ứng dụng đặt hàng ghi đơn vào primary rồi trả HTTP 200 trước khi replica bất đồng bộ nhận dữ liệu; primary mất điện ngay sau đó và replica được nâng cấp, khiến một số đơn khách đã nhận xác nhận không còn trong hệ thống."
+        resolve: "Với các đơn hàng đã trả xác nhận cho khách trước khi mất điện, cần đối soát lại từ log ứng dụng/payment gateway để tái tạo đơn bị mất hoặc thông báo hoàn tiền. Để phòng ngừa về sau, chuyển ít nhất một replica gần vùng chính sang chế độ sao chép bán đồng bộ (semi-synchronous) hoặc đồng bộ hoàn toàn cho giao dịch đặt hàng quan trọng, chỉ trả HTTP 200 sau khi tối thiểu một follower đã ghi nhận bản ghi log lên đĩa, đồng thời dùng cơ chế outbox/idempotency cho khâu xác nhận."
+        knowledge: "Trong single-leader asynchronous replication, primary phản hồi commit thành công cho client ngay sau khi ghi cục bộ mà không chờ follower nhận bản sao. Khi primary sập đột ngột và một follower chưa bắt kịp log được promote lên làm primary mới, các giao dịch nằm ở phần đuôi log chưa kịp truyền đi sẽ bị mất (mất tính bền vững RPO > 0)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống tài chính chuyển từ sao chép bất đồng bộ sang chờ replica xác nhận trước khi trả kết quả ghi; trong giờ cao điểm, độ trễ p99 tăng mạnh khi đường truyền giữa hai trung tâm dữ liệu chập chờn."
+        resolve: "Không đặt replica ở trung tâm dữ liệu xa qua mạng WAN làm nút bắt buộc trong quorum ghi đồng bộ cho luồng giao dịch độ trễ thấp; thay vào đó giữ ít nhất một synchronous replica nằm trong cùng vùng/availability zone có RTT thấp với primary (cấu hình bán đồng bộ chờ một replica xác nhận), còn replica tại vùng DR xa chạy ở chế độ bất đồng bộ. Đồng thời tối ưu băng thông đường truyền và đặt timeout kiểm soát để tránh treo toàn bộ luồng ghi khi mạng chập chờn."
+        knowledge: "Sao chép đồng bộ hoàn toàn qua WAN buộc mỗi lệnh ghi trên primary phải cộng thêm tối thiểu một vòng khứ hồi mạng (RTT) tới replica ở xa và chịu ảnh hưởng trực tiếp từ jitter hoặc mất gói trên đường truyền. Mô hình bán đồng bộ (semi-synchronous) kết hợp đặt nút đồng bộ gần primary cân bằng giữa an toàn dữ liệu và độ trễ p99 ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một trang tin chuyển truy vấn đọc sang các read replica để giảm tải leader; sau khi biên tập viên xuất bản bài viết, trang chủ đôi khi vẫn hiển thị phiên bản cũ trong vài giây."
+        resolve: "Giữ cơ chế đọc từ replica cho độc giả thông thường (với cache TTL ngắn phù hợp), nhưng riêng luồng xem trước/kiểm tra ngay sau khi xuất bản của biên tập viên thì định tuyến đọc thẳng về primary (hoặc dùng monotonic session token/replication LSN để chỉ đọc từ replica đã đuổi kịp mốc vừa ghi). Song song đó theo dõi replication lag và tối ưu khả năng apply log của replica để rút ngắn độ trễ hiển thị."
+        knowledge: "Khi tách đọc sang follower bất đồng bộ trong single-leader replication, luôn tồn tại một khoảng trễ sao chép (replication lag) trước khi bản ghi mới được áp dụng xong trên replica. Điều này phản ánh tính nhất quán cuối cùng (eventual consistency): người dùng khác có thể thấy dữ liệu cũ vài giây, còn chính tác giả cần cơ chế read-your-writes nếu muốn thấy bài vừa xuất bản ngay lập tức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Dịch vụ hồ sơ người dùng ghi thay đổi địa chỉ tại primary nhưng request tiếp theo được cân bằng tải sang replica ở vùng khác; người dùng nhìn thấy địa chỉ cũ rồi mới thấy địa chỉ mới dù cả hai request đều báo thành công."
+        resolve: "Áp dụng cơ chế ghim phiên đọc (sticky routing về primary trong vài giây sau khi người dùng vừa ghi, hoặc truyền vị trí log LSN/timestamp của lần ghi trong cookie/token để router chỉ chọn replica có tiến độ apply >= mốc đó). Với giao diện người dùng, có thể cập nhật lạc quan trạng thái vừa sửa ngay trên client kết hợp định tuyến đọc nhất quán theo phiên."
+        knowledge: "Hiện tượng vừa ghi xong nhưng request đọc ngay sau đó lại thấy dữ liệu cũ là vi phạm tính nhất quán Read-Your-Own-Writes. Nguyên nhân đến từ việc bộ cân bằng tải phân phối ngẫu nhiên request đọc tới một replica ở vùng xa đang có replication lag lớn hơn khoảng thời gian giữa hai request."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội vận hành cấu hình replica đồng bộ trong cùng vùng và replica bất đồng bộ ở vùng dự phòng; khi toàn bộ vùng chính mất điện, kế hoạch khôi phục yêu cầu không mất giao dịch nhưng chưa đối chiếu với thời điểm xác nhận của replica dự phòng."
+        resolve: "Điều chỉnh lại kỳ vọng RPO trong tài liệu kế hoạch khắc phục thảm họa (DR) cho đúng với thực tế kiến trúc (vì mất cả vùng chính đồng nghĩa mất luôn cả primary lẫn replica đồng bộ trong vùng đó, nên phần dữ liệu chưa kịp truyền sang vùng dự phòng bất đồng bộ có nguy cơ mất). Nếu nghiệp vụ thực sự yêu cầu RPO = 0 ở cấp độ thảm họa toàn vùng, bắt buộc phải đặt thêm replica đồng bộ/quorum đồng thuận tại một vùng địa lý khác độc lập hoàn toàn về hạ tầng nguồn điện và mạng."
+        knowledge: "Tính chất đồng bộ và khả năng chịu mất dữ liệu bằng 0 (zero RPO) chỉ được bảo vệ trước phạm vi lỗi (failure domain) mà các bản sao đồng bộ bao phủ. Khi cả primary và synchronous replica nằm chung một vùng (single region failure domain), sự cố sập toàn vùng buộc hệ thống phải failover sang replica bất đồng bộ ở vùng dự phòng và chấp nhận rủi ro mất giao dịch ở phần đuôi log chưa kịp đồng bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Pipeline phân tích tiêu thụ log thay đổi từ primary và ghi vào kho dữ liệu theo thứ tự nhận được; trong lúc một replica được dựng lại từ snapshot, báo cáo đếm thiếu một đoạn thay đổi dù ứng dụng giao dịch vẫn hoạt động."
+        resolve: "Đảm bảo quy trình dựng mới từ snapshot luôn ghi nhận chính xác vị trí log (LSN/binlog offset) nhất quán tại thời điểm chụp snapshot, sau đó pipeline CDC hoặc replica mới phải bắt đầu phát lại change log chính xác từ mốc LSN đó trở đi thay vì lấy mốc thời gian hiện tại lúc quá trình copy snapshot kết thúc. Bổ sung kiểm tra đối soát checksum và khoảng trống LSN giữa snapshot và luồng CDC."
+        knowledge: "Dựng bản sao từ snapshot mất nhiều phút hoặc nhiều giờ trong lúc primary vẫn tiếp tục nhận ghi. Nếu không neo đúng một snapshot nhất quán gắn với vị trí log chính xác (consistent snapshot + log position) rồi phát lại phần log phát sinh trong suốt thời gian copy snapshot, toàn bộ các thay đổi xảy ra trong khoảng thời gian dựng snapshot sẽ bị bỏ sót."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một hệ thống có primary và hai follower liên tục dùng thêm CPU sau khi bổ sung cột lớn vào bảng được cập nhật thường xuyên; độ trễ sao chép tăng dần và bộ phận vận hành chưa tách được chi phí ghi mạng khỏi chi phí áp dụng thay đổi."
+        resolve: "Kiểm tra định dạng replication log đang dùng (statement-based, row-based hay WAL vật lý) và đo tách biệt băng thông mạng truyền log (network bytes/s) với tốc độ ghi đĩa/CPU apply trên follower (replay queue / IOPS). Tối ưu bằng cách tách cột dữ liệu lớn ít đổi ra bảng phụ (vertical partitioning) để mỗi lần UPDATE bảng chính không kéo theo ghi lại toàn bộ cột lớn vào replication log, đồng thời bật nén luồng replication nếu nghẽn mạng."
+        knowledge: "Trong row-based replication hoặc WAL vật lý kèm full-page writes, việc bổ sung cột kích thước lớn vào bảng hay cập nhật làm kích thước mỗi bản ghi log tăng vọt, kéo tăng đồng thời cả lưu lượng truyền qua mạng lẫn chi phí giải mã và ghi đĩa trên từng follower. Tách biệt chỉ số truyền tải (transport lag) và chỉ số áp dụng (replay lag) giúp xác định đúng nút cổ chai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Chức năng chuyển khoản đọc số dư từ replica rồi quyết định cho phép giao dịch tại leader; khi replication lag tăng, một số yêu cầu vẫn dựa trên số dư đã lỗi thời dù phép trừ tiền ở primary thực thi chính xác."
+        resolve: "Không bao giờ dùng dữ liệu đọc từ replica bất đồng bộ làm căn cứ kiểm tra điều kiện nghiệp vụ (như kiểm tra số dư khả dụng, tồn kho) trước khi ghi; chuyển toàn bộ bước kiểm tra điều kiện và trừ số dư vào trong cùng một transaction trên primary (kèm khóa hàng FOR UPDATE hoặc điều kiện WHERE balance >= $amount ngay trong câu UPDATE)."
+        knowledge: "Kiểm tra điều kiện dựa trên dữ liệu cũ từ replica rồi mới gửi lệnh ghi lên primary tạo ra lỗi bất nhất kiểm tra-rồi-hành động (stale read check-then-act): giữa hai lần chuyển khoản liên tiếp, replica chưa kịp phản ánh lần trừ đầu tiên nên cho phép giao dịch thứ hai vượt hạn mức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Đội vận hành dùng số kết nối replication đang mở để đánh giá hệ thống khỏe mạnh; một follower vẫn kết nối nhưng apply log chậm hàng giờ khiến dữ liệu phục vụ báo cáo ngày càng cũ."
+        resolve: "Thay thế chỉ số kiểm tra kết nối đơn thuần bằng giám sát hai ngưỡng tách biệt: khoảng cách nhận log (receive/write lag) và khoảng cách áp dụng xong log (replay/apply lag tính theo giây và theo byte LSN), kèm cảnh báo tự động khi replay lag vượt ngưỡng SLA. Khi replay lag tăng cao, kiểm tra xem trên follower có truy vấn phân tích nặng đang khóa/cạnh tranh I/O với luồng apply hay không và bật áp dụng song song (parallel replication apply) nếu DBMS hỗ trợ."
+        knowledge: "Kết nối mạng replication vẫn ở trạng thái mở chỉ chứng minh tiến trình nhận log đang liên lạc được với primary, không phản ánh việc follower đã thực thi xong các thay đổi vào dữ liệu phục vụ đọc hay chưa. Một follower có thể nhận log đầy đủ vào bộ đệm nhưng bị nghẽn I/O đĩa hoặc xung đột khóa đọc làm replay lag kéo dài hàng giờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một replica bị ngắt kết nối trong kỳ bảo trì dài và primary giữ log cần thiết để replica bắt kịp; dung lượng lưu trữ log trên primary tăng tới gần đầy ổ đĩa dù lượng dữ liệu nghiệp vụ không thay đổi đột biến."
+        resolve: "Thiết lập giới hạn dung lượng log giữ tối đa cho mỗi slot/replica (như max_slot_wal_keep_size trên PostgreSQL hoặc expire_logs_days trên MySQL) và giám sát chặt phần trăm ổ đĩa log với cảnh báo sớm. Khi bảo trì replica kéo dài vượt ngưỡng dung lượng an toàn, chủ động xóa/tạm ngắt replication slot để giải phóng log cho primary không bị sập, sau đó dựng lại replica từ bản sao lưu mới hoặc catch-up từ WAL archive."
+        knowledge: "Cơ chế giữ log (như replication slot) ngăn primary xóa các đoạn log mà replica chưa xác nhận nhận được để giúp replica nối lại liền mạch sau bảo trì. Tuy nhiên nếu replica ngoại tuyến quá lâu mà không có giới hạn trần giữ log, lượng WAL/binlog tích tụ liên tục theo tốc độ ghi sẽ làm đầy ổ đĩa và khiến primary ngừng hoạt động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Sau failover, primary mới có lịch sử log ngắn hơn primary cũ vừa hồi phục; khi máy cũ tham gia lại cụm, tiến trình đồng bộ từ chối tiếp tục vì hai nhánh lịch sử ghi đã khác nhau."
+        resolve: "Không ép primary cũ tiếp tục đồng bộ nối đuôi trực tiếp; hãy chạy công cụ tua lại lịch sử giao dịch về điểm rẽ nhánh chung (như pg_rewind trên PostgreSQL) để đồng bộ lại phần khác biệt và biến primary cũ thành follower của primary mới, hoặc dựng lại hoàn toàn máy cũ từ bản base backup mới nhất của primary mới trước khi cho tham gia lại cụm."
+        knowledge: "Khi xảy ra failover đột ngột trước khi toàn bộ log kịp sao chép, primary cũ thường chứa những giao dịch chưa từng tồn tại trên primary mới, còn primary mới lại sinh ra chuỗi lịch sử (timeline) mới sau khi promote. Hai nhánh lịch sử log bị phân kỳ (divergent WAL/binlog histories) không thể tự nối tiếp nhau mà cần tua về điểm rẽ nhánh chung hoặc đồng bộ lại từ đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Multi-leader Replication và giải quyết xung đột"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng chạy hai leader tại Hà Nội và Singapore để giảm độ trễ ghi; hai nhân viên đồng thời sửa số điện thoại của cùng khách hàng tại hai địa điểm và khi đồng bộ xong mỗi vùng hiển thị một kết quả khác."
+        resolve: "Xác định và chuẩn hóa một quy tắc giải quyết xung đột tất định (deterministic conflict resolution) giống hệt nhau trên mọi leader (như dựa vào vector clock/LWW chuẩn hóa hoặc giữ cả hai giá trị để người dùng chọn), hoặc áp dụng định tuyến ghi theo vùng sở hữu của khách hàng (sticky home region) sao cho mọi cập nhật của một khách hàng luôn đi qua cùng một leader để tránh ghi đồng thời hai nơi."
+        knowledge: "Trong multi-leader replication, hai leader nhận ghi đồng thời rồi truyền bất đồng bộ sang nhau với thứ tự đến khác nhau ở mỗi vùng. Nếu áp dụng thứ tự đến cục bộ (apply-order wins) không có quy tắc hợp nhất tất định và giao hoán (commutative), hai vùng sẽ hội tụ về hai trạng thái dữ liệu khác nhau (mất tính hội tụ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nền tảng đa vùng dùng last-write-wins theo timestamp của máy chủ để hợp nhất bản ghi; sau khi đồng hồ một vùng chạy nhanh hơn vài phút, một cập nhật mới về mặt nghiệp vụ bị giá trị cũ ghi đè."
+        resolve: "Không dựa vào đồng hồ vật lý (wall-clock time) đơn thuần của từng server cho logic quyết định thắng-thua trong dữ liệu quan trọng; thay vào đó sử dụng đồng hồ logic (Lamport timestamp / Hybrid Logical Clock kết hợp node ID), hoặc dùng CRDT / version vector để phát hiện xung đột thực sự và hợp nhất theo ngữ nghĩa nghiệp vụ (hoặc định tuyến ghi đơn leader theo khóa sở hữu)."
+        knowledge: "Đồng hồ hệ thống giữa các máy chủ phân tán luôn tồn tại độ lệch (clock skew) và có thể nhảy bước khi đồng bộ NTP, nên timestamp lớn hơn chưa chắc phản ánh sự kiện xảy ra sau trong thực tế. Chiến lược Last-Write-Wins (LWW) dựa trên wall-clock vì thế có thể âm thầm làm mất dữ liệu hợp lệ mới hơn mà không báo lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hệ thống đặt lịch nhận yêu cầu tạo cuộc hẹn tại hai leader đang mất kết nối với nhau; cả hai vùng đều xác nhận phòng họp còn trống nhưng sau khi kết nối hồi phục xuất hiện hai cuộc hẹn cùng thời gian."
+        resolve: "Không dùng multi-leader bất đồng bộ cho nghiệp vụ đặt chỗ yêu cầu ràng buộc duy nhất toàn cục (uniqueness/exclusion constraint); chuyển quyền ghi của từng phòng họp về một leader cố định (single-leader theo shard room_id) hoặc yêu cầu đồng thuận quorum toàn cục trước khi xác nhận đặt phòng. Nếu bắt buộc tiếp nhận offline/đa vùng, chỉ đặt ở trạng thái chờ xác nhận (pending) và dùng quy trình hậu kiểm thông báo dời lịch khi phát hiện đụng độ sau đồng bộ."
+        knowledge: "Một leader cục bộ chỉ kiểm tra được tính duy nhất trên dữ liệu nó đang thấy; khi hai leader bị chia cắt mạng đều cho phép chèn lịch vào cùng khung giờ phòng họp thì cả hai giao dịch đều hợp lệ cục bộ nhưng vi phạm ràng buộc khi hợp nhất. Ràng buộc duy nhất toàn cục đòi hỏi phối hợp đồng bộ hoặc gom mọi thao tác ghi của cùng tài nguyên về một leader duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hai vùng cùng cho phép đổi tên và ảnh đại diện của một hồ sơ; cơ chế đồng bộ gộp cả document theo phiên bản khiến lần đổi ảnh tại vùng này làm mất lần đổi tên độc lập ở vùng kia."
+        resolve: "Thay đổi phạm vi theo dõi phiên bản và đồng bộ từ mức toàn bộ document (coarse-grained) xuống mức từng trường riêng lẻ (field-level LWW/CRDT map hoặc gửi các thao tác cập nhật delta theo từng thuộc tính). Khi hai vùng sửa hai thuộc tính khác nhau trên cùng hồ sơ, cơ chế hợp nhất mức trường sẽ bảo toàn cả tên mới lẫn ảnh mới."
+        knowledge: "Khi giải quyết xung đột trên đơn vị cả bản ghi/document lớn, hai sửa đổi đồng thời lên các trường hoàn toàn độc lập vẫn bị coi là xung đột toàn bản ghi và một bản ghi bị ghi đè trọn vẹn bởi bản kia. Theo dõi phiên bản và hợp nhất ở mức độ chi tiết từng thuộc tính (fine-grained conflict resolution) tránh mất mát các thay đổi không chồng chéo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng cộng lượt tương tác trong hai data center rồi đồng bộ trường tổng như giá trị thông thường; sau một đợt mạng phân đoạn, tổng lượt tương tác cuối cùng nhỏ hơn tổng sự kiện đã tiếp nhận ở hai nơi."
+        resolve: "Thay trường tổng đơn lẻ bằng kiểu dữ liệu CRDT bộ đếm tăng dần (PN-Counter / G-Counter) tách riêng bộ đếm đóng góp theo từng data center (mỗi vùng chỉ tăng phần tử mang ID của chính vùng đó, còn giá trị tổng hiển thị là phép cộng giá trị của tất cả các vùng), hoặc truyền các sự kiện cộng gia tăng idempotent (delta events) thay vì ghi đè con số tổng cuối cùng."
+        knowledge: "Phép gán giá trị tổng mới (x = 105) không có tính giao hoán và kết hợp khi đồng bộ đa leader: nếu vùng A tăng từ 100 lên 103 và vùng B tăng từ 100 lên 102 rồi ghi đè lẫn nhau, tổng cuối cùng chỉ còn 103 thay vì 105. Cấu trúc CRDT bộ đếm tách riêng phần đóng góp theo replica đảm bảo kết quả luôn hội tụ chính xác sau khi mạng thông suốt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một dịch vụ ghi sự kiện vào hai leader và sử dụng khóa nghiệp vụ chỉ kiểm tra duy nhất tại từng vùng; khi mạng WAN đứt, mỗi vùng tạo một khách hàng có cùng email và quá trình hòa giải sau đó phát hiện khóa trùng."
+        resolve: "Thiết kế quy trình hòa giải nghiệp vụ hậu đồng bộ (như gộp hồ sơ khách hàng trùng lặp hoặc đánh dấu bản ghi cần xử lý thủ công) nếu buộc phải giữ khả năng ghi mọi lúc tại nhiều leader khi đứt mạng; còn nếu cần đảm bảo tuyệt đối email duy nhất ngay lúc tạo tài khoản, phải chỉ định một leader chính chịu trách nhiệm đăng ký (hoặc phân vùng định tuyến theo hash email về một leader duy nhất khi mạng bình thường và từ chối đăng ký ở vùng bị cô lập)."
+        knowledge: "Kiểm tra tính duy nhất cục bộ ở từng leader không thể ngăn trùng khóa toàn cục trong kiến trúc multi-leader khi có độ trễ hoặc phân đoạn mạng. Đây là giới hạn cơ bản của hệ phân tán: muốn kiểm tra duy nhất toàn cục tức thời thì không thể đồng thời cho phép cả hai phía chia cắt mạng tự do tạo khóa mới độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Cơ chế multi-leader tự động hợp nhất các bản ghi trên danh sách địa chỉ giao hàng; một nhân viên xóa địa chỉ cũ ở vùng A trong lúc vùng B cập nhật địa chỉ đó, khiến bản ghi tưởng đã xóa xuất hiện lại sau đồng bộ."
+        resolve: "Sử dụng dấu xóa mềm có phiên bản (tombstone kèm causal context / version vector) thay vì xóa vật lý ngay lập tức, kết hợp quy ước rõ ràng về ưu tiên ngữ nghĩa (như Observed-Remove Set — chỉ xóa những phiên bản đã được quan sát thấy trước đó, còn cập nhật đồng thời mới hơn thì giữ lại hoặc gắn cờ review). Đồng thời dọn dẹp tombstone theo chu kỳ an toàn lớn hơn thời gian đồng bộ tối đa giữa các leader."
+        knowledge: "Nếu vùng A xóa vật lý hoàn toàn bản ghi khỏi bảng thì không còn thông tin lịch sử nhân quả nào gửi sang vùng B để phân biệt giữa bản ghi chưa từng tồn tại với bản ghi đã bị xóa trước hay đồng thời với cập nhật của vùng B (dẫn đến lỗi bản ghi sống lại - zombie record). Tombstone gắn ngữ cảnh nhân quả giúp quá trình hợp nhất đa leader xử lý nhất quán thao tác xóa đồng thời với cập nhật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Leaderless Replication, Quorum, Hinted Handoff và Read Repair"
+    cases:
+      - index: 0
+        situation: "Cụm leaderless có replication factor 3 và ứng dụng đặt mức ghi W=2, đọc R=2; khi một node phản hồi chậm, các request có lúc timeout dù vẫn có đủ bản sao nhận dữ liệu."
+        resolve: "Kiểm tra xem coordinator đang đặt cấu hình chờ đồng bộ toàn bộ N bản sao hay gặp chậm ở chính node làm coordinator/một trong hai node đầu tiên, điều chỉnh timeout mạng ở mức mỗi replica và kích hoạt cơ chế gửi song song đọc nhanh (speculative retry / hedged requests) khi một replica phản hồi chậm bất thường. Với các truy vấn không cần giao thoa quorum chặt, cân nhắc điều chỉnh R/W phù hợp hoặc tách riêng replica quá tải/chậm ra khỏi cụm."
+        knowledge: "Với N=3, W=2, R=2, hệ thống vẫn cho phép ghi và đọc thành công khi có 1 node chết hoặc chậm miễn là 2 node còn lại phản hồi trong ngưỡng timeout. Tuy nhiên nếu chính 1 trong 2 node được chọn đọc bị suy giảm hiệu năng (tail latency) hoặc coordinator đợi quá lâu trước khi chuyển hướng sang bản sao thứ ba, request vẫn bị timeout dù đa số quorum khỏe."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm chọn W=1, R=1 với ba replica để giảm độ trễ API; sau khi ghi trạng thái giao dịch, một yêu cầu đọc ngay từ replica khác vẫn thấy trạng thái trước đó dù thao tác ghi đã được xác nhận."
+        resolve: "Tăng tham số quorum sao cho thỏa mãn điều kiện giao thoa W + R > N (ví dụ với N=3 đặt W=2, R=2, hoặc W=3, R=1 nếu ưu tiên đọc nhanh và ít ghi) đối với dữ liệu trạng thái giao dịch cần đọc thấy ngay bản ghi mới nhất, kết hợp so sánh version/timestamp để chọn giá trị mới nhất trong tập R phản hồi."
+        knowledge: "Khi W + R <= N (như 1 + 1 <= 3), tập node xác nhận ghi và tập node phục vụ đọc có thể hoàn toàn không giao nhau. Do đó lần đọc với R=1 có thể rơi đúng vào replica chưa kịp nhận bản cập nhật bất đồng bộ, trả về dữ liệu cũ (stale read) dù thao tác ghi đã thành công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Cụm leaderless dùng N=3, R=2, W=2 và đội sản phẩm suy ra mọi lần đọc sẽ tuyến tính hóa tuyệt đối; khi mạng bị chia cắt và có hinted handoff cùng các bản sao trả lời khác nhau, một số lần đọc cho kết quả khó giải thích."
+        resolve: "Giải thích rõ cho đội sản phẩm rằng cấu hình quorum động trên hệ leaderless chuẩn (Dynamo-style) không mặc định cung cấp linearizability; nếu nghiệp vụ thực sự đòi hỏi tính tuyến tính hóa tuyệt đối, phải tắt sloppy quorum/hinted handoff (dùng strict quorum), luôn ép read repair đồng bộ hoàn tất trước khi trả kết quả đọc cho client hoặc chuyển sang kho dữ liệu dùng thuật toán đồng thuận (Raft/Paxos)."
+        knowledge: "Điều kiện W + R > N đảm bảo tập đọc và tập ghi giao nhau ít nhất một node trong điều kiện lý tưởng, nhưng chưa đủ để đạt Linearizability: nếu hai thao tác ghi đồng thời chạm vào tập node khác nhau, nếu sloppy quorum ghi tạm sang node ngoài tập ưu tiên, hoặc nếu read repair chưa hoàn tất trước khi trả kết quả (đọc sau có thể đọc giá trị mới rồi đọc khác lại đọc từ 2 node cũ trước khi kịp sửa), kết quả đọc vẫn có thể không tuyến tính hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống leaderless cho phép coordinator ghi tạm vào node ngoài tập replica ưu tiên khi một node đích mất liên lạc; sau khi node cũ quay lại, điều kiện quorum danh nghĩa vẫn đạt nhưng nhiều lần đọc thấy phiên bản dữ liệu khác."
+        resolve: "Tắt cơ chế sloppy quorum (chuyển sang strict quorum) đối với các bảng/khóa yêu cầu đọc dữ liệu mới nhất tin cậy sau ghi, yêu cầu ghi chỉ được tính vào W khi nằm trên các node thuộc tập N replica chính thức (preference list). Giữ sloppy quorum + hinted handoff chỉ cho luồng ghi cần độ sẵn sàng ghi tối đa và chấp nhận đọc dữ liệu cũ tạm thời."
+        knowledge: "Cơ chế sloppy quorum cho phép ghi đủ W bản sao lên các node thay thế ngoài tập replica ưu tiên để tăng tính sẵn sàng ghi khi mạng lỗi, rồi mới chuyển giao lại qua hinted handoff khi node gốc hồi phục. Vì bản ghi mới nằm tạm ngoài tập N replica chính thức nên một lần đọc R bản sao trên tập chính thức sẽ không giao thoa với bản ghi vừa viết dù W + R > N về mặt số lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng đọc từ hai replica phát hiện các phiên bản khác nhau của cùng giỏ hàng rồi dùng read repair; độ trễ của một số lần đọc tăng cao và bộ phận chăm sóc khách hàng báo giỏ hàng thay đổi ngay giữa hai lần mở trang."
+        resolve: "Kiểm tra cấu hình read repair mode: chuyển phần sửa chữa nền sang bất đồng bộ nếu muốn giữ độ trễ đọc ổn định (chấp nhận đánh đổi nhất quán chặt), hoặc giữ read repair đồng bộ nhưng xử lý nhất quán nguồn gốc giỏ hàng (kèm vector clock/CRDT hợp nhất rõ ràng) để không tạo nhảy trạng thái gây khó hiểu. Kết hợp tối ưu anti-entropy định kỳ để các replica không bị lệch quá lâu trước lúc có request đọc."
+        knowledge: "Read repair chỉ sửa chữa dữ liệu lệch tại thời điểm có request đọc đi qua: nếu chạy đồng bộ (blocking read repair), request đọc phải đợi ghi vá xong sang các replica lỗi thời làm tăng tail latency; còn nếu chạy bất đồng bộ, lần đọc đầu có thể vẫn kích hoạt thay đổi sau đó làm lần mở trang thứ hai thấy trạng thái đã được đồng bộ khác với lần đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một node bị ngoại tuyến nhiều ngày trong hệ leaderless; sau khi nó khởi động lại, hinted handoff không chứa toàn bộ lịch sử bỏ lỡ và số hàng không đồng nhất giữa các replica vẫn tăng cho tới kỳ anti-entropy."
+        resolve: "Khi một node đã ngoại tuyến vượt quá cửa sổ lưu trữ hinted handoff (thường chỉ vài giờ để tránh tràn đĩa coordinator), không kỳ vọng hinted handoff tự bù hết; hãy chạy chủ động tiến trình đồng bộ anti-entropy (như nodetool repair / Merkle tree repair) ngay sau khi node khởi động lại hoặc dựng lại (bootstrap/rebuild) dữ liệu node đó từ các bản sao khỏe trước khi mở lại lưu lượng đọc bình thường."
+        knowledge: "Hinted handoff chỉ là bộ đệm tạm có giới hạn thời gian và dung lượng (hint window) trên node điều phối cho các gián đoạn ngắn. Đối với sự cố node chết nhiều ngày, các hint cũ bị xóa bỏ nên hệ thống phụ thuộc hoàn toàn vào cơ chế anti-entropy nền (dùng Merkle tree so sánh hash từng dải khóa) để phát hiện và đồng bộ lại toàn bộ dữ liệu bị thiếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Hai khách hàng đồng thời cập nhật giỏ hàng trên các replica khác nhau và dữ liệu được lưu bằng các phiên bản xung đột; ứng dụng chỉ có giao diện hiển thị một giỏ hàng nên cần phân tích điều gì xảy ra khi đọc thấy các sibling."
+        resolve: "Khi đọc thấy nhiều sibling (phiên bản xung đột đồng thời không có quan hệ nhân quả trước-sau), tầng ứng dụng phải thực hiện hợp nhất ngữ nghĩa nghiệp vụ (như lấy phép hợp của tất cả các mặt hàng trong các phiên bản giỏ hàng, tránh xóa nhầm mặt hàng khách vừa thêm, hoặc dùng CRDT tập hợp cho giỏ hàng) rồi ghi đè lại phiên bản đã hợp nhất kèm causal context tổng hợp của tất cả sibling."
+        knowledge: "Trong hệ leaderless theo dõi nhân quả bằng version vector/dotted version vector, các bản ghi cập nhật đồng thời không thể sắp thứ tự được lưu lại dưới dạng các phiên bản anh em (siblings) thay vì ghi đè mất dữ liệu. Nếu ứng dụng hoặc UI chỉ lấy đại một sibling đầu tiên mà bỏ qua các sibling còn lại, dữ liệu của thao tác đồng thời kia sẽ bị mất vĩnh viễn khi ghi lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Hệ thống ghi dấu xóa trên hai trong ba replica rồi tắt node thứ ba lâu hơn thời gian lưu tombstone; khi node cũ tham gia lại, một số bản ghi đã xóa xuất hiện trở lại trong truy vấn."
+        resolve: "Đảm bảo chu kỳ chạy anti-entropy repair trên toàn cụm luôn ngắn hơn thời gian sống của tombstone (gc_grace_seconds), và nếu một node đã tắt lâu hơn thời gian lưu tombstone thì tuyệt đối không cho nó tham gia trực tiếp lại cụm mà phải xóa dữ liệu cũ trên node đó rồi bootstrap/đồng bộ sạch lại từ đầu như một node mới."
+        knowledge: "Hệ thống phân tán leaderless không thể xóa vật lý ngay lập tức vì các bản sao khác đang ngoại tuyến sẽ giữ bản ghi cũ; do đó lệnh xóa tạo ra một tombstone có thời hạn sống (grace period) để truyền dấu xóa qua repair. Nếu node thứ ba quay lại sau khi hai node kia đã dọn sạch tombstone, hai node kia không còn bằng chứng đã xóa và cơ chế read repair/anti-entropy sẽ vô tình nhân bản lại bản ghi cũ thành dữ liệu sống (zombie data resurrection)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Các mô hình nhất quán dữ liệu (Consistency Models)"
+    cases:
+      - index: 0
+        situation: "API hiển thị số dư đọc với mức consistency mạnh hơn các API tìm kiếm; khi kết nối WAN có độ trễ cao, màn hình số dư trở nên chậm đáng kể còn các màn hình khác vẫn phản hồi nhanh."
+        resolve: "Giữ phân tầng mức nhất quán theo đúng yêu cầu từng màn hình (chỉ đọc mạnh/linearizable cho số dư và thanh toán, giữ nhất quán cuối cùng cho tìm kiếm), đồng thời tối ưu màn hình số dư bằng cách đặt các thành phần tham gia quorum đọc số dư gần vùng người dùng chính hoặc phân vùng theo khu vực tài khoản để giảm vòng truyền WAN thay vì hạ mức nhất quán của số dư."
+        knowledge: "Strong consistency / Linearizability đòi hỏi nút nhận đọc phải giao tiếp với leader hoặc quorum bản sao để đảm bảo dữ liệu không cũ hơn bất kỳ thao tác ghi đã hoàn tất nào, nên độ trễ đọc phụ thuộc trực tiếp vào RTT mạng giữa các nút. Các API tìm kiếm chấp nhận eventual consistency có thể phục vụ ngay từ replica hoặc index cục bộ với độ trễ rất thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một khách vừa cập nhật ảnh đại diện và ngay sau đó mở trang hồ sơ từ thiết bị khác; hệ thống chỉ bảo đảm read-your-writes trong cùng phiên nên hai thiết bị đôi khi hiển thị ảnh khác nhau."
+        resolve: "Mở rộng cơ chế theo dõi mốc ghi gần nhất từ cấp phiên thiết bị (session token/cookie) lên cấp định danh người dùng lưu ở tầng chung (như lưu mốc LSN/timestamp sửa hồ sơ gần nhất theo user_id vào bộ nhớ đệm phân tán tốc độ cao, hoặc định tuyến đọc hồ sơ cá nhân theo user_id về leader/bản sao đã cập nhật trong cửa sổ ngắn sau khi sửa)."
+        knowledge: "Đảm bảo Read-Your-Own-Writes theo phiên (per-session) thường dựa vào token/bookmark lưu ở client hoặc sticky session trên trình duyệt đó, nên hoàn toàn mất tác dụng khi cùng một người dùng chuyển sang thiết bị hoặc ứng dụng di động khác. Muốn đảm bảo read-your-writes xuyên thiết bị, hệ thống phải gắn ngữ cảnh mốc nhân quả/thời gian ghi theo định danh tài khoản người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng nhật ký hoạt động kỳ vọng các lần đọc tiếp theo không quay về trạng thái cũ hơn; khi load balancer chuyển request sang replica chậm hơn, người dùng thấy một sự kiện vừa xuất hiện lại biến mất tạm thời."
+        resolve: "Đảm bảo tính nhất quán đơn điệu (Monotonic Reads) bằng cách gắn kết mỗi người dùng/phiên đọc với một replica cố định (consistent hashing theo user_id trên read router) miễn là replica đó khỏe mạnh, hoặc truyền chỉ số tiến độ log (LSN/version) lớn nhất mà client từng thấy để chỉ cho phép đọc từ các replica có tiến độ bằng hoặc mới hơn mốc đó."
+        knowledge: "Nếu các lần đọc liên tiếp của cùng một người dùng bị định tuyến ngẫu nhiên sang các replica có mức trễ replication lag khác nhau (lần 1 đọc replica nhanh đã có sự kiện X, lần 2 đọc replica chậm chưa kịp có X), người dùng sẽ chứng kiến thời gian bị quay ngược lại. Monotonic Reads cam kết một tiến trình đã nhìn thấy dữ liệu tại thời điểm T sẽ không bao giờ đọc lại trạng thái cũ hơn T ở các lần đọc sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống đơn hàng cần hiển thị 'đã thanh toán' trước khi hiển thị 'đã giao' cho cùng giao dịch; các thay đổi được sao chép qua hai luồng khác nhau và phía người dùng có lúc nhìn thấy giao hàng hoàn tất trước khi thanh toán."
+        resolve: "Gom các sự kiện có quan hệ nhân quả phụ thuộc nhau (như thanh toán và giao hàng của cùng một đơn hàng) vào cùng một phân vùng/luồng sao chép tuần tự (partition by order_id) hoặc gắn thông tin phụ thuộc nhân quả (Lamport timestamp / vector clock / version sequence) để phía tiêu thụ chỉ áp dụng và hiển thị trạng thái giao hàng sau khi trạng thái thanh toán tiền đề đã được xử lý."
+        knowledge: "Đây là vi phạm Consistent Prefix Reads (hoặc Causal Consistency): hai sự kiện có quan hệ nguyên nhân-kết quả đi qua hai kênh phân vùng/sao chép độc lập với tốc độ khác nhau khiến người quan sát thấy hệ quả ('đã giao') xuất hiện trước nguyên nhân ('đã thanh toán'). Bảo toàn thứ tự theo khóa phân vùng hoặc theo dõi phụ thuộc nhân quả đảm bảo mọi người đọc đều thấy chuỗi sự kiện đúng thứ tự logic."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Dịch vụ báo cáo đa bảng chạy nhiều câu truy vấn lên các replica khác nhau ở những thời điểm snapshot khác nhau; báo cáo tổng doanh thu không khớp danh sách chi tiết dù không có câu SQL riêng lẻ nào lỗi."
+        resolve: "Chạy toàn bộ các câu truy vấn của cùng một báo cáo trên cùng một replica và bên trong một transaction duy nhất ở mức cô lập REPEATABLE READ (Snapshot Isolation) để mọi câu lệnh nhìn cùng một ảnh chụp nhất quán tại một thời điểm duy nhất, hoặc gộp các bảng vào một truy vấn/báo cáo từ cùng một snapshot."
+        knowledge: "Khi các câu truy vấn thành phần của một báo cáo chạy rải rác trên nhiều replica có độ trễ khác nhau (hoặc nhiều câu lệnh rời trên READ COMMITTED), mỗi câu lệnh đọc một lát cắt thời gian khác nhau nên tổng hợp và chi tiết không khớp nhau. Mô hình Repeatable Read / Snapshot Isolation đảm bảo tính nhất quán đồng bộ theo một mốc thời gian đơn nhất cho cả báo cáo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Trang quản trị hiển thị dữ liệu từ replica với cam kết độ cũ tối đa năm giây; trong đợt tải ghi tăng vọt, độ trễ apply vượt ngưỡng nhưng endpoint vẫn trả thành công mà không đánh dấu dữ liệu đã cũ."
+        resolve: "Triển khai kiểm tra ràng buộc độ trễ (bounded staleness check) ở tầng đọc: trước hoặc cùng lúc đọc từ replica, kiểm tra replication lag hiện tại; nếu lag vượt ngưỡng SLA 5 giây, định tuyến chuyển hướng về đọc từ primary (nếu primary còn dư tải), chuyển sang replica khác kịp ngưỡng, hoặc trả về kèm metadata cảnh báo dữ liệu cũ/từ chối phục vụ theo chính sách endpoint."
+        knowledge: "Mô hình Bounded Staleness cam kết dữ liệu trả về không cũ quá một ngưỡng thời gian hoặc số phiên bản cho phép; khác với eventual consistency thuần túy vốn không giới hạn độ trễ. Để thực thi cam kết này, hệ thống phải chủ động đo độ cũ của bản sao và có cơ chế fallback hoặc báo hiệu thay vì trả về dữ liệu quá hạn một cách âm thầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Đánh đổi kiến trúc theo định lý CAP và PACELC"
+    cases:
+      - index: 0
+        situation: "Một cụm single-leader bị chia thành hai nhóm do lỗi mạng; nhóm không có leader từ chối ghi trong khi nhóm có leader vẫn xử lý yêu cầu, khiến bộ phận kinh doanh yêu cầu giải thích đánh đổi theo CAP."
+        resolve: "Giải thích rõ cho bộ phận kinh doanh rằng cụm đang vận hành theo lựa chọn CP (Consistency ưu tiên hơn Availability toàn phần khi có Partition): phân vùng thiểu số không có leader/quorum buộc phải từ chối ghi để ngăn hai nhánh cùng nhận ghi sinh xung đột lịch sử (split-brain), trong khi nhánh đa số chứa leader vẫn hoạt động bình thường. Nếu một dịch vụ phụ trợ nào đó thực sự cần ghi được ở cả hai phía khi đứt mạng, phải chuyển riêng dịch vụ đó sang kiến trúc AP (multi-leader/leaderless kèm cơ chế giải quyết xung đột)."
+        knowledge: "Theo định lý CAP, khi xảy ra phân mảnh mạng (Network Partition - P), hệ thống phân tán chỉ có thể chọn giữa giữ tính nhất quán tuyến tính (Consistency - C: từ chối phục vụ ở phía cô lập không đủ quorum) hoặc duy trì tính sẵn sàng (Availability - A: mọi node còn sống vẫn trả lời nhưng có nguy cơ dữ liệu phân kỳ). Không thể đạt đồng thời cả C và A cho mọi node trong lúc mạng bị chia cắt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Dịch vụ đa vùng chọn trả kết quả đọc từ bản sao địa phương ngay cả khi chưa nhận hết cập nhật; khi đường WAN bình thường, người dùng vẫn thấy dữ liệu cũ trong một khoảng ngắn dù cluster không hề mất node."
+        resolve: "Đánh giá nhu cầu thực tế của từng API: giữ nguyên lựa chọn ưu tiên độ trễ thấp (PA/EL trong mô hình PACELC) cho các dữ liệu không nhạy cảm trễ như danh mục sản phẩm/bài viết, còn đối với các trường cần thấy ngay giá trị mới nhất khi mạng bình thường (như trạng thái thanh toán), chuyển riêng API đó sang đọc từ quorum hoặc leader (PC/EC) chấp nhận thêm độ trễ mạng."
+        knowledge: "Định lý CAP chỉ xét tình huống xảy ra sự cố phân mảnh mạng (P), không giải thích được hành vi hệ thống khi mạng hoạt động bình thường. Mô hình PACELC bổ sung vế Else (E): ngay cả khi không có partition, hệ thống vẫn phải đánh đổi giữa Độ trễ (Latency - L) và Tính nhất quán (Consistency - C); đọc bản sao địa phương không đồng bộ chọn ưu tiên L (PA/EL) nên vẫn chấp nhận dữ liệu cũ trong khoảng ngắn ngay cả lúc không mất node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hệ thống bật chế độ ghi đồng bộ qua hai vùng để tăng tính nhất quán; cả khi không xảy ra partition, độ trễ WAN làm thời gian ghi trung bình tăng và đội kiến trúc phải đánh giá lựa chọn theo PACELC."
+        resolve: "Xác định cấu hình hiện tại đang thuộc nhóm PC/EC (ưu tiên Consistency cả khi có Partition lẫn trong vận hành bình thường, đánh đổi Latency). Nếu độ trễ ghi WAN ảnh hưởng trải nghiệm người dùng trên toàn bộ hệ thống, phân tách dữ liệu để chỉ áp dụng PC/EC cho luồng giao dịch lõi và giữ hai vùng đồng bộ ở khoảng cách mạng gần hơn (hoặc dùng async sang vùng xa thứ ba), chuyển các dữ liệu không tối quan trọng sang mô hình ưu tiên độ trễ (L)."
+        knowledge: "Theo mô hình PACELC, khi không có phân mảnh mạng (Else), việc đòi hỏi nhất quán mạnh qua nhiều vùng địa lý (EC) bắt buộc trả giá trực tiếp bằng độ trễ mạng WAN (RTT) cho mỗi thao tác ghi/đọc đồng bộ. Hiểu rõ đánh đổi L vs C trong trạng thái bình thường giúp kiến trúc sư không cấu hình đồng bộ liên lục địa đồng loạt cho mọi loại dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Khi mạng giữa hai trung tâm dữ liệu đứt, hệ thống thanh toán ưu tiên không xác nhận giao dịch thiếu quorum còn dịch vụ gợi ý sản phẩm vẫn phục vụ dữ liệu cục bộ; một màn hình tổng hợp hiển thị trạng thái không đồng bộ giữa hai chức năng."
+        resolve: "Thiết kế giao diện tổng hợp theo nguyên tắc tách biệt miền nhất quán (graceful degradation): không gộp chung trạng thái thanh toán (CP) và gợi ý (AP) vào một giao dịch hay giả định đồng bộ cùng mốc thời gian; hiển thị rõ trạng thái bảo trì/chờ xác nhận cho phần thanh toán ở vùng mất quorum trong khi vẫn giữ phần gợi ý hoạt động bình thường kèm đánh dấu dữ liệu cục bộ."
+        knowledge: "Trong kiến trúc thực tế, các hệ thống con khác nhau trong cùng một sản phẩm có thể chọn các điểm đánh đổi CAP/PACELC khác nhau: dịch vụ thanh toán chọn CP để bảo toàn số dư tiền tệ, còn dịch vụ gợi ý chọn AP để luôn phục vụ trải nghiệm người dùng. Giao diện hợp nhất phải thiết kế xử lý từng phần độc lập để phản ánh đúng trạng thái phân tán thay vì ẩn lỗi hoặc trộn lẫn dữ liệu sai lệch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Đồng thuận (Consensus), Split-brain và Failover"
+    cases:
+      - index: 0
+        situation: "Hai cụm trong hai vùng đều tự nhận vai trò primary sau một sự cố mạng và cùng tiếp nhận giao dịch mới; sau khi liên lạc hồi phục, log xuất hiện hai lịch sử ghi khác nhau trên cùng một khóa và hệ thống cần phân tích hiện tượng split-brain."
+        resolve: "Lập tức cô lập hoặc hạ cấp một phía để ngừng nhận ghi trùng lặp, bảo tồn toàn bộ log giao dịch của cả hai phía để đối soát và hợp nhất thủ công/nghiệp vụ cho các khóa bị phân kỳ (không ghi đè mù quáng). Về kiến trúc dài hạn, thay thế cơ chế tự failover hai bên đối xứng bằng hệ thống bầu leader dựa trên đồng thuận đa số (quorum Raft/Paxos với số node lẻ >= 3 trải qua các failure domain độc lập) để đảm bảo tại một thời điểm chỉ tối đa một nhánh có thể đạt đa số phiếu làm primary."
+        knowledge: "Split-brain xảy ra khi hai nhánh của cụm mất liên lạc với nhau và mỗi nhánh đều tự coi phía kia đã chết để tự phong làm primary tiếp nhận ghi độc lập. Thuật toán đồng thuận dựa trên đa số phiếu (strict majority quorum) ngăn chặn triệt để split-brain vì hai tập con tách rời không thể đồng thời cùng có quá bán số node bỏ phiếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một leader cũ bị tách mạng rồi khôi phục kết nối sau khi leader mới đã được bầu; worker nền của leader cũ vẫn giữ quyền ghi vào kho đối tượng bên ngoài mà không kiểm tra epoch hoặc fencing token."
+        resolve: "Triển khai cơ chế Fencing Token tăng đơn điệu (như số term/epoch do dịch vụ đồng thuận hoặc lock service cấp mỗi lần bầu leader mới) gắn kèm vào mọi yêu cầu ghi gửi tới kho lưu trữ/dịch vụ đích. Phía kho lưu trữ đích phải lưu lại token lớn nhất từng thấy và từ chối mọi yêu cầu mang fencing token nhỏ hơn, đồng thời rút lease/tự hủy tiến trình leader cũ khi không gia hạn được heartbeat."
+        knowledge: "Chỉ dựa vào timeout hoặc lease phía client là không đủ an toàn trong mạng bất đồng bộ: một tiến trình leader cũ có thể bị GC pause dài hoặc tách mạng tạm thời rồi tỉnh lại tiếp tục gửi lệnh ghi với ảo giác mình vẫn giữ quyền (zombie leader). Fencing token tăng dần theo mỗi nhiệm kỳ bắt buộc tầng lưu trữ đích chặn đứng các lệnh ghi trễ từ leader cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Cụm đồng thuận cần đa số phiếu để bầu leader nhưng ba máy bỏ phiếu được đặt trong cùng một rack; mất rack đó khiến toàn bộ API ghi ngừng hoạt động dù nhiều node lưu dữ liệu ở rack khác vẫn sống."
+        resolve: "Phân tán toàn bộ các node tham gia bỏ phiếu đồng thuận (voting members) sang ít nhất 3 failure domain độc lập nhau (3 rack, 3 availability zone khác biệt về nguồn điện và switch mạng). Nếu chỉ có 2 trung tâm dữ liệu chính, đặt node thứ ba (hoặc witness/tie-breaker nhẹ) ở một vùng độc lập thứ ba để đảm bảo mất bất kỳ một rack hay vùng nào vẫn còn 2/3 phiếu hợp lệ."
+        knowledge: "Thuật toán đồng thuận (Raft/Paxos/ZAB) yêu cầu đạt được đa số phiếu (quorum = floor(N/2) + 1) từ các thành viên bỏ phiếu để bầu leader và xác nhận ghi. Đặt toàn bộ các voting node vào cùng một rack tạo ra điểm lỗi đơn (Single Point of Failure) làm sập đa số quorum ngay khi rack đó mất điện hoặc đứt mạng, bất chấp các non-voting replica ở rack khác vẫn còn sống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội vận hành muốn tăng từ ba lên năm thành viên tham gia đồng thuận để chịu lỗi nhiều hơn; trong quá trình đổi membership, một số node dùng cấu hình cũ và số khác dùng cấu hình mới khiến việc bầu leader chập chờn."
+        resolve: "Thực hiện thay đổi thành viên cụm đồng thuận từng bước một thông qua chính giao thức thay đổi cấu hình an toàn của thuật toán đồng thuận (như thêm từng node một theo cơ chế single-server membership change hoặc Joint Consensus C_old,new trong Raft), đảm bảo mọi bước chuyển tiếp đều được commit qua leader trước khi thay đổi tiếp theo, tuyệt đối không sửa tay file cấu hình danh sách peer rời rạc trên từng node cùng lúc."
+        knowledge: "Nếu thay đổi cấu hình từ tập 3 node sang 5 node không đồng bộ tức thời trên toàn cụm, có thể xuất hiện hai tập đa số rời nhau (một đa số theo cấu hình cũ và một đa số theo cấu hình mới) cùng lúc tồn tại hoặc chia phiếu bầu liên tục. Giao thức Joint Consensus hoặc thêm/bớt từng node tuần tự bảo đảm giao thoa quorum ở mọi thời điểm chuyển đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Primary mới được bầu sau khi primary cũ ngừng phản hồi, nhưng DNS và connection pool của ứng dụng vẫn trỏ tới máy cũ; trong vài phút, người dùng gặp lỗi ghi dù cluster đã có leader hoạt động."
+        resolve: "Giảm TTL bản ghi DNS xuống rất ngắn (hoặc chuyển sang kiến trúc định tuyến nhận biết cụm như proxy HAProxy/Envoy kiểm tra health-check vai trò leader, hay driver thông minh đọc topology cụm trực tiếp). Phía ứng dụng, cấu hình JVM DNS cache TTL ngắn, dùng tham số kiểm tra nút read-write ở driver và cấu hình connection pool tự loại bỏ kết nối cũ ngay khi phát hiện lỗi mất kết nối hoặc read-only."
+        knowledge: "Thời gian khôi phục dịch vụ thực tế của người dùng không chỉ gồm thời gian bầu leader trong DB mà còn cộng thêm độ trễ phát hiện và cập nhật định tuyến ở phía client. Nếu DNS bị cache lâu hoặc connection pool tiếp tục giữ kết nối mở tới primary cũ, ứng dụng vẫn gửi request vào nút đã chết hoặc đã xuống cấp thành read-only."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Trong lúc failover, client mất kết nối đúng khi gửi yêu cầu ghi và không biết yêu cầu đã commit hay chưa; cơ chế retry tự động tạo hai đơn hàng với cùng nội dung cho một lần bấm nút."
+        resolve: "Áp dụng Idempotency Key do client sinh duy nhất cho mỗi thao tác tạo đơn hàng (gửi kèm trong header/payload và lưu kèm ràng buộc UNIQUE trên server DB), kết hợp thiết kế API kiểm tra nếu idempotency key đã tồn tại thì trả lại kết quả của đơn hàng đã tạo thay vì tạo đơn mới khi client retry sau sự cố mạng hoặc failover."
+        knowledge: "Trong hệ thống phân tán qua mạng không tin cậy, client không thể phân biệt giữa việc yêu cầu ghi đã bị mất trước khi tới server với việc server đã commit xong nhưng phản hồi bị mất lúc failover (bài toán at-least-once delivery). Do đó cơ chế tự động retry bắt buộc phải đi kèm khóa chống lặp (idempotency) ở phía máy chủ để đạt ngữ nghĩa chính xác một lần (effectively-once)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Hệ thống giám sát đo thời gian bầu leader nhưng không ghi thời điểm các ứng dụng thật sự phục hồi kết nối; báo cáo diễn tập công bố failover dưới 10 giây trong khi người dùng gặp lỗi hơn một phút."
+        resolve: "Cập nhật tiêu chí đo lường diễn tập failover theo góc nhìn đầu-cuối (end-to-end client recovery time): đo từ thời điểm inject lỗi cho tới khi synthetic probe từ phía ứng dụng thực hiện thành công cả truy vấn đọc và ghi qua connection pool/load balancer thật. Tối ưu toàn bộ chuỗi failover bao gồm thời gian phát hiện chết, bầu leader, cập nhật proxy/DNS và làm mới connection pool."
+        knowledge: "Thời gian bầu leader nội bộ của cụm dữ liệu chỉ là một phần nhỏ của tổng thời gian gián đoạn (RTO) mà người dùng cuối cảm nhận. Độ trễ từ TTL DNS, health-check interval của load balancer, thời gian timeout kết nối đang treo và khởi tạo lại connection pool phía ứng dụng thường chiếm phần lớn tổng thời gian lỗi thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Phân biệt Replication với Sharding và chiến lược phân mảnh dữ liệu"
+    cases:
+      - index: 0
+        situation: "Một cơ sở dữ liệu được sao chép thành ba bản đầy đủ để tăng độ sẵn sàng; khi tổng dữ liệu tăng mười lần, dung lượng của mỗi node vẫn phải chứa toàn bộ dữ liệu và việc thêm replica không giải quyết được giới hạn dung lượng một node."
+        resolve: "Triển khai Sharding (phân mảnh dữ liệu theo chiều ngang - horizontal partitioning) dựa trên một khóa phân mảnh phù hợp để chia nhỏ tập dữ liệu ra nhiều shard độc lập (mỗi shard chỉ chứa một phần dữ liệu và tiếp tục được sao chép thành các replica riêng để giữ độ sẵn sàng cao)."
+        knowledge: "Replication tạo ra nhiều bản sao giống hệt nhau của cùng toàn bộ dữ liệu nhằm tăng tính sẵn sàng (HA) và mở rộng thông lượng đọc, nhưng không làm giảm dung lượng lưu trữ hay mở rộng thông lượng ghi trên mỗi node. Sharding chia dữ liệu thành các phân vùng rời rạc đặt trên nhiều máy chủ khác nhau để mở rộng cả dung lượng lưu trữ lẫn tải ghi vượt giới hạn một máy đơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Dịch vụ phân bổ đơn hàng sang bốn shard theo customer_id, mỗi shard có ba replica; mất leader của một shard chỉ làm một nhóm khách hàng gặp lỗi, nhưng dashboard đang cộng chung lỗi của toàn cụm."
+        resolve: "Tách dashboard giám sát và cảnh báo theo từng shard độc lập (per-shard availability, error rate, leader status và latency), thay vì chỉ gộp chung một con số trung bình toàn cụm. Nhờ vậy khi mất leader tại một shard, hệ thống cảnh báo chỉ rõ đúng phạm vi 25% tập khách hàng bị ảnh hưởng để xử lý failover đúng shard mục tiêu."
+        knowledge: "Trong kiến trúc kết hợp sharding và replication, mỗi shard vận hành như một nhóm đồng thuận/sao chép độc lập (giúp cô lập bán kính ảnh hưởng sự cố - blast radius). Tuy nhiên, nếu hệ thống giám sát chỉ tổng hợp số liệu cấp toàn cụm, sự cố chết hoàn toàn của một shard nhỏ có thể bị che khuất bởi lưu lượng bình thường của các shard còn lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nền tảng phân biệt sharding và replication bằng cách thêm sáu replica vào cùng một tập dữ liệu; hệ thống chịu đọc tốt hơn nhưng thao tác ghi của các khách hàng lớn vẫn nghẽn vì không phân tán khóa ghi."
+        resolve: "Ngừng việc tăng thêm replica khi nút cổ chai nằm ở thông lượng ghi; thay vào đó triển khai sharding để phân tán tải ghi ra nhiều leader/shard độc lập. Đồng thời xem xét phân mảnh phụ (như tách nhỏ khách hàng quá lớn bằng composite shard key hoặc sub-sharding) nếu một vài khách hàng lớn chiếm áp đảo lưu lượng ghi."
+        knowledge: "Trong mô hình single-leader replication, mọi replica đều phải nhận và thực thi lại toàn bộ các thao tác ghi phát sinh từ một leader duy nhất, nên thêm replica chỉ mở rộng được khả năng đọc chứ không tăng (thậm chí làm tăng thêm chi phí phối hợp cho) thông lượng ghi. Chỉ có sharding mới chia được tải ghi sang nhiều nút xử lý song song."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống chọn region_code làm shard key; phần lớn đơn mới đến từ một vùng địa lý và dù có thêm shard, phần ghi vào shard của vùng này vẫn đạt ngưỡng CPU trước các shard khác."
+        resolve: "Thay đổi chiến lược shard key sang khóa có độ phân tán đều hơn như hash(order_id) hoặc khóa ghép (region_code, hash_bucket) / (customer_id, salt) để chia nhỏ tải của vùng địa lý đông đúc ra nhiều shard khác nhau. Nếu vẫn cần giữ dữ liệu gần vùng địa lý vì quy định cư trú, có thể tách riêng nhiều shard con bên trong cùng vùng địa lý đông tải đó."
+        knowledge: "Chọn shard key có độ lệch phân bố tải lớn (skewed distribution) như region_code tạo ra hiện tượng Hot Partition (điểm nóng): toàn bộ lưu lượng đổ dồn vào một shard duy nhất trong khi các shard khác nhàn rỗi, làm mất hoàn toàn tác dụng mở rộng ngang dù bổ sung thêm máy chủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Bảng sự kiện được shard theo timestamp tăng dần; các insert mới liên tục tập trung vào shard chứa khoảng thời gian mới nhất trong khi những shard lưu dữ liệu cũ nhàn rỗi."
+        resolve: "Kết hợp khóa phân mảnh theo thời gian với một yếu tố băm phân tán (như prefix/suffix hash(tenant_id) hoặc hash(device_id) mod K ghép cùng khung thời gian: (time_bucket, shard_hash)), để các thao tác ghi mới tại cùng một thời điểm được rải đều sang nhiều shard vật lý song song trong khi vẫn giữ lợi thế lọc theo cửa sổ thời gian và xóa dữ liệu cũ theo bucket."
+        knowledge: "Phân mảnh thuần túy theo dải giá trị đơn điệu tăng (range sharding theo timestamp hoặc ID tự tăng) luôn dồn 100% lưu lượng ghi hiện tại vào một shard duy nhất ở đuôi dải giá trị (write hotspot), khiến hệ thống không tận dụng được băng thông ghi song song của các node khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một cluster dùng consistent hashing để phân phối hàng triệu khóa, sau đó bổ sung node; trong lúc tái phân bố, truy vấn của một phần khóa phải chuyển tiếp và độ trễ tăng dù tải người dùng không đổi."
+        resolve: "Sử dụng nhiều node ảo (virtual nodes / vnodes) trên vòng consistent hashing để chia nhỏ và dàn đều phạm vi di chuyển dữ liệu trên toàn cụm, giới hạn băng thông và tốc độ đồng bộ nền (throttling streaming) khi thêm node để không cạnh tranh I/O với request khách hàng, đồng thời cập nhật nhanh bản đồ định tuyến (ring metadata) tới client/proxy để giảm số hop chuyển tiếp."
+        knowledge: "Consistent hashing giảm thiểu tỷ lệ khóa phải di chuyển khi thêm/bớt node (chỉ khoảng K/N khóa cần chuyển thay vì gần như toàn bộ như hash modulo N), nhưng quá trình truyền dữ liệu nền và định tuyến chuyển tiếp (forwarding) trong lúc chuyển giao vẫn tiêu tốn thêm I/O mạng/đĩa và làm tăng độ trễ tạm thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội vận hành bắt đầu chia một shard quá lớn thành nhiều shard nhỏ nhưng chưa tính lượng dữ liệu phải sao chép qua mạng; trong thời gian resharding, replication lag và latency của request khách hàng đều tăng."
+        resolve: "Thực hiện tách shard (resharding) từ sớm trước khi shard chạm ngưỡng bão hòa tài nguyên, lập kế hoạch thực hiện vào khung giờ thấp điểm và giới hạn tốc độ sao chép nền (bandwidth/IOPS throttling) cho tiến trình copy snapshot + bắt kịp log thay đổi. Chỉ cắt chuyển định tuyến (cutover) khi phần đồng bộ delta đã tiệm cận bằng 0 để giảm thiểu gián đoạn."
+        knowledge: "Resharding trực tuyến (online shard splitting) đòi hỏi sao chép một lượng lớn dữ liệu lịch sử qua mạng đồng thời áp dụng lại dòng thay đổi phát sinh liên tục, tiêu tốn nặng I/O đĩa, CPU và băng thông mạng của shard nguồn. Nếu thực hiện khi shard đã quá tải sẵn hoặc không giới hạn tốc độ copy, tiến trình nền sẽ cạnh tranh trực tiếp với truy vấn sản xuất và đẩy replication lag tăng cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng thương mại điện tử lưu users theo user_id và orders theo order_id ở hai nhóm shard khác nhau; trang chi tiết tài khoản phải tra cứu dữ liệu từ nhiều shard cho mỗi request thay vì một điểm truy cập."
+        resolve: "Áp dụng đồng vị trí phân mảnh (co-located sharding) bằng cách dùng chung shard key là user_id cho cả bảng users và bảng orders (hoặc giữ khóa chính hợp phần chứa user_id), giúp toàn bộ đơn hàng của một người dùng nằm cùng shard với hồ sơ người dùng đó. Nếu vẫn cần tra cứu nhanh theo order_id đơn lẻ, nhúng shard_id vào trong order_id hoặc duy trì một bảng chỉ mục ánh xạ toàn cục nhẹ (order_id -> user_id)."
+        knowledge: "Phân mảnh hai thực thể liên kết mật thiết theo hai khóa khác nhau buộc mọi truy vấn nối dữ liệu của một người dùng phải thực hiện scatter-gather (gửi truy vấn tới tất cả các shard rồi gom kết quả), làm độ trễ tăng theo shard chậm nhất và tiêu tốn tài nguyên toàn cụm. Đồng vị trí theo khóa truy cập chính giúp phần lớn request phục vụ trọn vẹn trên một shard duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Hệ thống dùng khóa phân vùng của tenant để lưu dữ liệu theo quy định khu vực; một thao tác tái cân bằng tự động chuyển bản sao dữ liệu sang quốc gia không thuộc vùng lưu trữ được phép và nhóm vận hành phát hiện khi kiểm tra placement."
+        resolve: "Thiết lập chính sách gắn vị trí vật lý bắt buộc (zone/region placement constraints / geo-partitioning rules) ở lớp điều phối cụm dữ liệu gắn với tiền tố khóa khu vực của tenant, khóa cứng tập node được phép lưu trữ và từ chối mọi thao tác tự động cân bằng đưa dữ liệu ra ngoài khu vực hợp lệ. Bổ sung kiểm tra tự động placement định kỳ và cảnh báo ngay nếu có cấu hình vùng lệch chuẩn."
+        knowledge: "Bộ cân bằng tự động (rebalancer) trong hệ dữ liệu phân tán mặc định chỉ tối ưu theo dung lượng đĩa và tải CPU đồng đều trên toàn cụm mà không hiểu các ràng buộc pháp lý về chủ quyền dữ liệu (data residency). Cần khai báo tường minh placement constraints theo nhãn vị trí địa lý của node để ngăn dữ liệu tenant bị dịch chuyển xuyên biên giới trái quy định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một khu vực cần độ trễ đọc thấp nên đặt bản sao gần người dùng, trong khi một luồng giao dịch phải ghi tới leader ở xa; p99 của luồng ghi khác đáng kể so với luồng đọc dù cả hai truy cập cùng dữ liệu."
+        resolve: "Tối ưu kiến trúc theo đặc thù vị trí người dùng: áp dụng sharding theo vùng địa lý (geo-sharding) để đặt leader của dữ liệu người dùng tại đúng vùng địa lý nơi người dùng đó hoạt động chính (local writes + local reads), chỉ đồng bộ bản sao dự phòng hoặc đọc tổng hợp sang các vùng khác; còn nếu buộc phải giữ một leader ở xa thì thiết kế giao diện bất đồng bộ cho thao tác ghi và tách SLA p99 riêng biệt cho luồng đọc và luồng ghi."
+        knowledge: "Trong cụm phân tán địa lý dùng single-leader cho một shard, thao tác đọc có thể phục vụ cục bộ tại bản sao gần người dùng (độ trễ vài ms), nhưng mọi thao tác ghi bắt buộc phải đi qua quãng đường mạng WAN tới leader đặt tại vùng khác (độ trễ hàng chục đến hàng trăm ms). Độ trễ vật lý giới hạn bởi tốc độ ánh sáng qua cáp quang tạo ra sự chênh lệch tất yếu giữa p99 đọc và ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Giao dịch phân tán, 2PC, Saga, Outbox và CDC"
+    cases:
+      - index: 0
+        situation: "Dịch vụ tài khoản ghi giảm số dư ở shard A và ghi tăng số dư ở shard B qua hai giao dịch độc lập; shard B mất kết nối sau khi A đã commit khiến tổng tiền của hệ thống tạm thời sai lệch."
+        resolve: "Nếu hệ thống hỗ trợ giao dịch phân tán ACID nguyên tử giữa các shard và chấp nhận chi phí điều phối, sử dụng giao thức đồng thuận/2PC tin cậy; còn trong kiến trúc microservice hoặc nhiều shard tách biệt độc lập, chuyển sang mô hình Saga (kết hợp hàng đợi tin nhắn bền vững hoặc Transactional Outbox): trừ tiền sang trạng thái tạm giữ (pending/hold) ở shard A, thử ghi có lặp lại ở shard B (với idempotency key), hoặc chạy giao dịch bù trừ (compensating transaction) hoàn tiền lại shard A nếu shard B thất bại vĩnh viễn."
+        knowledge: "Thực hiện hai giao dịch cục bộ độc lập trên hai shard khác nhau không đảm bảo tính nguyên tử toàn cục (global atomicity): một bên đã commit trong khi bên kia gặp lỗi mạng sẽ để lại trạng thái bán hoàn thành làm lệch tổng số dư kế toán. Cần giao thức điều phối phân tán (2PC) hoặc mô hình Saga kèm bù trừ và kiểm tra đối soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một quy trình 2-phase commit đã gửi PREPARE thành công tới hai participant nhưng coordinator chết trước khi gửi quyết định cuối cùng; các participant giữ tài nguyên và chờ trong khi API gọi giao dịch bị timeout."
+        resolve: "Trang bị tính năng lưu trạng thái bền vững (WAL/log của coordinator) và cơ chế tự động khôi phục/thay thế coordinator (replicated coordinator dùng Raft/Paxos) để coordinator mới đọc lại nhật ký quyết định và gửi tiếp lệnh COMMIT hoặc ABORT tới các participant đang treo. Ngoài ra, hạn chế dùng 2PC truyền thống cho các dịch vụ qua mạng WAN không ổn định hoặc giữa các microservice độc lập."
+        knowledge: "Giao thức 2-Phase Commit (2PC) là một giao thức chặn (blocking protocol): một khi participant đã bỏ phiếu đồng ý ở pha PREPARE, nó cam kết chắc chắn khả năng commit và giữ nguyên khóa tài nguyên vô thời hạn nếu coordinator chết trước khi phát quyết định ở pha COMMIT/ABORT. Điểm yếu blocking và phụ thuộc vào độ sẵn sàng của coordinator khiến 2PC ít được dùng giữa các dịch vụ lỏng lẻo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong kiến trúc giao dịch phân tán, coordinator nhận phản hồi COMMIT từ một participant rồi mất mạng trước khi nhận từ participant còn lại; client nhận lỗi không xác định và công cụ vận hành chưa biết trạng thái bền vững của toàn giao dịch."
+        resolve: "Bảo đảm coordinator ghi quyết định COMMIT vào log bền vững của chính nó trước khi bắt đầu phát lệnh ở pha 2, để khi phục hồi hoặc khi chạy công cụ vận hành kiểm tra giao dịch in-doubt, hệ thống biết chắc quyết định cuối cùng là COMMIT và tiếp tục gửi lại lệnh COMMIT tới participant còn lại (idempotent) cho tới khi hoàn tất. Cung cấp endpoint/trạng thái tra cứu kết quả giao dịch theo transaction_id cho client."
+        knowledge: "Trong 2PC, một khi coordinator đã quyết định COMMIT và ghi nhận quyết định đó bền vững (thậm chí một participant đã thực thi xong pha 2), kết quả toàn giao dịch đã được chốt là COMMIT và không thể đảo ngược. Việc mất mạng ở giữa pha 2 chỉ làm chậm quá trình lan truyền xác nhận hoàn tất, đòi hỏi cơ chế retry idempotent và log bền vững để hội tụ về trạng thái cuối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Luồng saga đặt hàng đã giữ tồn kho, trừ tiền và chuẩn bị vận chuyển; bước vận chuyển thất bại sau khi hai bước trước commit riêng, nhưng sự kiện bù trừ chạy trễ khiến trạng thái đơn hàng và số dư tạm thời không khớp."
+        resolve: "Thiết kế trạng thái trung gian tường minh ở mức nghiệp vụ (ví dụ đơn hàng ở trạng thái PENDING / CANCELLING, số dư ở trạng thái PENDING_REFUND) thay vì coi giao dịch đã hoàn tất ngay trước khi xong bước cuối, đồng thời áp dụng cơ chế cô lập ngữ nghĩa (semantic locks / counter-measures) để người dùng và hệ thống khác hiểu đây là giao dịch đang xử lý. Bổ sung giám sát DLQ và retry tự động cho các sự kiện bù trừ để rút ngắn tối đa khoảng thời gian bất nhất tạm thời."
+        knowledge: "Mô hình Saga từ bỏ tính cô lập (Isolation - chữ I trong ACID) ở cấp độ toàn cục: mỗi bước con đều commit cục bộ ngay nên các thay đổi trung gian hiển thị ra ngoài trước khi toàn bộ chuỗi hoàn tất hoặc bù trừ xong. Do đó ứng dụng dùng Saga phải chấp nhận nhất quán cuối cùng và thiết kế các biện pháp khóa ngữ nghĩa/trạng thái trung gian ở tầng nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Worker thực hiện bước hoàn tiền của saga hai lần vì thông điệp được phát lại sau timeout; hệ thống thanh toán không có khóa chống lặp phù hợp nên cùng một đơn hàng được hoàn hai khoản."
+        resolve: "Bắt buộc gắn khóa chống lặp duy nhất (idempotency_key gắn với saga_id và step_name, ví dụ refund:<order_id>) lên lệnh thực thi bước hoàn tiền và tạo ràng buộc UNIQUE trên cột idempotency_key ở bảng giao dịch hoàn tiền của dịch vụ thanh toán. Khi thông điệp bị phát lại do timeout, dịch vụ thanh toán kiểm tra thấy khóa đã xử lý sẽ trả về thành công mà không trừ/hoàn tiền thêm lần nữa."
+        knowledge: "Hệ thống phân tán truyền thông điệp qua mạng luôn hoạt động theo ngữ nghĩa ít nhất một lần (at-least-once delivery) do retry sau timeout hoặc mất ACK. Trong mô hình Saga, cả giao dịch tiến (forward actions) lẫn giao dịch bù trừ (compensating transactions) đều phải có tính lũy đẳng (idempotent) để tránh gây tác dụng phụ kép khi thông điệp đến nhiều lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng cập nhật bảng orders rồi phát sự kiện OrderConfirmed sang hàng đợi bằng hai thao tác độc lập; database commit thành công nhưng broker từ chối publish khiến hệ thống giao hàng không nhận được sự kiện."
+        resolve: "Áp dụng mẫu Transactional Outbox: trong cùng một transaction ACID cập nhật bảng orders, ghi thêm bản ghi sự kiện OrderConfirmed vào bảng outbox trong chính database đó; sau đó một tiến trình relay (dùng polling hoặc Change Data Capture - Debezium đọc từ log DB) đọc bảng outbox và phát sự kiện sang message broker theo cơ chế at-least-once (kèm idempotency phía consumer), chỉ đánh dấu đã gửi hoặc xóa bản ghi outbox sau khi broker xác nhận."
+        knowledge: "Ghi vào hai hệ thống khác nhau (Database và Message Broker) mà không có giao dịch phân tán sẽ mắc lỗi Dual Write: một bên thành công còn bên kia thất bại gây mất đồng bộ vĩnh viễn. Transactional Outbox quy mọi thao tác ghi trạng thái và sự kiện về một transaction duy nhất trên cùng CSDL để đảm bảo hoặc cả hai cùng tồn tại hoặc không có gì được lưu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Consumer cập nhật read model từ change-data-capture theo vị trí log rồi ghi checkpoint trước khi ghi dữ liệu; khi tiến trình bị tắt ngay sau checkpoint, một số thay đổi đã được đánh dấu xử lý nhưng chưa xuất hiện trong read model."
+        resolve: "Đảo ngược thứ tự thành ghi dữ liệu vào read model trước rồi mới cập nhật checkpoint offset (ưu tiên lưu checkpoint ngay trong cùng transaction với dữ liệu read model nếu cùng nằm trong một DB), kết hợp thiết kế logic xử lý ở consumer có tính idempotent (ví dụ dùng upsert hoặc kiểm tra số phiên bản/LSN lớn hơn hiện tại) để an toàn khi crash trước bước ghi checkpoint làm sự kiện được phát lại."
+        knowledge: "Cập nhật checkpoint trước khi lưu dữ liệu thực tế biến cơ chế xử lý thành at-most-once (tối đa một lần), dẫn đến mất dữ liệu âm thầm nếu tiến trình sập giữa hai bước. Lưu dữ liệu trước rồi mới commit offset (hoặc commit nguyên tử cả hai trong cùng transaction) đảm bảo ngữ nghĩa at-least-once kết hợp xử lý idempotent để không bao giờ bỏ sót thay đổi từ CDC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Trong quá trình nâng cấp schema, producer mới ghi thêm trường bắt buộc còn consumer ở vùng dự phòng chạy phiên bản cũ; sau khi replay log tích lũy, consumer không giải mã được một phần sự kiện và độ trễ đồng bộ tăng."
+        resolve: "Áp dụng kỷ luật tương thích ngược/xuôi trên Schema Registry (như Avro/Protobuf với quy tắc BACKWARD và FORWARD compatibility): không thêm trường bắt buộc (required without default) trực tiếp; mọi trường mới phải là tùy chọn (optional) hoặc có giá trị mặc định để consumer cũ bỏ qua an toàn các trường chưa biết. Triển khai nâng cấp consumer giải mã được schema mới trước (hoặc song song trong cửa sổ tương thích) trước khi producer phát dữ liệu mới."
+        knowledge: "Trong hệ thống sự kiện và CDC phân tán, log dữ liệu thường lưu trữ các bản ghi từ nhiều phiên bản schema khác nhau qua thời gian (đặc biệt khi replay lịch sử hoặc đồng bộ liên vùng không nâng cấp đồng thời). Thiếu cơ chế quản trị tiến hóa lược đồ (schema evolution compatibility) làm consumer cũ bị gãy giải mã khi gặp định dạng sự kiện mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Giám sát, sao lưu và vận hành hệ thống dữ liệu phân tán"
+    cases:
+      - index: 0
+        situation: "Đội vận hành dựa vào replication để thay thế hoàn toàn backup; khi một tài khoản quản trị xóa nhầm dữ liệu, thao tác DELETE được nhân bản tới mọi replica trước khi sự cố được phát hiện."
+        resolve: "Thiết lập hệ thống sao lưu độc lập (full/incremental snapshots kết hợp kho lưu trữ WAL/binlog bất biến cho Point-In-Time Recovery - PITR) tách biệt với tài khoản/quyền quản trị cụm chính, kèm một bản delayed replica (chậm có chủ đích vài giờ) nếu cần phục hồi nhanh lỗi thao tác nhầm gần đây. Thường xuyên diễn tập khôi phục định kỳ từ bản backup độc lập."
+        knowledge: "Replication chỉ bảo vệ hệ thống trước lỗi phần cứng hoặc mất node vật lý chứ không bảo vệ trước lỗi logic của con người hay mã độc (như lệnh DELETE/DROP nhầm): mọi thay đổi hợp lệ ở primary đều được sao chép trung thực sang toàn bộ replica trong tích tắc. Backup tách biệt kèm PITR mới giúp quay ngược thời gian về trước thời điểm xảy ra thao tác sai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Cụm đa vùng có replication lag trung bình chỉ một giây nhưng p99 lên tới vài phút mỗi lần WAN tắc nghẽn; chỉ số tổng hợp hiện tại không thể đánh giá mục tiêu mất dữ liệu và thời gian khôi phục khi failover."
+        resolve: "Bổ sung thu thập phân vị độ trễ sao chép (p95, p99 và max replication lag theo giây lẫn theo dung lượng byte WAL chưa replay) thay cho chỉ số trung bình (mean/average), kết hợp đo thời gian bắt kịp ước tính của replica dự phòng. Đặt ngưỡng cảnh báo theo p99/max lag và tách rõ RPO thực tế trong kịch bản WAN tắc nghẽn khỏi kịch bản bình thường."
+        knowledge: "Giá trị trung bình che giấu các đỉnh trễ (tail latency) kéo dài nhiều phút trong giờ cao điểm hoặc khi mạng WAN chập chờn — đúng vào thời điểm cụm dễ gặp sự cố cần failover nhất. Đánh giá RPO (dữ liệu có thể mất) và RTO (thời gian replica áp dụng nốt hàng đợi log khi promote) bắt buộc phải dựa trên phân vị cao p99/max của replication lag."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Sau đợt mạng phân đoạn, dịch vụ quản trị xác nhận tất cả node đều UP nhưng nội dung ở các replica chưa hội tụ; một báo cáo đối soát liên tục cho kết quả khác nhau tùy node mà truy vấn được chuyển đến."
+        resolve: "Không dựa vào mỗi trạng thái sức khỏe tiến trình (node UP) để kết luận dữ liệu đã đồng bộ; chạy chủ động tiến trình kiểm tra và sửa chữa đồng bộ (anti-entropy / Merkle tree repair hoặc đối soát checksum) trên toàn bộ tập replica sau phân đoạn mạng. Trong thời gian chưa hội tụ xong, tạm thời chuyển báo cáo đối soát sang đọc với quorum chặt (W+R>N / read repair đồng bộ) hoặc đọc trực tiếp từ một nguồn chuẩn thống nhất."
+        knowledge: "Trạng thái node UP chỉ cho biết tiến trình database đang chạy và trả lời heartbeat, không bảo đảm mọi bản sao đã trao đổi và áp dụng hết các thay đổi phát sinh trong thời gian mạng bị chia cắt. Sau network partition, hệ thống nhất quán cuối cùng cần thời gian chạy anti-entropy hoặc read repair để tất cả các replica thực sự hội tụ về cùng một dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng xây dashboard từ dữ liệu sao chép qua nhiều hàng đợi với retry và xử lý không cùng thứ tự; bảng tổng hợp đếm đủ sự kiện nhưng trạng thái cuối của một số đơn vẫn lùi về trạng thái trước đó."
+        resolve: "Gắn số phiên bản tăng đơn điệu (version/sequence_number hoặc timestamp sự kiện từ nguồn gốc) cho mỗi bản ghi thay đổi và ép bước ghi vào bảng dashboard áp dụng điều kiện kiểm tra thứ tự (như INSERT ... ON CONFLICT DO UPDATE ... WHERE excluded.version > target.version), đồng thời cấu hình phân vùng hàng đợi theo khóa order_id để giảm tối đa việc xử lý đảo thứ tự."
+        knowledge: "Khi thông điệp đi qua nhiều hàng đợi hoặc gặp retry, sự kiện tạo trạng thái cũ có thể đến đích sau sự kiện mới hơn (out-of-order delivery). Phép đếm tổng hợp mang tính giao hoán nên vẫn đúng, nhưng phép gán ghi đè trạng thái không có tính giao hoán sẽ làm trạng thái bị nhảy lùi nếu thiếu kiểm tra số phiên bản tăng dần tại bên nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm triển khai chiến lược failover tự động theo heartbeat ngắn để giảm thời gian gián đoạn; khi mạng chỉ chậm vài giây trong giờ cao điểm, cụm bầu leader nhiều lần và số lượng request lỗi tăng so với cấu hình ban đầu."
+        resolve: "Điều chỉnh tăng ngưỡng phát hiện lỗi (election timeout / heartbeat failure threshold) đủ lớn hơn mức jitter mạng và GC pause thông thường trong giờ cao điểm, đồng thời áp dụng cơ chế kiểm chứng xác nhận từ nhiều node/witness (quorum health check) và khoảng lặng chống dao động (cooldown/flapping prevention) trước khi kích hoạt failover. Song song đó tối ưu mạng và GC để giảm các đợt treo ngắn vài giây."
+        knowledge: "Đặt timeout heartbeat quá nhạy tạo ra hiện tượng failover liên hoàn (flapping / spurious failover) mỗi khi mạng rung lắc nhẹ hoặc leader gặp GC pause ngắn. Mỗi lần bầu leader đều gây gián đoạn tạm thời kết nối, hủy giao dịch đang mở và làm sụt giảm khả năng phục vụ nhiều hơn nhiều so với một nhịp chậm vài giây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
