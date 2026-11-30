@@ -4,7 +4,7 @@ menu:
   childs:
   - slug: alibaba-cloud-overview-001
     title: Vai trò của Alibaba Cloud trong kiến trúc ứng dụng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -13,7 +13,7 @@ menu:
     summary: ""
   - slug: alibaba-cloud-overview-002
     title: Nhóm dịch vụ và mô hình trách nhiệm chung
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -22,7 +22,7 @@ menu:
     summary: ""
   - slug: alibaba-cloud-overview-003
     title: Region, availability zone và phạm vi tài nguyên
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -31,7 +31,7 @@ menu:
     summary: ""
   - slug: alibaba-cloud-overview-004
     title: Lựa chọn khu vực triển khai theo người dùng và yêu cầu dữ liệu
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -40,7 +40,7 @@ menu:
     summary: ""
   - slug: alibaba-cloud-overview-005
     title: Console, Cloud Shell, CLI và OpenAPI
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -49,7 +49,7 @@ menu:
     summary: ""
   - slug: alibaba-cloud-overview-006
     title: Resource ID, endpoint và quy ước đặt tên
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -58,7 +58,7 @@ menu:
     summary: ""
   - slug: alibaba-cloud-overview-007
     title: Vòng đời tài nguyên và quan hệ phụ thuộc
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -67,7 +67,7 @@ menu:
     summary: ""
   - slug: alibaba-cloud-overview-008
     title: Mô hình triển khai public cloud, hybrid cloud và multicloud
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -76,7 +76,7 @@ menu:
     summary: ""
   - slug: alibaba-cloud-overview-009
     title: Lộ trình học Alibaba Cloud dành cho lập trình viên Java
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -88,7 +88,7 @@ menu:
   childs:
   - slug: accounts-resource-governance-001
     title: Thiết lập tài khoản và bảo vệ thông tin khôi phục
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -97,7 +97,7 @@ menu:
     summary: ""
   - slug: accounts-resource-governance-002
     title: Bật MFA và phân tách tài khoản quản trị với tài khoản làm việc
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -106,7 +106,7 @@ menu:
     summary: ""
   - slug: accounts-resource-governance-003
     title: Resource Directory và tổ chức nhiều tài khoản
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -115,7 +115,7 @@ menu:
     summary: ""
   - slug: accounts-resource-governance-004
     title: Thiết kế tài khoản cho môi trường phát triển, kiểm thử và sản xuất
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -124,7 +124,7 @@ menu:
     summary: ""
   - slug: accounts-resource-governance-005
     title: Resource Group, tag và quy ước phân loại tài nguyên
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -133,7 +133,7 @@ menu:
     summary: ""
   - slug: accounts-resource-governance-006
     title: CloudSSO và quản lý truy cập tập trung
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -142,7 +142,7 @@ menu:
     summary: ""
   - slug: accounts-resource-governance-007
     title: Chính sách kiểm soát trong Resource Directory
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -151,7 +151,7 @@ menu:
     summary: ""
   - slug: accounts-resource-governance-008
     title: ActionTrail và truy vết thao tác quản trị
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -160,7 +160,7 @@ menu:
     summary: ""
   - slug: accounts-resource-governance-009
     title: Cloud Config và đánh giá cấu hình tài nguyên
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -169,7 +169,7 @@ menu:
     summary: ""
   - slug: accounts-resource-governance-010
     title: Thiết kế landing zone và quy trình cấp tài nguyên
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -181,7 +181,7 @@ menu:
   childs:
   - slug: ram-identity-access-management-001
     title: RAM user, RAM group và RAM role
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -190,7 +190,7 @@ menu:
     summary: ""
   - slug: ram-identity-access-management-002
     title: Policy hệ thống và policy tùy chỉnh
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -199,7 +199,7 @@ menu:
     summary: ""
   - slug: ram-identity-access-management-003
     title: 'Cấu trúc policy: Action, Resource, Effect và Condition'
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -208,7 +208,7 @@ menu:
     summary: ""
   - slug: ram-identity-access-management-004
     title: Thiết kế quyền tối thiểu theo vai trò công việc
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -217,7 +217,7 @@ menu:
     summary: ""
   - slug: ram-identity-access-management-005
     title: Trust policy và quyền đảm nhận RAM role
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -226,7 +226,7 @@ menu:
     summary: ""
   - slug: ram-identity-access-management-006
     title: STS AssumeRole và vòng đời thông tin xác thực tạm thời
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -235,7 +235,7 @@ menu:
     summary: ""
   - slug: ram-identity-access-management-007
     title: Phân quyền truy cập tài nguyên giữa các tài khoản
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -244,7 +244,7 @@ menu:
     summary: ""
   - slug: ram-identity-access-management-008
     title: RAM role cho ECS và danh tính workload trên ACK
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -253,7 +253,7 @@ menu:
     summary: ""
   - slug: ram-identity-access-management-009
     title: Đăng nhập liên kết và tích hợp nhà cung cấp danh tính
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -262,7 +262,7 @@ menu:
     summary: ""
   - slug: ram-identity-access-management-010
     title: Quản lý vòng đời AccessKey và thu hồi quyền
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -271,7 +271,7 @@ menu:
     summary: ""
   - slug: ram-identity-access-management-011
     title: Phân tích lỗi AccessDenied và đánh giá quyền hiệu lực
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -283,7 +283,7 @@ menu:
   childs:
   - slug: vpc-networking-001
     title: VPC, vSwitch và phân bố subnet theo availability zone
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -292,7 +292,7 @@ menu:
     summary: ""
   - slug: vpc-networking-002
     title: Lập kế hoạch CIDR và tránh chồng lấn địa chỉ
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -301,7 +301,7 @@ menu:
     summary: ""
   - slug: vpc-networking-003
     title: Route table, next hop và luồng định tuyến
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -310,7 +310,7 @@ menu:
     summary: ""
   - slug: vpc-networking-004
     title: Security Group, network ACL và nguyên tắc phân đoạn mạng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -319,7 +319,7 @@ menu:
     summary: ""
   - slug: vpc-networking-005
     title: Thiết kế lớp public, private và cô lập dữ liệu
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -328,7 +328,7 @@ menu:
     summary: ""
   - slug: vpc-networking-006
     title: Địa chỉ IP riêng, IP công cộng và Elastic IP Address
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -337,7 +337,7 @@ menu:
     summary: ""
   - slug: vpc-networking-007
     title: NAT Gateway với SNAT và DNAT
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -346,7 +346,7 @@ menu:
     summary: ""
   - slug: vpc-networking-008
     title: VPC endpoint và truy cập dịch vụ qua PrivateLink
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -355,7 +355,7 @@ menu:
     summary: ""
   - slug: vpc-networking-009
     title: Kết nối IPv6 và triển khai dual stack
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -364,7 +364,7 @@ menu:
     summary: ""
   - slug: vpc-networking-010
     title: VPC Flow Log và phân tích luồng kết nối
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -373,7 +373,7 @@ menu:
     summary: ""
   - slug: vpc-networking-011
     title: Ước lượng băng thông và chi phí truyền dữ liệu trong VPC
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -385,7 +385,7 @@ menu:
   childs:
   - slug: hybrid-inter-region-connectivity-001
     title: Lựa chọn VPC peering, CEN, VPN Gateway và Express Connect
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -394,7 +394,7 @@ menu:
     summary: ""
   - slug: hybrid-inter-region-connectivity-002
     title: Kết nối nhiều VPC trong cùng region
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -403,7 +403,7 @@ menu:
     summary: ""
   - slug: hybrid-inter-region-connectivity-003
     title: Cloud Enterprise Network và Transit Router
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -412,7 +412,7 @@ menu:
     summary: ""
   - slug: hybrid-inter-region-connectivity-004
     title: Định tuyến giữa nhiều region và nhiều tài khoản
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -421,7 +421,7 @@ menu:
     summary: ""
   - slug: hybrid-inter-region-connectivity-005
     title: VPN site-to-site với trung tâm dữ liệu
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -430,7 +430,7 @@ menu:
     summary: ""
   - slug: hybrid-inter-region-connectivity-006
     title: SSL VPN cho truy cập quản trị từ xa
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -439,7 +439,7 @@ menu:
     summary: ""
   - slug: hybrid-inter-region-connectivity-007
     title: Express Connect và đường truyền riêng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -448,7 +448,7 @@ menu:
     summary: ""
   - slug: hybrid-inter-region-connectivity-008
     title: Thiết kế dự phòng đường truyền và tránh vòng lặp định tuyến
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -457,7 +457,7 @@ menu:
     summary: ""
   - slug: hybrid-inter-region-connectivity-009
     title: Kết hợp DNS và định tuyến cho môi trường hybrid
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -466,7 +466,7 @@ menu:
     summary: ""
   - slug: hybrid-inter-region-connectivity-010
     title: Đánh giá độ trễ, băng thông và yêu cầu kết nối xuyên khu vực
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -478,7 +478,7 @@ menu:
   childs:
   - slug: dns-load-balancing-001
     title: Alibaba Cloud DNS và quản lý bản ghi tên miền
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -487,7 +487,7 @@ menu:
     summary: ""
   - slug: dns-load-balancing-002
     title: PrivateZone và phân giải DNS trong mạng riêng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -496,7 +496,7 @@ menu:
     summary: ""
   - slug: dns-load-balancing-003
     title: TTL, cache DNS và kế hoạch chuyển đổi tên miền
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -505,7 +505,7 @@ menu:
     summary: ""
   - slug: dns-load-balancing-004
     title: Lựa chọn CLB, ALB và NLB
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -514,7 +514,7 @@ menu:
     summary: ""
   - slug: dns-load-balancing-005
     title: Listener, backend server group và health check
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -523,7 +523,7 @@ menu:
     summary: ""
   - slug: dns-load-balancing-006
     title: ALB cho HTTP, HTTPS và định tuyến theo host hoặc path
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -532,7 +532,7 @@ menu:
     summary: ""
   - slug: dns-load-balancing-007
     title: NLB cho kết nối TCP, UDP và tải ở tầng truyền tải
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -541,7 +541,7 @@ menu:
     summary: ""
   - slug: dns-load-balancing-008
     title: Session persistence, connection draining và giới hạn kết nối
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -550,7 +550,7 @@ menu:
     summary: ""
   - slug: dns-load-balancing-009
     title: Kết thúc TLS và quản lý chứng chỉ trên load balancer
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -559,7 +559,7 @@ menu:
     summary: ""
   - slug: dns-load-balancing-010
     title: Global Traffic Manager và định tuyến DNS theo tình trạng dịch vụ
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -568,7 +568,7 @@ menu:
     summary: ""
   - slug: dns-load-balancing-011
     title: Thiết kế đường vào ứng dụng qua nhiều availability zone
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -580,7 +580,7 @@ menu:
   childs:
   - slug: content-delivery-processing-001
     title: CDN và mô hình phân phối nội dung từ origin
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -589,7 +589,7 @@ menu:
     summary: ""
   - slug: content-delivery-processing-002
     title: Thiết kế cache key, TTL và quy tắc bỏ qua cache
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -598,7 +598,7 @@ menu:
     summary: ""
   - slug: content-delivery-processing-003
     title: Purge, prefetch và xử lý nội dung thay đổi
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -607,7 +607,7 @@ menu:
     summary: ""
   - slug: content-delivery-processing-004
     title: Origin là OSS hoặc dịch vụ ứng dụng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -616,7 +616,7 @@ menu:
     summary: ""
   - slug: content-delivery-processing-005
     title: HTTPS, URL signing và kiểm soát truy cập tại edge
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -625,7 +625,7 @@ menu:
     summary: ""
   - slug: content-delivery-processing-006
     title: Tối ưu tăng tốc nội dung tĩnh và nội dung động
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -634,7 +634,7 @@ menu:
     summary: ""
   - slug: content-delivery-processing-007
     title: Xử lý ảnh trên OSS và thiết kế biến thể hình ảnh
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -643,7 +643,7 @@ menu:
     summary: ""
   - slug: content-delivery-processing-008
     title: Tổng quan dịch vụ xử lý video, phát trực tiếp và video theo yêu cầu
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -652,7 +652,7 @@ menu:
     summary: ""
   - slug: content-delivery-processing-009
     title: Theo dõi cache hit ratio, origin traffic và chi phí CDN
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -664,7 +664,7 @@ menu:
   childs:
   - slug: ecs-virtual-machines-001
     title: Kiến trúc ECS và vòng đời một instance
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -673,7 +673,7 @@ menu:
     summary: ""
   - slug: ecs-virtual-machines-002
     title: Chọn instance family, CPU, RAM và kiến trúc bộ xử lý
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -682,7 +682,7 @@ menu:
     summary: ""
   - slug: ecs-virtual-machines-003
     title: Lựa chọn image công khai, image tùy chỉnh và image dùng chung
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -691,7 +691,7 @@ menu:
     summary: ""
   - slug: ecs-virtual-machines-004
     title: Khởi tạo máy chủ bằng user data và cloud-init
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -700,7 +700,7 @@ menu:
     summary: ""
   - slug: ecs-virtual-machines-005
     title: Gắn vSwitch, Security Group và RAM role cho ECS
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -709,7 +709,7 @@ menu:
     summary: ""
   - slug: ecs-virtual-machines-006
     title: Đăng nhập bằng SSH key và quản trị kết nối an toàn
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -718,7 +718,7 @@ menu:
     summary: ""
   - slug: ecs-virtual-machines-007
     title: Instance metadata và bảo vệ truy cập metadata
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -727,7 +727,7 @@ menu:
     summary: ""
   - slug: ecs-virtual-machines-008
     title: Cấu hình hệ điều hành, đồng bộ thời gian và bản vá
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -736,7 +736,7 @@ menu:
     summary: ""
   - slug: ecs-virtual-machines-009
     title: Quản lý data disk, filesystem và mount trên ECS
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -745,7 +745,7 @@ menu:
     summary: ""
   - slug: ecs-virtual-machines-010
     title: Thay đổi cấu hình, dừng máy và ảnh hưởng đến ứng dụng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -754,7 +754,7 @@ menu:
     summary: ""
   - slug: ecs-virtual-machines-011
     title: Tạo image chuẩn và triển khai lại máy chủ
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -763,7 +763,7 @@ menu:
     summary: ""
   - slug: ecs-virtual-machines-012
     title: Thiết kế nhóm ECS phục vụ ứng dụng qua load balancer
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -775,7 +775,7 @@ menu:
   childs:
   - slug: compute-scaling-selection-001
     title: Auto Scaling và thiết kế scaling group
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -784,7 +784,7 @@ menu:
     summary: ""
   - slug: compute-scaling-selection-002
     title: Scaling configuration, launch template và image version
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -793,7 +793,7 @@ menu:
     summary: ""
   - slug: compute-scaling-selection-003
     title: Co giãn theo lịch, theo ngưỡng và theo tải mục tiêu
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -802,7 +802,7 @@ menu:
     summary: ""
   - slug: compute-scaling-selection-004
     title: Cooldown, warm-up và xử lý dao động số lượng instance
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -811,7 +811,7 @@ menu:
     summary: ""
   - slug: compute-scaling-selection-005
     title: Scale-in an toàn và giải phóng công việc đang xử lý
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -820,7 +820,7 @@ menu:
     summary: ""
   - slug: compute-scaling-selection-006
     title: Chọn cơ chế phân bổ instance qua nhiều availability zone
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -829,7 +829,7 @@ menu:
     summary: ""
   - slug: compute-scaling-selection-007
     title: Spot Instance và xử lý gián đoạn compute
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -838,7 +838,7 @@ menu:
     summary: ""
   - slug: compute-scaling-selection-008
     title: Elastic Container Instance cho tác vụ container độc lập
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -847,7 +847,7 @@ menu:
     summary: ""
   - slug: compute-scaling-selection-009
     title: Lựa chọn ECS, ECI, ACK và serverless theo loại workload
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -856,7 +856,7 @@ menu:
     summary: ""
   - slug: compute-scaling-selection-010
     title: Đánh giá GPU và compute chuyên dụng cho xử lý theo lô
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -868,7 +868,7 @@ menu:
   childs:
   - slug: block-file-storage-001
     title: Phân biệt block storage, file storage và object storage
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -877,7 +877,7 @@ menu:
     summary: ""
   - slug: block-file-storage-002
     title: Cloud disk và các tiêu chí lựa chọn hiệu năng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -886,7 +886,7 @@ menu:
     summary: ""
   - slug: block-file-storage-003
     title: IOPS, throughput, latency và giới hạn ở phía instance
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -895,7 +895,7 @@ menu:
     summary: ""
   - slug: block-file-storage-004
     title: Vòng đời cloud disk và chính sách giữ dữ liệu khi xóa ECS
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -904,7 +904,7 @@ menu:
     summary: ""
   - slug: block-file-storage-005
     title: Mở rộng dung lượng disk và filesystem
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -913,7 +913,7 @@ menu:
     summary: ""
   - slug: block-file-storage-006
     title: Snapshot disk và tính nhất quán của ứng dụng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -922,7 +922,7 @@ menu:
     summary: ""
   - slug: block-file-storage-007
     title: Mã hóa cloud disk và quyền sử dụng khóa
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -931,7 +931,7 @@ menu:
     summary: ""
   - slug: block-file-storage-008
     title: NAS, giao thức truy cập và mount target
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -940,7 +940,7 @@ menu:
     summary: ""
   - slug: block-file-storage-009
     title: Phân quyền tệp, truy cập đồng thời và khóa tệp trên NAS
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -949,7 +949,7 @@ menu:
     summary: ""
   - slug: block-file-storage-010
     title: Lựa chọn CPFS cho workload cần filesystem song song
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -961,7 +961,7 @@ menu:
   childs:
   - slug: object-storage-service-001
     title: OSS bucket, object, key và endpoint truy cập
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -970,7 +970,7 @@ menu:
     summary: ""
   - slug: object-storage-service-002
     title: Thiết kế bucket theo môi trường, tenant và khu vực
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -979,7 +979,7 @@ menu:
     summary: ""
   - slug: object-storage-service-003
     title: Storage class và lựa chọn theo tần suất truy cập
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -988,7 +988,7 @@ menu:
     summary: ""
   - slug: object-storage-service-004
     title: Upload, download, multipart upload và tiếp tục truyền tệp
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -997,7 +997,7 @@ menu:
     summary: ""
   - slug: object-storage-service-005
     title: Tính toàn vẹn dữ liệu và kiểm tra checksum
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1006,7 +1006,7 @@ menu:
     summary: ""
   - slug: object-storage-service-006
     title: Bucket policy, ACL và ngăn truy cập công khai ngoài ý muốn
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1015,7 +1015,7 @@ menu:
     summary: ""
   - slug: object-storage-service-007
     title: Presigned URL và cấp quyền tải lên hoặc tải xuống có thời hạn
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1024,7 +1024,7 @@ menu:
     summary: ""
   - slug: object-storage-service-008
     title: CORS và upload trực tiếp từ trình duyệt
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1033,7 +1033,7 @@ menu:
     summary: ""
   - slug: object-storage-service-009
     title: Versioning và khôi phục object bị ghi đè hoặc xóa
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1042,7 +1042,7 @@ menu:
     summary: ""
   - slug: object-storage-service-010
     title: Lifecycle rule và chuyển lớp lưu trữ
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1051,7 +1051,7 @@ menu:
     summary: ""
   - slug: object-storage-service-011
     title: Replication giữa bucket và giữa region
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1060,7 +1060,7 @@ menu:
     summary: ""
   - slug: object-storage-service-012
     title: Retention, WORM và bảo vệ dữ liệu khỏi sửa xóa
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1069,7 +1069,7 @@ menu:
     summary: ""
   - slug: object-storage-service-013
     title: Event notification và xử lý object theo sự kiện
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1078,7 +1078,7 @@ menu:
     summary: ""
   - slug: object-storage-service-014
     title: Access log, inventory và phân tích hoạt động bucket
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1090,7 +1090,7 @@ menu:
   childs:
   - slug: ack-container-platform-001
     title: Kiến trúc ACK và trách nhiệm quản lý control plane
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1099,7 +1099,7 @@ menu:
     summary: ""
   - slug: ack-container-platform-002
     title: Lựa chọn mô hình cluster ACK theo workload
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1108,7 +1108,7 @@ menu:
     summary: ""
   - slug: ack-container-platform-003
     title: Lập kế hoạch VPC, địa chỉ Pod và địa chỉ Service
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1117,7 +1117,7 @@ menu:
     summary: ""
   - slug: ack-container-platform-004
     title: Lựa chọn mạng container với Terway hoặc Flannel
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1126,7 +1126,7 @@ menu:
     summary: ""
   - slug: ack-container-platform-005
     title: Node pool, loại instance và phân bố node qua availability zone
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1135,7 +1135,7 @@ menu:
     summary: ""
   - slug: ack-container-platform-006
     title: Alibaba Cloud Container Registry và kho image riêng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1144,7 +1144,7 @@ menu:
     summary: ""
   - slug: ack-container-platform-007
     title: Quản lý quyền pull image và kết nối registry qua mạng riêng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1153,7 +1153,7 @@ menu:
     summary: ""
   - slug: ack-container-platform-008
     title: Tích hợp RAM, RBAC và danh tính cho Pod
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1162,7 +1162,7 @@ menu:
     summary: ""
   - slug: ack-container-platform-009
     title: CSI driver và sử dụng cloud disk hoặc NAS
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1171,7 +1171,7 @@ menu:
     summary: ""
   - slug: ack-container-platform-010
     title: Ingress và tích hợp ALB với ACK
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1180,7 +1180,7 @@ menu:
     summary: ""
   - slug: ack-container-platform-011
     title: Quản lý addon và tương thích phiên bản cluster
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1192,7 +1192,7 @@ menu:
   childs:
   - slug: kubernetes-deployment-operations-001
     title: Đóng gói ứng dụng thành Deployment và StatefulSet trên ACK
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1201,7 +1201,7 @@ menu:
     summary: ""
   - slug: kubernetes-deployment-operations-002
     title: Namespace, ResourceQuota và phân tách môi trường
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1210,7 +1210,7 @@ menu:
     summary: ""
   - slug: kubernetes-deployment-operations-003
     title: Request, limit và bố trí tài nguyên cho Pod
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1219,7 +1219,7 @@ menu:
     summary: ""
   - slug: kubernetes-deployment-operations-004
     title: Readiness, liveness, startup probe và graceful shutdown
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1228,7 +1228,7 @@ menu:
     summary: ""
   - slug: kubernetes-deployment-operations-005
     title: Topology spread, affinity và PodDisruptionBudget
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1237,7 +1237,7 @@ menu:
     summary: ""
   - slug: kubernetes-deployment-operations-006
     title: HPA và co giãn node pool theo nhu cầu
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1246,7 +1246,7 @@ menu:
     summary: ""
   - slug: kubernetes-deployment-operations-007
     title: Đánh giá ACK Serverless và compute theo Pod
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1255,7 +1255,7 @@ menu:
     summary: ""
   - slug: kubernetes-deployment-operations-008
     title: Triển khai cấu hình và bí mật cho workload Kubernetes
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1264,7 +1264,7 @@ menu:
     summary: ""
   - slug: kubernetes-deployment-operations-009
     title: NetworkPolicy và giới hạn giao tiếp giữa các workload
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1273,7 +1273,7 @@ menu:
     summary: ""
   - slug: kubernetes-deployment-operations-010
     title: Nâng cấp cluster, node drain và bảo trì không gián đoạn
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1282,7 +1282,7 @@ menu:
     summary: ""
   - slug: kubernetes-deployment-operations-011
     title: Sao lưu manifest và dữ liệu bền vững của ứng dụng ACK
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1291,7 +1291,7 @@ menu:
     summary: ""
   - slug: kubernetes-deployment-operations-012
     title: Helm, rollback và xử lý rollout thất bại
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1303,7 +1303,7 @@ menu:
   childs:
   - slug: serverless-application-platforms-001
     title: Function Compute và mô hình thực thi theo sự kiện
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1312,7 +1312,7 @@ menu:
     summary: ""
   - slug: serverless-application-platforms-002
     title: Trigger HTTP, OSS và lịch chạy cho Function Compute
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1321,7 +1321,7 @@ menu:
     summary: ""
   - slug: serverless-application-platforms-003
     title: Java runtime, custom runtime và đóng gói function
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1330,7 +1330,7 @@ menu:
     summary: ""
   - slug: serverless-application-platforms-004
     title: Timeout, memory, concurrency và cold start của function
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1339,7 +1339,7 @@ menu:
     summary: ""
   - slug: serverless-application-platforms-005
     title: Kết nối function với VPC và dịch vụ dữ liệu riêng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1348,7 +1348,7 @@ menu:
     summary: ""
   - slug: serverless-application-platforms-006
     title: Quyền thực thi và quản lý bí mật trong function
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1357,7 +1357,7 @@ menu:
     summary: ""
   - slug: serverless-application-platforms-007
     title: Version, alias và phát hành function có kiểm soát
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1366,7 +1366,7 @@ menu:
     summary: ""
   - slug: serverless-application-platforms-008
     title: Retry, lỗi thực thi và thiết kế function idempotent
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1375,7 +1375,7 @@ menu:
     summary: ""
   - slug: serverless-application-platforms-009
     title: Serverless App Engine cho ứng dụng và tác vụ Java
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1384,7 +1384,7 @@ menu:
     summary: ""
   - slug: serverless-application-platforms-010
     title: Triển khai JAR hoặc container lên SAE và cấu hình co giãn
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1393,7 +1393,7 @@ menu:
     summary: ""
   - slug: serverless-application-platforms-011
     title: EDAS và lựa chọn nền tảng quản lý ứng dụng doanh nghiệp
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1402,7 +1402,7 @@ menu:
     summary: ""
   - slug: serverless-application-platforms-012
     title: So sánh chi phí và giới hạn vận hành giữa FC, SAE và ECS
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1414,7 +1414,7 @@ menu:
   childs:
   - slug: relational-databases-001
     title: Lựa chọn ApsaraDB RDS, PolarDB và OceanBase
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1423,7 +1423,7 @@ menu:
     summary: ""
   - slug: relational-databases-002
     title: Chọn engine, phiên bản và cấu hình database instance
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1432,7 +1432,7 @@ menu:
     summary: ""
   - slug: relational-databases-003
     title: Mạng riêng, whitelist và tài khoản truy cập cơ sở dữ liệu
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1441,7 +1441,7 @@ menu:
     summary: ""
   - slug: relational-databases-004
     title: RDS high availability và cơ chế chuyển đổi khi có lỗi
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1450,7 +1450,7 @@ menu:
     summary: ""
   - slug: relational-databases-005
     title: Read replica, read/write splitting và tính nhất quán khi đọc
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1459,7 +1459,7 @@ menu:
     summary: ""
   - slug: relational-databases-006
     title: PolarDB và mô hình cluster cho workload quan hệ
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1468,7 +1468,7 @@ menu:
     summary: ""
   - slug: relational-databases-007
     title: OceanBase và các bài toán dữ liệu quan hệ phân tán
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1477,7 +1477,7 @@ menu:
     summary: ""
   - slug: relational-databases-008
     title: Connection limit, connection pool và database proxy
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1486,7 +1486,7 @@ menu:
     summary: ""
   - slug: relational-databases-009
     title: Parameter group, charset, collation và múi giờ dữ liệu
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1495,7 +1495,7 @@ menu:
     summary: ""
   - slug: relational-databases-010
     title: Backup, binlog và khôi phục cơ sở dữ liệu đến một thời điểm
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1504,7 +1504,7 @@ menu:
     summary: ""
   - slug: relational-databases-011
     title: Slow query, execution plan và tối ưu chỉ mục
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1513,7 +1513,7 @@ menu:
     summary: ""
   - slug: relational-databases-012
     title: Mở rộng tài nguyên và thay đổi cấu hình database
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1522,7 +1522,7 @@ menu:
     summary: ""
   - slug: relational-databases-013
     title: Nâng cấp engine và kiểm thử tính tương thích ứng dụng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1534,7 +1534,7 @@ menu:
   childs:
   - slug: caching-nosql-databases-001
     title: Lựa chọn cache, document store, wide-column và search engine
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1543,7 +1543,7 @@ menu:
     summary: ""
   - slug: caching-nosql-databases-002
     title: ApsaraDB for Redis, Tair và mô hình triển khai cache
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1552,7 +1552,7 @@ menu:
     summary: ""
   - slug: caching-nosql-databases-003
     title: TTL, eviction policy và kiểm soát dung lượng cache
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1561,7 +1561,7 @@ menu:
     summary: ""
   - slug: caching-nosql-databases-004
     title: Cache-aside và xử lý cache penetration, breakdown, avalanche
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1570,7 +1570,7 @@ menu:
     summary: ""
   - slug: caching-nosql-databases-005
     title: Redis cluster, hot key và thiết kế phân bố key
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1579,7 +1579,7 @@ menu:
     summary: ""
   - slug: caching-nosql-databases-006
     title: Cache failover, persistence và giới hạn độ bền dữ liệu
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1588,7 +1588,7 @@ menu:
     summary: ""
   - slug: caching-nosql-databases-007
     title: ApsaraDB for MongoDB và lựa chọn replica set hoặc sharding
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1597,7 +1597,7 @@ menu:
     summary: ""
   - slug: caching-nosql-databases-008
     title: Tablestore và thiết kế partition key cho dữ liệu truy cập lớn
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1606,7 +1606,7 @@ menu:
     summary: ""
   - slug: caching-nosql-databases-009
     title: Lindorm và lưu trữ dữ liệu nhiều mô hình
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1615,7 +1615,7 @@ menu:
     summary: ""
   - slug: caching-nosql-databases-010
     title: Alibaba Cloud Elasticsearch và thiết kế chỉ mục tìm kiếm
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1624,7 +1624,7 @@ menu:
     summary: ""
   - slug: caching-nosql-databases-011
     title: So sánh consistency, latency và khả năng mở rộng của NoSQL
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1633,7 +1633,7 @@ menu:
     summary: ""
   - slug: caching-nosql-databases-012
     title: Capacity planning và kiểm soát hotspot cho dịch vụ dữ liệu
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1645,7 +1645,7 @@ menu:
   childs:
   - slug: data-analytics-platforms-001
     title: Thiết kế data lake trên OSS và phân lớp dữ liệu
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1654,7 +1654,7 @@ menu:
     summary: ""
   - slug: data-analytics-platforms-002
     title: Data Lake Formation và quản lý metadata của data lake
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1663,7 +1663,7 @@ menu:
     summary: ""
   - slug: data-analytics-platforms-003
     title: MaxCompute cho kho dữ liệu và xử lý theo lô
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1672,7 +1672,7 @@ menu:
     summary: ""
   - slug: data-analytics-platforms-004
     title: EMR và vận hành hệ sinh thái Spark hoặc Hadoop
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1681,7 +1681,7 @@ menu:
     summary: ""
   - slug: data-analytics-platforms-005
     title: Realtime Compute for Apache Flink và pipeline streaming
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1690,7 +1690,7 @@ menu:
     summary: ""
   - slug: data-analytics-platforms-006
     title: Hologres cho phân tích tương tác
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1699,7 +1699,7 @@ menu:
     summary: ""
   - slug: data-analytics-platforms-007
     title: AnalyticDB và lựa chọn hệ thống truy vấn phân tích
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1708,7 +1708,7 @@ menu:
     summary: ""
   - slug: data-analytics-platforms-008
     title: DataWorks và điều phối workflow dữ liệu
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1717,7 +1717,7 @@ menu:
     summary: ""
   - slug: data-analytics-platforms-009
     title: Phân vùng, định dạng tệp và tối ưu truy vấn dữ liệu lớn
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1726,7 +1726,7 @@ menu:
     summary: ""
   - slug: data-analytics-platforms-010
     title: Lineage, chất lượng dữ liệu và phân quyền khai thác
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1735,7 +1735,7 @@ menu:
     summary: ""
   - slug: data-analytics-platforms-011
     title: Theo dõi SLA pipeline và chi phí xử lý dữ liệu
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1747,7 +1747,7 @@ menu:
   childs:
   - slug: data-governance-migration-001
     title: Data Transmission Service và lựa chọn migration hoặc synchronization
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1756,7 +1756,7 @@ menu:
     summary: ""
   - slug: data-governance-migration-002
     title: Đánh giá tương thích schema trước khi chuyển dữ liệu
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1765,7 +1765,7 @@ menu:
     summary: ""
   - slug: data-governance-migration-003
     title: Full load, CDC và kiểm soát độ trễ đồng bộ
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1774,7 +1774,7 @@ menu:
     summary: ""
   - slug: data-governance-migration-004
     title: Thiết kế quyền và kết nối mạng cho tác vụ DTS
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1783,7 +1783,7 @@ menu:
     summary: ""
   - slug: data-governance-migration-005
     title: Đối soát số lượng bản ghi và tính toàn vẹn dữ liệu
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1792,7 +1792,7 @@ menu:
     summary: ""
   - slug: data-governance-migration-006
     title: Cutover database và phương án rollback dữ liệu
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1801,7 +1801,7 @@ menu:
     summary: ""
   - slug: data-governance-migration-007
     title: Data Management Service và quản lý quyền thao tác dữ liệu
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1810,7 +1810,7 @@ menu:
     summary: ""
   - slug: data-governance-migration-008
     title: Duyệt thay đổi SQL và thực thi schema migration có kiểm soát
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1819,7 +1819,7 @@ menu:
     summary: ""
   - slug: data-governance-migration-009
     title: Quản lý dữ liệu thử nghiệm và che dữ liệu nhạy cảm
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1828,7 +1828,7 @@ menu:
     summary: ""
   - slug: data-governance-migration-010
     title: Lưu trữ dài hạn và quy trình hủy dữ liệu theo chính sách
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1840,7 +1840,7 @@ menu:
   childs:
   - slug: messaging-event-processing-001
     title: Lựa chọn Apache RocketMQ, Apache Kafka và RabbitMQ trên Alibaba Cloud
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1849,7 +1849,7 @@ menu:
     summary: ""
   - slug: messaging-event-processing-002
     title: Managed message queue và lựa chọn mô hình queue hoặc topic
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1858,7 +1858,7 @@ menu:
     summary: ""
   - slug: messaging-event-processing-003
     title: Thiết kế topic, queue, consumer group và subscription
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1867,7 +1867,7 @@ menu:
     summary: ""
   - slug: messaging-event-processing-004
     title: Endpoint riêng, xác thực và phân quyền broker
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1876,7 +1876,7 @@ menu:
     summary: ""
   - slug: messaging-event-processing-005
     title: Producer acknowledgement và độ bền của thông điệp
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1885,7 +1885,7 @@ menu:
     summary: ""
   - slug: messaging-event-processing-006
     title: Consumer offset, retry và dead-letter queue
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1894,7 +1894,7 @@ menu:
     summary: ""
   - slug: messaging-event-processing-007
     title: Thứ tự xử lý và phạm vi bảo đảm ordering
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1903,7 +1903,7 @@ menu:
     summary: ""
   - slug: messaging-event-processing-008
     title: Delayed message và tác vụ chạy theo thời điểm
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1912,7 +1912,7 @@ menu:
     summary: ""
   - slug: messaging-event-processing-009
     title: Transactional message và mẫu transactional outbox
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1921,7 +1921,7 @@ menu:
     summary: ""
   - slug: messaging-event-processing-010
     title: Idempotent consumer và xử lý thông điệp trùng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1930,7 +1930,7 @@ menu:
     summary: ""
   - slug: messaging-event-processing-011
     title: Backpressure, backlog và mở rộng consumer
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1939,7 +1939,7 @@ menu:
     summary: ""
   - slug: messaging-event-processing-012
     title: Retention, replay và khôi phục luồng xử lý
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1951,7 +1951,7 @@ menu:
   childs:
   - slug: api-workflow-orchestration-001
     title: API Gateway và quản lý vòng đời API
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1960,7 +1960,7 @@ menu:
     summary: ""
   - slug: api-workflow-orchestration-002
     title: Thiết kế authentication, authorization và quota cho API
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1969,7 +1969,7 @@ menu:
     summary: ""
   - slug: api-workflow-orchestration-003
     title: Kết nối API Gateway với backend trong VPC
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1978,7 +1978,7 @@ menu:
     summary: ""
   - slug: api-workflow-orchestration-004
     title: Version API, rate limit và bảo vệ backend quá tải
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1987,7 +1987,7 @@ menu:
     summary: ""
   - slug: api-workflow-orchestration-005
     title: EventBridge và thiết kế event bus
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1996,7 +1996,7 @@ menu:
     summary: ""
   - slug: api-workflow-orchestration-006
     title: Event rule, filter, transform và định tuyến sự kiện
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2005,7 +2005,7 @@ menu:
     summary: ""
   - slug: api-workflow-orchestration-007
     title: Event delivery, retry và xử lý đích nhận bị lỗi
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2014,7 +2014,7 @@ menu:
     summary: ""
   - slug: api-workflow-orchestration-008
     title: CloudFlow và điều phối tác vụ nhiều bước
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2023,7 +2023,7 @@ menu:
     summary: ""
   - slug: api-workflow-orchestration-009
     title: Saga, compensation và xử lý workflow thất bại
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2032,7 +2032,7 @@ menu:
     summary: ""
   - slug: api-workflow-orchestration-010
     title: Lựa chọn synchronous call, message queue và workflow
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2044,7 +2044,7 @@ menu:
   childs:
   - slug: spring-cloud-alibaba-microservices-001
     title: Vai trò của Spring Cloud Alibaba trong hệ sinh thái Alibaba Cloud
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2053,7 +2053,7 @@ menu:
     summary: ""
   - slug: spring-cloud-alibaba-microservices-002
     title: Kiểm tra tương thích JDK, Spring Boot và Spring Cloud
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2062,7 +2062,7 @@ menu:
     summary: ""
   - slug: spring-cloud-alibaba-microservices-003
     title: Microservices Engine và lựa chọn dịch vụ quản lý microservices
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2071,7 +2071,7 @@ menu:
     summary: ""
   - slug: spring-cloud-alibaba-microservices-004
     title: Nacos cho service discovery và đăng ký instance
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2080,7 +2080,7 @@ menu:
     summary: ""
   - slug: spring-cloud-alibaba-microservices-005
     title: Nacos Config, namespace, group và quản lý thay đổi cấu hình
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2089,7 +2089,7 @@ menu:
     summary: ""
   - slug: spring-cloud-alibaba-microservices-006
     title: Load balancing phía client và cập nhật danh sách instance
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2098,7 +2098,7 @@ menu:
     summary: ""
   - slug: spring-cloud-alibaba-microservices-007
     title: Sentinel và thiết kế flow control hoặc circuit breaking
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2107,7 +2107,7 @@ menu:
     summary: ""
   - slug: spring-cloud-alibaba-microservices-008
     title: Phối hợp timeout, retry và bulkhead giữa các dịch vụ
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2116,7 +2116,7 @@ menu:
     summary: ""
   - slug: spring-cloud-alibaba-microservices-009
     title: Seata và cân nhắc giao dịch phân tán
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2125,7 +2125,7 @@ menu:
     summary: ""
   - slug: spring-cloud-alibaba-microservices-010
     title: SchedulerX và xử lý tác vụ phân tán theo lịch
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2134,7 +2134,7 @@ menu:
     summary: ""
   - slug: spring-cloud-alibaba-microservices-011
     title: Gray release và định tuyến phiên bản microservice
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2143,7 +2143,7 @@ menu:
     summary: ""
   - slug: spring-cloud-alibaba-microservices-012
     title: Quan sát phụ thuộc và xử lý lỗi dây chuyền trong microservices
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2155,7 +2155,7 @@ menu:
   childs:
   - slug: java-sdk-openapi-001
     title: Chọn SDK Java theo sản phẩm và phiên bản API
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2164,7 +2164,7 @@ menu:
     summary: ""
   - slug: java-sdk-openapi-002
     title: Khởi tạo OpenAPI client và cấu hình endpoint theo region
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2173,7 +2173,7 @@ menu:
     summary: ""
   - slug: java-sdk-openapi-003
     title: Credential provider và chuỗi tìm kiếm thông tin xác thực
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2182,7 +2182,7 @@ menu:
     summary: ""
   - slug: java-sdk-openapi-004
     title: Sử dụng RAM role, STS và tự làm mới credential
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2191,7 +2191,7 @@ menu:
     summary: ""
   - slug: java-sdk-openapi-005
     title: Cấu hình HTTP connection pool, connect timeout và read timeout
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2200,7 +2200,7 @@ menu:
     summary: ""
   - slug: java-sdk-openapi-006
     title: Request signing và chẩn đoán sai lệch thời gian
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2209,7 +2209,7 @@ menu:
     summary: ""
   - slug: java-sdk-openapi-007
     title: Pagination, rate limit và kiểm soát số lượng API request
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2218,7 +2218,7 @@ menu:
     summary: ""
   - slug: java-sdk-openapi-008
     title: Retry với exponential backoff và jitter
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2227,7 +2227,7 @@ menu:
     summary: ""
   - slug: java-sdk-openapi-009
     title: Idempotency token và xử lý kết quả request chưa xác định
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2236,7 +2236,7 @@ menu:
     summary: ""
   - slug: java-sdk-openapi-010
     title: API bất đồng bộ, polling và kiểm tra trạng thái tài nguyên
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2245,7 +2245,7 @@ menu:
     summary: ""
   - slug: java-sdk-openapi-011
     title: Phân loại lỗi SDK, HTTP status và lỗi nghiệp vụ dịch vụ
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2254,7 +2254,7 @@ menu:
     summary: ""
   - slug: java-sdk-openapi-012
     title: Request ID, log an toàn và che thông tin xác thực
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2263,7 +2263,7 @@ menu:
     summary: ""
   - slug: java-sdk-openapi-013
     title: Quản lý phiên bản dependency và kiểm thử lớp adapter cloud
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2275,7 +2275,7 @@ menu:
   childs:
   - slug: java-service-integration-001
     title: Thiết kế interface ứng dụng và adapter cho dịch vụ Alibaba Cloud
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2284,7 +2284,7 @@ menu:
     summary: ""
   - slug: java-service-integration-002
     title: Cấu hình Spring Boot theo môi trường và tài khoản cloud
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2293,7 +2293,7 @@ menu:
     summary: ""
   - slug: java-service-integration-003
     title: Upload tệp lớn lên OSS bằng streaming và multipart
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2302,7 +2302,7 @@ menu:
     summary: ""
   - slug: java-service-integration-004
     title: Cấp URL tải tệp có thời hạn từ backend Java
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2311,7 +2311,7 @@ menu:
     summary: ""
   - slug: java-service-integration-005
     title: Kết nối RDS hoặc PolarDB bằng JDBC và HikariCP
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2320,7 +2320,7 @@ menu:
     summary: ""
   - slug: java-service-integration-006
     title: Khôi phục kết nối Java sau database failover
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2329,7 +2329,7 @@ menu:
     summary: ""
   - slug: java-service-integration-007
     title: Sử dụng Redis hoặc Tair với Spring Data Redis
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2338,7 +2338,7 @@ menu:
     summary: ""
   - slug: java-service-integration-008
     title: Tích hợp RocketMQ producer và consumer trong ứng dụng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2347,7 +2347,7 @@ menu:
     summary: ""
   - slug: java-service-integration-009
     title: Kết nối Kafka hoặc RabbitMQ từ dịch vụ Java
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2356,7 +2356,7 @@ menu:
     summary: ""
   - slug: java-service-integration-010
     title: Ghi sự kiện nghiệp vụ nhất quán với transactional outbox
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2365,7 +2365,7 @@ menu:
     summary: ""
   - slug: java-service-integration-011
     title: Gọi dịch vụ cloud bất đồng bộ và giới hạn concurrency
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2374,7 +2374,7 @@ menu:
     summary: ""
   - slug: java-service-integration-012
     title: Kiểm thử tích hợp bằng môi trường cô lập và dọn tài nguyên
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2383,7 +2383,7 @@ menu:
     summary: ""
   - slug: java-service-integration-013
     title: Xây dựng cấu hình mẫu không chứa AccessKey hoặc bí mật
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2395,7 +2395,7 @@ menu:
   childs:
   - slug: java-deployment-optimization-001
     title: Lựa chọn JDK và xây dựng image Java dùng cho sản xuất
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2404,7 +2404,7 @@ menu:
     summary: ""
   - slug: java-deployment-optimization-002
     title: Chạy Spring Boot trên ECS với systemd
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2413,7 +2413,7 @@ menu:
     summary: ""
   - slug: java-deployment-optimization-003
     title: Cấu hình JVM theo CPU và memory limit của container
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2422,7 +2422,7 @@ menu:
     summary: ""
   - slug: java-deployment-optimization-004
     title: Đánh giá GC, heap, metaspace và native memory
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2431,7 +2431,7 @@ menu:
     summary: ""
   - slug: java-deployment-optimization-005
     title: Cấu hình thread pool và connection pool theo tài nguyên cloud
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2440,7 +2440,7 @@ menu:
     summary: ""
   - slug: java-deployment-optimization-006
     title: Tối ưu thời gian khởi động và readiness của ứng dụng Java
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2449,7 +2449,7 @@ menu:
     summary: ""
   - slug: java-deployment-optimization-007
     title: Xử lý SIGTERM và đóng tài nguyên trước khi dừng instance hoặc Pod
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2458,7 +2458,7 @@ menu:
     summary: ""
   - slug: java-deployment-optimization-008
     title: Lấy thread dump, heap dump và bản ghi Java Flight Recorder
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2467,7 +2467,7 @@ menu:
     summary: ""
   - slug: java-deployment-optimization-009
     title: Phân tích latency và phân biệt nghẽn JVM với nghẽn hạ tầng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2476,7 +2476,7 @@ menu:
     summary: ""
   - slug: java-deployment-optimization-010
     title: Load test và xác định năng lực phục vụ của một instance
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2485,7 +2485,7 @@ menu:
     summary: ""
   - slug: java-deployment-optimization-011
     title: Thiết kế health endpoint và chiến lược rollback bản Java
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2497,7 +2497,7 @@ menu:
   childs:
   - slug: ai-machine-learning-001
     title: Lựa chọn Model Studio, PAI và hạ tầng GPU
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2506,7 +2506,7 @@ menu:
     summary: ""
   - slug: ai-machine-learning-002
     title: Gọi mô hình qua DashScope từ ứng dụng Java
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2515,7 +2515,7 @@ menu:
     summary: ""
   - slug: ai-machine-learning-003
     title: Streaming response, token budget và giới hạn lời gọi mô hình
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2524,7 +2524,7 @@ menu:
     summary: ""
   - slug: ai-machine-learning-004
     title: Embedding và thiết kế pipeline RAG với dữ liệu trên cloud
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2533,7 +2533,7 @@ menu:
     summary: ""
   - slug: ai-machine-learning-005
     title: Phân quyền truy cập mô hình và bảo vệ dữ liệu đầu vào
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2542,7 +2542,7 @@ menu:
     summary: ""
   - slug: ai-machine-learning-006
     title: PAI cho huấn luyện, quản lý và triển khai mô hình
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2551,7 +2551,7 @@ menu:
     summary: ""
   - slug: ai-machine-learning-007
     title: Lựa chọn inference endpoint và phương án co giãn
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2560,7 +2560,7 @@ menu:
     summary: ""
   - slug: ai-machine-learning-008
     title: Đánh giá chất lượng, độ trễ và chi phí suy luận
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2569,7 +2569,7 @@ menu:
     summary: ""
   - slug: ai-machine-learning-009
     title: Quản lý phiên bản mô hình và quan sát lỗi ứng dụng AI
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2581,7 +2581,7 @@ menu:
   childs:
   - slug: system-observability-001
     title: Thiết kế metrics, logs, traces và correlation ID
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2590,7 +2590,7 @@ menu:
     summary: ""
   - slug: system-observability-002
     title: CloudMonitor và giám sát tài nguyên Alibaba Cloud
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2599,7 +2599,7 @@ menu:
     summary: ""
   - slug: system-observability-003
     title: Simple Log Service và kiến trúc thu thập log
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2608,7 +2608,7 @@ menu:
     summary: ""
   - slug: system-observability-004
     title: Logstore, index, truy vấn và thời hạn lưu log
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2617,7 +2617,7 @@ menu:
     summary: ""
   - slug: system-observability-005
     title: Thu thập log ECS, container và ứng dụng Java
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2626,7 +2626,7 @@ menu:
     summary: ""
   - slug: system-observability-006
     title: Managed Service for Prometheus và thu thập metric Kubernetes
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2635,7 +2635,7 @@ menu:
     summary: ""
   - slug: system-observability-007
     title: Dashboard Grafana và theo dõi chỉ số dịch vụ
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2644,7 +2644,7 @@ menu:
     summary: ""
   - slug: system-observability-008
     title: ARMS và APM cho ứng dụng Java
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2653,7 +2653,7 @@ menu:
     summary: ""
   - slug: system-observability-009
     title: OpenTelemetry và distributed tracing qua nhiều dịch vụ
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2662,7 +2662,7 @@ menu:
     summary: ""
   - slug: system-observability-010
     title: Xây dựng SLI, SLO và cảnh báo theo tác động người dùng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2671,7 +2671,7 @@ menu:
     summary: ""
   - slug: system-observability-011
     title: Alert routing, escalation và giảm cảnh báo nhiễu
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2680,7 +2680,7 @@ menu:
     summary: ""
   - slug: system-observability-012
     title: Synthetic monitoring và kiểm tra hành trình người dùng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2689,7 +2689,7 @@ menu:
     summary: ""
   - slug: system-observability-013
     title: Sampling, cardinality và tối ưu chi phí quan sát
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2701,7 +2701,7 @@ menu:
   childs:
   - slug: infrastructure-application-security-001
     title: Threat modeling cho ứng dụng trên Alibaba Cloud
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2710,7 +2710,7 @@ menu:
     summary: ""
   - slug: infrastructure-application-security-002
     title: Security Center và quản lý tình trạng bảo mật máy chủ
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2719,7 +2719,7 @@ menu:
     summary: ""
   - slug: infrastructure-application-security-003
     title: Đánh giá lỗ hổng image và quy trình xử lý bản vá
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2728,7 +2728,7 @@ menu:
     summary: ""
   - slug: infrastructure-application-security-004
     title: Bastionhost và kiểm soát phiên truy cập quản trị
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2737,7 +2737,7 @@ menu:
     summary: ""
   - slug: infrastructure-application-security-005
     title: Cloud Firewall và kiểm soát lưu lượng qua biên mạng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2746,7 +2746,7 @@ menu:
     summary: ""
   - slug: infrastructure-application-security-006
     title: WAF cho ứng dụng web và API
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2755,7 +2755,7 @@ menu:
     summary: ""
   - slug: infrastructure-application-security-007
     title: Anti-DDoS và chuẩn bị phương án ứng phó tấn công
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2764,7 +2764,7 @@ menu:
     summary: ""
   - slug: infrastructure-application-security-008
     title: Thiết kế defense in depth cho đường truy cập ứng dụng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2773,7 +2773,7 @@ menu:
     summary: ""
   - slug: infrastructure-application-security-009
     title: Cô lập tenant và phân đoạn workload nhạy cảm
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2782,7 +2782,7 @@ menu:
     summary: ""
   - slug: infrastructure-application-security-010
     title: Phát hiện hành vi bất thường từ log và audit trail
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2791,7 +2791,7 @@ menu:
     summary: ""
   - slug: infrastructure-application-security-011
     title: Ứng phó khi AccessKey hoặc tài khoản bị lộ
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2800,7 +2800,7 @@ menu:
     summary: ""
   - slug: infrastructure-application-security-012
     title: Quy trình đánh giá bảo mật trước khi đưa hệ thống vào sử dụng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2812,7 +2812,7 @@ menu:
   childs:
   - slug: data-secrets-protection-001
     title: KMS, khóa mã hóa và phân tách quyền quản lý khóa
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2821,7 +2821,7 @@ menu:
     summary: ""
   - slug: data-secrets-protection-002
     title: Envelope encryption và lựa chọn khóa do khách hàng quản lý
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2830,7 +2830,7 @@ menu:
     summary: ""
   - slug: data-secrets-protection-003
     title: Secrets Manager và vòng đời bí mật ứng dụng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2839,7 +2839,7 @@ menu:
     summary: ""
   - slug: data-secrets-protection-004
     title: Xoay vòng database credential và cập nhật ứng dụng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2848,7 +2848,7 @@ menu:
     summary: ""
   - slug: data-secrets-protection-005
     title: TLS nội bộ, TLS công cộng và xác thực đầu cuối
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2857,7 +2857,7 @@ menu:
     summary: ""
   - slug: data-secrets-protection-006
     title: Quản lý chứng chỉ và tự động hóa gia hạn
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2866,7 +2866,7 @@ menu:
     summary: ""
   - slug: data-secrets-protection-007
     title: Phân loại dữ liệu và lựa chọn vị trí lưu trữ
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2875,7 +2875,7 @@ menu:
     summary: ""
   - slug: data-secrets-protection-008
     title: Mã hóa dữ liệu trên OSS, cloud disk và database
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2884,7 +2884,7 @@ menu:
     summary: ""
   - slug: data-secrets-protection-009
     title: Quản lý quyền giải mã và kiểm toán sử dụng khóa
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2893,7 +2893,7 @@ menu:
     summary: ""
   - slug: data-secrets-protection-010
     title: Masking, tokenization và bảo vệ dữ liệu trong log
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2902,7 +2902,7 @@ menu:
     summary: ""
   - slug: data-secrets-protection-011
     title: Rà soát cấu hình, lưu bằng chứng và đối chiếu yêu cầu tuân thủ
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2914,7 +2914,7 @@ menu:
   childs:
   - slug: infrastructure-as-code-automation-001
     title: Alibaba Cloud CLI và lựa chọn profile thực thi
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2923,7 +2923,7 @@ menu:
     summary: ""
   - slug: infrastructure-as-code-automation-002
     title: Resource Orchestration Service và vòng đời stack
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2932,7 +2932,7 @@ menu:
     summary: ""
   - slug: infrastructure-as-code-automation-003
     title: Template ROS với parameter, output và dependency
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2941,7 +2941,7 @@ menu:
     summary: ""
   - slug: infrastructure-as-code-automation-004
     title: Terraform Alibaba Cloud provider và cấu hình xác thực
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2950,7 +2950,7 @@ menu:
     summary: ""
   - slug: infrastructure-as-code-automation-005
     title: Terraform module cho VPC, ECS, OSS và database
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2959,7 +2959,7 @@ menu:
     summary: ""
   - slug: infrastructure-as-code-automation-006
     title: Quản lý Terraform state, locking và quyền truy cập backend
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2968,7 +2968,7 @@ menu:
     summary: ""
   - slug: infrastructure-as-code-automation-007
     title: Tách state theo môi trường và giới hạn phạm vi thay đổi
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2977,7 +2977,7 @@ menu:
     summary: ""
   - slug: infrastructure-as-code-automation-008
     title: Import tài nguyên sẵn có và phát hiện configuration drift
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2986,7 +2986,7 @@ menu:
     summary: ""
   - slug: infrastructure-as-code-automation-009
     title: Đọc plan, xử lý replacement và bảo vệ tài nguyên có dữ liệu
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -2995,7 +2995,7 @@ menu:
     summary: ""
   - slug: infrastructure-as-code-automation-010
     title: CloudOps Orchestration Service và tự động hóa runbook
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3004,7 +3004,7 @@ menu:
     summary: ""
   - slug: infrastructure-as-code-automation-011
     title: Thiết kế automation idempotent và chịu được API throttling
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3013,7 +3013,7 @@ menu:
     summary: ""
   - slug: infrastructure-as-code-automation-012
     title: Dọn môi trường thử nghiệm theo tag và kiểm tra phụ thuộc
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3025,7 +3025,7 @@ menu:
   childs:
   - slug: ci-cd-gitops-001
     title: Thiết kế pipeline build, kiểm thử và triển khai lên Alibaba Cloud
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3034,7 +3034,7 @@ menu:
     summary: ""
   - slug: ci-cd-gitops-002
     title: Cấp quyền cho pipeline bằng danh tính tạm thời
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3043,7 +3043,7 @@ menu:
     summary: ""
   - slug: ci-cd-gitops-003
     title: Build container image, gắn version và đẩy lên ACR
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3052,7 +3052,7 @@ menu:
     summary: ""
   - slug: ci-cd-gitops-004
     title: Quét dependency, image và kiểm soát nguồn gốc artifact
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3061,7 +3061,7 @@ menu:
     summary: ""
   - slug: ci-cd-gitops-005
     title: Promote cùng artifact giữa các môi trường
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3070,7 +3070,7 @@ menu:
     summary: ""
   - slug: ci-cd-gitops-006
     title: Triển khai ứng dụng lên ECS, ACK hoặc SAE từ pipeline
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3079,7 +3079,7 @@ menu:
     summary: ""
   - slug: ci-cd-gitops-007
     title: GitOps cho ACK với cấu hình được quản lý trong Git
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3088,7 +3088,7 @@ menu:
     summary: ""
   - slug: ci-cd-gitops-008
     title: Rolling update, blue-green và canary deployment
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3097,7 +3097,7 @@ menu:
     summary: ""
   - slug: ci-cd-gitops-009
     title: Phối hợp database migration với phát hành ứng dụng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3106,7 +3106,7 @@ menu:
     summary: ""
   - slug: ci-cd-gitops-010
     title: Cổng kiểm tra, rollback tự động và xác nhận sau triển khai
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3118,7 +3118,7 @@ menu:
   childs:
   - slug: operations-change-management-001
     title: Xây dựng inventory tài nguyên và bản đồ phụ thuộc
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3127,7 +3127,7 @@ menu:
     summary: ""
   - slug: operations-change-management-002
     title: Runbook vận hành theo cảnh báo và loại sự cố
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3136,7 +3136,7 @@ menu:
     summary: ""
   - slug: operations-change-management-003
     title: Lập lịch bảo trì và đánh giá ảnh hưởng thay đổi
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3145,7 +3145,7 @@ menu:
     summary: ""
   - slug: operations-change-management-004
     title: Quản lý quota, giới hạn dịch vụ và nhu cầu tăng hạn mức
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3154,7 +3154,7 @@ menu:
     summary: ""
   - slug: operations-change-management-005
     title: Quản lý vòng đời phiên bản, image và cấu hình triển khai
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3163,7 +3163,7 @@ menu:
     summary: ""
   - slug: operations-change-management-006
     title: Tự động hóa vá lỗi và kiểm tra sau bảo trì
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3172,7 +3172,7 @@ menu:
     summary: ""
   - slug: operations-change-management-007
     title: Quản lý drift giữa cấu hình khai báo và tài nguyên thực tế
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3181,7 +3181,7 @@ menu:
     summary: ""
   - slug: operations-change-management-008
     title: Incident command, nhật ký sự cố và postmortem
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3190,7 +3190,7 @@ menu:
     summary: ""
   - slug: operations-change-management-009
     title: Bàn giao vận hành và tiêu chí sẵn sàng hỗ trợ sản xuất
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3202,7 +3202,7 @@ menu:
   childs:
   - slug: backup-recovery-001
     title: Xác định RPO, RTO và phạm vi cần bảo vệ
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3211,7 +3211,7 @@ menu:
     summary: ""
   - slug: backup-recovery-002
     title: Phân biệt snapshot, replication và backup độc lập
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3220,7 +3220,7 @@ menu:
     summary: ""
   - slug: backup-recovery-003
     title: Cloud Backup và lập chính sách bảo vệ workload
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3229,7 +3229,7 @@ menu:
     summary: ""
   - slug: backup-recovery-004
     title: Sao lưu ECS, NAS và dữ liệu ứng dụng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3238,7 +3238,7 @@ menu:
     summary: ""
   - slug: backup-recovery-005
     title: Sao lưu database nhất quán với nghiệp vụ
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3247,7 +3247,7 @@ menu:
     summary: ""
   - slug: backup-recovery-006
     title: Bảo vệ bản sao lưu bằng tài khoản và quyền riêng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3256,7 +3256,7 @@ menu:
     summary: ""
   - slug: backup-recovery-007
     title: Bản sao lưu khác region và giới hạn băng thông sao chép
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3265,7 +3265,7 @@ menu:
     summary: ""
   - slug: backup-recovery-008
     title: Khôi phục toàn hệ thống hoặc khôi phục từng thành phần
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3274,7 +3274,7 @@ menu:
     summary: ""
   - slug: backup-recovery-009
     title: Kiểm tra tính toàn vẹn và diễn tập phục hồi định kỳ
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3283,7 +3283,7 @@ menu:
     summary: ""
   - slug: backup-recovery-010
     title: Quản lý retention, chi phí backup và bằng chứng khôi phục
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3295,7 +3295,7 @@ menu:
   childs:
   - slug: reliability-design-001
     title: Phân tích failure domain và điểm lỗi đơn
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3304,7 +3304,7 @@ menu:
     summary: ""
   - slug: reliability-design-002
     title: Thiết kế stateless và tách trạng thái khỏi compute
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3313,7 +3313,7 @@ menu:
     summary: ""
   - slug: reliability-design-003
     title: Kiến trúc nhiều availability zone cho ứng dụng Java
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3322,7 +3322,7 @@ menu:
     summary: ""
   - slug: reliability-design-004
     title: Active-passive và active-active giữa nhiều region
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3331,7 +3331,7 @@ menu:
     summary: ""
   - slug: reliability-design-005
     title: Thiết kế DR cho lớp mạng, ứng dụng và dữ liệu
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3340,7 +3340,7 @@ menu:
     summary: ""
   - slug: reliability-design-006
     title: Timeout budget, retry budget và chống retry storm
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3349,7 +3349,7 @@ menu:
     summary: ""
   - slug: reliability-design-007
     title: Graceful degradation và ưu tiên chức năng cốt lõi
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3358,7 +3358,7 @@ menu:
     summary: ""
   - slug: reliability-design-008
     title: Capacity headroom và kế hoạch đáp ứng tải tăng đột biến
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3367,7 +3367,7 @@ menu:
     summary: ""
   - slug: reliability-design-009
     title: Chaos testing và diễn tập lỗi dịch vụ phụ thuộc
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3376,7 +3376,7 @@ menu:
     summary: ""
   - slug: reliability-design-010
     title: Đánh đổi consistency, availability, latency và chi phí
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3388,7 +3388,7 @@ menu:
   childs:
   - slug: cost-management-001
     title: Mô hình pay-as-you-go, subscription và cam kết sử dụng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3397,7 +3397,7 @@ menu:
     summary: ""
   - slug: cost-management-002
     title: Đọc hóa đơn và phân biệt chi phí tài nguyên với truyền dữ liệu
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3406,7 +3406,7 @@ menu:
     summary: ""
   - slug: cost-management-003
     title: Phân bổ chi phí theo tài khoản, Resource Group và tag
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3415,7 +3415,7 @@ menu:
     summary: ""
   - slug: cost-management-004
     title: Thiết lập budget, cảnh báo và phát hiện chi phí bất thường
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3424,7 +3424,7 @@ menu:
     summary: ""
   - slug: cost-management-005
     title: Rightsizing ECS, database và node pool ACK
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3433,7 +3433,7 @@ menu:
     summary: ""
   - slug: cost-management-006
     title: Kết hợp Auto Scaling và lịch tắt môi trường ngoài giờ
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3442,7 +3442,7 @@ menu:
     summary: ""
   - slug: cost-management-007
     title: So sánh cam kết sử dụng với nhu cầu và mức độ biến động tải
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3451,7 +3451,7 @@ menu:
     summary: ""
   - slug: cost-management-008
     title: Tối ưu OSS lifecycle, snapshot và dữ liệu lưu lâu dài
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3460,7 +3460,7 @@ menu:
     summary: ""
   - slug: cost-management-009
     title: Tối ưu chi phí NAT, load balancer, CDN và egress
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3469,7 +3469,7 @@ menu:
     summary: ""
   - slug: cost-management-010
     title: Ước lượng chi phí FC, SAE và workload container
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3478,7 +3478,7 @@ menu:
     summary: ""
   - slug: cost-management-011
     title: Lập TCO và kiểm chứng chi phí trước khi mở rộng hệ thống
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3490,7 +3490,7 @@ menu:
   childs:
   - slug: cloud-migration-001
     title: Khảo sát ứng dụng, dependency và hạ tầng hiện tại
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3499,7 +3499,7 @@ menu:
     summary: ""
   - slug: cloud-migration-002
     title: Lựa chọn rehost, replatform hoặc refactor
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3508,7 +3508,7 @@ menu:
     summary: ""
   - slug: cloud-migration-003
     title: Lập migration wave theo ràng buộc phụ thuộc
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3517,7 +3517,7 @@ menu:
     summary: ""
   - slug: cloud-migration-004
     title: Server Migration Center và chuyển máy chủ lên ECS
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3526,7 +3526,7 @@ menu:
     summary: ""
   - slug: cloud-migration-005
     title: Di chuyển file, object và kiểm tra tính toàn vẹn
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3535,7 +3535,7 @@ menu:
     summary: ""
   - slug: cloud-migration-006
     title: Di chuyển container và cấu hình sang ACK
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3544,7 +3544,7 @@ menu:
     summary: ""
   - slug: cloud-migration-007
     title: Phối hợp migration ứng dụng với pipeline chuyển database
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3553,7 +3553,7 @@ menu:
     summary: ""
   - slug: cloud-migration-008
     title: Diễn tập cutover, chuyển DNS và đánh giá downtime
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3562,7 +3562,7 @@ menu:
     summary: ""
   - slug: cloud-migration-009
     title: Kiểm thử hiệu năng, bảo mật và chi phí sau migration
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3571,7 +3571,7 @@ menu:
     summary: ""
   - slug: cloud-migration-010
     title: Rollback migration và ngừng hạ tầng cũ có kiểm soát
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3583,7 +3583,7 @@ menu:
   childs:
   - slug: cloud-troubleshooting-001
     title: Xây dựng cây chẩn đoán theo triệu chứng và lớp dịch vụ
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3592,7 +3592,7 @@ menu:
     summary: ""
   - slug: cloud-troubleshooting-002
     title: 'Không truy cập được ECS: định tuyến, Security Group và dịch vụ hệ điều hành'
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3601,7 +3601,7 @@ menu:
     summary: ""
   - slug: cloud-troubleshooting-003
     title: Lỗi DNS hoặc TLS trên đường truy cập ứng dụng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3610,7 +3610,7 @@ menu:
     summary: ""
   - slug: cloud-troubleshooting-004
     title: Load balancer báo backend unhealthy
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3619,7 +3619,7 @@ menu:
     summary: ""
   - slug: cloud-troubleshooting-005
     title: ECS hết CPU, bộ nhớ hoặc dung lượng disk
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3628,7 +3628,7 @@ menu:
     summary: ""
   - slug: cloud-troubleshooting-006
     title: OSS trả lỗi chữ ký, thời hạn URL hoặc quyền truy cập
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3637,7 +3637,7 @@ menu:
     summary: ""
   - slug: cloud-troubleshooting-007
     title: Java SDK gặp throttling, timeout hoặc lỗi endpoint
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3646,7 +3646,7 @@ menu:
     summary: ""
   - slug: cloud-troubleshooting-008
     title: Database hết kết nối, tăng lock hoặc chậm truy vấn
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3655,7 +3655,7 @@ menu:
     summary: ""
   - slug: cloud-troubleshooting-009
     title: Redis mất kết nối, hot key hoặc tăng cache miss
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3664,7 +3664,7 @@ menu:
     summary: ""
   - slug: cloud-troubleshooting-010
     title: Message backlog tăng và consumer xử lý lặp
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3673,7 +3673,7 @@ menu:
     summary: ""
   - slug: cloud-troubleshooting-011
     title: ACK có Pod Pending, CrashLoopBackOff hoặc lỗi kéo image
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3682,7 +3682,7 @@ menu:
     summary: ""
   - slug: cloud-troubleshooting-012
     title: Function Compute tăng cold start hoặc vượt giới hạn concurrency
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3691,7 +3691,7 @@ menu:
     summary: ""
   - slug: cloud-troubleshooting-013
     title: Microservice mất đăng ký, cấu hình lỗi hoặc circuit breaker mở
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3700,7 +3700,7 @@ menu:
     summary: ""
   - slug: cloud-troubleshooting-014
     title: Khoanh vùng latency bằng metrics, logs và traces
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3709,7 +3709,7 @@ menu:
     summary: ""
   - slug: cloud-troubleshooting-015
     title: Thu thập Request ID và chuẩn bị hồ sơ hỗ trợ kỹ thuật
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3721,7 +3721,7 @@ menu:
   childs:
   - slug: capstone-projects-001
     title: Dựng landing zone tối thiểu với tài khoản, RAM và ngân sách
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3730,7 +3730,7 @@ menu:
     summary: ""
   - slug: capstone-projects-002
     title: Triển khai Spring Boot trên ECS với ALB và RDS
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3739,7 +3739,7 @@ menu:
     summary: ""
   - slug: capstone-projects-003
     title: Xây dịch vụ quản lý tệp bằng OSS và URL có thời hạn
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3748,7 +3748,7 @@ menu:
     summary: ""
   - slug: capstone-projects-004
     title: Triển khai microservices trên ACK với Nacos và Sentinel
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3757,7 +3757,7 @@ menu:
     summary: ""
   - slug: capstone-projects-005
     title: Xây luồng đơn hàng bất đồng bộ với RocketMQ và outbox
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3766,7 +3766,7 @@ menu:
     summary: ""
   - slug: capstone-projects-006
     title: Tạo pipeline xử lý tệp bằng OSS, EventBridge và Function Compute
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3775,7 +3775,7 @@ menu:
     summary: ""
   - slug: capstone-projects-007
     title: Tích hợp trợ lý RAG Java với Model Studio và dữ liệu riêng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3784,7 +3784,7 @@ menu:
     summary: ""
   - slug: capstone-projects-008
     title: Tự động hóa hạ tầng và phát hành ứng dụng qua Terraform và GitOps
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3793,7 +3793,7 @@ menu:
     summary: ""
   - slug: capstone-projects-009
     title: Thiết lập SLO và diễn tập phục hồi sau lỗi availability zone
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -3802,7 +3802,7 @@ menu:
     summary: ""
   - slug: capstone-projects-010
     title: Đánh giá kiến trúc cuối khóa theo bảo mật, độ tin cậy và chi phí
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""

@@ -4,7 +4,7 @@ menu:
   childs:
   - slug: overview-001
     title: Elasticsearch là gì và bài toán tìm kiếm mà nó giải quyết
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -13,7 +13,7 @@ menu:
     summary: ''
   - slug: overview-002
     title: Vai trò của Elasticsearch trong Elastic Stack và hệ thống ứng dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -22,7 +22,7 @@ menu:
     summary: ''
   - slug: overview-003
     title: Tìm kiếm toàn văn, đối sánh chính xác và phân tích dữ liệu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -31,7 +31,7 @@ menu:
     summary: ''
   - slug: overview-004
     title: Document, field, index, shard, replica, node và cluster
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -40,7 +40,7 @@ menu:
     summary: ''
   - slug: overview-005
     title: Mối liên hệ giữa Elasticsearch, Apache Lucene và chỉ mục đảo
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -49,7 +49,7 @@ menu:
     summary: ''
   - slug: overview-006
     title: Tìm kiếm gần thời gian thực và giới hạn nhất quán cần hiểu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -58,7 +58,7 @@ menu:
     summary: ''
   - slug: overview-007
     title: So sánh Elasticsearch với cơ sở dữ liệu quan hệ và công cụ tìm kiếm khác
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -67,7 +67,7 @@ menu:
     summary: ''
   - slug: overview-008
     title: Khi nên dùng Elasticsearch và khi cần giữ dữ liệu gốc ở hệ thống khác
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -76,7 +76,7 @@ menu:
     summary: ''
   - slug: overview-009
     title: Lộ trình từ lập chỉ mục tài liệu đến vận hành hệ thống tìm kiếm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -88,7 +88,7 @@ menu:
   childs:
   - slug: environment-001
     title: Lựa chọn triển khai tự quản lý, Elastic Cloud và Serverless
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -97,7 +97,7 @@ menu:
     summary: ''
   - slug: environment-002
     title: Đối chiếu phiên bản, giấy phép và phạm vi tính năng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -106,7 +106,7 @@ menu:
     summary: ''
   - slug: environment-003
     title: Khởi chạy môi trường học tập bằng Docker và lưu trữ dữ liệu bền vững
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -115,7 +115,7 @@ menu:
     summary: ''
   - slug: environment-004
     title: Thiết lập môi trường nhiều node để thực nghiệm phân tán
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -124,7 +124,7 @@ menu:
     summary: ''
   - slug: environment-005
     title: Cấu hình elasticsearch.yml, biến môi trường và keystore
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -133,7 +133,7 @@ menu:
     summary: ''
   - slug: environment-006
     title: Kết nối HTTPS, chứng chỉ CA và thông tin xác thực
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -142,7 +142,7 @@ menu:
     summary: ''
   - slug: environment-007
     title: Sử dụng Kibana Dev Tools và curl để gửi yêu cầu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -151,7 +151,7 @@ menu:
     summary: ''
   - slug: environment-008
     title: Kiểm tra phiên bản, trạng thái cluster và dữ liệu mẫu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -163,7 +163,7 @@ menu:
   childs:
   - slug: rest-api-001
     title: Cấu trúc endpoint, HTTP method, query parameter và JSON body
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -172,7 +172,7 @@ menu:
     summary: ''
   - slug: rest-api-002
     title: Quy ước đặt tên index, document ID và đường dẫn tài nguyên
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -181,7 +181,7 @@ menu:
     summary: ''
   - slug: rest-api-003
     title: Đọc phản hồi thành công, mã HTTP và cấu trúc lỗi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -190,7 +190,7 @@ menu:
     summary: ''
   - slug: rest-api-004
     title: Điều khiển phản hồi bằng pretty, human và filter_path
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -199,7 +199,7 @@ menu:
     summary: ''
   - slug: rest-api-005
     title: Timeout phía máy khách, timeout phía máy chủ và kết quả một phần
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -208,7 +208,7 @@ menu:
     summary: ''
   - slug: rest-api-006
     title: Định dạng NDJSON trong Bulk API và Multi Search API
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -217,7 +217,7 @@ menu:
     summary: ''
   - slug: rest-api-007
     title: Phân biệt API quản trị, API tìm kiếm và CAT API
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -226,7 +226,7 @@ menu:
     summary: ''
   - slug: rest-api-008
     title: Tổ chức tập lệnh gọi API có thể chạy lại và dọn dữ liệu thử nghiệm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -238,7 +238,7 @@ menu:
   childs:
   - slug: distributed-architecture-001
     title: Vai trò master-eligible, data, ingest và coordinating của node
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -247,7 +247,7 @@ menu:
     summary: ''
   - slug: distributed-architecture-002
     title: Cluster state, lựa chọn master và điều kiện hình thành cluster
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -256,7 +256,7 @@ menu:
     summary: ''
   - slug: distributed-architecture-003
     title: Primary shard và replica shard trong phân phối dữ liệu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -265,7 +265,7 @@ menu:
     summary: ''
   - slug: distributed-architecture-004
     title: Định tuyến document bằng _id, _routing và lựa chọn shard
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -274,7 +274,7 @@ menu:
     summary: ''
   - slug: distributed-architecture-005
     title: Đường đi của yêu cầu ghi từ coordinating node đến primary và replica
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -283,7 +283,7 @@ menu:
     summary: ''
   - slug: distributed-architecture-006
     title: Hai pha query và fetch trong tìm kiếm phân tán
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -292,7 +292,7 @@ menu:
     summary: ''
   - slug: distributed-architecture-007
     title: Tác động của số shard, số replica và phân bố dữ liệu đến hệ thống
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -301,7 +301,7 @@ menu:
     summary: ''
   - slug: distributed-architecture-008
     title: Ranh giới truy vấn một index, nhiều index và nhiều cluster
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -310,7 +310,7 @@ menu:
     summary: ''
   - slug: distributed-architecture-009
     title: Phân biệt khả năng chịu lỗi, khả năng mở rộng và độ trễ tìm kiếm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -322,7 +322,7 @@ menu:
   childs:
   - slug: lucene-storage-001
     title: Chỉ mục đảo, term dictionary, posting list và vị trí token
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -331,7 +331,7 @@ menu:
     summary: ''
   - slug: lucene-storage-002
     title: Segment bất biến và vòng đời tài liệu bên trong Lucene
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -340,7 +340,7 @@ menu:
     summary: ''
   - slug: lucene-storage-003
     title: Indexing buffer, translog và cơ chế khôi phục dữ liệu ghi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -349,7 +349,7 @@ menu:
     summary: ''
   - slug: lucene-storage-004
     title: Refresh, flush và commit khác nhau như thế nào
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -358,7 +358,7 @@ menu:
     summary: ''
   - slug: lucene-storage-005
     title: Segment merge, tài liệu đánh dấu xóa và dung lượng đĩa
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -367,7 +367,7 @@ menu:
     summary: ''
   - slug: lucene-storage-006
     title: Doc values, stored fields và vai trò của _source
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -376,7 +376,7 @@ menu:
     summary: ''
   - slug: lucene-storage-007
     title: BKD tree trong trường số và dữ liệu không gian
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -385,7 +385,7 @@ menu:
     summary: ''
   - slug: lucene-storage-008
     title: Filesystem cache, bộ nhớ JVM và chi phí truy cập đĩa
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -394,7 +394,7 @@ menu:
     summary: ''
   - slug: lucene-storage-009
     title: Quan sát ảnh hưởng của refresh và merge bằng thí nghiệm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -406,7 +406,7 @@ menu:
   childs:
   - slug: indexes-aliases-001
     title: Tạo index với settings và mappings tường minh
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -415,7 +415,7 @@ menu:
     summary: ''
   - slug: indexes-aliases-002
     title: Thiết lập number_of_shards, number_of_replicas và refresh_interval
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -424,7 +424,7 @@ menu:
     summary: ''
   - slug: indexes-aliases-003
     title: Phân biệt settings tĩnh và settings có thể cập nhật
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -433,7 +433,7 @@ menu:
     summary: ''
   - slug: indexes-aliases-004
     title: Alias đọc, alias ghi, is_write_index và chuyển alias nguyên tử
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -442,7 +442,7 @@ menu:
     summary: ''
   - slug: indexes-aliases-005
     title: 'Alias có bộ lọc và routing: phạm vi sử dụng và giới hạn'
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -451,7 +451,7 @@ menu:
     summary: ''
   - slug: indexes-aliases-006
     title: Component template, composable index template và độ ưu tiên
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -460,7 +460,7 @@ menu:
     summary: ''
   - slug: indexes-aliases-007
     title: Kiểm tra cấu hình template bằng API mô phỏng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -469,7 +469,7 @@ menu:
     summary: ''
   - slug: indexes-aliases-008
     title: Đóng, mở, xóa index và biện pháp tránh thao tác nhầm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -478,7 +478,7 @@ menu:
     summary: ''
   - slug: indexes-aliases-009
     title: Quy ước tên index theo miền dữ liệu, môi trường và phiên bản
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -490,7 +490,7 @@ menu:
   childs:
   - slug: basic-mappings-001
     title: Mapping là gì và vì sao cần xác định kiểu dữ liệu trước khi nạp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -499,7 +499,7 @@ menu:
     summary: ''
   - slug: basic-mappings-002
     title: Dynamic mapping, explicit mapping và chế độ strict
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -508,7 +508,7 @@ menu:
     summary: ''
   - slug: basic-mappings-003
     title: 'Kiểu text và keyword: phân tích từ so với giá trị nguyên vẹn'
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -517,7 +517,7 @@ menu:
     summary: ''
   - slug: basic-mappings-004
     title: Kiểu số, scaled_float và lựa chọn độ chính xác
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -526,7 +526,7 @@ menu:
     summary: ''
   - slug: basic-mappings-005
     title: Kiểu date, date_nanos, định dạng thời gian và múi giờ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -535,7 +535,7 @@ menu:
     summary: ''
   - slug: basic-mappings-006
     title: Kiểu boolean, IP, binary và các trường chuyên biệt
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -544,7 +544,7 @@ menu:
     summary: ''
   - slug: basic-mappings-007
     title: Multi-fields và quan hệ giữa trường chính với trường phụ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -553,7 +553,7 @@ menu:
     summary: ''
   - slug: basic-mappings-008
     title: Tham số index, doc_values, store, null_value và ignore_above
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -562,7 +562,7 @@ menu:
     summary: ''
   - slug: basic-mappings-009
     title: Phân biệt trường không tồn tại, giá trị null, mảng rỗng và chuỗi rỗng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -571,7 +571,7 @@ menu:
     summary: ''
   - slug: basic-mappings-010
     title: Giới hạn thay đổi mapping và khi nào phải tạo index mới
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -583,7 +583,7 @@ menu:
   childs:
   - slug: document-modeling-001
     title: Thiết kế document theo mẫu truy vấn và đơn vị cập nhật
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -592,7 +592,7 @@ menu:
     summary: ''
   - slug: document-modeling-002
     title: 'Mảng giá trị và object: cách Elasticsearch biểu diễn dữ liệu'
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -601,7 +601,7 @@ menu:
     summary: ''
   - slug: document-modeling-003
     title: Nested và lỗi ghép chéo điều kiện giữa các phần tử object
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -610,7 +610,7 @@ menu:
     summary: ''
   - slug: document-modeling-004
     title: Join field, quan hệ cha-con và chi phí truy vấn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -619,7 +619,7 @@ menu:
     summary: ''
   - slug: document-modeling-005
     title: Phi chuẩn hóa dữ liệu và đánh đổi giữa đọc với cập nhật
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -628,7 +628,7 @@ menu:
     summary: ''
   - slug: document-modeling-006
     title: Flattened và kiểm soát dữ liệu có khóa không cố định
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -637,7 +637,7 @@ menu:
     summary: ''
   - slug: document-modeling-007
     title: Mapping explosion, giới hạn field và dynamic template
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -646,7 +646,7 @@ menu:
     summary: ''
   - slug: document-modeling-008
     title: Thiết kế mô hình nhiều khách hàng với index chung hoặc tách riêng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -655,7 +655,7 @@ menu:
     summary: ''
   - slug: document-modeling-009
     title: Routing theo miền dữ liệu và nguy cơ phân bố lệch
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -664,7 +664,7 @@ menu:
     summary: ''
   - slug: document-modeling-010
     title: Tiến hóa mô hình tài liệu mà vẫn duy trì khả năng tìm kiếm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -676,7 +676,7 @@ menu:
   childs:
   - slug: text-analysis-001
     title: Analyzer gồm character filter, tokenizer và token filter
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -685,7 +685,7 @@ menu:
     summary: ''
   - slug: text-analysis-002
     title: Phân tích lúc lập chỉ mục và lúc tìm kiếm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -694,7 +694,7 @@ menu:
     summary: ''
   - slug: text-analysis-003
     title: Dùng _analyze để quan sát token, vị trí và offset
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -703,7 +703,7 @@ menu:
     summary: ''
   - slug: text-analysis-004
     title: Các analyzer dựng sẵn và tiêu chí lựa chọn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -712,7 +712,7 @@ menu:
     summary: ''
   - slug: text-analysis-005
     title: Tạo custom analyzer và cấu hình search_analyzer
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -721,7 +721,7 @@ menu:
     summary: ''
   - slug: text-analysis-006
     title: Chuẩn hóa keyword bằng normalizer
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -730,7 +730,7 @@ menu:
     summary: ''
   - slug: text-analysis-007
     title: Lowercase, asciifolding, stop word và stemming
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -739,7 +739,7 @@ menu:
     summary: ''
   - slug: text-analysis-008
     title: N-gram, edge n-gram và đánh đổi kích thước chỉ mục
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -748,7 +748,7 @@ menu:
     summary: ''
   - slug: text-analysis-009
     title: Synonym, synonym_graph và quản lý tập từ đồng nghĩa
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -757,7 +757,7 @@ menu:
     summary: ''
   - slug: text-analysis-010
     title: Kiểm tra tương thích analyzer trước khi thay đổi và reindex
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -769,7 +769,7 @@ menu:
   childs:
   - slug: search-language-001
     title: 'Thách thức của tiếng Việt: dấu, tách từ và từ ghép'
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -778,7 +778,7 @@ menu:
     summary: ''
   - slug: search-language-002
     title: Thiết kế tìm kiếm có dấu, không dấu và bảo toàn văn bản gốc
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -787,7 +787,7 @@ menu:
     summary: ''
   - slug: search-language-003
     title: Lựa chọn analyzer hoặc plugin tiếng Việt theo phiên bản và giấy phép
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -796,7 +796,7 @@ menu:
     summary: ''
   - slug: search-language-004
     title: ICU analysis trong chuẩn hóa Unicode và xử lý đa ngôn ngữ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -805,7 +805,7 @@ menu:
     summary: ''
   - slug: search-language-005
     title: Tách trường theo ngôn ngữ và lựa chọn analyzer tương ứng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -814,7 +814,7 @@ menu:
     summary: ''
   - slug: search-language-006
     title: Từ đồng nghĩa theo miền nghiệp vụ và nguy cơ mở rộng quá mức
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -823,7 +823,7 @@ menu:
     summary: ''
   - slug: search-language-007
     title: Giữ nguyên mã sản phẩm, địa chỉ email và chuỗi định danh
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -832,7 +832,7 @@ menu:
     summary: ''
   - slug: search-language-008
     title: Thiết kế bộ kiểm thử token hóa cho tiếng Việt và dữ liệu hỗn hợp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -844,7 +844,7 @@ menu:
   childs:
   - slug: document-operations-001
     title: 'Index API và Create API: tạo mới so với ghi đè theo _id'
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -853,7 +853,7 @@ menu:
     summary: ''
   - slug: document-operations-002
     title: Lấy tài liệu bằng Get API và nhiều tài liệu bằng Multi Get API
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -862,7 +862,7 @@ menu:
     summary: ''
   - slug: document-operations-003
     title: Cập nhật từng phần, doc_as_upsert và scripted upsert
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -871,7 +871,7 @@ menu:
     summary: ''
   - slug: document-operations-004
     title: Thay thế toàn bộ tài liệu và xử lý trường bị loại bỏ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -880,7 +880,7 @@ menu:
     summary: ''
   - slug: document-operations-005
     title: Xóa document và ý nghĩa phản hồi khi tài liệu không tồn tại
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -889,7 +889,7 @@ menu:
     summary: ''
   - slug: document-operations-006
     title: _seq_no, _primary_term và kiểm soát cập nhật đồng thời
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -898,7 +898,7 @@ menu:
     summary: ''
   - slug: document-operations-007
     title: External versioning trong đồng bộ từ hệ thống dữ liệu gốc
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -907,7 +907,7 @@ menu:
     summary: ''
   - slug: document-operations-008
     title: Refresh mặc định, refresh=true và refresh=wait_for
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -916,7 +916,7 @@ menu:
     summary: ''
   - slug: document-operations-009
     title: Phân biệt khả năng đọc thấy qua Get API và Search API
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -925,7 +925,7 @@ menu:
     summary: ''
   - slug: document-operations-010
     title: Xử lý xung đột, timeout và yêu cầu được gửi lại
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -937,7 +937,7 @@ menu:
   childs:
   - slug: bulk-operations-001
     title: Bulk API với các thao tác index, create, update và delete
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -946,7 +946,7 @@ menu:
     summary: ''
   - slug: bulk-operations-002
     title: Xây dựng NDJSON hợp lệ và đọc lỗi của từng phần tử
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -955,7 +955,7 @@ menu:
     summary: ''
   - slug: bulk-operations-003
     title: Chọn kích thước batch theo số tài liệu và dung lượng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -964,7 +964,7 @@ menu:
     summary: ''
   - slug: bulk-operations-004
     title: Retry có chọn lọc, exponential backoff và tính lũy đẳng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -973,7 +973,7 @@ menu:
     summary: ''
   - slug: bulk-operations-005
     title: 'Update By Query và Delete By Query: phạm vi, xung đột và chi phí'
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -982,7 +982,7 @@ menu:
     summary: ''
   - slug: bulk-operations-006
     title: Reindex sang index mới với mapping hoặc analyzer mới
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -991,7 +991,7 @@ menu:
     summary: ''
   - slug: bulk-operations-007
     title: Reindex từ cluster khác và điều kiện truy cập an toàn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1000,7 +1000,7 @@ menu:
     summary: ''
   - slug: bulk-operations-008
     title: Slicing, throttling và theo dõi tác vụ chạy bất đồng bộ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1009,7 +1009,7 @@ menu:
     summary: ''
   - slug: bulk-operations-009
     title: Kiểm tra kết quả trước khi chuyển alias hoặc xóa dữ liệu cũ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1021,7 +1021,7 @@ menu:
   childs:
   - slug: exact-match-queries-001
     title: Cấu trúc Search API và Query DSL
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1030,7 +1030,7 @@ menu:
     summary: ''
   - slug: exact-match-queries-002
     title: Query context, filter context và tác động đến _score
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1039,7 +1039,7 @@ menu:
     summary: ''
   - slug: exact-match-queries-003
     title: Match All, Match None và truy vấn tồn tại trường
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1048,7 +1048,7 @@ menu:
     summary: ''
   - slug: exact-match-queries-004
     title: Term, Terms và Terms Set trên dữ liệu nguyên vẹn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1057,7 +1057,7 @@ menu:
     summary: ''
   - slug: exact-match-queries-005
     title: Range trên số và thời gian với date math và múi giờ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1066,7 +1066,7 @@ menu:
     summary: ''
   - slug: exact-match-queries-006
     title: IDs query và tra cứu tập document đã biết
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1075,7 +1075,7 @@ menu:
     summary: ''
   - slug: exact-match-queries-007
     title: Prefix, Wildcard, Regexp và chi phí mở rộng term
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1084,7 +1084,7 @@ menu:
     summary: ''
   - slug: exact-match-queries-008
     title: Fuzzy query, khoảng cách chỉnh sửa và giới hạn ứng viên
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1093,7 +1093,7 @@ menu:
     summary: ''
   - slug: exact-match-queries-009
     title: Kiểm tra truy vấn bằng Validate API và tập dữ liệu đối chứng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1105,7 +1105,7 @@ menu:
   childs:
   - slug: full-text-search-001
     title: Match query, operator và minimum_should_match
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1114,7 +1114,7 @@ menu:
     summary: ''
   - slug: full-text-search-002
     title: Match Phrase, slop và thứ tự từ trong câu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1123,7 +1123,7 @@ menu:
     summary: ''
   - slug: full-text-search-003
     title: Match Phrase Prefix và tìm kiếm khi người dùng đang nhập
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1132,7 +1132,7 @@ menu:
     summary: ''
   - slug: full-text-search-004
     title: Multi Match với best_fields, most_fields và cross_fields
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1141,7 +1141,7 @@ menu:
     summary: ''
   - slug: full-text-search-005
     title: Combined Fields và ý nghĩa tìm kiếm trên nhiều trường
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1150,7 +1150,7 @@ menu:
     summary: ''
   - slug: full-text-search-006
     title: Query String, Simple Query String và xử lý cú pháp người dùng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1159,7 +1159,7 @@ menu:
     summary: ''
   - slug: full-text-search-007
     title: Chọn analyzer cho truy vấn và phát hiện lệch token
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1168,7 +1168,7 @@ menu:
     summary: ''
   - slug: full-text-search-008
     title: Kết hợp tiếng Việt, từ đồng nghĩa và lỗi chính tả
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1177,7 +1177,7 @@ menu:
     summary: ''
   - slug: full-text-search-009
     title: Thiết kế truy vấn nhiều trường cho tìm kiếm sản phẩm hoặc bài viết
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1189,7 +1189,7 @@ menu:
   childs:
   - slug: compound-queries-001
     title: Bool query với must, filter, should và must_not
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1198,7 +1198,7 @@ menu:
     summary: ''
   - slug: compound-queries-002
     title: Lồng Bool query và diễn giải minimum_should_match
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1207,7 +1207,7 @@ menu:
     summary: ''
   - slug: compound-queries-003
     title: Dis Max và tie_breaker khi kết hợp nhiều nguồn điểm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1216,7 +1216,7 @@ menu:
     summary: ''
   - slug: compound-queries-004
     title: Constant Score và tách điều kiện lọc khỏi xếp hạng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1225,7 +1225,7 @@ menu:
     summary: ''
   - slug: compound-queries-005
     title: Nested query, score_mode và inner_hits
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1234,7 +1234,7 @@ menu:
     summary: ''
   - slug: compound-queries-006
     title: Has Child, Has Parent và truy vấn quan hệ cha-con
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1243,7 +1243,7 @@ menu:
     summary: ''
   - slug: compound-queries-007
     title: Span query và Intervals query cho quan hệ vị trí từ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1252,7 +1252,7 @@ menu:
     summary: ''
   - slug: compound-queries-008
     title: Named queries và xác định điều kiện đã khớp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1261,7 +1261,7 @@ menu:
     summary: ''
   - slug: compound-queries-009
     title: Giới hạn độ phức tạp và ngăn truy vấn tốn tài nguyên từ đầu vào
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1273,7 +1273,7 @@ menu:
   childs:
   - slug: scoring-ranking-001
     title: BM25, tần suất từ, độ hiếm và chuẩn hóa độ dài trường
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1282,7 +1282,7 @@ menu:
     summary: ''
   - slug: scoring-ranking-002
     title: Boost theo trường, truy vấn và tiêu chí nghiệp vụ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1291,7 +1291,7 @@ menu:
     summary: ''
   - slug: scoring-ranking-003
     title: Function Score với trọng số, field_value_factor và decay
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1300,7 +1300,7 @@ menu:
     summary: ''
   - slug: scoring-ranking-004
     title: Script Score và kiểm soát chi phí tính điểm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1309,7 +1309,7 @@ menu:
     summary: ''
   - slug: scoring-ranking-005
     title: Rank Feature và tín hiệu tĩnh phục vụ xếp hạng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1318,7 +1318,7 @@ menu:
     summary: ''
   - slug: scoring-ranking-006
     title: Rescore một tập ứng viên và đánh đổi độ trễ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1327,7 +1327,7 @@ menu:
     summary: ''
   - slug: scoring-ranking-007
     title: Explain API và diễn giải vì sao tài liệu đứng trước
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1336,7 +1336,7 @@ menu:
     summary: ''
   - slug: scoring-ranking-008
     title: Ảnh hưởng của thống kê theo shard và dfs_query_then_fetch
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1345,7 +1345,7 @@ menu:
     summary: ''
   - slug: scoring-ranking-009
     title: Đánh giá precision, recall, MRR và NDCG trên tập truy vấn có nhãn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1354,7 +1354,7 @@ menu:
     summary: ''
   - slug: scoring-ranking-010
     title: Ranking Evaluation API và quy trình điều chỉnh chất lượng tìm kiếm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1366,7 +1366,7 @@ menu:
   childs:
   - slug: search-results-pagination-001
     title: Đọc hits, total, _score, took và thông tin shard thất bại
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1375,7 +1375,7 @@ menu:
     summary: ''
   - slug: search-results-pagination-002
     title: _source filtering, fields, docvalue_fields và stored_fields
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1384,7 +1384,7 @@ menu:
     summary: ''
   - slug: search-results-pagination-003
     title: Sắp xếp nhiều trường, missing value và thứ tự ổn định
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1393,7 +1393,7 @@ menu:
     summary: ''
   - slug: search-results-pagination-004
     title: Highlight và giới hạn khi làm nổi bật kết quả
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1402,7 +1402,7 @@ menu:
     summary: ''
   - slug: search-results-pagination-005
     title: From/size và chi phí phân trang sâu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1411,7 +1411,7 @@ menu:
     summary: ''
   - slug: search-results-pagination-006
     title: Search After kết hợp Point In Time để phân trang nhất quán
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1420,7 +1420,7 @@ menu:
     summary: ''
   - slug: search-results-pagination-007
     title: Scroll cho xử lý dữ liệu hàng loạt và tiêu chí lựa chọn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1429,7 +1429,7 @@ menu:
     summary: ''
   - slug: search-results-pagination-008
     title: Field collapsing và gom các kết quả cùng nhóm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1438,7 +1438,7 @@ menu:
     summary: ''
   - slug: search-results-pagination-009
     title: Track total hits, timeout và kiểm soát chi phí phản hồi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1447,7 +1447,7 @@ menu:
     summary: ''
   - slug: search-results-pagination-010
     title: Multi Search, hủy yêu cầu và xử lý kết quả một phần
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1459,7 +1459,7 @@ menu:
   childs:
   - slug: basic-aggregations-001
     title: Cây aggregation, bucket, metric và phạm vi dữ liệu đầu vào
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1468,7 +1468,7 @@ menu:
     summary: ''
   - slug: basic-aggregations-002
     title: Min, max, sum, avg, value_count và stats
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1477,7 +1477,7 @@ menu:
     summary: ''
   - slug: basic-aggregations-003
     title: Cardinality, độ chính xác xấp xỉ và precision_threshold
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1486,7 +1486,7 @@ menu:
     summary: ''
   - slug: basic-aggregations-004
     title: Percentiles, percentile_ranks và diễn giải phân bố
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1495,7 +1495,7 @@ menu:
     summary: ''
   - slug: basic-aggregations-005
     title: Terms aggregation, size, shard_size và sai số đếm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1504,7 +1504,7 @@ menu:
     summary: ''
   - slug: basic-aggregations-006
     title: Range, date_range, histogram và date_histogram
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1513,7 +1513,7 @@ menu:
     summary: ''
   - slug: basic-aggregations-007
     title: Calendar interval, fixed interval, múi giờ và giờ mùa hè
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1522,7 +1522,7 @@ menu:
     summary: ''
   - slug: basic-aggregations-008
     title: Filter, Filters, Global và Missing aggregation
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1531,7 +1531,7 @@ menu:
     summary: ''
   - slug: basic-aggregations-009
     title: Sub-aggregation và xây dựng thống kê theo nhiều chiều
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1540,7 +1540,7 @@ menu:
     summary: ''
   - slug: basic-aggregations-010
     title: Post Filter và phân biệt bộ lọc kết quả với bộ lọc aggregation
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1552,7 +1552,7 @@ menu:
   childs:
   - slug: advanced-aggregations-001
     title: Composite aggregation và phân trang tập bucket bằng after_key
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1561,7 +1561,7 @@ menu:
     summary: ''
   - slug: advanced-aggregations-002
     title: Nested và Reverse Nested aggregation
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1570,7 +1570,7 @@ menu:
     summary: ''
   - slug: advanced-aggregations-003
     title: 'Pipeline aggregation: derivative, cumulative_sum và moving_fn'
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1579,7 +1579,7 @@ menu:
     summary: ''
   - slug: advanced-aggregations-004
     title: Bucket Script, Bucket Selector và Bucket Sort
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1588,7 +1588,7 @@ menu:
     summary: ''
   - slug: advanced-aggregations-005
     title: Top Hits, Top Metrics và lấy đại diện cho từng nhóm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1597,7 +1597,7 @@ menu:
     summary: ''
   - slug: advanced-aggregations-006
     title: Significant Terms và phát hiện giá trị nổi bật
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1606,7 +1606,7 @@ menu:
     summary: ''
   - slug: advanced-aggregations-007
     title: Sampler và kiểm soát chi phí phân tích trên dữ liệu lớn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1615,7 +1615,7 @@ menu:
     summary: ''
   - slug: advanced-aggregations-008
     title: Giới hạn bucket, bộ nhớ và lỗi circuit breaker
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1624,7 +1624,7 @@ menu:
     summary: ''
   - slug: advanced-aggregations-009
     title: Thiết kế bộ lọc nhiều chiều cho trang tìm kiếm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1633,7 +1633,7 @@ menu:
     summary: ''
   - slug: advanced-aggregations-010
     title: Kiểm chứng số liệu aggregation trước dữ liệu thiếu hoặc lệch
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1645,7 +1645,7 @@ menu:
   childs:
   - slug: geospatial-data-001
     title: Mapping geo_point và geo_shape
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1654,7 +1654,7 @@ menu:
     summary: ''
   - slug: geospatial-data-002
     title: Biểu diễn tọa độ, GeoJSON và thứ tự kinh độ-vĩ độ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1663,7 +1663,7 @@ menu:
     summary: ''
   - slug: geospatial-data-003
     title: Tìm kiếm theo khoảng cách và vùng giới hạn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1672,7 +1672,7 @@ menu:
     summary: ''
   - slug: geospatial-data-004
     title: Quan hệ hình học intersects, within, contains và disjoint
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1681,7 +1681,7 @@ menu:
     summary: ''
   - slug: geospatial-data-005
     title: Sắp xếp theo khoảng cách địa lý
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1690,7 +1690,7 @@ menu:
     summary: ''
   - slug: geospatial-data-006
     title: Geo Distance, Geo Bounds và Geo Centroid aggregation
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1699,7 +1699,7 @@ menu:
     summary: ''
   - slug: geospatial-data-007
     title: Geo Tile Grid, Geo Hash Grid và mức chi tiết bản đồ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1708,7 +1708,7 @@ menu:
     summary: ''
   - slug: geospatial-data-008
     title: Kiểm tra dữ liệu không hợp lệ và chi phí truy vấn không gian
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1720,7 +1720,7 @@ menu:
   childs:
   - slug: search-suggestions-001
     title: Phân biệt autocomplete, sửa lỗi chính tả và gợi ý truy vấn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1729,7 +1729,7 @@ menu:
     summary: ''
   - slug: search-suggestions-002
     title: Completion suggester và cấu trúc dữ liệu phục vụ gợi ý
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1738,7 +1738,7 @@ menu:
     summary: ''
   - slug: search-suggestions-003
     title: Context suggester theo danh mục và vị trí
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1747,7 +1747,7 @@ menu:
     summary: ''
   - slug: search-suggestions-004
     title: Term suggester và Phrase suggester
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1756,7 +1756,7 @@ menu:
     summary: ''
   - slug: search-suggestions-005
     title: Search-as-you-type field và truy vấn bool_prefix
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1765,7 +1765,7 @@ menu:
     summary: ''
   - slug: search-suggestions-006
     title: So sánh completion, edge n-gram và search_as_you_type
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1774,7 +1774,7 @@ menu:
     summary: ''
   - slug: search-suggestions-007
     title: Kết hợp trọng số, bộ lọc nghiệp vụ và loại bỏ gợi ý trùng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1783,7 +1783,7 @@ menu:
     summary: ''
   - slug: search-suggestions-008
     title: Đánh giá độ trễ và chất lượng gợi ý với tiếng Việt
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1795,7 +1795,7 @@ menu:
   childs:
   - slug: vector-semantic-search-001
     title: Phân biệt tìm kiếm từ khóa, tìm kiếm vector và tìm kiếm ngữ nghĩa
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1804,7 +1804,7 @@ menu:
     summary: ''
   - slug: vector-semantic-search-002
     title: Embedding, mô hình suy luận và tính tương thích của vector
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1813,7 +1813,7 @@ menu:
     summary: ''
   - slug: vector-semantic-search-003
     title: Dense Vector, số chiều và lựa chọn độ tương đồng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1822,7 +1822,7 @@ menu:
     summary: ''
   - slug: vector-semantic-search-004
     title: Tìm kiếm kNN gần đúng với HNSW và tìm kiếm chính xác
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1831,7 +1831,7 @@ menu:
     summary: ''
   - slug: vector-semantic-search-005
     title: K, num_candidates, bộ lọc và đánh đổi recall với độ trễ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1840,7 +1840,7 @@ menu:
     summary: ''
   - slug: vector-semantic-search-006
     title: Sparse Vector, Semantic Text và điều kiện sử dụng theo phiên bản
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1849,7 +1849,7 @@ menu:
     summary: ''
   - slug: vector-semantic-search-007
     title: Chia đoạn tài liệu, lưu nguồn và chiến lược cập nhật embedding
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1858,7 +1858,7 @@ menu:
     summary: ''
   - slug: vector-semantic-search-008
     title: Kết hợp tìm kiếm từ khóa với vector bằng truy vấn lai
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1867,7 +1867,7 @@ menu:
     summary: ''
   - slug: vector-semantic-search-009
     title: Reciprocal Rank Fusion và kiểm tra điều kiện phiên bản hoặc giấy phép
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1876,7 +1876,7 @@ menu:
     summary: ''
   - slug: vector-semantic-search-010
     title: Đánh giá truy hồi cho RAG và phân quyền tài liệu trước khi trả kết quả
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1885,7 +1885,7 @@ menu:
     summary: ''
   - slug: vector-semantic-search-011
     title: Chi phí bộ nhớ, lượng tử hóa và đo hiệu quả trên dữ liệu thực
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1897,7 +1897,7 @@ menu:
   childs:
   - slug: scripting-runtime-fields-001
     title: Ngôn ngữ Painless và các ngữ cảnh thực thi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1906,7 +1906,7 @@ menu:
     summary: ''
   - slug: scripting-runtime-fields-002
     title: Inline script, stored script và truyền tham số an toàn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1915,7 +1915,7 @@ menu:
     summary: ''
   - slug: scripting-runtime-fields-003
     title: Đọc doc values, xử lý giá trị thiếu và kiểu dữ liệu trong script
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1924,7 +1924,7 @@ menu:
     summary: ''
   - slug: scripting-runtime-fields-004
     title: Runtime field và khác biệt với trường được lập chỉ mục
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1933,7 +1933,7 @@ menu:
     summary: ''
   - slug: scripting-runtime-fields-005
     title: Khai báo runtime_mappings cho từng yêu cầu tìm kiếm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1942,7 +1942,7 @@ menu:
     summary: ''
   - slug: scripting-runtime-fields-006
     title: Cân nhắc tính toán lúc ingest, lúc truy vấn hoặc trong ứng dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1951,7 +1951,7 @@ menu:
     summary: ''
   - slug: scripting-runtime-fields-007
     title: Script compilation cache, giới hạn thực thi và bảo mật
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1960,7 +1960,7 @@ menu:
     summary: ''
   - slug: scripting-runtime-fields-008
     title: Kiểm thử script trước khi dùng trong cập nhật hoặc xếp hạng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1972,7 +1972,7 @@ menu:
   childs:
   - slug: ingest-pipeline-001
     title: Cấu trúc pipeline, processor và thứ tự thực thi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1981,7 +1981,7 @@ menu:
     summary: ''
   - slug: ingest-pipeline-002
     title: Set, Rename, Remove, Convert và Date processor
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1990,7 +1990,7 @@ menu:
     summary: ''
   - slug: ingest-pipeline-003
     title: Grok, Dissect, Split và xử lý dữ liệu dạng chuỗi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1999,7 +1999,7 @@ menu:
     summary: ''
   - slug: ingest-pipeline-004
     title: Foreach, Script và điều kiện if trong processor
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2008,7 +2008,7 @@ menu:
     summary: ''
   - slug: ingest-pipeline-005
     title: Enrich processor và ghép thông tin từ dữ liệu tham chiếu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2017,7 +2017,7 @@ menu:
     summary: ''
   - slug: ingest-pipeline-006
     title: On_failure, ignore_failure và quản lý tài liệu lỗi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2026,7 +2026,7 @@ menu:
     summary: ''
   - slug: ingest-pipeline-007
     title: Default pipeline, final pipeline và gọi pipeline khi ghi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2035,7 +2035,7 @@ menu:
     summary: ''
   - slug: ingest-pipeline-008
     title: Simulate API và kiểm thử pipeline bằng dữ liệu mẫu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2044,7 +2044,7 @@ menu:
     summary: ''
   - slug: ingest-pipeline-009
     title: Phiên bản pipeline, cập nhật an toàn và theo dõi hiệu năng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2053,7 +2053,7 @@ menu:
     summary: ''
   - slug: ingest-pipeline-010
     title: Vai trò Elastic Agent, Beats, Logstash và ứng dụng khi đưa dữ liệu vào
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2065,7 +2065,7 @@ menu:
   childs:
   - slug: index-lifecycle-001
     title: Data stream, backing index, @timestamp và dữ liệu append-only
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2074,7 +2074,7 @@ menu:
     summary: ''
   - slug: index-lifecycle-002
     title: Rollover theo kích thước, tuổi và số lượng tài liệu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2083,7 +2083,7 @@ menu:
     summary: ''
   - slug: index-lifecycle-003
     title: Index Lifecycle Management với các pha hot, warm, cold, frozen và delete
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2092,7 +2092,7 @@ menu:
     summary: ''
   - slug: index-lifecycle-004
     title: Data tier, tier preference và phân bổ dữ liệu theo nhu cầu truy cập
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2101,7 +2101,7 @@ menu:
     summary: ''
   - slug: index-lifecycle-005
     title: Data Stream Lifecycle và phạm vi áp dụng theo kiểu triển khai
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2110,7 +2110,7 @@ menu:
     summary: ''
   - slug: index-lifecycle-006
     title: Shrink, Split, Clone và các điều kiện thực hiện
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2119,7 +2119,7 @@ menu:
     summary: ''
   - slug: index-lifecycle-007
     title: Force merge trên index ít thay đổi và rủi ro khi dùng sai thời điểm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2128,7 +2128,7 @@ menu:
     summary: ''
   - slug: index-lifecycle-008
     title: Retention, downsampling và dữ liệu chuỗi thời gian
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2137,7 +2137,7 @@ menu:
     summary: ''
   - slug: index-lifecycle-009
     title: Searchable snapshot và điều kiện sử dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2146,7 +2146,7 @@ menu:
     summary: ''
   - slug: index-lifecycle-010
     title: Giám sát, giải thích lỗi và phục hồi chính sách vòng đời
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2158,7 +2158,7 @@ menu:
   childs:
   - slug: correctness-001
     title: Nhất quán của ghi, đọc theo _id và tìm kiếm gần thời gian thực
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2167,7 +2167,7 @@ menu:
     summary: ''
   - slug: correctness-002
     title: Wait for active shards và giới hạn bảo đảm của yêu cầu ghi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2176,7 +2176,7 @@ menu:
     summary: ''
   - slug: correctness-003
     title: Translog durability, acknowledgement và kịch bản mất dữ liệu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2185,7 +2185,7 @@ menu:
     summary: ''
   - slug: correctness-004
     title: Optimistic concurrency control và xử lý lost update
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2194,7 +2194,7 @@ menu:
     summary: ''
   - slug: correctness-005
     title: Retry sau timeout khi chưa biết yêu cầu đã thành công hay chưa
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2203,7 +2203,7 @@ menu:
     summary: ''
   - slug: correctness-006
     title: Tính lũy đẳng của thao tác nạp, cập nhật và xóa
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2212,7 +2212,7 @@ menu:
     summary: ''
   - slug: correctness-007
     title: Replica promotion, primary term và phục hồi khi node hỏng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2221,7 +2221,7 @@ menu:
     summary: ''
   - slug: correctness-008
     title: Checkpoint, lịch sử thao tác và đồng bộ shard
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2230,7 +2230,7 @@ menu:
     summary: ''
   - slug: correctness-009
     title: Giới hạn giao dịch nhiều document và cách phối hợp với dữ liệu gốc
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2242,7 +2242,7 @@ menu:
   childs:
   - slug: cluster-administration-001
     title: Discovery, bootstrap lần đầu và cluster.initial_master_nodes
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2251,7 +2251,7 @@ menu:
     summary: ''
   - slug: cluster-administration-002
     title: Quorum, voting configuration và an toàn khi thay đổi master node
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2260,7 +2260,7 @@ menu:
     summary: ''
   - slug: cluster-administration-003
     title: Cluster health green, yellow, red và ý nghĩa thực tế
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2269,7 +2269,7 @@ menu:
     summary: ''
   - slug: cluster-administration-004
     title: Shard allocation, relocation và rebalance
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2278,7 +2278,7 @@ menu:
     summary: ''
   - slug: cluster-administration-005
     title: Allocation Awareness và phân bổ replica theo vùng lỗi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2287,7 +2287,7 @@ menu:
     summary: ''
   - slug: cluster-administration-006
     title: Disk watermark, flood-stage block và quản lý dung lượng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2296,7 +2296,7 @@ menu:
     summary: ''
   - slug: cluster-administration-007
     title: Allocation Explain API và chẩn đoán unassigned shard
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2305,7 +2305,7 @@ menu:
     summary: ''
   - slug: cluster-administration-008
     title: Thêm node, loại node và kế hoạch bảo trì
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2314,7 +2314,7 @@ menu:
     summary: ''
   - slug: cluster-administration-009
     title: Rolling restart, full-cluster restart và kiểm tra sau khởi động
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2323,7 +2323,7 @@ menu:
     summary: ''
   - slug: cluster-administration-010
     title: Phân tách vai trò node theo tải ingest, search và lưu trữ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2335,7 +2335,7 @@ menu:
   childs:
   - slug: search-optimization-001
     title: Xác định SLO, độ trễ p95/p99 và tải tìm kiếm thực tế
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2344,7 +2344,7 @@ menu:
     summary: ''
   - slug: search-optimization-002
     title: Query cache, shard request cache và filesystem cache
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2353,7 +2353,7 @@ menu:
     summary: ''
   - slug: search-optimization-003
     title: Profile API và đọc chi phí các thành phần truy vấn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2362,7 +2362,7 @@ menu:
     summary: ''
   - slug: search-optimization-004
     title: Tối ưu filter, số field tìm kiếm và truy vấn wildcard
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2371,7 +2371,7 @@ menu:
     summary: ''
   - slug: search-optimization-005
     title: Doc values, fielddata và nguyên nhân tốn heap
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2380,7 +2380,7 @@ menu:
     summary: ''
   - slug: search-optimization-006
     title: Giới hạn phân trang sâu, số bucket và số lượng kết quả
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2389,7 +2389,7 @@ menu:
     summary: ''
   - slug: search-optimization-007
     title: Index sorting, routing và thu hẹp tập shard cần truy vấn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2398,7 +2398,7 @@ menu:
     summary: ''
   - slug: search-optimization-008
     title: Ảnh hưởng của shard fan-out, segment và dữ liệu phân bố lệch
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2407,7 +2407,7 @@ menu:
     summary: ''
   - slug: search-optimization-009
     title: Tối ưu phản hồi, nén HTTP và thời gian truyền dữ liệu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2416,7 +2416,7 @@ menu:
     summary: ''
   - slug: search-optimization-010
     title: Đo lại chất lượng xếp hạng sau mỗi thay đổi hiệu năng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2428,7 +2428,7 @@ menu:
   childs:
   - slug: indexing-storage-optimization-001
     title: Đo tốc độ ingest, thời gian phản hồi và tỷ lệ bị từ chối
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2437,7 +2437,7 @@ menu:
     summary: ''
   - slug: indexing-storage-optimization-002
     title: Điều chỉnh bulk size, số luồng ghi và cơ chế backpressure
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2446,7 +2446,7 @@ menu:
     summary: ''
   - slug: indexing-storage-optimization-003
     title: Refresh interval, replica và đánh đổi khi nạp dữ liệu ban đầu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2455,7 +2455,7 @@ menu:
     summary: ''
   - slug: indexing-storage-optimization-004
     title: Indexing buffer, merge pressure và tốc độ thiết bị lưu trữ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2464,7 +2464,7 @@ menu:
     summary: ''
   - slug: indexing-storage-optimization-005
     title: Thiết kế shard size và tránh quá nhiều shard nhỏ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2473,7 +2473,7 @@ menu:
     summary: ''
   - slug: indexing-storage-optimization-006
     title: Lựa chọn field cần index, doc values và lưu _source
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2482,7 +2482,7 @@ menu:
     summary: ''
   - slug: indexing-storage-optimization-007
     title: Ước lượng dung lượng index, replica, snapshot và tăng trưởng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2491,7 +2491,7 @@ menu:
     summary: ''
   - slug: indexing-storage-optimization-008
     title: JVM heap, garbage collection và bộ nhớ ngoài heap
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2500,7 +2500,7 @@ menu:
     summary: ''
   - slug: indexing-storage-optimization-009
     title: Thread pool, indexing pressure và lỗi 429
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2509,7 +2509,7 @@ menu:
     summary: ''
   - slug: indexing-storage-optimization-010
     title: Thử tải bằng Elasticsearch Rally và lập kế hoạch năng lực
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2521,7 +2521,7 @@ menu:
   childs:
   - slug: security-001
     title: TLS cho HTTP và giao tiếp giữa các node
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2530,7 +2530,7 @@ menu:
     summary: ''
   - slug: security-002
     title: Xác thực bằng tài khoản, API key và service account
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2539,7 +2539,7 @@ menu:
     summary: ''
   - slug: security-003
     title: Role, privilege và nguyên tắc cấp quyền tối thiểu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2548,7 +2548,7 @@ menu:
     summary: ''
   - slug: security-004
     title: Phân quyền theo cluster, index, document và field
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2557,7 +2557,7 @@ menu:
     summary: ''
   - slug: security-005
     title: Quản lý secret bằng keystore và cơ chế của môi trường triển khai
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2566,7 +2566,7 @@ menu:
     summary: ''
   - slug: security-006
     title: Giới hạn mạng, proxy và bảo vệ endpoint quản trị
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2575,7 +2575,7 @@ menu:
     summary: ''
   - slug: security-007
     title: Bảo vệ đầu vào truy vấn và giới hạn yêu cầu tốn tài nguyên
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2584,7 +2584,7 @@ menu:
     summary: ''
   - slug: security-008
     title: Audit logging và truy vết truy cập dữ liệu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2593,7 +2593,7 @@ menu:
     summary: ''
   - slug: security-009
     title: Che dữ liệu nhạy cảm, retention và yêu cầu tuân thủ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2602,7 +2602,7 @@ menu:
     summary: ''
   - slug: security-010
     title: Kiểm tra tính năng bảo mật theo phiên bản, giấy phép và loại triển khai
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2614,7 +2614,7 @@ menu:
   childs:
   - slug: backup-recovery-001
     title: Snapshot khác với sao chép thư mục dữ liệu như thế nào
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2623,7 +2623,7 @@ menu:
     summary: ''
   - slug: backup-recovery-002
     title: Đăng ký và kiểm tra snapshot repository
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2632,7 +2632,7 @@ menu:
     summary: ''
   - slug: backup-recovery-003
     title: Tạo snapshot, chọn index và theo dõi trạng thái
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2641,7 +2641,7 @@ menu:
     summary: ''
   - slug: backup-recovery-004
     title: Snapshot Lifecycle Management và chính sách lưu giữ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2650,7 +2650,7 @@ menu:
     summary: ''
   - slug: backup-recovery-005
     title: Khôi phục index với tên mới hoặc cấu hình phù hợp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2659,7 +2659,7 @@ menu:
     summary: ''
   - slug: backup-recovery-006
     title: Khôi phục cluster state, feature state và thành phần hệ thống
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2668,7 +2668,7 @@ menu:
     summary: ''
   - slug: backup-recovery-007
     title: Ma trận tương thích snapshot giữa các phiên bản
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2677,7 +2677,7 @@ menu:
     summary: ''
   - slug: backup-recovery-008
     title: Diễn tập phục hồi với mục tiêu RPO và RTO
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2686,7 +2686,7 @@ menu:
     summary: ''
   - slug: backup-recovery-009
     title: Bảo vệ repository, quyền truy cập và xử lý snapshot thất bại
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2698,7 +2698,7 @@ menu:
   childs:
   - slug: cross-cluster-availability-001
     title: Thiết kế replica theo vùng lỗi và tránh điểm lỗi đơn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2707,7 +2707,7 @@ menu:
     summary: ''
   - slug: cross-cluster-availability-002
     title: Cross-cluster search và cấu hình remote cluster
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2716,7 +2716,7 @@ menu:
     summary: ''
   - slug: cross-cluster-availability-003
     title: Cross-cluster replication, leader và follower
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2725,7 +2725,7 @@ menu:
     summary: ''
   - slug: cross-cluster-availability-004
     title: Độ trễ sao chép, chuyển vùng và quy trình khôi phục dịch vụ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2734,7 +2734,7 @@ menu:
     summary: ''
   - slug: cross-cluster-availability-005
     title: Khác biệt giữa replication và backup
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2743,7 +2743,7 @@ menu:
     summary: ''
   - slug: cross-cluster-availability-006
     title: Timeout, giới hạn thử lại và circuit breaker ở phía ứng dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2752,7 +2752,7 @@ menu:
     summary: ''
   - slug: cross-cluster-availability-007
     title: Giảm chức năng tìm kiếm khi cluster gặp sự cố
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2761,7 +2761,7 @@ menu:
     summary: ''
   - slug: cross-cluster-availability-008
     title: Ràng buộc bảo mật, phiên bản và giấy phép khi liên kết cluster
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2773,7 +2773,7 @@ menu:
   childs:
   - slug: observability-troubleshooting-001
     title: Cluster Stats, Nodes Stats, Index Stats và các chỉ số thiết yếu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2782,7 +2782,7 @@ menu:
     summary: ''
   - slug: observability-troubleshooting-002
     title: Hot Threads, pending tasks và tác vụ đang chạy
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2791,7 +2791,7 @@ menu:
     summary: ''
   - slug: observability-troubleshooting-003
     title: Search slow log, indexing slow log và nhật ký hệ thống
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2800,7 +2800,7 @@ menu:
     summary: ''
   - slug: observability-troubleshooting-004
     title: Giám sát heap, GC, CPU, đĩa, shard và độ trễ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2809,7 +2809,7 @@ menu:
     summary: ''
   - slug: observability-troubleshooting-005
     title: Chẩn đoán mapper_parsing_exception và dữ liệu sai kiểu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2818,7 +2818,7 @@ menu:
     summary: ''
   - slug: observability-troubleshooting-006
     title: Chẩn đoán query_shard_exception và kết quả tìm kiếm không như mong đợi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2827,7 +2827,7 @@ menu:
     summary: ''
   - slug: observability-troubleshooting-007
     title: Xử lý circuit_breaking_exception, rejected execution và lỗi 429
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2836,7 +2836,7 @@ menu:
     summary: ''
   - slug: observability-troubleshooting-008
     title: Xử lý read-only index, disk watermark và shard chưa được gán
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2845,7 +2845,7 @@ menu:
     summary: ''
   - slug: observability-troubleshooting-009
     title: Phân biệt lỗi xác thực, phân quyền, chứng chỉ và kết nối
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2854,7 +2854,7 @@ menu:
     summary: ''
   - slug: observability-troubleshooting-010
     title: Runbook sự cố, bằng chứng chẩn đoán và cảnh báo có thể hành động
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2866,7 +2866,7 @@ menu:
   childs:
   - slug: advanced-query-analytics-001
     title: Elasticsearch SQL và cách tiếp cận dữ liệu theo bảng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2875,7 +2875,7 @@ menu:
     summary: ''
   - slug: advanced-query-analytics-002
     title: SQL API, phân trang bằng cursor và giới hạn biểu diễn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2884,7 +2884,7 @@ menu:
     summary: ''
   - slug: advanced-query-analytics-003
     title: ES|QL, pipeline xử lý và các lệnh nguồn-lọc-tổng hợp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2893,7 +2893,7 @@ menu:
     summary: ''
   - slug: advanced-query-analytics-004
     title: Đối chiếu Query DSL, SQL và ES|QL theo bài toán
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2902,7 +2902,7 @@ menu:
     summary: ''
   - slug: advanced-query-analytics-005
     title: EQL cho chuỗi sự kiện và điều kiện sử dụng phù hợp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2911,7 +2911,7 @@ menu:
     summary: ''
   - slug: advanced-query-analytics-006
     title: Transform dạng pivot hoặc latest để tạo dữ liệu tổng hợp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2920,7 +2920,7 @@ menu:
     summary: ''
   - slug: advanced-query-analytics-007
     title: Continuous transform, checkpoint và độ trễ cập nhật
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2929,7 +2929,7 @@ menu:
     summary: ''
   - slug: advanced-query-analytics-008
     title: Kiểm tra phiên bản, giấy phép và giới hạn của từng công cụ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2941,7 +2941,7 @@ menu:
   childs:
   - slug: java-api-client-001
     title: Chọn Java API Client và đối chiếu tương thích với Elasticsearch
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2950,7 +2950,7 @@ menu:
     summary: ''
   - slug: java-api-client-002
     title: Thiết lập transport, HTTPS, CA, API key và vòng đời kết nối
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2959,7 +2959,7 @@ menu:
     summary: ''
   - slug: java-api-client-003
     title: Ánh xạ JSON bằng Jackson hoặc JSON-B và kiểu document
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2968,7 +2968,7 @@ menu:
     summary: ''
   - slug: java-api-client-004
     title: Fluent builder, kiểu request/response và kiểm tra lỗi biên dịch
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2977,7 +2977,7 @@ menu:
     summary: ''
   - slug: java-api-client-005
     title: Tạo index, mapping và alias từ ứng dụng Java
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2986,7 +2986,7 @@ menu:
     summary: ''
   - slug: java-api-client-006
     title: CRUD, optimistic concurrency và xử lý ElasticsearchException
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2995,7 +2995,7 @@ menu:
     summary: ''
   - slug: java-api-client-007
     title: Xây Query DSL có kiểu và truy vấn có điều kiện
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3004,7 +3004,7 @@ menu:
     summary: ''
   - slug: java-api-client-008
     title: Đọc hits, aggregation, highlight và kết quả phân trang
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3013,7 +3013,7 @@ menu:
     summary: ''
   - slug: java-api-client-009
     title: BulkIngester, lỗi từng phần tử và kiểm soát backpressure
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3022,7 +3022,7 @@ menu:
     summary: ''
   - slug: java-api-client-010
     title: API bất đồng bộ, CompletableFuture và quản lý timeout
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3031,7 +3031,7 @@ menu:
     summary: ''
   - slug: java-api-client-011
     title: Logging, metric, retry và đóng tài nguyên khi ứng dụng dừng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3043,7 +3043,7 @@ menu:
   childs:
   - slug: spring-data-elasticsearch-001
     title: Vai trò Spring Data Elasticsearch và ma trận tương thích
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3052,7 +3052,7 @@ menu:
     summary: ''
   - slug: spring-data-elasticsearch-002
     title: Cấu hình Spring Boot, chứng chỉ, xác thực và môi trường chạy
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3061,7 +3061,7 @@ menu:
     summary: ''
   - slug: spring-data-elasticsearch-003
     title: Ánh xạ entity bằng @Document, @Field và bộ chuyển đổi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3070,7 +3070,7 @@ menu:
     summary: ''
   - slug: spring-data-elasticsearch-004
     title: Repository, derived query và giới hạn suy diễn truy vấn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3079,7 +3079,7 @@ menu:
     summary: ''
   - slug: spring-data-elasticsearch-005
     title: ElasticsearchOperations và NativeQuery cho truy vấn chuyên biệt
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3088,7 +3088,7 @@ menu:
     summary: ''
   - slug: spring-data-elasticsearch-006
     title: SearchHit, SearchPage, aggregation và metadata kết quả
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3097,7 +3097,7 @@ menu:
     summary: ''
   - slug: spring-data-elasticsearch-007
     title: Quản lý index, mapping và quyền sở hữu schema trong ứng dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3106,7 +3106,7 @@ menu:
     summary: ''
   - slug: spring-data-elasticsearch-008
     title: Tích hợp optimistic locking và xử lý xung đột cập nhật
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3115,7 +3115,7 @@ menu:
     summary: ''
   - slug: spring-data-elasticsearch-009
     title: ReactiveElasticsearchClient và giới hạn khi sử dụng luồng phản ứng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3124,7 +3124,7 @@ menu:
     summary: ''
   - slug: spring-data-elasticsearch-010
     title: Kiểm thử tích hợp Spring với Elasticsearch qua Testcontainers
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3136,7 +3136,7 @@ menu:
   childs:
   - slug: data-synchronization-001
     title: Elasticsearch như mô hình đọc và vai trò của nguồn dữ liệu gốc
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3145,7 +3145,7 @@ menu:
     summary: ''
   - slug: data-synchronization-002
     title: Rủi ro dual write giữa cơ sở dữ liệu nghiệp vụ và Elasticsearch
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3154,7 +3154,7 @@ menu:
     summary: ''
   - slug: data-synchronization-003
     title: Transactional outbox, CDC và luồng sự kiện cập nhật
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3163,7 +3163,7 @@ menu:
     summary: ''
   - slug: data-synchronization-004
     title: Thiết kế document ID ổn định và xử lý sự kiện trùng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3172,7 +3172,7 @@ menu:
     summary: ''
   - slug: data-synchronization-005
     title: Thứ tự sự kiện, external version và cập nhật đến muộn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3181,7 +3181,7 @@ menu:
     summary: ''
   - slug: data-synchronization-006
     title: Đồng bộ thao tác xóa, tombstone và retention của sự kiện
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3190,7 +3190,7 @@ menu:
     summary: ''
   - slug: data-synchronization-007
     title: Backfill dữ liệu ban đầu song song với luồng cập nhật
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3199,7 +3199,7 @@ menu:
     summary: ''
   - slug: data-synchronization-008
     title: Đối soát số lượng, phiên bản và nội dung giữa hai hệ thống
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3208,7 +3208,7 @@ menu:
     summary: ''
   - slug: data-synchronization-009
     title: Dead-letter queue, chạy lại sự kiện và phục hồi đồng bộ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3217,7 +3217,7 @@ menu:
     summary: ''
   - slug: data-synchronization-010
     title: Reindex với alias và xử lý thay đổi trong thời gian chuyển đổi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3229,7 +3229,7 @@ menu:
   childs:
   - slug: testing-001
     title: Xây dữ liệu mẫu đại diện cho văn bản, thời gian và trường thiếu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3238,7 +3238,7 @@ menu:
     summary: ''
   - slug: testing-002
     title: Kiểm thử analyzer, normalizer và tập từ đồng nghĩa
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3247,7 +3247,7 @@ menu:
     summary: ''
   - slug: testing-003
     title: Kiểm thử CRUD, mapping, pipeline và optimistic concurrency
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3256,7 +3256,7 @@ menu:
     summary: ''
   - slug: testing-004
     title: Kiểm thử truy vấn với bộ kết quả kỳ vọng và các trường hợp biên
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3265,7 +3265,7 @@ menu:
     summary: ''
   - slug: testing-005
     title: Kiểm thử điểm xếp hạng bằng dữ liệu có nhãn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3274,7 +3274,7 @@ menu:
     summary: ''
   - slug: testing-006
     title: Kiểm thử aggregation gần đúng và sai số cho phép
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3283,7 +3283,7 @@ menu:
     summary: ''
   - slug: testing-007
     title: Kiểm thử tích hợp bằng Testcontainers và chờ dữ liệu có thể tìm kiếm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3292,7 +3292,7 @@ menu:
     summary: ''
   - slug: testing-008
     title: Kiểm thử tải, soak test và dữ liệu phân bố lệch
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3301,7 +3301,7 @@ menu:
     summary: ''
   - slug: testing-009
     title: Kiểm thử lỗi node, timeout, retry và phục hồi snapshot
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3310,7 +3310,7 @@ menu:
     summary: ''
   - slug: testing-010
     title: Đặt tiêu chí chấp nhận cho tính đúng đắn, chất lượng và hiệu năng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3322,7 +3322,7 @@ menu:
   childs:
   - slug: upgrades-migration-001
     title: Đọc release notes, breaking changes và deprecation
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3331,7 +3331,7 @@ menu:
     summary: ''
   - slug: upgrades-migration-002
     title: Kiểm kê tương thích client, plugin, Kibana và tính năng đang dùng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3340,7 +3340,7 @@ menu:
     summary: ''
   - slug: upgrades-migration-003
     title: Sao lưu và diễn tập nâng cấp trên dữ liệu đại diện
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3349,7 +3349,7 @@ menu:
     summary: ''
   - slug: upgrades-migration-004
     title: Lựa chọn rolling upgrade hoặc chuyển sang cluster mới
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3358,7 +3358,7 @@ menu:
     summary: ''
   - slug: upgrades-migration-005
     title: Reindex dữ liệu không tương thích với phiên bản đích
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3367,7 +3367,7 @@ menu:
     summary: ''
   - slug: upgrades-migration-006
     title: Kiểm tra API tương thích và kế hoạch chuyển đổi máy khách
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3376,7 +3376,7 @@ menu:
     summary: ''
   - slug: upgrades-migration-007
     title: Xác minh dữ liệu, truy vấn, bảo mật và hiệu năng sau nâng cấp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3385,7 +3385,7 @@ menu:
     summary: ''
   - slug: upgrades-migration-008
     title: Kế hoạch phục hồi khi không thể hạ phiên bản trực tiếp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3394,7 +3394,7 @@ menu:
     summary: ''
   - slug: upgrades-migration-009
     title: Di chuyển môi trường tự quản lý sang dịch vụ quản lý và đánh giá giới hạn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3406,7 +3406,7 @@ menu:
   childs:
   - slug: integrated-lab-001
     title: Xây tìm kiếm sản phẩm với tiếng Việt, bộ lọc và aggregation
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3415,7 +3415,7 @@ menu:
     summary: ''
   - slug: integrated-lab-002
     title: Xây tìm kiếm bài viết với highlight, gợi ý và phân trang ổn định
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3424,7 +3424,7 @@ menu:
     summary: ''
   - slug: integrated-lab-003
     title: Thiết kế index cho nhật ký với ingest pipeline và data stream
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3433,7 +3433,7 @@ menu:
     summary: ''
   - slug: integrated-lab-004
     title: Đồng bộ dữ liệu PostgreSQL sang Elasticsearch bằng outbox hoặc CDC
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3442,7 +3442,7 @@ menu:
     summary: ''
   - slug: integrated-lab-005
     title: Xây tìm kiếm lai từ khóa-vector và đánh giá bộ truy vấn có nhãn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3451,7 +3451,7 @@ menu:
     summary: ''
   - slug: integrated-lab-006
     title: Di chuyển mapping sang index mới bằng reindex và alias
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3460,7 +3460,7 @@ menu:
     summary: ''
   - slug: integrated-lab-007
     title: Mô phỏng node hỏng, shard chưa được gán và phục hồi snapshot
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3469,7 +3469,7 @@ menu:
     summary: ''
   - slug: integrated-lab-008
     title: Đo tải tìm kiếm và ingest để chọn cấu hình shard phù hợp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3478,7 +3478,7 @@ menu:
     summary: ''
   - slug: integrated-lab-009
     title: Hoàn thiện dịch vụ tìm kiếm Java/Spring với bảo mật và quan sát
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
